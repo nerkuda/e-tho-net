@@ -632,3 +632,154 @@ describe('markdown-field: Tab при открытом автодополнени
     }
   });
 });
+
+describe('markdown-field: маркер владельца вложений для палитры (ошибка eb49417c)', () => {
+  it('поле комментария с attachmentsOwner ставит маркер, без владельца и вне комментария — нет', async () => {
+    const { COMMENT_FIELD_ATTR, COMMENT_FIELD_ATTACHMENTS_ATTR } = await import(
+      '../src/renderer/editor/comment-source.js'
+    );
+    const withOwner = createMarkdownField({
+      md: 'текст',
+      html: '<p>текст</p>',
+      commentContext: COMMENT_CONTEXT,
+      attachmentsOwner: { ownerType: 'thought', ownerId: 'owner-1' },
+    });
+    assert.equal(
+      withOwner.getAttribute(COMMENT_FIELD_ATTACHMENTS_ATTR),
+      '1',
+      'поле комментария с владельцем вложений несёт маркер для палитры',
+    );
+
+    const withoutOwner = createMarkdownField({
+      md: 'текст',
+      html: '<p>текст</p>',
+      commentContext: COMMENT_CONTEXT,
+    });
+    assert.equal(
+      withoutOwner.getAttribute(COMMENT_FIELD_ATTACHMENTS_ATTR),
+      null,
+      'без владельца вложений маркера нет',
+    );
+
+    const plain = createMarkdownField({
+      md: 'текст',
+      html: '<p>текст</p>',
+      // Владелец вложений у НЕ-комментария (например, тело публикации):
+      // область комментария не регистрируется, маркера тоже нет.
+      attachmentsOwner: { ownerType: 'publication', ownerId: 'pub-1' },
+    });
+    assert.equal(plain.getAttribute(COMMENT_FIELD_ATTR), null, 'не поле комментария');
+    assert.equal(
+      plain.getAttribute(COMMENT_FIELD_ATTACHMENTS_ATTR),
+      null,
+      'маркер ставится только полю комментария',
+    );
+  });
+});
+
+describe('markdown-field: шаблон типа мысли и источник условий палитры (ошибка d90a5e64)', () => {
+  it('поле с непустым шаблоном: источник видит шаблон, пункт меню и команда вставляют его', async () => {
+    // Тест выше (b8a8420f) включает отслеживание activeElement; для монтажа и
+    // фокуса CodeMirror в шиме без раскладки оно обязано быть выключено —
+    // режим не глобальный контракт шима, а настройка конкретного кейса.
+    (globalThis as any).document.activeElementTracking = false;
+    const { currentCommentCommandHost } = await import('../src/renderer/editor/comment-commands.js');
+    const { commentSourceForField } = await import('../src/renderer/editor/comment-source.js');
+    const { commentInsertTemplateText, insertTemplateMenuItem } = await import(
+      '../src/renderer/editor/markdown-field.js'
+    );
+    const { closeMenu, showMenuAt } = await import('../src/renderer/lib/menu.js');
+    const { chordLabelInternals } = await import('../src/renderer/lib/chord-label.js');
+    const root = createMarkdownField({
+      md: 'текст',
+      html: '<p>текст</p>',
+      commentContext: COMMENT_CONTEXT,
+      onInsertTemplate: () => 'Шаблон комментария',
+    });
+    (globalThis as any).document.body.append(root);
+    try {
+      const source = commentSourceForField(root);
+      assert.equal(source?.hasInsertTemplate?.(), true, 'источник поля знает про шаблон');
+      assert.equal(source?.canInsertThoughts?.(), true, 'у комментария есть мысль-владелец');
+
+      enterEdit(root);
+      const host = currentCommentCommandHost();
+      assert.ok(host !== null, 'поле в правке — хост команд текущий');
+      assert.equal(commentInsertTemplateText(host), 'Шаблон комментария', 'непустой шаблон найден');
+
+      chordLabelInternals.setPlatform('win32');
+      const item = insertTemplateMenuItem(host);
+      assert.ok(item !== null, 'пункт меню есть при непустом шаблоне');
+      assert.equal(item.actionId, 'comment.insertTemplate', 'пункт адресует действие реестра');
+      showMenuAt(10, 10, [item]);
+      const body = (globalThis as any).document.body as ShimElement;
+      const menuRoot = body.children[body.children.length - 1] as ShimElement;
+      const row = menuRoot.children.find((child) => child.classList.contains('menu-item'));
+      assert.ok(row !== undefined, 'строка меню построена');
+      assert.equal(
+        row.dataset['actionId'],
+        'comment.insertTemplate',
+        'id действия — в разметке строки',
+      );
+      const chord = row.children.find((child) => child.classList.contains('menu-item-chord'));
+      assert.equal(chord?.textContent, 'Ctrl+Alt+Shift+M', 'колонка показывает сочетание действия');
+      closeMenu();
+
+      assert.equal(runCommentCommand('comment.insertTemplate'), true, 'команда обработана полем');
+      assert.ok(
+        fieldView(root).state.doc.toString().includes('Шаблон комментария'),
+        'шаблон вставлен в каретку редактора',
+      );
+    } finally {
+      disposeMarkdownField(root);
+    }
+  });
+
+  it('без шаблона: признак источника ложен, пункта нет, команда не обрабатывается', async () => {
+    (globalThis as any).document.activeElementTracking = false;
+    const { currentCommentCommandHost } = await import('../src/renderer/editor/comment-commands.js');
+    const { commentSourceForField } = await import('../src/renderer/editor/comment-source.js');
+    const { insertTemplateMenuItem } = await import('../src/renderer/editor/markdown-field.js');
+    const root = createMarkdownField({
+      md: 'текст',
+      html: '<p>текст</p>',
+      commentContext: COMMENT_CONTEXT,
+    });
+    (globalThis as any).document.body.append(root);
+    try {
+      const source = commentSourceForField(root);
+      assert.equal(source?.hasInsertTemplate?.(), false, 'шаблона нет — признак ложен');
+      enterEdit(root);
+      const host = currentCommentCommandHost();
+      assert.ok(host !== null);
+      assert.equal(insertTemplateMenuItem(host), null, 'без шаблона пункта меню нет');
+      assert.equal(
+        runCommentCommand('comment.insertTemplate'),
+        false,
+        'команда не обрабатывается без шаблона',
+      );
+      assert.equal(fieldView(root).state.doc.toString(), 'текст', 'текст поля не изменился');
+    } finally {
+      disposeMarkdownField(root);
+    }
+  });
+
+  it('пустой шаблон (пробелы) — шаблона нет', async () => {
+    const { commentSourceForField } = await import('../src/renderer/editor/comment-source.js');
+    const root = createMarkdownField({
+      md: '',
+      html: '',
+      commentContext: COMMENT_CONTEXT,
+      onInsertTemplate: () => '   ',
+    });
+    try {
+      assert.equal(
+        commentSourceForField(root)?.hasInsertTemplate?.(),
+        false,
+        'пробельный шаблон не считается шаблоном',
+      );
+    } finally {
+      disposeMarkdownField(root);
+    }
+  });
+});

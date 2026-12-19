@@ -1,0 +1,588 @@
+{
+  "name": "a08eea45-dialog-choice-focus",
+  "description": "GUI-проба ошибки a08eea45 «Диалог редактора отбора: в списке «Что» фокус не попадает в поле поиска». Модальный хост редактора отбора (карта → полоса отборов → «+» → Новый отбор вне типа): список «Что» получает фокус в поля поиска, текст фильтрует список, стрелки/Enter выбирают, после выбора фокус на якоре строки, Tab идёт по контролям диалога; Esc в поповере закрывает только поповер. Стек диалогов: под-выборка поверх редактора — её список «Что» тоже ловит фокус, Tab держится в верхнем диалоге. Choice-меню без поиска: оператор (в т.ч. подменю периодов), сортировка, коннектор И/ИЛИ. Регресс панельных хостов: «Структуры мыслей» и «Дневник» — поиск списка работает как раньше. Все признаки — классы и data-*, подписи берутся из словаря texts. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.a08eea45-dialog-choice-focus.scenario.json --out .tmp/a08eea45/probe",
+  "timeout": 420000,
+  "texts": {
+    "discard": {
+      "ru": "Не сохранять",
+      "en": "Don't save"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect-and-wait",
+      "probe": "(async () => { const url='{{serverUrl}}'; const key='{{apiKey}}'; const urlInput=document.querySelector(\"input[placeholder^='http']\"); const keyInput=document.querySelector('input[type=password]'); const button=document.querySelector('.onboarding-card .ui-btn--primary'); if (urlInput===null||keyInput===null||button===null) return 'fail: нет формы подключения'; const setValue=(el,value)=>{ const descriptor=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value'); descriptor.set.call(el,value); el.dispatchEvent(new Event('input',{bubbles:true})); }; const waitNetworks=async (ms)=>{ const deadline=Date.now()+ms; while (Date.now()<deadline) { if (document.querySelectorAll('.network-item').length>0) return true; await new Promise((resolve)=>setTimeout(resolve,100)); } return false; }; const failures=[]; for (let attempt=0; attempt<3; attempt+=1) { setValue(urlInput,url); setValue(keyInput,key); button.click(); if (await waitNetworks(20000)) return 'ok'; const error=document.querySelector('.onboarding-error'); failures.push(error!==null&&!error.hidden?(error.textContent||'').trim():'сети не появились'); await new Promise((resolve)=>setTimeout(resolve,500)); } return 'fail: '+failures.join(' | '); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "seed-type-home",
+      "eval": "(async () => { const nid='{{networkId}}'; const type=await window.etn.types.createThoughtType(nid, { name: 'Тип стенда a08eea45' }); const cur=await window.etn.thoughts.get(nid, '{{homeId}}'); await window.etn.thoughts.update(nid, '{{homeId}}', { type_id: type.id }, cur.version); return type.id ? 'ok' : 'no'; })()"
+    },
+    {
+      "name": "seed-date-property",
+      "api": {
+        "name": "createDateProperty",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/properties",
+        "body": {
+          "name": "Стенд-дата",
+          "value_type": "date"
+        },
+        "expression": "data.name"
+      }
+    },
+    {
+      "name": "install-helpers",
+      "eval": "(() => { const q=(s,r)=>(r||document).querySelector(s); const qa=(s,r)=>[...(r||document).querySelectorAll(s)]; const menu=()=>document.querySelector('.ft-choice-popover'); const search=()=>document.querySelector('.ft-choice-popover .ft-choice__search'); const activeInfo=()=>{ const a=document.activeElement; const box=document.querySelector('.view-editor-body')?document.querySelector('.view-editor-body').closest('.dialog-box'):null; return { tag:a?a.tagName:null, cls:a&&typeof a.className==='string'?a.className:null, isSearch:a!==null&&a===search(), inDialog:box?box.contains(a):false, inPopover:menu()?menu().contains(a):false }; }; window.__a08={ activeInfo, focusedSearch:()=>activeInfo().isSearch, menuOpen:()=>menu()!==null, itemCount:()=>qa('.ft-choice-popover .ft-choice__item').length, hasEmpty:()=>q('.ft-choice-popover .ft-choice__empty')!==null, searchValue:()=>search()?search().value:null, cursorCount:()=>qa('.ft-choice-popover .ft-choice__item--cursor').length, dialogCount:()=>document.querySelectorAll('.dialog-backdrop').length, clickLastWhat:(scope)=>{ const rows=qa(scope+' .ft-row .ft-row__what'); const b=rows[rows.length-1]; if(!b) return 'no-what'; b.click(); return 'ok'; }, clickAddCondition:(scope)=>{ const b=q(scope+' .ft-group[data-path=\"\"] .ft-add-condition')||q(scope+' .ft-add-condition'); if(!b) return 'no-add'; b.click(); return 'ok'; }, whatLabel:(scope)=>{ const rows=qa(scope+' .ft-row .ft-row__what'); const b=rows[rows.length-1]; return b?(b.textContent||'').trim():null; }, rememberWhat:(scope)=>{ window.__a08.before=window.__a08.whatLabel(scope); return window.__a08.before; }, whatChanged:(scope)=>{ const now=window.__a08.whatLabel(scope); return window.__a08.before!==null&&window.__a08.before!==now; }, clickFooterByText:(text)=>{ const backs=qa('.dialog-backdrop'); const top=backs[backs.length-1]; if(!top) return 'no-dialog'; const b=qa('.dialog-footer button',top).find((x)=>(x.textContent||'').trim()===text); if(!b) return 'no-button'; b.click(); return 'ok'; }, clickViewTab:(index)=>{ const tabs=qa('.view-switch .view-tab'); const b=tabs[index]; if(!b) return 'no-tab'; b.click(); return 'ok'; }, openSubquery:(scope)=>{ const row=qa(scope+' .ft-row').pop(); if(!row) return 'no-row'; const segs=qa('.fq-mode button',row); if(segs.length<2) return 'no-mode'; segs[1].click(); return 'ok'; }, topDialogContainsActive:()=>{ const boxes=qa('.dialog-box'); const top=boxes[boxes.length-1]; return top?top.contains(document.activeElement):false; } }; return 'ok'; })()"
+    },
+    {
+      "name": "focus-cloud-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-id=\"{{homeId}}\"] .cloud') !== null || document.querySelector('.canvas-focus-row .cloud') !== null"
+    },
+    {
+      "name": "focus-home",
+      "expect": "ok",
+      "probe": "(async () => { const el=document.querySelector('[data-id=\"{{homeId}}\"] .cloud')||document.querySelector('.canvas-focus-row .cloud'); if(!el) return 'no-cloud'; el.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true})); await new Promise((r)=>setTimeout(r,400)); return 'ok'; })()"
+    },
+    {
+      "name": "strip-add-enabled",
+      "timeout": 20000,
+      "waitFor": "(() => { const b=document.querySelector('.canvas-filter-strip-add'); return b!==null&&b.disabled===false; })()"
+    },
+    {
+      "name": "click-strip-add",
+      "click": ".canvas-filter-strip-add"
+    },
+    {
+      "name": "owner-menu",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.menu-item').length >= 2"
+    },
+    {
+      "name": "pick-custom-view",
+      "expect": "ok",
+      "probe": "(() => { const items=[...document.querySelectorAll('.menu-item')]; const it=items[1]; if(!it) return 'no-item'; it.click(); return 'ok'; })()"
+    },
+    {
+      "name": "dialog-open",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.view-editor-body') !== null && document.querySelector('.view-editor-body .ft-group') !== null"
+    },
+    {
+      "name": "add-condition",
+      "expect": "ok",
+      "probe": "window.__a08.clickAddCondition('.view-editor-body')"
+    },
+    {
+      "name": "row-ready",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.view-editor-body .ft-row').length >= 1"
+    },
+    {
+      "name": "remember-what",
+      "probe": "window.__a08.rememberWhat('.view-editor-body')"
+    },
+    {
+      "name": "open-what-menu",
+      "click": ".view-editor-body .ft-row .ft-row__what"
+    },
+    {
+      "name": "what-menu-ready",
+      "timeout": 15000,
+      "waitFor": "window.__a08.menuOpen() && window.__a08.searchValue() !== null"
+    },
+    {
+      "name": "what-focus-in-search",
+      "probe": "window.__a08.focusedSearch()",
+      "expect": true
+    },
+    {
+      "name": "what-active-summary",
+      "probe": "window.__a08.activeInfo()"
+    },
+    {
+      "name": "type-query",
+      "text": "zzz"
+    },
+    {
+      "name": "query-filtered",
+      "probe": "(() => ({ value: window.__a08.searchValue(), items: window.__a08.itemCount(), empty: window.__a08.hasEmpty() }))()",
+      "expect": {
+        "value": "zzz",
+        "items": 0,
+        "empty": true
+      }
+    },
+    {
+      "name": "backspace-1",
+      "key": "Backspace"
+    },
+    {
+      "name": "backspace-2",
+      "key": "Backspace"
+    },
+    {
+      "name": "backspace-3",
+      "key": "Backspace"
+    },
+    {
+      "name": "query-cleared",
+      "probe": "(() => ({ value: window.__a08.searchValue(), hasItems: window.__a08.itemCount() > 0 }))()",
+      "expect": {
+        "value": "",
+        "hasItems": true
+      }
+    },
+    {
+      "name": "arrow-down",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "arrow-down-2",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "cursor-on-item",
+      "probe": "window.__a08.cursorCount()",
+      "expect": 1
+    },
+    {
+      "name": "enter-pick",
+      "key": "Enter"
+    },
+    {
+      "name": "picked-focus-on-anchor",
+      "probe": "(() => ({ closed: !window.__a08.menuOpen(), isWhat: String(window.__a08.activeInfo().cls || '').includes('ft-row__what'), inDialog: window.__a08.activeInfo().inDialog, changed: window.__a08.whatChanged('.view-editor-body') }))()",
+      "expect": {
+        "closed": true,
+        "isWhat": true,
+        "inDialog": true,
+        "changed": true
+      }
+    },
+    {
+      "name": "tab-next",
+      "key": "Tab"
+    },
+    {
+      "name": "tab-in-row-controls",
+      "probe": "(() => ({ inDialog: window.__a08.activeInfo().inDialog, isWhat: window.__a08.activeInfo().cls === null ? false : String(window.__a08.activeInfo().cls).includes('ft-row__what') }))()",
+      "expect": {
+        "inDialog": true,
+        "isWhat": false
+      }
+    },
+    {
+      "name": "tab-active-summary",
+      "probe": "window.__a08.activeInfo()"
+    },
+    {
+      "name": "open-what-menu-again",
+      "click": ".view-editor-body .ft-row .ft-row__what"
+    },
+    {
+      "name": "what-menu-again",
+      "timeout": 15000,
+      "waitFor": "window.__a08.menuOpen()"
+    },
+    {
+      "name": "escape-closes-menu",
+      "key": "Escape"
+    },
+    {
+      "name": "menu-closed-dialog-alive",
+      "probe": "(() => ({ closed: !window.__a08.menuOpen(), dialog: document.querySelector('.view-editor-body') !== null, dialogs: window.__a08.dialogCount() }))()",
+      "expect": {
+        "closed": true,
+        "dialog": true,
+        "dialogs": 1
+      }
+    },
+    {
+      "name": "open-what-for-id",
+      "click": ".view-editor-body .ft-row .ft-row__what"
+    },
+    {
+      "name": "what-menu-for-id",
+      "timeout": 15000,
+      "waitFor": "window.__a08.menuOpen()"
+    },
+    {
+      "name": "pick-id-operand",
+      "click": ".ft-choice-popover .ft-choice__item[data-key=\"id\"]"
+    },
+    {
+      "name": "operand-id-row",
+      "timeout": 15000,
+      "waitFor": "!window.__a08.menuOpen() && document.querySelector('.view-editor-body .ft-row .ft-row__op') !== null"
+    },
+    {
+      "name": "open-operator-menu",
+      "click": ".view-editor-body .ft-row .ft-row__op"
+    },
+    {
+      "name": "operator-menu-ready",
+      "timeout": 15000,
+      "waitFor": "window.__a08.menuOpen() && document.querySelector('.ft-choice-popover .ft-choice__item[data-key=\"in\"]') !== null"
+    },
+    {
+      "name": "pick-in-operator",
+      "click": ".ft-choice-popover .ft-choice__item[data-key=\"in\"]"
+    },
+    {
+      "name": "subquery-mode-ready",
+      "timeout": 15000,
+      "waitFor": "!window.__a08.menuOpen() && document.querySelectorAll('.view-editor-body .fq-mode button').length >= 2"
+    },
+    {
+      "name": "open-subquery",
+      "expect": "ok",
+      "probe": "window.__a08.openSubquery('.view-editor-body')"
+    },
+    {
+      "name": "subquery-open",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.fq-modal') !== null && window.__a08.dialogCount() === 2"
+    },
+    {
+      "name": "subquery-add-condition",
+      "expect": "ok",
+      "probe": "window.__a08.clickAddCondition('.fq-modal')"
+    },
+    {
+      "name": "subquery-row",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.fq-modal .ft-row').length >= 1"
+    },
+    {
+      "name": "subquery-what",
+      "expect": "ok",
+      "probe": "window.__a08.clickLastWhat('.fq-modal')"
+    },
+    {
+      "name": "subquery-menu-focus",
+      "timeout": 15000,
+      "waitFor": "window.__a08.menuOpen()"
+    },
+    {
+      "name": "subquery-focus-in-search",
+      "probe": "(() => ({ focused: window.__a08.focusedSearch(), dialogs: window.__a08.dialogCount(), inPopover: window.__a08.activeInfo().inPopover }))()",
+      "expect": {
+        "focused": true,
+        "dialogs": 2,
+        "inPopover": true
+      }
+    },
+    {
+      "name": "subquery-escape-menu",
+      "key": "Escape"
+    },
+    {
+      "name": "subquery-menu-closed",
+      "probe": "(() => ({ closed: !window.__a08.menuOpen(), dialog: document.querySelector('.fq-modal') !== null, dialogs: window.__a08.dialogCount() }))()",
+      "expect": {
+        "closed": true,
+        "dialog": true,
+        "dialogs": 2
+      }
+    },
+    {
+      "name": "subquery-tab-kept-in-top",
+      "probe": "(() => { const b=document.querySelector('.fq-modal .ft-add-condition'); if(!b) return 'no-button'; b.focus(); return document.activeElement === b ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "subquery-tab",
+      "key": "Tab"
+    },
+    {
+      "name": "subquery-tab-in-top-dialog",
+      "probe": "window.__a08.topDialogContainsActive()",
+      "expect": true
+    },
+    {
+      "name": "subquery-close",
+      "key": "Escape"
+    },
+    {
+      "name": "subquery-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.fq-modal') === null && window.__a08.dialogCount() === 1"
+    },
+    {
+      "name": "date-what-open",
+      "click": ".view-editor-body .ft-row .ft-row__what"
+    },
+    {
+      "name": "date-what-menu",
+      "timeout": 15000,
+      "waitFor": "window.__a08.menuOpen() && window.__a08.searchValue() !== null"
+    },
+    {
+      "name": "date-type-query",
+      "text": "Стенд"
+    },
+    {
+      "name": "date-query-filtered",
+      "probe": "(() => ({ value: window.__a08.searchValue(), items: window.__a08.itemCount() }))()",
+      "expect": {
+        "value": "Стенд",
+        "items": 1
+      }
+    },
+    {
+      "name": "date-pick-property",
+      "click": ".ft-choice-popover .ft-choice__item"
+    },
+    {
+      "name": "date-row-ready",
+      "timeout": 15000,
+      "waitFor": "!window.__a08.menuOpen() && document.querySelector(\".view-editor-body .ft-row .ft-row__op\") !== null"
+    },
+    {
+      "name": "date-operator-open",
+      "click": ".view-editor-body .ft-row .ft-row__op"
+    },
+    {
+      "name": "date-operator-menu",
+      "timeout": 15000,
+      "waitFor": "window.__a08.menuOpen() && document.querySelector('.ft-choice-popover .ft-choice__item[data-key=\"between\"]') !== null"
+    },
+    {
+      "name": "periods-open",
+      "click": ".ft-choice-popover .ft-choice__item[data-key=\"between\"]"
+    },
+    {
+      "name": "periods-submenu",
+      "timeout": 15000,
+      "waitFor": "window.__a08.menuOpen() && window.__a08.itemCount() === 13"
+    },
+    {
+      "name": "periods-pick-current-day",
+      "click": ".ft-choice-popover .ft-choice__item[data-key=\"period:current:day\"]"
+    },
+    {
+      "name": "period-applied",
+      "probe": "(() => ({ closed: !window.__a08.menuOpen(), bounds: document.querySelectorAll(\".view-editor-body .ft-row [data-bound]\").length }))()",
+      "expect": {
+        "closed": true,
+        "bounds": 2
+      }
+    },
+    {
+      "name": "sort-menu-open",
+      "click": ".view-editor-body .fs-add"
+    },
+    {
+      "name": "sort-menu-ready",
+      "timeout": 15000,
+      "waitFor": "window.__a08.menuOpen() && window.__a08.itemCount() > 0"
+    },
+    {
+      "name": "sort-pick-first",
+      "click": ".ft-choice-popover .ft-choice__item"
+    },
+    {
+      "name": "sort-chip-added",
+      "timeout": 15000,
+      "waitFor": "!window.__a08.menuOpen() && document.querySelectorAll('.view-editor-body .fs-chip').length >= 1"
+    },
+    {
+      "name": "sort-tab",
+      "key": "Tab"
+    },
+    {
+      "name": "sort-tab-in-dialog",
+      "probe": "window.__a08.topDialogContainsActive()",
+      "expect": true
+    },
+    {
+      "name": "connector-menu",
+      "expect": "ok",
+      "probe": "(() => { const b=document.querySelector('.view-editor-body .ft-group[data-path=\"\"] .ft-group__connector'); if(!b) return 'no-connector'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "connector-menu-ready",
+      "timeout": 15000,
+      "waitFor": "window.__a08.menuOpen() && document.querySelector('.ft-choice-popover .ft-choice__item[data-key=\"or\"]') !== null"
+    },
+    {
+      "name": "connector-pick-or",
+      "click": ".ft-choice-popover .ft-choice__item[data-key=\"or\"]"
+    },
+    {
+      "name": "connector-or-applied",
+      "probe": "(() => ({ closed: !window.__a08.menuOpen(), op: document.querySelector('.view-editor-body .ft-group[data-path=\"\"]')?.dataset.op ?? null }))()",
+      "expect": {
+        "closed": true,
+        "op": "or"
+      }
+    },
+    {
+      "name": "close-dialog-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "dirty-confirm",
+      "timeout": 15000,
+      "waitFor": "window.__a08.dialogCount() === 2"
+    },
+    {
+      "name": "dirty-discard",
+      "expect": "ok",
+      "probe": "window.__a08.clickFooterByText(\"{{text:discard}}\")"
+    },
+    {
+      "name": "dialog-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.view-editor-body') === null && window.__a08.dialogCount() === 0"
+    },
+    {
+      "name": "structures-tab",
+      "expect": "ok",
+      "probe": "window.__a08.clickViewTab(1)"
+    },
+    {
+      "name": "structures-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.st-filter .fe .ft-group') !== null"
+    },
+    {
+      "name": "structures-add-condition",
+      "expect": "ok",
+      "probe": "window.__a08.clickAddCondition('.st-filter')"
+    },
+    {
+      "name": "structures-row",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.st-filter .ft-row').length >= 1"
+    },
+    {
+      "name": "structures-what",
+      "expect": "ok",
+      "probe": "window.__a08.clickLastWhat('.st-filter')"
+    },
+    {
+      "name": "structures-menu-ready",
+      "timeout": 15000,
+      "waitFor": "window.__a08.menuOpen() && window.__a08.searchValue() !== null"
+    },
+    {
+      "name": "structures-focus-in-search",
+      "probe": "window.__a08.focusedSearch()",
+      "expect": true
+    },
+    {
+      "name": "structures-type-query",
+      "text": "zzz"
+    },
+    {
+      "name": "structures-query-filtered",
+      "probe": "(() => ({ value: window.__a08.searchValue(), items: window.__a08.itemCount() }))()",
+      "expect": {
+        "value": "zzz",
+        "items": 0
+      }
+    },
+    {
+      "name": "structures-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "structures-menu-closed",
+      "probe": "!window.__a08.menuOpen()",
+      "expect": true
+    },
+    {
+      "name": "diary-tab",
+      "expect": "ok",
+      "probe": "window.__a08.clickViewTab(2)"
+    },
+    {
+      "name": "diary-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.chron-filter .fe .ft-group') !== null"
+    },
+    {
+      "name": "diary-add-condition",
+      "expect": "ok",
+      "probe": "window.__a08.clickAddCondition('.chron-filter')"
+    },
+    {
+      "name": "diary-row",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.chron-filter .ft-row').length >= 1"
+    },
+    {
+      "name": "diary-what",
+      "expect": "ok",
+      "probe": "window.__a08.clickLastWhat('.chron-filter')"
+    },
+    {
+      "name": "diary-menu-ready",
+      "timeout": 15000,
+      "waitFor": "window.__a08.menuOpen() && window.__a08.searchValue() !== null"
+    },
+    {
+      "name": "diary-focus-in-search",
+      "probe": "window.__a08.focusedSearch()",
+      "expect": true
+    },
+    {
+      "name": "diary-type-query",
+      "text": "zzz"
+    },
+    {
+      "name": "diary-query-filtered",
+      "probe": "(() => ({ value: window.__a08.searchValue(), items: window.__a08.itemCount() }))()",
+      "expect": {
+        "value": "zzz",
+        "items": 0
+      }
+    },
+    {
+      "name": "diary-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "diary-menu-closed",
+      "probe": "!window.__a08.menuOpen()",
+      "expect": true
+    }
+  ]
+}

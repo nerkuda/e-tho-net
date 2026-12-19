@@ -45,6 +45,7 @@ import { binding, defineKeyContext, pushKeyContext } from '../lib/keymap.js';
 import { colorField } from '../lib/ui/color-field.js';
 import { fieldInput, fieldRow, fieldTextarea } from '../lib/ui/field.js';
 import { emptyState, errorState, loadingState } from '../lib/ui/empty-state.js';
+import { createListNav, type ListNavHandle } from '../lib/ui/list.js';
 import { reconcileKeyed } from '../lib/ui/keyed-list.js';
 import {
   defaultLayerColors,
@@ -173,7 +174,7 @@ export function buildLayerMenuItems(networkId: string, layers: Layer[]): MenuIte
   }
   if (current !== undefined && !current.is_base) {
     const targetTitle =
-      layers.find((l) => l.id === current.parent_id)?.title ?? t('layers.menu.baseTo');
+      layers.find((l) => l.id === current.parent_id)?.title ?? t('layers.menu.base');
     items.push(MENU_SEPARATOR);
     items.push(
       menuAction(t('layers.menu.diff', targetTitle), () =>
@@ -622,7 +623,7 @@ function openMergeLayerDialog(networkId: string, layerId: string): void {
   const layer = store.state.layers.find((l) => l.id === layerId);
   if (layer === undefined) return;
   const targetTitle =
-    store.state.layers.find((l) => l.id === layer.parent_id)?.title ?? t('layerMerge.base');
+    store.state.layers.find((l) => l.id === layer.parent_id)?.title ?? t('layers.menu.base');
 
   const body = div('form-stack');
   const hint = div('layer-hint');
@@ -746,6 +747,52 @@ export async function openDiffDialog(networkId: string, layerId: string): Promis
     }
   };
 
+  /** Живые строки-«кнопки» по ключу: Tab-стопы и каретка roving-списка. */
+  let diffRowNodeByKey = new Map<string, HTMLElement>();
+  let diffList: ListNavHandle<DiffRow> | null = null;
+
+  /** Видимые кликабельные строки в порядке DOM (порядок ↑/↓ списка). */
+  const diffRovingEntries = (): DiffRow[] => {
+    const out: DiffRow[] = [];
+    for (const node of Array.from(
+      listHost.querySelectorAll<HTMLElement>('.diff-row-thought'),
+    )) {
+      const entry = diffRowOpeners.get(node);
+      if (entry !== undefined) out.push(entry.row);
+    }
+    return out;
+  };
+
+  const highlightDiffRow = (entry: DiffRow | null): void => {
+    for (const [key, node] of diffRowNodeByKey) {
+      if (entry !== null && entry.key === key) node.classList.add('is-current');
+      else node.classList.remove('is-current');
+    }
+  };
+
+  // Список отличий — одна остановка Tab (стандарт 6136196f, задача 9ccc567b):
+  // roving-каретка по кликабельным строкам, DOM-фокус следует за ней, ↑/↓ и
+  // Home/End/PgUp/PgDn — правила общего ядра через фасад списка. Enter/Space
+  // по-прежнему открывают постраничный дифф существующим контекстом
+  // `layers-diff-row` (у фасада нет `onActivate`, событие доходит до него).
+  diffList = createListNav<DiffRow>(listHost, {
+    entries: diffRovingEntries,
+    tokenOf: (entry) => entry.key,
+    elementOf: (entry) => diffRowNodeByKey.get(entry.key) ?? null,
+    targetOf: (entry) => diffRowNodeByKey.get(entry.key) ?? null,
+    applyHighlight: highlightDiffRow,
+    onClick: (target) => {
+      const rowEl = target.classList?.contains('diff-row-thought') === true
+        ? target
+        : target.closest<HTMLElement>('.diff-row-thought');
+      if (rowEl === null || rowEl === undefined) return;
+      const opened = diffRowOpeners.get(rowEl);
+      // Каретка следует за кликом; фокус не переносим — клик уже открывает
+      // постраничный дифф, и его диалог сам ставит фокус.
+      if (opened !== undefined) diffList?.setCurrent(opened.row, { activate: true });
+    },
+  });
+
   const renderRows = (): void => {
     reconcileKeyed(listHost, buildDiffRenderItems(rows, counts), {
       key: (item) => item.key,
@@ -754,6 +801,15 @@ export async function openDiffDialog(networkId: string, layerId: string): Promis
         item.kind === 'header' ? diffHeaderNode(item) : diffRowNode(item.row, openThought),
       update: () => undefined,
     });
+    // Карта живых строк для каретки: дозагрузка дописывает новые.
+    diffRowNodeByKey = new Map();
+    for (const node of Array.from(
+      listHost.querySelectorAll<HTMLElement>('.diff-row-thought'),
+    )) {
+      const entry = diffRowOpeners.get(node);
+      if (entry !== undefined) diffRowNodeByKey.set(entry.row.key, node);
+    }
+    diffList?.refresh();
   };
 
   const maybeFill = (): void => {
@@ -831,6 +887,8 @@ export async function openDiffDialog(networkId: string, layerId: string): Promis
       }
       releaseDiffContext?.();
       releaseDiffContext = null;
+      diffList?.destroy();
+      diffList = null;
     },
   });
 }
@@ -881,12 +939,12 @@ function diffRowNode(row: DiffRow, onOpen: (row: DiffRow) => void): HTMLElement 
   if (row.thoughtId !== null) {
     node.classList.add('diff-row-thought');
     node.setAttribute('role', 'button');
-    node.tabIndex = 0;
     node.title = t('layers.showPostrochnyyDiff');
     node.addEventListener('click', () => onOpen(row));
     // Клавиатура строки — через общеклиентский диспетчер (ADR b420b08c,
     // задача fd3d84f4): открыватель привязан к узлу, клавиши разбирает
-    // делегированный контекст списка.
+    // делегированный контекст списка. Tab-стоп строки ведёт roving-каретка
+    // списка (`openDiffDialog`), поэтому своего `tabIndex` у строки нет.
     diffRowOpeners.set(node, { row, onOpen });
   }
   return node;

@@ -1,0 +1,291 @@
+{
+  "name": "10f61d81-zone-bulk-large",
+  "description": "GUI-стенд задачи 10f61d81 (сценарий 4e226f47 «Зона: большая зона и отбор», версия 0.17.2). Фикстура: у фокуса 120 потомков (> страниц зоны и отбора) и два внетиповых отбора — «ZoneBulkChildren» (120, две страницы прогона 100+20) и «ZoneBulkParents» (1, HOME). Стенд задерживает прогоны «ZoneBulkChildren» на 1500 мс (--delay-seed-rule '1500:zonebulkchildren'). Проверки: (1) в ОБЫЧНОЙ зоне «Добавить все» собирает все 120 потомков (три страницы зоны) и уведомляет числом, «Удалить все» снимает 120; (2) «Добавить все» в режиме отбора догружает ВСЕ страницы прогона (120) и во время сбора пункт недоступен; (3) повторный пункт недоступен, выделение не меняется; (4) «Удалить все» убирает только мысли зоны (120), уведомление с числом; (5) после смены отбора на «ZoneBulkParents» команда берёт результат отбора (1), а не 120 сырых потомков. Пункты находятся по позиции перед подменю «Сортировка» — сценарий не зависит от языка. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.10f61d81-zone-bulk-large.scenario.json --scenario-seed client/scripts/ui-probe.10f61d81-zone-bulk-seed.mjs --scenario-seed-arg --mode --scenario-seed-arg large --delay-seed-rule '1500:zonebulkchildren'",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "install-error-collectors",
+      "eval": "(() => { window.__errs = []; window.addEventListener('error', (e) => { window.__errs.push('error: ' + (e.message || (e.error && e.error.message) || 'unknown')); }); window.addEventListener('unhandledrejection', (e) => { const r = e.reason; window.__errs.push('rejection: ' + ((r && r.message) || String(r))); }); return true; })()"
+    },
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.canvas') !== null && document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "seeded-cloud-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "focus-seeded-thought",
+      "eval": "(() => { const cloud = document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]'); if (cloud === null) return 'no-cloud'; cloud.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, button: 0, clickCount: 2 })); return 'ok'; })()"
+    },
+    {
+      "name": "big-zone-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.zone-count[data-dir=\"children\"]')?.textContent === String({{children}}) && document.querySelectorAll('.zone-children .cloud').length > 0"
+    },
+    {
+      "name": "normal-zone-menu",
+      "probe": {
+        "name": "normalZoneMenu",
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-children'); zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')), total: (document.querySelector('.zone-count[data-dir=\"children\"]')?.textContent ?? '') }; })()"
+      },
+      "expect": {
+        "disabled": [
+          false,
+          true
+        ],
+        "total": "120"
+      }
+    },
+    {
+      "name": "click-add-all-normal",
+      "eval": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); if (sortIndex < 2) return 'no-bulk'; rows[sortIndex - 2].click(); return 'ok'; })()"
+    },
+    {
+      "name": "normal-added-all",
+      "timeout": 90000,
+      "waitFor": "document.querySelectorAll('[data-selection-id]').length === {{children}} && (document.querySelector('.selection-title')?.textContent ?? '').match(/\\d+/)?.[0] === String({{children}})"
+    },
+    {
+      "name": "normal-added-notice",
+      "probe": {
+        "name": "normalAddedNotice",
+        "expression": "(() => ({ selection: document.querySelectorAll('[data-selection-id]').length, status: (document.querySelector('.sb-message')?.textContent ?? '').match(/\\d+/)?.[0] ?? null, focusInSelection: [...document.querySelectorAll('[data-selection-id]')].some((row) => row.dataset.selectionId === '{{thoughtId}}'), errors: window.__errs }))()"
+      },
+      "expect": {
+        "selection": 120,
+        "status": "120",
+        "focusInSelection": false,
+        "errors": []
+      }
+    },
+    {
+      "name": "normal-menu-after-add",
+      "probe": {
+        "name": "normalMenuAfterAdd",
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-children'); zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')) }; })()"
+      },
+      "expect": {
+        "disabled": [
+          true,
+          false
+        ]
+      }
+    },
+    {
+      "name": "click-remove-all-normal",
+      "eval": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); if (sortIndex < 2) return 'no-bulk'; rows[sortIndex - 1].click(); return 'ok'; })()"
+    },
+    {
+      "name": "normal-removed-all",
+      "timeout": 90000,
+      "waitFor": "document.querySelectorAll('[data-selection-id]').length === 0"
+    },
+    {
+      "name": "normal-removed-notice",
+      "probe": {
+        "name": "normalRemovedNotice",
+        "expression": "(() => ({ selection: document.querySelectorAll('[data-selection-id]').length, status: (document.querySelector('.sb-message')?.textContent ?? '').match(/\\d+/)?.[0] ?? null, errors: window.__errs }))()"
+      },
+      "expect": {
+        "selection": 0,
+        "status": "120",
+        "errors": []
+      }
+    },
+    {
+      "name": "close-normal-menu",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "strip-ready",
+      "timeout": 60000,
+      "waitFor": "[...document.querySelectorAll('.canvas-filter-strip-btn')].some((e) => (e.textContent || '').trim() === 'ZoneBulkChildren') && [...document.querySelectorAll('.canvas-filter-strip-btn')].some((e) => (e.textContent || '').trim() === 'ZoneBulkParents')"
+    },
+    {
+      "name": "click-view-children",
+      "probe": "(() => { const btn = [...document.querySelectorAll('.canvas-filter-strip-btn')].find((e) => (e.textContent || '').trim() === 'ZoneBulkChildren'); if (btn === undefined) return 'no-btn'; btn.click(); return 'ok'; })()"
+    },
+    {
+      "name": "view-children-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.zone-children')?.dataset.viewResult === 'normal' && document.querySelectorAll('.zone-children .cloud').length > 0 && document.querySelector('.zone-count[data-dir=\"children\"]')?.textContent === '120'"
+    },
+    {
+      "name": "view-menu-before-add",
+      "probe": {
+        "name": "viewMenuBeforeAdd",
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-children'); zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { sortDisabled: rows[sortIndex]?.classList.contains('menu-item-disabled') ?? null, disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')) }; })()"
+      },
+      "expect": {
+        "sortDisabled": true,
+        "disabled": [
+          false,
+          true
+        ]
+      }
+    },
+    {
+      "name": "click-add-all-view",
+      "eval": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); if (sortIndex < 2) return 'no-bulk'; rows[sortIndex - 2].click(); return 'ok'; })()"
+    },
+    {
+      "name": "menu-during-collect",
+      "probe": {
+        "name": "menuDuringCollect",
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-children'); zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')), selection: document.querySelectorAll('[data-selection-id]').length }; })()"
+      },
+      "expect": {
+        "disabled": [
+          true,
+          true
+        ],
+        "selection": 0
+      }
+    },
+    {
+      "name": "close-during-menu",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "view-added-all",
+      "timeout": 90000,
+      "waitFor": "document.querySelectorAll('[data-selection-id]').length === 120 && (document.querySelector('.selection-title')?.textContent ?? '').match(/\\d+/)?.[0] === '120'"
+    },
+    {
+      "name": "view-added-notice",
+      "probe": {
+        "name": "viewAddedNotice",
+        "expression": "(() => ({ selection: document.querySelectorAll('[data-selection-id]').length, status: (document.querySelector('.sb-message')?.textContent ?? '').match(/\\d+/)?.[0] ?? null, focusInSelection: [...document.querySelectorAll('[data-selection-id]')].some((row) => row.dataset.selectionId === '{{thoughtId}}'), errors: window.__errs }))()"
+      },
+      "expect": {
+        "selection": 120,
+        "status": "120",
+        "focusInSelection": false,
+        "errors": []
+      }
+    },
+    {
+      "name": "view-menu-after-add",
+      "probe": {
+        "name": "viewMenuAfterAdd",
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-children'); zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')) }; })()"
+      },
+      "expect": {
+        "disabled": [
+          true,
+          false
+        ]
+      }
+    },
+    {
+      "name": "click-remove-all-view",
+      "eval": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); if (sortIndex < 2) return 'no-bulk'; rows[sortIndex - 1].click(); return 'ok'; })()"
+    },
+    {
+      "name": "view-removed-all",
+      "timeout": 90000,
+      "waitFor": "document.querySelectorAll('[data-selection-id]').length === 0"
+    },
+    {
+      "name": "view-removed-notice",
+      "probe": {
+        "name": "viewRemovedNotice",
+        "expression": "(() => ({ selection: document.querySelectorAll('[data-selection-id]').length, status: (document.querySelector('.sb-message')?.textContent ?? '').match(/\\d+/)?.[0] ?? null, errors: window.__errs }))()"
+      },
+      "expect": {
+        "selection": 0,
+        "status": "120",
+        "errors": []
+      }
+    },
+    {
+      "name": "click-view-parents",
+      "probe": "(() => { const btn = [...document.querySelectorAll('.canvas-filter-strip-btn')].find((e) => (e.textContent || '').trim() === 'ZoneBulkParents'); if (btn === undefined) return 'no-btn'; btn.click(); return 'ok'; })()"
+    },
+    {
+      "name": "view-parents-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.zone-children')?.dataset.viewResult === 'normal' && document.querySelectorAll('.zone-children .cloud').length === 1 && document.querySelector('.zone-count[data-dir=\"children\"]')?.textContent === '1'"
+    },
+    {
+      "name": "view-parents-menu",
+      "probe": {
+        "name": "viewParentsMenu",
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-children'); zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')) }; })()"
+      },
+      "expect": {
+        "disabled": [
+          false,
+          true
+        ]
+      }
+    },
+    {
+      "name": "click-add-all-parents",
+      "eval": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); if (sortIndex < 2) return 'no-bulk'; rows[sortIndex - 2].click(); return 'ok'; })()"
+    },
+    {
+      "name": "parents-view-added",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('[data-selection-id]').length === 1"
+    },
+    {
+      "name": "parents-view-notice",
+      "probe": {
+        "name": "parentsViewNotice",
+        "expression": "(() => ({ selection: document.querySelectorAll('[data-selection-id]').length, status: (document.querySelector('.sb-message')?.textContent ?? '').match(/\\d+/)?.[0] ?? null, errors: window.__errs }))()"
+      },
+      "expect": {
+        "selection": 1,
+        "status": "1",
+        "errors": []
+      }
+    }
+  ]
+}

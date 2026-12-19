@@ -5,6 +5,11 @@
  * а эффективный статус активной сети читается только через `getRtStatus`
  * (прямое чтение `state.rtStatus` в потребителях разъезжается с per-network
  * картой — «зелёный не там»).
+ *
+ * Дополнительно (задача b56fe330): индикатор масштаба карты живёт в строке
+ * поиска карты сразу справа от кнопки фильтра типов связей и отсутствует в
+ * статус-баре и его правой event-area. Прежний контракт
+ * `statusbar.append(zoomLabel, …)` отменён — проверка переведена на новый.
  */
 
 import assert from 'node:assert/strict';
@@ -25,6 +30,56 @@ const ALL_STATUSES: RtStatus[] = [
   'offline',
   'suspect',
 ];
+
+/**
+ * Нарушения размещения индикатора масштаба карты (задача b56fe330).
+ *
+ * Контракт: индикатор — третий элемент строки поиска карты, сразу справа от
+ * кнопки фильтра типов связей (`поле → фильтр → масштаб`); в статус-баре и в
+ * правой event-area его нет. До задачи он жил в статус-баре первым слева и был
+ * виден на всех экранах.
+ *
+ * Вызов `searchRow.append` обязан быть РОВНО ОДИН: второй вызов добавил бы
+ * строке четвёртого ребёнка и сдвинул контракт, оставаясь вне проверки
+ * порядка. Поэтому считаются все вызовы (`matchAll`), а аргументы читаются
+ * у единственного — иначе второй append проходил бы зелёным (блокер приёмки
+ * 39ad1183).
+ */
+function zoomPlacementViolations(source: string): string[] {
+  const out: string[] = [];
+  if (!/const zoomLabel = span\('', 'search-row-zoom'\);/.test(source)) {
+    out.push('индикатор масштаба не создан в строке поиска (класс search-row-zoom)');
+  }
+  const rows = [...source.matchAll(/searchRow\.append\(([^;]*)\);/g)];
+  if (rows.length === 0) {
+    out.push('нет вызова searchRow.append(...)');
+  } else if (rows.length > 1) {
+    out.push(`вызовов searchRow.append(...) ${rows.length} вместо одного`);
+  } else {
+    const args = rows[0]![1]!
+      .split(',')
+      .map((arg) => arg.trim())
+      .filter((arg) => arg.length > 0);
+    if (args.length !== 3) {
+      out.push(`в строке поиска ${args.length} элемента(ов) вместо трёх`);
+    }
+    if (args[0] !== 'searchInput') out.push('первым в строке поиска идёт не поле поиска');
+    if (args[1] === 'zoomLabel') out.push('индикатор масштаба стоит перед кнопкой фильтра');
+    else if (!(args[1] ?? '').includes('bindSearchRowLinkFilter')) {
+      out.push('второй в строке поиска — не кнопка фильтра типов связей');
+    }
+    if (args[2] !== 'zoomLabel') {
+      out.push('индикатор масштаба не стоит сразу после кнопки фильтра');
+    }
+  }
+  if (/statusbar\.append\([^;]*zoomLabel/.test(source)) {
+    out.push('индикатор масштаба вернулся в статус-бар');
+  }
+  if (/eventArea\.append\([^;]*zoomLabel/.test(source)) {
+    out.push('индикатор масштаба попал в event-area');
+  }
+  return out;
+}
 
 describe('guard: статусы realtime-соединения', () => {
   it('каждому RtStatus соответствует цвет, непустая подпись и тултип', () => {
@@ -116,10 +171,14 @@ describe('guard: статусы realtime-соединения', () => {
     assert.match(workspace, /eventArea\.append\(sbStatus, sbMessage, countsLabel, eventLabel\)/);
     assert.match(workspace, /mountStatusMessage\(sbMessage\)/);
     assert.match(workspace, /onWorkspaceTeardown\(unmountStatusMessage\)/);
+    // Индикатор масштаба карты в статус-баре больше не живёт (задача
+    // b56fe330): строка начинается с истории посещений. Его новый адрес —
+    // строка поиска карты; контракт места проверяет отдельный кейс ниже.
     assert.match(
       workspace,
-      /statusbar\.append\(\s*zoomLabel,\s*historyHost,\s*eventAreaResizer,\s*eventArea,\s*conflictHost,?\s*\)/,
+      /statusbar\.append\(historyHost, eventAreaResizer, eventArea, conflictHost\)/,
     );
+    assert.doesNotMatch(workspace, /statusbar\.append\([^;]*zoomLabel/);
     assert.doesNotMatch(workspace, /sb-readonly/);
     assert.doesNotMatch(workspace, /isReadOnlyStatus/);
     const layout = fs.readFileSync(
@@ -132,6 +191,104 @@ describe('guard: статусы realtime-соединения', () => {
       'utf8',
     );
     assert.doesNotMatch(dictionary, /'realtime\.readOnly'/);
+  });
+
+  it('индикатор масштаба — в строке поиска после воронки, не в статус-баре (b56fe330)', () => {
+    const workspace = fs.readFileSync(
+      path.join(RENDERER_ROOT, 'screens', 'workspace.ts'),
+      'utf8',
+    );
+    assert.deepEqual(
+      zoomPlacementViolations(workspace),
+      [],
+      'новый контракт строки поиска нарушен',
+    );
+
+    // Самопроверка сторожа (стандарт мутаций): каждый возврат к прежнему
+    // размещению обязан краснеть, чтобы кейс не был «вакуумно зелёным».
+    const clean = [
+      "const zoomLabel = span('', 'search-row-zoom');",
+      'const searchRow = div(\'search-row\');',
+      'searchRow.append(searchInput, bindSearchRowLinkFilter(), zoomLabel);',
+    ].join('\n');
+    const cases: Array<{ name: string; source: string; violations: string[] }> = [
+      { name: 'чистый контроль', source: clean, violations: [] },
+      {
+        name: 'индикатор вернулся в статус-бар',
+        source: `${clean}\nstatusbar.append(zoomLabel, historyHost, eventAreaResizer, eventArea, conflictHost);`,
+        violations: ['индикатор масштаба вернулся в статус-бар'],
+      },
+      {
+        name: 'индикатор переставлен перед кнопкой фильтра',
+        source: [
+          "const zoomLabel = span('', 'search-row-zoom');",
+          "const searchRow = div('search-row');",
+          'searchRow.append(searchInput, zoomLabel, bindSearchRowLinkFilter());',
+        ].join('\n'),
+        violations: [
+          'индикатор масштаба стоит перед кнопкой фильтра',
+          'индикатор масштаба не стоит сразу после кнопки фильтра',
+        ],
+      },
+      {
+        name: 'индикатор выпал из строки поиска',
+        source: [
+          "const zoomLabel = span('', 'search-row-zoom');",
+          "const searchRow = div('search-row');",
+          'searchRow.append(searchInput, bindSearchRowLinkFilter());',
+        ].join('\n'),
+        violations: [
+          'в строке поиска 2 элемента(ов) вместо трёх',
+          'индикатор масштаба не стоит сразу после кнопки фильтра',
+        ],
+      },
+      {
+        name: 'индикатор попал в правую event-area',
+        source: `${clean}\neventArea.append(sbStatus, zoomLabel, countsLabel, eventLabel);`,
+        violations: ['индикатор масштаба попал в event-area'],
+      },
+      {
+        name: 'индикатор остался со старым классом статус-бара',
+        source: clean.replace('search-row-zoom', 'sb-item sb-zoom'),
+        violations: ['индикатор масштаба не создан в строке поиска (класс search-row-zoom)'],
+      },
+      {
+        // Блокер приёмки 39ad1183: прежний `source.match` видел только первый
+        // append, и второй вызов добавлял строке четвёртого ребёнка зелёным.
+        name: 'второй searchRow.append добавляет четвёртого ребёнка',
+        source: `${clean}\nsearchRow.append(span('', 'search-row-extra'));`,
+        violations: ['вызовов searchRow.append(...) 2 вместо одного'],
+      },
+      {
+        name: 'вызова searchRow.append нет вовсе',
+        source: [
+          "const zoomLabel = span('', 'search-row-zoom');",
+          "const searchRow = div('search-row');",
+        ].join('\n'),
+        violations: ['нет вызова searchRow.append(...)'],
+      },
+      {
+        name: 'первым в строке поиска идёт не поле поиска',
+        source: [
+          "const zoomLabel = span('', 'search-row-zoom');",
+          "const searchRow = div('search-row');",
+          'searchRow.append(searchField, bindSearchRowLinkFilter(), zoomLabel);',
+        ].join('\n'),
+        violations: ['первым в строке поиска идёт не поле поиска'],
+      },
+      {
+        name: 'второй аргумент — не кнопка фильтра типов связей',
+        source: [
+          "const zoomLabel = span('', 'search-row-zoom');",
+          "const searchRow = div('search-row');",
+          'searchRow.append(searchInput, someButton, zoomLabel);',
+        ].join('\n'),
+        violations: ['второй в строке поиска — не кнопка фильтра типов связей'],
+      },
+    ];
+    for (const item of cases) {
+      assert.deepEqual(zoomPlacementViolations(item.source), item.violations, item.name);
+    }
   });
 
   it('эффективный статус читается только через getRtStatus', () => {

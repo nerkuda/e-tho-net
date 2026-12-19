@@ -282,6 +282,49 @@ describe('guard: списки операторов темы гайда = рее�
       assert.ok(topic.body_md.includes(`\`${kind}\``), `справка обязана описывать ${kind}`);
     }
   });
+
+  it('thoughts.query: режимы `mode` документированы по словарю FILTER_AST_HIERARCHY_MODES (ad129d4c)', async () => {
+    const shared = await import('@etn/shared');
+    const topic = GUIDE_TOPICS_BY_NAME.get('thoughts.query');
+    assert.ok(topic !== undefined);
+    const section = operandSection(topic.body_md, '### Hierarchy modes');
+    // Паритет словаря режимов: каждый режим константы назван в справке (в
+    // кавычках — так wire-значения читает MCP-исполнитель).
+    for (const mode of shared.FILTER_AST_HIERARCHY_MODES) {
+      assert.ok(section.includes(`"${mode}"`), `справка обязана называть режим ${mode}`);
+    }
+    // Поле набора третьего режима и обе его формы. `all` проверяется вместе с
+    // фигурными скобками: голая подстрока совпадает с «all live edges»/«All
+    // modes» и не удерживает буллет `{ "all": true }` (замечание приёмки).
+    for (const token of ['link_types', 'type_ids', 'include_untyped']) {
+      assert.ok(section.includes(token), `справка обязана описывать ${token}`);
+    }
+    assert.ok(
+      section.includes('{ "all": true }'),
+      'справка обязана описывать форму { "all": true } целиком (эквивалент all_links)',
+    );
+    // Отказ относится ТОЛЬКО к `link_types`: `structural`/`all_links` у
+    // `type`/`link_type` молча не применяются (ad129d4c), поэтому общая
+    // формулировка «the mode is rejected» читалась бы как отказ любого режима
+    // (замечание приёмки).
+    assert.ok(
+      section.includes('`mode: "link_types"` is rejected with `VALIDATION_ERROR`'),
+      'справка обязана ограничивать отказ режимом link_types',
+    );
+    assert.ok(
+      !section.includes('the mode is rejected with `VALIDATION_ERROR`'),
+      'общая формулировка «the mode is rejected» неверна: structural/all_links у type/link_type не отвергаются',
+    );
+    assert.ok(
+      section.includes('For the "Type"/"Link type" operands `link_types` is not applicable'),
+      'справка обязана называть неприменимость именно link_types у type/link_type',
+    );
+    // `mode`/`link_types` описаны ВНЕ секции операндов: иначе сторож паритета
+    // прочтёт их как операнды вне профиля.
+    const operands = operandSection(topic.body_md, 'Operands (`entity.kind`)');
+    assert.ok(!/^-\s+`mode`/m.test(operands), '`mode` — параметр листа, не операнд');
+    assert.ok(!/^-\s+`link_types`/m.test(operands), '`link_types` — параметр листа, не операнд');
+  });
 });
 
 // ---------------------------------------------------------------------------

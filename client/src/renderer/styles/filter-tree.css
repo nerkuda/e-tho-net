@@ -153,8 +153,11 @@
   min-width: 0;
 }
 
-/* Строка достижима фокусом: без мыши условие/группу переносят Alt+↑/↓/←/→. */
-.ft-item:focus-visible {
+/* Строка — каретка дерева (стандарт 6136196f): фокус на самой строке и вход
+ * в её контролы (Enter) показывают одно и то же место — `is-current`. Без
+ * мыши условие/группу переносят Alt+↑/↓/←/→. */
+.ft-item:focus-visible,
+.ft-item.is-current {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
   border-radius: var(--radius-s);
@@ -386,6 +389,50 @@
 .ft-row .ui-segmented .ui-btn--ghost {
   padding: calc(var(--control-pad-y) / 2) calc(var(--space-5) / 2);
   font-size: 0.84em;
+}
+
+/*
+ * Режим «в иерархии» по выбранным типам связей (требование ad129d4c, задача
+ * 98d81a46, ADR 421dc47d п.13): переключатель трёх режимов и — в третьем —
+ * поле набора типов стоят колонкой под видом значения. Чип-поле набора
+ * получает ширину колонки значения, как чип-поля перечислений выше; жёлтая
+ * диагностика пустого набора — внутри блока, под флажками.
+ */
+.fv-hierarchy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+  min-width: 0;
+}
+
+.ft-row__value .fv:has(> .fv-hierarchy) {
+  align-self: stretch;
+  min-width: 0;
+}
+
+.fv-linktypes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+  min-width: 0;
+}
+
+.fv-linktypes .entity-chip-field,
+.fv-linktypes .link-value-wrap {
+  width: 100%;
+  min-width: 0;
+}
+
+.fv-linktypes .entity-chip-input {
+  flex: 1 1 60px;
+  min-width: 0;
+}
+
+.fv-linktypes__diagnostic {
+  color: var(--warn-strong);
+  font-size: var(--font-size-2xs);
 }
 
 /* Области «Найти слова» — чекбоксы В ОДНУ СТРОКУ (требование заказчика

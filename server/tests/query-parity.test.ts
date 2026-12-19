@@ -482,6 +482,61 @@ describe(
       }
     });
 
+    // РЕГРЕССИЯ a9bf5bb5: при явном снятии обоих умолчаний видимости
+    // (`show_inactive` + `trashed`) фильтр не даёт ни одного листа AST —
+    // поддерево `parent_ids` обязано остаться критерием запроса. До фикса
+    // (b33f7c06, ошибка de30602c) REST отдавал всю сеть.
+    it('REST parent_ids + show_inactive + trashed: поддерево не теряется при пустом наборе критериев (ошибка a9bf5bb5)', async () => {
+      const restCtx = await buildRestContext();
+      try {
+        const ndb = restCtx.ndb;
+        const scene = insertThought(ndb, 'Сцена отбора');
+        const live = insertThought(ndb, 'Живая мысль сцены');
+        const inactive = insertThought(ndb, 'Неактуальная мысль сцены', { active: 0 });
+        const trashed = insertThought(ndb, 'Помеченная мысль сцены');
+        ndb.prepare('UPDATE thoughts SET marked_for_deletion = 1 WHERE id = ?').run(trashed);
+        const foreign = insertThought(ndb, 'Мысль вне сцены');
+        insertLink(ndb, scene, live);
+        insertLink(ndb, scene, inactive);
+        insertLink(ndb, scene, trashed);
+
+        // Умолчания видимости не изменились: живые узлы поддерева, корзина скрыта.
+        const byDefault = await restQuery(restCtx, {
+          parent_ids: [scene],
+          sort: 'alpha',
+          order: 'asc',
+          limit: 100,
+          offset: 0,
+        });
+        assert.deepEqual(
+          [...byDefault.ids].sort(),
+          [scene, live].sort(),
+          'без флагов — только живые узлы сцены',
+        );
+        assert.equal(byDefault.total, 2);
+
+        // Оба умолчания сняты явно — листьев AST нет, поддерево остаётся.
+        const any = await restQuery(restCtx, {
+          parent_ids: [scene],
+          show_inactive: true,
+          trashed: true,
+          sort: 'alpha',
+          order: 'asc',
+          limit: 100,
+          offset: 0,
+        });
+        assert.deepEqual(
+          [...any.ids].sort(),
+          [scene, live, inactive, trashed].sort(),
+          'REST: вся сцена, включая неактуальную и помеченную, и только она',
+        );
+        assert.equal(any.total, 4);
+        assert.equal(any.ids.includes(foreign), false, 'вне поддерева — ничего');
+      } finally {
+        await closeRestContext(restCtx);
+      }
+    });
+
     it('etn.views.run исполняет сохранённую сортировку отбора SQL-движком (контракт REST, ошибка 4dd14aa3)', async () => {
       const restCtx = await buildRestContext();
       const overrides = {

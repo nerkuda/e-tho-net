@@ -76,6 +76,18 @@ export declare function parseArgs(argv: string[]): StandOptions;
 export declare function parseInitKey(log: string): string;
 
 /**
+ * Дождаться приёма API-ключа сервером стенда (`GET /me` → 200) ДО запуска
+ * клиента: health отвечает раньше авторизации, и клиент холодного старта
+ * получал 401 `malformed_token` (ошибка a08eea45, флейк 3 из 12). Прикладной
+ * отказ — сразу ошибка с телом ответа, повторяются только транспортные.
+ */
+export declare function waitAuthReady(
+  base: string,
+  key: string,
+  timeoutMs?: number,
+): Promise<true>;
+
+/**
  * Канонический вид языкового тега флага `--server-language`: `_` → `-`
  * (люди пишут `en_US`) и канонизация BCP-47 (`EN` = `en`, `en_US` =
  * `en-US`).
@@ -180,3 +192,28 @@ export interface ScenarioStandFlags {
 
 /** Прочитать объявленные флаги стенда; без ключа `stand` — `null`. */
 export declare function readScenarioStandFlags(file: string): ScenarioStandFlags | null;
+
+/** Счётчик объявленного подавления WS: подстрока и реально подавленное. */
+export interface MuteGateStat {
+  /** Подстрока, объявленная в `--mute-ws-event`/`stand.muteWsEvent`. */
+  needle: string;
+  /** Подавлено текстовых сообщений (0 — подавление не сработало). */
+  messages: number;
+  /** Сколько кадров было во всех подавленных сообщениях. */
+  frames: number;
+}
+
+/** Итог проверки подавления: вердикт и готовая строка отчёта. */
+export interface MuteGateResult {
+  /** false — вакуумный гейт: строка идёт в stderr, прогон получает код 1. */
+  ok: boolean;
+  /** Строка для stdout (сработало, с числами) или stderr (вакуумный гейт). */
+  line: string;
+}
+
+/**
+ * Проверка объявленного подавления WS (задача 0e4d4f9e): ноль подавленных
+ * сообщений при объявленном подавлении — вакуумный гейт (код 1), иначе строка
+ * счётчика «сообщений: N, кадров: M» для отчёта прогона.
+ */
+export declare function muteGateResult(stat: MuteGateStat): MuteGateResult;

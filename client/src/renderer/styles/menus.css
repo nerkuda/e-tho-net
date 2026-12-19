@@ -6,7 +6,19 @@
   position: fixed;
   z-index: 1000;
   min-width: 190px;
-  max-width: 320px;
+  /* Потолок ширины вмещает самую длинную команду меню вместе с колонкой
+   * сочетания справа: до правки 320px обрезали подписи «Создать мысль из
+   * раздела/выделенного» (ошибка f27bbfb0). Подписи, которым не хватит и
+   * этого, получают всплывающую подсказку с полным названием
+   * (`applyMenuLabelTitles` в lib/menu.ts). */
+  max-width: 420px;
+  /* Длинное меню не уходит за край окна, а прокручивается (ошибка d15dfc1a):
+   * `size`-middleware ограничивает высоту доступным местом, этот предел
+   * действует без раскладки и в подменю; полоса прокрутки резервируется, чтобы
+   * колонка подписи не дёргалась при её появлении. */
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -17,6 +29,12 @@
 
 .menu-sub {
   position: fixed;
+  /* Подменю позиционируется вручную (`buildMenu`/`openSub`) и тоже не должно
+   * уходить за край окна: высота ограничена окном, содержимое прокручивается
+   * (ошибка d15dfc1a). */
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .menu-sep {

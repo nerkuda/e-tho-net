@@ -59,7 +59,7 @@ import {
   type ThoughtCreateOutcome,
   type ThoughtsWriteOutcome,
 } from '../domain/write-ops.js';
-import { runWriteCore } from '../domain/write-wrapper.js';
+import { runWriteCore, runWriteWithBusyRetry } from '../domain/write-wrapper.js';
 import { NetworkDb, registerQueryFunctions } from './network-db.js';
 import { applyConnectionPragmas } from './pragmas.js';
 
@@ -130,8 +130,19 @@ function toFailure(err: unknown): WriteTaskResponse {
       },
     };
   }
+  // Неожиданный сбой вне домена (не-EtnError): текст ошибки и стек едут
+  // отдельным полем `internal_error` — пул пишет их своим логгером (в stdio —
+  // stderr), на провод уходит общий текст каталога кодов (ошибка 9cf5a6b9;
+  // машинные поля пула — `code` и `resultUnknown` — не затрагиваются).
   const code: EtnErrorCode = 'INTERNAL';
-  return { ok: false, error: { code, message: err instanceof Error ? err.message : String(err) } };
+  return {
+    ok: false,
+    error: { code, message: 'Internal server error' },
+    internal_error: {
+      message: err instanceof Error ? err.message : String(err),
+      ...(err instanceof Error && err.stack !== undefined ? { stack: err.stack } : {}),
+    },
+  };
 }
 
 /**
@@ -142,6 +153,15 @@ function toFailure(err: unknown): WriteTaskResponse {
  * собирается в `domain/write-ops.ts`, а частичная запись батча недопустима
  * (Сценарий S3: рестарт посреди батча оставляет БД консистентной — откат делает
  * SQLite, включая случай падения воркера).
+ *
+ * Ограниченный повтор при кратковременной конкуренции за блокировку записи
+ * делает {@link runWriteWithBusyRetry}: воркер пишет в ту же `data.db`, что и
+ * главный поток (REST/MCP-запись вне пула), и в WAL отложенная транзакция под
+ * чужим писателем отдаёт `SQLITE_BUSY` сразу (грабли bea23155). Повтор — вокруг
+ * `runWriteCore`, то есть транзакция прерванной попытки уже откачена, а
+ * события/журнал появляются только у успешной. Задачу `write.thought.copy`
+ * обёртывать здесь не нужно: её повтор целиком (вместе с планировщиком файлов)
+ * живёт в `composeThoughtCopyOutcome` — общем коде воркера и главного потока.
  *
  * События воркер НЕ публикует и аудит НЕ пишет: он возвращает плоский список
  * событий, собранный внутри транзакции, а фан-аут и `audit_log` делает главный
@@ -163,14 +183,16 @@ function execute(task: WriteTask): WriteTaskResponse {
       // Ядро обёртки исполняет транзакцию и пишет журнал активности в этом же
       // соединении; события оно возвращает в исходе — отдаём их плоским списком,
       // их публикует главный поток после коммита.
-      const outcome = runWriteCore(
-        ndb,
-        {
-          networkId: task.context.networkId,
-          userId: task.payload.actorUserId,
-          layerId: task.context.layerId,
-        },
-        () => composeThoughtsWrite(ndb, task.payload),
+      const outcome = runWriteWithBusyRetry(ndb, () =>
+        runWriteCore(
+          ndb,
+          {
+            networkId: task.context.networkId,
+            userId: task.payload.actorUserId,
+            layerId: task.context.layerId,
+          },
+          () => composeThoughtsWrite(ndb, task.payload),
+        ),
       );
       const result: ThoughtsWriteOutcome = { result: outcome.result, events: outcome.events ?? [] };
       return { ok: true, result };
@@ -178,14 +200,16 @@ function execute(task: WriteTask): WriteTaskResponse {
     case 'write.thought': {
       // Единичное создание мысли REST-путём `POST /thoughts` (задача c744e05c):
       // та же обёртка «транзакция → журнал», композиция — композиция роута.
-      const outcome = runWriteCore(
-        ndb,
-        {
-          networkId: task.context.networkId,
-          userId: task.payload.actorUserId,
-          layerId: task.context.layerId,
-        },
-        () => composeThoughtCreate(ndb, task.payload),
+      const outcome = runWriteWithBusyRetry(ndb, () =>
+        runWriteCore(
+          ndb,
+          {
+            networkId: task.context.networkId,
+            userId: task.payload.actorUserId,
+            layerId: task.context.layerId,
+          },
+          () => composeThoughtCreate(ndb, task.payload),
+        ),
       );
       const response: ThoughtCreateOutcome = {
         result: outcome.result,
@@ -199,14 +223,16 @@ function execute(task: WriteTask): WriteTaskResponse {
       // «транзакция → журнал», композиция — композиция роута (общие групповые
       // операции + локальные delete/purge/link_to_focus/unlink_from_focus).
       // Кросс-сетевого резолва не делает — `poolable` всегда.
-      const outcome = runWriteCore(
-        ndb,
-        {
-          networkId: task.context.networkId,
-          userId: task.payload.actorUserId,
-          layerId: task.context.layerId,
-        },
-        () => composeThoughtBatch(ndb, task.payload),
+      const outcome = runWriteWithBusyRetry(ndb, () =>
+        runWriteCore(
+          ndb,
+          {
+            networkId: task.context.networkId,
+            userId: task.payload.actorUserId,
+            layerId: task.context.layerId,
+          },
+          () => composeThoughtBatch(ndb, task.payload),
+        ),
       );
       const response: ThoughtBatchOutcome = {
         result: outcome.result,

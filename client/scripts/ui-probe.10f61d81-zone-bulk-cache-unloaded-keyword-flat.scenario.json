@@ -1,0 +1,162 @@
+{
+  "name": "10f61d81-zone-bulk-cache-unloaded-keywords-flat",
+  "description": "GUI-стенд задачи 10f61d81: КОНТРОЛЬ легаси-плоского определения отбора (версия 0.17.2, блокер круга 4 проверки 056b758b). Фикстура `ui-probe.10f61d81-zone-bulk-cache-unloaded-keyword-seed.mjs`: официальный сюжет cache-unloaded плюс отбор `ZB cache keyword flat view` в легаси-плоском формате `{keywords: 'cache member', keyword_scope: ['title']}` — 120 строк, вторая страница недогружена. Сюжет тот же: «Добавить все» (120, пункт погашен), правка ЗАГОЛОВКОВ первой мысли второй страницы и внешней (total 120, первая страница не меняется), меню обязано снова открыть оба пункта ([false,false]) — событие `view-composition-keywords` и событийный сброс кэша работают и для старого формата. Проверка меню ждёт условия в цикле (без фиксированной паузы). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.10f61d81-zone-bulk-cache-unloaded-keyword-flat.scenario.json --scenario-seed client/scripts/ui-probe.10f61d81-zone-bulk-cache-unloaded-keyword-seed.mjs",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "install-error-collectors",
+      "eval": "(() => { window.__errs = []; window.addEventListener('error', (e) => { window.__errs.push('error: ' + (e.message || (e.error && e.error.message) || 'unknown')); }); window.addEventListener('unhandledrejection', (e) => { const r = e.reason; window.__errs.push('rejection: ' + ((r && r.message) || String(r))); }); return true; })()"
+    },
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.canvas') !== null && document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "seeded-cloud-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "focus-seeded-thought",
+      "eval": "(() => { const cloud = document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]'); if (cloud === null) return 'no-cloud'; cloud.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, button: 0, clickCount: 2 })); return 'ok'; })()"
+    },
+    {
+      "name": "small-zones-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('.zone-parents .cloud').length === {{parents}} && document.querySelectorAll('.zone-children .cloud').length === {{children}} && document.querySelector('.zone-count[data-dir=\"children\"]')?.textContent === String({{children}})"
+    },
+    {
+      "name": "view-button-visible",
+      "timeout": 60000,
+      "waitFor": "[...document.querySelectorAll('.canvas-filter-strip-btn')].some((e) => (e.textContent || '').trim() === '{{cacheKeywordFlatViewName}}')"
+    },
+    {
+      "name": "click-keyword-view",
+      "eval": "(() => { const btn = [...document.querySelectorAll('.canvas-filter-strip-btn')].find((e) => (e.textContent || '').trim() === '{{cacheKeywordFlatViewName}}'); if (btn === undefined) return 'no-btn'; btn.click(); return 'ok'; })()"
+    },
+    {
+      "name": "view-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.zone-children')?.dataset.viewResult === 'normal' && document.querySelectorAll('.zone-children .cloud').length > 0 && document.querySelector('.zone-count[data-dir=\"children\"]')?.textContent === '120'"
+    },
+    {
+      "name": "menu-before-add",
+      "probe": {
+        "name": "menuBeforeAdd",
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-children'); zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { rows: rows.length, sortIndex, disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')) }; })()"
+      },
+      "expect": {
+        "rows": 4,
+        "sortIndex": 3,
+        "disabled": [
+          false,
+          true
+        ]
+      }
+    },
+    {
+      "name": "click-add-all-view",
+      "eval": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); if (sortIndex < 2) return 'no-bulk'; rows[sortIndex - 2].click(); return 'ok'; })()"
+    },
+    {
+      "name": "all-selected",
+      "timeout": 90000,
+      "waitFor": "document.querySelectorAll('[data-selection-id]').length === 120"
+    },
+    {
+      "name": "menu-after-add",
+      "probe": {
+        "name": "menuAfterAdd",
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-children'); zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')), selection: document.querySelectorAll('[data-selection-id]').length }; })()"
+      },
+      "expect": {
+        "disabled": [
+          true,
+          false
+        ],
+        "selection": 120
+      }
+    },
+    {
+      "name": "close-menu",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "api-page2-member-rename-out",
+      "api": {
+        "name": "page2MemberRenameOut",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{keywordPage2MemberId}}",
+        "body": {
+          "title": "ZBNOTKW member outside keyword"
+        }
+      }
+    },
+    {
+      "name": "api-outside-rename-in",
+      "api": {
+        "name": "outsideRenameIn",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{cacheOutsideId}}",
+        "body": {
+          "title": "ZB 10f61d81 cache member 999"
+        }
+      }
+    },
+    {
+      "name": "api-view-page2-after",
+      "api": {
+        "name": "viewPage2After",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts/{{thoughtId}}/views/{{cacheKeywordFlatViewName}}/run",
+        "body": {
+          "limit": 100,
+          "offset": 100
+        },
+        "expression": "({ count: data.length, outside: data.some((row) => row.id === '{{cacheOutsideId}}'), removed: data.some((row) => row.id === '{{keywordPage2MemberId}}') })"
+      },
+      "expect": {
+        "count": 20,
+        "outside": true,
+        "removed": false
+      }
+    },
+    {
+      "name": "menu-after-keyword-change",
+      "probe": {
+        "name": "menuAfterKeywordChange",
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-children'); const readMenu = () => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { rows: rows.length, sortIndex, disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')) }; }; let state = { rows: 0, sortIndex: -1, disabled: [] }; for (let attempt = 0; attempt < 40; attempt += 1) { if (document.querySelector('.menu > .menu-item') !== null) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true })); await sleep(20); } zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 20 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(10); state = readMenu(); if (state.disabled[0] === false && state.disabled[1] === false) break; await sleep(50); } return { disabled: state.disabled, selection: document.querySelectorAll('[data-selection-id]').length, total: document.querySelector('.zone-count[data-dir=\"children\"]')?.textContent ?? null, errors: window.__errs }; })()"
+      },
+      "expect": {
+        "disabled": [
+          false,
+          false
+        ],
+        "selection": 120,
+        "total": "120",
+        "errors": []
+      }
+    }
+  ]
+}

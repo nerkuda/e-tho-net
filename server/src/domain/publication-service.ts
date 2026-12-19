@@ -22,7 +22,10 @@ import { randomUUID } from 'node:crypto';
 import {
   buildLikePattern,
   EtnError,
+  FILTER_AST_VERSION,
   isPublicationTitleRecipeAst,
+  type FilterAst,
+  type FilterAstLeaf,
   type HoldingLayerRef,
   type Publication,
   type PublicationActiveFilter,
@@ -31,6 +34,7 @@ import {
   type PublicationExclusion,
   type PublicationListQuery,
   type PublicationOrderItem,
+  type PublicationSectionHierarchy,
   type PublicationSort,
   type PublicationTitleRecipe,
   type PublicationUpdateInput,
@@ -49,7 +53,7 @@ import {
 } from '../db/publication-id.js';
 import { listPublicationHoldingLayers } from './holding-layers.js';
 import { hasOwnership } from './attachment-service.js';
-import { parseFilterAst } from './filter-ast.js';
+import { parseFilterAst, parseHierarchySetting } from './filter-ast.js';
 import { diagnoseFilterAst, filterDiagnosticsError } from './filter-diagnostics.js';
 import { assertFilterDefinitionInProfile } from './filter-profile-validation.js';
 import { purgeOwnerAttachments } from './owner-cleanup.js';
@@ -66,6 +70,15 @@ import { normalizeTitle } from './thought-service.js';
 
 /** Cap длины названия — по образцу мыслей (защита от мусора). */
 const TITLE_MAX = 500;
+
+/**
+ * Форма id сущности (UUID) — та же, что у диагностики набора `link_types`
+ * (`diagnoseLinkTypesSet`). Локальная копия осознанна: общий проход молча
+ * пропускает не-UUID (класс задачи 60021b4f), а запись настройки публикации
+ * обязана отвергать такой id — требование e20746ec: id типов ОБЯЗАНЫ
+ * существовать, иначе сборка молча теряет рёбра (замечание приёмки dea01588).
+ */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Имя дефолтной полки (0.11.1, задача 8c2660e6, карточка c80951ea v2). В сети
@@ -96,6 +109,7 @@ interface PublicationRow {
   cover_url: string | null;
   assembly_date: string | null;
   title_recipe: string | null;
+  section_hierarchy: string | null;
   text_sources: string | null;
   extra_properties: string | null;
   numbering_from: number | null;
@@ -146,6 +160,23 @@ function parseRecipe(text: string | null): PublicationTitleRecipe | null {
 }
 
 /**
+ * Разобрать JSON настройки иерархии разделов; битое значение → `null`
+ * (структурные связи — безопасный дефолт колонки). Форму проверяет ОДНА
+ * серверная точка — `parseHierarchySetting` (та же, что у записи): колонка —
+ * свободный JSON, и импорт `.etnx` пишет её без валидации, поэтому чтение
+ * обязано деградировать в NULL, а не ронять сборку сырым `'all' in undefined`
+ * (замечание приёмки dea01588; аналог `title_recipe` → `null`).
+ */
+function parseSectionHierarchy(text: string | null): PublicationSectionHierarchy | null {
+  if (text === null || text === '') return null;
+  try {
+    return parseHierarchySetting(JSON.parse(text) as unknown, 'section_hierarchy');
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Проверить рецепт заголовков на записи (задача ef37b01e, требование 0095daad).
  * AST-форма проверяется целиком: строгая форма тела, видимость операндов/
  * операторов в профиле точки применения «публикации» и красная диагностика
@@ -157,6 +188,45 @@ function assertTitleRecipeWritable(ndb: NetworkDb, recipe: PublicationTitleRecip
   if (!isPublicationTitleRecipeAst(recipe)) return;
   assertFilterDefinitionInProfile(recipe as unknown as Record<string, unknown>, 'publications');
   const diag = diagnoseFilterAst(ndb, parseFilterAst(recipe));
+  if (diag.errors.length > 0) throw filterDiagnosticsError(diag.errors);
+}
+
+/**
+ * Проверить живые типы связей набора `section_hierarchy` при записи
+ * (требование e20746ec): удалённый тип связи — та же красная диагностика, что у
+ * отбора (`filter_entity_deleted`), без второй реализации правила. Форму
+ * набора уже нормализовал {@link parseHierarchySetting}; здесь — единый проход
+ * `diagnoseFilterAst` по синтетическому листу AST.
+ */
+function assertSectionHierarchyTypesAlive(
+  ndb: NetworkDb,
+  hierarchy: PublicationSectionHierarchy,
+): void {
+  if (hierarchy.mode !== 'link_types' || 'all' in hierarchy.link_types) return;
+  // Не-UUID id не «удалённый тип»: его не может быть в сети в принципе. Общая
+  // диагностика набора такие значения пропускает (класс 60021b4f), поэтому
+  // запись настройки отвергает их сама (требование e20746ec).
+  const invalid = hierarchy.link_types.type_ids
+    .map((id, index) => ({ id, index }))
+    .filter(({ id }) => !UUID_RE.test(id));
+  if (invalid.length > 0) {
+    const first = invalid[0]!;
+    throw new EtnError('VALIDATION_ERROR', `Link type id "${first.id}" is not a UUID.`, {
+      field: `section_hierarchy.link_types.type_ids[${first.index}]`,
+      value: first.id,
+    });
+  }
+  const leaf: FilterAstLeaf = {
+    entity: { kind: 'parents' },
+    operator: 'in_hierarchy',
+    mode: 'link_types',
+    link_types: hierarchy.link_types,
+  };
+  const ast: FilterAst = {
+    version: FILTER_AST_VERSION,
+    filter: { op: 'and', children: [leaf] },
+  };
+  const diag = diagnoseFilterAst(ndb, ast);
   if (diag.errors.length > 0) throw filterDiagnosticsError(diag.errors);
 }
 
@@ -180,6 +250,7 @@ function rowToPublication(row: PublicationRow): Publication {
     cover_kind: coverKindOf(row),
     assembly_date: row.assembly_date,
     title_recipe: parseRecipe(row.title_recipe),
+    section_hierarchy: parseSectionHierarchy(row.section_hierarchy),
     text_sources: parseStringArray(row.text_sources),
     extra_properties: parseStringArray(row.extra_properties),
     numbering_from: row.numbering_from,
@@ -481,6 +552,7 @@ function resolvePublicationFields(
   cover_attachment_id: string | null;
   cover_url: string | null;
   title_recipe: string | null;
+  section_hierarchy: string | null;
   text_sources: string | null;
   extra_properties: string | null;
   numbering_from: number | null;
@@ -520,6 +592,16 @@ function resolvePublicationFields(
       input.title_recipe === null ? null : JSON.stringify(input.title_recipe);
   }
 
+  // Настройка иерархии разделов (0.17.2, задача dea01588): PATCH без поля её не
+  // трогает; `null` — структурные связи. Форму валидирует общая функция листа
+  // AST, живые типы — та же красная диагностика, что у отбора.
+  let sectionHierarchy = current?.section_hierarchy ?? null;
+  if (input.section_hierarchy !== undefined) {
+    const parsed = parseHierarchySetting(input.section_hierarchy, 'section_hierarchy');
+    if (parsed !== null) assertSectionHierarchyTypesAlive(ndb, parsed);
+    sectionHierarchy = parsed === null ? null : JSON.stringify(parsed);
+  }
+
   let textSources = parseStringArray(current?.text_sources ?? null);
   if (input.text_sources !== undefined) {
     textSources = normalizePropertyIds(ndb, input.text_sources, 'text_sources');
@@ -546,6 +628,7 @@ function resolvePublicationFields(
     cover_attachment_id: coverAttachmentId,
     cover_url: coverUrl,
     title_recipe: titleRecipe,
+    section_hierarchy: sectionHierarchy,
     text_sources: JSON.stringify(textSources),
     extra_properties: JSON.stringify(extraProperties),
     numbering_from: numberingFrom,
@@ -579,10 +662,11 @@ export function createPublication(
     ndb
       .prepare(
         `INSERT INTO publications (id, layer_id, title, subtitle, summary_md, authorship,
-                                   cover_attachment_id, cover_url, title_recipe, text_sources,
-                                   extra_properties, numbering_from, numbering_to, accepted_ids,
-                                   active, version, created_at, created_by, updated_at, updated_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?)`,
+                                   cover_attachment_id, cover_url, title_recipe, section_hierarchy,
+                                   text_sources, extra_properties, numbering_from, numbering_to,
+                                   accepted_ids, active, version, created_at, created_by,
+                                   updated_at, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -594,6 +678,7 @@ export function createPublication(
         fields.cover_attachment_id,
         fields.cover_url,
         fields.title_recipe,
+        fields.section_hierarchy,
         fields.text_sources,
         fields.extra_properties,
         fields.numbering_from,
@@ -631,9 +716,9 @@ export function updatePublication(
       .prepare(
         `UPDATE publications
             SET title = ?, subtitle = ?, summary_md = ?, authorship = ?,
-                cover_attachment_id = ?, cover_url = ?, title_recipe = ?, text_sources = ?,
-                extra_properties = ?, numbering_from = ?, numbering_to = ?, active = ?,
-                version = version + 1, updated_at = ?, updated_by = ?
+                cover_attachment_id = ?, cover_url = ?, title_recipe = ?, section_hierarchy = ?,
+                text_sources = ?, extra_properties = ?, numbering_from = ?, numbering_to = ?,
+                active = ?, version = version + 1, updated_at = ?, updated_by = ?
           WHERE id = ? AND layer_id = ?`,
       )
       .run(
@@ -644,6 +729,7 @@ export function updatePublication(
         fields.cover_attachment_id,
         fields.cover_url,
         fields.title_recipe,
+        fields.section_hierarchy,
         fields.text_sources,
         fields.extra_properties,
         fields.numbering_from,
@@ -1272,9 +1358,21 @@ function shelfWithItems(ndb: NetworkDb, row: ShelfRow): Shelf {
       )
       .all(row.id) as ShelfItem[]
   ).map((i) => ({ ...i }));
+  // Публичная форма — ровно `Shelf`: `SELECT *` по `shelves_v` отдаёт ещё
+  // служебные колонки (`pk`, `rowid`, `layer_id`, `base_version`, `title_key`),
+  // которых в публичном типе нет; спред строки выносил их в MCP и REST.
   return {
-    ...row,
+    id: row.id,
+    title: row.title,
+    position: row.position,
+    version: row.version,
     marked_for_deletion: row.marked_for_deletion === 1,
+    marked_for_deletion_at: row.marked_for_deletion_at,
+    marked_for_deletion_by: row.marked_for_deletion_by,
+    created_at: row.created_at,
+    created_by: row.created_by,
+    updated_at: row.updated_at,
+    updated_by: row.updated_by,
     items,
   };
 }

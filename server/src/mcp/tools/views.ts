@@ -8,6 +8,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { McpRuntime } from '../context.js';
 import { EtnError, MCP_TOOL_ANNOTATIONS } from '@etn/shared';
 import { getThoughtOrThrow } from '../../domain/thought-service.js';
+import { parseFilterAst } from '../../domain/filter-ast.js';
 import { ViewsRun } from '../../contracts.js';
 import { recordReads } from '../../domain/read-metrics-service.js';
 import { thoughtTypeCatalog } from '../catalogs.js';
@@ -69,8 +70,15 @@ export function registerViewsRunTool(mcp: McpServer, rt: McpRuntime): void {
         if (args.ast !== undefined) {
           const limit = args.limit ?? 100;
           const offset = args.offset ?? 0;
+          // Форму дерева проверяет доменный `parseFilterAst` (как в
+          // `etn.thoughts.query`/`search`): ad-hoc тело — это AST другой формы
+          // не имеет. Без этого разбора объект без `version` исполнялся доменом
+          // как старая плоская `definition v1`, а неизвестные поля молча
+          // игнорировались — отбор возвращал нефильтрованную страницу вместо
+          // `VALIDATION_ERROR` (спека c989a4e2: «тело строгое»).
+          const ast = parseFilterAst(args.ast);
           const result = await executeViewDefinitionForThought(ndb, {
-            definition: args.ast as Record<string, unknown>,
+            definition: { ...ast },
             thoughtTypeId: thought.type_id,
             thoughtId: args.thought_id,
             userId: rt.deps.auth.userId,

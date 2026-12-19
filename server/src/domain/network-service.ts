@@ -15,7 +15,7 @@
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 
-import { EtnError, type Network, type TypeRoles } from '@etn/shared';
+import { BASE_LAYER_ID, EtnError, type Network, type TypeRoles } from '@etn/shared';
 
 import type { SystemDb } from '../db/system-db.js';
 import { closeNetworkDb, openNetworkDb } from '../db/network-db.js';
@@ -23,6 +23,8 @@ import { closeWritePoolNetwork } from '../db/write-pool.js';
 import { closeReaderPoolNetwork } from '../db/reader-pool.js';
 import { networkDir } from '../paths.js';
 import { ensureDefaultShelf } from './publication-service.js';
+import { assertNetworkSelfDescriptionLimit } from './network-write-service.js';
+import { assignHomeThought, type AssignHomeThoughtResult } from './network-home-service.js';
 import { removeNetworkUserFiles } from './user-file-service.js';
 import type { Logger } from '../logger.js';
 
@@ -62,6 +64,17 @@ export interface NetworkService {
    * @returns the value to persist (`null` entries preserved, verified ids echoed).
    */
   validateTypeRoles(networkId: string, typeRoles: TypeRoles): TypeRoles;
+
+  /**
+   * Назначить HOME-мысль сети (задача 1013b281, требование 7de2f3e0):
+   * прежняя HOME теряет `is_root`/`is_protected`, назначенная получает их —
+   * одна транзакция в БАЗОВОМ контексте `data.db`. Валидация и семантика —
+   * `domain/network-home-service.ts`; соединение сети остаётся в пуле.
+   *
+   * @throws EtnError `NOT_FOUND` — мысли нет в основе сети;
+   *   `VALIDATION_ERROR` — мысль неактивна или помечена на удаление.
+   */
+  setHomeThought(networkId: string, thoughtId: string): AssignHomeThoughtResult;
 }
 
 /**
@@ -91,6 +104,13 @@ export class NetworkServiceImpl implements NetworkService {
     description?: string | null,
     typeRoles: TypeRoles = {},
   ): Promise<Network> {
+    // Предел самоописания (требование 2da0e70e): при создании проверяется
+    // ТОЛЬКО `description` — `when_to_use` при создании не сохраняется, он
+    // задаётся обновлением и проверяется там. Проверка обязана быть ДО
+    // `openNetworkDb` (N17): иначе отказ 601 оставит orphan-каталог и
+    // `data.db` сети, которой нет в реестре.
+    assertNetworkSelfDescriptionLimit('description', description);
+
     const networkId = randomUUID();
     this.log?.debug({ networkId, ownerId, displayName }, 'creating network');
 
@@ -98,6 +118,21 @@ export class NetworkServiceImpl implements NetworkService {
     //    migrations seed the base layer row (025, fixed BASE_LAYER_ID) — the
     //    base exists before any thought, per docs/13-layers.md §2.1.
     const ndb = openNetworkDb(this.dataDir, networkId, this.log);
+
+    // Валидация непустых `type_roles` — по тем же правилам, что при правке
+    // сети (задача 9ea7fe0b, ADR 46d17a91): значение роли обязано быть
+    // `thought_types.id` этой сети. Проверка возможна только после миграций —
+    // корневой тип создаётся вместе с сетью и тоже допустим (021_type_hierarchy).
+    // Отказ не оставляет каталог и `data.db` сети, которой нет в реестре (N17):
+    // соединение закрывается, каталог снимается до проброса ошибки.
+    let validatedRoles: TypeRoles;
+    try {
+      validatedRoles = this.validateTypeRoles(networkId, typeRoles);
+    } catch (err) {
+      closeNetworkDb(networkId);
+      rmSync(networkDir(this.dataDir, networkId), { recursive: true, force: true });
+      throw err;
+    }
 
     // 2. Seed the protected HOME thought in a single transaction. Заодно
     //    создаётся дефолтная полка «Полка» (0.11.1, задача 8c2660e6; карточка
@@ -128,7 +163,7 @@ export class NetworkServiceImpl implements NetworkService {
         ownerId,
         displayName,
         description ?? null,
-        typeRoles,
+        validatedRoles,
       );
       this.systemDb.addNetworkMember(networkId, ownerId, 'owner', ownerId);
       return created;
@@ -197,5 +232,13 @@ export class NetworkServiceImpl implements NetworkService {
       (out as Record<string, string | null>)[role] = row.id;
     }
     return out;
+  }
+
+  setHomeThought(networkId: string, thoughtId: string): AssignHomeThoughtResult {
+    // Контекст ОСНОВЫ (задача 1013b281): признак HOME — свойство сети, а не
+    // слоя; сессия может работать в рабочем слое, но назначение адресует
+    // строку основы. Соединение кэшируется процессом — не закрываем.
+    const baseNdb = openNetworkDb(this.dataDir, networkId, this.log, BASE_LAYER_ID);
+    return assignHomeThought(baseNdb, thoughtId);
   }
 }

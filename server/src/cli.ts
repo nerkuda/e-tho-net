@@ -39,7 +39,7 @@ import { ConfigError, loadConfig, type ServerConfig } from './config.js';
 import { isEntryPoint } from './bin/entry-point.js';
 import { bootstrapDataDir } from './bootstrap/data-dir.js';
 import { initializeFirstUser } from './bootstrap/first-user.js';
-import { logger } from './logger.js';
+import { logger, createStderrLogger } from './logger.js';
 import { SystemDb } from './db/system-db.js';
 import { closeNetworkDb, openNetworkDb } from './db/network-db.js';
 import { runBackupCli, runRestoreCli } from './db/db-backup.js';
@@ -825,11 +825,17 @@ export async function main(opts: MainOptions = {}): Promise<number> {
         env,
         explicitApiKey: parsed.apiKey,
       });
+      // Журнал пулов — в stderr: stdout в stdio-режиме занят кадрами
+      // MCP-протокола, а пулы пишут туда диагностику неожиданных сбоев
+      // воркеров (ошибка 9cf5a6b9). runStdioMcp строит свой stderr-логгер
+      // ниже; пулам нужен свой, потому что они конфигурируются раньше.
+      const stdioLog = createStderrLogger();
       // Тяжёлые чтения агента тоже не должны морозить stdio-процесс: тот же
       // пул reader-воркеров, что в HTTP-сервере (ADR bec191e6).
       configureReaderPool({
         size: config.readerPool.size,
         taskTimeoutMs: config.readerPool.taskTimeoutMs,
+        logger: stdioLog,
       });
       // Батч-запись идёт через пул записи (задача c8920d04, ADR ca3a9218): та же
       // причина — синхронный better-sqlite3 заморозил бы stdio-процесс целиком.
@@ -838,9 +844,16 @@ export async function main(opts: MainOptions = {}): Promise<number> {
         size: config.writePool.size,
         taskTimeoutMs: config.writePool.taskTimeoutMs,
         idleEvictionMs: config.writePool.idleEvictionMs,
+        logger: stdioLog,
       });
       // Logger is built inside runStdioMcp (stderr-bound) to keep stdout clean.
-      await runStdioMcp({ dataDir: config.dataDir, apiKey: boot.apiKey });
+      // Публичный адрес — та же настройка, что у HTTP-транспорта (задача
+      // df30be9e): без неё команды обмена файлами отвечают `INTERNAL`.
+      await runStdioMcp({
+        dataDir: config.dataDir,
+        apiKey: boot.apiKey,
+        ...(config.publicBaseUrl === undefined ? {} : { publicBaseUrl: config.publicBaseUrl }),
+      });
       return 0;
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));

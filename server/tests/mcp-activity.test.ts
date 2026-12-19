@@ -170,20 +170,21 @@ describe(
             ref: 'b',
             thought: { title, type_id: typeId },
             comment: { body_md: `Комментарий к ${title}.` },
-            links: [{ direction: 'parent', target_id: ctx.homeId }],
+            properties: { Родители: ctx.homeId },
             attachments: [{ kind: 'url', url: 'https://example.com/dune' }],
           });
 
           const created = await callWrite(handle.client, ctx.networkId, [
-            { ...bundleItem('Дюна'), properties: { статус: 'прочитано' } },
+            { ...bundleItem('Дюна'), properties: { Родители: ctx.homeId, статус: 'прочитано' } },
           ]);
           const result = created.items[0]!;
           assert.equal(result.thought_action, 'created');
 
           // Создание бандла через батч: мысль + комментарий + связь +
-          // вложение — по строке на каждую сущность (значения свойств
-          // внутри батча отдельных строк владельца не пишут — таков
-          // контракт `etn.thoughts.write`).
+          // вложение — по строке на каждую сущность. Значения свойств при
+          // СОЗДАНИИ отдельной строки владельца не добавляют: создание мысли
+          // этой строкой уже покрыто (у правки существующей — добавляют,
+          // 0.17.2, ошибка e5d44812).
           const thoughtRows = rowsOf(ctx, 'thought', result.id);
           assert.deepEqual(
             thoughtRows.map((r) => r.action),
@@ -193,7 +194,7 @@ describe(
           assert.ok(result.comment !== undefined);
           const commentRows = rowsOf(ctx, 'comment', result.comment.id);
           assert.deepEqual(commentRows.map((r) => r.action), ['created']);
-          const linkId = result.links?.[0]?.id;
+          const linkId = result.properties?.['Родители']?.added?.[0]?.link_id;
           assert.ok(linkId !== undefined);
           assert.deepEqual(
             rowsOf(ctx, 'link', linkId).map((r) => r.action),
@@ -422,10 +423,11 @@ describe(
             статус: 'готово',
           });
 
-          // Значения свойств внутри батча журнала владельца не пишут
-          // (контракт `etn.thoughts.write`) — строка только от создания.
+          // Скалярная запись и очистка — операция владельца (0.17.2, ошибка
+          // e5d44812): как REST `PUT/DELETE …/properties/{key}`, каждая пишет
+          // строку журнала владельца; первая строка — создание мысли.
           const rows = rowsOf(ctx, 'thought', thoughtId);
-          assert.deepEqual(rows.map((r) => r.action), ['created']);
+          assert.deepEqual(rows.map((r) => r.action), ['created', 'updated', 'updated']);
           assert.match(rows[0]?.entity_title ?? '', /thought of type .+, "Карточка"/);
           assert.equal(rows[0]?.layer_id, BASE_LAYER_ID);
         } finally {

@@ -12,9 +12,9 @@ import { UI_STATE_KEY } from '@etn/shared';
 import { etn } from '../lib/etn.js';
 import { store, type WorkspaceView } from '../state.js';
 import {
-  isWorkspaceTransitionActive,
   queueWorkspaceView,
   registerWorkspaceViewApplier,
+  shouldQueueWorkspaceView,
 } from './workspace-transition.js';
 import { ensureActivityInitialised } from './activity/activity.js';
 import { ensureStructuresInitialised } from './structures/structures.js';
@@ -31,7 +31,10 @@ export function setActiveView(view: WorkspaceView): void {
   // уходящем рабочем пространстве. Применять её сейчас нельзя — ранний выход
   // «вид уже этот» терял клик, а публикация вида новой вкладки затирала его.
   // Запоминаем намерение: его применит новое поколение (workspace-transition).
-  if (isWorkspaceTransitionActive()) {
+  // После публикации нового поколения окно клик не откладывает — иначе первый
+  // клик по закладке нового экрана ждал бы конца загрузки фокуса и выглядел
+  // потерянным (ошибка 29894765).
+  if (shouldQueueWorkspaceView()) {
     queueWorkspaceView(view);
     return;
   }

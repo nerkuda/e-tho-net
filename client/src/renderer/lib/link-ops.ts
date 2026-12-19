@@ -26,8 +26,9 @@ export async function ensureLink(
     op: 'link_parents',
     args: { parent_ids: [sourceId], link_type_id: linkTypeId },
   });
-  // Своё ребро меняет состав публикации: сигнал слоя (до B1) с концами ребра —
-  // рабочая область не зажжёт stale, если ни один из них не в её сборке.
+  // Своё ребро меняет состав публикации: сигнал слоя — ускоритель (своё
+  // realtime-эхо приходит с B1, но асинхронно) — с концами ребра: рабочая
+  // область не зажжёт stale, если ни один из них не в её сборке.
   signalPublicationCompositionChanged([sourceId, targetId]);
   return result;
 }

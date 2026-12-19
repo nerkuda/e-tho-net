@@ -203,13 +203,50 @@ function rowToNeighbor(row: NeighborRow): FocusNeighbor {
     // physically alive and is still listed as a neighbour — the client must
     // show it marked, not hide it (symmetry with a marked thought).
     link_marked_for_deletion: row.link_marked_for_deletion === 1,
-    // Placeholder; `focus()` overwrites these from `getLinkDirections`.
+    // Placeholder; the CALLER overwrites these from `getLinkDirections`:
+    // `focus()` for the canvas zones, `annotateNeighborDirections` — for the
+    // MCP `etn.thoughts.neighbors` page, the REST neighbours route and the
+    // neighbours resource (аудит 12.12.2026: REST/ресурс отдавали константу
+    // `false`). `getNeighbors` itself has no cheap way to compute them.
     has_incoming: false,
     has_outgoing: false,
     // Only set when the query joined `user_focus_order`; otherwise undefined
     // and surfaced as `null` (no position known, indicator hidden).
     manual_position: row.manual_position ?? null,
   };
+}
+
+/**
+ * Проставляет реальные `has_incoming`/`has_outgoing` странице соседей.
+ *
+ * `rowToNeighbor` отдаёт эти поля плейсхолдерами `false`: у `getNeighbors`
+ * нет дешёвого способа посчитать направления без второго запроса. Ошибка
+ * 251a5c8b (аудит 12.12.2026): MCP-фасад пересчитывал флаги, а REST-маршрут
+ * и ресурс `etn.thought.neighbors` отдавали константу — клиент/агент видел
+ * неверную закраску эллипсов. Единый источник — доменный `getLinkDirections`
+ * (те же `link_filter` и видимость корзины, что у раскрытия соседей).
+ */
+export function annotateNeighborDirections(
+  ndb: NetworkDb,
+  rows: readonly FocusNeighbor[],
+  linkFilter?: LinkTypeFilterInput,
+  showTrash = true,
+): FocusNeighbor[] {
+  if (rows.length === 0) return [];
+  const directions = getLinkDirections(
+    ndb,
+    rows.map((row) => row.id),
+    linkFilter,
+    showTrash,
+  );
+  return rows.map((row) => {
+    const flags = directions.get(row.id);
+    return {
+      ...row,
+      has_incoming: flags?.has_in ?? false,
+      has_outgoing: flags?.has_out ?? false,
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -364,13 +401,15 @@ export function getThoughtOrThrow(ndb: NetworkDb, id: string): Thought {
  * Id защищённой HOME-мысли сети (`is_root = 1`), или `null`, когда её нет.
  * Вынесено из MCP-фасада (ADR 8c93f03a): импорт `.etnx` подвешивает корневые
  * мысли к HOME, когда `parent_thought_id` не задан.
+ *
+ * Определение переехало в `network-structure-service.ts` (задача 31d66cd6):
+ * HOME ищет и `etn.networks.structure`, и fallback открепления комментария
+ * (`comment-service.ts` переиспользует помощник вместо повторного запроса).
+ * Определение в том модуле разрывает цикл `thought-service ↔ comment-service`;
+ * путь импорта `getHomeThoughtId` из `thought-service` сохранён для прежних
+ * вызывающих (`.etnx`-импорт).
  */
-export function getHomeThoughtId(ndb: NetworkDb): string | null {
-  const row = ndb.prepare('SELECT id FROM thoughts_v WHERE is_root = 1 LIMIT 1').get() as
-    | { id: string }
-    | undefined;
-  return row?.id ?? null;
-}
+export { getHomeThoughtId } from './network-structure-service.js';
 
 /**
  * Resolve up to {@link THOUGHT_RESOLVE_MAX_IDS} thought ids into lightweight
@@ -379,6 +418,28 @@ export function getHomeThoughtId(ndb: NetworkDb): string | null {
  * full entity is unnecessary.
  */
 export function resolveThoughts(ndb: NetworkDb, ids: string[]): ThoughtRef[] {
+  return resolveThoughtRefsInternal(ndb, ids, THOUGHT_RESOLVE_MAX_IDS);
+}
+
+/**
+ * Лёгкий resolve БЕЗ лимита `THOUGHT_RESOLVE_MAX_IDS` — для уже собранного
+ * обхода `etn.thoughts.neighbors` при `depth > 1` (ошибка 251a5c8b, аудит
+ * 12.12.2026). `traverse` может вернуть до `max_nodes_per_subgraph` (500) id;
+ * капнутый `resolveThoughts` молча оставлял в `thoughts` 100 записей при 500
+ * в `ids` и `truncated: false` — агент терял узлы без сигнала.
+ *
+ * Не публичный REST/MCP-контракт: `POST /thoughts/resolve` по-прежнему
+ * ограничен 100 id (`resolveThoughts`).
+ */
+export function resolveThoughtsUncapped(ndb: NetworkDb, ids: string[]): ThoughtRef[] {
+  return resolveThoughtRefsInternal(ndb, ids, null);
+}
+
+function resolveThoughtRefsInternal(
+  ndb: NetworkDb,
+  ids: string[],
+  cap: number | null,
+): ThoughtRef[] {
   // Короткие id (ошибка d8893a1f) резолвятся в полные; неизвестные — отсеиваются.
   const resolved = new Set<string>();
   for (const id of ids) {
@@ -387,9 +448,9 @@ export function resolveThoughts(ndb: NetworkDb, ids: string[]): ThoughtRef[] {
   }
   const unique = [...resolved];
   if (unique.length === 0) return [];
-  // Cap to THOUGHT_RESOLVE_MAX_IDS per the API contract.
-  const capped = unique.slice(0, THOUGHT_RESOLVE_MAX_IDS);
-  const placeholders = capped.map(() => '?').join(',');
+  // REST/MCP `resolve` держит контрактный кап; внутренний обход — без него.
+  const selected = cap === null ? unique : unique.slice(0, cap);
+  const placeholders = selected.map(() => '?').join(',');
   const rows = ndb
     .prepare(
       `SELECT id, title, type_id, icon, icon_kind, icon_attachment_id, icon_color, active,
@@ -398,7 +459,7 @@ export function resolveThoughts(ndb: NetworkDb, ids: string[]): ThoughtRef[] {
               font_bold, font_italic, font_underline, font_strike, font_manual
        FROM thoughts_v WHERE id IN (${placeholders})`,
     )
-    .all(...capped) as Array<{
+    .all(...selected) as Array<{
     id: string;
     title: string;
     type_id: string | null;
@@ -438,9 +499,10 @@ export function resolveThoughts(ndb: NetworkDb, ids: string[]): ThoughtRef[] {
  *    мысли — через `etn.thoughts.get`.
  *
  * В отличие от `etn.thoughts.get`, эта функция НЕ применяет проекцию `view`:
- * MCP-фасад сам сериализует мысль через `toCompactThought`/`toCompactThoughtRef`,
- * сохраняя единый формат ответа. Поэтому возвращаются «сырые» поля мысли в
- * полной форме, а view-проекция остаётся на стороне фасада (как в
+ * MCP-фасад сам сериализует карточку (`projectCardThought`, а в `compact` —
+ * `toCompactCardProperties`/`toCompactThoughtMeta`), сохраняя
+ * единый формат ответа. Поэтому возвращаются «сырые» поля мысли в полной
+ * форме, а view-проекция остаётся на стороне фасада (как в
  * `subgraph`/`neighbors`).
  *
  * Лимит на размер пачки: `THOUGHT_RESOLVE_MAX_IDS` (100) — совпадает с лёгкой
@@ -536,6 +598,57 @@ export function getThoughtsByIdsResolved(
     .filter((r): r is (typeof rows)[number] => r !== undefined)
     .map((row) => rowToCard(ndb, row));
   return { items, missing };
+}
+
+/**
+ * Пакетное чтение полных мыслей по списку id — один SELECT + один запрос
+ * синонимов вместо N вызовов `getThoughtOrThrow` (аудит 12.12.2026: N+1
+ * гидратация узлов `etn.thoughts.subgraph`, до `max_nodes_per_subgraph`).
+ *
+ * В отличие от `resolveThoughts`/`getThoughtsByIdsResolved` лимит
+ * `THOUGHT_RESOLVE_MAX_IDS` не применяется: это внутренний помощник для уже
+ * собранного обхода, и молчаливое усечение исказило бы `nodes` относительно
+ * `edges`. Порядок — первый вход, дубли схлопываются. Неизвестный id —
+ * `NOT_FOUND`, как у `getThoughtOrThrow`: вызывающий не должен получить молча
+ * укороченный список.
+ */
+export function getThoughtsByIds(ndb: NetworkDb, ids: string[]): Thought[] {
+  if (ids.length === 0) return [];
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    const full = resolveThoughtId(ndb, id);
+    if (full === null) {
+      throw new EtnError('NOT_FOUND', `thought ${id} not found`, { entity: 'thought', id });
+    }
+    if (seen.has(full)) continue;
+    seen.add(full);
+    unique.push(full);
+  }
+  const placeholders = unique.map(() => '?').join(',');
+  const rows = ndb
+    .prepare(`SELECT * FROM thoughts_v WHERE id IN (${placeholders})`)
+    .all(...unique) as ThoughtRow[];
+  const rowById = new Map(rows.map((row) => [row.id, row]));
+  const synonymsById = new Map<string, string[]>();
+  const synonymRows = ndb
+    .prepare(
+      `SELECT thought_id, synonym FROM thought_synonyms_v
+        WHERE thought_id IN (${placeholders}) ORDER BY synonym`,
+    )
+    .all(...unique) as Array<{ thought_id: string; synonym: string }>;
+  for (const row of synonymRows) {
+    const list = synonymsById.get(row.thought_id);
+    if (list === undefined) synonymsById.set(row.thought_id, [row.synonym]);
+    else list.push(row.synonym);
+  }
+  return unique.map((id) => {
+    const row = rowById.get(id);
+    if (row === undefined) {
+      throw new EtnError('NOT_FOUND', `thought ${id} not found`, { entity: 'thought', id });
+    }
+    return rowToThought(row, synonymsById.get(id) ?? []);
+  });
 }
 
 /** Convert one `thoughts_v` row from `getThoughtsByIdsResolved` into a {@link ResolveResult}'s item. */
@@ -1459,12 +1572,27 @@ function isValidOrder(v: unknown): v is SortOrder {
  * Values are validated against the enum tuples so that untrusted HTTP input
  * can never reach {@link orderByClause} as raw text.
  *
+ * `viewed` and `manual` are USER-scoped sorts (their SQL joins
+ * `thought_views`/`user_focus_order` by user). Without `userId` there is no
+ * join to order by — the query used to reach SQLite with a dangling
+ * `tv.last_viewed_at`/`ufo.position` column and fail as an internal error.
+ * Fail fast with `VALIDATION_ERROR` instead of silently substituting another
+ * sort: the caller asked for a user-scoped order it cannot have (аудит
+ * 12.12.2026).
+ *
  * Stored focus preferences are applied by {@link focus} (which knows the focus
  * id); `getNeighbors` does not consult them.
  */
 function resolveSortOrder(opts: NeighborOptions): { sort: SortKind; order: SortOrder } {
   const sort: SortKind = isValidSort(opts.sort) ? opts.sort : 'created';
   const order: SortOrder = isValidOrder(opts.order) ? opts.order : 'asc';
+  if ((sort === 'viewed' || sort === 'manual') && opts.userId === undefined) {
+    throw new EtnError('VALIDATION_ERROR', `sort "${sort}" requires a user context`, {
+      field: 'sort',
+      sort,
+      requires: 'userId',
+    });
+  }
   return { sort, order };
 }
 
@@ -1472,6 +1600,10 @@ function resolveSortOrder(opts: NeighborOptions): { sort: SortKind; order: SortO
  * Build the `ORDER BY` clause for a neighbour listing. `sort` and `order` are
  * enum members (validated by the caller), never free user text, so embedding
  * them here is safe.
+ *
+ * The clause references the OUTER column aliases of the representative CTE
+ * (`title`/`created_at`/`last_viewed_at`/`manual_position`) — see
+ * {@link buildNeighborsQuery}.
  *
  * Manual order keeps un-positioned thoughts last (NULLS LAST) and falls back to
  * alphabetical for siblings, which never store a manual position
@@ -1482,36 +1614,42 @@ function orderByClause(sort: SortKind, order: SortOrder, dir: FocusDir): string 
   const nulls = order === 'desc' ? 'DESC' : 'ASC';
   switch (sort) {
     case 'alpha':
-      return `ORDER BY t.title COLLATE NOCASE ${dirKeyword}`;
+      return `ORDER BY title COLLATE NOCASE ${dirKeyword}`;
     case 'created':
-      return `ORDER BY t.created_at ${dirKeyword}`;
+      return `ORDER BY created_at ${dirKeyword}`;
     case 'viewed':
       // Never-viewed thoughts sort last regardless of direction.
-      return `ORDER BY (tv.last_viewed_at IS NULL) ${nulls}, tv.last_viewed_at ${dirKeyword}`;
+      return `ORDER BY (last_viewed_at IS NULL) ${nulls}, last_viewed_at ${dirKeyword}`;
     case 'manual':
       if (dir === 'siblings') {
-        return `ORDER BY t.title COLLATE NOCASE ${dirKeyword}`;
+        return `ORDER BY title COLLATE NOCASE ${dirKeyword}`;
       }
-      return `ORDER BY (ufo.position IS NULL) ${nulls}, ufo.position ${dirKeyword}, t.title COLLATE NOCASE ASC`;
+      return `ORDER BY (manual_position IS NULL) ${nulls}, manual_position ${dirKeyword}, title COLLATE NOCASE ASC`;
   }
 }
 
 /**
- * Build the fully-parameterised neighbours query for one direction.
+ * Внутренний SELECT запроса соседей — одна строка на ребро, плюс окно
+ * `representative_rank`, по которому страница выбирает представителя группы
+ * параллельных рёбер.
  *
- * The `dir`/`sort`/`order` values are enum members validated upstream and only
- * select between fixed SQL fragments — they are never interpolated as raw
- * identifiers. All dynamic values (user id, focus id, showInactive flag, limits)
- * bind via `?` placeholders returned alongside the SQL.
+ * `dir`/`sort` — значения enum, проверенные выше по стеку, и только выбирают
+ * фиксированные SQL-фрагменты; как идентификаторы они не подставляются. Все
+ * динамические значения (user id, focus id, showInactive) биндятся `?`
+ * вместе с возвращёнными параметрами.
+ *
+ * `restrictThoughtIds` (необязательно) сужает выборку до указанных мыслей-
+ * соседей: {@link getNeighborLinkGroups} считает группы страницы по ТЕМ ЖЕ
+ * фильтрам, что страница и `total`, но без сканирования всех соседей фокуса.
  */
-function buildNeighborsQuery(
+function buildNeighborLinksSelect(
   ndb: NetworkDb,
   dir: FocusDir,
   sort: SortKind,
-  order: SortOrder,
   opts: NeighborOptions,
   focusThoughtId: string,
-): { sql: string; params: unknown[] } {
+  restrictThoughtIds?: readonly string[],
+): { sql: string; params: unknown[]; extraColumns: string[] } {
   const showInactive = opts.showInactive === true ? 1 : 0;
   // Trash visibility (задача 77923b49): `false` прячет помеченные на удаление
   // мысли/связи; по умолчанию `true` — пометка видна (355319d4).
@@ -1520,18 +1658,45 @@ function buildNeighborsQuery(
   const useViewedJoin = sort === 'viewed' && !!userId;
   const useManualJoin = sort === 'manual' && dir !== 'siblings' && !!userId;
 
-  const select =
-    'SELECT t.id, t.title, t.type_id, t.icon, t.icon_color, t.active, t.created_at' +
-    (useViewedJoin ? ', tv.last_viewed_at' : '') +
+  // Внутренний SELECT — по строке на ребро. Представитель группы параллельных
+  // рёбер выбирается окном (аудит 12.12.2026): раньше `link_id`, `link_type_id`
+  // и флаги собирались независимыми `MIN(...)`, поэтому id и тип могли
+  // принадлежать РАЗНЫМ рёбрам, а «живость» не соответствовала адресуемому
+  // ребру. Теперь берётся ОДНО ребро: активное, затем не-корзинное (спека:
+  // пометка ставится, только когда помечены ВСЕ рёбра группы), затем
+  // наименьший id — правило схлопывания из спеки `etn.thoughts.neighbors`;
+  // link_id/link_type_id/link_active/link_marked_for_deletion едут из него.
+  const innerColumns: string[] = [
+    't.id AS id',
+    't.title AS title',
+    't.type_id AS type_id',
+    't.icon AS icon',
+    't.icon_color AS icon_color',
+    't.active AS active',
+    't.created_at AS created_at',
+  ];
+  // Колонки, добавленные join'ами сортировки; внешний SELECT перечисляет их
+  // в том же составе (см. buildNeighborsQuery).
+  const extraColumns: string[] = [];
+  if (useViewedJoin) {
+    innerColumns.push('tv.last_viewed_at AS last_viewed_at');
+    extraColumns.push('last_viewed_at');
+  }
+  if (useManualJoin) {
     // Alias is required: rowToNeighbor reads `manual_position` by name.
-    (useManualJoin ? ', ufo.position AS manual_position' : '') +
-    // `l.marked_for_deletion` (ошибка 355319d4) rides along with the other
-    // link fields so the DTO can mark trashed edges. Every direction GROUPs BY
-    // the neighbour (see below), so several parallel links collapse into one
-    // row: `MIN` is the conservative aggregate — the row counts as trashed only
-    // when EVERY parallel link is trashed (same spirit as `MIN(l.active)`).
-    ', MIN(l.id) AS link_id, MIN(l.type_id) AS link_type_id, MIN(l.active) AS link_active,' +
-    ' MIN(l.marked_for_deletion) AS link_marked_for_deletion';
+    innerColumns.push('ufo.position AS manual_position');
+    extraColumns.push('manual_position');
+  }
+  innerColumns.push(
+    'l.id AS link_id',
+    'l.type_id AS link_type_id',
+    'l.active AS link_active',
+    'l.marked_for_deletion AS link_marked_for_deletion',
+    `ROW_NUMBER() OVER (
+       PARTITION BY t.id
+       ORDER BY (l.active = 1) DESC, (l.marked_for_deletion = 0) DESC, l.id ASC
+     ) AS representative_rank`,
+  );
 
   const joins: string[] = [];
   const params: unknown[] = [];
@@ -1610,17 +1775,182 @@ function buildNeighborsQuery(
       params.push(...lpClause.params);
     }
   }
+  // Необязательное сужение до мыслей страницы (аннотация группы, ошибка
+  // 16aaa252); пустой набор даёт заведомо пустую выборку без `IN ()`.
+  if (restrictThoughtIds !== undefined) {
+    if (restrictThoughtIds.length === 0) {
+      where.push('0');
+    } else {
+      where.push(`t.id IN (${restrictThoughtIds.map(() => '?').join(',')})`);
+      params.push(...restrictThoughtIds);
+    }
+  }
 
-  const sqlParts = [select, 'FROM links_v l', ...joins.map((j) => j.trimStart())];
-  sqlParts.push('WHERE ' + where.join(' AND '));
+  return {
+    sql: [
+      `SELECT ${innerColumns.join(', ')}`,
+      'FROM links_v l',
+      ...joins.map((j) => j.trimStart()),
+      'WHERE ' + where.join(' AND '),
+    ].join('\n'),
+    params,
+    extraColumns,
+  };
+}
+
+/**
+ * Build the fully-parameterised neighbours query for one direction.
+ *
+ * The `dir`/`sort`/`order` values are enum members validated upstream and only
+ * select between fixed SQL fragments — they are never interpolated as raw
+ * identifiers. All dynamic values (user id, focus id, showInactive flag, limits)
+ * bind via `?` placeholders returned alongside the SQL.
+ */
+function buildNeighborsQuery(
+  ndb: NetworkDb,
+  dir: FocusDir,
+  sort: SortKind,
+  order: SortOrder,
+  opts: NeighborOptions,
+  focusThoughtId: string,
+): { sql: string; params: unknown[] } {
+  const { sql: inner, params, extraColumns } = buildNeighborLinksSelect(
+    ndb,
+    dir,
+    sort,
+    opts,
+    focusThoughtId,
+  );
   // Every direction lists THOUGHTS, not links: a neighbour held by several
   // parallel links (e.g. the same target in two link properties, ошибка
-  // 7102308b) must appear once. GROUP BY t.id collapses those rows, so the
-  // page, the offsets and `countNeighbors` (COUNT over this subquery) all count
-  // unique thoughts — the zone counter and the visible clouds finally agree.
-  sqlParts.push('GROUP BY t.id');
-  sqlParts.push(orderByClause(sort, order, dir));
-  return { sql: sqlParts.join('\n'), params };
+  // 7102308b) must appear once. `representative_rank = 1` collapses the group
+  // to the representative edge, so the page, the offsets and `countNeighbors`
+  // (COUNT over this statement) all count unique thoughts.
+  const outerColumns = [
+    'id',
+    'title',
+    'type_id',
+    'icon',
+    'icon_color',
+    'active',
+    'created_at',
+    ...extraColumns,
+    'link_id',
+    'link_type_id',
+    'link_active',
+    'link_marked_for_deletion',
+  ].join(', ');
+  const sql =
+    `WITH neighbor_links AS (\n${inner}\n)\n` +
+    `SELECT ${outerColumns}\nFROM neighbor_links\nWHERE representative_rank = 1\n` +
+    orderByClause(sort, order, dir);
+  return { sql, params };
+}
+
+/**
+ * Группа параллельных рёбер, схлопнутая в одну строку страницы соседей: ровно
+ * тот набор рёбер, из которого выбран представитель и по которому считаются
+ * страница и `total`.
+ */
+export interface NeighborLinkGroup {
+  /**
+   * `link_id` рёбер группы по возрастанию: правило `comment_id` спеки
+   * `etn.thoughts.neighbors` берёт первый (наименьший) из имеющих постоянный
+   * комментарий.
+   */
+  link_ids: string[];
+  /**
+   * `true`, только когда помечены на удаление ВСЕ рёбра группы. Спека
+   * `etn.thoughts.neighbors`: строка-представитель помечается корзиной не
+   * раньше, чем вся её группа (ошибка 16aaa252).
+   */
+  all_marked_for_deletion: boolean;
+}
+
+/**
+ * Группы параллельных рёбер для строк страницы {@link getNeighbors} (ошибка
+ * 16aaa252): `id` мысли-соседа → видимые рёбра группы и агрегат корзины.
+ *
+ * Запрос — тот же внутренний SELECT, что у страницы (одна точка правды по
+ * `showInactive`/`showTrash`/`link_filter`), суженный до мыслей страницы: окно
+ * `representative_rank` на суженном наборе даёт те же группы. Сосед без строк в
+ * результате в карту не попадает — вызывающий считает такую строку группой из
+ * одного ребра-представителя.
+ */
+export function getNeighborLinkGroups(
+  ndb: NetworkDb,
+  thoughtId: string,
+  dir: FocusDir,
+  opts: NeighborOptions = {},
+  thoughtIds: readonly string[],
+): Map<string, NeighborLinkGroup> {
+  const groups = new Map<string, NeighborLinkGroup>();
+  if (thoughtIds.length === 0) return groups;
+  const { sort } = resolveSortOrder(opts);
+  const { sql: inner, params } = buildNeighborLinksSelect(
+    ndb,
+    dir,
+    sort,
+    opts,
+    thoughtId,
+    thoughtIds,
+  );
+  const rows = ndb
+    .prepare(
+      `WITH neighbor_links AS (\n${inner}\n)\n` +
+        `SELECT id, link_id, link_marked_for_deletion\nFROM neighbor_links\n` +
+        `ORDER BY id ASC, link_id ASC`,
+    )
+    .all(...params) as Array<{ id: string; link_id: string; link_marked_for_deletion: number }>;
+  for (const row of rows) {
+    let group = groups.get(row.id);
+    if (group === undefined) {
+      group = { link_ids: [], all_marked_for_deletion: true };
+      groups.set(row.id, group);
+    }
+    group.link_ids.push(row.link_id);
+    if (row.link_marked_for_deletion === 0) group.all_marked_for_deletion = false;
+  }
+  return groups;
+}
+
+/**
+ * Постоянные комментарии рёбер одним запросом (ошибка 16aaa252):
+ * `link_id` → `comment_id`. Возвращаются только рёбра, у которых постоянный
+ * комментарий есть; правило выбора (представитель, иначе наименьший `link_id`
+ * группы) применяет вызывающий — MCP-аннотация соседей, спека
+ * `etn.thoughts.neighbors`.
+ *
+ * Логическая идентичность постоянного комментария — его владелец (миграция 048
+ * сводит id к детерминированному от `(owner_type, owner_id)`), но легаси-ряд
+ * без нормализации мог остаться: победитель кросс-слойного дубля выбирается тем
+ * же порядком, что в `getPermanentRow` (ближайший слой, затем
+ * `updated_at`/`version`/`id`), поэтому карта отдаёт ровно один id на ребро —
+ * тот, что даёт `getPermanentPreview`.
+ */
+export function getLinkPermanentCommentIds(
+  ndb: NetworkDb,
+  linkIds: readonly string[],
+): Map<string, string> {
+  const result = new Map<string, string>();
+  const uniqueIds = [...new Set(linkIds)];
+  if (uniqueIds.length === 0) return result;
+  const placeholders = uniqueIds.map(() => '?').join(',');
+  const rows = ndb
+    .prepare(
+      `SELECT c.owner_id AS link_id, c.id AS comment_id
+         FROM comments_v c
+         JOIN layer_chain lc ON lc.layer_id = c.layer_id
+        WHERE c.owner_type = 'link' AND c.kind = 'permanent'
+          AND c.owner_id IN (${placeholders})
+        ORDER BY c.owner_id ASC, lc.depth ASC, c.updated_at DESC, c.version DESC, c.id ASC`,
+    )
+    .all(...uniqueIds) as Array<{ link_id: string; comment_id: string }>;
+  for (const row of rows) {
+    // Первая строка владельца — видимая версия (порядок getPermanentRow).
+    if (!result.has(row.link_id)) result.set(row.link_id, row.comment_id);
+  }
+  return result;
 }
 
 /**
@@ -1634,8 +1964,11 @@ function buildNeighborsQuery(
  * The result is deduplicated by thought (errors 7102308b / 08-ui-spec zones):
  * a neighbour reached through several parallel links is returned once, so
  * `offset`/`limit` page over thoughts and `countNeighbors` counts thoughts, not
- * links. The representative link fields (`link_id`/`link_type_id`/…) are the
- * `MIN` aggregates over the collapsed parallel links.
+ * links. The representative link fields (`link_id`/`link_type_id`/…) belong to
+ * ONE real edge of the collapsed group — preferring a live, then a non-trashed,
+ * then the smallest-`link_id` edge, chosen by `ROW_NUMBER()`/
+ * `representative_rank` (see {@link buildNeighborLinksSelect}), not `MIN`
+ * aggregates over the group.
  */
 export function getNeighbors(
   ndb: NetworkDb,
@@ -1669,9 +2002,10 @@ export function getNeighbors(
  * neighbours could wrongly conclude the extra thoughts were orphaned).
  *
  * Reuses {@link buildNeighborsQuery} verbatim (wrapped in `COUNT(*)`) so the
- * count and the page can never disagree on which rows match. The query GROUPs
- * BY thought (error 7102308b), so the count is the number of UNIQUE thoughts,
- * not of parallel links — matching the clouds the zone actually shows.
+ * count and the page can never disagree on which rows match. The query collapses
+ * every parallel group to its representative (`representative_rank = 1`, error
+ * 7102308b), so the count is the number of UNIQUE thoughts, not of parallel
+ * links — matching the clouds the zone actually shows.
  */
 export function countNeighbors(
   ndb: NetworkDb,

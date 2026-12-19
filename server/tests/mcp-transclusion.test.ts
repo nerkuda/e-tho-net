@@ -30,6 +30,7 @@ import {
   createBodyExpander,
   createTransclusionResolver,
 } from '../src/domain/transclusion-service.js';
+import { createCommentWithTargets } from '../src/domain/comment-service.js';
 
 import {
   buildMcpContext,
@@ -61,12 +62,50 @@ async function makeThoughtWithComment(
 interface PermanentRow {
   id: string;
   body_md: string;
-  body_html?: string;
 }
 
 interface CommentsGetByThought {
   thought_id: string;
   permanent: PermanentRow | null;
+}
+
+/**
+ * Белый список ключей комментария в MCP-ответе `etn.comments.get`
+ * (0.17.2, задача c1bc3522, требование 24183478). `body_html` и служебные
+ * `created_by`/`updated_by`/`created_at_ms`/`updated_at_ms` не отдаются.
+ * Отсортирован — сверяется с `Object.keys(...).sort()`.
+ */
+const COMMENT_GET_KEYS = [
+  'body_md',
+  'created_at',
+  'id',
+  'kind',
+  'owner_id',
+  'owner_type',
+  'targets',
+  'title',
+  'updated_at',
+  'use_time',
+  'valid_from',
+  'valid_to',
+  'version',
+];
+
+/** MCP-ответ `etn.comments.get` по id: поля белого списка, нужные проверкам. */
+interface CommentsGetProjection {
+  id: string;
+  owner_type: string;
+  owner_id: string;
+  targets: Array<{ owner_type: string; owner_id: string }>;
+  kind: string;
+  title: string | null;
+  body_md: string;
+  valid_from: string;
+  valid_to: string | null;
+  use_time: boolean;
+  version: number;
+  created_at: string;
+  updated_at: string;
 }
 
 describe('MCP-развёртка трансклюзий (bcfc7eb7, ADR 85a7a01e)', { skip: !nativeAvailable() }, () => {
@@ -119,7 +158,7 @@ describe('MCP-развёртка трансклюзий (bcfc7eb7, ADR 85a7a01e)
     }
   });
 
-  it('etn.comments.get и etn.chronicle.query отдают body_html, согласованный с развёрнутым body_md (ошибка a6da3d37)', async () => {
+  it('etn.comments.get отдаёт развёрнутый body_md без HTML-дубля; etn.chronicle.query — согласованный body_html (ошибка a6da3d37, c1bc3522)', async () => {
     const ctx = await buildMcpContext();
     try {
       const handle = await connectMcpClient(ctx, ctx.adminKey);
@@ -145,7 +184,7 @@ describe('MCP-развёртка трансклюзий (bcfc7eb7, ADR 85a7a01e)
           '2026-10-06',
         );
 
-        // comments.get: body_md развёрнут, body_html — из развёрнутого текста.
+        // comments.get: body_md развёрнут, HTML-дубля нет (требование 24183478).
         const byThought = toolJson<CommentsGetByThought>(
           await handle.client.callTool({
             name: 'etn.comments.get',
@@ -153,18 +192,15 @@ describe('MCP-развёртка трансклюзий (bcfc7eb7, ADR 85a7a01e)
           }),
         );
         const md = byThought.permanent?.body_md ?? '';
-        const html = byThought.permanent?.body_html ?? '';
         assert.ok(md.includes('Текст источника'), 'body_md не развёрнут');
-        assert.ok(!html.includes('![[#'), `body_html содержит литерал ссылки: ${html}`);
-        assert.ok(html.includes('Текст источника'), `body_html не развёрнут: ${html}`);
-        assert.ok(
-          !html.includes('etn:transclusion'),
-          `маркеры границ не должны попадать в HTML: ${html}`,
+        assert.ok(!md.includes('![[#'), 'исходная ссылка осталась в body_md');
+        assert.deepEqual(
+          Object.keys(byThought.permanent!).sort(),
+          COMMENT_GET_KEYS,
+          'набор ключей etn.comments.get по thought_id разошёлся с белым списком',
         );
-        // Разметка источника отрендерена (markdown, а не литерал).
-        assert.ok(html.includes('<strong>жирным</strong>'), `источник не отрендерен: ${html}`);
 
-        // chronicle.query: body_html строки тоже собран из развёрнутого текста.
+        // chronicle.query: body_html строки собран из развёрнутого текста.
         // 0.15.1 (ошибка 50a94510): MCP-дефолт тела — markdown, HTML запрашивается
         // явно (`body: 'html'`) — иначе поля `body_html` в строке нет вовсе.
         const chron = toolJson<{ rows: Array<{ body_md?: string; body_html?: string }> }>(
@@ -183,6 +219,86 @@ describe('MCP-развёртка трансклюзий (bcfc7eb7, ADR 85a7a01e)
           row.body_html!.includes('Текст источника'),
           `chronicle body_html не развёрнут: ${row.body_html}`,
         );
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.comments.get: белый список 13 ключей, targets и use_time сохранены (c1bc3522)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const ownerA = await createThoughtViaWrite(handle.client, ctx.networkId, {
+          title: 'Владелец A',
+        });
+        const ownerB = await createThoughtViaWrite(handle.client, ctx.networkId, {
+          title: 'Владелец B',
+        });
+        await upsertPermanentViaWrite(handle.client, ctx.networkId, ownerA.id, 'Постоянный текст.');
+
+        // Постоянный комментарий: те же 13 ключей, use_time — boolean.
+        const byThought = toolJson<CommentsGetByThought>(
+          await handle.client.callTool({
+            name: 'etn.comments.get',
+            arguments: { network_id: ctx.networkId, thought_id: ownerA.id },
+          }),
+        );
+        const permanent = byThought.permanent;
+        assert.ok(permanent !== null, 'постоянный комментарий не найден');
+        assert.deepEqual(
+          Object.keys(permanent).sort(),
+          COMMENT_GET_KEYS,
+          'набор ключей постоянного комментария разошёлся с белым списком',
+        );
+        const permanentShape = permanent as CommentsGetProjection;
+        assert.equal(permanentShape.use_time, false, 'у постоянного комментария use_time присутствует');
+        assert.deepEqual(permanentShape.targets, [{ owner_type: 'thought', owner_id: ownerA.id }]);
+
+        // Хронологическая запись на двух владельцах: состав и порядок целей —
+        // как в домене (первый владелец первичен), use_time — из записи.
+        const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        const chrono = createCommentWithTargets(
+          ndb,
+          [
+            { owner_type: 'thought', owner_id: ownerB.id },
+            { owner_type: 'thought', owner_id: ownerA.id },
+          ],
+          {
+            kind: 'chronological',
+            title: 'Запись',
+            body_md: 'Хроно.',
+            valid_from: '2026-10-06',
+            use_time: true,
+          },
+          ctx.adminId,
+        );
+        const byComment = toolJson<CommentsGetProjection>(
+          await handle.client.callTool({
+            name: 'etn.comments.get',
+            arguments: { network_id: ctx.networkId, comment_id: chrono.id },
+          }),
+        );
+        assert.deepEqual(
+          Object.keys(byComment).sort(),
+          COMMENT_GET_KEYS,
+          'набор ключей хронологической записи разошёлся с белым списком',
+        );
+        assert.equal(byComment.use_time, true, 'у хронологической записи use_time сохранён');
+        assert.deepEqual(
+          byComment.targets,
+          [
+            { owner_type: 'thought', owner_id: ownerB.id },
+            { owner_type: 'thought', owner_id: ownerA.id },
+          ],
+          'targets потеряли состав или порядок',
+        );
+        assert.equal(byComment.body_md, 'Хроно.');
+        assert.equal(byComment.kind, 'chronological');
+        assert.equal(byComment.title, 'Запись');
       } finally {
         await handle.close();
       }

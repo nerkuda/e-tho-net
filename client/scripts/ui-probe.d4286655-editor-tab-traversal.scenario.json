@@ -1,6 +1,6 @@
 {
   "name": "d4286655-editor-tab-traversal",
-  "description": "GUI-проба задачи d4286655 (раунд правки, блокеры верификатора 1 и 3): приёмка шагов 2, 4, 6, 7, 8 сценария de1c4f20. Alt+1..7 срабатывают из любого места панели редактора (включая поле наименования) и вне панели не перехватываются; Tab/Shift+Tab обходят шапку, заголовки групп, тела таблиц (одна остановка) и полосу вкладок; Shift+Tab с первого элемента панели и Tab с последнего выходят из панели нативным порядком (сплиттеры — остановки Tab); F2 на строках свойства/вложения/упоминания/дневника исполняет Enter-активацию. Данные засеиваются пробой seed-stand (постоянный комментарий с задачей и упоминанием, родитель, вложение, дневниковая запись, свойство). Запуск: node client/scripts/ui-probe.mjs --scenario client/scripts/ui-probe.d4286655-editor-tab-traversal.scenario.json --port <порт>.",
+  "description": "GUI-проба задачи d4286655 (раунд правки, блокеры верификатора 1 и 3): приёмка шагов 2, 4, 6, 7, 8 сценария de1c4f20. Alt+1..7 срабатывают из любого места панели редактора (включая поле наименования) и вне панели не перехватываются; Tab/Shift+Tab обходят шапку, заголовки групп, тела таблиц (одна остановка) и полосу вкладок; Shift+Tab с первого элемента панели и Tab с последнего выходят из панели нативным порядком (сплиттеры — остановки Tab); F2 на строках свойства/вложения/упоминания/дневника исполняет Enter-активацию. Таблица дневника (задача 9ccc567b, круг 2): Tab с обёртки уходит ИЗ таблицы, кольцо фокуса рисуется внутрь и видно, стрелки/PageDown/PageUp двигают текущую строку, не снимая фокус с обёртки. Данные засеиваются пробой seed-stand (постоянный комментарий с задачей и упоминанием, родитель, вложение, 12 дневниковых записей, свойство). Запуск: node client/scripts/ui-probe.mjs --scenario client/scripts/ui-probe.d4286655-editor-tab-traversal.scenario.json --port <порт>.",
   "timeout": 300000,
   "steps": [
     {
@@ -42,7 +42,7 @@
     },
     {
       "name": "seed-stand",
-      "probe": "(async () => { const nid='{{networkId}}'; const home='{{homeId}}'; const stamp=String(Date.now()).slice(-6); const mention=await window.etn.thoughts.create(nid,{title:'Упоминание d4286655 '+stamp}); window.__mentionTitle=mention.title; const mc=await window.etn.comments.list(nid,'thought',mention.id); const homeThought=await window.etn.thoughts.get(nid,home); const homeTitle=String(homeThought.title||''); if(!mc.some((c)=>c.kind==='permanent')) await window.etn.comments.create(nid,'thought',mention.id,{kind:'permanent',body_md:'Ссылка на [[#'+home+']] и упоминание '+homeTitle}); const parent=await window.etn.thoughts.create(nid,{title:'Родитель d4286655 '+stamp}); try { const reg=await window.etn.propertyRegistry.list(nid); const parents=reg.find((r)=>/parent|родител/i.test(String(r.name||''))); if(parents) await window.etn.properties.set(nid,'thought',home,parents.name,parent.id); } catch (_e) {} const list=await window.etn.comments.list(nid,'thought',home); const body='Стенд d4286655.\\n\\n- [ ] Первая задача d4286655\\n\\nУпоминание [['+mention.id+'|'+mention.title+']]'; const perm=list.find((c)=>c.kind==='permanent'); if(perm) await window.etn.comments.update(nid,perm.id,{body_md:body},perm.version); else await window.etn.comments.create(nid,'thought',home,{kind:'permanent',body_md:body}); if(!list.some((c)=>c.kind==='chronological'&&String(c.body_md||'').includes('Запись d4286655'))) await window.etn.comments.create(nid,'thought',home,{kind:'chronological',body_md:'Запись d4286655',valid_from:'2026-12-01T10:00:00.000Z'}); const atts=await window.etn.attachments.list(nid,'thought',home); if(!atts.some((a)=>String(a.url||'').includes('d4286655'))) await window.etn.attachments.add(nid,'thought',home,{kind:'url',url:'https://example.test/d4286655'}); const name='Свойство F2 d4286655'; const reg2=await window.etn.propertyRegistry.list(nid); if(!reg2.some((r)=>r.name===name)) await window.etn.propertyRegistry.create(nid,{name,value_type:'text'}); await window.etn.properties.set(nid,'thought',home,name,'Значение F2 d4286655'); return 'ok'; })()",
+      "probe": "(async () => { const nid='{{networkId}}'; const home='{{homeId}}'; const stamp=String(Date.now()).slice(-6); const mention=await window.etn.thoughts.create(nid,{title:'Упоминание d4286655 '+stamp}); window.__mentionTitle=mention.title; const mc=await window.etn.comments.list(nid,'thought',mention.id); const homeThought=await window.etn.thoughts.get(nid,home); const homeTitle=String(homeThought.title||''); if(!mc.some((c)=>c.kind==='permanent')) await window.etn.comments.create(nid,'thought',mention.id,{kind:'permanent',body_md:'Ссылка на [[#'+home+']] и упоминание '+homeTitle}); const parent=await window.etn.thoughts.create(nid,{title:'Родитель d4286655 '+stamp}); try { const reg=await window.etn.propertyRegistry.list(nid); const parents=reg.find((r)=>/parent|родител/i.test(String(r.name||''))); if(parents) await window.etn.properties.set(nid,'thought',home,parents.name,parent.id); } catch (_e) {} const list=await window.etn.comments.list(nid,'thought',home); const body='Стенд d4286655.\\n\\n- [ ] Первая задача d4286655\\n\\nУпоминание [['+mention.id+'|'+mention.title+']]'; const perm=list.find((c)=>c.kind==='permanent'); if(perm) await window.etn.comments.update(nid,perm.id,{body_md:body},perm.version); else await window.etn.comments.create(nid,'thought',home,{kind:'permanent',body_md:body}); for(let i=1;i<=12;i++){ const rowBody='Запись d4286655 #'+i; if(!list.some((c)=>c.kind==='chronological'&&String(c.body_md||'')===rowBody)) await window.etn.comments.create(nid,'thought',home,{kind:'chronological',body_md:rowBody,valid_from:new Date(Date.UTC(2026,11,1,10,i,0)).toISOString()}); } const atts=await window.etn.attachments.list(nid,'thought',home); if(!atts.some((a)=>String(a.url||'').includes('d4286655'))) await window.etn.attachments.add(nid,'thought',home,{kind:'url',url:'https://example.test/d4286655'}); const name='Свойство F2 d4286655'; const reg2=await window.etn.propertyRegistry.list(nid); if(!reg2.some((r)=>r.name===name)) await window.etn.propertyRegistry.create(nid,{name,value_type:'text'}); await window.etn.properties.set(nid,'thought',home,name,'Значение F2 d4286655'); return 'ok'; })()",
       "expect": "ok"
     },
     {
@@ -149,7 +149,7 @@
     },
     {
       "name": "attachments-one-stop",
-      "probe": "(() => { const list=document.querySelector('.attachments-list'); const drop=document.querySelector('.attachments-drop'); if(list===null||drop===null) return 'no-nodes'; return list.tabIndex===0 && drop.tabIndex<0 ? 'ok' : ('list='+list.tabIndex+',drop='+drop.tabIndex); })()",
+      "probe": "(() => { const list=document.querySelector('.attachments-list'); const drop=document.querySelector('.attachments-drop'); if(list===null||drop===null) return 'no-nodes'; const rows=[...list.querySelectorAll('.attachment-item')]; const stops=rows.filter((row)=>row.tabIndex===0); return list.tabIndex===-1 && drop.tabIndex<0 && rows.length>0 && stops.length===1 ? 'ok' : JSON.stringify({list:list.tabIndex,drop:drop.tabIndex,rows:rows.length,stops:stops.length}); })()",
       "expect": "ok"
     },
     {
@@ -163,7 +163,7 @@
     },
     {
       "name": "attachments-tab-enters-row-actions",
-      "probe": "(() => { const el=document.activeElement; return el !== null && el.tagName === 'BUTTON' && el.closest('.attachments-list') !== null ? 'ok' : (el?.tagName ?? 'none'); })()",
+      "probe": "(() => { const el=document.activeElement; return el !== null && el.classList.contains('attachment-item') && el.closest('.attachments-list') !== null ? 'ok' : (el?.className ?? 'none'); })()",
       "expect": "ok"
     },
     {
@@ -229,9 +229,9 @@
       "key": "Tab"
     },
     {
-      "name": "mention-tab-next-field",
-      "probe": "(() => { const el=document.activeElement; if(el===null) return 'none'; const inside=el.closest('.mentions-body') !== null; const control=el.tagName==='BUTTON'||el.tagName==='A'||el.tagName==='INPUT'||el.tabIndex>=0; return inside && control ? 'ok' : (inside?'not-control':'left-box'); })()",
-      "expect": "ok"
+      "name": "mention-tab-leaves-list",
+      "probe": "(() => { const el=document.activeElement; if(el===null) return 'none'; return el.closest('.mentions-body')===null ? 'left-box' : 'stuck-in-box'; })()",
+      "expect": "left-box"
     },
     {
       "name": "alt-5",
@@ -251,8 +251,73 @@
       "waitFor": "(() => { const wrap=document.querySelector('.chrono-tab .ui-table'); const grid=document.querySelector('.chrono-tab .ui-table vaadin-grid'); return wrap !== null && !wrap.hidden && grid !== null && Array.isArray(grid.items) && grid.items.length > 0; })()"
     },
     {
+      "name": "chrono-sort-buttons-out-of-tab",
+      "probe": "(() => { const wrap=document.querySelector('.chrono-tab .ui-table'); if(wrap===null) return 'no-table'; const out=[]; const walk=(root)=>{ root.querySelectorAll('button.ui-table-sort').forEach((b)=>out.push(b)); root.querySelectorAll('*').forEach((el)=>{ if(el.shadowRoot) walk(el.shadowRoot); }); }; walk(wrap); const buttons=out; return buttons.length>0 && buttons.every((b)=>b.tabIndex===-1) ? 'ok' : JSON.stringify({count:buttons.length, tabs:buttons.map((b)=>b.tabIndex)}); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "chrono-sort-before",
+      "probe": "(() => { const wrap=document.querySelector('.chrono-tab .ui-table'); if(wrap===null) return 'no-table'; const out=[]; const walk=(root)=>{ root.querySelectorAll('button.ui-table-sort').forEach((b)=>out.push(b)); root.querySelectorAll('*').forEach((el)=>{ if(el.shadowRoot) walk(el.shadowRoot); }); }; walk(wrap); const b=out[0] ?? null; if(b===null) return 'no-button'; window.__chronoSortBefore=b.dataset.sortDir||''; return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "chrono-sort-click",
+      "click": ".chrono-tab .ui-table vaadin-grid button.ui-table-sort"
+    },
+    {
+      "name": "chrono-sort-applied",
+      "timeout": 5000,
+      "waitFor": "(() => { const wrap=document.querySelector('.chrono-tab .ui-table'); if(wrap===null) return false; const out=[]; const walk=(root)=>{ root.querySelectorAll('button.ui-table-sort').forEach((b)=>out.push(b)); root.querySelectorAll('*').forEach((el)=>{ if(el.shadowRoot) walk(el.shadowRoot); }); }; walk(wrap); const b=out[0] ?? null; return b!==null && (b.dataset.sortDir||'') !== window.__chronoSortBefore && (b.dataset.sortDir||'') !== ''; })()"
+    },
+    {
       "name": "chrono-table-focus",
       "probe": "(() => { const el=document.querySelector('.chrono-tab .ui-table'); el.focus(); return document.activeElement===el ? 'ok':'no'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "chrono-focus-ring-inside",
+      "probe": "(() => { const el=document.querySelector('.chrono-tab .ui-table'); if(el===null) return 'no-table'; el.focus(); const style=getComputedStyle(el); const visible=el.matches(':focus-visible'); const offset=parseFloat(style.outlineOffset); const ok=visible && style.outlineStyle!=='none' && parseFloat(style.outlineWidth)>0 && offset<0; return ok ? 'ok' : JSON.stringify({visible,outline:style.outlineStyle,width:style.outlineWidth,offset:style.outlineOffset,shadow:style.boxShadow}); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "chrono-home-reset",
+      "key": "Home"
+    },
+    {
+      "name": "chrono-arrow-before",
+      "probe": "(() => { const grid=document.querySelector('.chrono-tab .ui-table vaadin-grid'); const active=grid?.activeItem ?? null; window.__chronoBeforeJson=JSON.stringify(active); return active!==null ? 'ok':'no-active'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "chrono-arrow-down",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "chrono-arrow-moved",
+      "probe": "(() => { const wrapper=document.querySelector('.chrono-tab .ui-table'); const grid=document.querySelector('.chrono-tab .ui-table vaadin-grid'); const after=grid?.activeItem ?? null; const focusOk=document.activeElement===wrapper; const changed=JSON.stringify(after)!==window.__chronoBeforeJson; return focusOk && changed ? 'ok' : JSON.stringify({focus:document.activeElement?.className||document.activeElement?.tagName, changed, after:after?.id ?? null}); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "chrono-pagedown-before",
+      "probe": "(() => { const grid=document.querySelector('.chrono-tab .ui-table vaadin-grid'); window.__chronoPageBefore=JSON.stringify(grid?.activeItem ?? null); return grid?.activeItem!==null ? 'ok':'no-active'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "chrono-page-down",
+      "key": "PageDown"
+    },
+    {
+      "name": "chrono-pagedown-moved",
+      "probe": "(() => { const wrapper=document.querySelector('.chrono-tab .ui-table'); const grid=document.querySelector('.chrono-tab .ui-table vaadin-grid'); const after=JSON.stringify(grid?.activeItem ?? null); window.__chronoAfterPageDown=after; const changed=after!==window.__chronoPageBefore; return document.activeElement===wrapper && changed ? 'ok' : JSON.stringify({focus:document.activeElement?.className||document.activeElement?.tagName, changed}); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "chrono-page-up",
+      "key": "PageUp"
+    },
+    {
+      "name": "chrono-pageup-moved",
+      "probe": "(() => { const wrapper=document.querySelector('.chrono-tab .ui-table'); const grid=document.querySelector('.chrono-tab .ui-table vaadin-grid'); const after=JSON.stringify(grid?.activeItem ?? null); const backToBefore=after===window.__chronoPageBefore; const movedFromPageDown=after!==window.__chronoAfterPageDown; return document.activeElement===wrapper && backToBefore && movedFromPageDown ? 'ok' : JSON.stringify({focus:document.activeElement?.className||document.activeElement?.tagName, backToBefore, movedFromPageDown, after}); })()",
       "expect": "ok"
     },
     {
@@ -261,8 +326,8 @@
     },
     {
       "name": "chrono-tab-next-field",
-      "probe": "(() => { const el=document.activeElement; if(el===null) return 'none'; const inside=el.closest('.ui-table') !== null; const control=el.tagName==='BUTTON'||el.tagName==='INPUT'||el.tagName==='VAADIN-GRID'||el.tabIndex>=0; return inside && control ? 'ok' : (inside?'not-control':'left-table'); })()",
-      "expect": "ok"
+      "probe": "(() => { const el=document.activeElement; if(el===null) return 'none'; const inside=el.closest('.ui-table') !== null; return inside ? ('inside:'+(el.className||el.tagName)) : 'left-table'; })()",
+      "expect": "left-table"
     },
     {
       "name": "chrono-f2-focus",
@@ -348,8 +413,8 @@
       "key": "Tab"
     },
     {
-      "name": "props-body-is-tab-stop",
-      "probe": "(() => {\n  const el = document.activeElement;\n  return el !== null && el.classList.contains('properties-type-body') ? 'ok' : (el?.className ?? 'none');\n})()",
+      "name": "props-tab-first-row-cell",
+      "probe": "(() => {\n  const el = document.activeElement;\n  if (el === null || !el.classList.contains('prop-name-cell')) return el?.className ?? 'none';\n  const body = el.closest('.properties-type-body');\n  const cells = [...body.querySelectorAll('.prop-name-cell')];\n  window.__propCellBefore = el;\n  return cells[0] === el ? 'ok' : 'not-first-row';\n})()",
       "expect": "ok"
     },
     {
@@ -357,8 +422,8 @@
       "key": "ArrowDown"
     },
     {
-      "name": "props-current-cell",
-      "probe": "(() => { const el=document.activeElement; return el !== null && el.classList.contains('prop-name-cell') ? 'ok' : (el?.className ?? 'none'); })()",
+      "name": "props-arrow-moves-cell",
+      "probe": "(() => { const el=document.activeElement; if (el === null || !el.classList.contains('prop-name-cell')) return el?.className ?? 'none'; return el !== window.__propCellBefore ? 'ok' : 'not-moved'; })()",
       "expect": "ok"
     },
     {
@@ -371,8 +436,8 @@
       "expect": "ok"
     },
     {
-      "name": "props-outside-body-stop",
-      "probe": "(() => { const body=document.querySelector('.properties-outside-body'); const header=body?.closest('.group')?.querySelector('.group-header'); const button=header?.querySelector('button'); return body !== null && body.tabIndex===0 && header !== null && header.tabIndex===0 && button !== null && button.tabIndex>=0 ? 'ok' : 'no'; })()",
+      "name": "props-outside-body-one-stop",
+      "probe": "(() => {\n  const body = document.querySelector('.properties-outside-body');\n  if (body === null) return 'no-body';\n  const header = body.closest('.group')?.querySelector('.group-header') ?? null;\n  const cells = [...body.querySelectorAll('.prop-name-cell')];\n  const stops = cells.filter((cell) => cell.tabIndex === 0);\n  const ok = body.tabIndex === -1 && stops.length === 1 && header !== null && header.tabIndex === 0;\n  return ok ? 'ok' : JSON.stringify({ body: body.tabIndex, stops: stops.length, header: header?.tabIndex ?? null });\n})()",
       "expect": "ok"
     },
     {

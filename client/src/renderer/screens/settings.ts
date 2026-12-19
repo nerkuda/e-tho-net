@@ -43,6 +43,7 @@ import {
   CLOUD_WIDTH_MAX,
   CLOUD_WIDTH_MIN,
   DISPLAY_NAME_MAX_LENGTH,
+  EtnError,
   PREF_KEY,
   UI_STATE_KEY,
 } from '@etn/shared';
@@ -77,8 +78,14 @@ import type { LogsSectionState } from './settings-logs.js';
 import { buildLogsSection } from './settings-logs.js';
 import { scheduleStructuresRefresh } from './structures/structures.js';
 import { uiButton } from '../lib/ui/button.js';
-import { fieldInput, fieldRow, fieldSelect } from '../lib/ui/field.js';
+import { fieldInput, fieldRow, fieldSelect, type FieldLengthHintOptions } from '../lib/ui/field.js';
 import { checkboxRow, radioRow, choiceGroup } from '../lib/ui/choice-row.js';
+import {
+  NETWORK_CONVENTIONS_RECOMMENDED_MAX,
+  NETWORK_DESCRIPTION_MAX,
+  NETWORK_MARKDOWN_TECHNICAL_MAX,
+} from '../lib/network-field-limits.js';
+import { codePointLength } from '../lib/text.js';
 import { chooseImageFile } from '../lib/image-source.js';
 import {
   imagePickErrorText,
@@ -141,8 +148,28 @@ const NETWORK_TAB_PLACEHOLDERS: Record<NetworkTab, string> = {
   },
 };
 
-/** Maximum length of one network markdown field (task O5). */
-const NETWORK_FIELDS_TEXT_MAX = 20_000;
+/**
+ * Пределы markdown-полей раздела «Мыслесеть» (задача 3e106642): «Описание» и
+ * «Когда использовать» — серверный жёсткий предел 600 (требование 8dae3d86);
+ * «Правила» — рекомендуемый 6000 при техническом 20 000 (275f708e, пометка
+ * жёсткого предела не нужна: серверной проверки объёма `conventions` нет);
+ * «Примеры» — только технический 20 000 без счётчика и пометки (у `examples`
+ * своего ориентира нет).
+ */
+const NETWORK_TAB_LIMITS: Record<NetworkTab, FieldLengthHintOptions> = {
+  description: { hard: NETWORK_DESCRIPTION_MAX },
+  when_to_use: { hard: NETWORK_DESCRIPTION_MAX },
+  conventions: {
+    hard: NETWORK_MARKDOWN_TECHNICAL_MAX,
+    recommended: NETWORK_CONVENTIONS_RECOMMENDED_MAX,
+    markHard: false,
+  },
+  examples: {
+    hard: NETWORK_MARKDOWN_TECHNICAL_MAX,
+    counter: false,
+    markHard: false,
+  },
+};
 
 /**
  * Варианты первого дня недели сети (требование 1b77decd): ISO 1 = понедельник
@@ -665,19 +692,44 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
   }): HTMLElement {
     const initialMd = opts.getValue();
     const initialHtml = renderInitialHtml(initialMd);
+    /**
+     * Markdown последнего успешного коммита (или построения) поля — туда
+     * возвращает черновик раздела `Esc` (ошибка 7e669fe4). Само поле по `Esc`
+     * откатывается только визуально: `commitOrRevert` делает
+     * `editor.setValue(currentMd, true)` (`silent` — `onInput` не приходит) и
+     * зовёт `onCancel`, поэтому без явного восстановления черновик оставался с
+     * отменённым текстом, «Применить» — активной, а следующее сохранение
+     * другого поля уносило отменённое значение в `PATCH /networks/{id}`.
+     */
+    let committedMd = initialMd;
     const widget = createMarkdownField({
       md: initialMd,
       html: initialHtml,
+      // Пределы длины — общее поведение markdown-поля (задача 3e106642):
+      // жёсткий предел блокирует РОСТ значения фильтром транзакций, не обрезая
+      // сохранённое длинное значение; счётчик и пометка видны в просмотре и
+      // правке. Обрезки `md.length`/`md.slice` здесь больше нет — она теряла
+      // данные при первом же Backspace в сохранённом длинном описании.
+      lengthLimit: NETWORK_TAB_LIMITS[opts.tab],
       onInput: (md) => {
-        if (md.length > NETWORK_FIELDS_TEXT_MAX) md = md.slice(0, NETWORK_FIELDS_TEXT_MAX);
         opts.setValue(md);
         markDirty();
       },
       onSave: (md) => {
-        if (md.length > NETWORK_FIELDS_TEXT_MAX) md = md.slice(0, NETWORK_FIELDS_TEXT_MAX);
         opts.setValue(md);
+        // Коммит поля (blur, Ctrl+Enter) фиксирует текст в черновике — к нему
+        // вернёт `Esc` следующей правки.
+        committedMd = md;
         markDirty();
         return Promise.resolve(renderMarkdown(md));
+      },
+      // `Esc` отменяет правку ЦЕЛИКОМ (ошибка 7e669fe4): поле уже вернулось к
+      // сохранённому тексту, черновик раздела обязан вернуться туда же —
+      // иначе «Применить» остаётся активной, и отменённый текст уходит на
+      // сервер при сохранении любого другого поля.
+      onCancel: () => {
+        opts.setValue(committedMd);
+        markDirty();
       },
       minRows: 8,
     });
@@ -1417,6 +1469,31 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
     await Promise.all(tasks);
   }
 
+  /**
+   * Конкретный текст отказа вместо общего `VALIDATION_ERROR` (задача 3e106642,
+   * решение предполёта 14.12.2026): сервер отвечает 422 с
+   * `details: { field: 'description' | 'when_to_use', value }`, а пользователю
+   * нужно «Описание: не длиннее 600 знаков». Пометка самого поля объясняет,
+   * ПОЧЕМУ отказ: пока длина больше 600, сохранение изменённого поля
+   * отклоняется. Прочие VALIDATION_ERROR (в том числе по другим полям)
+   * остаются общим текстом.
+   */
+  function networkFieldLimitText(err: unknown): string | null {
+    if (!(err instanceof EtnError) || err.code !== 'VALIDATION_ERROR') return null;
+    const details = err.details;
+    if (details === null || typeof details !== 'object') return null;
+    const field = (details as { field?: unknown }).field;
+    if (field !== 'description' && field !== 'when_to_use') return null;
+    const value = (details as { value?: unknown }).value;
+    if (typeof value === 'string' && codePointLength(value) <= NETWORK_DESCRIPTION_MAX) {
+      return null;
+    }
+    return t('settings.networkFieldTooLong', [
+      NETWORK_TAB_TITLES[field],
+      String(NETWORK_DESCRIPTION_MAX),
+    ]);
+  }
+
   async function applyDraft(thenClose: boolean): Promise<void> {
     if (busy) return;
     if (!hasUnappliedChanges()) {
@@ -1464,7 +1541,7 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       notice(t('settings.settingsSaved'), 'success');
       if (thenClose) closeDialog();
     } catch (err) {
-      errorLine.show(errText(err));
+      errorLine.show(networkFieldLimitText(err) ?? errText(err));
     } finally {
       setBusy(false);
     }

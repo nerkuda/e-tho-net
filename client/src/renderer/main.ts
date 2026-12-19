@@ -9,6 +9,11 @@
 import { boot, initKeyboard } from './app.js';
 import { initDrafts } from './drafts.js';
 import { initDateChipMenu } from './editor/date-chip-menu.js';
+// Тестовый шов GUI-стенда (задача c81342e0): действие реестра без сочетания.
+// Регистрация ниже обёрнута в `MODE === 'test'`; в production-сборке ветка
+// статически ложна, объявление не используется и вырезается сборщиком.
+import { defineActions } from './lib/action-registry.js';
+import { PROBE_CHORDLESS_ACTION } from './lib/chordless-probe-action.js';
 import { startDeepLinks } from './editor/deep-link-handler.js';
 import { initExternalLinkNavigation } from './editor/external-link.js';
 import { initWikiLinkNavigation } from './editor/wiki-link.js';
@@ -31,6 +36,10 @@ if (!(appRoot instanceof HTMLElement)) {
 }
 
 initScreens(appRoot);
+// Действие без сочетания для GUI-стенда (задача c81342e0): регистрируется ДО
+// `initKeyboard`, чтобы контекст успел создать привязку с пустым набором, а
+// палитра увидела запись. В production-сборке ветка статически ложна.
+if (import.meta.env.MODE === 'test') defineActions([PROBE_CHORDLESS_ACTION]);
 initKeyboard();
 installRowReorderDemo();
 initDrafts();

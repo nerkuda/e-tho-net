@@ -63,7 +63,9 @@ import { copyThoughtsBatch, makeCopyFileCopier } from './thought-copy-service.js
 import { createThought, deleteThought, getThought, getThoughtOrThrow } from './thought-service.js';
 import { writeThoughts, type ThoughtWriteResult } from './thought-write-service.js';
 import {
+  rethrowIfWriteBusy,
   runWriteCore,
+  runWriteWithBusyRetry,
   type AnyWriteEvent,
   type WriteActivityEntry,
   type WriteOutcome,
@@ -206,7 +208,7 @@ export function composeThoughtsWrite(
   // коммита.
   const events: AnyWriteEvent[] = [];
   const activity: WriteActivityEntry[] = [];
-  for (const item of written.items) {
+  for (const [index, item] of written.items.entries()) {
     // `reused` пропускает ТОЛЬКО событие самой мысли: вложенные блоки
     // (`comment`/`chronicle`/`links`/`properties`/`attachments`) записаны и
     // обязаны дать события и журнал (ошибка d3da79e0).
@@ -218,17 +220,61 @@ export function composeThoughtsWrite(
       } else {
         // 'updated' — also covers the 'set_active' scenario: a batch item that
         // only sets `active: false` (HOME is rejected, see domain service) lands
-        // here as a normal `thought.updated`. Empty `changes` is the contract for
-        // batched updates: the granular changes live across
-        // `comment`/`chronicle`/`properties`/`links`/`attachments` blocks of the
-        // same item, and the audit_log row carries the full story.
+        // here as a normal `thought.updated`. `changes` — фактический diff
+        // запрошенных полей (0.17.2, ошибка e5d44812): контракт события —
+        // «только изменённые поля» (спека d819137a), как у REST
+        // `PATCH /thoughts/{id}`. Пустой объект — запись без фактической
+        // правки полей (например, повтор того же значения).
         events.push({
           type: 'thought.updated',
-          data: { id: item.id, version: item.version, changes: {} },
+          data: {
+            id: item.id,
+            version: item.version,
+            changes: written.thought_changes?.[index] ?? {},
+          },
         });
         const thought = getThoughtOrThrow(ndb, item.id);
         activity.push({ kind: 'thought', action: 'updated', thought });
       }
+    }
+    // Значения скалярных свойств элемента (0.17.2, ошибка e5d44812):
+    // подписчики и `changes.list` обязаны видеть ту же пару
+    // `property-value.set`/`.deleted`, что у REST `PUT/DELETE
+    // …/properties/{key}`. Очистка (`null`; пустой набор домен приводит к
+    // `null`) адресуется `deleted`: строка `property_values` остаётся пустой
+    // (известная семантика записи null), но для потребителей значение снято.
+    const scalarValues = (written.property_values?.[index] ?? []).filter(
+      (value) => value.value_type !== 'link',
+    );
+    for (const value of scalarValues) {
+      if (value.value === null) {
+        events.push({
+          type: 'property-value.deleted',
+          data: {
+            owner_type: 'thought',
+            owner_id: item.id,
+            property_id: value.property_id,
+          },
+        });
+      } else {
+        events.push({
+          type: 'property-value.set',
+          data: {
+            owner_type: 'thought',
+            owner_id: item.id,
+            property_id: value.property_id,
+            value: value.value,
+          },
+        });
+      }
+    }
+    // Строка журнала владельца — как у REST-маршрута значения свойства
+    // (требование b0c7a57c: смена значения свойства — операция владельца).
+    // Одна на элемент; если у элемента уже есть собственная строка мысли
+    // (created/updated), она и есть эта запись — дубль не пишем.
+    if (scalarValues.length > 0 && item.thought_action === 'reused') {
+      const thought = getThoughtOrThrow(ndb, item.id);
+      activity.push({ kind: 'owner', entityType: 'thought', entity: thought });
     }
     if (item.comment !== undefined) {
       if (item.comment.action === 'created') {
@@ -276,15 +322,17 @@ export function composeThoughtsWrite(
         }
       }
     }
-    // Рёбра, созданные set-записью свойства-связи в `properties`, — публикуем
-    // `link.created` так же, как для `links[]` и `etn.properties.add` (ошибка
+    // Рёбра, созданные/восстановленные записью свойства-связи в `properties`
+    // (канон `068a4bca`: `link.created` при `created || restored`), —
+    // публикуем так же, как для `links[]` и `etn.properties.add` (ошибка
     // 1b719d76): без этого подписчики и журнал `changes.list` не видели новых
-    // рёбер.
+    // рёбер. Живое ребро (оба флага false) записи не порождает.
     if (item.properties !== undefined) {
       for (const pv of Object.values(item.properties)) {
-        if (pv.link_ids === undefined) continue;
-        for (const linkId of pv.link_ids) {
-          const l = getLink(ndb, linkId);
+        if (pv.added === undefined) continue;
+        for (const added of pv.added) {
+          if (!added.created && !added.restored) continue;
+          const l = getLink(ndb, added.link_id);
           if (l !== null) {
             events.push({ type: 'link.created', data: { link: l } });
             activity.push({ kind: 'link', action: 'created', link: l });
@@ -363,6 +411,9 @@ export interface ThoughtBatchOutcome {
  *
  * Порядок и состав событий/журнала сохранён, чтобы ответ и real-time-эффекты не
  * изменились; всё исполняется в одной транзакции вызывающего (`runWriteCore`).
+ * `SQLITE_BUSY`/`SQLITE_BUSY_SNAPSHOT` от любого элемента — инфраструктурная
+ * ошибка, а не отказ id: батч прерывается целиком и повторяется внешней
+ * попыткой (`runWriteWithBusyRetry`, ошибка 9e7bab27).
  */
 export function composeThoughtBatch(
   ndb: NetworkDb,
@@ -432,6 +483,13 @@ export function composeThoughtBatch(
       }
       affected += 1;
     } catch (err) {
+      // `SQLITE_BUSY`/`SQLITE_BUSY_SNAPSHOT` — преходящая конкуренция за
+      // блокировку записи, а не отказ отдельного id (ошибка 9e7bab27): батч
+      // прерывается целиком, чтобы внешняя попытка повторила его
+      // (`runWriteWithBusyRetry`, задача f620a296). Иначе первая же запись под
+      // чужим писателем молча деградировала бы в `INTERNAL` по каждому id
+      // (грабли bea23155).
+      rethrowIfWriteBusy(err);
       if (err instanceof EtnError) {
         failures.push({ id, code: err.code, message: err.message, details: err.details });
       } else {
@@ -499,29 +557,35 @@ export function composeThoughtCopy(
  * (`runWriteCore` — транзакция + журнал) и вернуть исход с планом файлов.
  * Одна и та же функция обслуживает воркер и синхронный путь фасада (требование
  * 3d9d017f: результат не зависит от места исполнения).
+ *
+ * Повтор при `SQLITE_BUSY` оборачивает попытку ЦЕЛИКОМ — включая планировщик:
+ * прерванная транзакция откачена, а имена копий и `warnings` следующей попытки
+ * не должны наследовать состояние неудавшейся (копировальщик создаётся заново).
  */
 export function composeThoughtCopyOutcome(
   ndb: NetworkDb,
   payload: WriteThoughtCopyPayload,
 ): ThoughtCopyOutcome {
-  const warnings: AttachmentCopyWarning[] = [];
-  const copier = makeCopyFileCopier(
-    ndb,
-    payload.input,
-    payload.sourceAttachmentsDir ?? undefined,
-    (message, details) => warnings.push({ message, details }),
-  );
-  const outcome = runWriteCore(
-    ndb,
-    { networkId: ndb.networkId, userId: payload.actorUserId, layerId: ndb.layerId },
-    () => composeThoughtCopy(ndb, payload, copier),
-  );
-  return {
-    result: outcome.result,
-    events: outcome.events ?? [],
-    files: copier?.pendingCopies() ?? [],
-    warnings,
-  };
+  return runWriteWithBusyRetry(ndb, () => {
+    const warnings: AttachmentCopyWarning[] = [];
+    const copier = makeCopyFileCopier(
+      ndb,
+      payload.input,
+      payload.sourceAttachmentsDir ?? undefined,
+      (message, details) => warnings.push({ message, details }),
+    );
+    const outcome = runWriteCore(
+      ndb,
+      { networkId: ndb.networkId, userId: payload.actorUserId, layerId: ndb.layerId },
+      () => composeThoughtCopy(ndb, payload, copier),
+    );
+    return {
+      result: outcome.result,
+      events: outcome.events ?? [],
+      files: copier?.pendingCopies() ?? [],
+      warnings,
+    };
+  });
 }
 
 /**
@@ -548,6 +612,9 @@ export function thoughtsBatchNeedsMainThread(input: McpThoughtWriteParams): bool
   };
   for (const item of input.thoughts) {
     if (valuesAreAddress(item.properties)) return true;
+    // Явная замена значения (в т.ч. скаляра) тоже может нести кросс-сетевой
+    // адрес — батч обязан остаться в главном потоке (задача 7849008a).
+    if (valuesAreAddress(item.properties_replace)) return true;
     for (const link of item.links ?? []) {
       if (valuesAreAddress(link.properties)) return true;
     }

@@ -22,6 +22,7 @@ import {
 } from './lib/action-registry.js';
 import { currentThoughtIdForView, initPanelCommands } from './lib/panel-commands.js';
 import { errorDialog, hasOpenDialog } from './lib/dialog.js';
+import { flushLiveEdits } from './lib/field-exit.js';
 import { openShortcutEditor } from './lib/shortcut-editor.js';
 import { errText, hasTextSelection } from './lib/dom.js';
 import { describeConnectFailure } from './lib/connect-failure.js';
@@ -40,7 +41,10 @@ import {
   GLOBAL_CONTEXT_ID,
   binding,
   defineKeyContext,
+  hasOpenKeyOverlay,
   installKeymap,
+  isPrintableKeyEvent,
+  predicateBinding,
   setGlobalBlockPredicate,
   type KeyBindingDef,
 } from './lib/keymap.js';
@@ -131,7 +135,7 @@ import { invalidateStripContextCaches } from './canvas/focus-filter-strip.js';
 import { invalidateHistoryBar } from './screens/history-bar.js';
 import { refreshTabAccessibility } from './screens/tabs/tab-accessibility.js';
 import { cycleNetworkTab, requestCloseActiveTab } from './screens/tabs/tabs.js';
-import { refreshSearchIfVisible } from './search/search.js';
+import { refreshSearchIfVisible, typeIntoSearch } from './search/search.js';
 import {
   invalidateStructuresThought,
   scheduleStructuresRefresh,
@@ -145,13 +149,14 @@ import {
   applyPendingWorkspaceView,
   beginWorkspaceTransition,
   endWorkspaceTransition,
+  markWorkspaceGenerationPublished,
 } from './screens/workspace-transition.js';
 import {
   currentScreenPair,
   findOpenTargetTab,
   isCurrentScreenPair,
 } from './screens/tabs/tab-state.js';
-import { serverLabelOf, store, type WorkspaceView } from './state.js';
+import { serverLabelOf, resolveWorkspaceView, store, type WorkspaceView } from './state.js';
 import { syncLayersForTab } from './screens/layers.js';
 import { t } from './lib/i18n.js';
 
@@ -215,6 +220,11 @@ function isCurrentOpenNetwork(seq: number): boolean {
  * workspace restores the right focus / view.
  */
 export async function openNetwork(networkId: string, tabId?: string): Promise<void> {
+  // Живые правки уходящего поколения записываются ДО публикации новой сети/
+  // вкладки (ошибка b48d4737, класс ceb98de2): blur-коммиты читают адрес и
+  // сеть в момент записи и с новым контекстом уходят не туда либо теряются.
+  // Под модальным диалогом правило молчит — его поля правятся явными кнопками.
+  if (!hasOpenDialog()) flushLiveEdits();
   const seq = ++openNetworkSeq;
   // Окно смены поколения workspace (ошибка f1febdfc): пока новая сеть/вкладка
   // не опубликована, в DOM живёт прежнее пространство. Клик по закладке вида в
@@ -367,15 +377,9 @@ async function openNetworkBody(
 
   // Q-bugfix: per-tab view_mode takes priority over the legacy L4 key, so
   // switching tabs inside a network actually swaps the view (not just the
-  // highlighted tab).
-  const viewFromTab = activeTabView;
-  const knownView = (value: string | null): value is WorkspaceView =>
-    value === 'structures' || value === 'chronicle' || value === 'publications';
-  const resolvedView: WorkspaceView = knownView(viewFromTab)
-    ? viewFromTab
-    : knownView(activeViewRaw)
-      ? activeViewRaw
-      : 'map';
+  // highlighted tab). Known views come from the canonical list (`state.ts`) —
+  // a local whitelist forgot «События» and dropped its snapshot (ошибка 29894765).
+  const resolvedView: WorkspaceView = resolveWorkspaceView(activeTabView, activeViewRaw);
 
   // Публикация сети/вкладки/экрана — только если этот запуск ещё актуален:
   // запоздавший ответ прежней сети не откатывает уже открытую (ошибка
@@ -447,9 +451,15 @@ async function openNetworkBody(
   if (!isCurrentOpenNetwork(seq)) return;
 
   showScreen('workspace');
-  // Новое поколение в DOM, сеть/вкладка/вид опубликованы: клик по закладке
-  // вида, нажатый в уходящем workspace, применяется здесь — до загрузки фокуса,
+  // Новое поколение в DOM, сеть/вкладка/вид опубликованы: намерение клика,
+  // нажатого в уходящем workspace, применяется здесь — до загрузки фокуса,
   // чтобы пользователь сразу увидел выбранный экран (ошибка f1febdfc).
+  // Публикация же снимает и запрет на немедленное применение: окно внешнего
+  // входа (пикер/лента вкладок) может быть ещё открыто, но кликать пользователь
+  // уже может только по НОВОМУ поколению — откладывать такой клик до конца
+  // загрузки фокуса нельзя, иначе первый клик по закладке вида выглядит
+  // потерянным и срабатывает только со второго раза (ошибка 29894765).
+  markWorkspaceGenerationPublished();
   applyPendingWorkspaceView();
 
   // Q-bugfix: per-tab focus_id takes priority over the legacy L4 key. The
@@ -1042,6 +1052,12 @@ export async function initCompatibilityState(): Promise<void> {
   }
 }
 
+/** Тестовая сборка (`--mode test`): ветки GUI-стенда, вырезанные из production.
+ *  В node-тестах `import.meta.env` нет — `typeof` держит проверку безопасной. */
+function isTestBuild(): boolean {
+  return typeof import.meta.env !== 'undefined' && import.meta.env.MODE === 'test';
+}
+
 /**
  * Boot: initialise realtime plumbing, then route to onboarding (no active
  * profile) or to the last-active tab (Q-bugfix) — when the user has
@@ -1058,7 +1074,7 @@ export async function boot(): Promise<void> {
   // GUI-стенда (задача e6374cd1): живая смена языка проверяется пользовательским
   // путём «настройки → язык», пока каталогов en/zh нет. В production-сборке
   // ветка статически ложна и фикстура в бандл не попадает.
-  if (import.meta.env.MODE === 'test') {
+  if (isTestBuild()) {
     const { registerTestLocale } = await import('./lib/locales/test.js');
     registerTestLocale();
     // Счётчик разбора markdown для GUI-стенда (ошибка 83785f1e): гейт «ввод
@@ -1235,8 +1251,11 @@ export function initKeyboard(): void {
  * отвергает. На раскладках с отдельной клавишей `+` (DE — `BracketRight`)
  * событие даёт `event.key === '+'`, и `keyVariants('+')` включает кандидат
  * `Equal`, поэтому `Ctrl+Alt+=` срабатывает и там — потери функциональности нет.
- * Настоящий `+` верхнего ряда приходит как `Ctrl+Alt+Shift+=`/`Alt+Shift+Meta+=`,
- * numpad — `Add` (см. `chordCandidates`).
+ * Настоящий `+` верхнего ряда приходит как `Ctrl+Alt+Shift+=`/`Alt+Shift+Meta+=`.
+ * Отдельные `Add`/`Subtract` в наборе не нужны: событие NumpadAdd/NumpadSubtract
+ * несёт `event.key === '+'`/`'-'`, а `keyVariants('+')` включает `Equal` —
+ * `Ctrl+Alt+=`/`Ctrl+Alt+-` исполняются и с numpad (4-й круг c81342e0; раньше
+ * эти формы стояли рядом и стали дублем нажатия).
  *
  * **Почему `Ctrl+Alt+…` (ошибка 029452f3).** Прежние умолчания масштаба
  * (`Ctrl+=`/`Ctrl+-`/`Ctrl+0`) совпадали с акселераторами меню Electron по
@@ -1314,14 +1333,30 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     defaultChords: ['Ctrl+Shift+F', 'Shift+Meta+F'],
     // Прежняя клавиша поиска, доработанная до прыжка: строка поиска живёт
     // только на «Карте» (§15.1); скрытие зоны видит `canJumpToPanel`.
-    enabled: () =>
-      store.state.screen === 'workspace' &&
-      store.state.activeView === 'map' &&
-      canJumpToPanel('workspace.search'),
+    enabled: mapSearchRowAvailable,
     // Строка поиска есть только на «Карте»; на других экранах команды в
     // палитре нет (решение оркестратора 2026-12-05 по правилу заказчика о
     // переходах, ошибка a2163636). Сочетание и исполнение не меняются.
     paletteScreens: ['map'],
+  },
+  {
+    // Свободный ввод на карте (задача 06c04fd7, требование b2ac6837, ADR
+    // eb39f13f): печатное нажатие вне полей ввода и открытых слоёв открывает
+    // строку поиска и начинает новый запрос. Сочетания у действия нет —
+    // совпадение решает предикат события (привязка `predicateBinding`), поэтому
+    // `defaultChords: []` (ADR fc1f92c9). В палитру не входит (`palette: false`)
+    // и в редактор сочетаний не входит (не объявлено в `EDITOR_GROUP_DEFS`):
+    // это клавиатурный механизм, а не команда с назначаемой клавишей.
+    // Класс `text`: при фокусе в поле ввода действие уступает нативному вводу —
+    // единственная точка проверки цели (`isEditableTarget`) в диспетчере.
+    id: 'map.freeInput',
+    titleKey: 'action.map.freeInput',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'text',
+    defaultChords: [],
+    palette: false,
+    enabled: mapSearchRowAvailable,
   },
   {
     id: 'panel.jump.filters',
@@ -1373,10 +1408,8 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     defaultChords: [
       'Ctrl+Alt+=',
       'Ctrl+Alt+Shift+=',
-      'Ctrl+Alt+Add',
       'Alt+Meta+=',
       'Alt+Shift+Meta+=',
-      'Alt+Meta+Add',
     ],
     // Только при РЕАЛЬНО ВИДИМОМ холсте (ошибка 63967c21).
     enabled: canvasZoomAvailable,
@@ -1387,7 +1420,7 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     scopeTitleKey: 'action.scope.global',
     scope: GLOBAL_ACTION_SCOPE,
     class: 'navigation',
-    defaultChords: ['Ctrl+Alt+-', 'Ctrl+Alt+Subtract', 'Alt+Meta+-', 'Alt+Meta+Subtract'],
+    defaultChords: ['Ctrl+Alt+-', 'Alt+Meta+-'],
     enabled: canvasZoomAvailable,
   },
   {
@@ -1593,6 +1626,19 @@ function workspaceWithNetwork(): boolean {
   return store.state.screen === 'workspace' && store.state.networkId !== null;
 }
 
+/**
+ * Строка поиска вида «Карта мыслей» доступна: активный экран — «Карта», зона
+ * объявлена и не скрыта. Одно условие для прыжка `Ctrl+Shift+F` и свободного
+ * ввода (задача 06c04fd7): обе команды адресуют одну и ту же строку.
+ */
+function mapSearchRowAvailable(): boolean {
+  return (
+    store.state.screen === 'workspace' &&
+    store.state.activeView === 'map' &&
+    canJumpToPanel('workspace.search')
+  );
+}
+
 /** Регистрирует глобальные действия в реестре (идемпотентно). */
 function registerGlobalActions(): void {
   defineActions(GLOBAL_ACTIONS);
@@ -1632,8 +1678,12 @@ function globalKeyBindings(): KeyBindingDef[] {
     binding('panel.jump.plex', () => jumpToPlex()),
     binding('panel.jump.feed', () => jumpToPanel('screen.chronicle')),
     // Прежний Ctrl+Shift+F — теперь прыжок в строку поиска карты с фокусом в поле
-    // (текст сохраняется; закрытие — Esc/клик вне, как раньше).
-    binding('panel.jump.search', () => jumpToPanel('workspace.search')),
+    // (текст сохраняется; закрытие — Esc/клик вне, как раньше). Вход — с начала
+    // Tab-обхода панели (`tabFirst` → `firstFocusable` = поле): после клика по
+    // воронке фильтра панель помнит её последним элементом, иначе обычный вход
+    // вернул бы фокус на кнопку, не открыв панель (задача 4c1d1fa6, сценарий A3
+    // `7087dec5`: «активный элемент — поле ввода, не кнопка-воронка»).
+    binding('panel.jump.search', () => jumpToPanel('workspace.search', 'tabFirst')),
     // Прежний Ctrl+Shift+O — прыжок в отборы: скрытую панель показать и войти.
     binding('panel.jump.filters', () => jumpToFilterPanels()),
     // Переходы к комментарию/дневнику ТЕКУЩЕЙ мысли (задача fd1ed139, п. 1–5
@@ -1719,6 +1769,34 @@ function globalKeyBindings(): KeyBindingDef[] {
       });
       return true;
     }),
+    // Свободный ввод на карте (задача 06c04fd7, требование b2ac6837, ADR
+    // eb39f13f): совпадение — предикат печатного нажатия, сочетания у действия
+    // нет. Стоит последним: настоящие сочетания глобальных команд выигрывают у
+    // символа. `when` — только условия события: открытый всплывающий слой
+    // (меню, поповер, подсказка, лупа, диалог) забирает нажатие себе; модальность,
+    // `enabled` (карта + строка поиска) и класс `text` проверяет диспетчер.
+    // Видимая панель поиска нажатие НЕ забирает (подпункт требования b2ac6837
+    // «панель открыта, фокус вне поля — новый запрос», блокер 2026-12-10):
+    // печать в поле или поле-выбор панели уступает нативному вводу по классу
+    // `text` (`isEditableTarget`), всё остальное — новый запрос.
+    predicateBinding(
+      'map.freeInput',
+      isPrintableKeyEvent,
+      (event) => typeIntoSearch(event.key),
+      () => !hasOpenKeyOverlay(),
+    ),
+    // Тестовый шов GUI-стенда (задача c81342e0): обработчик действия без
+    // сочетания. Привязка без набора — это ровно то, что проверяет сценарий:
+    // клавиатура молчит, `runAction` из палитры исполняет. В production-сборке
+    // ветка статически ложна (как и регистрация записи в `main.ts`).
+    ...(isTestBuild()
+      ? [
+          binding('app.probeChordless', () => {
+            openShortcutEditor();
+            return true;
+          }),
+        ]
+      : []),
   ];
 }
 

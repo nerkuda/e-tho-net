@@ -57,6 +57,7 @@ import {
   KEY_MODIFIERS,
   chordCandidates,
   chordInternals,
+  chordsConflict,
   eventChordCandidates,
 } from './keymap-chords.js';
 import { t } from './i18n.js';
@@ -66,6 +67,7 @@ export {
   chordCandidates,
   chordFromEvent,
   eventChordCandidates,
+  isPrintableKeyEvent,
   normalizeChord,
 } from './keymap-chords.js';
 
@@ -118,16 +120,28 @@ interface KeyBindingCommon {
 /**
  * Привязка «команда — сочетание — контекст».
  *
- * Дискриминированное объединение (замечание верификации 968b24e4): сочетание
- * берётся ЛИБО из реестра действий (`registry: true`, фабрика {@link binding}),
- * ЛИБО задано литерально переходным периодом (`chord`). Формы «ни того, ни
- * другого» в типе нет — раньше такая привязка молча принималась и никогда не
- * срабатывала; `defineKeyContext` отклоняет её и на уровне рантайма.
+ * Дискриминированное объединение (замечание верификации 968b24e4): совпадение
+ * берётся ЛИБО из реестра действий по сочетаниям (`registry: true`, фабрика
+ * {@link binding}), ЛИБО из реестра по ПРЕДИКАТУ события (`predicate`, фабрика
+ * {@link predicateBinding} — свободный ввод, ADR eb39f13f), ЛИБО задано
+ * литерально переходным периодом (`chord`). Формы «ни того, ни другого» в типе
+ * нет — раньше такая привязка молча принималась и никогда не срабатывала;
+ * `defineKeyContext` отклоняет её и на уровне рантайма.
  */
 export type KeyBindingDef =
   | (KeyBindingCommon & {
+      /** Совпадение решает предикат события; сочетания у действия может не быть. */
+      readonly predicate: (event: KeyboardEvent) => boolean;
+      /** Предикат — форма привязки реестра. */
+      readonly registry: true;
+      /** У привязки-предиката литерального сочетания нет. */
+      readonly chord?: never;
+    })
+  | (KeyBindingCommon & {
       /** Сочетания берутся из реестра действий по `command`. */
       readonly registry: true;
+      /** Предикатная форма объявляется только через {@link predicateBinding}. */
+      readonly predicate?: never;
       /** У привязки из реестра литерального сочетания нет. */
       readonly chord?: never;
     })
@@ -135,6 +149,8 @@ export type KeyBindingDef =
       /** Литеральное сочетание переходного периода, напр. `Ctrl+Shift+8`. */
       readonly chord: string;
       readonly registry?: false;
+      /** Литеральное сочетание и предикат взаимоисключающие. */
+      readonly predicate?: never;
     });
 
 /**
@@ -155,6 +171,28 @@ export function binding(
   return when === undefined
     ? { command: actionId, registry: true, run }
     : { command: actionId, registry: true, run, when };
+}
+
+/**
+ * Привязка действия реестра по ПРЕДИКАТУ СОБЫТИЯ вместо сочетания (свободный
+ * ввод, требование b2ac6837, ADR eb39f13f): совпадение решает функция над
+ * событием, поэтому действие может не иметь сочетаний вовсе (`defaultChords:
+ * []`). Команда = id действия; `when` — только условия события (открытые слои).
+ * Доступность (`enabled`), модальность и класс `text` проверяет диспетчер — как
+ * и у обычной привязки реестра.
+ *
+ * Форма только для реестра: литеральное сочетание и предикат — взаимоисключающие
+ * способы совпадения, объявление обоих отвергает {@link defineKeyContext}.
+ */
+export function predicateBinding(
+  actionId: string,
+  predicate: (event: KeyboardEvent) => boolean,
+  run: KeyCommandHandler,
+  when?: (event: KeyboardEvent) => boolean,
+): KeyBindingDef {
+  return when === undefined
+    ? { command: actionId, registry: true, predicate, run }
+    : { command: actionId, registry: true, predicate, run, when };
 }
 
 /** Объявление контекста сочетаний. */
@@ -309,6 +347,17 @@ export function resolveEscapeOverlay(event: KeyboardEvent): boolean {
   return true;
 }
 
+/**
+ * Открыт ли хотя бы один всплывающий слой (меню, поповер, подсказка, лупа,
+ * диалог). Реестр слоёв — тот же, что решает приоритет `Escape` (ADR b420b08c):
+ * второго перечня «что считается открытым» нет. Нужен действиям, которые не
+ * должны отбирать нажатие у открытого слоя (свободный ввод на карте,
+ * требование b2ac6837).
+ */
+export function hasOpenKeyOverlay(): boolean {
+  return overlays.length > 0;
+}
+
 function isKnownContext(id: string): boolean {
   return id === GLOBAL_CONTEXT_ID || contexts.has(id);
 }
@@ -329,8 +378,12 @@ export function defineKeyContext(def: KeyContextDef): void {
 function bindingShapeError(binding: KeyBindingDef): string | null {
   const hasRegistry = binding.registry === true;
   const hasChord = typeof binding.chord === 'string' && binding.chord.trim() !== '';
+  const hasPredicate = binding.predicate !== undefined;
   if (hasRegistry && binding.chord !== undefined) {
     return 'сочетание задано и реестром (registry), и литерально (chord)'; // i18n: technical — ошибка объявления для разработчика
+  }
+  if (hasPredicate && !hasRegistry) {
+    return 'предикат события задан у литеральной привязки (нужен registry)'; // i18n: technical — ошибка объявления для разработчика
   }
   if (!hasRegistry && !hasChord) {
     return 'нет ни записи реестра (registry), ни литерального сочетания (chord)'; // i18n: technical — ошибка объявления для разработчика
@@ -416,6 +469,23 @@ export function getKeymapOverrides(): KeymapOverrides {
  */
 export function setGlobalBlockPredicate(predicate: (() => boolean) | null): void {
   globalBlockPredicate = predicate;
+}
+
+/** Подписчики «началось новое нажатие» (`keydown`) — снимают одноразовые состояния. */
+const keydownActivityListeners = new Set<() => void>();
+
+/**
+ * Уведомление о новом нажатии (`keydown`) ДО разбора привязок. Диспетчер —
+ * единственная точка перехвата (ADR b420b08c): подписчик не перехватывает
+ * событие и не может его погасить, а лишь узнаёт, что началось новое нажатие
+ * (например, чтобы снять одноразовую защиту от повторного ввода символа,
+ * требование b2ac6837). Возвращает функцию отписки.
+ */
+export function onKeydownActivity(listener: () => void): () => void {
+  keydownActivityListeners.add(listener);
+  return () => {
+    keydownActivityListeners.delete(listener);
+  };
 }
 
 /**
@@ -675,6 +745,12 @@ export function dispatchKeyEvent(event: KeyboardEvent, phase: KeyPhase = 'bubble
   // его зовут и напрямую (тестовый слой, программные проверки).
   if (event.defaultPrevented) return false;
   const eventType: KeyEventType = event.type === 'keyup' ? 'keyup' : 'keydown';
+  // Новое нажатие: подписчики снимают одноразовые состояния ввода ДО разбора
+  // привязок (защита от эха стендового `char`, требование b2ac6837). Уведомление
+  // не перехватывает событие — оно лишь сообщает о нём.
+  if (eventType === 'keydown') {
+    for (const listener of [...keydownActivityListeners]) listener();
+  }
   // `Escape` принадлежит верхнему всплывающему слою (меню, поповер, выпадашка,
   // лупа, панель поиска) — реестр слоёв решает приоритет ДО контекстов
   // (ошибка 9ff6b606). Слои закрываются нажатием: `keyup` их не трогает.
@@ -689,7 +765,9 @@ export function dispatchKeyEvent(event: KeyboardEvent, phase: KeyPhase = 'bubble
   }
   const candidates = new Set(eventChordCandidates(event));
   const gestureChord = modifierOnlyChord(event);
-  if (candidates.size === 0 && gestureChord === null) return false;
+  // Раннего выхода «событие не даёт ни одного сочетания» больше нет: привязка
+  // может совпадать предикатом события, у которого сочетания нет вовсе
+  // (свободный ввод, ADR eb39f13f).
   const editable = isEditableTarget(event.target);
   const modalBlocked = globalBlockPredicate !== null && globalBlockPredicate();
   for (const context of resolutionOrder()) {
@@ -702,8 +780,15 @@ export function dispatchKeyEvent(event: KeyboardEvent, phase: KeyPhase = 'bubble
     for (const binding of context.bindings) {
       if (bindingEvent(binding) !== eventType) continue;
       if (bindingPhase(binding) !== phase) continue;
-      const gestureMatch = gestureBindingMatches(binding, event, gestureChord);
-      if (!gestureMatch && !bindingMatches(binding, candidates)) continue;
+      if (binding.predicate !== undefined) {
+        // Предикат заменяет сочетание целиком: жест и токены не участвуют.
+        if (!binding.predicate(event)) continue;
+      } else if (
+        !gestureBindingMatches(binding, event, gestureChord) &&
+        !bindingMatches(binding, candidates)
+      ) {
+        continue;
+      }
       if (binding.when !== undefined && !binding.when(event)) continue;
       if (bindingBlock(binding, block) !== 'none') continue;
       const handled = binding.run(event);
@@ -852,7 +937,6 @@ export function shadowing(actionId: string, stackIds?: readonly string[]): KeySh
   if (bindingGesture(ownBinding)) return null;
   const ownEvent = bindingEvent(ownBinding);
   const ownPhase = bindingPhase(ownBinding);
-  const wanted = new Set(own.flatMap((chord) => chordCandidates(chord)));
   for (const context of resolutionOrder(stackIds)) {
     for (const binding of context.bindings) {
       if (binding.command === actionId) return null;
@@ -860,7 +944,13 @@ export function shadowing(actionId: string, stackIds?: readonly string[]): KeySh
       // (задача acb882ac): затенение считается только внутри фазы и типа.
       if (bindingEvent(binding) !== ownEvent || bindingPhase(binding) !== ownPhase) continue;
       const chords = bindingChords(binding);
-      if (!chords.some((chord) => chordCandidates(chord).some((c) => wanted.has(c)))) continue;
+      // Конфликт форм — общее событие (семантика `chordsConflict`), а не
+      // совпадение key-токенов: Period и NumpadDecimal делят «.», но нажатия
+      // разные. Мутации этой ветки валидны только при снятии семантики с ОБЕИХ
+      // сторон сравнения — помощник один и симметричен.
+      if (!chords.some((chord) => own.some((ownChord) => chordsConflict(ownChord, chord)))) {
+        continue;
+      }
       return { byContextId: context.id, byActionId: binding.command };
     }
   }
@@ -904,11 +994,22 @@ export function installKeymap(target: EventTarget = window): () => void {
   };
 }
 
-/** Целевой элемент — редактируемая поверхность (input, textarea, contenteditable, CM6). */
+/**
+ * Целевой элемент — поле ввода или выбора: input, textarea, contenteditable,
+ * CM6 и `<select>`. Поле-выбор считается полем не потому, что в нём есть текст
+ * для правки, а потому, что клавиатура принадлежит ему: печать — нативному
+ * подбору по первым буквам, стрелки/PageUp/PageDown — смене варианта. Глобальное
+ * действие класса `text` в такой цели уступает (требование b2ac6837: свободный
+ * ввод на карте не отбирает печать у полей отборов и настроек открытой панели
+ * поиска); проверки целей навигационных команд видят в поле-выборе то же
+ * «не место для глобальной команды», что и в текстовом поле.
+ */
 export function isEditableTarget(target: EventTarget | null): boolean {
   if (target === null || typeof target !== 'object') return false;
   if (typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) return false;
   if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return true;
+  // `<select>` (поля отборов и настроек): нативные подбор и стрелки — его.
+  if (target.tagName === 'SELECT') return true;
   if (target.isContentEditable) return true;
   // CodeMirror 6 puts its editable element inside `.cm-content`.
   if (target.closest('.cm-content') !== null) return true;
@@ -923,6 +1024,7 @@ export const keymapInternals = {
     overlays.length = 0;
     overrides = {};
     globalBlockPredicate = null;
+    keydownActivityListeners.clear();
   },
   /** Разбор сочетания — для проверок нормализации. */
   parseChord: chordInternals.parseChord,

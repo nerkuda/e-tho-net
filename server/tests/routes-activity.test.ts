@@ -14,6 +14,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 
 import type { ActivityRow } from '@etn/shared';
@@ -22,6 +23,7 @@ import {
   authHeaders,
   buildRestContext,
   closeRestContext,
+  createPlainUser,
   nativeAvailable,
   type RestTestContext,
 } from './rest-helpers.js';
@@ -423,6 +425,89 @@ describe(
       } finally {
         await closeMcpContext(ctx);
         await closeRestContext(restCtx);
+      }
+    });
+    it('user_name заполняется в REST и MCP: вышедший из сети автор и удалённый пользователь (df668ddb)', async () => {
+      // Ошибка df668ddb: контракт операции 70dfe81d и DTO ActivityRow
+      // (`shared/src/types/activity.ts`) объявляют `user_name`, но сервер его
+      // не заполнял — автор был виден только как `user_id`.
+      const ctx = await buildRestContext();
+      try {
+        // Автор 1 — админ с display_name 'Admin' (buildRestContext).
+        const adminThought = await apiCreateThought(ctx, { title: 'Автор админ' });
+        assert.equal(adminThought.statusCode, 201);
+
+        // Автор 2 — участник сети без display_name: имя — его username.
+        const member = createPlainUser(ctx);
+        ctx.sys.addNetworkMember(ctx.networkId, member.userId, 'member', ctx.adminId);
+        const memberName = ctx.sys.getUserById(member.userId)!.username;
+        const memberRes = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts`,
+          headers: { authorization: `Bearer ${member.key}` },
+          payload: { title: 'Автор участник' },
+        });
+        assert.equal(memberRes.statusCode, 201);
+        const memberThoughtId = (memberRes.json().data as { id: string }).id;
+
+        // Автор выходит из сети: имя обязано резолвиться из `users`, а не из
+        // текущих участников (требование ошибки).
+        assert.equal(ctx.sys.removeNetworkMember(ctx.networkId, member.userId), 1);
+
+        // Строка от пользователя, которого нет в `users`: имя — null, без падения.
+        const ghostUserId = randomUUID();
+        const ghostEntityId = randomUUID();
+        ctx.ndb
+          .prepare(
+            `INSERT INTO activity_log
+               (id, network_id, user_id, action, entity_type, entity_id,
+                entity_title, layer_id, occurred_at_ms)
+             VALUES (?, ?, ?, 'created', 'thought', ?, 'ghost', NULL, ?)`,
+          )
+          .run(randomUUID(), ctx.networkId, ghostUserId, ghostEntityId, Date.now());
+
+        const list = await apiListActivity(ctx, ctx.adminKey, '?limit=200');
+        assert.equal(list.statusCode, 200);
+        const byEntity = (entityId: string): ActivityRow | undefined =>
+          list.data.find((r) => r.entity_id === entityId);
+
+        // REST: имя админа, имя вышедшего из сети участника, null у удалённого.
+        assert.equal(byEntity(adminThought.data.id as string)?.user_id, ctx.adminId);
+        assert.equal(byEntity(adminThought.data.id as string)?.user_name, 'Admin');
+        const memberRow = byEntity(memberThoughtId);
+        assert.equal(memberRow?.user_id, member.userId);
+        assert.equal(memberRow?.user_name, memberName);
+        assert.equal(byEntity(ghostEntityId)?.user_name, null);
+
+        // MCP: тот же DTO и то же заполнение (паритет транспортов).
+        const mcp = await buildMcpContext({
+          dataDir: ctx.dataDir,
+          networkId: ctx.networkId,
+          systemDb: ctx.sys,
+        });
+        const handle = await connectMcpClient(mcp, ctx.adminKey);
+        try {
+          const mcpRes = await handle.client.callTool({
+            name: 'etn.activity.list',
+            arguments: { network_id: ctx.networkId, limit: 200 },
+          });
+          assert.equal(mcpRes.isError, undefined, toolText(mcpRes));
+          const payload = toolJson(mcpRes) as { data: ActivityRow[] };
+          const mcpByEntity = (entityId: string): ActivityRow | undefined =>
+            payload.data.find((r) => r.entity_id === entityId);
+          assert.equal(mcpByEntity(adminThought.data.id as string)?.user_name, 'Admin');
+          assert.equal(mcpByEntity(memberThoughtId)?.user_name, memberName);
+          assert.equal(mcpByEntity(ghostEntityId)?.user_name, null);
+        } finally {
+          await handle.close();
+          await closeMcpContext(mcp, {
+            dataDir: ctx.dataDir,
+            networkId: ctx.networkId,
+            systemDb: ctx.sys,
+          });
+        }
+      } finally {
+        await closeRestContext(ctx);
       }
     });
   },

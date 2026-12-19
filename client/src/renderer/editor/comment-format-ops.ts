@@ -160,18 +160,58 @@ function caretAfter(newLine: string, marker: RegExp): number {
 }
 
 /**
+ * Отображает границы выделения через сдвиг отступов строк блока (Tab/Shift+Tab).
+ *
+ * Позиция остаётся у того же символа строки: вставленный отступ сдвигает её
+ * вправо на свою длину, снятый — влево, но не левее начала строки; пустые
+ * строки не меняются и позицию не двигают. Это поведение обычного редактора
+ * (ошибка dfbd68af): сдвиг строки не выделяет её целиком, каретка остаётся в
+ * той же относительной позиции.
+ */
+function mapBlockSelection(
+  snap: EditorSnapshot,
+  lines: readonly string[],
+  next: readonly string[],
+  blockStart: number,
+): { anchor: number; head: number } {
+  const mapPosition = (pos: number): number => {
+    let oldStart = blockStart;
+    let newStart = blockStart;
+    for (const [index, line] of lines.entries()) {
+      const newLine = next[index] ?? '';
+      const oldEnd = oldStart + line.length;
+      if (pos <= oldEnd) {
+        const column = Math.max(0, pos - oldStart);
+        const mapped = Math.max(0, column + (newLine.length - line.length));
+        return newStart + Math.min(mapped, newLine.length);
+      }
+      oldStart = oldEnd + 1;
+      newStart += newLine.length + 1;
+    }
+    // Позиция за последней строкой блока — выделение кончается ровно на
+    // начале следующей строки (ошибка dfbd68af): в новом тексте это тоже
+    // начало следующей строки, перевод строки остаётся выделенным.
+    return newStart;
+  };
+  return { anchor: mapPosition(snap.from), head: mapPosition(snap.to) };
+}
+
+/**
  * Применяет пофункциональное преобразование к каждой строке блока. Если ничего
  * не изменилось — возвращает пустую правку с прежним выделением.
  *
  * `caretOffset` включается только при каретке (пустое выделение): он даёт
  * позицию каретки ВНУТРИ строки каретки — так блочная команда на пустой
  * строке вставляет маркер и ставит каретку после него (элемент `1ab005ca`).
- * При непустом выделении результат выделяет весь блок.
+ * При непустом выделении результат выделяет весь блок. `preserveSelection` —
+ * исключение для сдвига отступа: границы едут за символами, а не за блоком
+ * (ошибка dfbd68af).
  */
 function editBlock(
   snap: EditorSnapshot,
   map: (body: string, indent: string, index: number, count: number) => string,
   caretOffset?: (newLine: string, lineIndex: number) => number,
+  preserveSelection = false,
 ): TextEdit {
   const { start, end } = blockRange(snap);
   const lines = snap.text.slice(start, end).split('\n');
@@ -184,6 +224,11 @@ function editBlock(
   }
   const insert = next.join('\n');
   const changes: MdEditorChange[] = [{ from: start, to: end, insert }];
+  if (preserveSelection) {
+    // Сдвиг отступа (Tab/Shift+Tab) границы НЕ трогает: каретка и выделение
+    // едут вместе со «своими» символами строки (ошибка dfbd68af).
+    return { changes, selection: mapBlockSelection(snap, lines, next, start) };
+  }
   if (snap.from === snap.to && caretOffset !== undefined) {
     const caretLine = snap.text.slice(start, snap.from).split('\n').length - 1;
     let pos = start;
@@ -519,12 +564,17 @@ export function moveLine(snap: EditorSnapshot, direction: 'up' | 'down'): TextEd
 
 /** Сдвиг строк вправо (два пробела) или влево (снять отступ). */
 export function indentLines(snap: EditorSnapshot, direction: 'in' | 'out'): TextEdit {
-  return editBlock(snap, (body, indent, _index, _count) => {
-    const line = indent + body;
-    if (line.trim() === '') return line;
-    if (direction === 'in') return `  ${line}`;
-    return line.replace(/^(\t| {1,2})/, '');
-  });
+  return editBlock(
+    snap,
+    (body, indent, _index, _count) => {
+      const line = indent + body;
+      if (line.trim() === '') return line;
+      if (direction === 'in') return `  ${line}`;
+      return line.replace(/^(\t| {1,2})/, '');
+    },
+    undefined,
+    true,
+  );
 }
 
 /** Есть ли что снимать при сдвиге влево (отступ или вложенность списка). */

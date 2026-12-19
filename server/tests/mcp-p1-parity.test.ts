@@ -354,8 +354,10 @@ describe('etn.thoughts.bulk_update (0.7.2)', { skip: !nativeAvailable() }, () =>
           arguments: {
             network_id: ctx.networkId,
             ids: [ctx.homeId],
-            op: 'link_parents',
-            // `parent_ids` должны жить внутри `args` — раньше тихо терялись.
+            op: 'set_active',
+            // `parent_ids` — параметр массовой перецепки REST; в MCP его нет
+            // вовсе (семейство `link_*` снято, задача b6c867d4), поэтому
+            // ключ отвергается как неизвестный.
             parent_ids: [ctx.homeId],
           },
         });

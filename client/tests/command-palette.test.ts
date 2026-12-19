@@ -130,6 +130,13 @@ function emptyState(panel: PaletteState['panel'] = 'map'): PaletteState {
     // (редактор открыт), но правка не идёт; точечные кейсы меняют это.
     commentArea: true,
     commentEditing: false,
+    // Владелец вложений у поля — по умолчанию нет; кейсы вставки картинки
+    // включают его точечно (ошибка eb49417c).
+    commentAttachments: false,
+    // Вставка мыслей и шаблон типа мысли — по умолчанию неприменимы; кейсы
+    // ошибки d90a5e64 включают их точечно.
+    commentThoughtInsert: false,
+    commentTemplate: false,
     // Поверхности команд редактора и markdown-зума: по умолчанию закрыты.
     editor: false,
     markdownArea: false,
@@ -453,6 +460,38 @@ describe('command-palette: модель строк и поиск', () => {
     assert.deepEqual(gesture.chordForms, [], 'жест не ищется по сочетанию');
   });
 
+  it('действие без сочетания: строка есть, «Не назначено», поиск находит', () => {
+    defineActions([
+      {
+        id: 'probe.chordless',
+        titleKey: 'action.panel.jump.plex',
+        scopeTitleKey: 'action.scope.global',
+        scope: GLOBAL_ACTION_SCOPE,
+        class: 'navigation',
+        defaultChords: [],
+      } as any,
+    ]);
+    const entries = buildPaletteEntries('', emptyState('editor'));
+    const row = entries.find((item) => item.id === 'probe.chordless');
+    assert.ok(row !== undefined, 'действие без сочетания показано по составу');
+    assert.equal(row!.chord, t('shortcutEditor.chord.none'), 'в колонке сочетания — «Не назначено»');
+    assert.deepEqual(row!.chordForms, [], 'по сочетанию не ищется — сочетаний нет');
+    assert.deepEqual(
+      filterPaletteEntries(entries, t('action.panel.jump.plex')).map((item) => item.id),
+      ['probe.chordless'],
+      'поиск по названию находит действие',
+    );
+
+    // После назначения клавиши палитра показывает назначенное сочетание.
+    keymap.setKeymapOverrides({ 'probe.chordless': 'Ctrl+Alt+Q' });
+    const assigned = buildPaletteEntries('', {
+      ...emptyState('editor'),
+      overrides: keymap.getKeymapOverrides(),
+    }).find((item) => item.id === 'probe.chordless');
+    assert.equal(assigned?.chord, 'Ctrl+Alt+Q');
+    assert.equal(assigned?.custom, true);
+  });
+
   it('пользовательское сочетание помечено custom, пометки «изменено» нет', () => {
     keymap.setKeymapOverrides({ 'app.settings': 'Ctrl+Alt+F9' });
     const settings = buildPaletteEntries('', {
@@ -623,6 +662,36 @@ describe('command-palette: диалог на каркасе lib/dialog', () => {
     pressInSearch(searchOf(backdrop), 'Enter');
 
     assert.deepEqual(executed, ['app.settings'], 'исполнение — по id действия реестра');
+    assert.equal(backdrops().length, 0, 'палитра закрыта');
+  });
+
+  it('Enter на действии без сочетания исполняет его', () => {
+    defineActions([
+      {
+        id: 'probe.chordless',
+        titleKey: 'action.panel.jump.plex',
+        scopeTitleKey: 'action.scope.global',
+        scope: GLOBAL_ACTION_SCOPE,
+        class: 'navigation',
+        defaultChords: [],
+      } as any,
+    ]);
+    const executed: string[] = [];
+    openCommandPalette({
+      platform: '',
+      execute: (actionId) => {
+        executed.push(actionId);
+        return true;
+      },
+    });
+    const backdrop = paletteBackdrop();
+    const input = searchOf(backdrop);
+    typeQuery(input, t('action.panel.jump.plex'));
+    assert.equal(rowOf(backdrop, 'probe.chordless')?.querySelector('[data-chords]')?.textContent, t('shortcutEditor.chord.none'), 'сочетание — «Не назначено»');
+
+    pressInSearch(input, 'Enter');
+
+    assert.deepEqual(executed, ['probe.chordless'], 'выбор исполняет действие');
     assert.equal(backdrops().length, 0, 'палитра закрыта');
   });
 
@@ -1397,6 +1466,174 @@ describe('command-palette: область комментария по повер
     assert.deepEqual(edit.notes, [], 'без пометки «только при редактировании»');
     assert.equal(bold?.available, false, 'прочие команды области в просмотре недоступны');
     assert.deepEqual(bold?.notes, [t('commandPalette.commentEditOnly')], 'у них пометка правки');
+  });
+
+  it('в правке без владельца вложений «Вставить картинку…» недоступна (ошибка eb49417c)', async () => {
+    const { registerCommentActions } = await import('../src/renderer/editor/comment-commands.js');
+    registerCommentActions();
+    const { COMMENT_FIELD_ATTACHMENTS_ATTR } = await import(
+      '../src/renderer/editor/comment-source.js'
+    );
+    const field = (globalThis as any).__commentField as ShimElement;
+    field.removeAttribute(COMMENT_FIELD_ATTACHMENTS_ATTR);
+    field.focus();
+    (globalThis as any).__commentFieldMode = 'edit';
+    const entries = buildPaletteEntries('', capturePaletteState('editor'));
+    const image = entries.find((item) => item.id === 'comment.insertImage');
+    assert.ok(image !== undefined, 'команда видна в правке области комментария');
+    assert.equal(image.available, false, 'без владельца вложений команда недоступна');
+    assert.deepEqual(
+      image.notes,
+      [t('commandPalette.insertImageAttachmentsOnly')],
+      'позитивная подпись про вложения',
+    );
+    assert.equal(
+      entries.find((item) => item.id === 'comment.bold')?.available,
+      true,
+      'прочие команды области остаются доступными',
+    );
+  });
+
+  it('в правке с владельцем вложений «Вставить картинку…» доступна и показывает сочетание', async () => {
+    const { registerCommentActions } = await import('../src/renderer/editor/comment-commands.js');
+    registerCommentActions();
+    const { COMMENT_FIELD_ATTACHMENTS_ATTR } = await import(
+      '../src/renderer/editor/comment-source.js'
+    );
+    const field = (globalThis as any).__commentField as ShimElement;
+    field.setAttribute(COMMENT_FIELD_ATTACHMENTS_ATTR, '1');
+    field.focus();
+    (globalThis as any).__commentFieldMode = 'edit';
+    const image = buildPaletteEntries('', capturePaletteState('editor')).find(
+      (item) => item.id === 'comment.insertImage',
+    );
+    assert.ok(image !== undefined, 'команда видна в правке');
+    assert.equal(image.available, true, 'с владельцем вложений команда доступна');
+    assert.deepEqual(image.notes, [], 'пометок нет');
+    assert.equal(image.chord, 'Ctrl+Shift+B', 'показано умолчание сочетания');
+  });
+
+  it('маркер владельца вложений ставится и снимается registerCommentField, палитра это видит (ошибка eb49417c)', async () => {
+    const { registerCommentActions } = await import('../src/renderer/editor/comment-commands.js');
+    registerCommentActions();
+    const { COMMENT_FIELD_ATTACHMENTS_ATTR, registerCommentField } = await import(
+      '../src/renderer/editor/comment-source.js'
+    );
+    const field = (globalThis as any).__commentField as ShimElement & HTMLElement;
+    field.focus();
+    (globalThis as any).__commentFieldMode = 'edit';
+
+    // Поле с владельцем вложений: registerCommentField — единственный писатель
+    // маркера, палитра читает его в снимке и делает команду доступной.
+    registerCommentField(field, { getCommentId: () => 'comment-1', hasAttachmentsOwner: true });
+    assert.equal(
+      field.getAttribute(COMMENT_FIELD_ATTACHMENTS_ATTR),
+      '1',
+      'маркер владельца вложений поставлен',
+    );
+    const withOwner = capturePaletteState('editor');
+    assert.equal(withOwner.commentAttachments, true, 'снимок палитры видит владельца вложений');
+    const available = buildPaletteEntries('', withOwner).find(
+      (item) => item.id === 'comment.insertImage',
+    );
+    assert.equal(available?.available, true, 'с владельцем команда доступна');
+    assert.deepEqual(available?.notes, [], 'пометок нет');
+
+    // Поле без владельца: маркер снят, палитра помечает команду недоступной.
+    registerCommentField(field, { getCommentId: () => 'comment-1' });
+    assert.equal(
+      field.getAttribute(COMMENT_FIELD_ATTACHMENTS_ATTR),
+      null,
+      'маркер владельца вложений снят',
+    );
+    const withoutOwner = capturePaletteState('editor');
+    assert.equal(withoutOwner.commentAttachments, false, 'снимок палитры владельца не видит');
+    const unavailable = buildPaletteEntries('', withoutOwner).find(
+      (item) => item.id === 'comment.insertImage',
+    );
+    assert.equal(unavailable?.available, false, 'без владельца команда недоступна');
+    assert.deepEqual(
+      unavailable?.notes,
+      [t('commandPalette.insertImageAttachmentsOnly')],
+      'позитивная причина про поддержку вложений',
+    );
+  });
+
+  it('команды вставки остатка меню видны, доступны и с причинами как у пунктов меню (ошибка d90a5e64)', async () => {
+    const { registerCommentActions } = await import('../src/renderer/editor/comment-commands.js');
+    registerCommentActions();
+    const { registerCommentField } = await import('../src/renderer/editor/comment-source.js');
+    const field = (globalThis as any).__commentField as ShimElement & HTMLElement;
+    field.focus();
+    (globalThis as any).__commentFieldMode = 'edit';
+    const four = [
+      ['comment.insertPublication', 'Ctrl+Alt+Shift+P'],
+      ['comment.insertThoughtLink', 'Ctrl+Alt+Shift+K'],
+      ['comment.insertThoughtTransclusion', 'Ctrl+Alt+Shift+T'],
+      ['comment.insertTemplate', 'Ctrl+Alt+Shift+M'],
+    ] as const;
+
+    // Поле с мыслью-владельцем и непустым шаблоном: все четыре доступны.
+    registerCommentField(field, {
+      getCommentId: () => 'comment-1',
+      canInsertThoughts: () => true,
+      hasInsertTemplate: () => true,
+    });
+    const state = capturePaletteState('editor');
+    assert.equal(state.commentThoughtInsert, true, 'снимок видит применимость вставки мыслей');
+    assert.equal(state.commentTemplate, true, 'снимок видит шаблон типа мысли');
+    const entries = buildPaletteEntries('', state);
+    for (const [id, chord] of four) {
+      const row = entries.find((item) => item.id === id);
+      assert.ok(row !== undefined, `${id} видна в правке области комментария`);
+      assert.equal(row.available, true, `${id} доступна`);
+      assert.deepEqual(row.notes, [], `${id}: пометок нет`);
+      assert.equal(row.chord, chord, `${id}: показано умолчание сочетания`);
+    }
+
+    // Без владельца/родителей и без шаблона: недоступны с положительными
+    // причинами — те же условия, что у пунктов меню.
+    registerCommentField(field, {
+      getCommentId: () => 'comment-1',
+      canInsertThoughts: () => false,
+      hasInsertTemplate: () => false,
+    });
+    const offState = capturePaletteState('editor');
+    assert.equal(offState.commentThoughtInsert, false);
+    assert.equal(offState.commentTemplate, false);
+    const off = buildPaletteEntries('', offState);
+    for (const id of ['comment.insertThoughtLink', 'comment.insertThoughtTransclusion']) {
+      const row = off.find((item) => item.id === id);
+      assert.ok(row !== undefined, `${id} видна, но недоступна`);
+      assert.equal(row.available, false, `${id} недоступна без мысли-владельца`);
+      assert.deepEqual(
+        row.notes,
+        [t('commandPalette.thoughtInsertOwnerOnly')],
+        `${id}: позитивная причина про мысль-владельца`,
+      );
+    }
+    const templateOff = off.find((item) => item.id === 'comment.insertTemplate');
+    assert.equal(templateOff?.available, false, 'шаблон недоступен без шаблона типа');
+    assert.deepEqual(
+      templateOff?.notes,
+      [t('commandPalette.insertTemplateTypeOnly')],
+      'позитивная причина про шаблон типа мысли',
+    );
+    assert.equal(
+      off.find((item) => item.id === 'comment.insertPublication')?.available,
+      true,
+      'вставка публикации не зависит от владельца/шаблона',
+    );
+
+    // Вне правки — прежняя причина про редактирование у всех четырёх.
+    (globalThis as any).__commentFieldMode = 'view';
+    const view = buildPaletteEntries('', capturePaletteState('editor'));
+    for (const [id] of four) {
+      const row = view.find((item) => item.id === id);
+      assert.ok(row !== undefined, `${id} видна и в просмотре области`);
+      assert.equal(row.available, false, `${id} вне правки недоступна`);
+      assert.deepEqual(row.notes, [t('commandPalette.commentEditOnly')], `${id}: причина правки`);
+    }
   });
 });
 

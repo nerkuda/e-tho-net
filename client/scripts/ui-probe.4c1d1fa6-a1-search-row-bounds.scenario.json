@@ -1,0 +1,142 @@
+{
+  "name": "4c1d1fa6-a1-search-row-bounds",
+  "description": "Сценарий A1 задачи 4c1d1fa6 («Строка поиска карты в границах холста», cbfd72cf): строка и панель результатов монтируются в контейнер холста; поле — у левого края холста, шириной не более max(30 % ширины холста, ширины 50 символов) при приоритете минимума; панель — по ширине холста; в виде «Структуры» строки нет, на карте — есть. Пробы — прямоугольники DOM-узлов (canvas/row/panel/input), допуск ±1 px; ширина 50 символов измеряется по шрифту поля (canvas 2D measureText). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.4c1d1fa6-a1-search-row-bounds.scenario.json --out .tmp/4c1d1fa6/a1",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 40000,
+      "waitFor": "(() => { const c = document.querySelector('.canvas'); return c !== null && document.querySelector('.search-row') !== null; })()"
+    },
+    {
+      "name": "focus-ready",
+      "timeout": 40000,
+      "waitFor": "(() => { const s = document.querySelector('.canvas-filter-strip'); return s !== null && !s.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "install-helpers",
+      "eval": "(() => { window.__a1 = { canvas: () => document.querySelector('.canvas'), row: () => document.querySelector('.canvas .search-row') || document.querySelector('.search-row'), panel: () => document.querySelector('.search-panel'), input: () => document.querySelector('.search-row .search-input'), rect: (el) => (el ? el.getBoundingClientRect() : null), inside: (inner, outer, tol = 1) => !!inner && !!outer && inner.left >= outer.left - tol && inner.top >= outer.top - tol && inner.right <= outer.right + tol && inner.bottom <= outer.bottom + tol, ch50: (el) => { const cs = getComputedStyle(el); const ctx = document.createElement('canvas').getContext('2d'); ctx.font = cs.fontSize + ' ' + cs.fontFamily; return ctx.measureText('0'.repeat(50)).width; } }; return true; })()"
+    },
+    {
+      "name": "jump",
+      "key": "f",
+      "modifiers": [
+        "ctrl",
+        "shift"
+      ]
+    },
+    {
+      "name": "panel-open",
+      "timeout": 15000,
+      "waitFor": "(() => { const p = document.querySelector('.search-panel'); return p !== null && !p.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "type-query",
+      "text": "Проба"
+    },
+    {
+      "name": "results",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.search-panel .search-hit').length > 0"
+    },
+    {
+      "name": "map-geometry",
+      "probe": {
+        "name": "mapGeometry",
+        "expression": "(() => { const c = window.__a1.canvas(), r = window.__a1.row(), p = window.__a1.panel(), i = window.__a1.input(); const cr = window.__a1.rect(c), rr = window.__a1.rect(r), pr = window.__a1.rect(p), ir = window.__a1.rect(i); const rr2 = (x) => (x ? [Math.round(x.left), Math.round(x.top), Math.round(x.width), Math.round(x.height)] : null); return { canvas: rr2(cr), row: rr2(rr), panel: rr2(pr), input: rr2(ir), rowInCanvas: !!c && !!r && c.contains(r), panelInCanvas: !!c && !!p && c.contains(p), rowInsideCanvas: window.__a1.inside(rr, cr), panelInsideCanvas: window.__a1.inside(pr, cr), panelSpansCanvas: !!pr && !!cr && Math.abs(pr.width - cr.width) <= 2, fieldLeftOffset: ir && cr ? Math.round(ir.left - cr.left) : null, inputWidth: ir ? Math.round(ir.width) : null, canvasWidth: cr ? Math.round(cr.width) : null, inputMax30: !!ir && !!cr && ir.width <= cr.width * 0.3 + 1, inputMin50ch: !!ir && !!i && ir.width >= window.__a1.ch50(i) - 1, ch50: i ? Math.round(window.__a1.ch50(i)) : null }; })()"
+      }
+    },
+    {
+      "name": "map-checks",
+      "probe": {
+        "name": "mapChecks",
+        "expression": "(() => { const c = window.__a1.canvas(), r = window.__a1.row(), p = window.__a1.panel(), i = window.__a1.input(); const cr = window.__a1.rect(c), rr = window.__a1.rect(r), pr = window.__a1.rect(p), ir = window.__a1.rect(i); return { rowInCanvas: !!c && !!r && c.contains(r), panelInCanvas: !!c && !!p && c.contains(p), rowInsideCanvas: window.__a1.inside(rr, cr), panelInsideCanvas: window.__a1.inside(pr, cr), panelSpansCanvas: !!pr && !!cr && Math.abs(pr.width - cr.width) <= 2, fieldAtLeft: !!ir && !!cr && ir.left - cr.left <= 20, inputWithinCap: !!ir && !!cr && !!i && ir.width <= Math.max(cr.width * 0.3, window.__a1.ch50(i)) + 1, inputMin50ch: !!ir && !!i && ir.width >= window.__a1.ch50(i) - 1 }; })()"
+      },
+      "expect": {
+        "rowInCanvas": true,
+        "panelInCanvas": true,
+        "rowInsideCanvas": true,
+        "panelInsideCanvas": true,
+        "panelSpansCanvas": true,
+        "fieldAtLeft": true,
+        "inputMin50ch": true,
+        "inputWithinCap": true
+      }
+    },
+    {
+      "name": "to-structures",
+      "click": ".view-switch .view-tab:nth-child(2)"
+    },
+    {
+      "name": "structures-visible",
+      "timeout": 15000,
+      "waitFor": "(() => { const s = document.querySelector('.structures'); return s !== null && !s.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "row-in-structures",
+      "probe": {
+        "name": "rowInStructures",
+        "expression": "(() => { const r = document.querySelector('.search-row'); return { rowExists: r !== null, rowHidden: r !== null && r.classList.contains('hidden') }; })()"
+      }
+    },
+    {
+      "name": "row-hidden-in-structures",
+      "probe": {
+        "name": "rowHiddenInStructures",
+        "expression": "(() => { const r = document.querySelector('.search-row'); return r === null || r.getClientRects().length === 0; })()"
+      },
+      "expect": true
+    },
+    {
+      "name": "to-map",
+      "click": ".view-switch .view-tab:nth-child(1)"
+    },
+    {
+      "name": "map-visible",
+      "timeout": 15000,
+      "waitFor": "(() => { const c = document.querySelector('.canvas'); return c !== null && !c.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "row-on-map",
+      "probe": {
+        "name": "rowOnMap",
+        "expression": "(() => { const r = document.querySelector('.search-row'); return r !== null && !r.classList.contains('hidden') && r.getClientRects().length > 0; })()"
+      },
+      "expect": true
+    }
+  ]
+}

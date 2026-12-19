@@ -235,7 +235,11 @@ function registerClipboardCommands(): void {
     run: (ctx) => {
       const snap = ctx.editor.snapshot();
       if (snap.from !== snap.to) {
-        void commentClipboard().writeText(snap.text.slice(snap.from, snap.to)).catch(() => undefined);
+        // Сбой буфера отдаём полю: тост там, где есть кому его показать
+        // (в просмотре и в правке — задача `c410ab3c`).
+        void commentClipboard()
+          .writeText(snap.text.slice(snap.from, snap.to))
+          .catch((error) => ctx.onError?.(error));
       }
       return true;
     },
@@ -316,7 +320,9 @@ function registerClipboardAsTextCommands(): void {
       if (snap.from === snap.to) return true;
       const selected = snap.text.slice(snap.from, snap.to);
       void expanded(selected).then((text) =>
-        commentClipboard().writeText(text).catch(() => undefined),
+        commentClipboard()
+          .writeText(text)
+          .catch((error) => ctx.onError?.(error)),
       );
       return true;
     },
@@ -459,12 +465,22 @@ export interface CommentFieldKeymapBinding {
  * Привязки `Prec.high`-перекрытия: команды `CM6_OVERRIDE_COMMANDS` с их
  * умолчальными сочетаниями в нотации CM6. Вынесены отдельно (чистая функция)
  * ради проверки: покрыты ли сочетания, которые перехватывает `defaultKeymap`.
+ * `defaults` — карта умолчаний; параметр нужен тесту, чтобы подать карту с
+ * пустой строкой действия без сочетания и проверить пропуск привязки на
+ * реальных данных, а не на «карте, где пустых значений и не было».
  */
-export function commentFieldKeymapBindings(): CommentFieldKeymapBinding[] {
+export function commentFieldKeymapBindings(
+  defaults: Readonly<Record<string, string>> = COMMENT_KEYMAP_DEFAULTS,
+): CommentFieldKeymapBinding[] {
   return CM6_OVERRIDE_COMMANDS.flatMap((command) => {
-    const chord = COMMENT_KEYMAP_DEFAULTS[command];
+    const chord = defaults[command];
     if (chord === undefined) return [];
-    return chordToCm6Keys(chord).map((key) => ({ command, key }));
+    // Действие без сочетания (ADR fc1f92c9, задача c81342e0): пустая строка в
+    // карте совместимости не должна давать CM6-привязку с пустым ключом —
+    // `chordToCm6Keys('')` возвращает `['']`, такая привязка бессмысленна.
+    return chordToCm6Keys(chord)
+      .filter((key) => key !== '')
+      .map((key) => ({ command, key }));
   });
 }
 

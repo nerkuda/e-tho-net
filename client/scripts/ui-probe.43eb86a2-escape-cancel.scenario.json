@@ -1,0 +1,75 @@
+{
+  "name": "43eb86a2-escape-cancel",
+  "description": "Escape отменяет начатое перетаскивание облачка: из фокуса карты, из зоны, из чипа и строки панели закреплённых. Призрак/подсветка убираются, бросок не выполняется, меню, открытое до перетаскивания, тем же нажатием не закрывается; после отмены жест начинается заново (ошибка 43eb86a2, элемент спеки 93644512).",
+  "timeout": 420000,
+  "steps": [
+    { "name": "onboarding-visible", "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null" },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    { "name": "networks-visible", "waitFor": "document.querySelectorAll('.network-item').length > 0" },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    { "name": "workspace-ready", "timeout": 30000, "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null" },
+    { "name": "focus-home", "timeout": 30000, "waitFor": "document.querySelector('.cloud.focus-cloud')?.querySelector('.cloud-title')?.textContent === 'HOME'" },
+    {
+      "name": "seed",
+      "probe": "(async () => { const nid='{{networkId}}'; window.__ids={}; for (const t of ['Проба D','Проба E','Проба F']) { const th=await window.etn.thoughts.create(nid,{ title:t }); window.__ids[t]=th.id; } window.__dId=window.__ids['Проба D']; window.__eId=window.__ids['Проба E']; window.__fId=window.__ids['Проба F']; await window.etn.pins.set(nid,[window.__fId,window.__dId,window.__eId]); return JSON.stringify(window.__ids); })()"
+    },
+    { "name": "pins-visible", "timeout": 20000, "waitFor": "document.querySelectorAll('.pinned-chip[data-id]').length === 3" },
+    { "name": "focus-f", "eval": "(() => { const chip=[...document.querySelectorAll('.pinned-chip[data-id]')].find(c => c.dataset.id === window.__fId); if (!chip) return 'no-chip'; chip.click(); return 'ok'; })()" },
+    { "name": "editor-f", "timeout": 15000, "waitFor": "document.querySelector('.editor-title-input')?.value === 'Проба F'" },
+    { "name": "focus-cloud-f", "timeout": 30000, "waitFor": "document.querySelector('.cloud.focus-cloud')?.querySelector('.cloud-title')?.textContent === 'Проба F'" },
+    { "name": "pins-before", "probe": "(async () => { window.__pinsBefore=(await window.etn.pins.list('{{networkId}}')).map(r=>r.thought_id); return window.__pinsBefore.join(','); })()" },
+
+    { "name": "focus-drag-down", "eval": "(() => { const el=document.querySelector('.cloud.focus-cloud'); const r=el.getBoundingClientRect(); window.__sx=r.left+r.width/2; window.__sy=r.top+r.height/2; el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0,clientX:window.__sx,clientY:window.__sy})); return 'ok'; })()" },
+    { "name": "focus-drag-move", "eval": "(() => { const el=document.querySelector('.pinned-bar'); const r=el.getBoundingClientRect(); window.__tx=r.left+Math.min(30,r.width/2); window.__ty=r.top+Math.min(10,r.height/2); window.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,cancelable:true,clientX:window.__tx,clientY:window.__ty})); return 'ok'; })()" },
+    { "name": "focus-drag-active", "probe": "(() => ({ dragging: document.body.classList.contains('cloud-dragging'), ghosts: document.querySelectorAll('.drag-ghost').length }))()" },
+    { "name": "focus-drag-esc", "key": "Escape" },
+    { "name": "focus-drag-cleared", "probe": "(() => ({ dragging: document.body.classList.contains('cloud-dragging'), ghosts: document.querySelectorAll('.drag-ghost').length, dimmed: document.querySelectorAll('.drag-source').length }))()" },
+    { "name": "focus-drag-up", "eval": "(() => { window.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,button:0,clientX:window.__tx,clientY:window.__ty})); return 'ok'; })()" },
+    { "name": "pins-unchanged", "timeout": 5000, "waitFor": "(async () => { await new Promise(r=>setTimeout(r,250)); const rows=(await window.etn.pins.list('{{networkId}}')).map(r=>r.thought_id); return JSON.stringify(rows) === JSON.stringify(window.__pinsBefore); })()" },
+
+    { "name": "mark-pin-d", "eval": "(() => { const chip=[...document.querySelectorAll('.pinned-chip[data-id]')].find(c => c.dataset.id === window.__dId); if (!chip) return 'no-chip'; chip.dataset.probe='pin-d'; return 'ok'; })()" },
+    {
+      "name": "pinned-chip-real-drop",
+      "drag": { "from": ".pinned-chip[data-probe=\"pin-d\"]", "to": ".cloud.focus-cloud", "expect": ".cloud.focus-cloud", "steps": 14, "duration": 260 }
+    },
+    { "name": "link-f-d", "timeout": 15000, "waitFor": "(async () => { const rows=await window.etn.thoughts.neighbors('{{networkId}}', window.__fId, 'children'); return rows.some(r=>r.id===window.__dId); })()" },
+    { "name": "zone-cloud-d", "timeout": 15000, "waitFor": "document.querySelector('.zone[data-dir=\"children\"] .cloud[data-id]') !== null" },
+    { "name": "mark-zone-d", "eval": "(() => { const cloud=[...document.querySelectorAll('.zone[data-dir=\"children\"] .cloud[data-id]')].find(c => c.dataset.id === window.__dId); if (!cloud) return 'no-cloud'; cloud.dataset.probe='zone-d'; return 'ok'; })()" },
+    { "name": "zone-drag-down", "eval": "(() => { const el=document.querySelector('.zone[data-dir=\"children\"] .cloud[data-probe=\"zone-d\"]'); if (!el) return 'no-el'; const r=el.getBoundingClientRect(); window.__sx=r.left+r.width/2; window.__sy=r.top+r.height/2; el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0,clientX:window.__sx,clientY:window.__sy})); return 'ok'; })()" },
+    { "name": "zone-drag-move", "eval": "(() => { const el=document.querySelector('.zone[data-dir=\"parents\"] .zone-grid'); if (!el) return 'no-grid'; const r=el.getBoundingClientRect(); window.__tx=r.left+Math.min(40,r.width/2); window.__ty=r.top+Math.min(40,r.height/2); window.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,cancelable:true,clientX:window.__tx,clientY:window.__ty})); return 'ok'; })()" },
+    { "name": "zone-drag-active", "probe": "(() => ({ dragging: document.body.classList.contains('cloud-dragging'), ghosts: document.querySelectorAll('.drag-ghost').length }))()" },
+    { "name": "zone-drag-esc", "key": "Escape" },
+    { "name": "zone-drag-cleared", "probe": "(() => ({ dragging: document.body.classList.contains('cloud-dragging'), ghosts: document.querySelectorAll('.drag-ghost').length }))()" },
+    { "name": "zone-drag-up", "eval": "(() => { window.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,button:0,clientX:window.__tx,clientY:window.__ty})); return 'ok'; })()" },
+    { "name": "direction-unchanged", "timeout": 5000, "waitFor": "(async () => { await new Promise(r=>setTimeout(r,250)); const fKids=await window.etn.thoughts.neighbors('{{networkId}}', window.__fId, 'children'); const dKids=await window.etn.thoughts.neighbors('{{networkId}}', window.__dId, 'children'); return fKids.some(r=>r.id===window.__dId) && !dKids.some(r=>r.id===window.__fId); })()" },
+
+    { "name": "resize-narrow", "eval": "(() => { window.resizeTo(620, 760); return window.innerWidth + 'x' + window.innerHeight; })()" },
+    { "name": "narrow-ready", "timeout": 10000, "waitFor": "window.innerWidth <= 640" },
+    { "name": "pinned-more", "timeout": 10000, "waitFor": "document.querySelector('.pinned-more') !== null" },
+    { "name": "open-pin-menu", "click": ".pinned-more" },
+    { "name": "pin-menu-rows", "timeout": 10000, "waitFor": "document.querySelectorAll('.pinned-menu .menu-item[data-drag-id]').length > 0" },
+    { "name": "mark-row-e", "eval": "(() => { const row=[...document.querySelectorAll('.pinned-menu .menu-item[data-drag-id]')].find(r => r.dataset.dragId === window.__eId); if (!row) return 'no-row'; row.dataset.probe='row-e'; return 'ok'; })()" },
+    { "name": "row-drag-down", "eval": "(() => { const el=document.querySelector('.pinned-menu .menu-item[data-probe=\"row-e\"]'); if (!el) return 'no-el'; const r=el.getBoundingClientRect(); window.__sx=r.left+r.width/2; window.__sy=r.top+r.height/2; el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0,clientX:window.__sx,clientY:window.__sy})); return 'ok'; })()" },
+    { "name": "row-drag-move", "eval": "(() => { const el=document.querySelector('.cloud.focus-cloud'); const r=el.getBoundingClientRect(); window.__tx=r.left+r.width/2; window.__ty=r.top+r.height/2; window.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,cancelable:true,clientX:window.__tx,clientY:window.__ty})); return 'ok'; })()" },
+    { "name": "row-drag-active", "probe": "(() => ({ dragging: document.body.classList.contains('cloud-dragging'), ghosts: document.querySelectorAll('.drag-ghost').length, menuRows: document.querySelectorAll('.pinned-menu .menu-item[data-drag-id]').length }))()" },
+    { "name": "row-drag-esc", "key": "Escape" },
+    { "name": "row-drag-cancelled-menu-open", "probe": "(() => ({ dragging: document.body.classList.contains('cloud-dragging'), ghosts: document.querySelectorAll('.drag-ghost').length, menuRows: document.querySelectorAll('.pinned-menu .menu-item[data-drag-id]').length }))()" },
+    { "name": "row-drag-up", "eval": "(() => { window.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,button:0,clientX:window.__tx,clientY:window.__ty})); return 'ok'; })()" },
+    { "name": "row-no-link", "timeout": 5000, "waitFor": "(async () => { await new Promise(r=>setTimeout(r,250)); const rows=await window.etn.thoughts.neighbors('{{networkId}}', window.__fId, 'children'); return !rows.some(r=>r.id===window.__eId); })()" },
+    { "name": "menu-esc-closes", "key": "Escape" },
+    { "name": "menu-closed", "timeout": 5000, "waitFor": "document.querySelectorAll('.pinned-menu .menu-item[data-drag-id]').length === 0" },
+
+    { "name": "open-pin-menu-again", "eval": "(() => { const more=document.querySelector('.pinned-more'); if (!more) return 'no-more'; more.click(); return 'ok'; })()" },
+    { "name": "pin-menu-rows-again", "timeout": 10000, "waitFor": "document.querySelectorAll('.pinned-menu .menu-item[data-drag-id]').length > 0" },
+    { "name": "mark-row-e-again", "eval": "(() => { const row=[...document.querySelectorAll('.pinned-menu .menu-item[data-drag-id]')].find(r => r.dataset.dragId === window.__eId); if (!row) return 'no-row'; row.dataset.probe='row-e'; return 'ok'; })()" },
+    {
+      "name": "row-real-drop",
+      "drag": { "from": ".pinned-menu .menu-item[data-probe=\"row-e\"]", "to": ".cloud.focus-cloud", "expect": ".cloud.focus-cloud", "steps": 14, "duration": 260 }
+    },
+    { "name": "row-link-after-cancel", "timeout": 15000, "waitFor": "(async () => { const rows=await window.etn.thoughts.neighbors('{{networkId}}', window.__fId, 'children'); return rows.some(r=>r.id===window.__eId); })()" }
+  ]
+}

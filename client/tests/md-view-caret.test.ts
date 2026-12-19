@@ -59,6 +59,7 @@ shimDom();
 const {
   buildExpandedSourceMap,
   commentViewEntrySelection,
+  commentViewSelectionSourceRange,
   commentViewSelectionStart,
   firstVisibleCommentBlock,
   mapViewOffsetToSource,
@@ -794,5 +795,141 @@ describe('позиция входа F2 из просмотра коммента�
     const view = plainView([]);
     assert.equal(firstVisibleCommentBlock(view), null);
     assert.equal(commentViewEntrySelection(view, null, ''), undefined);
+  });
+});
+
+/* ------------------------------------------------------------------------- *
+ * Диапазон исходника для меню ПРОСМОТРА (задача c410ab3c)
+ * ------------------------------------------------------------------------- */
+
+describe('меню просмотра: выделение → диапазон исходника (c410ab3c)', () => {
+  it('непустое выделение внутри блока даёт нормализованный диапазон', () => {
+    const block = expandedBlock(10, 'слово хвост');
+    const view = viewWithSelection(
+      { node: block.childNodes[0], offset: 6 },
+      { node: block.childNodes[0], offset: 0 },
+      true,
+      'слово ',
+    );
+    // Выделение назад (focus раньше anchor) нормализуется по порядку текста.
+    assert.deepEqual(commentViewSelectionSourceRange(view, null, 100), {
+      from: 10,
+      to: 16,
+    });
+  });
+
+  it('выделение через несколько блоков берёт весь диапазон', () => {
+    const first = expandedBlock(0, 'первый ');
+    const second = expandedBlock(7, 'второй');
+    const view = viewWithSelection(
+      { node: first.childNodes[0], offset: 0 },
+      { node: second.childNodes[0], offset: 'второй'.length },
+      true,
+      'первый второй',
+    );
+    assert.deepEqual(commentViewSelectionSourceRange(view, null, 13), {
+      from: 0,
+      to: 13,
+    });
+  });
+
+  it('пробельное выделение и каретка меню не открывают', () => {
+    const block = expandedBlock(10, 'слово  хвост');
+    const blank = viewWithSelection(
+      { node: block.childNodes[0], offset: 5 },
+      { node: block.childNodes[0], offset: 7 },
+      true,
+      '  ',
+    );
+    assert.equal(commentViewSelectionSourceRange(blank, null, 100), null);
+    const collapsed = viewWithSelection(
+      { node: block.childNodes[0], offset: 2 },
+      { node: block.childNodes[0], offset: 2 },
+      true,
+      '',
+    );
+    assert.equal(commentViewSelectionSourceRange(collapsed, null, 100), null);
+  });
+
+  it('выделение вне поля не даёт диапазона', () => {
+    const block = expandedBlock(10, 'слово');
+    const view = viewWithSelection(
+      { node: block.childNodes[0], offset: 0 },
+      { node: block.childNodes[0], offset: 'слово'.length },
+      false,
+      'слово',
+    );
+    assert.equal(commentViewSelectionSourceRange(view, null, 100), null);
+  });
+
+  it('выделение в тексте вложенной трансклюзии позиции не имеет (5ecb9f0b)', () => {
+    const { raw, expanded } = expandThreeLevels();
+    const map = buildExpandedSourceMap(raw, expanded);
+    assert.ok(map !== null);
+    const nestedStart = expanded.indexOf('Глубокий текст.');
+    const block = expandedBlock(nestedStart, 'Глубокий текст.');
+    const view = viewWithSelection(
+      { node: block.childNodes[0], offset: 0 },
+      { node: block.childNodes[0], offset: 'Глубокий'.length },
+      true,
+      'Глубокий',
+    );
+    assert.equal(commentViewSelectionSourceRange(view, map!, raw.length), null);
+  });
+
+  it('выделение внутри ВЕРХНЕУРОВНЕВОЙ трансклюзии схлопывается на её ссылку', () => {
+    // Поведение верное (решение 6 постановки, круг 2 задачи c410ab3c): весь
+    // развёрнутый текст блока переводится в позицию ссылки `![[#…]]`, поэтому
+    // `from === to` — среза исходника нет, обработчик меню оставляет нативное
+    // меню. Это НЕ `null`: позиция ссылки в `body_md` существует.
+    const raw = `Перед блоком.\n\n![[#${TR_ID}]]\n\nПосле блока.\n`;
+    const expanded = expandOnce(raw, 'Текст источника.');
+    const map = buildExpandedSourceMap(raw, expanded);
+    assert.ok(map !== null);
+    const inside = expanded.indexOf('Текст источника.');
+    const block = expandedBlock(inside, 'Текст источника.');
+    const view = viewWithSelection(
+      { node: block.childNodes[0], offset: 0 },
+      { node: block.childNodes[0], offset: 'Текст'.length },
+      true,
+      'Текст',
+    );
+    const range = commentViewSelectionSourceRange(view, map!, raw.length);
+    assert.ok(range !== null, 'диапазон есть — позиция ссылки в исходнике');
+    assert.equal(range.from, raw.indexOf('![['), 'начало — ссылка трансклюзии');
+    assert.equal(range.to, range.from, 'схлопнут: меню просмотра не открывается');
+  });
+
+  it('с viewMap хвост после блока переводится в исходник', () => {
+    const raw = `Перед блоком.\n\n![[#${TR_ID}]]\n\nПосле блока.\n`;
+    const expanded = expandOnce(raw, 'Текст источника.');
+    const map = buildExpandedSourceMap(raw, expanded);
+    assert.ok(map !== null);
+    const expStart = expanded.indexOf('После блока.');
+    const srcStart = raw.indexOf('После блока.');
+    const block = expandedBlock(expStart, 'После блока.');
+    const view = viewWithSelection(
+      { node: block.childNodes[0], offset: 'После '.length },
+      { node: block.childNodes[0], offset: 'После блока.'.length },
+      true,
+      'блока.',
+    );
+    assert.deepEqual(commentViewSelectionSourceRange(view, map!, raw.length), {
+      from: srcStart + 'После '.length,
+      to: srcStart + 'После блока.'.length,
+    });
+  });
+
+  it('конец развёрнутого текста переводится в конец исходника', () => {
+    // Синтетическая карта: один отрезок [0, 3) из позиции 5 исходника длиной 8.
+    const map = { segments: [{ expStart: 0, expEnd: 3, srcStart: 5 }] };
+    const block = expandedBlock(0, 'abc');
+    const view = viewWithSelection(
+      { node: block.childNodes[0], offset: 1 },
+      { node: block.childNodes[0], offset: 3 },
+      true,
+      'bc',
+    );
+    assert.deepEqual(commentViewSelectionSourceRange(view, map, 8), { from: 6, to: 8 });
   });
 });

@@ -44,6 +44,7 @@ import { buildEntityChipField, thoughtEntityOption, type EntityChipFieldOptions,
 import {
   openFilterThoughtMenu,
   openFilterThoughtTrashDialog,
+  openThoughtInEditorById,
   watchFilterClouds,
 } from './filter-value.js';
 import { etn } from './etn.js';
@@ -402,6 +403,19 @@ export interface EntityChipSectionOptions {
   /** Клик по метке корзины чипа-МЫСЛИ — диалог «Удалить/Восстановить». */
   onThoughtTrashBadge?: EntityChipFieldOptions['onThoughtTrashBadge'];
   /**
+   * Клик по чипу-значению открывает сущность (ошибка 5d3afab8): для секции
+   * корней поддерева — мысль в редакторе; вне диалога двойной клик идёт общим
+   * жестом «редактор + фокус + карта» (элемент 1bd47ca3). Пробрасывается в
+   * общий чип-лист.
+   */
+  onOpen?: EntityChipFieldOptions['onOpen'];
+  /**
+   * Значения секции — МЫСЛИ: двойной клик по чипу вне диалога переводит мысль
+   * в фокус и активирует карту (элемент 1bd47ca3); в диалоге — только
+   * открывает. Пробрасывается в общий чип-лист.
+   */
+  thoughtNavigation?: EntityChipFieldOptions['thoughtNavigation'];
+  /**
    * Поле-МЫСЛЬ: Enter по набранному имени без выбранного варианта открывает
    * пикер с предзаполненным именем (ошибка ff179cda).
    */
@@ -439,6 +453,8 @@ export function buildEntityChipSection(ctx: FilterFormContext, opts: EntityChipS
     ...(opts.onThoughtTrashBadge !== undefined
       ? { onThoughtTrashBadge: opts.onThoughtTrashBadge }
       : {}),
+    ...(opts.onOpen !== undefined ? { onOpen: opts.onOpen } : {}),
+    ...(opts.thoughtNavigation === true ? { thoughtNavigation: true } : {}),
   });
   if (opts.tooltip !== undefined) setTooltip(field.root, opts.tooltip);
   section.body.append(field.root);
@@ -542,6 +558,11 @@ export function buildParentThoughtsSection(
     // мысли (ошибка ada6a69d) и кликабельная метка корзины.
     ...(ctx.networkId !== ''
       ? {
+          // Корни — мысли: клик по чипу открывает мысль в редакторе, двойной
+          // клик вне диалога — общий жест «редактор + фокус + карта» (ошибка
+          // 5d3afab8, элемент 1bd47ca3).
+          onOpen: openThoughtInEditorById,
+          thoughtNavigation: true,
           onThoughtMenu: (value: string, anchor: HTMLElement) => {
             openFilterThoughtMenu({
               networkId: ctx.networkId,

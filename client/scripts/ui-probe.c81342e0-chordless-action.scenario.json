@@ -1,0 +1,85 @@
+{
+  "name": "c81342e0-chordless-action",
+  "description": "Задача c81342e0 (ADR fc1f92c9): действие реестра без клавиатурного сочетания в палитре и редакторе. Стенд собирается в режиме test (npm -w @etn/client run build -- --mode test): фикстура lib/chordless-probe-action.ts регистрирует app.probeChordless с defaultChords: [] — иначе действие без сочетания из UI стенда не создать, команды потребителей (10f61d81, 32e63179) в этой версии ещё не объявлены. Проверяется: палитра показывает строку, в колонке сочетания — «Не назначено» (не пустота и не псевдо-сочетание); поиск по названию находит; исполнение из палитры работает (открывается редактор сочетаний); в редакторе строки действия нет и ни одна строка не осталась без сочетания. Документация («без сочетания», счётчик покрытия) — юнит-тест hotkeys-doc.test.ts. Команда: npm -w @etn/client run build -- --mode test && node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.c81342e0-chordless-action.scenario.json --out .tmp/c81342e0/stand",
+  "texts": {
+    "notAssigned": { "ru": "Не назначено", "en": "Not assigned" }
+  },
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.dialog-backdrop') === null"
+    },
+    { "name": "open-palette", "key": "F1", "modifiers": ["ctrl"] },
+    {
+      "name": "palette-visible",
+      "waitFor": "document.querySelector('[data-key=\"action:app.probeChordless\"]') !== null"
+    },
+    {
+      "name": "chordless-row-present",
+      "probe": "document.querySelectorAll('[data-key=\"action:app.probeChordless\"]').length",
+      "expect": 1
+    },
+    {
+      "name": "chord-column-is-none",
+      "probe": "document.querySelector('[data-key=\"action:app.probeChordless\"] [data-chords]')?.textContent",
+      "expect": "{{text:notAssigned}}"
+    },
+    {
+      "name": "chord-column-muted",
+      "probe": "document.querySelector('[data-key=\"action:app.probeChordless\"] [data-chords]')?.classList.contains('muted') ?? false",
+      "expect": true
+    },
+    { "name": "focus-search", "click": ".command-palette-search" },
+    { "name": "filter-by-title", "text": "probeChordless" },
+    {
+      "name": "search-finds-chordless",
+      "waitFor": "document.querySelectorAll('.command-palette-row').length === 1 && document.querySelector('[data-key=\"action:app.probeChordless\"]') !== null"
+    },
+    {
+      "name": "single-row-is-chordless",
+      "probe": "document.querySelector('.command-palette-row')?.getAttribute('data-key')",
+      "expect": "action:app.probeChordless"
+    },
+    { "name": "execute-from-palette", "key": "Enter" },
+    {
+      "name": "shortcut-editor-opened",
+      "waitFor": "document.querySelectorAll('.shortcut-editor-row').length > 0"
+    },
+    {
+      "name": "editor-has-no-chordless-row",
+      "probe": "document.querySelector('.shortcut-editor-row[data-key=\"action:app.probeChordless\"]') === null",
+      "expect": true
+    },
+    {
+      "name": "editor-rows-not-empty",
+      "probe": "document.querySelectorAll('.shortcut-editor-row').length > 0",
+      "expect": true
+    },
+    {
+      "name": "editor-rows-all-chorded",
+      "probe": "[...document.querySelectorAll('.shortcut-editor-row [data-chords]')].filter((node) => node.textContent === '{{text:notAssigned}}').length",
+      "expect": 0
+    },
+    { "name": "close-editor", "key": "Escape" },
+    {
+      "name": "editor-closed",
+      "waitFor": "document.querySelectorAll('.shortcut-editor-row').length === 0"
+    }
+  ]
+}

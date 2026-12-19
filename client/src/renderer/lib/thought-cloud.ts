@@ -33,6 +33,10 @@
  * холста не меняется; двойной — {@link doubleClickFocusOnMap} (открыть, фокус и
  * экран «Карта мыслей», элемент 1bd47ca3 v3, задача ef085714). Профиль `canvas`
  * сохраняет жест холста, чипы значений формы — `navigation: false`.
+ *
+ * Индикатор напоминаний (⏰, элемент ba827eb6) — часть облачка: ячейку строит
+ * фабрика во всех профилях по кэшу `lib/reminder-indicators.ts` (ошибка
+ * c3fc4c4f). Нет активных напоминаний владельца — ячейки в DOM нет вовсе.
  */
 
 import type { IconKind, ThoughtRef } from '@etn/shared';
@@ -49,6 +53,7 @@ import { resolveThoughtTypeVisual } from './type-tree.js';
 import { logUiEvent } from './ui-log.js';
 import { t } from './i18n.js';
 import { binding, defineKeyContext, pushKeyContext } from './keymap.js';
+import { reminderIndicatorCell } from './reminder-indicators.js';
 
 // ---------------------------------------------------------------------------
 // Канон стиля и значка (перенесён из canvas/canvas.ts)
@@ -290,6 +295,50 @@ export interface ThoughtCloudActions {
    *  Событие клика передаётся вызывающему: модификатор (Shift) меняет способ
    *  снятия связи в редакторе значения свойства (задача 0d4f793a). */
   onRemove?: (id: string, event?: MouseEvent) => void;
+}
+
+/**
+ * Действия чипа-ЗНАЧЕНИЯ поля: одиночный клик открывает значение; двойной
+ * клик открывает его же в диалоге, перекрывающем основной экран, а вне
+ * диалога идёт общим жестом «открыть + фокус + Карта мыслей» (элемент
+ * 1bd47ca3). Чип такого поля собирается с `navigation: false` (решение задачи
+ * ef085714), поэтому двойная семантика задаётся здесь, у владельца жеста:
+ * без неё отложенный одиночный клик отменяется, а `onDoubleClick` фабрика не
+ * подставляет — двойной клик становится «мёртвым» (ошибка 5d3afab8).
+ * Потребитель (общий пикер сущностей) только передаёт действие открытия и
+ * предикат контекста; ручную сборку жеста запрещает сторож `focus-on-map`.
+ *
+ * Клавиатура фабрики согласована с мышью: `Enter` — одиночный жест,
+ * `Ctrl/Cmd+Enter` — двойной.
+ */
+export interface ValueChipOpenOptions {
+  /**
+   * Двойной клик ведёт в фокус и на карту? Считается В МОМЕНТ ЖЕСТА: поле
+   * строится до вставки в диалог или панель, и контекст к клику уже определён.
+   */
+  focusOnDoubleClick?: () => boolean;
+  /**
+   * Действие «открыть + фокус + карта» для не-диалогового двойного клика;
+   * по умолчанию общий {@link doubleClickFocusOnMap}. Точка подмены нужна
+   * тестам: настоящий жест грузит редактор и экраны динамическими импортами.
+   */
+  focusOnMap?: (value: string) => void;
+}
+
+export function valueChipOpenActions(
+  onOpen: ((value: string) => void) | undefined,
+  options: ValueChipOpenOptions = {},
+): Pick<ThoughtCloudActions, 'onClick' | 'onDoubleClick'> {
+  if (onOpen === undefined) return {};
+  const open = (value: string): void => onOpen(value);
+  const focus = options.focusOnMap ?? doubleClickFocusOnMap;
+  return {
+    onClick: open,
+    onDoubleClick: (value: string): void => {
+      if (options.focusOnDoubleClick?.() === true) focus(value);
+      else open(value);
+    },
+  };
 }
 
 /**
@@ -824,13 +873,25 @@ export function createThoughtCloud(
 
   const titleEl = buildTitle(profile, input.title, options.highlightTerms ?? []);
 
+  // Ячейка напоминаний (⏰, элемент ba827eb6, ошибка c3fc4c4f) строится здесь,
+  // а не ручными вставками карты: индикатор получают ВСЕ профили облачка,
+  // включая чипы. Нет активных напоминаний владельца — ячейки нет вовсе.
+  const reminderCell = reminderIndicatorCell(input.id, input.title);
+
   if (profile === 'canvas' || profile === 'tree') {
     const main = div('cloud-main');
     main.append(titleEl);
+    // Ряд индикаторов облачка: ⏰ — ПЕРВОЙ, перед счётчиками 📝/📅/📎.
+    // Счётчики дописывают потребители (карта, дерево) в готовый ряд.
+    const indRow = div('cloud-ind');
+    if (reminderCell !== null) indRow.append(reminderCell);
+    main.append(indRow);
     root.append(iconBox, main);
   } else {
     // chip — значок, подпись, метки и кнопка в ряд; graph — минимальный набор.
+    // ⏰ — сразу за названием, перед метками и кнопкой удаления.
     root.append(iconBox, titleEl);
+    if (reminderCell !== null) root.append(reminderCell);
   }
   if (marked) {
     root.append(buildTrashMark(profile, input.id, options.actions));

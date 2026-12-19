@@ -1,0 +1,137 @@
+{
+  "name": "06c04fd7-free-input-b1",
+  "description": "GUI-проба Б1 задачи 06c04fd7 (требование b2ac6837, ADR eb39f13f; сценарий 2a6a6032): свободный ввод на карте открывает строку поиска и начинает НОВЫЙ запрос. Предусловия карточки: вид «Карта мыслей», в search_state сохранён запрос «старый», панель закрыта, фокус вне полей. Сценарий сначала показывает сохранённый запрос в поле (первый фокус восстанавливает search_state), затем закрывает панель Escape и уводит фокус на холст — поле остаётся со «старый». Нажатие «п» обязано затереть прежнее значение: в поле ровно «п» (не «пп», не «старыйп»), фокус в поле, панель открыта; дальнейшие «е», «р», «е», «х» — обычный ввод в поле, результаты соответствуют новому запросу «перех» (мысль «Перех» засевается шагом api). Вторая половина — подпункт требования «Панель поиска уже открыта, фокус вне поля»: Tab уводит фокус из поля на кнопку-крестик (панель остаётся открытой), нажатие «н» начинает новый запрос — прежнее «перех» затёрто, в поле ровно один символ, фокус вернулся в поле, панель открыта, прежние результаты заменены подсказкой «минимум 3 символа» (model: проба верификатора extra-panel-open-focus-outside, блокер 2026-12-10). На дофиксовой сборке шаг firstChar красный (нажатие на холсте ничего не делает), а на сборке с панельным условием в when красны шаги panel-open-focus-outside-probe/new-query-from-panel-open («н» не попадает в поле). Шагов дописывания в конец при открытой панели нет (упрощение заказчика 08.12.2026). Запуск: node client/scripts/ui-probe-stand.mjs --server-language ru --scenario client/scripts/ui-probe.06c04fd7-free-input-b1.scenario.json",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    {
+      "name": "seed-search-state",
+      "eval": "window.etn.ui.setState('{{networkId}}', 'search_state', JSON.stringify({ q: 'старый', options: {} }))"
+    },
+    {
+      "name": "seed-thought",
+      "api": {
+        "name": "seed-thought",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts",
+        "body": {
+          "title": "Перех",
+          "comment": { "body_md": "Мысль сценария 06c04fd7: слово для запроса «перех»." },
+          "create_link": { "direction": "parent", "target_thought_id": "{{thoughtId}}" }
+        },
+        "expression": "data.id"
+      }
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "map-ready",
+      "timeout": 60000,
+      "waitFor": "(() => { const c = document.querySelector('.canvas'); const i = document.querySelector('.search-row .search-input'); return c !== null && i !== null && !c.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "install-helpers",
+      "eval": "(() => { window.__fi = { input: () => document.querySelector('.search-row .search-input'), panel: () => document.querySelector('.search-panel'), panelOpen: () => { const p = window.__fi.panel(); return p !== null && !p.classList.contains('hidden'); }, value: () => window.__fi.input().value, activeInput: () => document.activeElement === window.__fi.input(), activeCanvas: () => document.activeElement === document.querySelector('.canvas'), hits: () => document.querySelectorAll('.search-panel .search-hit').length }; return true; })()"
+    },
+    { "name": "focus-input", "click": ".search-row .search-input" },
+    {
+      "name": "restored-visible",
+      "timeout": 30000,
+      "waitFor": "window.__fi.value() === 'старый' && window.__fi.panelOpen() === true"
+    },
+    {
+      "name": "restored-probe",
+      "probe": {
+        "name": "restored",
+        "expression": "({ value: window.__fi.value(), active: window.__fi.activeInput(), panelOpen: window.__fi.panelOpen() })"
+      },
+      "expect": { "value": "старый", "active": true, "panelOpen": true }
+    },
+    { "name": "close-panel", "key": "Escape" },
+    {
+      "name": "panel-closed",
+      "timeout": 20000,
+      "waitFor": "window.__fi.panelOpen() === false && window.__fi.activeInput() === false"
+    },
+    { "name": "focus-canvas", "eval": "(() => { const canvas = document.querySelector('.canvas'); canvas.focus(); return document.activeElement === canvas; })()" },
+    {
+      "name": "canvas-focused",
+      "waitFor": "window.__fi.activeCanvas() === true"
+    },
+    { "name": "press-first-char", "key": "п" },
+    {
+      "name": "first-char",
+      "probe": {
+        "name": "firstChar",
+        "expression": "({ value: window.__fi.value(), length: window.__fi.value().length, active: window.__fi.activeInput(), panelOpen: window.__fi.panelOpen() })"
+      },
+      "expect": { "value": "п", "length": 1, "active": true, "panelOpen": true }
+    },
+    { "name": "type-e", "key": "е" },
+    { "name": "type-r", "key": "р" },
+    { "name": "type-e2", "key": "е" },
+    { "name": "type-h", "key": "х" },
+    {
+      "name": "new-query-typed",
+      "timeout": 30000,
+      "waitFor": "window.__fi.value() === 'перех' && window.__fi.hits() > 0"
+    },
+    {
+      "name": "new-query",
+      "probe": {
+        "name": "newQuery",
+        "expression": "({ value: window.__fi.value(), length: window.__fi.value().length, panelOpen: window.__fi.panelOpen(), hits: window.__fi.hits() > 0 })"
+      },
+      "expect": { "value": "перех", "length": 5, "panelOpen": true, "hits": true }
+    },
+    {
+      "name": "tab-out-of-input",
+      "key": { "key": "Tab", "code": "Tab", "keyCode": 9 }
+    },
+    {
+      "name": "panel-open-focus-outside",
+      "timeout": 20000,
+      "waitFor": "window.__fi.activeInput() === false && window.__fi.panelOpen() === true"
+    },
+    {
+      "name": "panel-open-focus-outside-probe",
+      "probe": {
+        "name": "panelOpenFocusOutside",
+        "expression": "({ value: window.__fi.value(), active: window.__fi.activeInput(), panelOpen: window.__fi.panelOpen(), hits: window.__fi.hits() > 0 })"
+      },
+      "expect": { "value": "перех", "active": false, "panelOpen": true, "hits": true }
+    },
+    { "name": "press-with-panel-open", "key": "н" },
+    {
+      "name": "new-query-from-panel-open",
+      "timeout": 30000,
+      "waitFor": "window.__fi.value() === 'н' && window.__fi.activeInput() === true && window.__fi.panelOpen() === true"
+    },
+    {
+      "name": "old-results-replaced",
+      "timeout": 30000,
+      "waitFor": "window.__fi.value() === 'н' && window.__fi.hits() === 0"
+    },
+    {
+      "name": "panel-open-typing-probe",
+      "probe": {
+        "name": "panelOpenTyping",
+        "expression": "({ value: window.__fi.value(), length: window.__fi.value().length, active: window.__fi.activeInput(), panelOpen: window.__fi.panelOpen(), hits: window.__fi.hits() })"
+      },
+      "expect": { "value": "н", "length": 1, "active": true, "panelOpen": true, "hits": 0 }
+    }
+  ]
+}

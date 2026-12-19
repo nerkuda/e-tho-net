@@ -17,10 +17,36 @@
 /** Атрибут корня поля markdown — маркер «здесь живёт комментарий». */
 export const COMMENT_FIELD_ATTR = 'data-etn-comment-field';
 
+/**
+ * Атрибут корня поля — у поля есть владелец вложений (`attachmentsOwner`):
+ * вставляемые картинки/файлы привязываются к нему. Нужен палитре команд:
+ * «Вставить картинку…» доступна только такому полю (ошибка eb49417c).
+ */
+export const COMMENT_FIELD_ATTACHMENTS_ATTR = 'data-etn-comment-attachments';
+
 /** Источник комментария: текущий id (постоянного может ещё не быть — `null`). */
 export interface CommentSource {
   /** id комментария в сети или `null`, если он ещё не создан. */
   getCommentId(): string | null;
+  /**
+   * У поля задан владелец вложений (команда «Вставить картинку…» применима).
+   * Не задан — владельца нет.
+   */
+  hasAttachmentsOwner?: boolean;
+  /**
+   * Команды вставки мыслей применимы: у комментария есть владелец или список
+   * мыслей-родителей (то же условие, что `commentThoughtInsertDisabled` у
+   * пунктов меню; ошибка d90a5e64). Палитра спрашивает источник, а не
+   * повторяет предикат. Метод — а не признак: цели-чипсы дневниковой записи
+   * меняются на лету. `undefined` — источник о командах не знает.
+   */
+  canInsertThoughts?: () => boolean;
+  /**
+   * У типа мысли-владельца есть непустой шаблон комментария — команда
+   * «Вставить текст шаблона из типа мысли» применима (ошибка d90a5e64).
+   * `undefined` — источник о шаблоне не знает.
+   */
+  hasInsertTemplate?: () => boolean;
 }
 
 /** Реестр полей: корень поля → источник комментария (слабые ссылки на DOM). */
@@ -29,6 +55,8 @@ const fieldSources = new WeakMap<HTMLElement, CommentSource>();
 /** Зарегистрировать поле markdown как источник комментария. */
 export function registerCommentField(root: HTMLElement, source: CommentSource): void {
   root.setAttribute(COMMENT_FIELD_ATTR, '1');
+  if (source.hasAttachmentsOwner === true) root.setAttribute(COMMENT_FIELD_ATTACHMENTS_ATTR, '1');
+  else root.removeAttribute(COMMENT_FIELD_ATTACHMENTS_ATTR);
   fieldSources.set(root, source);
 }
 

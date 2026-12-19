@@ -149,7 +149,25 @@ export function createNetworksRoutes(networkService: NetworkService): FastifyPlu
             typeRoles,
           );
         } catch (err) {
-          throw new EtnError('INTERNAL', (err as Error).message, undefined, req.id);
+          // K1 (задача 5a5adeaa): доменную ошибку (в частности
+          // `VALIDATION_ERROR` 422 с `details` из `createNetwork` — превышен
+          // предел самоописания) пробрасываем без обёртки. Оборачивать в
+          // `INTERNAL` можно только неожиданное, иначе POST терял бы код и
+          // `details`, и DoD «все каналы — один код» недостижим.
+          if (err instanceof EtnError) {
+            throw err;
+          }
+          // Неожиданный сбой (не-`EtnError`: отказ ОС, SQL, имя слоя) — это
+          // `INTERNAL`: текст исключения пишется только в журнал сервера, на
+          // провод уходит общий текст каталога кодов, машинные поля (`code`,
+          // `request_id`) сохраняются (ошибка d25cdc0b, класс 64f01b78;
+          // элемент спеки «Конверт ответа REST API»: `details` и `message` —
+          // не свободный текст внутренней ошибки).
+          app.appLogger.error(
+            { err, request_id: req.id },
+            'network create failed unexpectedly',
+          );
+          throw new EtnError('INTERNAL', 'Internal server error', undefined, req.id);
         }
         app.systemDb.insertAuditLog({
           actorUserId: req.auth!.user.id,

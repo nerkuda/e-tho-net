@@ -154,22 +154,41 @@ describe('guard: чужой захват переводит поверхност
     ]);
   });
 
-  it('редактор свойства: форма следует за захватом и возвращается в редактирование', () => {
-    const body = section(
-      'screens/property-manager.ts',
-      'export function openPropertyManagerEditor(',
-      '// Сборка PropertyConfig из черновика',
+  it('дневниковые поверхности: правка и действия ПРОСМОТРА гейтят ВСЕ цели записи', () => {
+    // Сервер запрещает запись комментария при захвате любой его цели
+    // (`comment_targets`, ошибка 68be6829), поэтому дневниковые поверхности
+    // проверяют весь набор целей, а не только владельца вкладки/вложения.
+    const comments = fs.readFileSync(path.join(RENDERER_ROOT, 'editor', 'comments.ts'), 'utf8');
+    assert.match(
+      comments,
+      /beforeEdit: \(\) => !foreignLockBlocksEdit\(ctx\.ownerType, ctx\.ownerId\)/,
+      'постоянный комментарий мысли — прежний гейт владельца',
     );
-    requireAll('редактор свойства', body, [
-      "unbindLock = subscribeForeignLockState('property', property.id, (holder) => {",
-      'blockEditingSurface({',
-      'commitButtons: [applyBtn],',
-      'unblockEditingSurface(body);',
-      'revalidateName();',
-      // Ошибка 8695a68c: к «чужому захвату» добавлена идущая запись — кнопка
-      // записи гаснет и на время apply.
-      'const blocked = blockedMessage !== null || applying;',
-      'if (applyBtn !== null) applyBtn.disabled = blocked;',
+
+    const chrono = fs.readFileSync(path.join(RENDERER_ROOT, 'editor', 'chrono-tab.ts'), 'utf8');
+    requireAll('вкладка «Дневник»', chrono, [
+      'const canEditRecord = (): boolean => !foreignCommentLockBlocks(existing.targets);',
+      'beforeEdit: canEditRecord,',
+      'if (!titleBox.contains(titleInput) && !canEditRecord()) return;',
     ]);
+
+    const chronicle = fs.readFileSync(
+      path.join(RENDERER_ROOT, 'screens', 'chronicle', 'chronicle.ts'),
+      'utf8',
+    );
+    requireAll('лента «Дневник»', chronicle, [
+      'const recordLockTargets = (): CommentLockTarget[]',
+      'beforeEdit: () => !foreignCommentLockBlocks(recordLockTargets()),',
+      'beforeEdit: () => !foreignCommentLockBlocks(recordLockTargets()),',
+    ]);
+    const title = fs.readFileSync(
+      path.join(RENDERER_ROOT, 'screens', 'chronicle', 'record-title.ts'),
+      'utf8',
+    );
+    assert.match(
+      title,
+      /if \(opts\.beforeEdit !== undefined && !opts\.beforeEdit\(\)\) return;/,
+      'заголовок записи не входит в правку при чужом захвате',
+    );
   });
 });

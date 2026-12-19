@@ -1,18 +1,18 @@
 /**
  * `etn.thoughts.write` (задача 053751b5, 0.7.2) — батч-запись связанных
  * единиц знания одной транзакцией. Покрывает:
- *   * базовый сценарий — 3 мысли со связями через `ref`/`target_ref`;
- *   * цикл `A → B → A` через `target_ref`;
- *   * валидацию: неизвестный `target_ref`, повторяющийся `ref`, превышение
- *     лимита, XOR thought_id/thought, XOR target_id/target_ref;
+ *   * базовый сценарий — 3 мысли со связями через `ref` в значениях свойств;
+ *   * цикл `A → B → A` через `ref` свойства-связи;
+ *   * валидацию: неизвестный ref, повторяющийся `ref`, превышение
+ *     лимита, XOR thought_id/thought;
  *   * `on_duplicate: fail | reuse | update`;
- *   * `chronicle[]` (append-only), `comment`, `properties`, `attachments`,
- *     `links[].properties`, `links[].comment`;
+ *   * `chronicle[]` (append-only), `comment`, `properties`, `attachments`;
+ *   * отказ снятому `links` (0.17.2, задача b6c867d4);
  *   * свойство-связь в ответе — `id: null`, скаляр — непустой id (5a50f906);
  *   * транзакционный откат — частичный успех невозможен;
  *   * HOME-мысль не деактивируется через `active: false`;
  *   * ключ свойства не из реестра → NOT_FOUND;
- *   * резолв `type`/`link.type` по имени;
+ *   * резолв `type` по имени;
  *   * одна строка `audit_log` на ВЕСЬ вызов (а не по одной на сущность);
  *   * `etn.how_to_write_batch` prompt.
  *
@@ -36,9 +36,14 @@ import {
 } from './mcp-helpers.js';
 import { openNetworkDb } from '../src/db/network-db.js';
 import { closeWritePool, configureWritePool } from '../src/db/write-pool.js';
+import { getLink, updateLink } from '../src/domain/link-service.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
 import { createLinkType } from '../src/domain/link-type-service.js';
-import { createTypeProperty } from '../src/domain/property-service.js';
+import {
+  createTypeProperty,
+  createNetworkProperty,
+  getLinkPropertyValues,
+} from '../src/domain/property-service.js';
 
 interface WriteItemResult {
   ref: string | null;
@@ -57,7 +62,25 @@ interface WriteItemResult {
   }>;
   comment?: { id: string; version: number; action: 'created' | 'updated' };
   chronicle?: Array<{ id: string; version: number }>;
-  properties?: Record<string, { id: string | null; targets?: string[] }>;
+  properties?: Record<
+    string,
+    {
+      id: string | null;
+      targets?: string[];
+      added?: Array<{
+        target_id: string;
+        link_id: string;
+        comment_id: string | null;
+        created: boolean;
+        restored: boolean;
+      }>;
+      removed?: Array<{
+        target_id: string;
+        link_id: string;
+        action: 'deleted' | 'trashed';
+      }>;
+    }
+  >;
   links?: Array<{
     id: string;
     version: number;
@@ -76,7 +99,7 @@ interface WriteResult {
 }
 
 describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
-  it('creates 3 thoughts with links via ref/target_ref in one batch', async () => {
+  it('creates 3 thoughts with links via property refs in one batch', async () => {
     const ctx = await buildMcpContext();
     try {
       const handle = await connectMcpClient(ctx, ctx.adminKey);
@@ -90,13 +113,13 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
                 ref: 'a',
                 thought: { title: 'A — корневая мысль' },
                 comment: { body_md: 'Описание A' },
-                links: [{ direction: 'child', target_ref: 'b' }],
+                properties: { 'Потомки': 'b' },
               },
               {
                 ref: 'b',
                 thought: { title: 'B — подчинена A' },
                 comment: { body_md: 'Описание B' },
-                links: [{ direction: 'child', target_ref: 'c' }],
+                properties: { 'Потомки': 'c' },
               },
               {
                 ref: 'c',
@@ -114,11 +137,19 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
         assert.equal(data.items[0]?.comment?.action, 'created');
         assert.equal(data.items[1]?.thought_action, 'created');
         assert.equal(data.items[2]?.thought_action, 'created');
-        // Each item reports its own outgoing links; A→B and B→C were
-        // requested, so items[0] has 1 link, items[1] has 1, items[2] has 0.
-        assert.equal(data.items[0]?.links?.length, 1, 'A must have 1 outgoing link');
-        assert.equal(data.items[1]?.links?.length, 1, 'B must have 1 outgoing link');
-        assert.equal(data.items[2]?.links?.length, 0, 'C must have 0 outgoing links');
+        // Each item carries its own link-property echo; A→B and B→C were
+        // requested, so items[0] and items[1] each added one target.
+        assert.equal(
+          data.items[0]?.properties?.['Потомки']?.added?.length,
+          1,
+          'A must have 1 outgoing link',
+        );
+        assert.equal(
+          data.items[1]?.properties?.['Потомки']?.added?.length,
+          1,
+          'B must have 1 outgoing link',
+        );
+        assert.equal(data.items[2]?.properties?.['Потомки'], undefined, 'C must have 0 outgoing links');
       } finally {
         await handle.close();
       }
@@ -127,13 +158,11 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  it('resolves links[].target_ref regardless of declaration order (target earlier or later)', async () => {
-    // Regression for error 436ab571: `links[].target_ref` must resolve to a
-    // thought created by the SAME batch, whichever way the array is ordered.
-    // Фаза 2 создаёт все мысли батча, фаза 3 резолвит `target_ref` — поэтому и
-    // «target объявлен позже», и «target объявлен раньше» (форма
-    // воспроизведения ошибки: первый элемент — цель, последующие ссылаются на
-    // его ref) обязаны проходить.
+  it('resolves property refs regardless of declaration order (target earlier or later)', async () => {
+    // Фаза 2 создаёт все мысли батча, значения свойств-связей резолвятся в
+    // фазе 2.5 — поэтому и «target объявлен позже», и «target объявлен раньше»
+    // (форма воспроизведения ошибки 436ab571: первый элемент — цель,
+    // последующие ссылаются на его ref) обязаны проходить.
     const ctx = await buildMcpContext();
     try {
       const handle = await connectMcpClient(ctx, ctx.adminKey);
@@ -144,14 +173,18 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
             network_id: ctx.networkId,
             thoughts: [
               // source объявлен ПЕРВЫМ, target — позже по массиву.
-              { ref: 'src-fwd', thought: { title: 'Fwd source' }, links: [{ direction: 'child', target_ref: 'dst-fwd' }] },
+              { ref: 'src-fwd', thought: { title: 'Fwd source' }, properties: { 'Потомки': 'dst-fwd' } },
               { ref: 'dst-fwd', thought: { title: 'Fwd target' } },
             ],
           },
         });
         assert.equal(laterTarget.isError, undefined, toolText(laterTarget));
         const fwd = toolJson<WriteResult>(laterTarget);
-        assert.equal(fwd.items[0]?.links?.length, 1, 'forward ref must create the link');
+        assert.equal(
+          fwd.items[0]?.properties?.['Потомки']?.added?.length,
+          1,
+          'forward ref must create the link',
+        );
 
         const earlierTarget = await handle.client.callTool({
           name: 'etn.thoughts.write',
@@ -160,16 +193,24 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
             thoughts: [
               // target объявлен ПЕРВЫМ, ссылки на него — позже (форма ошибки).
               { ref: 'dst-back', thought: { title: 'Back target' } },
-              { ref: 'src-a', thought: { title: 'Back source A' }, links: [{ direction: 'child', target_ref: 'dst-back' }] },
-              { ref: 'src-b', thought: { title: 'Back source B' }, links: [{ direction: 'parent', target_ref: 'dst-back' }] },
+              { ref: 'src-a', thought: { title: 'Back source A' }, properties: { 'Потомки': 'dst-back' } },
+              { ref: 'src-b', thought: { title: 'Back source B' }, properties: { 'Родители': 'dst-back' } },
             ],
           },
         });
         assert.equal(earlierTarget.isError, undefined, toolText(earlierTarget));
         const back = toolJson<WriteResult>(earlierTarget);
-        assert.equal(back.items[0]?.links?.length, 0, 'target itself has no outgoing link');
-        assert.equal(back.items[1]?.links?.length, 1, 'backward child ref must create the link');
-        assert.equal(back.items[2]?.links?.length, 1, 'backward parent ref must create the link');
+        assert.equal(back.items[0]?.properties, undefined, 'target itself has no outgoing link');
+        assert.equal(
+          back.items[1]?.properties?.['Потомки']?.added?.length,
+          1,
+          'backward child ref must create the link',
+        );
+        assert.equal(
+          back.items[2]?.properties?.['Родители']?.added?.length,
+          1,
+          'backward parent ref must create the link',
+        );
       } finally {
         await handle.close();
       }
@@ -178,10 +219,10 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  it('resolves links[].target_ref against `local_refs` (HOME alias)', async () => {
+  it('resolves property refs against `local_refs` (HOME alias)', async () => {
     // Regression for error 3058c264: `local_refs` lets the caller name an
-    // existing thought (e.g. HOME) once and reference it from `links[].target_ref`
-    // instead of pasting its uuid everywhere.
+    // existing thought (e.g. HOME) once and reference it from a link property
+    // value instead of pasting its uuid everywhere.
     const ctx = await buildMcpContext();
     try {
       const handle = await connectMcpClient(ctx, ctx.adminKey);
@@ -195,12 +236,12 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
               {
                 ref: 'child_a',
                 thought: { title: 'local_refs — ребёнок A' },
-                links: [{ direction: 'parent', target_ref: 'home_ref' }],
+                properties: { 'Родители': 'home_ref' },
               },
               {
                 ref: 'child_b',
                 thought: { title: 'local_refs — ребёнок B' },
-                links: [{ direction: 'parent', target_ref: 'home_ref' }],
+                properties: { 'Родители': 'home_ref' },
               },
             ],
           },
@@ -210,7 +251,11 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
         assert.equal(data.items.length, 2);
         for (const item of data.items) {
           assert.equal(item.thought_action, 'created');
-          assert.equal(item.links?.length, 1, 'each child must have one outgoing link to HOME');
+          assert.equal(
+            item.properties?.['Родители']?.added?.length,
+            1,
+            'each child must reference HOME through its parent property',
+          );
         }
       } finally {
         await handle.close();
@@ -249,7 +294,7 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  it('handles a cycle A→B→A via target_ref without infinite recursion', async () => {
+  it('handles a cycle A→B→A via property refs without infinite recursion', async () => {
     const ctx = await buildMcpContext();
     try {
       const handle = await connectMcpClient(ctx, ctx.adminKey);
@@ -262,20 +307,20 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
               {
                 ref: 'a',
                 thought: { title: 'Цикл A' },
-                links: [{ direction: 'child', target_ref: 'b' }],
+                properties: { 'Потомки': 'b' },
               },
               {
                 ref: 'b',
                 thought: { title: 'Цикл B' },
-                links: [{ direction: 'child', target_ref: 'a' }],
+                properties: { 'Потомки': 'a' },
               },
             ],
           },
         });
         assert.equal(result.isError, undefined, toolText(result));
         const data = toolJson<WriteResult>(result);
-        assert.equal(data.items[0]?.links?.length, 1, 'A must have 1 outgoing link');
-        assert.equal(data.items[1]?.links?.length, 1, 'B must have 1 outgoing link');
+        assert.equal(data.items[0]?.properties?.['Потомки']?.added?.length, 1, 'A must have 1 outgoing link');
+        assert.equal(data.items[1]?.properties?.['Потомки']?.added?.length, 1, 'B must have 1 outgoing link');
       } finally {
         await handle.close();
       }
@@ -284,7 +329,7 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  it('rejects an unknown target_ref before the transaction', async () => {
+  it('rejects an unknown property ref before the transaction', async () => {
     const ctx = await buildMcpContext();
     try {
       const handle = await connectMcpClient(ctx, ctx.adminKey);
@@ -297,7 +342,7 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
               {
                 ref: 'a',
                 thought: { title: 'A' },
-                links: [{ direction: 'child', target_ref: 'unknown' }],
+                properties: { 'Потомки': 'unknown' },
               },
             ],
           },
@@ -314,13 +359,15 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  it('rejects an unknown top-level key (misplaced links) with VALIDATION_ERROR (ea4581c5)', async () => {
+  it('rejects an unknown top-level key (the removed links) with VALIDATION_ERROR (ea4581c5)', async () => {
     const ctx = await buildMcpContext();
     try {
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
-        // Симптом ошибки ea4581c5: `links` на ВЕРХНЕМ уровне вызова вместо
-        // `thoughts[].links` — раньше давал тихий успех и `links: []`.
+        // Симптом ошибки ea4581c5: параметр на ВЕРХНЕМ уровне вызова вместо
+        // своего места — раньше давал тихий успех. С 0.17.2 (задача b6c867d4)
+        // `links` снят с инструмента и как ключ элемента, и как ключ корня:
+        // строгая схема обязана назвать его в `details.fields`.
         const result = await handle.client.callTool({
           name: 'etn.thoughts.write',
           arguments: {
@@ -390,14 +437,16 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
             network_id: ctx.networkId,
             local_refs: { home_ref: ctx.homeId },
             thoughts: [
-              { ref: 'a', thought: { title: 'Strict-ok A' }, links: [{ direction: 'parent', target_ref: 'home_ref' }] },
+              { ref: 'a', thought: { title: 'Strict-ok A' }, properties: { 'Родители': 'home_ref' } },
             ],
           },
         });
         assert.equal(result.isError, undefined, toolText(result));
-        const json = toolJson<{ items: Array<{ id: string; links?: unknown[] }> }>(result);
+        const json = toolJson<{
+          items: Array<{ id: string; properties?: Record<string, { added?: unknown[] }> }>;
+        }>(result);
         assert.equal(json.items.length, 1);
-        assert.equal(json.items[0]!.links?.length, 1);
+        assert.equal(json.items[0]!.properties?.['Родители']?.added?.length, 1);
       } finally {
         await handle.close();
       }
@@ -895,7 +944,10 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  it('links[].comment — permanent comment on the new link', async () => {
+  it('rejects the removed item-level `links` with VALIDATION_ERROR and details.fields (0.17.2)', async () => {
+    // Параметр `links[]` снят с `etn.thoughts.write` (задача b6c867d4,
+    // требование 8cc693c7): связь ставится значением свойства-связи, а не
+    // техническим адресом ребра. Строгая схема обязана явно назвать поле.
     const ctx = await buildMcpContext();
     try {
       const handle = await connectMcpClient(ctx, ctx.adminKey);
@@ -907,22 +959,19 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
             thoughts: [
               {
                 ref: 'a',
-                thought: { title: 'A со связью-комментарием' },
-                links: [
-                  {
-                    direction: 'child',
-                    target_ref: 'b',
-                    comment: { body_md: 'контекст связи' },
-                  },
-                ],
+                thought: { title: 'A с параметром links' },
+                properties: { 'Потомки': 'b' },
+                links: [{ direction: 'child', target_ref: 'b' }],
               },
               { ref: 'b', thought: { title: 'B' } },
             ],
           },
         });
-        assert.equal(result.isError, undefined, toolText(result));
-        const data = toolJson<WriteResult>(result);
-        assert.ok(data.items[0]?.links?.[0]?.comment, 'link comment missing');
+        assert.equal(result.isError, true, 'expected VALIDATION_ERROR');
+        const text = toolText(result);
+        assert.ok(text.includes('VALIDATION_ERROR'), text);
+        assert.ok(text.includes('links'), `expected offending field in error: ${text}`);
+        assert.ok(text.includes('fields'), `expected details.fields in error: ${text}`);
       } finally {
         await handle.close();
       }
@@ -977,7 +1026,7 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
               {
                 ref: 'bad',
                 thought: { title: 'Bad' },
-                links: [{ direction: 'child', target_ref: 'never-declared' }],
+                properties: { 'Потомки': 'never-declared' },
               },
             ],
           },
@@ -1418,10 +1467,9 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
 
   it('значение свойства-связи в `properties` принимает `ref` батча (93bc46bb)', async () => {
     // Симптом: «каталог + сущность с Родителями→ref каталога» одним вызовом
-    // отвергался `referenced thought cat-pub does not exist` — резолв локальных
-    // ref был только у `links[].target_ref`, а значения `properties` трактовались
-    // как готовые id. Теперь значение свойства-связи, равное объявленному ref,
-    // резолвится на той же фазе, что и `target_ref`.
+    // отвергался `referenced thought cat-pub does not exist` — значения
+    // `properties` трактовались как готовые id. Теперь значение свойства-связи,
+    // равное объявленному ref, резолвится в фазе 2.5.
     const ctx = await buildMcpContext();
     try {
       const handle = await connectMcpClient(ctx, ctx.adminKey);
@@ -1603,10 +1651,10 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  it('links[].target_ref резолвится и для существующей мысли; нерезолвимый ref — явная ошибка (2a3be0f3)', async () => {
+  it('property ref резолвится и для существующей мысли; нерезолвимый ref — явная ошибка (2a3be0f3)', async () => {
     // Симптом (не подтвердился на текущем коде — закрепляем контракт): элемент
-    // с `thought_id` + `links[].target_ref` на ref новой мысли батча не должен
-    // молча терять ребро; нерезолвимый ref — явная ошибка, не молчание.
+    // с `thought_id` и значением свойства-связи — ref'ом новой мысли батча —
+    // не должен молча терять ребро; нерезолвимый ref — явная ошибка.
     const ctx = await buildMcpContext();
     try {
       const handle = await connectMcpClient(ctx, ctx.adminKey);
@@ -1630,7 +1678,7 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
               // Источник — СУЩЕСТВУЮЩАЯ мысль, цель — ref новой мысли батча.
               {
                 thought_id: existingId,
-                links: [{ direction: 'child', target_ref: 'new-one' }],
+                properties: { 'Потомки': 'new-one' },
               },
               { ref: 'new-one', thought: { title: 'TEST 2a3be0f3 — новая цель' } },
             ],
@@ -1639,7 +1687,11 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
         assert.equal(result.isError, undefined, toolText(result));
         const data = toolJson<WriteResult>(result);
         assert.equal(data.items[0]!.id, existingId);
-        assert.equal(data.items[0]!.links?.length, 1, 'the link must be created, not silently dropped');
+        assert.equal(
+          data.items[0]!.properties?.['Потомки']?.added?.length,
+          1,
+          'the link must be created, not silently dropped',
+        );
         const newId = data.items[1]!.id;
 
         const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
@@ -1657,7 +1709,7 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
           arguments: {
             network_id: ctx.networkId,
             thoughts: [
-              { thought_id: existingId, links: [{ direction: 'child', target_ref: 'ghost' }] },
+              { thought_id: existingId, properties: { 'Потомки': 'ghost' } },
             ],
           },
         });
@@ -1671,11 +1723,11 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  it('обязательное свойство-связь, заполненное links[] того же вызова, не даёт ложного REQUIRED_PROPERTY_MISSING (6f5812a3)', async () => {
+  it('обязательное свойство-связь, заполненное в том же вызове, не даёт ложного REQUIRED_PROPERTY_MISSING (6f5812a3)', async () => {
     // Симптом: warnings считались в фазе 2 (upsertThoughtBundle), ДО записи
-    // верхнеуровневых links[] фазы 3, поэтому обязательное свойство-связь,
-    // поставленное ребром того же батча, считалось незаполненным. Теперь
-    // warnings пересчитываются по итоговому состоянию карточки.
+    // верхнеуровневых значений свойств, поэтому обязательное свойство-связь,
+    // поставленное в том же батче, считалось незаполненным. Теперь warnings
+    // пересчитываются по итоговому состоянию карточки.
     const ctx = await buildMcpContext();
     try {
       const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
@@ -1720,8 +1772,10 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
                 {
                   ref: 'g',
                   thought: { title: 'TEST 6f5812a3 грабля', type_id: type.id },
-                  // Обязательное свойство заполняется ребром того же вызова.
-                  links: [{ direction: 'child', target_id: targetId, type_id: lt.id }],
+                  // Обязательное свойство заполняется в том же вызове.
+                  properties: {
+                    'TEST 6f5812a3 затрагивает': targetId,
+                  },
                 },
               ],
             },
@@ -1730,7 +1784,7 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
         assert.deepEqual(
           result.items[0]!.warnings,
           [],
-          `no warnings expected when the required link is filled via links[]: ${JSON.stringify(result.items[0]!.warnings)}`,
+          `no warnings expected when the required link is filled in the same call: ${JSON.stringify(result.items[0]!.warnings)}`,
         );
         assert.deepEqual(result.warnings, [], 'aggregated warnings must be empty too');
       } finally {
@@ -1844,7 +1898,7 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
                 ref: 'p2',
                 thought: { title: 'Pooled P2' },
                 comment: { body_md: 'текст P2' },
-                links: [{ direction: 'child', target_ref: 'p1' }],
+                properties: { 'Потомки': 'p1' },
               },
             ],
           },
@@ -1856,9 +1910,8 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
           data.items.every((i) => i.thought_action === 'created'),
           'обе мысли созданы',
         );
-        // Ребро отдаётся ОБЪЯВИВШИМ его элементом (p2), независимо от
-        // направления: `direction: child` делает p1 родителем p2.
-        assert.equal(data.items[1]?.links?.length, 1, 'связь записана');
+        // Ребро отдаётся эхом свойства-связи объявившего его элемента (p2).
+        assert.equal(data.items[1]?.properties?.['Потомки']?.added?.length, 1, 'связь записана');
 
         // Ответ вернулся командой воркера, а не главного потока.
         assert.ok(pool.stats().completed >= 1, 'задача исполнена воркером');
@@ -1876,6 +1929,83 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
           .prepare(`SELECT COUNT(*) AS c FROM activity_log WHERE network_id = ?`)
           .get(ctx.networkId) as { c: number };
         assert.ok(activity.c >= 3, `журнал заполнен (строк: ${activity.c})`);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeWritePool();
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('через write-пул: два параллельных ADD в одно свойство не теряют цели', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const prop = createNetworkProperty(
+        ndb,
+        {
+          name: 'параллельный add cd67777c',
+          value_type: 'link',
+          name_forward: 'параллельный add cd67777c',
+          name_reverse: 'параллельный add cd67777c обратно',
+        },
+        ctx.adminId,
+      );
+      const ltId = prop.config?.link_type_id as string;
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      const pool = configureWritePool({ size: 2, taskTimeoutMs: 30_000 });
+      assert.ok(pool !== null, 'процессный пул настроен');
+      try {
+        const seed = toolJson<WriteResult>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.write',
+            arguments: {
+              network_id: ctx.networkId,
+              thoughts: [
+                { ref: 'o', thought: { title: 'Пул-владелец ADD' } },
+                { ref: 'a', thought: { title: 'Пул-цель ADD A' } },
+                { ref: 'b', thought: { title: 'Пул-цель ADD B' } },
+              ],
+            },
+          }),
+        );
+        const ownerId = seed.items[0]!.id;
+        const t1 = seed.items[1]!.id;
+        const t2 = seed.items[2]!.id;
+        const add = (targetId: string) =>
+          handle.client.callTool({
+            name: 'etn.thoughts.write',
+            arguments: {
+              network_id: ctx.networkId,
+              thoughts: [
+                {
+                  thought_id: ownerId,
+                  properties: { 'параллельный add cd67777c': targetId },
+                },
+              ],
+            },
+          });
+
+        const [first, second] = await Promise.all([add(t1), add(t2)]);
+        assert.equal(first.isError, undefined, toolText(first));
+        assert.equal(second.isError, undefined, toolText(second));
+        const key = 'параллельный add cd67777c';
+        const firstEcho = toolJson<WriteResult>(first).items[0]!.properties?.[key];
+        const secondEcho = toolJson<WriteResult>(second).items[0]!.properties?.[key];
+        assert.equal(firstEcho?.added?.length, 1);
+        assert.equal(secondEcho?.added?.length, 1);
+        assert.equal(firstEcho?.added?.[0]?.created, true);
+        assert.equal(secondEcho?.added?.[0]?.created, true);
+
+        // ADD соседней транзакции не теряется: в живом наборе обе цели.
+        assert.deepEqual(
+          getLinkPropertyValues(ndb, 'thought', ownerId, ltId, 'out')
+            .map((v) => v.target_id)
+            .sort(),
+          [t1, t2].sort(),
+        );
+        assert.ok(pool.stats().completed >= 2, 'обе задачи исполнены воркерами');
       } finally {
         await handle.close();
       }
@@ -1905,12 +2035,12 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
               {
                 ref: 'a1',
                 thought: { title: 'Audit A1' },
-                links: [{ direction: 'child', target_ref: 'a2' }],
+                properties: { 'Потомки': 'a2' },
               },
               {
                 ref: 'a2',
                 thought: { title: 'Audit A2' },
-                links: [{ direction: 'child', target_ref: 'a3' }],
+                properties: { 'Потомки': 'a3' },
               },
               { ref: 'a3', thought: { title: 'Audit A3' } },
             ],
@@ -2102,6 +2232,186 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
         await handle.close();
       }
     } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('владелец не найден: NOT_FOUND, без рёбер, событий и аудита (cd67777c)', async () => {
+    const ctx = await buildMcpContext();
+    const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+    try {
+      const lt = createLinkType(
+        ndb,
+        { name_forward: 'cd владелец отсутствует', name_reverse: 'cd у отсутствующего' },
+        ctx.adminId,
+      );
+      const tt = createThoughtType(ndb, { name: 'CD Владелец отсутствует' }, ctx.adminId);
+      createTypeProperty(
+        ndb,
+        'thought_type',
+        tt.id,
+        {
+          key: 'cd владелец отсутствует',
+          value_type: 'link',
+          config: { link_type_id: lt.id, direction: 'out' },
+        },
+        ctx.adminId,
+      );
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const createdTarget = await handle.client.callTool({
+          name: 'etn.thoughts.write',
+          arguments: {
+            network_id: ctx.networkId,
+            thoughts: [{ ref: 't', thought: { title: 'CD цель владельца' } }],
+          },
+        });
+        const targetId = toolJson<{ items: WriteItemResult[] }>(createdTarget).items[0]!.id;
+
+        const auditBefore = (
+          ctx.rawDb
+            .prepare('SELECT COUNT(*) AS c FROM audit_log WHERE action = ? AND network_id = ?')
+            .get('etn.thoughts.write', ctx.networkId) as { c: number }
+        ).c;
+        const seqBefore = ctx.sys.readEventsAfter(ctx.networkId, 0, 1000).at(-1)?.seq ?? 0;
+
+        const missing = await handle.client.callTool({
+          name: 'etn.thoughts.write',
+          arguments: {
+            network_id: ctx.networkId,
+            thoughts: [
+              {
+                thought_id: '00000000-0000-4000-8000-000000000999',
+                properties: { 'cd владелец отсутствует': targetId },
+              },
+            ],
+          },
+        });
+        assert.equal(missing.isError, true, 'несуществующий владелец обязан отвергаться');
+        assert.match(toolText(missing), /NOT_FOUND/);
+        assert.equal(
+          (
+            ndb.prepare('SELECT COUNT(*) AS c FROM links WHERE type_id = ?').get(lt.id) as {
+              c: number;
+            }
+          ).c,
+          0,
+          'ребро не создано',
+        );
+        assert.deepEqual(
+          ctx.sys
+            .readEventsAfter(ctx.networkId, seqBefore, 100)
+            .filter((event) => event.type.startsWith('link.')),
+          [],
+          'событий по рёбрам нет',
+        );
+        assert.equal(
+          (
+            ctx.rawDb
+              .prepare('SELECT COUNT(*) AS c FROM audit_log WHERE action = ? AND network_id = ?')
+              .get('etn.thoughts.write', ctx.networkId) as { c: number }
+          ).c - auditBefore,
+          0,
+          'строки аудита нет',
+        );
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      ndb.close();
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('replace по корзинному ребру — target-in-basket; add восстанавливает; пустой блок — no-op (cd67777c)', async () => {
+    const ctx = await buildMcpContext();
+    const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+    try {
+      const lt = createLinkType(
+        ndb,
+        { name_forward: 'cd свойство матрицы', name_reverse: 'cd обратное матрицы' },
+        ctx.adminId,
+      );
+      const tt = createThoughtType(ndb, { name: 'CD Матрица MCP' }, ctx.adminId);
+      const key = 'cd свойство матрицы';
+      createTypeProperty(
+        ndb,
+        'thought_type',
+        tt.id,
+        { key, value_type: 'link', config: { link_type_id: lt.id, direction: 'out' } },
+        ctx.adminId,
+      );
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const write = async (payload: Record<string, unknown>) =>
+          handle.client.callTool({
+            name: 'etn.thoughts.write',
+            arguments: { network_id: ctx.networkId, ...payload },
+          });
+        const seeded = await write({
+          thoughts: [
+            { ref: 'o', thought: { title: 'CD владелец MCP', type_id: tt.id } },
+            { ref: 't', thought: { title: 'CD цель MCP' } },
+          ],
+        });
+        const seededItems = toolJson<{ items: WriteItemResult[] }>(seeded).items;
+        const ownerId = seededItems[0]!.id;
+        const targetId = seededItems[1]!.id;
+
+        // create через ADD.
+        const created = await write({
+          thoughts: [{ thought_id: ownerId, properties: { [key]: targetId } }],
+        });
+        const createdEcho = toolJson<{ items: WriteItemResult[] }>(created).items[0]!.properties?.[key];
+        assert.deepEqual(createdEcho?.targets, [targetId]);
+        assert.equal(createdEcho?.added?.[0]?.created, true);
+        const linkId = createdEcho?.added?.[0]?.link_id;
+        assert.ok(linkId !== undefined);
+
+        // Пустой блок — no-op: эхо без added/removed, событий по рёбрам нет.
+        const seqBefore = ctx.sys.readEventsAfter(ctx.networkId, 0, 1000).at(-1)?.seq ?? 0;
+        const empty = await write({
+          thoughts: [{ thought_id: ownerId, properties: { [key]: [] } }],
+        });
+        const emptyEcho = toolJson<{ items: WriteItemResult[] }>(empty).items[0]!.properties?.[key];
+        assert.deepEqual(emptyEcho?.targets, [targetId]);
+        assert.deepEqual(emptyEcho?.added, []);
+        assert.deepEqual(emptyEcho?.removed, []);
+        assert.deepEqual(
+          ctx.sys
+            .readEventsAfter(ctx.networkId, seqBefore, 100)
+            .filter((event) => event.type.startsWith('link.')),
+          [],
+          'пустой блок не порождает событий по рёбрам',
+        );
+        assert.equal(getLink(ndb, linkId)?.marked_for_deletion, false);
+
+        // Корзина: replace отвергается явно, add восстанавливает то же ребро.
+        updateLink(ndb, linkId, { marked_for_deletion: true }, undefined, ctx.adminId);
+        const replaced = await write({
+          thoughts: [{ thought_id: ownerId, properties_replace: { [key]: [targetId] } }],
+        });
+        assert.equal(replaced.isError, true, 'replace по корзинному ребру обязан отвергаться');
+        assert.match(toolText(replaced), /target-in-basket/);
+        assert.equal(
+          getLink(ndb, linkId)?.marked_for_deletion,
+          true,
+          'состояние после ошибки не изменилось',
+        );
+
+        const restored = await write({
+          thoughts: [{ thought_id: ownerId, properties: { [key]: targetId } }],
+        });
+        const restoredEcho = toolJson<{ items: WriteItemResult[] }>(restored).items[0]!.properties?.[key];
+        assert.equal(restoredEcho?.added?.[0]?.link_id, linkId);
+        assert.equal(restoredEcho?.added?.[0]?.created, false);
+        assert.equal(restoredEcho?.added?.[0]?.restored, true);
+        assert.equal(getLink(ndb, linkId)?.marked_for_deletion, false);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      ndb.close();
       await closeMcpContext(ctx);
     }
   });

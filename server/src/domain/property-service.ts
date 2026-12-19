@@ -35,7 +35,11 @@ import {
   PROPERTY_SIDE_ERROR_REASON,
   PROPERTY_VALUE_TYPES,
   TYPE_OWNER_TYPES,
+  buildLikePattern,
+  parseFilterKeywords,
   typeNameKey,
+  type CompactCardPropertyRow,
+  type CompactScalarPropertyRow,
   type EffectiveTypeProperty,
   type Link,
   type LinkPropertyDirection,
@@ -59,7 +63,6 @@ import {
   type RegistryPropertyCounters,
   type ResolvedLinkProperty,
   type ResolvedPropertyValue,
-  type MutationWarning,
   type ThoughtCardWarning,
   type ThoughtUsage,
   type ThoughtUsageGroup,
@@ -87,7 +90,7 @@ import {
   type LinkRemoval,
   type LinkRemovalAction,
 } from './link-target-removal.js';
-import { createComment, listComments, updateComment } from './comment-service.js';
+import { getPermanentComment } from './comment-service.js';
 import {
   type CrossNetworkRefValue,
   parseCrossNetworkAddress,
@@ -102,7 +105,7 @@ import {
   type CrossRefSnapshotItem,
   upsertSnapshotPayload,
 } from './cross-network-ref-service.js';
-import { rowToThoughtRef } from './thought-service.js';
+import { getLinkPermanentCommentIds, rowToThoughtRef } from './thought-service.js';
 import {
   expandTypeIdsToSubtree,
   getRootTypeId,
@@ -111,6 +114,7 @@ import {
   type TypeTable,
 } from './type-hierarchy.js';
 import { resolveThoughtId } from './thought-id.js';
+import { firstSentence } from './response-projection.js';
 
 // ===========================================================================
 // Shared helpers
@@ -1013,49 +1017,17 @@ function linkEndpoints(
 }
 
 /**
- * Типы-кандидаты значения свойства-связи с ПРОТИВОПОЛОЖНОЙ стороны привязки
- * владельца (0.8.2, ошибка c67676f3): реестр привязок — единственный источник
- * истины ограничения (та же единая точка `loadBindingTypesBySide`, что и
- * `allowed_opposite_type_ids` при чтении карточки, см.
- * {@link attachAllowedOppositeTypeIds}). Привязка со стороны источника
- * ограничивает цели (типы стороны назначения), со стороны назначения —
- * источники. Поддеревья раскрываются (L21). Пусто — ограничения по реестру нет.
- */
-function allowedOppositeTypeIdsForValidation(
-  ndb: NetworkDb,
-  propertyId: string,
-  side: LinkPropertySide,
-): string[] {
-  const entry = loadBindingTypesBySide(ndb, [propertyId]).get(propertyId);
-  if (entry === undefined) return [];
-  const types = side === 'source' ? entry.target : entry.source;
-  if (types.length === 0) return [];
-  return expandTypeIdsToSubtree(ndb, 'thought_types', types);
-}
-
-/**
- * Проверить, что цель существует и подходит по типу. Тип-отбор берётся с
- * противоположной стороны привязки владельца (`side`, 0.8.2, ошибка c67676f3) —
- * единая точка {@link allowedOppositeTypeIdsForValidation}; при отсутствии
- * привязки (`side === null`) или пустом реестровом ограничении — legacy
- * `config.allowed_target_type_ids` (совместимость с привязками до миграции 041
- * и валидацией дефолтов реестра).
+ * Проверить, что мысль-цель значения свойства-связи существует.
  *
- * Тексты отказов — русские и пользовательские, без `source`/`target` и GUID
- * (0.14.1, доработка d9bc6012): их читают и MCP/REST-клиенты. Для несовпадения
- * типа добавлены машиночитаемые `details.field = "value"` и
- * `details.reason = PROPERTY_SIDE_ERROR_REASON.targetType` — клиент переводит
- * причину в свой текст централизованно, как side-причины.
+ * Тип цели НЕ проверяется (ревизия 11.12.2026, ошибка 55853d6e): набор
+ * привязок `allowed_opposite_type_ids` и legacy `config.allowed_target_type_ids` —
+ * подсказка пикера GUI и материал миграций, а не ограничение записи. REST
+ * `PUT …/properties/{key}` и MCP `etn.thoughts.write` / `etn.properties.add`
+ * идут одним доменным путём и принимают любую существующую мысль.
+ * Несуществующая цель — `VALIDATION_ERROR`; состояние сети не меняется.
  */
-function validateLinkTargetType(
-  ndb: NetworkDb,
-  prop: PropertyLike,
-  targetId: string,
-  side: LinkPropertySide | null = null,
-): void {
-  const target = ndb.prepare('SELECT type_id FROM thoughts_v WHERE id = ?').get(targetId) as
-    | { type_id: string | null }
-    | undefined;
+function assertLinkTargetExists(ndb: NetworkDb, prop: PropertyLike, targetId: string): void {
+  const target = ndb.prepare('SELECT id FROM thoughts_v WHERE id = ?').get(targetId);
   if (!target) {
     throw new EtnError(
       'VALIDATION_ERROR',
@@ -1063,36 +1035,13 @@ function validateLinkTargetType(
       { key: prop.name, ref: targetId },
     );
   }
-  const registryAllowed =
-    side === null ? [] : allowedOppositeTypeIdsForValidation(ndb, prop.id, side);
-  const allowedIds =
-    registryAllowed.length > 0
-      ? registryAllowed
-      : expandTypeIdsToSubtree(
-          ndb,
-          'thought_types',
-          (prop.config?.allowed_target_type_ids ?? []).filter((id) => id !== ''),
-        );
-  if (allowedIds.length > 0 && (target.type_id === null || !allowedIds.includes(target.type_id))) {
-    throw new EtnError(
-      'VALIDATION_ERROR',
-      `property "${prop.name}" does not accept a value of this type`,
-      {
-        key: prop.name,
-        ref: targetId,
-        field: 'value',
-        reason: PROPERTY_SIDE_ERROR_REASON.targetType,
-        allowed_type_ids: allowedIds,
-        actual_type_id: target.type_id,
-      },
-    );
-  }
 }
 
 /**
  * Дефолт свойства-связи — набор целей (ошибка bb67e546): дедупликация с
- * сохранением порядка + полная валидация каждой цели (существование, отбор
- * по типам цели). Пустой набор — `null` (дефолта нет).
+ * сохранением порядка + проверка существования каждой цели. Тип цели не
+ * проверяется (ревизия 11.12.2026, ошибка 55853d6e). Пустой набор — `null`
+ * (дефолта нет).
  */
 function normalizeLinkDefaultValue(
   ndb: NetworkDb,
@@ -1109,7 +1058,7 @@ function normalizeLinkDefaultValue(
   const ids = [
     ...new Set((value as string[]).map((id) => resolveTargetThoughtId(ndb, id))),
   ];
-  for (const id of ids) validateLinkTargetType(ndb, prop, id);
+  for (const id of ids) assertLinkTargetExists(ndb, prop, id);
   return ids.length > 0 ? ids : null;
 }
 
@@ -1160,10 +1109,12 @@ export function filterApplicableLinkDefaultSources(ndb: NetworkDb, ids: string[]
 }
 
 /**
- * Отфильтровать цели link-дефолта, применимые СЕЙЧАС: живые (не удалённые и не
- * в корзине) и проходящие отбор по типам цели. Применение дефолта при создании
- * мысли не должно падать из-за цели, исчезнувшей или сменившей тип после
- * установки дефолта (bb67e546) — такие молча пропускаются.
+ * Отфильтровать цели link-дефолта, применимые СЕЙЧАС: существующие и живые
+ * (не удалённые и не в корзине). Применение дефолта при создании мысли не
+ * должно падать из-за цели, исчезнувшей после установки дефолта (bb67e546), —
+ * такие молча пропускаются. Тип цели не проверяется: набор привязок —
+ * подсказка пикера, а не ограничение записи (ревизия 11.12.2026, ошибка
+ * 55853d6e).
  */
 export function filterApplicableLinkDefaultTargets(
   ndb: NetworkDb,
@@ -1173,7 +1124,7 @@ export function filterApplicableLinkDefaultTargets(
   const prop: PropertyLike = { id: '', name: 'default', value_type: 'link', config };
   return ids.filter((id) => {
     try {
-      validateLinkTargetType(ndb, prop, id);
+      assertLinkTargetExists(ndb, prop, id);
       const row = ndb
         .prepare('SELECT marked_for_deletion FROM thoughts_v WHERE id = ?')
         .get(id) as { marked_for_deletion: number } | undefined;
@@ -1216,6 +1167,11 @@ function listLiveLinkTargets(
  * выставляем позицию. Иначе повторная установка значения поверх корзинного
  * ребра падала сырой ошибкой `UNIQUE constraint failed` (миграция 029 держит
  * тройку и за помеченными строками).
+ *
+ * Возвращает ФАКТ: `created` — строка физически вставлена этим вызовом,
+ * `restored` — корзинная строка той же тройки поднята (канон `068a4bca`:
+ * ровно один из флагов истинен у нового/восстановленного ребра, оба `false` —
+ * живое ребро уже было).
  */
 function insertLinkRow(
   ndb: NetworkDb,
@@ -1224,14 +1180,14 @@ function insertLinkRow(
   linkTypeId: string | null,
   position: number,
   actorUserId: string,
-): string {
+): { id: string; created: boolean; restored: boolean } {
   const twin = findLinkTripleRow(ndb, sourceId, targetId, linkTypeId);
   if (twin !== null) {
     if (twin.marked_for_deletion) {
-      restoreLinkRow(ndb, twin.id, actorUserId);
-      setLinkPosition(ndb, twin.id, position, actorUserId);
+      restoreLinkRow(ndb, twin.id, actorUserId, { position });
+      return { id: twin.id, created: false, restored: true };
     }
-    return twin.id;
+    return { id: twin.id, created: false, restored: false };
   }
   const id = randomUUID();
   const nowMs = Date.now();
@@ -1243,7 +1199,7 @@ function insertLinkRow(
        VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?)`,
     )
     .run(id, ndb.layerId, sourceId, targetId, linkTypeId, position, now, now, actorUserId, actorUserId, nowMs, nowMs);
-  return id;
+  return { id, created: true, restored: false };
 }
 
 /**
@@ -1273,6 +1229,413 @@ export function linkRemovalsOf(value: PropertyValue): LinkRemoval[] {
   return (value as PropertyValueWithRemovals)[LINK_REMOVALS] ?? [];
 }
 
+/** Предел N25: не более 500 целей на ключ за вызов (дедупликация — до счёта,
+ *  дубликаты не размножают `added[]`/`removed[]`). */
+export const LINK_PROPERTY_WRITE_MAX_TARGETS = 500;
+
+/** Исход записи одной цели свойства-связи — элемент `added[]` канона
+ *  `068a4bca`. Ровно один из `created`/`restored` истинен у нового ребра;
+ *  оба `false` — живое ребро уже было (no-op). */
+export interface LinkPropertyWriteAdded {
+  target_id: string;
+  link_id: string;
+  /** Постоянный комментарий ребра, если он есть; иначе `null`. */
+  comment_id: string | null;
+  created: boolean;
+  restored: boolean;
+}
+
+/** Снятая этой записью цель — элемент `removed[]` канона `068a4bca`.
+ *  Одна запись на цель даже у симметричной связи (два встречных ребра). */
+export interface LinkPropertyWriteRemoved {
+  target_id: string;
+  link_id: string;
+  action: LinkRemovalAction;
+}
+
+/** Внутренний канал эха записи свойства-связи: `targets`/`added[]`/`removed[]`
+ *  в форме канона `068a4bca`. Наружу через REST не проецируется (символ не
+ *  сериализуется в JSON); MCP-фасад батча читает его
+ *  {@link linkWriteEchoOf}. */
+export interface LinkPropertyWriteEcho {
+  targets: string[];
+  added: LinkPropertyWriteAdded[];
+  removed: LinkPropertyWriteRemoved[];
+}
+
+const LINK_WRITE_ECHO = Symbol('etn.linkWriteEcho');
+
+interface PropertyValueWithEcho extends PropertyValue {
+  [LINK_WRITE_ECHO]?: LinkPropertyWriteEcho;
+}
+
+/** Прикрепить к эху записи канон `added[]`/`removed[]` (внутренний канал). */
+function attachLinkWriteEcho(value: PropertyValue, echo: LinkPropertyWriteEcho): PropertyValue {
+  Object.defineProperty(value, LINK_WRITE_ECHO, { value: echo, enumerable: false });
+  return value;
+}
+
+/** Канон эха записи свойства-связи (только путь записи, не чтение). */
+export function linkWriteEchoOf(value: PropertyValue): LinkPropertyWriteEcho | null {
+  return (value as PropertyValueWithEcho)[LINK_WRITE_ECHO] ?? null;
+}
+
+/**
+ * Нормализовать список целей одного блока записи: строковые id, дедупликация
+ * с сохранением первого вхождения, резолв короткого id в полный, предел N25
+ * (500 уникальных целей на ключ за вызов). Проверка идёт ДО записи.
+ */
+function normalizeBlockTargets(
+  ndb: NetworkDb,
+  raw: PropertyValueValue | string[],
+  key: string,
+  block: 'properties' | 'properties_remove' | 'properties_replace',
+): string[] {
+  const ids = normalizeLinkTargets(ndb, raw, key);
+  if (ids.length > LINK_PROPERTY_WRITE_MAX_TARGETS) {
+    throw new EtnError(
+      'VALIDATION_ERROR',
+      `property "${key}" has more than ${LINK_PROPERTY_WRITE_MAX_TARGETS} targets in ${block}`,
+      { field: block, key, limit: LINK_PROPERTY_WRITE_MAX_TARGETS, actual: ids.length },
+    );
+  }
+  return ids;
+}
+
+/** Блоки записи свойств одного элемента батча (MCP `etn.thoughts.write`). */
+export interface PropertyWriteBlocks {
+  properties?: Record<string, PropertyValueValue>;
+  properties_remove?: Record<string, string[]>;
+  properties_replace?: Record<string, PropertyValueValue>;
+}
+
+/** Опции записи набора свойств: `rejectBasketTargets` — MCP-пути отвергают
+ *  `properties_replace` по цели, чьё ребро лежит в корзине (REST молча
+ *  пропускает, как прежде). */
+export interface PropertyWriteSetOptions {
+  rejectBasketTargets?: boolean;
+}
+
+/** Итог записи набора свойств: эхо по ключам и снятые рёбра (для событий). */
+export interface PropertyWriteSetResult {
+  values: Record<string, PropertyValue>;
+  link_removals: LinkRemoval[];
+}
+
+/**
+ * Записать набор свойств элемента батча в порядке канона `a3daa59b`:
+ * `properties` (ADD по умолчанию) → `properties_remove` → `properties_replace`.
+ *
+ * Семантика:
+ *   * свойство-связь: `properties` ДОБАВЛЯЕТ цели к живому набору, прежние
+ *     рёбра и комментарии сохраняются; пустой массив — no-op (требование
+ *     e094a3e9);
+ *   * корзинное ребро той же тройки add восстанавливает (`restored: true`,
+ *     требование f9155d35); replace корзину не восстанавливает — при
+ *     `rejectBasketTargets` это явная ошибка `reason: target-in-basket`
+ *     (ревизия 12.12.2026), иначе тихий пропуск (REST);
+ *   * `properties_remove` снимает перечисленные цели, `properties_replace`
+ *     заменяет остальной живой набор; вместе с `properties` по одному ключу
+ *     replace заменяет лишь ОСТАТОК (цели add остаются живыми);
+ *   * `properties_remove` + `properties_replace` по одному ключу — ошибка
+ *     (взаимоисключающие намерения); цель одновременно в `properties` и
+ *     `properties_remove` — ошибка N5 (`details.target_id`);
+ *   * скаляры заменяются, как прежде (SET).
+ */
+export function writePropertySet(
+  ndb: NetworkDb,
+  ownerId: string,
+  blocks: PropertyWriteBlocks,
+  actorUserId: string,
+  crossNetworkAccess?: CrossNetworkAccessContext,
+  options: PropertyWriteSetOptions = {},
+): PropertyWriteSetResult {
+  return ndb.transaction(() => {
+    const addMap = blocks.properties ?? {};
+    const removeMap = blocks.properties_remove ?? {};
+    const replaceMap = blocks.properties_replace ?? {};
+    const keys = [
+      ...new Set([...Object.keys(addMap), ...Object.keys(removeMap), ...Object.keys(replaceMap)]),
+    ];
+    const values: Record<string, PropertyValue> = {};
+    const linkRemovals: LinkRemoval[] = [];
+    let ownerTouched = false;
+
+    for (const key of keys) {
+      const hasAdd = Object.prototype.hasOwnProperty.call(addMap, key);
+      const hasRemove = Object.prototype.hasOwnProperty.call(removeMap, key);
+      const hasReplace = Object.prototype.hasOwnProperty.call(replaceMap, key);
+      const prop = resolveDefinition(ndb, 'thought', ownerId, key, null, {
+        allowAmbiguousLink: true,
+      });
+      if (prop === null) {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          `property "${key}" is not in the network registry — create it explicitly (ontology.write)`,
+          { owner_type: 'thought', owner_id: ownerId, key },
+        );
+      }
+      if (prop.value_type !== 'link') {
+        if (hasRemove) {
+          throw new EtnError(
+            'VALIDATION_ERROR',
+            `property "${key}" is not a link property: properties_remove applies to link properties only`,
+            { fields: [key], key },
+          );
+        }
+        // Скаляр: `properties_replace` — явная запись значения, иначе прежняя
+        // SET-запись из `properties`. Оба блока сразу не конфликтуют: replace
+        // задаёт итоговое значение (add для скаляра — тоже SET).
+        const value = hasReplace ? replaceMap[key]! : addMap[key]!;
+        values[key] = setPropertyValueForProperty(
+          ndb,
+          'thought',
+          ownerId,
+          prop,
+          value,
+          { key },
+          actorUserId,
+          prop.direction,
+          crossNetworkAccess,
+        );
+        continue;
+      }
+
+      if (hasRemove && hasReplace) {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          `property "${key}": properties_remove and properties_replace are mutually exclusive`,
+          { fields: [key], key },
+        );
+      }
+      const addTargets = hasAdd
+        ? normalizeBlockTargets(ndb, addMap[key]!, key, 'properties')
+        : [];
+      const removeTargets = hasRemove
+        ? normalizeBlockTargets(ndb, removeMap[key]!, key, 'properties_remove')
+        : [];
+      const replaceTargets = hasReplace
+        ? normalizeBlockTargets(ndb, replaceMap[key]!, key, 'properties_replace')
+        : [];
+
+      // N5: цель не может одновременно добавляться и сниматься (ревизия
+      // 12.12.2026). Остальные пересечения разрешены: add+replace — «добавить
+      // эти цели и заменить остальной набор».
+      const addSet = new Set(addTargets);
+      const conflict = removeTargets.find((targetId) => addSet.has(targetId));
+      if (conflict !== undefined) {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          `property "${key}": target ${conflict} cannot be added and removed in the same call`,
+          { fields: [key], key, target_id: conflict },
+        );
+      }
+      // N25: предел — на ключ за вызов, поэтому объединение блоков (повторная
+      // цель add+replace считается один раз). Проверка до записи.
+      const uniqueTargetCount = new Set([...addTargets, ...removeTargets, ...replaceTargets]).size;
+      if (uniqueTargetCount > LINK_PROPERTY_WRITE_MAX_TARGETS) {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          `property "${key}" has more than ${LINK_PROPERTY_WRITE_MAX_TARGETS} targets in the write blocks`,
+          {
+            fields: [key],
+            key,
+            limit: LINK_PROPERTY_WRITE_MAX_TARGETS,
+            actual: uniqueTargetCount,
+          },
+        );
+      }
+      // Существование целей и самосвязь — до первой записи (состояние сети
+      // при отказе не меняется). Remove несуществующей цели — no-op, как и
+      // отсутствующее ребро.
+      for (const targetId of [...addTargets, ...replaceTargets]) {
+        assertLinkTargetExists(ndb, prop, targetId);
+        if (targetId === ownerId) {
+          throw new EtnError(
+            'VALIDATION_ERROR',
+            `property "${prop.name}" cannot link a thought to itself`,
+            {
+              key: prop.name,
+              ref: targetId,
+              field: 'value',
+              reason: PROPERTY_SIDE_ERROR_REASON.selfLink,
+            },
+          );
+        }
+      }
+
+      const direction = resolveWriteDirection(ndb, ownerId, prop, prop.direction);
+      const directions = resolveLinkWriteDirections(ndb, prop, direction);
+      const live = listLiveTargetEdges(ndb, ownerId, prop, directions);
+
+      // Replace и корзина (ревизия 12.12.2026): цель, чьё ребро той же тройки
+      // лежит в корзине, — явная ошибка на MCP-пути, а не тихий пропуск и не
+      // восстановление. Цель, перечисленная ещё и в `properties`, исключена:
+      // её восстанавливает ADD, и матрица канона требует запись по факту
+      // (`restored: true`), а не ошибку. Проверка до записи — состояние не
+      // меняется.
+      if (hasReplace && options.rejectBasketTargets === true) {
+        for (const targetId of replaceTargets) {
+          if (addSet.has(targetId)) continue;
+          if (live.has(targetId)) continue;
+          if (findTrashedTwin(ndb, ownerId, prop, targetId, directions) !== null) {
+            throw new EtnError(
+              'VALIDATION_ERROR',
+              `property "${prop.name}": target ${targetId} is in the basket — properties_replace ` +
+                'does not restore it; restore the edge explicitly or remove the target from the set',
+              { key: prop.name, target_id: targetId, reason: 'target-in-basket' },
+            );
+          }
+        }
+      }
+
+      const added: LinkPropertyWriteAdded[] = [];
+      const removed: LinkPropertyWriteRemoved[] = [];
+      const keyRemovals: LinkRemoval[] = [];
+      let changed = false;
+
+      // ADD: живое ребро — no-op с записью в `added[]` (оба флага false);
+      // корзинное — восстановление; иначе создание.
+      for (const targetId of addTargets) {
+        const write = addLinkPropertyTarget(
+          ndb,
+          ownerId,
+          prop,
+          targetId,
+          actorUserId,
+          prop.direction,
+        );
+        added.push({
+          target_id: targetId,
+          link_id: write.linkId,
+          comment_id: permanentLinkCommentId(ndb, write.linkId),
+          created: write.created,
+          restored: write.restored,
+        });
+        if (write.created || write.restored) changed = true;
+      }
+
+      // REMOVE: одна запись `removed[]` на цель; у симметричной связи два
+      // встречных ребра дают одну запись (`link_id` — исходящее, иначе входящее).
+      for (const targetId of removeTargets) {
+        const outcome = removeLinkPropertyTarget(
+          ndb,
+          ownerId,
+          prop,
+          targetId,
+          actorUserId,
+          prop.direction,
+        );
+        if (outcome.removals.length === 0) continue;
+        keyRemovals.push(...outcome.removals);
+        removed.push({
+          target_id: targetId,
+          link_id: outcome.link_id!,
+          action: outcome.action!,
+        });
+        changed = true;
+      }
+
+      // REPLACE (SET): живой набор заменяется; цели add остаются живыми
+      // («добавить эти цели и заменить остальной набор»).
+      if (hasReplace) {
+        const wanted = new Set([...addTargets, ...replaceTargets]);
+        const afterAdd = listLiveTargetEdges(ndb, ownerId, prop, directions);
+        for (const targetId of afterAdd.keys()) {
+          if (wanted.has(targetId)) continue;
+          const outcome = removeLinkPropertyTarget(
+            ndb,
+            ownerId,
+            prop,
+            targetId,
+            actorUserId,
+            prop.direction,
+          );
+          if (outcome.removals.length === 0) continue;
+          keyRemovals.push(...outcome.removals);
+          removed.push({
+            target_id: targetId,
+            link_id: outcome.link_id!,
+            action: outcome.action!,
+          });
+          changed = true;
+        }
+        for (const targetId of replaceTargets) {
+          // Повторная цель из `properties` уже получила запись по факту
+          // (created/restored), повторно её не дублируем.
+          if (addSet.has(targetId)) continue;
+          const liveNow = listLiveTargetEdges(ndb, ownerId, prop, directions).get(targetId);
+          if (liveNow !== undefined) {
+            added.push({
+              target_id: targetId,
+              link_id: liveNow.link_id,
+              comment_id: permanentLinkCommentId(ndb, liveNow.link_id),
+              created: false,
+              restored: false,
+            });
+            continue;
+          }
+          // Корзинное ребро: MCP отвергает выше, REST молча пропускает —
+          // replace корзину не восстанавливает и не удаляет.
+          if (findTrashedTwin(ndb, ownerId, prop, targetId, directions) !== null) continue;
+          const write = addLinkPropertyTarget(
+            ndb,
+            ownerId,
+            prop,
+            targetId,
+            actorUserId,
+            prop.direction,
+          );
+          added.push({
+            target_id: targetId,
+            link_id: write.linkId,
+            comment_id: permanentLinkCommentId(ndb, write.linkId),
+            created: write.created,
+            restored: write.restored,
+          });
+          if (write.created || write.restored) changed = true;
+        }
+      }
+
+      const finalLive = listLiveTargetEdges(ndb, ownerId, prop, directions);
+      const targets = [...finalLive.keys()].sort();
+      const nowMs = Date.now();
+      const result: PropertyValue = {
+        id: null,
+        owner_type: 'thought',
+        owner_id: ownerId,
+        property_id: prop.id,
+        outside_type: false,
+        property_name: prop.name,
+        value_type: 'link',
+        value: targets.length === 0 ? null : targets.length === 1 ? (targets[0] ?? null) : targets,
+        // Внутренний канал фасада: `link.created` публикуется при
+        // `created || restored` (канон 068a4bca).
+        link_ids: added
+          .filter((item) => item.created || item.restored)
+          .map((item) => item.link_id),
+        updated_at: new Date(nowMs).toISOString(),
+        created_by: actorUserId,
+        updated_by: actorUserId,
+        created_at_ms: nowMs,
+        updated_at_ms: nowMs,
+      };
+      // `outside_type` — фактический признак привязки свойства к типу
+      // владельца (как у set-пути), не константа.
+      const attached = attachedPropertyIds(ndb, 'thought', ownerId);
+      result.outside_type = !attached.has(prop.id);
+      attachLinkRemovals(result, keyRemovals);
+      attachLinkWriteEcho(result, { targets, added, removed });
+      values[key] = result;
+      linkRemovals.push(...keyRemovals);
+      if (changed) ownerTouched = true;
+    }
+
+    if (ownerTouched) touchOwner(ndb, 'thought', ownerId, actorUserId);
+    return { values, link_removals: linkRemovals };
+  });
+}
+
 /** Позиция нового ребра в списке детей источника (структурное: в конец). */
 function nextStructuralPosition(ndb: NetworkDb, sourceId: string): number {
   const row = ndb
@@ -1282,6 +1645,29 @@ function nextStructuralPosition(ndb: NetworkDb, sourceId: string): number {
     )
     .get(sourceId) as { p: number };
   return row.p;
+}
+
+/**
+ * Направление рёбер — единая точка записи значения свойства-связи (операции
+ * `set`/`add`/`remove`, аудит 12.12.2026). До неё цепочка «display-имя/side →
+ * сторона привязки → `config.direction`» была скопирована в трёх местах и
+ * расходилась.
+ *
+ * `nameDirection` — направление, уже вычисленное {@link resolveDefinition} по
+ * display-имени и явному `side`; `null` — вывод по стороне привязки владельца
+ * (0.8.2, ошибка c67676f3), иначе по каноническому `config.direction`. Тип
+ * цели при записи не проверяется (ревизия 11.12.2026, ошибка 55853d6e):
+ * сторона привязки нужна только для выбора направления, а не для ограничения
+ * набора целей.
+ */
+function resolveWriteDirection(
+  ndb: NetworkDb,
+  ownerId: string,
+  prop: PropertyLike,
+  nameDirection: LinkPropertyDirection | null,
+): LinkPropertyDirection {
+  const bindingSide = resolveOwnerBindingSide(ndb, ownerId, prop.id);
+  return nameDirection ?? linkPropertyDirection(prop.config ?? null, bindingSide);
 }
 
 /**
@@ -1297,27 +1683,18 @@ function setLinkPropertyTargets(
   targetIds: string[],
   actorUserId: string,
   nameDirection: LinkPropertyDirection | null = null,
-  typedKey = false,
 ): { targets: string[]; createdLinkIds: string[]; removals: LinkRemoval[] } {
   const cfg = prop.config ?? {};
   const structural = isStructuralLinkProperty(cfg);
   const linkTypeId = linkPropertyLinkTypeId(cfg);
-  // Направление — из display-имени стороны внетиповой записи (0.8.2, ошибка
-  // 748b80fd), иначе — по стороне привязки владельца (0.8.2, ошибка c67676f3),
-  // fallback на config.direction вне типа владельца.
-  const bindingSide = resolveOwnerBindingSide(ndb, ownerId, prop.id);
-  const bindingDirection =
-    bindingSide === null ? null : linkPropertyDirection(cfg, bindingSide);
-  const direction = nameDirection ?? bindingDirection ?? linkPropertyDirection(cfg);
-  // Валидация цели — по привязке той стороны, на которой стоит владелец в
-  // создаваемом ребре (0.14.1, доработка по верификации d9bc6012): явный `side`
-  // адресует сторону записи и НЕ отменяет ограничение — оно берётся с
-  // ПРОТИВОПОЛОЖНОЙ стороны привязки, как и при записи стороной привязки.
-  // Внетиповой display-ключ (`typedKey === false`) привязки владельца не имеет:
-  // реестрового ограничения нет, остаётся legacy `config.allowed_target_type_ids`.
-  const side = typedKey && bindingSide !== null ? sideFromDirection(direction) : null;
+  // Направление записи — единая точка (0.8.2, ошибки 748b80fd/c67676f3; 0.14.1,
+  // явный `side`). Тип цели НЕ проверяется (ревизия 11.12.2026, ошибка
+  // 55853d6e): набор привязок `allowed_opposite_type_ids` / legacy
+  // `config.allowed_target_type_ids` — подсказка пикера GUI; проверяется только
+  // существование цели.
+  const direction = resolveWriteDirection(ndb, ownerId, prop, nameDirection);
 
-  for (const targetId of targetIds) validateLinkTargetType(ndb, prop, targetId, side);
+  for (const targetId of targetIds) assertLinkTargetExists(ndb, prop, targetId);
   for (const targetId of targetIds) {
     const [src, dst] = linkEndpoints(ownerId, direction, targetId);
     if (src === dst) {
@@ -1376,7 +1753,7 @@ function setLinkPropertyTargets(
     // `insertLinkRow` может восстановить корзинное ребро той же тройки — для
     // наблюдателя оно так же становится живым, поэтому идёт в `created`
     // (та же семантика, что у `etn.properties.add`: `created = no live edge`).
-    createdLinkIds.push(insertLinkRow(ndb, src, dst, linkTypeId, position, actorUserId));
+    createdLinkIds.push(insertLinkRow(ndb, src, dst, linkTypeId, position, actorUserId).id);
     result.push(targetId);
   });
   return { targets: result, createdLinkIds, removals };
@@ -1428,7 +1805,7 @@ export function setLinkPropertySourcesForTarget(
         result.push(sourceId);
         continue;
       }
-      createdLinkIds.push(insertLinkRow(ndb, sourceId, ownerId, linkTypeId, 0, actorUserId));
+      createdLinkIds.push(insertLinkRow(ndb, sourceId, ownerId, linkTypeId, 0, actorUserId).id);
       result.push(sourceId);
     }
     return { targets: result, createdLinkIds, removals };
@@ -1453,57 +1830,119 @@ function setLinkPosition(
     .run(position, new Date().toISOString(), actorUserId, Date.now(), linkId, ndb.layerId);
 }
 
-/** Написать/обновить постоянный комментарий ребра («зачем именно эта ссылка»).
- *  `warnings` — коллектор предупреждений записи (требование 822a9149):
- *  перезапись комментария ребра может потерять живые трансклюзии. */
-function upsertLinkComment(
+/** Итог добавления одной цели: `created` — ребро физически создано,
+ *  `restored` — поднято из корзины, оба `false` — живое ребро уже было. */
+interface LinkTargetWrite {
+  linkId: string;
+  created: boolean;
+  restored: boolean;
+}
+
+/** Симметричный тип связи (`name_forward == name_reverse`): обе стороны
+ *  выражают одно отношение, стороны у значения нет (требование 876a59ac). */
+function isSymmetricLinkType(ndb: NetworkDb, linkTypeId: string | null): boolean {
+  if (linkTypeId === null) return false;
+  const lt = getLinkType(ndb, linkTypeId);
+  return lt !== null && typeNameKey(lt.name_forward) === typeNameKey(lt.name_reverse);
+}
+
+/**
+ * Направления, по которым живёт значение свойства-связи у владельца. Для
+ * симметричного типа — обе стороны (одна связь читается с любой стороны;
+ * требование 876a59ac), иначе — единственное направление записи. Выбор
+ * направления `side` не зависит: `side` — только технический адрес при
+ * совпадении display-имён разных свойств (требование ce82641f, задача
+ * 74e94948), поэтому запись и удаление идут по семантике самого свойства.
+ */
+function resolveLinkWriteDirections(
   ndb: NetworkDb,
-  linkId: string,
-  comment: string,
-  actorUserId: string,
-  warnings: MutationWarning[],
-): void {
-  const existing = listComments(ndb, 'link', linkId).find((c) => c.kind === 'permanent');
-  if (existing !== undefined) {
-    updateComment(ndb, existing.id, { body_md: comment }, undefined, actorUserId, { warnings });
-  } else {
-    createComment(ndb, 'link', linkId, { kind: 'permanent', title: null, body_md: comment }, actorUserId);
+  prop: PropertyLike,
+  direction: LinkPropertyDirection | null,
+): LinkPropertyDirection[] {
+  if (isSymmetricLinkType(ndb, linkPropertyLinkTypeId(prop.config ?? null))) {
+    return ['out', 'in'];
   }
+  return [direction ?? 'out'];
+}
+
+/** Живые рёбра цели по проверяемым направлениям: `link_id` — исходящее ребро
+ *  владельца, если оно есть, иначе входящее (канон 068a4bca). */
+function listLiveTargetEdges(
+  ndb: NetworkDb,
+  ownerId: string,
+  prop: PropertyLike,
+  directions: readonly LinkPropertyDirection[],
+): Map<string, { link_id: string; out: boolean }> {
+  const linkTypeId = linkPropertyLinkTypeId(prop.config ?? null);
+  const out = new Map<string, { link_id: string; out: boolean }>();
+  for (const direction of directions) {
+    for (const [targetId, row] of listLiveLinkTargets(ndb, ownerId, linkTypeId, direction)) {
+      const previous = out.get(targetId);
+      if (previous === undefined || (!previous.out && direction === 'out')) {
+        out.set(targetId, { link_id: row.id, out: direction === 'out' });
+      }
+    }
+  }
+  return out;
+}
+
+/** Корзинное ребро той же тройки в одном из направлений (или `null`). */
+function findTrashedTwin(
+  ndb: NetworkDb,
+  ownerId: string,
+  prop: PropertyLike,
+  targetId: string,
+  directions: readonly LinkPropertyDirection[],
+): string | null {
+  const linkTypeId = linkPropertyLinkTypeId(prop.config ?? null);
+  for (const direction of directions) {
+    const [src, dst] = linkEndpoints(ownerId, direction, targetId);
+    const twin = findLinkTripleRow(ndb, src, dst, linkTypeId);
+    if (twin !== null && twin.marked_for_deletion) return twin.id;
+  }
+  return null;
+}
+
+/** Id постоянного комментария ребра (иначе `null`) — `added[].comment_id`. */
+function permanentLinkCommentId(ndb: NetworkDb, linkId: string): string | null {
+  return getPermanentComment(ndb, 'link', linkId)?.id ?? null;
 }
 
 /**
  * Добавить одну цель в набор свойства-связи (операция `add`): идемпотентно
- * (живое ребро уже есть — no-op), принимает необязательный комментарий.
- * Один вызов, без чтения текущего набора.
+ * (живое ребро уже есть — no-op). Один вызов, без чтения текущего набора.
+ *
+ * Корзинное ребро той же тройки восстанавливается с сохранением комментария,
+ * вложений и свойств (требование f9155d35) и помечается фактом `restored`.
+ * Для симметричного свойства живое встречное ребро — тоже no-op с возвратом
+ * существующего `link_id` (требование 876a59ac).
+ *
+ * Комментарий ребра этим путём не пишется: параметр `comment` снят (задача
+ * 74e94948), запись комментария — отдельный шаг работы с рёбрами.
+ *
+ * Единственное чтение живых рёбер и привязки владельца — здесь: вызывающий
+ * ({@link addLinkPropertyValue}) берёт `created`/`restored` из результата и не
+ * повторяет `listLiveLinkTargets`/`resolveOwnerBindingSide` (аудит 12.12.2026).
  */
 function addLinkPropertyTarget(
   ndb: NetworkDb,
   ownerId: string,
   prop: PropertyLike,
   targetId: string,
-  comment: string | null,
   actorUserId: string,
-  warnings: MutationWarning[],
   nameDirection: LinkPropertyDirection | null = null,
-  typedKey = false,
-): string {
+): LinkTargetWrite {
   const cfg = prop.config ?? {};
   const structural = isStructuralLinkProperty(cfg);
   const linkTypeId = linkPropertyLinkTypeId(cfg);
-  // Направление — из display-имени/side (0.14.1), иначе сторона привязки
-  // владельца (c67676f3).
-  const bindingSide = resolveOwnerBindingSide(ndb, ownerId, prop.id);
-  const bindingDirection =
-    bindingSide === null ? null : linkPropertyDirection(cfg, bindingSide);
-  const direction = nameDirection ?? bindingDirection ?? linkPropertyDirection(cfg);
-  // Валидация цели — по привязке стороны, на которой стоит владелец (явный
-  // `side` приоритетен, 0.14.1, доработка d9bc6012); внетиповой display-ключ
-  // привязки владельца не имеет — реестрового ограничения нет.
-  const side = typedKey && bindingSide !== null ? sideFromDirection(direction) : null;
+  // Направление записи — единая точка (`resolveWriteDirection`). Тип цели НЕ
+  // проверяется (ревизия 11.12.2026, ошибка 55853d6e): набор привязок —
+  // подсказка пикера GUI; проверяется только существование цели.
+  const direction = resolveWriteDirection(ndb, ownerId, prop, nameDirection);
+  const directions = resolveLinkWriteDirections(ndb, prop, direction);
 
-  validateLinkTargetType(ndb, prop, targetId, side);
-  const [src, dst] = linkEndpoints(ownerId, direction, targetId);
-  if (src === dst) {
+  assertLinkTargetExists(ndb, prop, targetId);
+  if (ownerId === targetId) {
     // Конкретная причина для отчёта массового изменения значений (ошибка
     // 884919f6): клиент переводит `reason` в пользовательский текст, а не
     // подставляет общий «проверьте введённые данные».
@@ -1518,15 +1957,26 @@ function addLinkPropertyTarget(
       },
     );
   }
-  const existing = listLiveLinkTargets(ndb, ownerId, linkTypeId, direction).get(targetId);
+  const existing = listLiveTargetEdges(ndb, ownerId, prop, directions).get(targetId);
   if (existing !== undefined) {
-    if (comment !== null) upsertLinkComment(ndb, existing.id, comment, actorUserId, warnings);
-    return existing.id;
+    return { linkId: existing.link_id, created: false, restored: false };
   }
-  const position = structural ? (direction === 'out' ? nextStructuralPosition(ndb, src) : nextStructuralPosition(ndb, src)) : 0;
-  const id = insertLinkRow(ndb, src, dst, linkTypeId, position, actorUserId);
-  if (comment !== null) upsertLinkComment(ndb, id, comment, actorUserId, warnings);
-  return id;
+  const trashed = findTrashedTwin(ndb, ownerId, prop, targetId, directions);
+  if (trashed !== null) {
+    // Restore keeps the edge's permanent comment, attachments and properties.
+    restoreLinkRow(
+      ndb,
+      trashed,
+      actorUserId,
+      structural ? { position: nextStructuralPosition(ndb, direction === 'out' ? ownerId : targetId) } : {},
+    );
+    return { linkId: trashed, created: false, restored: true };
+  }
+  // Структурное свойство: новое ребро — в конец списка детей источника.
+  const [src, dst] = linkEndpoints(ownerId, direction, targetId);
+  const position = structural ? nextStructuralPosition(ndb, src) : 0;
+  const inserted = insertLinkRow(ndb, src, dst, linkTypeId, position, actorUserId);
+  return { linkId: inserted.id, created: inserted.created, restored: inserted.restored };
 }
 
 /**
@@ -1534,6 +1984,10 @@ function addLinkPropertyTarget(
  * единое умное удаление (ADR a967d865 — основа физически, слой по
  * происхождению ребра; живой дубль тройки снимается целиком, ошибка
  * 374c9776). Отсутствующее/уже помеченное ребро — no-op (пустой список).
+ *
+ * Для симметричного свойства снимаются ОБА встречных ребра между парой
+ * (требование 876a59ac); запись `removed[]` одна — `link_id` исходящего ребра
+ * владельца, если оно было, иначе входящего.
  */
 function removeLinkPropertyTarget(
   ndb: NetworkDb,
@@ -1542,17 +1996,22 @@ function removeLinkPropertyTarget(
   targetId: string,
   actorUserId: string,
   nameDirection: LinkPropertyDirection | null = null,
-): LinkRemoval[] {
-  const cfg = prop.config ?? {};
-  const linkTypeId = linkPropertyLinkTypeId(cfg);
-  // Направление — из display-имени (748b80fd), иначе сторона привязки
-  // владельца (c67676f3).
-  const direction =
-    nameDirection ??
-    linkPropertyDirection(cfg, resolveOwnerBindingSide(ndb, ownerId, prop.id));
-  const existing = listLiveLinkTargets(ndb, ownerId, linkTypeId, direction).get(targetId);
-  if (existing === undefined) return [];
-  return removeLinkTargets(ndb, existing.id, actorUserId);
+): { removals: LinkRemoval[]; link_id: string | null; action: LinkRemovalAction | null } {
+  const linkTypeId = linkPropertyLinkTypeId(prop.config ?? null);
+  // Направление — та же единая точка, что у `set`/`add` (`resolveWriteDirection`):
+  // display-имя/`side` (748b80fd), иначе сторона привязки владельца (c67676f3).
+  const direction = resolveWriteDirection(ndb, ownerId, prop, nameDirection);
+  const directions = resolveLinkWriteDirections(ndb, prop, direction).sort((a, b) =>
+    a === 'out' ? -1 : b === 'out' ? 1 : 0,
+  );
+  const removals: LinkRemoval[] = [];
+  for (const d of directions) {
+    const live = listLiveLinkTargets(ndb, ownerId, linkTypeId, d).get(targetId);
+    if (live === undefined) continue;
+    removals.push(...removeLinkTargets(ndb, live.id, actorUserId));
+  }
+  const primary = removals[0] ?? null;
+  return { removals, link_id: primary?.link_id ?? null, action: primary?.action ?? null };
 }
 
 // ===========================================================================
@@ -1616,6 +2075,60 @@ export function getNetworkPropertyByName(ndb: NetworkDb, name: string): NetworkP
   return row ? rowToNetworkProperty(row) : null;
 }
 
+/** Имена обеих сторон свойства-связи (0.17.2, задача 1b8c9b7e). */
+export interface LinkPropertyPairNames {
+  name_forward: string;
+  name_reverse: string;
+  /** Строго `name_forward === name_reverse` (требование 8e9a7114) — свойство без стороны. */
+  symmetric: boolean;
+}
+
+/**
+ * Пара имён свойства-связи, вычисленная из типа связи (требование 38eaa15c:
+ * в реестре хранится ОДНО имя — каноническая сторона). Витрине свойств нужны
+ * оба имени и признак симметричности, хотя сторож уникальности имён пары
+ * живёт на `link_types`.
+ *
+ * `null` — у скалярного свойства, у структурного (`config.structural`, своего
+ * типа связи нет) и у свойства с пропавшим в слое типом связи: пары имён нет.
+ */
+export function linkPropertyPairNames(
+  ndb: NetworkDb,
+  config: PropertyConfig | null,
+): LinkPropertyPairNames | null {
+  if (isStructuralLinkProperty(config)) return null;
+  const linkTypeId = linkPropertyLinkTypeId(config);
+  if (linkTypeId === null) return null;
+  const lt = getLinkType(ndb, linkTypeId);
+  if (lt === null) return null;
+  return {
+    name_forward: lt.name_forward,
+    name_reverse: lt.name_reverse,
+    symmetric: lt.name_forward === lt.name_reverse,
+  };
+}
+
+/**
+ * Все живые свойства реестра, адресуемые именем `name` (0.17.2, задача
+ * 1b8c9b7e): скалярное и структурное — хранимым именем, свойство-связь — ЛЮБЫМ
+ * именем пары (`name_forward`/`name_reverse`, требование 4c9ed45a). Регистр не
+ * важен (`name_key`); порядок — алфавитный, как у {@link listNetworkProperties}.
+ *
+ * Больше одного элемента — имя принадлежит РАЗНЫМ свойствам: вызывающий
+ * (`etn.types.get`) обязан ответить `VALIDATION_ERROR` с кандидатами, а не
+ * выбрать первое.
+ */
+export function findNetworkPropertiesByName(ndb: NetworkDb, name: string): NetworkProperty[] {
+  const key = typeNameKey(name);
+  if (key === '') return [];
+  return listNetworkProperties(ndb).filter((property) => {
+    const pair =
+      property.value_type === 'link' ? linkPropertyPairNames(ndb, property.config) : null;
+    const names = pair === null ? [property.name] : [pair.name_forward, pair.name_reverse];
+    return names.some((candidate) => typeNameKey(candidate) === key);
+  });
+}
+
 /**
  * Resolve a registry property id by its display name, case-insensitively
  * (задача d5ab1630 «Типы и свойства адресуются именами во всех фильтрах
@@ -1677,68 +2190,202 @@ export interface ResolvedConditionPropertyRef {
    * вычисляется из `config`/стороны привязки в движке отбора.
    */
   direction: LinkPropertyDirection | null;
+  /**
+   * Имя использованной стороны (то, что видно на карточке): у свойства-связи —
+   * display-имя стороны (`name_forward`/`name_reverse`), у скалярного —
+   * хранимое имя реестра. Эхо `resolved_properties[]` показывает именно его.
+   */
+  name: string;
+  /** Сторона ребра у владельца: `source` для `out`, `target` для `in`;
+   *  `null` — сторона не определена (скалярное или симметричное свойство). */
+  side: LinkPropertySide | null;
+  /** Второе имя пары; `null` у скалярного и симметричного свойства. */
+  otherName: string | null;
+  /**
+   * Ссылка-ИМЯ симметричного свойства без `direction` адресует ОБЕ стороны
+   * (union целей), а не сторону `config` (требование 39e75e8f). По
+   * `property_id` адресуется каноническая сторона — флаг `false`.
+   */
+  bothSides: boolean;
 }
 
+/** Кандидат резолва имени свойства в реестре. */
+interface ConditionNameCandidate {
+  propertyId: string;
+  storedName: string;
+  valueType: PropertyValueType;
+  config: PropertyConfig | null;
+  /** Пара имён свойства-связи; `null` у скалярного и структурного. */
+  pair: LinkPropertyPairNames | null;
+  /** Стороны, чьё display-имя совпало с именем условия. */
+  matched: LinkPropertyDirection[];
+}
+
+/** Резолв адреса стороны: display-имя стороны и второе имя пары. */
+function conditionRefForSide(
+  propertyId: string,
+  direction: LinkPropertyDirection,
+  pair: LinkPropertyPairNames,
+): ResolvedConditionPropertyRef {
+  const inSide = direction === 'in';
+  return {
+    propertyId,
+    direction,
+    name: inSide ? pair.name_reverse : pair.name_forward,
+    side: inSide ? 'target' : 'source',
+    otherName: pair.symmetric ? null : inSide ? pair.name_forward : pair.name_reverse,
+    bothSides: false,
+  };
+}
+
+/**
+ * Резолвинг ссылки условия на свойство (задача df992826; требование 39e75e8f,
+ * 0.17.2): условие отбора адресует свойство либо registry id, либо ИМЕНЕМ.
+ * Имя может быть:
+ *
+ *   * каноническим именем строки реестра (скаляры; у свойства-связи это одна
+ *     из сторон — та, что соответствует `config.direction`/привязке);
+ *   * ПРЯМЫМ (`name_forward`, сторона источника) или ОБРАТНЫМ
+ *     (`name_reverse`, сторона цели) именем свойства-связи — тогда условие
+ *     матчит рёбра этой стороны;
+ *   * симметричным именем свойства-связи (`name_forward == name_reverse`) —
+ *     без `direction` адресует ОБЕ стороны (не ошибка неоднозначности), с
+ *     `direction` — названную сторону чтения.
+ *
+ * Направление берётся из имени: `name_forward` ⇒ `out`, `name_reverse` ⇒ `in`
+ * (единая точка интерпретации — {@link linkPropertyDirection}, без дублирования
+ * логики зеркал из чтения свойств мысли). `requestedDirection` — явный
+ * технический адрес стороны из условия (плоская форма или AST-лист): при
+ * совпадении имени у РАЗНЫХ свойств он снимает неоднозначность, а у
+ * единственного свойства заменяет сторону, выведенную из имени. `'both'` —
+ * внутренний маркер фасада («обе стороны», ставится для симметричного имени
+ * без `direction`): здесь он значит «сторона не задана» и не фильтрует
+ * кандидатов — наружу (в движок) сторона передаётся отдельно.
+ *
+ * Коллизия имени РАЗНЫХ свойств сети НЕ проглатывается: бросается
+ * `VALIDATION_ERROR` со списком кандидатов — молчаливый выбор «первого»
+ * превратил бы условие в непредсказуемое. Стороны одного свойства коллизией
+ * не считаются.
+ *
+ * `null` — ссылка не распознана как свойство (условие отбрасывается движком,
+ * как и раньше для неизвестного `property_id`).
+ */
 export function resolveConditionPropertyRef(
   ndb: NetworkDb,
   ref: string,
   requestId?: string,
+  requestedDirection?: LinkPropertyDirection | 'both',
 ): ResolvedConditionPropertyRef | null {
+  // `'both'` — маркер фасада «обе стороны», не технический адрес стороны:
+  // для резолва имени он равен «сторона не задана».
+  const requested: LinkPropertyDirection | undefined =
+    requestedDirection === 'both' ? undefined : requestedDirection;
   // 1. Id реестра — прежний путь; направление остаётся за config/привязкой
   //    (обратная совместимость сохранённых отборов и фильтров).
-  if (getNetworkProperty(ndb, ref) !== null) {
-    return { propertyId: ref, direction: null };
+  const byId = getNetworkProperty(ndb, ref);
+  if (byId !== null) {
+    return {
+      propertyId: byId.id,
+      direction: requested ?? null,
+      name: byId.name,
+      side: null,
+      otherName: null,
+      bothSides: false,
+    };
   }
   const key = typeNameKey(ref);
   if (key === '') return null;
 
-  const candidates = new Map<string, ResolvedConditionPropertyRef>();
-  const add = (propertyId: string, direction: LinkPropertyDirection | null): void => {
-    candidates.set(`${propertyId}|${direction ?? ''}`, { propertyId, direction });
+  // 2. Кандидаты по имени: хранимое имя строки реестра + обе стороны пары
+  //    имён каждого свойства-связи. Одна запись на свойство — стороны одного
+  //    свойства не коллизия (требование 4c9ed45a).
+  const candidates: ConditionNameCandidate[] = [];
+  for (const prop of listNetworkProperties(ndb)) {
+    const pair = prop.value_type === 'link' ? linkPropertyPairNames(ndb, prop.config) : null;
+    const matched: LinkPropertyDirection[] = [];
+    if (pair !== null) {
+      if (typeNameKey(pair.name_forward) === key) matched.push('out');
+      if (typeNameKey(pair.name_reverse) === key) matched.push('in');
+    }
+    const stored = typeNameKey(prop.name) === key;
+    if (!stored && matched.length === 0) continue;
+    candidates.push({
+      propertyId: prop.id,
+      storedName: prop.name,
+      valueType: prop.value_type,
+      config: prop.config,
+      pair,
+      matched,
+    });
+  }
+
+  if (candidates.length === 0) return null;
+
+  const resolveOne = (candidate: ConditionNameCandidate): ResolvedConditionPropertyRef => {
+    if (candidate.valueType !== 'link' || candidate.pair === null) {
+      // Скалярное/структурное: стороны нет, `direction` бессмыслен и не
+      // меняет адрес свойства.
+      return {
+        propertyId: candidate.propertyId,
+        direction: null,
+        name: candidate.storedName,
+        side: null,
+        otherName: null,
+        bothSides: false,
+      };
+    }
+    if (requested !== undefined) {
+      return conditionRefForSide(candidate.propertyId, requested, candidate.pair);
+    }
+    const directions =
+      candidate.matched.length > 0
+        ? [...new Set(candidate.matched)]
+        : // Хранимое имя канонической стороны (переименованный тип связи):
+          // сторона, как и раньше, из config.
+          [linkPropertyDirection(candidate.config ?? {})];
+    if (directions.length === 2) {
+      // Имя совпало с обеими сторонами — свойство без стороны: обе стороны.
+      return {
+        propertyId: candidate.propertyId,
+        direction: null,
+        name: candidate.pair.name_forward,
+        side: null,
+        otherName: candidate.pair.symmetric ? null : candidate.pair.name_reverse,
+        bothSides: true,
+      };
+    }
+    return conditionRefForSide(candidate.propertyId, directions[0]!, candidate.pair);
   };
 
-  // 2. Каноническое имя строки реестра (скаляры, каноническое имя связи).
-  const byStored = getNetworkPropertyByName(ndb, ref);
-  if (byStored !== null) {
-    const cfg = byStored.config ?? {};
-    add(
-      byStored.id,
-      byStored.value_type === 'link' && !isStructuralLinkProperty(cfg)
-        ? linkPropertyDirection(cfg)
-        : null,
-    );
-  }
+  if (candidates.length === 1) return resolveOne(candidates[0]!);
 
-  // 3. Обе стороны каждого свойства-связи: прямое имя — 'out', обратное — 'in'.
-  //    Структурные пропускаем — «Родители»/«Потомки» уже двусторонние.
-  for (const prop of listNetworkProperties(ndb)) {
-    if (prop.value_type !== 'link') continue;
-    const cfg = prop.config ?? {};
-    if (isStructuralLinkProperty(cfg)) continue;
-    const linkTypeId = linkPropertyLinkTypeId(cfg);
-    if (linkTypeId === null) continue;
-    if (typeNameKey(linkPropertyDisplayName(ndb, linkTypeId, 'out')) === key) {
-      add(prop.id, 'out');
-    }
-    if (typeNameKey(linkPropertyDisplayName(ndb, linkTypeId, 'in')) === key) {
-      add(prop.id, 'in');
-    }
-  }
-
-  if (candidates.size === 0) return null;
-  if (candidates.size > 1) {
-    throw new EtnError(
-      'VALIDATION_ERROR',
-      `Property name "${ref}" is ambiguous: it matches several link-property sides.`,
-      {
-        field: 'property_id',
-        name: ref,
-        candidates: [...candidates.values()],
-      },
-      requestId,
+  // 3. Имя принадлежит РАЗНЫМ свойствам. Явный `direction` снимает
+  //    неоднозначность, только если после фильтра по стороне осталось одно
+  //    свойство; иначе — `VALIDATION_ERROR` с кандидатами (единственная
+  //    ситуация, где `direction` обязателен).
+  if (requested !== undefined) {
+    const matching = candidates.filter(
+      (candidate) =>
+        candidate.pair !== null &&
+        (candidate.pair.symmetric || candidate.matched.includes(requested)),
     );
+    const distinct = new Set(matching.map((candidate) => candidate.propertyId));
+    if (distinct.size === 1) return resolveOne(matching[0]!);
   }
-  return [...candidates.values()][0]!;
+  throw new EtnError(
+    'VALIDATION_ERROR',
+    `Property name "${ref}" is ambiguous: it names several network properties — specify direction.`,
+    {
+      field: 'property_id',
+      name: ref,
+      candidates: candidates.map((candidate) => ({
+        propertyId: candidate.propertyId,
+        direction:
+          candidate.matched.length === 1 ? candidate.matched[0] : null,
+      })),
+    },
+    requestId,
+  );
 }
 
 /**
@@ -1793,6 +2440,86 @@ function assertRenameAvailable(
 }
 
 /**
+ * Reject a NEW display-name collision of a link property with the display
+ * name of another live link property of the network (requirement e85464fc,
+ * 0.17.2).
+ *
+ * `displayNames` — only the names introduced by this write: on creation both
+ * sides of the new pair, on rename the changed sides. Already existing
+ * (historical) collisions are not checked: they block neither other-field
+ * edits nor renaming to a free name. `exceptPropertyId` — the property being
+ * written itself (its own names are not a collision). Comparison is by
+ * `name_key` (case-insensitive), as in property addressing by name;
+ * structural "Родители"/"Потомки" participate with their stored name because
+ * they are addressed by it too.
+ */
+export function assertLinkPropertyDisplayNamesFree(
+  ndb: NetworkDb,
+  displayNames: ReadonlyArray<string | undefined>,
+  exceptPropertyId: string | null,
+  field?: string,
+): void {
+  const introduced = new Map<string, string>();
+  for (const raw of displayNames) {
+    const name = raw?.trim() ?? '';
+    if (name === '') continue;
+    introduced.set(typeNameKey(name), name);
+  }
+  if (introduced.size === 0) return;
+  const rows = ndb
+    .prepare(
+      `SELECT p.id AS id, p.name AS name, p.config AS config,
+              lt.name_forward AS name_forward, lt.name_reverse AS name_reverse
+         FROM properties_v p
+         LEFT JOIN link_types_v lt ON lt.id = json_extract(p.config, '$.link_type_id')
+        WHERE p.value_type = 'link'`,
+    )
+    .all() as Array<{
+    id: string;
+    name: string;
+    config: string | null;
+    name_forward: string | null;
+    name_reverse: string | null;
+  }>;
+  for (const row of rows) {
+    if (row.id === exceptPropertyId) continue;
+    let structural = false;
+    try {
+      const cfg = row.config ? (JSON.parse(row.config) as PropertyConfig) : null;
+      structural = isStructuralLinkProperty(cfg);
+    } catch {
+      structural = false;
+    }
+    // Display names of a live link property: a typed pair contributes both
+    // sides (each addresses the property), a structural one its stored name.
+    const existingNames =
+      structural || row.name_forward === null || row.name_reverse === null
+        ? [row.name]
+        : [row.name_forward, row.name_reverse];
+    for (const existing of existingNames) {
+      const name = introduced.get(typeNameKey(existing));
+      if (name === undefined) continue;
+      throw new EtnError(
+        'DUPLICATE',
+        `link property display name "${name}" already belongs to another link property in this network`,
+        {
+          name,
+          ...(field === undefined ? {} : { field }),
+          conflict_property_id: row.id,
+        },
+      );
+    }
+  }
+}
+
+/** Registry-property write options from the MCP `properties[]` section
+ *  (0.17.2, requirement e85464fc): `field` lands in `details.field` so the
+ *  calling agent sees the batch item address. REST paths do not pass it. */
+export interface PropertyWriteOptions {
+  field?: string;
+}
+
+/**
  * Create a registry property (name must be free, case-insensitively). The row
  * lands in the connection's layer; a same-`name_key` tombstone of this layer
  * is woken by the upsert below.
@@ -1806,6 +2533,7 @@ export function createNetworkProperty(
   ndb: NetworkDb,
   input: NetworkPropertyInput,
   actorUserId: string,
+  opts: PropertyWriteOptions = {},
 ): NetworkProperty {
   const valueType = validateValueType(input.value_type);
   let config = input.config === undefined || input.config === null ? null : input.config;
@@ -1828,6 +2556,9 @@ export function createNetworkProperty(
           { field: 'config.link_type_id' },
         );
       }
+      // A new display-name collision between different link properties is
+      // forbidden (requirement e85464fc): check BEFORE creating the link type.
+      assertLinkPropertyDisplayNamesFree(ndb, [forward, reverse], null, opts.field);
       const linkType = createLinkType(
         ndb,
         {
@@ -1860,6 +2591,19 @@ export function createNetworkProperty(
           },
         );
       }
+      // The pair comes from an already existing link type
+      // (config.link_type_id): both of its sides are introduced by this
+      // creation and are checked against display names of other live link
+      // properties (e85464fc).
+      const pairType = getLinkType(ndb, config.link_type_id as string);
+      if (pairType !== null) {
+        assertLinkPropertyDisplayNamesFree(
+          ndb,
+          [pairType.name_forward, pairType.name_reverse],
+          null,
+          opts.field,
+        );
+      }
     }
     name = isStructuralLinkProperty(config)
       ? validateKey(input.name)
@@ -1868,6 +2612,11 @@ export function createNetworkProperty(
           config.link_type_id as string,
           linkPropertyDirection(config),
         );
+    // A new structural property is addressed by its stored name (e85464fc):
+    // reject it when another live pair already uses that display name.
+    if (isStructuralLinkProperty(config)) {
+      assertLinkPropertyDisplayNamesFree(ndb, [name], null, opts.field);
+    }
   } else {
     assertNoTargetDefaultForScalar(config);
     name = validateKey(input.name);
@@ -2012,6 +2761,17 @@ export function ensureLinkPropertyForLinkType(
   const existing = getLinkPropertyByLinkTypeId(ndb, linkTypeId);
   if (existing !== null) return { property: existing, created: false };
 
+  // A new display-name collision between different link properties is
+  // forbidden (requirement e85464fc). Import (`suffix`) restores the network
+  // as is — the rule is out of its scope.
+  if ((opts.on_name_conflict ?? 'error') === 'error') {
+    assertLinkPropertyDisplayNamesFree(
+      ndb,
+      [linkType.name_forward, linkType.name_reverse],
+      null,
+      opts.field,
+    );
+  }
   const name = pickLinkPropertyName(
     ndb,
     linkType.name_forward,
@@ -2116,6 +2876,7 @@ export function updateNetworkProperty(
   id: string,
   changes: NetworkPropertyUpdateInput,
   actorUserId: string,
+  opts: PropertyWriteOptions = {},
 ): NetworkProperty {
   const current = getNetworkProperty(ndb, id);
   if (!current) {
@@ -2193,7 +2954,45 @@ export function updateNetworkProperty(
 
   return ndb.transaction(() => {
     if (nextName !== undefined && nextName !== current.name) {
-      assertRenameAvailable(ndb, nextName, id);
+      assertRenameAvailable(ndb, nextName, id, opts.field);
+    }
+    // A structural property's stored name is its display name (e85464fc):
+    // renaming it must not take a side of another live pair.
+    if (
+      finalType === 'link' &&
+      isStructuralLinkProperty(validatedConfig ?? null) &&
+      nextName !== undefined &&
+      typeNameKey(nextName) !== typeNameKey(current.name)
+    ) {
+      assertLinkPropertyDisplayNamesFree(ndb, [nextName], id, opts.field);
+    }
+    // Moving a pair property onto another link type (e85464fc): the new pair
+    // introduces both of its sides, and the "one pair per link type"
+    // invariant (117a999a) must hold for the target type too.
+    const previousLinkTypeId = linkPropertyLinkTypeId(current.config);
+    if (linkTypeIdForUpdate !== null && linkTypeIdForUpdate !== previousLinkTypeId) {
+      const existingPair = getLinkPropertyByLinkTypeId(ndb, linkTypeIdForUpdate);
+      if (existingPair !== null && existingPair.id !== id) {
+        throw new EtnError(
+          'DUPLICATE',
+          'the link type already has a link property; edit that property instead of adding another one',
+          {
+            link_type_id: linkTypeIdForUpdate,
+            property_id: existingPair.id,
+            conflict_property_id: existingPair.id,
+            ...(opts.field === undefined ? {} : { field: opts.field }),
+          },
+        );
+      }
+      const targetLinkType = getLinkType(ndb, linkTypeIdForUpdate);
+      if (targetLinkType !== null) {
+        assertLinkPropertyDisplayNamesFree(
+          ndb,
+          [targetLinkType.name_forward, targetLinkType.name_reverse],
+          id,
+          opts.field,
+        );
+      }
     }
     if (nextType !== undefined && nextType !== current.value_type) {
       migratePropertyValues(ndb, id, current.value_type, nextType);
@@ -2209,6 +3008,23 @@ export function updateNetworkProperty(
           id: linkTypeIdForUpdate,
         });
       }
+      // A new display-name collision on rename (e85464fc): check only the
+      // CHANGED sides — historical collisions block neither other-field edits
+      // nor renaming to a free name.
+      const introducedNames: string[] = [];
+      if (
+        linkUpdate.name_forward !== undefined &&
+        typeNameKey(linkUpdate.name_forward) !== typeNameKey(currentLink.name_forward)
+      ) {
+        introducedNames.push(linkUpdate.name_forward);
+      }
+      if (
+        linkUpdate.name_reverse !== undefined &&
+        typeNameKey(linkUpdate.name_reverse) !== typeNameKey(currentLink.name_reverse)
+      ) {
+        introducedNames.push(linkUpdate.name_reverse);
+      }
+      assertLinkPropertyDisplayNamesFree(ndb, introducedNames, id, opts.field);
       updateLinkType(ndb, linkTypeIdForUpdate, linkUpdate, currentLink.version, actorUserId);
       // После правки link_type перечитываем имя свойства через него.
       if (validatedConfig !== undefined) {
@@ -2773,6 +3589,67 @@ function appendMirroredLinkProperties(
 }
 
 /**
+ * Поле `details.field` отказа «тип-владелец привязки свойства не найден»
+ * (ошибка eb3afd06). Клиент выбирает по нему пользовательский текст и
+ * называет строку ограничения и удалённый тип вместо общего «объект не
+ * найден». Код ошибки остаётся `NOT_FOUND`, прежние `entity`/`id` сохранены.
+ */
+export const BINDING_TYPE_MISSING_FIELD = 'type_property.owner_id';
+
+/**
+ * `NOT_FOUND` типа-владельца привязки с машинночитаемым контекстом (ошибка
+ * eb3afd06): `field` адресует строку ограничения, `type_id`/`type_name` —
+ * удалённый тип, `side` — сторону привязки, если она известна.
+ *
+ * Имя типа сначала читается из `_v` — так видно имя, переопределённое в
+ * текущем слое. Если строки в `_v` нет (тип надгроблен в рабочем слое),
+ * читается БАЗОВАЯ строка: пользователь должен увидеть, какой именно тип
+ * исчез. В основе строка удалена физически — остаётся id.
+ */
+function missingBindingTypeError(
+  ndb: NetworkDb,
+  ownerType: TypeOwnerType,
+  ownerId: string,
+  side: LinkPropertySide | null,
+): EtnError {
+  const name = bindingOwnerTypeName(ndb, ownerType, ownerId);
+  return new EtnError('NOT_FOUND', `type ${ownerId} not found`, {
+    entity: 'type',
+    id: ownerId,
+    field: BINDING_TYPE_MISSING_FIELD,
+    type_id: ownerId,
+    ...(typeof name === 'string' && name !== '' ? { type_name: name } : {}),
+    ...(side !== null ? { side } : {}),
+  });
+}
+
+/** Имя типа-владельца для текста отказа, с учётом слоя и надгробия. */
+function bindingOwnerTypeName(
+  ndb: NetworkDb,
+  ownerType: TypeOwnerType,
+  ownerId: string,
+): string | null {
+  if (ownerType === 'thought_type') {
+    const visible = ndb.prepare('SELECT name FROM thought_types_v WHERE id = ?').get(ownerId) as
+      | { name: string }
+      | undefined;
+    if (visible !== undefined) return visible.name;
+    const base = ndb
+      .prepare('SELECT name FROM thought_types WHERE id = ? -- layers:physical-read: надгробие слоя, имя для отказа')
+      .get(ownerId) as { name: string } | undefined;
+    return base?.name ?? null;
+  }
+  const visible = ndb
+    .prepare('SELECT name_forward FROM link_types_v WHERE id = ?')
+    .get(ownerId) as { name_forward: string } | undefined;
+  if (visible !== undefined) return visible.name_forward;
+  const base = ndb
+    .prepare('SELECT name_forward FROM link_types WHERE id = ? -- layers:physical-read: надгробие слоя, имя для отказа')
+    .get(ownerId) as { name_forward: string } | undefined;
+  return base?.name_forward ?? null;
+}
+
+/**
  * Shared guard of both override setters (default value, description): the type
  * must resolve in the connection's layer context, and the addressed property
  * (by binding id OR registry property id — legacy REST clients address the
@@ -2805,7 +3682,7 @@ function assertOverridableProperty(
     .prepare(`SELECT id FROM ${ownerTypeTable(ownerType)}_v WHERE id = ?`)
     .get(ownerId);
   if (!typeRow) {
-    throw new EtnError('NOT_FOUND', `type ${ownerId} not found`, { entity: 'type', id: ownerId });
+    throw missingBindingTypeError(ndb, ownerType, ownerId, null);
   }
   // Accept a binding id (legacy form: the ancestor's definition id) or a
   // registry property id.
@@ -3178,7 +4055,7 @@ export function createTypeProperty(
       .prepare(`SELECT id FROM ${ownerTypeTable(ownerType)}_v WHERE id = ?`)
       .get(ownerId);
     if (!owner) {
-      throw new EtnError('NOT_FOUND', `type ${ownerId} not found`, { entity: 'type', id: ownerId });
+      throw missingBindingTypeError(ndb, ownerType, ownerId, input.side ?? null);
     }
 
     // Registry first: reuse by name, else create.
@@ -3850,15 +4727,6 @@ export function attachedPropertyIds(
  */
 export interface ResolvedDefinition extends PropertyLike {
   direction: LinkPropertyDirection | null;
-  /**
-   * Ключ разрешён через ЭФФЕКТИВНЫЙ НАБОР типа владельца (типовой ключ):
-   * значение при записи ограничено привязкой той стороны, на которой стоит
-   * владелец (`direction`). Внетиповой display-ключ и имя реестра — `false`:
-   * привязки владельца у такой строки нет, реестровое ограничение цели не
-   * применяется (остаётся legacy `config.allowed_target_type_ids`).
-   * 0.14.1, доработка по верификации ошибки d9bc6012.
-   */
-  typedKey: boolean;
 }
 
 /**
@@ -4101,6 +4969,22 @@ function ambiguousPropertyNameError(
 }
 
 /**
+ * `VALIDATION_ERROR` MCP-путей записи: `side` передан там, где имя адресует
+ * ОДНО свойство (требование ce82641f, задача 74e94948). `side` — технический
+ * адрес при совпадении display-имён РАЗНЫХ свойств, а не выбор направления: у
+ * однозначного имени адресовать нечего. `details.field = "side"` — общий
+ * контракт ошибок стороны (клиент/агент различает по `field`).
+ */
+function sideAddressOnlyError(key: string, propertyId: string): EtnError {
+  return new EtnError(
+    'VALIDATION_ERROR',
+    `property name "${key}" is unambiguous — side is a technical address used only for a ` +
+      'display-name collision of different properties; omit it',
+    { field: 'side', key, property_id: propertyId },
+  );
+}
+
+/**
  * Resolve a property by the key the READ side shows. Names are unique per
  * network since 0.6.5, so a scalar name alone addresses the property — but a
  * link property reads under its DISPLAY name computed from the link type and
@@ -4134,6 +5018,19 @@ function ambiguousPropertyNameError(
  * живых рёбер, а при обеих живых — 422. Для внетипового владельца с одной
  * живой стороной `side` позволяет создать ОТСУТСТВУЮЩУЮ сторону.
  *
+ * **Ревизия 14.12.2026 — `options.sideAddressOnly`** (требование ce82641f,
+ * задача 74e94948): на MCP-путях `side` — ТОЛЬКО технический адрес при
+ * совпадении display-имён РАЗНЫХ свойств; направление им не выбирается. С
+ * опцией:
+ *   * однозначное имя (включая симметричное) + `side` → `VALIDATION_ERROR`,
+ *     `details.field = "side"` — адрес при единственном свойстве не нужен;
+ *   * коллизия разных свойств без `side` → 422 с `allowed: ["source",
+ *     "target"]` — адрес обязателен (и у внетипового пути тоже);
+ *   * коллизия с `side`, после сужения больше одного свойства → 422
+ *     `property-ambiguous` (`field = "property"`).
+ * REST `PUT /thoughts/{id}/properties/{name}` опцию не включает — там `side`
+ * остаётся адресом записи стороны (граница требования ce82641f).
+ *
  * Connectivity to the owner's type is NOT checked here — callers decide
  * (запись свободна для любого свойства справочника; удаление — тем более).
  */
@@ -4147,13 +5044,19 @@ export function resolveDefinition(
     /**
      * Разрешить неоднозначное симметричное имя без `side`: вместо 422 вернуть
      * определение с `direction: null`. Нужно удалению по конкретной цели
-     * (`properties.remove`): ребро owner→target однозначно задаёт направление,
-     * и вызывающий решает сам (0.14.1, правка по верификации Z1).
+     * (`properties.remove`): симметричное значение стороны не имеет, и
+     * вызывающий сам снимает оба встречных ребра (876a59ac).
      */
     allowAmbiguousLink?: boolean;
+    /**
+     * `side` — только технический адрес коллизии display-имён РАЗНЫХ свойств
+     * (MCP-пути записи, требование ce82641f).
+     */
+    sideAddressOnly?: boolean;
   } = {},
 ): ResolvedDefinition | null {
   const allowAmbiguous = options.allowAmbiguousLink === true;
+  const sideAddressOnly = options.sideAddressOnly === true;
   if (ownerType === 'thought') {
     // 1) Эффективный набор типа владельца — ключи, которые отдаёт чтение.
     const row = ndb
@@ -4166,6 +5069,10 @@ export function resolveDefinition(
       );
       if (matches.length === 1) {
         const def = matches[0]!;
+        // MCP-пути: однозначное имя + side — адресовать нечего (ce82641f).
+        if (sideAddressOnly && side !== null) {
+          throw sideAddressOnlyError(key, def.property_id);
+        }
         // Типовой ключ: направление — за привязкой владельца (c67676f3), но с
         // учётом `side`/симметричного имени (0.14.1).
         const direction =
@@ -4186,7 +5093,6 @@ export function resolveDefinition(
           value_type: def.value_type,
           config: def.config,
           direction,
-          typedKey: true,
         };
       }
       if (matches.length > 1) {
@@ -4212,7 +5118,6 @@ export function resolveDefinition(
                   value_type: def.value_type,
                   config: def.config,
                   direction: sideDir,
-                  typedKey: true,
                 };
               }
             }
@@ -4235,6 +5140,10 @@ export function resolveDefinition(
             );
           }
           // Одно свойство: направление выводим по живым рёбрам/явной записи.
+          // MCP-пути: однозначное имя (одно свойство) + side — адресовать нечего.
+          if (sideAddressOnly && side !== null) {
+            throw sideAddressOnlyError(key, matches[0]!.property_id);
+          }
           const wanted =
             side !== null
               ? directionFromSide(side)
@@ -4251,7 +5160,6 @@ export function resolveDefinition(
                 value_type: def.value_type,
                 config: def.config,
                 direction: wanted,
-                typedKey: true,
               };
             }
           } else if (allowAmbiguous) {
@@ -4264,7 +5172,6 @@ export function resolveDefinition(
               value_type: def.value_type,
               config: def.config,
               direction: null,
-              typedKey: true,
             };
           }
         }
@@ -4291,6 +5198,10 @@ export function resolveDefinition(
   // 2) Канонический путь — имя строки реестра.
   const prop = getNetworkPropertyByName(ndb, key);
   if (prop) {
+    // MCP-пути: однозначное имя реестра + side — адресовать нечего (ce82641f).
+    if (sideAddressOnly && side !== null) {
+      throw sideAddressOnlyError(key, prop.id);
+    }
     const direction =
       prop.value_type === 'link'
         ? ownerType === 'thought'
@@ -4311,17 +5222,39 @@ export function resolveDefinition(
       value_type: prop.value_type,
       config: prop.config,
       direction,
-      // Имя реестра (не ключ эффективного набора): владелец может иметь
-      // привязку, но адресация идёт мимо строки типа — реестровое ограничение
-      // цели не применяем, остаётся legacy `config.allowed_target_type_ids`.
-      typedKey: false,
     };
   }
   // 3) Внетиповая запись свойства-связи: ключ может быть display-именем любой
   //    стороны link-свойства реестра, не подключённого к типу владельца;
   //    направление — из имени стороны (748b80fd) или из `side`/живых рёбер.
   if (ownerType === 'thought') {
-    const byDisplay = new Map<string, { prop: NetworkProperty }>();
+    const byDisplay = new Map<string, { prop: NetworkProperty; directions: LinkPropertyDirection[] }>();
+    for (const p of listNetworkProperties(ndb)) {
+      if (p.value_type !== 'link') continue;
+      const directions = linkDirectionsByDisplayName(ndb, p.config, key);
+      if (directions.length === 0) continue;
+      byDisplay.set(p.id, { prop: p, directions });
+    }
+    // MCP-пути (требование ce82641f): `side` — адрес коллизии РАЗНЫХ свойств.
+    // Однозначное имя + `side` — адресовать нечего; коллизия без `side` —
+    // 422 со списком сторон (как у типового пути).
+    if (sideAddressOnly && side !== null && byDisplay.size === 1) {
+      const only = [...byDisplay.values()][0]!;
+      throw sideAddressOnlyError(key, only.prop.id);
+    }
+    if (sideAddressOnly && side === null && byDisplay.size > 1) {
+      throw new EtnError(
+        'VALIDATION_ERROR',
+        `property name "${key}" belongs to several network properties — specify side`,
+        {
+          field: 'side',
+          reason: PROPERTY_SIDE_ERROR_REASON.required,
+          name: key,
+          allowed: LINK_PROPERTY_SIDES,
+          candidates: [...byDisplay.values()].map((h) => ({ id: h.prop.id, name: h.prop.name })),
+        },
+      );
+    }
     // Явный `side` — адрес стороны и для внетиповой строки: display-имя
     // адресует сторону ребра (name_forward ⇒ source, name_reverse ⇒ target),
     // поэтому кандидат, чьё имя называет только ПРОТИВОПОЛОЖНУЮ сторону,
@@ -4329,12 +5262,10 @@ export function resolveDefinition(
     // после сужения по стороне не осталось ровно одного свойства
     // (0.14.1, доработка d9bc6012; спека 906a29c9 v13, п.3).
     const wantedDirection = side === null ? null : directionFromSide(side);
-    for (const p of listNetworkProperties(ndb)) {
-      if (p.value_type !== 'link') continue;
-      const directions = linkDirectionsByDisplayName(ndb, p.config, key);
-      if (directions.length === 0) continue;
-      if (wantedDirection !== null && !directions.includes(wantedDirection)) continue;
-      byDisplay.set(p.id, { prop: p });
+    if (wantedDirection !== null) {
+      for (const [id, hit] of [...byDisplay]) {
+        if (!hit.directions.includes(wantedDirection)) byDisplay.delete(id);
+      }
     }
     if (byDisplay.size === 1) {
       const hit = [...byDisplay.values()][0]!;
@@ -4352,9 +5283,6 @@ export function resolveDefinition(
           resolveOwnerBindingSide(ndb, ownerId, hit.prop.id),
           allowAmbiguous,
         ),
-        // Внетиповая строка: привязки владельца у неё нет — ограничение по
-        // реестру не применяется (legacy config остаётся).
-        typedKey: false,
       };
     }
     if (byDisplay.size > 1) {
@@ -4660,6 +5588,174 @@ export function getPropertyValuesResolved(
 }
 
 /**
+ * Реестровые строки свойств по id одним запросом (0.17.2): нужны компактной
+ * карточке MCP для описаний и признака симметричности. Неизвестный id
+ * пропускается; пустой id (легаси-ребро без реестрового свойства) не
+ * запрашивается.
+ */
+export function getRegistryPropertiesById(
+  ndb: NetworkDb,
+  propertyIds: readonly string[],
+): Map<string, NetworkProperty> {
+  const ids = [...new Set(propertyIds.filter((id) => id !== ''))];
+  const out = new Map<string, NetworkProperty>();
+  if (ids.length === 0) return out;
+  const rows = ndb
+    .prepare(`SELECT * FROM properties_v WHERE id IN (${ids.map(() => '?').join(', ')})`)
+    .all(...ids) as PropertyRow[];
+  for (const row of rows) out.set(row.id, rowToNetworkProperty(row));
+  return out;
+}
+
+/** `true` — ребро строки является проекцией свойства-связи с счётчиком. */
+function isResolvedLinkProperty(
+  row: ResolvedPropertyValue | ResolvedLinkProperty,
+): row is ResolvedLinkProperty {
+  return row.value_type === 'link' && 'count' in row;
+}
+
+/**
+ * Уникальные цели симметричного свойства у мысли (0.17.2, требование c0f922a7):
+ * одна строка свойства считает МЫСЛИ на другом конце, а не рёбра. Схлопывание —
+ * то же, что у витрины значений (`findThoughtUsageValues`): на цель показывается
+ * исходящее от мысли ребро, при его отсутствии — встречное с наименьшим
+ * `link_id`; считается только живое показанное ребро. Поэтому число строки
+ * совпадает с `total` витрины при умолчаниях (шаг 1 сценария С2).
+ */
+function countSymmetricTargets(
+  ndb: NetworkDb,
+  thoughtId: string,
+  linkTypeId: string | null,
+): number {
+  if (linkTypeId === null) return 0;
+  const row = ndb
+    .prepare(
+      `WITH edges AS (
+         SELECT l.id AS link_id, l.active AS link_active,
+                l.marked_for_deletion AS link_trashed,
+                CASE WHEN l.source_id = ? THEN l.target_id ELSE l.source_id END AS other_id,
+                CASE WHEN l.source_id = ? THEN 0 ELSE 1 END AS dir_rank
+           FROM links_v l
+          WHERE l.type_id = ? AND (l.source_id = ? OR l.target_id = ?)
+       ),
+       shown AS (
+         SELECT e.link_active, e.link_trashed,
+                ROW_NUMBER() OVER (
+                  PARTITION BY e.other_id ORDER BY e.dir_rank ASC, e.link_id ASC
+                ) AS rn
+           FROM edges e
+       )
+       SELECT COUNT(*) AS c FROM shown s
+        WHERE s.rn = 1 AND s.link_active = 1 AND s.link_trashed = 0`,
+    )
+    .get(thoughtId, thoughtId, linkTypeId, thoughtId, thoughtId) as { c: number };
+  return row.c;
+}
+
+/** Options for {@link toCompactCardProperties}. */
+export interface CompactCardPropertiesOptions {
+  /**
+   * `true` — точечный `etn.thoughts.get`: описание свойства едет в строке
+   * первым предложением реестра. `false` — карточки `etn.thoughts.resolve`:
+   * описания собираются один раз на ответ в `property_descriptions`.
+   */
+  rowDescriptions: boolean;
+  /**
+   * Готовый реестровый справочник (resolve читает его один раз на пачку
+   * карточек). Не передан — функция дочитывает нужные id сама.
+   */
+  registry?: ReadonlyMap<string, NetworkProperty>;
+}
+
+/**
+ * Строки свойств компактной карточки MCP (0.17.2, требования c0f922a7 и
+ * 75a47975). Отдельный MCP-строитель: REST-проекции и карточка GUI остаются
+ * прежними (K5) — {@link getPropertyValuesResolved} не меняется, функция лишь
+ * проектирует его строки.
+ *
+ * Правила:
+ *   * одна строка на ИМЯ свойства-связи: прямое и обратное имена пары —
+ *     разные строки, а строки одного имени (симметричные направления,
+ *     типовая и внетиповая проекции) схлопываются;
+ *   * `count` — живые рёбра своего свойства; у симметричного — уникальные цели
+ *     (мысли на другом конце), рядом `symmetric: true`;
+ *   * `outside_type` строки-схлопывания — `false`, если свойство привязано
+ *     к типу мысли хотя бы одной из строк;
+ *   * `description` (только `get`) — первое предложение описания РЕЕСТРА;
+ *     описания нет — поля нет;
+ *   * служебные поля строк не пишутся (набор — `COMPACT_PROPERTY_ROW_KEYS`
+ *     в `response-projection.ts`);
+ *   * порядок — как у полной карточки: строка схлопывания встаёт на место
+ *     первого вхождения.
+ */
+export function toCompactCardProperties(
+  ndb: NetworkDb,
+  thoughtId: string,
+  rows: ReadonlyArray<ResolvedPropertyValue | ResolvedLinkProperty>,
+  options: CompactCardPropertiesOptions,
+): CompactCardPropertyRow[] {
+  const registry =
+    options.registry ??
+    getRegistryPropertiesById(
+      ndb,
+      rows.map((row) => row.property_id),
+    );
+  const descriptionOf = (propertyId: string): string | null =>
+    options.rowDescriptions
+      ? firstSentence(registry.get(propertyId)?.description)
+      : null;
+
+  // Группы строк-связей по имени: одна строка на имя.
+  const linkGroups = new Map<string, ResolvedLinkProperty[]>();
+  for (const row of rows) {
+    if (!isResolvedLinkProperty(row)) continue;
+    const group = linkGroups.get(row.property_name);
+    if (group === undefined) linkGroups.set(row.property_name, [row]);
+    else group.push(row);
+  }
+
+  const out: CompactCardPropertyRow[] = [];
+  const emitted = new Set<string>();
+  for (const row of rows) {
+    if (!isResolvedLinkProperty(row)) {
+      const description = descriptionOf(row.property_id);
+      out.push({
+        property_id: row.property_id,
+        property_name: row.property_name,
+        value_type: row.value_type as CompactScalarPropertyRow['value_type'],
+        value: row.value,
+        outside_type: row.outside_type,
+        ...(description !== null ? { description } : {}),
+      });
+      continue;
+    }
+    if (emitted.has(row.property_name)) continue;
+    emitted.add(row.property_name);
+    const group = linkGroups.get(row.property_name)!;
+    const first = group[0]!;
+    // Симметричность — по именам типа связи (как у витрины значений,
+    // `resolveUsageProperty`): прямое и обратное имена совпадают. У
+    // структурного свойства типа связи нет — симметрии нет.
+    const linkType = first.link_type_id === null ? null : getLinkType(ndb, first.link_type_id);
+    const symmetric = linkType !== null && linkType.name_forward === linkType.name_reverse;
+    const count = symmetric
+      ? countSymmetricTargets(ndb, thoughtId, first.link_type_id)
+      : group.reduce((sum, item) => sum + item.count, 0);
+    const description = descriptionOf(first.property_id);
+    out.push({
+      property_id: first.property_id,
+      property_name: first.property_name,
+      value_type: 'link',
+      count,
+      outside_type: group.every((item) => item.outside_type),
+      ...(symmetric ? { symmetric: true as const } : {}),
+      ...(description !== null ? { description } : {}),
+    });
+  }
+  return out;
+}
+
+/**
  * Reverse lookup использования мысли (docs/03-server-api.md §9.1): мысли,
  * ссылающиеся на `thoughtId` через ВСЕ формальные свойства-связи реестра
  * (c0a2a2e6; флаг `blocks_target_deletion` на «Использование» не влияет —
@@ -4756,6 +5852,335 @@ export function findThoughtUsage(ndb: NetworkDb, thoughtId: string): ThoughtUsag
   // (с полем holding_layers)»). Функция слоёв уже есть и используется
   // deletion-check — панель использования получает их тем же вызовом.
   return { total, groups, holding_layers: listThoughtHoldingLayers(ndb, thoughtId) };
+}
+
+// ===========================================================================
+// Витрина значений одного свойства-связи (0.17.2, задача efb6feea)
+// ===========================================================================
+
+/** Тристоронний отбор ребра витрины значений: `true` / `false` / `any`. */
+export type UsageEdgeStateFilter = 'true' | 'false' | 'any';
+
+/**
+ * Параметры выборки витрины значений одного свойства-связи (карточка операции
+ * 8d542aba, требование 1f4190ca). Отборы комбинируются по AND; состояние
+ * ЦЕЛИ (`active`/`marked_for_deletion` строки) не фильтруется — отборы
+ * `active`/`trashed` относятся к РЕБРУ значения (K7, требование b8a86d52).
+ */
+export interface ThoughtUsageValuesParams {
+  /** Мысль-якорь, для которой раскрывается свойство. */
+  thoughtId: string;
+  /** Имя любой стороны пары или `property_id` (каноническая сторона). */
+  property: string;
+  /** Набор id значений (до 200 у фасада). */
+  valueIds?: readonly string[];
+  /** Типы значений вместе с подчинёнными (имена уже разрешены фасадом). */
+  typeIds?: readonly string[];
+  /** Мини-синтаксис §6.10 по НАЗВАНИЮ значения, не по синонимам. */
+  keywords?: string;
+  /** Актуальность ребра (`link_active`); умолчание витрины — `true`. */
+  active?: UsageEdgeStateFilter;
+  /** Корзина ребра (`link_marked_for_deletion`); умолчание — `false`. */
+  trashed?: UsageEdgeStateFilter;
+  /** Размер страницы (1..200; умолчание фасада — 20). */
+  limit: number;
+  /** Сдвиг страницы (0..). */
+  offset: number;
+}
+
+/**
+ * Строка витрины значений (требование e12bc8ee): `thought_id`/`title`/
+ * `type_id` — адрес и название значения; `active`/`marked_for_deletion` —
+ * состояние МЫСЛИ-ЦЕЛИ; `link_id` — показанное ребро; `comment_id` — id
+ * ТОЛЬКО постоянного комментария этого ребра (`null` — комментария нет;
+ * фолбэк на встречное ребро отменён ревизией 15.12.2026).
+ */
+export interface ThoughtUsageValueRow {
+  thought_id: string;
+  title: string;
+  type_id: string | null;
+  active: boolean;
+  marked_for_deletion: boolean;
+  link_id: string;
+  comment_id: string | null;
+}
+
+/** Страница витрины: строки и общее число значений под отбор. */
+export interface ThoughtUsageValuesPage {
+  values: ThoughtUsageValueRow[];
+  total: number;
+}
+
+/**
+ * Разрешённое свойство витрины: реестровая строка и сторона чтения у якоря.
+ * `link_type_id: null` — легаси-свойство-связь без типа связи: витрина пуста
+ * (ребра такой пары не адресуются, ревизия 15.12.2026).
+ */
+export interface ResolvedUsageProperty {
+  property_id: string;
+  link_type_id: string | null;
+  /** Сторона КАНОНИЧЕСКОЙ строки у якоря: `out` — якорь источник. */
+  direction: LinkPropertyDirection;
+  /** Симметричное свойство: обе стороны, одна строка на уникальную цель. */
+  symmetric: boolean;
+}
+
+/**
+ * Реестровая строка свойства по адресу витрины: `property_id` (точный id)
+ * либо имя ЛЮБОЙ стороны пары (требование 4c9ed45a). Несуществующее имя —
+ * `NOT_FOUND`; одно имя у РАЗНЫХ свойств — `VALIDATION_ERROR` с перечнем
+ * кандидатов (`property_id` и сторона) — по имени сторону не выбрать.
+ */
+function resolveUsagePropertyRow(ndb: NetworkDb, property: string): NetworkProperty {
+  const byId = getNetworkProperty(ndb, property);
+  if (byId !== null) return byId;
+  const candidates = findNetworkPropertiesByName(ndb, property);
+  if (candidates.length === 0) {
+    throw new EtnError('NOT_FOUND', `property "${property}" not found`, {
+      field: 'property',
+      name: property,
+    });
+  }
+  if (candidates.length === 1) return candidates[0]!;
+  const key = typeNameKey(property);
+  throw new EtnError(
+    'VALIDATION_ERROR',
+    `Property name "${property}" is ambiguous: it names several network properties — specify property_id.`,
+    {
+      field: 'property',
+      name: property,
+      candidates: candidates.map((candidate) => {
+        const pair =
+          candidate.value_type === 'link'
+            ? linkPropertyPairNames(ndb, candidate.config)
+            : null;
+        const side: LinkPropertySide | null =
+          pair === null || pair.symmetric
+            ? null
+            : typeNameKey(pair.name_forward) === key
+              ? 'source'
+              : 'target';
+        return { property_id: candidate.id, name: candidate.name, side };
+      }),
+    },
+  );
+}
+
+/**
+ * Разрешить адрес свойства витрины (имя любой стороны пары или
+ * `property_id`) и сторону чтения у конкретного якоря.
+ *
+ * Сторона: имя пары адресует свою сторону (`name_forward` → `out`,
+ * `name_reverse` → `in`); `property_id` — каноническую: привязка свойства в
+ * цепочке типа якоря, иначе `config.direction` (та же точка интерпретации,
+ * что у чтения карточки, — {@link resolveOwnerBindingSide}). Симметричное
+ * имя адресует обе стороны и неоднозначным не считается; `symmetric: true`
+ * говорит выборке схлопывать рёбра в одну строку на уникальную цель.
+ *
+ * Скалярное свойство и структурные «Родители»/«Потомки» — `VALIDATION_ERROR`
+ * (проверка ДО выборки: у них нет витрины значений).
+ */
+export function resolveUsageProperty(
+  ndb: NetworkDb,
+  input: { anchorId: string; property: string },
+): ResolvedUsageProperty {
+  const prop = resolveUsagePropertyRow(ndb, input.property);
+  if (prop.value_type !== 'link') {
+    throw new EtnError(
+      'VALIDATION_ERROR',
+      `property "${prop.name}" is not a link property: the value view shows link properties only`,
+      {
+        field: 'property',
+        property_id: prop.id,
+        name: prop.name,
+        value_type: prop.value_type,
+      },
+    );
+  }
+  const config = prop.config ?? null;
+  if (isStructuralLinkProperty(config)) {
+    throw new EtnError(
+      'VALIDATION_ERROR',
+      `structural property "${prop.name}" has no value view — read it via etn.thoughts.neighbors/query`,
+      { field: 'property', property_id: prop.id, name: prop.name, structural: true },
+    );
+  }
+  const key = typeNameKey(input.property);
+  const pair = linkPropertyPairNames(ndb, config);
+  let direction: LinkPropertyDirection | null = null;
+  if (pair !== null && !pair.symmetric) {
+    if (typeNameKey(pair.name_forward) === key) direction = 'out';
+    else if (typeNameKey(pair.name_reverse) === key) direction = 'in';
+  }
+  if (direction === null) {
+    direction = linkPropertyDirection(
+      config,
+      resolveOwnerBindingSide(ndb, input.anchorId, prop.id),
+    );
+  }
+  return {
+    property_id: prop.id,
+    link_type_id: linkPropertyLinkTypeId(config),
+    direction,
+    symmetric: pair?.symmetric ?? false,
+  };
+}
+
+/**
+ * Витрина значений одного свойства-связи мысли-якоря (MCP
+ * `etn.thoughts.usage`; карточка операции 8d542aba). Пришла на место прежнего
+ * ответа «кто ссылается на мысль» — REST-ответ использования мысли и
+ * MCP-ресурс `usage` продолжают читать {@link findThoughtUsage}, эта выборка
+ * живёт рядом (границы владения — ревизия 15.12.2026).
+ *
+ * Семантика:
+ *   * несимметричное свойство — одна строка на ребро названной стороны
+ *     (направление у якоря задаёт {@link resolveUsageProperty});
+ *   * симметричное — одна строка на УНИКАЛЬНУЮ цель: показанное ребро —
+ *     исходящее от якоря, при отсутствии — встречное с наименьшим `link_id`;
+ *     отборы `active`/`trashed` применяются к показанному ребру, встречное на
+ *     отбор не влияет;
+ *   * `total` — COUNT по тем же условиям, что выборка, и в одной транзакции
+ *     с ней: число и страница считаются по одному снимку (равенство счётчику
+ *     строки карточки при умолчаниях — требование b8a86d52);
+ *   * порядок — название без учёта регистра, `thought_id`, `link_id`:
+ *     третий ключ обязателен, параллельные рёбра дают одинаковые название и
+ *     `thought_id`, и без него страница «плывёт»;
+ *   * `comment_id` — постоянный комментарий только показанного ребра.
+ */
+export function findThoughtUsageValues(
+  ndb: NetworkDb,
+  params: ThoughtUsageValuesParams,
+): ThoughtUsageValuesPage {
+  const resolved = resolveUsageProperty(ndb, {
+    anchorId: params.thoughtId,
+    property: params.property,
+  });
+  if (resolved.link_type_id === null) return { values: [], total: 0 };
+
+  const active = params.active ?? 'true';
+  const trashed = params.trashed ?? 'false';
+  const edgeActive = resolved.symmetric ? 's.link_active' : 'l.active';
+  const edgeTrashed = resolved.symmetric ? 's.link_trashed' : 'l.marked_for_deletion';
+  const linkIdColumn = resolved.symmetric ? 's.link_id' : 'l.id';
+
+  const filters: string[] = [];
+  const filterArgs: unknown[] = [];
+  if (params.valueIds !== undefined && params.valueIds.length > 0) {
+    filters.push(`t.id IN (${params.valueIds.map(() => '?').join(', ')})`);
+    filterArgs.push(...params.valueIds);
+  }
+  if (params.typeIds !== undefined && params.typeIds.length > 0) {
+    const expanded = expandTypeIdsToSubtree(ndb, 'thought_types', params.typeIds);
+    filters.push(`t.type_id IN (${expanded.map(() => '?').join(', ')})`);
+    filterArgs.push(...expanded);
+  }
+  // `keywords` — мини-синтаксис §6.10 по названию значения: слова AND,
+  // `-слово` — исключение, `*` — подстановка; синонимы не читаются.
+  const { include, exclude } = parseFilterKeywords(params.keywords ?? '');
+  for (const word of include) {
+    filters.push("t.title_norm LIKE ? ESCAPE '\\'");
+    filterArgs.push(buildLikePattern(word.normalize('NFC').toLowerCase()));
+  }
+  for (const word of exclude) {
+    filters.push("NOT (t.title_norm LIKE ? ESCAPE '\\')");
+    filterArgs.push(buildLikePattern(word.normalize('NFC').toLowerCase()));
+  }
+  if (active !== 'any') filters.push(`${edgeActive} = ${active === 'true' ? 1 : 0}`);
+  if (trashed !== 'any') filters.push(`${edgeTrashed} = ${trashed === 'true' ? 1 : 0}`);
+
+  // Схлопывание симметричного свойства: `rn = 1` — показанное ребро цели.
+  const symmetricCte = resolved.symmetric
+    ? `WITH edges AS (
+         SELECT l.id AS link_id, l.active AS link_active,
+                l.marked_for_deletion AS link_trashed,
+                CASE WHEN l.source_id = ? THEN l.target_id ELSE l.source_id END AS other_id,
+                CASE WHEN l.source_id = ? THEN 0 ELSE 1 END AS dir_rank
+           FROM links_v l
+          WHERE l.type_id = ? AND (l.source_id = ? OR l.target_id = ?)
+       ),
+       shown AS (
+         SELECT e.link_id, e.link_active, e.link_trashed, e.other_id,
+                ROW_NUMBER() OVER (
+                  PARTITION BY e.other_id ORDER BY e.dir_rank ASC, e.link_id ASC
+                ) AS rn
+           FROM edges e
+       )`
+    : '';
+  const cteArgs = resolved.symmetric
+    ? [
+        params.thoughtId,
+        params.thoughtId,
+        resolved.link_type_id,
+        params.thoughtId,
+        params.thoughtId,
+      ]
+    : [];
+  const from = resolved.symmetric
+    ? 'FROM shown s JOIN thoughts_v t ON t.id = s.other_id'
+    : `FROM links_v l
+       JOIN thoughts_v t ON t.id = l.${resolved.direction === 'out' ? 'target_id' : 'source_id'}`;
+  // Ребро названной стороны: у несимметричного якорь — источник (`out`) или
+  // цель (`in`); у симметричного роль играет показанное ребро цели.
+  const anchorFilters = resolved.symmetric
+    ? ['s.rn = 1']
+    : [`l.${resolved.direction === 'out' ? 'source_id' : 'target_id'} = ?`, 'l.type_id = ?'];
+  const anchorArgs = resolved.symmetric ? [] : [params.thoughtId, resolved.link_type_id];
+  const where = [...anchorFilters, ...filters];
+  const whereArgs = [...anchorArgs, ...filterArgs];
+
+  // COUNT и страница — по одному снимку (замечание независимой проверки
+  // 15.12.2026): без общей транзакции конкурентная запись между запросами
+  // развела бы `total`/`has_more`/`next_offset` с содержимым страницы.
+  // `ndb.transaction` — deferred-транзакция: первый SELECT фиксирует
+  // read-снимок WAL, второй читает то же состояние; конверт, поведение и
+  // порядок не меняются.
+  const { total, rows } = ndb.transaction(() => {
+    const countRow = ndb
+      .prepare(`${symmetricCte} SELECT COUNT(*) AS total ${from} WHERE ${where.join(' AND ')}`)
+      .get(...cteArgs, ...whereArgs) as { total: number } | undefined;
+
+    const pageRows = ndb
+      .prepare(
+        `${symmetricCte}
+         SELECT t.id AS thought_id, t.title AS title, t.type_id AS type_id,
+                t.active AS active, t.marked_for_deletion AS marked_for_deletion,
+                ${linkIdColumn} AS link_id
+           ${from}
+          WHERE ${where.join(' AND ')}
+          ORDER BY t.title_norm, t.id, ${linkIdColumn}
+          LIMIT ? OFFSET ?`,
+      )
+      .all(...cteArgs, ...whereArgs, params.limit, params.offset) as Array<{
+      thought_id: string;
+      title: string;
+      type_id: string | null;
+      active: number;
+      marked_for_deletion: number;
+      link_id: string;
+    }>;
+
+    return { total: countRow?.total ?? 0, rows: pageRows };
+  });
+
+  // Адреса комментариев — один агрегирующий запрос на страницу (общий
+  // помощник с `neighbors`/`subgraph`, требование efaa94f4).
+  const commentIds = getLinkPermanentCommentIds(
+    ndb,
+    rows.map((row) => row.link_id),
+  );
+  return {
+    total,
+    values: rows.map((row) => ({
+      thought_id: row.thought_id,
+      title: row.title,
+      type_id: row.type_id,
+      active: row.active === 1,
+      marked_for_deletion: row.marked_for_deletion === 1,
+      link_id: row.link_id,
+      comment_id: commentIds.get(row.link_id) ?? null,
+    })),
+  };
 }
 
 /**
@@ -5239,9 +6664,10 @@ function validatePublicationRefTarget(ndb: NetworkDb, prop: PropertyLike, id: st
  * недопустим (422).
  *
  * Throws:
- *   * `NOT_FOUND` (404) if the owner is missing;
  *   * `VALIDATION_ERROR` (422) if the property is absent from the registry
- *     (for thoughts) or the value does not match `value_type`.
+ *     (for thoughts) or the value does not match `value_type`;
+ *   * `NOT_FOUND` (404) if the owner is missing — свойство резолвится первым,
+ *     владелец проверяется в общей ветке записи (`attachedPropertyIds`).
  */
 export function setPropertyValue(
   ndb: NetworkDb,
@@ -5259,15 +6685,11 @@ export function setPropertyValue(
     });
   }
   return ndb.transaction(() => {
-    // Ensure the owner exists (attachedPropertyIds re-reads it too, but the
-    // 404 there must not precede property resolution errors in tests).
-    const owner = ndb.prepare(`SELECT 1 FROM ${ownerTable(ownerType)} WHERE id = ?`).get(ownerId);
-    if (!owner) {
-      throw new EtnError('NOT_FOUND', `${ownerType} ${ownerId} not found`, {
-        entity: ownerType,
-        id: ownerId,
-      });
-    }
+    // Порядок фиксирован контрактом, а не тестами (аудит 12.12.2026): сначала
+    // резолв свойства. Владельца проверяет единственное место —
+    // `attachedPropertyIds` в общей ветке записи (для владельца-ребра — та же
+    // проверка через его тип), поэтому отдельного 404-стража здесь нет и
+    // порядок ошибок не подгоняется под ожидания тестов.
     const prop = resolveDefinition(ndb, ownerType, ownerId, key, side);
     if (!prop) {
       // 0.14.1: единственный 422 записи — свойство отсутствует в справочнике
@@ -5301,9 +6723,6 @@ export function setPropertyValue(
       { key },
       actorUserId,
       prop.direction,
-      // Типовой ключ (эффективный набор типа владельца): ограничение цели по
-      // привязке стороны записи действует и при явном `side` (d9bc6012).
-      prop.typedKey,
       crossNetworkAccess,
     );
   });
@@ -5370,7 +6789,6 @@ function setPropertyValueForProperty(
   errKey: { key: string },
   actorUserId: string,
   nameDirection: LinkPropertyDirection | null = null,
-  typedKey = false,
   crossNetworkAccess?: CrossNetworkAccessContext,
 ): PropertyValue {
   // 0.14.1 (ADR cb95fb4e): у владельца-мысли привязка свойства к типу НЕ
@@ -5397,7 +6815,6 @@ function setPropertyValueForProperty(
       normalizeLinkTargets(ndb, value, errKey.key),
       actorUserId,
       nameDirection,
-      typedKey,
     );
     touchOwner(ndb, ownerType, ownerId, actorUserId);
     const nowMs = Date.now();
@@ -5600,9 +7017,6 @@ export function setPropertyValueById(
       { key: registryProp.name },
       actorUserId,
       null,
-      // Значение пришло из эффективного набора типа (дефолт привязки) —
-      // ограничение цели по привязке сохраняется, как и до 0.14.1.
-      true,
       crossNetworkAccess,
     );
   });
@@ -5660,12 +7074,16 @@ function parseStoredCrossNetworkAddresses(raw: string): string[] {
 
 /**
  * Добавить одну цель в набор свойства-связи (операция `add`, 0.8.1): идемпотентно
- * (живое ребро уже есть — no-op), принимает необязательный комментарий «зачем
- * именно эта ссылка». Один вызов, без чтения текущего набора.
+ * (живое ребро уже есть — no-op). Один вызов, без чтения текущего набора.
  *
- * `warnings` в результате (требование 822a9149) — предупреждения записи
- * комментария ребра: перезапись теряет живые трансклюзии (в т.ч. при `add` на
- * ЖИВОМ ребре с новым `comment`).
+ * Комментарий ребра этим путём не пишется (задача 74e94948, решение предполёта
+ * 14.12.2026): параметр `comment` снят, запись комментария — отдельный шаг.
+ * Поэтому `warnings` у ответа нет: перезапись комментария происходит не здесь.
+ *
+ * `side` — только технический адрес при совпадении display-имён РАЗНЫХ свойств
+ * (требование ce82641f): направление им не выбирается, у однозначного имени он
+ * отвергается. Владелец адресуется идентификатором: его отсутствие — `NOT_FOUND`
+ * до резолва определения, без ребра, события и аудита (ошибка 4d522a2e).
  */
 export function addLinkPropertyValue(
   ndb: NetworkDb,
@@ -5673,10 +7091,9 @@ export function addLinkPropertyValue(
   ownerId: string,
   key: string,
   targetId: string,
-  comment: string | null,
   actorUserId: string,
   side: LinkPropertySide | null = null,
-): { link_id: string; created: boolean; warnings: MutationWarning[] } {
+): { link_id: string; created: boolean; restored: boolean } {
   if (ownerType !== 'thought') {
     throw new EtnError('VALIDATION_ERROR', "link properties are filled on thoughts only", {
       owner_type: ownerType,
@@ -5684,7 +7101,23 @@ export function addLinkPropertyValue(
     });
   }
   return ndb.transaction(() => {
-    const prop = resolveDefinition(ndb, ownerType, ownerId, key, side);
+    // Владелец — мысль (выше): без него ребро было бы сиротским, а событие и
+    // аудит описывали бы несуществующую карточку (ошибка 4d522a2e). Проверка —
+    // ДО резолва определения: иначе ненайденный владелец молча получает
+    // корневой тип (resolveDefinition) и запись проходит.
+    if (ndb.prepare('SELECT id FROM thoughts_v WHERE id = ?').get(ownerId) === undefined) {
+      throw new EtnError('NOT_FOUND', `thought ${ownerId} not found`, {
+        entity: 'thought',
+        id: ownerId,
+      });
+    }
+    // Без `side` симметричное имя неоднозначно по стороне, но сторона значению
+    // и не нужна: одна связь читается с любой стороны (требование 876a59ac).
+    // `side` — адрес свойства при коллизии имён, а не выбор направления.
+    const prop = resolveDefinition(ndb, ownerType, ownerId, key, side, {
+      allowAmbiguousLink: side === null,
+      sideAddressOnly: true,
+    });
     if (!prop || prop.value_type !== 'link') {
       if (prop === null) {
         throw new EtnError(
@@ -5699,45 +7132,43 @@ export function addLinkPropertyValue(
         key,
       });
     }
-    // Короткий id цели → полный (ошибка 68802297): иначе `existing` и
-    // addLinkPropertyTarget ищут живое ребро по усечённому id и его не находят.
+    // Короткий id цели → полный (ошибка 68802297): иначе `addLinkPropertyTarget`
+    // ищет живое ребро по усечённому id и его не находит.
     targetId = resolveTargetThoughtId(ndb, targetId);
-    const existing = listLiveLinkTargets(
-      ndb,
-      ownerId,
-      linkPropertyLinkTypeId(prop.config),
-      // Направление — из display-имени/side (0.14.1), иначе сторона привязки
-      // владельца (0.8.2, ошибка c67676f3).
-      prop.direction ??
-        linkPropertyDirection(prop.config, resolveOwnerBindingSide(ndb, ownerId, prop.id)),
-    ).get(targetId);
-    const warnings: MutationWarning[] = [];
-    const id = addLinkPropertyTarget(
+    const written = addLinkPropertyTarget(
       ndb,
       ownerId,
       prop,
       targetId,
-      comment,
       actorUserId,
-      warnings,
       prop.direction,
-      prop.typedKey,
     );
-    touchOwner(ndb, ownerType, ownerId, actorUserId);
-    return { link_id: id, created: existing === undefined, warnings };
+    // Живое ребро — no-op: данные не менялись, `updated_at` владельца не двигаем
+    // (ревизия 14.12.2026). Аудит и журнал у такого вызова тоже не пишутся.
+    if (written.created || written.restored) {
+      touchOwner(ndb, ownerType, ownerId, actorUserId);
+    }
+    return {
+      link_id: written.linkId,
+      created: written.created,
+      restored: written.restored,
+    };
   });
 }
 
 /**
  * Убрать одну цель из набора свойства-связи (операция `remove`, 0.8.1): помечает
- * ребро в корзину (комментарий не теряется). Отсутствующее ребро — no-op
- * (`link_id: null`).
+ * ребро в корзину или удаляет физически (комментарий не теряется только у
+ * корзины). Отсутствующее ребро — no-op (`link_id: null`).
  *
- * `side` (0.14.1, правка по верификации Z1) — необязательный адрес стороны:
- * нужен только когда ОДНА И ТА ЖЕ цель соединена с владельцем рёбрами обеих
- * сторон симметричного типа. Без `side` направление ищется по живому ребру к
- * конкретной цели (owner→target однозначно задаёт направление) — до 0.14.1
- * `properties.remove` работал именно так.
+ * `side` — только технический адрес при совпадении display-имён РАЗНЫХ свойств
+ * (требование ce82641f): направление им не выбирается. У однозначного имени
+ * `side` отвергается; у симметричного свойства стороны нет и без коллизии он
+ * не нужен (ревизия 14.12.2026).
+ *
+ * Для симметричного свойства снимаются ОБА встречных ребра между парой
+ * (требование 876a59ac) — независимо от `side`; запись `removed[]` одна,
+ * `link_id` исходящего ребра владельца, если оно было, иначе входящего.
  *
  * `removals` — все снятые строки: живой дубль тройки в разных слоях снимается
  * целиком (ошибка 374c9776), и фасады публикуют событие по каждой строке;
@@ -5765,9 +7196,10 @@ export function removeLinkPropertyValue(
   }
   return ndb.transaction(() => {
     // Симметричное имя при обеих живых сторонах не должно отказывать `remove`:
-    // конкретную сторону задаёт ребро к цели (или явный `side`).
+    // стороны у значения нет, снимаются оба встречных ребра (876a59ac).
     const prop = resolveDefinition(ndb, ownerType, ownerId, key, side, {
       allowAmbiguousLink: true,
+      sideAddressOnly: true,
     });
     if (!prop || prop.value_type !== 'link') {
       if (prop === null) {
@@ -5786,40 +7218,20 @@ export function removeLinkPropertyValue(
     // Короткий id цели → полный (ошибка 68802297): иначе живое ребро по
     // усечённому id не находится и `remove` молча ничего не делает.
     targetId = resolveTargetThoughtId(ndb, targetId);
-    const linkTypeId = linkPropertyLinkTypeId(prop.config);
-    let direction: LinkPropertyDirection | null = prop.direction;
-    if (direction === null) {
-      // Имя неоднозначно (обе стороны живы) и side не задан: направление
-      // задаёт ребро к КОНКРЕТНОЙ цели.
-      const outLive = listLiveLinkTargets(ndb, ownerId, linkTypeId, 'out').has(targetId);
-      const inLive = listLiveLinkTargets(ndb, ownerId, linkTypeId, 'in').has(targetId);
-      if (outLive && inLive) {
-        throw new EtnError(
-          'VALIDATION_ERROR',
-          `the target has edges on both sides of property "${key}" — specify side`,
-          { field: 'side', key, target: targetId, allowed: LINK_PROPERTY_SIDES },
-        );
-      }
-      if (!outLive && !inLive) {
-        return { link_id: null, action: null, link: null, removals: [] };
-      }
-      direction = outLive ? 'out' : 'in';
-    }
-    const removals = removeLinkPropertyTarget(
+    const outcome = removeLinkPropertyTarget(
       ndb,
       ownerId,
       prop,
       targetId,
       actorUserId,
-      direction,
+      prop.direction,
     );
-    if (removals.length > 0) touchOwner(ndb, ownerType, ownerId, actorUserId);
-    const primary = removals[0] ?? null;
+    if (outcome.removals.length > 0) touchOwner(ndb, ownerType, ownerId, actorUserId);
     return {
-      link_id: primary?.link_id ?? null,
-      action: primary?.action ?? null,
-      link: primary?.link ?? null,
-      removals,
+      link_id: outcome.link_id,
+      action: outcome.action,
+      link: outcome.removals[0]?.link ?? null,
+      removals: outcome.removals,
     };
   });
 }
@@ -5920,6 +7332,13 @@ export function deletePropertyValue(
   key: string,
   actorUserId: string,
   side: LinkPropertySide | null = null,
+  /**
+   * MCP-путь `etn.ops properties.remove`: `side` — только технический адрес
+   * коллизии display-имён разных свойств (требование ce82641f). REST
+   * `DELETE …/properties/{key}` опцию не передаёт — там `side` остаётся
+   * адресом записи стороны.
+   */
+  options: { sideAddressOnly?: boolean } = {},
 ): {
   property_id: string;
   deleted: boolean;
@@ -5933,7 +7352,16 @@ export function deletePropertyValue(
     });
   }
   return ndb.transaction(() => {
-    const prop = resolveDefinition(ndb, ownerType, ownerId, key, side);
+    // MCP-путь `properties.remove` (sideAddressOnly): `side` — только адрес
+    // коллизии display-имён РАЗНЫХ свойств (ce82641f), направление им не
+    // выбирается. Поэтому неоднозначность симметричного имени здесь
+    // разрешается вызывающим: значение снимается целиком (876a59ac). REST
+    // DELETE сохраняет прежнее поведение.
+    const mcpSideAddressOnly = options.sideAddressOnly === true;
+    const prop = resolveDefinition(ndb, ownerType, ownerId, key, side, {
+      sideAddressOnly: mcpSideAddressOnly,
+      allowAmbiguousLink: mcpSideAddressOnly,
+    });
     if (!prop) {
       // 0.14.1: у владельца-мысли отсутствие свойства в справочнике — 422;
       // у владельца-ребра контракт не меняется (404).
@@ -5969,49 +7397,56 @@ export function deletePropertyValue(
         });
       }
       const cfg = prop.config ?? {};
-      const direction =
-        prop.direction ?? linkPropertyDirection(cfg, resolveOwnerBindingSide(ndb, ownerId, prop.id));
-      const existing = listLiveLinkTargets(
-        ndb,
-        ownerId,
-        linkPropertyLinkTypeId(cfg),
-        direction,
+      const linkTypeId = linkPropertyLinkTypeId(cfg);
+      // Направления снятия. MCP-путь снимает значение ЦЕЛИКОМ — обе встречные
+      // стороны: у симметричного свойства стороны нет (876a59ac), а `side`
+      // лишь выбрал свойство при коллизии имён (ce82641f). REST DELETE
+      // сохраняет прежнюю одностороннюю семантику `side`/привязки.
+      const directions: LinkPropertyDirection[] = mcpSideAddressOnly
+        ? ['out', 'in']
+        : [resolveWriteDirection(ndb, ownerId, prop, prop.direction)];
+      const liveCount = directions.reduce(
+        (count, direction) =>
+          count + listLiveLinkTargets(ndb, ownerId, linkTypeId, direction).size,
+        0,
       );
-      // Сверка с фактическим направлением (0.14.1): удаление/очистка указанной
-      // стороны при пустой указанной и живой противоположной — 422. Запись
-      // такой сверки не делает — она вправе создать отсутствующую сторону.
-      const oppositeDirection: LinkPropertyDirection = direction === 'out' ? 'in' : 'out';
-      const opposite = listLiveLinkTargets(
-        ndb,
-        ownerId,
-        linkPropertyLinkTypeId(cfg),
-        oppositeDirection,
-      );
-      if (side !== null && existing.size === 0 && opposite.size > 0) {
-        throw new EtnError(
-          'VALIDATION_ERROR',
-          `side "${side}" does not match the actual edge direction of property "${key}"`,
-          {
-            field: 'side',
-            reason: PROPERTY_SIDE_ERROR_REASON.mismatch,
-            key,
-            side,
-            actual_side: sideFromDirection(oppositeDirection),
-          },
-        );
+      // Сверка с фактическим направлением (0.14.1, только REST): удаление/очистка
+      // указанной стороны при пустой указанной и живой противоположной — 422.
+      // На MCP `side` — адрес свойства, а не направление, поэтому сверки нет.
+      if (!mcpSideAddressOnly && side !== null && liveCount === 0) {
+        const oppositeDirection: LinkPropertyDirection =
+          directions[0] === 'out' ? 'in' : 'out';
+        const opposite = listLiveLinkTargets(ndb, ownerId, linkTypeId, oppositeDirection);
+        if (opposite.size > 0) {
+          throw new EtnError(
+            'VALIDATION_ERROR',
+            `side "${side}" does not match the actual edge direction of property "${key}"`,
+            {
+              field: 'side',
+              reason: PROPERTY_SIDE_ERROR_REASON.mismatch,
+              key,
+              side,
+              actual_side: sideFromDirection(oppositeDirection),
+            },
+          );
+        }
       }
-      if (existing.size === 0) {
+      if (liveCount === 0) {
         // Ничего не снято — идемпотентный no-op (ошибка cefb4db0).
         return { property_id: prop.id, deleted: false };
       }
-      const { removals } = setLinkPropertyTargets(
-        ndb,
-        ownerId,
-        prop,
-        [],
-        actorUserId,
-        prop.direction,
-      );
+      const removals: LinkRemoval[] = [];
+      for (const direction of directions) {
+        const removed = setLinkPropertyTargets(
+          ndb,
+          ownerId,
+          prop,
+          [],
+          actorUserId,
+          direction,
+        );
+        removals.push(...removed.removals);
+      }
       touchOwner(ndb, ownerType, ownerId, actorUserId);
       return {
         property_id: prop.id,

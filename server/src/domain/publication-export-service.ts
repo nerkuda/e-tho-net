@@ -38,6 +38,7 @@ import {
 } from '@etn/shared';
 import {
   buildToc,
+  codeRanges,
   renderPublicationFragment,
   renderPublicationMarkdownFragment,
   shortId,
@@ -46,7 +47,11 @@ import {
 
 import type { NetworkDb } from '../db/network-db.js';
 import { logger } from '../logger.js';
-import { getAttachment } from './attachment-service.js';
+import {
+  getAttachment,
+  isPathParentInsideDir,
+  resolveStoredAttachmentPathInside,
+} from './attachment-service.js';
 import { getPublication, listPublications } from './publication-service.js';
 import {
   buildPublicationExportDocument,
@@ -436,25 +441,55 @@ function resolveEtnimgPath(ndb: NetworkDb, href: string): EtnimgResolution {
   return { absPath: abs };
 }
 
-/** Normalized absolute path for containment checks (case-folded on Windows). */
-function normalizeForCompare(abs: string): string {
-  const normalized = path.resolve(abs).replace(/\\/g, '/');
-  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+/**
+ * РЕАЛЬНЫЙ путь серверного файла-ассета либо `null`: реальный путь обязан
+ * лежать внутри реального каталога вложений сети (единое правило
+ * {@link resolveStoredAttachmentPathInside}, ошибка 378341fd). Символьная
+ * ссылка или junction наружу раскрывается и отвергается; на Windows сравнение
+ * регистронезависимо (внутри помощника). Возвращается реальный путь — чтение
+ * идёт по нему, а не по исходной ссылке.
+ */
+function storedAttachmentPath(dir: string, abs: string): string | null {
+  // Вход резолвится как прежде (`normalizeForCompare` делал `path.resolve`):
+  // сеть с in-memory БД хранит путь вложения относительно CWD.
+  return resolveStoredAttachmentPathInside(dir, path.resolve(abs));
 }
 
-/** True when `abs` lives inside the network's attachments directory. */
-function isInsideAttachments(dir: string, abs: string): boolean {
-  const root = normalizeForCompare(dir);
-  const target = normalizeForCompare(abs);
-  return target === root || target.startsWith(`${root}/`);
+/**
+ * Причина отказа для пути, который не раскрылся в реальный путь каталога:
+ * отсутствующий файл ВНУТРИ каталога (родитель раскрывается внутрь) — прежний
+ * `file_missing`; всё остальное, включая ссылку наружу, — `outside_attachments`.
+ */
+function unavailableReason(dir: string, abs: string): 'file_missing' | 'outside_attachments' {
+  return !existsSync(abs) && isPathParentInsideDir(dir, path.resolve(abs))
+    ? 'file_missing'
+    : 'outside_attachments';
 }
 
-/** Extract unique `etnimg://` URLs from a set of fragment sources. */
+/**
+ * Замаскировать код-разметку: внутри код-спанов и фенсов markdown не
+ * исполняется, поэтому служебный синтаксис (`etnimg://…`) там — литеральный
+ * пример, а не ссылка (ошибка `780e5614`: `![](etnimg://attachment/<id>)` в
+ * код-спане давал `attachment_unavailable`/`url_unparsed`). Диапазоны даёт
+ * единый markdown-пакет, маскируются все символы, включая переводы строк:
+ * длина сохраняется, а `ETNIMG_URL_RE` не может склеить URL через границу.
+ */
+function maskCodeRanges(source: string): string {
+  const ranges = codeRanges(source);
+  if (ranges.length === 0) return source;
+  const chars = source.split('');
+  for (const range of ranges) {
+    for (let i = range.start; i < range.end; i += 1) chars[i] = ' ';
+  }
+  return chars.join('');
+}
+
+/** Extract unique `etnimg://` URLs from a set of fragment sources (outside code). */
 function collectEtnimgUrls(sources: readonly string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const source of sources) {
-    for (const match of source.matchAll(ETNIMG_URL_RE)) {
+    for (const match of maskCodeRanges(source).matchAll(ETNIMG_URL_RE)) {
       const url = match[0];
       if (!seen.has(url)) {
         seen.add(url);
@@ -573,24 +608,21 @@ function collectAssets(ndb: NetworkDb, sources: readonly string[], withAssets: b
       continue;
     }
     const abs = resolved.absPath;
-    if (!isInsideAttachments(dir, abs)) {
-      warnings.push(attachmentIssue(url, 'outside_attachments', path.basename(abs)));
-      continue;
-    }
-    if (!existsSync(abs)) {
-      warnings.push(attachmentIssue(url, 'file_missing', path.basename(abs)));
+    const real = storedAttachmentPath(dir, abs);
+    if (real === null) {
+      warnings.push(attachmentIssue(url, unavailableReason(dir, abs), path.basename(abs)));
       continue;
     }
     let name: string;
     try {
-      name = assetNameFor(abs);
+      name = assetNameFor(real);
     } catch {
-      warnings.push(attachmentIssue(url, 'read_failed', path.basename(abs)));
+      warnings.push(attachmentIssue(url, 'read_failed', path.basename(real)));
       continue;
     }
     if (!byName.has(name)) {
-      byName.set(name, abs);
-      files.push({ name, absPath: abs });
+      byName.set(name, real);
+      files.push({ name, absPath: real });
     }
     replacements.set(url, `${ASSETS_DIR}/${name}`);
   }
@@ -613,11 +645,57 @@ function collectAssetSources(document: PublicationExportDocument, expand: BodyEx
   return sources;
 }
 
-/** Apply asset URL replacements to rendered text (markdown or HTML). */
-function applyAssetReplacements(text: string, replacements: Map<string, string>): string {
-  let out = text;
-  for (const [from, to] of replacements) out = out.split(from).join(to);
-  return out;
+/**
+ * Диапазоны литерального кода в ГОТОВОМ тексте: в markdown — тот же
+ * `codeRanges` пакета (код-спаны и фенсы), в HTML — элементы `<pre>`/`<code>`
+ * единого рендерера. Служебный URL в такой разметке — пример, а не ссылка.
+ */
+function renderedCodeRanges(
+  text: string,
+  format: PublicationExportFormat,
+): Array<{ start: number; end: number }> {
+  if (format === 'md') return codeRanges(text);
+  const ranges: Array<{ start: number; end: number }> = [];
+  // `<pre><code>…</code></pre>` закрывается внешним `</pre>` (non-greedy
+  // совпадение с открывающим тегом по обратной ссылке): одна пара скобок на
+  // блок, вложенности внутри нет — markdown-it экранирует содержимое.
+  for (const match of text.matchAll(/<(pre|code)\b[^>]*>[\s\S]*?<\/\1>/g)) {
+    ranges.push({ start: match.index ?? 0, end: (match.index ?? 0) + match[0].length });
+  }
+  return ranges;
+}
+
+/**
+ * Apply asset URL replacements to rendered text (markdown or HTML) OUTSIDE its
+ * literal code. A code span/fence/`<code>` block may legitimately contain the
+ * very URL of a real attachment as a syntax example (`780e5614`, замечание
+ * проверки): a blind global replacement rewrote the example too, breaking the
+ * «код-разметка байт-в-байт» invariant. The ranges come from the single
+ * markdown pipeline, so the example and the reference are told apart exactly as
+ * the renderer does.
+ */
+function applyAssetReplacements(
+  text: string,
+  replacements: Map<string, string>,
+  format: PublicationExportFormat,
+): string {
+  if (replacements.size === 0) return text;
+  const replaceIn = (chunk: string): string => {
+    let out = chunk;
+    for (const [from, to] of replacements) out = out.split(from).join(to);
+    return out;
+  };
+  const ranges = renderedCodeRanges(text, format);
+  if (ranges.length === 0) return replaceIn(text);
+  let out = '';
+  let from = 0;
+  for (const range of ranges) {
+    if (range.start < from) continue;
+    out += replaceIn(text.slice(from, range.start));
+    out += text.slice(range.start, range.end);
+    from = range.end;
+  }
+  return out + replaceIn(text.slice(from));
 }
 
 /** MIME картинок-вложений, встраиваемых в печатный HTML как data-URI. */
@@ -665,17 +743,14 @@ function collectInlineAssets(
       continue;
     }
     const abs = resolved.absPath;
-    if (!isInsideAttachments(dir, abs)) {
-      warnings.push(attachmentIssue(url, 'outside_attachments', path.basename(abs)));
+    const real = storedAttachmentPath(dir, abs);
+    if (real === null) {
+      warnings.push(attachmentIssue(url, unavailableReason(dir, abs), path.basename(abs)));
       continue;
     }
-    if (!existsSync(abs)) {
-      warnings.push(attachmentIssue(url, 'file_missing', path.basename(abs)));
-      continue;
-    }
-    const uri = assetDataUri(abs);
+    const uri = assetDataUri(real);
     if (uri === null) {
-      warnings.push(attachmentIssue(url, 'read_failed', path.basename(abs)));
+      warnings.push(attachmentIssue(url, 'read_failed', path.basename(real)));
       continue;
     }
     replacements.set(url, uri);
@@ -702,17 +777,15 @@ function resolveCoverDataUri(
     return null;
   }
   const abs = attachment.file_path;
-  if (!isInsideAttachments(attachmentsDir(ndb), abs)) {
-    warnings.push(coverAttachmentIssue('outside_attachments', path.basename(abs)));
+  const dir = attachmentsDir(ndb);
+  const real = storedAttachmentPath(dir, abs);
+  if (real === null) {
+    warnings.push(coverAttachmentIssue(unavailableReason(dir, abs), path.basename(abs)));
     return null;
   }
-  if (!existsSync(abs)) {
-    warnings.push(coverAttachmentIssue('file_missing', path.basename(abs)));
-    return null;
-  }
-  const uri = assetDataUri(abs);
+  const uri = assetDataUri(real);
   if (uri === null) {
-    warnings.push(coverAttachmentIssue('read_failed', path.basename(abs)));
+    warnings.push(coverAttachmentIssue('read_failed', path.basename(real)));
     return null;
   }
   return uri;
@@ -764,7 +837,7 @@ export function renderPublicationPrintHtml(
     expand,
   );
   return {
-    html: applyAssetReplacements(rendered, assets.replacements),
+    html: applyAssetReplacements(rendered, assets.replacements, 'html'),
     slug: publicationSlug(pub.title),
     warnings,
   };
@@ -908,7 +981,7 @@ export function buildPublicationArtifact(
   // блочными обёртками (ошибка 3b3035cf).
   const rendered = renderDocument(document, format, coverSrc, expandBlock, expandPlain);
   const entries: PublicationFile[] = [
-    { name: mainName, data: applyAssetReplacements(rendered, assets.replacements) },
+    { name: mainName, data: applyAssetReplacements(rendered, assets.replacements, format) },
   ];
   const fileNames: string[] = [mainName];
   for (const file of assets.files) {
@@ -956,22 +1029,20 @@ function resolveCoverSource(
     return null;
   }
   const abs = attachment.file_path;
-  if (!isInsideAttachments(attachmentsDir(ndb), abs)) {
-    warnings.push(coverAttachmentIssue('outside_attachments', path.basename(abs)));
-    return null;
-  }
-  if (!existsSync(abs)) {
-    warnings.push(coverAttachmentIssue('file_missing', path.basename(abs)));
+  const dir = attachmentsDir(ndb);
+  const real = storedAttachmentPath(dir, abs);
+  if (real === null) {
+    warnings.push(coverAttachmentIssue(unavailableReason(dir, abs), path.basename(abs)));
     return null;
   }
   let name: string;
   try {
-    name = assetNameFor(abs);
+    name = assetNameFor(real);
   } catch {
-    warnings.push(coverAttachmentIssue('read_failed', path.basename(abs)));
+    warnings.push(coverAttachmentIssue('read_failed', path.basename(real)));
     return null;
   }
-  if (!assets.files.some((f) => f.name === name)) assets.files.push({ name, absPath: abs });
+  if (!assets.files.some((f) => f.name === name)) assets.files.push({ name, absPath: real });
   return `${ASSETS_DIR}/${name}`;
 }
 

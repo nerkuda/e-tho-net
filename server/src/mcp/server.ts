@@ -27,6 +27,7 @@ import {
 import { normalizeThoughtIdArgs } from './id-args.js';
 import { registerPrompts } from './prompts.js';
 import { registerResources } from './resources.js';
+import { normalizeToolCallArguments, type ToolCallParams } from './tool-call-args.js';
 import { registerTools } from './tools.js';
 
 /** Server identity announced in `initialize` (05 §9). */
@@ -48,7 +49,15 @@ const MCP_INSTRUCTIONS =
   'ETN graph-of-thoughts MCP server. The agent acts as the user whose API key ' +
   'authenticated the session and can only touch networks that user belongs to. ' +
   'Before creating a thought, always call etn.thoughts.find_duplicates. ' +
-  'Mutating tools emit real-time events to all network participants.';
+  'Mutating tools emit real-time events to all network participants. ' +
+  'File attachments have two kinds. A server copy (data_base64, or a file already inside ' +
+  'the network attachment directory) is stored, hashed and deduplicated; a file_path outside ' +
+  'that directory points at a file on the SERVER machine and is never copied, hashed or deduplicated. Inline ' +
+  'file data is capped at 512 KiB — larger files travel by the ready command of ' +
+  'etn.ops { action: "attachments.upload" }; no response carries file bytes. The CONTENT of ' +
+  'an external path needs ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS (off by default; only a local desktop ' +
+  'installation enables it): the add is accepted, while the content routes answer not_server_stored — ' +
+  'reading or writing such a path must not be promised.';
 
 /**
  * Wrap every registered tool callback so that each call lands in the aggregate
@@ -253,7 +262,15 @@ function installCanonicalToolValidation(mcp: McpServer, rt: McpRuntime): void {
     if (methodOf(requestSchema) === 'tools/call') {
       const inner = handler as (request: unknown, extra: unknown) => Promise<unknown> | unknown;
       const validating = (request: unknown, extra: unknown): Promise<unknown> | unknown => {
-        const params = (request as { params?: { name?: unknown; arguments?: unknown } }).params;
+        const params = (request as { params?: ToolCallParams }).params;
+        // `arguments` в `tools/call` — необязательное поле протокола MCP
+        // (ошибка 6e88635e): беспараметровый инструмент вызывается и без него.
+        // Нормализация подставляет `{}` ДО валидации и только вместо
+        // отсутствующего поля; правило `=== undefined` и причина, по которой
+        // здесь не годится `??=`, — в `tool-call-args.ts`.
+        if (params !== undefined) {
+          normalizeToolCallArguments(params);
+        }
         const name = typeof params?.name === 'string' ? params.name : undefined;
         if (name !== undefined && name !== 'etn.ops' && !isReadOnlyTool(name)) {
           const rejection = serverUpdatingToolResult(rt);

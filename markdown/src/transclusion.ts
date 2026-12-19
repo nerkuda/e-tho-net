@@ -32,11 +32,17 @@
  * - `<!-- etn:transclusion missing source=<uuid>[ section="…"] reason=<source|section> -->`
  */
 
-/** Depth cap of the recursive expansion (requirement `166a7555`, const). */
-export const TRANSCLUSION_MAX_DEPTH = 5;
+import { computeLineStarts, type SourceRange } from './source-map.js';
+import { getRenderer } from './renderer.js';
+import {
+  TRANSCLUSION_MARKER_PREFIX,
+  TRANSCLUSION_MAX_DEPTH,
+} from './transclusion-markers.js';
 
-/** Prefix of every boundary marker (ADR `85a7a01e`). */
-export const TRANSCLUSION_MARKER_PREFIX = 'etn:transclusion';
+// Маркеры эмитятся здесь, но владеет их форматом отдельный листовой модуль:
+// его же читает блочная обёртка рендерера. Ре-экспорт сохраняет прежнюю
+// публичную точку (`@etn/markdown` и тесты импортируют их из пакета).
+export { TRANSCLUSION_MARKER_PREFIX, TRANSCLUSION_MAX_DEPTH };
 
 /** UUID (8-4-4-4-12 hex with dashes) — mirrors `wiki-link.ts`. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -109,12 +115,6 @@ export interface ExpandTransclusionsOptions {
   markers?: boolean;
 }
 
-/** Half-open character range in the source markdown. */
-interface Range {
-  start: number;
-  end: number;
-}
-
 /** A source line with its absolute offsets (`end` excludes the line break). */
 interface Line {
   start: number;
@@ -139,60 +139,100 @@ function splitLines(source: string): Line[] {
   return lines;
 }
 
-/** Ranges of fenced code blocks (``` / ~~~), whose content is not markdown. */
-function fencedRanges(source: string): Range[] {
-  const lines = splitLines(source);
-  const ranges: Range[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const open = /^( {0,3})(`{3,}|~{3,})/.exec(lines[i]!.text);
-    if (open === null) {
-      i++;
-      continue;
-    }
-    const fence = open[2]!;
-    const ch = fence[0]!;
-    const closeRe = new RegExp(`^ {0,3}${ch}{${fence.length},}[ \\t]*$`);
-    let j = i + 1;
-    while (j < lines.length && !closeRe.test(lines[j]!.text)) j++;
-    const end = j < lines.length ? lines[j]!.end : source.length;
-    ranges.push({ start: lines[i]!.start, end });
-    i = j < lines.length ? j + 1 : lines.length;
+/** Открывающая тик-серия код-спана: `markupLength` тиков перед видимым текстом. */
+function codeSpanStart(source: string, visibleStart: number, markupLength: number): number {
+  const isTick = (index: number): boolean => index >= 0 && source[index] === '`';
+  if (isTick(visibleStart - 1)) {
+    let from = visibleStart - 1;
+    while (isTick(from - 1)) from -= 1;
+    return from;
   }
-  return ranges;
+  // CommonMark срезает по одному пробелу с краёв, когда они есть с ОБЕИХ
+  // сторон (` a ` → `a`), поэтому между тиками и видимым текстом может стоять
+  // ровно один пробел (позиции тиков даёт source-map, см. ниже).
+  if (source[visibleStart - 1] === ' ' && isTick(visibleStart - 2)) {
+    let from = visibleStart - 2;
+    while (isTick(from - 1)) from -= 1;
+    return from;
+  }
+  return Math.max(0, visibleStart - markupLength);
 }
 
-/** Ranges of inline code spans (backtick runs) outside fenced blocks. */
-function inlineCodeRanges(source: string, fenced: Range[]): Range[] {
-  const ranges: Range[] = [];
-  const inFence = (idx: number): boolean =>
-    fenced.some((r) => idx >= r.start && idx < r.end);
-  let pos = 0;
-  while (pos < source.length) {
-    const fencedAt = fenced.find((r) => pos >= r.start && pos < r.end);
-    if (fencedAt !== undefined) {
-      pos = fencedAt.end;
-      continue;
-    }
-    if (source[pos] === '`') {
-      let run = 0;
-      while (source[pos + run] === '`') run++;
-      const close = source.indexOf('`'.repeat(run), pos + run);
-      if (close !== -1 && !inFence(close)) {
-        ranges.push({ start: pos, end: close + run });
-        pos = close + run;
-        continue;
-      }
-    }
-    pos++;
-  }
-  return ranges;
+/** Абсолютные границы, которые карта исходных позиций пишет в `token.meta`. */
+interface CodeTokenMeta {
+  /** Диапазон видимого текста код-спана (без ограничителей). */
+  mdRange?: SourceRange;
+  /** Смещение сразу после закрывающей тик-серии. */
+  mdAfter?: number;
 }
 
-/** Source ranges where `![[…]]` must stay literal: code, not markdown. */
-function protectedRanges(source: string): Range[] {
-  const fenced = fencedRanges(source);
-  return [...fenced, ...inlineCodeRanges(source, fenced)];
+/** Часть `env`, которую читает разметка позиций единого рендерера. */
+interface CodeRangeEnv {
+  sourceMap: true;
+  sourceMapSource: string;
+}
+
+/**
+ * Source ranges occupied by literal code: fenced blocks, indented code blocks
+ * and inline code spans. Markdown syntax inside them is not interpreted, so a
+ * scanner of RAW markdown (transclusion references `![[…]]`, attachment links
+ * `etnimg://…`) must skip these ranges — otherwise a syntax example in a code
+ * span becomes a real link (ошибка `780e5614`: the public export collector took
+ * `![](etnimg://attachment/<id>)` from a code span for an attachment and warned
+ * `url_unparsed`).
+ *
+ * The grammar is not re-implemented here: ranges come from the SAME parsing run
+ * of the single renderer ({@link getRenderer}) that produces the HTML. Fences
+ * and indented code are located by markdown-it's own line maps (so a fence on a
+ * list-item or blockquote line is covered together with its container prefix,
+ * and a 4+-tick fence closes only on a run of the same length), inline spans
+ * come from the source-map capture (`code_inline` ranges and after-anchors).
+ * Escaped backticks (`\``) are not delimiters, backticks in different
+ * paragraphs do not pair and a code span never swallows a real link after it —
+ * all of that IS markdown-it's grammar, not an approximation of it
+ * (проверка `780e5614`, блокеры Б1/Б2).
+ *
+ * One definition for every such scanner: the package owns the code-markup
+ * grammar, consumers never grow their own regexes of it (карточка `5b192126`,
+ * сторож `guard-markdown-code-ranges`).
+ *
+ * Masking invariant for callers: replace every character of a range with a
+ * character of the SAME length (a space), never delete — otherwise text on the
+ * two sides of a range would glue together and a false URL could appear.
+ *
+ * Returns non-overlapping half-open ranges in source order.
+ */
+export function codeRanges(source: string): SourceRange[] {
+  if (typeof source !== 'string') {
+    throw new Error('codeRanges: source must be a string');
+  }
+  const env: CodeRangeEnv = { sourceMap: true, sourceMapSource: source };
+  const tokens = getRenderer().parse(source, env);
+  const lineStarts = computeLineStarts(source);
+  const ranges: SourceRange[] = [];
+  for (const token of tokens) {
+    if (token.type === 'fence' || token.type === 'code_block') {
+      if (token.map === null) continue;
+      const start = lineStarts[token.map[0]!];
+      if (start === undefined) continue;
+      // map[1] — строка ПОСЛЕ закрывающего ограждения (или конец контейнера
+      // незакрытого фенса); диапазон включает закрывающую строку целиком.
+      const end = lineStarts[token.map[1]!] ?? source.length;
+      if (end > start) ranges.push({ start, end });
+      continue;
+    }
+    if (token.type !== 'inline' || token.children === null) continue;
+    for (const child of token.children) {
+      if (child.type !== 'code_inline') continue;
+      const meta = child.meta as CodeTokenMeta | null;
+      if (meta?.mdRange === undefined || meta.mdAfter === undefined) continue;
+      ranges.push({
+        start: codeSpanStart(source, meta.mdRange.start, child.markup.length),
+        end: meta.mdAfter,
+      });
+    }
+  }
+  return ranges.sort((a, b) => a.start - b.start);
 }
 
 /**
@@ -210,7 +250,7 @@ export function parseTransclusions(source: string): TransclusionRef[] {
     throw new Error('parseTransclusions: source must be a string');
   }
   const refs: TransclusionRef[] = [];
-  const protectedList = protectedRanges(source);
+  const protectedList = codeRanges(source);
   const isProtected = (idx: number): boolean =>
     protectedList.some((r) => idx >= r.start && idx < r.end);
 
@@ -251,23 +291,24 @@ const HEADING_RE = /^ {0,3}(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$/;
  * Extracts a section — the heading with the given title and all its
  * sub-sections — from a markdown source. The first matching heading wins; the
  * section ends at the next heading of the same or a higher level. Headings
- * inside fenced code blocks are ignored. Returns `null` when no such heading
+ * inside literal code (fences, indented code, code spans — the very ranges
+ * {@link codeRanges} returns) are ignored. Returns `null` when no such heading
  * exists (requirement `2fb33964`, задача `fc60d763`).
  */
 export function extractSection(source: string, title: string): string | null {
   const wanted = title.trim().toLowerCase();
   if (wanted === '') return null;
   const lines = splitLines(source);
-  const fenced = fencedRanges(source);
-  const inFence = (idx: number): boolean =>
-    fenced.some((r) => idx >= r.start && idx < r.end);
+  const protectedList = codeRanges(source);
+  const inCode = (idx: number): boolean =>
+    protectedList.some((r) => idx >= r.start && idx < r.end);
 
   let level = 0;
   let start = -1;
   let end = source.length;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    if (inFence(line.start)) continue;
+    if (inCode(line.start)) continue;
     const heading = HEADING_RE.exec(line.text);
     if (heading === null) continue;
     const lineLevel = heading[1]!.length;

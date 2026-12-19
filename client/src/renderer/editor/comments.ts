@@ -52,6 +52,7 @@ import {
 } from './markdown-field.js';
 import { registerChronoTab } from './chrono-tab.js';
 import { t } from '../lib/i18n.js';
+import { HOME_COMMENT_RECOMMENDED_MAX } from '../lib/network-field-limits.js';
 
 /** Reference to the currently mounted permanent-comment field, if any. */
 let mountedPermanent: {
@@ -352,10 +353,92 @@ function buildPermanentBody(ctx: EditorContext, lifecycle: TabPaneLifecycle): HT
     permanent = comments.find((c) => c.kind === 'permanent') ?? null;
     draftKind = permanent === null ? 'comment-new' : 'comment';
 
+    /**
+     * Запись тела постоянного комментария — общий путь коммита правки и
+     * действий ПРОСМОТРА (0.17.2, задача `c410ab3c`): без комментария —
+     * создание с усыновлением, иначе PATCH с актуальной версией; чистит
+     * черновики и сигналит слой. Возвращает HTML нового тела; ошибку (в том
+     * числе `VERSION_CONFLICT`) отдаёт вызывающему.
+     */
+    const savePermanent = async (md: string): Promise<string> => {
+      // The save settles the edit — the pending debounce must not mirror it
+      // into a stale draft afterwards, and an in-flight write must drop its
+      // row when it returns (ошибка 5726744b).
+      draftMirror.settle();
+      // Пока PATCH этого поля летит, волна досыла не должна отправлять его
+      // pending-строку: второй PATCH с той же base_version дал бы ложный
+      // VERSION_CONFLICT (ошибка 351068ed, блокер п.1). Регистрация
+      // охватывает и очистку черновиков ниже.
+      const releaseWrite = beginDraftFieldWrite(
+        permanent === null
+          ? {
+              networkId,
+              entityType: 'comment-new',
+              entityId: ctx.ownerId,
+              field: 'body_md',
+            }
+          : {
+              networkId,
+              entityType: 'comment',
+              entityId: permanent.id,
+              field: 'body_md',
+            },
+      );
+      try {
+        let html: string;
+        if (permanent === null) {
+          if (md.trim() === '') {
+            html = '';
+          } else {
+            // Создание с усыновлением (ошибка ecdb2e7a): комментарий мог быть
+            // создан за клиента досылом черновика после обрыва связи (H19) —
+            // повторный `create` давал DUPLICATE и вечный цикл ошибок.
+            const created = await createOrAdoptPermanentComment(
+              { networkId, ownerType: ctx.ownerType, ownerId: ctx.ownerId },
+              md,
+            );
+            permanent = created;
+            draftKind = 'comment';
+            html = created.body_html;
+          }
+        } else {
+          const updated = await etn.comments.update(
+            networkId,
+            permanent.id,
+            { body_md: md },
+            permanent.version,
+          );
+          permanent = updated;
+          html = updated.body_html;
+        }
+        await clearDraft(draftId);
+        draftId = null;
+        // Sweep by key: a debounce that resolved after the blur would
+        // otherwise leave a row behind (its id never reached `draftId`).
+        await clearDraftsFor(networkId, 'comment', permanent?.id ?? ctx.ownerId);
+        await clearDraftsFor(networkId, 'comment-new', ctx.ownerId);
+        invalidateQueries(queryKeys.indicators(ctx.ownerId));
+        // Своя правка постоянного комментария: открытый документ публикации
+        // обязан обновить блок мысли — сигнал слоя (ускоритель; с B1 приходит и своё событие).
+        signalPermanentCommentSaved(ctx.ownerId, md);
+        return html;
+      } finally {
+        releaseWrite();
+      }
+    };
+
     field = createMarkdownField({
       md: permanent?.body_md ?? '',
       html: permanent?.body_html ?? '',
       placeholder: t('comment.placeholder.enterKommentariy'),
+      // Текст HOME-мысли (is_root = 1) — первый, который читает агент при
+      // входе в сеть: у поля постоянного комментария HOME действует
+      // рекомендуемый объём 4000 знаков (требование a3bcc5a1, задача 3e106642).
+      // Пометка не блокирует набор и сохранение; признак HOME — `is_root`
+      // карточки, а не название. Прочие мысли ориентира не получают.
+      ...(ctx.thought?.is_root === true
+        ? { lengthLimit: { recommended: HOME_COMMENT_RECOMMENDED_MAX } }
+        : {}),
       // Только постоянному комментарию: переход «Перейти в комментарий» ставит
       // текущим элементом просмотр, и экранный диктор называет его (fd1ed139).
       viewAriaLabel: t('markdownField.textKommentariya'),
@@ -398,6 +481,13 @@ function buildPermanentBody(ctx: EditorContext, lifecycle: TabPaneLifecycle): HT
         // Родитель новой мысли (ТЗ5): владелец-мысль; у комментария связи
         // список пуст — порт вставки выведет источник связи.
         getParentThoughtIds: () => (ctx.ownerType === 'thought' ? [ctx.ownerId] : []),
+        // Запись тела из действий ПРОСМОТРА (0.17.2, задача `c410ab3c`): тот
+        // же путь, что у коммита правки (версия/черновики/сигналы), но без
+        // входа в правку. Поле перерисует просмотр по возвращённому HTML.
+        saveBodyMd: async (md) => {
+          const html = await savePermanent(md);
+          return { body_md: md, body_html: html };
+        },
       },
       // Шаблон комментария типа мысли (08-ui-spec.md §6.4): когда у
       // редактируемой мысли есть тип с непустым `comment_template_md`,
@@ -422,72 +512,7 @@ function buildPermanentBody(ctx: EditorContext, lifecycle: TabPaneLifecycle): HT
         shell.setMode(editing ? 'edit' : 'view');
       },
       onInput: (md) => draftMirror.schedule(md),
-      onSave: async (md) => {
-        // The save settles the edit — the pending debounce must not mirror it
-        // into a stale draft afterwards, and an in-flight write must drop its
-        // row when it returns (ошибка 5726744b).
-        draftMirror.settle();
-        // Пока PATCH этого поля летит, волна досыла не должна отправлять его
-        // pending-строку: второй PATCH с той же base_version дал бы ложный
-        // VERSION_CONFLICT (ошибка 351068ed, блокер п.1). Регистрация
-        // охватывает и очистку черновиков ниже.
-        const releaseWrite = beginDraftFieldWrite(
-          permanent === null
-            ? {
-                networkId,
-                entityType: 'comment-new',
-                entityId: ctx.ownerId,
-                field: 'body_md',
-              }
-            : {
-                networkId,
-                entityType: 'comment',
-                entityId: permanent.id,
-                field: 'body_md',
-              },
-        );
-        try {
-          let html: string;
-          if (permanent === null) {
-            if (md.trim() === '') {
-              html = '';
-            } else {
-              // Создание с усыновлением (ошибка ecdb2e7a): комментарий мог быть
-              // создан за клиента досылом черновика после обрыва связи (H19) —
-              // повторный `create` давал DUPLICATE и вечный цикл ошибок.
-              const created = await createOrAdoptPermanentComment(
-                { networkId, ownerType: ctx.ownerType, ownerId: ctx.ownerId },
-                md,
-              );
-              permanent = created;
-              draftKind = 'comment';
-              html = created.body_html;
-            }
-          } else {
-            const updated = await etn.comments.update(
-              networkId,
-              permanent.id,
-              { body_md: md },
-              permanent.version,
-            );
-            permanent = updated;
-            html = updated.body_html;
-          }
-          await clearDraft(draftId);
-          draftId = null;
-          // Sweep by key: a debounce that resolved after the blur would
-          // otherwise leave a row behind (its id never reached `draftId`).
-          await clearDraftsFor(networkId, 'comment', permanent?.id ?? ctx.ownerId);
-          await clearDraftsFor(networkId, 'comment-new', ctx.ownerId);
-          invalidateQueries(queryKeys.indicators(ctx.ownerId));
-          // Своя правка постоянного комментария: открытый документ публикации
-          // обязан обновить блок мысли — сигнал слоя (ускоритель; с B1 приходит и своё событие).
-          signalPermanentCommentSaved(ctx.ownerId, md);
-          return html;
-        } finally {
-          releaseWrite();
-        }
-      },
+      onSave: savePermanent,
       onCancel: () => {
         // Esc: the edit is dropped — neither the pending timer nor the saved
         // draft mirror of the cancelled text is wanted. `settle` also makes an

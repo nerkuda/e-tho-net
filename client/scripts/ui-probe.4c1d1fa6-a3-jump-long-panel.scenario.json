@@ -1,0 +1,103 @@
+{
+  "name": "4c1d1fa6-a3-jump-long-panel",
+  "description": "Сценарий A3 задачи 4c1d1fa6 («Прыжок в строку поиска карты и длинная панель», 7087dec5): Ctrl+Shift+F наводит фокус в поле ввода, а не в кнопку-воронку; длинная выдача прокручивается в зоне результатов, панель остаётся в границах холста, её заголовок (единственный постоянно видимый контрол зоны) не вытесняется; на окне 900 px поле не уже ширины 50 символов. Кнопки очистки поля у строки поиска нет — элемент спеки 241d3971 её не описывает, поэтому инвариант «очистка видима» проверяется как «заголовок панели видим» (расхождение отмечено в отчёте задачи). Фикстура: --scenario-seed client/scripts/ui-probe.4c1d1fa6-search-row-seed.mjs (40 мыслей «Проба A3 NN»). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.4c1d1fa6-a3-jump-long-panel.scenario.json --scenario-seed client/scripts/ui-probe.4c1d1fa6-search-row-seed.mjs --out .tmp/4c1d1fa6/a3",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-ready",
+      "timeout": 40000,
+      "waitFor": "(() => { const c = document.querySelector('.canvas'); return c !== null && document.querySelector('.search-row') !== null; })()"
+    },
+    {
+      "name": "focus-ready",
+      "timeout": 40000,
+      "waitFor": "(() => { const s = document.querySelector('.canvas-filter-strip'); return s !== null && !s.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "install-helpers",
+      "eval": "(() => { window.__a3 = { canvas: () => document.querySelector('.canvas'), input: () => document.querySelector('.search-row .search-input'), rect: (el) => (el ? el.getBoundingClientRect() : null), inside: (inner, outer, tol = 1) => !!inner && !!outer && inner.left >= outer.left - tol && inner.top >= outer.top - tol && inner.right <= outer.right + tol && inner.bottom <= outer.bottom + tol, ch50: (el) => { const cs = getComputedStyle(el); const ctx = document.createElement('canvas').getContext('2d'); ctx.font = cs.fontSize + ' ' + cs.fontFamily; return ctx.measureText('0'.repeat(50)).width; } }; return true; })()"
+    },
+    { "name": "jump", "key": "f", "modifiers": ["ctrl", "shift"] },
+    {
+      "name": "panel-open",
+      "timeout": 15000,
+      "waitFor": "(() => { const p = document.querySelector('.search-panel'); return p !== null && !p.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "jump-focus-target",
+      "probe": {
+        "name": "jumpFocusTarget",
+        "expression": "(() => { const a = document.activeElement; return { tag: a ? a.tagName : null, classes: a ? a.className : null, isField: a !== null && a.classList.contains('search-input'), isFunnel: a !== null && a.classList.contains('search-row-filter') }; })()"
+      }
+    },
+    {
+      "name": "jump-focus-check",
+      "probe": {
+        "name": "jumpFocusCheck",
+        "expression": "(() => { const a = document.activeElement; return a !== null && a.classList.contains('search-input') && !a.classList.contains('search-row-filter'); })()"
+      },
+      "expect": true
+    },
+    { "name": "type-query", "text": "Проба" },
+    {
+      "name": "long-results",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.search-panel .search-hit').length >= 40"
+    },
+    {
+      "name": "long-results-facts",
+      "probe": {
+        "name": "longResultsFacts",
+        "expression": "(() => { const c = window.__a3.canvas(), p = document.querySelector('.search-panel'), res = document.querySelector('.search-results'), head = document.querySelector('.search-panel-header'); const cr = window.__a3.rect(c), pr = window.__a3.rect(p), rr = window.__a3.rect(res); return { hits: document.querySelectorAll('.search-panel .search-hit').length, canvas: cr ? [Math.round(cr.left), Math.round(cr.top), Math.round(cr.width), Math.round(cr.height)] : null, panel: pr ? [Math.round(pr.left), Math.round(pr.top), Math.round(pr.width), Math.round(pr.height)] : null, panelWithinCanvas: window.__a3.inside(pr, cr), resultsScrollable: res !== null && res.scrollHeight > res.clientHeight + 1, resultsHeight: rr ? Math.round(rr.height) : null, headerVisible: head !== null && head.getClientRects().length > 0 }; })()"
+      }
+    },
+    {
+      "name": "long-results-check",
+      "probe": {
+        "name": "longResultsCheck",
+        "expression": "(() => { const c = window.__a3.canvas(), p = document.querySelector('.search-panel'), res = document.querySelector('.search-results'), head = document.querySelector('.search-panel-header'); const cr = window.__a3.rect(c), pr = window.__a3.rect(p); return { hitsAtLeast40: document.querySelectorAll('.search-panel .search-hit').length >= 40, panelWithinCanvas: window.__a3.inside(pr, cr), resultsScrollable: res !== null && res.scrollHeight > res.clientHeight + 1, headerVisible: head !== null && head.getClientRects().length > 0 }; })()"
+      },
+      "expect": { "hitsAtLeast40": true, "panelWithinCanvas": true, "resultsScrollable": true, "headerVisible": true }
+    },
+    {
+      "name": "resize-900",
+      "eval": "(() => { window.resizeTo(900, 760); return window.innerWidth + 'x' + window.innerHeight; })()"
+    },
+    {
+      "name": "narrow-window",
+      "timeout": 15000,
+      "waitFor": "(() => window.innerWidth <= 900 && window.innerWidth >= 700)()"
+    },
+    {
+      "name": "narrow-facts",
+      "probe": {
+        "name": "narrowFacts",
+        "expression": "(() => { const c = window.__a3.canvas(), i = window.__a3.input(); const cr = window.__a3.rect(c), ir = window.__a3.rect(i); return { innerWidth: window.innerWidth, canvasWidth: cr ? Math.round(cr.width) : null, inputWidth: ir ? Math.round(ir.width) : null, ch50: i ? Math.round(window.__a3.ch50(i)) : null, min50ch: !!ir && !!i && ir.width >= window.__a3.ch50(i) - 1, fieldAtLeft: !!ir && !!cr && ir.left - cr.left <= 20 }; })()"
+      }
+    },
+    {
+      "name": "narrow-check",
+      "probe": {
+        "name": "narrowCheck",
+        "expression": "(() => { const c = window.__a3.canvas(), i = window.__a3.input(); const cr = window.__a3.rect(c), ir = window.__a3.rect(i); return { min50ch: !!ir && !!i && ir.width >= window.__a3.ch50(i) - 1, fieldAtLeft: !!ir && !!cr && ir.left - cr.left <= 20 }; })()"
+      },
+      "expect": { "min50ch": true, "fieldAtLeft": true }
+    }
+  ]
+}

@@ -22,6 +22,8 @@ import {
 } from './db/wal-checkpoint.js';
 import { sweepCommentHtml } from './domain/markdown-sweep.js';
 import { sweepTaskProjection } from './domain/task-projection.js';
+import { configureAttachmentPaths } from './domain/attachment-service.js';
+import { sweepAttachmentOwnerShadows } from './domain/attachment-owner-shadow-repair.js';
 import { createServer } from './http/server.js';
 import { logger } from './logger.js';
 import { handleMcpNodeRequest } from './mcp/http.js';
@@ -81,6 +83,36 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
     );
   }
 
+  // Граница серверного хранения файлов вложений (ошибка 079163d8, решение
+  // пользователя 12.12.2026): сервер читает и пишет файл вложения только
+  // внутри каталога вложений сети; внешние пути (перетаскивание файла в
+  // настольном клиенте) обслуживаются лишь явно включённой настройкой.
+  // По умолчанию выключена — её включает администратор локальной установки.
+  // Хеш и дедупликация внешних путей не считаются никогда: настройка разрешает
+  // только чтение и запись содержимого.
+  configureAttachmentPaths({ allowExternalPaths: config.allowExternalAttachmentPaths });
+  if (config.allowExternalAttachmentPaths) {
+    logger.warn(
+      'External attachment paths are allowed (ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS): ' +
+        'the server reads and writes files outside the network attachments directory',
+    );
+  }
+
+  // Публичный адрес сервера в готовых командах обмена файлами (0.17.2, задача
+  // 0ba37e4d, требование 63e54320). Без настройки действия MCP
+  // `attachments.download`/`attachments.upload` получают от ядра `INTERNAL` с
+  // `details.setting` — оператор узнаёт об этом при старте, а не в момент
+  // запроса агента. Формат проверен `loadConfig` (отказ старта).
+  if (config.publicBaseUrl === undefined) {
+    logger.warn(
+      'ETN_PUBLIC_BASE_URL is not set: the MCP attachment file exchange ' +
+        '(etn.ops attachments.download / attachments.upload) is unavailable. ' +
+        'Set it to the public http(s) origin of this server.',
+    );
+  } else {
+    logger.info({ publicBaseUrl: config.publicBaseUrl }, 'Public base URL configured');
+  }
+
   if (!systemDb.hasFirstUser()) {
     systemDb.close();
     const msg =
@@ -97,6 +129,12 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
   // Разово достроить материализованную проекцию задач в сетях, созданных до
   // 0.16.1 (задача 632eca85): задачи уже написаны, строк проекции ещё нет.
   sweepTaskProjection(config.dataDir, systemDb, logger);
+
+  // Разово материализовать тень владельца для владений вложений, записанных в
+  // неосновные слои до фикса f9e2a5ec (ошибка 30817bd2): без тени инверсия
+  // ребра в родителе проходит под живым вложением, а merge оставляет владение
+  // на мёртвом id.
+  sweepAttachmentOwnerShadows(config.dataDir, systemDb, logger);
 
   const app = await createServer({ config, systemDb, logger });
   const fileLog = app.fileLog;

@@ -90,6 +90,14 @@ export interface CommentCommandHost {
    */
   getCommentOwner?(): CommentOwnerRef | null;
   /**
+   * Владелец вложений поля — сущность, к которой привязываются вставляемые
+   * картинки/файлы (`attachmentsOwner` поля markdown). `null` — владельца нет.
+   * Структурный тип: `comment-commands` не импортирует `markdown-field` (цикл),
+   * поле передаёт свой `AttachmentsOwner`. Нужен команде «Вставить картинку…»
+   * (ошибка eb49417c).
+   */
+  getAttachmentsOwner?(): CommentAttachmentsOwner | null;
+  /**
    * Мысли-владельцы комментария (родители новых мыслей): у дневниковой записи —
    * все её цели-чипсы, у обычного комментария — владелец. `null` — вложенного
    * списка нет, родитель выводится из {@link getCommentOwner}; пустой массив —
@@ -97,6 +105,14 @@ export interface CommentCommandHost {
    * (ТЗ5 «Дневник без псевдослота»).
    */
   getCommentParents?(): readonly string[] | null;
+  /**
+   * Шаблон комментария типа мысли-владельца (`comment_template_md`); `null` или
+   * пустая строка — шаблона нет. Нужен команде «Вставить текст шаблона из типа
+   * мысли» (ошибка d90a5e64): и пункту меню, и доступности в палитре. Поле
+   * отдаёт опцию `onInsertTemplate` без побочных эффектов — палитра спрашивает
+   * значение при снятии состояния.
+   */
+  getInsertTemplate?(): string | null;
   /**
    * Хук привязки СОЗДАННОЙ мысли к контейнеру поля (0.12.2, задача e36d23a3,
    * требование `d6361b9c`): у дневниковой записи привязывает мысль к этой
@@ -127,11 +143,28 @@ export interface CommentCommandHost {
    * иметь редактора — тогда подписка на будущий (возвращается no-op).
    */
   subscribe?(listener: () => void): () => void;
+  /**
+   * Ошибка команды, которую тело само не показывает (например, запись в буфер
+   * обмена не удалась). Поле решает, как сообщить (тост). Введено действиями
+   * ПРОСМОТРА (задача `c410ab3c`): сбой копирования обязан быть виден и без
+   * входа в правку; поля без обработчика сохраняют прежнее молчание.
+   */
+  onError?(error: unknown): void;
 }
 
 /** Владелец комментария: мысль (родитель новых мыслей) или связь. */
 export interface CommentOwnerRef {
   ownerType: 'thought' | 'link';
+  ownerId: string;
+}
+
+/**
+ * Владелец вложений поля в структурном виде (без импорта `markdown-field`):
+ * совпадает с `AttachmentsOwner` поля markdown. Команда вставки картинки
+ * передаёт его загрузке/привязке вложения (ошибка eb49417c).
+ */
+export interface CommentAttachmentsOwner {
+  ownerType: 'thought' | 'link' | 'publication';
   ownerId: string;
 }
 
@@ -155,6 +188,12 @@ export interface CommentCommandContext {
   /** Владелец комментария (родитель новых мыслей) либо `null`. */
   getCommentOwner(): CommentOwnerRef | null;
   /**
+   * Владелец вложений поля либо `null` (см.
+   * {@link CommentCommandHost.getAttachmentsOwner}). Команда вставки картинки
+   * передаёт его диалогу/вставке (ошибка eb49417c).
+   */
+  getAttachmentsOwner(): CommentAttachmentsOwner | null;
+  /**
    * Мысли-владельцы комментария (родители новых мыслей, ТЗ5): цели-чипсы
    * дневниковой записи либо владелец обычного комментария. `null` — списка нет,
    * родитель выводится из `getCommentOwner`.
@@ -175,6 +214,8 @@ export interface CommentCommandContext {
    * (см. {@link CommentCommandHost.getActiveInsertEditor}).
    */
   getActiveInsertEditor?(): CommentInsertTarget | null;
+  /** Сообщить об ошибке команды (см. {@link CommentCommandHost.onError}). */
+  onError?(error: unknown): void;
 }
 
 /** Состояние команды для кнопки тулбара (элемент `1ab005ca`). */
@@ -238,10 +279,12 @@ function contextOf(host: CommentCommandHost, editor: MdEditor): CommentCommandCo
     editor,
     root: host.root,
     getCommentOwner: () => host.getCommentOwner?.() ?? null,
+    getAttachmentsOwner: () => host.getAttachmentsOwner?.() ?? null,
     getCommentParents: () => host.getCommentParents?.() ?? null,
     attachCreatedThought: (thoughtId) => host.attachCreatedThought?.(thoughtId),
     run: (nested) => runCommentCommand(nested, host),
     getActiveInsertEditor: () => host.getActiveInsertEditor?.() ?? null,
+    onError: (error) => host.onError?.(error),
   };
 }
 
@@ -658,6 +701,93 @@ export function buildTransclusionMenuItems(
       menuAction(t(def.labelKey), handler, {
         icon: renderIcon(def.icon),
         disabled: handler === undefined,
+      }),
+    );
+  }
+  return items;
+}
+
+/**
+ * Раскладка контекстного меню поля комментария в ПРОСМОТРЕ (задача
+ * `c410ab3c`): действия с ГОТОВЫМ текстом над непустым выделением без входа в
+ * правку. Форматирование, вырезать/вставить, отмена и сохранение сюда не
+ * входят: они меняют текст и живут только в правке (требование `6f8575a5`).
+ *
+ * Круг 2 (расширение 2026-12-10, замечание заказчика): все ТРИ команды
+ * создания мыслей доступны в просмотре — «Создать мысль из раздела», «Создать
+ * мысль из выделенного», «Разделить выделение на мысли» (паритет с меню
+ * правки над выделением, относительный порядок трёх команд — как в
+ * `COMMENT_MENU_LAYOUT`). Копирование идёт после блока создания — принятый
+ * порядок круга 1 («создание мысли, затем копирование»).
+ */
+export const COMMENT_VIEW_MENU_LAYOUT: readonly string[] = Object.freeze([
+  'comment.createFromSection',
+  'comment.createFromSelection',
+  'comment.split',
+  'comment.copy',
+  'comment.copyAsText',
+]);
+
+/**
+ * Команды меню ПРОСМОТРА, которые ПИШУТ текст (`body_md`): три команды
+ * создания мыслей. Копирование ничего не пишет. Множество — условие гейта
+ * записи: чужая блокировка (`beforeEdit`) и отсутствие порта записи делают
+ * ровно эти пункты недоступными (ошибка `132c80bd`), а перед исполнением
+ * блокировка проверяется ещё раз.
+ */
+export const COMMENT_VIEW_WRITE_COMMANDS: ReadonlySet<string> = new Set([
+  'comment.createFromSection',
+  'comment.createFromSelection',
+  'comment.split',
+]);
+
+/**
+ * Множество недоступных команд меню ПРОСМОТРА по снимку выделения и
+ * доступности записи. `canWrite: false` — у владельца комментария нет порта
+ * записи `body_md`; `blocked: true` — чужой захват (`beforeEdit` вернул
+ * `false`). Оба условия касаются только команд записи; копирование остаётся
+ * доступным (чтение не блокируется, ADR 705fb6d3). Вдобавок учитывается
+ * состояние команды по снимку (`planSelectionCommand` и родственные): пустое
+ * или непереводимое выделение, отсутствие единиц разбора для «разделения»,
+ * позиция вне раздела для «из раздела».
+ */
+export function commentViewMenuDisabled(
+  snapshot: MdEditorSnapshot,
+  availability: { canWrite: boolean; blocked: boolean },
+): ReadonlySet<string> {
+  const disabled = new Set<string>();
+  for (const id of COMMENT_VIEW_MENU_LAYOUT) {
+    if (COMMENT_VIEW_WRITE_COMMANDS.has(id) && (!availability.canWrite || availability.blocked)) {
+      disabled.add(id);
+    }
+    if (commentCommandState(id, snapshot).disabled === true) disabled.add(id);
+  }
+  return disabled;
+}
+
+/**
+ * Собирает пункты меню ПРОСМОТРА на общем словаре (`lib/menu.ts` и
+ * `COMMENT_COMMANDS`). Обработчики задаёт поле (`markdown-field`), недоступные
+ * команды — множеством `disabled` (пробельное/непереводимое выделение, чужая
+ * блокировка записи, отсутствие порта записи).
+ *
+ * `actionId` пунктам НЕ ставится: сочетания команд действуют только в правке,
+ * а контекст `comment-field` в просмотре уже активен — колонка показала бы
+ * неработающее сочетание (технический шов постановки задачи `c410ab3c`).
+ */
+export function buildCommentViewMenuItems(
+  handlers: Readonly<Record<string, (() => void) | undefined>>,
+  disabled: ReadonlySet<string> = new Set<string>(),
+): MenuItem[] {
+  const items: MenuItem[] = [];
+  for (const id of COMMENT_VIEW_MENU_LAYOUT) {
+    const def = COMMENT_COMMANDS[id];
+    if (def === undefined) continue;
+    const handler = handlers[id];
+    items.push(
+      menuAction(t(def.labelKey), handler, {
+        icon: renderIcon(def.icon),
+        disabled: handler === undefined || disabled.has(id),
       }),
     );
   }

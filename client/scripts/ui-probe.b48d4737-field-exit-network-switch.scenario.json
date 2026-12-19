@@ -1,0 +1,552 @@
+{
+  "name": "b48d4737-field-exit-network-switch",
+  "description": "GUI-сценарий ошибки b48d4737 (класс ceb98de2): уход Ctrl+Tab на другую вкладку сети сохраняет правку поля так же, как обычный blur. Проверяет: (A) заголовок мысли, (B) синонимы, (C) заголовок записи Дневника, (D) тело записи Дневника (markdown), (E) inline-переименование полки публикаций, (F) состояние строки поиска карты (L4 search_state) при уходе в пределах 250 мс. Состояние сервера — probe-чтением через window.etn. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.b48d4737-field-exit-network-switch.scenario.json",
+  "timeout": 600000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "thought-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "fixture",
+      "eval": "(async () => { const net = '{{networkId}}'; window.__net = net; const page = await window.etn.structures.query(net, { limit: 100 }); const items = Array.isArray(page) ? page : (page.items ?? []); const home = items.find((t) => t.title === 'HOME')?.id ?? null; window.__home = home; const second = await window.etn.networks.create('Сеть-2-b48d4737', 'вторая вкладка'); window.__second = second.id ?? second.network?.id ?? null; const mk = async (title) => { const th = await window.etn.thoughts.create(net, { title, create_link: { direction: 'parent', target_thought_id: home } }); return th.id ?? th.thought?.id ?? th; }; window.__titleId = await mk('Проба B48D-T'); window.__synId = await mk('Проба B48D-S'); const now = new Date(); const from = new Date(now); from.setHours(0, 0, 0, 0); const to = new Date(from.getTime() + 24 * 60 * 60 * 1000 - 1); const rec = await window.etn.comments.createMulti(net, [{ owner_type: 'thought', owner_id: '{{thoughtId}}' }], { kind: 'chronological', title: 'Запись-B48D', body_md: 'Тело записи B48D', valid_from: from.toISOString(), valid_to: to.toISOString(), use_time: false }); window.__rec = rec.id ?? rec.comment?.id ?? rec; const shelf = await window.etn.publications.createShelf(net, { title: 'Полка-B48D' }); window.__shelf = shelf.id ?? shelf.shelf?.id ?? null; return { title: window.__titleId, syn: window.__synId, rec: window.__rec, shelf: window.__shelf }; })()"
+    },
+    {
+      "name": "fixture-settle",
+      "eval": "new Promise((r) => setTimeout(r, 1500))"
+    },
+    {
+      "name": "open-picker",
+      "click": ".tab-plus"
+    },
+    {
+      "name": "picker-open",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.workspace-picker:not(.hidden)') !== null"
+    },
+    {
+      "name": "mark-second",
+      "eval": "(() => { const item = [...document.querySelectorAll('.workspace-picker .network-item')].find((el) => el.querySelector('.network-name')?.textContent === 'Сеть-2-b48d4737'); if (!item) return false; item.setAttribute('data-test-second-network', '1'); return true; })()"
+    },
+    {
+      "name": "pick-second",
+      "click": "[data-test-second-network=\"1\"]"
+    },
+    {
+      "name": "two-tabs",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.tab-strip .tab:not(.tab-plus)').length >= 2"
+    },
+    {
+      "name": "tabs-settle",
+      "eval": "new Promise((r) => setTimeout(r, 1200))"
+    },
+    {
+      "name": "mark-first-tab",
+      "eval": "(() => { const tab = [...document.querySelectorAll('.tab-strip .tab:not(.tab-plus)')][0]; if (!tab) return false; tab.setAttribute('data-test-first-tab', '1'); return true; })()"
+    },
+    {
+      "name": "click-first-tab",
+      "click": "[data-test-first-tab=\"1\"]"
+    },
+    {
+      "name": "first-active",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.tab-strip .tab:not(.tab-plus)')[0]?.classList.contains('tab-active') === true"
+    },
+    {
+      "name": "first-settle",
+      "eval": "new Promise((r) => setTimeout(r, 1500))"
+    },
+    {
+      "name": "install-helpers",
+      "eval": "(() => { window.__sleep = (ms) => new Promise((r) => setTimeout(r, ms)); window.__netTab = () => [...document.querySelectorAll('.tab-strip .tab:not(.tab-plus)')].findIndex((el) => el.classList.contains('tab-active')); window.__backFirst = () => { const tab = [...document.querySelectorAll('.tab-strip .tab:not(.tab-plus)')][0]; if (!tab) return false; tab.click(); return true; }; window.__openById = (id) => { if (!id) return false; const all = [...document.querySelectorAll('[data-id=\"' + id + '\"].cloud')]; const mapCloud = all.find((el) => el.closest('.st-row') === null); const target = mapCloud ?? all[0]; if (!target) return false; target.click(); return true; }; window.__serverTitle = async (id) => (await window.etn.thoughts.get(window.__net, id)).title; window.__serverSyn = async (id) => (await window.etn.thoughts.get(window.__net, id)).synonyms; window.__record = async () => { const page = await window.etn.comments.list(window.__net, 'thought', '{{thoughtId}}'); const items = Array.isArray(page) ? page : (page.items ?? []); return items.find((c) => c.id === window.__rec) ?? items.find((c) => c.kind === 'chronological') ?? null; }; window.__recTitle = async () => (await window.__record())?.title ?? null; window.__recBody = async () => (await window.__record())?.body_md ?? null; window.__shelfTitle = async () => { const page = await window.etn.publications.listShelves(window.__net); const items = Array.isArray(page) ? page : (page.items ?? []); const hit = items.find((s) => s.id === window.__shelf) ?? items.find((s) => (s.title ?? '').startsWith('Полка')); return hit?.title ?? null; }; window.__searchState = async () => await window.etn.ui.getState(window.__net, 'search_state'); return true; })()"
+    },
+    {
+      "name": "A-open",
+      "timeout": 20000,
+      "waitFor": "window.__openById(window.__titleId)"
+    },
+    {
+      "name": "A-opened",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === 'Проба B48D-T'"
+    },
+    {
+      "name": "A-focus",
+      "click": ".editor-title-input"
+    },
+    {
+      "name": "A-select",
+      "key": "a",
+      "modifiers": [
+        "ctrl"
+      ]
+    },
+    {
+      "name": "A-type",
+      "text": "FIX-TITLE-B48D"
+    },
+    {
+      "name": "A-value",
+      "probe": "document.querySelector('.editor-title-input')?.value ?? null",
+      "expect": "FIX-TITLE-B48D"
+    },
+    {
+      "name": "A-ctrl-tab",
+      "key": "Tab",
+      "modifiers": [
+        "ctrl"
+      ]
+    },
+    {
+      "name": "A-switched",
+      "timeout": 30000,
+      "waitFor": "window.__netTab() === 1"
+    },
+    {
+      "name": "A-settle",
+      "eval": "window.__sleep(1600)"
+    },
+    {
+      "name": "A-server",
+      "probe": "window.__serverTitle(window.__titleId)",
+      "expect": "FIX-TITLE-B48D"
+    },
+    {
+      "name": "A-back",
+      "eval": "window.__backFirst()"
+    },
+    {
+      "name": "A-back-wait",
+      "timeout": 40000,
+      "waitFor": "window.__netTab() === 0"
+    },
+    {
+      "name": "A-back-settle",
+      "eval": "window.__sleep(1500)"
+    },
+    {
+      "name": "B-open",
+      "timeout": 20000,
+      "waitFor": "window.__openById(window.__synId)"
+    },
+    {
+      "name": "B-opened",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === 'Проба B48D-S'"
+    },
+    {
+      "name": "B-focus",
+      "eval": "(() => { const el = document.querySelector('.synonyms-input'); if (!el) return false; el.focus(); el.select(); return true; })()"
+    },
+    {
+      "name": "B-ready",
+      "timeout": 15000,
+      "waitFor": "document.activeElement === document.querySelector('.synonyms-input')"
+    },
+    {
+      "name": "B-select",
+      "key": "a",
+      "modifiers": [
+        "ctrl"
+      ]
+    },
+    {
+      "name": "B-type",
+      "text": "FIX-SYN-B48D"
+    },
+    {
+      "name": "B-value",
+      "probe": "document.querySelector('.synonyms-input')?.value ?? null",
+      "expect": "FIX-SYN-B48D"
+    },
+    {
+      "name": "B-ctrl-tab",
+      "key": "Tab",
+      "modifiers": [
+        "ctrl"
+      ]
+    },
+    {
+      "name": "B-switched",
+      "timeout": 30000,
+      "waitFor": "window.__netTab() === 1"
+    },
+    {
+      "name": "B-settle",
+      "eval": "window.__sleep(1600)"
+    },
+    {
+      "name": "B-server",
+      "probe": "window.__serverSyn(window.__synId)",
+      "expect": [
+        "FIX-SYN-B48D"
+      ]
+    },
+    {
+      "name": "B-back",
+      "eval": "window.__backFirst()"
+    },
+    {
+      "name": "B-back-wait",
+      "timeout": 40000,
+      "waitFor": "window.__netTab() === 0"
+    },
+    {
+      "name": "B-back-settle",
+      "eval": "window.__sleep(1500)"
+    },
+    {
+      "name": "C-to-diary",
+      "key": "3",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "C-diary-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.chronicle')?.classList.contains('hidden') === false && document.querySelectorAll('.chronicle .diary-record').length >= 1"
+    },
+    {
+      "name": "C-card",
+      "eval": "(() => { window.__card = () => [...document.querySelectorAll('.chronicle .diary-record')].find((c) => (c.querySelector('.diary-record-title')?.textContent ?? '').includes('Запись-B48D') || (c.querySelector('.diary-record-title')?.textContent ?? '').includes('FIX-REC-TITLE-B48D')) ?? document.querySelector('.chronicle .diary-record'); return window.__card() !== null; })()"
+    },
+    {
+      "name": "C-dblclick-title",
+      "eval": "(() => { const title = window.__card()?.querySelector('.diary-record-title'); if (!title) return false; title.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return true; })()"
+    },
+    {
+      "name": "C-title-input",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.diary-record-title-input') !== null"
+    },
+    {
+      "name": "C-select",
+      "key": "a",
+      "modifiers": [
+        "ctrl"
+      ]
+    },
+    {
+      "name": "C-type",
+      "text": "FIX-REC-TITLE-B48D"
+    },
+    {
+      "name": "C-value",
+      "probe": "document.querySelector('.diary-record-title-input')?.value ?? null",
+      "expect": "FIX-REC-TITLE-B48D"
+    },
+    {
+      "name": "C-ctrl-tab",
+      "key": "Tab",
+      "modifiers": [
+        "ctrl"
+      ]
+    },
+    {
+      "name": "C-switched",
+      "timeout": 30000,
+      "waitFor": "window.__netTab() === 1"
+    },
+    {
+      "name": "C-settle",
+      "eval": "window.__sleep(1600)"
+    },
+    {
+      "name": "C-server",
+      "probe": "window.__recTitle()",
+      "expect": "FIX-REC-TITLE-B48D"
+    },
+    {
+      "name": "C-back",
+      "eval": "window.__backFirst()"
+    },
+    {
+      "name": "C-back-wait",
+      "timeout": 40000,
+      "waitFor": "window.__netTab() === 0"
+    },
+    {
+      "name": "C-back-settle",
+      "eval": "window.__sleep(1500)"
+    },
+    {
+      "name": "D-to-diary",
+      "key": "3",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "D-diary-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.chronicle')?.classList.contains('hidden') === false && document.querySelectorAll('.chronicle .diary-record').length >= 1"
+    },
+    {
+      "name": "D-dblclick-body",
+      "eval": "(() => { const body = window.__card()?.querySelector('.diary-body'); if (!body) return false; body.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return true; })()"
+    },
+    {
+      "name": "D-editing",
+      "timeout": 20000,
+      "waitFor": "window.__card()?.querySelector('.md-field--editing') !== null"
+    },
+    {
+      "name": "D-select",
+      "key": "a",
+      "modifiers": [
+        "ctrl"
+      ]
+    },
+    {
+      "name": "D-type1",
+      "key": "F"
+    },
+    {
+      "name": "D-type2",
+      "key": "I"
+    },
+    {
+      "name": "D-type3",
+      "key": "X"
+    },
+    {
+      "name": "D-type4",
+      "key": "-"
+    },
+    {
+      "name": "D-type5",
+      "key": "R"
+    },
+    {
+      "name": "D-type6",
+      "key": "E"
+    },
+    {
+      "name": "D-type7",
+      "key": "C"
+    },
+    {
+      "name": "D-type8",
+      "key": "-"
+    },
+    {
+      "name": "D-type9",
+      "key": "B"
+    },
+    {
+      "name": "D-type10",
+      "key": "O"
+    },
+    {
+      "name": "D-type11",
+      "key": "D"
+    },
+    {
+      "name": "D-type12",
+      "key": "Y"
+    },
+    {
+      "name": "D-doc",
+      "probe": "window.__card()?.querySelector('.md-field--editing .cm-content')?.cmTile?.root?.view?.state?.doc?.toString() ?? null",
+      "expect": "FIX-REC-BODY"
+    },
+    {
+      "name": "D-ctrl-tab",
+      "key": "Tab",
+      "modifiers": [
+        "ctrl"
+      ]
+    },
+    {
+      "name": "D-switched",
+      "timeout": 30000,
+      "waitFor": "window.__netTab() === 1"
+    },
+    {
+      "name": "D-settle",
+      "eval": "window.__sleep(1800)"
+    },
+    {
+      "name": "D-server",
+      "probe": "window.__recBody()",
+      "expect": "FIX-REC-BODY"
+    },
+    {
+      "name": "D-back",
+      "eval": "window.__backFirst()"
+    },
+    {
+      "name": "D-back-wait",
+      "timeout": 40000,
+      "waitFor": "window.__netTab() === 0"
+    },
+    {
+      "name": "D-back-settle",
+      "eval": "window.__sleep(1500)"
+    },
+    {
+      "name": "E-to-publications",
+      "key": "4",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "E-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.publications')?.classList.contains('hidden') === false && document.querySelector('.pub-group-title') !== null"
+    },
+    {
+      "name": "E-dblclick",
+      "eval": "(() => { const el = [...document.querySelectorAll('.pub-group-title')].find((t) => (t.textContent ?? '').trim() === 'Полка-B48D') ?? document.querySelector('.pub-group-title'); if (!el) return false; el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return true; })()"
+    },
+    {
+      "name": "E-input",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.pub-shelf-rename') !== null"
+    },
+    {
+      "name": "E-select",
+      "key": "a",
+      "modifiers": [
+        "ctrl"
+      ]
+    },
+    {
+      "name": "E-type",
+      "text": "FIX-SHELF-B48D"
+    },
+    {
+      "name": "E-value",
+      "probe": "document.querySelector('.pub-shelf-rename')?.value ?? null",
+      "expect": "FIX-SHELF-B48D"
+    },
+    {
+      "name": "E-ctrl-tab",
+      "key": "Tab",
+      "modifiers": [
+        "ctrl"
+      ]
+    },
+    {
+      "name": "E-switched",
+      "timeout": 30000,
+      "waitFor": "window.__netTab() === 1"
+    },
+    {
+      "name": "E-settle",
+      "eval": "window.__sleep(1600)"
+    },
+    {
+      "name": "E-server",
+      "probe": "window.__shelfTitle()",
+      "expect": "FIX-SHELF-B48D"
+    },
+    {
+      "name": "E-back",
+      "eval": "window.__backFirst()"
+    },
+    {
+      "name": "E-back-wait",
+      "timeout": 40000,
+      "waitFor": "window.__netTab() === 0"
+    },
+    {
+      "name": "E-back-settle",
+      "eval": "window.__sleep(1500)"
+    },
+    {
+      "name": "F-to-map",
+      "key": "1",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "F-map-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.search-input') !== null && document.querySelector('.canvas')?.clientWidth > 0"
+    },
+    {
+      "name": "F-click",
+      "click": ".search-input"
+    },
+    {
+      "name": "F-type",
+      "text": "FIX-SEARCH-B48D"
+    },
+    {
+      "name": "F-value",
+      "probe": "document.querySelector('.search-input')?.value ?? null",
+      "expect": "FIX-SEARCH-B48D"
+    },
+    {
+      "name": "F-ctrl-tab",
+      "key": "Tab",
+      "modifiers": [
+        "ctrl"
+      ]
+    },
+    {
+      "name": "F-switched",
+      "timeout": 30000,
+      "waitFor": "window.__netTab() === 1"
+    },
+    {
+      "name": "F-settle",
+      "eval": "window.__sleep(1800)"
+    },
+    {
+      "name": "F-server",
+      "probe": "(async () => { const raw = await window.__searchState(); return typeof raw === 'string' && raw.includes('FIX-SEARCH-B48D'); })()",
+      "expect": true
+    }
+  ]
+}

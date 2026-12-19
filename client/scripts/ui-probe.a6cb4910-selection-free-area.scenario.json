@@ -1,0 +1,498 @@
+{
+  "name": "a6cb4910-selection-free-area",
+  "description": "Ошибка a6cb4910 «Облачка под панелью выделенных недоступны» (ревизия спеки 2fc9d85c 2026-12-12). При открытой панели выделения раскладка облачков считается от свободной области плекса (плекс минус полоса панели), фон не пересчитывается. Фикстура client/scripts/ui-probe.a6cb4910-selection-free-area.seed.mjs (--scenario-seed) плотно заполняет верхнюю и нижнюю зоны. Для каждого дока редактора: базовый прямоугольник .canvas и контейнеры раскладки при пустом выделении → Ctrl+клик по HOME → панель видна, .canvas ТОТ ЖЕ (подложка не пересчитывается), все облачка и фокус вне полосы панели, зона/полоса фокуса сдвинуты ровно на ширину (слева) или высоту (сверху) панели → закрытие возвращает раскладку. Для правого дока дополнительно: перетаскивание ресайзера панели (210→340) — раскладка следует за новой шириной. На дофиксовой сборке контейнеры и облачка остаются на полной ширине плекса и проба красная. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.a6cb4910-selection-free-area.scenario.json --scenario-seed client/scripts/ui-probe.a6cb4910-selection-free-area.seed.mjs --server-language ru",
+  "timeout": 20000,
+  "texts": {
+    "editorPosButton": {
+      "ru": "Положение редактора",
+      "en": "Editor position"
+    },
+    "editorPosLeft": {
+      "ru": "Слева",
+      "en": "Left"
+    },
+    "editorPosTop": {
+      "ru": "Сверху",
+      "en": "Top"
+    },
+    "editorPosBottom": {
+      "ru": "Снизу",
+      "en": "Bottom"
+    },
+    "editorPosHide": {
+      "ru": "Скрыть",
+      "en": "Hide"
+    }
+  },
+  "steps": [
+    {
+      "name": "server-language-ru",
+      "api": {
+        "name": "server-language-ru",
+        "method": "PUT",
+        "path": "/admin/settings/language",
+        "body": {
+          "language": "ru"
+        },
+        "expression": "data.language"
+      },
+      "expect": "ru"
+    },
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.view-switch') !== null && document.querySelector('.canvas') !== null && document.querySelector('.zone-children .cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "focus-center",
+      "timeout": 30000,
+      "click": {
+        "selector": ".zone-children .cloud[data-id=\"{{thoughtId}}\"]",
+        "count": 2
+      }
+    },
+    {
+      "name": "center-focused",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.canvas-focus-row .cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "settle-focus",
+      "waitFor": "new Promise((r) => setTimeout(r, 400)).then(() => true)"
+    },
+    {
+      "name": "seeded-zones-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.zone-children .cloud').length >= 2 && document.querySelectorAll('.zone-parents .cloud').length >= 2"
+    },    {
+      "name": "install-free-area-probe",
+      "eval": {
+        "name": "install-free-area-probe",
+        "expression": "(() => { const R = (el) => { if (el === null) return null; const b = el.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; }; window.__a6 = { R, state() { const canvas = R(document.querySelector('.canvas')); const panelEl = document.querySelector('.selection-panel'); const panel = panelEl === null || panelEl.classList.contains('hidden') ? null : R(panelEl); const pos = document.querySelector('.workspace-body').dataset.editorPos; const horiz = pos === 'top' || pos === 'bottom'; const clouds = Array.from(document.querySelectorAll('.zone .cloud, .canvas-focus-row .cloud')).map(R); const focus = R(document.querySelector('.canvas-focus-row .cloud')); const topZone = R(document.querySelector('.canvas-top')); const childrenZone = R(document.querySelector('.zone-children')); const focusRow = R(document.querySelector('.canvas-focus-row')); return { canvas, panel, pos, horiz, clouds, focus, topZone, childrenZone, focusRow }; }, baseline() { const s = this.state(); window.__a6base = { minLeft: s.clouds.length === 0 ? null : Math.min(...s.clouds.map((r) => r.l)), minTop: s.clouds.length === 0 ? null : Math.min(...s.clouds.map((r) => r.t)), canvas: s.canvas, topZone: s.topZone, childrenZone: s.childrenZone, cloudCount: s.clouds.length }; return { panel_hidden: s.panel === null }; }, check() { const s = this.state(); const b = window.__a6base; if (s.panel === null || b === null) return { panel_visible: false }; const free = s.horiz ? s.panel.b : s.panel.r; const under = s.clouds.filter((r) => (s.horiz ? r.t < free - 1 : r.l < free - 1)).length; const focusUnder = s.focus === null ? false : (s.horiz ? s.focus.t < free - 1 : s.focus.l < free - 1); const panelSize = s.horiz ? s.panel.b - s.panel.t : s.panel.r - s.panel.l; const layoutShift = s.horiz ? (s.topZone === null || b.topZone === null ? null : s.topZone.t - b.topZone.t) : (s.childrenZone === null || b.childrenZone === null ? null : s.childrenZone.l - b.childrenZone.l); const atOrigin = Math.abs(s.horiz ? s.panel.t - s.canvas.t : s.panel.l - s.canvas.l) <= 1; const hostEl = document.querySelector('.canvas'); const bandTop = parseFloat(getComputedStyle(hostEl).getPropertyValue('--focus-band-top')); const bandOk = Number.isFinite(bandTop) && s.focusRow !== null && Math.abs(bandTop - (s.focusRow.t - s.canvas.t)) <= 2; return { panel_visible: true, under, focus_under: focusUnder, focus_band_ok: bandOk, panel_size_matches_layout: layoutShift !== null && Math.abs(layoutShift - panelSize) <= 1, panel_at_canvas_origin: atOrigin, canvas_same: Math.abs(s.canvas.l - b.canvas.l) <= 1 && Math.abs(s.canvas.t - b.canvas.t) <= 1 && Math.abs(s.canvas.r - b.canvas.r) <= 1 && Math.abs(s.canvas.b - b.canvas.b) <= 1 }; }, restored() { const s = this.state(); const b = window.__a6base; if (b === null) return { panel_hidden: s.panel === null, restored: true }; const minLeft = s.clouds.length === 0 ? null : Math.min(...s.clouds.map((r) => r.l)); const minTop = s.clouds.length === 0 ? null : Math.min(...s.clouds.map((r) => r.t)); const layoutBack = s.horiz ? (s.topZone !== null && b.topZone !== null && Math.abs(s.topZone.t - b.topZone.t) <= 1) : (s.childrenZone !== null && b.childrenZone !== null && Math.abs(s.childrenZone.l - b.childrenZone.l) <= 1); return { panel_hidden: s.panel === null, layout_back: layoutBack, clouds_back: minLeft !== null && minTop !== null && b.minLeft !== null && b.minTop !== null && Math.abs(minLeft - b.minLeft) <= 1 && Math.abs(minTop - b.minTop) <= 1, canvas_same: s.canvas !== null && b.canvas !== null && Math.abs(s.canvas.l - b.canvas.l) <= 1 && Math.abs(s.canvas.t - b.canvas.t) <= 1 && Math.abs(s.canvas.r - b.canvas.r) <= 1 && Math.abs(s.canvas.b - b.canvas.b) <= 1 }; }, grew(limit) { const s = this.state(); const panelSize = s.panel === null ? 0 : (s.horiz ? s.panel.b - s.panel.t : s.panel.r - s.panel.l); return { panel_size_ok: panelSize >= limit }; } }; return true; })()"
+      }
+    },
+    {
+      "name": "editor-right-default",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.workspace-body').dataset.editorPos === 'right'"
+    },
+    {
+      "name": "baseline-right",
+      "probe": "(() => window.__a6.baseline())()",
+      "expect": {
+        "panel_hidden": true
+      }
+    },
+    {
+      "name": "select-home-right",
+      "probe": "(() => { const c = document.querySelector('.canvas-focus-row .cloud[data-id=\"{{thoughtId}}\"]'); if (c === null) return 'no-cloud'; c.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, view: window })); return 'clicked'; })()",
+      "expect": "clicked"
+    },
+    {
+      "name": "selection-visible-right",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.selection\"] [data-selection-id]').length >= 1 && !document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "settle-right",
+      "waitFor": "new Promise((r) => setTimeout(r, 400)).then(() => true)"
+    },
+    {
+      "name": "free-area-right",
+      "probe": "(() => window.__a6.check())()",
+      "expect": {
+        "panel_visible": true,
+        "under": 0,
+        "focus_under": false,
+        "focus_band_ok": true,
+        "panel_size_matches_layout": true,
+        "panel_at_canvas_origin": true,
+        "canvas_same": true
+      }
+    },
+    {
+      "name": "drag-selection-resizer",
+      "drag": {
+        "from": ".selection-resizer",
+        "to": {
+          "selector": ".canvas",
+          "at": [340, 200]
+        },
+        "expect": ".selection-resizer",
+        "steps": 10,
+        "duration": 300
+      }
+    },
+    {
+      "name": "settle-right-resized",
+      "waitFor": "new Promise((r) => setTimeout(r, 400)).then(() => true)"
+    },
+    {
+      "name": "free-area-right-resized",
+      "probe": "(() => { const c = window.__a6.check(); const g = window.__a6.grew(300); return { panel_visible: c.panel_visible, under: c.under, focus_under: c.focus_under, focus_band_ok: c.focus_band_ok, panel_size_matches_layout: c.panel_size_matches_layout, panel_at_canvas_origin: c.panel_at_canvas_origin, canvas_same: c.canvas_same, panel_size_ok: g.panel_size_ok }; })()",
+      "expect": {
+        "panel_visible": true,
+        "under": 0,
+        "focus_under": false,
+        "focus_band_ok": true,
+        "panel_size_matches_layout": true,
+        "panel_at_canvas_origin": true,
+        "canvas_same": true,
+        "panel_size_ok": true
+      }
+    },
+    {
+      "name": "close-right",
+      "probe": "(() => { const btn = document.querySelector('.selection-panel .selection-header button'); if (btn === null) return 'no-button'; btn.click(); return 'cleared'; })()",
+      "expect": "cleared"
+    },
+    {
+      "name": "closed-right",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "restored-right",
+      "probe": "(() => window.__a6.restored())()",
+      "expect": {
+        "panel_hidden": true,
+        "layout_back": true,
+        "clouds_back": true,
+        "canvas_same": true
+      }
+    },
+    {
+      "name": "open-position-menu-left",
+      "click": "button[aria-label='{{text:editorPosButton}}']"
+    },
+    {
+      "name": "position-menu-left-visible",
+      "waitFor": "document.querySelector('.menu-item') !== null"
+    },
+    {
+      "name": "dock-left",
+      "eval": "(() => { const row = Array.from(document.querySelectorAll('.menu-item')).find((e) => (e.textContent || '').trim() === '{{text:editorPosLeft}}'); if (row === undefined) throw new Error('нет пункта «Слева»'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "docked-left",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.workspace-body').dataset.editorPos === 'left'"
+    },
+    {
+      "name": "settle-left",
+      "waitFor": "new Promise((r) => setTimeout(r, 350)).then(() => true)"
+    },
+    {
+      "name": "baseline-left",
+      "probe": "(() => window.__a6.baseline())()",
+      "expect": {
+        "panel_hidden": true
+      }
+    },
+    {
+      "name": "select-home-left",
+      "probe": "(() => { const c = document.querySelector('.canvas-focus-row .cloud[data-id=\"{{thoughtId}}\"]'); if (c === null) return 'no-cloud'; c.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, view: window })); return 'clicked'; })()",
+      "expect": "clicked"
+    },
+    {
+      "name": "selection-visible-left",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.selection\"] [data-selection-id]').length >= 1 && !document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "settle-left-2",
+      "waitFor": "new Promise((r) => setTimeout(r, 400)).then(() => true)"
+    },
+    {
+      "name": "free-area-left",
+      "probe": "(() => window.__a6.check())()",
+      "expect": {
+        "panel_visible": true,
+        "under": 0,
+        "focus_under": false,
+        "focus_band_ok": true,
+        "panel_size_matches_layout": true,
+        "panel_at_canvas_origin": true,
+        "canvas_same": true
+      }
+    },
+    {
+      "name": "close-left",
+      "probe": "(() => { const btn = document.querySelector('.selection-panel .selection-header button'); if (btn === null) return 'no-button'; btn.click(); return 'cleared'; })()",
+      "expect": "cleared"
+    },
+    {
+      "name": "closed-left",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "restored-left",
+      "probe": "(() => window.__a6.restored())()",
+      "expect": {
+        "panel_hidden": true,
+        "layout_back": true,
+        "clouds_back": true,
+        "canvas_same": true
+      }
+    },
+    {
+      "name": "open-position-menu-top",
+      "click": "button[aria-label='{{text:editorPosButton}}']"
+    },
+    {
+      "name": "position-menu-top-visible",
+      "waitFor": "document.querySelector('.menu-item') !== null"
+    },
+    {
+      "name": "dock-top",
+      "eval": "(() => { const row = Array.from(document.querySelectorAll('.menu-item')).find((e) => (e.textContent || '').trim() === '{{text:editorPosTop}}'); if (row === undefined) throw new Error('нет пункта «Сверху»'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "docked-top",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.workspace-body').dataset.editorPos === 'top'"
+    },
+    {
+      "name": "settle-top",
+      "waitFor": "new Promise((r) => setTimeout(r, 350)).then(() => true)"
+    },
+    {
+      "name": "baseline-top",
+      "probe": "(() => window.__a6.baseline())()",
+      "expect": {
+        "panel_hidden": true
+      }
+    },
+    {
+      "name": "select-home-top",
+      "probe": "(() => { const c = document.querySelector('.canvas-focus-row .cloud[data-id=\"{{thoughtId}}\"]'); if (c === null) return 'no-cloud'; c.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, view: window })); return 'clicked'; })()",
+      "expect": "clicked"
+    },
+    {
+      "name": "selection-visible-top",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.selection\"] [data-selection-id]').length >= 1 && !document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "settle-top-2",
+      "waitFor": "new Promise((r) => setTimeout(r, 400)).then(() => true)"
+    },
+    {
+      "name": "free-area-top",
+      "probe": "(() => window.__a6.check())()",
+      "expect": {
+        "panel_visible": true,
+        "under": 0,
+        "focus_under": false,
+        "focus_band_ok": true,
+        "panel_size_matches_layout": true,
+        "panel_at_canvas_origin": true,
+        "canvas_same": true
+      }
+    },
+    {
+      "name": "close-top",
+      "probe": "(() => { const btn = document.querySelector('.selection-panel .selection-header button'); if (btn === null) return 'no-button'; btn.click(); return 'cleared'; })()",
+      "expect": "cleared"
+    },
+    {
+      "name": "closed-top",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "restored-top",
+      "probe": "(() => window.__a6.restored())()",
+      "expect": {
+        "panel_hidden": true,
+        "layout_back": true,
+        "clouds_back": true,
+        "canvas_same": true
+      }
+    },
+    {
+      "name": "open-position-menu-bottom",
+      "click": "button[aria-label='{{text:editorPosButton}}']"
+    },
+    {
+      "name": "position-menu-bottom-visible",
+      "waitFor": "document.querySelector('.menu-item') !== null"
+    },
+    {
+      "name": "dock-bottom",
+      "eval": "(() => { const row = Array.from(document.querySelectorAll('.menu-item')).find((e) => (e.textContent || '').trim() === '{{text:editorPosBottom}}'); if (row === undefined) throw new Error('нет пункта «Снизу»'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "docked-bottom",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.workspace-body').dataset.editorPos === 'bottom'"
+    },
+    {
+      "name": "settle-bottom",
+      "waitFor": "new Promise((r) => setTimeout(r, 350)).then(() => true)"
+    },
+    {
+      "name": "baseline-bottom",
+      "probe": "(() => window.__a6.baseline())()",
+      "expect": {
+        "panel_hidden": true
+      }
+    },
+    {
+      "name": "select-home-bottom",
+      "probe": "(() => { const c = document.querySelector('.canvas-focus-row .cloud[data-id=\"{{thoughtId}}\"]'); if (c === null) return 'no-cloud'; c.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, view: window })); return 'clicked'; })()",
+      "expect": "clicked"
+    },
+    {
+      "name": "selection-visible-bottom",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.selection\"] [data-selection-id]').length >= 1 && !document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "settle-bottom-2",
+      "waitFor": "new Promise((r) => setTimeout(r, 400)).then(() => true)"
+    },
+    {
+      "name": "free-area-bottom",
+      "probe": "(() => window.__a6.check())()",
+      "expect": {
+        "panel_visible": true,
+        "under": 0,
+        "focus_under": false,
+        "focus_band_ok": true,
+        "panel_size_matches_layout": true,
+        "panel_at_canvas_origin": true,
+        "canvas_same": true
+      }
+    },
+    {
+      "name": "close-bottom",
+      "probe": "(() => { const btn = document.querySelector('.selection-panel .selection-header button'); if (btn === null) return 'no-button'; btn.click(); return 'cleared'; })()",
+      "expect": "cleared"
+    },
+    {
+      "name": "closed-bottom",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "restored-bottom",
+      "probe": "(() => window.__a6.restored())()",
+      "expect": {
+        "panel_hidden": true,
+        "layout_back": true,
+        "clouds_back": true,
+        "canvas_same": true
+      }
+    },
+    {
+      "name": "open-position-menu-hidden",
+      "click": "button[aria-label='{{text:editorPosButton}}']"
+    },
+    {
+      "name": "position-menu-hidden-visible",
+      "waitFor": "document.querySelector('.menu-item') !== null"
+    },
+    {
+      "name": "dock-hidden",
+      "eval": "(() => { const row = Array.from(document.querySelectorAll('.menu-item')).find((e) => (e.textContent || '').trim() === '{{text:editorPosHide}}'); if (row === undefined) throw new Error('нет пункта «Скрыть»'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "docked-hidden",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.workspace-body').dataset.editorPos === 'hidden'"
+    },
+    {
+      "name": "settle-hidden",
+      "waitFor": "new Promise((r) => setTimeout(r, 350)).then(() => true)"
+    },
+    {
+      "name": "baseline-hidden",
+      "probe": "(() => window.__a6.baseline())()",
+      "expect": {
+        "panel_hidden": true
+      }
+    },
+    {
+      "name": "select-home-hidden",
+      "probe": "(() => { const c = document.querySelector('.canvas-focus-row .cloud[data-id=\"{{thoughtId}}\"]'); if (c === null) return 'no-cloud'; c.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, view: window })); return 'clicked'; })()",
+      "expect": "clicked"
+    },
+    {
+      "name": "selection-visible-hidden",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.selection\"] [data-selection-id]').length >= 1 && !document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "settle-hidden-2",
+      "waitFor": "new Promise((r) => setTimeout(r, 400)).then(() => true)"
+    },
+    {
+      "name": "free-area-hidden",
+      "probe": "(() => window.__a6.check())()",
+      "expect": {
+        "panel_visible": true,
+        "under": 0,
+        "focus_under": false,
+        "focus_band_ok": true,
+        "panel_size_matches_layout": true,
+        "panel_at_canvas_origin": true,
+        "canvas_same": true
+      }
+    },
+    {
+      "name": "close-hidden",
+      "probe": "(() => { const btn = document.querySelector('.selection-panel .selection-header button'); if (btn === null) return 'no-button'; btn.click(); return 'cleared'; })()",
+      "expect": "cleared"
+    },
+    {
+      "name": "closed-hidden",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "restored-hidden",
+      "probe": "(() => window.__a6.restored())()",
+      "expect": {
+        "panel_hidden": true,
+        "layout_back": true,
+        "clouds_back": true,
+        "canvas_same": true
+      }
+    }
+  ]
+}

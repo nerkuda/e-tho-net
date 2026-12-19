@@ -171,5 +171,81 @@ describe(
         await handle.close();
       }
     });
+    // Ошибка 251a5c8b: BFS `neighbors` при `depth > 1` обязан отдавать
+    // `thoughts` ровно по `ids` и при РЕАЛЬНОМ reader-пуле. Синхронная ветка
+    // (`buildMcpContext` без пула) не держит мутацию воркера «всегда капнуто».
+    it('neighbors depth>1 через reader-пул: thoughts не капнуты до 100', async () => {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const now = new Date().toISOString();
+      const insertThought = ndb.prepare(
+        `INSERT INTO thoughts
+           (id, layer_id, title, title_norm, type_id, icon, icon_kind,
+            icon_attachment_id, active, is_protected, is_root,
+            marked_for_deletion, version, created_at, updated_at,
+            created_by, updated_by, created_at_ms, updated_at_ms)
+         VALUES (?, ?, ?, ?, NULL, NULL, 'emoji', NULL, 1, 0, 0,
+                 0, 1, ?, ?, ?, ?, ?, ?)`,
+      );
+      const insertLink = ndb.prepare(
+        `INSERT INTO links
+           (id, layer_id, source_id, target_id, type_id, position, active, marked_for_deletion,
+            version, created_at, updated_at, created_by, updated_by, created_at_ms, updated_at_ms)
+         VALUES (?, ?, ?, ?, NULL, ?, 1, 0, 1, ?, ?, ?, ?, 0, 0)`,
+      );
+      const extraChildren = Array.from({ length: 105 }, () => randomUUID());
+      ndb.transaction(() => {
+        for (const [i, id] of extraChildren.entries()) {
+          const title = `Пул-ветка ${i}`;
+          insertThought.run(
+            id,
+            BASE_LAYER_ID,
+            title,
+            title.toLowerCase(),
+            now,
+            now,
+            ctx.adminId,
+            ctx.adminId,
+            Date.now(),
+            Date.now(),
+          );
+          insertLink.run(
+            randomUUID(),
+            BASE_LAYER_ID,
+            ids[0]!,
+            id,
+            i,
+            now,
+            now,
+            ctx.adminId,
+            ctx.adminId,
+          );
+        }
+      });
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const got = toolJson<{ ids: string[]; thoughts: Array<{ id: string }> }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.neighbors',
+            arguments: {
+              network_id: ctx.networkId,
+              thought_id: ids[0],
+              dir: 'children',
+              depth: 2,
+            },
+          }),
+        );
+        // 19 детей из фикстуры beforeEach + 105 добавленных + seed.
+        assert.ok(got.ids.length > 100, `ids должны превышать кап 100: ${got.ids.length}`);
+        assert.equal(
+          got.thoughts.length,
+          got.ids.length,
+          'reader-воркер не должен резать thoughts до 100',
+        );
+        assert.deepEqual(new Set(got.thoughts.map((t) => t.id)), new Set(got.ids));
+      } finally {
+        await handle.close();
+      }
+    });
   },
 );

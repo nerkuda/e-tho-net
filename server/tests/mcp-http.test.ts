@@ -51,6 +51,28 @@ function initializeBody(): Record<string, unknown> {
   };
 }
 
+/**
+ * Предел тела POST /mcp — 10 МиБ на обоих путях (ошибка 4be85dc3): столько же,
+ * сколько у выделенного `ETN_MCP_PORT` (`MAX_MCP_BODY_BYTES` в
+ * `server/src/mcp/http.ts`).
+ */
+const MCP_BODY_LIMIT_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Канонический текст отказа «тело больше предела». Одна формулировка на оба
+ * пути (основной порт и `ETN_MCP_PORT`): предел и совет дробить батч.
+ */
+const MCP_BODY_TOO_LARGE_MESSAGE =
+  'MCP request body exceeds the 10 MiB limit; split the call into smaller ' +
+  'batches (e.g. fewer thoughts[] items per etn.thoughts.write).';
+
+/** `initialize` JSON, добитый пробелами до точного размера в байтах (ASCII). */
+function paddedInitialize(size: number): string {
+  const base = JSON.stringify(initializeBody());
+  assert.ok(base.length <= size, 'размер тела меньше базового initialize');
+  return base + ' '.repeat(size - base.length);
+}
+
 /** A running app with MCP enabled and one admin key. */
 async function buildHttpContext(): Promise<{
   app: FastifyInstance;
@@ -107,6 +129,7 @@ async function buildHttpContext(): Promise<{
   writePool: { size: 0, taskTimeoutMs: 120000, idleEvictionMs: 30000 },
   clientChannel: resolveClientChannel({}),
   update: DEFAULT_UPDATE_CONFIG,
+  allowExternalAttachmentPaths: false,
   deployment: 'standalone',
   };
   const app = await createServer({ config, systemDb: sys, logger: createLogger('silent') });
@@ -684,6 +707,174 @@ describe('MCP HTTP endpoint (F1/F2)', { skip: !nativeAvailable() }, () => {
     }
   });
 
+  it('тело POST /mcp между 1 и 10 МиБ доходит до обработчика на основном порту', async () => {
+    const ctx = await buildHttpContext();
+    try {
+      // 2 МиБ: выше глобального bodyLimit Fastify (1 МиБ), но ниже предела /mcp.
+      const init = await ctx.app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: `Bearer ${ctx.adminKey}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        payload: paddedInitialize(2 * 1024 * 1024),
+      });
+      assert.equal(init.statusCode, 200, init.body.slice(0, 500));
+      const sessionId = init.headers['mcp-session-id'];
+      assert.ok(typeof sessionId === 'string' && sessionId !== '', 'expected Mcp-Session-Id');
+    } finally {
+      await closeHttpContext(ctx);
+    }
+  });
+
+  it('тело сверх предела — 413 VALIDATION_ERROR с текстом о пределе и request_id', async () => {
+    const ctx = await buildHttpContext();
+    try {
+      const res = await ctx.app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: `Bearer ${ctx.adminKey}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        payload: paddedInitialize(MCP_BODY_LIMIT_BYTES + 1),
+      });
+      assert.equal(res.statusCode, 413, res.body.slice(0, 300));
+      const error = res.json().error as { code?: string; message?: string; request_id?: string };
+      assert.equal(error.code, 'VALIDATION_ERROR');
+      assert.equal(error.message, MCP_BODY_TOO_LARGE_MESSAGE);
+      assert.equal(typeof error.request_id, 'string');
+      assert.notEqual(error.request_id, '');
+      // Тот же идентификатор, что уходит клиенту заголовком (общий конвейер).
+      assert.equal(error.request_id, res.headers['x-request-id']);
+    } finally {
+      await closeHttpContext(ctx);
+    }
+  });
+
+  it('тело ровно в предел (10 МиБ) проходит', async () => {
+    const ctx = await buildHttpContext();
+    try {
+      const init = await ctx.app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: `Bearer ${ctx.adminKey}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        payload: paddedInitialize(MCP_BODY_LIMIT_BYTES),
+      });
+      assert.equal(init.statusCode, 200, init.body.slice(0, 500));
+      assert.ok(typeof init.headers['mcp-session-id'] === 'string');
+    } finally {
+      await closeHttpContext(ctx);
+    }
+  });
+
+  it('текст отказа сверх предела дословно совпадает на основном порту и ETN_MCP_PORT', async () => {
+    const ctx = await buildHttpContext();
+    const listener = http.createServer((req, res) => {
+      void handleMcpNodeRequest(ctx.app.mcpHttp, req, res).catch(() => {
+        res.destroy();
+      });
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        listener.once('error', reject);
+        listener.listen(0, '127.0.0.1', () => resolve());
+      });
+      const { port } = listener.address() as AddressInfo;
+      const body = paddedInitialize(MCP_BODY_LIMIT_BYTES + 1);
+
+      const main = await ctx.app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: `Bearer ${ctx.adminKey}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        payload: body,
+      });
+      assert.equal(main.statusCode, 413, main.body.slice(0, 300));
+      const mainMessage = (main.json().error as { message?: string }).message;
+
+      const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${ctx.adminKey}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        body,
+      });
+      const text = await res.text();
+      assert.equal(res.status, 413, text);
+      const dedicatedMessage = (JSON.parse(text) as { error: { message?: string } }).error.message;
+
+      assert.equal(mainMessage, MCP_BODY_TOO_LARGE_MESSAGE);
+      assert.equal(dedicatedMessage, MCP_BODY_TOO_LARGE_MESSAGE);
+      assert.equal(mainMessage, dedicatedMessage);
+    } finally {
+      listener.closeAllConnections();
+      await new Promise<void>((resolve) => listener.close(() => resolve()));
+      await closeHttpContext(ctx);
+    }
+  });
+
+  it('скоуповый обработчик ошибок /mcp не меняет отказы эндпоинта: 403 чужого ключа, 400 битого JSON', async () => {
+    const ctx = await buildHttpContext();
+    try {
+      const init = await ctx.app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: `Bearer ${ctx.adminKey}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        payload: initializeBody(),
+      });
+      assert.equal(init.statusCode, 200, init.body);
+      const sessionId = init.headers['mcp-session-id'] as string;
+
+      // Тот же пользователь, но другой ключ: сессия привязана к первому.
+      const foreign = await ctx.app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: `Bearer ${ctx.readOnlyKey}`,
+          'mcp-session-id': sessionId,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        payload: { jsonrpc: '2.0', id: 31, method: 'tools/list', params: {} },
+      });
+      assert.equal(foreign.statusCode, 403, foreign.body);
+      assert.equal(foreign.json().error.code, 'FORBIDDEN');
+
+      // Битый JSON по-прежнему отказ парсера тела в каноническом конверте.
+      const malformed = await ctx.app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: `Bearer ${ctx.adminKey}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        payload: '{"jsonrpc": "2.0",',
+      });
+      assert.equal(malformed.statusCode, 400, malformed.body);
+      assert.equal(malformed.json().error.code, 'BAD_REQUEST');
+    } finally {
+      await closeHttpContext(ctx);
+    }
+  });
+
   it('MCP endpoint is absent when disabled (default config)', async () => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-mcp-off-'));
     const db: Database.Database = new DatabaseConstructor(':memory:');
@@ -712,6 +903,7 @@ describe('MCP HTTP endpoint (F1/F2)', { skip: !nativeAvailable() }, () => {
           writePool: { size: 0, taskTimeoutMs: 120000, idleEvictionMs: 30000 },
           clientChannel: resolveClientChannel({}),
           update: DEFAULT_UPDATE_CONFIG,
+          allowExternalAttachmentPaths: false,
           deployment: 'standalone',
           // Фоновый чекпойнт WAL в тестах выключен: сеть чекпойнтит сам тест.
           walCheckpoint: { intervalMs: 0 },

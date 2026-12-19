@@ -1,6 +1,6 @@
 {
   "name": "canvas-zoom-under-modal-1a3a476e",
-  "description": "GUI-проверка ошибки 1a3a476e: при ОТКРЫТОМ модальном диалоге (.dialog-backdrop) горячие клавиши масштаба холста Ctrl+Alt+= / Ctrl+Alt+- / Ctrl+Alt+0 (ошибка 029452f3) НЕ должны менять масштаб карты и не должны подавлять нативное нажатие; после закрытия диалога масштаб снова работает. Прежние Ctrl+=/Ctrl+-/Ctrl+0 клиент не перехватывает — нажатие уходит платформе (зум Electron). Модальный диалог открывается штатным жестом — двойной клик по пустой зоне родителей холста (canvas.ts buildZone → add-dialog через showDialog). Масштаб наблюдаем по индикатору статус-бара `.sb-zoom`; перехват Electron — по `devicePixelRatio` окна (информационная проба). Доказательства — текстовые пробы. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.1a3a476e.scenario.json",
+  "description": "GUI-проверка ошибки 1a3a476e: при ОТКРЫТОМ модальном диалоге (.dialog-backdrop) горячие клавиши масштаба холста Ctrl+Alt+= / Ctrl+Alt+- / Ctrl+Alt+0 (ошибка 029452f3) НЕ должны менять масштаб карты и не должны подавлять нативное нажатие; после закрытия диалога масштаб снова работает. Прежние Ctrl+=/Ctrl+-/Ctrl+0 клиент не перехватывает — нажатие уходит платформе (зум Electron). Модальный диалог открывается штатным жестом — двойной клик по пустой зоне родителей холста (canvas.ts buildZone → add-dialog через showDialog). Масштаб наблюдаем по индикатору строки поиска карты `.search-row-zoom` (задача b56fe330 перенесла его из статус-бара); перехват Electron — по `devicePixelRatio` окна (информационная проба). Доказательства — текстовые пробы. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.1a3a476e.scenario.json",
   "timeout": 90000,
   "steps": [
     {
@@ -23,7 +23,7 @@
     },
     {
       "name": "map-ready",
-      "waitFor": "document.querySelector('.sb-zoom') !== null && document.querySelector('.zone-parents') !== null"
+      "waitFor": "document.querySelector('.search-row-zoom') !== null && document.querySelector('.zone-parents') !== null"
     },
     {
       "name": "zones-state",
@@ -36,7 +36,7 @@
       "name": "zoom-before",
       "probe": {
         "name": "zoomBefore",
-        "expression": "(document.querySelector('.sb-zoom')?.textContent ?? '').match(/(\\d+)%/) ?.[1] ?? null"
+        "expression": "(document.querySelector('.search-row-zoom')?.textContent ?? '').match(/(\\d+)%/) ?.[1] ?? null"
       },
       "expect": "100"
     },
@@ -54,7 +54,7 @@
       "name": "legacy-chords-do-not-zoom-canvas",
       "probe": {
         "name": "zoomAfterLegacyChords",
-        "expression": "(document.querySelector('.sb-zoom')?.textContent ?? '').match(/(\\d+)%/) ?.[1] ?? null"
+        "expression": "(document.querySelector('.search-row-zoom')?.textContent ?? '').match(/(\\d+)%/) ?.[1] ?? null"
       },
       "expect": "100"
     },
@@ -70,7 +70,7 @@
       "name": "legacy-ctrl-zero-does-not-zoom-canvas",
       "probe": {
         "name": "zoomAfterLegacyReset",
-        "expression": "(document.querySelector('.sb-zoom')?.textContent ?? '').match(/(\\d+)%/) ?.[1] ?? null"
+        "expression": "(document.querySelector('.search-row-zoom')?.textContent ?? '').match(/(\\d+)%/) ?.[1] ?? null"
       },
       "expect": "100"
     },
@@ -97,7 +97,7 @@
       "name": "zoom-in-noop",
       "probe": {
         "name": "zoomAfterZoomInUnderDialog",
-        "expression": "(document.querySelector('.sb-zoom')?.textContent ?? '').match(/(\\d+)%/) ?.[1] ?? null"
+        "expression": "(document.querySelector('.search-row-zoom')?.textContent ?? '').match(/(\\d+)%/) ?.[1] ?? null"
       },
       "expect": "100"
     },
@@ -106,7 +106,7 @@
       "name": "zoom-out-noop",
       "probe": {
         "name": "zoomAfterZoomOutUnderDialog",
-        "expression": "(document.querySelector('.sb-zoom')?.textContent ?? '').match(/(\\d+)%/) ?.[1] ?? null"
+        "expression": "(document.querySelector('.search-row-zoom')?.textContent ?? '').match(/(\\d+)%/) ?.[1] ?? null"
       },
       "expect": "100"
     },
@@ -115,7 +115,7 @@
       "name": "zoom-reset-noop",
       "probe": {
         "name": "zoomAfterZoomResetUnderDialog",
-        "expression": "(document.querySelector('.sb-zoom')?.textContent ?? '').match(/(\\d+)%/) ?.[1] ?? null"
+        "expression": "(document.querySelector('.search-row-zoom')?.textContent ?? '').match(/(\\d+)%/) ?.[1] ?? null"
       },
       "expect": "100"
     },
@@ -131,7 +131,7 @@
       "name": "zoom-after",
       "probe": {
         "name": "zoomAfterClose",
-        "expression": "(document.querySelector('.sb-zoom')?.textContent ?? '').match(/(\\d+)%/) ?.[1] ?? null"
+        "expression": "(document.querySelector('.search-row-zoom')?.textContent ?? '').match(/(\\d+)%/) ?.[1] ?? null"
       },
       "expect": "105"
     }

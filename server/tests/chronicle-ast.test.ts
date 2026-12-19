@@ -27,6 +27,7 @@ import type { NetworkDb } from '../src/db/network-db.js';
 import { createComment, createCommentWithTargets } from '../src/domain/comment-service.js';
 import { parseChronicleQueryBody, queryChronicle } from '../src/domain/chronicle-service.js';
 import { flushTaskProjection } from '../src/domain/task-projection.js';
+import { seedLegacyLinkChronology } from './legacy-link-chronology.js';
 
 function nativeAvailable(): boolean {
   try {
@@ -165,11 +166,15 @@ describe('хроника: отбор на общий AST (задача 4752b065)
         { kind: 'chronological', title: 'Расход старая', body_md: 'архив', valid_from: '2024-02-01T10:00:00.000Z' }, USER,
       );
       // Цель-СВЯЗЬ, конец которой (expense1) в под-выборке — расширение семантики.
+      // Хроника у связи — легаси (ADR 45f3d9a4, ошибка 4fecb0c6): строка
+      // кладётся прямой вставкой, предмет теста — отбор по AST.
       const link = seedLink(ndb, expense1, plain);
-      const rec4 = createComment(
-        ndb, 'link', link,
-        { kind: 'chronological', title: 'Расход по связи', body_md: 'связь', valid_from: '2024-03-07T10:00:00.000Z' }, USER,
-      ).id;
+      const rec4 = seedLegacyLinkChronology(
+        ndb,
+        [{ owner_type: 'link', owner_id: link }],
+        { title: 'Расход по связи', body_md: 'связь', valid_from: '2024-03-07T10:00:00.000Z' },
+        USER,
+      );
       // Мысль-цель без свойств.
       createComment(
         ndb, 'thought', plain,

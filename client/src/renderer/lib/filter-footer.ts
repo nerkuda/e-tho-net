@@ -594,6 +594,8 @@ export function buildFilterFooter(opts: FilterFooterOptions): FilterFooterHandle
         previewTip.style.display = 'none';
         previewTip.replaceChildren();
         if (applyButton !== null) applyButton.disabled = false;
+        // Блокирующих записей нет — запись отбора разрешена (см. ветку ниже).
+        if (saveNode !== null) saveNode.disabled = false;
         fixPath = null;
       } else {
         const issues = preview.issues ?? [];
@@ -608,6 +610,11 @@ export function buildFilterFooter(opts: FilterFooterOptions): FilterFooterHandle
         else previewBox.dataset['severity'] = severity;
         const blocked = filterFooterApplyBlocked(preview);
         if (applyButton !== null) applyButton.disabled = blocked;
+        // Запись отбора с блокирующей диагностикой запрещена (требование
+        // 44d61c8a: «красная запрещает сохранение»; S4 8d06f52a — жёлтый
+        // `blocking` пустого набора типов связей). Кнопка «Сохранить» живёт в
+        // футере — гейт тот же, что у применения.
+        if (saveNode !== null) saveNode.disabled = blocked;
         // Переход есть только к ЛОКАЛИЗОВАННОЙ красной записи: сообщение о
         // запрете без адреса строки переводить некуда (требование 0fd1dc5d).
         const target = blocked ? firstLocalizedErrorIssue(issues) : null;

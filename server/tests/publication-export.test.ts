@@ -23,8 +23,8 @@ import { createThoughtType } from '../src/domain/thought-type-service.js';
 import { createLinkType } from '../src/domain/link-type-service.js';
 import { createTypeProperty } from '../src/domain/property-service.js';
 import { createPublication } from '../src/domain/publication-service.js';
-import { publicationSlug } from '../src/domain/publication-export-service.js';
-import { createAttachmentFile } from '../src/domain/attachment-service.js';
+import { publicationSlug, renderPublicationPrintHtml } from '../src/domain/publication-export-service.js';
+import { createAttachment, createAttachmentFile } from '../src/domain/attachment-service.js';
 import type { NetworkDb } from '../src/db/network-db.js';
 import {
   authHeaders,
@@ -582,6 +582,480 @@ describe('publication-export: одиночный экспорт', { skip }, () =
     assert.ok(printHtml.includes('src="data:image/png;base64,'), printHtml);
     assert.ok(!printHtml.includes(`etnimg://attachment/${att.id}`), printHtml);
     assert.ok(printHtml.includes(`etnimg://attachment/${missingId}`), printHtml);
+  });
+
+  it('картинка через junction наружу не попадает в архив и печать (378341fd)', async () => {
+    const ctx = await buildRestContext();
+    cleanups.push(() => closeRestContext(ctx));
+
+    const docType = createThoughtType(ctx.ndb, { name: 'Doc' }, ctx.adminId);
+    const a = seedThought(ctx.ndb, 'Раздел A', docType.id, ctx.adminId);
+
+    const attachmentsDir = path.join(ctx.dataDir, 'networks', ctx.networkId, 'attachments');
+    fs.mkdirSync(attachmentsDir, { recursive: true });
+    const externalDir = path.join(ctx.dataDir, 'scratch');
+    fs.mkdirSync(externalDir, { recursive: true });
+    const secretBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 9, 9, 9, 9]);
+    fs.writeFileSync(path.join(externalDir, 'secret.png'), secretBytes);
+    const escape = path.join(attachmentsDir, 'escape');
+    fs.symlinkSync(externalDir, escape, process.platform === 'win32' ? 'junction' : 'dir');
+    const viaLink = path.join(escape, 'secret.png');
+    // Вложение-путь с путём через junction: текстовый префикс (до 378341fd)
+    // пропускал его, и внешний файл читался при сборе ассетов.
+    const secretAtt = createAttachment(
+      ctx.ndb,
+      'thought',
+      a,
+      { kind: 'file', file_path: viaLink, mime_type: 'image/png' },
+      ctx.adminId,
+    );
+    assert.equal(secretAtt.kind, 'file');
+
+    // Контроль: легитимная картинка внутри каталога по-прежнему уходит в assets.
+    const legitBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 1, 1, 1]);
+    const legit = createAttachmentFile(
+      ctx.ndb,
+      'thought',
+      a,
+      { title: 'legit', mime_type: 'image/png', data_base64: legitBytes.toString('base64') },
+      ctx.adminId,
+    );
+
+    seedComment(
+      ctx.ndb,
+      a,
+      `![secret](etnimg://attachment/${secretAtt.id})\n\n![legit](etnimg://attachment/${legit.id})`,
+      ctx.adminId,
+    );
+    const pub = createPublication(
+      ctx.ndb,
+      { title: 'Junction Doc', title_recipe: { type_ids: [docType.id], sort: 'alpha', order: 'asc' } },
+      ctx.adminId,
+    );
+
+    const jobId = await startExport(ctx, pub.id, 'html');
+    const job = await getJob(ctx, jobId);
+    assert.equal(job.status, 'done');
+    assert.ok(
+      job.report?.publications[0]?.warnings.some(
+        (w) => w.code === 'attachment_unavailable' && w.details?.reason === 'outside_attachments',
+      ),
+      `ожидалось предупреждение outside_attachments: ${JSON.stringify(job.report)}`,
+    );
+
+    const zip = await downloadJob(ctx, jobId);
+    const entries = await listZipEntries(zip);
+    const assets = entries.filter((e) => e.fileName.startsWith('assets/'));
+    assert.equal(assets.length, 1, 'в архив попал только легитимный ассет');
+    assert.deepEqual(
+      await readZipEntry(zip, assets[0]!.fileName),
+      legitBytes,
+      'внешние байты через ссылку в архив не попали',
+    );
+
+    // Печать: внешний ресурс не вклеен, легитимный — data-URI.
+    const res = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/networks/${ctx.networkId}/publications/${pub.id}/print`,
+      headers: authHeaders(ctx),
+    });
+    assert.equal(res.statusCode, 200);
+    const printHtml = res.body;
+    assert.ok(printHtml.includes('src="data:image/png;base64,'), printHtml);
+    assert.ok(!printHtml.includes(secretBytes.toString('base64')), 'внешние байты не вклеены');
+    assert.ok(printHtml.includes(`etnimg://attachment/${secretAtt.id}`), printHtml);
+  });
+
+  it('отсутствующий каталог вложений целиком: предупреждение outside_attachments (378341fd)', async () => {
+    const ctx = await buildRestContext();
+    cleanups.push(() => closeRestContext(ctx));
+
+    const docType = createThoughtType(ctx.ndb, { name: 'Doc' }, ctx.adminId);
+    const a = seedThought(ctx.ndb, 'Раздел A', docType.id, ctx.adminId);
+
+    const attachmentsDir = path.join(ctx.dataDir, 'networks', ctx.networkId, 'attachments');
+    fs.mkdirSync(attachmentsDir, { recursive: true });
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 5, 5, 5, 5]);
+    const filePath = path.join(attachmentsDir, 'gone.png');
+    fs.writeFileSync(filePath, pngBytes);
+    const att = createAttachment(
+      ctx.ndb,
+      'thought',
+      a,
+      { kind: 'file', file_path: filePath, mime_type: 'image/png' },
+      ctx.adminId,
+    );
+    seedComment(ctx.ndb, a, `![gone](etnimg://attachment/${att.id})`, ctx.adminId);
+    const pub = createPublication(
+      ctx.ndb,
+      { title: 'Нет каталога', title_recipe: { type_ids: [docType.id], sort: 'alpha', order: 'asc' } },
+      ctx.adminId,
+    );
+
+    // Каталог вложений пропал целиком: принадлежность пути каталогу доказать
+    // нельзя, поэтому путь трактуется как внешний — прежний безопасный отказ
+    // `outside_attachments`, а не `file_missing`.
+    fs.rmSync(attachmentsDir, { recursive: true, force: true });
+
+    const jobId = await startExport(ctx, pub.id, 'html');
+    const job = await getJob(ctx, jobId);
+    assert.equal(job.status, 'done');
+    assert.ok(
+      job.report?.publications[0]?.warnings.some(
+        (w) => w.code === 'attachment_unavailable' && w.details?.reason === 'outside_attachments',
+      ),
+      `ожидалось предупреждение outside_attachments: ${JSON.stringify(job.report)}`,
+    );
+
+    const zip = await downloadJob(ctx, jobId);
+    const entries = await listZipEntries(zip);
+    assert.deepEqual(
+      entries.filter((e) => e.fileName.startsWith('assets/')),
+      [],
+      'ассетов в архиве нет',
+    );
+
+    // Печать не падает и сохраняет исходную схему: картинка не вклеена.
+    const res = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/networks/${ctx.networkId}/publications/${pub.id}/print`,
+      headers: authHeaders(ctx),
+    });
+    assert.equal(res.statusCode, 200);
+    assert.ok(res.body.includes(`etnimg://attachment/${att.id}`), res.body);
+  });
+
+  it('код-спаны и фенсы не сканируются на etnimg://: литеральный пример не даёт предупреждения (780e5614)', async () => {
+    const ctx = await buildRestContext();
+    cleanups.push(() => closeRestContext(ctx));
+
+    const docType = createThoughtType(ctx.ndb, { name: 'Doc' }, ctx.adminId);
+    const a = seedThought(ctx.ndb, 'Раздел A', docType.id, ctx.adminId);
+
+    const attachmentsDir = path.join(ctx.dataDir, 'networks', ctx.networkId, 'attachments');
+    fs.mkdirSync(attachmentsDir, { recursive: true });
+    const imgPath = path.join(attachmentsDir, 'pic.png');
+    fs.writeFileSync(imgPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 4, 2, 1]));
+    const realUrl = etnimgUrl(imgPath);
+
+    // Литеральный пример синтаксиса в код-спане и фенсе — не ссылка: путь-
+    // плейсхолдер `<id>` не разбирается (url_unparsed), а внутри кода markdown
+    // не исполняется. Настоящая ссылка — рядом, вне кода.
+    const codeSpan = '`![](etnimg://attachment/<id>)`';
+    const fence = '```md\n![](etnimg://attachment/<id>)\n```';
+    const tildes = '~~~md\n![](etnimg://attachment/<id>)\n~~~';
+    seedComment(
+      ctx.ndb,
+      a,
+      `## Предисловие\n\nПример вставки: ${codeSpan}.\n\n${fence}\n\n${tildes}\n\n![pic](${realUrl})`,
+      ctx.adminId,
+    );
+
+    const pub = createPublication(
+      ctx.ndb,
+      {
+        title: 'Код И Ссылка',
+        title_recipe: { type_ids: [docType.id], sort: 'alpha', order: 'asc' },
+      },
+      ctx.adminId,
+    );
+
+    const jobId = await startExport(ctx, pub.id, 'md');
+    const job = await getJob(ctx, jobId);
+    assert.equal(job.status, 'done');
+    const warnings = job.report?.publications[0]?.warnings ?? [];
+    assert.ok(
+      !warnings.some((w) => w.code === 'attachment_unavailable'),
+      `код-разметка не должна давать предупреждений о вложении: ${JSON.stringify(warnings)}`,
+    );
+
+    const zip = await downloadJob(ctx, jobId);
+    const names = (await listZipEntries(zip)).map((e) => e.fileName);
+    const asset = names.find((n) => n.startsWith('assets/') && n.endsWith('.png'));
+    assert.ok(asset, names.join(', '));
+    const md = (await readZipEntry(zip, 'kod-i-ssylka.md')).toString('utf8');
+    // Настоящая ссылка собрана как раньше, код-разметка — байт-в-байт.
+    assert.ok(md.includes(`](${asset})`), md);
+    assert.ok(md.includes(codeSpan), md);
+    assert.ok(md.includes(fence), md);
+    assert.ok(md.includes(tildes), md);
+
+    // Печать — вторая обёртка того же сканера. Маршрут печати отбрасывает
+    // warnings (`routes/publications.ts` отдаёт только html/slug), поэтому
+    // здесь проверяется результат: настоящая ссылка вклеена data-URI, а
+    // литеральный пример в коде остался текстом. Собственно маскирование
+    // печатного домена держит тест «фенс на строке пункта списка…» ниже.
+    const print = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/networks/${ctx.networkId}/publications/${pub.id}/print`,
+      headers: authHeaders(ctx),
+    });
+    assert.equal(print.statusCode, 200);
+    assert.ok(print.body.includes('src="data:image/png;base64,'), print.body);
+    assert.ok(print.body.includes('etnimg://attachment/&lt;id&gt;'), print.body);
+  });
+
+  it('экранированные бэктики не прячут настоящую ссылку ассетов (780e5614, Б1)', async () => {
+    const ctx = await buildRestContext();
+    cleanups.push(() => closeRestContext(ctx));
+
+    const docType = createThoughtType(ctx.ndb, { name: 'Doc' }, ctx.adminId);
+    const a = seedThought(ctx.ndb, 'Раздел A', docType.id, ctx.adminId);
+
+    const attachmentsDir = path.join(ctx.dataDir, 'networks', ctx.networkId, 'attachments');
+    fs.mkdirSync(attachmentsDir, { recursive: true });
+    const imgPath = path.join(attachmentsDir, 'pic.png');
+    fs.writeFileSync(imgPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 12, 7, 3]));
+    const realUrl = etnimgUrl(imgPath);
+
+    // Экранированные бэктики — литеральный текст: markdown-it рисует картинку
+    // между ними, поэтому её URL обязан попасть в assets (а не быть замаски-
+    // рованным вместе с «кодом», которого нет).
+    const escapedTick = String.fromCharCode(92) + String.fromCharCode(96);
+    seedComment(
+      ctx.ndb,
+      a,
+      `## Предисловие\n\nПример ${escapedTick} и ![pic](${realUrl}) и ${escapedTick} конец.`,
+      ctx.adminId,
+    );
+
+    const pub = createPublication(
+      ctx.ndb,
+      {
+        title: 'Экранированные Бэктики',
+        title_recipe: { type_ids: [docType.id], sort: 'alpha', order: 'asc' },
+      },
+      ctx.adminId,
+    );
+
+    const jobId = await startExport(ctx, pub.id, 'md');
+    const job = await getJob(ctx, jobId);
+    assert.equal(job.status, 'done');
+    const warnings = job.report?.publications[0]?.warnings ?? [];
+    assert.ok(
+      !warnings.some((w) => w.code === 'attachment_unavailable'),
+      JSON.stringify(warnings),
+    );
+
+    const zip = await downloadJob(ctx, jobId);
+    const names = (await listZipEntries(zip)).map((e) => e.fileName);
+    const asset = names.find((n) => n.startsWith('assets/') && n.endsWith('.png'));
+    assert.ok(asset, names.join(', '));
+    const mdName = names.find((n) => n.endsWith('.md'));
+    assert.ok(mdName, names.join(', '));
+    const md = (await readZipEntry(zip, mdName)).toString('utf8');
+    assert.ok(md.includes(`](${asset})`), md);
+
+    // Прямой вызов печатного домена: маскирование обязано работать и здесь.
+    // Маршрут печати warnings отбрасывает, поэтому проверяется домен.
+    const print = renderPublicationPrintHtml(ctx.ndb, pub.id, ctx.adminId, () => 'Администратор');
+    assert.ok(
+      !print.warnings.some((w) => w.code === 'attachment_unavailable'),
+      JSON.stringify(print.warnings),
+    );
+    assert.ok(print.html.includes('src="data:image/png;base64,'), print.html.slice(0, 400));
+  });
+
+  it('фенс на строке пункта списка не съедает ссылку после блока (780e5614, Б2)', async () => {
+    const ctx = await buildRestContext();
+    cleanups.push(() => closeRestContext(ctx));
+
+    const docType = createThoughtType(ctx.ndb, { name: 'Doc' }, ctx.adminId);
+    const a = seedThought(ctx.ndb, 'Раздел A', docType.id, ctx.adminId);
+
+    const attachmentsDir = path.join(ctx.dataDir, 'networks', ctx.networkId, 'attachments');
+    fs.mkdirSync(attachmentsDir, { recursive: true });
+    const imgPath = path.join(attachmentsDir, 'pic.png');
+    fs.writeFileSync(imgPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 21, 5, 9]));
+    const realUrl = etnimgUrl(imgPath);
+
+    // Ограждение открывается на строке пункта списка и закрывается своей
+    // строкой; всё, что идёт ПОСЛЕ блока, — обычный markdown с настоящей
+    // ссылкой. Раньше диапазон уходил до конца источника и ссылка терялась.
+    const literal = '![](etnimg://attachment/<id>)';
+    seedComment(
+      ctx.ndb,
+      a,
+      `## Предисловие\n\n- \`\`\`md\n  ${literal}\n  \`\`\`\n\nПосле: ![pic](${realUrl})`,
+      ctx.adminId,
+    );
+
+    const pub = createPublication(
+      ctx.ndb,
+      {
+        title: 'Фенс В Списке',
+        title_recipe: { type_ids: [docType.id], sort: 'alpha', order: 'asc' },
+      },
+      ctx.adminId,
+    );
+
+    const jobId = await startExport(ctx, pub.id, 'md');
+    const job = await getJob(ctx, jobId);
+    assert.equal(job.status, 'done');
+    const warnings = job.report?.publications[0]?.warnings ?? [];
+    assert.ok(
+      !warnings.some((w) => w.code === 'attachment_unavailable'),
+      JSON.stringify(warnings),
+    );
+
+    const zip = await downloadJob(ctx, jobId);
+    const names = (await listZipEntries(zip)).map((e) => e.fileName);
+    const asset = names.find((n) => n.startsWith('assets/') && n.endsWith('.png'));
+    assert.ok(asset, names.join(', '));
+    const mdName = names.find((n) => n.endsWith('.md'));
+    assert.ok(mdName, names.join(', '));
+    const md = (await readZipEntry(zip, mdName)).toString('utf8');
+    assert.ok(md.includes(`](${asset})`), md);
+    assert.ok(md.includes(literal), md);
+
+    const print = renderPublicationPrintHtml(ctx.ndb, pub.id, ctx.adminId, () => 'Администратор');
+    assert.ok(
+      !print.warnings.some((w) => w.code === 'attachment_unavailable'),
+      JSON.stringify(print.warnings),
+    );
+    assert.ok(print.html.includes('src="data:image/png;base64,'), print.html.slice(0, 400));
+    assert.ok(print.html.includes('etnimg://attachment/&lt;id&gt;'), print.html);
+  });
+
+  it('отступный блок кода (4 пробела) не сканируется на etnimg:// — литерал не даёт предупреждения (780e5614)', async () => {
+    const ctx = await buildRestContext();
+    cleanups.push(() => closeRestContext(ctx));
+
+    const docType = createThoughtType(ctx.ndb, { name: 'Doc' }, ctx.adminId);
+    const a = seedThought(ctx.ndb, 'Раздел A', docType.id, ctx.adminId);
+
+    const attachmentsDir = path.join(ctx.dataDir, 'networks', ctx.networkId, 'attachments');
+    fs.mkdirSync(attachmentsDir, { recursive: true });
+    const imgPath = path.join(attachmentsDir, 'pic.png');
+    fs.writeFileSync(imgPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 44, 8, 6]));
+    const realUrl = etnimgUrl(imgPath);
+
+    // Отступ в 4 пробела после пустой строки — блок кода (`code_block`), а не
+    // фенс: пример синтаксиса внутри — литерал, настоящая ссылка идёт ПОСЛЕ
+    // блока. Снятие ветки `code_block` в `codeRanges` краснит этот тест:
+    // сборщик видит `etnimg://attachment/` и даёт `attachment_unavailable`.
+    const literal = '![](etnimg://attachment/<id>)';
+    seedComment(
+      ctx.ndb,
+      a,
+      `## Предисловие\n\nПример вставки:\n\n    ${literal}\n\nПосле: ![pic](${realUrl})`,
+      ctx.adminId,
+    );
+
+    const pub = createPublication(
+      ctx.ndb,
+      {
+        title: 'Отступный Блок',
+        title_recipe: { type_ids: [docType.id], sort: 'alpha', order: 'asc' },
+      },
+      ctx.adminId,
+    );
+
+    const jobId = await startExport(ctx, pub.id, 'md');
+    const job = await getJob(ctx, jobId);
+    assert.equal(job.status, 'done');
+    const warnings = job.report?.publications[0]?.warnings ?? [];
+    assert.deepEqual(warnings, [], JSON.stringify(warnings));
+
+    const zip = await downloadJob(ctx, jobId);
+    const names = (await listZipEntries(zip)).map((e) => e.fileName);
+    const asset = names.find((n) => n.startsWith('assets/') && n.endsWith('.png'));
+    assert.ok(asset, names.join(', '));
+    const mdName = names.find((n) => n.endsWith('.md'));
+    assert.ok(mdName, names.join(', '));
+    const md = (await readZipEntry(zip, mdName)).toString('utf8');
+    // Настоящая ссылка переписана на ассет, литерал в блоке — байт-в-байт.
+    assert.ok(md.includes(`](${asset})`), md);
+    assert.ok(md.includes(literal), md);
+
+    const print = renderPublicationPrintHtml(ctx.ndb, pub.id, ctx.adminId, () => 'Администратор');
+    assert.deepEqual(print.warnings, [], JSON.stringify(print.warnings));
+    assert.ok(print.html.includes('src="data:image/png;base64,'), print.html.slice(0, 400));
+    assert.ok(print.html.includes('etnimg://attachment/&lt;id&gt;'), print.html);
+  });
+
+  it('литеральный код с тем же URL не переписывается при сборе ассетов (780e5614)', async () => {
+    const ctx = await buildRestContext();
+    cleanups.push(() => closeRestContext(ctx));
+
+    const docType = createThoughtType(ctx.ndb, { name: 'Doc' }, ctx.adminId);
+    const a = seedThought(ctx.ndb, 'Раздел A', docType.id, ctx.adminId);
+
+    const attachmentsDir = path.join(ctx.dataDir, 'networks', ctx.networkId, 'attachments');
+    fs.mkdirSync(attachmentsDir, { recursive: true });
+    const imgPath = path.join(attachmentsDir, 'pic.png');
+    fs.writeFileSync(imgPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 33, 1, 2]));
+    const realUrl = etnimgUrl(imgPath);
+
+    // Пример в код-спане совпадает с настоящей ссылкой: переписывается только
+    // настоящая, литерал остаётся байт-в-байт (замечание проверки 780e5614).
+    seedComment(
+      ctx.ndb,
+      a,
+      '## Предисловие\n\nСпан: `![](' + realUrl + ')` и картинка: ![pic](' + realUrl + ')',
+      ctx.adminId,
+    );
+
+    const pub = createPublication(
+      ctx.ndb,
+      {
+        title: 'Тот Же URL В Коде',
+        title_recipe: { type_ids: [docType.id], sort: 'alpha', order: 'asc' },
+      },
+      ctx.adminId,
+    );
+
+    const jobId = await startExport(ctx, pub.id, 'md');
+    const job = await getJob(ctx, jobId);
+    assert.equal(job.status, 'done');
+
+    const zip = await downloadJob(ctx, jobId);
+    const names = (await listZipEntries(zip)).map((e) => e.fileName);
+    const asset = names.find((n) => n.startsWith('assets/') && n.endsWith('.png'));
+    assert.ok(asset, names.join(', '));
+    const mdName = names.find((n) => n.endsWith('.md'));
+    assert.ok(mdName, names.join(', '));
+    const md = (await readZipEntry(zip, mdName)).toString('utf8');
+    assert.ok(md.includes('`![](' + realUrl + ')`'), md);
+    assert.ok(md.includes(`![pic](${asset})`), md);
+
+    const print = renderPublicationPrintHtml(ctx.ndb, pub.id, ctx.adminId, () => 'Администратор');
+    assert.ok(print.html.includes(`<code>![](${realUrl})</code>`), print.html.slice(0, 800));
+    assert.ok(print.html.includes('src="data:image/png;base64,'), print.html.slice(0, 800));
+  });
+
+  it('маскирование кода сохраняет длину: URL не склеивается через границу (780e5614)', async () => {
+    const ctx = await buildRestContext();
+    cleanups.push(() => closeRestContext(ctx));
+
+    const docType = createThoughtType(ctx.ndb, { name: 'Doc' }, ctx.adminId);
+    const a = seedThought(ctx.ndb, 'Раздел A', docType.id, ctx.adminId);
+
+    // `etnimg:` и `//attachment/x` разделены код-спаном: при маскировании
+    // ПРОБЕЛАМИ (длина сохраняется) ни одна сторона не даёт URL; удаление
+    // символов склеило бы их в ложный `etnimg://attachment/x` с warning.
+    seedComment(ctx.ndb, a, '## Предисловие\n\netnimg:`код`//attachment/x', ctx.adminId);
+
+    const pub = createPublication(
+      ctx.ndb,
+      {
+        title: 'Граница Маски',
+        title_recipe: { type_ids: [docType.id], sort: 'alpha', order: 'asc' },
+      },
+      ctx.adminId,
+    );
+
+    const jobId = await startExport(ctx, pub.id, 'md');
+    const job = await getJob(ctx, jobId);
+    assert.equal(job.status, 'done');
+    const warnings = job.report?.publications[0]?.warnings ?? [];
+    assert.ok(
+      !warnings.some((w) => w.code === 'attachment_unavailable'),
+      `маска не должна склеивать URL через границу: ${JSON.stringify(warnings)}`,
+    );
+    const zip = await downloadJob(ctx, jobId);
+    const names = (await listZipEntries(zip)).map((e) => e.fileName);
+    assert.ok(!names.some((n) => n.startsWith('assets/')), names.join(', '));
   });
 
   it('zip: картинка из источника трансклюзии собирается в assets и переписывается (6ab79f3d)', async () => {

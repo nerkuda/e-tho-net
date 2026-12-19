@@ -96,19 +96,23 @@ export function saveListClamp(key: string, px: number): void {
     clampRoot.style.setProperty(CSS_VAR_KEYS[key], `${Math.round(px)}px`);
   }
   if (persistTimer !== null) window.clearTimeout(persistTimer);
+  // Сеть и набор высот захватываются в момент планирования (ошибка b48d4737,
+  // класс ceb98de2): уход Ctrl+Tab в другую вкладку сети иначе записывает
+  // высоты в чужую сеть, а в своей теряет.
+  const networkId = store.state.networkId;
+  if (networkId === null) return;
+  const snapshot = { ...clamps };
   persistTimer = window.setTimeout(() => {
     persistTimer = null;
-    const networkId = store.state.networkId;
-    if (networkId === null) return;
-    persistClamps(networkId);
+    persistClamps(networkId, snapshot);
   }, PERSIST_DEBOUNCE_MS);
 }
 
-/** Writes the in-memory caps to L4, split per owning screen (see above). */
-function persistClamps(networkId: string): void {
+/** Writes the captured caps to L4, split per owning screen (see above). */
+function persistClamps(networkId: string, snapshot: Record<string, number>): void {
   const editor: Record<string, number> = {};
   const chronicle: Record<string, number> = {};
-  for (const [key, px] of Object.entries(clamps)) {
+  for (const [key, px] of Object.entries(snapshot)) {
     if (key.startsWith(CHRONICLE_KEY_PREFIX)) chronicle[key] = px;
     else editor[key] = px;
   }

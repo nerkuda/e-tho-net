@@ -112,12 +112,18 @@ const READ_ONLY_MCP_TOOLS: Readonly<Record<string, ReadOnlyCoverage>> = {
       'MCP-витрина прогрессивного раскрытия (реестр редких операций и тем справки); ' +
       'REST-аналога нет — REST-клиент не экономит контекст агента, операции доступны своими эндпоинтами',
   },
-  // Структура знаний по роли `table_of_contents`: MCP-форма с превью разделов.
-  // REST получает те же разделы запросом мыслей по типу.
+  // Список сетей ключа (0.17.2, задача 20c704a7) — постоянный инструмент;
+  // REST `GET /networks` отдаёт тот же список с полными текстами.
+  'etn.networks.list': { rest: { method: 'GET', path: '/api/v1/networks' } },
+  // Вход агента в сеть (0.17.2, задача 31d66cd6): self-description, HOME,
+  // строки разделов `{id, title, purpose, children_count}`, счётчик инструкций,
+  // слой и `notice`; превью разделов и справочники сняты. REST получает те же
+  // данные запросом мыслей по типу раздела.
   'etn.networks.structure': {
     exception:
-      'MCP-витрина структуры сети (TOC-разделы с превью постоянных комментариев); ' +
-      'отдельного REST-эндпоинта нет — данные достижимы POST /thoughts/query по типу раздела',
+      'MCP-витрина входа в сеть (self-description, HOME, строки разделов со счётчиками, ' +
+      'инструкции, слой); отдельного REST-эндпоинта нет — данные достижимы ' +
+      'GET /networks/{id} и POST /thoughts/query по типу раздела',
   },
   'etn.instructions': { rest: { method: 'GET', path: '/api/v1/networks/:networkId/instructions' } },
   'etn.thoughts.search': { rest: { method: 'GET', path: '/api/v1/networks/:networkId/search' } },
@@ -186,6 +192,19 @@ const READ_ONLY_OPS_ACTIONS: Readonly<Record<string, ReadOnlyCoverage>> = {
   },
   'attachments.usage': {
     rest: { method: 'GET', path: '/api/v1/networks/:networkId/attachments/:id/usage' },
+  },
+  // 0.17.2 (задача df30be9e): список вложений владельца и текст страницами —
+  // чтения; REST отдаёт те же данные. `attachments.download` здесь
+  // ОТСУТСТВУЕТ: выпуск токена пишет системную БД и аудит, поэтому действие
+  // изменяющее (readOnly: false), паритет с `attachments.upload`.
+  'attachments.list': {
+    exception:
+      'REST-аналоги — GET /networks/{networkId}/{thoughts|links|publications}/{id}/attachments; ' +
+      'они регистрируются шаблонной строкой `${pathBase}/attachments` (registerOwnerRoutes), ' +
+      'поэтому таблица литеральных маршрутов их не видит — читающего POST-двойника нет',
+  },
+  'attachments.read': {
+    rest: { method: 'GET', path: '/api/v1/networks/:networkId/attachments/:id/content' },
   },
   'layers.diff': {
     rest: { method: 'GET', path: '/api/v1/networks/:networkId/layers/:layerId/diff' },

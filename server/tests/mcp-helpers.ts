@@ -27,8 +27,8 @@ import { runMigrations } from '../src/db/migrator.js';
 import { systemMigrationsDir } from '../src/paths.js';
 import { closeNetworkDb, openNetworkDb } from '../src/db/network-db.js';
 import { generateApiKey, hashApiKey } from '../src/auth/api-key.js';
-import { NetworkServiceImpl } from '../src/domain/network-service.js';
-import { createLogger } from '../src/logger.js';
+import { NetworkServiceImpl, type NetworkService } from '../src/domain/network-service.js';
+import { createLogger, type Logger } from '../src/logger.js';
 import type { MaintenanceState } from '../src/maintenance.js';
 import { createApiKeyAuthProvider } from '../src/mcp/auth.js';
 import { createMcpServer } from '../src/mcp/index.js';
@@ -228,6 +228,24 @@ export interface McpClientOptions {
    * `createServer` для `/mcp`; тест подставляет состояние напрямую.
    */
   maintenance?: () => MaintenanceState;
+  /**
+   * Публичный адрес сервера (`ETN_PUBLIC_BASE_URL`, задача df30be9e): в проде
+   * его даёт `config.publicBaseUrl` (HTTP-эндпоинт и stdio). Не задан —
+   * `attachments.download`/`attachments.upload` отвечают `INTERNAL`.
+   */
+  publicBaseUrl?: string;
+  /**
+   * Подмена NetworkService (ошибка d25cdc0b): неожиданный сбой создания сети
+   * — не-EtnError — проверяется продуктовым путём `etn.ops networks.write`
+   * на заглушке, которая бросает обычный `Error` с текстом внутренней ошибки.
+   */
+  networkService?: NetworkService;
+  /**
+   * Журнал транспорта (по умолчанию — `silent`). Подмена нужна тестам
+   * «внутренний текст уходит в журнал» (ошибка 9cf5a6b9): `deps.logger` — это
+   * ровно тот журнал, куда пишут фасады инструментов.
+   */
+  logger?: Logger;
 }
 
 /**
@@ -248,9 +266,12 @@ export async function connectMcpClient(
     pubsub: ctx.pubsub,
     authProvider,
     auth: auth!,
-    logger: createLogger('silent'),
-    networkService: new NetworkServiceImpl(ctx.sys, ctx.dataDir, createLogger('silent')),
+    logger: options.logger ?? createLogger('silent'),
+    networkService:
+      options.networkService ??
+      new NetworkServiceImpl(ctx.sys, ctx.dataDir, createLogger('silent')),
     ...(options.maintenance === undefined ? {} : { maintenance: options.maintenance }),
+    ...(options.publicBaseUrl === undefined ? {} : { publicBaseUrl: options.publicBaseUrl }),
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'etn-test-client', version: '0.0.1' });
@@ -380,13 +401,10 @@ export interface WriteThoughtFixture {
     use_time?: boolean;
   }>;
   properties?: Record<string, unknown>;
-  links?: Array<{
-    direction: 'parent' | 'child';
-    target_id?: string;
-    target_ref?: string;
-    type_id?: string | null;
-    type?: string;
-  }>;
+  /** Явное снятие целей свойства-связи (0.17.2, блок `properties_remove`). */
+  properties_remove?: Record<string, unknown>;
+  /** Явная замена набора/значения (0.17.2, блок `properties_replace`). */
+  properties_replace?: Record<string, unknown>;
   attachments?: Array<{
     kind: string;
     url?: string | null;
@@ -408,8 +426,17 @@ export interface WriteItemResult {
   warnings: unknown[];
   comment?: { id: string; version: number; action: 'created' | 'updated' };
   chronicle?: Array<{ id: string; version: number }>;
-  properties?: Record<string, { id: string }>;
+  properties?: Record<
+    string,
+    {
+      id: string | null;
+      targets?: string[];
+      added?: Array<{ target_id: string; link_id: string; created: boolean; restored: boolean }>;
+      removed?: Array<{ target_id: string; link_id: string; action: string }>;
+    }
+  >;
   links?: Array<{ id: string; version: number }>;
+  default_link_ids?: string[];
   attachments?: Array<{ id: string }>;
 }
 
@@ -435,7 +462,12 @@ export async function callWrite(
   return toolJson<WriteToolResult>(result);
 }
 
-/** Замена удалённого `etn.thoughts.create`: одна мысль через батч. */
+/** Замена удалённого `etn.thoughts.create`: одна мысль через батч.
+ *
+ *  `link` ставит структурную связь значением свойства-связи (снятый в 0.17.2
+ *  параметр `links[]`, задача b6c867d4): `parent` — «Родители» (цель становится
+ *  родителем созданной мысли), `child` — «Потомки» (цель становится потомком).
+ */
 export async function createThoughtViaWrite(
   client: Client,
   networkId: string,
@@ -445,11 +477,22 @@ export async function createThoughtViaWrite(
     type_id?: string | null;
     type?: string;
     active?: boolean;
-    link?: { direction: 'parent' | 'child'; target_thought_id: string; type_id?: string | null; type?: string };
+    link?: { direction: 'parent' | 'child'; target_thought_id: string };
     properties?: Record<string, unknown>;
     comment?: { body_md: string };
   },
 ): Promise<{ id: string; version: number }> {
+  const linkProperties =
+    args.link === undefined
+      ? {}
+      : {
+          [args.link.direction === 'parent' ? 'Родители' : 'Потомки']:
+            args.link.target_thought_id,
+        };
+  const properties =
+    args.properties === undefined && args.link === undefined
+      ? undefined
+      : { ...(args.properties ?? {}), ...linkProperties };
   const result = await callWrite(client, networkId, [
     {
       ref: 'created',
@@ -461,19 +504,7 @@ export async function createThoughtViaWrite(
         ...(args.active === undefined ? {} : { active: args.active }),
       },
       ...(args.comment === undefined ? {} : { comment: { body_md: args.comment.body_md } }),
-      ...(args.properties === undefined ? {} : { properties: args.properties }),
-      ...(args.link === undefined
-        ? {}
-        : {
-            links: [
-              {
-                direction: args.link.direction,
-                target_id: args.link.target_thought_id,
-                ...(args.link.type_id === undefined ? {} : { type_id: args.link.type_id }),
-                ...(args.link.type === undefined ? {} : { type: args.link.type }),
-              },
-            ],
-          }),
+      ...(properties === undefined ? {} : { properties }),
     },
   ]);
   return { id: result.items[0]!.id, version: result.items[0]!.version };

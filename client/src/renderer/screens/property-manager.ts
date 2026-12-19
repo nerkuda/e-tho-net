@@ -114,7 +114,7 @@ import { store } from '../state.js';
 import { orderedTypeRows, resolveLinkTypeVisual } from '../lib/type-tree.js';
 import { createTree, TREE_LABEL_CLASS, type TreeItem } from '../lib/ui/tree.js';
 import { bindSearchNav } from '../lib/ui/search-nav.js';
-import { createListNav } from '../lib/ui/list.js';
+import { createListNav, type ListNavHandle } from '../lib/ui/list.js';
 import { reloadTypeCatalogues } from '../lib/type-catalogues.js';
 import { queryKeys } from '../lib/live/query-keys.js';
 import { invalidateAfterMutation } from '../lib/live/mutator.js';
@@ -356,7 +356,8 @@ export function buildPropertiesPanel(opts: { errorLine: FooterErrorLine }): Cata
       // перечитать саму связь (её `type_id` сервер обнулил, отдельного события
       // о связи не шлёт) — ошибка 7dfad7d4. Каталог типов перечитываем ДО
       // уведомления: шапка редактора резолвит подпись и линию из него, а своё
-      // realtime-эхо (которое перечитало бы каталог) отброшено. Признак
+      // realtime-эхо, которое тоже перечитало бы каталог, приходит
+      // асинхронно (B1) — ждать его шапке незачем. Признак
       // реального удаления типа — числовой `links_becoming_structural` в ответе
       // (сервер считает его только для удалённого link_type).
       if (
@@ -476,6 +477,13 @@ export interface TypeRowDraft {
    *  строки — она появится только после `apply` и POST на сервер. */
   id: string | null;
   thoughtTypeId: string;
+  /**
+   * Снимок имени типа-владельца строки на момент её появления в таблице
+   * (ошибка eb3afd06). Показывается в колонке «Тип мысли» и уходит в текст
+   * отказа: в основе тип может быть удалён физически, и тогда ни каталог, ни
+   * ответ сервера имени уже не дают — остаётся короткий id.
+   */
+  thoughtTypeName?: string;
   required: boolean;
   /** Дефолт ЭТОЙ привязки (`type_property_overrides.default_value`; 0.8.2):
    *  для свойства-связи — набор id целей, для скаляра — значение по виду
@@ -494,6 +502,56 @@ export interface TypeRowDraft {
    * (они только создаются — override для них ещё не существует).
    */
   initialDefaultValue?: unknown;
+}
+
+/**
+ * Имя строки таблицы привязок (ошибка eb3afd06): снимок строки → каталог типов
+ * → короткий id. Снимок нужен, когда тип уже удалён физически (основа): в
+ * каталоге и в ответе сервера имени нет, но пользователь видел его в строке.
+ * Чистая — юнит-тест.
+ */
+export function typeRowName(
+  row: Pick<TypeRowDraft, 'thoughtTypeId' | 'thoughtTypeName'>,
+  thoughtTypes: ReadonlyArray<{ id: string; name: string }>,
+): string {
+  return (
+    row.thoughtTypeName ??
+    thoughtTypes.find((tt) => tt.id === row.thoughtTypeId)?.name ??
+    row.thoughtTypeId.slice(0, 8)
+  );
+}
+
+/** Имя типа каталога по id для снимка строки (ошибка eb3afd06). */
+function thoughtTypeNameById(id: string): string | undefined {
+  return store.state.thoughtTypes.find((tt) => tt.id === id)?.name;
+}
+
+/** Текущее имя строки привязки: снимок → каталог → короткий id (eb3afd06). */
+function currentTypeRowName(
+  row: Pick<TypeRowDraft, 'thoughtTypeId' | 'thoughtTypeName'>,
+): string {
+  return typeRowName(row, store.state.thoughtTypes);
+}
+
+/**
+ * Отказ записи строки привязки: несёт имя строки, чтобы текст отказа назвал
+ * удалённый тип, а не его короткий id (ошибка eb3afd06).
+ */
+class TypeRowApplyError extends Error {
+  constructor(
+    readonly rowTypeName: string,
+    readonly reason: unknown,
+  ) {
+    super('type row apply failed');
+    this.name = 'TypeRowApplyError';
+  }
+}
+
+/** Текст отказа записи: имя строки — подсказка `errText` (ошибка eb3afd06). */
+function typeRowErrText(err: unknown): string {
+  return err instanceof TypeRowApplyError
+    ? errText(err.reason, { typeName: err.rowTypeName })
+    : errText(err);
 }
 
 /** Единый черновик единого диалога (задача 09201bd4, спека 465495a9). */
@@ -619,12 +677,15 @@ export function currentTypeRowIds(
  * снимок `initialDefaultValue`) как есть. Строки ЧУЖОЙ стороны не трогаются:
  * таблицы «Типы источников»/«Типы назначений» независимы. Порядок: сперва
  * сохраняемые строки в исходном порядке, затем новые (в порядке выбора).
+ * `nameOf` — имя типа для снимка новой строки (ошибка eb3afd06): без него
+ * строка не сможет назвать удалённый тип в отказе записи.
  * Чистая — юнит-тест.
  */
 export function applyPickedTypeRows(
   existing: readonly TypeRowDraft[],
   picked: readonly string[],
   side: 'source' | 'target' | null,
+  nameOf?: (thoughtTypeId: string) => string | undefined,
 ): TypeRowDraft[] {
   const wanted = new Set(picked.filter((id) => id !== ''));
   const settled = new Set<string>();
@@ -642,9 +703,11 @@ export function applyPickedTypeRows(
   for (const thoughtTypeId of picked) {
     if (thoughtTypeId === '' || settled.has(thoughtTypeId)) continue;
     settled.add(thoughtTypeId);
+    const thoughtTypeName = nameOf?.(thoughtTypeId);
     next.push({
       id: null,
       thoughtTypeId,
+      ...(thoughtTypeName !== undefined ? { thoughtTypeName } : {}),
       required: false,
       defaultValue: null,
       side,
@@ -1075,10 +1138,12 @@ export function openPropertyManagerEditor(
   if (property !== null) {
     void loadTypeRowsFor(property.id);
   } else if (options.initialThoughtTypeId !== undefined && options.initialThoughtTypeId !== '') {
+    const initialTypeName = thoughtTypeNameById(options.initialThoughtTypeId);
     draft.typeRows = [
       {
         id: null,
         thoughtTypeId: options.initialThoughtTypeId,
+        ...(initialTypeName !== undefined ? { thoughtTypeName: initialTypeName } : {}),
         required: false,
         defaultValue: null,
         side: options.initialSide ?? null,
@@ -1137,8 +1202,24 @@ export function openPropertyManagerEditor(
   const metaGroup = buildCollapsibleGroup(t('editor.title.metadata'), metadataHost, true);
   body.append(metaGroup);
 
+  /**
+   * Roving-навигация таблиц привязок («Типы мыслей» / «Типы источников» /
+   * «Типы назначений», требование 6136196f): у каждой таблицы одна остановка
+   * Tab — ячейка имени текущей строки. Снимается при пересборке формы
+   * (смена вида значения) и на закрытии диалога.
+   */
+  let typeRowNavs: Array<ListNavHandle<TypeRowDraft>> = [];
+  const disposeTypeRowNavs = (): void => {
+    for (const nav of typeRowNavs) nav.destroy();
+    typeRowNavs = [];
+  };
+
   // ---- Эффект перерисовки формы при смене value_type --------------------
   function rerenderBody(): void {
+    // Таблицы привязок пересобираются с нуля — их roving-навигация снимается
+    // (иначе старые документный слушатель и контекст клавиатуры переживут
+    // перерисовку).
+    disposeTypeRowNavs();
     linkFlagsHost.replaceChildren();
     mainBodyHost.replaceChildren();
     linkBodyHost.replaceChildren();
@@ -1362,7 +1443,15 @@ export function openPropertyManagerEditor(
     const rows = (): TypeRowDraft[] =>
       draft.typeRows.filter((r) => (isLink ? r.side === side : r.side === null));
 
+    /**
+     * Узлы строк таблицы (ключ — объект черновика): roving-навигация ходит по
+     * живым `tr`, карта пересобирается вместе с таблицей в {@link renderTable}.
+     */
+    const rowNodes = new Map<TypeRowDraft, { tr: HTMLElement; nameCell: HTMLElement }>();
+    let nav: ListNavHandle<TypeRowDraft> | null = null;
+
     function renderTable(): void {
+      rowNodes.clear();
       tableWrap.replaceChildren();
       const table = el('table', 'table-list');
       const head = el('thead');
@@ -1390,16 +1479,22 @@ export function openPropertyManagerEditor(
       }
       table.append(tbody);
       tableWrap.append(table);
+      // Пересборка строк заменила объекты/узлы — навигация находит свежие по
+      // tokenOf и переприменяет roving-стопы (строка остаётся под кареткой).
+      nav?.refresh();
     }
 
     function buildRow(row: TypeRowDraft): HTMLElement {
       const tr = el('tr');
-      const tt = store.state.thoughtTypes.find((t) => t.id === row.thoughtTypeId);
-      const ttName = tt?.name ?? row.thoughtTypeId.slice(0, 8);
+      // Имя — из снимка строки: тип мог быть удалён уже после её появления.
+      const ttName = currentTypeRowName(row);
       // Тип мысли — неизменяем после создания строки (требование к форме
       // «добавление/изменение/удаление строк»: удаление = отвязка;
       // смена типа — отдельной командой, чтобы не править миграцию).
-      tr.append(el('td', undefined, ttName));
+      // Ячейка имени — Tab-стоп строки (требование 6136196f): roving ведёт его
+      // сам, внутренние контролы выведены из Tab и достижимы Enter.
+      const nameCell = el('td', undefined, ttName);
+      tr.append(nameCell);
 
       // Обязательное
       const reqCell = el('td');
@@ -1477,6 +1572,7 @@ export function openPropertyManagerEditor(
       });
       actionCell.append(rm);
       tr.append(actionCell);
+      rowNodes.set(row, { tr, nameCell });
       return tr;
     }
 
@@ -1524,13 +1620,62 @@ export function openPropertyManagerEditor(
         ],
       });
       if (picked === null) return;
-      const next = applyPickedTypeRows(draft.typeRows, picked, side);
+      const next = applyPickedTypeRows(
+        draft.typeRows,
+        picked,
+        side,
+        thoughtTypeNameById,
+      );
       draft.typeRows = next;
       renderTable();
       // Обе стороны общего дефолта зависят от строк обеих таблиц — отбор
       // пересобирается по живому черновику (задача 99312ffa).
       onRowsChanged?.();
     }
+
+    // Roving таблицы (требование 6136196f, задача 9ccc567b): одна остановка
+    // Tab — ячейка имени текущей строки; стрелки/Home/End/PgUp/PgDn двигают
+    // каретку и DOM-фокус, Enter входит в первый фокусируемый контрол строки
+    // (флажок «Обязательное»). Внутренние контролы строк (флажок, редактор
+    // дефолта, ✕) ведёт механизм фасада — они вне Tab-обхода. Корень —
+    // прокручиваемая обёртка таблицы; сама таблица стопом не является.
+    nav = createListNav<TypeRowDraft>(tableWrap, {
+      entries: rows,
+      // Ключ переживает пересборку строк: у сохранённой привязки — id, у новой
+      // (id появится только после apply) — сторона + тип мысли (пара уникальна
+      // в пределах стороны).
+      tokenOf: (row) => row.id ?? `${row.side ?? 'scalar'}:${row.thoughtTypeId}`,
+      elementOf: (row) => rowNodes.get(row)?.tr ?? null,
+      targetOf: (row) => rowNodes.get(row)?.nameCell ?? null,
+      applyHighlight: (row) => {
+        for (const [candidate, node] of rowNodes) {
+          node.tr.classList.toggle('current', candidate === row);
+        }
+      },
+      focus: (row) => rowNodes.get(row)?.nameCell.focus?.(),
+      onClick: (target) => {
+        for (const [row, node] of rowNodes) {
+          if (!node.tr.contains(target)) continue;
+          nav?.setCurrent(row);
+          // Клик по внутреннему контролу не отбирает у него фокус — иначе
+          // ломаются флажок/ввод дефолта/нажатия ✕.
+          const interactive = target.closest(
+            'input, textarea, select, button, a, [contenteditable="true"]',
+          );
+          if (interactive === null) node.nameCell.focus?.();
+          return;
+        }
+      },
+      onActivate: (row) => {
+        const node = rowNodes.get(row);
+        if (node === undefined) return;
+        const first = node.tr.querySelector(
+          'input, textarea, select, button, [contenteditable="true"]',
+        ) as HTMLElement | null;
+        (first ?? node.nameCell).focus?.();
+      },
+    });
+    typeRowNavs.push(nav);
 
     renderTable();
   }
@@ -1577,6 +1722,7 @@ export function openPropertyManagerEditor(
             collected.push({
               id: def.id,
               thoughtTypeId: tt.id,
+              thoughtTypeName: tt.name,
               required: def.required === true,
               defaultValue: ownDefault,
               side: (def.side ?? null) as 'source' | 'target' | null,
@@ -1629,9 +1775,17 @@ export function openPropertyManagerEditor(
   rerenderBody();
 
   // ---- Метаданные -------------------------------------------------------
+  /**
+   * Навигация панели «Использование» — снимается на `onClose` диалога
+   * (замечание верификатора круга 2: без destroy оставались документный
+   * клик-слушатель и контекст клавиатуры).
+   */
+  let usagePanel: { destroy: () => void } | null = null;
   if (property !== null) {
     metadataHost.append(buildMetadataRowsFromProperty(property));
-    metadataHost.append(buildUsagePanel(networkId, property.id, onChanged));
+    const panel = buildUsagePanel(networkId, property.id, onChanged);
+    usagePanel = panel;
+    metadataHost.append(panel.element);
   } else {
     metadataHost.append(el('p', 'muted', t('propertyManager.metadataPoyavyatsyaAfterSave')));
   }
@@ -1767,7 +1921,7 @@ export function openPropertyManagerEditor(
             createdBindings,
           );
           if (!rolledBack) {
-            throw new Error(t('propertyManager.createRollbackFailed', errText(err)));
+            throw new Error(t('propertyManager.createRollbackFailed', typeRowErrText(err)));
           }
           throw err;
         }
@@ -1861,7 +2015,7 @@ export function openPropertyManagerEditor(
       onChanged();
       close();
     } catch (err) {
-      errorLine.show(errText(err));
+      errorLine.show(typeRowErrText(err));
     } finally {
       // Запись закончилась (успешно или с ошибкой) — кнопки футера снова
       // активны: после ошибки запись можно повторить (ошибка 8695a68c).
@@ -1918,13 +2072,14 @@ export function openPropertyManagerEditor(
     const overrideByRow = new Map(
       collectDefaultOverrideOps(draft.typeRows, isLink).map((op) => [op.row, op.value] as const),
     );
-    const ops: Promise<unknown>[] = [];
+    const ops: Array<{ row: TypeRowDraft; promise: Promise<unknown> }> = [];
     for (const row of draft.typeRows) {
       if (row.id === null) {
         // Создание собственной привязки; её дефолт (если задан) пишется
         // вторым вызовом — id привязки известен только после создания.
-        ops.push(
-          (async (): Promise<void> => {
+        ops.push({
+          row,
+          promise: (async (): Promise<void> => {
             const def = await etn.types.createTypeProperty(
               networkId,
               'thought_type',
@@ -1950,10 +2105,11 @@ export function openPropertyManagerEditor(
               );
             }
           })(),
-        );
+        });
       } else if (row.dirty || overrideByRow.has(row)) {
-        ops.push(
-          (async (): Promise<void> => {
+        ops.push({
+          row,
+          promise: (async (): Promise<void> => {
             await etn.types.updateTypeProperty(
               networkId,
               'thought_type',
@@ -1972,17 +2128,25 @@ export function openPropertyManagerEditor(
               );
             }
           })(),
-        );
+        });
       }
     }
     // Ждём все операции даже при отказе: отклонённый Promise.all бросал бы
     // ошибку сразу, «догоняющие» запросы продолжали бы идти, и откат создания
-    // свойства (ошибка 0033ea14) гонялся бы с ними. Наружу — первая причина.
-    const results = await Promise.allSettled(ops);
-    const failed = results.find(
-      (result): result is PromiseRejectedResult => result.status === 'rejected',
-    );
-    if (failed !== undefined) throw failed.reason;
+    // свойства (ошибка 0033ea14) гонялся бы с ними. Наружу — первая причина
+    // вместе с ИМЕНЕМ строки, чья операция отказала (ошибка eb3afd06): в
+    // основе тип удалён физически, и без снимка имени в отказе остаётся
+    // короткий id.
+    const results = await Promise.allSettled(ops.map((op) => op.promise));
+    const failedAt = results.findIndex((result) => result.status === 'rejected');
+    if (failedAt >= 0) {
+      const failed = results[failedAt] as PromiseRejectedResult;
+      const failedRow = ops[failedAt]!.row;
+      throw new TypeRowApplyError(
+        currentTypeRowName(failedRow),
+        failed.reason,
+      );
+    }
     for (const thoughtTypeId of touchedTypeIds) {
       notifyTypeDefinitionsChanged({ ownerType: 'thought_type', ownerId: thoughtTypeId });
     }
@@ -2047,6 +2211,9 @@ export function openPropertyManagerEditor(
       }
     },
     onClose: () => {
+      disposeTypeRowNavs();
+      usagePanel?.destroy();
+      usagePanel = null;
       unbindLock();
       void releaseHeld(editLock);
     },
@@ -2493,7 +2660,7 @@ function buildUsagePanel(
   networkId: string,
   propertyId: string,
   onChanged: () => void,
-): HTMLElement {
+): { element: HTMLElement; destroy: () => void } {
   const host = div('form-stack');
   const label = el('p', 'muted', t('propertyManager.ispolzovanie'));
   label.style.margin = '12px 0 2px';
@@ -2501,32 +2668,34 @@ function buildUsagePanel(
 
   const tableWrap = div('admin-table-wrap');
   tableWrap.style.maxHeight = '180px';
-  // Таб-вход один: фокус на корне списка привязок, каретка — `current` на
-  // строке (стандарт b6b2821d, требование cfcafe9c).
-  tableWrap.tabIndex = 0;
+  // Список привязок — одна остановка Tab (стандарт 6136196f, задача 9ccc567b):
+  // roving по строкам, стоп строки — ячейка имени (как у списка свойств типа),
+  // кнопка-ссылка внутри ячейки выведена из Tab-обхода фасадом; Enter на
+  // строке открывает редактор типа.
   tableWrap.append(loadingState());
   host.append(tableWrap);
 
-  /** Текущий набор привязок и строки по ключу — для общего ядра навигации. */
+  /** Текущий набор привязок и узлы строк по ключу — для общего ядра навигации. */
   let usageRows: PropertyUsageRow[] = [];
-  const usageRowByKey = new Map<string, HTMLElement>();
+  const usageRowByKey = new Map<string, { tr: HTMLElement; nameCell: HTMLElement }>();
   const usageKeyOf = (row: PropertyUsageRow): string => `${row.owner_type}:${row.owner_id}`;
   const usageNav = createListNav<PropertyUsageRow>(tableWrap, {
     entries: () => usageRows,
     tokenOf: usageKeyOf,
-    elementOf: (row) => usageRowByKey.get(usageKeyOf(row)) ?? null,
+    elementOf: (row) => usageRowByKey.get(usageKeyOf(row))?.tr ?? null,
+    targetOf: (row) => usageRowByKey.get(usageKeyOf(row))?.nameCell ?? null,
     applyHighlight: (row) => {
       const active =
         row === null
           ? (usageRows[0] === undefined ? null : usageKeyOf(usageRows[0]))
           : usageKeyOf(row);
-      for (const [key, tr] of usageRowByKey) tr.classList.toggle('current', key === active);
+      for (const [key, node] of usageRowByKey) node.tr.classList.toggle('current', key === active);
     },
     onActivate: (row) => void openTypeEditorByUsage(row),
     onClick: (target) => {
       const tr = target.closest?.('tr') as HTMLElement | null;
-      for (const [key, rowEl] of usageRowByKey) {
-        if (rowEl === tr) {
+      for (const [key, node] of usageRowByKey) {
+        if (node.tr === tr) {
           const row = usageRows.find((candidate) => usageKeyOf(candidate) === key);
           if (row !== undefined) usageNav.setCurrent(row);
           return;
@@ -2586,7 +2755,7 @@ function buildUsagePanel(
       const countCell = el('td', 'muted', String(b.values_in_type_count));
       countCell.style.textAlign = 'right';
       tr.append(nameCell, countCell);
-      usageRowByKey.set(usageKeyOf(b), tr);
+      usageRowByKey.set(usageKeyOf(b), { tr, nameCell });
       tbody.append(tr);
     }
     table.append(tbody);
@@ -2625,7 +2794,10 @@ function buildUsagePanel(
   }
 
   void reload();
-  return host;
+  // Навигация привязок снимается вместе с диалогом: `onClose` редактора зовёт
+  // `destroy` (документный клик-слушатель и контекст клавиатуры не переживают
+  // пересборку/закрытие).
+  return { element: host, destroy: () => usageNav.destroy() };
 }
 
 // ---------------------------------------------------------------------------

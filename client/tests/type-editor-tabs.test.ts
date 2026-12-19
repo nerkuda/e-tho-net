@@ -10,7 +10,7 @@
  *   - The three tab labels («Основное», «Свойства», «Отборы») are handed to
  *     the dialog's shared tab mechanism (`showDialog({ tabs: [...] })`) in
  *     order, with «Основное» first (the default tab). Идентичность типа
- *     (иконка · название · ⚙ и родитель) вынесена в постоянную шапку
+ *     (иконка · название · палитра и родитель) вынесена в постоянную шапку
  *     диалога (`headerExtra`) НАД вкладками; шаблон и метаданные — группы
  *     внутри «Основного» (ошибка 58807d03);
  *   - The shared tab component declares the class names it emits
@@ -121,7 +121,7 @@ describe('thought-type editor — tabs (задача b8301c16)', () => {
     assert.match(
       src,
       /headerExtra:\s*headerBox/,
-      'иконка · название · ⚙ и родитель живут в постоянной шапке диалога, а не во вкладке',
+      'иконка · название · палитра и родитель живут в постоянной шапке диалога, а не во вкладке',
     );
   });
 

@@ -23,13 +23,13 @@
  */
 
 import path from 'node:path';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 
 import type Database from 'better-sqlite3';
 import DatabaseConstructor from 'better-sqlite3';
 
-import { BASE_LAYER_ID, synonymWordPatternMatch } from '@etn/shared';
+import { ATTACHMENT_FILE_MAX_BYTES, BASE_LAYER_ID, synonymWordPatternMatch } from '@etn/shared';
 
 import type { Logger } from '../logger.js';
 import { networkDbPath, networkDir, networkMigrationsDir, systemDbPath } from '../paths.js';
@@ -460,10 +460,16 @@ export function registerMigrationHelpers(
   db.function('etn_first_user_id', () => firstUserId);
   // Best-effort SHA-256 файла вложения для `attachments.content_hash` (миграция
   // 050, задача 369241e4). Нечитаемый/отсутствующий файл (клиентский локальный
-  // путь) даёт NULL — миграция продолжается. Детерминирована по аргументу.
+  // путь) даёт NULL — миграция продолжается. Потолок — тот же
+  // `ATTACHMENT_FILE_MAX_BYTES`, что у серверного хранения вложений: файл сверх
+  // потолка НЕ читается вовсе (readFileSync поднял бы буфер на размер файла —
+  // риск исчерпания памяти на миграции, ошибка e536f35c), хеш остаётся NULL.
+  // Детерминирована по аргументу.
   db.function('etn_file_sha256', { deterministic: true }, (filePath: unknown) => {
     if (typeof filePath !== 'string' || filePath === '') return null;
     try {
+      const stat = statSync(filePath);
+      if (!stat.isFile() || stat.size > ATTACHMENT_FILE_MAX_BYTES) return null;
       return createHash('sha256').update(readFileSync(filePath)).digest('hex');
     } catch {
       return null;

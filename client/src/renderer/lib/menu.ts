@@ -29,7 +29,7 @@
  * переводе — `t('…')` из `lib/i18n.ts`).
  */
 
-import { computePosition, flip, offset, shift, type Middleware } from '@floating-ui/dom';
+import { computePosition, flip, offset, shift, size, type Middleware } from '@floating-ui/dom';
 import { div, el, span } from './dom.js';
 import { noteFocusOrigin } from './focus-origin.js';
 import {
@@ -250,9 +250,69 @@ export function isInsideMenu(target: EventTarget | null): boolean {
  */
 const submenuBuilders = new WeakMap<HTMLElement, () => void>();
 
+/**
+ * Двинулся ли указатель после последней прокрутки корня меню (ошибка d15dfc1a):
+ * после появления вертикальной прокрутки строки проезжают под НЕПОДВИЖНЫМ
+ * курсором, и синтетический `mouseenter` такой строки не должен открывать или
+ * пересобирать подменю. Прокрутка корня ставит `false`, первое `mousemove`
+ * возвращает `true`; клавиатура это состояние не проверяет — она действует
+ * осознанно.
+ */
+const pointerMovedAfterScroll = new WeakMap<HTMLElement, boolean>();
+
+/**
+ * Метрики подписи пункта для решения об обрезке: естественная ширина текста и
+ * видимая ширина колонки подписи (`.menu-item-label`).
+ */
+export interface MenuLabelExtent {
+  scrollWidth: number;
+  clientWidth: number;
+}
+
+/**
+ * Текст подсказки обрезанной подписи: подпись не помещается в колонку — полное
+ * название уходит во всплывающую подсказку (требование «Обрезка названия — по
+ * ширине контейнера, полный текст — подсказкой», `d29b8fd9`), помещается —
+ * подсказки нет. Пустая подпись подсказки не получает.
+ */
+export function menuLabelTooltip(text: string, extent: MenuLabelExtent): string | null {
+  if (text === '') return null;
+  return extent.scrollWidth > extent.clientWidth ? text : null;
+}
+
+/**
+ * Проставляет подсказку строкам меню, чью подпись обрезала раскладка (ошибка
+ * `f27bbfb0`): колонка сочетания справа сужает колонку подписи, и длинные
+ * названия команд видны не полностью. Полное название — в `title` СТРОКИ, а не
+ * только подписи: навести курсор можно и на значок/сочетание. Вызывается после
+ * вставки меню в документ (до этого раскладки нет и мерить нечего) — и для
+ * корня меню, и для каждого лениво построенного подменю.
+ *
+ * @returns число строк, получивших подсказку.
+ */
+export function applyMenuLabelTitles(root: HTMLElement): number {
+  let titled = 0;
+  for (const row of Array.from(root.querySelectorAll<HTMLElement>('.menu-item'))) {
+    const label = row.querySelector<HTMLElement>('.menu-item-label');
+    if (label === null) continue;
+    const tooltip = menuLabelTooltip((label.textContent ?? '').trim(), label);
+    if (tooltip === null) {
+      // Повторный замер не оставляет подсказку у поместившейся подписи
+      // (`title = ''` в браузере снимает и атрибут).
+      row.title = '';
+      continue;
+    }
+    row.title = tooltip;
+    titled += 1;
+  }
+  return titled;
+}
+
 /** Builds a menu DOM node with items; submenus attach to the root list. */
 function buildMenu(items: MenuItem[]): HTMLDivElement {
   const root = div('menu');
+  // До первой прокрутки указатель считается «живым»: меню только открылось.
+  pointerMovedAfterScroll.set(root, true);
   for (const item of items) {
     if (item.label === '—') {
       root.append(div('menu-sep'));
@@ -322,6 +382,9 @@ function buildMenu(items: MenuItem[]): HTMLDivElement {
         Array.from(root.querySelectorAll<HTMLElement>(':scope > .menu-item')).indexOf(row),
       );
       root.append(sub);
+      // Подменю построено заново — свои подсказки у обрезанных подписей (ошибка
+      // f27bbfb0). Мерить можно только после вставки в документ.
+      applyMenuLabelTitles(sub);
       const rect = row.getBoundingClientRect();
       const subRect = sub.getBoundingClientRect();
       const left =
@@ -331,7 +394,13 @@ function buildMenu(items: MenuItem[]): HTMLDivElement {
       sub.style.top = `${top}px`;
     };
     submenuBuilders.set(row, openSub);
-    row.addEventListener('mouseenter', openSub);
+    row.addEventListener('mouseenter', () => {
+      // Строка проехала под неподвижным курсором после прокрутки корня —
+      // подменю не открываем и не пересобираем до первого движения указателя
+      // (ошибка d15dfc1a). Клавиатура зовёт `openSub` напрямую.
+      if (pointerMovedAfterScroll.get(root) === false) return;
+      openSub();
+    });
     root.append(row);
   }
   return root;
@@ -384,6 +453,19 @@ interface MenuKeyboard {
    * `false` — подменю не открыто (клавиша свободна).
    */
   closeSubmenu(): boolean;
+}
+
+/**
+ * Подводит строку в видимую область списка (ошибка d15dfc1a): после появления
+ * вертикальной прокрутки стрелки уводили подсветку за пределы видимой части
+ * меню. Вызывается ТОЛЬКО при пользовательской навигации (`move`,
+ * `openSubmenu`, `closeSubmenu`), не на стартовом `mark`: меню в этот момент
+ * ещё не позиционировано и прокручивать нечего. `block: 'nearest'` —
+ * минимальная прокрутка, меню не прыгает.
+ */
+function revealMenuRow(row: HTMLElement | null): void {
+  if (row === null) return;
+  if (typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' });
 }
 
 /**
@@ -457,7 +539,9 @@ function setupMenuKeyboard(root: HTMLElement): MenuKeyboard {
     submenuBuilders.get(active)?.();
     const sub = openSubOf();
     if (sub === null) return false;
-    mark(enabledOf(sub)[0] ?? null);
+    const first = enabledOf(sub)[0] ?? null;
+    mark(first);
+    revealMenuRow(first);
     return true;
   };
 
@@ -467,6 +551,7 @@ function setupMenuKeyboard(root: HTMLElement): MenuKeyboard {
     const parent = parentRowOf(sub);
     sub.remove();
     mark(parent);
+    revealMenuRow(parent);
     return true;
   };
 
@@ -482,6 +567,7 @@ function setupMenuKeyboard(root: HTMLElement): MenuKeyboard {
       const target = list[next];
       if (target === undefined || target === active) return false;
       mark(target);
+      revealMenuRow(target);
       return true;
     },
     activate() {
@@ -531,10 +617,23 @@ function pointRect(
 }
 
 /**
+ * Ограничивает меню доступной высотой окна и включает вертикальную прокрутку
+ * (ошибка d15dfc1a): длинное меню уходило за край экрана, и нижние пункты были
+ * недостижимы. Предел задаёт `size`-middleware по уже выбранной стороне
+ * (`flip`/`shift`); без раскладки та же функция ставит предел окна в
+ * fallback-ветви {@link placeMenuAt}. CSS `styles/menus.css` держит тот же
+ * предел для подменю, которое позиционируется вручную.
+ */
+export function applyMenuOverflowLimit(root: HTMLElement, availableHeight: number): void {
+  root.style.maxHeight = `${Math.max(0, Math.floor(availableHeight))}px`;
+  root.style.overflowY = 'auto';
+}
+
+/**
  * План позиционирования меню: выравнивание и middleware `@floating-ui/dom`.
  * Вынесен из {@link placeMenuAt} отдельной функцией, чтобы состав middleware и
- * зазоры проверялись unit-тестом без раскладки: сама геометрия `flip`/`shift`
- * требует браузера (её доказывает GUI-сценарий стенда).
+ * зазоры проверялись unit-тестом без раскладки: сама геометрия `flip`/`shift`/
+ * `size` требует браузера (её доказывает GUI-сценарий стенда).
  */
 export function menuPositionPlan(anchorOptions?: MenuAnchor): {
   placement: 'bottom-start' | 'bottom-end';
@@ -547,6 +646,15 @@ export function menuPositionPlan(anchorOptions?: MenuAnchor): {
       offset(anchorOptions === undefined ? 0 : MENU_ANCHOR_GAP),
       flip({ padding: MENU_VIEWPORT_PADDING }),
       shift({ padding: MENU_VIEWPORT_PADDING }),
+      // `size` ПОСЛЕ flip/shift: сторона уже выбрана, и высота меню
+      // ограничивается доступным местом окна, содержимое прокручивается
+      // (ошибка d15dfc1a).
+      size({
+        padding: MENU_VIEWPORT_PADDING,
+        apply: ({ availableHeight, elements }) => {
+          applyMenuOverflowLimit(elements.floating as HTMLElement, availableHeight);
+        },
+      }),
     ],
   };
 }
@@ -569,6 +677,9 @@ export function placeMenuAt(
 ): void {
   const rect = root.getBoundingClientRect();
   const clamp = (): void => {
+    // Без раскладки `size` не считается: предел окна ставим сами (ошибка
+    // d15dfc1a) — длинное меню прокручивается, а не уходит за край.
+    applyMenuOverflowLimit(root, window.innerHeight - MENU_VIEWPORT_PADDING * 2);
     root.style.left = `${Math.max(MENU_VIEWPORT_PADDING, Math.min(x, window.innerWidth - rect.width - MENU_VIEWPORT_PADDING))}px`;
     root.style.top = `${Math.max(MENU_VIEWPORT_PADDING, Math.min(y, window.innerHeight - rect.height - MENU_VIEWPORT_PADDING))}px`;
   };
@@ -587,6 +698,10 @@ export function placeMenuAt(
     .then(({ x: left, y: top }) => {
       root.style.left = `${Math.round(left)}px`;
       root.style.top = `${Math.round(top)}px`;
+      // Полоса прокрутки (size/overflow-y) сузила колонку подписи, и часть
+      // названий могла обрезаться уже ПОСЛЕ первичного замера: подсказки
+      // перемеряются (регресс ошибки f27bbfb0, ошибка d15dfc1a).
+      applyMenuLabelTitles(root);
     })
     .catch(clamp);
 }
@@ -610,9 +725,30 @@ export function showMenuAt(
   closeMenu();
   const root = buildMenu(items);
   document.body.append(root);
+  // Подсказки обрезанным подписям — только после вставки в документ: до неё
+  // раскладки нет и ширина текста не измеряется (ошибка f27bbfb0).
+  applyMenuLabelTitles(root);
   roots.push(root);
   currentOwner = options.owner ?? null;
   const keyboard = options.keyboard === false ? null : setupMenuKeyboard(root);
+
+  // Прокрутка корня (ошибка d15dfc1a): подменю позиционируется fixed и при
+  // прокрутке корня «повисает» над уехавшими строками — закрываем его. Указатель
+  // при прокрутке не двигался: строки, проезжающие под курсором, подменю не
+  // пересобирают до первого `mousemove`. Прокрутка самого подменю (target —
+  // слой подменю) его не закрывает.
+  const onMenuScroll = (event: Event): void => {
+    if (event.target !== root) return;
+    pointerMovedAfterScroll.set(root, false);
+    for (const sub of Array.from(root.querySelectorAll(':scope > .menu-sub'))) {
+      sub.remove();
+    }
+  };
+  const onMenuPointerMove = (): void => {
+    pointerMovedAfterScroll.set(root, true);
+  };
+  root.addEventListener('scroll', onMenuScroll);
+  root.addEventListener('mousemove', onMenuPointerMove);
 
   placeMenuAt(root, x, y, options.anchor);
 
@@ -719,6 +855,9 @@ export function showMenuAt(
     window.removeEventListener('pointerdown', onDown as EventListener, true);
     window.removeEventListener('resize', onResize);
     window.removeEventListener('focusin', onFocusIn as EventListener, true);
+    // Слушатели прокрутки корня (ошибка d15dfc1a) — в общей воронке закрытия.
+    root.removeEventListener('scroll', onMenuScroll);
+    root.removeEventListener('mousemove', onMenuPointerMove);
   });
   return root;
 }

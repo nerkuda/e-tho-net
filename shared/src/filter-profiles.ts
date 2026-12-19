@@ -183,8 +183,9 @@ const CHRONICLE_OPERATOR_SETS: Record<string, readonly FilterAstOperator[]> = {
   // паритет с датами создания/изменения — ошибка 03db4cb0, аналог e219112e).
   record_time: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between', 'not_between'],
   // «Цели записи» (ошибка 609deba0 п.1): значение — под-выборка мыслей ИЛИ
-  // список мыслей; «в иерархии»/«не в иерархии» — выбранные цели и их
-  // структурные потомки (зеркало операнда «Мысль» профиля мыслей).
+  // список мыслей; «в иерархии»/«не в иерархии» — выбранные цели и их потомки
+  // по рёбрам режима листа (требование ad129d4c, ADR 421dc47d п.10: не только
+  // структурные — зеркало операндов мыслей).
   targets: ['in', 'not_in', 'all_of', 'in_hierarchy', 'not_in_hierarchy', 'is_empty', 'not_empty'],
   // «Заголовок записи»: равно/не равно/содержит/не содержит + `matches`
   // (условие «Найти слова» строит живая строка поиска панели — путь Б
@@ -408,8 +409,9 @@ export const AST_OPERATOR_DESCRIPTIONS: Readonly<Record<FilterAstOperator, strin
  */
 const THOUGHT_OPERATOR_SETS: Readonly<Record<string, readonly FilterAstOperator[]>> = {
   // «Мысль» (`id`): тождественность явным набором и «в иерархии» — выбранные
-  // мысли и все их потомки по СТРУКТУРНЫМ связям (режим связей неприменим;
-  // задача a577875b).
+  // мысли и все их потомки по рёбрам РЕЖИМА листа (`structural`/`all_links`/
+  // `link_types`; требования aa7a2aea, ad129d4c, ADR 421dc47d п.5 — прежнее
+  // «только структурные потомки» задачи a577875b снято).
   id: ['eq', 'ne', 'in', 'not_in', 'in_hierarchy', 'not_in_hierarchy'],
   type: [
     'eq',

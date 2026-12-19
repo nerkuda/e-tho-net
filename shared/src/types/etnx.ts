@@ -152,6 +152,18 @@ export interface EtnxManifest {
   exported_at: string;
   /** Provenance of the export. */
   source: EtnxManifestSource;
+  /**
+   * HOME-мысль исходной сети (`thoughts.is_root = 1`) — id, если она вошла в
+   * выгруженный срез, иначе `null` (требование 7de2f3e0, задача 1013b281,
+   * 0.17.2). Импорт восстанавливает признаки `is_root`/`is_protected` на этой
+   * мысли (снимая их с прежней HOME целевой сети), поэтому вход переживает
+   * экспорт/импорт. Поле ОПЦИОНАЛЬНО при чтении: манифест, записанный до
+   * 0.17.2, его не несёт — признаки HOME тогда не трогаются.
+   *
+   * Сами строки `thoughts[]` признаки HOME не несут (`is_root`/`is_protected`
+   * сбрасываются на экспорте): единственный источник — это поле.
+   */
+  home_thought_id?: string | null;
   thought_types: ThoughtType[];
   link_types: LinkType[];
   /** Property registry (`properties` table, 0.6.5): the network-wide nature
@@ -168,12 +180,21 @@ export interface EtnxManifest {
   /** Active links among the exported thoughts (both endpoints inside the set). */
   links: Link[];
   /** Permanent comments always; chronological comments only when
-   *  `include_chronology` was true on the export. */
+   *  `include_chronology` was true on the export. Владельцы — мысли и связи
+   *  среза: постоянник связи и хроно, видимая только через связь, едут в этой
+   *  секции (ошибка 9be614c4). */
   comments: Comment[];
-  /** Flattened m2m attachments for the exported comments (L20). */
+  /** Flattened m2m attachments for the exported comments (L20).
+   *
+   * Устарело (0.17.2, ошибка 07f44e0b): секция несла владельцев без
+   * `comment_id` и не была интерпретируемой. Новый экспорт пишет её ПУСТОЙ;
+   * полный набор привязок — в `comments[].targets`. Поле сохранено как
+   * обязательное ради совместимости формы (старые импортёры требуют его,
+   * архивы прежних версий с непустой секцией читаются — импорт её не
+   * применяет). */
   comment_targets: CommentTarget[];
-  /** EAV values for the exported thoughts (link-typed values follow once
-   *  the importer rebinds the `owner_id` of imported links). */
+  /** EAV values for the exported thoughts and links (id ребра при импорте
+   *  сохраняется — значение владельца-связи адресуется им же, ошибка 9be614c4). */
   property_values: PropertyValue[];
   /** Thought attachments — `kind = 'file'` rows reference paths inside the
    *  zip's `attachments/` directory. */

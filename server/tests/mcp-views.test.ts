@@ -66,14 +66,15 @@ interface ThoughtGetResponse {
   title: string;
   type_id: string | null;
   meta: {
-    parents_count: number;
-    children_count: number;
+    incoming_count: number;
+    outgoing_count: number;
     attachments_count: number;
     chrono_count: number;
     deletion_blocks: number;
     permanent: unknown;
-    link_stats: unknown;
-    views: ThoughtMetaView[];
+    /** 0.17.2 (задача 68e7d0ed): запись компактной карточки — без служебных
+     *  `name_key`/`description`; профиль влияния (`link_stats`) снят. */
+    views: Array<Omit<ThoughtMetaView, 'name_key' | 'description'>>;
   };
 }
 
@@ -256,7 +257,8 @@ describe('etn.views (0.7.3, c1fa71d4)', { skip: !nativeAvailable() }, () => {
         assert.equal(card.meta.views.length, 1);
         const view = card.meta.views[0]!;
         assert.equal(view.name, 'Работы версии');
-        assert.equal(view.name_key, 'работы версии');
+        assert.equal('name_key' in view, false, 'компактная карточка: name_key снят');
+        assert.equal('description' in view, false, 'компактная карточка: описание записи снято');
         assert.equal(view.is_default, true);
         assert.equal(view.inherited, false);
         // 0.14.1, дельта раунда 2: собственная пометка строки отдаётся рядом с

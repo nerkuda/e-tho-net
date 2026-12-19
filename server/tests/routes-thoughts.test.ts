@@ -21,6 +21,7 @@ import {
   type RestTestContext,
 } from './rest-helpers.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
+import { createLink } from '../src/domain/link-service.js';
 
 /** Create a thought and assert 201; returns its id. */
 async function createThought(
@@ -545,6 +546,66 @@ describe(
       }
     });
 
+    // Ошибка 791f14a9 (найдена при проверке 16aaa252): REST-контракт соседей
+    // принимал любое непустое значение `dir`, а домен неизвестное значение
+    // молча трактовал как `siblings` — `?dir=both` (расширение MCP) отдавал
+    // 200 и соседей-сиблингов вместо отказа.
+    it('neighbors: dir — только parents|children|siblings; both и неизвестное — 422 VALIDATION_ERROR', async () => {
+      const ctx = await buildRestContext();
+      try {
+        // Фикстура различает все три направления: parent -> focus -> child,
+        // parent -> sibling.
+        const parent = await createThought(ctx, { title: 'Родитель' });
+        const focus = await createThought(ctx, {
+          title: 'Фокус',
+          create_link: { direction: 'parent', target_thought_id: parent },
+        });
+        const child = await createThought(ctx, {
+          title: 'Потомок',
+          create_link: { direction: 'parent', target_thought_id: focus },
+        });
+        const sibling = await createThought(ctx, {
+          title: 'Сиблинг',
+          create_link: { direction: 'parent', target_thought_id: parent },
+        });
+
+        const expected: Array<[string, string]> = [
+          ['parents', parent],
+          ['children', child],
+          ['siblings', sibling],
+        ];
+        for (const [dir, expectedId] of expected) {
+          const res = await ctx.app.inject({
+            method: 'GET',
+            url: `/api/v1/networks/${ctx.networkId}/thoughts/${focus}/neighbors?dir=${dir}`,
+            headers: authHeaders(ctx),
+          });
+          assert.equal(res.statusCode, 200, `${dir}: ${res.body}`);
+          const ids = (res.json().data as Array<{ id: string }>).map((n) => n.id);
+          assert.deepEqual(ids, [expectedId], `${dir} отдаёт своё направление`);
+        }
+
+        for (const [dir, label] of [
+          ['both', 'расширение MCP'],
+          ['uncles', 'произвольная строка'],
+        ] as const) {
+          const res = await ctx.app.inject({
+            method: 'GET',
+            url: `/api/v1/networks/${ctx.networkId}/thoughts/${focus}/neighbors?dir=${dir}`,
+            headers: authHeaders(ctx),
+          });
+          assert.equal(res.statusCode, 422, `dir=${dir} (${label}): ${res.body}`);
+          const error = (res.json() as { error: { code: string; message: string } }).error;
+          assert.equal(error.code, 'VALIDATION_ERROR');
+          assert.match(error.message, /parents\|children\|siblings/);
+          // Соседей в ответе нет — отказ не маскируется пустой выдачей.
+          assert.equal('data' in (res.json() as Record<string, unknown>), false);
+        }
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
     // Bug fix 0.6.3 (thought f2c7c7d3-f19d-4c98-a80e-db373848da94): `meta.total`
     // used to echo the returned page's length, so a section with more
     // children than the default page size (50) looked complete even though
@@ -568,6 +629,57 @@ describe(
         const body = res.json() as { data: unknown[]; meta: { total: number; limit: number } };
         assert.equal(body.data.length, 50, 'page must still be capped at the default limit');
         assert.equal(body.meta.total, 55, 'total must count every match, not just the returned page');
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    // Ошибка 251a5c8b (аудит чтения графа 12.12.2026): `rowToNeighbor`
+    // отдавал `has_incoming`/`has_outgoing` константой `false`; REST обязан
+    // считать их по рёбрам каждого соседа, как `focus()` и MCP.
+    it('neighbors: реальные has_incoming/has_outgoing — входящее, исходящее и оба', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const focus = await createThought(ctx, { title: 'Фокус' });
+        const inboundOnly = await createThought(ctx, { title: 'Только входящее' });
+        const outboundOnly = await createThought(ctx, { title: 'Только исходящее' });
+        const both = await createThought(ctx, { title: 'Оба направления' });
+        const tail = await createThought(ctx, { title: 'Хвост' });
+        createLink(ctx.ndb, { source_id: focus, target_id: inboundOnly }, ctx.adminId);
+        createLink(ctx.ndb, { source_id: outboundOnly, target_id: focus }, ctx.adminId);
+        createLink(ctx.ndb, { source_id: focus, target_id: both }, ctx.adminId);
+        createLink(ctx.ndb, { source_id: both, target_id: tail }, ctx.adminId);
+
+        const read = async (dir: 'parents' | 'children') => {
+          const res = await ctx.app.inject({
+            method: 'GET',
+            url: `/api/v1/networks/${ctx.networkId}/thoughts/${focus}/neighbors?dir=${dir}`,
+            headers: authHeaders(ctx),
+          });
+          assert.equal(res.statusCode, 200, res.body?.toString());
+          return res.json().data as Array<{
+            id: string;
+            has_incoming: boolean;
+            has_outgoing: boolean;
+          }>;
+        };
+
+        const children = await read('children');
+        const inbound = children.find((n) => n.id === inboundOnly);
+        assert.ok(inbound, 'входящий сосед потерялся');
+        assert.equal(inbound.has_incoming, true);
+        assert.equal(inbound.has_outgoing, false);
+
+        const bidirectional = children.find((n) => n.id === both);
+        assert.ok(bidirectional, 'двунаправленный сосед потерялся');
+        assert.equal(bidirectional.has_incoming, true);
+        assert.equal(bidirectional.has_outgoing, true);
+
+        const parents = await read('parents');
+        const outbound = parents.find((n) => n.id === outboundOnly);
+        assert.ok(outbound, 'исходящий сосед потерялся');
+        assert.equal(outbound.has_incoming, false);
+        assert.equal(outbound.has_outgoing, true);
       } finally {
         await closeRestContext(ctx);
       }

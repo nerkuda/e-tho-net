@@ -43,12 +43,13 @@ export type FilterAstGroupOp = (typeof FILTER_AST_GROUP_OPS)[number];
  *   * `any_of`/`all_of`/`none_of` — наборные («хотя бы один»/«все»/«ни один»);
  *   * `is_empty`/`not_empty` — «не заполнено»/«заполнено» (значение отсутствует/есть);
  *   * `matches` — «Найти слова» (области поиска — в операнде `keywords`);
- *   * `in_hierarchy`/`not_in_hierarchy` — «в иерархии»/«не в иерархии» (два режима);
+ *   * `in_hierarchy`/`not_in_hierarchy` — «в иерархии»/«не в иерархии» (три режима);
  *   * `has`/`not_has` — «имеет свойство»/«не имеет свойство» (набор свойств).
  *
  * Режим обхода «в иерархии» — параметр листа {@link FilterAstLeaf.mode}
- * (требование aa7a2aea, ADR df23db45/588be3f3): по структурным связям либо по
- * всем типам связей. Значение по умолчанию — структурный режим.
+ * (требования aa7a2aea и ad129d4c, ADR df23db45/588be3f3/421dc47d): по
+ * структурным связям, по всем связям либо по заданному набору типов связей.
+ * Значение по умолчанию — структурный режим.
  */
 export const FILTER_AST_OPERATORS = [
   'eq',
@@ -77,13 +78,76 @@ export const FILTER_AST_OPERATORS = [
 export type FilterAstOperator = (typeof FILTER_AST_OPERATORS)[number];
 
 /**
- * Режимы оператора «в иерархии»/«не в иерархии» (требование aa7a2aea, ADR
- * df23db45): `structural` — обход по живым нетипизированным (структурным)
- * рёбрам; `all_links` — любая живая связь считается родительской. Оба режима
- * ограничены глубиной 20 и дедупликацией посещённых (циклы графа).
+ * Режимы оператора «в иерархии»/«не в иерархии» (требования aa7a2aea,
+ * ad129d4c; ADR df23db45/421dc47d): `structural` — обход по живым
+ * нетипизированным (структурным) рёбрам; `all_links` — любая живая связь
+ * считается родительской; `link_types` — рёбра заданного набора типов связей
+ * (параметр листа {@link FilterAstLeaf.link_types}, обязательный в этом
+ * режиме). Все режимы ограничены глубиной 20 и дедупликацией посещённых
+ * (циклы графа).
  */
-export const FILTER_AST_HIERARCHY_MODES = ['structural', 'all_links'] as const;
+export const FILTER_AST_HIERARCHY_MODES = ['structural', 'all_links', 'link_types'] as const;
 export type FilterAstHierarchyMode = (typeof FILTER_AST_HIERARCHY_MODES)[number];
+
+/**
+ * Операнды, у которых иерархический обход исполним (требование ad129d4c,
+ * ADR 421dc47d п.5/п.10/п.13): «Мысль», «Родители», «Потомки», свойство-связь,
+ * «Цели» хроники и «Владельцы» вложений. Сервер принимает режим только у них
+ * (`HIERARCHY_MODE_OPERANDS`, `server/src/domain/filter-ast.ts`), поэтому в wire
+ * режим и набор пишутся лишь применимому операнду — иначе сервер отверг бы лист
+ * формой (422), когда контрол режима в строке уже скрыт (блокер проверки
+ * 2026-12-16 по задаче 98d81a46).
+ */
+export const FILTER_AST_HIERARCHY_OPERANDS = ['id', 'parents', 'children', 'property', 'targets', 'owner'] as const;
+
+/**
+ * Применим ли режим «в иерархии» листу по паре «операнд × оператор»: набор
+ * {@link FILTER_AST_HIERARCHY_OPERANDS} и только иерархические операторы.
+ * Клиентская точка правды для записи wire — редактор и будущая карточка
+ * публикации (`dea01588`).
+ */
+export function filterAstHierarchyModeApplies(
+  kind: FilterAstEntityKind,
+  operator: FilterAstOperator,
+): boolean {
+  if (operator !== 'in_hierarchy' && operator !== 'not_in_hierarchy') return false;
+  return (FILTER_AST_HIERARCHY_OPERANDS as readonly string[]).includes(kind);
+}
+
+/**
+ * Набор типов связей режима `link_types` (требование ad129d4c, ADR 421dc47d
+ * п.1). Две взаимоисключающие формы:
+ *
+ *   * `{ "all": true }` — все живые рёбра, включая структурные (эквивалент
+ *     режима `all_links`);
+ *   * `{ "type_ids": ["…"], "include_untyped": true|false }` — рёбра выбранных
+ *     типов связей (на исполнении раскрываются с подтипами) плюс при
+ *     `include_untyped` нетипизированные. Пустой набор (нет типов и
+ *     `include_untyped: false`) недопустим.
+ *
+ * Wire-форма принимает редуцированную запись (`type_ids` без
+ * `include_untyped`, `include_untyped: true` без `type_ids`); разбор
+ * нормализует её до одной из форм выше. `all` несовместим с набором; поле
+ * допустимо ТОЛЬКО при `mode: "link_types"`.
+ */
+export type FilterAstLinkTypes =
+  | { all: true }
+  | { type_ids: string[]; include_untyped: boolean };
+
+/**
+ * Пуст ли набор {@link FilterAstLinkTypes}: не выбран ни один тип связи и не
+ * отмечена «Связь без типа». Форма `{ all: true }` пустой не бывает.
+ *
+ * Проверка нужна ДВУМ потребителям одного словаря: редактору условий
+ * (диагностика и запрет применения, требование ad129d4c) и карточке публикации
+ * (настройка «Иерархия разделов»). Одно правило на клиенте; серверную форму
+ * проверяет `parseHierarchyLinkTypes` — второй реализации на клиенте нет.
+ */
+export function filterHierarchyLinkTypesEmpty(linkTypes: FilterAstLinkTypes | undefined): boolean {
+  if (linkTypes === undefined) return true;
+  if ('all' in linkTypes) return false;
+  return linkTypes.type_ids.length === 0 && linkTypes.include_untyped !== true;
+}
 
 /**
  * Состояния РЕБРА для операндов «Есть входящие связи»/«Есть исходящие связи»
@@ -238,8 +302,10 @@ export type FilterAstEntityKind = (typeof FILTER_AST_ENTITY_KINDS)[number];
 export type FilterAstEntity =
   /**
    * Мысль: явный набор id (операторы `eq`/`ne`/`in`/`not_in`) либо она и её
-   * потомки по структурным связям (`in_hierarchy`/`not_in_hierarchy`, режим
-   * связей неприменим — только структурные потомки; задача a577875b).
+   * потомки (`in_hierarchy`/`not_in_hierarchy`). Рёбра поддерева задаёт
+   * {@link FilterAstLeaf.mode} — как у «Родителей»/«Потомков» (режимы
+   * `structural`/`all_links`/`link_types`; требование ad129d4c, ADR 421dc47d
+   * п.5 — прежнее «только структурные потомки» снято).
    */
   | { kind: 'id' }
   /** Тип мысли. */
@@ -249,8 +315,12 @@ export type FilterAstEntity =
    * именем `property` (прямое/обратное имя свойства-связи разрешает домен).
    * `direction` переопределяет сторону свойства-связи, когда условие адресовано
    * обратным именем.
+   *
+   * `'both'` — ВНУТРЕННЕЕ значение: так плоский компилятор помечает условие по
+   * симметричному имени без `direction` (union обеих сторон). Wire-парсер
+   * принимает только `out`/`in`.
    */
-  | { kind: 'property'; property_id?: string; property?: string; direction?: 'out' | 'in' }
+  | { kind: 'property'; property_id?: string; property?: string; direction?: 'out' | 'in' | 'both' }
   /** Тип связи (формально; операнд ссылок). */
   | { kind: 'link_type' }
   /** Структурные «Родители». */
@@ -376,10 +446,20 @@ export interface FilterAstLeaf {
   labels?: FilterAstLabels;
   /**
    * Режим обхода «в иерархии» (только для `in_hierarchy`/`not_in_hierarchy`);
-   * отсутствие — структурный режим (`structural`). Для операнда «Тип» режим
-   * неприменим (у типов собственная иерархия подтипов) и игнорируется.
+   * отсутствие — структурный режим (`structural`). Действует у операндов
+   * «Мысль», «Родители», «Потомки», свойства-связи, а также «Цели» хроники и
+   * «Владельцы» вложений (требование ad129d4c, ADR 421dc47d п.10). Для
+   * операндов «Тип» и «Тип связи» режим неприменим (у типов собственная
+   * иерархия подтипов) и игнорируется; режим `link_types` там —
+   * `VALIDATION_ERROR`.
    */
   mode?: FilterAstHierarchyMode;
+  /**
+   * Набор типов связей режима `link_types` — обязателен в нём и запрещён при
+   * остальных режимах (требование ad129d4c, ADR 421dc47d п.1). Форма —
+   * {@link FilterAstLinkTypes}.
+   */
+  link_types?: FilterAstLinkTypes;
   /**
    * Служебный лист МЕСТА применения: впечён редактором при сохранении, а не
    * набран пользователем (например, дефолт «Помечено на удаление = нет» у

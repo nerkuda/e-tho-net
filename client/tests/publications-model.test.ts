@@ -57,6 +57,7 @@ function publication(id: string, overrides: Partial<Publication> = {}): Publicat
     created_by: 'user-1',
     updated_at: '2026-10-01T00:00:00.000Z',
     updated_by: 'user-1',
+    section_hierarchy: null,
     ...overrides,
   };
 }

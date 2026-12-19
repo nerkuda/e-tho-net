@@ -4,7 +4,9 @@
  * Common types, enumerations, constants, the error contract and the structures
  * keywords parser shared between @etn/server and @etn/client. Runtime logic is
  * limited to value constants, {@link EtnError} and the pure helpers of
- * `keywords.ts`/`mentions.ts`/`chronicle-keywords.ts`/`semver.ts`.
+ * `filter-ast.ts` (wire predicates of the hierarchy mode: applicability and the
+ * empty link-types set)/`keywords.ts`/`mentions.ts`/`chronicle-keywords.ts`/
+ * `semver.ts`.
  *
  * Sources of truth: docs/02-data-model.md, docs/03-server-api.md,
  * docs/04-realtime.md, docs/05-mcp-server.md, docs/06-auth.md,

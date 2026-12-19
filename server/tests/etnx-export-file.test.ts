@@ -21,8 +21,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { promisify } from 'node:util';
+import { Writable } from 'node:stream';
+import pino from 'pino';
 import yauzl from 'yauzl';
 
+import type { Logger } from '../src/logger.js';
 import {
   authHeaders,
   buildRestContext,
@@ -50,6 +53,25 @@ function tempDir(): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'etnx-dest-'));
   tempDirs.push(dir);
   return dir;
+}
+
+/**
+ * pino-логгер, копящий строки: проверяем, что внутренний текст дошёл до журнала.
+ * `level` нужен отдельно: сбой пишется на `error`, а штатный журнал манифеста
+ * job-пути — на `info` (9cf5a6b9).
+ */
+function captureLogger(level: 'error' | 'info' = 'error'): { log: Logger; text: () => string } {
+  const chunks: Buffer[] = [];
+  const stream = new Writable({
+    write(chunk: Buffer, _enc, cb): void {
+      chunks.push(Buffer.from(chunk));
+      cb();
+    },
+  });
+  return {
+    log: pino({ level }, stream),
+    text: () => Buffer.concat(chunks).toString('utf8'),
+  };
 }
 
 const yauzlFromBuffer = promisify(yauzl.fromBuffer) as (
@@ -128,6 +150,68 @@ describe(
       }
     });
 
+    it('без etnx_options вложения не выгружаются, явное включение работает (bc6e3ee1)', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const root = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Корень без опций',
+            link: { direction: 'parent', target_thought_id: ctx.homeId },
+          });
+          const att = await callOp(handle.client, 'attachments.add', {
+            network_id: ctx.networkId,
+            owner_type: 'thought',
+            owner_id: root.id,
+            kind: 'url',
+            url: 'https://example.com/mcp-default',
+            title: 'вложение',
+          });
+          assert.equal(att.isError, undefined, toolText(att));
+
+          const dir = tempDir();
+          const defTarget = path.join(dir, 'default.etnx');
+          const defRes = await callOp(handle.client, 'export.subgraph', {
+            network_id: ctx.networkId,
+            seed_ids: [root.id],
+            radius: 0,
+            format: 'etnx',
+            destination: { kind: 'etnx_file', path: defTarget },
+          });
+          assert.equal(defRes.isError, undefined, toolText(defRes));
+          const defData = toolJson<{ counts?: Record<string, number> }>(defRes);
+          assert.equal(defData.counts?.attachments, 0, 'без etnx_options — вложений нет');
+          assert.ok(
+            !(await listZipEntries(readFileSync(defTarget))).some((name) =>
+              name.startsWith('attachments/'),
+            ),
+            'без etnx_options — файлов вложений в архиве нет',
+          );
+
+          const withTarget = path.join(dir, 'with-att.etnx');
+          const withRes = await callOp(handle.client, 'export.subgraph', {
+            network_id: ctx.networkId,
+            seed_ids: [root.id],
+            radius: 0,
+            format: 'etnx',
+            etnx_options: { include_attachments: true },
+            destination: { kind: 'etnx_file', path: withTarget },
+          });
+          assert.equal(withRes.isError, undefined, toolText(withRes));
+          const withData = toolJson<{ counts?: Record<string, number> }>(withRes);
+          assert.equal(
+            withData.counts?.attachments,
+            1,
+            'явное include_attachments: true включает вложения',
+          );
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
     it('крупный срез: файл пишется без base64, counts отражает подграф', async () => {
       const ctx = await buildMcpContext();
       try {
@@ -174,10 +258,79 @@ describe(
       }
     });
 
+    it('сбой записи: INTERNAL с общим текстом, машинные details.path/code сохранены (9cf5a6b9)', async () => {
+      const ctx = await buildMcpContext();
+      // Журнал транспорта (`deps.logger`): сбой ОС обязан оставить там сырой
+      // текст — иначе «текст ошибки только в журнале» ничем не удержано.
+      const capture = captureLogger();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey, { logger: capture.log });
+        try {
+          const root = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Корень сбоя записи',
+            link: { direction: 'parent', target_thought_id: ctx.homeId },
+          });
+          const dir = tempDir();
+          // Имя длиннее предела файловой системы: каталог существует, путь
+          // абсолютный, файла нет — проверки `destination` проходят, отказ
+          // приходит из самой записи (ENOENT/ENAMETOOLONG от ОС).
+          const target = path.join(dir, `${'x'.repeat(300)}.etnx`);
+          const res = await callOp(handle.client, 'export.subgraph', {
+            network_id: ctx.networkId,
+            seed_ids: [root.id],
+            radius: 0,
+            format: 'etnx',
+            destination: { kind: 'etnx_file', path: target },
+          });
+          assert.equal(res.isError, true, toolText(res));
+          const text = toolText(res);
+          assert.ok(text.startsWith('ETN error [INTERNAL]: '), text);
+
+          const detailsAt = text.indexOf('\nDetails: ');
+          assert.ok(detailsAt > 0, `details потеряны: ${text}`);
+          const message = text.slice('ETN error [INTERNAL]: '.length, detailsAt);
+          // Текст ошибки ОС/файловой системы на провод не уходит (9cf5a6b9):
+          // только общий понятный текст каталога кодов.
+          assert.equal(
+            message,
+            'Failed to write the .etnx archive. Check write access to the destination folder and free disk space.',
+          );
+          assert.ok(!message.includes(target), `в сообщении повторён путь: ${message}`);
+
+          const details = JSON.parse(text.slice(detailsAt + '\nDetails: '.length)) as Record<
+            string,
+            unknown
+          >;
+          // Машинные поля сохранены: эхо пути запроса и код отказа файловой системы.
+          assert.equal(details.path, target);
+          assert.equal(typeof details.code, 'string', `ожидали код ОС в details: ${text}`);
+
+          // Внутренний текст — в журнале транспорта: сообщение пула/фасада с
+          // сырым отказом ОС и путём. Удаление `logger.error` в сервисе экспорта
+          // или непередача `rt.deps.logger` из MCP-фасада краснит тест.
+          const journal = capture.text();
+          assert.match(journal, /export: failed to write the \.etnx file/);
+          assert.match(journal, /ENOENT|ENAMETOOLONG/, `в журнале нет текста отказа ОС: ${journal}`);
+          assert.ok(
+            journal.includes(JSON.stringify(target)),
+            `в журнале нет пути назначения: ${journal}`,
+          );
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
     it('без destination формат etnx по-прежнему отдаёт content_b64 (обратная совместимость)', async () => {
       const ctx = await buildMcpContext();
+      // Job-путь (`startExportJob` → `exportToEtnx`) — путь stdio по умолчанию:
+      // журнал манифеста обязан идти в транспортный логгер (stderr), а не в
+      // модульный (stdout занят кадрами протокола) — ошибка 9cf5a6b9.
+      const capture = captureLogger('info');
       try {
-        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        const handle = await connectMcpClient(ctx, ctx.adminKey, { logger: capture.log });
         try {
           const root = await createThoughtViaWrite(handle.client, ctx.networkId, {
             title: 'Корень base64',
@@ -193,6 +346,13 @@ describe(
           const data = toolJson<{ content_b64?: string; path?: string }>(res);
           assert.equal(typeof data.content_b64, 'string');
           assert.equal(data.path, undefined);
+          // Снятие `logger: rt.deps.logger` из job-вызова в `mcp/tools/ops.ts`
+          // краснит: модульный журнал строку сюда не принесёт.
+          assert.match(
+            capture.text(),
+            /etnx manifest built/,
+            'журнал сборки манифеста ушёл мимо транспортного логгера (stdio: stdout)',
+          );
         } finally {
           await handle.close();
         }

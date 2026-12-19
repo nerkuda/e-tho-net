@@ -17,6 +17,13 @@
  *      (`tabindex=-1`), каретка не оказывается в `body`.
  *   4. панель отбора «Дневника» (`mountChronicleFilterPanel`, свой
  *      `renderPanel`) — тот же поздний ответ реестра не отбирает каретку.
+ *   5–6. baseline маркера ● при открытии сохранённого legacy-отбора: обе панели
+ *      кладут в снимок НОРМАЛИЗОВАННОЕ определение (задача 89e389b3), поэтому
+ *      только что открытый `link_types` + `{all:true}` не выглядит изменённым.
+ *   7–8. realtime-перезапрос отбора (ошибка 2cf05666): смена серверной
+ *      диагностики не пересобирает редактор — поля ввода/чипы, фокус и
+ *      открытая выпадашка живого поиска переживают ответ запроса; в «Дневнике»
+ *      тот же путь.
  *
  * Запуск: обычный прогон `npm -w @etn/client test` (DOM-шим, без jsdom).
  */
@@ -94,7 +101,32 @@ win.etn = {
     update: async () => ({}),
     remove: async () => undefined,
   },
-  thoughts: { resolve: async () => [], findDuplicates: async () => [] },
+  thoughts: {
+    resolve: async () => [],
+    // Живой поиск значения условия: непустой запрос даёт одну строку, чтобы
+    // выпадашка действительно открылась (кейсы realtime-диагностики 2cf05666).
+    findDuplicates: async (_networkId: string, title: string) =>
+      title.trim() === ''
+        ? []
+        : [
+            {
+              id: '00000000-0000-4000-8000-0000000000aa',
+              title: 'Васнецов',
+              synonyms: [],
+              matched_on: 'title',
+              type_id: null,
+              icon: null,
+              icon_kind: 'emoji',
+              fg_color: null,
+              bg_color: null,
+              font_bold: null,
+              font_italic: null,
+              font_underline: null,
+              font_strike: null,
+              parent_title: null,
+            },
+          ],
+  },
   history: { list: async () => [] },
   // Панель «Дневника» перечитывает СВОИ сохранённые отборы при монтировании.
   chronicleFilters: {
@@ -126,6 +158,7 @@ const structuresMod = await import('../src/renderer/screens/structures/structure
 const catalogueMod = await import('../src/renderer/lib/property-catalogue.js');
 const navMod = await import('../src/renderer/lib/ui/panel-nav.js');
 const focusKeepMod = await import('../src/renderer/lib/focus-keep.js');
+const builderMod = await import('../src/renderer/lib/filter-builder.js');
 
 /** Дождаться асинхронных чтений и их продолжений. */
 async function flush(): Promise<void> {
@@ -152,6 +185,26 @@ function make(tag: string, className?: string): ShimElement {
   return new ShimElement(tag, className);
 }
 
+/** Корень документа-шима (выпадашки подсказок живут в `document.body`). */
+function bodyRoot(): ShimElement {
+  return ((globalThis as Dict).document as { body: ShimElement }).body;
+}
+
+/** Открытая выпадашка живого поиска (общая `lib/suggest-dropdown.ts`). */
+function bodyDropdown(): ShimElement | null {
+  return bodyRoot().findAll((node) => node.classList.contains('type-combo-list'))[0] ?? null;
+}
+
+/** Поля живого поиска значения условия (одиночное комбо). */
+function comboInputs(root: ShimElement): ShimElement[] {
+  return root.findAll((node) => node.classList.contains('entity-combo-input'));
+}
+
+/** Своя (прямая дочерняя) строка диагностики узла, не вложенных строк. */
+function ownIssue(node: ShimElement): ShimElement | null {
+  return node.children.find((child) => child.classList.contains('ft-issue')) ?? null;
+}
+
 let mountedStructures: (() => void) | null = null;
 
 beforeEach(() => {
@@ -166,6 +219,9 @@ afterEach(() => {
     mountedStructures();
     mountedStructures = null;
   }
+  // Выпадашки подсказок живут в `document.body` вне корня панели — снимаем,
+  // иначе следующая проверка увидит список прошлого кейса.
+  for (const node of bodyRoot().findAll((n) => n.classList.contains('type-combo-list'))) node.remove();
   panelMod.unmountFilterPanel();
   chroniclePanelMod.unmountChronicleFilterPanel();
   navMod.panelNavInternals.reset();
@@ -295,5 +351,237 @@ describe('каретка в панели отборов при поздней п
     const after = activeElement();
     assert.ok(after !== null, 'каретка не ушла в body');
     assert.ok(host.contains(after as unknown as ShimElement), 'поздняя пересборка не выбросила каретку из панели «Дневника»');
+  });
+});
+
+describe('открытие legacy-отбора не помечает его изменённым (89e389b3)', () => {
+  /** Устаревшая запись отбора: `link_types` + `{all:true}` (эквивалент all_links). */
+  const legacyHierarchy = {
+    version: 1,
+    filter: {
+      entity: { kind: 'parents' },
+      operator: 'in_hierarchy',
+      mode: 'link_types',
+      link_types: { all: true },
+      value: ['t-1'],
+    },
+    sort: [],
+  };
+
+  /** Маркер ● «отбор изменён» в футере панели. */
+  const changedMarker = (root: ShimElement): ShimElement | undefined =>
+    root.findAll((node) => node.classList.contains('ff-changed'))[0];
+
+  it('5. «Структуры»: baseline — нормализованное определение, маркер скрыт', async () => {
+    stateMod.store.update({
+      networkId: NET,
+      network: null,
+      activeView: 'structures',
+      screen: 'workspace',
+      tabs: [{ tab_id: 'tab-A', network_id: NET, structures_state: null }] as any,
+      activeTabId: 'tab-A',
+      rtStatusByNetwork: { [NET]: 'connected' },
+    } as any);
+
+    const host = make('div');
+    panelMod.mountFilterPanel(host as unknown as HTMLElement, {
+      onApply: () => undefined,
+      onStatePersist: () => undefined,
+      onCommands: () => undefined,
+    });
+    await flush();
+    await releaseRegistry();
+
+    panelMod.applySavedFilter({
+      id: 'sf-legacy',
+      name: 'Старый отбор',
+      definition: legacyHierarchy,
+    });
+
+    const marker = changedMarker(host);
+    assert.ok(marker !== undefined, 'маркер ● построен футером');
+    assert.equal(marker!.hidden, true, 'только что открытый отбор не изменён');
+  });
+
+  it('6. «Дневник»: baseline — `{ast, order}`, маркер скрыт', async () => {
+    stateMod.store.update({
+      networkId: NET,
+      network: null,
+      activeView: 'chronicle',
+      screen: 'workspace',
+      tabs: [{ tab_id: 'tab-A', network_id: NET }] as any,
+      activeTabId: 'tab-A',
+      rtStatusByNetwork: { [NET]: 'connected' },
+    } as any);
+
+    const host = make('div');
+    chroniclePanelMod.mountChronicleFilterPanel(host as unknown as HTMLElement, {
+      apply: () => undefined,
+    });
+    await flush();
+    await releaseRegistry();
+
+    chroniclePanelMod.applySavedFilter({
+      id: 'sf-legacy',
+      name: 'Старый отбор',
+      definition: { ast: legacyHierarchy, order: 'desc' },
+    });
+
+    const marker = changedMarker(host);
+    assert.ok(marker !== undefined, 'маркер ● построен футером «Дневника»');
+    assert.equal(marker!.hidden, true, 'только что открытый отбор не изменён');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Realtime-перезапрос отбора не пересобирает редактор (ошибка 2cf05666)
+// ---------------------------------------------------------------------------
+
+describe('realtime-диагностика не обрывает ввод в живом поиске (2cf05666)', () => {
+  /** Строка-условие «Родители»: значение — одиночное комбо с живым поиском. */
+  function parentsTree(): unknown {
+    const state = builderMod.defaultFilterCriteriaState() as any;
+    state.tree = {
+      kind: 'group',
+      op: 'and',
+      children: [builderMod.defaultFilterTreeLeaf({ kind: 'parents' } as any)],
+    };
+    return state;
+  }
+
+  /** Серверная красная запись по первой строке (адрес поля операнда). */
+  const entityIssue = {
+    severity: 'error' as const,
+    source: 'server' as const,
+    code: 'entity_deleted' as const,
+    path: 'filter.children[0].entity',
+    message: 'Мысль удалена — отбор нельзя применить.',
+  };
+
+  it('7. «Структуры»: пустая/та же диагностика — поле, фокус и выпадашка те же; изменилась — правится только запись', async () => {
+    stateMod.store.update({
+      networkId: NET,
+      network: null,
+      activeView: 'structures',
+      screen: 'workspace',
+      tabs: [{ tab_id: 'tab-A', network_id: NET, structures_state: null }] as any,
+      activeTabId: 'tab-A',
+      rtStatusByNetwork: { [NET]: 'connected' },
+    } as any);
+
+    const host = make('div');
+    panelMod.mountFilterPanel(host as unknown as HTMLElement, {
+      onApply: () => undefined,
+      onStatePersist: () => undefined,
+      onCommands: () => undefined,
+    });
+    await flush();
+    panelMod.setFilterState({
+      ...(parentsTree() as any),
+      savedFilterId: null,
+      panelWidth: null,
+    });
+    await flush();
+    await releaseRegistry();
+
+    const input = comboInputs(host)[0];
+    assert.ok(input !== undefined, 'поле живого поиска построено');
+    input!.focus();
+    input!.emit('focus');
+    input!.value = 'Вас';
+    input!.emit('input');
+    await flush();
+    const dropdown = bodyDropdown();
+    assert.ok(dropdown !== null, 'выпадашка живого поиска открыта');
+    assert.equal(dropdown!.isConnected, true);
+
+    // Ответ realtime-запроса без диагностики: пусто → пусто, пересборки нет.
+    panelMod.setFilterServerIssues([]);
+    assert.equal(comboInputs(host)[0], input, 'поле ввода — тот же узел DOM');
+    assert.equal(activeElement(), input as unknown as HTMLElement, 'фокус остался в поле');
+    assert.equal(bodyDropdown(), dropdown, 'выпадашка не пересоздана');
+    assert.equal(dropdown!.isConnected, true, 'выпадашка осталась в документе');
+
+    // Диагностика появилась: правится только запись, поле и выпадашка живы.
+    panelMod.setFilterServerIssues([entityIssue]);
+    const row = host.findAll((node) => node.classList.contains('ft-row'))[0]!;
+    assert.equal(comboInputs(host)[0], input, 'поле не заменено при появлении диагностики');
+    assert.equal(activeElement(), input as unknown as HTMLElement, 'фокус не отобран');
+    assert.equal(bodyDropdown(), dropdown, 'выпадашка пережила появление диагностики');
+    assert.equal(row.dataset['severity'], 'error', 'строка подсвечена');
+    const line = ownIssue(row);
+    assert.ok(line !== null, 'у строки появилась запись диагностики');
+
+    // Тот же набор другим массивом — DOM записи не пересобирается.
+    panelMod.setFilterServerIssues([{ ...entityIssue }]);
+    assert.equal(ownIssue(row), line, 'неизменная запись не пересобрана');
+    assert.equal(comboInputs(host)[0], input, 'поле — тот же узел');
+    assert.equal(activeElement(), input as unknown as HTMLElement, 'фокус в поле');
+    assert.equal(bodyDropdown(), dropdown, 'выпадашка та же');
+
+    // Запись изменилась — подпись обновляется, ввод не рвётся.
+    panelMod.setFilterServerIssues([{ ...entityIssue, message: 'Другая причина отказа.' }]);
+    assert.equal(comboInputs(host)[0], input, 'поле не заменено при смене текста записи');
+    assert.equal(activeElement(), input as unknown as HTMLElement, 'фокус не отобран');
+    assert.equal(bodyDropdown(), dropdown, 'выпадашка жива');
+    assert.match(ownIssue(row)!.flatText(), /Другая причина отказа/);
+
+    // Диагностика снята — серверная запись уходит, ввод продолжается. У пустого
+    // значения остаётся конструкторская запись «условие без значения»: она
+    // принадлежит строке и пересборкой не является.
+    panelMod.setFilterServerIssues([]);
+    assert.equal(ownIssue(row)!.dataset['path'], 'filter.children[0]', 'серверная запись снята, вернулась конструкторская');
+    assert.equal(row.dataset['severity'], 'error', 'конструкторская запись по-прежнему красит строку');
+    assert.equal(comboInputs(host)[0], input, 'поле — тот же узел DOM');
+    assert.equal(activeElement(), input as unknown as HTMLElement, 'фокус не отобран');
+    assert.equal(bodyDropdown(), dropdown, 'выпадашка осталась открытой');
+  });
+
+  it('8. «Дневник»: та же/пустая диагностика не пересобирает редактор', async () => {
+    stateMod.store.update({
+      networkId: NET,
+      network: null,
+      activeView: 'chronicle',
+      screen: 'workspace',
+      tabs: [{ tab_id: 'tab-A', network_id: NET }] as any,
+      activeTabId: 'tab-A',
+      rtStatusByNetwork: { [NET]: 'connected' },
+    } as any);
+
+    const host = make('div');
+    chroniclePanelMod.mountChronicleFilterPanel(host as unknown as HTMLElement, {
+      apply: () => undefined,
+    });
+    await flush();
+    // «На кого» — операнд-мысль профиля «Дневника»: значение — то же комбо.
+    const state = builderMod.defaultFilterCriteriaState() as any;
+    state.tree = {
+      kind: 'group',
+      op: 'and',
+      children: [builderMod.defaultFilterTreeLeaf({ kind: 'targets' } as any)],
+    };
+    chroniclePanelMod.setFilterState(state);
+    await flush();
+    await releaseRegistry();
+
+    const input = comboInputs(host)[0];
+    assert.ok(input !== undefined, 'поле значения построено');
+    input!.focus();
+
+    chroniclePanelMod.setFilterServerIssues([]);
+    assert.equal(comboInputs(host)[0], input, 'пусто → пусто: поле — тот же узел');
+    assert.equal(activeElement(), input as unknown as HTMLElement, 'фокус в поле');
+
+    chroniclePanelMod.setFilterServerIssues([entityIssue]);
+    const row = host.findAll((node) => node.classList.contains('ft-row'))[0]!;
+    assert.equal(comboInputs(host)[0], input, 'поле не пересобрано при появлении диагностики');
+    assert.equal(activeElement(), input as unknown as HTMLElement, 'фокус не отобран');
+    assert.equal(row.dataset['severity'], 'error');
+    const line = ownIssue(row);
+    assert.ok(line !== null, 'запись диагностики появилась');
+
+    chroniclePanelMod.setFilterServerIssues([{ ...entityIssue }]);
+    assert.equal(ownIssue(row), line, 'неизменный набор не пересобирает запись');
+    assert.equal(comboInputs(host)[0], input, 'поле — тот же узел');
   });
 });

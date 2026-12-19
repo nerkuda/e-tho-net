@@ -179,6 +179,9 @@ function mechanismLeaksOnEverySurface(): string[] {
     editor: true,
     commentArea: true,
     commentEditing: true,
+    // Поле комментария с владельцем вложений — реальное состояние правки
+    // (ошибка eb49417c): команда вставки картинки здесь доступна.
+    commentAttachments: true,
   };
   const commentIds = buildPaletteEntries('', commentState).map((item) => item.id);
   for (const id of [...PANEL_MECHANISM_IDS, ...ESCAPE_CANCEL_IDS]) {

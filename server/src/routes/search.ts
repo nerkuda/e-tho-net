@@ -18,7 +18,7 @@
  * слиянием результата (см. `cross-network-search-service`).
  */
 
-import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { createReadStream } from 'node:fs';
 
 import {
@@ -333,45 +333,52 @@ export function createSearchRoutes(deps: RouteDeps): FastifyPluginAsync {
       },
     );
 
+    // Файловые результаты (.etnx, zip публикаций) отдаём потоком — без
+    // чтения архива целиком в память, с `content-length`, и повторяемо
+    // до истечения TTL задания (задача 99c16033). Обработчик именован:
+    // сторож `guard-file-streaming` привязан к обработчику маршрута, а не к
+    // файлу (0.17.2, задача 0ba37e4d).
+    const streamExportJobResult = async (
+      req: FastifyRequest,
+      reply: FastifyReply,
+    ): Promise<FastifyReply> => {
+      const input = parseRest(RestJobById, req);
+
+      const file = getExportJobFile(input.job_id);
+      if (file !== null) {
+        // Экспорт публикаций несёт собственное имя `<slug>.zip` (операция
+        // 1f161c74); классический .etnx — `etn-<network>.etnx`.
+        const filename = file.filename ?? `etn-export.${extensionFor(file.contentType)}`;
+        return reply
+          .header('content-type', file.contentType)
+          .header('content-length', String(file.size))
+          .header('content-disposition', buildContentDisposition('attachment', filename))
+          .send(createReadStream(file.filePath));
+      }
+
+      const content = getExportJobContent(input.job_id);
+      if (content === null) {
+        throw new EtnError(
+          'NOT_FOUND',
+          "The export job result is not available.",
+          undefined,
+          req.id,
+        );
+      }
+      const extension = extensionFor(content.contentType);
+      // Экспорт публикаций несёт собственное имя `<slug>.zip` (операция
+      // 1f161c74); классический экспорт подграфа — дефолт по формату.
+      const filename = content.filename ?? `etn-export.${extension}`;
+      return reply
+        .header('content-type', content.contentType)
+        .header('content-disposition', buildContentDisposition('attachment', filename))
+        .send(content.body);
+    };
+
     app.get(
       '/jobs/:jobId/download',
       { preHandler: [app.authPreHandler] },
-      async (req: FastifyRequest, reply) => {
-        const input = parseRest(RestJobById, req);
-
-        // Файловые результаты (.etnx, zip публикаций) отдаём потоком — без
-        // чтения архива целиком в память, с `content-length`, и повторяемо
-        // до истечения TTL задания (задача 99c16033).
-        const file = getExportJobFile(input.job_id);
-        if (file !== null) {
-          // Экспорт публикаций несёт собственное имя `<slug>.zip` (операция
-          // 1f161c74); классический .etnx — `etn-<network>.etnx`.
-          const filename = file.filename ?? `etn-export.${extensionFor(file.contentType)}`;
-          reply
-            .header('content-type', file.contentType)
-            .header('content-length', String(file.size))
-            .header('content-disposition', buildContentDisposition('attachment', filename));
-          return reply.send(createReadStream(file.filePath));
-        }
-
-        const content = getExportJobContent(input.job_id);
-        if (content === null) {
-          throw new EtnError(
-            'NOT_FOUND',
-            "The export job result is not available.",
-            undefined,
-            req.id,
-          );
-        }
-        const extension = extensionFor(content.contentType);
-        // Экспорт публикаций несёт собственное имя `<slug>.zip` (операция
-        // 1f161c74); классический экспорт подграфа — дефолт по формату.
-        const filename = content.filename ?? `etn-export.${extension}`;
-        reply
-          .header('content-type', content.contentType)
-          .header('content-disposition', buildContentDisposition('attachment', filename))
-          .send(content.body);
-      },
+      streamExportJobResult,
     );
   };
 }

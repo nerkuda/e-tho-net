@@ -98,7 +98,18 @@ function buildApi(): EtnBridgeApi {
         invoke('thoughts.remove', networkId, id, expectedVersion),
       neighbors: (networkId, id, dir, limit, offset, linkFilter) =>
         invoke('thoughts.neighbors', networkId, id, dir, limit, offset, linkFilter),
-      neighborsPage: (networkId, id, dir, limit, offset, sort, order, linkFilter) =>
+      neighborsPage: (
+        networkId,
+        id,
+        dir,
+        limit,
+        offset,
+        sort,
+        order,
+        linkFilter,
+        showInactive,
+        showTrash,
+      ) =>
         invoke(
           'thoughts.neighborsPage',
           networkId,
@@ -109,6 +120,8 @@ function buildApi(): EtnBridgeApi {
           sort,
           order,
           linkFilter,
+          showInactive,
+          showTrash,
         ),
       batch: (networkId, input) => invoke('thoughts.batch', networkId, input),
       copyBatch: (networkId, input) => invoke('thoughts.copyBatch', networkId, input),
@@ -192,8 +205,8 @@ function buildApi(): EtnBridgeApi {
       get: (networkId, id, atLayerId) => invoke('links.get', networkId, id, atLayerId),
       update: (networkId, id, input, expectedVersion) =>
         invoke('links.update', networkId, id, input, expectedVersion),
-      listByThought: (networkId, thoughtId, showInactive) =>
-        invoke('links.listByThought', networkId, thoughtId, showInactive),
+      listByThought: (networkId, thoughtId, showInactive, showTrash) =>
+        invoke('links.listByThought', networkId, thoughtId, showInactive, showTrash),
       deletionCheck: (networkId, ids) => invoke('links.deletionCheck', networkId, ids),
     },
     trash: {

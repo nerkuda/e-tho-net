@@ -1,0 +1,405 @@
+{
+  "name": "d90a5e64-comment-insert-commands",
+  "description": "GUI-проба ошибки d90a5e64: четыре команды контекстного меню поля комментария — «Вставить ссылку на публикацию…», «Вставить ссылку на мысль», «Вставить трансклюзию мысли», «Вставить текст шаблона из типа мысли» — стали записями реестра действий области comment-field. Проверки: (1) в просмотре поле — область комментария: все четыре строки палитры (Ctrl+F1) ВИДНЫ и недоступны с причиной «Доступно только при редактировании комментария» (та же поверхность, что у меню); (2) в правке все четыре строки доступны, несут те же сочетания, что колонка меню (Ctrl+Alt+Shift+P/K/T/M), и не имеют пометок; (3) каждая команда ИСПОЛНЯЕТСЯ из палитры по сочетанию — палитра → реестр → тело команды → каретка/диалог: шаблон и публикационная ссылка вставляются сразу, ссылка на мысль и трансклюзия идут через диалог выбора, выбор существующей мысли вставляет [[#id|имя]] и ![[#id]]; (4) сохранённое тело комментария в БД содержит все четыре вставки и исходный текст. Сценарий языко-независимый (классы, data-*, id из фикстуры; видимые подписи — словарь texts), гоняется с --server-language ru и en.",
+  "timeout": 300000,
+  "texts": {
+    "commentEditOnly": {
+      "ru": "Доступно только при редактировании комментария",
+      "en": "Available only while editing the comment"
+    },
+    "transclusionSearch": {
+      "ru": "трансклюзию",
+      "en": "transclusion"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "seeded-cloud-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "open-thought",
+      "click": ".canvas .cloud[data-id=\"{{thoughtId}}\"]"
+    },
+    {
+      "name": "thought-opened",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    {
+      "name": "comment-view-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const field = document.querySelector('[data-etn-comment-field]'); return field !== null && field.closest('.hidden') === null && (field.textContent ?? '').includes('{{seedComment}}'); })()"
+    },
+
+    {
+      "name": "focus-editor-title",
+      "eval": "(() => { const input = document.querySelector('.editor .editor-title-input'); if (input === null) throw new Error('нет поля заголовка редактора'); input.focus(); if (document.activeElement?.closest?.('.editor') === null) throw new Error('фокус не в редакторе'); return true; })()"
+    },
+    {
+      "name": "open-view-palette",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "view-palette-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "view-insert-image-row-present",
+      "probe": "(() => { const row = document.querySelector('[data-key=\"action:comment.insertImage\"]'); return row === null ? null : { available: row.dataset.available ?? null, chord: (row.querySelector('[data-chords]')?.textContent ?? '').trim() }; })()",
+      "expect": {
+        "available": "false",
+        "chord": "Ctrl+Shift+B"
+      }
+    },
+    {
+      "name": "view-four-rows-unavailable",
+      "probe": "(() => { const ids = ['comment.insertPublication', 'comment.insertThoughtLink', 'comment.insertThoughtTransclusion', 'comment.insertTemplate']; const out = {}; for (const id of ids) { const row = document.querySelector('[data-key=\"action:' + id + '\"]'); out[id] = row === null ? null : { available: row.dataset.available ?? null, chord: (row.querySelector('[data-chords]')?.textContent ?? '').trim(), notes: (row.querySelector('[data-notes]')?.textContent ?? '').trim() }; } return out; })()",
+      "expect": {
+        "comment.insertPublication": {
+          "available": "false",
+          "chord": "Ctrl+Alt+Shift+P",
+          "notes": "{{text:commentEditOnly}}"
+        },
+        "comment.insertThoughtLink": {
+          "available": "false",
+          "chord": "Ctrl+Alt+Shift+K",
+          "notes": "{{text:commentEditOnly}}"
+        },
+        "comment.insertThoughtTransclusion": {
+          "available": "false",
+          "chord": "Ctrl+Alt+Shift+T",
+          "notes": "{{text:commentEditOnly}}"
+        },
+        "comment.insertTemplate": {
+          "available": "false",
+          "chord": "Ctrl+Alt+Shift+M",
+          "notes": "{{text:commentEditOnly}}"
+        }
+      }
+    },
+    {
+      "name": "close-view-palette",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "view-palette-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+
+    {
+      "name": "enter-comment-edit",
+      "eval": "(() => { const field = document.querySelector('[data-etn-comment-field]'); if (field === null) throw new Error('нет поля комментария'); const view = field.querySelector('.md-field-view') ?? field; view.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "comment-editing",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.md-field--editing') !== null"
+    },
+    {
+      "name": "click-comment-editor",
+      "click": ".md-field--editing .cm-content"
+    },
+    {
+      "name": "caret-to-document-end",
+      "key": "End",
+      "modifiers": ["ctrl"]
+    },
+
+    {
+      "name": "open-edit-palette",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "edit-palette-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "edit-four-rows-available",
+      "probe": "(() => { const ids = ['comment.insertPublication', 'comment.insertThoughtLink', 'comment.insertThoughtTransclusion', 'comment.insertTemplate']; const out = {}; for (const id of ids) { const row = document.querySelector('[data-key=\"action:' + id + '\"]'); out[id] = row === null ? null : { available: row.dataset.available ?? null, chord: (row.querySelector('[data-chords]')?.textContent ?? '').trim(), notes: (row.querySelector('[data-notes]')?.textContent ?? '').trim() }; } return out; })()",
+      "expect": {
+        "comment.insertPublication": {
+          "available": "true",
+          "chord": "Ctrl+Alt+Shift+P",
+          "notes": ""
+        },
+        "comment.insertThoughtLink": {
+          "available": "true",
+          "chord": "Ctrl+Alt+Shift+K",
+          "notes": ""
+        },
+        "comment.insertThoughtTransclusion": {
+          "available": "true",
+          "chord": "Ctrl+Alt+Shift+T",
+          "notes": ""
+        },
+        "comment.insertTemplate": {
+          "available": "true",
+          "chord": "Ctrl+Alt+Shift+M",
+          "notes": ""
+        }
+      }
+    },
+
+    {
+      "name": "type-template-chord",
+      "text": "Ctrl+Alt+Shift+M"
+    },
+    {
+      "name": "template-row-current",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-key=\"action:comment.insertTemplate\"][aria-selected=\"true\"]') !== null"
+    },
+    {
+      "name": "run-template-from-palette",
+      "key": "Enter"
+    },
+    {
+      "name": "template-palette-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "template-inserted",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.md-field--editing') !== null && (document.querySelector('.md-field--editing')?.textContent ?? '').includes('{{templateText}}')"
+    },
+
+    {
+      "name": "open-publication-palette",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "publication-palette-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "type-publication-chord",
+      "text": "Ctrl+Alt+Shift+P"
+    },
+    {
+      "name": "publication-row-current",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-key=\"action:comment.insertPublication\"][aria-selected=\"true\"]') !== null"
+    },
+    {
+      "name": "run-publication-from-palette",
+      "key": "Enter"
+    },
+    {
+      "name": "publication-picker-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-backdrop .dialog-entity-picker') !== null && document.activeElement?.classList?.contains('st-f-search') === true"
+    },
+    {
+      "name": "type-publication-title",
+      "text": "{{publicationTitle}}"
+    },
+    {
+      "name": "publication-rows-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.type-combo-list .type-combo-item').length > 0"
+    },
+    {
+      "name": "pick-publication",
+      "eval": "(() => { const row = [...document.querySelectorAll('.type-combo-list .type-combo-item')].find((r) => (r.textContent ?? '').includes('{{publicationTitle}}')); if (row === undefined) throw new Error('нет строки публикации'); row.click(); return true; })()"
+    },
+    {
+      "name": "publication-picker-closed",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "publication-link-inserted",
+      "timeout": 20000,
+      "waitFor": "(() => { const field = document.querySelector('.md-field--editing'); return field !== null && (field.textContent ?? '').includes('{{publicationTitle}}'); })()"
+    },
+
+    {
+      "name": "open-thought-link-palette",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "thought-link-palette-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "type-thought-link-chord",
+      "text": "Ctrl+Alt+Shift+K"
+    },
+    {
+      "name": "thought-link-row-current",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-key=\"action:comment.insertThoughtLink\"][aria-selected=\"true\"]') !== null"
+    },
+    {
+      "name": "run-thought-link-from-palette",
+      "key": "Enter"
+    },
+    {
+      "name": "thought-picker-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-backdrop .add-candidates') !== null && document.activeElement?.classList?.contains('ui-textarea') === true"
+    },
+    {
+      "name": "type-partner-title",
+      "text": "{{partnerTitle}}"
+    },
+    {
+      "name": "partner-candidate-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.add-candidates .type-combo-item').length > 0"
+    },
+    {
+      "name": "pick-partner",
+      "eval": "(() => { const row = [...document.querySelectorAll('.add-candidates .type-combo-item')].find((r) => (r.textContent ?? '').includes('{{partnerTitle}}')); if (row === undefined) throw new Error('нет кандидата мысли'); row.click(); return true; })()"
+    },
+    {
+      "name": "thought-picker-closed",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "thought-link-inserted",
+      "timeout": 20000,
+      "waitFor": "(() => { const field = document.querySelector('.md-field--editing'); return field !== null && (field.textContent ?? '').includes('{{partnerTitle}}'); })()"
+    },
+
+    {
+      "name": "open-transclusion-palette",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "transclusion-palette-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "type-transclusion-title",
+      "text": "{{text:transclusionSearch}}"
+    },
+    {
+      "name": "transclusion-row-current",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-key=\"action:comment.insertThoughtTransclusion\"][aria-selected=\"true\"]') !== null"
+    },
+    {
+      "name": "run-transclusion-from-palette",
+      "key": "Enter"
+    },
+    {
+      "name": "transclusion-picker-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-backdrop .add-candidates') !== null && document.activeElement?.classList?.contains('ui-textarea') === true"
+    },
+    {
+      "name": "type-transclusion-partner-title",
+      "text": "{{partnerTitle}}"
+    },
+    {
+      "name": "transclusion-candidate-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.add-candidates .type-combo-item').length > 0"
+    },
+    {
+      "name": "pick-transclusion-partner",
+      "eval": "(() => { const row = [...document.querySelectorAll('.add-candidates .type-combo-item')].find((r) => (r.textContent ?? '').includes('{{partnerTitle}}')); if (row === undefined) throw new Error('нет кандидата мысли'); row.click(); return true; })()"
+    },
+    {
+      "name": "transclusion-picker-closed",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "transclusion-inserted",
+      "timeout": 20000,
+      "waitFor": "(() => { const field = document.querySelector('.md-field--editing'); if (field === null) return false; return field.querySelector('.cm-transclusion-block') !== null || (field.textContent ?? '').includes('![[#'); })()"
+    },
+    {
+      "name": "inserted-lines",
+      "probe": "[...document.querySelectorAll('.md-field--editing .cm-line')].map((line) => (line.textContent ?? '').trim())"
+    },
+
+    {
+      "name": "save-comment",
+      "key": "Enter",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "comment-edit-left",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.md-field--editing') === null"
+    },
+
+    {
+      "name": "comment-in-db",
+      "api": {
+        "name": "commentInDb",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/thoughts/{{thoughtId}}/comments",
+        "expression": "(() => { const body = (Array.isArray(data) ? data : data.items).find((c) => c.kind === 'permanent').body_md; return { template: body.includes('{{templateText}}'), publication: body.includes('[[#pub:{{publicationId}}|'), thoughtLink: body.includes('[[#{{partnerId}}|'), transclusion: body.includes('![[#{{partnerId}}]]'), seed: body.includes('{{seedComment}}') }; })()"
+      },
+      "expect": {
+        "template": true,
+        "publication": true,
+        "thoughtLink": true,
+        "transclusion": true,
+        "seed": true
+      }
+    }
+  ]
+}

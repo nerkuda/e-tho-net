@@ -56,13 +56,14 @@ export function availableMergeVariants(input: {
   return variants;
 }
 
-/** Подпись цели слияния по слою сессии. */
+/** Подпись цели слияния по слою сессии (имя слоя — всегда именительный падеж:
+ *  шаблоны ставят его после слова «слой», ошибка dd081c7d). */
 function targetTitle(): string {
   const current = store.state.currentLayer;
-  if (current === null) return t('layerMerge.base');
+  if (current === null) return t('layers.menu.base');
   const parentId = store.state.layers.find((l) => l.id === current.id)?.parent_id ?? null;
-  if (parentId === null || parentId === BASE_LAYER_ID) return t('layerMerge.base');
-  return store.state.layers.find((l) => l.id === parentId)?.title ?? t('layerMerge.base');
+  if (parentId === null || parentId === BASE_LAYER_ID) return t('layers.menu.base');
+  return store.state.layers.find((l) => l.id === parentId)?.title ?? t('layers.menu.base');
 }
 
 /** Итог применения выбранного варианта ко всем мыслям. */

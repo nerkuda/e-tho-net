@@ -354,6 +354,14 @@ export interface ThoughtPropertiesReorderedData {
 export interface NetworkUpdatedData {
   display_name?: string;
   description?: string | null;
+  /**
+   * Новая HOME сети (задача 1013b281, 0.17.2): приходит только когда
+   * назначение реально сменило мысль-вход. Признаки `is_root`/`is_protected`
+   * живут в базе данных сети, а не в реестре сетей, поэтому поле — отдельная
+   * часть события, а не поле карточки `GET /networks/{id}`; клиент,
+   * кеширующий HOME, по нему сбрасывает кеш.
+   */
+  home_thought_id?: string;
 }
 export interface NetworkDeletedData {
   id: string;

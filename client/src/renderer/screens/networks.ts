@@ -24,6 +24,13 @@ import type { NetworkListItem } from '@etn/shared';
 import { uiButton } from '../lib/ui/button.js';
 import { createListNav } from '../lib/ui/list.js';
 
+/**
+ * Предел описания сети — 600 знаков Unicode (требование `2da0e70e`; на
+ * сервере — `NETWORK_SELF_DESCRIPTION_MAX_CHARS`). Считаются кодовые точки:
+ * суррогатная пара — один знак.
+ */
+const NETWORK_DESCRIPTION_MAX = 600;
+
 /** Role badge text (owner/member). */
 function roleBadge(role: string): HTMLElement {
   return badge(role === 'owner' ? t('networks.owner') : t('networks.member'), {
@@ -180,7 +187,11 @@ export async function showCreateNetworkDialog(): Promise<void> {
   const body = div('form-stack');
   body.append(
     fieldRow({ label: t('networks.label.titleNetwork'), control: nameInput }),
-    fieldRow({ label: t('networks.label.descriptionOptional'), control: descInput }),
+    fieldRow({
+      label: t('networks.label.descriptionOptional'),
+      control: descInput,
+      limit: { max: NETWORK_DESCRIPTION_MAX },
+    }),
   );
 
   let creating = false;

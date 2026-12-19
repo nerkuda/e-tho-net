@@ -312,6 +312,51 @@ describe('секция сортировки: диагностика ключа (
     assert.ok(chip2.classList.contains('fs-chip--warning'));
   });
 
+  it('refreshDiagnostics перекрашивает чип по `sort[0]` без замены DOM (2cf05666)', () => {
+    const { handle, state } = buildSection([{ key: 'p-city', order: 'asc' }]);
+    const chip = exact(handle.root as unknown as ShimElement, mod.FILTER_SORT_CHIP_CLASS)[0]!;
+    const orderButton = exactOne(chip, 'fs-chip__order')!;
+    orderButton.focus();
+    assert.equal(chip.dataset['severity'], undefined, 'до записи чип чист');
+    assert.match(chip.title, /порядок применения — порядок чипов/, 'базовая подсказка чипа');
+
+    state.issues = [
+      {
+        severity: 'error',
+        source: 'server',
+        code: 'entity_deleted',
+        path: 'sort[0]',
+        message: 'Свойство «Город» сортировки удалено из реестра сети — отбор нельзя применить.',
+        label: 'Город',
+        deletedAt: '2026-10-01T00:00:00.000Z',
+      },
+    ];
+    handle.refreshDiagnostics();
+    assert.equal(
+      exact(handle.root as unknown as ShimElement, mod.FILTER_SORT_CHIP_CLASS)[0],
+      chip,
+      'чип — тот же узел DOM (полной пересборки нет)',
+    );
+    assert.equal(chip.dataset['severity'], 'error');
+    assert.ok(chip.classList.contains('fs-chip--error'));
+    assert.match(chip.title, /удалено 2026-10-01T00:00:00\.000Z/, 'причина записи в подсказке');
+    assert.equal(orderButton.focused, true, 'фокус на кнопке чипа сохранён');
+
+    // Запись снята — та же DOM, краска и причина уходят, базовая подсказка назад.
+    state.issues = [];
+    handle.refreshDiagnostics();
+    assert.equal(
+      exact(handle.root as unknown as ShimElement, mod.FILTER_SORT_CHIP_CLASS)[0],
+      chip,
+      'чип не заменён и при снятии записи',
+    );
+    assert.equal(chip.dataset['severity'], undefined);
+    assert.equal(chip.classList.contains('fs-chip--error'), false);
+    assert.doesNotMatch(chip.title, /удалено/, 'причина снята');
+    assert.match(chip.title, /порядок применения — порядок чипов/, 'базовая подсказка вернулась');
+    assert.equal(orderButton.focused, true, 'фокус на кнопке чипа не потерян');
+  });
+
   it('CSS чипа красит диагностику токенами тревоги/предупреждения', () => {
     const css = fs.readFileSync(path.join(RENDERER, 'styles', 'filter-editor.css'), 'utf8');
     assert.match(css, /\.fs-chip--error\s*\{[^}]*var\(--danger\)/s);

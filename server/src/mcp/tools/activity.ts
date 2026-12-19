@@ -20,6 +20,16 @@ import { openMemberNetwork, runTool } from '../context.js';
 import { mcpTokenContext } from './token-context.js';
 
 export function registerActivityTools(mcp: McpServer, rt: McpRuntime): void {
+  /**
+   * Имя автора события для `user_name` (ошибка df668ddb): `display_name`,
+   * фолбэк — `username`; пользователя нет — `null`. Паритет с REST
+   * (`resolveUserName` в `routes/activity.ts`).
+   */
+  const resolveUserName = (userId: string): string | null => {
+    const user = rt.deps.systemDb.getUserById(userId);
+    return user === null ? null : (user.display_name ?? user.username);
+  };
+
   mcp.registerTool(
     'etn.activity.list',
     {
@@ -45,6 +55,7 @@ export function registerActivityTools(mcp: McpServer, rt: McpRuntime): void {
           userId: rt.deps.auth.userId,
           nowMs: tokenCtx.nowMs,
           ...(tokenCtx.firstDayOfWeek !== undefined ? { firstDayOfWeek: tokenCtx.firstDayOfWeek } : {}),
+          resolveUserName,
         });
         return {
           data: result.data,

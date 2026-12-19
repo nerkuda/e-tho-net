@@ -1,0 +1,225 @@
+{
+  "name": "5e4b3ddb-search-clear",
+  "description": "GUI-проба задачи 5e4b3ddb: крестик очистки в строке поиска вида «Карта мыслей». Восстановление search_state: сохранённый запрос появляется в поле при открытии сети, крестик виден сразу, результаты приходят без дополнительного нажатия. У пустого поля кнопки нет; при непустом — видна, подпись/aria-label локализованы; клик очищает значение, возвращает фокус в поле, оставляет панель и результаты в штатном для ручной очистки состоянии (подсказка «введите запрос»). Клавиатура: Tab доводит фокус до кнопки, Enter и Space очищают и возвращают фокус в поле. Круг 2 (возврат с GUI-проверки заказчика): кнопка — кнопочного вида — рамка 1px solid в покое и акцентная в hover, вертикальное центрирование по полю (computed style: центры кнопки и поля совпадают). Контрол — фасад lib/ui (ui-clearable-btn), своих классов нет; вид задаёт правило строки (.search-row .ui-clearable-btn). Запуск: node client/scripts/ui-probe-stand.mjs --server-language en --scenario client/scripts/ui-probe.5e4b3ddb-search-clear.scenario.json; повтор на ru. Без скриншотов.",
+  "timeout": 150000,
+  "texts": {
+    "clear": { "ru": "Очистить", "en": "Clear" },
+    "emptyHint": {
+      "ru": "Введите запрос (минимум 3 символа).",
+      "en": "Enter a query (at least 3 characters)."
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    {
+      "name": "seed-search-state",
+      "eval": "window.etn.ui.setState('{{networkId}}', 'search_state', JSON.stringify({ q: 'Проба', options: {} }))"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "search-ready",
+      "timeout": 40000,
+      "waitFor": "(() => { const i = document.querySelector('.search-row .search-input'); const b = document.querySelector('.search-row .ui-clearable-btn'); return i !== null && b !== null; })()"
+    },
+    {
+      "name": "install-helpers",
+      "eval": "(() => { window.__sc = { input: () => document.querySelector('.search-row .search-input'), btn: () => document.querySelector('.search-row .ui-clearable-btn'), value: () => window.__sc.input().value, btnHidden: () => window.__sc.btn().hidden, activeInput: () => document.activeElement === window.__sc.input(), activeBtn: () => document.activeElement === window.__sc.btn(), panelOpen: () => { const p = document.querySelector('.search-panel'); return p !== null && !p.classList.contains('hidden'); }, hits: () => document.querySelectorAll('.search-panel .search-hit').length, resultsText: () => (document.querySelector('.search-results')?.textContent || '') }; return true; })()"
+    },
+    {
+      "name": "focus-input",
+      "click": ".search-row .search-input"
+    },
+    {
+      "name": "restore-applied",
+      "timeout": 20000,
+      "waitFor": "window.__sc.value() === 'Проба' && window.__sc.btnHidden() === false && window.__sc.hits() > 0"
+    },
+    {
+      "name": "restored-from-state",
+      "probe": {
+        "name": "restored",
+        "expression": "({ value: window.__sc.value(), btnHidden: window.__sc.btnHidden(), label: window.__sc.btn().getAttribute('aria-label'), title: window.__sc.btn().title, tag: window.__sc.btn().tagName, type: window.__sc.btn().type, hitsRun: window.__sc.hits() > 0 })"
+      },
+      "expect": {
+        "value": "Проба",
+        "btnHidden": false,
+        "label": "{{text:clear}}",
+        "title": "{{text:clear}}",
+        "tag": "BUTTON",
+        "type": "button",
+        "hitsRun": true
+      }
+    },
+    {
+      "name": "install-look-helper",
+      "eval": "(() => { window.__sc.look = () => { const b = window.__sc.btn(); const i = window.__sc.input(); const cs = getComputedStyle(b); const br = b.getBoundingClientRect(); const ir = i.getBoundingClientRect(); return { borderWidth: cs.borderTopWidth, borderStyle: cs.borderTopStyle, hasBackground: cs.backgroundColor !== 'rgba(0, 0, 0, 0)', centered: Math.abs(br.top + br.height / 2 - (ir.top + ir.height / 2)) <= 1 }; }; window.__sc.restBorder = getComputedStyle(window.__sc.btn()).borderTopColor; return true; })()"
+    },
+    {
+      "name": "button-look",
+      "probe": {
+        "name": "buttonLook",
+        "expression": "window.__sc.look()"
+      },
+      "expect": {
+        "borderWidth": "1px",
+        "borderStyle": "solid",
+        "hasBackground": true,
+        "centered": true
+      }
+    },
+    {
+      "name": "hover-clear",
+      "hover": ".search-row .ui-clearable-btn"
+    },
+    {
+      "name": "button-hover",
+      "probe": {
+        "name": "buttonHover",
+        "expression": "(() => { const cs = getComputedStyle(window.__sc.btn()); return { borderWidth: cs.borderTopWidth, borderChanged: cs.borderTopColor !== window.__sc.restBorder }; })()"
+      },
+      "expect": {
+        "borderWidth": "1px",
+        "borderChanged": true
+      }
+    },
+    {
+      "name": "panel-open",
+      "timeout": 15000,
+      "waitFor": "window.__sc.panelOpen() === true"
+    },
+    {
+      "name": "click-clear",
+      "click": ".search-row .ui-clearable-btn"
+    },
+    {
+      "name": "cleared-hint",
+      "timeout": 15000,
+      "waitFor": "window.__sc.value() === '' && window.__sc.resultsText().includes('{{text:emptyHint}}')"
+    },
+    {
+      "name": "mouse-cleared",
+      "probe": {
+        "name": "mouseCleared",
+        "expression": "({ value: window.__sc.value(), btnHidden: window.__sc.btnHidden(), activeIsInput: window.__sc.activeInput(), panelOpen: window.__sc.panelOpen(), hits: window.__sc.hits() })"
+      },
+      "expect": {
+        "value": "",
+        "btnHidden": true,
+        "activeIsInput": true,
+        "panelOpen": true,
+        "hits": 0
+      }
+    },
+    {
+      "name": "type-second",
+      "text": "Проба"
+    },
+    {
+      "name": "results-second",
+      "timeout": 20000,
+      "waitFor": "window.__sc.hits() > 0"
+    },
+    {
+      "name": "tab-to-clear",
+      "key": "Tab"
+    },
+    {
+      "name": "clear-focused",
+      "probe": {
+        "name": "clearFocused",
+        "expression": "({ activeIsBtn: window.__sc.activeBtn(), activeIsInput: window.__sc.activeInput() })"
+      },
+      "expect": {
+        "activeIsBtn": true,
+        "activeIsInput": false
+      }
+    },
+    {
+      "name": "enter-clears",
+      "key": "Enter"
+    },
+    {
+      "name": "enter-cleared",
+      "timeout": 15000,
+      "waitFor": "window.__sc.value() === ''"
+    },
+    {
+      "name": "keyboard-enter",
+      "probe": {
+        "name": "keyboardEnter",
+        "expression": "({ value: window.__sc.value(), btnHidden: window.__sc.btnHidden(), activeIsInput: window.__sc.activeInput() })"
+      },
+      "expect": {
+        "value": "",
+        "btnHidden": true,
+        "activeIsInput": true
+      }
+    },
+    {
+      "name": "type-third",
+      "text": "Проба"
+    },
+    {
+      "name": "results-third",
+      "timeout": 20000,
+      "waitFor": "window.__sc.hits() > 0"
+    },
+    {
+      "name": "tab-to-clear-again",
+      "key": "Tab"
+    },
+    {
+      "name": "space-activates",
+      "key": "Space"
+    },
+    {
+      "name": "space-cleared",
+      "timeout": 15000,
+      "waitFor": "window.__sc.value() === ''"
+    },
+    {
+      "name": "keyboard-space",
+      "probe": {
+        "name": "keyboardSpace",
+        "expression": "({ value: window.__sc.value(), btnHidden: window.__sc.btnHidden(), activeIsInput: window.__sc.activeInput() })"
+      },
+      "expect": {
+        "value": "",
+        "btnHidden": true,
+        "activeIsInput": true
+      }
+    }
+  ]
+}

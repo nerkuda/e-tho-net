@@ -688,6 +688,42 @@ describe(
         }
       });
 
+      // Аудит чтения графа 12.12.2026: `viewed`/`manual` — пользовательские
+      // сортировки (docs/11-settings-and-state.md §3.2). Без `userId` JOIN
+      // `thought_views`/`user_focus_order` не добавлялся, а ORDER BY на него
+      // ссылался — вызов падал SQL-ошибкой вместо понятного отказа.
+      it('user-scoped sort без userId — VALIDATION_ERROR, с userId — работает', () => {
+        const ndb = createInMemoryNetworkDb();
+        try {
+          const parent = seedThought(ndb, { title: 'Parent' });
+          const child = seedThought(ndb, { title: 'Child' });
+          seedLink(ndb, parent, child);
+
+          for (const sort of ['viewed', 'manual'] as const) {
+            for (const call of [
+              () => getNeighbors(ndb, parent, 'children', { sort }),
+              () => countNeighbors(ndb, parent, 'children', { sort }),
+            ]) {
+              assert.throws(
+                call,
+                (err: unknown) =>
+                  err instanceof EtnError &&
+                  err.code === 'VALIDATION_ERROR' &&
+                  (err.details as { field?: string }).field === 'sort',
+                `${sort} без userId обязан давать VALIDATION_ERROR`,
+              );
+            }
+            assert.equal(
+              getNeighbors(ndb, parent, 'children', { sort, userId: USER }).length,
+              1,
+              `${sort} с userId обязан работать`,
+            );
+          }
+        } finally {
+          ndb.close();
+        }
+      });
+
       // Bug fix 0.6.3 (thought f2c7c7d3-f19d-4c98-a80e-db373848da94):
       // `GET /thoughts/{id}/neighbors` reported `meta.total` as the returned
       // page's length instead of the real match count, so a thought with

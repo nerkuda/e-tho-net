@@ -156,7 +156,7 @@ describe('меню облачка в редакторе — единый кон�
     );
     assert.ok(menu.includes('focusHandler'), '«В фокус» is available');
     assert.ok(
-      menu.includes('trashed: node.ref.marked_for_deletion === true'),
+      menu.includes('trashed: ref.marked_for_deletion === true'),
       'the trash flag comes from the node ref (no canvas ref cache here)',
     );
     for (const label of ['Копировать ID', 'Открепить мысль', 'Добавить к выделению']) {

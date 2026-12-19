@@ -127,13 +127,80 @@ describe(
           }>
         ).find((p) => p.property_name === 'Потомки');
         const linkId = potomki!.values![0]!.link_id;
-        const linkComment = await ctx.app.inject({
+        // Ошибка 4fecb0c6 / ADR 45f3d9a4: у ребра только постоянный комментарий.
+        // Хронология у связи отклоняется доменной ошибкой — до записи строки.
+        const linkChrono = await ctx.app.inject({
           method: 'POST',
           url: `/api/v1/networks/${ctx.networkId}/links/${linkId}/comments`,
           headers: authHeaders(ctx),
           payload: { kind: 'chronological', body_md: 'Комментарий связи' },
         });
-        assert.equal(linkComment.statusCode, 201);
+        assert.equal(linkChrono.statusCode, 422, linkChrono.body);
+        const chronoError = linkChrono.json().error as {
+          code: string;
+          message: string;
+          details?: unknown;
+        };
+        assert.equal(chronoError.code, 'VALIDATION_ERROR');
+        assert.equal(typeof chronoError.details, 'object', 'details — объект');
+        assert.notEqual(chronoError.details, null);
+        assert.equal(
+          (chronoError.details as { reason?: unknown }).reason,
+          'link_chronology_not_supported',
+        );
+
+        // Та же запись на несколько целей со связью среди владельцев — отказ.
+        const multiChrono = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/comments`,
+          headers: authHeaders(ctx),
+          payload: {
+            kind: 'chronological',
+            body_md: 'Мультиадресная хроника',
+            targets: [
+              { owner_type: 'thought', owner_id: thoughtId },
+              { owner_type: 'link', owner_id: linkId },
+            ],
+          },
+        });
+        assert.equal(multiChrono.statusCode, 422, multiChrono.body);
+        assert.equal(multiChrono.json().error.code, 'VALIDATION_ERROR');
+
+        // Привязка существующей хроники мысли к связи — тот же класс.
+        const thoughtChrono = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}/comments`,
+          headers: authHeaders(ctx),
+          payload: { kind: 'chronological', body_md: 'Хроника мысли' },
+        });
+        assert.equal(thoughtChrono.statusCode, 201, thoughtChrono.body);
+        const thoughtChronoId = (thoughtChrono.json().data as { id: string }).id;
+        const attachToLink = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${thoughtChronoId}/targets`,
+          headers: authHeaders(ctx),
+          payload: { owner_type: 'link', owner_id: linkId },
+        });
+        assert.equal(attachToLink.statusCode, 422, attachToLink.body);
+        assert.equal(attachToLink.json().error.code, 'VALIDATION_ERROR');
+
+        // Ни одна отклонённая попытка не оставила записи у связи.
+        const linkList = await ctx.app.inject({
+          method: 'GET',
+          url: `/api/v1/networks/${ctx.networkId}/links/${linkId}/comments`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(linkList.statusCode, 200, linkList.body);
+        assert.deepEqual(linkList.json().data, [], 'у связи хроники нет');
+
+        // Постоянный комментарий связи разрешён.
+        const linkComment = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/links/${linkId}/comments`,
+          headers: authHeaders(ctx),
+          payload: { kind: 'permanent', body_md: 'Зачем эта связь' },
+        });
+        assert.equal(linkComment.statusCode, 201, linkComment.body);
 
         // Unknown owner → 404.
         const missingOwner = await ctx.app.inject({

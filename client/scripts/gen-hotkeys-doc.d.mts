@@ -11,7 +11,7 @@ export declare const HOTKEYS_LANGS: readonly string[];
 export interface HotkeysActionModel {
   readonly id: string;
   readonly title: string;
-  /** Подписи сочетаний (уже через `formatChord`); у жеста пусто. */
+  /** Подписи сочетаний (уже через `formatChord`); у жеста и действия без сочетания пусто. */
   readonly chords: readonly string[];
   readonly gesture: boolean;
   /**
@@ -44,9 +44,21 @@ export interface HotkeysCoverage {
   readonly scopes: number;
   readonly global: number;
   readonly local: number;
+  /** Действия с непустым набором умолчаний (без жестов). */
+  readonly withChords: number;
   readonly gestures: number;
-  /** Действия без сочетаний, кроме жестов; обязано быть 0 (иначе генератор падает). */
+  /** Действия без сочетаний, кроме жестов: законная запись (ADR fc1f92c9), не ошибка. */
   readonly missing: number;
+}
+
+/** Вход модели для фикстур: минимальная форма записи реестра. */
+export interface HotkeysSourceAction {
+  readonly id: string;
+  readonly titleKey: string;
+  readonly scopeTitleKey: string;
+  readonly scope: string;
+  readonly defaultChords: readonly string[];
+  readonly gesture?: boolean;
 }
 
 /** Готовая модель страницы выбранного языка. */
@@ -59,7 +71,10 @@ export interface HotkeysModel {
 }
 
 export declare function assertTranslations(keys: readonly string[]): void;
-export declare function buildHotkeysModel(lang?: string): HotkeysModel;
+export declare function buildHotkeysModel(
+  lang?: string,
+  actions?: readonly HotkeysSourceAction[],
+): HotkeysModel;
 export declare function renderHotkeysDoc(model: HotkeysModel): string;
 export declare function buildHotkeysDoc(lang?: string): string;
 

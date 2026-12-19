@@ -6,8 +6,8 @@
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { McpRuntime } from '../context.js';
-import { MCP_TOOL_ANNOTATIONS } from '@etn/shared';
-import type { McpMutationResult, MutationWarning } from '@etn/shared';
+import { EtnError, MCP_TOOL_ANNOTATIONS } from '@etn/shared';
+import type { Comment, McpMutationResult, MutationWarning } from '@etn/shared';
 import { getThoughtOrThrow } from '../../domain/thought-service.js';
 import {
   CommentsEdit,
@@ -31,14 +31,61 @@ import {
   runWriteTool,
 } from '../context.js';
 
+/**
+ * Форма комментария в ответе MCP `etn.comments.get`: белый список 13 ключей
+ * (0.17.2, задача c1bc3522, требование 24183478). Домен (`heavy-read`)
+ * отдаёт полную запись — вместе с `body_html`, `created_by`/`updated_by` и
+ * `created_at_ms`/`updated_at_ms`; агенту они не нужны, а `body_html` — второй
+ * полный текст того же комментария, который к тому же собирается отдельно от
+ * развёрнутого `body_md`. Проекция перечисляет ключи явно, чтобы новый ключ
+ * домена не протёк в MCP-выдачу молча.
+ */
+export interface McpCommentGet {
+  body_md: string;
+  id: string;
+  owner_type: Comment['owner_type'];
+  owner_id: string;
+  targets: Comment['targets'];
+  kind: Comment['kind'];
+  title: string | null;
+  valid_from: string;
+  valid_to: string | null;
+  use_time: boolean;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Сузить запись домена до {@link McpCommentGet} (без `body_html` и служебных полей). */
+function projectComment(comment: Comment): McpCommentGet {
+  return {
+    body_md: comment.body_md,
+    id: comment.id,
+    owner_type: comment.owner_type,
+    owner_id: comment.owner_id,
+    targets: comment.targets,
+    kind: comment.kind,
+    title: comment.title,
+    valid_from: comment.valid_from,
+    valid_to: comment.valid_to,
+    // Сервер всегда возвращает флаг (`rowToComment`); `?? false` держит ключ
+    // в ответе, если запись пришла из кода без флага, — проекция не должна
+    // молча терять `use_time` (дополнение DoD карточки c1bc3522).
+    use_time: comment.use_time ?? false,
+    version: comment.version,
+    created_at: comment.created_at,
+    updated_at: comment.updated_at,
+  };
+}
+
 export function registerCommentsGetTool(mcp: McpServer, rt: McpRuntime): void {
   mcp.registerTool(
     'etn.comments.get',
     {
       title: 'Comment (full text)',
       description:
-        'Fetch one comment in full: by `comment_id` — any comment (permanent or chronological) with its ' +
-        "complete `body_md`; by `thought_id` — the thought's permanent comment, or `{thought_id, permanent: " +
+        'Fetch one comment in full: by `comment_id` — any comment (permanent/chronological) with `body_md` only ' +
+        '(no `body_html`); by `thought_id` — its permanent comment, or `{thought_id, permanent: ' +
         'null}` when absent. Use when a preview (`meta.permanent`, `subgraph` comments) reports `truncated: ' +
         'true`.',
       inputSchema: CommentsGet.schema,
@@ -49,10 +96,11 @@ export function registerCommentsGetTool(mcp: McpServer, rt: McpRuntime): void {
         const ndb = openMemberNetwork(rt, args.network_id);
         // MCP-выдача отдаёт `body_md` с развёрнутыми трансклюзиями и маркерами
         // границ (ТП2, задача bcfc7eb7, ADR 85a7a01e); в базе хранится
-        // исходная ссылка, REST-ответы её сохраняют. `body_html` пересобирается
-        // из развёрнутого текста — иначе кеш показывает нетронутую ссылку-
-        // трансклюзию как обычный текст (ошибка a6da3d37). Разворот делает
+        // исходная ссылка, REST-ответы её сохраняют. Разворот делает
         // reader-воркер: он тоже читает источники из БД (ошибка 49e05ea0).
+        // Presented-форма домена собирает рядом и `body_html` (ошибка a6da3d37),
+        // но MCP его не отдаёт: `projectComment` сужает запись до белого списка
+        // (0.17.2, задача c1bc3522, требование 24183478).
         if (args.comment_id !== undefined) {
           // Ошибка ec9918b3: для постоянного комментария идентичность — его
           // владелец, поэтому по-id чтение отдаёт ВИДИМУЮ редакцию (ближайший
@@ -60,13 +108,18 @@ export function registerCommentsGetTool(mcp: McpServer, rt: McpRuntime): void {
           // устаревший легаси-id возвращал старый текст инструкции.
           const comment = await getPresentedCommentAsync(ndb, args.comment_id);
           if (comment === null) {
-            throw new Error(`ETN error [NOT_FOUND]: comment ${args.comment_id} not found`);
+            // Самодельный конверт `new Error('ETN error …')` до 0.17.2 давал
+            // агенту `Unexpected error: ETN error [NOT_FOUND] …` и терял
+            // details (аудит 12.12.2026, ошибка db23eb57): бросаем EtnError.
+            throw new EtnError('NOT_FOUND', `comment ${args.comment_id} not found`, {
+              comment_id: args.comment_id,
+            });
           }
-          return comment;
+          return projectComment(comment);
         }
         // The refine guarantees exactly one of the two; TS needs an explicit check.
         if (args.thought_id === undefined) {
-          throw new Error('ETN error [VALIDATION_ERROR]: thought_id required');
+          throw new EtnError('VALIDATION_ERROR', 'thought_id required', { field: 'thought_id' });
         }
         getThoughtOrThrow(ndb, args.thought_id);
         // Видимый постоянный комментарий по владельцу (ошибка ec9918b3) —
@@ -74,7 +127,7 @@ export function registerCommentsGetTool(mcp: McpServer, rt: McpRuntime): void {
         const permanent = await getPermanentPresentedAsync(ndb, 'thought', args.thought_id);
         return {
           thought_id: args.thought_id,
-          permanent,
+          permanent: permanent === null ? null : projectComment(permanent),
         };
       }),
   );
@@ -179,8 +232,10 @@ export function registerCommentsWriteTools(mcp: McpServer, rt: McpRuntime): void
             listComments(ndb, 'thought', args.thought_id).find((c) => c.kind === 'permanent') ??
             null;
           if (permanent === null) {
-            throw new Error(
-              `ETN error [NOT_FOUND]: thought ${args.thought_id} has no permanent comment`,
+            throw new EtnError(
+              'NOT_FOUND',
+              `thought ${args.thought_id} has no permanent comment`,
+              { thought_id: args.thought_id },
             );
           }
           targetId = permanent.id;
@@ -188,7 +243,9 @@ export function registerCommentsWriteTools(mcp: McpServer, rt: McpRuntime): void
           targetId = args.comment_id;
         } else {
           // refine гарантирует одну из двух; здесь — для TS.
-          throw new Error('ETN error [VALIDATION_ERROR]: comment_id or thought_id required');
+          throw new EtnError('VALIDATION_ERROR', 'comment_id or thought_id required', {
+            fields: ['comment_id', 'thought_id'],
+          });
         }
         const result = runWrite(ndb, fx, () => {
           const edited = editComment(

@@ -124,6 +124,11 @@ describe('routes-publications: REST-сценарий', { skip }, () => {
       assert.equal(created.statusCode, 201, created.body);
       const pub = created.json().data as { id: string; cover_kind: string; version: number };
       assert.equal(pub.cover_kind, 'none');
+      assert.equal(
+        (created.json().data as { section_hierarchy: unknown }).section_hierarchy,
+        null,
+        'поле не задано — NULL (структурные связи)',
+      );
 
       // --- список и карточка -------------------------------------------------
       const list = await api(ctx, 'GET', '/publications');
@@ -141,6 +146,29 @@ describe('routes-publications: REST-сценарий', { skip }, () => {
       const patchedData = patched.json().data as { subtitle: string; authorship: string };
       assert.equal(patchedData.subtitle, 'Новый подзаголовок');
       assert.equal(patchedData.authorship, 'Автор');
+
+      // --- иерархия разделов (0.17.2, задача dea01588) -----------------------
+      // Поле проходит REST без потерь: допустимая форма сохраняется, кривая —
+      // 422 с адресом поля (валидация общая с листом AST).
+      const hierarchy = await api(ctx, 'PATCH', `/publications/${pub.id}`, {
+        payload: { section_hierarchy: { mode: 'all_links' } },
+      });
+      assert.equal(hierarchy.statusCode, 200, hierarchy.body);
+      assert.deepEqual(
+        (hierarchy.json().data as { section_hierarchy: unknown }).section_hierarchy,
+        { mode: 'all_links' },
+      );
+      const badHierarchy = await api(ctx, 'PATCH', `/publications/${pub.id}`, {
+        payload: { section_hierarchy: { mode: 'link_types', link_types: {} } },
+      });
+      assert.equal(badHierarchy.statusCode, 422, badHierarchy.body);
+      assert.equal(badHierarchy.json().error?.details?.field, 'section_hierarchy.link_types');
+      const echoed = await api(ctx, 'GET', `/publications/${pub.id}`);
+      assert.deepEqual(
+        (echoed.json().data as { section_hierarchy: unknown }).section_hierarchy,
+        { mode: 'all_links' },
+        'отвергнутый PATCH сохранённую настройку не сбросил',
+      );
       const badPatch = await api(ctx, 'PATCH', `/publications/${pub.id}`, {
         payload: { summary_md: '# Заголовок\n\nтекст' },
       });
@@ -154,6 +182,11 @@ describe('routes-publications: REST-сценарий', { skip }, () => {
         sections: Array<{ thought_id: string; children: Array<{ thought_id: string }> }>;
       };
       assert.equal(doc.publication.title, 'Документ');
+      assert.deepEqual(
+        (doc.publication as { section_hierarchy?: unknown }).section_hierarchy,
+        { mode: 'all_links' },
+        'сборка отдаёт настройку иерархии в DTO',
+      );
       assert.equal(doc.sections.length, 1);
       assert.equal(doc.sections[0]!.thought_id, a);
       assert.deepEqual(

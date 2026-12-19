@@ -78,6 +78,7 @@ import {
 import type { ThoughtsWriteOutcome } from './write-ops.js';
 import {
   runWriteCore,
+  runWriteWithBusyRetry,
   type WriteFx,
   type WriteJournalContext,
 } from './write-wrapper.js';
@@ -163,8 +164,14 @@ export async function runThoughtsWrite(
     poolable,
     // Деградация: пул выключен, сеть в памяти или задача непереводима — та же
     // запись исполняется синхронно, аудита в исходе нет (его пишет фасад).
+    // Синхронная попытка повторяется целиком при `SQLITE_BUSY` так же, как в
+    // воркере: конкуренция за блокировку записи от места исполнения не зависит.
     sync: () =>
-      runWriteCore(ndb, ctx, () => composeThoughtsWrite(ndb, payload, options.crossNetworkAccess)),
+      runWriteWithBusyRetry(ndb, () =>
+        runWriteCore(ndb, ctx, () =>
+          composeThoughtsWrite(ndb, payload, options.crossNetworkAccess),
+        ),
+      ),
   })) as ThoughtsWriteOutcome;
 
   for (const ev of outcome.events ?? []) {
@@ -204,7 +211,10 @@ export async function runThoughtCreate(
   const task: WriteTask = { context: taskContext(ndb), op: 'write.thought', payload };
   const outcome = (await runWriteTaskWithInvalidation(ndb, task, {
     poolable: options.poolable ?? true,
-    sync: () => runWriteCore(ndb, ctx, () => composeThoughtCreate(ndb, payload)),
+    sync: () =>
+      runWriteWithBusyRetry(ndb, () =>
+        runWriteCore(ndb, ctx, () => composeThoughtCreate(ndb, payload)),
+      ),
   })) as ThoughtCreateOutcome;
 
   for (const ev of outcome.events ?? []) {
@@ -258,10 +268,11 @@ export async function runThoughtsBatch(
   const task: WriteTask = { context: taskContext(ndb), op: 'write.thought.batch', payload };
   const outcome = (await runWriteTaskWithInvalidation(ndb, task, {
     poolable: options.poolable ?? true,
-    sync: () => {
-      const out = runWriteCore(ndb, ctx, () => composeThoughtBatch(ndb, payload));
-      return { result: out.result, events: out.events ?? [] } satisfies ThoughtBatchOutcome;
-    },
+    sync: () =>
+      runWriteWithBusyRetry(ndb, () => {
+        const out = runWriteCore(ndb, ctx, () => composeThoughtBatch(ndb, payload));
+        return { result: out.result, events: out.events ?? [] } satisfies ThoughtBatchOutcome;
+      }),
   })) as ThoughtBatchOutcome;
 
   for (const ev of outcome.events ?? []) {

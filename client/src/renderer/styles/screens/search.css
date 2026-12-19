@@ -5,8 +5,13 @@
 .search-panel {
   position: absolute;
   z-index: 900;
-  /* left/top are anchored to the search input from JS (positionPanel). */
-  right: 10%;
+  /* Панель — absolute-ребёнок КОНТЕЙНЕРА ХОЛСТА (задача 4c1d1fa6, ADR
+     d5430278): ширину задаёт холст (`left: 0; right: 0`), `top` ставит JS
+     (`positionPanel` — низ строки поиска + 6px). Прежнее правило `right: 10%`
+     считало ширину от корня рабочей области, выпускало панель за холст и
+     позволяло ей наезжать на редактор. */
+  left: 0;
+  right: 0;
   max-height: 50%;
   /* Прокрутка живёт у зон, а не у панели: общий `overflow-y` скроллил
      результаты и настройки одной полосой (ошибка aa5d0aff). Панель —

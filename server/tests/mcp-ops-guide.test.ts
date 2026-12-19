@@ -68,6 +68,50 @@ describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
     }
   });
 
+  it('networks.list: постоянный инструмент назван в реестре, строк снятия нет (20c704a7)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const registry = toolText(
+          await handle.client.callTool({ name: 'etn.guide', arguments: {} }),
+        );
+        const line = registry.split('\n').find((row) => row.includes('**networks.list**'));
+        assert.ok(line !== undefined, 'реестр не упоминает действие networks.list');
+        assert.match(
+          line!,
+          /also tool `etn\.networks\.list`, preferred/,
+          'реестр обязан называть постоянный инструмент предпочтительным',
+        );
+        assert.doesNotMatch(line!, /Removed from the permanent set/);
+
+        const topic = toolText(
+          await handle.client.callTool({
+            name: 'etn.guide',
+            arguments: { topic: 'networks.list' },
+          }),
+        );
+        assert.match(topic, /Also a permanent tool: `etn\.networks\.list` \(preferred\)/);
+        assert.match(topic, /kept for backward compatibility/);
+        assert.doesNotMatch(topic, /Removed from the permanent set/);
+        assert.doesNotMatch(topic, /Call only via/);
+
+        // Для снятых действий строки снятия остаются — правило точечное.
+        const removed = toolText(
+          await handle.client.callTool({
+            name: 'etn.guide',
+            arguments: { topic: 'layers.merge' },
+          }),
+        );
+        assert.match(removed, /Removed from the permanent set: `etn\.layers\.merge`/);
+        assert.match(removed, /Call only via `etn\.ops \{ action: "layers\.merge" \}`/);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
   it('etn.guide { topic } отдаёт инструкцию, неизвестный topic → VALIDATION_ERROR', async () => {
     const ctx = await buildMcpContext();
     try {
@@ -131,7 +175,13 @@ describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
           arguments: { topic: 'how_to_write_batch' },
         });
         assert.equal(writeTopic.isError, undefined, toolText(writeTopic));
-        assert.match(toolText(writeTopic), /target_ref/);
+        // 0.17.2 (задача b6c867d4): `links[]` и `target_ref` сняты — тема
+        // обязана учить записи связи значением свойства, а не техническим
+        // адресом ребра.
+        assert.doesNotMatch(toolText(writeTopic), /target_ref/);
+        assert.doesNotMatch(toolText(writeTopic), /links\[\]/);
+        assert.match(toolText(writeTopic), /properties_remove/);
+        assert.match(toolText(writeTopic), /properties_replace/);
         assert.match(toolText(writeTopic), /on_duplicate/);
         assert.match(toolText(writeTopic), /MCP_MAX_THOUGHTS_PER_WRITE/);
 
@@ -156,12 +206,48 @@ describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
         }
         assert.match(activityText, /occurred_at_ms DESC/, 'тема обязана называть сортировку журнала');
 
+        // Задача ad53779e: тема networks.write предупреждает заранее — предел
+        // 600 знаков Unicode у самоописания сети и отклонение `when_to_use` при
+        // создании (раньше агент узнавал о них только из текста ошибки).
+        const networksWriteTopic = await handle.client.callTool({
+          name: 'etn.guide',
+          arguments: { topic: 'networks.write' },
+        });
+        assert.equal(networksWriteTopic.isError, undefined, toolText(networksWriteTopic));
+        const networksWriteText = toolText(networksWriteTopic);
+        assert.match(
+          networksWriteText,
+          /at most 600 Unicode code points/,
+          'тема networks.write не сообщает предел 600 знаков Unicode',
+        );
+        assert.match(
+          networksWriteText,
+          /details: \{ field, value \}/,
+          'тема networks.write не сообщает форму details нарушения предела',
+        );
+        assert.match(
+          networksWriteText,
+          /on creation the field is rejected/,
+          'тема networks.write не сообщает, что when_to_use отклоняется при создании',
+        );
+        assert.match(
+          networksWriteText,
+          /details\.field = when_to_use/,
+          'тема networks.write не называет details.field отклонённого when_to_use',
+        );
+
         const bad = await handle.client.callTool({
           name: 'etn.guide',
           arguments: { topic: 'no.such.action' },
         });
         assert.equal(bad.isError, true);
-        assert.match(toolText(bad), /VALIDATION_ERROR/);
+        const badText = toolText(bad);
+        assert.match(badText, /VALIDATION_ERROR/);
+        // 0.17.2 (аудит): у `etn.guide` неизвестна ТЕМА, а не действие —
+        // формулировка отличает гайд от ошибки исполнителя `etn.ops`.
+        assert.match(badText, /Unknown topic/);
+        assert.doesNotMatch(badText, /Unknown action/);
+        assert.match(badText, /"field":"topic"/);
       } finally {
         await handle.close();
       }
@@ -403,8 +489,16 @@ describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
         // ---- properties.remove / usage_clear ----
         // `properties.remove` по реальному свойству-связи покрыт в
         // `mcp-tools.test.ts` (переведён на `etn.ops`); здесь — `usage_clear`.
+        // 0.17.2 (аудит): операция меняет чужие мысли и в физической ветке
+        // необратима — деструктивная, без `confirm` отвергается.
+        const noConfirmUsage = await callOp(c, 'usage_clear', {
+          network_id: net,
+          thought_id: thought.id,
+        });
+        assert.equal(noConfirmUsage.isError, true, 'usage_clear без confirm — ошибка');
+        assert.match(toolText(noConfirmUsage), /confirm: true is required/);
         const cleared = toolJson<{ cleared: number }>(
-          await callOp(c, 'usage_clear', { network_id: net, thought_id: thought.id }),
+          await callOp(c, 'usage_clear', { network_id: net, thought_id: thought.id }, true),
         );
         assert.equal(cleared.cleared, 0);
 

@@ -227,7 +227,26 @@ export function createThoughtType(
                                      description, comment_template_md,
                                      version, created_at, updated_at, created_by, updated_by,
                                      created_at_ms, updated_at_ms)
-         VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (name_key, layer_id) DO UPDATE SET
+           deleted = 0,
+           name = excluded.name,
+           parent_id = excluded.parent_id,
+           icon = excluded.icon,
+           icon_kind = excluded.icon_kind,
+           fg_color = excluded.fg_color,
+           bg_color = excluded.bg_color,
+           icon_color = excluded.icon_color,
+           font_bold = excluded.font_bold,
+           font_italic = excluded.font_italic,
+           font_underline = excluded.font_underline,
+           font_strike = excluded.font_strike,
+           description = excluded.description,
+           comment_template_md = excluded.comment_template_md,
+           version = version + 1,
+           updated_at = excluded.updated_at,
+           updated_by = excluded.updated_by,
+           updated_at_ms = excluded.updated_at_ms`,
       )
       .run(
         id,
@@ -265,7 +284,14 @@ export function createThoughtType(
         nowMs,
         nowMs,
       );
-    return getThoughtTypeOrThrow(ndb, id);
+    // Конфликтная ветка пробуждает надгробие СВОЕГО слоя (ошибка b28d29a6):
+    // строка остаётся с ПРЕЖНИМ id — перечитываем по `name_key`, а не по
+    // свежему uuid. В основе удаление физическое, конфликта нет — прежнее
+    // поведение (новый id) не меняется.
+    const inserted = ndb
+      .prepare('SELECT id FROM thought_types_v WHERE name_key = ?')
+      .get(nameKey) as { id: string } | undefined;
+    return getThoughtTypeOrThrow(ndb, inserted?.id ?? id);
   });
 }
 

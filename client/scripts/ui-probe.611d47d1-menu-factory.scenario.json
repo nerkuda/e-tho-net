@@ -1,6 +1,6 @@
 {
   "name": "611d47d1-menu-factory",
-  "description": "Приёмочная проба задачи 611d47d1 (язык-независимая): меню фабрики клавиатурное по умолчанию (мышь не требуется), Esc — ровно верхний слой; пикер сети при открытии ставит фокус в первую карточку и возвращает его на «+» при закрытии; ▾N полосы ВОРКСПЕЙСА открывает общее меню, Enter активирует скрытую вкладку, подменю «Закрыть вкладку» закрывает её; меню у правого края остаётся в окне (floating-ui); диалог из меню забирает фокус и удерживает Tab (focus-trap). Все проверки — по DOM-атрибутам, индексам и классам, без подписей интерфейса.",
+  "description": "Приёмочная проба задачи 611d47d1 (язык-независимая): меню фабрики клавиатурное по умолчанию (мышь не требуется), Esc — ровно верхний слой; пикер сети при открытии ставит фокус в список сетей (каретка `is-current` на первой карточке) и возвращает его на «+» при закрытии; ▾N полосы ВОРКСПЕЙСА открывает общее меню, Enter активирует скрытую вкладку, подменю «Закрыть вкладку» закрывает её; меню у правого края остаётся в окне (floating-ui); диалог из меню забирает фокус и удерживает Tab (focus-trap). Все проверки — по DOM-атрибутам, индексам и классам, без подписей интерфейса.",
   "timeout": 600000,
   "steps": [
     {
@@ -107,11 +107,11 @@
       "waitFor": "(() => { const strip = () => document.querySelector('.tab[data-tab-id]')?.parentElement ?? null;\nconst hiddenTabs = () => { const s = strip(); return s === null ? [] : [...s.querySelectorAll('.tab[data-tab-id][hidden]')]; };\nconst totalTabs = () => { const s = strip(); return s === null ? 0 : s.querySelectorAll('.tab[data-tab-id]').length; };\nconst pickerOpen = () => { const h = document.querySelector('.workspace-picker'); return h !== null && !h.classList.contains('hidden'); };\nreturn pickerOpen(); })()"
     },
     {
-      "name": "picker-focus-first-card",
+      "name": "picker-focus-list",
       "expect": true,
       "probe": {
-        "name": "pickerFocusFirstCard",
-        "expression": "(() => { const a = document.activeElement; const first = document.querySelector('.workspace-picker .network-item'); return first !== null && a === first; })()"
+        "name": "pickerFocusList",
+        "expression": "(() => { const a = document.activeElement; const list = document.querySelector('.workspace-picker .picker-list'); const rows = [...document.querySelectorAll('.workspace-picker .network-item')]; const first = rows[0] ?? null; return list !== null && a === list && first !== null && first.classList.contains('is-current'); })()"
       }
     },
     {

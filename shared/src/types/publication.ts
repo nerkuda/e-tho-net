@@ -10,7 +10,7 @@
  * документа с членством (кандидаты, использование — задача 34119c67).
  */
 
-import type { FilterAst } from './filter-ast.js';
+import type { FilterAst, FilterAstLinkTypes } from './filter-ast.js';
 import type { SavedFilterDefinition } from './structure.js';
 import type { HoldingLayerRef } from './trash.js';
 
@@ -29,6 +29,25 @@ import type { HoldingLayerRef } from './trash.js';
  * Различаются наличием поля `version` (у плоского формата его нет).
  */
 export type PublicationTitleRecipe = SavedFilterDefinition | FilterAst;
+
+/**
+ * Настройка «Иерархия разделов» публикации (0.17.2, задача dea01588;
+ * ADR 82f99976 — настройка документа, из рецепта не выводится; ADR 421dc47d
+ * п.2 — форма словаря общая с листом AST отбора). `mode`:
+ *
+ *   * `structural` — нетипизированные (структурные) рёбра — прежнее поведение;
+ *     на проводе и в колонке это же значение выражает `null`;
+ *   * `all_links` — любые живые рёбра, включая структурные;
+ *   * `link_types` — {@link FilterAstLinkTypes}: набор типов связей (с
+ *     подтипами на исполнении) и признак «связь без типа».
+ *
+ * Форму при записи валидирует серверная `parseHierarchySetting` (единая с
+ * `parseHierarchyLinkTypes` листа AST); пустой набор `link_types` — ошибка.
+ */
+export type PublicationSectionHierarchy =
+  | { mode: 'structural' }
+  | { mode: 'all_links' }
+  | { mode: 'link_types'; link_types: FilterAstLinkTypes };
 
 /**
  * `true`, если рецепт задан AST-телом (`version` + `filter`) — а не плоским
@@ -75,6 +94,11 @@ export interface Publication {
   assembly_date: string | null;
   /** Рецепт заголовков: плоский формат «Структур мыслей» либо AST-тело. */
   title_recipe: PublicationTitleRecipe | null;
+  /**
+   * Иерархия разделов (0.17.2, задача dea01588): `null` — структурные связи
+   * (прежнее поведение до миграции 058), иначе — явная настройка документа.
+   */
+  section_hierarchy: PublicationSectionHierarchy | null;
   /** Рецепт текстов: упорядоченный список id свойств-связей; `[]` — пустой. */
   text_sources: string[];
   /** Id свойств блока «дополнительные материалы» (∩ text_sources = ∅). */
@@ -101,6 +125,8 @@ export interface PublicationCreateInput {
   cover_attachment_id?: string | null;
   cover_url?: string | null;
   title_recipe?: PublicationTitleRecipe | null;
+  /** Иерархия разделов; `null` — структурные связи (по умолчанию). */
+  section_hierarchy?: PublicationSectionHierarchy | null;
   text_sources?: string[];
   extra_properties?: string[];
   numbering_from?: number | null;
@@ -116,6 +142,8 @@ export interface PublicationUpdateInput {
   cover_attachment_id?: string | null;
   cover_url?: string | null;
   title_recipe?: PublicationTitleRecipe | null;
+  /** Иерархия разделов; `null` — структурные связи (по умолчанию). */
+  section_hierarchy?: PublicationSectionHierarchy | null;
   text_sources?: string[];
   extra_properties?: string[];
   numbering_from?: number | null;
@@ -245,6 +273,12 @@ export interface PublicationAssemblyTitle {
   summary_html: string;
   cover: PublicationAssemblyCover;
   /**
+   * Эхо настройки иерархии разделов, по которой собрано дерево (0.17.2,
+   * задача dea01588): редактор и GUI-стенд видят источник рёбер без второго
+   * запроса карточки; `null` — структурные связи.
+   */
+  section_hierarchy: PublicationSectionHierarchy | null;
+  /**
    * Число новых кандидатов — мыслей, вошедших в отбор позже принятого
    * состояния публикации (временная семантика, задача e754527d; спека f9a20c3f).
    */
@@ -337,6 +371,23 @@ export interface PublicationAssembly {
  * разъезжаться между сторонами.
  */
 export const PUBLICATION_EMPTY_RECIPE_WARNING = "the heading view is not set";
+
+/**
+ * Предупреждение сборки: id типов связей настройки `section_hierarchy` больше
+ * не существуют в сети (требование e20746ec). Строка — код и список id:
+ * `section_hierarchy_type_missing: <id>[, <id>…]`. Типы пропускаются, сборка
+ * продолжается по оставшимся.
+ */
+export const PUBLICATION_SECTION_HIERARCHY_TYPE_MISSING_WARNING =
+  'section_hierarchy_type_missing';
+
+/**
+ * Предупреждение сборки: после разрешения типов эффективный набор настройки
+ * пуст (все типы удалены, `include_untyped: false` и не `{ all: true }`) —
+ * дерево без родительских рёбер, все отобранные разделы корневые; молчаливой
+ * подмены на структурные связи нет (требование e20746ec).
+ */
+export const PUBLICATION_SECTION_HIERARCHY_EMPTY_WARNING = 'section_hierarchy_empty';
 
 /** Параметры сборки. */
 export interface PublicationAssemblyQuery {

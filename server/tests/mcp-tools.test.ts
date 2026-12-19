@@ -27,6 +27,7 @@ import {
 } from '../src/domain/property-service.js';
 import { seedThoughtRefProperty } from './seed-thought-ref.js';
 import { ICON_DATA_URL_PLACEHOLDER } from '../src/mcp/catalogs.js';
+import { firstTwoNonEmptyLines } from '../src/mcp/tools/networks.js';
 import {
   callOp,
   addChronicleViaWrite,
@@ -41,7 +42,7 @@ import {
   toolJson,
   upsertPermanentViaWrite,
 } from './mcp-helpers.js';
-import type { WriteThoughtFixture } from './mcp-helpers.js';
+import type { WriteThoughtFixture, WriteToolResult } from './mcp-helpers.js';
 import { authHeaders, buildRestContext, closeRestContext } from './rest-helpers.js';
 
 // Test user for authorship columns (task 5ef8b5bb)
@@ -480,85 +481,260 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  it('etn.thoughts.usage lists referencing thoughts grouped by property (N3)', async () => {
+  it('etn.thoughts.usage — витрина значений одного свойства-связи (efb6feea)', async () => {
     const ctx = await buildMcpContext();
     try {
-      // Seed a thought type with a thought_ref property and two thoughts
-      // linked through it (direct inserts — no MCP tool creates types).
+      // Свойство-связь «включает работы» у типа «версия»: ребро — формальная
+      // связь, витрина читает ОДНО свойство страницей (карточка операции
+      // 8d542aba).
       const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
-      const typeId = randomUUID();
-      ndb
-        .prepare(
-          `INSERT INTO thought_types (id, name, version, created_at, updated_at, created_by)
-           VALUES (?, 'book', 1, '2024', '2024', 'u')`,
-        )
-        .run(typeId);
-      const propId = randomUUID();
-      ndb
-        .prepare(
-          `INSERT INTO properties (id, layer_id, name, name_key, value_type, config, description, created_at, updated_at)
-           VALUES (?, '00000000-0000-4000-8000-0000000000ba5e', 'author', 'author', 'thought_ref', NULL, NULL, '2024', '2024')`,
-        )
-        .run(propId);
-      const seed = (title: string): string => {
-        const id = randomUUID();
-        ndb
-          .prepare(
-            `INSERT INTO thoughts (id, title, title_norm, type_id, active, is_protected, is_root,
-                                   version, created_at, created_by, updated_at, updated_by)
-             VALUES (?, ?, ?, ?, 1, 0, 0, 1, '2024', 'u', '2024', 'u')`,
-          )
-          .run(id, title, title.toLowerCase(), typeId);
-        return id;
-      };
-      const target = seed('Автор');
-      const book = seed('Книга');
-      ndb
-        .prepare(
-          `INSERT INTO property_values (id, owner_type, owner_id, property_id, value_thought_ref, updated_at)
-           VALUES (?, 'thought', ?, ?, ?, '2024')`,
-        )
-        .run(randomUUID(), book, propId, target);
-      // NB: do not close — openNetworkDb caches the connection shared with the MCP server.
+      const versionType = createThoughtType(ndb, { name: 'версия' }, USER);
+      const workType = createThoughtType(ndb, { name: 'работа' }, USER);
+      const linkType = createLinkType(
+        ndb,
+        { name_forward: 'включает работы', name_reverse: 'включено в версию' },
+        USER,
+      );
+      createTypeProperty(
+        ndb,
+        'thought_type',
+        versionType.id,
+        {
+          key: 'включает работы',
+          value_type: 'link',
+          config: { link_type_id: linkType.id, direction: 'out' },
+        },
+        USER,
+      );
 
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
-        const res = await handle.client.callTool({
-          name: 'etn.thoughts.usage',
-          arguments: { network_id: ctx.networkId, thought_id: target },
+        const version = await createThoughtViaWrite(handle.client, ctx.networkId, {
+          title: 'Версия 0.17.2',
+          type_id: versionType.id,
         });
-        assert.equal(res.isError, undefined);
-        const usage = toolJson<{ total: number; groups: Array<{ key: string; thoughts: Array<{ id: string }> }> }>(res);
-        assert.equal(usage.total, 1);
-        assert.equal(usage.groups.length, 1);
-        assert.equal(usage.groups[0]?.key, 'author');
-        assert.equal(usage.groups[0]?.thoughts[0]?.id, book);
+        const workA = await createThoughtViaWrite(handle.client, ctx.networkId, {
+          title: 'Работа A',
+          type_id: workType.id,
+        });
+        const workB = await createThoughtViaWrite(handle.client, ctx.networkId, {
+          title: 'Работа B',
+          type_id: workType.id,
+        });
+        for (const target of [workA.id, workB.id]) {
+          await setPropertiesViaWrite(handle.client, ctx.networkId, version.id, {
+            'включает работы': target,
+          });
+        }
 
-        // The referencing thought itself has no usages.
-        const none = await handle.client.callTool({
-          name: 'etn.thoughts.usage',
-          arguments: { network_id: ctx.networkId, thought_id: book },
+        interface UsagePage {
+          values: Array<{
+            thought_id: string;
+            title: string;
+            type_id: string | null;
+            active: boolean;
+            marked_for_deletion: boolean;
+            link_id: string;
+            comment_id: string | null;
+          }>;
+          total: number;
+          returned: number;
+          has_more: boolean;
+          next_offset: number | null;
+        }
+        const callUsage = async (args: Record<string, unknown>): Promise<UsagePage> => {
+          const result = await handle.client.callTool({
+            name: 'etn.thoughts.usage',
+            arguments: { network_id: ctx.networkId, thought_id: version.id, ...args },
+          });
+          assert.equal(result.isError, undefined, toolText(result));
+          return toolJson<UsagePage>(result);
+        };
+
+        // Конверт и состав строки; страница ведёт по всему списку.
+        const firstPage = await callUsage({ property: 'включает работы', limit: 1 });
+        assert.deepEqual(
+          Object.keys(firstPage).sort(),
+          ['has_more', 'next_offset', 'returned', 'total', 'values'],
+          'конверт без thought_types/groups/holding_layers и эха property',
+        );
+        assert.equal(firstPage.total, 2);
+        assert.equal(firstPage.returned, 1);
+        assert.equal(firstPage.has_more, true);
+        assert.equal(firstPage.next_offset, 1);
+        assert.deepEqual(
+          Object.keys(firstPage.values[0]!).sort(),
+          ['active', 'comment_id', 'link_id', 'marked_for_deletion', 'thought_id', 'title', 'type_id'],
+          'строка витрины (требование e12bc8ee)',
+        );
+        assert.equal(typeof firstPage.values[0]!.link_id, 'string');
+        assert.equal(firstPage.values[0]!.comment_id, null);
+
+        const secondPage = await callUsage({
+          property: 'включает работы',
+          limit: 1,
+          offset: firstPage.next_offset,
         });
-        const noneUsage = toolJson<{ total: number; groups: unknown[] }>(none);
-        assert.equal(noneUsage.total, 0);
-        assert.deepEqual(noneUsage.groups, []);
+        assert.equal(secondPage.returned, 1);
+        assert.equal(secondPage.has_more, false);
+        assert.equal(secondPage.next_offset, null);
+        assert.notEqual(
+          secondPage.values[0]!.thought_id,
+          firstPage.values[0]!.thought_id,
+          'страницы не повторяют строк',
+        );
+
+        // Отборы и адресация имени/типа.
+        assert.deepEqual(
+          (await callUsage({ property: 'включено в версию' })).values,
+          [],
+          'обратное имя — входящая сторона у якоря',
+        );
+        assert.equal((await callUsage({ property: 'включает работы', keywords: 'Работа A' })).total, 1);
+        assert.equal((await callUsage({ property: 'включает работы', type: ['работа'] })).total, 2);
+        assert.equal(
+          (await callUsage({ property: 'включает работы', type_id: [workType.id] })).total,
+          2,
+        );
+        assert.equal(
+          (await callUsage({ property: 'включает работы', value_ids: [workB.id] })).values[0]!.thought_id,
+          workB.id,
+        );
+        assert.equal((await callUsage({ property: 'включает работы', active: 'any' })).total, 2);
+
+        // Схема: `property` обязателен, `view` снят, `type_id` XOR `type`.
+        const noProperty = await handle.client.callTool({
+          name: 'etn.thoughts.usage',
+          arguments: { network_id: ctx.networkId, thought_id: version.id },
+        });
+        assert.equal(noProperty.isError, true, 'property обязателен');
+        const viewParam = await handle.client.callTool({
+          name: 'etn.thoughts.usage',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_id: version.id,
+            property: 'включает работы',
+            view: 'compact',
+          },
+        });
+        assert.equal(viewParam.isError, true, 'параметр view снят');
+        const typeConflict = await handle.client.callTool({
+          name: 'etn.thoughts.usage',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_id: version.id,
+            property: 'включает работы',
+            type_id: [workType.id],
+            type: ['работа'],
+          },
+        });
+        assert.equal(typeConflict.isError, true, 'type_id XOR type');
+
+        // Доменные ошибки адресации.
+        const unknownProperty = await handle.client.callTool({
+          name: 'etn.thoughts.usage',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_id: version.id,
+            property: 'нет такого свойства',
+          },
+        });
+        assert.equal(unknownProperty.isError, true);
+        assert.match(toolText(unknownProperty), /NOT_FOUND/);
+        const structural = await handle.client.callTool({
+          name: 'etn.thoughts.usage',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_id: version.id,
+            property: 'Родители',
+          },
+        });
+        assert.equal(structural.isError, true);
+        assert.match(toolText(structural), /VALIDATION_ERROR/);
+        createNetworkProperty(ndb, { name: 'скаляр', value_type: 'text' }, USER);
+        const scalar = await handle.client.callTool({
+          name: 'etn.thoughts.usage',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_id: version.id,
+            property: 'скаляр',
+          },
+        });
+        assert.equal(scalar.isError, true);
+        assert.match(toolText(scalar), /VALIDATION_ERROR/);
+        const missingAnchor = await handle.client.callTool({
+          name: 'etn.thoughts.usage',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_id: randomUUID(),
+            property: 'включает работы',
+          },
+        });
+        assert.equal(missingAnchor.isError, true);
+        assert.match(toolText(missingAnchor), /NOT_FOUND/);
+
+        // Легаси-свойство-связь без `link_type_id` — пустая витрина, не ошибка.
+        ndb
+          .prepare(
+            `INSERT INTO properties (id, layer_id, name, name_key, value_type, config,
+                                     description, created_at, updated_at)
+             VALUES (?, '00000000-0000-4000-8000-0000000000ba5e', 'Легаси связь',
+                     'легаси связь', 'link', NULL, NULL, '2024', '2024')`,
+          )
+          .run(randomUUID());
+        const legacy = await callUsage({ property: 'Легаси связь' });
+        assert.deepEqual(legacy.values, []);
+        assert.equal(legacy.total, 0);
 
         // N4: etn.thoughts.get resolves thought_ref values to {id, title}.
-        const got = await handle.client.callTool({
-          name: 'etn.thoughts.get',
-          arguments: { network_id: ctx.networkId, thought_id: book },
-        });
-        const thought = toolJson<{ properties: Array<{ value: unknown }> }>(got);
-        assert.deepEqual(thought.properties[0]?.value, { id: target, title: 'Автор' });
-
-        // A dangling ref (no SQL FK) resolves to {id, title: null}.
-        const orphan = seed('Мысль без ссылки');
+        const refType = randomUUID();
+        ndb
+          .prepare(
+            `INSERT INTO thought_types (id, name, version, created_at, updated_at, created_by)
+             VALUES (?, 'book', 1, '2024', '2024', 'u')`,
+          )
+          .run(refType);
+        const refProp = randomUUID();
+        ndb
+          .prepare(
+            `INSERT INTO properties (id, layer_id, name, name_key, value_type, config, description, created_at, updated_at)
+             VALUES (?, '00000000-0000-4000-8000-0000000000ba5e', 'author', 'author', 'thought_ref', NULL, NULL, '2024', '2024')`,
+          )
+          .run(refProp);
+        const seedRef = (title: string): string => {
+          const id = randomUUID();
+          ndb
+            .prepare(
+              `INSERT INTO thoughts (id, title, title_norm, type_id, active, is_protected, is_root,
+                                     version, created_at, created_by, updated_at, updated_by)
+               VALUES (?, ?, ?, ?, 1, 0, 0, 1, '2024', 'u', '2024', 'u')`,
+            )
+            .run(id, title, title.toLowerCase(), refType);
+          return id;
+        };
+        const author = seedRef('Автор');
+        const book = seedRef('Книга');
         ndb
           .prepare(
             `INSERT INTO property_values (id, owner_type, owner_id, property_id, value_thought_ref, updated_at)
              VALUES (?, 'thought', ?, ?, ?, '2024')`,
           )
-          .run(randomUUID(), orphan, propId, randomUUID());
+          .run(randomUUID(), book, refProp, author);
+        const got = await handle.client.callTool({
+          name: 'etn.thoughts.get',
+          arguments: { network_id: ctx.networkId, thought_id: book },
+        });
+        const thought = toolJson<{ properties: Array<{ value: unknown }> }>(got);
+        assert.deepEqual(thought.properties[0]?.value, { id: author, title: 'Автор' });
+
+        // A dangling ref (no SQL FK) resolves to {id, title: null}.
+        const orphan = seedRef('Мысль без ссылки');
+        ndb
+          .prepare(
+            `INSERT INTO property_values (id, owner_type, owner_id, property_id, value_thought_ref, updated_at)
+             VALUES (?, 'thought', ?, ?, ?, '2024')`,
+          )
+          .run(randomUUID(), orphan, refProp, randomUUID());
         const gotOrphan = await handle.client.callTool({
           name: 'etn.thoughts.get',
           arguments: { network_id: ctx.networkId, thought_id: orphan },
@@ -849,6 +1025,13 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
            VALUES (?, 'блокирует', 'заблокирован', 'Блокировка: A не даёт завершить B', 1, '2024', '2024', 'u')`,
         )
         .run(linkTypeId);
+      // Свойство-связь того же типа: обратное имя адресует ребро HOME → мысль
+      // (прежний `links[]` с `direction: parent`, задача b6c867d4).
+      createNetworkProperty(
+        ndb,
+        { name: 'блокирует', value_type: 'link', config: { link_type_id: linkTypeId } },
+        ctx.adminId,
+      );
       // NB: do not close — openNetworkDb caches the connection shared with the MCP server.
 
       const handle = await connectMcpClient(ctx, ctx.adminKey);
@@ -856,7 +1039,7 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         const created = await createThoughtViaWrite(handle.client, ctx.networkId, {
           title: 'Баг: фокус',
           type_id: thoughtTypeId,
-          link: { direction: 'parent', target_thought_id: ctx.homeId, type_id: linkTypeId },
+          properties: { 'заблокирован': ctx.homeId },
         });
         const { id } = created;
 
@@ -896,6 +1079,29 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         assert.ok(nb.link_types[linkTypeId]);
         assert.ok(nb.thought_types[thoughtTypeId]);
 
+        // parents — та же таблица по фактическим типам найденных соседей
+        // (0.17.2, аудит): типизированный родитель обязан попасть в
+        // `thought_types`, как и типизированный ребёнок выше. HOME по умолчанию
+        // без типа, поэтому типизируем его напрямую (MCP-инструмента нет).
+        ndb.prepare('UPDATE thoughts SET type_id = ? WHERE id = ?').run(thoughtTypeId, ctx.homeId);
+        const up = await handle.client.callTool({
+          name: 'etn.thoughts.neighbors',
+          arguments: { network_id: ctx.networkId, thought_id: id, dir: 'parents' },
+        });
+        assert.equal(up.isError, undefined, toolText(up));
+        const upRes = toolJson<{
+          neighbors: Array<{ id: string; type_id: string | null }>;
+          thought_types: Record<string, { id: string; name: string }>;
+        }>(up);
+        assert.ok(upRes.neighbors.some((n) => n.id === ctx.homeId), 'HOME — родитель');
+        assert.ok(
+          upRes.thought_types[thoughtTypeId],
+          `parents: тип соседа обязан быть в thought_types\n${toolText(up)}`,
+        );
+        assert.equal(upRes.thought_types[thoughtTypeId]?.name, 'ошибка');
+        // Вернуть HOME без типа — он не должен попасть в последующие счётчики.
+        ndb.prepare('UPDATE thoughts SET type_id = NULL WHERE id = ?').run(ctx.homeId);
+
         // query and path: thought_types catalogue present and resolved.
         const q = await handle.client.callTool({
           name: 'etn.thoughts.query',
@@ -909,14 +1115,9 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         const pr = toolJson<{ path: string[] | null; thought_types: Record<string, unknown> }>(p);
         assert.ok(pr.thought_types[thoughtTypeId]);
 
-        // usage: catalogue is always present, empty when nothing references.
-        const u = await handle.client.callTool({
-          name: 'etn.thoughts.usage',
-          arguments: { network_id: ctx.networkId, thought_id: id },
-        });
-        const ur = toolJson<{ total: number; thought_types: Record<string, unknown> }>(u);
-        assert.equal(ur.total, 0);
-        assert.deepEqual(ur.thought_types, {});
+        // `etn.thoughts.usage` больше не отдаёт `thought_types`: с 0.17.2
+        // (задача efb6feea) это витрина значений одного свойства-связи, её
+        // строка — адреса и состояние цели; справочник типов у витрины снят.
       } finally {
         await handle.close();
       }
@@ -1415,6 +1616,156 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
     }
   });
 
+  it('firstTwoNonEmptyLines: пустые и пробельные строки не считаются (771464c7)', () => {
+    assert.equal(firstTwoNonEmptyLines(null), null);
+    assert.equal(firstTwoNonEmptyLines(''), null);
+    assert.equal(firstTwoNonEmptyLines(' \n\t\n  '), null);
+    assert.equal(firstTwoNonEmptyLines('Одна строка'), 'Одна строка');
+    assert.equal(
+      firstTwoNonEmptyLines('\n\nПервая\nВторая\nТретья'),
+      'Первая\nВторая',
+      'берутся ровно две первые непустые строки',
+    );
+    assert.equal(
+      firstTwoNonEmptyLines('Первая\r\n \r\nВторая'),
+      'Первая\nВторая',
+      'CRLF и пробельная строка не мешают проекции',
+    );
+    // Дельта проверки 20c704a7: одиночный `\r` — тоже перевод строки, как в
+    // `response-projection` (там `\r\n?` нормализуется до `\n`).
+    assert.equal(
+      firstTwoNonEmptyLines('Первая\rВторая'),
+      'Первая\nВторая',
+      'одиночный CR считается границей строк',
+    );
+    assert.equal(
+      firstTwoNonEmptyLines('Первая\r\nВторая\rТретья'),
+      'Первая\nВторая',
+      'смешанные CRLF/CR/LF дают те же две первые строки',
+    );
+  });
+
+  it('etn.networks.list — постоянный инструмент: 10 полей и две первые непустые строки (20c704a7)', async () => {
+    const rest = await buildRestContext();
+    const mcp = await buildMcpContext({
+      dataDir: rest.dataDir,
+      networkId: rest.networkId,
+      systemDb: rest.sys,
+    });
+    const handle = await connectMcpClient(mcp, rest.adminKey);
+    try {
+      // Полные тексты в данных; проекция — только в MCP-списке.
+      const fullDescription =
+        '\n  \nПервая строка назначения.\n\n \t \nВторая строка назначения.\n' +
+        'Третья строка — за пределами списка.';
+      const fullWhenToUse = 'Coding → conventions';
+      const current = rest.sys.getNetworkById(rest.networkId)!;
+      rest.sys.updateNetwork(rest.networkId, {
+        displayName: current.display_name,
+        description: fullDescription,
+        when_to_use: fullWhenToUse,
+        conventions: current.conventions,
+        examples: current.examples,
+        type_roles: current.type_roles,
+      });
+
+      const result = await handle.client.callTool({
+        name: 'etn.networks.list',
+        arguments: {},
+      });
+      assert.equal(result.isError, undefined, toolText(result));
+      const rows = toolJson<Array<Record<string, unknown>>>(result);
+      assert.equal(rows.length, 1);
+      const row = rows[0]!;
+      // Дополнение к DoD 12.12.2026: ровно 10 полей, `my_focus_thought_id`
+      // (клиентское состояние) в MCP-строку не входит.
+      assert.deepEqual(
+        Object.keys(row).sort(),
+        [
+          'id',
+          'display_name',
+          'owner',
+          'role',
+          'members_count',
+          'description',
+          'when_to_use',
+          'has_structure',
+          'first_day_of_week',
+          'language',
+        ].sort(),
+        'строка MCP-списка — ровно 10 полей, без my_focus_thought_id',
+      );
+      assert.deepEqual(
+        Object.keys(row.owner as Record<string, unknown>).sort(),
+        ['display_name', 'id'],
+        'owner — ровно { id, display_name }',
+      );
+      assert.equal(
+        row.description,
+        'Первая строка назначения.\nВторая строка назначения.',
+        'description — первые две непустые строки',
+      );
+      assert.equal(row.when_to_use, fullWhenToUse, 'одна непустая строка — она сама');
+      assert.equal(row.id, rest.networkId);
+
+      // Параметров у инструмента нет: лишний ключ отвергается strict-схемой.
+      const extra = await handle.client.callTool({
+        name: 'etn.networks.list',
+        arguments: { network_id: rest.networkId },
+      });
+      assert.equal(extra.isError, true);
+      assert.match(toolText(extra), /VALIDATION_ERROR/);
+
+      // REST GET /networks — полный текст (проекция живёт в MCP-слое).
+      const restGet = await rest.app.inject({
+        method: 'GET',
+        url: '/api/v1/networks',
+        headers: authHeaders(rest),
+      });
+      assert.equal(restGet.statusCode, 200, JSON.stringify(restGet.json()));
+      const restRow = (
+        restGet.json().data as Array<{ id: string; description: string | null }>
+      ).find((network) => network.id === rest.networkId);
+      assert.ok(restRow !== undefined, 'сеть ключа присутствует в GET /networks');
+      assert.equal(restRow!.description, fullDescription, 'REST отдаёт полный текст');
+
+      // Сохранённое действие etn.ops даёт тот же список через общий хелпер.
+      const viaOps = await callOp(handle.client, 'networks.list', {});
+      assert.equal(viaOps.isError, undefined, toolText(viaOps));
+      assert.deepEqual(toolJson(viaOps), rows, 'etn.ops networks.list = etn.networks.list');
+
+      // Пустой список — не ошибка: пользователь без сетей.
+      const strangerId = randomUUID();
+      rest.sys.createUser({ id: strangerId, username: 'no-networks', displayName: null });
+      const strangerKey = generateApiKey();
+      rest.sys.createApiKey({
+        id: randomUUID(),
+        userId: strangerId,
+        label: 'no-networks',
+        keyHash: hashApiKey(strangerKey.key),
+        keyPrefix: strangerKey.keyPrefix,
+      });
+      const strangerHandle = await connectMcpClient(mcp, strangerKey.key);
+      try {
+        const empty = await strangerHandle.client.callTool({
+          name: 'etn.networks.list',
+          arguments: {},
+        });
+        assert.equal(empty.isError, undefined, toolText(empty));
+        assert.deepEqual(toolJson(empty), []);
+      } finally {
+        await strangerHandle.close();
+      }
+    } finally {
+      await handle.close();
+      await closeMcpContext(mcp, {
+        dataDir: rest.dataDir,
+        networkId: rest.networkId,
+        systemDb: rest.sys,
+      });
+      await closeRestContext(rest);
+    }
+  });
   it('etn.networks.structure returns empty sections when no type_roles.table_of_contents (O5)', async () => {
     const ctx = await buildMcpContext();
     try {
@@ -1427,14 +1778,28 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         assert.equal(result.isError, undefined, toolText(result));
         const data = toolJson<{
           network_id: string;
-          has_structure: boolean;
+          display_name: string;
+          description: string | null;
+          when_to_use: string | null;
           type_roles: Record<string, string | null>;
           conventions: string | null;
-          examples?: unknown;
+          home: { id: string; title: string; body_md: string | null } | null;
+          has_structure: boolean;
           sections: unknown[];
-          thought_types: unknown[];
+          instructions_count: number;
+          instructions_ref: string | null;
+          layer: { id: string; title: string };
+          notice: string | null;
+          first_day_of_week: number;
+          examples?: unknown;
+          node_section_type?: unknown;
+          thought_types?: unknown;
         }>(result);
         assert.equal(data.network_id, ctx.networkId);
+        assert.equal(data.display_name, 'Test Net');
+        // Полные значения полей выбора — не сокращённые, как в списке сетей.
+        assert.equal(data.description, null);
+        assert.equal(data.when_to_use, null);
         assert.equal(data.has_structure, false);
         // The dictionary is present (defaulted to `{}`) — `table_of_contents`
         // is absent, so `has_structure` is false. The full dictionary is
@@ -1447,7 +1812,29 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         // `examples` is intentionally omitted unless `include_examples: true`.
         assert.equal(data.examples, undefined);
         assert.deepEqual(data.sections, []);
-        assert.deepEqual(data.thought_types, []);
+        // HOME — системный признак `is_root = 1` (требование 7de2f3e0):
+        // найден без роли структуры, без родительских рёбер и без поиска по
+        // названию. Сеть создаётся с HOME без постоянного комментария —
+        // `body_md: null`, не пустая строка.
+        assert.ok(data.home !== null, 'HOME обязан быть найден по is_root');
+        assert.equal(data.home!.id, ctx.homeId);
+        assert.equal(data.home!.title, 'HOME');
+        assert.equal(data.home!.body_md, null);
+        // Роль `instructions` не назначена: счётчик 0, подсказки нет.
+        assert.equal(data.instructions_count, 0);
+        assert.equal(data.instructions_ref, null);
+        // `layer` — слой сессии ключа (основа): видно, куда пойдёт запись.
+        assert.equal(typeof data.layer.id, 'string');
+        assert.equal(typeof data.layer.title, 'string');
+        assert.equal(data.layer.title, 'Основа');
+        // `notice` называет причину пустоты и путь поиска (скан П5).
+        assert.equal(typeof data.notice, 'string');
+        assert.match(data.notice!, /table_of_contents/);
+        assert.match(data.notice!, /etn\.thoughts\.search/);
+        // Снятые в 0.17.2 поля отсутствуют и в ветке без структуры.
+        assert.equal('node_section_type' in data, false);
+        assert.equal('thought_types' in data, false);
+        assert.equal(typeof data.first_day_of_week, 'number');
       } finally {
         await handle.close();
       }
@@ -1459,11 +1846,13 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
   it('etn.networks.structure surfaces `conventions` and, on request, `examples` (bug fix)', async () => {
     const ctx = await buildMcpContext();
     try {
+      const longDescription = 'Назначение сети первой строкой.\nВторая строка назначения.\nТретья строка.';
+      const longWhenToUse = 'Coding → conventions\nRegistry → rules\nNotes → diary';
       const current = ctx.sys.getNetworkById(ctx.networkId)!;
       ctx.sys.updateNetwork(ctx.networkId, {
         displayName: current.display_name,
-        description: current.description,
-        when_to_use: current.when_to_use,
+        description: longDescription,
+        when_to_use: longWhenToUse,
         conventions: 'Пиши хронологию с датой в ISO-8601.',
         examples: 'Хорошо: "2026-08-25 — релиз 0.4.2". Плохо: "вчера".',
         type_roles: {},
@@ -1477,12 +1866,18 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         });
         assert.equal(withoutExamples.isError, undefined, toolText(withoutExamples));
         const dataDefault = toolJson<{
+          description: string | null;
+          when_to_use: string | null;
           conventions?: string | null;
           examples?: unknown;
         }>(withoutExamples);
         // `conventions` — всегда (спека f13c1f0f, ошибка bb862b8d): правила
         // сети приходят без отдельного флага.
         assert.equal(dataDefault.conventions, 'Пиши хронологию с датой в ISO-8601.');
+        // Полные значения полей выбора (требование 2da0e70e): многострочные
+        // тексты не сокращаются до двух строк, как в `etn.networks.list`.
+        assert.equal(dataDefault.description, longDescription);
+        assert.equal(dataDefault.when_to_use, longWhenToUse);
         // Default call does not carry `examples` — it can be long and most
         // orientation flows do not need it.
         assert.equal(dataDefault.examples, undefined);
@@ -1509,55 +1904,102 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  it('etn.networks.structure returns active section nodes with counters + permanent preview (O5)', async () => {
+  /** Прямая вставка мысли для сценариев `etn.networks.structure` (0.17.2). */
+  function insertStructureThought(
+    ndb: ReturnType<typeof openNetworkDb>,
+    title: string,
+    typeId: string | null,
+    userId: string,
+    opts: { active?: boolean; markedForDeletion?: boolean; createdAt?: string } = {},
+  ): string {
+    const id = randomUUID();
+    const now = opts.createdAt ?? new Date().toISOString();
+    const trashed = opts.markedForDeletion === true;
+    ndb
+      .prepare(
+        `INSERT INTO thoughts (id, title, title_norm, type_id, active, is_protected, is_root,
+                               marked_for_deletion, marked_for_deletion_at, marked_for_deletion_by,
+                               version, created_at, created_by, updated_at, updated_by)
+         VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, ?, 1, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        title,
+        title.toLowerCase(),
+        typeId,
+        opts.active === false ? 0 : 1,
+        trashed ? 1 : 0,
+        trashed ? now : null,
+        trashed ? userId : null,
+        now,
+        userId,
+        now,
+        userId,
+      );
+    return id;
+  }
+
+  /** Прямая вставка нетипизированного ребра (дубль допускает UNIQUE по NULL type). */
+  function insertStructureLink(
+    ndb: ReturnType<typeof openNetworkDb>,
+    sourceId: string,
+    targetId: string,
+    userId: string,
+    opts: { active?: boolean; markedForDeletion?: boolean } = {},
+  ): void {
+    const now = new Date().toISOString();
+    const trashed = opts.markedForDeletion === true;
+    ndb
+      .prepare(
+        `INSERT INTO links (id, source_id, target_id, active, marked_for_deletion,
+                            marked_for_deletion_at, marked_for_deletion_by,
+                            version, created_at, updated_at, created_by, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+      )
+      .run(
+        randomUUID(),
+        sourceId,
+        targetId,
+        opts.active === false ? 0 : 1,
+        trashed ? 1 : 0,
+        trashed ? now : null,
+        trashed ? userId : null,
+        now,
+        now,
+        userId,
+        userId,
+      );
+  }
+
+  it('etn.networks.structure отдаёт строки разделов: purpose, children_count и N15b (0.17.2)', async () => {
     const ctx = await buildMcpContext();
     try {
       const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
       const sectionType = createThoughtType(ndb, { name: 'Раздел' }, ctx.adminId);
       const noteType = createThoughtType(ndb, { name: 'Заметка' }, ctx.adminId);
 
-      // Two active section nodes + one inactive (must be skipped) + a child thought.
-      const sectionA = randomUUID();
-      ndb
-        .prepare(
-          `INSERT INTO thoughts (id, title, title_norm, type_id, active, is_protected, is_root,
-                                version, created_at, created_by, updated_at, updated_by)
-           VALUES (?, 'Введение', 'введение', ?, 1, 0, 0, 1, '2024', ?, '2024', ?)`,
-        )
-        .run(sectionA, sectionType.id, ctx.adminId, ctx.adminId);
-      const sectionB = randomUUID();
-      ndb
-        .prepare(
-          `INSERT INTO thoughts (id, title, title_norm, type_id, active, is_protected, is_root,
-                                version, created_at, created_by, updated_at, updated_by)
-           VALUES (?, 'Заключение', 'заключение', ?, 1, 0, 0, 1, '2024', ?, '2024', ?)`,
-        )
-        .run(sectionB, sectionType.id, ctx.adminId, ctx.adminId);
-      ndb
-        .prepare(
-          `INSERT INTO thoughts (id, title, title_norm, type_id, active, is_protected, is_root,
-                                version, created_at, created_by, updated_at, updated_by)
-           VALUES (?, 'Скрытый', 'скрытый', ?, 0, 0, 0, 1, '2024', ?, '2024', ?)`,
-        )
-        .run(randomUUID(), sectionType.id, ctx.adminId, ctx.adminId);
-      // A child thought of sectionA (so counters.parents_count > 0 on the child
-      // is irrelevant; we just want a link from sectionA to a note to make
-      // deletion_blocks sensible).
-      const note = randomUUID();
-      ndb
-        .prepare(
-          `INSERT INTO thoughts (id, title, title_norm, type_id, active, is_protected, is_root,
-                                version, created_at, created_by, updated_at, updated_by)
-           VALUES (?, 'Подтема', 'подтема', ?, 1, 0, 0, 1, '2024', ?, '2024', ?)`,
-        )
-        .run(note, noteType.id, ctx.adminId, ctx.adminId);
-      ndb
-        .prepare(
-          `INSERT INTO links (id, source_id, target_id, active, version,
-                              created_at, updated_at, created_by, updated_by)
-           VALUES (?, ?, ?, 1, 1, '2024', '2024', ?, ?)`,
-        )
-        .run(randomUUID(), sectionA, note, ctx.adminId, ctx.adminId);
+      // Два живых раздела; неактивный и корзинный — вне перечня (N15b:
+      // маркировка в корзину НЕ сбрасывает `active`).
+      const sectionA = insertStructureThought(ndb, 'Введение', sectionType.id, ctx.adminId, {
+        createdAt: '2024-01-01T00:00:00.000Z',
+      });
+      const sectionB = insertStructureThought(ndb, 'Заключение', sectionType.id, ctx.adminId, {
+        createdAt: '2024-01-02T00:00:00.000Z',
+      });
+      insertStructureThought(ndb, 'Скрытый', sectionType.id, ctx.adminId, { active: false });
+      insertStructureThought(ndb, 'Корзинный раздел', sectionType.id, ctx.adminId, {
+        markedForDeletion: true,
+      });
+
+      // Дети раздела A: живое ребро, его дубль (children_count = 2, а мысль —
+      // одна), неактивное ребро и ребро в корзине (не считаются).
+      const note = insertStructureThought(ndb, 'Подтема', noteType.id, ctx.adminId);
+      const secondNote = insertStructureThought(ndb, 'Вторая подтема', noteType.id, ctx.adminId);
+      const trashedNote = insertStructureThought(ndb, 'Корзинная подтема', noteType.id, ctx.adminId);
+      insertStructureLink(ndb, sectionA, note, ctx.adminId);
+      insertStructureLink(ndb, sectionA, note, ctx.adminId);
+      insertStructureLink(ndb, sectionA, secondNote, ctx.adminId, { active: false });
+      insertStructureLink(ndb, sectionA, trashedNote, ctx.adminId, { markedForDeletion: true });
 
       // Set the network type_roles.table_of_contents via the system DB.
       const current = ctx.sys.getNetworkById(ctx.networkId)!;
@@ -1572,57 +2014,497 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
 
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
+        // Назначение — первое предложение постоянного комментария без метки
+        // «Зачем»; у «Заключения» комментария нет — `purpose: null`.
+        await upsertPermanentViaWrite(
+          handle.client,
+          ctx.networkId,
+          sectionA,
+          '## Зачем\n\nКлючевые материалы сети. Второе предложение.',
+        );
+
         const result = await handle.client.callTool({
           name: 'etn.networks.structure',
           arguments: { network_id: ctx.networkId },
         });
         assert.equal(result.isError, undefined, toolText(result));
         const data = toolJson<{
-          network_id: string;
           has_structure: boolean;
           type_roles: Record<string, string | null>;
-          node_section_type: { id: string; name: string };
           conventions: string | null;
-          examples?: unknown;
+          home: { id: string; title: string; body_md: string | null } | null;
           sections: Array<{
             id: string;
             title: string;
-            counters: {
-              parents_count: number;
-              children_count: number;
-              attachments_count: number;
-              deletion_blocks: number;
-            };
+            purpose: string | null;
+            children_count: number;
           }>;
-          thought_types: Record<string, { id: string; name: string }>;
+          instructions_count: number;
+          instructions_ref: string | null;
+          layer: { id: string; title: string };
+          notice: string | null;
+          examples?: unknown;
+          node_section_type?: unknown;
+          thought_types?: unknown;
         }>(result);
 
         assert.equal(data.has_structure, true);
         assert.equal(data.type_roles.table_of_contents, sectionType.id);
-        assert.equal(data.node_section_type.id, sectionType.id);
         // `conventions` — всегда (спека f13c1f0f, ошибка bb862b8d), в обеих
         // ветках. `examples` — только по явному `include_examples: true`.
         assert.equal(data.conventions, 'Именуй разделы существительными в единственном числе.');
         assert.equal(data.examples, undefined);
 
-        // Inactive "Скрытый" is excluded; only the two active section nodes remain.
+        // Перечень: только живые разделы (неактивный и корзинный — вне),
+        // порядок создания; строка — ровно четыре поля ответа.
         assert.equal(data.sections.length, 2);
-        const titles = data.sections.map((s) => s.title).sort();
-        assert.deepEqual(titles, ['Введение', 'Заключение']);
+        assert.deepEqual(
+          data.sections.map((s) => s.title),
+          ['Введение', 'Заключение'],
+        );
+        for (const row of data.sections) {
+          assert.deepEqual(
+            Object.keys(row).sort(),
+            ['children_count', 'id', 'purpose', 'title'],
+            'строка раздела — { id, title, purpose, children_count }',
+          );
+          assert.equal('permanent' in row, false, 'превью постоянного комментария снято');
+          assert.equal('properties' in row, false, 'значения свойств раздела сняты');
+          assert.equal('counters' in row, false, 'блок counters заменён полями строки');
+        }
 
-        // sectionA has an outgoing link → parents_count stays 0 (no parents),
-        // but children_count is at least 1 because of the link to Подтема.
+        // `purpose` — первое предложение без метки «Зачем»; нет комментария — null.
         const intro = data.sections.find((s) => s.id === sectionA);
+        const conclusion = data.sections.find((s) => s.id === sectionB);
         assert.ok(intro, 'sectionA must be present');
-        assert.equal(intro!.counters.parents_count, 0);
-        assert.ok(intro!.counters.children_count >= 1);
+        assert.ok(conclusion, 'sectionB must be present');
+        assert.equal(intro!.purpose, 'Ключевые материалы сети');
+        assert.equal(conclusion!.purpose, null);
 
-        // The catalogue includes the section type itself (noteType is a child
-        // thought but not a section — it's not in the catalogue). N6-style
-        // object keyed by id.
-        assert.ok(data.thought_types[sectionType.id]);
-        assert.equal(data.thought_types[sectionType.id]?.name, 'Раздел');
-        assert.equal(data.thought_types[noteType.id], undefined);
+        // `children_count` — живые исходящие рёбра, не число мыслей: дубль
+        // ребра даёт 2, неактивное и корзинное не считаются. Паритет с
+        // `meta.outgoing_count` карточки (`etn.thoughts.get`, 0.17.2).
+        assert.equal(intro!.children_count, 2);
+        assert.equal(conclusion!.children_count, 0);
+        const card = toolJson<{
+          meta: { outgoing_count: number };
+        }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.get',
+            arguments: { network_id: ctx.networkId, thought_id: sectionA },
+          }),
+        );
+        assert.equal(
+          card.meta.outgoing_count,
+          intro!.children_count,
+          'children_count строки = meta.outgoing_count карточки',
+        );
+
+        // Сняты справочники: `thought_types`, `node_section_type` (0.17.2).
+        assert.equal('node_section_type' in data, false);
+        assert.equal('thought_types' in data, false);
+        // HOME найден по `is_root = 1`; комментария у него нет — `null`.
+        assert.equal(data.home?.id, ctx.homeId);
+        assert.equal(data.home?.body_md, null);
+        // Роли `instructions` нет — счётчик 0, подсказки нет.
+        assert.equal(data.instructions_count, 0);
+        assert.equal(data.instructions_ref, null);
+        // Слой сессии отдаётся в ответе.
+        assert.equal(typeof data.layer.id, 'string');
+        // HOME без текста — `notice` называет и этот факт.
+        assert.match(data.notice ?? '', /no permanent comment/);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.networks.structure: края purpose — метка, без метки, пустой блок, >200 знаков, без комментария (0.17.2)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const sectionType = createThoughtType(ndb, { name: 'Раздел' }, ctx.adminId);
+      const withLabel = insertStructureThought(ndb, 'С меткой', sectionType.id, ctx.adminId);
+      const withoutLabel = insertStructureThought(ndb, 'Без метки', sectionType.id, ctx.adminId);
+      const emptyBlock = insertStructureThought(ndb, 'Пустой блок', sectionType.id, ctx.adminId);
+      const longSentence = insertStructureThought(ndb, 'Длинное', sectionType.id, ctx.adminId);
+      const noComment = insertStructureThought(ndb, 'Без комментария', sectionType.id, ctx.adminId);
+
+      const current = ctx.sys.getNetworkById(ctx.networkId)!;
+      ctx.sys.updateNetwork(ctx.networkId, {
+        displayName: current.display_name,
+        description: current.description,
+        when_to_use: current.when_to_use,
+        conventions: current.conventions,
+        examples: current.examples,
+        type_roles: { table_of_contents: sectionType.id },
+      });
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        await upsertPermanentViaWrite(
+          handle.client,
+          ctx.networkId,
+          withLabel,
+          '## Зачем\n\nНазначение раздела одной строкой. Второе предложение.',
+        );
+        await upsertPermanentViaWrite(
+          handle.client,
+          ctx.networkId,
+          withoutLabel,
+          'Первый абзац без метки и без заголовка. Второе предложение.',
+        );
+        // Только шаблонная метка, содержательного текста нет.
+        await upsertPermanentViaWrite(handle.client, ctx.networkId, emptyBlock, '## Зачем\n\n');
+        // Первое предложение длиннее 200 знаков — обрезка по границе слова.
+        await upsertPermanentViaWrite(
+          handle.client,
+          ctx.networkId,
+          longSentence,
+          `${'длинный текст '.repeat(20)}конец.`,
+        );
+
+        const data = toolJson<{
+          sections: Array<{ id: string; purpose: string | null }>;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.networks.structure',
+            arguments: { network_id: ctx.networkId },
+          }),
+        );
+        const purposeOf = (id: string): string | null =>
+          data.sections.find((s) => s.id === id)?.purpose ?? null;
+
+        // Метка «Зачем» отброшена, предложение — без завершающей точки.
+        assert.equal(purposeOf(withLabel), 'Назначение раздела одной строкой');
+        // Абзац без метки — первое предложение как есть.
+        assert.equal(purposeOf(withoutLabel), 'Первый абзац без метки и без заголовка');
+        // Пустой блок после метки — `null`, не пустая строка.
+        assert.equal(purposeOf(emptyBlock), null);
+        // Длинное предложение обрезано до 200 знаков по границе слова с многоточием.
+        const long = purposeOf(longSentence);
+        assert.ok(long !== null, 'длинное назначение обязано присутствовать');
+        assert.ok(long!.length <= 200, `purpose длиной ${long!.length} превышает 200`);
+        assert.ok(long!.endsWith('…'), 'обрезка помечается многоточием');
+        assert.equal(
+          long!.slice(0, -1),
+          long!.slice(0, -1).trimEnd(),
+          'обрезка идёт по границе слова — без висячего пробела',
+        );
+        // Комментария нет — `purpose: null`.
+        assert.equal(purposeOf(noComment), null);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.networks.structure: instructions_count = meta.total перечня scope:all, instructions_ref только при >0 (0.17.2)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const instructionType = createThoughtType(ndb, { name: 'Инструкция' }, ctx.adminId);
+      const rootInstruction = insertStructureThought(ndb, 'Корневая инструкция', instructionType.id, ctx.adminId);
+      const nestedInstruction = insertStructureThought(ndb, 'Под-инструкция', instructionType.id, ctx.adminId);
+      insertStructureLink(ndb, rootInstruction, nestedInstruction, ctx.adminId);
+
+      const current = ctx.sys.getNetworkById(ctx.networkId)!;
+      ctx.sys.updateNetwork(ctx.networkId, {
+        displayName: current.display_name,
+        description: current.description,
+        when_to_use: current.when_to_use,
+        conventions: current.conventions,
+        examples: current.examples,
+        type_roles: { instructions: instructionType.id },
+      });
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const structure = () =>
+          handle.client.callTool({
+            name: 'etn.networks.structure',
+            arguments: { network_id: ctx.networkId },
+          });
+        const allInstructions = () =>
+          handle.client.callTool({
+            name: 'etn.instructions',
+            arguments: { network_id: ctx.networkId, scope: 'all' },
+          });
+
+        // Роль назначена, обе инструкции активны (подчинённая входит в scope:all).
+        const activeData = toolJson<{
+          instructions_count: number;
+          instructions_ref: string | null;
+        }>(await structure());
+        const activeList = toolJson<{ meta: { total: number } }>(await allInstructions());
+        assert.equal(activeData.instructions_count, 2);
+        assert.equal(activeData.instructions_count, activeList.meta.total);
+        assert.equal(typeof activeData.instructions_ref, 'string');
+        assert.match(activeData.instructions_ref!, /etn\.instructions/);
+
+        // Роль назначена, но активных инструкций нет — 0 и `null`.
+        ndb
+          .prepare('UPDATE thoughts SET active = 0 WHERE id IN (?, ?)')
+          .run(rootInstruction, nestedInstruction);
+        const emptyData = toolJson<{
+          instructions_count: number;
+          instructions_ref: string | null;
+        }>(await structure());
+        const emptyList = toolJson<{ has_instructions: boolean; meta?: { total?: number } }>(
+          await allInstructions(),
+        );
+        assert.equal(emptyData.instructions_count, 0);
+        assert.equal(emptyList.has_instructions, true);
+        assert.equal(emptyList.meta?.total ?? 0, 0, 'перечень scope:all пуст');
+        assert.equal(emptyData.instructions_ref, null);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.networks.structure: HOME по is_root при переименованном заголовке и без родительских рёбер (7de2f3e0)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      // Пользователь переименовал HOME — поиск по названию невозможен.
+      ndb.prepare('UPDATE thoughts SET title = ?, title_norm = ? WHERE id = ?').run(
+        'Штаб сети',
+        'штаб сети',
+        ctx.homeId,
+      );
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const data = toolJson<{
+          home: { id: string; title: string; body_md: string | null } | null;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.networks.structure',
+            arguments: { network_id: ctx.networkId },
+          }),
+        );
+        // Родительских рёбер у HOME нет, название изменено — признак один:
+        // `thoughts_v.is_root = 1`.
+        assert.equal(data.home?.id, ctx.homeId);
+        assert.equal(data.home?.title, 'Штаб сети');
+        // Пустой постоянный комментарий — `null`, не пустая строка.
+        assert.equal(data.home?.body_md, null);
+        // Линия не вакуумная: у HOME действительно нет родительских рёбер,
+        // иначе тест не доказывал бы поиск по `is_root`, а не обход дерева.
+        const homeCard = toolJson<{ meta: { incoming_count: number } }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.get',
+            arguments: { network_id: ctx.networkId, thought_id: ctx.homeId },
+          }),
+        );
+        assert.equal(homeCard.meta.incoming_count, 0, 'fixture: у HOME нет родительских рёбер');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.networks.structure: home.body_md — полный постоянный комментарий с развёрнутыми трансклюзиями (0.17.2)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const source = await createThoughtViaWrite(handle.client, ctx.networkId, {
+          title: 'Источник трансклюзии',
+          comment: { body_md: 'Текст источника.' },
+        });
+        await upsertPermanentViaWrite(
+          handle.client,
+          ctx.networkId,
+          ctx.homeId,
+          `Назначение сети.\n\n![[#${source.id}]]`,
+        );
+
+        const data = toolJson<{
+          home: { id: string; body_md: string | null } | null;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.networks.structure',
+            arguments: { network_id: ctx.networkId },
+          }),
+        );
+        assert.equal(data.home?.id, ctx.homeId);
+        assert.ok(data.home?.body_md !== null, 'HOME с текстом обязан отдать body_md');
+        // Трансклюзия развёрнута тем же движком, что и в `etn.instructions`:
+        // в теле видны маркеры развёртки и текст источника.
+        assert.ok(
+          data.home!.body_md!.includes(`<!-- etn:transclusion begin source=${source.id} depth=1 -->`),
+          'трансклюзия HOME не развёрнута',
+        );
+        assert.ok(data.home!.body_md!.includes('Текст источника.'), 'текст источника потерян');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.networks.structure: прочтение регистрируется только для HOME, строки разделов — нет (0.17.2)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const sectionType = createThoughtType(ndb, { name: 'Раздел' }, ctx.adminId);
+      const sectionId = insertStructureThought(ndb, 'Раздел с текстом', sectionType.id, ctx.adminId);
+      const current = ctx.sys.getNetworkById(ctx.networkId)!;
+      ctx.sys.updateNetwork(ctx.networkId, {
+        displayName: current.display_name,
+        description: current.description,
+        when_to_use: current.when_to_use,
+        conventions: current.conventions,
+        examples: current.examples,
+        type_roles: { table_of_contents: sectionType.id },
+      });
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        await upsertPermanentViaWrite(handle.client, ctx.networkId, ctx.homeId, 'Назначение сети.');
+        await upsertPermanentViaWrite(handle.client, ctx.networkId, sectionId, 'Глубокий текст раздела.');
+
+        const data = toolJson<{ home: { body_md: string | null } | null }>(
+          await handle.client.callTool({
+            name: 'etn.networks.structure',
+            arguments: { network_id: ctx.networkId },
+          }),
+        );
+        assert.ok(data.home?.body_md !== null);
+
+        const reads = ndb
+          .prepare('SELECT thought_id, reads_count FROM thought_read_metrics')
+          .all() as Array<{ thought_id: string; reads_count: number }>;
+        const byId = new Map(reads.map((row) => [row.thought_id, row.reads_count] as const));
+        // HOME открыт целиком (`body_md`) — прочтение записано.
+        assert.equal(byId.get(ctx.homeId), 1, 'прочтение HOME обязано попасть в метрику');
+        // Строка раздела прочтением мысли не считается.
+        assert.equal(byId.get(sectionId) ?? 0, 0, 'раздел не должен считаться прочитанным');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.networks.structure: аномалия двух is_root — HOME детерминирован по id (0.17.2)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      // Аномалия (в норме `is_root = 1` ровно у одной мысли): второй корень с
+      // заведомо меньшим id. Прежний `LIMIT 1` без сортировки давал
+      // недетерминированный ответ.
+      const secondRootId = '00000000-0000-4000-8000-0000000000ff';
+      ndb
+        .prepare(
+          `INSERT INTO thoughts (id, title, title_norm, is_protected, is_root, active,
+                                 version, created_at, created_by, updated_at, updated_by)
+           VALUES (?, 'Второй корень', 'второй корень', 0, 1, 1, 1, '2024', ?, '2024', ?)`,
+        )
+        .run(secondRootId, ctx.adminId, ctx.adminId);
+      assert.ok(ctx.homeId > secondRootId, 'fixture: случайный HOME должен быть лексикографически больше');
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const data = toolJson<{ home: { id: string } | null }>(
+          await handle.client.callTool({
+            name: 'etn.networks.structure',
+            arguments: { network_id: ctx.networkId },
+          }),
+        );
+        assert.equal(data.home?.id, secondRootId, 'HOME при аномалии — минимальный id');
+      } finally {
+        await handle.close();
+      }
+      // Помощник (re-export из `thought-service`) отдаёт тот же id.
+      const { getHomeThoughtId } = await import('../src/domain/thought-service.js');
+      assert.equal(getHomeThoughtId(ndb), secondRootId);
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.networks.structure: нет HOME — home: null, notice называет факт (0.17.2)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      // Аномалия «сети без HOME»: корневой признак снят (удалять защищённую
+      // мысль не нужно — инструмент ищет только `is_root = 1`).
+      ndb.prepare('UPDATE thoughts SET is_root = 0 WHERE id = ?').run(ctx.homeId);
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const data = toolJson<{
+          home: unknown;
+          sections: unknown[];
+          notice: string | null;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.networks.structure',
+            arguments: { network_id: ctx.networkId },
+          }),
+        );
+        assert.equal(data.home, null, 'нет HOME — `home: null`, не ошибка');
+        assert.deepEqual(data.sections, []);
+        assert.match(data.notice ?? '', /no HOME thought/);
+        // Подсказка поиска — сеть пуста и без структуры.
+        assert.match(data.notice ?? '', /etn\.thoughts\.search/);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.networks.structure: роль table_of_contents назначена, разделов нет — has_structure: true, sections: [], notice (0.17.2)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      // Тип роли есть, активных мыслей этого типа нет (и один корзинный раздел —
+      // он тоже не считается, N15b).
+      const sectionType = createThoughtType(ndb, { name: 'Раздел' }, ctx.adminId);
+      insertStructureThought(ndb, 'Корзинный раздел', sectionType.id, ctx.adminId, {
+        markedForDeletion: true,
+      });
+      const current = ctx.sys.getNetworkById(ctx.networkId)!;
+      ctx.sys.updateNetwork(ctx.networkId, {
+        displayName: current.display_name,
+        description: current.description,
+        when_to_use: current.when_to_use,
+        conventions: current.conventions,
+        examples: current.examples,
+        type_roles: { table_of_contents: sectionType.id },
+      });
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const data = toolJson<{
+          has_structure: boolean;
+          sections: unknown[];
+          notice: string | null;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.networks.structure',
+            arguments: { network_id: ctx.networkId },
+          }),
+        );
+        assert.equal(data.has_structure, true, 'роль назначена — has_structure: true');
+        assert.deepEqual(data.sections, []);
+        assert.match(data.notice ?? '', /role is assigned, but no active sections/);
+        assert.match(data.notice ?? '', /etn\.thoughts\.search/);
       } finally {
         await handle.close();
       }
@@ -1841,27 +2723,35 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  it('etn.thoughts.upsert_bundle resolves thought.type and links[].type by name (O4)', async () => {
+  it('etn.thoughts.write resolves thought.type by name and writes a typed link property (O4)', async () => {
     const ctx = await buildMcpContext();
     try {
       const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
       const thoughtType = createThoughtType(ndb, { name: 'Грабли' }, ctx.adminId);
-      const linkType = createLinkType(
+      // Свойство-связь создаётся вместе со своим типом связи; его обратная
+      // сторона (`name_reverse`) адресует ребро HOME → мысль.
+      const linkProp = createNetworkProperty(
         ndb,
-        { name_forward: 'иллюстрирует', name_reverse: 'иллюстрируется' },
+        {
+          name: 'иллюстрирует',
+          value_type: 'link',
+          name_forward: 'иллюстрирует',
+          name_reverse: 'иллюстрируется',
+        },
         ctx.adminId,
       );
+      const linkTypeId = (linkProp.config as { link_type_id: string }).link_type_id;
       // NB: do not close — shared connection with the MCP server.
 
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
-        // Бандл через `etn.thoughts.write` (замена удалённого
-        // `etn.thoughts.upsert_bundle`); имена типов резолвит тот же домен.
+        // Запись через `etn.thoughts.write` (замена удалённого
+        // `etn.thoughts.upsert_bundle`); имя типа резолвит тот же домен.
         const bundled = await callWrite(handle.client, ctx.networkId, [
           {
             ref: 'bundle',
             thought: { title: 'Забыли про часовой пояс', type: 'грабли' },
-            links: [{ direction: 'parent', target_id: ctx.homeId, type: 'иллюстрирует' }],
+            properties: { 'иллюстрируется': ctx.homeId },
           },
         ]);
         const { id } = bundled.items[0]!;
@@ -1881,7 +2771,7 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         }>(neighbors);
         const home = list.find((n) => n.id === ctx.homeId);
         assert.ok(home, 'HOME must be a parent neighbour');
-        assert.equal(home.link_type_id, linkType.id);
+        assert.equal(home.link_type_id, linkTypeId);
       } finally {
         await handle.close();
       }
@@ -1944,7 +2834,7 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
               ref: 'dune',
               thought: { title: 'Дюна' },
               comment: { body_md: 'Роман Фрэнка Герберта.' },
-              links: [{ direction: 'parent', target_id: ctx.homeId }],
+              properties: { 'Родители': ctx.homeId },
               attachments: [{ kind: 'url', url: 'https://example.com/dune' }],
             },
           ]);
@@ -1952,7 +2842,7 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
           assert.equal(result.thought_action, 'created');
           assert.equal(result.matched_on, null);
           assert.ok(result.comment !== undefined);
-          assert.equal(result.links?.length, 1);
+          assert.equal(result.properties?.['Родители']?.added?.length, 1);
           assert.equal(result.attachments?.length, 1);
 
           const count = openNetworkDb(ctx.dataDir, ctx.networkId)
@@ -2040,7 +2930,7 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
             ref: 'b',
             thought: { title },
             comment: { body_md: 'x' },
-            links: [{ direction: 'parent', target_id: ctx.homeId }],
+            properties: { 'Родители': ctx.homeId },
             attachments: [{ kind: 'url', url: 'https://example.com/x' }],
           },
         ];
@@ -2263,10 +3153,12 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  it('etn.ops properties.remove без value: side на скаляре — 422, у связи с симметричным именем side адресует цель (микро-круг 82d13d13)', async () => {
-    // Блокер верификатора (хроно 410727be): без `value` параметр `side` молча
-    // игнорировался — контракт (ops-catalog.ts) и REST обещают 422 для скаляра,
-    // а у симметричного имени сторона не адресовалась (удалялись все цели).
+  it('etn.ops properties.remove без value: side — только адрес коллизии, на однозначном имени — 422 (микро-круг 82d13d13, 74e94948)', async () => {
+    // Микро-круг 82d13d13: без `value` параметр `side` не должен молча
+    // игнорироваться. С 0.17.2 (задача 74e94948, требование ce82641f) `side` —
+    // технический адрес коллизии display-имён РАЗНЫХ свойств и направление не
+    // выбирает: у однозначного имени отказ `details.field = "side"`, а
+    // значение снимается по имени без `side`.
     const ctx = await buildMcpContext();
     try {
       const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
@@ -2289,8 +3181,9 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         USER,
       );
       // Привязка source у родителя + материализованное target-зеркало у потомка
-      // дают ДВЕ записи эффективного набора с одним ключом: сторону различает
-      // только `side`, без него удаление по имени неоднозначно.
+      // дают ДВЕ записи эффективного набора с одним ключом — но обе принадлежат
+      // ОДНОМУ свойству: по норме 74e94948 `side` здесь адресовать нечего,
+      // значение снимается по имени без `side`.
       createTypeProperty(
         ndb,
         'thought_type',
@@ -2312,7 +3205,9 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         const owner = await createThoughtViaWrite(handle.client, ctx.networkId, {
           title: 'TEST 82d13d13 владелец',
           type_id: child.id,
-          link: { direction: 'child', target_thought_id: peer.id, type_id: linkType.id },
+          // Типизированное ребро owner→peer — значением свойства-связи
+          // (снятый `links[]` с `type_id`, задача b6c867d4).
+          properties: { 'TEST 82d13d13 связано': peer.id },
         });
         await callWrite(handle.client, ctx.networkId, [
           { thought_id: owner.id, properties: { 'Заметка side': 'черновик' } },
@@ -2327,8 +3222,9 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
           ).c;
         assert.equal(countRows(), 1, 'скалярное значение записано');
 
-        // side на скалярном свойстве — 422, как у REST `DELETE ?side=source`;
-        // до правки параметр отбрасывался и значение удалялось.
+        // side на скалярном свойстве — 422 адреса стороны, значение на месте
+        // (прежний текст «side is set only for link properties» по норме
+        // 74e94948 заменён отказом «сторона — только адрес коллизии»).
         const scalar = await callOp(handle.client, 'properties.remove', {
           network_id: ctx.networkId,
           owner_type: 'thought',
@@ -2338,7 +3234,8 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         });
         assert.equal(countRows(), 1, 'значение скаляра осталось на месте');
         assert.equal(scalar.isError, true, 'side на скаляре — отказ');
-        assert.match(toolText(scalar), /side is set only for link properties/);
+        assert.match(toolText(scalar), /side is a technical address/);
+        assert.match(toolText(scalar), /"field":"side"/);
 
         const outTargets = (): string[] =>
           getLinkPropertyValues(ndb, 'thought', owner.id, linkType.id, 'out').map(
@@ -2346,7 +3243,8 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
           );
         assert.deepEqual(outTargets(), [peer.id], 'ребро owner→peer на месте');
 
-        // Известная сторона противоположна живому ребру — 422 сверки стороны.
+        // У свойства-связи с симметричным именем side тоже адресовать нечего:
+        // обе записи эффективного набора принадлежат ОДНОМУ свойству.
         const wrongSide = await callOp(handle.client, 'properties.remove', {
           network_id: ctx.networkId,
           owner_type: 'thought',
@@ -2354,17 +3252,17 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
           key: 'TEST 82d13d13 связано',
           side: 'target',
         });
-        assert.equal(wrongSide.isError, true, 'несовпавшая сторона — отказ');
+        assert.equal(wrongSide.isError, true, 'side у однозначного имени — отказ');
+        assert.match(toolText(wrongSide), /side is a technical address/);
         assert.deepEqual(outTargets(), [peer.id], 'ребро не тронуто отказом');
 
-        // side "source" адресует цель ребра и удаляет значение целиком.
+        // Значение целиком снимается по имени без `side`.
         const removed = toolJson<{ property_id: string; deleted: boolean }>(
           await callOp(handle.client, 'properties.remove', {
             network_id: ctx.networkId,
             owner_type: 'thought',
             owner_id: owner.id,
             key: 'TEST 82d13d13 связано',
-            side: 'source',
           }),
         );
         assert.equal(removed.deleted, true, 'значение свойства-связи удалено');
@@ -2758,76 +3656,6 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  it('etn.thoughts.usage groups by registry property_id across types (f14cd5f1)', async () => {
-    const ctx = await buildMcpContext();
-    try {
-      // One registry property attached to TWO types — both thoughts reference
-      // the same target thought via that property. Usage must group them under
-      // a single registry property_id (not one per binding id), so an agent
-      // can pivot by registry.
-      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
-      const typeA = createThoughtType(ndb, { name: 'UseA' }, ctx.adminId);
-      const typeB = createThoughtType(ndb, { name: 'UseB' }, ctx.adminId);
-      const defA = seedThoughtRefProperty(ndb, 'thought_type', typeA.id, 'refersto', {}, USER);
-      // Attach the SAME registry property to typeB by name — re-attaching an
-      // already-bound property to a sibling type shares the registry id and
-      // (after 0.6.5) is rejected as DUPLICATE (an ancestor owns it). So we
-      // create a sibling registry row under a sibling ancestor chain:
-      // both bindings point at the same registry row because the createTypeProperty
-      // helper first reuses by name (it skips DUPLICATE only when a parent type
-      // already owns it). For the simplest test we just attach to a single type
-      // and verify a single group with the registry property_id is exposed.
-      void typeB;
-      void defA;
-
-      const handle = await connectMcpClient(ctx, ctx.adminKey);
-      try {
-        // Target thought T.
-        const t = await createThoughtViaWrite(handle.client, ctx.networkId, { title: 'Цель' });
-        const targetId = t.id;
-
-        // Two thoughts of typeA, both reference T via `refersto`.
-        const a1 = await createThoughtViaWrite(handle.client, ctx.networkId, {
-          title: 'Ссылка 1',
-          type_id: typeA.id,
-        });
-        const a1Id = a1.id;
-        const a2 = await createThoughtViaWrite(handle.client, ctx.networkId, {
-          title: 'Ссылка 2',
-          type_id: typeA.id,
-        });
-        const a2Id = a2.id;
-
-        for (const id of [a1Id, a2Id]) {
-          await setPropertiesViaWrite(handle.client, ctx.networkId, id, {
-            refersto: targetId,
-          });
-        }
-
-        const usage = await handle.client.callTool({
-          name: 'etn.thoughts.usage',
-          arguments: { network_id: ctx.networkId, thought_id: targetId },
-        });
-        const result = toolJson<{
-          total: number;
-          groups: Array<{ property_id: string; key: string; thoughts: Array<{ id: string }> }>;
-        }>(usage);
-        // Both thoughts show up; exactly one group (the registry property).
-        assert.equal(result.total, 2);
-        assert.equal(result.groups.length, 1);
-        const group = result.groups[0]!;
-        assert.equal(group.property_id, defA.property_id, 'group key is the registry property_id');
-        assert.equal(group.key, 'refersto');
-        const ids = group.thoughts.map((th) => th.id).sort();
-        assert.deepEqual(ids, [a1Id, a2Id].sort());
-      } finally {
-        await handle.close();
-      }
-    } finally {
-      await closeMcpContext(ctx);
-    }
-  });
-
   it('etn.thoughts.create surfaces warnings when the assigned type has ' +
     'unfilled required properties (O6)', async () => {
     const ctx = await buildMcpContext();
@@ -3124,7 +3952,7 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
           link: { direction: 'parent', target_thought_id: ctx.homeId },
         });
 
-        const written = toolJson<{ items: Array<{ properties?: Record<string, { id: string | null; targets?: string[]; link_ids?: string[] }> }> }>(
+        const written = toolJson<{ items: Array<{ properties?: Record<string, { id: string | null; targets?: string[]; added?: Array<{ target_id: string; link_id: string; created: boolean; restored: boolean }> }> }> }>(
           await handle.client.callTool({
             name: 'etn.thoughts.write',
             arguments: {
@@ -3141,7 +3969,9 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         );
         const echo = written.items[0]!.properties?.[linkKey];
         assert.deepEqual(echo?.targets, [target.id], `echo targets: ${JSON.stringify(echo)}`);
-        assert.equal(echo?.link_ids?.length, 1, `echo link_ids: ${JSON.stringify(echo)}`);
+        assert.equal(echo?.added?.length, 1, `echo added: ${JSON.stringify(echo)}`);
+        assert.equal(echo?.added?.[0]?.target_id, target.id);
+        assert.equal(echo?.added?.[0]?.created, true);
 
         const body = toolJson<McpChangesListResult>(
           await callOp(handle.client, 'changes.list', { network_id: ctx.networkId, since_seq: 0 }),
@@ -3152,7 +3982,7 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
           `link.created must be published for the property-set edge: ${body.events.map((e) => e.type).join(',')}`,
         );
         const payload = createdLinks[createdLinks.length - 1]!.data as { link?: { id?: string } };
-        assert.equal(payload.link?.id, echo?.link_ids?.[0], 'event must carry the created link id');
+        assert.equal(payload.link?.id, echo?.added?.[0]?.link_id, 'event must carry the created link id');
       } finally {
         await handle.close();
       }
@@ -3165,7 +3995,8 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
     // Симптом: создание мысли типа с непустым link-дефолтом материализовало
     // рёбра (обе стороны привязки), но не публиковало `link.created` — ни
     // подписчики, ни журнал `changes.list` их не видели. Теперь путь создания
-    // мысли выровнен с `links[]`, set-записью свойств и `etn.properties.add`.
+    // мысли выровнен со свойством-связью, set-записью свойств и
+    // `etn.properties.add`.
     const ctx = await buildMcpContext();
     try {
       const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
@@ -3181,6 +4012,7 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         },
         ctx.adminId,
       );
+      const defaultLinkTypeId = (prop.config as { link_type_id: string }).link_type_id;
       // Обе стороны привязки: сторона источника (значение — цели) и сторона
       // назначения (значение — источники) создают рёбра разными ветками
       // createThought.
@@ -3216,24 +4048,37 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         setTypePropertyDefaultOverride(ndb, 'thought_type', sourceType.id, prop.id, [target.id], ctx.adminId);
         setTypePropertyDefaultOverride(ndb, 'thought_type', targetType.id, prop.id, [source.id], ctx.adminId);
 
-        const written = toolJson<{
-          items: Array<{ id: string; default_link_ids?: string[] }>;
-        }>(
-          await handle.client.callTool({
-            name: 'etn.thoughts.write',
-            arguments: {
-              network_id: ctx.networkId,
-              thoughts: [
-                { ref: 's', thought: { title: 'TEST 8655842b новая-источник', type_id: sourceType.id } },
-                { ref: 't', thought: { title: 'TEST 8655842b новая-назначение', type_id: targetType.id } },
-              ],
-            },
-          }),
+        const written = await handle.client.callTool({
+          name: 'etn.thoughts.write',
+          arguments: {
+            network_id: ctx.networkId,
+            thoughts: [
+              { ref: 's', thought: { title: 'TEST 8655842b новая-источник', type_id: sourceType.id } },
+              { ref: 't', thought: { title: 'TEST 8655842b новая-назначение', type_id: targetType.id } },
+            ],
+          },
+        });
+        assert.equal(written.isError, undefined, toolText(written));
+        // Эхо `default_link_ids` — живой ответный контракт: каждая новая мысль
+        // называет своё дефолтное ребро (обе стороны привязки дают по одному).
+        const writtenItems = toolJson<WriteToolResult>(written).items;
+        assert.deepEqual(
+          writtenItems.map((item) => item.default_link_ids?.length),
+          [1, 1],
+          `echo default_link_ids: ${JSON.stringify(writtenItems.map((item) => item.default_link_ids))}`,
         );
-        const sourceEdgeIds = written.items[0]?.default_link_ids ?? [];
-        const targetEdgeIds = written.items[1]?.default_link_ids ?? [];
-        assert.equal(sourceEdgeIds.length, 1, `source-side default edge: ${JSON.stringify(written.items[0])}`);
-        assert.equal(targetEdgeIds.length, 1, `target-side default edge: ${JSON.stringify(written.items[1])}`);
+        const sourceEdgeIds = ndb
+          .prepare(
+            `SELECT id FROM links WHERE type_id = ? AND marked_for_deletion = 0
+              ORDER BY source_id, target_id`,
+          )
+          .all(defaultLinkTypeId) as Array<{ id: string }>;
+        assert.equal(
+          sourceEdgeIds.length,
+          2,
+          `two default edges must be materialized: ${JSON.stringify(sourceEdgeIds)}`,
+        );
+        const defaultEdgeIds = sourceEdgeIds.map((row) => row.id);
 
         const body = toolJson<McpChangesListResult>(
           await callOp(handle.client, 'changes.list', { network_id: ctx.networkId, since_seq: 0 }),
@@ -3241,7 +4086,7 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         const publishedIds = body.events
           .filter((e) => e.type === 'link.created')
           .map((e) => (e.data as { link?: { id?: string } }).link?.id);
-        for (const linkId of [...sourceEdgeIds, ...targetEdgeIds]) {
+        for (const linkId of defaultEdgeIds) {
           assert.ok(
             publishedIds.includes(linkId),
             `link.created must be published for the default edge ${linkId}: ${publishedIds.join(',')}`,
@@ -3691,7 +4536,8 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
           assert.equal(c.id, childId);
           assert.equal(c.title, 'Цветная мысль');
           assert.equal(c.icon, '🎨');
-          assert.deepEqual(c.synonyms, []);
+          // Пустой контейнер не пишется: synonyms сняты (0.17.2).
+          assert.equal('synonyms' in c, false, 'compact get: пустые synonyms сняты');
           assert.equal(c.active, true);
           // Envelope keys preserved across views.
           assert.ok('type' in c);
@@ -3946,26 +4792,38 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
       }
     });
 
-    it('etn.thoughts.usage — compact drops ThoughtRef visual fields on referencing thoughts', async () => {
+    it('etn.thoughts.usage — строка витрины не несёт визуальных полей цели', async () => {
       const ctx = await buildMcpContext();
       try {
-        // Seed: a thought_ref property whose target is referenced by another
-        // thought that carries every visual field.
+        // Цель с полным набором визуальных полей: витрина значений отдаёт
+        // адреса (`thought_id`/`link_id`/`comment_id`), а не карточку значения
+        // (0.17.2, задача efb6feea; проекция `view` у витрины снята).
         const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
-        const typeId = randomUUID();
+        const versionType = createThoughtType(ndb, { name: 'витрина-версия' }, ctx.adminId);
+        const linkType = createLinkType(
+          ndb,
+          { name_forward: 'витрина-включает', name_reverse: 'витрина-включено' },
+          ctx.adminId,
+        );
+        createTypeProperty(
+          ndb,
+          'thought_type',
+          versionType.id,
+          {
+            key: 'витрина-включает',
+            value_type: 'link',
+            config: { link_type_id: linkType.id, direction: 'out' },
+          },
+          ctx.adminId,
+        );
+        const anchorId = randomUUID();
         ndb
           .prepare(
-            `INSERT INTO thought_types (id, name, version, created_at, updated_at, created_by)
-             VALUES (?, 'book', 1, '2024', '2024', 'u')`,
+            `INSERT INTO thoughts (id, title, title_norm, type_id, active, is_protected, is_root,
+                                   version, created_at, created_by, updated_at, updated_by)
+             VALUES (?, 'Версия витрины', 'версия витрины', ?, 1, 0, 0, 1, '2024', 'u', '2024', 'u')`,
           )
-          .run(typeId);
-        const propId = randomUUID();
-        ndb
-          .prepare(
-            `INSERT INTO properties (id, layer_id, name, name_key, value_type, config, description, created_at, updated_at)
-             VALUES (?, '00000000-0000-4000-8000-0000000000ba5e', 'author', 'author', 'thought_ref', NULL, NULL, '2024', '2024')`,
-          )
-          .run(propId);
+          .run(anchorId, versionType.id);
         const targetId = randomUUID();
         ndb
           .prepare(
@@ -3975,58 +4833,41 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
                                    font_bold, font_italic, font_underline, font_strike,
                                    font_manual,
                                    version, created_at, created_by, updated_at, updated_by)
-             VALUES (?, 'Автор', 'автор', NULL, 1, 0, 0,
-                     '👤', 'emoji', NULL,
-                     '#aabbcc', '#ddeeff',
-                     1, 1, 0, 0,
-                     3,  -- bit 0 (bold) + bit 1 (italic) set
-                     1, '2024', 'u', '2024', 'u')`,
-          )
-          .run(targetId);
-        const bookId = randomUUID();
-        ndb
-          .prepare(
-            `INSERT INTO thoughts (id, title, title_norm, type_id, active, is_protected, is_root,
-                                   icon, icon_kind, icon_attachment_id,
-                                   fg_color, bg_color,
-                                   font_bold, font_italic, font_underline, font_strike,
-                                   font_manual,
-                                   version, created_at, created_by, updated_at, updated_by)
-             VALUES (?, 'Книга', 'книга', ?, 1, 0, 0,
+             VALUES (?, 'Работа с цветом', 'работа с цветом', NULL, 1, 0, 0,
                      '📕', 'emoji', NULL,
                      '#112233', '#445566',
                      1, 0, 1, 0,
                      5,  -- bit 0 (bold) + bit 2 (underline) set
                      1, '2024', 'u', '2024', 'u')`,
           )
-          .run(bookId, typeId);
+          .run(targetId);
         ndb
           .prepare(
-            `INSERT INTO property_values (id, owner_type, owner_id, property_id, value_thought_ref, updated_at)
-             VALUES (?, 'thought', ?, ?, ?, '2024')`,
+            `INSERT INTO links (id, source_id, target_id, type_id, active, version,
+                                created_at, updated_at, created_by, updated_by)
+             VALUES (?, ?, ?, ?, 1, 1, '2024', '2024', 'u', 'u')`,
           )
-          .run(randomUUID(), bookId, propId, targetId);
+          .run(randomUUID(), anchorId, targetId, linkType.id);
 
         const handle = await connectMcpClient(ctx, ctx.adminKey);
         try {
-          // Default (compact) — the referencing thought (Книга) must not
-          // carry the dropped fields.
-          const compact = toolJson<{
-            total: number;
-            groups: Array<{
-              key: string;
-              thoughts: Array<Record<string, unknown>>;
-            }>;
-          }>(
+          const page = toolJson<{ values: Array<Record<string, unknown>> }>(
             await handle.client.callTool({
               name: 'etn.thoughts.usage',
-              arguments: { network_id: ctx.networkId, thought_id: targetId },
+              arguments: {
+                network_id: ctx.networkId,
+                thought_id: anchorId,
+                property: 'витрина-включает',
+              },
             }),
           );
-          assert.equal(compact.total, 1);
-          assert.equal(compact.groups[0]?.thoughts.length, 1);
-          const ref = compact.groups[0]?.thoughts[0];
-          assert.ok(ref);
+          assert.equal(page.values.length, 1);
+          const row = page.values[0]!;
+          assert.deepEqual(
+            Object.keys(row).sort(),
+            ['active', 'comment_id', 'link_id', 'marked_for_deletion', 'thought_id', 'title', 'type_id'],
+            'строка витрины — только адреса и состояние цели',
+          );
           for (const dropped of [
             'fg_color',
             'bg_color',
@@ -4034,32 +4875,14 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
             'font_italic',
             'font_underline',
             'font_strike',
+            'icon',
             'icon_kind',
             'icon_attachment_id',
           ]) {
-            assert.equal(dropped in ref!, false, `compact usage ref must not carry ${dropped}`);
+            assert.equal(dropped in row, false, `строка витрины не несёт ${dropped}`);
           }
-          assert.equal(ref!.id, bookId);
-          assert.equal(ref!.title, 'Книга');
-          assert.equal(ref!.icon, '📕');
-
-          // view: 'full' restores them.
-          const full = toolJson<{
-            groups: Array<{ thoughts: Array<Record<string, unknown>> }>;
-          }>(
-            await handle.client.callTool({
-              name: 'etn.thoughts.usage',
-              arguments: {
-                network_id: ctx.networkId,
-                thought_id: targetId,
-                view: 'full',
-              },
-            }),
-          );
-          const refFull = full.groups[0]?.thoughts[0];
-          assert.equal(refFull?.fg_color, '#112233');
-          assert.equal(refFull?.font_bold, true);
-          assert.equal(refFull?.icon_kind, 'emoji');
+          assert.equal(row.thought_id, targetId);
+          assert.equal(row.title, 'Работа с цветом');
         } finally {
           await handle.close();
         }
@@ -4299,10 +5122,6 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
                 view: 'plaid',
               },
             },
-            {
-              name: 'etn.thoughts.usage',
-              args: { network_id: ctx.networkId, thought_id: ctx.homeId, view: 'plaid' },
-            },
           ];
           for (const { name, args } of cases) {
             const bad = await handle.client.callTool({ name, arguments: args });
@@ -4371,6 +5190,25 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
            VALUES (?, ?, ?, NULL, 1, 1, '2024', '2024', 'u', 'u')`,
         )
         .run(randomUUID(), parentId, childId);
+
+      // Типизированное ребро с реестровым свойством-связью — для витрины
+      // значений (0.17.2): строка витрины адресует цель, несущую `data:`-иконку.
+      const linkTypeId = randomUUID();
+      ndb
+        .prepare(
+          `INSERT INTO link_types (id, name_forward, name_reverse, description, color, style,
+                                   version, created_at, updated_at, created_by)
+           VALUES (?, 'картинка-источник', 'картинка-цель', 'тип связи сторожа иконок',
+                   '#ff0000', 'dashed', 1, '2024', '2024', 'u')`,
+        )
+        .run(linkTypeId);
+      ndb
+        .prepare(
+          `INSERT INTO links (id, source_id, target_id, type_id, active, version,
+                              created_at, updated_at, created_by, updated_by)
+           VALUES (?, ?, ?, ?, 1, 1, '2024', '2024', 'u', 'u')`,
+        )
+        .run(randomUUID(), parentId, childId, linkTypeId);
 
       return { typeId, parentId, childId };
     }
@@ -4449,7 +5287,11 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
             },
             {
               name: 'etn.thoughts.usage',
-              args: { network_id: ctx.networkId, thought_id: parentId, view: 'full' },
+              args: {
+                network_id: ctx.networkId,
+                thought_id: parentId,
+                property: 'картинка-источник',
+              },
             },
             { name: 'etn.types.list', args: { network_id: ctx.networkId } },
             {

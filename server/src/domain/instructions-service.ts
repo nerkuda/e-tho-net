@@ -19,6 +19,13 @@
  *     инструкция) в корневой перечень не попадают — их находит `keywords`
  *     из текста корневой инструкции.
  *
+ * Карточка перечня (задача dda232e6) — `{ id, title, summary, type_id }`:
+ * `summary` — первое предложение первого содержательного абзаца СВОЕГО
+ * постоянного комментария (`firstSentence`, ≤ 200 знаков с многоточием),
+ * `null` — комментария нет или он шаблонный. `synonyms` и `preview` из
+ * карточки сняты: поиск по синонимам — режим `keywords`, полный текст —
+ * `instruction_id`.
+ *
  * Если роль `instructions` не задана — `{ has_instructions: false,
  * instructions: [] }` без ошибки. Только актуальные мысли; помеченные на
  * удаление исключаются; учитываются подтипы роли (L21-иерархия типов).
@@ -27,28 +34,27 @@
 
 import {
   EtnError,
-  INSTRUCTIONS_PREVIEW_CHARS,
   parseFilterKeywords,
   type StructureKeywordScope,
 } from '@etn/shared';
 
 import type { NetworkDb } from '../db/network-db.js';
-import { getPermanentFull, getPermanentPreview } from './comment-service.js';
+import { getPermanentFull } from './comment-service.js';
 import type { BodyExpander } from './transclusion-service.js';
 import { buildKeywordWordClause } from './query-service.js';
-import { projectThoughtRows } from './response-projection.js';
+import {
+  FIRST_SENTENCE_MAX_CHARS,
+  firstSentence,
+  projectThoughtRows,
+} from './response-projection.js';
 import { resolveThoughtId } from './thought-id.js';
 import { expandTypeIdsToSubtree } from './type-hierarchy.js';
 
-/** Превью постоянного комментария (как в `meta.permanent` выборок). */
-type InstructionsPreview = NonNullable<ReturnType<typeof getPermanentPreview>>;
-
-/** Строка списка инструкций. */
+/** Строка списка инструкций: название и первое предложение своего комментария. */
 export interface InstructionsListItem {
   id: string;
   title: string;
-  synonyms: string[];
-  preview: InstructionsPreview | null;
+  summary: string | null;
   type_id: string | null;
 }
 
@@ -111,13 +117,6 @@ export interface NetworkInstructionsQuery {
    * инструкциям, включая подчинённые.
    */
   scope?: 'roots' | 'all';
-  /**
-   * Предел превью постоянного комментария в перечне (символы). По умолчанию
-   * {@link INSTRUCTIONS_PREVIEW_CHARS} — агенту в перечне хватает блока
-   * «Когда применять», полный текст читается режимом `instruction_id`/
-   * `etn.comments.get`. Общая норма обоих фасадов (задача 65cf6074).
-   */
-  previewChars?: number;
 }
 
 /** Области фильтра `keywords` витрины: название и синонимы (как в §6.10). */
@@ -177,8 +176,7 @@ function rootInstructionClause(placeholders: string): string {
 
 /**
  * Страница инструкций: тип + фильтр по ключевым словам, вторичная
- * сортировка по названию. Синонимы подгружаются одним дополнительным
- * запросом на страницу.
+ * сортировка по названию.
  *
  * `rootsOnly` — режим без ключевых слов: отдаются только корневые инструкции
  * (модель скиллов); в режиме `keywords` фильтр не применяется — ищем по всем
@@ -191,7 +189,6 @@ function fetchInstructionsList(
   limit: number,
   offset: number,
   rootsOnly: boolean,
-  previewChars: number,
   bodyTransform?: BodyExpander,
 ): InstructionsListItem[] {
   if (instructionsTypeIds.length === 0) return [];
@@ -221,51 +218,68 @@ function fetchInstructionsList(
     title: string;
     type_id: string | null;
   }>;
-  return buildListItems(ndb, rows, previewChars, bodyTransform);
+  return buildListItems(ndb, rows, bodyTransform);
 }
 
 /**
- * Собрать карточки перечня из строк (id/title/type_id): загрузить синонимы
- * одним запросом на страницу и приложить превью постоянного комментария
- * (задача 649c55e2 — общий сборщик режимов «перечень» и «указанные»).
+ * Собрать карточки перечня из строк (id/title/type_id): к каждой мысли
+ * приложить первое предложение СВОЕГО постоянного комментария (задача
+ * dda232e6, N10). Комментарий читается видимой редакцией слоя
+ * (`getPermanentFull` — тот же выбор строки, что у полного режима), поэтому
+ * перечень и `instruction_id` показывают согласованную версию текста.
+ * `projectThoughtRows` (общий сериализатор домена) вызывается вызывающим
+ * кодом — одна точка проекции для MCP и REST.
  */
 function buildListItems(
   ndb: NetworkDb,
   rows: ReadonlyArray<{ id: string; title: string; type_id: string | null }>,
-  previewChars: number,
   bodyTransform?: BodyExpander,
 ): InstructionsListItem[] {
-  if (rows.length === 0) return [];
-  const ids = rows.map((r) => r.id);
-  const idPlaceholders = ids.map(() => '?').join(',');
-  const synRows = ndb
-    .prepare(
-      `SELECT thought_id, synonym FROM thought_synonyms_v
-        WHERE thought_id IN (${idPlaceholders})
-        ORDER BY thought_id, synonym`,
-    )
-    .all(...ids) as Array<{ thought_id: string; synonym: string }>;
-  const synonymsById = new Map<string, string[]>();
-  for (const row of synRows) {
-    const list = synonymsById.get(row.thought_id);
-    if (list === undefined) {
-      synonymsById.set(row.thought_id, [row.synonym]);
-    } else {
-      list.push(row.synonym);
-    }
-  }
+  return rows.map((row) => {
+    const permanent = getPermanentFull(ndb, 'thought', row.id, bodyTransform);
+    return {
+      id: row.id,
+      title: row.title,
+      // Шаблонный комментарий без содержательного текста даёт `null`.
+      summary:
+        permanent === null
+          ? null
+          : firstSentence(permanent.body_md, FIRST_SENTENCE_MAX_CHARS),
+      type_id: row.type_id,
+    };
+  });
+}
 
-  return rows.map((row) => ({
-    id: row.id,
-    title: row.title,
-    synonyms: synonymsById.get(row.id) ?? [],
-    // Превью — короткая подстрока постоянного комментария (по умолчанию
-    // 300 символов, блок «Когда применять»); полный текст — по `instruction_id`
-    // либо через `etn.comments.get`. Предел — общая норма обоих фасадов
-    // (задача 65cf6074).
-    preview: getPermanentPreview(ndb, 'thought', row.id, previewChars, bodyTransform),
-    type_id: row.type_id,
-  }));
+/**
+ * Число активных инструкций роли `instructions` в текущем слое — для
+ * `etn.networks.structure.instructions_count` (задача 31d66cd6, требование
+ * cca482ba). Ровно то же значение, что `meta.total` перечня
+ * `etn.instructions { scope: "all" }`: роль + подтипы (L21), `active = 1`,
+ * `marked_for_deletion = 0`.
+ *
+ * Явный счётчик, а не `meta.total` из {@link getNetworkInstructions}: ветка
+ * «роль не назначена» отдаёт `{ has_instructions: false, instructions: [] }`
+ * без `meta` (форма ответа `etn.instructions` этой задачей не меняется), а
+ * структуре нужен `0`. Тест `mcp-tools.test.ts` сверяет счётчик с перечнем.
+ */
+export function countNetworkInstructions(
+  ndb: NetworkDb,
+  roleTypeId: string | null | undefined,
+): number {
+  if (typeof roleTypeId !== 'string') return 0;
+  const instructionsTypeIds = expandTypeIdsToSubtree(ndb, 'thought_types', [roleTypeId]);
+  if (instructionsTypeIds.length === 0) return 0;
+  const placeholders = instructionsTypeIds.map(() => '?').join(',');
+  const row = ndb
+    .prepare(
+      `SELECT COUNT(*) AS c
+         FROM thoughts_v t
+        WHERE t.type_id IN (${placeholders})
+          AND t.active = 1
+          AND t.marked_for_deletion = 0`,
+    )
+    .get(...instructionsTypeIds) as { c: number };
+  return row.c;
 }
 
 /**
@@ -356,7 +370,6 @@ export function getNetworkInstructions(
     return { has_instructions: false, instructions: [] };
   }
   const instructionsTypeIds = expandTypeIdsToSubtree(ndb, 'thought_types', [roleTypeId]);
-  const previewChars = query.previewChars ?? INSTRUCTIONS_PREVIEW_CHARS;
 
   // --- Режим «указанные» (instruction_ids) --------------------------------
   if (query.instructionIds !== undefined && query.instructionIds.length > 0) {
@@ -419,7 +432,7 @@ export function getNetworkInstructions(
     for (const id of requested) {
       if (!byId.has(id)) missing.push(id);
     }
-    const items = buildListItems(ndb, foundRows, previewChars, bodyTransform);
+    const items = buildListItems(ndb, foundRows, bodyTransform);
     return {
       has_instructions: true,
       instructions: projectThoughtRows(items),
@@ -461,7 +474,6 @@ export function getNetworkInstructions(
     limit,
     offset,
     rootsOnly,
-    previewChars,
     bodyTransform,
   );
   return {

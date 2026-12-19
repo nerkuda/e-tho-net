@@ -15,6 +15,8 @@ import { after, before, describe, it } from 'node:test';
 
 import DatabaseConstructor from 'better-sqlite3';
 
+import { EtnError } from '@etn/shared';
+
 import { SystemDb } from '../src/db/system-db.js';
 import { closeAll, openNetworkDb } from '../src/db/network-db.js';
 import { networkDbPath } from '../src/paths.js';
@@ -96,6 +98,68 @@ describe(
       const reg = systemDb.getNetworkById(network.id);
       assert.ok(reg);
       assert.equal(systemDb.getMemberRole(ownerId, network.id), 'owner');
+    });
+
+    it('createNetwork: 600 code points проходят, 601 отклоняется до создания каталога (5a5adeaa, N17)', async () => {
+      const ownerId = createUser();
+      const svc = new NetworkServiceImpl(systemDb, dataDir);
+      const networksDir = path.join(dataDir, 'networks');
+      const dirsBefore = fs.readdirSync(networksDir).length;
+
+      // 300 суррогатных пар (эмодзи) + 300 кириллических знаков = 600 code
+      // points; UTF-16 длина была бы 900 — проверка обязана считать знаки
+      // Unicode и не резать пару.
+      const exactly600 = `${'😀'.repeat(300)}${'я'.repeat(300)}`;
+      assert.equal([...exactly600].length, 600);
+      const created = await svc.createNetwork(ownerId, 'Limit 600', exactly600);
+      assert.equal(created.description, exactly600, 'значение сохранено целиком, без обрезки');
+      assert.equal(systemDb.getNetworkById(created.id)?.description, exactly600);
+
+      // 601 code point: отказ до openNetworkDb — orphan-каталога и data.db нет.
+      const over = '😀'.repeat(601);
+      assert.equal([...over].length, 601);
+      await assert.rejects(
+        () => svc.createNetwork(ownerId, 'Limit 601', over),
+        (err: unknown) => {
+          assert.ok(err instanceof EtnError);
+          assert.equal(err.code, 'VALIDATION_ERROR');
+          assert.deepEqual(err.details, { field: 'description', value: over });
+          return true;
+        },
+      );
+      assert.equal(
+        fs.readdirSync(networksDir).length,
+        dirsBefore + 1,
+        'успешная сеть добавила ровно один каталог; отказ 601 — ни одного',
+      );
+      assert.equal(
+        systemDb.listNetworksForUser(ownerId).length,
+        1,
+        'отказ 601 не зарегистрировал сеть в реестре',
+      );
+    });
+
+    it('createNetwork: многострочный description 600 проходит, 601 отклоняется', async () => {
+      const ownerId = createUser();
+      const svc = new NetworkServiceImpl(systemDb, dataDir);
+
+      // 150 строк «абв\n» = 600 знаков Unicode.
+      const multiline600 = 'абв\n'.repeat(150);
+      assert.equal([...multiline600].length, 600);
+      const created = await svc.createNetwork(ownerId, 'Multiline 600', multiline600);
+      assert.equal(created.description, multiline600);
+
+      const multiline601 = `${multiline600}х`;
+      assert.equal([...multiline601].length, 601);
+      await assert.rejects(
+        () => svc.createNetwork(ownerId, 'Multiline 601', multiline601),
+        (err: unknown) => {
+          assert.ok(err instanceof EtnError);
+          assert.equal(err.code, 'VALIDATION_ERROR');
+          assert.deepEqual(err.details, { field: 'description', value: multiline601 });
+          return true;
+        },
+      );
     });
 
     it('createNetwork rejects a non-string display name via the route layer guard', () => {

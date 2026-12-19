@@ -200,8 +200,11 @@ const ABORT_ERROR_RE = /\babort(?:ed)?\b/i;
  *   тексту не определяется;
  * - локальные ошибки без `code` (проверки клиента, сообщения main) — свой
  *   текст как есть.
+ *
+ * `hints` — знания вызывающего, которых нет в серверном конверте (сейчас —
+ * имя типа-владельца строки привязки, ошибка eb3afd06).
  */
-export function errText(err: unknown): string {
+export function errText(err: unknown, hints?: ErrTextHints): string {
   if (isConnectionLostError(err)) return t('errors.connectionLost');
   const like = asErrorLike(err);
   if (like?.name === 'AbortError') return t('errors.actionCancelled');
@@ -222,6 +225,8 @@ export function errText(err: unknown): string {
   if (RAW_NETWORK_ERROR_RE.test(message)) return t('errors.serverUnavailable');
   const sideText = propertySideErrorText(like);
   if (sideText !== null) return sideText;
+  const bindingTypeText = bindingTypeMissingText(like, hints?.typeName);
+  if (bindingTypeText !== null) return bindingTypeText;
   const fieldText = propertyFieldErrorText(like);
   if (fieldText !== null) return fieldText;
   const serverText = serverErrorText(like);
@@ -277,12 +282,14 @@ function serverErrorText(like: ErrorLike | null): string | null {
   const details = like?.details;
   if (typeof details === 'object' && details !== null) {
     const record = details as {
+      code?: unknown;
       reason?: unknown;
       issue?: unknown;
       role?: unknown;
       status?: unknown;
       field?: unknown;
       limit?: unknown;
+      layer_title?: unknown;
     };
     // Потолок тела/файла (HTTP 413 от прокси или сервера) — это не «сервер
     // недоступен»: неканонический отказ по размеру получает собственный текст
@@ -312,6 +319,18 @@ function serverErrorText(like: ErrorLike | null): string | null {
     // идут прежним путём (code → details.reason/issue → общий текст).
     if (code === 'VALIDATION_ERROR' && typeof record.role === 'string' && record.role !== '') {
       return t('thoughtTypes.deleteRoleBlocked', typeRoleLabel(record.role));
+    }
+    // Импорт `.etnx` в сессии небазового слоя (задача 4d728d8e): сервер
+    // отклоняет его ДО записи и кладёт машиночитаемую причину в
+    // `details.code = "import_layer_unsupported"` вместе с именем слоя
+    // (`details.layer_title`). Общий «проверьте введённые данные» не называет
+    // слой и не подсказывает переключиться на основу; `details.reason`/`issue`
+    // у этого отказа нет — причина читается из `details.code` наравне с ними.
+    // Имени слоя нет (сервер его не нашёл) — прежний общий текст: внутренний
+    // идентификатор слоя пользователю ничего не объясняет.
+    if (code === 'VALIDATION_ERROR' && record.code === 'import_layer_unsupported') {
+      const layer = typeof record.layer_title === 'string' ? record.layer_title.trim() : '';
+      if (layer !== '') return t('import.layerUnsupported', layer);
     }
     const token =
       typeof record.reason === 'string'
@@ -439,6 +458,77 @@ function propertyFieldErrorKey(field: string): MessageKey | undefined {
     if (field.length > suffix.length && field.endsWith(suffix)) return key;
   }
   return undefined;
+}
+
+/**
+ * Отказ «тип-владелец привязки свойства не найден» (ошибка eb3afd06).
+ *
+ * Сервер отдаёт `NOT_FOUND` с `details.field = "type_property.owner_id"`
+ * (контракт — `server/src/domain/property-service.ts`,
+ * `BINDING_TYPE_MISSING_FIELD`), `details.type_name`/`details.type_id` —
+ * удалённый тип, `details.side` — сторона привязки. Пользователю нужны оба
+ * адреса: строка ограничения («Типы источников»/«Типы назначений»/«Типы
+ * мыслей») и сам тип; иначе остаётся общий «объект не найден».
+ *
+ * `null` — ошибка другого класса: работает обычная цепочка `errText`.
+ */
+const BINDING_TYPE_MISSING_FIELD = 'type_property.owner_id';
+
+/**
+ * Подсказки вызывающего для текста отказа (ошибка eb3afd06).
+ *
+ * `typeName` — имя типа-владельца строки привязки, которое клиент уже знает
+ * (снимок `TypeRowDraft.thoughtTypeName` в редакторе свойства). В ОСНОВЕ тип
+ * удалён физически, и `details.type_name` от сервера не приходит; без
+ * подсказки остаётся только короткий id, хотя имя видно в той же таблице.
+ */
+export interface ErrTextHints {
+  typeName?: string;
+}
+
+/** Короткий id типа, когда имени нет ни в подсказке, ни в `details`. */
+function shortTypeId(id: string): string {
+  return id.length <= 8 ? id : id.slice(0, 8);
+}
+
+function bindingTypeMissingText(
+  like: ErrorLike | null,
+  hintedTypeName?: string,
+): string | null {
+  if (like?.code !== 'NOT_FOUND') return null;
+  const details = like.details;
+  if (typeof details !== 'object' || details === null) return null;
+  const record = details as {
+    field?: unknown;
+    side?: unknown;
+    id?: unknown;
+    type_id?: unknown;
+    type_name?: unknown;
+  };
+  if (record.field !== BINDING_TYPE_MISSING_FIELD) return null;
+  // Имя из строки редактора важнее серверных полей: сервер в основе имени не
+  // знает (тип удалён физически), а пользователь видит его в той же таблице.
+  const hint =
+    typeof hintedTypeName === 'string' && hintedTypeName.trim() !== ''
+      ? hintedTypeName.trim()
+      : null;
+  const name =
+    hint ??
+    (typeof record.type_name === 'string' && record.type_name.trim() !== ''
+      ? record.type_name.trim()
+      : typeof record.type_id === 'string' && record.type_id !== ''
+        ? shortTypeId(record.type_id)
+        : typeof record.id === 'string' && record.id !== ''
+          ? shortTypeId(record.id)
+          : null);
+  if (name === null) return null;
+  const row =
+    record.side === 'source'
+      ? t('propertyManager.typesIstochnikov')
+      : record.side === 'target'
+        ? t('propertyManager.typesNaznacheniy')
+        : t('propertyManager.typesThoughts');
+  return t('errors.propertyBindingTypeMissing', [name, row]);
 }
 
 /**

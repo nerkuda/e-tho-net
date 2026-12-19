@@ -83,6 +83,10 @@ export function openAdminPanel(): void {
     // Правило 3 требования 11ddd910: под списком — кнопка решения. Панель
     // информационная, решение одно — «Закрыть».
     buttons: [{ label: () => t('actions.close'), primary: true }],
+    // Таблица журнала живёт вне DOM диалога после закрытия — снимаем её
+    // вместе с контекстом клавиатуры и документными слушателями
+    // (TableHandle.destroy, замечание верификатора круга 2 задачи 9ccc567b).
+    onClose: () => disposeAuditTable(),
     // Живая смена языка (задача 7e5099ed): каркас перечитывает заголовок,
     // подписи вкладок и кнопки; содержимое уже построенных панелей
     // перерисовывается здесь (строки/фильтры сбрасываются — это цена смены
@@ -94,6 +98,21 @@ export function openAdminPanel(): void {
       if (hosts.server !== null) void renderServerSettings(hosts.server);
     },
   });
+}
+
+/**
+ * Таблица вкладки «Журнал» последнего построения. Панель пересобирается на
+ * каждый ввод поиска и при смене языка — прежний экземпляр обязан сниматься:
+ * без `TableHandle.destroy()` в реестре keymap остаётся по объявлению
+ * `ui-table-N` на каждую перерисовку (та же утечка, которую закрывает
+ * комментарий `table.ts`; замечание верификатора круга 2 задачи 9ccc567b).
+ */
+let lastAuditTable: TableHandle<AuditLogEntry> | null = null;
+
+/** Снимает предыдущую таблицу журнала: контекст клавиатуры, слушатели, DOM. */
+function disposeAuditTable(): void {
+  lastAuditTable?.destroy();
+  lastAuditTable = null;
 }
 
 /**
@@ -254,17 +273,30 @@ async function renderUsers(content: HTMLElement): Promise<void> {
         render: (user) => {
           const actions = div('admin-user-actions');
           actions.style.whiteSpace = 'nowrap';
-          actions.append(
-            button(t('admin.key'), () => void generateKey(user), 'link-btn', t('admin.sgenerirovatApiKey')),
-            span(' · '),
-            button(
-              user.disabled ? t('admin.vklyuchit') : t('admin.otklyuchit'),
-              () => void toggleDisabled(user),
-              'link-btn',
-            ),
-            span(' · '),
-            button(t('admin.delete'), () => void removeUserRow(user, content), 'link-btn'),
+          const userKeyBtn = button(
+            t('admin.key'),
+            () => void generateKey(user),
+            'link-btn',
+            t('admin.sgenerirovatApiKey'),
           );
+          const userToggleBtn = button(
+            user.disabled ? t('admin.vklyuchit') : t('admin.otklyuchit'),
+            () => void toggleDisabled(user),
+            'link-btn',
+          );
+          const userRemoveBtn = button(
+            t('admin.delete'),
+            () => void removeUserRow(user, content),
+            'link-btn',
+          );
+          // Внутренние контролы строки вне Tab (требование 6136196f, ревизия 3,
+          // задача 9ccc567b): таблица — одна остановка Tab (обёртка .ui-table),
+          // клавиатурный путь к тем же действиям — меню строки (Shift+F10) и
+          // тулбар над списком по текущей строке.
+          userKeyBtn.tabIndex = -1;
+          userToggleBtn.tabIndex = -1;
+          userRemoveBtn.tabIndex = -1;
+          actions.append(userKeyBtn, span(' · '), userToggleBtn, span(' · '), userRemoveBtn);
           return actions;
         },
       },
@@ -605,8 +637,18 @@ async function renderNetworks(content: HTMLElement): Promise<void> {
         key: 'actions',
         header: t('admin.col.actions'),
         width: '140px',
-        render: (network) =>
-          button(t('admin.deleteNetwork'), () => void removeNetworkRow(network, content), 'link-btn'),
+        render: (network) => {
+          const networkRemoveBtn = button(
+            t('admin.deleteNetwork'),
+            () => void removeNetworkRow(network, content),
+            'link-btn',
+          );
+          // Ссылка строки вне Tab (требование 6136196f, ревизия 3, задача
+          // 9ccc567b): таблица — одна остановка Tab, операции строки — из меню
+          // строки (Shift+F10) и тулбара над списком по текущей строке.
+          networkRemoveBtn.tabIndex = -1;
+          return networkRemoveBtn;
+        },
       },
     ],
     rows: [],
@@ -691,6 +733,10 @@ async function removeNetworkRow(network: Network, content: HTMLElement): Promise
 
 /** Renders the audit tab with filters. */
 function renderAudit(content: HTMLElement): void {
+  // Повторный вызов (смена языка) пересобирает панель: прежняя таблица
+  // снимается до замены содержимого — иначе её контекст клавиатуры переживёт
+  // перерисовку (замечание верификатора круга 2 задачи 9ccc567b).
+  disposeAuditTable();
   // Правило 1 требования 11ddd910: поиск — первая строка над списком.
   const { row: searchRow, input: searchInput } = adminSearchRow();
 
@@ -756,6 +802,10 @@ function renderAudit(content: HTMLElement): void {
 
   /** Показывает записи с учётом клиентского поиска (правило 1). */
   function paint(): void {
+    // Каждый ввод поиска пересобирает таблицу: прежняя снимается вместе с
+    // контекстом клавиатуры и документными слушателями (иначе реестр keymap
+    // растёт на каждый ввод — замечание верификатора круга 2 задачи 9ccc567b).
+    disposeAuditTable();
     const query = searchInput.value.trim().toLowerCase();
     const rows =
       query === '' ? loaded : loaded.filter((entry) => auditHaystack(entry).includes(query));
@@ -821,6 +871,8 @@ function renderAudit(content: HTMLElement): void {
       el('p', 'faint', t('admin.vsegoRecords', loadedTotal)),
     );
     auditTable = table;
+    // Таблица запоминается для снятия при следующем paint/закрытии панели.
+    lastAuditTable = table;
   }
   searchInput.addEventListener('input', () => paint());
   // ↑/↓/Enter из поиска — штатная навигация ТЕКУЩЕЙ таблицы журнала: paint

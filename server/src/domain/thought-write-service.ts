@@ -49,7 +49,10 @@ import { EtnError, MCP_MAX_THOUGHTS_PER_WRITE, isTransclusionLostWarning } from 
 
 import type { NetworkDb } from '../db/network-db.js';
 import type { CrossNetworkAccessContext } from './cross-network-ref-service.js';
-import { upsertThoughtBundle } from './thought-bundle-service.js';
+import {
+  upsertThoughtBundle,
+  type ThoughtWriteChanges,
+} from './thought-bundle-service.js';
 import { resolveThoughtTypeIdByName } from './thought-type-service.js';
 import { resolveLinkTypeIdByName } from './link-type-service.js';
 import { createLink } from './link-service.js';
@@ -57,9 +60,10 @@ import { listComments } from './comment-service.js';
 import {
   computeThoughtCardWarnings,
   getPropertyValues,
-  linkRemovalsOf,
+  linkWriteEchoOf,
   resolveDefinition,
-  setPropertyValue,
+  writePropertySet,
+  type PropertyWriteBlocks,
 } from './property-service.js';
 import type { LinkRemoval } from './link-target-removal.js';
 
@@ -89,6 +93,20 @@ export interface ThoughtWriteResult {
    * `link.deleted`/`link.updated`; в MCP-ответ не проецируется.
    */
   link_removals?: LinkRemoval[];
+  /**
+   * Фактически изменённые поля мысли по каждому элементу батча (индекс —
+   * позиция в `items`, `undefined` — мысль не обновлялась). Внутренний канал
+   * для `thought.updated.changes` (0.17.2, ошибка e5d44812); в MCP-ответ не
+   * проецируется — публичный контракт остаётся `items[]`.
+   */
+  thought_changes?: Array<ThoughtWriteChanges | undefined>;
+  /**
+   * Сырые записанные значения свойств по каждому элементу батча (индекс —
+   * позиция в `items`). Внутренний канал для `property-value.set` /
+   * `property-value.deleted` (0.17.2, ошибка e5d44812); в MCP-ответ не
+   * проецируется — эхо элемента несёт только `{ id }`/`added[]`.
+   */
+  property_values?: Array<PropertyValue[] | undefined>;
 }
 
 /** Validate the batch envelope before any work happens (cheap). */
@@ -307,52 +325,124 @@ function resolveRefValue(
   return value;
 }
 
+/** Блоки записи свойств элемента батча (ADD/remove/replace). */
+interface ItemPropertyPlan {
+  blocks: PropertyWriteBlocks;
+  /** Значение называет локальный `ref` батча — все блоки элемента пишутся в
+   *  фазе 2.5, когда все мысли уже имеют реальные id (ошибка 93bc46bb). */
+  deferred: boolean;
+}
+
+/** Есть ли в блоке свойство-связь значение, называющее `ref` батча. */
+function blocksReferenceDeclaredRefs(
+  blocks: PropertyWriteBlocks,
+  declaredRefs: Set<string>,
+): boolean {
+  const valueHasRef = (value: PropertyValueValue): boolean =>
+    valueReferencesDeclaredRef(value, declaredRefs);
+  return (
+    Object.values(blocks.properties ?? {}).some(valueHasRef) ||
+    Object.values(blocks.properties_replace ?? {}).some(valueHasRef) ||
+    Object.values(blocks.properties_remove ?? {}).some((ids) =>
+      ids.some((id) => declaredRefs.has(id)),
+    )
+  );
+}
+
+/** Собрать блоки свойств элемента; `undefined` — блоков нет. */
+function propertyBlocksOf(item: ThoughtWriteInput['thoughts'][number]): PropertyWriteBlocks {
+  return {
+    ...(item.properties === undefined ? {} : { properties: item.properties }),
+    ...(item.properties_remove === undefined ? {} : { properties_remove: item.properties_remove }),
+    ...(item.properties_replace === undefined
+      ? {}
+      : { properties_replace: item.properties_replace }),
+  };
+}
+
+/** Есть ли в плане хоть один блок записи. */
+function planHasBlocks(plan: ItemPropertyPlan): boolean {
+  const { properties, properties_remove, properties_replace } = plan.blocks;
+  return (
+    properties !== undefined ||
+    properties_remove !== undefined ||
+    properties_replace !== undefined
+  );
+}
+
 /**
- * Split each item's `properties` into those written on phase 2 (as before) and
- * those whose value names a batch `ref` — the latter cannot be written before
- * the referenced thought exists, so they are deferred to phase 2.5, once every
- * thought has a real id (ошибка 93bc46bb).
- *
- * The split deliberately does NOT decide whether a property is a link property:
- * phase 2 accepts a link property by canonical registry name AND by the display
- * name of EITHER side of its binding (paths 1 and 3 of `resolveDefinition`),
- * and that resolution needs the owner — which does not exist yet. So any value
- * naming a declared ref is deferred; phase 2.5 then asks `resolveDefinition`
- * the same question phase 2 would and resolves the ref only for
- * `value_type: 'link'` (a scalar whose text equals a ref name is written
- * verbatim). A key unknown to the registry stays deferred too and raises the
- * usual `NOT_FOUND` from `setPropertyValue` in phase 2.5.
+ * Разложить блоки свойств по фазе записи. Значение, называющее `ref` батча,
+ * не может быть записано на фазе 2 (цель может ещё не существовать), поэтому
+ * ВСЕ блоки такого элемента откладываются до фазы 2.5 — иначе порядок
+ * add→remove→replace разъехался бы между фазами (add в 2.5, replace в 2).
+ * Обычный батч без ref пишется на фазе 2, как прежде.
  */
-function splitRefPropertyValues(
+function planPropertyBlocks(
   input: ThoughtWriteInput,
   declaredRefs: Set<string>,
-): {
-  kept: Array<Record<string, PropertyValueValue> | undefined>;
-  deferred: Array<Record<string, PropertyValueValue> | undefined>;
-} {
-  const kept: Array<Record<string, PropertyValueValue> | undefined> = [];
-  const deferred: Array<Record<string, PropertyValueValue> | undefined> = [];
-  for (const item of input.thoughts) {
-    if (item.properties === undefined) {
-      kept.push(undefined);
-      deferred.push(undefined);
-      continue;
-    }
-    let keptHere: Record<string, PropertyValueValue> | undefined;
-    let deferredHere: Record<string, PropertyValueValue> | undefined;
-    for (const [key, value] of Object.entries(item.properties)) {
-      if (valueReferencesDeclaredRef(value, declaredRefs)) {
-        deferredHere ??= {};
-        deferredHere[key] = value;
-        continue;
-      }
-      keptHere ??= {};
-      keptHere[key] = value;
-    }
-    kept.push(keptHere);
-    deferred.push(deferredHere);
-  }
-  return { kept, deferred };
+): ItemPropertyPlan[] {
+  return input.thoughts.map((item) => {
+    const blocks = propertyBlocksOf(item);
+    return {
+      blocks,
+      deferred: blocksReferenceDeclaredRefs(blocks, declaredRefs),
+    };
+  });
+}
+
+/**
+ * Разрешить `ref`-значения отложенных блоков: для свойства-связи значения
+ * резолвятся в реальные id (как `links[].target_ref`), скаляр пишется
+ * дословно. `properties_remove` — всегда список id целей.
+ */
+function resolveBlocksRefs(
+  ndb: NetworkDb,
+  ownerId: string,
+  blocks: PropertyWriteBlocks,
+  refToId: Map<string, string>,
+): PropertyWriteBlocks {
+  const resolveValue = (key: string, value: PropertyValueValue): PropertyValueValue => {
+    // Резолв нужен только ради `value_type`: у симметричного свойства сторона
+    // не нужна и `side` в схеме батча нет, поэтому неоднозначное имя
+    // разрешаем (требование 876a59ac). Коллизия имён РАЗНЫХ свойств по-прежнему
+    // даёт VALIDATION_ERROR с `field: "side"` — `allowAmbiguousLink` её не снимает.
+    const def = resolveDefinition(ndb, 'thought', ownerId, key, null, {
+      allowAmbiguousLink: true,
+    });
+    return def?.value_type === 'link' ? resolveRefValue(value, refToId) : value;
+  };
+  return {
+    ...(blocks.properties === undefined
+      ? {}
+      : {
+          properties: Object.fromEntries(
+            Object.entries(blocks.properties).map(([key, value]) => [
+              key,
+              resolveValue(key, value),
+            ]),
+          ),
+        }),
+    ...(blocks.properties_remove === undefined
+      ? {}
+      : {
+          properties_remove: Object.fromEntries(
+            Object.entries(blocks.properties_remove).map(([key, ids]) => [
+              key,
+              ids.map((id) => refToId.get(id) ?? id),
+            ]),
+          ),
+        }),
+    ...(blocks.properties_replace === undefined
+      ? {}
+      : {
+          properties_replace: Object.fromEntries(
+            Object.entries(blocks.properties_replace).map(([key, value]) => [
+              key,
+              resolveValue(key, value),
+            ]),
+          ),
+        }),
+  };
 }
 
 /**
@@ -446,20 +536,24 @@ export function writeThoughts(
   const refToId = resolveExistingThoughtIds(resolved);
   const declaredRefs = collectDeclaredRefs(resolved);
   validateLinkTargets(resolved, refToId);
-  // Property values that name a batch `ref` cannot be written on phase 2 (the
-  // target may not exist yet) — they join phase 2.5, once every thought has a
-  // real id. Whether such a value IS a link property is decided there by the
-  // same `resolveDefinition` semantics phase 2 uses (ошибка 93bc46bb).
-  const { kept: keptProperties, deferred: deferredProperties } = splitRefPropertyValues(
-    resolved,
-    declaredRefs,
-  );
+  // Property blocks of every item: a value naming a batch `ref` defers the
+  // WHOLE item's blocks to phase 2.5, once every thought has a real id
+  // (ошибка 93bc46bb); otherwise the blocks are written right after the
+  // thought is created (фаза 2). Порядок add→remove→replace держит домен
+  // `writePropertySet` (требование a3daa59b).
+  const propertyPlans = planPropertyBlocks(resolved, declaredRefs);
 
   return ndb.transaction(() => {
     const items: ThoughtWriteItemResult[] = [];
     let linkCount = 0;
     const warnings: MutationWarning[] = [];
     const linkRemovals: LinkRemoval[] = [];
+    /** Фактически изменённые поля мысли по каждому элементу батча (0.17.2,
+     *  ошибка e5d44812): фасад собирает из них `thought.updated.changes`. */
+    const thoughtChanges: Array<ThoughtWriteChanges | undefined> = [];
+    /** Сырые значения свойств по каждому элементу батча — для
+     *  `property-value.set`/`.deleted` (0.17.2, ошибка e5d44812). */
+    const writtenProperties: Array<PropertyValue[] | undefined> = [];
     /** Spec links per item, indexed by batch position. Filled during phase 2
      *  and consumed by phase 3 — needs to be in a closure-scoped array so
      *  the link-writing pass can walk it AFTER phase 2 has populated refToId. */
@@ -485,12 +579,35 @@ export function writeThoughts(
         ...(item.on_duplicate !== undefined ? { on_duplicate: item.on_duplicate } : {}),
         ...(item.comment === undefined ? {} : { comment: item.comment }),
         ...(item.chronicle === undefined ? {} : { chronicle: item.chronicle }),
-        ...(keptProperties[index] === undefined ? {} : { properties: keptProperties[index] }),
         ...(item.attachments === undefined ? {} : { attachments: item.attachments }),
       };
 
       const result = upsertThoughtBundle(ndb, bundleInput, actorUserId, crossNetworkAccess);
       linkRemovals.push(...(result.link_removals ?? []));
+      thoughtChanges.push(result.thought_changes);
+
+      // Свойства элемента — после создания мысли: блоки ADD/remove/replace
+      // пишет единый домен (без чтения полного набора для add). Отложенные
+      // до фазы 2.5 ref-значения здесь пропускаются.
+      let propertyValues: Record<string, PropertyValue> | undefined;
+      let itemPropertyValues: PropertyValue[] | undefined;
+      const plan = propertyPlans[index];
+      if (plan !== undefined && planHasBlocks(plan) && !plan.deferred) {
+        const written = writePropertySet(
+          ndb,
+          result.thought.id,
+          plan.blocks,
+          actorUserId,
+          crossNetworkAccess,
+          // MCP: replace по цели, чьё ребро в корзине, — явная ошибка
+          // `target-in-basket` (ревизия 12.12.2026).
+          { rejectBasketTargets: true },
+        );
+        propertyValues = written.values;
+        itemPropertyValues = Object.values(written.values);
+        linkRemovals.push(...written.link_removals);
+      }
+      writtenProperties.push(itemPropertyValues);
 
       // Fill the ref map AFTER creation so a later batch item can target_ref
       // this one.
@@ -545,27 +662,8 @@ export function writeThoughts(
               })),
             }
           : {}),
-        ...(result.properties !== undefined
-          ? {
-              properties: Object.fromEntries(
-                Object.entries(result.properties).map(([key, v]: [string, PropertyValue]) => [
-                  key,
-                  // Свойство-связь — проекция рёбер: строки `property_values`
-                  // нет (`id: null`), но эхо несёт ИТОГОВЫЙ набор целей —
-                  // иначе `{id: null}` не давал убедиться, что рёбра встали
-                  // (ошибка 17cc0d54).
-                  v.value_type === 'link'
-                    ? {
-                        id: null,
-                        targets: linkTargetIds(v.value),
-                        ...(v.link_ids !== undefined && v.link_ids.length > 0
-                          ? { link_ids: v.link_ids }
-                          : {}),
-                      }
-                    : { id: v.id },
-                ]),
-              ),
-            }
+        ...(propertyValues !== undefined
+          ? { properties: projectPropertyEcho(propertyValues) }
           : {}),
         // `links` filled in phase 3 below — we still want a placeholder so
         // the array order matches the request when the agent reads items[].
@@ -589,40 +687,32 @@ export function writeThoughts(
     // can be recognised and, when it is a link property, have its `ref` values
     // resolved exactly like `links[].target_ref` (ошибка 93bc46bb). A scalar
     // whose text merely equals a ref name is written verbatim.
-    for (const [index, deferred] of deferredProperties.entries()) {
-      if (deferred === undefined) continue;
+    for (const [index, plan] of propertyPlans.entries()) {
+      if (!plan.deferred || !planHasBlocks(plan)) continue;
       const itemResult = items[index];
       if (itemResult === undefined) continue;
-      for (const [key, rawValue] of Object.entries(deferred)) {
-        const def = resolveDefinition(ndb, 'thought', itemResult.id, key);
-        const value =
-          def?.value_type === 'link' ? resolveRefValue(rawValue, refToId) : rawValue;
-        const pv = setPropertyValue(
-          ndb,
-          'thought',
-          itemResult.id,
-          key,
-          value,
-          actorUserId,
-          crossNetworkAccess,
-        );
-        linkRemovals.push(...linkRemovalsOf(pv));
-        // Merge into the item echo with the same projection phase 2 uses, so
-        // `link_ids` still feed `link.created` publication in the facade.
-        itemResult.properties = {
-          ...(itemResult.properties ?? {}),
-          [key]:
-            pv.value_type === 'link'
-              ? {
-                  id: null,
-                  targets: linkTargetIds(pv.value),
-                  ...(pv.link_ids !== undefined && pv.link_ids.length > 0
-                    ? { link_ids: pv.link_ids }
-                    : {}),
-                }
-              : { id: pv.id },
-        };
+      const blocks = resolveBlocksRefs(ndb, itemResult.id, plan.blocks, refToId);
+      const written = writePropertySet(
+        ndb,
+        itemResult.id,
+        blocks,
+        actorUserId,
+        crossNetworkAccess,
+        { rejectBasketTargets: true },
+      );
+      linkRemovals.push(...written.link_removals);
+      // Сырые значения отложенной записи — тоже в канал событий свойства
+      // (0.17.2, ошибка e5d44812); эхо элемента ниже остаётся проекцией.
+      const deferredValues = Object.values(written.values);
+      if (deferredValues.length > 0) {
+        (writtenProperties[index] ??= []).push(...deferredValues);
       }
+      // Merge into the item echo with the same projection phase 2 uses; по
+      // `added[]` фасад публикует `link.created` (канон 068a4bca).
+      itemResult.properties = {
+        ...(itemResult.properties ?? {}),
+        ...projectPropertyEcho(written.values),
+      };
     }
 
     // ---- phase 3: materialize links ---------------------------------------
@@ -711,7 +801,7 @@ export function writeThoughts(
     // the FINAL card state once every link exists — this also refreshes the
     // aggregated `warnings[]` so batch-level consumers see the same picture.
     if (
-      deferredProperties.some((d) => d !== undefined) ||
+      propertyPlans.some((plan) => planHasBlocks(plan)) ||
       pendingLinks.some((p) => p.links !== undefined && p.links.length > 0)
     ) {
       warnings.length = 0;
@@ -747,18 +837,40 @@ export function writeThoughts(
       link_count: linkCount,
       thought_count: thoughtCount,
       ...(linkRemovals.length > 0 ? { link_removals: linkRemovals } : {}),
+      ...(thoughtChanges.some((changes) => changes !== undefined)
+        ? { thought_changes: thoughtChanges }
+        : {}),
+      ...(writtenProperties.some((values) => values !== undefined)
+        ? { property_values: writtenProperties }
+        : {}),
     };
   });
 }
 
 /**
- * Нормализовать значение свойства-связи в список id целей для эха ответа
- * `etn.thoughts.write` (ошибка 17cc0d54): `setPropertyValue` отдаёт для связи
- * одиночный id или массив — приводим к массиву, чтобы форма ответа была
- * предсказуемой.
+ * Эхо записи свойств элемента батча по канону `068a4bca`: скаляр — `{ id }`
+ * строки `property_values`; свойство-связь — `{ id: null, targets, added[],
+ * removed[] }` (строки `property_values` у связи нет, `targets` — итоговый
+ * живой набор, `added[]`/`removed[]` — исход и снятые цели). Эхо берётся из
+ * внутреннего канала домена `linkWriteEchoOf`, а не пересчитывается по
+ * значению — иначе терялись бы `link_id`/`comment_id`/`action`.
  */
-function linkTargetIds(value: PropertyValueValue): string[] {
-  if (value === null) return [];
-  if (Array.isArray(value)) return value.map((v) => String(v));
-  return [String(value)];
+function projectPropertyEcho(
+  values: Record<string, PropertyValue>,
+): NonNullable<ThoughtWriteItemResult['properties']> {
+  const out: NonNullable<ThoughtWriteItemResult['properties']> = {};
+  for (const [key, v] of Object.entries(values)) {
+    if (v.value_type !== 'link') {
+      out[key] = { id: v.id };
+      continue;
+    }
+    const echo = linkWriteEchoOf(v);
+    out[key] = {
+      id: null,
+      targets: echo?.targets ?? [],
+      added: echo?.added ?? [],
+      removed: echo?.removed ?? [],
+    };
+  }
+  return out;
 }

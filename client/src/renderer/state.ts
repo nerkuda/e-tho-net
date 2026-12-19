@@ -38,12 +38,49 @@ import {
 } from '@etn/shared';
 import type { CompatibilityResult, ServerMaintenanceDto, TabDto } from '../main/ipc/contract.js';
 import { t } from './lib/i18n.js';
+import { queryKeys } from './lib/live/query-keys.js';
+import { setQueryData } from './lib/live/query-registry.js';
 
 /** Top-level screens of the application. */
 export type Screen = 'onboarding' | 'networks' | 'workspace';
 
-/** Workspace views (L15/L20, 08-ui-spec.md §15.1, §17, задача f27809d0 «События»): map / structures / chronicle / activity / publications (0.11.1). */
-export type WorkspaceView = 'map' | 'structures' | 'chronicle' | 'activity' | 'publications';
+/**
+ * Виды рабочего стола (L15/L20, 08-ui-spec.md §15.1, §17): карта, «Структуры»,
+ * «Дневник», «События» (задача f27809d0), «Публикации» (0.11.1).
+ *
+ * Список — ЕДИНСТВЕННЫЙ источник состава видов: тип выводится из него, а
+ * `isWorkspaceView` распознаёт сохранённый `view_mode` вкладки и legacy-ключ L4.
+ * Второй перечень в предикате запрещён: расхождение списка и предиката теряло
+ * вид «События» при возврате на вкладку (ошибка 29894765).
+ */
+export const WORKSPACE_VIEWS = [
+  'map',
+  'structures',
+  'chronicle',
+  'activity',
+  'publications',
+] as const;
+export type WorkspaceView = (typeof WORKSPACE_VIEWS)[number];
+
+/** Сохранённое значение — вид рабочего стола? (`null`/чужое значение — нет.) */
+export function isWorkspaceView(value: string | null | undefined): value is WorkspaceView {
+  return typeof value === 'string' && (WORKSPACE_VIEWS as readonly string[]).includes(value);
+}
+
+/**
+ * Вид, который обязан показать открывающийся workspace: снимок вкладки сильнее
+ * прежнего сетевого L4-ключа (Q-bugfix), неизвестные значения — карта. Единая
+ * точка правила для `openNetwork` (ошибка 29894765: вид «События» отбрасывался
+ * локальным предикатом, и экран откатывался к карте).
+ */
+export function resolveWorkspaceView(
+  viewFromTab: string | null,
+  legacyView: string | null,
+): WorkspaceView {
+  if (isWorkspaceView(viewFromTab)) return viewFromTab;
+  if (isWorkspaceView(legacyView)) return legacyView;
+  return 'map';
+}
 
 /** Editor dock position (L4 `editor_position`, 08-ui-spec.md §6.1). */
 export type EditorPosition = 'left' | 'right' | 'top' | 'bottom' | 'hidden';
@@ -479,6 +516,28 @@ export function serverLabelOf(
 }
 
 /**
+ * Записать локально пропатченный ответ фокуса в store И в кэш `focus:@id`
+ * (ошибка c5bfd043).
+ *
+ * Локальные патчи (`patchFocusEdge`, `reflectThoughtUpdate`) меняют объект
+ * фокуса, но кэш слоя запросов остаётся прежним. Тогда уведомления подписчика
+ * `stale`/`loading` несут старый кэшевый объект: ссылочный гард
+ * `applyFocusResponse` (ошибка 101f8831) его не узнаёт, проецирует обратно — и
+ * патч откатывается вместе с лишним рендером холста. Кэш и store обязаны
+ * указывать на ОДИН объект.
+ *
+ * Порядок важен: сначала store, затем кэш. `setQueryData` уведомляет активную
+ * подписку синхронно, и её проекция гасится ссылочным гардом (store уже держит
+ * этот объект) — второго уведомления store и повторного пересчёта `zoneOrder`
+ * нет. Свежий ответ сервера приходит новой ссылкой и по-прежнему проецируется:
+ * кэш не «замораживает» устаревшие данные.
+ */
+export function applyFocusPatch(next: FocusResponse): void {
+  store.update({ focus: next });
+  setQueryData(queryKeys.focus(next.focused.id), next);
+}
+
+/**
  * Applies an updated link to the focus edges so the canvas repaints the line
  * instantly. B1 техпроекта 269016e2: сервер шлёт событие и автору, поэтому
  * правка доедет и realtime-путём — этот локальный патч остаётся ускорителем
@@ -489,6 +548,9 @@ export function serverLabelOf(
  * it back when both endpoints are visible. A link marked for deletion (or
  * restored from the trash) keeps its edge but repaints as marked/unmarked at
  * once — `link_marked_for_deletion` rides along in the patch (ошибка 355319d4).
+ *
+ * Патч идёт через `applyFocusPatch`: store и кэш `focus:@id` получают один
+ * объект (ошибка c5bfd043).
  */
 export function patchFocusEdge(link: Link): void {
   const focus = store.state.focus;
@@ -496,8 +558,9 @@ export function patchFocusEdge(link: Link): void {
   const has = focus.edges.some((e) => e.id === link.id);
   if (!link.active) {
     if (!has) return;
-    store.update({
-      focus: { ...focus, edges: focus.edges.filter((e) => e.id !== link.id) },
+    applyFocusPatch({
+      ...focus,
+      edges: focus.edges.filter((e) => e.id !== link.id),
     });
     return;
   }
@@ -512,8 +575,9 @@ export function patchFocusEdge(link: Link): void {
     width: link.width,
   };
   if (has) {
-    store.update({
-      focus: { ...focus, edges: focus.edges.map((e) => (e.id === link.id ? edge : e)) },
+    applyFocusPatch({
+      ...focus,
+      edges: focus.edges.map((e) => (e.id === link.id ? edge : e)),
     });
     return;
   }
@@ -524,7 +588,7 @@ export function patchFocusEdge(link: Link): void {
     ...focus.siblings.map((n) => n.id),
   ]);
   if (visible.has(link.source_id) && visible.has(link.target_id)) {
-    store.update({ focus: { ...focus, edges: [...focus.edges, edge] } });
+    applyFocusPatch({ ...focus, edges: [...focus.edges, edge] });
   }
 }
 

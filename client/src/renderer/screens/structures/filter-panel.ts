@@ -60,6 +60,7 @@ import {
 import {
   filterIssuesFromError,
   filterIssuesFromPayload,
+  sameFilterIssues,
   type FilterIssue,
 } from '../../lib/filter-diagnostics.js';
 import { canonicalFilterTree } from '../../lib/filter-canonical.js';
@@ -213,10 +214,16 @@ export function setFilterState(next: FilterState): void {
 /**
  * Серверная диагностика последнего отбора (выборка/ошибка): строки редактора
  * подсвечиваются, футер запрещает применение красного (требование 44d61c8a).
+ *
+ * Ответ realtime-запроса приходит после КАЖДОЙ выборки (в том числе пустой
+ * диагностикой) — набор сравнивается с прежним: тот же не пересобирает
+ * редактор и не обрывает ввод в живом поиске (ошибка 2cf05666). Изменившийся
+ * набор красит существующие строки точечно (`refreshDiagnostics`).
  */
 export function setFilterServerIssues(issues: readonly FilterIssue[]): void {
+  if (sameFilterIssues(serverIssues, issues)) return;
   serverIssues = issues;
-  editor?.refresh();
+  editor?.refreshDiagnostics();
 }
 
 /** Разбор ошибки запроса в записи диагностики (красное ядро — `details.diagnostics`). */
@@ -1070,7 +1077,7 @@ function openSavedPicker(): void {
  * ЕДИНЫЙ конвертер (`parseFilterDefinitionTree`) — прежний плоский отбор
  * (`parent_ids` + `link_filter`) компилируется в строку «в иерархии».
  */
-function applySavedFilter(entry: { id: string; name: string; definition: unknown }): void {
+export function applySavedFilter(entry: { id: string; name: string; definition: unknown }): void {
   const criteria = readFilterDefinition(entry.definition);
   state = {
     ...state,
@@ -1079,7 +1086,12 @@ function applySavedFilter(entry: { id: string; name: string; definition: unknown
   };
   filterName = entry.name;
   savedFilterName = entry.name;
-  savedDefinition = entry.definition;
+  // Baseline маркера ● — определение в ТОЙ ЖЕ форме, что уходит в сохранение
+  // (`buildDefinition` контроллера), а не сырое серверное: читатель нормализует
+  // устаревшую запись (`link_types` + `{all:true}` → `all_links`), и сырьё с
+  // текущим состоянием уже не совпадало бы — только что открытый отбор выглядел
+  // бы изменённым (ошибка проверки 89e389b3).
+  savedDefinition = buildSavedDefinition();
   serverIssues = [];
   renderPanel();
   callbacks?.onStatePersist();

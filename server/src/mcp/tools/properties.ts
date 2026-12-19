@@ -31,7 +31,7 @@ export const PropertyValueSchema = z.union([
 ]);
 export function registerPropertiesTools(mcp: McpServer, rt: McpRuntime): void {
   // 0.8.1 (b3ce5014): операции над набором свойства-связи — добавить/убрать одну
-  // цель, без чтения текущего набора. `add` принимает необязательный комментарий.
+  // цель, без чтения текущего набора.
   mcp.registerTool(
     'etn.properties.add',
     {
@@ -41,11 +41,15 @@ export function registerPropertiesTools(mcp: McpServer, rt: McpRuntime): void {
         'no-op. This is the way to add one target without reading the current set (a link is set by ' +
         'filling the suitable property of the thought; the mirror property on the other thought fills ' +
         'automatically). For a symmetric link property both sides express the same relation — one edge, ' +
-        'readable from either side. Accepts an optional `comment` explaining «why this link» and an ' +
-        'optional `side` (`source` | `target`) — a technical address required only when the server ' +
-        'answers "both sides live — specify side" (the thought already has live edges on both sides ' +
-        'of that property, so the side cannot be inferred); otherwise the side comes from the live ' +
-        'edges or the property definition. Returns { link_id, created }.',
+        'readable from either side; a live mirror edge is a no-op. `side` (`source` | `target`) is a ' +
+        'technical address for a display-name collision of DIFFERENT properties only — it never chooses ' +
+        'the edge direction, and with an unambiguous name it is rejected. Thoughts only. Returns ' +
+        '`{ link_id, created, restored }`: `created: true` — the edge was physically created; ' +
+        '`created: false, restored: true` — an edge of the same triple was restored from the basket ' +
+        'keeping its comment, attachments and properties; `created: false, restored: false` — the edge ' +
+        'was already live, nothing was changed, and `link_id` is the id of that existing edge. The edge ' +
+        'comment is not written by this tool: write the permanent comment of the edge by `link_id` ' +
+        'via `etn.ops { action: "links.comment" }` and read it back via `etn.comments.get { comment_id }`.',
       inputSchema: PropertiesAdd.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.properties.add'],
     },
@@ -62,11 +66,13 @@ export function registerPropertiesTools(mcp: McpServer, rt: McpRuntime): void {
             args.owner_id,
             args.key,
             args.value,
-            args.comment ?? null,
             rt.deps.auth.userId,
             args.side ?? null,
           );
-          const createdLink = result.created ? getLink(ndb, result.link_id) : null;
+          // Живое ребро — no-op: ни события, ни строки журнала, ни аудита
+          // (требование f9155d35; ревизия карточки 14.12.2026).
+          if (!result.created && !result.restored) return { result };
+          const createdLink = getLink(ndb, result.link_id);
           return {
             result,
             ...(createdLink === null
@@ -81,15 +87,15 @@ export function registerPropertiesTools(mcp: McpServer, rt: McpRuntime): void {
               action: 'etn.properties.add',
               targetType: args.owner_type,
               targetId: args.owner_id,
-              details: { key: args.key, value: args.value, comment: args.comment },
+              details: { key: args.key, value: args.value },
             },
           };
         });
         return {
           link_id: res.link_id,
           created: res.created,
+          restored: res.restored,
           request_id: String(extra.requestId),
-          ...(res.warnings.length > 0 ? { warnings: res.warnings } : {}),
         };
       }),
   );

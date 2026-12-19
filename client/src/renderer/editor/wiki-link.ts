@@ -43,7 +43,7 @@ import { createThoughtCloud } from '../lib/thought-cloud.js';
 import { openPopover, type PopoverAnchor } from '../lib/ui/popover.js';
 import { openStructuresThought } from '../screens/structures/structures.js';
 import { openPublicationInWorkspace, setActiveView } from '../screens/active-view.js';
-import { openChronicleDay, openChronicleThought } from '../screens/chronicle/chronicle.js';
+import { openChronicleDay, openChronicleThought } from '../lib/chronicle-nav.js';
 import { findTabForNetwork } from '../screens/tabs/tab-state.js';
 import { store } from '../state.js';
 import { dateSuggestOptions, isDatePrefix, withThoughtsSection } from './date-suggest.js';

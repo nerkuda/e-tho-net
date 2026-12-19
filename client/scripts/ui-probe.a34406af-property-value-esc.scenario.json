@@ -1,0 +1,297 @@
+{
+  "name": "a34406af-property-value-esc",
+  "description": "GUI-проба ошибки a34406af (сценарий de1c4f20, шаг 6): F2 на строке свойства из списка Alt+2 открывает правку значения; Esc отменяет без записи, возвращает прежнее значение и фокус на строку; Ctrl+Enter сохраняет и выходит с фокусом на строку; blur сохраняет как раньше. Проверяются и скалярное поле, и чип-редактор множественного свойства (F2 ведёт в его поле добавления). Данные засеиваются пробой: тип с двумя свойствами (text и multiple text), значения на HOME. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.a34406af-property-value-esc.scenario.json --server-language ru --out .tmp/a34406af/out.",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "seed-typed",
+      "probe": "(async () => { const nid='{{networkId}}'; const home='{{homeId}}'; const typeName='a34406af type'; let types=await window.etn.types.listThoughtTypes(nid); let type=types.find((t)=>t.name===typeName); if(!type) type=await window.etn.types.createThoughtType(nid,{name:typeName}); const specs=[['a34406af text','text',null,'baseline-a34406af'],['a34406af multi','text',{multiple:true},'one']]; const reg=await window.etn.propertyRegistry.list(nid); let bound=await window.etn.types.listTypeProperties(nid,'thought_type',type.id); for(const [name,vt,cfg,val] of specs){ let p=reg.find((r)=>r.name===name); if(!p) p=await window.etn.propertyRegistry.create(nid,{name,value_type:vt,...(cfg?{config:cfg}:{})}); if(!bound.some((b)=>b.property_id===p.id)){ await window.etn.types.createTypeProperty(nid,'thought_type',type.id,{property_id:p.id}); bound=await window.etn.types.listTypeProperties(nid,'thought_type',type.id); } await window.etn.properties.set(nid,'thought',home,name,val); } const th=await window.etn.thoughts.get(nid,home); if(th.type_id!==type.id) await window.etn.thoughts.update(nid,home,{type_id:type.id},th.version); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "home-visible",
+      "timeout": 30000,
+      "waitFor": "(() => { const el = document.querySelector('[data-id=\"{{homeId}}\"]'); return el !== null && el.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "open-home",
+      "click": "[data-id=\"{{homeId}}\"]"
+    },
+    {
+      "name": "editor-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input') !== null"
+    },
+    {
+      "name": "focus-title",
+      "probe": "(() => { const el=document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input'); if(el===null) return 'no-title'; el.focus(); return document.activeElement===el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "alt-2",
+      "key": "2",
+      "modifiers": [
+        "alt"
+      ]
+    },
+    {
+      "name": "props-ready",
+      "timeout": 30000,
+      "waitFor": "(() => { const names=[...document.querySelectorAll('.properties-type-body .prop-name-cell')].map((c)=>c.textContent ?? ''); return names.some((n)=>n.includes('a34406af text')) && names.some((n)=>n.includes('a34406af multi')); })()"
+    },
+    {
+      "name": "row-select",
+      "probe": "(() => { const rows=[...document.querySelectorAll('.properties-type-body tr')]; const row=rows.find((r)=>((r.querySelector('.prop-name-cell')?.textContent) ?? '').includes('a34406af text')); if(row===undefined) return 'no-row'; window.__row=row; const cell=row.querySelector('.prop-name-cell'); if(cell===null) return 'no-cell'; cell.click(); cell.focus(); const ok = document.activeElement===cell; return ok ? 'ok' : ('no-cell-focus:'+String(document.activeElement?.className ?? document.activeElement?.tagName ?? 'none')); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "f2",
+      "key": "F2"
+    },
+    {
+      "name": "value-focused",
+      "timeout": 5000,
+      "waitFor": "(() => { const a=document.activeElement; return a !== null && a.classList.contains('prop-editor') && window.__row?.contains(a) === true; })()"
+    },
+    {
+      "name": "escape-baseline",
+      "probe": "(() => { const input=document.activeElement; input.select(); return input.value; })()",
+      "expect": "baseline-a34406af"
+    },
+    {
+      "name": "type-dirty",
+      "text": "dirty-a34406af"
+    },
+    {
+      "name": "escape",
+      "key": "Escape"
+    },
+    {
+      "name": "escape-value",
+      "probe": "(() => window.__row?.querySelector('.prop-editor')?.value ?? null)()",
+      "expect": "baseline-a34406af"
+    },
+    {
+      "name": "escape-focus-row",
+      "probe": "(() => { const cell=window.__row?.querySelector('.prop-name-cell') ?? null; return cell !== null && document.activeElement === cell; })()",
+      "expect": true
+    },
+    {
+      "name": "escape-stored",
+      "api": {
+        "name": "stored",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}/properties",
+        "expression": "data.find((p) => p.property_name === 'a34406af text')?.value ?? null"
+      },
+      "expect": "baseline-a34406af"
+    },
+    {
+      "name": "ctrl-row-select",
+      "probe": "(() => { const cell=window.__row?.querySelector('.prop-name-cell') ?? null; if(cell===null) return 'no-cell'; cell.click(); cell.focus(); const ok = document.activeElement===cell; return ok ? 'ok' : ('no-cell-focus:'+String(document.activeElement?.className ?? document.activeElement?.tagName ?? 'none')); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "ctrl-f2",
+      "key": "F2"
+    },
+    {
+      "name": "ctrl-focused",
+      "timeout": 5000,
+      "waitFor": "(() => { const a=document.activeElement; return a !== null && a.classList.contains('prop-editor') && window.__row?.contains(a) === true; })()"
+    },
+    {
+      "name": "ctrl-select-all",
+      "probe": "(() => { const input=document.activeElement; if (input === null || typeof input.select !== 'function') return 'no-input'; input.select(); return input.value; })()",
+      "expect": "baseline-a34406af"
+    },
+    {
+      "name": "ctrl-type",
+      "text": "saved-a34406af"
+    },
+    {
+      "name": "ctrl-enter",
+      "key": "Enter",
+      "modifiers": [
+        "ctrl"
+      ]
+    },
+    {
+      "name": "ctrl-focus-row",
+      "probe": "(() => { const cell=window.__row?.querySelector('.prop-name-cell') ?? null; return cell !== null && document.activeElement === cell; })()",
+      "expect": true
+    },
+    {
+      "name": "ctrl-stored",
+      "timeout": 10000,
+      "waitFor": "(async () => { const props=await window.etn.properties.get('{{networkId}}','thought','{{homeId}}'); const p=props.find((v)=>v.property_name==='a34406af text'); return (p?.value ?? null) === 'saved-a34406af'; })()"
+    },
+    {
+      "name": "blur-row-select",
+      "probe": "(() => { const cell=window.__row?.querySelector('.prop-name-cell') ?? null; if(cell===null) return 'no-cell'; cell.click(); cell.focus(); const ok = document.activeElement===cell; return ok ? 'ok' : ('no-cell-focus:'+String(document.activeElement?.className ?? document.activeElement?.tagName ?? 'none')); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "blur-f2",
+      "key": "F2"
+    },
+    {
+      "name": "blur-focused",
+      "timeout": 5000,
+      "waitFor": "(() => { const a=document.activeElement; return a !== null && a.classList.contains('prop-editor') && window.__row?.contains(a) === true; })()"
+    },
+    {
+      "name": "blur-select-all",
+      "probe": "(() => { const input=document.activeElement; if (input === null || typeof input.select !== 'function') return 'no-input'; input.select(); return input.value; })()",
+      "expect": "saved-a34406af"
+    },
+    {
+      "name": "blur-type",
+      "text": "blur-a34406af"
+    },
+    {
+      "name": "blur-leave",
+      "probe": "(() => { const el=document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input'); if(el===null) return 'no-title'; el.focus(); return document.activeElement===el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "blur-stored",
+      "timeout": 10000,
+      "waitFor": "(async () => { const props=await window.etn.properties.get('{{networkId}}','thought','{{homeId}}'); const p=props.find((v)=>v.property_name==='a34406af text'); return (p?.value ?? null) === 'blur-a34406af'; })()"
+    },
+    {
+      "name": "multi-row-select",
+      "probe": "(() => { const rows=[...document.querySelectorAll('.properties-type-body tr')]; const row=rows.find((r)=>((r.querySelector('.prop-name-cell')?.textContent) ?? '').includes('a34406af multi')); if(row===undefined) return 'no-row'; window.__row=row; const cell=row.querySelector('.prop-name-cell'); if(cell===null) return 'no-cell'; cell.click(); cell.focus(); const ok = document.activeElement===cell; return ok ? 'ok' : ('no-cell-focus:'+String(document.activeElement?.className ?? document.activeElement?.tagName ?? 'none')); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "multi-f2",
+      "key": "F2"
+    },
+    {
+      "name": "multi-focused",
+      "timeout": 5000,
+      "waitFor": "(() => { const a=document.activeElement; return a !== null && a.classList.contains('value-chips-input') && window.__row?.contains(a) === true; })()"
+    },
+    {
+      "name": "multi-type",
+      "text": "draft-a34406af"
+    },
+    {
+      "name": "multi-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "multi-escape-draft",
+      "probe": "(() => window.__row?.querySelector('.value-chips-input')?.value ?? null)()",
+      "expect": ""
+    },
+    {
+      "name": "multi-escape-chips",
+      "probe": "(() => window.__row?.querySelectorAll('.cloud-profile-chip').length ?? -1)()",
+      "expect": 1
+    },
+    {
+      "name": "multi-escape-focus-row",
+      "probe": "(() => { const cell=window.__row?.querySelector('.prop-name-cell') ?? null; return cell !== null && document.activeElement === cell; })()",
+      "expect": true
+    },
+    {
+      "name": "multi-escape-stored",
+      "api": {
+        "name": "stored",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}/properties",
+        "expression": "data.find((p) => p.property_name === 'a34406af multi')?.value ?? null"
+      },
+      "expect": "one"
+    },
+    {
+      "name": "multi-blur-leave",
+      "probe": "(() => { const el=document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input'); if(el===null) return 'no-title'; el.focus(); return document.activeElement===el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "multi-blur-stored",
+      "timeout": 10000,
+      "waitFor": "(async () => { const props=await window.etn.properties.get('{{networkId}}','thought','{{homeId}}'); const p=props.find((v)=>v.property_name==='a34406af multi'); return (p?.value ?? null) === 'one'; })()"
+    },
+    {
+      "name": "multi-ctrl-row-select",
+      "probe": "(() => { const cell=window.__row?.querySelector('.prop-name-cell') ?? null; if(cell===null) return 'no-cell'; cell.click(); cell.focus(); const ok = document.activeElement===cell; return ok ? 'ok' : ('no-cell-focus:'+String(document.activeElement?.className ?? document.activeElement?.tagName ?? 'none')); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "multi-ctrl-f2",
+      "key": "F2"
+    },
+    {
+      "name": "multi-ctrl-focused",
+      "timeout": 5000,
+      "waitFor": "(() => { const a=document.activeElement; return a !== null && a.classList.contains('value-chips-input') && window.__row?.contains(a) === true; })()"
+    },
+    {
+      "name": "multi-ctrl-type",
+      "text": "two-a34406af"
+    },
+    {
+      "name": "multi-ctrl-enter",
+      "key": "Enter",
+      "modifiers": [
+        "ctrl"
+      ]
+    },
+    {
+      "name": "multi-ctrl-focus-row",
+      "probe": "(() => { const cell=window.__row?.querySelector('.prop-name-cell') ?? null; return cell !== null && document.activeElement === cell; })()",
+      "expect": true
+    },
+    {
+      "name": "multi-ctrl-chips",
+      "probe": "(() => window.__row?.querySelectorAll('.cloud-profile-chip').length ?? -1)()",
+      "expect": 2
+    },
+    {
+      "name": "multi-ctrl-stored",
+      "timeout": 10000,
+      "waitFor": "(async () => { const props=await window.etn.properties.get('{{networkId}}','thought','{{homeId}}'); const p=props.find((v)=>v.property_name==='a34406af multi'); return (p?.value ?? null) === 'one, two-a34406af'; })()"
+    }
+  ]
+}

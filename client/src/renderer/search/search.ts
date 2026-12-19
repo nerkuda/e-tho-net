@@ -77,7 +77,7 @@ import { div, el, errText, renderHtml, span } from '../lib/dom.js';
 import { operationError } from '../lib/ui/messages.js';
 import { etn } from '../lib/etn.js';
 import { isInsideDialog } from '../lib/dialog.js';
-import { binding, defineKeyContext, pushKeyContext } from '../lib/keymap.js';
+import { binding, defineKeyContext, onKeydownActivity, pushKeyContext } from '../lib/keymap.js';
 import { isInsidePopover } from '../lib/ui/popover.js';
 import { onPanelEnter, onPanelLevelChange } from '../lib/ui/panel-nav.js';
 import { isInsideSuggestDropdown } from '../lib/suggest-dropdown.js';
@@ -108,6 +108,14 @@ import { createDebouncedWriter } from '../lib/debounced-writer.js';
 import { menuAction, isInsideMenu, showMenuAt } from '../lib/menu.js';
 import { notice } from '../lib/notice.js';
 import { t } from '../lib/i18n.js';
+// Записи конструктора, запрещающие запрос (замечание проверки 2026-12-16 п.2:
+// у строки поиска нет футера с гейтом «Применить»).
+import {
+  blockingFilterIssues,
+  constructorFilterIssues,
+  filterIssueReason,
+  type FilterIssue,
+} from '../lib/filter-diagnostics.js';
 // Пользовательский текст неразрешённого токена — по `reason`, а не по
 // серверному `message` (ADR daab6ac4 §4); помощник общий с редактором отбора.
 import { tokenIssueMessage } from '../lib/token-issue-message.js';
@@ -123,6 +131,7 @@ import { isMapViewActive, store } from '../state.js';
 import { requireNetworkId } from '../app.js';
 import { iconButton, uiButton } from '../lib/ui/button.js';
 import { checkboxRow } from '../lib/ui/choice-row.js';
+import { wrapClearable } from '../lib/ui/field.js';
 
 /**
  * Настройки строки поиска карты (§3.2): критерии — общая модель конструктора
@@ -229,6 +238,120 @@ function resetSearchState(): void {
 }
 
 /**
+ * Крестик очистки строки поиска (0.17.2, задача `5e4b3ddb`): штатное поле с
+ * очисткой фасада `lib/ui/field.ts` (`wrapClearable`) — своего крестика и
+ * своих классов не заводим. У пустого поля кнопки нет. Клик и клавиатура
+ * (Tab до кнопки, Enter/Space на нативной кнопке) очищают значение, после
+ * чего в поле уходит событие `input` — тот же путь, что ручное стирание:
+ * debounce поиска и отрисовка подсказки идут существующим функционалом;
+ * фокус возвращается в поле.
+ *
+ * Обёртка вставляется в строку на прежнее место поля (перед воронкой):
+ * `wrapClearable` забирает поле внутрь себя, поэтому родителя и следующего
+ * брата запоминаем ДО обёртки.
+ */
+export function attachSearchClear(input: HTMLInputElement): HTMLElement {
+  const parent = input.parentElement;
+  const next = input.nextSibling;
+  const field = wrapClearable(input, () => {
+    input.value = '';
+    input.dispatchEvent(new Event('input'));
+    input.focus();
+  });
+  if (parent !== null) parent.insertBefore(field, next);
+  return field;
+}
+
+/** Снятие одноразовой защиты от эха свободного ввода (`null` — не взведена). */
+let freeInputEcho: (() => void) | null = null;
+
+/** Снимает защиту от эха; повторный вызов — no-op. */
+function clearFreeInputEcho(): void {
+  const release = freeInputEcho;
+  if (release === null) return;
+  freeInputEcho = null;
+  release();
+}
+
+/**
+ * Одноразовая защита от эха при свободном вводе (задача 06c04fd7, требование
+ * b2ac6837). Диспетчер гасит нативное событие `keydown` (`preventDefault`), но
+ * стенд `ui-probe` вслед за `keyDown` шлёт отдельный `char`, и тот вставляет
+ * ВТОРОЙ символ в уже сфокусированное поле. Защита гасит ровно такую вставку:
+ * `beforeinput` с тем же символом при неизменном значении поля. Настоящее
+ * следующее нажатие приходит с `keydown` — диспетчер уведомляет о нём
+ * (`onKeydownActivity`) и снимает защиту ДО вставки, поэтому второй такой же
+ * символ, набранный человеком, не теряется. Локальных `keydown`/`keyup` здесь
+ * нет — единственная точка перехвата клавиатуры остаётся в диспетчере
+ * (ADR b420b08c, сторож `guard-keymap-single-point`).
+ */
+function armFreeInputEcho(input: HTMLInputElement, text: string): void {
+  clearFreeInputEcho();
+  const onBeforeInput = (event: Event): void => {
+    const inputEvent = event as InputEvent;
+    // Эхо — только вставка того же символа в неизменённое поле; вставка из
+    // буфера и замена выделения проходят штатно.
+    if (inputEvent.inputType === 'insertText' && inputEvent.data === text && input.value === text) {
+      inputEvent.preventDefault();
+    }
+    clearFreeInputEcho();
+  };
+  const onBlur = (): void => clearFreeInputEcho();
+  const releaseKeydown = onKeydownActivity(() => clearFreeInputEcho());
+  input.addEventListener('beforeinput', onBeforeInput, { capture: true, once: true });
+  input.addEventListener('blur', onBlur);
+  freeInputEcho = () => {
+    input.removeEventListener('beforeinput', onBeforeInput, { capture: true });
+    input.removeEventListener('blur', onBlur);
+    releaseKeydown();
+  };
+}
+
+/**
+ * Свободный ввод на карте (задача 06c04fd7, требование b2ac6837, ADR
+ * eb39f13f): печатное нажатие вне полей ввода и открытых слоёв открывает
+ * строку поиска вида «Карта мыслей» и начинает НОВЫЙ запрос — прежнее
+ * значение заменяется нажатым символом, дальше работает существующий поиск
+ * (`input` → debounce → панель/подсказка). Возвращает `false`, если строка
+ * поиска не смонтирована или пришёл не одиночный символ.
+ *
+ * `restored = true` — свободный ввод не должен быть затёрт восстановлением
+ * сохранённого запроса: фокус поля зовёт `restoreState`, только пока флаг не
+ * поднят (см. `mountSearch`).
+ */
+export function typeIntoSearch(text: string): boolean {
+  if (chrome === null) return false;
+  if (text.length !== 1) return false;
+  if (searchTimer !== null) {
+    window.clearTimeout(searchTimer);
+    searchTimer = null;
+  }
+  restored = true;
+  cursor = null;
+  lastSelectedKey = null;
+  const { input, host } = chrome;
+  writeFreeInput(input, text);
+  host.classList.remove('hidden');
+  input.focus();
+  return true;
+}
+
+/**
+ * Запись свободного ввода в поле: одноразовая защита от эха, значение, каретка
+ * в конец и событие `input` — существующий путь поиска (debounce, подсказка,
+ * панель). Отделено от {@link typeIntoSearch}, чтобы «ровно один символ» можно
+ * было проверить на поле без монтажа всей панели (тест `free-input-search`).
+ */
+function writeFreeInput(input: HTMLInputElement, text: string): void {
+  armFreeInputEcho(input, text);
+  input.value = text;
+  if (typeof input.setSelectionRange === 'function') {
+    input.setSelectionRange(text.length, text.length);
+  }
+  input.dispatchEvent(new Event('input'));
+}
+
+/**
  * Mounts the search panel (called from the workspace builder). The panel holds
  * the results zone plus the toggleable settings zone; the funnel toggle sits in
  * the panel's top corner (the old toolbar gear is gone, задача a3247f84).
@@ -240,6 +363,9 @@ export function mountSearch(next: SearchChrome): () => void {
   chrome = next;
 
   const { host, input } = next;
+  // Поле получает крестик очистки до разметки панели: обёртка становится
+  // flex-ребёнком строки (ширину поля держит CSS строки), `input` живёт внутри.
+  const searchField = attachSearchClear(input);
   const fieldContextId = `search-field-${(searchContextSeq += 1)}`;
   const panelContextId = `search-panel-${(searchContextSeq += 1)}`;
   host.replaceChildren();
@@ -319,6 +445,17 @@ export function mountSearch(next: SearchChrome): () => void {
     if (searchTimer !== null) window.clearTimeout(searchTimer);
     searchTimer = window.setTimeout(() => void run(), 250);
   });
+  // Уход из строки до срабатывания поиска не должен терять ввод (ошибка
+  // b48d4737, класс ceb98de2): сброс модуля при пересборке workspace снимает
+  // `searchTimer`, а `run()` — единственный вызывающий `persistState()`. Поэтому
+  // по уходу фокуса сохраняем набранное сразу: отложенная запись фиксирует сеть
+  // и payload в момент планирования и переживает смену вкладки (ошибка 438092f6).
+  input.addEventListener('blur', () => {
+    if (searchTimer === null) return;
+    window.clearTimeout(searchTimer);
+    searchTimer = null;
+    persistState();
+  });
   // Уход по F6/Shift+F6 в соседнюю панель закрывает панель поиска — она не
   // должна оставаться открытой над чужим местом работы (решение заказчика
   // 2026-11-28, задача 02a99e32). Слушаем именно ПЕРЕХОД панелей, а не уход
@@ -330,7 +467,9 @@ export function mountSearch(next: SearchChrome): () => void {
   // закрытием не считается — иначе панель гасла бы в момент, когда её выбрали
   // клавиатурой. Уход из зоны настроек тоже ловится: слушатель смотрит на весь
   // хост, а не на строку ввода.
-  const searchRow = input.parentElement;
+  // Поле обёрнуто крестиком очистки (`searchField`), поэтому «родитель поля» —
+  // обёртка: границу строки ищем её классом, запасной вариант — родитель.
+  const searchRow = input.closest('.search-row') ?? input.parentElement;
   const stopPanelEnter = onPanelEnter(() => {
     const active = document.activeElement;
     // Фокус в строке поиска или в самой панели (зона настроек) — не уход:
@@ -448,7 +587,9 @@ export function mountSearch(next: SearchChrome): () => void {
     if (
       !searchPanelClosesOnTap({
         // Панель и её поле поиска (поле живёт в строке L18, вне хоста панели).
-        insidePanel: host.contains(target) || input.contains(target),
+        // Обёртка поля включает крестик очистки: клик по нему — не «клик вне»
+        // и панель с результатами не закрывает (задача `5e4b3ddb`).
+        insidePanel: host.contains(target) || searchField.contains(target),
         insideSuggest: isInsideSuggestDropdown(target),
         insideDialog: isInsideDialog(target),
         // Списки выбора редактора отбора (и прочие панели `lib/ui`) порталятся в
@@ -574,18 +715,35 @@ function persistSettingsOpen(): void {
     .catch(() => undefined);
 }
 
-/** Anchors the drop panel: left edge under the search input, below its row. */
+/**
+ * Anchors the drop panel: under the search row, across the WHOLE canvas — the
+ * panel is an absolute child of the canvas container (задача 4c1d1fa6, ADR
+ * d5430278), its left/right edges come from CSS (`left: 0; right: 0`), so JS
+ * sets only `top` (the row's bottom + 6px). Прежний отсчёт `left` от корня
+ * рабочей области выпускал панель за холст и на редактор.
+ */
 function positionPanel(): void {
   if (chrome === null) return;
   const root = chrome.host.parentElement;
   if (root === null) return;
   const rootRect = root.getBoundingClientRect();
-  const inputRect = chrome.input.getBoundingClientRect();
   // The input lives in the map-view search row (L18), not in the toolbar.
-  const row = chrome.input.parentElement;
+  // Поле обёрнуто крестиком очистки, поэтому строку ищем классом; запасной
+  // вариант — родитель (у голого поля в тестах это и есть строка/обёртка).
+  const row = chrome.input.closest('.search-row') ?? chrome.input.parentElement;
   if (row === null) return;
-  chrome.host.style.left = `${Math.max(0, inputRect.left - rootRect.left)}px`;
   chrome.host.style.top = `${row.getBoundingClientRect().bottom - rootRect.top + 6}px`;
+}
+
+/**
+ * Видима ли выпадающая панель результатов. Новый API (задача 4c1d1fa6,
+ * требование 5): по нему кнопка-воронка фильтра типов связей отличает
+ * «клик закрывает панель» от «клик открывает диалог». Панель и поле живут в
+ * одном модуле, поэтому предикат — единственный источник истины о видимости;
+ * второго локального флага политика закрытия не заводит.
+ */
+export function isSearchPanelVisible(): boolean {
+  return chrome !== null && !chrome.host.classList.contains('hidden');
 }
 
 /** Hides the drop panel (query, results and the selected row are kept). */
@@ -734,6 +892,16 @@ async function restoreState(): Promise<void> {
     const parsed = JSON.parse(raw) as { q?: unknown; options?: unknown };
     if (typeof parsed.q === 'string' && chrome !== null) {
       chrome.input.value = parsed.q;
+      // Крестик очистки (`wrapClearable`) пересчитывает видимость по событию
+      // `input`: после восстановления сохранённого запроса кнопка обязана
+      // показаться сразу, а не после первого нажатия клавиши (задача
+      // `5e4b3ddb`). Debounce, поставленный этим событием, снимаем — поиск
+      // ниже запускается сразу, как и прежде.
+      chrome.input.dispatchEvent(new Event('input'));
+      if (searchTimer !== null) {
+        window.clearTimeout(searchTimer);
+        searchTimer = null;
+      }
     }
     if (typeof parsed.options === 'object' && parsed.options !== null) {
       options = parseSearchCriteria(parsed.options);
@@ -832,6 +1000,19 @@ async function run(): Promise<void> {
   const idQuery = parseThoughtIdLookupQuery(q);
   if (idQuery !== null) {
     await runById(networkId, idQuery);
+    return;
+  }
+  // Блокирующая запись конструктора (пустой набор типов связей режима
+  // «в иерархии по выбранным типам»): запрос НЕ уходит — сервер отверг бы его
+  // формой (422). У строки поиска нет футера с гейтом «Применить»
+  // (замечание проверки 2026-12-16 п.2), поэтому гейт стоит здесь, а
+  // пользователь видит диагностику в результатах.
+  const blocking = blockingFilterIssues(constructorFilterIssues(options.tree ?? null));
+  if (blocking.length > 0) {
+    if (resultsBox !== null) {
+      clearResults(resultsBox);
+      renderBlockingFilterDiagnostics(resultsBox, blocking);
+    }
     return;
   }
   const scopes = scopesFor(options);
@@ -1098,6 +1279,21 @@ function renderUnresolvedDiagnostics(
   block.append(el('p', 'search-diagnostic-warning', t('search.unresolvedTokens')));
   for (const issue of issues) {
     block.append(el('div', 'search-diagnostic-item', tokenIssueMessage(issue.token, issue.reason)));
+  }
+  box.append(block);
+}
+
+/**
+ * Блокирующие записи конструктора в результатах поиска (замечание проверки
+ * 2026-12-16 п.2: у строки поиска нет футера): запрос не ушёл, пользователь
+ * видит причину вместо серверной ошибки. Текст — общий `filterIssueReason`
+ * (сообщение ядра, снапшот имени, дата удаления), как в строках и футере
+ * редактора; серверное `message` токен-диагностики сюда не попадает.
+ */
+function renderBlockingFilterDiagnostics(box: Element, issues: readonly FilterIssue[]): void {
+  const block = div('search-diagnostics');
+  for (const issue of issues) {
+    block.append(el('p', 'search-diagnostic-warning', filterIssueReason(issue)));
   }
   box.append(block);
 }
@@ -1644,4 +1840,6 @@ export const searchInternals = {
   nextNavIndex,
   openLinkHit,
   openRecordTarget,
+  /** Запись свободного ввода и одноразовая защита от эха (задача 06c04fd7). */
+  writeFreeInput,
 };

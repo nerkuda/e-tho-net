@@ -25,19 +25,29 @@ import type {
   LinkType,
   McpLinkTypeCompactEntry,
   McpLinkTypeEntry,
+  McpPropertyEntry,
+  McpPropertyListEntry,
   McpThoughtTypeCompactEntry,
   McpThoughtTypeEntry,
   McpTypesGetResult,
   McpTypesListMeta,
   McpTypesListResult,
   McpTypesListTruncationReason,
+  NetworkProperty,
   PropertyConfig,
   ThoughtType,
 } from '@etn/shared';
 import type { NetworkDb } from '../../db/network-db.js';
 import { getThoughtOrThrow } from '../../domain/thought-service.js';
 import { TypesGet, TypesList } from '../../contracts.js';
-import { isStructuralLinkProperty, listEffectiveTypeProperties } from '../../domain/property-service.js';
+import {
+  findNetworkPropertiesByName,
+  getNetworkProperty,
+  isStructuralLinkProperty,
+  linkPropertyPairNames,
+  listEffectiveTypeProperties,
+  listNetworkProperties,
+} from '../../domain/property-service.js';
 import { collectSubtreeTypes } from '../../domain/search-service.js';
 import { shrinkTypesListToBudget, type TypesListBudgetPayload } from '../types-list-budget.js';
 import { sanitizeIcon } from '../catalogs.js';
@@ -174,6 +184,119 @@ function buildLinkTypeCompactEntry(t: LinkType, usageCount?: number): McpLinkTyp
 }
 
 /**
+ * Имена обеих сторон свойства-связи для строки витрины (0.17.2, задача
+ * 1b8c9b7e): в реестре хранится одно имя (каноническая сторона), пару даёт
+ * тип связи. Структурное свойство и скаляр пары не имеют — `null`.
+ */
+function propertyPairNames(
+  ndb: NetworkDb,
+  property: NetworkProperty,
+): { name_forward: string; name_reverse: string; symmetric: boolean } | null {
+  return property.value_type === 'link' ? linkPropertyPairNames(ndb, property.config) : null;
+}
+
+/**
+ * Строка витрины свойств `etn.types.list { scope: "properties" }` (0.17.2,
+ * задача 1b8c9b7e, требование 8e9a7114): скаляр — `{id, name, value_type}`;
+ * свойство-связь добавляет `name_forward`/`name_reverse` и `symmetric`.
+ * `compact: false` добавляет `description` — описание РЕЕСТРА (стандарт
+ * 57b8928a: одно описание на пару имён; переопределения на привязках типа его
+ * не подменяют). `config` в витрину не входит — это карточка одного свойства.
+ */
+function buildPropertyListEntry(
+  ndb: NetworkDb,
+  property: NetworkProperty,
+  withDescription: boolean,
+): McpPropertyListEntry {
+  const entry: McpPropertyListEntry = {
+    id: property.id,
+    name: property.name,
+    value_type: property.value_type,
+  };
+  if (property.value_type === 'link') {
+    const pair = propertyPairNames(ndb, property);
+    entry.name_forward = pair?.name_forward ?? null;
+    entry.name_reverse = pair?.name_reverse ?? null;
+    entry.symmetric = pair?.symmetric ?? false;
+  }
+  if (withDescription) entry.description = property.description;
+  return entry;
+}
+
+/**
+ * Одно свойство реестра целиком — `etn.types.get { scope: "properties" }`
+ * (0.17.2, задача 1b8c9b7e, требование 077ae79e): у скалярного свойства
+ * `name_forward`/`name_reverse` — `null`, `symmetric` — `false`; `description` —
+ * полный текст, `config` — конфигурация реестра.
+ */
+function buildPropertyEntry(ndb: NetworkDb, property: NetworkProperty): McpPropertyEntry {
+  const pair = propertyPairNames(ndb, property);
+  return {
+    id: property.id,
+    name: property.name,
+    value_type: property.value_type,
+    name_forward: pair?.name_forward ?? null,
+    name_reverse: pair?.name_reverse ?? null,
+    symmetric: pair?.symmetric ?? false,
+    description: property.description,
+    config: property.config,
+  };
+}
+
+/** Кандидат `details.candidates` при совпадении имени у РАЗНЫХ свойств. */
+function propertyCandidate(
+  ndb: NetworkDb,
+  property: NetworkProperty,
+): Record<string, unknown> {
+  const pair = propertyPairNames(ndb, property);
+  return {
+    id: property.id,
+    name: property.name,
+    ...(pair === null
+      ? {}
+      : { name_forward: pair.name_forward, name_reverse: pair.name_reverse }),
+  };
+}
+
+/**
+ * `etn.types.get { scope: "properties" }` — одно свойство реестра целиком
+ * (0.17.2, задача 1b8c9b7e, требование 077ae79e). `name` принимает имя ЛЮБОЙ
+ * стороны пары свойства-связи (требование 4c9ed45a); совпадений нет —
+ * `NOT_FOUND`, одно имя у РАЗНЫХ свойств — `VALIDATION_ERROR` с кандидатами.
+ */
+function getPropertyForGet(
+  ndb: NetworkDb,
+  args: { id?: string; name?: string },
+): McpPropertyEntry {
+  if (args.id !== undefined) {
+    const property = getNetworkProperty(ndb, args.id);
+    if (property === null) {
+      throw new EtnError('NOT_FOUND', `property ${args.id} not found`, {
+        field: 'id',
+        id: args.id,
+      });
+    }
+    return buildPropertyEntry(ndb, property);
+  }
+  const name = args.name!;
+  const matches = findNetworkPropertiesByName(ndb, name);
+  if (matches.length === 0) {
+    throw new EtnError('NOT_FOUND', `property "${name}" not found`, {
+      field: 'name',
+      name,
+    });
+  }
+  if (matches.length > 1) {
+    throw new EtnError('VALIDATION_ERROR', `property name "${name}" is ambiguous`, {
+      field: 'name',
+      name,
+      candidates: matches.map((property) => propertyCandidate(ndb, property)),
+    });
+  }
+  return buildPropertyEntry(ndb, matches[0]!);
+}
+
+/**
  * Фильтр `keywords` мини-синтаксиса §6.10 (задача 17ff4619): слова через
  * пробел — AND, `*` — подстановка, `-слово` — исключение, регистронезависимо.
  * Матчер — общий `keywordMatchesText` (`@etn/shared`); запрос из одних
@@ -191,30 +314,219 @@ function paginateTypes<T>(rows: T[], offset: number, limit: number | undefined):
   return rows.slice(offset, limit === undefined ? rows.length : offset + limit);
 }
 
+/** Параметры витрины свойств, влияющие на страницу и `meta`. */
+interface PropertiesShowcaseArgs {
+  limit?: number;
+  offset?: number;
+  max_chars?: number;
+  keywords?: string;
+  compact?: boolean;
+}
+
+/** `meta` включается любым из новых/пагинационных параметров (задача 17ff4619). */
+function wantsTypesListMeta(args: PropertiesShowcaseArgs): boolean {
+  return (
+    args.limit !== undefined ||
+    args.offset !== undefined ||
+    args.max_chars !== undefined ||
+    args.keywords !== undefined ||
+    args.compact !== undefined
+  );
+}
+
+/**
+ * Витрина свойств — `etn.types.list { scope: "properties" }` (0.17.2, задача
+ * 1b8c9b7e, требование 8e9a7114). Отдаёт реестр свойств сети ВМЕСТО каталогов
+ * типов: по умолчанию компактные строки, `compact: false` добавляет описание.
+ * `keywords` фильтрует по именам ОБЕИХ сторон свойства-связи; `limit`/`offset`
+ * и `meta` — как у каталогов (`properties_total`/`properties_returned`).
+ */
+function buildPropertiesShowcase(
+  ndb: NetworkDb,
+  args: PropertiesShowcaseArgs,
+): McpTypesListResult {
+  const keywords = args.keywords;
+  const filtered = listNetworkProperties(ndb).filter((property) => {
+    if (keywords === undefined) return true;
+    const pair = propertyPairNames(ndb, property);
+    const names = pair === null ? [property.name] : [pair.name_forward, pair.name_reverse];
+    return matchesTypeKeywords(keywords, names);
+  });
+
+  const offset = args.offset ?? 0;
+  const limit = args.limit;
+  // Требование 8e9a7114: витрина по умолчанию КОМПАКТНАЯ; описание добавляет
+  // только явный `compact: false` (у каталогов типов умолчание обратное —
+  // там `compact: true` выбирает короткую запись).
+  const withDescription = args.compact === false;
+  const entries = paginateTypes(filtered, offset, limit).map((property) =>
+    buildPropertyListEntry(ndb, property, withDescription),
+  );
+
+  const payload: McpTypesListResult = { properties: entries };
+
+  // `meta` строится одной функцией: при `max_chars` он входит в измеряемый
+  // текст, поэтому `properties_returned`/`has_more`/`next_offset` обязаны
+  // совпадать с текущим хвостом на каждом шаге обрезки (0.17.2, проверка
+  // cec11411).
+  const buildMeta = (
+    current: McpPropertyListEntry[],
+    truncated: boolean,
+    reason: McpTypesListTruncationReason | null,
+    originalChars: number | undefined,
+    finalChars: number | undefined,
+  ): McpTypesListMeta => {
+    const delivered = current.length;
+    const hasMore = offset + delivered < filtered.length;
+    return {
+      truncated,
+      reason,
+      properties_total: filtered.length,
+      properties_returned: delivered,
+      ...(args.limit !== undefined ? { limit: args.limit } : {}),
+      ...(args.offset !== undefined ? { offset: args.offset } : {}),
+      ...(args.keywords !== undefined ? { keywords: args.keywords } : {}),
+      ...(args.compact !== undefined ? { compact: args.compact } : {}),
+      has_more: hasMore,
+      next_offset: hasMore ? offset + delivered : null,
+      ...(args.max_chars === undefined
+        ? {}
+        : {
+            max_chars: args.max_chars,
+            original_chars: originalChars,
+            final_chars: finalChars,
+          }),
+    } satisfies McpTypesListMeta;
+  };
+
+  // `max_chars` в витрине свойств — «honest»-бюджет ФАКТИЧЕСКОГО MCP-текста
+  // (0.17.2, проверка cec11411): `runTool` отдаёт payload как pretty-JSON,
+  // поэтому мерим `JSON.stringify(payload, null, 2)` ВМЕСТЕ с `meta` (он
+  // присутствует при `max_chars`). `original_chars` — длина ответа ДО обрезки
+  // со своим `meta`; её тоже доводим до неподвижной точки (задача a036004d),
+  // иначе заглушка-разрядность завышает замер. Числа `original_chars`/
+  // `final_chars` в пробном `meta` внутри `measure` — заглушки той же
+  // разрядности, что и потолок (на решение об обрезке не влияют: точные
+  // значения доводятся ниже).
+  let truncated = false;
+  let reason: McpTypesListTruncationReason | null = null;
+  let originalChars: number | undefined;
+  let finalChars: number | undefined;
+  if (args.max_chars !== undefined) {
+    const maxChars = args.max_chars;
+    // Длина полного (необрезанного) ответа: `meta` входит в измеряемый текст,
+    // поэтому значение ищется неподвижной точкой.
+    const measureFullPage = (): number => {
+      let length = 0;
+      for (let i = 0; i < 8; i += 1) {
+        const measured = JSON.stringify(
+          {
+            ...payload,
+            meta: buildMeta(payload.properties ?? [], false, null, length, length),
+          },
+          null,
+          2,
+        ).length;
+        if (measured === length) return measured;
+        length = measured;
+      }
+      return length;
+    };
+    originalChars = measureFullPage();
+    const measure = (candidate: TypesListBudgetPayload): number =>
+      JSON.stringify(
+        {
+          ...candidate,
+          meta: buildMeta(
+            (candidate.properties ?? []) as unknown as McpPropertyListEntry[],
+            true,
+            'max_chars_preview',
+            maxChars,
+            maxChars,
+          ),
+        },
+        null,
+        2,
+      ).length;
+    const result = shrinkTypesListToBudget(payload as unknown as TypesListBudgetPayload, {
+      max_chars: maxChars,
+      measure,
+    });
+    truncated = result.truncated;
+    reason = result.reason;
+    finalChars = result.final_chars;
+  }
+
+  if (wantsTypesListMeta(args)) {
+    // `final_chars` — длина ИТОГОВОГО текста с `meta` (honest), а не размер
+    // компактного payload до него. Доводим до неподвижной точки: значение
+    // само входит в текст, и его разрядность меняет длину. Без `max_chars`
+    // бюджетных полей в `meta` нет (как у каталогов) — доводить нечего.
+    const syncMeta = (): number => {
+      payload.meta = buildMeta(
+        payload.properties ?? [],
+        truncated,
+        reason,
+        originalChars,
+        finalChars,
+      );
+      let length = JSON.stringify(payload, null, 2).length;
+      if (args.max_chars !== undefined) {
+        for (let i = 0; i < 6 && payload.meta.final_chars !== length; i += 1) {
+          payload.meta.final_chars = length;
+          length = JSON.stringify(payload, null, 2).length;
+        }
+        finalChars = length;
+      }
+      return length;
+    };
+
+    let length = syncMeta();
+    // Страховка от недоучёта заглушки `original_chars`: если реальный текст
+    // всё же выше потолка, выбрасываем хвост и пересобираем `meta`.
+    while (
+      args.max_chars !== undefined &&
+      length > args.max_chars &&
+      (payload.properties?.length ?? 0) > 0
+    ) {
+      payload.properties!.pop();
+      truncated = true;
+      reason = 'max_chars_items';
+      length = syncMeta();
+    }
+  }
+  return payload;
+}
+
 export function registerTypesListTool(mcp: McpServer, rt: McpRuntime): void {
   mcp.registerTool(
     'etn.types.list',
     {
       title: 'Type catalogue',
       description:
-        'Thought and link type catalogues: hierarchy (`parent_id`/`is_root`), AI description, ' +
-        'effective properties (own + inherited: `key`, `value_type`, `required`, `config`, ' +
-        '`default_value`, `property_id`), `views[]`; texts — with expanded transclusions. For ' +
-        'ONE type use `etn.types.get` — do not download the whole catalogue. `keywords` — by ' +
-        'type names (thoughts — `name`; links — both sides) in the §6.10 mini-syntax (AND, `*`, ' +
-        '`-word`, case-insensitive) BEFORE `limit`/`offset`; totals — by the filter. `compact` — only ' +
-        '`id`, names, `parent_id`, `is_root`, `usage_count` (with `in_subtree_of`). `scope` — ' +
-        'the catalogue; `in_subtree_of`(+`max_depth`) — subtree types with `usage_count`; `limit`/`offset` ' +
-        '(1..500 / ≥0) paginate each catalogue separately; `max_chars` (≥1000) — a soft ceiling. ' +
-        'Any of `limit`/`offset`/`max_chars`/`keywords`/`compact` enables `meta`: `truncated`, ' +
-        '`reason`, totals, `has_more`, `next_offset` (`null` — everything returned; `has_more` without a shift ' +
-        'of `next_offset` — the page did not fit `max_chars`).',
+        'Thought and link type catalogues: hierarchy, AI description, effective properties, `views[]`; ' +
+        'texts with expanded transclusions. `keywords` — §6.10 over type names; `compact` — `id`, names, ' +
+        '`parent_id`, `is_root`, `usage_count`; `in_subtree_of`(+`max_depth`) — subtree types; ' +
+        '`limit`/`offset` (1..500 / ≥0) paginate each catalogue; `max_chars` (≥1000) — a soft ceiling. ' +
+        'These enable `meta`: `truncated`, `reason`, totals, `has_more`, `next_offset` (details — ' +
+        '`etn.guide { topic: "types.list" }`). For ONE type use `etn.types.get`. `scope: "properties"` — ' +
+        'the network property registry instead of catalogues: compact rows `{id, name, value_type}`; a link ' +
+        'property adds `name_forward`, `name_reverse`, `symmetric`; `compact: false` adds `description`; ' +
+        '`keywords` matches both names; `in_subtree_of`/`max_depth` are rejected.',
       inputSchema: TypesList.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.types.list'],
     },
     (args) =>
       runTool(async () => {
         const ndb = openMemberNetwork(rt, args.network_id);
+        const scope = args.scope ?? 'all';
+        // 0.17.2 (задача 1b8c9b7e, требование 8e9a7114): `properties` —
+        // витрина реестра свойств ВМЕСТО каталогов типов. `in_subtree_of` и
+        // `max_depth` к свойствам не применяются — контракт отвергает их
+        // ошибкой валидации ещё до обработчика.
+        if (scope === 'properties') {
+          return buildPropertiesShowcase(ndb, args);
+        }
         // Требование 39e30070, блок «Scope описаний типов» (ТП2, задача bcfc7eb7):
         // тексты типов, отдаваемые MCP (`description`, `comment_template_md`),
         // разворачиваются так же, как body_md комментариев — маркеры ADR 85a7a01e.
@@ -262,7 +574,6 @@ export function registerTypesListTool(mcp: McpServer, rt: McpRuntime): void {
         const offset = args.offset ?? 0;
         const limit = args.limit;
         const compact = args.compact === true;
-        const scope = args.scope ?? 'all';
         const includesThoughts = scope !== 'links';
         const includesLinks = scope !== 'thoughts';
 
@@ -350,13 +661,7 @@ export function registerTypesListTool(mcp: McpServer, rt: McpRuntime): void {
         if (linksRemaining) nextOffsets.push(offset + deliveredLinks);
         const nextOffset = hasMore ? Math.min(...nextOffsets) : null;
 
-        const wantsMeta =
-          args.limit !== undefined ||
-          args.offset !== undefined ||
-          args.max_chars !== undefined ||
-          args.keywords !== undefined ||
-          args.compact !== undefined;
-        if (wantsMeta) {
+        if (wantsTypesListMeta(args)) {
           payload.meta = {
             truncated,
             reason,
@@ -441,22 +746,29 @@ export function registerTypesGetTool(mcp: McpServer, rt: McpRuntime): void {
     {
       title: 'Type by name or id',
       description:
-        'One type by `id` XOR `name` — instead of the whole catalogue. `scope` — the search catalogue ' +
-        '(`thoughts`/`links`/`all`, default `all`); a thought name — by `name`, a link — by `name_forward` ' +
-        'OR `name_reverse` (case-insensitive). Several matches in one catalogue → ' +
-        '`VALIDATION_ERROR` with `details.candidates`; matches in different catalogues with `all` — not ' +
-        'an ambiguity, both are returned; none — `NOT_FOUND`. The record shape — as in ' +
-        '`etn.types.list` (transclusions, `comment_template_md`, `icon`, effective properties, ' +
-        '`views[]`, `structural_properties_note`), without `usage_count`.',
+        'One type by `id` XOR `name` — instead of the whole catalogue; record as in `etn.types.list`, ' +
+        'without `usage_count` (fields and `max_chars` — `etn.guide { topic: "types.list" }`). `scope` — ' +
+        'the search catalogue (`thoughts`/`links`/`all`, default `all`); a thought name — by `name`, a link — ' +
+        'by `name_forward` OR `name_reverse` (case-insensitive). Several matches in one catalogue → ' +
+        '`VALIDATION_ERROR` with `details.candidates`; matches in different catalogues with `all` are both ' +
+        'returned; none — `NOT_FOUND`. `scope: "properties"` — one property by `id` XOR `name` (either side ' +
+        'of a link pair) with `description`, `config`, `symmetric`; unknown — `NOT_FOUND`; one name on ' +
+        'different properties — `VALIDATION_ERROR` with `details.candidates`.',
       inputSchema: TypesGet.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.types.get'],
     },
     (args) =>
       runTool(async () => {
         const ndb = openMemberNetwork(rt, args.network_id);
+        const scope = args.scope ?? 'all';
+        // 0.17.2 (задача 1b8c9b7e, требование 077ae79e): `properties` —
+        // режим реестра свойств; `all` свойства НЕ ищет (совпадение имени
+        // свойства с именем типа в `all` неоднозначностью не считается).
+        if (scope === 'properties') {
+          return getPropertyForGet(ndb, args);
+        }
         const expand = createBodyExpander(ndb);
         const expandText: ExpandText = (text) => (text === null ? null : expand(text));
-        const scope = args.scope ?? 'all';
         const includesThoughts = scope !== 'links';
         const includesLinks = scope !== 'thoughts';
 

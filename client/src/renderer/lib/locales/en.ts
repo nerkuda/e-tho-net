@@ -42,6 +42,8 @@ export const en = {
   'actions.searchShortcut': 'Search… (%1)',
   /** Пометить сущность на удаление (в корзину). */
   'actions.delete': 'Delete',
+  /** Edit an existing entity (generic menu action). */
+  'actions.edit': 'Edit',
   /** Окончательное удаление (минуя корзину). */
   'actions.deleteForever': 'Delete permanently',
   'actions.toTrash': 'Move to basket',
@@ -143,6 +145,8 @@ export const en = {
   'action.panel.jump.feed': 'Go to the record feed',
   /** Action name "jump to the map search" (Ctrl+Shift+F). */
   'action.panel.jump.search': 'Go to the map search',
+  /** Action name "free typing on the map" — a printable key starts a query (task 06c04fd7). */
+  'action.map.freeInput': 'Start search with the typed character',
   /** Action name "jump to the filters" (Ctrl+Shift+O). */
   'action.panel.jump.filters': 'Go to the filters',
   /** Action name "go to the comment" (Ctrl+Shift+M, task fd1ed139). */
@@ -187,6 +191,8 @@ export const en = {
   'action.scope.publicationTitle': 'Publication title',
   /** "Task row" action scope name (task row editing in text). */
   'action.scope.taskRow': 'Task row',
+  /** "Property value" action scope name (value editing in the properties table). */
+  'action.scope.propertyValue': 'Property value',
   /** Action name "save the thought title" (Ctrl+Enter). */
   'action.thoughtTitle.save': 'Save title',
   /** Action name "cancel the thought title edit" (Esc). */
@@ -203,6 +209,10 @@ export const en = {
   'action.taskRow.save': 'Save task row',
   /** Action name "cancel the task row edit" (Esc). */
   'action.taskRow.cancel': 'Cancel task row edit',
+  /** Action name "save the property value" (Ctrl+Enter). */
+  'action.propertyValue.save': 'Save property value',
+  /** Action name "cancel the property value edit" (Esc). */
+  'action.propertyValue.cancel': 'Cancel property value edit',
 
   // -- Action registry: dispatcher-backed mechanics (task 103d39f5) -------
   /** "Dialog" action scope name (modal dialog frame keyboard). */
@@ -295,10 +305,8 @@ export const en = {
   'action.canvas.tab.prev': 'Previous element',
   'action.canvas.focusCursor': 'Focus cursor',
   'action.canvas.open': 'Open',
-  'action.canvas.reorderPrev': 'Move earlier',
-  'action.canvas.reorderPrev.meta': 'Move earlier',
-  'action.canvas.reorderNext': 'Move later',
-  'action.canvas.reorderNext.meta': 'Move later',
+  'action.canvas.reorderPrev': 'Move left',
+  'action.canvas.reorderNext': 'Move right',
   'action.canvas.up': 'Up',
   'action.canvas.down': 'Down',
   'action.canvas.left': 'Left',
@@ -369,6 +377,7 @@ export const en = {
   'action.list.home.global': 'First in list',
   'action.list.end.global': 'Last in list',
   'action.list.activate': 'Select',
+  'action.list.activate.space': 'Select',
   'action.list.tab': 'Next element',
   'action.list.tab.prev': 'Previous element',
   'action.list.escape': 'Leave',
@@ -385,6 +394,7 @@ export const en = {
   'action.listSearch.enter': 'Select',
   'action.listSearch.collapse': 'Collapse',
   'action.listSearch.expand': 'Expand',
+  'action.listSearch.menu': 'Row menu',
   'action.splitter.commit': 'Confirm',
   'action.splitter.cancel': 'Cancel',
   'action.splitter.left': 'Left',
@@ -485,6 +495,8 @@ export const en = {
   'action.editorGraph.zoomOut': 'Zoom graph out',
   /** Command title «reset the graph zoom» (100 %). */
   'action.editorGraph.zoomReset': 'Reset graph zoom',
+  /** Command title «restore the fan layout and fit the graph». */
+  'action.editorGraph.resetLayout': 'Restore graph layout',
   /** Command title «zoom the text in». */
   'action.markdownZoom.zoomIn': 'Zoom text in',
   /** Command title «zoom the text out». */
@@ -572,6 +584,8 @@ export const en = {
 
   // -- Общие тексты --------------------------------------------------------
   'common.loading': 'Loading…',
+  /** Кнопка оформления мысли/связи/типа (задача 54fa326b): палитра в шапке. */
+  'common.appearance': 'Appearance (colors and styles)',
 
   // -- Пустые состояния и загрузка (lib/ui/empty-state.ts) -----------------
   /** Заголовок пустого состояния по умолчанию: данных нет. */
@@ -1004,6 +1018,10 @@ export const en = {
    * в позицию курсора.
    */
   'comment.cmd.insertImage': 'Insert image…',
+  /** "Insert publication link…" command (error d90a5e64: action registry entry). */
+  'comment.cmd.insertPublication': 'Insert publication link…',
+  /** "Paste the template text from the thought type" command (error d90a5e64). */
+  'comment.cmd.insertTemplate': 'Paste the template text from the thought type',
   /** Ошибка создания мысли из выделения (ТП3, задача 5f854e7a). */
   'comment.create.error': 'Failed to create thought',
   /** Не найден родитель для новой мысли (ТП3, задача 5f854e7a). */
@@ -1136,6 +1154,8 @@ export const en = {
   'shortcutEditor.group.commentThoughts': 'Comment: thoughts from text',
   /** Группа «Комментарий: буфер как текст» (задача 70d8105d). */
   'shortcutEditor.group.commentTextClipboard': 'Comment: clipboard as text',
+  /** Group "Insert into comment" (error eb49417c). */
+  'shortcutEditor.group.commentInsert': 'Insert into comment',
   /** Группа «Переключение вкладок» (ревизия 2026-11-28, п. 8). */
   'shortcutEditor.group.tabs': 'Switch tabs',
   /** Группа «Экраны и настройки» (задача 70d8105d). */
@@ -1230,6 +1250,12 @@ export const en = {
    */
   'commandPalette.availableOnly': 'Available only in the “%1” area',
   'commandPalette.commentEditOnly': 'Available only while editing the comment',
+  /** Reason for unavailable image insert: the field has no attachments owner (error eb49417c). */
+  'commandPalette.insertImageAttachmentsOnly': 'Available in a comment that supports attachments',
+  /** Reason for unavailable thought insert: the comment has no owning thought (error d90a5e64). */
+  'commandPalette.thoughtInsertOwnerOnly': 'Available in a comment with an owning thought',
+  /** Reason for unavailable template insert: the thought type has no comment template (d90a5e64). */
+  'commandPalette.insertTemplateTypeOnly': 'Available when the thought type has a comment template',
   /** Positive note for thought commands: a thought must be selected. */
   'commandPalette.needsThought': 'Available with a selected thought',
   /** Positive note for a typed filter: the selected thought needs a type. */
@@ -1327,6 +1353,10 @@ export const en = {
     'the "Target types" restriction points to a type that no longer exists — pick the types again',
   'errors.propertyAllowedSourceTypeMissing':
     'the "Source types" restriction points to a type that no longer exists — pick the types again',
+  /** Deleted type in a restriction row (bug eb3afd06): the server addresses the
+   *  row via `details.field = "type_property.owner_id"` and names the type. */
+  'errors.propertyBindingTypeMissing':
+    'the type “%1” in the “%2” row no longer exists — pick another type and retry',
   'errors.propertyLinkTypeMissing':
     'the property link type was not found — choose the link type again',
   'errors.propertyDefaultTargetInvalid':
@@ -1866,10 +1896,10 @@ export const en = {
   'userMenu.disconnect': 'Disconnect',
 
   // -- Меню слоёв (screens/layers.ts) --------------------------------------
-  /** Подпись базового слоя в списке выбора. */
+  /** Base layer label and the merge/diff target when the parent is unknown.
+   *  Always the name itself: templates put it after the word “layer”
+   *  (bug dd081c7d). */
   'layers.menu.base': 'Base',
-  /** Винительный падеж «Основу» — цель слияния/диффа, когда родитель не найден. */
-  'layers.menu.baseTo': 'To Base',
   /** Создать новый слой изменений. */
   'layers.menu.create': 'Create new layer…',
   /** Свойства базового слоя. */
@@ -1877,11 +1907,11 @@ export const en = {
   /** Свойства текущего (не базового) слоя. */
   'layers.menu.propsLayer': 'Layer properties…',
   /** Дифф слоя (подстановка — имя целевого слоя). */
-  'layers.menu.diff': 'Diff from “%1”…',
+  'layers.menu.diff': 'Diff from layer “%1”…',
   /** Слияние слоя (подстановки — имя слоя, имя цели). */
-  'layers.menu.merge': 'Merge “%1” into “%2”…',
+  'layers.menu.merge': 'Merge layer “%1” into layer “%2”…',
   /** Удаление слоя (подстановка — имя слоя). */
-  'layers.menu.delete': 'Delete “%1”…',
+  'layers.menu.delete': 'Delete layer “%1”…',
 
   // -- Меню строки и чипов хроники (screens/chronicle/chronicle.ts) --------
   /** Добавить новую запись хроники. */
@@ -2654,6 +2684,17 @@ export const en = {
   'publication.recipe.group.extrasHint':
     'Specify properties whose values should be included in the publication as additional materials.',
   'publication.recipe.group.numbering': 'SECTION NUMBERING',
+  // Иерархия разделов публикации (0.17.2, задача dea01588).
+  'publication.recipe.group.hierarchy': 'SECTION HIERARCHY',
+  'publication.recipe.group.hierarchyHint':
+    'Choose which links build the section tree: structural parents, all links, or selected link types.',
+  'publication.recipe.hierarchy.copyFromRecipe': 'Take hierarchy from recipe',
+  'publication.recipe.hierarchy.copyFromRecipeHint':
+    'Copy the “in hierarchy” condition from the title recipe into the section setting.',
+  'publication.recipe.hierarchy.copyUnavailable':
+    'The recipe has no “in hierarchy” condition that defines links.',
+  'publication.recipe.hierarchy.emptyNotSaved':
+    'The link-type set is empty — the setting was not saved. Pick a link type or “Untyped link”.',
   // Диалог обложки публикации (задача b02ef1cf).
   'publication.cover.title': 'Cover',
   'publication.cover.tab.attachments': 'Attachments',
@@ -2750,8 +2791,6 @@ export const en = {
   'publications.mentions.roleDirect': 'property “%1”',
   /** Строка усечения списка (подстановки — показано, всего). */
   'publications.mentions.more': '%1 of %2 shown',
-  /** Пункт меню вставки ссылки в редакторе. */
-  'publications.link.insert': 'Insert publication link…',
   /** Пометка ссылки на удалённую публикацию (рендер, как у мыслей). */
   'publications.link.deleted': 'deleted',
 
@@ -3195,8 +3234,8 @@ export const en = {
   'contextMenu.leftSibling': 'left (sibling)',
   'contextMenu.editOrder': 'Change order',
   'contextMenu.doFirst': 'make first',
-  'contextMenu.sdvinutBack': 'move back',
-  'contextMenu.sdvinutForward': 'move forward',
+  'contextMenu.sdvinutBack': 'move left',
+  'contextMenu.sdvinutForward': 'move right',
   'contextMenu.doLast': 'make last',
   'contextMenu.editType': 'Change type',
   'contextMenu.editIcon': 'Change icon',
@@ -3216,6 +3255,13 @@ export const en = {
   'contextMenu.addThought': 'Add thought',
   'contextMenu.sort': 'Sort',
   'contextMenu.orderZadaetsyaOtborom': 'order is set by the view',
+  'contextMenu.zoneBulkAddAll': 'Add all to selection',
+  'contextMenu.zoneBulkRemoveAll': 'Remove all from selection',
+  'contextMenu.zoneBulkAdded': 'Added to selection: %1.',
+  'contextMenu.zoneBulkRemoved': 'Removed from selection: %1.',
+  'contextMenu.zoneBulkAddFailed': 'Could not add all thoughts of the zone: %1',
+  'contextMenu.zoneBulkRemoveFailed': 'Could not remove all thoughts of the zone: %1',
+  'contextMenu.zoneBulkRetry': 'Retry',
   'contextMenu.byAlfavituAsc': 'alphabetically (asc)',
   'contextMenu.byAlfavituDesc': 'alphabetically (desc)',
   'contextMenu.byDateCreateAsc': 'by creation date (asc)',
@@ -3265,6 +3311,8 @@ export const en = {
     'Preview is unavailable for this attachment type.',
   'attachments.notTekstovoeAttachment': 'not a text attachment',
   'attachments.notSucceededReadFile': 'Failed to read the file',
+  'attachments.externalPathNotStored':
+    'This file is not stored in the knowledge base: its content is available only on a local installation that allows access to external files.',
   'attachments.filePrevyshaetLimitProsmotraPokazanyPervye':
     'The file exceeds the preview limit — the first 200,000 characters are shown, editing is disabled.',
   'attachments.iconThoughtObnovlena': 'Thought icon updated.',
@@ -3343,7 +3391,6 @@ export const en = {
     '⚠ The thought was changed by another user — data updated.',
   'editor.linkChangedDrugimPolzovatelem': '⚠ The link was changed by another user.',
   'editor.vosstanovlenNesohranennyyChernovikTitle': 'An unsaved title draft has been restored.',
-  'editor.title.cvetStil': 'Color and style',
   'editor.settingsThought': 'Thought settings',
   'editor.synonymsViaZapyatuyu': 'Synonyms (comma-separated)',
   'editor.label.aktualno': 'active',
@@ -3352,7 +3399,6 @@ export const en = {
   'editor.loadingThought': 'Loading thought',
   'editor.loading': '…loading %1',
   'editor.loadingLink': '…loading link %1',
-  'editor.title.cvetStilLinii': 'Line color and style',
 
   // -- graphTab ----------------------------------------------------------
   'graphTab.loadingGraph': 'Loading graph…',
@@ -3394,7 +3440,6 @@ export const en = {
   'markdownField.notSucceededPasteLinkRefTextNot':
     'Failed to insert the link: the text “%1” was not found in the source (changed by formatting).',
   'markdownField.notSucceededSaveLinkRef': 'Failed to save the link: %1',
-  'markdownField.pasteTextShablonaTypeThought': 'Paste the template text from the thought type',
   'markdownField.notSucceededPasteImageFieldsNo':
     'Failed to insert the image: the field has no owner.',
   'markdownField.izobrazhenie': 'image',
@@ -3412,25 +3457,22 @@ export const en = {
   'miniGraph.inTrash': '(in basket)',
   'miniGraph.outgoing': 'outgoing',
   'miniGraph.incoming': 'incoming',
-  'miniGraph.more': '%1: %2 more %3',
-  'miniGraph.inTrashMetkaTrashChipaVosstanovlenie':
-    ", in basket: %1 (the chip's basket mark means restore via the basket)",
-  'miniGraph.zhivyhLinks': 'live links ',
-  'miniGraph.polnyyListVkladke': '%1%2. The full list %3— is on the “%4” tab.',
   'miniGraph.neighbours': 'Neighbours: %1',
   'miniGraph.allPryamyeNeighboursThoughtStrukturnyeParents':
     'All direct neighbours of the thought: structural parents and children, plus typed links in both directions. The graph always shows all thought links — thought map filters do not affect it.',
-  'miniGraph.hiddenMassovyh': 'Bulk hidden: %1',
-  'miniGraph.kogdaOdnimNeighbourSvyazanoMoreReber':
-    'When %1 or more links of the same type connect one neighbour (counting both sides), one line is drawn per side of the pair, and the rest are combined into a “+N” chip at that neighbour (the chip tooltip shows the type, side and number of hidden links). The counter sums the numbers on chips. They cannot be expanded on the graph; the full list is on the “%2” tab.',
-  'miniGraph.moreNotPomestilos': 'Not fitted yet: %1',
-  'miniGraph.onGraphPokazanyPervyeNeighboursOstalnye':
-    'The graph shows the first %1 neighbours; the remaining %2 did not fit. The full list of neighbours and links is on the “%3” tab.',
-  'miniGraph.linkTrashClickToOpenTrash':
-    'Links in basket: %1 — click to open the basket and restore',
+  'miniGraph.hiddenThoughts': 'Hidden thoughts: %1',
+  'miniGraph.hiddenThoughtsTooltip':
+    'Unique thoughts hidden by collapsed balls. A thought visible through another expanded property or as a structural neighbour is not hidden and is not counted; one thought in two collapsed balls counts once. Expand a ball to see its thoughts.',
+  'miniGraph.ballTooltip':
+    'Ball “%1”: %2 thoughts, %3 live links. Click to collapse or expand.',
   'miniGraph.kolesoZumLevayaKnopkaPustomuMestu':
     'Wheel zooms, left button on empty space pans, nodes can be dragged. Hover a link to see its type and highlight. Ctrl+hover for preview.',
   'miniGraph.openLabel.openEditor': 'Open in editor',
+  'miniGraph.resetLayout': 'Restore layout',
+  'miniGraph.resetLayoutTooltip':
+    'Reset manual positions of thoughts and balls and fit the whole fan. Data and ball collapse state are unchanged; resetting zoom to 100% is Ctrl+Alt+0.',
+  'miniGraph.ballTrashHint': 'Links in the basket: %1.',
+  'miniGraph.ballTrashBadge': 'Open the basket: links in the basket — %1',
 
   // -- properties --------------------------------------------------------
   'properties.propertyNotFoundSpravochnikeNetwork':
@@ -3605,6 +3647,8 @@ export const en = {
     'Thoughts with a matching id will be updated; matching by title will be reused (synonyms merged). Everything else will be created anew.',
   'importExport.title.importEtnx': 'Import from .etnx',
   'importExport.label.importirovat': 'Import',
+  'import.layerUnsupported':
+    'Import is not available in layer “%1”. Switch to the base layer and try again.',
 
   // -- cloud -------------------------------------------------------------
   'cloud.hasPostoyannyyKommentariy': 'Has a permanent comment',
@@ -3757,6 +3801,7 @@ export const en = {
     '%1. Editing will replace the saved definition.',
   'filterDiagnostics.value': 'value “%1”',
   'filterDiagnostics.deleted': '%1 deleted',
+  'filterDiagnostics.linkTypesEmpty': 'no link types selected — the condition does not apply',
   /**
    * Core diagnostics and unresolved tokens — text by machine-readable
    * `code`/`reason` (ADR daab6ac4, §4): the server `message` is English and
@@ -3840,6 +3885,9 @@ export const en = {
   'filterPhrase.and': ' and ',
   'filterPhrase.andMore': '%1 and %2 more',
   'filterPhrase.byVsemLinks': ' (all links)',
+  'filterPhrase.linkTypes': ' (by link types: %1)',
+  'filterPhrase.untypedLink': 'untyped link',
+  'filterPhrase.linkTypesEmpty': ' (no link types selected)',
   'filterPhrase.link': ' (links: %1)',
   'filterPhrase.desc': '%1 (desc)',
   'filterPhrase.sort': 'sort: %1',
@@ -3989,6 +4037,9 @@ export const en = {
   'filterValue.placeholder.select': 'select…',
   'filterValue.label.byStrukture': 'by structure',
   'filterValue.label.byVsemLinks': 'by all links',
+  'filterValue.label.byVydelennymTipamSvyazey': 'by selected link types',
+  'filterValue.label.linkWithoutType': 'Untyped link',
+  'filterValue.placeholder.linkType': 'link type…',
   'filterValue.ariaLabel.rezhimObhodaIerarhii': 'Hierarchy traversal mode',
 
   // -- hoverPreview ------------------------------------------------------
@@ -4333,24 +4384,25 @@ export const en = {
   'history.ostalnayaIstoriya': 'Other history',
 
   // -- layerMerge --------------------------------------------------------
-  'layerMerge.base': 'Base',
+  // The layer name is always the nominative/user-given form: the word “layer”
+  // before the quotes carries the grammatical role (bug dd081c7d).
   'layerMerge.thought': 'thought “%1”',
   'layerMerge.vybrannyhThoughtsIzmenennyhLayer': '%1 selected thoughts changed in the layer',
   'layerMerge.editsLayerRazreshayutsyaOtnosheniyu':
-    'Edits of %1 in layer “%2” are resolved against “%3”.',
+    'Edits of %1 in layer “%2” are resolved against layer “%3”.',
   'layerMerge.notSucceededReadOtlichiyaThoughtVariant':
     'Failed to read thought differences — the “Merge changes” option is unavailable.',
   'layerMerge.otkazatsyaChanges': 'Discard changes',
   'layerMerge.allEditsLayerWillDeletedVernetsya':
-    'All edits in the layer will be deleted — version “%1” will return. This cannot be undone.',
+    'All edits in the layer will be deleted — the version from layer “%1” will return. This cannot be undone.',
   'layerMerge.polnostyuPerepisatThoughtBase': 'Overwrite the thought in Base completely',
   'layerMerge.versionLayerPerenositsyaCelikomChangesThis':
-    'The layer version is carried over entirely; changes of “%1” to these thoughts are overwritten.',
+    'The layer version is carried over entirely; changes in layer “%1” to these thoughts are overwritten.',
   'layerMerge.mergeChanges': 'Merge changes',
   'layerMerge.postoyannyyKommentariyObedinyaetsyaBaseMarkeryKonflikto':
     'The permanent comment is merged with Base (git-style conflict markers); links, properties and synonyms are taken from the layer.',
-  'layerMerge.mergeThought': 'Merge the thought into “%1”?',
-  'layerMerge.mergeVybrannyeThought': 'Merge the selected thoughts into “%1”?',
+  'layerMerge.mergeThought': 'Merge the thought into layer “%1”?',
+  'layerMerge.mergeVybrannyeThought': 'Merge the selected thoughts into layer “%1”?',
   'layerMerge.label.vypolnit': 'Execute',
   'layerMerge.otkazatsyaChanges2': 'Discard changes?',
   'layerMerge.allEditsLayerWillDeletedBezvozvratno':
@@ -4358,7 +4410,7 @@ export const en = {
   'layerMerge.changesDeletedLayer': 'Changes of %1 deleted from the layer.',
   'layerMerge.mergedThoughtsKommentariyObedinenKonfliktnyhBlokov':
     'Thoughts merged: %1. The comment was merged, conflict blocks: %2.',
-  'layerMerge.merged': 'Merged into “%1”: %2.',
+  'layerMerge.merged': 'Merged into layer “%1”: %2.',
   'layerMerge.notSucceededRazreshitChanges': 'Failed to resolve changes',
 
   // -- layers ------------------------------------------------------------
@@ -4392,8 +4444,8 @@ export const en = {
   'layers.label.deleteLayer': 'Delete layer',
   'layers.notSucceededDeleteLayer': 'Failed to delete the layer',
   'layers.allEditsLayerWillMovedKonflikte':
-    'All layer edits will be moved to “%1”. On a conflict (a row changed in Base after the layer was created) the merge will not run — you will see a list of differences.',
-  'layers.merge': 'Merge “%1” into “%2”?',
+    'All layer edits will be moved to layer “%1”. On a conflict (a row changed in Base after the layer was created) the merge will not run — you will see a list of differences.',
+  'layers.merge': 'Merge layer “%1” into layer “%2”?',
   'layers.label.merge': 'Merge',
   'layers.mergeRejected': 'Merge rejected',
   'layers.movedRows': 'Rows moved:',
@@ -4410,7 +4462,7 @@ export const en = {
   'layers.notSucceededLoadOtlichiya': 'Failed to load differences: %1',
   'layers.notSucceededDogruzitOtlichiya': 'Failed to load more differences: %1',
   'layers.label.povtorit': 'Retry',
-  'layers.otlichiya': 'Diff of “%1” against “%2”',
+  'layers.otlichiya': 'Diff of layer “%1” against layer “%2”',
   'layers.dobavlennyeLink': 'Added links',
   'layers.udalennyeLink': 'Deleted links',
   'layers.izmenennyyTypeLink': 'Changed link type',
@@ -4638,7 +4690,7 @@ export const en = {
     'The section root type defines the network structure (read via `etn.networks.structure`). All active thoughts of the selected type become sections. The type selected here cannot be deleted until the reference is removed.',
   'settings.label.uzlovoyTypeRazdela': 'Section root type',
   'settings.typeInstructionAgentsZadaetKakieThought':
-    'The agent instruction type defines which thoughts are served by `etn.instructions` (ADR 717f04df). Without a selection, the showcase returns an empty list. The type selected here is protected from deletion just like the root type.',
+    'The agent instruction type defines which thoughts are served by `etn.instructions`. Without a selection, the showcase returns an empty list. The type selected here is protected from deletion just like the root type.',
   'settings.label.typeInstructionAgents': 'Agent instruction type',
   'settings.vidimost': 'Visibility',
   'settings.commonSettingAllVashihKlientovNetwork':
@@ -4731,13 +4783,14 @@ export const en = {
   'thoughtTypes.perestavitView': 'Reorder view',
 
   // -- typeManager -------------------------------------------------------
+  'typeManager.menu.editBinding': 'Edit binding',
+  'typeManager.menu.removeBinding': 'Remove binding',
   'typeManager.bool.bulevo': 'boolean',
   'typeManager.thought_ref.linkRefThoughtLegacy': 'thought link (legacy)',
   'typeManager.placeholder.withoutParent': 'no parent',
   'typeManager.typeTakimNameAlreadySuschestvuet': 'A type with this name already exists.',
   'typeManager.iconType': 'Type icon',
   'typeManager.titleTypeObyazatelno': 'Type name (required)',
-  'typeManager.title.settingsType': 'Type settings',
   'typeManager.parentNasledovaniePropertiesStilya': 'Parent (property and style inheritance)',
   'typeManager.kornevoyTypeParentNotImeet': 'Root type — has no parent.',
   'typeManager.kommentariyDescriptionTypePravilaPrimeneniya':
@@ -4898,6 +4951,12 @@ export const en = {
   'trash.deletedOstalosZablokirovano': 'Deleted %1, still blocked %2.',
   'trash.clearTrash': 'Clear basket',
   'trash.thought': 'thought',
+
+  // -- self-description markdown length limits (task 3e106642) ------------
+  'fieldLength.overHard':
+    'limit exceeded — %1 characters (changes to this field will not be saved while the length is greater than %1)',
+  'fieldLength.overRecommended': 'above the recommended size — %1 characters',
+  'settings.networkFieldTooLong': '%1: no more than %2 characters',
 } as const;
 
 /** Ключи английского языка — основа типа `MessageKey`-паритета с `ru`. */

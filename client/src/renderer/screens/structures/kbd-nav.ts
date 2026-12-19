@@ -19,7 +19,7 @@
  * - `Escape` drops the cursor frame.
  *
  * There is no manual order and no separate "focus" thought in this view, so
- * `Ctrl+Shift+Up/Down` and `Ctrl+Enter` (canvas-only) are not wired here.
+ * `Alt+Left/Right` and `Ctrl+Enter` (canvas-only) are not wired here.
  */
 
 import { currentThoughtId } from '../../history.js';

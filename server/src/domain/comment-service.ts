@@ -49,6 +49,7 @@ import { applySectionOps, type EditOp } from './markdown-sections.js';
 import { queryTargets } from './comment-targets.js';
 import { normaliseInstant } from './dates.js';
 import { enforceLock } from './lock-service.js';
+import { getHomeThoughtId } from './network-structure-service.js';
 import type { BodyExpander } from './transclusion-service.js';
 import { transclusionLossWarning } from './transclusion-service.js';
 import type { NetworkDb } from '../db/network-db.js';
@@ -159,6 +160,40 @@ function validateOwnerType(ownerType: unknown): CommentOwnerType {
     });
   }
   return ownerType as CommentOwnerType;
+}
+
+/**
+ * Хронологическая запись принадлежит только мыслям: у ребра остаётся лишь
+ * постоянный комментарий (ADR 45f3d9a4, решение заказчика 16.12.2026,
+ * ошибка 4fecb0c6). Запрет стоит на общем доменном входе создания, поэтому
+ * его получают оба фасада — REST (`POST /links/:id/comments`,
+ * `POST /comments`, `POST /comments/:id/targets`) и MCP. Отказ — до записи
+ * строк: `VALIDATION_ERROR` в терминах владельца (`details.reason` —
+ * машиночитаемая причина для клиента). Уже созданные записи не удаляются:
+ * чтение, правка, отвязка и перенос слоями легаси-строк работают. Импорт
+ * `.etnx` этим запретом пока не закрыт: записи с первичным владельцем-связью
+ * пропускаются (`import-service.ts:2449-2459`), а записи с целью-мыслью и
+ * целью-связью переносятся с привязкой к связи (`:2469-2470`) — остаток
+ * класса заведён ошибкой 80cb9639-c5f1-4493-b678-4845af2cab24 (0.17.3,
+ * вместе с переделкой импорта).
+ */
+function assertChronologyHasNoLinkOwners(
+  kind: CommentKind,
+  targets: readonly CommentTarget[],
+): void {
+  if (kind !== 'chronological') return;
+  const linkTarget = targets.find((t) => t.owner_type === 'link');
+  if (linkTarget === undefined) return;
+  throw new EtnError(
+    'VALIDATION_ERROR',
+    'a link has no chronology: a chronological entry can belong only to thoughts',
+    {
+      field: 'targets',
+      reason: 'link_chronology_not_supported',
+      owner_type: 'link',
+      owner_id: linkTarget.owner_id,
+    },
+  );
 }
 
 /**
@@ -754,6 +789,9 @@ export function createCommentWithTargets(
       max: COMMENT_TARGETS_MAX,
     });
   }
+  // Хроника — только у мыслей (ADR 45f3d9a4): любая цель-связь в
+  // хронологической записи даёт ребру запись в его комментариях.
+  assertChronologyHasNoLinkOwners(kind, targets);
   if (kind === 'permanent' && targets.length > 1) {
     throw new EtnError('VALIDATION_ERROR', 'a permanent comment has exactly one owner', {
       field: 'targets',
@@ -874,6 +912,124 @@ export function createCommentWithTargets(
     queueTaskReparse(ndb, id);
     return getCommentOrThrow(ndb, id);
   });
+}
+
+/** Вход общего upsert постоянного комментария владельца. */
+export interface PermanentCommentUpsertInput {
+  /** Тело в Markdown; пустое тело допустимо (требование 26f0aa52). */
+  body_md: string;
+  /**
+   * Заголовок: `undefined` — не менять (у правки) / `null` (у создания);
+   * GUI комментария ребра заголовок не показывает, но у мысли он есть.
+   */
+  title?: string | null;
+}
+
+/** Опции {@link upsertPermanentComment}. */
+export interface UpsertPermanentCommentOptions {
+  /**
+   * Коллектор предупреждений записи (требование 822a9149): перезапись тела,
+   * теряющая живые трансклюзии, добавляет сюда `TRANSCLUSION_LOST`; запись
+   * применяется.
+   */
+  warnings?: MutationWarning[];
+  /** Путь поля тела для `details.field` при превышении лимита рендера. */
+  bodyField?: string;
+  /**
+   * Оптимистичная блокировка комментария (задача 35f01958). Не совпало с
+   * текущей версией — `VERSION_CONFLICT`; при отсутствии комментария
+   * `details.comment_id`/`details.current` равны `null`, и комментарий НЕ
+   * создаётся (необязательный `body_md` создавал бы пустой комментарий от
+   * вызова с одним адресом). Метаданные адреса (`link_id`) добавляет фасад.
+   * Захват владельца проверяется РАНЬШЕ версии (паритет с `updateComment`):
+   * захваченный объект даёт `LOCKED` независимо от `expectedVersion`.
+   */
+  expectedVersion?: number;
+}
+
+/** Итог {@link upsertPermanentComment}: комментарий и факт записи. */
+export interface UpsertPermanentCommentResult {
+  comment: Comment;
+  action: 'created' | 'updated';
+}
+
+/**
+ * Создать или обновить ВИДИМЫЙ постоянный комментарий владельца — один
+ * доменный помощник для всех путей «пиши `body_md` ребра/мысли» (задача
+ * 35f01958: `etn.ops links.comment`, восстановление ребра с `comment` в
+ * `createLink`).
+ *
+ * Поиск идёт ПО ВЛАДЕЛЬЦУ ({@link getPermanentComment}), а не по
+ * вычисленному `permanentCommentId`: после `links.invert` в рабочем слое
+ * комментарий переехал на `new_link_id`, сохранив свой `id` от прежнего
+ * владельца (требование b2eefbfb, ревизия 14.12.2026). Расчётный UUIDv5 от
+ * нового владельца дал бы `DUPLICATE` либо второй логический ряд — вместо
+ * этого повторный вызов обновляет ТОТ ЖЕ комментарий.
+ *
+ * Одна транзакция вызывающего: поиск → `updateComment` (версия растёт,
+ * `body_html` перерендеривается, предупреждения собираются) либо
+ * `createComment` (`kind: 'permanent'`, пустое тело допустимо).
+ */
+export function upsertPermanentComment(
+  ndb: NetworkDb,
+  ownerType: CommentOwnerType,
+  ownerId: string,
+  input: PermanentCommentUpsertInput,
+  actorUserId: string,
+  options: UpsertPermanentCommentOptions = {},
+): UpsertPermanentCommentResult {
+  validateOwnerType(ownerType);
+  const existing = getPermanentComment(ndb, ownerType, ownerId);
+  // Захват владельца — ДО проверки `expectedVersion` (решение независимой
+  // проверки 14.12.2026, паритет с `updateComment`: locks → version). Иначе
+  // ребро, захваченное другим участником, при несовпавшей версии отвечало
+  // `VERSION_CONFLICT`, тогда как `etn.comments.update` в тех же условиях —
+  // `LOCKED`; запрет записи в захваченный объект важнее устаревшей версии.
+  // Путь создания (`createComment`) и путь правки (`updateComment`) сверяют
+  // захват повторно внутри своих транзакций — здесь проверка нужна ровно ради
+  // порядка относительно версии.
+  enforceCommentLocks(ndb, [{ owner_type: ownerType, owner_id: ownerId }], actorUserId);
+  if (options.expectedVersion !== undefined) {
+    const current = existing === null ? null : existing.version;
+    if (current !== options.expectedVersion) {
+      throw new EtnError('VERSION_CONFLICT', 'comment version mismatch', {
+        entity: 'comment',
+        comment_id: existing === null ? null : existing.id,
+        expected: options.expectedVersion,
+        current,
+      });
+    }
+  }
+  if (existing !== null) {
+    const updated = updateComment(
+      ndb,
+      existing.id,
+      {
+        ...(input.title === undefined ? {} : { title: input.title }),
+        body_md: input.body_md,
+      },
+      undefined,
+      actorUserId,
+      {
+        ...(options.warnings === undefined ? {} : { warnings: options.warnings }),
+        ...(options.bodyField === undefined ? {} : { bodyField: options.bodyField }),
+      },
+    );
+    return { comment: updated, action: 'updated' };
+  }
+  const created = createComment(
+    ndb,
+    ownerType,
+    ownerId,
+    {
+      kind: 'permanent',
+      title: input.title ?? null,
+      body_md: input.body_md,
+    },
+    actorUserId,
+    options.bodyField === undefined ? {} : { bodyField: options.bodyField },
+  );
+  return { comment: created, action: 'created' };
 }
 
 /**
@@ -1043,7 +1199,8 @@ export interface EditCommentResult {
  * Контракт:
  *   * `ops` применяются последовательно в порядке массива; ошибка любой op
  *     откатывает весь вызов (предыдущие op не применяются — общая транзакция);
- *   * `expected_version` проверяется ДО применения любой op, а не после каждой;
+ *   * `expected_version` проверяется ДО применения любой op, а не после каждой,
+ *     но ПОСЛЕ захвата владельца (паритет с `updateComment`: locks → version);
  *   * итоговое тело нормализуется по `\n` (не более двух подряд);
  *   * повторяющиеся заголовки одного уровня дают `VALIDATION_ERROR`;
  *   * неизвестный заголовок даёт `NOT_FOUND` со списком доступных в `details.sections`.
@@ -1062,6 +1219,12 @@ export function editComment(
   }
   return ndb.transaction(() => {
     const current = getCommentOrThrow(ndb, id);
+    // Захват владельца — ДО проверки `expectedVersion` (канон `updateComment`:
+    // locks → version). Иначе `etn.comments.edit` на захваченном объекте с
+    // устаревшей версией отвечал бы `VERSION_CONFLICT`, тогда как
+    // `etn.comments.update` в тех же условиях — `LOCKED` (решение проверки
+    // 14.12.2026). `updateComment` ниже сверит захват повторно.
+    enforceCommentLocks(ndb, current.targets, actorUserId);
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'comment version mismatch', {
         entity: 'comment',
@@ -1178,6 +1341,9 @@ export function addCommentTarget(
         field: 'targets',
       });
     }
+    // Хроника не привязывается к связи (ADR 45f3d9a4, ошибка 4fecb0c6):
+    // запись мысли не должна появляться в комментариях ребра.
+    assertChronologyHasNoLinkOwners(current.kind, [{ owner_type: ot, owner_id: ownerId }]);
     ensureOwnerExists(ndb, ot, ownerId);
     const duplicate = ndb
       .prepare(
@@ -1270,19 +1436,19 @@ export function removeCommentTarget(
     // HOME: у HOME хроно-запись появилась, её активность тоже надо сдвинуть.
     let reattachedToHome: CommentTarget | null = null;
     if (rest.length === 0) {
-      // Last target detached — fall back to the protected HOME thought.
-      const home = ndb.prepare('SELECT id FROM thoughts_v WHERE is_root = 1 LIMIT 1').get() as
-        | { id: string }
-        | undefined;
-      if (home === undefined) {
+      // Last target detached — fall back to the protected HOME thought
+      // (задача 31d66cd6: переиспользуем помощник, а не повторяем запрос —
+      // «в норме один `is_root`, при аномалии — детерминированный по id»).
+      const homeId = getHomeThoughtId(ndb);
+      if (homeId === null) {
         throw new EtnError('INTERNAL', 'network has no HOME thought', {});
       }
       ndb
         .prepare(
           'INSERT INTO comment_targets (comment_id, owner_type, owner_id, layer_id) VALUES (?, ?, ?, ?)',
         )
-        .run(commentId, 'thought', home.id, ndb.layerId);
-      rest = [{ owner_type: 'thought', owner_id: home.id }];
+        .run(commentId, 'thought', homeId, ndb.layerId);
+      rest = [{ owner_type: 'thought', owner_id: homeId }];
       reattachedToHome = rest[0]!;
     }
 
@@ -1345,3 +1511,60 @@ function bumpVersion(ndb: NetworkDb, commentId: string, currentVersion: number, 
   queueTaskReparse(ndb, commentId);
 }
 
+
+/**
+ * Перенести ВИДИМЫЕ привязки владельца на другой логический id в текущем слое
+ * (S14, требование `b2eefbfb`, ревизия 14.12.2026: смена концов ребра —
+ * надгробие старой строки и вставка под новым `id`, зависимости переезжают за
+ * новым `id`).
+ *
+ * Переносится ТОТ ЖЕ логический ряд: `id` комментария и `comment_id` привязок
+ * сохраняются, у строки слоя меняется только `owner_id`; копирования строк нет.
+ * Строка предка сначала материализуется в текущий слой ({@link materializeShadow}),
+ * затем правится только строка слоя. Переносятся все привязки владельца —
+ * первичные (`comments.owner_id`) и вторичные (`comment_targets`), поэтому
+ * хронологическая запись, привязанная к нескольким владельцам, не теряет ребро.
+ *
+ * `version` растёт (правка владельца — правка записи), `body_html` не
+ * перерендеривается (тело не менялось), FTS обновляет триггер по `rowid`.
+ * Проекция задач ставится в очередь пере-парса: строки адресуют владельца
+ * (оба конца ребра), и их надо пересобрать по новому адресу.
+ *
+ * Возвращает id перенесённых комментариев (для пере-парса/диагностики).
+ */
+export function repointOwnerCommentsInLayer(
+  ndb: NetworkDb,
+  ownerType: CommentOwnerType,
+  fromOwnerId: string,
+  toOwnerId: string,
+  actorUserId: string,
+): string[] {
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+  const moved: string[] = [];
+  const comments = ndb
+    .prepare('SELECT id FROM comments_v WHERE owner_type = ? AND owner_id = ?')
+    .all(ownerType, fromOwnerId) as { id: string }[];
+  for (const comment of comments) {
+    materializeShadow(ndb, 'comments', comment.id);
+    ndb
+      .prepare(
+        `UPDATE comments SET owner_id = ?, version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
+          WHERE id = ? AND layer_id = ?`,
+      )
+      .run(toOwnerId, now, actorUserId, nowMs, comment.id, ndb.layerId);
+    queueTaskReparse(ndb, comment.id);
+    moved.push(comment.id);
+  }
+  // Вторичные привязки чужих комментариев (L20) — тот же владелец в m2m.
+  const targets = ndb
+    .prepare('SELECT id FROM comment_targets_v WHERE owner_type = ? AND owner_id = ?')
+    .all(ownerType, fromOwnerId) as { id: string }[];
+  for (const target of targets) {
+    materializeShadow(ndb, 'comment_targets', target.id);
+    ndb
+      .prepare('UPDATE comment_targets SET owner_id = ? WHERE id = ? AND layer_id = ?')
+      .run(toOwnerId, target.id, ndb.layerId);
+  }
+  return moved;
+}

@@ -574,6 +574,33 @@ describe(
       }
     });
 
+    it('ast без version / с неизвестным полем — 422: ad-hoc тело строгое (спека c989a4e2)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const fx = await buildTokenFixture(ctx);
+        // Прежде объект без `version` исполнялся доменом как старая плоская
+        // `definition v1`, и маршрут отдавал 200 с НЕфильтрованной страницей.
+        const legacyShaped = await runAdHoc(ctx, fx.context, { ast: { and: [{ type_id: { in: ['x'] } }] } });
+        assert.equal(legacyShaped.statusCode, 422, 'тело без version обязано отвергаться');
+        assert.match(legacyShaped.body ?? '', /VALIDATION_ERROR/);
+
+        const empty = await runAdHoc(ctx, fx.context, { ast: {} });
+        assert.equal(empty.statusCode, 422, 'пустое ast-тело обязано отвергаться');
+
+        const extraRoot = await runAdHoc(ctx, fx.context, {
+          ast: {
+            version: 1,
+            filter: { entity: { kind: 'active' }, operator: 'eq', value: true },
+            order: 'asc',
+          },
+        });
+        assert.equal(extraRoot.statusCode, 422, 'неизвестное поле AST-корня отвергается');
+        assert.match(extraRoot.body ?? '', /unknown fields: order/);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
     it('красная диагностика (удалённая сущность) запрещает ad-hoc прогон — как у сохранённого отбора', async () => {
       const ctx = await buildRestContext();
       try {

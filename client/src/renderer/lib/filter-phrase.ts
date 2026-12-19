@@ -472,6 +472,29 @@ export function truncateFilterName(text: string, limit: number = FILTER_PHRASE_N
   return `${stem.trimEnd()}…`;
 }
 
+/**
+ * Хвост фразы третьего режима обхода «в иерархии» — по ВЫБРАННЫМ типам связей
+ * (требование ad129d4c, ADR 421dc47d п.1): имена типов в порядке набора,
+ * «связь без типа» — отдельным пунктом. Устаревшая форма `{all: true}` по
+ * исполнению равна обходу «по всем связям» и называется теми же словами (ADR,
+ * ревизия 2026-12-19). Пустой набор честно называет себя: условие не исполняется
+ * (диагностика ячейки — `filterDiagnostics.linkTypesEmpty`,
+ * `lib/filter-diagnostics.ts`). Имя типа — из каталога контекста (`ctx.linkTypes`,
+ * поле `name_forward`), как и прочие ссылочные значения; каталога нет — id
+ * (деградация юнит-тестов).
+ */
+function filterPhraseLinkTypes(leaf: FilterTreeLeaf, ctx: FilterPhraseContext): string {
+  const linkTypes = leaf.link_types;
+  if (linkTypes === undefined) return t('filterPhrase.linkTypesEmpty');
+  if ('all' in linkTypes) return t('filterPhrase.byVsemLinks');
+  const names = linkTypes.type_ids.map((id) =>
+    truncateFilterName(filterPhraseCatalogueValue('link_type', id, ctx) ?? id),
+  );
+  if (linkTypes.include_untyped) names.push(t('filterPhrase.untypedLink'));
+  if (names.length === 0) return t('filterPhrase.linkTypesEmpty');
+  return t('filterPhrase.linkTypes', names.join(', '));
+}
+
 /** Лист фразой: `<операнд> <оператор> <значение>` + режим обхода/области. */
 export function filterPhraseLeaf(leaf: FilterTreeLeaf, ctx: FilterPhraseContext): string {
   const operand = filterOperandLabel(leaf, ctx);
@@ -493,6 +516,10 @@ export function filterPhraseLeaf(leaf: FilterTreeLeaf, ctx: FilterPhraseContext)
   else phrase = `${operand} ${operator} ${value}`;
   // Режим обхода «по всем связям» — отличие от структурного (по умолчанию).
   if (leaf.mode === 'all_links') phrase += t('filterPhrase.byVsemLinks');
+  // Третий режим — по ВЫБРАННЫМ типам связей: фраза перечисляет их именами,
+  // особые пункты — отдельными словами, пустой набор честно называет себя
+  // (требование ad129d4c; формат закреплён тестом задачи 98d81a46).
+  if (leaf.mode === 'link_types') phrase += filterPhraseLinkTypes(leaf, ctx);
   // Состояния РЕБРА у «Есть входящие/исходящие связи» (требование 60db9614):
   // полный набор (в т.ч. отсутствие `states`) — суффикса нет; иначе — список
   // выбранных состояний в порядке общего словаря. Формат закреплён тестом.

@@ -38,13 +38,21 @@
  * проверяет диспетчер, а не обработчик. `defaultChords` — канонические строки
  * в порядке показа; у действия их может быть несколько, пользовательское
  * переопределение задаёт одно сочетание и вытесняет все умолчания
- * (требование 64b86346). `gesture` помечает модификатор-онли/keyup-жесты: они
- * назначаемыми не являются и в занятости не участвуют (требования 9564a82a,
- * fcdb8447). `event`/`phase` — тип события и фаза перехвата для расширенного
- * диспетчера (задача acb882ac).
+ * (требование 64b86346). Пустой набор — осознанное объявление действия БЕЗ
+ * клавиатурного сочетания (ADR `fc1f92c9`, задача c81342e0): поле обязательное,
+ * но массив может быть пустым; псевдо-сочетания (`*`, `—`, `None`, пустая
+ * строка) запрещены, `gesture` и пустой набор несовместимы. `gesture` помечает
+ * модификатор-онли/keyup-жесты: они назначаемыми не являются и в занятости не
+ * участвуют (требования 9564a82a, fcdb8447). `event`/`phase` — тип события и
+ * фаза перехвата для расширенного диспетчера (задача acb882ac).
  *
- * Канонизация сочетаний не дублируется: используется {@link normalizeChord} и
- * {@link chordCandidates} диспетчера — одна семантика на весь клиент.
+ * Канонизация сочетаний не дублируется: используется {@link normalizeChord}
+ * диспетчера; конфликт форм — {@link chordsConflict} разборщика (формы
+ * конфликтуют тогда и только тогда, когда существует событие, чьи кандидаты
+ * содержат обе, — без транзитивного замыкания по общим key-токенам) — одна
+ * семантика на весь клиент. Списка клавиш модель не держит: существование
+ * клавиши проверяет не она, а диспетчер и сторож реестра; модель отвергает
+ * только маркеры «сочетания нет» (ADR `fc1f92c9`).
  *
  * **Контракт регистрации и чтения.**
  * - Повторная регистрация той же записи — идемпотентна; `enabled` — исключение:
@@ -59,7 +67,8 @@
 
 import {
   KEY_MODIFIERS,
-  chordCandidates,
+  chordEventForms,
+  chordsConflict,
   modifierChordVariants,
   normalizeChord,
 } from './keymap-chords.js';
@@ -159,8 +168,13 @@ export interface ActionDef {
    */
   readonly unavailableHintKey?: string;
   /**
-   * Сочетания по умолчанию в каноническом виде, в порядке показа. Непустой
-   * набор: «действия без клавиш» в 0.17.1 не существует (требование 9564a82a).
+   * Сочетания по умолчанию в каноническом виде, в порядке показа. Поле
+   * обязательное. Пустой массив — единственная форма объявления действия БЕЗ
+   * клавиатурного сочетания (ADR `fc1f92c9`, задача c81342e0): такое действие
+   * штатно исполняется палитрой, кнопкой или меню, но клавиш не перехватывает.
+   * Непустой набор обязан быть каноническим и состоять из настоящих клавиш:
+   * псевдо-сочетания (`*`, `—`, `None`, пустая строка) отвергаются. Жест
+   * (`gesture`) обязан иметь непустой набор модификаторов.
    */
   readonly defaultChords: readonly string[];
   /**
@@ -245,12 +259,41 @@ function canonicalGestureChord(chord: string): string | null {
   return KEY_MODIFIERS.filter((modifier) => mods.has(modifier)).join('+');
 }
 
+/**
+ * Закрытый чёрный список маркеров «сочетания нет» — единственное, что модель
+ * реестра отвергает сверх каноничности набора. Список зафиксирован в ADR
+ * `fc1f92c9`: `*`, `—` (em dash), `None`, пустая строка. Проверка полной формы
+ * нормализует её (`trim` + нижний регистр): `none`, `NONE`, `'None '` —
+ * те же маркеры. Формы с модификаторами (`Ctrl+None` и подобные) остаются
+ * допустимыми: модель не проверяет существование клавиши — это осознанная
+ * граница (ADR `fc1f92c9`).
+ *
+ * Список — данные (массив, не Set): его полный состав закрыт и проверяется
+ * тестом; добавление маркера без правки ADR — красный.
+ */
+export const NO_CHORD_MARKERS: readonly string[] = Object.freeze(['*', '—', 'None', '']);
+
+/** Нормализованный вид маркера: полная форма сравнивается без регистра/пробелов. */
+function normalizeMarker(chord: string): string {
+  return chord.trim().toLowerCase();
+}
+
+const NO_CHORD_MARKER_SET: ReadonlySet<string> = new Set(NO_CHORD_MARKERS.map(normalizeMarker));
+
+/** Полная форма — маркер «сочетания нет» (с нормализацией регистра и пробелов). */
+function isNoChordMarker(chord: string): boolean {
+  return NO_CHORD_MARKER_SET.has(normalizeMarker(chord));
+}
+
 /** Проверяет и нормализует набор умолчаний действия. */
 function resolveChords(id: string, gesture: boolean, chords: unknown): readonly string[] {
-  if (!Array.isArray(chords) || chords.length === 0) {
-    throw invalid(id, 'defaultChords обязаны быть непустым набором сочетаний'); // i18n: technical — ошибка модели записи, не пользовательская строка
+  if (!Array.isArray(chords)) {
+    throw invalid(id, 'defaultChords обязаны быть массивом: пустой массив — действие без сочетания, непустой — набор канонических сочетаний'); // i18n: technical — ошибка модели записи, не пользовательская строка
   }
-  const seen = new Set<string>();
+  if (gesture && chords.length === 0) {
+    throw invalid(id, 'жестовое действие обязано иметь непустой набор модификаторов: пустой набор несовместим с gesture'); // i18n: technical — ошибка модели записи, не пользовательская строка
+  }
+  const accepted: string[] = [];
   const resolved: string[] = [];
   for (const chord of chords as readonly unknown[]) {
     if (typeof chord !== 'string') throw invalid(id, 'сочетание обязано быть строкой'); // i18n: technical — ошибка модели записи, не пользовательская строка
@@ -262,27 +305,29 @@ function resolveChords(id: string, gesture: boolean, chords: unknown): readonly 
       if (canonical !== chord) {
         throw invalid(id, `жестовое сочетание "${chord}" не канонично — ожидается "${canonical}"`); // i18n: technical — ошибка модели записи, не пользовательская строка
       }
-      seen.add(chord);
+      accepted.push(chord);
       resolved.push(chord);
       continue;
+    }
+    if (isNoChordMarker(chord)) {
+      throw invalid(id, `сочетание "${chord}" — псевдо-сочетание: маркер «сочетания нет»; действие без сочетания объявляется пустым defaultChords`); // i18n: technical — ошибка модели записи, не пользовательская строка
     }
     const canonical = normalizeChord(chord);
     if (canonical === null) {
       // Модификатор-онли сочетание без признака жеста — это жестовая привязка
-      // без флага (требование 9564a82a): регистрировать её как обычную нельзя.
-      throw invalid(
-        id,
-        `сочетание "${chord}" не разбирается: нет клавиши (жест требует признака gesture)`, // i18n: technical — ошибка модели записи
-      );
+      // без флага; пустая строка или иное псевдо-значение — не сочетание.
+      throw invalid(id, `сочетание "${chord}" не разбирается: нет клавиши — псевдо-сочетание запрещено (жест требует признака gesture; действие без сочетания объявляется пустым defaultChords)`); // i18n: technical — ошибка модели записи, не пользовательская строка
     }
     if (canonical !== chord) {
       throw invalid(id, `сочетание "${chord}" не канонично — ожидается "${canonical}"`); // i18n: technical — ошибка модели записи, не пользовательская строка
     }
-    const candidates = chordCandidates(canonical);
-    if (candidates.some((candidate) => seen.has(candidate))) {
+    // Дубль — пара форм, которую может дать ОДНО нажатие (общее событие), а не
+    // совпадение токенов: `Ctrl+Period` и `Ctrl+NumpadDecimal` делят «.», но
+    // таких событий два, и это разные нажатия.
+    if (accepted.some((existing) => chordsConflict(existing, canonical))) {
       throw invalid(id, `сочетание "${chord}" повторяется в наборе умолчаний`); // i18n: technical — ошибка модели записи, не пользовательская строка
     }
-    for (const candidate of candidates) seen.add(candidate);
+    accepted.push(canonical);
     resolved.push(canonical);
   }
   return Object.freeze(resolved);
@@ -515,10 +560,15 @@ export function actionsForScope(scope: ActionScope): readonly RegisteredAction[]
  * затенение, его считает диспетчер. Жестовые действия и модификатор-онли
  * сочетания в занятости не участвуют.
  *
- * Сочетания сравниваются по эквивалентным формам ({@link chordCandidates}):
- * `Ctrl+Shift+8` и `Ctrl+Shift+Digit8` — одно и то же нажатие. Результат не
- * зависит от порядка регистрации: записи отсортированы по сочетанию, действия
- * в записи — по идентификатору.
+ * Сочетания сравниваются по событийной семантике ({@link chordsConflict}):
+ * формы конфликтуют ⇔ существует событие, чьи кандидаты содержат обе.
+ * `Ctrl+Shift+8` и `Ctrl+Shift+Digit8` — одно нажатие, `Ctrl+Semicolon` и
+ * `Ctrl+;` — тоже, а `Ctrl+Period` и `Ctrl+NumpadDecimal` — разные (общий
+ * токен «.» событие не образует). Группировка — по САМОМУ НАЖАТИЮ (событию), а
+ * не по компонентам связности: `Ctrl+.` принадлежит событиям обеих клавиш и
+ * даёт две записи, тогда как сами code-формы между собой не конфликтуют.
+ * Результат не зависит от порядка регистрации: записи отсортированы по
+ * сочетанию, затем по списку действий.
  */
 export function chordConflicts(
   scope: ActionScope,
@@ -530,42 +580,65 @@ export function chordConflicts(
    */
   chordsOf: (action: RegisteredAction) => readonly string[] = (action) => action.defaultChords,
 ): readonly ChordConflict[] {
-  interface ChordGroup {
-    chords: string[];
-    actions: Set<string>;
+  interface ChordEntry {
+    chord: string;
+    actionId: string;
+    events: ReadonlySet<string>;
   }
-  const groups: ChordGroup[] = [];
+  // Все объявленные сочетания области с их событиями. У сочетания с ключом вне
+  // каталога событий своего нажатия нет — оно занимает только само себя
+  // (`literal`), поэтому одинаковые строки конфликтуют, разные — нет.
+  const entries: ChordEntry[] = [];
   for (const action of actionsForScope(scope)) {
     if (action.gesture) continue;
     for (const chord of chordsOf(action)) {
-      const candidates = chordCandidates(chord);
-      if (candidates.length === 0) continue;
-      // Эквивалентные формы клавиши попадают в одну группу: `Ctrl+Shift+8` и
-      // `Ctrl+Shift+Digit8` — одно нажатие, а не два разных сочетания.
-      let group = groups.find((known) =>
-        known.chords.some((other) =>
-          chordCandidates(other).some((candidate) => candidates.includes(candidate)),
-        ),
-      );
-      if (group === undefined) {
-        group = { chords: [], actions: new Set<string>() };
-        groups.push(group);
-      }
-      if (!group.chords.includes(chord)) group.chords.push(chord);
-      group.actions.add(action.id);
+      entries.push({ chord, actionId: action.id, events: chordEventForms(chord) });
     }
   }
 
-  const conflicts: ChordConflict[] = [];
-  for (const group of groups) {
+  // Группа — одно нажатие (событие). Одно и то же сочетание-метка может дать
+  // несколько групп, если принадлежит нескольким событиям (`Ctrl+.`).
+  const groups = new Map<string, { chords: Set<string>; actions: Set<string> }>();
+  for (const entry of entries) {
+    const keys =
+      entry.events.size > 0 ? [...entry.events] : [`literal|${entry.chord}`];
+    for (const key of keys) {
+      let group = groups.get(key);
+      if (group === undefined) {
+        group = { chords: new Set<string>(), actions: new Set<string>() };
+        groups.set(key, group);
+      }
+      group.chords.add(entry.chord);
+      group.actions.add(entry.actionId);
+    }
+  }
+
+  // Слияние групп с ОДНИМ И ТЕМ ЖЕ составом действий: одно нажатие может
+  // описываться несколькими событиями (Ctrl+Shift+8 и Ctrl+Shift+Digit8
+  // совпадают и на Digit8, и на Numpad8) — это одна занятость, а не две.
+  const merged = new Map<string, { chords: Set<string>; actions: Set<string> }>();
+  for (const group of groups.values()) {
     if (group.actions.size < 2) continue;
+    const actions = [...group.actions].sort();
+    const key = actions.join('\u0000');
+    let target = merged.get(key);
+    if (target === undefined) {
+      target = { chords: new Set<string>(), actions: new Set(group.actions) };
+      merged.set(key, target);
+    }
+    for (const chord of group.chords) target.chords.add(chord);
+  }
+
+  const conflicts: ChordConflict[] = [];
+  for (const group of merged.values()) {
     const chord = [...group.chords].sort()[0];
     if (chord === undefined) continue;
     conflicts.push(Object.freeze({ chord, actions: Object.freeze([...group.actions].sort()) }));
   }
-  conflicts.sort((left, right) =>
-    left.chord < right.chord ? -1 : left.chord > right.chord ? 1 : 0,
-  );
+  conflicts.sort((left, right) => {
+    if (left.chord !== right.chord) return left.chord < right.chord ? -1 : 1;
+    return left.actions.join('\u0000') < right.actions.join('\u0000') ? -1 : 1;
+  });
   return Object.freeze(conflicts);
 }
 
@@ -598,36 +671,33 @@ export interface ChordShadowing {
   readonly byScopeTitleKey: string;
 }
 
-/** Сочетание действия с набором эквивалентных форм нажатия. */
+/** Сочетание действия с множеством событий, которые его дают. */
 interface ChordForms {
   readonly chord: string;
-  readonly candidates: ReadonlySet<string>;
+  readonly events: ReadonlySet<string>;
 }
 
 /**
- * Формы набора сочетаний для сравнения: строки разбираются ОДИН раз на
+ * События набора сочетаний для сравнения: строки разбираются ОДИН раз на
  * действие, а не на каждую пару «локальное ↔ глобальное» (редактор зовёт
- * запрос на каждую перерисовку). Модификатор-онли сочетание форм не даёт.
+ * запрос на каждую перерисовку). Модификатор-онли сочетание событий не даёт —
+ * остаётся только его буквальная строка (пустой набор событий сравнивается по
+ * равенству сочетаний).
  */
 function chordFormsOf(chords: readonly string[]): ChordForms[] {
-  const forms: ChordForms[] = [];
-  for (const chord of chords) {
-    const candidates = chordCandidates(chord);
-    if (candidates.length === 0) continue;
-    forms.push({ chord, candidates: new Set(candidates) });
-  }
-  return forms;
+  return chords.map((chord) => ({ chord, events: chordEventForms(chord) }));
 }
 
-/** Первое сочетание из `left`, эквивалентное какому-либо из `right`. */
+/** Первое сочетание из `left`, конфликтующее с каким-либо из `right`. */
 function firstSharedChord(
   left: readonly ChordForms[],
   right: readonly ChordForms[],
 ): string | null {
   for (const chord of left) {
     for (const other of right) {
-      for (const candidate of chord.candidates) {
-        if (other.candidates.has(candidate)) return chord.chord;
+      if (chord.chord === other.chord) return chord.chord;
+      for (const event of chord.events) {
+        if (other.events.has(event)) return chord.chord;
       }
     }
   }
@@ -765,6 +835,18 @@ const COMMENT_ACTION_CHORDS: ReadonlyArray<readonly [string, string]> = Object.f
   ['comment.findNext', 'F3'],
   ['comment.findPrevious', 'Shift+F3'],
   ['comment.globalSearch', 'Ctrl+Shift+F'],
+  // «Вставить картинку…» (ошибка eb49417c): команда жила только пунктом
+  // контекстного меню, в реестре отсутствовала. Сочетание свободно в области.
+  ['comment.insertImage', 'Ctrl+Shift+B'],
+  // Остаток того же меню (ошибка d90a5e64): «Вставить ссылку на публикацию…»,
+  // «Вставить ссылку на мысль», «Вставить трансклюзию мысли» и «Вставить текст
+  // шаблона из типа мысли» тоже были пунктами без записей реестра. Сочетания
+  // свободны в реестре и в области `comment-field`; Ctrl+Alt+Shift+L занят
+  // `editor.link`, поэтому ссылка на мысль — K.
+  ['comment.insertPublication', 'Ctrl+Alt+Shift+P'],
+  ['comment.insertThoughtLink', 'Ctrl+Alt+Shift+K'],
+  ['comment.insertThoughtTransclusion', 'Ctrl+Alt+Shift+T'],
+  ['comment.insertTemplate', 'Ctrl+Alt+Shift+M'],
   // Пакет конвенций `ad2229fd`: F2 — править текущий, Ctrl+Enter — сохранить,
   // Esc — отменить.
   ['comment.edit', 'F2'],
@@ -852,6 +934,13 @@ export const PUBLICATION_TITLE_ACTION_SCOPE = 'publication-title';
 /** Контекст правки строки задачи (область действий `task-row.*`). */
 export const TASK_ROW_ACTION_SCOPE = 'task-row';
 
+/**
+ * Контекст правки скалярного значения свойства (область `property.value.*`):
+ * поле таблицы «Свойства» (F2 на строке), редактор типа и любое поле значения
+ * с blur-коммитом (ошибка a34406af, сценарий de1c4f20 шаг 6).
+ */
+export const PROPERTY_VALUE_ACTION_SCOPE = 'property-value';
+
 /** Записи реестра «невидимых» обработок полей: сохранение и отмена правки. */
 export const FIELD_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
   Object.freeze({
@@ -927,6 +1016,25 @@ export const FIELD_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     titleKey: 'action.taskRow.cancel',
     scopeTitleKey: 'action.scope.taskRow',
     scope: TASK_ROW_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Escape']),
+  }),
+  Object.freeze({
+    id: 'property.value.save',
+    titleKey: 'action.propertyValue.save',
+    scopeTitleKey: 'action.scope.propertyValue',
+    scope: PROPERTY_VALUE_ACTION_SCOPE,
+    // `Ctrl+Enter` + `Meta+Enter` для macOS — то же сочетание, что у остальных
+    // полей с сохранением по жесту (сценарий de1c4f20, шаг 6; ошибка a34406af).
+    defaultChords: Object.freeze(['Ctrl+Enter', 'Meta+Enter']),
+  }),
+  Object.freeze({
+    id: 'property.value.cancel',
+    // Отмена правки по Escape — механизм, не команда палитры
+    // (решение заказчика 2026-12-05, ошибка de2d7435).
+    palette: false,
+    titleKey: 'action.propertyValue.cancel',
+    scopeTitleKey: 'action.scope.propertyValue',
+    scope: PROPERTY_VALUE_ACTION_SCOPE,
     defaultChords: Object.freeze(['Escape']),
   }),
 ]);
@@ -1352,8 +1460,12 @@ export const EDITOR_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
 ]);
 
 /**
- * Записи локального зума: шаг и сброс для мини-графа и markdown-поля.
- * Сочетания — те же, что у глобального зума холста; различие даёт область.
+ * Записи локального зума и восстановления раскладки: шаг и сброс для
+ * мини-графа, «Вернуть расположение» и markdown-поле. Сочетания зума — те же,
+ * что у глобального зума холста; различие даёт область. У восстановления
+ * сочетания нет: пустой `defaultChords` — штатная форма действия без
+ * клавиатуры (ADR fc1f92c9, задача c81342e0), назначение отложено до запроса
+ * заказчика (решение 08.12.2026).
  */
 export const EDITOR_ZOOM_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
   Object.freeze({
@@ -1364,10 +1476,8 @@ export const EDITOR_ZOOM_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     defaultChords: Object.freeze([
       'Ctrl+Alt+=',
       'Ctrl+Alt+Shift+=',
-      'Ctrl+Alt+Add',
       'Alt+Meta+=',
       'Alt+Shift+Meta+=',
-      'Alt+Meta+Add',
     ]),
   }),
   Object.freeze({
@@ -1375,12 +1485,7 @@ export const EDITOR_ZOOM_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     titleKey: 'action.editorGraph.zoomOut',
     scopeTitleKey: 'action.scope.editorGraph',
     scope: EDITOR_GRAPH_ZOOM_SCOPE,
-    defaultChords: Object.freeze([
-      'Ctrl+Alt+-',
-      'Ctrl+Alt+Subtract',
-      'Alt+Meta+-',
-      'Alt+Meta+Subtract',
-    ]),
+    defaultChords: Object.freeze(['Ctrl+Alt+-', 'Alt+Meta+-']),
   }),
   Object.freeze({
     id: 'editorGraph.zoomReset',
@@ -1390,6 +1495,14 @@ export const EDITOR_ZOOM_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     defaultChords: Object.freeze(['Ctrl+Alt+0', 'Alt+Meta+0']),
   }),
   Object.freeze({
+    id: 'editorGraph.resetLayout',
+    titleKey: 'action.editorGraph.resetLayout',
+    scopeTitleKey: 'action.scope.editorGraph',
+    scope: EDITOR_GRAPH_ZOOM_SCOPE,
+    // Сочетания нет: команда исполняется кнопкой шапки и палитрой (T3, R6).
+    defaultChords: Object.freeze([]),
+  }),
+  Object.freeze({
     id: 'markdownZoom.zoomIn',
     titleKey: 'action.markdownZoom.zoomIn',
     scopeTitleKey: 'action.scope.markdownZoom',
@@ -1397,10 +1510,8 @@ export const EDITOR_ZOOM_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     defaultChords: Object.freeze([
       'Ctrl+Alt+=',
       'Ctrl+Alt+Shift+=',
-      'Ctrl+Alt+Add',
       'Alt+Meta+=',
       'Alt+Shift+Meta+=',
-      'Alt+Meta+Add',
     ]),
   }),
   Object.freeze({
@@ -1408,12 +1519,7 @@ export const EDITOR_ZOOM_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     titleKey: 'action.markdownZoom.zoomOut',
     scopeTitleKey: 'action.scope.markdownZoom',
     scope: MARKDOWN_ZOOM_SCOPE,
-    defaultChords: Object.freeze([
-      'Ctrl+Alt+-',
-      'Ctrl+Alt+Subtract',
-      'Alt+Meta+-',
-      'Alt+Meta+Subtract',
-    ]),
+    defaultChords: Object.freeze(['Ctrl+Alt+-', 'Alt+Meta+-']),
   }),
   Object.freeze({
     id: 'markdownZoom.zoomReset',
@@ -1465,12 +1571,12 @@ const UI_KEYMAP_ACTIONS: ReadonlyArray<readonly [string, string, readonly string
       'canvas-nav',
       modifierChordVariants('Enter').filter((c) => !(c.includes('Ctrl+') || c.includes('Meta+'))),
     ],
-    // Канон перестановки в зоне — Ctrl+Shift+↑/↓ (требование b6d8edc7, ошибка
-    // 6c93e893, пакет конвенций ea469a22): Ctrl+Shift+←/→ перестановкой не заняты.
-    ['canvas.reorderPrev', 'canvas-nav', ['Ctrl+Shift+ArrowUp']],
-    ['canvas.reorderPrev.meta', 'canvas-nav', ['Shift+Meta+ArrowUp']],
-    ['canvas.reorderNext', 'canvas-nav', ['Ctrl+Shift+ArrowDown']],
-    ['canvas.reorderNext.meta', 'canvas-nav', ['Shift+Meta+ArrowDown']],
+    // Канон перестановки в зоне — Alt+←/→ (требование b6d8edc7, решение
+    // заказчика 2026-12-10, задача 921ddb1c): на карте горизонтальные стрелки
+    // читаются как «влево/вправо»; прежнее Ctrl+Shift+↑/↓ и вертикальные
+    // Alt+↑/↓ убраны без алиаса.
+    ['canvas.reorderPrev', 'canvas-nav', ['Alt+ArrowLeft']],
+    ['canvas.reorderNext', 'canvas-nav', ['Alt+ArrowRight']],
     ['canvas.up', 'canvas-nav', ['ArrowUp']],
     ['canvas.down', 'canvas-nav', ['ArrowDown']],
     ['canvas.left', 'canvas-nav', ['ArrowLeft']],
@@ -1548,6 +1654,11 @@ const UI_KEYMAP_ACTIONS: ReadonlyArray<readonly [string, string, readonly string
     ['list.home.global', 'ui-list', ['Ctrl+Home']],
     ['list.end.global', 'ui-list', ['Ctrl+End']],
     ['list.activate', 'ui-list', modifierChordVariants('Enter', ['Ctrl', 'Shift', 'Meta'])],
+    // Пробел активирует текущую строку roving-списка (ADR 53c47ec6, требование
+    // 6136196f, работа 0d842b67). Отдельная запись, а не расширение
+    // `list.activate`, по образцу `layers.diff.open.space`: не-roving-списки
+    // пробел не получают, сочетания перенастраиваются независимо.
+    ['list.activate.space', 'ui-list', ['Space']],
     ['list.tab', 'ui-list', ['Tab']],
     ['list.tab.prev', 'ui-list', ['Shift+Tab']],
     ['list.escape', 'ui-list', ['Escape']],
@@ -1568,6 +1679,9 @@ const UI_KEYMAP_ACTIONS: ReadonlyArray<readonly [string, string, readonly string
     ['listSearch.enter', 'search-nav', ['Enter']],
     ['listSearch.collapse', 'search-nav', ['Ctrl+ArrowUp']],
     ['listSearch.expand', 'search-nav', ['Ctrl+ArrowDown']],
+    // Меню текущей строки из поля поиска — единственная остановка Tab списка
+    // (задача 9ccc567b, круг 2): тот же путь `onMenu`, что `Shift+F10` строки.
+    ['listSearch.menu', 'search-nav', ['Shift+F10', 'ContextMenu']],
     ['splitter.commit', 'splitter', modifierChordVariants('Enter')],
     ['splitter.cancel', 'splitter', ['Escape']],
     ['splitter.left', 'splitter', ['ArrowLeft']],

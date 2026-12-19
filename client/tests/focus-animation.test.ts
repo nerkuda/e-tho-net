@@ -509,6 +509,42 @@ describe('transition: плавная смена фокуса (задача e9f0a
   });
 
 
+  it('без смены фокуса облачко фокуса не скрывается (ошибка 9190f6b1)', async () => {
+    const T = await load();
+    // Смена отбора в полосе под фокусом: раскладка фокуса та же, а нижняя зона
+    // сменила состав (покинувшее облачко + два новых). Переход анимируется, но
+    // фокус не менялся — его облачко не должно прятаться ни на свопе, ни после.
+    const host = makeHost([
+      cloud('ver', 'focus', rect(400, 100, 200, 80)),
+      cloud('w1', 'children', rect(100, 500)),
+    ]);
+    const before = T.captureClouds(host as unknown as HTMLElement);
+    const focusAfter = cloud('ver', 'focus', rect(400, 100, 200, 80));
+    relayout(host, [
+      focusAfter,
+      cloud('w2', 'children', rect(100, 500)),
+      cloud('w3', 'children', rect(220, 500)),
+    ]);
+
+    T.playFocusTransition(host as unknown as HTMLElement, before);
+    assert.ok(layer(host) !== null, 'переход зон запущен');
+    assert.equal(focusAfter.style.getPropertyValue('opacity'), '', 'в полёте фокус видим');
+
+    advance(400); // своп
+    assert.notEqual(
+      focusAfter.style.getPropertyValue('opacity'),
+      '0',
+      'своп без смены фокуса не скрывает облачко фокуса',
+    );
+    advance(260); // завершение
+    assert.notEqual(
+      focusAfter.style.getPropertyValue('opacity'),
+      '0',
+      'после завершения перехода облачко фокуса остаётся видимым',
+    );
+    T.finishFocusTransition();
+  });
+
   it('реальное обновление во время анимации догоняет переход до финала', async () => {
     const T = await load();
     const host = makeHost([cloud('f', 'focus', rect(400, 100, 200, 80)), cloud('a', 'children', rect(100, 500))]);

@@ -61,7 +61,7 @@ describe('политика закрытия панели поиска (ошиб�
     assert.equal(
       searchPanelClosesOnTap({ insidePanel: true, insideSuggest: false, insideDialog: false }),
       false,
-      'сама панель (в т.ч. поле поиска и шестерёнка)',
+      'сама панель (в т.ч. поле поиска и кнопка настроек)',
     );
     assert.equal(
       searchPanelClosesOnTap({ insidePanel: false, insideSuggest: true, insideDialog: false }),

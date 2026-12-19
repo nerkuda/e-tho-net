@@ -215,6 +215,25 @@ function isImageUrl(url: string): boolean {
   return /\.(png|jpe?g|gif|webp|svg|bmp|avif)(\?.*)?$/i.test(url);
 }
 
+/**
+ * Сервер не хранит файл вложения: `file_path` лежит вне каталога вложений сети,
+ * а разрешение внешних путей на сервере выключено. Контракт отказа одинаков
+ * для чтения и записи содержимого: `404 NOT_FOUND` с
+ * `details: { field: 'file_path', reason: 'not_server_stored' }` (ошибка
+ * 079163d8). Признак — машиночитаемая причина, а не серверный текст: тот
+ * адресован API, и общий текст кода (`объект не найден — возможно, его
+ * удалили`) здесь неверен.
+ */
+export function isAttachmentExternalPathNotStored(err: unknown): boolean {
+  return (
+    err instanceof EtnError &&
+    err.code === 'NOT_FOUND' &&
+    typeof err.details === 'object' &&
+    err.details !== null &&
+    (err.details as { reason?: unknown }).reason === 'not_server_stored'
+  );
+}
+
 /** True for text/markdown files editable through the content API (L7). */
 function isViewableText(a: Attachment): boolean {
   if (a.kind !== 'file') return false;
@@ -309,7 +328,11 @@ export interface AttachmentsPaneOptions {
   extraMenuItems?: (attachment: Attachment) => MenuItem[];
   /** Уведомление о смене числа вложений (бейдж вкладки панели мысли). */
   onCountChange?: () => void;
-  /** Жизненный цикл панели редактора (вкладка «Вложения»); у публикации — нет. */
+  /**
+   * Жизненный цикл панели: вкладка панели мысли — от редактора, панель
+   * публикации — от самой карточки (она снимает накопленные dispose при
+   * закрытии/пересборке, замечание верификатора круга 2).
+   */
   lifecycle?: TabPaneLifecycle;
 }
 
@@ -329,8 +352,9 @@ function buildAttachmentsTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): H
  * c0e28ac8): регистрируется панелью вкладки редактора на сборке и снимается на
  * её dispose. Нужен программному входу команды `thought.addAttachment`, когда
  * вкладка уже собрана/показана, — диалог тот же (`openAddDialog` панели), без
- * повторной сборки и без второго экземпляра формы. У публикации (панель без
- * `lifecycle`) регистрации нет: программный вход ведёт только мысль/связь.
+ * повторной сборки и без второго экземпляра формы. У публикации панель тоже
+ * получает lifecycle (от карточки), но программный вход ведёт только
+ * мысль/связь, поэтому открыватель публикации никем не вызывается.
  */
 let addDialogOpener: {
   ownerType: AttachmentOwnerType;
@@ -430,13 +454,14 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
   const rowById = new Map<string, HTMLElement>();
   /** Текущий набор вложений — для общего ядра навигации (строки в rowById). */
   let attachments: Attachment[] = [];
-  // Таб-вход один: фокус на корне списка, каретка — `is-current` на строке
-  // (стандарт b6b2821d, требование cfcafe9c).
-  list.tabIndex = 0;
+  // Список — одна остановка Tab (стандарт 6136196f, задача 9ccc567b): roving
+  // по строкам вложений, DOM-фокус следует за кареткой, кнопки строки выведены
+  // из Tab-обхода фасадом; Enter на строке — выбор вложения, Shift+F10 — меню.
   const listNav = createListNav<Attachment>(list, {
     entries: () => attachments,
     tokenOf: (attachment) => attachment.id,
     elementOf: (attachment) => rowById.get(attachment.id) ?? null,
+    targetOf: (attachment) => rowById.get(attachment.id) ?? null,
     applyHighlight: (attachment) => {
       const currentId = attachment?.id ?? attachments[0]?.id ?? null;
       for (const [id, row] of rowById) row.classList.toggle('is-current', id === currentId);
@@ -857,7 +882,14 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
       content = await etn.attachments.getContent(networkId, attachment.id);
       if (content.text === null) throw new Error(t('attachments.notTekstovoeAttachment'));
     } catch (err) {
-      bottom.replaceChildren(operationError(err, t('attachments.notSucceededReadFile')));
+      // Внешний путь, который сервер не хранит: подсказка объясняет причину
+      // целиком — общий «не удалось прочитать» с серверным хвостом «объект не
+      // найден» здесь неверен.
+      bottom.replaceChildren(
+        isAttachmentExternalPathNotStored(err)
+          ? panelErrorLine(t('attachments.externalPathNotStored'))
+          : operationError(err, t('attachments.notSucceededReadFile')),
+      );
       return;
     }
     // Another attachment may have been picked while the content loaded.
@@ -890,10 +922,21 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
       html: viewHtml(content.text, content.html),
       attachmentsOwner: { ownerType: ownerType, ownerId: ownerId },
       onSave: async (md) => {
-        const result = await etn.attachments.updateContent(networkId, attachment.id, {
-          data_base64: utf8ToBase64(md),
-        });
-        return viewHtml(md, result.html);
+        try {
+          const result = await etn.attachments.updateContent(networkId, attachment.id, {
+            data_base64: utf8ToBase64(md),
+          });
+          return viewHtml(md, result.html);
+        } catch (err) {
+          // Тот же отказ, что и на чтении (контракт одинаков для GET и PUT):
+          // отдельной строки ошибки у поля нет — подсказка придёт сообщением
+          // сбоя записи (тост `comment.save.failed: <подсказка>`), а не
+          // серверным «файл не найден»; правка остаётся открытой.
+          if (isAttachmentExternalPathNotStored(err)) {
+            throw new Error(t('attachments.externalPathNotStored'));
+          }
+          throw err;
+        }
       },
     });
     const frame = div('attachment-view-frame');

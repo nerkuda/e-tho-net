@@ -33,6 +33,7 @@ import { createLink, deleteLink, checkLinkDeletion } from '../src/domain/link-se
 import { createTypeProperty, findThoughtUsage, setPropertyValue, setTypePropertyDefaultOverride } from '../src/domain/property-service.js';
 import { createThought, deleteThought, checkThoughtDeletion } from '../src/domain/thought-service.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
+import { seedLegacyLinkChronology } from './legacy-link-chronology.js';
 
 /** True when the `better-sqlite3` native binding loads. */
 function nativeAvailable(): boolean {
@@ -612,7 +613,14 @@ describe(
         }, USER);
         const link = createLink(ndb, { source_id: a.id, target_id: b.id, type_id: null }, USER);
         createComment(ndb, 'thought', a.id, { kind: 'permanent', body_md: 'x' }, USER);
-        createComment(ndb, 'link', link.id, { kind: 'chronological', body_md: 'y' }, USER);
+        // Хронология у связи — легаси (ADR 45f3d9a4, ошибка 4fecb0c6):
+        // предмет теста — каскад удаления, а не путь создания записи.
+        seedLegacyLinkChronology(
+          ndb,
+          [{ owner_type: 'link', owner_id: link.id }],
+          { body_md: 'y' },
+          USER,
+        );
         setPropertyValue(ndb, 'thought', a.id, 'ф', 'зн', USER);
         ndb
           .prepare(

@@ -47,6 +47,10 @@ function installShim(): ShimElement {
     createElementNS: (_ns: string, tag: string) => new ShimElement(tag),
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
+    // `activateTab` идёт в `openNetwork`, а тот первым делом зовёт
+    // `flushLiveEdits()` → `document.dispatchEvent`. Без метода TypeError
+    // глотается catch `activateTab` (карточка d36bb126); слушателей нет.
+    dispatchEvent: () => true,
     querySelector: () => null,
     getElementById: () => null,
   };

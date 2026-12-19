@@ -46,6 +46,7 @@ import {
   getNeighbors,
   getThoughtsByIdsResolved,
   resolveThoughts,
+  resolveThoughtsUncapped,
 } from '../domain/thought-service.js';
 import {
   getCommentsPreview,
@@ -120,8 +121,18 @@ function toFailure(err: unknown): ReaderTaskResponse {
       },
     };
   }
+  // Неожиданный сбой вне домена (не-EtnError): текст ошибки и стек едут
+  // отдельным полем `internal_error` — пул пишет их своим логгером (в stdio —
+  // stderr), на провод уходит общий текст каталога кодов (ошибка 9cf5a6b9).
   const code: EtnErrorCode = 'INTERNAL';
-  return { ok: false, error: { code, message: err instanceof Error ? err.message : String(err) } };
+  return {
+    ok: false,
+    error: { code, message: 'Internal server error' },
+    internal_error: {
+      message: err instanceof Error ? err.message : String(err),
+      ...(err instanceof Error && err.stack !== undefined ? { stack: err.stack } : {}),
+    },
+  };
 }
 
 /**
@@ -205,7 +216,12 @@ function execute(task: ReaderTask): ReaderTaskResponse {
         result: traverse(ndb, task.payload.seedIds, task.payload.direction, task.payload.bounds),
       };
     case 'thoughts.resolve':
-      return { ok: true, result: resolveThoughts(ndb, task.payload.ids) };
+      return {
+        ok: true,
+        result: task.payload.uncapped
+          ? resolveThoughtsUncapped(ndb, task.payload.ids)
+          : resolveThoughts(ndb, task.payload.ids),
+      };
     case 'thoughts.resolveCards':
       return { ok: true, result: getThoughtsByIdsResolved(ndb, task.payload.ids) };
     case 'thoughts.neighbors': {

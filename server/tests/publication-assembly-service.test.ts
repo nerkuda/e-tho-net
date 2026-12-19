@@ -12,11 +12,15 @@ import { describe, it } from 'node:test';
 import DatabaseConstructor from 'better-sqlite3';
 
 import { publicationAnchor } from '@etn/markdown';
-import { EtnError } from '@etn/shared';
+import {
+  EtnError,
+  PUBLICATION_SECTION_HIERARCHY_EMPTY_WARNING,
+  PUBLICATION_SECTION_HIERARCHY_TYPE_MISSING_WARNING,
+} from '@etn/shared';
 
 import { createInMemoryNetworkDb, type NetworkDb } from '../src/db/network-db.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
-import { createLinkType } from '../src/domain/link-type-service.js';
+import { createLinkType, deleteLinkType } from '../src/domain/link-type-service.js';
 import { createTypeProperty, setPropertyValue } from '../src/domain/property-service.js';
 import {
   addPublicationExclusion,
@@ -24,6 +28,7 @@ import {
   getPublicationAcceptedIds,
   listPublicationExclusions,
   listPublicationOrder,
+  rebuildPublication,
   removePublicationExclusion,
   setPublicationOrder,
   updatePublication,
@@ -1281,6 +1286,446 @@ describe('publication-assembly-service: buildSectionTree напрямую', { sk
       const { tree, shownIds } = buildSectionTree(ndb, [], new Map());
       assert.deepEqual(tree, []);
       assert.equal(shownIds.size, 0);
+    } finally {
+      ndb.close();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Иерархия разделов по настройке публикации (0.17.2, задача dea01588;
+// тех.проект 02fb2f17; ADR 82f99976/421dc47d; требования 04e0b669, e20746ec,
+// 8accd3c4).
+// ---------------------------------------------------------------------------
+
+/** Настройка иерархии режима `link_types` (форма — общая с листом AST). */
+function hierarchyOf(typeIds: string[], includeUntyped = false) {
+  return {
+    mode: 'link_types' as const,
+    link_types: { type_ids: typeIds, include_untyped: includeUntyped },
+  };
+}
+
+describe('publication-assembly-service: иерархия разделов по настройке (dea01588)', { skip }, () => {
+  it('link_types: дерево по выбранному типу, структурные родители игнорируются', () => {
+    const ndb = createInMemoryNetworkDb();
+    try {
+      const type = createThoughtType(ndb, { name: 'Doc' }, USER);
+      const bookType = createLinkType(
+        ndb,
+        { name_forward: 'Входит в книгу', name_reverse: 'Содержит главу' },
+        USER,
+      );
+      const b = seedThought(ndb, 'B', type.id);
+      const z = seedThought(ndb, 'Z', type.id);
+      const a = seedThought(ndb, 'A', type.id);
+      // Структурный родитель Z → A и типизированный B → A: настройка решает,
+      // какое ребро считать родительским (требование 04e0b669).
+      seedUntypedLink(ndb, z, a, 0);
+      const typedEdge = seedLink(ndb, b, a, bookType.id, 1);
+
+      const structural = createPublication(
+        ndb,
+        { title: 'Структура', title_recipe: recipeForType(type.id) },
+        USER,
+      );
+      const structuralDoc = assemblePublication(ndb, structural.id, USER);
+      assert.deepEqual(sectionIds(structuralDoc.sections), [b, z, a], 'NULL — прежнее дерево: A под Z');
+      assert.equal(structuralDoc.sections[1]!.thought_id, z);
+      assert.equal(structuralDoc.sections[1]!.children[0]!.thought_id, a);
+      assert.equal(structuralDoc.publication.section_hierarchy, null, 'DTO отдаёт null-настройку');
+
+      const typed = createPublication(
+        ndb,
+        {
+          title: 'Входит в книгу',
+          title_recipe: recipeForType(type.id),
+          section_hierarchy: hierarchyOf([bookType.id]),
+        },
+        USER,
+      );
+      const typedDoc = assemblePublication(ndb, typed.id, USER);
+      assert.deepEqual(typedDoc.publication.section_hierarchy, hierarchyOf([bookType.id]));
+      assert.deepEqual(sectionIds(typedDoc.sections), [b, a, z], 'A под B, Z — корень');
+      const underB = typedDoc.sections[0]!.children[0]!;
+      assert.equal(underB.thought_id, a);
+      assert.equal(underB.flags.repeat_of, null);
+      // Ключ узла — id ребра ТЕКУЩЕЙ иерархии (требование 8accd3c4).
+      assert.equal(underB.node_key, typedEdge, 'node_key — типизированное ребро');
+      assert.equal(underB.level, 2, 'A — раздел второго уровня');
+      assert.equal(typedDoc.sections[1]!.thought_id, z);
+      assert.equal(typedDoc.sections[1]!.children.length, 0, 'структурный родитель не участвует');
+    } finally {
+      ndb.close();
+    }
+  });
+
+  it('link_types: типы раскрываются с подтипами на исполнении', () => {
+    const ndb = createInMemoryNetworkDb();
+    try {
+      const type = createThoughtType(ndb, { name: 'Doc' }, USER);
+      const book = createLinkType(
+        ndb,
+        { name_forward: 'Входит в книгу', name_reverse: 'Содержит главу' },
+        USER,
+      );
+      const chapter = createLinkType(
+        ndb,
+        { name_forward: 'Глава книги', name_reverse: 'Книга главы', parent_id: book.id },
+        USER,
+      );
+      const root = seedThought(ndb, 'Книга', type.id);
+      const ch = seedThought(ndb, 'Глава', type.id);
+      const sec = seedThought(ndb, 'Раздел', type.id);
+      seedLink(ndb, root, ch, chapter.id, 0); // подтип выбранного типа
+      seedLink(ndb, root, sec, book.id, 1);
+
+      const pub = createPublication(
+        ndb,
+        {
+          title: 'Книга',
+          title_recipe: recipeForType(type.id),
+          section_hierarchy: hierarchyOf([book.id]),
+        },
+        USER,
+      );
+      const doc = assemblePublication(ndb, pub.id, USER);
+      assert.deepEqual(sectionIds(doc.sections), [root, ch, sec], 'подтип подхвачен без пересохранения');
+    } finally {
+      ndb.close();
+    }
+  });
+
+  it('all_links и { all: true } берут любые живые рёбра; include_untyped — набор + структурные', () => {
+    const ndb = createInMemoryNetworkDb();
+    try {
+      const type = createThoughtType(ndb, { name: 'Doc' }, USER);
+      const selected = createLinkType(ndb, { name_forward: 'Выбранный', name_reverse: 'Обратный' }, USER);
+      const other = createLinkType(ndb, { name_forward: 'Чужой', name_reverse: 'Чужой-обр' }, USER);
+      const root = seedThought(ndb, 'Корень', type.id);
+      const typed = seedThought(ndb, 'Типовой', type.id);
+      const structural = seedThought(ndb, 'Структурный', type.id);
+      const foreign = seedThought(ndb, 'Чужой ребёнок', type.id);
+      seedLink(ndb, root, typed, selected.id, 0);
+      seedUntypedLink(ndb, root, structural, 1);
+      seedLink(ndb, root, foreign, other.id, 2);
+
+      /** Дерево одного режима: корни (pre-order id) и дети корня «Корень». */
+      const treeOf = (setting: unknown): { ids: string[]; children: string[] } => {
+        const pub = createPublication(
+          ndb,
+          {
+            title: `Проверка ${randomUUID()}`,
+            title_recipe: recipeForType(type.id),
+            section_hierarchy: setting as never,
+          },
+          USER,
+        );
+        const doc = assemblePublication(ndb, pub.id, USER);
+        const rootSection = doc.sections.find((s) => s.thought_id === root);
+        assert.ok(rootSection !== undefined, 'корень отбора всегда корневой раздел');
+        return {
+          ids: sectionIds(doc.sections),
+          children: rootSection.children.map((c) => c.thought_id),
+        };
+      };
+
+      // Любые живые рёбра: все три ребра дают детей, других корней нет.
+      for (const setting of [
+        { mode: 'all_links' },
+        { mode: 'link_types', link_types: { all: true } },
+      ]) {
+        const tree = treeOf(setting);
+        assert.deepEqual(tree.children, [typed, structural, foreign], JSON.stringify(setting));
+        assert.deepEqual(tree.ids, [root, typed, structural, foreign], JSON.stringify(setting));
+      }
+      // include_untyped: выбранный тип + нетипизированные; чужой тип — не ребро,
+      // его цель становится корнем (порядок отбора: «Чужой ребёнок» после «Типа»).
+      const withUntyped = treeOf(hierarchyOf([selected.id], true));
+      assert.deepEqual(withUntyped.children, [typed, structural]);
+      assert.deepEqual(withUntyped.ids, [root, typed, structural, foreign]);
+      // include_untyped: false — только выбранный тип; структурный ребёнок — корень.
+      const typedOnly = treeOf(hierarchyOf([selected.id], false));
+      assert.deepEqual(typedOnly.children, [typed]);
+      assert.deepEqual(typedOnly.ids, [root, typed, structural, foreign]);
+    } finally {
+      ndb.close();
+    }
+  });
+
+  it('удалённый тип: предупреждение и предсказуемое дерево; пустой набор — все корни', () => {
+    const ndb = createInMemoryNetworkDb();
+    try {
+      const type = createThoughtType(ndb, { name: 'Doc' }, USER);
+      const alive = createLinkType(ndb, { name_forward: 'Живой', name_reverse: 'Живой-обр' }, USER);
+      const doomed = createLinkType(ndb, { name_forward: 'Обречённый', name_reverse: 'Обречённый-обр' }, USER);
+      const root = seedThought(ndb, 'Корень', type.id);
+      const child = seedThought(ndb, 'Ребёнок', type.id);
+      seedLink(ndb, root, child, alive.id, 0);
+
+      const pub = createPublication(
+        ndb,
+        {
+          title: 'Частично живой набор',
+          title_recipe: recipeForType(type.id),
+          section_hierarchy: hierarchyOf([alive.id, doomed.id]),
+        },
+        USER,
+      );
+      // Вторая публикация создаётся ДО удаления типа: запись с удалённым типом
+      // отвергается валидацией (требование e20746ec), а сценарий «все типы
+      // исчезли позже» — законный: настройка сохранена, сборка обязана собрать
+      // корневое дерево с предупреждениями.
+      const empty = createPublication(
+        ndb,
+        {
+          title: 'Пустой набор',
+          title_recipe: recipeForType(type.id),
+          section_hierarchy: hierarchyOf([doomed.id]),
+        },
+        USER,
+      );
+      deleteLinkType(ndb, doomed.id, undefined);
+      const doc = assemblePublication(ndb, pub.id, USER);
+      assert.deepEqual(sectionIds(doc.sections), [root, child], 'живой тип продолжает строить дерево');
+      assert.ok(
+        doc.warnings.includes(`${PUBLICATION_SECTION_HIERARCHY_TYPE_MISSING_WARNING}: ${doomed.id}`),
+        `warnings несут код и id удалённого типа: ${JSON.stringify(doc.warnings)}`,
+      );
+      assert.ok(
+        !doc.warnings.includes(PUBLICATION_SECTION_HIERARCHY_EMPTY_WARNING),
+        'эффективный набор не пуст — предупреждения о пустоте нет',
+      );
+
+      // Все типы набора удалены, include_untyped false: дерево без родительских
+      // рёбер — все отобранные разделы корневые; молчаливой подмены на
+      // структурные связи нет (требование e20746ec).
+      const emptyDoc = assemblePublication(ndb, empty.id, USER);
+      assert.deepEqual(
+        emptyDoc.publication.section_hierarchy,
+        hierarchyOf([doomed.id]),
+        'эхо сохраняет настройку',
+      );
+      assert.deepEqual(sectionIds(emptyDoc.sections), [root, child], 'все разделы корневые (порядок отбора)');
+      for (const section of emptyDoc.sections) assert.equal(section.children.length, 0, 'детей нет');
+      assert.ok(emptyDoc.warnings.includes(PUBLICATION_SECTION_HIERARCHY_EMPTY_WARNING));
+      assert.ok(emptyDoc.warnings.includes(`${PUBLICATION_SECTION_HIERARCHY_TYPE_MISSING_WARNING}: ${doomed.id}`));
+    } finally {
+      ndb.close();
+    }
+  });
+
+  it('«Расставить» пишет ключ ребра текущей иерархии; сборка применяет этот порядок', () => {
+    const ndb = createInMemoryNetworkDb();
+    try {
+      const type = createThoughtType(ndb, { name: 'Doc' }, USER);
+      const bookType = createLinkType(ndb, { name_forward: 'Входит в книгу', name_reverse: 'Содержит' }, USER);
+      const root = seedThought(ndb, 'Корень', type.id);
+      const first = seedThought(ndb, 'Первый', type.id);
+      const second = seedThought(ndb, 'Второй', type.id);
+      seedUntypedLink(ndb, root, first, 9); // структурное ребро не должно дать ключ
+      const typedFirst = seedLink(ndb, root, first, bookType.id, 1);
+      const typedSecond = seedLink(ndb, root, second, bookType.id, 0);
+      const pub = createPublication(
+        ndb,
+        {
+          title: 'Порядок',
+          title_recipe: recipeForType(type.id),
+          section_hierarchy: hierarchyOf([bookType.id]),
+        },
+        USER,
+      );
+      // До расстановки порядок рёбер сетевой: second (position 0) раньше first.
+      assert.deepEqual(sectionIds(assemblePublication(ndb, pub.id, USER).sections), [root, second, first]);
+
+      acceptPublicationCandidate(ndb, pub.id, first, USER);
+      assert.deepEqual(
+        listPublicationOrder(ndb, pub.id).map((item) => item.node_key),
+        [typedFirst],
+        'ключ «Расставить» — id типизированного ребра, а не структурного',
+      );
+      acceptPublicationCandidate(ndb, pub.id, second, USER);
+
+      // Локальный порядок перекрывает сетевой: first → 1, second → 2.
+      setPublicationOrder(
+        ndb,
+        pub.id,
+        [
+          { node_key: typedFirst, position: 1 },
+          { node_key: typedSecond, position: 2 },
+        ],
+        USER,
+      );
+      assert.deepEqual(sectionIds(assemblePublication(ndb, pub.id, USER).sections), [root, first, second]);
+      setPublicationOrder(
+        ndb,
+        pub.id,
+        [
+          { node_key: typedFirst, position: 3 },
+          { node_key: typedSecond, position: 2 },
+        ],
+        USER,
+      );
+      assert.deepEqual(
+        sectionIds(assemblePublication(ndb, pub.id, USER).sections),
+        [root, second, first],
+        'локальный порядок применён',
+      );
+      assert.ok(
+        listPublicationOrder(ndb, pub.id).every((item) => item.node_key !== root),
+        'строки только для рёбер иерархии',
+      );
+    } finally {
+      ndb.close();
+    }
+  });
+
+  it('«Расставить» корня с родителем вне отбора пишет id мысли, а не ребра (замечание приёмки)', () => {
+    const ndb = createInMemoryNetworkDb();
+    try {
+      const type = createThoughtType(ndb, { name: 'Doc' }, USER);
+      const root = seedThought(ndb, 'Корень', type.id);
+      const sibling = seedThought(ndb, 'Сосед', type.id);
+      const outer = seedThought(ndb, 'Внешний'); // не входит в отбор рецепта
+      const outsideEdge = seedUntypedLink(ndb, outer, root, 0);
+      const pub = createPublication(
+        ndb,
+        { title: 'Корень вне отбора', title_recipe: recipeForType(type.id) },
+        USER,
+      );
+
+      // Родитель не отобран — сборка поднимает узел в корень (nearestAncestors
+      // проходит сквозь неотобранные), значит и ключ узла — id мысли
+      // (требование 8accd3c4: «для корня — id мысли»).
+      assert.deepEqual(
+        sectionIds(assemblePublication(ndb, pub.id, USER).sections),
+        [root, sibling],
+        'родитель вне отбора — раздел корневой',
+      );
+      acceptPublicationCandidate(ndb, pub.id, root, USER);
+      assert.deepEqual(
+        listPublicationOrder(ndb, pub.id).map((item) => item.node_key),
+        [root],
+        'ключ «Расставить» для корня — id мысли, ребро неотобранного родителя не адресует узел',
+      );
+      acceptPublicationCandidate(ndb, pub.id, sibling, USER);
+      assert.deepEqual(
+        listPublicationOrder(ndb, pub.id).map((item) => item.node_key),
+        [root, sibling],
+        'второй корень — тоже id мысли',
+      );
+
+      // Строка ребра неотобранного родителя инертна: сборка её не применяет.
+      setPublicationOrder(ndb, pub.id, [{ node_key: outsideEdge, position: 1 }], USER);
+      assert.deepEqual(
+        sectionIds(assemblePublication(ndb, pub.id, USER).sections),
+        [root, sibling],
+        'порядок по ребру вне иерархии ничего не двигает',
+      );
+      // А id мыслей порядок корней меняют — ключ живой.
+      setPublicationOrder(
+        ndb,
+        pub.id,
+        [
+          { node_key: root, position: 2 },
+          { node_key: sibling, position: 1 },
+        ],
+        USER,
+      );
+      assert.deepEqual(
+        sectionIds(assemblePublication(ndb, pub.id, USER).sections),
+        [sibling, root],
+        'локальный порядок корней применён по id мыслей',
+      );
+    } finally {
+      ndb.close();
+    }
+  });
+
+  it('смена иерархии сохраняет строки порядка живых рёбер и возвращает прежний порядок', () => {
+    const ndb = createInMemoryNetworkDb();
+    try {
+      const type = createThoughtType(ndb, { name: 'Doc' }, USER);
+      const bookType = createLinkType(ndb, { name_forward: 'Входит в книгу', name_reverse: 'Содержит' }, USER);
+      const root = seedThought(ndb, 'Корень', type.id);
+      const first = seedThought(ndb, 'Первый', type.id);
+      const second = seedThought(ndb, 'Второй', type.id);
+      const edgeFirst = seedUntypedLink(ndb, root, first, 0);
+      const edgeSecond = seedUntypedLink(ndb, root, second, 1);
+      seedLink(ndb, root, first, bookType.id, 0);
+      seedLink(ndb, root, second, bookType.id, 1);
+
+      const pub = createPublication(
+        ndb,
+        { title: 'Смена', title_recipe: recipeForType(type.id) },
+        USER,
+      );
+      // Структурный порядок: меняем локальным порядком на обратный.
+      setPublicationOrder(
+        ndb,
+        pub.id,
+        [
+          { node_key: edgeSecond, position: 1 },
+          { node_key: edgeFirst, position: 2 },
+        ],
+        USER,
+      );
+      let doc = assemblePublication(ndb, pub.id, USER);
+      assert.deepEqual(sectionIds(doc.sections), [root, second, first]);
+
+      // Переключение на типизированную иерархию: строки структурных рёбер не
+      // применяются, но сохраняются (рёбра живы).
+      updatePublication(ndb, pub.id, { section_hierarchy: hierarchyOf([bookType.id]) }, USER);
+      doc = assemblePublication(ndb, pub.id, USER);
+      assert.deepEqual(sectionIds(doc.sections), [root, first, second], 'типизированные позиции 0/1');
+      const rebuilt = rebuildPublication(ndb, pub.id, USER);
+      assert.equal(rebuilt.pruned_order_rows, 0, 'живые рёбра не подчищаются');
+      assert.deepEqual(
+        listPublicationOrder(ndb, pub.id)
+          .map((item) => item.node_key)
+          .sort(),
+        [edgeFirst, edgeSecond].sort(),
+        'строки структурного порядка сохранены',
+      );
+
+      // Возврат прежней иерархии восстанавливает порядок (требование 8accd3c4).
+      updatePublication(ndb, pub.id, { section_hierarchy: null }, USER);
+      doc = assemblePublication(ndb, pub.id, USER);
+      assert.deepEqual(sectionIds(doc.sections), [root, second, first], 'прежний порядок восстановлен');
+    } finally {
+      ndb.close();
+    }
+  });
+
+  it('исключения не зависят от иерархии: заданы по thought_id', () => {
+    const ndb = createInMemoryNetworkDb();
+    try {
+      const type = createThoughtType(ndb, { name: 'Doc' }, USER);
+      const bookType = createLinkType(ndb, { name_forward: 'Входит в книгу', name_reverse: 'Содержит' }, USER);
+      const root = seedThought(ndb, 'Корень', type.id);
+      const child = seedThought(ndb, 'Ребёнок', type.id);
+      seedLink(ndb, root, child, bookType.id, 0);
+      const pub = createPublication(
+        ndb,
+        {
+          title: 'Исключение',
+          title_recipe: recipeForType(type.id),
+          section_hierarchy: hierarchyOf([bookType.id], true),
+        },
+        USER,
+      );
+      addPublicationExclusion(ndb, pub.id, child, USER);
+      const doc = assemblePublication(ndb, pub.id, USER);
+      assert.deepEqual(sectionIds(doc.sections), [root], 'исключённый ребёнок скрыт');
+      assert.deepEqual(
+        doc.excluded.map((e) => e.thought_id),
+        [child],
+        'исключение видно редактору',
+      );
+      const withExcluded = assemblePublication(ndb, pub.id, USER, { include_excluded: true });
+      assert.deepEqual(sectionIds(withExcluded.sections), [root, child], 'в редакторе — с пометкой');
+      removePublicationExclusion(ndb, pub.id, child);
+      assert.deepEqual(sectionIds(assemblePublication(ndb, pub.id, USER).sections), [root, child]);
     } finally {
       ndb.close();
     }

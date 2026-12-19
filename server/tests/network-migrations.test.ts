@@ -10,15 +10,28 @@
 
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import fs, {
+  closeSync,
+  cpSync,
+  ftruncateSync,
+  mkdtempSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 
 import Database from 'better-sqlite3';
 import { registerMigrationHelpers } from '../src/db/network-db.js';
 import { runMigrations } from '../src/db/migrator.js';
 import { propertyValueId } from '../src/db/property-value-id.js';
+import { ATTACHMENT_FILE_MAX_BYTES } from '../src/domain/attachment-service.js';
 import { networkMigrationsDir } from '../src/paths.js';
 import { networkMigrationFiles, networkMigrationFilesFrom } from './migration-files.js';
 
@@ -1741,6 +1754,77 @@ describe(
         assert.equal(byId.get('at-file'), expected, 'existing file hashed');
         assert.equal(byId.get('at-missing'), null, 'unreadable file → NULL');
         assert.equal(byId.get('at-url'), null, 'url attachment → NULL');
+      } finally {
+        db.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('050 does not read a file above ATTACHMENT_FILE_MAX_BYTES: content_hash stays NULL', () => {
+      const db = pre050Db();
+      const dir = mkdtempSync(path.join(tmpdir(), 'etn-hash-cap-'));
+      try {
+        // Разреженные файлы на потолке и на байт больше: потолок — это
+        // ATTACHMENT_FILE_MAX_BYTES (тот же, что у серверного хранения
+        // вложений), поэтому ровно потолок хешируется, а сверх — нет.
+        const grow = (name: string, bytes: number): string => {
+          const filePath = path.join(dir, name);
+          const fd = openSync(filePath, 'w');
+          try {
+            ftruncateSync(fd, bytes);
+          } finally {
+            closeSync(fd);
+          }
+          return filePath;
+        };
+        const atLimitPath = grow('at-limit.bin', ATTACHMENT_FILE_MAX_BYTES);
+        const overLimitPath = grow('over-limit.bin', ATTACHMENT_FILE_MAX_BYTES + 1);
+        const dirPath = path.join(dir, 'attachment-dir');
+        mkdirSync(dirPath);
+        const expectedAtLimit = createHash('sha256')
+          .update(readFileSync(atLimitPath))
+          .digest('hex');
+
+        const insAtt = db.prepare(
+          `INSERT INTO attachments (id, layer_id, owner_type, owner_id, kind, url, file_path, title, position, created_at, created_by)
+           VALUES (?, ?, 'thought', 't1', ?, ?, ?, ?, 0, '2026-10-10T00:00:00Z', 'u1')`,
+        );
+        insAtt.run('at-limit', BASE, 'file', null, atLimitPath, 'на потолке');
+        insAtt.run('at-over', BASE, 'file', null, overLimitPath, 'сверх потолка');
+        insAtt.run('at-dir', BASE, 'file', null, dirPath, 'каталог');
+
+        // Удержание «сверх потолка не читается» (ошибка e536f35c): путь сверх
+        // потолка и каталог (не-обычный файл) не должны появляться среди
+        // аргументов readFileSync. Мутация «прочитать, потом сравнить размер»
+        // возвращает NULL, но это удержание ломает — всплеск памяти вернулся бы.
+        // spy без реализации делегирует оригинал; named-импорты видят подмену
+        // после syncBuiltinESMExports (node:fs — встроенный модуль).
+        const readSpy = mock.method(fs, 'readFileSync');
+        syncBuiltinESMExports();
+        try {
+          runMigrations(db, networkMigrationsDir());
+        } finally {
+          readSpy.mock.restore();
+          syncBuiltinESMExports();
+        }
+        const readPaths = readSpy.mock.calls.map((call) => String(call.arguments[0]));
+
+        const byId = new Map(
+          (
+            db.prepare('SELECT id, content_hash FROM attachments').all() as Array<{
+              id: string;
+              content_hash: string | null;
+            }>
+          ).map((r) => [r.id, r.content_hash]),
+        );
+        assert.equal(byId.get('at-limit'), expectedAtLimit, 'file at the cap is hashed');
+        assert.equal(byId.get('at-over'), null, 'file above the cap is not read and stays NULL');
+        assert.equal(byId.get('at-dir'), null, 'non-regular file (directory) → NULL');
+        assert.ok(
+          !readPaths.includes(overLimitPath),
+          'file above the cap must not reach readFileSync',
+        );
+        assert.ok(!readPaths.includes(dirPath), 'directory must not reach readFileSync');
       } finally {
         db.close();
         rmSync(dir, { recursive: true, force: true });

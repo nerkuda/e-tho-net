@@ -62,6 +62,10 @@ function installShim(): void {
     createElementNS: (_ns: string, tag: string) => new ShimElement(tag),
     documentElement: new ShimElement('html'),
     body: new ShimElement('body'),
+    // Общий фасад списка слушает клики на документе (гашение навигации вне
+    // списка) — тестовому документу нужен тот же минимум, что у браузера.
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
   };
   (globalThis as any).window = {
     innerWidth: 1200,

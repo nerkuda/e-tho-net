@@ -9,9 +9,14 @@
  */
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { beforeEach, describe, it } from 'node:test';
 
 import { ShimElement } from './dom-shim.js';
+
+/** Стили меню: предел высоты и прокрутка — здесь (ошибка d15dfc1a). */
+const MENUS_CSS = resolve(import.meta.dirname, '..', 'src', 'renderer', 'styles', 'menus.css');
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -72,13 +77,13 @@ describe('позиционирование меню (задача 611d47d1)', ()
     assert.equal(typeof menu.placeMenuAt, 'function');
   });
 
-  it('план позиционирования по точке: bottom-start, offset без зазора, flip/shift с отступом', () => {
+  it('план позиционирования по точке: bottom-start, offset без зазора, flip/shift/size с отступом', () => {
     const plan = menu.menuPositionPlan();
     assert.equal(plan.placement, 'bottom-start', 'точка открытия — выравнивание по левому краю');
     assert.deepEqual(
       plan.middleware.map((entry) => entry.name),
-      ['offset', 'flip', 'shift'],
-      'состав middleware: зазор, разворот у нижнего края, сдвиг у боковых',
+      ['offset', 'flip', 'shift', 'size'],
+      'состав middleware: зазор, разворот у нижнего края, сдвиг у боковых, предел высоты',
     );
     assert.equal(plan.middleware[0]?.options, 0, 'по точке меню ставится вплотную');
     assert.deepEqual(
@@ -91,6 +96,52 @@ describe('позиционирование меню (задача 611d47d1)', ()
       { padding: menu.MENU_VIEWPORT_PADDING },
       'shift держит отступ окна',
     );
+    // `size` идёт ПОСЛЕ flip/shift: предел высоты считается по уже выбранной
+    // стороне (ошибка d15dfc1a).
+    const sizeOptions = plan.middleware[3]?.options as
+      | { padding?: number; apply?: (args: unknown) => void }
+      | undefined;
+    assert.equal(sizeOptions?.padding, menu.MENU_VIEWPORT_PADDING, 'size держит отступ окна');
+    assert.equal(typeof sizeOptions?.apply, 'function', 'size применяет предел к элементу');
+  });
+
+  it('size применяет к меню доступную высоту и вертикальную прокрутку (ошибка d15dfc1a)', () => {
+    const plan = menu.menuPositionPlan();
+    const sizeOptions = plan.middleware[3]?.options as {
+      apply: (args: { availableHeight: number; elements: { floating: ShimElement } }) => void;
+    };
+    const floating = new ShimElement('div');
+    sizeOptions.apply({ availableHeight: 321.7, elements: { floating } });
+    assert.equal(floating.style.maxHeight, '321px', 'высота ограничена доступным местом окна');
+    assert.equal(floating.style.overflowY, 'auto', 'длинное меню прокручивается');
+  });
+
+  it('fallback без раскладки тоже ограничивает высоту окном и включает прокрутку', () => {
+    const root = menu.showMenuAt(100, 50, [menu.menuAction('Пункт')]) as unknown as ShimElement;
+    assert.equal(
+      root.style.maxHeight,
+      `${800 - menu.MENU_VIEWPORT_PADDING * 2}px`,
+      'без floating-ui действует прежний предел окна — меню не выше окна',
+    );
+    assert.equal(root.style.overflowY, 'auto', 'прокрутка есть и в fallback-ветви');
+  });
+
+  it('CSS: меню и подменю ограничены окном и прокручиваются (ошибка d15dfc1a)', () => {
+    const css = readFileSync(MENUS_CSS, 'utf8');
+    const rule = (selector: string): string => {
+      const found = new RegExp(`${selector.replace('.', '\\.')}\\s*\\{([^}]*)\\}`).exec(css);
+      const body = found?.[1];
+      if (body === undefined) throw new Error(`правило ${selector} не найдено в styles/menus.css`);
+      return body;
+    };
+    const menuBody = rule('.menu');
+    assert.match(menuBody, /max-height:\s*calc\(100vh - 8px\)/, 'высота меню ограничена окном');
+    assert.match(menuBody, /overflow-y:\s*auto/, 'меню прокручивается');
+    assert.match(menuBody, /scrollbar-gutter:\s*stable/, 'полоса прокрутки не дёргает колонку подписи');
+    const subBody = rule('.menu-sub');
+    assert.match(subBody, /max-height:\s*calc\(100vh - 8px\)/, 'подменю ограничено окном');
+    assert.match(subBody, /overflow-y:\s*auto/, 'подменю прокручивается');
+    assert.match(subBody, /scrollbar-gutter:\s*stable/, 'полоса подменю не дёргает подписи');
   });
 
   it('план позиционирования по якорю с align «end»: bottom-end и зазор якоря', () => {

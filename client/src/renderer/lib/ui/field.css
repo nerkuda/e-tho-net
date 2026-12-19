@@ -93,6 +93,36 @@
   color: var(--text-dim);
 }
 
+/* Строка «длина значения + пометка предела» (фасад `fieldLengthHint`,
+   задача 3e106642): счётчик `N/предел` и текст пометки стоят рядом, длинная
+   пометка переносится, не выдавливая счётчик. Тон пометки: ошибка — жёсткий
+   предел (значение не сохранится), предупреждение — рекомендуемый (набор и
+   сохранение свободны), требования 8dae3d86, 275f708e, a3bcc5a1. */
+.ui-field-length {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  align-items: baseline;
+}
+
+/* Атрибут `hidden` (строка прячется, когда показывать нечего) должен
+   перебивать `display: flex` — иначе пустая строка с отступом остаётся. */
+.ui-field-length[hidden] {
+  display: none;
+}
+
+.ui-field-counter {
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-field-length--error .ui-field-length-mark {
+  color: var(--danger);
+}
+
+.ui-field-length--warning .ui-field-length-mark {
+  color: var(--warn);
+}
+
 .ui-field--disabled {
   opacity: 0.45;
 }

@@ -55,6 +55,7 @@ import { t, type MessageKey } from '../i18n.js';
 import { GLOBAL_ACTION_SCOPE, type ActionDef } from '../action-registry.js';
 import { binding, defineKeyContext, pushKeyContext } from '../keymap.js';
 import { closeMenu } from '../menu.js';
+import { focusDocumentBody } from '../focus-body.js';
 import { wireDisclosureKeys } from './collapsible.js';
 import {
   currentCaret,
@@ -792,18 +793,9 @@ function paintFrame(): void {
   framedRoot.classList.add(UI_PANEL_CURRENT_CLASS);
 }
 
-/** Перевести DOM-фокус в `body` (печать никуда не попадает; требование `7cf92fd8`). */
-function focusDocumentBody(): void {
-  const doc = documentLike();
-  const body = doc?.body as (HTMLElement & { focus?: (options?: FocusOptions) => void }) | null;
-  if (body !== null && body !== undefined) {
-    body.tabIndex = -1;
-    body.focus?.({ preventScroll: true });
-    return;
-  }
-  // Документ без body (тестовый шим): снимаем фокус с текущего узла.
-  (activeElement() as HTMLElement | null)?.blur?.();
-}
+// Перевод фокуса в `body` — единая реализация `lib/focus-body.ts`: её же
+// использует правило записи живых правок (`lib/field-exit.ts`, ошибка
+// b48d4737), поэтому собственной копии здесь нет (требование `7cf92fd8`).
 
 /** Включить панельный уровень; `false` — видимых панелей нет. */
 function enterPanelLevel(fallback: 'first' | 'last' = 'first'): boolean {

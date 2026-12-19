@@ -10,6 +10,7 @@ import { describe, it } from 'node:test';
 import {
   pickSpatialCandidate,
   pageZoneCandidates,
+  reorderCursor,
   type CloudBox,
 } from '../src/renderer/canvas/kbd-nav.js';
 import { UI_KEYMAP_ACTION_DEFS } from '../src/renderer/lib/action-registry.js';
@@ -74,7 +75,7 @@ describe('pageZoneCandidates (PgUp/PgDn карты, требование 1008cd8
   });
 });
 
-describe('перестановка мысли в зоне — Ctrl+Shift+↑/↓ (требование b6d8edc7, ошибка 6c93e893)', () => {
+describe('перестановка мысли в зоне — Alt+←/→ (требование b6d8edc7, задача 921ddb1c)', () => {
   /** Умолчания записей перестановки: id → сочетания. */
   const reorderChords = new Map(
     UI_KEYMAP_ACTION_DEFS.filter((def) => def.id.startsWith('canvas.reorder')).map((def) => [
@@ -83,17 +84,90 @@ describe('перестановка мысли в зоне — Ctrl+Shift+↑/↓
     ]),
   );
 
-  it('перестановка объявлена только на Ctrl+Shift+↑/↓ и meta-двойниках', () => {
-    assert.deepEqual(reorderChords.get('canvas.reorderPrev'), ['Ctrl+Shift+ArrowUp']);
-    assert.deepEqual(reorderChords.get('canvas.reorderNext'), ['Ctrl+Shift+ArrowDown']);
-    assert.deepEqual(reorderChords.get('canvas.reorderPrev.meta'), ['Shift+Meta+ArrowUp']);
-    assert.deepEqual(reorderChords.get('canvas.reorderNext.meta'), ['Shift+Meta+ArrowDown']);
+  it('перестановка объявлена только на Alt+←/→, без OS-двойников', () => {
+    assert.deepEqual([...reorderChords.keys()].sort(), [
+      'canvas.reorderNext',
+      'canvas.reorderPrev',
+    ]);
+    assert.deepEqual(reorderChords.get('canvas.reorderPrev'), ['Alt+ArrowLeft']);
+    assert.deepEqual(reorderChords.get('canvas.reorderNext'), ['Alt+ArrowRight']);
   });
 
-  it('Ctrl+Shift+←/→ перестановкой не заняты', () => {
-    const offenders = [...reorderChords]
-      .flatMap(([id, chords]) => chords.map((chord) => ({ id, chord })))
-      .filter(({ chord }) => /Arrow(Left|Right)/.test(chord));
-    assert.deepEqual(offenders, [], 'горизонтальные стрелки порядка не меняют');
+  it('прежнее Ctrl+Shift+↑/↓ и вертикальные Alt+↑/↓ убраны без алиаса', () => {
+    const chords = [...reorderChords]
+      .flatMap(([id, list]) => list.map((chord) => ({ id, chord })));
+    assert.deepEqual(
+      chords.filter(({ chord }) => /Ctrl|Meta|Shift/.test(chord)),
+      [],
+      'старое сочетание и мета-двойники не остались алиасом',
+    );
+    assert.deepEqual(
+      chords.filter(({ chord }) => /Arrow(Up|Down)/.test(chord)),
+      [],
+      'вертикальные стрелки порядка не меняют — канон горизонтальный',
+    );
+  });
+});
+
+describe('очередь шагов автоповтора перестановки — Alt+←/→ (задача 921ddb1c, круг 3)', () => {
+  /** Даёт отработать микрозадачам и хвостам setImmediate. */
+  const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+  /**
+   * Запись придерживается до команды теста — модель сетевой задержки, которой
+   * нет у быстрого локального стенда. Шаг читает порядок при старте и меняет его
+   * только после «ответа сервера»: без сериализации второй шаг читает устаревший
+   * порядок и пишет тот же результат (одна позиция вместо двух).
+   */
+  it('два шага подряд: второй ждёт подтверждения первого, итог — две позиции', async () => {
+    let order = ['a', 'b', 'c'];
+    const pendingWrites: Array<() => void> = [];
+    const step = async (delta: -1 | 1): Promise<void> => {
+      const idx = order.indexOf('c');
+      const target = idx + delta;
+      if (idx === -1 || target < 0 || target >= order.length) return;
+      const next = order.slice();
+      next[idx] = order[target] as string;
+      next[target] = order[idx] as string;
+      await new Promise<void>((resolve) => {
+        pendingWrites.push(() => {
+          order = next;
+          resolve();
+        });
+      });
+    };
+
+    const first = reorderCursor(-1, step);
+    const second = reorderCursor(-1, step);
+    await flush();
+    assert.equal(
+      pendingWrites.length,
+      1,
+      'второй шаг НЕ читает порядок, пока запись первого не подтверждена',
+    );
+    const releaseFirst = pendingWrites.shift();
+    assert.ok(releaseFirst, 'первая запись в полёте');
+    releaseFirst();
+    await flush();
+    assert.deepEqual(order, ['a', 'c', 'b'], 'первый шаг применён');
+    const releaseSecond = pendingWrites.shift();
+    assert.ok(releaseSecond, 'второй шаг стартовал после подтверждения первого');
+    releaseSecond();
+    await Promise.all([first, second]);
+    assert.deepEqual(order, ['c', 'a', 'b'], 'два нажатия — две позиции, шаг не потерян');
+  });
+
+  it('сбой записи не заклинивает очередь: следующий шаг выполняется', { timeout: 2000 }, async () => {
+    const calls: Array<-1 | 1> = [];
+    const step = async (delta: -1 | 1): Promise<void> => {
+      calls.push(delta);
+      if (calls.length === 1) throw new Error('write failed');
+    };
+
+    const first = reorderCursor(-1, step);
+    await assert.rejects(first, /write failed/);
+    const second = reorderCursor(1, step);
+    await second;
+    assert.deepEqual(calls, [-1, 1], 'после сбоя очередь продолжает работать');
   });
 });

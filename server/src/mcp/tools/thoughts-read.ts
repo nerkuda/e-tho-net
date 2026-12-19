@@ -13,11 +13,27 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { McpRuntime } from '../context.js';
 import { EtnError, MCP_TOOL_ANNOTATIONS, SUBGRAPH_PERMANENT_PREVIEW_CHARS, parseLinkTypeFilterValue } from '@etn/shared';
-import type { EffectiveThoughtView, FlatPropertyOp, McpViewMode, PropertyQueryCondition } from '@etn/shared';
-import { getThoughtOrThrow } from '../../domain/thought-service.js';
+import type {
+  EffectiveThoughtView,
+  FlatPropertyOp,
+  FocusDir,
+  FocusNeighbor,
+  McpViewMode,
+  PropertyQueryCondition,
+  SubgraphEdge,
+} from '@etn/shared';
+import {
+  annotateNeighborDirections,
+  getLinkPermanentCommentIds,
+  getNeighborLinkGroups,
+  getThoughtOrThrow,
+  getThoughtsByIds,
+  type NeighborOptions,
+} from '../../domain/thought-service.js';
+import type { NetworkDb } from '../../db/network-db.js';
 import { ThoughtsFindDuplicates, ThoughtsGet, ThoughtsNeighbors, ThoughtsQuery, ThoughtsResolve, ThoughtsSearch, ThoughtsSubgraph, ThoughtsUsage } from '../../contracts.js';
 import { getLinkFillingFlags } from '../../domain/link-service.js';
-import { findThoughtUsage, getNetworkProperty, getPropertyValuesResolved, resolveConditionPropertyRef } from '../../domain/property-service.js';
+import { findThoughtUsageValues, getNetworkProperty, getPropertyValuesResolved, getRegistryPropertiesById, resolveConditionPropertyRef, toCompactCardProperties } from '../../domain/property-service.js';
 import { shrinkSubgraphToBudget } from '../subgraph-budget.js';
 import { mcpRequestToQuery } from '../../domain/query-service.js';
 import { parseFilterAst } from '../../domain/filter-ast.js';
@@ -32,14 +48,16 @@ import {
   subgraphAsync,
   traverseAsync,
 } from '../../domain/heavy-read.js';
-import { getThoughtMeta } from '../../domain/thought-meta.js';
+import { getThoughtMeta, toCompactThoughtMeta } from '../../domain/thought-meta.js';
 import { getThoughtDealsMeta } from '../../domain/thought-task-meta.js';
 import { recordReads } from '../../domain/read-metrics-service.js';
-import { linkTypeCatalog, thoughtTypeCatalog, toCardThoughtType, toCompactThought, withSanitizedIcon } from '../catalogs.js';
+import { linkTypeCatalog, thoughtTypeCatalog, toCardThoughtType, withSanitizedIcon } from '../catalogs.js';
 import {
   omitEmptyContainers,
+  projectCardThought,
   projectLinkRow,
   projectThoughtRows,
+  toPropertyDescriptions,
 } from '../../domain/response-projection.js';
 import { getThoughtType, resolveThoughtTypeIdByName } from '../../domain/thought-type-service.js';
 import { getEffectiveViewsForThought } from '../../domain/thought-type-views-service.js';
@@ -99,6 +117,7 @@ function buildCrossNetworkAccess(
 function toDomainPropertyCondition(cond: {
   property_id?: string;
   property?: string;
+  direction?: 'out' | 'in' | 'both';
   operator: FlatPropertyOp;
   value?: unknown;
 }): PropertyQueryCondition {
@@ -109,6 +128,292 @@ function toDomainPropertyCondition(cond: {
         ? ''
         : (cond.value as PropertyQueryCondition['value']),
   };
+}
+
+/**
+ * Эхо резолва имени свойства в плоском условии (требование 39e75e8f,
+ * 0.17.2): `input` — имя из запроса, `name` — имя использованной стороны,
+ * `side` — сторона (`source`/`target`; `null` — не определена), `other_name` —
+ * второе имя пары (`null` у скалярного и симметричного). Прежние поля `input`/
+ * `id`/`name` сохранены.
+ */
+interface ResolvedPropertyEcho {
+  input: string;
+  id: string;
+  name: string;
+  side: 'source' | 'target' | null;
+  other_name: string | null;
+}
+
+/**
+ * Резолв имён свойств плоских условий `properties[]` в реестр сети
+ * (требование 39e75e8f): прямое/обратное имя стороны свойства-связи и
+ * симметричное имя разрешаются одним доменным резолвером
+ * (`resolveConditionPropertyRef`), сторона доходит до движка в условии
+ * (K4 — плоское условие компилируется в AST-лист с `direction`).
+ *
+ * Неразрешимое имя — `NOT_FOUND` (ошибки 090d0242/f4580fff, 0.12.1): условие
+ * не выпадает из отбора молча. Адресация по `property_id` проверяется на
+ * существование в реестре (ошибки 4f17cb73/f4580fff).
+ *
+ * `fanOut`: имя проверяется и эхо строится по первой сети, но в домен едет
+ * ИМЯ — веер применяет критерии в каждой сети по её реестру (спека
+ * `etn.thoughts.query`, «Кросс-сетевой режим»); сторону и симметричное имя
+ * движок резолвит в реестре своей сети.
+ */
+function resolveFlatPropertyConditions(
+  ndb: NetworkDb,
+  conditions: ReadonlyArray<{
+    property_id?: string;
+    property?: string;
+    direction?: 'out' | 'in';
+    operator: FlatPropertyOp;
+    value?: unknown;
+  }>,
+  options: { fanOut?: boolean } = {},
+): {
+  domainProperties: PropertyQueryCondition[];
+  resolvedProperties: ResolvedPropertyEcho[] | undefined;
+} {
+  const out: PropertyQueryCondition[] = [];
+  const resolved: ResolvedPropertyEcho[] = [];
+  for (const cond of conditions) {
+    if (cond.property !== undefined) {
+      const ref = resolveConditionPropertyRef(ndb, cond.property, undefined, cond.direction);
+      if (ref === null) {
+        // Неразрешимое имя — `NOT_FOUND` (ошибки 090d0242/f4580fff, 0.12.1):
+        // код выровнен по конвенции резолва имён реестровых сущностей.
+        throw new EtnError('NOT_FOUND', `Property "${cond.property}" was not found in the network registry.`, {
+          field: 'property',
+          name: cond.property,
+        });
+      }
+      out.push(
+        toDomainPropertyCondition({
+          // Веер: имя применяется в КАЖДОЙ сети по её реестру (спека
+          // `etn.thoughts.query`, «Кросс-сетевой режим»), поэтому в домен едет
+          // имя, а не id первой сети; сторону и обе стороны симметричного имени
+          // движок резолвит в реестре своей сети. Одиночная сеть: id + сторона
+          // из резолва (K4).
+          property_id: options.fanOut === true ? cond.property : ref.propertyId,
+          operator: cond.operator,
+          value: cond.value,
+          // Симметричное имя без `direction` читает обе стороны (union
+          // целей); `property_id` адресует каноническую сторону.
+          direction:
+            options.fanOut === true
+              ? cond.direction
+              : ref.bothSides
+                ? 'both'
+                : (ref.direction ?? undefined),
+        }),
+      );
+      resolved.push({
+        input: cond.property,
+        id: ref.propertyId,
+        name: ref.name,
+        side: ref.side,
+        other_name: ref.otherName,
+      });
+      continue;
+    }
+    // Адресация по id: убеждаемся, что свойство есть в реестре сети
+    // (ошибки 4f17cb73/f4580fff, 0.12.1) — иначе отбор молча расширяется.
+    if (cond.property_id !== undefined && getNetworkProperty(ndb, cond.property_id) === null) {
+      throw new EtnError('NOT_FOUND', `Property "${cond.property_id}" was not found in the network registry.`, {
+        field: 'property_id',
+        property_id: cond.property_id,
+      });
+    }
+    out.push(
+      toDomainPropertyCondition({
+        property_id: cond.property_id,
+        operator: cond.operator,
+        value: cond.value,
+        direction: cond.direction,
+      }),
+    );
+  }
+  return { domainProperties: out, resolvedProperties: resolved.length > 0 ? resolved : undefined };
+}
+
+/**
+ * Запись соседа в выдаче MCP: доменный {@link FocusNeighbor} плюс аннотация
+ * `comment_id`. Поле живёт только в MCP-слое — REST и доменный
+ * `FocusNeighbor` не меняются (спека `etn.thoughts.neighbors`, 97c82a0e).
+ */
+export type McpNeighborRow = FocusNeighbor & { comment_id: string | null };
+
+/**
+ * Ребро подграфа в выдаче MCP: `SubgraphEdge` плюс `comment_id` — адрес
+ * постоянного комментария ИМЕННО этого ребра (`null` — постоянного нет).
+ * Как и у соседей, поле — только MCP-слой (требование efaa94f4).
+ */
+type McpSubgraphEdge = SubgraphEdge & { comment_id: string | null };
+
+/**
+ * Строка витрины значений `etn.thoughts.usage` (требование e12bc8ee):
+ * адрес значения, состояние МЫСЛИ-ЦЕЛИ (`active`, `marked_for_deletion`) и
+ * адреса показанного ребра и его постоянного комментария. Локальный MCP-тип
+ * (прецедент {@link McpNeighborRow}): в shared-типы строка не выносится —
+ * границы владения ревизии 15.12.2026. Домен отдаёт ту же форму, но своим
+ * результатом; здесь она объявлена ещё раз как контракт MCP-выдачи, чтобы
+ * правка ответа инструмента не протекала в домен незаметно.
+ */
+type McpUsageValueRow = {
+  thought_id: string;
+  title: string;
+  type_id: string | null;
+  active: boolean;
+  marked_for_deletion: boolean;
+  link_id: string;
+  comment_id: string | null;
+};
+
+/**
+ * Аннотация ребра MCP-выдачи: признаки наполнения связи плюс адрес
+ * постоянного комментария. `has_comment` — любой комментарий ребра
+ * (постоянный, хронологический или через `comment_targets`);
+ * `comment_id` — id ТОЛЬКО постоянного комментария. Поля независимы:
+ * `has_comment: true` при `comment_id: null` — норма.
+ */
+interface McpEdgeFilling {
+  has_properties: boolean;
+  has_comment: boolean;
+  comment_id: string | null;
+}
+
+/**
+ * Общий помощник аннотации рёбер MCP-выдачи (`etn.thoughts.neighbors` и
+ * `etn.thoughts.subgraph`): на весь набор id — две агрегирующие выборки
+ * ({@link getLinkFillingFlags} и {@link getLinkPermanentCommentIds}), а не
+ * запрос на ребро. Возвращает запись для каждого переданного id; отсутствие
+ * id в карте вызывающий трактует как пустое ребро.
+ */
+function annotateEdgeFillings(
+  ndb: NetworkDb,
+  linkIds: readonly string[],
+): Map<string, McpEdgeFilling> {
+  const flags = getLinkFillingFlags(ndb, linkIds);
+  const permanentComments = getLinkPermanentCommentIds(ndb, linkIds);
+  const result = new Map<string, McpEdgeFilling>();
+  for (const linkId of new Set(linkIds)) {
+    const flag = flags.get(linkId);
+    result.set(linkId, {
+      has_properties: flag?.has_properties ?? false,
+      has_comment: flag?.has_comment ?? false,
+      comment_id: permanentComments.get(linkId) ?? null,
+    });
+  }
+  return result;
+}
+
+/**
+ * `comment_id` строки соседей по норме `etn.thoughts.neighbors` (ошибка
+ * 16aaa252): постоянный комментарий ребра-представителя; если у него
+ * постоянного нет — постоянный комментарий ребра группы с наименьшим
+ * `link_id` среди имеющих постоянный; иначе `null`. Хронологические записи в
+ * `comment_id` не попадают (их видит только `has_comment`).
+ *
+ * `groupLinkIds` — рёбра группы по возрастанию `link_id`
+ * ({@link getNeighborLinkGroups}); для строки без группы это представитель.
+ */
+function pickNeighborCommentId(
+  representativeLinkId: string,
+  groupLinkIds: readonly string[],
+  fillings: ReadonlyMap<string, McpEdgeFilling>,
+): string | null {
+  const representative = fillings.get(representativeLinkId)?.comment_id;
+  if (representative !== undefined && representative !== null) return representative;
+  for (const linkId of groupLinkIds) {
+    const commentId = fillings.get(linkId)?.comment_id;
+    if (commentId !== undefined && commentId !== null) return commentId;
+  }
+  return null;
+}
+
+/**
+ * Общая аннотация страницы `etn.thoughts.neighbors`: санитайз иконки, флаги
+ * ребра (`has_properties`/`has_comment`/`comment_id`) и реальные
+ * `has_incoming`/`has_outgoing` по рёбрам каждого соседа.
+ *
+ * Аудит 12.12.2026: обе ветки `neighbors` (одно направление и `dir: "both"`)
+ * дублировали один и тот же блок, а `has_incoming`/`has_outgoing` оставались
+ * константой `false` из `rowToNeighbor` — агент читал «продолжения нет» там,
+ * где рёбра есть. Флаги направлений проставляет доменный
+ * `annotateNeighborDirections` (внутри — `getLinkDirections`) — тот же
+ * источник, что у `focus()`, REST-маршрута и ресурса соседей (рёбра
+ * `active = 1`, с тем же `link_filter`).
+ *
+ * Ошибка 16aaa252: строка — представитель группы параллельных рёбер, поэтому
+ * `has_comment`/`comment_id`/пометка корзины считаются по ВСЕЙ видимой группе
+ * (тот же набор, что у страницы и `total`): комментарий любого ребра группы
+ * виден, а корзина ставится, только когда помечены все рёбра. `has_properties`
+ * остаётся признаком представителя — это техническое поле адресуемого ребра.
+ * `dir` нужен, чтобы группа считалась тем же направлением и с теми же
+ * фильтрами (`showInactive`/`showTrash`/`link_filter`), что и страница.
+ * Экспортируется для MCP-ресурса `etn.thought.neighbors` — ресурс и
+ * инструмент обязаны отдавать одну форму записи (требование efaa94f4).
+ */
+export function annotateNeighborRows(
+  ndb: NetworkDb,
+  thoughtId: string,
+  dir: FocusDir,
+  rows: readonly FocusNeighbor[],
+  opts: NeighborOptions,
+): McpNeighborRow[] {
+  const sanitized = rows.map((row) => withSanitizedIcon(row));
+  const groups = getNeighborLinkGroups(
+    ndb,
+    thoughtId,
+    dir,
+    opts,
+    sanitized.map((row) => row.id),
+  );
+  // Один батч на все рёбра групп страницы: флаги наполнения, постоянные
+  // комментарии и `comment_id` считаются агрегирующими запросами, не по
+  // запросу на ребро (общий помощник с subgraph).
+  const groupLinkIds = [...new Set([...groups.values()].flatMap((group) => group.link_ids))];
+  const fillings = annotateEdgeFillings(ndb, groupLinkIds);
+  const directed = annotateNeighborDirections(ndb, sanitized, opts.linkFilter);
+  return directed.map((row) => {
+    const group = groups.get(row.id);
+    // Страховка: строка без группы ведёт себя как группа из одного ребра.
+    const groupIds = group?.link_ids ?? [row.link_id];
+    return {
+      ...row,
+      has_properties: fillings.get(row.link_id)?.has_properties ?? false,
+      has_comment: groupIds.some((linkId) => fillings.get(linkId)?.has_comment === true),
+      comment_id: pickNeighborCommentId(row.link_id, groupIds, fillings),
+      link_marked_for_deletion: group?.all_marked_for_deletion ?? row.link_marked_for_deletion,
+    };
+  });
+}
+
+/**
+ * Конверт страницы `etn.thoughts.neighbors` при `depth: 1`: мысль-фокус,
+ * направление, записи соседей, честный `total`/`truncated` и справочники
+ * только по реально использованным типам. Единая точка для обеих веток —
+ * контракт `dir: "both"` и одного направления не расходятся (аудит
+ * 12.12.2026).
+ */
+function neighborsDepthOneEnvelope(
+  ndb: NetworkDb,
+  thought: { id: string; title: string },
+  dir: FocusDir,
+  rows: readonly FocusNeighbor[],
+  total: number,
+) {
+  return omitEmptyContainers({
+    thought: { id: thought.id, title: thought.title },
+    dir,
+    depth: 1,
+    neighbors: projectThoughtRows(rows),
+    total,
+    truncated: total > rows.length,
+    link_types: linkTypeCatalog(ndb, rows.map((row) => row.link_type_id)),
+    thought_types: thoughtTypeCatalog(ndb, rows.map((row) => row.type_id)),
+  });
 }
 
 export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void {
@@ -236,6 +541,11 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
             // Мысль-фокус карты — контекст токенов `$thought*` в `ast` (задача
             // 2220340b, паритет с REST `routes/search.ts`).
             focus_thought_id: args.focus_thought_id,
+            // Требование 4f31a33c (задача 112c311e): `show_inactive` — плоский
+            // флаг поиска, умолчание `false`. Раньше он терялся в
+            // односетевом пути (веер его передавал), и `show_inactive: true`
+            // молча не показывал неактуальные мысли — расхождение с описанием.
+            show_inactive: args.show_inactive,
             limit: args.limit,
             offset: args.offset,
           },
@@ -285,17 +595,20 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
       // `not_empty` паритет с REST; пара наличия обходится без `value`.
       // Прирост прозы уложен сжатием тех же описаний (бюджет `tools/list`).
       description:
-        'Structural query (no text), AND: ' +
-        '`in_subtree_of`(+`max_depth`; descent over ALL active links by default — structural-only ' +
-        'via `link_filter { include_structural: true }`), `type_id[]` (or `type[]`), `active`/`trashed`, ' +
-        '`keywords` (mini-syntax over title/synonyms; a word without `*` also matches a ' +
-        '`*`-synonym: `design*` → "designing"), `properties[]` (canon ' +
+        'Structural query, AND: ' +
+        '`in_subtree_of`(+`max_depth`; ALL active links by default, structural-only via ' +
+        '`link_filter { include_structural: true }`), `type_id[]` (or `type[]`), `active`/`trashed`, ' +
+        '`keywords` (mini-syntax; a word without `*` matches a `*`-synonym: `design*` → "designing"), ' +
+        '`properties[]` (canon ' +
         'eq/ne/contains/gt/gte/lt/lte/in/not_in/is_empty/not_empty/any_of/all_of/none_of; ' +
-        '`is_empty`/`not_empty` — without `value`), `created_*`/`updated_*`, ' +
+        '`is_empty`/`not_empty` — without `value`; a link property takes `direction: out|in`; ' +
+        'else name pair: forward — source, reverse — target; symmetric name reads both sides), ' +
+        '`created_*`/`updated_*`, ' +
         '`author_id`/`editor_id`, `link_filter` (with `ast`: pre-narrowing over the tree). ' +
         'Or `ast` — a condition tree ' +
-        '(grammar — `etn.guide { topic: "thoughts.query" }`), XOR with flat criteria. ' +
-        'Response: `thought_types`, echo of `resolved_types`/`resolved_properties` for names; ' +
+        '(grammar — `etn.guide { topic: "thoughts.query" }`), XOR flat. ' +
+        'Response: `thought_types`, echo `resolved_types`/`resolved_properties` for names ' +
+        '(`resolved_properties[]` = `{input, id, name, side, other_name}`); ' +
         'an unknown name in flat fields — `NOT_FOUND`; `ast` leaf values — ids only (names ' +
         'are not resolved and silently do not match); an unresolvable `ast` token → an empty page and ' +
         '`unresolved`; a deleted entity — `VALIDATION_ERROR` ' +
@@ -343,45 +656,15 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
           }
           // Резолв имён свойств в первой сети (при наличии имён). Другие сети
           // сети будут фильтроваться по тому же `property_id` — если свойства
-          // нет, фильтр вернёт пусто, что корректно.
-          let resolvedProperties: Array<{ input: string; id: string; name: string }> | undefined;
+          // нет, фильтр вернёт пусто, что корректно. Сторона имени доходит до
+          // движка в условии (K4, требование 39e75e8f).
+          let resolvedProperties: ResolvedPropertyEcho[] | undefined;
           let domainProperties: PropertyQueryCondition[] | undefined;
           if (args.properties !== undefined) {
             const firstNdb = openMemberNetwork(rt, access.networks[0]!.id);
-            const out: PropertyQueryCondition[] = [];
-            let resolved: Array<{ input: string; id: string; name: string }> | null = null;
-            for (const cond of args.properties) {
-              if (cond.property !== undefined) {
-                const ref = resolveConditionPropertyRef(firstNdb, cond.property);
-                if (ref === null) {
-                  // Неразрешимое имя — `NOT_FOUND` (ошибки 090d0242/f4580fff,
-                  // 0.12.1): код выровнен по конвенции резолва имён реестровых
-                  // сущностей (как у типа — `resolveThoughtTypeIdByName`).
-                  throw new EtnError('NOT_FOUND', `Property "${cond.property}" was not found in the network registry.`, {
-                    field: 'property',
-                    name: cond.property,
-                  });
-                }
-                const propName = getNetworkProperty(firstNdb, ref.propertyId)?.name;
-                out.push(toDomainPropertyCondition({ ...cond, property_id: cond.property }));
-                if (resolved === null) resolved = [];
-                resolved.push({ input: cond.property, id: ref.propertyId, name: propName ?? cond.property });
-                continue;
-              }
-              // По id — проверяем существование в сети-контексте (сеть[0]); в
-              // остальных сетях отсутствующее свойство даёт пустой вклад
-              // (движок), а не расширение отбора (ошибки 4f17cb73/f4580fff,
-              // 0.12.1). Неразрешимая ссылка — `NOT_FOUND` (единое правило).
-              if (cond.property_id !== undefined && getNetworkProperty(firstNdb, cond.property_id) === null) {
-                throw new EtnError('NOT_FOUND', `Property "${cond.property_id}" was not found in the network registry.`, {
-                  field: 'property_id',
-                  property_id: cond.property_id,
-                });
-              }
-              out.push(toDomainPropertyCondition(cond));
-            }
-            domainProperties = out;
-            if (resolved !== null) resolvedProperties = resolved;
+            const resolved = resolveFlatPropertyConditions(firstNdb, args.properties, { fanOut: true });
+            domainProperties = resolved.domainProperties;
+            resolvedProperties = resolved.resolvedProperties;
           }
           const result = await fanOutQuery(access, {
             networkIds: access.accessibleIds,
@@ -445,49 +728,16 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         }
         // Резолв имён свойств в id. Сбор эха `resolved_properties` —
         // аналогично, только при наличии условий с `property`.
-        // Задача df992826: имя может быть и обратным именем свойства-связи —
-        // тогда условие адресует противоположную сторону, и `property_id`
-        // остаётся ИМЕНЕМ: направление рёбер разрешает движок отбора
-        // (`resolveConditionPropertyRef`) по имени стороны.
-        let resolvedProperties:
-          | Array<{ input: string; id: string; name: string }>
-          | undefined;
+        // Задача df992826 / требование 39e75e8f: имя разрешается по паре имён
+        // (прямое/обратное) и по симметричному имени; сторона доходит до
+        // движка в условии (K4), эхо несёт `{ input, id, name, side,
+        // other_name }`.
+        let resolvedProperties: ResolvedPropertyEcho[] | undefined;
         let domainProperties: PropertyQueryCondition[] | undefined;
         if (args.properties !== undefined) {
-          const out: PropertyQueryCondition[] = [];
-          let resolved: Array<{ input: string; id: string; name: string }> | null = null;
-          for (const cond of args.properties) {
-            if (cond.property !== undefined) {
-              const ref = resolveConditionPropertyRef(ndb, cond.property);
-              if (ref === null) {
-                // Ошибки 090d0242/f4580fff (0.12.1): неразрешимое имя — явная
-                // ошибка, а не молчаливое выпадение условия; код `NOT_FOUND`
-                // выровнен по конвенции резолва имён реестровых сущностей
-                // (как у типа — `resolveThoughtTypeIdByName`).
-                throw new EtnError('NOT_FOUND', `Property "${cond.property}" was not found in the network registry.`, {
-                  field: 'property',
-                  name: cond.property,
-                });
-              }
-              const propName = getNetworkProperty(ndb, ref.propertyId)?.name;
-              out.push(toDomainPropertyCondition({ ...cond, property_id: cond.property }));
-              if (resolved === null) resolved = [];
-              resolved.push({ input: cond.property, id: ref.propertyId, name: propName ?? cond.property });
-              continue;
-            }
-            // Адресация по id: убеждаемся, что свойство есть в реестре сети
-            // (ошибки 4f17cb73/f4580fff, 0.12.1) — иначе отбор молча
-            // расширяется. Неразрешимая ссылка — `NOT_FOUND` (единое правило).
-            if (cond.property_id !== undefined && getNetworkProperty(ndb, cond.property_id) === null) {
-              throw new EtnError('NOT_FOUND', `Property "${cond.property_id}" was not found in the network registry.`, {
-                field: 'property_id',
-                property_id: cond.property_id,
-              });
-            }
-            out.push(toDomainPropertyCondition(cond));
-          }
-          domainProperties = out;
-          if (resolved !== null) resolvedProperties = resolved;
+          const resolved = resolveFlatPropertyConditions(ndb, args.properties);
+          domainProperties = resolved.domainProperties;
+          resolvedProperties = resolved.resolvedProperties;
         }
         // Единый движок выборки (задача c5265deb): MCP-запрос переводится в
         // канонический адаптером (имена типов/свойств уже отрезолвнуты фасадом
@@ -556,22 +806,20 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
     {
       title: 'Thought (full)',
       description:
-        'One thought in full: synonyms, the embedded type (`name` + AI description, without visual fields) and ' +
-        'property values: out-of-type ones in the effective per-thought order, type ones in the order ' +
-        'of the query (the order is set by the type bindings, see ' +
-        '`GET …/types/{id}/properties`); `outside_type: true` — the property is not on the owner type ' +
-        'chain, the card is not empty). The network\'s structural parent/child properties stay in ' +
-        '`properties` as counters only (`count`, no targets; their keys are the names visible on the ' +
-        'card, and a parent is set by that property — see `etn.thoughts.write`); the same numbers are in `meta`. ' +
-        '`meta.deletion_blocks` — deletion blocks. ' +
-        '`meta.permanent` — the full text of the permanent comment (in full — `etn.comments.get`). ' +
-        '`meta.link_stats` — active link counters by `(link_type_id, direction)` with type names. ' +
-        '`meta.views` — the effective views of the thought: type ones (`scope: "type"`), then out-of-type ' +
-        '(`scope: "thought"`), `defined_on` — the owner; ' +
-        'executed via `etn.views.run`. `view: "compact"` (default) — without visual fields. ' +
-        '`include_task_meta: true` adds `meta.open_tasks` (open tasks where the thought is a subject) and ' +
-        '`meta.reminders` (the caller\'s own reminders about the thought); OFF by default — a card does not pay ' +
-        'for tasks; the full lists are the `etn.ops` actions `tasks.list`/`reminders.list`.',
+        'One thought: thought fields, embedded type (`name` + AI description) and property values ' +
+        '(out-of-type first, then type ones in the type\'s order; `outside_type: true` — property ' +
+        'not on the owner type chain). `properties` — one row per link-property name with a ' +
+        'live-edge `count` (symmetric — unique targets, `symmetric: true`); network structural ' +
+        'parent/child rows are counters only (names visible on the card; the key sets a parent — ' +
+        'see `etn.thoughts.write`). ' +
+        '`meta.incoming_count`/`outgoing_count` — live edges per direction; ' +
+        '`meta.deletion_blocks`; `meta.permanent` — full permanent comment (in full — ' +
+        '`etn.comments.get`); `meta.views` — type then out-of-type views (`scope`, `defined_on`), ' +
+        'run via `etn.views.run`. `view: "compact"` (default) — no visual/service fields; row ' +
+        '`description` — first sentence of the registry description. `view: "full"` — legacy ' +
+        'shape: service fields, `meta.link_stats`, `parents_count`/`children_count`, row ' +
+        'descriptions. `include_task_meta: true` adds `meta.open_tasks`/`meta.reminders` (full ' +
+        'lists — `etn.ops` `tasks.list`/`reminders.list`); OFF by default.',
       inputSchema: ThoughtsGet.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.thoughts.get'],
     },
@@ -617,26 +865,33 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         const view: McpViewMode = args.view ?? 'compact';
         // Bug fix (docs/05-mcp-server.md §5.1e): a `data:` icon URL is dropped
         // in every view — see `sanitizeIcon`/`withSanitizedIcon` in
-        // ./catalogs.ts for the rationale. Applied before the O12 branch so
-        // both `full` and `compact` get the same treatment.
+        // ./catalogs.ts for the rationale. Applied before the projection
+        // branch so both `full` and `compact` get the same treatment.
         const thought = withSanitizedIcon(rawThought);
         // 0.8.3 (требование «Каталоги типов в ответах read-инструментов»):
         // вложенный тип карточки — `name` + `description`, без визуальных
         // полей. Полное определение — в `etn.types.list`.
         const type = toCardThoughtType(rawType);
-        // 0.17.1 (задача 2d48584f, ошибка 3e4acdc4): структурные «Родители»/
-        // «Потомки» остаются в `properties` счётчиками (`count`, без целей);
-        // агент видит их как обычные свойства. Числа дублируются в
-        // `meta.parents_count`/`children_count` и `meta.link_stats`.
-        // Keep the response envelope identical between views — only the
-        // thought-level fields differ. `type`, `properties` and `meta` were
-        // never affected by the O12 projection change.
-        const projected = view === 'full' ? thought : toCompactThought(thought);
+        const cardMeta = deals === null ? meta : { ...meta, ...deals };
+        if (view === 'full') {
+          // 0.17.2 (задача 68e7d0ed): `full` — прежняя форма карточки (K5):
+          // сервисные поля, `meta.link_stats` и `parents_count`/`children_count`,
+          // описания свойств в строках.
+          return { ...thought, type, properties, meta: cardMeta };
+        }
+        // 0.17.2: компактная карточка. `properties` — одна строка на имя
+        // свойства-связи со счётчиком (структурные «Родители»/«Потомки» —
+        // счётчиками, 0.17.1/3e4acdc4), `description` — первое предложение
+        // описания реестра; `meta` — без `link_stats`, счётчики направлений —
+        // `incoming_count`/`outgoing_count`; наборы ключей общие с карточками
+        // `resolve` (`response-projection.ts`, `thought-meta.ts`).
         return {
-          ...projected,
+          ...projectCardThought(thought),
           type,
-          properties,
-          meta: deals === null ? meta : { ...meta, ...deals },
+          properties: toCompactCardProperties(ndb, args.thought_id, properties, {
+            rowDescriptions: true,
+          }),
+          meta: toCompactThoughtMeta(cardMeta),
         };
       }),
   );
@@ -651,21 +906,17 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
     {
       title: 'Batch thought read',
       description:
-        'Batch read by id list: `items[]` (cards in first-appearance order, duplicates ' +
-        'collapsed) + `missing[]`. An unresolvable id (including a short prefix — ' +
-        'not found or ambiguous) goes to `missing[]` instead of rejecting the whole batch. ' +
-        'The card carries the thought, the embedded type (`name` + `description`), ' +
-        'properties (the network\'s structural parent/child properties — counters only: `count`, no ' +
-        'targets; their keys are the names visible on the card), `meta.link_stats` ' +
-        '(counters with link type names), ' +
-        'the full-text `comment_preview` and `meta.views` — ' +
-        'the effective view set for each thought (type + out-of-type with `scope`). ' +
-        'The permanent comment — once, in full in `comment_preview`; ' +
-        '`meta.permanent` is intentionally `null` (not a sign of absence; the full form — `etn.thoughts.get`). ' +
-        'Limit — 100 ids per call. ' +
-        '`include_task_meta: true` adds `meta.open_tasks` and `meta.reminders` ' +
-        'to every card (the same blocks as `etn.thoughts.get`); OFF by default — a 100-card batch does not ' +
-        'silently grow with tasks.',
+        'Batch read by ids: `items[]` (first-appearance order, duplicates collapsed) + `missing[]` ' +
+        '(an unresolvable or ambiguous id goes there instead of failing the batch). The card: ' +
+        'thought (compact by default — no visual/service fields), embedded type, `properties` (one ' +
+        'row per link-property name with a live-edge `count`; structural parent/child — counters ' +
+        'only), `meta.incoming_count`/`outgoing_count`, full-text `comment_preview`, `meta.views` ' +
+        '(`scope`, `defined_on`). `property_descriptions` — property descriptions once per ' +
+        'response, keyed by property id (both views). No `meta.link_stats`; `view: "full"` ' +
+        'restores the legacy shape (service fields, `link_stats`, row descriptions). The permanent ' +
+        'comment — once, in `comment_preview`; `meta.permanent` is intentionally `null` (the full ' +
+        'form — `etn.thoughts.get`). Limit — 100 ids. `include_task_meta: true` adds ' +
+        '`meta.open_tasks`/`meta.reminders` to every card (as in `etn.thoughts.get`); OFF by default.',
       inputSchema: ThoughtsResolve.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.thoughts.resolve'],
     },
@@ -698,16 +949,31 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         // которую зовёт `getThoughtsByIdsResolved` (домен, требование eaca1253).
         // Дополнительной обвязки здесь не требуется — `card.meta.views` уже
         // заполнен.
-        const itemsWithViews = sanitizedItems;
-        // Compact-проекция карточки — единый сериализатор (projection.ts):
-        // визуальные поля (цвета, флаги шрифта, вложение иконки) и сервисные
-        // (version, авторство) снимаются, пустые synonyms/views не пишутся;
-        // `icon`, `type`, `properties`, `meta` и `comment_preview` остаются в
-        // полной форме — тот же контракт, что и у `etn.thoughts.get`.
+        // 0.17.2 (задача 68e7d0ed, требование 75a47975): описания свойств —
+        // один раз на ответ словарём `property_descriptions` (обе проекции).
+        // Источник — реестр, а не строки: реестр читается одним запросом на
+        // пачку карточек.
+        const propertyRegistry = getRegistryPropertiesById(
+          ndb,
+          sanitizedItems.flatMap((card) => card.properties.map((row) => row.property_id)),
+        );
+        const propertyDescriptions = toPropertyDescriptions(propertyRegistry.values());
+        // Компакт-проекция карточки — та же, что у `etn.thoughts.get` (общие
+        // наборы ключей в `response-projection.ts`/`thought-meta.ts`): одна
+        // строка на имя свойства-связи, `meta` без `link_stats` и со
+        // счётчиками направлений `incoming_count`/`outgoing_count`; `full` —
+        // прежняя форма (K5): сервисные поля, `link_stats`, описания в строках.
         const items =
           view === 'full'
-            ? itemsWithViews
-            : projectThoughtRows(itemsWithViews);
+            ? sanitizedItems
+            : sanitizedItems.map((card) => ({
+                ...projectCardThought(card),
+                properties: toCompactCardProperties(ndb, card.id, card.properties, {
+                  rowDescriptions: false,
+                  registry: propertyRegistry,
+                }),
+                meta: toCompactThoughtMeta(card.meta),
+              }));
         // 0.16.1 (задача f34066e1, операция 22f1ea95): блоки «Открытые дела» и
         // напоминания — на каждую карточку и только по флагу; по умолчанию
         // пакет не раздувается задачами (бюджет держит guard-mcp-list-projection).
@@ -730,7 +996,13 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
           ndb,
           sanitizedItems.map((c) => c.type_id),
         );
-        return { items: withDeals, missing: result.missing, thought_types: thoughtTypes };
+        return {
+          items: withDeals,
+          missing: result.missing,
+          thought_types: thoughtTypes,
+          // 0.17.2 (задача 68e7d0ed): описания свойств — один раз на ответ.
+          property_descriptions: propertyDescriptions,
+        };
       }),
   );
   mcp.registerTool(
@@ -738,17 +1010,25 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
     {
       title: 'Thought neighbors',
       description:
-        'Direct neighbours of a thought by direction (`parents`/`children`/`siblings`) or `both`; ' +
-        '`dir` is the required technical read-direction selector (a reading form, not a linking choice). ' +
-        '`depth > 1` does a bounded BFS walk. `dir: "both"` — both directions in one call, ' +
-        'entries carry `direction: "in"|"out"`. Edges carry `has_properties`/`has_comment` — ' +
-        'two aggregate queries for the whole edge set, not per edge; `link_marked_for_deletion` ' +
-        'says the edge is marked for deletion (basket) — it stays ' +
-        'visible but marked. INACTIVE neighbors (a thought or an edge with `active: false`) ' +
-        'are hidden by default and are not counted in `total`; `show_inactive: true` shows them ' +
-        '(as in `search`/`query`) — both at `depth: 1` and in the BFS walk. At `depth: 1` the page is 50 — ' +
-        '`total`/`truncated` show the remainder; beyond that — `etn.thoughts.query { in_subtree_of, max_depth: 1 }`. ' +
-        '`link_filter` — { type_ids?, include_structural? } limits the links over which neighbors are counted. ' +
+        'Neighbours by direction (`parents`/`children`/`siblings`/`both`); ' +
+        '`dir` is a read-direction selector, not a linking choice: `parents` — INCOMING edges (the ' +
+        'thought is the target, neighbours are sources), `children` — OUTGOING (the thought is the ' +
+        'source, neighbours are targets), by DATA direction, never by property name or side. ' +
+        '`depth > 1` does a bounded BFS walk (`siblings` — the common-source relation, one hop per ' +
+        'step); the seed is the first walk node (direct access, like `etn.thoughts.get`). ' +
+        '`dir: "both"` — both directions, entries carry `direction: "in"|"out"`. Edges ' +
+        'carry `has_properties`/`has_comment`/`comment_id` (one aggregate per parallel-edge group): ' +
+        '`has_comment` covers ANY comment of any group edge (permanent, chronological or via ' +
+        '`comment_targets`); `comment_id` is a PERMANENT comment only — of the representative edge, ' +
+        'else of the group edge with the smallest `link_id` having one, else `null` (it may disagree ' +
+        'with `has_comment`). `has_incoming`/`has_outgoing` — whether the neighbour has any ' +
+        'active incoming/outgoing link; `link_marked_for_deletion` — the group is in the basket only ' +
+        'when ALL its parallel edges are marked; a marked edge stays visible but marked. INACTIVE ' +
+        'neighbors (a thought or an edge with `active: false`) are hidden by default and not counted ' +
+        'in `total`; `show_inactive: true` shows them — both at `depth: 1` ' +
+        'and in the BFS walk. At `depth: 1` the page is 50 — `total`/`truncated` show the remainder; ' +
+        'beyond that — `etn.thoughts.query { in_subtree_of, max_depth: 1 }`. `link_filter` — ' +
+        '{ type_ids?, include_structural? } limits counted links. ' +
         'Reference tables `link_types`/`thought_types`.',
       inputSchema: ThoughtsNeighbors.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.thoughts.neighbors'],
@@ -785,49 +1065,31 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
               'children',
               neighborOpts,
             );
-            const parents = parentsPage.neighbors.map((n) => ({
-              ...n,
-              direction: 'in' as const,
-            }));
-            const children = childrenPage.neighbors.map((n) => ({
-              ...n,
-              direction: 'out' as const,
-            }));
             // Concatenate in arrival order (parents first, then children) — a
             // single thought can appear in both lists when it has both an
             // incoming and an outgoing edge to the focus, in which case BOTH
-            // entries surface (separate `link_id`s).
-            const rawNeighbors = [...parents, ...children];
-            const neighbors = rawNeighbors.map((n) => withSanitizedIcon(n));
-            // Edge flags: aggregating on the whole returned set.
-            const fillingFlags = getLinkFillingFlags(
+            // entries surface (separate `link_id`s). Аннотация группы рёбер
+            // считается ПО НАПРАВЛЕНИЮ (ошибка 16aaa252): группа строки — рёбра
+            // того же направления, а не смесь входящих и исходящих.
+            const parents = annotateNeighborRows(
               ndb,
-              neighbors.map((n) => n.link_id),
-            );
-            const annotated = neighbors.map((n) => {
-              const flags = fillingFlags.get(n.link_id);
-              return {
-                ...n,
-                has_properties: flags?.has_properties ?? false,
-                has_comment: flags?.has_comment ?? false,
-              };
-            });
-            // 0.8.3: справочник типов связей в списках — худой (id + оба
-            // имени), `view` его не меняет. Описания типов — в `etn.types.list`.
-            const linkTypes = linkTypeCatalog(ndb, annotated.map((n) => n.link_type_id));
+              args.thought_id,
+              'parents',
+              parentsPage.neighbors,
+              neighborOpts,
+            ).map((n) => ({ ...n, direction: 'in' as const }));
+            const children = annotateNeighborRows(
+              ndb,
+              args.thought_id,
+              'children',
+              childrenPage.neighbors,
+              neighborOpts,
+            ).map((n) => ({ ...n, direction: 'out' as const }));
             // Bug fix (0.6.3): honest counts come from the pooled neighbours
             // op — `total` считается тем же WHERE без LIMIT/OFFSET.
             const total = parentsPage.total + childrenPage.total;
-            return omitEmptyContainers({
-              thought: { id: thought.id, title: thought.title },
-              dir: args.dir,
-              depth: 1,
-              neighbors: projectThoughtRows(annotated),
-              total,
-              truncated: total > annotated.length,
-              link_types: linkTypes,
-              thought_types: thoughtTypeCatalog(ndb, annotated.map((n) => n.type_id)),
-            });
+            const annotated = [...parents, ...children];
+            return neighborsDepthOneEnvelope(ndb, thought, args.dir, annotated, total);
           }
           const page = await neighborsWithTotalAsync(
             ndb,
@@ -835,58 +1097,41 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
             args.dir,
             neighborOpts,
           );
-          const rawNeighbors = page.neighbors;
-          // `FocusNeighbor` carries no visual fields of its own (only `icon`,
-          // which is semantic), so the only O12 effect at depth=1 is on the
-          // link-type catalogue. Bug fix (§5.1e): sanitize the `icon` itself —
-          // it is not gated by `view`, a `data:` URL leaks at depth=1 either way.
-          const neighbors = rawNeighbors.map((n) => withSanitizedIcon(n));
-          // Edge flags: aggregating on the whole returned set.
-          const fillingFlags = getLinkFillingFlags(
-            ndb,
-            neighbors.map((n) => n.link_id),
-          );
-          const annotated = neighbors.map((n) => {
-            const flags = fillingFlags.get(n.link_id);
-            return {
-              ...n,
-              has_properties: flags?.has_properties ?? false,
-              has_comment: flags?.has_comment ?? false,
-            };
-          });
-          // 0.8.3: справочник типов связей в списках — худой (`view` его не меняет).
-          const linkTypes = linkTypeCatalog(ndb, annotated.map((n) => n.link_type_id));
           // Bug fix (0.6.3, thought f2c7c7d3): `total`/`truncated` give the
           // same honesty `etn.thoughts.query` already has; use
           // `etn.thoughts.query { in_subtree_of, max_depth: 1 }` to page
           // through the rest when `truncated` is true. `total` приходит из
           // той же pooled-задачи, что и страница (ошибка 49e05ea0).
-          const total = page.total;
-          return omitEmptyContainers({
-            thought: { id: thought.id, title: thought.title },
-            dir: args.dir,
-            depth: 1,
-            neighbors: projectThoughtRows(annotated),
-            total,
-            truncated: total > annotated.length,
-            link_types: linkTypes,
-            thought_types: thoughtTypeCatalog(ndb, annotated.map((n) => n.type_id)),
-          });
+          const annotated = annotateNeighborRows(
+            ndb,
+            args.thought_id,
+            args.dir,
+            page.neighbors,
+            neighborOpts,
+          );
+          return neighborsDepthOneEnvelope(ndb, thought, args.dir, annotated, page.total);
         }
-        // `traverse` already supports `direction: "both"` (graph-traversal.ts)
-        // — same BFS in both directions, used here for both `dir: "both"`
-        // (explicit) and `dir: "siblings"` (legacy remap). For `parents`/
-        // `children` we pass the dir as-is.
-        const direction = args.dir === 'siblings' ? 'both' : args.dir;
-        const walk = await traverseAsync(ndb, [args.thought_id], direction, {
+        // `depth > 1` — BFS по выбранному направлению. Seed проверяется ДО
+        // обхода (аудит 12.12.2026): раньше неизвестный id молча давал 200 с
+        // фантомным id, тогда как `depth: 1` отвечал `NOT_FOUND`; короткий
+        // префикс, кроме того, не доходил до рёбер и давал пустой обход.
+        // `dir: "siblings"` — настоящий обход сиблингов через общего родителя
+        // (graph-traversal.ts), а не молчаливая подмена на `both`.
+        const thought = getThoughtOrThrow(ndb, args.thought_id);
+        const walk = await traverseAsync(ndb, [thought.id], args.dir, {
           maxDepth: depth,
           maxNodes: rt.limits.maxNodesPerSubgraph,
           linkFilter,
           showInactive: args.show_inactive,
+          // Описание обещает скрытие неактивных мыслей-соседей и в BFS;
+          // seed остаётся в выдаче как прямо адресованная мысль.
+          hideInactiveThoughts: args.show_inactive !== true,
         });
         // Bug fix (§5.1e): sanitize before the O12 branch so both `view`s drop
         // any inline `data:` icon URL, not just the compact projection.
-        const thoughts = (await resolveThoughtRefsAsync(ndb, walk.ids)).map((t) =>
+        // Ошибка 251a5c8b: некапнутый лёгкий resolve через пул — `ids` обхода
+        // доходит до `max_nodes_per_subgraph` (500), и кап 100 молча терял узлы.
+        const thoughts = (await resolveThoughtRefsAsync(ndb, walk.ids, { uncapped: true })).map((t) =>
           withSanitizedIcon(t),
         );
         // Depth>1 returns ThoughtRef rows (the lightweight identity slice);
@@ -895,7 +1140,7 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         const projected =
           view === 'full' ? thoughts : projectThoughtRows(thoughts);
         return {
-          thought_id: args.thought_id,
+          thought_id: thought.id,
           dir: args.dir,
           depth,
           ids: walk.ids,
@@ -911,18 +1156,22 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
     {
       title: 'Subgraph within N edges',
       description:
-        'The key RAG tool: the radius-bounded subgraph around seeds — nodes, active edges, `thought_types`/' +
-        '`link_types` reference tables, and with `include_comments` per-node comment previews (permanent ' +
-        'truncated to 600 chars, last 10 chronological; fetch full texts via `etn.comments.get` when ' +
-        '`truncated`). `max_nodes` is capped by the server setting max_nodes_per_subgraph; `max_chars` ' +
-        'caps the JSON size — the server first shrinks comment previews, then drops the farthest nodes ' +
-        '(BFS level), reporting `truncated: true` + `reason`. Edges carry `has_properties`/`has_comment`; ' +
-        '`link_marked_for_deletion` — the edge is marked for deletion (basket). ' +
+        'The key RAG tool: radius-bounded subgraph around seeds — nodes, active edges, `thought_types`/' +
+        '`link_types` tables, and with `include_comments` per-node previews (permanent ≤ 600 chars, ' +
+        'last 10 chronological; full texts via `etn.comments.get` when `truncated`). `max_nodes` is ' +
+        'capped by max_nodes_per_subgraph; `max_chars` caps the JSON size — the server first shrinks ' +
+        'previews, then drops the farthest nodes (BFS level), reporting `truncated: true` + `reason`. ' +
+        'Edges carry `has_properties`/`has_comment`/' +
+        '`comment_id`: `comment_id` — that edge\'s PERMANENT comment only (`null` — none), `has_comment` — ' +
+        'ANY comment (permanent, chronological or via `comment_targets`), so `true` with ' +
+        '`comment_id: null` is normal; `link_marked_for_deletion` — the edge is in the basket. ' +
+        'INACTIVE thoughts are never returned, INCLUDING seeds: an inactive seed gives `nodes: []`; ' +
+        'the walk does not pass through an inactive node (an active node behind it is not reached), ' +
+        'and an edge incident to a hidden node is dropped. ' +
         '`nodes[].views` — the effective view set only on seed nodes (type and out-of-type with ' +
-        '`scope`); on others `views: []` (in `compact` the field is dropped by projection), executed via ' +
+        '`scope`); on others `views: []` (dropped in `compact`), executed via ' +
         '`etn.views.run { view_name }`. ' +
-        '`link_filter` — { type_ids?, include_structural? } ' +
-        'limits the subgraph edges. ' +
+        '`link_filter` — { type_ids?, include_structural? } limits edges; ' +
         '`view: "compact"` (default) drops visual fields.',
       inputSchema: ThoughtsSubgraph.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.thoughts.subgraph'],
@@ -934,20 +1183,46 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
           args.max_nodes ?? rt.limits.maxNodesPerSubgraph,
           rt.limits.maxNodesPerSubgraph,
         );
-        const result = await subgraphAsync(ndb, args.seed_ids, args.radius, {
-          maxNodes: effectiveMax,
-          // 0.14.1 (ошибка 35c8f16e): присутствующий пустой `link_filter` —
-          // `VALIDATION_ERROR`, как в REST (парсер `parseLinkTypeFilterValue`).
-          linkFilter: parseLinkTypeFilterValue(args.link_filter),
-        });
+        // N15b (задача 112c311e, требование 4f31a33c): неактивные узлы не
+        // возвращаются, ВКЛЮЧАЯ seed. Seed-ы фильтруются по активности ДО
+        // обхода: обход держит seed-ы как прямо адресованные мысли (как
+        // `etn.thoughts.get`) и иначе вернул бы неактивный seed и пустил бы
+        // обход по его рёбрам. Неактивные ПРОМЕЖУТОЧНЫЕ узлы отсекает обход
+        // (`hideInactiveThoughts`): ветка за скрытым узлом не достигается,
+        // поэтому компонента без пути от активного seed-а по видимым узлам в
+        // `nodes` не появляется. Рёбра, инцидентные скрытому узлу, отсекаются
+        // окном выдачи (`subgraph` берёт рёбра только между собранными
+        // узлами). Фильтр — здесь, в MCP-слое: потребители
+        // `graph-traversal.ts` (экспорт, копирование) сохраняют прежнее
+        // поведение.
+        // 0.14.1 (ошибка 35c8f16e): присутствующий пустой `link_filter` —
+        // `VALIDATION_ERROR`, как в REST (парсер `parseLinkTypeFilterValue`).
+        // Разбор стоит ДО ветвления по активности seed-ов: неактивный seed даёт
+        // ранний `nodes: []`, но неверный фильтр обязан быть отвергнут и тогда
+        // (верификация 112c311e, круг 1; до 186f809c оба случая отвечали ошибкой).
+        const linkFilter = parseLinkTypeFilterValue(args.link_filter);
+        const activeSeedIds = getThoughtsByIds(ndb, args.seed_ids)
+          .filter((seed) => seed.active)
+          .map((seed) => seed.id);
+        const result =
+          activeSeedIds.length === 0
+            ? { nodes: [] as string[], edges: [] as SubgraphEdge[], truncated: false }
+            : await subgraphAsync(ndb, activeSeedIds, args.radius, {
+                maxNodes: effectiveMax,
+                linkFilter,
+                hideInactiveThoughts: true,
+              });
         // Bug fix (§5.1e): sanitize before the O12 branch so `view: 'full'`
-        // subgraphs cannot leak inline `data:` icon URLs either.
-        const nodes = result.nodes.map((id) => withSanitizedIcon(getThoughtOrThrow(ndb, id)));
+        // subgraphs cannot leak inline `data:` icon URLs either. Гидратация
+        // узлов — одним батчем (аудит 12.12.2026): раньше N+1 `getThoughtOrThrow`
+        // на каждый из до `max_nodes` узлов. Один `IN (...)` + один запрос
+        // синонимов; порядок — как у обхода.
+        const nodes = getThoughtsByIds(ndb, result.nodes).map((node) => withSanitizedIcon(node));
         // `nodes[].views` (задача c1fa71d4) — эффективный набор отборов только
         // для seed-узлов: для остальных узлов агент может прочитать карточку
         // через `etn.thoughts.get` отдельно.
         const seedViews = new Map<string, EffectiveThoughtView[]>();
-        for (const seedId of args.seed_ids) {
+        for (const seedId of activeSeedIds) {
           const seed = nodes.find((n) => n.id === seedId);
           if (seed === undefined) continue;
           seedViews.set(
@@ -990,19 +1265,27 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         const linkTypes = linkTypeCatalog(ndb, result.edges.map((e) => e.type_id));
         // 0.7.2 (requirement 8ab42ea8) — annotate every edge with two presence
         // flags (`has_properties`, `has_comment`) so the agent sees, in one
-        // read, which links hold knowledge worth following up. Two aggregating
-        // queries on the whole edge set, not one per edge.
-        const fillingFlags = getLinkFillingFlags(
+        // read, which links hold knowledge worth following up. 0.17.2
+        // (требование efaa94f4): каждое ребро несёт свой `comment_id` — адрес
+        // постоянного комментария ЭТОГО ребра (`null` — постоянного нет);
+        // хронология и `comment_targets` дают только `has_comment`, поэтому
+        // `has_comment: true` при `comment_id: null` — норма. Общий помощник с
+        // `neighbors`: один агрегирующий батч на весь набор рёбер.
+        const fillings = annotateEdgeFillings(
           ndb,
           result.edges.map((e) => e.id),
         );
         const edges = result.edges.map((edge) => {
-          const flags = fillingFlags.get(edge.id);
+          const filling = fillings.get(edge.id);
+          // `satisfies` сверяет форму с MCP-типом ребра, но оставляет вывод
+          // объектным литералом — иначе интерфейс без индекс-сигнатуры не
+          // проходит в бюджет подграфа (`SubgraphBudgetPayload`).
           const annotated = {
             ...edge,
-            has_properties: flags?.has_properties ?? false,
-            has_comment: flags?.has_comment ?? false,
-          };
+            has_properties: filling?.has_properties ?? false,
+            has_comment: filling?.has_comment ?? false,
+            comment_id: filling?.comment_id ?? null,
+          } satisfies McpSubgraphEdge;
           return view === 'full' ? annotated : projectLinkRow(annotated);
         });
         // When the hard `max_nodes` bound fires during traversal, the response is
@@ -1055,7 +1338,7 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         const budget =
           args.max_chars !== undefined && !traversalTruncated
             ? shrinkSubgraphToBudget(payload, {
-                seed_ids: args.seed_ids,
+                seed_ids: activeSeedIds,
                 max_chars: args.max_chars,
               })
             : null;
@@ -1097,48 +1380,56 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
   mcp.registerTool(
     'etn.thoughts.usage',
     {
-      title: 'Where the thought is used',
+      title: 'Value view of one link property',
+      // 0.17.2, задача efb6feea (витрина значений, карточка операции 8d542aba):
+      // прежний ответ «кто ссылается на мысль» заменён страницей значений
+      // ОДНОГО свойства-связи; REST-ответ использования мысли и MCP-ресурс
+      // `usage` не меняются.
       description:
-        'Thoughts referencing this thought through link-property edges (formal links), grouped by the ' +
-        'registry property: { total, groups: [{property_id, key, thoughts[]}], thought_types } — one group ' +
-        'per network property. `view: "compact"` (default) drops visual fields from each referencing thought.',
+        'Values of ONE link property of this thought, paged: { values: [{thought_id, title, type_id, ' +
+        'active, marked_for_deletion, link_id, comment_id}], total, returned, has_more, next_offset }. ' +
+        '`property` — any side name of the link property pair or `property_id` (canonical side: the ' +
+        'anchor type binding, else config.direction); a symmetric property gives one row per unique ' +
+        'target (shown edge: outgoing from the anchor, else incoming with the smallest link_id). ' +
+        'Filters (AND): `value_ids`, `type_id`/`type`, `keywords` over the title, `active`/`trashed` over ' +
+        'the EDGE (defaults "true"/"false"; the target state is in the row fields). Order: title ' +
+        'case-insensitive, thought_id, link_id. `comment_id` — permanent comment of the shown edge only.',
       inputSchema: ThoughtsUsage.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.thoughts.usage'],
     },
     (args) =>
       runTool(async () => {
         const ndb = openMemberNetwork(rt, args.network_id);
-        const rawUsage = findThoughtUsage(ndb, args.thought_id);
-        const view: McpViewMode = args.view ?? 'compact';
-        // Bug fix (§5.1e): sanitize before the O12 branch so `view: 'full'`
-        // cannot leak an inline `data:` icon URL either.
-        const usage = {
-          total: rawUsage.total,
-          groups: rawUsage.groups.map((g) => ({
-            property_id: g.property_id,
-            key: g.key,
-            thoughts: g.thoughts.map((t) => withSanitizedIcon(t)),
-          })),
-        };
-        // `groups[].thoughts[]` is a ThoughtRef[] — project each entry through
-        // the single list serializer under the compact view. The `total` and
-        // `groups` skeleton are preserved.
-        const groups =
-          view === 'full'
-            ? usage.groups
-            : usage.groups.map((g) => ({
-                property_id: g.property_id,
-                key: g.key,
-                thoughts: projectThoughtRows(g.thoughts),
-              }));
+        // Якорь не найден или скрыт слоем — NOT_FOUND (ревизия 15.12.2026).
+        getThoughtOrThrow(ndb, args.thought_id);
+        // `type` — имена типов (с подчинёнными), `type_id` — id; XOR проверен
+        // схемой контракта.
+        const typeIds =
+          args.type !== undefined
+            ? [...new Set(args.type.map((name) => resolveThoughtTypeIdByName(ndb, name)))]
+            : args.type_id;
+        const limit = args.limit ?? 20;
+        const offset = args.offset ?? 0;
+        const page = findThoughtUsageValues(ndb, {
+          thoughtId: args.thought_id,
+          property: args.property,
+          ...(args.value_ids === undefined ? {} : { valueIds: args.value_ids }),
+          ...(typeIds === undefined ? {} : { typeIds }),
+          ...(args.keywords === undefined ? {} : { keywords: args.keywords }),
+          active: args.active ?? 'true',
+          trashed: args.trashed ?? 'false',
+          limit,
+          offset,
+        });
+        const returned = page.values.length;
+        const hasMore = offset + returned < page.total;
+        const values: McpUsageValueRow[] = page.values;
         return {
-          total: usage.total,
-          groups,
-          holding_layers: rawUsage.holding_layers,
-          thought_types: thoughtTypeCatalog(
-            ndb,
-            usage.groups.flatMap((g) => g.thoughts.map((t) => t.type_id)),
-          ),
+          values,
+          total: page.total,
+          returned,
+          has_more: hasMore,
+          next_offset: hasMore ? offset + returned : null,
         };
       }),
   );

@@ -1,0 +1,211 @@
+/**
+ * Сторож полноты карты дизайн-системы `lib/ui` (ошибка
+ * e0604ba5-4b2f-4fae-93dd-1a3a7649abf9, карточка компонента
+ * 997cc029-77ff-4c26-b7a5-37077e96ba40).
+ *
+ * AGENTS.md (раздел 0) делает `lib/ui/README.md` точкой входа агента в каталог
+ * фасадов: перед созданием своего контрола агент сверяется с картой, а карточка
+ * `lib/ui` требует обновлять карту при добавлении фасада. Сторож краснеет, если
+ * модуль `lib/ui/*.ts` не заведён строкой каталога: фасад существует, а агент о
+ * нём из карты не узнает — так и вышло с `nav-activation.ts`,
+ * `nested-control.ts`, `slider.ts` и `focus-anchor.ts`.
+ *
+ * Имя модуля засчитывается только в ПЕРВОМ столбце строки таблицы (столбце
+ * «Модуль»): упоминание в прозе других столбцов — например, `list.ts` в перечне
+ * потребителей строки `nested-control.ts` — карту не заменяет. Иначе удаление
+ * собственной строки модуля проходит зелёным.
+ *
+ * Barrel `index.ts` не проверяется — его роль описана в разделе «Как
+ * пользоваться», а реэкспорт каждого модуля стережёт `guard-ui-facades`.
+ * Обратная проверка — строки каталога не называют отсутствующий в дереве
+ * `.ts`-модуль: карта не должна показывать несуществующий фасад.
+ * Перечень «Сторожа» обязан называть каждый `guard-ui-*.test.ts`: запрет, не
+ * названный в карте, агент не найдёт; исключение — метасторож `guard-ui-run`.
+ * Обратная сверка — каждое имя перечня имеет файл в `client/tests`, в том числе
+ * имена без префикса `ui-`: перечень называет и не-ui сторожей, сужение разбора
+ * имён до `guard-ui-` делает эту сверку вакуумной и краснит самопроверку.
+ *
+ * Граница самопроверки: строка фикстуры и запись ожидания — данные одного
+ * файла, поэтому их одновременное удаление неотличимо от «так и было».
+ *
+ * Сторож входит в обычный прогон `npm -w @etn/client test`.
+ */
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const UI_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer', 'lib', 'ui');
+const TESTS_ROOT = path.join(CLIENT_ROOT, 'tests');
+
+/** Строки markdown-таблицы README (заголовки и разделители тоже начинаются с `|`). */
+function tableRows(readme: string): string[] {
+  return readme.split(/\r?\n/).filter((line) => line.trimStart().startsWith('|'));
+}
+
+/**
+ * Имена `.ts`-модулей, заявленные в первом столбце строки таблицы (столбце
+ * «Модуль»). Ячейка может перечислять пару файлов через `/` —
+ * `` `button.ts` / `button.css` ``, — берутся только `.ts`.
+ */
+function rowModuleNames(row: string): string[] {
+  const cells = row.split('|');
+  const moduleCell = cells.length > 1 ? (cells[1] ?? '') : '';
+  return Array.from(moduleCell.matchAll(/`([^`]+\.ts)`/g), (match) => match[1] as string);
+}
+
+/**
+ * Модули `lib/ui/*.ts` (кроме barrel `index.ts`), не заявленные первым столбцом
+ * ни одной строки каталога. Упоминание модуля в прозе других столбцов карту не
+ * заменяет.
+ */
+function findMissingReadmeRows(uiDir: string): string[] {
+  const readme = fs.readFileSync(path.join(uiDir, 'README.md'), 'utf8');
+  const declared = new Set(tableRows(readme).flatMap(rowModuleNames));
+  return fs
+    .readdirSync(uiDir)
+    .filter((name) => name.endsWith('.ts') && name !== 'index.ts')
+    .filter((name) => !declared.has(name))
+    .sort();
+}
+
+/** Строки каталога, первый столбец которых называет отсутствующий `.ts`-модуль. */
+function findStaleReadmeRows(uiDir: string): string[] {
+  const readme = fs.readFileSync(path.join(uiDir, 'README.md'), 'utf8');
+  const modules = new Set(fs.readdirSync(uiDir).filter((name) => name.endsWith('.ts')));
+  return Array.from(new Set(tableRows(readme).flatMap(rowModuleNames)))
+    .filter((name) => !modules.has(name))
+    .sort();
+}
+
+/** Имена сторожей, названные в разделе «Сторожа» карты, в обратных кавычках. */
+function namedGuards(uiDir: string): Set<string> {
+  const readme = fs.readFileSync(path.join(uiDir, 'README.md'), 'utf8');
+  const section = readme.split(/^## /m).find((part) => part.startsWith('Сторожа')) ?? '';
+  return new Set(
+    Array.from(section.matchAll(/`(guard-[a-z0-9-]+)`/g), (m) => m[1] as string),
+  );
+}
+
+/**
+ * `guard-ui-*.test.ts` каталога тестов, не названные в разделе «Сторожа»
+ * карты. Метасторож `guard-ui-run` — исключение: он проверяет живость и
+ * прогон самих сторожей, а не запрет каталога.
+ */
+function findUnlistedGuards(uiDir: string, testsDir: string): string[] {
+  const named = namedGuards(uiDir);
+  return fs
+    .readdirSync(testsDir)
+    .filter((name) => name.startsWith('guard-ui-') && name.endsWith('.test.ts'))
+    .map((name) => name.slice(0, -'.test.ts'.length))
+    .filter((name) => !named.has(name) && name !== 'guard-ui-run')
+    .sort();
+}
+
+/** Названные в разделе «Сторожа» сторожа, у которых нет файла в каталоге тестов. */
+function findPhantomGuards(uiDir: string, testsDir: string): string[] {
+  const tests = new Set(
+    fs
+      .readdirSync(testsDir)
+      .filter((name) => name.endsWith('.test.ts'))
+      .map((name) => name.slice(0, -'.test.ts'.length)),
+  );
+  return Array.from(namedGuards(uiDir))
+    .filter((name) => !tests.has(name))
+    .sort();
+}
+
+describe('guard: карта lib/ui/README.md полна (ошибка e0604ba5)', () => {
+  it('каждый модуль lib/ui заведён строкой каталога карты', () => {
+    const missing = findMissingReadmeRows(UI_ROOT);
+    assert.deepEqual(
+      missing,
+      [],
+      `Модули lib/ui без строки каталога в README.md: ${missing.join(', ')}. ` +
+        'Карта — точка входа агента (AGENTS.md, раздел 0): новый фасад обязан ' +
+        'получить строку «назначение / экспорт / ссылки» вместе с кодом.',
+    );
+  });
+
+  it('строки каталога не называют отсутствующие модули', () => {
+    const stale = findStaleReadmeRows(UI_ROOT);
+    assert.deepEqual(
+      stale,
+      [],
+      `Строки каталога README.md называют отсутствующие в lib/ui модули: ${stale.join(', ')}. ` +
+        'Карта не должна показывать несуществующий фасад.',
+    );
+  });
+
+  it('каждый сторож guard-ui-* назван в перечне «Сторожа» карты', () => {
+    const unlisted = findUnlistedGuards(UI_ROOT, TESTS_ROOT);
+    assert.deepEqual(
+      unlisted,
+      [],
+      `Сторожа без записи в перечне «Сторожа» README.md: ${unlisted.join(', ')}. ` +
+        'Новый guard-ui-* заводится строкой перечня вместе с файлом (роль — из шапки).',
+    );
+  });
+
+  it('перечень «Сторожа» не называет отсутствующих сторожей', () => {
+    const phantom = findPhantomGuards(UI_ROOT, TESTS_ROOT);
+    assert.deepEqual(
+      phantom,
+      [],
+      `Сторожа без файла в client/tests, названные в перечне «Сторожа»: ${phantom.join(', ')}. ` +
+        'Имя в перечне — ссылка на существующий сторож.',
+    );
+  });
+
+  it('правила карты краснеют на умышленном нарушении', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-guard-ui-readme-'));
+    try {
+      const uiDir = path.join(root, 'ui');
+      const testsDir = path.join(root, 'tests');
+      fs.mkdirSync(uiDir);
+      fs.mkdirSync(testsDir);
+      fs.writeFileSync(
+        path.join(uiDir, 'README.md'),
+        '# Карта\n\nВ прозе упомянут `orphan.ts`.\n\n' +
+          '| Модуль | Назначение |\n| --- | --- |\n' +
+          '| `known.ts` | есть строка; потребитель — `orphan.ts` |\n' +
+          '| `ghost.ts` | строка несуществующего модуля |\n\n' +
+          '## Сторожа\n\nПеречень: `guard-ui-known`, `guard-ui-ghost`, `guard-keyed-lists`.\n',
+        'utf8',
+      );
+      fs.writeFileSync(path.join(uiDir, 'known.ts'), 'export const a = 1;\n', 'utf8');
+      fs.writeFileSync(path.join(uiDir, 'orphan.ts'), 'export const b = 2;\n', 'utf8');
+      fs.writeFileSync(path.join(uiDir, 'index.ts'), 'export {} from "./known.js";\n', 'utf8');
+      fs.writeFileSync(path.join(testsDir, 'guard-ui-known.test.ts'), '// есть строка\n', 'utf8');
+      fs.writeFileSync(path.join(testsDir, 'guard-ui-listed.test.ts'), '// без строки\n', 'utf8');
+      assert.deepEqual(
+        findMissingReadmeRows(uiDir),
+        ['orphan.ts'],
+        'модуль без собственной строки обязан попадать в нарушение, даже если упомянут в чужой',
+      );
+      assert.deepEqual(
+        findStaleReadmeRows(uiDir),
+        ['ghost.ts'],
+        'строка несуществующего модуля обязана попадать в нарушение',
+      );
+      assert.deepEqual(
+        findUnlistedGuards(uiDir, testsDir),
+        ['guard-ui-listed'],
+        'сторож без строки в перечне обязан попадать в нарушение',
+      );
+      assert.deepEqual(
+        findPhantomGuards(uiDir, testsDir),
+        // Призрак без префикса `ui-` держит ширину разбора имён перечня:
+        // сужение `namedGuards` до `guard-ui-` перестаёт его видеть.
+        ['guard-keyed-lists', 'guard-ui-ghost'],
+        'имя без файла в перечне обязано попадать в нарушение',
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

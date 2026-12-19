@@ -610,7 +610,7 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
     assert.equal(state.viewRun.calls.length, 0, 'views.run в чужую сеть не ушёл');
   });
 
-  it('paints «Потомки», then views in server order, then «⋯», «+», filter', async () => {
+  it('paints «Потомки», then views in server order, then «⋯», «+» — воронки фильтра в полосе нет (4c1d1fa6)', async () => {
     const harness = await mountWith([
       row('v-1', 'A-просмотр', { position: 1 }),
       row('v-2', 'Z-просмотр', { position: 2 }),
@@ -618,13 +618,17 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
     const stripEl = harness.findStrip();
     assert.ok(stripEl !== null && !stripEl.classList.contains('hidden'));
     const btns = (stripEl as ShimElement).querySelectorAll('.canvas-filter-strip-btn');
-    assert.equal(btns.length, 6, 'Потомки + 2 views + ⋯ + + + фильтр');
+    assert.equal(btns.length, 5, 'Потомки + 2 views + ⋯ + +; фильтр переехал в строку поиска');
     assert.equal(btns[0]!.textContent, 'Потомки');
     assert.equal(btns[1]!.textContent, 'A-просмотр');
     assert.equal(btns[2]!.textContent, 'Z-просмотр');
     assert.equal(btns[3]!.textContent, '⋯');
     assert.equal(btns[4]!.textContent, '+');
-    assert.ok(btns[5]!.classList.contains('canvas-filter-strip-filter'));
+    assert.equal(
+      (stripEl as ShimElement).querySelectorAll('.canvas-filter-strip-filter').length,
+      0,
+      'кнопки отбора типов связей в полосе отборов НЕТ (0 штук) — она в строке поиска',
+    );
   });
 
   it('сохраняет серверный порядок: типовые (корень → тип) → внетиповые, без пересортировки (9792d55a, 045f539a)', async () => {
@@ -638,7 +642,7 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
     const stripEl = harness.findStrip();
     assert.ok(stripEl !== null && !stripEl.classList.contains('hidden'));
     const btns = (stripEl as ShimElement).querySelectorAll('.canvas-filter-strip-btn');
-    assert.equal(btns.length, 9, 'Потомки + 5 views + ⋯ + + + фильтр');
+    assert.equal(btns.length, 8, 'Потомки + 5 views + ⋯ + + (без воронки фильтра)');
     assert.equal(btns[0]!.textContent, 'Потомки');
     assert.equal(btns[1]!.textContent, 'Root A');
     assert.equal(btns[2]!.textContent, 'Root B');

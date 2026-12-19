@@ -22,6 +22,7 @@ import {
   type RestTestContext,
 } from './rest-helpers.js';
 import { closeNetworkDb } from '../src/db/network-db.js';
+import { createAttachment } from '../src/domain/attachment-service.js';
 
 const yauzlFromBuffer = promisify<
   Buffer,
@@ -457,6 +458,58 @@ describe(
           payload: { thought_ids: ['00000000-0000-0000-0000-000000000000'], format: 'etnx' },
         });
         assert.equal(missing.statusCode, 404);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    // Требование 55010a4c: по умолчанию вложения не выгружаются. REST-экспорт
+    // без поля `etnx` берёт серверный дефолт — архив обязан быть без вложений
+    // (ошибка bc6e3ee1).
+    it('export без поля etnx: вложения не выгружаются (bc6e3ee1)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const created = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts`,
+          headers: authHeaders(ctx),
+          payload: { title: 'REST без etnx' },
+        });
+        assert.equal(created.statusCode, 201);
+        const thoughtId = (created.json().data as { id: string }).id;
+        createAttachment(
+          ctx.ndb,
+          'thought',
+          thoughtId,
+          { kind: 'url', url: 'https://example.com/rest-default' },
+          ctx.adminId,
+        );
+
+        const start = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/export`,
+          headers: authHeaders(ctx),
+          payload: { thought_ids: [thoughtId], format: 'etnx' },
+        });
+        assert.equal(start.statusCode, 202, start.body);
+        const jobId = (start.json().data as { job_id: string }).job_id;
+
+        const download = await ctx.app.inject({
+          method: 'GET',
+          url: `/api/v1/jobs/${jobId}/download`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(download.statusCode, 200, download.body);
+        const archive = download.rawPayload;
+        const manifest = JSON.parse(
+          (await readZipEntry(archive, 'manifest.json')).toString('utf8'),
+        ) as { attachments: unknown[] };
+        assert.equal(manifest.attachments.length, 0, 'без etnx — манифест без вложений');
+        const entries = await listZipEntries(archive);
+        assert.ok(
+          !entries.some((entry) => entry.fileName.startsWith('attachments/')),
+          `без etnx — файлов вложений нет: ${entries.map((e) => e.fileName).join(', ')}`,
+        );
       } finally {
         await closeRestContext(ctx);
       }

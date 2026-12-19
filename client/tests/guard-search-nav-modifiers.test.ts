@@ -116,6 +116,11 @@ export const REQUIRED_SEARCH_NAV_KEYS = [
   'Enter',
   'Ctrl+ArrowUp',
   'Ctrl+ArrowDown',
+  // Меню текущей строки из единственной остановки Tab (задача 9ccc567b,
+  // круг 2): список без roving-фокуса обязан давать клавиатурный путь к
+  // операциям строки; сочетание то же, что `list.menu` на самой строке.
+  'Shift+F10',
+  'ContextMenu',
 ] as const;
 
 /**
@@ -153,6 +158,9 @@ const SEARCH_NAV_COMMANDS: Readonly<Record<(typeof REQUIRED_SEARCH_NAV_KEYS)[num
   Enter: 'enter',
   'Ctrl+ArrowUp': 'collapse',
   'Ctrl+ArrowDown': 'expand',
+  // Обе клавиши меню — одна запись реестра (одна привязка контекста).
+  'Shift+F10': 'menu',
+  ContextMenu: 'menu',
 };
 
 /** Файлы каталога, подключающие мост (для проверки охвата перечня). */

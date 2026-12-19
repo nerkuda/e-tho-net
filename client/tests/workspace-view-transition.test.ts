@@ -103,7 +103,7 @@ describe('закладка вида в окне смены поколения wo
     assert.equal(calls.tabWrites.length, 1, 'закрытие окна повторно не применяет намерение');
   });
 
-  it('вложенные окна пикера и openNetwork: последнее намерение — после закрытия внешнего', async () => {
+  it('вложенные окна пикера и openNetwork: до публикации клик копится, после — сразу', async () => {
     shimDom();
     const calls = stubEtn();
     const { setActiveView } = await import('../src/renderer/screens/active-view.js');
@@ -122,6 +122,9 @@ describe('закладка вида в окне смены поколения wo
     const inner = transition.beginWorkspaceTransition(); // openNetwork
     setActiveView('chronicle');
     store.update({ activeTabId: 'tab-new', activeView: 'map' } as any);
+    // Публикация нового поколения (`showScreen` в openNetwork): с этого момента
+    // клик по закладке вида принадлежит НОВОМУ workspace и применяется сразу.
+    transition.markWorkspaceGenerationPublished();
     transition.applyPendingWorkspaceView();
     assert.equal(store.state.activeView, 'chronicle');
     // openNetwork завершился, но окно пикера ещё открыто.
@@ -129,16 +132,60 @@ describe('закладка вида в окне смены поколения wo
     setActiveView('structures');
     assert.equal(
       store.state.activeView,
-      'chronicle',
-      'клик при открытом внешнем окне снова только запоминается',
+      'structures',
+      'после публикации первый клик применяется сразу, а не ждёт закрытия пикера',
     );
     transition.endWorkspaceTransition(outer);
-    assert.equal(store.state.activeView, 'structures', 'намерение применено на закрытии окна');
+    assert.equal(store.state.activeView, 'structures', 'закрытие окна намерение не откатывает');
     assert.deepEqual(
       calls.tabWrites.at(-1),
       { tabId: 'tab-new', patch: { view_mode: 'structures' } },
       'последний клик сохранён в актуальной вкладке',
     );
+  });
+
+  it('клик по новому поколению сразу после публикации — без второго клика (29894765)', async () => {
+    shimDom();
+    const calls = stubEtn();
+    const { setActiveView } = await import('../src/renderer/screens/active-view.js');
+    const { store } = await import('../src/renderer/state.js');
+    const transition = await import('../src/renderer/screens/workspace-transition.js');
+
+    store.update({
+      networkId: 'n1',
+      profileId: null,
+      activeTabId: 'tab-old',
+      activeView: 'map',
+      screen: 'workspace',
+    } as any);
+
+    // Открытие сети/вкладки ещё идёт: в DOM прежнее поколение.
+    const token = transition.beginWorkspaceTransition();
+    setActiveView('activity');
+    assert.equal(store.state.activeView, 'map', 'до публикации клик не применяется к старому DOM');
+
+    // `showScreen('workspace')` + публикация сети/вкладки/вида.
+    store.update({ activeTabId: 'tab-events', activeView: 'map' } as any);
+    transition.markWorkspaceGenerationPublished();
+    transition.applyPendingWorkspaceView();
+    assert.equal(store.state.activeView, 'activity', 'намерение применено к новому поколению');
+
+    // Первый же клик по закладке нового поколения (окно ещё не закрыто) не
+    // должен теряться в очереди до конца загрузки фокуса.
+    setActiveView('structures');
+    assert.equal(
+      store.state.activeView,
+      'structures',
+      'первый клик после публикации применён сразу',
+    );
+    assert.deepEqual(
+      calls.tabWrites.at(-1),
+      { tabId: 'tab-events', patch: { view_mode: 'structures' } },
+      'клик записан в фактическую вкладку',
+    );
+
+    transition.endWorkspaceTransition(token);
+    assert.equal(store.state.activeView, 'structures', 'закрытие окна не откатывает вид');
   });
 
   it('вне окна поведение прежнее: тот же вид — no-op, другой — сразу и в свою вкладку', async () => {

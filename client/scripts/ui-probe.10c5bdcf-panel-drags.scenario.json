@@ -1,0 +1,69 @@
+{
+  "name": "10c5bdcf-panel-drags",
+  "description": "Перетаскивание облачка из панели закреплённых и полосы истории: чипы и строки дропдаунов обеих панелей создают связь обычным броском на облачко фокуса (ошибка 10c5bdcf, элемент 30691be8). До фикса чип полосы истории не начинал жест — связи не появлялось.",
+  "timeout": 420000,
+  "steps": [
+    { "name": "onboarding-visible", "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null" },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    { "name": "networks-visible", "waitFor": "document.querySelectorAll('.network-item').length > 0" },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    { "name": "workspace-ready", "timeout": 30000, "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null" },
+    { "name": "focus-home", "timeout": 30000, "waitFor": "document.querySelector('.cloud.focus-cloud')?.querySelector('.cloud-title')?.textContent === 'HOME'" },
+    {
+      "name": "seed",
+      "probe": "(async () => { const nid='{{networkId}}'; window.__ids={}; for (const t of ['Проба D','Проба E','Проба F','Проба G','Проба H']) { const th=await window.etn.thoughts.create(nid,{ title:t }); window.__ids[t]=th.id; } await window.etn.pins.set(nid,['Проба D','Проба E','Проба F','Проба G','Проба H'].map(t=>window.__ids[t])); return JSON.stringify(window.__ids); })()"
+    },
+    { "name": "pins-visible", "timeout": 20000, "waitFor": "document.querySelectorAll('.pinned-chip[data-id]').length === 5" },
+    { "name": "open-d", "eval": "(() => { [...document.querySelectorAll('.pinned-chip[data-id]')].find(c => (c.textContent||'').includes('Проба D'))?.click(); return 'ok'; })()" },
+    { "name": "editor-d", "timeout": 15000, "waitFor": "document.querySelector('.editor-title-input')?.value === 'Проба D'" },
+    { "name": "open-e", "eval": "(() => { [...document.querySelectorAll('.pinned-chip[data-id]')].find(c => (c.textContent||'').includes('Проба E'))?.click(); return 'ok'; })()" },
+    { "name": "editor-e", "timeout": 15000, "waitFor": "document.querySelector('.editor-title-input')?.value === 'Проба E'" },
+    { "name": "open-f", "eval": "(() => { [...document.querySelectorAll('.pinned-chip[data-id]')].find(c => (c.textContent||'').includes('Проба F'))?.click(); return 'ok'; })()" },
+    { "name": "editor-f", "timeout": 15000, "waitFor": "document.querySelector('.editor-title-input')?.value === 'Проба F'" },
+    { "name": "open-h", "eval": "(() => { [...document.querySelectorAll('.pinned-chip[data-id]')].find(c => (c.textContent||'').includes('Проба H'))?.click(); return 'ok'; })()" },
+    { "name": "editor-h", "timeout": 15000, "waitFor": "document.querySelector('.editor-title-input')?.value === 'Проба H'" },
+    { "name": "focus-h", "timeout": 30000, "waitFor": "document.querySelector('.cloud.focus-cloud')?.querySelector('.cloud-title')?.textContent === 'Проба H'" },
+    { "name": "focus-h-id", "eval": "(() => { window.__focusH = document.querySelector('.cloud.focus-cloud')?.dataset.id ?? null; return window.__focusH ?? 'none'; })()" },
+    { "name": "mark-history-chip", "eval": "(() => { const chip=[...document.querySelectorAll('.history-cloud[data-id]')].find(c => (c.textContent||'').includes('Проба E')); if (!chip) return 'no-chip'; chip.dataset.probe='hist-chip'; window.__dragId=chip.dataset.id; return chip.dataset.id; })()" },
+    { "name": "history-chip-before", "eval": "(async () => { const rows=await window.etn.thoughts.neighbors('{{networkId}}', window.__focusH, 'children'); return rows.some(r=>r.id===window.__dragId); })()" },
+    {
+      "name": "history-chip-drop",
+      "drag": { "from": ".history-cloud[data-probe=\"hist-chip\"]", "to": ".cloud.focus-cloud", "expect": ".cloud.focus-cloud", "steps": 14, "duration": 260 }
+    },
+    { "name": "history-chip-linked", "timeout": 15000, "waitFor": "(async () => { const rows=await window.etn.thoughts.neighbors('{{networkId}}', window.__focusH, 'children'); return rows.some(r=>r.id===window.__dragId); })()" },
+    { "name": "mark-pinned-chip", "eval": "(() => { const chip=[...document.querySelectorAll('.pinned-chip[data-id]')].find(c => (c.textContent||'').includes('Проба D')); if (!chip) return 'no-chip'; chip.dataset.probe='pin-chip'; window.__dragId=chip.dataset.id; return chip.dataset.id; })()" },
+    {
+      "name": "pinned-chip-drop",
+      "drag": { "from": ".pinned-chip[data-probe=\"pin-chip\"]", "to": ".cloud.focus-cloud", "expect": ".cloud.focus-cloud", "steps": 14, "duration": 260 }
+    },
+    { "name": "pinned-chip-linked", "timeout": 15000, "waitFor": "(async () => { const rows=await window.etn.thoughts.neighbors('{{networkId}}', window.__focusH, 'children'); return rows.some(r=>r.id===window.__dragId); })()" },
+    { "name": "open-g", "eval": "(() => { [...document.querySelectorAll('.pinned-chip[data-id]')].find(c => (c.textContent||'').includes('Проба G'))?.click(); return 'ok'; })()" },
+    { "name": "editor-g", "timeout": 15000, "waitFor": "document.querySelector('.editor-title-input')?.value === 'Проба G'" },
+    { "name": "focus-g", "timeout": 30000, "waitFor": "document.querySelector('.cloud.focus-cloud')?.querySelector('.cloud-title')?.textContent === 'Проба G'" },
+    { "name": "focus-g-id", "eval": "(() => { window.__focusG = document.querySelector('.cloud.focus-cloud')?.dataset.id ?? null; return window.__focusG ?? 'none'; })()" },
+    { "name": "resize-narrow", "eval": "(() => { window.resizeTo(620, 760); return window.innerWidth + 'x' + window.innerHeight; })()" },
+    { "name": "narrow-ready", "timeout": 10000, "waitFor": "window.innerWidth <= 640" },
+    { "name": "pinned-more", "timeout": 10000, "waitFor": "document.querySelector('.pinned-more') !== null" },
+    { "name": "open-pin-menu", "click": ".pinned-more" },
+    { "name": "pin-menu-rows", "timeout": 10000, "waitFor": "document.querySelectorAll('.pinned-menu .menu-item[data-drag-id]').length > 0" },
+    { "name": "mark-pin-row", "eval": "(() => { const row=[...document.querySelectorAll('.pinned-menu .menu-item[data-drag-id]')].find(r => (r.textContent||'').includes('Проба F')); if (!row) return 'no-row'; row.dataset.probe='pin-row'; window.__dragId=row.dataset.dragId; return row.dataset.dragId; })()" },
+    {
+      "name": "pinned-row-drop",
+      "drag": { "from": ".pinned-menu .menu-item[data-probe=\"pin-row\"]", "to": ".cloud.focus-cloud", "expect": ".cloud.focus-cloud", "steps": 14, "duration": 260 }
+    },
+    { "name": "pinned-row-linked", "timeout": 15000, "waitFor": "(async () => { const rows=await window.etn.thoughts.neighbors('{{networkId}}', window.__focusG, 'children'); return rows.some(r=>r.id===window.__dragId); })()" },
+    { "name": "history-more", "timeout": 10000, "waitFor": "document.querySelector('.history-more') !== null" },
+    { "name": "open-history-menu", "click": ".history-more" },
+    { "name": "history-menu-rows", "timeout": 10000, "waitFor": "document.querySelectorAll('.menu-item[data-drag-id]').length > 0" },
+    { "name": "mark-history-row", "eval": "(() => { const row=[...document.querySelectorAll('.menu-item[data-drag-id]')].find(r => (r.textContent||'').includes('Проба D')); if (!row) return 'no-row'; row.dataset.probe='hist-row'; window.__dragId=row.dataset.dragId; return row.dataset.dragId; })()" },
+    {
+      "name": "history-row-drop",
+      "drag": { "from": ".menu-item[data-probe=\"hist-row\"]", "to": ".cloud.focus-cloud", "expect": ".cloud.focus-cloud", "steps": 14, "duration": 260 }
+    },
+    { "name": "history-row-linked", "timeout": 15000, "waitFor": "(async () => { const rows=await window.etn.thoughts.neighbors('{{networkId}}', window.__focusG, 'children'); return rows.some(r=>r.id===window.__dragId); })()" }
+  ]
+}

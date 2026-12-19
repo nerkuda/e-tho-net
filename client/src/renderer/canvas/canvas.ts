@@ -13,7 +13,7 @@
  *   the thought type catalogue; inactive thoughts are dimmed (§2.2).
  * - Single click on a thought cloud opens it in the editor and lights its halo
  *   (§2.2.4); double click focuses it (B1). Keyboard navigation over the map —
- *   arrows/Home/End cursor frame, Enter/Ctrl+Enter, Ctrl+Shift+Up/Down manual
+ *   arrows/Home/End cursor frame, Enter/Ctrl+Enter, Alt+Left/Right manual
  *   reorder (§2.9, kbd-nav.ts). Dragging from an ellipse: dropped on
  *   another thought → direct link (C4); otherwise → add-thought dialog (H14
  *   registers the opener via {@link setAddDialogOpener}).
@@ -80,6 +80,12 @@ import {
   ZONE_PAGE_SIZE,
   type ZonePagingCounters,
 } from '../lib/zone-paging.js';
+import {
+  collectZonePages,
+  EMPTY_ZONE_BULK,
+  type ZoneBulkMode,
+  type ZoneBulkSnapshot,
+} from './zone-bulk.js';
 import { notifyPropertyValuesRefreshed } from '../lib/property-values-refresh.js';
 import {
   LABEL_OPACITY,
@@ -95,10 +101,7 @@ import {
   releaseCloudIndicatorInterest,
   setCloudIndicatorInterest,
 } from '../lib/cloud-indicators.js';
-import {
-  reminderIndicatorCell,
-  refreshReminderIndicators,
-} from '../lib/reminder-indicators.js';
+import { refreshReminderIndicators } from '../lib/reminder-indicators.js';
 import {
   initLinksOverlay,
   drawLinksNow,
@@ -147,7 +150,7 @@ import {
   type ViewResult,
 } from './focus-filter-strip.js';
 import { queryKeys } from '../lib/live/query-keys.js';
-import { onQueryInvalidated } from '../lib/live/query-registry.js';
+import { asRealtimeCause, onQueryInvalidated } from '../lib/live/query-registry.js';
 import { resolveThoughtRefs } from '../lib/thought-ref-batch.js';
 import { openThoughtDeleteDialog } from '../trash.js';
 import {
@@ -391,6 +394,11 @@ export function mountCanvas(canvasHost: HTMLElement): () => void {
   // Keep the unsubscribe handle — the listener must not survive a remount
   // (ошибка 37b713de).
   stripModeUnsubscribe = onStripModeChange(() => {
+    // Смена режима нижней зоны делает собранный полный состав негодным (блокер
+    // 1 круга 2 проверки 10f61d81): пока зона показывала соседей, отбор мог
+    // пересобраться, а `focusId/mode/viewId/total` такую смену не видят. Меню
+    // обязано собрать состав заново.
+    zoneBulkComplete.delete('children');
     // Смена отбора — полная перерисовка содержимого нижней зоны: применяем ту
     // же FLIP-технику, что и для карты (ошибка adb00b04). Снимок старой
     // раскладки снимет сам render().
@@ -410,8 +418,14 @@ export function mountCanvas(canvasHost: HTMLElement): () => void {
   });
 
   // Add-thought dialog (H14) and external file/URL drops (08-ui-spec.md §7).
+  // Все три зоны проходят через ОДНУ проводку (ошибка 86939577): соседи —
+  // запрещённая цель, а не «зона без обработчиков».
   mountAddDialog();
-  wireZoneExternalDrops({ parents: zoneParents, children: zoneChildren });
+  wireZoneExternalDrops({
+    parents: zoneParents,
+    siblings: zoneSiblings,
+    children: zoneChildren,
+  });
   // Internal cloud drag-n-drop (move / link / reorder / copy) — one delegation
   // point on the canvas host; siblings are handled there as a non-target.
   wireCloudDrag(host, {
@@ -551,6 +565,26 @@ export function mountCanvas(canvasHost: HTMLElement): () => void {
       (ownFocusId !== undefined && prefix === queryKeys.focus(ownFocusId)) ||
       (prefix.startsWith('focus:@') && isThoughtInViewResult(prefix.slice('focus:@'.length)));
     if (!touchesCanvas) return;
+    // Любое событие, способное поменять состав зоны/отбора, снимает кэш
+    // полного состава ДО фонового перечитывания:
+    //  • отбор — прогон может не дойти до `onViewResultUpdated`:
+    //    `refreshViewResultInBackground` сравнивает только сигнатуру
+    //    загруженных страниц, и замена мысли на недогруженной странице её не
+    //    меняет (блокер круга 3 проверки 10f61d81);
+    //  • зона «Потомки» — `reconcileZoneTotals` сверяет ТОЛЬКО первые порции
+    //    ответа `focus` (`ZONE_PAGE_SIZE`): атомарная замена ребра за префиксом
+    //    при неизменном total сигнатуру не меняет и кэш переживал смену состава
+    //    (проба круга 5 той же проверки — меню оставалось с погашенным пунктом).
+    // Кэш направлений снимается целиком: изменение ребра меняет окрестность
+    // обоих концов (у одного — потомки, у другого — родители). Сброс
+    // консервативный: лишний раз открытый пункт безопасен — повторная команда
+    // просто заново соберёт состав.
+    const realtimeCause = asRealtimeCause(cause);
+    if (realtimeCause === null || realtimeCause.type.startsWith('link.')) {
+      zoneBulkComplete.clear();
+    } else if (getStripActiveMode().kind === 'view') {
+      zoneBulkComplete.delete('children');
+    }
     // Режим отбора: результат обновляется В ФОНЕ, холст перерисует его готовым
     // ответом — одним FLIP-переходом, без очистки и «Загрузки…» (ошибка
     // adb00b04). Немедленная перерисовка нужна только когда держать на экране
@@ -561,6 +595,12 @@ export function mountCanvas(canvasHost: HTMLElement): () => void {
   // FLIP-переходом — оставшиеся облачка плавно переезжают, лишние исчезают,
   // новые появляются (ошибка adb00b04).
   const viewResultUnsubscribe = onViewResultUpdated(() => {
+    // Состав отбора изменился (фоновое обновление дало новый набор строк):
+    // собранный ранее полный состав зоны больше не соответствует зоне, хотя
+    // `total` может остаться прежним (блокер 1 круга 2 проверки 10f61d81).
+    // Снимаем кэш всегда — до проверки живой подложки: меню зоны читает его и
+    // без перерисовки.
+    zoneBulkComplete.delete('children');
     if (host?.isConnected !== true) return;
     requestZoneAnimation();
     scheduleRender();
@@ -964,7 +1004,14 @@ async function render(): Promise<void> {
   // проявлением ниже): сравнивать старую и новую раскладки бессмысленно, а
   // промежуточные состояния загрузки сети не должны мелькать.
   const animate = !networkChanged && (focusChanged || zoneAnimationPending) && !prefersReducedMotion();
-  zoneAnimationPending = false;
+  // Одноразовый запрос перехода НЕ расходуется здесь (ошибка 4b14b468): рендер
+  // может быть прерван более свежим (поколение ниже) или прийти без новых
+  // данных (уведомление `stale`/`loading` реестра повторно проецирует тот же
+  // ответ фокуса). Расход — ниже, после УСПЕШНОЙ пересборки расклада и только
+  // этим рендером, если он принёс новые данные; иначе рендер с новым порядком
+  // зоны остаётся без FLIP-перехода и облачка «прыгают» мгновенно.
+  if (networkChanged) zoneAnimationPending = false;
+  const renderedViewResultBefore = lastRenderedViewResult;
   const snapshot = animate ? captureClouds(host) : null;
   // Source of the flight when the focus was picked OUTSIDE the map (pinned /
   // history / search chip, `lib/focus-origin.ts`). Consumed on every focus
@@ -1064,6 +1111,34 @@ async function render(): Promise<void> {
     // The response is now on screen: a further store notification with the SAME
     // object is a layout/selection re-render, not fresh neighbourhood data.
     lastFocusResponse = focus;
+    lastRenderedViewResult = viewResult;
+    // Одноразовый запрос FLIP-перехода исполнен ТОЛЬКО здесь — рендером,
+    // который принёс новые данные в расклад (свежий ответ фокуса или свежий
+    // результат отбора) и достроил его целиком. Прерванный рендер (поколение)
+    // до этой точки не доходит, а рендер без новых данных (уведомление
+    // `stale`/`loading` реестра или повторный ответ с тем же содержимым) не
+    // расходует запрос: иначе рендер с новым порядком зоны остаётся без
+    // анимации, и облачка «прыгают» мгновенно (ошибка 4b14b468).
+    //
+    // Признак нового расклада — ПОДПИСЬ применённого расклада, а не идентичность
+    // объекта ответа: свежий ответ фокуса подписчик стора сверяет
+    // (`syncZoneTotalsWithFreshFocus`) и поглощает его идентичность ДО рендера,
+    // поэтому на штатном пути «ответ пришёл → рендер» сравнение объектов не
+    // срабатывало, и запрос оставался взведённым — следующее постороннее
+    // изменение расклада играло лишний переход (замечание проверки 4b14b468).
+    // Идентичность результата отбора оставлена вспомогательным признаком: её
+    // рендер запоминает сам (`lastRenderedViewResult`), подписчик её не
+    // перезаписывает, а подпись порядка не видит смену содержимого при том же
+    // составе строк.
+    const layoutSignature = appliedZoneOrderSignature(focus);
+    if (
+      zoneAnimationPending &&
+      (renderedViewResultBefore !== viewResult ||
+        renderedZoneOrderSignature !== layoutSignature)
+    ) {
+      zoneAnimationPending = false;
+    }
+    renderedZoneOrderSignature = layoutSignature;
     // Расклад применён целиком — счётчик сбоев подряд обнуляется.
     rebuildFailures = 0;
   } catch (error) {
@@ -1237,6 +1312,14 @@ let renderGeneration = 0;
  */
 let lastFocusResponse: FocusResponse | null = null;
 
+/**
+ * Результат отбора нижней зоны, по которому рисовался холст. Смена результата
+ * (новый прогон/фон-обновление) — тоже «новые данные» для одноразового запроса
+ * FLIP-перехода: переход обязан сыграть на рендере, который принёс его в расклад
+ * (ошибка 4b14b468).
+ */
+let lastRenderedViewResult: ViewResult | null = null;
+
 /** Last canvas content signature handled by the store subscriber — gates the
  *  selection-only fast path (2e418bc3). */
 let lastRenderKey: string | null = null;
@@ -1348,12 +1431,23 @@ function clearRenderedContent(): void {
 
 /** Set by {@link requestZoneAnimation}; consumed by the next render. */
 let zoneAnimationPending = false;
+/**
+ * Подпись расклада, который применил последний УСПЕШНЫЙ рендер (см.
+ * {@link appliedZoneOrderSignature}). `null` — расклад ещё не применялся.
+ * Сверка с ней в рендере отличает «применил новый расклад» от «перерисовал
+ * тот же» — по ней расходуется одноразовый запрос FLIP-перехода.
+ */
+let renderedZoneOrderSignature: string | null = null;
 
 /**
- * Requests the FLIP transition choreography for the next render even though
- * the focused thought stays the same — called after link-affecting changes
- * (ellipse drop, cloud link/move) so a thought that changed zones glides to
- * its new place instead of teleporting.
+ * Requests the FLIP transition choreography for the next render that brings NEW
+ * data into the layout, even though the focused thought stays the same — called
+ * after link-affecting changes (ellipse drop, cloud link/move) and manual zone
+ * reorders so a thought that changed zones/slots glides to its new place instead
+ * of teleporting. A render without new data (a `stale`/`loading` notification of
+ * the query registry re-projecting the same focus response, or a superseded
+ * render) does NOT consume the request — otherwise the render carrying the new
+ * zone order stayed instant (ошибка 4b14b468).
  */
 export function requestZoneAnimation(): void {
   zoneAnimationPending = true;
@@ -1489,7 +1583,7 @@ function renderFocusRow(focus: FocusResponse): void {
           return;
         }
         // Click sets the keyboard cursor on this cloud so subsequent arrows
-        // (and Ctrl+Shift+←/→ in manual mode) move from the just-clicked
+        // (and Alt+←/→ in manual mode) move from the just-clicked
         // cloud, not from wherever the cursor happened to be. The editor halo
         // and the cursor frame are independent — both follow this click.
         setCursor(id);
@@ -1538,18 +1632,16 @@ function renderFocusRow(focus: FocusResponse): void {
   markNeighborsPreview(bottomEllipse, thought.id, neighborsDirForEllipse('bottom'), thought.title);
 
   // Indicator row identical to the zone clouds: ⏰/📝/📅/📎 under the title.
-  // ⏰ (напоминания, элемент ba827eb6) стоит ПЕРВОЙ — перед 📝.
-  const ind = div('cloud-ind');
-  const focusReminder = reminderIndicatorCell(thought.id, thought.title);
+  // Ряд строит общая фабрика облачка, ⏰ (напоминания, элемент ba827eb6) уже
+  // стоит в нём первой; холст дописывает счётчики.
+  const ind = cloud.querySelector<HTMLElement>(':scope > .cloud-main > .cloud-ind');
   const focusPerm = span('📝', 'ind ind-comment dim');
   const focusChrono = span('📅', 'ind ind-chrono dim');
   const focusAtt = span('📎', 'ind ind-att dim');
   markCommentPreview(focusPerm, 'thought', thought.id, thought.title);
   markChronoPreview(focusChrono, 'thought', thought.id, thought.title);
   markAttachmentsPreview(focusAtt, 'thought', thought.id, thought.title);
-  ind.append(focusReminder, focusPerm, focusChrono, focusAtt);
-  const main = cloud.querySelector<HTMLElement>(':scope > .cloud-main');
-  main?.append(ind);
+  ind?.append(focusPerm, focusChrono, focusAtt);
 
   cloud.prepend(topEllipse);
   cloud.append(bottomEllipse);
@@ -1607,6 +1699,9 @@ function isChildrenViewResult(): boolean {
 function resetZonePaging(focus: FocusResponse): void {
   zoneAppended.clear();
   zonePaging.clear();
+  // Полный состав зон прежнего фокуса не годится для меню нового (задача
+  // 10f61d81): «всё уже добавлено» обязано считаться от нового состава.
+  zoneBulkComplete.clear();
   // The next reconcile has nothing to compare a freshly focused neighbourhood
   // against (see `reconcileZoneTotals`).
   zoneNeighbourhoodSignature = null;
@@ -1784,6 +1879,9 @@ async function reconcileZoneTotals(focus: FocusResponse): Promise<void> {
   });
   paintZoneIndicators();
   for (const dir of toTopUp) await appendNextZonePage(dir);
+  // Состав окрестности изменился — собранный ранее полный состав зоны больше
+  // не является полным (задача 10f61d81): меню обязано собрать заново.
+  if (neighbourhoodChanged) zoneBulkComplete.clear();
   if (neighbourhoodChanged) notifyPropertyValuesRefreshed();
 }
 
@@ -1961,6 +2059,178 @@ async function appendNextZonePage(
     // Best effort: the next scroll of the sector retries.
   } finally {
     counters.loading = false;
+  }
+}
+
+/** Отмена сбора полного состава: фокус/сеть/режим сменились в полёте. */
+const ZONE_BULK_CANCELLED = Symbol('zone-bulk-cancelled');
+
+/**
+ * Снимок состава зоны для массовых команд её контекстного меню
+ * (задача 10f61d81): размер, загруженные id, полный состав из кэша, идёт ли
+ * сбор и доступен ли результат отбора. Меню зоны читает только этот снимок —
+ * внутренние карты пагинации остаются приватными холста.
+ */
+export function getZoneBulkSnapshot(
+  dir: 'parents' | 'siblings' | 'children',
+): ZoneBulkSnapshot {
+  const focus = store.state.focus;
+  if (focus === null) return EMPTY_ZONE_BULK;
+  const collecting = zoneBulkCollecting.get(dir) === true;
+  const mode = getStripActiveMode();
+  if (dir === 'children' && mode.kind === 'view') {
+    const result = takeViewResult();
+    const usable =
+      getViewRunStatus() === 'ready' &&
+      result !== null &&
+      result.focusId === focus.focused.id &&
+      result.viewId === mode.viewId &&
+      result.unresolved === null;
+    const total = usable ? result.total : -1;
+    const knownIds = usable
+      ? [...new Set(result.items.map((item) => item.id))]
+      : [];
+    const cache = zoneBulkComplete.get(dir);
+    const completeIds =
+      usable &&
+      cache !== undefined &&
+      cache.focusId === focus.focused.id &&
+      cache.mode === 'view' &&
+      cache.viewId === mode.viewId &&
+      cache.total === total
+        ? cache.ids
+        : null;
+    return {
+      total,
+      mode: 'view',
+      collecting,
+      viewUnavailable: !usable,
+      knownIds,
+      completeIds,
+    };
+  }
+  const counters = zonePaging.get(dir);
+  const total = counters?.total ?? -1;
+  const knownIds = [
+    ...new Set([
+      ...focus[dir].map((neighbor) => neighbor.id),
+      ...(zoneAppended.get(dir)?.map((neighbor) => neighbor.id) ?? []),
+    ]),
+  ];
+  const cache = zoneBulkComplete.get(dir);
+  const completeIds =
+    cache !== undefined &&
+    cache.focusId === focus.focused.id &&
+    cache.mode === 'neighbors' &&
+    cache.total === total
+      ? cache.ids
+      : null;
+  return {
+    total,
+    mode: 'neighbors',
+    collecting,
+    viewUnavailable: false,
+    knownIds,
+    completeIds,
+  };
+}
+
+/**
+ * Полный состав зоны для «Добавить все к выделению» / «Удалить все из
+ * выделения» (задача 10f61d81). Страницы собираются последовательно
+ * (all-or-nothing): ошибка любой страницы пробрасывается, поэтому вызывающий
+ * не меняет выделение и показывает уведомление с повтором.
+ *
+ * `null` — сбор отменён: фокус/сеть/режим нижней зоны сменились, пока шли
+ * запросы (сценарий `4e226f47`: смена фокуса во время догрузки отменяет её и
+ * выделение не меняется). Успешный сбор запоминается как полный состав зоны —
+ * по нему меню гасит повторный пункт.
+ */
+export async function collectZoneFull(
+  dir: 'parents' | 'siblings' | 'children',
+  expectedFocusId?: string,
+): Promise<string[] | null> {
+  if (zoneBulkCollecting.get(dir) === true) return null;
+  const networkId = store.state.networkId;
+  const focus = store.state.focus;
+  if (networkId === null || focus === null) return null;
+  // Команда меню адресует зону, открытую в момент его показа: сменившийся
+  // фокус — уже другая зона, выделение не меняется (требование 8).
+  if (expectedFocusId !== undefined && focus.focused.id !== expectedFocusId) return null;
+  const focusId = focus.focused.id;
+  const mode = getStripActiveMode();
+  const viewMode = dir === 'children' && mode.kind === 'view';
+  const viewId = mode.kind === 'view' ? mode.viewId : null;
+  const viewName = mode.kind === 'view' ? mode.viewName : null;
+  if (viewMode && (viewId === null || viewName === null)) return null;
+  const pair = currentScreenPair();
+  /** Ответ прежнего фокуса/сети/режима не должен попасть в выделение. */
+  const stale = (): boolean => {
+    if (store.state.networkId !== networkId) return true;
+    if (store.state.focus?.focused.id !== focusId) return true;
+    if (pair === null || !isCurrentScreenPair(pair)) return true;
+    const current = getStripActiveMode();
+    if (viewMode) return current.kind !== 'view' || current.viewId !== viewId;
+    return dir === 'children' && current.kind === 'view';
+  };
+  zoneBulkCollecting.set(dir, true);
+  try {
+    let ids: string[];
+    let total: number;
+    if (viewMode && viewName !== null) {
+      const collected = await collectZonePages(
+        async (offset, limit) => {
+          const page = await etn.thoughtTypeViews.run(networkId, focusId, viewName, {
+            limit,
+            offset,
+          });
+          if (stale()) throw ZONE_BULK_CANCELLED;
+          return { items: page.data, total: page.meta.total };
+        },
+        VIEW_PAGE_SIZE,
+        focusId,
+      );
+      ids = collected.ids;
+      total = collected.total;
+    } else {
+      const linkFilter = await resolveEffectiveCanvasLinkFilter(networkId).catch(() => undefined);
+      if (stale()) return null;
+      const { sort, order } = focus.sorts[dir];
+      const collected = await collectZonePages(
+        async (offset, limit) => {
+          const page = await etn.thoughts.neighborsPage(
+            networkId,
+            focusId,
+            dir,
+            limit,
+            offset,
+            sort,
+            order,
+            linkFilter,
+          );
+          if (stale()) throw ZONE_BULK_CANCELLED;
+          return { items: page.items, total: page.total };
+        },
+        ZONE_PAGE_SIZE,
+        focusId,
+      );
+      ids = collected.ids;
+      total = collected.total;
+    }
+    if (stale()) return null;
+    zoneBulkComplete.set(dir, {
+      focusId,
+      mode: viewMode ? 'view' : 'neighbors',
+      viewId,
+      total,
+      ids,
+    });
+    return ids;
+  } catch (err) {
+    if (err === ZONE_BULK_CANCELLED) return null;
+    throw err;
+  } finally {
+    zoneBulkCollecting.delete(dir);
   }
 }
 
@@ -2243,6 +2513,9 @@ function buildZone(dir: 'parents' | 'siblings' | 'children'): HTMLElement {
   // positioned by `positionZoneIndicators()` on the canvas host.
   const count = div('zone-count hidden');
   count.setAttribute('aria-hidden', 'true');
+  // Сектор счётчика: overlay живёт на хосте холста, а не в зоне, поэтому без
+  // явного `data-dir` его нельзя адресовать ни стилям, ни GUI-проверкам.
+  count.dataset['dir'] = dir;
   zoneCountEls[dir] = count;
   spacer.append(grid);
   zone.append(spacer, empty);
@@ -2354,6 +2627,21 @@ const ZONE_DIRS: readonly ('parents' | 'siblings' | 'children')[] = [
 ];
 
 /**
+ * Подпись ПРИМЕНЁННОГО расклада: id фокуса и id-порядок каждого сектора.
+ * Успешная пересборка сверяет её с подписью прошлой — так рендер отличает
+ * «применил новый расклад» от «перерисовал тот же». По смене подписи
+ * расходуется одноразовый запрос FLIP-перехода (ошибка 4b14b468): идентичность
+ * объекта ответа фокуса для этого не годится — подписчик стора
+ * (`syncZoneTotalsWithFreshFocus`) поглощает её до рендера.
+ */
+function appliedZoneOrderSignature(focus: FocusResponse): string {
+  return [
+    focus.focused.id,
+    ...ZONE_DIRS.map((dir) => (zoneData.get(dir) ?? []).map((entry) => entry.id).join(',')),
+  ].join('|');
+}
+
+/**
  * Сбрасывает прокрутку зон к началу при смене фокуса (ошибка 1656ef58).
  *
  * Позиция прокрутки принадлежит прежнему набору соседей: окно виртуализации
@@ -2379,6 +2667,30 @@ function resetZoneScroll(): void {
 const zoneAppended = new Map<'parents' | 'siblings' | 'children', FocusNeighbor[]>();
 /** Счётчики порции каждого сектора (offset, total, идёт ли запрос). */
 const zonePaging = new Map<'parents' | 'siblings' | 'children', ZonePagingCounters>();
+/**
+ * Кэш полного состава зоны после успешного «Добавить все к выделению»
+ * (задача 10f61d81). По нему меню точно знает, что вся зона уже выделена, и
+ * гасит повторный пункт; сбрасывается при смене фокуса, изменении окрестности,
+ * смене режима нижней зоны, обновлении результата отбора и при любом событии,
+ * способном поменять состав отбора (режим `view`). Ключ кэша
+ * (`focusId/mode/viewId/total`) НЕ видит смену состава отбора при том же
+ * `total` — поэтому событийный сброс идёт ДО фонового прогона: прогон может
+ * не дойти до `onViewResultUpdated`, если сигнатура загруженных страниц
+ * неизменна, а замена мысли на недогруженной странице именно так и выглядит
+ * (блокер круга 3 проверки `b9752fca`; ранее — блокер 1 круга 2 `b11a32cf`).
+ */
+interface ZoneBulkCache {
+  focusId: string;
+  mode: ZoneBulkMode;
+  /** Отбор, чей результат показывала нижняя зона (`null` — соседи). */
+  viewId: string | null;
+  /** Серверный размер зоны на момент сбора (изменение делает кэш негодным). */
+  total: number;
+  ids: readonly string[];
+}
+const zoneBulkComplete = new Map<'parents' | 'siblings' | 'children', ZoneBulkCache>();
+/** Идёт сбор полного состава зоны — обе массовые команды недоступны. */
+const zoneBulkCollecting = new Map<'parents' | 'siblings' | 'children', boolean>();
 /**
  * Подпись окрестности последнего сверенного ответа фокуса (ошибка ec5ba58c).
  * Смена подписи или количества при том же фокусе означает, что состав
@@ -2752,7 +3064,7 @@ function renderZonePass(dir: 'parents' | 'siblings' | 'children'): ZonePassResul
     // entry with row-major index i — i.e. the same position it occupies in
     // the server-returned neighbours array (zoneOrder). This matches the
     // keyboard cursor model (↑/↓/←/→ step by row-major index) and
-    // `Ctrl+Shift+↑/↓` (which moves by one position in zoneOrder).
+    // `Alt+←/→` (which moves by one position in zoneOrder).
     const showPosition = dir !== 'siblings' && store.state.zoneSorts[dir].sort === 'manual';
     clear(grid);
     built = [];
@@ -2852,7 +3164,7 @@ function buildCloud(
             return;
           }
           // Click selects the cloud as the keyboard cursor so subsequent arrows
-          // (and Ctrl+Shift+←/→ in manual mode) move from the just-clicked
+          // (and Alt+←/→ in manual mode) move from the just-clicked
           // cloud, not from whichever cloud the cursor happened to be on. The
           // editor halo and the cursor frame are independent — both follow this
           // click.
@@ -2909,27 +3221,24 @@ function buildCloud(
   markNeighborsPreview(topEllipse, entry.id, neighborsDirForEllipse('top'), cloudTitleFull);
   markNeighborsPreview(bottomEllipse, entry.id, neighborsDirForEllipse('bottom'), cloudTitleFull);
 
-  // Ряд индикаторов: ⏰/📝/📅/📎. Индикатор напоминаний — ПЕРВЫМ (элемент
-  // ba827eb6), клик по нему ведёт в карточку мысли с секцией напоминаний.
-  const ind = div('cloud-ind');
-  const reminder = reminderIndicatorCell(entry.id, cloudTitleFull);
+  // Ряд индикаторов: ⏰/📝/📅/📎. Ячейку напоминаний (элемент ba827eb6)
+  // создаёт общая фабрика облачка — первой в готовом ряду; холст дописывает
+  // счётчики. Клик по ⏰ остаётся кликом облачка (карточка мысли).
+  const ind = cloud.querySelector<HTMLElement>(':scope > .cloud-main > .cloud-ind');
   const perm = span('📝', 'ind ind-comment dim');
   const chrono = span('📅', 'ind ind-chrono dim');
   const att = span('📎', 'ind ind-att dim');
   markCommentPreview(perm, 'thought', entry.id, cloudTitleFull);
   markChronoPreview(chrono, 'thought', entry.id, cloudTitleFull);
   markAttachmentsPreview(att, 'thought', entry.id, cloudTitleFull);
-  ind.append(reminder, perm, chrono, att);
-
-  const main = cloud.querySelector<HTMLElement>(':scope > .cloud-main');
-  main?.append(ind);
+  ind?.append(perm, chrono, att);
 
   // Manual-order position indicator (08-ui-spec.md §2.2): small black badge
   // in the right-bottom corner, number = position+1 (1-based). Shown only when
   // the zone is sorted `manual` AND the thought has an actual entry in
   // `user_focus_order`. For newly added thoughts in a `manual`-sorted zone
   // there is no entry yet — the indicator stays hidden until the user gives
-  // it a position via Ctrl+Shift+↑/↓ or a drag.
+  // it a position via Alt+←/→ or a drag.
   const posBadge = div('cloud-pos');
   if (position === null) {
     posBadge.hidden = true;

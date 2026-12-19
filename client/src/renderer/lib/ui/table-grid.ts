@@ -11,7 +11,11 @@
  *    для отрисованной строки, иначе `scrollToIndex`);
  *  • перевести DOM-события сетки в индексы строк (`getEventContext`), собрав
  *    двойной клик из счётчика нажатий `click` (см. {@link GridTableAdapter.onRowDblClick});
- *  • попросить фасад пересчитать сортировку (`sort-changed`).
+ *  • попросить фасад пересчитать сортировку (`sort-changed`);
+ *  • погасить ВСЕ вендорские остановки Tab внутри shadow DOM сетки: таблица
+ *    фасада — строго одна остановка Tab (обёртка `.ui-table`), повторный Tab
+ *    уходит из таблицы, а по строкам ходят стрелки фасада (решение заказчика
+ *    10.12.2026, задача 9ccc567b; требование 6136196f, ревизия 2).
  *
  * Вся логика (цикл сортировки, порядок строк, навигационная математика, TSV,
  * меню) живёт в `./table.ts` и чистых функциях — поэтому она тестируется без
@@ -111,6 +115,22 @@ interface VaadinGridElement extends HTMLElement {
   generateCellPartNames(): void;
   scrollToIndex(index: number): void;
   getEventContext(event: Event): { index?: number; item?: unknown } | null;
+  /** Карта узлов шаблона по `id` (Polymer-совместимость `PolylitMixin`). */
+  $?: Record<string, HTMLElement | undefined>;
+  /**
+   * Фокусные цели секций вендора (`KeyboardNavigationMixin`): шапка, тело,
+   * подвал. Вендор держит `tabindex=0` на одной цели секции и переносит его
+   * при виртуализации — адаптер гасит их.
+   */
+  _headerFocusable?: HTMLElement;
+  _itemsFocusable?: HTMLElement;
+  _footerFocusable?: HTMLElement;
+  /**
+   * Вендорский расчёт Tab-стопа фокусной цели секции (приватный метод
+   * `KeyboardNavigationMixin`). Адаптер перекрывает его на экземпляре:
+   * единственный Tab-стоп таблицы — обёртка фасада.
+   */
+  _updateGridSectionFocusTarget?: (target?: HTMLElement | null) => void;
 }
 
 /** Минимальная проекция колонки Vaadin. */
@@ -152,11 +172,13 @@ function headerCellOf(root: HTMLElement): HTMLElement | null {
 }
 
 /**
- * Колонка сетки. Сортируемая колонка получает НАСТОЯЩУЮ кнопку в шапке
- * (требование fc1bf2ce, задача fd6aa128): Tab до заголовка, Enter/Space
- * переключают сортировку тем же циклом, что клик, направление объявлено
- * `aria-sort`. Своего обработчика клавиатуры нет — кнопка нативная, клик
- * уходит в фасад через {@link vaadinGridAdapter.onSortRequest}.
+ * Колонка сетки. Сортируемая колонка получает настоящую кнопку в шапке
+ * (требование fc1bf2ce): кнопка полностью рабочая по клику указателем, но
+ * `tabindex=-1` — сортировка шапок мышью (решение заказчика 10.12.2026,
+ * задача 9ccc567b): таблица остаётся строго одной остановкой Tab, клавиатурный
+ * путь к сортировке не вводится (ревизия требования fc1bf2ce от 10.12.2026).
+ * Своего обработчика клавиатуры нет — клик уходит в фасад через
+ * {@link vaadinGridAdapter.onSortRequest}.
  */
 function buildColumn(spec: GridColumnSpec, onSort: (key: string) => void): VaadinGridColumnElement {
   const column = document.createElement('vaadin-grid-column') as unknown as VaadinGridColumnElement;
@@ -172,7 +194,8 @@ function buildColumn(spec: GridColumnSpec, onSort: (key: string) => void): Vaadi
       return;
     }
     // Кнопка — эталонный член дизайн-системы (ghost): фокус, Enter/Space и
-    // рамка — существующие состояния lib/ui, своих обработчиков нет.
+    // рамка — существующие состояния lib/ui, своих обработчиков нет. Вне Tab:
+    // сортировка шапки — указателем, таблица — одна остановка Tab.
     const button = uiButton({
       label: spec.header,
       role: 'ghost',
@@ -182,6 +205,7 @@ function buildColumn(spec: GridColumnSpec, onSort: (key: string) => void): Vaadi
       onClick: () => onSort(spec.key),
     });
     button.dataset['sortKey'] = spec.key;
+    button.tabIndex = -1;
     const sortAttr = ariaSortOf(spec.sortDir);
     button.dataset['sortDir'] = spec.sortDir ?? '';
     // Текущее направление объявляем на ячейке шапки (role=columnheader), если
@@ -287,23 +311,57 @@ export function vaadinGridAdapter(): GridTableAdapter {
   });
 
   /**
-   * Вернуть фокус кнопке шапки после пересборки колонок: Enter на заголовке
-   * переключает сортировку, кнопка пересоздаётся, и без возврата фокуса
-   * повторное нажатие уходило бы мимо сетки (сценарий 8d6bb310). Заголовок
-   * рендерит вендор, поэтому пробуем в ближайших кадрах, пока кнопка не найдена.
+   * Узел шаблона сетки по `id` (карта `$` вендора, фолбэк — поиск в shadow
+   * root). Нужен для статических узлов `#table`/`#focusexit`/
+   * `#emptystatecell`, которые вендор объявляет с `tabindex=0`.
    */
-  const restoreSortFocus = (key: string, attempt = 0): void => {
-    const button = grid.querySelector<HTMLElement>(`button.ui-table-sort[data-sort-key="${key}"]`);
-    if (button !== null) {
-      button.focus();
-      return;
-    }
-    if (attempt >= 5) return;
-    const raf =
-      (globalThis as { requestAnimationFrame?: (cb: () => void) => unknown })
-        .requestAnimationFrame ?? ((cb: () => void) => setTimeout(cb, 0));
-    raf(() => restoreSortFocus(key, attempt + 1));
+  const vendorTemplateNode = (id: string): HTMLElement | null => {
+    const fromMap = grid.$?.[id];
+    if (fromMap !== undefined) return fromMap;
+    const root = grid.shadowRoot as
+      | (ShadowRoot & { getElementById?: (id: string) => HTMLElement | null })
+      | null
+      | undefined;
+    return root?.getElementById?.(id) ?? null;
   };
+
+  /**
+   * Гасит ВСЕ вендорские остановки Tab внутри shadow DOM сетки (решение
+   * заказчика 10.12.2026, задача 9ccc567b; требование 6136196f, ревизия 2):
+   * таблица — строго одна остановка Tab (обёртка `.ui-table`), повторный Tab
+   * уходит из таблицы; навигация по строкам и ячейкам — стрелками и
+   * PgUp/PgDown в контексте обёртки. Вендор объявляет `tabindex=0` на
+   * `#table`, `#focusexit`, ячейке пустого состояния и на фокусной цели
+   * секции (`_updateGridSectionFocusTarget` переносит его при виртуализации).
+   * Вызывается после каждой пересборки колонок/строк и при скролле: строки
+   * виртуализированы, фокусная цель секции к этому моменту может быть новой.
+   */
+  const suppressVendorTabStops = (): void => {
+    for (const id of ['table', 'focusexit', 'emptystatecell']) {
+      const node = vendorTemplateNode(id);
+      if (node !== null) node.tabIndex = -1;
+    }
+    for (const target of [grid._headerFocusable, grid._itemsFocusable, grid._footerFocusable]) {
+      if (target !== undefined && target !== null) target.tabIndex = -1;
+    }
+  };
+
+  // Перекрываем вендорский расчёт Tab-стопа фокусной цели секции: вендор
+  // ставит `tabindex=0` и переносит его при виртуализации (observer
+  // `_focusableChanged` → `_updateGridSectionFocusTarget`). Любая цель секции
+  // остаётся вне Tab — единственный стоп таблицы держит обёртка фасада.
+  // Внутренности Vaadin 25.3.0 приватны; сторож
+  // `guard-table-grid-vendor-tabstops` держит маркеры гашения при апгрейде.
+  grid._updateGridSectionFocusTarget = (target?: HTMLElement | null): void => {
+    if (target !== undefined && target !== null) target.tabIndex = -1;
+  };
+
+  // Статические узлы шаблона появляются с первым рендером (сетка монтируется
+  // после создания адаптера) — гасим сразу, как только рендер готов.
+  const updateComplete = (grid as { updateComplete?: Promise<unknown> }).updateComplete;
+  if (updateComplete !== undefined && typeof updateComplete.then === 'function') {
+    void updateComplete.then(suppressVendorTabStops);
+  }
 
   return {
     element: grid,
@@ -312,14 +370,22 @@ export function vaadinGridAdapter(): GridTableAdapter {
       // прежний клик по заголовку (sort-changed).
       const root = grid.getRootNode?.() as Document | ShadowRoot | undefined;
       const active = root?.activeElement as HTMLElement | null | undefined;
-      const sortKey = active?.dataset?.['sortKey'] ?? null;
+      const wasOnSortButton = (active?.dataset?.['sortKey'] ?? '') !== '';
       grid.replaceChildren(...columns.map((column) => buildColumn(column, (key) => sortCb?.(key))));
-      if (sortKey === null || sortKey === '') return;
-      restoreSortFocus(sortKey);
+      suppressVendorTabStops();
+      // Кнопки сортировки вне Tab (сортировка шапок — мышью): если фокус всё
+      // же оказался на пересозданной кнопке (программная активация), возвращаем
+      // его обёртке — Tab продолжит путь после таблицы, а не с начала страницы.
+      if (wasOnSortButton) {
+        const table = grid.closest?.('.ui-table') as HTMLElement | null;
+        (table ?? grid).focus?.();
+      }
     },
     setItems(rows: readonly unknown[]): void {
       grid.items = [...rows];
       grid.clearCache();
+      // Виртуализация могла заменить фокусную цель секции — гасим её стоп.
+      suppressVendorTabStops();
     },
     setActive(row: unknown | null): void {
       activeRow = row;
@@ -328,6 +394,7 @@ export function vaadinGridAdapter(): GridTableAdapter {
       // Именно `generateCellPartNames`, а не `clearCache`: сброс кэша данных
       // пересчитывал прокрутку и сдвигал список (ошибка 85dea121).
       if (cellPartsReady()) grid.generateCellPartNames();
+      suppressVendorTabStops();
     },
     setSelected(rows: readonly unknown[]): void {
       grid.selectedItems = [...rows];
@@ -341,9 +408,12 @@ export function vaadinGridAdapter(): GridTableAdapter {
       const rendered = renderedRowAt(index);
       if (rendered !== null && typeof rendered.scrollIntoView === 'function') {
         rendered.scrollIntoView({ block: 'nearest' });
-        return;
+      } else {
+        grid.scrollToIndex(index);
       }
-      grid.scrollToIndex(index);
+      // Скролл перерисовывает окно виртуализации — фокусная цель секции могла
+      // смениться; её Tab-стоп гасим снова (правило одной остановки).
+      suppressVendorTabStops();
     },
     onSortRequest(cb): void {
       sortCb = cb;

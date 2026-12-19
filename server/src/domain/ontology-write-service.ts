@@ -79,6 +79,7 @@ import {
   updateThoughtType,
 } from './thought-type-service.js';
 import {
+  assertLinkPropertyDisplayNamesFree,
   createNetworkProperty,
   createTypeProperty,
   ensureLinkPropertyForLinkType,
@@ -1289,6 +1290,29 @@ export function writeOntology(
           }
         }
         if (Object.keys(updateInput).length > 0) {
+          // A new display-name collision of either pair side with the display
+          // name of another live link property is forbidden (requirement
+          // e85464fc, 0.17.2): check only the changed sides before writing —
+          // historical collisions do not prevent renaming to a free name.
+          if (
+            updateInput.name_forward !== undefined ||
+            updateInput.name_reverse !== undefined
+          ) {
+            const pair = getLinkPropertyByLinkTypeId(ndb, id);
+            const introducedNames: string[] = [];
+            if (updateInput.name_forward !== undefined) {
+              introducedNames.push(updateInput.name_forward);
+            }
+            if (updateInput.name_reverse !== undefined) {
+              introducedNames.push(updateInput.name_reverse);
+            }
+            assertLinkPropertyDisplayNamesFree(
+              ndb,
+              introducedNames,
+              pair?.id ?? null,
+              `link_types[${item.index}]`,
+            );
+          }
           updateLinkType(ndb, id, updateInput, undefined, actorUserId);
           // Требование 38eaa15c: имя свойства-связи вычисляется из типа.
           // Переименование через MCP обязано перенести его в реестр, иначе
@@ -1381,7 +1405,9 @@ export function writeOntology(
           ...(item.link_style !== undefined ? { link_style: item.link_style } : {}),
           ...(item.link_width !== undefined ? { link_width: item.link_width } : {}),
         };
-        const created = createNetworkProperty(ndb, createInput, actorUserId);
+        const created = createNetworkProperty(ndb, createInput, actorUserId, {
+          field: `properties[${item.index}]`,
+        });
         id = created.id;
         version = readVersion(ndb, 'properties', id);
         action = 'created';
@@ -1447,7 +1473,9 @@ export function writeOntology(
           }
         }
         if (Object.keys(updateInput).length > 0) {
-          updateNetworkProperty(ndb, id, updateInput, actorUserId);
+          updateNetworkProperty(ndb, id, updateInput, actorUserId, {
+            field: `properties[${item.index}]`,
+          });
           version = readVersion(ndb, 'properties', id);
           action = 'updated';
         } else {

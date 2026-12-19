@@ -83,6 +83,12 @@ export interface RecordTitleOptions {
    * хозяином раньше, не потеряется.
    */
   onBeginEdit?: () => void;
+  /**
+   * Гейт входа в правку (0.17.2, задача `c410ab3c`): `false` — правка не
+   * начинается, причина уже показана хозяином (чужой захват цели записи тем
+   * же тостом, что у тела). Проверяется до замены узла на поле ввода.
+   */
+  beforeEdit?: () => boolean;
 }
 
 /** Публичный дескриптор компонента заголовка. */
@@ -189,6 +195,9 @@ export function createRecordTitle(opts: RecordTitleOptions): RecordTitleHandle {
       }
       return;
     }
+    // Чужой захват: правка не начинается, текст заголовка остаётся в просмотре
+    // (задача c410ab3c, тот же гейт `beforeEdit`, что у поля тела).
+    if (opts.beforeEdit !== undefined && !opts.beforeEdit()) return;
     const next = fieldInput({
       extraClass: `${RECORD_TITLE_CLASS} ${RECORD_TITLE_INPUT_CLASS}`,
     });

@@ -31,9 +31,13 @@ import {
   ActivityTruncate,
   AttachmentsAdd,
   AttachmentsCopy,
+  AttachmentsDownload,
+  AttachmentsList,
+  AttachmentsRead,
   AttachmentsRemoveOwner,
   AttachmentsSearch,
   AttachmentsUpdate,
+  AttachmentsUpload,
   AttachmentsUsage,
   ChangesList,
   CommentsDelete,
@@ -49,7 +53,9 @@ import {
   LayersMerge,
   LayersResetOverride,
   LayersUpdate,
+  LinksComment,
   LinksDelete,
+  LinksInvert,
   LinksRestore,
   LocksAcquire,
   LocksClear,
@@ -96,6 +102,7 @@ import {
   MetricsReads,
   MetricsTools,
   NetworksDelete,
+  NetworksList,
   NetworksWrite,
   OntologyDelete,
   PropertiesRemove,
@@ -168,6 +175,21 @@ export interface OpEntry {
   errors: string;
   /** Схема `params` (та же, что была у снятого инструмента). */
   paramsContract: OperationContract;
+  /**
+   * Действие введено сразу как действие `etn.ops` и никогда не было отдельным
+   * инструментом (ревизия 14.12.2026): инструкция по `topic` не печатает для
+   * него строку «Removed from the permanent set» — она утверждала бы
+   * несуществующее прошлое (касается `links.invert` и `links.comment`).
+   */
+  introducedInOps?: boolean;
+  /**
+   * Действие доступно ещё и постоянным инструментом с тем же именем (0.17.2,
+   * задача 20c704a7): реестр и инструкция по `topic` называют инструмент
+   * предпочтительным, а действие — сохранённым для обратной совместимости;
+   * строки «Removed from the permanent set»/«Call only via etn.ops» не
+   * печатаются — инструмент жив.
+   */
+  permanentTool?: boolean;
 }
 
 /**
@@ -187,14 +209,6 @@ function withoutConfirm(contract: OperationContract): OperationContract {
 
 const NETWORKS_DELETE = withoutConfirm(NetworksDelete);
 const IMPORT_SUBGRAPH = withoutConfirm(ImportSubgraph);
-
-/** `etn.networks.list` был беспараметрическим инструментом — параметров нет
- *  (схема-пустышка, чтобы диспетчер `etn.ops` единообразно валидировал `params`). */
-const NETWORKS_LIST: OperationContract = {
-  name: 'etn.networks.list',
-  schema: z.object({}).strict(),
-  rest: {},
-};
 
 /** Полный реестр редких операций в порядке групп. */
 export const OPS_ACTIONS: readonly OpEntry[] = [
@@ -267,7 +281,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     action: 'attachments.add',
     tool: 'etn.attachments.add',
     group: 'attachments',
-    when: 'attach a URL, a file path or upload file data (`mime_type`+`data_base64`) to a thought/link/publication; a file with the same bytes is reused (hash dedup) and the object becomes its owner',
+    when: 'attach a URL, a file path or file data (`mime_type`+`data_base64`, inline cap 512 KiB — larger files via `attachments.upload`) to a thought/link/publication; server-copy bytes are hash-deduped, a `file_path` outside the network attachment directory is a server-machine path (not copied, hashed or deduped)',
     params: [
       { name: 'network_id', required: true, desc: 'network' },
       { name: 'owner_type', required: true, desc: '`thought` | `link` | `publication`' },
@@ -282,7 +296,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
       { name: 'mime_type', desc: 'MIME type of the file data — required together with `data_base64`' },
       {
         name: 'data_base64',
-        desc: 'file content in base64 (kind=file, ≤10 MiB decoded): the server stores a copy in the network attachment directory, the row `file_path` points at it. Not combined with `url`/`file_path`/`description`',
+        desc: 'file content in base64 (kind=file): the server stores a copy in the network attachment directory, the row `file_path` points at it. MCP inline cap — 512 KiB decoded (the server limit is 10 MiB): larger files go through `attachments.upload`. Not combined with `url`/`file_path`/`description`',
       },
       { name: 'title', desc: 'caption' },
       { name: 'description', desc: 'description' },
@@ -290,10 +304,91 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     destructive: false,
     readOnly: false,
     effects:
-      'creates the attachment and ownership (event `attachment.created`) or reuses an existing one by content hash (dedup, ADR `e3a35864`) — then an owner is added to it. With `data_base64` the file is stored in the network attachment directory (next to the DB) — parity with REST `POST /attachments/file`.',
+      'creates the attachment and ownership (event `attachment.created`) or reuses an existing one, then adds an owner to it. Two kinds of file attachments: a server copy (`data_base64`, or a file already inside the network attachment directory) is stored there (next to the DB; parity with REST `POST /attachments/file`) and is hashed and deduplicated — a file with the same bytes is reused (hash dedup, ADR `e3a35864`); a `file_path` outside the network attachment directory is a path on the server machine — the second kind: the server does not copy, hash or deduplicate it (`content_hash = null`, `reused = false`), a repeat adds a new row whatever the flag. The CONTENT of such an external path is read and written only with `ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS` (off by default; only a local desktop installation enables it — server and files under one OS user): this action accepts the path (a reference row), while the content routes answer `404` with `details.reason = "not_server_stored"` while the flag is off. Inline data is meant for small files (≤512 KiB); binaries of any size travel by the command of `attachments.upload`, never through an MCP response.',
     errors:
-      '`VALIDATION_ERROR` (including invalid/empty base64, exceeding the 10 MiB limit, missing `mime_type`, `data_base64` outside `kind=file`, a `file_path` unresolvable on the server), `NOT_FOUND`.',
+      '`VALIDATION_ERROR` (including invalid/empty base64, exceeding the 10 MiB server limit, missing `mime_type`, `data_base64` outside `kind=file`, a `file_path` that does not resolve on the server), `NOT_FOUND`. The documented MCP inline cap is 512 KiB — above it use `attachments.upload`. Without the flag the content routes answer `404` with `details.reason = "not_server_stored"`; this action and the guide never promise reading or writing such a path.',
     paramsContract: AttachmentsAdd,
+  },
+  {
+    action: 'attachments.list',
+    tool: 'etn.attachments.list',
+    group: 'attachments',
+    when: 'attachments of a thought/link/publication: metadata without the server `file_path`; `downloadable` — a server-stored copy exists',
+    params: [
+      { name: 'network_id', required: true, desc: 'network' },
+      { name: 'owner_type', required: true, desc: '`thought` | `link` | `publication`' },
+      { name: 'owner_id', required: true, desc: 'owner id' },
+    ],
+    destructive: false,
+    readOnly: true,
+    effects:
+      'read-only, no writes. Returns `data` — one row per attachment: `id`, `kind`, `url`, `title`, `description`, `mime_type`, `file_size`, `downloadable` (a file with a copy inside the network attachment directory), and `meta.total`. The server path is never exposed; URL attachments are not downloadable.',
+    errors: '`VALIDATION_ERROR` (unknown `owner_type`).',
+    introducedInOps: true,
+    paramsContract: AttachmentsList,
+  },
+  {
+    action: 'attachments.read',
+    tool: 'etn.attachments.read',
+    group: 'attachments',
+    when: 'read a text attachment in pages of ≤10 000 code points (`offset`/`limit`); non-text or no server copy — `text: null` + a download hint',
+    params: [
+      { name: 'network_id', required: true, desc: 'network' },
+      { name: 'attachment_id', required: true, desc: 'attachment id' },
+      { name: 'offset', desc: 'start position in code points (default 0)' },
+      { name: 'limit', desc: 'page size in code points, at most 10 000 (default 10 000)' },
+    ],
+    destructive: false,
+    readOnly: true,
+    effects:
+      'read-only, no writes. Reads only the server-stored copy inside the network attachment directory. Returns `text`, `mime_type`, `offset`, `limit`, `truncated` (more text follows), `source_truncated` (the core cut the source at 200 000 characters) and `next_offset` (`null` on the last page). A non-text file, a URL attachment or an external path gives `text: null` with `hint`; no file bytes are returned.',
+    errors: '`VALIDATION_ERROR` (`limit` over 10 000), `NOT_FOUND`.',
+    introducedInOps: true,
+    paramsContract: AttachmentsRead,
+  },
+  {
+    action: 'attachments.download',
+    tool: 'etn.attachments.download',
+    group: 'attachments',
+    when: 'a ready POSIX-shell `curl` command: download a file by a short-lived action token (3 uses, 10 minutes); no bytes or API key in the response',
+    params: [
+      { name: 'network_id', required: true, desc: 'network' },
+      { name: 'attachment_id', required: true, desc: 'attachment id' },
+      { name: 'file_name', desc: 'output file name (basename only; default — the stored copy name)' },
+    ],
+    destructive: false,
+    // Выпуск токена — запись в системную БД и аудит: не readOnly (MCP spec:
+    // readOnlyHint обещает «не изменять окружение»), паритет с upload.
+    readOnly: false,
+    effects:
+      'issues a download token through the core and returns `command` (one POSIX-shell line for Git Bash/WSL), `method: "GET"`, `url`, `headers` (the token), `expires_at`, `uses_left: 3`, `file` (`name`/`mime_type`/`size`) and `hint`. The address comes only from `ETN_PUBLIC_BASE_URL`; the command needs no environment variables.',
+    errors:
+      '`VALIDATION_ERROR` (control characters, an empty `file_name`), `NOT_FOUND` (a URL attachment or no server copy, `details.reason = "no_file"`), `INTERNAL` (`ETN_PUBLIC_BASE_URL` is not set, `details.setting`), `RATE_LIMITED` (50 active tokens of the key).',
+    introducedInOps: true,
+    paramsContract: AttachmentsDownload,
+  },
+  {
+    action: 'attachments.upload',
+    tool: 'etn.attachments.upload',
+    group: 'attachments',
+    when: 'a ready multipart `curl` command: upload `local_file` from the agent machine (the server never reads the path) by a short-lived token (1 use)',
+    params: [
+      { name: 'network_id', required: true, desc: 'network' },
+      { name: 'owner_type', required: true, desc: '`thought` | `link` | `publication`' },
+      { name: 'owner_id', required: true, desc: 'owner id' },
+      { name: 'local_file', desc: 'path on the agent machine; the server does not read it; omitted — the command carries `<LOCAL_FILE>`' },
+      { name: 'title', desc: 'caption of the created attachment (`--form-string`)' },
+      { name: 'description', desc: 'description of the created attachment (`--form-string`)' },
+      { name: 'mime_type', desc: 'strict MIME token `type/subtype`, sent as `;type=`; parameters (`;charset=…`) are rejected' },
+    ],
+    destructive: false,
+    readOnly: false,
+    effects:
+      'issues an upload token through the core and returns `command` (one POSIX-shell line for Git Bash/WSL), `method: "POST"`, `url`, `headers` (the token), `expires_at`, `uses_left: 1`, `target` (`owner_type`/`owner_id`) and `hint`. Execution gives `201` with the attachment card; no file bytes and no API key in the response.',
+    errors:
+      '`VALIDATION_ERROR` (control characters, a MIME type that is not a strict token), `FORBIDDEN` (a read-only key, `details.reason = "read_only_key"`), `NOT_FOUND` (owner not found), `INTERNAL` (`ETN_PUBLIC_BASE_URL` is not set, `details.setting`), `RATE_LIMITED` (50 active tokens of the key).',
+    introducedInOps: true,
+    paramsContract: AttachmentsUpload,
   },
   {
     action: 'attachments.copy',
@@ -336,7 +431,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
       '- `name` — `eq/ne/contains/not_contains/in/not_in/matches` (title; `matches` — "has the words");\n' +
       '- `kind` — `eq/ne/in/not_in` (file/url);\n' +
       '- `mime_type` — `eq/ne/contains/not_contains/in/not_in` (MIME subtype);\n' +
-      '- `owner` — `in/not_in/all_of/in_hierarchy/not_in_hierarchy/eq/ne/gt/gte/lt/lte/is_empty/not_empty` (owners: filled/not filled; in the type list; sub-selection by owner thoughts `in`/`not_in`/`all_of`; "in the hierarchy"; count);\n' +
+      '- `owner` — `in/not_in/all_of/in_hierarchy/not_in_hierarchy/eq/ne/gt/gte/lt/lte/is_empty/not_empty` (owners: filled/not filled; in the type list; sub-selection by owner thoughts `in`/`not_in`/`all_of`; "in the hierarchy" over owner thoughts using the leaf `mode`/`link_types` — the same three modes as the thought view, `etn.guide { topic: "thoughts.query" }` → "Hierarchy modes"; count);\n' +
       '- `size` — `eq/ne/gt/gte/lt/lte/between/not_between/is_empty/not_empty` (bytes: comparisons/"between"/filled).\n' +
       'AST grammar — `etn.guide { topic: "thoughts.query" }`; result order — `created_at DESC`.',
     errors:
@@ -736,7 +831,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     destructive: true,
     readOnly: false,
     effects: 'cascades the deletion of links/comments/attachments/property values; event `thought.deleted`.',
-    errors: '`VALIDATION_ERROR` (blocked), `NOT_FOUND`, `FORBIDDEN` (HOME).',
+    errors: '`VALIDATION_ERROR` (blocked), `NOT_FOUND`, `PROTECTED_ENTITY` (HOME — a protected thought, `is_protected`).',
     paramsContract: ThoughtsDelete,
   },
   {
@@ -758,15 +853,26 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     action: 'usage_clear',
     tool: 'etn.thoughts.usage_clear',
     group: 'thoughts',
-    when: 'clear the "used in properties" block: mark all property edges referencing the thought for deletion',
+    when:
+      'clear the "used in properties" deletion block: mark the edges of BLOCKING link properties ' +
+      '(`blocks_target_deletion`) referencing the thought for deletion; non-blocking references stay',
     params: [
       { name: 'network_id', required: true, desc: 'network' },
       { name: 'thought_id', required: true, desc: 'thought' },
     ],
-    destructive: false,
+    destructive: true,
     readOnly: false,
-    effects: 'marks the usage edges for deletion: a live duplicate triple is removed as a whole and still counts as ONE cleared reference; returns `{ cleared }`.',
-    errors: '`VALIDATION_ERROR`, `NOT_FOUND`.',
+    effects:
+      'marks the BLOCKING usage edges for deletion (non-blocking link-property references are not touched: ' +
+      'the usage view lists all edges, the clear removes only blocking ones); a live duplicate triple is removed ' +
+      'as a whole and still counts as ONE cleared reference; returns `{ cleared }`. The removal is smart ' +
+      '(0.14.1, ADR a967d865): in the base and for an edge created in the current layer it is physical and ' +
+      'irreversible (the edge vanishes together with its comments, attachments and property values); an edge of ' +
+      'the base/ancestor in a working layer goes to the basket and can be restored with `links.restore`. Because ' +
+      'the operation changes other thoughts and its physical branch is irreversible, it is destructive and requires ' +
+      '`confirm: true`.',
+    errors:
+      '`VALIDATION_ERROR` — `confirm: true` is missing (destructive action); `NOT_FOUND`.',
     paramsContract: ThoughtsUsageClear,
   },
   {
@@ -789,7 +895,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     action: 'links.delete',
     tool: 'etn.links.delete',
     group: 'links',
-    when: 'delete one edge (or its whole live duplicate triple) by `link_id` with smart deletion by layers: the address names one edge, and if the same triple is alive in several layers, the duplicate is removed as a whole; the bulk ops `unlink_parents`/`unlink_children` remove edges of a named thought PAIR (structural ones included) and cannot address one specific edge',
+    when: 'delete one edge (or its whole live duplicate triple) by `link_id` with smart deletion by layers: the address names one edge, and if the same triple is alive in several layers, the duplicate is removed as a whole; this action addresses exactly ONE edge id — a thought-pair edge is removed by clearing the link property value (`properties_remove`)',
     params: [
       { name: 'network_id', required: true, desc: 'network' },
       { name: 'link_id', required: true, desc: 'link id' },
@@ -813,10 +919,64 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     ],
     destructive: false,
     readOnly: false,
-    effects: 'a reversible operation: clears the `marked_for_deletion` flag on the link, event `link.updated`, journal `restored` (parity with REST `PATCH /links/{id}` with `marked_for_deletion: false`). Works the same for the base and a layer, including edges marked by the smart deletion of a link property.',
+    effects:
+      'a reversible operation: clears the `marked_for_deletion` flag on the link, event `link.updated`, journal `restored` ' +
+      '(parity with REST `PATCH /links/{id}` with `marked_for_deletion: false`). Works the same for the base and a layer, ' +
+      'including edges marked by the smart deletion of a link property. An already-live link is a no-op: no version bump, ' +
+      'event or journal entry (like `properties.add` for a live edge).',
     errors:
       '`VALIDATION_ERROR` — restoring a base/ancestor row while the triple slot in the current layer is already taken by a live row of this layer (a live duplicate triple, bug a9615f9b; the rows are in `details.links`) — settle the duplicate first (`links.delete` removes it as a whole) or restore from another layer; `NOT_FOUND`.',
     paramsContract: LinksRestore,
+  },
+  {
+    action: 'links.invert',
+    tool: 'etn.links.invert',
+    group: 'links',
+    when: 'swap the ends of one edge or of a list (`link_id` XOR `link_ids`, up to 200) — a role filled from the wrong side',
+    params: [
+      { name: 'network_id', required: true, desc: 'network' },
+      { name: 'link_id', required: true, desc: 'link id — XOR with `link_ids`' },
+      { name: 'link_ids', desc: 'up to 200 link ids — XOR with `link_id`' },
+      {
+        name: 'expected_version',
+        desc: 'optimistic concurrency; only together with a single `link_id`',
+      },
+    ],
+    destructive: false,
+    readOnly: false,
+    effects:
+      'swaps `source_id`/`target_id`, returning `items[]` in request order: `link_id` (requested), `new_link_id` (factual), `source_id`/`target_id` (after the call), `version`, `action: "repointed"`. In the base the event is `link.updated` and the id stays; in a working layer the row is re-pointed per S14 (`1f1200a1`) — a NEW id, events `link.deleted` (old) + `link.created` (new), and the dependants move with it (`b2eefbfb`): the permanent and chronological comments keep their ids, `comment_targets`, attachments (with the legacy owner mirror) and property values change only their owner; the old id is dead. One transaction per call: an error of any item rolls the whole batch back; one write-budget slot and one `audit_log` row per call (the action name above; `targetId` is the first item). `new_link_id === link_id` means the base. Repeating the call in the base inverts the edge back; in a layer the old id is already dead. Mutual A→B and B→A edges in one batch: the first element that would collide is rejected as a duplicate and the whole batch is unchanged.',
+    errors:
+      '`VALIDATION_ERROR` — neither or both of `link_id`/`link_ids`, a duplicate id in `link_ids` (`details.duplicate_ids`), `expected_version` together with `link_ids`, a self-loop, or a basket row occupying the resulting triple slot of the current layer (`details.links`); a live shadow of the old edge in a child working layer rejects the re-point with `details.status: 409` and `details.holding_layers` (nothing changes). `DUPLICATE` (409) — a live visible duplicate of the resulting triple, `details.existing_link_id`. `NOT_FOUND` — the edge does not exist or is not visible in the current layer. `VERSION_CONFLICT` — `expected_version` does not match. Element errors carry `details.link_id`.',
+    paramsContract: LinksInvert,
+    introducedInOps: true,
+  },
+  {
+    action: 'links.comment',
+    tool: 'etn.links.comment',
+    group: 'links',
+    when: 'write or replace the PERMANENT comment of ONE edge by `link_id` (why this link), one comment per edge — a repeat updates it; read back via `etn.comments.get { comment_id }`',
+    params: [
+      { name: 'network_id', required: true, desc: 'network' },
+      { name: 'link_id', required: true, desc: 'link id (from a property write response)' },
+      {
+        name: 'body_md',
+        required: true,
+        desc: 'markdown body; an empty body is allowed and clears the text',
+      },
+      {
+        name: 'expected_version',
+        desc: 'optimistic concurrency of the comment; without a comment — VERSION_CONFLICT with `details.current: null`',
+      },
+    ],
+    destructive: false,
+    readOnly: false,
+    effects:
+      'creates or updates the SINGLE permanent comment of the edge; the row is looked up by its owner, so after an inversion in a layer the comment is found by `new_link_id` and a repeat updates the SAME `comment_id`. Returns `{ link_id, comment_id, version, action: "created" | "updated", warnings?, request_id }` + the `layer` echo; `version` is post-increment; `warnings` is present only when non-empty (`TRANSCLUSION_LOST` with the lost sources — the write is still applied). One write-budget slot and one transaction: event `comment.created` (`{ comment }`) / `comment.updated` (id/owner/kind/changes/version), one journal row (`kind: "comment"`), one `audit_log` row (action `links.comment`, `targetType: "link"`, `targetId` = link_id). `body_html` is re-rendered, the task projection re-parses inside the update, FTS is updated by a trigger; `link.updated` is NOT published and the thought comments are untouched.',
+    errors:
+      '`NOT_FOUND` — no such edge (`details.link_id`). `VALIDATION_ERROR` — the edge is in the basket (`details.reason: "link_in_trash"`, `details.link_id`; nothing is written, no event/journal/audit), or `body_md` is over the render limit (`details.field`/`details.limit`, `details.link_id`). `VERSION_CONFLICT` — `expected_version` does not match (`details.link_id`, `details.comment_id`, `details.current`; `current: null` and no comment is created when there is none). `LOCKED` — the edge is locked by another member (`details.holder`; no `link_id`).',
+    paramsContract: LinksComment,
+    introducedInOps: true,
   },
   {
     action: 'properties.resolve',
@@ -913,7 +1073,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     destructive: false,
     readOnly: true,
     effects:
-      'read-only (manifest validation + plan); no writes. `plan.rejected: true` with `collision_policy: fail` and conflicts — the import will be rejected entirely.',
+      'read-only (manifest validation + plan); no writes. `plan.rejected: true` with `collision_policy: fail` and conflicts — the import will be rejected entirely. Each conflict: `{ kind: "duplicate_id" | "duplicate_title", id, title, existing_id, reason }`.',
     errors: '`VALIDATION_ERROR`.',
     paramsContract: ImportDryRun,
   },
@@ -931,7 +1091,8 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     destructive: true,
     readOnly: false,
     effects: 'materializes thoughts/links/comments/attachments; returns counters and `layer`.',
-    errors: '`VALIDATION_ERROR` (collisions with `fail`).',
+    errors:
+      '`VALIDATION_ERROR` (collisions with `fail`); `details.conflicts` — the same record shape as in `import.dry_run`: `{ kind: "duplicate_id" | "duplicate_title", id, title, existing_id, reason }`.',
     paramsContract: IMPORT_SUBGRAPH,
   },
 
@@ -978,33 +1139,56 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     action: 'networks.list',
     tool: 'etn.networks.list',
     group: 'networks',
-    when: 'networks available to the key user (role, member count, `has_structure`, `first_day_of_week`)',
+    when: 'networks available to the key user: role, member count, `description`/`when_to_use` (two lines), `has_structure`, `first_day_of_week`',
     params: [],
     destructive: false,
     readOnly: true,
     effects: 'read-only, no writes.',
     errors: '—',
-    paramsContract: NETWORKS_LIST,
+    paramsContract: NetworksList,
+    // 0.17.2 (задача 20c704a7): инструмент возвращён в постоянный набор;
+    // действие сохранено для обратной совместимости и даёт тот же список.
+    permanentTool: true,
   },
   {
     action: 'networks.write',
     tool: 'etn.networks.write',
     group: 'networks',
-    when: 'create a network (without `network_id`) or change one (owner/admin)',
+    when: 'create a network (without `network_id`) or change one (owner/admin; `home_thought_id` assigns HOME)',
     params: [
       { name: 'network_id', desc: 'absent — creation; present — edit' },
       { name: 'display_name', desc: 'name (required on creation)' },
-      { name: 'description', desc: 'description' },
-      { name: 'when_to_use', desc: 'when to use the network' },
+      {
+        name: 'description',
+        desc:
+          'description — at most 600 Unicode code points on create and on a changed value of an ' +
+          'update; longer → `VALIDATION_ERROR` with `details: { field, value }`',
+      },
+      {
+        name: 'when_to_use',
+        desc:
+          'when to use the network — at most 600 Unicode code points, the same limit and error as ' +
+          '`description`; on creation the field is rejected (`VALIDATION_ERROR`, ' +
+          '`details.field = when_to_use`): create the network first and set the field with an update',
+      },
       { name: 'conventions', desc: 'network rules' },
       { name: 'examples', desc: 'examples' },
       { name: 'type_roles', desc: 'type role map (`null` removes the role)' },
       { name: 'first_day_of_week', desc: 'network first day of week, ISO 1=Mon…7=Sun' },
+      {
+        name: 'home_thought_id',
+        desc: 'HOME thought — sets `is_root`/`is_protected` on it, clears the previous HOME (existing network only; base-layer thought, active, not trashed)',
+      },
     ],
     destructive: false,
     readOnly: false,
-    effects: 'creates/patches the network; event `network.updated` on the changed fields.',
-    errors: '`VALIDATION_ERROR` (unknown roles/types), `FORBIDDEN`, `NOT_FOUND`.',
+    effects:
+      'creates/patches the network; event `network.updated` on the changed fields (`home_thought_id` — only when the HOME thought changed).',
+    errors:
+      '`VALIDATION_ERROR` — `description`/`when_to_use` longer than 600 Unicode code points ' +
+      '(`details: { field, value }`), `when_to_use` on creation (`details.field = when_to_use`; ' +
+      'set the field with an update), unknown roles/types, unusable `home_thought_id`; ' +
+      '`FORBIDDEN`, `NOT_FOUND`.',
     paramsContract: NetworksWrite,
   },
   {
@@ -1081,15 +1265,15 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
       },
       {
         name: 'side',
-        desc: '`source` | `target` — technical side address, needed only when the same target is connected by edges of both sides of a symmetric name; without it the side comes from the live edge to the target',
+        desc: '`source` | `target` — a technical address used only when one display name belongs to DIFFERENT network properties; it is not the way to choose the edge direction and is rejected with an unambiguous name (`details.field: "side"`)',
       },
     ],
     destructive: false,
     readOnly: false,
     effects:
-      'Without `value`: the stored value is deleted as a whole — `property-value.deleted`; for a link property every target is removed by the same smart-deletion rule; nothing stored — idempotent no-op (`deleted: false`), no event. With `value` (link property only): smart deletion (0.14.1, ADR a967d865): in the base and for an edge created in the current layer — a physical deletion (`link.deleted`); for an edge from the base/ancestor in a layer — a basket mark (`link.updated`, `marked_for_deletion: true`). Physical deletion of a layer row is refused while a live child-layer shadow holds it — 422 with `details.blocking.layers` (0.16.2, error 97b64a69). A live triple duplicated across layers (0.16.2, error 374c9776) is removed as a whole — the fresh layer row physically, the base/ancestor row to the layer basket — with one event per row. When the triple slot of the layer is held by a live row of this layer, only the holder itself can be removed; a request for another row of the triple is refused with 422 (bugs 374c9776, a9615f9b). An already marked edge — no-op without an event. Returns `{ link_id }` (idempotent).',
+      'Without `value`: the stored value is deleted as a whole — `property-value.deleted`; for a link property every target is removed by the same smart-deletion rule, and a symmetric property is cleared in FULL — both counter directions, no `side` required (requirement 876a59ac); nothing stored — idempotent no-op (`deleted: false`), no event. With `value` (link property only): smart deletion (0.14.1, ADR a967d865): in the base and for an edge created in the current layer — a physical deletion (`link.deleted`); for an edge from the base/ancestor in a layer — a basket mark (`link.updated`, `marked_for_deletion: true`). A symmetric link property has no side: BOTH counter edges between the pair are removed (requirement 876a59ac) and yield one `removed` record — the owner\'s outgoing edge if it was live, otherwise the incoming one. Physical deletion of a layer row is refused while a live child-layer shadow holds it — 422 with `details.blocking.layers` (0.16.2, error 97b64a69). A live triple duplicated across layers (0.16.2, error 374c9776) is removed as a whole — the fresh layer row physically, the base/ancestor row to the layer basket — with one event per row. When the triple slot of the layer is held by a live row of this layer, only the holder itself can be removed; a request for another row of the triple is refused with 422 (bugs 374c9776, a9615f9b). An already marked edge — no-op without an event. Returns `{ link_id }` (idempotent).',
     errors:
-      'Without `value`: `VALIDATION_ERROR` — unknown property for a thought owner, `side` with a non-link property. With `value`: `VALIDATION_ERROR` — unknown property, a property not of the `link` kind, the target connected by edges of both sides of the property — specify `side`; a physical deletion held by a live child-layer shadow (`details.blocking.layers`); a duplicate triple that cannot be collapsed inside one layer (`details.links`: the slot is held by a live row of this layer — delete the duplicate wholly or merge/discard the extra layer; or by a basket row — empty the basket of the layer). A missing edge to the target — an idempotent no-op (`link_id: null`, `action: null`).',
+      'Without `value`: `VALIDATION_ERROR` — unknown property for a thought owner, `side` with a non-link property, or `side` with an unambiguous name (side is only a technical address of a display-name collision of DIFFERENT properties — omit it); a display-name collision of different properties without `side` (`details.field: "side"`, `allowed: ["source", "target"]`). With `value`: `VALIDATION_ERROR` — unknown property, a property not of the `link` kind, `side` with an unambiguous name (`details.field: "side"`), a display-name collision of different properties without `side`; a physical deletion held by a live child-layer shadow (`details.blocking.layers`); a duplicate triple that cannot be collapsed inside one layer (`details.links`: the slot is held by a live row of this layer — delete the duplicate wholly or merge/discard the extra layer; or by a basket row — empty the basket of the layer). A missing edge to the target — an idempotent no-op (`link_id: null`, `action: null`).',
     paramsContract: PropertiesRemove,
   },
 
@@ -1604,6 +1788,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
       { name: 'cover_attachment_id', desc: 'cover attachment (XOR with `cover_url`)' },
       { name: 'cover_url', desc: 'cover URL (XOR with `cover_attachment_id`)' },
       { name: 'title_recipe', desc: 'section title recipe: the flat "Thought structures" format OR an AST body (`version`+`filter`)' },
+      { name: 'section_hierarchy', desc: 'section tree hierarchy: `{mode:"structural"|"all_links"}` or `{mode:"link_types",link_types:{type_ids,include_untyped}|{all:true}}` (the same object as the AST leaf `mode`/`link_types`; an empty set → `VALIDATION_ERROR`); omitted/NULL — structural links' },
       { name: 'text_sources', desc: 'link property ids — sources of section texts' },
       { name: 'extra_properties', desc: 'link property ids of the "additional materials" block' },
       { name: 'numbering_from', desc: 'from which level to number' },
@@ -1630,6 +1815,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
       { name: 'cover_attachment_id', desc: 'cover attachment (XOR with `cover_url`)' },
       { name: 'cover_url', desc: 'cover URL (XOR with `cover_attachment_id`)' },
       { name: 'title_recipe', desc: 'title recipe: the flat format OR an AST body (`version`+`filter`)' },
+      { name: 'section_hierarchy', desc: 'section tree hierarchy (`{mode:"structural"|"all_links"}` or `{mode:"link_types",link_types:…}`, the same object as the AST leaf; an empty set → `VALIDATION_ERROR`); `null` — structural links' },
       { name: 'text_sources', desc: 'text sources' },
       { name: 'extra_properties', desc: 'additional materials' },
       { name: 'numbering_from', desc: 'from which level to number' },
@@ -1918,15 +2104,21 @@ export function isMutatingOpCall(
 // ---------------------------------------------------------------------------
 
 /**
- * Дополнительная тема справочника `etn.guide`. Держит подробности ЧАСТОЙ
+ * Дополнительная тема справочника `etn.guide`. Держит либо подробности ЧАСТОЙ
  * операции, снятые из `description` инструмента (таблицы, семантику фильтров,
- * примеры, исторические экскурсы): витрина `tools/list` остаётся короткой, а
- * деталь читается по `topic` без бюджета префилла. В реестре гайда каждая тема
- * — одна строка, поэтому реестр обязан оставаться ≤ 16 КБ (0.11.1, задача
- * 094653b6: кап поднят с 10 КБ под перенос 25 публикационных/полочных действий).
+ * примеры, исторические экскурсы), либо устройство системы целиком — тема
+ * `model`: витрина `tools/list` остаётся короткой, а деталь читается по
+ * `topic` без бюджета префилла. В реестре гайда каждая тема — одна строка,
+ * поэтому реестр обязан оставаться ≤ 16 КБ (0.11.1, задача 094653b6: кап поднят
+ * с 10 КБ под перенос 25 публикационных/полочных действий).
  */
 export interface GuideTopic {
-  /** Имя темы (совпадает с именем инструмента, чьи детали она держит). */
+  /**
+   * Имя темы. У темы частой операции совпадает с именем инструмента, чьи детали
+   * она держит; исключение — тема `model`: это не инструмент, а устройство
+   * системы, поэтому совпадения с именем инструмента у неё нет и быть не должно
+   * (инвариант «тема = имя инструмента» действует только на темы операций).
+   */
   topic: string;
   /** Одна строка реестра: какие детали здесь лежат. */
   when: string;
@@ -1934,11 +2126,154 @@ export interface GuideTopic {
   body_md: string;
 }
 
-/** Темы справочника для частых операций. */
+/** Имя темы модели — единственной темы, не привязанной к инструменту. */
+export const MODEL_TOPIC = 'model';
+
+/** Темы справочника: устройство системы (`model`) и детали частых операций. */
 export const GUIDE_TOPICS: readonly GuideTopic[] = [
   {
+    topic: MODEL_TOPIC,
+    when: 'the ETN model: server and networks, layers and session, thought and its parts, states, type, properties and links, views, ontology and type roles, comments, other entities, reading and writing',
+    body_md: [
+      '# model — the ETN model',
+      '',
+      '## Server and networks',
+      '',
+      'One server installation serves many networks; a network is an isolated knowledge base with its',
+      'own database, members and self-description. The system database keeps the network registry,',
+      'users, keys and server preferences; the data of a network lives in its own database. Every call',
+      'runs in one network and checks the membership of the API key.',
+      '',
+      '## Layers and session',
+      '',
+      'A row is copied into a layer on edit (copy-on-write): there is a base layer and a chain of',
+      'layers, and on read the nearest layer of the chain wins. All reads and writes run in the session',
+      'layer of the API key; the key has exactly one session layer. A write returns the layer echo;',
+      'switching the layer is a separate operation with a full resync.',
+      '',
+      'A new layer is created only on an explicit request from the user or from the network; otherwise',
+      'work happens in the session layer. Creation is only',
+      '`etn.ops { action: "layers.create" }`; `etn.layers.list` and `etn.layers.select` read and select',
+      'a layer. Merging and deleting a layer rebuild visibility; a row of the base layer is never',
+      'physically deleted inside a layer — a tombstone is written instead.',
+      '',
+      '## Thought and its parts',
+      '',
+      'A thought is a unit of knowledge: id, title, synonyms, type, property values, a permanent',
+      'comment, chronological comments, attachments and links. The permanent comment is the content of',
+      'the thought (markdown), one per thought; chronological comments are a dated journal.',
+      '',
+      'A thought is addressed by a full UUID or an unambiguous hex prefix of at least 4 characters;',
+      '`etn.thoughts.resolve` accepts a full UUID and an unambiguous hex prefix of 4–32 characters, and',
+      'an unresolvable or ambiguous value goes into `missing[]`.',
+      '',
+      'HOME is a system thought (the `is_root` flag); normally there is one. The `home` field of the',
+      '`etn.networks.structure` response is always present: no HOME — `home: null`; HOME without a',
+      'comment — `home.body_md: null`. A thought has an author and an editor.',
+      '',
+      'Structural edges are untyped: `parents` (incoming) are thoughts the edge comes from,',
+      '`children` (outgoing) are thoughts the edge goes to.',
+      '',
+      '## States',
+      '',
+      'Three different mechanisms: inactivity (`active = 0`), marked for deletion and a layer tombstone',
+      '(`deleted` inside a layer). There is no basket as a store: the trash list is a selection of',
+      'marked rows among the visible ones. Physical deletion is blocked by links through properties and',
+      'by shadow rows changed in other layers. The deletion cascade removes own links, comments,',
+      'values, synonyms, attachments and per-user state; children are not deleted. The basket is not a',
+      'mandatory stage: in the base layer deletion is physical (with blocking checks), in a layer it is',
+      'a tombstone.',
+      '',
+      'Default visibility: `etn.thoughts.query`, `etn.thoughts.search` and `etn.thoughts.neighbors`',
+      'hide inactive thoughts and links by default and show them on an explicit flag;',
+      '`etn.thoughts.subgraph` never returns an inactive thought, seeds included (an inactive seed gives',
+      '`nodes: []`), the walk does not pass through an inactive node (an active node behind it is not',
+      'reached) and an edge incident to a hidden node is dropped. Rows marked for deletion are',
+      'not taken by default selections, while graph reads show them with a flag. A link to an inactive',
+      'thought on write is allowed — the activity of the target is not checked. The usage showcase',
+      '(`etn.thoughts.usage`) has its own `active` and `trashed` selections set by the tool contract.',
+      '',
+      '## Type as the carrier of filling rules',
+      '',
+      'A type is a node of a hierarchy (up to four levels; a root thought type is not assigned). A type',
+      'defines the filling rules: a set of properties with required flags, a default value, order and',
+      'the binding side, inherited from its parents. A type defines named selections (type views) and a',
+      'visual style inherited by the thought. A type is a hint, not a restriction: any property of the',
+      'registry may be filled in any thought, and a value outside the type is visible as out-of-type',
+      '(`outside_type`). A type is addressed by id or name; the catalogue is `etn.types.list`, one type',
+      'is `etn.types.get`.',
+      '',
+      '## Properties and links',
+      '',
+      'A property is an entry of the network registry: a forward and a reverse name, a value kind and',
+      'settings (multiple values, allowed target types, order). A link property is a projection of an',
+      'edge: filling the property creates the edge, the direction comes from the definition, the mirror',
+      'property fills itself. A link is a property: direction and side are not specified on write, the',
+      'value is addressed in the thought where you stand.',
+      '',
+      'Any property of the registry may be filled in any thought; the set of allowed target types is a',
+      'hint of the picker and the server does not check it (0.17.2). Filtering of values on apply —',
+      'checking that the target exists and skipping inapplicable targets — remains. In MCP write paths',
+      '`side` is a technical address only when one display name belongs to different properties; an',
+      'unambiguous name needs no `side`, and `side` never chooses the edge direction.',
+      '',
+      'An edge has an id and may carry a comment and properties. In MCP the values of a link property',
+      'are ADDED by default; removal is the explicit `properties_remove`, replacement of the set is the',
+      'explicit `properties_replace`; the `set`/`add` modes are not separate write modes. A live',
+      'duplicate of the triple source + target + type is not an error: add is idempotent, and a trashed',
+      'triple is restored by add. The `link.created` event fires for a created and for a restored edge',
+      '(`created || restored`). A symmetric property is read from both sides as one property.',
+      '',
+      '## Views',
+      '',
+      'A view is a named condition with a criterion tree; it is type (on a type) or out-of-type (on a',
+      'thought). The effective set is the type views plus the out-of-type ones; a name conflict is',
+      'resolved by the out-of-type view. Views fork by layers and close on their own thought or type.',
+      'Execution is relative to a thought; the result is a page with a total and a continuation flag,',
+      'and an unresolvable token gives an empty page with an explanation. The grammar of a view is in',
+      'the `thoughts.query` topic of the guide.',
+      '',
+      '## Ontology and type roles',
+      '',
+      'The ontology of a network is the thought and link types, the property registry, the property',
+      'bindings to types and the type views; it is edited by one batch, `etn.ontology.write`. Service',
+      'types are addressed by the roles of the `type_roles` dictionary: `table_of_contents` (the table',
+      'of contents of the network) and `type_roles.instructions` (the guidance showcase). A missing role key',
+      'keeps the value, `null` clears it, an unknown role is rejected; the value is an existing type of',
+      'this network. HOME is a system thought (`is_root`), not a type role. With no role set the',
+      'network answers `has_structure: false` and an empty guidance showcase, without an error.',
+      '',
+      '## Comments',
+      '',
+      'A permanent comment is one per owner and is the content of the thought; chronological comments',
+      'are a journal with `valid_from` and `valid_to`. Comments exist on thoughts, edges and other',
+      'entities; the binding to the owner is invariant. The body is markdown; transclusions expand on',
+      'an MCP read with boundary markers. The full text is read by the separate tool',
+      '`etn.comments.get`.',
+      '',
+      '## Other entities',
+      '',
+      'Attachments are files and links bound to thoughts, edges and publications. Tasks are a',
+      'computable model on thoughts; reminders are user records. Publications and shelves are assembly',
+      'documents and library shelves. The activity log is the change history of a network; server',
+      'preferences are user settings in a network. The .etnx format is an archive for transferring',
+      'thoughts.',
+      '',
+      '## Reading and writing',
+      '',
+      'MCP tools are facades of the same domain operations as REST: parity by network data. Reading',
+      'runs in the session layer; a write is one transaction per batch, one write budget, one audit and',
+      'journal row. Responses are compact and full (`view`); lists are designed without service fields',
+      'and repetitions. Heavy texts are truncated conditionally with a flag; a subgraph is bounded by',
+      '`max_nodes` and `max_chars`. Destructive operations are not part of composite write tools — a',
+      'separate call with `confirm`. Types and properties in filters are addressed by names; an unknown',
+      'name gives `NOT_FOUND`, ambiguity gives `VALIDATION_ERROR` with candidates. An error carries a',
+      'code and `details`; `warnings` signal an incomplete card.',
+    ].join('\n'),
+  },
+  {
     topic: 'ontology.write',
-    when: 'section details of the batch, value_type conversion, the link property ↔ link_type lifecycle (including the auto-created pair for link_types[]), parent change',
+    when: 'section details of the batch, value_type conversion, the link property ↔ link_type lifecycle (including the auto-created pair for link_types[]), display-name collision rules, parent change',
     body_md: [
       '# ontology.write — ontology batch write',
       '',
@@ -1970,7 +2305,16 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
       'a link type in `link_types[]` creates its paired link property in the same transaction (the',
       'property name is `name_forward`; its id comes back as `property_id`). A clash with an',
       'existing property name (a tombstone of the layer counts), or a second link property for a',
-      'type that already has one, is `DUPLICATE`; the whole batch is rolled back. The auto-created',
+      'type that already has one, is `DUPLICATE`; the whole batch is rolled back. A NEW collision of a',
+      'link-property display name (`name_forward`/`name_reverse`, any side of the pair; a structural',
+      'property uses its stored `name`) with the display name of another live link property is `DUPLICATE`',
+      'too (`details.conflict_property_id` and `details.field = "link_types[i]" | "properties[i]"`); the',
+      'whole batch is rolled back. The same check runs when a patch moves an existing pair onto another',
+      '`config.link_type_id` (structural → pair included): the target type must not own a live pair, and',
+      'both sides of its type are checked. Structural properties are checked on creation and rename.',
+      'Existing (historical) collisions are left as is: they do not block edits of other fields and do not',
+      'prevent renaming to a free name. The rule covers link properties only; scalar names keep their own',
+      '`name_key` uniqueness. The auto-created',
       'property carries no type bindings — attach it with `type_properties[]` (a `property` name',
       'resolves inside the same batch, since bindings are resolved after all sections are written).',
       'Renaming a link type here renames its paired property and sends a separate',
@@ -2025,7 +2369,7 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
       '| `type_id[]` / `type[]` | filter by type; names resolve case-insensitively (`NOT_FOUND`, `VALIDATION_ERROR` with `details.candidates` on ambiguity) |',
       '| `active` / `trashed` | `true`/`false`/`any`; `trashed` defaults to `false` |',
       '| `keywords` | mini-syntax over title and synonyms: words are mandatory, `*` — an infix wildcard, `-word` — an exclusion; a word WITHOUT `*` also matches a word of a `*`-synonym on word boundaries (`design*` finds "designing", query words are independent) |',
-      '| `properties[]` | `property_id` (or the `property` name) + operator + value; the condition must address a property |',
+      '| `properties[]` | `property_id` (or the `property` name) + operator + value; a link property also takes `direction: out/in`; a name resolves by the pair (forward — source, reverse — target), a symmetric name without `direction` reads BOTH sides; `direction` is mandatory only when one name names DIFFERENT properties (`VALIDATION_ERROR` with `details.candidates`); the condition must address a property |',
       '| `created_*` / `updated_*` | ISO-8601 ranges |',
       '| `author_id` / `editor_id` | creator / last editor |',
       '| `link_filter` | `{ type_ids?, include_structural? }` limits the edges of the `in_subtree_of` descent: `type_ids` — those link types with their descendants, `include_structural: true` — untyped/structural edges (alone — structural descent only); a FACADE pre-narrowing — compatible with `ast` (applied over the tree, requirement 3482a399) |',
@@ -2061,7 +2405,12 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
       '',
       'A link property (`value_type: "link"`) is translated into an edge query, not a value query:',
       '`eq`/`ne` with a string — a link to a specific target (a thought id), with a boolean — a link of that type',
-      'exists/does not exist regardless of the target; works in both directions along the property direction.',
+      'exists/does not exist regardless of the target. The side is read by the name pair: `name_forward` — the',
+      'source side, `name_reverse` — the target side; a symmetric name (`name_forward == name_reverse`) without',
+      '`direction` reads BOTH sides (a union of targets; negative operators require the absence on both sides).',
+      'An explicit `direction: "out"|"in"` (flat condition and AST leaf alike) picks the named side and changes',
+      'nothing in the registry — a read form; it is mandatory only when the same name belongs to DIFFERENT',
+      'properties (`VALIDATION_ERROR` with `details.candidates`).',
       '',
       '`any_of`/`all_of`/`none_of` — for sets (a link property and multiple scalar',
       'properties `config.multiple` — `text` and `url`): `value` — a non-empty array of ids/strings;',
@@ -2072,7 +2421,12 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
       '',
       '## Response',
       'Carries the `thought_types` reference plus optional `resolved_types`/`resolved_properties` echoes',
-      'for inputs given by name.',
+      'for inputs given by name. Each `resolved_properties[]` item — `{ input, id, name, side, other_name }`:',
+      '`input` — the name from the request, `name` — the name of the USED side, `side` — `source`/`target`',
+      '(`null` — the side is not defined: a symmetric name without `direction` or a scalar property),',
+      '`other_name` — the second name of the pair (`null` for a scalar and a symmetric property). In a',
+      'cross-network fan-out the echo comes from the FIRST network; the name itself is resolved in the',
+      'registry of EACH network.',
       '',
       '## Filter body (AST), 0.13.1',
       '',
@@ -2103,10 +2457,10 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
       '(`shared/src/filter-profiles.ts`, `THOUGHT_OPERATOR_SETS`/`PROPERTY_OPERATOR_SETS`); parity',
       'is held by the `guard-guide-filter-operators.test.ts` guard.',
       '',
-      '- `id` — `eq/ne/in/not_in/in_hierarchy/not_in_hierarchy` (identity: a thought id or a sub-selection; `in_hierarchy`/`not_in_hierarchy` — the selected thoughts and their descendants over structural links);',
+      '- `id` — `eq/ne/in/not_in/in_hierarchy/not_in_hierarchy` (identity: a thought id or a sub-selection; `in_hierarchy`/`not_in_hierarchy` — the selected thoughts and their descendants over the edges of the leaf `mode`);',
       '- `type` — `eq/ne/in/not_in/in_hierarchy/not_in_hierarchy/is_empty/not_empty/has/not_has/any_of/none_of` (`eq/ne/in/not_in/any_of/none_of` — an EXACT type match by id; `in_hierarchy`/`not_in_hierarchy` — the type and its subtypes; `is_empty`/`not_empty` — the thought has NO/ANY type (`type_id IS NULL`/`NOT NULL`), a value is not required; `has`/`not_has` — the value is ids/names of properties: the effective properties of the type; `any_of`/`none_of` — a list of types: "any of"/"none of" (a thought has one type, the set is identical to `in`/`not_in`), `all_of` is not applicable to a type);',
       '- `link_type` — `eq/ne/in/not_in/in_hierarchy/not_in_hierarchy/is_empty/not_empty` (`eq/ne/in/not_in` — an EXACT link type; `in_hierarchy`/`not_in_hierarchy` — the link type and the `link_types` subtypes; `mode` is not applicable; `not_in` is also the NEGATIVE link filter — "the thought has NO live incident link of the type" (for example, scenarios without task coverage, task 2dd47944); `is_empty`/`not_empty` — there are no/are typed incident links; the single operand of the link type filter and `link_filter`, task f7da04d6);',
-      '- `property` — addressing by `property_id` or `property`; the optional `direction`: `out`/`in` is a technical side selector that OVERRIDES the side of a symmetric property name (a read form — it never chooses a linking side); the operator set — by the nature of the property (`value_type`), bullets below;',
+      '- `property` — addressing by `property_id` or `property`; a name resolves by the pair (forward — source, reverse — target), a symmetric name without `direction` reads BOTH sides; the optional `direction`: `out`/`in` is a technical side selector that OVERRIDES the side of a symmetric property name (a read form — it never chooses a linking side) and is mandatory only when the same name belongs to DIFFERENT properties (`VALIDATION_ERROR` with `details.candidates`); the operator set — by the nature of the property (`value_type`), bullets below;',
       '- `property: text` — `contains/not_contains/eq/ne/gt/gte/lt/lte/between/not_between/in/not_in/any_of/all_of/none_of/is_empty/not_empty`;',
       '- `property: url` — `contains/not_contains/eq/ne/gt/gte/lt/lte/between/not_between/in/not_in/any_of/all_of/none_of/is_empty/not_empty`;',
       '- `property: date` — `eq/ne/gt/gte/lt/lte/between/not_between/is_empty/not_empty`;',
@@ -2198,12 +2552,43 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
       '- An unresolvable token is not lost silently: the page is empty, explanations are in `unresolved`',
       '  (`{ token, reason }`), the requirement "an unresolvable token → an empty result".',
       '',
-      '### Hierarchy modes (`mode`)',
-      'For `in_hierarchy`/`not_in_hierarchy` — `mode`: `"structural"` (default) — traversal over',
-      'LIVE UNTYPED (structural) edges; `"all_links"` — any live link is considered a',
-      'parent one. Both modes: the roots themselves + descendants up to depth 20, deduplication of visited',
-      '(graph cycles). Exceeding the traversal budget → `VALIDATION_ERROR` (`details.reason =',
-      '"hierarchy_budget"`). For the "Type" operand `mode` is not applicable (types have their own hierarchy).',
+      '### Hierarchy modes (`mode` + `link_types`)',
+      'For `in_hierarchy`/`not_in_hierarchy` on the `id`, `parents`, `children` and `property` (a `link`',
+      'property) operands, the chronicle `targets` and the attachment `owner`: the leaf `mode` chooses the',
+      'edges of the subtree.',
+      '- `mode: "structural"` (default) — traversal over LIVE UNTYPED (structural) edges;',
+      '- `mode: "all_links"` — any live link is considered a parent one;',
+      '- `mode: "link_types"` — the edges of a chosen set, given by the `link_types` object:',
+      '  - `{ "all": true }` — all live edges, including structural (equivalent to `all_links`);',
+      '  - `{ "type_ids": ["…"], "include_untyped": true|false }` — the chosen link types WITH their',
+      '    subtypes (expanded at execution, a new subtype needs no re-saving) plus, with',
+      '    `include_untyped`, untyped edges. Either field may be omitted (`type_ids` alone = typed only;',
+      '    `include_untyped: true` alone = structural only, equivalent to `structural`); an EMPTY set',
+      '    (no types and `include_untyped` false) → `VALIDATION_ERROR`.',
+      '  `all` is incompatible with a set; `link_types` is allowed ONLY with `mode: "link_types"` and is',
+      '  mandatory there; `mode: "link_types"` is rejected with `VALIDATION_ERROR` (the field is reported) on',
+      '  the `type`/`link_type` operands and together with a non-hierarchy operator — no silent ignore.',
+      'All modes: the roots themselves + descendants up to depth 20, deduplication of visited',
+      '(graph cycles); the direction is fixed — the edge source is the parent, the target is the',
+      'descendant (as in `all_links`); a sub-selection as the source of the roots obeys the leaf mode.',
+      'Exceeding the traversal budget → `VALIDATION_ERROR` (`details.reason =',
+      '"hierarchy_budget"`). For the "Type"/"Link type" operands `link_types` is not applicable (they have',
+      'their own type hierarchy); `structural`/`all_links` stay accepted there and do not affect the result',
+      '(the type hierarchy is used).',
+      '',
+      '**Where it works (one vocabulary everywhere).** The GUI condition editor offers the same three',
+      'modes wherever the profile offers `in_hierarchy`/`not_in_hierarchy` — "Structures", "Search", the',
+      'type filter dialog, out-of-type thought views, saved filters, the publication title recipe, the',
+      'chronicle "Targets" and the attachment "Owners"; a publication has a separate "Section hierarchy"',
+      'setting with the SAME object (`section_hierarchy`, see the `publications` topic). MCP and REST are at',
+      'parity with the GUI: `etn.thoughts.query` and `etn.thoughts.search` (an `ast` body), `etn.views.run`,',
+      '`etn.chronicle.query` (`targets`); the rare operations are `etn.ops { action: "attachments.search" }`',
+      '(`owner`) and `etn.ops { action: "publications.create" }`/`"publications.update"` (`section_hierarchy`).',
+      'Not applicable by nature (and therefore not promised): the activity log (`events` profile — its',
+      'operands are event fields, there is no thought hierarchy), the map link-type filter (an edge DISPLAY',
+      'filter, not a thought selection), manual map selections (an explicit id set), `.etnx` (carries data,',
+      'not selection definitions; only the publication `section_hierarchy` column is transferred),',
+      '`etn.thoughts.subgraph`/`neighbors` and list tools (their own `link_filter`/projections).',
       '',
       '### The "chronicle" profile (diary entries)',
       '`POST /chronicle/query` and `etn.chronicle.query` accept an `ast` body of the `chronicle` profile —',
@@ -2216,7 +2601,7 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
       '- `record_author` — `eq/ne/in/not_in`;',
       '- `record_editor` — `eq/ne/in/not_in`;',
       '- `record_tasks` — `eq/ne/is_empty/not_empty` (the entry HAS task lines: `task_rows.is_task = 1` of its `body_md`; a nested checklist item is `is_task = 0` and does not count — `eq true`/`not_empty` = "has tasks", `eq false`/`is_empty` = "no tasks");',
-      '- `targets` — `in/not_in/all_of/in_hierarchy/not_in_hierarchy/is_empty/not_empty` (a LIST of target thoughts or a sub-selection of THOUGHTS (the `thoughts` profile); `in_hierarchy`/`not_in_hierarchy` — the selected targets and their structural descendants; `is_empty`/`not_empty` — an explicit selection of entries without targets / with targets): an entry passes if it is attached to a target thought OR to a link whose end ∈ the set ("at least one target" — `in`; `all_of` — "all targets"; an entry without targets does not pass). The flat `link_scope != "both"` and `link_type_ids` are not expressible in AST — an explicit refusal (`VALIDATION_ERROR`), not a silent substitution with `both`.',
+      '- `targets` — `in/not_in/all_of/in_hierarchy/not_in_hierarchy/is_empty/not_empty` (a LIST of target thoughts or a sub-selection of THOUGHTS (the `thoughts` profile); `in_hierarchy`/`not_in_hierarchy` — the selected targets and their descendants over the edges of the leaf `mode` (`mode`/`link_types` work here too); `is_empty`/`not_empty` — an explicit selection of entries without targets / with targets): an entry passes if it is attached to a target thought OR to a link whose end ∈ the set ("at least one target" — `in`; `all_of` — "all targets"; an entry without targets does not pass). The flat `link_scope != "both"` and `link_type_ids` are not expressible in AST — an explicit refusal (`VALIDATION_ERROR`), not a silent substitution with `both`.',
       '',
       '### Sorting',
       'A separate root field (not a node): `"sort": [{ "key": "title", "order": "asc" }]` — multi-level,',
@@ -2259,6 +2644,18 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
       '{ "version": 1, "filter": { "entity": { "kind": "parents" }, "operator": "in",',
       '  "value": { "query": { "entity": { "kind": "property", "property": "Опубликована" },',
       '  "operator": "eq", "value": true }, "operator": "in" } } }',
+      '```',
+      'The "in hierarchy" over a set of link types (the section parts under a book — the chosen',
+      'link type plus untyped structural edges):',
+      '```json',
+      '{ "version": 1, "filter": { "entity": { "kind": "parents" }, "operator": "in_hierarchy",',
+      '  "value": ["<id книги>"], "mode": "link_types",',
+      '  "link_types": { "type_ids": ["<id типа Входит в книгу>"], "include_untyped": true } } }',
+      '```',
+      'All live edges, typed and structural (the same as `mode: "all_links"`):',
+      '```json',
+      '{ "version": 1, "filter": { "entity": { "kind": "parents" }, "operator": "in_hierarchy",',
+      '  "value": ["<id книги>"], "mode": "link_types", "link_types": { "all": true } } }',
       '```',
     ].join('\n'),
   },
@@ -2307,6 +2704,10 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
       '- `entity_id` — `eq/ne` (a specific id) OR `in/not_in/all_of` with a sub-selection of THOUGHTS as the value (`{ "query": <node>, "operator": "in" | "not_in" | "all_in" }`) — "by entity equals OR by a thought sub-selection";',
       '- `user` — `eq/ne/in/not_in` (the event author).',
       '',
+      'The hierarchy parameters `mode`/`link_types` do NOT apply to the `events` profile: its operands are',
+      'event fields, and there is no thought hierarchy to walk (the mode and the list of places it works —',
+      '`etn.guide { topic: "thoughts.query" }`, "Hierarchy modes").',
+      '',
       '## Pagination and sorting',
       '',
       `- \`limit\` — the page size, 1…${ACTIVITY_LIMIT_MAX} (default ${ACTIVITY_LIMIT_DEFAULT});`,
@@ -2324,7 +2725,7 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
     // Ошибка f15f389e (круг 1): семантика `text` в replace_section и
     // распознавание секций не влезают в бюджет `tools/list` — детали в теме.
     topic: 'comments.edit',
-    when: 'sectional comment editing: section addressing, the heading in `text` and the intro block, ops, error codes',
+    when: 'sectional comment editing: section addressing, the heading in `text` and the intro block, byte-equality boundaries and normalizations, ops, error codes',
     body_md: [
       '# comments.edit — edit a comment by parts',
       '',
@@ -2337,17 +2738,31 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
       '## Sections and addressing',
       '',
       '- `section` — the markdown heading text WITHOUT hashes (`Behavior`, not `## Behavior`);',
-      '  the heading is copied verbatim, including inline code in backticks. With hashes — `NOT_FOUND`.',
+      '  pass it exactly as `etn.comments.get` prints it, including inline code in backticks.',
+      '  With hashes — `NOT_FOUND`.',
       '- Headings are recognized by markdown-it — exactly what is rendered as top-level `<h1>`…`<h6>`:',
       '  ATX `#`…`######` (0–3 leading spaces; closing hashes `## X ##` give the name',
       '  `X`) and setext (a text line underlined with `===`/`---`).',
-      '- Reassembly (`replace_section`/`delete_section`): ATX — without closing hashes,',
-      '  a single-line setext → ATX, a multi-line one is preserved (ATX cannot express it).',
+      '- Reassembly (`replace_section`/`delete_section`) changes the body bytes only by the rules',
+      '  listed under "Byte equality: what is normalized" below.',
+      '  Section separators are NOT invented: an empty line between a body and the next heading',
+      '  exists only if the body itself has it (bug b57a2267).',
+      '- Leading empty (blank/whitespace) lines of the document are kept — neither dropped nor',
+      '  invented — except for the global blank-run collapse below; their line endings follow the',
+      '  document style like the whole body, so in a mixed document a leading `\\n` line is printed',
+      '  as `\\r\\n`: `"\\n## A\\r\\nbody\\r\\n"` + `replace_section` of A with `"body\\r\\n"` →',
+      '  `"\\r\\n## A\\r\\nbody\\r\\n"` (bug b57a2267, rounds 2–5). A document starting with empty',
+      '  lines still starts with them after `replace_section`/`delete_section` of other sections.',
+      '  While the document has a real section they are NOT addressable and are absent from',
+      '  `sections[]`; after the only section is deleted, a whitespace-only residue becomes an',
+      '  empty-named virtual section (`sections[]: [""]`, addressable via `section: " "`)',
+      '  (bug b57a2267, rounds 2–5). The trailing empty lines are the last section\'s body.',
       '- Code blocks do not give sections in any container: fenced (` ``` ` / `~~~`, including',
       '  ones opened in a list item or a quote) and indented (4+ spaces). A heading inside',
       '  a list/quote belongs to the container and is not a document section.',
       '- Text without a single heading — one virtual section: its name is the first non-empty line',
-      '  (trimmed to 255 characters for addressing; the text itself is not changed on edit).',
+      '  (trimmed to 255 characters in `sections[]`; BOTH the trimmed name and the full line are',
+      '  accepted as an address — bug 1d0504aa; the text itself is not changed on edit).',
       '- A non-empty intro paragraph before the first heading — also a virtual section (bug a39046d9):',
       '  it is visible in `sections[]`, addressable, and editing other sections does not touch it.',
       '- A repeat of a heading of the same level in the resulting body — `VALIDATION_ERROR` (checked after',
@@ -2356,6 +2771,22 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
       '## replace_section: what is replaced',
       '',
       'Only the BODY of the addressed section is replaced; its heading and level are preserved.',
+      'In the source the body is everything after the heading line, including empty lines right',
+      'after the heading AND the empty line before the next heading (if any). `text` becomes the',
+      'new body: it is kept unchanged EXCEPT for the normalizations listed under "Byte equality" —',
+      'a leading empty line is kept, a trailing empty line is kept, and with no trailing empty',
+      'line the next heading follows immediately (bug b57a2267). Therefore a byte-compared',
+      'artifact (generator output) round-trips only when `text` is the exact body: read it from',
+      'the comment including the trailing empty line of the section and pass it unchanged.',
+      '`## Heading` + empty line + table survives a replacement with the same text byte for byte,',
+      'while a section without an empty line between its body and the next heading does not gain',
+      'one (bug dff59afa).',
+      'Leading empty lines of the DOCUMENT belong to no real section: they survive a',
+      '`replace_section`/`delete_section` of a real section, except for the normalizations',
+      'listed under "Byte equality" — in particular their line endings follow the document',
+      'style (bug b57a2267, rounds 2–5). The intro paragraph before the first heading (virtual',
+      'section) includes the empty lines around it — replacing it replaces them too, and `text`',
+      'defines the new body (kept unchanged except for the same normalizations).',
       'A heading at the start of `text` is optional (bug f15f389e):',
       '',
       '- the same text as the addressed heading (the level is ignored) — an echo; the line',
@@ -2366,9 +2797,63 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
       '',
       '## append / prepend / delete_section',
       '',
-      '- `append` / `prepend` add text to the body as a whole; between blocks — one empty line.',
+      '- `append` / `prepend` add text to the body as a whole; between blocks — exactly one empty',
+      '  line, whatever leading/trailing empty lines the body or `text` have. `prepend` inserts',
+      '  before the document through that single separator and absorbs the leading',
+      '  empty lines of the document — lines holding nothing but a line terminator: endings are',
+      '  normalized before the join, so a leading `\\r\\n` line (or a bare-`\\r` one) is absorbed',
+      '  exactly like a `\\n` one — `"\\r\\n## A\\r\\nbody\\r\\n"` + prepend `"intro"` →',
+      '  `"intro\\r\\n\\r\\n## A\\r\\nbody\\r\\n"`; a whitespace-only line (spaces/tabs) is not empty',
+      '  and stays: `"\\t\\n## A\\nbody\\n"` + prepend `"intro"` → `"intro\\n\\n\\t\\n## A\\nbody\\n"`',
+      '  (bug b57a2267, rounds 2–4).',
       '- `delete_section` deletes the section: the heading and the body up to the next heading. Deleting',
-      '  the only section leaves an empty body; the comment record is preserved.',
+      '  the only section leaves an empty body; one trailing empty line at the end of the document is',
+      '  dropped, so `""` remains for one leading blank line, `"\\n"` for two and `"\\n\\n"` for three,',
+      '  `"\\r"` for two leading CR lines; a whitespace-only leading line is not empty and stays `"  "`.',
+      '  The comment record is preserved; the remaining text is kept unchanged except for the',
+      '  normalizations listed under "Byte equality".',
+      '- Sections are flat: `### Sub` is a separate section, so `text` of its parent must stop',
+      '  before it. Passing the subsection again duplicates the heading — `VALIDATION_ERROR`.',
+      '',
+      '## Byte equality: what is normalized',
+      '',
+      'A replacement with the exact body text is byte-identical only for canonical formatting.',
+      'The rules below change bytes of the WHOLE resulting body (bug b57a2267); everything outside',
+      'them is preserved unchanged. Every "kept unchanged"/"survives" claim in this topic means',
+      '"except for this list":',
+      '',
+      '- runs of two or more empty lines collapse to one blank line (`\\n{3,}` → `\\n\\n`) GLOBALLY,',
+      '  including fenced and indented code blocks — the save contract of `editComment`;',
+      '- every section heading is reprinted in canonical form by the reassembling ops',
+      '  (`replace_section`/`delete_section`): ATX `#…` + space + text, with leading 0–3 spaces',
+      '  and closing hashes dropped; a single-line setext → ATX (`Title` above `---` becomes',
+      '  `## Title`); a multi-line setext stays setext with the underline `=`/`-` repeated',
+      '  max(3, longest heading line) times; `append`/`prepend` do not reassemble the body, so',
+      '  heading forms (setext included) are left as they are (bug b57a2267);',
+      '- line endings: the whole body is recoded to the document style — a CRLF document stays',
+      '  CRLF, a bare-CR document stays CR, otherwise LF; a mixed document goes to its PREDOMINANT',
+      '  style (the majority of lines; on a tie CRLF > CR > LF), so the smaller part is recoded;',
+      '  inserted `text` is always recoded to the document style — CRLF/CR in `text` never',
+      '  introduces mixed endings (bug b57a2267, rounds 2–3);',
+      '- leading empty lines of the document are neither dropped nor invented (only the blank-run',
+      '  collapse applies): they survive `replace_section`/`delete_section` of a real section, are',
+      '  printed in the document style (a leading `\\n` line of a CRLF-dominant mixed document is',
+      '  printed as `\\r\\n`), and are not addressable while a real section exists (after deleting',
+      '  the only section a whitespace-only residue is an empty-named virtual section); trailing',
+      '  empty lines belong to the last section\'s body (bug b57a2267, rounds 2–5);',
+      '- section separators are neither invented nor removed: blocks are joined with one `\\n`, and',
+      '  an empty line before the next heading is printed only if it is in the body/`text`;',
+      '- `append`/`prepend` join their block to the body through exactly one empty line (see above);',
+      '- `replace_section` drops an echoing heading in `text` — not only at its start but also',
+      '  after an intro paragraph: the first top-level heading after the leading empty lines is',
+      '  compared with the addressed heading (same text, level ignored) and, on a match, its',
+      '  heading lines are removed; intro text before it is kept and the heading is printed once,',
+      '  in canonical form;',
+      '- `delete_section` reassembles the rest line-wise and does not re-terminate it: deleting the',
+      '  only section leaves `""`, and a residue of leading empty lines loses the final line break —',
+      '  `""` for one such line, `"\\n"` for two, `"\\n\\n"` for three, `"\\r"` for two CR ones;',
+      '- a virtual section heading (first non-empty line / intro paragraph) is addressing only —',
+      '  no `#` is added and the text is not changed by addressing it.',
       '',
       '## Errors',
       '',
@@ -2433,7 +2918,7 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
     // `etn.guide { topic: "how_to_write_batch" }` падал VALIDATION_ERROR. Текст
     // общий с одноимённым промптом (`how-to.ts`), чтобы не расходились.
     topic: 'how_to_write_batch',
-    when: 'step-by-step batch write instruction for `etn.thoughts.write`: sections, `ref`/`target_ref`, `on_duplicate`, limits, migration from the absorbed tools',
+    when: 'step-by-step batch write instruction for `etn.thoughts.write`: sections, `ref` in link property values, ADD/`properties_remove`/`properties_replace`, `on_duplicate`, limits, migration from the absorbed tools',
     body_md: writeBatchHowToText('<network_id>'),
   },
   {
@@ -2639,6 +3124,15 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
       '  a list of link property ids: the comments of their targets become the section text (the order — as in',
       '  the recipe). `extra_properties` — the "additional materials" block (it does not intersect with',
       '  `text_sources`). An empty text recipe is allowed — the section consists of a single preface.',
+      '- **Section hierarchy** `section_hierarchy` — which links build the section tree:',
+      '  `null`/`{ mode: "structural" }` (default) — untyped structural links; `{ mode: "all_links" }` — any',
+      '  live links; `{ mode: "link_types", link_types: { type_ids, include_untyped } }` or',
+      '  `{ mode: "link_types", link_types: { all: true } }` — the selected link types (subtypes are expanded',
+      '  at assembly) plus optionally untyped links.',
+      '  The form is validated on write (a deleted link type → `VALIDATION_ERROR` with',
+      '  `reason: "filter_entity_deleted"`); at assembly missing types are skipped with the warning',
+      '  `section_hierarchy_type_missing: <ids>`, an empty effective set gives `section_hierarchy_empty` and a',
+      '  tree without parent edges (no silent fallback to structural links).',
       '- **Numbering** `numbering_from`/`numbering_to` — the range of levels that are numbered;',
       '  `numbering_from` is not greater than `numbering_to`.',
       '- **Lifecycle** as for thoughts: `active` (an inactive one is hidden from the default list,',
@@ -2647,6 +3141,21 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
       '  "Publication" type and by unmarked changes in live layers; in a working layer — only `trash`.',
       '  A pre-check of blocks without deletion — `deletionCheck`',
       '  (REST `GET /publications/{id}/deletion-check`); for a shelf — `shelves.deletionCheck`.',
+      '',
+      '## Section hierarchy setting',
+      '`section_hierarchy` takes the SAME object as the AST leaf `mode`/`link_types` (see',
+      '`etn.guide { topic: "thoughts.query" }`, "Hierarchy modes"); an empty set is rejected on write.',
+      'Examples for `publications.create`/`update`:',
+      '```json',
+      '{ "mode": "link_types",',
+      '  "link_types": { "type_ids": ["<id типа Входит в книгу>"], "include_untyped": true } }',
+      '```',
+      '```json',
+      '{ "mode": "link_types", "link_types": { "all": true } }',
+      '```',
+      '```json',
+      '{ "mode": "all_links" }',
+      '```',
       '',
       '## Assembly and order',
       '- `assembly` is paginated by ROOT sections: `page` (1-based), the page size',
@@ -2709,6 +3218,46 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
       '- `shelves.trash`/`shelves.restore` — a reversible mark/restore.',
       '- `shelves.delete` — physical deletion (purge) only in the base; the membership goes in cascade,',
       '  publications stay live. The pre-check — `shelves.deletionCheck`.',
+    ].join('\n'),
+  },
+  {
+    topic: 'types.list',
+    when: 'type catalogue and property showcase details: scope properties rows, max_chars semantics for catalogues vs the final MCP text, has_more/next_offset, the get record fields',
+    body_md: [
+      '# types.list / types.get — catalogues and the property showcase',
+      '',
+      '## Catalogue parameters and records',
+      '- `keywords` — §6.10 over type names (thoughts — `name`; links — both sides) BEFORE',
+      '  `limit`/`offset`.',
+      '- Catalogue record: hierarchy (`parent_id`/`is_root`), AI description, effective properties',
+      '  (`key`, `value_type`, `required`, `config`, `default_value`, `property_id`), `views[]`; texts',
+      '  with expanded transclusions.',
+      '- `compact: true` — only `id`, names, `parent_id`, `is_root`, `usage_count` (with `in_subtree_of`).',
+      '- `limit`/`offset` (1..500 / ≥0) paginate each catalogue separately;',
+      '  `in_subtree_of`(+`max_depth`) — subtree types.',
+      '',
+      '## `max_chars` semantics',
+      '- Type catalogues (no `scope` / `thoughts` / `links` / `all`): a soft cap on the',
+      '  COMPACT JSON payload BEFORE `meta` and pretty-printing (legacy semantics, 0.7.4).',
+      '  `meta.original_chars`/`final_chars` are compact-JSON lengths — the actual MCP text',
+      '  (pretty JSON, `runTool`) is larger.',
+      '- Property showcase (`scope: "properties"`, 0.17.2): the cap applies to the FINAL MCP',
+      '  text — `JSON.stringify(payload, null, 2)` INCLUDING `meta`. `meta.final_chars`',
+      '  equals that text length. The shrinker first shortens `description` to 200 chars,',
+      '  then drops rows from the tail (`reason: max_chars_preview` / `max_chars_items`).',
+      '',
+      '## Pagination',
+      '- `has_more: true` — a tail is undelivered: a page (`limit`/`offset`) or `max_chars`.',
+      '- `next_offset: null` — everything filtered was returned; `has_more: true` with the',
+      '  same `next_offset` — the page did not fit `max_chars`; raise the budget or narrow',
+      '  the scope.',
+      '',
+      '## `etn.types.get` record',
+      'The catalogue record has the `etn.types.list` shape: transclusions expanded in',
+      '`description`/`comment_template_md`, sanitized `icon`, effective properties, `views[]`,',
+      '`structural_properties_note` — without `usage_count` (no subtree). With',
+      '`scope: "properties"` the result is the flat property card',
+      '(`id`, `name`, `value_type`, `name_forward`, `name_reverse`, `symmetric`, `description`, `config`).',
     ].join('\n'),
   },
 ];

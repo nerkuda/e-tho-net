@@ -1,0 +1,211 @@
+{
+  "name": "d15dfc1a-menu-scroll",
+  "description": "GUI-сценарий ошибки d15dfc1a: длинное контекстное меню поля комментария. Меню искусственно удлиняется инъекцией CSS (высокие строки), чтобы превзойти окно. Проверки: (1) меню ограничено окном по высоте и прокручивается (overflow-y auto, scrollHeight > clientHeight); (2) нижние пункты достижимы прокруткой; (3) клавиатура подводит подсвеченный пункт в видимую область; (4) подменю ограничено окном и прокручивается; (5) прокрутка корня закрывает подменю, и строка под неподвижным указателем подменю не пересобирает до первого движения мыши; (6) фокус не теряется — поле остаётся в правке после прокруток. Признаки — классы, data-* и геометрия, без текстов интерфейса.",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "map-cloud-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "open-thought",
+      "click": ".canvas .cloud[data-id=\"{{thoughtId}}\"]"
+    },
+    {
+      "name": "comment-field-mounted",
+      "timeout": 40000,
+      "waitFor": "(() => { const field = document.querySelector('[data-etn-comment-field]'); return field !== null && field.closest('.hidden') === null; })()"
+    },
+    {
+      "name": "editor-settled",
+      "probe": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); await sleep(1200); return { settled: true }; })()",
+      "expect": {
+        "settled": true
+      }
+    },
+    {
+      "name": "enter-comment-edit",
+      "eval": "(() => { const field = document.querySelector('[data-etn-comment-field]'); if (field === null) throw new Error('нет поля комментария'); const view = field.querySelector('.md-field-view') ?? field; view.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "comment-editing",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-etn-comment-field].md-field--editing') !== null || document.querySelector('.md-field--editing [data-etn-comment-field]') !== null"
+    },
+    {
+      "name": "editor-focused",
+      "expect": true,
+      "probe": "(() => { const a = document.activeElement; return a !== null && a.closest !== undefined && a.closest('.md-field--editing') !== null; })()"
+    },
+    {
+      "name": "inject-tall-menu",
+      "eval": "(() => { const style = document.createElement('style'); style.id = 'probe-tall-menu'; style.textContent = '.menu-item { padding-top: 22px !important; padding-bottom: 22px !important; }'; document.head.append(style); return true; })()"
+    },
+    {
+      "name": "open-comment-menu",
+      "probe": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const target = document.querySelector('.md-field--editing .cm-content') ?? document.querySelector('[data-etn-comment-field]'); if (target === null) return { error: 'no-editor' }; target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 140, clientY: 140 })); for (let i = 0; i < 80 && document.querySelector('.menu') === null; i += 1) await sleep(25); return document.querySelector('.menu') !== null ? 'ok' : 'no-menu'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "menu-limited-and-scrollable",
+      "probe": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); await sleep(120); const menu = document.querySelector('.menu'); if (menu === null) return { error: 'no-menu' }; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); const rect = menu.getBoundingClientRect(); const style = getComputedStyle(menu); const rows = [...menu.querySelectorAll('.menu-item')]; return { insideViewport: rect.top >= -0.5 && rect.bottom <= window.innerHeight + 0.5, limited: style.maxHeight !== 'none' && style.maxHeight !== '', overflowAuto: style.overflowY === 'auto', scrollable: menu.scrollHeight > menu.clientHeight, manyRows: rows.length >= 20 }; })()",
+      "expect": {
+        "insideViewport": true,
+        "limited": true,
+        "overflowAuto": true,
+        "scrollable": true,
+        "manyRows": true
+      }
+    },
+    {
+      "name": "scroll-to-bottom",
+      "eval": "(() => { const menu = document.querySelector('.menu'); if (menu === null) throw new Error('нет меню'); menu.scrollTop = menu.scrollHeight; return menu.scrollTop; })()"
+    },
+    {
+      "name": "editing-after-scroll",
+      "probe": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); await sleep(80); const a = document.activeElement; return { editing: document.querySelector('.md-field--editing') !== null, inEditor: a !== null && a.closest !== undefined && a.closest('.md-field--editing') !== null }; })()",
+      "expect": {
+        "editing": true,
+        "inEditor": true
+      }
+    },
+    {
+      "name": "bottom-rows-reachable",
+      "probe": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); await sleep(80); const menu = document.querySelector('.menu'); if (menu === null) return { error: 'no-menu' }; const rect = menu.getBoundingClientRect(); const rows = [...menu.querySelectorAll('.menu-item')]; const last = rows[rows.length - 1]; const lastRect = last.getBoundingClientRect(); return { scrolled: menu.scrollTop > 0, lastVisible: lastRect.top >= rect.top - 0.5 && lastRect.bottom <= rect.bottom + 0.5 }; })()",
+      "expect": {
+        "scrolled": true,
+        "lastVisible": true
+      }
+    },
+    {
+      "name": "keyboard-down",
+      "key": {
+        "key": "ArrowDown",
+        "code": "ArrowDown",
+        "keyCode": 40
+      }
+    },
+    {
+      "name": "keyboard-selected-visible",
+      "probe": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); await sleep(80); const menu = document.querySelector('.menu'); if (menu === null) return { error: 'no-menu' }; const rect = menu.getBoundingClientRect(); const rows = [...menu.querySelectorAll('.menu-item')]; const index = rows.findIndex((row) => row.getAttribute('aria-selected') === 'true'); const row = rows[index]; const rowRect = row === null ? null : row.getBoundingClientRect(); return { index, visible: rowRect !== null && rowRect.top >= rect.top - 0.5 && rowRect.bottom <= rect.bottom + 0.5 }; })()",
+      "expect": {
+        "index": 1,
+        "visible": true
+      }
+    },
+    {
+      "name": "open-submenu-after-pointer-move",
+      "probe": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const menu = document.querySelector('.menu'); if (menu === null) return { error: 'no-menu' }; menu.scrollTop = 0; await sleep(150); menu.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 150, clientY: 150 })); const parent = menu.querySelector(':scope > .menu-item[data-has-submenu=\"1\"]'); if (parent === null) return { error: 'no-submenu-parent' }; parent.dispatchEvent(new MouseEvent('mouseenter')); for (let i = 0; i < 40 && menu.querySelector(':scope > .menu-sub') === null; i += 1) await sleep(25); const sub = menu.querySelector(':scope > .menu-sub'); if (sub === null) return { error: 'no-submenu' }; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); const cs = getComputedStyle(sub); const r = sub.getBoundingClientRect(); return { hasRows: sub.querySelectorAll(':scope > .menu-item').length > 0, insideViewport: r.top >= -0.5 && r.bottom <= window.innerHeight + 0.5, limited: cs.maxHeight !== 'none' && cs.maxHeight !== '', overflowAuto: cs.overflowY === 'auto' }; })()",
+      "expect": {
+        "hasRows": true,
+        "insideViewport": true,
+        "limited": true,
+        "overflowAuto": true
+      }
+    },
+    {
+      "name": "scroll-root-closes-submenu",
+      "probe": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const menu = document.querySelector('.menu'); if (menu === null) return { error: 'no-menu' }; menu.scrollTop = 80; for (let i = 0; i < 40 && menu.querySelector(':scope > .menu-sub') !== null; i += 1) await sleep(25); return { submenuClosed: menu.querySelector(':scope > .menu-sub') === null }; })()",
+      "expect": {
+        "submenuClosed": true
+      }
+    },
+    {
+      "name": "submenu-not-rebuilt-without-pointer",
+      "probe": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const menu = document.querySelector('.menu'); if (menu === null) return { error: 'no-menu' }; const parent = menu.querySelector(':scope > .menu-item[data-has-submenu=\"1\"]'); if (parent === null) return { error: 'no-submenu-parent' }; parent.dispatchEvent(new MouseEvent('mouseenter')); await sleep(120); return { submenuRebuilt: menu.querySelector(':scope > .menu-sub') !== null }; })()",
+      "expect": {
+        "submenuRebuilt": false
+      }
+    },
+    {
+      "name": "submenu-reopens-after-pointer",
+      "probe": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const menu = document.querySelector('.menu'); if (menu === null) return { error: 'no-menu' }; const parent = menu.querySelector(':scope > .menu-item[data-has-submenu=\"1\"]'); if (parent === null) return { error: 'no-submenu-parent' }; menu.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 151, clientY: 151 })); parent.dispatchEvent(new MouseEvent('mouseenter')); for (let i = 0; i < 40 && menu.querySelector(':scope > .menu-sub') === null; i += 1) await sleep(25); return { submenuOpen: menu.querySelector(':scope > .menu-sub') !== null }; })()",
+      "expect": {
+        "submenuOpen": true
+      }
+    },
+    {
+      "name": "focus-kept-in-editor",
+      "probe": "(() => { const a = document.activeElement; const editing = document.querySelector('.md-field--editing') ?? document.querySelector('[data-etn-comment-field]'); return { inEditor: a !== null && editing !== null && (a === editing || editing.contains(a)), editing: document.querySelector('.md-field--editing') !== null }; })()",
+      "expect": {
+        "inEditor": true,
+        "editing": true
+      }
+    },
+    {
+      "name": "cleanup",
+      "eval": "(() => { const style = document.getElementById('probe-tall-menu'); if (style !== null) style.remove(); return true; })()"
+    },
+    {
+      "name": "escape-submenu",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "submenu-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.menu-sub') === null"
+    },
+    {
+      "name": "escape-menu",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "menu-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.menu') === null"
+    },
+    {
+      "name": "focus-restored",
+      "expect": true,
+      "probe": "(() => { const a = document.activeElement; return a !== null && a.closest !== undefined && a.closest('.md-field--editing') !== null; })()"
+    }
+  ]
+}

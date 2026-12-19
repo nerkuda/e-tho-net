@@ -47,6 +47,7 @@ const EXPECTED_GUARD_UI = [
   'guard-ui-icons.test.ts',
   'guard-ui-licenses.test.ts',
   'guard-ui-popover.test.ts',
+  'guard-ui-readme-map.test.ts',
   'guard-ui-run.test.ts',
   'guard-ui-slider.test.ts',
   'guard-ui-states.test.ts',

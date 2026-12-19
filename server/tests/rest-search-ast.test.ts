@@ -8,7 +8,10 @@
  *   * `ast` XOR плоские мыслевые параметры → 422 `VALIDATION_ERROR` (схема);
  *   * условие вне профиля `thoughts` → 422 `VALIDATION_ERROR` с диагностикой
  *     (`details.violations`) — сценарий 55f31eee;
- *   * веерный режим `network_ids` несёт `ast` (иначе настройки терялись бы).
+ *   * веерный режим `network_ids` несёт `ast` (иначе настройки терялись бы);
+ *   * плоский `show_inactive: true` — одиночный и веерный запрос: неактуальная
+ *     мысль скрыта по умолчанию и находится с флагом (ошибка c81c89f9), а
+ *     веерный ответ отличим маркерами `networks`/`network_id`.
  */
 
 import assert from 'node:assert/strict';
@@ -83,6 +86,64 @@ describe('REST /search + ast (задача d5e8ddc1)', { skip: !nativeAvailable(
         viaAst.body as { data: { by_names: Array<{ thought_id: string }> } }
       ).data.by_names;
       assert.deepEqual(astNames.map((h) => h.thought_id), [inactive]);
+    } finally {
+      await closeRestContext(ctx);
+    }
+  });
+
+  it('плоский show_inactive: true находит неактуальную — одиночный и веерный запрос (c81c89f9)', async () => {
+    const ctx = await buildRestContext();
+    try {
+      // REST-точка делит доменный компилятор поиска с MCP: явный `show_inactive`
+      // обязан доезжать до него при любом числе сетей, без флага — умолчание.
+      const active = seedThought(ctx, 'Flatshow active visible', { active: 1 });
+      const inactive = seedThought(ctx, 'Flatshow inactive visible', { active: 0 });
+      const ids = (body: unknown): string[] =>
+        (body as { data: { by_names: Array<{ thought_id: string }> } }).data.by_names
+          .map((h) => h.thought_id)
+          .sort();
+      // Маркеры веерного ответа: каталог `networks` и `network_id` в хите
+      // появляются только при слиянии `fanOutSearch`; одиночная ветка их не
+      // отдаёт (контракт `CrossNetworkSearchResponse`).
+      const fanoutMarkers = (body: unknown): { networks?: Array<{ id: string }>; hitNetworkId?: string } => {
+        const data = (body as {
+          data: {
+            networks?: Array<{ id: string }>;
+            by_names: Array<{ thought_id: string; network_id?: string }>;
+          };
+        }).data;
+        return { networks: data.networks, hitNetworkId: data.by_names[0]?.network_id };
+      };
+
+      const targets: Array<{ label: string; params: Record<string, string> }> = [
+        { label: 'одна сеть', params: {} },
+        { label: 'веер', params: { network_ids: ctx.networkId } },
+      ];
+      for (const { label, params } of targets) {
+        const hidden = await search(ctx, { q: 'flatshow', scope: 'names', ...params });
+        assert.equal(hidden.status, 200, JSON.stringify(hidden.body));
+        assert.deepEqual(ids(hidden.body), [active], `${label}: умолчание скрывает неактуальную`);
+
+        const shown = await search(ctx, {
+          q: 'flatshow',
+          scope: 'names',
+          show_inactive: 'true',
+          ...params,
+        });
+        assert.equal(shown.status, 200, JSON.stringify(shown.body));
+        assert.deepEqual(
+          ids(shown.body),
+          [active, inactive].sort(),
+          `${label}: show_inactive=true находит неактуальную`,
+        );
+        if (params.network_ids !== undefined) {
+          // Веерный кейс обязан падать, если маршрут уйдёт в одиночную ветку:
+          // там ни каталога, ни `network_id` в хите нет.
+          const marker = fanoutMarkers(shown.body);
+          assert.deepEqual(marker.networks?.map((n) => n.id), [ctx.networkId], `${label}: каталог networks`);
+          assert.equal(marker.hitNetworkId, ctx.networkId, `${label}: network_id в хите`);
+        }
+      }
     } finally {
       await closeRestContext(ctx);
     }

@@ -308,6 +308,8 @@
     },
 
     { "name": "open-activity", "click": "button.view-tab[title=\"События\"]" },
+    { "name": "show-activity-filters", "eval": "(() => { const host = document.querySelector('.activity'); if (!host || !host.classList.contains('fp-hidden')) return 'already-shown'; const tgl = host.querySelector('.fp-toggle'); if (!tgl) return 'no-toggle'; tgl.click(); return 'ok'; })()" },
+    { "name": "activity-filters-shown", "timeout": 10000, "waitFor": "document.querySelector('.activity-filter .ft-add-condition')?.getBoundingClientRect().width > 0" },
     { "name": "activity-editor", "timeout": 15000, "waitFor": "document.querySelector('.activity-filter .fe .ff-name__input') !== null" },
     {
       "name": "activity-view-visible",
@@ -330,6 +332,7 @@
       "expect": true
     },
 
+    { "name": "activity-hover-filter-tree", "hover": ".activity-filter .ft" },
     { "name": "activity-add-period-row", "click": ".activity-filter .ft-add-condition" },
     { "name": "activity-row-appeared", "waitFor": "document.querySelectorAll('.activity-filter .ft-row').length === 1" },
     { "name": "activity-open-operand", "click": ".activity-filter .ft-row[data-path=\"0\"] .ft-row__what" },

@@ -108,6 +108,15 @@ import {
 import { iconButton, uiButton } from '../../lib/ui/button.js';
 import { commentShell } from '../../lib/ui/comment.js';
 import { bindWikiCreateContext } from '../../lib/wiki-create-context.js';
+import { foreignCommentLockBlocks, type CommentLockTarget } from '../../lib/lock-guard.js';
+import {
+  attachThoughtsToRecord,
+  registerRecordAttachRefresh,
+} from '../../lib/record-attach.js';
+import {
+  selectViewTextRange,
+  viewSelectionTextRange,
+} from '../../lib/view-text-selection.js';
 import { operationError } from '../../lib/ui/messages.js';
 import { reconcileKeyed } from '../../lib/ui/keyed-list.js';
 import { splitterElement, wireSplitter, type SplitterPlan } from '../../lib/ui/splitter.js';
@@ -1125,6 +1134,10 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
 
   // Лента — запрос слоя: подписка на инвалидации ключа `chronicle-feed` (G3).
   bindChronicleFeed();
+  // Привязка мысли к записи — общая операция нижнего слоя
+  // (`lib/record-attach.ts`): экран даёт ей свежий DOM ленты, если она
+  // смонтирована (0.17.2, задача c410ab3c, круг 2).
+  registerRecordAttachRefresh(refreshFeedAndCalendar);
 
   wireChronicleApplyShortcut(hostEl);
   registerDropActions({
@@ -1207,6 +1220,12 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
     trashUnsub();
     feedNav?.destroy();
     feedNav = null;
+    // Привязка мысли к записи больше не зовёт обновление ленты этого экрана
+    // (0.17.2, задача `c410ab3c`, микрокруг 2): снимаем регистрацию и отпускаем
+    // узел списка — иначе вкладка редактора дёргала бы запрос ленты и рисовала
+    // в отсоединённый DOM.
+    registerRecordAttachRefresh(null);
+    feedList = null;
     tasksPanel?.destroy();
     tasksPanel = null;
     // Календарь снимает каретку сетки дней и её регистрацию (fd6aa128).
@@ -2076,6 +2095,16 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
   let bodyLoaded = false;
   let bodyDraft = '';
   /**
+   * Markdown последнего успешного коммита (или построения) поля — к нему
+   * возвращает черновик `Esc` (ошибка `1d696c75`, тот же класс, что `7e669fe4`).
+   * Поле по `Esc` откатывается только визуально: `commitOrRevert` делает
+   * `editor.setValue(currentMd, true)` (`silent` — `onInput` не приходит) и
+   * зовёт `onCancel`, поэтому без явного восстановления `bodyDraft` оставался с
+   * отменённым текстом — а он уходит в `md:` при ПЕРЕсборке поля (образец —
+   * `committedMd` в `screens/settings.ts`).
+   */
+  let committedMd = '';
+  /**
    * Последний известный СЕРВЕРНЫЙ `body_md` — база сравнения «пользователь
    * ничего не набрал поверх» при синхронизации открытой правки.
    */
@@ -2083,6 +2112,13 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
   /** Версия записи, для которой черновик уже сверен с источником. */
   let knownVersion = row.version;
   let widget: HTMLElement | null = null;
+  /**
+   * Догрузка `body_md` и создание поля — ОДИН промис на карточку (0.17.2,
+   * задача `c410ab3c`, микрокруг 2): два быстрых contextmenu/двойных клика во
+   * время догрузки ждут ту же загрузку, а не шлют второй GET и не создают
+   * второе поле. Неудача кеш не держит — повторный вход пробует снова.
+   */
+  let widgetLoad: Promise<HTMLElement | null> | null = null;
   let title: RecordTitleHandle | null = null;
 
   /**
@@ -2152,6 +2188,9 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
         row.snippet = recordTitleFromBody(md);
         bodyDraft = md;
         serverMd = md;
+        // Запись чекбокса задачи — коммит тела: `Esc` следующей правки
+        // возвращает к нему (ошибка `1d696c75`).
+        committedMd = md;
         bodyLoaded = true;
       },
     }));
@@ -2164,6 +2203,20 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
    */
   const currentOwner = (): { ownerType: 'thought'; ownerId: string } | null =>
     attachmentOwnerForRow(row.targets, currentHomeId());
+
+  /**
+   * Цели записи для проверки чужого захвата (0.17.2, задача `c410ab3c`,
+   * круг 2): сервер запрещает запись комментария при захвате ЛЮБОЙ его цели
+   * (`comment_targets`, ошибка 68be6829), поэтому гейт правки и действий
+   * ПРОСМОТРА спрашивает весь набор чипсов, а не только владельца вложения.
+   * Геттер: привязки могут смениться, пока карточка открыта.
+   */
+  const recordLockTargets = (): CommentLockTarget[] =>
+    row.targets.map((target) =>
+      target.kind === 'thought'
+        ? { owner_type: 'thought', owner_id: target.thought.id }
+        : { owner_type: 'link', owner_id: target.link.id },
+    );
 
   // Просмотр записи — статичный `body_html` БЕЗ поля markdown (`.md-field`),
   // поэтому клик по легаси-ссылке `[[Имя]]` в ленте не находил контекста
@@ -2178,14 +2231,17 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
    * Создать поле markdown тела при первом входе в правку (ленивое создание).
    * Полный `body_md` ленты не несёт — он точечно дочитывается `etn.comments.get`
    * (как и раньше). `null` — загрузка не удалась (сообщение уже показано).
+   * Зовётся только через `ensureWidget` — тот кеширует незавершённую загрузку.
    */
-  const ensureWidget = async (): Promise<HTMLElement | null> => {
+  const loadWidget = async (): Promise<HTMLElement | null> => {
     if (widget !== null) return widget;
     if (!bodyLoaded) {
       try {
         const comment = await etn.comments.get(requireNetworkId(), row.id);
         bodyDraft = comment.body_md;
         serverMd = comment.body_md;
+        // Построение поля: `Esc` первой правки возвращает к этому тексту.
+        committedMd = comment.body_md;
         knownVersion = comment.version;
         row.body_html = comment.body_html;
         row.version = comment.version;
@@ -2241,11 +2297,31 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
               // самой записи (0.12.2, задача e36d23a3, требование d6361b9c) —
               // тем же механизмом, что «+ мысль» (attachToRecord).
               attachCreatedThought: (thoughtId) => attachToRecord(row.id, [thoughtId]),
+              // Запись тела из действий ПРОСМОТРА (0.17.2, задача `c410ab3c`):
+              // только `body_md` с актуальной версией; строку ленты и
+              // заголовок обновляет тот же `applySaved`, что у коммита правки.
+              saveBodyMd: (md) => saveRecordBody(md),
+              // Чекбокс задачи В ПРОСМОТРЕ — ещё один путь коммита `body_md`
+              // (остаток ошибки `1d696c75`): поле обновляет свой снапшот само,
+              // а строка ленты, черновик и точка отката `Esc` обязаны догнать
+              // сохранённый текст. Тот же `applySaved`, что у коммита правки:
+              // снапшот ленты обновляется в одном месте, заголовок — тоже.
+              onTaskSaved: (updated) => applySaved(updated),
             },
           }
         : {}),
+      // Чужой захват любой цели записи — вход в правку не начинается, а пункт
+      // «Создать мысль» недоступен: причина показывается тем же тостом, что у
+      // комментария мысли (ошибка 132c80bd, задача c410ab3c).
+      beforeEdit: () => !foreignCommentLockBlocks(recordLockTargets()),
       onInput: (md) => {
         bodyDraft = md;
+      },
+      // `Esc` отменяет правку ЦЕЛИКОМ (ошибка `1d696c75`, тот же класс, что
+      // `7e669fe4`): поле уже вернулось к сохранённому тексту, черновик обязан
+      // вернуться туда же — он уходит в `md:` при пересборке поля.
+      onCancel: () => {
+        bodyDraft = committedMd;
       },
       onSave: (md) => saveBoth(md),
       onEditChange: (isEdit) => {
@@ -2259,6 +2335,74 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
     shell.setField(widget);
     return widget;
   };
+
+  /**
+   * Ленивое поле тела с защитой от повторной догрузки (0.17.2, задача
+   * `c410ab3c`, микрокруг 2). Пока `loadWidget` не завершилась, повторные
+   * вызовы (второй contextmenu, двойной клик во время загрузки) ждут ТОТ ЖЕ
+   * промис: один GET `etn.comments.get`, одно поле. После неудачи кеш
+   * снимается — следующий вход пробует снова.
+   */
+  const ensureWidget = (): Promise<HTMLElement | null> => {
+    if (widget !== null) return Promise.resolve(widget);
+    if (widgetLoad !== null) return widgetLoad;
+    const loading = loadWidget();
+    widgetLoad = loading;
+    const release = (): void => {
+      if (widgetLoad === loading) widgetLoad = null;
+    };
+    void loading.then(release, release);
+    return loading;
+  };
+
+  /**
+   * Меню ПРОСМОТРА для статичного тела ленты (0.17.2, задача `c410ab3c`,
+   * круг 2). Тело записи в ленте — готовый `body_html`, поля markdown у него
+   * нет, поэтому обработчик меню (`markdown-field.ts`) не срабатывал и
+   * оставалось только нативное меню. По правому клику на непустом выделении
+   * лениво монтируем поле ЭТОЙ записи (`ensureWidget` — штатная дозагрузка
+   * `body_md`), переносим выделение в его просмотр и отдаём событие штатному
+   * обработчику поля: меню и тела команд остаются единственной реализацией
+   * `markdown-field.ts`. Поле создаётся только у записи, где меню вызвали, —
+   * вся лента тяжёлыми полями не обвешивается.
+   */
+  const openViewMenuFromStatic = (event: MouseEvent): void => {
+    if (editing || widget !== null) return;
+    // Меню — только для правого клика по самому телу: иначе выделение в теле
+    // перехватывало бы нативное меню шапки и облачков записи.
+    const target = event.target;
+    if (!(target instanceof Node) || !recordView.contains(target)) return;
+    const selection = viewSelectionTextRange(recordView);
+    if (selection === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const point = { x: event.clientX, y: event.clientY };
+    void ensureWidget().then((created) => {
+      if (created === null) return;
+      const fieldView = created.querySelector<HTMLElement>('.md-field-view');
+      if (fieldView === null) return;
+      const replay = (): void => {
+        if (!selectViewTextRange(fieldView, selection)) return;
+        fieldView.dispatchEvent(
+          new MouseEvent('contextmenu', {
+            bubbles: true,
+            cancelable: true,
+            clientX: point.x,
+            clientY: point.y,
+          }),
+        );
+      };
+      const networkId = store.state.networkId;
+      if (networkId === null) {
+        replay();
+        return;
+      }
+      // Имена ID-форм дорезолвлены в обоих просмотрах: иначе текстовые
+      // смещения выделения разойдутся (пустой span против имени мысли).
+      void resolveWikiLinksInDom(fieldView, networkId).then(replay, replay);
+    });
+  };
+  shell.root.addEventListener('contextmenu', openViewMenuFromStatic);
 
   // Просмотр тела в ленте — готовый серверный `body_html`, собранный из
   // ИСХОДНОГО `body_md`, поэтому ссылка-трансклюзия в нём не развёрнута и блок
@@ -2373,11 +2517,35 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
     row.snippet = recordTitleFromBody(updated.body_md);
     bodyDraft = updated.body_md;
     serverMd = updated.body_md;
+    // Коммит фиксирует текст для отката следующей правки (`Esc`, ошибка
+    // `1d696c75`).
+    committedMd = updated.body_md;
     bodyLoaded = true;
     if (title !== null) {
       title.setContent(updated.title ?? '', derivedTitleLabel(updated.title, updated.body_md));
       refreshDerivedTitle(title, updated.title, updated.body_md);
     }
+  };
+
+  /**
+   * Запись ТОЛЬКО тела записи из действий ПРОСМОТРА (0.17.2, задача
+   * `c410ab3c`): свежая версия, один PATCH `body_md`; заголовок и даты не
+   * трогаются. Возвращает новое тело и HTML для перерисовки поля.
+   */
+  const saveRecordBody = async (
+    md: string,
+  ): Promise<{ body_md: string; body_html: string }> => {
+    const networkId = requireNetworkId();
+    const fresh = await etn.comments.get(networkId, row.id);
+    const updated = await etn.comments.update(
+      networkId,
+      row.id,
+      { body_md: md },
+      fresh.version,
+    );
+    applySaved(updated);
+    invalidateQueries(queryKeys.chronicleFeedAll());
+    return { body_md: updated.body_md, body_html: updated.body_html };
   };
 
   /** Откат ОБОИХ полей к сохранённым значениям (Esc / «Отменить»). */
@@ -2412,6 +2580,9 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
       label: recordTitleLabel(row),
       editHint: t('diary.titleEditHint'),
       placeholder: t('diary.titlePlaceholder'),
+      // Тот же гейт, что у тела: заголовок пишется тем же PATCH записи, поэтому
+      // чужой захват цели запрещает и вход в его правку (задача c410ab3c).
+      beforeEdit: () => !foreignCommentLockBlocks(recordLockTargets()),
       // Единая правка: уход фокуса заголовок↔тело правку не закрывает.
       commitOnBlur: false,
       // Одиночный клик в просмотре сворачивает/разворачивает тело записи.
@@ -2496,6 +2667,8 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
         if (merged === comment.body_md) {
           // В слитом тексте только серверные редакции — поле получает снапшот.
           setMarkdownField(field, comment.body_md, comment.body_html);
+          // Снапшот поля обновился — к нему вернёт `Esc` следующей правки.
+          committedMd = comment.body_md;
           return;
         }
         // В слитом тексте остались набранные строки — это ЧЕРНОВИК: `Ctrl+Enter`
@@ -2877,30 +3050,16 @@ async function recordParentThoughtIds(networkId: string, rowId: string): Promise
   }
 }
 
+/**
+ * Привязать мысли к дневниковой записи — экранный вход общей операции
+ * `lib/record-attach.ts` (требование `d6361b9c`): «+ мысль», перетаскивание
+ * облачка, команды вставки мысли из текста записи и вкладка «Дневник»
+ * редактора идут одним путём. Сеть берётся у экрана; свежий DOM ленты после
+ * локальной мутации заказывает зарегистрированное обновление
+ * (`registerRecordAttachRefresh`).
+ */
 async function attachToRecord(rowId: string, thoughtIds: string[]): Promise<void> {
-  const networkId = requireNetworkId();
-  if (thoughtIds.length === 0) return;
-  try {
-    const fresh = await etn.comments.get(networkId, rowId);
-    // Привязка мысли НЕ меняет позицию записи в ленте: сортировка — только по
-    // дате/времени (требование c6ddc1ea, ревизия 2026-10-09), класс записи в
-    // порядке не участвует. Поэтому прокрутка к записи не требуется.
-    let version = fresh.version;
-    let attached = 0;
-    for (const id of thoughtIds) {
-      if (fresh.targets.some((tg) => tg.owner_type === 'thought' && tg.owner_id === id)) continue;
-      const updated = await etn.comments.addTarget(networkId, rowId, 'thought', id, version);
-      version = updated.version;
-      attached++;
-    }
-    if (attached === 0) notice(t('diary.alreadyAttached'), 'info');
-    // Локальная мутация — через слой: гасим ключ ленты и ДОЖИДАЕМСЯ свежего DOM
-    // (снятый отложенный перезапрос — `refreshFeedAndCalendar`).
-    invalidateQueries(queryKeys.chronicleFeedAll());
-    await refreshFeedAndCalendar();
-  } catch (err) {
-    notice(t('diary.attachFailed', [errText(err)]), 'error');
-  }
+  await attachThoughtsToRecord(requireNetworkId(), rowId, thoughtIds);
 }
 
 // Calendar wiring

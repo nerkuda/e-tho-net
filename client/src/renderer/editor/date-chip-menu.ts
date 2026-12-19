@@ -26,6 +26,7 @@ import {
   WIKI_LINK_DATE_ATTR,
   WIKI_LINK_DATE_CLASS,
   MD_SOURCE_START_ATTR,
+  codeRanges,
   computeLineStarts,
   findDateLinkSpans,
   parseTaskLines,
@@ -43,7 +44,7 @@ import { MENU_SEPARATOR, menuAction, showMenuAt } from '../lib/menu.js';
 import { notice } from '../lib/notice.js';
 import { TABLE_ROW_KEY_ATTR } from '../lib/ui/table.js';
 import { staleTaskRowOf } from '../lib/ui/task-panel.js';
-import { openChronicleDay } from '../screens/chronicle/chronicle.js';
+import { openChronicleDay } from '../lib/chronicle-nav.js';
 import { COMMENT_FIELD_ATTR, commentSourceForField } from './comment-source.js';
 
 /** Сдвиг дат: ровно один из `days`/`months` (как у серверной операции move). */
@@ -87,38 +88,30 @@ function bodyLines(body: string): { start: number; text: string }[] {
   return lines;
 }
 
-/** Ограда блока кода: символ и длина маркера (``` или ~~~). */
-function fenceAt(line: string): { char: string; length: number } | null {
-  const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-  if (marker === null) return null;
-  const fence = marker[1]!;
-  return { char: fence[0]!, length: fence.length };
-}
-
 /**
  * Все date-ссылки `body_md` в порядке документа с адресами строк.
- * Строки внутри ограды блока кода пропускаются: их `[[…]]` — ТЕКСТ примера,
- * а не чип (в `body_html` он не рендерится). Без этого порядковый номер чипа
- * в просмотре разъехался бы с порядком ссылок в `body_md`.
+ * Литеральный код пропускается: его `[[…]]` — ТЕКСТ примера, а не чип (в
+ * `body_html` он не рендерится). Границы кода берутся из `codeRanges` единого
+ * рендерера — из того же разбора markdown-it, что и HTML: фенс на строке
+ * пункта списка/цитаты покрыт вместе с префиксом контейнера, закрывающая
+ * строка с отступом 1–3 в список не открывает, отступный блок и код-спан тоже
+ * литерал. Свой построчный трекер ограды этих границ не видел: терял ссылки
+ * после фенса на строке списка и принимал литерал внутри блока за чип (ошибки
+ * `da79da69`, `780e5614`; правило — сторож `guard-markdown-code-ranges`). Без
+ * этого порядковый номер чипа в просмотре разъехался бы с порядком ссылок в
+ * `body_md`.
  */
 function bodyDateSpans(body: string): DateSpanLocation[] {
+  const code = codeRanges(body);
+  const inCode = (offset: number): boolean =>
+    code.some((range) => offset >= range.start && offset < range.end);
   const out: DateSpanLocation[] = [];
   const lines = bodyLines(body);
-  let fence: { char: string; length: number } | null = null;
   for (let lineNo = 0; lineNo < lines.length; lineNo++) {
     const line = lines[lineNo]!;
-    const marker = fenceAt(line.text);
-    if (fence !== null) {
-      if (marker !== null && marker.char === fence.char && marker.length >= fence.length) {
-        fence = null;
-      }
-      continue;
-    }
-    if (marker !== null) {
-      fence = marker;
-      continue;
-    }
     for (const span of findDateLinkSpans(line.text)) {
+      // Ссылка строки → абсолютное смещение `body_md`: код решается по нему.
+      if (inCode(line.start + span.start)) continue;
       out.push({ lineNo, lineStart: line.start, lineText: line.text, span });
     }
   }

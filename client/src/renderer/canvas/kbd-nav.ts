@@ -11,7 +11,7 @@
  *   virtualized zone to its edge;
  * - `Enter` acts as a single click (open in the editor + halo),
  *   `Ctrl+Enter` focuses the cursor thought;
- * - `Ctrl+Shift+Up`/`Down` move the cursor thought one slot up/down inside its
+ * - `Alt+Left`/`Right` move the cursor thought one slot back/forward inside its
  *   zone — only while that zone is sorted `manual` (same action as the
  *   Ctrl+Shift cloud drag, drag-cloud.ts `reorderZone`);
  * - `Space` — мысль курсорной рамки в выделение (toggle), тот же список, что
@@ -106,6 +106,24 @@ function activeElementLike(): Element | null {
   return doc?.activeElement ?? null;
 }
 
+/**
+ * Оснастка поиска, вмонтированная в контейнер холста (задача 4c1d1fa6, ADR
+ * d5430278), НЕ принадлежит карте: строка поиска и панель результатов —
+ * обычные элементы управления. Клик и фокус в них не снимают фокус на холст,
+ * не кладут контекст карты поверх контекста поля и не активируют каретку
+ * карты — иначе набор в поле поиска уводил бы фокус на облачко, а стрелки
+ * двигали бы каретку карты вместо каретки поля.
+ */
+const SEARCH_CHROME_SELECTOR = '.search-row, .search-panel';
+
+/** Принадлежит ли узел оснастке поиска внутри хоста холста. */
+function insideSearchChrome(node: EventTarget | Element | null | undefined): boolean {
+  if (node == null) return false;
+  const el = node as Element & { closest?: (selector: string) => Element | null };
+  if (typeof el.closest !== 'function') return false;
+  return el.closest(SEARCH_CHROME_SELECTOR) !== null;
+}
+
 /** Клавиатурная команда карты; `true` — событие обработано (см. диспетчер). */
 function handleHostKey(event: KeyboardEvent): boolean {
   if (store.state.activeView !== 'map') return false;
@@ -127,12 +145,6 @@ function handleHostKey(event: KeyboardEvent): boolean {
   if (event.ctrlKey || event.metaKey) {
     if (event.key === 'Enter') {
       focusCursor();
-      return true;
-    }
-    // Перестановка в зоне — Ctrl+Shift+↑/↓ (требование b6d8edc7, ошибка
-    // 6c93e893): Ctrl+Shift+←/→ остаются свободными и порядка не меняют.
-    if (event.shiftKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
-      void reorderCursor(event.key === 'ArrowUp' ? -1 : 1);
       return true;
     }
     return false; // other Ctrl-combos (zoom, search) keep their global handlers
@@ -192,6 +204,9 @@ export function initKbdNav(host: HTMLElement): void {
   enterWatch?.();
   enterWatch = onPanelEnter(() => {
     const active = activeElementLike();
+    // Вход F6 в строку поиска/панель результатов не активирует каретку карты
+    // (задача 4c1d1fa6, ADR d5430278).
+    if (insideSearchChrome(active)) return;
     if (cursorId !== null && active !== null && hostEl !== null && hostEl.contains(active)) {
       caretActive = true;
     }
@@ -204,6 +219,9 @@ export function initKbdNav(host: HTMLElement): void {
   host.tabIndex = 0;
   host.addEventListener('mousedown', (event) => {
     if (event.button !== 0) return;
+    // Оснастка поиска живёт в контейнере холста, но не на карте: клик по ней
+    // не переводит фокус на холст (задача 4c1d1fa6, ADR d5430278).
+    if (insideSearchChrome(event.target)) return;
     event.preventDefault();
     host.focus({ preventScroll: true });
   });
@@ -220,10 +238,19 @@ export function initKbdNav(host: HTMLElement): void {
       // выражен умолчаниями записей реестра, различение — в handleHostKey.
       binding('canvas.focusCursor', handleHostKey),
       binding('canvas.open', handleHostKey),
-      binding('canvas.reorderPrev', handleHostKey),
-      binding('canvas.reorderPrev.meta', handleHostKey),
-      binding('canvas.reorderNext', handleHostKey),
-      binding('canvas.reorderNext.meta', handleHostKey),
+      // Перестановка в зоне — Alt+←/→ из реестра (требование b6d8edc7, решение
+      // заказчика 2026-12-10, задача 921ddb1c): свой обработчик, как у
+      // Space/PgUp/PgDn, — перестановка не разбирает event.key, а Alt+↑/↓ и
+      // Alt+Shift+←/→ не привязаны и порядка не меняют. Прежнее Ctrl+Shift+↑/↓
+      // убрано без алиаса.
+      binding('canvas.reorderPrev', () => {
+        void reorderCursor(-1);
+        return true;
+      }),
+      binding('canvas.reorderNext', () => {
+        void reorderCursor(1);
+        return true;
+      }),
       binding('canvas.up', handleHostKey),
       binding('canvas.down', handleHostKey),
       binding('canvas.left', handleHostKey),
@@ -250,7 +277,10 @@ export function initKbdNav(host: HTMLElement): void {
     ],
   });
   let releaseContext: (() => void) | null = null;
-  const onFocusIn = (): void => {
+  const onFocusIn = (event: FocusEvent): void => {
+    // Фокус в строке поиска или панели результатов — это фокус ПОЛЯ, а не
+    // карты: контекст карты поверх него не кладём (задача 4c1d1fa6).
+    if (insideSearchChrome(event.target)) return;
     releaseContext ??= pushKeyContext(contextId);
   };
   const onFocusOut = (): void => {
@@ -548,9 +578,28 @@ function focusCursor(): void {
   focusFromUi(id);
 }
 
-/** Ctrl+Shift+Up/Down: move the cursor thought one slot inside its zone —
- *  only in the parents/children zones and only while sorted `manual`. */
-async function reorderCursor(delta: -1 | 1): Promise<void> {
+/** Очередь клавиатурных перестановок: шаг не читает порядок, пока
+ *  предыдущая запись не подтверждена (автоповтор, круг 2 задачи 921ddb1c). */
+let reorderQueue: Promise<void> = Promise.resolve();
+
+/** Alt+Left/Right: move the cursor thought one slot inside its zone —
+ *  only in the parents/children zones and only while sorted `manual`.
+ *
+ *  `runStep` — точка подмены для юнит-теста очереди (круг 3 задачи 921ddb1c):
+ *  прод-вызовы идут без него, тест проверяет сериализацию и путь сбоя, не
+ *  завязываясь на DOM и сеть. */
+export function reorderCursor(
+  delta: -1 | 1,
+  runStep: (delta: -1 | 1) => Promise<void> = reorderStep,
+): Promise<void> {
+  const step = reorderQueue.then(() => runStep(delta));
+  // Сбой одного шага не заклинивает очередь: следующий считает порядок заново.
+  reorderQueue = step.catch(() => undefined);
+  return step;
+}
+
+/** Один шаг перестановки; выполняется в хвосте {@link reorderQueue}. */
+async function reorderStep(delta: -1 | 1): Promise<void> {
   const id = cursorId;
   if (id === null) return;
   const zone = cloudEl(id)?.closest<HTMLElement>('.zone') ?? null;

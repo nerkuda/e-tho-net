@@ -42,6 +42,8 @@ import {
   filterProfileOperators,
   filterProfileTokenFamilies,
   filterTreeHasAnyCriteria,
+  filterTreeToAst,
+  filterAstToTree,
   isFilterAstWire,
   parseFilterAstState,
   parseFilterDefinition,
@@ -109,6 +111,9 @@ describe('дерево условий: сборка в wire-AST и чтение 
         { kind: 'property', property_id: 'p2', direction: 'in' },
         'eq',
         { kind: 'scalar', value: 42 },
+        // Черновик режима «в иерархии»: оператор `eq` режим не исполняет —
+        // в wire он не уходит (блокер проверки 2026-12-16), но модель его
+        // хранит: возврат иерархического оператора вернёт условие.
         { labels: { entity: 'Размер', value: '42' }, mode: 'all_links' },
       ),
       leaf(
@@ -154,7 +159,6 @@ describe('дерево условий: сборка в wire-AST и чтение 
           operator: 'eq',
           value: 42,
           labels: { entity: 'Размер', value: '42' },
-          mode: 'all_links',
         },
         {
           entity: { kind: 'parents' },
@@ -177,7 +181,7 @@ describe('дерево условий: сборка в wire-AST и чтение 
     ],
   };
 
-  it('трёхуровневое дерево даёт эталонный AST (операнд/оператор/значение/labels/mode + сортировка)', () => {
+  it('трёхуровневое дерево даёт эталонный AST (операнд/оператор/значение/labels; черновик режима не пишется)', () => {
     const ast = buildFilterAst(
       treeState(tree, [
         { key: 'title', order: 'asc' },
@@ -857,6 +861,15 @@ describe('модель дерева: глубокий клон для Shift-ко
         kind: 'list',
         items: [{ token: '$monthStart' }, { token: '$monthEnd' }],
       }, { mode: 'structural' }),
+      leaf(
+        { kind: 'parents' },
+        'in_hierarchy',
+        { kind: 'list', items: ['t-root'] },
+        {
+          mode: 'link_types',
+          link_types: { type_ids: ['lt-includes', 'lt-related'], include_untyped: true },
+        },
+      ),
     ]);
 
     const copy = filterTreeCloneNode(original) as FilterTreeGroup;
@@ -899,6 +912,26 @@ describe('модель дерева: глубокий клон для Shift-ко
     if (originalParent.value.kind === 'subquery' && originalParent.value.node.kind === 'group') {
       assert.equal(originalParent.value.node.children.length, 1, 'под-выборка независима');
     }
+    // Набор типов связей третьего режима — часть листа (98d81a46): Shift-копия
+    // его переносит и не делит массив с оригиналом.
+    const originalHierarchy = (original.children[2] as FilterTreeLeaf);
+    const copyHierarchy = (copy.children[2] as FilterTreeLeaf);
+    assert.deepEqual(copyHierarchy.link_types, originalHierarchy.link_types, 'набор типов скопирован');
+    assert.notEqual(copyHierarchy.link_types, originalHierarchy.link_types, 'объект набора — новый');
+    if (
+      copyHierarchy.link_types !== undefined &&
+      !('all' in copyHierarchy.link_types) &&
+      originalHierarchy.link_types !== undefined &&
+      !('all' in originalHierarchy.link_types)
+    ) {
+      copyHierarchy.link_types.type_ids.push('lt-extra');
+      copyHierarchy.link_types.include_untyped = false;
+      assert.deepEqual(
+        originalHierarchy.link_types,
+        { type_ids: ['lt-includes', 'lt-related'], include_untyped: true },
+        'изменение копии не меняет оригинал',
+      );
+    }
   });
 
   it('клон листа-скаляра и токена не делит объекты значений', () => {
@@ -908,6 +941,205 @@ describe('модель дерева: глубокий клон для Shift-ко
     assert.deepEqual(scalar, namedLeaf('x'));
     assert.deepEqual(token, tokenLeaf);
     assert.notEqual(token.value, tokenLeaf.value);
+  });
+
+  it('клон листа с {all:true} сохраняет форму «все типы связей»', () => {
+    const allTypes = leaf(
+      { kind: 'owner' },
+      'in_hierarchy',
+      { kind: 'list', items: ['t-1'] },
+      { mode: 'link_types', link_types: { all: true } },
+    );
+    const copy = filterTreeCloneNode(allTypes) as FilterTreeLeaf;
+    assert.deepEqual(copy.link_types, { all: true });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 5б. Набор типов связей режима link_types: wire-форма и черновик (98d81a46)
+// ---------------------------------------------------------------------------
+
+describe('набор типов связей режима link_types: запись, чтение и черновик', () => {
+  /** Wire-лист для проверки полей режима третьего вида. */
+  const wire = (leafNode: FilterTreeLeaf): Record<string, unknown> =>
+    filterTreeToAst(leafNode) as unknown as Record<string, unknown>;
+
+  it('{type_ids, include_untyped} переживают пересохранение тем же AST', () => {
+    const forms: NonNullable<FilterTreeLeaf['link_types']>[] = [
+      { type_ids: ['lt-1', 'lt-2'], include_untyped: true },
+      { type_ids: ['lt-1'], include_untyped: false },
+    ];
+    for (const linkTypes of forms) {
+      const source = leaf(
+        { kind: 'parents' },
+        'in_hierarchy',
+        { kind: 'list', items: ['t-1'] },
+        { mode: 'link_types', link_types: linkTypes },
+      );
+      const ast = wire(source);
+      assert.equal(ast['mode'], 'link_types');
+      assert.deepEqual(ast['link_types'], linkTypes, `wire-форма: ${JSON.stringify(linkTypes)}`);
+      const back = filterAstToTree(JSON.parse(JSON.stringify(ast))) as FilterTreeLeaf;
+      assert.equal(back.mode, 'link_types');
+      assert.deepEqual(back.link_types, linkTypes, 'чтение возвращает набор');
+      assert.deepEqual(wire(back), ast, 'пересохранение даёт тот же AST (сохранение/переоткрытие)');
+    }
+  });
+
+  it('устаревшая модель `link_types` + `{all:true}` пересохраняется как all_links', () => {
+    const source = leaf(
+      { kind: 'parents' },
+      'in_hierarchy',
+      { kind: 'list', items: ['t-1'] },
+      { mode: 'link_types', link_types: { all: true } },
+    );
+    const ast = wire(source);
+    assert.equal(ast['mode'], 'all_links', 'по исполнению это обход «по всем связям»');
+    assert.equal('link_types' in ast, false, 'набор в определении не остаётся');
+    const back = filterAstToTree(JSON.parse(JSON.stringify(ast))) as FilterTreeLeaf;
+    assert.equal(back.mode, 'all_links');
+    assert.equal(back.link_types, undefined);
+    assert.deepEqual(wire(back), ast, 'пересохранение стабильно');
+  });
+
+  it('старое сохранённое определение `link_types` + `{all:true}` открывается как all_links', () => {
+    const stored = {
+      entity: { kind: 'children' },
+      operator: 'in_hierarchy',
+      mode: 'link_types',
+      link_types: { all: true },
+      value: ['t-1'],
+    };
+    const back = filterAstToTree(JSON.parse(JSON.stringify(stored))) as FilterTreeLeaf;
+    assert.equal(back.mode, 'all_links', 'устаревшая запись не создаёт пустой набор третьего режима');
+    assert.equal(back.link_types, undefined);
+    assert.deepEqual(
+      wire(back),
+      {
+        entity: { kind: 'children' },
+        operator: 'in_hierarchy',
+        mode: 'all_links',
+        value: ['t-1'],
+      },
+      'пересохранение нормализует запись (обратная совместимость, ADR 421dc47d)',
+    );
+  });
+
+  it('черновик набора при structural/all_links в AST не уходит (ADR 421dc47d п.11)', () => {
+    for (const mode of ['structural', 'all_links'] as const) {
+      const source = leaf(
+        { kind: 'children' },
+        'not_in_hierarchy',
+        { kind: 'list', items: ['t-1'] },
+        { mode, link_types: { type_ids: ['lt-1'], include_untyped: true } },
+      );
+      const ast = wire(source);
+      assert.equal('link_types' in ast, false, `${mode}: черновик — не условие`);
+      const back = filterAstToTree(JSON.parse(JSON.stringify(ast))) as FilterTreeLeaf;
+      assert.equal(back.link_types, undefined, 'из AST возвращается без набора');
+    }
+  });
+
+  it('пустая форма набора в модели — undefined: диагностика честно видит пустоту', () => {
+    const back = filterAstToTree({
+      entity: { kind: 'id' },
+      operator: 'in_hierarchy',
+      mode: 'link_types',
+      link_types: { type_ids: [], include_untyped: false },
+      value: ['t-1'],
+    }) as FilterTreeLeaf;
+    assert.equal(back.mode, 'link_types', 'режим сохранён');
+    assert.equal(back.link_types, undefined, 'пустая форма приводится к черновику без поля');
+  });
+
+  it('старое определение без link_types открывается как прежде', () => {
+    const wireAst = {
+      version: 1,
+      filter: {
+        entity: { kind: 'parents' },
+        operator: 'in_hierarchy',
+        mode: 'all_links',
+        value: ['t-1'],
+      },
+    };
+    const back = filterAstToTree(wireAst.filter) as FilterTreeLeaf;
+    assert.equal(back.mode, 'all_links');
+    assert.equal(back.link_types, undefined);
+    assert.deepEqual(wire(back), wireAst.filter, 'пересохранение старого определения не добавляет поле');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 5а. Режим «в иерархии» после смены оператора/операнда (блокер проверки
+//     2026-12-16): сервер отвергает mode у неприменимого листа — в wire он не
+//     пишется, а черновик модели сохраняется.
+// ---------------------------------------------------------------------------
+
+describe('режим «в иерархии» после смены оператора/операнда', () => {
+  const wire = (leafNode: FilterTreeLeaf): Record<string, unknown> =>
+    filterTreeToAst(leafNode) as unknown as Record<string, unknown>;
+  const draft = (): FilterTreeLeaf =>
+    leaf(
+      { kind: 'parents' },
+      'in_hierarchy',
+      { kind: 'list', items: ['t-1'] },
+      { mode: 'link_types', link_types: { type_ids: ['lt-1'], include_untyped: true } },
+    );
+
+  it('смена оператора на «=»: wire без mode/link_types, черновик модели цел', () => {
+    const source = draft();
+    // Так оператор меняет выбор в списке строки (`filterTreeOperatorChoice`).
+    source.operator = 'eq';
+    const ast = wire(source);
+    assert.equal('mode' in ast, false, 'неприменимый режим сервер отверг бы 422');
+    assert.equal('link_types' in ast, false, 'набор без своего режима условием не является');
+    assert.equal(source.mode, 'link_types', 'черновик остаётся в модели (возврат оператора вернёт условие)');
+
+    source.operator = 'in_hierarchy';
+    const back = wire(source);
+    assert.equal(back['mode'], 'link_types', 'обратный выбор оператора возвращает режим в wire');
+    assert.deepEqual(back['link_types'], { type_ids: ['lt-1'], include_untyped: true });
+  });
+
+  it('смена операнда на «Вид вложения»/типы: wire без mode/link_types', () => {
+    for (const entity of [
+      { kind: 'attachments' },
+      { kind: 'type' },
+      { kind: 'link_type' },
+      { kind: 'keywords', scope: ['title'] },
+    ] as FilterAstEntity[]) {
+      const source = draft();
+      // Так операнд меняет список «Что»: entity + сброс значения + оператор из
+      // профиля нового операнда (для этих операндов иерархии в профиле нет).
+      source.entity = { ...entity };
+      source.operator = 'eq';
+      source.value = { kind: 'none' };
+      const ast = wire(source);
+      assert.equal('mode' in ast, false, `${entity.kind}: режим неприменимому операнду не пишется`);
+      assert.equal('link_types' in ast, false, `${entity.kind}: набор не пишется`);
+    }
+  });
+
+  it('применимые операнды серверного набора режим по-прежнему пишут', () => {
+    for (const entity of [
+      { kind: 'id' },
+      { kind: 'parents' },
+      { kind: 'children' },
+      { kind: 'property', property_id: 'p-1' },
+      { kind: 'targets' },
+      { kind: 'owner' },
+    ] as FilterAstEntity[]) {
+      for (const operator of ['in_hierarchy', 'not_in_hierarchy'] as const) {
+        const ast = wire(
+          leaf(entity, operator, { kind: 'list', items: ['t-1'] }, {
+            mode: 'link_types',
+            link_types: { type_ids: ['lt-1'], include_untyped: true },
+          }),
+        );
+        assert.equal(ast['mode'], 'link_types', `${entity.kind}/${operator}: режим уходит в wire`);
+        assert.deepEqual(ast['link_types'], { type_ids: ['lt-1'], include_untyped: true });
+      }
+    }
   });
 });
 

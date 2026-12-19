@@ -145,7 +145,9 @@ interface InstructionFull {
 
 interface InstructionList {
   has_instructions: boolean;
-  instructions: Array<{ id: string; title: string; preview: { body_md: string } | null }>;
+  // Карточка перечня (задача dda232e6): summary — первое предложение своего
+  // постоянного комментария; preview/synonyms сняты.
+  instructions: Array<{ id: string; title: string; summary: string | null; type_id: string | null }>;
 }
 
 interface SectionNode {
@@ -210,7 +212,7 @@ describe('ошибка 3f535ae8: витрина и структура читаю
         const inLayer = await readInstruction(agent.client, ctx.networkId, thoughtId);
         assert.equal(inLayer.body_md, 'Слой: шаг 1, шаг 2.');
 
-        // Список в слое тоже несёт правку слоя (превью постоянного комментария).
+        // Список в слое тоже несёт правку слоя (summary своего комментария).
         const listResult = await agent.client.callTool({
           name: 'etn.instructions',
           arguments: { network_id: ctx.networkId },
@@ -218,7 +220,8 @@ describe('ошибка 3f535ae8: витрина и структура читаю
         assert.equal(listResult.isError, undefined, toolText(listResult));
         const list = toolJson<InstructionList>(listResult);
         assert.equal(list.instructions.length, 1);
-        assert.equal(list.instructions[0]!.preview?.body_md, 'Слой: шаг 1, шаг 2.');
+        assert.equal(list.instructions[0]!.summary, 'Слой: шаг 1, шаг 2');
+        assert.equal(list.instructions[0]!.type_id, instructionsTypeId);
 
         // Сессия на основе (второй ключ) видит прежний текст и не видит правку.
         const observerView = await readInstruction(observer.client, ctx.networkId, thoughtId);
@@ -350,7 +353,7 @@ describe('ошибка 3f535ae8: витрина и структура читаю
       assert.equal(inLayer.statusCode, 200);
       assert.equal(inLayer.json().data.body_md, 'Слой: шаг 1, шаг 2.');
 
-      // Список в слое несёт превью слоя.
+      // Список в слое несёт summary слоя.
       const listInLayer = await ctx.app.inject({
         method: 'GET',
         url: baseUrl,
@@ -358,9 +361,10 @@ describe('ошибка 3f535ae8: витрина и структура читаю
       });
       assert.equal(listInLayer.statusCode, 200);
       const listBody = listInLayer.json().data as {
-        instructions: Array<{ preview: { body_md: string } | null }>;
+        instructions: Array<{ summary: string | null; type_id: string | null }>;
       };
-      assert.equal(listBody.instructions[0]?.preview?.body_md, 'Слой: шаг 1, шаг 2.');
+      assert.equal(listBody.instructions[0]?.summary, 'Слой: шаг 1, шаг 2');
+      assert.equal(listBody.instructions[0]?.type_id, instructionsTypeId);
 
       // Дефолт не изменился: сессия без `Client-Id` (основа) и чужая сессия
       // видят текст основы.

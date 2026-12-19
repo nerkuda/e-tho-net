@@ -29,11 +29,18 @@
  * Самодельные поля (`el('input', 'text-input')` и подобные) в рендерере
  * запрещены — сторож `guard-ui-fields.test.ts`. Базовые классы объявлены
  * только здесь: `ui-input`, `ui-textarea`, `ui-field`, `ui-field-label`,
- * `ui-field-hint`, `ui-clearable`.
+ * `ui-field-hint`, `ui-field-counter`, `ui-clearable`.
+ *
+ * **Предел со счётчиком** (`FieldRowOptions.limit`) — жёсткий лимит по знакам
+ * Unicode (кодовым точкам) с счётчиком `N/макс` в строке поля. Предел НЕ
+ * делегируется нативному `maxLength` (тот считает UTF-16-единицы и может
+ * разрезать суррогатную пару): ввод и вставка обрезаются до предела в
+ * обработчике `input`, обрезанный текст остаётся видимым в поле.
  */
 
 import { div, el, span } from '../dom.js';
 import { t } from '../i18n.js';
+import { codePointLength } from '../text.js';
 import { fieldError } from './messages.js';
 
 /** Класс строки поля (подпись + контрол + подсказка + ошибка). */
@@ -44,6 +51,22 @@ export const FIELD_LABEL_CLASS = 'ui-field-label';
 
 /** Класс подсказки поля (серый текст под контролом). */
 export const FIELD_HINT_CLASS = 'ui-field-hint';
+
+/**
+ * Класс счётчика предела поля (`N/макс`). Объявлен только здесь: самодельный
+ * счётчик вне фасада запрещён сторожем `guard-ui-fields.test.ts`.
+ */
+export const FIELD_COUNTER_CLASS = 'ui-field-counter';
+
+/**
+ * Класс строки «длина значения + пометка предела» у полей со счётчиком
+ * {@link fieldLengthHint}. Собирается только здесь — у потребителей нет своей
+ * разметки счётчика (`guard-ui-fields.test.ts`).
+ */
+export const FIELD_LENGTH_CLASS = 'ui-field-length';
+
+/** Класс пометки о превышении предела в строке {@link FIELD_LENGTH_CLASS}. */
+export const FIELD_LENGTH_MARK_CLASS = 'ui-field-length-mark';
 
 /** Базовый класс однострочного/числового контрола. */
 export const FIELD_CONTROL_CLASS = 'ui-input';
@@ -196,6 +219,20 @@ export function fieldSelect(o: FieldSelectOptions): HTMLSelectElement {
   return node;
 }
 
+/**
+ * Предел значения поля по знакам Unicode (кодовым точкам) со счётчиком.
+ *
+ * `max` ограничивает ввод и вставку: значение длиннее предела обрезается до
+ * него в обработчике `input` и остаётся видимым в поле. Нативный `maxLength`
+ * опция не задаёт — он считает UTF-16-единицы и режет суррогатную пару.
+ */
+export interface FieldLimitOptions {
+  /** Максимум знаков: `[...value].length`, не UTF-16-единиц. */
+  max: number;
+  /** Показывать счётчик `N/макс` в строке поля; по умолчанию — да. */
+  counter?: boolean;
+}
+
 /** Опции строки поля. */
 export interface FieldRowOptions {
   /** Подпись; пусто — строки подписи нет. */
@@ -213,8 +250,128 @@ export interface FieldRowOptions {
    * обработчиком (значение → пусто).
    */
   clear?: () => void;
+  /** Предел ввода/вставки по кодовым точкам со счётчиком `N/макс`. */
+  limit?: FieldLimitOptions;
   /** Дополнительные классы строки. */
   class?: string;
+}
+
+/** Связка предела со строкой поля: счётчик и пересчёт после внешней правки. */
+interface FieldLimitBinding {
+  /** Элемент счётчика; `null` — счётчик не показывается. */
+  counter: HTMLElement | null;
+  /** Пересчитать счётчик (после программного изменения значения). */
+  sync: () => void;
+}
+
+/**
+ * Подключает к контролу предел по кодовым точкам. Ввод и вставка длиннее
+ * предела обрезаются в самом контроле — обрезанный текст виден, нативный
+ * `maxLength` не трогается. Возвращает счётчик и пересчёт для программных
+ * изменений значения (например, кнопкой очистки).
+ */
+function bindFieldLimit(control: HTMLElement, limit: FieldLimitOptions): FieldLimitBinding {
+  const max = Math.max(0, Math.floor(limit.max));
+  const node = control as HTMLInputElement | HTMLTextAreaElement;
+  const counter = limit.counter === false ? null : span('', `${FIELD_HINT_CLASS} ${FIELD_COUNTER_CLASS}`);
+  const sync = (): void => {
+    if (counter !== null) {
+      const length = typeof node.value === 'string' ? codePointLength(node.value) : 0;
+      counter.textContent = `${length}/${max}`;
+    }
+  };
+  node.addEventListener('input', () => {
+    const points = typeof node.value === 'string' ? [...node.value] : [];
+    if (points.length > max) node.value = points.slice(0, max).join('');
+    sync();
+  });
+  sync();
+  return { counter, sync };
+}
+
+/**
+ * Пределы длины ЗНАЧЕНИЯ поля для пометки в подписи поля: жёсткий предел —
+ * ошибка (значение сверх него не сохранится), рекомендуемый — предупреждение
+ * (набор и сохранение не блокируются).
+ *
+ * Пометка сама НЕ ограничивает ввод: блокировка роста — забота контрола
+ * (у markdown-поля — фильтр транзакций CodeMirror), потому что предел
+ * сохранённого длинного значения не должен его обрезать.
+ */
+export interface FieldLengthHintOptions {
+  /** Жёсткий предел: превышение — ошибка (требование 8dae3d86). */
+  hard?: number;
+  /** Рекомендуемый предел: превышение — предупреждение (275f708e, a3bcc5a1). */
+  recommended?: number;
+  /**
+   * Показывать счётчик `N/предел`; по умолчанию — да, когда задан предел.
+   * Отображаемый предел — рекомендуемый, иначе жёсткий.
+   */
+  counter?: boolean;
+  /**
+   * Пометка превышения жёсткого предела; по умолчанию — да. `false` нужен
+   * техническому пределу, у которого нет серверной проверки: рост блокируется,
+   * но «изменения не сохранятся» было бы неправдой (решение предполёта
+   * 14.12.2026, технический 20 000).
+   */
+  markHard?: boolean;
+}
+
+/** Строка «счётчик + пометка»: узел для вставки в подпись поля. */
+export interface FieldLengthHintHandle {
+  /** Готовая строка; `hidden`, пока счётчика и пометки нет. */
+  element: HTMLElement;
+  /** Пересчитать по длине значения в знаках Unicode (кодовых точках). */
+  update(length: number): void;
+}
+
+/** Положительный конечный предел из опции; `undefined` — предела нет. */
+function normalizeLimit(limit: number | undefined): number | undefined {
+  if (limit === undefined || !Number.isFinite(limit) || limit < 0) return undefined;
+  return Math.floor(limit);
+}
+
+/**
+ * Строка «длина значения + пометка предела» для подписи поля
+ * ({@link FIELD_LENGTH_CLASS}). Единая реализация счётчика: самодельные
+ * счётчики вне фасада запрещены сторожем `guard-ui-fields.test.ts`.
+ *
+ * Пометки различаются по смыслу и виду: жёсткий предел — ошибка (класс
+ * `ui-field-length--error`), рекомендуемый — предупреждение
+ * (`ui-field-length--warning`). Текст берётся из словаря (`fieldLength.*`).
+ */
+export function fieldLengthHint(o: FieldLengthHintOptions): FieldLengthHintHandle {
+  const hard = normalizeLimit(o.hard);
+  const recommended = normalizeLimit(o.recommended);
+  const displayLimit = recommended ?? hard;
+  const element = span('', FIELD_LENGTH_CLASS);
+  const counter =
+    o.counter === false || displayLimit === undefined
+      ? null
+      : span('', `${FIELD_HINT_CLASS} ${FIELD_COUNTER_CLASS}`);
+  const mark = span('', `${FIELD_HINT_CLASS} ${FIELD_LENGTH_MARK_CLASS}`);
+  if (counter !== null) element.append(counter);
+  element.append(mark);
+  const update = (length: number): void => {
+    const overHard = hard !== undefined && o.markHard !== false && length > hard;
+    const overRecommended = recommended !== undefined && length > recommended;
+    if (counter !== null && displayLimit !== undefined) {
+      counter.textContent = `${length}/${displayLimit}`;
+    }
+    if (overHard) {
+      mark.textContent = t('fieldLength.overHard', String(hard));
+    } else if (overRecommended) {
+      mark.textContent = t('fieldLength.overRecommended', String(recommended));
+    } else {
+      mark.textContent = '';
+    }
+    mark.hidden = mark.textContent === '';
+    element.classList.toggle(`${FIELD_LENGTH_CLASS}--error`, overHard);
+    element.classList.toggle(`${FIELD_LENGTH_CLASS}--warning`, !overHard && overRecommended);
+    element.hidden = counter === null && mark.hidden;
+  };
+  update(0);
+  return { element, update };
 }
 
 /**
@@ -229,10 +386,20 @@ export function fieldRow(o: FieldRowOptions): HTMLDivElement {
     if (o.id !== undefined) label.htmlFor = o.id;
     row.append(label);
   }
-  row.append(o.clear !== undefined ? wrapClearable(o.control, o.clear) : o.control);
+  const limit = o.limit !== undefined ? bindFieldLimit(o.control, o.limit) : null;
+  const clear = o.clear;
+  row.append(
+    clear !== undefined
+      ? wrapClearable(o.control, () => {
+          clear();
+          limit?.sync();
+        })
+      : o.control,
+  );
   if (o.hint !== undefined && o.hint !== '') {
     row.append(span(o.hint, FIELD_HINT_CLASS));
   }
+  if (limit !== null && limit.counter !== null) row.append(limit.counter);
   if (o.error !== undefined) {
     row.append(typeof o.error === 'string' ? fieldError(o.error) : o.error);
   }
@@ -255,6 +422,10 @@ export function wrapClearable(input: HTMLElement, onClear: () => void): HTMLElem
   const btn = el('button', FIELD_CLEAR_BTN_CLASS, '✕');
   btn.type = 'button';
   btn.title = t('actions.reset');
+  // Доступное имя — тот же локализованный текст: собственный «✕» ничего не
+  // сообщает скринридеру, а подсказка `title` служит лишь fallback (задача
+  // `5e4b3ddb`: aria-label кнопки очистки локализован ru/en/zh).
+  btn.setAttribute('aria-label', btn.title);
   const sync = (): void => {
     const node = input as HTMLInputElement;
     btn.hidden = typeof node.value === 'string' && node.value === '';

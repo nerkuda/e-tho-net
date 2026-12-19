@@ -164,7 +164,11 @@ describe('вкладка «Дневник» редактора: таблица �
     assert.match(tab, /menuAction\(t\('chrono\.menu\.openInDiary'\)/, 'пункт «Открыть в дневнике»');
     assert.match(tab, /t\('actions\.delete'\)/, 'пункт «Удалить»');
     assert.match(tab, /openChronicleRecord\(\{/, 'открытие записи на экране «Дневник»');
-    assert.match(tab, /await import\('\.\.\/screens\/chronicle\/chronicle\.js'\)/, 'ленивый импорт экрана (без цикла)');
+    assert.match(
+      tab,
+      /import \{ openChronicleRecord \} from '\.\.\/lib\/chronicle-nav\.js'/,
+      'переход — через посредник нижнего слоя: editor/ экран не импортирует',
+    );
   });
 
   it('п.2: переход на экран «Дневник» есть в компоненте экрана', () => {

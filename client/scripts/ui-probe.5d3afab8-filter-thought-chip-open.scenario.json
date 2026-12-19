@@ -1,0 +1,405 @@
+{
+  "name": "5d3afab8-filter-thought-chip-open",
+  "description": "GUI-сценарий ошибки 5d3afab8 «Клики по облачкам мыслей в условиях отбора не открывают мысль». На экране «Структуры» в панели отбора (не диалог — элемент 1bd47ca3): (1) условия строятся заранее — два одиночных («Мысль = <seed>» и «Мысль = Второй 5d3afab8») и набор («Родители в иерархии»: Третий 5d3afab8 и seed); (2) одиночный клик по облачку первого условия открывает мысль в редакторе, вид остаётся «Структуры», focus_id не меняется; (3) двойной клик по облачку второго условия открывает его в редакторе, ставит в фокус и активирует «Карту мыслей»; (4) после возврата в «Структуры» одиночный клик по облачку набора открывает мысль в редакторе без смены вида и фокуса, двойной клик по другому облачку набора открывает его, ставит в фокус и активирует карту. Данные: пробная мысль стенда ({{seedTitle}}) и две созданные сценарием мысли «Второй 5d3afab8»/«Третий 5d3afab8». На дофиксовой сборке сценарий красный на шаге editor-after-single (клик не открывает редактор). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.5d3afab8-filter-thought-chip-open.scenario.json --seed-title 'Проба 5d3afab8' --server-language ru --out .tmp/5d3afab8/gui. Доказательства — DOM-пробы заголовка редактора, активной закладки вида, focus_id и счётчика модалей; скриншоты штатных состояний не снимаются.",
+  "timeout": 420000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.tab-strip [role=\"tablist\"], [role=\"tablist\"].tab-strip') !== null"
+    },
+    {
+      "name": "switch-structures",
+      "probe": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[1]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "structures-visible",
+      "timeout": 60000,
+      "waitFor": "(() => { const host = document.querySelector('.structures'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "filter-ready",
+      "timeout": 60000,
+      "waitFor": "(() => { const b = document.querySelector('.st-filter .ft-add-condition'); return b !== null && b.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "install-helpers",
+      "probe": {
+        "name": "installHelpers",
+        "expression": "(() => { const vis = (el) => el !== null && el !== undefined && el.getBoundingClientRect().width > 0; window.__fx = { rows: () => [...document.querySelectorAll('.st-filter .ft-row')], lastRow: () => { const rows = [...document.querySelectorAll('.st-filter .ft-row')]; return rows[rows.length - 1] ?? null; }, add: () => { const buttons = [...document.querySelectorAll('.st-filter .ft-add-condition')].filter(vis); const b = buttons.pop(); if (b === undefined) return 'no-button'; b.click(); return 'ok'; }, pick: (key) => { const items = [...document.querySelectorAll('.ft-choice__item[data-key=\"' + key + '\"]')].filter(vis); const item = items.pop(); if (item === undefined) return 'no-item'; item.click(); return 'ok'; }, chooseOperand: () => { const b = window.__fx.lastRow()?.querySelector('.ft-row__what'); if (!b) return 'no-what'; b.click(); return 'ok'; }, chooseOp: () => { const b = window.__fx.lastRow()?.querySelector('.ft-row__op'); if (!b) return 'no-op'; b.click(); return 'ok'; }, setInput: (selector, text) => { const inputs = [...document.querySelectorAll(selector)].filter(vis); const input = inputs.pop(); if (input === undefined) return 'no-input'; input.focus(); input.value = text; input.dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; }, pickSuggestion: (title) => { const rows = [...document.querySelectorAll('.type-combo-item')].filter(vis); const hit = rows.find((row) => (row.textContent || '').includes(title)); if (hit === undefined) return 'no-row'; hit.click(); return 'picked'; }, chip: (multiple, id) => document.querySelector('.fv-entity[data-multiple=\"' + multiple + '\"] .prop-ref-cloud[data-id=\"' + id + '\"]'), clickChip: (multiple, id) => { const chip = window.__fx.chip(multiple, id); if (chip === null) return 'no-chip'; chip.click(); return 'ok'; }, dblChip: (multiple, id) => { const chip = window.__fx.chip(multiple, id); if (chip === null) return 'no-chip'; chip.click(); chip.click(); chip.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); return 'ok'; }, clearChip: (multiple, id) => { const chip = window.__fx.chip(multiple, id); const button = chip?.querySelector('.st-f-clear-inline'); if (!button) return 'no-clear'; button.click(); return 'ok'; }, focus: async () => { const tabs = await window.etn.tabs.list(); const tab = tabs.find((x) => x.network_id === '{{networkId}}'); return tab === undefined ? null : tab.focus_id; }, view: () => { const tabs = [...document.querySelectorAll('button.view-tab')]; const on = (re) => tabs.some((b) => re.test(b.title) && b.classList.contains('ui-btn--active')); return { map: on(/карта мыслей|thought map/i), structures: on(/структур|structures/i) }; }, title: () => document.querySelector('.editor-title-input')?.value ?? null }; return true; })()"
+      },
+      "expect": true
+    },
+    {
+      "name": "seed-extra-thoughts",
+      "timeout": 120000,
+      "probe": {
+        "name": "seedExtraThoughts",
+        "expression": "(async () => { const nid = '{{networkId}}'; const b = await window.etn.thoughts.create(nid, { title: 'Второй 5d3afab8' }); const c = await window.etn.thoughts.create(nid, { title: 'Третий 5d3afab8' }); window.__fx.b = b.id; window.__fx.c = c.id; return [b.id, c.id].length; })()"
+      },
+      "expect": 2
+    },
+    {
+      "name": "settle-after-seed",
+      "probe": "(async () => { await new Promise((r) => setTimeout(r, 1500)); return 'settled'; })()",
+      "expect": "settled"
+    },
+    {
+      "name": "focus-before",
+      "probe": "window.__fx.focus()"
+    },
+    {
+      "name": "view-before",
+      "probe": "window.__fx.view()",
+      "expect": {
+        "map": false,
+        "structures": true
+      }
+    },
+    {
+      "name": "add-condition-1",
+      "probe": "window.__fx.add()",
+      "expect": "ok"
+    },
+    {
+      "name": "row-1",
+      "timeout": 20000,
+      "waitFor": "window.__fx.rows().length === 1"
+    },
+    {
+      "name": "operand-1",
+      "probe": "window.__fx.chooseOperand()",
+      "expect": "ok"
+    },
+    {
+      "name": "choice-id",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.ft-choice__item[data-key=\"id\"]')].some((x) => x.getBoundingClientRect().width > 0)"
+    },
+    {
+      "name": "pick-id",
+      "probe": "window.__fx.pick('id')",
+      "expect": "ok"
+    },
+    {
+      "name": "single-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const wrap = document.querySelector('.fv-entity[data-multiple=\"no\"]'); const input = wrap?.querySelector('.entity-combo-input'); return input !== undefined && input !== null && input.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "type-single",
+      "probe": "window.__fx.setInput('.fv-entity[data-multiple=\"no\"] .entity-combo-input', '{{seedTitle}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "suggest-single",
+      "timeout": 30000,
+      "waitFor": "[...document.querySelectorAll('.type-combo-item')].some((x) => (x.textContent || '').includes('{{seedTitle}}'))"
+    },
+    {
+      "name": "pick-single",
+      "probe": "window.__fx.pickSuggestion('{{seedTitle}}')",
+      "expect": "picked"
+    },
+    {
+      "name": "chip-single",
+      "timeout": 30000,
+      "waitFor": "window.__fx.chip('no', '{{thoughtId}}') !== null"
+    },
+    {
+      "name": "add-condition-2",
+      "probe": "window.__fx.add()",
+      "expect": "ok"
+    },
+    {
+      "name": "row-2",
+      "timeout": 20000,
+      "waitFor": "window.__fx.rows().length === 2"
+    },
+    {
+      "name": "operand-2",
+      "probe": "window.__fx.chooseOperand()",
+      "expect": "ok"
+    },
+    {
+      "name": "choice-id-2",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.ft-choice__item[data-key=\"id\"]')].some((x) => x.getBoundingClientRect().width > 0)"
+    },
+    {
+      "name": "pick-id-2",
+      "probe": "window.__fx.pick('id')",
+      "expect": "ok"
+    },
+    {
+      "name": "single-2-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const wraps = [...document.querySelectorAll('.fv-entity[data-multiple=\"no\"]')]; const last = wraps[wraps.length - 1]; const input = last?.querySelector('.entity-combo-input'); return wraps.length >= 2 && input !== undefined && input !== null && input.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "type-second",
+      "probe": "window.__fx.setInput('.fv-entity[data-multiple=\"no\"] .entity-combo-input', 'Второй 5d3afab8')",
+      "expect": "ok"
+    },
+    {
+      "name": "suggest-second",
+      "timeout": 30000,
+      "waitFor": "[...document.querySelectorAll('.type-combo-item')].some((x) => (x.textContent || '').includes('Второй 5d3afab8'))"
+    },
+    {
+      "name": "pick-second",
+      "probe": "window.__fx.pickSuggestion('Второй 5d3afab8')",
+      "expect": "picked"
+    },
+    {
+      "name": "chip-second",
+      "timeout": 30000,
+      "waitFor": "window.__fx.chip('no', window.__fx.b) !== null"
+    },
+    {
+      "name": "add-condition-3",
+      "probe": "window.__fx.add()",
+      "expect": "ok"
+    },
+    {
+      "name": "row-3",
+      "timeout": 20000,
+      "waitFor": "window.__fx.rows().length === 3"
+    },
+    {
+      "name": "operand-3",
+      "probe": "window.__fx.chooseOperand()",
+      "expect": "ok"
+    },
+    {
+      "name": "choice-parents",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.ft-choice__item[data-key=\"parents\"]')].some((x) => x.getBoundingClientRect().width > 0)"
+    },
+    {
+      "name": "pick-parents",
+      "probe": "window.__fx.pick('parents')",
+      "expect": "ok"
+    },
+    {
+      "name": "op-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const b = window.__fx.lastRow()?.querySelector('.ft-row__op'); return b !== undefined && b !== null && b.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "open-op",
+      "probe": "window.__fx.chooseOp()",
+      "expect": "ok"
+    },
+    {
+      "name": "choice-hierarchy",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.ft-choice__item[data-key=\"in_hierarchy\"]')].some((x) => x.getBoundingClientRect().width > 0)"
+    },
+    {
+      "name": "pick-hierarchy",
+      "probe": "window.__fx.pick('in_hierarchy')",
+      "expect": "ok"
+    },
+    {
+      "name": "set-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const wraps = [...document.querySelectorAll('.fv-entity[data-multiple=\"yes\"]')]; const wrap = wraps.pop(); const input = wrap?.querySelector('.entity-chip-input'); return input !== undefined && input !== null && input.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "type-set-c",
+      "probe": "window.__fx.setInput('.fv-entity[data-multiple=\"yes\"] .entity-chip-input', 'Третий 5d3afab8')",
+      "expect": "ok"
+    },
+    {
+      "name": "suggest-set-c",
+      "timeout": 30000,
+      "waitFor": "[...document.querySelectorAll('.type-combo-item')].some((x) => (x.textContent || '').includes('Третий 5d3afab8'))"
+    },
+    {
+      "name": "pick-set-c",
+      "probe": "window.__fx.pickSuggestion('Третий 5d3afab8')",
+      "expect": "picked"
+    },
+    {
+      "name": "chip-set-c",
+      "timeout": 30000,
+      "waitFor": "window.__fx.chip('yes', window.__fx.c) !== null"
+    },
+    {
+      "name": "type-set-a",
+      "probe": "window.__fx.setInput('.fv-entity[data-multiple=\"yes\"] .entity-chip-input', '{{seedTitle}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "suggest-set-a",
+      "timeout": 30000,
+      "waitFor": "[...document.querySelectorAll('.type-combo-item')].some((x) => (x.textContent || '').includes('{{seedTitle}}'))"
+    },
+    {
+      "name": "pick-set-a",
+      "probe": "window.__fx.pickSuggestion('{{seedTitle}}')",
+      "expect": "picked"
+    },
+    {
+      "name": "chip-set-a",
+      "timeout": 30000,
+      "waitFor": "window.__fx.chip('yes', '{{thoughtId}}') !== null"
+    },
+    {
+      "name": "single-click",
+      "probe": "window.__fx.clickChip('no', '{{thoughtId}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "editor-after-single",
+      "timeout": 30000,
+      "waitFor": "window.__fx.title() === '{{seedTitle}}'"
+    },
+    {
+      "name": "focus-after-single",
+      "probe": "window.__fx.focus()",
+      "expectFrom": "focus-before"
+    },
+    {
+      "name": "view-after-single",
+      "probe": "window.__fx.view()",
+      "expect": {
+        "map": false,
+        "structures": true
+      }
+    },
+    {
+      "name": "double-click-second",
+      "probe": "window.__fx.dblChip('no', window.__fx.b)",
+      "expect": "ok"
+    },
+    {
+      "name": "editor-after-double",
+      "timeout": 30000,
+      "waitFor": "window.__fx.title() === 'Второй 5d3afab8'"
+    },
+    {
+      "name": "view-after-double",
+      "probe": "window.__fx.view()",
+      "expect": {
+        "map": true,
+        "structures": false
+      }
+    },
+    {
+      "name": "focus-after-double",
+      "probe": "window.__fx.focus().then((id) => id === window.__fx.b)",
+      "expect": true
+    },
+    {
+      "name": "no-dialog-after-double",
+      "probe": "document.querySelectorAll('.dialog-backdrop').length",
+      "expect": 0
+    },
+    {
+      "name": "switch-structures-back",
+      "probe": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[1]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "structures-back-visible",
+      "timeout": 30000,
+      "waitFor": "(() => { const host = document.querySelector('.structures'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "filter-state-kept",
+      "timeout": 20000,
+      "waitFor": "window.__fx.rows().length === 3"
+    },
+    {
+      "name": "focus-before-set",
+      "probe": "window.__fx.focus()"
+    },
+    {
+      "name": "single-click-set",
+      "probe": "window.__fx.clickChip('yes', window.__fx.c)",
+      "expect": "ok"
+    },
+    {
+      "name": "editor-after-set-single",
+      "timeout": 30000,
+      "waitFor": "window.__fx.title() === 'Третий 5d3afab8'"
+    },
+    {
+      "name": "focus-after-set-single",
+      "probe": "window.__fx.focus()",
+      "expectFrom": "focus-before-set"
+    },
+    {
+      "name": "view-after-set-single",
+      "probe": "window.__fx.view()",
+      "expect": {
+        "map": false,
+        "structures": true
+      }
+    },
+    {
+      "name": "double-click-set",
+      "probe": "window.__fx.dblChip('yes', '{{thoughtId}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "editor-after-set-double",
+      "timeout": 30000,
+      "waitFor": "window.__fx.title() === '{{seedTitle}}'"
+    },
+    {
+      "name": "view-after-set-double",
+      "probe": "window.__fx.view()",
+      "expect": {
+        "map": true,
+        "structures": false
+      }
+    },
+    {
+      "name": "focus-after-set-double",
+      "probe": "window.__fx.focus().then((id) => id === '{{thoughtId}}')",
+      "expect": true
+    },
+    {
+      "name": "no-dialog-final",
+      "probe": "document.querySelectorAll('.dialog-backdrop').length",
+      "expect": 0
+    }
+  ]
+}

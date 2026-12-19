@@ -55,6 +55,28 @@ function trash(ndb: NetworkDb, linkId: string): void {
   updateLink(ndb, linkId, { marked_for_deletion: true }, undefined, USER);
 }
 
+/**
+ * Insert a link with an EXPLICIT id (для проверок выбора представителя группы
+ * параллельных рёбер нужен контроль порядка id; `createLink` генерирует UUID).
+ */
+function linkWithId(
+  ndb: NetworkDb,
+  id: string,
+  sourceId: string,
+  targetId: string,
+  typeId: string,
+): void {
+  const now = new Date().toISOString();
+  ndb
+    .prepare(
+      `INSERT INTO links (id, layer_id, source_id, target_id, type_id, active,
+                          marked_for_deletion, version, created_at, updated_at,
+                          created_by, updated_by)
+       VALUES (?, ?, ?, ?, ?, 1, 0, 1, ?, ?, ?, ?)`,
+    )
+    .run(id, ndb.layerId, sourceId, targetId, typeId, now, now, USER, USER);
+}
+
 describe(
   'рёбра в корзине не выглядят живыми (355319d4)',
   nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
@@ -129,6 +151,48 @@ describe(
       // Помечены все параллельные рёбра — строка помечена.
       trash(ndb, second);
       assert.equal(getNeighbors(ndb, focused, 'siblings')[0]?.link_marked_for_deletion, true);
+      ndb.close();
+    });
+
+    it('представитель параллельной группы — живое ребро; link_id и link_type_id согласованы', () => {
+      const ndb = createInMemoryNetworkDb();
+      const parent = thought(ndb, 'Родитель');
+      const focused = thought(ndb, 'Фокус');
+      const sibling = thought(ndb, 'Родственник');
+      link(ndb, parent, focused);
+      const typeA = createLinkType(ndb, { name_forward: 'вид A', name_reverse: 'вид A' }, USER).id;
+      const typeB = createLinkType(ndb, { name_forward: 'вид B', name_reverse: 'вид B' }, USER).id;
+      const [minType, maxType] = typeA < typeB ? [typeA, typeB] : [typeB, typeA];
+      // Явные id: мин-id ребро получает МАКС тип — старые MIN(l.id) и
+      // MIN(l.type_id) указывали на РАЗНЫЕ рёбра (дефект аудита 12.12.2026).
+      const minLink = '11111111-1111-4111-8111-111111111111';
+      const maxLink = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+      linkWithId(ndb, minLink, parent, sibling, maxType);
+      linkWithId(ndb, maxLink, parent, sibling, minType);
+      trash(ndb, minLink);
+
+      const [liveRow] = getNeighbors(ndb, focused, 'siblings');
+      assert.ok(liveRow, 'строка сиблинга потерялась');
+      // Пометка ставится только когда помечены ВСЕ рёбра группы — значит
+      // представитель обязан быть живым ребром, а его тип — из того же ребра.
+      assert.equal(liveRow!.link_id, maxLink);
+      assert.equal(liveRow!.link_type_id, minType);
+      assert.equal(liveRow!.link_marked_for_deletion, false);
+      const storedLive = ndb
+        .prepare('SELECT type_id, marked_for_deletion FROM links WHERE id = ?')
+        .get(liveRow!.link_id) as { type_id: string | null; marked_for_deletion: number };
+      assert.equal(storedLive.type_id, liveRow!.link_type_id, 'link_id и link_type_id — одно ребро');
+      assert.equal(storedLive.marked_for_deletion, 0);
+
+      // Помечены все рёбра — представитель тоже помечен, пара полей согласована.
+      trash(ndb, maxLink);
+      const [trashedRow] = getNeighbors(ndb, focused, 'siblings');
+      assert.equal(trashedRow!.link_marked_for_deletion, true);
+      const storedTrashed = ndb
+        .prepare('SELECT type_id, marked_for_deletion FROM links WHERE id = ?')
+        .get(trashedRow!.link_id) as { type_id: string | null; marked_for_deletion: number };
+      assert.equal(storedTrashed.type_id, trashedRow!.link_type_id);
+      assert.equal(storedTrashed.marked_for_deletion, 1);
       ndb.close();
     });
 

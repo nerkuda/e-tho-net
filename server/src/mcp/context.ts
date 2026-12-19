@@ -22,6 +22,7 @@ import {
 
 import { openNetworkDb, type NetworkDb } from '../db/network-db.js';
 import { recordAudit } from '../auth/audit.js';
+import { createStderrLogger } from '../logger.js';
 import { SERVER_UPDATING_MESSAGE } from '../maintenance.js';
 import { resolveSessionLayer } from '../domain/layer-service.js';
 import type { CrossNetworkAccessContext } from '../domain/cross-network-ref-service.js';
@@ -330,15 +331,29 @@ export function auditAgentCall(
   );
 }
 
-/** Render any thrown value into the agent-facing text of a failed tool call. */
+/**
+ * Журнал MCP-границы — в stderr: в stdio-режиме stdout занят кадрами
+ * протокола (как у write-/reader-воркеров, задача 760402ba). При обычном
+ * запуске тот же поток попадает в журнал сервера.
+ */
+const logger = createStderrLogger();
+
+/**
+ * Render any thrown value into the agent-facing text of a failed tool call.
+ *
+ * Доменная ошибка (`EtnError`) отдаётся каноническим конвертом с кодом и
+ * `details`. Неожиданный сбой вне домена (не-`EtnError`: SQL, ОС, стек) —
+ * это `INTERNAL`: текст исключения пишется только в журнал сервера, агент
+ * получает общий текст каталога кодов и машиночитаемый код (ошибка d25cdc0b,
+ * класс 64f01b78).
+ */
 export function etnErrorText(err: unknown): string {
   if (err instanceof EtnError) {
     const details = err.details === undefined ? '' : `\nDetails: ${JSON.stringify(err.details)}`;
     return `ETN error [${err.code}]: ${err.message}${details}`;
   }
-  return err instanceof Error
-    ? `Unexpected error: ${err.message}`
-    : `Unexpected error: ${String(err)}`;
+  logger.error({ err }, 'mcp: unexpected failure outside the domain');
+  return 'ETN error [INTERNAL]: Internal server error';
 }
 
 /** Wrap a JSON value into an MCP tool result (pretty-printed for the agent). */

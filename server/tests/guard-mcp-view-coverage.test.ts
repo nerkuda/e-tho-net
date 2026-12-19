@@ -229,11 +229,6 @@ const MCP_READ_ONLY_VIEWS: readonly { tool: string; field: string; note: string 
     note: 'только чтение (readOnlyHint): проекция ответа compact/full, без записи.',
   },
   {
-    tool: 'etn.thoughts.usage',
-    field: 'view',
-    note: 'только чтение (readOnlyHint): проекция ответа compact/full, без записи.',
-  },
-  {
     tool: 'etn.attachments.search',
     field: 'kind',
     note: 'только чтение (readOnlyHint): фильтр вида вложения в поиске, записи нет.',

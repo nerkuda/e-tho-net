@@ -7,7 +7,7 @@
  * ├──────────────────────────────────────────────────────────────────┤
  * │ [🗺][🌳][📜][🕓] [▾ Слой] [📌 закреплённые…]        [🌐 Мыслесеть] │ ← toolbar (виды)
  * ├──────────────────────────────────────────────────────────────────┤
- * │ [Поиск…] [⚙]                                              (карта)│
+ * │ [Поиск…]                                                  (карта)│
  * ├─────────┬──────────────────────────────────────────────┬────────┤
  * │ выделен.│                 холст (зоны)                 │ редак. │
  * ├─────────┴──────────────────────────────────────────────┴────────┤
@@ -64,6 +64,7 @@ import {
   truncateLayerMenuLabel,
 } from '../lib/pure.js';
 import { hidePanel as hideSearchPanel, mountSearch } from '../search/search.js';
+import { bindSearchRowLinkFilter } from '../canvas/link-filter-dialog.js';
 import { mountSelection } from '../selection/selection.js';
 import { mountUsagePanel } from './usage-panel.js';
 import { mountStructures } from './structures/structures.js';
@@ -72,11 +73,12 @@ import { mountReminderTodayBadge } from './chronicle/reminder-badge.js';
 import { mountActivity } from './activity/activity.js';
 import { mountPublications } from './publications/publications.js';
 import { setActiveView } from './active-view.js';
+import { canvasFreeArea } from '../lib/canvas-free-area.js';
 import { paletteSurfaceHost, setPaletteSurfaceHost } from '../lib/palette-surface-host.js';
 import type { PaletteSurface } from '../lib/palette-surface.js';
 import { mountPinnedBar } from './pinned-bar.js';
 import { mountPicker } from './tabs/picker.js';
-import { mountTabStrip } from './tabs/tabs.js';
+import { closeTab, mountTabStrip } from './tabs/tabs.js';
 import { iconButton, setButtonActive, uiButton } from '../lib/ui/button.js';
 import { splitterElement } from '../lib/ui/splitter.js';
 import { fieldInput } from '../lib/ui/field.js';
@@ -171,6 +173,26 @@ export function teardownWorkspace(): void {
 /** Returns the mounted workspace handles (null before the first build). */
 export function getWorkspace(): WorkspaceHandles | null {
   return current;
+}
+
+/**
+ * Декларация экранной панели «Строка поиска карты» (`workspace.search`).
+ *
+ * Экспортируется отдельно, чтобы тест панельной навигации проверял РЕАЛЬНУЮ
+ * декларацию, а не собственный дабл (задача 4c1d1fa6, требование 6): цель
+ * входа в панель — ПОЛЕ ввода, а не кнопка-воронка фильтра, вставленная в
+ * строку после поля. Прыжок `panel.jump.search` и вход по F6 идут одним путём
+ * `firstFocusable` (`lib/ui/panel-nav.ts`).
+ */
+export function declareSearchPanelRow(root: HTMLElement, input: HTMLInputElement): void {
+  declarePanel({
+    id: 'workspace.search',
+    labelKey: 'panel.workspace.search',
+    root,
+    // Строка поиска принадлежит карте (L18): в других видах её нет в дереве.
+    isHidden: () => store.state.activeView !== 'map',
+    firstFocusable: () => input,
+  });
 }
 
 /** Visible status glyph: colour class, short caption and the tooltip. */
@@ -373,8 +395,22 @@ export function buildWorkspace(): HTMLElement {
 
   // The drop-panel settings gear used to sit here (задача a3247f84, 0.8.2);
   // it moved into the panel as the funnel toggle in its top corner.
+  //
+  // Кнопка-воронка фильтра типов связей — в строке поиска, у правого края
+  // холста (задача 4c1d1fa6, ADR d5430278): она действует на весь холст, а не
+  // на мысль в фокусе, поэтому не живёт в полосе отборов и доступна всегда.
+  // Биндер — `canvas/link-filter-dialog.ts` (политика закрывающего клика).
+  //
+  // Индикатор масштаба карты (задача b56fe330) — третий элемент строки, сразу
+  // справа от воронки: порядок «поле → фильтр → масштаб». Прежде он жил в
+  // статус-баре и был виден на всех экранах, включая те, где масштаб ни о чём
+  // не говорит. Вид — прежний (значок и проценты), значение пишет `refresh()`
+  // из `canvasZoom`; на карте виден всегда, без мысли в фокусе. Строка
+  // скрывается вместе с картой (`refresh`), поэтому на «Структурах», «Дневнике»,
+  // «Действиях» и «Публикациях» индикатора нет.
+  const zoomLabel = span('', 'search-row-zoom');
   const searchRow = div('search-row');
-  searchRow.append(searchInput);
+  searchRow.append(searchInput, bindSearchRowLinkFilter(), zoomLabel);
 
   const userMenuButton = uiButton({ role: 'ghost', title: t('workspace.userMenu.title') });
   const userMenuLabel = span('—', 'tb-label');
@@ -416,6 +452,11 @@ export function buildWorkspace(): HTMLElement {
   onWorkspaceTeardown(mountTabStrip(tabStripHost));
 
   // --- search drop panel -----------------------------------------------------
+  // Строка поиска и панель результатов принадлежат ХОЛСТУ (задача 4c1d1fa6,
+  // ADR d5430278): монтируются его детьми после `mountCanvas` (тот очищает
+  // хост), поэтому живут в границах `.canvas` и обрезаются его
+  // `overflow: hidden`. Прежнее размещение — прямыми детьми корня рабочей
+  // области — растягивало строку над редактором и выпускало панель за холст.
   const searchHost = div('search-panel hidden');
 
   // --- body -------------------------------------------------------------------
@@ -521,12 +562,8 @@ export function buildWorkspace(): HTMLElement {
   // `aria-live="polite"`, чтобы смена текста озвучивалась без переноса фокуса.
   sbMessage.setAttribute('role', 'status');
   sbMessage.setAttribute('aria-live', 'polite');
-  // Zoom indicator (08-ui-spec §11): sits to the LEFT of the history strip,
-  // immediately after the connection dot — the old position next to the
-  // event area invited the layout to repaint the history chips every time
-  // the event text appeared (bug de07e690-…: «Дергание нижней строки
-  // клиента»).
-  const zoomLabel = span('', 'sb-item sb-zoom');
+  // Zoom indicator moved to the map search row (задача b56fe330) — it is not a
+  // status-bar item any more: the bar starts with the history strip.
   const historyHost = div('history-bar');
   // Drag-resize splitter on the seam between the history strip and the
   // right-most status-bar region. Dragging it changes the event-area width
@@ -550,16 +587,17 @@ export function buildWorkspace(): HTMLElement {
   showConflictButton.type = 'button';
   conflictHost.append(showConflictButton);
 
-  // Status-bar order (замечания заказчика после проверки GUI): zoom, history,
+  // Status-bar order (замечания заказчика после проверки GUI): history,
   // splitter, event area (indicator + caption first, flush left), conflict.
-  statusbar.append(zoomLabel, historyHost, eventAreaResizer, eventArea, conflictHost);
+  // Масштаба здесь нет — он переехал в строку поиска карты (задача b56fe330).
+  statusbar.append(historyHost, eventAreaResizer, eventArea, conflictHost);
 
   // --- баннер рекомендованной версии клиента (ed068706, задача b57910b5) ----
   // Ненавязчивая полоса над статус-баром. Показом владеет lib/update-banner.ts
   // — единственная точка напоминания (сторож guard-update-banner).
   const updateBannerHost = createUpdateBannerHost();
 
-  root.append(topRow, toolbar, searchRow, searchHost, body, updateBannerHost, statusbar);
+  root.append(topRow, toolbar, body, updateBannerHost, statusbar);
 
   const handles: WorkspaceHandles = {
     root,
@@ -601,6 +639,12 @@ export function buildWorkspace(): HTMLElement {
   initLayerOverridesTracking();
   wireUserMenu(handles);
   onWorkspaceTeardown(mountCanvas(canvasHost));
+  // Строка поиска и панель результатов — дети контейнера холста (задача
+  // 4c1d1fa6, ADR d5430278): строка — первый flex-ребёнок `.canvas`, панель —
+  // absolute-ребёнок, поэтому обе обрезаны границами холста и не наезжают на
+  // редактор. Монтирование ПОСЛЕ `mountCanvas` обязательно — он очищает хост.
+  canvasHost.prepend(searchRow);
+  canvasHost.append(searchHost);
   onWorkspaceTeardown(mountHistoryBar(historyHost));
   onWorkspaceTeardown(mountPinnedBar(pinnedHost));
   mountEditor(editorHost);
@@ -663,13 +707,7 @@ export function buildWorkspace(): HTMLElement {
     caretContainerId: null,
   });
   declarePanel({ id: panelIds[1], labelKey: 'panel.workspace.toolbar', root: toolbar });
-  declarePanel({
-    id: panelIds[2],
-    labelKey: 'panel.workspace.search',
-    root: searchRow,
-    // Строка поиска принадлежит карте (L18): в других видах её нет в дереве.
-    isHidden: () => store.state.activeView !== 'map',
-  });
+  declareSearchPanelRow(searchRow, searchInput);
   declarePanel({
     id: panelIds[3],
     labelKey: 'panel.workspace.selection',
@@ -831,6 +869,17 @@ export function buildWorkspace(): HTMLElement {
     // (ошибка 265c3214), в потоке не участвует и шов не сдвигает.
     const usageSeamW = (st.editorPosition === 'left' ? st.editorW : 0) + st.usageW;
     body.style.setProperty('--usage-seam', `${usageSeamW}px`);
+    // Свободная область плекса под раскладку облачков (ошибка a6cb4910,
+    // ревизия спеки 2fc9d85c 2026-12-12): панель выделения остаётся плавающим
+    // слоем (коробка `.canvas` не меняется — фон не пересчитывается, решение
+    // 265c3214), но её полоса изымается из content-box холста через padding.
+    // Дальше работает существующая механика ресайза плекса: ResizeObserver зон
+    // пересчитывает число колонок, ResizeObserver хоста — полосу фокуса и
+    // счётчики зон. Форму панели задаёт док редактора: сверху/снизу — полоса
+    // сверху, иначе — слева (`lib/canvas-free-area.ts`).
+    const freeArea = canvasFreeArea(st.editorPosition, st.selection.length > 0, st.selectionW);
+    canvasHost.style.setProperty('--canvas-free-left', `${freeArea.left}px`);
+    canvasHost.style.setProperty('--canvas-free-top', `${freeArea.top}px`);
     // The selection panel (and its resizer) are visible only while the list is
     // non-empty (mountSelection toggles the panel's own hidden class).
     selectionResizer.classList.toggle('hidden', st.selection.length === 0);
@@ -881,14 +930,21 @@ export function buildWorkspace(): HTMLElement {
 /**
  * Renders the «Нет доступа к сети» placeholder inside `host`. Toggles visibility
  * whenever the active tab becomes inaccessible (Q5, 08-ui-spec.md §1.1).
+ *
+ * Exported for the regression test of ошибка 01dd88f4 (the close button must go
+ * through the local `closeTab` path).
  */
-function mountInaccessiblePlaceholder(host: HTMLElement): void {
+export function mountInaccessiblePlaceholder(host: HTMLElement): void {
   const closeBtn = uiButton({ label: t('workspace.tab.close'), role: 'primary' });
   closeBtn.addEventListener('click', () => {
     const id = store.state.activeTabId;
     if (id === null) return;
-    void etn.tabs.close(id).catch(() => undefined);
-    // tabs.ts subscribes to the store and removes the tab locally.
+    // Штатное локальное закрытие (ошибка 01dd88f4): `closeTab` снимает вкладку
+    // из store/полосы, активирует соседа (или открывает пикер) и тем самым
+    // сразу скрывает заглушку. Прямой `etn.tabs.close` менял только local.db:
+    // активным оставался удалённый таб, заглушка и полоса не обновлялись.
+    // Ошибки IPC не ломают UI-поток — их гасит сам `closeTab`.
+    void closeTab(id).catch(() => undefined);
   });
   const text = document.createElement('div');
   text.className = 'placeholder-text';

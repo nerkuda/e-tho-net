@@ -28,6 +28,7 @@ import { iconButton, uiButton } from './ui/button.js';
 import { fieldInput, fieldRow } from './ui/field.js';
 import { isFooterErrorLine, type ErrorAddress } from './ui/messages.js';
 import { uiTabs, type TabsHandle } from './ui/tabs.js';
+import { collectFocusables, isFocusableNode } from './ui/tab-order.js';
 import { createFocusTrap, type FocusTrap } from 'focus-trap';
 import { FOCUS_ANCHOR_ATTR, FOCUS_ANCHOR_SELECTOR } from './ui/focus-anchor.js';
 import {
@@ -174,7 +175,7 @@ export interface DialogOptions {
    * Блок между заголовком диалога и вкладками/телом — постоянная «шапка»
    * содержимого, общая для всех вкладок (не переключается вместе с ними).
    * Нужен редакторам сущностей, у которых идентичность (иконка, имя,
-   * родитель, шестерёнка настроек) не принадлежит ни одной вкладке: она
+   * родитель, кнопка оформления) не принадлежит ни одной вкладке: она
    * остаётся видимой на любой из них. Прокрутки не имеет, высота — по
    * содержимому; полосы вкладок и тело забирают остаток.
    */
@@ -518,101 +519,12 @@ function raiseDialog(backdrop: HTMLDivElement): void {
   if (box !== null) focusOpenedDialog(backdrop, box);
 }
 
-/** Теги, которые браузер табилит по умолчанию (шаг «Tab»). */
-const FOCUSABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON']);
-
 /** Клавиши-стрелки: ими можно ходить по кнопкам панели кнопок. */
 const ARROW_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
 
-/**
- * Виден ли элемент для фокуса. В реальном DOM `display:none` даёт
- * `offsetParent === null`; в тестовом DOM-шиме свойство не определено, поэтому
- * проверку пропускаем — иначе фокус не находил бы управляющие элементы в тестах.
- */
-function isVisibleForFocus(node: Element): boolean {
-  const carrier = node as Element & { hidden?: boolean; offsetParent?: unknown };
-  if (carrier.hidden === true) return false;
-  if (carrier.offsetParent === null) return false;
-  return true;
-}
-
-/** Фокусируемый элемент диалога: поле, кнопка, ссылка или contenteditable; не заблокирован и виден. */
-function isFocusableNode(node: Element): boolean {
-  const carrier = node as Element & {
-    tagName?: string;
-    disabled?: boolean;
-    type?: string;
-    isContentEditable?: boolean;
-  };
-  const tag = (carrier.tagName ?? '').toUpperCase();
-  if (tag === 'A') return node.hasAttribute('href') && isVisibleForFocus(node);
-  if (tag === 'INPUT' && carrier.type === 'hidden') return false;
-  if (!FOCUSABLE_TAGS.has(tag) && carrier.isContentEditable !== true) return false;
-  if (carrier.disabled === true) return false;
-  return isVisibleForFocus(node);
-}
-
-/** Число из атрибута `tabindex`; `null` — атрибута нет (нативная фокусируемость). */
-function tabIndexAttr(node: Element): number | null {
-  const raw = node.getAttribute('tabindex');
-  if (raw === null) return null;
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isNaN(parsed) ? 0 : parsed;
-}
-
-/**
- * Ранг элемента в последовательной навигации Tab, либо `null` — не в порядке.
- *
- * `tabindex="-1"` исключает элемент из порядка даже когда он кликабелен — так
- * браузер пропускает кнопки неактивных вкладок (`lib/ui/tabs.ts`); раньше они
- * попадали в ловушку Tab, и порядок расходился с нативным. Явный неотрицательный
- * `tabindex` делает элемент шагом табуляции и тогда, когда его тег не входит в
- * нативный набор, — обёртка таблицы/дерева (`tabIndex = 0`) браузером табилится.
- * Без атрибута элемент участвует, только если фокусируем нативно; ранг `0` —
- * браузерный шаг по порядку DOM (ошибка ed26b7a3).
- */
-function tabStopRank(node: Element): number | null {
-  const attr = tabIndexAttr(node);
-  // Свойство `tabIndex` — тот же источник, что атрибут: в реальном DOM оно его
-  // отражает, а в тестовом DOM-шиме продукт ставит его напрямую (`tabs.ts` —
-  // недоступные вкладки `tabIndex = -1`). Явный отрицательный признак берём из
-  // любого источника — он исключает элемент из порядка табуляции.
-  const prop = (node as { tabIndex?: number }).tabIndex;
-  const explicit = attr ?? (typeof prop === 'number' && prop < 0 ? prop : null);
-  if (explicit !== null) {
-    if (explicit < 0) return null;
-    const carrier = node as Element & { disabled?: boolean };
-    if (carrier.disabled === true || !isVisibleForFocus(node)) return null;
-    return explicit;
-  }
-  return isFocusableNode(node) ? 0 : null;
-}
-
-/**
- * Все фокусируемые потомки диалога в НАТИВНОМ порядке табуляции — для ловушки
- * Tab и выбора дефолтного элемента. Положительный `tabindex` идёт впереди
- * нулевого и сортируется по возрастанию; элементы с нулевым рангом — в порядке
- * DOM (`Array.sort` в Node стабильна). Порядок совпадает с браузерной
- * последовательностью фокуса, иначе Tab «перепрыгивал» бы элементы (ошибка
- * ed26b7a3). Реализация своя, а не `tabbable`: в тестовом DOM-шиме у узлов нет
- * раскладки, и библиотека отбрасывает реальные поля (проверено на 30 тестах
- * диалогов); `tabbable` работает внутри `focus-trap` на живом клиенте.
- */
-export function collectFocusables(root: Element): HTMLElement[] {
-  const out: Array<{ el: HTMLElement; rank: number }> = [];
-  const walk = (node: Element): void => {
-    for (const child of Array.from(node.children) as Element[]) {
-      const rank = tabStopRank(child);
-      if (rank !== null) out.push({ el: child as HTMLElement, rank });
-      walk(child);
-    }
-  };
-  walk(root);
-  // Нулевой ранг — «после всех положительных», поэтому его ключ — +∞: так
-  // стабильная сортировка сохраняет порядок DOM среди нулевых.
-  const key = (rank: number): number => (rank > 0 ? rank : Number.POSITIVE_INFINITY);
-  return out.sort((a, b) => key(a.rank) - key(b.rank)).map((entry) => entry.el);
-}
+// Порядок Tab — общий с фасадом списка (`lib/ui/tab-order.ts`, работа
+// 0d842b67): каркас диалога и roving-список считают остановки одинаково.
+export { collectFocusables } from './ui/tab-order.js';
 
 /** Первое текстовое поле диалога — курсор при открытии ставится в него (08-ui-spec.md §4.2). */
 function firstTextField(root: Element): HTMLElement | null {
@@ -767,8 +679,64 @@ function supportsFocusTrap(): boolean {
   return typeof carrier.getComputedStyle === 'function' && typeof treeWalker === 'function';
 }
 
+/**
+ * Ловушка фокуса одного диалога: сама ловушка, её бокс и ДОПОЛНИТЕЛЬНЫЕ
+ * контейнеры, взятые {@link holdTopDialogFocusContainer} (поповеры, которые
+ * монтируются в `document.body`).
+ */
+interface DialogFocusTrapRecord {
+  trap: FocusTrap;
+  box: HTMLElement;
+  /** Внешние контейнеры в порядке взятия hold. */
+  extras: Set<HTMLElement>;
+}
+
 /** Ловушки фокуса открытых диалогов — стопка LIFO: нижние на паузе. */
-const focusTraps: FocusTrap[] = [];
+const focusTraps: DialogFocusTrapRecord[] = [];
+
+/**
+ * Взять внешний контейнер в ловушку фокуса ВЕРХНЕГО диалога; возвращает
+ * снятие (идемпотентное).
+ *
+ * Нужно слоям, которые по устройству монтируются ВНЕ `.dialog-box` — прежде
+ * всего поповерам `lib/ui/popover` (панель в `document.body`: иначе её режет
+ * `overflow` контейнеров). Ловушка `focus-trap` держит document-capture
+ * `focusin` и без этого считает такую панель «чужой»: фокус из поля поиска
+ * списка немедленно возвращался на кнопку-якорь, набрать текст было нельзя
+ * (ошибка a08eea45). `updateContainerElements([box, ...extras])` — штатный
+ * путь библиотеки: Tab ходит по диалогу и панели, но не выходит за модаль.
+ *
+ * Диалога нет (панельный хост: «Структуры», «Дневник», «События», «Поиск»,
+ * рецепт публикации) — no-op: там ловушки нет и панели живут сами. Закрытие
+ * диалога снимает запись со стопки и деактивирует ловушку, поэтому позднее
+ * снятие hold ничего не переигрывает.
+ */
+export function holdTopDialogFocusContainer(element: HTMLElement): () => void {
+  const record = focusTraps[focusTraps.length - 1];
+  if (record === undefined) return () => undefined;
+  record.extras.add(element);
+  record.trap.updateContainerElements([record.box, ...record.extras]);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    record.extras.delete(element);
+    // Диалог мог закрыться раньше панели — тогда ловушки уже нет в стопке.
+    if (focusTraps.includes(record)) {
+      record.trap.updateContainerElements([record.box, ...record.extras]);
+    }
+  };
+}
+
+/**
+ * Внутренности для юнит-тестов каркаса: стопка ловушек фокуса. Настоящая
+ * ловушка создаётся только в живом окружении (`supportsFocusTrap()` в DOM-шиме
+ * ложен), поэтому тест подставляет запись с фальшивой ловушкой и проверяет
+ * контракт `holdTopDialogFocusContainer`; живая механика — GUI-пробой.
+ */
+export const dialogFocusInternals = {
+  traps: focusTraps,
+};
 
 /**
  * Shows a modal dialog. Returns its close function. Opening while another
@@ -977,9 +945,9 @@ export function showDialog(opts: DialogOptions): () => void {
     // `restoreFocus` ниже. Ловушка диалога ниже — снимается с паузы.
     if (focusTrap !== null) {
       focusTrap.deactivate();
-      const trapIndex = focusTraps.indexOf(focusTrap);
+      const trapIndex = focusTraps.findIndex((record) => record.trap === focusTrap);
       if (trapIndex >= 0) focusTraps.splice(trapIndex, 1);
-      focusTraps[focusTraps.length - 1]?.unpause();
+      focusTraps[focusTraps.length - 1]?.trap.unpause();
       focusTrap = null;
     }
     if (dialogContextId !== null) {
@@ -1261,8 +1229,8 @@ export function showDialog(opts: DialogOptions): () => void {
           : defaultDialogFocus(backdrop, box),
       tabbableOptions: { displayCheck: 'none' },
     });
-    focusTraps[focusTraps.length - 1]?.pause();
-    focusTraps.push(focusTrap);
+    focusTraps[focusTraps.length - 1]?.trap.pause();
+    focusTraps.push({ trap: focusTrap, box, extras: new Set() });
     focusTrap.activate();
   }
   return close;

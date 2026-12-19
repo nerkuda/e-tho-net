@@ -1,0 +1,746 @@
+{
+  "name": "98d81a46-hierarchy-link-types",
+  "description": "Задача 98d81a46: третий режим «в иерархии» по выбранным типам связей в редакторе условий. Стенд «Структур»: условие «Родители в иерархии» с корнем; переключатель трёх режимов, чип-поле типов связей (общий entity-picker), флажок «Связь без типа» (опции «Все типы связей» нет: все живые рёбра задаёт режим «по всем связям»), жёлтая диагностика пустого набора и запрет применения/сохранения (S4 8d06f52a), черновик набора при временном переключении режима (ADR 421dc47d п.11), сохранение и переоткрытие отбора с mode+link_types (S2 fbc7e4f8). Расширение по замечанию проверки 2026-12-16 п.1: «Потомки», свойство-связь и «Мысль» — по три режима и выбор типа; выбранные type_ids проходят сохранение и переоткрытие (набор каждой из четырёх строк проверяется по определению и по восстановленным чипам). Запуск: node client/scripts/ui-probe-stand.mjs --server-language ru --scenario client/scripts/ui-probe.98d81a46-hierarchy-link-types.scenario.json --out .tmp/98d81a46/out",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "seed-включает",
+      "api": {
+        "name": "seed-включает",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/properties",
+        "body": {
+          "name": "включает",
+          "value_type": "link",
+          "name_forward": "включает",
+          "name_reverse": "входит в"
+        },
+        "expression": "typeof data.id === 'string' && data.value_type === 'link'"
+      },
+      "expect": true
+    },
+    {
+      "name": "seed-см. также",
+      "api": {
+        "name": "seed-см. также",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/properties",
+        "body": {
+          "name": "см. также",
+          "value_type": "link",
+          "name_forward": "см. также",
+          "name_reverse": "см. также"
+        },
+        "expression": "typeof data.id === 'string' && data.value_type === 'link'"
+      },
+      "expect": true
+    },
+    {
+      "name": "seed-root-thought",
+      "api": {
+        "name": "seed-root-thought",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts",
+        "body": {
+          "title": "Родитель условия 98d81a46"
+        },
+        "expression": "typeof data.id === 'string' && data.title === 'Родитель условия 98d81a46'"
+      },
+      "expect": true
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.view-switch') !== null && document.querySelector('button.view-tab[title=\"Структуры мыслей\"]') !== null"
+    },
+    {
+      "name": "open-structures",
+      "click": "button.view-tab[title=\"Структуры мыслей\"]"
+    },
+    {
+      "name": "structures-editor",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.st-filter .fe .ff-name__input') !== null"
+    },
+    {
+      "name": "tree-ready",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.st-filter .ft-add-condition') !== null && document.querySelector('.st-filter .ft-group__body') !== null"
+    },
+    {
+      "name": "add-condition",
+      "eval": "(() => { const b=document.querySelector('.st-filter .ft-add-condition'); if(!b) return 'no-element'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "condition-row",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.st-filter .ft-row') !== null"
+    },
+    {
+      "name": "open-what",
+      "eval": "(() => { const b=document.querySelector('.st-filter .ft-row .ft-row__what'); if(!b) return 'no-element'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "what-open",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.ft-choice__item[data-key=\"parents\"]') !== null"
+    },
+    {
+      "name": "pick-parents",
+      "eval": "(() => { const it=document.querySelector('.ft-choice__item[data-key=\"parents\"]'); if(!it) return 'no-item'; it.click(); return 'ok'; })()"
+    },
+    {
+      "name": "operand-parents",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.st-filter .ft-row__what')?.textContent?.includes('Родители') === true"
+    },
+    {
+      "name": "open-op",
+      "eval": "(() => { const b=document.querySelector('.st-filter .ft-row .ft-row__op'); if(!b) return 'no-element'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "op-menu",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.ft-choice__item[data-key=\"in_hierarchy\"]') !== null"
+    },
+    {
+      "name": "pick-hierarchy",
+      "eval": "(() => { const it=document.querySelector('.ft-choice__item[data-key=\"in_hierarchy\"]'); if(!it) return 'no-item'; it.click(); return 'ok'; })()"
+    },
+    {
+      "name": "hierarchy-mode-visible",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.st-filter .ft-row .fv-hierarchy .fv-mode') !== null"
+    },
+    {
+      "name": "mode-labels",
+      "probe": "JSON.stringify([...document.querySelectorAll('.st-filter .ft-row .fv-hierarchy .fv-mode button')].map((b)=>b.textContent.trim()))",
+      "expect": "[\"по структуре\",\"по всем связям\",\"по выбранным типам связей\"]"
+    },
+    {
+      "name": "no-linktypes-in-structural",
+      "probe": "document.querySelector('.st-filter .ft-row .fv-linktypes') === null",
+      "expect": true
+    },
+    {
+      "name": "pick-root",
+      "eval": "(() => { const i=document.querySelector('.st-filter .ft-row .fv-entity .entity-chip-input'); if(!i) return 'no-input'; i.focus(); i.value='Родитель условия'; i.dispatchEvent(new Event('input',{bubbles:true})); return 'ok'; })()"
+    },
+    {
+      "name": "root-suggest",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.type-combo-item') !== null"
+    },
+    {
+      "name": "pick-root-item",
+      "eval": "(() => { const rows=[...document.querySelectorAll('.type-combo-item')]; const hit=rows.find((r)=>(r.textContent||'').includes('Родитель условия')) || rows[0]; if(!hit) return 'no-row'; hit.click(); return 'ok'; })()"
+    },
+    {
+      "name": "root-chip",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.st-filter .ft-row .fv-entity .prop-ref-cloud') !== null"
+    },
+    {
+      "name": "footer-clean",
+      "probe": "(() => { const a=document.querySelector('.st-filter .ff-apply'); const s=document.querySelector('.st-filter .ff-save'); return JSON.stringify({ apply: a ? a.disabled : null, save: s ? s.disabled : null }); })()",
+      "expect": "{\"apply\":false,\"save\":false}"
+    },
+    {
+      "name": "switch-third",
+      "eval": "(() => { const b=document.querySelectorAll('.st-filter .ft-row .fv-hierarchy .fv-mode button')[2]; if(!b) return 'no-button'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "linktypes-field",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.st-filter .ft-row .fv-linktypes .entity-chip-field') !== null"
+    },
+    {
+      "name": "empty-set-diagnostic",
+      "probe": "(() => { const d=document.querySelector('.st-filter .ft-row .fv-linktypes__diagnostic'); const a=document.querySelector('.st-filter .ff-apply'); const s=document.querySelector('.st-filter .ff-save'); const p=document.querySelector('.st-filter .ff-preview__text'); const text=p ? p.textContent : ''; return JSON.stringify({ diagVisible: d ? !d.hidden : false, apply: a ? a.disabled : null, save: s ? s.disabled : null, phraseBase: text.includes('Родители в иерархии'), phraseTail: text.includes('(типы связей не выбраны)') }); })()",
+      "expect": "{\"diagVisible\":true,\"apply\":true,\"save\":true,\"phraseBase\":true,\"phraseTail\":true}"
+    },
+    {
+      "name": "empty-set-tooltip",
+      "probe": "(() => { const tip=document.querySelector('.st-filter .ff-preview__tip'); return tip ? (tip.textContent||'').includes('типы связей не выбраны') : false; })()",
+      "expect": true
+    },
+    {
+      "name": "choose-type-hint",
+      "click": ".st-filter .ft-row .fv-linktypes .entity-chip-input"
+    },
+    {
+      "name": "type-suggest",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.type-combo-item').length > 0"
+    },
+    {
+      "name": "pick-linktype",
+      "eval": "(() => { const rows=[...document.querySelectorAll('.type-combo-item')]; const hit=rows.find((r)=>(r.textContent||'').includes('включает')) || rows[0]; if(!hit) return 'no-row'; hit.click(); return 'ok'; })()"
+    },
+    {
+      "name": "linktype-chip",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.st-filter .ft-row .fv-linktypes .prop-ref-cloud .prc-title')?.textContent?.includes('включает') === true"
+    },
+    {
+      "name": "set-filled",
+      "probe": "(() => { const d=document.querySelector('.st-filter .ft-row .fv-linktypes__diagnostic'); const a=document.querySelector('.st-filter .ff-apply'); const s=document.querySelector('.st-filter .ff-save'); const p=document.querySelector('.st-filter .ff-preview__text'); const text=p ? p.textContent : ''; return JSON.stringify({ diagHidden: d ? d.hidden : null, apply: a ? a.disabled : null, save: s ? s.disabled : null, phraseTail: text.includes('(по типам связей: включает)') }); })()",
+      "expect": "{\"diagHidden\":true,\"apply\":false,\"save\":false,\"phraseTail\":true}"
+    },
+    {
+      "name": "switch-structural",
+      "eval": "(() => { const b=document.querySelectorAll('.st-filter .ft-row .fv-hierarchy .fv-mode button')[0]; if(!b) return 'no-button'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "draft-hidden-not-lost",
+      "probe": "document.querySelector('.st-filter .ft-row .fv-linktypes') === null",
+      "expect": true
+    },
+    {
+      "name": "switch-third-again",
+      "eval": "(() => { const b=document.querySelectorAll('.st-filter .ft-row .fv-hierarchy .fv-mode button')[2]; if(!b) return 'no-button'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "draft-restored",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.st-filter .ft-row .fv-linktypes .prop-ref-cloud .prc-title')?.textContent?.includes('включает') === true"
+    },
+    {
+      "name": "one-choice-row",
+      "probe": "(() => { const rows=[...document.querySelectorAll('.st-filter .ft-row .fv-linktypes .ui-choice-row')]; const texts=rows.map((r)=>(r.textContent||'').trim()); return JSON.stringify({ count: rows.length, untyped: texts.some((t)=>t.includes('Связь без типа')), all: texts.some((t)=>t.includes('Все типы связей')) }); })()",
+      "expect": "{\"count\":1,\"untyped\":true,\"all\":false}"
+    },
+    {
+      "name": "remove-type-chip",
+      "eval": "(() => { const btn=document.querySelector('.st-filter .ft-row .fv-linktypes .prop-ref-cloud .st-f-clear-inline'); if(!btn) return 'no-remove'; btn.click(); return 'ok'; })()"
+    },
+    {
+      "name": "empty-again-blocked",
+      "probe": "(() => { const d=document.querySelector('.st-filter .ft-row .fv-linktypes__diagnostic'); const a=document.querySelector('.st-filter .ff-apply'); return JSON.stringify({ diagVisible: d ? !d.hidden : false, apply: a ? a.disabled : null }); })()",
+      "expect": "{\"diagVisible\":true,\"apply\":true}"
+    },
+    {
+      "name": "choose-untyped",
+      "eval": "(() => { const row=[...document.querySelectorAll('.st-filter .ft-row .fv-linktypes .ui-choice-row')].find((r)=>(r.textContent||'').includes('Связь без типа')); if(!row) return 'no-row'; row.querySelector('input').click(); return 'ok'; })()"
+    },
+    {
+      "name": "untyped-only-set",
+      "probe": "(() => { const d=document.querySelector('.st-filter .ft-row .fv-linktypes__diagnostic'); const a=document.querySelector('.st-filter .ff-apply'); const p=document.querySelector('.st-filter .ff-preview__text'); const text=p ? p.textContent : ''; return JSON.stringify({ diagHidden: d ? d.hidden : null, apply: a ? a.disabled : null, phraseTail: text.includes('(по типам связей: связь без типа)') }); })()",
+      "expect": "{\"diagHidden\":true,\"apply\":false,\"phraseTail\":true}"
+    },
+    {
+      "name": "save-name",
+      "click": ".st-filter .ff-name__input"
+    },
+    {
+      "name": "save-name-typed",
+      "text": "Отбор 98d81a46"
+    },
+    {
+      "name": "save-filter",
+      "click": ".st-filter .ff-save"
+    },
+    {
+      "name": "saved-definition",
+      "timeout": 15000,
+      "api": {
+        "name": "savedDefinition",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/saved-filters",
+        "expression": "(() => { const list=Array.isArray(data)?data:(data.items||[]); const f=list.find((x)=>x.name==='Отбор 98d81a46'); if(!f) return null; const d=typeof f.definition==='string'?JSON.parse(f.definition):f.definition; const leaf=(d.filter && d.filter.entity) ? d.filter : (d.filter.children||[]).find((c)=>c.entity); if(!leaf) return null; const lt=leaf.link_types; return { entity: leaf.entity.kind, operator: leaf.operator, mode: leaf.mode ?? null, set: lt && Array.isArray(lt.type_ids) ? lt.type_ids.length : null, include_untyped: lt ? lt.include_untyped : null }; })()"
+      },
+      "expect": {
+        "entity": "parents",
+        "operator": "in_hierarchy",
+        "mode": "link_types",
+        "set": 0,
+        "include_untyped": true
+      }
+    },
+    {
+      "name": "switch-map",
+      "click": "button.view-tab[title=\"Карта мыслей\"]"
+    },
+    {
+      "name": "map-ready",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.view-switch') !== null && document.querySelector('button.view-tab[title=\"Структуры мыслей\"]') !== null"
+    },
+    {
+      "name": "switch-structures-again",
+      "click": "button.view-tab[title=\"Структуры мыслей\"]"
+    },
+    {
+      "name": "structures-again",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.st-filter .fe .ff-name__input') !== null"
+    },
+    {
+      "name": "open-saved",
+      "click": ".st-filter .ff-extra--saved"
+    },
+    {
+      "name": "saved-dialog",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.sfd') !== null"
+    },
+    {
+      "name": "saved-search",
+      "click": ".sfd-search"
+    },
+    {
+      "name": "saved-typed",
+      "text": "98d81a46"
+    },
+    {
+      "name": "saved-select",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "saved-confirm",
+      "key": "Enter"
+    },
+    {
+      "name": "saved-dialog-closed",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.sfd') === null"
+    },
+    {
+      "name": "restored-mode",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.st-filter .ft-row .fv-hierarchy .fv-mode [aria-pressed=\"true\"]')?.textContent?.trim() === 'по выбранным типам связей'"
+    },
+    {
+      "name": "restored-set",
+      "probe": "(() => { const chips=[...document.querySelectorAll('.st-filter .ft-row .fv-linktypes .prop-ref-cloud .prc-title')].map((c)=>c.textContent.trim()); const rows=[...document.querySelectorAll('.st-filter .ft-row .fv-linktypes .ui-choice-row')]; const untyped=rows.find((r)=>(r.textContent||'').includes('Связь без типа')); const d=document.querySelector('.st-filter .ft-row .fv-linktypes__diagnostic'); const p=document.querySelector('.st-filter .ff-preview__text'); const text=p ? p.textContent : ''; return JSON.stringify({ chips, untyped: untyped ? untyped.querySelector('input').checked : null, diagHidden: d ? d.hidden : null, phraseTail: text.includes('(по типам связей: связь без типа)') }); })()",
+      "expect": "{\"chips\":[],\"untyped\":true,\"diagHidden\":true,\"phraseTail\":true}"
+    },
+    {
+      "name": "row0-choose-type-hint",
+      "click": ".st-filter .ft-row[data-path=\"0\"] .fv-linktypes .entity-chip-input"
+    },
+    {
+      "name": "row0-type-suggest",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.type-combo-item').length > 0"
+    },
+    {
+      "name": "row0-pick-linktype",
+      "eval": "(() => { const rows=[...document.querySelectorAll('.type-combo-item')]; const hit=rows.find((r)=>(r.textContent||'').includes('включает')); if(!hit) return 'no-row'; hit.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row0-linktype-chip",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.st-filter .ft-row[data-path=\"0\"] .fv-linktypes .prop-ref-cloud .prc-title')?.textContent?.includes('включает') === true"
+    },
+    {
+      "name": "add-condition-1",
+      "eval": "(() => { const b=document.querySelector('.st-filter .ft-add-condition'); if(!b) return 'no-element'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row1-ready",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.st-filter .ft-row[data-path=\"1\"]') !== null"
+    },
+    {
+      "name": "row1-open-what",
+      "eval": "(() => { const b=document.querySelector('.st-filter .ft-row[data-path=\"1\"] .ft-row__what'); if(!b) return 'no-element'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row1-what-open",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.ft-choice__item[data-key=\"children\"]') !== null"
+    },
+    {
+      "name": "row1-pick-children",
+      "eval": "(() => { const it=document.querySelector('.ft-choice__item[data-key=\"children\"]'); if(!it) return 'no-item'; it.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row1-operand-children",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.st-filter .ft-row[data-path=\"1\"] .ft-row__what')?.textContent?.includes('Потомк') === true"
+    },
+    {
+      "name": "row1-open-op",
+      "eval": "(() => { const b=document.querySelector('.st-filter .ft-row[data-path=\"1\"] .ft-row__op'); if(!b) return 'no-element'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row1-op-menu",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.ft-choice__item[data-key=\"in_hierarchy\"]') !== null"
+    },
+    {
+      "name": "row1-pick-hierarchy",
+      "eval": "(() => { const it=document.querySelector('.ft-choice__item[data-key=\"in_hierarchy\"]'); if(!it) return 'no-item'; it.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row1-hierarchy-mode",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.st-filter .ft-row[data-path=\"1\"] .fv-hierarchy .fv-mode') !== null"
+    },
+    {
+      "name": "row1-switch-third",
+      "eval": "(() => { const b=document.querySelectorAll('.st-filter .ft-row[data-path=\"1\"] .fv-hierarchy .fv-mode button')[2]; if(!b) return 'no-button'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row1-linktypes-field",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.st-filter .ft-row[data-path=\"1\"] .fv-linktypes .entity-chip-field') !== null"
+    },
+    {
+      "name": "row1-pick-root",
+      "eval": "(() => { const input=document.querySelector('.st-filter .ft-row[data-path=\"1\"] .fv-entity .entity-chip-input'); if(!input) return 'no-input'; input.focus(); input.value='Родитель условия'; input.dispatchEvent(new Event('input',{bubbles:true})); return 'ok'; })()"
+    },
+    {
+      "name": "row1-root-suggest",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.type-combo-item') !== null"
+    },
+    {
+      "name": "row1-pick-root-item",
+      "eval": "(() => { const rows=[...document.querySelectorAll('.type-combo-item')]; const hit=rows.find((r)=>(r.textContent||'').includes('Родитель условия')) || rows[0]; if(!hit) return 'no-row'; hit.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row1-root-chip",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.st-filter .ft-row[data-path=\"1\"] .fv-entity .prop-ref-cloud') !== null"
+    },
+    {
+      "name": "row1-choose-type-hint",
+      "click": ".st-filter .ft-row[data-path=\"1\"] .fv-linktypes .entity-chip-input"
+    },
+    {
+      "name": "row1-type-suggest",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.type-combo-item').length > 0"
+    },
+    {
+      "name": "row1-pick-linktype",
+      "eval": "(() => { const rows=[...document.querySelectorAll('.type-combo-item')]; const hit=rows.find((r)=>(r.textContent||'').includes('см. также')); if(!hit) return 'no-row'; hit.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row1-linktype-chip",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.st-filter .ft-row[data-path=\"1\"] .fv-linktypes .prop-ref-cloud .prc-title')?.textContent?.includes('см. также') === true"
+    },
+    {
+      "name": "add-condition-2",
+      "eval": "(() => { const b=document.querySelector('.st-filter .ft-add-condition'); if(!b) return 'no-element'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row2-ready",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.st-filter .ft-row[data-path=\"2\"]') !== null"
+    },
+    {
+      "name": "row2-open-what",
+      "eval": "(() => { const b=document.querySelector('.st-filter .ft-row[data-path=\"2\"] .ft-row__what'); if(!b) return 'no-element'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row2-what-open",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.ft-choice__item').length > 0"
+    },
+    {
+      "name": "row2-pick-property",
+      "eval": "(() => { const items=[...document.querySelectorAll('.ft-choice__item')]; const hit=items.find((r)=>(r.textContent||'').includes('включает')); if(!hit) return 'no-item'; hit.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row2-operand-property",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.st-filter .ft-row[data-path=\"2\"] .ft-row__what')?.textContent?.includes('включает') === true"
+    },
+    {
+      "name": "row2-open-op",
+      "eval": "(() => { const b=document.querySelector('.st-filter .ft-row[data-path=\"2\"] .ft-row__op'); if(!b) return 'no-element'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row2-op-menu",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.ft-choice__item[data-key=\"in_hierarchy\"]') !== null"
+    },
+    {
+      "name": "row2-pick-hierarchy",
+      "eval": "(() => { const it=document.querySelector('.ft-choice__item[data-key=\"in_hierarchy\"]'); if(!it) return 'no-item'; it.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row2-hierarchy-mode",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.st-filter .ft-row[data-path=\"2\"] .fv-hierarchy .fv-mode') !== null"
+    },
+    {
+      "name": "row2-switch-third",
+      "eval": "(() => { const b=document.querySelectorAll('.st-filter .ft-row[data-path=\"2\"] .fv-hierarchy .fv-mode button')[2]; if(!b) return 'no-button'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row2-linktypes-field",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.st-filter .ft-row[data-path=\"2\"] .fv-linktypes .entity-chip-field') !== null"
+    },
+    {
+      "name": "row2-pick-root",
+      "eval": "(() => { const input=document.querySelector('.st-filter .ft-row[data-path=\"2\"] .link-value-editor .value-combo-add'); if(!input) return 'no-input'; input.focus(); input.value='Родитель условия'; input.dispatchEvent(new Event('input',{bubbles:true})); return 'ok'; })()"
+    },
+    {
+      "name": "row2-root-suggest",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.type-combo-item') !== null"
+    },
+    {
+      "name": "row2-pick-root-item",
+      "eval": "(() => { const rows=[...document.querySelectorAll('.type-combo-item')]; const hit=rows.find((r)=>(r.textContent||'').includes('Родитель условия')) || rows[0]; if(!hit) return 'no-row'; hit.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row2-root-chip",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.st-filter .ft-row[data-path=\"2\"] .link-value-editor .prop-ref-cloud .prc-title')?.textContent?.includes('Родитель условия') === true"
+    },
+    {
+      "name": "row2-choose-type-hint",
+      "click": ".st-filter .ft-row[data-path=\"2\"] .fv-linktypes .entity-chip-input"
+    },
+    {
+      "name": "row2-type-suggest",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.type-combo-item').length > 0"
+    },
+    {
+      "name": "row2-pick-linktype",
+      "eval": "(() => { const rows=[...document.querySelectorAll('.type-combo-item')]; const hit=rows.find((r)=>(r.textContent||'').includes('см. также')); if(!hit) return 'no-row'; hit.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row2-linktype-chip",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.st-filter .ft-row[data-path=\"2\"] .fv-linktypes .prop-ref-cloud .prc-title')?.textContent?.includes('см. также') === true"
+    },
+    {
+      "name": "add-condition-3",
+      "eval": "(() => { const b=document.querySelector('.st-filter .ft-add-condition'); if(!b) return 'no-element'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row3-ready",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.st-filter .ft-row[data-path=\"3\"]') !== null"
+    },
+    {
+      "name": "row3-open-what",
+      "eval": "(() => { const b=document.querySelector('.st-filter .ft-row[data-path=\"3\"] .ft-row__what'); if(!b) return 'no-element'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row3-what-open",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.ft-choice__item[data-key=\"id\"]') !== null"
+    },
+    {
+      "name": "row3-pick-id",
+      "eval": "(() => { const it=document.querySelector('.ft-choice__item[data-key=\"id\"]'); if(!it) return 'no-item'; it.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row3-operand-id",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.st-filter .ft-row[data-path=\"3\"] .ft-row__what')?.textContent?.includes('Мысль') === true"
+    },
+    {
+      "name": "row3-open-op",
+      "eval": "(() => { const b=document.querySelector('.st-filter .ft-row[data-path=\"3\"] .ft-row__op'); if(!b) return 'no-element'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row3-op-menu",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.ft-choice__item[data-key=\"in_hierarchy\"]') !== null"
+    },
+    {
+      "name": "row3-pick-hierarchy",
+      "eval": "(() => { const it=document.querySelector('.ft-choice__item[data-key=\"in_hierarchy\"]'); if(!it) return 'no-item'; it.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row3-hierarchy-mode",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.st-filter .ft-row[data-path=\"3\"] .fv-hierarchy .fv-mode') !== null"
+    },
+    {
+      "name": "row3-switch-third",
+      "eval": "(() => { const b=document.querySelectorAll('.st-filter .ft-row[data-path=\"3\"] .fv-hierarchy .fv-mode button')[2]; if(!b) return 'no-button'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row3-linktypes-field",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.st-filter .ft-row[data-path=\"3\"] .fv-linktypes .entity-chip-field') !== null"
+    },
+    {
+      "name": "row3-pick-root",
+      "eval": "(() => { const input=document.querySelector('.st-filter .ft-row[data-path=\"3\"] .fv-entity .entity-chip-input'); if(!input) return 'no-input'; input.focus(); input.value='Родитель условия'; input.dispatchEvent(new Event('input',{bubbles:true})); return 'ok'; })()"
+    },
+    {
+      "name": "row3-root-suggest",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.type-combo-item') !== null"
+    },
+    {
+      "name": "row3-pick-root-item",
+      "eval": "(() => { const rows=[...document.querySelectorAll('.type-combo-item')]; const hit=rows.find((r)=>(r.textContent||'').includes('Родитель условия')) || rows[0]; if(!hit) return 'no-row'; hit.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row3-root-chip",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.st-filter .ft-row[data-path=\"3\"] .fv-entity .prop-ref-cloud') !== null"
+    },
+    {
+      "name": "row3-choose-type-hint",
+      "click": ".st-filter .ft-row[data-path=\"3\"] .fv-linktypes .entity-chip-input"
+    },
+    {
+      "name": "row3-type-suggest",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.type-combo-item').length > 0"
+    },
+    {
+      "name": "row3-pick-linktype",
+      "eval": "(() => { const rows=[...document.querySelectorAll('.type-combo-item')]; const hit=rows.find((r)=>(r.textContent||'').includes('включает')); if(!hit) return 'no-row'; hit.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row3-linktype-chip",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.st-filter .ft-row[data-path=\"3\"] .fv-linktypes .prop-ref-cloud .prc-title')?.textContent?.includes('включает') === true"
+    },
+    {
+      "name": "four-rows-three-modes",
+      "probe": "(() => { const rows=[...document.querySelectorAll('.st-filter .ft-row')]; return JSON.stringify(rows.map((r)=>({ path: r.dataset.path ?? null, modes: [...r.querySelectorAll('.fv-hierarchy .fv-mode button')].map((b)=>b.textContent.trim()), active: r.querySelector('.fv-hierarchy .fv-mode [aria-pressed=\"true\"]')?.textContent.trim() ?? null }))); })()",
+      "expect": "[{\"path\":\"0\",\"modes\":[\"по структуре\",\"по всем связям\",\"по выбранным типам связей\"],\"active\":\"по выбранным типам связей\"},{\"path\":\"1\",\"modes\":[\"по структуре\",\"по всем связям\",\"по выбранным типам связей\"],\"active\":\"по выбранным типам связей\"},{\"path\":\"2\",\"modes\":[\"по структуре\",\"по всем связям\",\"по выбранным типам связей\"],\"active\":\"по выбранным типам связей\"},{\"path\":\"3\",\"modes\":[\"по структуре\",\"по всем связям\",\"по выбранным типам связей\"],\"active\":\"по выбранным типам связей\"}]"
+    },
+    {
+      "name": "save-four-rows",
+      "click": ".st-filter .ff-save"
+    },
+    {
+      "name": "saved-definition-four-rows",
+      "timeout": 15000,
+      "api": {
+        "name": "savedDefinitionFourRows",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/saved-filters",
+        "expression": "(() => { const list=Array.isArray(data)?data:(data.items||[]); const f=list.find((x)=>x.name==='Отбор 98d81a46'); if(!f) return null; const d=typeof f.definition==='string'?JSON.parse(f.definition):f.definition; const root=d.filter; const leaves=root.children||[root]; if(leaves.length!==4) return null; return leaves.map((l)=>({ entity: l.entity.kind, operator: l.operator, mode: l.mode ?? null, ids: l.link_types && Array.isArray(l.link_types.type_ids) ? l.link_types.type_ids.length : null, untyped: l.link_types ? l.link_types.include_untyped : null })); })()"
+      },
+      "expect": [
+        {
+          "entity": "parents",
+          "operator": "in_hierarchy",
+          "mode": "link_types",
+          "ids": 1,
+          "untyped": true
+        },
+        {
+          "entity": "children",
+          "operator": "in_hierarchy",
+          "mode": "link_types",
+          "ids": 1,
+          "untyped": false
+        },
+        {
+          "entity": "property",
+          "operator": "in_hierarchy",
+          "mode": "link_types",
+          "ids": 1,
+          "untyped": false
+        },
+        {
+          "entity": "id",
+          "operator": "in_hierarchy",
+          "mode": "link_types",
+          "ids": 1,
+          "untyped": false
+        }
+      ]
+    },
+    {
+      "name": "switch-map-four",
+      "click": "button.view-tab[title=\"Карта мыслей\"]"
+    },
+    {
+      "name": "map-ready-four",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.view-switch') !== null && document.querySelector('button.view-tab[title=\"Структуры мыслей\"]') !== null"
+    },
+    {
+      "name": "switch-structures-four",
+      "click": "button.view-tab[title=\"Структуры мыслей\"]"
+    },
+    {
+      "name": "structures-four",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.st-filter .fe .ff-name__input') !== null"
+    },
+    {
+      "name": "open-saved-four",
+      "click": ".st-filter .ff-extra--saved"
+    },
+    {
+      "name": "saved-dialog-four",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.sfd') !== null"
+    },
+    {
+      "name": "saved-search-four",
+      "click": ".sfd-search"
+    },
+    {
+      "name": "saved-typed-four",
+      "text": "98d81a46"
+    },
+    {
+      "name": "saved-select-four",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "saved-confirm-four",
+      "key": "Enter"
+    },
+    {
+      "name": "saved-dialog-closed-four",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.sfd') === null"
+    },
+    {
+      "name": "restored-four-rows",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.st-filter .ft-row[data-path=\"3\"]') !== null"
+    },
+    {
+      "name": "restored-four-rows-set",
+      "probe": "(() => { const read=(i)=>{ const el=document.querySelector('.st-filter .ft-row[data-path=\"'+i+'\"]'); const chips=[...el.querySelectorAll('.fv-linktypes .prop-ref-cloud .prc-title')].map((c)=>c.textContent.trim()); const untyped=[...el.querySelectorAll('.fv-linktypes .ui-choice-row')].find((x)=>(x.textContent||'').includes('Связь без типа')); return { what: (el.querySelector('.ft-row__what')?.textContent||'').trim(), chips, untyped: untyped ? untyped.querySelector('input').checked : null, active: el.querySelector('.fv-hierarchy .fv-mode [aria-pressed=\"true\"]')?.textContent.trim() ?? null }; }; const a=read(0), b=read(1), c=read(2), d=read(3); return JSON.stringify({ parents: { what: a.what.includes('Родители'), chips: a.chips, untyped: a.untyped, active: a.active }, children: { what: b.what.includes('Потомк'), chips: b.chips, untyped: b.untyped, active: b.active }, property: { what: c.what.includes('включает'), chips: c.chips, untyped: c.untyped, active: c.active }, id: { what: d.what.includes('Мысль'), chips: d.chips, untyped: d.untyped, active: d.active } }); })()",
+      "expect": "{\"parents\":{\"what\":true,\"chips\":[\"включает / входит в\"],\"untyped\":true,\"active\":\"по выбранным типам связей\"},\"children\":{\"what\":true,\"chips\":[\"см. также / см. также\"],\"untyped\":false,\"active\":\"по выбранным типам связей\"},\"property\":{\"what\":true,\"chips\":[\"см. также / см. также\"],\"untyped\":false,\"active\":\"по выбранным типам связей\"},\"id\":{\"what\":true,\"chips\":[\"включает / входит в\"],\"untyped\":false,\"active\":\"по выбранным типам связей\"}}"
+    }
+  ]
+}

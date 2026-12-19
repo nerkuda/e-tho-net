@@ -160,15 +160,15 @@ import {
 } from './chord-label.js';
 import { div, el, span } from './dom.js';
 import { t, type MessageKey } from './i18n.js';
-import { chordInternals } from './keymap-chords.js';
+import { chordInternals, chordsConflict } from './keymap-chords.js';
 import {
-  chordCandidates,
   chordFromEvent,
   chordsForAction,
   getKeymapOverrides,
   normalizeChord,
   type KeymapOverrides,
 } from './keymap.js';
+import { menuAction, showMenuAt, type MenuItem } from './menu.js';
 import { notice } from './notice.js';
 import { uiButton, iconButton } from './ui/button.js';
 import { collapsibleSection, type CollapsibleSection } from './ui/collapsible.js';
@@ -339,6 +339,20 @@ export const EDITOR_GROUP_DEFS: readonly EditorGroupDef[] = Object.freeze([
     id: 'comment-text-clipboard',
     titleKey: 'shortcutEditor.group.commentTextClipboard',
     actions: Object.freeze(['comment.copyAsText', 'comment.cutAsText', 'comment.pasteAsText']),
+  }),
+  // Вставка в комментарий (ошибки eb49417c, d90a5e64): все пункты меню поля
+  // комментария — команды реестра с собственными сочетаниями, поэтому
+  // переназначаются из редактора.
+  Object.freeze({
+    id: 'comment-insert',
+    titleKey: 'shortcutEditor.group.commentInsert',
+    actions: Object.freeze([
+      'comment.insertImage',
+      'comment.insertPublication',
+      'comment.insertThoughtLink',
+      'comment.insertThoughtTransclusion',
+      'comment.insertTemplate',
+    ]),
   }),
   Object.freeze({
     id: 'tabs',
@@ -696,10 +710,14 @@ function shadowNotesOf(action: RegisteredAction, model: ShadowModel): readonly s
   return [...new Set(notes)];
 }
 
-/** Эквивалентны ли сочетания как нажатия (`Ctrl+Shift+8` ≡ `Ctrl+Shift+Digit8`). */
+/**
+ * Эквивалентны ли сочетания как нажатия (`Ctrl+Shift+8` ≡ `Ctrl+Shift+Digit8`,
+ * `Ctrl+.` ≡ `Ctrl+Period`): конфликт считает событийная семантика разборщика
+ * {@link chordsConflict} — формы одного события блокируют друг друга, формы
+ * разных событий (`Ctrl+Period` и `Ctrl+NumpadDecimal`) — нет.
+ */
 function sameChord(left: string, right: string): boolean {
-  const rightCandidates = new Set(chordCandidates(right));
-  return chordCandidates(left).some((candidate) => rightCandidates.has(candidate));
+  return chordsConflict(left, right);
 }
 
 /**
@@ -735,8 +753,17 @@ function occupiedOwners(
   const owners = new Set<string>();
   for (const conflict of conflicts) {
     if (!conflict.actions.includes(action.id)) continue;
-    if (!sameChord(conflict.chord, chord)) continue;
-    for (const id of conflict.actions) if (id !== action.id) owners.add(id);
+    for (const id of conflict.actions) {
+      if (id === action.id) continue;
+      // У владельца может быть несколько действующих сочетаний: назначение
+      // занято, если конфликтует хотя бы с одним из них. Представитель группы
+      // `chordConflicts` для проверки не годится — группы сливаются по составу
+      // действий, и их лексикографический `chord` может принадлежать другому
+      // событию (круг 7 c81342e0): без этого терялся занятый владелец
+      // мультисочетания и ложно блокировалось свободное сочетание.
+      const owned = chordsForAction(id, prospective);
+      if (owned.some((ownerChord) => sameChord(ownerChord, chord))) owners.add(id);
+    }
   }
   return [...owners];
 }
@@ -1314,6 +1341,21 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
     searchInput.focus();
   };
 
+  /**
+   * Сбросить пользовательское сочетание строки (кнопка «Сбросить» и пункт меню
+   * строки — один и тот же путь). После перерисовки кнопка сброса выключена, а
+   * сфокусированный disabled-элемент теряет фокус, поэтому маршрут продолжается
+   * из поля поиска (замечание верификатора по кругу 1).
+   */
+  const resetRow = (id: string): void => {
+    if (saving) return;
+    if (!Object.prototype.hasOwnProperty.call(draft, id)) return;
+    delete draft[id];
+    errorLine.clear();
+    render();
+    focusNavTarget();
+  };
+
   const groupNode = (key: string): HTMLElement | null =>
     list.querySelector<HTMLElement>(`[data-key="${key}"]`);
 
@@ -1473,6 +1515,27 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
       // кнопка строки): маршрут набора запроса продолжается в поиске.
       focusNavTarget();
     },
+    // Shift+F10/клавиша ContextMenu на текущей строке (требование 07ab244c):
+    // тот же состав действий, что у кнопок строки, — меню встаёт у строки.
+    // Кнопки «Записать»/«Сбросить» выведены из Tab (стандарт 6136196f, решение
+    // оркестратора 2026-12-09): клавиатурный путь строки — Enter (запись) и
+    // это меню (сброс).
+    onMenu: (entry) => {
+      if (entry.kind !== 'row') return false;
+      const node = elementOfRow(entry);
+      if (node === null) return false;
+      const rect = node.getBoundingClientRect();
+      const items: MenuItem[] = [
+        menuAction(t('shortcutEditor.record'), () =>
+          (options.onRequestCapture ?? startCapture)(entry.id),
+        ),
+      ];
+      if (entry.custom) {
+        items.push(menuAction(t('shortcutEditor.resetRow'), () => resetRow(entry.id)));
+      }
+      showMenuAt(rect.left, rect.bottom, items);
+      return true;
+    },
     onClick: (target) => {
       const node = target.closest<HTMLElement>('[data-key]');
       if (node === null) return;
@@ -1563,10 +1626,13 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
       body: bodyBox,
     });
     sectionRef.current = section;
-    // Заголовок-раскрывашка — в Tab: Enter/Space сворачивает и разворачивает
-    // группу (WAI-ARIA disclosure, прецедент `editor/group.ts`, задача 9f500b76).
-    // Он же — строка навигации: DOM-id служит целью `aria-activedescendant`.
-    section.header.tabIndex = 0;
+    // Заголовок-раскрывашка остаётся клавиатурным disclosure (Enter/Space из
+    // каретки списка и собственный контракт `collapsibleSection`), но отдельной
+    // остановкой Tab не служит (стандарт 6136196f, задача 9ccc567b): список —
+    // одна остановка (поле поиска), заголовок кликабелен и фокусируем
+    // программно. Он же — строка навигации: DOM-id служит целью
+    // `aria-activedescendant`.
+    section.header.tabIndex = -1;
     section.header.id = groupOptionId(seq, group.key);
     section.root.setAttribute('role', 'group');
     section.root.setAttribute('aria-label', group.title);
@@ -1631,20 +1697,14 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
       role: 'ghost',
       size: 's',
       disabled: !row.custom,
-      onClick: () => {
-        if (saving) return;
-        if (!Object.prototype.hasOwnProperty.call(draft, row.id)) return;
-        delete draft[row.id];
-        errorLine.clear();
-        render();
-        // Кнопка сброса после перерисовки выключена, а сфокусированный
-        // disabled-элемент теряет фокус (он уходит в body). Возвращаем фокус в
-        // поле поиска — клавиатурный маршрут диалога продолжается оттуда
-        // (замечание верификатора по кругу 1).
-        focusNavTarget();
-      },
+      onClick: () => resetRow(row.id),
     });
     reset.dataset['reset'] = row.id;
+    // Операции строки — не отдельные остановки Tab (стандарт 6136196f, решение
+    // оркестратора 2026-12-09): список — одна остановка (поле поиска), Enter на
+    // строке назначает сочетание, «Сбросить» доступен меню строки (Shift+F10).
+    record.tabIndex = -1;
+    reset.tabIndex = -1;
     mainLine.append(record, reset);
 
     // Вторая строка — «также: …» мелким шрифтом; отдельный узел, поэтому

@@ -1,0 +1,369 @@
+{
+  "name": "1d696c75-chrono-tab-esc-cancel",
+  "description": "GUI-гейт ошибки 1d696c75: Esc в теле записи вкладки «Дневник» РЕДАКТОРА отменяет правку ЦЕЛИКОМ, а не только визуально. Запись без своего title — заголовок производный, из первой строки тела. Симптом до фикса: поле возвращается к сохранённому тексту, но надпись заголовка (.chrono-title-view) показывает первую строку ОТМЕНЁННОГО по Esc текста. Проверяется: правка первой строки тела → Esc — заголовок и просмотр показывают сохранённый текст, а на сервере остаётся прежнее body_md; затем правка → Ctrl+Enter — набранный текст уходит в PATCH и становится заголовком; затем ещё одна правка → Esc — заголовок возвращается к ЗАКОММИЧЕННОМУ тексту, коммит не отменяется. Данные засеиваются шагами api (запись без title). Без скриншотов: доказательства — пробы textContent и контроль в БД. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.1d696c75-chrono-tab-esc-cancel.scenario.json --out .tmp/1d696c75/gui",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "seeded-cloud-visible",
+      "waitFor": "document.querySelector('[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "seed-record-no-title",
+      "api": {
+        "name": "seed-record-no-title",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts/{{thoughtId}}/comments",
+        "body": {
+          "kind": "chronological",
+          "body_md": "zzq saved first line\n\nsecond paragraph of the record"
+        },
+        "expression": "data.id ?? null"
+      }
+    },
+    {
+      "name": "record-seeded-in-db",
+      "api": {
+        "name": "record-seeded-in-db",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/thoughts/{{thoughtId}}/comments",
+        "expression": "data.filter((c) => c.kind === 'chronological' && (c.body_md || '').includes('zzq saved first line')).length"
+      },
+      "expect": 1
+    },
+    {
+      "name": "open-thought",
+      "click": "[data-id=\"{{thoughtId}}\"].cloud"
+    },
+    {
+      "name": "thought-opened",
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    {
+      "name": "open-chrono-tab",
+      "eval": {
+        "name": "openChronoTab",
+        "expression": "(() => { /* «Дневник» — индекс 4 в фиксированном наборе TABS_THOUGHT (editor.ts); подписи локализованы, поэтому позиция, а не текст. */ const tab = Array.from(document.querySelectorAll('.editor-tab'))[4]; if (!tab) throw new Error('вкладка «Дневник» не найдена'); tab.click(); return true; })()"
+      }
+    },
+    {
+      "name": "record-open",
+      "waitFor": "document.querySelector('.chrono-title-view')?.textContent === 'zzq saved first line'"
+    },
+    {
+      "name": "saved-title-before",
+      "probe": {
+        "name": "savedTitleBefore",
+        "expression": "document.querySelector('.chrono-title-view')?.textContent ?? null"
+      },
+      "expect": "zzq saved first line"
+    },
+    {
+      "name": "field-built",
+      "waitFor": "document.querySelector('.chrono-editor .md-field-view') !== null"
+    },
+    {
+      "name": "enter-body-edit",
+      "click": {
+        "selector": ".chrono-editor .md-field-view",
+        "at": [
+          40,
+          16
+        ],
+        "count": 2
+      }
+    },
+    {
+      "name": "body-editor-mounted",
+      "waitFor": "document.querySelector('.chrono-editor .md-field--editing .cm-content') !== null",
+      "timeout": 20000
+    },
+    {
+      "name": "editor-laid-out",
+      "waitFor": {
+        "expression": "(() => { const el = document.querySelector('.chrono-editor .cm-content'); if (el === null) return false; const r = el.getBoundingClientRect(); return r.width > 40 && r.height > 20; })()"
+      },
+      "timeout": 20000
+    },
+    {
+      "name": "focus-body-editor",
+      "eval": {
+        "name": "focus-body-editor",
+        "expression": "(() => { const el = document.querySelector('.chrono-editor .cm-content'); if (el === null) return false; el.focus(); return true; })()"
+      }
+    },
+    {
+      "name": "select-all",
+      "key": {
+        "key": "a",
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "type-cancelled-text",
+      "text": "zzq cancelled first line\n\nsecond paragraph of the record",
+      "timeout": 30000
+    },
+    {
+      "name": "draft-typed",
+      "probe": {
+        "name": "draftTyped",
+        "expression": "document.querySelector('.chrono-editor .cm-content')?.textContent?.includes('zzq cancelled first line') === true"
+      },
+      "expect": true
+    },
+    {
+      "name": "refocus-editor-before-escape",
+      "eval": {
+        "name": "refocus-editor-before-escape",
+        "expression": "(() => { const el = document.querySelector('.chrono-editor .cm-content'); if (el === null) return false; el.focus(); return true; })()"
+      }
+    },
+    {
+      "name": "escape-cancels",
+      "key": "Escape"
+    },
+    {
+      "name": "escape-cancels-2",
+      "key": "Escape"
+    },
+    {
+      "name": "edit-cancelled",
+      "waitFor": "document.querySelector('.chrono-editor .md-field--editing') === null",
+      "timeout": 20000
+    },
+    {
+      "name": "title-after-escape",
+      "probe": {
+        "name": "titleAfterEscape",
+        "expression": "document.querySelector('.chrono-title-view')?.textContent ?? null"
+      },
+      "expect": "zzq saved first line"
+    },
+    {
+      "name": "view-after-escape",
+      "probe": {
+        "name": "viewAfterEscape",
+        "expression": "(() => { const view = document.querySelector('.chrono-editor .md-field-view'); const text = view === null ? '' : view.textContent; return { hasSaved: text.includes('zzq saved first line'), hasCancelled: text.includes('zzq cancelled first line') }; })()"
+      },
+      "expect": {
+        "hasSaved": true,
+        "hasCancelled": false
+      }
+    },
+    {
+      "name": "server-kept-saved-after-escape",
+      "api": {
+        "name": "serverKeptSavedAfterEscape",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/thoughts/{{thoughtId}}/comments",
+        "expression": "data.filter((c) => c.kind === 'chronological').map((c) => c.body_md)"
+      },
+      "expect": [
+        "zzq saved first line\n\nsecond paragraph of the record"
+      ]
+    },
+    {
+      "name": "enter-body-edit-2",
+      "click": {
+        "selector": ".chrono-editor .md-field-view",
+        "at": [
+          40,
+          16
+        ],
+        "count": 2
+      }
+    },
+    {
+      "name": "body-editor-mounted-2",
+      "waitFor": "document.querySelector('.chrono-editor .md-field--editing .cm-content') !== null",
+      "timeout": 20000
+    },
+    {
+      "name": "editor-laid-out-2",
+      "waitFor": {
+        "expression": "(() => { const el = document.querySelector('.chrono-editor .cm-content'); if (el === null) return false; const r = el.getBoundingClientRect(); return r.width > 40 && r.height > 20; })()"
+      },
+      "timeout": 20000
+    },
+    {
+      "name": "focus-body-editor-2",
+      "eval": {
+        "name": "focus-body-editor-2",
+        "expression": "(() => { const el = document.querySelector('.chrono-editor .cm-content'); if (el === null) return false; el.focus(); return true; })()"
+      }
+    },
+    {
+      "name": "select-all-2",
+      "key": {
+        "key": "a",
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "type-committed-text",
+      "text": "zzq committed first line\n\nsecond paragraph of the record",
+      "timeout": 30000
+    },
+    {
+      "name": "refocus-before-commit",
+      "eval": {
+        "name": "refocus-before-commit",
+        "expression": "(() => { const el = document.querySelector('.chrono-editor .cm-content'); if (el === null) return false; el.focus(); return true; })()"
+      }
+    },
+    {
+      "name": "ctrl-enter-commits",
+      "key": {
+        "key": "Enter",
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "edit-committed",
+      "waitFor": "document.querySelector('.chrono-editor .md-field--editing') === null",
+      "timeout": 20000
+    },
+    {
+      "name": "title-after-commit",
+      "probe": {
+        "name": "titleAfterCommit",
+        "expression": "document.querySelector('.chrono-title-view')?.textContent ?? null"
+      },
+      "expect": "zzq committed first line"
+    },
+    {
+      "name": "server-has-committed",
+      "api": {
+        "name": "serverHasCommitted",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/thoughts/{{thoughtId}}/comments",
+        "expression": "data.filter((c) => c.kind === 'chronological').map((c) => c.body_md)"
+      },
+      "expect": [
+        "zzq committed first line\n\nsecond paragraph of the record"
+      ]
+    },
+    {
+      "name": "enter-body-edit-3",
+      "click": {
+        "selector": ".chrono-editor .md-field-view",
+        "at": [
+          40,
+          16
+        ],
+        "count": 2
+      }
+    },
+    {
+      "name": "body-editor-mounted-3",
+      "waitFor": "document.querySelector('.chrono-editor .md-field--editing .cm-content') !== null",
+      "timeout": 20000
+    },
+    {
+      "name": "editor-laid-out-3",
+      "waitFor": {
+        "expression": "(() => { const el = document.querySelector('.chrono-editor .cm-content'); if (el === null) return false; const r = el.getBoundingClientRect(); return r.width > 40 && r.height > 20; })()"
+      },
+      "timeout": 20000
+    },
+    {
+      "name": "focus-body-editor-3",
+      "eval": {
+        "name": "focus-body-editor-3",
+        "expression": "(() => { const el = document.querySelector('.chrono-editor .cm-content'); if (el === null) return false; el.focus(); return true; })()"
+      }
+    },
+    {
+      "name": "select-all-3",
+      "key": {
+        "key": "a",
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "type-cancelled-again",
+      "text": "zzq cancelled again line\n\nsecond paragraph of the record",
+      "timeout": 30000
+    },
+    {
+      "name": "refocus-before-escape-3",
+      "eval": {
+        "name": "refocus-before-escape-3",
+        "expression": "(() => { const el = document.querySelector('.chrono-editor .cm-content'); if (el === null) return false; el.focus(); return true; })()"
+      }
+    },
+    {
+      "name": "escape-cancels-3",
+      "key": "Escape"
+    },
+    {
+      "name": "escape-cancels-4",
+      "key": "Escape"
+    },
+    {
+      "name": "edit-cancelled-3",
+      "waitFor": "document.querySelector('.chrono-editor .md-field--editing') === null",
+      "timeout": 20000
+    },
+    {
+      "name": "title-after-escape-3",
+      "probe": {
+        "name": "titleAfterEscapeThird",
+        "expression": "document.querySelector('.chrono-title-view')?.textContent ?? null"
+      },
+      "expect": "zzq committed first line"
+    },
+    {
+      "name": "server-kept-committed",
+      "api": {
+        "name": "serverKeptCommitted",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/thoughts/{{thoughtId}}/comments",
+        "expression": "data.filter((c) => c.kind === 'chronological').map((c) => c.body_md)"
+      },
+      "expect": [
+        "zzq committed first line\n\nsecond paragraph of the record"
+      ]
+    }
+  ]
+}

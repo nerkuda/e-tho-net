@@ -16,6 +16,7 @@ import path from 'node:path';
 import {
   applyServerLanguage,
   buildProbeArgs,
+  muteGateResult,
   normalizeLanguageTag,
   parseArgs,
   parseDelaySeedRule,
@@ -25,6 +26,7 @@ import {
   readScenarioStandFlags,
   resolveDelaySeedPath,
   serverLogViolations,
+  waitAuthReady,
 } from '../scripts/ui-probe-stand.mjs';
 import {
   createWsMuteFilter,
@@ -195,6 +197,42 @@ test('parseInitKey: извлекает ключ etn_… из вывода init',
   const log = 'ETN инициализирован.\n\nПервичный API-key:\n  etn_0123456789abcdef0123456789abcdef\n';
   assert.equal(parseInitKey(log), 'etn_0123456789abcdef0123456789abcdef');
   assert.throws(() => parseInitKey('нет ключа'), /не удалось извлечь/);
+});
+
+test('waitAuthReady: ждёт приём ключа и падает на прикладном отказе (a08eea45)', async () => {
+  // Health отвечает раньше авторизации: стенд обязан дождаться 200 на /me,
+  // иначе клиент холодного старта получает 401 malformed_token (флейк 3 из 12).
+  const requests: Array<{ url: string; authorization: string | undefined }> = [];
+  const server = http.createServer((req, res) => {
+    requests.push({ url: req.url ?? '', authorization: req.headers.authorization });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ data: { id: 'u1' } }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as net.AddressInfo).port;
+  try {
+    assert.equal(await waitAuthReady(`http://127.0.0.1:${port}/api/v1`, 'etn_key', 5000), true);
+    assert.deepEqual(requests, [{ url: '/api/v1/me', authorization: 'Bearer etn_key' }]);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+
+  // Отказ прикладного уровня повторять бессмысленно: ключ стенда битый или
+  // сервер чужой — падаем сразу, с телом ответа в диагностике.
+  const reject = http.createServer((_req, res) => {
+    res.writeHead(401, { 'content-type': 'application/json' });
+    res.end('{"error":{"code":"UNAUTHORIZED"}}');
+  });
+  await new Promise<void>((resolve) => reject.listen(0, '127.0.0.1', resolve));
+  const rejectPort = (reject.address() as net.AddressInfo).port;
+  try {
+    await assert.rejects(
+      () => waitAuthReady(`http://127.0.0.1:${rejectPort}/api/v1`, 'etn_bad', 5000),
+      /сервер отверг ключ стенда: HTTP 401/,
+    );
+  } finally {
+    await new Promise<void>((resolve) => reject.close(() => resolve()));
+  }
 });
 
 test('buildProbeArgs: со сценарием содержит --scenario и подстановки id', () => {
@@ -598,6 +636,28 @@ test('parseArgs: --mute-ws-event — подстрока подавляемого
   assert.throws(() => parseArgs(['--mute-ws-event']), /требует значения/);
 });
 
+test('muteGateResult: ноль при объявленном подавлении — вакуумный гейт (0e4d4f9e)', () => {
+  // Опечатка в подстроке/недоставка события: фильтр молчит, и прогон обязан
+  // стать красным с этим сообщением, а не молча зелёным.
+  const vacuous = muteGateResult({
+    needle: 'property-value.deleted',
+    messages: 0,
+    frames: 0,
+  });
+  assert.equal(vacuous.ok, false);
+  assert.equal(
+    vacuous.line,
+    'ui-probe-stand: подавление WS «property-value.deleted» не сработало — гейт вакуумный',
+  );
+  // Сработавшее подавление печатает числа: «зелёный» отличим от вакуумного.
+  const fired = muteGateResult({ needle: 'edit.released', messages: 3, frames: 5 });
+  assert.equal(fired.ok, true);
+  assert.equal(
+    fired.line,
+    'ui-probe-stand: подавление WS «edit.released» сработало (сообщений: 3, кадров: 5)',
+  );
+});
+
 /** Серверный (немаскированный) текстовый WebSocket-кадр RFC 6455. */
 function wsTextFrame(text: string, fin = true): Buffer {
   const payload = Buffer.from(text, 'utf8');
@@ -622,6 +682,28 @@ function wsTextFrame(text: string, fin = true): Buffer {
 function wsContinuationFrame(text: string): Buffer {
   const payload = Buffer.from(text, 'utf8');
   return Buffer.concat([Buffer.from([0x80, payload.length]), payload]);
+}
+
+/** Серверный (немаскированный) бинарный кадр RFC 6455 (opcode 0x2). */
+function wsBinaryFrame(payload: Buffer, fin = true): Buffer {
+  const first = (fin ? 0x80 : 0x00) | 0x2;
+  if (payload.length < 126) {
+    return Buffer.concat([Buffer.from([first, payload.length]), payload]);
+  }
+  const header = Buffer.alloc(4);
+  header[0] = first;
+  header[1] = 126;
+  header.writeUInt16BE(payload.length, 2);
+  return Buffer.concat([header, payload]);
+}
+
+/** Клиентский (маскированный) текстовый кадр — направление клиент→сервер. */
+function wsMaskedTextFrame(text: string): Buffer {
+  const payload = Buffer.from(text, 'utf8');
+  const mask = Buffer.from([0x11, 0x22, 0x33, 0x44]);
+  const masked = Buffer.alloc(payload.length);
+  for (let i = 0; i < payload.length; i += 1) masked[i] = payload[i]! ^ mask[i % 4]!;
+  return Buffer.concat([Buffer.from([0x81, 0x80 | payload.length]), mask, masked]);
 }
 
 test('createWsMuteFilter: подавляет совпавшие сообщения, прочие кадры проходят (da7bbb53)', () => {
@@ -658,6 +740,102 @@ test('createWsMuteFilter: фрагментированное сообщение 
   const bytes = Buffer.concat(out);
   assert.ok(!bytes.includes(Buffer.from('property-value.', 'utf8')), 'фрагменты подавлены все');
   assert.ok(bytes.includes(Buffer.from('{"type":"keep"}', 'utf8')), 'следующее сообщение прошло');
+});
+
+test('createWsMuteFilter: счётчик — одно совпавшее сообщение подавлено целиком (0e4d4f9e)', () => {
+  const out: Buffer[] = [];
+  const filter = createWsMuteFilter('property-value.deleted', (chunk: Buffer) => out.push(chunk));
+  filter.push(Buffer.from('HTTP/1.1 101 Switching Protocols\r\n\r\n', 'latin1'));
+  filter.push(wsTextFrame('{"type":"property-value.set"}'));
+  filter.push(wsTextFrame('{"type":"property-value.deleted","data":{}}'));
+  // Control-кадр сообщением не считается и счётчик не двигает.
+  filter.push(Buffer.from([0x89, 0x00]));
+  filter.end();
+  assert.equal(filter.mutedCount(), 1, 'подавлено ровно одно сообщение');
+  assert.equal(filter.mutedFrames(), 1, 'в нём один кадр');
+  assert.ok(
+    Buffer.concat(out).includes(Buffer.from('"property-value.set"', 'utf8')),
+    'несовпавшее сообщение доставлено',
+  );
+});
+
+test('createWsMuteFilter: счётчик — фрагментированное сообщение считает все кадры (0e4d4f9e)', () => {
+  const out: Buffer[] = [];
+  const filter = createWsMuteFilter('property-value.deleted', (chunk: Buffer) => out.push(chunk));
+  filter.push(Buffer.from('HTTP/1.1 101 Switching Protocols\r\n\r\n', 'latin1'));
+  // Подстрока разрезана между кадрами: считаться обязаны ОБА кадра одного
+  // подавленного сообщения, иначе счётчик занижает вакуумность гейта.
+  filter.push(wsTextFrame('{"type":"property-value.', false));
+  filter.push(wsContinuationFrame('deleted"}'));
+  filter.end();
+  assert.equal(filter.mutedCount(), 1);
+  assert.equal(filter.mutedFrames(), 2, 'оба кадра сообщения подавлены');
+  assert.ok(Buffer.concat(out).includes(Buffer.from('101 Switching Protocols', 'latin1')));
+});
+
+test('createWsMuteFilter: счётчик — без совпадения ноль, кадры проходят (0e4d4f9e)', () => {
+  const out: Buffer[] = [];
+  const filter = createWsMuteFilter('property-value.deleted', (chunk: Buffer) => out.push(chunk));
+  filter.push(Buffer.from('HTTP/1.1 101 Switching Protocols\r\n\r\n', 'latin1'));
+  const keep = wsTextFrame('{"type":"keep"}');
+  filter.push(keep);
+  filter.end();
+  assert.equal(filter.mutedCount(), 0, 'подстрока не совпала — подавлений нет');
+  assert.equal(filter.mutedFrames(), 0);
+  assert.ok(Buffer.concat(out).includes(keep), 'кадр доставлен клиенту');
+});
+
+test('createWsMuteFilter: счётчик — бинарный кадр не считается (0e4d4f9e)', () => {
+  const out: Buffer[] = [];
+  const filter = createWsMuteFilter('property-value.deleted', (chunk: Buffer) => out.push(chunk));
+  filter.push(Buffer.from('HTTP/1.1 101 Switching Protocols\r\n\r\n', 'latin1'));
+  // Подстрока внутри бинарного кадра: бинарные кадры не решаются по тексту и
+  // проходят как есть — ни сообщением, ни кадром счётчика они не считаются.
+  const binary = wsBinaryFrame(Buffer.from('{"type":"property-value.deleted"}', 'utf8'));
+  filter.push(binary);
+  filter.end();
+  assert.equal(filter.mutedCount(), 0);
+  assert.equal(filter.mutedFrames(), 0);
+  assert.ok(Buffer.concat(out).includes(binary), 'бинарный кадр прошёл как есть');
+});
+
+test('createWsMuteFilter: счётчик — control-кадры не считаются и не рвут сообщение (0e4d4f9e)', () => {
+  const out: Buffer[] = [];
+  const filter = createWsMuteFilter('property-value.deleted', (chunk: Buffer) => out.push(chunk));
+  filter.push(Buffer.from('HTTP/1.1 101 Switching Protocols\r\n\r\n', 'latin1'));
+  // RFC 6455 допускает control-кадры МЕЖДУ фрагментами: сообщение обязано
+  // остаться одним, подавиться целиком и посчитаться как 1 сообщение/2 кадра.
+  const ping = Buffer.from([0x89, 0x00]);
+  const pong = Buffer.from([0x8a, 0x00]);
+  const close = Buffer.from([0x88, 0x00]);
+  filter.push(wsTextFrame('{"type":"property-value.', false));
+  filter.push(ping);
+  filter.push(pong);
+  filter.push(wsContinuationFrame('deleted"}'));
+  filter.push(close);
+  filter.end();
+  assert.equal(filter.mutedCount(), 1);
+  assert.equal(filter.mutedFrames(), 2, 'control-кадры в счёт кадров сообщения не идут');
+  const bytes = Buffer.concat(out);
+  assert.ok(bytes.includes(ping) && bytes.includes(pong) && bytes.includes(close), 'control-кадры прошли');
+  assert.ok(
+    !bytes.includes(Buffer.from('property-value.', 'utf8')),
+    'все фрагменты сообщения подавлены',
+  );
+});
+
+test('createWsMuteFilter: счётчик — кадр клиент→сервер не считается (0e4d4f9e)', () => {
+  const out: Buffer[] = [];
+  const filter = createWsMuteFilter('property-value.deleted', (chunk: Buffer) => out.push(chunk));
+  filter.push(Buffer.from('HTTP/1.1 101 Switching Protocols\r\n\r\n', 'latin1'));
+  // Клиентские кадры маскированы и идут мимо фильтра; если такой кадр всё же
+  // попал в push, он «не наш» — счётчик не двигает и проходит как есть.
+  const client = wsMaskedTextFrame('{"type":"property-value.deleted"}');
+  filter.push(client);
+  filter.end();
+  assert.equal(filter.mutedCount(), 0);
+  assert.equal(filter.mutedFrames(), 0);
+  assert.ok(Buffer.concat(out).includes(client), 'маскированный кадр пропущен как есть');
 });
 
 test('startDelayProxy: muteWsEvent не пропускает кадр через WS-апгрейд (da7bbb53)', async () => {
@@ -709,8 +887,79 @@ test('startDelayProxy: muteWsEvent не пропускает кадр через
       !bytes.includes(Buffer.from('property-value.deleted')),
       'realtime-эхо подавлено, канал жив',
     );
+    // Счётчик стенда (0e4d4f9e): отдаётся по запрошенной подстроке, поэтому
+    // опечатка в подстроке даёт ноль, а не «сработавшее» подавление.
+    assert.equal(proxy.mutedCount('property-value.deleted'), 1, 'подавлено одно сообщение');
+    assert.equal(proxy.mutedFrames('property-value.deleted'), 1, 'кадров в нём один');
+    assert.equal(proxy.mutedCount('edit.released'), 0, 'чужая подстрока не считается');
   } finally {
     client.destroy();
+    for (const socket of upgradedSockets) socket.destroy();
+    await proxy.close();
+    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+  }
+});
+
+test('startDelayProxy: счётчик mute агрегирует все WS-соединения (0e4d4f9e)', async () => {
+  const upgradedSockets: Array<{ destroy(): void }> = [];
+  const upstream = http.createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{"ok":true}');
+  });
+  upstream.on('upgrade', (_req, socket) => {
+    upgradedSockets.push(socket);
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n',
+    );
+    // Совпавшее сообщение — ДО keep: увидев keep, проба знает, что фильтр уже
+    // обработал подавление на этом соединении (порядок внутри соединения).
+    socket.write(wsTextFrame('{"type":"property-value.deleted"}'));
+    socket.write(wsTextFrame('{"type":"keep"}'));
+  });
+  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  const address = upstream.address();
+  const upstreamPort = typeof address === 'object' && address !== null ? address.port : 0;
+  const proxy = await startDelayProxy({
+    targetPort: upstreamPort,
+    networkId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+    delayMs: 0,
+    muteWsEvent: 'property-value.deleted',
+  });
+  const open = async (): Promise<{ received: Buffer[]; socket: net.Socket }> => {
+    const socket = net.connect(proxy.port, '127.0.0.1');
+    const received: Buffer[] = [];
+    socket.on('data', (chunk: Buffer) => received.push(chunk));
+    await new Promise<void>((resolve, reject) => {
+      socket.once('connect', resolve);
+      socket.once('error', reject);
+    });
+    return { received, socket };
+  };
+  const waitKeep = async (received: Buffer[]): Promise<void> => {
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline && !Buffer.concat(received).includes(Buffer.from('"keep"'))) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
+  const upgradeRequest =
+    'GET /api/v1/realtime?network_id=n HTTP/1.1\r\n' +
+    'Host: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+    'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n';
+  const first = await open();
+  const second = await open();
+  try {
+    first.socket.write(upgradeRequest);
+    second.socket.write(upgradeRequest);
+    await waitKeep(first.received);
+    await waitKeep(second.received);
+    // Каждое соединение подавило своё сообщение: счётчик стенда не теряет
+    // соединения (иначе два подключения давали бы 1 вместо 2).
+    assert.equal(proxy.mutedCount('property-value.deleted'), 2, 'по сообщению на соединение');
+    assert.equal(proxy.mutedFrames('property-value.deleted'), 2);
+    assert.equal(proxy.mutedCount('edit.released'), 0, 'чужая подстрока не считается');
+  } finally {
+    first.socket.destroy();
+    second.socket.destroy();
     for (const socket of upgradedSockets) socket.destroy();
     await proxy.close();
     await new Promise<void>((resolve) => upstream.close(() => resolve()));

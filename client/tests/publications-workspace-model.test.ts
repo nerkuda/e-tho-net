@@ -56,6 +56,7 @@ function makePublication(overrides: Partial<Publication> = {}): Publication {
     created_by: 'u',
     updated_at: '2024-01-01T00:00:00Z',
     updated_by: 'u',
+    section_hierarchy: null,
     ...overrides,
   };
 }
@@ -74,6 +75,7 @@ function makeAssembly(
       summary_html: summaryHtml,
       cover: { kind: 'placeholder', ref: null },
       new_candidates: 0,
+      section_hierarchy: null,
     },
     sections,
     excluded: [],

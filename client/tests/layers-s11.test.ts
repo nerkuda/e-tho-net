@@ -94,9 +94,9 @@ describe('buildLayerMenuItems (S11)', () => {
 
     const onLayer = buildLayerMenuItems('net', [base, work]).map((i) => i.label);
     assert.ok(onLayer.includes('Свойства слоя…'));
-    assert.ok(onLayer.includes('Отличия от «Основа»…'));
-    assert.ok(onLayer.includes('Слить «Правки» в «Основа»…'));
-    assert.ok(onLayer.includes('Удалить «Правки»…'));
+    assert.ok(onLayer.includes('Отличия от слоя «Основа»…'));
+    assert.ok(onLayer.includes('Слить слой «Правки» в слой «Основа»…'));
+    assert.ok(onLayer.includes('Удалить слой «Правки»…'));
 
     const onBase = buildLayerMenuItems('net', [
       { ...base, current: true },

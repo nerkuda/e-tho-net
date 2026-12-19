@@ -7,9 +7,14 @@
  * re-render (the `--cloud-*`/`--link-label-font` variables and the zone grids
  * all derive from `canvasZoom`), and the value is persisted to the L4
  * `canvas_zoom` ui_state, debounced.
+ *
+ * Сеть и значение захватываются в момент планирования (ошибка b48d4737, класс
+ * ceb98de2): уход `Ctrl+Tab` в другую вкладку сети иначе записывает настройку
+ * в чужую сеть, а в своей теряет.
  */
 
 import { CANVAS_ZOOM_DEFAULT, UI_STATE_KEY } from '@etn/shared';
+import { createDebouncedWriter } from '../lib/debounced-writer.js';
 import { etn } from '../lib/etn.js';
 import { zoomStep } from '../lib/pure.js';
 import { store } from '../state.js';
@@ -17,19 +22,15 @@ import { store } from '../state.js';
 /** Debounce for persisting the zoom after a key press, ms. */
 const PERSIST_DEBOUNCE_MS = 400;
 
-let persistTimer: number | null = null;
+const persistWriter = createDebouncedWriter((networkId, payload) => {
+  void etn.ui.setState(networkId, UI_STATE_KEY.CANVAS_ZOOM, payload).catch(() => undefined);
+}, PERSIST_DEBOUNCE_MS);
 
 /** Schedules a debounced persist of the canvas zoom to the L4 ui_state. */
 function schedulePersist(): void {
-  if (persistTimer !== null) window.clearTimeout(persistTimer);
-  persistTimer = window.setTimeout(() => {
-    persistTimer = null;
-    const networkId = store.state.networkId;
-    if (networkId === null) return;
-    void etn.ui
-      .setState(networkId, UI_STATE_KEY.CANVAS_ZOOM, String(store.state.canvasZoom))
-      .catch(() => undefined);
-  }, PERSIST_DEBOUNCE_MS);
+  const networkId = store.state.networkId;
+  if (networkId === null) return;
+  persistWriter.schedule(networkId, String(store.state.canvasZoom));
 }
 
 /** Applies one zoom action: step in, step out or reset to 100%. */

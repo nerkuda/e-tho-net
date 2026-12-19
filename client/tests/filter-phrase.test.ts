@@ -224,6 +224,43 @@ describe('композер фразы: лист условия', () => {
     );
   });
 
+  it('третий режим: типы связей — именами, особые пункты — словами (98d81a46)', () => {
+    const types = [
+      { id: 'lt-includes', name_forward: 'включает', name_reverse: 'входит в' },
+      { id: 'lt-related', name_forward: 'см. также', name_reverse: 'см. также' },
+    ] as LinkType[];
+    const withSet = (linkTypes: any): string =>
+      mod.filterPhraseLeaf(
+        leaf({ kind: 'parents' }, 'in_hierarchy', { kind: 'scalar', value: 't-1' }, { mode: 'link_types', link_types: linkTypes }),
+        ctx({ linkTypes: types }),
+      );
+    assert.equal(
+      withSet({ type_ids: ['lt-related', 'lt-includes'], include_untyped: false }),
+      'Родители в иерархии t-1 (по типам связей: см. также, включает)',
+      'порядок набора сохраняется, имена — из каталога контекста',
+    );
+    assert.equal(
+      withSet({ type_ids: ['lt-includes'], include_untyped: true }),
+      'Родители в иерархии t-1 (по типам связей: включает, связь без типа)',
+      'include_untyped — отдельным пунктом',
+    );
+    assert.equal(
+      withSet({ all: true }),
+      'Родители в иерархии t-1 (по всем связям)',
+      'устаревшая форма «все типы связей» называется словами эквивалентного режима (ADR 421dc47d, ревизия 2026-12-19)',
+    );
+    assert.equal(
+      withSet(undefined),
+      'Родители в иерархии t-1 (типы связей не выбраны)',
+      'пустой набор назван честно (S4)',
+    );
+    assert.equal(
+      withSet({ type_ids: ['lt-unknown'], include_untyped: false }),
+      'Родители в иерархии t-1 (по типам связей: lt-unknown)',
+      'тип вне каталога контекста — деградация до id',
+    );
+  });
+
   it('под-выборка сворачивается: оператор листа не дублируется', () => {
     const inner = group('and', [
       leaf({ kind: 'property', property_id: CITY.id }, 'eq', { kind: 'scalar', value: 'Москва' }),

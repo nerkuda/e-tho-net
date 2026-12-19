@@ -489,3 +489,132 @@ describe('меню: подменю с клавиатуры (решение за�
     );
   });
 });
+
+describe('меню: прокрутка длинного меню (ошибка d15dfc1a)', () => {
+  /** Подменный `scrollIntoView`: запоминает строки и аргументы вызовов. */
+  function spyScrollIntoView(): {
+    calls: Array<{ row: ShimElement; options: unknown }>;
+    restore: () => void;
+  } {
+    const proto = ShimElement.prototype as unknown as { scrollIntoView?: unknown };
+    const calls: Array<{ row: ShimElement; options: unknown }> = [];
+    const had = Object.prototype.hasOwnProperty.call(proto, 'scrollIntoView');
+    const previous = proto.scrollIntoView;
+    (ShimElement.prototype as unknown as Record<string, unknown>)['scrollIntoView'] = function (
+      this: ShimElement,
+      options: unknown,
+    ): void {
+      calls.push({ row: this, options });
+    };
+    return {
+      calls,
+      restore: (): void => {
+        if (had) proto.scrollIntoView = previous;
+        else delete proto.scrollIntoView;
+      },
+    };
+  }
+
+  /** Открытое подменю корня (прямой ребёнок `.menu-sub`). */
+  function submenuOf(root: ShimElement): ShimElement | null {
+    return root.querySelector(':scope > .menu-sub') as ShimElement | null;
+  }
+
+  it('стартовая подсветка не прокручивает меню, стрелки подводят пункт в видимую область', () => {
+    const spy = spyScrollIntoView();
+    try {
+      const items = Array.from({ length: 30 }, (_, index) => menu.menuAction(`Пункт ${index + 1}`));
+      const root = menu.showMenuAt(10, 10, items) as unknown as ShimElement;
+      assert.equal(
+        spy.calls.length,
+        0,
+        'стартовый mark не двигает прокрутку: меню ещё не позиционировано',
+      );
+
+      keydown('ArrowDown');
+      assert.equal(spy.calls.length, 1, '↓ подводит подсвеченный пункт в видимую область');
+      assert.equal(spy.calls[0]?.row, rows(root)[1], 'прокручена именно новая строка');
+      assert.deepEqual(
+        spy.calls[0]?.options,
+        { block: 'nearest' },
+        'прокрутка минимальная — block nearest, меню не прыгает',
+      );
+    } finally {
+      spy.restore();
+    }
+  });
+
+  it('→ подводит первый пункт подменю, ← возвращает прокрутку на родителя', () => {
+    const spy = spyScrollIntoView();
+    try {
+      const root = menu.showMenuAt(10, 10, [
+        menu.menuAction('Первый'),
+        menu.menuSubmenu('Родитель', [
+          menu.menuAction('Дочерний первый'),
+          menu.menuAction('Дочерний второй'),
+        ]),
+      ]) as unknown as ShimElement;
+      keydown('ArrowDown');
+      spy.calls.length = 0;
+
+      keydown('ArrowRight');
+      const sub = submenuOf(root);
+      assert.ok(sub !== null, '→ открыло подменю');
+      assert.equal(spy.calls.length, 1, '→ подводит первый пункт подменю');
+      assert.equal(
+        spy.calls[0]?.row,
+        sub.querySelector(':scope > .menu-item'),
+        'прокручен первый пункт подменю',
+      );
+
+      spy.calls.length = 0;
+      keydown('ArrowLeft');
+      assert.equal(spy.calls.length, 1, '← подводит пункт-родителя');
+      assert.equal(spy.calls[0]?.row, rows(root)[1], 'прокручен пункт-родитель');
+    } finally {
+      spy.restore();
+    }
+  });
+
+  it('прокрутка корня закрывает подменю; под неподвижным курсором оно не пересобирается', () => {
+    const root = menu.showMenuAt(10, 10, [
+      menu.menuAction('Первый'),
+      menu.menuSubmenu('Родитель', [menu.menuAction('Дочерний')]),
+    ]) as unknown as ShimElement;
+    const parent = rows(root)[1] as ShimElement;
+
+    parent.dispatchEvent({ type: 'mouseenter' });
+    assert.ok(submenuOf(root) !== null, 'наведение мышью открывает подменю');
+
+    root.dispatchEvent({ type: 'scroll', target: root });
+    assert.equal(submenuOf(root), null, 'прокрутка корня закрывает подменю');
+
+    // Строка проехала под неподвижным указателем: синтетический mouseenter без
+    // движения мыши подменю не открывает.
+    parent.dispatchEvent({ type: 'mouseenter' });
+    assert.equal(
+      submenuOf(root),
+      null,
+      'без движения указателя после прокрутки подменю не открывается',
+    );
+
+    root.dispatchEvent({ type: 'mousemove', target: root });
+    parent.dispatchEvent({ type: 'mouseenter' });
+    assert.ok(submenuOf(root) !== null, 'после движения указателя подменю снова открывается');
+  });
+
+  it('прокрутка самого подменю не закрывает его', () => {
+    const root = menu.showMenuAt(10, 10, [
+      menu.menuSubmenu('Родитель', [menu.menuAction('Дочерний первый'), menu.menuAction('Дочерний второй')]),
+    ]) as unknown as ShimElement;
+    rows(root)[0]?.dispatchEvent({ type: 'mouseenter' });
+    const sub = submenuOf(root);
+    assert.ok(sub !== null, 'подменю открыто');
+
+    sub.dispatchEvent({ type: 'scroll', target: sub, bubbles: true });
+    assert.ok(
+      submenuOf(root) !== null,
+      'своя прокрутка подменю — не повод его закрывать (закрывает только прокрутка корня)',
+    );
+  });
+});

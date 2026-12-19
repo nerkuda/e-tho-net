@@ -12,9 +12,15 @@
 import type {
   AttachmentKind,
   LinkStyle,
+  PropertyValueType,
   RealtimeAudience,
 } from '../enums.js';
-import type { McpEffectiveTypeProperty, PropertyValueValue } from './thought-type.js';
+import type {
+  McpEffectiveTypeProperty,
+  PropertyConfig,
+  PropertyValueValue,
+  ResolvedThoughtRefValue,
+} from './thought-type.js';
 import type { RealtimeEventType } from './realtime.js';
 import type {
   ThoughtBundleMatchKind,
@@ -37,6 +43,11 @@ export const MCP_TOOL_NAMES = [
   'etn.guide',
   'etn.ops',
   // read (§4.1)
+  // `etn.networks.list` возвращён в постоянный набор в 0.17.2 (задача
+  // 20c704a7, требование ae79201e): список сетей — первая операция агента,
+  // выбор сети без него невозможен. Снятое в 0.8.3 действие `etn.ops {
+  // action: "networks.list" }` сохранено для обратной совместимости.
+  'etn.networks.list',
   'etn.networks.structure',
   'etn.instructions',
   'etn.thoughts.search',
@@ -117,9 +128,12 @@ export const MCP_TOOL_ANNOTATIONS: { readonly [K in McpToolName]?: McpToolAnnota
   // заданы в реестре (`tools/ops-catalog.ts`), а не тул-уровневой аннотацией.
 
   // ---- read tools (§4.1) — readOnlyHint ---------------------------
+  'etn.networks.list': { readOnlyHint: true },
   'etn.networks.structure': { readOnlyHint: true },
-  // `etn.instructions` (задача ba024a45 / 0.7.2, ADR 717f04df) — read-only
-  // витрина инструкций сети; возвращает превью + список, без изменений.
+  // `etn.instructions` (задача ba024a45 / 0.7.2, ADR 717f04df; контракт
+  // 0.17.2, задача dda232e6) — read-only витрина инструкций сети: карточки
+  // `{ id, title, summary, type_id }` (summary — первое предложение ≤200) и
+  // `missing`; `preview` не отдаётся, полный текст — по `instruction_id`.
   'etn.instructions': { readOnlyHint: true },
   'etn.thoughts.search': { readOnlyHint: true },
   'etn.thoughts.query': { readOnlyHint: true },
@@ -190,8 +204,8 @@ export const MCP_PROMPT_NAMES = [
   'etn.how_to_merge_partial',
   'etn.how_to_purge',
   // `etn.how_to_write_batch` (задача 053751b5 / 0.7.2) — пошаговая инструкция
-  // для `etn.thoughts.write`: локальные `ref`/`target_ref`, циклы, лимиты,
-  // миграция с поглощённых инструментов.
+  // для `etn.thoughts.write`: локальные `ref` в значениях свойств-связей,
+  // циклы, лимиты, миграция с поглощённых инструментов.
   'etn.how_to_write_batch',
 ] as const;
 export type McpPromptName = (typeof MCP_PROMPT_NAMES)[number];
@@ -352,9 +366,48 @@ export interface McpLinkTypeCompactEntry {
   usage_count?: number;
 }
 
-/** Which catalogue(s) `etn.types.list` returns (05-mcp-server.md §5.1b). */
-export const TYPES_LIST_SCOPES = ['thoughts', 'links', 'all'] as const;
+/**
+ * Which catalogue(s) `etn.types.list` / `etn.types.get` return
+ * (05-mcp-server.md §5.1b). `properties` (0.17.2, задача 1b8c9b7e) — витрина
+ * реестра свойств ВМЕСТО каталогов типов: `all` свойства не ищет.
+ */
+export const TYPES_LIST_SCOPES = ['thoughts', 'links', 'all', 'properties'] as const;
 export type TypesListScope = (typeof TYPES_LIST_SCOPES)[number];
+
+/**
+ * Компактная строка витрины свойств `etn.types.list { scope: "properties" }`
+ * (0.17.2, задача 1b8c9b7e): `{id, name, value_type}`; у свойства-связи
+ * добавляются имена обеих сторон пары и признак симметричности (`compact:
+ * false` добавляет `description`). `config`, служебные поля и `usage_count` в
+ * витрину не входят — `usage_count` остаётся выходным полем каталогов типов.
+ */
+export interface McpPropertyListEntry {
+  id: string;
+  /** Хранимое имя реестра: у свойства-связи — каноническая сторона пары. */
+  name: string;
+  value_type: PropertyValueType;
+  /** Пара имён свойства-связи; `null` — структурное свойство без типа связи. */
+  name_forward?: string | null;
+  name_reverse?: string | null;
+  /** Строго `name_forward === name_reverse` (требование 8e9a7114): свойство без стороны. */
+  symmetric?: boolean;
+  /** Полный текст описания реестра (`compact: false`), на привязках не подменяется. */
+  description?: string | null;
+}
+
+/**
+ * Одно свойство реестра целиком — `etn.types.get { scope: "properties" }`
+ * (0.17.2, задача 1b8c9b7e). У скалярного свойства `name_forward`/
+ * `name_reverse` — `null`, `symmetric` — `false`; `description` — полный текст
+ * по стандарту «одно описание на пару имён».
+ */
+export interface McpPropertyEntry extends McpPropertyListEntry {
+  name_forward: string | null;
+  name_reverse: string | null;
+  symmetric: boolean;
+  description: string | null;
+  config: PropertyConfig | null;
+}
 
 /**
  * Reason `etn.types.list` had to shrink its payload (task f9c7dbc5, 0.7.4).
@@ -412,6 +465,10 @@ export interface McpTypesListMeta {
   thought_types_returned?: number;
   /** Сколько записей каталога связей реально доставлено в этой странице. */
   link_types_returned?: number;
+  /** Сколько свойств реестра после `keywords` — только при `scope: "properties"`. */
+  properties_total?: number;
+  /** Сколько строк витрины свойств реально доставлено в этой странице. */
+  properties_returned?: number;
   /**
    * `true`, когда в каталоге остались недоставленные записи: страница
    * (`limit`/`offset`) или обрезка по `max_chars` срезала хвост. `false` —
@@ -428,10 +485,14 @@ export interface McpTypesListMeta {
   /** Echo of the `max_chars` budget that triggered shrinking; absent when the
    *  caller did not set `max_chars` and nothing was trimmed. */
   max_chars?: number;
-  /** JSON-encoded size of the (untrimmed, fully paginated) payload — present
-   *  whenever the shrinker ran, for diagnostics. */
+  /** Measured size of the (untrimmed, fully paginated) payload — present
+   *  whenever the shrinker ran, for diagnostics. Каталоги типов меряются
+   *  компактным JSON до `meta` (legacy); витрина свойств — итоговым MCP-текстом
+   *  (pretty JSON с `meta`, 0.17.2, проверка `cec11411`). */
   original_chars?: number;
-  /** JSON-encoded size of the final payload after shrinking. */
+  /** Размер итогового ответа после обрезки. Для `scope: "properties"` —
+   *  длина фактического MCP-текста (pretty JSON с `meta`); у каталогов типов —
+   *  прежняя семантика компактного JSON. */
   final_chars?: number;
 }
 
@@ -444,6 +505,12 @@ export interface McpTypesListMeta {
 export interface McpTypesListResult {
   thought_types?: McpThoughtTypeEntry[] | McpThoughtTypeCompactEntry[];
   link_types?: McpLinkTypeEntry[] | McpLinkTypeCompactEntry[];
+  /**
+   * Витрина свойств (`scope: "properties"`, 0.17.2, задача 1b8c9b7e) — строки
+   * реестра ВМЕСТО каталогов типов. Присутствует только в этом режиме; `scope:
+   * "all"` свойства не ищет.
+   */
+  properties?: McpPropertyListEntry[];
   /**
    * Пояснение о структурных свойствах-связях каталога (0.8.3). Структурные
    * «Родители»/«Потомки» объявлены на корневом типе и наследуются всеми
@@ -472,8 +539,14 @@ export interface McpTypesListResult {
  * эффективные свойства, `views[]`), но без `usage_count` — поддерева нет.
  * Совпадение в обоих каталогах при `scope: "all"` возвращается обоими (не
  * неоднозначность); `scope: "thoughts"`/`"links"` оставляет только свой ключ.
+ *
+ * `scope: "properties"` (0.17.2, задача 1b8c9b7e) отдаёт ОДНО свойство реестра
+ * плоской записью {@link McpPropertyEntry} — без обёртки каталогов.
  */
-export interface McpTypesGetResult {
+export type McpTypesGetResult = McpTypesGetCatalogueResult | McpPropertyEntry;
+
+/** Ветка `etn.types.get` для каталогов типов (`scope` ≠ `properties`). */
+export interface McpTypesGetCatalogueResult {
   thought_types?: McpThoughtTypeEntry[];
   link_types?: McpLinkTypeEntry[];
   /** Присутствует, когда в ответе есть тип мысли (см. `etn.types.list`). */
@@ -512,15 +585,15 @@ export interface McpThoughtWriteChronicleItem {
   use_time?: boolean;
 }
 
-/** Одна вложенная единица знания на связи внутри батча:
- *  свойства и (опционально) постоянный комментарий. */
+/** Внутренний контракт домена: одна вложенная единица знания на связи внутри
+ *  батча — свойства и (опционально) постоянный комментарий. MCP-схема
+ *  `etn.thoughts.write` поле не принимает; агентский путь связи — значение
+ *  свойства-связи в `properties`. */
 export interface McpThoughtWriteLinkSpec {
   /**
    * Technical role of `target_*` for the item thought (created or existing):
    * "parent" — the target becomes its parent; "child" — the target becomes
-   * its child. `links[]` is a technical address for an edge's own
-   * comment/properties, not the way to link thoughts: a link is set by
-   * filling the suitable property of the thought.
+   * its child.
    */
   direction: 'parent' | 'child';
   /** Exactly one of `target_id` (existing thought) or `target_ref` (a ref
@@ -556,8 +629,8 @@ export interface McpThoughtWriteAttachmentSpec {
 /** Один элемент `thoughts[]` батча `etn.thoughts.write`. */
 export interface McpThoughtWriteItem {
   /** Local name within the batch — must be unique across `thoughts[]`.
-   *  Used by `links[].target_ref` to address this thought from another
-   *  batch item. Required iff `thought` is provided. */
+   *  Used by link property values of this batch (and `local_refs`) to
+   *  address this thought from another item. Required iff `thought` is provided. */
   ref?: string;
   /** Exactly one of `thought_id` (existing thought to patch in-place) or
    *  `thought` (new-or-matched thought resolved via `find_duplicates` +
@@ -609,11 +682,27 @@ export interface McpThoughtWriteItem {
   comment?: { title?: string | null; body_md: string; valid_from?: string; valid_to?: string | null };
   /** Chronicle entries appended (never overwritten) to the owner's comment. */
   chronicle?: McpThoughtWriteChronicleItem[];
-  /** Map of property key → value applied to the thought. */
+  /** Map of property key → value applied to the thought. Для свойства-связи
+   *  это ADD: переданные цели добавляются к живому набору, прежние рёбра
+   *  (и их комментарии) остаются. Скаляры заменяются, как прежде. Пустой
+   *  массив целей по ключу свойства-связи — no-op. */
   properties?: Record<string, PropertyValueValue>;
-  /** Links attached to this thought, addressed by `target_id` (existing) or
-   *  `target_ref` (a ref inside this batch). Cycles via `target_ref` are
-   *  allowed: the batch creates all thoughts first, then attaches links. */
+  /** Явное снятие целей со свойства-связи: карта `key → string[]`. Один ключ
+   *  не может одновременно стоять здесь и в `properties_replace`
+   *  (`VALIDATION_ERROR`), а цель из `properties` не может повторяться здесь
+   *  (`VALIDATION_ERROR`, `details.target_id`). Пустой массив — no-op. */
+  properties_remove?: Record<string, string[]>;
+  /** Явная замена набора свойства-связи (SET) либо значения скаляра: карта
+   *  `key → значение`. Пустой массив целей очищает набор. Совместно с
+   *  `properties` по одному ключу допустимо — перечисленные в `properties`
+   *  цели добавляются, остальной живой набор заменяется. Цель, чьё ребро лежит
+   *  в корзине, отвергается `VALIDATION_ERROR` с `reason: target-in-basket`
+   *  (replace корзину не восстанавливает и не удаляет). */
+  properties_replace?: Record<string, PropertyValueValue>;
+  /** Internal domain contract (the MCP schema does NOT accept this field):
+   *  links attached to this thought, addressed by `target_id` (existing) or
+   *  a ref inside this batch. The agent-facing way to link thoughts is a link
+   *  property value in `properties`. */
   links?: McpThoughtWriteLinkSpec[];
   /** Attachments added to the thought. */
   attachments?: McpThoughtWriteAttachmentSpec[];
@@ -622,14 +711,35 @@ export interface McpThoughtWriteItem {
 /** Parameters of `etn.thoughts.write`. */
 export interface McpThoughtWriteParams {
   network_id: string;
-  /** Additional locally-declared refs that may be used as `links[].target_ref`
-   *  in this batch but are not attached to any `thoughts[]` item — typically
+  /** Additional locally-declared refs that may be used in link property
+   *  values of this batch but are not attached to any `thoughts[]` item — typically
    *  an alias for an existing thought (e.g. `{ home_ref: "<HOME uuid>" }`).
    *  Keys must not collide with `thoughts[].ref`. Values must be valid UUIDs
    *  of existing thoughts in the network. */
   local_refs?: Record<string, string>;
   /** The batch — 1..{@link MCP_MAX_THOUGHTS_PER_WRITE} items. */
   thoughts: McpThoughtWriteItem[];
+}
+
+/** Исход записи одной цели свойства-связи (`added[]` канона 068a4bca).
+ *  Ровно один из `created`/`restored` истинен — ребро создано этим вызовом
+ *  либо поднято из корзины; оба `false` — живое ребро уже было (no-op). */
+export interface McpThoughtWriteLinkAdded {
+  target_id: string;
+  link_id: string;
+  /** Id постоянного комментария ребра, если он есть; иначе `null`. У
+   *  восстановленного ребра — сохранённый комментарий. */
+  comment_id: string | null;
+  created: boolean;
+  restored: boolean;
+}
+
+/** Снятая этой записью цель свойства-связи (`removed[]` канона 068a4bca):
+ *  одна запись на цель; `action` — фактическое действие с ребром. */
+export interface McpThoughtWriteLinkRemoved {
+  target_id: string;
+  link_id: string;
+  action: 'deleted' | 'trashed';
 }
 
 /** Один результат per-item: id свежезаписанной/переиспользованной мысли
@@ -657,17 +767,26 @@ export interface McpThoughtWriteItemResult {
   /** Chronicle entries appended in this batch. */
   chronicle?: Array<{ id: string; version: number }>;
   /**
-   * Per-key property value ids set in this batch. `id` — id строки
+   * Per-key property echo of this batch item. `id` — id строки
    * `property_values` для скалярного свойства; `null` для свойства-связи
    * (её значение — проекция рёбер, отдельной строки нет). Для свойства-связи
-   * `targets` несёт ИТОГОВЫЙ набор целей ребра — по нему агент видит, что
-   * запись состоялась, не перечитывая карточку (ошибка 5a50f906: раньше для
-   * свойства-связи отдавалась пустая строка; ошибка 17cc0d54: `id: null` без
-   * целей бесполезен). `link_ids` — id рёбер, СОЗДАННЫХ этой записью
-   * (ошибка 1b719d76: по ним публикуется `link.created`).
+   * `targets` несёт ИТОГОВЫЙ живой набор целей после записи (порядок — по
+   * id), `added[]` — исход для каждой упомянутой цели (канон `068a4bca`:
+   * `created` — ребро физически создано, `restored` — поднято из корзины,
+   * оба `false` — живое ребро уже было), `removed[]` — снятые этой записью
+   * цели с фактическим `action`. По `added[]` публикуется `link.created`.
    */
-  properties?: Record<string, { id: string | null; targets?: string[]; link_ids?: string[] }>;
-  /** Link results: id + (if any) attached properties/comments. */
+  properties?: Record<
+    string,
+    {
+      id: string | null;
+      targets?: string[];
+      added?: McpThoughtWriteLinkAdded[];
+      removed?: McpThoughtWriteLinkRemoved[];
+    }
+  >;
+  /** Link results of the internal domain `links` path (the MCP tool does not
+   *  accept `links`): id + (if any) attached properties/comments. */
   links?: Array<{
     id: string;
     version: number;
@@ -679,10 +798,10 @@ export interface McpThoughtWriteItemResult {
   attachments?: Array<{ id: string }>;
   /**
    * Id рёбер, материализованных применением link-дефолтов типа при создании
-   * мысли (ошибка 8655842b). Не путать с `links` (явные `links[]` запроса) и
-   * с `properties[].link_ids` (рёбра set-записи свойства). По ним публикуется
-   * `link.created` — иначе создание мысли с непустым link-дефолтом ставило
-   * рёбра «молча». Пусто/не задано — дефолтов-связей не было.
+   * мысли (ошибка 8655842b). Не путать с `properties[*].added[]` (запись
+   * свойства-связи). По ним публикуется `link.created` — иначе создание мысли
+   * с непустым link-дефолтом ставило рёбра «молча». Пусто/не задано —
+   * дефолтов-связей не было.
    */
   default_link_ids?: string[];
   /**
@@ -867,28 +986,82 @@ export interface McpMetricsToolsResult {
 // ---------------------------------------------------------------------------
 
 /**
- * Drop-in replacement of {@link Thought} for MCP read tools called with
- * `view: 'compact'`. Drops purely visual and service fields the agent never
- * consumes (text/background colours, font-style flags, icon attachment id,
- * `is_protected`/`is_root`); `icon` (the emoji / image reference itself) is
- * kept because it carries semantic information the agent uses to recognise a
- * node. Everything else — id, title, type, synonyms, lifecycle timestamps —
- * is identical to the full projection.
+ * Компактная карточка мысли MCP (0.17.2, требование 533ab1d9): только поля
+ * идентичности и жизненного цикла. Сервисные поля (`version`, авторство,
+ * отметки удаления, `manual_position`) и визуальные поля в компактную карточку
+ * не входят — они остаются в `view: "full"`. Один набор ключей обслуживает и
+ * точечный `etn.thoughts.get`, и карточки `etn.thoughts.resolve`: его держит
+ * `COMPACT_CARD_THOUGHT_KEYS` в `server/src/domain/response-projection.ts`.
+ *
+ * `icon` (значение emoji/ссылки) остаётся — оно семантично; пустой список
+ * синонимов не сериализуется.
  */
-export type CompactThought = Omit<
+export type CompactThought = Pick<
   Thought,
-  | 'fg_color'
-  | 'bg_color'
-  | 'icon_color'
-  | 'font_bold'
-  | 'font_italic'
-  | 'font_underline'
-  | 'font_strike'
-  | 'icon_kind'
-  | 'icon_attachment_id'
-  | 'is_protected'
-  | 'is_root'
->;
+  | 'id'
+  | 'title'
+  | 'type_id'
+  | 'icon'
+  | 'active'
+  | 'marked_for_deletion'
+  | 'created_at'
+  | 'updated_at'
+> & {
+  /** Синонимы — только когда они есть (пустой контейнер не пишется). */
+  synonyms?: string[];
+};
+
+/**
+ * Скалярная строка компактной карточки мысли (0.17.2, требование c0f922a7):
+ * `property_id`, имя, вид значения, само значение и признак «вне типа». Прочие
+ * поля строки (`id` значения, владелец, авторство, отметки) — служебные и
+ * в компактную карточку не входят.
+ */
+export interface CompactScalarPropertyRow {
+  property_id: string;
+  property_name: string;
+  value_type: Exclude<PropertyValueType, 'link'>;
+  value: PropertyValueValue | ResolvedThoughtRefValue;
+  outside_type: boolean;
+  /**
+   * Первое предложение описания свойства из реестра — только в точечном
+   * `etn.thoughts.get`; карточки `resolve` описывают свойства один раз на
+   * ответ в {@link PropertyDescriptionMap}.
+   */
+  description?: string;
+}
+
+/**
+ * Строка свойства-связи компактной карточки мысли (0.17.2, требования
+ * c0f922a7 и 75a47975): ОДНА строка на имя свойства. `count` — живые рёбра
+ * этого свойства; у симметричного свойства — уникальные цели (мысли на другом
+ * конце), поэтому рядом стоит `symmetric: true`. Прямое и обратное имена пары —
+ * разные строки (как их видит пользователь).
+ */
+export interface CompactLinkPropertyRow {
+  property_id: string;
+  property_name: string;
+  value_type: 'link';
+  count: number;
+  outside_type: boolean;
+  /** `true` — свойство симметричное (одно имя у обеих сторон). */
+  symmetric?: true;
+  /** Первое предложение описания свойства из реестра (только `get`). */
+  description?: string;
+}
+
+/** Строка `properties[]` компактной карточки мысли `get`/`resolve`. */
+export type CompactCardPropertyRow =
+  | CompactScalarPropertyRow
+  | CompactLinkPropertyRow;
+
+/**
+ * Справочник описаний свойств конверта `etn.thoughts.resolve` (0.17.2,
+ * требование 17ae1e97): `{[property_id]: "<первое предложение>"}` по всем
+ * свойствам, встретившимся в карточках ответа. Нет описания в реестре — нет
+ * записи.
+ */
+export type PropertyDescriptionMap = Record<string, string>;
 
 /**
  * Drop-in replacement of {@link ThoughtRef} for the neighbours catalogue and

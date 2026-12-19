@@ -1,0 +1,255 @@
+{
+  "name": "0a8eef07-smoke-flat-graph",
+  "description": "Живой smoke модели T1, раскладки T2 и отрисовки T3 (задачи 608c9f2f/0a8eef07/107e53d1): большая мысль — 500 типизированных связей через свойство «Смок-связи» + 200 структурных потомков + структурный родитель HOME. Проверяется: вкладка «Граф» открывается без ошибок, модель T1 отдаёт все 701 ребро и 702 пилюли, координаты ставит детерминированная веерная раскладка mini-graph-layout, 500 связей одного свойства собраны в ОДИН развёрнутый шарик (имя свойства на шарике, число живых связей видно и у развёрнутого — круг 3), поэтому постоянных подписей на линиях шарика нет; d3-force выведен из клиента. Сценарии R5: открытие ≤3 с, зум/пан/драг мысли/драг шарика ≥30 fps и кадр ≤200 мс; fps снимается только при document.hidden === false (CDP-будильник). Прогон: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.0a8eef07-smoke.scenario.json --scenario-seed client/scripts/ui-probe.0a8eef07-seed.mjs",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "install-error-collectors",
+      "eval": "(() => { window.__errs = []; window.addEventListener('error', (e) => { window.__errs.push('error: ' + (e.message || (e.error && e.error.message) || 'unknown')); }); window.addEventListener('unhandledrejection', (e) => { const r = e.reason; window.__errs.push('rejection: ' + ((r && r.message) || String(r))); }); return true; })()"
+    },
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "seeded-cloud-visible",
+      "waitFor": "document.querySelector('[data-id=\"{{thoughtId}}\"].cloud') !== null"
+    },
+    {
+      "name": "open-thought",
+      "click": "[data-id=\"{{thoughtId}}\"].cloud"
+    },
+    {
+      "name": "thought-opened",
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    {
+      "name": "open-graph-tab-timed",
+      "eval": "(() => { window.__smokeT0 = performance.now(); /* Граф — индекс 5 в фиксированном наборе TABS_THOUGHT (editor.ts). */ const tab = Array.from(document.querySelectorAll('.editor-tab'))[5]; if (tab === undefined) return false; tab.click(); return true; })()"
+    },
+    {
+      "name": "graph-model-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.mini-node').length === 702 && document.querySelectorAll('.mini-graph-edge').length === 701 && document.querySelectorAll('.mini-ball').length === 1 && document.querySelectorAll('.mini-graph-ball-edge').length === 1"
+    },
+    {
+      "name": "open-time",
+      "eval": "(() => { window.__openMs = Math.round(performance.now() - window.__smokeT0); return window.__openMs; })()"
+    },
+    {
+      "name": "open-ms",
+      "probe": {
+        "name": "openMs",
+        "expression": "window.__openMs"
+      }
+    },
+    {
+      "name": "open-budget",
+      "probe": {
+        "name": "openWithin3s",
+        "expression": "window.__openMs <= 3000"
+      },
+      "expect": true
+    },
+    {
+      "name": "graph-counts",
+      "probe": {
+        "name": "counts",
+        "expression": "({ nodes: document.querySelectorAll('.mini-node').length, center: document.querySelectorAll('.mini-node-center').length, clouds: document.querySelectorAll('.mini-node-cloud').length, edges: document.querySelectorAll('.mini-graph-edge').length, arrows: document.querySelectorAll('.mini-graph-edge-arrow').length, labels: document.querySelectorAll('.mini-graph-edge-label').length, balls: document.querySelectorAll('.mini-ball').length, ballEdges: document.querySelectorAll('.mini-graph-ball-edge').length, ballPressed: document.querySelector('.mini-graph-ball')?.getAttribute('aria-pressed'), ballBadges: document.querySelectorAll('.mini-graph-ball-count').length })"
+      },
+      "expect": {
+        "nodes": 702,
+        "center": 1,
+        "clouds": 702,
+        "edges": 701,
+        "arrows": 701,
+        "labels": 0,
+        "balls": 1,
+        "ballEdges": 1,
+        "ballPressed": "false",
+        "ballBadges": 1
+      }
+    },
+    {
+      "name": "graph-header",
+      "probe": {
+        "name": "header",
+        "expression": "[...document.querySelectorAll('.mini-graph-header-stat')].map((s) => s.textContent)"
+      }
+    },
+    {
+      "name": "graph-errors-early",
+      "probe": {
+        "name": "errorsEarly",
+        "expression": "window.__errs.slice()"
+      },
+      "expect": []
+    },
+    {
+      "name": "settle-layout",
+      "eval": "new Promise((resolve) => setTimeout(() => resolve('ok'), 2500))"
+    },
+    {
+      "name": "layout-collect",
+      "eval": "window.__geom = (() => { const nodes = [...document.querySelectorAll('.mini-node')]; let finite = 0; const seen = new Set(); let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity; for (const n of nodes) { const tr = n.transform && n.transform.baseVal ? n.transform.baseVal.consolidate() : null; if (tr === null) continue; const x = tr.matrix.e, y = tr.matrix.f; if (!Number.isFinite(x) || !Number.isFinite(y)) continue; finite += 1; seen.add(x.toFixed(1) + ',' + y.toFixed(1)); minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); } return { total: nodes.length, finite, uniqueCenters: seen.size, bbox: [Math.round(maxX - minX), Math.round(maxY - minY)], hidden: document.hidden, visibility: document.visibilityState }; })(); 'collected'"
+    },
+    {
+      "name": "layout-assert",
+      "probe": {
+        "name": "geometry",
+        "expression": "({ total: window.__geom.total, finite: window.__geom.finite, hidden: window.__geom.hidden })"
+      },
+      "expect": {
+        "total": 702,
+        "finite": 702,
+        "hidden": false
+      }
+    },
+    {
+      "name": "layout-info",
+      "probe": {
+        "name": "geometryInfo",
+        "expression": "window.__geom"
+      }
+    },
+    {
+      "name": "install-r5-helpers",
+      "eval": "(() => { const ME = (type, init) => new MouseEvent(type, Object.assign({ bubbles: true, cancelable: true, view: window, button: 0, buttons: type === 'mouseup' ? 0 : 1 }, init)); window.__r5 = { startFps() { const s = { frames: 0, maxGap: 0, last: performance.now(), start: performance.now(), hidden: document.hidden, stop: false }; window.__r5fps = s; const tick = (t) => { if (s.stop) return; s.frames += 1; const gap = t - s.last; if (gap > s.maxGap) s.maxGap = gap; s.last = t; requestAnimationFrame(tick); }; requestAnimationFrame(tick); }, stopFps(name) { const s = window.__r5fps; if (!s) return null; s.stop = true; const elapsed = performance.now() - s.start; return { name, frames: s.frames, elapsedMs: Math.round(elapsed), fps: Math.round(s.frames * 1000 / Math.max(1, elapsed)), maxFrameMs: Math.round(s.maxGap), hidden: s.hidden, hiddenNow: document.hidden }; }, async wheelLoop(svg, times) { const r = svg.getBoundingClientRect(); const x = r.left + r.width / 2; const y = r.top + r.height / 2; for (let i = 0; i < times; i += 1) { svg.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, view: window, deltaY: i % 2 === 0 ? -120 : 120, clientX: x, clientY: y, deltaMode: 0 })); await new Promise((res) => requestAnimationFrame(() => res())); } }, async panLoop(svg, times) { const r = svg.getBoundingClientRect(); const x = r.left + 20; const y = r.top + 20; svg.dispatchEvent(ME('mousedown', { clientX: x, clientY: y })); for (let i = 1; i <= times; i += 1) { window.dispatchEvent(ME('mousemove', { clientX: x + i * 3, clientY: y + i * 2 })); await new Promise((res) => requestAnimationFrame(() => res())); } window.dispatchEvent(ME('mouseup', { clientX: x + times * 3, clientY: y + times * 2 })); }, async dragLoop(el, times) { const r = el.getBoundingClientRect(); const x = r.left + Math.max(1, r.width / 2); const y = r.top + Math.max(1, r.height / 2); el.dispatchEvent(ME('mousedown', { clientX: x, clientY: y })); for (let i = 1; i <= times; i += 1) { window.dispatchEvent(ME('mousemove', { clientX: x + i * 2, clientY: y + i * 1.5 })); await new Promise((res) => requestAnimationFrame(() => res())); } window.dispatchEvent(ME('mouseup', { clientX: x + times * 2, clientY: y + times * 1.5 })); } }; return true; })()"
+    },
+    {
+      "name": "r5-idle",
+      "eval": "(async () => { window.__r5.startFps(); for (let i = 0; i < 48; i += 1) await new Promise((res) => requestAnimationFrame(() => res())); window.__r5idle = window.__r5.stopFps('idle'); return 'ok'; })()"
+    },
+    {
+      "name": "r5-idle-numbers",
+      "probe": {
+        "name": "r5Idle",
+        "expression": "window.__r5idle"
+      }
+    },
+    {
+      "name": "r5-pan",
+      "eval": "(async () => {\n  const svg = document.querySelector('.mini-graph-canvas');\n  const world = document.querySelector('.mini-graph-world');\n  const before = world.getAttribute('transform');\n  window.__r5.startFps();\n  await window.__r5.panLoop(svg, 48);\n  window.__r5pan = { ...window.__r5.stopFps('pan'), moved: world.getAttribute('transform') !== before };\n  return 'ok';\n})()"
+    },
+    {
+      "name": "r5-pan-numbers",
+      "probe": {
+        "name": "r5Pan",
+        "expression": "window.__r5pan"
+      }
+    },
+    {
+      "name": "r5-pan-ok",
+      "probe": {
+        "name": "r5PanOk",
+        "expression": "window.__r5pan.fps >= 30 && window.__r5pan.maxFrameMs <= 200 && window.__r5pan.hidden === false && window.__r5pan.hiddenNow === false && window.__r5pan.moved === true"
+      },
+      "expect": true
+    },
+    {
+      "name": "reset-after-r5-pan-ok",
+      "click": ".mini-graph-reset"
+    },
+    {
+      "name": "r5-zoom",
+      "eval": "(async () => {\n  const svg = document.querySelector('.mini-graph-canvas');\n  const r = svg.getBoundingClientRect();\n  const x = r.left + r.width / 2;\n  const y = r.top + r.height / 2;\n  window.__r5.startFps();\n  const frames = 48;\n  for (let i = 0; i < frames; i += 1) {\n    if (i % 4 === 0) {\n      svg.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, view: window, deltaY: (i / 4) % 2 === 0 ? -120 : 120, clientX: x, clientY: y, deltaMode: 0 }));\n    }\n    await new Promise((res) => requestAnimationFrame(() => res()));\n  }\n  window.__r5zoom = window.__r5.stopFps('zoom');\n  return 'ok';\n})()"
+    },
+    {
+      "name": "r5-zoom-numbers",
+      "probe": {
+        "name": "r5Zoom",
+        "expression": "window.__r5zoom"
+      }
+    },
+    {
+      "name": "r5-zoom-ok",
+      "probe": {
+        "name": "r5ZoomOk",
+        "expression": "window.__r5zoom.fps >= 30 && window.__r5zoom.maxFrameMs <= 200 && window.__r5zoom.hidden === false && window.__r5zoom.hiddenNow === false"
+      },
+      "expect": true
+    },
+    {
+      "name": "reset-after-r5-zoom-ok",
+      "click": ".mini-graph-reset"
+    },
+    {
+      "name": "r5-drag",
+      "eval": "(async () => {\n  const nodes = document.querySelectorAll('.mini-node .mini-node-cloud');\n  const el = nodes[nodes.length - 1] ?? nodes[0];\n  const g = el.closest('.mini-node');\n  const before = g?.getAttribute('transform') ?? null;\n  window.__r5.startFps();\n  await window.__r5.dragLoop(el, 48);\n  window.__r5drag = { ...window.__r5.stopFps('drag-thought'), moved: before !== null && g?.getAttribute('transform') !== before, thought: g?.getAttribute('data-thought-id') ?? null };\n  return 'ok';\n})()"
+    },
+    {
+      "name": "r5-drag-numbers",
+      "probe": {
+        "name": "r5Drag",
+        "expression": "window.__r5drag"
+      }
+    },
+    {
+      "name": "r5-drag-ok",
+      "probe": {
+        "name": "r5DragOk",
+        "expression": "window.__r5drag.fps >= 30 && window.__r5drag.maxFrameMs <= 200 && window.__r5drag.hidden === false && window.__r5drag.hiddenNow === false && window.__r5drag.moved === true"
+      },
+      "expect": true
+    },
+    {
+      "name": "reset-after-r5-drag-ok",
+      "click": ".mini-graph-reset"
+    },
+    {
+      "name": "r5-ball-drag",
+      "eval": "(async () => {\n  const el = document.querySelector('.mini-ball .mini-graph-ball');\n  const g = el.closest('.mini-ball');\n  const before = g?.getAttribute('transform') ?? null;\n  window.__r5.startFps();\n  await window.__r5.dragLoop(el, 48);\n  window.__r5ball = { ...window.__r5.stopFps('drag-ball'), moved: before !== null && g?.getAttribute('transform') !== before };\n  return 'ok';\n})()"
+    },
+    {
+      "name": "r5-ball-numbers",
+      "probe": {
+        "name": "r5Ball",
+        "expression": "window.__r5ball"
+      }
+    },
+    {
+      "name": "r5-ball-ok",
+      "probe": {
+        "name": "r5BallOk",
+        "expression": "window.__r5ball.fps >= 30 && window.__r5ball.maxFrameMs <= 200 && window.__r5ball.hidden === false && window.__r5ball.hiddenNow === false && window.__r5ball.moved === true"
+      },
+      "expect": true
+    },
+    {
+      "name": "graph-errors-final",
+      "probe": {
+        "name": "errorsFinal",
+        "expression": "window.__errs.slice()"
+      },
+      "expect": []
+    }
+  ]
+}

@@ -177,6 +177,10 @@ async function installApp() {
 /**
  * Панель строки поиска карты (требование 0c1e12f6): прыжок `panel.jump.search`
  * входит в зону и ставит фокус в поле — как F6+Enter в настоящем рабочем столе.
+ *
+ * Декларация — РЕАЛЬНАЯ, из `screens/workspace.ts` (задача 4c1d1fa6): дабл без
+ * `firstFocusable` не поймал бы регрессию «первой целью входа стала кнопка-
+ * воронка, вставленная в строку после поля».
  */
 async function declareSearchPanel(): Promise<ShimElement> {
   const panels = await import('../src/renderer/lib/ui/panel-nav.js');
@@ -184,12 +188,8 @@ async function declareSearchPanel(): Promise<ShimElement> {
   const root = new ShimElement('div', 'search-row');
   const input = new ShimElement('INPUT', 'search-input');
   root.append(input);
-  panels.declarePanel({
-    id: 'workspace.search',
-    labelKey: 'action.scope.global',
-    root: root as unknown as HTMLElement,
-    caretContainerId: null,
-  });
+  const { declareSearchPanelRow } = await import('../src/renderer/screens/workspace.js');
+  declareSearchPanelRow(root as unknown as HTMLElement, input as unknown as HTMLInputElement);
   return input;
 }
 
@@ -247,6 +247,10 @@ const EXPECTED = [
     actionClass: 'navigation',
     chords: ['Ctrl+Shift+F', 'Shift+Meta+F'],
   },
+  // Свободный ввод на карте (задача 06c04fd7): класс `text` — в поле ввода
+  // уступает нативному вводу; сочетаний нет, совпадение решает предикат
+  // события (ADR eb39f13f); в палитру не входит.
+  { id: 'map.freeInput', actionClass: 'text', chords: [] },
   { id: 'panel.jump.filters', actionClass: 'navigation', chords: ['Ctrl+Shift+O'] },
   // Переходы к комментарию/дневнику текущей мысли (задача fd1ed139): глобальные
   // навигационные действия, сочетания — решение заказчика 2026-12-06.
@@ -264,19 +268,15 @@ const EXPECTED = [
     id: 'canvas.zoomIn',
     actionClass: 'navigation',
     // Ошибка 029452f3: Ctrl+Alt+… не конфликтует с зумом Electron.
-    chords: [
-      'Ctrl+Alt+=',
-      'Ctrl+Alt+Shift+=',
-      'Ctrl+Alt+Add',
-      'Alt+Meta+=',
-      'Alt+Shift+Meta+=',
-      'Alt+Meta+Add',
-    ],
+    // Numpad покрыт формами «=»/«-»: chordsConflict связывает их с
+    // NumpadAdd/NumpadSubtract как одно событие (4-й круг c81342e0),
+    // отдельные Add/Subtract стали бы дублем того же нажатия.
+    chords: ['Ctrl+Alt+=', 'Ctrl+Alt+Shift+=', 'Alt+Meta+=', 'Alt+Shift+Meta+='],
   },
   {
     id: 'canvas.zoomOut',
     actionClass: 'navigation',
-    chords: ['Ctrl+Alt+-', 'Ctrl+Alt+Subtract', 'Alt+Meta+-', 'Alt+Meta+Subtract'],
+    chords: ['Ctrl+Alt+-', 'Alt+Meta+-'],
   },
   {
     id: 'canvas.zoomReset',
@@ -345,13 +345,13 @@ describe('глобальные команды app.ts — записи реест
     await installApp();
   });
 
-  it('тридцать шесть глобальных действий с классом и наборами сочетаний', async () => {
+  it('тридцать семь глобальных действий с классом и наборами сочетаний', async () => {
     const { registry } = await installApp();
     const globals = registry.actionsForScope(registry.GLOBAL_ACTION_SCOPE);
     assert.deepEqual(
       globals.map((action) => action.id).sort(),
       ALL_EXPECTED.map((item) => item.id).sort(),
-      'в реестре ровно тридцать шесть глобальных действий',
+      'в реестре ровно тридцать семь глобальных действий',
     );
     for (const expected of ALL_EXPECTED) {
       const action = registry.getAction(expected.id);

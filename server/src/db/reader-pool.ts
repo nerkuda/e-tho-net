@@ -292,6 +292,16 @@ export class ReaderPool {
     if (message.ok) {
       job.resolve(message.result);
     } else {
+      // Сырой текст и стек неожиданного сбоя воркер отдаёт отдельным полем
+      // `internal_error`: единственный адрес — журнал (пул пишет своим
+      // логгером; в stdio — stderr). На провод уходит общий текст каталога
+      // кодов (ошибка 9cf5a6b9).
+      if (message.internal_error !== undefined) {
+        this.logger?.error(
+          { ...message.internal_error, op: job.task.op },
+          'reader worker: unexpected failure',
+        );
+      }
       job.reject(new EtnError(message.error.code, message.error.message, message.error.details));
     }
     this.dispatch();
@@ -307,7 +317,11 @@ export class ReaderPool {
     slot.job = null;
     if (job !== null) {
       clearTimeout(job.timer);
-      job.reject(err instanceof EtnError ? err : new EtnError('INTERNAL', `reader worker failed: ${err.message}`));
+      // Текст сбоя воркера остаётся в журнале (строка ниже), на провод уходит
+      // общий текст каталога кодов (ошибка 9cf5a6b9).
+      job.reject(
+        err instanceof EtnError ? err : new EtnError('INTERNAL', 'Internal server error'),
+      );
     }
     this.logger?.warn({ err }, 'reader worker failed');
     void this.terminate(slot.worker);

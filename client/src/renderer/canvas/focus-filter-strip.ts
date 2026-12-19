@@ -38,11 +38,10 @@ import { UI_STATE_KEY } from '@etn/shared';
 import type { FocusResponse, ThoughtRef, ThoughtViewScope } from '@etn/shared';
 
 import { openViewEditorDialog } from '../screens/thought-type/filter-dialog.js';
-import { openCanvasLinkFilterDialog } from './link-filter-dialog.js';
 import { confirmDialog } from '../lib/dialog.js';
 import { etn } from '../lib/etn.js';
 import { div, errText } from '../lib/dom.js';
-import { svgIcon } from '../lib/ui/icon.js';
+import { definitionUsesKeywords } from '../lib/filter-definition.js';
 import { isInBaseLayer } from '../lib/layer-base.js';
 import { showMenuAt, menuAction, menuChoice, MENU_SEPARATOR, type MenuItem } from '../lib/menu.js';
 import {
@@ -709,7 +708,6 @@ export async function renderStrip(
   overflowBtn = buildOverflowButton(views, mode);
   buttonsEl.append(overflowBtn);
   buttonsEl.append(buildAddButton());
-  buttonsEl.append(buildFilterButton());
   stripEl.classList.remove('hidden');
   layoutStrip(views);
 }
@@ -1001,24 +999,6 @@ export function createFocusView(owner: ThoughtViewScope): boolean {
     });
   }
   return true;
-}
-
-/** Кнопка-воронка фильтра типов связей на карте (0.8.1, задача «Фильтр
- *  типов связей на карте мыслей», элемент интерфейса «Диалог фильтра типов
- *  связей на карте»). В отличие от «+» доступна всегда — фильтр является
- *  настройкой сети, а не типа мысли в фокусе. */
-function buildFilterButton(): HTMLButtonElement {
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'canvas-filter-strip-btn canvas-filter-strip-filter';
-  btn.append(svgIcon('filter', 14));
-  btn.title = t('strip.linkFilter');
-  btn.addEventListener('click', () => {
-    const networkId = store.state.networkId;
-    if (networkId === null) return;
-    openCanvasLinkFilterDialog(networkId);
-  });
-  return btn;
 }
 
 /** Context menu for a view button (right-click). Spec `9984aa98` mentions
@@ -1491,6 +1471,11 @@ function resetViewRunState(): void {
  * отбора. Нужен холсту, чтобы решать, переисполнять ли отбор на правку заголовка/
  * синонимов мысли (блокер G3): без `keywords` такие поля состав отбора не меняют.
  *
+ * Разбор определения — в `lib/filter-definition.ts` ({@link definitionUsesKeywords}):
+ * он понимает и легаси-плоскую форму, и AST-дерево (блокер круга 4 проверки
+ * 10f61d81: AST-лист `keywords` раньше не распознавался, и правка заголовков не
+ * доходила до сброса кэша состава зоны).
+ *
  * Полоса НЕ ведёт собственного мнения о сортировке: сохранённую сортировку
  * (плоскую пару `sort`/`order` либо многоуровневый `ast.sort`, в т.ч. по
  * свойству реестра) читает ИСПОЛНИТЕЛЬ из определения отбора
@@ -1500,13 +1485,6 @@ function resetViewRunState(): void {
  * 33a3e285/119b314f).
  */
 const viewKeywordsCache = new Map<string, boolean>();
-
-/** Есть ли в определении непустой критерий `keywords`. */
-function definitionUsesKeywords(parsed: unknown): boolean {
-  if (typeof parsed !== 'object' || parsed === null) return false;
-  const kw = (parsed as { keywords?: unknown }).keywords;
-  return typeof kw === 'string' && kw.trim() !== '';
-}
 
 /**
  * Использует ли `keywords` активный отбор холста. `false`, пока определение не

@@ -14,8 +14,10 @@
  *
  *  1. If the current JSON size is within budget — return as-is.
  *  2. Otherwise, shrink every comment preview body (permanent + every
- *     chronological entry) down to {@link SUBGRAPH_BUDGET_PREVIEW_CHARS}.
- *     Re-measure. If we now fit — `reason: 'max_chars_preview'`.
+ *     chronological entry) down to {@link SUBGRAPH_BUDGET_PREVIEW_CHARS},
+ *     recomputing each body's `chars_returned`/`truncated` so the envelope
+ *     never contradicts the delivered `body_md` (`chars_total` keeps the full
+ *     text length). Re-measure. If we now fit — `reason: 'max_chars_preview'`.
  *  3. Otherwise, drop nodes farthest from the seeds first (BFS level
  *     descending, ties broken by reverse visit order — the BFS tail is
  *     dropped before its head). On every drop, incident edges and the
@@ -92,8 +94,10 @@ export interface SubgraphBudgetResult<T> {
 
 /**
  * BFS distance from the seeds, restricted to nodes reachable through the
- * supplied edge set. Unreached nodes (orphaned) receive `0` so they sort to
- * the front of the drop list.
+ * supplied edge set. Seeds get level `0`; a node unreachable from every seed
+ * is absent from the map. The drop order treats that absence as `+Infinity`,
+ * so unreachable nodes leave the response before any reachable one — they
+ * carry no path to the seeds and are the first thing an agent can lose.
  */
 function computeBfsLevels(
   nodeIds: ReadonlyArray<string>,
@@ -156,14 +160,22 @@ export function shrinkSubgraphToBudget<T extends SubgraphBudgetPayload>(
   if (payload.comments !== undefined && previewChars > 0) {
     for (const c of payload.comments) {
       if (c.permanent !== null && c.permanent.body_md.length > previewChars) {
+        const body = c.permanent.body_md.slice(0, previewChars);
         c.permanent = {
           ...c.permanent,
-          body_md: c.permanent.body_md.slice(0, previewChars),
+          body_md: body,
+          // Метаданные описывают фактическое тело: `chars_total` остаётся
+          // полной длиной текста, `chars_returned`/`truncated` — по новому телу.
+          chars_returned: body.length,
+          truncated: c.permanent.chars_total > body.length,
         };
       }
       for (const entry of c.chronological.entries) {
         if (entry.body_md.length > previewChars) {
-          entry.body_md = entry.body_md.slice(0, previewChars);
+          const body = entry.body_md.slice(0, previewChars);
+          entry.body_md = body;
+          entry.chars_returned = body.length;
+          entry.truncated = entry.chars_total > body.length;
         }
       }
     }
@@ -186,7 +198,13 @@ export function shrinkSubgraphToBudget<T extends SubgraphBudgetPayload>(
   const ids = payload.nodes.map((n) => n.id);
   const levels = computeBfsLevels(ids, payload.edges, options.seed_ids);
   const removalOrder = ids
-    .map((id, idx) => ({ id, idx, level: levels.get(id) ?? Number.POSITIVE_INFINITY }))
+    .map((id, idx) => ({
+      id,
+      idx,
+      // Нет в карте BFS ⇒ недостижим ни от одного seed ⇒ «бесконечно далёкий»,
+      // уходит раньше любого достижимого узла.
+      level: levels.get(id) ?? Number.POSITIVE_INFINITY,
+    }))
     // Protect seeds — they are never dropped, even if they are the only node
     // left and the payload still does not fit (the caller can retry with a
     // smaller scope).

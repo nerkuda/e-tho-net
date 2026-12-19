@@ -163,12 +163,25 @@ describe('showExportEtnxDialog: отмена любым путём закрыт�
     assert.deepEqual(value, {
       options: {
         include_types: true,
-        include_attachments: true,
+        // Требование 55010a4c: вложения по умолчанию выключены (bc6e3ee1).
+        include_attachments: false,
         include_chronology: true,
         include_subtree: false,
         subtree_depth: 1,
       },
       targetPath: defaultExportName(),
     });
+  });
+
+  it('явное include_attachments: true включает галочку вложений (bc6e3ee1)', async () => {
+    installShim();
+    const done = showExportEtnxDialog(3, { include_attachments: true });
+    footerButton(openBackdrop(), 'Экспортировать').click();
+    const { value } = await resolvesTo(done);
+    assert.equal(
+      (value?.options as { include_attachments?: boolean } | undefined)?.include_attachments,
+      true,
+      'явное включение пользователем/параметром продолжает работать',
+    );
   });
 });

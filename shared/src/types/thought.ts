@@ -727,6 +727,43 @@ export interface ThoughtMetaFull {
 }
 
 /**
+ * Запись `meta.views` компактной карточки мысли (0.17.2, требование 533ab1d9):
+ * служебные поля строки отбора (`name_key`, `description`) в компактную
+ * карточку не входят — имя уже видно в `name`, а описание отбора не нужно для
+ * выбора `view_name`.
+ */
+export type ThoughtMetaCompactView = Omit<ThoughtMetaView, 'name_key' | 'description'>;
+
+/**
+ * Компактная форма `meta` карточки мысли MCP (0.17.2, требования 533ab1d9 и
+ * 17ae1e97): счётчики направлений вместо `parents_count`/`children_count`,
+ * без `link_stats` (профиль влияния остаётся в `view: "full"`) и без служебных
+ * полей строк отборов. Остальные сигналы полноты (`attachments_count`,
+ * `chrono_count`, `deletion_blocks`, `permanent`, `views`, блоки
+ * `include_task_meta`) — те же, что у {@link ThoughtMeta}.
+ */
+export interface ThoughtMetaCompact {
+  /** Живые рёбра, входящие в мысль (все типы, включая нетипизированные). */
+  incoming_count: number;
+  /** Живые рёбра, исходящие из мысли (все типы). */
+  outgoing_count: number;
+  /** Вложения мысли (url + file). */
+  attachments_count: number;
+  /** Хронологические комментарии мысли. */
+  chrono_count: number;
+  /** Сколько ссылок БЛОКИРУЮТ удаление мысли (см. {@link ThoughtMeta.deletion_blocks}). */
+  deletion_blocks: number;
+  /** Постоянный комментарий: полный текст в `get`, `null` — в `resolve`. */
+  permanent: PermanentCommentPreview | PermanentCommentFull | null;
+  /** Эффективный набор отборов без служебных полей строки. */
+  views: ThoughtMetaCompactView[];
+  /** См. {@link ThoughtMeta.open_tasks}: только по флагу `include_task_meta`. */
+  open_tasks?: ThoughtOpenTasksMeta;
+  /** См. {@link ThoughtMeta.reminders}: только по флагу `include_task_meta`. */
+  reminders?: ThoughtRemindersMeta;
+}
+
+/**
  * Полнотекстовый постоянный комментарий мысли — форма, которую возвращает
  * `etn.thoughts.resolve` в `comment_preview` (задача 6d45ab37, P1-паритет MCP↔REST):
  * единственный случай пакетного чтения, когда постоянный комментарий мысли

@@ -1,0 +1,238 @@
+{
+  "name": "10f61d81-zone-bulk-selection",
+  "description": "GUI-стенд задачи 10f61d81 (сценарий e0acdfe2 «Зона: добавить/удалить всё», версия 0.17.2). Фикстура: у фокуса 3 родителя (HOME + два созданных), пустая зона родственников, 4 потомка. Проверки: (1) контекстное меню пустого места всех трёх зон содержит «Добавить все к выделению» и «Удалить все из выделения»; (2) «Добавить все» зоны родителей добавляет весь состав (3), повторный пункт недоступен; (3) пустая зона и зона без выделения гасят пункты; (4) «Удалить все» снимает только мысли этой зоны — выделенный потомок остаётся; (5) уведомления с числом в статусбаре. Пункты находятся по позиции перед подменю «Сортировка» — сценарий не зависит от языка. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.10f61d81-zone-bulk-selection.scenario.json --scenario-seed client/scripts/ui-probe.10f61d81-zone-bulk-seed.mjs --scenario-seed-arg --mode --scenario-seed-arg small",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "install-error-collectors",
+      "eval": "(() => { window.__errs = []; window.addEventListener('error', (e) => { window.__errs.push('error: ' + (e.message || (e.error && e.error.message) || 'unknown')); }); window.addEventListener('unhandledrejection', (e) => { const r = e.reason; window.__errs.push('rejection: ' + ((r && r.message) || String(r))); }); return true; })()"
+    },
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.canvas') !== null && document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "seeded-cloud-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "focus-seeded-thought",
+      "eval": "(() => { const cloud = document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]'); if (cloud === null) return 'no-cloud'; cloud.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, button: 0, clickCount: 2 })); return 'ok'; })()"
+    },
+    {
+      "name": "zones-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('.zone-parents .cloud').length === {{parents}} && document.querySelectorAll('.zone-children .cloud').length === {{children}} && document.querySelectorAll('.zone-siblings .cloud').length === 0 && document.querySelector('.zone-count[data-dir=\"parents\"]')?.textContent === String({{parents}}) && document.querySelector('.zone-count[data-dir=\"children\"]')?.textContent === String({{children}})"
+    },
+    {
+      "name": "parents-menu",
+      "probe": {
+        "name": "parentsMenu",
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-parents'); if (zone === null) return { error: 'no-zone' }; zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); const bulk = sortIndex >= 2 ? rows.slice(sortIndex - 2, sortIndex) : []; return { rows: rows.length, sortIndex, labelsOk: bulk.length === 2 && bulk.every((r) => (r.querySelector('.menu-item-label')?.textContent ?? '').trim().length > 0), disabled: bulk.map((r) => r.classList.contains('menu-item-disabled')) }; })()"
+      },
+      "expect": {
+        "rows": 4,
+        "sortIndex": 3,
+        "labelsOk": true,
+        "disabled": [
+          false,
+          true
+        ]
+      }
+    },
+    {
+      "name": "close-parents-menu",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "parents-menu-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.menu') === null"
+    },
+    {
+      "name": "click-add-all",
+      "eval": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-parents'); if (zone === null) return 'no-zone'; zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); if (sortIndex < 2) return 'no-bulk'; rows[sortIndex - 2].click(); return 'ok'; })()"
+    },
+    {
+      "name": "zoned-added",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('[data-selection-id]').length === {{parents}} && (document.querySelector('.selection-title')?.textContent ?? '').match(/\\d+/)?.[0] === String({{parents}})"
+    },
+    {
+      "name": "added-notice",
+      "probe": {
+        "name": "addedNotice",
+        "expression": "(() => ({ selection: document.querySelectorAll('[data-selection-id]').length, status: (document.querySelector('.sb-message')?.textContent ?? '').match(/\\d+/)?.[0] ?? null, focusInSelection: (document.querySelector('.selection-title')?.textContent ?? '') !== '' && [...document.querySelectorAll('[data-selection-id]')].some((row) => row.dataset.selectionId === '{{thoughtId}}'), errors: window.__errs }))()"
+      },
+      "expect": {
+        "selection": 3,
+        "status": "3",
+        "focusInSelection": false,
+        "errors": []
+      }
+    },
+    {
+      "name": "parents-menu-after-add",
+      "probe": {
+        "name": "parentsMenuAfterAdd",
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-parents'); zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')) }; })()"
+      },
+      "expect": {
+        "disabled": [
+          true,
+          false
+        ]
+      }
+    },
+    {
+      "name": "close-after-add",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "siblings-empty-menu",
+      "probe": {
+        "name": "siblingsEmptyMenu",
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-siblings'); zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { rows: rows.length, disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')) }; })()"
+      },
+      "expect": {
+        "rows": 3,
+        "disabled": [
+          true,
+          true
+        ]
+      }
+    },
+    {
+      "name": "close-siblings-menu",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "children-menu-no-selection",
+      "probe": {
+        "name": "childrenMenuNoSelection",
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-children'); zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')) }; })()"
+      },
+      "expect": {
+        "disabled": [
+          false,
+          true
+        ]
+      }
+    },
+    {
+      "name": "close-children-menu",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "select-child-cloud",
+      "eval": "(() => { const cloud = document.querySelector('.zone-children .cloud'); if (cloud === null) return 'no-cloud'; cloud.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ctrlKey: true })); return 'ok'; })()"
+    },
+    {
+      "name": "child-selected",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('[data-selection-id]').length === {{parents}} + 1"
+    },
+    {
+      "name": "open-parents-remove",
+      "probe": {
+        "name": "openParentsRemove",
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-parents'); zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')) }; })()"
+      },
+      "expect": {
+        "disabled": [
+          true,
+          false
+        ]
+      }
+    },
+    {
+      "name": "click-remove-all",
+      "eval": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); if (sortIndex < 2) return 'no-bulk'; rows[sortIndex - 1].click(); return 'ok'; })()"
+    },
+    {
+      "name": "removed-only-zone",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('[data-selection-id]').length === 1 && (document.querySelector('.selection-title')?.textContent ?? '').match(/\\d+/)?.[0] === '1'"
+    },
+    {
+      "name": "removed-notice",
+      "probe": {
+        "name": "removedNotice",
+        "expression": "(() => ({ selection: document.querySelectorAll('[data-selection-id]').length, status: (document.querySelector('.sb-message')?.textContent ?? '').match(/\\d+/)?.[0] ?? null, remainingIsChild: [...document.querySelectorAll('[data-selection-id]')].every((row) => row.dataset.selectionId !== '{{homeId}}'), errors: window.__errs }))()"
+      },
+      "expect": {
+        "selection": 1,
+        "status": "3",
+        "remainingIsChild": true,
+        "errors": []
+      }
+    },
+    {
+      "name": "parents-menu-after-remove",
+      "probe": {
+        "name": "parentsMenuAfterRemove",
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-parents'); zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')), selection: document.querySelectorAll('[data-selection-id]').length, errors: window.__errs }; })()"
+      },
+      "expect": {
+        "disabled": [
+          false,
+          true
+        ],
+        "selection": 1,
+        "errors": []
+      }
+    }
+  ]
+}

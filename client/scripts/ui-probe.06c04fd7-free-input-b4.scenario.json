@@ -1,0 +1,105 @@
+{
+  "name": "06c04fd7-free-input-b4",
+  "description": "GUI-проба Б4 задачи 06c04fd7 (требование b2ac6837, ADR eb39f13f; сценарий 2b8306f8): Ctrl+Shift+F по-прежнему открывает строку поиска карты с прежним запросом и НЕ печатает «F» (свободный ввод не должен отбирать сочетание); повторное нажатие при открытой панели оставляет ввод и фокус в поле; Escape скрывает панель и возвращает клавиатуру карте — стрелка не открывает поиск заново и не уводит фокус в поле. КАРТОЧКА сценария ожидает, что прежний запрос «старый» выделен целиком и набор «новый» заменяет его; код этого не делает: `jumpToPanel(..., 'tabFirst')` только ставит фокус, `restoreState` присваивает значение (каретка в конце). Расхождение карточки и кода зарегистрировано в задаче 06c04fd7 и вынесено оркестратору — сценарий проверяет фактический контракт (значение сохранено, «F» не напечатан, фокус в поле, выход на карту), выделение фиксируется информационной пробой. Запуск: node client/scripts/ui-probe-stand.mjs --server-language ru --scenario client/scripts/ui-probe.06c04fd7-free-input-b4.scenario.json",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    {
+      "name": "seed-search-state",
+      "eval": "window.etn.ui.setState('{{networkId}}', 'search_state', JSON.stringify({ q: 'старый', options: {} }))"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "map-ready",
+      "timeout": 60000,
+      "waitFor": "(() => { const c = document.querySelector('.canvas'); const i = document.querySelector('.search-row .search-input'); return c !== null && i !== null && !c.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "install-helpers",
+      "eval": "(() => { window.__fi = { input: () => document.querySelector('.search-row .search-input'), panel: () => document.querySelector('.search-panel'), panelOpen: () => { const p = window.__fi.panel(); return p !== null && !p.classList.contains('hidden'); }, panelClosed: () => window.__fi.panelOpen() === false, value: () => window.__fi.input().value, activeInput: () => document.activeElement === window.__fi.input(), activeCanvas: () => document.activeElement === document.querySelector('.canvas'), cursorId: () => document.querySelector('.canvas .kbd-cursor')?.dataset.id ?? null, selection: () => { const i = window.__fi.input(); return { start: i.selectionStart, end: i.selectionEnd, length: i.value.length }; } }; return true; })()"
+    },
+    { "name": "focus-canvas", "eval": "(() => { const canvas = document.querySelector('.canvas'); canvas.focus(); return document.activeElement === canvas; })()" },
+    {
+      "name": "closed-and-focused",
+      "timeout": 20000,
+      "waitFor": "window.__fi.panelClosed() === true && window.__fi.activeCanvas() === true"
+    },
+    {
+      "name": "ctrl-shift-f",
+      "key": { "key": "f", "code": "KeyF", "keyCode": 70, "modifiers": ["ctrl", "shift"] }
+    },
+    {
+      "name": "jump-opened",
+      "timeout": 30000,
+      "waitFor": "window.__fi.activeInput() === true && window.__fi.value() === 'старый' && window.__fi.panelOpen() === true"
+    },
+    {
+      "name": "jump-probe",
+      "probe": {
+        "name": "jump",
+        "expression": "({ value: window.__fi.value(), hasF: window.__fi.value().includes('F'), active: window.__fi.activeInput(), panelOpen: window.__fi.panelOpen() })"
+      },
+      "expect": { "value": "старый", "hasF": false, "active": true, "panelOpen": true }
+    },
+    {
+      "name": "selection-note",
+      "probe": {
+        "name": "selectionNote",
+        "expression": "window.__fi.selection()"
+      }
+    },
+    {
+      "name": "ctrl-shift-f-again",
+      "key": { "key": "f", "code": "KeyF", "keyCode": 70, "modifiers": ["ctrl", "shift"] }
+    },
+    {
+      "name": "reopen-probe",
+      "probe": {
+        "name": "reopen",
+        "expression": "({ value: window.__fi.value(), active: window.__fi.activeInput(), panelOpen: window.__fi.panelOpen() })"
+      },
+      "expect": { "value": "старый", "active": true, "panelOpen": true }
+    },
+    { "name": "close-panel", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "panel-closed",
+      "timeout": 20000,
+      "waitFor": "window.__fi.panelClosed() === true && window.__fi.activeInput() === false"
+    },
+    { "name": "focus-canvas-exit", "eval": "(() => { const canvas = document.querySelector('.canvas'); canvas.focus(); return document.activeElement === canvas; })()" },
+    {
+      "name": "remember-cursor",
+      "eval": "(() => { window.__fi.beforeCursor = window.__fi.cursorId(); return true; })()"
+    },
+    { "name": "arrow-down", "key": { "key": "ArrowDown", "code": "ArrowDown", "keyCode": 40 } },
+    {
+      "name": "exit-probe",
+      "probe": {
+        "name": "exit",
+        "expression": "({ panelClosed: window.__fi.panelClosed(), activeInput: window.__fi.activeInput() })"
+      },
+      "expect": { "panelClosed": true, "activeInput": false }
+    },
+    {
+      "name": "cursor-note",
+      "probe": {
+        "name": "cursorNote",
+        "expression": "({ beforeCursor: window.__fi.beforeCursor, afterCursor: window.__fi.cursorId() })"
+      }
+    }
+  ]
+}

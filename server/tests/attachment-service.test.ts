@@ -4,7 +4,17 @@
 
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -20,6 +30,7 @@ import { runMigrations } from '../src/db/migrator.js';
 import { networkMigrationsDir } from '../src/paths.js';
 import {
   addOwners,
+  AttachmentFileCopier,
   copyAttachment,
   createAttachment,
   createAttachmentFile,
@@ -35,6 +46,7 @@ import {
   hasOwnership,
   listAttachments,
   removeOwner,
+  removeStoredFile,
   searchAttachments,
   updateAttachment,
   updateAttachmentContent,
@@ -766,6 +778,146 @@ describe(
       }
     });
 
+    it('updateAttachmentContent does not touch file or row when the UPDATE fails after staging (d8252cfa)', () => {
+      const tmp = mkdtempSync(path.join(os.tmpdir(), 'etn-att-'));
+      const db = new DatabaseConstructor(':memory:');
+      db.pragma('foreign_keys = ON');
+      registerMigrationHelpers(db);
+      runMigrations(db, networkMigrationsDir());
+      const ndb = new NetworkDb(db, 'att-content-atomic', path.join(tmp, 'data.db'));
+      try {
+        const t = seedThought(ndb);
+        const md = createAttachmentFile(
+          ndb,
+          'thought',
+          t,
+          {
+            title: 'Атомарность',
+            mime_type: 'text/markdown',
+            data_base64: Buffer.from('старый текст').toString('base64'),
+          },
+          USER,
+        );
+        const before = getAttachment(ndb, md.id);
+        assert.ok(before !== null);
+        const dir = path.dirname(md.file_path!);
+        const onlyStoredFile = (): string[] => readdirSync(dir).sort();
+
+        // Сбой UPDATE после подготовки временного файла и резервной копии:
+        // RAISE(ABORT) откатывает транзакцию до подмены целевого файла.
+        db.exec(
+          `CREATE TRIGGER fail_attachment_update BEFORE UPDATE ON attachments
+           BEGIN SELECT RAISE(ABORT, 'simulated attachment update failure'); END;`,
+        );
+        assert.throws(
+          () =>
+            updateAttachmentContent(ndb, md.id, {
+              data_base64: Buffer.from('# новый текст').toString('base64'),
+              mime_type: 'text/plain',
+            }),
+          /simulated attachment update failure/,
+        );
+        db.exec('DROP TRIGGER fail_attachment_update');
+
+        assert.equal(readFileSync(md.file_path!, 'utf8'), 'старый текст', 'файл прежний');
+        const after = getAttachment(ndb, md.id);
+        assert.ok(after !== null);
+        assert.equal(after.file_size, before.file_size, 'file_size прежний');
+        assert.equal(after.mime_type, before.mime_type, 'mime_type прежний');
+        assert.equal(after.updated_at_ms, before.updated_at_ms, 'строка не тронута');
+        assert.deepEqual(
+          onlyStoredFile(),
+          [path.basename(md.file_path!)],
+          'временных файлов не осталось',
+        );
+
+        // После снятия сбоя запись проходит: файл, размер и mime обновляются.
+        const result = updateAttachmentContent(ndb, md.id, {
+          data_base64: Buffer.from('# новый текст').toString('base64'),
+          mime_type: 'text/plain',
+        });
+        assert.ok(result.html !== null);
+        assert.equal(readFileSync(md.file_path!, 'utf8'), '# новый текст');
+        const refreshed = getAttachment(ndb, md.id);
+        assert.ok(refreshed !== null);
+        assert.equal(refreshed.file_size, Buffer.byteLength('# новый текст', 'utf8'));
+        assert.equal(refreshed.mime_type, 'text/plain');
+        assert.deepEqual(
+          onlyStoredFile(),
+          [path.basename(md.file_path!)],
+          'временных файлов не осталось',
+        );
+      } finally {
+        ndb.close();
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    });
+
+    it('updateAttachmentContent restores the previous bytes when the transaction fails after the rename (d8252cfa)', () => {
+      const tmp = mkdtempSync(path.join(os.tmpdir(), 'etn-att-'));
+      const db = new DatabaseConstructor(':memory:');
+      db.pragma('foreign_keys = ON');
+      registerMigrationHelpers(db);
+      runMigrations(db, networkMigrationsDir());
+      const ndb = new NetworkDb(db, 'att-content-commit', path.join(tmp, 'data.db'));
+      try {
+        const t = seedThought(ndb);
+        const md = createAttachmentFile(
+          ndb,
+          'thought',
+          t,
+          {
+            title: 'Откат коммита',
+            mime_type: 'text/markdown',
+            data_base64: Buffer.from('старый текст').toString('base64'),
+          },
+          USER,
+        );
+        const before = getAttachment(ndb, md.id);
+        assert.ok(before !== null);
+        const dir = path.dirname(md.file_path!);
+
+        // Колбэк транзакции завершается успешно (файл уже подменён), но
+        // транзакция откатывается — имитация сбоя коммита после `rename`.
+        const failing = new Proxy(ndb, {
+          get(target, prop, receiver) {
+            if (prop === 'transaction') {
+              return <T>(fn: () => T): T =>
+                target.transaction(() => {
+                  fn();
+                  throw new Error('simulated commit failure');
+                });
+            }
+            const value = Reflect.get(target, prop, receiver) as unknown;
+            return typeof value === 'function'
+              ? (value as (...args: unknown[]) => unknown).bind(target)
+              : value;
+          },
+        });
+        assert.throws(
+          () =>
+            updateAttachmentContent(failing, md.id, {
+              data_base64: Buffer.from('# новый текст').toString('base64'),
+            }),
+          /simulated commit failure/,
+        );
+
+        assert.equal(readFileSync(md.file_path!, 'utf8'), 'старый текст', 'байты возвращены');
+        const after = getAttachment(ndb, md.id);
+        assert.ok(after !== null);
+        assert.equal(after.file_size, before.file_size, 'file_size прежний');
+        assert.equal(after.updated_at_ms, before.updated_at_ms, 'строка не тронута');
+        assert.deepEqual(
+          readdirSync(dir).sort(),
+          [path.basename(md.file_path!)],
+          'временных файлов не осталось',
+        );
+      } finally {
+        ndb.close();
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    });
+
     it('getAttachmentRawByPath serves stored files and rejects everything else', () => {
       const tmp = mkdtempSync(path.join(os.tmpdir(), 'etn-att-'));
       const db = new DatabaseConstructor(':memory:');
@@ -789,7 +941,8 @@ describe(
         const raw = getAttachmentRawByPath(ndb, stored.file_path!);
         // 24d75c96: сервис больше не читает файл в память — отдаёт путь и
         // размер; байты льются потоком. Проверяем содержимое по пути.
-        assert.equal(raw.filePath, path.resolve(stored.file_path!));
+        // 378341fd: отдаётся РЕАЛЬНЫЙ путь (ссылки раскрыты).
+        assert.equal(raw.filePath, realpathSync.native(stored.file_path!));
         assert.equal(raw.size, Buffer.byteLength('fakejpg'));
         assert.equal(readFileSync(raw.filePath).toString(), 'fakejpg');
         assert.equal(raw.mime_type, 'image/jpeg');
@@ -805,6 +958,37 @@ describe(
           (e: unknown) => e instanceof EtnError && e.code === 'NOT_FOUND',
         );
 
+        // Ссылка из каталога вложений наружу не расширяет поток: реальный
+        // путь файла лежит вне каталога, поэтому текстовый префикс (до ошибки
+        // 378341fd, остаток класса 079163d8) ссылку больше не пропускает.
+        const outside = path.join(tmp, 'outside');
+        mkdirSync(outside, { recursive: true });
+        writeFileSync(path.join(outside, 'secret.txt'), 'external secret');
+        const escapeLink = path.join(path.dirname(stored.file_path!), 'escape');
+        symlinkSync(outside, escapeLink, process.platform === 'win32' ? 'junction' : 'dir');
+        const viaLink = path.join(escapeLink, 'secret.txt');
+        createAttachment(ndb, 'thought', t, { kind: 'file', file_path: viaLink }, USER);
+        assert.throws(
+          () => getAttachmentRawByPath(ndb, viaLink),
+          (e: unknown) =>
+            e instanceof EtnError &&
+            e.code === 'NOT_FOUND' &&
+            (e.details as { field?: string }).field === 'path' &&
+            !JSON.stringify(e.details).includes('secret.txt'),
+          'путь через ссылку наружу должен получить 404 без значения пути',
+        );
+        assert.equal(
+          readFileSync(path.join(outside, 'secret.txt'), 'utf8'),
+          'external secret',
+          'внешний файл не прочитан и не изменён',
+        );
+
+        // Контроль: легитимная серверная копия внутри каталога по-прежнему
+        // отдаётся после появления ссылки.
+        const control = getAttachmentRawByPath(ndb, stored.file_path!);
+        assert.equal(control.size, Buffer.byteLength('fakejpg'));
+        assert.equal(readFileSync(control.filePath).toString(), 'fakejpg');
+
         // Inside the stored dir but referenced by no attachment row.
         const orphan = path.join(path.dirname(stored.file_path!), 'no-such.bin');
         assert.throws(
@@ -817,6 +1001,164 @@ describe(
         assert.throws(
           () => getAttachmentRawByPath(ndb, stored.file_path!),
           (e: unknown) => e instanceof EtnError && e.code === 'VALIDATION_ERROR',
+        );
+      } finally {
+        ndb.close();
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    });
+
+    it(
+      'getAttachmentRawByPath находит строку по пути в другом регистре на Windows (378341fd)',
+      {
+        // Регистр значим только на Windows; на Unix другой регистр — другой
+        // путь, и поиск по нему обязан промахнуться.
+        skip:
+          process.platform !== 'win32'
+            ? 'case-insensitive paths are a Windows-only behaviour'
+            : false,
+      },
+      () => {
+        const tmp = mkdtempSync(path.join(os.tmpdir(), 'etn-att-'));
+        const db = new DatabaseConstructor(':memory:');
+        db.pragma('foreign_keys = ON');
+        registerMigrationHelpers(db);
+        runMigrations(db, networkMigrationsDir());
+        const ndb = new NetworkDb(db, 'att-raw-case', path.join(tmp, 'data.db'));
+        try {
+          const t = seedThought(ndb);
+          const stored = createAttachmentFile(
+            ndb,
+            'thought',
+            t,
+            {
+              title: 'Case',
+              mime_type: 'text/plain',
+              data_base64: Buffer.from('case payload').toString('base64'),
+            },
+            USER,
+          );
+          // Тот же файл, буквы другого регистра: файловая система Windows его
+          // находит, но точное сравнение строк (до правки) давало ложный 404 при
+          // точном 200.
+          const altCase = path.join(
+            path.dirname(stored.file_path!),
+            path.basename(stored.file_path!).toUpperCase(),
+          );
+          const raw = getAttachmentRawByPath(ndb, altCase);
+          assert.equal(raw.filePath, realpathSync.native(stored.file_path!));
+          assert.equal(raw.size, Buffer.byteLength('case payload'));
+          assert.equal(raw.mime_type, 'text/plain');
+
+          // Граница реального пути не ослаблена: внешний файл в другом регистре
+          // по-прежнему получает 404 без значения пути.
+          const external = path.join(tmp, 'external.txt');
+          writeFileSync(external, 'external secret');
+          createAttachment(ndb, 'thought', t, { kind: 'file', file_path: external }, USER);
+          assert.throws(
+            () => getAttachmentRawByPath(ndb, path.join(tmp, 'EXTERNAL.TXT')),
+            (e: unknown) =>
+              e instanceof EtnError &&
+              e.code === 'NOT_FOUND' &&
+              !JSON.stringify(e.details).includes('external.txt'),
+          );
+        } finally {
+          ndb.close();
+          rmSync(tmp, { recursive: true, force: true });
+        }
+      },
+    );
+
+    it('removeStoredFile deletes only real paths inside the attachments dir (378341fd)', () => {
+      const tmp = mkdtempSync(path.join(os.tmpdir(), 'etn-att-'));
+      const db = new DatabaseConstructor(':memory:');
+      db.pragma('foreign_keys = ON');
+      registerMigrationHelpers(db);
+      runMigrations(db, networkMigrationsDir());
+      const ndb = new NetworkDb(db, 'att-remove', path.join(tmp, 'data.db'));
+      try {
+        const attachments = path.join(tmp, 'attachments');
+        mkdirSync(attachments, { recursive: true });
+
+        // Легитимная серверная копия внутри каталога удаляется, как прежде.
+        const legit = path.join(attachments, 'legit.bin');
+        writeFileSync(legit, 'payload');
+        removeStoredFile(ndb, 'file', legit);
+        assert.equal(existsSync(legit), false, 'файл внутри каталога удалён');
+
+        // Junction из каталога наружу: удалять внешний файл нельзя —
+        // текстовый префикс (до 378341fd) удалял цель ссылки.
+        const outside = path.join(tmp, 'outside');
+        mkdirSync(outside, { recursive: true });
+        const secret = path.join(outside, 'secret.bin');
+        writeFileSync(secret, 'external secret');
+        const escape = path.join(attachments, 'escape');
+        symlinkSync(outside, escape, process.platform === 'win32' ? 'junction' : 'dir');
+        removeStoredFile(ndb, 'file', path.join(escape, 'secret.bin'));
+        assert.equal(
+          readFileSync(secret, 'utf8'),
+          'external secret',
+          'внешний файл через ссылку не удалён',
+        );
+
+        // Внешний путь без ссылки тоже не трогается.
+        removeStoredFile(ndb, 'file', secret);
+        assert.equal(existsSync(secret), true, 'внешний путь не удалён');
+      } finally {
+        ndb.close();
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    });
+
+    it('AttachmentFileCopier copies only real paths inside the source attachments dir (378341fd)', () => {
+      const tmp = mkdtempSync(path.join(os.tmpdir(), 'etn-att-'));
+      const db = new DatabaseConstructor(':memory:');
+      db.pragma('foreign_keys = ON');
+      registerMigrationHelpers(db);
+      runMigrations(db, networkMigrationsDir());
+      const ndb = new NetworkDb(db, 'att-copier', path.join(tmp, 'data.db'));
+      try {
+        const sourceDir = path.join(tmp, 'source-attachments');
+        const outside = path.join(tmp, 'outside');
+        mkdirSync(sourceDir, { recursive: true });
+        mkdirSync(outside, { recursive: true });
+        writeFileSync(path.join(sourceDir, 'legit.txt'), 'legit payload');
+        writeFileSync(path.join(outside, 'secret.txt'), 'external secret');
+        const escape = path.join(sourceDir, 'escape');
+        symlinkSync(outside, escape, process.platform === 'win32' ? 'junction' : 'dir');
+        const viaLink = path.join(escape, 'secret.txt');
+
+        const warnings: string[] = [];
+        const copier = new AttachmentFileCopier(ndb, sourceDir, (message) => warnings.push(message));
+
+        // Легитимный файл внутри каталога источника копируется по реальному
+        // пути в каталог вложений целевой сети, как прежде.
+        const dest = copier.resolveFilePath(path.join(sourceDir, 'legit.txt'));
+        assert.equal(path.dirname(dest), path.join(tmp, 'attachments'));
+        assert.deepEqual(
+          copier.pendingCopies().map((c) => c.source),
+          [realpathSync.native(path.join(sourceDir, 'legit.txt'))],
+          'в очередь копирования ставится реальный путь источника',
+        );
+        copier.commit();
+        assert.equal(readFileSync(dest, 'utf8'), 'legit payload');
+
+        // Файл через ссылку наружу не копируется в целевую сеть; отказ
+        // наблюдаем в логе (как для отсутствующего файла).
+        const escaped = copier.resolveFilePath(viaLink);
+        assert.equal(escaped, viaLink, 'внешний файл через ссылку не копируется');
+        assert.deepEqual(copier.pendingCopies(), [], 'копий внешнего файла нет');
+        assert.ok(warnings.length > 0, 'отказ копирования виден в логе');
+        copier.commit();
+        assert.equal(
+          existsSync(path.join(tmp, 'attachments', 'secret.txt')),
+          false,
+          'секрет не попал в целевую сеть',
+        );
+        assert.equal(
+          readFileSync(path.join(outside, 'secret.txt'), 'utf8'),
+          'external secret',
+          'внешний файл источника цел',
         );
       } finally {
         ndb.close();

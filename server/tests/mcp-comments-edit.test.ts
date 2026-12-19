@@ -27,6 +27,7 @@ import {
 } from './mcp-helpers.js';
 import { renderMarkdown } from '@etn/markdown';
 import { openNetworkDb } from '../src/db/network-db.js';
+import { acquireLock } from '../src/domain/lock-service.js';
 
 interface EditResult {
   id: string;
@@ -73,6 +74,18 @@ function readBody(
     .get(commentId) as { body_md: string; version: number } | undefined;
   assert.ok(row, `comment ${commentId} must exist`);
   return row;
+}
+
+/** Каноническая ошибка MCP: код и `Details`-объект (как в ops-links-comment). */
+function errorOf(text: string): { code: string; details: Record<string, unknown> } {
+  const match = /^ETN error \[([A-Z_]+)\]:/.exec(text);
+  assert.notEqual(match, null, `не канонический текст ошибки: ${text}`);
+  const marker = text.indexOf('Details: ');
+  const details =
+    marker === -1
+      ? {}
+      : (JSON.parse(text.slice(marker + 'Details: '.length)) as Record<string, unknown>);
+  return { code: match![1]!, details };
 }
 
 describe('etn.comments.edit (0.7.2)', { skip: !nativeAvailable() }, () => {
@@ -206,7 +219,7 @@ describe('etn.comments.edit (0.7.2)', { skip: !nativeAvailable() }, () => {
         const body = readBody(ndb, upserted.id);
         assert.equal(
           body.body_md,
-          ['## Запрет', 'Нельзя делать Y.', '', '## Прочее', 'Оставить как есть.'].join('\n'),
+          ['## Запрет', 'Нельзя делать Y.', '## Прочее', 'Оставить как есть.'].join('\n'),
         );
       } finally {
         await handle.close();
@@ -400,7 +413,7 @@ describe('etn.comments.edit (0.7.2)', { skip: !nativeAvailable() }, () => {
             },
           }),
         );
-        // Виртуальный заголовок — первая непустая строка, обрезанная до 255.
+        // Виртуальный заголовок — первая непустая строка целиком (ошибка 1d0504aa).
         assert.deepEqual(result.sections, ['Просто текст без заголовков.']);
         const body = readBody(ndb, upserted.id);
         // Сам текст не меняется (нет `#`), добавка идёт через разделитель.
@@ -490,7 +503,7 @@ describe('etn.comments.edit (0.7.2)', { skip: !nativeAvailable() }, () => {
         assert.deepEqual(replaced.sections, ['Новый вводный абзац.', 'Раздел']);
         assert.equal(
           readBody(ndb, upserted.id).body_md,
-          'Новый вводный абзац.\n\n## Раздел\nТекст раздела\n\nХвост',
+          'Новый вводный абзац.\n## Раздел\nТекст раздела\n\nХвост',
         );
 
         // delete_section по вводному абзацу оставляет заголовки нетронутыми.
@@ -587,6 +600,98 @@ describe('etn.comments.edit (0.7.2)', { skip: !nativeAvailable() }, () => {
         const after = readBody(ndb, upserted.id);
         assert.equal(after.version, 2);
         assert.ok(!after.body_md.endsWith('ещё хвост'), 'тело не изменилось');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('захват владельца проверяется раньше версии: LOCKED, паритет с etn.comments.update', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-lock-order', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const initial = '## Раздел\nисходное тело';
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, initial);
+
+        // Владелец-мысль захвачен другим участником (ошибка 68be6829).
+        acquireLock(ndb, {
+          entityType: 'thought',
+          entityId: thoughtId,
+          userId: 'another-member',
+          clientId: 'another-client',
+        });
+
+        // (а) Устаревшая версия + захват: канон `updateComment` — locks → version,
+        // поэтому LOCKED, а не VERSION_CONFLICT.
+        const stale = await handle.client.callTool({
+          name: 'etn.comments.edit',
+          arguments: {
+            network_id: ctx.networkId,
+            comment_id: upserted.id,
+            expected_version: upserted.version + 5,
+            ops: [{ op: 'append', text: 'под захватом' }],
+          },
+        });
+        assert.equal(stale.isError, true);
+        const staleError = errorOf(toolText(stale));
+        assert.equal(staleError.code, 'LOCKED', 'захват проверяется раньше версии');
+        assert.equal(
+          (staleError.details.holder as { user_id: string }).user_id,
+          'another-member',
+        );
+
+        // (б) Совпавшая версия + захват — тоже LOCKED.
+        const fresh = await handle.client.callTool({
+          name: 'etn.comments.edit',
+          arguments: {
+            network_id: ctx.networkId,
+            comment_id: upserted.id,
+            expected_version: upserted.version,
+            ops: [{ op: 'append', text: 'под захватом' }],
+          },
+        });
+        assert.equal(fresh.isError, true);
+        assert.equal(errorOf(toolText(fresh)).code, 'LOCKED');
+
+        // Тело и версия прежние — правка не применилась.
+        const after = readBody(ndb, upserted.id);
+        assert.equal(after.body_md, initial);
+        assert.equal(after.version, upserted.version);
+
+        // Паритет: `etn.comments.update` в тех же условиях (захват + устаревшая
+        // версия) отвечает так же — LOCKED.
+        const update = await handle.client.callTool({
+          name: 'etn.comments.update',
+          arguments: {
+            network_id: ctx.networkId,
+            comment_id: upserted.id,
+            changes: { body_md: 'другое тело' },
+            expected_version: upserted.version + 5,
+          },
+        });
+        assert.equal(update.isError, true);
+        assert.equal(errorOf(toolText(update)).code, 'LOCKED');
+
+        // Без захвата устаревшая версия — прежний VERSION_CONFLICT (не сломан).
+        const freeThought = makeThought(ndb, 'edit-lock-order-free', ctx.adminId);
+        const free = await upsertPermanentViaWrite(handle.client, ctx.networkId, freeThought, '## Y\nраз');
+        const conflict = await handle.client.callTool({
+          name: 'etn.comments.edit',
+          arguments: {
+            network_id: ctx.networkId,
+            comment_id: free.id,
+            expected_version: free.version + 5,
+            ops: [{ op: 'append', text: 'без захвата' }],
+          },
+        });
+        assert.equal(conflict.isError, true);
+        assert.equal(errorOf(toolText(conflict)).code, 'VERSION_CONFLICT');
+        assert.equal(readBody(ndb, free.id).version, free.version);
       } finally {
         await handle.close();
       }
@@ -729,6 +834,10 @@ describe('etn.comments.edit (0.7.2)', { skip: !nativeAvailable() }, () => {
  * подмены секции) — `VALIDATION_ERROR`: молча оставлять пустой старый
  * заголовок (грабля 0.8.3) нельзя. Заголовок более низкого уровня — это
  * подраздел внутри тела, он допустим.
+ *
+ * Тело — всё после строки заголовка дословно, включая пустые строки (ошибка
+ * dff59afa): пустая строка после эхо-заголовка в `text` теперь сохраняется,
+ * иначе ломалось побайтовое равенство артефакта генератора.
  */
 describe('etn.comments.edit replace_section — заголовок и вводный блок (f15f389e)', { skip: !nativeAvailable() }, () => {
   /** Документ карточки: вводный абзац + две реальные секции. */
@@ -777,6 +886,8 @@ describe('etn.comments.edit replace_section — заголовок и вводн
         ]);
         assert.equal(new Set(result.sections).size, result.sections.length);
         const body = readBody(ndb, upserted.id).body_md;
+        // Пустая строка после эха заголовка сохраняется как часть тела
+        // (ошибка dff59afa): текст в `text` пишется в тело дословно.
         assert.equal(
           body,
           [
@@ -784,8 +895,8 @@ describe('etn.comments.edit replace_section — заголовок и вводн
             'Вторая строка вводного абзаца.',
             '',
             '## Заголовок A',
-            'Новый контент A.',
             '',
+            'Новый контент A.',
             '## Заголовок B',
             'Контент B.',
           ].join('\n'),
@@ -840,6 +951,7 @@ describe('etn.comments.edit replace_section — заголовок и вводн
             'Старый контент A.',
             '',
             '## Заголовок B',
+            '',
             'Новый контент B.',
           ].join('\n'),
         );
@@ -879,7 +991,7 @@ describe('etn.comments.edit replace_section — заголовок и вводн
         assert.deepEqual(result.sections, ['Секция', 'Хвост']);
         assert.equal(
           readBody(ndb, upserted.id).body_md,
-          ['## Секция', 'Новое.', '', '## Хвост', 'Хвост.'].join('\n'),
+          ['## Секция', '', 'Новое.', '## Хвост', 'Хвост.'].join('\n'),
         );
       } finally {
         await handle.close();
@@ -987,7 +1099,7 @@ describe('etn.comments.edit replace_section — заголовок и вводн
         assert.deepEqual(result.sections, ['Секция', 'Подраздел']);
         assert.equal(
           readBody(ndb, upserted.id).body_md,
-          ['## Секция', '', '### Подраздел', 'Текст подраздела.'].join('\n'),
+          ['## Секция', '### Подраздел', 'Текст подраздела.'].join('\n'),
         );
       } finally {
         await handle.close();
@@ -1033,7 +1145,7 @@ describe('etn.comments.edit replace_section — заголовок и вводн
           const body = readBody(ndb, upserted.id).body_md;
           assert.equal(
             body,
-            ['## Заголовок A', `Новое ${spaces}.`, '', '## Заголовок B', 'Хвост.'].join('\n'),
+            ['## Заголовок A', `Новое ${spaces}.`, '## Заголовок B', 'Хвост.'].join('\n'),
           );
           assert.equal(body.match(/^## Заголовок A$/gm)?.length, 1, body);
         }
@@ -1245,11 +1357,12 @@ describe('etn.comments.edit — контейнеры и fence (f15f389e, кру�
           }),
         );
         assert.deepEqual(replaced.sections, ['- ```', 'Хвост']);
-        // Пересборка тела разделяет блоки пустой строкой (нормализация
-        // joinSections); fence и реальный заголовок целы.
+        // Пересборка сохраняет разделители дословно (ошибка b57a2267):
+        // в исходнике пустой строки перед заголовком не было, и она не
+        // появляется; fence и реальный заголовок целы.
         assert.equal(
           readBody(ndb, upserted.id).body_md,
-          ['- ```', '  ## поддельный', '  ```', '', '## Хвост', 'новый хвост'].join('\n'),
+          ['- ```', '  ## поддельный', '  ```', '## Хвост', 'новый хвост'].join('\n'),
         );
       } finally {
         await handle.close();
@@ -1326,7 +1439,7 @@ describe('etn.comments.edit — контейнеры и fence (f15f389e, кру�
         assert.deepEqual(replaced.sections, ['Заголовок A', 'B']);
         assert.equal(
           readBody(ndb, upserted.id).body_md,
-          ['## Заголовок A', 'Новое.', '', '## B', 'Хвост.', '', 'Добавка'].join('\n'),
+          ['## Заголовок A', 'Новое.', '## B', 'Хвост.', '', 'Добавка'].join('\n'),
         );
       } finally {
         await handle.close();
@@ -1629,3 +1742,1006 @@ describe('etn.comments.edit — форма заголовков при пере�
   });
 });
 
+/**
+ * Ошибка dff59afa: `replace_section` терял пустую строку между заголовком
+ * раздела и телом — заголовок склеивался с телом одним `\n`, а ведущий
+ * перевод строки в `text` отбрасывался. Страдал побайтно сверяемый артефакт
+ * генератора (страница «Горячие клавиши»): вывод `gen-hotkeys-doc.mjs` даёт
+ * `## Заголовок` + пустая строка + таблица.
+ *
+ * Принятая семантика (вариант «б»): тело секции — всё после строки заголовка
+ * ДОСЛОВНО, включая пустые строки, а `text` пишется в тело дословно. Поэтому
+ * «разбор → замена раздела тем же текстом → сборка» возвращает тело побайтно
+ * и для раздела с пустой строкой после заголовка, и без неё; результат не
+ * зависит от прежнего форматирования. Вариант «а» (всегда печатать пустую
+ * строку) сломал бы байтовое равенство для разделов без неё.
+ */
+describe('etn.comments.edit replace_section — пустая строка после заголовка (dff59afa)', { skip: !nativeAvailable() }, () => {
+  /** Документ артефакта: раздел с таблицей через пустую строку и без неё. */
+  const ARTIFACT_DOC = [
+    'Вводный абзац страницы.',
+    '',
+    '## Редактор мысли `editor`',
+    '',
+    '| Сочетание | Действие |',
+    '| --- | --- |',
+    '| `F2` | Править |',
+    '',
+    '## Снимок покрытия',
+    '- Действий в реестре: **321**',
+  ].join('\n');
+
+  it('round-trip с эхо-заголовком: пустая строка после заголовка остаётся', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-blank-line-echo', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, ARTIFACT_DOC);
+        const sectionText = [
+          '## Редактор мысли `editor`',
+          '',
+          '| Сочетание | Действие |',
+          '| --- | --- |',
+          '| `F2` | Править |',
+          '',
+        ].join('\n');
+        const result = toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: upserted.id,
+              ops: [{ op: 'replace_section', section: 'Редактор мысли `editor`', text: sectionText }],
+            },
+          }),
+        );
+        assert.deepEqual(result.sections, ['Вводный абзац страницы.', 'Редактор мысли `editor`', 'Снимок покрытия']);
+        // Тот же текст в тот же раздел — тело байт в байт (артефакт генератора).
+        assert.equal(readBody(ndb, upserted.id).body_md, ARTIFACT_DOC);
+        assert.equal(result.chars_total, ARTIFACT_DOC.length);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('ведущий перевод строки в text без заголовка сохраняется', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-blank-line-body-only', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const upserted = await upsertPermanentViaWrite(
+          handle.client,
+          ctx.networkId,
+          thoughtId,
+          ['## Раздел', '', 'Старое тело.', '', '## Хвост', 'Хвост.'].join('\n'),
+        );
+        toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: upserted.id,
+              ops: [{ op: 'replace_section', section: 'Раздел', text: '\nНовое тело.' }],
+            },
+          }),
+        );
+        assert.equal(
+          readBody(ndb, upserted.id).body_md,
+          ['## Раздел', '', 'Новое тело.', '## Хвост', 'Хвост.'].join('\n'),
+        );
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('раздел без пустой строки после заголовка её не получает', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-no-blank-line-kept', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const upserted = await upsertPermanentViaWrite(
+          handle.client,
+          ctx.networkId,
+          thoughtId,
+          ['## Раздел', 'Старое тело.', '', '## Хвост', 'Хвост.'].join('\n'),
+        );
+        toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: upserted.id,
+              ops: [{ op: 'replace_section', section: 'Раздел', text: '## Раздел\nНовое тело.' }],
+            },
+          }),
+        );
+        assert.equal(
+          readBody(ndb, upserted.id).body_md,
+          ['## Раздел', 'Новое тело.', '## Хвост', 'Хвост.'].join('\n'),
+        );
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+});
+
+
+describe('etn.comments.edit — эхо-форма последней секции (b57a2267)', { skip: !nativeAvailable() }, () => {
+  /** Документ артефакта с финальным переводом строки. */
+  const DOC = [
+    '# Страница',
+    '',
+    'Вводный абзац.',
+    '',
+    '## Снимок покрытия',
+    '- Действий: **321**',
+    '- Строк: **315**',
+    '',
+  ].join('\n');
+
+  it('эхо-форма последней секции сохраняет финальный перевод строки', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-echo-last-eol', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, DOC);
+        const echo = [
+          '## Снимок покрытия',
+          '- Действий: **321**',
+          '- Строк: **315**',
+          '',
+        ].join('\n');
+        toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: upserted.id,
+              ops: [{ op: 'replace_section', section: 'Снимок покрытия', text: echo }],
+            },
+          }),
+        );
+        assert.equal(readBody(ndb, upserted.id).body_md, DOC);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+});
+
+describe('etn.comments.edit — пересборка не изобретает разделители (b57a2267)', { skip: !nativeAvailable() }, () => {
+  it('соседние разделы без пустой строки: замена первой тем же телом — байт в байт', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-adjacent-sections', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const doc = ['## Раздел', 'Тело.', '## Хвост', 'Хвост.'].join('\n');
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, doc);
+        toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: upserted.id,
+              ops: [{ op: 'replace_section', section: 'Раздел', text: 'Тело.' }],
+            },
+          }),
+        );
+        assert.equal(readBody(ndb, upserted.id).body_md, doc);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('пустая секция: замена соседней не добавляет ей пустую строку', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-empty-section-neighbor', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const doc = ['## A', '## B', 'тело B'].join('\n');
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, doc);
+        toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: upserted.id,
+              ops: [{ op: 'replace_section', section: 'B', text: 'новое тело' }],
+            },
+          }),
+        );
+        assert.equal(readBody(ndb, upserted.id).body_md, ['## A', '## B', 'новое тело'].join('\n'));
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('delete_section средней: оставшиеся разделы без изобретённой пустой строки', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-delete-adjacent', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const doc = ['## A', 'Тело A', '## B', 'Тело B', '## C', 'Тело C'].join('\n');
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, doc);
+        toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: upserted.id,
+              ops: [{ op: 'delete_section', section: 'B' }],
+            },
+          }),
+        );
+        assert.equal(
+          readBody(ndb, upserted.id).body_md,
+          ['## A', 'Тело A', '## C', 'Тело C'].join('\n'),
+        );
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('вводный абзац вплотную к заголовку: замена его же текстом — байт в байт', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-preamble-adjacent', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const doc = ['Вводный абзац.', '## A', 'тело'].join('\n');
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, doc);
+        toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: upserted.id,
+              ops: [{ op: 'replace_section', section: 'Вводный абзац.', text: 'Вводный абзац.' }],
+            },
+          }),
+        );
+        assert.equal(readBody(ndb, upserted.id).body_md, doc);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+});
+
+describe('etn.comments.edit — концы строк документа (b57a2267)', { skip: !nativeAvailable() }, () => {
+  /** Выполнить одну op над телом, созданным через постоянный комментарий. */
+  async function editDoc(title: string, doc: string, op: Record<string, unknown>): Promise<string> {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, title, ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, doc);
+        toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: { network_id: ctx.networkId, comment_id: upserted.id, ops: [op] },
+          }),
+        );
+        return readBody(ndb, upserted.id).body_md;
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  }
+
+  it('CRLF: замена раздела его же телом — байт в байт, концы строк CRLF', async () => {
+    const doc = '## Раздел\r\n\r\nТело.\r\n\r\n## Хвост\r\nx';
+    assert.equal(
+      await editDoc('edit-crlf-body', doc, {
+        op: 'replace_section',
+        section: 'Раздел',
+        text: '\r\nТело.\r\n\r',
+      }),
+      doc,
+    );
+  });
+
+  it('CRLF: эхо-форма сохраняет CRLF и финальный перевод строки', async () => {
+    const doc = '## Раздел\r\n\r\nТело.\r\n\r\n## Хвост\r\nx';
+    assert.equal(
+      await editDoc('edit-crlf-echo', doc, {
+        op: 'replace_section',
+        section: 'Раздел',
+        text: '## Раздел\r\n\r\nТело.\r\n\r',
+      }),
+      doc,
+    );
+  });
+
+  it('CRLF: delete_section оставляет CRLF и не смешивает концы строк', async () => {
+    const doc = '## A\r\n\r\nтело A\r\n\r\n## B\r\nтело B\r\n\r\n## C\r\nтело C';
+    assert.equal(
+      await editDoc('edit-crlf-delete', doc, { op: 'delete_section', section: 'B' }),
+      '## A\r\n\r\nтело A\r\n\r\n## C\r\nтело C',
+    );
+  });
+
+  it('CRLF: append добавляет разделитель в стиле документа', async () => {
+    assert.equal(
+      await editDoc('edit-crlf-append', '## A\r\n\r\nтело A', { op: 'append', text: 'хвост' }),
+      '## A\r\n\r\nтело A\r\n\r\nхвост',
+    );
+  });
+
+  it('голый CR: раздел не теряется, стиль CR сохраняется', async () => {
+    const doc = '## A\r\rтело A\r\r## B\rтело B';
+    assert.equal(
+      await editDoc('edit-cr-body', doc, { op: 'replace_section', section: 'B', text: 'тело B' }),
+      doc,
+    );
+  });
+
+  it('LF-документ: text с CRLF перекодируется в LF, концы строк не смешиваются', async () => {
+    const doc = '## A\ntext\n\n## B\nb\n';
+    assert.equal(
+      await editDoc('edit-lf-text-crlf', doc, {
+        op: 'replace_section',
+        section: 'A',
+        text: '\r\ntext\r\n',
+      }),
+      '## A\n\ntext\n\n## B\nb\n',
+    );
+  });
+
+  it('LF-документ: append с CRLF в text перекодируется в LF', async () => {
+    assert.equal(
+      await editDoc('edit-lf-append-crlf', '## A\nbody\n', { op: 'append', text: 'tail\r\n' }),
+      '## A\nbody\n\ntail\n',
+    );
+  });
+
+  it('LF-документ: эхо с голым CR не даёт ложного VALIDATION_ERROR', async () => {
+    const doc = '## A\nbody A\n\n## B\nbody B\n';
+    assert.equal(
+      await editDoc('edit-lf-echo-cr', doc, {
+        op: 'replace_section',
+        section: 'B',
+        text: 'x\r## B\nbody B\n',
+      }),
+      '## A\nbody A\n\n## B\nx\nbody B\n',
+    );
+  });
+
+  it('CR-документ: text с CRLF перекодируется в CR', async () => {
+    const doc = '## A\rbody\r';
+    assert.equal(
+      await editDoc('edit-cr-text-crlf', doc, {
+        op: 'replace_section',
+        section: 'A',
+        text: 'body\r\n',
+      }),
+      doc,
+    );
+  });
+
+  it('смешанный документ: преобладает LF — одна CRLF-строка не перекрашивает документ', async () => {
+    const doc = '## A\nbody A\n\n## B\r\nbody B\r\n';
+    assert.equal(
+      await editDoc('edit-mixed-majority-lf', doc, {
+        op: 'replace_section',
+        section: 'A',
+        text: '\nbody A\n',
+      }),
+      '## A\n\nbody A\n\n## B\nbody B\n',
+    );
+  });
+
+  it('смешанный документ: преобладает CRLF — документ остаётся CRLF', async () => {
+    const doc = '## A\r\nbody A\r\n\r\n## B\nbody B\n';
+    assert.equal(
+      await editDoc('edit-mixed-majority-crlf', doc, { op: 'delete_section', section: 'B' }),
+      '## A\r\nbody A\r\n',
+    );
+  });
+
+  it('документ без переводов строк: append добавляет LF, стиль не ломается', async () => {
+    assert.equal(
+      await editDoc('edit-no-eol', '## A', { op: 'append', text: 'хвост' }),
+      '## A\n\nхвост',
+    );
+  });
+
+  it('равенство стилей: при равенстве CRLF, CR и LF документ становится CRLF', async () => {
+    // По одному переводу строки каждого стиля — ничья; приоритет CRLF > CR > LF.
+    const doc = '## A\r\nbody\nend\r';
+    assert.equal(
+      await editDoc('edit-tie-crlf', doc, {
+        op: 'replace_section',
+        section: 'A',
+        text: 'body\nend\n',
+      }),
+      '## A\r\nbody\r\nend\r\n',
+    );
+  });
+});
+
+describe('etn.comments.edit — ведущие пустые строки документа (b57a2267, круг 2)', { skip: !nativeAvailable() }, () => {
+  /** Выполнить одну op над телом, созданным через постоянный комментарий. */
+  async function editDoc(
+    title: string,
+    doc: string,
+    op: Record<string, unknown>,
+  ): Promise<{ body: string; sections: string[] }> {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, title, ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, doc);
+        const result = toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: { network_id: ctx.networkId, comment_id: upserted.id, ops: [op] },
+          }),
+        );
+        return { body: readBody(ndb, upserted.id).body_md, sections: result.sections };
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  }
+
+  it('replace_section сохраняет ведущую пустую строку документа', async () => {
+    const doc = '\n## A\nbody\n';
+    assert.equal(
+      (await editDoc('edit-leading-replace', doc, {
+        op: 'replace_section',
+        section: 'A',
+        text: 'body\n',
+      })).body,
+      doc,
+    );
+  });
+
+  it('delete_section сохраняет ведущие пустые строки документа', async () => {
+    assert.equal(
+      (await editDoc('edit-leading-delete', '\n\n## A\nbody\n## B\nx', {
+        op: 'delete_section',
+        section: 'A',
+      })).body,
+      '\n\n## B\nx',
+    );
+  });
+
+  it('preamble с интро и пустыми строками вокруг: замена секции его не трогает', async () => {
+    const doc = '\nВводный.\n\n## A\nbody\n';
+    assert.equal(
+      (await editDoc('edit-leading-intro', doc, {
+        op: 'replace_section',
+        section: 'A',
+        text: 'body\n',
+      })).body,
+      doc,
+    );
+  });
+
+  it('пробельная ведущая строка сохраняется дословно', async () => {
+    const doc = '   \n## A\nbody\n';
+    assert.equal(
+      (await editDoc('edit-leading-spaces', doc, {
+        op: 'replace_section',
+        section: 'A',
+        text: 'body\n',
+      })).body,
+      doc,
+    );
+  });
+
+  it('смешанный документ: ведущая LF-строка перекодируется к преобладающему стилю', async () => {
+    // Проба проверки V1 (b57a2267, круг 5): ведущая пустая строка не «дословна» —
+    // её конец строки приводится к стилю документа, как у всего тела.
+    assert.equal(
+      (
+        await editDoc('edit-mixed-leading-lf', '\n## A\r\nbody\r\n', {
+          op: 'replace_section',
+          section: 'A',
+          text: 'body\r\n',
+        })
+      ).body,
+      '\r\n## A\r\nbody\r\n',
+    );
+  });
+
+  it('смешанный документ: delete_section тоже перекодирует ведущую LF-строку', async () => {
+    assert.equal(
+      (
+        await editDoc('edit-mixed-leading-lf-delete', '\n## A\r\nbody\r\n\r\n## B\r\nx\r\n', {
+          op: 'delete_section',
+          section: 'A',
+        })
+      ).body,
+      '\r\n## B\r\nx\r\n',
+    );
+  });
+
+  it('смешанный документ: пробельная ведущая строка перекодируется, текст не меняется', async () => {
+    assert.equal(
+      (
+        await editDoc('edit-mixed-leading-spaces', '  \n## A\r\nbody\r\n', {
+          op: 'replace_section',
+          section: 'A',
+          text: 'body\r\n',
+        })
+      ).body,
+      '  \r\n## A\r\nbody\r\n',
+    );
+  });
+
+  it('ведущие пустые строки не адресуются как секция, интро адресуется', async () => {
+    const result = await editDoc('edit-leading-sections', '\nВводный.\n\n## A\nbody\n', {
+      op: 'replace_section',
+      section: 'Вводный.',
+      text: 'Новый вводный.',
+    });
+    assert.deepEqual(result.sections, ['Новый вводный.', 'A']);
+    // text задаёт тело виртуальной секции дословно: пустая строка перед
+    // следующим заголовком в него не входит — разделитель не изобретается.
+    assert.equal(result.body, 'Новый вводный.\n## A\nbody\n');
+  });
+
+  it('append сохраняет ведущую пустую строку документа', async () => {
+    assert.equal(
+      (await editDoc('edit-leading-append', '\n## A\nbody\n', { op: 'append', text: 'tail' })).body,
+      '\n## A\nbody\n\ntail',
+    );
+  });
+
+  it('prepend добавляет текст в начало, поглощая ведущие пустые строки разделителем', async () => {
+    assert.equal(
+      (await editDoc('edit-leading-prepend', '\n## A\nbody\n', { op: 'prepend', text: 'intro' })).body,
+      'intro\n\n## A\nbody\n',
+    );
+  });
+
+  it('хвостовая пустая строка документа переживает замену точным телом', async () => {
+    const doc = '## A\nbody\n\n';
+    assert.equal(
+      (await editDoc('edit-trailing-body', doc, {
+        op: 'replace_section',
+        section: 'A',
+        text: 'body\n\n',
+      })).body,
+      doc,
+    );
+  });
+
+  it('ведущие пустые строки не попадают в sections[]', async () => {
+    const result = await editDoc('edit-leading-not-listed', '\n## A\nbody\n', {
+      op: 'replace_section',
+      section: 'A',
+      text: 'body\n',
+    });
+    assert.deepEqual(result.sections, ['A']);
+  });
+
+  it('ведущие пустые строки не адресуются: section из пробела — NOT_FOUND', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-leading-not-addressable', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const doc = '\n## A\nbody\n';
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, doc);
+        // `section` после trim пуст — это имя ведущего блока; он не адресуем.
+        for (const ops of [
+          [{ op: 'replace_section', section: ' ', text: 'x' }],
+          [{ op: 'delete_section', section: ' ' }],
+        ]) {
+          const res = await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: { network_id: ctx.networkId, comment_id: upserted.id, ops },
+          });
+          assert.equal(res.isError, true);
+          assert.match(toolText(res), /NOT_FOUND/);
+        }
+        assert.equal(readBody(ndb, upserted.id).body_md, doc);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('delete единственной секции: одна ведущая пустая строка даёт пустое тело', async () => {
+    assert.equal(
+      (await editDoc('edit-delete-only-one-blank', '\n## A\nbody\n', {
+        op: 'delete_section',
+        section: 'A',
+      })).body,
+      '',
+    );
+  });
+
+  it('delete единственной секции: две ведущие пустые строки дают "\\n"', async () => {
+    assert.equal(
+      (await editDoc('edit-delete-only-two-blanks', '\n\n## A\nbody\n', {
+        op: 'delete_section',
+        section: 'A',
+      })).body,
+      '\n',
+    );
+  });
+
+  it('delete единственной секции: две ведущие CR-строки дают "\\r"', async () => {
+    assert.equal(
+      (await editDoc('edit-delete-only-two-cr', '\r\r## A\rbody\r', {
+        op: 'delete_section',
+        section: 'A',
+      })).body,
+      '\r',
+    );
+  });
+
+  it('delete единственной секции: пробельный остаток адресуем как виртуальная секция с пустым именем', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-delete-only-spaces-addressable', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const upserted = await upsertPermanentViaWrite(
+          handle.client,
+          ctx.networkId,
+          thoughtId,
+          '  \n## A\nbody\n',
+        );
+        const deleted = toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: upserted.id,
+              ops: [{ op: 'delete_section', section: 'A' }],
+            },
+          }),
+        );
+        assert.equal(readBody(ndb, upserted.id).body_md, '  ');
+        assert.deepEqual(deleted.sections, ['']);
+        // Остаток больше не «ведущий блок»: это виртуальная секция с пустым
+        // именем — адресуется через section из пробела.
+        toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: upserted.id,
+              ops: [{ op: 'replace_section', section: ' ', text: 'x' }],
+            },
+          }),
+        );
+        assert.equal(readBody(ndb, upserted.id).body_md, 'x');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('prepend не поглощает ведущую строку из табов', async () => {
+    assert.equal(
+      (await editDoc('edit-prepend-tab', '\t\n## A\nbody\n', { op: 'prepend', text: 'intro' })).body,
+      'intro\n\n\t\n## A\nbody\n',
+    );
+  });
+
+  it('prepend не поглощает ведущую пробельную строку', async () => {
+    assert.equal(
+      (await editDoc('edit-prepend-spaces', '  \n## A\nbody\n', { op: 'prepend', text: 'intro' })).body,
+      'intro\n\n  \n## A\nbody\n',
+    );
+  });
+
+  it('prepend поглощает ведущую пустую строку CRLF-документа', async () => {
+    assert.equal(
+      (
+        await editDoc('edit-prepend-crlf-blank', '\r\n## A\r\nbody\r\n', {
+          op: 'prepend',
+          text: 'intro',
+        })
+      ).body,
+      'intro\r\n\r\n## A\r\nbody\r\n',
+    );
+  });
+
+  it('prepend поглощает ведущую пустую строку CR-документа', async () => {
+    assert.equal(
+      (
+        await editDoc('edit-prepend-cr-blank', '\r## A\rbody\r', {
+          op: 'prepend',
+          text: 'intro',
+        })
+      ).body,
+      'intro\r\r## A\rbody\r',
+    );
+  });
+
+  it('prepend поглощает ведущую CRLF-строку LF-документа: концы строк нормализуются до склейки', async () => {
+    assert.equal(
+      (
+        await editDoc('edit-prepend-mixed-lead', '\r\n## A\nbody\n', {
+          op: 'prepend',
+          text: 'intro',
+        })
+      ).body,
+      'intro\n\n## A\nbody\n',
+    );
+  });
+});
+
+describe('etn.comments.edit — виртуальная секция любой длины (1d0504aa)', { skip: !nativeAvailable() }, () => {
+  /** Выполнить ops над телом постоянного комментария; вернуть итоговое тело и sections[]. */
+  async function editDoc(
+    title: string,
+    doc: string,
+    ops: Record<string, unknown>[],
+  ): Promise<{ body: string; sections: string[] }> {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, title, ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, doc);
+        const result = toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: { network_id: ctx.networkId, comment_id: upserted.id, ops },
+          }),
+        );
+        return { body: readBody(ndb, upserted.id).body_md, sections: result.sections };
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  }
+
+  /** Выполнить op, ожидая отказ; вернуть текст ошибки вместе с `details`. */
+  async function editDocError(
+    title: string,
+    doc: string,
+    op: Record<string, unknown>,
+  ): Promise<string> {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, title, ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, doc);
+        const res = await handle.client.callTool({
+          name: 'etn.comments.edit',
+          arguments: { network_id: ctx.networkId, comment_id: upserted.id, ops: [op] },
+        });
+        assert.equal(res.isError, true, 'op обязана быть отвергнута');
+        return toolText(res);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  }
+
+  // Измерения класса: длина первой строки (255 — граница, 256 и 430 — длиннее
+  // неё), положение виртуальной секции (весь текст без заголовков / вводный
+  // абзац перед реальной секцией), op (replace_section и delete_section),
+  // концы строк (LF и CRLF), две формы адреса (усечённое имя из `sections[]`
+  // и полная первая строка), хвостовые пробелы первой строки.
+  const LONG_255 = 'Я'.repeat(255);
+  const LONG_256 = 'Ж'.repeat(256);
+  const LONG_430 = 'Д'.repeat(430);
+
+  it('граница: первая строка ровно 255 символов адресуется (replace_section)', async () => {
+    const { body, sections } = await editDoc('edit-long-255', `${LONG_255}\nвторая`, [
+      { op: 'replace_section', section: LONG_255, text: 'Новое тело' },
+    ]);
+    assert.equal(body, 'Новое тело');
+    assert.deepEqual(sections, ['Новое тело']);
+  });
+
+  it('256 символов: replace_section адресует первую строку целиком', async () => {
+    const { body } = await editDoc('edit-long-256', `${LONG_256}\nвторая`, [
+      { op: 'replace_section', section: LONG_256, text: 'Новое тело' },
+    ]);
+    assert.equal(body, 'Новое тело');
+  });
+
+  it('256 символов: delete_section адресует первую строку целиком', async () => {
+    const { body, sections } = await editDoc('edit-long-256-delete', `${LONG_256}\nвторая`, [
+      { op: 'delete_section', section: LONG_256 },
+    ]);
+    assert.equal(body, '');
+    assert.deepEqual(sections, []);
+  });
+
+  it('430 символов: эхо sections[] усечено до 255 и адресует ту же секцию', async () => {
+    const echoed = await editDoc('edit-long-430-echo', `${LONG_430}\nвторая`, [
+      { op: 'append', text: 'Хвост' },
+    ]);
+    assert.deepEqual(echoed.sections, [LONG_430.slice(0, 255)], 'эхо sections[] ограничено 255');
+    // Имя скопировано из ответа и передано обратно — секция найдена.
+    const replaced = await editDoc('edit-long-430-echo-address', `${LONG_430}\nвторая`, [
+      { op: 'replace_section', section: echoed.sections[0]!, text: 'Новое тело' },
+    ]);
+    assert.equal(replaced.body, 'Новое тело');
+  });
+
+  it('430 символов: полная первая строка — тоже адрес секции', async () => {
+    const { body } = await editDoc('edit-long-430-full', `${LONG_430}\nвторая`, [
+      { op: 'replace_section', section: LONG_430, text: 'Новое тело' },
+    ]);
+    assert.equal(body, 'Новое тело');
+  });
+
+  it('первая строка с хвостовыми пробелами длиннее 255: триммится, работают обе формы адреса', async () => {
+    const echoed = await editDoc('edit-long-trim-echo', `${LONG_256}   \nвторая`, [
+      { op: 'append', text: 'Хвост' },
+    ]);
+    assert.deepEqual(echoed.sections, [LONG_256.slice(0, 255)]);
+    const { body } = await editDoc('edit-long-trim', `${LONG_256}   \nвторая`, [
+      { op: 'replace_section', section: LONG_256, text: 'Новое тело' },
+    ]);
+    assert.equal(body, 'Новое тело');
+  });
+
+  it('вводный абзац перед `##` длиннее 255: replace_section целиком, реальные секции целы', async () => {
+    const doc = `${LONG_430}\n\n## Раздел\nТекст раздела`;
+    const { body } = await editDoc('edit-long-preamble-replace', doc, [
+      { op: 'replace_section', section: LONG_430, text: 'Новый вводный абзац' },
+    ]);
+    assert.equal(body, 'Новый вводный абзац\n## Раздел\nТекст раздела');
+  });
+
+  it('вводный абзац перед `##` длиннее 255: delete_section целиком, реальные секции целы', async () => {
+    const doc = `${LONG_430}\n\n## Раздел\nТекст раздела`;
+    const { body, sections } = await editDoc('edit-long-preamble-delete', doc, [
+      { op: 'delete_section', section: LONG_430 },
+    ]);
+    assert.equal(body, '## Раздел\nТекст раздела');
+    assert.deepEqual(sections, ['Раздел']);
+  });
+
+  it('CRLF: длинная первая строка адресуется, концы строк документа сохраняются', async () => {
+    const { body } = await editDoc('edit-long-crlf', `${LONG_256}\r\nвторая`, [
+      { op: 'replace_section', section: LONG_256, text: 'Новое\r\nтело' },
+    ]);
+    assert.equal(body, 'Новое\r\nтело');
+  });
+
+  it('чужой адрес: NOT_FOUND, а имя из details.sections адресует секцию', async () => {
+    const text = await editDocError('edit-long-wrong', `${LONG_430}\nвторая`, {
+      op: 'replace_section',
+      section: `${LONG_430}!`,
+      text: 'X',
+    });
+    assert.match(text, /NOT_FOUND/);
+    assert.ok(text.includes(LONG_430.slice(0, 255)), 'details.sections — усечённое имя');
+    // Имя из отказа (255 символов) находит ту же виртуальную секцию.
+    const { body } = await editDoc('edit-long-wrong-recover', `${LONG_430}\nвторая`, [
+      { op: 'replace_section', section: LONG_430.slice(0, 255), text: 'Новое тело' },
+    ]);
+    assert.equal(body, 'Новое тело');
+  });
+});
+
+describe('etn.comments.edit — нормализации канонического списка (b57a2267)', { skip: !nativeAvailable() }, () => {
+  // Держат формулировки единого списка нормализаций (гайд `comments.edit`,
+  // раздел «Byte equality: what is normalized»; элемент спеки 154df95d и
+  // инструкция 9d4e5a98 — те же пункты по-русски). Каждый тест — одна строка
+  // списка, которую больше ничто не удерживает.
+  /** Выполнить ops над телом постоянного комментария; вернуть итоговое тело. */
+  async function editDoc(title: string, doc: string, ops: Record<string, unknown>[]): Promise<string> {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, title, ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, doc);
+        toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: { network_id: ctx.networkId, comment_id: upserted.id, ops },
+          }),
+        );
+        return readBody(ndb, upserted.id).body_md;
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  }
+
+  it('канон заголовка: ведущие 0–3 пробела и закрывающие решётки снимаются', async () => {
+    assert.equal(
+      await editDoc('norm-heading-atx', '   ## A ##\nтело\n\n## B\nb', [
+        { op: 'replace_section', section: 'B', text: 'b2' },
+      ]),
+      '## A\nтело\n\n## B\nb2',
+    );
+  });
+
+  it('многострочный setext: подчёркивание = max(3, длина длиннейшей строки)', async () => {
+    assert.equal(
+      await editDoc('norm-setext-underline', 'Внимание\nЭто важно\n-\nтело\n\n## Хвост\nx', [
+        { op: 'replace_section', section: 'Хвост', text: 'y' },
+      ]),
+      `Внимание\nЭто важно\n${'-'.repeat(9)}\nтело\n\n## Хвост\ny`,
+    );
+  });
+
+  it('серии пустых строк схлопываются глобально, включая fenced-блок', async () => {
+    assert.equal(
+      await editDoc('norm-blank-run-fence', '## A\n```\nx\n\n\n\ny\n```\n\n## B\nb', [
+        { op: 'replace_section', section: 'B', text: 'b2' },
+      ]),
+      '## A\n```\nx\n\ny\n```\n\n## B\nb2',
+    );
+  });
+
+  it('append/prepend: ровно одна пустая строка между блоками при пустых строках на стыке', async () => {
+    assert.equal(
+      await editDoc('norm-join-append', '## A\nt\n\n\n', [{ op: 'append', text: '\nX' }]),
+      '## A\nt\n\nX',
+    );
+    assert.equal(
+      await editDoc('norm-join-prepend', '\n\n## A\nt', [{ op: 'prepend', text: 'X\n\n' }]),
+      'X\n\n## A\nt',
+    );
+  });
+});

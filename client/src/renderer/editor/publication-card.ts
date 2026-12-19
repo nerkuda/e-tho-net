@@ -19,14 +19,18 @@
  * `nav-core` (ADR fadf99e0); строки — из словаря `t()`.
  */
 
-import type {
-  Attachment,
-  AttachmentOwnerRef,
-  NetworkProperty,
-  Publication,
-  PublicationUpdateInput,
-  Shelf,
-  ThoughtRef,
+import {
+  filterHierarchyLinkTypesEmpty,
+  type Attachment,
+  type AttachmentOwnerRef,
+  type FilterAstHierarchyMode,
+  type FilterAstLinkTypes,
+  type NetworkProperty,
+  type Publication,
+  type PublicationSectionHierarchy,
+  type PublicationUpdateInput,
+  type Shelf,
+  type ThoughtRef,
 } from '@etn/shared';
 
 import { createMdEditor } from './md-editor.js';
@@ -75,8 +79,13 @@ import {
   type EntityOption,
 } from '../lib/entity-picker.js';
 import { buildMetadataBlock } from '../lib/metadata.js';
+import {
+  buildFilterHierarchyControl,
+  type FilterHierarchyChange,
+} from '../lib/filter-value.js';
 import type { PropertyRegistryRow } from '../lib/property-list.js';
 import { store } from '../state.js';
+import { FLUSH_LIVE_EDITS_EVENT } from '../lib/field-exit.js';
 import {
   currentScreenPair,
   isCurrentScreenPair,
@@ -91,6 +100,7 @@ import {
 import {
   buildRecipeBuilder,
   loadPropertyRows,
+  recipeHierarchyLinkTypes,
   propertyChipTitles,
   propertyEntityOptions,
   type RecipeBuilder,
@@ -155,6 +165,14 @@ let instance: CardInstance | null = null;
 let layerUnsub: (() => void) | null = null;
 let saveTimer: number | null = null;
 let pendingChanges: PublicationUpdateInput = {};
+/**
+ * Сеть, к которой относится текущая пачка отложенных правок (ошибка
+ * b48d4737, класс ceb98de2): захватывается при ПЛАНИРОВАНИИ записи, а не в
+ * момент записи. Иначе уход шорткеем на другую вкладку сети (Ctrl+Tab) снимает
+ * таймер в `dispose` и досылает правку уже с новым `store.state.networkId`:
+ * PATCH уходит в чужую сеть, где публикации нет (404), — правка теряется.
+ */
+let pendingNetworkId: string | null = null;
 let suppressFieldEvents = false;
 /** Хост миниатюры обложки в шапке (клик — диалог обложки). */
 let coverThumbRef: HTMLElement | null = null;
@@ -173,11 +191,61 @@ let rebuildFeedbackRef: HTMLElement | null = null;
 let allShelvesCache: Shelf[] = [];
 const updaters: Array<(publication: Publication) => void> = [];
 
+/**
+ * Отписки ленивых панелей карточки. `uiTabs` не сообщает о размонтировании
+ * панели, поэтому карточка сама ведёт их жизненный цикл и снимает накопленное
+ * в {@link disposePublicationCard} (замечание верификатора круга 2: панель
+ * «Вложения» без lifecycle оставляла `listNav` живым — документный
+ * клик-слушатель и контекст клавиатуры переживали закрытие карточки).
+ */
+const paneDisposers: Array<() => void> = [];
+
+/** Жизненный цикл одной панели карточки — форма `TabPaneLifecycle`. */
+const cardPaneLifecycle = {
+  onDispose(callback: () => void): void {
+    paneDisposers.push(callback);
+  },
+  /** Ленивые панели карточки строятся при показе — догрузка не нужна. */
+  onShow(): void {},
+};
+
+/**
+ * Запрос документа «живые правки — на запись» (общее правило ошибки b48d4737,
+ * класс ceb98de2). `openNetwork` рассылает событие до публикации новой сети,
+ * пока сеть и сессионный слой ещё прежние; нативная запись по blur сюда не
+ * входит — у полей карточки нет blur-коммита, их правки копятся в
+ * `pendingChanges` до debounce.
+ */
+function onFlushLiveEdits(): void {
+  if (saveTimer !== null) {
+    window.clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  if (Object.keys(pendingChanges).length > 0) void flushSave();
+}
+
+let flushListenerAttached = false;
+
+/** Подписка на общий запрос записи — на время жизни карточки. */
+function attachFlushListener(): void {
+  if (flushListenerAttached) return;
+  document.addEventListener(FLUSH_LIVE_EDITS_EVENT, onFlushLiveEdits);
+  flushListenerAttached = true;
+}
+
+/** Снять подписку вместе с карточкой: чужие поколения workspace её не шлют. */
+function detachFlushListener(): void {
+  if (!flushListenerAttached) return;
+  document.removeEventListener(FLUSH_LIVE_EDITS_EVENT, onFlushLiveEdits);
+  flushListenerAttached = false;
+}
+
 /** Сброс карточки при смене цели/пересборке рабочего пространства. */
 export function disposePublicationCard(): void {
   layerUnsub?.();
   layerUnsub = null;
   instance?.unsub();
+  detachFlushListener();
   if (saveTimer !== null) window.clearTimeout(saveTimer);
   saveTimer = null;
   // Не теряем отложенные правки при закрытии/смене цели: досылаем их
@@ -188,10 +256,14 @@ export function disposePublicationCard(): void {
   const cardRoot = instance?.root ?? null;
   instance = null;
   pendingChanges = {};
+  pendingNetworkId = null;
   updaters.length = 0;
   // Ленивая вкладка «Рецепт» могла быть построена: её редактор отбора снимает
   // клавиатурные контексты только по явному сигналу (DOM удаляется без событий).
   cardRoot?.querySelector('.pub-card-recipe')?.dispatchEvent(new CustomEvent('etn:recipe-dispose'));
+  // Панели, зарегистрировавшие свой жизненный цикл (вложения), снимают
+  // навигацию и документные слушатели явно — DOM карточки удаляется без событий.
+  for (const dispose of paneDisposers.splice(0)) dispose();
   coverThumbRef = null;
   tabsHandleRef = null;
   rebuildButtonRef = null;
@@ -368,6 +440,7 @@ function currentPublicationId(): string | null {
 // ---------------------------------------------------------------------------
 
 function buildCard(): HTMLElement {
+  attachFlushListener();
   const root = div('pub-card-editor');
   // Шапка — тот же каркас, что у панели мысли (коммит-фикс по замечанию
   // пользователя): `editor-fields` > `editor-top-row` / `editor-header-row`.
@@ -713,6 +786,20 @@ function buildRecipePane(): HTMLElement {
   selectGroup.body.append(recipeHost, numberingBlock);
   pane.append(selectGroup.root);
 
+  // 1a. ИЕРАРХИЯ РАЗДЕЛОВ (0.17.2, задача dea01588): источник родительских
+  // рёбер дерева. Контрол ОДИН на все места применения — общая фабрика
+  // `buildFilterHierarchyControl` (второго нет, ADR 421dc47d п.13).
+  const hierarchyGroup = recipeGroup(
+    t('publication.recipe.group.hierarchy'),
+    t('publication.recipe.group.hierarchyHint'),
+  );
+  const hierarchyActions = div('pub-card-hierarchy-actions');
+  const hierarchyHost = div('pub-card-hierarchy');
+  const hierarchyError = fieldError('');
+  hierarchyError.classList.add('hidden');
+  hierarchyGroup.body.append(hierarchyActions, hierarchyHost, hierarchyError);
+  pane.append(hierarchyGroup.root);
+
   // 2. СВОЙСТВА С СОДЕРЖИМЫМ РАЗДЕЛОВ (text_sources) и
   // 3. ДОПОЛНИТЕЛЬНЫЕ МАТЕРИАЛЫ (extra_properties).
   const textsGroup = recipeGroup(
@@ -759,8 +846,140 @@ function buildRecipePane(): HTMLElement {
   let recipeFromKey: string | null = null;
   /** Любая правка формы рецепта — в отложенное сохранение (ошибка 82aada28). */
   const onRecipeChange = (): void => {
-    if (builder !== null) queueSave({ title_recipe: builder.getDefinition() });
+    // Кнопка переноса типов следует за определением: правка условия «в иерархии»
+    // меняет доступность и набор (решение заказчика 16.12.2026).
+    refreshHierarchyCopyButton();
+    // Блокирующая запись отбора (пустой набор типов связей режима «в иерархии»,
+    // замечание проверки 2026-12-16 п.2) НЕ автосохраняется: сервер отверг бы
+    // определение при сборке публикации, а футера с гейтом у рецепта нет.
+    // Строки рецепта показывают диагностику; сохранится, как только набор станет
+    // исполнимым.
+    if (builder === null || builder.hasBlockingIssues()) return;
+    queueSave({ title_recipe: builder.getDefinition() });
   };
+
+  // --- настройка «Иерархия разделов» (0.17.2, задача dea01588) -------------
+  /** Режим обхода дерева; черновик, пока настройка не сохранена. */
+  let hierarchyMode: FilterAstHierarchyMode = 'structural';
+  /** Черновик набора третьего режима живёт и вне него (ADR 421dc47d п.11). */
+  let hierarchyLinkTypes: FilterAstLinkTypes | undefined;
+  /** Снимок серверной настройки, уже показанной контролом: эхо собственного
+   *  сохранения контрол не пересобирает (фокус чип-поля не теряется). */
+  let hierarchyFromKey: string | null = null;
+
+  /** Значение по проводу из черновика контрола; `null` — набор пуст (блокировка).
+   *  Устаревшая форма набора `{all:true}` по исполнению равна обходу «по всем
+   *  связям» (ADR 421dc47d, ревизия 2026-12-19): на провод уходит `all_links`,
+   *  набор в определении не остаётся. */
+  const hierarchyPayload = (): PublicationSectionHierarchy | null => {
+    if (hierarchyMode === 'structural' || hierarchyMode === 'all_links') {
+      return { mode: hierarchyMode };
+    }
+    if (hierarchyLinkTypes === undefined || filterHierarchyLinkTypesEmpty(hierarchyLinkTypes)) {
+      return null;
+    }
+    if ('all' in hierarchyLinkTypes) return { mode: 'all_links' };
+    return { mode: 'link_types', link_types: hierarchyLinkTypes };
+  };
+
+  /** Запись выбора контрола: правка значения и отложенное сохранение. Пустой
+   *  набор третьего режима НЕ сохраняется — блокирующая ошибка, как в редакторе
+   *  отбора (правило одно: `filterHierarchyLinkTypesEmpty`). */
+  const onHierarchyChange = (change: FilterHierarchyChange): void => {
+    hierarchyMode = change.mode;
+    if (change.linkTypes !== undefined) hierarchyLinkTypes = change.linkTypes;
+    const payload = hierarchyPayload();
+    if (payload === null) {
+      hierarchyError.textContent = t('publication.recipe.hierarchy.emptyNotSaved');
+      hierarchyError.classList.remove('hidden');
+      return;
+    }
+    hierarchyError.classList.add('hidden');
+    hierarchyFromKey = JSON.stringify(payload);
+    queueSave({ section_hierarchy: payload });
+  };
+
+  /** Пересобрать контрол из черновика (смена режима — смена вида). Узел
+   *  контрола одиночный, а не коллекция списка: снимаем прежний и ставим новый
+   *  (тот же приём, что у `recipeHost`; сторож 6952c619 — про списки). */
+  const renderHierarchy = (): void => {
+    while (hierarchyHost.firstChild !== null) hierarchyHost.removeChild(hierarchyHost.firstChild);
+    hierarchyHost.append(
+      buildFilterHierarchyControl({
+        mode: hierarchyMode,
+        linkTypes: hierarchyLinkTypes,
+        linkTypesCatalogue: store.state.linkTypes,
+        extraClass: 'pub-card-hierarchy-control',
+        onChange: onHierarchyChange,
+      }),
+    );
+  };
+
+  /** Кнопка переноса иерархии из условия рецепта: доступна, только если в
+   *  текущем определении есть применимый лист «в иерархии» с непустой
+   *  иерархией связей (набор типов либо режим «по всем связям»). */
+  const refreshHierarchyCopyButton = (): void => {
+    const recipe = builder?.getDefinition() ?? instance?.publication?.title_recipe ?? null;
+    const available = recipeHierarchyLinkTypes(recipe) !== undefined;
+    hierarchyCopyButton.disabled = !available;
+    hierarchyCopyButton.title = available
+      ? t('publication.recipe.hierarchy.copyFromRecipeHint')
+      : t('publication.recipe.hierarchy.copyUnavailable');
+  };
+
+  const hierarchyCopyButton = uiButton({
+    label: t('publication.recipe.hierarchy.copyFromRecipe'),
+    role: 'ghost',
+    size: 's',
+    disabled: true,
+    onClick: () => {
+      const recipe = builder?.getDefinition() ?? instance?.publication?.title_recipe ?? null;
+      const linkTypes = recipeHierarchyLinkTypes(recipe);
+      if (linkTypes === undefined) return;
+      // Условие рецепта «все типы связей» — это обход «по всем связям»: набор в
+      // настройке не создаём (ADR 421dc47d, ревизия 2026-12-19).
+      const payload: PublicationSectionHierarchy =
+        'all' in linkTypes
+          ? { mode: 'all_links' }
+          : { mode: 'link_types', link_types: linkTypes };
+      hierarchyMode = payload.mode;
+      hierarchyLinkTypes = payload.mode === 'link_types' ? payload.link_types : undefined;
+      hierarchyError.classList.add('hidden');
+      hierarchyFromKey = JSON.stringify(payload);
+      renderHierarchy();
+      queueSave({ section_hierarchy: payload });
+    },
+  });
+  hierarchyActions.append(hierarchyCopyButton);
+
+  /** Показать серверную настройку; эхо собственного сохранения — no-op. */
+  const applyHierarchyFrom = (value: PublicationSectionHierarchy | null): void => {
+    const key = JSON.stringify(value ?? null);
+    if (hierarchyFromKey !== null && key === hierarchyFromKey) return;
+    hierarchyFromKey = key;
+    hierarchyMode = value?.mode ?? 'structural';
+    hierarchyLinkTypes = value?.mode === 'link_types' ? value.link_types : undefined;
+    // Устаревшая запись настройки «все типы связей» показывается как обход «по
+    // всем связям» (ADR 421dc47d, ревизия 2026-12-19): набора в контроле нет,
+    // следующее сохранение запишет `all_links`.
+    if (
+      hierarchyMode === 'link_types' &&
+      hierarchyLinkTypes !== undefined &&
+      'all' in hierarchyLinkTypes
+    ) {
+      hierarchyMode = 'all_links';
+      hierarchyLinkTypes = undefined;
+    }
+    hierarchyError.classList.add('hidden');
+    renderHierarchy();
+  };
+
+  // Контрол строится сразу с группой: карточка может открыться с записью без
+  // поля (частичный снимок списка) — updater тогда нечего применять, а группа
+  // обязана показывать режим по умолчанию (структурные связи), а не пустоту.
+  renderHierarchy();
+  // Показанное — прежнее поведение (NULL): первое эхо сервера без пересборки.
+  hierarchyFromKey = JSON.stringify(null);
 
   const networkId = store.state.networkId;
   let registry: Map<string, NetworkProperty> | null = null;
@@ -900,6 +1119,12 @@ function buildRecipePane(): HTMLElement {
       });
       recipeHost.append(builder.root);
     }
+    // Кнопка переноса следует и за внешним изменением рецепта (realtime).
+    refreshHierarchyCopyButton();
+    // Настройка иерархии: эхо своего сохранения не пересобирает контрол
+    // (защита фокуса — тот же приём, что у рецепта). Частичная запись живого
+    // кэша без поля (ошибка 4efb01bb) настройку не сбрасывает.
+    if (p.section_hierarchy !== undefined) applyHierarchyFrom(p.section_hierarchy);
   });
   if (instance?.publication != null) apply(instance.publication);
   return pane;
@@ -936,6 +1161,9 @@ function buildAttachmentsTabPane(): HTMLElement {
               ),
             ]
           : [],
+      // Жизненный цикл панели: `listNav` вложений снимается вместе с карточкой
+      // (замечание верификатора круга 2 — панель публикации была без dispose).
+      lifecycle: cardPaneLifecycle,
     }),
   );
   return pane;
@@ -1164,6 +1392,12 @@ async function toggleShelfMembership(
 
 function queueSave(changes: PublicationUpdateInput): void {
   if (suppressFieldEvents) return;
+  // Сеть захватывается при планировании правки (ошибка b48d4737): отложенная
+  // запись обязана уйти в сеть карточки, даже если к моменту срабатывания
+  // store уже переключился на другую вкладку.
+  if (Object.keys(pendingChanges).length === 0 && store.state.networkId !== null) {
+    pendingNetworkId = store.state.networkId;
+  }
   pendingChanges = { ...pendingChanges, ...changes };
   if (saveTimer !== null) window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
@@ -1173,7 +1407,9 @@ function queueSave(changes: PublicationUpdateInput): void {
 }
 
 async function flushSave(): Promise<boolean> {
-  const networkId = store.state.networkId;
+  // Сеть пачки правок — захваченная при планировании; `store.state.networkId`
+  // читается в момент записи только как запасной путь (правка вне очереди).
+  const networkId = pendingNetworkId ?? store.state.networkId;
   // Владелец правок — карточка на момент постановки запроса. Смена цели за
   // время запроса не должна привести к применению ответа к новой карточке
   // (ошибка 82aada28).
@@ -1183,6 +1419,7 @@ async function flushSave(): Promise<boolean> {
   if (Object.keys(pendingChanges).length === 0) return true;
   const changes = pendingChanges;
   pendingChanges = {};
+  pendingNetworkId = null;
   try {
     const updated = await etn.publications.update(networkId, current.id, changes, current.version);
     if (instance === owner) apply(updated);

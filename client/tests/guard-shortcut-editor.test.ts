@@ -25,6 +25,12 @@
  *    диалога записи инертен.
  * 6. Временного хука `window.__openShortcutEditor` нет: публичный вход —
  *    `openShortcutEditor` из `app.ts` (ADR `ee42b3cf`, задача `23dc28a6`).
+ * 7. Действия без клавиатурного сочетания (`defaultChords: []`, ADR `fc1f92c9`,
+ *    задача `c81342e0`) в редактор не выводятся: строка задаётся таблицей
+ *    групп, а не отсутствием сочетания (решение заказчика 08.12.2026).
+ *    Детектор проверяется таблицей фикстур с базовой линией
+ *    `CHORDLESS_ROW_CASE_LINE`: снятая фикстура и фикстура вне линии — красный;
+ *    в таблице есть red-фикстура и чистая.
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
@@ -127,6 +133,61 @@ function editorActionIds(): string[] {
   return EDITOR_GROUP_DEFS.flatMap((def) => [...def.actions]);
 }
 
+/**
+ * Строки редактора для действий без сочетания (нарушение правила 7): пустой
+ * `defaultChords` у выведенного в редактор действия — строка без комбинации.
+ * Пустая таблица групп нарушением не считается, её пустоту проверяет отдельный
+ * тест «линия пуста — красный».
+ */
+function chordlessEditorRows(
+  ids: readonly string[],
+  actions: ReadonlyArray<{ id: string; defaultChords: readonly string[] }>,
+): string[] {
+  const byId = new Map(actions.map((action) => [action.id, action]));
+  return ids.filter((id) => {
+    const action = byId.get(id);
+    return action !== undefined && action.defaultChords.length === 0;
+  });
+}
+
+/**
+ * Фикстура детектора `chordlessEditorRows`: строки редактора, записи реестра и
+ * ожидаемый результат. Таблица — данные самопроверки, поэтому её имена
+ * сверяются с базовой линией {@link CHORDLESS_ROW_CASE_LINE}: снятая фикстура
+ * и фикстура вне линии — красный. Граница: удаление строки линии вместе с
+ * фикстурой неотличимо от «так и было» — обе стороны данные одного файла.
+ */
+interface ChordlessRowCase {
+  name: string;
+  ids: readonly string[];
+  actions: ReadonlyArray<{ id: string; defaultChords: readonly string[] }>;
+  expected: readonly string[];
+}
+
+const CHORDLESS_ROW_CASES: readonly ChordlessRowCase[] = [
+  {
+    name: 'действие без сочетания в таблице групп',
+    ids: ['probe.chordless'],
+    actions: [
+      { id: 'probe.chordless', defaultChords: [] },
+      { id: 'probe.withChord', defaultChords: ['Ctrl+B'] },
+    ],
+    expected: ['probe.chordless'],
+  },
+  {
+    name: 'действие с сочетанием и отсутствующая запись',
+    ids: ['probe.withChord', 'probe.missing'],
+    actions: [{ id: 'probe.withChord', defaultChords: ['Ctrl+B'] }],
+    expected: [],
+  },
+];
+
+/** Базовая линия таблицы фикстур: снимок имён; строка живёт вместе с фикстурой. */
+const CHORDLESS_ROW_CASE_LINE: readonly string[] = [
+  'действие без сочетания в таблице групп',
+  'действие с сочетанием и отсутствующая запись',
+];
+
 describe('сторож: редактор сочетаний — представление реестра (bfa8de67)', () => {
   before(() => {
     actionRegistryInternals.reset();
@@ -147,6 +208,44 @@ describe('сторож: редактор сочетаний — представ
       [],
       'Действие редактора обязано существовать в реестре (иначе строка молча исчезает):\n' +
         missing.join('\n'),
+    );
+  });
+
+  it('действия без сочетания в редактор не выводятся', () => {
+    const ids = editorActionIds();
+    assert.ok(ids.length > 0, 'таблица групп не пуста — линия включения живая');
+    const registry = allActions();
+    assert.ok(registry.length > 0, 'реестр не пуст');
+
+    assert.deepEqual(
+      chordlessEditorRows(ids, registry),
+      [],
+      'Строка без комбинации не заводится: состав редактора — таблица групп, ' +
+        'а не отсутствие сочетания (решение заказчика 08.12.2026)',
+    );
+
+    // Линия включения фикстур детектора: пустая линия, снятая фикстура и
+    // фикстура вне линии — красный (двусторонняя сверка имён).
+    assert.ok(CHORDLESS_ROW_CASE_LINE.length > 0, 'линия фикстур детектора не пуста');
+    assert.deepEqual(
+      CHORDLESS_ROW_CASES.map((fixture) => fixture.name).sort(),
+      [...CHORDLESS_ROW_CASE_LINE].sort(),
+      'линия фикстур — снимок таблицы: снятая фикстура и фикстура вне линии краснят',
+    );
+    for (const fixture of CHORDLESS_ROW_CASES) {
+      assert.deepEqual(
+        chordlessEditorRows(fixture.ids, fixture.actions),
+        fixture.expected,
+        fixture.name,
+      );
+    }
+    assert.ok(
+      CHORDLESS_ROW_CASES.some((fixture) => fixture.expected.length > 0),
+      'в таблице есть red-фикстура: нарушение обязано краснить',
+    );
+    assert.ok(
+      CHORDLESS_ROW_CASES.some((fixture) => fixture.expected.length === 0),
+      'в таблице есть чистая фикстура: законная форма остаётся без нарушений',
     );
   });
 

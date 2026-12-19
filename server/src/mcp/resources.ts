@@ -22,6 +22,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ReadResourceResult } from '@modelcontextprotocol/sdk/types.js';
 
+import { EtnError } from '@etn/shared';
 import type { Comment } from '@etn/shared';
 
 import { getThoughtOrThrow } from '../domain/thought-service.js';
@@ -43,6 +44,10 @@ import {
 import { recordReads } from '../domain/read-metrics-service.js';
 import { linkTypeCatalog, thoughtTypeCatalog, withSanitizedIcon } from './catalogs.js';
 import { etnErrorText, openMemberNetwork, type McpRuntime } from './context.js';
+// Ресурс соседей и инструмент `etn.thoughts.neighbors` обязаны отдавать одну
+// форму записи (требование efaa94f4): флаги наполнения, `comment_id`
+// постоянного комментария ребра и реальные `has_incoming`/`has_outgoing`.
+import { annotateNeighborRows } from './tools/thoughts-read.js';
 
 /** JSON content of one resource read (pretty-printed for the agent). */
 function jsonContents(uri: string, value: unknown): ReadResourceResult {
@@ -135,7 +140,9 @@ export function registerResources(mcp: McpServer, rt: McpRuntime): void {
         openMemberNetwork(rt, networkId);
         const network = rt.deps.systemDb.getNetworkById(networkId);
         if (network === null) {
-          throw new Error(`ETN error [NOT_FOUND]: network ${networkId} not found`);
+          throw new EtnError('NOT_FOUND', `network ${networkId} not found`, {
+            network_id: networkId,
+          });
         }
         const role = rt.deps.systemDb.getMemberRole(rt.deps.auth.userId, networkId);
         return jsonContents(uri.href, { ...network, role });
@@ -191,8 +198,12 @@ export function registerResources(mcp: McpServer, rt: McpRuntime): void {
     {
       title: 'Thought neighbors',
       description:
-        'Parents, children and siblings of the thought (as on the focus canvas), plus the catalogues ' +
-        'of the types used (`link_types`/`thought_types` with AI descriptions).',
+        'Parents (incoming edges), children (outgoing edges) and siblings of the thought (as on the ' +
+        'focus canvas), plus the catalogues of the types used (`link_types`/`thought_types` with AI ' +
+        'descriptions). Each record follows the `etn.thoughts.neighbors` record form: `link_id` is the ' +
+        'representative of a parallel-edge group, `has_comment` covers any comment of the group, ' +
+        '`comment_id` is a PERMANENT comment id only (`null` — none; may be `null` with `has_comment: ' +
+        'true`), `link_marked_for_deletion` when all visible group edges are in the basket.',
       mimeType: JSON_MIME,
     },
     (uri, vars) =>
@@ -201,18 +212,38 @@ export function registerResources(mcp: McpServer, rt: McpRuntime): void {
         const thoughtId = requireVar(vars, 'thought_id');
         const ndb = openMemberNetwork(rt, networkId);
         const thought = getThoughtOrThrow(ndb, thoughtId);
-        // Bug fix (§5.1e): sanitize each neighbour's `icon` — `FocusNeighbor`
-        // is not gated by a `view` param, a `data:` URL would otherwise leak.
-        // Три направления — три задачи reader-пула (задача 514dc30f).
+        // Три направления — три задачи reader-пула (задача 514dc30f). Форма
+        // записи — через общий с инструментом помощник: он же санитайзит
+        // `icon`, проставляет реальные направления (ошибка 251a5c8b) и
+        // аннотацию рёбер `has_properties`/`has_comment`/`comment_id`
+        // (требование efaa94f4).
         const opts = { userId: rt.deps.auth.userId };
         const [parentsPage, childrenPage, siblingsPage] = await Promise.all([
           neighborsWithTotalAsync(ndb, thoughtId, 'parents', opts),
           neighborsWithTotalAsync(ndb, thoughtId, 'children', opts),
           neighborsWithTotalAsync(ndb, thoughtId, 'siblings', opts),
         ]);
-        const parents = parentsPage.neighbors.map((n) => withSanitizedIcon(n));
-        const children = childrenPage.neighbors.map((n) => withSanitizedIcon(n));
-        const siblings = siblingsPage.neighbors.map((n) => withSanitizedIcon(n));
+        const parents = annotateNeighborRows(
+          ndb,
+          thoughtId,
+          'parents',
+          parentsPage.neighbors,
+          opts,
+        );
+        const children = annotateNeighborRows(
+          ndb,
+          thoughtId,
+          'children',
+          childrenPage.neighbors,
+          opts,
+        );
+        const siblings = annotateNeighborRows(
+          ndb,
+          thoughtId,
+          'siblings',
+          siblingsPage.neighbors,
+          opts,
+        );
         const all = [...parents, ...children, ...siblings];
         return jsonContents(uri.href, {
           thought: { id: thought.id, title: thought.title },
@@ -348,7 +379,9 @@ export function registerResources(mcp: McpServer, rt: McpRuntime): void {
         const publicationId = requireVar(vars, 'publication_id');
         const ndb = openMemberNetwork(rt, networkId);
         if (getPublication(ndb, publicationId) === null) {
-          throw new Error(`ETN error [NOT_FOUND]: publication ${publicationId} not found`);
+          throw new EtnError('NOT_FOUND', `publication ${publicationId} not found`, {
+            publication_id: publicationId,
+          });
         }
         return jsonContents(uri.href, listAttachments(ndb, 'publication', publicationId));
       }),
@@ -370,7 +403,7 @@ export function registerResources(mcp: McpServer, rt: McpRuntime): void {
         const ndb = openMemberNetwork(rt, networkId);
         const link = getLink(ndb, linkId);
         if (link === null) {
-          throw new Error(`ETN error [NOT_FOUND]: link ${linkId} not found`);
+          throw new EtnError('NOT_FOUND', `link ${linkId} not found`, { link_id: linkId });
         }
         const type = link.type_id === null ? null : getLinkType(ndb, link.type_id);
         return jsonContents(uri.href, { ...link, type });
@@ -450,7 +483,9 @@ export function registerResources(mcp: McpServer, rt: McpRuntime): void {
         const ndb = openMemberNetwork(rt, networkId);
         const type = getThoughtType(ndb, typeId);
         if (type === null) {
-          throw new Error(`ETN error [NOT_FOUND]: thought type ${typeId} not found`);
+          throw new EtnError('NOT_FOUND', `thought type ${typeId} not found`, {
+            type_id: typeId,
+          });
         }
         // Bug fix (§5.1e): drop an inline `data:` icon URL.
         // 0.6.5 (f14cd5f1): use effective bindings (L21) instead of the type's
@@ -470,7 +505,11 @@ function requireVar(vars: Record<string, string | string[]>, name: string): stri
   const raw = vars[name];
   const value = Array.isArray(raw) ? (raw[0] ?? '') : raw;
   if (typeof value !== 'string' || value === '') {
-    throw new Error(`ETN error [VALIDATION_ERROR]: resource URI variable {${name}} is missing`);
+    throw new EtnError(
+      'VALIDATION_ERROR',
+      `resource URI variable {${name}} is missing`,
+      { variable: name },
+    );
   }
   return value;
 }

@@ -15,12 +15,15 @@
  */
 
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { describe, it } from 'node:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { afterEach, describe, it } from 'node:test';
+
+import DatabaseConstructor from 'better-sqlite3';
 
 import type { AnyRealtimeEvent } from '@etn/shared';
 
+import { configureAttachmentPaths } from '../src/domain/attachment-service.js';
 import { OPS_ACTION_NAMES } from '../src/mcp/tools/ops-catalog.js';
 import {
   authHeaders,
@@ -64,6 +67,29 @@ async function createThought(ctx: RestTestContext, title: string): Promise<strin
   assert.equal(res.statusCode, 201, res.body);
   return (res.json().data as { id: string }).id;
 }
+
+/** `content_hash` строки вложения в сетевой БД (readonly-чтение, без второго писателя). */
+function storedAttachmentHash(
+  dataDir: string,
+  networkId: string,
+  attachmentId: string,
+): string | null {
+  const db = new DatabaseConstructor(join(dataDir, 'networks', networkId, 'data.db'), {
+    readonly: true,
+  });
+  try {
+    return db
+      .prepare('SELECT content_hash FROM attachments WHERE id = ?')
+      .pluck()
+      .get(attachmentId) as string | null;
+  } finally {
+    db.close();
+  }
+}
+
+afterEach(() => {
+  configureAttachmentPaths();
+});
 
 /** Крошечный PNG (1×1) — картинка-вложение (иконка/обложка требуют image/*). */
 const PNG_BASE64 =
@@ -451,9 +477,12 @@ describe('REST: realtime-события владений (109be255, f77382ba)', 
     try {
       const a = await createThought(ctx, 'A');
       const b = await createThought(ctx, 'B');
-      // Файл, читаемый СЕРВЕРОМ: `kind=file` + абсолютный `file_path` — именно
-      // этот путь дедуплицируется по content_hash (ADR e3a35864).
-      const filePath = join(ctx.dataDir, 'meta-dedup.png');
+      // Файл внутри каталога вложений сети: дедуплицируется по content_hash
+      // (ADR e3a35864) только файл, который сервер вправе читать; внешний путь
+      // хеша не имеет (ошибка 079163d8, ADR «вложения без файла»).
+      const attachmentsDir = join(dirname(ctx.ndb.dbPath), 'attachments');
+      mkdirSync(attachmentsDir, { recursive: true });
+      const filePath = join(attachmentsDir, 'meta-dedup.png');
       writeFileSync(filePath, Buffer.from(PNG_BASE64, 'base64'));
       const payload = { kind: 'file', file_path: filePath, mime_type: 'image/png', title: 'meta' };
 
@@ -493,6 +522,75 @@ describe('REST: realtime-события владений (109be255, f77382ba)', 
       );
     } finally {
       unsubscribe();
+      await closeRestContext(ctx);
+    }
+  });
+
+  it('внешний путь не хешируется и не дедуплицируется: флаг off и on', async () => {
+    const ctx = await buildRestContext();
+    const seen: AnyRealtimeEvent[] = [];
+    const unsubscribe = ctx.app.pubsub.subscribe(ctx.networkId, (e) =>
+      seen.push(e as unknown as AnyRealtimeEvent),
+    );
+    const attEvents = (): string[] =>
+      seen.filter((e) => e.type.startsWith('attachment.')).map((e) => e.type);
+    try {
+      const a = await createThought(ctx, 'Внешний A');
+      const b = await createThought(ctx, 'Внешний B');
+      const externalDir = join(ctx.dataDir, 'scratch');
+      mkdirSync(externalDir, { recursive: true });
+      const filePath = join(externalDir, 'outside.md');
+      writeFileSync(filePath, '# маленький внешний\n');
+      const payload = {
+        kind: 'file',
+        file_path: filePath,
+        mime_type: 'text/markdown',
+        title: 'outside',
+      };
+
+      // Флаг выключен: внешний путь хеша не имеет, повтор — новая строка.
+      seen.length = 0;
+      const offFirst = await api(ctx, 'POST', `/thoughts/${a}/attachments`, { payload });
+      assert.equal(offFirst.statusCode, 201, offFirst.body);
+      const offFirstId = (offFirst.json().data as { id: string }).id;
+      assert.equal(
+        storedAttachmentHash(ctx.dataDir, ctx.networkId, offFirstId),
+        null,
+        'внешний путь хеша не имеет',
+      );
+      seen.length = 0;
+      const offSecond = await api(ctx, 'POST', `/thoughts/${b}/attachments`, { payload });
+      assert.equal(offSecond.statusCode, 201, offSecond.body);
+      assert.notEqual(
+        (offSecond.json().data as { id: string }).id,
+        offFirstId,
+        'дедупликации нет (reused = false)',
+      );
+      assert.deepEqual(attEvents(), ['attachment.created'], 'новая строка — создание, не владение');
+
+      // Флаг включён: содержимое разрешено, хеш и дедупликация — нет.
+      configureAttachmentPaths({ allowExternalPaths: true });
+      seen.length = 0;
+      const onFirst = await api(ctx, 'POST', `/thoughts/${a}/attachments`, { payload });
+      assert.equal(onFirst.statusCode, 201, onFirst.body);
+      const onFirstId = (onFirst.json().data as { id: string }).id;
+      assert.equal(
+        storedAttachmentHash(ctx.dataDir, ctx.networkId, onFirstId),
+        null,
+        'и при включённой настройке хеша нет',
+      );
+      seen.length = 0;
+      const onSecond = await api(ctx, 'POST', `/thoughts/${b}/attachments`, { payload });
+      assert.equal(onSecond.statusCode, 201, onSecond.body);
+      assert.notEqual(
+        (onSecond.json().data as { id: string }).id,
+        onFirstId,
+        'дедупликации нет и при включённой настройке',
+      );
+      assert.deepEqual(attEvents(), ['attachment.created'], 'новая строка — создание, не владение');
+    } finally {
+      unsubscribe();
+      configureAttachmentPaths();
       await closeRestContext(ctx);
     }
   });
@@ -707,7 +805,11 @@ describe('MCP: события владений вложения (f77382ba)', { s
           { ref: 'mcp-meta-owner', thought: { title: 'MCP meta-владелец' } },
         ]);
         const ownerId = written.items[0]!.id;
-        const filePath = join(ctx.dataDir, 'mcp-meta-dedup.png');
+        // Файл внутри каталога вложений сети: только такой файл сервер
+        // хеширует и дедуплицирует (ошибка 079163d8).
+        const attachmentsDir = join(ctx.dataDir, 'networks', ctx.networkId, 'attachments');
+        mkdirSync(attachmentsDir, { recursive: true });
+        const filePath = join(attachmentsDir, 'mcp-meta-dedup.png');
         writeFileSync(filePath, Buffer.from(PNG_BASE64, 'base64'));
         const params = {
           network_id: ctx.networkId,
@@ -746,6 +848,79 @@ describe('MCP: события владений вложения (f77382ba)', { s
       }
     } finally {
       unsubscribe();
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('внешний путь не хешируется и не дедуплицируется: флаг off и on', async () => {
+    const ctx = await buildMcpContext();
+    const seen: AnyRealtimeEvent[] = [];
+    const unsubscribe = ctx.pubsub.subscribe(ctx.networkId, (e) =>
+      seen.push(e as unknown as AnyRealtimeEvent),
+    );
+    const attEvents = (): string[] =>
+      seen.filter((e) => e.type.startsWith('attachment.')).map((e) => e.type);
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const written = await callWrite(handle.client, ctx.networkId, [
+          { ref: 'mcp-external-owner', thought: { title: 'MCP внешний владелец' } },
+        ]);
+        const ownerId = written.items[0]!.id;
+        const externalDir = join(ctx.dataDir, 'scratch');
+        mkdirSync(externalDir, { recursive: true });
+        const filePath = join(externalDir, 'mcp-outside.md');
+        writeFileSync(filePath, '# MCP маленький внешний\n');
+        const params = {
+          network_id: ctx.networkId,
+          kind: 'file',
+          file_path: filePath,
+          mime_type: 'text/markdown',
+          title: 'mcp-outside',
+        };
+        const add = (owner: string) =>
+          callOp(handle.client, 'attachments.add', {
+            ...params,
+            owner_type: 'thought',
+            owner_id: owner,
+          });
+
+        // Флаг выключен: хеша нет, повтор — новая строка.
+        seen.length = 0;
+        const offFirst = toolJson<{ id: string }>(await add(ctx.homeId));
+        assert.equal(
+          storedAttachmentHash(ctx.dataDir, ctx.networkId, offFirst.id),
+          null,
+          'внешний путь хеша не имеет',
+        );
+        seen.length = 0;
+        const offSecond = toolJson<{ id: string }>(await add(ownerId));
+        assert.notEqual(offSecond.id, offFirst.id, 'дедупликации нет (reused = false)');
+        assert.deepEqual(attEvents(), ['attachment.created'], 'новая строка — создание, не владение');
+
+        // Флаг включён: содержимое разрешено, хеш и дедупликация — нет.
+        configureAttachmentPaths({ allowExternalPaths: true });
+        seen.length = 0;
+        const onFirst = toolJson<{ id: string }>(await add(ctx.homeId));
+        assert.equal(
+          storedAttachmentHash(ctx.dataDir, ctx.networkId, onFirst.id),
+          null,
+          'и при включённой настройке хеша нет',
+        );
+        seen.length = 0;
+        const onSecond = toolJson<{ id: string }>(await add(ownerId));
+        assert.notEqual(
+          onSecond.id,
+          onFirst.id,
+          'дедупликации нет и при включённой настройке',
+        );
+        assert.deepEqual(attEvents(), ['attachment.created'], 'новая строка — создание, не владение');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      unsubscribe();
+      configureAttachmentPaths();
       await closeMcpContext(ctx);
     }
   });

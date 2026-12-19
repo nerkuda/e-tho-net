@@ -26,6 +26,16 @@
     radial-gradient(circle, var(--user-canvas-dot, var(--canvas-dot)) 1px, transparent 1.4px) 0 0 /
       24px 24px,
     var(--layer-bg, var(--user-canvas-bg, var(--bg)));
+  /* Свободная область плекса под раскладку облачков (ошибка a6cb4910,
+     ревизия спеки «Панель выделения» 2fc9d85c от 2026-12-12). Панель выделения
+     — плавающий слой (ошибка 265c3214): коробка `.canvas` не меняется, но её
+     полоса изымается из content-box через padding — облачка раскладываются,
+     как при уменьшении ширины/высоты плекса. Отступы пишет
+     `screens/workspace.ts` (`lib/canvas-free-area.ts`); число колонок зон
+     пересчитывает их ResizeObserver, полосу фокуса и счётчики — ResizeObserver
+     хоста. Скрытая панель — 0. */
+  padding-left: var(--canvas-free-left, 0px);
+  padding-top: var(--canvas-free-top, 0px);
 }
 
 /* Пользовательская фоновая картинка (0.16.1, задача 80324150, элемент
@@ -58,6 +68,18 @@
     ),
     var(--canvas-wallpaper-image) center / cover no-repeat,
     var(--layer-bg, var(--user-canvas-bg, var(--bg)));
+}
+
+/* Подложка считается от ВИДИМОЙ коробки, а не от content-box (ошибка
+ * a6cb4910, решение 265c3214 сохраняется). Свободная область плекса — padding
+ * `.canvas`; при исходном `background-origin: padding-box` cover пересчитывался
+ * бы при каждом открытии/закрытии панели выделения и перетаскивании её
+ * ресайзера. `border-box` оставляет фон ровно на месте видимой коробки; сама
+ * панель его перекрывает. Правило идёт ПОСЛЕ `background:`-shorthand обоих
+ * состояний: shorthand сбрасывает `background-origin` в padding-box. */
+.canvas,
+:root[data-canvas-wallpaper='on'] .canvas {
+  background-origin: border-box;
 }
 
 /* The host is focusable (§2.9 keyboard navigation, kbd-nav.ts) — the keyboard
@@ -474,12 +496,6 @@ body.resizing-h {
 .canvas-filter-strip-btn.canvas-filter-strip-add {
   padding: 4px 8px;
   font-weight: 600;
-}
-
-/* Кнопка-воронка фильтра типов связей (0.8.1) — только иконка, тот же
- * компактный паддинг, что у «+» и «⋯». */
-.canvas-filter-strip-btn.canvas-filter-strip-filter {
-  padding: 4px 8px;
 }
 
 .canvas-filter-strip-btn:disabled {

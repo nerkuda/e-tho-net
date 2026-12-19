@@ -142,6 +142,48 @@ describe('канонизатор условий отбора (задача 347b3
     assert.equal(canonicalMod.canonicalFilterTree(null), '');
   });
 
+  it('набор типов связей: порядок ids не значим, черновик при другом режиме — не условие', () => {
+    // ADR 421dc47d п.1/п.11 (задача 98d81a46): набор — часть условия только в
+    // режиме `link_types`; порядок ids семантически не значим.
+    const hierarchy = (mode: string, linkTypes?: unknown): TreeNode => {
+      const node: FilterTreeLeaf = {
+        kind: 'leaf',
+        entity: { kind: 'parents' } as FilterTreeLeaf['entity'],
+        operator: 'in_hierarchy',
+        value: { kind: 'list', items: ['t-1'] },
+        mode: mode as FilterTreeLeaf['mode'],
+      };
+      if (linkTypes !== undefined) node.link_types = linkTypes as FilterTreeLeaf['link_types'];
+      return node;
+    };
+    const canon = (node: TreeNode): string => canonicalMod.canonicalFilterTree(group('and', [node]));
+    assert.equal(
+      canon(hierarchy('link_types', { type_ids: ['lt-2', 'lt-1'], include_untyped: true })),
+      canon(hierarchy('link_types', { type_ids: ['lt-1', 'lt-2'], include_untyped: true })),
+      'порядок ids в наборе не значим',
+    );
+    assert.notEqual(
+      canon(hierarchy('link_types', { type_ids: ['lt-1'], include_untyped: true })),
+      canon(hierarchy('link_types', { type_ids: ['lt-1'], include_untyped: false })),
+      'include_untyped — часть условия',
+    );
+    assert.notEqual(
+      canon(hierarchy('link_types', { type_ids: ['lt-1'], include_untyped: false })),
+      canon(hierarchy('link_types', { all: true })),
+      '«все типы связей» — другая форма',
+    );
+    assert.equal(
+      canon(hierarchy('structural', { type_ids: ['lt-1'], include_untyped: true })),
+      canon(hierarchy('structural')),
+      'черновик набора при structural условием не является',
+    );
+    assert.equal(
+      canon(hierarchy('link_types')),
+      canon(hierarchy('link_types', { type_ids: [], include_untyped: false })),
+      'отсутствующий и пустой набор — одна пустая форма',
+    );
+  });
+
   it('области поиска «Найти слова» сортируются и дедуплицируются', () => {
     const one = group('and', [leaf('keywords', 'matches', { kind: 'scalar', value: 'x' })]);
     (one as FilterTreeGroup).children[0] = {

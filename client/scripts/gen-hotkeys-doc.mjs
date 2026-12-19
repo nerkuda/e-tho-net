@@ -7,12 +7,15 @@
  * механизмы — `registerMechanismActions`, палитра — `registerPaletteActions`),
  * группирует их по областям (global + локальные контексты), берёт названия из
  * словаря выбранного языка (`titleKey`/`scopeTitleKey`) и печатает markdown:
- * таблицы по областям + снимок покрытия (действия, области, жесты, действия без
- * сочетаний).
+ * таблицы по областям + снимок покрытия (действия, области, жесты, действия с
+ * сочетаниями и без сочетаний). Действие без клавиатурного сочетания (пустой
+ * `defaultChords`, ADR `fc1f92c9`, задача c81342e0) генератор не роняет: строка
+ * помечается явной подписью «без сочетания» (ru/en/zh), псевдо-сочетание не
+ * печатается, счётчик покрытия разделяет три категории.
  *
  * Сочетания — только через общий `formatChord` (внутри `displayChords` из
  * `lib/shortcut-editor.ts`): парные формы другой ОС не дублируются, подписи
- * знаков и numpad человекочитаемые. Записи-двойники `.meta` (`canvas.reorderPrev.meta`
+ * знаков и numpad человекочитаемые. Записи-двойники `.meta` (`structures.parents.meta`
  * и т.п.) — одно нажатие на другой ОС: они сливаются с базовой строкой, а в
  * снимке покрытия считаются отдельно (это записи реестра). Раскладка в Node
  * недоступна — подписи канонические (en), как и в офлайн-документе; в клиенте
@@ -75,12 +78,12 @@ const TEXT = Object.freeze({
   ru: Object.freeze({
     title: 'Горячие клавиши',
     intro:
-      'Сгенерировано из реестра действий клиента (`client/src/renderer/lib/action-registry.ts`) ' +
-      'скриптом `client/scripts/gen-hotkeys-doc.mjs`. Ручная правка страницы запрещена ' +
-      '(ADR 3748f368): добавление действия в реестр меняет страницу при следующей генерации.',
+      'Сгенерировано из реестра действий клиента. Ручная правка страницы запрещена: ' +
+      'добавление действия в реестр меняет страницу при следующей генерации.',
     chord: 'Сочетание',
     action: 'Действие',
     gesture: 'жест',
+    noChord: 'без сочетания',
     coverage: 'Снимок покрытия',
     actionsTotal: 'Действий в реестре',
     rowsTotal: 'Строк в таблицах (OS-двойники слиты)',
@@ -88,8 +91,9 @@ const TEXT = Object.freeze({
     scopesTotal: 'Областей: глобальная и локальные контексты',
     globalTotal: 'Глобальных действий',
     localTotal: 'Локальных действий',
+    chordedTotal: 'Действий с сочетаниями',
     gestureTotal: 'Жестов (модификатор-онли и keyup-пары)',
-    missingTotal: 'Действий без сочетаний, кроме жестов',
+    missingTotal: 'Действий без сочетания (кроме жестов)',
     scopeColumn: 'Область',
     idColumn: 'id',
     titleKeyColumn: 'Ключ области',
@@ -108,12 +112,12 @@ const TEXT = Object.freeze({
   en: Object.freeze({
     title: 'Keyboard shortcuts',
     intro:
-      'Generated from the client action registry (`client/src/renderer/lib/action-registry.ts`) ' +
-      'by `client/scripts/gen-hotkeys-doc.mjs`. Do not edit this page by hand ' +
-      '(ADR 3748f368): adding an action to the registry changes this page on the next run.',
+      'Generated from the client action registry. Do not edit this page by hand: ' +
+      'adding an action to the registry changes this page on the next run.',
     chord: 'Shortcut',
     action: 'Action',
     gesture: 'gesture',
+    noChord: 'without shortcut',
     coverage: 'Coverage snapshot',
     actionsTotal: 'Actions in the registry',
     rowsTotal: 'Rows in the tables (OS twins merged)',
@@ -121,6 +125,7 @@ const TEXT = Object.freeze({
     scopesTotal: 'Scopes: global and local contexts',
     globalTotal: 'Global actions',
     localTotal: 'Local actions',
+    chordedTotal: 'Actions with shortcuts',
     gestureTotal: 'Gestures (modifier-only and keyup pairs)',
     missingTotal: 'Actions without shortcuts, excluding gestures',
     scopeColumn: 'Scope',
@@ -141,12 +146,12 @@ const TEXT = Object.freeze({
   zh: Object.freeze({
     title: '快捷键',
     intro:
-      '本页由 `client/scripts/gen-hotkeys-doc.mjs` 根据客户端动作注册表 ' +
-      '(`client/src/renderer/lib/action-registry.ts`) 生成。禁止手工编辑（ADR 3748f368）：' +
+      '本页根据客户端动作注册表生成。禁止手工编辑：' +
       '向注册表添加动作后，下次生成会更新本页。',
     chord: '快捷键',
     action: '动作',
     gesture: '手势',
+    noChord: '无快捷键',
     coverage: '覆盖快照',
     actionsTotal: '注册表中的动作数',
     rowsTotal: '表格行数（已合并操作系统等价项）',
@@ -154,6 +159,7 @@ const TEXT = Object.freeze({
     scopesTotal: '作用域数：全局与局部上下文',
     globalTotal: '全局动作',
     localTotal: '局部动作',
+    chordedTotal: '有快捷键的动作',
     gestureTotal: '手势（仅修饰键与 keyup 对）',
     missingTotal: '无快捷键的动作（不含手势）',
     scopeColumn: '作用域',
@@ -228,7 +234,7 @@ function translated(key, lang) {
 
 /**
  * OS-двойники: действия с суффиксом `.meta`, у которых есть базовая запись
- * (например, `canvas.reorderPrev.meta` + `canvas.reorderPrev`). Это ОДНО
+ * (например, `structures.parents.meta` + `structures.parents`). Это ОДНО
  * нажатие на разных ОС, в документе — одна Ctrl-строка, без второй Meta-строки
  * с тем же названием (примечание страницы «без парных форм другой ОС»).
  */
@@ -244,14 +250,20 @@ function twinIdsOf(actions) {
 /**
  * Модель страницы: области в порядке показа, действия реестра и снимок покрытия.
  * Чистая относительно реестра и словаря: её проверяет юнит-тест полноты.
+ *
+ * `actionsOverride` — готовый набор записей для проверки модели на фикстуре
+ * (юнит-тест действия без сочетания): без него регистрируется полный набор
+ * клиента. Действие без сочетания — законная запись (ADR `fc1f92c9`): модель
+ * не падает, строка получает пометку `noChord`, счётчик `missing` учитывает её
+ * отдельно от действий с сочетаниями и жестов.
  */
-export function buildHotkeysModel(lang = 'ru') {
+export function buildHotkeysModel(lang = 'ru', actionsOverride = null) {
   const labels = words(lang);
-  registerAllActions();
+  if (actionsOverride === null) registerAllActions();
   const previous = getLang();
   setLang(lang);
   try {
-    const actions = allActions();
+    const actions = actionsOverride === null ? allActions() : actionsOverride;
     const twinIds = twinIdsOf(actions);
     const visible = actions.filter((action) => !twinIds.has(action.id));
     const groupKeyOf = (action) => `${action.scope}\u0000${action.scopeTitleKey}`;
@@ -301,11 +313,9 @@ export function buildHotkeysModel(lang = 'ru') {
         reassignable: !NON_REASSIGNABLE_IDS.includes(action.id),
       });
     }
-    if (missing > 0) {
-      throw new Error(
-        `действия без сочетаний (кроме жестов): ${missing} — реестр обязан задавать умолчания`, // i18n: technical — ошибка модели реестра
-      );
-    }
+    // Действие без сочетания — штатная запись реестра (ADR fc1f92c9): страница
+    // помечает строку явно, счётчик покрытия показывает её отдельной строкой.
+    // Падение на `missing > 0` вернуло бы запрет, снятый задачей c81342e0.
     const ordered = [...scopes.values()].sort((a, b) => {
       if (a.isGlobal !== b.isGlobal) return a.isGlobal ? -1 : 1;
       return a.title.localeCompare(b.title, lang) || a.id.localeCompare(b.id);
@@ -326,6 +336,9 @@ export function buildHotkeysModel(lang = 'ru') {
         scopes: ordered.length,
         global: globalCount,
         local: actions.length - globalCount,
+        withChords: actions.filter(
+          (action) => action.gesture !== true && action.defaultChords.length > 0,
+        ).length,
         gestures: actions.filter((action) => action.gesture === true).length,
         missing,
       },
@@ -338,6 +351,7 @@ export function buildHotkeysModel(lang = 'ru') {
 /** Строка таблицы: сочетания в backticks через « / », у жеста — заглушка. */
 function chordCell(action, labels) {
   if (action.gesture) return `${GESTURE_DASH} (${labels.gesture})`;
+  if (action.chords.length === 0) return labels.noChord;
   return action.chords.map((chord) => `\`${chord}\``).join(' / ');
 }
 
@@ -376,6 +390,7 @@ export function renderHotkeysDoc(model) {
   lines.push(`- ${labels.scopesTotal}: **${model.coverage.scopes}**`);
   lines.push(`- ${labels.globalTotal}: **${model.coverage.global}**`);
   lines.push(`- ${labels.localTotal}: **${model.coverage.local}**`);
+  lines.push(`- ${labels.chordedTotal}: **${model.coverage.withChords}**`);
   lines.push(`- ${labels.gestureTotal}: **${model.coverage.gestures}**`);
   lines.push(`- ${labels.missingTotal}: **${model.coverage.missing}**`);
   lines.push(

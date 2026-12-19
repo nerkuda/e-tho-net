@@ -277,16 +277,18 @@ export async function runCommentThoughtInsert(
 /**
  * Пункты контекстного меню рядом с «Вставить ссылку на публикацию…»: обе
  * команды ТЗ5. Без контекста комментария (нечего дать в родители) — недоступны.
+ * Пункты несут `actionId` (ошибка d90a5e64): по нему общий словарь меню рисует
+ * колонку действующего сочетания, а исполнение идёт записью реестра, не копией.
  */
 export function commentThoughtInsertMenuItems(host: CommentCommandHost): MenuItem[] {
   const disabled = commentThoughtInsertDisabled(host);
   return [
     menuAction(t('comment.cmd.insertThoughtLink'), () => {
       runCommentCommand(INSERT_THOUGHT_LINK_COMMAND, host);
-    }, { disabled }),
+    }, { actionId: INSERT_THOUGHT_LINK_COMMAND, disabled }),
     menuAction(t('comment.cmd.insertThoughtTransclusion'), () => {
       runCommentCommand(INSERT_THOUGHT_TRANSCLUSION_COMMAND, host);
-    }, { disabled }),
+    }, { actionId: INSERT_THOUGHT_TRANSCLUSION_COMMAND, disabled }),
   ];
 }
 

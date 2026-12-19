@@ -70,6 +70,12 @@ export interface OntologyWriteThoughtType {
  * Upsert по `id` XOR `(name_forward, name_reverse)`. Пара имён уникальна
  * по сети (L21). Смена `name_forward` / `name_reverse` требует явного
  * patch-режима (т.е. задан `id`); при создании оба имени обязательны.
+ *
+ * Правило display-имён (0.17.2, требование e85464fc): НОВОЕ совпадение любой
+ * стороны пары с display-именем другого живущего свойства-связи сети —
+ * `DUPLICATE` с `details.conflict_property_id` и `details.field`
+ * (`link_types[i]`); батч откатывается целиком. Исторические совпадения не
+ * блокируют правку других полей и переименование в свободное имя.
  */
 export interface OntologyWriteLinkType {
   /** Локальное имя в пределах батча. */
@@ -96,6 +102,11 @@ export interface OntologyWriteLinkType {
  * связанного типа связи; `parent_link_type_id` и поля `link_color`/
  * `link_style`/`link_width` задают оформление. Для скалярных и
  * структурных свойств эти поля игнорируются.
+ *
+ * Правило display-имён (0.17.2, требование e85464fc): НОВОЕ совпадение любой
+ * стороны пары с display-именем другого живущего свойства-связи сети —
+ * `DUPLICATE` с `details.conflict_property_id` и `details.field`
+ * (`properties[i]`); батч откатывается целиком.
  */
 export interface OntologyWriteProperty {
   /** Локальное имя в пределах батча. Используется элементами

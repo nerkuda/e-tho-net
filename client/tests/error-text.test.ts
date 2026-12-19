@@ -421,6 +421,7 @@ describe('errText: дружелюбные сообщения', () => {
     assert.equal(unknownFields, 'сервер не понимает эти поля: mode');
     assert.doesNotMatch(unknownFields, /Unknown|Allowed/);
     assertFriendly(unknownFields);
+  });
 
   it('422 динамических имён details.field — конкретная причина (84a39e75)', () => {
     // Сервер строит поле из имени свойства (`<имя>.default_value_target`,
@@ -474,5 +475,84 @@ describe('errText: дружелюбные сообщения', () => {
     );
     assert.equal(unknownDynamic, 'проверьте введённые данные');
   });
+
+  it('NOT_FOUND удалённого типа привязки — строка ограничения и тип (ошибка eb3afd06)', () => {
+    // Сервер адресует строку через `details.field`, имя типа — `type_name`,
+    // иначе `type_id` (короткий id). Футер диалога свойства показывает этот
+    // текст через `errText`, поэтому общий «объект не найден» недопустим.
+    const sourceRow = errText(
+      new EtnError('NOT_FOUND', 'type 11111111-2222-4333-8444-555555555555 not found', {
+        entity: 'type',
+        id: '11111111-2222-4333-8444-555555555555',
+        field: 'type_property.owner_id',
+        type_id: '11111111-2222-4333-8444-555555555555',
+        type_name: 'Тип C',
+        side: 'source',
+      }),
+    );
+    assert.equal(
+      sourceRow,
+      'тип «Тип C» в строке «Типы источников» больше не существует — выберите другой тип и повторите',
+    );
+    assertFriendly(sourceRow);
+    assert.doesNotMatch(sourceRow, /11111111-2222|type_property\.owner_id/);
+
+    // Назначения — своя строка таблицы.
+    const targetRow = errText({
+      code: 'NOT_FOUND',
+      message: 'type X not found',
+      details: {
+        entity: 'type',
+        id: 'X',
+        field: 'type_property.owner_id',
+        type_id: 'X',
+        type_name: 'Тип D',
+        side: 'target',
+      },
+    });
+    assert.equal(
+      targetRow,
+      'тип «Тип D» в строке «Типы назначений» больше не существует — выберите другой тип и повторите',
+    );
+
+    // ОСНОВА: тип удалён физически, `type_name` сервер не отдаёт. Имя берётся
+    // из снимка строки редактора свойства (`hints.typeName`) — пользователь
+    // видит «Тип C» в той же таблице, короткий id был бы загадкой.
+    const baseLayer = errText(
+      new EtnError('NOT_FOUND', 'type b79b6066-2222-4333-8444-555555555555 not found', {
+        entity: 'type',
+        id: 'b79b6066-2222-4333-8444-555555555555',
+        field: 'type_property.owner_id',
+        type_id: 'b79b6066-2222-4333-8444-555555555555',
+        side: 'source',
+      }),
+      { typeName: 'Тип C' },
+    );
+    assert.equal(
+      baseLayer,
+      'тип «Тип C» в строке «Типы источников» больше не существует — выберите другой тип и повторите',
+    );
+    assert.doesNotMatch(baseLayer, /b79b6066/);
+
+    // Имени нет ни в ответе, ни в подсказке — короткий id (последний резерв).
+    const byId = errText({
+      code: 'NOT_FOUND',
+      message: 'type abcdef01-2222-4333-8444-555555555555 not found',
+      details: {
+        entity: 'type',
+        id: 'abcdef01-2222-4333-8444-555555555555',
+        field: 'type_property.owner_id',
+        type_id: 'abcdef01-2222-4333-8444-555555555555',
+      },
+    });
+    assert.match(byId, /тип «abcdef01»/);
+    assert.match(byId, /«Типы мыслей»/);
+    assert.doesNotMatch(byId, /[0-9a-f]{8}-[0-9a-f]{4}/i);
+
+    // NOT_FOUND без адреса строки — прежний общий текст (класс не расширяем).
+    assert.equal(
+      errText(new EtnError('NOT_FOUND', 'type X not found', { entity: 'type', id: 'X' })),
+      'объект не найден — возможно, его удалили',
+    );
   });
 });

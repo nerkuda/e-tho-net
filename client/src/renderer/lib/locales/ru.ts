@@ -42,6 +42,8 @@ export const ru = {
   'actions.searchShortcut': 'Поиск… (%1)',
   /** Пометить сущность на удаление (в корзину). */
   'actions.delete': 'Удалить',
+  /** Изменить существующую сущность (общий пункт меню). */
+  'actions.edit': 'Изменить',
   /** Окончательное удаление (минуя корзину). */
   'actions.deleteForever': 'Удалить совсем',
   'actions.toTrash': 'Поместить в корзину',
@@ -149,6 +151,8 @@ export const ru = {
   'action.panel.jump.feed': 'Перейти в ленту записей',
   /** Название действия «перейти в поиск на карте» (Ctrl+Shift+F). */
   'action.panel.jump.search': 'Перейти в поиск на карте',
+  /** Название действия «свободный ввод на карте» — печатное нажатие начинает запрос (задача 06c04fd7). */
+  'action.map.freeInput': 'Начать поиск с введённого символа',
   /** Название действия «перейти в отборы» (Ctrl+Shift+O). */
   'action.panel.jump.filters': 'Перейти в отборы',
   /** Название действия «перейти в комментарий» (Ctrl+Shift+M, задача fd1ed139). */
@@ -195,6 +199,8 @@ export const ru = {
   'action.scope.publicationTitle': 'Заголовок публикации',
   /** Название контекста «Строка задачи» (правка строки задачи в тексте). */
   'action.scope.taskRow': 'Строка задачи',
+  /** Название контекста «Значение свойства» (правка значения в таблице свойств). */
+  'action.scope.propertyValue': 'Значение свойства',
   /** Название действия «сохранить заголовок мысли» (Ctrl+Enter). */
   'action.thoughtTitle.save': 'Сохранить заголовок',
   /** Название действия «отменить правку заголовка мысли» (Esc). */
@@ -211,6 +217,10 @@ export const ru = {
   'action.taskRow.save': 'Сохранить строку задачи',
   /** Название действия «отменить правку строки задачи» (Esc). */
   'action.taskRow.cancel': 'Отменить правку строки задачи',
+  /** Название действия «сохранить значение свойства» (Ctrl+Enter). */
+  'action.propertyValue.save': 'Сохранить значение свойства',
+  /** Название действия «отменить правку значения свойства» (Esc). */
+  'action.propertyValue.cancel': 'Отменить правку значения свойства',
 
   // -- Реестр действий: механики на диспетчере (задача 103d39f5) ------------
   /** Название контекста «Диалог» (клавиатура каркаса модального диалога). */
@@ -303,10 +313,8 @@ export const ru = {
   'action.canvas.tab.prev': 'Предыдущий элемент',
   'action.canvas.focusCursor': 'Перевести в фокус',
   'action.canvas.open': 'Открыть',
-  'action.canvas.reorderPrev': 'Переставить раньше',
-  'action.canvas.reorderPrev.meta': 'Переставить раньше',
-  'action.canvas.reorderNext': 'Переставить позже',
-  'action.canvas.reorderNext.meta': 'Переставить позже',
+  'action.canvas.reorderPrev': 'Переставить влево',
+  'action.canvas.reorderNext': 'Переставить вправо',
   'action.canvas.up': 'Вверх',
   'action.canvas.down': 'Вниз',
   'action.canvas.left': 'Влево',
@@ -377,6 +385,7 @@ export const ru = {
   'action.list.home.global': 'В начало списка',
   'action.list.end.global': 'В конец списка',
   'action.list.activate': 'Выбрать',
+  'action.list.activate.space': 'Выбрать',
   'action.list.tab': 'Следующий элемент',
   'action.list.tab.prev': 'Предыдущий элемент',
   'action.list.escape': 'Выйти',
@@ -393,6 +402,7 @@ export const ru = {
   'action.listSearch.enter': 'Выбрать',
   'action.listSearch.collapse': 'Свернуть',
   'action.listSearch.expand': 'Развернуть',
+  'action.listSearch.menu': 'Меню строки',
   'action.splitter.commit': 'Подтвердить',
   'action.splitter.cancel': 'Отмена',
   'action.splitter.left': 'Влево',
@@ -493,6 +503,7 @@ export const ru = {
   'action.editorGraph.zoomOut': 'Уменьшить масштаб графа',
   /** Название команды «сбросить масштаб графа» (100 %). */
   'action.editorGraph.zoomReset': 'Сбросить масштаб графа',
+  'action.editorGraph.resetLayout': 'Вернуть расположение графа',
   /** Название команды «увеличить масштаб текста». */
   'action.markdownZoom.zoomIn': 'Увеличить масштаб текста',
   /** Название команды «уменьшить масштаб текста». */
@@ -580,6 +591,8 @@ export const ru = {
 
   // -- Общие тексты --------------------------------------------------------
   'common.loading': 'Загрузка…',
+  /** Кнопка оформления мысли/связи/типа (задача 54fa326b): палитра в шапке. */
+  'common.appearance': 'Оформление (цвета и стили)',
 
   // -- Пустые состояния и загрузка (lib/ui/empty-state.ts) -----------------
   /** Заголовок пустого состояния по умолчанию: данных нет. */
@@ -1015,6 +1028,10 @@ export const ru = {
    * в позицию курсора.
    */
   'comment.cmd.insertImage': 'Вставить картинку…',
+  /** Команда «вставить ссылку на публикацию…» (ошибка d90a5e64: запись реестра). */
+  'comment.cmd.insertPublication': 'Вставить ссылку на публикацию…',
+  /** Команда «вставить текст шаблона из типа мысли» (ошибка d90a5e64: запись реестра). */
+  'comment.cmd.insertTemplate': 'Вставить текст шаблона из типа мысли',
   /** Ошибка создания мысли из выделения (ТП3, задача 5f854e7a). */
   'comment.create.error': 'Не удалось создать мысль',
   /** Не найден родитель для новой мысли (ТП3, задача 5f854e7a). */
@@ -1147,6 +1164,8 @@ export const ru = {
   'shortcutEditor.group.commentThoughts': 'Комментарий: мысли из текста',
   /** Группа «Комментарий: буфер как текст» (задача 70d8105d). */
   'shortcutEditor.group.commentTextClipboard': 'Комментарий: буфер как текст',
+  /** Группа «Вставка в комментарий» (ошибка eb49417c). */
+  'shortcutEditor.group.commentInsert': 'Вставка в комментарий',
   /** Группа «Переключение вкладок» (ревизия 2026-11-28, п. 8: человеческая формулировка). */
   'shortcutEditor.group.tabs': 'Переключение вкладок',
   /** Группа «Экраны и настройки» (задача 70d8105d). */
@@ -1242,6 +1261,12 @@ export const ru = {
    */
   'commandPalette.availableOnly': 'Доступно только в области «%1»',
   'commandPalette.commentEditOnly': 'Доступно только при редактировании комментария',
+  /** Причина недоступности вставки картинки: у поля нет владельца вложений (ошибка eb49417c). */
+  'commandPalette.insertImageAttachmentsOnly': 'Доступно в комментарии, поддерживающем вложения',
+  /** Причина недоступности вставки мыслей: у комментария нет мысли-владельца (ошибка d90a5e64). */
+  'commandPalette.thoughtInsertOwnerOnly': 'Доступно в комментарии с мыслью-владельцем',
+  /** Причина недоступности шаблона: у типа мысли нет шаблона комментария (ошибка d90a5e64). */
+  'commandPalette.insertTemplateTypeOnly': 'Доступно, когда у типа мысли есть шаблон комментария',
   /** Позитивная пометка команды мысли: нужна выбранная мысль (ревизия 659a4261). */
   'commandPalette.needsThought': 'Доступно при выбранной мысли',
   /** Позитивная пометка типового отбора: нужна мысль с типом. */
@@ -1339,6 +1364,13 @@ export const ru = {
     'ограничение «Типы назначений» ссылается на несуществующий тип — выберите типы заново',
   'errors.propertyAllowedSourceTypeMissing':
     'ограничение «Типы источников» ссылается на несуществующий тип — выберите типы заново',
+  /**
+   * Удалённый тип в строке ограничения (ошибка eb3afd06): сервер адресует
+   * строку в `details.field = "type_property.owner_id"` и отдаёт тип
+   * (`type_name`/`type_id`), клиент называет и строку, и тип.
+   */
+  'errors.propertyBindingTypeMissing':
+    'тип «%1» в строке «%2» больше не существует — выберите другой тип и повторите',
   'errors.propertyLinkTypeMissing': 'тип связи свойства не найден — выберите тип связи заново',
   'errors.propertyDefaultTargetInvalid':
     'значение по умолчанию для назначений задано неверно — проверьте выбранные мысли',
@@ -1888,22 +1920,22 @@ export const ru = {
   'userMenu.disconnect': 'Отключиться',
 
   // -- Меню слоёв (screens/layers.ts) --------------------------------------
-  /** Подпись базового слоя в списке выбора. */
+  /** Подпись базового слоя в списке выбора и имя цели, когда родитель не найден.
+   *  Всегда именительный падеж: подставляется в шаблоны после слова «слой»
+   *  (ошибка dd081c7d). */
   'layers.menu.base': 'Основа',
-  /** Винительный падеж «Основу» — цель слияния/диффа, когда родитель не найден. */
-  'layers.menu.baseTo': 'Основу',
   /** Создать новый слой изменений. */
   'layers.menu.create': 'Создать новый слой…',
   /** Свойства базового слоя. */
   'layers.menu.propsBase': 'Свойства основы…',
   /** Свойства текущего (не базового) слоя. */
   'layers.menu.propsLayer': 'Свойства слоя…',
-  /** Дифф слоя (подстановка — имя целевого слоя). */
-  'layers.menu.diff': 'Отличия от «%1»…',
-  /** Слияние слоя (подстановки — имя слоя, имя цели). */
-  'layers.menu.merge': 'Слить «%1» в «%2»…',
-  /** Удаление слоя (подстановка — имя слоя). */
-  'layers.menu.delete': 'Удалить «%1»…',
+  /** Дифф слоя (подстановка — имя целевого слоя; падеж несёт слово «слоя»). */
+  'layers.menu.diff': 'Отличия от слоя «%1»…',
+  /** Слияние слоя (подстановки — имя слоя, имя цели; падеж несут слова «слой»). */
+  'layers.menu.merge': 'Слить слой «%1» в слой «%2»…',
+  /** Удаление слоя (подстановка — имя слоя; падеж несёт слово «слой»). */
+  'layers.menu.delete': 'Удалить слой «%1»…',
 
   // -- Меню строки и чипов хроники (screens/chronicle/chronicle.ts) --------
   /** Добавить новую запись хроники. */
@@ -2711,6 +2743,17 @@ export const ru = {
   'publication.recipe.group.extrasHint':
     'Укажите свойства, значения которых нужно включить в публикацию как дополнительные материалы.',
   'publication.recipe.group.numbering': 'НУМЕРАЦИЯ РАЗДЕЛОВ',
+  // Иерархия разделов публикации (0.17.2, задача dea01588): источник рёбер дерева.
+  'publication.recipe.group.hierarchy': 'ИЕРАРХИЯ РАЗДЕЛОВ',
+  'publication.recipe.group.hierarchyHint':
+    'Выберите, по каким связям строить дерево разделов: по структурным родителям, по всем связям или по выбранным типам связей.',
+  'publication.recipe.hierarchy.copyFromRecipe': 'Взять иерархию из рецепта',
+  'publication.recipe.hierarchy.copyFromRecipeHint':
+    'Перенести условие «в иерархии» из рецепта заголовков в настройку разделов.',
+  'publication.recipe.hierarchy.copyUnavailable':
+    'В рецепте нет условия «в иерархии», задающего связи.',
+  'publication.recipe.hierarchy.emptyNotSaved':
+    'Набор типов связей пуст — настройка не сохранена. Выберите тип связи или «Связь без типа».',
   // Диалог обложки публикации (задача b02ef1cf).
   'publication.cover.title': 'Обложка',
   'publication.cover.tab.attachments': 'Вложения',
@@ -2806,8 +2849,6 @@ export const ru = {
   'publications.mentions.roleDirect': 'свойство «%1»',
   /** Строка усечения списка (подстановки — показано, всего). */
   'publications.mentions.more': 'Показано %1 из %2',
-  /** Пункт меню вставки ссылки в редакторе. */
-  'publications.link.insert': 'Вставить ссылку на публикацию…',
   /** Пометка ссылки на удалённую публикацию (рендер, как у мыслей). */
   'publications.link.deleted': 'удалена',
 
@@ -3254,8 +3295,8 @@ export const ru = {
   'contextMenu.leftSibling': 'налево (родственник)',
   'contextMenu.editOrder': 'Изменить порядок',
   'contextMenu.doFirst': 'сделать первой',
-  'contextMenu.sdvinutBack': 'сдвинуть назад',
-  'contextMenu.sdvinutForward': 'сдвинуть вперёд',
+  'contextMenu.sdvinutBack': 'сдвинуть влево',
+  'contextMenu.sdvinutForward': 'сдвинуть вправо',
   'contextMenu.doLast': 'сделать последней',
   'contextMenu.editType': 'Изменить тип',
   'contextMenu.editIcon': 'Изменить иконку',
@@ -3275,6 +3316,13 @@ export const ru = {
   'contextMenu.addThought': 'Добавить мысль',
   'contextMenu.sort': 'Сортировка',
   'contextMenu.orderZadaetsyaOtborom': 'порядок задаётся отбором',
+  'contextMenu.zoneBulkAddAll': 'Добавить все к выделению',
+  'contextMenu.zoneBulkRemoveAll': 'Удалить все из выделения',
+  'contextMenu.zoneBulkAdded': 'Добавлено к выделению: %1.',
+  'contextMenu.zoneBulkRemoved': 'Удалено из выделения: %1.',
+  'contextMenu.zoneBulkAddFailed': 'Не удалось добавить все мысли зоны: %1',
+  'contextMenu.zoneBulkRemoveFailed': 'Не удалось убрать все мысли зоны: %1',
+  'contextMenu.zoneBulkRetry': 'Повторить',
   'contextMenu.byAlfavituAsc': 'по алфавиту (возр)',
   'contextMenu.byAlfavituDesc': 'по алфавиту (убыв)',
   'contextMenu.byDateCreateAsc': 'по дате создания (возр)',
@@ -3323,6 +3371,16 @@ export const ru = {
     'Для этого типа вложения предпросмотр недоступен.',
   'attachments.notTekstovoeAttachment': 'не текстовое вложение',
   'attachments.notSucceededReadFile': 'Не удалось прочитать файл',
+  /**
+   * Файл вложения лежит вне хранилища базы (внешний путь), и сервер его не
+   * читает и не пишет (`details.reason = 'not_server_stored'`, ошибка
+   * 079163d8). Общий «не удалось прочитать» не объясняет причину, а серверный
+   * текст «не найден» здесь неверен — подсказка показывается целиком и на
+   * чтении, и на сохранении. Текст — в терминах GUI/ОС: без кода, путей
+   * проекта и переменных окружения.
+   */
+  'attachments.externalPathNotStored':
+    'Этот файл не хранится в базе: его содержимое доступно только на локальной установке, где разрешён доступ к внешним файлам.',
   'attachments.filePrevyshaetLimitProsmotraPokazanyPervye':
     'Файл превышает лимит просмотра — показаны первые 200 000 символов, правка отключена.',
   'attachments.iconThoughtObnovlena': 'Иконка мысли обновлена.',
@@ -3404,7 +3462,6 @@ export const ru = {
   'editor.linkChangedDrugimPolzovatelem': '⚠ Связь изменена другим пользователем.',
   'editor.vosstanovlenNesohranennyyChernovikTitle':
     'Восстановлен несохранённый черновик заголовка.',
-  'editor.title.cvetStil': 'Цвет и стиль',
   'editor.settingsThought': 'Настройки мысли',
   'editor.synonymsViaZapyatuyu': 'Синонимы (через запятую)',
   'editor.label.aktualno': 'актуально',
@@ -3413,7 +3470,6 @@ export const ru = {
   'editor.loadingThought': 'Загрузка мысли',
   'editor.loading': '…загрузка %1',
   'editor.loadingLink': '…загрузка связи %1',
-  'editor.title.cvetStilLinii': 'Цвет и стиль линии',
 
   // -- graphTab ----------------------------------------------------------
   'graphTab.loadingGraph': 'Загрузка графа…',
@@ -3453,7 +3509,6 @@ export const ru = {
   'markdownField.notSucceededPasteLinkRefTextNot':
     'Не удалось вставить ссылку: текст «%1» не найден в исходнике (изменён форматированием).',
   'markdownField.notSucceededSaveLinkRef': 'Не удалось сохранить ссылку: %1',
-  'markdownField.pasteTextShablonaTypeThought': 'Вставить текст шаблона из типа мысли',
   'markdownField.notSucceededPasteImageFieldsNo':
     'Не удалось вставить картинку: у поля нет владельца.',
   'markdownField.izobrazhenie': 'изображение',
@@ -3471,25 +3526,22 @@ export const ru = {
   'miniGraph.inTrash': '(в корзине)',
   'miniGraph.outgoing': 'исходящие',
   'miniGraph.incoming': 'входящие',
-  'miniGraph.more': '%1: ещё %2 %3',
-  'miniGraph.inTrashMetkaTrashChipaVosstanovlenie':
-    ', в корзине: %1 (метка корзины у чипа — восстановление через корзину)',
-  'miniGraph.zhivyhLinks': 'живых связей ',
-  'miniGraph.polnyyListVkladke': '%1%2. Полный список %3— на вкладке «%4».',
   'miniGraph.neighbours': 'Соседей: %1',
   'miniGraph.allPryamyeNeighboursThoughtStrukturnyeParents':
     'Все прямые соседи мысли: структурные родители и потомки, а также типизированные связи в обе стороны. Граф всегда показывает все связи мысли — фильтры карты мыслей на него не влияют.',
-  'miniGraph.hiddenMassovyh': 'Скрыто массовых: %1',
-  'miniGraph.kogdaOdnimNeighbourSvyazanoMoreReber':
-    'Когда с одним соседом связано %1 и более рёбер одного типа (считая обе стороны), рисуется по одной линии на каждую сторону пары, а остальные связываются в чип «+N» у этого соседа (подсказка чипа — тип, сторона и число скрытых связей). Счётчик суммирует числа на чипах. Развернуть их на графе нельзя; полный список — на вкладке «%2».',
-  'miniGraph.moreNotPomestilos': 'Ещё не поместилось: %1',
-  'miniGraph.onGraphPokazanyPervyeNeighboursOstalnye':
-    'На графе показаны первые %1 соседей, остальные %2 не поместились. Полный список соседей и связей — на вкладке «%3».',
-  'miniGraph.linkTrashClickToOpenTrash':
-    'Связи в корзине: %1 — нажмите, чтобы открыть корзину и восстановить',
+  'miniGraph.hiddenThoughts': 'Скрыто мыслей: %1',
+  'miniGraph.hiddenThoughtsTooltip':
+    'Уникальные мысли, скрытые свёрнутыми шариками. Мысль, видимая через другое развёрнутое свойство или как структурный сосед, не скрывается и в это число не входит; одна мысль в двух свёрнутых шариках считается один раз. Разверните шарик, чтобы увидеть его мысли.',
+  'miniGraph.ballTooltip':
+    'Шарик «%1»: мыслей — %2, живых связей — %3. Нажмите, чтобы свернуть или развернуть.',
   'miniGraph.kolesoZumLevayaKnopkaPustomuMestu':
     'Колесо — зум, левая кнопка по пустому месту — панорама, узлы можно таскать. Наведите на связь — тип и подсветка. Ctrl+hover — предпросмотр.',
   'miniGraph.openLabel.openEditor': 'Открыть в редакторе',
+  'miniGraph.resetLayout': 'Вернуть расположение',
+  'miniGraph.resetLayoutTooltip':
+    'Сбросить ручные позиции мыслей и шариков и показать веер целиком. Данные и свёрнутость шариков не меняются; сброс масштаба к 100% — Ctrl+Alt+0.',
+  'miniGraph.ballTrashHint': 'В корзине связей: %1.',
+  'miniGraph.ballTrashBadge': 'Открыть корзину: связей в корзине — %1',
 
   // -- properties --------------------------------------------------------
   'properties.propertyNotFoundSpravochnikeNetwork': 'Свойство не найдено в справочнике сети.',
@@ -3664,6 +3716,16 @@ export const ru = {
   'importExport.title.importEtnx': 'Импорт из .etnx',
   'importExport.label.importirovat': 'Импортировать',
 
+  /**
+   * Импорт `.etnx` в сессии небазового слоя отклоняется сервером до записи
+   * (`details.code = 'import_layer_unsupported'`, задача 4d728d8e). Общий
+   * текст «проверьте введённые данные» не называет слой и не подсказывает
+   * переключиться на основу. `%1` — имя текущего слоя. Текст — в терминах GUI:
+   * без кода, путей проекта и переменных окружения.
+   */
+  'import.layerUnsupported':
+    'Импорт недоступен в слое «%1». Переключитесь на основу и повторите.',
+
   // -- cloud -------------------------------------------------------------
   'cloud.hasPostoyannyyKommentariy': 'Есть постоянный комментарий',
   'cloud.postoyannogoKommentariyaNo': 'Постоянного комментария нет',
@@ -3814,6 +3876,7 @@ export const ru = {
     '%1. Правка заменит сохранённое определение.',
   'filterDiagnostics.value': 'значение «%1»',
   'filterDiagnostics.deleted': 'удалено %1',
+  'filterDiagnostics.linkTypesEmpty': 'типы связей не выбраны — условие не исполняется',
   /**
    * Диагностика ядра и неразрешённые токены — текст по machine-readable
    * `code`/`reason` (ADR daab6ac4, п. 4): серверный `message` английский и не
@@ -3896,6 +3959,9 @@ export const ru = {
   'filterPhrase.and': ' и ',
   'filterPhrase.andMore': '%1 и ещё %2',
   'filterPhrase.byVsemLinks': ' (по всем связям)',
+  'filterPhrase.linkTypes': ' (по типам связей: %1)',
+  'filterPhrase.untypedLink': 'связь без типа',
+  'filterPhrase.linkTypesEmpty': ' (типы связей не выбраны)',
   'filterPhrase.link': ' (связи: %1)',
   'filterPhrase.desc': '%1 (убыв.)',
   'filterPhrase.sort': 'сортировка: %1',
@@ -4045,6 +4111,9 @@ export const ru = {
   'filterValue.placeholder.select': 'выбрать…',
   'filterValue.label.byStrukture': 'по структуре',
   'filterValue.label.byVsemLinks': 'по всем связям',
+  'filterValue.label.byVydelennymTipamSvyazey': 'по выбранным типам связей',
+  'filterValue.label.linkWithoutType': 'Связь без типа',
+  'filterValue.placeholder.linkType': 'тип связи…',
   'filterValue.ariaLabel.rezhimObhodaIerarhii': 'Режим обхода иерархии',
 
   // -- hoverPreview ------------------------------------------------------
@@ -4390,24 +4459,25 @@ export const ru = {
   'history.ostalnayaIstoriya': 'Остальная история',
 
   // -- layerMerge --------------------------------------------------------
-  'layerMerge.base': 'Основу',
+  // Имя слоя — всегда именительный падеж: его подставляет пользователь, падеж
+  // несёт слово «слой»/«слоя» перед кавычками (ошибка dd081c7d).
   'layerMerge.thought': 'мысли «%1»',
   'layerMerge.vybrannyhThoughtsIzmenennyhLayer': '%1 выбранных мыслей, изменённых в слое',
   'layerMerge.editsLayerRazreshayutsyaOtnosheniyu':
-    'Правки %1 в слое «%2» разрешаются по отношению к «%3».',
+    'Правки %1 в слое «%2» разрешаются относительно слоя «%3».',
   'layerMerge.notSucceededReadOtlichiyaThoughtVariant':
     'Не удалось прочитать отличия мысли — вариант «Объединить изменения» недоступен.',
   'layerMerge.otkazatsyaChanges': 'Отказаться от изменений',
   'layerMerge.allEditsLayerWillDeletedVernetsya':
-    'Все правки в слое будут удалены — вернётся версия «%1». Отменить нельзя.',
+    'Все правки в слое будут удалены — вернётся версия из слоя «%1». Отменить нельзя.',
   'layerMerge.polnostyuPerepisatThoughtBase': 'Полностью переписать мысль в основе',
   'layerMerge.versionLayerPerenositsyaCelikomChangesThis':
-    'Версия слоя переносится целиком, изменения «%1» по этим мыслям затираются.',
+    'Версия слоя переносится целиком, изменения в слое «%1» по этим мыслям затираются.',
   'layerMerge.mergeChanges': 'Объединить изменения',
   'layerMerge.postoyannyyKommentariyObedinyaetsyaBaseMarkeryKonflikto':
     'Постоянный комментарий объединяется с основой (маркеры конфликтов git-стиля); связи, свойства и синонимы берутся из слоя.',
-  'layerMerge.mergeThought': 'Слить мысль в «%1»?',
-  'layerMerge.mergeVybrannyeThought': 'Слить выбранные мысли в «%1»?',
+  'layerMerge.mergeThought': 'Слить мысль в слой «%1»?',
+  'layerMerge.mergeVybrannyeThought': 'Слить выбранные мысли в слой «%1»?',
   'layerMerge.label.vypolnit': 'Выполнить',
   'layerMerge.otkazatsyaChanges2': 'Отказаться от изменений?',
   'layerMerge.allEditsLayerWillDeletedBezvozvratno':
@@ -4415,7 +4485,7 @@ export const ru = {
   'layerMerge.changesDeletedLayer': 'Изменения %1 удалены из слоя.',
   'layerMerge.mergedThoughtsKommentariyObedinenKonfliktnyhBlokov':
     'Слито мыслей: %1. Комментарий объединён, конфликтных блоков: %2.',
-  'layerMerge.merged': 'Слито в «%1»: %2.',
+  'layerMerge.merged': 'Слито в слой «%1»: %2.',
   'layerMerge.notSucceededRazreshitChanges': 'Не удалось разрешить изменения',
 
   // -- layers ------------------------------------------------------------
@@ -4449,8 +4519,8 @@ export const ru = {
   'layers.label.deleteLayer': 'Удалить слой',
   'layers.notSucceededDeleteLayer': 'Не удалось удалить слой',
   'layers.allEditsLayerWillMovedKonflikte':
-    'Все правки слоя будут перенесены в «%1». При конфликте (строка изменилась в основе после создания слоя) слияние не выполнится — вы увидите список расхождений.',
-  'layers.merge': 'Слить «%1» в «%2»?',
+    'Все правки слоя будут перенесены в слой «%1». При конфликте (строка изменилась в основе после создания слоя) слияние не выполнится — вы увидите список расхождений.',
+  'layers.merge': 'Слить слой «%1» в слой «%2»?',
   'layers.label.merge': 'Слить',
   'layers.mergeRejected': 'Слияние отклонено',
   'layers.movedRows': 'Перенесено строк:',
@@ -4466,7 +4536,7 @@ export const ru = {
   'layers.notSucceededLoadOtlichiya': 'Не удалось загрузить отличия: %1',
   'layers.notSucceededDogruzitOtlichiya': 'Не удалось догрузить отличия: %1',
   'layers.label.povtorit': 'Повторить',
-  'layers.otlichiya': 'Отличия «%1» от «%2»',
+  'layers.otlichiya': 'Отличия слоя «%1» от слоя «%2»',
   'layers.dobavlennyeLink': 'Добавленные связи',
   'layers.udalennyeLink': 'Удалённые связи',
   'layers.izmenennyyTypeLink': 'Изменённый тип связи',
@@ -4694,7 +4764,7 @@ export const ru = {
     'Узловой тип раздела определяет структуру сети (читается через `etn.networks.structure`). Все активные мысли выбранного типа становятся разделами. Тип, выбранный здесь, нельзя удалить, пока ссылка не снята.',
   'settings.label.uzlovoyTypeRazdela': 'Узловой тип раздела',
   'settings.typeInstructionAgentsZadaetKakieThought':
-    'Тип инструкций агентам задаёт, какие мысли отдаются витриной `etn.instructions` (ADR 717f04df). Без выбора витрина отвечает пустым списком. Тип, выбранный здесь, защищён от удаления так же, как узловой.',
+    'Тип инструкций агентам задаёт, какие мысли отдаются витриной `etn.instructions`. Без выбора витрина отвечает пустым списком. Тип, выбранный здесь, защищён от удаления так же, как узловой.',
   'settings.label.typeInstructionAgents': 'Тип инструкций агентам',
   'settings.vidimost': 'Видимость',
   'settings.commonSettingAllVashihKlientovNetwork':
@@ -4788,13 +4858,14 @@ export const ru = {
   'thoughtTypes.perestavitView': 'Переставить отбор',
 
   // -- typeManager -------------------------------------------------------
+  'typeManager.menu.editBinding': 'Изменить привязку',
+  'typeManager.menu.removeBinding': 'Удалить привязку',
   'typeManager.bool.bulevo': 'булево',
   'typeManager.thought_ref.linkRefThoughtLegacy': 'ссылка на мысль (legacy)',
   'typeManager.placeholder.withoutParent': 'без родителя',
   'typeManager.typeTakimNameAlreadySuschestvuet': 'Тип с таким именем уже существует.',
   'typeManager.iconType': 'Иконка типа',
   'typeManager.titleTypeObyazatelno': 'Название типа (обязательно)',
-  'typeManager.title.settingsType': 'Настройки типа',
   'typeManager.parentNasledovaniePropertiesStilya': 'Родитель (наследование свойств и стиля)',
   'typeManager.kornevoyTypeParentNotImeet': 'Корневой тип — родителя не имеет.',
   'typeManager.kommentariyDescriptionTypePravilaPrimeneniya':
@@ -4953,6 +5024,18 @@ export const ru = {
   'trash.deletedOstalosZablokirovano': 'Удалено %1, осталось заблокировано %2.',
   'trash.clearTrash': 'Очистить корзину',
   'trash.thought': 'мысль',
+
+  // -- пределы markdown-полей самоописания (задача 3e106642) --------------
+  /* Жёсткий предел значения: изменения изменённого поля не сохранятся, пока
+     длина больше предела (требование 8dae3d86, ревизия 14.12.2026). */
+  'fieldLength.overHard':
+    'превышен предел — %1 знаков (изменения этого поля не сохранятся, пока длина больше %1)',
+  /* Мягкий ориентир: превышение только помечается, сохранение свободно
+     (требования 275f708e, a3bcc5a1). */
+  'fieldLength.overRecommended': 'сверх рекомендуемого объёма — %1 знаков',
+  /* Конкретный отказ сервера вместо общего VALIDATION_ERROR: %1 — подпись
+     поля, %2 — предел (решение предполёта 14.12.2026). */
+  'settings.networkFieldTooLong': '%1: не длиннее %2 знаков',
 } as const;
 
 /** Ключи исходного языка — основа типа {@link MessageKey}. */

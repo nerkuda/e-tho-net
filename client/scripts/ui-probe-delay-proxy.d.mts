@@ -92,6 +92,10 @@ export interface DelayProxyHandle {
   delayedResponseByRule: () => number[];
   /** Сколько запросов получило подменённый статус (0 — failPath не совпал). */
   failedCount: () => number;
+  /** Подавлено сообщений по подстроке mute (0 — подавление не сработало). */
+  mutedCount: (needle: string) => number;
+  /** Сколько кадров было во всех подавленных сообщениях по подстроке. */
+  mutedFrames: (needle: string) => number;
   close: () => Promise<void>;
 }
 
@@ -101,8 +105,20 @@ export declare function startDelayProxy(opts: DelayProxyOptions): Promise<DelayP
  * Фильтр сервер→клиент WebSocket-кадров: текстовые сообщения, содержащие
  * `needle`, не доставляются; прочие кадры и HTTP-рукопожатие проходят
  * байт-в-байт. Фрагментированное сообщение решается целиком (da7bbb53, круг 4).
+ * Реально подавленные сообщения и кадры в них считаются: ноль при объявленном
+ * подавлении — вакуумный mute (задача 0e4d4f9e). `onMute` вызывается на каждое
+ * подавленное сообщение с числом его кадров — по нему прокси суммирует счётчики
+ * по всем соединениям.
  */
 export declare function createWsMuteFilter(
   needle: string,
   write: (chunk: Buffer) => void,
-): { push: (chunk: Buffer) => void; end: () => void };
+  onMute?: (frames: number) => void,
+): {
+  push: (chunk: Buffer) => void;
+  end: () => void;
+  /** Подавлено текстовых сообщений. */
+  mutedCount: () => number;
+  /** Сколько кадров было во всех подавленных сообщениях. */
+  mutedFrames: () => number;
+};

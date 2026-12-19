@@ -29,6 +29,7 @@ import { createAccessControl } from '../auth/access-control.js';
 import { NetworkMembersService } from '../domain/network-members-service.js';
 import { PubSub } from '../realtime/pubsub.js';
 import { startEventLogCleanup } from '../realtime/event-log-cleanup.js';
+import { startAttachmentTokenCleanup } from '../domain/attachment-token-service.js';
 import { EventLogRelay } from '../realtime/event-log-relay.js';
 import { RealtimeGateway, type RealtimeGatewayOptions } from '../realtime/gateway.js';
 import { createIdempotencyMiddleware, registerIdempotencyHooks } from './idempotency.js';
@@ -364,6 +365,12 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
   app.decorate('realtimeGateway', gateway);
   const stopEventLogCleanup = startEventLogCleanup(systemDb, logger);
   app.addHook('onClose', () => stopEventLogCleanup());
+  // Retention of the attachment action tokens (0.17.2, task 0ba37e4d): rows
+  // live 24 h past expiry and are swept by the same shape of job — the token
+  // table is not pruned on issue, so `expired_token`/`token_exhausted` stay
+  // distinguishable in the rejection matrix (revision 2026-12-15).
+  const stopAttachmentTokenCleanup = startAttachmentTokenCleanup(systemDb, logger);
+  app.addHook('onClose', () => stopAttachmentTokenCleanup());
 
   // --- Event-log relay (04-realtime.md §5) ----------------------------------
   // The broker is in-memory, so events written by a foreign process (the stdio
@@ -571,6 +578,10 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
         // Диспетчер MCP проверяет обслуживание сам (требование f84db18e):
         // `/mcp` не перехватывается общим REST-503.
         maintenance: () => maintenance.getState(),
+        // Публичный адрес готовых команд обмена файлами (задача df30be9e):
+        // единственный источник — `ETN_PUBLIC_BASE_URL`; из запроса адрес не
+        // берётся (сценарий `d5993dac`).
+        publicBaseUrl: config.publicBaseUrl,
       },
       { sessionIdleTtlMs: config.mcp.sessionIdleTtlMs },
     );

@@ -5,7 +5,7 @@
  * заказчика от 2026-11-28 по составу списка.
  *
  * Проверяем закрытый контракт библиотечного модуля `lib/shortcut-editor.ts`:
- *   • в диалоге 51 переназначаемое действие в 11 группах; стандартные
+ *   • в диалоге 56 переназначаемых действий в 12 группах; стандартные
  *     сочетания (буфер, F6/панельный уровень, Ctrl+W/Tab сетей, конвенции
  *     полей, механизмы диалогов/меню/полос/подсказок) и жесты (`gesture`) в
  *     список не попадают — состав задаёт таблица групп, а не весь реестр;
@@ -102,14 +102,22 @@ const { t } = await import('../src/renderer/lib/i18n.js');
 const keymap = await import('../src/renderer/lib/keymap.js');
 const { GLOBAL_ACTION_SCOPE, defineActions } =
   await import('../src/renderer/lib/action-registry.js');
-const { displayChords, isShortcutEditable, openShortcutCapture, openShortcutEditor, planAssignment } =
-  await import('../src/renderer/lib/shortcut-editor.js');
+const {
+  EDITOR_GROUP_DEFS,
+  displayChords,
+  isShortcutEditable,
+  openShortcutCapture,
+  openShortcutEditor,
+  planAssignment,
+} = await import('../src/renderer/lib/shortcut-editor.js');
 const { formatChord, chordLabelInternals } = await import('../src/renderer/lib/chord-label.js');
 
 /**
- * Состав редактора — 51 переназначаемое действие: 38 из решения заказчика
- * 2026-11-28 плюс команды и переходы, перенесённые в реестр задачей 70d8105d,
- * и переходы к мысли задачи fd1ed139. Таблица повторяет `EDITOR_GROUP_DEFS`
+ * Состав редактора — 56 переназначаемых действий: 52 прежних (38 из решения
+ * заказчика 2026-11-28 плюс команды и переходы, перенесённые в реестр задачей
+ * 70d8105d, переходы к мысли задачи fd1ed139 и «Вставить картинку…» ошибки
+ * eb49417c) и четыре команды вставки остатка меню поля (ошибка d90a5e64).
+ * Таблица повторяет `EDITOR_GROUP_DEFS`
  * модуля и служит
  * независимым ожиданием: id, ключи названий и наборы умолчаний совпадают с
  * продакшн-реестром (`app.ts`, `COMMENT_ACTION_DEFS`,
@@ -158,20 +166,15 @@ const EXPECTED_GROUPS: readonly FixtureGroup[] = [
     id: 'canvas-zoom',
     titleKey: 'shortcutEditor.group.canvasZoom',
     actions: [
+      // Numpad покрыт формами «=»/«-»: chordsConflict считает Add/Subtract
+      // тем же событием (4-й круг c81342e0), отдельные Add/Subtract — дубль.
       action('canvas.zoomIn', 'action.canvas.zoomIn', [
         'Ctrl+Alt+=',
         'Ctrl+Alt+Shift+=',
-        'Ctrl+Alt+Add',
         'Alt+Meta+=',
         'Alt+Shift+Meta+=',
-        'Alt+Meta+Add',
       ]),
-      action('canvas.zoomOut', 'action.canvas.zoomOut', [
-        'Ctrl+Alt+-',
-        'Ctrl+Alt+Subtract',
-        'Alt+Meta+-',
-        'Alt+Meta+Subtract',
-      ]),
+      action('canvas.zoomOut', 'action.canvas.zoomOut', ['Ctrl+Alt+-', 'Alt+Meta+-']),
       action('canvas.zoomReset', 'action.canvas.zoomReset', ['Ctrl+Alt+0', 'Alt+Meta+0']),
     ],
   },
@@ -231,6 +234,26 @@ const EXPECTED_GROUPS: readonly FixtureGroup[] = [
       action('comment.pasteAsText', 'comment.cmd.pasteAsText', ['Ctrl+Shift+V']),
     ],
   },
+  // Ошибки eb49417c, d90a5e64: все команды меню поля комментария —
+  // записи реестра с собственными сочетаниями, поэтому переназначаются из
+  // редактора.
+  {
+    id: 'comment-insert',
+    titleKey: 'shortcutEditor.group.commentInsert',
+    actions: [
+      action('comment.insertImage', 'comment.cmd.insertImage', ['Ctrl+Shift+B']),
+      action('comment.insertPublication', 'comment.cmd.insertPublication', [
+        'Ctrl+Alt+Shift+P',
+      ]),
+      action('comment.insertThoughtLink', 'comment.cmd.insertThoughtLink', [
+        'Ctrl+Alt+Shift+K',
+      ]),
+      action('comment.insertThoughtTransclusion', 'comment.cmd.insertThoughtTransclusion', [
+        'Ctrl+Alt+Shift+T',
+      ]),
+      action('comment.insertTemplate', 'comment.cmd.insertTemplate', ['Ctrl+Alt+Shift+M']),
+    ],
+  },
   {
     id: 'tabs',
     titleKey: 'shortcutEditor.group.tabs',
@@ -273,7 +296,7 @@ const EXPECTED_GROUPS: readonly FixtureGroup[] = [
   },
 ];
 
-/** Все 51 запись фикстуры — плоский список в порядке показа. */
+/** Все 56 записей фикстуры — плоский список в порядке показа. */
 const FIXTURE_ACTIONS: readonly FixtureAction[] = EXPECTED_GROUPS.flatMap((group) => group.actions);
 
 /**
@@ -375,7 +398,7 @@ const EXCLUDED_ACTIONS = [
   },
 ] as const;
 
-/** Регистрирует фикстуру: 51 действие редактора + исключённые записи. */
+/** Регистрирует фикстуру: 56 действий редактора + исключённые записи. */
 function registerFixtures(): void {
   defineActions([
     ...FIXTURE_ACTIONS.map((entry) => {
@@ -524,18 +547,35 @@ function pressEscape(): void {
 }
 
 /** Нажатие из поля поиска: контекст моста кладёт `focusin` поля. */
-function pressInSearch(input: ShimElement, key: string, ctrlKey = false): void {
+function pressInSearch(
+  input: ShimElement,
+  key: string,
+  ctrlKey = false,
+  shiftKey = false,
+): void {
   input.emit('focusin', {});
   pressThroughDispatcher({
     key,
     ctrlKey,
     metaKey: false,
-    shiftKey: false,
+    shiftKey,
     altKey: false,
     target: input,
     preventDefault: () => undefined,
   });
   input.emit('focusout', {});
+}
+
+/** Открытые меню в теле документа: корень `.menu` (`lib/menu.ts`). */
+function menusOf(): ShimElement[] {
+  return body().children.filter((child) => child.classList.contains('menu'));
+}
+
+/** Подписи пунктов меню в порядке DOM. */
+function menuLabelsOf(menu: ShimElement): string[] {
+  return menu
+    .querySelectorAll('.menu-item-label')
+    .map((label) => label.textContent ?? '');
 }
 
 /** Нажатие на самом узле (заголовок-раскрывашка вне поля поиска). */
@@ -711,11 +751,11 @@ beforeEach(() => {
 });
 
 describe('shortcut-editor: состав и группы (решение 2026-11-28)', () => {
-  it('51 переназначаемое действие в 11 группах, стандартные и жесты исключены', () => {
+  it('56 переназначаемых действий в 12 группах, стандартные и жесты исключены', () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
     const rows = rowsOf(backdrop);
-    assert.equal(rows.length, 51, 'в списке ровно 51 переназначаемое действие');
+    assert.equal(rows.length, 56, 'в списке ровно 56 переназначаемых действий');
     const keys = rows.map((row) => row.getAttribute('data-key'));
     assert.equal(new Set(keys).size, keys.length, 'дублей строк нет');
     assert.deepEqual(
@@ -728,7 +768,7 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     assert.deepEqual(
       groups.map((group) => group.getAttribute('data-key')),
       EXPECTED_GROUPS.map((group) => `group:${group.id}`),
-      '11 групп в порядке решения',
+      '12 групп в порядке решения',
     );
     assert.deepEqual(
       groups.map((group) => groupTitleOf(group)),
@@ -743,6 +783,33 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
         `<${excluded.id}> не переназначается и в диалог не выводится`,
       );
     }
+  });
+
+  it('действие без сочетания в редактор не выводится, состав групп не расширяется', () => {
+    defineActions([
+      {
+        id: 'probe.chordless',
+        titleKey: 'action.panel.jump.editor',
+        scopeTitleKey: 'action.scope.global',
+        scope: GLOBAL_ACTION_SCOPE,
+        class: 'navigation',
+        defaultChords: [],
+      } as any,
+    ]);
+
+    // Состав редактора — таблица групп, а не весь реестр: пустой набор не
+    // добавляет строку (решение заказчика 08.12.2026).
+    const ids = EDITOR_GROUP_DEFS.flatMap((def) => [...def.actions]);
+    assert.equal(ids.includes('probe.chordless'), false, 'в таблице групп строки нет');
+
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    assert.equal(rowsOf(backdrop).length, 56, 'число строк не изменилось');
+    assert.equal(
+      listOf(backdrop).querySelector('[data-key="action:probe.chordless"]'),
+      null,
+      'строки действия без сочетания в редакторе нет',
+    );
   });
 
   it('строка: название, основная комбинация, «также» без повтора основной', () => {
@@ -762,7 +829,7 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     assert.equal(textOf('[data-chords]', zoomIn), 'Ctrl+Alt++', 'основная — Ctrl+Alt++');
     assert.equal(
       (zoomIn.querySelector('[data-also]') as ShimElement).textContent,
-      `${t('shortcutEditor.also')} Ctrl+Alt+Shift++, Ctrl+Alt+Num +`,
+      `${t('shortcutEditor.also')} Ctrl+Alt+Shift++`,
       '«также» — остальные варианты набора без повтора основной',
     );
     // Двухстрочность (ревизия 2026-11-28, п. 2): комбинация — в первой строке,
@@ -788,9 +855,9 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     const zoomOut = rowOf(backdrop, 'canvas.zoomOut');
     assert.equal(textOf('[data-chords]', zoomOut), 'Ctrl+Alt+−', 'основная — Ctrl+Alt+−');
     assert.equal(
-      (zoomOut.querySelector('[data-also]') as ShimElement).textContent,
-      `${t('shortcutEditor.also')} Ctrl+Alt+Num −`,
-      'numpad-вариант показан человекочитаемо',
+      (zoomOut.querySelector('[data-also]') as ShimElement).hidden,
+      true,
+      'видимый набор — одна комбинация: отдельного numpad-варианта нет, его покрывает форма «−»',
     );
 
     const lastTab = rowOf(backdrop, 'tabs.container.9');
@@ -816,7 +883,7 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     assert.equal(textOf('[data-chords]', row), 'Ctrl+Alt+Q', 'основная — пользовательская');
     assert.equal(
       (row.querySelector('[data-also]') as ShimElement).textContent,
-      `${t('shortcutEditor.also')} Ctrl+Alt+Shift++, Ctrl+Alt+Num +`,
+      `${t('shortcutEditor.also')} Ctrl+Alt+Shift++`,
       'остальные варианты набора не изменились и видны',
     );
     assert.equal(row.dataset['custom'], 'true', 'строка помечена пользовательской');
@@ -921,7 +988,7 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     assert.equal(textOf('[data-chords]', zoomRow), 'Ctrl+M', 'в строке видна новая основная');
     assert.equal(
       (zoomRow.querySelector('[data-also]') as ShimElement).textContent,
-      `${t('shortcutEditor.also')} Ctrl+Alt+Shift++, Ctrl+Alt+Num +`,
+      `${t('shortcutEditor.also')} Ctrl+Alt+Shift++`,
       'Meta-двойники умолчаний в строке не показаны',
     );
     const jumpRow = rowOf(backdrop, 'panel.jump.plex');
@@ -960,7 +1027,9 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
   it('порядок модификаторов в запросе не важен: Shift+Ctrl ≡ Ctrl+Shift', () => {
     // Реестр хранит парные формы как `Shift+Meta+P` — обратный порядок в запросе
     // не экзотика. Слово-сочетание канонизируется тем же порядком, что и индекс.
-    keymap.setKeymapOverrides({ 'comment.bold': 'Ctrl+Shift+B' });
+    // `Ctrl+Shift+B` больше не свободно: умолчание `comment.insertImage` (ошибка
+    // eb49417c), поэтому переназначение пробы — на свободное `Ctrl+Shift+J`.
+    keymap.setKeymapOverrides({ 'comment.bold': 'Ctrl+Shift+J' });
     openShortcutEditor();
     const backdrop = editorBackdrop();
     const input = searchOf(backdrop);
@@ -986,11 +1055,11 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
       'регистр и порядок в запросе не важны',
     );
 
-    typeQuery(input, 'Shift+Ctrl+B');
+    typeQuery(input, 'Shift+Ctrl+J');
     assert.deepEqual(
       rowsOf(backdrop).map((row) => row.getAttribute('data-key')),
       ['action:comment.bold'],
-      'пользовательская Ctrl+Shift+B находится в обратном порядке',
+      'пользовательская Ctrl+Shift+J находится в обратном порядке',
     );
 
     // Обычные слова названий не канонизируются: подстрочный поиск прежний.
@@ -1185,7 +1254,7 @@ describe('shortcut-editor: группы и поиск (c089b880, e3bfd7a2)', () 
     );
 
     typeQuery(input, '');
-    assert.equal(rowsOf(backdrop).length, 51, 'свёрнутость не пережила очистку запроса');
+    assert.equal(rowsOf(backdrop).length, 56, 'свёрнутость не пережила очистку запроса');
   });
 });
 
@@ -1364,7 +1433,7 @@ describe('shortcut-editor: клавиатура и фокус (54334971, реш�
       true,
       'все группы развёрнуты',
     );
-    assert.equal(rowsOf(backdrop).length, 51, 'строки вернулись');
+    assert.equal(rowsOf(backdrop).length, 56, 'строки вернулись');
     assert.equal(activeElement(), input, 'после «Развернуть все» фокус в поле поиска');
 
     typeQuery(input, t('comment.cmd.bold'));
@@ -1446,6 +1515,116 @@ describe('shortcut-editor: клавиатура и фокус (54334971, реш�
 
     pressOn(header, 'Enter');
     assert.equal(header.getAttribute('aria-expanded'), 'true', 'повторный Enter развернул группу');
+  });
+
+  it('Shift+F10 из единственного Tab-стопа открывает меню текущей строки', () => {
+    // Строка с пользовательским сочетанием: в меню два пункта — «Назначить»
+    // и «Сбросить к умолчанию» (задача 9ccc567b, круг 2: кнопки строки из Tab
+    // выведены, поэтому клавиатурный путь к сбросу — меню строки).
+    keymap.setKeymapOverrides({ 'panel.jump.editor': 'Ctrl+Shift+U' });
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const input = searchOf(backdrop);
+    const row = rowOf(backdrop, 'panel.jump.editor');
+
+    // Единственная остановка Tab списка — поле поиска.
+    assert.equal(input.tabIndex, 0, 'поле поиска — остановка Tab');
+    assert.equal(
+      (row.querySelector('[data-record]') as ShimElement).tabIndex,
+      -1,
+      'кнопка «Назначить» вне Tab',
+    );
+    assert.equal(
+      (row.querySelector('[data-reset]') as ShimElement).tabIndex,
+      -1,
+      'кнопка «Сбросить» вне Tab',
+    );
+
+    pressInSearch(input, 'ArrowDown');
+    assert.equal(input.getAttribute('aria-activedescendant'), row.id, 'текущая — нужная строка');
+
+    pressInSearch(input, 'F10', false, true);
+
+    const menu = menusOf().at(-1);
+    assert.ok(menu !== undefined, 'Shift+F10 из поля открыл меню строки');
+    assert.deepEqual(
+      menuLabelsOf(menu),
+      [t('shortcutEditor.record'), t('shortcutEditor.resetRow')],
+      'пункты меню — те же операции, что у кнопок строки',
+    );
+
+    const reset = menu
+      .querySelectorAll('.menu-item')
+      .find((item) => item.textContent === t('shortcutEditor.resetRow'));
+    assert.ok(reset !== undefined, 'пункт «Сбросить» есть в меню');
+    reset!.click();
+
+    assert.equal(
+      mainChordOf(backdrop, 'panel.jump.editor'),
+      'Ctrl+Shift+E',
+      'сброс из меню вернул основную комбинацию',
+    );
+    assert.equal(activeElement(), input, 'после сброса фокус в поле поиска');
+  });
+
+  it('ContextMenu из поля поиска — тот же путь меню, без пункта сброса у строки в умолчании', () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const input = searchOf(backdrop);
+
+    pressInSearch(input, 'ArrowDown');
+    pressInSearch(input, 'ContextMenu');
+
+    const menu = menusOf().at(-1);
+    assert.ok(menu !== undefined, 'ContextMenu из поля открыл меню строки');
+    assert.deepEqual(
+      menuLabelsOf(menu),
+      [t('shortcutEditor.record')],
+      'у строки в умолчании только «Назначить»',
+    );
+  });
+
+  it('после назначения сочетания меню строки сразу предлагает «Сбросить» (круг 3)', async () => {
+    // Воспроизведение верификатора: Ctrl+F2 → ↓ → Shift+F10 → Enter (Назначить)
+    // → Ctrl+Shift+U → Enter → Shift+F10. Перерисовка списка заменяет объекты
+    // строк; каретка обязана указывать на свежую запись, иначе меню читает
+    // `entry.custom` устаревшего объекта и теряет пункт сброса до ухода
+    // каретки на другую строку.
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const input = searchOf(backdrop);
+    stubSettings('ok');
+
+    pressInSearch(input, 'ArrowDown');
+    pressInSearch(input, 'F10', false, true);
+    const firstMenu = menusOf().at(-1);
+    assert.ok(firstMenu !== undefined, 'меню строки открыто');
+    const record = firstMenu
+      .querySelectorAll('.menu-item')
+      .find((item) => item.textContent === t('shortcutEditor.record'));
+    assert.ok(record !== undefined, 'в меню есть «Назначить»');
+    record!.click();
+
+    const capture = captureDialogOf();
+    pressCaptured({ key: 'u', code: 'KeyU', ctrlKey: true, shiftKey: true });
+    await settle();
+    applyCapture(capture);
+    await settle();
+
+    assert.equal(
+      rowOf(backdrop, 'panel.jump.editor').dataset['custom'],
+      'true',
+      'строка стала пользовательской',
+    );
+
+    pressInSearch(input, 'F10', false, true);
+    const menu = menusOf().at(-1);
+    assert.ok(menu !== undefined, 'Shift+F10 сразу после назначения открыл меню');
+    assert.deepEqual(
+      menuLabelsOf(menu),
+      [t('shortcutEditor.record'), t('shortcutEditor.resetRow')],
+      'меню свежей строки содержит «Сбросить» без ухода каретки',
+    );
   });
 });
 
@@ -1616,6 +1795,84 @@ describe('shortcut-editor: конфликт и перезапись (8d138bf5, f
     assert.deepEqual(blocked?.owners, ['comment.italic']);
     assert.deepEqual(blocked?.blocking, ['comment.italic']);
     assert.equal(blocked?.next, null, 'умолчание владельца перезаписью не снимается');
+  });
+
+  it('занятость по событию: формы одного нажатия блокируют друг друга в обе стороны (круг 6)', () => {
+    // Владелец в любой форме события блокирует назначение в других формах
+    // того же события — занятость считает `chordsConflict`, а не пересечение
+    // key-токенов (блокер 1 шестого круга c81342e0).
+    const pairs: ReadonlyArray<readonly [owner: string, assigned: string]> = [
+      ['Ctrl+.', 'Ctrl+Period'],
+      ['Ctrl+Period', 'Ctrl+.'],
+      ['Ctrl+.', 'Ctrl+NumpadDecimal'],
+      ['Ctrl+NumpadDecimal', 'Ctrl+.'],
+      ['Ctrl+Add', 'Ctrl+NumpadAdd'],
+      ['Ctrl+NumpadAdd', 'Ctrl+Add'],
+      ['Ctrl+;', 'Ctrl+Semicolon'],
+      ['Ctrl+Semicolon', 'Ctrl+;'],
+    ];
+    for (const [owner, assigned] of pairs) {
+      const plan = planAssignment('comment.bold', assigned, { 'comment.italic': owner });
+      assert.deepEqual(plan?.owners, ['comment.italic'], `${owner} занимает ${assigned}`);
+    }
+    // Разные физические клавиши не блокируют: общий токен «.» событие не образует.
+    const different = planAssignment('comment.bold', 'Ctrl+NumpadDecimal', {
+      'comment.italic': 'Ctrl+Period',
+    });
+    assert.deepEqual(different?.owners, [], 'Period и NumpadDecimal — разные нажатия');
+  });
+
+  it('мультисочетания: занятость по всем действующим сочетаниям владельца (круг 7)', () => {
+    // Фикстуры повторяют воспроизведения верификатора: пробы
+    // probe-editor-multichord6a/6b упали на представителе группы
+    // `chordConflicts` — группы сливаются по составу действий, и их
+    // лексикографический chord может принадлежать другому событию.
+    defineActions([
+      {
+        id: 'probe.ownerMulti',
+        titleKey: 'action.scope.global',
+        scopeTitleKey: 'action.scope.global',
+        scope: 'probe-multi-b',
+        defaultChords: ['Ctrl+B', 'Ctrl+NumpadDecimal'],
+      },
+      {
+        id: 'probe.targetMulti',
+        titleKey: 'action.scope.global',
+        scopeTitleKey: 'action.scope.global',
+        scope: 'probe-multi-b',
+        defaultChords: ['Ctrl+Period', 'Ctrl+B'],
+      },
+      {
+        id: 'probe.ownerPeriod',
+        titleKey: 'action.scope.global',
+        scopeTitleKey: 'action.scope.global',
+        scope: 'probe-multi-a',
+        defaultChords: ['Ctrl+Period'],
+      },
+      {
+        id: 'probe.targetDot',
+        titleKey: 'action.scope.global',
+        scopeTitleKey: 'action.scope.global',
+        scope: 'probe-multi-a',
+        defaultChords: ['Ctrl+B', 'Ctrl+.'],
+      },
+    ] as any);
+
+    // Кейс 6b: назначаемое сочетание — второе действующее сочетание владельца.
+    // Представитель группы (`Ctrl+B`) принадлежит другому событию — владелец
+    // не теряется: назначение занято и умолчанием не перезаписывается.
+    const ownerKept = planAssignment('probe.targetMulti', 'Ctrl+NumpadDecimal', {});
+    assert.deepEqual(ownerKept?.owners, ['probe.ownerMulti']);
+    assert.deepEqual(ownerKept?.blocking, ['probe.ownerMulti']);
+    assert.equal(ownerKept?.next, null);
+
+    // Кейс 6a: у цели второе сочетание `Ctrl+.` создаёт группу с владельцем
+    // `Ctrl+Period`, но назначаемый `Ctrl+NumpadDecimal` с ним не конфликтует —
+    // ложной блокировки свободного сочетания нет.
+    const free = planAssignment('probe.targetDot', 'Ctrl+NumpadDecimal', {});
+    assert.deepEqual(free?.owners, []);
+    assert.deepEqual(free?.blocking, []);
+    assert.deepEqual(free?.next, { 'probe.targetDot': 'Ctrl+NumpadDecimal' });
   });
 
   it('занято умолчанием другого действия — отказ в диалоге записи, без подтверждения', async () => {
@@ -1917,7 +2174,7 @@ describe('shortcut-editor: публичный вход с id действия (2
       'неизвестный id не ломает вход',
     );
     const backdrop = editorBackdrop();
-    assert.equal(rowsOf(backdrop).length, 51, 'список показан целиком');
+    assert.equal(rowsOf(backdrop).length, 56, 'список показан целиком');
     assert.equal(activeElement(), searchOf(backdrop), 'фокус в поиске, как при обычном входе');
   });
 

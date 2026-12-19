@@ -20,7 +20,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
@@ -277,6 +277,41 @@ describe('REST: multipart-загрузка вложения (92446fbc)', { skip:
       assert.equal(error.details?.['field'], 'file_path');
       assert.ok(Array.isArray(error.details?.['allowed']));
       assert.deepEqual(await listAttachments(ctx, thoughtId), []);
+    } finally {
+      await closeRestContext(ctx);
+    }
+  });
+
+  it('граница лимита: файл ровно 10 МиБ проходит multipart-загрузкой', async () => {
+    const ctx = await buildRestContext();
+    try {
+      const thoughtId = await createThought(ctx, 'Ровно 10 МиБ');
+      // Граница проверяется с двух сторон: ровно лимит — 201 (этот кейс),
+      // лимит + 1 байт — 413 (кейс ниже); «10 МиБ проходит» не выводится из
+      // отказа на «+1».
+      const data = Buffer.alloc(ATTACHMENT_FILE_MAX_BYTES);
+      for (let i = 0; i < data.length; i += 4096) data.writeUInt32LE(i, i);
+
+      const res = await postMultipart(ctx, thoughtId, [
+        {
+          name: 'file',
+          filename: 'limit.bin',
+          contentType: 'application/octet-stream',
+          data,
+        },
+      ]);
+
+      assert.equal(res.statusCode, 201, res.body);
+      const attachment = res.json().data as Record<string, unknown>;
+      assert.equal(attachment['file_size'], ATTACHMENT_FILE_MAX_BYTES);
+      const filePath = attachment['file_path'] as string;
+      assert.ok(
+        filePath.startsWith(join(ctx.dataDir, 'networks', ctx.networkId, 'attachments')),
+        `file_path должен указывать в каталог вложений сети: ${filePath}`,
+      );
+      // Серверная копия побайтно равна отправленному файлу.
+      assert.deepEqual(readFileSync(filePath), data);
+      assert.equal((await listAttachments(ctx, thoughtId)).length, 1);
     } finally {
       await closeRestContext(ctx);
     }

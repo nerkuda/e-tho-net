@@ -42,6 +42,14 @@
  * **Профиль контекста — параметр** (`ctx.profile`): он задаёт состав операндов
  * списка «Что», набор операторов и подпись целевой сущности в заголовке. Сам
  * каркас от профиля не зависит.
+ *
+ * **Фокус строк — roving** (стандарт 6136196f, задача 9ccc567b): дерево —
+ * одна остановка Tab. Каретка живёт на `.ft-item`, DOM-фокус следует за ней,
+ * внутренние контролы (поля, кнопки) и фраза диагностики выведены из
+ * Tab-обхода и достижимы после входа в строку Enter/Space. Ход по строкам и
+ * Home/End/PgUp/PgDn — правила `lib/ui/nav-core` через фасад списка
+ * (`lib/ui/list.ts`); своего разбора стрелок дерево не заводит. Команды
+ * переноса `Alt+↑/↓/←/→` не меняются.
  */
 
 import {
@@ -101,12 +109,16 @@ import {
   filterIssueForNode,
   filterIssueNodePath,
   filterIssueReason,
+  sameFilterIssues,
   type FilterIssue,
 } from './filter-diagnostics.js';
 import { VALUE_TYPE_LABELS, valueTypeIconName } from './property-list.js';
 // Подтверждение сброса собранной под-выборки при смене свойства строки: правило
 // живёт в модуле модального слоя (`lib/filter-subquery.ts`, элемент f5005daa).
 import { confirmFilterSubqueryReset } from './filter-subquery.js';
+// Панель списка монтируется в `document.body` — вне модального диалога; в
+// модальном хосте её надо взять в фокус-ловушку верхнего диалога (ошибка a08eea45).
+import { holdTopDialogFocusContainer } from './dialog.js';
 // Фасады дизайн-системы — из файлов каталога, как в соседнем `lib/filter-form.ts`:
 // barrel `lib/ui/index.ts` тянет за собой регистрацию вендора (webawesome/vaadin)
 // и не грузится в юнит-тестах и на клиентском DOM-шиме. Правила `lib/ui`
@@ -117,6 +129,7 @@ import { fieldInput, wrapClearable } from './ui/field.js';
 import { svgIcon, type IconName } from './ui/icon.js';
 import { openPopover, type PopoverHandle } from './ui/popover.js';
 import { toggleButton } from './ui/toggle.js';
+import { createListNav, type ListNavHandle } from './ui/list.js';
 import { t } from './i18n.js';
 import { captureFocusWithin } from './focus-keep.js';
 
@@ -341,8 +354,10 @@ export function filterTreeMoveNode(
  * Глубокий клон узла дерева для `Shift`-копирования (критерий 3 карточки
  * 31b228f0): у модели нет идентификаторов (адресация только путём), поэтому
  * копия — полная независимая структура. Клонируются и вложенные группы, и
- * значения листьев (скаляры/списки/токены/под-выборки), и снапшоты подписей:
- * изменение копии не меняет оригинал (и наоборот).
+ * значения листьев (скаляры/списки/токены/под-выборки), снапшоты подписей и
+ * набор типов связей «в иерархии»: изменение копии не меняет оригинал (и
+ * наоборот; поле `link_types` необязательное — копирование проверяет тест,
+ * задача 98d81a46).
  */
 export function filterTreeCloneNode(node: FilterTreeNode): FilterTreeNode {
   if (node.kind === 'group') {
@@ -355,6 +370,9 @@ export function filterTreeCloneNode(node: FilterTreeNode): FilterTreeNode {
     value: cloneFilterTreeValue(node.value),
     ...(node.labels !== undefined ? { labels: cloneFilterTreeLabels(node.labels) } : {}),
     ...(node.mode !== undefined ? { mode: node.mode } : {}),
+    ...(node.link_types !== undefined
+      ? { link_types: cloneFilterAstLinkTypes(node.link_types) }
+      : {}),
   };
   return clone;
 }
@@ -404,6 +422,12 @@ function cloneFilterTreeLabels(labels: NonNullable<FilterTreeLeaf['labels']>): N
     ...labels,
     ...(labels.values !== undefined ? { values: { ...labels.values } } : {}),
   };
+}
+
+/** Клон набора типов связей: массив ids — новый (копия не делит модель). */
+function cloneFilterAstLinkTypes(linkTypes: NonNullable<FilterTreeLeaf['link_types']>): NonNullable<FilterTreeLeaf['link_types']> {
+  if ('all' in linkTypes) return { all: true };
+  return { type_ids: [...linkTypes.type_ids], include_untyped: linkTypes.include_untyped };
 }
 
 // ---------------------------------------------------------------------------
@@ -1307,6 +1331,14 @@ export interface FilterTreeHandle {
   /** Перерисовать дерево из модели (после правок хоста). */
   rerender: () => void;
   /**
+   * Перекрасить ТОЛЬКО диагностику по существующим строкам (ошибка 2cf05666):
+   * записи перечитываются (`ctx.issues`), классы строк и строки причин
+   * обновляются точечно — DOM строк, полей ввода и чипов НЕ заменяется, фокус
+   * и открытая выпадашка живого поиска сохраняются. Полная перерисовка
+   * (`rerender`) остаётся для структурных правок модели.
+   */
+  refreshDiagnostics: () => void;
+  /**
    * Перевести фокус в строку с диагностикой по её адресу (тот же переход, что у
    * кнопки «исправить» в строке) — общая точка для сообщения о запрете в футере
    * (требования 0fd1dc5d, 44d61c8a). Адрес не отрисован (нет записи/строка
@@ -1601,13 +1633,15 @@ const FILTER_VALUE_MODE_HOOK = 'fv-mode';
 /**
  * Операнд с ЕДИНСТВЕННЫМ структурным режимом обхода под иерархическим
  * оператором: типы мысли/связи (уточнение требования aa7a2aea, ошибка f4e99090
- * п.3), «Мысль» и «Цели записи» (обход только по структурным потомкам, задача
- * a577875b; «Цели» зеркалят «Мысль» — ошибка 609deba0 п.1). Для таких листьев
- * переключатель режимов не рисуется и режим в модели не выставляется.
+ * п.3). «Мысль» и «Цели записи» с задачи 98d81a46 режим ВЫБИРАЮТ: третий режим
+ * допустим у всех операндов серверного набора `HIERARCHY_MODE_OPERANDS`
+ * (ADR 421dc47d п.13), прежнее структурное ограничение a577875b снято. Для
+ * таких листьев переключатель режимов не рисуется и режим в модели не
+ * выставляется.
  */
 function isStructuralOnlyHierarchyOperand(leaf: FilterTreeLeaf): boolean {
   const kind = leaf.entity.kind;
-  if (kind !== 'type' && kind !== 'link_type' && kind !== 'id' && kind !== 'targets') return false;
+  if (kind !== 'type' && kind !== 'link_type') return false;
   return leaf.operator === 'in_hierarchy' || leaf.operator === 'not_in_hierarchy';
 }
 
@@ -1949,6 +1983,100 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
     { handleSelector: `.${FILTER_TREE_CONNECTOR_CLASS}` },
   );
 
+  // -----------------------------------------------------------------------
+  // Фокус строк: одна остановка Tab (стандарт 6136196f, задача 9ccc567b)
+  // -----------------------------------------------------------------------
+
+  /** Строки ЭТОГО дерева в порядке DOM (вложенные деревья не входят). */
+  const rovingItems = (): HTMLElement[] =>
+    (Array.from(root.querySelectorAll(`.${FILTER_TREE_ITEM_CLASS}`)) as HTMLElement[]).filter(
+      (item) => closestFilterTreeRoot(item) === root,
+    );
+
+  /** Живая строка по ключу пути; `null` — строки уже нет в DOM. */
+  const rovingItemByKey = (key: string | null): HTMLElement | null =>
+    key === null ? null : (rovingItems().find((item) => item.dataset['path'] === key) ?? null);
+
+  /** Ближайшая строка-предок элемента, принадлежащая этому дереву. */
+  const rovingItemOf = (node: Element | null): HTMLElement | null => {
+    const item = closestElementWithClass(node, FILTER_TREE_ITEM_CLASS);
+    return item !== null && closestFilterTreeRoot(item) === root ? item : null;
+  };
+
+  /**
+   * Фокусируемые контролы ОДНОЙ строки в порядке DOM (контролы вложенных
+   * строк не входят): первый — точка входа Enter, остальные — ход Tab внутри
+   * строки до её конца.
+   */
+  const rowFocusables = (item: HTMLElement): HTMLElement[] => {
+    const nodes = Array.from(
+      item.querySelectorAll(
+        'a[href], button, input, select, textarea, [contenteditable="true"], [tabindex]',
+      ),
+    ) as HTMLElement[];
+    return nodes.filter((node) => {
+      if (node.classList?.contains(FILTER_TREE_ITEM_CLASS) === true) return false;
+      if ((node as HTMLButtonElement).disabled === true) return false;
+      return closestElementWithClass(node, FILTER_TREE_ITEM_CLASS) === item;
+    });
+  };
+
+  /** Подсветить каретку: `is-current` на строке (фокус может быть в контроле). */
+  const highlightRovingRow = (entry: HTMLElement | null): void => {
+    const key = entry?.dataset['path'] ?? null;
+    for (const item of rovingItems()) {
+      if (key !== null && item.dataset['path'] === key) item.classList?.add?.('is-current');
+      else item.classList?.remove?.('is-current');
+    }
+  };
+
+  /**
+   * Фасад списка ведёт roving дерева: строки — сущности в порядке DOM, ключ —
+   * путь модели. Заданный `targetOf` включает режим «одна остановка Tab»:
+   * `tabindex` строк пересогласует фасад, внутренние фокусируемые получают
+   * `-1` (стандарт 6136196f). Enter/Space на строке — вход в неё (первый
+   * контрол строки), Tab из контрола идёт по контролам этой же строки.
+   */
+  let rowList: ListNavHandle<HTMLElement> | null = null;
+  rowList = createListNav<HTMLElement>(root, {
+    entries: rovingItems,
+    tokenOf: (entry) => entry.dataset['path'] ?? '',
+    elementOf: (entry) => rovingItemByKey(entry.dataset['path'] ?? null),
+    targetOf: (entry) => rovingItemByKey(entry.dataset['path'] ?? null),
+    applyHighlight: highlightRovingRow,
+    onActivate: (entry) => {
+      // Правка условия достижима с клавиатуры (стандарт b0be323e, ревизия
+      // 2026-12-09): Enter/Space на строке переводит фокус в первый
+      // фокусируемый контрол строки. Фраза диагностики — последний контрол:
+      // достигается ходом Tab из вошедшей строки.
+      const item = rovingItemByKey(entry.dataset['path'] ?? null);
+      if (item !== null) rowFocusables(item)[0]?.focus?.();
+    },
+    onClick: (target) => {
+      const clicked = rovingItemOf(target);
+      // Перерисовка могла заменить узел (клик по «свернуть»): каретка — по ключу.
+      const live = clicked === null ? null : rovingItemByKey(clicked.dataset['path'] ?? null);
+      if (live !== null) rowList?.setCurrent(live, { activate: true });
+    },
+    onKey: (key, event) => {
+      // Tab из КОНТРОЛА строки идёт по контролам этой же строки (включая фразу
+      // диагностики) и только с последнего покидает дерево: одна остановка Tab
+      // на контейнер сохраняется, правка условия и переход по фразе достижимы.
+      if (key !== 'Tab') return false;
+      const target = (event.target ?? null) as HTMLElement | null;
+      const item = rovingItemOf(target);
+      if (item === null || item === target) return false;
+      const focusables = rowFocusables(item);
+      const index = focusables.indexOf(target as HTMLElement);
+      if (index < 0) return false;
+      const next = focusables[index + (event.shiftKey === true ? -1 : 1)];
+      if (next === undefined) return false;
+      event.preventDefault?.();
+      next.focus?.();
+      return true;
+    },
+  });
+
   /** Записи диагностики — перечитываются на каждой отрисовке дерева. */
   let issueMap: FilterIssue[] = [];
   /**
@@ -1976,7 +2104,10 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
     const text = span(filterIssueReason(issue), 'ft-issue__text');
     // Клик по тексту причины = переход к строке (доступная автоправка), и тот же
     // переход доступен с клавиатуры (требование b0be323e, задача edf978c4):
-    // фраза — точка Tab, Enter и Space исполняют то же, что клик. Обработчик
+    // фраза — контрол roving-строки. Отдельной остановкой Tab она не служит
+    // (стандарт 6136196f, ревизия 2026-12-09): Tab-стоп у строки один, фраза
+    // достигается после входа в строку (Enter) ходом Tab по её контролам;
+    // Enter и Space на самой фразе исполняют то же, что клик. Обработчик
     // привязан к самому элементу (категория «element» сторожа
     // `guard-keymap-single-point`), глобальных keydown-перехватов нет.
     text.classList.add('ft-issue__text--action');
@@ -1985,7 +2116,8 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
       focus();
       ctx.onFixPath?.(issue.path);
     };
-    text.tabIndex = 0;
+    text.tabIndex = -1;
+    text.setAttribute('tabindex', '-1');
     text.setAttribute('role', 'button');
     text.addEventListener('click', activate);
     text.addEventListener('keydown', (event) => {
@@ -2046,19 +2178,126 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
     const title = ctx.title ?? filterTreeTitle(ctx.profile);
     root.append(el('div', 'ft-title', title));
     root.append(renderGroup([], 0));
+    // Согласовать Tab-стопы roving-строк с кареткой — ДО восстановления каретки
+    // (стандарт 6136196f): при взведённой навигации `refresh` переводит фокус на
+    // саму СТРОКУ (roving-стоп). Если он идёт после `restoreFocus`, фокус с
+    // контрола строки теряется: после выбора в списке «Что» каретка уезжала на
+    // строку, и Tab покидал её вместо обхода контролов строки (ошибка a08eea45).
+    rowList?.refresh();
     restoreFocus?.();
     restoreChipsInputFocus(focusPath);
     // Клавиатурный перенос: вернуть фокус строке на её новом месте.
     if (pendingItemFocusPath !== null) {
       const key = pendingItemFocusPath;
       pendingItemFocusPath = null;
-      const target = (Array.from(
-        root.querySelectorAll(`.${FILTER_TREE_ITEM_CLASS}`),
-      ) as HTMLElement[]).find((node) => node.dataset['path'] === key);
-      target?.focus?.();
+      const target = rovingItemByKey(key);
+      if (target !== null) {
+        // Каретка фасада переезжает вместе со строкой: путь модели сменился,
+        // прежний ключ указывал бы на соседа, занявшего старый индекс.
+        rowList?.setCurrent(target, { activate: true });
+        target.focus?.();
+      }
     }
     // Перепривязать ручки И/ИЛИ к новым `.ft-item` после полной перерисовки.
     dragTree.refresh();
+  };
+
+  /**
+   * Исходный Tab-стоп узла до подавления диагностикой (ошибка 2cf05666).
+   * Строка/группа с записью получает `tabindex=-1`; при снятии записи узел
+   * обязан вернуть прежнее состояние, иначе теряет остановку Tab. Запись
+   * хранится с момента ПЕРВОГО подавления, чтобы повторные refresh с записью
+   * не затирали исходное значение.
+   */
+  const suppressedTabStops = new WeakMap<HTMLElement, { had: boolean; value: number }>();
+
+  /**
+   * Перекрасить диагностику ОДНОГО узла (строки/группы) по актуальному
+   * `issueMap`: снять прежнюю запись (класс, `data-severity`, строку причины,
+   * адрес перехода) и поставить новую. DOM самого узла и его контролов не
+   * заменяется — фокус и открытая выпадашка живут.
+   */
+  const repaintNodeDiagnostics = (
+    node: HTMLElement,
+    path: FilterTreePath,
+    previous: readonly FilterIssue[],
+  ): void => {
+    const nodePath = filterIssueNodePath(path);
+    const before = filterIssueForNode(previous, nodePath);
+    const after = filterIssueForNode(issueMap, nodePath);
+    if (sameFilterIssues(before === null ? [] : [before], after === null ? [] : [after])) {
+      return;
+    }
+    // Адрес перехода «исправить» мог смениться/исчезнуть — старую запись
+    // снимаем, чтобы клик по фразе не вёл в никуда.
+    if (before !== null) fixers.delete(before.path);
+    node.classList.remove('ft-node--error', 'ft-node--warning');
+    delete node.dataset['severity'];
+    // Строка причины принадлежит ЭТОМУ узлу: у группы `querySelector` нашёл бы
+    // и строку вложенного условия, поэтому снимаем только прямого ребёнка.
+    const ownLine = Array.from(node.children).find((child) =>
+      child.classList.contains(FILTER_TREE_ISSUE_CLASS),
+    );
+    ownLine?.remove();
+    const issue = applyIssue(node, path);
+    if (issue === null) {
+      // Запись снята — вернуть узлу исходный Tab-стоп (ошибка 2cf05666):
+      // `tabindex=-1`, поставленный диагностикой, иначе остаётся навсегда.
+      const saved = suppressedTabStops.get(node);
+      if (saved !== undefined) {
+        node.tabIndex = saved.value;
+        // Атрибута не было — не заводим его и при восстановлении (в реальном
+        // DOM без атрибута узел не Tab-стоп; в DOM-шиме значение — `saved.value`).
+        if (!saved.had) node.removeAttribute('tabindex');
+        suppressedTabStops.delete(node);
+      }
+      return;
+    }
+    if (!suppressedTabStops.has(node)) {
+      suppressedTabStops.set(node, { had: node.hasAttribute('tabindex'), value: node.tabIndex });
+    }
+    node.tabIndex = -1;
+    node.append(
+      buildIssueLine(issue, () => {
+        node.scrollIntoView();
+        node.focus();
+      }),
+    );
+  };
+
+  /**
+   * Перекрасить диагностику ВСЕГО дерева без пересборки (ошибка 2cf05666):
+   * realtime-ответ обновляет серверные записи, но строки, поля ввода и чипы
+   * остаются теми же узлами. Обходятся существующие `.ft-row` и `.ft-group`;
+   * адреса, которых больше нет, уходят из карты переходов.
+   */
+  const refreshDiagnostics = (): void => {
+    const restoreFocus = captureFocusWithin(root);
+    const previous = issueMap;
+    issueMap = [...(ctx.issues?.() ?? [])];
+    const nodes = Array.from(
+      root.querySelectorAll(`.${FILTER_TREE_ROW_CLASS}, .${FILTER_TREE_GROUP_CLASS}`),
+    ) as HTMLElement[];
+    for (const node of nodes) {
+      const key = node.dataset['path'];
+      if (key === undefined) continue;
+      const path = key === '' ? [] : key.split('.').map((part) => Number(part));
+      repaintNodeDiagnostics(node, path, previous);
+    }
+    // Снятая запись не должна остаться адресом перехода «исправить».
+    for (const path of [...fixers.keys()]) {
+      if (!issueMap.some((issue) => issue.path === path)) fixers.delete(path);
+    }
+    // Если снятая строка причины всё-таки держала каретку — вернуть её в дерево
+    // (обычно фокус стоит на строке/поле, и восстановление не требуется).
+    const active = (globalThis as { document?: { activeElement?: unknown } }).document
+      ?.activeElement as Node | null | undefined;
+    if (
+      restoreFocus !== null &&
+      (active === null || active === undefined || !root.contains(active))
+    ) {
+      restoreFocus();
+    }
   };
 
   /**
@@ -2070,31 +2309,12 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
    * Записи перечитываются, как в {@link render}, меняется только эта строка.
    */
   const refreshRowDiagnostics = (path: FilterTreePath): void => {
-    const nodePath = filterIssueNodePath(path);
-    const previous = filterIssueForNode(issueMap, nodePath);
+    const previous = issueMap;
     issueMap = [...(ctx.issues?.() ?? [])];
     const rows = Array.from(root.querySelectorAll(`.${FILTER_TREE_ROW_CLASS}`)) as HTMLElement[];
     const row = rows.find((node) => node.dataset['path'] === filterTreePathKey(path));
     if (row === undefined) return;
-    const next = filterIssueForNode(issueMap, nodePath);
-    // Адрес перехода «исправить» мог смениться (запись появилась/ушла) — старую
-    // запись футера снимаем, чтобы клик по фразе не вёл в никуда.
-    if (previous !== null && (next === null || next.path !== previous.path)) {
-      fixers.delete(previous.path);
-    }
-    row.classList.remove('ft-node--error', 'ft-node--warning');
-    delete row.dataset['severity'];
-    row.querySelector(`.${FILTER_TREE_ISSUE_CLASS}`)?.remove();
-    const issue = applyIssue(row, path);
-    if (issue !== null) {
-      row.tabIndex = -1;
-      row.append(
-        buildIssueLine(issue, () => {
-          row.scrollIntoView();
-          row.focus();
-        }),
-      );
-    }
+    repaintNodeDiagnostics(row, path, previous);
   };
 
   /**
@@ -2267,8 +2487,10 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
         const item = div(FILTER_TREE_ITEM_CLASS);
         item.dataset['path'] = filterTreePathKey(childPath);
         item.dataset['kind'] = child.kind;
-        // Строка достижима фокусом: без мыши условие/группу переносят команды
-        // Alt+↑/↓/←/→ (критерий доступности 7, сторож обнаружимости).
+        // Строка — каретка дерева и его Tab-стоп (стандарт 6136196f): roving-синк
+        // фасада списка (`rowList`) оставляет `0` ровно на одной строке, а без
+        // мыши условие/группу переносят команды Alt+↑/↓/←/→ (критерий
+        // доступности 7, сторож обнаружимости).
         item.tabIndex = 0;
         item.setAttribute('tabindex', '0');
         item.setAttribute('aria-label', child.kind === 'group' ? t('filterTree.groupConditions') : t('filterTree.conditionView'));
@@ -2471,11 +2693,11 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
         : buildValuePlaceholder(leaf),
     );
     // У операндов с единственным структурным режимом обхода «в иерархии» (типы
-    // мысли/связи — п.3 ошибки f4e99090; «Мысль» и «Цели записи» — задача
-    // a577875b, ошибка 609deba0 п.1) переключатель режимов в ячейке не рисуется
-    // и режим в модели не выставляется. Ячейку собирает `lib/filter-value.ts`
-    // правилом `hierarchyOp && !structuralOnlyHierarchy`; здесь — страховка от
-    // сохранённого режима у такого листа.
+    // мысли/связи — п.3 ошибки f4e99090) переключатель режимов в ячейке не
+    // рисуется и режим в модели не выставляется. «Мысль» и «Цели записи» режим
+    // выбирают (задача 98d81a46, ADR 421dc47d п.13) — их каркас не трогает.
+    // Ячейку собирает `lib/filter-value.ts` правилом `filterHierarchyModeApplicable`;
+    // здесь — страховка от сохранённого режима у листа без режимов.
     if (isStructuralOnlyHierarchyOperand(leaf)) {
       delete leaf.mode;
       valueBox.querySelector(`.${FILTER_VALUE_MODE_HOOK}`)?.remove();
@@ -2542,6 +2764,9 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
     filterTreeKeyRouters.delete(root);
     // Снимает и собственный контекст `ui-drag-tree-N` (реестр `lib/keymap`).
     dragTree.destroy();
+    // Roving-каретка: снять контекст клавиатуры списка и шов F2.
+    rowList?.destroy();
+    rowList = null;
     undefineKeyContext(keyContextId);
   };
 
@@ -2549,6 +2774,7 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
   return {
     root,
     rerender: render,
+    refreshDiagnostics,
     focusIssue: (path: string): void => fixers.get(path)?.(),
     destroy,
   };
@@ -2953,10 +3179,17 @@ export function buildChoiceMenuBody(
  */
 export function openChoiceMenu(anchor: HTMLElement, opts: FilterTreeChoiceOptions): void {
   let popover: PopoverHandle | null = null;
+  /** Снятие панели с контейнеров фокус-ловушки верхнего диалога. */
+  let releaseDialogFocus: (() => void) | null = null;
   const built = buildChoiceMenuBody({
     ...opts,
     onPick: (key) => {
       popover?.close();
+      // Фокус — на якорь ДО выбора (ошибка a08eea45): `onPick` перерисовывает
+      // строку/дерево, а перерисовка сохраняет каретку внутри себя
+      // (`captureFocusWithin`) — так фокус остаётся на кнопке-ячейке новой
+      // строки, и Tab продолжает обход контролов диалога, а не уходит на строку.
+      anchor.focus();
       opts.onPick(key, () => popover?.close());
     },
   });
@@ -2964,8 +3197,19 @@ export function openChoiceMenu(anchor: HTMLElement, opts: FilterTreeChoiceOption
     anchor: { element: anchor },
     content: { title: opts.title, body: built.root, maxHeightPx: 360 },
     extraClass: 'ft-choice-popover',
+    // Панель закрыта (выбор, Esc, клик вне, закрытие диалога) — снимаем hold;
+    // без диалога снятие — no-op.
+    onClose: () => {
+      releaseDialogFocus?.();
+      releaseDialogFocus = null;
+    },
   });
   popover.element.dataset['ft'] = opts.title;
+  // Панель в `document.body` вне `.dialog-box`. В модальном хосте фокус-ловушка
+  // верхнего диалога возвращала фокус из поля поиска на кнопку-якорь — набрать
+  // текст было нельзя (ошибка a08eea45). В панельных хостах диалога нет, hold —
+  // no-op. Берём ДО автофокуса: фокус поля поиска должен попасть в ловушку.
+  releaseDialogFocus = holdTopDialogFocusContainer(popover.element);
   // Автофокус поля живого поиска — ПОСЛЕ монтирования панели (блокер п.14):
   // на не подключённом к DOM узле focus() игнорируется браузером.
   built.focusSearch();

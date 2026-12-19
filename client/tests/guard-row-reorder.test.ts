@@ -65,6 +65,10 @@ const DND_ALLOW = new Set([
   'screens/tabs/tabs.ts',
   // Клик вне панели поиска (pointerdown — закрытие, не drag).
   'search/search.ts',
+  // Кнопка-воронка в строке поиска (задача 4c1d1fa6, ADR d5430278):
+  // pointerup при видимой панели результатов закрывает её и подавляет
+  // следующий click — закрывающий клик, не перестановка строк.
+  'canvas/link-filter-dialog.ts',
   // Зоны приёма файлов/мыслей и drop текста в редактор — не переупорядочивание строк.
   'canvas/add-dialog.ts',
   'editor/attachments.ts',
@@ -105,11 +109,11 @@ const DND_SIGNAL =
   /\bdraggable\s*=|['"](?:dragstart|dragenter|dragover|dragleave|dragend|drop)['"]|addEventListener\??\.?\(\s*['"](?:pointerdown|pointermove|pointerup|pointercancel|lostpointercapture|mousedown|mousemove|mouseup)['"]|(?:\.|\b)on(?:pointerdown|pointermove|pointerup|pointercancel|lostpointercapture|mousedown|mousemove|mouseup|dragstart|dragenter|dragover|dragleave|dragend|drop)\s*=/;
 
 /**
- * Собственный разбор Alt+↑/↓ или использование действий перестановки вне
- * общего ядра и фасада.
+ * Собственный разбор Alt-стрелок перестановки (в списках — ↑/↓, на карте —
+ * ←/→) или использование действий перестановки вне общего ядра и фасада.
  */
 const ALT_REORDER_SIGNAL =
-  /Alt\+Arrow(?:Up|Down)|['"](?:moveUp|moveDown)['"]|isReorderAction\s*\(|(?:altKey[\s\S]{0,120}Arrow(?:Up|Down)|Arrow(?:Up|Down)[\s\S]{0,120}altKey)/;
+  /Alt\+Arrow(?:Up|Down|Left|Right)|['"](?:moveUp|moveDown)['"]|isReorderAction\s*\(|(?:altKey[\s\S]{0,120}Arrow(?:Up|Down|Left|Right)|Arrow(?:Up|Down|Left|Right)[\s\S]{0,120}altKey)/;
 
 /** Ядро и узаконенные потребители Alt-перестановки. */
 const ALT_ALLOW = new Set([
@@ -138,8 +142,9 @@ const RULES: GuardRule[] = [
   {
     name: 'no-own-alt-reorder',
     description:
-      'Alt+↑/↓ разбирается общим ядром `lib/ui/nav-core.ts`; собственные ' +
-      'Alt-обработчики переупорядочивания вне `row-reorder`/ядра запрещены.',
+      'Alt-стрелки перестановки (Alt+↑/↓ в списках, Alt+←/→ на карте) разбираются ' +
+      'общим ядром `lib/ui/nav-core.ts`; собственные Alt-обработчики ' +
+      'переупорядочивания вне `row-reorder`/ядра запрещены.',
     pattern: ALT_REORDER_SIGNAL,
     allow: (rel, line) => isComment(line) || ALT_ALLOW.has(rel),
   },
@@ -159,7 +164,7 @@ describe('guard: единственный канал row-reorder (223f7d50)', ()
       /addEventListener\??\.?\(\s*['"](?:pointer|keydown)/,
       'своих pointer/keydown-обработчиков у компоненты нет',
     );
-    assert.doesNotMatch(source, /['"]Alt\+Arrow(?:Up|Down)['"]/, 'Alt-разбор не дублируется');
+    assert.doesNotMatch(source, /['"]Alt\+Arrow(?:Up|Down|Left|Right)['"]/, 'Alt-разбор не дублируется');
   });
 
   it('демо-стенд поставлен вместе с задачей (список-прототип, не потребители)', () => {
@@ -224,6 +229,16 @@ describe('guard: единственный канал row-reorder (223f7d50)', ()
         {
           rel: 'screens/new-type-manager.ts',
           source: "if (event.altKey && event.key === 'ArrowUp') move();\n",
+          rule: 'no-own-alt-reorder',
+        },
+        {
+          rel: 'canvas/new-zone-nav.ts',
+          source: "const chord = 'Alt+ArrowLeft';\n",
+          rule: 'no-own-alt-reorder',
+        },
+        {
+          rel: 'canvas/new-zone-nav.ts',
+          source: "if (event.altKey && event.key === 'ArrowRight') move();\n",
           rule: 'no-own-alt-reorder',
         },
       ];

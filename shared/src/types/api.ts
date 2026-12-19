@@ -171,7 +171,7 @@ export interface ExportEtnxOptions {
   /** Include `thought_types` and `link_types` in `manifest.json`. Default: true. */
   include_types?: boolean;
   /** Include binary attachments inside `attachments/` (and their rows in
-   *  `manifest.attachments`). Default: true. */
+   *  `manifest.attachments`). Default: false (требование 55010a4c). */
   include_attachments?: boolean;
   /** Include chronological comments and their `comment_targets`. Default: true. */
   include_chronology?: boolean;
@@ -259,9 +259,51 @@ export interface ImportSummary {
   thoughts_reused: number;
   /** Мысли, пропущенные политикой `collision_policy: 'skip'` (0.8.3, ошибка ebe93450). */
   thoughts_skipped?: number;
+  /**
+   * Рёбра манифеста, чей id в сети-приёмнике занят другим живым ребром
+   * (несовпадение `(source, target, type)` после remap): данные такого ребра
+   * — постоянный комментарий, значения свойств, вложения — не привязаны
+   * (ошибка 9be614c4). При `collision_policy: 'fail'` импорт отвергается
+   * `VALIDATION_ERROR` с `details.link_conflicts`.
+   */
+  link_collisions?: number;
+  /**
+   * Рёбра манифеста, не созданные, потому что в сети-приёмнике уже есть
+   * живая связь с той же тройкой `(source, target, type)` под другим id
+   * (UNIQUE тройки): данные такого ребра — постоянный комментарий, значения
+   * свойств, вложения — не привязаны к существующему ребру, потеря видна по
+   * счётчику и предупреждению журнала (ошибка 9be614c4). Политика
+   * переиспользования чужого ребра — отдельный вопрос заказчику.
+   */
+  link_duplicates?: number;
+  /**
+   * Рёбра манифеста, не созданные, потому что их id в сети-приёмнике занят
+   * надгробием (`deleted = 1`) в слое, куда пишет импорт (основа — `insertLink`
+   * пишет физически туда): `links_v` строку не показывает, но
+   * `UNIQUE (id, layer_id)` не даёт вставить ребро. Ветка неудачной вставки
+   * читает тот же слой (основу), что и пишет, — контекст сессии на неё не
+   * влияет (доработка 12г). Ребро из надгробия не восстанавливается (политика
+   * импорта — вопрос заказчику), данные такого ребра — постоянный комментарий,
+   * значения свойств, вложения — не привязаны; пропуск виден по счётчику и
+   * предупреждению журнала `{link}` (ошибка 9be614c4, доработки 12в/12г).
+   * При `collision_policy: 'fail'` импорт отвергается `VALIDATION_ERROR` с
+   * `details.link_tombstones`.
+   */
+  link_tombstones?: number;
   links_created: number;
   permanent_comments_updated: number;
   chronological_comments_added: number;
+  /**
+   * Хронологические записи манифеста, не перенесённые, потому что импорт не
+   * создаёт строк хронологии с владельцем-связью (спецификация f009d46e:
+   * «Хроника остаётся у мыслей»): среди резолвнувшихся целей записи нет ни
+   * одной мысли, либо первичный владелец в манифесте — связь. Запись не
+   * переносится, пропуск виден по счётчику и предупреждению журнала (ошибка
+   * 07f44e0b, доработка 12г). Отключение среза пользователем
+   * (`include_chronology: false`) сюда не входит — это отдельное
+   * информационное сообщение журнала.
+   */
+  chronological_comments_skipped?: number;
   property_values_set: number;
   attachments_imported: number;
   /**
@@ -277,6 +319,14 @@ export interface ImportSummary {
   shelves_created?: number;
   /** Полки, обновлённые импортом по совпадению `id`. */
   shelves_updated?: number;
+  /**
+   * Элементы `publication_order`, чей узел-ребро не подтверждён картой
+   * подтверждённых рёбер (ребро не создано: коллизия id или дубль тройки) и
+   * потому пропущен — элемент не лёг на живое ребро с тем же id (ошибка
+   * 9be614c4). При `collision_policy: 'fail'` импорт отвергается
+   * `VALIDATION_ERROR` с `details.publication_order`.
+   */
+  publication_order_skipped?: number;
   /** Manifest version echoed back for the caller to log. */
   manifest_version: string;
 }

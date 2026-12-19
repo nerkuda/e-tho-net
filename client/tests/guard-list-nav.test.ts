@@ -24,7 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { listSourceFiles } from './guard-helpers.js';
+import { listSourceFiles, stripSourceComments } from './guard-helpers.js';
 
 const RENDERER = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 
@@ -114,6 +114,30 @@ const SEARCH_LIST_CONSUMERS = [
 const SEARCH_LIST_DEBT: ReadonlyMap<string, { error: string; reason: string }> = new Map();
 
 /**
+ * Поле поиска, принадлежащее ДРУГОМУ компоненту файла: исключение — не файл, а
+ * конкретное объявление поля (замечание верификатора круга 2). Перед проверкой
+ * признака `SEARCH_FIELD_MARKER` эти фрагменты вырезаются из исходника, поэтому
+ * новое поле поиска в том же файле снова даёт нарушение. `lib/filter-tree.ts`
+ * объявляет `createListNav` для roving-строк дерева (у строк поиска нет), а
+ * единственное поле поиска — `ft-choice__search` внутри общего меню выбора
+ * `openChoiceMenu`: клавиатуру меню (включая ↑/↓ из его поиска) ведёт
+ * собственный контейнер меню (исключение `NON_LIST_NAV_ALLOW` выше).
+ */
+const SEARCH_FIELDS_OUTSIDE_LIST: ReadonlyMap<
+  string,
+  { snippets: readonly string[]; reason: string }
+> = new Map([
+  [
+    'lib/filter-tree.ts',
+    {
+      snippets: ["extraClass: 'ft-choice__search'"],
+      reason:
+        'поле поиска принадлежит меню выбора openChoiceMenu, а не roving-списку строк дерева',
+    },
+  ],
+]);
+
+/**
  * Признаки спискового компонента в исходнике. `attachLibraryNav` — адаптер
  * библиотеки «Публикаций»: список живёт в `library-nav.ts`, экран подключает
  * его дескриптором (ошибка be095da7), поэтому это тоже списковый фасад.
@@ -128,8 +152,13 @@ const SEARCH_FIELD_MARKER =
 function isMissingSearchNav(rel: string, source: string): boolean {
   if (SEARCH_LIST_DEBT.has(rel)) return false;
   if (!LIST_MARKERS.some((marker) => marker.test(source))) return false;
-  if (!SEARCH_FIELD_MARKER.test(source)) return false;
-  return !/bindSearchNav\(/.test(source);
+  let ownSource = source;
+  const outside = SEARCH_FIELDS_OUTSIDE_LIST.get(rel);
+  if (outside !== undefined) {
+    for (const snippet of outside.snippets) ownSource = ownSource.split(snippet).join('');
+  }
+  if (!SEARCH_FIELD_MARKER.test(ownSource)) return false;
+  return !/bindSearchNav\(/.test(ownSource);
 }
 
 /** Найти списки с поиском без моста в каталоге (рекурсивно). */
@@ -308,6 +337,25 @@ describe('guard: поле поиска списка ведёт навигаци�
         'utf8',
       );
       assert.deepEqual(findMissingSearchNav(dir), ['fresh/new-dialog.ts']);
+      // Исключение: поле поиска принадлежит меню выбора, а не списку файла.
+      const menuField =
+        "const input = fieldInput({ extraClass: 'ft-choice__search' });\n" +
+        'const rows = createListNav<Row>(root, adapter);\n';
+      assert.equal(
+        isMissingSearchNav('lib/filter-tree.ts', menuField),
+        false,
+        'исключение по конкретному полю снимает ложное срабатывание ' +
+          'фильтр-дерева (поиск — у меню выбора, не у roving-списка строк)',
+      );
+      // Исключение не на весь файл: новое поле поиска в нём — нарушение.
+      assert.equal(
+        isMissingSearchNav(
+          'lib/filter-tree.ts',
+          menuField + "const own = fieldInput({ extraClass: 'ft-own-search' });\n",
+        ),
+        true,
+        'второе поле поиска в том же файле не прикрыто исключением по openChoiceMenu',
+      );
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -364,6 +412,106 @@ describe('guard: перечень списков требования cfcafe9c (
         `${surface.note} (${surface.rel}): стрелки — только через ядро ` +
           '(lib/ui/nav-core), свой разбор клавиш запрещён.',
       );
+    }
+  });
+});
+
+/**
+ * Запреты ADR 53c47ec6 (работа 0d842b67): пробел — только отдельная запись
+ * реестра, режим `roving: false` в фасад списка не возвращается.
+ *
+ * Держатели запрета — этот сторож: мутации «Space в умолчание list.activate» и
+ * «вернуть roving: false в list.ts» обязаны краснеть. Соседний тест
+ * `type-manager-row-reorder` держит только таблицу привязок — фасадный флаг он
+ * не видит (замечание верификатора к сдаче 0d842b67).
+ */
+const ACTION_REGISTRY_SOURCE = read('lib', 'action-registry.ts');
+const LIST_CODE = stripSourceComments(read('lib', 'ui', 'list.ts'));
+
+/** Строка объявления записи реестра по id: `['list.activate', ...]`. */
+function actionRecordLine(source: string, id: string): string {
+  const pattern = new RegExp(`\\[\\s*'${id.replace(/[.$]/g, '\\$&')}'\\s*,`);
+  const line = source.split('\n').find((candidate) => pattern.test(candidate));
+  assert.ok(line !== undefined, `в реестре есть запись ${id}`);
+  return line;
+}
+
+/** Файлы renderer с возвращённым режимом `roving: false` (комментарии не в счёт). */
+function findRovingFalse(rootDir: string): string[] {
+  const out: string[] = [];
+  for (const file of listSourceFiles(rootDir, { extensions: ['.ts'] })) {
+    const rel = path.relative(rootDir, file).replace(/\\/g, '/');
+    if (/roving\s*:\s*false/.test(stripSourceComments(fs.readFileSync(file, 'utf8')))) {
+      out.push(rel);
+    }
+  }
+  return out.sort();
+}
+
+describe('guard: запреты ADR 53c47ec6 (работа 0d842b67)', () => {
+  it('пробел не входит в умолчание list.activate — только в list.activate.space', () => {
+    const activate = actionRecordLine(ACTION_REGISTRY_SOURCE, 'list.activate');
+    assert.doesNotMatch(
+      activate,
+      /'Space'/,
+      'Space в умолчании list.activate: пробел получат и не-roving-списки, а ' +
+        'перенастроить его отдельно от Enter будет нельзя (ADR 53c47ec6).',
+    );
+    const space = actionRecordLine(ACTION_REGISTRY_SOURCE, 'list.activate.space');
+    assert.match(
+      space,
+      /'Space'/,
+      'запись list.activate.space обязана существовать с умолчанием Space (ADR 53c47ec6).',
+    );
+  });
+
+  it('режим roving: false в фасад списка не возвращён', () => {
+    assert.doesNotMatch(
+      LIST_CODE,
+      /roving\s*\?\s*:/,
+      'адаптер снова объявляет флаг roving — второй Tab-режим запрещён ADR 53c47ec6.',
+    );
+    assert.doesNotMatch(
+      LIST_CODE,
+      /adapter\.roving/,
+      'roving включается только наличием targetOf (ADR 53c47ec6).',
+    );
+    const found = findRovingFalse(RENDERER);
+    assert.deepEqual(
+      found,
+      [],
+      `Возвращён roving: false в: ${found.join(', ')}. Режим удалён как обход ` +
+        'требования 6136196f (ADR 53c47ec6).',
+    );
+  });
+
+  it('детекторы краснеют на мутациях запретов', () => {
+    // Проба записи: Space в умолчании list.activate — нарушение, отдельная запись — нет.
+    const mutated =
+      "['list.activate', 'ui-list', ['Enter', 'Space']],\n" +
+      "['list.activate.space', 'ui-list', ['Space']],";
+    assert.match(actionRecordLine(mutated, 'list.activate'), /'Space'/);
+    assert.match(actionRecordLine(mutated, 'list.activate.space'), /'Space'/);
+
+    // Проба исходника фасада: возвращённый флаг — нарушение.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-guard-roving-'));
+    try {
+      fs.mkdirSync(path.join(dir, 'fresh'));
+      fs.writeFileSync(
+        path.join(dir, 'fresh', 'list.ts'),
+        'const adapter = { roving: false };\n',
+        'utf8',
+      );
+      assert.deepEqual(findRovingFalse(dir), ['fresh/list.ts']);
+      // Комментарий с упоминанием запрета нарушением не считается.
+      fs.writeFileSync(
+        path.join(dir, 'fresh', 'comment.ts'),
+        '// Возвращать roving: false нельзя.\nconst ok = true;\n',
+        'utf8',
+      );
+      assert.deepEqual(findRovingFalse(dir), ['fresh/list.ts']);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

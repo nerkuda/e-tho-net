@@ -137,6 +137,7 @@ import type { AnyRealtimeEvent } from '@etn/shared';
 
 import { requireNetworkId } from '../app.js';
 import { div, errText, span } from '../lib/dom.js';
+import { holdTopDialogFocusContainer } from '../lib/dialog.js';
 import { etn } from '../lib/etn.js';
 import { t } from '../lib/i18n.js';
 import { onRoutedRealtimeEvent } from '../lib/live/index.js';
@@ -2023,6 +2024,8 @@ export function openTransclusionLinkPopover(
   let currentSection = ref.section;
   /** Снятие делегированного «клика вне»; назначается после открытия панели. */
   let stopOutside: () => void = () => {};
+  /** Снятие панели с контейнеров фокус-ловушки верхнего диалога. */
+  let releaseDialogFocus: (() => void) | null = null;
 
   const body = div(TRANSCLUSION_POPOVER_CLASS);
   // Верхняя панель команд — БЕЗ подписи (решение пользователя).
@@ -2061,6 +2064,11 @@ export function openTransclusionLinkPopover(
 
   /** Применяет смену ссылки одной транзакцией замены диапазона. */
   const apply = (sourceId: string, section: string | null): void => {
+    // Фокус — на якорь-чип ДО выбора (ошибка a08eea45): `dispatch` ниже
+    // пересобирает виджет блока, а в модальном хосте выпущенный из поповера
+    // фокус обязан оставаться у контрола диалога — не у исчезающей строки
+    // списка (образец — `openChoiceMenu` в `lib/filter-tree.ts`).
+    anchor.focus();
     const change = transclusionLinkChange(
       view.state.doc.toString(),
       anchorStart,
@@ -2233,6 +2241,10 @@ export function openTransclusionLinkPopover(
     // Клик вне закрывает вручную через `watchOutsideTap` (панель не модальна).
     closeOnOutsideClick: false,
     onClose: () => {
+      // Панель закрыта (выбор/Esc/клик вне/закрытие диалога) — снимаем hold;
+      // без диалога снятие — no-op.
+      releaseDialogFocus?.();
+      releaseDialogFocus = null;
       stopOutside();
     },
   });
@@ -2240,6 +2252,11 @@ export function openTransclusionLinkPopover(
     (target) => popover.contains(target),
     () => popover.close(),
   );
+  // Панель в `document.body` вне `.dialog-box`. В модальном хосте фокус-ловушка
+  // верхнего диалога возвращала фокус из поля поиска разделов обратно в диалог —
+  // набрать текст было нельзя (ошибка a08eea45). В панельных хостах диалога нет,
+  // hold — no-op. Берём до первого фокуса в панели.
+  releaseDialogFocus = holdTopDialogFocusContainer(popover.element);
   void renderSections();
 }
 

@@ -66,6 +66,7 @@ function publication(): Publication {
     cover_attachment_id: null,
     cover_url: null,
     cover_kind: 'none',
+    section_hierarchy: null,
     assembly_date: null,
     // Условие по свойству: без реестра конвертер его выбрасывает и сообщает
     // «свойства больше нет в сети» — ложная диагностика отказа связи.

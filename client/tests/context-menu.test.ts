@@ -260,12 +260,12 @@ describe('buildThoughtMenuItems — «Изменить порядок» submenu 
     const sub = findSubmenu(items, 'Изменить порядок');
     assert.deepEqual(
       sub.map((s) => s.label),
-      ['сделать первой', 'сдвинуть назад', 'сдвинуть вперёд', 'сделать последней'],
+      ['сделать первой', 'сдвинуть влево', 'сдвинуть вправо', 'сделать последней'],
     );
     store.update({ focus: null });
   });
 
-  it('gates «сделать первой» and «сдвинуть назад» on the first position', () => {
+  it('gates «сделать первой» and «сдвинуть влево» on the first position', () => {
     const focus = focusFor({ parents: ['t1', 't2', 't3'], sort: 'manual' });
     store.update({
       focus,
@@ -279,8 +279,8 @@ describe('buildThoughtMenuItems — «Изменить порядок» submenu 
       'Изменить порядок',
     );
     assert.equal(middle[0]?.disabled, false, 'сделать первой — enabled in the middle');
-    assert.equal(middle[1]?.disabled, false, 'сдвинуть назад — enabled in the middle');
-    assert.equal(middle[2]?.disabled, false, 'сдвинуть вперёд — enabled in the middle');
+    assert.equal(middle[1]?.disabled, false, 'сдвинуть влево — enabled in the middle');
+    assert.equal(middle[2]?.disabled, false, 'сдвинуть вправо — enabled in the middle');
     assert.equal(middle[3]?.disabled, false, 'сделать последней — enabled in the middle');
 
     // First thought: top group disabled, bottom group active.
@@ -289,8 +289,8 @@ describe('buildThoughtMenuItems — «Изменить порядок» submenu 
       'Изменить порядок',
     );
     assert.equal(first[0]?.disabled, true, 'сделать первой — disabled on the first thought');
-    assert.equal(first[1]?.disabled, true, 'сдвинуть назад — disabled on the first thought');
-    assert.equal(first[2]?.disabled, false, 'сдвинуть вперёд — enabled on the first thought');
+    assert.equal(first[1]?.disabled, true, 'сдвинуть влево — disabled on the first thought');
+    assert.equal(first[2]?.disabled, false, 'сдвинуть вправо — enabled on the first thought');
     assert.equal(first[3]?.disabled, false, 'сделать последней — enabled on the first thought');
 
     // Last thought: top group active, bottom group disabled.
@@ -299,8 +299,8 @@ describe('buildThoughtMenuItems — «Изменить порядок» submenu 
       'Изменить порядок',
     );
     assert.equal(last[0]?.disabled, false, 'сделать первой — enabled on the last thought');
-    assert.equal(last[1]?.disabled, false, 'сдвинуть назад — enabled on the last thought');
-    assert.equal(last[2]?.disabled, true, 'сдвинуть вперёд — disabled on the last thought');
+    assert.equal(last[1]?.disabled, false, 'сдвинуть влево — enabled on the last thought');
+    assert.equal(last[2]?.disabled, true, 'сдвинуть вправо — disabled on the last thought');
     assert.equal(last[3]?.disabled, true, 'сделать последней — disabled on the last thought');
     store.update({ focus: null });
   });
@@ -334,8 +334,8 @@ describe('buildThoughtMenuItems — «Изменить порядок» submenu 
       'Изменить порядок',
     );
     assert.equal(first[0]?.disabled, true, 'сделать первой — disabled on the first child');
-    assert.equal(first[1]?.disabled, true, 'сдвинуть назад — disabled on the first child');
-    assert.equal(first[2]?.disabled, false, 'сдвинуть вперёд — enabled on the first child');
+    assert.equal(first[1]?.disabled, true, 'сдвинуть влево — disabled on the first child');
+    assert.equal(first[2]?.disabled, false, 'сдвинуть вправо — enabled on the first child');
     assert.equal(first[3]?.disabled, false, 'сделать последней — enabled on the first child');
 
     const last = findSubmenu(
@@ -343,8 +343,8 @@ describe('buildThoughtMenuItems — «Изменить порядок» submenu 
       'Изменить порядок',
     );
     assert.equal(last[0]?.disabled, false, 'сделать первой — enabled on the last child');
-    assert.equal(last[1]?.disabled, false, 'сдвинуть назад — enabled on the last child');
-    assert.equal(last[2]?.disabled, true, 'сдвинуть вперёд — disabled on the last child');
+    assert.equal(last[1]?.disabled, false, 'сдвинуть влево — enabled on the last child');
+    assert.equal(last[2]?.disabled, true, 'сдвинуть вправо — disabled on the last child');
     assert.equal(last[3]?.disabled, true, 'сделать последней — disabled on the last child');
     store.update({ focus: null });
   });

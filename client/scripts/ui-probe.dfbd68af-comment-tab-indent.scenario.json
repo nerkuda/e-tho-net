@@ -1,0 +1,182 @@
+{
+  "name": "dfbd68af-comment-tab-indent",
+  "description": "GUI-сценарий ошибки dfbd68af: Tab/Shift+Tab в поле комментария сдвигают строку как обычный редактор — без выделения сдвинутого блока, каретка остаётся в той же относительной позиции строки. Проверки: (1) Tab при каретке в конце строки сдвигает её, выделения нет (`window.getSelection()` пуст); (2) ввод символа сразу после Tab ДОПИСЫВАЕТ текст (каретка на месте), а не заменяет выделенный блок; (3) Shift+Tab снимает отступ, каретка едет влево, ввод снова дописывает; (4) при непустом выделении Tab сдвигает строки и СОХРАНЯЕТ выделение, а не разворачивает его на весь блок. Сценарий языко-независимый (классы и data-*), гоняется с --server-language ru и en.",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "map-cloud-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "open-focus-thought-in-editor",
+      "click": ".canvas-focus-row .focus-cloud"
+    },
+    {
+      "name": "editor-comment-mounted",
+      "timeout": 40000,
+      "waitFor": "(() => { const field = document.querySelector('[data-etn-comment-field]'); return field !== null && field.closest('.hidden') === null && document.querySelector('.editor-title-input') !== null; })()"
+    },
+    {
+      "name": "enter-comment-edit",
+      "eval": "(() => { const field = document.querySelector('[data-etn-comment-field]'); if (field === null) throw new Error('нет поля комментария'); const view = field.querySelector('.md-field-view') ?? field; view.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "comment-editing",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-etn-comment-field].md-field--editing') !== null || document.querySelector('.md-field--editing [data-etn-comment-field]') !== null"
+    },
+    {
+      "name": "focus-editor",
+      "click": ".md-field--editing .cm-content"
+    },
+    {
+      "name": "editor-focused",
+      "timeout": 20000,
+      "waitFor": "document.activeElement?.closest('.cm-editor') !== null"
+    },
+    {
+      "name": "select-all",
+      "key": "a",
+      "modifiers": [
+        "ctrl"
+      ]
+    },
+    {
+      "name": "first-line",
+      "text": "one"
+    },
+    {
+      "name": "newline",
+      "key": "Enter"
+    },
+    {
+      "name": "second-line",
+      "text": "two"
+    },
+    {
+      "name": "doc-ready",
+      "probe": "(() => ({ lines: [...document.querySelectorAll('.md-field--editing .cm-line')].map((line) => (line.textContent ?? '')), selected: window.getSelection()?.toString() ?? '' }))()",
+      "expect": {
+        "lines": [
+          "one",
+          "two"
+        ],
+        "selected": ""
+      }
+    },
+    {
+      "name": "tab-indent",
+      "key": "Tab"
+    },
+    {
+      "name": "tab-keeps-caret",
+      "probe": "(() => ({ lines: [...document.querySelectorAll('.md-field--editing .cm-line')].map((line) => (line.textContent ?? '')), selected: window.getSelection()?.toString() ?? '' }))()",
+      "expect": {
+        "lines": [
+          "one",
+          "  two"
+        ],
+        "selected": ""
+      }
+    },
+    {
+      "name": "type-after-tab",
+      "text": "X"
+    },
+    {
+      "name": "typing-appends",
+      "probe": "(() => ({ lines: [...document.querySelectorAll('.md-field--editing .cm-line')].map((line) => (line.textContent ?? '')), selected: window.getSelection()?.toString() ?? '' }))()",
+      "expect": {
+        "lines": [
+          "one",
+          "  twoX"
+        ],
+        "selected": ""
+      }
+    },
+    {
+      "name": "shift-tab-outdent",
+      "key": "Tab",
+      "modifiers": [
+        "shift"
+      ]
+    },
+    {
+      "name": "type-after-shift-tab",
+      "text": "Y"
+    },
+    {
+      "name": "shift-tab-keeps-caret",
+      "probe": "(() => ({ lines: [...document.querySelectorAll('.md-field--editing .cm-line')].map((line) => (line.textContent ?? '')), selected: window.getSelection()?.toString() ?? '' }))()",
+      "expect": {
+        "lines": [
+          "one",
+          "twoXY"
+        ],
+        "selected": ""
+      }
+    },
+    {
+      "name": "select-all-again",
+      "key": "a",
+      "modifiers": [
+        "ctrl"
+      ]
+    },
+    {
+      "name": "tab-with-selection",
+      "key": "Tab"
+    },
+    {
+      "name": "selection-kept",
+      "probe": "(() => { const selected = window.getSelection()?.toString() ?? ''; return { lines: [...document.querySelectorAll('.md-field--editing .cm-line')].map((line) => (line.textContent ?? '')), selectionKept: selected.includes('one') && selected.includes('twoXY') }; })()",
+      "expect": {
+        "lines": [
+          "  one",
+          "  twoXY"
+        ],
+        "selectionKept": true
+      }
+    }
+  ]
+}

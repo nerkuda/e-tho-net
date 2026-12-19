@@ -54,7 +54,6 @@ import {
   parseFilterKeywords,
   type FilterAst,
   type FilterAstEntity,
-  type FilterAstHierarchyMode,
   type FilterAstLeaf,
   type FilterAstListItem,
   type FilterAstNode,
@@ -86,7 +85,12 @@ import type { NetworkDb } from '../db/network-db.js';
 import { diagnoseFilterAst, filterDiagnosticsError } from './filter-diagnostics.js';
 import { assertFilterAstInProfile } from './filter-profile-validation.js';
 import { normaliseInstant } from './dates.js';
-import { collectHierarchySubtree } from './graph-traversal.js';
+import {
+  collectHierarchySubtree,
+  hierarchyEdgeFilterClause,
+  hierarchyEdgeFilterKey,
+  resolveHierarchyEdgeFilter,
+} from './graph-traversal.js';
 import { getLinkDirections } from './link-service.js';
 import {
   getNetworkProperty,
@@ -134,10 +138,20 @@ export type ThoughtQueryPropertyOperator =
 export interface ThoughtQueryPropertyCondition {
   property_id: string;
   operator: ThoughtQueryPropertyOperator;
+  /**
+   * Сторона свойства-связи (требование 39e75e8f): `out`/`in` — одна сторона,
+   * `both` — internal-маркер «симметричное имя без direction читает обе
+   * стороны» (union целей, а не OR клауз: отрицательные операторы обязаны
+   * проверять отсутствие цели на ОБЕИХ сторонах).
+   */
+  direction?: LinkPropertyDirection | 'both';
   /** Необязательно для `is_empty`/`not_empty` (задача 40c76144): наличие
    *  значения решает строка `property_values`, переданное игнорируется. */
   value?: string | number | boolean | Array<string | number | boolean>;
 }
+
+/** Сторона чтения условия-связи: одна (`out`/`in`) либо обе (`both`). */
+type LinkConditionDirection = LinkPropertyDirection | 'both';
 
 /**
  * Ограничение поддерева. Оба фасада включают корни (перечисленные мысли) в
@@ -469,6 +483,9 @@ export function mcpRequestToQuery(
       return {
         property_id: c.property_id,
         operator: c.operator,
+        // Сторона свойства-связи резолвится фасадом (имя → id + сторона) и
+        // доходит до движка в листе AST (требование 39e75e8f, K4).
+        ...(c.direction === undefined ? {} : { direction: c.direction }),
         // Пара наличия значение не читает (задача 40c76144): контракт
         // `etn.thoughts.query` разрешает `value` отсутствующим, в канон идёт
         // пустая строка — движок ветвится по оператору раньше.
@@ -1580,14 +1597,14 @@ function astSubqueryLeafClause(
   // «В иерархии»/«не в иерархии» со значением-под-выборкой: под-выборка даёт
   // НАБОР КОРНЕЙ, а исполнение обходит их поддерево общим механизмом и
   // проверяет вхождение значения операнда (ошибка f4e99090 п.4, требование
-  // 485ff29e — иерархический случай). Режим обхода — только структурный
-  // (карточка a577875b: «выбери эти мысли и их потомков»).
+  // 485ff29e — иерархический случай). Рёбра обхода — режим ЛИСТА `leaf.mode`
+  // (требование ad129d4c, ADR 421dc47d п.6: жёсткий `structural` снят).
   const hierarchy = leaf.operator === 'in_hierarchy' || leaf.operator === 'not_in_hierarchy';
 
   switch (entity.kind) {
     case 'property': {
       const propertyRef = entity.property_id ?? entity.property;
-      const ref = propertyRef === undefined ? null : resolveConditionPropertyRef(ndb, propertyRef, requestId);
+      const ref = propertyRef === undefined ? null : resolveConditionPropertyRef(ndb, propertyRef, requestId, entity.direction);
       if (ref === null) return NO_MATCH_CLAUSE;
       const def = lookupPropertyRow(ndb, ref.propertyId);
       if (def === null) return NO_MATCH_CLAUSE;
@@ -1601,11 +1618,15 @@ function astSubqueryLeafClause(
       }
       let ids = astSubqueryIdSet(ndb, subquery, astOpts, path, requestId);
       // «В иерархии»: значения свойства проверяются против поддерева корней из
-      // под-выборки — тем же обходом, что у списка корней.
+      // под-выборки — тем же обходом и в том же режиме листа, что у списка корней.
       if (hierarchy) {
-        ids = astHierarchySubtree(ndb, 'structural', ids, astOpts, `${path}.value`, requestId);
+        ids = astHierarchySubtree(ndb, leaf, ids, astOpts, `${path}.value`, requestId);
       }
-      const directionRef = entity.direction ?? ref.direction;
+      // `both` — internal-маркер плоской формы; под-выборка приходит только
+      // wire-AST, где допустимы out/in (парсер отвергает прочее) — маркер тут
+      // недостижим и трактуется как «сторона не задана».
+      const directionRef =
+        entity.direction === 'both' ? ref.direction : (entity.direction ?? ref.direction);
       return subqueryLinkPropertyClause(def, directionRef, ids, quant);
     }
     case 'parents':
@@ -1627,10 +1648,11 @@ function astSubqueryLeafClause(
     }
     case 'id': {
       // «Мысль» со значением-под-выборкой: наборный оператор — вхождение мысли
-      // в выборку; иерархический — в поддерево мыслей выборки (R ∪ subtree(R)).
+      // в выборку; иерархический — в поддерево мыслей выборки (R ∪ subtree(R))
+      // по рёбрам режима листа (требование ad129d4c, ADR 421dc47d п.6).
       const ids = astSubqueryIdSet(ndb, subquery, astOpts, path, requestId);
       if (hierarchy) {
-        const subtree = astHierarchySubtree(ndb, 'structural', ids, astOpts, `${path}.value`, requestId);
+        const subtree = astHierarchySubtree(ndb, leaf, ids, astOpts, `${path}.value`, requestId);
         const match = astIdInClause('t.id', subtree);
         return leaf.operator === 'in_hierarchy' ? match : astNegate(match);
       }
@@ -1676,31 +1698,29 @@ function astSubqueryLeafClause(
 // Операторы «в иерархии»/«не в иерархии» (задача e62aa4db)
 // ---------------------------------------------------------------------------
 
-/** Режим обхода листа «в иерархии»: явный `mode` либо структурный по умолчанию. */
-function astHierarchyMode(leaf: FilterAstLeaf): FilterAstHierarchyMode {
-  return leaf.mode ?? 'structural';
-}
-
 /**
- * Поддерево «в иерархии» от корней `roots` в заданном режиме, с кэшем в
- * пределах одного исполнения запроса (ADR 588be3f3, п. 4). Превышение
- * ресурсного бюджета — явная ошибка исполнения: молча усекать отбор запрещено
- * (ADR 58b501d8 «неограниченная глубина вложенности»).
+ * Поддерево «в иерархии» от корней `roots` по рёбрам листа `leaf` (режим и
+ * набор типов связей — {@link resolveHierarchyEdgeFilter}; требование
+ * ad129d4c, ADR 421dc47d п.9), с кэшем в пределах одного исполнения запроса
+ * (ADR 588be3f3, п. 4). Ключ кэша включает НОРМАЛИЗОВАННЫЙ набор
+ * (`mode` + `type_ids` + `include_untyped` + `all`) и корни: два листа с одними
+ * корнями и разными наборами не делят поддерево. Превышение ресурсного бюджета
+ * — явная ошибка исполнения: молча усекать отбор запрещено (ADR 58b501d8).
  */
 function astHierarchySubtree(
   ndb: NetworkDb,
-  mode: FilterAstHierarchyMode,
+  leaf: FilterAstLeaf,
   roots: string[],
   astOpts: AstExecOptions | undefined,
   path: string,
   requestId?: string,
 ): string[] {
   const cache = astOpts?.hierarchyCache;
-  const key = `${mode}|${roots.join('\u0000')}`;
+  const key = `${hierarchyEdgeFilterKey(leaf)}|${roots.join('\u0000')}`;
   const cached = cache?.get(key);
   if (cached !== undefined) return cached;
   if (astOpts?.stats !== undefined) astOpts.stats.hierarchy_calls += 1;
-  const res = collectHierarchySubtree(ndb, roots, mode, {
+  const res = collectHierarchySubtree(ndb, roots, resolveHierarchyEdgeFilter(ndb, leaf), {
     maxDepth: TRAVERSAL_DEFAULTS.MAX_DEPTH,
     maxNodes: HIERARCHY_SUBTREE_MAX_NODES,
     timeoutMs: TRAVERSAL_DEFAULTS.QUERY_TIMEOUT_MS,
@@ -1733,9 +1753,12 @@ function astIdInClause(columnExpr: string, ids: readonly string[]): Clause {
 /**
  * Лист «в иерархии» по структурным «Родители»/«Потомки»: значение операнда
  * (родитель/потомок мысли) входит в поддерево указанных корней (требование
- * aa7a2aea). Режим обхода — `leaf.mode`: `structural` — только живые
- * нетипизированные рёбра, `all_links` — любая живая связь считается
- * родительской (ADR df23db45).
+ * aa7a2aea). Рёбра обхода и проверки вхождения — режим листа `leaf.mode`
+ * (требование ad129d4c, ADR 421dc47d): `structural` — только живые
+ * нетипизированные, `all_links` — любая живая связь, `link_types` — набор
+ * выбранных типов связей с подтипами (± нетипизированные). Поддерево и
+ * клауза ребра используют ОДИН фильтр — иначе «в иерархии» и вхождение
+ * считались бы по разным графам.
  */
 function hierarchyStructuralLeafClause(
   ndb: NetworkDb,
@@ -1747,18 +1770,14 @@ function hierarchyStructuralLeafClause(
 ): Clause {
   const roots = astStringList(leaf.value, leaf.operator, path, requestId);
   if (roots.length === 0) return leaf.operator === 'in_hierarchy' ? AST_FALSE : AST_TRUE;
-  const mode = astHierarchyMode(leaf);
-  const subtree = astHierarchySubtree(ndb, mode, roots, astOpts, path, requestId);
+  const subtree = astHierarchySubtree(ndb, leaf, roots, astOpts, path, requestId);
   const ownCol = kind === 'parents' ? 'target_id' : 'source_id';
   const otherCol = kind === 'parents' ? 'source_id' : 'target_id';
-  const edge =
-    mode === 'structural'
-      ? 'l.active = 1 AND l.marked_for_deletion = 0 AND l.type_id IS NULL'
-      : 'l.active = 1 AND l.marked_for_deletion = 0';
+  const edge = hierarchyEdgeFilterClause(resolveHierarchyEdgeFilter(ndb, leaf), 'l');
   const membership = astIdInClause(`l.${otherCol}`, subtree);
   const match: Clause = {
-    sql: `EXISTS (SELECT 1 FROM links_v l WHERE l.${ownCol} = t.id AND ${edge} AND ${membership.sql})`,
-    params: membership.params,
+    sql: `EXISTS (SELECT 1 FROM links_v l WHERE l.${ownCol} = t.id AND l.active = 1 AND l.marked_for_deletion = 0 AND ${edge.sql} AND ${membership.sql})`,
+    params: [...edge.params, ...membership.params],
   };
   return leaf.operator === 'in_hierarchy' ? match : astNegate(match);
 }
@@ -2150,29 +2169,16 @@ function scalarCompareClause(
  */
 function linkPropertyCountClause(
   def: RegistryPropertyRow,
-  directionRef: LinkPropertyDirection | null,
+  directionRef: LinkConditionDirection | null,
   leaf: FilterAstLeaf,
   path: string,
   requestId?: string,
 ): Clause {
-  let config: PropertyConfig | null = null;
-  if (def.config !== null) {
-    try {
-      config = JSON.parse(def.config) as PropertyConfig;
-    } catch {
-      config = null;
-    }
-  }
-  const structural = isStructuralLinkProperty(config);
-  const linkTypeId = structural ? null : linkPropertyLinkTypeId(config);
-  if (!structural && linkTypeId === null) return AST_FALSE;
-  const direction = directionRef ?? linkPropertyDirection(config);
-  const ownerCol = direction === 'out' ? 'source_id' : 'target_id';
-  const typeSql = linkTypeId === null ? 'l.type_id IS NULL' : 'l.type_id = ?';
-  const typeParams = linkTypeId === null ? [] : [linkTypeId];
-  const countSql = `SELECT COUNT(*) FROM links_v l WHERE l.${ownerCol} = t.id AND ${typeSql}
+  const edges = linkPropertyEdges(def, directionRef);
+  if (edges === null) return AST_FALSE;
+  const countSql = `SELECT COUNT(*) FROM links_v l WHERE ${linkOwnerCondition('l', edges)} AND ${edges.typeSql}
     AND l.active = 1 AND l.marked_for_deletion = 0`;
-  return countLeafClause(countSql, [...typeParams], leaf, path, requestId);
+  return countLeafClause(countSql, [...edges.typeParams], leaf, path, requestId);
 }
 
 /**
@@ -2266,9 +2272,10 @@ interface AstExecOptions extends AstExecContextOptions {
   requesterId?: string;
   unresolved?: TokenIssue[];
   /**
-   * Кэш поддерева «в иерархии» в пределах одного исполнения запроса
-   * (ключ — режим + список корней). Поддерево не зависит от мысли-кандидата и
-   * считается один раз на условие (ADR 588be3f3, п. 4).
+   * Кэш поддерева «в иерархии» в пределах одного исполнения запроса (ключ —
+   * нормализованный набор `mode` + `type_ids` + `include_untyped` + `all` и
+   * список корней; ADR 421dc47d п.9). Поддерево не зависит от
+   * мысли-кандидата и считается один раз на условие (ADR 588be3f3, п. 4).
    */
   hierarchyCache?: Map<string, string[]>;
   /** Текущая глубина вложенности под-выборок (ресурсный предохранитель, 64c90b05). */
@@ -2370,14 +2377,15 @@ function filterAstLeafClause(
 
   switch (entity.kind) {
     case 'id': {
-      // «В иерархии» по «Мысли»: выбранные мысли (R) и ВСЕ их потомки по
-      // структурным связям — R ∪ subtree(R) (задача a577875b). Механизм обхода
-      // от корней — общий ({@link astHierarchySubtree}); режим связей неприменим
-      // (карточка задачи: только структурные потомки), `leaf.mode` игнорируется.
+      // «В иерархии» по «Мысли»: выбранные мысли (R) и их потомки по рёбрам
+      // режима листа — R ∪ subtree(R). Режим `leaf.mode` (structural/all_links/
+      // link_types) общий с «Родителями»/«Потомками» (требование ad129d4c, ADR
+      // 421dc47d п.5: прежнее «только структурные потомки» снято); обход от
+      // корней — {@link astHierarchySubtree}.
       if (operator === 'in_hierarchy' || operator === 'not_in_hierarchy') {
         const roots = astStringList(leaf.value, operator, `${path}.value`, requestId);
         if (roots.length === 0) return operator === 'in_hierarchy' ? AST_FALSE : AST_TRUE;
-        const subtree = astHierarchySubtree(ndb, 'structural', roots, astOpts, `${path}.value`, requestId);
+        const subtree = astHierarchySubtree(ndb, leaf, roots, astOpts, `${path}.value`, requestId);
         const match = astIdInClause('t.id', subtree);
         return operator === 'in_hierarchy' ? match : astNegate(match);
       }
@@ -2511,8 +2519,8 @@ function filterAstLeafClause(
 
     case 'parents':
     case 'children':
-      // «В иерархии» по структурным «Родители»/«Потомки» — обход от корней,
-      // режим structural/all_links (задача e62aa4db).
+      // «В иерархии» по «Родителям»/«Потомкам» — обход от корней по рёбрам
+      // режима листа (structural/all_links/link_types; задачи e62aa4db, 60021b4f).
       if (operator === 'in_hierarchy' || operator === 'not_in_hierarchy') {
         return hierarchyStructuralLeafClause(ndb, entity.kind, leaf, astOpts, `${path}.value`, requestId);
       }
@@ -2661,11 +2669,14 @@ function propertyLeafClause(
   if (propertyRef === undefined) {
     throw new EtnError('VALIDATION_ERROR', "The \"property\" operand does not address a property.", { field: entityPath }, requestId);
   }
-  const ref = resolveConditionPropertyRef(ndb, propertyRef, requestId);
+  const ref = resolveConditionPropertyRef(ndb, propertyRef, requestId, entity.direction);
   if (ref === null) return NO_MATCH_CLAUSE;
   const def = lookupPropertyRow(ndb, ref.propertyId);
   if (def === null) return NO_MATCH_CLAUSE;
-  const directionRef = entity.direction ?? ref.direction;
+  // Сторона: явный `entity.direction` (в т.ч. internal-маркер `both` из плоской
+  // формы) → имя симметричного свойства адресует обе стороны → сторона из имени.
+  const directionRef: LinkConditionDirection | null =
+    entity.direction ?? (ref.bothSides ? 'both' : ref.direction);
   // Делегат передаёт ИСХОДНУЮ ссылку (id или имя): разрешение имени и сторону
   // свойства-связи по обратному имени выполняет {@link propertyClauses} — как в
   // T1, без потери направления (задача df992826).
@@ -3207,6 +3218,33 @@ interface LinkPropertyEdges {
   typeParams: unknown[];
   /** Разрешённое направление стороны (`out` — источник, `in` — цель). */
   direction: LinkPropertyDirection;
+  /**
+   * `true` — читаются ОБЕ стороны (union целей): симметричное имя свойства без
+   * `direction` (требование 39e75e8f). `ownerCol`/`targetCol` в этом режиме
+   * задают каноническую сторону и для построения клаузы не используются —
+   * см. {@link linkOwnerCondition}/{@link linkTargetExpression}.
+   */
+  both: boolean;
+}
+
+/**
+ * Предикат «владелец — конец ребра»: одна сторона или обе (union).
+ * Псевдоним `l` — строка `links_v` в EXISTS/COUNT-подзапросах клауз условия.
+ */
+function linkOwnerCondition(alias: string, edges: LinkPropertyEdges): string {
+  return edges.both
+    ? `(${alias}.source_id = t.id OR ${alias}.target_id = t.id)`
+    : `${alias}.${edges.ownerCol} = t.id`;
+}
+
+/**
+ * Выражение «другой конец ребра» — цель чтения свойства у владельца.
+ * Для `both` другой конец зависит от того, каким концом является мысль.
+ */
+function linkTargetExpression(alias: string, edges: LinkPropertyEdges): string {
+  return edges.both
+    ? `(CASE WHEN ${alias}.source_id = t.id THEN ${alias}.target_id ELSE ${alias}.source_id END)`
+    : `${alias}.${edges.targetCol}`;
 }
 
 /**
@@ -3215,7 +3253,7 @@ interface LinkPropertyEdges {
  */
 function linkPropertyEdges(
   def: RegistryPropertyRow,
-  directionRef: LinkPropertyDirection | null,
+  directionRef: LinkConditionDirection | null,
 ): LinkPropertyEdges | null {
   let config: PropertyConfig | null = null;
   if (def.config !== null) {
@@ -3228,26 +3266,30 @@ function linkPropertyEdges(
   const structural = isStructuralLinkProperty(config);
   const linkTypeId = structural ? null : linkPropertyLinkTypeId(config);
   if (!structural && linkTypeId === null) return null;
-  const direction = directionRef ?? linkPropertyDirection(config);
+  const both = directionRef === 'both';
+  const direction = both
+    ? linkPropertyDirection(config)
+    : directionRef ?? linkPropertyDirection(config);
   return {
     ownerCol: direction === 'out' ? 'source_id' : 'target_id',
     targetCol: direction === 'out' ? 'target_id' : 'source_id',
     typeSql: linkTypeId === null ? 'l.type_id IS NULL' : 'l.type_id = ?',
     typeParams: linkTypeId === null ? [] : [linkTypeId],
     direction,
+    both,
   };
 }
 
 /**
  * Лист «в иерархии» по свойству-ссылке: истина, если хотя бы одно значение
  * (цель рёбер стороны свойства) входит в поддерево корней (требование aa7a2aea,
- * задача e62aa4db). Режим обхода поддерева — `leaf.mode` (по умолчанию
- * структурный).
+ * задача e62aa4db). Рёбра поддерева задаёт режим листа `leaf.mode` (по
+ * умолчанию структурный; набор типов связей — требование ad129d4c, ADR 421dc47d).
  */
 function hierarchyLinkPropertyClause(
   ndb: NetworkDb,
   def: RegistryPropertyRow,
-  directionRef: LinkPropertyDirection | null,
+  directionRef: LinkConditionDirection | null,
   leaf: FilterAstLeaf,
   astOpts: AstExecOptions | undefined,
   path: string,
@@ -3257,12 +3299,12 @@ function hierarchyLinkPropertyClause(
   if (roots.length === 0) return leaf.operator === 'in_hierarchy' ? AST_FALSE : AST_TRUE;
   const edges = linkPropertyEdges(def, directionRef);
   if (edges === null) return leaf.operator === 'in_hierarchy' ? AST_FALSE : AST_TRUE;
-  const subtree = astHierarchySubtree(ndb, astHierarchyMode(leaf), roots, astOpts, path, requestId);
-  const membership = astIdInClause(`l.${edges.targetCol}`, subtree);
+  const subtree = astHierarchySubtree(ndb, leaf, roots, astOpts, path, requestId);
+  const membership = astIdInClause(linkTargetExpression('l', edges), subtree);
   const match: Clause = {
     sql: `EXISTS (
       SELECT 1 FROM links_v l
-      WHERE l.${edges.ownerCol} = t.id AND ${edges.typeSql}
+      WHERE ${linkOwnerCondition('l', edges)} AND ${edges.typeSql}
         AND l.active = 1 AND l.marked_for_deletion = 0 AND ${membership.sql})`,
     params: [...edges.typeParams, ...membership.params],
   };
@@ -3292,18 +3334,20 @@ function linkPropertyClause(
   def: RegistryPropertyRow,
   cond: ThoughtQueryPropertyCondition,
   requestId?: string,
-  directionRef: LinkPropertyDirection | null = null,
+  directionRef: LinkConditionDirection | null = null,
 ): Clause {
   const edges = linkPropertyEdges(def, directionRef);
   if (edges === null) {
     // Некорректный config (валидируется при правке онтологии) — не матчит ничего.
     return { sql: '0', params: [] };
   }
-  const { ownerCol, targetCol, typeSql, typeParams } = edges;
+  const { typeSql, typeParams } = edges;
+  const ownerCondition = linkOwnerCondition('l', edges);
+  const targetExpression = linkTargetExpression('l', edges);
   const existsSql = (extraSql: string, extraParams: unknown[]): Clause => ({
     sql: `EXISTS (
       SELECT 1 FROM links_v l
-      WHERE l.${ownerCol} = t.id AND ${typeSql} AND l.active = 1 AND l.marked_for_deletion = 0${extraSql})`,
+      WHERE ${ownerCondition} AND ${typeSql} AND l.active = 1 AND l.marked_for_deletion = 0${extraSql})`,
     params: [...typeParams, ...extraParams],
   });
 
@@ -3324,7 +3368,7 @@ function linkPropertyClause(
           requestId,
         );
       }
-      const specific = existsSql(` AND l.${targetCol} = ?`, [value]);
+      const specific = existsSql(` AND ${targetExpression} = ?`, [value]);
       return cond.operator === 'eq' ? specific : { sql: `NOT ${specific.sql}`, params: specific.params };
     }
     case 'in':
@@ -3339,7 +3383,7 @@ function linkPropertyClause(
       }
       const values = cond.value.map((v) => sqlScalar(def, v, requestId) as string);
       const placeholders = values.map(() => '?').join(',');
-      const match = existsSql(` AND l.${targetCol} IN (${placeholders})`, values);
+      const match = existsSql(` AND ${targetExpression} IN (${placeholders})`, values);
       return cond.operator === 'in' ? match : { sql: `NOT ${match.sql}`, params: match.params };
     }
     case 'is_empty':
@@ -3351,7 +3395,7 @@ function linkPropertyClause(
     case 'none_of': {
       const ids = coerceValueList(cond.value, cond.operator, requestId);
       const placeholders = ids.map(() => '?').join(',');
-      const any = existsSql(` AND l.${targetCol} IN (${placeholders})`, ids);
+      const any = existsSql(` AND ${targetExpression} IN (${placeholders})`, ids);
       return cond.operator === 'any_of' ? any : { sql: `NOT ${any.sql}`, params: any.params };
     }
     case 'all_of': {
@@ -3359,7 +3403,7 @@ function linkPropertyClause(
       const parts: string[] = [];
       const params: unknown[] = [];
       for (const id of ids) {
-        const one = existsSql(` AND l.${targetCol} = ?`, [id]);
+        const one = existsSql(` AND ${targetExpression} = ?`, [id]);
         parts.push(one.sql);
         params.push(...one.params);
       }
@@ -3409,9 +3453,11 @@ function propertyClauses(
   // Резолвинг ссылки условия (задача df992826): registry id ИЛИ имя — прямое/
   // обратное имя свойства-связи. Обратное имя даёт клаузу с противоположным
   // направлением рёбер; коллизия имён отвергается с пояснением внутри
-  // `resolveConditionPropertyRef`. Неразрешимая ссылка — клауза «нет
-  // совпадений» (`NO_MATCH_CLAUSE`), а не выпадение условия из отбора.
-  const refs = conds.map((c) => resolveConditionPropertyRef(ndb, c.property_id, requestId));
+  // `resolveConditionPropertyRef`, но явный `direction` условия снимает её и
+  // здесь (веер и AST-лист — тот же класс, что плоская форма). Неразрешимая
+  // ссылка — клауза «нет совпадений» (`NO_MATCH_CLAUSE`), а не выпадение
+  // условия из отбора.
+  const refs = conds.map((c) => resolveConditionPropertyRef(ndb, c.property_id, requestId, c.direction));
   const ids = [...new Set(refs.filter((r) => r !== null).map((r) => r.propertyId))];
   const rows =
     ids.length === 0
@@ -3446,7 +3492,7 @@ function propertyClauses(
     }
 
     if (def.value_type === 'link') {
-      out.push(linkPropertyClause(def, cond, requestId, ref.direction));
+      out.push(linkPropertyClause(def, cond, requestId, cond.direction ?? ref.direction));
       continue;
     }
 
@@ -3960,7 +4006,17 @@ export function compileThoughtQueryToAst(
   }
   for (const cond of req.properties ?? []) {
     children.push(
-      astLeaf({ kind: 'property', property_id: cond.property_id }, cond.operator as FilterAstOperator, cond.value),
+      astLeaf(
+        {
+          kind: 'property',
+          property_id: cond.property_id,
+          // Сторона, разрешённая фасадом (имя → id + сторона): движок не
+          // перерезолвляет имя и не теряет сторону (K4 требования 39e75e8f).
+          ...(cond.direction === undefined ? {} : { direction: cond.direction }),
+        },
+        cond.operator as FilterAstOperator,
+        cond.value,
+      ),
     );
   }
 
@@ -4019,6 +4075,21 @@ function astKeywordFtsJoins(ast: FilterAst): Clause[] {
   return joins;
 }
 
+/**
+ * Фасадное пред-сужение поддерева (REST `parent_ids` / MCP `in_subtree_of`):
+ * применяется ПОВЕРХ критериев отбора, в AST не компилируется (требование
+ * 3482a399 — перечисленные мысли входят в результат; ошибка ad1551ea).
+ * Пустой обход — кандидатов нет (REST-семантика прежнего движка). Общий
+ * помощник для AST-ветки и ветки «без критериев»: поддерево остаётся
+ * критерием запроса и после снятия обоих умолчаний `active`/`trashed`
+ * (ошибка de30602c, задача 112c311e).
+ */
+function subtreeNarrowingClause(walk: WalkResult | null): { sql: string; params: string[] } {
+  if (walk === null || walk.depths.size === 0) return { sql: '0', params: [] };
+  const ids = [...walk.depths.keys()];
+  return { sql: `t.id IN (${ids.map(() => '?').join(',')})`, params: ids };
+}
+
 function buildFilterQuerySql(
   ndb: NetworkDb,
   userId: string,
@@ -4064,18 +4135,12 @@ function buildFilterQuerySql(
     const parts: string[] = [`(${clause.sql === '' ? '1=1' : clause.sql})`];
     const params: unknown[] = [...clause.params];
     // Фасадное пред-сужение поддерева (REST `parent_ids` / MCP `in_subtree_of`):
-    // применяется ПОВЕРХ критериев, в AST не компилируется (требование 3482a399 —
-    // перечисленные мысли входят в результат; ошибка ad1551ea). `link_filter`
-    // учтён обходом `walkSubtree` через `subtree.link_filter`.
+    // применяется ПОВЕРХ критериев (требование 3482a399, ошибка ad1551ea);
+    // `link_filter` учтён обходом `walkSubtree` через `subtree.link_filter`.
     if (req.subtree !== undefined) {
-      if (walk === null || walk.depths.size === 0) {
-        // Поддерево пустое — кандидатов нет (REST-семантика прежнего движка).
-        parts.push('0');
-      } else {
-        const ids = [...walk.depths.keys()];
-        parts.push(`t.id IN (${ids.map(() => '?').join(',')})`);
-        params.push(...ids);
-      }
+      const subtreeClause = subtreeNarrowingClause(walk);
+      parts.push(subtreeClause.sql);
+      params.push(...subtreeClause.params);
     }
     // FTS-сужатель полнотекста (требование 314cbb8d) — для конъюнктивных
     // листьев «Найти слова»; LIKE-семантику мини-языка хранит AST-лист.
@@ -4094,7 +4159,24 @@ function buildFilterQuerySql(
   }
 
   // Плоское тело без критериев вне режима HOME (`emptyFilterMode: 'all'`,
-  // например встраивание критериев в чужой SQL): все мысли.
+  // например встраивание критериев в чужой SQL): все мысли. Фасадное
+  // пред-сужение поддерева действует и здесь: явные `active: "any"` и
+  // `trashed: "any"` снимают оба умолчания, набор критериев становится
+  // пустым — но `in_subtree_of`/`parent_ids` остаётся критерием запроса,
+  // а не умолчанием. До правки такой запрос молча отдавал всю сеть
+  // (ошибка de30602c-dd39-4e96-85ab-8d86a2034d62, задача 112c311e).
+  if (req.subtree !== undefined) {
+    const subtreeClause = subtreeNarrowingClause(walk);
+    return {
+      baseSql: `FROM thoughts_v t ${joinSql} WHERE ${subtreeClause.sql}`,
+      joinParams,
+      params: subtreeClause.params,
+      keys,
+      idDir,
+      keyset,
+      homeFirst: false,
+    };
+  }
   return {
     baseSql: `FROM thoughts_v t ${joinSql} WHERE 1=1`,
     joinParams,

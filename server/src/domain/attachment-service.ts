@@ -23,6 +23,8 @@ import {
   openSync,
   readFileSync,
   readSync,
+  realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -30,6 +32,7 @@ import {
 import path from 'node:path';
 
 import {
+  ATTACHMENT_FILE_MAX_BYTES,
   ATTACHMENT_KINDS,
   ATTACHMENT_OWNER_TYPES,
   buildLikePattern,
@@ -68,11 +71,12 @@ import { DEFAULT_MAX_LENGTH, renderMarkdown } from '@etn/markdown';
 
 import type { NetworkDb } from '../db/network-db.js';
 import { isBaseContext, materializeShadow, materializeShadowFromAnyLayer, materializeTombstone } from '../db/layer-write.js';
-import { collectHierarchySubtree } from './graph-traversal.js';
+import { collectHierarchySubtree, resolveHierarchyEdgeFilter } from './graph-traversal.js';
 import { parseFilterAst } from './filter-ast.js';
 import { assertFilterAstInProfile } from './filter-profile-validation.js';
 import { diagnoseFilterAst, filterDiagnosticsError } from './filter-diagnostics.js';
 import { buildThoughtIdSelect } from './query-service.js';
+import { registerWriteRollback } from './write-wrapper.js';
 
 /** Raw `attachments` row shape. */
 interface AttachmentRow {
@@ -214,9 +218,208 @@ function sha256Hex(buffer: Buffer): string {
   return createHash('sha256').update(buffer).digest('hex');
 }
 
-/** SHA-256 of a server-resolvable file, or `null` when it cannot be read. */
-function fileContentHash(filePath: string): string | null {
+// ---------------------------------------------------------------------------
+// Граница серверного хранения файлов вложений (ошибка 079163d8)
+// ---------------------------------------------------------------------------
+//
+// Решение пользователя 12.12.2026 (уточнено по спеке: ADR e3a35864 v5,
+// требование a5456b79 v5, сущность 19dd0b5d v8, операция 3e74e47d v2): сервер
+// читает и пишет файл вложения только внутри каталога вложений сети
+// (`<dataDir>/networks/<nid>/attachments/`). Внешние пути — метаданные
+// локального диска клиента (перетаскивание файла) — читаются и пишутся только
+// при явно включённой серверной настройке `ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS`
+// (по умолчанию выключена; включает администратор локальной установки).
+// Хеш и дедупликация для внешних путей не считаются НИКОГДА — ни при
+// выключенной, ни при включённой настройке: вложения без серверного файла
+// (URL, пути ОС) хеша не имеют (ADR e3a35864). Настройка разрешает только
+// чтение и запись содержимого.
+
+/**
+ * Разрешены ли внешние пути. Модульная настройка по образцу
+ * `configureReaderPool`/`configureWritePool`: значение ставится один раз на
+ * старте сервера (`index.ts`) из `ServerConfig`; домен `process.env` не читает.
+ * По умолчанию `false` — внешние пути запрещены. Тесты настраивают и
+ * сбрасывают значение явно.
+ */
+let allowExternalAttachmentPaths = false;
+
+/** Настройки границы серверного хранения файлов вложений. */
+export interface AttachmentPathOptions {
+  /**
+   * Разрешить чтение и запись содержимого файла вне каталога вложений сети.
+   * На хеш и дедупликацию не влияет: внешний путь хеша не получает всегда.
+   */
+  allowExternalPaths?: boolean;
+}
+
+/**
+ * Применить настройку границы. Вызывается на старте сервера; повторный вызов
+ * с `{ allowExternalPaths: false }` возвращает значение по умолчанию.
+ */
+export function configureAttachmentPaths(options: AttachmentPathOptions = {}): void {
+  allowExternalAttachmentPaths = options.allowExternalPaths === true;
+}
+
+/**
+ * Реальный путь `realTarget` лежит внутри реального каталога `realDir` (или
+ * совпадает с ним). На Windows сравнение регистронезависимо, на остальных
+ * платформах — регистрозависимо.
+ */
+function realPathWithinDir(realDir: string, realTarget: string): boolean {
+  const fold = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p);
+  const dirPrefix = fold(path.normalize(realDir)).replace(/[\\/]+$/, '');
+  const target = fold(path.normalize(realTarget));
+  return target === dirPrefix || target.startsWith(dirPrefix + path.sep);
+}
+
+/**
+ * Один и тот же путь на текущей платформе: на Windows регистр букв не важен
+ * (`C:\Data\x.bin` ≡ `c:\data\X.BIN`), на остальных — важен. Сравнение
+ * ЛЕКСИЧЕСКОЕ (`path.resolve`, хвостовые разделители сняты): границу реального
+ * пути оно не заменяет и не ослабляет — её решают
+ * {@link resolveStoredAttachmentPathInside} и {@link isPathParentInsideDir}.
+ * Нужно там, где путь пришёл из БД или от клиента в другом регистре: raw-выдача
+ * ищет строку вложения по пути, удаление проверяет, не занят ли файл другой
+ * строкой (замечание верификатора к 378341fd: точное равенство давало ложный
+ * 404 при точном 200 на Windows).
+ */
+function samePathOnPlatform(a: string, b: string): boolean {
+  const normalize = (p: string): string => {
+    const resolved = path.resolve(p).replace(/[\\/]+$/, '');
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  return normalize(a) === normalize(b);
+}
+
+/**
+ * РЕАЛЬНЫЙ путь файла внутри реального каталога `dir` либо `null`.
+ *
+ * ЕДИНСТВЕННАЯ реализация правила границы серверного каталога (ошибки
+ * 079163d8 и 378341fd): каталог и цель раскрываются `realpathSync.native`,
+ * поэтому символьные ссылки и junction раскрываются — ссылка из каталога
+ * наружу даёт `null`. `null` также для относительного пути, несуществующего
+ * каталога/файла и пути вне каталога. Сравнение — {@link realPathWithinDir}
+ * (на Windows без учёта регистра).
+ *
+ * Экспортируется для вызывающих, которым нужен сам путь для чтения, записи,
+ * удаления или копирования: raw-поток, raw/удаление по `ndb`
+ * ({@link resolveServerStoredAttachmentPath}), межсетевое копирование и
+ * экспорт (`joinWithinDir`, `storedAttachmentPath`). Не дублировать сравнение
+ * реальных путей в других местах — все границы идут через этот помощник.
+ */
+export function resolveStoredAttachmentPathInside(dir: string, filePath: string): string | null {
+  if (!path.isAbsolute(filePath)) return null;
+  let realDir: string;
+  let realFile: string;
   try {
+    realDir = realpathSync.native(dir);
+    realFile = realpathSync.native(filePath);
+  } catch {
+    return null;
+  }
+  return realPathWithinDir(realDir, realFile) ? realFile : null;
+}
+
+/**
+ * РЕАЛЬНЫЙ путь серверного файла вложения либо `null`: путь целиком внутри
+ * каталога вложений сети (`<dirname(ndb.dbPath)>/attachments`). Каталожный
+ * вариант единого правила — {@link resolveStoredAttachmentPathInside}.
+ */
+export function resolveServerStoredAttachmentPath(
+  ndb: NetworkDb,
+  filePath: string,
+): string | null {
+  return resolveStoredAttachmentPathInside(
+    path.join(path.dirname(ndb.dbPath), 'attachments'),
+    filePath,
+  );
+}
+
+/**
+ * Файл вложения считается серверным, когда его РЕАЛЬНЫЙ путь лежит внутри
+ * каталога вложений сети (см. {@link resolveServerStoredAttachmentPath}).
+ * Возвращает `false`, когда путь относительный, каталог или файл не
+ * существует и когда реальный путь файла выходит из каталога (в том числе
+ * через ссылку из каталога наружу).
+ *
+ * Экспортируется как единый помощник границы для задачи 0ba37e4d (маршруты
+ * обмена по токену действия и выдача токена): сигнатура `(ndb, filePath)`
+ * пригодна в обеих точках.
+ */
+export function isServerStoredAttachmentPath(ndb: NetworkDb, filePath: string): boolean {
+  return resolveServerStoredAttachmentPath(ndb, filePath) !== null;
+}
+
+/**
+ * Реальный родительский каталог `filePath` лежит внутри реального `dir`.
+ * Ответ на вопрос для ОТСУТСТВУЮЩЕГО файла: сам файл разрешить через
+ * `realpath` нельзя, но место серверное — прежний `422` («файл не читается»)
+ * или предупреждение `file_missing`, а не «путь не серверный». Родитель
+ * раскрывается через `realpath`, поэтому ссылка (junction/симлинк) из каталога
+ * наружу сюда не проходит. Экспортируется для экспорта публикации (там нет
+ * `ndb`-контекста в помощнике `storedAttachmentPath`).
+ */
+export function isPathParentInsideDir(dir: string, filePath: string): boolean {
+  if (!path.isAbsolute(filePath)) return false;
+  let realDir: string;
+  let realParent: string;
+  try {
+    realDir = realpathSync.native(dir);
+    realParent = realpathSync.native(path.dirname(filePath));
+  } catch {
+    return false;
+  }
+  return realPathWithinDir(realDir, realParent);
+}
+
+/**
+ * Реальный родительский каталог пути лежит внутри каталога вложений сети.
+ * Каталожный вариант — {@link isPathParentInsideDir}.
+ */
+function isPathParentInsideStoredDir(ndb: NetworkDb, filePath: string): boolean {
+  return isPathParentInsideDir(path.join(path.dirname(ndb.dbPath), 'attachments'), filePath);
+}
+
+/**
+ * Файл вложения обслуживается сервером: лежит внутри каталога вложений сети
+ * либо внешние пути явно разрешены настройкой. Отсутствующий файл внутри
+ * каталога тоже считается серверным местом — его отсутствие обрабатывают
+ * чтение и запись прежним `422`; `404` отвечает только за путь вне каталога.
+ */
+function attachmentFileIsServiceable(ndb: NetworkDb, filePath: string): boolean {
+  if (allowExternalAttachmentPaths) return true;
+  if (isServerStoredAttachmentPath(ndb, filePath)) return true;
+  return !existsSync(filePath) && isPathParentInsideStoredDir(ndb, filePath);
+}
+
+/**
+ * Отказ доступа к содержимому вложения, файл которого сервер не хранит.
+ * Контракт отказа одинаков для чтения и записи (ошибка 079163d8): `404
+ * NOT_FOUND`, `details: { field: 'file_path', reason: 'not_server_stored' }`,
+ * текст без значения пути — прецедент {@link getAttachmentRawByPath}.
+ */
+function assertAttachmentFileServiceable(ndb: NetworkDb, filePath: string): void {
+  if (attachmentFileIsServiceable(ndb, filePath)) return;
+  throw new EtnError('NOT_FOUND', 'the attachment file was not found', {
+    field: 'file_path',
+    reason: 'not_server_stored',
+  });
+}
+
+/**
+ * SHA-256 файла вложения, когда сервер вправе его читать, или `null`.
+ * Хешируется только файл внутри каталога вложений: внешний путь не читается и
+ * хеша не получает ни при выключенной, ни при включённой настройке — вложения
+ * без серверного файла хеша не имеют и дедупликации не подлежат (ADR
+ * e3a35864). Потолок {@link ATTACHMENT_FILE_MAX_BYTES} действует для файла
+ * внутри каталога: файл сверх потолка тоже хеша не получает
+ * (`content_hash = null`, дедупликации нет).
+ */
+function fileContentHash(ndb: NetworkDb, filePath: string): string | null {
+  if (!isServerStoredAttachmentPath(ndb, filePath)) return null;
+  try {
+    const stat = statSync(filePath);
+    if (!stat.isFile() || stat.size > ATTACHMENT_FILE_MAX_BYTES) return null;
     return sha256Hex(readFileSync(filePath));
   } catch {
     return null;
@@ -315,6 +518,38 @@ function nextOwnerPosition(ndb: NetworkDb, ownerType: AttachmentOwnerType, owner
 }
 
 /**
+ * Таблица ветвимого объекта-владельца (`thoughts`/`links`/`publications`).
+ * Один источник соответствия для записи владения и разового ремонта теней
+ * (ошибка 30817bd2).
+ */
+export function attachmentOwnerShadowTable(
+  ownerType: AttachmentOwnerType,
+): 'thoughts' | 'links' | 'publications' {
+  return ownerType === 'thought' ? 'thoughts' : ownerType === 'link' ? 'links' : 'publications';
+}
+
+/**
+ * Материализовать тень владельца в текущем слое (§5.1) — приём тот же, что у
+ * создания комментария (`touchOwnerActivity` в `comment-service.ts`). Владение
+ * вложением — зависимость владельца, видимая из слоя, поэтому строка слоя
+ * обязана держать и сам объект: иначе родитель не видит держателя, смена
+ * концов ребра в родителе (`listLinkChildHoldingLayers`) проходит под живым
+ * вложением, а merge оставляет вложение на мёртвом id (ошибка f9e2a5ec). В
+ * основе — no-op: строка владельца уже лежит в текущем слое.
+ *
+ * Возвращает `false`, когда владельца не видно из цепочки текущего слоя
+ * (удалён в предке или живёт в чужой ветке) — разовый ремонт теней
+ * (ошибка 30817bd2) такие владения не материализует.
+ */
+export function materializeOwnerShadow(
+  ndb: NetworkDb,
+  ownerType: AttachmentOwnerType,
+  ownerId: string,
+): boolean {
+  return materializeShadow(ndb, attachmentOwnerShadowTable(ownerType), ownerId);
+}
+
+/**
  * Вставить строку владения в текущем слое. Если в этом слое УЖЕ есть строка
  * владения той же пары `(вложение, тип, объект)` — она переиспользуется:
  * живая (idempotent-путь уже отсёк этот случай выше) либо НАДГРОБНАЯ
@@ -333,6 +568,9 @@ function insertOwnership(
   position: number,
   actorUserId: string,
 ): string {
+  // Живое владение в слое держит и тень владельца — единая точка всех записей
+  // владения (`createAttachmentResult`, `reuseAttachmentRow`, `addOwners`).
+  materializeOwnerShadow(ndb, ownerType, ownerId);
   // layers:physical-read — ищем и живую, и надгробную строку в целевом слое.
   const existing = ndb
     .prepare(
@@ -364,6 +602,54 @@ function insertOwnership(
     )
     .run(id, ndb.layerId, attachmentId, ownerType, ownerId, position, now, actorUserId);
   return id;
+}
+
+/**
+ * Перенести ВИДИМЫЕ владения объекта на другой логический id в текущем слое
+ * (S14, требование `b2eefbfb`, ревизия 14.12.2026: смена концов ребра —
+ * надгробие старой строки и вставка под новым `id`, зависимости переезжают за
+ * новым `id`).
+ *
+ * Источник истины о владении — `attachment_owners` (ADR 9f90b010), поэтому
+ * меняется `owner_id` ТОЙ ЖЕ строки слоя: строка предка сначала
+ * материализуется, новых логических строк и новых `id` нет. Legacy-зеркало
+ * `attachments.owner_type/owner_id` (переходный период — его читают merge,
+ * owner-cleanup, импорт/экспорт и клиентский DTO) обновляется для вложений,
+ * чьё зеркало указывает на прежнего владельца: материализуется строка
+ * вложения, `owner_id` зеркала переводится на новый. Файлы не трогаются —
+ * вложение общее для слоёв (§5.3).
+ *
+ * Возвращает id вложений, чьи владения переехали (для диагностики).
+ */
+export function repointAttachmentOwnersInLayer(
+  ndb: NetworkDb,
+  ownerType: AttachmentOwnerType,
+  fromOwnerId: string,
+  toOwnerId: string,
+): string[] {
+  const moved: string[] = [];
+  const ownerships = ndb
+    .prepare(
+      'SELECT id, attachment_id FROM attachment_owners_v WHERE owner_type = ? AND owner_id = ?',
+    )
+    .all(ownerType, fromOwnerId) as Array<{ id: string; attachment_id: string }>;
+  for (const ownership of ownerships) {
+    materializeShadow(ndb, 'attachment_owners', ownership.id);
+    ndb
+      .prepare('UPDATE attachment_owners SET owner_id = ? WHERE id = ? AND layer_id = ?')
+      .run(toOwnerId, ownership.id, ndb.layerId);
+    moved.push(ownership.attachment_id);
+  }
+  const mirrored = ndb
+    .prepare('SELECT id FROM attachments_v WHERE owner_type = ? AND owner_id = ?')
+    .all(ownerType, fromOwnerId) as { id: string }[];
+  for (const attachment of mirrored) {
+    materializeShadow(ndb, 'attachments', attachment.id);
+    ndb
+      .prepare('UPDATE attachments SET owner_id = ? WHERE id = ? AND layer_id = ?')
+      .run(toOwnerId, attachment.id, ndb.layerId);
+  }
+  return moved;
 }
 
 /** Проверить существование нескольких владельцев одного типа (422 — первый отсутствующий). */
@@ -792,7 +1078,7 @@ export function createAttachmentResult(
     // путь); клиентские локальные пути и URL дедупликации не подлежат.
     const hash =
       kind === 'file' && filePath !== null && isResolvableFile(filePath)
-        ? fileContentHash(filePath)
+        ? fileContentHash(ndb, filePath)
         : null;
     if (hash !== null) {
       const reusedId = findReusableByHash(ndb, hash);
@@ -895,8 +1181,14 @@ function reuseAttachmentRow(
   return attachment === null ? null : { attachment, ownership_added: ownershipAdded };
 }
 
-/** Maximum decoded size of an uploaded attachment file, 10 MiB. */
-export const ATTACHMENT_FILE_MAX_BYTES = 10 * 1024 * 1024;
+/**
+ * Максимальный декодированный размер загружаемого файла вложения, 10 МиБ.
+ * Объявлен в `@etn/shared`: тот же потолок читает миграционный хелпер
+ * `etn_file_sha256` при обратном заполнении `attachments.content_hash`
+ * (ошибка e536f35c). Реэкспорт сохраняет прежнюю точку импорта для домена,
+ * маршрутов и тестов.
+ */
+export { ATTACHMENT_FILE_MAX_BYTES };
 
 /** Extension by MIME type (for naming stored upload files). */
 const UPLOAD_MIME_EXT: Record<string, string> = {
@@ -1016,6 +1308,12 @@ export function createAttachmentFileResult(
   const name = `${base === '' ? 'file' : base}-${stamp.getFullYear()}${pad(stamp.getMonth() + 1)}${pad(stamp.getDate())}-${pad(stamp.getHours())}${pad(stamp.getMinutes())}${pad(stamp.getSeconds())}-${randomUUID().slice(0, 4)}.${ext}`;
   const filePath = path.join(dir, name);
   writeFileSync(filePath, buffer);
+  // Файл — нетранзакционный эффект попытки записи: откат SQLite его не видит.
+  // Если транзакция не состоялась (в том числе попытка будет повторена при
+  // SQLITE_BUSY), ядро записи удалит файл — строка о нём не появится.
+  registerWriteRollback(ndb, () => {
+    rmSync(filePath, { force: true });
+  });
 
   return createAttachmentResult(
     ndb,
@@ -1182,6 +1480,19 @@ export function copyAttachmentFiles(
 }
 
 /**
+ * Диагностический счётчик созданных {@link AttachmentFileCopier}. Повтор записи
+ * создаёт планировщик заново на каждую попытку (`composeThoughtCopyOutcome`),
+ * поэтому тесты повтора сверяют прирост: вынос создания из замыкания повтора
+ * обязан краснить.
+ */
+let fileCopierConstructions = 0;
+
+/** Сколько планировщиков `AttachmentFileCopier` создано в этом процессе. */
+export function attachmentFileCopierConstructions(): number {
+  return fileCopierConstructions;
+}
+
+/**
  * Планировщик физического копирования файлов вложений при **межсетевом**
  * копировании (ошибка b83a7d89 «При копировании мысли между мыслесетями
  * теряются вложения»).
@@ -1225,7 +1536,9 @@ export class AttachmentFileCopier {
     private readonly sourceDir: string,
     /** Приёмник нефатальных замечаний (отсутствующий файл, сбой записи). */
     private readonly warn?: (message: string, details?: Record<string, unknown>) => void,
-  ) {}
+  ) {
+    fileCopierConstructions += 1;
+  }
 
   /** Каталог вложений целевой сети (рядом с её `data.db`). */
   private targetDir(): string {
@@ -1233,21 +1546,39 @@ export class AttachmentFileCopier {
   }
 
   /**
-   * Путь для копии вложения. Файл из каталога сети-источника ставится в
-   * очередь на копирование и получает уникальное имя в целевой сети; всё
-   * прочее (клиентский локальный путь, отсутствующий файл) возвращается как
-   * есть.
+   * Путь для копии вложения. Копируется только РЕАЛЬНЫЙ файл внутри каталога
+   * вложений источника (единое правило {@link resolveStoredAttachmentPathInside}):
+   * ссылка или junction из каталога наружу раскрывается и не выносит внешний
+   * файл в сеть-получатель (ошибка 378341fd). Файл из каталога источника
+   * ставится в очередь на копирование и получает уникальное имя в целевой
+   * сети; всё прочее (клиентский локальный путь, отсутствующий файл, ссылка
+   * наружу) возвращается как есть.
    */
   resolveFilePath(filePath: string): string {
     const resolvedSource = path.resolve(filePath);
     const resolvedSourceDir = path.resolve(this.sourceDir);
     const cached = this.copied.get(resolvedSource);
     if (cached !== undefined) return cached;
-    // Переносим только файлы, реально лежащие в каталоге вложений источника
-    // (та же граница безопасности, что у `getAttachmentRawByPath`): чужой
-    // путь не читаем, метаданные остаются как есть.
-    if (!resolvedSource.startsWith(resolvedSourceDir + path.sep)) return filePath;
-    if (!isResolvableFile(resolvedSource)) {
+    // Лексическая принадлежность каталогу — только для наблюдаемости (warn для
+    // ссылки/отсутствующего файла ВНУТРИ каталога); решение о копировании
+    // принимает realpath-помощник ниже.
+    const lexicallyInside =
+      resolvedSource === resolvedSourceDir ||
+      resolvedSource.startsWith(resolvedSourceDir + path.sep);
+    const realSource = resolveStoredAttachmentPathInside(this.sourceDir, resolvedSource);
+    if (realSource === null) {
+      // Ссылка наружу раскрылась за каталог либо файла в серверном месте нет:
+      // не копируем. Отказ наблюдаем тем же warn, что и «не найден»;
+      // клиентский внешний путь на сервере — штатно молча.
+      if (lexicallyInside) {
+        this.copied.set(resolvedSource, filePath);
+        this.warn?.("attachment: source file not found, the copy was not created", {
+          file_path: filePath,
+        });
+      }
+      return filePath;
+    }
+    if (!isResolvableFile(realSource)) {
       // Кэшируем и «не найден», чтобы один и тот же файл не сыпал warn'ами
       // при нескольких строках вложений.
       this.copied.set(resolvedSource, filePath);
@@ -1256,9 +1587,9 @@ export class AttachmentFileCopier {
       });
       return filePath;
     }
-    const dest = this.reserveName(path.basename(resolvedSource));
+    const dest = this.reserveName(path.basename(realSource));
     this.copied.set(resolvedSource, dest);
-    this.pending.push({ source: resolvedSource, dest });
+    this.pending.push({ source: realSource, dest });
     return dest;
   }
 
@@ -1601,7 +1932,12 @@ function attachmentThoughtOwnerOutsideClause(ids: readonly string[]): Attachment
   };
 }
 
-/** Поддерево «в иерархии» от корней-мыслей (`structural`/`all_links`). */
+/**
+ * Поддерево «в иерархии» от корней-мыслей по рёбрам режима листа
+ * (требование ad129d4c, ADR 421dc47d п.10: `structural`/`all_links`/
+ * `link_types` исполняются общим обходчиком с фильтром рёбер; молчаливое
+ * падение в `structural` запрещено).
+ */
 function attachmentOwnerSubtree(
   ndb: NetworkDb,
   roots: readonly string[],
@@ -1609,8 +1945,7 @@ function attachmentOwnerSubtree(
   opts: AttachmentSearchOptions,
 ): string[] {
   if (roots.length === 0) return [];
-  const mode = leaf.mode === 'all_links' ? 'all_links' : 'structural';
-  const res = collectHierarchySubtree(ndb, roots, mode, {
+  const res = collectHierarchySubtree(ndb, roots, resolveHierarchyEdgeFilter(ndb, leaf), {
     maxDepth: TRAVERSAL_DEFAULTS.MAX_DEPTH,
     maxNodes: HIERARCHY_SUBTREE_MAX_NODES,
     timeoutMs: TRAVERSAL_DEFAULTS.QUERY_TIMEOUT_MS,
@@ -2070,9 +2405,11 @@ export function updateAttachment(
 
 /**
  * Best-effort removal of a server-stored upload: only `kind='file'` rows whose
- * `file_path` points **inside the network's `attachments/` directory** are
- * deleted from disk. Client-local paths (drag-and-drop of OS files keeps them
- * on the user's machine) are never touched.
+ * **real** `file_path` points inside the network's `attachments/` directory
+ * are deleted from disk (ошибка 378341fd: ссылка или junction из каталога
+ * наружу не должна удалять внешний файл — удаляется только разрешённый
+ * реальный путь). Client-local paths (drag-and-drop of OS files keeps them on
+ * the user's machine) are never touched.
  */
 export function removeStoredFile(
   ndb: NetworkDb,
@@ -2080,14 +2417,14 @@ export function removeStoredFile(
   filePath: string | null,
 ): void {
   if (kind !== 'file' || filePath === null) return;
-  const storedDir = path.resolve(path.dirname(ndb.dbPath), 'attachments');
-  const resolved = path.resolve(filePath);
-  if (resolved.startsWith(storedDir + path.sep) && existsSync(resolved)) {
-    try {
-      rmSync(resolved);
-    } catch {
-      // File cleanup is best-effort; callers delete the row regardless.
-    }
+  // Вход резолвится как прежде (in-memory сеть хранит путь относительно CWD);
+  // границу решает реальный путь, а не строка.
+  const real = resolveServerStoredAttachmentPath(ndb, path.resolve(filePath));
+  if (real === null) return;
+  try {
+    rmSync(real);
+  } catch {
+    // File cleanup is best-effort; callers delete the row regardless.
   }
 }
 
@@ -2106,7 +2443,7 @@ export function storedFileInUse(ndb: NetworkDb, resolvedPath: string): boolean {
       "SELECT file_path FROM attachments WHERE kind = 'file' AND file_path IS NOT NULL AND deleted = 0", // layers:physical-read
     )
     .all() as { file_path: string }[];
-  return rows.some((row) => path.resolve(row.file_path) === resolvedPath);
+  return rows.some((row) => samePathOnPlatform(row.file_path, resolvedPath));
 }
 
 /**
@@ -2235,14 +2572,20 @@ function isMarkdownFile(a: Attachment): boolean {
  * spikes memory just to be truncated (ошибка 0dbe5d72). Response contract
  * (`text`/`html`/`truncated`) is unchanged.
  *
- * Throws `NOT_FOUND` (404) for a missing attachment and `VALIDATION_ERROR`
- * (422) when the backing file cannot be read.
+ * The backing file is read only when the server stores it (ошибка 079163d8):
+ * a path outside the network's `attachments/` directory — unless external paths
+ * are enabled by the server setting — is refused with the same `NOT_FOUND`
+ * contract as {@link getAttachmentRawByPath}; the file is not touched.
+ *
+ * Throws `NOT_FOUND` (404) for a missing attachment and for a file the server
+ * does not store; `VALIDATION_ERROR` (422) when the backing file cannot be read.
  */
 export function getAttachmentContent(ndb: NetworkDb, id: string): AttachmentContent {
   const a = getAttachmentOrThrow(ndb, id);
   if (!isTextLikeFile(a)) {
     return { mime_type: a.mime_type, text: null, html: null, truncated: false };
   }
+  assertAttachmentFileServiceable(ndb, a.file_path!);
   let raw: string;
   try {
     raw = readUtf8Prefix(a.file_path!, CONTENT_TEXT_MAX_BYTES);
@@ -2278,31 +2621,46 @@ export interface AttachmentRawFile {
  * Resolve a server-stored attachment file by its absolute `file_path` (the
  * path the `etnimg:` scheme of a remote client resolves to) for streaming.
  *
- * Only files stored **inside the network's `attachments/` directory** (uploads
- * of `POST …/attachments/file`, the same rule as {@link removeStoredFile}) are
- * served: a `file_path` pointing elsewhere belongs to some client's local disk
- * and must not be exposed through the API.
+ * Only files whose **real** path lies inside the network's `attachments/`
+ * directory are served (ошибка 378341fd, остаток границы 079163d8): the path
+ * resolves through {@link resolveServerStoredAttachmentPath}, so a symlink or
+ * junction inside the directory leading outside is refused, and the stream
+ * reads the resolved REAL path, not the original link. The
+ * `ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS` setting never widens the stream: it
+ * permits content reads/writes only, raw bytes are always server-stored.
  *
- * Throws `NOT_FOUND` (404) when no `kind='file'` attachment resolves to the
- * path, the path is outside the stored-files directory or the backing file is
- * missing; `VALIDATION_ERROR` (422) when its size cannot be read.
+ * Throws `NOT_FOUND` (404) when the path is relative, outside the
+ * stored-files directory (including via a link) or no `kind='file'`
+ * attachment resolves to the path; `VALIDATION_ERROR` (422) when the backing
+ * file is missing or its size cannot be read — the missing file inside the
+ * directory keeps the existing `422` contract.
  */
 export function getAttachmentRawByPath(ndb: NetworkDb, filePath: string): AttachmentRawFile {
   const resolved = path.resolve(filePath);
-  const storedDir = path.resolve(path.dirname(ndb.dbPath), 'attachments');
-  if (!resolved.startsWith(storedDir + path.sep)) {
+  // Не серверное место (относительный путь, внешний путь, ссылка наружу) —
+  // 404 ДО запроса к БД. Отсутствующий файл ВНУТРИ каталога — по-прежнему
+  // серверное место: сверка со строкой вложения и прежний 422 ниже.
+  const real = resolveServerStoredAttachmentPath(ndb, filePath);
+  const missingInServerPlace =
+    real === null && !existsSync(filePath) && isPathParentInsideStoredDir(ndb, filePath);
+  if (real === null && !missingInServerPlace) {
     throw new EtnError('NOT_FOUND', "the attachment file was not found", { field: 'path' });
   }
   const rows = ndb
     .prepare("SELECT mime_type, file_path FROM attachments_v WHERE kind = 'file' AND file_path IS NOT NULL")
     .all() as { mime_type: string | null; file_path: string }[];
-  const row = rows.find((r) => path.resolve(r.file_path) === resolved);
+  const row = rows.find((r) => samePathOnPlatform(r.file_path, resolved));
   if (row === undefined) {
     throw new EtnError('NOT_FOUND', "the attachment file was not found", { field: 'path' });
   }
+  if (real === null) {
+    throw new EtnError('VALIDATION_ERROR', "the attachment file is not readable", {
+      field: 'path',
+    });
+  }
   let size: number;
   try {
-    size = statSync(resolved).size;
+    size = statSync(real).size;
   } catch {
     throw new EtnError('VALIDATION_ERROR', "the attachment file is not readable", {
       field: 'path',
@@ -2311,8 +2669,169 @@ export function getAttachmentRawByPath(ndb: NetworkDb, filePath: string): Attach
   return {
     mime_type: row.mime_type ?? 'application/octet-stream',
     filename: path.basename(resolved),
-    filePath: resolved,
+    filePath: real,
     size,
+  };
+}
+
+/**
+ * Серверная копия файла вложения ПО ИДЕНТИФИКАТОРУ вложения (0.17.2, задача
+ * 0ba37e4d, операция `1f0f3d55`): стабильный адрес
+ * `GET /networks/{nid}/attachments/{id}/raw` для готовой команды
+ * `attachments.download` (задача df30be9e).
+ *
+ * Отдаётся только серверная копия внутри каталога вложений сети: путь
+ * разрешается через {@link resolveServerStoredAttachmentPath}, поэтому путь
+ * вне каталога (путь ОС клиента), ссылка наружу и потерянная копия — `404
+ * NOT_FOUND` с `details.reason = "no_file"` без раскрытия пути. Настройка
+ * `ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS` поток не расширяет (ошибка 079163d8):
+ * она разрешает только чтение/запись `…/content`. Вложения нет в слое —
+ * `details.reason = "not_found"` (различать причины безопасно: само
+ * существование вложения видно через `attachments.list`).
+ *
+ * Байты не читаются: маршрут отдаёт {@link AttachmentRawFile.filePath}
+ * потоком (`createReadStream`), `size` — из `stat`.
+ */
+export function getAttachmentRawById(ndb: NetworkDb, id: string): AttachmentRawFile {
+  const attachment = getAttachment(ndb, id);
+  if (attachment === null) {
+    throw new EtnError('NOT_FOUND', 'the attachment was not found', {
+      entity: 'attachment',
+      id,
+      reason: 'not_found',
+    });
+  }
+  const filePath = attachment.file_path;
+  if (attachment.kind !== 'file' || filePath === null) {
+    throw new EtnError('NOT_FOUND', 'the attachment file was not found', {
+      field: 'file_path',
+      reason: 'no_file',
+    });
+  }
+  const real = resolveServerStoredAttachmentPath(ndb, filePath);
+  if (real === null) {
+    throw new EtnError('NOT_FOUND', 'the attachment file was not found', {
+      field: 'file_path',
+      reason: 'no_file',
+    });
+  }
+  let size: number;
+  try {
+    size = statSync(real).size;
+  } catch {
+    throw new EtnError('NOT_FOUND', 'the attachment file was not found', {
+      field: 'file_path',
+      reason: 'no_file',
+    });
+  }
+  const title = attachment.title?.trim() ?? '';
+  return {
+    mime_type: attachment.mime_type ?? 'application/octet-stream',
+    filename: title !== '' ? title : path.basename(real),
+    filePath: real,
+    size,
+  };
+}
+
+/**
+ * Подготовленная замена файла вложения (аудит 12.12.2026, задача d8252cfa):
+ * новые байты лежат во временном файле рядом с целевым, прежние — в резервной
+ * копии, целевой файл до {@link commit} не тронут.
+ *
+ * Порядок использования внутри транзакции: подготовить замену → выполнить
+ * изменения БД (`materializeShadow` + `UPDATE`) → {@link commit} (подмена
+ * файла) → вернуться из транзакции. Успешный коммит БД и подмена файла
+ * происходят вместе; при исключении транзакция откатывается, а
+ * {@link dispose} `restore: true` возвращает прежние байты и убирает
+ * временные файлы.
+ */
+interface StagedFileReplacement {
+  /** Подменить целевой файл новыми байтами (атомарный `rename` поверх). */
+  commit(): void;
+  /**
+   * Убрать временные файлы. `restore: true` — транзакция не состоялась:
+   * вернуть прежние байты, если подмена уже произошла.
+   */
+  dispose(restore: boolean): void;
+}
+
+/**
+ * Разложить новую версию файла по временным файлам в каталоге цели: `.tmp` с
+ * новыми байтами и `.bak` с прежними (копией). Ничего не меняет в целевом
+ * файле — подмену делает {@link StagedFileReplacement.commit}.
+ *
+ * Временные файлы — в том же каталоге, что и цель: `rename` не работает между
+ * томами. На Windows `fs.renameSync` заменяет существующий файл (`MoveFileEx`
+ * с `MOVEFILE_REPLACE_EXISTING`); если файл заперт другим процессом, `rename`
+ * падает — цель при этом не тронута, транзакция откатится.
+ *
+ * Сбой подготовки — `VALIDATION_ERROR` (422) `field: 'file_path'`, как у
+ * прежней прямой записи; временные файлы удаляются.
+ */
+function stageFileReplacement(targetPath: string, buffer: Buffer): StagedFileReplacement {
+  const dir = path.dirname(targetPath);
+  const token = randomUUID();
+  const tempPath = path.join(dir, `.etn-attachment-${token}.tmp`);
+  const backupPath = path.join(dir, `.etn-attachment-${token}.bak`);
+  const drop = (filePath: string): void => {
+    try {
+      rmSync(filePath, { force: true });
+    } catch {
+      // Уборка временного файла не должна подменять исходную ошибку.
+    }
+  };
+  const writeFailed = (): EtnError =>
+    new EtnError('VALIDATION_ERROR', "failed to write the attachment file", {
+      field: 'file_path',
+    });
+
+  try {
+    writeFileSync(tempPath, buffer);
+  } catch {
+    drop(tempPath);
+    throw writeFailed();
+  }
+  let replaced = false;
+  try {
+    // Прежние байты сохраняются копией: целевой файл остаётся на месте и
+    // читается, пока транзакция не завершилась.
+    copyFileSync(targetPath, backupPath);
+  } catch {
+    drop(tempPath);
+    drop(backupPath);
+    throw writeFailed();
+  }
+
+  return {
+    commit(): void {
+      try {
+        renameSync(tempPath, targetPath);
+      } catch {
+        drop(tempPath);
+        drop(backupPath);
+        throw writeFailed();
+      }
+      replaced = true;
+    },
+    dispose(restore: boolean): void {
+      if (restore && replaced) {
+        try {
+          // Возврат прежних байтов — тоже подменой, а не записью поверх.
+          renameSync(backupPath, targetPath);
+        } catch {
+          try {
+            copyFileSync(backupPath, targetPath);
+          } catch {
+            // Файл вернуть не удалось — резервную копию НЕ удаляем: старые
+            // байты остаются на диске для ручного восстановления.
+            drop(tempPath);
+            return;
+          }
+        }
+      }
+      drop(tempPath);
+      drop(backupPath);
+    },
   };
 }
 
@@ -2321,91 +2840,134 @@ export function getAttachmentRawByPath(ndb: NetworkDb, filePath: string): Attach
  * Decodes `data_base64` (≤10 MiB), writes it to `file_path` and refreshes
  * `file_size`/`mime_type` in the row. Last-write-wins (no version column).
  *
+ * The file is written only when the server stores it (ошибка 079163d8): a path
+ * outside the network's `attachments/` directory — unless external paths are
+ * enabled by the server setting — is refused BEFORE decoding and writing, with
+ * the same `NOT_FOUND` contract as {@link getAttachmentContent}; the file and
+ * the row are left untouched. The bytes go to the RESOLVED real path
+ * ({@link resolveServerStoredAttachmentPath}) rather than the stored link, so a
+ * symlink/junction inside the directory cannot redirect the write; an external
+ * path enabled by the setting keeps being written by its absolute path.
+ *
+ * The target file must already exist and be a regular file (аудит 12.12.2026,
+ * остаток K2 ошибки 079163d8): a missing file inside the directory keeps the
+ * pre-existing `VALIDATION_ERROR` (422) of the read side instead of being
+ * created by the write; the row, events and journal stay untouched.
+ *
+ * The file and the row are replaced atomically (задача d8252cfa): the new bytes
+ * are staged in a temporary file in the same directory, the row is updated
+ * inside the transaction, and then the target file is replaced by `rename`
+ * still inside the transaction. On any exception the transaction rolls back,
+ * `dispose(true)` restores the previous bytes and removes temporary files; a
+ * commit failure after the rename is compensated the same way.
+ *
  * Throws `NOT_FOUND` (404), `VALIDATION_ERROR` (422) for a non-text
- * attachment, a bad payload, an unwritable file or a markdown body longer than
- * the renderer limit (checked before the file/row are touched, error 9f2e94b0).
+ * attachment, a missing/non-regular file, a bad payload, an unwritable file or
+ * a markdown body longer than the renderer limit (checked before the file/row
+ * are touched, error 9f2e94b0).
  */
 export function updateAttachmentContent(
   ndb: NetworkDb,
   id: string,
   input: AttachmentContentUpdateInput,
 ): AttachmentContentUpdateResult {
-  return ndb.transaction(() => {
-    const current = getAttachmentOrThrow(ndb, id);
-    if (!isTextLikeFile(current)) {
-      throw new EtnError(
-        'VALIDATION_ERROR',
-        "content is available only for text attachments",
-        { field: 'id' },
-      );
-    }
+  // Стадия замены видна внешнему catch: коммит транзакции выполняется ПОСЛЕ
+  // возврата колбэка, и его сбой должен вернуть прежние байты.
+  let staging: StagedFileReplacement | undefined;
+  try {
+    const result = ndb.transaction(() => {
+      const current = getAttachmentOrThrow(ndb, id);
+      if (!isTextLikeFile(current)) {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          "content is available only for text attachments",
+          { field: 'id' },
+        );
+      }
+      assertAttachmentFileServiceable(ndb, current.file_path!);
 
-    const b64 = input.data_base64.replace(/^data:[^,]*,/, '').trim();
-    if (b64 === '' || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
-      throw new EtnError('VALIDATION_ERROR', 'data_base64 must be base64 content', {
-        field: 'data_base64',
-      });
-    }
-    const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
-    const bytes = Math.floor((b64.length * 3) / 4) - padding;
-    if (bytes < 0 || bytes > ATTACHMENT_FILE_MAX_BYTES) {
-      throw new EtnError(
-        'VALIDATION_ERROR',
-        `file exceeds the ${ATTACHMENT_FILE_MAX_BYTES} byte limit (${bytes})`,
-        { field: 'data_base64', limit: ATTACHMENT_FILE_MAX_BYTES },
-      );
-    }
-    const buffer = Buffer.from(b64, 'base64');
-    if (buffer.length !== bytes) {
-      throw new EtnError('VALIDATION_ERROR', 'data_base64 is not valid base64', {
-        field: 'data_base64',
-      });
-    }
+      // K2 (аудит 12.12.2026): отсутствующий файл внутри каталога — 422 и для
+      // чтения, и для записи; без проверки `writeFileSync` создал бы файл.
+      // Проверка идёт после границы и ДО декодирования/записи; путь — тот же
+      // РАЗРЕШЁННЫЙ, по которому пойдёт запись.
+      const targetPath =
+        resolveServerStoredAttachmentPath(ndb, current.file_path!) ??
+        path.resolve(current.file_path!);
+      if (!isResolvableFile(targetPath)) {
+        throw new EtnError('VALIDATION_ERROR', "the attachment file is not readable", {
+          field: 'file_path',
+        });
+      }
 
-    const nextMime =
-      input.mime_type !== undefined && input.mime_type.trim() !== ''
-        ? input.mime_type.trim().toLowerCase()
-        : current.mime_type;
-    const text = buffer.toString('utf8');
-    const markdown = isMarkdownFile({ ...current, mime_type: nextMime });
-    // Лимит рендера проверяется ДО `renderMarkdown` (ошибка 9f2e94b0, тот же
-    // класс, что уже исправленный 2764d7bb): единый рендерер отвергает источник
-    // длиннее DEFAULT_MAX_LENGTH обычным `Error`, который глобальный обработчик
-    // мапит в 500 INTERNAL. Это клиентская ошибка ввода, а не внутренняя.
-    // Граница включительна: ровно DEFAULT_MAX_LENGTH символов допустимо.
-    if (markdown && text.length > DEFAULT_MAX_LENGTH) {
-      throw new EtnError(
-        'VALIDATION_ERROR',
-        `the attachment content exceeds the render limit (${text.length} > ${DEFAULT_MAX_LENGTH} characters).`,
-        { field: 'data_base64', limit: DEFAULT_MAX_LENGTH },
-      );
-    }
-    // Рендер — тоже до записи: любой его сбой не должен оставлять
-    // перезаписанный файл при откатанной транзакции (рассогласование файла и БД).
-    const html = markdown ? renderMarkdown(text) : null;
+      const b64 = input.data_base64.replace(/^data:[^,]*,/, '').trim();
+      if (b64 === '' || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
+        throw new EtnError('VALIDATION_ERROR', 'data_base64 must be base64 content', {
+          field: 'data_base64',
+        });
+      }
+      const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
+      const bytes = Math.floor((b64.length * 3) / 4) - padding;
+      if (bytes < 0 || bytes > ATTACHMENT_FILE_MAX_BYTES) {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          `file exceeds the ${ATTACHMENT_FILE_MAX_BYTES} byte limit (${bytes})`,
+          { field: 'data_base64', limit: ATTACHMENT_FILE_MAX_BYTES },
+        );
+      }
+      const buffer = Buffer.from(b64, 'base64');
+      if (buffer.length !== bytes) {
+        throw new EtnError('VALIDATION_ERROR', 'data_base64 is not valid base64', {
+          field: 'data_base64',
+        });
+      }
 
-    try {
-      writeFileSync(current.file_path!, buffer);
-    } catch {
-      throw new EtnError('VALIDATION_ERROR', "failed to write the attachment file", {
-        field: 'file_path',
-      });
-    }
+      const nextMime =
+        input.mime_type !== undefined && input.mime_type.trim() !== ''
+          ? input.mime_type.trim().toLowerCase()
+          : current.mime_type;
+      const text = buffer.toString('utf8');
+      const markdown = isMarkdownFile({ ...current, mime_type: nextMime });
+      // Лимит рендера проверяется ДО `renderMarkdown` (ошибка 9f2e94b0, тот же
+      // класс, что уже исправленный 2764d7bb): единый рендерер отвергает источник
+      // длиннее DEFAULT_MAX_LENGTH обычным `Error`, который глобальный обработчик
+      // мапит в 500 INTERNAL. Это клиентская ошибка ввода, а не внутренняя.
+      // Граница включительна: ровно DEFAULT_MAX_LENGTH символов допустимо.
+      if (markdown && text.length > DEFAULT_MAX_LENGTH) {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          `the attachment content exceeds the render limit (${text.length} > ${DEFAULT_MAX_LENGTH} characters).`,
+          { field: 'data_base64', limit: DEFAULT_MAX_LENGTH },
+        );
+      }
+      // Рендер — тоже до записи: любой его сбой не должен оставлять
+      // перезаписанный файл при откатанной транзакции (рассогласование файла и БД).
+      const html = markdown ? renderMarkdown(text) : null;
 
-    // Запись контента — это правка вложения: обновляем `updated_by` и
-    // `updated_at_ms` (требование e6d4165e; ISO-колонки `updated_at` у
-    // `attachments` исторически нет). Актор — создатель вложения; смена
-    // владельца файла идёт отдельным PATCH и имеет своего актора через REST/MCP.
-    const nowMs = Date.now();
-    materializeShadow(ndb, 'attachments', id);
-    ndb
-      .prepare(
-        'UPDATE attachments SET file_size = ?, mime_type = ?, updated_by = ?, updated_at_ms = ? WHERE id = ? AND layer_id = ?',
-      )
-      .run(buffer.length, nextMime, current.updated_by || current.created_by, nowMs, id, ndb.layerId);
+      staging = stageFileReplacement(targetPath, buffer);
 
-    return { html };
-  });
+      // Запись контента — это правка вложения: обновляем `updated_by` и
+      // `updated_at_ms` (требование e6d4165e; ISO-колонки `updated_at` у
+      // `attachments` исторически нет). Актор — создатель вложения; смена
+      // владельца файла идёт отдельным PATCH и имеет своего актора через REST/MCP.
+      const nowMs = Date.now();
+      materializeShadow(ndb, 'attachments', id);
+      ndb
+        .prepare(
+          'UPDATE attachments SET file_size = ?, mime_type = ?, updated_by = ?, updated_at_ms = ? WHERE id = ? AND layer_id = ?',
+        )
+        .run(buffer.length, nextMime, current.updated_by || current.created_by, nowMs, id, ndb.layerId);
+
+      // Подмена файла — после успешных изменений БД, но ДО коммита: откат
+      // транзакции компенсируется возвратом прежних байтов во внешнем catch.
+      staging.commit();
+      return { html };
+    });
+    staging?.dispose(false);
+    return result;
+  } catch (err) {
+    staging?.dispose(true);
+    throw err;
+  }
 }
 
 // ---------------------------------------------------------------------------

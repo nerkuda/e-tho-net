@@ -19,6 +19,7 @@ import {
   parseChronicleQueryBody,
   queryChronicle,
 } from '../src/domain/chronicle-service.js';
+import { seedLegacyLinkChronology } from './legacy-link-chronology.js';
 
 /** True when the `better-sqlite3` native binding loads. */
 function nativeAvailable(): boolean {
@@ -163,7 +164,14 @@ describe(
         const dst = seedThought(ndb, 'Назначение');
         const other = seedThought(ndb, 'Сторонняя');
         const link = seedLink(ndb, src, dst);
-        createComment(ndb, 'link', link, { kind: 'chronological', body_md: 'событие альфа', valid_from: '2024-01-01' }, USER);
+        // Хроника у связи с 0.17.2 запрещена доменом (ADR 45f3d9a4, ошибка
+        // 4fecb0c6): легаси-строка кладётся прямой вставкой.
+        seedLegacyLinkChronology(
+          ndb,
+          [{ owner_type: 'link', owner_id: link }],
+          { body_md: 'событие альфа', valid_from: '2024-01-01' },
+          USER,
+        );
         createComment(ndb, 'thought', other, { kind: 'chronological', body_md: 'мимо', valid_from: '2024-01-02' }, USER);
 
         // The word only lives in the link's comment: the comment is selected and
@@ -337,7 +345,12 @@ describe(
         const src = seedThought(ndb, 'Src');
         const dst = seedThought(ndb, 'Dst');
         const link = seedLink(ndb, src, dst);
-        createComment(ndb, 'link', link, { kind: 'chronological', body_md: 'note', valid_from: '2024-01-01' }, USER);
+        seedLegacyLinkChronology(
+          ndb,
+          [{ owner_type: 'link', owner_id: link }],
+          { body_md: 'note', valid_from: '2024-01-01' },
+          USER,
+        );
 
         // AST 0.13.1 выражает только link_scope = 'both' (решение оркестратора
         // 2026-10-12, задача 4752b065): плоское тело с иным значением — явный
@@ -392,18 +405,20 @@ describe(
         const src = seedThought(ndb, 'Src');
         const dst = seedThought(ndb, 'Dst');
         const link = seedLink(ndb, src, dst);
-        const c = createCommentWithTargets(
+        // Запись с целью-связью — легаси: домен создаёт только хронологию
+        // мыслей (ADR 45f3d9a4, ошибка 4fecb0c6).
+        const cId = seedLegacyLinkChronology(
           ndb,
           [
             { owner_type: 'thought', owner_id: src },
             { owner_type: 'link', owner_id: link },
           ],
-          { kind: 'chronological', body_md: 'both', valid_from: '2024-01-01' },
+          { body_md: 'both', valid_from: '2024-01-01' },
           USER,
         );
         const result = query(ndb, {});
         assert.equal(result.total, 1);
-        const row = result.rows.find((r) => r.id === c.id);
+        const row = result.rows.find((r) => r.id === cId);
         assert.ok(row, 'comment row present');
         const kinds = (row!.targets as Array<{ kind: string }>).map((t) => t.kind).sort();
         assert.deepEqual(kinds, ['link', 'thought']);

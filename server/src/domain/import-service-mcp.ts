@@ -26,9 +26,11 @@ import {
 import type { NetworkDb } from '../db/network-db.js';
 import type { Logger } from '../logger.js';
 import {
+  assertEtnxImportInBaseLayer,
   importFromEtnx,
   planImportThoughts,
   readManifestFromBuffer,
+  type ImportConflict,
   type ImportOptions,
   type ImportResult,
 } from './import-service.js';
@@ -51,7 +53,43 @@ export interface ImportPlanResult {
     link_types_to_create: number;
     link_types_to_reuse: number;
   };
-  conflicts: Array<{ kind: string; title?: string; id?: string; reason: string }>;
+  conflicts: McpImportConflict[];
+}
+
+/**
+ * Единая форма записи о коллизии импорта в MCP (`import.dry_run` и ошибка
+ * `import.subgraph`, 0.17.2, аудит). До унификации `dry_run` отдавал
+ * `kind: "duplicate_title"` + `reason`, а ошибка `subgraph` — доменные
+ * `kind: "title"`/`"id"` + `existing_id`; агент не мог читать две ветки одним
+ * парсером. Теперь обе ветки несут один набор полей.
+ */
+export interface McpImportConflict {
+  /** Природа коллизии: совпадение id манифеста или нормализованного title. */
+  kind: 'duplicate_id' | 'duplicate_title';
+  /** id мысли в манифесте. */
+  id: string;
+  /** title мысли в манифесте. */
+  title: string;
+  /** id существующей мысли целевой сети (для `duplicate_id` совпадает с `id`). */
+  existing_id: string;
+  /** Человекочитаемое пояснение для журнала/ошибки. */
+  reason: string;
+}
+
+/** Доменные коллизии → единая форма ответов MCP. */
+export function toMcpImportConflicts(
+  conflicts: ReadonlyArray<{ kind: 'id' | 'title'; id: string; title: string; existing_id?: string }>,
+): McpImportConflict[] {
+  return conflicts.map((c) => ({
+    kind: c.kind === 'id' ? 'duplicate_id' : 'duplicate_title',
+    id: c.id,
+    title: c.title,
+    existing_id: c.kind === 'id' ? c.id : (c.existing_id ?? ''),
+    reason:
+      c.kind === 'id'
+        ? 'a thought with this id already exists in the target network'
+        : `title matches thought ${c.existing_id ?? ''}`.trim(),
+  }));
 }
 
 /**
@@ -65,10 +103,11 @@ export function readImportSource(
     let buf: Buffer;
     try {
       buf = readFileSync(source.path);
-    } catch (err) {
+    } catch {
+      // Текст файловой ошибки (ENOENT) на провод не уходит: `details.cause`
+      // не используется, `path` остаётся машинным полем (ошибка 64f01b78).
       throw new EtnError('NOT_FOUND', `File not found: ${source.path}`, {
         path: source.path,
-        cause: err instanceof Error ? err.message : String(err),
       });
     }
     if (buf.length > ETNX_MAX_BYTES) {
@@ -84,12 +123,12 @@ export function readImportSource(
   let buf: Buffer;
   try {
     buf = Buffer.from(source.content_base64, 'base64');
-  } catch (err) {
-    throw new EtnError(
-      'VALIDATION_ERROR',
-      "Failed to decode the base64 archive.",
-      { cause: err instanceof Error ? err.message : String(err) },
-    );
+  } catch {
+    // `Buffer.from` на мусоре не бросает (ветка практически недостижима), но
+    // `details.cause` не используется и здесь — только машинный признак.
+    throw new EtnError('VALIDATION_ERROR', 'Failed to decode the base64 archive.', {
+      reason: 'invalid_base64',
+    });
   }
   if (buf.length > ETNX_MAX_BYTES) {
     throw new EtnError(
@@ -117,6 +156,10 @@ export async function planImportFromBuffer(
   policy: McpImportPolicy | undefined,
   logger: Logger,
 ): Promise<ImportPlanResult> {
+  // Временная мера (задача 8d7ba446): план импорта в сессии небазового слоя
+  // отклоняется до чтения архива — `dry_run`/`subgraph` не обещают импорт,
+  // который `commit` всё равно отклонит.
+  assertEtnxImportInBaseLayer(ndb);
   const manifest = await readManifestFromBuffer(buf, logger);
   const thoughtPlan = planImportThoughts(ndb, manifest, policy ?? 'overwrite');
   const plan: ImportPlanResult['plan'] = {
@@ -135,15 +178,7 @@ export async function planImportFromBuffer(
     manifest_version: manifest.version,
     source_network_name: manifest.source.network_name ?? undefined,
     plan,
-    conflicts: thoughtPlan.conflicts.map((c) => ({
-      kind: c.kind === 'id' ? 'duplicate_id' : 'duplicate_title',
-      id: c.id,
-      title: c.title,
-      reason:
-        c.kind === 'id'
-          ? "a thought with this id already exists in the target network"
-          : `title matches thought ${c.existing_id ?? ''}`.trim(),
-    })),
+    conflicts: toMcpImportConflicts(thoughtPlan.conflicts),
   };
 }
 
@@ -161,12 +196,28 @@ export async function importFromBuffer(
   logger: Logger,
   policy: McpImportPolicy | undefined,
 ): Promise<ImportResult> {
-  return importFromEtnx(
-    ndb,
-    buf,
-    { ...opts, ...(policy !== undefined ? { collisionPolicy: policy } : {}) },
-    logger,
-  );
+  try {
+    return await importFromEtnx(
+      ndb,
+      buf,
+      { ...opts, ...(policy !== undefined ? { collisionPolicy: policy } : {}) },
+      logger,
+    );
+  } catch (err) {
+    // Отказ политики `fail` несёт доменные коллизии (`kind: "id"|"title"`).
+    // MCP обязан отдать ту же форму, что `import.dry_run` (0.17.2, аудит):
+    // один парсер на превью и на ошибку импорта.
+    if (err instanceof EtnError && err.code === 'VALIDATION_ERROR') {
+      const details = err.details as { conflicts?: unknown } | undefined;
+      if (Array.isArray(details?.conflicts)) {
+        throw new EtnError('VALIDATION_ERROR', err.message, {
+          ...details,
+          conflicts: toMcpImportConflicts(details.conflicts as ImportConflict[]),
+        });
+      }
+    }
+    throw err;
+  }
 }
 
 // Re-export `applyManifest`/`readArchive` не нужны — они приватные утилиты.

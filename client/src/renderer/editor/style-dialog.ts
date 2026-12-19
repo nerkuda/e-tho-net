@@ -52,7 +52,7 @@ export interface ThoughtStylePatch {
   font_strike?: boolean | null;
 }
 
-/** Line-style patch shared by the link header and the link-type editor. */
+/** Line-style patch shared by the link header and the link-property style dialog. */
 export interface LinkStylePatch {
   color?: string | null;
   style?: LinkStyle | null;

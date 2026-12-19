@@ -1195,19 +1195,63 @@ export function pickThoughtsDialog(opts: ThoughtPickerOptions): Promise<ThoughtP
  * Handles drops of external files/URLs onto canvas zones (08-ui-spec.md §7):
  * a new thought is created per item with an attachment; drops onto the parents
  * zone create parents, onto the children zone — children.
+ *
+ * ЕДИНАЯ проводка внешних drop-целей (ошибка 86939577): запрет задаётся
+ * таблицей ролей, а не отсутствием обработчика. Зона соседей (верх-право) —
+ * запрещённая цель сценария 05ceb0ca: при перетаскивании она помечается
+ * `drop-forbidden`, системный курсор показывает запрет (dragover НЕ
+ * отменяется, `dropEffect = 'none'`), drop ничего не создаёт.
  */
-export function wireZoneExternalDrops(zones: Record<'parents' | 'children', HTMLElement>): void {
-  for (const dir of ['parents', 'children'] as const) {
+
+/** Направления зон холста, участвующих во внешнем перетаскивании. */
+type ExternalDropDir = 'parents' | 'siblings' | 'children';
+
+/**
+ * Роль НОВОЙ мысли относительно фокуса для зоны внешнего drop; `null` — зона
+ * запрещённая (соседи, верх-право): бросать туда нечего.
+ */
+const EXTERNAL_DROP_ROLES: Record<ExternalDropDir, 'parent' | 'child' | null> = {
+  parents: 'parent',
+  siblings: null,
+  children: 'child',
+};
+
+/** Класс зоны, принимающей внешний drop (вид — canvas.css `.zone.drag-over`). */
+const EXTERNAL_DROP_ALLOWED_CLASS = 'drag-over';
+/** Класс запрещённой зоны (вид и курсор — canvas.css `.zone.drop-forbidden`). */
+const EXTERNAL_DROP_FORBIDDEN_CLASS = 'drop-forbidden';
+
+export function wireZoneExternalDrops(
+  zones: Record<ExternalDropDir, HTMLElement>,
+): void {
+  for (const dir of ['parents', 'siblings', 'children'] as const) {
     const zone = zones[dir];
+    const role = EXTERNAL_DROP_ROLES[dir];
     zone.addEventListener('dragover', (event) => {
+      if (role === null) {
+        // Запрещённая зона: dragover НЕ отменяем — только так браузер
+        // показывает курсор «запрещено» И не присылает drop; класс помечает
+        // зону визуально.
+        const transfer = event.dataTransfer;
+        if (transfer !== null && transfer !== undefined) transfer.dropEffect = 'none';
+        zone.classList.add(EXTERNAL_DROP_FORBIDDEN_CLASS);
+        return;
+      }
       event.preventDefault();
-      zone.classList.add('drag-over');
+      zone.classList.add(EXTERNAL_DROP_ALLOWED_CLASS);
     });
-    zone.addEventListener('dragleave', () => zone.classList.remove('drag-over'));
+    // Уход курсора и конец перетаскивания снимают обе пометки: зона не
+    // остаётся «запрещённой» после отменённого драга.
+    zone.addEventListener('dragleave', () => {
+      zone.classList.remove(EXTERNAL_DROP_ALLOWED_CLASS, EXTERNAL_DROP_FORBIDDEN_CLASS);
+    });
     zone.addEventListener('drop', (event) => {
+      zone.classList.remove(EXTERNAL_DROP_ALLOWED_CLASS, EXTERNAL_DROP_FORBIDDEN_CLASS);
+      // Отмена default у drop нужна для всех зон: иначе браузер может перейти
+      // на брошенный файл/ссылку вместо обработки в приложении.
       event.preventDefault();
-      zone.classList.remove('drag-over');
-      void handleExternalDrop(dir === 'parents' ? 'parent' : 'child', event);
+      if (role === null) return;
+      void handleExternalDrop(role, event);
     });
   }
 }

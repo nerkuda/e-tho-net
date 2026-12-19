@@ -5,7 +5,7 @@
  * depth of every hit.
  */
 
-import type { FlatPropertyOp } from '../enums.js';
+import type { FlatPropertyOp, LinkPropertyDirection } from '../enums.js';
 import type { LinkTypeFilterInput } from './link.js';
 import type { NetworksCatalog } from './network.js';
 import type { CrossNetworkTruncationReason } from './search.js';
@@ -33,6 +33,16 @@ export type ThoughtQueryTrashed = 'true' | 'false' | 'any';
  */
 export type PropertyQueryOperator = FlatPropertyOp;
 
+/**
+ * Техническая сторона свойства-связи в плоском условии отбора (требование
+ * 39e75e8f): `out` — владелец является источником ребра, `in` — целью.
+ *
+ * `both` — ВНУТРЕННИЙ результат резолва имени: симметричное имя свойства без
+ * `direction` адресует обе стороны (union целей), а не одну. Wire-схема MCP
+ * принимает только `out`/`in`; значение `both` в запрос агента не входит.
+ */
+export type PropertyQueryConditionDirection = LinkPropertyDirection | 'both';
+
 /** Одно условие по значению свойства мысли (AND-группа). */
 export interface PropertyQueryCondition {
   /** Registry `property_id` (0.6.5 — справочник `properties`). Один и тот же
@@ -49,6 +59,14 @@ export interface PropertyQueryCondition {
    *  Взаимоисключающе с `property_id`. Условие обязано задать `property_id`
    *  или `property`; иначе — `VALIDATION_ERROR` (не молчаливый сброс). */
   property?: string;
+  /**
+   * Техническая сторона свойства-связи (`out`/`in`). Без неё имя разрешается
+   * по паре имён: прямое имя — сторона источника, обратное — назначения;
+   * симметричное имя — обе стороны. `direction` обязателен только при
+   * совпадении имён РАЗНЫХ свойств; ошибка `VALIDATION_ERROR` с
+   * `details.candidates` — только тогда.
+   */
+  direction?: PropertyQueryConditionDirection;
   operator: PropertyQueryOperator;
   /**
    * Значение для сравнения. Колонка хранения (`value_text` / `value_date` /

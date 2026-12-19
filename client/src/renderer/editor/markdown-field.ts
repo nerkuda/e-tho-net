@@ -16,6 +16,7 @@
  */
 
 import { EditorView } from '@codemirror/view';
+import { EditorState, type Extension } from '@codemirror/state';
 import type { Attachment, Comment, MentionsScanThought } from '@etn/shared';
 import {
   MD_SOURCE_START_ATTR,
@@ -42,9 +43,9 @@ import {
 } from '../drafts.js';
 import { invalidateQueries, onRoutedRealtimeEvent, queryKeys } from '../lib/live/index.js';
 import { div, el, errText, renderHtml } from '../lib/dom.js';
-import { pickEntitiesModal } from '../lib/entity-picker.js';
 import { t } from '../lib/i18n.js';
 import { etn } from '../lib/etn.js';
+import { FLUSH_LIVE_EDITS_EVENT } from '../lib/field-exit.js';
 import { wireCommentLinksInDom } from '../lib/hover-preview.js';
 import {
   guardMenuFocus,
@@ -60,19 +61,28 @@ import {
 } from '../lib/keymap.js';
 import { notice } from '../lib/notice.js';
 import { isInsidePopover, watchOutsideTap } from '../lib/ui/popover.js';
+import { fieldLengthHint, type FieldLengthHintOptions } from '../lib/ui/field.js';
+import { codePointLength } from '../lib/text.js';
 import { isInsideSuggestDropdown } from '../lib/suggest-dropdown.js';
 import { bindWikiCreateContext } from '../lib/wiki-create-context.js';
 import {
   buildCommentMenuItems,
   buildCommentToolbar,
+  buildCommentViewMenuItems,
+  COMMENT_VIEW_WRITE_COMMANDS,
+  commentViewMenuDisabled,
   createCommentModeActions,
   enterCommentEdit,
   pushCommentCommandHost,
   registerCommentActions,
+  registerCommentCommand,
+  runCommentCommand,
   type CommentCommandHost,
 } from './comment-commands.js';
 import { commentFieldKeymapExtension } from './comment-format.js';
-import { commentThoughtInsertMenuItems } from './comment-thought-insert.js';
+import { createViewCommentCommandHost } from './comment-view-actions.js';
+import { commentThoughtInsertDisabled, commentThoughtInsertMenuItems } from './comment-thought-insert.js';
+import { insertPublicationMenuItem } from './comment-publication-insert.js';
 import { showInsertImageDialog, type InsertResourceResult } from './insert-image-dialog.js';
 import {
   collapseScopeExtension,
@@ -85,7 +95,7 @@ import {
 } from './comment-collapse.js';
 import { createCommentSearch } from './comment-search.js';
 import { registerCommentField } from './comment-source.js';
-import { createMdEditor, type MdEditor } from './md-editor.js';
+import { createMdEditor, type MdEditor, type MdEditorSnapshot } from './md-editor.js';
 import { wireTaskCheckboxes } from './task-checkbox-toggle.js';
 import { markOverdueTaskItems } from './task-lines-view.js';
 import type { TaskHintContext } from './md-live.js';
@@ -125,6 +135,51 @@ import { MARKDOWN_ZOOM_SCOPE } from '../lib/action-registry.js';
 export interface AttachmentsOwner {
   ownerType: 'thought' | 'link' | 'publication';
   ownerId: string;
+}
+
+/**
+ * Пункт контекстного меню «Вставить картинку…» для поля с владельцем вложений;
+ * `null` — владельца нет, пункта нет (вставлять некуда). Пункт обязан нести
+ * `actionId`: по нему общий словарь меню (`lib/menu.ts`) рисует колонку
+ * действующего сочетания, а исполнение идёт зарегистрированной командой
+ * `comment.insertImage` (ошибка eb49417c). Вынесено из сборки extras, чтобы
+ * контракт пункта проверялся юнит-тестом поведенчески.
+ */
+export function insertImageMenuItem(host: CommentCommandHost): MenuItem | null {
+  if ((host.getAttachmentsOwner?.() ?? null) === null) return null;
+  return menuAction(
+    t('comment.cmd.insertImage'),
+    () => {
+      runCommentCommand('comment.insertImage', host);
+    },
+    { actionId: 'comment.insertImage' },
+  );
+}
+
+/**
+ * Непустой шаблон комментария типа мысли-владельца либо `null` — единая точка
+ * условия «Вставить текст шаблона из типа мысли» (ошибка d90a5e64): по нему
+ * строятся пункт меню, обработка команды и признак доступности в палитре.
+ */
+export function commentInsertTemplateText(host: CommentCommandHost): string | null {
+  const template = host.getInsertTemplate?.() ?? null;
+  return template !== null && template.trim() !== '' ? template : null;
+}
+
+/**
+ * Пункт контекстного меню «Вставить текст шаблона из типа мысли»; `null` —
+ * шаблона нет, пункта нет (прежнее поведение меню). Пункт несёт `actionId`
+ * (ошибка d90a5e64), исполнение — запись реестра `comment.insertTemplate`.
+ */
+export function insertTemplateMenuItem(host: CommentCommandHost): MenuItem | null {
+  if (commentInsertTemplateText(host) === null) return null;
+  return menuAction(
+    t('comment.cmd.insertTemplate'),
+    () => {
+      runCommentCommand('comment.insertTemplate', host);
+    },
+    { actionId: 'comment.insertTemplate' },
+  );
 }
 
 /** Internal control surface of a built field (WeakMap keyed by root). */
@@ -586,6 +641,60 @@ export function viewSelectionToSourceRange(
 }
 
 /**
+ * Диапазон ИСХОДНИКА для непустого выделения просмотра — вход действий меню
+ * ПРОСМОТРА (0.17.2, задача `c410ab3c`): «Создать мысль из выделенного»,
+ * «Копировать», «Копировать как текст». В отличие от
+ * {@link viewSelectionToSourceRange} концы нормализуются (`from` — меньший),
+ * а конец развёрнутого текста (`viewMap`) переводится в конец исходника:
+ * выделение до последнего символа иначе не имело бы позиции (карта покрывает
+ * `[0, length)`). `null` — выделения нет, оно пробельное/схлопнутое, концы вне
+ * поля или в тексте ВЛОЖЕННОЙ трансклюзии (позиции в `body_md` не существует,
+ * ошибка `5ecb9f0b`): кастомное меню не открывается, остаётся нативное.
+ *
+ * Выделение внутри ВЕРХНЕУРОВНЕВОЙ трансклюзии даёт НЕ `null`, а схлопнутый
+ * диапазон в позицию её ссылки (`from === to`): карта переводит весь
+ * развёрнутый текст блока в начало ссылки трансклюзии, а среза исходника у
+ * такого выделения нет — обработчик меню по `from === to` тоже оставляет
+ * нативное меню (решение 6 постановки, круг 2 задачи `c410ab3c`).
+ */
+export function commentViewSelectionSourceRange(
+  view: HTMLElement,
+  viewMap: ViewOffsetMap | null,
+  sourceLength: number,
+): { from: number; to: number } | null {
+  if (isBlankViewSelection(view)) return null;
+  const nodes = viewSelectionNodes(view);
+  if (nodes === null) return null;
+  const anchor = sourceOffsetFromCaret(
+    nodes.anchor.node as unknown as SourceMapNode,
+    nodes.anchor.offset,
+  );
+  const focus = sourceOffsetFromCaret(
+    nodes.focus.node as unknown as SourceMapNode,
+    nodes.focus.offset,
+  );
+  if (anchor === null || focus === null) return null;
+  const expandedEnd =
+    viewMap === null
+      ? null
+      : viewMap.segments.reduce((max, segment) => Math.max(max, segment.expEnd), 0);
+  const toSource = (offset: number): number | null => {
+    if (viewMap === null) return offset;
+    // Конец развёрнутого текста — конец исходника: карта отрезков покрывает
+    // полуинтервал, и сама граница `expEnd` позиции не даёт.
+    if (expandedEnd !== null && offset === expandedEnd) return sourceLength;
+    return mapViewOffsetToSource(viewMap, offset);
+  };
+  const fromSource = toSource(anchor);
+  const toSourceEnd = toSource(focus);
+  if (fromSource === null || toSourceEnd === null) return null;
+  return {
+    from: Math.min(fromSource, toSourceEnd),
+    to: Math.max(fromSource, toSourceEnd),
+  };
+}
+
+/**
  * Выделение просмотра пустое (`isCollapsed`) или состоит только из пробельных
  * символов — пробелов, табов, переводов строк (ошибка `0e39d301`). Нужно, чтобы
  * двойной клик по пустому месту не тащил в правку выделение пустого участка.
@@ -858,6 +967,56 @@ export function editorBlurCommits(root: Node, related: EventTarget | null): bool
   return !fieldOwnsNode(root, related);
 }
 
+/**
+ * Глубина программной синхронизации документа полем: внешнее (серверное)
+ * обновление текста, построчное слияние с чужой правкой, откат по Esc. Такие
+ * замены приходят снаружи, а не от пользователя, и пределом длины не
+ * ограничиваются — иначе сохранённое длинное значение нельзя было бы показать
+ * или вернуть (задача 3e106642). Счётчик, а не флаг: вложенный вызов не
+ * «отпустит» синхронизацию раньше времени. Диспатч CodeMirror синхронный,
+ * поэтому окно видимости совпадает с вызовом `setValue`.
+ */
+let docSyncDepth = 0;
+
+/** Заменяет текст поля вне пользовательской правки (снапшот, слияние, откат). */
+function syncEditorValue(editor: MdEditor, md: string): void {
+  docSyncDepth += 1;
+  try {
+    editor.setValue(md, true);
+  } finally {
+    docSyncDepth -= 1;
+  }
+}
+
+/**
+ * Фильтр транзакций CodeMirror, удерживающий длину значения в пределах
+ * жёсткого предела (задача 3e106642, решение предполёта 14.12.2026).
+ *
+ * Правило границ: транзакция проходит, если её итоговая длина ≤ текущей
+ * (удаление и сокращение разрешены) или ≤ предела; иначе блокируется. Значение
+ * НЕ обрезается: сохранённое длинное значение остаётся видимым целиком, а
+ * «900 → выделить всё → вставить 700» проходит (700 ≤ 900) — пометка предела
+ * остаётся, сохранение изменённого поля отклоняет сервер. Пока длина больше
+ * предела, любой рост блокируется целиком.
+ *
+ * Правило действует и на пользовательские команды панели: `applyEdit`
+ * (`editor/md-editor.ts`) и `insertAtCaret` (картинки/ссылки) шлют транзакции
+ * БЕЗ аннотации `userEvent`, поэтому прежняя проверка «нет `userEvent` —
+ * пропустить» обходила предел (замечание верификатора). Программная
+ * синхронизация отделена счётчиком {@link docSyncDepth}. Undo/redo история CM
+ * отправляет с `filter: false` — отмена удаления возвращает прежний текст даже
+ * выше предела.
+ */
+function markdownLengthLimitExtension(hard: number): Extension {
+  return EditorState.transactionFilter.of((tr) => {
+    if (!tr.docChanged) return tr;
+    if (docSyncDepth > 0) return tr;
+    const currentLength = codePointLength(tr.startState.doc.toString());
+    const nextLength = codePointLength(tr.newDoc.toString());
+    return nextLength <= currentLength || nextLength <= hard ? tr : [];
+  });
+}
+
 /** Builds a markdown view/edit field. */
 export function createMarkdownField(opts: {
   md: string;
@@ -952,6 +1111,14 @@ export function createMarkdownField(opts: {
      * Возвращает освобождение метки.
      */
     beginTaskSave?: (commentId: string) => () => void;
+    /**
+     * Запись изменённого `body_md` из действий ПРОСМОТРА (0.17.2, задача
+     * `c410ab3c`): «Создать мысль из выделенного» меняет тело без входа в
+     * правку. Владелец пишет штатной механикой (актуальная версия, черновики,
+     * сигналы) и возвращает новое тело с готовым HTML для перерисовки
+     * просмотра. Не задан — пункт создания в меню просмотра недоступен.
+     */
+    saveBodyMd?: (md: string) => Promise<{ body_md: string; body_html: string }>;
   };
   /**
    * Плейсхолдер для пустого комментария (задача 8ab775d9). Показывается
@@ -991,6 +1158,15 @@ export function createMarkdownField(opts: {
    */
   sourceMapView?: boolean;
   minRows?: number;
+  /**
+   * Пределы длины значения и счётчик/пометка в подписи поля (задача 3e106642;
+   * требования 8dae3d86, 275f708e, a3bcc5a1). `hard` блокирует РОСТ значения
+   * через фильтр транзакций CM, не обрезая его; `recommended` только помечает
+   * превышение. Счётчик/пометка собираются фасадом `lib/ui/field.ts`
+   * (`fieldLengthHint`) и видны в просмотре и правке. Считается markdown
+   * (`md`), не HTML.
+   */
+  lengthLimit?: FieldLengthHintOptions;
   /**
    * Жесты выхода из правки из реестра действий (задача cd8aac0d): id записей
    * «сохранить»/«отменить» и обработчики. Нажатие сверяется с ДЕЙСТВУЮЩИМ
@@ -1036,10 +1212,26 @@ export function createMarkdownField(opts: {
   externalChanges?: () => boolean;
 }): HTMLElement {
   const root = div('md-field');
+  // Счётчик/пометка предела значения (задача 3e106642): строка фасада
+  // `lib/ui/field.ts`, видна и в просмотре, и в правке — поэтому живёт в корне
+  // поля, а не в области редактора.
+  const lengthHint = opts.lengthLimit === undefined ? null : fieldLengthHint(opts.lengthLimit);
   // Регистрация источника комментария для меню date-чипа (0.16.1): поле знает
   // свой комментарий, а чип в просмотре — нет (см. `editor/comment-source.ts`).
   if (opts.commentContext !== undefined) {
-    registerCommentField(root, { getCommentId: opts.commentContext.getCommentId });
+    registerCommentField(root, {
+      getCommentId: opts.commentContext.getCommentId,
+      // Признак «полю есть к кому привязать вставленную картинку» — для
+      // доступности команды в палитре (ошибка eb49417c): без владельца
+      // вложений «Вставить картинку…» из палитры была бы обманом.
+      hasAttachmentsOwner: opts.attachmentsOwner !== undefined,
+      // Доступность вставки мыслей (ошибка d90a5e64) — то же условие, что у
+      // пунктов меню: палитра спрашивает источник поля, а не повторяет предикат.
+      canInsertThoughts: () => !commentThoughtInsertDisabled(commandHost),
+      // Наличие шаблона типа мысли (ошибка d90a5e64): без непустого шаблона
+      // пункта «Вставить текст шаблона…» нет и в меню, и в палитре.
+      hasInsertTemplate: () => commentInsertTemplateText(commandHost) !== null,
+    });
   }
   const view = div('md-field-view comment-view');
   // Просмотр фокусируем по клику; в Tab-обход входит только поле постоянного
@@ -1078,6 +1270,15 @@ export function createMarkdownField(opts: {
   /** Поле сейчас в режиме правки (для контекста сочетаний команд). */
   let editing = false;
   /**
+   * Пересчитать счётчик/пометку предела по текущему markdown (задача
+   * 3e106642): в правке — текст редактора, иначе снапшот просмотра. `md`
+   * передаётся, когда текст уже известен (input, программная замена).
+   */
+  const refreshLengthHint = (md?: string): void => {
+    if (lengthHint === null) return;
+    lengthHint.update(codePointLength(md ?? (editing && editor !== null ? editor.getValue() : currentMd)));
+  };
+  /**
    * Слой `Escape` режима правки (ошибка 9ff6b606, замечание приёмки): пока поле
    * правится, `Escape` отменяет правку — это штатное поведение CM6-редактора
    * (`mdEditorExtensions`), но каркас диалога-хозяина перехватывает `Escape`
@@ -1105,6 +1306,12 @@ export function createMarkdownField(opts: {
    * `comments.update`/`comments.create` (ошибка 3eb4d1d5).
    */
   let commitPending = false;
+  /**
+   * Отложенная проверка «поле снято с документа в фокусе» (ошибка ceb98de2):
+   * отличает уход из поля вместе с панелью от внутренней навигации с
+   * `relatedTarget = null`. `null` — проверка не запланирована.
+   */
+  let detachCommitTimer: number | null = null;
   /** Счётчик рендеров просмотра — защита от гонок асинхронной развёртки трансклюзий (a2b68d72). */
   let renderSeq = 0;
   /** Отключение живых чекбоксов просмотра (0.16.1, задача `cfb8cb72`, п.8). */
@@ -1326,9 +1533,18 @@ export function createMarkdownField(opts: {
       const cc = opts.commentContext;
       return cc === undefined ? null : { ownerType: cc.ownerType, ownerId: cc.ownerId };
     },
+    // Владелец вложений поля — цель команды «Вставить картинку…» (ошибка
+    // eb49417c): палитра исполняет её через этот хост, а тело команды берёт
+    // получателя из контекста. `null` — вставлять некуда.
+    getAttachmentsOwner: () => opts.attachmentsOwner ?? null,
     // Мысли-владельцы (родители новых мыслей, ТЗ5): цели-чипсы записи либо
     // владелец. `null` — вложенного списка нет, родитель выводится из владельца.
     getCommentParents: () => opts.commentContext?.getParentThoughtIds?.() ?? null,
+    // Шаблон комментария типа мысли-владельца (ошибка d90a5e64): источник
+    // наличия команды «Вставить текст шаблона…» для пункта меню и палитры.
+    // Опция владельца поля не имеет побочных эффектов — значение читается
+    // при сборке пункта меню и при снятии состояния палитрой.
+    getInsertTemplate: () => opts.onInsertTemplate?.() ?? null,
     // Хук привязки созданной мысли к записи (0.12.2, задача e36d23a3): у тела
     // дневниковой записи задаётся владельцем поля; у обычного комментария — нет.
     attachCreatedThought: (thoughtId) => opts.commentContext?.attachCreatedThought?.(thoughtId),
@@ -1380,6 +1596,16 @@ export function createMarkdownField(opts: {
         if (editing) return false;
         return toggleCommentViewSection('unfold');
       }
+      // «Вставить текст шаблона из типа мысли» (08-ui-spec.md §6.4; запись
+      // реестра — ошибка d90a5e64): команда уровня поля действует в правке —
+      // меню и палитра вне правки её не предлагают. Шаблона нет — команда не
+      // обрабатывается (пункт меню и строка палитры в этом случае не строятся).
+      if (command === 'comment.insertTemplate') {
+        const template = commentInsertTemplateText(commandHost);
+        if (template === null || !editing || editor === null) return false;
+        editor.insertAtCaret(template);
+        return true;
+      }
       if (command === 'comment.edit') {
         // Вход в правку кнопкой под полем или F2 — один путь (элемент a0e5bc2e).
         // F2 в правке поглощается контекстом поля (`true`): иначе событие
@@ -1411,6 +1637,9 @@ export function createMarkdownField(opts: {
     },
     // Состояние кнопок тулбара обновляется по изменениям выделения/текста.
     subscribe: (listener) => editor?.subscribe(listener) ?? (() => {}),
+    // Сбой команды (например, буфер обмена недоступен) — тост: команды
+    // просмотра используют тот же канал, что и правка (задача `c410ab3c`).
+    onError: () => notice(t('comment.transclusion.menu.copyError'), 'error'),
   };
 
   /**
@@ -1448,6 +1677,9 @@ export function createMarkdownField(opts: {
   };
   root.addEventListener('focusin', (event) => {
     const target = event.target;
+    // Фокус вернулся в поле — отложенная проверка «поле снято» неактуальна:
+    // живое поле в документе, уход не состоялся (ошибка ceb98de2).
+    cancelDetachCommit();
     // Фокус в панели поиска — её контекст поверх: команды форматирования из
     // поля поиска срабатывать не должны.
     if (target instanceof Node && search.element.contains(target)) {
@@ -1474,6 +1706,12 @@ export function createMarkdownField(opts: {
     if (!isDomNode(next)) {
       deactivateFieldKeys();
       search.leaveKeys();
+      // Уход без приёмника фокуса: откладываем проверку «поле снято с
+      // документа». Живое поле (внутренняя навигация по блокам, программный
+      // blur) остаётся в документе и не коммитит; снятое — это уход из поля
+      // вместе с панелью/вкладкой, и правка обязана записаться (ошибка
+      // ceb98de2: переключение вкладки редактора/сети теряло правку).
+      if (editing) scheduleDetachCommit();
       return;
     }
     deactivateFieldKeys();
@@ -1630,6 +1868,7 @@ export function createMarkdownField(opts: {
               // просмотр, сбрасывая прокрутку к первой строке.
               currentMd = md;
               currentHtml = html;
+              refreshLengthHint(md);
               opts.commentContext?.onTaskSaved?.(comment);
             },
           };
@@ -1728,9 +1967,32 @@ export function createMarkdownField(opts: {
     stopOutsideTap = null;
   };
 
+  /**
+   * Запрос «живые правки — на запись» перед сменой поколения рабочего
+   * пространства (ошибка b48d4737, класс ceb98de2). Жест клавиатурный — «клик
+   * вне» не приходит; фокус может держать сосед по группе единой правки
+   * (заголовок дневниковой записи), поэтому своего `focusout` у поля нет.
+   * Слушатель живёт только пока поле в правке и повторяет жест «клик вне» —
+   * тот же `commitOrRevert` (идемпотентен: повторной записи не будет).
+   */
+  const onFlushLiveEdits = (): void => {
+    if (editing && !mounting) commitOrRevert();
+  };
+  const attachFlushListener = (): void => {
+    if (typeof document === 'undefined') return;
+    document.addEventListener(FLUSH_LIVE_EDITS_EVENT, onFlushLiveEdits);
+  };
+  const detachFlushListener = (): void => {
+    if (typeof document === 'undefined') return;
+    document.removeEventListener(FLUSH_LIVE_EDITS_EVENT, onFlushLiveEdits);
+  };
+
   const showView = (): void => {
+    // Явный выход в просмотр — отложенная проверка снятия больше не нужна.
+    cancelDetachCommit();
     const wasEditing = editor !== null && !area.classList.contains('hidden');
     detachOutsidePointer();
+    detachFlushListener();
     // Выход из правки поля закрывает вложенные редакторы блоков: их инстансы
     // живут ровно столько, сколько открыта правка (состояние правок блоков —
     // задача «Черновики», `e9dfc2df`).
@@ -1750,6 +2012,7 @@ export function createMarkdownField(opts: {
     view.classList.remove('hidden');
     renderView();
     search.refresh();
+    refreshLengthHint();
     if (wasEditing) opts.onEditChange?.(false);
   };
 
@@ -1794,7 +2057,35 @@ export function createMarkdownField(opts: {
     for (const save of saves) void sourceDraftMirror(save.key).flush(save.text);
   };
 
-  const commitOrRevert = (): void => {
+  /**
+   * Отложенная проверка «поле сняли с документа во время правки» (ошибка
+   * ceb98de2). `focusout` без `relatedTarget` — это либо внутренняя навигация
+   * (снятие вложенного редактора блока трансклюзии, программный `blur()`), либо
+   * уход из поля вместе с его панелью: переключение вкладки редактора/сети,
+   * пересборка панели на другую сущность, смена экрана. В первом случае поле
+   * остаётся в документе, во втором — снято. Различаем проверкой
+   * `isConnected` следующим тиком: к этому моменту синхронная пересборка DOM
+   * закончена, а переставленное живое поле снова подключено. Снятое поле
+   * записывает правку ОДИН раз (это уход из поля, не Esc); контракт ошибки
+   * ecdb2e7a сохраняется — за снятым полем никаких повторных коммитов нет.
+   */
+  const scheduleDetachCommit = (): void => {
+    if (detachCommitTimer !== null) return;
+    detachCommitTimer = window.setTimeout(() => {
+      detachCommitTimer = null;
+      if (!editing || mounting || editor === null || commitPending) return;
+      if (root.isConnected !== false) return;
+      commitOrRevert(true);
+    }, 0);
+  };
+  /** Гасит отложенную проверку снятия (фокус вернулся в поле). */
+  const cancelDetachCommit = (): void => {
+    if (detachCommitTimer === null) return;
+    window.clearTimeout(detachCommitTimer);
+    detachCommitTimer = null;
+  };
+
+  const commitOrRevert = (allowDetached = false): void => {
     // Поле уже снято с документа (панель пересобрана на другую сущность, а
     // правка осталась открытой после сбоя записи): коммитить некуда — выходим,
     // НЕ отпуская слушатель. Без этого «клик вне» зависшего поля пытался
@@ -1803,7 +2094,10 @@ export function createMarkdownField(opts: {
     // (ошибка ecdb2e7a). Слушатель отпускает `dispose` при реальном демонтаже
     // панели; пока поле лишь отсоединено (вкладка кэширована и не показана),
     // оно вернётся в документ и продолжит работать как обычно.
-    if (root.isConnected === false) return;
+    // `allowDetached` — единственное исключение: уход из поля снятием с
+    // документа (ошибка ceb98de2, см. `scheduleDetachCommit`). Коммит там
+    // запускается один раз и только из отложенной проверки.
+    if (!allowDetached && root.isConnected === false) return;
     // Поле не в правке — коммитить нечего (идемпотентность: после выхода в
     // просмотр поздний `focusout`/повторный жест не запускают вторую запись).
     if (!editing || mounting || editor === null || commitPending) return;
@@ -1818,8 +2112,9 @@ export function createMarkdownField(opts: {
       // Откат к сохранённому тексту — не набор пользователя: `silent`, иначе
       // `onInput` запускает debounce и пишет «мёртвый» черновик уже
       // сохранённого текста (ошибка 5726744b — источник вечного
-      // `comment version mismatch` после Esc).
-      editor.setValue(currentMd, true);
+      // `comment version mismatch` после Esc). Синхронизация вне правки —
+      // пределом длины не ограничивается (`syncEditorValue`).
+      syncEditorValue(editor, currentMd);
       // Отменённая правка не должна воскреснуть из черновиков источников
       // (задачи `6a085e01`, ошибка `1b5446af`): debounce гасится поколением,
       // строки владельца удаляются, опоздавшая запись удалит себя сама.
@@ -1855,7 +2150,7 @@ export function createMarkdownField(opts: {
     const onSave = opts.onSave;
     if (envChanged && onSave === undefined) {
       // No autosave: without a client renderer we cannot preview unsaved md.
-      editor.setValue(currentMd, true);
+      syncEditorValue(editor, currentMd);
       showView();
       return;
     }
@@ -1933,7 +2228,10 @@ export function createMarkdownField(opts: {
     editor = createMdEditor(currentMd, {
       // Контекст владельца строк — тихая подсказка задачи (ошибка f720cfff).
       ...(opts.taskHintContext !== undefined ? { taskHintContext: opts.taskHintContext } : {}),
-      onInput: (md) => opts.onInput?.(md),
+      onInput: (md) => {
+        opts.onInput?.(md);
+        refreshLengthHint(md);
+      },
       onEscape: () => {
         if (exitGestures?.onCancel === undefined) finishEdit(true);
         else exitGestures.onCancel();
@@ -1966,6 +2264,11 @@ export function createMarkdownField(opts: {
       // Точечное Prec.high-перекрытие сочетаний команд, которые иначе
       // «съедает» CM6 (Ctrl+I/U, Ctrl+Shift+K, Tab/Shift+Tab, Alt+↑/↓).
       extraExtensions: [
+        // Жёсткий предел длины значения (задача 3e106642): фильтр транзакций,
+        // а не обрезка — сохранённое длинное значение остаётся целиком.
+        ...(opts.lengthLimit?.hard !== undefined
+          ? [markdownLengthLimitExtension(Math.max(0, Math.floor(opts.lengthLimit.hard)))]
+          : []),
         commentFieldKeymapExtension(),
         commentCollapseExtension(collapseState),
         // Фабрика состояний свёрнутости блоков трансклюзий (ТП2, задача
@@ -2071,60 +2374,21 @@ export function createMarkdownField(opts: {
       if (editor === null) return;
       const items: MenuItem[] = buildCommentMenuItems(commandHost);
       const extras: MenuItem[] = [];
-      const template = opts.onInsertTemplate?.() ?? null;
-      if (template !== null && template.trim() !== '') {
-        extras.push(
-          menuAction(t('markdownField.pasteTextShablonaTypeThought'), () => {
-            if (editor === null) return;
-            if (area.classList.contains('hidden')) {
-              // Поле в view-режиме: переключаем в edit и подставляем текст.
-              showEdit(template);
-            } else {
-              editor.insertAtCaret(template);
-            }
-          }),
-        );
-      }
-      extras.push(
-        menuAction(t('publications.link.insert'), () => {
-          if (editor === null) return;
-          void pickEntitiesModal({
-            networkId,
-            kind: 'publications',
-            title: t('publications.field.pickerTitle'),
-            single: true,
-          }).then((ids) => {
-            const id = ids?.[0];
-            if (id === undefined || editor === null) return;
-            void etn.publications
-              .get(networkId, id)
-              .then((pub) => {
-                if (editor === null) return;
-                editor.insertAtCaret(`[[#pub:${pub.id}|${pub.title}]]`);
-              })
-              .catch(() => undefined);
-          });
-        }),
-      );
+      // Все четыре пункта вставки — записи реестра области `comment-field`
+      // (ошибка d90a5e64): сборка вынесена в функции с `actionId`, исполнение
+      // идёт `runCommentCommand`, палитра видит те же команды и условия.
+      const templateItem = insertTemplateMenuItem(commandHost);
+      if (templateItem !== null) extras.push(templateItem);
+      extras.push(insertPublicationMenuItem(commandHost));
       // ТЗ5 «Дневник без псевдослота»: рядом с «Вставить ссылку на публикацию…»
       // — «Вставить ссылку на мысль» и «Вставить трансклюзию мысли». Без
       // контекста комментария (нечего дать в родители новой мысли) недоступны.
       // «Вставить картинку…» (задача 87c455db) — диалог-адаптер resource-picker;
       // доступен полям с владельцем вложений (комментарий постоянный/дневниковый).
-      const insertImageOwner = opts.attachmentsOwner;
-      if (insertImageOwner !== undefined) {
-        extras.push(
-          menuAction(t('comment.cmd.insertImage'), () => {
-            if (editor === null) return;
-            showInsertImageDialog({
-              onPick: (result) => {
-                if (editor === null) return;
-                void insertResourceAt(editor, insertImageOwner, result);
-              },
-            });
-          }),
-        );
-      }
+      // Сборка пункта — `insertImageMenuItem` (ошибка eb49417c): пункт несёт
+      // `actionId`, а команда открывается только через реестр, не своей копией.
+      const insertImageItem = insertImageMenuItem(commandHost);
+      if (insertImageItem !== null) extras.push(insertImageItem);
       extras.push(...commentThoughtInsertMenuItems(commandHost));
       items.push(MENU_SEPARATOR, ...extras);
       event.preventDefault();
@@ -2218,7 +2482,9 @@ export function createMarkdownField(opts: {
     // Явный жест выхода — клик вне фокусной области поля (см.
     // `onOutsidePointerDown`).
     attachOutsidePointer();
+    attachFlushListener();
     search.refresh();
+    refreshLengthHint();
     opts.onEditChange?.(true);
   };
 
@@ -2306,6 +2572,107 @@ export function createMarkdownField(opts: {
     showEdit(undefined, selectionInView(), blockTarget);
   });
 
+  /**
+   * Точка окна для позиции ИСХОДНИКА в просмотре — анкер поповера дедупа
+   * «Создать мысль из выделенного» (требование `14539728`): блок разметки
+   * единого рендерера, в который попадает позиция (внутри блока трансклюзии
+   * карта переводит позицию в её ссылку). Точности до блока хватает поповеру.
+   */
+  const viewPointAtSource = (position: number): { x: number; y: number } | null => {
+    const blocks = Array.from(view.querySelectorAll<HTMLElement>(`[${MD_SOURCE_START_ATTR}]`));
+    let hit: HTMLElement | null = null;
+    for (const block of blocks) {
+      const raw = Number.parseInt(block.getAttribute(MD_SOURCE_START_ATTR) ?? '', 10);
+      if (!Number.isFinite(raw)) continue;
+      const source = viewMap === null ? raw : mapViewOffsetToSource(viewMap, raw);
+      if (source === null || source > position) continue;
+      hit = block;
+    }
+    if (hit === null) return null;
+    const rect = hit.getBoundingClientRect();
+    return { x: rect.left, y: rect.top };
+  };
+
+  /**
+   * Контекстное меню ПРОСМОТРА (0.17.2, задача `c410ab3c`): по правому клику
+   * на непустом выделении — три команды создания мыслей («Создать мысль из
+   * раздела», «Создать мысль из выделенного», «Разделить выделение на мысли»;
+   * паритет с меню правки, круг 2) и копирование, без входа в правку. Меню
+   * собирает общий словарь (`buildCommentViewMenuItems`), выделение не
+   * снимается (`guardMenuFocus`), сочетания пунктам не подписываются (в
+   * просмотре они не действуют). Без непустого выделения, вне поля, в
+   * пробельном выделении, в тексте вложенной трансклюзии и в тексте
+   * ВЕРХНЕУРОВНЕВОЙ трансклюзии (диапазон схлопывается в позицию её ссылки)
+   * остаётся нативное меню: исходного markdown-среза для такого выделения нет
+   * (решение 6 постановки — нативное копирование остаётся).
+   */
+  view.addEventListener('contextmenu', (event) => {
+    if (editing || opts.commentContext === undefined) return;
+    const cc = opts.commentContext;
+    const range = commentViewSelectionSourceRange(view, viewMap, currentMd.length);
+    if (range === null || range.from === range.to) return;
+    const snapshot: MdEditorSnapshot = { text: currentMd, from: range.from, to: range.to };
+    // Порт записи владельца — условие доступности создания: чужие блокировки
+    // (`beforeEdit`) действуют на все три команды записи, причина — тот же
+    // тост, что у входа в правку (ошибка 132c80bd).
+    const canCreate = cc.saveBodyMd !== undefined;
+    const blocked = canCreate && opts.beforeEdit !== undefined && !opts.beforeEdit();
+    const disabled = commentViewMenuDisabled(snapshot, { canWrite: canCreate, blocked });
+    /** Исполняет команду тем же телом, что в правке, — через хост-снимок. */
+    const run = (command: string): void => {
+      // Кэш захватов мог измениться, пока меню было открыто: перед записью
+      // проверяем блокировку ещё раз (причина — тост `beforeEdit`).
+      if (
+        COMMENT_VIEW_WRITE_COMMANDS.has(command) &&
+        canCreate &&
+        opts.beforeEdit !== undefined &&
+        !opts.beforeEdit()
+      ) {
+        return;
+      }
+      const live = commentViewSelectionSourceRange(view, viewMap, currentMd.length);
+      if (live === null || live.from === live.to) return;
+      const host = createViewCommentCommandHost({
+        root,
+        snapshot: { text: currentMd, from: live.from, to: live.to },
+        currentText: () => currentMd,
+        getCommentOwner: () => ({ ownerType: cc.ownerType, ownerId: cc.ownerId }),
+        getCommentParents: () => cc.getParentThoughtIds?.() ?? null,
+        attachCreatedThought: (thoughtId) => cc.attachCreatedThought?.(thoughtId),
+        writeBodyMd: (md) => {
+          const save = cc.saveBodyMd;
+          return save === undefined
+            ? Promise.reject(new Error('comment view write port is not set')) // i18n: technical — недостижимо: без порта пункт недоступен
+            : save(md);
+        },
+        onSaved: ({ body_md, body_html }) => {
+          // Поле могли снять с документа, пока шла запись: перерисовывать нечего.
+          if (root.isConnected === false) return;
+          setMarkdownField(root, body_md, body_html);
+        },
+        onError: (err) => notice(t('comment.save.failed', errText(err)), 'error'),
+        onStale: () =>
+          notice(t('comment.save.failed', t('workspace.conflict.changed')), 'error'),
+        onClipboardError: () => notice(t('comment.transclusion.menu.copyError'), 'error'),
+        pointAt: viewPointAtSource,
+      });
+      runCommentCommand(command, host);
+    };
+    const items = buildCommentViewMenuItems(
+      {
+        'comment.createFromSection': () => run('comment.createFromSection'),
+        'comment.createFromSelection': () => run('comment.createFromSelection'),
+        'comment.split': () => run('comment.split'),
+        'comment.copy': () => run('comment.copy'),
+        'comment.copyAsText': () => run('comment.copyAsText'),
+      },
+      disabled,
+    );
+    event.preventDefault();
+    const menuRoot = showMenuAt(event.clientX, event.clientY, items);
+    guardMenuFocus(menuRoot);
+  });
+
   handles.set(root, {
     showEdit,
     insertMentionLink,
@@ -2322,18 +2689,20 @@ export function createMarkdownField(opts: {
         renderView();
         if (editor !== null && !area.classList.contains('hidden')) {
           // Внешнее (серверное) обновление текста — не правка пользователя.
-          editor.setValue(md, true);
+          syncEditorValue(editor, md);
         }
         search.refresh();
       }
+      refreshLengthHint();
     },
     replaceDraft: (md) => {
       // Текст пришёл построчным слиянием с серверной правкой: снапшот
       // (`currentMd`) остаётся последним сохранённым, поэтому поле «грязное» и
       // `Ctrl+Enter` сохранит содержимое (0.16.1, задача `b36a3d49`).
       if (editor === null || !editing) return;
-      editor.setValue(md, true);
+      syncEditorValue(editor, md);
       search.refresh();
+      refreshLengthHint(md);
     },
     focusAt: (findText) => {
       showEdit();
@@ -2403,6 +2772,7 @@ export function createMarkdownField(opts: {
     },
     dispose: () => {
       detachOutsidePointer();
+      detachFlushListener();
       // Поле снимают вместе с экраном/панелью — его контекст и хост команд не
       // должны пережить поле (иначе следующий Esc/палитра адресовали бы
       // уничтоженное поле).
@@ -2426,7 +2796,13 @@ export function createMarkdownField(opts: {
     });
   }
 
-  root.append(search.element, view, area, modeActions.root);
+  root.append(
+    search.element,
+    view,
+    area,
+    ...(lengthHint === null ? [] : [lengthHint.element]),
+    modeActions.root,
+  );
   showView();
   return root;
 }
@@ -2714,6 +3090,50 @@ async function insertResourceAt(
     }
   }
 }
+
+/**
+ * Шов команды «Вставить картинку…» (ошибка eb49417c): диалог выбора и вставка
+ * результата. Тесты подменяют его, чтобы проверить путь «реестр → диалог →
+ * каретка» без GUI; боевая реализация — `showInsertImageDialog` плюс
+ * {@link insertResourceAt} (меню поля больше не держит собственную копию).
+ */
+export interface CommentInsertImagePort {
+  /** Открывает диалог; выбор возвращается в `onPick`. */
+  show(onPick: (result: InsertResourceResult) => void): void;
+  /** Вставляет выбор в каретку редактора; владельца вложений передаёт команда. */
+  insert(
+    editor: MdEditor,
+    owner: AttachmentsOwner | undefined,
+    result: InsertResourceResult,
+  ): Promise<void>;
+}
+
+const defaultInsertImagePort: CommentInsertImagePort = {
+  show: (onPick) => showInsertImageDialog({ onPick }),
+  insert: (editor, owner, result) => insertResourceAt(editor, owner, result),
+};
+
+let insertImagePort: CommentInsertImagePort = defaultInsertImagePort;
+
+/** Подменяет шов команды вставки картинки; `null` — вернуть боевой путь. */
+export function setCommentInsertImagePort(port: CommentInsertImagePort | null): void {
+  insertImagePort = port ?? defaultInsertImagePort;
+}
+
+// Тело команды «Вставить картинку…» (ошибка eb49417c): раньше диалог
+// открывался только собственной веткой контекстного меню и в реестре действий
+// отсутствовал, поэтому палитра команд его не знала. Теперь меню и палитра
+// идут одним путём — реестром команд; владельца вложений команда берёт у поля
+// (структурный `getAttachmentsOwner` хоста), диалог/вставку даёт шов.
+registerCommentCommand('comment.insertImage', {
+  run: (ctx) => {
+    const owner = ctx.getAttachmentsOwner();
+    insertImagePort.show((result) => {
+      void insertImagePort.insert(ctx.editor, owner ?? undefined, result);
+    });
+    return true;
+  },
+});
 
 /** Rough MIME guess for files without a type (by extension). */
 export function guessMimeFromName(name: string): string | null {

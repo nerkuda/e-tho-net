@@ -20,25 +20,31 @@
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { statSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 
 import { BASE_LAYER_ID, EtnError, MCP_TOOL_ANNOTATIONS, TRAVERSAL_DEFAULTS, parseLinkTypeFilterValue, validateTypeRoles } from '@etn/shared';
-import type { ExportFormat, LayerMergeReport, LinkType, McpChangeEntry, McpMutationResult, Network, NetworkProperty, OntologyDeleteParams, OntologyDeleteResult, ThoughtType } from '@etn/shared';
+import type { Attachment, ExportFormat, LayerMergeReport, LinkType, McpChangeEntry, McpMutationResult, MutationWarning, Network, NetworkProperty, OntologyDeleteParams, OntologyDeleteResult, ThoughtType } from '@etn/shared';
 
 import { closeNetworkDb, openNetworkDb } from '../../db/network-db.js';
+import type { NetworkDb } from '../../db/network-db.js';
 import { BRANCHABLE_TABLES } from '../../db/layer-chain.js';
 import type { BranchableTable } from '../../db/layer-write.js';
-import { mcpValidationError, Ops, Guide } from '../../contracts.js';
+import { mcpValidationError, Ops, Guide, ATTACHMENT_TEXT_PAGE_MAX } from '../../contracts.js';
 import type { OperationContract } from '../../contracts.js';
 import {
   ActivityRollup,
   ActivityTruncate,
   AttachmentsAdd,
   AttachmentsCopy,
+  AttachmentsDownload,
+  AttachmentsList,
+  AttachmentsRead,
   AttachmentsRemoveOwner,
   AttachmentsSearch,
   AttachmentsUpdate,
+  AttachmentsUpload,
   AttachmentsUsage,
   ChangesList,
   CommentsDelete,
@@ -54,7 +60,9 @@ import {
   LayersMerge,
   LayersResetOverride,
   LayersUpdate,
+  LinksComment,
   LinksDelete,
+  LinksInvert,
   LinksRestore,
   LocksAcquire,
   LocksClear,
@@ -90,12 +98,19 @@ import {
   AttachmentFileCopier,
   copyAttachment,
   createAttachmentFromInputResult,
+  getAttachment,
+  getAttachmentContent,
+  isServerStoredAttachmentPath,
+  listAttachments,
   listAttachmentUsage,
   parseAttachmentSearchQuery,
   removeOwner,
+  resolveServerStoredAttachmentPath,
   searchAttachments,
   updateAttachment,
 } from '../../domain/attachment-service.js';
+import { issueAttachmentToken } from '../../domain/attachment-token-service.js';
+import { resolvePublicBaseUrl } from '../../config.js';
 import { rollupActivity, truncateActivity } from '../../domain/activity-service.js';
 import {
   createLayer,
@@ -110,14 +125,14 @@ import type { MergeSelection } from '../../domain/merge-service.js';
 import { findPath } from '../../domain/graph-traversal.js';
 import { subgraphAsync, resolveThoughtRefsAsync } from '../../domain/heavy-read.js';
 import { getHomeThoughtId, getThought, getThoughtOrThrow, checkThoughtDeletion, deleteThought, updateThought } from '../../domain/thought-service.js';
-import { getLink, updateLink } from '../../domain/link-service.js';
+import { getLink, getLinkOrThrow, updateLink } from '../../domain/link-service.js';
 import {
   removeLinkTargets,
   type LinkRemovalAction,
 } from '../../domain/link-target-removal.js';
 import { findMentions } from '../../domain/search-service.js';
 import { findBacklinks } from '../../domain/backlinks-service.js';
-import { deleteComment, getComment } from '../../domain/comment-service.js';
+import { deleteComment, getComment, upsertPermanentComment } from '../../domain/comment-service.js';
 import { copySubtree as copySubtreeFn } from '../../domain/thought-subtree-copy-service.js';
 import { importFromBuffer, planImportFromBuffer, readImportSource } from '../../domain/import-service-mcp.js';
 import { listTrash, purgeTrash } from '../../domain/trash-service.js';
@@ -144,7 +159,11 @@ import {
   toEffectiveTypeView,
 } from '../../domain/thought-type-views-service.js';
 import type { CrossNetworkAccessContext } from '../../domain/cross-network-ref-service.js';
-import { updateNetwork } from '../../domain/network-write-service.js';
+import {
+  assertNetworkSelfDescriptionLimit,
+  resolveNetworkSelfDescriptionPatch,
+  updateNetwork,
+} from '../../domain/network-write-service.js';
 import { resolveSessionLayer, resolveSessionSwitchSeq } from '../../domain/layer-service.js';
 import { isEventVisibleInLayer } from '../../realtime/layer-visibility.js';
 import { emitDomainEvent, emitNetworkDeletedEvent } from '../../realtime/emit.js';
@@ -170,11 +189,12 @@ import {
 } from '../context.js';
 import type { McpRuntime } from '../context.js';
 import { executeMentionsScan } from './shared.js';
+import { projectNetworkList } from './networks.js';
 import { mcpTokenContext } from './token-context.js';
 import { PUBLICATION_OPS_HANDLERS } from './publications.js';
 import { REMINDER_OPS_HANDLERS } from './reminders.js';
 import { TASK_OPS_HANDLERS } from './tasks.js';
-import { GUIDE_TOPICS, GUIDE_TOPICS_BY_NAME, GUIDE_TOPIC_NAMES, OPS_ACTIONS, OPS_ACTIONS_BY_NAME, OPS_ACTION_NAMES, isMutatingOpCall, type OpEntry } from './ops-catalog.js';
+import { GUIDE_TOPICS, GUIDE_TOPICS_BY_NAME, GUIDE_TOPIC_NAMES, MODEL_TOPIC, OPS_ACTIONS, OPS_ACTIONS_BY_NAME, OPS_ACTION_NAMES, isMutatingOpCall, type OpEntry } from './ops-catalog.js';
 
 /** Разложить `params` по схеме действия (уже провалидированы контрактом). */
 export type Params = Record<string, unknown>;
@@ -195,6 +215,136 @@ interface LinkDeleteOutcome {
   link_id: string;
   action: LinkRemovalAction | 'noop';
 }
+
+/**
+ * Элемент ответа `links.invert` (требование 67259981, ревизия 14.12.2026):
+ * `link_id` — запрошенный id, `new_link_id` — фактический (в основе совпадает;
+ * в слое — новый), концы — ПОСЛЕ операции, `version` — версия фактического
+ * ребра (в слое 1), иначе `expected_version` для `new_link_id` недоступен.
+ */
+interface LinkInvertItem {
+  link_id: string;
+  new_link_id: string;
+  source_id: string;
+  target_id: string;
+  version: number;
+  action: 'repointed';
+}
+
+// ---------------------------------------------------------------------------
+// Обмен файлами вложений: команды и экранирование (0.17.2, задача df30be9e)
+// ---------------------------------------------------------------------------
+
+/**
+ * Управляющие символы, запрещённые в полях готовой команды (0.17.2, задача
+ * df30be9e): команда — ОДНА строка POSIX-shell, поэтому переводы строк и
+ * прочие непечатаемые знаки в `file_name`/`local_file`/`title`/`description`
+ * отвергаются `VALIDATION_ERROR` до сборки, а не ломают shell.
+ */
+// eslint-disable-next-line no-control-regex -- проверка ввода: эти символы и есть предмет отказа
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+
+/** Отказ на управляющий символ в поле команды. */
+function assertNoControlChars(field: string, value: string): void {
+  if (CONTROL_CHARS.test(value)) {
+    throw new EtnError(
+      'VALIDATION_ERROR',
+      `${field} must not contain control characters (newlines and other non-printing characters): the command is one POSIX-shell line.`,
+      { field },
+    );
+  }
+}
+
+/**
+ * Одинарные кавычки POSIX: `'` → `'\''` (закрыть, экранировать, открыть
+ * снова). Внутри одинарных кавычек shell не делает ни подстановок, ни
+ * раскрытия `$`/обратных кавычек — команда самодостаточна.
+ */
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * Строгий MIME-токен RFC 9110 (`type/subtype`, только tchar): параметры
+ * (`;charset=…`, `;headers=@…`), кавычки, обратные слэши, пробелы и
+ * управляющие символы отвергаются до сборки команды (0.17.2, задача
+ * df30be9e; сценарий инъекции — `c794dcca`).
+ */
+const MIME_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+\/[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+/** Отказ на MIME-тип, который не является строгим токеном. */
+function assertStrictMimeType(value: string): void {
+  if (!MIME_TOKEN.test(value)) {
+    throw new EtnError(
+      'VALIDATION_ERROR',
+      'mime_type must be a strict RFC MIME token "type/subtype" without parameters: semicolons, quotes, backslashes, spaces and control characters are rejected.',
+      { field: 'mime_type', value },
+    );
+  }
+}
+
+/** Базовое имя без каталогов — и для POSIX-, и для Windows-разделителей. */
+function basenameAny(filePath: string): string {
+  const parts = filePath.split(/[\\/]+/).filter((part) => part !== '');
+  return parts.length === 0 ? '' : parts[parts.length - 1]!;
+}
+
+/** Вид владельца → сегмент REST-маршрута загрузки. */
+const OWNER_PATH_SEGMENT = {
+  thought: 'thoughts',
+  link: 'links',
+  publication: 'publications',
+} as const;
+
+/**
+ * Метаданные вложения для MCP (0.17.2, задача df30be9e): серверный
+ * `file_path` в ответе НЕ появляется ни на одном уровне (`attachments.list` и
+ * `attachments.search`), `downloadable` — истина только при серверной копии
+ * внутри каталога вложений сети.
+ */
+interface McpAttachmentMetadata {
+  id: string;
+  kind: Attachment['kind'];
+  url: string | null;
+  title: string | null;
+  description: string | null;
+  mime_type: string | null;
+  file_size: number | null;
+  downloadable: boolean;
+}
+
+function projectAttachmentForMcp(ndb: NetworkDb, attachment: Attachment): McpAttachmentMetadata {
+  const downloadable =
+    attachment.kind === 'file' &&
+    attachment.file_path !== null &&
+    isServerStoredAttachmentPath(ndb, attachment.file_path);
+  return {
+    id: attachment.id,
+    kind: attachment.kind,
+    url: attachment.url,
+    title: attachment.title,
+    description: attachment.description,
+    mime_type: attachment.mime_type,
+    file_size: attachment.file_size,
+    downloadable,
+  };
+}
+
+/** Подсказка к готовой команде скачивания (одна строка POSIX-shell). */
+const DOWNLOAD_HINT =
+  'Run the command in a POSIX shell (Git Bash or WSL): cmd.exe and PowerShell are not supported. ' +
+  'The token is short-lived (10 minutes, 3 downloads); when the command is refused, request a new one with ' +
+  '`etn.ops { action: "attachments.download" }`. The command needs no environment variables and contains no API key.';
+
+/** Подсказка к готовой команде загрузки. */
+const UPLOAD_HINT =
+  'Run the command in a POSIX shell (Git Bash or WSL): cmd.exe and PowerShell are not supported. ' +
+  'The upload token is single-use (10 minutes); a repeat answers with `401 token_exhausted` — request a new command with ' +
+  '`etn.ops { action: "attachments.upload" }`. The server never reads `local_file`: the file goes from your machine in the request body.';
+
+/** Подсказка, когда команда ждёт локальный путь агента. */
+const LOCAL_FILE_PLACEHOLDER_HINT =
+  'Replace <LOCAL_FILE> in the command with the path to your file on this machine.';
 
 const HANDLERS: Record<string, OpHandler> = {
   // ---- locks ---------------------------------------------------------------
@@ -388,6 +538,208 @@ const HANDLERS: Record<string, OpHandler> = {
       return { id: attachment.id, version: 0, request_id: String(extra.requestId) } satisfies McpMutationResult;
     });
   },
+  // Обмен файлами (0.17.2, задача df30be9e): метаданные, текст страницами и
+  // готовые POSIX-shell команды. Токен и адрес — из ядра: MCP не строит URL
+  // сам и не дублирует проверки выпуска (read-only ключ, владелец, копия).
+  'attachments.list': (rt, p) => {
+    const a = p as unknown as z.infer<typeof AttachmentsList.schema>;
+    return runTool(() => {
+      const ndb = openMemberNetwork(rt, a.network_id);
+      const items = listAttachments(ndb, a.owner_type, a.owner_id);
+      return {
+        data: items.map((item) => projectAttachmentForMcp(ndb, item)),
+        meta: { total: items.length },
+      };
+    });
+  },
+  'attachments.read': (rt, p) => {
+    const a = p as unknown as z.infer<typeof AttachmentsRead.schema>;
+    const offset = a.offset ?? 0;
+    const limit = a.limit ?? ATTACHMENT_TEXT_PAGE_MAX;
+    return runTool(() => {
+      const ndb = openMemberNetwork(rt, a.network_id);
+      const attachment = getAttachment(ndb, a.attachment_id);
+      if (attachment === null) {
+        throw new EtnError('NOT_FOUND', 'the attachment was not found', {
+          entity: 'attachment',
+          id: a.attachment_id,
+        });
+      }
+      const base = {
+        attachment_id: attachment.id,
+        mime_type: attachment.mime_type,
+        offset,
+        limit,
+      };
+      // Читается только серверная копия (ревизия 12.12.2026): внешний путь
+      // при включённом флаге `ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS` тоже даёт
+      // `text: null` — MCP не открывает файлы вне каталога вложений сети.
+      const serverCopy =
+        attachment.kind === 'file' &&
+        attachment.file_path !== null &&
+        isServerStoredAttachmentPath(ndb, attachment.file_path);
+      if (!serverCopy) {
+        return {
+          ...base,
+          text: null,
+          truncated: false,
+          source_truncated: false,
+          next_offset: null,
+          hint:
+            attachment.kind === 'url'
+              ? 'This attachment is a URL, not a server file: open `url`; there is nothing to read or download.'
+              : 'The server stores no copy of this file (the path points outside the network attachment directory): its text is not available and `etn.ops { action: "attachments.download" }` will refuse. Ask the attachment owner to upload the content again.',
+        };
+      }
+      const content = getAttachmentContent(ndb, attachment.id);
+      if (content.text === null) {
+        return {
+          ...base,
+          text: null,
+          truncated: false,
+          source_truncated: content.truncated,
+          next_offset: null,
+          hint:
+            'This file is not text: download it with `etn.ops { action: "attachments.download" }`.',
+        };
+      }
+      // Страница меряется КОДОВЫМИ ТОЧКАМИ Unicode (`Array.from`), а не
+      // единицами UTF-16: 10 000 эмодзи доходят целиком.
+      const codePoints = Array.from(content.text);
+      const page = codePoints.slice(offset, offset + limit);
+      const nextOffset = offset + page.length < codePoints.length ? offset + page.length : null;
+      return {
+        ...base,
+        text: page.join(''),
+        truncated: nextOffset !== null,
+        source_truncated: content.truncated,
+        next_offset: nextOffset,
+      };
+    });
+  },
+  'attachments.download': (rt, p) => {
+    const a = p as unknown as z.infer<typeof AttachmentsDownload.schema>;
+    return runTool(() => {
+      if (a.file_name !== undefined) assertNoControlChars('file_name', a.file_name);
+      // Адрес — только из настройки (требование 63e54320): без неё ядро даёт
+      // `INTERNAL` с `details.setting`, MCP передаёт текст как есть.
+      const baseUrl = resolvePublicBaseUrl({ config: { publicBaseUrl: rt.deps.publicBaseUrl } });
+      const ndb = openMemberNetwork(rt, a.network_id);
+      const attachment = getAttachment(ndb, a.attachment_id);
+      if (attachment === null) {
+        throw new EtnError('NOT_FOUND', 'the attachment was not found', {
+          entity: 'attachment',
+          id: a.attachment_id,
+        });
+      }
+      const storedPath =
+        attachment.kind === 'file' && attachment.file_path !== null
+          ? resolveServerStoredAttachmentPath(ndb, attachment.file_path)
+          : null;
+      const requestedName = a.file_name === undefined ? null : basenameAny(a.file_name);
+      if (requestedName !== null && (requestedName === '' || requestedName === '.' || requestedName === '..')) {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          'file_name must contain a base name, not a directory.',
+          { field: 'file_name' },
+        );
+      }
+      const fileName =
+        requestedName ?? (storedPath === null ? `attachment-${attachment.id}` : path.basename(storedPath));
+      const layer = resolveRuntimeLayer(rt, a.network_id);
+      // Предусловия (вложение видно в слое ключа, вид `file`, серверная копия,
+      // read-only ключ, лимит 50 токенов) проверяет ЯДРО; отказы пробрасываются
+      // как есть (FORBIDDEN/read_only_key, NOT_FOUND/no_file, RATE_LIMITED).
+      const issued = issueAttachmentToken(
+        { systemDb: rt.deps.systemDb, dataDir: rt.deps.dataDir, logger: rt.deps.logger },
+        {
+          action: 'download',
+          networkId: a.network_id,
+          userId: rt.deps.auth.userId,
+          keyId: rt.deps.auth.keyId,
+          layerId: layer.id,
+          attachmentId: a.attachment_id,
+        },
+      );
+      const url = `${baseUrl}/api/v1/networks/${a.network_id}/attachments/${a.attachment_id}/raw`;
+      const size =
+        attachment.file_size ?? (storedPath === null ? null : statSync(storedPath).size);
+      // Точная форма команды карточки: токен в `Authorization`, файл — `-o`.
+      const command =
+        `curl -sS --fail -H ${shellQuote(`Authorization: Bearer ${issued.token}`)} ` +
+        `-o ${shellQuote(fileName)} ${shellQuote(url)}`;
+      return {
+        command,
+        method: 'GET' as const,
+        url,
+        headers: { Authorization: `Bearer ${issued.token}` },
+        expires_at: issued.expiresAt,
+        uses_left: issued.usesLeft,
+        file: { name: fileName, mime_type: attachment.mime_type, size },
+        hint: DOWNLOAD_HINT,
+      };
+    });
+  },
+  'attachments.upload': (rt, p) => {
+    const a = p as unknown as z.infer<typeof AttachmentsUpload.schema>;
+    return runTool(() => {
+      // Ввод проверяется ДО выпуска токена и сборки команды: инъекция в
+      // `mime_type` и управляющие символы отказ получают здесь (сценарий
+      // `c794dcca`), токен не тратится.
+      if (a.mime_type !== undefined) assertStrictMimeType(a.mime_type);
+      if (a.local_file !== undefined) assertNoControlChars('local_file', a.local_file);
+      if (a.title !== undefined) assertNoControlChars('title', a.title);
+      if (a.description !== undefined) assertNoControlChars('description', a.description);
+      const baseUrl = resolvePublicBaseUrl({ config: { publicBaseUrl: rt.deps.publicBaseUrl } });
+      const layer = resolveRuntimeLayer(rt, a.network_id);
+      // Read-only ключ отвергает ЯДРО (`FORBIDDEN`, `details.reason =
+      // read_only_key`), поэтому `requireWritable` здесь не вызывается: иначе
+      // отказ потерял бы причину.
+      const issued = issueAttachmentToken(
+        { systemDb: rt.deps.systemDb, dataDir: rt.deps.dataDir, logger: rt.deps.logger },
+        {
+          action: 'upload',
+          networkId: a.network_id,
+          userId: rt.deps.auth.userId,
+          keyId: rt.deps.auth.keyId,
+          layerId: layer.id,
+          ownerType: a.owner_type,
+          ownerId: a.owner_id,
+        },
+      );
+      const url =
+        `${baseUrl}/api/v1/networks/${a.network_id}/${OWNER_PATH_SEGMENT[a.owner_type]}/` +
+        `${a.owner_id}/attachments`;
+      // Внутри формы путь — в двойных кавычках curl: `\` → `\\`, `"` → `\"`;
+      // вся форма — в одинарных кавычках POSIX.
+      const localPath = a.local_file ?? '<LOCAL_FILE>';
+      const escapedPath = localPath.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      const form = `file=@"${escapedPath}"${a.mime_type === undefined ? '' : `;type=${a.mime_type}`}`;
+      const parts = [
+        'curl -sS --fail',
+        `-H ${shellQuote(`Authorization: Bearer ${issued.token}`)}`,
+        `-F ${shellQuote(form)}`,
+      ];
+      if (a.title !== undefined) parts.push(`--form-string ${shellQuote(`title=${a.title}`)}`);
+      if (a.description !== undefined) {
+        parts.push(`--form-string ${shellQuote(`description=${a.description}`)}`);
+      }
+      parts.push(shellQuote(url));
+      return {
+        command: parts.join(' '),
+        method: 'POST' as const,
+        url,
+        headers: { Authorization: `Bearer ${issued.token}` },
+        expires_at: issued.expiresAt,
+        uses_left: issued.usesLeft,
+        target: { owner_type: a.owner_type, owner_id: a.owner_id },
+        hint:
+          a.local_file === undefined
+            ? `${UPLOAD_HINT} ${LOCAL_FILE_PLACEHOLDER_HINT}`
+            : UPLOAD_HINT,
+      };
+    });
+  },
   'attachments.copy': (rt, p, extra) => {
     const a = p as unknown as z.infer<typeof AttachmentsCopy.schema>;
     return runWriteTool(rt, a.network_id, () => {
@@ -442,8 +794,11 @@ const HANDLERS: Record<string, OpHandler> = {
       // 0.15.1 (ошибка b23a7104): ответ — конверт REST (`data` + `meta`), а не
       // голый массив: в `meta` помещается `warnings` ядра отбора той же
       // семантики, что у хроники и `etn.views.run` («пусто — поля нет»).
+      // 0.17.2 (задача df30be9e): `data` — проекция без серверного
+      // `file_path` (его не отдаёт и `attachments.list`): путь — деталь ФС
+      // сервера, агенту он не нужен; `downloadable` заменяет его.
       return {
-        data: items,
+        data: items.map((item) => projectAttachmentForMcp(ndb, item)),
         meta: {
           total,
           offset: query.offset ?? 0,
@@ -1217,6 +1572,11 @@ const HANDLERS: Record<string, OpHandler> = {
       const ndb = openMemberNetwork(rt, a.network_id);
       const fx = mcpWriteFx(rt, a.network_id, extra.requestId);
       const link = runWrite(ndb, fx, () => {
+        const current = getLinkOrThrow(ndb, a.link_id);
+        // Идемпотентность (0.17.2, аудит): живое ребро уже восстановлено —
+        // no-op без инкремента версии, события, строки журнала и аудита
+        // (как `properties.add` для живого ребра).
+        if (!current.marked_for_deletion) return { result: current };
         const updated = updateLink(
           ndb,
           a.link_id,
@@ -1320,6 +1680,221 @@ const HANDLERS: Record<string, OpHandler> = {
     });
   },
 
+  'links.invert': (rt, p, extra) => {
+    const a = p as unknown as z.infer<typeof LinksInvert.schema>;
+    // XOR адресов и запрет `expected_version` со списком — правила уровня
+    // контракта: они не адресуют ребро, поэтому `details.link_id` здесь нет
+    // (единственное исключение из общего правила, ревизия 14.12.2026).
+    if ((a.link_id === undefined) === (a.link_ids === undefined)) {
+      throw new EtnError('VALIDATION_ERROR', 'provide exactly one of link_id or link_ids', {
+        field: a.link_id === undefined ? 'link_id' : 'link_ids',
+      });
+    }
+    if (a.link_ids !== undefined && a.expected_version !== undefined) {
+      throw new EtnError(
+        'VALIDATION_ERROR',
+        'expected_version is allowed only with a single link_id',
+        { field: 'expected_version' },
+      );
+    }
+    const ids = a.link_ids ?? [a.link_id!];
+    const duplicates = [...new Set(ids.filter((id, index) => ids.indexOf(id) !== index))];
+    if (duplicates.length > 0) {
+      throw new EtnError('VALIDATION_ERROR', 'link_ids contains duplicate ids', {
+        duplicate_ids: duplicates,
+      });
+    }
+    return runWriteTool(rt, a.network_id, () => {
+      requireWritable(rt);
+      // Один write-бюджет на весь пакет и одна транзакция: ошибка любого
+      // элемента откатывает все (требование 5628d7be).
+      requireWriteBudget(rt);
+      const ndb = openMemberNetwork(rt, a.network_id);
+      const fx = mcpWriteFx(rt, a.network_id, extra.requestId);
+      const items = runWrite<LinkInvertItem[]>(ndb, fx, () => {
+        const events: AnyWriteEvent[] = [];
+        const activity: WriteActivityEntry[] = [];
+        const results: LinkInvertItem[] = [];
+        for (const linkId of ids) {
+          // Концы ДО операции: инверсия — обмен местами, а «другая сторона» —
+          // сам смысл ребра (направление задаёт свойство-связь).
+          const current = getLink(ndb, linkId);
+          if (current === null) {
+            throw new EtnError('NOT_FOUND', `link ${linkId} not found`, {
+              entity: 'link',
+              id: linkId,
+              link_id: linkId,
+            });
+          }
+          const updated = updateLink(
+            ndb,
+            linkId,
+            { source_id: current.target_id, target_id: current.source_id },
+            a.expected_version,
+            rt.deps.auth.userId,
+          );
+          if (updated.id !== linkId) {
+            // S14: в слое смена концов — надгробие + вставка, поэтому
+            // подписчики видят delete + create, а не update строки, которую
+            // уже не разрешат (паритет с REST `PATCH /links/{id}`).
+            events.push({ type: 'link.deleted', data: { id: linkId } });
+            events.push({ type: 'link.created', data: { link: updated } });
+          } else {
+            events.push({
+              type: 'link.updated',
+              data: {
+                id: linkId,
+                changes: { source_id: updated.source_id, target_id: updated.target_id },
+                version: updated.version,
+              },
+            });
+          }
+          // Журнал — по строкам, как у REST-инверсии: новое состояние ребра
+          // показано обновлением (старая строка уже мертва в этом слое).
+          activity.push({ kind: 'link', action: 'updated', link: updated });
+          results.push({
+            link_id: linkId,
+            new_link_id: updated.id,
+            source_id: updated.source_id,
+            target_id: updated.target_id,
+            version: updated.version,
+            action: 'repointed',
+          });
+        }
+        return {
+          result: results,
+          events,
+          activity,
+          // Один аудит на ВЫЗОВ; targetId — первый элемент пакета.
+          audit: {
+            action: 'etn.links.invert',
+            targetType: 'link',
+            targetId: ids[0]!,
+            details: { link_ids: ids },
+          },
+        };
+      });
+      return { items, request_id: String(extra.requestId) };
+    });
+  },
+
+  'links.comment': (rt, p, extra) => {
+    const a = p as unknown as z.infer<typeof LinksComment.schema>;
+    return runWriteTool(rt, a.network_id, () => {
+      requireWritable(rt);
+      // Один write-бюджет и одна транзакция на вызов: запись тела и её аудит
+      // неразделимы (ревизия 14.12.2026).
+      requireWriteBudget(rt);
+      const ndb = openMemberNetwork(rt, a.network_id);
+      const fx = mcpWriteFx(rt, a.network_id, extra.requestId);
+      // Коллектор предупреждений записи (требование 822a9149): перезапись,
+      // теряющая живые трансклюзии, применяется, но сообщает `TRANSCLUSION_LOST`.
+      const warnings: MutationWarning[] = [];
+      const written = runWrite(ndb, fx, () => {
+        // NOT_FOUND — общий доменный контракт ребра, `details.link_id` уже несёт.
+        const link = getLinkOrThrow(ndb, a.link_id);
+        // Комментарий ребру в корзине не пишется: проверка ДО записи, без
+        // события/журнала/аудита (решение M аудита 11.12.2026).
+        if (link.marked_for_deletion) {
+          throw new EtnError(
+            'VALIDATION_ERROR',
+            `link ${a.link_id} is in the basket: a comment cannot be written`,
+            { reason: 'link_in_trash', link_id: a.link_id },
+          );
+        }
+        let upserted: ReturnType<typeof upsertPermanentComment>;
+        try {
+          // Upsert — ТОЛЬКО по владельцу (`getPermanentComment` внутри): после
+          // `links.invert` в слое id сохранён от прежнего владельца, и
+          // расчётный UUIDv5 завёл бы второй комментарий или дал DUPLICATE.
+          // Проверка `expected_version` — тоже доменная: читать комментарий
+          // синхронно из фасада запрещено сторожем reader-пула, а в транзакции
+          // записи чтение по владельцу видит ровно ту же строку.
+          upserted = upsertPermanentComment(
+            ndb,
+            'link',
+            a.link_id,
+            { body_md: a.body_md },
+            rt.deps.auth.userId,
+            {
+              warnings,
+              ...(a.expected_version === undefined
+                ? {}
+                : { expectedVersion: a.expected_version }),
+            },
+          );
+        } catch (err) {
+          // Семантические ошибки действия несут адрес ребра (`details.link_id`,
+          // ревизия 14.12.2026). У `LOCKED` адреса нет — это общий доменный
+          // контракт захвата, он идёт как есть.
+          if (err instanceof EtnError && err.code === 'VERSION_CONFLICT') {
+            throw new EtnError('VERSION_CONFLICT', err.message, {
+              ...(err.details as Record<string, unknown>),
+              link_id: a.link_id,
+            });
+          }
+          // Лимит рендера — доменная VALIDATION_ERROR.
+          if (
+            err instanceof EtnError &&
+            err.code === 'VALIDATION_ERROR' &&
+            (err.details as { field?: unknown } | undefined)?.field === 'body_md'
+          ) {
+            throw new EtnError('VALIDATION_ERROR', err.message, {
+              ...(err.details as Record<string, unknown>),
+              link_id: a.link_id,
+            });
+          }
+          throw err;
+        }
+        const { comment } = upserted;
+        return {
+          result: {
+            link_id: a.link_id,
+            comment_id: comment.id,
+            version: comment.version,
+            action: upserted.action,
+          },
+          // Событие — КОММЕНТАРИЯ, не ребра: открытый редактор связи слушает
+          // именно их и иначе не перерисовал бы пояснение (ревизия 14.12.2026).
+          events:
+            upserted.action === 'created'
+              ? [{ type: 'comment.created' as const, data: { comment } }]
+              : [
+                  {
+                    type: 'comment.updated' as const,
+                    data: {
+                      id: comment.id,
+                      owner_id: comment.owner_id,
+                      owner_type: comment.owner_type,
+                      kind: comment.kind,
+                      changes: { body_md: a.body_md },
+                      version: comment.version,
+                    },
+                  },
+                ],
+          activity: [{ kind: 'comment', action: upserted.action, comment }],
+          // Одна строка аудита на ВЫЗОВ; `details` — адреса обоих объектов.
+          audit: {
+            action: 'etn.links.comment',
+            targetType: 'link',
+            targetId: a.link_id,
+            details: { link_id: a.link_id, comment_id: comment.id, action: upserted.action },
+          },
+        };
+      });
+      return {
+        link_id: written.link_id,
+        comment_id: written.comment_id,
+        version: written.version,
+        action: written.action,
+        request_id: String(extra.requestId),
+        // Пустой список не печатается: поле присутствует только при потере
+        // живых трансклюзий (ревизия 14.12.2026).
+        ...(warnings.length > 0 ? { warnings } : {}),
+      };
+    });
+  },
+
   // ---- trash ---------------------------------------------------------------
   'trash.list': (rt, p) => {
     const a = p as unknown as z.infer<typeof TrashList.schema>;
@@ -1389,10 +1964,21 @@ const HANDLERS: Record<string, OpHandler> = {
         // Файловый вывод: сервер пишет архив по пути и отдаёт путь + счётчики,
         // без base64 в ответе (задача 99c16033). Job store не задействован.
         if (a.destination !== undefined) {
-          const written = await exportToEtnxFile(ndb, result.nodes, a.etnx_options ?? {}, source, {
-            path: a.destination.path,
-            ...(a.destination.overwrite === undefined ? {} : { overwrite: a.destination.overwrite }),
-          });
+          const written = await exportToEtnxFile(
+            ndb,
+            result.nodes,
+            a.etnx_options ?? {},
+            source,
+            {
+              path: a.destination.path,
+              ...(a.destination.overwrite === undefined
+                ? {}
+                : { overwrite: a.destination.overwrite }),
+            },
+            // Журнал транспорта: в stdio — stderr, иначе служебные строки и
+            // текст сбоя ОС попали бы в stdout с кадрами протокола (9cf5a6b9).
+            rt.deps.logger,
+          );
           return {
             format,
             truncated: result.truncated,
@@ -1404,11 +1990,16 @@ const HANDLERS: Record<string, OpHandler> = {
         const job = await startExportJob(ndb, result.nodes, format, {
           etnx: a.etnx_options ?? {},
           source,
+          logger: rt.deps.logger,
         });
         const downloaded = getExportJobContent(job.job_id, format);
-        if (downloaded === null) throw new Error('ETN error [INTERNAL]: export content unavailable');
+        if (downloaded === null) {
+          throw new EtnError('INTERNAL', 'export content unavailable', { format });
+        }
         if (typeof downloaded.body === 'string') {
-          throw new Error('ETN error [INTERNAL]: expected binary export content, got string');
+          throw new EtnError('INTERNAL', 'expected binary export content, got string', {
+            format,
+          });
         }
         return {
           format,
@@ -1425,9 +2016,13 @@ const HANDLERS: Record<string, OpHandler> = {
         },
       });
       const downloaded = getExportJobContent(job.job_id, format);
-      if (downloaded === null) throw new Error('ETN error [INTERNAL]: export content unavailable');
+      if (downloaded === null) {
+        throw new EtnError('INTERNAL', 'export content unavailable', { format });
+      }
       if (typeof downloaded.body !== 'string') {
-        throw new Error('ETN error [INTERNAL]: expected textual export content, got binary');
+        throw new EtnError('INTERNAL', 'expected textual export content, got binary', {
+          format,
+        });
       }
       return { format, truncated: result.truncated, content: downloaded.body };
     });
@@ -1457,7 +2052,11 @@ const HANDLERS: Record<string, OpHandler> = {
       let parentId = a.parent_thought_id;
       if (parentId === undefined) {
         const homeId = getHomeThoughtId(ndb);
-        if (homeId === null) throw new Error('ETN error [INTERNAL]: target network has no HOME thought');
+        if (homeId === null) {
+          throw new EtnError('INTERNAL', 'target network has no HOME thought', {
+            network_id: a.network_id,
+          });
+        }
         parentId = homeId;
       }
       const result = await importFromBuffer(
@@ -1509,8 +2108,18 @@ const HANDLERS: Record<string, OpHandler> = {
           thoughts_reused: result.thoughts_reused,
           thoughts_skipped: result.thoughts_skipped ?? 0,
           links_created: result.links_created,
+          // Счётчики пропуска — числовой сигнал агенту (12г ошибки 9be614c4):
+          // REST отдаёт ImportSummary целиком, MCP-ответ обязан не отставать,
+          // иначе предупреждение остаётся только в журнале сервера.
+          link_collisions: result.link_collisions ?? 0,
+          link_duplicates: result.link_duplicates ?? 0,
+          link_tombstones: result.link_tombstones ?? 0,
+          publication_order_skipped: result.publication_order_skipped ?? 0,
           permanent_comments_updated: result.permanent_comments_updated,
           chronological_comments_added: result.chronological_comments_added,
+          // Пропуск хронологии без мысли-владельца (12г ошибки 07f44e0b):
+          // норма f009d46e запрещает строки хронологии с владельцем-связью.
+          chronological_comments_skipped: result.chronological_comments_skipped ?? 0,
           property_values_set: result.property_values_set,
           attachments_imported: result.attachments_imported,
           attachments_skipped: result.attachments_skipped ?? 0,
@@ -1574,11 +2183,50 @@ const HANDLERS: Record<string, OpHandler> = {
 
   // ---- networks / members / changes ---------------------------------------
   'networks.list': (rt) =>
-    runTool(() => rt.deps.systemDb.listNetworksForUser(rt.deps.auth.userId)),
+    runTool(() => projectNetworkList(rt.deps.systemDb.listNetworksForUser(rt.deps.auth.userId))),
   'networks.write': (rt, p, extra) => {
     const a = p as unknown as z.infer<typeof NetworksWrite.schema>;
     const op = async (): Promise<unknown> => {
       requireWritable(rt);
+      // Проверки самоописания — ДО списания бюджета записи (задача 5a5adeaa):
+      // превышение предела 600 и `when_to_use` при создании не тратят бюджет
+      // и не оставляют строк `audit_log` (ни доменной, ни агентской).
+      // При создании проверяется только `description`; `when_to_use` при
+      // создании не сохраняется и отклоняется с подсказкой задать его
+      // обновлением (молчаливое отбрасывание запрещено).
+      let createDescription: string | null = null;
+      let preExisting: Network | null = null;
+      if (a.network_id === undefined) {
+        if (a.when_to_use !== undefined) {
+          throw new EtnError(
+            'VALIDATION_ERROR',
+            'when_to_use cannot be set when creating a network: create the network first and set the field with an update (PATCH /networks/{id} or etn.networks.write with network_id).',
+            { field: 'when_to_use' },
+          );
+        }
+        // HOME у новой сети своя (сеется вместе с сетью) — назначать при
+        // создании нечего; отказ вместо молчаливого отбрасывания.
+        if (a.home_thought_id !== undefined) {
+          throw new EtnError(
+            'VALIDATION_ERROR',
+            'home_thought_id cannot be set when creating a network: a new network gets its own HOME; assign another one with an update (PATCH /networks/{id} or etn.networks.write with network_id).',
+            { field: 'home_thought_id' },
+          );
+        }
+        createDescription = a.description === undefined || a.description === '' ? null : a.description;
+        assertNetworkSelfDescriptionLimit('description', createDescription);
+      } else {
+        // Для «проверять только изменяемое значение» (7faff500) нужно
+        // хранимое значение; отсутствующую сеть не проверяем — штатный
+        // NOT_FOUND придёт ниже, как и раньше.
+        preExisting = rt.deps.systemDb.getNetworkById(a.network_id);
+        if (preExisting !== null) {
+          resolveNetworkSelfDescriptionPatch(preExisting, {
+            ...(a.description !== undefined ? { description: a.description } : {}),
+            ...(a.when_to_use !== undefined ? { when_to_use: a.when_to_use } : {}),
+          });
+        }
+      }
       requireWriteBudget(rt);
       const requestedRoles = a.type_roles !== undefined ? validateTypeRoles(a.type_roles) : undefined;
       let network: Network;
@@ -1589,8 +2237,6 @@ const HANDLERS: Record<string, OpHandler> = {
             field: 'display_name',
           });
         }
-        const description =
-          a.description === undefined || a.description === '' ? null : a.description;
         for (const [role, value] of Object.entries(requestedRoles ?? {}) as Array<[string, string | null]>) {
           if (value !== null) {
             throw new EtnError(
@@ -1603,7 +2249,7 @@ const HANDLERS: Record<string, OpHandler> = {
         network = await rt.deps.networkService.createNetwork(
           rt.deps.auth.userId,
           displayName,
-          description,
+          createDescription,
           requestedRoles ?? {},
         );
         rt.deps.systemDb.insertAuditLog({
@@ -1617,7 +2263,7 @@ const HANDLERS: Record<string, OpHandler> = {
         });
       } else {
         const networkId = a.network_id;
-        const existing = rt.deps.systemDb.getNetworkById(networkId);
+        const existing = preExisting;
         if (existing === null) {
           throw new EtnError('NOT_FOUND', `Network ${networkId} not found.`, { network_id: networkId });
         }
@@ -1639,6 +2285,7 @@ const HANDLERS: Record<string, OpHandler> = {
             ...(a.examples !== undefined ? { examples: a.examples } : {}),
             ...(requestedRoles !== undefined ? { type_roles: requestedRoles } : {}),
             ...(a.first_day_of_week !== undefined ? { first_day_of_week: a.first_day_of_week } : {}),
+            ...(a.home_thought_id !== undefined ? { home_thought_id: a.home_thought_id } : {}),
           },
           { userId: rt.deps.auth.userId, via: 'mcp.etn.ops' },
         );
@@ -1783,7 +2430,9 @@ const HANDLERS: Record<string, OpHandler> = {
       runWrite(ndb, fx, () => {
         const existing = getComment(ndb, a.comment_id);
         if (existing === null) {
-          throw new Error(`ETN error [NOT_FOUND]: comment ${a.comment_id} not found`);
+          throw new EtnError('NOT_FOUND', `comment ${a.comment_id} not found`, {
+            comment_id: a.comment_id,
+          });
         }
         deleteComment(ndb, a.comment_id, a.expected_version, rt.deps.auth.userId);
         return {
@@ -1819,8 +2468,10 @@ const HANDLERS: Record<string, OpHandler> = {
       // `side` передаётся всегда (микро-круг по приёмке, хроно 410727be,
       // замечание 91ab87b1): без него путь молча игнорировал ЗАПРОШЕННУЮ
       // сторону — скаляр удалялся вместо 422, а у симметричного имени при одной
-      // живой стороне `side: 'target'` снимал цели source. При обеих живых
-      // сторонах удаление и до правки отказывало 422 (имя неоднозначно).
+      // живой стороне `side: 'target'` снимал цели source. С 0.17.2 (задача
+      // 74e94948) `side` на этом пути — только адрес коллизии display-имён:
+      // значение симметричного свойства снимается целиком, обе встречные
+      // стороны (876a59ac), без требования `side`.
       if (a.value === undefined) {
         const removed = runWrite(ndb, fx, () => {
           const result = deletePropertyValue(
@@ -1830,6 +2481,9 @@ const HANDLERS: Record<string, OpHandler> = {
             a.key,
             rt.deps.auth.userId,
             a.side ?? null,
+            // MCP-путь: `side` — только технический адрес коллизии display-имён
+            // разных свойств (требование ce82641f). REST DELETE не меняется.
+            { sideAddressOnly: true },
           );
           // Идемпотентный DELETE (REST cefb4db0): нечего снимать — без события
           // и строки журнала, вызов не имел эффекта.
@@ -2207,23 +2861,34 @@ function renderRegistry(): string {
     else bucket.entries.push(entry);
   }
   const lines: string[] = [
-    '# Rare MCP operations (etn.ops)',
+    '# ETN model and rare operations (etn.ops)',
     '',
-    'Call: `etn.ops { action, params, confirm: true }` — `confirm` is required for destructive ones.',
+    'Model of ETN: `etn.guide { topic: "model" }`. Call: `etn.ops { action, params, confirm: true }` — `confirm` is required for destructive ones.',
     'Full instruction for an action: `etn.guide { topic: "<action>" }`.',
     '',
   ];
+  // Строка модели — до групп действий: реестр открывается устройством системы,
+  // а редкие операции идут после (порядок GUIDE_TOPICS позицию не задаёт).
+  const model = GUIDE_TOPICS_BY_NAME.get(MODEL_TOPIC);
+  if (model !== undefined) {
+    lines.push(`- **${model.topic}** — ${model.when}`, '');
+  }
   for (const { group, entries } of groups) {
     lines.push(`## ${group}`);
     for (const entry of entries) {
       const flag = entry.destructive ? ' (confirm)' : entry.readOnly ? ' (read-only)' : '';
-      lines.push(`- **${entry.action}**${flag} — ${entry.when}`);
+      // Действие, доступное постоянным инструментом, называет его
+      // предпочтительным (0.17.2, задача 20c704a7).
+      const toolPref =
+        entry.permanentTool === true ? ` (also tool \`${entry.tool}\`, preferred)` : '';
+      lines.push(`- **${entry.action}**${flag}${toolPref} — ${entry.when}`);
     }
     lines.push('');
   }
-  if (GUIDE_TOPICS.length > 0) {
+  const frequentTopics = GUIDE_TOPICS.filter((topic) => topic.topic !== MODEL_TOPIC);
+  if (frequentTopics.length > 0) {
     lines.push('## Frequent operations — details');
-    for (const topic of GUIDE_TOPICS) {
+    for (const topic of frequentTopics) {
       lines.push(`- **${topic.topic}** — ${topic.when}`);
     }
     lines.push('');
@@ -2233,13 +2898,22 @@ function renderRegistry(): string {
 
 /** Текст полной инструкции по действию. */
 function renderTopic(entry: OpEntry): string {
+  const permanent = entry.permanentTool === true;
   const lines: string[] = [
     `# ${entry.action}`,
     '',
     entry.when,
     '',
-    `Group: ${entry.group}. Removed from the permanent set: \`${entry.tool}\`.`,
-    `Call only via \`etn.ops { action: "${entry.action}" }\`.`,
+    `Group: ${entry.group}. ${
+      permanent
+        ? `Also a permanent tool: \`${entry.tool}\` (preferred). The \`etn.ops\` action is kept for backward compatibility.`
+        : entry.introducedInOps === true
+          ? 'Introduced as an `etn.ops` action; it was never a standalone tool.'
+          : `Removed from the permanent set: \`${entry.tool}\`.`
+    }`,
+    ...(permanent
+      ? []
+      : [`Call only via \`etn.ops { action: "${entry.action}" }\`.`]),
     `Destructive: ${entry.destructive ? 'yes — `confirm: true` is required at the top level of `etn.ops`' : 'no'}.`,
     `Read-only: ${entry.readOnly ? 'yes' : 'no'}.`,
     ...((entry.mutatingParams ?? []).length === 0
@@ -2281,18 +2955,43 @@ function renderTopic(entry: OpEntry): string {
   return lines.join('\n');
 }
 
+/**
+ * Описание `etn.guide`: костяк модели ETN (12 смысловых якорей, требование
+ * fa4170e0) плюс прежний механический текст. Костяк стоит первым — описания
+ * инструментов единственный канал, попадающий в контекст агента без вызова;
+ * полный текст модели отдаёт тема `model`. Термины направления — строчные
+ * `parents (incoming)`/`children (outgoing)`; формулировка `creates the link`
+ * дословная (сторож `guard-mcp-link-property-law`).
+ */
+const GUIDE_TOOL_DESCRIPTION = [
+  "ETN is a thought-network server: one installation serves many networks; a network is an isolated knowledge base with its own database, members and settings; every call runs in one network and in the API key's session layer. A layer is a copy-on-write branch: a base layer and a chain of layers, the nearest layer wins. A new layer is created only on the user's instruction or on the network's instruction; otherwise work happens in the session layer.",
+  '',
+  'A thought is a unit of knowledge: id, title, synonyms, type, property values, a permanent comment (its content), chronological comments, attachments and links. Links are structural (untyped parent-child) or typed. For a thought, parents (incoming) are thoughts the edge comes from; children (outgoing) are thoughts the edge goes to.',
+  '',
+  'A type defines filling rules: a set of properties with required flags, defaults and order, the type hierarchy and named views. A type is a hint, not a restriction: any property of the registry may be filled in any thought.',
+  '',
+  'A property is an entry of the network registry: forward and reverse names, value kind, settings. A link property is an edge: filling the property creates the link, the direction comes from the definition, the mirror property fills itself. Link = property: direction and side are not specified on write.',
+  '',
+  'States: inactivity (history, read on explicit request), marked for deletion (the basket is a selection, not a store), layer tombstone. Physical deletion is blocked by property references and rows changed in other layers; own links, comments, values and attachments are removed in cascade, children stay.',
+  '',
+  "Comments: one permanent comment is the thought's content; chronological comments are a dated journal. Views are named conditions, type and out-of-type, executed relative to a thought. Other entities: attachments, tasks, reminders, publications and shelves, activity log, settings, layers.",
+  '',
+  'Reading and writing: tools are facades of domain operations; reading runs in the session layer, writing is one transaction with a budget and a layer echo. Full model — `etn.guide { topic: "model" }`.',
+  '',
+  'MCP reference (progressive disclosure). Without parameters — the registry of ' +
+    '"action/topic → when it is needed". With `topic` — the full instruction: for rare operations — ' +
+    'the `params` shape, `confirm`, effects, error codes; for frequent ones — details from their `description`. ' +
+    'Rare operations include publications and shelves (`publications.*`/`shelves.*`). ' +
+    'The executor of rare operations is `etn.ops`.',
+].join('\n');
+
 /** Зарегистрировать `etn.guide` и `etn.ops`. */
 export function registerGuideTools(mcp: McpServer, rt: McpRuntime): void {
   mcp.registerTool(
     'etn.guide',
     {
-      title: 'Rare operations reference',
-      description:
-        'MCP reference (progressive disclosure). Without parameters — the registry of ' +
-        '"action/topic → when it is needed". With `topic` — the full instruction: for rare operations — ' +
-        'the `params` shape, `confirm`, effects, error codes; for frequent ones — details from their `description`. ' +
-        'Rare operations include publications and shelves (`publications.*`/`shelves.*`). ' +
-        'The executor of rare operations is `etn.ops`.',
+      title: 'MCP reference: ETN model and tool guide',
+      description: GUIDE_TOOL_DESCRIPTION,
       inputSchema: Guide.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.guide'],
     },
@@ -2315,7 +3014,7 @@ export function registerGuideTools(mcp: McpServer, rt: McpRuntime): void {
         if (topic !== undefined) {
           return { content: [{ type: 'text', text: topic.body_md }] };
         }
-        throw new EtnError('VALIDATION_ERROR', `Unknown action "${args.topic}".`, {
+        throw new EtnError('VALIDATION_ERROR', `Unknown topic "${args.topic}".`, {
           field: 'topic',
           allowed: [...OPS_ACTION_NAMES, ...GUIDE_TOPIC_NAMES],
         });
@@ -2332,7 +3031,7 @@ export function registerGuideTools(mcp: McpServer, rt: McpRuntime): void {
       description:
         'The executor of rare operations removed from the permanent set (progressive disclosure). ' +
         '`action` — a name from the `etn.guide` reference; `params` — a flat object; `confirm: true` ' +
-        'is required for destructive ones (delete/purge/truncate/import/layers.delete/merge), ' +
+        'is required for destructive ones (delete/purge/truncate/import/layers.delete/merge/usage_clear), ' +
         'without it VALIDATION_ERROR. First read `etn.guide { topic }` — the params shape and effects. ' +
         'Rare ones include administration, layers, export/import, publications and shelves.',
       inputSchema: Ops.schema,

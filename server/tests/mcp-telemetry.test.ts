@@ -78,8 +78,9 @@ describe('MCP tool-call telemetry (940a499d)', { skip: !nativeAvailable() }, () 
       const adminKeyId = keyIdByLabel(ctx, 'mcp-test');
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
-        // Success outside any network → (tool, NULL, key) row.
-        const ok = await callOp(handle.client, 'networks.list', {});
+        // Success outside any network → (tool, NULL, key) row. `etn.networks.list`
+        // — постоянный инструмент без параметров (0.17.2, задача 20c704a7).
+        const ok = await handle.client.callTool({ name: 'etn.networks.list', arguments: {} });
         assert.equal(ok.isError, undefined);
 
         // Error inside a network → same-table row keyed by the network.
@@ -90,10 +91,9 @@ describe('MCP tool-call telemetry (940a499d)', { skip: !nativeAvailable() }, () 
         assert.equal(bad.isError, true);
 
         const rows = metricRows(ctx).filter((r) => r.api_key_id === adminKeyId);
-        // `networks.list` снят в `etn.ops` (0.8.3, задача 86ef2ff4) — считаем
-        // строку диспетчера; сеть не задана → network_id = null.
-        const listRow = rows.find((r) => r.tool_name === 'etn.ops');
-        assert.ok(listRow !== undefined, 'etn.ops must be counted');
+        // Сеть не задана → network_id = null.
+        const listRow = rows.find((r) => r.tool_name === 'etn.networks.list');
+        assert.ok(listRow !== undefined, 'etn.networks.list must be counted');
         assert.equal(listRow.network_id, null);
         assert.equal(listRow.calls_count, 1);
         assert.equal(listRow.errors_count, 0);
@@ -196,7 +196,10 @@ describe('MCP tool-call telemetry (940a499d)', { skip: !nativeAvailable() }, () 
       ctx.rawDb.exec('DROP TABLE mcp_tool_call_metrics');
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
-        const result = await callOp(handle.client, 'networks.list', {});
+        const result = await handle.client.callTool({
+          name: 'etn.networks.list',
+          arguments: {},
+        });
         assert.equal(result.isError, undefined);
       } finally {
         await handle.close();
@@ -672,9 +675,18 @@ describe('Progressive disclosure (940a499d, ADR b2eebf8b)', { skip: !nativeAvail
         // D+I 45 759 → 47 037 Б (+1 278); инструментов 26 → 27. Планки подняты
         // ровно под прирост с малым запасом: 50 800 → 52 400 и 45 800 → 47 200
         // (осознанный пересмотр ADR b2eebf8b, дата 2026-10-30).
+        // 0.17.2 (задача 3c031f3d, «Костяк модели ETN и тема model»): костяк
+        // модели в `description` `etn.guide` (2 110 Б прозы, 12 смысловых
+        // якорей, требование fa4170e0) + заголовок инструмента
+        // `MCP reference: ETN model and tool guide` + строка темы `model` в
+        // реестре. Факт: `tools/list` 51 316 → 53 458 Б (+2 142: описание
+        // 2 128 Б JSON, заголовок 14 Б), D+I 46 718 → 48 846 Б (+2 128);
+        // реестр `etn.guide` 15 096 → 15 362 Б из 16 384 Б. Планки подняты
+        // 52 400 → 54 500 и 47 200 → 50 000 (осознанный пересмотр ADR
+        // b2eebf8b, дата 2026-12-15; факт + малый запас 1 042 / 1 154).
         assert.ok(
-          bytes <= 52_400,
-          `tools/list JSON is ${bytes} bytes — over the 0.15.1 budget of 52400`,
+          bytes <= 54_500,
+          `tools/list JSON is ${bytes} bytes — over the 0.17.2 budget of 54500`,
         );
         // Потолок числа инструментов: фактическое 27 + запас 3 = 30 (нижняя
         // граница ориентира техпроекта 22e34ba5). Превышение — только
@@ -805,9 +817,52 @@ describe('Progressive disclosure (940a499d, ADR b2eebf8b)', { skip: !nativeAvail
         // объявлены всегда возвращаемыми, `include_conventions` убран из
         // `inputSchema`. `tools/list` 47 016 → 47 063 Б, D+I 42 424 → 42 471 Б
         // (+47: проза длиннее убранного параметра). Планки НЕ менялись.
+        // 0.17.2 (задача 31d66cd6): описание `etn.networks.structure`
+        // переписано под новый состав ответа (HOME, строки разделов,
+        // `instructions_count`/`instructions_ref`, `layer`, `notice`; превью,
+        // свойства и `thought_types` сняты) — `tools/list` 51 716 Б,
+        // D+I 47 097 → 47 152 Б (+55). Планки НЕ менялись (запас 48 Б).
+        // 0.17.2 (задача 31d66cd6, возврат до проверки): описание
+        // `etn.networks.structure` ужато (935 → 894 Б; JSON-поле 937 → 896), из
+        // описаний `etn.thoughts.get`/`neighbors`/`resolve` снята редакционная
+        // проза (кросс-ссылки и рационале без контракта) — D+I 47 152 → 46 965 Б,
+        // `tools/list` 51 557 Б. Планки НЕ менялись (запас 235 Б).
+        // 0.17.2 (задача 31d66cd6, доработка круга 2): в `etn.thoughts.get`
+        // восстановлена смысловая фраза «the same numbers are in `meta`»
+        // (дублирование счётчиков структурных свойств); сторож
+        // `guard-mcp-link-property-law` удерживает все 4 записи
+        // `STRUCTURE_REMOVED_CLAIMS` (образец на каждую) — D+I 46 965 →
+        // 46 997 Б, `tools/list` 51 589 Б, запас 203 Б. Планки НЕ менялись.
+        // 0.17.2 (задача b6c867d4): снятие `links[]` и `link_*` из MCP-схемы
+        // записей — факт D+I 45 248 Б, `tools/list` 49 840 Б (запас 1 952 Б).
+        // Планки НЕ менялись.
+        // 0.17.2 (задача 3c031f3d): см. блок выше — костяк модели дал +2 128 Б
+        // JSON к D+I (46 718 → 48 846 Б). Планка поднята 47 200 → 50 000
+        // (осознанный пересмотр ADR b2eebf8b, дата 2026-12-15; запас 1 154 Б).
+        // 0.17.2 (задача 20c704a7): возврат `etn.networks.list` в постоянный
+        // перечень — `description` (333 Б JSON), пустая strict-схема (114 Б) и
+        // служебные поля инструмента (имя, заголовок, аннотация). Замер:
+        // `tools/list` 53 458 → 54 064 Б (+606), D+I 48 846 → 49 293 Б (+447).
+        // 0.17.2 (задача 112c311e): правка текстов описаний — факт `tools/list`
+        // 54 296 Б, D+I 49 525 Б (запас 204 / 475 Б).
+        // 0.17.2 (задача df30be9e): тексты обмена вложениями — факт
+        // `tools/list` 54 377 Б, D+I 49 606 Б (запас 123 / 394 Б).
+        // 0.17.2 (задача df30be9e, круг 1 доработки): уточнение текстов о
+        // внешнем `file_path` и аннотации `attachments.download` — факт
+        // `tools/list` 54 390 Б, D+I 49 619 Б (запас 110 / 381 Б).
+        // 0.17.2 (задача 8cba2135): сторожа и описания MCP — `etn.comments.get`
+        // (`body_md` only, no `body_html`), append-only `chronicle[]` и ссылка
+        // на процедуру формой `etn.guide { topic: … }` в `etn.thoughts.write`;
+        // рост прозы сжат в тех же описаниях. Факт `tools/list` 54 228 Б,
+        // D+I 49 457 Б (+8 к 54 220 / 49 449 после 69bd15a9; запас 272 / 543 Б).
+        // 0.17.2 (задача 8cba2135, доработка по вердикту верификатора): возврат
+        // «is rejected with» в описании `etn.thoughts.write` с компенсацией
+        // сжатием соседних фраз — факт `tools/list` 54 222 Б, D+I 49 451 Б
+        // (запас 278 / 549 Б; бюджет не вырос). Планки НЕ менялись
+        // (54 500 / 50 000).
         assert.ok(
-          descriptionsPlusInputSchema <= 47_200,
-          `descriptions+inputSchema is ${descriptionsPlusInputSchema} bytes — over the ADR b2eebf8b budget of 47200`,
+          descriptionsPlusInputSchema <= 50_000,
+          `descriptions+inputSchema is ${descriptionsPlusInputSchema} bytes — over the ADR b2eebf8b budget of 50000`,
         );
       } finally {
         await handle.close();

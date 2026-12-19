@@ -1077,7 +1077,8 @@ export function sortRefsByTitle<T extends { title: string }>(refs: readonly T[])
 /**
  * Куда пришлось нажатие относительно выпадающей панели поиска.
  *
- * `insidePanel` — сама панель (оболочка, строка поиска, шестерёнка опций);
+ * `insidePanel` — сама панель (оболочка, кнопка-переключатель настроек)
+ * либо строка поиска;
  * `insideSuggest` — открытая общая выпадашка подсказок (живёт в
  * `document.body`, см. `lib/suggest-dropdown.ts`); `insideDialog` — открытый
  * модальный диалог (`lib/dialog.ts`).

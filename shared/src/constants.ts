@@ -483,27 +483,12 @@ export const COMMENT_PREVIEW_CHARS = 2000;
  *  комментариев (task N5, `etn.thoughts.subgraph` с `include_comments`). */
 export const CHRONO_PREVIEW_MAX_ENTRIES = 10;
 
-/**
- * Пределы превью постоянного комментария для обзорных перечней (задача 2ea88bba,
- * требование «Перечень etn.instructions отдаёт только корневые инструкции» /
- * «networks.structure отдаёт худой перечень разделов» / блок «Актуализация
- * 0.8.3» требования «Бюджет ответа subgraph: max_chars»).
- *
- * Общие точечные выборки (`etn.thoughts.search`/`get`/`resolve`, `meta.permanent`)
- * по-прежнему используют {@link COMMENT_PREVIEW_CHARS} (2000). Перечни, которые
- * агент читает при ориентировке целиком, ужимают превью сильнее: агенту хватает
- * блока «Когда применять» (инструкции) или шаблона «Зачем / Что лежит / Как
- * искать» (разделы), а полный текст он читает через `etn.comments.get`.
- */
-export const INSTRUCTIONS_PREVIEW_CHARS = 300;
-
-/** См. {@link INSTRUCTIONS_PREVIEW_CHARS}. Превью постоянного комментария раздела
- *  `etn.networks.structure` — до 600 символов. */
-export const STRUCTURE_SECTION_PREVIEW_CHARS = 600;
-
-/** См. {@link INSTRUCTIONS_PREVIEW_CHARS}. Превью постоянного комментария узла
- *  `etn.thoughts.subgraph` — до 600 символов (хронология остаётся
- *  {@link COMMENT_PREVIEW_CHARS}). */
+/** Превью постоянного комментария узла `etn.thoughts.subgraph` — до 600 символов
+ *  (хронология остаётся {@link COMMENT_PREVIEW_CHARS}). Ужимает превью сильнее
+ *  точечных выборок (`etn.thoughts.get`/`search`/`resolve`, 2000), потому что
+ *  узлов в ответе много; полный текст агент читает через `etn.comments.get`
+ *  (блок «Актуализация 0.8.3» требования «Бюджет ответа subgraph: max_chars»,
+ *  задача 2ea88bba). */
 export const SUBGRAPH_PERMANENT_PREVIEW_CHARS = 600;
 
 /**
@@ -532,6 +517,37 @@ export const AUTH_DEFAULTS = {
   /** Ban duration applied once the per-minute threshold is exceeded. */
   BAN_MINUTES: 5,
 } as const satisfies Record<string, number>;
+
+/**
+ * Maximum decoded size of an uploaded attachment file, 10 MiB (02-data-model.md
+ * «Лимиты вложений»). Shared by the two hashing paths: the domain hashes and
+ * deduplicates only files up to this cap, and the `attachments.content_hash`
+ * migration backfill (`etn_file_sha256`) reads the same cap — a file above it
+ * is not read at all, so the two paths cannot drift (bug e536f35c).
+ */
+export const ATTACHMENT_FILE_MAX_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Constants of the attachment file-exchange action tokens (task 0ba37e4d,
+ * entity fccf782d, ADR f11571a2): a short-lived bearer pass that opens exactly
+ * one REST file exchange with a one-line shell command. The value is
+ * `etn_at_` + 32 random bytes (base64url); only its SHA-256 reaches the
+ * database (requirement 0ed20f4e).
+ */
+export const ATTACHMENT_TOKEN_DEFAULTS = {
+  /** Recognisable prefix of the token value (never matches an API key). */
+  PREFIX: 'etn_at_',
+  /** Value lifetime: 10 minutes for both actions. */
+  TTL_MINUTES: 10,
+  /** Uses granted to a download token. */
+  DOWNLOAD_USES: 3,
+  /** Uses granted to an upload token (one file per command). */
+  UPLOAD_USES: 1,
+  /** Active (unexpired, with uses left) tokens allowed per API key. */
+  ACTIVE_LIMIT: 50,
+  /** Retention after `expires_at`: 24 hours, then the background sweep. */
+  RETENTION_HOURS: 24,
+} as const;
 
 /** Defaults for graph traversal safety (11-settings-and-state.md §5.3). */
 export const TRAVERSAL_DEFAULTS = {
@@ -741,9 +757,22 @@ export const ETNX_VERSION = '1.2' as const;
  * synchronous export path (phase P, task P2). Exceeding the limit surfaces
  * as `LIMIT_EXCEEDED` and a 422 — the export must be split (smaller root set
  * or no attachments) before it can succeed. 50 MiB matches the per-job memory
- * budget and the existing 16 MiB `bodyLimit` margin for the import side.
+ * budget. On import the decoded archive is checked against this limit too
+ * (the second line of defence, 422); the transport-level limit of the import
+ * routes is {@link ETNX_JSON_BODY_MAX_BYTES}.
  */
 export const ETNX_MAX_BYTES = 50 * 1024 * 1024;
+
+/**
+ * Transport-level body limit of the two `.etnx` import routes
+ * (`POST …/import/preview` and `…/import/commit`). The archive travels as
+ * base64 inside the JSON envelope `{ "archive_b64": "…" }`: 50 MiB of binary
+ * become `4/3 × 50` ≈ 66.7 MiB of base64 plus the envelope, so 68 MiB leaves
+ * headroom. The global Fastify `bodyLimit` (1 MiB) is deliberately unchanged;
+ * a body over this limit is rejected with 413 `VALIDATION_ERROR`, while the
+ * decoded archive is still validated against {@link ETNX_MAX_BYTES} (422).
+ */
+export const ETNX_JSON_BODY_MAX_BYTES = 68 * 1024 * 1024;
 
 /**
  * Maximum descendant depth accepted by `ExportEtnxOptions.subtree_depth`.

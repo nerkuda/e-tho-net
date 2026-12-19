@@ -19,13 +19,17 @@ import type { AnyRealtimeEvent, Reminder, ReminderListResult } from '@etn/shared
 
 import { resetEventRouter, routeRealtimeEvent } from '../src/renderer/lib/live/event-router.js';
 import {
-  REMINDER_INDICATOR_CLASS,
   reminderIndicatorCell,
   reminderIndicatorInternals,
   refreshReminderIndicators,
   resetReminderIndicators,
   syncReminderIndicatorCells,
 } from '../src/renderer/lib/reminder-indicators.js';
+import {
+  CLOUD_PROFILES,
+  SINGLE_CLICK_DELAY_MS,
+  createThoughtCloud,
+} from '../src/renderer/lib/thought-cloud.js';
 import { mountReminderTodayBadge } from '../src/renderer/screens/chronicle/reminder-badge.js';
 import { store } from '../src/renderer/state.js';
 import { ShimElement } from './dom-shim.js';
@@ -55,6 +59,10 @@ function installDom(): void {
   win.innerHeight = 800;
   win.addEventListener = (): void => undefined;
   win.removeEventListener = (): void => undefined;
+  // Жесты облачка откладывают одиночный клик на время двойного — таймеры
+  // окна обязаны существовать и в DOM-шиме.
+  win.setTimeout = globalThis.setTimeout.bind(globalThis);
+  win.clearTimeout = globalThis.clearTimeout.bind(globalThis);
 }
 
 /** Карточка напоминания (все поля, которые читают поверхности). */
@@ -185,18 +193,59 @@ afterEach(() => {
 });
 
 describe('индикатор напоминаний в облачке (ba827eb6)', () => {
-  it('есть напоминание — ячейка активна, нет — приглушена', () => {
-    reminderIndicatorInternals.setCache([reminder()]);
-    const active = reminderIndicatorCell('t1', 'Мысль');
-    assert.ok(active.classList.contains('active'), 'напоминание есть — индикатор активен');
-    assert.ok(!active.classList.contains('dim'));
+  it('нет напоминаний — ячейки нет вовсе; есть — создаётся активной', () => {
+    reminderIndicatorInternals.setCache([]);
+    assert.equal(
+      reminderIndicatorCell('t2', 'Другая мысль'),
+      null,
+      'напоминаний нет — ячейки в DOM нет (не тусклая)',
+    );
 
-    const empty = reminderIndicatorCell('t2', 'Другая мысль');
-    assert.ok(empty.classList.contains('dim'), 'напоминаний нет — индикатор приглушён');
+    reminderIndicatorInternals.setCache([reminder()]);
+    const cell = reminderIndicatorCell('t1', 'Мысль');
+    assert.ok(cell !== null, 'напоминание есть — ячейка создана');
+    assert.equal(cell.textContent, '⏰');
+    assert.ok(cell.classList.contains('active'), 'напоминание есть — индикатор активен');
+    assert.ok(!cell.classList.contains('dim'), 'тусклой ячейки напоминаний больше нет');
+  });
+
+  it('без напоминаний ⏰ нет ни в одном профиле; с напоминаниями — во всех', () => {
+    for (const profile of CLOUD_PROFILES) {
+      reminderIndicatorInternals.setCache([]);
+      const empty = createThoughtCloud({ id: 't1', title: 'Мысль' }, { profile });
+      assert.equal(
+        empty.querySelectorAll('.ind-reminder').length,
+        0,
+        `${profile}: без напоминаний ячейки ⏰ нет в DOM`,
+      );
+
+      reminderIndicatorInternals.setCache([reminder()]);
+      const cloud = createThoughtCloud({ id: 't1', title: 'Мысль' }, { profile });
+      const cells = cloud.querySelectorAll('.ind-reminder');
+      assert.equal(cells.length, 1, `${profile}: с напоминанием ровно одна ячейка ⏰`);
+      assert.equal(cells[0]?.textContent, '⏰', `${profile}: ячейка — индикатор ⏰`);
+      if (profile === 'canvas' || profile === 'tree') {
+        const row = cloud.querySelectorAll('.cloud-ind')[0];
+        assert.ok(row !== undefined, `${profile}: ряд индикаторов создан фабрикой`);
+        assert.equal(
+          row.children[0],
+          cells[0],
+          `${profile}: ⏰ стоит ПЕРВОЙ в ряду — перед 📝/📅/📎`,
+        );
+      } else {
+        assert.equal(
+          cells[0]?.parentElement,
+          cloud,
+          `${profile}: ⏰ — часть облачка-пилюли, без служебного ряда`,
+        );
+      }
+    }
   });
 
   it('ячейка — Ctrl-триггер предпросмотра списка напоминаний', () => {
+    reminderIndicatorInternals.setCache([reminder()]);
     const cell = reminderIndicatorCell('t1', 'Мысль');
+    assert.ok(cell !== null);
     assert.equal(cell.dataset['hpKind'], 'reminder');
     assert.equal(cell.dataset['hpOwnerType'], 'thought');
     assert.equal(cell.dataset['hpOwnerId'], 't1');
@@ -224,23 +273,53 @@ describe('индикатор напоминаний в облачке (ba827eb6)
     assert.equal(loads, before + 1, 'видимость субъекта изменилась — кэш перечитан');
   });
 
-  it('покраска перерисовывает уже отрисованные облачка из кэша', () => {
-    reminderIndicatorInternals.setCache([reminder()]);
-    const cloud = new ShimElement('div');
-    cloud.className = 'cloud';
-    cloud.dataset['id'] = 't1';
-    const main = new ShimElement('div');
-    main.className = 'cloud-main';
-    const ind = new ShimElement('div');
-    ind.className = 'cloud-ind';
-    ind.append(reminderIndicatorCell('t1', 'Мысль') as unknown as ShimElement);
-    main.append(ind);
-    cloud.append(main);
-    body.append(cloud);
+  it('появление и исчезновение ячейки — по событиям кэша (смена сети, напоминание)', () => {
+    const clouds = CLOUD_PROFILES.map((profile) => {
+      const root = createThoughtCloud({ id: 't1', title: 'Мысль' }, { profile });
+      body.append(root as unknown as ShimElement);
+      return { profile, root };
+    });
 
+    reminderIndicatorInternals.setCache([reminder()]);
     syncReminderIndicatorCells();
-    const cell = cloud.querySelectorAll(`.${REMINDER_INDICATOR_CLASS.replace(' ', '.')}`)[0];
-    assert.ok(cell?.classList.contains('active'), 'кэш применён к отрисованному облачку');
+    for (const { profile, root } of clouds) {
+      assert.equal(
+        root.querySelectorAll('.ind-reminder').length,
+        1,
+        `${profile}: напоминание появилось — ячейка встала`,
+      );
+    }
+
+    reminderIndicatorInternals.setCache([]);
+    syncReminderIndicatorCells();
+    for (const { profile, root } of clouds) {
+      assert.equal(
+        root.querySelectorAll('.ind-reminder').length,
+        0,
+        `${profile}: напоминаний не осталось — ячейка убрана`,
+      );
+    }
+  });
+
+  it('клик по ⏰ — клик облачка: карта открывает карточку, чип не перехватывает', async () => {
+    reminderIndicatorInternals.setCache([reminder()]);
+    for (const profile of CLOUD_PROFILES) {
+      let clicks = 0;
+      const root = createThoughtCloud(
+        { id: 't1', title: 'Мысль' },
+        { profile, actions: { onClick: () => (clicks += 1) } },
+      );
+      const cell = root.querySelectorAll('.ind-reminder')[0];
+      assert.ok(cell !== undefined, `${profile}: ячейка ⏰ есть`);
+      (cell as unknown as ShimElement).dispatchEvent({
+        type: 'click',
+        bubbles: true,
+        ctrlKey: false,
+        metaKey: false,
+      });
+      await new Promise((resolve) => setTimeout(resolve, SINGLE_CLICK_DELAY_MS + 30));
+      assert.equal(clicks, 1, `${profile}: клик по ⏰ достался облачку, индикатор его не съел`);
+    }
   });
 });
 

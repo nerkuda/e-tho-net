@@ -17,6 +17,7 @@ import DatabaseConstructor from 'better-sqlite3';
 
 import { createInMemoryNetworkDb } from '../src/db/network-db.js';
 import type { NetworkDb } from '../src/db/network-db.js';
+import { createComment } from '../src/domain/comment-service.js';
 import {
   createLink,
   deleteLink,
@@ -150,6 +151,98 @@ describe(
         assert.doesNotThrow(() =>
           createLink(ndb, { source_id: a, target_id: b, type_id: t2 }, USER),
         );
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('createLink восстанавливает корзинное ребро тройки с запрошенными атрибутами', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const a = seedThought(ndb, 'A');
+        const b = seedThought(ndb, 'B');
+        const t = seedLinkType(ndb);
+        const original = createLink(
+          ndb,
+          {
+            source_id: a,
+            target_id: b,
+            type_id: t,
+            color: '#111111',
+            style: 'solid',
+            width: 1,
+            position: 7,
+          },
+          USER,
+        );
+        createComment(
+          ndb,
+          'link',
+          original.id,
+          { kind: 'permanent', title: null, body_md: 'зачем эта ссылка' },
+          USER,
+        );
+        updateLink(ndb, original.id, { marked_for_deletion: true }, undefined, USER);
+
+        // Восстановление входом создания (аудит 12.12.2026): переданные
+        // атрибуты применяются, id и постоянный комментарий ребра сохраняются.
+        const restored = createLink(
+          ndb,
+          {
+            source_id: a,
+            target_id: b,
+            type_id: t,
+            color: '#ff0000',
+            style: 'dashed',
+            width: 3,
+            position: 2,
+            active: false,
+          },
+          USER,
+        );
+        assert.equal(restored.id, original.id, 'тройка восстанавливает ту же строку');
+        assert.equal(restored.marked_for_deletion, false);
+        assert.equal(restored.color, '#ff0000');
+        assert.equal(restored.style, 'dashed');
+        assert.equal(restored.width, 3);
+        assert.equal(restored.active, false);
+        const stored = ndb
+          .prepare('SELECT position FROM links_v WHERE id = ?')
+          .get(original.id) as { position: number };
+        assert.equal(stored.position, 2, 'position из входа применена при восстановлении');
+        const comment = ndb
+          .prepare(
+            `SELECT body_md FROM comments_v
+              WHERE owner_type = 'link' AND owner_id = ? AND kind = 'permanent'`,
+          )
+          .get(original.id) as { body_md: string };
+        assert.equal(comment.body_md, 'зачем эта ссылка', 'комментарий корзинного ребра сохранён');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('createLink без атрибутов сохраняет прежние значения восстановленного ребра', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const a = seedThought(ndb, 'A');
+        const b = seedThought(ndb, 'B');
+        const original = createLink(
+          ndb,
+          { source_id: a, target_id: b, color: '#222222', style: 'dotted', width: 4, position: 9 },
+          USER,
+        );
+        updateLink(ndb, original.id, { marked_for_deletion: true }, undefined, USER);
+        const restored = createLink(ndb, { source_id: a, target_id: b }, USER);
+        assert.equal(restored.id, original.id);
+        assert.equal(restored.color, '#222222');
+        assert.equal(restored.style, 'dotted');
+        assert.equal(restored.width, 4);
+        const stored = ndb
+          .prepare('SELECT position, active FROM links_v WHERE id = ?')
+          .get(original.id) as { position: number; active: number };
+        assert.equal(stored.position, 9);
+        assert.equal(stored.active, 1);
       } finally {
         ndb.close();
       }

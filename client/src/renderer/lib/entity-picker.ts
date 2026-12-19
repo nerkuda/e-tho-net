@@ -86,7 +86,11 @@ import {
   type SuggestHandle,
   type SuggestSource,
 } from './suggest-dropdown.js';
-import { createThoughtCloud, type ThoughtCloudInput } from './thought-cloud.js';
+import {
+  createThoughtCloud,
+  valueChipOpenActions,
+  type ThoughtCloudInput,
+} from './thought-cloud.js';
 import { orderedTypeRows, resolveLinkTypeVisual } from './type-tree.js';
 import { iconButton, uiButton } from './ui/button.js';
 import { fieldInput } from './ui/field.js';
@@ -795,6 +799,9 @@ export async function pickEntitiesModal(
             // Чип ЗНАЧЕНИЯ диалога: двойной клик — не навигация, вид под
             // открытым диалогом не переключается (элемент 1bd47ca3 v3).
             navigation: false,
+            // Чип модального выбора — черновик набора, а не поле формы:
+            // навигация под модальной подложкой недоступна, поэтому действия
+            // открытия здесь нет (аудит класса ошибки 5d3afab8).
             actions: {
               onRemove: () => {
                 checked.delete(id);
@@ -1204,7 +1211,11 @@ export interface EntityChipFieldOptions {
   /**
    * Клик по чипу значения открывает сущность (0.11.1, задача 3275fd8d):
    * значение свойства «Публикация» ведёт на экран публикаций (элемент
-   * интерфейса 9626efb6). Не задано — чип без обработчика клика.
+   * интерфейса 9626efb6). Одиночный клик открывает значение всегда; двойной —
+   * в диалоге тоже только открывает (вид под диалогом не переключается, задача
+   * ef085714), а в поле основного экрана с `thoughtNavigation: true` уходит в
+   * общий жест «открыть + фокус + карта» (элемент 1bd47ca3, ошибка 5d3afab8).
+   * Не задано — чип без обработчика открытия.
    */
   onOpen?: (value: string) => void;
   /** Начальное состояние «поле недоступно» (поле ввода и кнопка пикера). */
@@ -1220,6 +1231,23 @@ export interface EntityChipFieldOptions {
    * местах (требование заказчика 2026-10-14, ошибка f4e99090 п.5).
    */
   thoughtPreview?: boolean;
+  /**
+   * Значения поля — МЫСЛИ, и поле живёт на основном экране: двойной клик по
+   * чипу идёт общим жестом «открыть + фокус + Карта мыслей» (элемент
+   * 1bd47ca3). В диалоге, перекрывающем основной экран, жест остаётся
+   * «открыть без смены вида» (задача ef085714) — контекст проверяется в момент
+   * клика. Без опции (публикации, свойства, типы) двойной клик только
+   * открывает значение.
+   */
+  thoughtNavigation?: boolean;
+  /**
+   * Жест «открыть + фокус + Карта мыслей» для двойного клика вне диалога.
+   * По умолчанию общий {@link doubleClickFocusOnMap}; точка подмены нужна
+   * тестам (настоящий жест грузит редактор и экраны динамическими импортами)
+   * и встраиванию, где навигация основного экрана не подходит. Контекст
+   * «диалог / не-диалог» всё равно решает само поле.
+   */
+  focusOnMap?: (value: string) => void;
   /**
    * Контекстное меню чипа-МЫСЛИ (значения поля — мысли, `kind: 'thoughts'`):
    * правый клик по чипу и клавиатурный путь `Shift+F10`/клавиша `ContextMenu`
@@ -1343,9 +1371,21 @@ function thoughtMenuOf(
   return (anchor, event) => onThoughtMenu(id, anchor, event);
 }
 
-/** Есть ли у значения метка корзины/меню — только у настоящей мысли. */
+/** Настоящая мысль (не токен `$…` и не пусто): открытие, меню, метка корзины. */
 function isThoughtValue(id: string): boolean {
   return id !== '' && !id.startsWith('$');
+}
+
+/**
+ * Поле построено внутри диалога, перекрывающего основной экран? Тогда двойной
+ * клик по чипу только открывает значение — вид под диалогом не переключается
+ * (элемент 1bd47ca3 v3, задача ef085714). В поле основного экрана (панель
+ * отбора «Структур» и другие не-диалоговые формы) двойной клик идёт общим
+ * жестом «открыть + фокус + Карта мыслей» (ошибка 5d3afab8). Контекст
+ * проверяется в МОМЕНТ жеста: поле строится до вставки в диалог/панель.
+ */
+function fieldInDialog(root: HTMLElement): boolean {
+  return typeof root.closest === 'function' && root.closest('.dialog-backdrop') !== null;
 }
 
 /**
@@ -1594,11 +1634,21 @@ export function buildEntityChipField(opts: EntityChipFieldOptions): EntityChipFi
       const chip = createThoughtCloud(cloud, {
         profile: 'chip',
         width: 'container',
-        // Чип ЗНАЧЕНИЯ поля: двойной клик — не навигация (элемент 1bd47ca3 v3),
-        // вид под открытым диалогом не переключается.
+        // Чип ЗНАЧЕНИЯ поля: вид под открытым диалогом не переключается
+        // (элемент 1bd47ca3 v3, задача ef085714). Вне диалога двойная
+        // семантика — общий жест «открыть + фокус + карта» для полей-мыслей
+        // (ошибка 5d3afab8); её собирает фабрика (valueChipOpenActions).
         navigation: false,
         actions: {
-          ...(opts.onOpen !== undefined ? { onClick: (id: string) => opts.onOpen?.(id) } : {}),
+          // Токен отбора `$…` — не сущность: открытия (редактор/карта), как и
+          // меню с меткой корзины, у него нет. Иначе клик уходил бы в
+          // `openThoughtInEditorById` с токеном и молча падал (5d3afab8,
+          // круг 2).
+          ...valueChipOpenActions(isThoughtValue(value) ? opts.onOpen : undefined, {
+            focusOnDoubleClick: () =>
+              opts.thoughtNavigation === true && !fieldInDialog(field),
+            ...(opts.focusOnMap !== undefined ? { focusOnMap: opts.focusOnMap } : {}),
+          }),
           // Контекстное меню — жест фабрики; правый клик уже гасит системное
           // меню, обработчик вызывающего открывает меню мысли (ошибка ada6a69d).
           ...(openMenu !== undefined
@@ -1818,6 +1868,29 @@ export interface EntityComboOptions {
    * всех местах выбора (ошибка f4e99090 п.5). Значимо только у `thoughts`.
    */
   thoughtPreview?: boolean;
+  /**
+   * Клик по чипу заполненного поля открывает сущность — тот же контракт, что
+   * у чип-поля ({@link EntityChipFieldOptions.onOpen}): одиночный клик и
+   * Enter открывают значение всегда; двойной клик и Ctrl/Cmd+Enter в диалоге
+   * тоже только открывают (вид под диалогом не переключается, задача
+   * ef085714), а в поле основного экрана с `thoughtNavigation: true` уходят в
+   * общий жест «открыть + фокус + карта» (элемент 1bd47ca3, ошибка 5d3afab8).
+   */
+  onOpen?: (value: string) => void;
+  /**
+   * Значение поля — МЫСЛЬ, и поле живёт на основном экране: двойной клик по
+   * чипу идёт общим жестом «открыть + фокус + Карта мыслей» (элемент
+   * 1bd47ca3); в диалоге, перекрывающем основной экран, — только открывает
+   * (задача ef085714). Контекст проверяется в момент клика. Значимо только у
+   * `thoughts`.
+   */
+  thoughtNavigation?: boolean;
+  /**
+   * Жест «открыть + фокус + Карта мыслей» для двойного клика вне диалога —
+   * тот же контракт и та же точка подмены, что у чип-поля
+   * ({@link EntityChipFieldOptions.focusOnMap}).
+   */
+  focusOnMap?: (value: string) => void;
   /**
    * Контекстное меню чипа-МЫСЛИ заполненного поля (правый клик,
    * `Shift+F10`/клавиша `ContextMenu` — привязки контекста комбо в общем
@@ -2055,7 +2128,13 @@ export function buildEntityCombo(opts: EntityComboOptions): EntityCombo {
     }
     // Мысль ищется на сервере по запросу и в каталог не попадает: облачко
     // начального значения догружаем резолвом (иначе чип показывал бы сырой id).
-    if (currentCloud === null && opt === undefined && opts.kind === 'thoughts') {
+    // Токен `$…` — не мысль: его резолв заведомо пуст (5d3afab8, круг 2).
+    if (
+      currentCloud === null &&
+      opt === undefined &&
+      opts.kind === 'thoughts' &&
+      isThoughtValue(current)
+    ) {
       void etn.thoughts
         .resolve(opts.networkId, [current])
         .then((refs) => {
@@ -2086,12 +2165,22 @@ export function buildEntityCombo(opts: EntityComboOptions): EntityCombo {
       profile: 'chip',
       // Ширина — по полю значения диалога.
       width: 'container',
-      // Чип ЗНАЧЕНИЯ поля: двойной клик — не навигация (элемент 1bd47ca3 v3),
-      // вид под открытым диалогом не переключается.
+      // Чип ЗНАЧЕНИЯ поля: вид под открытым диалогом не переключается
+      // (элемент 1bd47ca3 v3, задача ef085714). Вне диалога двойная семантика
+      // — общий жест «открыть + фокус + карта» для поля-мысли (ошибка
+      // 5d3afab8); её собирает фабрика (valueChipOpenActions).
       navigation: false,
       // Меню — навигация, а не правка: у недоступного поля оно тоже работает
       // (решение по ошибке ada6a69d); очистка значения — только у активного.
       actions: {
+        // Токен отбора `$…` — не сущность: открытия (редактор/карта) у него
+        // нет, как нет меню и метки корзины (5d3afab8, круг 2). Иначе клик
+        // уходил бы в `openThoughtInEditorById` с токеном и молча падал.
+        ...valueChipOpenActions(isThoughtValue(current) ? opts.onOpen : undefined, {
+          focusOnDoubleClick: () =>
+            opts.thoughtNavigation === true && !fieldInDialog(root),
+          ...(opts.focusOnMap !== undefined ? { focusOnMap: opts.focusOnMap } : {}),
+        }),
         ...(openMenu !== undefined
           ? { onContextMenu: (event: MouseEvent) => openMenu(chip, event) }
           : {}),

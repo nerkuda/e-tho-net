@@ -67,6 +67,28 @@ function linkEventsAfter(
     .map((event) => ({ type: event.type, data: event.data }));
 }
 
+/** Число строк `audit_log` по действию в этой сети. */
+function auditCount(ctx: McpTestContext, action: string): number {
+  return (
+    ctx.rawDb
+      .prepare('SELECT COUNT(*) AS c FROM audit_log WHERE action = ? AND network_id = ?')
+      .get(action, ctx.networkId) as { c: number }
+  ).c;
+}
+
+/** Число строк журнала активности «восстановлено ребро» в этой сети. */
+function restoredJournalCount(ctx: McpTestContext): number {
+  const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+  return (
+    ndb
+      .prepare(
+        `SELECT COUNT(*) AS c FROM activity_log
+          WHERE network_id = ? AND entity_type = 'link' AND action = 'restored'`,
+      )
+      .get(ctx.networkId) as { c: number }
+  ).c;
+}
+
 /** Пара мыслей и безтиповое (structural) ребро между ними в основе. */
 function seedUntypedBaseLink(ctx: McpTestContext, prefix: string): string {
   const base = openNetworkDb(ctx.dataDir, ctx.networkId, undefined, BASE_LAYER_ID);
@@ -232,6 +254,26 @@ describe(
             false,
             'links.restore снимает пометку слоя',
           );
+
+          // Повторный restore уже живого ребра — no-op: версия не растёт,
+          // события, строки журнала и аудита не появляются (0.17.2, аудит).
+          const liveVersion = getLink(layerDb, linkId)!.version;
+          const journalBefore = restoredJournalCount(ctx);
+          const auditBefore = auditCount(ctx, 'etn.links.restore');
+          const restoreCursor = eventCursor(ctx);
+          const againRestored = await callOp(agent.client, 'links.restore', {
+            network_id: ctx.networkId,
+            link_id: linkId,
+          });
+          assert.equal(againRestored.isError, undefined, toolText(againRestored));
+          assert.equal(
+            toolJson<{ version: number }>(againRestored).version,
+            liveVersion,
+            'повторный restore не инкрементит версию ребра',
+          );
+          assert.deepEqual(linkEventsAfter(ctx, restoreCursor), [], 'событий нет');
+          assert.equal(restoredJournalCount(ctx), journalBefore, 'строки журнала нет');
+          assert.equal(auditCount(ctx, 'etn.links.restore'), auditBefore, 'строки аудита нет');
         } finally {
           await agent.close();
         }

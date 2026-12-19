@@ -149,18 +149,6 @@ export const TYPE_ID_TYPE_CONFLICT = 'provide at most one of type_id or type';
 /** Error text shared by every `property_id`/`property` pair (задача d5ab1630). */
 export const PROPERTY_ID_PROPERTY_CONFLICT = 'provide at most one of property_id or property';
 
-/**
- * `direction` inline-ссылки (task O4, docs/03-server-api.md §6.3). */
-export const LinkDirection = z
-  .enum(['parent', 'child'])
-  .describe(
-    'Technical role of the target for the edge of this `links[]` element — the item thought may be ' +
-      'new or existing: "parent" — the target becomes the parent of the item thought; "child" — the ' +
-      'target becomes its child. `links[]` is a technical address for an edge\'s own comment/properties, ' +
-      'not the way to link thoughts: a link is set by filling the suitable property of the thought ' +
-      '(the mirror side fills automatically).',
-  );
-
 // ---------------------------------------------------------------------------
 // REST-источники и спецификация поля
 // ---------------------------------------------------------------------------
@@ -183,7 +171,9 @@ export interface RestFieldSpec {
   t?: ZodType;
   /** Обязательно в REST (для полей вне общей схемы). */
   req?: boolean;
-  /** Каноническое сообщение; шаблоны: {key}, {min}, {max}. */
+  /** Каноническое сообщение; шаблоны: {key}, {min}, {max}. Одно сообщение
+   *  обслуживает и «поле обязательно», и «значение недопустимо» — формулируй
+   *  так, чтобы оно читалось в обоих случаях (пример: `dir must be …`). */
   msg?: string;
   /** Кастомный разбор сырого значения (до zod-проверки); бросает EtnError сам. */
   parse?: (raw: unknown, requestId: string) => unknown;
@@ -267,19 +257,430 @@ export interface ZodIssueLike {
   values?: unknown[];
   keys?: unknown[];
   errors?: Array<Array<ZodIssueLike>>;
+  /** Значения дискриминатора discriminated union при неизвестном значении
+   *  во входе (zod 4: `invalid_union` с пустым `errors`). */
+  options?: unknown[];
+  /** Формы значения ветвей union, в который спустился {@link firstIssue}:
+   *  нужны сообщению «не подошла ни одна форма» (в zod-issue их нет). */
+  unionForms?: string[];
+  /** Допустимые значения литералов ВСЕХ ветвей union на относительном пути
+   *  выбранной ветви (ошибка d4d04c3b): issue ветви знает только свой литерал
+   *  (`ImportSourceSchema`: `etnx_file` / `etnx_base64` на пути `kind`). */
+  unionAllowed?: unknown[];
+  /** Issue ветви относится к самому значению union (относительный путь пуст):
+   *  сообщение строится по всем формам, а не по одной ветви. */
+  unionValue?: boolean;
   /** Произвольные детали custom-issue (zod 4 `ctx.addIssue({ params })`).
    *  Переносятся в `details` ошибки — так MCP и REST отвечают одинаково. */
   params?: Record<string, unknown>;
   message: string;
 }
 
-/** Первый «полезный» issue zod-ошибки (для union — первый issue первой ветви). */
-function firstIssue(error: z.ZodError): ZodIssueLike {
-  let issue = error.issues[0] as unknown as ZodIssueLike | undefined;
-  while (issue !== undefined && issue.code === 'invalid_union') {
-    issue = (issue.errors?.[0]?.[0] as ZodIssueLike | undefined) ?? issue;
+/** Путь issue без symbol-сегментов (zod 4 допускает symbol в пути). */
+function issuePathOf(issue: ZodIssueLike): Array<string | number> {
+  return (issue.path ?? []).filter(
+    (p): p is string | number => typeof p === 'string' || typeof p === 'number',
+  );
+}
+
+/** Развернуть обёртку схемы (optional/nullable/default/readonly/catch) для
+ *  навигации по пути issue. `pipe`/`transform` не разворачиваются: выход
+ *  преобразования не адресует исходное значение. */
+function unwrapSchemaForPath(schema: z.ZodType): z.ZodType {
+  let cur = schema;
+  for (let i = 0; i < 20; i += 1) {
+    if (
+      cur instanceof z.ZodOptional ||
+      cur instanceof z.ZodNullable ||
+      cur instanceof z.ZodDefault ||
+      cur instanceof z.ZodReadonly ||
+      cur instanceof z.ZodCatch ||
+      cur instanceof z.ZodNonOptional
+    ) {
+      cur = cur.unwrap() as z.ZodType;
+      continue;
+    }
+    break;
   }
-  return issue ?? (error.issues[0] as unknown as ZodIssueLike);
+  return cur;
+}
+
+/**
+ * Схема по абсолютному пути issue: поле объекта, элемент массива, значение
+ * record; обёртки разворачиваются. Нужна диагностике union (ошибка d4d04c3b):
+ * в zod-issue нет ни литералов других ветвей, ни типа элементов ветви-массива.
+ */
+function schemaAtPath(
+  schema: z.ZodType,
+  path: Array<string | number>,
+): z.ZodType | undefined {
+  let cur: z.ZodType | undefined = schema;
+  for (const part of path) {
+    if (cur === undefined) return undefined;
+    cur = unwrapSchemaForPath(cur);
+    if (cur instanceof z.ZodObject) {
+      if (typeof part !== 'string') return undefined;
+      cur = cur.shape[part] as z.ZodType | undefined;
+    } else if (cur instanceof z.ZodArray) {
+      if (typeof part !== 'number') return undefined;
+      cur = cur.element as z.ZodType;
+    } else if (cur instanceof z.ZodRecord) {
+      cur = cur.valueType as z.ZodType;
+    } else {
+      return undefined;
+    }
+  }
+  return cur === undefined ? undefined : unwrapSchemaForPath(cur);
+}
+
+/** Ветви union-схемы (для литералов и форм ветвей); не union — undefined. */
+function unionOptionsOf(schema: z.ZodType | undefined): z.ZodType[] | undefined {
+  if (schema === undefined) return undefined;
+  const unwrapped = unwrapSchemaForPath(schema);
+  if (unwrapped instanceof z.ZodUnion || unwrapped instanceof z.ZodDiscriminatedUnion) {
+    return unwrapped.options as z.ZodType[];
+  }
+  return undefined;
+}
+
+/** Относительный путь ветви, на котором она провалила литерал. Пустой путь —
+ *  провал самого значения union, дискриминатором он не является. */
+function literalPathKey(issue: ZodIssueLike): string | undefined {
+  if (issue.code !== 'invalid_value') return undefined;
+  const path = issuePathOf(issue);
+  return path.length === 0 ? undefined : path.map(String).join('.');
+}
+
+/**
+ * Ветвь union, чей литерал дискриминатора совпал с входом (ошибка bda0be1a):
+ * при равной глубине провала сообщение первой ветви может называть литерал,
+ * который на самом деле допустим (`source: { kind: 'etnx_base64' }` без
+ * `content_base64` давал `Invalid source.kind.`, хотя `kind` — верный).
+ * Совпадение видно по issue: совпавшая ветвь на общем литеральном пути issue
+ * не даёт, а остальные падают там с `invalid_value`. Путь считается
+ * дискриминатором, только если литерал объявлен минимум в двух ветвях-кандидатах
+ * (по схемам): одиночный литерал одной ветви — не дискриминатор. Совпало
+ * несколько ветвей или путей — выбор неоднозначен, поведение прежнее.
+ */
+function literalMatchedBranch(
+  candidates: Array<{ index: number; issue: ZodIssueLike }>,
+  branches: Array<Array<ZodIssueLike>>,
+  options: z.ZodType[],
+): number | undefined {
+  const literalPaths = new Map<string, Array<string | number>>();
+  for (const candidate of candidates) {
+    for (const issue of branches[candidate.index] ?? []) {
+      const key = literalPathKey(issue);
+      if (key !== undefined && !literalPaths.has(key)) {
+        literalPaths.set(key, issuePathOf(issue));
+      }
+    }
+  }
+  let matched: number | undefined;
+  for (const [key, path] of literalPaths) {
+    let declaresLiteral = 0;
+    for (const candidate of candidates) {
+      const option = options[candidate.index];
+      if (option === undefined) continue;
+      const at = schemaAtPath(option, path);
+      if (at instanceof z.ZodLiteral || at instanceof z.ZodEnum) declaresLiteral += 1;
+    }
+    if (declaresLiteral < 2) continue;
+    const failed = candidates.filter((candidate) =>
+      (branches[candidate.index] ?? []).some((issue) => literalPathKey(issue) === key),
+    );
+    // Литерал не совпал ни с одной ветвью (нет значения/неизвестное значение) —
+    // прежнее поведение: сообщение по первой ветви с перечнем `allowed`.
+    if (failed.length === candidates.length) continue;
+    const survived = candidates.filter((candidate) => !failed.includes(candidate));
+    if (survived.length !== 1) return undefined;
+    if (matched !== undefined && matched !== survived[0]!.index) return undefined;
+    matched = survived[0]!.index;
+  }
+  return matched;
+}
+
+/**
+ * Ветвь union, по которой строится сообщение: первый issue САМОЙ ГЛУБОКОЙ
+ * ветви. В zod 4 пути issue ветвей относительны значению union, поэтому ветвь,
+ * прошедшая глубже, даёт более точный адрес и сообщение (`synonyms: [1]` —
+ * ветвь массива с путём `0`, а не ветвь строки с пустым путём). При равной
+ * глубине побеждает ветвь, чей литерал дискриминатора совпал с входом
+ * (ошибка bda0be1a); неоднозначно — первая ветвь (поведение прежних версий).
+ */
+function unionBranchIssue(
+  issue: ZodIssueLike,
+  options?: z.ZodType[],
+): { issue: ZodIssueLike; index: number } | undefined {
+  const branches = issue.errors ?? [];
+  const candidates: Array<{ index: number; issue: ZodIssueLike }> = [];
+  let bestDepth = -1;
+  for (let index = 0; index < branches.length; index += 1) {
+    const first = branches[index]?.[0];
+    if (first === undefined) continue;
+    const depth = issuePathOf(first).length;
+    if (depth > bestDepth) {
+      candidates.length = 0;
+      bestDepth = depth;
+    }
+    if (depth === bestDepth) candidates.push({ index, issue: first });
+  }
+  const first = candidates[0];
+  if (first === undefined) return undefined;
+  let picked = first;
+  if (candidates.length > 1 && options !== undefined) {
+    const matched = literalMatchedBranch(candidates, branches, options);
+    const candidate =
+      matched === undefined ? undefined : candidates.find((item) => item.index === matched);
+    if (candidate !== undefined) picked = candidate;
+  }
+  return { issue: picked.issue, index: picked.index };
+}
+
+/** Форма одного значения по issue ветви (`a string`, `a number`, …). */
+function scalarForm(issue: ZodIssueLike): string | null {
+  if (issue.code === 'invalid_type') {
+    switch (issue.expected) {
+      case 'string':
+        return 'a string';
+      case 'int':
+        return 'an integer';
+      case 'number':
+        return 'a number';
+      case 'boolean':
+        return 'a boolean';
+      case 'object':
+        return 'an object';
+      case 'null':
+        return 'null';
+      case 'array':
+        return 'an array';
+      default:
+        return null;
+    }
+  }
+  if (issue.code === 'too_small' && issue.origin === 'string') return 'a string';
+  return null;
+}
+
+/** Множественная форма элемента: `a number` → `an array of numbers`. */
+function arrayForm(elementForm: string | null): string | null {
+  switch (elementForm) {
+    case 'a string':
+      return 'an array of strings';
+    case 'a number':
+      return 'an array of numbers';
+    case 'an integer':
+      return 'an array of integers';
+    case 'a boolean':
+      return 'an array of booleans';
+    case 'an object':
+      return 'an array of objects';
+    case 'null':
+      return 'an array of nulls';
+    case 'an array':
+      return 'an array of arrays';
+    default:
+      return null;
+  }
+}
+
+/** Форма значения по схеме (публичный API zod): нужна ветви-массиву — в её
+ *  issue типа элементов нет (`expected: 'array'` говорит только о контейнере). */
+function schemaValueForm(schema: z.ZodType | undefined): string | null {
+  if (schema === undefined) return null;
+  const cur = unwrapSchemaForPath(schema);
+  if (cur instanceof z.ZodString) return 'a string';
+  if (cur instanceof z.ZodNumber) return 'a number';
+  if (cur instanceof z.ZodBoolean) return 'a boolean';
+  if (cur instanceof z.ZodObject) return 'an object';
+  if (cur instanceof z.ZodNull) return 'null';
+  if (cur instanceof z.ZodArray) return arrayForm(schemaValueForm(cur.element as z.ZodType));
+  if (cur instanceof z.ZodLiteral) {
+    const values = [...cur.values];
+    return values.length === 0 ? null : values.map((value) => JSON.stringify(value)).join(' or ');
+  }
+  return null;
+}
+
+/**
+ * Человекочитаемая форма значения ветви union (`a string`, `an object`, …).
+ * Ветвь-массив описывается типом ЭЛЕМЕНТОВ (ошибка d4d04c3b): по issue элемента
+ * при провале на элементе, по схеме ветви — когда не подошёл сам контейнер
+ * (`expected: 'array'` тип элементов не называет). Скалярные случаи — общий
+ * switch {@link scalarForm}: своя копия здесь дублировала его и расходилась
+ * при правках. Тип элементов неизвестен (схема не резолвится) — прежняя
+ * формулировка `an array of strings`.
+ */
+function branchForm(issue: ZodIssueLike, schema?: z.ZodType): string | null {
+  const path = issuePathOf(issue);
+  // Ветвь провалилась на своём поле: значение — объект, а если относительный
+  // путь начинается с индекса — массив.
+  if (path.length > 0) {
+    if (typeof path[0] !== 'number') return 'an object';
+    if (path.length > 1) {
+      return typeof path[1] === 'number' ? 'an array of arrays' : 'an array of objects';
+    }
+    return arrayForm(scalarForm(issue)) ?? 'an array of strings';
+  }
+  const form = scalarForm(issue);
+  if (form === null) {
+    if (issue.code === 'invalid_value') {
+      const values = issue.values ?? [];
+      return values.length === 0
+        ? null
+        : values.map((value) => JSON.stringify(value)).join(' or ');
+    }
+    return null;
+  }
+  if (form !== 'an array') return form;
+  // Ветвь-массив: issue контейнера типа элементов не называет — берём схему.
+  const cur = schema === undefined ? undefined : unwrapSchemaForPath(schema);
+  const element = cur instanceof z.ZodArray ? (cur.element as z.ZodType) : undefined;
+  return arrayForm(schemaValueForm(element)) ?? 'an array of strings';
+}
+
+/** Формы значения, которые принимает union, — по первому issue каждой ветви.
+ *  Нужны сообщению «не подошла ни одна форма»: в самом zod-issue их нет.
+ *  `options` — схемы ветвей (порядок `errors` совпадает с порядком union):
+ *  они уточняют тип элементов ветви-массива (ошибка d4d04c3b). */
+function unionFormsOf(issue: ZodIssueLike, options?: z.ZodType[]): string[] | undefined {
+  const forms: string[] = [];
+  const branches = issue.errors ?? [];
+  for (let index = 0; index < branches.length; index += 1) {
+    const first = branches[index]?.[0];
+    const form = first === undefined ? null : branchForm(first, options?.[index]);
+    if (form !== null && !forms.includes(form)) forms.push(form);
+  }
+  return forms.length === 0 ? undefined : forms;
+}
+
+/**
+ * Допустимые значения литералов union на относительном пути выбранной ветви
+ * (ошибка d4d04c3b). Литерал `kind` есть в обеих ветвях `ImportSourceSchema`,
+ * а issue выбранной ветви знает только свой — поэтому перечень собирается по
+ * СХЕМАМ всех ветвей: литерал разрешается по тому же относительному пути и
+ * там, где issue ветви ушёл на другое поле (`{ kind: 'etnx_base64' }` —
+ * ветвь base64 не ругается на `kind`, но значение допустимо). Схемы ветвей
+ * недоступны (union в экзотической обёртке) — запасной путь по issue ветвей
+ * с тем же относительным путём. Дубли не повторяются.
+ */
+function unionAllowedOf(
+  issue: ZodIssueLike,
+  branch: ZodIssueLike,
+  options: z.ZodType[] | undefined,
+): unknown[] | undefined {
+  if (branch.code !== 'invalid_value') return undefined;
+  const path = issuePathOf(branch);
+  const values: unknown[] = [];
+  const add = (value: unknown): void => {
+    if (!values.includes(value)) values.push(value);
+  };
+  let fromSchema = false;
+  for (const option of options ?? []) {
+    const at = schemaAtPath(option, path);
+    if (at instanceof z.ZodLiteral) {
+      for (const value of at.values) add(value);
+      fromSchema = true;
+    } else if (at instanceof z.ZodEnum) {
+      for (const value of at.options) add(value);
+      fromSchema = true;
+    }
+  }
+  if (!fromSchema) {
+    const target = path.map(String).join('.');
+    for (const other of issue.errors ?? []) {
+      for (const candidate of other) {
+        if (
+          candidate.code !== 'invalid_value' ||
+          !Array.isArray(candidate.values) ||
+          issuePathOf(candidate).map(String).join('.') !== target
+        ) {
+          continue;
+        }
+        for (const value of candidate.values ?? []) add(value);
+      }
+    }
+  }
+  return values.length === 0 ? undefined : values;
+}
+
+/** Тип фактически полученного значения по пути issue (для сообщения отказа). */
+function receivedTypeAt(input: unknown, path: Array<string | number>): string | null {
+  let cur: unknown = input;
+  for (const part of path) {
+    if (cur === null || typeof cur !== 'object') return null;
+    if (Array.isArray(cur)) {
+      if (typeof part !== 'number' || part < 0 || part >= cur.length) return null;
+      cur = cur[part];
+    } else {
+      cur = (cur as Record<string, unknown>)[String(part)];
+    }
+    if (cur === undefined) return null;
+  }
+  if (cur === null) return 'null';
+  if (Array.isArray(cur)) return 'array';
+  return typeof cur;
+}
+
+/** Перечень форм без повторных артиклей: «a string, number or null». */
+function joinForms(forms: string[]): string {
+  const strip = (form: string): string => form.replace(/^(?:a|an) /, '');
+  const first = forms[0]!;
+  if (forms.length === 1) return first;
+  const middle = forms.slice(1, -1).map(strip);
+  const last = forms[forms.length - 1]!;
+  return `${[first, ...middle].join(', ')} or ${last}`;
+}
+
+/**
+ * Первый «полезный» issue zod-ошибки: для union — issue ветви с ПРИБАВЛЕННЫМ
+ * путём самого union. В zod 4 пути issue ветвей относительны значению union,
+ * и без сложения ошибка теряла адрес (`details.field = ""`, ошибка 4cc50cf8).
+ * Для discriminated union с неизвестным дискриминатором zod 4 отдаёт
+ * `invalid_union` с пустым `errors`: спуск невозможен, возвращается сам issue
+ * (его путь адресует дискриминатор) — а не бесконечный цикл.
+ *
+ * `schema` — схема, которой проверялся вход: по пути union-issue она даёт
+ * схемы ветвей (литералы для `details.allowed` и типы элементов массивов,
+ * ошибка d4d04c3b). Схема не найдена — диагностика остаётся по issue.
+ */
+function firstIssue(error: z.ZodError, schema?: z.ZodType): ZodIssueLike {
+  let issue = error.issues[0] as unknown as ZodIssueLike | undefined;
+  let prefix: Array<string | number> = [];
+  let unionForms: string[] | undefined;
+  let unionAllowed: unknown[] | undefined;
+  let unionValue = false;
+  let cursor: z.ZodType | undefined = schema;
+  while (issue !== undefined && issue.code === 'invalid_union') {
+    const unionSchema =
+      cursor === undefined ? undefined : schemaAtPath(cursor, issuePathOf(issue));
+    const options = unionOptionsOf(unionSchema);
+    // Схемы ветвей нужны выбору ветви при равной глубине (ошибка bda0be1a):
+    // литерал дискриминатора резолвится в ветвях по общему относительному пути.
+    const picked = unionBranchIssue(issue, options);
+    if (picked === undefined) break;
+    prefix = [...prefix, ...issuePathOf(issue)];
+    unionForms = unionFormsOf(issue, options) ?? unionForms;
+    unionAllowed = unionAllowedOf(issue, picked.issue, options) ?? unionAllowed;
+    unionValue = issuePathOf(picked.issue).length === 0;
+    cursor = options?.[picked.index];
+    issue = picked.issue;
+  }
+  if (issue === undefined) return error.issues[0] as unknown as ZodIssueLike;
+  if (prefix.length === 0 && unionForms === undefined && unionAllowed === undefined) {
+    return issue;
+  }
+  const withAddress: ZodIssueLike = { ...issue, path: [...prefix, ...issuePathOf(issue)] };
+  if (unionForms !== undefined) {
+    withAddress.unionForms = unionForms;
+    // Сообщение по всем формам уместно, только когда не подошло само значение
+    // (тип/литерал); провал во внутреннем поле ветви оставляет её сообщение.
+    withAddress.unionValue =
+      unionValue && (issue.code === 'invalid_type' || issue.code === 'invalid_value');
+  }
+  if (unionAllowed !== undefined) withAddress.unionAllowed = unionAllowed;
+  return withAddress;
 }
 
 /**
@@ -346,7 +747,15 @@ function issueDetails(
 ): Record<string, unknown> {
   const details: Record<string, unknown> = { field: key };
   if (issue.code === 'invalid_value' && issue.values !== undefined) {
-    details.allowed = issue.values;
+    // `unionAllowed` — литералы всех ветвей на этом относительном пути
+    // (ошибка d4d04c3b); без него — значения выбранной ветви, как раньше.
+    details.allowed = issue.unionAllowed ?? issue.values;
+  }
+  // Discriminated union с неизвестным значением (zod 4 кладёт допустимые
+  // значения дискриминатора в `options`, а ветви — пустые): тот же машинный
+  // перечень `allowed`, что у `invalid_value`, плюс адрес дискриминатора.
+  if (issue.code === 'invalid_union' && Array.isArray(issue.options)) {
+    details.allowed = issue.options;
   }
   if (issue.code === 'unrecognized_keys' && Array.isArray(issue.keys)) {
     details.fields = issue.keys;
@@ -382,6 +791,19 @@ export function messageForIssue(
     Array.isArray(issue.path) && issue.path.length > 0 ? vars : { key: specKey };
   if (issue.code === 'custom') {
     return issue.message;
+  }
+  // Отказ значения самого union-поля (ошибка 4cc50cf8): issue ветви не знает
+  // о других формах, поэтому сообщение строится по формам ВСЕХ ветвей и
+  // называет фактически полученный тип. Для отсутствующего значения остаётся
+  // прежний «{key} is required.» — адрес теперь есть, и `isAbsentIn` работает.
+  if (
+    issue.unionValue === true &&
+    issue.unionForms !== undefined &&
+    !isAbsentIn(input, issue.path)
+  ) {
+    const received = receivedTypeAt(input, issuePathOf(issue));
+    const suffix = received === null ? '' : ` (received ${received})`;
+    return template('{key} must be ' + joinForms(issue.unionForms) + suffix + '.', keyVars);
   }
   if (issue.code === 'invalid_type') {
     if (isAbsentIn(input, issue.path)) {
@@ -577,7 +999,7 @@ export function parseRest<S extends z.ZodObject>(
     if (field !== undefined) {
       const res = field.safeParse(value);
       if (!res.success) {
-        const issue = firstIssue(res.error);
+        const issue = firstIssue(res.error, field);
         const fieldKey = restFieldIssueKey(key, issue);
         // Путь zod-ошибки REST относителен значению поля: при вложенной ошибке
         // (`fieldKey !== key`) заблуждение не о самом поле, а о его элементе —
@@ -627,7 +1049,7 @@ export function parseRest<S extends z.ZodObject>(
   }
   const res = contract.schema.safeParse(merged);
   if (!res.success) {
-    const issue = firstIssue(res.error);
+    const issue = firstIssue(res.error, contract.schema);
     if (issue.code === 'custom') {
       // Симметрично MCP: `params` custom-issue уходят в `details`.
       throw new EtnError('VALIDATION_ERROR', issue.message, issue.params, requestId);
@@ -660,7 +1082,7 @@ export function mcpValidationError(contract: OperationContract, args: unknown): 
   if (res.success) {
     return null;
   }
-  const issue = firstIssue(res.error);
+  const issue = firstIssue(res.error, contract.schema);
   if (issue.code === 'custom') {
     // `params` custom-issue (zod 4) — машинные детали правила; их же отдаёт
     // REST-парсер в `details` (например, форма `value` у `contains`,
@@ -1025,7 +1447,7 @@ const SearchFields = z
 export const ThoughtsSearch = defineContract('etn.thoughts.search', SearchFields, {});
 
 /** Допустимые поля одного условия отбора по свойству (контракт `etn.thoughts.query`). */
-const QUERY_PROPERTY_CONDITION_KEYS = ['property_id', 'property', 'operator', 'value'] as const;
+const QUERY_PROPERTY_CONDITION_KEYS = ['property_id', 'property', 'direction', 'operator', 'value'] as const;
 
 /**
  * Строгая форма `value` для операторов, которым значение НУЖНО (всё, кроме
@@ -1054,6 +1476,13 @@ const QueryPropertyFields = z
   .object({
     property_id: z.string().min(1).optional(),
     property: z.string().min(1).optional(),
+    // Техническая сторона свойства-связи (требование 39e75e8f): `out` —
+    // владелец источник ребра, `in` — цель. Без неё имя разрешается по паре
+    // имён (прямое — источник, обратное — цель); симметричное имя — обе
+    // стороны. Нужен только при совпадении имён РАЗНЫХ свойств.
+    direction: z.enum(['out', 'in']).optional().describe(
+      'Link-property side: out — source, in — target. Omitted: name pair; symmetric — both sides.',
+    ),
     // Канон плоской формы — один источник `FLAT_PROPERTY_OPS` (задача
     // 40c76144, требование 00eb824b): состав операторов совпадает с REST
     // `STRUCTURE_PROPERTY_OPS`, паритет держит сторож
@@ -1319,9 +1748,43 @@ export const ThoughtsBacklinks = defineContract(
   {},
 );
 
+/**
+ * Витрина значений одного свойства-связи (0.17.2, задача efb6feea; карточка
+ * операции 8d542aba). `property` обязателен: одна витрина — одно свойство;
+ * имя любой стороны пары адресует свою сторону, `property_id` — каноническую
+ * (привязка у типа якоря, иначе `config.direction`). Отборы AND:
+ * `value_ids`, `type_id` XOR `type` (с подчинёнными), `keywords` по названию,
+ * `active`/`trashed` — по РЕБРУ (умолчания витрины `true`/`false`).
+ * Параметр `view` снят: строка витрины всегда одна и та же.
+ */
 export const ThoughtsUsage = defineContract(
   'etn.thoughts.usage',
-  z.object({ network_id: NetworkId, thought_id: ThoughtId, view: View }),
+  z
+    .object({
+      network_id: NetworkId,
+      thought_id: ThoughtId,
+      property: z
+        .string()
+        .min(1)
+        .describe(
+          'Link property: a name of either side of the pair or its `property_id` (canonical side: the ' +
+            'anchor type binding, else `config.direction`). Scalar and structural properties are ' +
+            'rejected; an unknown name is NOT_FOUND; a name of several different properties is ' +
+            'VALIDATION_ERROR with `details.candidates`.',
+        ),
+      value_ids: z.array(ThoughtId).min(1).max(200).optional(),
+      type_id: z.array(z.string().min(1)).optional(),
+      type: z.array(z.string().min(1)).optional(),
+      keywords: z.string().min(1).optional(),
+      active: z.enum(['true', 'false', 'any']).optional(),
+      trashed: z.enum(['true', 'false', 'any']).optional(),
+      limit: z.number().int().min(1).max(200).optional(),
+      offset: z.number().int().min(0).optional(),
+    })
+    .strict()
+    .refine((v) => v.type_id === undefined || v.type === undefined, {
+      message: TYPE_ID_TYPE_CONFLICT,
+    }),
   {},
 );
 
@@ -1372,30 +1835,20 @@ const BULK_UPDATE_OPS = [
   'set_active',
   'set_inactive',
   'trash',
-  'link_parents',
-  'link_children',
-  'set_only_parents',
-  'unlink_parents',
-  'unlink_children',
 ] as const;
 
 const BulkUpdateArgs = z
   .object({
     type: z.string().min(1).optional(),
     type_id: z.string().min(1).nullable().optional(),
-    parent_ids: z.array(ThoughtId).min(1).optional(),
-    child_ids: z.array(ThoughtId).min(1).optional(),
-    link_type: z.string().min(1).optional(),
-    link_type_id: z.string().min(1).nullable().optional(),
   })
   // `.strict()` (ошибка ea4581c5): ключ, положенный не в тот уровень
-  // (`parent_ids` в корне вызова вместо `args`), отвергается, а не молча теряется.
+  // (`type` в корне вызова вместо `args`), отвергается, а не молча теряется.
+  // Семейство `link_*` снято с MCP в 0.17.2 (задача b6c867d4): массовая
+  // перецепка остаётся в REST `POST /thoughts/batch` и панели «Структуры».
   .strict()
   .refine((v) => v.type === undefined || v.type_id === undefined, {
     message: TYPE_ID_TYPE_CONFLICT,
-  })
-  .refine((v) => v.link_type === undefined || v.link_type_id === undefined, {
-    message: 'provide at most one of link_type_id or link_type',
   })
   .refine((v) => Object.keys(v).length > 0, { message: 'args must not be empty when provided' })
   .optional();
@@ -1437,6 +1890,50 @@ export const LinksRestore = defineContract(
   {},
 );
 
+/** Потолок пачки `links.invert` (контракт действия, ревизия 14.12.2026). */
+const LINKS_INVERT_MAX = 200;
+
+/**
+ * `etn.ops { action: "links.invert" }` — инверсия одного ребра или списка
+ * (требование 67259981, ревизия 14.12.2026): `link_id` XOR `link_ids[]`,
+ * `expected_version` — только с одиночным `link_id`; повтор id в списке и
+ * пустой список отвергаются. XOR-правила проверяет обработчик: схема — плоский
+ * объект без union (грабля 5498e16c), а XOR-ошибка — уровня контракта, без
+ * `details.link_id`.
+ */
+export const LinksInvert = defineContract(
+  'etn.links.invert',
+  z.object({
+    network_id: NetworkId,
+    link_id: LinkId.optional(),
+    link_ids: z.array(LinkId).min(1).max(LINKS_INVERT_MAX).optional(),
+    expected_version: ExpectedVersion,
+  }),
+  {},
+);
+
+/**
+ * `etn.ops { action: "links.comment" }` — постоянный комментарий ребра по
+ * `link_id` (задача 35f01958, требование e6839620, ревизия 14.12.2026):
+ * «зачем эта связь» пишется отдельным шагом после заполнения свойства.
+ *
+ * `body_md` обязателен, но пустое тело допустимо (требование 26f0aa52:
+ * очистка текста — обычная правка, не ошибка). `title` в контракт не входит:
+ * GUI комментария ребра заголовок не показывает. `expected_version` —
+ * оптимистичная блокировка комментария; при отсутствии комментария —
+ * `VERSION_CONFLICT` с `details.current: null`, комментарий не создаётся.
+ */
+export const LinksComment = defineContract(
+  'etn.links.comment',
+  z.object({
+    network_id: NetworkId,
+    link_id: LinkId,
+    body_md: z.string(),
+    expected_version: ExpectedVersion,
+  }),
+  {},
+);
+
 // ===========================================================================
 // Область: свойства (tools/properties.ts)
 // ================================================================
@@ -1452,15 +1949,22 @@ export const PropertiesAdd = defineContract(
   'etn.properties.add',
   z.object({
     network_id: NetworkId,
-    owner_type: z.enum(PROPERTY_OWNER_TYPES),
+    /**
+     * Только мысль: у владельца-ребра свойства-связи не заполняются —
+     * `VALIDATION_ERROR` (ревизия карточки 14.12.2026, задача 74e94948).
+     * Сужение — в схеме инструмента; общий `PROPERTY_OWNER_TYPES` не меняется.
+     */
+    owner_type: z.literal('thought'),
     owner_id: z.string().min(1),
     key: z.string().min(1),
     value: z.string().min(1),
-    comment: z.string().min(1).optional(),
     /**
-     * Адрес стороны свойства-связи (0.14.1, спека 906a29c9): нужен, когда имя
-     * адресует обе стороны симметричного типа связи и/или требуется создать
-     * отсутствующую у мысли сторону. Совпадает с `side` REST PUT.
+     * Технический адрес стороны ТОЛЬКО при совпадении display-имён РАЗНЫХ
+     * свойств сети (требование ce82641f, задача 74e94948): без адреса нельзя
+     * выбрать свойство. Направление ребра `side` не выбирает: для
+     * несимметричного свойства его задаёт имя/привязка, для симметричного —
+     * семантика пары (живое встречное ребро — no-op). У однозначного имени
+     * `VALIDATION_ERROR` с `details.field = "side"`.
      */
     side: z.enum(LINK_PROPERTY_SIDES).optional(),
   }),
@@ -1482,9 +1986,11 @@ export const PropertiesRemove = defineContract(
      */
     value: z.string().min(1).optional(),
     /**
-     * Адрес стороны (0.14.1, правка по верификации Z1): нужен, когда одна и
-     * та же цель соединена рёбрами обеих сторон симметричного типа связи.
-     * Без `side` направление задаёт живое ребро к конкретной цели.
+     * Технический адрес стороны ТОЛЬКО при совпадении display-имён РАЗНЫХ
+     * свойств сети (требование ce82641f, задача 74e94948). Направление ребра
+     * `side` не выбирает; у симметричного свойства стороны нет — снимаются оба
+     * встречных ребра (требование 876a59ac). У однозначного имени —
+     * `VALIDATION_ERROR` с `details.field = "side"`.
      */
     side: z.enum(LINK_PROPERTY_SIDES).optional(),
   }),
@@ -1699,6 +2205,77 @@ export const AttachmentsUsage = defineContract(
 // автоматически, когда снят последний живой владелец во всех слоях. Снятие
 // ОДНОГО владения — `etn.attachments.removeOwner`.
 
+/**
+ * MCP `etn.attachments.list` (0.17.2, задача df30be9e): вложения объекта
+ * (мысль/связь/публикация) с метаданными и БЕЗ серверного `file_path`;
+ * `downloadable` истинно только при серверной копии в каталоге вложений сети.
+ * Паритет REST `GET …/{owner}/{id}/attachments`, но проекция уже.
+ */
+export const AttachmentsList = defineContract(
+  'etn.attachments.list',
+  z.object({
+    network_id: NetworkId,
+    owner_type: z.enum(ATTACHMENT_OWNER_TYPES),
+    owner_id: z.string().min(1),
+  }),
+  {},
+);
+
+/**
+ * MCP `etn.attachments.read` (0.17.2, задача df30be9e): текст вложения
+ * страницами — знак страницы = кодовая точка Unicode, страница ≤ 10 000
+ * знаков (потолок держит контракт и обработчик). Читается только серверная
+ * копия; нетекстовое вложение и внешний путь — `text: null` и подсказка.
+ */
+export const ATTACHMENT_TEXT_PAGE_MAX = 10_000;
+
+export const AttachmentsRead = defineContract(
+  'etn.attachments.read',
+  z.object({
+    network_id: NetworkId,
+    attachment_id: z.string().min(1),
+    offset: z.number().int().min(0).optional(),
+    limit: z.number().int().min(1).max(ATTACHMENT_TEXT_PAGE_MAX).optional(),
+  }),
+  {},
+);
+
+/**
+ * MCP `etn.attachments.download` (0.17.2, задача df30be9e): выпуск токена
+ * действия через ядро и готовая POSIX-shell команда `curl`. `file_name` —
+ * только базовое имя (каталоги срезаются), управляющие символы запрещены:
+ * команда обязана оставаться одной строкой.
+ */
+export const AttachmentsDownload = defineContract(
+  'etn.attachments.download',
+  z.object({
+    network_id: NetworkId,
+    attachment_id: z.string().min(1),
+    file_name: z.string().min(1).optional(),
+  }),
+  {},
+);
+
+/**
+ * MCP `etn.attachments.upload` (0.17.2, задача df30be9e): команда
+ * multipart-загрузки. `local_file` — путь на машине АГЕНТА, сервер его не
+ * читает, а только подставляет в команду (без него — `<LOCAL_FILE>`);
+ * `title`/`description` уходят `--form-string`, `mime_type` — `;type=`.
+ */
+export const AttachmentsUpload = defineContract(
+  'etn.attachments.upload',
+  z.object({
+    network_id: NetworkId,
+    owner_type: z.enum(ATTACHMENT_OWNER_TYPES),
+    owner_id: z.string().min(1),
+    local_file: z.string().min(1).optional(),
+    title: z.string().optional(),
+    description: z.string().optional(),
+    mime_type: z.string().min(1).optional(),
+  }),
+  {},
+);
+
 // ===========================================================================
 // Область: сети (tools/networks.ts)
 // ===========================================================================
@@ -1722,6 +2299,23 @@ export const NetworksStructure = defineContract(
   {},
 );
 
+/**
+ * `etn.networks.list` — сети, доступные пользователю ключа (0.17.2, задача
+ * 20c704a7). Параметров нет вообще: доступ определяется ключом. Пустая схема
+ * остаётся strict — лишний ключ отвергается `VALIDATION_ERROR`, а не теряется
+ * молча (задача c245e7de).
+ */
+export const NetworksList = defineContract('etn.networks.list', z.object({}), {});
+
+/**
+ * `etn.networks.write` — создать сеть (без `network_id`) или изменить её.
+ *
+ * Длина `description`/`when_to_use` — доменная проверка (не длиннее 600
+ * знаков Unicode, требование `2da0e70e`; code points, не UTF-16, поэтому
+ * `Zod .max(600)` здесь не ставится). При создании проверяется только
+ * `description`; переданный `when_to_use` отклоняется `VALIDATION_ERROR` с
+ * `details.field = when_to_use` — поле задаётся обновлением.
+ */
 export const NetworksWrite = defineContract(
   'etn.networks.write',
   z
@@ -1734,6 +2328,10 @@ export const NetworksWrite = defineContract(
       examples: z.string().nullable().optional(),
       type_roles: z.record(z.string(), z.string().nullable()).optional(),
       first_day_of_week: z.number().int().min(1).max(7).optional(),
+      // HOME сети (требование 7de2f3e0, задача 1013b281, 0.17.2): только
+      // правка существующей сети; `null` не принимается — сеть без HOME
+      // аномальна (доменная проверка → `VALIDATION_ERROR`).
+      home_thought_id: NetworkId.optional(),
     })
     .strict(),
   {},
@@ -1960,20 +2558,35 @@ export const ImportSubgraph = defineContract(
 
 export const TypesList = defineContract(
   'etn.types.list',
-  z.object({
-    network_id: NetworkId,
-    in_subtree_of: ThoughtId.optional(),
-    max_depth: z.number().int().min(1).max(TRAVERSAL_DEFAULTS.MAX_DEPTH).optional(),
-    scope: z.enum(TYPES_LIST_SCOPES).optional(),
-    limit: z.number().int().min(1).max(500).optional(),
-    offset: z.number().int().min(0).optional(),
-    max_chars: z.number().int().min(1000).optional(),
-    // Задача 17ff4619 (0.15.1): фильтр по именам типов до пагинации — агент
-    // не выкачивает каталог ради одного имени.
-    keywords: z.string().min(1).optional(),
-    // Задача 17ff4619 (0.15.1): только идентификационные поля записи.
-    compact: z.boolean().optional(),
-  }),
+  z
+    .object({
+      network_id: NetworkId,
+      in_subtree_of: ThoughtId.optional(),
+      max_depth: z.number().int().min(1).max(TRAVERSAL_DEFAULTS.MAX_DEPTH).optional(),
+      scope: z.enum(TYPES_LIST_SCOPES).optional(),
+      limit: z.number().int().min(1).max(500).optional(),
+      offset: z.number().int().min(0).optional(),
+      max_chars: z.number().int().min(1000).optional(),
+      // Задача 17ff4619 (0.15.1): фильтр по именам типов до пагинации — агент
+      // не выкачивает каталог ради одного имени.
+      keywords: z.string().min(1).optional(),
+      // Задача 17ff4619 (0.15.1): только идентификационные поля записи.
+      compact: z.boolean().optional(),
+    })
+    // `.strict()` до `.refine()` (сторож guard-mcp-contracts-strict).
+    .strict()
+    // 0.17.2 (задача 1b8c9b7e, требование 8e9a7114): витрина свойств —
+    // отдельный режим реестра, поддерево описывает ТИПЫ, не свойства.
+    // Передача `in_subtree_of`/`max_depth` вместе со `scope: "properties"` —
+    // ошибка валидации, а не молчаливое игнорирование.
+    .refine(
+      (v) => v.scope !== 'properties' || (v.in_subtree_of === undefined && v.max_depth === undefined),
+      {
+        message:
+          '`in_subtree_of`/`max_depth` apply to type catalogues only, not to `scope: "properties"`.',
+        params: { fields: ['in_subtree_of', 'max_depth'] },
+      },
+    ),
   {},
 );
 
@@ -3318,7 +3931,19 @@ export const RestAttachmentContentPut = defineContract(
 // Сети и участники (REST — routes/networks.ts)
 // ---------------------------------------------------------------------------
 
-/** POST /networks — создание сети. */
+/**
+ * POST /networks — создание сети.
+ *
+ * `description` проходит доменную проверку длины (не длиннее 600 знаков
+ * Unicode, требование `2da0e70e`; code points, не UTF-16 — `Zod .max` здесь
+ * намеренно не используется). `when_to_use` этот канал не принимает: при
+ * создании он не сохраняется, молчаливое отбрасывание допустимо для REST
+ * (MCP-канал отклоняет переданное поле `VALIDATION_ERROR`).
+ *
+ * `type_roles` принимает и `null` (задача `9ea7fe0b`): `null` — очистка роли,
+ * она действительна в любом канале; непустые id проверяет домен
+ * (`NetworkServiceImpl.createNetwork`) по тем же правилам, что при правке сети.
+ */
 export const RestNetworkCreate = defineContract(
   'rest:networks.create',
   z.object({
@@ -3338,7 +3963,10 @@ export const RestNetworkCreate = defineContract(
       from: { kind: 'body' },
       parse: (raw: unknown) => (typeof raw === 'string' ? raw || null : null),
     },
-    type_roles: { from: { kind: 'body' }, t: z.record(z.string(), z.string()).optional() },
+    type_roles: {
+      from: { kind: 'body' },
+      t: z.record(z.string(), z.string().nullable()).optional(),
+    },
   },
 );
 
@@ -4253,12 +4881,20 @@ export const RestIdsBody = defineContract('rest:ids-body', z.object({}), {
   },
 });
 
-/** Query GET /networks/:id/thoughts/:id/neighbors (сообщения — прежние). */
+/**
+ * Направления REST-маршрута соседей (ошибка 791f14a9): только три значения,
+ * которые обещает сообщение контракта. `both` — расширение MCP (оба
+ * направления одним списком), REST его не поддерживает; домен неизвестное
+ * значение молча трактует как `siblings`, поэтому отказывает контракт.
+ */
+const REST_NEIGHBOR_DIRS = ['parents', 'children', 'siblings'] as const;
+
+/** Query GET /networks/:id/thoughts/:id/neighbors (`dir` — только три значения, ошибка 791f14a9). */
 export const RestNeighborsQuery = defineContract(
   'rest:thoughts.neighbors-query',
   z.object({
     network_id: NetworkId,
-    dir: z.string().min(1),
+    dir: z.enum(REST_NEIGHBOR_DIRS),
     sort: z.string().optional(),
     order: z.string().optional(),
     type_id: z.string().optional(),
@@ -4271,7 +4907,9 @@ export const RestNeighborsQuery = defineContract(
     network_id: { from: { kind: 'param', name: 'networkId' } },
     dir: {
       from: { kind: 'query' },
-      msg: 'dir is required (parents|children|siblings).',
+      msg: 'dir must be parents|children|siblings.',
+      // Ошибка 791f14a9: `both` — расширение MCP, REST его не поддерживает;
+      // неизвестное значение отвергает enum до домена (канонические 422).
     },
     sort: {
       from: { kind: 'query' },
@@ -5082,6 +5720,12 @@ export interface ReaderSubgraphResult {
 /** Payload `thoughts.resolve` / `thoughts.resolveCards` — батч по id. */
 export interface ReaderResolvePayload {
   ids: string[];
+  /**
+   * `true` — внутренний resolve уже собранного обхода без контрактного кап
+   * `THOUGHT_RESOLVE_MAX_IDS` (ошибка 251a5c8b: BFS `neighbors` до `maxNodes`).
+   * Публичные `POST /thoughts/resolve` и `etn.thoughts.resolve` флаг не ставят.
+   */
+  uncapped?: boolean;
 }
 
 /**
@@ -5261,6 +5905,13 @@ export interface ReaderTaskOk {
 export interface ReaderTaskFail {
   ok: false;
   error: { code: EtnErrorCode; message: string; details?: unknown };
+  /**
+   * Диагностика НЕОЖИДАННОГО сбоя (не-EtnError) для журнала главного потока:
+   * сырой текст и стек. Через границу потока едет этим полем, на провод НЕ
+   * попадает — пул пишет его своим логгером и отклоняет задачу общим текстом
+   * каталога кодов (ошибка 9cf5a6b9).
+   */
+  internal_error?: { message: string; stack?: string };
 }
 
 /** Ответ reader-воркера. */
@@ -5434,6 +6085,13 @@ export interface WriteTaskOk {
 export interface WriteTaskFail {
   ok: false;
   error: { code: EtnErrorCode; message: string; details?: unknown };
+  /**
+   * Диагностика НЕОЖИДАННОГО сбоя (не-EtnError) для журнала главного потока:
+   * сырой текст и стек. Через границу потока едет этим полем, на провод НЕ
+   * попадает — пул пишет его своим логгером и отклоняет задачу общим текстом
+   * каталога кодов (ошибка 9cf5a6b9).
+   */
+  internal_error?: { message: string; stack?: string };
 }
 
 /** Ответ write-воркера. */
@@ -5450,6 +6108,14 @@ export type WriteTaskResponse = WriteTaskOk | WriteTaskFail;
  */
 const PublicationTitleRecipe = z.record(z.string(), z.unknown()).nullable().optional();
 
+/**
+ * Настройка иерархии разделов публикации (0.17.2, задача dea01588) — как
+ * рецепт: контракт проверяет только «объект или null», а форму и живые типы
+ * валидирует домен единой функцией (`parseHierarchySetting`,
+ * `parseHierarchyLinkTypes`; ADR 421dc47d п.2).
+ */
+const PublicationSectionHierarchy = z.record(z.string(), z.unknown()).nullable().optional();
+
 /** Резюме публикации (markdown без заголовков — проверяется refine). */
 const PublicationSummary = z.string().nullable().optional();
 
@@ -5462,6 +6128,7 @@ const PublicationBodyShape = {
   cover_attachment_id: z.string().min(1).nullable().optional(),
   cover_url: z.string().min(1).nullable().optional(),
   title_recipe: PublicationTitleRecipe,
+  section_hierarchy: PublicationSectionHierarchy,
   text_sources: z.array(z.string().min(1)).optional(),
   extra_properties: z.array(z.string().min(1)).optional(),
   numbering_from: z.number().int().nullable().optional(),
@@ -5605,6 +6272,7 @@ const publicationRestMap = {
   cover_attachment_id: { from: { kind: 'body' } },
   cover_url: { from: { kind: 'body' } },
   title_recipe: { from: { kind: 'body' } },
+  section_hierarchy: { from: { kind: 'body' } },
   text_sources: { from: { kind: 'body' } },
   extra_properties: { from: { kind: 'body' } },
   numbering_from: { from: { kind: 'body' } },
@@ -5623,6 +6291,7 @@ export const RestPublicationCreate = defineContract(
     cover_attachment_id: z.string().min(1).nullable().optional(),
     cover_url: z.string().min(1).nullable().optional(),
     title_recipe: z.record(z.string(), z.unknown()).nullable().optional(),
+    section_hierarchy: z.record(z.string(), z.unknown()).nullable().optional(),
     text_sources: z.array(z.string().min(1)).optional(),
     extra_properties: z.array(z.string().min(1)).optional(),
     numbering_from: z.number().int().nullable().optional(),
@@ -5697,6 +6366,7 @@ export const RestPublicationUpdate = defineContract(
     cover_attachment_id: z.string().min(1).nullable().optional(),
     cover_url: z.string().min(1).nullable().optional(),
     title_recipe: z.record(z.string(), z.unknown()).nullable().optional(),
+    section_hierarchy: z.record(z.string(), z.unknown()).nullable().optional(),
     text_sources: z.array(z.string().min(1)).optional(),
     extra_properties: z.array(z.string().min(1)).optional(),
     numbering_from: z.number().int().nullable().optional(),

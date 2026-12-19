@@ -78,6 +78,7 @@ const TEST_CONFIG: ServerConfig = {
   writePool: { size: 0, taskTimeoutMs: 120000, idleEvictionMs: 30000 },
   clientChannel: resolveClientChannel({}),
   update: DEFAULT_UPDATE_CONFIG,
+  allowExternalAttachmentPaths: false,
   deployment: 'standalone',
 };
 

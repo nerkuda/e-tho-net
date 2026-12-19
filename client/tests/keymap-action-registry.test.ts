@@ -350,6 +350,69 @@ describe('модальность', () => {
 });
 
 /* ------------------------------------------------------------------ *
+ * Действие без сочетания.
+ * ------------------------------------------------------------------ */
+
+describe('действие без сочетания', () => {
+  it('не даёт привязок, не затеняет и не перехватывает нажатия', () => {
+    defineAction(actionDef({ id: 'app.chordless', defaultChords: [] }));
+    const handler = runSpy();
+    defineKeyContext({
+      id: GLOBAL_CONTEXT_ID,
+      bindings: [binding('app.chordless', handler.run)],
+    });
+
+    assert.deepEqual(effectiveChords('app.chordless'), [], 'набора сочетаний нет');
+    assert.equal(effectiveChord('app.chordless'), null, 'основной комбинации нет');
+    assert.equal(shadowing('app.chordless'), null, 'затенять нечего');
+    for (const chord of [
+      { key: 'b', code: 'KeyB', ctrlKey: true },
+      { key: 'b', code: 'KeyB' },
+      { key: 'F1', code: 'F1' },
+    ]) {
+      assert.equal(dispatchKeyEvent(keyEvent(chord)), false, 'нажатие не перехватывается');
+    }
+    assert.equal(handler.calls(), 0, 'обработчик клавиатурой не вызван');
+  });
+
+  it('runAction исполняет действие как любую команду', () => {
+    defineAction(actionDef({ id: 'app.chordless', defaultChords: [] }));
+    const handler = runSpy();
+    defineKeyContext({
+      id: GLOBAL_CONTEXT_ID,
+      bindings: [binding('app.chordless', handler.run)],
+    });
+    assert.equal(runAction('app.chordless'), true, 'программный вызов работает');
+    assert.equal(handler.calls(), 1);
+  });
+
+  it('назначение клавиши включает сочетание, сброс возвращает пустой набор', () => {
+    defineAction(actionDef({ id: 'app.chordless', defaultChords: [] }));
+    const handler = runSpy();
+    defineKeyContext({
+      id: GLOBAL_CONTEXT_ID,
+      bindings: [binding('app.chordless', handler.run)],
+    });
+
+    setKeymapOverrides({ 'app.chordless': 'Ctrl+Alt+X' });
+    assert.deepEqual(effectiveChords('app.chordless'), ['Ctrl+Alt+X']);
+    assert.equal(effectiveChord('app.chordless'), 'Ctrl+Alt+X');
+    assert.equal(
+      dispatchKeyEvent(keyEvent({ key: 'x', code: 'KeyX', ctrlKey: true, altKey: true })),
+      true,
+      'назначенное сочетание перехватывается',
+    );
+
+    setKeymapOverrides({});
+    assert.deepEqual(effectiveChords('app.chordless'), [], 'сброс — снова без сочетания');
+    assert.equal(
+      dispatchKeyEvent(keyEvent({ key: 'x', code: 'KeyX', ctrlKey: true, altKey: true })),
+      false,
+    );
+  });
+});
+
+/* ------------------------------------------------------------------ *
  * Затенение.
  * ------------------------------------------------------------------ */
 
@@ -381,6 +444,77 @@ describe('затенение действий', () => {
 
     release();
     assert.equal(shadowing('app.find'), null, 'после снятия контекста затенения нет');
+  });
+
+  it('runtime-затенение сравнивает эквивалентные формы Numpad (key vs code)', () => {
+    // Блокер 2 четвёртого круга: статическое затенение видело пару, runtime —
+    // нет, потому что сравнивал только key-формы (`chordCandidates`).
+    defineAction(actionDef({ id: 'app.zoom', defaultChords: ['Ctrl+Add'] }));
+    defineAction(
+      actionDef({
+        id: 'comment.zoom',
+        scope: 'comment-field',
+        class: undefined,
+        defaultChords: ['Ctrl+NumpadAdd'],
+      }),
+    );
+    defineKeyContext({ id: GLOBAL_CONTEXT_ID, bindings: [binding('app.zoom', runSpy().run)] });
+    defineKeyContext({
+      id: 'comment-field',
+      bindings: [binding('comment.zoom', runSpy().run)],
+    });
+    const release = pushKeyContext('comment-field');
+    assert.deepEqual(shadowing('app.zoom'), {
+      byContextId: 'comment-field',
+      byActionId: 'comment.zoom',
+    });
+    assert.equal(shadowing('comment.zoom'), null);
+    release();
+  });
+
+  it('runtime-затенение: обратный порядок Numpad и символьные формы', () => {
+    defineAction(actionDef({ id: 'app.zoom', defaultChords: ['Ctrl+NumpadAdd'] }));
+    defineAction(
+      actionDef({
+        id: 'comment.zoom',
+        scope: 'comment-field',
+        class: undefined,
+        defaultChords: ['Ctrl+Add'],
+      }),
+    );
+    defineKeyContext({ id: GLOBAL_CONTEXT_ID, bindings: [binding('app.zoom', runSpy().run)] });
+    defineKeyContext({
+      id: 'comment-field',
+      bindings: [binding('comment.zoom', runSpy().run)],
+    });
+    const release = pushKeyContext('comment-field');
+    assert.deepEqual(shadowing('app.zoom'), {
+      byContextId: 'comment-field',
+      byActionId: 'comment.zoom',
+    });
+    release();
+
+    // Semicolon/; — кандидаты одного события: runtime видит перекрытие.
+    defineAction(actionDef({ id: 'app.semicolon', defaultChords: ['Ctrl+Semicolon'] }));
+    defineAction(
+      actionDef({
+        id: 'comment.semicolon',
+        scope: 'comment-field',
+        class: undefined,
+        defaultChords: ['Ctrl+;'],
+      }),
+    );
+    defineKeyContext({ id: GLOBAL_CONTEXT_ID, bindings: [binding('app.semicolon', runSpy().run)] });
+    defineKeyContext({
+      id: 'comment-field',
+      bindings: [binding('comment.semicolon', runSpy().run)],
+    });
+    const releaseSecond = pushKeyContext('comment-field');
+    assert.deepEqual(shadowing('app.semicolon'), {
+      byContextId: 'comment-field',
+      byActionId: 'comment.semicolon',
+    });
+    releaseSecond();
   });
 
   it('привязки разных фаз и типов события не затеняют друг друга', () => {

@@ -474,3 +474,40 @@ describe('фабрика редактора: refresh из модели', () => {
     assert.match(one(root, 'ff-preview__text')!.flatText(), /Актуальность/, 'фраза обновилась');
   });
 });
+
+// ---------------------------------------------------------------------------
+// 6. refreshDiagnostics: диагностика без пересборки (ошибка 2cf05666)
+// ---------------------------------------------------------------------------
+
+describe('фабрика редактора: диагностика без пересборки', () => {
+  it('refreshDiagnostics перекрашивает чип сортировки по `sort[0]`', () => {
+    let hostIssues: readonly any[] = [];
+    const { handle, root, state } = buildEditor('thoughts', {
+      host: { issues: () => hostIssues },
+    });
+    state.sortKeys = [{ key: 'p-city', order: 'asc' }];
+    handle.refresh();
+    const chip = one(root, 'fs-chip');
+    assert.ok(chip !== null, 'чип сортировки построен');
+
+    hostIssues = [
+      {
+        severity: 'error',
+        source: 'server',
+        code: 'entity_deleted',
+        path: 'sort[0]',
+        message: 'Свойство «Город» сортировки удалено из реестра сети — отбор нельзя применить.',
+      },
+    ];
+    handle.refreshDiagnostics();
+    assert.equal(one(root, 'fs-chip'), chip, 'чип — тот же узел DOM');
+    assert.equal(chip!.dataset['severity'], 'error', 'запись `sort[0]` покрасила существующий чип');
+    assert.ok(chip!.classList.contains('fs-chip--error'));
+
+    hostIssues = [];
+    handle.refreshDiagnostics();
+    assert.equal(one(root, 'fs-chip'), chip, 'при снятии записи чип не пересобран');
+    assert.equal(chip!.dataset['severity'], undefined, 'краска снята');
+    assert.equal(chip!.classList.contains('fs-chip--error'), false);
+  });
+});

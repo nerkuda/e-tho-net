@@ -4,8 +4,8 @@
  * H8 ships the shell and the header:
  *  - position switcher (left/right/top/bottom/hidden → L4 `editor_position`);
  *  - thought header (3 строки, задача 8ab775d9): иконка/заголовок, синонимы,
- *    тип ▾ + «актуально» + подменю «Действия» + «Настройки мысли» ⚙; все правки
- *    сохраняются через `thoughts.update` с `If-Match`;
+ *    тип ▾ + «актуально» + подменю «Действия» + «Оформление (цвета и стили)»
+ *    (палитра); все правки сохраняются через `thoughts.update` с `If-Match`;
  *  - link header (when a link is picked): type + active via `links.update`.
  *
  * L7 turns the group stack below the header into tabs (08-ui-spec.md §6.3).
@@ -120,7 +120,7 @@ import {
   type ShownTypeChain,
   type TypeChangeFacts,
 } from '../lib/type-definitions.js';
-import { patchFocusEdge, store } from '../state.js';
+import { applyFocusPatch, patchFocusEdge, store } from '../state.js';
 import {
   groupSection,
   getGroupHandle,
@@ -182,6 +182,7 @@ import {
   type LockHandle,
 } from '../lib/lock-guard.js';
 import { disposePublicationCard, showPublicationTarget } from './publication-card.js';
+import { createDebouncedWriter } from '../lib/debounced-writer.js';
 import { t } from '../lib/i18n.js';
 
 /** What the editor currently edits. */
@@ -386,18 +387,18 @@ async function loadActiveTab(): Promise<void> {
   }
 }
 
-let persistActiveTabTimer: number | null = null;
+// Сеть и payload захватываются в момент планирования (ошибка b48d4737, класс
+// ceb98de2): уход Ctrl+Tab в другую вкладку сети иначе записывает вкладку в
+// чужую сеть, а в своей теряет.
+const persistActiveTabWriter = createDebouncedWriter((networkId, payload) => {
+  void etn.ui.setState(networkId, UI_STATE_KEY.EDITOR_ACTIVE_TAB, payload).catch(() => undefined);
+}, 200);
+
 /** Persists the active tab id to the local DB (debounced). */
 function persistActiveTab(): void {
-  if (persistActiveTabTimer !== null) window.clearTimeout(persistActiveTabTimer);
-  persistActiveTabTimer = window.setTimeout(() => {
-    persistActiveTabTimer = null;
-    const networkId = store.state.networkId;
-    if (networkId === null) return;
-    void etn.ui
-      .setState(networkId, UI_STATE_KEY.EDITOR_ACTIVE_TAB, activeTab)
-      .catch(() => undefined);
-  }, 200);
+  const networkId = store.state.networkId;
+  if (networkId === null) return;
+  persistActiveTabWriter.schedule(networkId, activeTab);
 }
 
 /** Registers a tab content builder (L7). */
@@ -878,22 +879,19 @@ export function currentEditorContext(): EditorContext | null {
   return { ownerType: 'thought', ownerId: focus.focused.id, thought: focus.focused, link: null };
 }
 
+// Сеть и карта захватываются в момент планирования (ошибка b48d4737): иначе
+// уход Ctrl+Tab записывает свёрнутость групп в чужую сеть.
+const persistCollapsedWriter = createDebouncedWriter((networkId, payload) => {
+  void etn.ui
+    .setState(networkId, UI_STATE_KEY.EDITOR_COLLAPSED_GROUPS, payload)
+    .catch(() => undefined);
+}, 300);
+
 /** Persists the collapsed-groups map to the local DB (debounced). */
-let persistTimer: number | null = null;
 function persistCollapsed(): void {
-  if (persistTimer !== null) window.clearTimeout(persistTimer);
-  persistTimer = window.setTimeout(() => {
-    persistTimer = null;
-    const networkId = store.state.networkId;
-    if (networkId === null) return;
-    void etn.ui
-      .setState(
-        networkId,
-        UI_STATE_KEY.EDITOR_COLLAPSED_GROUPS,
-        JSON.stringify(store.state.collapsedGroups),
-      )
-      .catch(() => undefined);
-  }, 300);
+  const networkId = store.state.networkId;
+  if (networkId === null) return;
+  persistCollapsedWriter.schedule(networkId, JSON.stringify(store.state.collapsedGroups));
 }
 
 let host: HTMLElement | null = null;
@@ -1234,7 +1232,7 @@ export function mountEditor(editorHost: HTMLElement): void {
   });
 
   // The link context menu ("Изменить свойства") opens the same settings dialog
-  // as the editor's ⚙ button.
+  // as the editor's appearance (palette) button.
   setLinkSettingsOpener(openLinkSettings);
 
   // Editor sections and tabs (H9–H12, L7). Registered once: mountEditor runs
@@ -1281,9 +1279,9 @@ export function mountEditor(editorHost: HTMLElement): void {
     //    `property-definition.*` (привязка свойства у типа) и
     //    `property-registry.*` (само свойство реестра);
     //  * локальный — правка в редакторе типа / менеджере свойств: своё
-    //    realtime-эхо приходит асинхронно (B1) (главный процесс его
-    //    отбрасывает, G8 applier), поэтому производители уведомляют сами —
-    //    владельцем (типом) либо id реестрового свойства.
+    //    realtime-эхо приходит асинхронно (B1: сервер шлёт событие и автору,
+    //    G8 applier пропускает его в рендерер), поэтому производители
+    //    уведомляют сами — владельцем (типом) либо id реестрового свойства.
     // Гейт по цепочке типов показанной сущности — в lib/type-definitions.ts.
     // Чужой путь идёт через СЛОЙ (G5): роутер гасит `types-catalog` на
     // `property-definition.*`/`property-registry.*`/`thought-type.*`/`link-type.*`,
@@ -2110,7 +2108,7 @@ function applyDefinitionChange(facts: DefinitionChangeFacts): void {
  *    сервер (вкладка запрашивает определения по нему). У связи вкладки
  *    «Свойства» нет, поэтому там смена родителя видимого эффекта не имеет:
  *    вид линии резолвится по цепочке (`resolveLinkTypeVisual`) на каждом
- *    построении списка выбора типа и диалога ⚙;
+ *    построении списка выбора типа и диалога оформления (палитра);
  *  - удаление типа (`deleted`) — {@link markTypeDeleted} уже отметил его как
  *    исчезнувший, поэтому вкладка прочитает набор по корневому типу (L21), а не
  *    по удалённому; если удалён СОБСТВЕННЫЙ тип показанной сущности, её нужно
@@ -3449,7 +3447,10 @@ export function reflectThoughtUpdate(
   if (focus !== null) {
     if (focus.focused.id === id) {
       // The editor (focus follower) and the focus cloud repaint from the store.
-      store.update({ focus: { ...focus, focused: updated } });
+      // Через `applyFocusPatch`: кэш `focus:@id` получает тот же объект, иначе
+      // уведомление `loading` после инвалидации (`signalThoughtUpdated` идёт
+      // первым) принесло бы прежний ответ и откатило правку (ошибка c5bfd043).
+      applyFocusPatch({ ...focus, focused: updated });
     } else if (inNeighbourhood(id)) {
       // The thought is visible on the canvas as a focus neighbour — refetch
       // the focus so its icon/type/colours repaint right away. The actor gets
@@ -3492,11 +3493,11 @@ export function reflectThoughtUpdate(
 /**
  * Отражение обновлённой связи во всех местах, где она может быть видна —
  * зеркало {@link reflectThoughtUpdate} для ссылок (задача d23279f6: restore
- * связи из панели использования/корзины). Своё realtime-эхо приходит позже
- * (04-realtime §5), поэтому обновляем из ответа PATCH: ребро фокуса, холст
- * (стиль/метка корзины), открытый редактор связи (снимок `editorTarget.link`
- * — иначе шапка и вкладки живут на старом объекте), список структур и вкладку
- * «Граф».
+ * связи из панели использования/корзины). Своё realtime-эхо приходит
+ * асинхронно (04-realtime §5), поэтому обновляем из ответа PATCH, не дожидаясь
+ * его: ребро фокуса, холст (стиль/метка корзины), открытый редактор связи
+ * (снимок `editorTarget.link` — иначе шапка и вкладки живут на старом
+ * объекте), список структур и вкладку «Граф».
  *
  * «Граф» пересобирается только когда обновление видно на нём (концы, тип,
  * оформление, `active`, метка корзины): правка прочих полей не должна мигать
@@ -3549,7 +3550,8 @@ async function saveThought(patch: ThoughtUpdateInput): Promise<boolean> {
     reflectThoughtUpdate(updated, patch as Record<string, unknown>);
     // Своя правка полей мысли: открытый документ публикации помечает живой
     // текст устаревшим (заголовок влияет на отбор) / правит заголовок блока —
-    // сигнал слоя, своего realtime-эха нет (до B1).
+    // сигнал слоя-ускоритель (с B1 своё realtime-эхо тоже приходит, но
+    // асинхронно).
     signalThoughtSaved(ctx.ownerId, patch as Record<string, unknown>);
     // A type change re-skins the focus cloud (type icon/colours) — reconcile
     // the whole focus from the server so nothing lags behind the patch.
@@ -3628,7 +3630,7 @@ function synonymsEqual(a: string[], b: string[]): boolean {
  * Builds the thought header form (08-ui-spec.md §6.2.1).
  *
  * Структура — три строки (задача 8ab775d9):
- *   1. иконка · заголовок · ⚙ (Настройки мысли)
+ *   1. иконка · заголовок · палитра («Оформление (цвета и стили)»)
  *   2. синонимы
  *   3. тип ▾ · «актуально» · подменю «Действия»
  *
@@ -3656,7 +3658,7 @@ function buildThoughtHeader(initial: Thought): HTMLElement {
   const box = div('editor-fields');
   const networkId = requireNetworkId();
 
-  // --- Строка 1: иконка · заголовок · ⚙ (Настройки мысли) -----------------
+  // --- Строка 1: иконка · заголовок · палитра («Оформление») --------------
   const topRow = div('editor-top-row');
 
   const iconBox = el('button', 'editor-icon-box') as HTMLButtonElement;
@@ -3795,11 +3797,10 @@ function buildThoughtHeader(initial: Thought): HTMLElement {
   ]);
 
   const settingsBtn = iconButton({
-    icon: svgIcon('settings', 14),
-    title: t('editor.title.cvetStil'),
+    icon: svgIcon('palette', 14),
+    title: t('common.appearance'),
     onClick: () => openThoughtSettings(thought),
   });
-  settingsBtn.setAttribute('aria-label', t('editor.settingsThought'));
 
   topRow.append(iconBox, titleArea, settingsBtn);
   box.append(topRow);
@@ -4199,16 +4200,17 @@ function buildLinkHeader(initial: Link): HTMLElement {
   const networkId = requireNetworkId();
   const box = div('editor-fields');
 
-  // Single row: link type + settings (⚙) + active toggle (08-ui-spec.md §6.2.2).
+  // Single row: link type + appearance (palette) + active toggle
+  // (08-ui-spec.md §6.2.2).
   const row = div('editor-header-row');
 
   // Searchable type picker (L6/L21): the link-type tree without the root;
   // rows show forward/reverse names and the resolved line look.
   // Quick type creation (карточка «Быстрое создание типа из поля ввода»):
   // a query without matches grows a «Создать новый» row opening the
-  // link-type editor with the forward name prefilled; the created type is
-  // applied when the dialog closes and the caret moves into the comment
-  // field — same flow as in the thought header.
+  // unified «Свойство / связь» dialog with the forward name prefilled; the
+  // created type is applied when the dialog closes and the caret moves into
+  // the comment field — same flow as in the thought header.
   let focusCommentAfterTypeSave = false;
   const typeCombo = buildEntityCombo({
     networkId,
@@ -4246,8 +4248,8 @@ function buildLinkHeader(initial: Link): HTMLElement {
   });
 
   const settingsBtn = iconButton({
-    icon: svgIcon('settings', 14),
-    title: t('editor.title.cvetStilLinii'),
+    icon: svgIcon('palette', 14),
+    title: t('common.appearance'),
     onClick: () => openLinkSettings(link),
   });
 

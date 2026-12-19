@@ -78,6 +78,11 @@ const SURFACES: readonly MenuKeySurface[] = [
     note: 'вкладка «Вложения»',
   },
   {
+    file: 'lib/shortcut-editor.ts',
+    marker: /onMenu: \(entry\)/,
+    note: 'редактор сочетаний: запись и сброс строки',
+  },
+  {
     file: 'screens/publications/library-nav.ts',
     marker: /onMenu\?:/,
     note: 'публикации: полка и карточка',

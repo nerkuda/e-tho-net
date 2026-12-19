@@ -32,7 +32,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 
-import type { Publication, PublicationTitleRecipe, PublicationUpdateInput } from '@etn/shared';
+import { FILTER_AST_VERSION, type Publication, type PublicationTitleRecipe, type PublicationUpdateInput } from '@etn/shared';
 
 import { ShimElement } from './dom-shim.js';
 import type { MdEditor } from '../src/renderer/editor/md-editor.js';
@@ -101,6 +101,7 @@ function publication(overrides: Partial<Publication> = {}): Publication {
     created_by: 'u',
     updated_at: '2026-10-01T00:00:00.000Z',
     updated_by: 'u',
+    section_hierarchy: null,
     ...overrides,
   };
 }
@@ -568,5 +569,66 @@ describe('карточка публикации: устойчивость к ч�
       title_recipe: null,
     } as unknown as Publication;
     assert.doesNotThrow(() => mod.publicationCardInternals.apply(partial));
+  });
+});
+
+describe('карточка публикации: блокирующий рецепт не автосохраняется', () => {
+  // Замечание проверки 2026-12-16 по задаче 98d81a46, п. 2: у рецепта нет
+  // футера, поэтому «пустой набор типов связей» обязан останавливать
+  // автосохранение в карточке — иначе сервер отверг бы сохранённое определение
+  // при сборке публикации.
+  /**
+   * Читаемый рецепт с двумя строками: «Найти слова» (её правит тест) и
+   * «Родители в иерархии» в третьем режиме с ПУСТЫМ набором типов связей.
+   */
+  function blockingRecipe(): PublicationTitleRecipe {
+    return {
+      version: FILTER_AST_VERSION,
+      filter: {
+        op: 'and',
+        children: [
+          {
+            entity: { kind: 'keywords', scope: ['title', 'synonyms'] },
+            operator: 'matches',
+            value: 'старт',
+          },
+          {
+            entity: { kind: 'parents' },
+            operator: 'in_hierarchy',
+            mode: 'link_types',
+            link_types: { type_ids: [], include_untyped: false },
+            value: ['t-1'],
+          },
+        ],
+      },
+    } as unknown as PublicationTitleRecipe;
+  }
+
+  let scrollBox: ShimElement;
+  let pub: Publication;
+
+  beforeEach(() => {
+    pub = publication({ title_recipe: blockingRecipe() });
+    installShim([pub]);
+    scrollBox = new ShimElement('div');
+    store.update({ networkId: NETWORK_ID, editorTarget: null });
+    clearEntities();
+    resetQueryRegistry();
+  });
+
+  afterEach(async () => {
+    const mod = await import('../src/renderer/editor/publication-card.js');
+    mod.disposePublicationCard();
+    clearEntities();
+    resetQueryRegistry();
+  });
+
+  it('правка формы при пустом наборе типов связей не уходит PATCH-ом', async () => {
+    await openRecipeTab(scrollBox, pub);
+
+    editRecipeKeywords(scrollBox, 'изменено');
+    await wait(450);
+
+    assert.equal(calls.updates.length, 0, 'нечестный рецепт не сохраняется, пока набор пуст');
   });
 });

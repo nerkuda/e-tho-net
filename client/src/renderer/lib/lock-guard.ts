@@ -158,6 +158,29 @@ export function foreignLockBlocksEdit(entityType: LockEntityType | string, entit
   return true;
 }
 
+/** Цель комментария в объёме проверки блокировки (owner_type/owner_id). */
+export interface CommentLockTarget {
+  owner_type: string;
+  owner_id: string;
+}
+
+/**
+ * Чужой захват ЛЮБОЙ цели комментария (0.17.2, задача `c410ab3c`, круг 2):
+ * сервер проверяет блокировки всех целей записи (`comment_targets`, ошибка
+ * 68be6829) — захват одной из привязанных мыслей запрещает запись. Поэтому
+ * `beforeEdit` дневниковых поверхностей спрашивает не только владельца, а весь
+ * набор целей. Причина показывается тем же тостом, что у входа в правку; на
+ * первой заблокированной цели проверка останавливается (тост не дублируется).
+ */
+export function foreignCommentLockBlocks(
+  targets: readonly CommentLockTarget[] | null | undefined,
+): boolean {
+  for (const target of targets ?? []) {
+    if (foreignLockBlocksEdit(target.owner_type, target.owner_id)) return true;
+  }
+  return false;
+}
+
 /**
  * Чужой захват по кэшу без тоста — для синхронизации состояния полей
  * (ошибка 4f18d9f5): заголовок мысли и прочие поверхности должны выглядеть

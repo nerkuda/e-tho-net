@@ -857,7 +857,9 @@ test('retryPendingDrafts досылает только черновики зап
 // Настоящий CodeMirror `EditorView` в headless-шиме не поднимается (та же
 // причина, что у сторожей `guard-comment-*`), поэтому связь «откат по Esc →
 // onInput → черновик» проверяется по исходнику: удаление `silent` возвращает
-// мёртвый черновик сохранённого текста — корень ошибки 5726744b.
+// мёртвый черновик сохранённого текста — корень ошибки 5726744b. С 3e106642
+// все программные замены документа идут через `syncEditorValue` (внешний
+// снапшот, слияние, откат) — единственный вызов `editor.setValue` там silent.
 // ---------------------------------------------------------------------------
 
 test('программная замена текста поля не уходит в черновики (silent setValue)', async () => {
@@ -873,12 +875,16 @@ test('программная замена текста поля не уходи�
     path.join(here, '../src/renderer/editor/md-editor.ts'),
     'utf8',
   );
+  const setValueCalls = field.match(/editor\.setValue\(/g) ?? [];
   const checks: Array<[boolean, string]> = [
     [
-      field.includes('editor.setValue(currentMd, true)'),
-      'откат/возврат к сохранённому тексту — silent',
+      field.includes('function syncEditorValue(editor: MdEditor, md: string)'),
+      'программная синхронизация текста идёт через syncEditorValue',
     ],
-    [field.includes('editor.setValue(md, true)'), 'внешнее обновление текста — silent'],
+    [
+      setValueCalls.length === 1 && field.includes('editor.setValue(md, true)'),
+      'единственный setValue документа — silent (внутри syncEditorValue)',
+    ],
     [
       /if \(!suppressInput\) cb\.onInput\?\.\(md\)/.test(editor),
       'программная замена документа не зовёт onInput',

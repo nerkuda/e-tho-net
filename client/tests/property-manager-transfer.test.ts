@@ -97,7 +97,13 @@ interface StubCalls {
   updates: Array<{ ownerType: string; typeId: string; bindingId: string }>;
 }
 
-function makeApi(opts: { removeFails?: boolean; inheritedDuplicate?: boolean } = {}): {
+function makeApi(opts: {
+  removeFails?: boolean;
+  inheritedDuplicate?: boolean;
+  /** Тип, привязка которого «удалена в основе»: создание отвечает NOT_FOUND
+   *  так же, как сервер без имени (ошибка eb3afd06). */
+  notFoundOnCreateFor?: string;
+} = {}): {
   api: any;
   calls: StubCalls;
 } {
@@ -168,6 +174,21 @@ function makeApi(opts: { removeFails?: boolean; inheritedDuplicate?: boolean } =
       },
       createTypeProperty: async (_n: string, ownerType: string, typeId: string, input: any) => {
         calls.creates.push({ ownerType, typeId, input });
+        if (opts.notFoundOnCreateFor === typeId) {
+          // Основа: тип удалён физически — серверный NOT_FOUND без `type_name`,
+          // но с адресом строки (`details.field`, ошибка eb3afd06).
+          throw {
+            code: 'NOT_FOUND',
+            message: `type ${typeId} not found`,
+            details: {
+              entity: 'type',
+              id: typeId,
+              field: 'type_property.owner_id',
+              type_id: typeId,
+              side: input?.side,
+            },
+          };
+        }
         return {
           id: 'bind-new',
           property_id: input?.property_id ?? '',
@@ -403,6 +424,45 @@ describe('редактор свойства: перенос между стор�
       buttonErrorText(root),
       'Свойство держат привязки',
       'ошибка записи обязана быть видна в панели кнопок',
+    );
+    assert.ok(root.children.length > 0, 'при ошибке диалог остаётся открытым');
+  });
+
+  it('основа: отказ привязки называет тип из снимка строки, а не короткий id (ошибка eb3afd06)', async () => {
+    shimDom();
+    const { api } = makeApi({ notFoundOnCreateFor: TYPE_DESCENDANT });
+    const root = await mountEditor(api, [{ id: TYPE_DESCENDANT, name: 'Тип C' }]);
+
+    // Новая строка «Типы источников» ← «Тип C» через общий пикер.
+    buttons(root, 'Добавить тип')[0]!.fire('click', {});
+    await tick(60);
+    const picker = root.children[root.children.length - 1]!;
+    const row = picker
+      .findAll((r) => r.className.includes('ui-tree-row'))
+      .find((r) => r.textContent?.includes('Тип C'));
+    assert.ok(row !== undefined, 'в пикере есть «Тип C»');
+    const checkbox = row.findAll(
+      (n) => n.tagName === 'input' && (n as any).type === 'checkbox',
+    )[0]!;
+    (checkbox as any).checked = true;
+    checkbox.fire('change', {});
+    buttons(picker, 'Применить и закрыть')[0]!.fire('click', {});
+    await tick(60);
+
+    // Тип удалён в ОСНОВЕ уже после появления строки: каталог его не знает, и
+    // сервер имени не отдаёт — имя должно прийти из снимка строки.
+    const { store } = await import('../src/renderer/state.js');
+    (store.state as any).thoughtTypes = (store.state as any).thoughtTypes.filter(
+      (t: any) => t.id !== TYPE_DESCENDANT,
+    );
+
+    buttons(root, 'Применить и закрыть')[0]!.fire('click', {});
+    await tick(60);
+
+    assert.equal(
+      buttonErrorText(root),
+      'тип «Тип C» в строке «Типы источников» больше не существует — выберите другой тип и повторите',
+      'отказ обязан назвать тип из снимка строки (в основе сервер имени не отдаёт)',
     );
     assert.ok(root.children.length > 0, 'при ошибке диалог остаётся открытым');
   });

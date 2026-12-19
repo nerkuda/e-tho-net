@@ -13,15 +13,20 @@
  *
  * The archive body is sent as `archive_b64` (base64-encoded zip) inside the
  * JSON envelope; the route decodes it into a `Buffer` and hands it off to
- * `import-service.ts`. The maximum archive size is `ETNX_MAX_BYTES`.
+ * `import-service.ts`. The maximum archive size is `ETNX_MAX_BYTES` (50 MiB,
+ * domain check → 422); the JSON body may be up to `ETNX_JSON_BODY_MAX_BYTES`
+ * (68 MiB — base64 of 50 MiB plus the envelope), set as the route-level
+ * `bodyLimit` below. The global Fastify `bodyLimit` stays at its 1 MiB default
+ * (ошибка 02c97661).
  */
 
 import { Buffer } from 'node:buffer';
 
 import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from 'fastify';
 
-import { EtnError, ETNX_MAX_BYTES, type ImportSummary } from '@etn/shared';
+import { EtnError, ETNX_JSON_BODY_MAX_BYTES, ETNX_MAX_BYTES, type ImportSummary } from '@etn/shared';
 
+import { isPayloadTooLargeError, sendNormalisedError } from '../http/errors.js';
 import { sendSuccess } from '../http/responses.js';
 import {
   openRouteNetworkDb,
@@ -42,15 +47,43 @@ export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
   return async (app: FastifyInstance) => {
     const { requireNetworkMember } = app.accessControl;
 
+    // Предел тела — только у двух маршрутов импорта (route-level `bodyLimit`,
+    // константа `ETNX_JSON_BODY_MAX_BYTES`); глобальный `bodyLimit` Fastify не
+    // меняется. Скоуповый обработчик ошибок нужен, чтобы отказ парсера тела
+    // (`FST_ERR_CTP_BODY_TOO_LARGE`, 413) получил понятный текст о пределе и
+    // base64-архиве (ошибка 02c97661, прецедент `mcp/http.ts` и
+    // `routes/user-files.ts`); прочие отказы — общий конвейер сервера.
+    app.setErrorHandler((err, req, reply) => {
+      if (isPayloadTooLargeError(err)) {
+        // `statusCode: 413` в общем конвейере даёт `VALIDATION_ERROR` +
+        // `request_id` (`clientErrorCodeForStatus`), текст — о пределе тела.
+        sendNormalisedError(
+          { statusCode: 413, message: etnxBodyTooLargeMessage() },
+          req,
+          reply,
+          app.appLogger,
+        );
+        return;
+      }
+      sendNormalisedError(err, req, reply, app.appLogger);
+    });
+
     // -- POST /networks/:networkId/import/preview --------------------------
     app.post(
       '/networks/:networkId/import/preview',
-      { preHandler: [app.authPreHandler, requireNetworkMember()] },
+      {
+        preHandler: [app.authPreHandler, requireNetworkMember()],
+        bodyLimit: ETNX_JSON_BODY_MAX_BYTES,
+      },
       async (request: FastifyRequest, reply) => {
         const input = parseRest(RestImportPreview, request);
+        const networkId = input.network_id;
+        // Слой соединения резолвится и для превью: временная мера (задача
+        // 8d7ba446) отклоняет импорт в сессии небазового слоя до записи.
+        const ndb = openRouteNetworkDb(deps, request, networkId, app.appLogger);
         const archiveB64 = input.archive_b64 as string;
         const buf = decodeArchive(archiveB64, request.id);
-        const preview = await previewFromEtnx(buf, app.appLogger);
+        const preview = await previewFromEtnx(ndb, buf, app.appLogger);
         return sendSuccess(reply, preview);
       },
     );
@@ -60,6 +93,7 @@ export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
       '/networks/:networkId/import/commit',
       {
         preHandler: [app.authPreHandler, requireNetworkMember(), app.idempotency.preHandler],
+        bodyLimit: ETNX_JSON_BODY_MAX_BYTES,
       },
       async (request: FastifyRequest, reply) => {
         const input = parseRest(RestImportCommit, request);
@@ -142,6 +176,21 @@ export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
       },
     );
   };
+}
+
+/**
+ * Canonical text of the "import body is over the route limit" rejection: the
+ * limit, the fact that the body carries a base64 `.etnx`, and the archive
+ * bound. Single source for the scoped error handler and the tests.
+ */
+export function etnxBodyTooLargeMessage(): string {
+  const bodyMib = Math.round(ETNX_JSON_BODY_MAX_BYTES / (1024 * 1024));
+  const archiveMib = Math.round(ETNX_MAX_BYTES / (1024 * 1024));
+  return (
+    `Import request body exceeds the ${bodyMib} MiB limit; the .etnx archive is sent as ` +
+    `base64 inside the JSON body ("archive_b64") and must be at most ${archiveMib} MiB ` +
+    `before encoding.`
+  );
 }
 
 /**

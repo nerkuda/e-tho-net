@@ -1,0 +1,239 @@
+{
+  "name": "0a8eef07-fan-fit",
+  "description": "Живая проверка T2 (задача 0a8eef07): большая мысль — 500 типизированных связей свойства + 200 структурных потомков + структурный родитель HOME. Проверяется: детерминированный веер (все мысли на одном внешнем кольце, разные углы, линии радиальны и не накладываются), отсутствие пересечений пилюль по bbox, fit по bbox веера в viewport, нижняя граница зума из раскладки (колесо не уводит масштаб ниже ftScale, в т.ч. ниже 0.3), зум/пан/перетаскивание центра, отсутствие JS-ошибок. Прогон: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.0a8eef07-fan.scenario.json --scenario-seed client/scripts/ui-probe.0a8eef07-seed.mjs",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "install-error-collectors",
+      "eval": "(() => { window.__errs = []; window.addEventListener('error', (e) => { window.__errs.push('error: ' + (e.message || (e.error && e.error.message) || 'unknown')); }); window.addEventListener('unhandledrejection', (e) => { const r = e.reason; window.__errs.push('rejection: ' + ((r && r.message) || String(r))); }); return true; })()"
+    },
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "seeded-cloud-visible",
+      "waitFor": "document.querySelector('[data-id=\"{{thoughtId}}\"].cloud') !== null"
+    },
+    {
+      "name": "open-thought",
+      "click": "[data-id=\"{{thoughtId}}\"].cloud"
+    },
+    {
+      "name": "thought-opened",
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    {
+      "name": "open-graph-tab-timed",
+      "eval": "(() => { window.__smokeT0 = performance.now(); const tab = Array.from(document.querySelectorAll('.editor-tab'))[5]; if (tab === undefined) return false; tab.click(); return true; })()"
+    },
+    {
+      "name": "graph-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.mini-node').length === 702 && document.querySelectorAll('.mini-graph-edge').length === 701"
+    },
+    {
+      "name": "open-time",
+      "probe": {
+        "name": "openMs",
+        "expression": "Math.round(performance.now() - window.__smokeT0)"
+      }
+    },
+    {
+      "name": "open-time-assert",
+      "probe": {
+        "name": "openTimeOk",
+        "expression": "({ under3s: Math.round(performance.now() - window.__smokeT0) <= 3000 })"
+      },
+      "expect": {
+        "under3s": true
+      }
+    },
+    {
+      "name": "graph-counts",
+      "probe": {
+        "name": "counts",
+        "expression": "({ nodes: document.querySelectorAll('.mini-node').length, center: document.querySelectorAll('.mini-node-center').length, edges: document.querySelectorAll('.mini-graph-edge').length, arrows: document.querySelectorAll('.mini-graph-edge-arrow').length, labels: document.querySelectorAll('.mini-graph-edge-label').length })"
+      },
+      "expect": {
+        "nodes": 702,
+        "center": 1,
+        "edges": 701,
+        "arrows": 701,
+        "labels": 500
+      }
+    },
+    {
+      "name": "graph-header",
+      "probe": {
+        "name": "header",
+        "expression": "(() => { const s = [...document.querySelectorAll('.mini-graph-header-stat')].map((e) => e.textContent); return { stats: s.length, neighbours: Number((s[0] || '').replace(/[^0-9]+/g, '')) }; })()"
+      },
+      "expect": {
+        "stats": 1,
+        "neighbours": 701
+      }
+    },
+    {
+      "name": "fan-collect",
+      "eval": "window.__fan = (() => { const svg = document.querySelector('.mini-graph-canvas'); const viewport = document.querySelector('.mini-graph-viewport'); const world = document.querySelector('.mini-graph-world'); const z = svg.__zoom; let t; if (z !== undefined && z !== null) { t = { k: z.k, x: z.x, y: z.y }; } else { const s = world.getAttribute('transform') || ''; const ti = s.indexOf('translate('); const si = s.indexOf('scale('); t = { k: si < 0 ? 1 : parseFloat(s.slice(si + 6)), x: ti < 0 ? 0 : parseFloat(s.slice(ti + 10)), y: ti < 0 ? 0 : parseFloat(s.slice(ti + s.slice(ti).indexOf(',') + 1)) }; } const nodePos = (el) => { const m = el.transform.baseVal.consolidate(); return m === null ? { x: 0, y: 0 } : { x: m.matrix.e, y: m.matrix.f }; }; const all = [...document.querySelectorAll('.mini-node[data-thought-id]')]; const center = document.querySelector('.mini-node-center'); const c = nodePos(center); const angles = []; const rects = []; let finite = 0; let minR = Infinity; let maxR = -Infinity; let outside = 0; const vw = viewport.clientWidth; const vh = viewport.clientHeight; for (const n of all) { if (n === center) continue; const p = nodePos(n); if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue; finite += 1; const r = Math.hypot(p.x - c.x, p.y - c.y); minR = Math.min(minR, r); maxR = Math.max(maxR, r); angles.push(Math.atan2(p.y - c.y, p.x - c.x)); const fo = n.querySelector('foreignObject'); const w = Number(fo.getAttribute('width')); const h = Number(fo.getAttribute('height')); const left = p.x - w / 2; const right = p.x + w / 2; const top = p.y - h / 2; const bottom = p.y + h / 2; rects.push([left, top, right, bottom]); const sl = t.x + t.k * left; const sr = t.x + t.k * right; const st = t.y + t.k * top; const sb = t.y + t.k * bottom; if (sl < -1 || st < -1 || sr > vw + 1 || sb > vh + 1) outside += 1; } let overlaps = 0; for (let i = 0; i < rects.length; i += 1) { for (let j = i + 1; j < rects.length; j += 1) { const a = rects[i]; const b = rects[j]; if (a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]) overlaps += 1; } } angles.sort((a, b) => a - b); let duplicate = 0; let minGap = Infinity; for (let i = 1; i < angles.length; i += 1) { const g = angles[i] - angles[i - 1]; if (g < 1e-9) duplicate += 1; minGap = Math.min(minGap, g); } let edgeCount = 0; let nonRadial = 0; for (const line of document.querySelectorAll('.mini-graph-edge')) { const x1 = Number(line.getAttribute('x1')); const y1 = Number(line.getAttribute('y1')); const x2 = Number(line.getAttribute('x2')); const y2 = Number(line.getAttribute('y2')); const vx = x2 - x1; const vy = y2 - y1; const len = Math.hypot(vx, vy); if (len < 1e-9) { nonRadial += 1; continue; } const dist = Math.abs(vx * (c.y - y1) - vy * (c.x - x1)) / len; edgeCount += 1; if (dist > 0.01) nonRadial += 1; } return { k: t.k, tx: t.x, ty: t.y, vw, vh, outer: finite, outside, overlaps, duplicate, minGap, minR, maxR, sameRing: Math.abs(maxR - minR) <= 0.5, edgeCount, nonRadial, hidden: document.hidden }; })(); 'collected'"
+    },
+    {
+      "name": "fan-assert",
+      "probe": {
+        "name": "fan",
+        "expression": "({ outer: window.__fan.outer, finiteAngles: window.__fan.duplicate === 0, outside: window.__fan.outside, overlaps: window.__fan.overlaps, sameRing: window.__fan.sameRing, nonRadial: window.__fan.nonRadial, edges: window.__fan.edgeCount, hidden: window.__fan.hidden, fitBelowFloor: window.__fan.k < 0.1 && window.__fan.k > 0.001 })"
+      },
+      "expect": {
+        "outer": 701,
+        "finiteAngles": true,
+        "outside": 0,
+        "overlaps": 0,
+        "sameRing": true,
+        "nonRadial": 0,
+        "edges": 701,
+        "hidden": false,
+        "fitBelowFloor": true
+      }
+    },
+    {
+      "name": "fan-info",
+      "probe": {
+        "name": "fanInfo",
+        "expression": "window.__fan"
+      }
+    },
+    {
+      "name": "wheel-zoom-out",
+      "eval": "(() => { const svg = document.querySelector('.mini-graph-canvas'); const r = svg.getBoundingClientRect(); for (let i = 0; i < 6; i += 1) { svg.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, view: window, deltaY: 500, deltaMode: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); } return 'wheeled'; })()"
+    },
+    {
+      "name": "wheel-clamp-assert",
+      "probe": {
+        "name": "zoomClamp",
+        "expression": "(() => { const k = document.querySelector('.mini-graph-canvas').__zoom.k; return { clampedAtFit: Math.abs(k - window.__fan.k) < 1e-9, belowOldFloor: k < 0.3 }; })()"
+      },
+      "expect": {
+        "clampedAtFit": true,
+        "belowOldFloor": true
+      }
+    },
+    {
+      "name": "zoom-in-for-interaction",
+      "eval": "(() => { const svg = document.querySelector('.mini-graph-canvas'); const r = svg.getBoundingClientRect(); for (let i = 0; i < 6; i += 1) { svg.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, view: window, deltaY: -500, deltaMode: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); } return document.querySelector('.mini-graph-canvas').__zoom.k; })()"
+    },
+    {
+      "name": "drag-before",
+      "eval": "window.__drag = (() => { const center = document.querySelector('.mini-node-center'); const m = center.transform.baseVal.consolidate().matrix; return { x: m.e, y: m.f, title: document.querySelector('.editor-title-input')?.value }; })(); 'saved'"
+    },
+    {
+      "name": "drag-center",
+      "drag": {
+        "from": { "selector": ".mini-node-center .mini-node-cloud" },
+        "to": { "selector": ".mini-graph-viewport", "at": [80, 80] },
+        "steps": 12,
+        "duration": 400,
+        "expect": ".mini-node-center"
+      }
+    },
+    {
+      "name": "drag-assert",
+      "probe": {
+        "name": "drag",
+        "expression": "(() => { const center = document.querySelector('.mini-node-center'); const m = center.transform.baseVal.consolidate().matrix; const finite = [...document.querySelectorAll('.mini-graph-edge')].every((l) => Number.isFinite(Number(l.getAttribute('x1'))) && Number.isFinite(Number(l.getAttribute('x2')))); return { moved: Math.hypot(m.e - window.__drag.x, m.f - window.__drag.y) > 10, edgesFinite: finite, titleUnchanged: document.querySelector('.editor-title-input')?.value === window.__drag.title }; })()"
+      },
+      "expect": {
+        "moved": true,
+        "edgesFinite": true,
+        "titleUnchanged": true
+      }
+    },
+    {
+      "name": "pan-before",
+      "eval": "window.__panBefore = (() => { const z = document.querySelector('.mini-graph-canvas').__zoom; return { x: z.x, y: z.y }; })(); 'saved'"
+    },
+    {
+      "name": "pan-canvas",
+      "drag": {
+        "from": { "selector": ".mini-graph-canvas", "at": [12, 12] },
+        "to": { "selector": ".mini-graph-canvas", "at": [92, 72] },
+        "steps": 10,
+        "duration": 200,
+        "expect": ".mini-graph-canvas"
+      }
+    },
+    {
+      "name": "pan-assert",
+      "probe": {
+        "name": "pan",
+        "expression": "(() => { const z = document.querySelector('.mini-graph-canvas').__zoom; return { panApplied: Math.hypot(z.x - window.__panBefore.x, z.y - window.__panBefore.y) > 5 }; })()"
+      },
+      "expect": {
+        "panApplied": true
+      }
+    },
+    {
+      "name": "drag-perf",
+      "eval": "window.__dragPerfResult = null; window.__dragPerf = new Promise((resolve) => { const g = document.querySelector('.mini-node-center'); const cloud = g.querySelector('.mini-node-cloud'); const r = cloud.getBoundingClientRect(); const x0 = r.left + r.width / 2; const y0 = r.top + r.height / 2; const fire = (target, type, x, y, buttons) => target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0, buttons })); fire(g, 'mousedown', x0, y0, 1); const frames = []; const handler = []; let last = performance.now(); let i = 0; const step = () => { const frameMs = performance.now() - last; last = performance.now(); const t0 = performance.now(); fire(window, 'mousemove', x0 + i * 2, y0 + i, 1); handler.push(performance.now() - t0); if (i > 0) frames.push(frameMs); i += 1; if (i < 30) { requestAnimationFrame(step); return; } fire(window, 'mouseup', x0 + i * 2, y0 + i, 0); const avg = frames.reduce((s, v) => s + v, 0) / Math.max(1, frames.length); const result = { frames: frames.length, avgFrameMs: Math.round(avg * 10) / 10, maxFrameMs: Math.round(Math.max(...frames) * 10) / 10, maxHandlerMs: Math.round(Math.max(...handler) * 10) / 10, hidden: document.hidden }; window.__dragPerfResult = result; resolve(result); }; requestAnimationFrame(step); }); 'started'"
+    },
+    {
+      "name": "drag-perf-wait",
+      "eval": "window.__dragPerf"
+    },
+    {
+      "name": "drag-perf-assert",
+      "probe": {
+        "name": "dragPerf",
+        "expression": "({ frames: window.__dragPerfResult.frames, maxHandlerUnder200: window.__dragPerfResult.maxHandlerMs <= 200, hidden: window.__dragPerfResult.hidden })"
+      },
+      "expect": {
+        "frames": 29,
+        "maxHandlerUnder200": true,
+        "hidden": false
+      }
+    },
+    {
+      "name": "drag-perf-info",
+      "probe": {
+        "name": "dragPerfInfo",
+        "expression": "window.__dragPerfResult"
+      }
+    },
+    {
+      "name": "graph-errors-final",
+      "probe": {
+        "name": "errorsFinal",
+        "expression": "window.__errs.slice()"
+      },
+      "expect": []
+    }
+  ]
+}

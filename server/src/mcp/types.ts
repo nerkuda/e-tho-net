@@ -81,6 +81,15 @@ export interface McpBaseDeps {
    * задан и гейт не срабатывает.
    */
   maintenance?: () => MaintenanceState;
+  /**
+   * Публичный адрес сервера для готовых команд обмена файлами
+   * (`ETN_PUBLIC_BASE_URL`; задача df30be9e, требование 63e54320): то же
+   * значение `config.publicBaseUrl`, что читает `resolvePublicBaseUrl`.
+   * MCP не строит адрес сам и не выводит его из транспорта — без настройки
+   * `attachments.download`/`attachments.upload` отдают `INTERNAL` с
+   * `details.setting`. Не задан в фикстурах, которым обмен файлами не нужен.
+   */
+  publicBaseUrl?: string;
 }
 
 /** Dependencies of one concrete {@link createMcpServer} instance. */

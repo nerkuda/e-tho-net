@@ -10,6 +10,8 @@
  * сервера — `ETN_UPDATE_FEED`, `ETN_UPDATE_CHANNEL`,
  * `ETN_UPDATE_CHECK_INTERVAL_HOURS` (сущность fc0a99ba, задача 8264988a) и
  * режим развёртывания `ETN_DEPLOYMENT` (модуль `update/deployment.ts`).
+ * Граница серверного хранения вложений — `ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS`
+ * (ошибка 079163d8, по умолчанию выключена).
  *
  * A bad configuration raises {@link ConfigError} with a human-readable message;
  * the CLI/server entry point surfaces it to the operator at startup.
@@ -21,7 +23,12 @@ import path from 'node:path';
 import { availableParallelism } from 'node:os';
 
 import { resolveClientChannel, type ClientChannel } from './version.js';
-import { UPDATE_CHANNELS, type ServerDeployment, type UpdateChannel } from '@etn/shared';
+import {
+  EtnError,
+  UPDATE_CHANNELS,
+  type ServerDeployment,
+  type UpdateChannel,
+} from '@etn/shared';
 
 import {
   DEFAULT_UPDATE_CHANNEL,
@@ -119,6 +126,28 @@ export interface ServerConfig {
    * `update/deployment.ts`): поле `deployment` кеша проверки обновлений.
    */
   deployment: ServerDeployment;
+  /**
+   * Разрешение внешних путей вложений (`ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS`,
+   * ошибка 079163d8, решение пользователя 12.12.2026). По умолчанию `false`:
+   * сервер читает и пишет файл вложения только внутри каталога
+   * `<dataDir>/networks/<nid>/attachments`. Хеш и дедупликация внешних путей не
+   * считаются никогда — настройка разрешает только чтение и запись
+   * содержимого. Включает настройку администратор локальной установки —
+   * встроенный просмотр и правка вложений-путей настольного клиента; на
+   * удалённом сервере она не переключается через API.
+   */
+  allowExternalAttachmentPaths: boolean;
+  /**
+   * Публичный адрес сервера для готовых команд обмена файлами
+   * (`ETN_PUBLIC_BASE_URL`; задача 0ba37e4d, требование 63e54320): абсолютный
+   * `http`/`https`-адрес без пути, запроса, хеша и учётных данных. Адрес
+   * берётся ТОЛЬКО из настройки — `resolvePublicBaseUrl` — иначе действия
+   * MCP `attachments.download`/`attachments.upload` отдают `INTERNAL` с
+   * `details.setting`. Локальные адреса (`http://127.0.0.1:3000`) допустимы.
+   * Пусто — обмен файлами через MCP недоступен (предупреждение при старте).
+   * Поле опциональное: фикстуры, которым адрес не нужен, его не задают.
+   */
+  publicBaseUrl?: string;
 }
 
 /** Настройки канала обновлений сервера (сущность fc0a99ba). */
@@ -220,6 +249,10 @@ const MCP_SESSION_IDLE_TTL_MAX_MS = 30 * 24 * 60 * 60 * 1000;
 /** pino log levels accepted by `ETN_LOG_LEVEL`. */
 const VALID_LOG_LEVELS = ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent'] as const;
 type LogLevel = (typeof VALID_LOG_LEVELS)[number];
+
+/** Допустимые истинные и ложные значения булевых `ETN_*` (регистр не важен). */
+const BOOLEAN_TRUE_VALUES: readonly string[] = ['1', 'true', 'yes', 'on'];
+const BOOLEAN_FALSE_VALUES: readonly string[] = ['0', 'false', 'no', 'off'];
 
 /**
  * Дефолтный размер пула reader-воркеров (ADR bec191e6): по одному на свободное
@@ -476,6 +509,27 @@ export function loadConfig(
     walCheckpointIntervalMs = parsed;
   }
 
+  // --- ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS (ошибка 079163d8) ----------------
+  // Сервер читает и пишет файл вложения только внутри каталога вложений сети.
+  // Внешние пути (перетаскивание файла в настольном клиенте) обслуживаются
+  // лишь явно включённой настройкой: по умолчанию выключена, включает
+  // администратор локальной установки. Хеш и дедупликация внешних путей не
+  // считаются никогда. Мусорное значение — отказ старта, как у остальных
+  // `ETN_*`: молча включённая граница файловой системы хуже явной ошибки.
+  const allowExternalAttachmentPathsRaw =
+    env.ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS?.trim().toLowerCase() ?? '';
+  let allowExternalAttachmentPaths = false;
+  if (allowExternalAttachmentPathsRaw !== '') {
+    if (BOOLEAN_TRUE_VALUES.includes(allowExternalAttachmentPathsRaw)) {
+      allowExternalAttachmentPaths = true;
+    } else if (!BOOLEAN_FALSE_VALUES.includes(allowExternalAttachmentPathsRaw)) {
+      throw new ConfigError(
+        `ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS must be one of ${[...BOOLEAN_TRUE_VALUES, ...BOOLEAN_FALSE_VALUES].join(', ')}, ` +
+          `got: ${JSON.stringify(allowExternalAttachmentPathsRaw)}`,
+      );
+    }
+  }
+
   // --- ETN_CLIENT_* (задача 89a6ea40, сущность «Ответ GET /version») -------
   // Диапазон совместимости, рекомендация, страница релиза и хеш Linux-архива:
   // по умолчанию выводятся из версии сервера (`version.ts`), переменные —
@@ -528,6 +582,18 @@ export function loadConfig(
     updateIntervalMs = Math.round(hours * HOUR_MS);
   }
 
+  // --- ETN_PUBLIC_BASE_URL (задача 0ba37e4d, требование 63e54320) -----------
+  // Единственный источник адреса сервера в готовых командах обмена файлами.
+  // Проверка формата — при старте: абсолютный http(s)-адрес без пути,
+  // запроса, хеша и учётных данных; хвостовой слэш нормализуется. Локальные
+  // адреса допустимы — команда может выполняться на той же машине.
+  // Пустое значение — обмен файлами через MCP недоступен (предупреждение в
+  // `index.ts`), действия `attachments.download`/`attachments.upload`
+  // получают от ядра `INTERNAL` с `details.setting`.
+  const publicBaseUrlRaw = env.ETN_PUBLIC_BASE_URL?.trim() ?? '';
+  const publicBaseUrl =
+    publicBaseUrlRaw === '' ? undefined : normalizePublicBaseUrl(publicBaseUrlRaw);
+
   let deployment: ServerDeployment;
   if (options.deployment !== undefined) {
     deployment = options.deployment;
@@ -563,7 +629,66 @@ export function loadConfig(
       intervalMs: updateIntervalMs,
     },
     deployment,
+    allowExternalAttachmentPaths,
+    publicBaseUrl,
   };
+}
+
+/**
+ * Validate and normalise `ETN_PUBLIC_BASE_URL` (task 0ba37e4d).
+ *
+ * The address is pasted into shell commands, so only the bare origin is
+ * accepted: absolute `http`/`https`, empty path (`''` or `/`), no query, no
+ * hash and no credentials. Local addresses are allowed; behind a reverse proxy
+ * with a sub-path the setting is not supported (the limitation is explicit —
+ * the MCP command appends `/api/v1/...` to the value). The trailing slash is
+ * dropped from the returned value.
+ */
+function normalizePublicBaseUrl(value: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new ConfigError(
+      `ETN_PUBLIC_BASE_URL must be an absolute http(s) URL, got: ${JSON.stringify(value)}`,
+    );
+  }
+  const originOnly =
+    (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+    parsed.hostname !== '' &&
+    (parsed.pathname === '' || parsed.pathname === '/') &&
+    parsed.search === '' &&
+    parsed.hash === '' &&
+    parsed.username === '' &&
+    parsed.password === '';
+  if (!originOnly) {
+    throw new ConfigError(
+      'ETN_PUBLIC_BASE_URL must be an absolute http(s) origin without a path, query, hash or credentials, ' +
+        `got: ${JSON.stringify(value)}`,
+    );
+  }
+  return parsed.origin;
+}
+
+/**
+ * Публичный адрес сервера для готовых команд обмена файлами (задача
+ * 0ba37e4d, требование 63e54320): берётся ТОЛЬКО из настройки
+ * `ETN_PUBLIC_BASE_URL`. Пустая настройка — `INTERNAL` с
+ * `details.setting = "ETN_PUBLIC_BASE_URL"`; MCP-поверхность (задача df30be9e)
+ * передаёт текст агенту как есть и не строит адрес сама.
+ */
+export function resolvePublicBaseUrl(deps: {
+  config: Pick<ServerConfig, 'publicBaseUrl'>;
+}): string {
+  const value = deps.config.publicBaseUrl;
+  if (value === undefined || value.trim() === '') {
+    throw new EtnError(
+      'INTERNAL',
+      'ETN_PUBLIC_BASE_URL is not configured: the MCP file exchange is unavailable.',
+      { setting: 'ETN_PUBLIC_BASE_URL' },
+    );
+  }
+  return value;
 }
 
 /**

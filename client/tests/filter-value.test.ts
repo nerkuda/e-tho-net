@@ -105,6 +105,30 @@ const REGISTRY = new Map<string, NetworkProperty>([
   ['p-link', prop('p-link', 'Место', 'link')],
 ]);
 
+/** Строка каталога типов связей (чип-поле набора третьего режима). */
+function linkType(id: string, nameForward: string): LinkType {
+  return {
+    id,
+    name_forward: nameForward,
+    name_reverse: `${nameForward} (обратно)`,
+    parent_id: null,
+    is_root: false,
+    color: null,
+    style: null,
+    width: null,
+    description: null,
+    version: 1,
+    created_at: '',
+    updated_at: '',
+    created_by: '',
+  } as LinkType;
+}
+
+const LINK_TYPES: LinkType[] = [
+  linkType('lt-includes', 'включает'),
+  linkType('lt-related', 'см. также'),
+];
+
 function ctx(overrides: Record<string, unknown> = {}): any {
   return {
     networkId: 'net-1',
@@ -452,16 +476,44 @@ describe('ячейка значения: сборка виджета и прав
     assert.equal(hierLeaf.mode, 'all_links', 'режим записан в модель листа');
   });
 
-  it('«Мысль» (id) в иерархии: значение — чип-поле (список корней), режима связей нет', () => {
+  it('«Мысль» (id) в иерархии: значение — чип-поле (список корней), режим выбирается (98d81a46)', () => {
     const leafNode = leaf({ kind: 'id' }, 'in_hierarchy', { kind: 'list', items: ['t-1', 't-2'] });
     const box = render(leafNode, slot().api, ctx({ touch: () => undefined }));
     const wrap = one(box, 'fv-entity');
     assert.equal(wrap?.dataset['multiple'], 'yes', '«в иерархии» по «Мысли» — список корней чип-полем');
-    assert.equal(
-      one(box, mod.FILTER_VALUE_MODE_CLASS),
-      null,
-      'режим связей для «Мысли» неприменим — переключателя нет (задача a577875b)',
+    // Задача 98d81a46 (ADR 421dc47d п.13): прежнее структурное ограничение
+    // a577875b снято — «Мысль» выбирает обход по всем связям/набору типов.
+    assert.ok(
+      one(box, mod.FILTER_VALUE_MODE_CLASS) !== null,
+      'режим обхода «в иерархии» применим к «Мысли» — переключатель есть',
     );
+  });
+
+  it('режим «в иерархии» применим там же, где серверный HIERARCHY_MODE_OPERANDS (98d81a46)', () => {
+    const applicable = (entity: any, operator: any = 'in_hierarchy', registry = REGISTRY): boolean =>
+      mod.filterHierarchyModeApplicable(leaf(entity, operator), {
+        registry,
+        linkTypes: LINK_TYPES,
+        thoughtTypes: [],
+      } as any);
+    for (const kind of ['id', 'parents', 'children', 'targets', 'owner'] as const) {
+      assert.equal(applicable({ kind }), true, `${kind}: режим выбирается`);
+      assert.equal(applicable({ kind }, 'not_in_hierarchy'), true, `${kind}: «не в иерархии» тоже`);
+    }
+    assert.equal(
+      applicable({ kind: 'property', property_id: 'p-link' }),
+      true,
+      'свойство-связь: режим выбирается',
+    );
+    assert.equal(
+      applicable({ kind: 'property', property_id: 'p-deleted' }),
+      true,
+      'удалённое свойство: контрол не прячем — набор/режим сохранятся',
+    );
+    assert.equal(applicable({ kind: 'property', property_id: 'p-text' }), false, 'текстовое свойство — нет');
+    assert.equal(applicable({ kind: 'type' }), false, 'тип мысли — своя иерархия подтипов');
+    assert.equal(applicable({ kind: 'link_type' }), false, 'тип связи — своя иерархия подтипов');
+    assert.equal(applicable({ kind: 'parents' }, 'eq'), false, 'неиерархический оператор — режима нет');
   });
 
   it('иерархические операторы — множественный выбор корней у всех ссылочных операндов (п.4)', () => {
@@ -1169,6 +1221,184 @@ describe('ячейка значения: сборка виджета и прав
     assert.equal(options.find((o: any) => o.id === 'p-fwd')!.icon, 'arrow-down', 'источник — стрелка вниз');
     assert.equal(options.find((o: any) => o.id === 'p-rev')!.icon, 'arrow-up', 'назначение — стрелка вверх');
     assert.ok(options.every((o: any) => o.note === 'связь'));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Общий трёхрежимный контрол «в иерархии» (задача 98d81a46, ADR 421dc47d п.13)
+// ---------------------------------------------------------------------------
+
+describe('общий контрол «в иерархии»: три режима и набор типов связей (98d81a46)', () => {
+  /** Стенд фабрики: контрол + записанные правки. */
+  const build = (
+    overrides: Partial<Parameters<typeof mod.buildFilterHierarchyControl>[0]> = {},
+  ): { control: ShimElement; changes: any[] } => {
+    const changes: any[] = [];
+    const control = mod.buildFilterHierarchyControl({
+      mode: undefined,
+      linkTypes: undefined,
+      linkTypesCatalogue: LINK_TYPES,
+      onChange: (change) => changes.push(change),
+      ...overrides,
+    }) as unknown as ShimElement;
+    return { control, changes };
+  };
+  /** Сегменты режима в построенном контроле. */
+  const segments = (control: ShimElement): ShimElement[] => {
+    const row = one(control, mod.FILTER_VALUE_MODE_CLASS);
+    return row === null ? [] : buttons(row);
+  };
+  /** Флажок набора третьего режима: единственный пункт «Связь без типа». */
+  const checkboxes = (control: ShimElement): ShimElement[] =>
+    all(control, 'ui-choice-row').map(
+      (row) => row.findAll((node) => node.tagName.toUpperCase() === 'INPUT')[0]!,
+    );
+
+  it('три пункта режима; третий показывает чип-поле набора, флажки и пустой набор — диагностику', () => {
+    const { control, changes } = build();
+    assert.ok(control.classList.contains(mod.FILTER_VALUE_HIERARCHY_CLASS), 'корень блока — fv-hierarchy');
+    assert.deepEqual(
+      segments(control).map((btn) => btn.flatText()),
+      ['по структуре', 'по всем связям', 'по выбранным типам связей'],
+      'подписи — из словаря локали, третий пункт — набор типов',
+    );
+    assert.equal(one(control, mod.FILTER_VALUE_LINK_TYPES_CLASS), null, 'структурный режим поля набора не несёт');
+
+    segments(control)[2]!.fire('click');
+    assert.deepEqual(
+      changes.at(-1),
+      { mode: 'link_types', linkTypes: undefined, changed: 'mode' },
+      'смена режима — правка `mode`, черновик набора пока пуст',
+    );
+    const field = one(control, mod.FILTER_VALUE_LINK_TYPES_CLASS)!;
+    assert.ok(field !== null, 'третий режим строит поле набора');
+    assert.ok(
+      field.findAll((node) => node.classList.contains('entity-chip-field')).length > 0,
+      'набор типов — общее чип-поле `lib/entity-picker.ts`',
+    );
+    assert.equal(
+      checkboxes(control).length,
+      1,
+      'единственный флажок набора — «Связь без типа» (опции «Все типы связей» нет)',
+    );
+    const diagnostic = one(control, mod.FILTER_VALUE_LINK_TYPES_DIAGNOSTIC_CLASS)!;
+    assert.equal(diagnostic.hidden, false, 'пустой набор честно называет себя (S4)');
+    assert.equal(diagnostic.getAttribute('role'), 'status');
+  });
+
+  it('опции «Все типы связей» нет; устаревшая форма `{all:true}` показывается как «по всем связям»', () => {
+    const { control, changes } = build({
+      mode: 'link_types',
+      linkTypes: { all: true },
+    });
+    assert.deepEqual(
+      segments(control).map((btn) => btn.getAttribute('aria-pressed')),
+      ['false', 'true', 'false'],
+      'устаревшая запись равна обходу «по всем связям» (ADR 421dc47d, ревизия 2026-12-19)',
+    );
+    assert.equal(
+      one(control, mod.FILTER_VALUE_LINK_TYPES_CLASS),
+      null,
+      'поля набора у этого режима нет — пустой набор из старой записи не изобретаем',
+    );
+    assert.equal(
+      one(control, mod.FILTER_VALUE_LINK_TYPES_DIAGNOSTIC_CLASS),
+      null,
+      'жёлтой диагностики пустого набора нет',
+    );
+    assert.equal(checkboxes(control).length, 0, 'флажков набора в этом режиме нет');
+
+    segments(control)[2]!.fire('click');
+    assert.deepEqual(
+      changes.at(-1),
+      { mode: 'link_types', linkTypes: undefined, changed: 'mode' },
+      'при возврате в третий режим набора нет — пользователь его не выбирал',
+    );
+    assert.equal(
+      one(control, mod.FILTER_VALUE_LINK_TYPES_DIAGNOSTIC_CLASS)!.hidden,
+      false,
+      'пустой набор честно называет себя (S4)',
+    );
+  });
+
+  it('черновик набора сохраняется при возврате из другого режима (ADR п.11)', () => {
+    const { control, changes } = build({
+      mode: 'structural',
+      linkTypes: { type_ids: ['lt-related'], include_untyped: false },
+    });
+    segments(control)[2]!.fire('click');
+    assert.deepEqual(
+      changes.at(-1),
+      { mode: 'link_types', linkTypes: { type_ids: ['lt-related'], include_untyped: false }, changed: 'mode' },
+      'набор, набранный ранее, не стёрт переключением режима',
+    );
+    const field = one(control, mod.FILTER_VALUE_LINK_TYPES_CLASS)!;
+    assert.ok(
+      field.flatText().includes('см. также'),
+      'вернувшись в третий режим, пользователь видит прежний набор',
+    );
+  });
+
+  it('снятие «Связь без типа» — правка значения без пересборки строки', () => {
+    const { control, changes } = build({
+      mode: 'link_types',
+      linkTypes: { type_ids: ['lt-includes'], include_untyped: true },
+    });
+    const untyped = checkboxes(control)[0]!;
+    untyped.checked = false;
+    untyped.fire('change');
+    assert.deepEqual(
+      changes.at(-1),
+      { mode: 'link_types', linkTypes: { type_ids: ['lt-includes'], include_untyped: false }, changed: 'link_types' },
+    );
+  });
+
+  it('ячейка значения: смена режима пересобирает строку, набор — правка значения', () => {
+    const touches: number[] = [];
+    const valueEdits: number[] = [];
+    const leafNode = leaf(
+      { kind: 'parents' },
+      'in_hierarchy',
+      { kind: 'list', items: ['t-1'] },
+      { mode: 'structural', link_types: { type_ids: ['lt-includes'], include_untyped: false } },
+    );
+    const box = render(
+      leafNode,
+      slot().api,
+      ctx({ touch: () => touches.push(1), onValueEdit: () => valueEdits.push(1) }),
+    );
+    buttons(one(box, mod.FILTER_VALUE_MODE_CLASS)!)[2]!.fire('click');
+    assert.equal(leafNode.mode, 'link_types', 'третий режим записан в модель листа');
+    assert.deepEqual(
+      leafNode.link_types,
+      { type_ids: ['lt-includes'], include_untyped: false },
+      'черновик набора не потерян',
+    );
+    assert.equal(touches.length, 1, 'смена режима меняет вид ячейки — пересборка строки');
+    assert.equal(valueEdits.length, 0);
+
+    const untyped = all(box, 'ui-choice-row')
+      .map((row) => row.findAll((node) => node.tagName.toUpperCase() === 'INPUT')[0]!)[0]!;
+    untyped.checked = true;
+    untyped.fire('change');
+    assert.deepEqual(
+      leafNode.link_types,
+      { type_ids: ['lt-includes'], include_untyped: true },
+      'правка набора — в модель листа',
+    );
+    assert.equal(touches.length, 1, 'набор не пересобирает строку (фокус в чип-поле сохраняется)');
+    assert.equal(valueEdits.length, 1, 'набор — правка ЗНАЧЕНИЯ: футер и фраза обновляются');
+  });
+
+  it('у типа мысли/связи блока режима нет — своя иерархия подтипов (ошибка f4e99090 п.3)', () => {
+    for (const kind of ['type', 'link_type'] as const) {
+      const box = render(
+        leaf({ kind }, 'in_hierarchy', { kind: 'list', items: ['t-1'] }),
+        slot().api,
+        ctx({ touch: () => undefined }),
+      );
+      assert.equal(one(box, mod.FILTER_VALUE_HIERARCHY_CLASS), null, `${kind}: режима обхода нет`);
+    }
   });
 });
 

@@ -66,6 +66,7 @@ import {
 import {
   filterIssuesFromError,
   filterIssuesFromPayload,
+  sameFilterIssues,
   type FilterIssue,
 } from '../../lib/filter-diagnostics.js';
 import { canonicalFilterTree } from '../../lib/filter-canonical.js';
@@ -588,10 +589,15 @@ export function getSavedFilterId(): string | null {
   return savedFilterId;
 }
 
-/** Серверная диагностика последнего отбора — строки редактора. */
+/**
+ * Серверная диагностика последнего отбора — строки редактора. Набор сравнивается
+ * с прежним: тот же ответ realtime-перезапроса не пересобирает редактор и не
+ * обрывает ввод; изменившийся красит существующие строки точечно (2cf05666).
+ */
 export function setFilterServerIssues(issues: readonly FilterIssue[]): void {
+  if (sameFilterIssues(serverIssues, issues)) return;
   serverIssues = issues;
-  editor?.refresh();
+  editor?.refreshDiagnostics();
 }
 
 /** Записи диагностики из ошибки запроса (красное ядро). */
@@ -1226,7 +1232,7 @@ function openSavedPicker(): void {
 }
 
 /** Применить сохранённый отбор (в т.ч. прежний плоский v1) и выполнить запрос. */
-function applySavedFilter(entry: SavedFilterRow): void {
+export function applySavedFilter(entry: SavedFilterRow): void {
   // Период записи — НЕУДАЛЯЕМАЯ строка панели (ошибка 609deba0 п.2). Определение
   // могло не нести лист `record_time` (легаси/импорт) — тогда строку периода
   // восстанавливаем из текущих границ, иначе она молча пропала бы вместе с
@@ -1237,7 +1243,12 @@ function applySavedFilter(entry: SavedFilterRow): void {
   savedFilterId = entry.id;
   filterName = entry.name;
   savedFilterName = entry.name;
-  savedDefinition = entry.definition;
+  // Baseline маркера ● — определение в ТОЙ ЖЕ форме, что отдаёт `chronicleDefinition`
+  // при сохранении, а не сырое серверное: читатель нормализует устаревшую запись
+  // (`link_types` + `{all:true}` → `all_links`), и сырьё с текущим состоянием уже
+  // не совпадало бы — только что открытый отбор выглядел бы изменённым
+  // (ошибка проверки 89e389b3).
+  savedDefinition = chronicleDefinition();
   serverIssues = [];
   renderPanel();
   actions.apply();
