@@ -138,7 +138,6 @@ async function callImportDryRunViaStdio(
   }
   let client: Client | null = null;
   let transportClosed: Promise<void> | null = null;
-  let connected = false;
   try {
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -153,7 +152,6 @@ async function callImportDryRunViaStdio(
       { capabilities: {} },
     );
     await client.connect(transport);
-    connected = true;
     const result = await callOp(client, 'import.dry_run', {
       network_id: networkId,
       source: { kind: 'etnx_file', path: filePath },
@@ -161,7 +159,7 @@ async function callImportDryRunViaStdio(
     return { isError: result.isError, text: toolText(result) };
   } finally {
     if (client !== null) await client.close();
-    if (connected && transportClosed !== null) await transportClosed;
+    if (transportClosed !== null) await transportClosed;
   }
 }
 
