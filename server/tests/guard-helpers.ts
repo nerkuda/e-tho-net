@@ -15,6 +15,16 @@
  * Копия этого файла живёт в тестах обоих пакетов (`client/tests` и
  * `server/tests`) — пакеты не импортируют тестовый код друг друга;
  * при правке API обновляй обе копии.
+ *
+ * Порядок пересчёта якорей самопроверки (ошибка 57f99f5d, круг 2). Штатный
+ * генератор — `client/scripts/generate-guard-anchors.mjs` (функции хеширования
+ * берёт из этого файла); запуск из корня: `npm run guard:anchors -- client`
+ * (или `server`, или путь к сторожу), проверка без записи —
+ * `npm run guard:anchors:check -- client`. После правки сторожа: правка →
+ * пересчёт якорей → прогон сторожа и `guard-anchors-fresh.test.ts` (он
+ * краснеет, если объявленные якоря разошлись с текущим текстом). Копии
+ * `client/tests/guard-helpers.ts` и `server/tests/guard-helpers.ts` после шапки
+ * обязаны совпадать посимвольно — это удерживает `guard-helpers.test.ts`.
  */
 
 import { createHash } from 'node:crypto';

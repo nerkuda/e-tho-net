@@ -6,6 +6,11 @@
  * нарушения не попадают. Дублирует ручную проверку «сторож обязан
  * краснеть на умышленно внесённом нарушении» — в постоянном, воспроизводимом
  * виде.
+ *
+ * Якорь самопроверки (ошибка 57f99f5d, круг 2): этот файл якорён тем же
+ * блоком `self-source-anchors`, что и сторожа (полный текст `it` и хеш
+ * скелета); пересчёт — `npm run guard:anchors -- <client|server>`, свежесть
+ * якорей всех сторожей пакета держит `guard-anchors-fresh.test.ts`.
  */
 
 import assert from 'node:assert/strict';
@@ -13,6 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   assertGuardClean,
@@ -200,6 +206,11 @@ describe('якорь самопроверки: selfSourceAnchorsViolations', () 
 
   it('selfSourceAnchorHash: CRLF и края нормализованы, изменение текста меняет хеш', () => {
     assert.equal(selfSourceAnchorHash(`\r\n${PROBE}\r\n`), HASH);
+    assert.equal(
+      selfSourceAnchorHash('a\r\nb'),
+      selfSourceAnchorHash('a\nb'),
+      'CRLF внутри текста нормализуется',
+    );
     assert.notEqual(selfSourceAnchorHash(PROBE.replace('true', 'false')), HASH);
   });
 
@@ -230,15 +241,28 @@ describe('якорь самопроверки: selfSourceAnchorsViolations', () 
     assert.equal(found.length, 1);
   });
 
-  it('selfSourceAnchorsViolations: дубль строки линии и пустая линия — красный', () => {
-    assert.equal(
+  it('selfSourceAnchorsViolations: дубль строки линии — красный', () => {
+    assert.deepEqual(
       selfSourceAnchorsViolations(PROBE, [
         { name: 'кейс', hash: HASH },
         { name: 'кейс', hash: HASH },
-      ]).length,
-      1,
+      ]),
+      ['кейс: дубль строки в линии якорей самопроверки'],
     );
-    assert.equal(selfSourceAnchorsViolations(PROBE, []).length, 1);
+  });
+
+  it('selfSourceAnchorsViolations: пустая линия якорей — красный (изолированно)', () => {
+    assert.deepEqual(
+      selfSourceAnchorsViolations('', []),
+      ['линия якорей самопроверки пуста — перечень it не сокращается до нуля'],
+    );
+  });
+
+  it('selfSourceAnchorsViolations: дубль it в файле — красный', () => {
+    assert.deepEqual(
+      selfSourceAnchorsViolations(`${PROBE}\n${PROBE}`, [{ name: 'кейс', hash: HASH }]),
+      ['кейс: дубль it в файле сторожа'],
+    );
   });
 });
 
@@ -276,6 +300,119 @@ describe('якорь скелета сторожа: selfSourceSkeletonViolations
   });
 
   it('selfSourceSkeletonViolations: пустой якорь — красный', () => {
-    assert.equal(selfSourceSkeletonViolations(SRC, '').length, 1);
+    assert.deepEqual(selfSourceSkeletonViolations(SRC, ''), ['якорь скелета сторожа пуст']);
   });
 });
+
+describe('копии guard-helpers.ts', () => {
+  it('оба пакета держат одинаковый текст после шапки', () => {
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+    const clientText = fs.readFileSync(
+      path.join(repoRoot, 'client', 'tests', 'guard-helpers.ts'),
+      'utf8',
+    );
+    const serverText = fs.readFileSync(
+      path.join(repoRoot, 'server', 'tests', 'guard-helpers.ts'),
+      'utf8',
+    );
+    const stripLeadingBlockComment = (text: string): string => {
+      const match = /^\/\*[\s\S]*?\*\//.exec(text);
+      return match ? text.slice(match[0].length) : text;
+    };
+    assert.ok(clientText.length > 0 && serverText.length > 0, 'копии guard-helpers.ts прочитаны');
+    assert.equal(
+      stripLeadingBlockComment(clientText),
+      stripLeadingBlockComment(serverText),
+      'копии guard-helpers.ts разошлись после шапки — правь обе одинаково',
+    );
+  });
+});
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` этого
+ * файла удержан по хешу, а весь остальной код, фикстуры и чтения источников —
+ * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
+ * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
+ * пара взаимных якорных `it` ловит снятие каждого из них; границы — в шапке
+ * `guard-helpers.ts`.
+ */
+const SELF_SOURCE_SKELETON_HASH = 'dab6515133e9259c';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'находит построчное совпадение и обходит неисходные расширения', hash: '9942c554d5c50ad3' },
+  { name: 'сопоставляет расширения без учёта регистра', hash: 'b7f206b998e16cab' },
+  { name: 'находит многострочный импорт через filePattern', hash: 'b29c68299391f790' },
+  { name: 'include ограничивает и файлы filePattern, а не только построчные', hash: '584f8cc241e7b78f' },
+  { name: 'allow исключает import type, exclude убирает файлы и каталоги', hash: 'be364e2eec0dd875' },
+  { name: 'stripComments: конструкция в комментарии нарушением не считается, номера строк сохраняются', hash: 'ba271c347bfb2a4d' },
+  { name: 'allow получает содержимое файла для контекстных исключений', hash: 'fb0f989f5135f61c' },
+  { name: 'assertGuardClean падает с перечислением нарушений и правил', hash: '2dd7b4963001e551' },
+  { name: 'formatViolations форматирует файл, строку и правило', hash: 'f7a1d7242b44ecc0' },
+  { name: 'selfSourceAnchorHash: CRLF и края нормализованы, изменение текста меняет хеш', hash: '5abd1be8aa74c508' },
+  { name: 'collectSelfSourceItAnchors: вложенный it не считается отдельным якорем', hash: '6fd3792e42937386' },
+  { name: 'selfSourceAnchorsViolations: совпадающий файл — чисто', hash: '77677e2a28003c3b' },
+  { name: 'selfSourceAnchorsViolations: снятый it — красный', hash: '92cd3d510e3f24ce' },
+  { name: 'selfSourceAnchorsViolations: изменённый ассерт внутри it — красный', hash: 'ff4d21be6cd243fd' },
+  { name: 'selfSourceAnchorsViolations: лишний it вне линии — красный', hash: '17d024cebb995b0b' },
+  { name: 'selfSourceAnchorsViolations: дубль строки линии — красный', hash: '1d5e720b70b566c0' },
+  { name: 'selfSourceAnchorsViolations: пустая линия якорей — красный (изолированно)', hash: 'ee33f71f09658824' },
+  { name: 'selfSourceAnchorsViolations: дубль it в файле — красный', hash: 'f27d63d5eab8a6e4' },
+  { name: 'selfSourceSkeletonViolations: совпавший скелет — чисто', hash: '2e921857a4cb8ac8' },
+  { name: 'selfSourceSkeletonViolations: изменение помощника или пути вне it — красный', hash: '23c509d76816dd70' },
+  { name: 'selfSourceSkeletonViolations: текст it не входит в скелет, удаление it — красный', hash: '2b77b218ee70c3da' },
+  { name: 'selfSourceSkeletonViolations: пустой якорь — красный', hash: 'c099323d14acca0a' },
+  { name: 'оба пакета держат одинаковый текст после шапки', hash: 'e641bc9ffb0ff8ab' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: '20a7fb8741d0850c' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
+];
+
+describe('якорь самопроверки: тексты it не сокращены', () => {
+  it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+      1,
+      'фикстура скелета: несовпавший якорь — красный',
+    );
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+      0,
+      'фикстура скелета: совпавший якорь — чисто',
+    );
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+    const probe = 'it("x", () => { assert.ok(true); })';
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }]).length,
+      0,
+      'фикстура якоря: совпадающий текст — чисто',
+    );
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+      1,
+      'фикстура якоря: изменённый текст — красный',
+    );
+  });
+
+  it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+  });
+});
+/* self-source-anchors:end */

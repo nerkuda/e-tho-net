@@ -15,6 +15,8 @@
     "dev:client": "npm -w @etn/client run dev",
     "build": "npm run build:shared && npm -w @etn/server run build && npm -w @etn/client run build",
     "typecheck": "npm -w @etn/server run typecheck && npm -w @etn/client run typecheck && npm -w @etn/shared run typecheck && npm -w @etn/markdown run typecheck",
+    "guard:anchors": "node --import tsx client/scripts/generate-guard-anchors.mjs",
+    "guard:anchors:check": "node --import tsx client/scripts/generate-guard-anchors.mjs --check",
     "test": "npm -w @etn/server test && npm -w @etn/client test && npm -w @etn/markdown test",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
