@@ -37,7 +37,7 @@ import {
   typeAncestors,
 } from './type-hierarchy.js';
 import { assertIconColor } from './icon-view.js';
-import { enforceLock } from './lock-service.js';
+import { enforceLocks, enforceLock } from './lock-service.js';
 
 /** Raw `thought_types` row (INTEGER booleans, may be NULL for font_*). */
 interface ThoughtTypeRow {
@@ -540,8 +540,32 @@ export function deleteThoughtType(
   opts: DeleteThoughtTypeOptions = {},
 ): void {
   ndb.transaction(() => {
-    enforceLock(ndb, 'thought_type', id, opts.actorUserId ?? null);
+    const lockActor = opts.actorUserId ?? null;
+    enforceLock(ndb, 'thought_type', id, lockActor);
     const current = getThoughtTypeOrThrow(ndb, id);
+    // Preorder: the requested type first, then every descendant (the L21
+    // helper reads the layer-resolved tree). Deletion goes bottom-up — a child
+    // before its parent (ошибка d4802371).
+    const subtree = subtreeIds(ndb, 'thought_types', id);
+    // Захват всех типов поддерева и мыслей, у которых force снимет type_id,
+    // проверяется до сверки версии (порядок «захват → версия»).
+    enforceLocks(ndb, 'thought_type', subtree, lockActor);
+    if (opts.force && subtree.length > 0) {
+      const placeholders = subtree.map(() => '?').join(', ');
+      const affectedThoughtIds = (
+        isBaseContext(ndb)
+          ? ndb
+              .prepare(`SELECT id FROM thoughts WHERE type_id IN (${placeholders}) AND layer_id = ?`)
+              .all(...subtree, ndb.layerId)
+          : ndb.prepare(`SELECT id FROM thoughts_v WHERE type_id IN (${placeholders})`).all(...subtree)
+      ) as { id: string }[];
+      enforceLocks(
+        ndb,
+        'thought',
+        affectedThoughtIds.map((row) => row.id),
+        lockActor,
+      );
+    }
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'thought type version mismatch', {
         entity: 'thought_type',
@@ -556,10 +580,6 @@ export function deleteThoughtType(
         id,
       });
     }
-    // Preorder: the requested type first, then every descendant (the L21
-    // helper reads the layer-resolved tree). Deletion goes bottom-up — a child
-    // before its parent (ошибка d4802371).
-    const subtree = subtreeIds(ndb, 'thought_types', id);
     const children = subtree.length - 1;
     if (children > 0 && !opts.force) {
       throw new EtnError(
@@ -579,9 +599,6 @@ export function deleteThoughtType(
       );
     }
     const actorUserId = opts.actorUserId ?? 'system';
-    for (const typeId of subtree) {
-      enforceLock(ndb, 'thought_type', typeId, opts.actorUserId ?? null);
-    }
     const bottomUp = [...subtree].reverse();
     if (!isBaseContext(ndb)) {
       for (const typeId of bottomUp) tombstoneThoughtTypeSubtree(ndb, typeId, actorUserId);

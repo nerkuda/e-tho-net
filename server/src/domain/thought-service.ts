@@ -74,7 +74,7 @@ import {
   incomingLinksOf,
   toFocusEdge,
 } from './link-service.js';
-import { enforceLock } from './lock-service.js';
+import { enforceLinkLock, enforceLock } from './lock-service.js';
 import { getThoughtMeta } from './thought-meta.js';
 import {
   FONT_BOLD_BIT,
@@ -827,6 +827,9 @@ function createLinkForNewThought(
   // semantics (docs/03-server-api.md §6.3, docs/05-mcp-server.md §5.2).
   const [sourceId, linkTargetId] =
     createLink.direction === 'parent' ? [targetId, newThoughtId] : [newThoughtId, targetId];
+  // Захват любого конца (в т.ч. существующей цели-родителя) запрещает
+  // создание ребра к ней (f8d55c19: «и связей с захваченной мыслью»).
+  enforceLinkLock(ndb, null, actorUserId, [sourceId, linkTargetId]);
   const typeId = createLink.type_id ?? null;
   // Duplicate guard, NULL-safe on both sides (UNIQUE treats NULL as distinct).
   const dup = ndb

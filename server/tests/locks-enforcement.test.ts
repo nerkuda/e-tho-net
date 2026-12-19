@@ -20,6 +20,7 @@ import { openNetworkDb } from '../src/db/network-db.js';
 import { createAttachmentFile } from '../src/domain/attachment-service.js';
 import { createLink } from '../src/domain/link-service.js';
 import { createLinkType } from '../src/domain/link-type-service.js';
+import { createNetworkProperty } from '../src/domain/property-service.js';
 import {
   buildRestContext,
   closeRestContext,
@@ -35,6 +36,7 @@ import {
   createThoughtViaWrite,
   toolText,
   type McpClientHandle,
+  type McpTestContext,
 } from './mcp-helpers.js';
 
 interface ApiResult {
@@ -99,6 +101,25 @@ function addMember(ctx: RestTestContext): { userId: string; key: string } {
   const member = createPlainUser(ctx);
   ctx.sys.addNetworkMember(ctx.networkId, member.userId, 'member', ctx.adminId);
   return member;
+}
+
+/** Второй участник сети для MCP-контекста (отдельный ключ и пользователь). */
+async function addMcpMember(
+  ctx: McpTestContext,
+): Promise<McpClientHandle & { userId: string }> {
+  const userId = randomUUID();
+  ctx.sys.createUser({ id: userId, username: `member-${userId.slice(0, 8)}`, displayName: null });
+  const gen = generateApiKey();
+  ctx.sys.createApiKey({
+    id: randomUUID(),
+    userId,
+    label: 'member',
+    keyHash: hashApiKey(gen.key),
+    keyPrefix: gen.keyPrefix,
+  });
+  ctx.sys.addNetworkMember(ctx.networkId, userId, 'member', ctx.adminId);
+  const handle = await connectMcpClient(ctx, gen.key);
+  return { ...handle, userId };
 }
 
 async function createThought(ctx: RestTestContext, key: string, title: string): Promise<string> {
@@ -445,5 +466,245 @@ describe(
         await closeMcpContext(ctx);
       }
     });
+
+    it('P1/P2: POST /thoughts с parent_id и create_link на захваченную мысль — LOCKED, ребро не создано', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const bob = addMember(ctx);
+        const parent = await createThought(ctx, ctx.adminKey, 'Захваченный родитель');
+        await lock(ctx, ctx.adminKey, 'thought', parent);
+
+        expectLocked(
+          await api(ctx, bob.key, 'POST', '/thoughts', { title: 'Ребёнок 1', parent_id: parent }),
+          ctx.adminId,
+        );
+        expectLocked(
+          await api(ctx, bob.key, 'POST', '/thoughts', {
+            title: 'Ребёнок 2',
+            create_link: { target_thought_id: parent, direction: 'parent' },
+          }),
+          ctx.adminId,
+        );
+        const links = (
+          ctx.ndb
+            .prepare('SELECT COUNT(*) AS c FROM links_v WHERE source_id = ? OR target_id = ?')
+            .get(parent, parent) as { c: number }
+        ).c;
+        assert.equal(links, 0, 'ребро к захваченной мысли не создано');
+        const children = (
+          ctx.ndb
+            .prepare("SELECT COUNT(*) AS c FROM thoughts_v WHERE title IN ('Ребёнок 1', 'Ребёнок 2')")
+            .get() as { c: number }
+        ).c;
+        assert.equal(children, 0, 'новые мысли откатились вместе с ребром');
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('P1/P2 MCP: etn.thoughts.write с «Родители» на захваченную мысль — LOCKED, ребро не создано', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const admin = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const parent = (await createThoughtViaWrite(admin.client, ctx.networkId, { title: 'P' }))
+            .id;
+          const acq = await callOp(admin.client, 'locks.acquire', {
+            network_id: ctx.networkId,
+            entity_type: 'thought',
+            entity_id: parent,
+          });
+          assert.equal(acq.isError, undefined, toolText(acq));
+          const bob = await addMcpMember(ctx);
+          try {
+            const res = await bob.client.callTool({
+              name: 'etn.thoughts.write',
+              arguments: {
+                network_id: ctx.networkId,
+                thoughts: [
+                  {
+                    ref: 'c',
+                    thought: { title: 'Ребёнок MCP' },
+                    properties: { Родители: [parent] },
+                  },
+                ],
+              },
+            });
+            assert.notEqual(res.isError, undefined, 'ожидалась ошибка LOCKED');
+            assert.match(toolText(res), /ETN error \[LOCKED\]/);
+            const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+            const links = (
+              ndb
+                .prepare('SELECT COUNT(*) AS c FROM links_v WHERE source_id = ? OR target_id = ?')
+                .get(parent, parent) as { c: number }
+            ).c;
+            assert.equal(links, 0, 'ребро к захваченной мысли не создано');
+            const created = (
+              ndb
+                .prepare("SELECT COUNT(*) AS c FROM thoughts_v WHERE title = 'Ребёнок MCP'")
+                .get() as { c: number }
+            ).c;
+            assert.equal(created, 0, 'новая мысль откатилась вместе с ребром');
+          } finally {
+            await bob.close();
+          }
+        } finally {
+          await admin.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('P3 MCP: ontology.delete property (скаляр) под чужим захватом — LOCKED, свойство на месте', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        const prop = createNetworkProperty(ndb, { name: 'вес', value_type: 'number' }, ctx.adminId);
+        const admin = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const acq = await callOp(admin.client, 'locks.acquire', {
+            network_id: ctx.networkId,
+            entity_type: 'property',
+            entity_id: prop.id,
+          });
+          assert.equal(acq.isError, undefined, toolText(acq));
+          const bob = await addMcpMember(ctx);
+          try {
+            const res = await callOp(
+              bob.client,
+              'ontology.delete',
+              { network_id: ctx.networkId, kind: 'property', id: prop.id },
+              true,
+            );
+            assert.notEqual(res.isError, undefined, 'ожидалась ошибка LOCKED');
+            assert.match(toolText(res), /ETN error \[LOCKED\]/);
+            const still = ndb.prepare('SELECT 1 AS x FROM properties_v WHERE id = ?').get(prop.id);
+            assert.ok(still !== undefined, 'свойство не удалено');
+          } finally {
+            await bob.close();
+          }
+        } finally {
+          await admin.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('поддерево типа мысли: захваченный потомок — LOCKED до версии (force=1, актуальная и устаревшая If-Match)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const bob = addMember(ctx);
+        const parentRes = await api(ctx, ctx.adminKey, 'POST', '/thought-types', {
+          name: 'Родитель захвата',
+        });
+        assert.equal(parentRes.statusCode, 201, JSON.stringify(parentRes.raw));
+        const parent = parentRes.data.id as string;
+        const childRes = await api(ctx, ctx.adminKey, 'POST', '/thought-types', {
+          name: 'Потомок захвата',
+          parent_id: parent,
+        });
+        assert.equal(childRes.statusCode, 201, JSON.stringify(childRes.raw));
+        const child = childRes.data.id as string;
+        await lock(ctx, ctx.adminKey, 'thought_type', child);
+
+        expectLocked(
+          await api(ctx, bob.key, 'DELETE', `/thought-types/${parent}?force=1`, undefined, {
+            'If-Match': '99',
+          }),
+          ctx.adminId,
+        );
+        expectLocked(
+          await api(ctx, bob.key, 'DELETE', `/thought-types/${parent}?force=1`, undefined, {
+            'If-Match': String(parentRes.data.version),
+          }),
+          ctx.adminId,
+        );
+        assert.equal((await api(ctx, bob.key, 'GET', `/thought-types/${parent}`)).statusCode, 200);
+        assert.equal((await api(ctx, bob.key, 'GET', `/thought-types/${child}`)).statusCode, 200);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('M14: deleteLinkType под чужим захватом — MCP ontology.delete link_type LOCKED, тип на месте', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        const lt = createLinkType(
+          ndb,
+          { name_forward: 'ведёт', name_reverse: 'ведут' },
+          ctx.adminId,
+        );
+        const admin = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const acq = await callOp(admin.client, 'locks.acquire', {
+            network_id: ctx.networkId,
+            entity_type: 'link_type',
+            entity_id: lt.id,
+          });
+          assert.equal(acq.isError, undefined, toolText(acq));
+          const bob = await addMcpMember(ctx);
+          try {
+            const res = await callOp(
+              bob.client,
+              'ontology.delete',
+              { network_id: ctx.networkId, kind: 'link_type', id: lt.id },
+              true,
+            );
+            assert.notEqual(res.isError, undefined, 'ожидалась ошибка LOCKED');
+            assert.match(toolText(res), /ETN error \[LOCKED\]/);
+            assert.ok(
+              ndb.prepare('SELECT 1 AS x FROM link_types_v WHERE id = ?').get(lt.id) !== undefined,
+              'тип связи не удалён',
+            );
+          } finally {
+            await bob.close();
+          }
+        } finally {
+          await admin.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('M16: addOwners (POST /attachments/:id/owners) под чужим захватом вложения — LOCKED', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const bob = addMember(ctx);
+        const owner = await createThought(ctx, ctx.adminKey, 'Владелец 1');
+        const other = await createThought(ctx, ctx.adminKey, 'Владелец 2');
+        const file = createAttachmentFile(
+          ctx.ndb,
+          'thought',
+          owner,
+          {
+            title: 'doc',
+            mime_type: 'text/markdown',
+            data_base64: Buffer.from('# hi').toString('base64'),
+          },
+          ctx.adminId,
+        );
+        await lock(ctx, ctx.adminKey, 'attachment', file.id);
+        expectLocked(
+          await api(ctx, bob.key, 'POST', `/attachments/${file.id}/owners`, {
+            owner_type: 'thought',
+            owner_ids: [other],
+          }),
+          ctx.adminId,
+        );
+        const owners = (
+          ctx.ndb
+            .prepare('SELECT COUNT(*) AS c FROM attachment_owners_v WHERE attachment_id = ?')
+            .get(file.id) as { c: number }
+        ).c;
+        assert.equal(owners, 1, 'владелец не добавлен');
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
   },
 );

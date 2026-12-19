@@ -53,6 +53,7 @@ import { deleteThoughtTypeWithViews } from './thought-type-delete-service.js';
 import { deleteLinkType } from './link-type-service.js';
 import { deleteThoughtTypeView } from './thought-type-views-service.js';
 import { assertTypesFreeOfRoles } from './type-roles.js';
+import { enforceLock } from './lock-service.js';
 
 export {
   EtnError,
@@ -239,6 +240,10 @@ export function deleteOntologyEntity(
         break;
       }
       case 'property': {
+        // Чужой захват свойства запрещает его удаление в обеих ветках
+        // (основа и рабочий слой), в т.ч. для скалярного значения без
+        // deleteNetworkProperty (f8d55c19).
+        enforceLock(ndb, 'property', params.id, actorUserId);
         const current = getNetworkProperty(ndb, params.id);
         if (current === null) {
           // Ошибка b49e7690: повторный delete отсутствующей сущности даёт
