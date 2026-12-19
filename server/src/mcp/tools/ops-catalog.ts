@@ -827,9 +827,10 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     readOnly: false,
     effects:
       'materializes the subgraph in the target network in one transaction; events of the created thoughts/links; ' +
-      'property values that could not be carried over (e.g. a `cross_network_ref` whose target is unavailable ' +
-      'or points to the target network itself) are returned in `warnings` (`PROPERTY_NOT_COPIED`) instead of ' +
-      'being lost silently.',
+      'parts that could not be carried over are returned in `warnings` instead of being lost silently: ' +
+      '`PROPERTY_NOT_COPIED` (property values, e.g. a `cross_network_ref` whose target is unavailable or points ' +
+      'to the target network itself), `PERMANENT_COMMENT_NOT_COPIED` (a thought/link permanent comment), ' +
+      '`ATTACHMENT_NOT_COPIED` (a thought/link attachment), `LINK_NOT_COPIED` (a link not created on `reuse`).',
     errors: '`VALIDATION_ERROR` (duplicates/missing ontology/HOME as a root).',
     paramsContract: ThoughtsCopySubtree,
   },
