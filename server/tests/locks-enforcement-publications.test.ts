@@ -11,6 +11,12 @@
  * (публикация и осиротевшее вложение удаляются). Проверки идут через
  * продуктовые пути (REST и MCP) на изолированных временных БД. Skipped when
  * the `better-sqlite3` native binding is unavailable.
+ *
+ * Слой-осознанность сбора (доработка круга 2): в основе владения собираются по
+ * СЫРОЙ `attachment_owners` всех слоёв — владение, записанное в сеансе слоя,
+ * защищено и при удалении публикации из основы; в сеансе слоя — через
+ * `attachment_owners_v` (видима цепочка текущего слоя: own/основа дают
+ * `LOCKED`, чужая ветка не даёт ложного `LOCKED` до `purge_base_only`).
  */
 
 import assert from 'node:assert/strict';
@@ -25,6 +31,7 @@ import { createAttachmentFile } from '../src/domain/attachment-service.js';
 import { updatePublication } from '../src/domain/publication-service.js';
 import {
   buildRestContext,
+  clientHeaders,
   closeRestContext,
   createPlainUser,
   nativeAvailable,
@@ -53,11 +60,12 @@ async function api(
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   url: string,
   payload?: Record<string, unknown>,
+  headers: Record<string, string> = {},
 ): Promise<ApiResult> {
   const res = await ctx.app.inject({
     method,
     url: `/api/v1/networks/${ctx.networkId}${url}`,
-    headers: { authorization: `Bearer ${key}` },
+    headers: { authorization: `Bearer ${key}`, ...headers },
     ...(payload === undefined ? {} : { payload }),
   });
   const json = (res.body.trim() === ''
@@ -80,6 +88,46 @@ function expectLocked(res: ApiResult, holderId: string): void {
   const details = (res.raw.error as { details?: { holder?: { user_id?: string } } } | undefined)
     ?.details;
   assert.equal(details?.holder?.user_id, holderId, 'LOCKED обязан указать держателя');
+}
+
+/** `details` канонического тела ошибки REST. */
+function errorDetails(res: ApiResult): Record<string, unknown> {
+  return ((res.raw.error as { details?: Record<string, unknown> } | undefined)?.details ?? {});
+}
+
+/** Ожидать `VALIDATION_ERROR` с доменным подкодом (`purge_base_only`/`deletion_blocked`). */
+function expectValidationCode(res: ApiResult, code: string): void {
+  assert.equal(res.statusCode, 422, `ожидался 422 ${code}, получено ${res.statusCode}`);
+  assert.equal(res.errorCode, 'VALIDATION_ERROR');
+  assert.equal(errorDetails(res).code, code, `ожидался подкод ${code}`);
+}
+
+/** Создать рабочий слой (ребёнок основы) через REST. */
+async function createLayerRest(ctx: RestTestContext, title: string): Promise<string> {
+  const res = await ctx.app.inject({
+    method: 'POST',
+    url: `/api/v1/networks/${ctx.networkId}/layers`,
+    headers: { authorization: `Bearer ${ctx.adminKey}` },
+    payload: { title },
+  });
+  assert.equal(res.statusCode, 201, res.body);
+  return (res.json().data as { id: string }).id;
+}
+
+/** Выбрать сеансовый слой пары (пользователь, Client-Id). */
+async function selectLayerRest(
+  ctx: RestTestContext,
+  key: string,
+  layerId: string,
+  clientId: string,
+): Promise<void> {
+  const res = await ctx.app.inject({
+    method: 'POST',
+    url: `/api/v1/networks/${ctx.networkId}/layers/${layerId}/select`,
+    headers: { authorization: `Bearer ${key}`, ...clientHeaders(clientId) },
+    payload: {},
+  });
+  assert.equal(res.statusCode, 200, res.body);
 }
 
 async function lock(
@@ -169,6 +217,28 @@ function attachmentFilePath(ndb: NetworkDb, id: string): string | null {
     | { file_path: string | null }
     | undefined;
   return row?.file_path ?? null;
+}
+
+/** Сырая строка вложения (все слои) — `attachments_v` в основе слой не видит. */
+function rawAttachmentExists(ndb: NetworkDb, id: string): boolean {
+  return ndb.prepare('SELECT 1 AS x FROM attachments WHERE id = ?').get(id) !== undefined;
+}
+
+/** Живых строк владения (сырая таблица, все слои) для пары вложение-владелец. */
+function rawOwnershipCount(
+  ndb: NetworkDb,
+  attachmentId: string,
+  ownerType: string,
+  ownerId: string,
+): number {
+  return (
+    ndb
+      .prepare(
+        `SELECT COUNT(*) AS c FROM attachment_owners
+          WHERE attachment_id = ? AND owner_type = ? AND owner_id = ? AND deleted = 0`,
+      )
+      .get(attachmentId, ownerType, ownerId) as { c: number }
+  ).c;
 }
 
 /** Второй участник сети для MCP-контекста (отдельный ключ и пользователь). */
@@ -481,6 +551,166 @@ describe(
         }
       } finally {
         await closeMcpContext(ctx);
+      }
+    });
+
+    it('слой: владение вложением записано в сеансе слоя; из основы чужой захват — LOCKED (сырой сбор всех слоёв), без захвата и свой — прежний отказ удерживающего слоя', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const bob = addMember(ctx);
+        // Публикация — в основе; владение вложением администратор записывает
+        // в сеансе рабочего слоя (отдельная пара user + Client-Id).
+        const layerId = await createLayerRest(ctx, 'Слой-владение');
+        const layerClient = 'layer-owner-client';
+        await selectLayerRest(ctx, ctx.adminKey, layerId, layerClient);
+
+        const pub = await createPublicationRest(ctx, ctx.adminKey, 'Публикация-слой-владение');
+        const upload = await api(
+          ctx,
+          ctx.adminKey,
+          'POST',
+          `/publications/${pub}/attachments/file`,
+          {
+            mime_type: 'image/png',
+            data_base64: uniqueFileBase64('обложка-слой'),
+            title: 'обложка-слой',
+          },
+          clientHeaders(layerClient),
+        );
+        assert.equal(upload.statusCode, 201, JSON.stringify(upload.raw));
+        const cover = upload.data.id as string;
+
+        // Владение — живая строка слоя (не основы).
+        const ownerRows = ctx.ndb
+          .prepare(
+            `SELECT layer_id, deleted FROM attachment_owners
+              WHERE attachment_id = ? AND owner_type = 'publication' AND owner_id = ?`,
+          )
+          .all(cover, pub) as Array<{ layer_id: string; deleted: number }>;
+        assert.equal(ownerRows.length, 1, 'одна строка владения публикации');
+        assert.equal(ownerRows[0]!.layer_id, layerId, 'владение записано в слое, не в основе');
+        assert.equal(ownerRows[0]!.deleted, 0);
+        // В контексте основы через слойное представление владение слоя не видно —
+        // поэтому сбор в основе обязан читать сырую таблицу всех слоёв.
+        const visibleInBase = (
+          ctx.ndb
+            .prepare('SELECT COUNT(*) AS c FROM attachment_owners_v WHERE attachment_id = ?')
+            .get(cover) as { c: number }
+        ).c;
+        assert.equal(visibleInBase, 0, 'в основе владение из слоя через attachment_owners_v не видно');
+        const filePath = attachmentFilePath(ctx.ndb, cover);
+        assert.ok(filePath !== null && fs.existsSync(filePath), 'файл обложки создан');
+
+        // Без захватов — прежнее поведение: публикация удерживается слоем
+        // (deletion_blocked), до LOCKED дело не доходит.
+        const noLock = await api(ctx, bob.key, 'DELETE', `/publications/${pub}`);
+        expectValidationCode(noLock, 'deletion_blocked');
+        assert.ok(publicationRow(ctx.ndb, pub) !== undefined, 'публикация цела');
+        assert.equal(rawAttachmentExists(ctx.ndb, cover), true);
+        assert.equal(rawOwnershipCount(ctx.ndb, cover, 'publication', pub), 1);
+
+        // Чужой захват из основы: сырой сбор всех слоёв видит владение слоя → LOCKED.
+        await lock(ctx, ctx.adminKey, 'attachment', cover);
+        expectLocked(await api(ctx, bob.key, 'DELETE', `/publications/${pub}`), ctx.adminId);
+        assert.ok(publicationRow(ctx.ndb, pub) !== undefined, 'публикация не удалена при чужом захвате');
+        assert.equal(rawAttachmentExists(ctx.ndb, cover), true, 'захваченное вложение не удалено');
+        assert.equal(rawOwnershipCount(ctx.ndb, cover, 'publication', pub), 1, 'владение не снято');
+        assert.ok(filePath !== null && fs.existsSync(filePath), 'файл вложения не удалён');
+
+        // Свой захват проходит проверку захвата: отказ даёт удерживающий слой, не LOCKED.
+        const own = await api(ctx, ctx.adminKey, 'DELETE', `/publications/${pub}`);
+        expectValidationCode(own, 'deletion_blocked');
+        assert.ok(publicationRow(ctx.ndb, pub) !== undefined, 'публикация цела');
+        assert.equal(rawAttachmentExists(ctx.ndb, cover), true);
+        assert.equal(rawOwnershipCount(ctx.ndb, cover, 'publication', pub), 1);
+        assert.ok(filePath !== null && fs.existsSync(filePath), 'файл вложения не удалён');
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('слой: сеанс слоя собирает владения через attachment_owners_v — цепочка слоя даёт LOCKED, чужая ветка не даёт ложного LOCKED (purge_base_only)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const bob = addMember(ctx);
+        const layerA = await createLayerRest(ctx, 'Ветка A');
+        const layerB = await createLayerRest(ctx, 'Ветка B');
+        const bobA = 'bob-layer-a';
+        const bobB = 'bob-layer-b';
+        const adminB = 'admin-layer-b';
+        await selectLayerRest(ctx, bob.key, layerA, bobA);
+        await selectLayerRest(ctx, bob.key, layerB, bobB);
+        await selectLayerRest(ctx, ctx.adminKey, layerB, adminB);
+
+        // Публикация — в основе; владение вложением записано в ветке B.
+        const pub = await createPublicationRest(ctx, ctx.adminKey, 'Публикация-ветка');
+        const upload = await api(
+          ctx,
+          ctx.adminKey,
+          'POST',
+          `/publications/${pub}/attachments/file`,
+          {
+            mime_type: 'image/png',
+            data_base64: uniqueFileBase64('обложка-ветка-b'),
+            title: 'обложка-ветка-b',
+          },
+          clientHeaders(adminB),
+        );
+        assert.equal(upload.statusCode, 201, JSON.stringify(upload.raw));
+        const coverB = upload.data.id as string;
+        const ownerRow = ctx.ndb
+          .prepare(
+            `SELECT layer_id FROM attachment_owners
+              WHERE attachment_id = ? AND owner_type = 'publication' AND owner_id = ? AND deleted = 0`,
+          )
+          .get(coverB, pub) as { layer_id: string } | undefined;
+        assert.equal(ownerRow?.layer_id, layerB, 'владение записано в слое B');
+        await lock(ctx, ctx.adminKey, 'attachment', coverB);
+
+        // Сеанс ветки A: владение из ветки B невидимо через attachment_owners_v —
+        // отказ по основе (purge_base_only), а не ложный LOCKED.
+        const inA = await api(ctx, bob.key, 'DELETE', `/publications/${pub}`, undefined, clientHeaders(bobA));
+        expectValidationCode(inA, 'purge_base_only');
+        assert.ok(publicationRow(ctx.ndb, pub) !== undefined, 'публикация цела');
+        assert.equal(rawAttachmentExists(ctx.ndb, coverB), true, 'вложение цело');
+        assert.equal(rawOwnershipCount(ctx.ndb, coverB, 'publication', pub), 1, 'владение цело');
+
+        // Сеанс ветки B: собственное владение слоя видимо — чужой захват даёт LOCKED.
+        const inB = await api(ctx, bob.key, 'DELETE', `/publications/${pub}`, undefined, clientHeaders(bobB));
+        expectLocked(inB, ctx.adminId);
+        assert.ok(publicationRow(ctx.ndb, pub) !== undefined, 'публикация цела');
+        assert.equal(rawAttachmentExists(ctx.ndb, coverB), true);
+        assert.equal(rawOwnershipCount(ctx.ndb, coverB, 'publication', pub), 1);
+
+        // Свой захват проходит проверку захвата и упирается в запрет удаления в слое.
+        const ownInB = await api(
+          ctx,
+          ctx.adminKey,
+          'DELETE',
+          `/publications/${pub}`,
+          undefined,
+          clientHeaders(adminB),
+        );
+        expectValidationCode(ownInB, 'purge_base_only');
+        assert.ok(publicationRow(ctx.ndb, pub) !== undefined, 'публикация цела');
+
+        // Без захватов в сеансе слоя — прежний отказ purge_base_only.
+        const pub2 = await createPublicationRest(ctx, ctx.adminKey, 'Публикация-ветка-без-захвата');
+        const plainInA = await api(ctx, bob.key, 'DELETE', `/publications/${pub2}`, undefined, clientHeaders(bobA));
+        expectValidationCode(plainInA, 'purge_base_only');
+        assert.ok(publicationRow(ctx.ndb, pub2) !== undefined, 'публикация цела');
+
+        // Владение в ОСНОВЕ видно из сеанса слоя через цепочку (attachment_owners_v):
+        // чужой захват обложки основы даёт LOCKED и в сеансе ветки A.
+        const pub3 = await createPublicationRest(ctx, ctx.adminKey, 'Публикация-основа-обложка');
+        const cover3 = await attachCoverRest(ctx, ctx.adminKey, pub3, 'обложка-основа-слой');
+        await lock(ctx, ctx.adminKey, 'attachment', cover3);
+        const baseInA = await api(ctx, bob.key, 'DELETE', `/publications/${pub3}`, undefined, clientHeaders(bobA));
+        expectLocked(baseInA, ctx.adminId);
+        assert.ok(publicationRow(ctx.ndb, pub3) !== undefined, 'публикация цела');
+        assert.equal(rawAttachmentExists(ctx.ndb, cover3), true);
+      } finally {
+        await closeRestContext(ctx);
       }
     });
   },

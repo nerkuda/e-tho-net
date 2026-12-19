@@ -886,10 +886,20 @@ export function checkPublicationDeletion(
 /**
  * Захват вложений, владения которых снимает каскад физического удаления
  * публикации (требование f8d55c19, ошибка 42f46f27): до удаления собираем id
- * вложений публикации по СЫРОЙ `attachment_owners` (физический каскад выметает
- * строки всех слоёв) и проверяем захват массово (`enforceLocks`, порциями);
+ * вложений публикации и проверяем захват массово (`enforceLocks`, порциями);
  * чужой захват — `LOCKED` с держателем до каскада. `actorUserId = null`
  * пропускает проверку (системные операции).
+ *
+ * Сбор слой-осознанный (доработка круга 2, замечание верификатора):
+ * - в основе — СЫРАЯ `attachment_owners` всех слоёв: физический каскад выметает
+ *   строки всех слоёв, и владение, записанное в сеансе слоя, обязано
+ *   защищаться и при удалении публикации из основы;
+ * - в сеансе слоя — слойное представление `attachment_owners_v`: видима только
+ *   цепочка текущего слоя (собственный слой и предки). Владение из чужой ветки
+ *   в этом сеансе не видно и ложного `LOCKED` до `purge_base_only` не даёт.
+ *   Порядок «захват → purge_base_only» осознанный: захват видимого в слое
+ *   вложения — конкретный барьер с держателем (тот же, что остановит удаление
+ *   из основы), а оба отказа ничего не меняют.
  */
 function enforcePublicationAttachmentLocks(
   ndb: NetworkDb,
@@ -897,14 +907,14 @@ function enforcePublicationAttachmentLocks(
   actorUserId: string | null,
 ): void {
   if (actorUserId === null) return;
-  const attachmentIds = (
-    ndb
-      .prepare(
-        `SELECT DISTINCT attachment_id FROM attachment_owners -- layers:physical-read
-          WHERE owner_type = 'publication' AND owner_id = ?`,
-      )
-      .all(publicationId) as { attachment_id: string }[]
-  ).map((row) => row.attachment_id);
+  const sql = isBaseContext(ndb)
+    ? `SELECT DISTINCT attachment_id FROM attachment_owners -- layers:physical-read
+        WHERE owner_type = 'publication' AND owner_id = ?`
+    : `SELECT DISTINCT attachment_id FROM attachment_owners_v
+        WHERE owner_type = 'publication' AND owner_id = ?`;
+  const attachmentIds = (ndb.prepare(sql).all(publicationId) as { attachment_id: string }[]).map(
+    (row) => row.attachment_id,
+  );
   enforceLocks(ndb, 'attachment', attachmentIds, actorUserId);
 }
 

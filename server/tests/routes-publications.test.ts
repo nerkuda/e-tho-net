@@ -461,7 +461,7 @@ describe('routes-publications: REST-сценарий', { skip }, () => {
       });
       assert.equal(shadowEdit.statusCode, 200, shadowEdit.body);
 
-      // Полка с публикацией (непустая — блокирована).
+      // Полка с публикацией: непустая не блокирует удаление — состав уходит каскадом, публикации живы.
       const shelf = (await api(ctx, 'POST', '/shelves', { payload: { title: 'Корзинная полка' } }))
         .json().data as { id: string };
       const addItem = await api(ctx, 'POST', `/shelves/${shelf.id}/items`, {
