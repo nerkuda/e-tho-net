@@ -1385,31 +1385,6 @@ async function main(argv) {
   mkdirSync(outDir, { recursive: true });
   opts.out = outDir;
 
-  // Стендовый стаб main (--stub-main / stand.stubMain): копия собранного
-  // клиента во временном каталоге стенда, патчится только КОПИЯ — общий
-  // client/out остаётся нетронутым.
-  let stubPlan = null;
-  if (stubMain) {
-    const sourceOut = opts.clientOut ?? path.join(clientDir, 'out');
-    const appDir = path.join(work, 'app');
-    const prepared = prepareStubApp({ outSourceDir: sourceOut, appDir, clientDir, repoRoot });
-    const stubDir = path.join(work, 'stub');
-    mkdirSync(stubDir, { recursive: true });
-    stubPlan = {
-      appDir,
-      mainFile: prepared.mainFile,
-      sourceOut,
-      dialogLog: path.join(stubDir, 'dialogs.log'),
-      dialogCounter: path.join(stubDir, 'dialog.counter'),
-      shellLog: path.join(stubDir, 'shell.log'),
-      shellCounter: path.join(stubDir, 'shell.counter'),
-    };
-    process.stdout.write(
-      `ui-probe-stand: стаб main — копия ${sourceOut} в ${appDir}; журналы: ` +
-        `${stubPlan.dialogLog}, ${stubPlan.shellLog}\n`,
-    );
-  }
-
   const serverPort = opts.serverPort > 0 ? opts.serverPort : await freePort();
   const cdpPort = opts.cdpPort > 0 ? opts.cdpPort : await freePort();
   const serverRoot = `http://127.0.0.1:${serverPort}`;
@@ -1427,6 +1402,32 @@ async function main(argv) {
   });
 
   try {
+    // Стендовый стаб main (--stub-main / stand.stubMain): копия собранного
+    // клиента во временном каталоге стенда, патчится только КОПИЯ — общий
+    // client/out остаётся нетронутым. Подготовка ВНУТРИ try: ошибка подготовки
+    // (нет якоря/сборки) должна убрать временный каталог стенда в finally.
+    let stubPlan = null;
+    if (stubMain) {
+      const sourceOut = opts.clientOut ?? path.join(clientDir, 'out');
+      const appDir = path.join(work, 'app');
+      const prepared = prepareStubApp({ outSourceDir: sourceOut, appDir, clientDir, repoRoot });
+      const stubDir = path.join(work, 'stub');
+      mkdirSync(stubDir, { recursive: true });
+      stubPlan = {
+        appDir,
+        mainFile: prepared.mainFile,
+        sourceOut,
+        dialogLog: path.join(stubDir, 'dialogs.log'),
+        dialogCounter: path.join(stubDir, 'dialog.counter'),
+        shellLog: path.join(stubDir, 'shell.log'),
+        shellCounter: path.join(stubDir, 'shell.counter'),
+      };
+      process.stdout.write(
+        `ui-probe-stand: стаб main — копия ${sourceOut} в ${appDir}; журналы: ` +
+          `${stubPlan.dialogLog}, ${stubPlan.shellLog}\n`,
+      );
+    }
+
     // --- 1. Данные: копия полигона либо свежая инициализация --------------
     let apiKey = opts.apiKey;
     if (opts.dataFrom !== null) {
