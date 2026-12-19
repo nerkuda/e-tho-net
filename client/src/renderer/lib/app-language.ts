@@ -277,15 +277,20 @@ export async function changeAppLanguage(language: string | null): Promise<boolea
   }
   try {
     await etn.me.setSetting(USER_SETTING_KEY.APP_LANGUAGE, next);
-    state = { ...state, language: next };
+    // Подтверждённое состояние (`state.language`) двигает только успешное
+    // чтение настроек: запись без подтверждения — «не синхронизировано»
+    // (диалог настроек не продвигает снимок и показывает причину в футере).
     // Для «наследовать» нужен серверный резолвинг активной сети; для явного
     // языка он всё равно подтвердит канонический тег и обновит сети.
     const synced = await refreshFromServer(store.state.networkId);
-    if (!synced && next !== null) {
-      applyLang(next);
-      void cacheLanguage(next);
+    if (!synced) {
+      if (next !== null) {
+        applyLang(next);
+        void cacheLanguage(next);
+      }
+      return false;
     }
-    return synced;
+    return true;
   } catch (err) {
     if (isLanguageApiUnsupported(err)) {
       state = { ...state, support: 'unsupported' };

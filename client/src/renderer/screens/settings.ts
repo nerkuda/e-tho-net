@@ -517,6 +517,47 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
   let themePending = false;
   let modePending = false;
 
+  /**
+   * Язык приложения не подтверждён сервером (ошибка/офлайн, ошибка 5b06611e):
+   * признак отложенной записи — как у темы/режима. Снимок `original` при
+   * отказе не двигается, диалог остаётся открытым с причиной в футере.
+   */
+  let languagePending = false;
+
+  /**
+   * Записи фоновой картинки (загрузка/удаление) в полёте (ошибка 5b06611e,
+   * остаток класса ad682693): как `appearanceWrites`/`canvasWrites`,
+   * «Применить»/«Применить и закрыть» и «Отмена» дожидаются хвоста. Живёт на
+   * уровне диалога — пересборка раздела при переходе не теряет запись.
+   */
+  let wallpaperWrites: Promise<void> = Promise.resolve();
+  /** Идёт выбор/подготовка/запись картинки: кнопки применения ждут. */
+  let wallpaperBusy = false;
+  /**
+   * Картинка не подтверждена сервером (отказ загрузки/удаления или отката):
+   * отложенная запись — непринятое состояние, как `themePending`.
+   */
+  let wallpaperPending = false;
+  /** Текст последней ошибки записи картинки — для закреплённого футера. */
+  let wallpaperWriteError: string | null = null;
+
+  function trackWallpaperWrite(write: Promise<unknown>): Promise<unknown> {
+    const settled = write.then(
+      () => undefined,
+      () => undefined,
+    );
+    wallpaperWrites = Promise.all([wallpaperWrites, settled]).then(() => undefined);
+    return write;
+  }
+
+  async function waitWallpaperWrites(): Promise<void> {
+    for (;;) {
+      const tail = wallpaperWrites;
+      await tail;
+      if (tail === wallpaperWrites) return;
+    }
+  }
+
   type AppearancePart = 'theme' | 'mode';
 
   function trackAppearanceWrite(
@@ -725,16 +766,22 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
    * снимка.
    */
   function immediateDirty(): boolean {
-    // Отложенная запись темы/режима — непринятое состояние, даже если
-    // локальный выбор уже совпал со снимком (неудачный откат): кнопки
-    // применения активны, «Отмена» повторяет запись снимка на сервер.
-    if (themePending || modePending) return true;
+    // Отложенная запись темы/режима/языка/картинки — непринятое состояние,
+    // даже если локальный выбор уже совпал со снимком (неудачный откат):
+    // кнопки применения активны, причина — в закреплённом футере.
+    if (themePending || modePending || languagePending || wallpaperPending || wallpaperBusy) {
+      return true;
+    }
     if (store.state.uiTheme !== snapshot.theme) return true;
     if (store.state.theme !== snapshot.mode) return true;
     if (currentWallpaperSignature() !== wallpaperSignature(snapshot.wallpaper)) return true;
     if (
       canvasBackgroundStoredSignature(store.state.canvasBackground) !==
-      canvasBackgroundStoredSignature(snapshot.canvasBackground)
+        canvasBackgroundStoredSignature(snapshot.canvasBackground) ||
+      // Неудачный откат фона: store уже равен снимку, а на сервере осталось
+      // чужое значение — применять есть что, причина видна в футере (п.3).
+      canvasBackgroundStoredSignature(canvasConfirmedBackground) !==
+        canvasBackgroundStoredSignature(snapshot.canvasBackground)
     ) {
       return true;
     }
@@ -811,6 +858,7 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
     await waitAppearanceWrites();
     await waitLogsWrites();
     await waitCanvasWrites();
+    await waitWallpaperWrites();
     const tasks: Array<Promise<unknown>> = [];
     // Отложенная запись (в т.ч. после неудачного предыдущего отката, когда
     // локальный выбор уже совпал со снимком) — откат ещё раз пробует
@@ -820,6 +868,18 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
     }
     if (snapshot.mode !== store.state.theme || modePending) {
       tasks.push(restoreUiChoice('mode', changeUiMode(snapshot.mode)));
+    }
+    if (languagePending) {
+      // Язык применён локально, но сервер его не подтвердил: откат возвращает
+      // подтверждённое (снимковое) значение тем же путём, что тема/режим.
+      tasks.push(
+        changeAppLanguage(original.appLanguage).then((synced) => {
+          if (!synced && getAppLanguageState().support !== 'unsupported') {
+            throw new Error(t('settings.languageSyncDeferred'));
+          }
+          languagePending = false;
+        }),
+      );
     }
     if (
       canvasBackgroundStoredSignature(store.state.canvasBackground) !==
@@ -840,17 +900,24 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       );
     }
     if (currentWallpaperSignature() !== wallpaperSignature(snapshot.wallpaper)) {
-      if (snapshot.wallpaper.kind === 'none') {
-        tasks.push(removeWallpaper());
-      } else {
-        tasks.push(
-          uploadWallpaper({
-            data_base64: dataUrlBase64(snapshot.wallpaper.dataUrl),
-            mime_type: snapshot.wallpaper.mimeType,
-            meta: snapshot.wallpaper.meta,
-          }),
-        );
-      }
+      const restore =
+        snapshot.wallpaper.kind === 'none'
+          ? removeWallpaper()
+          : uploadWallpaper({
+              data_base64: dataUrlBase64(snapshot.wallpaper.dataUrl),
+              mime_type: snapshot.wallpaper.mimeType,
+              meta: snapshot.wallpaper.meta,
+            });
+      tasks.push(
+        trackWallpaperWrite(restore).catch((err: unknown) => {
+          // Ошибка отката картинки — отложенная запись: диалог не закрывается,
+          // «Применить» показывает причину, повторная «Отмена» повторит запись.
+          wallpaperPending = true;
+          wallpaperWriteError =
+            snapshot.wallpaper.kind === 'none' ? errText(err) : wallpaperUploadError(err);
+          throw err;
+        }),
+      );
     }
     if (
       snapshot.clientLogging !== null &&
@@ -871,6 +938,8 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
     // повторное «Не сохранять» не переигрывает уже выполненные шаги.
     logState.client = snapshot.clientLogging ?? logState.client;
     logState.server = snapshot.serverLogging ?? logState.server;
+    wallpaperPending = false;
+    wallpaperWriteError = null;
     snapshot = takeSnapshot();
     wallpaperTouched = false;
   }
@@ -1521,7 +1590,6 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
     // «Логирование» — ИСКЛЮЧЕНИЕ из draft-модели: картинка живёт на сервере и
     // применяется сразу. Ошибки — в закреплённом футере диалога (виден на
     // любом разделе).
-    let wallpaperBusy = false;
     const wallpaperPreview = el('img', 'settings-wallpaper-preview');
     wallpaperPreview.alt = t('settings.wallpaperPreviewAlt');
     const wallpaperHintNote = el('p', 'muted settings-canvas-image-hint');
@@ -1641,7 +1709,7 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
         return;
       }
       wallpaperBusy = true;
-      refreshWallpaperBlock();
+      refreshWallpaperSection?.();
       try {
         const prepared = await prepareWallpaper({
           data_url: picked.dataUrl,
@@ -1652,19 +1720,28 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
           errorLine.show(wallpaperPrepareError(prepared.message));
           return;
         }
-        await uploadWallpaper({
-          data_base64: prepared.prepared.data_base64,
-          mime_type: prepared.prepared.mime_type,
-          meta: prepared.prepared.meta,
-        });
+        await trackWallpaperWrite(
+          uploadWallpaper({
+            data_base64: prepared.prepared.data_base64,
+            mime_type: prepared.prepared.mime_type,
+            meta: prepared.prepared.meta,
+          }),
+        );
         // Снимок «принятого» состояния не должен подхватить эту картинку:
         // иначе «Отмена» не вернёт прежнюю.
         wallpaperTouched = true;
+        wallpaperPending = false;
+        wallpaperWriteError = null;
       } catch (err) {
-        errorLine.show(wallpaperUploadError(err));
+        const text = wallpaperUploadError(err);
+        errorLine.show(text);
+        // Запись не подтверждена сервером — отложенное состояние: снимок не
+        // двигаем, «Применить»/«Применить и закрыть» не закрывают диалог молча.
+        wallpaperPending = true;
+        wallpaperWriteError = text;
       } finally {
         wallpaperBusy = false;
-        refreshWallpaperBlock();
+        refreshWallpaperSection?.();
       }
     }
 
@@ -1673,15 +1750,20 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       if (wallpaperBusy) return;
       errorLine.clear();
       wallpaperBusy = true;
-      refreshWallpaperBlock();
+      refreshWallpaperSection?.();
       try {
-        await removeWallpaper();
+        await trackWallpaperWrite(removeWallpaper());
         wallpaperTouched = true;
+        wallpaperPending = false;
+        wallpaperWriteError = null;
       } catch (err) {
-        errorLine.show(errText(err));
+        const text = errText(err);
+        errorLine.show(text);
+        wallpaperPending = true;
+        wallpaperWriteError = text;
       } finally {
         wallpaperBusy = false;
-        refreshWallpaperBlock();
+        refreshWallpaperSection?.();
       }
     }
 
@@ -1844,11 +1926,18 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
     // сохранить — выбор применён локально как кэш, синхронизация отложена
     // (сценарий faba9ff4). Старый сервер — локальный выбор, как раньше.
     if (isLanguageApiSupported()) {
-      if (draft.appLanguage !== original.appLanguage) {
+      if (draft.appLanguage !== original.appLanguage || languagePending) {
         tasks.push(
           (async () => {
             const synced = await changeAppLanguage(draft.appLanguage);
-            if (!synced) notice(t('settings.languageSyncDeferred'), 'error');
+            if (!synced && getAppLanguageState().support !== 'unsupported') {
+              // Не подтвердилось сервером: снимок и подтверждённое состояние
+              // не двигаются, диалог не закрывается, причина — в закреплённом
+              // футере; локальный выбор уже применён и закэширован модулем.
+              languagePending = true;
+              throw new Error(t('settings.languageSyncDeferred'));
+            }
+            languagePending = false;
           })(),
         );
       }
@@ -1913,6 +2002,7 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       await waitAppearanceWrites();
       await waitLogsWrites();
       await waitCanvasWrites();
+      await waitWallpaperWrites();
       if (themePending || modePending) {
         // Выбор темы/режима не сохранён на сервере (ошибка записи или офлайн;
         // признак — на поле, успех другого поля его не сбрасывает): как и
@@ -1922,6 +2012,14 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
         // снимку, а сервер — нет): «Применить» не закрывает диалог молча с
         // расхождением на сервере.
         errorLine.show(t('settings.uiThemeSyncDeferred'));
+        return;
+      }
+      if (wallpaperPending) {
+        // Загрузка/удаление картинки не подтверждены сервером (ошибка/офлайн)
+        // или не удался откат к снимку: как и отложенная тема, не становится
+        // принятым — снимок не двигаем, диалог не закрываем, причина остаётся
+        // в закреплённом футере.
+        errorLine.show(wallpaperWriteError ?? t('settings.wallpaperRestoreFailed'));
         return;
       }
       if (canvasWriteError !== null) {
@@ -1947,8 +2045,9 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       errorLine.clear();
       // Черновик разделов уходит на сервер только при реальных правках:
       // мгновенные настройки («Оформление», «Логирование») уже применены, и
-      // «Применить» для них — фиксация снимка.
-      if (isDirtyDraft(draft, original)) await applyDiff();
+      // «Применить» для них — фиксация снимка. Отложенная запись языка —
+      // повод повторить запись, даже если черновик уже совпал с original.
+      if (isDirtyDraft(draft, original) || languagePending) await applyDiff();
       // Resync from the store: empty display_name normalises to null, etc.
       draft = readInitialDraft();
       original.displayName = draft.displayName;

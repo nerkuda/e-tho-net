@@ -88,6 +88,7 @@ function pressEscape(): void {
 }
 
 type WallpaperState = import('../src/main/ipc/contract.js').WallpaperState;
+type PickImageResult = import('../src/main/ipc/contract.js').PickImageResult;
 
 /** «Серверное» состояние, которое помнит мок: откат виден по нему. */
 interface FakeServer {
@@ -95,10 +96,30 @@ interface FakeServer {
   uiTheme: string;
   /** Режим интерфейса (`ui_mode`): `light` / `dark`. */
   uiMode: string;
+  /** Язык приложения в профиле пользователя (`app_language`). */
+  appLanguage: string | null;
+  /** Язык сети (эффективный при наследовании). */
+  networkLanguage: string;
+  /** Отказ `GET /users/me/language-settings`. */
+  failLanguageRead?: Error;
+  /** Отказ записи языка приложения (`PUT /users/me/settings/app_language`). */
+  failAppLanguage?: Error;
+  /** Управляемая запись языка приложения: держит ответ до `release`. */
+  gateAppLanguage?: Gate;
   clientLogging: boolean;
   serverLogging: boolean;
   admin: boolean;
   wallpaper: WallpaperState;
+  /** Отказ загрузки картинки на сервер. */
+  failWallpaperUpload?: Error;
+  /** Отказ удаления картинки на сервере. */
+  failWallpaperRemove?: Error;
+  /** Управляемая загрузка картинки: держит ответ до `release` теста. */
+  gateWallpaperUpload?: Gate;
+  /** Управляемое удаление картинки: держит ответ до `release` теста. */
+  gateWallpaperRemove?: Gate;
+  /** Результат системного выбора картинки (по умолчанию — годная картинка). */
+  pickResult?: PickImageResult;
   /** Фон карты мыслей (`canvas_background`) активной сети. */
   canvasBackground: StoredCanvasBackground;
   /** Управляемая запись тумблера сервера: держит ответ до `release` теста. */
@@ -168,13 +189,15 @@ interface Harness {
 
 /** Монтирует диалог настроек на нужном разделе с моком `window.etn`. */
 async function openDialog(
-  section: 'appearance' | 'logs',
+  section: 'appearance' | 'logs' | 'client',
   initial: Partial<FakeServer> = {},
 ): Promise<Harness> {
   installShim();
   const server: FakeServer = {
     uiTheme: 'current',
     uiMode: 'dark',
+    appLanguage: null,
+    networkLanguage: 'ru',
     clientLogging: false,
     serverLogging: false,
     admin: false,
@@ -205,17 +228,28 @@ async function openDialog(
           mime_type: input.mime_type,
           meta: input.meta,
         });
+        if (server.gateWallpaperUpload !== undefined) await server.gateWallpaperUpload.promise;
+        if (server.failWallpaperUpload !== undefined) throw server.failWallpaperUpload;
         server.wallpaper = okWallpaper(input.data_base64, `h-${input.data_base64}`);
         return server.wallpaper;
       },
       removeWallpaper: async () => {
         calls.removes += 1;
+        if (server.gateWallpaperRemove !== undefined) await server.gateWallpaperRemove.promise;
+        if (server.failWallpaperRemove !== undefined) throw server.failWallpaperRemove;
         server.wallpaper = { status: 'none' };
         return server.wallpaper;
       },
       setSetting: async (key: string, value: unknown) => {
         const callIndex = calls.settingWrites.length;
         calls.settingWrites.push({ key, value });
+        if (key === USER_SETTING_KEY.APP_LANGUAGE) {
+          if (server.gateAppLanguage !== undefined) await server.gateAppLanguage.promise;
+          if (server.failAppLanguage !== undefined) throw server.failAppLanguage;
+          server.appLanguage =
+            typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+          return;
+        }
         if (key === USER_SETTING_KEY.UI_THEME || key === USER_SETTING_KEY.UI_MODE) {
           if (server.gateSetting !== undefined) await server.gateSetting.promise;
           const gate = server.gateSettingsByCall?.[callIndex];
@@ -227,6 +261,21 @@ async function openDialog(
         }
         if (key === USER_SETTING_KEY.UI_THEME) server.uiTheme = String(value);
         if (key === USER_SETTING_KEY.UI_MODE) server.uiMode = String(value);
+      },
+      getLanguageSettings: async () => {
+        if (server.failLanguageRead !== undefined) throw server.failLanguageRead;
+        return {
+          language: server.appLanguage,
+          networks: [
+            {
+              network_id: 'n1',
+              language: server.appLanguage ?? server.networkLanguage,
+              source: server.appLanguage !== null ? 'user' : 'server',
+              stored_language: null,
+              can_edit: true,
+            },
+          ],
+        };
       },
       update: async () => {
         throw new Error('PATCH профиля в этом тесте не ожидается');
@@ -273,6 +322,14 @@ async function openDialog(
         return { enabled, logDir: '/logs', retentionDays: 30, files: [] };
       },
       setWindowBackground: async () => undefined,
+      pickImage: async () =>
+        server.pickResult ?? {
+          status: 'ok',
+          dataUrl: 'data:image/png;base64,AAAA',
+          name: 'wallpaper.png',
+          mime: 'image/png',
+          size: 4,
+        },
     },
   };
 
@@ -307,6 +364,21 @@ async function openDialog(
   // pending-частей и очереди записей, иначе состояния тестов складываются.
   const uiTheme = await import('../src/renderer/lib/ui-theme.js');
   uiTheme.uiThemeInternals.reset();
+
+  // Язык приложения — модульное состояние рендерера и текущий язык словаря:
+  // сброс к «сервер поддерживает, профиль наследует», интерфейс — ru.
+  const appLanguage = await import('../src/renderer/lib/app-language.js');
+  appLanguage.appLanguageInternals.reset();
+  appLanguage.appLanguageInternals.setState({
+    support: 'supported',
+    language: server.appLanguage,
+    effective: {
+      language: server.appLanguage ?? server.networkLanguage,
+      source: server.appLanguage !== null ? 'user' : 'server',
+    },
+  });
+  const { applyLang } = await import('../src/renderer/lib/lang.js');
+  applyLang('ru');
 
   const { showSettingsDialog } = await import('../src/renderer/screens/settings.js');
   showSettingsDialog(section);
@@ -1694,6 +1766,540 @@ describe('настройки: фон карты мыслей — вариант,
       value: snapshot,
     });
     assert.deepEqual(server.canvasBackground, { status: 'ok', value: snapshot });
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'после успешного отката диалог закрыт',
+    );
+  });
+
+  it('после неудачного отката фона причина блокировки видна: кнопки применения активны', async () => {
+    const snapshot: CanvasBackgroundSetting = {
+      variant: 'color',
+      top: '#111111',
+      middle: '#222222',
+      bottom: '#333333',
+      angle: 0,
+    };
+    const failure = new Error('Сервер недоступен.');
+    const { backdrop, server, store } = await openDialog('appearance', {
+      canvasBackground: { status: 'ok', value: snapshot },
+    });
+    const slider = angleSlider(backdrop);
+    slider.value = '30';
+    slider.fire('change');
+    await flush();
+    assert.deepEqual(server.canvasBackground, {
+      status: 'ok',
+      value: { ...snapshot, angle: 30 },
+    });
+
+    // Откат не доезжает: локально store уже равен снимку, на сервере — угол 30.
+    server.failCanvasWrite = failure;
+    footerButton(backdrop, 'Отмена').click();
+    for (let i = 0; i < 8; i++) await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'неудачный откат не закрывает диалог',
+    );
+    assert.equal(footerError(backdrop), failure.message, 'ошибка отката видна в футере');
+    assert.deepEqual(store.state.canvasBackground, { status: 'ok', value: snapshot });
+    assert.equal(
+      footerButton(backdrop, 'Применить').disabled,
+      false,
+      'подтверждённое сервером значение расходится со снимком — применять есть что',
+    );
+    assert.equal(
+      footerButton(backdrop, 'Применить и закрыть').disabled,
+      false,
+      '«Применить и закрыть» тоже доступна (видимая причина — ошибка в футере)',
+    );
+
+    // «Применить и закрыть» не закрывает диалог молча с расхождением на сервере.
+    footerButton(backdrop, 'Применить и закрыть').click();
+    for (let i = 0; i < 6; i++) await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'диалог открыт: на сервере осталось расхождение со снимком',
+    );
+    assert.equal(footerError(backdrop), failure.message, 'причина — в закреплённом футере');
+    assert.equal(server.canvasBackground.status === 'ok' && server.canvasBackground.value.angle, 30);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Фоновая картинка и язык приложения: остаток класса ad682693 (ошибка 5b06611e)
+// ---------------------------------------------------------------------------
+
+/** Кнопка внутри активного раздела диалога по точной подписи. */
+function sectionButton(backdrop: ShimElement, label: string): ShimElement {
+  const btn = section(backdrop)
+    .querySelectorAll('button')
+    .find((b) => (b.textContent ?? '').trim() === label);
+  assert.ok(btn !== undefined, `кнопка раздела «${label}» найдена`);
+  return btn!;
+}
+
+/** Радиокнопки «Язык приложения» в разделе «Клиент». */
+function appLanguageRadios(backdrop: ShimElement): ShimElement[] {
+  return section(backdrop)
+    .querySelectorAll('input')
+    .filter((n) => n.type === 'radio' && n.name === 'settings-app-lang');
+}
+
+/**
+ * Фейковый браузерный пайплайн подготовки картинки: `Image.decode` и канва
+ * без DOM. Возвращает годный data-URL малого размера, чтобы `pickWallpaper`
+ * дошёл до `uploadWallpaper` и его серверного отказа.
+ */
+function installFakeWallpaperPipeline(): void {
+  (globalThis as any).Image = class {
+    naturalWidth = 64;
+    naturalHeight = 36;
+    src = '';
+    async decode(): Promise<void> {
+      return undefined;
+    }
+  };
+  const doc = (globalThis as any).document;
+  const createElement = doc.createElement;
+  doc.createElement = (tag: string) => {
+    if (tag !== 'canvas') return createElement(tag);
+    return {
+      width: 64,
+      height: 36,
+      getContext: () => ({
+        drawImage: () => undefined,
+        getImageData: (w: number, h: number) => ({
+          data: new Uint8ClampedArray(Math.max(1, w * h * 4)).fill(255),
+        }),
+        createImageData: (w: number, h: number) => ({
+          data: new Uint8ClampedArray(Math.max(1, w * h * 4)),
+        }),
+        putImageData: () => undefined,
+      }),
+      toDataURL: (mime: string) => `data:${mime};base64,AAAA`,
+    };
+  };
+}
+
+describe('настройки: картинка фона и язык приложения — отказ записи (5b06611e)', () => {
+  it('отказ загрузки картинки: «Применить и закрыть» ждёт запись, не закрывает диалог и показывает ошибку', async () => {
+    const { errText } = await import('../src/renderer/lib/dom.js');
+    const failure = new Error('Сервер отверг картинку.');
+    const gate = makeGate();
+    const { backdrop, calls, server } = await openDialog('appearance', {
+      gateWallpaperUpload: gate,
+      failWallpaperUpload: failure,
+    });
+    installFakeWallpaperPipeline();
+    sectionButton(backdrop, 'Загрузить…').click();
+    await flush();
+    assert.equal(calls.uploads.length, 1, 'запись картинки в полёте');
+    assert.equal(
+      footerButton(backdrop, 'Применить и закрыть').disabled,
+      false,
+      'идущая запись картинки — непринятое состояние, кнопка доступна',
+    );
+
+    footerButton(backdrop, 'Применить и закрыть').click();
+    await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      '«Применить и закрыть» ждёт завершения записи картинки',
+    );
+
+    gate.release();
+    for (let i = 0; i < 8; i++) await flush();
+
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'отказ загрузки не закрывает диалог',
+    );
+    assert.equal(footerError(backdrop), errText(failure), 'отказ виден в закреплённом футере');
+    assert.equal(server.wallpaper.status, 'none', 'на сервере картинки нет');
+    assert.equal(
+      footerButton(backdrop, 'Применить').disabled,
+      false,
+      'отложенная запись — снимок не зафиксирован',
+    );
+    assert.equal(footerButton(backdrop, 'Применить и закрыть').disabled, false);
+
+    // Строка ошибки переживает смену раздела и возврат обратно.
+    const nav = backdrop.findAll('settings-nav-item');
+    nav.find((b) => (b.textContent ?? '').trim() === 'Пользователь')!.click();
+    await flush();
+    assert.equal(footerError(backdrop), errText(failure), 'смена раздела не стирает ошибку');
+    nav.find((b) => (b.textContent ?? '').trim() === 'Оформление')!.click();
+    await flush();
+    assert.equal(footerError(backdrop), errText(failure), 'возврат в раздел не стирает ошибку');
+
+    // Повторное «Применить и закрыть» держит диалог с причиной.
+    footerButton(backdrop, 'Применить и закрыть').click();
+    await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'причина отказа не даёт закрыть диалог успехом',
+    );
+    assert.equal(footerError(backdrop), errText(failure));
+    assert.equal(calls.uploads.length, 1, 'без смены значения лишней записи нет');
+
+    // «Отмена»: подтверждённое сервером состояние равно снимку — лишней записи нет.
+    footerButton(backdrop, 'Отмена').click();
+    for (let i = 0; i < 8; i++) await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      '«Отмена» закрывает диалог',
+    );
+    assert.equal(calls.uploads.length, 1, 'откат не перезагружал картинку');
+    assert.equal(calls.removes, 0, 'откат не удалял картинку');
+  });
+
+  it('отказ удаления картинки: ошибка в футере, «Применить и закрыть» не закрывает диалог', async () => {
+    const { errText } = await import('../src/renderer/lib/dom.js');
+    const failure = new Error('Сервер не удалил картинку.');
+    const { backdrop, calls, server } = await openDialog('appearance', {
+      wallpaper: okWallpaper('AAA', 'h-AAA'),
+      failWallpaperRemove: failure,
+    });
+    sectionButton(backdrop, 'Убрать картинку').click();
+    await flush();
+
+    assert.equal(calls.removes, 1, 'попытка удаления была');
+    assert.equal(footerError(backdrop), errText(failure), 'отказ виден в футере');
+    assert.equal(server.wallpaper.status, 'ok', 'картинка на сервере осталась');
+    assert.equal(wallpaperPreview(backdrop).hidden, false, 'превью на месте');
+    assert.equal(
+      footerButton(backdrop, 'Применить и закрыть').disabled,
+      false,
+      'отложенная запись — применять есть что',
+    );
+
+    footerButton(backdrop, 'Применить и закрыть').click();
+    await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'отказ удаления не закрывает диалог',
+    );
+    assert.equal(footerError(backdrop), errText(failure), 'ошибка осталась в футере');
+    assert.equal(server.wallpaper.status, 'ok');
+
+    footerButton(backdrop, 'Отмена').click();
+    for (let i = 0; i < 8; i++) await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      '«Отмена» закрывает диалог (подтверждённое состояние равно снимку)',
+    );
+    assert.equal(calls.removes, 1, 'повторного удаления нет');
+    assert.equal(calls.uploads.length, 0, 'лишней загрузки нет');
+  });
+
+  it('«Применить и закрыть» ждёт успешную запись картинки и закрывает диалог после ответа', async () => {
+    const gate = makeGate();
+    const { backdrop, calls, server } = await openDialog('appearance', {
+      wallpaper: okWallpaper('AAA', 'h-AAA'),
+      gateWallpaperRemove: gate,
+    });
+    sectionButton(backdrop, 'Убрать картинку').click();
+    await flush();
+    assert.equal(calls.removes, 1, 'запись в полёте');
+    assert.equal(footerButton(backdrop, 'Применить и закрыть').disabled, false);
+
+    footerButton(backdrop, 'Применить и закрыть').click();
+    await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'диалог открыт, пока запись картинки в полёте',
+    );
+
+    gate.release();
+    for (let i = 0; i < 10; i++) await flush();
+    assert.equal(server.wallpaper.status, 'none', 'картинка удалена на сервере');
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'после успешной записи диалог закрыт',
+    );
+    assert.equal(calls.removes, 1, 'повторной записи нет');
+  });
+
+  it('отказ отката картинки: диалог открыт, «Применить и закрыть» не закрывает, повторная «Отмена» доносит снимок', async () => {
+    const { errText } = await import('../src/renderer/lib/dom.js');
+    const failure = new Error('Сервер недоступен для картинки.');
+    const { backdrop, calls, server } = await openDialog('appearance', {
+      wallpaper: okWallpaper('AAA', 'h-AAA'),
+    });
+    sectionButton(backdrop, 'Убрать картинку').click();
+    await flush();
+    assert.equal(calls.removes, 1, 'удаление прошло');
+    assert.equal(server.wallpaper.status, 'none');
+
+    // Сервер пропал: откат-загрузка прежних байтов не доезжает.
+    server.failWallpaperUpload = failure;
+    footerButton(backdrop, 'Отмена').click();
+    for (let i = 0; i < 8; i++) await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'неудачный откат картинки не закрывает диалог',
+    );
+    assert.equal(footerError(backdrop), errText(failure), 'ошибка отката видна в футере');
+    assert.equal(calls.uploads.length, 1, 'откат попытался вернуть прежние байты');
+    assert.equal(calls.uploads[0]?.data_base64, 'AAA');
+    assert.equal(server.wallpaper.status, 'none', 'на сервере картинки всё ещё нет');
+
+    footerButton(backdrop, 'Применить и закрыть').click();
+    await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'после неудачного отката «Применить и закрыть» не закрывает диалог молча',
+    );
+    assert.equal(footerError(backdrop), errText(failure), 'причина — в футере');
+
+    // Сервер вернулся: повторная «Отмена» доносит снимок и закрывает диалог.
+    server.failWallpaperUpload = undefined;
+    footerButton(backdrop, 'Отмена').click();
+    for (let i = 0; i < 10; i++) await flush();
+    assert.equal(calls.uploads.length, 2, 'повторный откат загрузил прежнюю картинку');
+    assert.equal(calls.uploads[1]?.data_base64, 'AAA');
+    const restoredWallpaper = server.wallpaper as { status: string; content_hash?: string };
+    assert.equal(
+      restoredWallpaper.status === 'ok' ? restoredWallpaper.content_hash : null,
+      'h-AAA',
+      'на сервере снова прежняя картинка',
+    );
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'после успешного отката диалог закрыт',
+    );
+  });
+
+  it('отказ смены языка приложения: ошибка в футере, снимок и подтверждённое состояние не двигаются, диалог открыт', async () => {
+    const { t } = await import('../src/renderer/lib/i18n.js');
+    const appLanguage = await import('../src/renderer/lib/app-language.js');
+    const failure = new Error('Сервер недоступен для языка.');
+    const { backdrop, calls, server } = await openDialog('client', {
+      failAppLanguage: failure,
+    });
+    const english = appLanguageRadios(backdrop).find((r) => r.value === 'en');
+    assert.ok(english !== undefined, 'радиокнопка английского языка на месте');
+    english!.checked = true;
+    english!.fire('change');
+    await flush();
+    assert.equal(
+      footerButton(backdrop, t('actions.applyClose')).disabled,
+      false,
+      'выбор языка — непринятое изменение',
+    );
+
+    footerButton(backdrop, t('actions.applyClose')).click();
+    for (let i = 0; i < 8; i++) await flush();
+
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'отказ смены языка не закрывает диалог',
+    );
+    assert.equal(
+      footerError(backdrop),
+      t('settings.languageSyncDeferred'),
+      'ошибка смены языка видна в закреплённом футере',
+    );
+    assert.equal(server.appLanguage, null, 'профиль на сервере не изменился');
+    assert.equal(
+      appLanguage.getAppLanguageState().language,
+      null,
+      'подтверждённое сервером состояние не сдвинулось',
+    );
+    assert.deepEqual(
+      calls.settingWrites.filter((w) => w.key === USER_SETTING_KEY.APP_LANGUAGE),
+      [{ key: USER_SETTING_KEY.APP_LANGUAGE, value: 'en' }],
+      'попытка записи в профиль была одна',
+    );
+    assert.equal(
+      footerButton(backdrop, t('actions.applyClose')).disabled,
+      false,
+      'снимок не зафиксирован — применять всё ещё есть что',
+    );
+
+    // Сервер вернулся: повторное «Применить и закрыть» записывает язык и закрывает.
+    server.failAppLanguage = undefined;
+    footerButton(backdrop, t('actions.applyClose')).click();
+    for (let i = 0; i < 8; i++) await flush();
+    assert.equal(server.appLanguage, 'en', 'язык доехал до сервера');
+    assert.equal(appLanguage.getAppLanguageState().language, 'en');
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'после успешной записи диалог закрыт',
+    );
+  });
+
+  it('язык: запись прошла, но подтверждение не прочитано — подтверждённое состояние не двигается, диалог открыт', async () => {
+    const { t } = await import('../src/renderer/lib/i18n.js');
+    const appLanguage = await import('../src/renderer/lib/app-language.js');
+    const failure = new Error('Чтение настроек языка не прошло.');
+    const { backdrop, server } = await openDialog('client', {
+      failLanguageRead: failure,
+    });
+    const english = appLanguageRadios(backdrop).find((r) => r.value === 'en');
+    assert.ok(english !== undefined, 'радиокнопка английского языка на месте');
+    english!.checked = true;
+    english!.fire('change');
+    await flush();
+
+    footerButton(backdrop, t('actions.applyClose')).click();
+    for (let i = 0; i < 8; i++) await flush();
+
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'неподтверждённая смена языка не закрывает диалог',
+    );
+    assert.equal(
+      footerError(backdrop),
+      t('settings.languageSyncDeferred'),
+      'причина — в закреплённом футере',
+    );
+    assert.equal(server.appLanguage, 'en', 'PUT в профиль прошёл');
+    assert.equal(
+      appLanguage.getAppLanguageState().language,
+      null,
+      'подтверждённое состояние (прочитанное с сервера) не сдвинулось',
+    );
+
+    server.failLanguageRead = undefined;
+    footerButton(backdrop, t('actions.applyClose')).click();
+    for (let i = 0; i < 8; i++) await flush();
+    assert.equal(appLanguage.getAppLanguageState().language, 'en', 'язык подтверждён');
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'после подтверждения диалог закрыт',
+    );
+  });
+
+  it('отказ смены языка: выбор возвращён к исходному — «Применить и закрыть» восстанавливает язык сервера', async () => {
+    const { t } = await import('../src/renderer/lib/i18n.js');
+    const appLanguage = await import('../src/renderer/lib/app-language.js');
+    const failure = new Error('Сервер недоступен для языка.');
+    const { backdrop, server } = await openDialog('client', {
+      failAppLanguage: failure,
+    });
+    const english = appLanguageRadios(backdrop).find((r) => r.value === 'en');
+    assert.ok(english !== undefined, 'радиокнопка английского языка на месте');
+    english!.checked = true;
+    english!.fire('change');
+    await flush();
+    footerButton(backdrop, t('actions.applyClose')).click();
+    for (let i = 0; i < 8; i++) await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'отказ смены языка не закрывает диалог',
+    );
+
+    const inherit = appLanguageRadios(backdrop).find((r) => r.value === '');
+    assert.ok(inherit !== undefined, 'радиокнопка «использовать язык сетей» на месте');
+    inherit!.checked = true;
+    inherit!.fire('change');
+    await flush();
+    server.failAppLanguage = undefined;
+    footerButton(backdrop, t('actions.applyClose')).click();
+    for (let i = 0; i < 10; i++) await flush();
+
+    assert.equal(server.appLanguage, null, 'в профиле снова наследование');
+    assert.equal(appLanguage.getAppLanguageState().language, null);
+    assert.equal(
+      (globalThis as any).document.documentElement.lang,
+      'ru',
+      'интерфейс вернулся к эффективному языку сети',
+    );
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'после успешного подтверждения диалог закрыт',
+    );
+  });
+
+  it('отказ смены языка: «Отмена» при недоступном сервере держит диалог, повтор после восстановления возвращает подтверждённый язык', async () => {
+    const { t } = await import('../src/renderer/lib/i18n.js');
+    const appLanguage = await import('../src/renderer/lib/app-language.js');
+    const failure = new Error('Сервер недоступен для языка.');
+    const { backdrop, server } = await openDialog('client', {
+      failAppLanguage: failure,
+    });
+    const english = appLanguageRadios(backdrop).find((r) => r.value === 'en');
+    assert.ok(english !== undefined, 'радиокнопка английского языка на месте');
+    english!.checked = true;
+    english!.fire('change');
+    await flush();
+    footerButton(backdrop, t('actions.applyClose')).click();
+    for (let i = 0; i < 8; i++) await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'отказ смены языка не закрывает диалог',
+    );
+
+    footerButton(backdrop, t('actions.cancel')).click();
+    for (let i = 0; i < 8; i++) await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'неудачный откат языка не закрывает диалог',
+    );
+    assert.equal(footerError(backdrop), t('settings.languageSyncDeferred'));
+
+    server.failAppLanguage = undefined;
+    footerButton(backdrop, t('actions.cancel')).click();
+    for (let i = 0; i < 10; i++) await flush();
+    assert.equal(server.appLanguage, null, 'профиль не изменился');
+    assert.equal(appLanguage.getAppLanguageState().language, null);
+    assert.equal(
+      (globalThis as any).document.documentElement.lang,
+      'ru',
+      'интерфейс вернулся к эффективному языку сети',
+    );
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'после успешного отката диалог закрыт',
+    );
+  });
+
+  it('«Отмена» во время загрузки картинки ждёт запись и откатывает её', async () => {
+    const gate = makeGate();
+    const { backdrop, calls, server } = await openDialog('appearance', {
+      gateWallpaperUpload: gate,
+    });
+    installFakeWallpaperPipeline();
+    sectionButton(backdrop, 'Загрузить…').click();
+    await flush();
+    assert.equal(calls.uploads.length, 1, 'запись картинки в полёте');
+    footerButton(backdrop, 'Отмена').click();
+    await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      '«Отмена» ждёт завершения записи картинки',
+    );
+
+    gate.release();
+    for (let i = 0; i < 10; i++) await flush();
+    assert.equal(server.wallpaper.status, 'none', 'загрузка откачена удалением');
+    assert.equal(calls.removes, 1, 'откат удалил загруженную картинку');
     assert.equal(
       (globalThis as any).document.body.findAll('dialog-backdrop').length,
       0,
