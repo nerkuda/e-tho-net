@@ -58,6 +58,7 @@ import { wallpaperUploadError } from '../src/renderer/lib/wallpaper-errors.js';
 const CTX: IpcCallContext = { signal: new AbortController().signal };
 const LANGS = ['ru', 'en', 'zh'] as const;
 const CYRILLIC_RE = /[\u0400-\u04FF]/;
+const CJK_RE = /[\u3400-\u4DBF\u4E00-\u9FFF]/;
 const RELEASE_PAGE = 'https://github.com/nerkuda/e-tho-net/releases/tag/v0.17.4';
 
 afterEach(() => {
@@ -73,7 +74,31 @@ function assertLocalized(lang: (typeof LANGS)[number], text: string, label: stri
       `${label} (${lang}): кириллица в пользовательском тексте: «${text}»`,
     );
   }
+  if (lang === 'en') {
+    assert.equal(
+      CJK_RE.test(text),
+      false,
+      `${label} (en): иероглифы CJK в английском тексте: «${text}»`,
+    );
+  }
+  if (lang === 'zh') {
+    assert.ok(
+      CJK_RE.test(text),
+      `${label} (zh): нет иероглифов CJK в китайском тексте (похоже на непереведённый текст): «${text}»`,
+    );
+  }
 }
+
+describe('самопроверка assertLocalized: язык текста различается', () => {
+  it('zh требует CJK и отвергает английский; en отвергает кириллицу и CJK', () => {
+    assert.doesNotThrow(() => assertLocalized('zh', '无法打开链接', 'zh-ok'));
+    assert.throws(() => assertLocalized('zh', 'Cannot open link', 'zh-en'), /нет иероглифов CJK/);
+    assert.throws(() => assertLocalized('zh', 'Нет иероглифов', 'zh-ru'), /кириллица/);
+    assert.doesNotThrow(() => assertLocalized('en', 'Cannot open link', 'en-ok'));
+    assert.throws(() => assertLocalized('en', 'Нет текста', 'en-ru'), /кириллица/);
+    assert.throws(() => assertLocalized('en', '无法打开链接', 'en-zh'), /иероглифы CJK/);
+  });
+});
 
 function makeHandlers(deps: Partial<HandlerDeps>): ReturnType<typeof createHandlers> {
   return createHandlers({
