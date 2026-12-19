@@ -18,6 +18,7 @@ import {
   EtnError,
   FILTER_AST_GROUP_OPS,
   FILTER_AST_HIERARCHY_MODES,
+  FILTER_AST_HIERARCHY_OPERANDS,
   FILTER_AST_OPERATORS,
   FILTER_AST_VERSION,
   FILTER_LINK_EDGE_STATES,
@@ -66,16 +67,14 @@ const SUBQUERY_OPERATORS = ['in', 'not_in', 'all_in'] as const;
  * Операнды, у которых иерархический обход исполним (требование ad129d4c, ADR
  * 421dc47d): «Мысль», «Родители», «Потомки», свойство-связь, а также «Цели»
  * хроники и «Владельцы» вложений. Режим `link_types` на прочих операндах
- * молча игнорировался бы — поэтому отвергается формой.
+ * молча игнорировался бы — поэтому отвергается формой. Единый источник
+ * состава — `FILTER_AST_HIERARCHY_OPERANDS` из `@etn/shared` (та же точка
+ * правды у клиентского `filterAstHierarchyModeApplies`); локальной копии нет
+ * (задача a4a7f137).
  */
-const HIERARCHY_MODE_OPERANDS: ReadonlySet<FilterAstEntity['kind']> = new Set([
-  'id',
-  'parents',
-  'children',
-  'property',
-  'targets',
-  'owner',
-]);
+const HIERARCHY_MODE_OPERANDS: ReadonlySet<FilterAstEntity['kind']> = new Set(
+  FILTER_AST_HIERARCHY_OPERANDS,
+);
 
 /** Операторы, исполняющие иерархический обход. */
 const HIERARCHY_LEAF_OPERATORS: ReadonlySet<FilterAstOperator> = new Set([

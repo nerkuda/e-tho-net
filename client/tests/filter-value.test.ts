@@ -25,7 +25,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it } from 'node:test';
 
-import type { LinkType, NetworkProperty } from '@etn/shared';
+import { FILTER_AST_HIERARCHY_OPERANDS, type LinkType, type NetworkProperty } from '@etn/shared';
 
 import { ShimElement } from './dom-shim.js';
 import { dispatchKeyEvent } from '../src/renderer/lib/keymap.js';
@@ -489,14 +489,15 @@ describe('ячейка значения: сборка виджета и прав
     );
   });
 
-  it('режим «в иерархии» применим там же, где серверный HIERARCHY_MODE_OPERANDS (98d81a46)', () => {
+  it('режим «в иерархии» применим по единому набору FILTER_AST_HIERARCHY_OPERANDS (98d81a46, a4a7f137)', () => {
     const applicable = (entity: any, operator: any = 'in_hierarchy', registry = REGISTRY): boolean =>
       mod.filterHierarchyModeApplicable(leaf(entity, operator), {
         registry,
         linkTypes: LINK_TYPES,
         thoughtTypes: [],
       } as any);
-    for (const kind of ['id', 'parents', 'children', 'targets', 'owner'] as const) {
+    for (const kind of FILTER_AST_HIERARCHY_OPERANDS) {
+      if (kind === 'property') continue;
       assert.equal(applicable({ kind }), true, `${kind}: режим выбирается`);
       assert.equal(applicable({ kind }, 'not_in_hierarchy'), true, `${kind}: «не в иерархии» тоже`);
     }
