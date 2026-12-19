@@ -38,7 +38,7 @@ import {
 } from './helpers.js';
 import { parseRest, RestImportCommit, RestImportPreview } from '../contracts.js';
 import { importFromEtnx, previewFromEtnx } from '../domain/import-service.js';
-import { getThought, getThoughtOrThrow } from '../domain/thought-service.js';
+import { getThought } from '../domain/thought-service.js';
 import { getLink } from '../domain/link-service.js';
 import { getComment } from '../domain/comment-service.js';
 
@@ -102,10 +102,8 @@ export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
         const archiveB64 = input.archive_b64 as string;
         const parentThoughtId = input.parent_thought_id as string;
 
-        // Validate parent up-front so the import transaction does not have to
-        // roll back half-way through. Errors here surface as 4xx instead of 5xx.
-        getThoughtOrThrow(ndb, parentThoughtId);
-
+        // Существование родителя проверяет домен (`applyManifest` до
+        // транзакции) — одна проверка для REST и MCP (ошибка ab854c72).
         const buf = decodeArchive(archiveB64, request.id);
         const actorUserId = request.auth!.user.id;
         const slices = input.etnx as Parameters<typeof importFromEtnx>[2]['slices'] | undefined;

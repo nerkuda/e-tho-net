@@ -88,7 +88,7 @@ import {
 import { ensureLinkPropertyForLinkType } from './property-service.js';
 import { restoreHomeThought } from './network-home-service.js';
 import { queueTaskReparse } from './task-projection.js';
-import { normalizeTitle } from './thought-service.js';
+import { getThoughtOrThrow, normalizeTitle } from './thought-service.js';
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -2994,6 +2994,11 @@ export function applyManifest(
     logger.info({ ...summary }, 'etnx import finished');
     return { ...summary, thoughtIdRemap, createdThoughtIds, createdLinkIds, updatedCommentIds };
   };
+  // Родитель проверяется ДО транзакции и один для всех каналов (ошибка
+  // ab854c72): отсутствующий `parent_thought_id` — `NOT_FOUND`, ни одна
+  // строка импорта не записана, висячее ребро не создаётся (REST-маршрут
+  // раньше проверял родителя сам, MCP `import.subgraph` — нет).
+  getThoughtOrThrow(ndb, opts.parentThoughtId);
   try {
     return ndb.transaction(applyInsideTransaction);
   } catch (err) {

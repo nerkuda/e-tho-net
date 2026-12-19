@@ -477,6 +477,10 @@ describe(
           { kind: 'permanent', body_md: 'тело основы' },
           USER,
         );
+        // Родитель импорта — видимая в слое мысль: доменная проверка
+        // существования (ab854c72) отвергает скрытую надгробием мысль так же,
+        // как REST сегодня (Q19 техпроекта 6d4161de не решается).
+        const parent = createThought(ndb, { title: 'Родитель импорта в слое' }, USER);
         const before = baseSnapshot(ndb);
 
         // Штатное удаление мысли в слое — надгробия мысли, синонима, комментария и привязки.
@@ -538,7 +542,7 @@ describe(
           ndb,
           manifest,
           new Map(),
-          { actorUserId: USER, parentThoughtId: thought.id },
+          { actorUserId: USER, parentThoughtId: parent.id },
           log,
         );
 
@@ -612,7 +616,7 @@ describe(
           ndb,
           manifest,
           new Map(),
-          { actorUserId: USER, parentThoughtId: thought.id },
+          { actorUserId: USER, parentThoughtId: parent.id },
           log,
         );
         assert.equal(again.thoughts_created, 0);
