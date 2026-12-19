@@ -358,7 +358,8 @@ function collectSnapshot(
       const rows = src
         .prepare(
           `SELECT pv.value_text, pv.value_number, pv.value_bool, pv.value_date,
-                  pv.property_id, p.name AS property_key, p.value_type AS property_value_type
+                  pv.property_id, p.name AS property_key, p.value_type AS property_value_type,
+                  p.config AS property_config
              FROM property_values_v pv
              JOIN properties_v p ON p.id = pv.property_id
             WHERE pv.owner_type = 'thought' AND pv.owner_id = ?`,
@@ -370,6 +371,7 @@ function collectSnapshot(
         value_date: string | null;
         property_key: string;
         property_value_type: string;
+        property_config: string | null;
       }>;
       for (const r of rows) {
         properties[r.property_key] = decodePropertyValue(
@@ -378,6 +380,7 @@ function collectSnapshot(
           r.value_bool,
           r.value_date,
           r.property_value_type,
+          isPropertyMultiple(r.property_config),
         );
       }
     }
@@ -465,11 +468,18 @@ function decodePropertyValue(
   bool: number | null,
   date: string | null,
   valueType: string,
+  multiple: boolean,
 ): PropertyValueValue {
   switch (valueType) {
     case 'text':
-    case 'url':
       return text;
+    case 'url': {
+      // Многозначный url (ошибка e1b5daa0): как и в `readValue` property-service,
+      // JSON-массив хранится в `value_text`; одиночное значение — строкой.
+      if (text === null) return null;
+      if (text.startsWith('[')) return parseStoredRefList(text);
+      return multiple ? [text] : text;
+    }
     case 'number':
       return number;
     case 'bool':
@@ -490,6 +500,32 @@ function decodePropertyValue(
       return text;
     default:
       return text ?? number ?? date;
+  }
+}
+
+/** `config.multiple === true` свойства из `properties_v.config` (JSON-строка). */
+function isPropertyMultiple(configJson: string | null): boolean {
+  if (configJson === null) return false;
+  try {
+    const parsed: unknown = JSON.parse(configJson);
+    return (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      (parsed as { multiple?: unknown }).multiple === true
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Разобрать JSON-массив строковых id/адресов из `value_text` (как `readValue`). */
+function parseStoredRefList(raw: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((v): v is string => typeof v === 'string' && v !== '');
+  } catch {
+    return [];
   }
 }
 
