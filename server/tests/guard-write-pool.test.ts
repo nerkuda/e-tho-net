@@ -15,6 +15,15 @@
  *   3. **Пул не публикует события и не пишет журнал/аудит** — это половина
  *      WriteFx главного потока (ADR 162d8e7a, требование ba987ab2): пул —
  *      транспорт «задача → воркер → ответ» и не знает домена.
+ * Якорь самопроверки: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations` держат
+ * полный текст каждого `it(...)`, `SELF_SOURCE_SKELETON_HASH` + `selfSourceSkeletonViolations` —
+ * весь код, фикстуры и чтения источников вне `it`; подмена чтения/источника, no-op
+ * помощника, снятие `it`/ассерта — красный (скелет помнит и число `it`); пара
+ * взаимных якорных `it` ловит снятие каждого из них, identity `SELF_FILE` (где есть) и
+ * `fs.statSync`-сверка — подмену собственного файла копией-фикстурой. Действующая
+ * граница — только одновременное удаление блока якорей целиком; прежние границы
+ * «одновременное удаление строки линии/записи и кейса», «удаление строки линии
+ * реестра» сняты — якорь скелета и тексты `it` краснят их.
  */
 
 import assert from 'node:assert/strict';
@@ -29,6 +38,10 @@ import {
   collectViolations,
   type GuardRule,
   type GuardViolation,
+  selfSourceAnchorHash,
+  selfSourceAnchorsViolations,
+  selfSourceSkeletonHash,
+  selfSourceSkeletonViolations,
 } from './guard-helpers.js';
 
 const SERVER_SRC_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
@@ -636,3 +649,85 @@ describe('guard: write-пул — контекст задачи, writer-соед
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` этого
+ * файла удержан по хешу, а весь остальной код, фикстуры и чтения источников —
+ * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
+ * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
+ * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
+ * чтения; граница — только одновременное удаление блока якорей целиком.
+ */
+const SELF_SOURCE_SKELETON_HASH = 'cb3acd23f0e6095b';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'воркер не применяет миграции и не открывает сеть через openNetworkDb', hash: 'ee1de710e493eca3' },
+  { name: 'пул и воркер не публикуют события и не пишут журнал/аудит', hash: 'cedc87c3e876cd07' },
+  { name: 'пул не тянет домен записи и не ходит в SQL сам', hash: '39dbd2098fb5d7ca' },
+  { name: 'переведённый op идёт в пул: главный поток не исполняет батч сам', hash: '0ae604b9401e09e3' },
+  { name: 'батч-пути роутов идут через фасады write-пула, а не напрямую', hash: '21549ce43848e6c4' },
+  { name: 'MCP bulk_update идёт через фасад write-пула, а не напрямую', hash: '97616c72f90c4fd1' },
+  { name: 'воркер переиспользует точку соединения: прагмы и SQL-функции на месте', hash: '33d99b5091c93b20' },
+  { name: 'текст внутренней ошибки не попадает в сообщение на проводе (9cf5a6b9)', hash: 'ed5ff752cae0a179' },
+  { name: 'линии самопроверки не пусты и согласованы с реестрами (9cf5a6b9)', hash: '7c4383145a019e50' },
+  { name: 'самопроверка: функции линий краснят пустоту и снятые записи (9cf5a6b9)', hash: 'be65f56a46849ee3' },
+  { name: 'сторож краснеет на дофиксовых мутациях (самопроверка 9cf5a6b9)', hash: '169227abb0f77046' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: 'a94dbe54e000a51d' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
+];
+
+describe('якорь самопроверки: тексты it не сокращены', () => {
+  it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    assert.equal(
+      path.resolve(SELF_FILE),
+      path.resolve(fileURLToPath(import.meta.url)),
+      'SELF_FILE указывает не на сам файл сторожа',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+      1,
+      'фикстура скелета: несовпавший якорь — красный',
+    );
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+      0,
+      'фикстура скелета: совпавший якорь — чисто',
+    );
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+    const probe = 'it("x", () => { assert.ok(true); })';
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }]).length,
+      0,
+      'фикстура якоря: совпадающий текст — чисто',
+    );
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+      1,
+      'фикстура якоря: изменённый текст — красный',
+    );
+  });
+
+  it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+  });
+});
+/* self-source-anchors:end */

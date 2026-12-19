@@ -18,7 +18,9 @@
  * при правке API обновляй обе копии.
  */
 
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 
 /** Одно найденное нарушение. */
@@ -253,4 +255,152 @@ export function assertGuardClean(root: string, rules: GuardRule[], options: Guar
     `Сторож нашёл запрещённые конструкции (${violations.length}):\n` +
       `${formatViolations(violations)}\n\nПравила:\n${rulesInfo}`,
   );
+}
+
+/** Якорь самопроверки: имя `it` и хеш полного текста его вызова. */
+export interface SelfSourceAnchor {
+  name: string;
+  hash: string;
+}
+
+let typescriptLoader: typeof import('typescript') | null = null;
+
+function loadTypeScript(): typeof import('typescript') {
+  if (!typescriptLoader) {
+    const requireFromHere = createRequire(import.meta.url);
+    typescriptLoader = requireFromHere('typescript') as typeof import('typescript');
+  }
+  return typescriptLoader;
+}
+
+/** Хеш полного текста `it(...)`: изменение любого ассерта меняет хеш. */
+export function selfSourceAnchorHash(text: string): string {
+  return createHash('sha256')
+    .update(text.replace(/\r\n/g, '\n').trim(), 'utf8')
+    .digest('hex')
+    .slice(0, 16);
+}
+
+/**
+ * Собирает все верхнеуровневые вызовы `it(...)` файла сторожа (в том числе
+ * внутри `describe`): имя и хеш полного текста вызова. Вложенные `it` не
+ * считаются.
+ */
+export function collectSelfSourceItAnchors(source: string): SelfSourceAnchor[] {
+  const ts = loadTypeScript();
+  const sf = ts.createSourceFile(
+    'guard.test.ts',
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  const anchors: SelfSourceAnchor[] = [];
+  const visit = (node: import('typescript').Node, insideIt: boolean): void => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'it') {
+      if (!insideIt) {
+        const nameArg = node.arguments[0];
+        const name =
+          nameArg && ts.isStringLiteralLike(nameArg) ? nameArg.text : nameArg ? nameArg.getText(sf) : '';
+        anchors.push({ name, hash: selfSourceAnchorHash(node.getText(sf)) });
+      }
+      return;
+    }
+    ts.forEachChild(node, (child) => visit(child, insideIt));
+  };
+  visit(sf, false);
+  return anchors;
+}
+
+/**
+ * Двусторонняя сверка «файл ↔ линия якорей самопроверки»: снятый `it`,
+ * изменённый хоть на символ текст (включая ассерты) и лишний `it` — красный.
+ */
+export function selfSourceAnchorsViolations(
+  source: string,
+  anchors: readonly SelfSourceAnchor[],
+): string[] {
+  if (anchors.length === 0) {
+    return ['линия якорей самопроверки пуста — перечень it не сокращается до нуля'];
+  }
+  const actual = collectSelfSourceItAnchors(source);
+  const violations: string[] = [];
+  const seen = new Set<string>();
+  for (const anchor of anchors) {
+    if (seen.has(anchor.name)) {
+      violations.push(`${anchor.name}: дубль строки в линии якорей самопроверки`);
+      continue;
+    }
+    seen.add(anchor.name);
+    const matches = actual.filter((item) => item.name === anchor.name);
+    if (matches.length === 0) {
+      violations.push(`${anchor.name}: it линии якорей самопроверки снят`);
+    } else if (matches.length > 1) {
+      violations.push(`${anchor.name}: дубль it в файле сторожа`);
+    } else if (matches[0] && matches[0].hash !== anchor.hash) {
+      violations.push(`${anchor.name}: текст it разошёлся с якорем самопроверки`);
+    }
+  }
+  for (const item of actual) {
+    if (!seen.has(item.name)) {
+      violations.push(`${item.name}: it вне линии якорей самопроверки`);
+    }
+  }
+  return violations;
+}
+
+const SKELETON_START = '/* self-source-anchors:start */';
+const SKELETON_END = '/* self-source-anchors:end */';
+
+/**
+ * Скелет сторожа: весь файл вне блока якорей, с вырезанными комментариями и
+ * телами `it(...)` (заменены на `IT`), со схлопнутыми пробелами. Изменение
+ * любого помощника, фикстуры, пути, чтения источника или удаление `it` меняет
+ * хеш; текст внутри `it` удержан отдельными якорями.
+ */
+export function selfSourceSkeletonHash(source: string): string {
+  const ts = loadTypeScript();
+  let body = source;
+  const start = body.indexOf(SKELETON_START);
+  const end = body.indexOf(SKELETON_END);
+  if (start >= 0 && end > start) {
+    body = body.slice(0, start) + '\n' + body.slice(end + SKELETON_END.length);
+  }
+  body = stripSourceComments(body.replace(/\r\n/g, '\n'));
+  const sf = ts.createSourceFile('guard.test.ts', body, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const ranges: Array<[number, number]> = [];
+  const visit = (node: import('typescript').Node): void => {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'it'
+    ) {
+      ranges.push([node.getStart(sf), node.getEnd()]);
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  ranges.sort((a, b) => a[0] - b[0]);
+  let out = '';
+  let pos = 0;
+  for (const [s, e] of ranges) {
+    if (s < pos) continue;
+    out += `${body.slice(pos, s)}/*IT*/`;
+    pos = e;
+  }
+  out += body.slice(pos);
+  const normalized = out.replace(/\s+/g, ' ').trim();
+  return createHash('sha256').update(normalized, 'utf8').digest('hex').slice(0, 16);
+}
+
+/** Сверка скелета сторожа с якорем; любое изменение вне `it` — красный. */
+export function selfSourceSkeletonViolations(source: string, expectedHash: string): string[] {
+  if (!expectedHash) {
+    return ['якорь скелета сторожа пуст'];
+  }
+  const actual = selfSourceSkeletonHash(source);
+  return actual === expectedHash
+    ? []
+    : [`скелет сторожа разошёлся с якорем: ожидалось ${expectedHash}, получено ${actual}`];
 }

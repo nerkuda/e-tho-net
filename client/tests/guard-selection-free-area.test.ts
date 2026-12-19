@@ -44,6 +44,15 @@
  * удерживает — их доказывает ui-probe.
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
+ * Якорь самопроверки: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations` держат
+ * полный текст каждого `it(...)`, `SELF_SOURCE_SKELETON_HASH` + `selfSourceSkeletonViolations` —
+ * весь код, фикстуры и чтения источников вне `it`; подмена чтения/источника, no-op
+ * помощника, снятие `it`/ассерта — красный (скелет помнит и число `it`); пара
+ * взаимных якорных `it` ловит снятие каждого из них, identity `SELF_FILE` (где есть) и
+ * `fs.statSync`-сверка — подмену собственного файла копией-фикстурой. Действующая
+ * граница — только одновременное удаление блока якорей целиком; прежние границы
+ * «одновременное удаление строки линии/записи и кейса», «удаление строки линии
+ * реестра» сняты — якорь скелета и тексты `it` краснят их.
  */
 
 import assert from 'node:assert/strict';
@@ -54,6 +63,12 @@ import { describe, it } from 'node:test';
 import { canvasFreeArea, type CanvasFreeArea } from '../src/renderer/lib/canvas-free-area.js';
 import type { EditorPosition } from '../src/renderer/state.js';
 import { RENDERER_ROOT } from './renderer-css.js';
+import {
+  selfSourceAnchorHash,
+  selfSourceAnchorsViolations,
+  selfSourceSkeletonHash,
+  selfSourceSkeletonViolations,
+} from './guard-helpers.js';
 
 const CANVAS_CSS = path.join(RENDERER_ROOT, 'styles', 'canvas.css');
 const WORKSPACE_TS = path.join(RENDERER_ROOT, 'screens', 'workspace.ts');
@@ -678,3 +693,80 @@ describe('сторож: свободная область плекса под п
     assert.deepEqual(lineViolations('WIRING_FIXTURES', WIRING_FIXTURES_BASELINE, WIRING_FIXTURES), []);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` этого
+ * файла удержан по хешу, а весь остальной код, фикстуры и чтения источников —
+ * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
+ * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
+ * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
+ * чтения; граница — только одновременное удаление блока якорей целиком.
+ */
+const SELF_SOURCE_SKELETON_HASH = '0699813a13a8c2de';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'фикстуры помощника линий: пустая линия, снятый кейс и кейс вне линии красны', hash: 'af80b90f6ea028b0' },
+  { name: 'рабочая функция совпадает с таблицей кейсов', hash: 'aa6513525a215fa0' },
+  { name: 'таблица кейсов совпадает с линией: снятие любого кейса краснит', hash: '2f00ff380b2c73d5' },
+  { name: 'каждая нарушенная реализация краснеет ровно на своих кейсах', hash: '4edc9016c3ac1ed8' },
+  { name: 'таблица нарушенных реализаций совпадает с линией: снятие негатива краснит', hash: 'a53ba56e65e79ac6' },
+  { name: 'реальный canvas.css удовлетворяет правилам', hash: '52f5c34249c4c007' },
+  { name: 'строки canvas.css совпадают с линией: снятие строки краснит', hash: 'f1ff3b4104bde33a' },
+  { name: 'фикстуры cssProblems краснеют по своим веткам', hash: 'dba659a0cde4dcbf' },
+  { name: 'реальный workspace.ts удовлетворяет правилам', hash: '14178c52b187e124' },
+  { name: 'строки workspace.ts совпадают с линией: снятие строки краснит', hash: 'f590b7e0b406d063' },
+  { name: 'фикстуры wiringProblems краснеют по своим веткам', hash: '7355005624e7835d' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: '20a7fb8741d0850c' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
+];
+
+describe('якорь самопроверки: тексты it не сокращены', () => {
+  it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+      1,
+      'фикстура скелета: несовпавший якорь — красный',
+    );
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+      0,
+      'фикстура скелета: совпавший якорь — чисто',
+    );
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+    const probe = 'it("x", () => { assert.ok(true); })';
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }]).length,
+      0,
+      'фикстура якоря: совпадающий текст — чисто',
+    );
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+      1,
+      'фикстура якоря: изменённый текст — красный',
+    );
+  });
+
+  it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+  });
+});
+/* self-source-anchors:end */

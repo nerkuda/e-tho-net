@@ -73,10 +73,20 @@
  * Не удерживается: содержательная верность текста теме-эталону сверх якорей
  * (сверка утверждений — приёмка сущности `d32aabe0`), `when` остальных тем
  * реестра, форма ответа `etn.ops`.
+ * Якорь самопроверки: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations` держат
+ * полный текст каждого `it(...)`, `SELF_SOURCE_SKELETON_HASH` + `selfSourceSkeletonViolations` —
+ * весь код, фикстуры и чтения источников вне `it`; подмена чтения/источника, no-op
+ * помощника, снятие `it`/ассерта — красный (скелет помнит и число `it`); пара
+ * взаимных якорных `it` ловит снятие каждого из них, identity `SELF_FILE` (где есть) и
+ * `fs.statSync`-сверка — подмену собственного файла копией-фикстурой. Действующая
+ * граница — только одновременное удаление блока якорей целиком; прежние границы
+ * «одновременное удаление строки линии/записи и кейса», «удаление строки линии
+ * реестра» сняты — якорь скелета и тексты `it` краснят их.
  */
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import fs from 'node:fs';
 
 import {
   buildMcpContext,
@@ -85,6 +95,12 @@ import {
   nativeAvailable,
   toolText,
 } from './mcp-helpers.js';
+import {
+  selfSourceAnchorHash,
+  selfSourceAnchorsViolations,
+  selfSourceSkeletonHash,
+  selfSourceSkeletonViolations,
+} from './guard-helpers.js';
 
 // ---------------------------------------------------------------------------
 // Линии включения по данным
@@ -1343,3 +1359,84 @@ describe('guard: костяк и тема model справочника etn.guide
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` этого
+ * файла удержан по хешу, а весь остальной код, фикстуры и чтения источников —
+ * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
+ * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
+ * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
+ * чтения; граница — только одновременное удаление блока якорей целиком.
+ */
+const SELF_SOURCE_SKELETON_HASH = '02b2ede972916319';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'линии включения не пусты: пустая линия — красный (стандарт f36a5207)', hash: '8157efd5bacab948' },
+  { name: 'хелперы сверки: несовпадение и ложное «чисто» краснят', hash: '66ccf34173dc9ac7' },
+  { name: 'костяк: пропуск любого якоря — красный', hash: 'cde5a8b746c195ed' },
+  { name: 'K1: термины направления — строчные без кавычек, `creates a link` не рядом с direction/side', hash: '79997f15529608de' },
+  { name: 'имена сетей: одна функция networkNameGaps держит имена, UUID и явное имя ETN', hash: '5391617b4c2dffc2' },
+  { name: 'правила сети: каждая запись линии краснит, код-идентификатор — чисто', hash: '48e45da6aba9019c' },
+  { name: 'код-подобные спаны: снимаются только идентификаторы и поля (ревизия 15.12.2026)', hash: '9893e9ba06e14ce5' },
+  { name: 'поля пагинации: обрамление краснит, проза о странице — чисто', hash: 'f93b2e68e4e4cb13' },
+  { name: 'маркеры процедур: каждая запись линии краснит, код и проза — чисто', hash: '02962fad38af781e' },
+  { name: 'заголовок инструмента: прежний «Rare operations reference» — красный', hash: '400e1971fa291e47' },
+  { name: 'реестр: строка model первой, до групп действий; заголовок и вступление — новые', hash: 'b30084a715251eb3' },
+  { name: 'тема: 11 заголовков канона — дословно, по одному разу, в порядке', hash: '10f55a48cd0f47ff' },
+  { name: 'тема: объём 3 000–50 000 Б и смысловые якоря', hash: '2bf8a924930dc26d' },
+  { name: 'тема: денайлисты и английский текст', hash: '6d3dcf86073e1bd5' },
+  { name: 'костяк, заголовок, реестр и тема соответствуют контракту', hash: '94f94980f4431780' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: '20a7fb8741d0850c' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
+];
+
+describe('якорь самопроверки: тексты it не сокращены', () => {
+  it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+      1,
+      'фикстура скелета: несовпавший якорь — красный',
+    );
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+      0,
+      'фикстура скелета: совпавший якорь — чисто',
+    );
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+    const probe = 'it("x", () => { assert.ok(true); })';
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }]).length,
+      0,
+      'фикстура якоря: совпадающий текст — чисто',
+    );
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+      1,
+      'фикстура якоря: изменённый текст — красный',
+    );
+  });
+
+  it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+  });
+});
+/* self-source-anchors:end */

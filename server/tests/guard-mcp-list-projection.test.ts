@@ -27,11 +27,21 @@
  *
  * Наборы ключей импортируются из самого сериализатора — расширение проекции
  * расширяет и сторож, отдельного списка держать не нужно.
+ * Якорь самопроверки: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations` держат
+ * полный текст каждого `it(...)`, `SELF_SOURCE_SKELETON_HASH` + `selfSourceSkeletonViolations` —
+ * весь код, фикстуры и чтения источников вне `it`; подмена чтения/источника, no-op
+ * помощника, снятие `it`/ассерта — красный (скелет помнит и число `it`); пара
+ * взаимных якорных `it` ловит снятие каждого из них, identity `SELF_FILE` (где есть) и
+ * `fs.statSync`-сверка — подмену собственного файла копией-фикстурой. Действующая
+ * граница — только одновременное удаление блока якорей целиком; прежние границы
+ * «одновременное удаление строки линии/записи и кейса», «удаление строки линии
+ * реестра» сняты — якорь скелета и тексты `it` краснят их.
  */
 
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
+import fs from 'node:fs';
 
 import {
   SUBGRAPH_PERMANENT_PREVIEW_CHARS,
@@ -65,6 +75,12 @@ import {
   type ClientCallToolResult,
   type McpTestContext,
 } from './mcp-helpers.js';
+import {
+  selfSourceAnchorHash,
+  selfSourceAnchorsViolations,
+  selfSourceSkeletonHash,
+  selfSourceSkeletonViolations,
+} from './guard-helpers.js';
 
 /** Обязательные к отсутствию поля записи списка. */
 const FORBIDDEN_FIELD_KEYS = [...COMPACT_VISUAL_FIELD_KEYS, ...COMPACT_SERVICE_FIELD_KEYS];
@@ -1799,3 +1815,83 @@ describe('firstSentence — общий хелпер первого предло�
     assert.equal(firstSentence(long), long);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` этого
+ * файла удержан по хешу, а весь остальной код, фикстуры и чтения источников —
+ * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
+ * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
+ * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
+ * чтения; граница — только одновременное удаление блока якорей целиком.
+ */
+const SELF_SOURCE_SKELETON_HASH = '65b86ef657ab80fc';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'все списочные инструменты отдают записи без визуальных/сервисных полей и пустых контейнеров', hash: '39232250f59d8f5c' },
+  { name: 'типичные списочные ответы укладываются в числовые пороги', hash: 'df22543c4886afed' },
+  { name: 'компактная проекция строго меньше полной на той же карточке', hash: '242b5182fafb9113' },
+  { name: 'точечный thoughts.get: compact по умолчанию, view full — прежняя форма', hash: '18763d69440cdc8f' },
+  { name: 'instructions — только корневые + summary; structure — строки purpose/children_count без превью и свойств, conventions всегда; subgraph — permanent ≤ 600', hash: '211b1326587b9c72' },
+  { name: 'самопроверка: убрать таблицу из фикстуры — красный, вернуть — зелёный', hash: '45cdfedbbd690a81' },
+  { name: 'карточка: одна строка на имя свойства-связи, описания из реестра, meta-счётчики направлений, справочники id+name(+icon), types.list без повторов', hash: '853687e5bfeac0a1' },
+  { name: 'самопроверка: карточка старой формы краснеет, компактная — зелёная', hash: '03c1c8f8b627613c' },
+  { name: 'по умолчанию блоков нет; с флагом прирост укладывается в бюджет 10+10', hash: '30b2a680f6fe1664' },
+  { name: 'терминаторы .!? с пробелом или концом строки; знак не входит; переносы — пробел', hash: '8a2cbe2f5ae33bd8' },
+  { name: 'метка «Когда применять» отбрасывается — жирная и заголовком', hash: '8199641b18b7b6a1' },
+  { name: 'метка «Зачем» отбрасывается; шаблон без содержания и пустой текст — null', hash: 'd979f62ad0f9d019' },
+  { name: 'maxChars: длинный первый абзац — обрезка по границе слова с многоточием', hash: '88686cc5cf1c5eb2' },
+  { name: 'maxChars не задан — предложение целиком, без обрезки', hash: '218b46dce59032a9' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: '20a7fb8741d0850c' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
+];
+
+describe('якорь самопроверки: тексты it не сокращены', () => {
+  it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+      1,
+      'фикстура скелета: несовпавший якорь — красный',
+    );
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+      0,
+      'фикстура скелета: совпавший якорь — чисто',
+    );
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+    const probe = 'it("x", () => { assert.ok(true); })';
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }]).length,
+      0,
+      'фикстура якоря: совпадающий текст — чисто',
+    );
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+      1,
+      'фикстура якоря: изменённый текст — красный',
+    );
+  });
+
+  it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+  });
+});
+/* self-source-anchors:end */

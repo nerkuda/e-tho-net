@@ -33,15 +33,18 @@
  * счётчик проверок `assertionCountViolations`: его правило удержано
  * фикстурными кейсами «нулевое число проверок — красный» и «тело кейса — no-op
  * — красный», а сам счётчик и его вызов в цикле самопроверки — позитивами-мета
- * `GUARD_POSITIVE_CHECKS` по собственному тексту файла (взаимный якорь в первом
- * и последнем `it`). Линии включения по данным (`LOCAL_CONTRACT_METHODS`,
- * `CONTRACT_HANDLER_ALIASES`, `SELF_CHECK_BASELINE`) проверяются на непустоту
- * отдельно: пустая линия — красный.
+ * `GUARD_POSITIVE_CHECKS` по собственному тексту файла: первый и последний `it`
+ * скреплены взаимным якорем, три средних `it` удержаны шаблонами полного текста
+ * с их ассертами, объявление `SELF_FILE` сверяется с `import.meta.url`, тело
+ * `assertNonEmptyLines` удержано отдельным шаблоном. Линии включения по данным
+ * (`LOCAL_CONTRACT_METHODS`, `CONTRACT_HANDLER_ALIASES`, `SELF_CHECK_BASELINE`)
+ * проверяются на непустоту отдельно: пустая линия — красный.
  *
  * Граница базовых линий. `SELF_CHECK_BASELINE` и `GUARD_POSITIVE_BASELINE` —
  * снимки имён кейсов/записей позитивов этого же файла: одновременное удаление
  * строки линии и кейса (записи позитива) неотличимо от «так и было» — обе
- * стороны данные одного файла.
+ * стороны данные одного файла. Дублирующего слоя, оставшегося зелёным, нет:
+ * вызов `assertNonEmptyLines()` и сверка длин удержаны шаблонами полного текста.
  *
  * Граница. Сторож статический, компилятор типов он не заменяет: формы
  * параметров и ответов держат `guard-rest-response-contracts.test.ts` и
@@ -54,11 +57,27 @@
  * сопоставляются с любым сегментом серверного маршрута.
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
+ * Якорь самопроверки: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations` держат
+ * полный текст каждого `it(...)`, `SELF_SOURCE_SKELETON_HASH` + `selfSourceSkeletonViolations` —
+ * весь код, фикстуры и чтения источников вне `it`; подмена чтения/источника, no-op
+ * помощника, снятие `it`/ассерта — красный (скелет помнит и число `it`); пара
+ * взаимных якорных `it` ловит снятие каждого из них, identity `SELF_FILE` (где есть) и
+ * `fs.statSync`-сверка — подмену собственного файла копией-фикстурой. Действующая
+ * граница — только одновременное удаление блока якорей целиком; прежние границы
+ * «одновременное удаление строки линии/записи и кейса», «удаление строки линии
+ * реестра» сняты — якорь скелета и тексты `it` краснят их.
  */
 import nodeAssert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
+import {
+  selfSourceAnchorHash,
+  selfSourceAnchorsViolations,
+  selfSourceSkeletonHash,
+  selfSourceSkeletonViolations,
+} from './guard-helpers.js';
 
 /**
  * Счётчик проверок: кейс самопроверки обязан выполнить хотя бы одну проверку.
@@ -1214,14 +1233,43 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   {
     name: 'позитивы сторожа: it удерживается',
     pattern:
-      /it\(\s*'позитивы сторожа: проверки реально исполняются в файле',\s*\(\)\s*=>\s*\{\s*assert\.deepEqual\(\s*caseLineViolations\(\s*'GUARD_POSITIVE_BASELINE',\s*GUARD_POSITIVE_BASELINE,\s*GUARD_POSITIVE_CHECKS,?\s*\),\s*\[\],\s*'линия позитивов сторожа разошлась с таблицей',?\s*\);\s*assert\.deepEqual\(\s*positiveCheckViolations\(\s*GUARD_POSITIVE_CHECKS,\s*fs\.readFileSync\(SELF_FILE,\s*'utf8'\),?\s*\),\s*\[\],\s*'позитив сторожа не исполняется в его файле',?\s*\);\s*\}\);/,
+      /it\(\s*'позитивы сторожа: проверки реально исполняются в файле',\s*\(\)\s*=>\s*\{\s*assert\.equal\(\s*path\.resolve\(SELF_FILE\),\s*path\.resolve\(fileURLToPath\(import\.meta\.url\)\),\s*'SELF_FILE указывает не на сам файл сторожа',?\s*\);\s*assert\.deepEqual\(\s*caseLineViolations\(\s*'GUARD_POSITIVE_BASELINE',\s*GUARD_POSITIVE_BASELINE,\s*GUARD_POSITIVE_CHECKS,?\s*\),\s*\[\],\s*'линия позитивов сторожа разошлась с таблицей',?\s*\);\s*assert\.deepEqual\(\s*positiveCheckViolations\(\s*GUARD_POSITIVE_CHECKS,\s*fs\.readFileSync\(SELF_FILE,\s*'utf8'\),?\s*\),\s*\[\],\s*'позитив сторожа не исполняется в его файле',?\s*\);\s*\}\);/,
     reason: 'it проверки позитивов-мета снят или его вызовы изменены',
   },
   {
     name: 'позитивы сторожа: якорь в первом it на месте',
     pattern:
-      /assert\.deepEqual\(\s*caseLineViolations\(\s*'GUARD_POSITIVE_BASELINE',\s*GUARD_POSITIVE_BASELINE,\s*GUARD_POSITIVE_CHECKS,?\s*\),\s*\[\],\s*'якорь: линия позитивов сторожа разошлась с таблицей',?\s*\);\s*assert\.deepEqual\(\s*positiveCheckViolations\(\s*GUARD_POSITIVE_CHECKS,\s*fs\.readFileSync\(SELF_FILE,\s*'utf8'\),?\s*\),\s*\[\],\s*'якорь: позитив сторожа не исполняется в его файле',?\s*\);/,
-    reason: 'якорная сверка позитивов-мета в первом it снята или изменена',
+      /it\(\s*'линии включения по данным и самопроверка не пусты',\s*\(\)\s*=>\s*\{\s*assert\.equal\(\s*path\.resolve\(SELF_FILE\),\s*path\.resolve\(fileURLToPath\(import\.meta\.url\)\),\s*'SELF_FILE указывает не на сам файл сторожа',?\s*\);\s*assert\.deepEqual\(\s*caseLineViolations\(\s*'GUARD_POSITIVE_BASELINE',\s*GUARD_POSITIVE_BASELINE,\s*GUARD_POSITIVE_CHECKS,?\s*\),\s*\[\],\s*'якорь: линия позитивов сторожа разошлась с таблицей',?\s*\);\s*assert\.deepEqual\(\s*positiveCheckViolations\(\s*GUARD_POSITIVE_CHECKS,\s*fs\.readFileSync\(SELF_FILE,\s*'utf8'\),?\s*\),\s*\[\],\s*'якорь: позитив сторожа не исполняется в его файле',?\s*\);\s*assertNonEmptyLines\(\);\s*\}\);/,
+    reason: 'первый it с якорной сверкой позитивов-мета снят или изменён',
+  },
+  {
+    name: 'линии включения: assertNonEmptyLines проверяет все четыре линии',
+    pattern:
+      /function assertNonEmptyLines\(\): void \{\s*assert\.ok\(LOCAL_CONTRACT_METHODS\.length > 0, 'линия LOCAL_CONTRACT_METHODS пуста'\);\s*assert\.ok\(\s*Object\.keys\(CONTRACT_HANDLER_ALIASES\)\.length > 0,\s*'линия CONTRACT_HANDLER_ALIASES пуста',?\s*\);\s*assert\.ok\(SELF_CHECK_CASES\.length > 0, 'таблица SELF_CHECK_CASES пуста'\);\s*assert\.ok\(SELF_CHECK_BASELINE\.length > 0, 'линия SELF_CHECK_BASELINE пуста'\);\s*\}/,
+    reason: 'проверка непустоты линий включения ослаблена или снята',
+  },
+  {
+    name: 'якорь: линия имён кейсов самопроверки удерживается',
+    pattern:
+      /it\(\s*'линия имён кейсов самопроверки совпадает с таблицей \(двусторонняя\)',\s*\(\)\s*=>\s*\{\s*assert\.equal\(\s*SELF_CHECK_BASELINE\.length,\s*SELF_CHECK_CASES\.length,\s*'линия SELF_CHECK_BASELINE покрывает таблицу кейсов один к одному',?\s*\);\s*const found = caseLineViolations\('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES\);\s*assert\.deepEqual\(found, \[\], `линия кейсов самопроверки нарушена:\\n\$\{found\.join\('\\n'\)\}`\);\s*\}\);/,
+    reason: 'it двусторонней сверки линии имён кейсов снят или его ассерты изменены',
+  },
+  {
+    name: 'якорь: контракт EtnApi, preload и обработчики согласованы',
+    pattern:
+      /it\(\s*'контракт EtnApi, preload и обработчики IPC согласованы',\s*\(\)\s*=>\s*\{\s*const contract = extractContractMethods\(fs\.readFileSync\(CONTRACT_TS, 'utf8'\)\);\s*const preload = extractPreloadMethods\(fs\.readFileSync\(PRELOAD_TS, 'utf8'\)\);\s*const handlers = extractHandlerKeys\(fs\.readFileSync\(HANDLERS_TS, 'utf8'\)\);\s*const invokes = extractPreloadInvokeKeys\(fs\.readFileSync\(PRELOAD_TS, 'utf8'\)\);\s*assert\.ok\(contract\.length > 100, `методы контракта не разобраны: \$\{contract\.length\}`\);\s*assert\.ok\(handlers\.length > 100, `обработчики не разобраны: \$\{handlers\.length\}`\);\s*assert\.ok\(invokes\.length > 100, `ключи invoke не разобраны: \$\{invokes\.length\}`\);\s*const violations = ipcParityViolations\(\{\s*contract,\s*preload,\s*handlers,\s*invokes,\s*localMethods: LOCAL_CONTRACT_METHODS,\s*aliases: CONTRACT_HANDLER_ALIASES,?\s*\}\);\s*assert\.equal\(violations\.length, 0, violations\.join\('\\n'\)\);\s*\}\);/,
+    reason: 'it паритета слоёв IPC снят или его ассерты изменены',
+  },
+  {
+    name: 'якорь: клиентские REST-вызовы идут только на живые маршруты сервера',
+    pattern:
+      /it\(\s*'клиентские REST-вызовы идут только на живые маршруты сервера',\s*\(\)\s*=>\s*\{\s*const serverFiles = \[\s*SERVER_HTTP_TS,\s*\.\.\.fs\s*\.readdirSync\(SERVER_ROUTES_DIR\)\s*\.filter\(\(name\) => name\.endsWith\('\.ts'\)\)\s*\.map\(\(name\) => path\.join\(SERVER_ROUTES_DIR, name\)\),?\s*\];\s*const routes: ServerRoute\[\] = \[\];\s*for \(const file of serverFiles\) \{\s*for \(const route of extractServerRoutes\(fs\.readFileSync\(file, 'utf8'\)\)\) \{\s*routes\.push\(\{ \.\.\.route, file: path\.relative\(REPO_ROOT, file\) \}\);\s*\}\s*\}\s*const liveRoutes = routes\.filter\(\(route\) => !route\.dead\);\s*const deadRoutes = routes\.filter\(\(route\) => route\.dead\);\s*assert\.ok\(liveRoutes\.length > 100, `серверные маршруты не разобраны: \$\{liveRoutes\.length\}`\);\s*const calls = extractRestCalls\(fs\.readFileSync\(REST_CLIENT_TS, 'utf8'\)\);\s*assert\.ok\(calls\.length > 100, `клиентские REST-вызовы не разобраны: \$\{calls\.length\}`\);\s*const violations = clientRouteViolations\(calls, liveRoutes, deadRoutes\);\s*assert\.equal\(violations\.length, 0, violations\.join\('\\n'\)\);\s*\}\);/,
+    reason: 'it проверки клиентских REST-вызовов снят или его ассерты изменены',
+  },
+  {
+    name: 'якорь: пустота линий проверяется вызовом',
+    pattern: /^\s{4}assertNonEmptyLines\(\);/m,
+    reason: 'вызов проверки пустоты линий из первого it снят',
   },
 ];
 
@@ -1234,10 +1282,20 @@ const GUARD_POSITIVE_BASELINE: readonly string[] = [
   'самопроверка: ошибка кейса не глотается',
   'позитивы сторожа: it удерживается',
   'позитивы сторожа: якорь в первом it на месте',
+  'линии включения: assertNonEmptyLines проверяет все четыре линии',
+  'якорь: линия имён кейсов самопроверки удерживается',
+  'якорь: контракт EtnApi, preload и обработчики согласованы',
+  'якорь: клиентские REST-вызовы идут только на живые маршруты сервера',
+  'якорь: пустота линий проверяется вызовом',
 ];
 
 describe('сторож: клиентский IPC не ведёт на мёртвые маршруты (98f4a38b)', () => {
   it('линии включения по данным и самопроверка не пусты', () => {
+    assert.equal(
+      path.resolve(SELF_FILE),
+      path.resolve(fileURLToPath(import.meta.url)),
+      'SELF_FILE указывает не на сам файл сторожа',
+    );
     assert.deepEqual(
       caseLineViolations('GUARD_POSITIVE_BASELINE', GUARD_POSITIVE_BASELINE, GUARD_POSITIVE_CHECKS),
       [],
@@ -1318,6 +1376,11 @@ describe('сторож: клиентский IPC не ведёт на мёртв
   });
 
   it('позитивы сторожа: проверки реально исполняются в файле', () => {
+    assert.equal(
+      path.resolve(SELF_FILE),
+      path.resolve(fileURLToPath(import.meta.url)),
+      'SELF_FILE указывает не на сам файл сторожа',
+    );
     assert.deepEqual(
       caseLineViolations('GUARD_POSITIVE_BASELINE', GUARD_POSITIVE_BASELINE, GUARD_POSITIVE_CHECKS),
       [],
@@ -1330,3 +1393,80 @@ describe('сторож: клиентский IPC не ведёт на мёртв
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` этого
+ * файла удержан по хешу, а весь остальной код, фикстуры и чтения источников —
+ * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
+ * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
+ * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
+ * чтения; граница — только одновременное удаление блока якорей целиком.
+ */
+const SELF_SOURCE_SKELETON_HASH = '09bf43f015ddeaa8';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
+  { name: 'самопроверка логики сторожа', hash: '194017f23fcd5ebf' },
+  { name: 'линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', hash: 'e2bd1ca42f46e233' },
+  { name: 'контракт EtnApi, preload и обработчики IPC согласованы', hash: 'f0287e222208d2d4' },
+  { name: 'клиентские REST-вызовы идут только на живые маршруты сервера', hash: '76786c730a410d40' },
+  { name: 'позитивы сторожа: проверки реально исполняются в файле', hash: '50e1cfe0c5dcb594' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: 'a94dbe54e000a51d' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
+];
+
+describe('якорь самопроверки: тексты it не сокращены', () => {
+  it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    assert.equal(
+      path.resolve(SELF_FILE),
+      path.resolve(fileURLToPath(import.meta.url)),
+      'SELF_FILE указывает не на сам файл сторожа',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+      1,
+      'фикстура скелета: несовпавший якорь — красный',
+    );
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+      0,
+      'фикстура скелета: совпавший якорь — чисто',
+    );
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+    const probe = 'it("x", () => { assert.ok(true); })';
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }]).length,
+      0,
+      'фикстура якоря: совпадающий текст — чисто',
+    );
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+      1,
+      'фикстура якоря: изменённый текст — красный',
+    );
+  });
+
+  it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+  });
+});
+/* self-source-anchors:end */

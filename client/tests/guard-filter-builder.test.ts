@@ -52,6 +52,15 @@
  * (имена `dataset` рендерера), `guard-filter-issue-fix` (классы строки
  * диагностики и переход «исправить»), `guard-filter-panel-frame` (каркас панели
  * и строка сохранённых отборов).
+ * Якорь самопроверки: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations` держат
+ * полный текст каждого `it(...)`, `SELF_SOURCE_SKELETON_HASH` + `selfSourceSkeletonViolations` —
+ * весь код, фикстуры и чтения источников вне `it`; подмена чтения/источника, no-op
+ * помощника, снятие `it`/ассерта — красный (скелет помнит и число `it`); пара
+ * взаимных якорных `it` ловит снятие каждого из них, identity `SELF_FILE` (где есть) и
+ * `fs.statSync`-сверка — подмену собственного файла копией-фикстурой. Действующая
+ * граница — только одновременное удаление блока якорей целиком; прежние границы
+ * «одновременное удаление строки линии/записи и кейса», «удаление строки линии
+ * реестра» сняты — якорь скелета и тексты `it` краснят их.
  */
 
 import assert from 'node:assert/strict';
@@ -61,7 +70,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean, collectViolations, listSourceFiles } from './guard-helpers.js';
+import { assertGuardClean, collectViolations, listSourceFiles, selfSourceAnchorHash, selfSourceAnchorsViolations, selfSourceSkeletonHash, selfSourceSkeletonViolations } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -1016,3 +1025,93 @@ describe('guard: операнды профиля мыслей — операто
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` этого
+ * файла удержан по хешу, а весь остальной код, фикстуры и чтения источников —
+ * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
+ * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
+ * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
+ * чтения; граница — только одновременное удаление блока якорей целиком.
+ */
+const SELF_SOURCE_SKELETON_HASH = '8ded4f5d0314a2e1';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'второй словарь операторов (OPS_BY_TYPE) вне lib/filter-builder.ts запрещён', hash: '0cdceb20c043d536' },
+  { name: 'второй словарь операторов авторства (AUTHOR_OP_LABELS) вне lib/filter-builder.ts запрещён', hash: 'd11c07aeeb5ebd97' },
+  { name: 'второй набор сортировок отбора вне lib/filter-builder.ts запрещён', hash: 'b3f7a4627ba9e890' },
+  { name: 'второй словарь состава отбора из реестра (@etn/shared) запрещён', hash: 'eb8d71718201e7ad' },
+  { name: 'вторая модель состояния отбора в экранах запрещена', hash: '306bed5fbe641c91' },
+  { name: 'второй конвертер/парсер отбора в экранах запрещён', hash: '7c3f006acd5f3e54' },
+  { name: 'исполнитель отбора не ведёт своего мнения о сортировках (ADR 23fab347)', hash: '1a225cea584aac64' },
+  { name: 'место применения не строит бывших спец-секций отбора (ADR fc23f9c1)', hash: 'bc999ddf0c6f9af0' },
+  { name: 'своя сборка флажков-пилюль словаря в экране запрещена', hash: '186abd3a8fd3b8e9' },
+  { name: 'флажок-пилюля словаря строится с применённым отбором (ошибка 83f6028e)', hash: '4ade697a9494a6b6' },
+  { name: 'места применения монтируют единый редактор (авто-обнаружение новых мест)', hash: '848214966ab100a2' },
+  { name: 'места монтажа редактора читают живой справочник свойств (6d25c224)', hash: '59f7f80589ae23ac' },
+  { name: 'каркас редактора собирает дерево, сортировку, футер и диагностику из общих модулей', hash: '2dad66b7814dd2c4' },
+  { name: 'состав операндов/операторов берётся из реестра @etn/shared, а не из места', hash: '2d93197c3eb39797' },
+  { name: 'лист вне профиля отсекается общим правилом splitLeavesByProfile (16899243)', hash: '9a63b5bb14898a49' },
+  { name: 'операнд id подписан «Мысль» и допускает «в иерархии»/«не в иерархии» (a577875b)', hash: '0a57ca8ebe38e0ff' },
+  { name: 'описания операторов и датовые пары — из общего словаря (ошибка 4258e694, п.7в/8)', hash: '8107d018b49107c4' },
+  { name: 'старая подпись «Ссылка на мысль по id» в словаре подписей запрещена', hash: '82534a7dca79c9f3' },
+  { name: 'фразу отбора собирает один композер (lib/filter-phrase.ts)', hash: 'a9f183f0f48d700d' },
+  { name: 'трёхрежимный контрол «в иерархии» — только фабрика lib/filter-value.ts (98d81a46)', hash: '9949812a4409db45' },
+  { name: 'самопроверка: вызов фрагмента фразы с чужого модуля — точка сборки (cca54310)', hash: 'b498fd112f7dd4ed' },
+  { name: 'правила краснеют на умышленном нарушении', hash: '5064616e24a76402' },
+  { name: 'каждый операнд профиля мыслей имеет непустые операторы и подпись', hash: '9248feb0aa6b43ca' },
+  { name: 'словарь состояний ребра общий; UI-дефолт — явный массив без корзины', hash: '4df3a47395a44022' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: '20a7fb8741d0850c' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
+];
+
+describe('якорь самопроверки: тексты it не сокращены', () => {
+  it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+      1,
+      'фикстура скелета: несовпавший якорь — красный',
+    );
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+      0,
+      'фикстура скелета: совпавший якорь — чисто',
+    );
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+    const probe = 'it("x", () => { assert.ok(true); })';
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }]).length,
+      0,
+      'фикстура якоря: совпадающий текст — чисто',
+    );
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+      1,
+      'фикстура якоря: изменённый текст — красный',
+    );
+  });
+
+  it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+  });
+});
+/* self-source-anchors:end */

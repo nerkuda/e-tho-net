@@ -68,12 +68,27 @@
  * идентичности источника и дополнительно проверяются прямыми вызовами по пути
  * (`assertRealCssClean`) — подмена позитива/аргумента на чистую фикстуру и
  * реальное нарушение в файле краснят.
+ * Якорь самопроверки: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations` держат
+ * полный текст каждого `it(...)`, `SELF_SOURCE_SKELETON_HASH` + `selfSourceSkeletonViolations` —
+ * весь код, фикстуры и чтения источников вне `it`; подмена чтения/источника, no-op
+ * помощника, снятие `it`/ассерта — красный (скелет помнит и число `it`); пара
+ * взаимных якорных `it` ловит снятие каждого из них, identity `SELF_FILE` (где есть) и
+ * `fs.statSync`-сверка — подмену собственного файла копией-фикстурой. Действующая
+ * граница — только одновременное удаление блока якорей целиком; прежние границы
+ * «одновременное удаление строки линии/записи и кейса», «удаление строки линии
+ * реестра» сняты — якорь скелета и тексты `it` краснят их.
  */
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import {
+  selfSourceAnchorHash,
+  selfSourceAnchorsViolations,
+  selfSourceSkeletonHash,
+  selfSourceSkeletonViolations,
+} from './guard-helpers.js';
 
 const RENDERER = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 
@@ -1590,3 +1605,87 @@ describe('сторожа раскладки строки поиска карты
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` этого
+ * файла удержан по хешу, а весь остальной код, фикстуры и чтения источников —
+ * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
+ * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
+ * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
+ * чтения; граница — только одновременное удаление блока якорей целиком.
+ */
+const SELF_SOURCE_SKELETON_HASH = '824bc42e8b7dc19f';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'поле — у левого края холста: ширина max(50ch, 30%), строка переносит воронку', hash: 'cb62d2354d7aeab4' },
+  { name: 'панель результатов — по ширине холста (left/right 0), прежнего right: 10% нет', hash: 'e20c8f3b92c6bdd7' },
+  { name: 'positionPanel ставит только top; isSearchPanelVisible экспортирован', hash: 'b2e109483fc5141b' },
+  { name: 'строка и панель монтируются детьми холста после mountCanvas', hash: 'e49d90542c65e9a8' },
+  { name: 'воронка — фасад iconButton, в полосе отборов её нет; закрывающий клик — pointerup', hash: '842c80f7598aebe7' },
+  { name: 'клавиатура холста не перехватывает mousedown/focusin/вход F6 в оснастке поиска', hash: '1d4a25397951794d' },
+  { name: 'мутации правила панели: чистый контроль, right: 10% и каскадный дубль', hash: '3471a6809444c4cc' },
+  { name: 'мутации width-правил поля: каждый кейс краснеет или чист по фикстуре', hash: '06faee8211920b46' },
+  { name: 'мутации вида крестика: рамка, фон, центрирование, hover-акцент и longhand-перекрытия краснеют', hash: '5a149bad69dc0ade' },
+  { name: 'мутации базы field.css: position: absolute — предпосылка центрирования', hash: '21c3facc612adad7' },
+  { name: 'составы списков и наборов значений зафиксированы полно (сужение краснеет)', hash: '0e1776d019954285' },
+  { name: 'каждый longhand-переключатель вида краснеет в базовом правиле', hash: 'f219c9ec97050892' },
+  { name: 'каждый side-longhand рамки (цвет/ширина/стиль) краснеет в базовом и hover-правилах', hash: '63366766a7596e04' },
+  { name: 'каждый shorthand стороны рамки краснеет в базовом и hover-правилах', hash: '674b9a13af690602' },
+  { name: 'каждое объявление центрирования в hover краснеет (значение не важно)', hash: 'bf30ea201e598a30' },
+  { name: 'каждый hover-shorthand рамки краснеет; position: только absolute разрешён', hash: 'f9f6b0a2e15d8f97' },
+  { name: 'мутации общего вида .ui-zoom: каждое правило и каскадный дубль краснеют', hash: 'cd4f3ae05612e6f0' },
+  { name: 'самопроверка: помощник линий держит пустоту и обе стороны сверки', hash: '132adca8942497af' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: '20a7fb8741d0850c' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
+];
+
+describe('якорь самопроверки: тексты it не сокращены', () => {
+  it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+      1,
+      'фикстура скелета: несовпавший якорь — красный',
+    );
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+      0,
+      'фикстура скелета: совпавший якорь — чисто',
+    );
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+    const probe = 'it("x", () => { assert.ok(true); })';
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }]).length,
+      0,
+      'фикстура якоря: совпадающий текст — чисто',
+    );
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+      1,
+      'фикстура якоря: изменённый текст — красный',
+    );
+  });
+
+  it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+  });
+});
+/* self-source-anchors:end */

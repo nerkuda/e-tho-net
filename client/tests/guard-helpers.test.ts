@@ -14,7 +14,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 
-import { assertGuardClean, collectViolations, formatViolations } from './guard-helpers.js';
+import {
+  assertGuardClean,
+  collectSelfSourceItAnchors,
+  collectViolations,
+  formatViolations,
+  selfSourceAnchorHash,
+  selfSourceAnchorsViolations,
+  selfSourceSkeletonHash,
+  selfSourceSkeletonViolations,
+} from './guard-helpers.js';
 
 const FORBIDDEN = /(?:from\s+|require\s*\(\s*)['"]electron['"]/;
 
@@ -129,5 +138,91 @@ describe('guard-helpers: скан источников на запрещённы
   it('formatViolations форматирует файл, строку и правило', () => {
     const text = formatViolations([{ rule: 'r', file: 'a.ts', line: 2, text: 'x' }]);
     assert.ok(text.includes('a.ts:2') && text.includes('[r]'));
+  });
+});
+
+describe('якорь самопроверки: selfSourceAnchorsViolations', () => {
+  const PROBE = 'it("кейс", () => { assert.ok(true); })';
+  const HASH = selfSourceAnchorHash(PROBE);
+
+  it('selfSourceAnchorHash: CRLF и края нормализованы, изменение текста меняет хеш', () => {
+    assert.equal(selfSourceAnchorHash(`\r\n${PROBE}\r\n`), HASH);
+    assert.notEqual(selfSourceAnchorHash(PROBE.replace('true', 'false')), HASH);
+  });
+
+  it('collectSelfSourceItAnchors: вложенный it не считается отдельным якорем', () => {
+    const nested = 'it("внешний", () => { it("внутренний", () => { assert.ok(true); }); });';
+    const names = collectSelfSourceItAnchors(nested).map((item) => item.name);
+    assert.deepEqual(names, ['внешний']);
+  });
+
+  it('selfSourceAnchorsViolations: совпадающий файл — чисто', () => {
+    assert.deepEqual(selfSourceAnchorsViolations(PROBE, [{ name: 'кейс', hash: HASH }]), []);
+  });
+
+  it('selfSourceAnchorsViolations: снятый it — красный', () => {
+    const found = selfSourceAnchorsViolations('', [{ name: 'кейс', hash: HASH }]);
+    assert.equal(found.length, 1);
+  });
+
+  it('selfSourceAnchorsViolations: изменённый ассерт внутри it — красный', () => {
+    const mutated = PROBE.replace('assert.ok(true)', 'assert.ok(false)');
+    const found = selfSourceAnchorsViolations(mutated, [{ name: 'кейс', hash: HASH }]);
+    assert.equal(found.length, 1);
+  });
+
+  it('selfSourceAnchorsViolations: лишний it вне линии — красный', () => {
+    const extra = `${PROBE}\nit("лишний", () => { assert.ok(true); });`;
+    const found = selfSourceAnchorsViolations(extra, [{ name: 'кейс', hash: HASH }]);
+    assert.equal(found.length, 1);
+  });
+
+  it('selfSourceAnchorsViolations: дубль строки линии и пустая линия — красный', () => {
+    assert.equal(
+      selfSourceAnchorsViolations(PROBE, [
+        { name: 'кейс', hash: HASH },
+        { name: 'кейс', hash: HASH },
+      ]).length,
+      1,
+    );
+    assert.equal(selfSourceAnchorsViolations(PROBE, []).length, 1);
+  });
+});
+
+describe('якорь скелета сторожа: selfSourceSkeletonViolations', () => {
+  const SRC = [
+    "import fs from 'node:fs';",
+    "const A = fs.readFileSync('a.txt', 'utf8');",
+    'function helper(): number { return 1; }',
+    "it('кейс', () => { assert.ok(true); });",
+  ].join('\n');
+  const HASH = selfSourceSkeletonHash(SRC);
+
+  it('selfSourceSkeletonViolations: совпавший скелет — чисто', () => {
+    assert.deepEqual(selfSourceSkeletonViolations(SRC, HASH), []);
+  });
+
+  it('selfSourceSkeletonViolations: изменение помощника или пути вне it — красный', () => {
+    assert.equal(
+      selfSourceSkeletonViolations(SRC.replace("readFileSync('a.txt'", "readFileSync('b.txt'"), HASH).length,
+      1,
+    );
+    assert.equal(
+      selfSourceSkeletonViolations(SRC.replace('return 1;', 'return 2;'), HASH).length,
+      1,
+    );
+  });
+
+  it('selfSourceSkeletonViolations: текст it не входит в скелет, удаление it — красный', () => {
+    assert.equal(
+      selfSourceSkeletonHash(SRC.replace('assert.ok(true)', 'assert.ok(false)')),
+      HASH,
+    );
+    const withoutIt = SRC.replace("it('кейс', () => { assert.ok(true); });", '');
+    assert.equal(selfSourceSkeletonViolations(withoutIt, HASH).length, 1);
+  });
+
+  it('selfSourceSkeletonViolations: пустой якорь — красный', () => {
+    assert.equal(selfSourceSkeletonViolations(SRC, '').length, 1);
   });
 });
