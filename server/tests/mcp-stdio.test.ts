@@ -95,7 +95,8 @@ export function handshake(
     let out = '';
     let errOut = '';
     let response: string | null = null;
-    let abortReason: 'timeout' | 'ready-timeout' | null = null;
+    let abortReason: 'timeout' | 'ready-timeout' | 'ready-rejected' | null = null;
+    let readyError: Error | null = null;
     let settled = false;
     let responseTimer: NodeJS.Timeout | null = null;
     let readyTimer: NodeJS.Timeout | null = null;
@@ -137,7 +138,9 @@ export function handshake(
             ? 'initialize response received'
             : abortReason === 'ready-timeout'
               ? 'timed out waiting for fixture ready before initialize response'
-              : 'timed out waiting for initialize response';
+              : abortReason === 'ready-rejected'
+                ? 'fixture ready rejected'
+                : 'timed out waiting for initialize response';
         rejectOnce(new Error(`${tail}; ${context}`));
       }, HANDSHAKE_CLOSE_TIMEOUT_MS);
     };
@@ -200,6 +203,15 @@ export function handshake(
         );
         return;
       }
+      if (abortReason === 'ready-rejected') {
+        rejectOnce(
+          readyError ??
+            new Error(
+              `mcp exited before initialize response (code=${String(code)}, signal=${String(signal)}): ${errOut}`,
+            ),
+        );
+        return;
+      }
       rejectOnce(
         new Error(
           `mcp exited before initialize response (code=${String(code)}, signal=${String(signal)}): ${errOut}`,
@@ -222,10 +234,17 @@ export function handshake(
           armResponseTimer();
         },
         (err: unknown) => {
-          if (child.exitCode === null && child.signalCode === null) {
-            child.kill();
+          // Отказ фикстуры готовности: kill и reject — только после `close`
+          // (как в ветке тайм-аута, 4902596a): иначе уборка каталога данных
+          // обгоняет процесс, держащий `_system.db` (EBUSY на Windows).
+          if (readyTimer !== null) {
+            clearTimeout(readyTimer);
+            readyTimer = null;
           }
-          rejectOnce(err instanceof Error ? err : new Error(String(err)));
+          if (settled) return;
+          readyError = err instanceof Error ? err : new Error(String(err));
+          abortReason = 'ready-rejected';
+          terminate();
         },
       );
     } else {
@@ -403,6 +422,76 @@ describe('MCP stdio: путь тайм-аута рукопожатия (4902596a
         if (fs.existsSync(root)) removeTempDir(root);
       }
       assert.equal(stderrText.trim(), '');
+    },
+  );
+
+  it(
+    'отказ ready: reject наступает только после закрытия процесса (4902596a)',
+    { timeout: 10_000 },
+    async () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-stdio-ready-reject-'));
+      const dataDir = path.join(root, 'data');
+      fs.mkdirSync(dataDir);
+      const dbPath = path.join(dataDir, '_system.db');
+      const spawnedRef: { current: ChildProcessWithoutNullStreams | null } = { current: null };
+      let rejectReady: ((err: Error) => void) | undefined;
+      const ready = new Promise<void>((_resolve, reject) => {
+        rejectReady = reject;
+      });
+      // Фикстура открывает настоящую `_system.db` (WAL) и держит хендл, затем
+      // `ready` отклоняется: до фикса ветка reject делала kill и отклонялась
+      // сразу, не дожидаясь `close`, — уборка каталога обгоняла процесс.
+      const fixture = [
+        "const Database = require('better-sqlite3');",
+        'const db = new Database(process.argv[1]);',
+        "db.pragma('journal_mode = WAL');",
+        "db.exec('CREATE TABLE IF NOT EXISTS hold (id INTEGER PRIMARY KEY)');",
+        "process.stderr.write('db-ready\\n');",
+        'setInterval(() => {}, 1000);',
+      ].join('\n');
+      try {
+        const result = handshake(dataDir, 'etn_ready_reject_fixture', {
+          timeoutMs: 30_000,
+          readyTimeoutMs: 30_000,
+          spawnChild: () => {
+            const spawned = spawn(process.execPath, ['-e', fixture, dbPath], {
+              cwd: SERVER_DIR,
+              stdio: ['pipe', 'pipe', 'pipe'],
+            });
+            spawnedRef.current = spawned;
+            spawned.stderr.setEncoding('utf8');
+            spawned.stderr.on('data', (chunk: string) => {
+              if (chunk.includes('db-ready')) rejectReady?.(new Error('fixture ready failed'));
+            });
+            return spawned;
+          },
+          ready,
+        });
+        await assert.rejects(result, (error: unknown) => {
+          assert.ok(error instanceof Error);
+          assert.equal(error.message, 'fixture ready failed');
+          return true;
+        });
+        const proc = spawnedRef.current;
+        assert.ok(proc !== null, 'дочерний процесс фикстуры обязан быть создан');
+        assert.ok(
+          proc.exitCode !== null || proc.signalCode !== null,
+          'reject обязан наступать только после close дочернего процесса (4902596a)',
+        );
+        assert.throws(
+          () => process.kill(proc.pid as number, 0),
+          'дочерний процесс не должен остаться живым',
+        );
+        removeTempDir(root);
+        assert.equal(fs.existsSync(root), false, 'временный каталог данных обязан быть удалён');
+      } finally {
+        const liveChild = spawnedRef.current;
+        if (liveChild !== null && liveChild.exitCode === null && liveChild.signalCode === null) {
+          liveChild.kill();
+          await waitProcessClose(liveChild, { label: 'ready-reject fixture', timeoutMs: 5_000 });
+        }
+        if (fs.existsSync(root)) removeTempDir(root);
+      }
     },
   );
 });
