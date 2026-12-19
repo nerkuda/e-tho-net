@@ -109,13 +109,31 @@ export function importSourceDirectory(dataDir: string): string {
 }
 
 /**
+ * Снять Windows-префикс длинного пути (`toNamespacedPath`) для лексического
+ * сравнения: `path.resolve`/`path.relative` считают такой префикс отдельным
+ * корнем и не видят вложенность (ошибка f4895fc1, круг 2). UNC-форма
+ * возвращается к обычному сетевому пути, дисковый путь — к виду «буква:\...»;
+ * прочие device-пути (`GLOBALROOT` и т.п.) не трогаем — они не становятся
+ * «внутри каталога».
+ */
+function normalizeLongPathPrefix(filePath: string): string {
+  if (!filePath.startsWith('\\\\?\\')) return filePath;
+  const rest = filePath.slice(4);
+  if (/^unc\\/i.test(rest)) return `\\\\${rest.slice(4)}`;
+  if (/^[A-Za-z]:[\\/]/.test(rest)) return rest;
+  return filePath;
+}
+
+/**
  * Путь лексически (без раскрытия ссылок) лежит внутри каталога. Для
  * отсутствующего файла внутри серверного каталога импорта отдаётся прежний
- * `NOT_FOUND`, а не запрет границы (ошибка f4895fc1, круг 1).
+ * `NOT_FOUND`, а не запрет границы (ошибка f4895fc1, круг 1). Windows-префикс
+ * длинного пути нормализуется до сравнения (круг 2).
  */
 function isLexicallyInsideDir(dir: string, filePath: string): boolean {
-  if (!path.isAbsolute(filePath)) return false;
-  const rel = path.relative(path.resolve(dir), path.resolve(filePath));
+  const target = normalizeLongPathPrefix(filePath);
+  if (!path.isAbsolute(target)) return false;
+  const rel = path.relative(path.resolve(normalizeLongPathPrefix(dir)), path.resolve(target));
   return rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel));
 }
 
@@ -126,10 +144,11 @@ function isLexicallyInsideDir(dir: string, filePath: string): boolean {
  * импорта означает, что компоненты внутри него не существуют, — файла нет.
  */
 function isMissingPathInsideImportDir(importDir: string, filePath: string): boolean {
-  if (!isLexicallyInsideDir(importDir, filePath)) return false;
-  if (existsSync(filePath)) return false;
+  const target = normalizeLongPathPrefix(filePath);
+  if (!isLexicallyInsideDir(importDir, target)) return false;
+  if (existsSync(target)) return false;
   if (!existsSync(importDir)) return true;
-  let probe = path.resolve(filePath);
+  let probe = path.resolve(target);
   for (;;) {
     let present = true;
     try {

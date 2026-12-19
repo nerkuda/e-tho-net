@@ -200,6 +200,54 @@ describe('readImportSource: граница каталога импорта (f489
     }
   });
 
+  it(
+    'несуществующий файл с Windows-префиксом длинного пути внутри каталога импорта — NOT_FOUND с path',
+    { skip: process.platform === 'win32' ? false : 'Windows long-path prefix' },
+    () => {
+      const world = makeWorld();
+      try {
+        const missingInside = path.join(world.importDir, `missing-${randomUUID()}.etnx`);
+        const prefixed = path.toNamespacedPath(missingInside);
+        assert.notEqual(prefixed, missingInside, 'ожидали Windows-префикс длинного пути');
+        assert.throws(
+          () => readImportSource({ kind: 'etnx_file', path: prefixed }, { importDir: world.importDir }),
+          (err: unknown) => {
+            assert.ok(err instanceof EtnError);
+            assert.equal(err.code, 'NOT_FOUND');
+            assert.equal((err.details as { path?: string } | undefined)?.path, prefixed);
+            return true;
+          },
+        );
+      } finally {
+        world.cleanup();
+      }
+    },
+  );
+
+  it(
+    'несуществующий файл с Windows-префиксом длинного пути вне каталога импорта — FORBIDDEN',
+    { skip: process.platform === 'win32' ? false : 'Windows long-path prefix' },
+    () => {
+      const world = makeWorld();
+      try {
+        const missingOutside = path.join(world.root, 'outside', `missing-${randomUUID()}.etnx`);
+        const prefixed = path.toNamespacedPath(missingOutside);
+        assert.notEqual(prefixed, missingOutside, 'ожидали Windows-префикс длинного пути');
+        assert.throws(
+          () => readImportSource({ kind: 'etnx_file', path: prefixed }, { importDir: world.importDir }),
+          (err: unknown) => {
+            assert.ok(err instanceof EtnError);
+            assert.equal(err.code, 'FORBIDDEN');
+            assert.equal((err.details as { reason?: string } | undefined)?.reason, 'outside_import_dir');
+            return true;
+          },
+        );
+      } finally {
+        world.cleanup();
+      }
+    },
+  );
+
   it('несуществующий файл в отсутствующем подкаталоге импорта — NOT_FOUND с path', () => {
     const world = makeWorld();
     try {
