@@ -60,6 +60,14 @@
  * базовом правиле и `position` не absolute в базе `field.css`) обязаны
  * краснеть — блоки «мутация»; сторож входит в обычный прогон
  * `npm -w @etn/client test`.
+ *
+ * Круг 2 задачи 62ad518e: общий вид `.ui-zoom` и запрет его переопределения
+ * строкой поиска — тоже таблицы фикстур («мутация») с чистыми контролями;
+ * реальные `lib/ui/zoom-indicator.css` и `styles/layout.css` входят в эти же
+ * таблицы отдельными позитивами (`real: true`), сверяются с `read(...)` по
+ * идентичности источника и дополнительно проверяются прямыми вызовами по пути
+ * (`assertRealCssClean`) — подмена позитива/аргумента на чистую фикстуру и
+ * реальное нарушение в файле краснят.
  */
 
 import assert from 'node:assert/strict';
@@ -77,6 +85,17 @@ function read(rel: string): string {
 /** Схлопывает пробелы и снимает комментарии: сверки CSS не зависят от переносов. */
 function norm(value: string): string {
   return value.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Независимая проверка реального CSS-файла по пути: читает файл и требует
+ * чистоты. Аргумент — путь, а не содержимое фикстуры: подмена на чистую
+ * фикстуру краснит чтением (файла нет), нарушение в реальном файле — проверкой.
+ */
+function assertRealCssClean(rel: string, check: (css: string) => string[]): void {
+  const css = read(rel);
+  const violations = check(css);
+  assert.deepEqual(violations, [], `${rel}: контракт нарушен (${violations.join('; ')})`);
 }
 
 /** Тела ВСЕХ правил CSS по точному селектору — в порядке каскада. */
@@ -515,12 +534,11 @@ describe('сторожа раскладки строки поиска карты
     // в строке итогов «Структур». Вид (значок, проценты, `text-dim`, кегль xs,
     // без переноса и сжатия) задаёт `.ui-zoom`; дубли в строке поиска сняты
     // (круг 2), строка не переопределяет его `flex`/`white-space`/`width`.
-    assert.deepEqual(
-      zoomIndicatorViolations(read(path.join('lib', 'ui', 'zoom-indicator.css'))),
-      [],
-      'общий вид индикатора масштаба нарушен',
-    );
-    assert.deepEqual(zoomRowOverrideViolations(layout), [], 'строка поиска переопределяет общий .ui-zoom');
+    // Прямые независимые проверки реальных файлов по пути (плюс отдельные
+    // кейсы `real: true` в таблицах ниже, сверенные с `read(...)`): подмена
+    // аргумента на чистую фикстуру и реальное нарушение в файле краснят.
+    assertRealCssClean(path.join('lib', 'ui', 'zoom-indicator.css'), zoomIndicatorViolations);
+    assertRealCssClean(path.join('styles', 'layout.css'), zoomRowOverrideViolations);
     assert.ok(!layout.includes('.sb-zoom'), 'класс статус-бара sb-zoom убран');
   });
 
@@ -1350,7 +1368,7 @@ describe('сторожа раскладки строки поиска карты
     '.ui-zoom { display: inline-flex; align-items: center; flex: 0 0 auto; ' +
     'color: var(--text-dim); font-size: var(--font-size-xs); white-space: nowrap; }';
 
-  const zoomCases: Array<{ name: string; css: string; violations: string[] }> = [
+  const zoomCases: Array<{ name: string; css: string; violations: string[]; real?: boolean }> = [
     { name: 'clean: общий вид индикатора', css: CLEAN_ZOOM_CSS, violations: [] },
     {
       name: 'нет правила .ui-zoom',
@@ -1397,6 +1415,12 @@ describe('сторожа раскладки строки поиска карты
       css: `${CLEAN_ZOOM_CSS} .ui-zoom { white-space: normal; }`,
       violations: ['проценты не переносятся внутри индикатора'],
     },
+    {
+      name: 'реальный zoom-indicator.css',
+      css: read(path.join('lib', 'ui', 'zoom-indicator.css')),
+      violations: [],
+      real: true,
+    },
   ];
 
   const ZOOM_CASES_BASELINE = [
@@ -1410,9 +1434,10 @@ describe('сторожа раскладки строки поиска карты
     'кегль не xs',
     'задана числовая ширина',
     'каскадный дубль ниже перекрыл white-space',
+    'реальный zoom-indicator.css',
   ];
 
-  const zoomRowCases: Array<{ name: string; css: string; violations: string[] }> = [
+  const zoomRowCases: Array<{ name: string; css: string; violations: string[]; real?: boolean }> = [
     {
       name: 'clean: своего правила у индикатора строки нет',
       css: '.search-row { display: flex; }',
@@ -1445,6 +1470,12 @@ describe('сторожа раскладки строки поиска карты
         '.search-row .search-row-zoom { flex: 0 0 auto; }',
       violations: ['строка поиска дублирует flex общего .ui-zoom'],
     },
+    {
+      name: 'реальный layout.css: строка не переопределяет .ui-zoom',
+      css: read(path.join('styles', 'layout.css')),
+      violations: [],
+      real: true,
+    },
   ];
 
   const ZOOM_ROW_CASES_BASELINE = [
@@ -1454,6 +1485,7 @@ describe('сторожа раскладки строки поиска карты
     'строка дублирует white-space',
     'строка задаёт width',
     'каскадный дубль правила строки перекрыл flex',
+    'реальный layout.css: строка не переопределяет .ui-zoom',
   ];
 
   /** Фикстурный кейс самопроверки помощника линий. */
@@ -1516,6 +1548,25 @@ describe('сторожа раскладки строки поиска карты
     for (const item of zoomRowCases) {
       assert.deepEqual(zoomRowOverrideViolations(item.css), item.violations, item.name);
     }
+    // Позитивы реальных файлов: ровно по одному, источник сверяется с реальным
+    // файлом по идентичности — подмена `css` на чистую фикстуру краснит, а
+    // нарушение в реальном файле ловит прогон кейса выше.
+    const realZoomCases = zoomCases.filter((item) => item.real === true);
+    assert.equal(realZoomCases.length, 1, 'реальный zoom-indicator.css обязан быть ровно одним позитивом');
+    assert.equal(
+      realZoomCases[0]?.css,
+      read(path.join('lib', 'ui', 'zoom-indicator.css')),
+      'позитив обязан читать реальный zoom-indicator.css, а не фикстуру',
+    );
+    assert.deepEqual(realZoomCases[0]?.violations, [], 'позитив реального файла ожидает чистоту');
+    const realRowCases = zoomRowCases.filter((item) => item.real === true);
+    assert.equal(realRowCases.length, 1, 'реальный layout.css обязан быть ровно одним позитивом');
+    assert.equal(
+      realRowCases[0]?.css,
+      read(path.join('styles', 'layout.css')),
+      'позитив обязан читать реальный layout.css, а не фикстуру',
+    );
+    assert.deepEqual(realRowCases[0]?.violations, [], 'позитив реального файла ожидает чистоту');
   });
 
   it('самопроверка: помощник линий держит пустоту и обе стороны сверки', () => {

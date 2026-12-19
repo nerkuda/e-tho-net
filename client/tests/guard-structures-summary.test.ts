@@ -43,11 +43,15 @@
  * правила обязано быть покрыто кейсом, линия не пуста, сообщение кейса вне
  * линии краснит. Помощники линий удержаны `FIXTURE_SELF_CHECK_CASES` со своей
  * линией `FIXTURE_SELF_CHECK_BASELINE` (пустота и каждая сторона сверки —
- * отдельный кейс). Границы: одновременное удаление строки линии и строки кейса
- * (или сообщения правила и его кейса) неотличимо от «так и было» — обе стороны
- * данные одного файла; `position: sticky` ловится по эффективному последнему
- * объявлению `position` (ранний sticky, перекрытый поздним `static`, — не
- * нарушение каскада).
+ * отдельным кейсом: прямая «правило без кейса», обратная «сообщение кейса вне
+ * линии»). Позитив реального файла удержан дважды: в цикле база кейса
+ * `base: 'real'` сверяется с `CSS`, плюс независимая прямая проверка
+ * `summaryLayoutViolations(readCss('styles/filter-panel.css'))` — подмена базы
+ * на фикстуру и реальное нарушение в файле краснят. Границы: одновременное
+ * удаление строки линии и строки кейса (или сообщения правила и его кейса)
+ * неотличимо от «так и было» — обе стороны данные одного файла;
+ * `position: sticky` ловится по эффективному последнему объявлению `position`
+ * (ранний sticky, перекрытый поздним `static`, — не нарушение каскада).
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
@@ -58,10 +62,16 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 
 const RENDERER = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
+
+/** Читает CSS-файл рендерера и снимает комментарии (путь — не содержимое). */
+function readCss(rel: string): string {
+  return fs
+    .readFileSync(path.join(RENDERER, rel), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ');
+}
+
 /** Комментарии сняты: упоминания селекторов в пояснениях — не правила. */
-const CSS = fs
-  .readFileSync(path.join(RENDERER, 'styles', 'filter-panel.css'), 'utf8')
-  .replace(/\/\*[\s\S]*?\*\//g, ' ');
+const CSS = readCss('styles/filter-panel.css');
 
 /** Схлопывает пробелы и снимает комментарии. */
 function norm(value: string): string {
@@ -688,9 +698,14 @@ const FIXTURE_SELF_CHECK_CASES: FixtureLineCase[] = [
     violations: messageCoverageViolations(['rule'], [{ name: 'a', expected: [] }]),
   },
   {
+    // Только обратная сторона: все сообщения правил покрыты кейсами, лишнее
+    // сообщение кейса — вне списка правил (прямая сверка чиста).
     name: 'сообщения правил: сообщение кейса вне линии',
     expected: 'red',
-    violations: messageCoverageViolations(['rule'], [{ name: 'a', expected: ['other'] }]),
+    violations: messageCoverageViolations(
+      ['rule', 'second'],
+      [{ name: 'a', expected: ['rule', 'second', 'other'] }],
+    ),
   },
   {
     name: 'сообщения правил: покрытие согласовано',
@@ -718,6 +733,11 @@ describe('guard: раскладка строки итогов «Структур
     const failures: string[] = [];
     for (const item of LAYOUT_CASES) {
       const baseCss = item.base === 'real' ? CSS : CLEAN_FIXTURE_CSS;
+      // Ветвь, которая держит именно реальный CSS: подмена базы на фикстуру
+      // (``const baseCss = CLEAN_FIXTURE_CSS``) краснит этим сравнением.
+      if (item.base === 'real') {
+        assert.equal(baseCss, CSS, `кейс «${item.name}»: позитив обязан проверяться на реальном CSS`);
+      }
       let css = baseCss;
       if (item.mutate !== undefined) {
         css = item.mutate(baseCss);
@@ -734,6 +754,13 @@ describe('guard: раскладка строки итогов «Структур
       }
     }
     assert.deepEqual(failures, [], `самопроверка раскладки разошлась с логикой:\n${failures.join('\n')}`);
+    // Независимая прямая проверка реального файла по пути (не содержимое
+    // фикстуры): реальное нарушение в filter-panel.css краснит и без цикла.
+    assert.deepEqual(
+      summaryLayoutViolations(readCss('styles/filter-panel.css')),
+      [],
+      'реальный filter-panel.css нарушает контракт раскладки',
+    );
     assert.deepEqual(
       messageCoverageViolations(ALL_RULE_MESSAGES, LAYOUT_CASES),
       [],
