@@ -556,7 +556,7 @@ export function deleteThoughtType(
       const affectedThoughtIds = (
         isBaseContext(ndb)
           ? ndb
-              .prepare(`SELECT id FROM thoughts WHERE type_id IN (${placeholders}) AND layer_id = ?`)
+              .prepare(`SELECT id FROM thoughts WHERE type_id IN (${placeholders}) AND layer_id = ? -- layers:physical-read — основа: захват мыслей типа до сверки версии`)
               .all(...subtree, ndb.layerId)
           : ndb.prepare(`SELECT id FROM thoughts_v WHERE type_id IN (${placeholders})`).all(...subtree)
       ) as { id: string }[];

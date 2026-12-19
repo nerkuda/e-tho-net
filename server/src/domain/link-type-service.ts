@@ -476,7 +476,7 @@ export function deleteLinkType(
     const affectedLinks = (
       isBaseContext(ndb)
         ? ndb
-            .prepare('SELECT id, source_id, target_id FROM links WHERE type_id = ? AND layer_id = ?')
+            .prepare('SELECT id, source_id, target_id FROM links WHERE type_id = ? AND layer_id = ? -- layers:physical-read — основа: захват рёбер типа до сверки версии')
             .all(id, ndb.layerId)
         : ndb.prepare('SELECT id, source_id, target_id FROM links_v WHERE type_id = ?').all(id)
     ) as { id: string; source_id: string; target_id: string }[];

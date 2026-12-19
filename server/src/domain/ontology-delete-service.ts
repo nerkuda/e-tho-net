@@ -138,7 +138,7 @@ function enforcePropertyCascadeLocks(
       ? ndb
           // layers:physical-read — основа: физическая чистка снимает привязки всех слоёв
           .prepare(
-            'SELECT DISTINCT owner_type, owner_id FROM type_properties WHERE property_id = ? AND deleted = 0',
+            'SELECT DISTINCT owner_type, owner_id FROM type_properties WHERE property_id = ? AND deleted = 0 -- layers:physical-read',
           )
           .all(propertyId)
       : ndb
@@ -165,7 +165,7 @@ function enforcePropertyCascadeLocks(
       ? ndb
           // layers:physical-read — основа: физическая чистка удаляет значения всех слоёв
           .prepare(
-            'SELECT DISTINCT owner_type, owner_id FROM property_values WHERE property_id = ? AND deleted = 0',
+            'SELECT DISTINCT owner_type, owner_id FROM property_values WHERE property_id = ? AND deleted = 0 -- layers:physical-read',
           )
           .all(propertyId)
       : ndb
@@ -184,8 +184,8 @@ function enforcePropertyCascadeLocks(
       ? ndb
           // layers:physical-read — концы рёбер всех слоёв, чьи значения уносит каскад
           .prepare(
-            `SELECT DISTINCT l.source_id, l.target_id FROM property_values pv
-               JOIN links l ON l.id = pv.owner_id
+            `SELECT DISTINCT l.source_id, l.target_id FROM property_values pv -- layers:physical-read
+               JOIN links l ON l.id = pv.owner_id -- layers:physical-read
               WHERE pv.property_id = ? AND pv.deleted = 0 AND pv.owner_type = 'link'`,
           )
           .all(propertyId)
