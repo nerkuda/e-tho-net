@@ -28,6 +28,7 @@ import { randomUUID } from 'node:crypto';
 import {
   type Attachment,
   EtnError,
+  formatCrossNetworkAddress,
   type IconKind,
   type Link,
   type LinkStyle,
@@ -39,14 +40,16 @@ import {
   type ThoughtCopyLink,
   type ThoughtCopyResult,
   type ThoughtCopySnapshot,
+  type ThoughtCopyWarning,
 } from '@etn/shared';
 
 import type { NetworkDb } from '../db/network-db.js';
 import { AttachmentFileCopier, createAttachment } from './attachment-service.js';
 import { createComment } from './comment-service.js';
+import type { CrossNetworkAccessContext } from './cross-network-ref-service.js';
 import { createLink } from './link-service.js';
 import { resolveLinkTypeIdByName } from './link-type-service.js';
-import { setPropertyValues } from './property-service.js';
+import { setPropertyValue } from './property-service.js';
 import { resolveThoughtTypeIdByName } from './thought-type-service.js';
 import { createThought, getThoughtOrThrow } from './thought-service.js';
 
@@ -119,10 +122,41 @@ function resolveByNames(
 }
 
 /**
+ * Значение свойства из снапшота копирования → форма для записи.
+ *
+ * Клиентский снапшот несёт значение `cross_network_ref` в DTO-форме
+ * `CrossNetworkRefValue[]` (как его отдаёт чтение свойств), а запись принимает
+ * адреса-строки `n:<network_id>#<thought_id>`: без свёртки значение отвергалось
+ * бы `VALIDATION_ERROR` даже с кросс-сетевым контекстом (ошибка 24d1293a).
+ * Массив объектов с валидными `network_id`/`thought_id` сворачивается в адреса
+ * (один адрес — строкой: DTO-форма всегда массив, даже у одиночного свойства,
+ * а массив у одиночного свойства запись отвергает); прочие значения (в т.ч.
+ * строки-адреса серверных снапшотов) возвращаются как есть.
+ */
+export function normaliseCopyPropertyValue(value: PropertyValueValue): PropertyValueValue {
+  if (!Array.isArray(value) || value.length === 0) return value;
+  const addresses: string[] = [];
+  for (const item of value as unknown[]) {
+    if (item === null || typeof item !== 'object') return value;
+    const ref = item as { network_id?: unknown; thought_id?: unknown };
+    if (typeof ref.network_id !== 'string' || typeof ref.thought_id !== 'string') return value;
+    try {
+      addresses.push(formatCrossNetworkAddress(ref.network_id, ref.thought_id));
+    } catch {
+      return value;
+    }
+  }
+  return addresses.length === 1 ? addresses[0]! : addresses;
+}
+
+/**
  * Write a map of property values to a newly created thought. Values are
  * passed through verbatim — the property service rejects anything that does
- * not fit the destination type's `value_type` (per-key write errors degrade
- * silently for the rest of the batch, see `copyThoughtsBatch`). Значения
+ * not fit the destination type's `value_type`. Каждый ключ пишется своей
+ * транзакцией (`setPropertyValue`): непереносимое значение (например,
+ * `cross_network_ref` без кросс-сетевого контекста) не откатывает остальные
+ * свойства мысли — оно возвращается в списке пропущенных ключей и попадает в
+ * `warnings` результата копирования (ошибка 24d1293a). Значения
  * свойств-связей сюда не попадают: ссылки — рёбра снапшота, они копируются
  * механикой рёбер с резолвом типа связи (0.8.1, миграция 040 упразднила
  * `thought_ref`).
@@ -132,9 +166,46 @@ function resolveProperties(
   thoughtId: string,
   raw: Record<string, PropertyValueValue>,
   actorUserId: string,
-): void {
-  if (Object.keys(raw).length === 0) return;
-  setPropertyValues(ndb, 'thought', thoughtId, raw, actorUserId);
+  crossNetworkAccess: CrossNetworkAccessContext | undefined,
+): string[] {
+  const missed: string[] = [];
+  for (const [key, value] of Object.entries(raw)) {
+    try {
+      setPropertyValue(
+        ndb,
+        'thought',
+        thoughtId,
+        key,
+        normaliseCopyPropertyValue(value),
+        actorUserId,
+        crossNetworkAccess,
+      );
+    } catch (err) {
+      // Значение, которое целевая сеть не принимает, не должно ронять копию
+      // и терять остальные свойства мысли: пропуск уходит в warnings.
+      if (!(err instanceof EtnError)) throw err;
+      missed.push(key);
+    }
+  }
+  return missed;
+}
+
+/**
+ * Предупреждение «значения свойств не перенесены» (ошибка 24d1293a). Одна
+ * форма текста на все copy-пути (REST, MCP `copy_subtree`, домен).
+ */
+export function propertyNotCopiedWarning(
+  thoughtId: string,
+  sourceThoughtId: string | null,
+  properties: string[],
+): ThoughtCopyWarning {
+  return {
+    code: 'PROPERTY_NOT_COPIED',
+    thought_id: thoughtId,
+    source_thought_id: sourceThoughtId,
+    properties,
+    message: `Не удалось перенести значения свойств: ${properties.join(', ')}.`,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -153,6 +224,15 @@ export interface CopyBatchOptions {
    * переносятся как есть (внутрисетевое копирование, единственный файл шарится).
    */
   fileCopier?: AttachmentFileCopier | null;
+  /**
+   * Кросс-сетевой контекст записи значений `cross_network_ref` (ошибка
+   * 24d1293a, требование 717ca2cb). С ним значение переносится как есть
+   * (живой резолв цели в чужой сети + снапшот имени). Без него такое значение
+   * не записывается, но НЕ теряется молча — попадает в `warnings` результата.
+   * Воркер write-пула контекст не получает: копия с кросс-сетевыми адресами
+   * исполняется в главном потоке (`copyBatchNeedsMainThread`).
+   */
+  crossNetworkAccess?: CrossNetworkAccessContext;
 }
 
 /**
@@ -204,6 +284,9 @@ export function copyThoughtsBatch(
     const createdThoughts: Thought[] = [];
     const createdLinks: Link[] = [];
     const createdAttachments: Attachment[] = [];
+    /** Нефатальные предупреждения: значения свойств, которые не перенеслись
+     *  (ошибка 24d1293a). Молчаливая потеря данных недопустима. */
+    const warnings: ThoughtCopyWarning[] = [];
     /** Рёбра link-дефолтов типа у скопированных мыслей (ошибка 8655842b) —
      *  добавляются в `created_links` готовой формой в самом конце. */
     const defaultLinkIds: string[] = [];
@@ -225,11 +308,27 @@ export function copyThoughtsBatch(
     }
 
     for (const item of input.thoughts) {
-      const created = createOneThought(ndb, item, actorUserId, createdAttachments, copier);
+      const created = createOneThought(
+        ndb,
+        item,
+        actorUserId,
+        createdAttachments,
+        copier,
+        options.crossNetworkAccess,
+      );
       if (created === null) continue;
-      const { sourceId, thought } = created;
+      const { sourceId, thought, missedProperties } = created;
       thoughtIdMap[sourceId] = thought.id;
       createdThoughts.push(thought);
+      if (missedProperties.length > 0) {
+        warnings.push(
+          propertyNotCopiedWarning(
+            thought.id,
+            sourceId === '' ? null : sourceId,
+            missedProperties,
+          ),
+        );
+      }
       // Рёбра link-дефолтов типа — в общий список созданных связей, чтобы по
       // ним ушёл `link.created` (ошибка 8655842b). Идентичность рёбер здесь не
       // нужна: `link_id_map` заполняется только по `input.links` ниже.
@@ -270,6 +369,7 @@ export function copyThoughtsBatch(
       created_thoughts: createdThoughts,
       created_links: finalLinks,
       created_attachments: createdAttachments,
+      warnings,
     } satisfies ThoughtCopyResult;
   });
 }
@@ -301,7 +401,13 @@ function createOneThought(
   actorUserId: string,
   createdAttachments: Attachment[],
   copier: AttachmentFileCopier | null,
-): { sourceId: string; thought: Thought; defaultLinkIds: string[] } | null {
+  crossNetworkAccess: CrossNetworkAccessContext | undefined,
+): {
+  sourceId: string;
+  thought: Thought;
+  defaultLinkIds: string[];
+  missedProperties: string[];
+} | null {
   const snap = item.thought;
   const trimmedTitle = snap.title.trim();
   if (trimmedTitle === '') return null;
@@ -353,12 +459,15 @@ function createOneThought(
     }
   }
 
+  let missedProperties: string[] = [];
   if (item.properties !== undefined && Object.keys(item.properties).length > 0) {
-    try {
-      resolveProperties(ndb, thought.id, item.properties, actorUserId);
-    } catch (err) {
-      if (!(err instanceof EtnError)) throw err;
-    }
+    missedProperties = resolveProperties(
+      ndb,
+      thought.id,
+      item.properties,
+      actorUserId,
+      crossNetworkAccess,
+    );
   }
 
   if (item.attachments !== undefined && item.attachments.length > 0) {
@@ -387,7 +496,7 @@ function createOneThought(
     }
   }
 
-  return { sourceId: snapshotSourceId(item), thought, defaultLinkIds };
+  return { sourceId: snapshotSourceId(item), thought, defaultLinkIds, missedProperties };
 }
 
 /** Read the original thought id the client tagged this snapshot with. */

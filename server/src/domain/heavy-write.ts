@@ -70,6 +70,7 @@ import {
   composeThoughtCopyOutcome,
   composeThoughtCreate,
   composeThoughtsWrite,
+  copyBatchNeedsMainThread,
   thoughtsBatchNeedsMainThread,
   type ThoughtBatchOutcome,
   type ThoughtCopyOutcome,
@@ -291,8 +292,15 @@ export interface ThoughtsCopyOptions {
   sourceAttachmentsDir?: string;
   /** Приёмник нефатальных замечаний (исходный файл не найден, сбой копирования). */
   warn?: (message: string, details?: Record<string, unknown>) => void;
-  /** Можно ли задачу унести в пул (по умолчанию `true`). */
+  /** Можно ли задачу унести в пул (по умолчанию — да, кроме адресов `cross_network_ref`). */
   poolable?: boolean;
+  /**
+   * Кросс-сетевой контекст записи значений `cross_network_ref` (ошибка
+   * 24d1293a): нужен только синхронному пути — в воркер не передаётся
+   * (не сериализуем и запрещён там). Снапшот с кросс-сетевыми адресами
+   * фасад оставляет в главном потоке (`copyBatchNeedsMainThread`).
+   */
+  crossNetworkAccess?: CrossNetworkAccessContext;
 }
 
 /**
@@ -307,8 +315,10 @@ export interface ThoughtsCopyOptions {
  * файлов не остаётся (ошибка b83a7d89).
  *
  * Кросс-сетевой источник здесь — только КАТАЛОГ ВЛОЖЕНИЙ (чужая БД не
- * открывается), поэтому задача всегда допускает воркер; сеть в памяти и
- * выключенный пул дают синхронную деградацию.
+ * открывается), поэтому задача допускает воркер, кроме снапшотов с адресами
+ * `cross_network_ref`: их живой резолв открывает чужую сеть — такие задачи
+ * остаются в главном потоке (`copyBatchNeedsMainThread`, ошибка 24d1293a);
+ * сеть в памяти и выключенный пул дают синхронную деградацию.
  */
 export async function runThoughtsCopy(
   ndb: NetworkDb,
@@ -322,9 +332,10 @@ export async function runThoughtsCopy(
     sourceAttachmentsDir: options.sourceAttachmentsDir ?? null,
   };
   const task: WriteTask = { context: taskContext(ndb), op: 'write.thought.copy', payload };
+  const poolable = options.poolable ?? !copyBatchNeedsMainThread(input);
   const outcome = (await runWriteTaskWithInvalidation(ndb, task, {
-    poolable: options.poolable ?? true,
-    sync: () => composeThoughtCopyOutcome(ndb, payload),
+    poolable,
+    sync: () => composeThoughtCopyOutcome(ndb, payload, options.crossNetworkAccess),
   })) as ThoughtCopyOutcome;
 
   for (const ev of outcome.events ?? []) {

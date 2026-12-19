@@ -27,7 +27,13 @@ import { randomUUID } from 'node:crypto';
 
 import DatabaseConstructor from 'better-sqlite3';
 
-import type { McpThoughtWriteParams, RealtimeEventMap, RealtimeEventType } from '@etn/shared';
+import type {
+  McpThoughtWriteParams,
+  RealtimeEventMap,
+  RealtimeEventType,
+  ThoughtCopyInput,
+  ThoughtCopyItem,
+} from '@etn/shared';
 import { MCP_MAX_THOUGHTS_PER_WRITE } from '@etn/shared';
 
 import {
@@ -44,6 +50,7 @@ import {
 import { runThoughtsWrite, type ThoughtsWriteOptions } from '../src/domain/heavy-write.js';
 import { writeThoughts } from '../src/domain/thought-write-service.js';
 import {
+  copyBatchNeedsMainThread,
   thoughtsBatchNeedsMainThread,
 } from '../src/domain/write-ops.js';
 import type { WriteEmit, WriteFx } from '../src/domain/write-wrapper.js';
@@ -306,6 +313,53 @@ describe(
     });
   },
 );
+
+describe('copyBatchNeedsMainThread (ошибка 24d1293a)', () => {
+  const copyInput = (properties: Record<string, unknown>): ThoughtCopyInput =>
+    ({
+      source_network_id: randomUUID(),
+      parent_thought_id: randomUUID(),
+      thoughts: [
+        {
+          source_id: randomUUID(),
+          thought: { title: 'копия' },
+          properties,
+        } as unknown as ThoughtCopyItem,
+      ],
+      links: [],
+    }) as ThoughtCopyInput;
+
+  it('распознаёт адрес-строку, адрес в массиве и клиентскую DTO-форму', () => {
+    const netId = randomUUID();
+    const thoughtId = randomUUID();
+    const address = `n:${netId}#${thoughtId}`;
+    assert.equal(copyBatchNeedsMainThread(copyInput({ другое: address })), true);
+    assert.equal(copyBatchNeedsMainThread(copyInput({ другое: ['x', address] })), true);
+    assert.equal(
+      copyBatchNeedsMainThread(
+        copyInput({
+          'кросс-ссылка': [
+            {
+              network_id: netId,
+              thought_id: thoughtId,
+              title_snapshot: 'Цель',
+              unresolved: false,
+              resolved_at: null,
+            },
+          ],
+        }),
+      ),
+      true,
+      'DTO-форма CrossNetworkRefValue[] сворачивается в адрес и уводит батч в главный поток',
+    );
+  });
+
+  it('обычные значения и безсетевые массивы строк остаются в пуле', () => {
+    assert.equal(copyBatchNeedsMainThread(copyInput({ обычное: 'текст' })), false);
+    assert.equal(copyBatchNeedsMainThread(copyInput({ список: ['a', 'b'] })), false);
+    assert.equal(copyBatchNeedsMainThread(copyInput({ число: 5 })), false);
+  });
+});
 
 /** Тип опций фасада — чтобы тест ловил изменение контракта (не только рантайм). */
 export type { ThoughtsWriteOptions };

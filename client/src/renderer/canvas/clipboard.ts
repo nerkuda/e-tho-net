@@ -26,6 +26,7 @@ import type {
   IconKind,
   ThoughtCopyItem,
   ThoughtCopyLink,
+  ThoughtCopyWarning,
 } from '@etn/shared';
 
 /**
@@ -258,9 +259,33 @@ export async function pasteThoughtsTo(targetId: string): Promise<void> {
     notice(
       t('clipboard.vstavleno', [result.created_thoughts.length, pluraliseRu(result.created_thoughts.length)]),
     );
+    // Значения свойств, которые сервер не перенёс (ошибка 24d1293a), не
+    // теряются молча: показываем предупреждение с перечнем свойств.
+    const notCopied = copyWarningPropertyKeys(result.warnings);
+    if (notCopied.length > 0) {
+      notice(t('clipboard.propertiesNotCopied', [notCopied.join(', ')]), 'warning');
+    }
   } catch (err) {
     errorDialog(t('clipboard.paste'), err);
   }
+}
+
+/**
+ * Уникальные названия свойств из предупреждений результата копирования
+ * (`warnings`, ошибка 24d1293a) — для тоста «Не удалось перенести свойства: …».
+ * Порядок — первый встретившийся.
+ */
+export function copyWarningPropertyKeys(
+  warnings: readonly ThoughtCopyWarning[] | undefined,
+): string[] {
+  if (warnings === undefined) return [];
+  const keys: string[] = [];
+  for (const warning of warnings) {
+    for (const key of warning.properties) {
+      if (!keys.includes(key)) keys.push(key);
+    }
+  }
+  return keys;
 }
 
 /**

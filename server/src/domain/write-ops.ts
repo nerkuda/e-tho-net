@@ -32,9 +32,11 @@ import {
   EtnError,
   isCrossNetworkAddress,
   type McpThoughtWriteParams,
+  type PropertyValueValue,
   type Thought,
   type ThoughtBatchFailure,
   type ThoughtBatchResult,
+  type ThoughtCopyInput,
   type ThoughtCopyResult,
   type ThoughtCreateInput,
 } from '@etn/shared';
@@ -59,7 +61,11 @@ import {
   BULK_THOUGHT_OPS,
   type BulkThoughtOp,
 } from './thought-bulk-service.js';
-import { copyThoughtsBatch, makeCopyFileCopier } from './thought-copy-service.js';
+import {
+  copyThoughtsBatch,
+  makeCopyFileCopier,
+  normaliseCopyPropertyValue,
+} from './thought-copy-service.js';
 import { createThought, deleteThought, getThought, getThoughtOrThrow } from './thought-service.js';
 import { writeThoughts, type ThoughtWriteResult } from './thought-write-service.js';
 import {
@@ -534,8 +540,12 @@ export function composeThoughtCopy(
   ndb: NetworkDb,
   payload: WriteThoughtCopyPayload,
   copier: AttachmentFileCopier | null,
+  crossNetworkAccess?: CrossNetworkAccessContext,
 ): WriteOutcome<ThoughtCopyResult> {
-  const copied = copyThoughtsBatch(ndb, payload.input, payload.actorUserId, { fileCopier: copier });
+  const copied = copyThoughtsBatch(ndb, payload.input, payload.actorUserId, {
+    fileCopier: copier,
+    crossNetworkAccess,
+  });
   const events: AnyWriteEvent[] = [];
   const activity: WriteActivityEntry[] = [];
   // Real-time: `thought.created` на каждую новую мысль и `link.created` на каждую
@@ -565,6 +575,7 @@ export function composeThoughtCopy(
 export function composeThoughtCopyOutcome(
   ndb: NetworkDb,
   payload: WriteThoughtCopyPayload,
+  crossNetworkAccess?: CrossNetworkAccessContext,
 ): ThoughtCopyOutcome {
   return runWriteWithBusyRetry(ndb, () => {
     const warnings: AttachmentCopyWarning[] = [];
@@ -577,7 +588,7 @@ export function composeThoughtCopyOutcome(
     const outcome = runWriteCore(
       ndb,
       { networkId: ndb.networkId, userId: payload.actorUserId, layerId: ndb.layerId },
-      () => composeThoughtCopy(ndb, payload, copier),
+      () => composeThoughtCopy(ndb, payload, copier, crossNetworkAccess),
     );
     return {
       result: outcome.result,
@@ -618,6 +629,33 @@ export function thoughtsBatchNeedsMainThread(input: McpThoughtWriteParams): bool
     for (const link of item.links ?? []) {
       if (valuesAreAddress(link.properties)) return true;
     }
+  }
+  return false;
+}
+
+/**
+ * Несёт ли снапшот копирования кросс-сетевые адреса значений свойств
+ * (`n:<network>#<thought>`), в т.ч. в клиентской DTO-форме
+ * `CrossNetworkRefValue[]` (сворачивается в адреса
+ * {@link normaliseCopyPropertyValue}). Тот же барьер, что у
+ * {@link thoughtsBatchNeedsMainThread}: резолв цели открывает чужую сеть, чего
+ * воркер write-пула делать не умеет (ADR ca3a9218). Таким задачам — только
+ * синхронный путь главного потока с `CrossNetworkAccessContext` (ошибка
+ * 24d1293a); проверка широкая, по форме строки, — безопасная сторона ошибки.
+ */
+export function copyBatchNeedsMainThread(input: ThoughtCopyInput): boolean {
+  const scalarIsAddress = (value: unknown): boolean => {
+    const normalised = normaliseCopyPropertyValue(value as PropertyValueValue);
+    if (typeof normalised === 'string') return isCrossNetworkAddress(normalised);
+    if (Array.isArray(normalised)) {
+      return normalised.some((v) => typeof v === 'string' && isCrossNetworkAddress(v));
+    }
+    return false;
+  };
+  for (const item of input.thoughts) {
+    const properties: unknown = item.properties;
+    if (properties === null || typeof properties !== 'object') continue;
+    if (Object.values(properties as Record<string, unknown>).some(scalarIsAddress)) return true;
   }
   return false;
 }

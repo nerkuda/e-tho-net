@@ -9,7 +9,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import type { ThoughtCopyWarning } from '@etn/shared';
+
 import {
+  copyWarningPropertyKeys,
   getClipboard,
   initNativeCopyTracking,
   remapSameNetworkLinks,
@@ -116,6 +119,29 @@ describe('clipboard.thoughtIdLink', () => {
 
   it('returns cross-network id link', () => {
     assert.equal(thoughtIdLink(T1, NET_A, NET_B), `[[n:${NET_A}#${T1}]]`);
+  });
+});
+
+describe('clipboard.copyWarningPropertyKeys (ошибка 24d1293a)', () => {
+  const warning = (properties: string[]): ThoughtCopyWarning => ({
+    code: 'PROPERTY_NOT_COPIED',
+    thought_id: T1,
+    source_thought_id: T2,
+    properties,
+    message: `Не удалось перенести значения свойств: ${properties.join(', ')}.`,
+  });
+
+  it('собирает уникальные свойства из всех предупреждений, сохраняя порядок', () => {
+    const keys = copyWarningPropertyKeys([
+      warning(['кросс-ссылка', 'обычное']),
+      warning(['обычное', 'кросс-ссылка', 'ещё']),
+    ]);
+    assert.deepEqual(keys, ['кросс-ссылка', 'обычное', 'ещё']);
+  });
+
+  it('пустой результат при отсутствии предупреждений', () => {
+    assert.deepEqual(copyWarningPropertyKeys([]), []);
+    assert.deepEqual(copyWarningPropertyKeys(undefined), []);
   });
 });
 

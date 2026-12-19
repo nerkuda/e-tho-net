@@ -3212,6 +3212,7 @@ export const en = {
   'clipboard.from': ' from “%1”',
   'clipboard.buferObmenaPust': 'The clipboard is empty.',
   'clipboard.vstavleno': 'Pasted: %1 %2',
+  'clipboard.propertiesNotCopied': 'Could not copy properties: %1',
   'clipboard.paste': 'Paste',
   'clipboard.notSucceededPaste': 'Failed to paste “%1”: %2',
   'clipboard.vstavleno2': 'Pasted: %1 %2, %3 %4.',

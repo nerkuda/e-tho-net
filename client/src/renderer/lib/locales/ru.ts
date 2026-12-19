@@ -3273,6 +3273,7 @@ export const ru = {
   'clipboard.from': ' из «%1»',
   'clipboard.buferObmenaPust': 'Буфер обмена пуст.',
   'clipboard.vstavleno': 'Вставлено: %1 %2',
+  'clipboard.propertiesNotCopied': 'Не удалось перенести свойства: %1',
   'clipboard.paste': 'Вставить',
   'clipboard.notSucceededPaste': 'Не удалось вставить «%1»: %2',
   'clipboard.vstavleno2': 'Вставлено: %1 %2, %3 %4.',

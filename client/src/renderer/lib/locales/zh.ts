@@ -1911,6 +1911,7 @@ export const zh = {
   'clipboard.from': ' 来自「%1」',
   'clipboard.buferObmenaPust': '剪贴板为空。',
   'clipboard.vstavleno': '已粘贴：%1 %2',
+  'clipboard.propertiesNotCopied': '未能复制属性：%1',
   'clipboard.paste': '粘贴',
   'clipboard.notSucceededPaste': '无法粘贴「%1」：%2',
   'clipboard.vstavleno2': '已粘贴：%1 %2，%3 %4。',

@@ -51,11 +51,13 @@ import {
   type ThoughtCopyLink,
   type ThoughtCopyResult,
   type ThoughtCopySnapshot,
+  type ThoughtCopyWarning,
 } from '@etn/shared';
 
 import type { NetworkDb } from '../db/network-db.js';
 import { AttachmentFileCopier, createAttachment, listAttachments } from './attachment-service.js';
 import { listComments } from './comment-service.js';
+import type { CrossNetworkAccessContext } from './cross-network-ref-service.js';
 import { traverse } from './graph-traversal.js';
 import { createLink, findLinksBetween } from './link-service.js';
 import { getPropertyValues, setPropertyValue } from './property-service.js';
@@ -64,6 +66,8 @@ import { getThought } from './thought-service.js';
 import {
   copyThoughtsBatch,
   linkIdentity,
+  normaliseCopyPropertyValue,
+  propertyNotCopiedWarning,
   resolveCopyLinkTypeId,
 } from './thought-copy-service.js';
 import { getLinkType } from './link-type-service.js';
@@ -96,6 +100,13 @@ export interface CopySubtreeParams {
    * не копируются (внутрисетевое копирование, шаринг единственного файла).
    */
   fileCopier?: AttachmentFileCopier | null;
+  /**
+   * Кросс-сетевой контекст записи значений `cross_network_ref` (ошибка
+   * 24d1293a, требование 717ca2cb): с ним значение переносится как есть
+   * (живой резолв цели в чужой сети + снапшот имени). Без него такое значение
+   * не записывается, но не теряется молча — попадает в `warnings` сводки.
+   */
+  crossNetworkAccess?: CrossNetworkAccessContext;
 }
 
 /** Сводка, которую возвращает `copySubtree`. */
@@ -123,6 +134,9 @@ export interface CopySubtreeSummary {
   created_link_ids: string[];
   /** Конфликты при `duplicate_policy=fail`. */
   conflicts: Array<{ source_thought_id: string; target_thought_id: string; title: string }>;
+  /** Нефатальные предупреждения: значения свойств, которые не перенеслись
+   *  (ошибка 24d1293a). */
+  warnings: ThoughtCopyWarning[];
 }
 
 // ---------------------------------------------------------------------------
@@ -218,11 +232,15 @@ export function copySubtree(params: CopySubtreeParams): CopySubtreeSummary {
   // транзакции — сам `copySubtree` файлы не пишет (иначе при откате внешней
   // транзакции остался бы файл-сирота, регресс b83a7d89).
   const fileCopier = params.fileCopier ?? null;
+  const crossNetworkAccess = params.crossNetworkAccess;
 
   return target_ndb.transaction(() => {
     const base: ThoughtCopyResult =
       built.copyInput.thoughts.length > 0
-        ? copyThoughtsBatch(target_ndb, built.copyInput, actor_user_id, { fileCopier })
+        ? copyThoughtsBatch(target_ndb, built.copyInput, actor_user_id, {
+            fileCopier,
+            crossNetworkAccess,
+          })
         : emptyCopyResult();
 
     // Полная карта адресации: созданные (`base`) + переиспользованные.
@@ -236,6 +254,7 @@ export function copySubtree(params: CopySubtreeParams): CopySubtreeSummary {
       thoughtIdMap,
       actor_user_id,
       fileCopier,
+      crossNetworkAccess,
     );
 
     return {
@@ -248,6 +267,7 @@ export function copySubtree(params: CopySubtreeParams): CopySubtreeSummary {
       created_thought_ids: base.created_thoughts.map((t) => t.id),
       created_link_ids: [...base.created_links.map((l) => l.id), ...fill.created_link_ids],
       conflicts: built.conflicts,
+      warnings: [...base.warnings, ...fill.warnings],
     };
   });
 }
@@ -606,6 +626,8 @@ interface BuiltInput {
 /** Недостающие части для переиспользованной мысли из снапшота. */
 interface ReusePlan {
   target_id: string;
+  /** Исходная мысль в сети-источнике (для предупреждений о пропущенных свойствах). */
+  source_thought_id: string;
   properties: Record<string, PropertyValueValue>;
   attachments: ReadonlyArray<ThoughtCopyAttachment>;
 }
@@ -675,6 +697,7 @@ function buildCopyInput(
     if (t === undefined) continue;
     reusePlans.push({
       target_id: tgtId,
+      source_thought_id: srcId,
       properties: t.properties,
       attachments: t.attachments ?? [],
     });
@@ -748,20 +771,42 @@ function fillReusedThoughts(
   combinedMap: Record<string, string>,
   actorUserId: string,
   fileCopier: AttachmentFileCopier | null,
-): { link_id_map: Record<string, string>; created_link_ids: string[] } {
+  crossNetworkAccess: CrossNetworkAccessContext | undefined,
+): {
+  link_id_map: Record<string, string>;
+  created_link_ids: string[];
+  warnings: ThoughtCopyWarning[];
+} {
+  const warnings: ThoughtCopyWarning[] = [];
   for (const plan of plans) {
     const existingKeys = new Set(
       getPropertyValues(target, 'thought', plan.target_id).map((p) => p.property_name),
     );
+    const missedProperties: string[] = [];
     for (const [key, value] of Object.entries(plan.properties)) {
       if (existingKeys.has(key)) continue;
       try {
-        setPropertyValue(target, 'thought', plan.target_id, key, value, actorUserId);
+        setPropertyValue(
+          target,
+          'thought',
+          plan.target_id,
+          key,
+          normaliseCopyPropertyValue(value),
+          actorUserId,
+          crossNetworkAccess,
+        );
       } catch (err) {
-        // Значение, не подходящее типу целевой сети, не должен ронять всю копию
-        // (та же деградация, что у `copyThoughtsBatch`).
+        // Значение, которое целевая сеть не принимает (в т.ч. `cross_network_ref`
+        // без кросс-сетевого контекста), не должно ронять всю копию и теряться
+        // молча: пропуск уходит в предупреждения сводки (ошибка 24d1293a).
         if (!(err instanceof EtnError)) throw err;
+        missedProperties.push(key);
       }
+    }
+    if (missedProperties.length > 0) {
+      warnings.push(
+        propertyNotCopiedWarning(plan.target_id, plan.source_thought_id, missedProperties),
+      );
     }
 
     const existingAttachments = listAttachments(target, 'thought', plan.target_id);
@@ -828,7 +873,7 @@ function fillReusedThoughts(
       if (!(err instanceof EtnError)) throw err;
     }
   }
-  return { link_id_map: linkIdMap, created_link_ids: createdLinkIds };
+  return { link_id_map: linkIdMap, created_link_ids: createdLinkIds, warnings };
 }
 
 /** Совпадают ли видимые поля вложения снапшота и уже существующего. */
@@ -850,6 +895,7 @@ function emptyCopyResult(): ThoughtCopyResult {
     created_thoughts: [],
     created_links: [],
     created_attachments: [],
+    warnings: [],
   };
 }
 
@@ -864,6 +910,7 @@ function emptySummary(): CopySubtreeSummary {
     created_thought_ids: [],
     created_link_ids: [],
     conflicts: [],
+    warnings: [],
   };
 }
 

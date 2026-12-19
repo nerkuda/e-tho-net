@@ -1,0 +1,281 @@
+/**
+ * Регресс ошибки 24d1293a для MCP-пути `etn.thoughts.copy_subtree`:
+ * значения свойства вида `cross_network_ref` при копировании подграфа не
+ * должны теряться молча.
+ *
+ * Покрывает обе точки записи свойств при копировании подграфа:
+ *   * создаваемые мысли (`copyThoughtsBatch` через `copySubtree`);
+ *   * переиспользуемые мысли (`fillReusedThoughts`, `duplicate_policy=reuse`).
+ *
+ * Без кросс-сетевого контекста значение не переносится, но результат несёт
+ * предупреждение с перечнем пропущенных свойств, а прочие свойства копируются;
+ * с контекстом значение переносится как есть (живой резолв цели и снапшот
+ * имени — требование 717ca2cb).
+ */
+
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+
+import DatabaseConstructor from 'better-sqlite3';
+
+import { formatCrossNetworkAddress, type CrossNetworkRefValue } from '@etn/shared';
+
+import {
+  closeNetworkDb,
+  createInMemoryNetworkDb,
+  openNetworkDb,
+  type NetworkDb,
+} from '../src/db/network-db.js';
+import { createLogger } from '../src/logger.js';
+import { getPropertyValues, setPropertyValue } from '../src/domain/property-service.js';
+import { createThought } from '../src/domain/thought-service.js';
+import {
+  copySubtree,
+  type CopySubtreeParams,
+} from '../src/domain/thought-subtree-copy-service.js';
+
+function nativeAvailable(): boolean {
+  try {
+    const db = new DatabaseConstructor(':memory:');
+    db.close();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const ACTOR = '11111111-2222-3333-4444-555555555555';
+const CROSS_KEY = 'кросс-ссылка';
+const PLAIN_KEY = 'обычное';
+
+/** Зарегистрировать свойство в реестре сети (слой соединения). */
+function seedProperty(ndb: NetworkDb, name: string, valueType: 'text' | 'cross_network_ref'): void {
+  ndb
+    .prepare(
+      `INSERT INTO properties (id, layer_id, deleted, base_version, name, name_key, value_type, config, description, created_at, updated_at)
+       VALUES (?, ?, 0, 0, ?, ?, ?, NULL, NULL, ?, ?)`,
+    )
+    .run(
+      randomUUID(),
+      ndb.layerId,
+      name,
+      name.toLowerCase(),
+      valueType,
+      '2026-01-01T00:00:00.000Z',
+      '2026-01-01T00:00:00.000Z',
+    );
+}
+
+/** Записать значение `cross_network_ref` напрямую (модель данных источника). */
+function seedCrossRef(ndb: NetworkDb, thoughtId: string, propertyName: string, address: string): void {
+  const prop = ndb
+    .prepare('SELECT id FROM properties_v WHERE name = ? LIMIT 1')
+    .get(propertyName) as { id: string } | undefined;
+  assert.ok(prop, `свойство ${propertyName} должно быть в реестре`);
+  ndb
+    .prepare(
+      `INSERT INTO property_values (id, layer_id, owner_type, owner_id, property_id, value_text, updated_at, created_by, updated_by, created_at_ms, updated_at_ms)
+       VALUES (?, ?, 'thought', ?, ?, ?, ?, ?, ?, 0, 0)`,
+    )
+    .run(
+      randomUUID(),
+      ndb.layerId,
+      thoughtId,
+      prop.id,
+      address,
+      '2026-01-01T00:00:00.000Z',
+      ACTOR,
+      ACTOR,
+    );
+}
+
+interface World {
+  src: NetworkDb;
+  dst: NetworkDb;
+  rootId: string;
+  address: string;
+  foreignNetId: string;
+  foreignThoughtId: string;
+  dataDir: string;
+  cleanup(): void;
+}
+
+function makeWorld(): World {
+  const src = createInMemoryNetworkDb(undefined, 'src-net');
+  const dst = createInMemoryNetworkDb(undefined, 'dst-net');
+  for (const ndb of [src, dst]) {
+    seedProperty(ndb, PLAIN_KEY, 'text');
+    seedProperty(ndb, CROSS_KEY, 'cross_network_ref');
+  }
+  const rootId = createThought(src, { title: 'Корень' }, ACTOR).id;
+  setPropertyValue(src, 'thought', rootId, PLAIN_KEY, 'текст', ACTOR);
+
+  // Чужая сеть-цель адреса — на диске, чтобы сработал живой резолв.
+  const dataDir = mkdtempSync(path.join(os.tmpdir(), 'etn-subtree-xref-'));
+  const foreignNetId = randomUUID();
+  const foreignNdb = openNetworkDb(dataDir, foreignNetId, createLogger('silent'));
+  const foreignThoughtId = createThought(foreignNdb, { title: 'Цель в чужой сети' }, ACTOR).id;
+  const address = formatCrossNetworkAddress(foreignNetId, foreignThoughtId);
+  seedCrossRef(src, rootId, CROSS_KEY, address);
+
+  return {
+    src,
+    dst,
+    rootId,
+    address,
+    foreignNetId,
+    foreignThoughtId,
+    dataDir,
+    cleanup() {
+      closeNetworkDb(foreignNetId);
+      src.close();
+      dst.close();
+      rmSync(dataDir, { recursive: true, force: true });
+    },
+  };
+}
+
+function makeParams(w: World, policy: CopySubtreeParams['duplicate_policy']): CopySubtreeParams {
+  return {
+    source_ndb: w.src,
+    target_ndb: w.dst,
+    root_thought_ids: [w.rootId],
+    max_depth: 1,
+    include: ['thought', 'properties'],
+    duplicate_policy: policy,
+    target_parent_thought_id: '',
+    actor_user_id: ACTOR,
+  };
+}
+
+function crossCtx(w: World) {
+  return {
+    dataDir: w.dataDir,
+    userId: ACTOR,
+    clientId: '',
+    logger: createLogger('silent'),
+    accessibleNetworkIds: new Set([w.foreignNetId]),
+    currentNetworkId: w.dst.networkId,
+  };
+}
+
+type CrossWarning = {
+  code: string;
+  thought_id: string;
+  source_thought_id?: string | null;
+  properties: string[];
+};
+
+function warningsOf(summary: unknown): CrossWarning[] {
+  const raw = (summary as { warnings?: unknown }).warnings;
+  assert.ok(Array.isArray(raw), 'сводка копирования подграфа обязана нести warnings');
+  return raw as CrossWarning[];
+}
+
+describe(
+  'copySubtree — cross_network_ref (ошибка 24d1293a)',
+  nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
+  () => {
+    it('без контекста: значение не переносится, но есть предупреждение; прочие свойства копируются', () => {
+      const w = makeWorld();
+      try {
+        const summary = copySubtree(makeParams(w, 'create_always'));
+        assert.equal(summary.thoughts_created, 1);
+        const newId = summary.thought_id_map[w.rootId]!;
+
+        const values = getPropertyValues(w.dst, 'thought', newId);
+        assert.equal(
+          values.find((v) => v.property_name === PLAIN_KEY)?.value,
+          'текст',
+          'обычное свойство обязано перенестись',
+        );
+        assert.equal(
+          values.some((v) => v.property_name === CROSS_KEY),
+          false,
+          'без контекста значение cross_network_ref не записывается',
+        );
+
+        const warnings = warningsOf(summary);
+        assert.equal(warnings.length, 1, 'одно предупреждение на мысль');
+        assert.equal(warnings[0]!.code, 'PROPERTY_NOT_COPIED');
+        assert.equal(warnings[0]!.thought_id, newId);
+        assert.equal(warnings[0]!.source_thought_id ?? null, w.rootId);
+        assert.deepEqual(warnings[0]!.properties, [CROSS_KEY]);
+      } finally {
+        w.cleanup();
+      }
+    });
+
+    it('с контекстом: значение переносится как есть, warnings пуст', () => {
+      const w = makeWorld();
+      try {
+        const params: CopySubtreeParams = {
+          ...makeParams(w, 'create_always'),
+          crossNetworkAccess: crossCtx(w),
+        };
+        const summary = copySubtree(params);
+        const newId = summary.thought_id_map[w.rootId]!;
+
+        const values = getPropertyValues(w.dst, 'thought', newId);
+        const cross = values.find((v) => v.property_name === CROSS_KEY);
+        assert.ok(cross, 'значение cross_network_ref обязано перенестись');
+        const stored = cross!.value as CrossNetworkRefValue[];
+        assert.equal(stored.length, 1);
+        assert.equal(stored[0]!.network_id, w.foreignNetId);
+        assert.equal(stored[0]!.thought_id, w.foreignThoughtId);
+        assert.equal(stored[0]!.unresolved, false, 'живой резолв цели прошёл');
+        assert.equal(stored[0]!.title_snapshot, 'Цель в чужой сети');
+        assert.deepEqual(warningsOf(summary), [], 'warnings пуст');
+      } finally {
+        w.cleanup();
+      }
+    });
+
+    it('reuse: без контекста — предупреждение, с контекстом значение докопировано', () => {
+      const w = makeWorld();
+      try {
+        const existing = createThought(w.dst, { title: 'Корень' }, ACTOR).id;
+
+        const withoutCtx = copySubtree(makeParams(w, 'reuse'));
+        assert.equal(withoutCtx.thoughts_reused, 1);
+        assert.equal(withoutCtx.thoughts_created, 0);
+        const warnings = warningsOf(withoutCtx);
+        assert.equal(warnings.length, 1);
+        assert.equal(warnings[0]!.code, 'PROPERTY_NOT_COPIED');
+        assert.equal(warnings[0]!.thought_id, existing);
+        assert.equal(warnings[0]!.source_thought_id ?? null, w.rootId);
+        assert.deepEqual(warnings[0]!.properties, [CROSS_KEY]);
+        const afterFirst = getPropertyValues(w.dst, 'thought', existing);
+        assert.equal(
+          afterFirst.find((v) => v.property_name === PLAIN_KEY)?.value,
+          'текст',
+          'прочие свойства докопированы',
+        );
+        assert.equal(
+          afterFirst.some((v) => v.property_name === CROSS_KEY),
+          false,
+          'без контекста cross_network_ref не докопирован',
+        );
+
+        // Повтор с контекстом докопирует отсутствующее значение.
+        const withCtx = copySubtree({
+          ...makeParams(w, 'reuse'),
+          crossNetworkAccess: crossCtx(w),
+        });
+        assert.deepEqual(warningsOf(withCtx), []);
+        const afterSecond = getPropertyValues(w.dst, 'thought', existing);
+        const cross = afterSecond.find((v) => v.property_name === CROSS_KEY);
+        assert.ok(cross, 'с контекстом значение cross_network_ref докопировано');
+        const stored = cross!.value as CrossNetworkRefValue[];
+        assert.equal(stored[0]!.unresolved, false);
+        assert.equal(stored[0]!.title_snapshot, 'Цель в чужой сети');
+      } finally {
+        w.cleanup();
+      }
+    });
+  },
+);

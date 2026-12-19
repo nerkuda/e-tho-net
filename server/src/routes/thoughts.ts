@@ -46,6 +46,7 @@ import {
 
 import { sendCreated, sendList, sendSuccess } from '../http/responses.js';
 import {
+  getAccessibleNetworkIdsForUser,
   openRouteNetworkDb,
   parseLinkTypeFilter,
   parseLinkTypeFilterQuery,
@@ -91,6 +92,7 @@ import {
   fanOutFindDuplicates,
   type CrossNetworkAccess,
 } from '../domain/cross-network-search-service.js';
+import type { CrossNetworkAccessContext } from '../domain/cross-network-ref-service.js';
 import { findDuplicatesAsync, neighborsWithTotalAsync, resolveThoughtRefsAsync } from '../domain/heavy-read.js';
 import {
   annotateNeighborDirections,
@@ -783,9 +785,27 @@ export function createThoughtsRoutes(deps: RouteDeps): FastifyPluginAsync {
           networkDir(deps.dataDir, path.basename(input.source_network_id)),
           'attachments',
         );
+        // Кросс-сетевой контекст для значений `cross_network_ref` (ошибка
+        // 24d1293a): с ним значение переносится как есть (живой резолв цели в
+        // чужой сети + снапшот имени); без него не записывается и возвращается
+        // предупреждением в результате. Тот же контекст, что у PUT свойства.
+        const accessibleIds = await getAccessibleNetworkIdsForUser(
+          deps.dataDir,
+          req.auth!.user.id,
+          app.appLogger,
+        );
+        const crossCtx: CrossNetworkAccessContext = {
+          dataDir: deps.dataDir,
+          userId: req.auth!.user.id,
+          clientId: req.auth!.clientId ?? '',
+          logger: app.appLogger,
+          accessibleNetworkIds: accessibleIds,
+          currentNetworkId: networkId,
+        };
         const result = await runThoughtsCopy(ndb, restWriteFx(deps, req, networkId), input, {
           sourceAttachmentsDir,
           warn: (message, details) => app.appLogger.warn({ ...details }, message),
+          crossNetworkAccess: crossCtx,
         });
         sendSuccess(reply, result);
       },

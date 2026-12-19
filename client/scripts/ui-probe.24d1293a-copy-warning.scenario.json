@@ -1,0 +1,69 @@
+{
+  "name": "24d1293a-copy-warning",
+  "description": "Ошибка 24d1293a: при вставке мысли со значением свойства cross_network_ref, которое нельзя перенести (адрес указывает на саму сеть-получатель), потеря значения не должна быть молчаливой — клиент показывает тост-предупреждение с перечнем свойств, прочие свойства мысли переносятся, непереносимое значение не записывается. Фикстура: ui-probe.24d1293a-seed.mjs (свойство xref вида cross_network_ref со значением-адресом на собственную сеть + обычное свойство note). На дофиксовой сборке тоста нет и теряются оба свойства (красная фаза), после фикса — тост «Не удалось перенести свойства: xref», note перенесён.",
+  "texts": {
+    "copyMenu": { "ru": "Копировать", "en": "Copy" },
+    "pasteMenu": { "ru": "Вставить", "en": "Paste" },
+    "warning": {
+      "ru": "Не удалось перенести свойства: xref",
+      "en": "Could not copy properties: xref"
+    }
+  },
+  "timeout": 120000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "seeded-cloud-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('[data-id=\"{{thoughtId}}\"].cloud') !== null"
+    },
+    {
+      "name": "source-cloud-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('[data-id=\"{{sourceId}}\"].cloud') !== null"
+    },
+    {
+      "name": "notices-clear",
+      "waitFor": "document.querySelectorAll('.notice').length === 0"
+    },
+    {
+      "name": "copy-source",
+      "timeout": 30000,
+      "probe": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const cloud = document.querySelector('[data-id=\"{{sourceId}}\"].cloud'); if (cloud === null) return { copied: false, reason: 'no-source-cloud' }; const rect = cloud.getBoundingClientRect(); cloud.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: Math.round(rect.left + rect.width / 2), clientY: Math.round(rect.top + rect.height / 2) })); let item = null; for (let tick = 0; tick < 40 && item === null; tick += 1) { item = [...document.querySelectorAll('.menu .menu-item')].find((row) => (row.querySelector('.menu-item-label')?.textContent ?? '').trim() === '{{text:copyMenu}}') ?? null; if (item === null) await sleep(25); } if (item === null) return { copied: false, reason: 'no-copy-item' }; item.click(); const zone = () => document.querySelector('.sb-message'); for (let tick = 0; tick < 200; tick += 1) { if ((zone()?.textContent ?? '').includes('{{sourceTitle}}')) return { copied: true }; if ([...document.querySelectorAll('.notice .notice-text')].some((n) => (n.textContent ?? '').includes('{{sourceTitle}}'))) return { copied: true }; await sleep(25); } return { copied: false, reason: 'no-copy-confirm', zone: (zone()?.textContent ?? '').trim() }; })()",
+      "expect": { "copied": true }
+    },
+    {
+      "name": "paste-into-home",
+      "timeout": 30000,
+      "probe": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const cloud = document.querySelector('[data-id=\"{{homeId}}\"].cloud'); if (cloud === null) return { warning: false, reason: 'no-home-cloud' }; const rect = cloud.getBoundingClientRect(); cloud.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: Math.round(rect.left + rect.width / 2), clientY: Math.round(rect.top + rect.height / 2) })); let item = null; for (let tick = 0; tick < 40 && item === null; tick += 1) { item = [...document.querySelectorAll('.menu .menu-item')].find((row) => (row.querySelector('.menu-item-label')?.textContent ?? '').trim() === '{{text:pasteMenu}}') ?? null; if (item === null) await sleep(25); } if (item === null) return { warning: false, reason: 'no-paste-item' }; if (item.classList.contains('menu-item-disabled')) return { warning: false, reason: 'paste-disabled' }; item.click(); const texts = () => [...document.querySelectorAll('.notice-stack .notice .notice-text')].map((n) => (n.textContent ?? '').trim()); for (let tick = 0; tick < 360; tick += 1) { if (texts().includes('{{text:warning}}')) return { warning: true }; await sleep(25); } return { warning: false, reason: 'no-warning-toast', texts: texts() }; })()",
+      "expect": { "warning": true }
+    },
+    {
+      "name": "copy-visible",
+      "timeout": 20000,
+      "probe": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); for (let tick = 0; tick < 200; tick += 1) { const clouds = [...document.querySelectorAll('.cloud')].filter((c) => c.getAttribute('data-id') !== '{{sourceId}}' && c.getAttribute('data-id') !== '{{thoughtId}}' && c.getAttribute('data-id') !== '{{homeId}}' && (c.textContent ?? '').includes('{{sourceTitle}}')); if (clouds.length > 0) { window.__copyId = clouds[0].getAttribute('data-id'); return { found: true }; } await sleep(25); } return { found: false }; })()",
+      "expect": { "found": true }
+    },
+    {
+      "name": "copy-properties",
+      "timeout": 20000,
+      "probe": "(async () => { const id = window.__copyId; if (!id) return { note: null, hasXref: null }; const props = await window.etn.properties.get('{{networkId}}', 'thought', id); const note = props.find((p) => p.property_name === '{{noteKey}}'); return { note: note ? note.value : null, hasXref: props.some((p) => p.property_name === '{{xrefKey}}') }; })()",
+      "expect": { "note": "обычное-значение", "hasXref": false }
+    }
+  ]
+}

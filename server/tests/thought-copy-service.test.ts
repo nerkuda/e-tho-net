@@ -16,6 +16,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,17 +24,34 @@ import { describe, it } from 'node:test';
 
 import DatabaseConstructor from 'better-sqlite3';
 
-import type { ThoughtCopyInput, ThoughtCopyItem, ThoughtCopyLink } from '@etn/shared';
+import {
+  formatCrossNetworkAddress,
+  type CrossNetworkRefValue,
+  type PropertyValueValue,
+  type ThoughtCopyInput,
+  type ThoughtCopyItem,
+  type ThoughtCopyLink,
+} from '@etn/shared';
 
 import { getAttachmentRawByPath, createAttachmentFile } from '../src/domain/attachment-service.js';
 import {
+  closeNetworkDb,
   createInMemoryNetworkDb,
   NetworkDb,
+  openNetworkDb,
   registerMigrationHelpers,
 } from '../src/db/network-db.js';
 import { runMigrations } from '../src/db/migrator.js';
 import { networkMigrationsDir } from '../src/paths.js';
-import { copyThoughtsBatch, makeCopyFileCopier } from '../src/domain/thought-copy-service.js';
+import { createLogger } from '../src/logger.js';
+import { readSnapshotPayload } from '../src/domain/cross-network-ref-service.js';
+import { getPropertyValues } from '../src/domain/property-service.js';
+import { createThought } from '../src/domain/thought-service.js';
+import {
+  copyThoughtsBatch,
+  makeCopyFileCopier,
+  type CopyBatchOptions,
+} from '../src/domain/thought-copy-service.js';
 
 /** True when the `better-sqlite3` native binding loads. */
 function nativeAvailable(): boolean {
@@ -519,6 +537,214 @@ describe(
         target.close();
         rmSync(srcDir, { recursive: true, force: true });
         rmSync(tgtDir, { recursive: true, force: true });
+      }
+    });
+  },
+);
+
+// ---------------------------------------------------------------------------
+// Значения `cross_network_ref` при копировании (ошибка 24d1293a)
+// ---------------------------------------------------------------------------
+
+/** Зарегистрировать свойство в реестре сети (слой соединения). */
+function seedProperty(
+  ndb: NetworkDb,
+  name: string,
+  valueType: 'text' | 'cross_network_ref',
+): void {
+  ndb
+    .prepare(
+      `INSERT INTO properties (id, layer_id, deleted, base_version, name, name_key, value_type, config, description, created_at, updated_at)
+       VALUES (?, ?, 0, 0, ?, ?, ?, NULL, NULL, ?, ?)`,
+    )
+    .run(
+      randomUUID(),
+      ndb.layerId,
+      name,
+      name.toLowerCase(),
+      valueType,
+      '2026-01-01T00:00:00.000Z',
+      '2026-01-01T00:00:00.000Z',
+    );
+}
+
+/** Снимок мысли со свойствами (обычное + кросс-сетевая ссылка). */
+function snapshotWithProperties(
+  title: string,
+  sourceId: string,
+  properties: Record<string, PropertyValueValue>,
+): ThoughtCopyItem {
+  return { ...snapshot(title), source_id: sourceId, properties } as unknown as ThoughtCopyItem;
+}
+
+describe(
+  'copyThoughtsBatch — cross_network_ref (ошибка 24d1293a)',
+  nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
+  () => {
+    it('без контекста: значение не переносится, но есть предупреждение; прочие свойства копируются', () => {
+      const ndb = setup();
+      seedProperty(ndb, 'обычное', 'text');
+      seedProperty(ndb, 'кросс-ссылка', 'cross_network_ref');
+      const address = formatCrossNetworkAddress(
+        'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      );
+      const input: ThoughtCopyInput = {
+        source_network_id: 'source-net',
+        parent_thought_id: PASTE_TARGET,
+        thoughts: [
+          snapshotWithProperties('С кросс-ссылкой', 'src-1', {
+            обычное: 'текст',
+            'кросс-ссылка': address,
+          }),
+        ],
+        links: [],
+      };
+
+      const result = copyThoughtsBatch(ndb, input, ACTOR);
+      const newId = result.thought_id_map['src-1']!;
+
+      // Остальные свойства копируются как прежде — один непереносимый ключ не
+      // откатывает весь набор (раньше `setPropertyValues` терял всё).
+      const values = getPropertyValues(ndb, 'thought', newId);
+      assert.equal(
+        values.find((v) => v.property_name === 'обычное')?.value,
+        'текст',
+        'обычное свойство обязано перенестись',
+      );
+      assert.equal(
+        values.some((v) => v.property_name === 'кросс-ссылка'),
+        false,
+        'без кросс-сетевого контекста значение не записывается',
+      );
+
+      const warnings = (
+        result as {
+          warnings?: Array<{
+            code: string;
+            thought_id: string;
+            source_thought_id?: string | null;
+            properties: string[];
+          }>;
+        }
+      ).warnings;
+      assert.ok(Array.isArray(warnings), 'результат копирования обязан нести warnings');
+      assert.equal(warnings!.length, 1, 'одно предупреждение на мысль');
+      assert.equal(warnings![0]!.code, 'PROPERTY_NOT_COPIED');
+      assert.equal(warnings![0]!.thought_id, newId);
+      assert.equal(warnings![0]!.source_thought_id ?? null, 'src-1');
+      assert.deepEqual(warnings![0]!.properties, ['кросс-ссылка']);
+    });
+
+    it('с контекстом: значение переносится как есть, снапшот имени заполняется, warnings пуст', () => {
+      const ndb = setup();
+      seedProperty(ndb, 'кросс-ссылка', 'cross_network_ref');
+      const dataDir = mkdtempSync(path.join(os.tmpdir(), 'etn-copy-xref-'));
+      const foreignNetId = randomUUID();
+      try {
+        const foreignNdb = openNetworkDb(dataDir, foreignNetId, createLogger('silent'));
+        const foreignThought = createThought(foreignNdb, { title: 'Цель в чужой сети' }, ACTOR);
+        const address = formatCrossNetworkAddress(foreignNetId, foreignThought.id);
+
+        const input: ThoughtCopyInput = {
+          source_network_id: 'source-net',
+          parent_thought_id: PASTE_TARGET,
+          thoughts: [snapshotWithProperties('С кросс-ссылкой', 'src-1', { 'кросс-ссылка': address })],
+          links: [],
+        };
+        const options = {
+          crossNetworkAccess: {
+            dataDir,
+            userId: ACTOR,
+            clientId: '',
+            logger: createLogger('silent'),
+            accessibleNetworkIds: new Set([foreignNetId]),
+            currentNetworkId: ndb.networkId,
+          },
+        } as CopyBatchOptions;
+
+        const result = copyThoughtsBatch(ndb, input, ACTOR, options);
+        const newId = result.thought_id_map['src-1']!;
+
+        const values = getPropertyValues(ndb, 'thought', newId);
+        const cross = values.find((v) => v.property_name === 'кросс-ссылка');
+        assert.ok(cross, 'значение cross_network_ref обязано перенестись');
+        const stored = cross!.value as CrossNetworkRefValue[];
+        assert.equal(stored.length, 1);
+        assert.equal(stored[0]!.network_id, foreignNetId);
+        assert.equal(stored[0]!.thought_id, foreignThought.id);
+        assert.equal(stored[0]!.unresolved, false, 'живой резолв цели прошёл');
+        assert.equal(stored[0]!.title_snapshot, 'Цель в чужой сети', 'снапшот имени заполнен');
+
+        // Снапшот лежит в служебной таблице и привязан к строке значения.
+        const payload = readSnapshotPayload(ndb, cross!.id!);
+        assert.ok(payload !== null, 'снапшот значения создан');
+        assert.equal(payload!.items[0]!.title, 'Цель в чужой сети');
+
+        const warnings = (result as { warnings?: unknown[] }).warnings;
+        assert.ok(Array.isArray(warnings) && warnings.length === 0, 'warnings пуст');
+      } finally {
+        closeNetworkDb(foreignNetId);
+        ndb.close();
+        rmSync(dataDir, { recursive: true, force: true });
+      }
+    });
+
+    it('клиентская DTO-форма CrossNetworkRefValue[] с контекстом: значение переносится', () => {
+      const ndb = setup();
+      seedProperty(ndb, 'кросс-ссылка', 'cross_network_ref');
+      const dataDir = mkdtempSync(path.join(os.tmpdir(), 'etn-copy-xref-dto-'));
+      const foreignNetId = randomUUID();
+      try {
+        const foreignNdb = openNetworkDb(dataDir, foreignNetId, createLogger('silent'));
+        const foreignThought = createThought(foreignNdb, { title: 'Цель в чужой сети' }, ACTOR);
+
+        // Снапшот клипа несёт значение `cross_network_ref` в той же DTO-форме,
+        // как её отдаёт чтение свойств (массив объектов).
+        const dtoValue: CrossNetworkRefValue[] = [
+          {
+            network_id: foreignNetId,
+            thought_id: foreignThought.id,
+            title_snapshot: 'Цель в чужой сети',
+            unresolved: false,
+            resolved_at: null,
+          },
+        ];
+        const input: ThoughtCopyInput = {
+          source_network_id: 'source-net',
+          parent_thought_id: PASTE_TARGET,
+          thoughts: [
+            snapshotWithProperties('С DTO-ссылкой', 'src-1', { 'кросс-ссылка': dtoValue }),
+          ],
+          links: [],
+        };
+        const options = {
+          crossNetworkAccess: {
+            dataDir,
+            userId: ACTOR,
+            clientId: '',
+            logger: createLogger('silent'),
+            accessibleNetworkIds: new Set([foreignNetId]),
+            currentNetworkId: ndb.networkId,
+          },
+        } as CopyBatchOptions;
+
+        const result = copyThoughtsBatch(ndb, input, ACTOR, options);
+        const newId = result.thought_id_map['src-1']!;
+
+        const values = getPropertyValues(ndb, 'thought', newId);
+        const cross = values.find((v) => v.property_name === 'кросс-ссылка');
+        assert.ok(cross, 'DTO-значение cross_network_ref обязано перенестись');
+        const stored = cross!.value as CrossNetworkRefValue[];
+        assert.equal(stored[0]!.network_id, foreignNetId);
+        assert.equal(stored[0]!.thought_id, foreignThought.id);
+        assert.equal(stored[0]!.unresolved, false, 'живой резолв цели прошёл');
+        assert.equal(stored[0]!.title_snapshot, 'Цель в чужой сети');
+        assert.deepEqual(result.warnings, [], 'warnings пуст');
+      } finally {
+        closeNetworkDb(foreignNetId);
+        ndb.close();
+        rmSync(dataDir, { recursive: true, force: true });
       }
     });
   },

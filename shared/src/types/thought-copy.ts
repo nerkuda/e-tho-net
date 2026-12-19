@@ -158,6 +158,29 @@ export interface ThoughtCopyInput {
 }
 
 /**
+ * Stable codes for {@link ThoughtCopyWarning}. New codes are additive.
+ */
+export type ThoughtCopyWarningCode = 'PROPERTY_NOT_COPIED';
+
+/**
+ * Нефатальное предупреждение результата копирования (ошибка 24d1293a):
+ * значение свойства не перенесено в целевую сеть. Копирование при этом
+ * продолжается — остальные мысли, связи и свойства переносятся как прежде.
+ * Молчаливая потеря значения недопустима: каждый пропуск возвращается здесь.
+ */
+export interface ThoughtCopyWarning {
+  code: ThoughtCopyWarningCode;
+  /** Id созданной или переиспользованной мысли в целевой сети. */
+  thought_id: string;
+  /** Исходный id мысли в сети-источнике (`null`, если клиент его не назвал). */
+  source_thought_id: string | null;
+  /** Названия (ключи) свойств, значения которых не перенесены. */
+  properties: string[];
+  /** Понятный пользователю текст (термины GUI, без внутренних кодов и путей). */
+  message: string;
+}
+
+/**
  * What the server actually did. The id maps let the client remap local
  * references if it needs to (e.g. for `[[#<id>]]` rewriting inside the
  * same paste flow). The full entities are returned so the realtime
@@ -173,4 +196,6 @@ export interface ThoughtCopyResult {
   /** Attachments created on the destination — the client may want to
    *  inventory them when reporting the result. */
   created_attachments: Attachment[];
+  /** Нефатальные предупреждения (значения свойств, которые не перенеслись). */
+  warnings: ThoughtCopyWarning[];
 }

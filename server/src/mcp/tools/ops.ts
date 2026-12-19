@@ -1408,6 +1408,11 @@ const HANDLERS: Record<string, OpHandler> = {
           target_parent_thought_id: parentId,
           actor_user_id: rt.deps.auth.userId,
           fileCopier,
+          // Кросс-сетевой контекст для значений `cross_network_ref` (ошибка
+          // 24d1293a, требование 717ca2cb): значение переносится как есть —
+          // живой резолв цели в чужой сети и снапшот имени; без него
+          // не перенесённые значения вернулись бы в `warnings` сводки.
+          crossNetworkAccess: mcpCrossNetworkAccess(rt, a.target_network_id),
         });
         const events: AnyWriteEvent[] = [];
         const activity: WriteActivityEntry[] = [];
@@ -1455,6 +1460,7 @@ const HANDLERS: Record<string, OpHandler> = {
         ...(includeRemap ? { thought_id_map: summary.thought_id_map } : {}),
         ...(includeRemap ? { link_id_map: summary.link_id_map } : {}),
         conflicts: summary.conflicts,
+        warnings: summary.warnings,
         layer: { id: layer.id, title: layer.title },
         request_id: String(extra.requestId),
       };
