@@ -56,12 +56,22 @@
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test` (и корневой
  * `npm test`).
+ * Якорь самопроверки: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations` держат
+ * полный текст каждого `it(...)`, `SELF_SOURCE_SKELETON_HASH` + `selfSourceSkeletonViolations` —
+ * весь код, фикстуры и чтения источников вне `it`; подмена чтения/источника, no-op
+ * помощника, снятие `it`/ассерта — красный (скелет помнит и число `it`); пара
+ * взаимных якорных `it` ловит снятие каждого из них, identity `SELF_FILE` (где есть) и
+ * `fs.statSync`-сверка — подмену собственного файла копией-фикстурой. Действующая
+ * граница — только одновременное удаление блока якорей целиком; прежние границы
+ * «одновременное удаление строки линии/записи и кейса», «удаление строки линии
+ * реестра» сняты — якорь скелета и тексты `it` краснят их.
  */
 
 import nodeAssert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   FILTER_AST_ENTITY_KINDS,
@@ -72,7 +82,7 @@ import {
   type FilterAstOperator,
 } from '@etn/shared';
 
-import { stripSourceComments } from './guard-helpers.js';
+import { stripSourceComments, selfSourceAnchorHash, selfSourceAnchorsViolations, selfSourceSkeletonHash, selfSourceSkeletonViolations } from './guard-helpers.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
 const SERVER_FILTER_AST = path.join(REPO_ROOT, 'server', 'src', 'domain', 'filter-ast.ts');
@@ -1338,3 +1348,88 @@ describe('сторож: паритет состава операндов иер�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` этого
+ * файла удержан по хешу, а весь остальной код, фикстуры и чтения источников —
+ * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
+ * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
+ * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
+ * чтения; граница — только одновременное удаление блока якорей целиком.
+ */
+const SELF_SOURCE_SKELETON_HASH = '06d165b28762cbf4';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'линии включения и позитивы-мета: якорь', hash: '66a56b80e7fdc4f7' },
+  { name: 'канон состава операндов иерархии совпадает с базовой линией', hash: '9a007dda71e8b60a' },
+  { name: 'shared FILTER_AST_HIERARCHY_OPERANDS совпадает с каноном', hash: '35c89eac94b600d1' },
+  { name: 'клиентская применимость режима иерархии совпадает с составом shared', hash: '082e87cc453f24d6' },
+  { name: 'сервер строит HIERARCHY_MODE_OPERANDS из импорта shared, не локальной копией', hash: '3b4c41826d18adfd' },
+  { name: 'самопроверка parseServerHierarchyOperands: таблица разбора', hash: '72269cbf3810237b' },
+  { name: 'самопроверка extractSharedImportNames: таблица импортов', hash: '929f3518a802cdfc' },
+  { name: 'самопроверка hierarchyOperandParityViolations: чистые и красные кейсы', hash: 'fb64d0e22edd2cb6' },
+  { name: 'самопроверка applicabilityViolations: чистые и красные кейсы', hash: 'bbe37e7eb92b313c' },
+  { name: 'самопроверка registryViolations: реестр канона удержан мутациями', hash: '1cdca25e8dfa1110' },
+  { name: 'самопроверка caseLineViolations: пустая линия и обе стороны сверки', hash: '8dca579e13b0aa6b' },
+  { name: 'самопроверка счётчика проверок: ноль, две, ровно одна и число таблицы', hash: 'c6a64dadde46e83c' },
+  { name: 'самопроверка positiveCheckViolations: найден, не найден, лишнее совпадение', hash: 'eba0b5370a3f3900' },
+  { name: 'позитивы сторожа: проверки реально исполняются в файле', hash: '1a86b2fbee27c9ac' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: 'a94dbe54e000a51d' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
+];
+
+describe('якорь самопроверки: тексты it не сокращены', () => {
+  it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    assert.equal(
+      path.resolve(SELF_FILE),
+      path.resolve(fileURLToPath(import.meta.url)),
+      'SELF_FILE указывает не на сам файл сторожа',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+      1,
+      'фикстура скелета: несовпавший якорь — красный',
+    );
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+      0,
+      'фикстура скелета: совпавший якорь — чисто',
+    );
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+    const probe = 'it("x", () => { assert.ok(true); })';
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }]).length,
+      0,
+      'фикстура якоря: совпадающий текст — чисто',
+    );
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+      1,
+      'фикстура якоря: изменённый текст — красный',
+    );
+  });
+
+  it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+  });
+});
+/* self-source-anchors:end */
