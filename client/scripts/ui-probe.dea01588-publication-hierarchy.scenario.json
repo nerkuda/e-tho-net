@@ -1,6 +1,6 @@
 {
   "name": "dea01588-publication-hierarchy",
-  "description": "Группа «Иерархия разделов» карточки публикации (0.17.2, задача dea01588; ТП 02fb2f17; ADR 82f99976/421dc47d; требование e20746ec). Проверяет живой GUI: группа стоит на вкладке «Рецепт» и держит ОДИН общий трёхрежимный контрол (подписи режимов из словаря редактора); кнопка «Взять типы из условия рецепта» доступна при условии «в иерархии» в AST и заполняет набор; смена режима автосохраняется в `section_hierarchy`; пустой набор третьего режима НЕ сохраняется (блокирующая ошибка — видна диагностика контрола и пояснение группы, серверное значение прежнее); «Все типы связей» сохраняет `{mode:'link_types', link_types:{all:true}}`. Серверное подтверждение каждого шага — чтением публикации через `window.etn.publications.get` (waitFor) и REST-шагом api (expect) в конце. ТРЕБУЕТ фикстуры: client/scripts/ui-probe.dea01588-publication-hierarchy-seed.mjs создаёт публикацию «ИЕРАРХИЯ-ПРОБА» с AST-рецептом `parents/in_hierarchy/link_types {include_untyped:true}` и NULL-настройкой; стенд передаёт её id как {{pubId}}. Прогон одной командой: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.dea01588-publication-hierarchy.scenario.json --scenario-seed client/scripts/ui-probe.dea01588-publication-hierarchy-seed.mjs --server-language ru.",
+  "description": "Группа «Иерархия разделов» карточки публикации (0.17.2, задача dea01588; ТП 02fb2f17; ADR 82f99976/421dc47d; требование e20746ec). Проверяет живой GUI: группа стоит на вкладке «Рецепт» и держит ОДИН общий трёхрежимный контрол (подписи режимов из словаря редактора); кнопка «Взять иерархию из рецепта» доступна при условии «в иерархии» в AST и заполняет набор; смена режима автосохраняется в `section_hierarchy`; пустой набор третьего режима НЕ сохраняется (блокирующая ошибка — видна диагностика контрола и пояснение группы, серверное значение прежнее); отметка «Связь без типа» сохраняет `link_types` без типов с `include_untyped` (опции «Все типы связей» в третьем режиме нет — все живые рёбра задаёт режим «по всем связям»). Серверное подтверждение каждого шага — чтением публикации через `window.etn.publications.get` (waitFor) и REST-шагом api (expect) в конце. ТРЕБУЕТ фикстуры: client/scripts/ui-probe.dea01588-publication-hierarchy-seed.mjs создаёт публикацию «ИЕРАРХИЯ-ПРОБА» с AST-рецептом `parents/in_hierarchy/link_types {include_untyped:true}` и NULL-настройкой; стенд передаёт её id как {{pubId}}. Прогон одной командой: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.dea01588-publication-hierarchy.scenario.json --scenario-seed client/scripts/ui-probe.dea01588-publication-hierarchy-seed.mjs --server-language ru.",
   "timeout": 90000,
   "steps": [
     {
@@ -113,12 +113,17 @@
       "expect": true
     },
     {
-      "name": "mark-all-link-types",
-      "eval": "(() => { const boxes = [...document.querySelectorAll('.pub-card-hierarchy .fv-linktypes .ui-choice-row input')]; const all = boxes[boxes.length - 1]; if (!all) return false; all.click(); return true; })()"
+      "name": "mark-untyped-link",
+      "eval": "(() => { const rows = [...document.querySelectorAll('.pub-card-hierarchy .fv-linktypes .ui-choice-row')]; const only = rows[0]; if (!only || rows.length !== 1) return false; only.querySelector('input').click(); return true; })()"
     },
     {
-      "name": "saved-all-link-types",
-      "waitFor": "(async () => { const p = await window.etn.publications.get('{{networkId}}', '{{pubId}}'); const h = p.section_hierarchy; return h?.mode === 'link_types' && h.link_types?.all === true; })()"
+      "name": "no-all-link-types-row",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.pub-card-hierarchy .fv-linktypes .ui-choice-row')]; return !rows.some((r) => (r.textContent || '').includes('Все типы связей')); })()",
+      "expect": true
+    },
+    {
+      "name": "saved-untyped-only",
+      "waitFor": "(async () => { const p = await window.etn.publications.get('{{networkId}}', '{{pubId}}'); const h = p.section_hierarchy; const set = h?.link_types; return h?.mode === 'link_types' && Array.isArray(set?.type_ids) && set.type_ids.length === 0 && set.include_untyped === true && !('all' in set); })()"
     },
     {
       "name": "final-setting",
@@ -128,7 +133,7 @@
         "path": "/networks/{{networkId}}/publications/{{pubId}}",
         "expression": "data.section_hierarchy"
       },
-      "expect": { "mode": "link_types", "link_types": { "all": true } }
+      "expect": { "mode": "link_types", "link_types": { "type_ids": [], "include_untyped": true } }
     }
   ]
 }

@@ -1,6 +1,6 @@
 {
   "name": "98d81a46-hierarchy-link-types",
-  "description": "Задача 98d81a46: третий режим «в иерархии» по выбранным типам связей в редакторе условий. Стенд «Структур»: условие «Родители в иерархии» с корнем; переключатель трёх режимов, чип-поле типов связей (общий entity-picker), флажки «Связь без типа»/«Все типы связей», жёлтая диагностика пустого набора и запрет применения/сохранения (S4 8d06f52a), черновик набора при временном переключении режима (ADR 421dc47d п.11), сохранение и переоткрытие отбора с mode+link_types (S2 fbc7e4f8). Расширение по замечанию проверки 2026-12-16 п.1: «Потомки», свойство-связь и «Мысль» — по три режима и выбор типа; выбранные type_ids проходят сохранение и переоткрытие (набор каждой из четырёх строк проверяется по определению и по восстановленным чипам). Запуск: node client/scripts/ui-probe-stand.mjs --server-language ru --scenario client/scripts/ui-probe.98d81a46-hierarchy-link-types.scenario.json --out .tmp/98d81a46/out",
+  "description": "Задача 98d81a46: третий режим «в иерархии» по выбранным типам связей в редакторе условий. Стенд «Структур»: условие «Родители в иерархии» с корнем; переключатель трёх режимов, чип-поле типов связей (общий entity-picker), флажок «Связь без типа» (опции «Все типы связей» нет: все живые рёбра задаёт режим «по всем связям»), жёлтая диагностика пустого набора и запрет применения/сохранения (S4 8d06f52a), черновик набора при временном переключении режима (ADR 421dc47d п.11), сохранение и переоткрытие отбора с mode+link_types (S2 fbc7e4f8). Расширение по замечанию проверки 2026-12-16 п.1: «Потомки», свойство-связь и «Мысль» — по три режима и выбор типа; выбранные type_ids проходят сохранение и переоткрытие (набор каждой из четырёх строк проверяется по определению и по восстановленным чипам). Запуск: node client/scripts/ui-probe-stand.mjs --server-language ru --scenario client/scripts/ui-probe.98d81a46-hierarchy-link-types.scenario.json --out .tmp/98d81a46/out",
   "timeout": 180000,
   "steps": [
     {
@@ -238,17 +238,13 @@
       "waitFor": "document.querySelector('.st-filter .ft-row .fv-linktypes .prop-ref-cloud .prc-title')?.textContent?.includes('включает') === true"
     },
     {
-      "name": "check-all-types",
-      "eval": "(() => { const row=[...document.querySelectorAll('.st-filter .ft-row .fv-linktypes .ui-choice-row')].find((r)=>(r.textContent||'').includes('Все типы связей')); if(!row) return 'no-row'; const input=row.querySelector('input'); input.click(); return 'ok'; })()"
+      "name": "one-choice-row",
+      "probe": "(() => { const rows=[...document.querySelectorAll('.st-filter .ft-row .fv-linktypes .ui-choice-row')]; const texts=rows.map((r)=>(r.textContent||'').trim()); return JSON.stringify({ count: rows.length, untyped: texts.some((t)=>t.includes('Связь без типа')), all: texts.some((t)=>t.includes('Все типы связей')) }); })()",
+      "expect": "{\"count\":1,\"untyped\":true,\"all\":false}"
     },
     {
-      "name": "all-types-state",
-      "probe": "(() => { const field=document.querySelector('.st-filter .ft-row .fv-linktypes .entity-chip-field'); const d=document.querySelector('.st-filter .ft-row .fv-linktypes__diagnostic'); const p=document.querySelector('.st-filter .ff-preview__text'); const inputs=[...document.querySelectorAll('.st-filter .ft-row .fv-linktypes .ui-choice-row input')]; const text=p ? p.textContent : ''; return JSON.stringify({ chipDisabled: field ? field.classList.contains('disabled') : null, untypedDisabled: inputs[0] ? inputs[0].disabled : null, diagHidden: d ? d.hidden : null, phraseTail: text.includes('(по всем типам связей)') }); })()",
-      "expect": "{\"chipDisabled\":true,\"untypedDisabled\":true,\"diagHidden\":true,\"phraseTail\":true}"
-    },
-    {
-      "name": "uncheck-all-types",
-      "eval": "(() => { const row=[...document.querySelectorAll('.st-filter .ft-row .fv-linktypes .ui-choice-row')].find((r)=>(r.textContent||'').includes('Все типы связей')); if(!row) return 'no-row'; row.querySelector('input').click(); return 'ok'; })()"
+      "name": "remove-type-chip",
+      "eval": "(() => { const btn=document.querySelector('.st-filter .ft-row .fv-linktypes .prop-ref-cloud .st-f-clear-inline'); if(!btn) return 'no-remove'; btn.click(); return 'ok'; })()"
     },
     {
       "name": "empty-again-blocked",
