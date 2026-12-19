@@ -13,8 +13,13 @@
  * Надгробия (`deleted = 1`) не считаются нигде: это скрытые физические строки.
  * Разбивка мыслей/связей/публикаций: `total` — все живые строки; `active`/
  * `inactive` — не в корзине с `active = 1`/`0`; `trashed` —
- * `marked_for_deletion = 1`. У онтологии (типы, свойства), полок и слоёв
- * разбивок нет — только «всего».
+ * `marked_for_deletion = 1`. У онтологии (типы, свойства), дневниковых
+ * записей, напоминаний, полок и слоёв разбивок нет — только «всего».
+ *
+ * Дневниковые записи (0.17.3, задача ab38af1f) — строки `comments` с
+ * `kind = 'chronological'` и `deleted = 0` всех слоёв (включая легаси-владельцев
+ * `owner_type = 'link'`). Привязки `comment_targets` не считаются: одна запись
+ * с несколькими целями — это одна строка `comments` и одна запись.
  *
  * Слои считаются как в `listLayers` (13-layers.md §10.1): сервисные
  * (резервные, `is_service = 1`) скрыты по умолчанию и не учитываются, основа
@@ -186,6 +191,13 @@ export function networkStatistics(ndb: NetworkDb): NetworkStats {
       trashed: `SELECT COUNT(*) AS c FROM publications -- layers:physical-read
                 WHERE deleted = 0 AND marked_for_deletion = 1`,
     }),
+    // Дневниковые записи: строка `comments` (не `comment_targets`) — запись с
+    // несколькими целями считается один раз; все слои, надгробия не в счёт.
+    diary_entries: count(
+      ndb,
+      `SELECT COUNT(*) AS c FROM comments -- layers:physical-read
+       WHERE deleted = 0 AND kind = 'chronological'`,
+    ),
     shelves: count(
       ndb,
       `SELECT COUNT(*) AS c FROM shelves -- layers:physical-read

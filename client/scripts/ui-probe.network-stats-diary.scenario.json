@@ -1,0 +1,130 @@
+{
+  "name": "network-stats-diary",
+  "description": "GUI-гейт задачи ab38af1f (0.17.3): дневниковые записи в статистике мыслесети. Фикстура --scenario-seed ui-probe.network-stats-diary-seed.mjs готовит у штатной мысли стенда 2 дневниковые записи (хронологические комментарии) и 1 постоянный комментарий. Через меню «Мыслесеть» открывается диалог «Статистика мыслесети». DOM-пробы: заголовок диалога; строка «Дневниковые записи» строго между «Публикации» и «Задачи»; подпись колонки «Количество всего»; значение строки в колонке «Количество всего» = 2; три клетки разбивки (Актуальных / Не актуальных / В корзине) пусты; кнопка «Закрыть» закрывает диалог. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.network-stats-diary.scenario.json --scenario-seed client/scripts/ui-probe.network-stats-diary-seed.mjs --server-language ru --out .tmp/ab38af1f/gui",
+  "timeout": 120000,
+  "texts": {
+    "statsTitle": { "ru": "Статистика мыслесети", "en": "Thought network statistics" },
+    "publications": { "ru": "Публикации", "en": "Publications" },
+    "diaryEntries": { "ru": "Дневниковые записи", "en": "Diary entries" },
+    "tasks": { "ru": "Задачи", "en": "Tasks" },
+    "totalColumn": { "ru": "Количество всего", "en": "Total count" },
+    "close": { "ru": "Закрыть", "en": "Close" }
+  },
+  "steps": [
+    { "name": "onboarding-visible", "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null" },
+    { "name": "focus-server-url", "click": "input[placeholder^='http']" },
+    { "name": "type-server-url", "text": "{{serverUrl}}" },
+    {
+      "name": "server-url-value",
+      "probe": "document.querySelector(\"input[placeholder^='http']\")?.value ?? null",
+      "expect": "{{serverUrl}}"
+    },
+    { "name": "focus-api-key", "click": "input[type=password]" },
+    { "name": "type-api-key", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0",
+      "timeout": 30000
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "map-ready",
+      "waitFor": "document.querySelector('.cloud[data-id=\"{{thoughtId}}\"]') !== null",
+      "timeout": 30000
+    },
+
+    { "name": "open-net-menu", "click": ".toolbar > button:nth-of-type(2)" },
+    {
+      "name": "net-menu-visible",
+      "waitFor": "document.querySelectorAll('.menu .menu-item').length >= 6",
+      "timeout": 10000
+    },
+    { "name": "open-network-stats", "click": ".menu .menu-item:nth-of-type(6)" },
+    {
+      "name": "stats-dialog-ready",
+      "waitFor": "document.querySelector('.dialog-backdrop .dialog-box.dialog-stats .dialog-title')?.textContent === '{{text:statsTitle}}'",
+      "timeout": 30000
+    },
+    {
+      "name": "stats-table-ready",
+      "waitFor": "(() => { const g = document.querySelector('.dialog-backdrop .dialog-box.dialog-stats vaadin-grid'); return Array.isArray(g?.items) && g.items.length > 0; })()",
+      "timeout": 20000
+    },
+
+    {
+      "name": "dialog-title",
+      "probe": "document.querySelector('.dialog-backdrop .dialog-box.dialog-stats .dialog-title')?.textContent ?? null",
+      "expect": "{{text:statsTitle}}"
+    },
+    {
+      "name": "row-keys",
+      "probe": "(() => { const g = document.querySelector('.dialog-backdrop .dialog-box.dialog-stats vaadin-grid'); return (g?.items ?? []).map((r) => r.key); })()",
+      "expect": [
+        "thought_types",
+        "link_types",
+        "properties",
+        "thoughts",
+        "links",
+        "publications",
+        "diary_entries",
+        "tasks",
+        "reminders",
+        "shelves",
+        "layers"
+      ]
+    },
+    {
+      "name": "publications-label",
+      "probe": "(() => { const row = (document.querySelector('.dialog-backdrop .dialog-box.dialog-stats vaadin-grid')?.items ?? []).find((r) => r.key === 'publications'); return row?.label ?? null; })()",
+      "expect": "{{text:publications}}"
+    },
+    {
+      "name": "diary-row-label",
+      "probe": "(() => { const row = (document.querySelector('.dialog-backdrop .dialog-box.dialog-stats vaadin-grid')?.items ?? []).find((r) => r.key === 'diary_entries'); return row?.label ?? null; })()",
+      "expect": "{{text:diaryEntries}}"
+    },
+    {
+      "name": "tasks-label",
+      "probe": "(() => { const row = (document.querySelector('.dialog-backdrop .dialog-box.dialog-stats vaadin-grid')?.items ?? []).find((r) => r.key === 'tasks'); return row?.label ?? null; })()",
+      "expect": "{{text:tasks}}"
+    },
+    {
+      "name": "total-column-header",
+      "probe": "(() => { const g = document.querySelector('.dialog-backdrop .dialog-box.dialog-stats vaadin-grid'); if (!g) return null; const col = [...g.querySelectorAll('vaadin-grid-column')].find((c) => c.path === 'total'); if (!col) return null; const d = document.createElement('div'); col.headerRenderer?.(d, col, {}); return (d.textContent ?? '').trim(); })()",
+      "expect": "{{text:totalColumn}}"
+    },
+    {
+      "name": "diary-row-total",
+      "probe": "(() => { const row = (document.querySelector('.dialog-backdrop .dialog-box.dialog-stats vaadin-grid')?.items ?? []).find((r) => r.key === 'diary_entries'); return row?.total ?? null; })()",
+      "expect": 2
+    },
+    {
+      "name": "diary-row-breakdown",
+      "probe": "(() => { const row = (document.querySelector('.dialog-backdrop .dialog-box.dialog-stats vaadin-grid')?.items ?? []).find((r) => r.key === 'diary_entries'); return row ? { active: row.active ?? null, inactive: row.inactive ?? null, trashed: row.trashed ?? null } : null; })()",
+      "expect": { "active": null, "inactive": null, "trashed": null }
+    },
+    {
+      "name": "diary-row-dom-cells",
+      "probe": "(() => { const g = document.querySelector('.dialog-backdrop .dialog-box.dialog-stats vaadin-grid'); if (!g || !g.shadowRoot) return ['no-shadow']; const idx = (g.items ?? []).findIndex((r) => r && r.key === 'diary_entries'); if (idx < 0) return ['no-row']; const tr = [...g.shadowRoot.querySelectorAll('tr')].find((r) => r.index === idx); if (!tr) return ['row-not-rendered']; return [...tr.querySelectorAll('td')].map((td) => { const slot = td.querySelector('slot'); const name = slot?.getAttribute('name') ?? td.getAttribute('slot') ?? null; if (!name) return '<no-slot>'; const content = g.querySelector(`vaadin-grid-cell-content[slot=\"${name}\"]`); return content === null ? '<no-content>' : (content.textContent ?? '').trim(); }); })()",
+      "expect": ["{{text:diaryEntries}}", "2", "", "", ""]
+    },
+
+    {
+      "name": "close-button-label",
+      "probe": "document.querySelector('.dialog-backdrop .dialog-footer .ui-btn')?.textContent ?? null",
+      "expect": "{{text:close}}"
+    },
+    { "name": "close-dialog", "click": ".dialog-backdrop .dialog-footer .ui-btn" },
+    {
+      "name": "dialog-closed",
+      "waitFor": "document.querySelector('.dialog-backdrop') === null",
+      "timeout": 10000
+    },
+    {
+      "name": "dialog-closed-probe",
+      "probe": "document.querySelector('.dialog-backdrop') === null",
+      "expect": true
+    }
+  ]
+}

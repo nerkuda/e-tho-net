@@ -1418,6 +1418,7 @@ export const zh = {
   'stats.row.thoughts': '想法',
   'stats.row.links': '链接',
   'stats.row.publications': '出版物',
+  'stats.row.diaryEntries': '日记记录',
   'stats.row.tasks': '任务',
   'stats.row.reminders': '提醒',
   'stats.row.shelves': '书架',

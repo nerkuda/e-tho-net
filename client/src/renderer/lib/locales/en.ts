@@ -2445,6 +2445,8 @@ export const en = {
   'stats.row.links': 'Links',
   /** Строка «Публикации». */
   'stats.row.publications': 'Publications',
+  /** Строка «Дневниковые записи» (0.17.3, задача ab38af1f). */
+  'stats.row.diaryEntries': 'Diary entries',
   /** Строка «Задачи» (0.16.1). */
   'stats.row.tasks': 'Tasks',
   /** Строка «Напоминания» (0.16.1). */

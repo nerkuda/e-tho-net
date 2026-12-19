@@ -2,8 +2,8 @@
  * Интеграционные тесты `GET /networks/:id/statistics` (задача c69b078d, 0.9.1).
  *
  * Проверяются все счётчики сводки: онтология (типы/свойства), мысли, связи и
- * публикации с разбивкой «всего/актуальные/неактуальные/в корзине», полки,
- * слои и вложения.
+ * публикации с разбивкой «всего/актуальные/неактуальные/в корзине», дневниковые
+ * записи, полки, слои и вложения.
  * Ключевое свойство — числа суммируются ПО ВСЕМ слоям: теневая строка слоя
  * добавляется к «всего», надгробие — нет; сервисные (резервные) слои в счёт
  * слоёв не входят. Абсолютные значения онтологии зависят от сидинга сети,
@@ -367,6 +367,130 @@ describe(
         assert.equal(after.data.tasks.subjects_active - base.data.tasks.subjects_active, 2);
         assert.equal(after.data.tasks.subjects_inactive - base.data.tasks.subjects_inactive, 1);
         assert.equal(after.data.reminders - base.data.reminders, 1);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('считает дневниковые записи: хроно, постоянные, надгробия, слои и многоцелевую запись (0.17.3)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const base = await fetchStats(ctx);
+        assert.equal(base.statusCode, 200);
+        assert.equal(base.data.diary_entries, 0, 'свежая сеть — 0 дневниковых записей');
+
+        const now = new Date().toISOString();
+        const owner = await createThought(ctx, 'Дневник');
+        const other = await createThought(ctx, 'Вторая цель');
+
+        // Постоянный комментарий (через создание мысли с comment) не считается.
+        const withPermanent = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts`,
+          headers: authHeaders(ctx),
+          payload: { title: 'С постоянным комментарием', comment: { body_md: 'Постоянный' } },
+        });
+        assert.equal(withPermanent.statusCode, 201);
+        const afterPermanent = await fetchStats(ctx);
+        assert.equal(afterPermanent.data.diary_entries, 0, 'постоянный комментарий — не запись');
+
+        // Хронологическая запись — +1.
+        const chrono = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${owner}/comments`,
+          headers: authHeaders(ctx),
+          payload: {
+            kind: 'chronological',
+            body_md: 'Первая дневниковая запись',
+            valid_from: '2026-12-01',
+          },
+        });
+        assert.equal(chrono.statusCode, 201);
+        const chronoId = (chrono.json().data as { id: string }).id;
+        const afterChrono = await fetchStats(ctx);
+        assert.equal(afterChrono.data.diary_entries, 1, 'живая хроно-запись — +1');
+
+        // Надгробие в основе (`deleted = 1`) не считается.
+        rawExec(
+          ctx,
+          `INSERT INTO comments (id, layer_id, deleted, owner_type, owner_id, kind,
+             body_md, body_html, valid_from, created_at, updated_at, created_by, updated_by)
+           VALUES (?, ?, 1, 'thought', ?, 'chronological', 'надгробие', '', ?, ?, ?, 'u', 'u')`,
+          randomUUID(),
+          BASE_LAYER_ID,
+          owner,
+          now,
+          now,
+          now,
+        );
+        const afterTombstone = await fetchStats(ctx);
+        assert.equal(afterTombstone.data.diary_entries, 1, 'надгробие — не в счёт');
+
+        // Теневая копия записи в рабочем слое — отдельная физическая строка, +1.
+        const userLayer = randomUUID();
+        rawExec(
+          ctx,
+          `INSERT INTO layers (id, parent_id, title, is_service, is_base, depth, created_by, created_at, last_activity_at)
+           VALUES (?, ?, 'Рабочий слой', 0, 0, 1, 'u', ?, ?)`,
+          userLayer,
+          BASE_LAYER_ID,
+          now,
+          now,
+        );
+        rawExec(
+          ctx,
+          `INSERT INTO comments (id, layer_id, deleted, owner_type, owner_id, kind,
+             body_md, body_html, valid_from, created_at, updated_at, created_by, updated_by)
+           VALUES (?, ?, 0, 'thought', ?, 'chronological', 'тень в слое', '', ?, ?, ?, 'u', 'u')`,
+          chronoId,
+          userLayer,
+          owner,
+          now,
+          now,
+          now,
+        );
+        const afterShadow = await fetchStats(ctx);
+        assert.equal(afterShadow.data.diary_entries, 2, 'тень рабочего слоя — сумма по слоям');
+
+        // Многоцелевая хроно-запись с двумя comment_targets — одна строка comments, +1.
+        const multi = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/comments`,
+          headers: authHeaders(ctx),
+          payload: {
+            kind: 'chronological',
+            body_md: 'Общая запись для двух мыслей',
+            valid_from: '2026-12-02',
+            targets: [
+              { owner_type: 'thought', owner_id: owner },
+              { owner_type: 'thought', owner_id: other },
+            ],
+          },
+        });
+        assert.equal(multi.statusCode, 201);
+        const multiId = (multi.json().data as { id: string }).id;
+        const targets = ctx.ndb
+          .prepare('SELECT COUNT(*) AS c FROM comment_targets WHERE comment_id = ?')
+          .get(multiId) as { c: number };
+        assert.equal(targets.c, 2, 'у записи две привязки');
+        const afterMulti = await fetchStats(ctx);
+        assert.equal(afterMulti.data.diary_entries, 3, 'многоцелевая запись считается один раз');
+
+        // Легаси-владелец `owner_type = 'link'` — тоже строка comments, +1.
+        rawExec(
+          ctx,
+          `INSERT INTO comments (id, layer_id, deleted, owner_type, owner_id, kind,
+             body_md, body_html, valid_from, created_at, updated_at, created_by, updated_by)
+           VALUES (?, ?, 0, 'link', ?, 'chronological', 'запись ребра', '', ?, ?, ?, 'u', 'u')`,
+          randomUUID(),
+          BASE_LAYER_ID,
+          randomUUID(),
+          now,
+          now,
+          now,
+        );
+        const afterLinkOwner = await fetchStats(ctx);
+        assert.equal(afterLinkOwner.data.diary_entries, 4, 'запись с владельцем-ребром тоже считается');
       } finally {
         await closeRestContext(ctx);
       }

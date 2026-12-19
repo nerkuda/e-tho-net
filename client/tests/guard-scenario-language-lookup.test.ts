@@ -159,6 +159,8 @@ const LANGUAGE_CLEAN_SCENARIOS = [
   // Реальный пропуск ошибки 0c5e4522 (шаг 39, коммит 809848d1): сценарий
   // зачищен полностью, новая версия сторожа даёт 0 нарушений.
   'ui-probe.58fa0d00-fd8d194d-publications-keyboard.scenario.json',
+  // Задача ab38af1f (0.17.3): дневниковые записи в статистике мыслесети.
+  'ui-probe.network-stats-diary.scenario.json',
 ];
 
 const CYR = /[А-Яа-яЁё]/;
