@@ -83,6 +83,18 @@ function expectLocked(res: ApiResult, holderId: string): void {
   assert.equal(details?.holder?.user_id, holderId, 'LOCKED обязан указать держателя');
 }
 
+/** Каноническая ошибка MCP: код и `Details`-объект. */
+function errorOf(text: string): { code: string; details: Record<string, unknown> } {
+  const match = /^ETN error \[([A-Z_]+)\]:/.exec(text);
+  assert.notEqual(match, null, `не канонический текст ошибки: ${text}`);
+  const marker = text.indexOf('Details: ');
+  const details =
+    marker === -1
+      ? {}
+      : (JSON.parse(text.slice(marker + 'Details: '.length)) as Record<string, unknown>);
+  return { code: match![1]!, details };
+}
+
 async function lock(
   ctx: RestTestContext,
   key: string,
@@ -443,6 +455,244 @@ describe(
               .prepare('SELECT deleted FROM properties WHERE id = ? AND layer_id = ?')
               .get(propId, layer.id) as { deleted: number } | undefined;
             assert.ok(propRow !== undefined && propRow.deleted === 0, 'свойство слоя не удалено');
+          } finally {
+            await bob.close();
+          }
+        } finally {
+          await admin.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('ontology.delete без force: захваченное свойство со значением — LOCKED до pre-check использования', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        const prop = createNetworkProperty(
+          ndb,
+          { name: 'вес-порядок', value_type: 'number' },
+          ctx.adminId,
+        );
+        const admin = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const t = (
+            await createThoughtViaWrite(admin.client, ctx.networkId, { title: 'T-порядок' })
+          ).id;
+          setPropertyValue(ndb, 'thought', t, 'вес-порядок', 5, ctx.adminId);
+          const bob = await addMcpMember(ctx);
+          try {
+            // Без захвата — прежний отказ по использованию (VALIDATION_ERROR).
+            const before = await callOp(
+              bob.client,
+              'ontology.delete',
+              { network_id: ctx.networkId, kind: 'property', id: prop.id },
+              true,
+            );
+            assert.notEqual(before.isError, undefined, 'ожидался отказ in use');
+            const beforeErr = errorOf(toolText(before));
+            assert.equal(beforeErr.code, 'VALIDATION_ERROR');
+            assert.equal(beforeErr.details.property_values_count, 1);
+
+            // Чужой захват свойства — LOCKED с держателем, а не VALIDATION_ERROR.
+            const acq = await callOp(admin.client, 'locks.acquire', {
+              network_id: ctx.networkId,
+              entity_type: 'property',
+              entity_id: prop.id,
+            });
+            assert.equal(acq.isError, undefined, toolText(acq));
+            const locked = await callOp(
+              bob.client,
+              'ontology.delete',
+              { network_id: ctx.networkId, kind: 'property', id: prop.id },
+              true,
+            );
+            assert.notEqual(locked.isError, undefined, 'ожидалась ошибка LOCKED');
+            const lockedErr = errorOf(toolText(locked));
+            assert.equal(lockedErr.code, 'LOCKED');
+            assert.equal(
+              (lockedErr.details.holder as { user_id?: string } | undefined)?.user_id,
+              ctx.adminId,
+              'LOCKED обязан указать держателя',
+            );
+
+            // Свой захват не блокирует — доходит до прежнего отказа in use.
+            const own = await callOp(
+              admin.client,
+              'ontology.delete',
+              { network_id: ctx.networkId, kind: 'property', id: prop.id },
+              true,
+            );
+            assert.notEqual(own.isError, undefined, 'ожидался отказ in use');
+            assert.equal(errorOf(toolText(own)).code, 'VALIDATION_ERROR');
+
+            assert.ok(
+              ndb.prepare('SELECT 1 AS x FROM properties_v WHERE id = ?').get(prop.id) !== undefined,
+              'свойство не удалено',
+            );
+            assert.equal(
+              (
+                ndb
+                  .prepare(
+                    'SELECT COUNT(*) AS c FROM property_values_v WHERE property_id = ? AND owner_id = ?',
+                  )
+                  .get(prop.id, t) as { c: number }
+              ).c,
+              1,
+              'значение не удалено',
+            );
+          } finally {
+            await bob.close();
+          }
+        } finally {
+          await admin.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('ontology.delete без force: захваченный тип мысли — LOCKED до pre-check использования', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        const tt = createThoughtType(ndb, { name: 'Тип-порядок-удаления' }, ctx.adminId);
+        const admin = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          await createThoughtViaWrite(admin.client, ctx.networkId, {
+            title: 'Мысль типа-порядка',
+            type_id: tt.id,
+          });
+          const bob = await addMcpMember(ctx);
+          try {
+            const before = await callOp(
+              bob.client,
+              'ontology.delete',
+              { network_id: ctx.networkId, kind: 'thought_type', id: tt.id },
+              true,
+            );
+            assert.notEqual(before.isError, undefined, 'ожидался отказ in use');
+            const beforeErr = errorOf(toolText(before));
+            assert.equal(beforeErr.code, 'VALIDATION_ERROR');
+            assert.ok((beforeErr.details.thoughts_count as number) >= 1);
+
+            const acq = await callOp(admin.client, 'locks.acquire', {
+              network_id: ctx.networkId,
+              entity_type: 'thought_type',
+              entity_id: tt.id,
+            });
+            assert.equal(acq.isError, undefined, toolText(acq));
+            const locked = await callOp(
+              bob.client,
+              'ontology.delete',
+              { network_id: ctx.networkId, kind: 'thought_type', id: tt.id },
+              true,
+            );
+            assert.notEqual(locked.isError, undefined, 'ожидалась ошибка LOCKED');
+            const lockedErr = errorOf(toolText(locked));
+            assert.equal(lockedErr.code, 'LOCKED');
+            assert.equal(
+              (lockedErr.details.holder as { user_id?: string } | undefined)?.user_id,
+              ctx.adminId,
+              'LOCKED обязан указать держателя',
+            );
+
+            const own = await callOp(
+              admin.client,
+              'ontology.delete',
+              { network_id: ctx.networkId, kind: 'thought_type', id: tt.id },
+              true,
+            );
+            assert.notEqual(own.isError, undefined, 'ожидался отказ in use');
+            assert.equal(errorOf(toolText(own)).code, 'VALIDATION_ERROR');
+            assert.ok(
+              ndb.prepare('SELECT 1 AS x FROM thought_types_v WHERE id = ?').get(tt.id) !== undefined,
+              'тип не удалён',
+            );
+          } finally {
+            await bob.close();
+          }
+        } finally {
+          await admin.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('ontology.delete без force: захваченный тип связи — LOCKED до pre-check использования', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        const prop = createNetworkProperty(
+          ndb,
+          {
+            name: 'связь-порядок',
+            value_type: 'link',
+            name_forward: 'Порядок-вперёд',
+            name_reverse: 'Порядок-назад',
+          },
+          ctx.adminId,
+        );
+        const propRow = ndb
+          .prepare('SELECT config FROM properties_v WHERE id = ?')
+          .get(prop.id) as { config: string };
+        const linkTypeId = (JSON.parse(propRow.config) as { link_type_id: string }).link_type_id;
+        const admin = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const src = (
+            await createThoughtViaWrite(admin.client, ctx.networkId, { title: 'Связь-источник' })
+          ).id;
+          const dst = (
+            await createThoughtViaWrite(admin.client, ctx.networkId, { title: 'Связь-цель' })
+          ).id;
+          createLink(ndb, { source_id: src, target_id: dst, type_id: linkTypeId }, ctx.adminId);
+          const bob = await addMcpMember(ctx);
+          try {
+            const before = await callOp(
+              bob.client,
+              'ontology.delete',
+              { network_id: ctx.networkId, kind: 'link_type', id: linkTypeId },
+              true,
+            );
+            assert.notEqual(before.isError, undefined, 'ожидался отказ in use');
+            assert.equal(errorOf(toolText(before)).code, 'VALIDATION_ERROR');
+
+            const acq = await callOp(admin.client, 'locks.acquire', {
+              network_id: ctx.networkId,
+              entity_type: 'link_type',
+              entity_id: linkTypeId,
+            });
+            assert.equal(acq.isError, undefined, toolText(acq));
+            const locked = await callOp(
+              bob.client,
+              'ontology.delete',
+              { network_id: ctx.networkId, kind: 'link_type', id: linkTypeId },
+              true,
+            );
+            assert.notEqual(locked.isError, undefined, 'ожидалась ошибка LOCKED');
+            const lockedErr = errorOf(toolText(locked));
+            assert.equal(lockedErr.code, 'LOCKED');
+            assert.equal(
+              (lockedErr.details.holder as { user_id?: string } | undefined)?.user_id,
+              ctx.adminId,
+              'LOCKED обязан указать держателя',
+            );
+
+            const own = await callOp(
+              admin.client,
+              'ontology.delete',
+              { network_id: ctx.networkId, kind: 'link_type', id: linkTypeId },
+              true,
+            );
+            assert.notEqual(own.isError, undefined, 'ожидался отказ in use');
+            assert.equal(errorOf(toolText(own)).code, 'VALIDATION_ERROR');
+            assert.ok(
+              ndb.prepare('SELECT 1 AS x FROM link_types_v WHERE id = ?').get(linkTypeId) !==
+                undefined,
+              'тип связи не удалён',
+            );
           } finally {
             await bob.close();
           }

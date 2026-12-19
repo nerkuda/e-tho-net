@@ -243,6 +243,20 @@ export function deleteOntologyEntity(
   // Защита `type_view` (задача c1fa71d4): отбор не может быть занят в роли
   // сети (роли — это типы), отдельная проверка не нужна.
 
+  // Захват цели — ДО pre-check использования (f8d55c19, остаток 4ba7e788,
+  // п.8): занятый И захваченный объект отвечает `LOCKED` с держателем, как в
+  // REST `DELETE /properties/:id`, а не `VALIDATION_ERROR` «in use». Без этой
+  // проверки pre-check ниже срабатывал раньше транзакционного `enforceLock`
+  // (`deleteNetworkProperty` / `deleteThoughtType` / `deleteLinkType`).
+  if (params.kind === 'property') {
+    enforceLock(ndb, 'property', params.id, actorUserId);
+  } else if (params.kind === 'thought_type') {
+    // Тип мысли: захват корня и потомков поддерева — как в `deleteThoughtType`.
+    enforceLocks(ndb, 'thought_type', typeIds, actorUserId);
+  } else if (params.kind === 'link_type') {
+    enforceLock(ndb, 'link_type', params.id, actorUserId);
+  }
+
   // Без force — отвергаем на любом использовании. `type_view` не имеет
   // использований (нет мыслей/связей/привязок, ссылающихся на отбор), так
   // что для него ветка force-блока тривиальна.
