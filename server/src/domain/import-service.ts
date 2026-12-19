@@ -89,6 +89,7 @@ import { ensureLinkPropertyForLinkType } from './property-service.js';
 import { restoreHomeThought } from './network-home-service.js';
 import { queueTaskReparse } from './task-projection.js';
 import { getThoughtOrThrow, normalizeTitle } from './thought-service.js';
+import { isBoundaryDirInsideDataDir } from './attachment-path.js';
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -2875,6 +2876,12 @@ export function applyManifest(
     // файл не распаковывает вовсе (дедупликация по id строки), поэтому
     // прежние и чужие файлы уборке недоступны.
     const attachDir = path.join(path.dirname(ndb.dbPath), 'attachments');
+    if (!isBoundaryDirInsideDataDir(attachDir, ndb.dataDir)) {
+      throw new EtnError('FORBIDDEN', 'The attachment file must be inside the server attachments directory.', {
+        field: 'file_path',
+        reason: 'not_server_stored',
+      });
+    }
     mkdirSync(attachDir, { recursive: true });
     if (!includeAttachments) {
       logger.info(

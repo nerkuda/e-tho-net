@@ -33,7 +33,10 @@ import { ATTACHMENT_FILE_MAX_BYTES, BASE_LAYER_ID, synonymWordPatternMatch } fro
 
 import type { Logger } from '../logger.js';
 import { networkDbPath, networkDir, networkMigrationsDir, systemDbPath } from '../paths.js';
-import { resolveStoredAttachmentPathInside } from '../domain/attachment-path.js';
+import {
+  isBoundaryDirInsideDataDir,
+  resolveStoredAttachmentPathInside,
+} from '../domain/attachment-path.js';
 import { runMigrations } from './migrator.js';
 import { rebuildLayerSnapshot, setupLayerContext, type LayerContext } from './layer-chain.js';
 import { permanentCommentId } from './comment-permanent-id.js';
@@ -97,6 +100,13 @@ export class NetworkDb {
   /** Абсолютный путь underlying `data.db` (`:memory:` for tests). */
   readonly dbPath: string;
   /**
+   * Каталог данных сервера (`<dataDir>`), внутри реального пути которого
+   * обязаны лежать каталоги границ — вложения, импорт, экспорт (ошибка
+   * 75d37f9b). Для соединений, созданных напрямую без явного значения, —
+   * каталог `dbPath` (сеть лежит в `<dataDir>/networks/<nid>`).
+   */
+  readonly dataDir: string;
+  /**
    * Identity of this particular connection object (не сети и не слоя).
    *
    * Нужен кэшу результатов отборов: после закрытия и повторного открытия
@@ -119,10 +129,17 @@ export class NetworkDb {
   /** Кэш `SELECT total_changes()` — сигнальная проверка идёт на каждом чтении. */
   private signalStmt: Database.Statement | null = null;
 
-  constructor(db: Database.Database, networkId: string, dbPath: string, layerId: string = BASE_LAYER_ID) {
+  constructor(
+    db: Database.Database,
+    networkId: string,
+    dbPath: string,
+    layerId: string = BASE_LAYER_ID,
+    dataDir: string = path.dirname(dbPath),
+  ) {
     this.db = db;
     this.networkId = networkId;
     this.dbPath = dbPath;
+    this.dataDir = dataDir;
     this.layerId = layerId;
     this.layerContext = setupLayerContext(db, layerId);
     this.layerSignal = this.readSignal();
@@ -356,6 +373,12 @@ export interface MigrationHelpersContext {
    * хеш не читает ни один файл: `content_hash = NULL`.
    */
   attachmentsDir?: string;
+  /**
+   * Каталог данных сервера (`<dataDir>`): сам каталог вложений обязан лежать
+   * внутри его реального пути (ошибка 75d37f9b). Без значения миграционный
+   * хеш не читает ни один файл.
+   */
+  dataDir?: string;
 }
 
 /**
@@ -477,7 +500,8 @@ export function registerMigrationHelpers(
   // остаётся NULL. Детерминирована по аргументу.
   db.function('etn_file_sha256', { deterministic: true }, (filePath: unknown) => {
     if (typeof filePath !== 'string' || filePath === '') return null;
-    if (ctx.attachmentsDir === undefined) return null;
+    if (ctx.attachmentsDir === undefined || ctx.dataDir === undefined) return null;
+    if (!isBoundaryDirInsideDataDir(ctx.attachmentsDir, ctx.dataDir)) return null;
     const real = resolveStoredAttachmentPathInside(ctx.attachmentsDir, filePath);
     if (real === null) return null;
     try {
@@ -586,6 +610,7 @@ export function openNetworkDb(
     firstUserId: readFirstUserId(dataDir),
     warn: (message) => log?.warn(message),
     attachmentsDir: path.join(dir, 'attachments'),
+    dataDir,
   });
 
   const migrationResult = runMigrations(db, networkMigrationsDir(), log);
@@ -613,7 +638,7 @@ export function openNetworkDb(
 
   let ndb: NetworkDb;
   try {
-    ndb = new NetworkDb(db, networkId, dbPath, layerId);
+    ndb = new NetworkDb(db, networkId, dbPath, layerId, dataDir);
   } catch (err) {
     // The layer context must exist before reads run (setupLayerContext);
     // a bad layerId must not leak the freshly opened connection.

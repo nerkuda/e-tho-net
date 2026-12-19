@@ -40,7 +40,7 @@ import {
   type ImportOptions,
   type ImportResult,
 } from './import-service.js';
-import { resolveStoredAttachmentPathInside } from './attachment-path.js';
+import { isBoundaryDirInsideDataDir, resolveStoredAttachmentPathInside } from './attachment-path.js';
 import { parseManifest } from './etnx-format.js';
 
 /** Результат `planImportFromBuffer` — что произойдёт при импорте. */
@@ -167,6 +167,8 @@ function isMissingPathInsideImportDir(importDir: string, filePath: string): bool
 export interface ImportSourceOptions {
   /** Каталог импорта сервера, внутри которого разрешено читать `etnx_file`. */
   importDir?: string;
+  /** Каталог данных сервера: сам `importDir` обязан лежать внутри него (75d37f9b). */
+  dataDir?: string;
   /**
    * Разрешение внешних путей `etnx_file` (`ETN_ALLOW_EXTERNAL_IMPORT_PATHS`,
    * по умолчанию выключена). `true` — путь читается без границы каталога.
@@ -193,16 +195,24 @@ export function readImportSource(
     let filePath = source.path;
     if (options.allowExternalPaths !== true) {
       const importDir = options.importDir;
-      const resolved =
-        importDir === undefined
-          ? null
-          : resolveStoredAttachmentPathInside(importDir, source.path);
+      const dataDir = options.dataDir;
+      if (
+        importDir === undefined ||
+        dataDir === undefined ||
+        !isBoundaryDirInsideDataDir(importDir, dataDir)
+      ) {
+        throw new EtnError('FORBIDDEN', 'The import file must be inside the server import directory.', {
+          field: 'source.path',
+          reason: 'outside_import_dir',
+        });
+      }
+      const resolved = resolveStoredAttachmentPathInside(importDir, source.path);
       if (resolved === null) {
         // Файла нет, но путь лексически внутри разрешённого каталога (включая
         // отсутствующий подкаталог и несозданный каталог импорта) — это
         // прежний NOT_FOUND (отсутствие не маскируется под запрет). Ссылка/
         // junction наружу и `..` за границу остаются FORBIDDEN.
-        if (importDir !== undefined && isMissingPathInsideImportDir(importDir, source.path)) {
+        if (isMissingPathInsideImportDir(importDir, source.path)) {
           throw new EtnError('NOT_FOUND', `File not found: ${source.path}`, {
             path: source.path,
           });

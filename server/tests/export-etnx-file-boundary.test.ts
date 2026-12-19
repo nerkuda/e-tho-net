@@ -367,6 +367,43 @@ describe(
       }
     });
 
+    it('сам каталог exports — ссылка наружу: FORBIDDEN, файл не пишется (75d37f9b)', async () => {
+      const ctx = await buildMcpContext();
+      const outsideDir = makeOutsideDir();
+      const exportDir = path.join(ctx.dataDir, 'exports');
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const root = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Корень junction на exports',
+            link: { direction: 'parent', target_thought_id: ctx.homeId },
+          });
+          symlinkSync(outsideDir, exportDir, process.platform === 'win32' ? 'junction' : 'dir');
+          const escaped = path.join(exportDir, 'escaped.etnx');
+          const refused = await callOp(handle.client, 'export.subgraph', {
+            network_id: ctx.networkId,
+            seed_ids: [root.id],
+            radius: 0,
+            format: 'etnx',
+            destination: { kind: 'etnx_file', path: escaped },
+          });
+          assert.equal(refused.isError, true, toolText(refused));
+          const text = toolText(refused);
+          assert.match(text, /ETN error \[FORBIDDEN\]/);
+          const details = errorDetails(text);
+          assert.equal(details.field, 'destination.path');
+          assert.equal(details.reason, 'outside_export_dir');
+          assert.equal(existsSync(path.join(outsideDir, 'escaped.etnx')), false, 'наружу файл не записан');
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        rmSync(exportDir, { force: true });
+        rmSync(outsideDir, { recursive: true, force: true });
+        await closeMcpContext(ctx);
+      }
+    });
+
     it(
       'файловый симлинк из exports наружу — FORBIDDEN',
       {

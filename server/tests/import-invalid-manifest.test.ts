@@ -610,7 +610,11 @@ describe(
       mkdirSync(importDir, { recursive: true });
       const missingPath = path.join(importDir, `etnx-missing-${randomUUID()}.etnx`);
       assert.throws(
-        () => readImportSource({ kind: 'etnx_file', path: missingPath }, { importDir }),
+        () =>
+          readImportSource(
+            { kind: 'etnx_file', path: missingPath },
+            { importDir, dataDir: importRoot },
+          ),
         (err: unknown) => {
           assert.ok(err instanceof EtnError);
           assert.equal(err.code, 'NOT_FOUND');

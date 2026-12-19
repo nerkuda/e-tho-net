@@ -122,6 +122,7 @@ describe('readImportSource: граница каталога импорта (f489
         () =>
           readImportSource({ kind: 'etnx_file', path: world.outsideFile }, {
             importDir: world.importDir,
+            dataDir: world.root,
           }),
         (err: unknown) => {
           assert.ok(err instanceof EtnError);
@@ -142,7 +143,7 @@ describe('readImportSource: граница каталога импорта (f489
     try {
       const traversal = path.join(world.importDir, '..', 'outside', 'outside.etnx');
       assert.throws(
-        () => readImportSource({ kind: 'etnx_file', path: traversal }, { importDir: world.importDir }),
+        () => readImportSource({ kind: 'etnx_file', path: traversal }, { importDir: world.importDir, dataDir: world.root }),
         (err: unknown) => err instanceof EtnError && err.code === 'FORBIDDEN',
       );
     } finally {
@@ -156,7 +157,7 @@ describe('readImportSource: граница каталога импорта (f489
       const missingOutside = path.join(world.root, 'outside', `missing-${randomUUID()}.etnx`);
       assert.throws(
         () =>
-          readImportSource({ kind: 'etnx_file', path: missingOutside }, { importDir: world.importDir }),
+          readImportSource({ kind: 'etnx_file', path: missingOutside }, { importDir: world.importDir, dataDir: world.root }),
         (err: unknown) => {
           assert.ok(err instanceof EtnError);
           assert.equal(err.code, 'FORBIDDEN');
@@ -174,6 +175,7 @@ describe('readImportSource: граница каталога импорта (f489
     try {
       const buf = readImportSource({ kind: 'etnx_file', path: world.insideFile }, {
         importDir: world.importDir,
+        dataDir: world.root,
       });
       assert.deepEqual(buf, world.payload);
     } finally {
@@ -187,7 +189,7 @@ describe('readImportSource: граница каталога импорта (f489
       const missingInside = path.join(world.importDir, `missing-${randomUUID()}.etnx`);
       assert.throws(
         () =>
-          readImportSource({ kind: 'etnx_file', path: missingInside }, { importDir: world.importDir }),
+          readImportSource({ kind: 'etnx_file', path: missingInside }, { importDir: world.importDir, dataDir: world.root }),
         (err: unknown) => {
           assert.ok(err instanceof EtnError);
           assert.equal(err.code, 'NOT_FOUND');
@@ -210,7 +212,7 @@ describe('readImportSource: граница каталога импорта (f489
         const prefixed = path.toNamespacedPath(missingInside);
         assert.notEqual(prefixed, missingInside, 'ожидали Windows-префикс длинного пути');
         assert.throws(
-          () => readImportSource({ kind: 'etnx_file', path: prefixed }, { importDir: world.importDir }),
+          () => readImportSource({ kind: 'etnx_file', path: prefixed }, { importDir: world.importDir, dataDir: world.root }),
           (err: unknown) => {
             assert.ok(err instanceof EtnError);
             assert.equal(err.code, 'NOT_FOUND');
@@ -234,7 +236,7 @@ describe('readImportSource: граница каталога импорта (f489
         const prefixed = path.toNamespacedPath(missingOutside);
         assert.notEqual(prefixed, missingOutside, 'ожидали Windows-префикс длинного пути');
         assert.throws(
-          () => readImportSource({ kind: 'etnx_file', path: prefixed }, { importDir: world.importDir }),
+          () => readImportSource({ kind: 'etnx_file', path: prefixed }, { importDir: world.importDir, dataDir: world.root }),
           (err: unknown) => {
             assert.ok(err instanceof EtnError);
             assert.equal(err.code, 'FORBIDDEN');
@@ -254,7 +256,7 @@ describe('readImportSource: граница каталога импорта (f489
       const missingNested = path.join(world.importDir, 'no-such-dir', 'missing.etnx');
       assert.throws(
         () =>
-          readImportSource({ kind: 'etnx_file', path: missingNested }, { importDir: world.importDir }),
+          readImportSource({ kind: 'etnx_file', path: missingNested }, { importDir: world.importDir, dataDir: world.root }),
         (err: unknown) => {
           assert.ok(err instanceof EtnError);
           assert.equal(err.code, 'NOT_FOUND');
@@ -273,7 +275,11 @@ describe('readImportSource: граница каталога импорта (f489
       const absentImportDir = path.join(world.root, 'imports-not-created');
       const missingInside = path.join(absentImportDir, 'missing.etnx');
       assert.throws(
-        () => readImportSource({ kind: 'etnx_file', path: missingInside }, { importDir: absentImportDir }),
+        () =>
+          readImportSource(
+            { kind: 'etnx_file', path: missingInside },
+            { importDir: absentImportDir, dataDir: world.root },
+          ),
         (err: unknown) => {
           assert.ok(err instanceof EtnError);
           assert.equal(err.code, 'NOT_FOUND');
@@ -295,7 +301,7 @@ describe('readImportSource: граница каталога импорта (f489
       const escapedMissing = path.join(linkedDir, `missing-${randomUUID()}.etnx`);
       assert.throws(
         () =>
-          readImportSource({ kind: 'etnx_file', path: escapedMissing }, { importDir: world.importDir }),
+          readImportSource({ kind: 'etnx_file', path: escapedMissing }, { importDir: world.importDir, dataDir: world.root }),
         (err: unknown) => {
           assert.ok(err instanceof EtnError);
           assert.equal(err.code, 'FORBIDDEN');
@@ -319,7 +325,7 @@ describe('readImportSource: граница каталога импорта (f489
       );
       assert.throws(
         () =>
-          readImportSource({ kind: 'etnx_file', path: traversalMissing }, { importDir: world.importDir }),
+          readImportSource({ kind: 'etnx_file', path: traversalMissing }, { importDir: world.importDir, dataDir: world.root }),
         (err: unknown) => {
           assert.ok(err instanceof EtnError);
           assert.equal(err.code, 'FORBIDDEN');
@@ -340,7 +346,7 @@ describe('readImportSource: граница каталога импорта (f489
       symlinkSync(outsideDir, linkedDir, process.platform === 'win32' ? 'junction' : 'dir');
       const escaped = path.join(linkedDir, path.basename(world.outsideFile));
       assert.throws(
-        () => readImportSource({ kind: 'etnx_file', path: escaped }, { importDir: world.importDir }),
+        () => readImportSource({ kind: 'etnx_file', path: escaped }, { importDir: world.importDir, dataDir: world.root }),
         (err: unknown) => err instanceof EtnError && err.code === 'FORBIDDEN',
       );
     } finally {
@@ -364,7 +370,7 @@ describe('readImportSource: граница каталога импорта (f489
         const link = path.join(world.importDir, 'link.etnx');
         symlinkSync(world.outsideFile, link, 'file');
         assert.throws(
-          () => readImportSource({ kind: 'etnx_file', path: link }, { importDir: world.importDir }),
+          () => readImportSource({ kind: 'etnx_file', path: link }, { importDir: world.importDir, dataDir: world.root }),
           (err: unknown) => err instanceof EtnError && err.code === 'FORBIDDEN',
         );
       } finally {
@@ -396,6 +402,36 @@ describe('readImportSource: граница каталога импорта (f489
       assert.deepEqual(buf, world.payload);
     } finally {
       world.cleanup();
+    }
+  });
+
+  it('сам каталог импорта — ссылка наружу: FORBIDDEN, файл не читается (75d37f9b)', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'etn-import-link-'));
+    const outsideDir = mkdtempSync(path.join(tmpdir(), 'etn-import-link-out-'));
+    const importsDir = path.join(root, 'imports');
+    const outsideFile = path.join(outsideDir, 'secret.etnx');
+    writeFileSync(outsideFile, Buffer.from('outside secret bytes'));
+    symlinkSync(outsideDir, importsDir, process.platform === 'win32' ? 'junction' : 'dir');
+    try {
+      assert.throws(
+        () =>
+          readImportSource(
+            { kind: 'etnx_file', path: path.join(importsDir, 'secret.etnx') },
+            { importDir: importsDir, dataDir: root },
+          ),
+        (err: unknown) => {
+          assert.ok(err instanceof EtnError);
+          assert.equal(err.code, 'FORBIDDEN');
+          const details = err.details as { field?: string; reason?: string } | undefined;
+          assert.equal(details?.field, 'source.path');
+          assert.equal(details?.reason, 'outside_import_dir');
+          return true;
+        },
+      );
+    } finally {
+      rmSync(importsDir, { force: true });
+      rmSync(outsideDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
@@ -476,6 +512,46 @@ describe('MCP import: etnx_file граница каталога импорта (
         await handle.close();
       }
     } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('dry_run/import.subgraph: сам каталог imports — ссылка наружу, FORBIDDEN (75d37f9b)', async () => {
+    const ctx = await buildMcpContext();
+    const outsideDir = mkdtempSync(path.join(tmpdir(), 'etn-etnx-mcp-link-out-'));
+    const importsDir = path.join(ctx.dataDir, 'imports');
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const archive = await emptyEtnxArchive();
+        writeFileSync(path.join(outsideDir, 'secret.etnx'), archive);
+        symlinkSync(outsideDir, importsDir, process.platform === 'win32' ? 'junction' : 'dir');
+        const viaLink = path.join(importsDir, 'secret.etnx');
+        const dry = await callOp(handle.client, 'import.dry_run', {
+          network_id: ctx.networkId,
+          source: { kind: 'etnx_file', path: viaLink },
+        });
+        assert.equal(dry.isError, true, toolText(dry));
+        const dryText = toolText(dry);
+        assert.match(dryText, /ETN error \[FORBIDDEN\]/);
+        assert.equal(errorDetails(dryText).field, 'source.path');
+        assert.equal(errorDetails(dryText).reason, 'outside_import_dir');
+        const applied = await callOp(
+          handle.client,
+          'import.subgraph',
+          { network_id: ctx.networkId, source: { kind: 'etnx_file', path: viaLink } },
+          true,
+        );
+        assert.equal(applied.isError, true, toolText(applied));
+        const appliedText = toolText(applied);
+        assert.match(appliedText, /ETN error \[FORBIDDEN\]/);
+        assert.equal(errorDetails(appliedText).reason, 'outside_import_dir');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      rmSync(importsDir, { force: true });
       rmSync(outsideDir, { recursive: true, force: true });
       await closeMcpContext(ctx);
     }

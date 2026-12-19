@@ -124,7 +124,7 @@ function seedOld050Db(
   try {
     db.pragma('foreign_keys = ON');
     for (const file of all.filter((f) => Number(f.slice(0, 3)) < 50)) copy(file);
-    registerMigrationHelpers(db, { attachmentsDir: dataDir });
+    registerMigrationHelpers(db, { attachmentsDir: dataDir, dataDir });
     runMigrations(db, migDir);
     seed(db);
     for (const file of all.filter((f) => Number(f.slice(0, 3)) === 50)) copy(file);
@@ -366,6 +366,34 @@ describe(
       } finally {
         closeNetworkDb(networkId);
         rmSync(dataDir, { recursive: true, force: true });
+      }
+    });
+    it('сам каталог вложений — ссылка наружу: миграционный хеш NULL (75d37f9b)', () => {
+      const dataDir = mkdtempSync(path.join(tmpdir(), 'etn-mig-hash-link-'));
+      const networkId = randomUUID();
+      const outsideDir = mkdtempSync(path.join(tmpdir(), 'etn-mig-hash-link-out-'));
+      const attDir = path.join(networkDir(dataDir, networkId), 'attachments');
+      mkdirSync(path.dirname(attDir), { recursive: true });
+      symlinkSync(outsideDir, attDir, process.platform === 'win32' ? 'junction' : 'dir');
+      const payload = Buffer.from('secret bytes through boundary link', 'utf8');
+      const outsideFile = path.join(outsideDir, 'secret.bin');
+      writeFileSync(outsideFile, payload);
+
+      seedPre050Db(dataDir, networkId, (db) => {
+        insertPre050Attachment(db, { id: 'at-boundary-link', kind: 'file', filePath: outsideFile });
+      });
+
+      try {
+        const ndb = openNetworkDb(dataDir, networkId);
+        const row = ndb
+          .prepare("SELECT content_hash FROM attachments WHERE id = 'at-boundary-link'")
+          .get() as { content_hash: string | null };
+        assert.equal(row.content_hash, null, 'каталог вложений — ссылка наружу: хеш NULL');
+      } finally {
+        closeNetworkDb(networkId);
+        rmSync(attDir, { force: true });
+        rmSync(dataDir, { recursive: true, force: true });
+        rmSync(outsideDir, { recursive: true, force: true });
       }
     });
   },

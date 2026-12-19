@@ -1996,6 +1996,7 @@ const HANDLERS: Record<string, OpHandler> = {
             // `ETN_ALLOW_EXTERNAL_EXPORT_PATHS`.
             {
               exportDir: exportTargetDirectory(rt.deps.dataDir),
+              dataDir: rt.deps.dataDir,
               allowExternalPaths: rt.deps.allowExternalExportPaths === true,
             },
           );
@@ -2055,6 +2056,7 @@ const HANDLERS: Record<string, OpHandler> = {
       // внешний путь — по явно включённой `ETN_ALLOW_EXTERNAL_IMPORT_PATHS`.
       const buf = readImportSource(a.source, {
         importDir: importSourceDirectory(rt.deps.dataDir),
+        dataDir: rt.deps.dataDir,
         allowExternalPaths: rt.deps.allowExternalImportPaths === true,
       });
       const plan = await planImportFromBuffer(ndb, buf, a.collision_policy, rt.deps.logger);
@@ -2075,6 +2077,7 @@ const HANDLERS: Record<string, OpHandler> = {
       // Та же граница `etnx_file`, что и у `import.dry_run` (ошибка f4895fc1).
       const buf = readImportSource(a.source, {
         importDir: importSourceDirectory(rt.deps.dataDir),
+        dataDir: rt.deps.dataDir,
         allowExternalPaths: rt.deps.allowExternalImportPaths === true,
       });
       const ndb = openMemberNetwork(rt, a.network_id);

@@ -49,6 +49,7 @@ import type { NetworkDb } from '../db/network-db.js';
 import { logger } from '../logger.js';
 import {
   getAttachment,
+  isBoundaryDirInsideDataDir,
   isPathParentInsideDir,
   resolveStoredAttachmentPathInside,
 } from './attachment-service.js';
@@ -449,7 +450,8 @@ function resolveEtnimgPath(ndb: NetworkDb, href: string): EtnimgResolution {
  * регистронезависимо (внутри помощника). Возвращается реальный путь — чтение
  * идёт по нему, а не по исходной ссылке.
  */
-function storedAttachmentPath(dir: string, abs: string): string | null {
+function storedAttachmentPath(dir: string, abs: string, dataDir: string): string | null {
+  if (!isBoundaryDirInsideDataDir(dir, dataDir)) return null;
   // Вход резолвится как прежде (`normalizeForCompare` делал `path.resolve`):
   // сеть с in-memory БД хранит путь вложения относительно CWD.
   return resolveStoredAttachmentPathInside(dir, path.resolve(abs));
@@ -460,8 +462,14 @@ function storedAttachmentPath(dir: string, abs: string): string | null {
  * отсутствующий файл ВНУТРИ каталога (родитель раскрывается внутрь) — прежний
  * `file_missing`; всё остальное, включая ссылку наружу, — `outside_attachments`.
  */
-function unavailableReason(dir: string, abs: string): 'file_missing' | 'outside_attachments' {
-  return !existsSync(abs) && isPathParentInsideDir(dir, path.resolve(abs))
+function unavailableReason(
+  dir: string,
+  abs: string,
+  dataDir: string,
+): 'file_missing' | 'outside_attachments' {
+  return isBoundaryDirInsideDataDir(dir, dataDir) &&
+    !existsSync(abs) &&
+    isPathParentInsideDir(dir, path.resolve(abs))
     ? 'file_missing'
     : 'outside_attachments';
 }
@@ -608,9 +616,9 @@ function collectAssets(ndb: NetworkDb, sources: readonly string[], withAssets: b
       continue;
     }
     const abs = resolved.absPath;
-    const real = storedAttachmentPath(dir, abs);
+    const real = storedAttachmentPath(dir, abs, ndb.dataDir);
     if (real === null) {
-      warnings.push(attachmentIssue(url, unavailableReason(dir, abs), path.basename(abs)));
+      warnings.push(attachmentIssue(url, unavailableReason(dir, abs, ndb.dataDir), path.basename(abs)));
       continue;
     }
     let name: string;
@@ -743,9 +751,9 @@ function collectInlineAssets(
       continue;
     }
     const abs = resolved.absPath;
-    const real = storedAttachmentPath(dir, abs);
+    const real = storedAttachmentPath(dir, abs, ndb.dataDir);
     if (real === null) {
-      warnings.push(attachmentIssue(url, unavailableReason(dir, abs), path.basename(abs)));
+      warnings.push(attachmentIssue(url, unavailableReason(dir, abs, ndb.dataDir), path.basename(abs)));
       continue;
     }
     const uri = assetDataUri(real);
@@ -778,9 +786,9 @@ function resolveCoverDataUri(
   }
   const abs = attachment.file_path;
   const dir = attachmentsDir(ndb);
-  const real = storedAttachmentPath(dir, abs);
+  const real = storedAttachmentPath(dir, abs, ndb.dataDir);
   if (real === null) {
-    warnings.push(coverAttachmentIssue(unavailableReason(dir, abs), path.basename(abs)));
+    warnings.push(coverAttachmentIssue(unavailableReason(dir, abs, ndb.dataDir), path.basename(abs)));
     return null;
   }
   const uri = assetDataUri(real);
@@ -1030,9 +1038,9 @@ function resolveCoverSource(
   }
   const abs = attachment.file_path;
   const dir = attachmentsDir(ndb);
-  const real = storedAttachmentPath(dir, abs);
+  const real = storedAttachmentPath(dir, abs, ndb.dataDir);
   if (real === null) {
-    warnings.push(coverAttachmentIssue(unavailableReason(dir, abs), path.basename(abs)));
+    warnings.push(coverAttachmentIssue(unavailableReason(dir, abs, ndb.dataDir), path.basename(abs)));
     return null;
   }
   let name: string;

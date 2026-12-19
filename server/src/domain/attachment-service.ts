@@ -74,7 +74,11 @@ import { isBaseContext, materializeShadow, materializeShadowFromAnyLayer, materi
 // та же функция нужна миграционному хешу `etn_file_sha256` в `db/network-db.ts`,
 // а этот сервис импортирует базу — импорт из сервиса дал бы цикл. Реэкспорт
 // сохраняет прежнюю точку импорта для экспорта/публикаций и вызывающих.
-import { isPathParentInsideDir, resolveStoredAttachmentPathInside } from './attachment-path.js';
+import {
+  isBoundaryDirInsideDataDir,
+  isPathParentInsideDir,
+  resolveStoredAttachmentPathInside,
+} from './attachment-path.js';
 import { collectHierarchySubtree, resolveHierarchyEdgeFilter } from './graph-traversal.js';
 import { parseFilterAst } from './filter-ast.js';
 import { assertFilterAstInProfile } from './filter-profile-validation.js';
@@ -83,7 +87,7 @@ import { buildThoughtIdSelect } from './query-service.js';
 import { enforceLinkLock, enforceLock } from './lock-service.js';
 import { registerWriteRollback } from './write-wrapper.js';
 
-export { isPathParentInsideDir, resolveStoredAttachmentPathInside };
+export { isBoundaryDirInsideDataDir, isPathParentInsideDir, resolveStoredAttachmentPathInside };
 
 /**
  * Захват владельца вложения: мысль — `thought`, связь — сама связь и её концы
@@ -332,10 +336,9 @@ export function resolveServerStoredAttachmentPath(
   ndb: NetworkDb,
   filePath: string,
 ): string | null {
-  return resolveStoredAttachmentPathInside(
-    path.join(path.dirname(ndb.dbPath), 'attachments'),
-    filePath,
-  );
+  const dir = path.join(path.dirname(ndb.dbPath), 'attachments');
+  if (!isBoundaryDirInsideDataDir(dir, ndb.dataDir)) return null;
+  return resolveStoredAttachmentPathInside(dir, filePath);
 }
 
 /**
@@ -358,7 +361,8 @@ export function isServerStoredAttachmentPath(ndb: NetworkDb, filePath: string): 
  * Каталожный вариант — {@link isPathParentInsideDir}.
  */
 function isPathParentInsideStoredDir(ndb: NetworkDb, filePath: string): boolean {
-  return isPathParentInsideDir(path.join(path.dirname(ndb.dbPath), 'attachments'), filePath);
+  const dir = path.join(path.dirname(ndb.dbPath), 'attachments');
+  return isBoundaryDirInsideDataDir(dir, ndb.dataDir) && isPathParentInsideDir(dir, filePath);
 }
 
 /**
@@ -1278,6 +1282,14 @@ export function createAttachmentFileResult(
   ensureOwnerExists(ndb, ot, ownerId);
   enforceAttachmentOwnerLock(ndb, ot, ownerId, actorUserId);
 
+  const dir = path.join(path.dirname(ndb.dbPath), 'attachments');
+  if (!isBoundaryDirInsideDataDir(dir, ndb.dataDir)) {
+    throw new EtnError('FORBIDDEN', 'The attachment file must be inside the server attachments directory.', {
+      field: 'file_path',
+      reason: 'not_server_stored',
+    });
+  }
+
   // Дедупликация по хэшу содержимого (ADR e3a35864): совпало — не пишем файл и
   // не создаём строку, лишь добавляем владение существующему вложению. Строка
   // ищется по СЫРОЙ таблице во ВСЕХ живых слоях; если она вне цепочки текущего
@@ -1298,7 +1310,6 @@ export function createAttachmentFileResult(
     }
   }
 
-  const dir = path.join(path.dirname(ndb.dbPath), 'attachments');
   mkdirSync(dir, { recursive: true });
   const ext = UPLOAD_MIME_EXT[mime] ?? (mime.split('/')[1] ?? 'bin').replace(/[^a-z0-9]/g, '');
   const stamp = new Date();
@@ -1554,6 +1565,16 @@ export class AttachmentFileCopier {
    * наружу) возвращается как есть.
    */
   resolveFilePath(filePath: string): string {
+    if (
+      !isBoundaryDirInsideDataDir(this.sourceDir, this.ndb.dataDir) ||
+      !isBoundaryDirInsideDataDir(this.targetDir(), this.ndb.dataDir)
+    ) {
+      this.warn?.(
+        'attachment: boundary directory is outside the data directory, the copy was not created',
+        { file_path: filePath },
+      );
+      return filePath;
+    }
     const resolvedSource = path.resolve(filePath);
     const resolvedSourceDir = path.resolve(this.sourceDir);
     const cached = this.copied.get(resolvedSource);

@@ -43,6 +43,7 @@ import {
   getAttachmentContent,
   getAttachmentRawByPath,
   hasLiveOwnershipAnywhere,
+  isServerStoredAttachmentPath,
   hasOwnership,
   listAttachments,
   removeOwner,
@@ -1887,6 +1888,89 @@ describe(
       } finally {
         ndb.close();
         rmSync(tmp, { recursive: true, force: true });
+      }
+    });
+
+    it('каталог вложений — ссылка наружу: чтение, запись, хеш и копирование отвергаются (75d37f9b)', () => {
+      const tmp = mkdtempSync(path.join(os.tmpdir(), 'etn-att-link-'));
+      const outside = mkdtempSync(path.join(os.tmpdir(), 'etn-att-link-out-'));
+      const db = new DatabaseConstructor(':memory:');
+      db.pragma('foreign_keys = ON');
+      registerMigrationHelpers(db);
+      runMigrations(db, networkMigrationsDir());
+      const ndb = new NetworkDb(db, 'att-link', path.join(tmp, 'data.db'));
+      const link = path.join(tmp, 'attachments');
+      const secret = path.join(outside, 'secret.txt');
+      writeFileSync(secret, 'outside secret', 'utf8');
+      symlinkSync(outside, link, process.platform === 'win32' ? 'junction' : 'dir');
+      try {
+        const t = seedThought(ndb);
+        // Загрузка: FORBIDDEN с контрактом вложения, наружу ничего не пишется.
+        assert.throws(
+          () =>
+            createAttachmentFile(
+              ndb,
+              'thought',
+              t,
+              {
+                title: 'x',
+                mime_type: 'text/plain',
+                data_base64: Buffer.from('new bytes').toString('base64'),
+              },
+              USER,
+            ),
+          (err: unknown) => {
+            assert.ok(err instanceof EtnError);
+            assert.equal(err.code, 'FORBIDDEN');
+            const details = err.details as { field?: string; reason?: string } | undefined;
+            assert.equal(details?.field, 'file_path');
+            assert.equal(details?.reason, 'not_server_stored');
+            return true;
+          },
+        );
+        assert.deepEqual(readdirSync(outside), ['secret.txt'], 'наружу ничего не записано');
+
+        // Строка на файл в каталоге-цели: хеш/чтение/raw/удаление/запись — отказ.
+        const row = createAttachment(
+          ndb,
+          'thought',
+          t,
+          { kind: 'file', file_path: secret, mime_type: 'text/plain', title: 'ссылка' },
+          USER,
+        );
+        assert.equal(isServerStoredAttachmentPath(ndb, secret), false);
+        assert.throws(
+          () => getAttachmentContent(ndb, row.id),
+          (err: unknown) =>
+            err instanceof EtnError &&
+            err.code === 'NOT_FOUND' &&
+            (err.details as { reason?: string } | undefined)?.reason === 'not_server_stored',
+        );
+        assert.throws(
+          () => getAttachmentRawByPath(ndb, secret),
+          (err: unknown) => err instanceof EtnError && err.code === 'NOT_FOUND',
+        );
+        assert.throws(
+          () =>
+            updateAttachmentContent(ndb, row.id, {
+              data_base64: Buffer.from('hack').toString('base64'),
+            }),
+          (err: unknown) => err instanceof EtnError && err.code === 'NOT_FOUND',
+        );
+        removeStoredFile(ndb, 'file', secret);
+        assert.equal(readFileSync(secret, 'utf8'), 'outside secret', 'цель ссылки не тронута');
+
+        // Копирование через ссылку-каталог: копия не планируется и не пишется.
+        const copier = new AttachmentFileCopier(ndb, link, () => undefined);
+        assert.equal(copier.resolveFilePath(secret), secret, 'копия не планируется');
+        assert.deepEqual(copier.pendingCopies(), []);
+        copier.commit();
+        assert.deepEqual(readdirSync(outside), ['secret.txt'], 'наружу ничего не скопировано');
+      } finally {
+        ndb.close();
+        rmSync(link, { force: true });
+        rmSync(tmp, { recursive: true, force: true });
+        rmSync(outside, { recursive: true, force: true });
       }
     });
   },

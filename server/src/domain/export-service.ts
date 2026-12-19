@@ -54,6 +54,7 @@ import { renderMarkdown } from '@etn/markdown';
 import type { NetworkDb } from '../db/network-db.js';
 import { logger, type Logger } from '../logger.js';
 import {
+  isBoundaryDirInsideDataDir,
   isPathParentInsideDir,
   resolveStoredAttachmentPathInside,
 } from './attachment-service.js';
@@ -362,6 +363,8 @@ export function exportTargetDirectory(dataDir: string): string {
 export interface EtnxFileBoundary {
   /** Каталог экспорта сервера, внутри которого разрешена запись. */
   exportDir?: string;
+  /** Каталог данных сервера: сам `exportDir` обязан лежать внутри него (75d37f9b). */
+  dataDir?: string;
   /**
    * Разрешение внешних путей (`ETN_ALLOW_EXTERNAL_EXPORT_PATHS`, по умолчанию
    * выключена). `true` — путь пишется без границы каталога.
@@ -499,7 +502,7 @@ function resolveEtnxTargetPath(
   const bounded =
     boundary.allowExternalPaths === true
       ? { path: target }
-      : resolveBoundedEtnxTargetPath(target, boundary.exportDir);
+      : resolveBoundedEtnxTargetPath(target, boundary.exportDir, boundary.dataDir);
   const checkedTarget = bounded.path;
   // Авто-создание отсутствующего `<dataDir>/exports` — только для пути,
   // прошедшего границу (createDir возвращается лишь для цели прямо внутри
@@ -597,8 +600,10 @@ function isStrictlyInsideDir(dir: string, filePath: string): boolean {
 function resolveBoundedEtnxTargetPath(
   target: string,
   exportDir: string | undefined,
+  dataDir: string | undefined,
 ): BoundedEtnxTargetPath {
-  if (exportDir === undefined) throw outsideExportDirError();
+  if (exportDir === undefined || dataDir === undefined) throw outsideExportDirError();
+  if (!isBoundaryDirInsideDataDir(exportDir, dataDir)) throw outsideExportDirError();
   const exportDirResolved = path.resolve(exportDir);
   let entryExists = false;
   try {
@@ -710,7 +715,7 @@ function collectZip(
       if (att.kind !== 'file' || att.file_path === null) continue;
       const rel = att.file_path.replace(/^\/+/, '');
       if (archived.has(rel)) continue;
-      const abs = joinWithinDir(attachDir, rel);
+      const abs = joinWithinDir(attachDir, rel, ndb.dataDir);
       if (abs === null) {
         // Внешний/ссылочный путь и путь, чью серверную принадлежность доказать
         // нельзя (например, каталога вложений нет целиком), в архив не
@@ -752,7 +757,8 @@ function collectZip(
  * The `rel` argument is the literal attachment file name as stored in the DB,
  * never user input — this guard is a defence-in-depth check.
  */
-function joinWithinDir(dir: string, rel: string): string | null {
+function joinWithinDir(dir: string, rel: string, dataDir: string): string | null {
+  if (!isBoundaryDirInsideDataDir(dir, dataDir)) return null;
   if (rel.includes('..') || rel.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(rel)) return null;
   const abs = `${dir.replace(/[\\/]+$/, '')}/${rel}`;
   const resolvedAbs = path.resolve(abs);

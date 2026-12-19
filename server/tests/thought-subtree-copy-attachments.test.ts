@@ -13,7 +13,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -41,12 +41,12 @@ function nativeAvailable(): boolean {
 const ACTOR = '11111111-2222-3333-4444-555555555555';
 
 /** Сетевая БД с файловым расположением (`attachments/` рядом с `data.db`). */
-function makeFileDb(dataDir: string, networkId: string): NetworkDb {
+function makeFileDb(dataDir: string, networkId: string, rootDir: string = dataDir): NetworkDb {
   const db = new DatabaseConstructor(':memory:');
   db.pragma('foreign_keys = ON');
   registerMigrationHelpers(db);
   runMigrations(db, networkMigrationsDir());
-  return new NetworkDb(db, networkId, path.join(dataDir, 'data.db'));
+  return new NetworkDb(db, networkId, path.join(dataDir, 'data.db'), undefined, rootDir);
 }
 
 /** Мир: сеть-источник с мыслью-корнем и файловым вложением + целевая сеть. */
@@ -59,10 +59,13 @@ function makeWorld(): {
   sourceFilePath: string;
   cleanup(): void;
 } {
-  const srcDir = mkdtempSync(path.join(os.tmpdir(), 'etn-sub-src-'));
-  const tgtDir = mkdtempSync(path.join(os.tmpdir(), 'etn-sub-tgt-'));
-  const src = makeFileDb(srcDir, 'src-net');
-  const dst = makeFileDb(tgtDir, 'tgt-net');
+  const rootDir = mkdtempSync(path.join(os.tmpdir(), 'etn-sub-pair-'));
+  const srcDir = path.join(rootDir, 'src');
+  const tgtDir = path.join(rootDir, 'tgt');
+  mkdirSync(srcDir, { recursive: true });
+  mkdirSync(tgtDir, { recursive: true });
+  const src = makeFileDb(srcDir, 'src-net', rootDir);
+  const dst = makeFileDb(tgtDir, 'tgt-net', rootDir);
   const rootId = createThought(src, { title: 'Корень с файлом' }, ACTOR).id;
   const stored = createAttachmentFile(
     src,
@@ -81,8 +84,7 @@ function makeWorld(): {
     cleanup() {
       src.close();
       dst.close();
-      rmSync(srcDir, { recursive: true, force: true });
-      rmSync(tgtDir, { recursive: true, force: true });
+      rmSync(rootDir, { recursive: true, force: true });
     },
   };
 }

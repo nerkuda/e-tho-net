@@ -254,12 +254,12 @@ describe(
 // ---------------------------------------------------------------------------
 
 /** Создать сетевую БД с файловым расположением (каталог `attachments/` рядом). */
-function makeFileDb(dataDir: string, networkId: string): NetworkDb {
+function makeFileDb(dataDir: string, networkId: string, rootDir: string = dataDir): NetworkDb {
   const db = new DatabaseConstructor(':memory:');
   db.pragma('foreign_keys = ON');
   registerMigrationHelpers(db);
   runMigrations(db, networkMigrationsDir());
-  return new NetworkDb(db, networkId, path.join(dataDir, 'data.db'));
+  return new NetworkDb(db, networkId, path.join(dataDir, 'data.db'), undefined, rootDir);
 }
 
 /** Вставить мысль напрямую (чтобы владелец вложения существовал). */
@@ -292,10 +292,13 @@ describe(
   nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
   () => {
     it('межсетевое: файл мысли физически копируется в целевую сеть и читается', () => {
-      const srcDir = mkdtempSync(path.join(os.tmpdir(), 'etn-src-'));
-      const tgtDir = mkdtempSync(path.join(os.tmpdir(), 'etn-tgt-'));
-      const source = makeFileDb(srcDir, 'source-net');
-      const target = makeFileDb(tgtDir, 'target-net');
+      const rootDir = mkdtempSync(path.join(os.tmpdir(), 'etn-copy-pair-'));
+      const srcDir = path.join(rootDir, 'src');
+      const tgtDir = path.join(rootDir, 'tgt');
+      mkdirSync(srcDir, { recursive: true });
+      mkdirSync(tgtDir, { recursive: true });
+      const source = makeFileDb(srcDir, 'source-net', rootDir);
+      const target = makeFileDb(tgtDir, 'target-net', rootDir);
       try {
         const seed = seedThought(source, 'Источник');
         const pasteTarget = seedThought(target, 'Paste target');
@@ -349,16 +352,18 @@ describe(
       } finally {
         source.close();
         target.close();
-        rmSync(srcDir, { recursive: true, force: true });
-        rmSync(tgtDir, { recursive: true, force: true });
+        rmSync(rootDir, { recursive: true, force: true });
       }
     });
 
     it('межсетевое: вложение связи тоже переносит файл', () => {
-      const srcDir = mkdtempSync(path.join(os.tmpdir(), 'etn-src-'));
-      const tgtDir = mkdtempSync(path.join(os.tmpdir(), 'etn-tgt-'));
-      const source = makeFileDb(srcDir, 'src-net');
-      const target = makeFileDb(tgtDir, 'tgt-net');
+      const rootDir = mkdtempSync(path.join(os.tmpdir(), 'etn-copy-pair-'));
+      const srcDir = path.join(rootDir, 'src');
+      const tgtDir = path.join(rootDir, 'tgt');
+      mkdirSync(srcDir, { recursive: true });
+      mkdirSync(tgtDir, { recursive: true });
+      const source = makeFileDb(srcDir, 'src-net', rootDir);
+      const target = makeFileDb(tgtDir, 'tgt-net', rootDir);
       try {
         const seed = seedThought(source, 'Источник');
         const pasteTarget = seedThought(target, 'Paste target');
@@ -405,8 +410,7 @@ describe(
       } finally {
         source.close();
         target.close();
-        rmSync(srcDir, { recursive: true, force: true });
-        rmSync(tgtDir, { recursive: true, force: true });
+        rmSync(rootDir, { recursive: true, force: true });
       }
     });
 
@@ -452,10 +456,13 @@ describe(
     });
 
     it('межсетевое: имя копии не сталкивается с уже существующим файлом', () => {
-      const srcDir = mkdtempSync(path.join(os.tmpdir(), 'etn-src-'));
-      const tgtDir = mkdtempSync(path.join(os.tmpdir(), 'etn-tgt-'));
-      const source = makeFileDb(srcDir, 'source-net');
-      const target = makeFileDb(tgtDir, 'target-net');
+      const rootDir = mkdtempSync(path.join(os.tmpdir(), 'etn-copy-pair-'));
+      const srcDir = path.join(rootDir, 'src');
+      const tgtDir = path.join(rootDir, 'tgt');
+      mkdirSync(srcDir, { recursive: true });
+      mkdirSync(tgtDir, { recursive: true });
+      const source = makeFileDb(srcDir, 'source-net', rootDir);
+      const target = makeFileDb(tgtDir, 'target-net', rootDir);
       try {
         const seed = seedThought(source, 'Источник');
         const pasteTarget = seedThought(target, 'Paste target');
@@ -490,16 +497,18 @@ describe(
       } finally {
         source.close();
         target.close();
-        rmSync(srcDir, { recursive: true, force: true });
-        rmSync(tgtDir, { recursive: true, force: true });
+        rmSync(rootDir, { recursive: true, force: true });
       }
     });
 
     it('межсетевое: отсутствующий исходный файл не роняет копию (метаданные как есть)', () => {
-      const srcDir = mkdtempSync(path.join(os.tmpdir(), 'etn-src-'));
-      const tgtDir = mkdtempSync(path.join(os.tmpdir(), 'etn-tgt-'));
-      const source = makeFileDb(srcDir, 'source-net');
-      const target = makeFileDb(tgtDir, 'target-net');
+      const rootDir = mkdtempSync(path.join(os.tmpdir(), 'etn-copy-pair-'));
+      const srcDir = path.join(rootDir, 'src');
+      const tgtDir = path.join(rootDir, 'tgt');
+      mkdirSync(srcDir, { recursive: true });
+      mkdirSync(tgtDir, { recursive: true });
+      const source = makeFileDb(srcDir, 'source-net', rootDir);
+      const target = makeFileDb(tgtDir, 'target-net', rootDir);
       try {
         const seed = seedThought(source, 'Источник');
         const pasteTarget = seedThought(target, 'Paste target');
@@ -536,8 +545,7 @@ describe(
       } finally {
         source.close();
         target.close();
-        rmSync(srcDir, { recursive: true, force: true });
-        rmSync(tgtDir, { recursive: true, force: true });
+        rmSync(rootDir, { recursive: true, force: true });
       }
     });
   },

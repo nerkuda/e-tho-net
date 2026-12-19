@@ -9,7 +9,7 @@
  * цикл `attachment-service ↔ db`.
  */
 
-import { realpathSync } from 'node:fs';
+import { lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 /**
@@ -71,4 +71,41 @@ export function isPathParentInsideDir(dir: string, filePath: string): boolean {
     return false;
   }
   return realPathWithinDir(realDir, realParent);
+}
+
+/**
+ * Сам каталог границы `boundaryDir` лежит внутри реального каталога данных
+ * `dataDir` (ошибка 75d37f9b). `resolveStoredAttachmentPathInside` берёт
+ * `realpath(boundaryDir)` за корень проверки — если каталог границы подменён
+ * ссылкой (junction/симлинк) наружу, корень уводит проверку за `dataDir`.
+ * Отсутствующий каталог границы (создаётся под первую операцию) проверяется
+ * по ближайшему существующему предку; битая или нечитаемая ссылка — `false`
+ * (fail-closed).
+ */
+export function isBoundaryDirInsideDataDir(boundaryDir: string, dataDir: string): boolean {
+  if (boundaryDir === '' || dataDir === '') return false;
+  let realDataDir: string;
+  try {
+    realDataDir = realpathSync.native(path.resolve(dataDir));
+  } catch {
+    return false;
+  }
+  let probe = path.resolve(boundaryDir);
+  for (;;) {
+    try {
+      return realPathWithinDir(realDataDir, realpathSync.native(probe));
+    } catch {
+      // Каталога ещё нет либо ссылка битая/нечитаемая — решает lstat ниже.
+    }
+    let present = true;
+    try {
+      lstatSync(probe);
+    } catch {
+      present = false;
+    }
+    if (present) return false;
+    const parent = path.dirname(probe);
+    if (parent === probe) return false;
+    probe = parent;
+  }
 }
