@@ -423,6 +423,8 @@ function entityLabel(entityType: string): string {
       return t('lockGuard.thisProperty');
     case 'attachment':
       return t('lockGuard.etoVlozhenie');
+    case 'comment':
+      return t('lockGuard.etotKommentariy');
     default:
       return t('lockGuard.obekt');
   }

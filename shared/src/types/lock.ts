@@ -20,7 +20,8 @@ export type LockEntityType =
   | 'thought_type'
   | 'link_type'
   | 'property'
-  | 'attachment';
+  | 'attachment'
+  | 'comment';
 
 /** Wire shape of an active lock as returned by `/locks` and `edit.*` events. */
 export interface LockRow {

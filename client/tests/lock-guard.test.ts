@@ -51,6 +51,7 @@ const { store } = await import('../src/renderer/state.js');
 const { acquireOrShowBlocked, blockedByLockMessage } = await import(
   '../src/renderer/lib/lock-guard.js'
 );
+const { setLang } = await import('../src/renderer/lib/i18n.js');
 
 /**
  * Кладёт дублёр моста `etn`. `lib/etn.ts` читает мост лениво: при
@@ -127,5 +128,57 @@ describe('lock-guard: сообщение о захвате называет ви
     const message = blockedByLockMessage('attachment', holder);
     assert.match(message, /вложение/i, `ожидали вид «вложение», получили: ${message}`);
     assert.doesNotMatch(message, /объект/i, `общее «объект» недопустимо: ${message}`);
+  });
+});
+
+describe('lock-guard: сообщение о захвате называет вид сущности (комментарий) и порядок слов en/zh', () => {
+  function holderOf(entityType: string) {
+    return {
+      id: `lock-${entityType}`,
+      entity_type: entityType,
+      entity_id: `${entityType}-1`,
+      user_id: 'user-1',
+      client_id: null,
+      acquired_at_ms: 0,
+    };
+  }
+
+  /** Вернуть язык интерфейса в исходный после проверки перевода. */
+  function withLang(code: string, run: () => void): void {
+    try {
+      setLang(code);
+      run();
+    } finally {
+      setLang('ru');
+    }
+  }
+
+  it('LOCKED на комментарии (ru): подпись «Этот комментарий», а не «Объект»', () => {
+    withLang('ru', () => {
+      const message = blockedByLockMessage('comment', holderOf('comment'));
+      assert.equal(message, 'Этот комментарий редактирует user-1 — поля заблокированы.');
+    });
+  });
+
+  it('LOCKED на комментарии (en): держатель — субъект, сущность — объект', () => {
+    withLang('en', () => {
+      const message = blockedByLockMessage('comment', holderOf('comment'));
+      assert.equal(message, 'user-1 is editing This comment — fields are locked.');
+      assert.ok(
+        message.indexOf('user-1') < message.indexOf('This comment'),
+        `держатель должен стоять раньше подписи сущности: ${message}`,
+      );
+    });
+  });
+
+  it('LOCKED на комментарии (zh): держатель — субъект, сущность — объект', () => {
+    withLang('zh', () => {
+      const message = blockedByLockMessage('comment', holderOf('comment'));
+      assert.equal(message, 'user-1 正在编辑 此评论 —— 字段已锁定。');
+      assert.ok(
+        message.indexOf('user-1') < message.indexOf('此评论'),
+        `держатель должен стоять раньше подписи сущности: ${message}`,
+      );
+    });
   });
 });
