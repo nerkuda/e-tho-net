@@ -117,6 +117,8 @@ interface FakeServer {
   failWallpaperRemove?: Error;
   /** Управляемая загрузка картинки: держит ответ до `release` теста. */
   gateWallpaperUpload?: Gate;
+  /** Управляемые загрузки картинки по номеру вызова (порядок вызовов). */
+  gateWallpaperUploadsByCall?: Array<Gate | undefined>;
   /** Управляемое удаление картинки: держит ответ до `release` теста. */
   gateWallpaperRemove?: Gate;
   /** Результат системного выбора картинки (по умолчанию — годная картинка). */
@@ -224,12 +226,15 @@ async function openDialog(
         meta: unknown;
         networkId: string;
       }) => {
+        const callIndex = calls.uploads.length;
         calls.uploads.push({
           data_base64: input.data_base64,
           mime_type: input.mime_type,
           meta: input.meta,
         });
         if (server.gateWallpaperUpload !== undefined) await server.gateWallpaperUpload.promise;
+        const callGate = server.gateWallpaperUploadsByCall?.[callIndex];
+        if (callGate !== undefined) await callGate.promise;
         if (server.failWallpaperUpload !== undefined) throw server.failWallpaperUpload;
         server.wallpaper = okWallpaper(input.data_base64, `h-${input.data_base64}`);
         return server.wallpaper;
@@ -2060,6 +2065,11 @@ describe('настройки: картинка фона и язык прилож
     assert.equal(calls.uploads.length, 1, 'откат попытался вернуть прежние байты');
     assert.equal(calls.uploads[0]?.data_base64, 'AAA');
     assert.equal(server.wallpaper.status, 'none', 'на сервере картинки всё ещё нет');
+    assert.equal(
+      sectionButton(backdrop, 'Загрузить…').disabled,
+      false,
+      'после неудачного restore контролы раздела снова доступны',
+    );
 
     footerButton(backdrop, 'Применить и закрыть').click();
     await flush();
@@ -2541,6 +2551,65 @@ describe('настройки: картинка фона и язык прилож
       (globalThis as any).document.body.findAll('dialog-backdrop').length,
       0,
       'после завершения подготовки диалог закрыт',
+    );
+  });
+
+  it('«Отмена» во время restore-отката картинки: контролы «Оформления» заблокированы, новая выборка не стартует', async () => {
+    const first = makeGate();
+    const restore = makeGate();
+    const third = makeGate();
+    const { backdrop, calls, server } = await openDialog('appearance', {
+      wallpaper: okWallpaper('OLD', 'h-OLD'),
+      gateWallpaperUploadsByCall: [first, restore, third],
+    });
+    installFakeWallpaperPipeline();
+    let picks = 0;
+    const pickImage = (globalThis as any).window.etn.system.pickImage;
+    (globalThis as any).window.etn.system.pickImage = async (...args: any[]) => {
+      picks += 1;
+      return pickImage(...args);
+    };
+
+    sectionButton(backdrop, 'Загрузить…').click();
+    await flush();
+    assert.equal(calls.uploads.length, 1, 'первая загрузка в полёте');
+    assert.equal(picks, 1, 'первый выбор файла был');
+    footerButton(backdrop, 'Отмена').click();
+    await flush();
+    first.release();
+    for (let i = 0; i < 20; i++) await flush();
+    assert.equal(calls.uploads.length, 2, 'откат начал restore-загрузку прежней картинки');
+
+    assert.equal(
+      sectionButton(backdrop, 'Загрузить…').disabled,
+      true,
+      'на время restore-отката «Загрузить…» заблокирована',
+    );
+    assert.equal(
+      sectionButton(backdrop, 'Убрать картинку').disabled,
+      true,
+      'на время restore-отката «Убрать картинку» заблокирована',
+    );
+    sectionButton(backdrop, 'Загрузить…').click();
+    await flush();
+    assert.equal(picks, 1, 'новая выборка во время restore-отката не начинается');
+    assert.equal(calls.uploads.length, 2, 'новая загрузка не стартовала');
+
+    restore.release();
+    for (let i = 0; i < 16; i++) await flush();
+    third.release();
+    for (let i = 0; i < 8; i++) await flush();
+    const wallpaper = server.wallpaper;
+    assert.equal(
+      wallpaper.status === 'ok' ? wallpaper.content_hash : null,
+      'h-OLD',
+      'после restore-отката на сервере прежняя картинка',
+    );
+    assert.equal(calls.uploads.length, 2, 'лишней загрузки после отката нет');
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'после завершения restore-отката диалог закрыт',
     );
   });
 });

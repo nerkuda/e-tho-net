@@ -920,15 +920,26 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
               mime_type: snapshot.wallpaper.mimeType,
               meta: snapshot.wallpaper.meta,
             });
+      // Откат картинки — тоже запись в полёте: пока restore не завершён,
+      // контролы раздела «Оформление» заблокированы и новая выборка не
+      // стартует (замечание проверки круга 2, 5b06611e). Сброс — в `finally`,
+      // чтобы отказ restore не залипал на кнопках.
+      wallpaperBusy = true;
+      refreshWallpaperSection?.();
       tasks.push(
-        trackWallpaperWrite(restore).catch((err: unknown) => {
-          // Ошибка отката картинки — отложенная запись: диалог не закрывается,
-          // «Применить» показывает причину, повторная «Отмена» повторит запись.
-          wallpaperPending = true;
-          wallpaperWriteError =
-            snapshot.wallpaper.kind === 'none' ? errText(err) : wallpaperUploadError(err);
-          throw err;
-        }),
+        trackWallpaperWrite(restore)
+          .catch((err: unknown) => {
+            // Ошибка отката картинки — отложенная запись: диалог не закрывается,
+            // «Применить» показывает причину, повторная «Отмена» повторит запись.
+            wallpaperPending = true;
+            wallpaperWriteError =
+              snapshot.wallpaper.kind === 'none' ? errText(err) : wallpaperUploadError(err);
+            throw err;
+          })
+          .finally(() => {
+            wallpaperBusy = false;
+            refreshWallpaperSection?.();
+          }),
       );
     }
     if (
