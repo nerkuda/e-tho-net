@@ -60,7 +60,18 @@ function untypedThought(id: string): any {
   };
 }
 
-function stubEtn(): void {
+interface StubOptions {
+  /** Имя свойства в DTO значения (может отличаться от имени реестра). */
+  dtoPropertyName?: string;
+  /** Имя свойства в реестре сети. */
+  registryName?: string;
+  /** `error` — реестр недоступен (промис отклоняется). */
+  registry?: 'ok' | 'error';
+}
+
+function stubEtn(opts: StubOptions = {}): void {
+  const dtoPropertyName = opts.dtoPropertyName ?? 'Заметка';
+  const registryName = opts.registryName ?? 'Заметка';
   const win = (globalThis as any).window;
   win.etn = {
     thoughts: { get: async (_networkId: string, id: string) => untypedThought(id) },
@@ -73,7 +84,7 @@ function stubEtn(): void {
           owner_id: 't1',
           property_id: 'p1',
           outside_type: true,
-          property_name: 'Заметка',
+          property_name: dtoPropertyName,
           value_type: 'text',
           value: 'значение',
           updated_at: '2026-01-01T00:00:00.000Z',
@@ -84,17 +95,20 @@ function stubEtn(): void {
     links: { listByThought: async () => null },
     types: { listTypeProperties: async () => [] },
     propertyRegistry: {
-      list: async () => [
-        {
-          id: 'p1',
-          name: 'Заметка',
-          value_type: 'text',
-          config: null,
-          description: null,
-          created_at: '2026-01-01T00:00:00.000Z',
-          updated_at: '2026-01-01T00:00:00.000Z',
-        },
-      ],
+      list: async () => {
+        if (opts.registry === 'error') throw new Error('реестр свойств недоступен');
+        return [
+          {
+            id: 'p1',
+            name: registryName,
+            value_type: 'text',
+            config: null,
+            description: null,
+            created_at: '2026-01-01T00:00:00.000Z',
+            updated_at: '2026-01-01T00:00:00.000Z',
+          },
+        ];
+      },
     },
   };
 }
@@ -120,6 +134,46 @@ describe(
       );
       const deps = makeSnapshotDeps('net-audit');
       assert.deepEqual(await deps.getProperties('t1'), { Заметка: 'значение' });
+    });
+
+    it('selection: ключ мысли без типа берётся из реестра, а не из имени DTO', async () => {
+      shimDom();
+      stubEtn({ dtoPropertyName: 'Имя из DTO', registryName: 'Имя из реестра' });
+      const { makeSelectionSnapshotDeps } = await import(
+        '../src/renderer/selection/selection.js'
+      );
+      const deps = makeSelectionSnapshotDeps('net-audit');
+      assert.deepEqual(await deps.getProperties('t1'), { 'Имя из реестра': 'значение' });
+    });
+
+    it('context-menu: ключ мысли без типа берётся из реестра, а не из имени DTO', async () => {
+      shimDom();
+      stubEtn({ dtoPropertyName: 'Имя из DTO', registryName: 'Имя из реестра' });
+      const { makeSnapshotDeps } = await import(
+        '../src/renderer/canvas/context-menu.js'
+      );
+      const deps = makeSnapshotDeps('net-audit');
+      assert.deepEqual(await deps.getProperties('t1'), { 'Имя из реестра': 'значение' });
+    });
+
+    it('selection: при ошибке реестра ключ берётся из property_name значения', async () => {
+      shimDom();
+      stubEtn({ dtoPropertyName: 'Запасное имя из DTO', registry: 'error' });
+      const { makeSelectionSnapshotDeps } = await import(
+        '../src/renderer/selection/selection.js'
+      );
+      const deps = makeSelectionSnapshotDeps('net-audit');
+      assert.deepEqual(await deps.getProperties('t1'), { 'Запасное имя из DTO': 'значение' });
+    });
+
+    it('context-menu: при ошибке реестра ключ берётся из property_name значения', async () => {
+      shimDom();
+      stubEtn({ dtoPropertyName: 'Запасное имя из DTO', registry: 'error' });
+      const { makeSnapshotDeps } = await import(
+        '../src/renderer/canvas/context-menu.js'
+      );
+      const deps = makeSnapshotDeps('net-audit');
+      assert.deepEqual(await deps.getProperties('t1'), { 'Запасное имя из DTO': 'значение' });
     });
   },
 );
