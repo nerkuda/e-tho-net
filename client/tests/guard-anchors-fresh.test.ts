@@ -80,7 +80,7 @@ function parseDeclaredAnchors(source: string): DeclaredAnchors | null {
   const skeleton = SKELETON_RE.exec(source);
   const start = source.indexOf(ANCHORS_HEADER);
   const end = start >= 0 ? source.indexOf('\n];', start) : -1;
-  if (!skeleton || start < 0 || end < 0) return null;
+  if (!skeleton || end < 0) return null;
   const body = source.slice(start + ANCHORS_HEADER.length, end);
   const anchors: SelfSourceAnchor[] = [];
   for (const match of body.matchAll(ANCHOR_LINE_RE)) {
@@ -252,7 +252,7 @@ describe('свежесть якорей самопроверки стороже�
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '7fa500dd5f0e3cc9';
+const SELF_SOURCE_SKELETON_HASH = '4ab70607a838f55f';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'свежий блок якорей — чисто (фикстура)', hash: '86f18ee0a0a884ab' },
