@@ -42,6 +42,7 @@ import {
   throwTripleSlotTaken,
 } from './link-live-triple.js';
 import {
+  enforceOwnerDependantsLocks,
   purgeOwnerDependants,
   repointOwnerDependantsInLayer,
   tombstoneOwnerDependants,
@@ -898,6 +899,9 @@ export function deleteLink(
   ndb.transaction(() => {
     enforceLinkLock(ndb, id, actorUserId);
     const current = getLinkOrThrow(ndb, id);
+    // Захват дочерних объектов каскада (комментарии и вложения связи) — до
+    // сверки версии и до каскада (f8d55c19, остаток 4ba7e788, п.7 / F2).
+    enforceOwnerDependantsLocks(ndb, 'link', [id], actorUserId);
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'link version mismatch', {
         entity: 'link',

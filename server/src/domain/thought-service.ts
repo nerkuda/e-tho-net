@@ -46,6 +46,7 @@ import { createComment, getPermanentFull } from './comment-service.js';
 import { createBodyExpander } from './transclusion-service.js';
 import { listThoughtHoldingLayers } from './holding-layers.js';
 import {
+  enforceThoughtDeletionCascadeLocks,
   purgeThoughtDeletionDependants,
   tombstoneThoughtDeletionDependants,
 } from './owner-cleanup.js';
@@ -1406,6 +1407,10 @@ export function deleteThought(
     // чужого держателя не должна мешать системной очистке.
     enforceLock(ndb, 'thought', id, actorUserId);
     const current = getThoughtOrThrow(ndb, id);
+    // Захват дочерних объектов каскада (инцидентные связи, их концы,
+    // комментарии и вложения) — до сверки версии и до каскада (f8d55c19,
+    // остаток 4ba7e788, п.7): чужой захват — LOCKED, ничего не удалено.
+    enforceThoughtDeletionCascadeLocks(ndb, id, actorUserId);
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'thought version mismatch', {
         entity: 'thought',

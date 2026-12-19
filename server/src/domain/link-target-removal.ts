@@ -41,7 +41,7 @@ import { isBaseContext, materializeShadow } from '../db/layer-write.js';
 import { listLinkHoldingLayers } from './holding-layers.js';
 import { findTripleSlotRow, throwTripleSlotTaken } from './link-live-triple.js';
 import { enforceLinkLock } from './lock-service.js';
-import { purgeOwnerDependants } from './owner-cleanup.js';
+import { enforceOwnerDependantsLocks, purgeOwnerDependants } from './owner-cleanup.js';
 
 /** Что произошло с ребром при удалении цели свойства-связи. */
 export type LinkRemovalAction = 'deleted' | 'trashed';
@@ -190,6 +190,9 @@ export function removeLinkTargets(
     // тень в рабочем слое (docs/13-layers.md §6.5a) — та же защита, что у
     // `DELETE /links/{id}`.
     throwIfLinkHeld(ndb, linkId);
+    // Захват дочерних объектов каскада (комментарии и вложения связи) — до
+    // изменения (f8d55c19, остаток 4ba7e788, п.7).
+    enforceOwnerDependantsLocks(ndb, 'link', [linkId], actorUserId);
     purgeOwnerDependants(ndb, 'link', [linkId]);
     // Физическое удаление логической строки во всех слоях — поведение основы
     // до S4 (`deleteLink`); держащих слоёв здесь уже нет. Дубля тройки в
@@ -225,6 +228,8 @@ export function removeLinkTargets(
   // а её слияние вернёт ребро в этот слой.
   if (ownRow !== undefined && ownIsFresh) {
     throwIfLinkHeld(ndb, ownRow.id);
+    // Захват дочерних объектов каскада — до изменения (f8d55c19).
+    enforceOwnerDependantsLocks(ndb, 'link', [ownRow.id], actorUserId);
     purgeOwnerDependants(ndb, 'link', [ownRow.id]);
     ndb.prepare('DELETE FROM links WHERE id = ? AND layer_id = ?').run(ownRow.id, ndb.layerId);
     removals.push({ link_id: ownRow.id, action: 'deleted', link: rowToLink(ownRow) });

@@ -49,7 +49,8 @@ import { type AttachmentKind } from '@etn/shared';
 import path from 'node:path';
 
 import type { NetworkDb } from '../db/network-db.js';
-import { materializeShadow, materializeTombstone } from '../db/layer-write.js';
+import { isBaseContext, materializeShadow, materializeTombstone } from '../db/layer-write.js';
+import { enforceLocks } from './lock-service.js';
 import { deleteTaskProjectionOfComments, queueTaskReparse } from './task-projection.js';
 import {
   hasLiveOwnershipAnywhere,
@@ -76,6 +77,135 @@ export type AttachmentPurgeOwnerType = 'thought' | 'link' | 'publication';
  * thought) are passed in.
  */
 const OWNER_CHUNK_SIZE = 500;
+
+/** Порция `IN (…)` при сборе id дочерних объектов для проверки захвата. */
+const LOCK_ID_CHUNK_SIZE = 400;
+
+/** Дочерние объекты владельцев, которые затронет каскад удаления. */
+interface CascadeLockTargets {
+  commentIds: Set<string>;
+  attachmentIds: Set<string>;
+}
+
+/**
+ * Собрать комментарии и вложения владельцев, которые изменит или удалит
+ * каскад: в основе — по физическим таблицам (физический каскад выметает
+ * строки всех слоёв), в рабочем слое — по `*_v` (надгробия ставятся лишь
+ * видимым в слое строкам). Комментарии-цели (`comment_targets`) включаются:
+ * отвязка от удаляемого владельца — тоже изменение комментария.
+ */
+function collectOwnerDependantsForLocks(
+  ndb: NetworkDb,
+  ownerType: OwnerType,
+  ownerIds: readonly string[],
+  targets: CascadeLockTargets,
+): void {
+  const base = isBaseContext(ndb);
+  for (let i = 0; i < ownerIds.length; i += LOCK_ID_CHUNK_SIZE) {
+    const chunk = ownerIds.slice(i, i + LOCK_ID_CHUNK_SIZE);
+    if (chunk.length === 0) continue;
+    const owners = chunk.map(() => '?').join(', ');
+    if (base) {
+      const comments = ndb
+        .prepare(
+          `SELECT id FROM comments WHERE owner_type = ? AND owner_id IN (${owners})`, // layers:physical-read — физический каскад удаляет строки всех слоёв
+        )
+        .all(ownerType, ...chunk) as { id: string }[];
+      for (const row of comments) targets.commentIds.add(row.id);
+      const commentTargets = ndb
+        .prepare(
+          `SELECT DISTINCT comment_id FROM comment_targets WHERE owner_type = ? AND owner_id IN (${owners})`, // layers:physical-read — физический каскад удаляет строки всех слоёв
+        )
+        .all(ownerType, ...chunk) as { comment_id: string }[];
+      for (const row of commentTargets) targets.commentIds.add(row.comment_id);
+      const attachments = ndb
+        .prepare(
+          `SELECT DISTINCT attachment_id FROM attachment_owners -- layers:physical-read
+            WHERE owner_type = ? AND owner_id IN (${owners})`,
+        )
+        .all(ownerType, ...chunk) as { attachment_id: string }[];
+      for (const row of attachments) targets.attachmentIds.add(row.attachment_id);
+    } else {
+      const comments = ndb
+        .prepare(`SELECT id FROM comments_v WHERE owner_type = ? AND owner_id IN (${owners})`)
+        .all(ownerType, ...chunk) as { id: string }[];
+      for (const row of comments) targets.commentIds.add(row.id);
+      const commentTargets = ndb
+        .prepare(
+          `SELECT DISTINCT comment_id FROM comment_targets_v WHERE owner_type = ? AND owner_id IN (${owners})`,
+        )
+        .all(ownerType, ...chunk) as { comment_id: string }[];
+      for (const row of commentTargets) targets.commentIds.add(row.comment_id);
+      const attachments = ndb
+        .prepare(
+          `SELECT DISTINCT attachment_id FROM attachment_owners_v WHERE owner_type = ? AND owner_id IN (${owners})`,
+        )
+        .all(ownerType, ...chunk) as { attachment_id: string }[];
+      for (const row of attachments) targets.attachmentIds.add(row.attachment_id);
+    }
+  }
+}
+
+/**
+ * Захват дочерних объектов каскада удаления владельцев (требование f8d55c19):
+ * комментариев и вложений, которые каскад изменит или удалит (остаток
+ * 4ba7e788, п.7 — F2). Собирает затрагиваемые строки до изменения и проверяет
+ * захват массово (`enforceLocks`, порциями); чужой захват — `LOCKED` с
+ * держателем до каскада. `actorUserId = null` пропускает проверку (системные
+ * операции).
+ */
+export function enforceOwnerDependantsLocks(
+  ndb: NetworkDb,
+  ownerType: OwnerType,
+  ownerIds: readonly string[],
+  actorUserId: string | null,
+): void {
+  if (actorUserId === null || ownerIds.length === 0) return;
+  const targets: CascadeLockTargets = { commentIds: new Set(), attachmentIds: new Set() };
+  collectOwnerDependantsForLocks(ndb, ownerType, ownerIds, targets);
+  enforceLocks(ndb, 'comment', [...targets.commentIds], actorUserId);
+  enforceLocks(ndb, 'attachment', [...targets.attachmentIds], actorUserId);
+}
+
+/**
+ * Захват дочерних объектов каскада удаления мысли (требование f8d55c19):
+ * инцидентные связи (F1), их концы и зависимые строки мысли и связей
+ * (комментарии, вложения). Вызывается до сверки версии и до каскада; чужой
+ * захват — `LOCKED` с держателем, ничего не изменено. В основе собирает
+ * физические строки всех слоёв, в рабочем слое — видимые (`links_v` и `*_v`).
+ */
+export function enforceThoughtDeletionCascadeLocks(
+  ndb: NetworkDb,
+  thoughtId: string,
+  actorUserId: string | null,
+): void {
+  if (actorUserId === null) return;
+  const links = (
+    isBaseContext(ndb)
+      ? ndb
+          .prepare(
+            'SELECT id, source_id, target_id FROM links WHERE source_id = ? OR target_id = ?', // layers:physical-read — физический каскад удаляет связи всех слоёв
+          )
+          .all(thoughtId, thoughtId)
+      : ndb
+          .prepare('SELECT id, source_id, target_id FROM links_v WHERE source_id = ? OR target_id = ?')
+          .all(thoughtId, thoughtId)
+  ) as { id: string; source_id: string; target_id: string }[];
+  const linkIds = links.map((row) => row.id);
+  // Удаляемые связи и их концы (связь с захваченной мыслью — f8d55c19).
+  enforceLocks(ndb, 'link', linkIds, actorUserId);
+  enforceLocks(
+    ndb,
+    'thought',
+    [thoughtId, ...links.flatMap((row) => [row.source_id, row.target_id])],
+    actorUserId,
+  );
+  // Зависимые строки мысли и её инцидентных связей.
+  enforceOwnerDependantsLocks(ndb, 'thought', [thoughtId], actorUserId);
+  if (linkIds.length > 0) {
+    enforceOwnerDependantsLocks(ndb, 'link', linkIds, actorUserId);
+  }
+}
 
 /**
  * Purge every polymorphic dependant of the given owners: comments primarily
