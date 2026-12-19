@@ -762,13 +762,13 @@ export function applyTaskOps(
         { field: 'ops', comment_id: commentId },
       );
     }
-    // Захват владельца — ДО проверки `expected_revision` (канон
-    // `updateComment`: locks → version). Иначе `etn.tasks.apply` на
+    // Захват владельца и самого комментария — ДО проверки `expected_revision`
+    // (канон `updateComment`: locks → version). Иначе `etn.tasks.apply` на
     // захваченном объекте с устаревшей ревизией отвечал бы
     // `VERSION_CONFLICT`, тогда как `comments.update`/`comments.edit` и
     // `links.comment` в тех же условиях — `LOCKED` (ошибка c056adeb).
     // `updateComment` ниже сверит захват повторно.
-    enforceCommentLocks(ndb, comment.targets, actorUserId);
+    enforceCommentLocks(ndb, comment.targets, actorUserId, comment.id);
     if (comment.version !== expected) {
       throw new EtnError('VERSION_CONFLICT', 'comment version mismatch', {
         entity: 'comment',

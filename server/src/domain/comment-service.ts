@@ -242,14 +242,23 @@ export interface CreateCommentOptions {
  *
  * Проверяются все цели комментария (`comment_targets`, L20): блокировка любой
  * из них запрещает запись. Ребро-владелец (инлайн-комментарий связи) тоже
- * проверяется — тип сущности берётся из цели. `actorUserId = null` пропускает
- * проверку (системные операции), как и в {@link enforceLock}.
+ * проверяется — тип сущности берётся из цели. Если передан `commentId`,
+ * проверяется и захват самого комментария (`entity_type = 'comment'`):
+ * требование f8d55c19 называет постоянный/хроно-комментарий объектом захвата
+ * (остаток 4ba7e788, п.6) — захват комментария другим участником обязан
+ * возвращать `LOCKED` до сверки версии, как и захват его владельца.
+ * `actorUserId = null` пропускает проверку (системные операции), как и в
+ * {@link enforceLock}.
  */
 export function enforceCommentLocks(
   ndb: NetworkDb,
   targets: readonly CommentTarget[],
   actorUserId: string | null,
+  commentId?: string,
 ): void {
+  if (commentId !== undefined) {
+    enforceLock(ndb, 'comment', commentId, actorUserId);
+  }
   for (const t of targets) {
     enforceLock(ndb, t.owner_type, t.owner_id, actorUserId);
   }
@@ -988,7 +997,12 @@ export function upsertPermanentComment(
   // Путь создания (`createComment`) и путь правки (`updateComment`) сверяют
   // захват повторно внутри своих транзакций — здесь проверка нужна ровно ради
   // порядка относительно версии.
-  enforceCommentLocks(ndb, [{ owner_type: ownerType, owner_id: ownerId }], actorUserId);
+  enforceCommentLocks(
+    ndb,
+    [{ owner_type: ownerType, owner_id: ownerId }],
+    actorUserId,
+    existing?.id,
+  );
   if (options.expectedVersion !== undefined) {
     const current = existing === null ? null : existing.version;
     if (current !== options.expectedVersion) {
@@ -1081,7 +1095,8 @@ export function updateComment(
     const current = getCommentOrThrow(ndb, id);
     // Захват владельца запрещает правку его комментария (ошибка 68be6829;
     // требование 647fa34a/ADR fdb1a271 для записи блока трансклюзии в источник).
-    enforceCommentLocks(ndb, current.targets, actorUserId);
+    // Захват самого комментария (`entity_type = 'comment'`) — тоже (f8d55c19).
+    enforceCommentLocks(ndb, current.targets, actorUserId, id);
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'comment version mismatch', {
         entity: 'comment',
@@ -1224,7 +1239,7 @@ export function editComment(
     // устаревшей версией отвечал бы `VERSION_CONFLICT`, тогда как
     // `etn.comments.update` в тех же условиях — `LOCKED` (решение проверки
     // 14.12.2026). `updateComment` ниже сверит захват повторно.
-    enforceCommentLocks(ndb, current.targets, actorUserId);
+    enforceCommentLocks(ndb, current.targets, actorUserId, id);
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'comment version mismatch', {
         entity: 'comment',
@@ -1274,8 +1289,9 @@ export function deleteComment(
 ): void {
   ndb.transaction(() => {
     const current = getCommentOrThrow(ndb, id);
-    // Захват владельца запрещает удаление его комментария (ошибка 68be6829).
-    enforceCommentLocks(ndb, current.targets, actorUserId);
+    // Захват владельца запрещает удаление его комментария (ошибка 68be6829);
+    // захват самого комментария — тоже (f8d55c19).
+    enforceCommentLocks(ndb, current.targets, actorUserId, id);
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'comment version mismatch', {
         entity: 'comment',
@@ -1327,7 +1343,7 @@ export function addCommentTarget(
     const current = getCommentOrThrow(ndb, commentId);
     // Смена привязок комментария — тоже запись в захваченного владельца
     // (ошибка 68be6829, требование 647fa34a).
-    enforceCommentLocks(ndb, current.targets, actorUserId);
+    enforceCommentLocks(ndb, current.targets, actorUserId, commentId);
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'comment version mismatch', {
         entity: 'comment',
@@ -1391,7 +1407,7 @@ export function removeCommentTarget(
     const current = getCommentOrThrow(ndb, commentId);
     // Смена привязок комментария — тоже запись в захваченного владельца
     // (ошибка 68be6829, требование 647fa34a).
-    enforceCommentLocks(ndb, current.targets, actorUserId);
+    enforceCommentLocks(ndb, current.targets, actorUserId, commentId);
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'comment version mismatch', {
         entity: 'comment',
