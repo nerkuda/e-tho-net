@@ -48,10 +48,13 @@
  * правило формы листового модуля, `POSITIVE_SELF_CHECK_CASES` — позитив и
  * негатив проверки мета-позитивов. Позитивы реальных файлов читаются и
  * проверяются независимо по путям (не только через фикстуру/переменную), а у
- * двусторонних сверок (`caseLineViolations`) каждая сторона — отдельный кейс.
- * {@link GUARD_POSITIVE_CHECKS} проверяет по собственному тексту сторожа, что
- * ключевые позитивы и таблицы реально исполняются (снятие `it`, вызова или
- * проверки краснит).
+ * двусторонних сверок (`caseLineViolations`) каждая сторона и проверка
+ * пустоты — изолированные кейсы `LINE_HELPER_CASES`. {@link GUARD_POSITIVE_CHECKS}
+ * проверяет по собственному тексту сторожа, что ключевые позитивы и таблицы
+ * реально исполняются (снятие `it`, вызова или проверки краснит); `it`
+ * «позитивы сторожа…» и первый `it` взаимно привязаны: оба исполняют сверку
+ * `GUARD_POSITIVE_BASELINE`/`GUARD_POSITIVE_CHECKS`, а шаблоны проверяют текст
+ * каждого из них, поэтому снятие любого из двух краснит прогон.
  *
  * Граница сторожа: он видит только текст `server/src/domain/attachment-service.ts`,
  * `server/src/domain/attachment-path.ts` (реализация границы),
@@ -797,12 +800,12 @@ const LINE_HELPER_CASES: readonly LineHelperCase[] = [
   {
     name: 'линия кейсов: пустая линия — красная',
     expected: 'red',
-    evaluate: () => caseLineViolations('fixture', [], [{ name: 'a' }]),
+    evaluate: () => caseLineViolations('fixture', [], []),
   },
   {
     name: 'линия кейсов: строка линии без кейса — красная',
     expected: 'red',
-    evaluate: () => caseLineViolations('fixture', ['missing'], [{ name: 'a' }]),
+    evaluate: () => caseLineViolations('fixture', ['a', 'missing'], [{ name: 'a' }]),
   },
   {
     name: 'линия кейсов: кейс без строки линии — красный',
@@ -1009,6 +1012,18 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
     pattern: /positiveCheckViolations\(\s*GUARD_POSITIVE_CHECKS,\s*fs\.readFileSync\(SELF_FILE,\s*'utf8'\)\s*\)/,
     reason: 'позитивы-мета не проверяются по собственному файлу',
   },
+  {
+    name: 'позитивы сторожа: it удерживается',
+    pattern:
+      /it\('позитивы сторожа: проверки реально исполняются в файле',\s*\(\)\s*=>\s*\{\s*assert\.deepEqual\(\s*caseLineViolations\(\s*'GUARD_POSITIVE_BASELINE',\s*GUARD_POSITIVE_BASELINE,\s*GUARD_POSITIVE_CHECKS,\s*\),\s*\[\],\s*'линия позитивов сторожа разошлась с таблицей',\s*\);\s*assert\.deepEqual\(\s*positiveCheckViolations\(\s*GUARD_POSITIVE_CHECKS,\s*fs\.readFileSync\(SELF_FILE,\s*'utf8'\)\s*\),\s*\[\],\s*'позитив сторожа не исполняется в его файле',\s*\);\s*\}\);/,
+    reason: 'it проверки позитивов-мета снят или его вызовы изменены',
+  },
+  {
+    name: 'позитивы сторожа: якорь в первом it на месте',
+    pattern:
+      /assert\.deepEqual\(\s*caseLineViolations\(\s*'GUARD_POSITIVE_BASELINE',\s*GUARD_POSITIVE_BASELINE,\s*GUARD_POSITIVE_CHECKS,\s*\),\s*\[\],\s*'якорь: линия позитивов сторожа разошлась с таблицей',\s*\);\s*assert\.deepEqual\(\s*positiveCheckViolations\(\s*GUARD_POSITIVE_CHECKS,\s*fs\.readFileSync\(SELF_FILE,\s*'utf8'\)\s*\),\s*\[\],\s*'якорь: позитив сторожа не исполняется в его файле',\s*\);/,
+    reason: 'якорная сверка позитивов-мета в первом it снята или изменена',
+  },
 ];
 
 const GUARD_POSITIVE_BASELINE = [
@@ -1027,6 +1042,8 @@ const GUARD_POSITIVE_BASELINE = [
   'проводка настройки: позитив исполняется',
   'самопроверка проводки исполняется',
   'позитивы сторожа: исполняются',
+  'позитивы сторожа: it удерживается',
+  'позитивы сторожа: якорь в первом it на месте',
 ];
 
 function serviceSource(): string {
@@ -1122,6 +1139,20 @@ function indexSource(): string {
 
 describe('guard: граница серверного хранения файлов вложений (079163d8)', () => {
   it('файловые функции, хеш, поток, удаление и копирование вызывают помощник границы', () => {
+    assert.deepEqual(
+      caseLineViolations(
+        'GUARD_POSITIVE_BASELINE',
+        GUARD_POSITIVE_BASELINE,
+        GUARD_POSITIVE_CHECKS,
+      ),
+      [],
+      'якорь: линия позитивов сторожа разошлась с таблицей',
+    );
+    assert.deepEqual(
+      positiveCheckViolations(GUARD_POSITIVE_CHECKS, fs.readFileSync(SELF_FILE, 'utf8')),
+      [],
+      'якорь: позитив сторожа не исполняется в его файле',
+    );
     const direct = fs.readFileSync(SERVICE_SRC_PATH, 'utf8');
     assert.equal(serviceSource(), direct, 'serviceSource обязан читать реальный сервис');
     assert.deepEqual(
