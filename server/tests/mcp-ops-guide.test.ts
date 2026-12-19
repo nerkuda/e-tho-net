@@ -23,6 +23,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import type { ThoughtCopyWarningCode } from '@etn/shared';
 import { formatCrossNetworkAddress } from '@etn/shared';
 
 import { GUIDE_TOPIC_NAMES, OPS_ACTION_NAMES } from '../src/mcp/tools/ops-catalog.js';
@@ -150,6 +151,37 @@ describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
         assert.match(topic, /`destination` present/);
         assert.match(topic, /blocked during server maintenance \(SERVER_UPDATING\)/);
         assert.match(topic, /outside_export_dir/);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('thoughts.copy_subtree: тема гайда называет все коды предупреждений (e1b5daa0)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const res = await handle.client.callTool({
+          name: 'etn.guide',
+          arguments: { topic: 'thoughts.copy_subtree' },
+        });
+        assert.equal(res.isError, undefined, toolText(res));
+        const topic = toolText(res);
+        // Текст темы — контракт для агентов: перечень кодов сверяется с
+        // `ThoughtCopyWarningCode` (@etn/shared) типом, удаление кода из
+        // `effects` обязано краснить этот тест (мутация проверки e1b5daa0).
+        const codes: Record<ThoughtCopyWarningCode, true> = {
+          PROPERTY_NOT_COPIED: true,
+          PERMANENT_COMMENT_NOT_COPIED: true,
+          ATTACHMENT_NOT_COPIED: true,
+          LINK_NOT_COPIED: true,
+        };
+        for (const code of Object.keys(codes)) {
+          assert.ok(topic.includes(code), `тема thoughts.copy_subtree не называет код ${code}`);
+        }
       } finally {
         await handle.close();
       }
