@@ -304,6 +304,17 @@ export interface ImportSummary {
    * информационное сообщение журнала.
    */
   chronological_comments_skipped?: number;
+  /**
+   * Цели-связи хронологических записей манифеста, не записанные в
+   * `comment_targets` (ошибка 80cb9639-5f1c-4493-b678-4845af2cab24,
+   * ADR 45f3d9a4: хроника остаётся у мыслей). Смешанная запись
+   * (мысль + связь) переносится чистой частью — целями-мыслями и первичным
+   * владельцем-мыслью; привязки к связям отбрасываются. Счётчик считает
+   * отброшенные привязки-связи; записи без резолвнувшейся цели-мысли целиком
+   * попадают в `chronological_comments_skipped`. Пропуск также виден в
+   * журнале (`logger.warn`).
+   */
+  chronological_link_targets_skipped?: number;
   property_values_set: number;
   attachments_imported: number;
   /**

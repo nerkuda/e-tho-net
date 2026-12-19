@@ -2021,6 +2021,7 @@ export function applyManifest(
       permanent_comments_updated: 0,
       chronological_comments_added: 0,
       chronological_comments_skipped: 0,
+      chronological_link_targets_skipped: 0,
       property_values_set: 0,
       attachments_imported: 0,
       attachments_skipped: 0,
@@ -2441,8 +2442,12 @@ export function applyManifest(
     // остаётся у мыслей»): первичной становится первая резолвнувшаяся
     // цель-мысль, а если мыслей среди целей нет — запись не переносится,
     // с предупреждением и счётчиком `chronological_comments_skipped`
-    // (норма 07f44e0b, доработка 12г).
+    // (норма 07f44e0b, доработка 12г). Смешанная запись (мысль + связь)
+    // переносится чистой частью: цели-мысли пишутся в comment_targets,
+    // цели-связи отбрасываются со счётчиком `chronological_link_targets_skipped`
+    // (ошибка 80cb9639: хроника у связей запрещена и при импорте).
     let skippedChrono = 0;
+    let skippedLinkTargets = 0;
     const skippedLinkPrimaryIds = new Set<string>();
     const skippedNoThoughtIds = new Set<string>();
     const importedCommentIds = new Set<string>();
@@ -2476,7 +2481,14 @@ export function applyManifest(
       importedCommentIds.add(c.id);
       // Полный набор привязок — в comment_targets, чтобы запись была видна
       // в списке каждого владельца (L20); адрес — фактический id записи.
-      const owners = c.kind === 'permanent' ? [primary] : targets;
+      // Хронология — только у мыслей (ADR 45f3d9a4): цель-связь смешанной
+      // записи в comment_targets не пишется, чистая часть (цели-мысли)
+      // переносится как прежде (ошибка 80cb9639).
+      const owners =
+        c.kind === 'permanent' ? [primary] : targets.filter((t) => t.owner_type === 'thought');
+      if (c.kind === 'chronological') {
+        skippedLinkTargets += targets.filter((t) => t.owner_type === 'link').length;
+      }
       for (const t of owners) insertCommentTarget(ndb, inserted.id, t.owner_type, t.owner_id);
       if (c.kind === 'permanent') {
         if (inserted.action === 'updated') {
@@ -2504,6 +2516,13 @@ export function applyManifest(
         { skipped: skippedNoThoughtIds.size },
         'import: skipped chronological comments without a thought owner (link chronology abolished)',
       );
+    }
+    if (skippedLinkTargets > 0) {
+      logger.warn(
+        { skipped: skippedLinkTargets },
+        'import: skipped link targets of chronological comments (link chronology abolished)',
+      );
+      summary.chronological_link_targets_skipped = skippedLinkTargets;
     }
     const skippedChronoTotal = new Set([...skippedLinkPrimaryIds, ...skippedNoThoughtIds]).size;
     if (skippedChronoTotal > 0) {
