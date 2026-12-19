@@ -358,6 +358,7 @@ function collectSnapshot(
       const rows = src
         .prepare(
           `SELECT pv.value_text, pv.value_number, pv.value_bool, pv.value_date,
+                  pv.value_thought_ref,
                   pv.property_id, p.name AS property_key, p.value_type AS property_value_type,
                   p.config AS property_config
              FROM property_values_v pv
@@ -369,6 +370,7 @@ function collectSnapshot(
         value_number: number | null;
         value_bool: number | null;
         value_date: string | null;
+        value_thought_ref: string | null;
         property_key: string;
         property_value_type: string;
         property_config: string | null;
@@ -379,6 +381,7 @@ function collectSnapshot(
           r.value_number,
           r.value_bool,
           r.value_date,
+          r.value_thought_ref,
           r.property_value_type,
           isPropertyMultiple(r.property_config),
         );
@@ -467,6 +470,7 @@ function decodePropertyValue(
   number: number | null,
   bool: number | null,
   date: string | null,
+  thoughtRef: string | null,
   valueType: string,
   multiple: boolean,
 ): PropertyValueValue {
@@ -489,6 +493,15 @@ function decodePropertyValue(
     case 'link':
       // строка-призрак (остаток миграции 040) — в копию не переносится
       return null;
+    case 'thought_ref': {
+      // Legacy thought_ref (ошибка e1b5daa0): значение лежит в
+      // `value_thought_ref`, а не в `value_text`; multi — JSON-массив id,
+      // single — id строкой. Цель резолвит/валидирует `setPropertyValue`;
+      // нерезолвнутая цель уйдёт в warnings, а не обнулится молча.
+      if (thoughtRef === null) return null;
+      if (thoughtRef.startsWith('[')) return parseStoredRefList(thoughtRef);
+      return multiple ? [thoughtRef] : thoughtRef;
+    }
     case 'cross_network_ref':
       // Кросс-сетевая ссылка (задача 7849008a, требование 717ca2cb):
       // адрес уже указывает конкретную сеть, перезапись/резолв не нужны —
