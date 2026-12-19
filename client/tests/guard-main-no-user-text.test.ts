@@ -17,9 +17,11 @@
  *      `show*Dialog(...)` в main/preload — подписи приходят параметрами
  *      `DialogLabels` из рендерера (объект опций разрешается по ближайшей
  *      переменной с тем же именем);
- *   4. поля пользовательского текста в контракте IPC (`client/src/main/ipc/contract.ts`):
- *      `error: string`/`reason: string` (включая union со `string`) и методы
- *      `EtnApi`, возвращающие `Promise<string>`, кроме разрешённых
+ *   4. поля пользовательского текста в контракте и результатах IPC
+ *      (`client/src/main/ipc/**`): `error`/`reason`/`message` со строковым
+ *      типом (кроме технического `IpcErrorEnvelope.error.message`) или с
+ *      литеральным значением в объектном литерале без технического маркера, и
+ *      методы `EtnApi`, возвращающие `Promise<string>`, кроме разрешённых
  *      идентификаторов (`ALLOWED_PROMISE_STRING_METHODS` — `draftSave`
  *      возвращает id черновика, не текст);
  *   5. `new Error(<литерал>)` в main/preload без `code`/`details` и без
@@ -49,8 +51,12 @@
  * отслеживаются. Маркер `// i18n: technical — …` проверяется по близости строки,
  * а не по принадлежности AST-узлу. `new Error` ловится только для глобального
  * `Error` с литеральным первым аргументом; `Object.assign` с `code`/`details`
- * распознаётся у непосредственного вызова. Одновременное удаление строки линии
- * и строки кейса краснит якорь скелета и тексты `it`.
+ * распознаётся у непосредственного вызова. Правило 4 смотрит только файлы
+ * `client/src/main/ipc/**`: технические диагностики вне IPC (например,
+ * `etnimg.ts` и заголовок окна в `index.ts`) к результатам IPC не относятся и
+ * им не сканируются; вложенное `error.message` конверта `IpcErrorEnvelope` —
+ * технический текст `Error`, не пользовательский. Одновременное удаление строки
+ * линии и строки кейса краснит якорь скелета и тексты `it`.
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  * Якорь самопроверки: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations` держат
@@ -413,13 +419,40 @@ function dialogLabelViolations(relFile: string, text: string): string[] {
 }
 
 /* ------------------------------------------------------------------ *
- * Правило 4: поля пользовательского текста в контракте IPC.
+ * Правило 4: поля пользовательского текста в контракте и результатах IPC.
  * ------------------------------------------------------------------ */
+
+/**
+ * Имена полей пользовательского текста в контракте и результатах IPC.
+ * Линия включения по данным: пустая линия — красный (`dataLineViolations`).
+ */
+const USER_TEXT_RESULT_FIELDS: readonly string[] = ['error', 'reason', 'message'];
+
+/** Префикс путей файлов IPC, результаты которых проверяет правило 4. */
+const IPC_RESULT_PREFIX = 'client/src/main/ipc/';
 
 function typeContainsString(type: ts.TypeNode | undefined): boolean {
   if (type === undefined) return false;
   if (type.kind === ts.SyntaxKind.StringKeyword) return true;
   if (ts.isUnionTypeNode(type)) return type.types.some((member) => typeContainsString(member));
+  return false;
+}
+
+/** `message` вложен в `error`-объект конверта ошибки IPC — технический текст Error. */
+function isTechnicalErrorMessage(node: ts.PropertySignature): boolean {
+  if (!(ts.isIdentifier(node.name) || ts.isStringLiteral(node.name))) return false;
+  if (node.name.text !== 'message') return false;
+  let current: ts.Node | undefined = node.parent;
+  while (current !== undefined) {
+    if (
+      ts.isPropertySignature(current) &&
+      (ts.isIdentifier(current.name) || ts.isStringLiteral(current.name)) &&
+      current.name.text === 'error'
+    ) {
+      return true;
+    }
+    current = current.parent;
+  }
   return false;
 }
 
@@ -430,13 +463,30 @@ function contractTextFieldViolations(relFile: string, text: string): string[] {
   const visit = (node: ts.Node): void => {
     if (
       ts.isPropertySignature(node) &&
-      ts.isIdentifier(node.name) &&
-      (node.name.text === 'error' || node.name.text === 'reason') &&
-      typeContainsString(node.type)
+      (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) &&
+      USER_TEXT_RESULT_FIELDS.includes(node.name.text) &&
+      typeContainsString(node.type) &&
+      !isTechnicalErrorMessage(node)
     ) {
       out.push(
         `строка ${lineOf(sf, node)}: поле ${node.name.text}: string — пользовательский текст в контракте IPC`,
       );
+    }
+    if (
+      ts.isPropertyAssignment(node) &&
+      (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) &&
+      USER_TEXT_RESULT_FIELDS.includes(node.name.text)
+    ) {
+      const literal = literalText(node.initializer);
+      if (literal !== null && literal.trim() !== '') {
+        const start = lineOf(sf, node);
+        const end = endLineOf(sf, node);
+        if (!hasTechnicalMarker(text, start, end)) {
+          out.push(
+            `строка ${start}: литерал в поле ${node.name.text} — пользовательский текст в результате IPC без технического маркера: «${literal.replace(/\s+/g, ' ').trim().slice(0, 80)}»`,
+          );
+        }
+      }
     }
     ts.forEachChild(node, visit);
   };
@@ -781,6 +831,61 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
       ),
   },
   {
+    name: 'поле message: string в контракте — красный',
+    run: () =>
+      assert.deepEqual(
+        contractTextFieldViolations(
+          'client/src/main/ipc/contract.ts',
+          'export interface X {\n  message: string;\n}\n',
+        ),
+        ['строка 2: поле message: string — пользовательский текст в контракте IPC'],
+      ),
+  },
+  {
+    name: 'литерал в поле message результата IPC — красный',
+    run: () =>
+      assert.deepEqual(
+        contractTextFieldViolations(
+          'client/src/main/ipc/open-target.ts',
+          "export function f() {\n  return { kind: 'refused', code: 'empty_target', message: 'Please enter a link' };\n}\n",
+        ),
+        ['строка 2: литерал в поле message — пользовательский текст в результате IPC без технического маркера: «Please enter a link»'],
+      ),
+  },
+  {
+    name: 'message в конверте error — техническое поле, чисто',
+    run: () =>
+      assert.deepEqual(
+        contractTextFieldViolations(
+          'client/src/main/ipc/contract.ts',
+          'export interface IpcErrorEnvelope { error: { name: string; message: string }; }\n',
+        ),
+        [],
+      ),
+  },
+  {
+    name: 'литерал в поле message с техническим маркером — чисто',
+    run: () =>
+      assert.deepEqual(
+        contractTextFieldViolations(
+          'client/src/main/ipc/x.ts',
+          "export function f() {\n  return { message: 'bad etnimg url' }; // i18n: technical — HTTP-диагностика\n}\n",
+        ),
+        [],
+      ),
+  },
+  {
+    name: 'технические поля результата IPC — чисто',
+    run: () =>
+      assert.deepEqual(
+        contractTextFieldViolations(
+          'client/src/main/ipc/x.ts',
+          "export function f() {\n  return { status: 'error', code: 'empty_path' };\n}\n",
+        ),
+        [],
+      ),
+  },
+  {
     name: 'Promise<string> у разрешённого draftSave — чисто',
     run: () =>
       assert.deepEqual(
@@ -981,6 +1086,11 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'поле reason: string в контракте — красный',
   'поле reason-union и error-объект — чисто',
   'комментарий с error: string — не поле, чисто',
+  'поле message: string в контракте — красный',
+  'литерал в поле message результата IPC — красный',
+  'message в конверте error — техническое поле, чисто',
+  'литерал в поле message с техническим маркером — чисто',
+  'технические поля результата IPC — чисто',
   'Promise<string> у разрешённого draftSave — чисто',
   'Promise<string> у нового метода — красный',
   'Promise<string | null> — не точный текст, чисто',
@@ -1055,6 +1165,7 @@ function dataLineViolations(): string[] {
     ...lineNonEmptyViolations('SCAN_ROOTS', SCAN_ROOTS),
     ...lineNonEmptyViolations('ALLOWED_PROMISE_STRING_METHODS', ALLOWED_PROMISE_STRING_METHODS),
     ...lineNonEmptyViolations('DIRECT_REAL_FILES', DIRECT_REAL_FILES),
+    ...lineNonEmptyViolations('USER_TEXT_RESULT_FIELDS', USER_TEXT_RESULT_FIELDS),
     ...lineNonEmptyViolations('SELF_CHECK_CASES', SELF_CHECK_CASES.map((c) => c.name)),
     ...lineNonEmptyViolations('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE),
     ...lineNonEmptyViolations('GUARD_POSITIVE_CHECKS', GUARD_POSITIVE_CHECKS.map((c) => c.name)),
@@ -1232,16 +1343,22 @@ describe('сторож: main и preload не собирают пользоват
     }
   });
 
-  it('контракт IPC не содержит строковых полей пользовательского текста', () => {
-    const direct = fs.readFileSync(CONTRACT_TS, 'utf8');
-    const directViolations = contractTextFieldViolations('client/src/main/ipc/contract.ts', direct);
-    assert.deepEqual(directViolations, [], directViolations.join('\n'));
-    const commonViolations = contractTextFieldViolations(
-      'client/src/main/ipc/contract.ts',
-      readSource('client/src/main/ipc/contract.ts'),
+  it('контракт и результаты IPC не содержат строковых полей пользовательского текста', () => {
+    const ipcFiles = SOURCE_FILES.filter((rel) => rel.startsWith(IPC_RESULT_PREFIX));
+    assert.ok(
+      ipcFiles.includes('client/src/main/ipc/contract.ts'),
+      'в списке файлов IPC нет contract.ts — линия включения пуста',
     );
-    assert.deepEqual(commonViolations, directViolations);
-    assert.deepEqual(directViolations, []);
+    const commonViolations = ipcFiles.flatMap((rel) =>
+      contractTextFieldViolations(rel, readSource(rel)),
+    );
+    assert.deepEqual(commonViolations, [], commonViolations.join('\n'));
+    // Независимое прямое чтение файлов IPC — не через общий список.
+    for (const rel of ipcFiles) {
+      const direct = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+      const directViolations = contractTextFieldViolations(rel, direct);
+      assert.deepEqual(directViolations, [], `${rel}: ${directViolations.join('\n')}`);
+    }
   });
 
   it('контракт IPC: Promise<string> только у разрешённых методов-идентификаторов', () => {
@@ -1300,7 +1417,7 @@ describe('сторож: main и preload не собирают пользоват
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '09ccf0b4f1eac2c3';
+const SELF_SOURCE_SKELETON_HASH = '69e20f9a06a2fa21';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'b2774fea5bbb85d9' },
@@ -1309,7 +1426,7 @@ const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'main и preload не импортируют рендерер во время исполнения', hash: 'b127b4b16f3b5f15' },
   { name: 'в main и preload нет кириллических литералов без технического маркера', hash: 'ea88d0cb939459cc' },
   { name: 'нативные диалоги main получают подписи параметрами, не литералами', hash: 'addef3985a94d371' },
-  { name: 'контракт IPC не содержит строковых полей пользовательского текста', hash: '4ee6dc6b82c3f479' },
+  { name: 'контракт и результаты IPC не содержат строковых полей пользовательского текста', hash: '7e6a1a4f587e130d' },
   { name: 'контракт IPC: Promise<string> только у разрешённых методов-идентификаторов', hash: '7808713cefb1c988' },
   { name: 'main и preload не бросают new Error(<литерал>) без code/details и маркера', hash: 'c6f33d0f20b3c1c8' },
   { name: 'позитивы сторожа: проверки реально исполняются в файле', hash: '1a86b2fbee27c9ac' },
