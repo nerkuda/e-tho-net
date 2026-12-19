@@ -9,9 +9,11 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -24,6 +26,11 @@ import { SystemDb } from '../src/db/system-db.js';
 import { NetworkServiceImpl } from '../src/domain/network-service.js';
 import { createLogger } from '../src/logger.js';
 import { nativeAvailable } from './mcp-helpers.js';
+import {
+  removeTempDir,
+  waitProcessClose,
+  watchTransportClose,
+} from './process-helpers.js';
 
 const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
 const CLI_FILE = path.join(SERVER_DIR, '..', 'src', 'cli.ts');
@@ -50,36 +57,20 @@ function initServer(dataDir: string): string {
 const HANDSHAKE_TIMEOUT_MS = 30_000;
 
 /**
- * Удалить временный каталог данных после дочернего процесса. На Windows
- * `_system.db` может ещё мгновение удерживаться антивирусом/индексатором
- * (EBUSY/EPERM) — `maxRetries`/`retryDelay` повторяют `rmSync` с паузой
- * (ошибка 4902596a).
+ * Сколько ждать закрытия процесса после `kill()`, прежде чем отклонить
+ * рукопожатие с диагностикой, а не по общему тайм-ауту теста.
  */
-function removeTempDir(dir: string): void {
-  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
-}
+export const HANDSHAKE_CLOSE_TIMEOUT_MS = 2_000;
 
-/**
- * Дождаться фактического `close` дочернего процесса SDK-транспорта: в ветке
- * SIGKILL `StdioClientTransport.close()` возвращается сразу после kill, не
- * дождавшись `close` процесса (ошибка ebe37163, класс 4902596a). Хук ставится
- * ДО `connect`: `Protocol.connect` оборачивает существующий `onclose`, а
- * транспорт вызывает его по событию `close` дочернего процесса.
- */
-function watchTransportClose(transport: StdioClientTransport): Promise<void> {
-  return new Promise((resolve) => {
-    const previous = transport.onclose;
-    transport.onclose = () => {
-      previous?.();
-      resolve();
-    };
-  });
-}
+/** Сколько ждать готовности фикстуры (`ready`) по умолчанию, мс. */
+export const HANDSHAKE_READY_TIMEOUT_MS = 30_000;
 
 /** Параметры рукопожатия; тестовые хуки нужны для детерминированного пути тайм-аута. */
 export interface HandshakeOptions {
   /** Сколько ждать ответа initialize, мс (по умолчанию HANDSHAKE_TIMEOUT_MS). */
   timeoutMs?: number;
+  /** Сколько ждать ready, мс (по умолчанию HANDSHAKE_READY_TIMEOUT_MS). */
+  readyTimeoutMs?: number;
   /** Подменить запуск дочернего процесса (только для юнит-теста тайм-аута). */
   spawnChild?: () => ChildProcessWithoutNullStreams;
   /** Дождаться готовности дочернего процесса (открытия `_system.db`) до запуска таймера. */
@@ -93,6 +84,7 @@ export function handshake(
   options: HandshakeOptions = {},
 ): Promise<string> {
   const timeoutMs = options.timeoutMs ?? HANDSHAKE_TIMEOUT_MS;
+  const readyTimeoutMs = options.readyTimeoutMs ?? HANDSHAKE_READY_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
     const child =
       options.spawnChild?.() ??
@@ -103,16 +95,69 @@ export function handshake(
     let out = '';
     let errOut = '';
     let response: string | null = null;
-    let timedOut = false;
-    let timer: NodeJS.Timeout | null = null;
-    const armTimer = (): void => {
-      if (timer !== null || timedOut) return;
-      timer = setTimeout(() => {
-        timedOut = true;
-        // Дожидаемся `close` ниже: kill без ожидания завершения процесса
-        // оставляет `_system.db` занятой, и `rmSync` в finally падает EBUSY,
-        // маскируя исходный тайм-аут (ошибка 4902596a).
+    let abortReason: 'timeout' | 'ready-timeout' | null = null;
+    let settled = false;
+    let responseTimer: NodeJS.Timeout | null = null;
+    let readyTimer: NodeJS.Timeout | null = null;
+    let closeTimer: NodeJS.Timeout | null = null;
+    const clearTimers = (): void => {
+      if (responseTimer !== null) {
+        clearTimeout(responseTimer);
+        responseTimer = null;
+      }
+      if (readyTimer !== null) {
+        clearTimeout(readyTimer);
+        readyTimer = null;
+      }
+      if (closeTimer !== null) {
+        clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+    };
+    const rejectOnce = (error: Error): void => {
+      if (settled) return;
+      settled = true;
+      clearTimers();
+      reject(error);
+    };
+    const resolveOnce = (value: string): void => {
+      if (settled) return;
+      settled = true;
+      clearTimers();
+      resolve(value);
+    };
+    const armCloseDeadline = (): void => {
+      if (closeTimer !== null) return;
+      closeTimer = setTimeout(() => {
+        closeTimer = null;
+        if (settled) return;
+        const tail = `process pid=${String(child.pid)} did not close within ${HANDSHAKE_CLOSE_TIMEOUT_MS} ms after kill (stderr: ${errOut})`;
+        const context =
+          response !== null
+            ? 'initialize response received'
+            : abortReason === 'ready-timeout'
+              ? 'timed out waiting for fixture ready before initialize response'
+              : 'timed out waiting for initialize response';
+        rejectOnce(new Error(`${tail}; ${context}`));
+      }, HANDSHAKE_CLOSE_TIMEOUT_MS);
+    };
+    const terminate = (): void => {
+      // Дожидаемся `close` ниже: kill без ожидания завершения процесса
+      // оставляет `_system.db` занятой, и `rmSync` в finally падает EBUSY,
+      // маскируя исходный тайм-аут (ошибка 4902596a). Если процесс не закроется
+      // за HANDSHAKE_CLOSE_TIMEOUT_MS — reject с диагностикой (pid, stderr).
+      if (child.exitCode === null && child.signalCode === null) {
         child.kill();
+      }
+      armCloseDeadline();
+    };
+    const armResponseTimer = (): void => {
+      if (responseTimer !== null || abortReason !== null || settled) return;
+      responseTimer = setTimeout(() => {
+        responseTimer = null;
+        if (settled) return;
+        abortReason = 'timeout';
+        terminate();
       }, timeoutMs);
     };
     child.stderr.setEncoding('utf8');
@@ -124,43 +169,67 @@ export function handshake(
       out += chunk;
       if (response === null && out.includes('"serverInfo"')) {
         response = out;
-        child.kill();
+        terminate();
       }
     });
     child.on('error', (err) => {
-      if (timer !== null) clearTimeout(timer);
-      reject(err);
+      rejectOnce(err);
     });
     // Резолвим и отклоняем ТОЛЬКО после `close` (exit + закрытые stdio):
     // к этому моменту дочерний процесс отпустил SQLite-хендлы, и caller может
     // удалить каталог данных на Windows.
     child.on('close', (code, signal) => {
-      if (timer !== null) clearTimeout(timer);
+      if (settled) return;
       if (response !== null) {
-        resolve(response);
+        resolveOnce(response);
         return;
       }
-      if (timedOut) {
-        reject(
+      if (abortReason === 'timeout') {
+        rejectOnce(
           new Error(
-            `timed out waiting for initialize response; got: ${out} (stderr: ${errOut})`,
+            `timed out waiting for initialize response; got: ${out} (pid=${String(child.pid)}, stderr: ${errOut})`,
           ),
         );
         return;
       }
-      reject(
+      if (abortReason === 'ready-timeout') {
+        rejectOnce(
+          new Error(
+            `timed out waiting for fixture ready before initialize response; got: ${out} (pid=${String(child.pid)}, stderr: ${errOut})`,
+          ),
+        );
+        return;
+      }
+      rejectOnce(
         new Error(
           `mcp exited before initialize response (code=${String(code)}, signal=${String(signal)}): ${errOut}`,
         ),
       );
     });
     if (options.ready !== undefined) {
-      void options.ready.then(armTimer, (err: unknown) => {
-        if (timer !== null) clearTimeout(timer);
-        reject(err);
-      });
+      readyTimer = setTimeout(() => {
+        readyTimer = null;
+        if (settled) return;
+        abortReason = 'ready-timeout';
+        terminate();
+      }, readyTimeoutMs);
+      void options.ready.then(
+        () => {
+          if (readyTimer !== null) {
+            clearTimeout(readyTimer);
+            readyTimer = null;
+          }
+          armResponseTimer();
+        },
+        (err: unknown) => {
+          if (child.exitCode === null && child.signalCode === null) {
+            child.kill();
+          }
+          rejectOnce(err instanceof Error ? err : new Error(String(err)));
+        },
+      );
     } else {
-      armTimer();
+      armResponseTimer();
     }
     child.stdin.write(
       JSON.stringify({
@@ -276,11 +345,66 @@ describe('MCP stdio: путь тайм-аута рукопожатия (4902596a
       const liveChild = spawnedRef.current;
       if (liveChild !== null && liveChild.exitCode === null && liveChild.signalCode === null) {
         liveChild.kill();
-        await new Promise<void>((resolve) => liveChild.once('close', () => resolve()));
+        await waitProcessClose(liveChild, { label: 'timeout fixture', timeoutMs: 5_000 });
       }
       if (fs.existsSync(root)) removeTempDir(root);
     }
   });
+
+  it(
+    'ready с дедлайном: фикстура не прислала готовность — reject с диагностикой',
+    { timeout: 10_000 },
+    async () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-stdio-ready-'));
+      const spawnedRef: { current: ChildProcessWithoutNullStreams | null } = { current: null };
+      const neverReady = new Promise<void>(() => {
+        // Фикстура не присылает db-ready: дедлайн ready обязан сработать сам.
+      });
+      let stderrText = '';
+      try {
+        const fixture = [
+          'setInterval(() => {}, 1000);',
+        ].join('\n');
+        const result = handshake(root, 'etn_ready_timeout_fixture', {
+          timeoutMs: 30_000,
+          readyTimeoutMs: 50,
+          spawnChild: () => {
+            const spawned = spawn(process.execPath, ['-e', fixture], {
+              cwd: SERVER_DIR,
+              stdio: ['pipe', 'pipe', 'pipe'],
+            });
+            spawnedRef.current = spawned;
+            spawned.stderr.setEncoding('utf8');
+            spawned.stderr.on('data', (chunk: string) => {
+              stderrText += chunk;
+            });
+            return spawned;
+          },
+          ready: neverReady,
+        });
+        await assert.rejects(result, (error: unknown) => {
+          assert.ok(error instanceof Error);
+          assert.match(error.message, /^timed out waiting for fixture ready before initialize response;/);
+          assert.match(error.message, /pid=\d+/);
+          return true;
+        });
+        const proc = spawnedRef.current;
+        assert.ok(proc !== null, 'дочерний процесс фикстуры обязан быть создан');
+        assert.ok(
+          proc.exitCode !== null || proc.signalCode !== null,
+          'reject обязан наступать только после close дочернего процесса',
+        );
+      } finally {
+        const liveChild = spawnedRef.current;
+        if (liveChild !== null && liveChild.exitCode === null && liveChild.signalCode === null) {
+          liveChild.kill();
+          await waitProcessClose(liveChild, { label: 'ready-timeout fixture', timeoutMs: 5_000 });
+        }
+        if (fs.existsSync(root)) removeTempDir(root);
+      }
+      assert.equal(stderrText.trim(), '');
+    },
+  );
 });
 
 /**
@@ -569,10 +693,181 @@ describe('MCP stdio: stdout несёт только кадры протокол�
       if (child !== null) {
         if (child.exitCode === null && child.signalCode === null) {
           child.kill();
-          await new Promise<void>((resolve) => child?.once('close', () => resolve()));
+          await waitProcessClose(child, { label: 'frames child', timeoutMs: 5_000 });
         }
       }
       removeTempDir(root);
     }
   });
+});
+
+describe('MCP stdio: ожидание close, а не exit (ebe37163, класс 4902596a)', () => {
+  it(
+    'waitProcessClose ждёт close: внук держит stdio-пайпы после exit дочернего',
+    { timeout: 15_000 },
+    async () => {
+      const fixture = [
+        "const { spawn } = require('node:child_process');",
+        "const fs = require('node:fs');",
+        "const g = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit', detached: true, windowsHide: true });",
+        "g.on('spawn', () => { g.unref(); fs.writeSync(1, String(g.pid) + String.fromCharCode(10)); });",
+        "g.on('error', (e) => fs.writeSync(2, 'spawn error ' + e.message));",
+      ].join('\n');
+      const child = spawn(process.execPath, ['-e', fixture], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let grandchildPid: number | null = null;
+      let settled = false;
+      try {
+        const pidLine = new Promise<string>((resolve) => {
+          let buffer = '';
+          child.stdout.setEncoding('utf8');
+          child.stdout.on('data', (chunk: string) => {
+            buffer += chunk;
+            const nl = buffer.indexOf('\n');
+            if (nl >= 0) resolve(buffer.slice(0, nl).trim());
+          });
+        });
+        const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+        const closed = waitProcessClose(child, {
+          label: 'grandchild probe',
+          timeoutMs: 10_000,
+        }).then(() => {
+          settled = true;
+        });
+        const [pidText] = await Promise.all([pidLine, exited]);
+        grandchildPid = Number(pidText);
+        assert.ok(Number.isInteger(grandchildPid) && grandchildPid > 0, `pid внука: ${pidText}`);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.equal(settled, false, 'exit уже наступил, а close ещё нет — ждать нужно close');
+        process.kill(grandchildPid);
+        await closed;
+        assert.equal(settled, true);
+      } finally {
+        if (grandchildPid !== null) {
+          try {
+            process.kill(grandchildPid);
+          } catch {
+            // Внук уже завершён.
+          }
+        }
+        if (child.exitCode === null && child.signalCode === null) child.kill();
+      }
+    },
+  );
+
+  it('watchTransportClose: тайм-аут даёт reject с pid и stderr-хвостом', { timeout: 3_000 }, async () => {
+    const stderr = new PassThrough();
+    const fake = {
+      onclose: undefined,
+      pid: 4321,
+      stderr,
+    } as unknown as StdioClientTransport;
+    const closed = watchTransportClose(fake, { timeoutMs: 50 });
+    stderr.write('stderr-tail-marker\n');
+    await assert.rejects(closed, (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /timed out waiting for stdio transport close/);
+      assert.match(error.message, /pid=4321/);
+      assert.match(error.message, /stderr-tail-marker/);
+      return true;
+    });
+  });
+
+  it('watchTransportClose резолвится по onclose, а не по exit процесса', async () => {
+    const fakeProcess = new EventEmitter();
+    const fake = {
+      onclose: undefined,
+      pid: 99,
+      stderr: null,
+      _process: fakeProcess,
+    } as unknown as StdioClientTransport;
+    let settled = false;
+    const closed = watchTransportClose(fake, { timeoutMs: 5_000 }).then(() => {
+      settled = true;
+    });
+    fakeProcess.emit('exit', 0, null);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(settled, false, 'exit процесса не повод резолвить: ждём onclose транспорта');
+    fake.onclose?.();
+    await closed;
+    assert.equal(settled, true);
+  });
+
+  it(
+    'handshake ждёт close: exit дочернего при живом внуке не завершает рукопожатие',
+    { timeout: 15_000 },
+    async () => {
+      const fixture = [
+        "const { spawn } = require('node:child_process');",
+        "const fs = require('node:fs');",
+        "const g = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit', detached: true, windowsHide: true });",
+        "g.on('spawn', () => fs.writeSync(2, 'db-ready grandchild=' + g.pid + String.fromCharCode(10)));",
+        'setInterval(() => {}, 1000);',
+      ].join('\n');
+      const spawnedRef: { current: ChildProcessWithoutNullStreams | null } = { current: null };
+      let grandchildPid: number | null = null;
+      let markReady: (() => void) | undefined;
+      const ready = new Promise<void>((resolve) => {
+        markReady = resolve;
+      });
+      let settled = false;
+      try {
+        const result = handshake('/nonexistent-ready-dir', 'etn_close_probe_fixture', {
+          timeoutMs: 1,
+          spawnChild: () => {
+            const child = spawn(process.execPath, ['-e', fixture], {
+              stdio: ['pipe', 'pipe', 'pipe'],
+            });
+            spawnedRef.current = child;
+            let errBuffer = '';
+            child.stderr.setEncoding('utf8');
+            child.stderr.on('data', (chunk: string) => {
+              errBuffer += chunk;
+              const match = /grandchild=(\d+)/.exec(errBuffer);
+              if (match !== null && grandchildPid === null) {
+                grandchildPid = Number(match[1]);
+                markReady?.();
+              }
+            });
+            return child;
+          },
+          ready,
+        });
+        void result.then(
+          () => {
+            settled = true;
+          },
+          () => {
+            settled = true;
+          },
+        );
+        const spawned = spawnedRef.current;
+        assert.ok(spawned !== null, 'фикстура обязана быть запущена синхронно');
+        await new Promise<void>((resolve) => spawned.once('exit', () => resolve()));
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.equal(settled, false, 'exit уже наступил, а close держит внук — ждать нужно close');
+        assert.ok(grandchildPid !== null, 'фикстура обязана сообщить pid внука');
+        process.kill(grandchildPid);
+        await assert.rejects(result, (error: unknown) => {
+          assert.ok(error instanceof Error);
+          assert.match(error.message, /^timed out waiting for initialize response;/);
+          assert.match(error.message, /pid=\d+/);
+          return true;
+        });
+      } finally {
+        if (grandchildPid !== null) {
+          try {
+            process.kill(grandchildPid);
+          } catch {
+            // Внук уже завершён.
+          }
+        }
+        const spawned = spawnedRef.current;
+        if (spawned !== null && spawned.exitCode === null && spawned.signalCode === null) {
+          spawned.kill();
+        }
+      }
+    },
+  );
 });

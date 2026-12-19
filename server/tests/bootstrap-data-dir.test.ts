@@ -45,6 +45,11 @@ import { createApiKeyAuthProvider } from '../src/mcp/auth.js';
 import { MCP_REGISTRY_NAME } from '../src/mcp/server.js';
 import { SYSTEM_DB_FILENAME } from '../src/paths.js';
 import { nativeAvailable } from './mcp-helpers.js';
+import {
+  removeTempDir,
+  waitProcessClose,
+  watchTransportClose,
+} from './process-helpers.js';
 
 const SERVER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR_MODULE = pathToFileURL(
@@ -53,33 +58,6 @@ const DATA_DIR_MODULE = pathToFileURL(
 
 function tempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-}
-
-/**
- * Удалить временный каталог данных. На Windows `_system.db` может ещё
- * мгновение удерживаться антивирусом/индексатором (EBUSY/ENOTEMPTY) —
- * `maxRetries`/`retryDelay` повторяют `rmSync` с паузой (ошибка ebe37163,
- * класс 4902596a).
- */
-function removeTempDir(dir: string): void {
-  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
-}
-
-/**
- * Дождаться фактического `close` дочернего процесса SDK-транспорта: в ветке
- * SIGKILL `StdioClientTransport.close()` возвращается сразу после kill, не
- * дождавшись `close` процесса (ошибка ebe37163, класс 4902596a). Хук ставится
- * ДО `connect`: `Protocol.connect` оборачивает существующий `onclose`, а
- * транспорт вызывает его по событию `close` дочернего процесса.
- */
-function watchTransportClose(transport: StdioClientTransport): Promise<void> {
-  return new Promise((resolve) => {
-    const previous = transport.onclose;
-    transport.onclose = () => {
-      previous?.();
-      resolve();
-    };
-  });
 }
 
 function authWorks(dataDir: string, key: string): boolean {
@@ -330,6 +308,78 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       removeTempDir(dataDir);
     }
   });
+
+  it(
+    'removeTempDir: занятый файл — падение после повторов, после освобождения — успех',
+    { timeout: 30_000 },
+    async (t) => {
+      if (process.platform !== 'win32') {
+        t.skip('на POSIX открытый файл не мешает unlink — проба относится к Windows');
+        return;
+      }
+      const root = tempDir('etn-mcp-rm-retry-');
+      const dbPath = path.join(root, '_system.db');
+      const fixture = [
+        "const Database = require('better-sqlite3');",
+        'const db = new Database(process.argv[1]);',
+        "db.pragma('journal_mode = WAL');",
+        "db.exec('CREATE TABLE IF NOT EXISTS hold (id INTEGER PRIMARY KEY)');",
+        "process.stderr.write('db-ready\\n');",
+        'setInterval(() => {}, 1000);',
+      ].join('\n');
+      const holder = spawn(process.execPath, ['-e', fixture, dbPath], {
+        cwd: SERVER_ROOT,
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      let stderrText = '';
+      holder.stderr.setEncoding('utf8');
+      const holderReady = new Promise<void>((resolve) => {
+        holder.stderr.on('data', (chunk: string) => {
+          stderrText += chunk;
+          if (stderrText.includes('db-ready')) resolve();
+        });
+      });
+      try {
+        await holderReady;
+        const started = Date.now();
+        assert.throws(
+          () => removeTempDir(root),
+          (error: unknown) => {
+            assert.ok(error instanceof Error);
+            const code = (error as NodeJS.ErrnoException).code;
+            assert.ok(
+              code === 'EBUSY' || code === 'EPERM',
+              `ожидали EBUSY/EPERM, получили ${String(code)}: ${error.message}`,
+            );
+            return true;
+          },
+        );
+        const elapsed = Date.now() - started;
+        assert.ok(
+          elapsed >= 1000,
+          `повторы обязаны дать паузу (~2.75 с), падение за ${elapsed} мс — повторов нет`,
+        );
+        holder.kill();
+        await waitProcessClose(holder, {
+          label: 'removeTempDir holder',
+          timeoutMs: 5_000,
+          stderr: () => stderrText,
+        });
+        removeTempDir(root);
+        assert.equal(fs.existsSync(root), false, 'после освобождения каталог обязан удалиться');
+      } finally {
+        if (holder.exitCode === null && holder.signalCode === null) {
+          holder.kill();
+          await waitProcessClose(holder, {
+            label: 'removeTempDir holder cleanup',
+            timeoutMs: 5_000,
+            stderr: () => stderrText,
+          }).catch(() => undefined);
+        }
+        if (fs.existsSync(root)) removeTempDir(root);
+      }
+    },
+  );
 
   it('маркер пишется до открытия системной БД (прерывание после маркера)', (t) => {
     if (process.platform !== 'win32' && process.getuid?.() === 0) {
@@ -641,18 +691,21 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
         `const r = m.bootstrapDataDir({ dataDir: ${JSON.stringify(dataDir)}, env: {} });` +
         `process.stdout.write(r.apiKey);` +
         `}).catch((e) => { console.error(e && e.message ? e.message : String(e)); process.exit(1); });`;
-      const runChild = () =>
-        new Promise<{ code: number | null; out: string; err: string }>((resolve) => {
-          const child = spawn(process.execPath, ['--import', 'tsx', '--eval', script], {
-            cwd: SERVER_ROOT,
-            env: { ...process.env, ETN_DATA_DIR: '', ETN_API_KEY: '' },
-          });
-          let out = '';
-          let err = '';
-          child.stdout.on('data', (chunk: Buffer) => (out += chunk.toString()));
-          child.stderr.on('data', (chunk: Buffer) => (err += chunk.toString()));
-          child.on('close', (code) => resolve({ code, out, err }));
+      const runChild = (): Promise<{ code: number | null; out: string; err: string }> => {
+        const child = spawn(process.execPath, ['--import', 'tsx', '--eval', script], {
+          cwd: SERVER_ROOT,
+          env: { ...process.env, ETN_DATA_DIR: '', ETN_API_KEY: '' },
         });
+        let out = '';
+        let err = '';
+        child.stdout.on('data', (chunk: Buffer) => (out += chunk.toString()));
+        child.stderr.on('data', (chunk: Buffer) => (err += chunk.toString()));
+        return waitProcessClose(child, {
+          label: 'bootstrap parallel child',
+          timeoutMs: 30_000,
+          stderr: () => err,
+        }).then(({ code }) => ({ code, out, err }));
+      };
 
       const [a, b] = await Promise.all([runChild(), runChild()]);
       assert.equal(a.code, 0, a.err);

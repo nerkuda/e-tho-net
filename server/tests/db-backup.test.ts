@@ -28,6 +28,7 @@ import {
   runRestoreCli,
   writeDbToolReport,
 } from '../src/db/db-backup.js';
+import { removeTempDir } from './process-helpers.js';
 
 const SOURCE_FILE = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -53,7 +54,7 @@ afterEach(() => {
     // После дочернего CLI бэкапа `_system.db` на Windows может ещё мгновение
     // удерживаться антивирусом/индексатором (EBUSY/ENOTEMPTY) — повторы
     // `rmSync` с паузой (ошибка ebe37163, класс 4902596a).
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    removeTempDir(root);
   }
 });
 
