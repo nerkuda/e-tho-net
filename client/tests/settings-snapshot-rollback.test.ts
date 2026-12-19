@@ -22,6 +22,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  EtnError,
   PREF_KEY,
   USER_SETTING_KEY,
   parseStoredCanvasBackground,
@@ -2349,6 +2350,93 @@ describe('настройки: картинка фона и язык прилож
       footerButton(second.backdrop, 'Применить и закрыть').disabled,
       true,
       'подтверждённое состояние стало снимком',
+    );
+  });
+
+  it('«Отмена» во время удаления картинки ждёт запись и восстанавливает прежнюю картинку', async () => {
+    const gate = makeGate();
+    const { backdrop, calls, server } = await openDialog('appearance', {
+      wallpaper: okWallpaper('AAA', 'h-AAA'),
+      gateWallpaperRemove: gate,
+    });
+    sectionButton(backdrop, 'Убрать картинку').click();
+    await flush();
+    assert.equal(calls.removes, 1, 'удаление картинки в полёте');
+
+    footerButton(backdrop, 'Отмена').click();
+    await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      '«Отмена» ждёт завершения удаления картинки',
+    );
+    assert.equal(calls.uploads.length, 0, 'до завершения удаления откат не начат');
+
+    gate.release();
+    for (let i = 0; i < 12; i++) await flush();
+    const restored = server.wallpaper;
+    assert.equal(restored.status, 'ok', 'на сервере снова картинка');
+    assert.equal(
+      restored.status === 'ok' ? restored.content_hash : null,
+      'h-AAA',
+      'прежняя картинка возвращена',
+    );
+    assert.equal(calls.uploads.length, 1, 'откат загрузил прежние байты');
+    assert.equal(calls.uploads[0]?.data_base64, 'AAA');
+    assert.equal(calls.removes, 1, 'повторного удаления нет');
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'после успешного отката диалог закрыт',
+    );
+  });
+
+  it('отказ remove-отката при снимке без картинки: ошибка в футере, повторная «Отмена» удаляет загруженную', async () => {
+    const { errText } = await import('../src/renderer/lib/dom.js');
+    const failure = new EtnError('VALIDATION_ERROR', 'Сервер отклонил удаление.', {
+      field: 'file_size',
+    });
+    const { backdrop, calls, server } = await openDialog('appearance');
+    installFakeWallpaperPipeline();
+    sectionButton(backdrop, 'Загрузить…').click();
+    await flush();
+    assert.equal(calls.uploads.length, 1, 'картинка загружена');
+    assert.equal(server.wallpaper.status, 'ok');
+    assert.equal(footerButton(backdrop, 'Применить и закрыть').disabled, false);
+
+    // Снимок без картинки: «Отмена» откатывает загрузку удалением, и оно падает.
+    server.failWallpaperRemove = failure;
+    footerButton(backdrop, 'Отмена').click();
+    for (let i = 0; i < 10; i++) await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'неудачный remove-откат не закрывает диалог',
+    );
+    assert.equal(footerError(backdrop), errText(failure), 'ошибка remove-отката — в футере');
+    assert.equal(calls.removes, 1, 'откат попытался удалить загруженную картинку');
+    assert.equal(server.wallpaper.status, 'ok', 'на сервере картинка осталась');
+    assert.equal(footerButton(backdrop, 'Применить и закрыть').disabled, false);
+
+    footerButton(backdrop, 'Применить и закрыть').click();
+    await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      '«Применить и закрыть» не закрывает диалог после неудачного remove-отката',
+    );
+    assert.equal(footerError(backdrop), errText(failure), 'причина — в футере');
+
+    // Сервер вернулся: повторная «Отмена» удаляет загруженную картинку и закрывает.
+    server.failWallpaperRemove = undefined;
+    footerButton(backdrop, 'Отмена').click();
+    for (let i = 0; i < 10; i++) await flush();
+    assert.equal(calls.removes, 2, 'повторный откат удалил загруженную картинку');
+    assert.equal(server.wallpaper.status, 'none', 'снимок без картинки восстановлен');
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'после успешного отката диалог закрыт',
     );
   });
 
