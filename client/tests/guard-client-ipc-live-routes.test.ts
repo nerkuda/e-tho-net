@@ -23,11 +23,20 @@
  * 3. Клиент не вызывает мёртвый серверный маршрут-заглушку: блок маршрута
  *    только бросает `EtnError` и не содержит успешного ответа.
  *
- * Самопроверка. Логика сторожа — извлечённые чистые функции; фикстурные
- * таблицы держат «должно краснить» и «должно быть чисто» для извлечения,
- * сопоставления маршрутов и паритета слоёв. Линии включения по данным
- * (`LOCAL_CONTRACT_METHODS`, `CONTRACT_HANDLER_ALIASES`, таблицы самопроверки)
- * проверяются на непустоту отдельно: пустая линия — красный.
+ * Самопроверка. Логика сторожа — извлечённые чистые функции; именованные
+ * кейсы `SELF_CHECK_CASES` держат «должно краснить» и «должно быть чисто» для
+ * извлечения, сопоставления маршрутов и паритета слоёв. Позитив и негативы
+ * `clientRouteViolations` и каждая мутация-поломка `ipcParityViolations` —
+ * отдельные кейсы. Имена кейсов сверяются с линией `SELF_CHECK_BASELINE`
+ * двусторонне (`caseLineViolations`): снятый кейс и кейс вне линии — красный;
+ * пустой `run()` (снятый ассерт при живом имени) ловит счётчик проверок.
+ * Линии включения по данным (`LOCAL_CONTRACT_METHODS`,
+ * `CONTRACT_HANDLER_ALIASES`, `SELF_CHECK_BASELINE`) проверяются на непустоту
+ * отдельно: пустая линия — красный.
+ *
+ * Граница базовой линии. `SELF_CHECK_BASELINE` — снимок имён кейсов этого же
+ * файла: одновременное удаление строки линии и кейса неотличимо от «так и
+ * было» — обе стороны данные одного файла.
  *
  * Граница. Сторож статический, компилятор типов он не заменяет: формы
  * параметров и ответов держат `guard-rest-response-contracts.test.ts` и
@@ -41,10 +50,26 @@
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
-import assert from 'node:assert/strict';
+import nodeAssert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+
+/**
+ * Счётчик проверок: кейс самопроверки обязан выполнить хотя бы одну проверку.
+ * Пустой `run()` (снятый ассерт при живом имени кейса) — красный.
+ */
+let selfCheckAssertions = 0;
+const assert: typeof nodeAssert = new Proxy(nodeAssert, {
+  get(target, prop, receiver) {
+    const value = Reflect.get(target, prop, receiver) as unknown;
+    if (typeof value !== 'function') return value;
+    return (...args: unknown[]): unknown => {
+      selfCheckAssertions += 1;
+      return Reflect.apply(value, target, args);
+    };
+  },
+});
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
 const CONTRACT_TS = path.join(REPO_ROOT, 'client', 'src', 'main', 'ipc', 'contract.ts');
@@ -574,6 +599,36 @@ function clientRouteViolations(
  * Самопроверка: фикстурные таблицы «должно краснить» / «должно быть чисто».
  * ------------------------------------------------------------------ */
 
+/** Живой GET-маршрут для фикстур clientRouteViolations. */
+const SELF_LIVE_ROUTES: readonly ServerRoute[] = [
+  {
+    verb: 'GET',
+    path: '/networks/:networkId/link-types',
+    pattern: ['networks', ':', 'link-types'],
+    dead: false,
+  },
+];
+
+/** Мёртвый POST-стаб для фикстур clientRouteViolations. */
+const SELF_DEAD_ROUTES: readonly ServerRoute[] = [
+  {
+    verb: 'POST',
+    path: '/networks/:networkId/link-types',
+    pattern: ['networks', ':', 'link-types'],
+    dead: true,
+  },
+];
+
+/** Чистый паритет слоёв IPC для фикстур ipcParityViolations. */
+const IPC_PARITY_FIXTURE: IpcLayers = {
+  contract: ['a.x', 'a.local', 'system.openAttachmentFile'],
+  preload: ['a.x', 'a.local', 'system.openAttachmentFile'],
+  handlers: ['a.x', 'system.openAttachment'],
+  invokes: ['a.x', 'system.openAttachment'],
+  localMethods: ['a.local'],
+  aliases: { 'system.openAttachmentFile': 'system.openAttachment' },
+};
+
 const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
   {
     name: 'stripComments: комментарии удалены, строки и номера строк живы',
@@ -714,101 +769,255 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
     },
   },
   {
-    name: 'clientRouteViolations: живой — чисто, мёртвый — красный, отсутствующий — красный',
-    run: () => {
-      const live: ServerRoute[] = [
-        { verb: 'GET', path: '/networks/:networkId/link-types', pattern: ['networks', ':', 'link-types'], dead: false },
-      ];
-      const dead: ServerRoute[] = [
-        { verb: 'POST', path: '/networks/:networkId/link-types', pattern: ['networks', ':', 'link-types'], dead: true },
-      ];
+    name: 'clientRouteViolations: живой маршрут — чисто',
+    run: () =>
       assert.deepEqual(
         clientRouteViolations(
           [{ verb: 'GET', pathExpr: '/networks/${encodeURIComponent(id)}/link-types', line: 1 }],
-          live,
-          dead,
+          SELF_LIVE_ROUTES,
+          SELF_DEAD_ROUTES,
         ),
         [],
-      );
-      const deadViolations = clientRouteViolations(
-        [{ verb: 'POST', pathExpr: '/networks/${encodeURIComponent(id)}/link-types', line: 7 }],
-        live,
-        dead,
-      );
-      assert.equal(deadViolations.length, 1);
-      assert.match(deadViolations[0]!, /мёртвый маршрут-заглушка/);
-      const missingViolations = clientRouteViolations(
-        [{ verb: 'DELETE', pathExpr: '/networks/${encodeURIComponent(id)}/attachments/${id}', line: 9 }],
-        live,
-        dead,
-      );
-      assert.equal(missingViolations.length, 1);
-      assert.match(missingViolations[0]!, /маршрут не найден/);
-    },
+      ),
   },
   {
-    name: 'ipcParityViolations: чистый паритет, псевдоним, локальный метод и каждая мутация-поломка',
-    run: () => {
-      const base: IpcLayers = {
-        contract: ['a.x', 'a.local', 'system.openAttachmentFile'],
-        preload: ['a.x', 'a.local', 'system.openAttachmentFile'],
-        handlers: ['a.x', 'system.openAttachment'],
-        invokes: ['a.x', 'system.openAttachment'],
-        localMethods: ['a.local'],
-        aliases: { 'system.openAttachmentFile': 'system.openAttachment' },
-      };
-      assert.deepEqual(ipcParityViolations(base), []);
-      assert.ok(
-        ipcParityViolations({ ...base, contract: [...base.contract, 'a.onlyContract'] }).includes(
-          'контракт: метод a.onlyContract не объявлен в preload buildApi',
+    name: 'clientRouteViolations: мёртвый маршрут-заглушка — красный',
+    run: () =>
+      assert.deepEqual(
+        clientRouteViolations(
+          [{ verb: 'POST', pathExpr: '/networks/${encodeURIComponent(id)}/link-types', line: 7 }],
+          SELF_LIVE_ROUTES,
+          SELF_DEAD_ROUTES,
         ),
-      );
-      assert.ok(
-        ipcParityViolations({ ...base, preload: [...base.preload, 'a.preloadOnly'] }).includes(
-          'preload: метод a.preloadOnly отсутствует в контракте EtnApi',
+        [
+          'строка 7: POST /networks/:/link-types — мёртвый маршрут-заглушка сервера (/networks/:networkId/link-types)',
+        ],
+      ),
+  },
+  {
+    name: 'clientRouteViolations: отсутствующий маршрут — красный',
+    run: () =>
+      assert.deepEqual(
+        clientRouteViolations(
+          [{ verb: 'DELETE', pathExpr: '/networks/${encodeURIComponent(id)}/attachments/${id}', line: 9 }],
+          SELF_LIVE_ROUTES,
+          SELF_DEAD_ROUTES,
         ),
-      );
-      assert.ok(
-        ipcParityViolations({ ...base, handlers: [...base.handlers, 'a.stale'] }).includes(
-          'handlers: ключ a.stale не соответствует методу контракта',
-        ),
-      );
+        ['строка 9: DELETE /networks/:/attachments/* — маршрут не найден на сервере'],
+      ),
+  },
+  {
+    name: 'ipcParityViolations: чистый паритет — чисто',
+    run: () => assert.deepEqual(ipcParityViolations(IPC_PARITY_FIXTURE), []),
+  },
+  {
+    name: 'ipcParityViolations: метод контракта не объявлен в preload',
+    run: () =>
       assert.ok(
         ipcParityViolations({
-          ...base,
-          handlers: base.handlers.filter((k) => k !== 'a.x'),
+          ...IPC_PARITY_FIXTURE,
+          contract: [...IPC_PARITY_FIXTURE.contract, 'a.onlyContract'],
+        }).includes('контракт: метод a.onlyContract не объявлен в preload buildApi'),
+      ),
+  },
+  {
+    name: 'ipcParityViolations: метод preload отсутствует в контракте',
+    run: () =>
+      assert.ok(
+        ipcParityViolations({
+          ...IPC_PARITY_FIXTURE,
+          preload: [...IPC_PARITY_FIXTURE.preload, 'a.preloadOnly'],
+        }).includes('preload: метод a.preloadOnly отсутствует в контракте EtnApi'),
+      ),
+  },
+  {
+    name: 'ipcParityViolations: лишний обработчик не соответствует контракту',
+    run: () =>
+      assert.ok(
+        ipcParityViolations({
+          ...IPC_PARITY_FIXTURE,
+          handlers: [...IPC_PARITY_FIXTURE.handlers, 'a.stale'],
+        }).includes('handlers: ключ a.stale не соответствует методу контракта'),
+      ),
+  },
+  {
+    name: 'ipcParityViolations: нет обработчика для метода контракта',
+    run: () =>
+      assert.ok(
+        ipcParityViolations({
+          ...IPC_PARITY_FIXTURE,
+          handlers: IPC_PARITY_FIXTURE.handlers.filter((k) => k !== 'a.x'),
         }).includes('handlers: нет обработчика для a.x'),
-      );
-      assert.ok(
-        ipcParityViolations({ ...base, invokes: [...base.invokes, 'a.orphan'] }).includes(
-          'preload invoke: ключ a.orphan не имеет обработчика',
-        ),
-      );
-      assert.ok(
-        ipcParityViolations({ ...base, invokes: base.invokes.filter((k) => k !== 'a.x') }).includes(
-          'handlers: ключ a.x не вызывается из preload',
-        ),
-      );
+      ),
+  },
+  {
+    name: 'ipcParityViolations: вызов preload без обработчика',
+    run: () =>
       assert.ok(
         ipcParityViolations({
-          ...base,
+          ...IPC_PARITY_FIXTURE,
+          invokes: [...IPC_PARITY_FIXTURE.invokes, 'a.orphan'],
+        }).includes('preload invoke: ключ a.orphan не имеет обработчика'),
+      ),
+  },
+  {
+    name: 'ipcParityViolations: обработчик не вызывается из preload',
+    run: () =>
+      assert.ok(
+        ipcParityViolations({
+          ...IPC_PARITY_FIXTURE,
+          invokes: IPC_PARITY_FIXTURE.invokes.filter((k) => k !== 'a.x'),
+        }).includes('handlers: ключ a.x не вызывается из preload'),
+      ),
+  },
+  {
+    name: 'ipcParityViolations: алиас ведёт на отсутствующего обработчика',
+    run: () =>
+      assert.ok(
+        ipcParityViolations({
+          ...IPC_PARITY_FIXTURE,
           aliases: { 'system.openAttachmentFile': 'system.missing' },
         }).includes('алиас system.openAttachmentFile → system.missing: обработчика system.missing нет'),
-      );
-      assert.ok(
-        ipcParityViolations({ ...base, handlers: [...base.handlers, 'a.local'] }).includes(
-          'handlers: ключ a.local не соответствует методу контракта',
-        ),
-      );
+      ),
+  },
+  {
+    name: 'ipcParityViolations: алиас из метода, которого нет в контракте',
+    run: () =>
       assert.ok(
         ipcParityViolations({
-          ...base,
-          localMethods: [...base.localMethods, 'a.missingLocal'],
+          ...IPC_PARITY_FIXTURE,
+          aliases: {
+            ...IPC_PARITY_FIXTURE.aliases,
+            'a.missingSource': 'system.openAttachment',
+          },
+        }).includes(
+          'алиас a.missingSource → system.openAttachment: метода a.missingSource нет в контракте',
+        ),
+      ),
+  },
+  {
+    name: 'ipcParityViolations: локальный метод не найден в контракте',
+    run: () =>
+      assert.ok(
+        ipcParityViolations({
+          ...IPC_PARITY_FIXTURE,
+          localMethods: [...IPC_PARITY_FIXTURE.localMethods, 'a.missingLocal'],
         }).includes('локальный метод a.missingLocal не найден в контракте'),
-      );
-    },
+      ),
+  },
+  {
+    name: 'ipcParityViolations: обработчик локального метода — лишний',
+    run: () =>
+      assert.ok(
+        ipcParityViolations({
+          ...IPC_PARITY_FIXTURE,
+          handlers: [...IPC_PARITY_FIXTURE.handlers, 'a.local'],
+        }).includes('handlers: ключ a.local не соответствует методу контракта'),
+      ),
+  },
+  {
+    name: 'линия кейсов: пустая линия',
+    run: () =>
+      assert.deepEqual(caseLineViolations('fixtureLine', [], [{ name: 'fixture-a' }]), [
+        'линия fixtureLine пуста — перечень кейсов не сокращается до нуля',
+      ]),
+  },
+  {
+    name: 'линия кейсов: пустая линия без кейсов',
+    run: () =>
+      assert.deepEqual(caseLineViolations('fixtureLine', [], []), [
+        'линия fixtureLine пуста — перечень кейсов не сокращается до нуля',
+      ]),
+  },
+  {
+    name: 'линия кейсов: строка линии без кейса',
+    run: () =>
+      assert.deepEqual(
+        caseLineViolations('fixtureLine', ['fixture-a', 'fixture-b'], [{ name: 'fixture-a' }]),
+        ['fixture-b: кейс линии fixtureLine снят'],
+      ),
+  },
+  {
+    name: 'линия кейсов: кейс вне линии',
+    run: () =>
+      assert.deepEqual(
+        caseLineViolations(
+          'fixtureLine',
+          ['fixture-a'],
+          [{ name: 'fixture-a' }, { name: 'fixture-b' }],
+        ),
+        ['fixture-b: кейса нет в линии fixtureLine'],
+      ),
+  },
+  {
+    name: 'линия кейсов: согласована',
+    run: () =>
+      assert.deepEqual(caseLineViolations('fixtureLine', ['fixture-a'], [{ name: 'fixture-a' }]), []),
   },
 ];
+
+/**
+ * Базовая линия имён кейсов самопроверки: снимок таблицы `SELF_CHECK_CASES`.
+ * Строка сокращается только вместе с кейсом; новый кейс заводится вместе со
+ * строкой линии. Граница — в шапке файла: удаление строки линии вместе с кейсом
+ * неотличимо от «так и было», обе стороны — данные одного файла.
+ */
+const SELF_CHECK_BASELINE: readonly string[] = [
+  'stripComments: комментарии удалены, строки и номера строк живы',
+  'extractContractMethods: группы и методы EtnApi',
+  'extractPreloadMethods: методы групп buildApi',
+  'extractHandlerKeys: ключи handlers.set',
+  'extractPreloadInvokeKeys: invoke и invokeCancellable внутри buildApi',
+  'extractServerRoutes: живой и мёртвый маршруты различаются',
+  'extractServerRoutes: ${pathBase} раскрывается по вызовам register*Routes',
+  'extractRestCalls: прямые вызовы, шаблоны и обобщённые типы; комментарий игнорируется',
+  'clientPathPatterns: параметры, динамические сегменты, запрос и typeCollectionPath',
+  'routeMatches: параметр, динамический сегмент, длина и литерал',
+  'clientRouteViolations: живой маршрут — чисто',
+  'clientRouteViolations: мёртвый маршрут-заглушка — красный',
+  'clientRouteViolations: отсутствующий маршрут — красный',
+  'ipcParityViolations: чистый паритет — чисто',
+  'ipcParityViolations: метод контракта не объявлен в preload',
+  'ipcParityViolations: метод preload отсутствует в контракте',
+  'ipcParityViolations: лишний обработчик не соответствует контракту',
+  'ipcParityViolations: нет обработчика для метода контракта',
+  'ipcParityViolations: вызов preload без обработчика',
+  'ipcParityViolations: обработчик не вызывается из preload',
+  'ipcParityViolations: алиас ведёт на отсутствующего обработчика',
+  'ipcParityViolations: алиас из метода, которого нет в контракте',
+  'ipcParityViolations: локальный метод не найден в контракте',
+  'ipcParityViolations: обработчик локального метода — лишний',
+  'линия кейсов: пустая линия',
+  'линия кейсов: пустая линия без кейсов',
+  'линия кейсов: строка линии без кейса',
+  'линия кейсов: кейс вне линии',
+  'линия кейсов: согласована',
+];
+
+/**
+ * Линия кейсов самопроверки: пустая линия, снятый кейс и кейс вне линии —
+ * красный. Проверка двусторонняя (образец — `guard-keymap-registry`,
+ * `caseLineViolations`): линия — снимок таблицы кейсов, поэтому её строка не
+ * сокращается молча, а новый кейс заводится вместе со строкой линии.
+ */
+function caseLineViolations(
+  lineName: string,
+  baseline: readonly string[],
+  cases: readonly { name: string }[],
+): string[] {
+  if (baseline.length === 0) {
+    return [`линия ${lineName} пуста — перечень кейсов не сокращается до нуля`];
+  }
+  const names = new Set(cases.map((testCase) => testCase.name));
+  return [
+    ...baseline
+      .filter((name) => !names.has(name))
+      .map((name) => `${name}: кейс линии ${lineName} снят`),
+    ...[...names]
+      .filter((name) => !baseline.includes(name))
+      .map((name) => `${name}: кейса нет в линии ${lineName}`),
+  ];
+}
 
 /** Линии включения по данным и таблица самопроверки не пусты. */
 function assertNonEmptyLines(): void {
@@ -818,6 +1027,7 @@ function assertNonEmptyLines(): void {
     'линия CONTRACT_HANDLER_ALIASES пуста',
   );
   assert.ok(SELF_CHECK_CASES.length > 0, 'таблица SELF_CHECK_CASES пуста');
+  assert.ok(SELF_CHECK_BASELINE.length > 0, 'линия SELF_CHECK_BASELINE пуста');
 }
 
 describe('сторож: клиентский IPC не ведёт на мёртвые маршруты (98f4a38b)', () => {
@@ -827,12 +1037,27 @@ describe('сторож: клиентский IPC не ведёт на мёртв
 
   it('самопроверка логики сторожа', () => {
     for (const probe of SELF_CHECK_CASES) {
+      const before = selfCheckAssertions;
       try {
         probe.run();
       } catch (error) {
         assert.fail(`кейс самопроверки «${probe.name}»: ${(error as Error).message}`);
       }
+      assert.ok(
+        selfCheckAssertions > before,
+        `кейс самопроверки «${probe.name}» не выполнил ни одной проверки`,
+      );
     }
+  });
+
+  it('линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', () => {
+    assert.equal(
+      SELF_CHECK_BASELINE.length,
+      SELF_CHECK_CASES.length,
+      'линия SELF_CHECK_BASELINE покрывает таблицу кейсов один к одному',
+    );
+    const found = caseLineViolations('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES);
+    assert.deepEqual(found, [], `линия кейсов самопроверки нарушена:\n${found.join('\n')}`);
   });
 
   it('контракт EtnApi, preload и обработчики IPC согласованы', () => {
