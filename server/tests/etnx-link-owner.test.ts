@@ -1319,13 +1319,21 @@ describe(
         assert.equal(res.permanent_comments_updated, 1, 'постоянник связи обновлён, а не пропущен');
         assert.equal(res.link_collisions ?? 0, 0, 'коллизии нет — ребро совпало по тройке');
         assert.equal(res.link_tombstones ?? 0, 0, 'надгробие основы не выдумано');
+        // Слой-осознанность импорта (d9db372a): постоянник в сессии слоя
+        // пишется в строку слоя, основа сохраняет свою редакцию.
+        const layerRow = ndb
+          .prepare(
+            "SELECT body_md FROM comments_v WHERE owner_type = 'link' AND owner_id = ?",
+          )
+          .get(l.id) as { body_md: string } | undefined;
+        assert.equal(layerRow?.body_md, 'imported', 'слой получил тело импорта');
         ndb.useLayer(BASE_LAYER_ID);
         const row = ndb
           .prepare(
             "SELECT body_md FROM comments_v WHERE owner_type = 'link' AND owner_id = ?",
           )
           .get(l.id) as { body_md: string } | undefined;
-        assert.equal(row?.body_md, 'imported', 'основа получила тело импорта');
+        assert.equal(row?.body_md, 'base', 'основа сохранила своё тело');
       } finally {
         ndb.close();
       }

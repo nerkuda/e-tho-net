@@ -64,7 +64,7 @@ import {
 } from '@etn/shared';
 
 import type { NetworkDb } from '../db/network-db.js';
-import { isBaseContext } from '../db/layer-write.js';
+import { isBaseContext, materializeShadow } from '../db/layer-write.js';
 import { propertyValueId } from '../db/property-value-id.js';
 import {
   publicationExclusionId,
@@ -800,87 +800,97 @@ function insertPropertyDefinition(
 }
 
 /**
- * Insert (or update if `id` already exists) a thought row.
- * - For new thoughts: insert with the manifest id preserved, `is_root = 0`,
- *   `is_protected = 0`, and `created_by/updated_by = actor`.
- * - For existing thoughts (by id): update mutable fields from the manifest
- *   (title, type_id, active, visual flags), keep `is_root`/`is_protected` as
- *   they were in the target network.
- *
- * Пометка корзины (`marked_for_deletion`/`_at`/`_by`) переносится из манифеста
- * и при создании, и при обновлении — как у публикаций и полок (0.11.1, ошибка
- * b3e0a1ee): без неё помеченная мысль после раунд-трипа приезжала живой.
+ * INSERT новой строки мысли в слой соединения: явный `layer_id` кладёт строку
+ * в слой сессии (в сессии основы — в основу). Общий помощник обеих веток
+ * создания мысли (по id и по заголовку), чтобы слой-осознанность была в одном
+ * месте (задача d9db372a: импорт пишет в текущий выбор сессии).
  */
-function insertOrUpdateThought(
+function insertThoughtRow(
   ndb: NetworkDb,
+  id: string,
   t: EtnxManifest['thoughts'][number],
   resolvedTypeId: string | null,
   actorUserId: string,
   now: string,
-): { id: string; action: 'created' | 'updated' | 'reused' } {
+): void {
   const marked = markedColumns(t);
   // `thoughts.created_at` при импорте — политика «время появления в целевой
   // сети» (задание 28be05e9: не переносить). Парные `*_ms` (миграция 033)
   // обязаны следовать собственным ISO-меткам: без записи они оставались 0,
   // и вкладка «Метаданные» показывала 1970 год.
   const nowMs = Date.parse(now);
-  const existing = ndb.prepare('SELECT id FROM thoughts_v WHERE id = ?').get(t.id) as
-    | { id: string }
-    | undefined;
-  if (existing === undefined) {
-    ndb
-      .prepare(
-        `INSERT INTO thoughts (
-           id, title, title_norm, type_id, icon, icon_kind, icon_color, icon_attachment_id, active,
-           is_protected, is_root, fg_color, bg_color, font_bold, font_italic,
-           font_underline, font_strike, font_manual, version, created_at, created_by,
-           updated_at, updated_by, marked_for_deletion, marked_for_deletion_at,
-           marked_for_deletion_by, created_at_ms, updated_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        t.id,
-        t.title,
-        normalizeTitle(t.title),
-        resolvedTypeId,
-        t.icon,
-        t.icon_kind,
-        t.icon_color,
-        t.icon_attachment_id,
-        t.active ? 1 : 0,
-        0, // is_protected — always 0 on import
-        0, // is_root — always 0 on import
-        t.fg_color,
-        t.bg_color,
-        t.font_bold ? 1 : 0,
-        t.font_italic ? 1 : 0,
-        t.font_underline ? 1 : 0,
-        t.font_strike ? 1 : 0,
-        fontManualBits(t), // явные значения манифеста; null — наследование
-        1, // version
-        now,
-        actorUserId,
-        now,
-        actorUserId,
-        marked.flag,
-        marked.at,
-        marked.by,
-        nowMs,
-        nowMs,
-      );
-    return { id: t.id, action: 'created' };
-  }
-  // layers:physical-write — импорт применяет строки снапшота по id во всех слоях
+  ndb
+    .prepare(
+      `INSERT INTO thoughts (
+         id, layer_id, title, title_norm, type_id, icon, icon_kind, icon_color, icon_attachment_id, active,
+         is_protected, is_root, fg_color, bg_color, font_bold, font_italic,
+         font_underline, font_strike, font_manual, version, created_at, created_by,
+         updated_at, updated_by, marked_for_deletion, marked_for_deletion_at,
+         marked_for_deletion_by, created_at_ms, updated_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      id,
+      ndb.layerId,
+      t.title,
+      normalizeTitle(t.title),
+      resolvedTypeId,
+      t.icon,
+      t.icon_kind,
+      t.icon_color,
+      t.icon_attachment_id,
+      t.active ? 1 : 0,
+      0, // is_protected — always 0 on import
+      0, // is_root — always 0 on import
+      t.fg_color,
+      t.bg_color,
+      t.font_bold ? 1 : 0,
+      t.font_italic ? 1 : 0,
+      t.font_underline ? 1 : 0,
+      t.font_strike ? 1 : 0,
+      fontManualBits(t), // явные значения манифеста; null — наследование
+      1, // version
+      now,
+      actorUserId,
+      now,
+      actorUserId,
+      marked.flag,
+      marked.at,
+      marked.by,
+      nowMs,
+      nowMs,
+    );
+}
+
+/**
+ * UPDATE полей мысли в СТРОКЕ ТЕКУЩЕГО СЛОЯ (`id + layer_id`). Вызывается после
+ * `materializeShadow` (в слое — теневая строка с `base_version` предка, в
+ * основе — own-строка без изменений): UPDATE в основе больше не задевает тени
+ * дочерних слоёв, а правка в слое не трогает основу и соседей.
+ * `restore = true` снимает надгробие собственной строки слоя (`deleted = 0`).
+ * `created_at`/`created_by`/`is_root`/`is_protected` не меняются — политика
+ * импорта: время создания не переносится, флаги HOME не из строки мысли.
+ */
+function updateThoughtRow(
+  ndb: NetworkDb,
+  t: EtnxManifest['thoughts'][number],
+  resolvedTypeId: string | null,
+  actorUserId: string,
+  now: string,
+  restore: boolean,
+): void {
+  const marked = markedColumns(t);
+  const nowMs = Date.parse(now);
   ndb
     .prepare(
       `UPDATE thoughts SET
-         title = ?, title_norm = ?, type_id = ?, icon = ?, icon_kind = ?, icon_color = ?,
+         ${restore ? 'deleted = 0, ' : ''}title = ?, title_norm = ?, type_id = ?, icon = ?, icon_kind = ?, icon_color = ?,
          icon_attachment_id = ?,
          active = ?, fg_color = ?, bg_color = ?, font_bold = ?, font_italic = ?,
          font_underline = ?, font_strike = ?, font_manual = ?,
          marked_for_deletion = ?, marked_for_deletion_at = ?, marked_for_deletion_by = ?,
          version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
-       WHERE id = ?`,
+       WHERE id = ? AND layer_id = ?`,
     )
     .run(
       t.title,
@@ -905,7 +915,72 @@ function insertOrUpdateThought(
       actorUserId,
       nowMs,
       t.id,
+      ndb.layerId,
     );
+}
+
+/**
+ * Восстановление надгробия СОБСТВЕННОЙ строки слоя при совпадении id мысли
+ * манифеста (задача d9db372a): в контексте слоя строка слоя скрыта
+ * (`deleted = 1`), поэтому `thoughts_v` её не видит и импорт создавал бы дубль
+ * с новым id. Строка слоя оживает с данными архива (та же ветка полей, что при
+ * обновлении по id), без новой строки и без сырой `SQLITE_CONSTRAINT_UNIQUE`
+ * (`UNIQUE (id, layer_id)`). Возвращает false, если надгробия своей строки нет.
+ */
+function restoreOwnThoughtTombstone(
+  ndb: NetworkDb,
+  t: EtnxManifest['thoughts'][number],
+  resolvedTypeId: string | null,
+  actorUserId: string,
+  now: string,
+): boolean {
+  const own = ndb
+    .prepare(
+      `SELECT deleted FROM thoughts -- layers:physical-read — надгробие собственной строки слоя (id манифеста)
+        WHERE id = ? AND layer_id = ? LIMIT 1`,
+    )
+    .get(t.id, ndb.layerId) as { deleted: number } | undefined;
+  if (own === undefined || own.deleted === 0) return false;
+  updateThoughtRow(ndb, t, resolvedTypeId, actorUserId, now, true);
+  return true;
+}
+
+/**
+ * Insert (or update if `id` already exists) a thought row.
+ * - For new thoughts: insert with the manifest id preserved, `is_root = 0`,
+ *   `is_protected = 0`, and `created_by/updated_by = actor`.
+ * - For existing thoughts (by id): update mutable fields from the manifest
+ *   (title, type_id, active, visual flags), keep `is_root`/`is_protected` as
+ *   they were in the target network.
+ *
+ * Слой-осознанность (d9db372a): существующая видимая строка читается из
+ * `thoughts_v` (контекст сессии); в рабочем слое первая правка материализует
+ * теневую строку (`materializeShadow`, `base_version`/`version` для слияния), а
+ * UPDATE адресует строку ТЕКУЩЕГО слоя (`id + layer_id`). В основе UPDATE так
+ * же больше не переписывает тени дочерних слоёв.
+ *
+ * Пометка корзины (`marked_for_deletion`/`_at`/`_by`) переносится из манифеста
+ * и при создании, и при обновлении — как у публикаций и полок (0.11.1, ошибка
+ * b3e0a1ee): без неё помеченная мысль после раунд-трипа приезжала живой.
+ */
+function insertOrUpdateThought(
+  ndb: NetworkDb,
+  t: EtnxManifest['thoughts'][number],
+  resolvedTypeId: string | null,
+  actorUserId: string,
+  now: string,
+): { id: string; action: 'created' | 'updated' | 'reused' } {
+  const existing = ndb.prepare('SELECT id FROM thoughts_v WHERE id = ?').get(t.id) as
+    | { id: string }
+    | undefined;
+  if (existing === undefined) {
+    insertThoughtRow(ndb, t.id, t, resolvedTypeId, actorUserId, now);
+    return { id: t.id, action: 'created' };
+  }
+  // S4 (13-layers.md §5.1): первая правка в рабочем слое материализует тень
+  // строки-победителя; UPDATE адресует только строку соединения.
+  materializeShadow(ndb, 'thoughts', t.id);
+  updateThoughtRow(ndb, t, resolvedTypeId, actorUserId, now, false);
   return { id: t.id, action: 'updated' };
 }
 
@@ -953,61 +1028,39 @@ function createThoughtForTitleMatch(
   now: string,
 ): { id: string } {
   const newId = randomUUID();
-  const marked = markedColumns(t);
-  const nowMs = Date.parse(now);
-  ndb
-    .prepare(
-      `INSERT INTO thoughts (
-         id, title, title_norm, type_id, icon, icon_kind, icon_color, icon_attachment_id, active,
-         is_protected, is_root, fg_color, bg_color, font_bold, font_italic,
-         font_underline, font_strike, font_manual, version, created_at, created_by,
-         updated_at, updated_by, marked_for_deletion, marked_for_deletion_at,
-         marked_for_deletion_by, created_at_ms, updated_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      newId,
-      t.title,
-      normalizeTitle(t.title),
-      resolvedTypeId,
-      t.icon,
-      t.icon_kind,
-      t.icon_color,
-      t.icon_attachment_id,
-      t.active ? 1 : 0,
-      0,
-      0,
-      t.fg_color,
-      t.bg_color,
-      t.font_bold ? 1 : 0,
-      t.font_italic ? 1 : 0,
-      t.font_underline ? 1 : 0,
-      t.font_strike ? 1 : 0,
-      fontManualBits(t), // явные значения манифеста; null — наследование
-      1,
-      now,
-      actorUserId,
-      now,
-      actorUserId,
-      marked.flag,
-      marked.at,
-      marked.by,
-      nowMs,
-      nowMs,
-    );
+  insertThoughtRow(ndb, newId, t, resolvedTypeId, actorUserId, now);
   return { id: newId };
 }
 
+/**
+ * Добавить синоним мысли по образцу `addSynonyms` (thought-service, S4/S6):
+ * видимая строка читается из `thought_synonyms_v` (контекст сессии) и при
+ * совпадении не пишется (повторный импорт/синоним основы); новая строка
+ * пишется с `layer_id` слоя сессии, а `ON CONFLICT` оживляет надгробие
+ * собственной строки слоя. `materializeShadow` мысли — до вставки: FTS-триггер
+ * имён (`trg_synonyms_ai_names`) пересобирает строку мысли ТОГО ЖЕ слоя, и
+ * без тени мысли в слое триггер не нашёл бы её строку.
+ */
 function insertSynonym(
   ndb: NetworkDb,
   row: { thought_id: string; synonym: string; synonym_norm: string },
 ): void {
+  materializeShadow(ndb, 'thoughts', row.thought_id);
+  const visible = ndb
+    .prepare(
+      `SELECT 1 FROM thought_synonyms_v
+        WHERE thought_id = ? AND synonym_norm = ? LIMIT 1`,
+    )
+    .get(row.thought_id, row.synonym_norm);
+  if (visible !== undefined) return;
   ndb
     .prepare(
-      `INSERT OR IGNORE INTO thought_synonyms (thought_id, synonym, synonym_norm)
-       VALUES (?, ?, ?)`,
+      `INSERT INTO thought_synonyms (thought_id, synonym, synonym_norm, layer_id)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT (thought_id, synonym_norm, layer_id) DO UPDATE SET
+         deleted = 0, synonym = excluded.synonym`,
     )
-    .run(row.thought_id, row.synonym, row.synonym_norm);
+    .run(row.thought_id, row.synonym, row.synonym_norm, ndb.layerId);
 }
 
 /**
@@ -1088,39 +1141,82 @@ function insertComment(
   const updatedMs = manifestMomentMs(c.updated_at_ms, c.updated_at);
   if (c.kind === 'permanent') {
     // Ветка `permanent_comments_updated`. Строка выбирается из `comments_v` —
-    // это редакция, видимая в контексте слоя соединения (обычно основа), — и
-    // UPDATE обязан адресовать ровно ЕЁ: логический `id` общий у одноимённых
-    // строк всех слоёв (тень копирует id предка, у постоянного комментария он
-    // детерминирован от владельца — миграция 048), поэтому `WHERE id = ?`
-    // перезаписывал тело и HTML основы и соседних слоёв (ошибка ab696fb1).
-    // `pk` — суррогатный INTEGER PRIMARY KEY физической строки.
+    // редакция, видимая в контексте слоя соединения. В рабочем слое первая
+    // правка материализует тень (`materializeShadow`: base_version/version),
+    // а UPDATE адресует строку ТЕКУЩЕГО слоя (`id + layer_id`): основа и
+    // соседние слои не меняются (ошибка ab696fb1 + слой-осознанность d9db372a).
     const existing = ndb
       .prepare(
-        "SELECT pk, id FROM comments_v WHERE owner_type = ? AND owner_id = ? AND kind = 'permanent'",
+        "SELECT id FROM comments_v WHERE owner_type = ? AND owner_id = ? AND kind = 'permanent'",
       )
-      .get(primary.owner_type, primary.owner_id) as { pk: number; id: string } | undefined;
+      .get(primary.owner_type, primary.owner_id) as { id: string } | undefined;
     if (existing !== undefined) {
-      // layers:physical-write — импорт применяет строки снапшота по id во всех слоях
+      materializeShadow(ndb, 'comments', existing.id);
       ndb
         .prepare(
           `UPDATE comments SET title = ?, body_md = ?, body_html = ?, use_time = ?, version = version + 1,
-             updated_at = ?, updated_by = ?, updated_at_ms = ? WHERE pk = ?`,
+             updated_at = ?, updated_by = ?, updated_at_ms = ?
+           WHERE id = ? AND layer_id = ?`,
         )
-        .run(c.title, c.body_md, c.body_html, useTime, now, actorUserId, Date.parse(now), existing.pk);
+        .run(
+          c.title,
+          c.body_md,
+          c.body_html,
+          useTime,
+          now,
+          actorUserId,
+          Date.parse(now),
+          existing.id,
+          ndb.layerId,
+        );
       // Проекция задач (0.16.1): импорт мог изменить строки `- [ ]`.
       queueTaskReparse(ndb, existing.id);
       return { action: 'updated', id: existing.id };
     }
+    // Надгробие СОБСТВЕННОЙ строки слоя по тому же владельцу: `comments_v`
+    // его не показывает, а `UNIQUE (id, layer_id)` и
+    // `idx_comments_permanent_one` не дают вставить строку заново. Строка
+    // слоя оживает данными архива (`deleted = 0`) — без дубля и без
+    // молчаливого пропуска (`INSERT OR IGNORE` возвращал null).
+    const ownTombstone = ndb
+      .prepare(
+        `SELECT id FROM comments -- layers:physical-read — надгробие постоянника собственной строки слоя
+          WHERE layer_id = ? AND owner_type = ? AND owner_id = ? AND kind = 'permanent'
+            AND deleted = 1 LIMIT 1`,
+      )
+      .get(ndb.layerId, primary.owner_type, primary.owner_id) as { id: string } | undefined;
+    if (ownTombstone !== undefined) {
+      ndb
+        .prepare(
+          `UPDATE comments SET deleted = 0, title = ?, body_md = ?, body_html = ?, use_time = ?,
+             version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
+           WHERE id = ? AND layer_id = ?`,
+        )
+        .run(
+          c.title,
+          c.body_md,
+          c.body_html,
+          useTime,
+          now,
+          actorUserId,
+          Date.parse(now),
+          ownTombstone.id,
+          ndb.layerId,
+        );
+      queueTaskReparse(ndb, ownTombstone.id);
+      return { action: 'updated', id: ownTombstone.id };
+    }
     const permanentInsert = ndb
       .prepare(
         `INSERT OR IGNORE INTO comments (
-           id, owner_type, owner_id, kind, title, body_md, body_html,
+           id, layer_id, owner_type, owner_id, kind, title, body_md, body_html,
            valid_from, valid_to, use_time, version, created_at, created_by,
            updated_at, updated_by, created_at_ms, updated_at_ms
-         ) VALUES (?, ?, ?, 'permanent', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, 'permanent', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         c.id,
+        ndb.layerId,
         primary.owner_type,
         primary.owner_id,
         c.title,
@@ -1553,6 +1649,8 @@ function insertAttachmentOwnership(
 /**
  * Insert a `comment_targets` row for one owner of a comment (m2m, L20):
  * the primary owner or any additional target of a chronological record.
+ * Хронология — следующая подзадача (пилот d9db372a её не переводит), поэтому
+ * ветка хронологии по-прежнему пишет в основу.
  */
 function insertCommentTarget(
   ndb: NetworkDb,
@@ -1566,6 +1664,36 @@ function insertCommentTarget(
        VALUES (?, ?, ?)`,
     )
     .run(commentId, ownerType, ownerId);
+}
+
+/**
+ * Привязка ПОСТОЯННОГО комментария — слой-осознанно (часть писателя
+ * постоянника в пилоте d9db372a): видимая строка читается из
+ * `comment_targets_v` (контекст сессии) и при совпадении не пишется (повторный
+ * импорт/строка основы); новая строка пишется с `layer_id` слоя сессии, а
+ * `ON CONFLICT` оживляет надгробие собственной строки слоя. Без этого строка
+ * привязки уезжала бы в основу и снимок основы менялся.
+ */
+function upsertPermanentCommentTarget(
+  ndb: NetworkDb,
+  commentId: string,
+  ownerType: 'thought' | 'link',
+  ownerId: string,
+): void {
+  const visible = ndb
+    .prepare(
+      `SELECT 1 FROM comment_targets_v
+        WHERE comment_id = ? AND owner_type = ? AND owner_id = ? LIMIT 1`,
+    )
+    .get(commentId, ownerType, ownerId);
+  if (visible !== undefined) return;
+  ndb
+    .prepare(
+      `INSERT INTO comment_targets (comment_id, owner_type, owner_id, layer_id)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT (comment_id, owner_type, owner_id, layer_id) DO UPDATE SET deleted = 0`,
+    )
+    .run(commentId, ownerType, ownerId, ndb.layerId);
 }
 
 /**
@@ -2236,6 +2364,15 @@ export function applyManifest(
         else summary.thoughts_reused += 1;
         continue;
       }
+      // Надгробие СОБСТВЕННОЙ строки слоя при совпадении id (задача d9db372a):
+      // `thoughts_v` её не показывает, поэтому без этой ветки импорт создал бы
+      // дубль мысли с новым id. Восстанавливаем строку слоя данными архива и
+      // считаем обновлением (сущность не создаётся заново).
+      if (restoreOwnThoughtTombstone(ndb, t, resolvedTypeId, opts.actorUserId, now)) {
+        thoughtIdRemap.set(t.id, t.id);
+        summary.thoughts_updated += 1;
+        continue;
+      }
       // (Title-match path below creates new thoughts too — both go into createdThoughtIds)
       if (existingByTitle.has(normTitle) && !titleMatchIds.has(normTitle)) {
         const existingId = existingByTitle.get(normTitle);
@@ -2243,7 +2380,10 @@ export function applyManifest(
           thoughtIdRemap.set(t.id, existingId);
           titleMatchIds.add(normTitle);
           const marked = markedColumns(t);
-          // layers:physical-write — импорт применяет строки снапшота по id во всех слоях
+          // S4 (13-layers.md §5.1): в рабочем слое первая правка материализует
+          // тень, а UPDATE адресует строку только текущего слоя — основа и
+          // соседние слои не меняются (d9db372a).
+          materializeShadow(ndb, 'thoughts', existingId);
           ndb
             .prepare(
               `UPDATE thoughts SET
@@ -2252,7 +2392,7 @@ export function applyManifest(
                  font_manual = ?, marked_for_deletion = ?, marked_for_deletion_at = ?,
                  marked_for_deletion_by = ?, version = version + 1, updated_at = ?, updated_by = ?,
                  updated_at_ms = ?
-               WHERE id = ?`,
+               WHERE id = ? AND layer_id = ?`,
             )
             .run(
               t.active ? 1 : 0,
@@ -2274,6 +2414,7 @@ export function applyManifest(
               opts.actorUserId,
               Date.parse(now),
               existingId,
+              ndb.layerId,
             );
           summary.thoughts_updated += 1;
           continue;
@@ -2489,7 +2630,13 @@ export function applyManifest(
       if (c.kind === 'chronological') {
         skippedLinkTargets += targets.filter((t) => t.owner_type === 'link').length;
       }
-      for (const t of owners) insertCommentTarget(ndb, inserted.id, t.owner_type, t.owner_id);
+      for (const t of owners) {
+        if (c.kind === 'permanent') {
+          upsertPermanentCommentTarget(ndb, inserted.id, t.owner_type, t.owner_id);
+        } else {
+          insertCommentTarget(ndb, inserted.id, t.owner_type, t.owner_id);
+        }
+      }
       if (c.kind === 'permanent') {
         if (inserted.action === 'updated') {
           summary.permanent_comments_updated += 1;
@@ -2779,38 +2926,44 @@ export function applyManifest(
     // у созданной мысли финальный id новый и `resolvedId !== t.id`, поэтому
     // прежняя проверка по совпадению id пропускала как раз их. Совпадение по
     // id/названию — уже существующие мысли целевой сети, их двигать нельзя.
-    const createdThoughtIdSet = new Set(createdThoughtIds);
-    const incomingTargets = new Set(manifest.links.map((l) => l.target_id));
-    for (const t of manifest.thoughts) {
-      if (incomingTargets.has(t.id)) continue; // not a root
-      const resolvedId = thoughtIdRemap.get(t.id);
-      if (resolvedId === undefined) continue;
-      // Only re-parent thoughts created by this import: existing-by-id/by-title
-      // matches are already part of the target graph and shouldn't be moved.
-      if (!createdThoughtIdSet.has(resolvedId)) continue;
-      const linkId = randomUUID();
-      const inserted = ndb
-        .prepare(
-          `INSERT OR IGNORE INTO links (
-             id, source_id, target_id, type_id, active, version,
-             created_at, updated_at, created_by, updated_by,
-             created_at_ms, updated_at_ms
-           ) VALUES (?, ?, ?, NULL, 1, 1, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          linkId,
-          opts.parentThoughtId,
-          resolvedId,
-          now,
-          now,
-          opts.actorUserId,
-          opts.actorUserId,
-          Date.parse(now),
-          Date.parse(now),
-        );
-      if (inserted.changes > 0) {
-        createdLinkIds.push(linkId);
-        summary.links_created += 1;
+    //
+    // Слой-осознанность пилота (задача d9db372a): прикрепление корня — запись
+    // связи, а писатели связей в слой — следующая подзадача (P3). В сессии
+    // слоя связь в основу не пишем (основа не меняется); в основе — как раньше.
+    if (isBaseContext(ndb)) {
+      const createdThoughtIdSet = new Set(createdThoughtIds);
+      const incomingTargets = new Set(manifest.links.map((l) => l.target_id));
+      for (const t of manifest.thoughts) {
+        if (incomingTargets.has(t.id)) continue; // not a root
+        const resolvedId = thoughtIdRemap.get(t.id);
+        if (resolvedId === undefined) continue;
+        // Only re-parent thoughts created by this import: existing-by-id/by-title
+        // matches are already part of the target graph and shouldn't be moved.
+        if (!createdThoughtIdSet.has(resolvedId)) continue;
+        const linkId = randomUUID();
+        const inserted = ndb
+          .prepare(
+            `INSERT OR IGNORE INTO links (
+               id, source_id, target_id, type_id, active, version,
+               created_at, updated_at, created_by, updated_by,
+               created_at_ms, updated_at_ms
+             ) VALUES (?, ?, ?, NULL, 1, 1, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            linkId,
+            opts.parentThoughtId,
+            resolvedId,
+            now,
+            now,
+            opts.actorUserId,
+            opts.actorUserId,
+            Date.parse(now),
+            Date.parse(now),
+          );
+        if (inserted.changes > 0) {
+          createdLinkIds.push(linkId);
+          summary.links_created += 1;
+        }
       }
     }
 
