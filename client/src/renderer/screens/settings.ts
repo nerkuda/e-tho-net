@@ -823,8 +823,14 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
     }
     if (
       canvasBackgroundStoredSignature(store.state.canvasBackground) !==
-      canvasBackgroundStoredSignature(snapshot.canvasBackground)
+        canvasBackgroundStoredSignature(snapshot.canvasBackground) ||
+      canvasBackgroundStoredSignature(canvasConfirmedBackground) !==
+        canvasBackgroundStoredSignature(snapshot.canvasBackground)
     ) {
+      // Условие с `canvasConfirmedBackground` ловит неудачный откат: `persistCanvasBackground`
+      // оптимистично кладёт снимок в store до PUT, при отказе PUT store уже равен
+      // снимку, а на сервере остаётся чужое значение — повторная «Отмена» обязана
+      // повторить запись снимка, иначе диалог закроется с расхождением.
       // Отсутствие настройки в снимке восстанавливается удалением ключа:
       // иначе legacy «картинка при отсутствии настройки → image» потерялась бы.
       tasks.push(

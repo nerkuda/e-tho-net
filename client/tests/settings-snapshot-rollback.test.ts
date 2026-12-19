@@ -1024,6 +1024,48 @@ describe('настройки: снимок и откат мгновенных и
     assert.equal(server.uiMode, 'dark');
   });
 
+  it('две смены режима подряд: записи сериализованы, на сервере остаётся последняя', async () => {
+    const first = makeGate();
+    const second = makeGate();
+    const { backdrop, calls, server, store } = await openDialog('appearance', {
+      gateSettingsByCall: [first, second],
+    });
+    const light = modeRadio(backdrop, 'light');
+    light.checked = true;
+    light.fire('change');
+    await flush();
+    assert.equal(calls.settingWrites.length, 1, 'первая запись в полёте');
+    assert.equal(store.state.theme, 'light', 'локально применено сразу');
+
+    const dark = modeRadio(backdrop, 'dark');
+    dark.checked = true;
+    dark.fire('change');
+    await flush();
+    assert.equal(
+      calls.settingWrites.length,
+      1,
+      'вторая запись ждёт завершения первой (очередь), а не уходит параллельно',
+    );
+    assert.equal(store.state.theme, 'dark', 'локально применено сразу');
+
+    // Вторая освобождается раньше: без очереди она обогнала бы первую и
+    // сервер остался бы с light.
+    second.release();
+    first.release();
+    for (let i = 0; i < 12; i++) await flush();
+
+    assert.deepEqual(
+      calls.settingWrites,
+      [
+        { key: USER_SETTING_KEY.UI_MODE, value: 'light' },
+        { key: USER_SETTING_KEY.UI_MODE, value: 'dark' },
+      ],
+      'порядок записей — порядок выбора',
+    );
+    assert.equal(server.uiMode, 'dark', 'на сервере последнее выбранное значение');
+    assert.equal(store.state.theme, 'dark');
+  });
+
   it('две смены темы подряд: записи сериализованы, на сервере остаётся последняя', async () => {
     const first = makeGate();
     const second = makeGate();
@@ -1596,5 +1638,66 @@ describe('настройки: фон карты мыслей — вариант,
     assert.equal(calls.preferenceDeletes.length, 1, 'лишнего удаления нет');
     assert.deepEqual(server.canvasBackground, { status: 'ok', value: written });
     assert.deepEqual(store.state.canvasBackground, { status: 'ok', value: written });
+  });
+
+  it('повторная «Отмена» после неудачного отката фона доносит снимок до сервера и закрывает диалог', async () => {
+    const snapshot: CanvasBackgroundSetting = {
+      variant: 'color',
+      top: '#111111',
+      middle: '#222222',
+      bottom: '#333333',
+      angle: 0,
+    };
+    const { backdrop, calls, server, store } = await openDialog('appearance', {
+      canvasBackground: { status: 'ok', value: snapshot },
+    });
+    const slider = angleSlider(backdrop);
+    slider.value = '30';
+    slider.fire('change');
+    await flush();
+    assert.equal(calls.preferenceWrites.length, 1, 'изменение угла записано');
+    assert.deepEqual(server.canvasBackground, {
+      status: 'ok',
+      value: { ...snapshot, angle: 30 },
+    });
+
+    // Сервер пропал: откат к снимку не доезжает, но оптимистично store уже
+    // равен снимку — расхождение остаётся только с сервером.
+    server.failCanvasWrite = new Error('Сервер недоступен.');
+    footerButton(backdrop, 'Отмена').click();
+    for (let i = 0; i < 8; i++) await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'неудачный откат фона не закрывает диалог',
+    );
+    assert.equal(footerError(backdrop), 'Сервер недоступен.', 'ошибка отката видна в футере');
+    assert.deepEqual(store.state.canvasBackground, { status: 'ok', value: snapshot });
+    assert.deepEqual(
+      server.canvasBackground,
+      { status: 'ok', value: { ...snapshot, angle: 30 } },
+      'на сервере осталось изменённое значение',
+    );
+    const writesBeforeRetry = calls.preferenceWrites.length;
+
+    // Сервер вернулся: повторная «Отмена» записывает снимок и закрывает диалог.
+    server.failCanvasWrite = undefined;
+    footerButton(backdrop, 'Отмена').click();
+    for (let i = 0; i < 10; i++) await flush();
+    assert.equal(
+      calls.preferenceWrites.length,
+      writesBeforeRetry + 1,
+      'повторный откат записал снимок, несмотря на store == snapshot',
+    );
+    assert.deepEqual(calls.preferenceWrites.at(-1), {
+      key: PREF_KEY.CANVAS_BACKGROUND,
+      value: snapshot,
+    });
+    assert.deepEqual(server.canvasBackground, { status: 'ok', value: snapshot });
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'после успешного отката диалог закрыт',
+    );
   });
 });
