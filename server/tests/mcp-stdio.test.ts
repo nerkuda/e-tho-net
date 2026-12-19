@@ -456,13 +456,15 @@ describe('MCP stdio: stdout несёт только кадры протокол�
   it('export .etnx: сырой текст сбоя и служебные строки — в stderr, не в stdout', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-stdio-export-'));
     const dataDir = path.join(root, 'data');
-    const outDir = path.join(root, 'out');
-    fs.mkdirSync(outDir);
+    // Каталог экспорта сервера (ошибка 7fe66e8e): destination.etnx_file пишет
+    // только внутри `<dataDir>/exports`.
+    const exportDir = path.join(dataDir, 'exports');
     let client: Client | null = null;
     let transportClosed: Promise<void> | null = null;
     let connected = false;
     try {
       const world = await seedExportWorld(dataDir);
+      fs.mkdirSync(exportDir, { recursive: true });
       const spawnEnv: Record<string, string> = {};
       for (const [name, value] of Object.entries({
         ...process.env,
@@ -505,7 +507,7 @@ describe('MCP stdio: stdout несёт только кадры протокол�
       //    общий текст каталога кодов; сырой ENOENT/стек — только в stderr.
       //    Любая строка журнала в stdout сломала бы кадр — SDK вернул бы
       //    protocol error вместо результата инструмента.
-      const failingTarget = path.join(outDir, `${'x'.repeat(300)}.etnx`);
+      const failingTarget = path.join(exportDir, `${'x'.repeat(300)}.etnx`);
       const failed = await client.callTool({
         name: 'etn.ops',
         arguments: { action: 'export.subgraph', params: exportArgs(failingTarget) },
@@ -532,7 +534,7 @@ describe('MCP stdio: stdout несёт только кадры протокол�
 
       // 2. Тот же сеанс: успешный экспорт. Info-строка манифеста тоже не имеет
       //    права попасть в stdout — иначе этот вызов уже не разобрался бы.
-      const okTarget = path.join(outDir, 'ok.etnx');
+      const okTarget = path.join(exportDir, 'ok.etnx');
       const ok = await client.callTool({
         name: 'etn.ops',
         arguments: { action: 'export.subgraph', params: exportArgs(okTarget) },
@@ -559,11 +561,13 @@ describe('MCP stdio: stdout несёт только кадры протокол�
     // построчно без SDK.
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-stdio-frames-'));
     const dataDir = path.join(root, 'data');
-    const outDir = path.join(root, 'out');
-    fs.mkdirSync(outDir);
+    // Каталог экспорта сервера (ошибка 7fe66e8e): destination.etnx_file пишет
+    // только внутри `<dataDir>/exports`.
+    const exportDir = path.join(dataDir, 'exports');
     let child: ReturnType<typeof spawn> | null = null;
     try {
       const world = await seedExportWorld(dataDir);
+      fs.mkdirSync(exportDir, { recursive: true });
       child = spawn(process.execPath, ['--import', 'tsx', CLI_FILE, 'mcp'], {
         env: {
           ...process.env,
@@ -634,12 +638,12 @@ describe('MCP stdio: stdout несёт только кадры протокол�
       });
       stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
       // Сбой записи и успешный экспорт в одном сеансе: оба пути журналируют.
-      const failingTarget = path.join(outDir, `${'x'.repeat(300)}.etnx`);
+      const failingTarget = path.join(exportDir, `${'x'.repeat(300)}.etnx`);
       const failedFrame = await rpc(2, 'tools/call', {
         name: 'etn.ops',
         arguments: { action: 'export.subgraph', params: exportArgs(failingTarget) },
       });
-      const okTarget = path.join(outDir, 'frames.etnx');
+      const okTarget = path.join(exportDir, 'frames.etnx');
       const okFrame = await rpc(3, 'tools/call', {
         name: 'etn.ops',
         arguments: { action: 'export.subgraph', params: exportArgs(okTarget) },
