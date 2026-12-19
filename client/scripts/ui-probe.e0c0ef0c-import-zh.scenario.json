@@ -1,0 +1,68 @@
+{
+  "name": "e0c0ef0c-import-zh",
+  "description": "GUI-гейт ошибки e0c0ef0c (zh): импорт .etnx в небазовом слое. Стенд сеет слой «E2E Layer» и .etnx-архив (фикстура ui-probe.e0c0ef0c-seed.mjs). Нативный диалог ОС подменён стендовым стабом (ETN_DIALOG_RESULT/ETN_DIALOG_LOG): заголовок и фильтр диалога .etnx фиксируются в журнале и проверяются драйвером; в сценарии проверяются язык диалога импорта, локализованный тост с именем слоя и отсутствие смешанного текста. Запуск: ETN_DIALOG_RESULT='{\"canceled\":false,\"filePaths\":[\"<path>\"]}' ETN_DIALOG_LOG=<log> node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-import-zh.scenario.json --scenario-seed client/scripts/ui-probe.e0c0ef0c-seed.mjs",
+  "timeout": 180000,
+  "steps": [
+    { "name": "onboarding-visible", "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null" },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    { "name": "networks-visible", "waitFor": "document.querySelectorAll('.network-item').length > 0" },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    { "name": "workspace-ready", "timeout": 25000, "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas-focus-row .focus-cloud') !== null" },
+
+    { "name": "open-user-menu", "click": ".top-right button" },
+    { "name": "user-menu-visible", "waitFor": "document.querySelector('.menu-item') !== null" },
+    {
+      "name": "open-settings",
+      "eval": "(() => { const row = Array.from(document.querySelectorAll('.menu-item')).find((e) => ['Настройки', 'Settings', '设置'].includes((e.textContent || '').trim())); if (!row) throw new Error('нет пункта настроек'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    { "name": "settings-dialog", "timeout": 10000, "waitFor": "document.querySelectorAll('.dialog-backdrop .settings-nav-item').length >= 3" },
+    {
+      "name": "open-client-section",
+      "eval": "(() => { const nav = document.querySelectorAll('.settings-nav-item'); nav[2].click(); return true; })()"
+    },
+    { "name": "zh-radio-present", "timeout": 10000, "waitFor": "document.querySelector('input[name=\"settings-app-lang\"][value=\"zh\"]') !== null" },
+    {
+      "name": "pick-chinese",
+      "eval": "(() => { const r = document.querySelector('input[name=\"settings-app-lang\"][value=\"zh\"]'); if (!r) throw new Error('нет локали zh'); r.click(); if (!r.checked) throw new Error('локаль zh не выбрана'); return true; })()"
+    },
+    { "name": "apply-enabled", "timeout": 10000, "waitFor": "document.querySelector('.settings-footer-buttons button:last-child')?.disabled === false" },
+    {
+      "name": "apply-and-close",
+      "eval": "(() => { const b = document.querySelector('.settings-footer-buttons button:last-child'); if (!b) throw new Error('нет кнопки Apply and close'); b.click(); return true; })()"
+    },
+    { "name": "chinese-applied", "timeout": 20000, "waitFor": "document.documentElement.lang === 'zh' && document.querySelector('.dialog-backdrop') === null" },
+
+    {
+      "name": "install-helper",
+      "probe": "(() => { window.__e0 = { layerBtn: () => document.querySelectorAll('.toolbar [data-menu-trigger=\"1\"]')[0] ?? null, layerLabel: () => (window.__e0.layerBtn()?.querySelector('.tb-label')?.textContent ?? '').trim(), openLayerMenu: () => { const b = window.__e0.layerBtn(); if (!b) return 'no-button'; b.click(); return 'ok'; }, pickLayer: (title) => { const item = [...document.querySelectorAll('.menu .menu-item')].find((e) => { const l = e.querySelector('.menu-item-label'); return ((l ? l.textContent : e.textContent) || '').trim() === title; }); if (!item) return 'no-item'; item.click(); return 'ok'; }, openThoughtMenu: () => { const c = document.querySelector('.canvas-focus-row .focus-cloud'); if (!c) return 'no-cloud'; const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + Math.max(1, r.width / 2), clientY: r.top + Math.max(1, r.height / 2) })); return 'ok'; }, clickMenuItem: (label) => { const item = [...document.querySelectorAll('.menu .menu-item')].find((e) => { const l = e.querySelector('.menu-item-label'); return ((l ? l.textContent : e.textContent) || '').trim() === label; }); if (!item) return 'no-item'; item.click(); return 'ok'; } }; return 'ok'; })()",
+      "expect": "ok"
+    },
+
+    { "name": "open-layer-menu", "probe": "window.__e0.openLayerMenu()", "expect": "ok" },
+    { "name": "layer-menu-visible", "timeout": 10000, "waitFor": "[...document.querySelectorAll('.menu .menu-item')].some((e) => { const l = e.querySelector('.menu-item-label'); return ((l ? l.textContent : e.textContent) || '').trim() === '{{layerTitle}}'; })" },
+    { "name": "pick-layer", "probe": "window.__e0.pickLayer('{{layerTitle}}')", "expect": "ok" },
+    { "name": "layer-switched", "timeout": 30000, "waitFor": "window.__e0.layerLabel() === '{{layerTitle}}' && document.querySelector('.canvas-focus-row .focus-cloud') !== null" },
+
+    { "name": "open-thought-menu", "probe": "window.__e0.openThoughtMenu()", "expect": "ok" },
+    { "name": "import-item-visible", "timeout": 10000, "waitFor": "[...document.querySelectorAll('.menu .menu-item')].some((e) => { const l = e.querySelector('.menu-item-label'); return ((l ? l.textContent : e.textContent) || '').trim() === '导入…'; })" },
+    { "name": "click-import", "probe": "window.__e0.clickMenuItem('导入…')", "expect": "ok" },
+    { "name": "import-dialog-title", "timeout": 15000, "waitFor": "document.querySelector('.dialog-backdrop .dialog-title')?.textContent?.trim() === '从 .etnx 导入'" },
+    { "name": "import-dialog-file", "probe": "document.querySelector('#etnx-import-filepath')?.value ?? null", "expect": "{{etnxPath}}" },
+    {
+      "name": "click-confirm-import",
+      "eval": "(() => { const b = document.querySelector('.dialog-footer button.ui-btn--primary'); if (!b) throw new Error('нет кнопки 导入 в диалоге'); b.click(); return true; })()"
+    },
+    {
+      "name": "toast-localized",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.notice-text')].some((e) => (e.textContent || '').trim() === '导入失败：无法在层「{{layerTitle}}」中导入。请切换到基础层后重试。')"
+    },
+    { "name": "toast-text", "probe": "[...document.querySelectorAll('.notice-text')].map((e) => (e.textContent || '').trim()).filter((s) => s.startsWith('导入失败：'))", "expect": ["导入失败：无法在层「{{layerTitle}}」中导入。请切换到基础层后重试。"] },
+    { "name": "toast-no-cyrillic", "probe": "/[А-Яа-яЁё]/.test([...document.querySelectorAll('.notice-text')].map((e) => e.textContent || '').join(' '))", "expect": false },
+    { "name": "toast-no-english", "probe": "/(Import|failed|layer|Switch|base)/.test([...document.querySelectorAll('.notice-text')].map((e) => e.textContent || '').join(' '))", "expect": false }
+  ]
+}
