@@ -2126,6 +2126,10 @@ const HANDLERS: Record<string, OpHandler> = {
           // Пропуск хронологии без мысли-владельца (12г ошибки 07f44e0b):
           // норма f009d46e запрещает строки хронологии с владельцем-связью.
           chronological_comments_skipped: result.chronological_comments_skipped ?? 0,
+          // Пропуск целей-связей хронологии (ошибка 80cb9639): смешанная
+          // запись переносится мыслями, привязки к связям отбрасываются —
+          // счётчик обязан дойти до агента так же, как в REST ImportSummary.
+          chronological_link_targets_skipped: result.chronological_link_targets_skipped ?? 0,
           property_values_set: result.property_values_set,
           attachments_imported: result.attachments_imported,
           attachments_skipped: result.attachments_skipped ?? 0,

@@ -27,6 +27,14 @@ import { closeNetworkDb, openNetworkDb } from '../src/db/network-db.js';
 import { logger } from '../src/logger.js';
 import { seedLegacyLinkChronology } from './legacy-link-chronology.js';
 import {
+  buildMcpContext,
+  callOp,
+  closeMcpContext,
+  connectMcpClient,
+  toolJson,
+  toolText,
+} from './mcp-helpers.js';
+import {
   authHeaders,
   buildRestContext,
   closeRestContext,
@@ -457,6 +465,72 @@ describe(
         assert.equal(summary.chronological_comments_added, 1, 'смешанная запись перенесена');
       } finally {
         if (targetNet !== null) closeNetworkDb(targetNet);
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('MCP import.subgraph: счётчик chronological_link_targets_skipped в imported (паритет с REST)', async () => {
+      const ctx = await buildRestContext();
+      const mcp = await buildMcpContext({
+        dataDir: ctx.dataDir,
+        networkId: ctx.networkId,
+        systemDb: ctx.sys,
+      });
+      const handle = await connectMcpClient(mcp, ctx.adminKey);
+      const stamp = `MCP ${randomUUID().slice(0, 6)}`;
+      let netB: string | null = null;
+      try {
+        const scene = await buildMixedScene(ctx, stamp);
+        const { archive } = await exportRest(ctx, [scene.a, scene.b, scene.d, scene.c]);
+
+        const created = await call(ctx, 'POST', '/networks', { display_name: `${stamp} B` });
+        assert.equal(created.status, 201, created.body);
+        netB = dataOf(created).id as string;
+        const ndbHome = openNetworkDb(ctx.dataDir, netB);
+        let homeId: string;
+        try {
+          homeId = (
+            ndbHome.prepare('SELECT id FROM thoughts WHERE is_root = 1 LIMIT 1').get() as {
+              id: string;
+            }
+          ).id;
+        } finally {
+          closeNetworkDb(netB);
+        }
+
+        const res = await callOp(
+          handle.client,
+          'import.subgraph',
+          {
+            network_id: netB,
+            source: { kind: 'etnx_base64', content_base64: archive.toString('base64') },
+            parent_thought_id: homeId,
+          },
+          true,
+        );
+        assert.equal(res.isError, undefined, toolText(res));
+        const { imported } = toolJson<{
+          imported: {
+            chronological_comments_added: number;
+            chronological_comments_skipped: number;
+            chronological_link_targets_skipped: number;
+          };
+        }>(res);
+        assert.equal(imported.chronological_comments_added, 2, 'обе записи перенесены');
+        assert.equal(imported.chronological_comments_skipped, 0, 'записи не пропущены целиком');
+        assert.equal(
+          imported.chronological_link_targets_skipped,
+          2,
+          'MCP-ответ несёт счётчик пропущенных целей-связей хронологии',
+        );
+      } finally {
+        await handle.close();
+        if (netB !== null) closeNetworkDb(netB);
+        await closeMcpContext(mcp, {
+          dataDir: ctx.dataDir,
+          networkId: ctx.networkId,
+          systemDb: ctx.sys,
+        });
         await closeRestContext(ctx);
       }
     });
