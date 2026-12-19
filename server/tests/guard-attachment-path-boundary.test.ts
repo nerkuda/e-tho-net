@@ -24,6 +24,12 @@
  * Файловые точки экспорта ведутся отдельным реестром {@link BOUNDARY_FILE_POINTS}:
  *   `joinWithinDir` (экспорт `.etnx`) и `storedAttachmentPath` (экспорт
  *   публикации) → `resolveStoredAttachmentPathInside`.
+ * Миграционный хеш `etn_file_sha256` (ошибка fb21b6ba) ведётся реестром
+ *   {@link BOUNDARY_DB_POINTS}: `registerMigrationHelpers` в `db/network-db.ts` →
+ *   `resolveStoredAttachmentPathInside`.
+ * Единственная реализация сравнения реальных путей живёт в листовом модуле
+ *   `domain/attachment-path.ts` (без импортов домена/БД); `attachment-service.ts`
+ *   импортирует и реэкспортирует её для прежних вызывающих.
  *
  * Проводка: `server/src/index.ts` обязан передать
  * `config.allowExternalAttachmentPaths` в `configureAttachmentPaths` — иначе
@@ -37,6 +43,8 @@
  * строки линии и строка линии без кейса краснят.
  *
  * Граница сторожа: он видит только текст `server/src/domain/attachment-service.ts`,
+ * `server/src/domain/attachment-path.ts` (реализация границы),
+ * `server/src/db/network-db.ts` (миграционный хеш),
  * `server/src/domain/export-service.ts`, `server/src/domain/publication-export-service.ts`
  * и `server/src/index.ts` (проводка) и наличие вызова по имени. Вызов из
  * другого файла, обход вида `void assertAttachmentFileServiceable;` и вызов в
@@ -70,6 +78,9 @@ import { fileURLToPath } from 'node:url';
 const SERVER_SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 
 const SERVICE_SRC_PATH = path.join(SERVER_SRC, 'domain', 'attachment-service.ts');
+
+/** Листовой модуль единственной реализации правила границы. */
+const PATH_SRC_PATH = path.join(SERVER_SRC, 'domain', 'attachment-path.ts');
 
 /** Точка старта сервера: здесь настройка из конфига передаётся в домен. */
 const INDEX_SRC_PATH = path.resolve(
@@ -156,6 +167,23 @@ const BOUNDARY_FILE_POINTS_LINE = [
   'export-service.ts:joinWithinDir',
   'publication-export-service.ts:storedAttachmentPath',
 ];
+
+/**
+ * Точки вне сервиса вложений, читающие/хеширующие файл вложения: миграционный
+ * хеш `etn_file_sha256` (ошибка fb21b6ba) обязан пройти через ту же границу.
+ */
+const BOUNDARY_DB_POINTS: Readonly<
+  Record<string, { file: string; function: string; required: string }>
+> = {
+  'network-db.ts:registerMigrationHelpers': {
+    file: 'db/network-db.ts',
+    function: 'registerMigrationHelpers',
+    required: 'resolveStoredAttachmentPathInside',
+  },
+};
+
+/** Снимок точек БД с файловыми помощниками (только растёт). */
+const BOUNDARY_DB_POINTS_LINE = ['network-db.ts:registerMigrationHelpers'];
 
 /**
  * Снимок таблицы самопроверки. Линия строгая: снятый кейс и кейс вне линии —
@@ -395,6 +423,10 @@ function serviceSource(): string {
   return fs.readFileSync(SERVICE_SRC_PATH, 'utf8');
 }
 
+function pathSource(): string {
+  return fs.readFileSync(PATH_SRC_PATH, 'utf8');
+}
+
 /**
  * Снимок таблицы самопроверки проводки настройки. Строгая, как и
  * {@link SELF_CHECK_BASELINE}.
@@ -497,12 +529,38 @@ describe('guard: граница серверного хранения файло
     assert.deepEqual(violations, []);
   });
 
+  it('миграционный хеш файла вложения вызывает помощник границы', () => {
+    const violations: string[] = [];
+    for (const [key, point] of Object.entries(BOUNDARY_DB_POINTS)) {
+      const src = fs.readFileSync(path.join(SERVER_SRC, point.file), 'utf8');
+      const found = missingBoundaryCalls(src, { [point.function]: point.required });
+      for (const violation of found) violations.push(`${key}: ${violation}`);
+    }
+    assert.deepEqual(violations, [], 'миграционный хеш читает файл в обход границы каталога');
+  });
+
   it('помощник границы экспортируется и сравнивает реальные пути', () => {
     const src = serviceSource();
+    const pathSrc = pathSource();
+    assert.match(
+      pathSrc,
+      /export function resolveStoredAttachmentPathInside\(/,
+      'единственная реализация правила не экспортирована из листового модуля',
+    );
+    assert.match(
+      pathSrc,
+      /export function isPathParentInsideDir\(/,
+      'каталожный помощник реального родителя не экспортирован',
+    );
     assert.match(
       src,
-      /export function resolveStoredAttachmentPathInside\(/,
-      'единственная реализация правила не экспортирована',
+      /import\s*\{[^}]*\bresolveStoredAttachmentPathInside\b[^}]*\}\s*from\s*'\.\/attachment-path\.js'/,
+      'сервис не импортирует границу из листового модуля',
+    );
+    assert.match(
+      src,
+      /export\s*\{[^}]*\bresolveStoredAttachmentPathInside\b[^}]*\}/,
+      'прежняя точка импорта границы в сервисе не сохранена',
     );
     assert.match(
       src,
@@ -511,12 +569,12 @@ describe('guard: граница серверного хранения файло
     );
     assert.match(src, /export function isServerStoredAttachmentPath\(/, 'помощник не экспортирован');
     assert.match(src, /export function configureAttachmentPaths\(/, 'настройка не экспортирована');
-    const impl = extractFunctionBody(src, 'resolveStoredAttachmentPathInside');
+    const impl = extractFunctionBody(pathSrc, 'resolveStoredAttachmentPathInside');
     assert.ok(impl !== null, 'тело единственной реализации правила не найдено');
     assert.match(impl!, /realpathSync\.native\s*\(/, 'помощник не раскрывает реальные пути');
     assert.match(impl!, /path\.isAbsolute\s*\(/, 'относительный путь обязан считаться внешним');
     assert.match(impl!, /realPathWithinDir\s*\(/, 'сравнение реальных путей вынесено в помощник');
-    const compare = extractFunctionBody(src, 'realPathWithinDir');
+    const compare = extractFunctionBody(pathSrc, 'realPathWithinDir');
     assert.ok(compare !== null, 'тело сравнения реальных путей не найдено');
     assert.match(
       compare!,
@@ -541,6 +599,16 @@ describe('guard: граница серверного хранения файло
         BOUNDARY_FILE_POINTS_LINE,
         Object.fromEntries(
           Object.entries(BOUNDARY_FILE_POINTS).map(([key, point]) => [key, point.required]),
+        ),
+      ),
+      [],
+    );
+    assert.deepEqual(
+      registryGrowthViolations(
+        'BOUNDARY_DB_POINTS',
+        BOUNDARY_DB_POINTS_LINE,
+        Object.fromEntries(
+          Object.entries(BOUNDARY_DB_POINTS).map(([key, point]) => [key, point.required]),
         ),
       ),
       [],
@@ -604,6 +672,16 @@ describe('guard: граница серверного хранения файло
     assert.notDeepEqual(registryGrowthViolations('BOUNDARY_CALLERS', [], BOUNDARY_CALLERS), []);
     assert.notDeepEqual(
       registryGrowthViolations('BOUNDARY_HELPER_CHAIN', [], BOUNDARY_HELPER_CHAIN),
+      [],
+    );
+    assert.notDeepEqual(
+      registryGrowthViolations(
+        'BOUNDARY_DB_POINTS',
+        [],
+        Object.fromEntries(
+          Object.entries(BOUNDARY_DB_POINTS).map(([key, point]) => [key, point.required]),
+        ),
+      ),
       [],
     );
     assert.notDeepEqual(caseLineViolations('SELF_CHECK_BASELINE', [], SELF_CHECK_CASES), []);

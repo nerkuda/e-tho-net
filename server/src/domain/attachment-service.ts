@@ -23,7 +23,6 @@ import {
   openSync,
   readFileSync,
   readSync,
-  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -71,12 +70,19 @@ import { DEFAULT_MAX_LENGTH, renderMarkdown } from '@etn/markdown';
 
 import type { NetworkDb } from '../db/network-db.js';
 import { isBaseContext, materializeShadow, materializeShadowFromAnyLayer, materializeTombstone } from '../db/layer-write.js';
+// Граница каталога вложений — в листовом модуле (без импортов домена и БД):
+// та же функция нужна миграционному хешу `etn_file_sha256` в `db/network-db.ts`,
+// а этот сервис импортирует базу — импорт из сервиса дал бы цикл. Реэкспорт
+// сохраняет прежнюю точку импорта для экспорта/публикаций и вызывающих.
+import { isPathParentInsideDir, resolveStoredAttachmentPathInside } from './attachment-path.js';
 import { collectHierarchySubtree, resolveHierarchyEdgeFilter } from './graph-traversal.js';
 import { parseFilterAst } from './filter-ast.js';
 import { assertFilterAstInProfile } from './filter-profile-validation.js';
 import { diagnoseFilterAst, filterDiagnosticsError } from './filter-diagnostics.js';
 import { buildThoughtIdSelect } from './query-service.js';
 import { registerWriteRollback } from './write-wrapper.js';
+
+export { isPathParentInsideDir, resolveStoredAttachmentPathInside };
 
 /** Raw `attachments` row shape. */
 interface AttachmentRow {
@@ -261,18 +267,6 @@ export function configureAttachmentPaths(options: AttachmentPathOptions = {}): v
 }
 
 /**
- * Реальный путь `realTarget` лежит внутри реального каталога `realDir` (или
- * совпадает с ним). На Windows сравнение регистронезависимо, на остальных
- * платформах — регистрозависимо.
- */
-function realPathWithinDir(realDir: string, realTarget: string): boolean {
-  const fold = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p);
-  const dirPrefix = fold(path.normalize(realDir)).replace(/[\\/]+$/, '');
-  const target = fold(path.normalize(realTarget));
-  return target === dirPrefix || target.startsWith(dirPrefix + path.sep);
-}
-
-/**
  * Один и тот же путь на текущей платформе: на Windows регистр букв не важен
  * (`C:\Data\x.bin` ≡ `c:\data\X.BIN`), на остальных — важен. Сравнение
  * ЛЕКСИЧЕСКОЕ (`path.resolve`, хвостовые разделители сняты): границу реального
@@ -289,35 +283,6 @@ function samePathOnPlatform(a: string, b: string): boolean {
     return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
   };
   return normalize(a) === normalize(b);
-}
-
-/**
- * РЕАЛЬНЫЙ путь файла внутри реального каталога `dir` либо `null`.
- *
- * ЕДИНСТВЕННАЯ реализация правила границы серверного каталога (ошибки
- * 079163d8 и 378341fd): каталог и цель раскрываются `realpathSync.native`,
- * поэтому символьные ссылки и junction раскрываются — ссылка из каталога
- * наружу даёт `null`. `null` также для относительного пути, несуществующего
- * каталога/файла и пути вне каталога. Сравнение — {@link realPathWithinDir}
- * (на Windows без учёта регистра).
- *
- * Экспортируется для вызывающих, которым нужен сам путь для чтения, записи,
- * удаления или копирования: raw-поток, raw/удаление по `ndb`
- * ({@link resolveServerStoredAttachmentPath}), межсетевое копирование и
- * экспорт (`joinWithinDir`, `storedAttachmentPath`). Не дублировать сравнение
- * реальных путей в других местах — все границы идут через этот помощник.
- */
-export function resolveStoredAttachmentPathInside(dir: string, filePath: string): string | null {
-  if (!path.isAbsolute(filePath)) return null;
-  let realDir: string;
-  let realFile: string;
-  try {
-    realDir = realpathSync.native(dir);
-    realFile = realpathSync.native(filePath);
-  } catch {
-    return null;
-  }
-  return realPathWithinDir(realDir, realFile) ? realFile : null;
 }
 
 /**
@@ -348,28 +313,6 @@ export function resolveServerStoredAttachmentPath(
  */
 export function isServerStoredAttachmentPath(ndb: NetworkDb, filePath: string): boolean {
   return resolveServerStoredAttachmentPath(ndb, filePath) !== null;
-}
-
-/**
- * Реальный родительский каталог `filePath` лежит внутри реального `dir`.
- * Ответ на вопрос для ОТСУТСТВУЮЩЕГО файла: сам файл разрешить через
- * `realpath` нельзя, но место серверное — прежний `422` («файл не читается»)
- * или предупреждение `file_missing`, а не «путь не серверный». Родитель
- * раскрывается через `realpath`, поэтому ссылка (junction/симлинк) из каталога
- * наружу сюда не проходит. Экспортируется для экспорта публикации (там нет
- * `ndb`-контекста в помощнике `storedAttachmentPath`).
- */
-export function isPathParentInsideDir(dir: string, filePath: string): boolean {
-  if (!path.isAbsolute(filePath)) return false;
-  let realDir: string;
-  let realParent: string;
-  try {
-    realDir = realpathSync.native(dir);
-    realParent = realpathSync.native(path.dirname(filePath));
-  } catch {
-    return false;
-  }
-  return realPathWithinDir(realDir, realParent);
 }
 
 /**

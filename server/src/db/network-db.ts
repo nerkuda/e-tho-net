@@ -33,6 +33,7 @@ import { ATTACHMENT_FILE_MAX_BYTES, BASE_LAYER_ID, synonymWordPatternMatch } fro
 
 import type { Logger } from '../logger.js';
 import { networkDbPath, networkDir, networkMigrationsDir, systemDbPath } from '../paths.js';
+import { resolveStoredAttachmentPathInside } from '../domain/attachment-path.js';
 import { runMigrations } from './migrator.js';
 import { rebuildLayerSnapshot, setupLayerContext, type LayerContext } from './layer-chain.js';
 import { permanentCommentId } from './comment-permanent-id.js';
@@ -347,6 +348,14 @@ export interface MigrationHelpersContext {
    * Absent in tests / contexts without a logger: warnings are then dropped.
    */
   warn?: (message: string) => void;
+  /**
+   * Абсолютный путь каталога вложений сети (`<dataDir>/networks/<nid>/attachments`).
+   * `etn_file_sha256` хеширует только файл, РЕАЛЬНЫЙ путь которого лежит внутри
+   * этого каталога, — та же граница, что у продуктового `fileContentHash`
+   * (ошибки 079163d8, fb21b6ba). Без значения (тесты, `:memory:`) миграционный
+   * хеш не читает ни один файл: `content_hash = NULL`.
+   */
+  attachmentsDir?: string;
 }
 
 /**
@@ -459,18 +468,22 @@ export function registerMigrationHelpers(
   registerQueryFunctions(db);
   db.function('etn_first_user_id', () => firstUserId);
   // Best-effort SHA-256 файла вложения для `attachments.content_hash` (миграция
-  // 050, задача 369241e4). Нечитаемый/отсутствующий файл (клиентский локальный
-  // путь) даёт NULL — миграция продолжается. Потолок — тот же
-  // `ATTACHMENT_FILE_MAX_BYTES`, что у серверного хранения вложений: файл сверх
-  // потолка НЕ читается вовсе (readFileSync поднял бы буфер на размер файла —
-  // риск исчерпания памяти на миграции, ошибка e536f35c), хеш остаётся NULL.
-  // Детерминирована по аргументу.
+  // 050, задача 369241e4). Читается только файл внутри каталога вложений сети
+  // (граница 079163d8, ошибка fb21b6ba): внешний путь, ссылка/junction наружу,
+  // нечитаемый/отсутствующий файл дают NULL — миграция продолжается. Потолок —
+  // тот же `ATTACHMENT_FILE_MAX_BYTES`, что у серверного хранения вложений:
+  // файл сверх потолка НЕ читается вовсе (readFileSync поднял бы буфер на
+  // размер файла — риск исчерпания памяти на миграции, ошибка e536f35c), хеш
+  // остаётся NULL. Детерминирована по аргументу.
   db.function('etn_file_sha256', { deterministic: true }, (filePath: unknown) => {
     if (typeof filePath !== 'string' || filePath === '') return null;
+    if (ctx.attachmentsDir === undefined) return null;
+    const real = resolveStoredAttachmentPathInside(ctx.attachmentsDir, filePath);
+    if (real === null) return null;
     try {
-      const stat = statSync(filePath);
+      const stat = statSync(real);
       if (!stat.isFile() || stat.size > ATTACHMENT_FILE_MAX_BYTES) return null;
-      return createHash('sha256').update(readFileSync(filePath)).digest('hex');
+      return createHash('sha256').update(readFileSync(real)).digest('hex');
     } catch {
       return null;
     }
@@ -572,6 +585,7 @@ export function openNetworkDb(
   registerMigrationHelpers(db, {
     firstUserId: readFirstUserId(dataDir),
     warn: (message) => log?.warn(message),
+    attachmentsDir: path.join(dir, 'attachments'),
   });
 
   const migrationResult = runMigrations(db, networkMigrationsDir(), log);

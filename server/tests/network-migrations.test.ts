@@ -28,7 +28,10 @@ import path from 'node:path';
 import { describe, it, mock } from 'node:test';
 
 import Database from 'better-sqlite3';
-import { registerMigrationHelpers } from '../src/db/network-db.js';
+import {
+  registerMigrationHelpers,
+  type MigrationHelpersContext,
+} from '../src/db/network-db.js';
 import { runMigrations } from '../src/db/migrator.js';
 import { propertyValueId } from '../src/db/property-value-id.js';
 import { ATTACHMENT_FILE_MAX_BYTES } from '../src/domain/attachment-service.js';
@@ -1582,7 +1585,7 @@ describe(
     // ------------------------------------------------------------------
 
     /** Apply migrations up to (excluding) 050 and return the prepared db. */
-    function pre050Db(): Database.Database {
+    function pre050Db(ctx: MigrationHelpersContext = {}): Database.Database {
       const dir = mkdtempSync(path.join(tmpdir(), 'etn-mig-'));
       for (const f of readdirSync(networkMigrationsDir()).filter(
         (f) => f.endsWith('.sql') && f < '050',
@@ -1591,7 +1594,7 @@ describe(
       }
       const db = new Database(':memory:');
       db.pragma('foreign_keys = ON');
-      registerMigrationHelpers(db);
+      registerMigrationHelpers(db, ctx);
       runMigrations(db, dir);
       rmSync(dir, { recursive: true, force: true });
       return db;
@@ -1725,10 +1728,14 @@ describe(
     });
 
     it('050 fills content_hash best-effort from the file, NULL when unreadable', () => {
-      const db = pre050Db();
       const dir = mkdtempSync(path.join(tmpdir(), 'etn-hash-'));
+      const attachmentsDir = path.join(dir, 'attachments');
+      mkdirSync(attachmentsDir, { recursive: true });
+      // Граница каталога вложений (ошибка fb21b6ba): хешируется только файл
+      // внутри каталога вложений; без контекста каталога хеш не считается.
+      const db = pre050Db({ attachmentsDir });
       try {
-        const filePath = path.join(dir, 'sample.bin');
+        const filePath = path.join(attachmentsDir, 'sample.bin');
         const payload = Buffer.from('ETN attachment payload', 'utf8');
         writeFileSync(filePath, payload);
         const expected = createHash('sha256').update(payload).digest('hex');
@@ -1738,7 +1745,14 @@ describe(
            VALUES (?, ?, 'thought', 't1', ?, ?, ?, ?, 0, '2026-10-10T00:00:00Z', 'u1')`,
         );
         insAtt.run('at-file', BASE, 'file', null, filePath, 'файл');
-        insAtt.run('at-missing', BASE, 'file', null, path.join(dir, 'nope.bin'), 'нет файла');
+        insAtt.run(
+          'at-missing',
+          BASE,
+          'file',
+          null,
+          path.join(attachmentsDir, 'nope.bin'),
+          'нет файла',
+        );
         insAtt.run('at-url', BASE, 'url', 'https://x', null, 'url');
 
         runMigrations(db, networkMigrationsDir());
@@ -1761,14 +1775,17 @@ describe(
     });
 
     it('050 does not read a file above ATTACHMENT_FILE_MAX_BYTES: content_hash stays NULL', () => {
-      const db = pre050Db();
       const dir = mkdtempSync(path.join(tmpdir(), 'etn-hash-cap-'));
+      const attachmentsDir = path.join(dir, 'attachments');
+      mkdirSync(attachmentsDir, { recursive: true });
+      const db = pre050Db({ attachmentsDir });
       try {
         // Разреженные файлы на потолке и на байт больше: потолок — это
         // ATTACHMENT_FILE_MAX_BYTES (тот же, что у серверного хранения
         // вложений), поэтому ровно потолок хешируется, а сверх — нет.
+        // Файлы лежат внутри каталога вложений (граница fb21b6ba).
         const grow = (name: string, bytes: number): string => {
-          const filePath = path.join(dir, name);
+          const filePath = path.join(attachmentsDir, name);
           const fd = openSync(filePath, 'w');
           try {
             ftruncateSync(fd, bytes);
@@ -1779,7 +1796,7 @@ describe(
         };
         const atLimitPath = grow('at-limit.bin', ATTACHMENT_FILE_MAX_BYTES);
         const overLimitPath = grow('over-limit.bin', ATTACHMENT_FILE_MAX_BYTES + 1);
-        const dirPath = path.join(dir, 'attachment-dir');
+        const dirPath = path.join(attachmentsDir, 'attachment-dir');
         mkdirSync(dirPath);
         const expectedAtLimit = createHash('sha256')
           .update(readFileSync(atLimitPath))
