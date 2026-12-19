@@ -708,6 +708,7 @@ export interface EtnApi {
     transferOwnership(id: string, userId: string): Promise<void>;
     getPreferences(id: string): Promise<UserPreferenceEntry[]>;
     setPreference(id: string, key: string, value: unknown): Promise<void>;
+    deletePreference(id: string, key: string): Promise<void>;
     /** `GET /networks/{id}/statistics` — сводка по мыслесети (сумма по слоям). */
     statistics(id: string): Promise<NetworkStats>;
   };

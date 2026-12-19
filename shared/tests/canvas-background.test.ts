@@ -45,9 +45,19 @@ describe('canvas_background: валидация значения', () => {
     }
   });
 
-  it('граничные углы −90/+90/0 допустимы', () => {
-    for (const angle of [CANVAS_BACKGROUND_ANGLE_MIN, 0, CANVAS_BACKGROUND_ANGLE_MAX]) {
+  it('целые углы от −90 до +90 допустимы; дробный угол отклоняется', () => {
+    for (const angle of [CANVAS_BACKGROUND_ANGLE_MIN, 0, CANVAS_BACKGROUND_ANGLE_MAX, 1, -45]) {
       assert.equal(parseCanvasBackgroundValue({ ...VALID, angle }).angle, angle);
+    }
+    for (const angle of [45.5, -0.25]) {
+      assert.throws(
+        () => parseCanvasBackgroundValue({ ...VALID, angle }),
+        (err: unknown) =>
+          typeof err === 'object' &&
+          err !== null &&
+          (err as { code?: unknown }).code === 'VALIDATION_ERROR',
+        `дробный угол ${angle} должен отвергаться`,
+      );
     }
   });
 
@@ -65,6 +75,8 @@ describe('canvas_background: валидация значения', () => {
       { ...VALID, bottom: undefined },
       { ...VALID, angle: -91 },
       { ...VALID, angle: 91 },
+      { ...VALID, angle: 45.5 },
+      { ...VALID, angle: -0.25 },
       { ...VALID, angle: Number.NaN },
       { ...VALID, angle: '45' },
     ];
@@ -93,7 +105,13 @@ describe('canvas_background: разбор сохранённого значен�
   });
 
   it('повреждённое значение — invalid без исключения', () => {
-    for (const raw of ['garbage', { variant: 'color' }, { ...VALID, angle: 500 }, 42]) {
+    for (const raw of [
+      'garbage',
+      { variant: 'color' },
+      { ...VALID, angle: 500 },
+      { ...VALID, angle: 45.5 },
+      42,
+    ]) {
       assert.deepEqual(parseStoredCanvasBackground(raw), { status: 'invalid' });
     }
   });

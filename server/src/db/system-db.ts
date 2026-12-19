@@ -415,6 +415,7 @@ export class SystemDb {
   private readonly stSetNetworkOwner: Database.Statement;
   private readonly stGetPreference: Database.Statement;
   private readonly stUpsertPreference: Database.Statement;
+  private readonly stDeletePreference: Database.Statement;
   private readonly stListPreferences: Database.Statement;
   private readonly stGetUserSetting: Database.Statement;
   private readonly stUpsertUserSetting: Database.Statement;
@@ -556,6 +557,9 @@ export class SystemDb {
     );
     this.stUpsertPreference = db.prepare(
       'INSERT INTO user_preferences (user_id, network_id, key, value, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, network_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+    );
+    this.stDeletePreference = db.prepare(
+      'DELETE FROM user_preferences WHERE user_id = ? AND network_id = ? AND key = ?',
     );
     this.stListPreferences = db.prepare(
       'SELECT key, value, updated_at FROM user_preferences WHERE user_id = ? AND network_id = ? ORDER BY key',
@@ -1353,6 +1357,11 @@ export class SystemDb {
       JSON.stringify(value),
       new Date().toISOString(),
     );
+  }
+
+  /** Delete a user preference; returns whether a row was removed (idempotent). */
+  deleteNetworkPreference(userId: string, networkId: string, key: string): boolean {
+    return this.stDeletePreference.run(userId, networkId, key).changes > 0;
   }
 
   /** List all preferences of a user in a network. */

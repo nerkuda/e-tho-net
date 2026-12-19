@@ -129,6 +129,7 @@ function makeGate(): Gate {
 interface Calls {
   settingWrites: Array<{ key: string; value: unknown }>;
   preferenceWrites: Array<{ key: string; value: unknown }>;
+  preferenceDeletes: Array<{ key: string }>;
   uploads: Array<{ data_base64: string; mime_type: string; meta: unknown }>;
   removes: number;
   setClientLogging: boolean[];
@@ -174,6 +175,7 @@ async function openDialog(
   const calls: Calls = {
     settingWrites: [],
     preferenceWrites: [],
+    preferenceDeletes: [],
     uploads: [],
     removes: 0,
     setClientLogging: [],
@@ -219,6 +221,12 @@ async function openDialog(
           if (server.gateCanvas !== undefined) await server.gateCanvas.promise;
           if (server.failCanvasWrite !== undefined) throw server.failCanvasWrite;
           server.canvasBackground = parseStoredCanvasBackground(value);
+        }
+      },
+      deletePreference: async (_networkId: string, key: string) => {
+        calls.preferenceDeletes.push({ key });
+        if (key === PREF_KEY.CANVAS_BACKGROUND) {
+          server.canvasBackground = { status: 'absent' };
         }
       },
       update: async () => {
@@ -941,9 +949,108 @@ describe('настройки: фон карты мыслей — вариант,
     assert.equal(canvasImageField(backdrop).hidden, true);
   });
 
-  it('«Отмена» во время записи фона ждёт запись и возвращает снимок', async () => {
+  it('ошибка записи фона до «Применить»: «Применить» не фиксирует снимок и оставляет ошибку видимой', async () => {
+    const failure = new Error('Сервер отверг настройку фона.');
+    const { backdrop, calls, server, store } = await openDialog('appearance', {
+      failCanvasWrite: failure,
+    });
+    segmentButton(backdrop, 'Фоновый цвет').click();
+    await flush();
+    assert.equal(footerError(backdrop), failure.message, 'ошибка показана до «Применить»');
+
+    footerButton(backdrop, 'Применить').click();
+    await flush();
+
+    assert.equal(footerError(backdrop), failure.message, 'ошибка остаётся видимой после «Применить»');
+    assert.deepEqual(server.canvasBackground, { status: 'absent' }, 'на сервере значение не сохранилось');
+    assert.equal(store.state.canvasBackground.status, 'ok', 'оптимистичные значения не потеряны');
+    assert.equal(
+      footerButton(backdrop, 'Применить').disabled,
+      false,
+      'снимок не зафиксирован — применять всё ещё есть что',
+    );
+    assert.equal(footerButton(backdrop, 'Применить и закрыть').disabled, false);
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'диалог остался открыт',
+    );
+    assert.equal(calls.preferenceWrites.length, 1, 'лишней записи без смены значения нет');
+  });
+
+  it('ошибка записи фона во время «Применить и закрыть»: ждёт запись, не закрывает диалог, показывает ошибку', async () => {
+    const failure = new Error('Сервер отверг настройку фона.');
     const gate = makeGate();
-    const { backdrop, calls } = await openDialog('appearance', { gateCanvas: gate });
+    const { backdrop, calls, server, store } = await openDialog('appearance', {
+      gateCanvas: gate,
+      failCanvasWrite: failure,
+    });
+    segmentButton(backdrop, 'Фоновый цвет').click();
+    await flush();
+    assert.equal(calls.preferenceWrites.length, 1, 'запись пошла');
+    assert.equal(footerButton(backdrop, 'Применить и закрыть').disabled, false);
+
+    footerButton(backdrop, 'Применить и закрыть').click();
+    await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      '«Применить и закрыть» ждёт завершения записи',
+    );
+
+    gate.release();
+    for (let i = 0; i < 6; i++) await flush();
+
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'после ошибки диалог не закрыт',
+    );
+    assert.equal(footerError(backdrop), failure.message, 'ошибка видна в футере');
+    assert.deepEqual(server.canvasBackground, { status: 'absent' }, 'на сервере значение не сохранилось');
+    assert.equal(store.state.canvasBackground.status, 'ok', 'оптимистичные значения не потеряны');
+    assert.equal(
+      footerButton(backdrop, 'Применить').disabled,
+      false,
+      'снимок не зафиксирован',
+    );
+    assert.equal(footerButton(backdrop, 'Применить и закрыть').disabled, false);
+  });
+
+  it('откат к отсутствующей настройке удаляет ключ (legacy: картинка снова image)', async () => {
+    const { backdrop, calls, server } = await openDialog('appearance', {
+      wallpaper: okWallpaper('AAA', 'h-AAA'),
+    });
+    assert.equal(
+      segmentButton(backdrop, 'Фоновая картинка').getAttribute('aria-pressed'),
+      'true',
+      'legacy: при отсутствии настройки и наличии картинки действует image',
+    );
+    segmentButton(backdrop, 'Без фона').click();
+    await flush();
+    assert.equal(calls.preferenceWrites.length, 1, 'выбор без фона записал явный none');
+    assert.deepEqual(server.canvasBackground, {
+      status: 'ok',
+      value: { variant: 'none', ...CANVAS_FALLBACK },
+    });
+
+    footerButton(backdrop, 'Отмена').click();
+    await flush();
+
+    assert.equal(calls.preferenceDeletes.length, 1, 'откат к absent удаляет ключ, а не пишет значение');
+    assert.equal(calls.preferenceDeletes[0]?.key, PREF_KEY.CANVAS_BACKGROUND);
+    assert.equal(calls.preferenceWrites.length, 1, 'лишней записи при откате нет');
+    assert.deepEqual(server.canvasBackground, { status: 'absent' }, 'настройка снова отсутствует');
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'после отката диалог закрыт',
+    );
+  });
+
+  it('«Отмена» во время записи фона ждёт запись и удаляет ключ (снимок absent)', async () => {
+    const gate = makeGate();
+    const { backdrop, calls, server } = await openDialog('appearance', { gateCanvas: gate });
     segmentButton(backdrop, 'Фоновая картинка').click();
     await flush();
     assert.equal(calls.preferenceWrites.length, 1, 'запись пошла');
@@ -963,12 +1070,11 @@ describe('настройки: фон карты мыслей — вариант,
     );
 
     gate.release();
-    for (let i = 0; i < 4; i++) await flush();
-    assert.equal(calls.preferenceWrites.length, 2, 'после записи откат записал снимок');
-    assert.deepEqual(calls.preferenceWrites[1], {
-      key: PREF_KEY.CANVAS_BACKGROUND,
-      value: { variant: 'none', ...CANVAS_FALLBACK },
-    });
+    for (let i = 0; i < 6; i++) await flush();
+    assert.equal(calls.preferenceWrites.length, 1, 'после записи откат не пишет значение');
+    assert.equal(calls.preferenceDeletes.length, 1, 'после записи откат удалил ключ');
+    assert.equal(calls.preferenceDeletes[0]?.key, PREF_KEY.CANVAS_BACKGROUND);
+    assert.deepEqual(server.canvasBackground, { status: 'absent' });
     assert.equal(
       (globalThis as any).document.body.findAll('dialog-backdrop').length,
       0,

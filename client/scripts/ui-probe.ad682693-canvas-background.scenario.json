@@ -1,6 +1,6 @@
 {
   "name": "ad682693-canvas-background",
-  "description": "Задача ad682693 «Фоновый цвет карты мыслей как вариант оформления фона» (версия 0.17.3; требование на фоновый цвет карты, элемент edc921ab, сценарий ad682693-canvas-background). Стенд: язык сервера ru, сеть A — пробная сеть стенда, сеть B и второй пользователь — из --scenario-seed (ui-probe.ad682693-canvas-background-seed.mjs). Проверяется: по умолчанию фон без картинки и без цвета (сетка, атрибутов фона нет); в разделе «Оформление» сегмент из трёх вариантов, контролы выбранного варианта, цвета верхнего/среднего/нижнего сектора (HEX) и угол −90…+90 (aria-valuetext); сохранение на change (три цвета #ff0000/#00ff00/#0000ff и 45°) уходит в user_preferences ключа canvas_background, мини-превью 16:9 обновляется; на холсте атрибут data-canvas-color='on', градиент linear-gradient в --canvas-color-backdrop, сетка скрыта, background-origin border-box без fixed; растровый ассерт центра плекса даёт средний цвет #00ff00 (центр градиента = центр border-box .canvas) и ≥3 оттенков; зум (Ctrl+Alt+=) и прокрутка зоны детей фон не сдвигают; док редактора «Слева» меняет коробку холста, фон остаётся тем же, центр плекса по-прежнему средний цвет; перезагрузка страницы восстанавливает цвет из серверной настройки; загрузка картинки при активном цвете не переключает холст на картинку; цвет → картинка → цвет → без фона (сетка, файл картинки сохраняется) → цвет (цвета и угол сохраняются) → картинка → «Убрать картинку» (файл удалён, холст без фона, сетка) → цвет; «Отмена» откатывает изменённый цвет к снимку и на сервере; в сети B фон без цвета и у пары нет настройки; возврат в сеть A восстанавливает цвет; второй пользователь в сети A видит фон без цвета (настройка своя у каждого пользователя), возврат к первому пользователю восстанавливает его цвет; при недоступном сервере ошибка записи показывается в закреплённом футере без потери введённых значений, а серверное значение остаётся прежним. Запуск: npm -w @etn/server run build && npm -w @etn/client run build && node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ad682693-canvas-background.scenario.json --scenario-seed client/scripts/ui-probe.ad682693-canvas-background-seed.mjs --server-language ru --out .tmp/ad682693/out",
+  "description": "Задача ad682693 «Фоновый цвет карты мыслей как вариант оформления фона» (версия 0.17.3; требование на фоновый цвет карты, элемент edc921ab, сценарий ad682693-canvas-background). Стенд: язык сервера ru, сеть A — пробная сеть стенда, сеть B и второй пользователь — из --scenario-seed (ui-probe.ad682693-canvas-background-seed.mjs). Проверяется: по умолчанию фон без картинки и без цвета (сетка, атрибутов фона нет); в разделе «Оформление» сегмент из трёх вариантов, контролы выбранного варианта, цвета верхнего/среднего/нижнего сектора (HEX) и угол −90…+90 (aria-valuetext); сохранение на change (три цвета #ff0000/#00ff00/#0000ff и 45°) уходит в user_preferences ключа canvas_background, мини-превью 16:9 обновляется; на холсте атрибут data-canvas-color='on', градиент linear-gradient в --canvas-color-backdrop, сетка скрыта, background-origin border-box без fixed; растровый ассерт центра плекса даёт средний цвет #00ff00 (центр градиента = центр border-box .canvas) и ≥3 оттенков; зум (Ctrl+Alt+=) и прокрутка зоны детей фон не сдвигают; док редактора «Слева» меняет коробку холста, фон остаётся тем же, центр плекса по-прежнему средний цвет; перезагрузка страницы восстанавливает цвет из серверной настройки; загрузка картинки при активном цвете не переключает холст на картинку; цвет → картинка → цвет → без фона (сетка, файл картинки сохраняется) → цвет (цвета и угол сохраняются) → картинка → «Убрать картинку» (файл удалён, холст без фона, сетка) → цвет; «Отмена» откатывает изменённый цвет к снимку и на сервере; в сети B фон без цвета и у пары нет настройки; возврат в сеть A восстанавливает цвет; второй пользователь в сети A видит фон без цвета (настройка своя у каждого пользователя), возврат к первому пользователю восстанавливает его цвет; при недоступном сервере ошибка записи показывается в закреплённом футере без потери введённых значений, а серверное значение остаётся прежним; «Применить и закрыть» после такой ошибки не фиксирует снимок, не закрывает диалог и оставляет ошибку видимой. Запуск: npm -w @etn/server run build && npm -w @etn/client run build && node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ad682693-canvas-background.scenario.json --scenario-seed client/scripts/ui-probe.ad682693-canvas-background-seed.mjs --server-language ru --out .tmp/ad682693/out",
   "timeout": 300000,
   "texts": {
     "userMenuTitle": { "ru": "Меню пользователя", "en": "User menu" },
@@ -805,6 +805,26 @@
         "angle": "45°",
         "previewUpdated": true,
         "stillColorAttr": "on"
+      }
+    },
+    {
+      "name": "apply-close-after-error-click",
+      "probe": "(() => { const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:applyClose}}'); if (btn === undefined) throw new Error('apply-close button not found'); if (btn.disabled) return 'disabled'; btn.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "apply-close-after-error-keeps-dialog-and-error",
+      "timeout": 10000,
+      "waitFor": "(() => { const dialog = document.querySelector('.dialog-backdrop'); const err = (document.querySelector('.settings-error')?.textContent || '').trim(); const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:applyClose}}'); return dialog !== null && err.length > 0 && btn !== undefined && !btn.disabled; })()"
+    },
+    {
+      "name": "apply-close-after-error-probe",
+      "probe": "(() => { const err = (document.querySelector('.settings-error')?.textContent || '').trim(); const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:applyClose}}'); const hexes = [...document.querySelectorAll('.settings-canvas-color .ui-color-hex')]; return { dialogOpen: document.querySelector('.dialog-backdrop') !== null, errorShown: err.length > 0, applyCloseEnabled: btn !== undefined && !btn.disabled, values: hexes.map((h) => h.value) }; })()",
+      "expect": {
+        "dialogOpen": true,
+        "errorShown": true,
+        "applyCloseEnabled": true,
+        "values": ["#ff0000", "#00ff00", "#222222"]
       }
     },
     {

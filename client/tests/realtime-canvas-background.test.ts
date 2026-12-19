@@ -53,7 +53,7 @@ function preferenceEvent(
 }
 
 describe('realtime canvas_background: настройка другого клиента доходит до store', () => {
-  it('валидное значение нормализуется, повреждённое — invalid, чужая сеть/ключ игнорируются', async () => {
+  it('валидное нормализуется, дробный угол/повреждённое — invalid, null — absent, чужая сеть/ключ игнорируются', async () => {
     shimDom();
     (globalThis as any).window.etn = {
       ui: { setState: async () => undefined, getState: async () => null },
@@ -100,6 +100,18 @@ describe('realtime canvas_background: настройка другого клие
     );
     assert.deepEqual(store.state.canvasBackground, { status: 'invalid' });
 
+    // Дробный угол тоже невалиден: сервер принимает только целое −90…+90.
+    applyDerivedRealtime(
+      preferenceEvent('n1', 'canvas_background', {
+        variant: 'color',
+        top: '#f4f6fb',
+        middle: '#e9eef7',
+        bottom: '#dde5f0',
+        angle: 45.5,
+      }) as any,
+    );
+    assert.deepEqual(store.state.canvasBackground, { status: 'invalid' });
+
     // Событие чужой сети не меняет настройку активной.
     applyDerivedRealtime(
       preferenceEvent('n2', 'canvas_background', {
@@ -115,5 +127,9 @@ describe('realtime canvas_background: настройка другого клие
     // Чужой ключ предпочтения не трогает фон карты.
     applyDerivedRealtime(preferenceEvent('n1', 'show_trash', true) as any);
     assert.deepEqual(store.state.canvasBackground, { status: 'invalid' });
+
+    // DELETE предпочтения приходит как value: null — настройки нет (legacy).
+    applyDerivedRealtime(preferenceEvent('n1', 'canvas_background', null) as any);
+    assert.deepEqual(store.state.canvasBackground, { status: 'absent' });
   });
 });

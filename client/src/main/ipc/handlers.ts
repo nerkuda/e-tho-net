@@ -310,6 +310,10 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
     ),
   );
   handlers.set(
+    'networks.deletePreference',
+    bind((id: string, key: string) => requireRest(deps).deletePreference(id, key)),
+  );
+  handlers.set(
     'networks.statistics',
     bind((id: string) => requireRest(deps).networkStatistics(id)),
   );

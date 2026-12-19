@@ -11,8 +11,8 @@
  *     равных цветовых секторов;
  *   • `top`/`middle`/`bottom` — цвета верхнего, среднего и нижнего секторов
  *     (`#rrggbb`); при переключении вариантов сохраняются;
- *   • `angle` — угол наклона секторов в градусах, −90…+90 (0 — горизонтальные
- *     полосы, плюс — по часовой стрелке).
+ *   • `angle` — целый угол наклона секторов в градусах, −90…+90 (0 —
+ *     горизонтальные полосы, плюс — по часовой стрелке; шаг UI-слайдера 1°).
  *
  * Совместимость: отсутствие настройки (`absent`) — legacy-поведение: если у
  * пары есть фоновая картинка, действует `image`, иначе `none`. Повреждённое
@@ -53,7 +53,7 @@ export interface CanvasBackgroundSetting {
   middle: string;
   /** Цвет нижнего сектора, `#rrggbb`. */
   bottom: string;
-  /** Угол наклона секторов, −90…+90, 0 — горизонтальные полосы. */
+  /** Целый угол наклона секторов, −90…+90, 0 — горизонтальные полосы. */
   angle: number;
 }
 
@@ -132,12 +132,12 @@ export function parseCanvasBackgroundValue(
   const angleRaw = rec['angle'];
   if (
     typeof angleRaw !== 'number' ||
-    !Number.isFinite(angleRaw) ||
+    !Number.isInteger(angleRaw) ||
     angleRaw < CANVAS_BACKGROUND_ANGLE_MIN ||
     angleRaw > CANVAS_BACKGROUND_ANGLE_MAX
   ) {
     throw invalid(
-      `canvas_background.angle must be a number from ${CANVAS_BACKGROUND_ANGLE_MIN} to ${CANVAS_BACKGROUND_ANGLE_MAX}.`,
+      `canvas_background.angle must be an integer from ${CANVAS_BACKGROUND_ANGLE_MIN} to ${CANVAS_BACKGROUND_ANGLE_MAX}.`,
       'angle',
       requestId,
     );

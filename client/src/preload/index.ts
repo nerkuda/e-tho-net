@@ -86,6 +86,7 @@ function buildApi(): EtnBridgeApi {
       transferOwnership: (id, userId) => invoke('networks.transferOwnership', id, userId),
       getPreferences: (id) => invoke('networks.getPreferences', id),
       setPreference: (id, key, value) => invoke('networks.setPreference', id, key, value),
+      deletePreference: (id, key) => invoke('networks.deletePreference', id, key),
       statistics: (id) => invoke('networks.statistics', id),
     },
     thoughts: {

@@ -1474,6 +1474,15 @@ export class RestClient {
     );
   }
 
+  /** `DELETE /networks/{id}/preferences/{key}` — удалить ключ предпочтения (идемпотентно). */
+  public async deletePreference(id: string, key: string, opts?: RequestOptions): Promise<void> {
+    await this.request(
+      'DELETE',
+      `/networks/${encodeURIComponent(id)}/preferences/${encodeURIComponent(key)}`,
+      { requestOptions: opts },
+    );
+  }
+
   /**
    * `GET /networks/{id}/statistics` — сводка по мыслесети (задача c69b078d,
    * 0.9.1): числа суммируются по всем слоям сети.

@@ -12,6 +12,7 @@
  *   PATCH  /networks/:networkId/members/:uid          — transfer ownership (owner|admin)
  *   GET    /networks/:networkId/preferences           — list preferences
  *   PUT    /networks/:networkId/preferences/:key      — set a preference (show_inactive)
+ *   DELETE /networks/:networkId/preferences/:key      — delete a preference (idempotent)
  *
  * Membership management is gated by "owner OR admin"; reading network data and
  * setting one's own preferences requires any membership — except a global
@@ -453,6 +454,38 @@ export function createNetworksRoutes(networkService: NetworkService): FastifyPlu
           { meta: { request_id: req.id } },
         );
         sendSuccess(reply, { key, value });
+      },
+    );
+
+    app.delete(
+      '/networks/:networkId/preferences/:key',
+      { preHandler: [app.authPreHandler, requireNetworkMember()] },
+      async (req: FastifyRequest, reply) => {
+        const input = parseRest(RestNetworkPreferenceKey, req);
+        const { network_id: networkId, key } = input;
+        if (!SUPPORTED_PREFERENCE_KEYS.has(key)) {
+          throw new EtnError(
+            'VALIDATION_ERROR',
+            `Unsupported preference key: ${key}`,
+            { field: 'key' },
+            req.id,
+          );
+        }
+        const removed = app.systemDb.deleteNetworkPreference(req.auth!.user.id, networkId, key);
+        // Удаление отсутствующего ключа — идемпотентный no-op: 204 без события.
+        // Фактическое удаление уведомляет устройства пользователя `value: null`
+        // (клиент разбирает null как `absent` — legacy-поведение пары).
+        if (removed) {
+          emitDomainEvent(
+            { systemDb: app.systemDb, pubsub: app.pubsub },
+            networkId,
+            'user-preference.updated',
+            { key, value: null },
+            { user_id: req.auth!.user.id, client_id: req.auth!.clientId },
+            { meta: { request_id: req.id } },
+          );
+        }
+        reply.code(204).send();
       },
     );
   };

@@ -51,6 +51,17 @@ describe(
         headers: { authorization: `Bearer ${authKey}` },
       });
 
+    const del = async (
+      ctx: RestTestContext,
+      key = 'canvas_background',
+      authKey = ctx.adminKey,
+    ) =>
+      ctx.app.inject({
+        method: 'DELETE',
+        url: `/api/v1/networks/${ctx.networkId}/preferences/${key}`,
+        headers: { authorization: `Bearer ${authKey}` },
+      });
+
     it('принимает и нормализует значение, читает обратно и шлёт событие', async () => {
       const ctx = await buildRestContext();
       const events: AnyRealtimeEvent[] = [];
@@ -94,6 +105,8 @@ describe(
           { ...VALID, bottom: 123 },
           { ...VALID, angle: -91 },
           { ...VALID, angle: 91 },
+          { ...VALID, angle: 45.5 },
+          { ...VALID, angle: -0.25 },
           { ...VALID, angle: '45' },
           {},
         ];
@@ -157,6 +170,39 @@ describe(
         assert.equal(res.statusCode, 200, res.body);
         assert.deepEqual(res.json().data, { key: 'show_inactive', value: false });
       } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('DELETE удаляет ключ, идемпотентен, шлёт событие value null и отклоняет чужого', async () => {
+      const ctx = await buildRestContext();
+      const plain = createPlainUser(ctx);
+      const events: AnyRealtimeEvent[] = [];
+      const unsubscribe = ctx.app.pubsub.subscribe(ctx.networkId, (event) => {
+        if (event.type === 'user-preference.updated') {
+          events.push(event as unknown as AnyRealtimeEvent);
+        }
+      });
+      try {
+        assert.equal((await put(ctx, VALID)).statusCode, 200);
+        assert.equal((await del(ctx, 'canvas_background', plain.key)).statusCode, 403);
+        assert.equal((await del(ctx, 'unknown_key')).statusCode, 422);
+
+        const first = await del(ctx);
+        assert.equal(first.statusCode, 204, first.body);
+        const list = await get(ctx);
+        const prefs = list.json().data as Array<{ key: string; value: unknown }>;
+        assert.equal(prefs.find((p) => p.key === 'canvas_background'), undefined);
+        assert.equal(events.length, 2, 'PUT + DELETE');
+        const last = events.at(-1);
+        assert.equal(last?.audience, 'user');
+        assert.deepEqual(last?.data, { key: 'canvas_background', value: null });
+
+        const second = await del(ctx);
+        assert.equal(second.statusCode, 204, 'повторное удаление идемпотентно');
+        assert.equal(events.length, 2, 'повторное удаление без строки не шлёт событие');
+      } finally {
+        unsubscribe();
         await closeRestContext(ctx);
       }
     });

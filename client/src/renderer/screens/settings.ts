@@ -476,6 +476,12 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
    */
   let canvasWrites: Promise<void> = Promise.resolve();
 
+  /**
+   * Ошибка последней записи фона карты: успешная запись её сбрасывает, а
+   * «Применить»/«Применить и закрыть» не фиксируют снимок, пока она есть.
+   */
+  let canvasWriteError: unknown = null;
+
   function trackCanvasWrite(write: Promise<unknown>): void {
     const settled = write.then(
       () => undefined,
@@ -500,10 +506,48 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
   function persistCanvasBackground(setting: CanvasBackgroundSetting): Promise<void> {
     store.update({ canvasBackground: { status: 'ok', value: { ...setting } } });
     const networkId = store.state.networkId;
-    if (networkId === null) return Promise.resolve();
-    const write = canvasWrites.then(() =>
-      etn.networks.setPreference(networkId, PREF_KEY.CANVAS_BACKGROUND, setting),
-    );
+    if (networkId === null) {
+      canvasWriteError = null;
+      return Promise.resolve();
+    }
+    const write = canvasWrites
+      .then(() => etn.networks.setPreference(networkId, PREF_KEY.CANVAS_BACKGROUND, setting))
+      .then(
+        () => {
+          canvasWriteError = null;
+        },
+        (err: unknown) => {
+          canvasWriteError = err;
+          throw err;
+        },
+      );
+    trackCanvasWrite(write);
+    return write;
+  }
+
+  /**
+   * Удалить предпочтение фона карты при откате к отсутствующей настройке:
+   * возвращает паре legacy-поведение (картинка при наличии файла, иначе none).
+   */
+  function clearCanvasBackgroundPreference(): Promise<void> {
+    const networkId = store.state.networkId;
+    if (networkId === null) {
+      store.update({ canvasBackground: { status: 'absent' } });
+      canvasWriteError = null;
+      return Promise.resolve();
+    }
+    const write = canvasWrites
+      .then(() => etn.networks.deletePreference(networkId, PREF_KEY.CANVAS_BACKGROUND))
+      .then(
+        () => {
+          store.update({ canvasBackground: { status: 'absent' } });
+          canvasWriteError = null;
+        },
+        (err: unknown) => {
+          canvasWriteError = err;
+          throw err;
+        },
+      );
     trackCanvasWrite(write);
     return write;
   }
@@ -542,7 +586,10 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
     return { ...view, top: fresh.top, middle: fresh.middle, bottom: fresh.bottom };
   }
 
-  /** Настройка фона карты для отката к снимку (отсутствие — эквивалент). */
+  /**
+   * Настройка фона карты для отката к снимку `ok`/`invalid` (отсутствие
+   * удаляется отдельным DELETE — см. {@link clearCanvasBackgroundPreference}).
+   */
   function snapshotCanvasSetting(): CanvasBackgroundSetting {
     const stored = snapshot.canvasBackground;
     if (stored.status === 'ok') return { ...stored.value };
@@ -689,9 +736,13 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       canvasBackgroundStoredSignature(store.state.canvasBackground) !==
       canvasBackgroundStoredSignature(snapshot.canvasBackground)
     ) {
-      // Отсутствие настройки в снимке восстанавливается эквивалентным
-      // значением (вариант по наличию картинки + дефолтные цвета + 0°).
-      tasks.push(persistCanvasBackground(snapshotCanvasSetting()));
+      // Отсутствие настройки в снимке восстанавливается удалением ключа:
+      // иначе legacy «картинка при отсутствии настройки → image» потерялась бы.
+      tasks.push(
+        snapshot.canvasBackground.status === 'absent'
+          ? clearCanvasBackgroundPreference()
+          : persistCanvasBackground(snapshotCanvasSetting()),
+      );
     }
     if (currentWallpaperSignature() !== wallpaperSignature(snapshot.wallpaper)) {
       if (snapshot.wallpaper.kind === 'none') {
@@ -1745,21 +1796,24 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
 
   async function applyDraft(thenClose: boolean): Promise<void> {
     if (busy) return;
-    if (!hasUnappliedChanges()) {
-      if (thenClose) closeDialog();
-      return;
-    }
     setBusy(true);
-    errorLine.clear();
     try {
-      // Записи тумблеров в полёте: снимок фиксирует их фактический итог, а не
-      // «последнее запрошенное» значение (задача a6ad0143).
+      // Записи тумблеров и фона в полёте: снимок фиксирует их фактический
+      // итог, а не «последнее запрошенное» значение (a6ad0143, ad682693).
       await waitLogsWrites();
+      await waitCanvasWrites();
+      if (canvasWriteError !== null) {
+        // Неуспешная запись фона не становится принятой: снимок не двигаем,
+        // диалог не закрываем, введённые значения и ошибка остаются видимыми.
+        errorLine.show(errText(canvasWriteError));
+        return;
+      }
       if (!hasUnappliedChanges()) {
         // Пока ждали запись, она могла не пройти — применять больше нечего.
         if (thenClose) closeDialog();
         return;
       }
+      errorLine.clear();
       // Черновик разделов уходит на сервер только при реальных правках:
       // мгновенные настройки («Оформление», «Логирование») уже применены, и
       // «Применить» для них — фиксация снимка.
