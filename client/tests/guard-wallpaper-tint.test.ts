@@ -223,6 +223,24 @@ export function gridProblems(css: string): string[] {
       }
     }
   }
+  // Фоновый цвет карты (задача ad682693, 0.17.3): градиент/сплошной цвет
+  // заменяет фон целиком, точечной сетки над ним тоже быть не должно.
+  const color = ruleBodyInCss(css, ":root[data-canvas-color='on'] .canvas");
+  if (color === null) {
+    problems.push("нет правила :root[data-canvas-color='on'] .canvas");
+  } else {
+    const background = backgroundOf(color);
+    if (background === null) {
+      problems.push('фон с цветом: нет объявления background');
+    } else {
+      if (!background.includes('var(--canvas-color-backdrop)')) {
+        problems.push('фон с цветом не показывает --canvas-color-backdrop');
+      }
+      if (background.includes('--canvas-dot') || /radial-gradient/i.test(background)) {
+        problems.push('сетка холста показана поверх фонового цвета (сетка — только без фона)');
+      }
+    }
+  }
   return problems;
 }
 
@@ -257,6 +275,30 @@ describe('сторож: сетка холста — только при отсу
     assert.ok(
       gridProblems(noGrid).some((p) => p.includes('потеряна точечная сетка')),
       'пропавшая сетка обязана краснить',
+    );
+  });
+
+  it('фоновый цвет карты: сетка скрыта, правило читает --canvas-color-backdrop (ad682693)', () => {
+    assert.deepEqual(gridProblems(canvasCss), [], gridProblems(canvasCss).join('\n'));
+    const colorSelector = ":root[data-canvas-color='on'] .canvas";
+    const dotOnColor = canvasCss.replace(
+      'background: var(--canvas-color-backdrop);',
+      'background: radial-gradient(circle, var(--canvas-dot) 1px, transparent 1.4px) 0 0 / 24px 24px,\n    var(--canvas-color-backdrop);',
+    );
+    assert.notEqual(dotOnColor, canvasCss, 'мутация «сетка поверх фонового цвета» не применилась');
+    assert.ok(ruleBodyInCss(dotOnColor, colorSelector) !== null, 'правило цвета читается');
+    assert.ok(
+      gridProblems(dotOnColor).some((p) => p.includes('фонового цвета')),
+      'сетка поверх фонового цвета обязана краснить',
+    );
+    const noColorVar = canvasCss.replace(
+      'background: var(--canvas-color-backdrop);',
+      'background: var(--surface);',
+    );
+    assert.notEqual(noColorVar, canvasCss, 'мутация «переменная фона цвета снята» не применилась');
+    assert.ok(
+      gridProblems(noColorVar).some((p) => p.includes('--canvas-color-backdrop')),
+      'потеря переменной фонового цвета обязана краснить',
     );
   });
 });

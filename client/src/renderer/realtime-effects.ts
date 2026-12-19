@@ -21,7 +21,12 @@
  * Регистрируется как realtime-слушатель в `app.boot` (единственный мост).
  */
 
-import { PREF_KEY, parseStoredCanvasLinkFilter, type AnyRealtimeEvent } from '@etn/shared';
+import {
+  PREF_KEY,
+  parseStoredCanvasBackground,
+  parseStoredCanvasLinkFilter,
+  type AnyRealtimeEvent,
+} from '@etn/shared';
 
 import { resyncAfterLayerSwitch, scheduleRefresh } from './app.js';
 import { invalidateRef } from './canvas/canvas.js';
@@ -124,6 +129,10 @@ export function applyDerivedRealtime(evt: AnyRealtimeEvent): void {
         store.update({ showTrash: evt.data.value !== false });
       } else if (evt.data.key === PREF_KEY.CANVAS_LINK_FILTER) {
         store.update({ canvasLinkFilter: parseStoredCanvasLinkFilter(evt.data.value) });
+      } else if (evt.data.key === PREF_KEY.CANVAS_BACKGROUND) {
+        // Фон карты (0.17.3, задача ad682693): чужой клиент того же
+        // пользователя сменил вариант/цвета/угол — разбираем небросающе.
+        store.update({ canvasBackground: parseStoredCanvasBackground(evt.data.value) });
       }
       break;
 

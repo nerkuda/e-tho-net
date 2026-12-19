@@ -170,6 +170,14 @@ export const PREF_KEY = {
    * (see requirement «Дефолт и хранение фильтра типов связей на карте»).
    */
   CANVAS_LINK_FILTER: 'canvas_link_filter',
+  /**
+   * Вариант оформления фона карты мыслей (задача ad682693, 0.17.3): JSON
+   * `{ variant, top, middle, bottom, angle }` — `none | image | color`, цвета
+   * трёх секторов `#rrggbb` и угол наклона −90…+90. Пара «пользователь × сеть»;
+   * отсутствие настройки — legacy-совместимость (картинка, если она есть).
+   * Формат и валидация — `shared/src/canvas-background.ts`.
+   */
+  CANVAS_BACKGROUND: 'canvas_background',
 } as const satisfies Record<string, string>;
 export type PrefKey = (typeof PREF_KEY)[keyof typeof PREF_KEY];
 

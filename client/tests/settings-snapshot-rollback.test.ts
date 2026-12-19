@@ -21,7 +21,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { USER_SETTING_KEY } from '@etn/shared';
+import {
+  PREF_KEY,
+  USER_SETTING_KEY,
+  parseStoredCanvasBackground,
+  type CanvasBackgroundSetting,
+  type StoredCanvasBackground,
+} from '@etn/shared';
 
 import { ShimElement } from './dom-shim.js';
 import { pressThroughDispatcher } from './key-press.js';
@@ -93,10 +99,16 @@ interface FakeServer {
   serverLogging: boolean;
   admin: boolean;
   wallpaper: WallpaperState;
+  /** Фон карты мыслей (`canvas_background`) активной сети. */
+  canvasBackground: StoredCanvasBackground;
   /** Управляемая запись тумблера сервера: держит ответ до `release` теста. */
   gateServer?: Gate;
   /** Запись тумблера сервера завершается ошибкой. */
   failServerWrite?: boolean;
+  /** Управляемая запись фона карты: держит ответ до `release` теста. */
+  gateCanvas?: Gate;
+  /** Запись фона карты завершается ошибкой сервера. */
+  failCanvasWrite?: Error;
 }
 
 /** Промис, который тест отпускает сам: воспроизводит запись «в полёте». */
@@ -116,6 +128,7 @@ function makeGate(): Gate {
 
 interface Calls {
   settingWrites: Array<{ key: string; value: unknown }>;
+  preferenceWrites: Array<{ key: string; value: unknown }>;
   uploads: Array<{ data_base64: string; mime_type: string; meta: unknown }>;
   removes: number;
   setClientLogging: boolean[];
@@ -155,10 +168,12 @@ async function openDialog(
     serverLogging: false,
     admin: false,
     wallpaper: { status: 'none' },
+    canvasBackground: { status: 'absent' },
     ...initial,
   };
   const calls: Calls = {
     settingWrites: [],
+    preferenceWrites: [],
     uploads: [],
     removes: 0,
     setClientLogging: [],
@@ -198,7 +213,14 @@ async function openDialog(
     meta: { set: async () => undefined, get: async () => null },
     ui: { setState: async () => undefined, setWindowBackground: async () => undefined },
     networks: {
-      setPreference: async () => undefined,
+      setPreference: async (_networkId: string, key: string, value: unknown) => {
+        calls.preferenceWrites.push({ key, value });
+        if (key === PREF_KEY.CANVAS_BACKGROUND) {
+          if (server.gateCanvas !== undefined) await server.gateCanvas.promise;
+          if (server.failCanvasWrite !== undefined) throw server.failCanvasWrite;
+          server.canvasBackground = parseStoredCanvasBackground(value);
+        }
+      },
       update: async () => {
         throw new Error('PATCH сети в этом тесте не ожидается');
       },
@@ -244,6 +266,7 @@ async function openDialog(
     activeView: 'map',
     theme: server.uiMode,
     uiTheme: server.uiTheme,
+    canvasBackground: server.canvasBackground,
   } as any);
 
   // Картинка — модульное состояние рендерера: между сценариями его сбрасываем,
@@ -619,6 +642,337 @@ describe('настройки: снимок и откат мгновенных и
       (globalThis as any).document.body.findAll('dialog-backdrop').length,
       0,
       'ошибка записи не мешает закрыть диалог',
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Фон карты мыслей: вариант оформления, цвета, угол (задача ad682693, 0.17.3)
+// ---------------------------------------------------------------------------
+
+/** Сегменты переключателя вариантов фона карты. */
+function segmentButtons(backdrop: ShimElement): ShimElement[] {
+  const group = section(backdrop).querySelector('.ui-segmented');
+  assert.ok(group !== null, 'сегментный переключатель вариантов на месте');
+  return group!.querySelectorAll('button');
+}
+
+/** Сегмент по подписи. */
+function segmentButton(backdrop: ShimElement, label: string): ShimElement {
+  const btn = segmentButtons(backdrop).find((b) => (b.textContent ?? '').trim() === label);
+  assert.ok(btn !== undefined, `сегмент «${label}» на месте`);
+  return btn!;
+}
+
+/** Поля палитры (три цветовые палитры). */
+function colorPickers(backdrop: ShimElement): ShimElement[] {
+  return section(backdrop)
+    .querySelectorAll('input')
+    .filter((n) => n.type === 'color');
+}
+
+/** HEX-поля цветов (фасад colorField). */
+function colorHexInputs(backdrop: ShimElement): ShimElement[] {
+  return section(backdrop).querySelectorAll('.ui-color-hex');
+}
+
+/** Ползунок угла наклона секторов. */
+function angleSlider(backdrop: ShimElement): ShimElement {
+  const slider = section(backdrop)
+    .querySelectorAll('input')
+    .find((n) => n.type === 'range');
+  assert.ok(slider !== undefined, 'ползунок угла на месте');
+  return slider!;
+}
+
+/** Блок контролов фонового цвета. */
+function canvasColorBlock(backdrop: ShimElement): ShimElement {
+  const block = section(backdrop).querySelector('.settings-canvas-color');
+  assert.ok(block !== null, 'блок фонового цвета на месте');
+  return block!;
+}
+
+/** Мини-превью 16:9 фонового цвета. */
+function canvasColorPreview(backdrop: ShimElement): ShimElement {
+  const preview = section(backdrop).querySelector('.settings-canvas-color-preview');
+  assert.ok(preview !== null, 'мини-превью фона на месте');
+  return preview!;
+}
+
+/** Строка фоновой картинки (обёртка поля с блоком `.settings-wallpaper`). */
+function canvasImageField(backdrop: ShimElement): ShimElement {
+  const field = section(backdrop).querySelector('.settings-canvas-image-field');
+  assert.ok(field !== null, 'строка фоновой картинки на месте');
+  return field!;
+}
+
+/** Текст строки ошибки в футере диалога. */
+function footerError(backdrop: ShimElement): string {
+  return (backdrop.querySelector('.settings-error')?.textContent ?? '').trim();
+}
+
+const CANVAS_FALLBACK = { top: '#f4f6fb', middle: '#e9eef7', bottom: '#dde5f0', angle: 0 };
+
+describe('настройки: фон карты мыслей — вариант, цвета и угол (ad682693)', () => {
+  it('вариант «Фоновый цвет»: сохраняет на change (не на input), HEX нормализуется, превью живое', async () => {
+    const { backdrop, calls, store } = await openDialog('appearance');
+    assert.equal(
+      segmentButton(backdrop, 'Без фона').getAttribute('aria-pressed'),
+      'true',
+      'без настройки и картинки — none',
+    );
+    assert.equal(canvasColorBlock(backdrop).hidden, true);
+    assert.equal(canvasImageField(backdrop).hidden, true);
+
+    segmentButton(backdrop, 'Фоновый цвет').click();
+    await flush();
+
+    assert.equal(canvasColorBlock(backdrop).hidden, false, 'контролы цвета показаны');
+    assert.equal(canvasImageField(backdrop).hidden, true, 'контролы картинки скрыты');
+    assert.deepEqual(calls.preferenceWrites.at(-1), {
+      key: PREF_KEY.CANVAS_BACKGROUND,
+      value: { variant: 'color', ...CANVAS_FALLBACK },
+    });
+    assert.equal(footerButton(backdrop, 'Применить').disabled, false, 'изменение учтено');
+
+    const preview = canvasColorPreview(backdrop);
+    assert.equal(
+      preview.style.background,
+      'linear-gradient(calc(180deg + 0deg), #f4f6fb 16.67%, #e9eef7 50%, #dde5f0 83.33%)',
+    );
+
+    // Потоковое движение палитры — только превью, без записи на сервер.
+    const pickers = colorPickers(backdrop);
+    assert.equal(pickers.length, 3, 'три палитры: верхний/средний/нижний сектор');
+    const writesAfterVariant = calls.preferenceWrites.length;
+    pickers[0]!.value = '#102030';
+    pickers[0]!.fire('input');
+    assert.equal(calls.preferenceWrites.length, writesAfterVariant, 'input палитры не сохраняет');
+    assert.equal(colorHexInputs(backdrop)[0]!.value, '#102030', 'фасад синхронизирует HEX');
+    assert.ok(preview.style.background.includes('#102030 16.67%'), 'живое превью обновилось');
+    assert.equal(
+      (store.state.canvasBackground as any).value.top,
+      '#f4f6fb',
+      'до change в store прежнее значение',
+    );
+
+    pickers[0]!.fire('change');
+    await flush();
+    assert.equal(calls.preferenceWrites.length, writesAfterVariant + 1, 'change сохраняет');
+    assert.deepEqual(calls.preferenceWrites.at(-1), {
+      key: PREF_KEY.CANVAS_BACKGROUND,
+      value: { variant: 'color', ...CANVAS_FALLBACK, top: '#102030' },
+    });
+
+    // HEX: нормализация в нижний регистр и запись на change.
+    const hex = colorHexInputs(backdrop);
+    assert.equal(hex.length, 3, 'три HEX-поля');
+    const writesBeforeHex = calls.preferenceWrites.length;
+    hex[1]!.value = '#AABBCC';
+    hex[1]!.fire('change');
+    await flush();
+    assert.equal(calls.preferenceWrites.length, writesBeforeHex + 1);
+    assert.deepEqual(calls.preferenceWrites.at(-1), {
+      key: PREF_KEY.CANVAS_BACKGROUND,
+      value: { variant: 'color', ...CANVAS_FALLBACK, top: '#102030', middle: '#aabbcc' },
+    });
+
+    // Невалидный HEX фасад откатывает к палитре — лишней записи нет.
+    hex[1]!.value = 'not-a-color';
+    hex[1]!.fire('change');
+    await flush();
+    assert.equal(hex[1]!.value, '#aabbcc', 'HEX возвращён к значению палитры');
+    assert.equal(calls.preferenceWrites.length, writesBeforeHex + 1, 'невалидный HEX не пишется');
+
+    // Ползунок: input — превью и aria-valuetext, change — сохранение.
+    const slider = angleSlider(backdrop);
+    assert.equal(slider.getAttribute('aria-valuetext'), '0°');
+    const writesBeforeAngle = calls.preferenceWrites.length;
+    slider.value = '45';
+    slider.fire('input');
+    assert.equal(calls.preferenceWrites.length, writesBeforeAngle, 'input ползунка не сохраняет');
+    assert.equal(slider.getAttribute('aria-valuetext'), '45°');
+    assert.ok(
+      preview.style.background.startsWith('linear-gradient(calc(180deg + 45deg),'),
+      'живое превью следует углу',
+    );
+    slider.fire('change');
+    await flush();
+    assert.equal(calls.preferenceWrites.length, writesBeforeAngle + 1, 'change сохраняет угол');
+    assert.deepEqual(calls.preferenceWrites.at(-1), {
+      key: PREF_KEY.CANVAS_BACKGROUND,
+      value: {
+        variant: 'color',
+        top: '#102030',
+        middle: '#aabbcc',
+        bottom: '#dde5f0',
+        angle: 45,
+      },
+    });
+
+    // «Применить» фиксирует снимок: «Отмена» больше ничего не пишет.
+    footerButton(backdrop, 'Применить').click();
+    await flush();
+    assert.equal(footerButton(backdrop, 'Применить').disabled, true, 'после применения чисто');
+    const totalWrites = calls.preferenceWrites.length;
+    footerButton(backdrop, 'Отмена').click();
+    await flush();
+    assert.equal(calls.preferenceWrites.length, totalWrites, 'откат к принятому снимку не пишет');
+  });
+
+  it('«Отмена» откатывает вариант, цвета и угол к снимку и записывает прежнее значение', async () => {
+    const initial: CanvasBackgroundSetting = {
+      variant: 'color',
+      top: '#111111',
+      middle: '#222222',
+      bottom: '#333333',
+      angle: -15,
+    };
+    const { backdrop, calls, store } = await openDialog('appearance', {
+      canvasBackground: { status: 'ok', value: initial },
+    });
+    assert.equal(
+      segmentButton(backdrop, 'Фоновый цвет').getAttribute('aria-pressed'),
+      'true',
+    );
+    assert.deepEqual(
+      colorPickers(backdrop).map((p) => p.value),
+      ['#111111', '#222222', '#333333'],
+    );
+    assert.equal(angleSlider(backdrop).value, '-15');
+    assert.ok(
+      canvasColorPreview(backdrop).style.background.startsWith(
+        'linear-gradient(calc(180deg - 15deg),',
+      ),
+    );
+    assert.equal(footerButton(backdrop, 'Применить').disabled, true, 'сразу применять нечего');
+
+    const hex = colorHexInputs(backdrop)[0]!;
+    hex.value = '#010203';
+    hex.fire('change');
+    await flush();
+    assert.equal(calls.preferenceWrites.length, 1);
+    const slider = angleSlider(backdrop);
+    slider.value = '30';
+    slider.fire('change');
+    await flush();
+    assert.equal(calls.preferenceWrites.length, 2);
+    assert.equal(footerButton(backdrop, 'Применить').disabled, false);
+
+    footerButton(backdrop, 'Отмена').click();
+    await flush();
+
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      '«Отмена» закрыла диалог',
+    );
+    assert.deepEqual(calls.preferenceWrites.at(-1), {
+      key: PREF_KEY.CANVAS_BACKGROUND,
+      value: initial,
+    });
+    assert.deepEqual(store.state.canvasBackground, { status: 'ok', value: initial });
+  });
+
+  it('legacy: без настройки при картинке — image; явный none скрывает, но не удаляет файл', async () => {
+    const { backdrop, calls, server } = await openDialog('appearance', {
+      wallpaper: okWallpaper('AAA', 'h-AAA'),
+    });
+    assert.equal(
+      segmentButton(backdrop, 'Фоновая картинка').getAttribute('aria-pressed'),
+      'true',
+      'legacy-совместимость: файл есть — вариант image',
+    );
+    assert.equal(canvasImageField(backdrop).hidden, false, 'контролы картинки показаны');
+    assert.equal(canvasColorBlock(backdrop).hidden, true);
+
+    segmentButton(backdrop, 'Без фона').click();
+    await flush();
+    assert.deepEqual(calls.preferenceWrites.at(-1), {
+      key: PREF_KEY.CANVAS_BACKGROUND,
+      value: { variant: 'none', ...CANVAS_FALLBACK },
+    });
+    assert.equal(canvasImageField(backdrop).hidden, true);
+    assert.equal(calls.removes, 0, 'файл картинки не удаляется');
+    assert.equal(calls.uploads.length, 0, 'лишней загрузки нет');
+    assert.equal(server.wallpaper.status, 'ok', 'на сервере картинка осталась');
+    assert.equal(wallpaperPreview(backdrop).hidden, false, 'превью файла на месте');
+
+    segmentButton(backdrop, 'Фоновая картинка').click();
+    await flush();
+    assert.deepEqual(calls.preferenceWrites.at(-1), {
+      key: PREF_KEY.CANVAS_BACKGROUND,
+      value: { variant: 'image', ...CANVAS_FALLBACK },
+    });
+    assert.equal(canvasImageField(backdrop).hidden, false, 'контролы картинки снова показаны');
+    assert.equal(calls.removes, 0, 'файл не тронут переключением вариантов');
+  });
+
+  it('ошибка сервера — в футер, введённые значения не теряются', async () => {
+    const failure = new Error('Сервер отверг настройку фона.');
+    const { backdrop, calls, store } = await openDialog('appearance', {
+      failCanvasWrite: failure,
+    });
+    segmentButton(backdrop, 'Фоновый цвет').click();
+    await flush();
+
+    assert.equal(calls.preferenceWrites.length, 1);
+    assert.equal(footerError(backdrop), failure.message, 'ошибка показана в футере');
+    assert.equal(store.state.canvasBackground.status, 'ok', 'оптимистичное значение сохранено');
+    assert.equal(
+      (store.state.canvasBackground as any).value.variant,
+      'color',
+      'значения не потеряны',
+    );
+    assert.equal(canvasColorBlock(backdrop).hidden, false, 'контролы цвета не сброшены');
+    assert.equal(footerButton(backdrop, 'Применить').disabled, false);
+  });
+
+  it('повреждённая настройка — фолбэк к none', async () => {
+    const { backdrop } = await openDialog('appearance', {
+      canvasBackground: { status: 'invalid' },
+    });
+    assert.equal(
+      segmentButton(backdrop, 'Без фона').getAttribute('aria-pressed'),
+      'true',
+      'invalid показывается как none',
+    );
+    assert.equal(canvasColorBlock(backdrop).hidden, true);
+    assert.equal(canvasImageField(backdrop).hidden, true);
+  });
+
+  it('«Отмена» во время записи фона ждёт запись и возвращает снимок', async () => {
+    const gate = makeGate();
+    const { backdrop, calls } = await openDialog('appearance', { gateCanvas: gate });
+    segmentButton(backdrop, 'Фоновая картинка').click();
+    await flush();
+    assert.equal(calls.preferenceWrites.length, 1, 'запись пошла');
+    assert.equal(
+      footerButton(backdrop, 'Применить').disabled,
+      false,
+      'выбор учтён сразу, не дожидаясь ответа',
+    );
+
+    footerButton(backdrop, 'Отмена').click();
+    await flush();
+    assert.equal(calls.preferenceWrites.length, 1, 'откат ждёт начатую запись');
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'диалог открыт, пока запись в полёте',
+    );
+
+    gate.release();
+    for (let i = 0; i < 4; i++) await flush();
+    assert.equal(calls.preferenceWrites.length, 2, 'после записи откат записал снимок');
+    assert.deepEqual(calls.preferenceWrites[1], {
+      key: PREF_KEY.CANVAS_BACKGROUND,
+      value: { variant: 'none', ...CANVAS_FALLBACK },
+    });
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'после отката диалог закрыт',
     );
   });
 });

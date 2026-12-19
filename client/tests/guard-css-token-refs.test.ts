@@ -106,6 +106,10 @@ const RUNTIME_TOKENS = new Set([
   // только читает.
   '--canvas-wallpaper-image',
   '--canvas-wallpaper-tint',
+  // canvas/wallpaper.ts — фоновый цвет карты (0.17.3, задача ad682693):
+  // градиент трёх равных секторов или сплошной цвет собирает JS, CSS читает
+  // переменную в правиле `:root[data-canvas-color='on'] .canvas`.
+  '--canvas-color-backdrop',
   // canvas/wallpaper.ts — лёгкий тинт картинки на фоне прочих экранов
   // (этап 2, 80324150): тот же rgba-расчёт, но слабее карты; CSS экранов
   // подмешивает его первым слоем фона.

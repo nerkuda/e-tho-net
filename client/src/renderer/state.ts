@@ -19,6 +19,7 @@ import {
   SELECTION_W_DEFAULT,
   USAGE_W_DEFAULT,
   type CurrentUser,
+  type StoredCanvasBackground,
   type UiModeName,
   type UiThemeName,
   type FocusEdge,
@@ -155,6 +156,14 @@ export interface AppState {
    * фильтра типов связей на карте».
    */
   canvasLinkFilter: LinkTypeFilterInput | null;
+  /**
+   * L3 `canvas_background` preference of the open network (задача ad682693,
+   * 0.17.3): вариант оформления фона карты (`none | image | color`), цвета
+   * трёх секторов и угол наклона. Разобранное состояние: `absent` — настройки
+   * нет (legacy-совместимость: картинка, если она есть, иначе `none`);
+   * `invalid` — повреждённое значение (эффективно `none`); `ok` — значение.
+   */
+  canvasBackground: StoredCanvasBackground;
   /** L4 `cloud_width`, px. */
   cloudWidth: number;
   /** L4 `cloud_gap`, px. */
@@ -307,6 +316,7 @@ const initial: AppState = {
   showInactive: false,
   showTrash: true,
   canvasLinkFilter: null,
+  canvasBackground: { status: 'absent' },
   cloudWidth: CLOUD_WIDTH_DEFAULT,
   cloudGap: CLOUD_GAP_DEFAULT,
   canvasZoom: CANVAS_ZOOM_DEFAULT,
@@ -403,6 +413,7 @@ class Store {
       showInactive: false,
       showTrash: true,
       canvasLinkFilter: null,
+      canvasBackground: { status: 'absent' },
       selection: [],
       selectedLinkId: null,
       editorTarget: null,

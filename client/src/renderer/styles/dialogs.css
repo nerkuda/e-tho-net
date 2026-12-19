@@ -1172,6 +1172,31 @@ button.ui-btn--icon.trash-act {
   display: none;
 }
 
+/* Фон карты мыслей — фоновый цвет (0.17.3, задача ad682693): три сектора,
+ * угол наклона и мини-превью 16:9 с тем же градиентом. Скрытые строки
+ * контролов не занимают места (`.ui-field` задаёт display:flex). */
+.settings-canvas-color {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-canvas-color-preview {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.settings-canvas-image-field[hidden],
+.settings-canvas-image-hint[hidden],
+.settings-canvas-color[hidden] {
+  display: none;
+}
+
 .settings-error {
   /* Строка ошибки в sticky-футере диалога (ошибка add8d09d): видна на любом
    * разделе/вкладке настроек, даже когда содержимое прокручено. */

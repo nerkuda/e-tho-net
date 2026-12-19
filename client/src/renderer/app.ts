@@ -85,7 +85,12 @@ import {
 import { notice } from './lib/notice.js';
 import { logUiEvent } from './lib/ui-log.js';
 import { measureSegment, segmentStart } from './lib/slow-segment.js';
-import { UI_STATE_KEY, PREF_KEY, parseStoredCanvasLinkFilter } from '@etn/shared';
+import {
+  UI_STATE_KEY,
+  PREF_KEY,
+  parseStoredCanvasBackground,
+  parseStoredCanvasLinkFilter,
+} from '@etn/shared';
 import { applyCanvasZoom } from './canvas/canvas-zoom.js';
 import { getCanvasCursor, resetCanvasCursor } from './canvas/kbd-nav.js';
 import { resolveThoughtCopyTarget, screenThoughtSource } from './lib/screen-thought-source.js';
@@ -279,6 +284,10 @@ async function openNetworkBody(
   // fall back to the live `show_on_map` default.
   const canvasLinkFilterPref = prefs.find((p) => p.key === PREF_KEY.CANVAS_LINK_FILTER);
   const canvasLinkFilter = parseStoredCanvasLinkFilter(canvasLinkFilterPref?.value);
+  // Фон карты (задача ad682693, 0.17.3): отсутствие настройки — `absent`,
+  // действует legacy-совместимость (картинка, если она есть, иначе `none`).
+  const canvasBackgroundPref = prefs.find((p) => p.key === PREF_KEY.CANVAS_BACKGROUND);
+  const canvasBackground = parseStoredCanvasBackground(canvasBackgroundPref?.value);
 
   const [
     cloudWidthRaw,
@@ -392,6 +401,7 @@ async function openNetworkBody(
     showInactive,
     showTrash,
     canvasLinkFilter,
+    canvasBackground,
     cloudWidth: parseCloudWidth(cloudWidthRaw),
     cloudGap: parseCloudGap(cloudGapRaw),
     canvasZoom: parseCanvasZoom(canvasZoomRaw),

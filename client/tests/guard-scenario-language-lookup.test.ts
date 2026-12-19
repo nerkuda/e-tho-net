@@ -163,6 +163,8 @@ const LANGUAGE_CLEAN_SCENARIOS = [
   'ui-probe.network-stats-diary.scenario.json',
   // Ошибка e75e66c8 (0.17.3): точечное обновление шапки и строк свойств.
   'ui-probe.e75e66c8-editor-update-inplace.scenario.json',
+  // Задача ad682693 (0.17.3): фоновый цвет карты мыслей.
+  'ui-probe.ad682693-canvas-background.scenario.json',
 ];
 
 const CYR = /[А-Яа-яЁё]/;

@@ -28,7 +28,10 @@
  * модалки) остаются непрозрачными тематическими.
  */
 
+import type { CanvasBackgroundSetting } from '@etn/shared';
+
 import type { WallpaperState } from '../../main/ipc/contract.js';
+import { canvasBackgroundCss, resolveCanvasBackdrop } from '../lib/canvas-background.js';
 import {
   parseCssColor,
   relativeLuminance,
@@ -60,6 +63,18 @@ export const WALLPAPER_TINT_VAR = '--canvas-wallpaper-tint';
  * своего фона (см. styles/screens/*.css). Без картинки переменная снята.
  */
 export const WALLPAPER_SCREEN_TINT_VAR = '--wallpaper-screen-tint';
+
+/**
+ * Атрибут корня документа, включающий цветовой фон карты (задача ad682693,
+ * 0.17.3): линейный градиент трёх равных секторов или сплошной цвет из
+ * `--canvas-color-backdrop`. Взаимоисключающий с {@link WALLPAPER_ATTR}: в
+ * цветовом варианте картинка скрыта (файл при этом остаётся у пары), а её
+ * тинт экранов не действует.
+ */
+export const CANVAS_COLOR_ATTR = 'data-canvas-color';
+
+/** CSS-переменная с градиентом/сплошным цветом фона карты. */
+export const CANVAS_COLOR_BACKDROP_VAR = '--canvas-color-backdrop';
 
 /**
  * Минимальная поверхность корня, которой пользуется применение подложки. В
@@ -100,6 +115,10 @@ export function applyWallpaperState(
   state: WallpaperState,
   base: WallpaperBase,
 ): void {
+  // Состояния взаимоисключающие: картинка (или её отсутствие) всегда снимает
+  // цветовой фон карты.
+  root.style.removeProperty(CANVAS_COLOR_BACKDROP_VAR);
+  root.removeAttribute(CANVAS_COLOR_ATTR);
   if (state.status !== 'ok') {
     root.style.removeProperty(WALLPAPER_IMAGE_VAR);
     root.style.removeProperty(WALLPAPER_TINT_VAR);
@@ -139,6 +158,29 @@ export function applyWallpaperState(
     );
   }
   root.setAttribute(WALLPAPER_ATTR, 'on');
+}
+
+/**
+ * Применить цветовой фон карты (задача ad682693, 0.17.3): снимает подложку
+ * картинки и её тинт (включая лёгкий тинт прочих экранов — в цветовом
+ * варианте экраны не тонируются), ставит переменную с градиентом/сплошным
+ * цветом и атрибут `data-canvas-color`. `null` — снять цветовой фон.
+ */
+export function applyCanvasColorState(
+  root: WallpaperRootTarget,
+  setting: CanvasBackgroundSetting | null,
+): void {
+  root.style.removeProperty(WALLPAPER_IMAGE_VAR);
+  root.style.removeProperty(WALLPAPER_TINT_VAR);
+  root.style.removeProperty(WALLPAPER_SCREEN_TINT_VAR);
+  root.removeAttribute(WALLPAPER_ATTR);
+  if (setting === null) {
+    root.style.removeProperty(CANVAS_COLOR_BACKDROP_VAR);
+    root.removeAttribute(CANVAS_COLOR_ATTR);
+    return;
+  }
+  root.style.setProperty(CANVAS_COLOR_BACKDROP_VAR, canvasBackgroundCss(setting));
+  root.setAttribute(CANVAS_COLOR_ATTR, 'on');
 }
 
 /**
@@ -184,13 +226,27 @@ export function refreshWallpaperBackdrop(): void {
   const read = readWallpaperBase((name) => (styles === null ? '' : styles.getPropertyValue(name)));
   const base: WallpaperBase = { ...read, tint: layerTintSource() };
   const state = getWallpaperState();
+  const stored = store.state.canvasBackground;
+  // Эффективный вид холста (задача ad682693): цвет, картинка или штатный фон
+  // темы. Вариант `image` без файла и повреждённая настройка дают `none`;
+  // отсутствие настройки — legacy (картинка, если есть, иначе `none`).
+  const mode = resolveCanvasBackdrop(stored, state.status === 'ok');
+  const colorSetting = mode === 'color' && stored.status === 'ok' ? stored.value : null;
   const key =
-    state.status === 'ok'
-      ? `ok|${state.content_hash}|${base.color ?? ''}|${String(base.in_layer)}|${base.tint ?? ''}`
-      : 'none';
+    mode === 'image' && state.status === 'ok'
+      ? `image|${state.content_hash}|${base.color ?? ''}|${String(base.in_layer)}|${base.tint ?? ''}`
+      : colorSetting !== null
+        ? `color|${colorSetting.top.toLowerCase()}|${colorSetting.middle.toLowerCase()}|${colorSetting.bottom.toLowerCase()}|${String(colorSetting.angle)}`
+        : 'none';
   if (key === lastAppliedKey) return;
   lastAppliedKey = key;
-  applyWallpaperState(root, state, base);
+  if (colorSetting !== null) {
+    applyCanvasColorState(root, colorSetting);
+  } else if (mode === 'image' && state.status === 'ok') {
+    applyWallpaperState(root, state, base);
+  } else {
+    applyWallpaperState(root, { status: 'none' }, base);
+  }
 }
 
 /**

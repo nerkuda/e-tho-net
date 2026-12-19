@@ -30,7 +30,7 @@ import type {
   UserPreferenceEntry,
 } from '@etn/shared';
 
-import { EtnError, PREF_KEY, validateTypeRoles } from '@etn/shared';
+import { EtnError, PREF_KEY, parseCanvasBackgroundValue, validateTypeRoles } from '@etn/shared';
 
 import type { NetworkService } from '../domain/network-service.js';
 import {
@@ -52,6 +52,7 @@ const SUPPORTED_PREFERENCE_KEYS = new Set<string>([
   PREF_KEY.SHOW_INACTIVE,
   PREF_KEY.SHOW_TRASH,
   PREF_KEY.CANVAS_LINK_FILTER,
+  PREF_KEY.CANVAS_BACKGROUND,
 ]);
 
 /** Build the public member DTO from a joined row. */
@@ -434,18 +435,24 @@ export function createNetworksRoutes(networkService: NetworkService): FastifyPlu
           );
         }
         const body = (req.body ?? {}) as { value?: unknown };
-        app.systemDb.setNetworkPreference(req.auth!.user.id, networkId, key, body.value);
+        // Фон карты (0.17.3, задача ad682693): значение валидируется до записи
+        // (422), в БД, событие и ответ уходит нормализованный объект.
+        const value =
+          key === PREF_KEY.CANVAS_BACKGROUND
+            ? parseCanvasBackgroundValue(body.value, req.id)
+            : body.value;
+        app.systemDb.setNetworkPreference(req.auth!.user.id, networkId, key, value);
         // Real-time (E3, 11-settings-and-state.md §4.4): private per-user
         // settings — audience is derived as 'user' from the event catalogue.
         emitDomainEvent(
           { systemDb: app.systemDb, pubsub: app.pubsub },
           networkId,
           'user-preference.updated',
-          { key, value: body.value },
+          { key, value },
           { user_id: req.auth!.user.id, client_id: req.auth!.clientId },
           { meta: { request_id: req.id } },
         );
-        sendSuccess(reply, { key, value: body.value });
+        sendSuccess(reply, { key, value });
       },
     );
   };

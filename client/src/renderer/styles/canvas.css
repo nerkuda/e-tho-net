@@ -70,15 +70,27 @@
     var(--layer-bg, var(--user-canvas-bg, var(--bg)));
 }
 
+/* Фоновый цвет карты (задача ad682693, 0.17.3): градиент трёх равных секторов
+ * (или сплошной цвет, если выбранные цвета равны) из `--canvas-color-backdrop`
+ * заполняет border-box холста. Центр градиента совпадает с центром плекса
+ * (минус док редактора), поэтому при переносе/скрытии редактора фон
+ * пересчитывается без JS; панорамирование и зум карты фон не двигают. Сетка
+ * скрыта так же, как у картинки: правило заменяет фон целиком. */
+:root[data-canvas-color='on'] .canvas {
+  background: var(--canvas-color-backdrop);
+}
+
 /* Подложка считается от ВИДИМОЙ коробки, а не от content-box (ошибка
  * a6cb4910, решение 265c3214 сохраняется). Свободная область плекса — padding
  * `.canvas`; при исходном `background-origin: padding-box` cover пересчитывался
  * бы при каждом открытии/закрытии панели выделения и перетаскивании её
  * ресайзера. `border-box` оставляет фон ровно на месте видимой коробки; сама
- * панель его перекрывает. Правило идёт ПОСЛЕ `background:`-shorthand обоих
- * состояний: shorthand сбрасывает `background-origin` в padding-box. */
+ * панель его перекрывает. Правило идёт ПОСЛЕ `background:`-shorthand всех
+ * состояний (основа, картинка, фоновый цвет): shorthand сбрасывает
+ * `background-origin` в padding-box. */
 .canvas,
-:root[data-canvas-wallpaper='on'] .canvas {
+:root[data-canvas-wallpaper='on'] .canvas,
+:root[data-canvas-color='on'] .canvas {
   background-origin: border-box;
 }
 
@@ -298,7 +310,9 @@ body.resizing-h {
  * `translate`), поэтому плашка обнимает надпись, а не весь холст. Без картинки
  * блок ниже не действует — вид канвы тематический, как раньше. */
 :root[data-canvas-wallpaper='on'] .zone-empty,
-:root[data-canvas-wallpaper='on'] .canvas-empty {
+:root[data-canvas-wallpaper='on'] .canvas-empty,
+:root[data-canvas-color='on'] .zone-empty,
+:root[data-canvas-color='on'] .canvas-empty {
   position: absolute;
   inset: 50% auto auto 50%;
   transform: translate(-50%, -50%);
@@ -324,13 +338,17 @@ body.resizing-h {
  * цвета, плашка их не перекрашивает. Отступы состояний внутри плашки лишние —
  * плашка уже даёт их сама. */
 :root[data-canvas-wallpaper='on'] .zone-empty *:not(.ui-btn):not(.ui-btn *),
-:root[data-canvas-wallpaper='on'] .canvas-empty *:not(.ui-btn):not(.ui-btn *) {
+:root[data-canvas-wallpaper='on'] .canvas-empty *:not(.ui-btn):not(.ui-btn *),
+:root[data-canvas-color='on'] .zone-empty *:not(.ui-btn):not(.ui-btn *),
+:root[data-canvas-color='on'] .canvas-empty *:not(.ui-btn):not(.ui-btn *) {
   color: inherit;
   text-shadow: none;
 }
 
 :root[data-canvas-wallpaper='on'] .zone-empty > .ui-state-loading,
-:root[data-canvas-wallpaper='on'] .zone-empty > .ui-state-error {
+:root[data-canvas-wallpaper='on'] .zone-empty > .ui-state-error,
+:root[data-canvas-color='on'] .zone-empty > .ui-state-loading,
+:root[data-canvas-color='on'] .zone-empty > .ui-state-error {
   padding: 0;
 }
 
@@ -369,6 +387,18 @@ body.resizing-h {
  * (`--surface` + тонкая рамка), а цвет текста остаётся инлайновым — он уже
  * подобран под `--surface` темы, поэтому контраст возвращается к штатному. */
 :root[data-canvas-wallpaper='on'] .zone-count {
+  background: var(--surface);
+  box-shadow:
+    0 1px 2px var(--shadow-xs-c),
+    0 0 0 1px var(--border);
+}
+
+/* Тот же непрозрачный тематический счётчик поверх фонового цвета карты
+ * (задача ad682693, 0.17.3): градиент/цвет за спиной так же меняется по
+ * секторам, как и картинка, — полупрозрачная плашка теряла номер. Правило
+ * отдельное (не список селекторов), чтобы не ломать проверки сторожа
+ * `guard-canvas-overlay-layers` по точной форме правила картинки. */
+:root[data-canvas-color='on'] .zone-count {
   background: var(--surface);
   box-shadow:
     0 1px 2px var(--shadow-xs-c),

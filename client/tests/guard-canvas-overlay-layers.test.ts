@@ -273,6 +273,67 @@ function overlayProblems(css: string): string[] {
   if (!css.includes(":root[data-canvas-wallpaper='on'] .canvas-empty")) {
     problems.push('пустое состояние холста не покрыто правилом плашки');
   }
+  problems.push(...canvasColorOverlayProblems(css));
+  return problems;
+}
+
+/**
+ * Нарушения слоёв наложения в состоянии «фоновый цвет карты» (задача
+ * ad682693, 0.17.3): цветовой градиент/сплошной цвет — такая же пёстрая
+ * подложка, как картинка, поэтому счётчик зоны получает непрозрачную
+ * тематическую плашку, а подписи канвы — тот же «тихий информер» 85 %/92 %.
+ */
+function canvasColorOverlayProblems(css: string): string[] {
+  const problems: string[] = [];
+  const count = ruleBody(css, ":root[data-canvas-color='on'] .zone-count");
+  if (count === null) {
+    problems.push('нет правила счётчика при фоновом цвете');
+  } else {
+    const background = declaration(count, 'background');
+    if (background !== 'var(--surface)') {
+      problems.push(`плашка счётчика при фоновом цвете: ${background ?? '(нет)'}`);
+    }
+  }
+  const label = ruleBody(css, ":root[data-canvas-color='on'] .zone-empty");
+  if (label === null) {
+    problems.push('нет правила плашки подписи при фоновом цвете');
+  } else {
+    const background = declaration(label, 'background');
+    if (background !== LABEL_PLATE_BACKGROUND) {
+      problems.push(`плашка подписи при фоновом цвете: ${background ?? '(нет)'}`);
+    }
+    const color = declaration(label, 'color');
+    if (color !== LABEL_TEXT_COLOR) {
+      problems.push(`цвет текста подписи при фоновом цвете: ${color ?? '(нет)'}`);
+    }
+    if (declaration(label, 'position') !== 'absolute') {
+      problems.push(
+        `подпись на фоновом цвете не сжата до содержимого: ${declaration(label, 'position')}`,
+      );
+    }
+    if (declaration(label, 'text-shadow') !== null) {
+      problems.push('у плашки подписи на фоновом цвете остался text-shadow');
+    }
+  }
+  const inherit = ruleBody(
+    css,
+    ":root[data-canvas-color='on'] .zone-empty *:not(.ui-btn):not(.ui-btn *)",
+  );
+  if (inherit === null) {
+    problems.push('вложенные состояния подписи не наследуют цвет плашки при фоновом цвете');
+  } else {
+    if (declaration(inherit, 'color') !== 'inherit') {
+      problems.push(
+        `цвет вложенного состояния подписи при фоновом цвете: ${declaration(inherit, 'color')}`,
+      );
+    }
+    if (declaration(inherit, 'text-shadow') !== 'none') {
+      problems.push('у вложенного состояния подписи при фоновом цвете остался text-shadow');
+    }
+  }
+  if (!/:root\[data-canvas-color='on'\] \.canvas-empty\s*\{/.test(css)) {
+    problems.push('пустое состояние холста не покрыто правилом плашки при фоновом цвете');
+  }
   return problems;
 }
 
@@ -344,6 +405,38 @@ describe('сторож: счётчики и подписи канвы повер
     assert.ok(
       canvasCss.includes(":root[data-canvas-wallpaper='on'] .canvas-empty"),
       'пустое состояние холста обязано читаться на картинке так же',
+    );
+  });
+
+  it('фоновый цвет карты: счётчик и подписи защищены теми же правилами (ad682693)', () => {
+    assert.deepEqual(canvasColorOverlayProblems(canvasCss), [], 'рабочий файл обязан быть чистым');
+    // Подпись потеряла селектор фонового цвета — правило плашки не действует.
+    const missingLabel = canvasCss.replace(":root[data-canvas-color='on'] .zone-empty,\n", '');
+    assert.notEqual(missingLabel, canvasCss, 'мутация «селектор подписи цвета снят» не применилась');
+    assert.ok(
+      canvasColorOverlayProblems(missingLabel).some((p) => p.includes('нет правила плашки подписи')),
+      'потеря селектора плашки при фоновом цвете обязана краснить',
+    );
+    // Пустое состояние холста потеряло селектор фонового цвета.
+    const missingEmpty = canvasCss.replace(
+      ",\n:root[data-canvas-color='on'] .canvas-empty",
+      '',
+    );
+    assert.notEqual(missingEmpty, canvasCss, 'мутация «селектор .canvas-empty снят» не применилась');
+    assert.ok(
+      canvasColorOverlayProblems(missingEmpty).some((p) => p.includes('пустое состояние холста')),
+      'потеря .canvas-empty при фоновом цвете обязана краснить',
+    );
+    // Полупрозрачная плашка счётчика над цветовым фоном.
+    const staleCount = mutateFirstDeclaration(
+      canvasCss,
+      ":root[data-canvas-color='on'] .zone-count {",
+      'background',
+      'color-mix(in srgb, var(--surface) 78%, transparent)',
+    );
+    assert.ok(
+      canvasColorOverlayProblems(staleCount).some((p) => p.includes('плашка счётчика')),
+      'полупрозрачная плашка счётчика при фоновом цвете обязана краснить',
     );
   });
 
@@ -888,7 +981,9 @@ describe('сторож: смена режима перекрашивает те�
     const surfaceText = String(rootStyle.getPropertyValue('--surface') ?? '');
     const layerBg = String(rootStyle.getPropertyValue('--layer-bg') ?? '').trim();
     const bgText = layerBg !== '' ? layerBg : String(rootStyle.getPropertyValue('--bg') ?? '');
-    const wallpaper = doc.documentElement.getAttribute('data-canvas-wallpaper') === 'on';
+    const wallpaper =
+      doc.documentElement.getAttribute('data-canvas-wallpaper') === 'on' ||
+      doc.documentElement.getAttribute('data-canvas-color') === 'on';
     const surface = parseCssColor(surfaceText);
     const background = parseCssColor(bgText);
     if (surface === null || background === null) {
@@ -985,6 +1080,41 @@ describe('сторож: смена режима перекрашивает те�
       'возврат в светлую тему — прежний цвет цифр',
     );
     assert.deepEqual(counterColorProblems(), []);
+    dispose();
+    mountHost = null;
+  });
+
+  it('фоновый цвет карты считается той же непрозрачной плашкой, что и картинка (ad682693)', async () => {
+    const dispose = await mount('current', 'light');
+    const doc = (globalThis as any).document;
+    doc.documentElement.setAttribute('data-canvas-color', 'on');
+    store.update({
+      canvasBackground: {
+        status: 'ok',
+        value: {
+          variant: 'color',
+          top: '#112233',
+          middle: '#445566',
+          bottom: '#778899',
+          angle: 0,
+        },
+      },
+    });
+    await settle(2);
+    assert.deepEqual(
+      counterColorProblems(),
+      [],
+      'при фоновом цвете цифры счётчика считаются от непрозрачной --surface',
+    );
+
+    doc.documentElement.removeAttribute('data-canvas-color');
+    doc.documentElement.setAttribute('data-canvas-wallpaper', 'on');
+    store.update({});
+    await settle(2);
+    assert.deepEqual(counterColorProblems(), [], 'переключение на картинку сохраняет плашку');
+    doc.documentElement.removeAttribute('data-canvas-wallpaper');
+    doc.documentElement.removeAttribute('data-canvas-color');
+    store.update({ canvasBackground: { status: 'absent' } });
     dispose();
     mountHost = null;
   });

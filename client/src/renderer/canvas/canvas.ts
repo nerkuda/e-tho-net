@@ -94,7 +94,7 @@ import {
   layerLabelView,
 } from '../lib/layer-colors.js';
 import { subscribeWallpaper } from '../lib/wallpaper-state.js';
-import { WALLPAPER_ATTR } from './wallpaper.js';
+import { CANVAS_COLOR_ATTR, WALLPAPER_ATTR } from './wallpaper.js';
 import { logUiEvent } from '../lib/ui-log.js';
 import { store } from '../state.js';
 import {
@@ -2326,7 +2326,11 @@ function zoneChromeKey(): string {
   const layerBg = rootStyle.getPropertyValue('--layer-bg').trim();
   const background = layerBg !== '' ? layerBg : rootStyle.getPropertyValue('--bg').trim();
   const wallpaper = document.documentElement.getAttribute?.(WALLPAPER_ATTR) ?? '';
-  return `${s.uiTheme}|${s.theme}|${s.currentLayer?.id ?? ''}|${wallpaper}|${background}`;
+  // Фоновый цвет карты (задача ad682693): плашка счётчика над ним тоже
+  // непрозрачная `--surface`, как у картинки, — смена атрибута обязана
+  // перекрасить цифры немедленно.
+  const canvasColor = document.documentElement.getAttribute?.(CANVAS_COLOR_ATTR) ?? '';
+  return `${s.uiTheme}|${s.theme}|${s.currentLayer?.id ?? ''}|${wallpaper}|${canvasColor}|${background}`;
 }
 
 /**
@@ -2360,9 +2364,13 @@ function positionZoneIndicators(): void {
   const surface = rootStyle.getPropertyValue('--surface').trim();
   const layerBg = rootStyle.getPropertyValue('--layer-bg').trim();
   const themeBg = layerBg !== '' ? layerBg : rootStyle.getPropertyValue('--bg').trim();
-  // DOM-заглушки тестов могут не иметь getAttribute — состояние картинки тогда
-  // считается выключенным (плашка в основе); рабочая ветка с картинкой — ниже.
-  const wallpaperOn = document.documentElement.getAttribute?.('data-canvas-wallpaper') === 'on';
+  // DOM-заглушки тестов могут не иметь getAttribute — состояние подложки тогда
+  // считается выключенным (плашка в основе); рабочая ветка с картинкой или
+  // фоновым цветом карты — ниже. Фоновый цвет даёт ту же непрозрачную плашку
+  // `--surface`, что и картинка, поэтому цвет цифр считается от неё.
+  const wallpaperOn =
+    document.documentElement.getAttribute?.(WALLPAPER_ATTR) === 'on' ||
+    document.documentElement.getAttribute?.(CANVAS_COLOR_ATTR) === 'on';
   const color = zoneCountTextColor(surface, themeBg, wallpaperOn);
   for (const dir of ZONE_DIRS) {
     const el = zoneCountEls[dir];

@@ -26,10 +26,11 @@
  * - **Клиент** — язык приложения и `cloud_width` / `cloud_gap` (L4 `ui_state`),
  *   ограниченные системными константами.
  * - **Оформление** — тема интерфейса, режим (значения из профиля с
- *   офлайн-кэшем) и фоновая картинка карты. Контролы применяются сразу
- *   (ИСКЛЮЧЕНИЕ из draft-модели), но входят в «есть непринятые изменения»:
- *   «Применить» фиксирует их в снимке, «Отмена» откатывает к снимку (задача
- *   a6ad0143).
+ *   офлайн-кэшем) и фон карты мыслей: вариант оформления (без фона /
+ *   картинка / цвет; задача ad682693), фоновая картинка и цвета с углом
+ *   секторов. Контролы применяются сразу (ИСКЛЮЧЕНИЕ из draft-модели), но
+ *   входят в «есть непринятые изменения»: «Применить» фиксирует их в снимке,
+ *   «Отмена» откатывает к снимку (задача a6ad0143).
  * - **Логирование** — client/server diagnostic journals (task 92b89e6f,
  *   08-ui-spec.md §9.7): immediate-effect toggles and file actions, built in
  *   `settings-logs.ts`; deliberately outside the draft/«Применить» model.
@@ -37,6 +38,8 @@
 
 import { renderMarkdown } from '@etn/markdown';
 import {
+  CANVAS_BACKGROUND_ANGLE_MAX,
+  CANVAS_BACKGROUND_ANGLE_MIN,
   CLIENT_META_KEY,
   CLOUD_GAP_MAX,
   CLOUD_GAP_MIN,
@@ -46,6 +49,9 @@ import {
   EtnError,
   PREF_KEY,
   UI_STATE_KEY,
+  type CanvasBackgroundSetting,
+  type CanvasBackgroundVariant,
+  type StoredCanvasBackground,
 } from '@etn/shared';
 
 import { scheduleRefresh, requireNetworkId } from '../app.js';
@@ -78,6 +84,15 @@ import type { LogsSectionState } from './settings-logs.js';
 import { buildLogsSection } from './settings-logs.js';
 import { scheduleStructuresRefresh } from './structures/structures.js';
 import { uiButton } from '../lib/ui/button.js';
+import { colorField } from '../lib/ui/color-field.js';
+import { segmentedControl } from '../lib/ui/segmented.js';
+import { uiSlider } from '../lib/ui/slider.js';
+import {
+  canvasBackgroundCss,
+  canvasBackgroundSettingView,
+  canvasBackgroundSignature,
+  readThemeCanvasSectorDefaults,
+} from '../lib/canvas-background.js';
 import { fieldInput, fieldRow, fieldSelect, type FieldLengthHintOptions } from '../lib/ui/field.js';
 import { checkboxRow, radioRow, choiceGroup } from '../lib/ui/choice-row.js';
 import {
@@ -439,16 +454,103 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       };
 
   /**
-   * Снимок «принятых» мгновенных настроек: тема, режим, картинка активной сети
-   * и тумблеры журналирования. Берётся при открытии диалога и обновляется
-   * каждым «Применить»; «Отмена» и «Не сохранять» возвращают состояние к нему.
+   * Снимок «принятых» мгновенных настроек: тема, режим, картинка активной сети,
+   * фон карты (вариант оформления, цвета и угол; задача ad682693) и тумблеры
+   * журналирования. Берётся при открытии диалога и обновляется каждым
+   * «Применить»; «Отмена» и «Не сохранять» возвращают состояние к нему.
    */
   interface SettingsSnapshot {
     theme: typeof store.state.uiTheme;
     mode: typeof store.state.theme;
     wallpaper: WallpaperSnapshot;
+    canvasBackground: StoredCanvasBackground;
     clientLogging: boolean | null;
     serverLogging: boolean | null;
+  }
+
+  /**
+   * Фон карты — очередь записей на сервер (задача ad682693, 0.17.3): каждое
+   * изменение уходит последовательно, чтобы быстрые правки слайдера/цвета не
+   * переставляли итоговое значение на сервере, а «Отмена» дожидалась хвоста
+   * перед откатом.
+   */
+  let canvasWrites: Promise<void> = Promise.resolve();
+
+  function trackCanvasWrite(write: Promise<unknown>): void {
+    const settled = write.then(
+      () => undefined,
+      () => undefined,
+    );
+    canvasWrites = Promise.all([canvasWrites, settled]).then(() => undefined);
+  }
+
+  async function waitCanvasWrites(): Promise<void> {
+    for (;;) {
+      const tail = canvasWrites;
+      await tail;
+      if (tail === canvasWrites) return;
+    }
+  }
+
+  /**
+   * Оптимистично применить настройку фона карты (store → холст и превью сразу)
+   * и записать её в `canvas_background` активной сети. Без открытой сети —
+   * только локальное состояние (контролы в этом случае недоступны).
+   */
+  function persistCanvasBackground(setting: CanvasBackgroundSetting): Promise<void> {
+    store.update({ canvasBackground: { status: 'ok', value: { ...setting } } });
+    const networkId = store.state.networkId;
+    if (networkId === null) return Promise.resolve();
+    const write = canvasWrites.then(() =>
+      etn.networks.setPreference(networkId, PREF_KEY.CANVAS_BACKGROUND, setting),
+    );
+    trackCanvasWrite(write);
+    return write;
+  }
+
+  /**
+   * Нормализованные цвета темы на момент открытия диалога: база для
+   * нормализации отсутствия/повреждения настройки фона карты при откате
+   * («снимок» без настройки эквивалентен variant image/none + дефолтные
+   * цвета темы).
+   */
+  const dialogCanvasDefaults = readThemeCanvasSectorDefaults();
+
+  /** Копия разобранного предпочтения фона карты для снимка. */
+  function cloneCanvasBackground(stored: StoredCanvasBackground): StoredCanvasBackground {
+    return stored.status === 'ok'
+      ? { status: 'ok', value: { ...stored.value } }
+      : { ...stored };
+  }
+
+  /** Подпись сохранённого/разобранного значения фона карты для dirty-сравнения. */
+  function canvasBackgroundStoredSignature(stored: StoredCanvasBackground): string {
+    if (stored.status === 'absent') return 'absent';
+    if (stored.status === 'invalid') return 'invalid';
+    return canvasBackgroundSignature(stored.value);
+  }
+
+  /** Текущая настройка фона карты для показа в разделе «Оформление». */
+  function displayCanvasBackgroundSetting(): CanvasBackgroundSetting {
+    const stored = store.state.canvasBackground;
+    if (stored.status === 'ok') return { ...stored.value };
+    const hasWallpaper = getWallpaperState().status === 'ok';
+    const view = canvasBackgroundSettingView(stored, hasWallpaper, dialogCanvasDefaults);
+    // Дефолты первого включения — живые цвета текущей темы; зафиксированные
+    // при открытии — фолбэк, если тема ещё не прочитана.
+    const fresh = readThemeCanvasSectorDefaults();
+    return { ...view, top: fresh.top, middle: fresh.middle, bottom: fresh.bottom };
+  }
+
+  /** Настройка фона карты для отката к снимку (отсутствие — эквивалент). */
+  function snapshotCanvasSetting(): CanvasBackgroundSetting {
+    const stored = snapshot.canvasBackground;
+    if (stored.status === 'ok') return { ...stored.value };
+    return canvasBackgroundSettingView(
+      stored,
+      snapshot.wallpaper.kind === 'ok',
+      dialogCanvasDefaults,
+    );
   }
 
   /** Снимок картинки из состояния главного процесса. */
@@ -480,6 +582,7 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       theme: store.state.uiTheme,
       mode: store.state.theme,
       wallpaper: wallpaperSnapshotOf(getWallpaperState()),
+      canvasBackground: cloneCanvasBackground(store.state.canvasBackground),
       clientLogging: logState.client,
       serverLogging: logState.server,
     };
@@ -501,6 +604,12 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
     if (store.state.uiTheme !== snapshot.theme) return true;
     if (store.state.theme !== snapshot.mode) return true;
     if (currentWallpaperSignature() !== wallpaperSignature(snapshot.wallpaper)) return true;
+    if (
+      canvasBackgroundStoredSignature(store.state.canvasBackground) !==
+      canvasBackgroundStoredSignature(snapshot.canvasBackground)
+    ) {
+      return true;
+    }
     if (
       snapshot.clientLogging !== null &&
       logState.client !== null &&
@@ -572,9 +681,18 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
    */
   async function rollbackImmediate(): Promise<void> {
     await waitLogsWrites();
+    await waitCanvasWrites();
     const tasks: Array<Promise<unknown>> = [];
     if (snapshot.theme !== store.state.uiTheme) tasks.push(changeUiTheme(snapshot.theme));
     if (snapshot.mode !== store.state.theme) tasks.push(changeUiMode(snapshot.mode));
+    if (
+      canvasBackgroundStoredSignature(store.state.canvasBackground) !==
+      canvasBackgroundStoredSignature(snapshot.canvasBackground)
+    ) {
+      // Отсутствие настройки в снимке восстанавливается эквивалентным
+      // значением (вариант по наличию картинки + дефолтные цвета + 0°).
+      tasks.push(persistCanvasBackground(snapshotCanvasSetting()));
+    }
     if (currentWallpaperSignature() !== wallpaperSignature(snapshot.wallpaper)) {
       if (snapshot.wallpaper.kind === 'none') {
         tasks.push(removeWallpaper());
@@ -1110,9 +1228,10 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
 
   /**
    * Раздел «Оформление» (задача a6ad0143; элемент edc921ab, требование
-   * 219d030c, задача 0e4a52cd): тема интерфейса, режим и фоновая картинка
-   * карты. Вынесен из «Клиента» в самостоятельный раздел верхнего уровня,
-   * поэтому собственного заголовка внутри не повторяет.
+   * 219d030c, задача 0e4a52cd): тема интерфейса, режим, фон карты мыслей
+   * (вариант оформления, задача ad682693) и фоновая картинка карты. Вынесен
+   * из «Клиента» в самостоятельный раздел верхнего уровня, поэтому
+   * собственного заголовка внутри не повторяет.
    *
    * Контролы применяются и сохраняются СРАЗУ (исключение из draft-модели), но
    * входят в признак «есть непринятые изменения»: «Применить» фиксирует их в
@@ -1186,6 +1305,63 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
     }
     refreshUiThemeHints();
 
+    // Фон карты мыслей (0.17.3, задача ad682693): вариант оформления —
+    // «без фона / фоновая картинка / фоновый цвет». Показываются контролы
+    // выбранного варианта, остальные скрыты (в DOM остаются). Сохранение —
+    // на `change` (не на потоковый `input`): движение палитры или ползунка
+    // обновляет только мини-превью 16:9 с тем же градиентом.
+    const displayedCanvas = displayCanvasBackgroundSetting();
+    const variantControl = segmentedControl({
+      items: [
+        { id: 'none', label: t('settings.canvasBackground.none') },
+        { id: 'image', label: t('settings.canvasBackground.image') },
+        { id: 'color', label: t('settings.canvasBackground.color') },
+      ],
+      activeId: displayedCanvas.variant,
+      ariaLabel: t('settings.canvasBackground'),
+      onChange: (id) => {
+        commitCanvas({ ...controlsCanvasSetting(), variant: id as CanvasBackgroundVariant });
+      },
+    });
+    // Поля цвета — фасад `colorField` (палитра + HEX): фасад сам обновляет
+    // HEX при движении палитры и нормализует HEX на `change`; нам остаётся
+    // живое превью на `input` палитры и сохранение на завершающих событиях.
+    const topColor = colorField({ value: displayedCanvas.top, withHex: true });
+    const middleColor = colorField({ value: displayedCanvas.middle, withHex: true });
+    const bottomColor = colorField({ value: displayedCanvas.bottom, withHex: true });
+    for (const color of [topColor, middleColor, bottomColor]) {
+      color.picker.addEventListener('input', () => syncCanvasPreview());
+      color.picker.addEventListener('change', () => commitCanvas(controlsCanvasSetting()));
+      color.hex?.addEventListener('change', () => commitCanvas(controlsCanvasSetting()));
+    }
+    const angleSlider = uiSlider({
+      min: CANVAS_BACKGROUND_ANGLE_MIN,
+      max: CANVAS_BACKGROUND_ANGLE_MAX,
+      step: 1,
+      value: displayedCanvas.angle,
+      ariaLabel: t('settings.canvasBackground.angle'),
+      formatValue: (value) => `${value}°`,
+      onInput: () => syncCanvasPreview(),
+      onChange: () => commitCanvas(controlsCanvasSetting()),
+    });
+    const colorPreview = div('settings-canvas-color-preview');
+    colorPreview.setAttribute('role', 'img');
+    colorPreview.setAttribute('aria-label', t('settings.canvasBackground.previewAlt'));
+
+    function controlsCanvasSetting(): CanvasBackgroundSetting {
+      return {
+        variant: variantControl.activeId() as CanvasBackgroundVariant,
+        top: topColor.value(),
+        middle: middleColor.value(),
+        bottom: bottomColor.value(),
+        angle: angleSlider.value(),
+      };
+    }
+
+    function syncCanvasPreview(): void {
+      colorPreview.style.background = canvasBackgroundCss(controlsCanvasSetting());
+    }
+
     // «Фоновая картинка карты» (0.16.1, задача 80324150, элемент edc921ab):
     // «Загрузить…» → мини-превью 16:9 → «Убрать картинку». Как тема и
     // «Логирование» — ИСКЛЮЧЕНИЕ из draft-модели: картинка живёт на сервере и
@@ -1194,7 +1370,7 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
     let wallpaperBusy = false;
     const wallpaperPreview = el('img', 'settings-wallpaper-preview');
     wallpaperPreview.alt = t('settings.wallpaperPreviewAlt');
-    const wallpaperHintNote = el('p', 'muted');
+    const wallpaperHintNote = el('p', 'muted settings-canvas-image-hint');
     const wallpaperUploadBtn = uiButton({
       label: t('settings.wallpaperUpload'),
       role: 'secondary',
@@ -1209,6 +1385,57 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
     });
     const wallpaperBlock = div('settings-wallpaper');
     wallpaperBlock.append(wallpaperUploadBtn, wallpaperPreview, wallpaperRemoveBtn);
+    const wallpaperField = fieldRow({
+      label: t('settings.wallpaper'),
+      control: wallpaperBlock,
+      class: 'settings-canvas-image-field',
+    });
+
+    const colorBlock = div('settings-canvas-color');
+    colorBlock.append(
+      fieldRow({ label: t('settings.canvasBackground.top'), control: topColor.root }),
+      fieldRow({ label: t('settings.canvasBackground.middle'), control: middleColor.root }),
+      fieldRow({ label: t('settings.canvasBackground.bottom'), control: bottomColor.root }),
+      fieldRow({ label: t('settings.canvasBackground.angle'), control: angleSlider.root }),
+      colorPreview,
+    );
+
+    /** Показать контролы выбранного варианта фона карты; остальные скрыть. */
+    function refreshCanvasVisibility(setting: CanvasBackgroundSetting): void {
+      const variant = setting.variant;
+      wallpaperField.hidden = variant !== 'image';
+      wallpaperHintNote.hidden = variant !== 'image';
+      colorBlock.hidden = variant !== 'color';
+      if (variant === 'color') colorPreview.style.background = canvasBackgroundCss(setting);
+    }
+
+    /**
+     * Сохранить настройку фона карты: применить к контролам/превью сразу
+     * (оптимистично — store обновит и холст), записать на сервер; ошибка
+     * сервера — в закреплённый футер, введённые значения не теряются.
+     */
+    function commitCanvas(next: CanvasBackgroundSetting): void {
+      errorLine.clear();
+      refreshCanvasVisibility(next);
+      if (
+        canvasBackgroundSignature(next) ===
+        canvasBackgroundSignature(displayCanvasBackgroundSetting())
+      ) {
+        refreshApplyButtons();
+        return;
+      }
+      const write = persistCanvasBackground(next);
+      refreshApplyButtons();
+      void write.then(
+        () => {
+          refreshApplyButtons();
+        },
+        (err) => {
+          errorLine.show(errText(err));
+          refreshApplyButtons();
+        },
+      );
+    }
 
     function refreshWallpaperBlock(): void {
       const state = getWallpaperState();
@@ -1227,8 +1454,24 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
         : t('settings.wallpaperHintNoNetwork');
       refreshApplyButtons();
     }
-    refreshWallpaperSection = refreshWallpaperBlock;
-    refreshWallpaperBlock();
+
+    /**
+     * Обновить раздел по живому состоянию картинки: превью/кнопки и, пока
+     * настройка фона не задана или повреждена, эффективный вариант (legacy
+     * `image` при картинке, иначе `none`) — отложенное чтение картинки при
+     * открытии диалога обновляет и сегмент. Введённые цвета/угол не трогаем.
+     */
+    function refreshWallpaperAndCanvas(): void {
+      refreshWallpaperBlock();
+      if (store.state.canvasBackground.status !== 'ok') {
+        const view = displayCanvasBackgroundSetting();
+        variantControl.setActive(view.variant);
+        refreshCanvasVisibility(view);
+      }
+    }
+    refreshCanvasVisibility(displayedCanvas);
+    refreshWallpaperSection = refreshWallpaperAndCanvas;
+    refreshWallpaperAndCanvas();
 
     /** Выбор файла → подготовка (даунскейл/meta) → PUT → немедленное превью. */
     async function pickWallpaper(): Promise<void> {
@@ -1291,8 +1534,14 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       unknownThemeNote,
       deferredNote,
       fieldRow({ label: t('settings.uiMode'), control: modeGroup }),
-      fieldRow({ label: t('settings.wallpaper'), control: wallpaperBlock }),
+      fieldRow({
+        label: t('settings.canvasBackground'),
+        control: variantControl.root,
+        class: 'settings-canvas-variant-field',
+      }),
+      wallpaperField,
       wallpaperHintNote,
+      colorBlock,
     );
     return root;
   }
