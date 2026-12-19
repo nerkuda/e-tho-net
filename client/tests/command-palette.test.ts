@@ -819,6 +819,63 @@ describe('command-palette: диалог на каркасе lib/dialog', () => {
     assert.equal(rows[1]?.getAttribute('aria-selected'), 'true', 'текущая — вторая строка');
   });
 
+  it('смена запроса сбрасывает выделение на первую строку нового порядка (ошибка 4e0ba723)', () => {
+    // Точное сочетание — у «Жирного» (идёт раньше по названию), частичное — у
+    // «Настроек»: на частичном запросе обе строки в списке, вторая — текущая;
+    // полный запрос меняет порядок, и прежняя строка остаётся в выборке —
+    // текущей обязана стать первая строка нового порядка, а не прежняя.
+    defineActions([
+      {
+        id: 'probe.exactChord',
+        titleKey: 'comment.cmd.bold',
+        scopeTitleKey: 'action.scope.global',
+        scope: GLOBAL_ACTION_SCOPE,
+        class: 'navigation',
+        defaultChords: ['Ctrl+Alt+Shift+T'],
+      },
+      {
+        id: 'probe.partialChord',
+        titleKey: 'userMenu.settings',
+        scopeTitleKey: 'action.scope.global',
+        scope: GLOBAL_ACTION_SCOPE,
+        class: 'navigation',
+        defaultChords: ['Ctrl+Alt+Shift+K'],
+      },
+    ]);
+    openCommandPalette({ platform: '', execute: () => true });
+    const backdrop = paletteBackdrop();
+    const input = searchOf(backdrop);
+
+    typeQuery(input, 'ctrl+alt');
+    assert.deepEqual(
+      rowsOf(backdrop).map((row) => row.getAttribute('data-key')),
+      ['action:probe.exactChord', 'action:probe.partialChord'],
+      'частичный запрос находит оба сочетания, первым — «Жирный»',
+    );
+
+    pressInSearch(input, 'ArrowDown');
+    const before = rowsOf(backdrop).find((row) => row.getAttribute('aria-selected') === 'true');
+    assert.equal(
+      before?.getAttribute('data-key'),
+      'action:probe.partialChord',
+      'выделение ушло на вторую строку',
+    );
+
+    typeQuery(input, 'Ctrl+Alt+Shift+T');
+    const rows = rowsOf(backdrop);
+    assert.deepEqual(
+      rows.map((row) => row.getAttribute('data-key')),
+      ['action:probe.exactChord', 'action:probe.partialChord'],
+      'точное сочетание ранжируется выше частичного',
+    );
+    const selected = rows.find((row) => row.getAttribute('aria-selected') === 'true');
+    assert.equal(
+      selected?.getAttribute('data-key'),
+      'action:probe.exactChord',
+      'текущая — первая строка нового порядка, прежняя строка не удерживает выделение',
+    );
+  });
+
   it('двойной клик по строке исполняет команду (ошибка 8c7d5990)', () => {
     const executed: string[] = [];
     openCommandPalette({

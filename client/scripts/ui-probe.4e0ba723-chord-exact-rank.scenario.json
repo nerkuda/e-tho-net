@@ -1,6 +1,6 @@
 {
   "name": "4e0ba723-chord-exact-rank",
-  "description": "GUI-проба ошибки 4e0ba723: в палитре команд области комментария точное сочетание ранжируется выше частичного. Ввод полного Ctrl+Alt+Shift+T («Вставить трансклюзию мысли…») выделяет строку comment.insertThoughtTransclusion, а не comment.insertThoughtLink (Ctrl+Alt+Shift+K, совпадает частями из-за буквы t в ctrl). Частичный поиск «ctrl+alt» по-прежнему находит оба сочетания. Сценарий языко-независимый: id действий и сочетания, без локализованных литералов.",
+  "description": "GUI-проба ошибки 4e0ba723: в палитре команд области комментария точное сочетание ранжируется выше частичного. Ввод полного Ctrl+Alt+Shift+T («Вставить трансклюзию мысли…») выделяет строку comment.insertThoughtTransclusion, а не comment.insertThoughtLink (Ctrl+Alt+Shift+K, совпадает частями из-за буквы t в ctrl); Enter на точной строке открывает выбор мысли переклички (диалог с .add-candidates), а не исполняет editor.toggleActive. Частичный поиск «ctrl+alt» по-прежнему находит оба сочетания. Сценарий языко-независимый: id действий и сочетания, без локализованных литералов.",
   "timeout": 240000,
   "steps": [
     {
@@ -135,6 +135,30 @@
         "transclusion": true,
         "link": true
       }
+    },
+    {
+      "name": "exact-chord-query-restored",
+      "eval": {
+        "expression": "(() => { const input = document.querySelector('.command-palette-search'); if (input === null) throw new Error('нет поля поиска палитры'); input.value = 'Ctrl+Alt+Shift+T'; input.dispatchEvent(new Event('input', { bubbles: true })); return input.value; })()"
+      }
+    },
+    {
+      "name": "exact-chord-selected-again",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search')?.value === 'Ctrl+Alt+Shift+T' && document.querySelector('[data-key=\"action:comment.insertThoughtTransclusion\"][aria-selected=\"true\"]') !== null"
+    },
+    {
+      "name": "exact-chord-focus",
+      "click": ".command-palette-search"
+    },
+    {
+      "name": "run-exact-chord-enter",
+      "key": "Enter"
+    },
+    {
+      "name": "transclusion-picker-opened",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.command-palette-search') === null && document.querySelector('.dialog-backdrop .add-candidates') !== null"
     }
   ]
 }
