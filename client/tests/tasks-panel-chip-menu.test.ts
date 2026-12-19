@@ -393,6 +393,10 @@ function errorToasts(): string[] {
 interface Harness {
   host: ShimElement;
   state: ServerState;
+  /** Эхо-токены собственных записей панели (наблюдение забывания, 2faeff9d). */
+  echoedTokens(): string[];
+  /** Токены собственных операций панели (наблюдение забывания, 2faeff9d). */
+  ownTokens(): string[];
   refresh(): ShimElement;
   row(key?: string): ShimElement;
   chipDate(): string | null;
@@ -425,7 +429,9 @@ async function setup(
   store.update({ networkId: NET, showInactive: true } as any);
   const { resetEventRouter } = await import('../src/renderer/lib/live/event-router.js');
   resetEventRouter();
-  const { mountTaskList } = await import('../src/renderer/lib/ui/task-list.js');
+  const { mountTaskList, __testing: taskListTesting } = await import(
+    '../src/renderer/lib/ui/task-list.js'
+  );
   const { __testing } = await import('../src/renderer/editor/date-chip-menu.js');
 
   const host = new ShimElement('div');
@@ -471,6 +477,12 @@ async function setup(
   return {
     host,
     state,
+    echoedTokens(): string[] {
+      return [...(taskListTesting.echoedOwnVersions.get(handle) ?? [])].sort();
+    },
+    ownTokens(): string[] {
+      return [...(taskListTesting.ownOpTokens.get(handle) ?? [])].sort();
+    },
     refresh(): ShimElement {
       const button = (handle.headActions() as unknown as ShimElement[]).find((node) =>
         node.classList.contains('ui-task-panel-refresh'),
@@ -736,6 +748,29 @@ describe('панель задач: перенос date-чипа в строке 
         true,
         'после второго end чужое событие красит строку',
       );
+    } finally {
+      h.destroy();
+    }
+  });
+
+  it('серия begin/end снимает эхо-токены ≤ итоговой ревизии (2faeff9d)', async () => {
+    const h = await setup();
+    try {
+      // Серия нахлёста одной записи: эхо ревизий 2 и 3 приходит, пока запись в полёте.
+      beginTaskOwnWrite('c1');
+      beginTaskOwnWrite('c1');
+      await emitCommentUpdated(h.state, 'c1', 2);
+      await emitCommentUpdated(h.state, 'c1', 3);
+      endTaskOwnWrite('c1', { ok: true, version: 3 });
+      endTaskOwnWrite('c1', { ok: true, version: 3 });
+      await h.settle();
+      assert.deepEqual(h.echoedTokens(), [], 'эхо-токены ревизий ≤ итоговой сняты');
+
+      // Следующий отклик сервера с младшей версией той же записи не принимает
+      // устаревший эхо-токен за свой: токен операции ставится заново.
+      endTaskOwnWrite('c1', { ok: true, version: 2 });
+      await h.settle();
+      assert.deepEqual(h.ownTokens(), ['c1:2'], 'младшая ревизия получила свежий токен операции');
     } finally {
       h.destroy();
     }

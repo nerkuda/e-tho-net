@@ -396,6 +396,15 @@ export function forgetEchoedOwnVersions(
 }
 
 /**
+ * Test-only доступ к наборам токенов смонтированной панели: регресс-проверка
+ * вызова `forgetEchoedOwnVersions` в end-обработчике (ошибка 2faeff9d).
+ */
+export const __testing = {
+  echoedOwnVersions: new WeakMap<TaskListHandle, Set<string>>(),
+  ownOpTokens: new WeakMap<TaskListHandle, Set<string>>(),
+};
+
+/**
  * Смонтировать единую панель списка задач. Компонента ведёт загрузку, операции,
  * устаревание, realtime и кэш субъектов; экран задаёт только источник, вид и
  * переходы.
@@ -2469,7 +2478,7 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
 
   if (options.autoLoad !== false) void startInitialLoad();
 
-  return {
+  const handle: TaskListHandle = {
     refresh(): void {
       if (!settingsLoaded) {
         void startInitialLoad();
@@ -2532,4 +2541,7 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
       panel.setCurrentRow(token, options);
     },
   };
+  __testing.echoedOwnVersions.set(handle, echoedOwnVersions);
+  __testing.ownOpTokens.set(handle, ownOpTokens);
+  return handle;
 }
