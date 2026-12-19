@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import ts from 'typescript';
 
 import {
   DEFAULT_STEP_TIMEOUT,
@@ -762,15 +763,42 @@ test('substituteVarsInString: {{имя}} подставляется, {{text:…}
   assert.equal(substituteVarsInString('probe-{{networkId}}', resolve), 'probe-abc-123');
   // Пробелы вокруг имени и несколько токенов в одной строке.
   assert.equal(substituteVarsInString('{{ probe }} / {{networkId}}', resolve), 'me / abc-123');
-  // Словарь ожиданий {{text:…}} пропускается; неизвестное имя остаётся как есть.
-  assert.equal(substituteVarsInString('{{text:apply}}', resolve), '{{text:apply}}');
-  assert.equal(substituteVarsInString('{{missing}}', resolve), '{{missing}}');
-  assert.equal(substituteVarsInString('plain', resolve), 'plain');
+  // Словарь ожиданий {{text:…}} НЕ передаётся в resolveVar: ключ словаря — не
+  // переменная прогона, и вызов резолвера для него был бы ошибкой (замечание
+  // проверки к 5eea6e62: тест обязан краснеть, если skip снять).
+  const strictResolve = (key: string): string | undefined => {
+    if (key.startsWith('text:')) {
+      throw new Error(`resolveVar не должен вызываться для ключа словаря «${key}»`);
+    }
+    return Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : undefined;
+  };
+  assert.equal(substituteVarsInString('{{text:apply}}', strictResolve), '{{text:apply}}');
+  assert.equal(substituteVarsInString('{{missing}}', strictResolve), '{{missing}}');
+  assert.equal(substituteVarsInString('plain', strictResolve), 'plain');
 });
+
+/** Regex-литералы в исходнике JS/TS, содержащие `{{` (в том числе `\{\{`). */
+function regexLiteralsWithBraces(src: string): string[] {
+  const sf = ts.createSourceFile('script.mjs', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const found: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (node.kind === ts.SyntaxKind.RegularExpressionLiteral) {
+      const text = node.getText(sf);
+      const normalized = text.replace(/\\\{/g, '{');
+      if (normalized.includes('{{')) found.push(text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
 
 test('substituteVarsInString: единая реализация у раннера и стенда (нет копий regex)', () => {
   // Сторож на расхождение (задача 5eea6e62): оба скрипта импортируют общую
-  // подстановку из модуля сценария и не держат собственного regex `{{…}}`.
+  // подстановку из модуля сценария и не держат ЛЮБОГО regex-литерала с `{{`
+  // (ни `/\{\{…/`, ни `/{{…/` — замечание проверки: подстрочная сверка
+  // пропускала локальные формы). Разбор — через парсер TypeScript, чтобы
+  // строки и комментарии с `{{…}}` не давали ложных срабатываний.
   const scripts = path.resolve(import.meta.dirname, '..', 'scripts');
   for (const file of ['ui-probe.mjs', 'ui-probe-stand.mjs']) {
     const src = readFileSync(path.join(scripts, file), 'utf8');
@@ -779,10 +807,10 @@ test('substituteVarsInString: единая реализация у раннер�
       /import\s*\{[^}]*\bsubstituteVarsInString\b[^}]*\}\s*from\s*'\.\/ui-probe-scenario\.mjs'/,
       `${file}: нет импорта substituteVarsInString`,
     );
-    assert.equal(
-      src.includes('\\{\\{([^{}]+)\\}\\}'),
-      false,
-      `${file}: локальная копия regex подстановки — используй ui-probe-scenario.mjs`,
+    assert.deepEqual(
+      regexLiteralsWithBraces(src),
+      [],
+      `${file}: локальный regex-литерал с {{ — используй substituteVarsInString из ui-probe-scenario.mjs`,
     );
   }
 });
