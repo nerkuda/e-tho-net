@@ -16,10 +16,9 @@
  */
 
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { after, describe, it } from 'node:test';
+import { describe, it } from 'node:test';
 import { promisify } from 'node:util';
 import { Writable } from 'node:stream';
 import pino from 'pino';
@@ -43,15 +42,10 @@ import {
   toolText,
 } from './mcp-helpers.js';
 
-/** Temp dirs created by this suite — removed in `after`. */
-const tempDirs: string[] = [];
-after(() => {
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
-});
-
-function tempDir(): string {
-  const dir = mkdtempSync(path.join(tmpdir(), 'etnx-dest-'));
-  tempDirs.push(dir);
+/** Каталог экспорта сервера (`<dataDir>/exports`) — граница записи 7fe66e8e. */
+function exportDirOf(ctx: { dataDir: string }): string {
+  const dir = path.join(ctx.dataDir, 'exports');
+  mkdirSync(dir, { recursive: true });
   return dir;
 }
 
@@ -110,7 +104,7 @@ describe(
             link: { direction: 'parent', target_thought_id: ctx.homeId },
           });
 
-          const dir = tempDir();
+          const dir = exportDirOf(ctx);
           const target = path.join(dir, 'slice.etnx');
 
           const res = await callOp(handle.client, 'export.subgraph', {
@@ -169,7 +163,7 @@ describe(
           });
           assert.equal(att.isError, undefined, toolText(att));
 
-          const dir = tempDir();
+          const dir = exportDirOf(ctx);
           const defTarget = path.join(dir, 'default.etnx');
           const defRes = await callOp(handle.client, 'export.subgraph', {
             network_id: ctx.networkId,
@@ -228,7 +222,7 @@ describe(
             ids.push(created.id);
           }
 
-          const dir = tempDir();
+          const dir = exportDirOf(ctx);
           const target = path.join(dir, 'big.etnx');
           const res = await callOp(handle.client, 'export.subgraph', {
             network_id: ctx.networkId,
@@ -270,7 +264,7 @@ describe(
             title: 'Корень сбоя записи',
             link: { direction: 'parent', target_thought_id: ctx.homeId },
           });
-          const dir = tempDir();
+          const dir = exportDirOf(ctx);
           // Имя длиннее предела файловой системы: каталог существует, путь
           // абсолютный, файла нет — проверки `destination` проходят, отказ
           // приходит из самой записи (ENOENT/ENAMETOOLONG от ОС).
@@ -386,7 +380,7 @@ describe(
           assert.match(toolText(rel), /VALIDATION_ERROR/);
 
           // Отсутствующий каталог → VALIDATION_ERROR.
-          const dir = tempDir();
+          const dir = exportDirOf(ctx);
           const missingDir = path.join(dir, 'nope', 'slice.etnx');
           const noDir = await callOp(handle.client, 'export.subgraph', {
             ...base,

@@ -169,6 +169,13 @@ const BOUNDARY_FILE_POINTS: Readonly<
     function: 'readImportSource',
     required: 'resolveStoredAttachmentPathInside',
   },
+  // Запись `destination.etnx_file` в MCP-экспорте (ошибка 7fe66e8e, 0.17.3):
+  // граница каталога экспорта `<dataDir>/exports` через тот же помощник.
+  'export-service.ts:resolveBoundedEtnxTargetPath': {
+    file: 'domain/export-service.ts',
+    function: 'resolveBoundedEtnxTargetPath',
+    required: 'resolveStoredAttachmentPathInside',
+  },
 };
 
 /** Снимок реестра вызывающих на момент введения сторожа (только растёт). */
@@ -196,6 +203,7 @@ const BOUNDARY_FILE_POINTS_LINE = [
   'export-service.ts:joinWithinDir',
   'publication-export-service.ts:storedAttachmentPath',
   'import-service-mcp.ts:readImportSource',
+  'export-service.ts:resolveBoundedEtnxTargetPath',
 ];
 
 /**

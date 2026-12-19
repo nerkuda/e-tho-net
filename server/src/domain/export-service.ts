@@ -14,6 +14,12 @@
  * MVP note: PDF generation requires a renderer (`puppeteer`); until that lands,
  * `startExportJob` fails PDF requests with a clear validation error while
  * `html` works fully (the HTML is also printable to PDF by the user).
+ *
+ * Граница записи `.etnx` по `destination.etnx_file` (ошибка 7fe66e8e, ревизия
+ * 0.17.3): файл пишется только в реальный путь внутри каталога экспорта
+ * сервера `<dataDir>/exports`; внешний путь — лишь при явно включённой
+ * `ETN_ALLOW_EXTERNAL_EXPORT_PATHS` (по умолчанию выключена, та же семантика,
+ * что у импорта `etnx_file`).
  */
 
 import { randomUUID } from 'node:crypto';
@@ -21,6 +27,8 @@ import {
   createReadStream,
   createWriteStream,
   existsSync,
+  lstatSync,
+  mkdirSync,
   readFileSync,
   statSync,
   unlinkSync,
@@ -335,10 +343,30 @@ export interface EtnxExportCounts {
 
 /** Куда MCP `export.subgraph` пишет `.etnx` (симметрично `import.subgraph.source`). */
 export interface EtnxFileDestination {
-  /** Абсолютный путь на ФС сервера. */
+  /** Абсолютный путь на ФС сервера (при выключенной настройке — внутри `<dataDir>/exports`). */
   path: string;
   /** Перезаписать существующий файл (по умолчанию — запрещено). */
   overwrite?: boolean;
+}
+
+/**
+ * Каталог экспорта сервера (`<dataDir>/exports`) — единственное место, куда
+ * MCP `export.subgraph` пишет `.etnx` при выключенной
+ * `ETN_ALLOW_EXTERNAL_EXPORT_PATHS` (ошибка 7fe66e8e, ревизия 0.17.3).
+ */
+export function exportTargetDirectory(dataDir: string): string {
+  return path.join(dataDir, 'exports');
+}
+
+/** Граница записи `.etnx` (`destination.etnx_file`, ошибка 7fe66e8e). */
+export interface EtnxFileBoundary {
+  /** Каталог экспорта сервера, внутри которого разрешена запись. */
+  exportDir?: string;
+  /**
+   * Разрешение внешних путей (`ETN_ALLOW_EXTERNAL_EXPORT_PATHS`, по умолчанию
+   * выключена). `true` — путь пишется без границы каталога.
+   */
+  allowExternalPaths?: boolean;
 }
 
 /**
@@ -416,8 +444,13 @@ export async function exportToEtnxFile(
   destination: EtnxFileDestination,
   /** Журнал транспорта (в stdio — stderr); по умолчанию модульный журнал. */
   log: Logger = logger,
+  /**
+   * Граница записи (ошибка 7fe66e8e, 0.17.3): без явного разрешения внешних
+   * путей файл пишется только внутри `boundary.exportDir` (`<dataDir>/exports`).
+   */
+  boundary: EtnxFileBoundary = {},
 ): Promise<{ path: string; size: number; counts: EtnxExportCounts }> {
-  const target = resolveEtnxTargetPath(destination);
+  const target = resolveEtnxTargetPath(destination, boundary);
   try {
     const { size, counts } = await exportToEtnx(ndb, rootIds, opts, source, target, log);
     return { path: target, size, counts };
@@ -443,18 +476,29 @@ export async function exportToEtnxFile(
 }
 
 /**
- * Проверить путь назначения и вернуть его как есть. Никаких побочных
- * эффектов — файл ещё не создан. Бросает `VALIDATION_ERROR` с указанием
- * поля `destination.path`.
+ * Проверить путь назначения и вернуть путь для записи. Граница `etnx_file`
+ * (ошибка 7fe66e8e, 0.17.3) проверяется ДО `overwrite` и проверок каталога:
+ * внешний путь — `FORBIDDEN`, а не `VALIDATION_ERROR` про существующий файл.
+ * Бросает `VALIDATION_ERROR` с указанием поля `destination.path`.
  */
-function resolveEtnxTargetPath(destination: EtnxFileDestination): string {
-  const target = destination.path;
-  if (!path.isAbsolute(target)) {
-    throw new EtnError('VALIDATION_ERROR', `destination.path must be absolute: ${target}`, {
+function resolveEtnxTargetPath(
+  destination: EtnxFileDestination,
+  boundary: EtnxFileBoundary = {},
+): string {
+  const rawTarget = destination.path;
+  if (!path.isAbsolute(rawTarget)) {
+    throw new EtnError('VALIDATION_ERROR', `destination.path must be absolute: ${rawTarget}`, {
       field: 'destination.path',
     });
   }
-  const dir = path.dirname(target);
+  // Нормализация `..`/`.` до границы: выход наружу отвергнется по реальному
+  // предку, а путь, остающийся внутри, пишется как обычно.
+  const target = path.resolve(rawTarget);
+  const checkedTarget =
+    boundary.allowExternalPaths === true
+      ? target
+      : resolveBoundedEtnxTargetPath(target, boundary.exportDir);
+  const dir = path.dirname(checkedTarget);
   let dirStat;
   try {
     dirStat = statSync(dir);
@@ -470,20 +514,77 @@ function resolveEtnxTargetPath(destination: EtnxFileDestination): string {
       field: 'destination.path',
     });
   }
-  if (existsSync(target)) {
+  if (existsSync(checkedTarget)) {
     if (destination.overwrite !== true) {
       throw new EtnError(
         'VALIDATION_ERROR',
-        `File already exists: ${target}. Pass overwrite: true to overwrite.`,
+        `File already exists: ${checkedTarget}. Pass overwrite: true to overwrite.`,
         { field: 'destination.path' },
       );
     }
-    if (statSync(target).isDirectory()) {
-      throw new EtnError('VALIDATION_ERROR', `Destination path is a directory: ${target}`, {
+    if (statSync(checkedTarget).isDirectory()) {
+      throw new EtnError('VALIDATION_ERROR', `Destination path is a directory: ${checkedTarget}`, {
         field: 'destination.path',
       });
     }
   }
+  return checkedTarget;
+}
+
+/**
+ * Отказ границы записи `.etnx` (ошибка 7fe66e8e): путь вне каталога экспорта
+ * сервера. Форма — как у `readImportSource` (`FORBIDDEN`, `details.field`,
+ * `details.reason`), существование файла вне границы не различается.
+ */
+function outsideExportDirError(): EtnError {
+  return new EtnError('FORBIDDEN', 'The export file must be inside the server export directory.', {
+    field: 'destination.path',
+    reason: 'outside_export_dir',
+  });
+}
+
+/**
+ * Граница записи `.etnx` в каталог экспорта сервера `<dataDir>/exports`
+ * (ошибка 7fe66e8e, 0.17.3). Существующая запись (включая битую ссылку)
+ * обязана раскрываться `resolveStoredAttachmentPathInside` в реальный путь
+ * внутри `exportDir`; отсутствующий файл — иметь ближайшего существующего
+ * предка реальным каталогом внутри `exportDir` (симлинки/junction и `..`
+ * наружу не проходят). Каталог экспорта создаётся по потребности — агент не
+ * умеет создавать каталоги, а `<dataDir>/exports` — штатное место сервера.
+ */
+function resolveBoundedEtnxTargetPath(target: string, exportDir: string | undefined): string {
+  if (exportDir === undefined) throw outsideExportDirError();
+  if (!existsSync(exportDir)) {
+    try {
+      mkdirSync(exportDir, { recursive: true });
+    } catch {
+      // Не удалось создать — граница ниже откажет по реальному пути.
+    }
+  }
+  let entryExists = false;
+  try {
+    lstatSync(target);
+    entryExists = true;
+  } catch {
+    entryExists = false;
+  }
+  if (entryExists) {
+    const real = resolveStoredAttachmentPathInside(exportDir, target);
+    if (real === null) throw outsideExportDirError();
+    return real;
+  }
+  // Файла ещё нет: ближайший существующий предок обязан быть реальным
+  // каталогом внутри exportDir. Отсутствующая подпапка ВНУТРИ каталога
+  // экспорта остаётся прежним VALIDATION_ERROR «Destination directory not found».
+  let ancestor = path.dirname(target);
+  for (;;) {
+    if (existsSync(ancestor)) break;
+    const parent = path.dirname(ancestor);
+    if (parent === ancestor) break;
+    ancestor = parent;
+  }
+  const ancestorReal = resolveStoredAttachmentPathInside(exportDir, ancestor);
+  if (ancestorReal === null) throw outsideExportDirError();
   return target;
 }
 

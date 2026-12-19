@@ -136,7 +136,7 @@ import { deleteComment, getComment, upsertPermanentComment } from '../../domain/
 import { copySubtree as copySubtreeFn } from '../../domain/thought-subtree-copy-service.js';
 import { importFromBuffer, importSourceDirectory, planImportFromBuffer, readImportSource } from '../../domain/import-service-mcp.js';
 import { listTrash, purgeTrash } from '../../domain/trash-service.js';
-import { exportToEtnxFile, exportToMarkdown, getExportJobContent, startExportJob } from '../../domain/export-service.js';
+import { exportTargetDirectory, exportToEtnxFile, exportToMarkdown, getExportJobContent, startExportJob } from '../../domain/export-service.js';
 import { clampReadMetricsParams, getColdReads, getTopReads } from '../../domain/read-metrics-service.js';
 import {
   clearThoughtRefUsages,
@@ -1991,6 +1991,13 @@ const HANDLERS: Record<string, OpHandler> = {
             // Журнал транспорта: в stdio — stderr, иначе служебные строки и
             // текст сбоя ОС попали бы в stdout с кадрами протокола (9cf5a6b9).
             rt.deps.logger,
+            // Граница записи `.etnx` (ошибка 7fe66e8e, 0.17.3): только
+            // `<dataDir>/exports`, внешний путь — по явно включённой
+            // `ETN_ALLOW_EXTERNAL_EXPORT_PATHS`.
+            {
+              exportDir: exportTargetDirectory(rt.deps.dataDir),
+              allowExternalPaths: rt.deps.allowExternalExportPaths === true,
+            },
           );
           return {
             format,

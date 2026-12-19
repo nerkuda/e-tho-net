@@ -585,6 +585,9 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
         // Граница чтения `etnx_file` (ошибка f4895fc1, 0.17.3): та же
         // настройка конфига, что и у stdio-транспорта.
         allowExternalImportPaths: config.allowExternalImportPaths === true,
+        // Граница записи `destination.etnx_file` (ошибка 7fe66e8e, 0.17.3):
+        // та же настройка конфига, что и у stdio-транспорта.
+        allowExternalExportPaths: config.allowExternalExportPaths === true,
       },
       { sessionIdleTtlMs: config.mcp.sessionIdleTtlMs },
     );

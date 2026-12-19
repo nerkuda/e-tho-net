@@ -12,7 +12,9 @@
  * режим развёртывания `ETN_DEPLOYMENT` (модуль `update/deployment.ts`).
  * Граница серверного хранения вложений — `ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS`
  * (ошибка 079163d8, по умолчанию выключена), граница чтения `etnx_file` —
- * `ETN_ALLOW_EXTERNAL_IMPORT_PATHS` (ошибка f4895fc1, по умолчанию выключена).
+ * `ETN_ALLOW_EXTERNAL_IMPORT_PATHS` (ошибка f4895fc1, по умолчанию выключена),
+ * граница записи `destination.etnx_file` — `ETN_ALLOW_EXTERNAL_EXPORT_PATHS`
+ * (ошибка 7fe66e8e, по умолчанию выключена).
  *
  * A bad configuration raises {@link ConfigError} with a human-readable message;
  * the CLI/server entry point surfaces it to the operator at startup.
@@ -149,6 +151,15 @@ export interface ServerConfig {
    * (`undefined` = выключена).
    */
   allowExternalImportPaths?: boolean;
+  /**
+   * Разрешение внешних путей `destination.etnx_file` в MCP-экспорте
+   * (`ETN_ALLOW_EXTERNAL_EXPORT_PATHS`, ошибка 7fe66e8e, версия 0.17.3).
+   * По умолчанию `false`: `.etnx` пишется только внутри каталога экспорта
+   * сервера `<dataDir>/exports`. Семантика та же, что у
+   * `ETN_ALLOW_EXTERNAL_IMPORT_PATHS`; опциональное поле — `undefined`
+   * означает «выключена».
+   */
+  allowExternalExportPaths?: boolean;
   /**
    * Публичный адрес сервера для готовых команд обмена файлами
    * (`ETN_PUBLIC_BASE_URL`; задача 0ba37e4d, требование 63e54320): абсолютный
@@ -563,6 +574,24 @@ export function loadConfig(
     }
   }
 
+  // --- ETN_ALLOW_EXTERNAL_EXPORT_PATHS (ошибка 7fe66e8e, 0.17.3) -----------
+  // `destination.etnx_file` в MCP `export.subgraph` пишет только внутри
+  // каталога экспорта сервера (`<dataDir>/exports`). Внешние пути — лишь явно
+  // включённой настройкой, та же семантика, что у импорта `etnx_file`.
+  const allowExternalExportPathsRaw =
+    env.ETN_ALLOW_EXTERNAL_EXPORT_PATHS?.trim().toLowerCase() ?? '';
+  let allowExternalExportPaths = false;
+  if (allowExternalExportPathsRaw !== '') {
+    if (BOOLEAN_TRUE_VALUES.includes(allowExternalExportPathsRaw)) {
+      allowExternalExportPaths = true;
+    } else if (!BOOLEAN_FALSE_VALUES.includes(allowExternalExportPathsRaw)) {
+      throw new ConfigError(
+        `ETN_ALLOW_EXTERNAL_EXPORT_PATHS must be one of ${[...BOOLEAN_TRUE_VALUES, ...BOOLEAN_FALSE_VALUES].join(', ')}, ` +
+          `got: ${JSON.stringify(allowExternalExportPathsRaw)}`,
+      );
+    }
+  }
+
   // --- ETN_CLIENT_* (задача 89a6ea40, сущность «Ответ GET /version») -------
   // Диапазон совместимости, рекомендация, страница релиза и хеш Linux-архива:
   // по умолчанию выводятся из версии сервера (`version.ts`), переменные —
@@ -664,6 +693,7 @@ export function loadConfig(
     deployment,
     allowExternalAttachmentPaths,
     allowExternalImportPaths,
+    allowExternalExportPaths,
     publicBaseUrl,
   };
 }

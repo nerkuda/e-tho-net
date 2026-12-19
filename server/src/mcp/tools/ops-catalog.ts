@@ -1055,13 +1055,14 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
       { name: 'radius', required: true, desc: 'subgraph traversal radius from the seeds (0 — seeds only)' },
       { name: 'format', desc: '`markdown` (default) | `html` | `etnx`' },
       { name: 'etnx_options', desc: 'for `etnx`: `{ include_types?, include_attachments?, include_chronology?, include_subtree?, subtree_depth? (1..20) }`' },
-      { name: 'destination', desc: 'only for `format: "etnx"`: `{ kind: "etnx_file", path, overwrite? }` — the server writes the archive at an ABSOLUTE path on its FS (like `import.subgraph.source`) and returns `{ path, size, counts }` instead of `content_b64`; an existing file — only with `overwrite: true`' },
+      { name: 'destination', desc: 'only for `format: "etnx"`: `{ kind: "etnx_file", path, overwrite? }` — the server writes the archive to a real path inside the server export directory `<dataDir>/exports` (symlinks and `..` cannot escape it; an external path needs `ETN_ALLOW_EXTERNAL_EXPORT_PATHS`, off by default) and returns `{ path, size, counts }` instead of `content_b64`; an existing file — only with `overwrite: true`' },
     ],
     destructive: false,
     readOnly: true,
     effects:
-      'read-only; `format: etnx` without `destination` returns a base64 archive in `content_b64`; with `destination` — writes a file by path (the server FS) and returns `{ path, size, counts }` (thoughts/links/attachments/types). The subgraph is exported from the seeds: "the whole network" is emulated by the HOME seed with `include_subtree: true` and `subtree_depth` (up to 20) — `radius` is then secondary.',
-    errors: '`VALIDATION_ERROR`, `INTERNAL`.',
+      'read-only; `format: etnx` without `destination` returns a base64 archive in `content_b64` — the diskless alternative for agents; with `destination` — writes the archive only inside `<dataDir>/exports` (symlinks and `..` cannot escape it; an outside path is `FORBIDDEN` unless `ETN_ALLOW_EXTERNAL_EXPORT_PATHS` is enabled) and returns `{ path, size, counts }` (thoughts/links/attachments/types). The subgraph is exported from the seeds: "the whole network" is emulated by the HOME seed with `include_subtree: true` and `subtree_depth` (up to 20) — `radius` is then secondary.',
+    errors:
+      '`VALIDATION_ERROR`, `FORBIDDEN` (`destination.path` outside the export directory, `details.field = "destination.path"`, `details.reason = "outside_export_dir"`), `INTERNAL`.',
     paramsContract: ExportSubgraph,
   },
   {
