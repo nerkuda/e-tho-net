@@ -2084,7 +2084,11 @@ function collectionCountSql(kind: 'parents' | 'children' | 'attachments' | 'chro
     case 'children':
       return `SELECT COUNT(*) FROM links_v l WHERE l.source_id = t.id AND l.active = 1 AND l.marked_for_deletion = 0 AND l.type_id IS NULL`;
     case 'attachments':
-      return `SELECT COUNT(*) FROM attachments_v a WHERE a.owner_type = 'thought' AND a.owner_id = t.id`;
+      // Владение — в `attachment_owners` (источник истины, ADR 9f90b010):
+      // legacy-колонки `attachments_v.owner_type/owner_id` хранят только
+      // первичного владельца и теряют совладельцев дедуплицированного файла
+      // (ошибка 6ff63265, остаток класса 193130e5).
+      return `SELECT COUNT(*) FROM attachment_owners_v o JOIN attachments_v a ON a.id = o.attachment_id WHERE o.owner_type = 'thought' AND o.owner_id = t.id`;
     case 'chronology':
       return `SELECT COUNT(*) FROM comments_v c WHERE c.owner_type = 'thought' AND c.owner_id = t.id AND c.kind = 'chronological'`;
   }
@@ -2535,7 +2539,9 @@ function filterAstLeafClause(
     case 'attachments':
       return collectionLeafClause(
         'attachments',
-        'EXISTS (SELECT 1 FROM attachments_v a WHERE a.owner_type = \'thought\' AND a.owner_id = t.id)',
+        // Наличие — по владениям `attachment_owners_v`, а не по legacy-зеркалу
+        // первичного владельца (ошибка 6ff63265, класс 193130e5).
+        "EXISTS (SELECT 1 FROM attachment_owners_v o JOIN attachments_v a ON a.id = o.attachment_id WHERE o.owner_type = 'thought' AND o.owner_id = t.id)",
         leaf,
         path,
         requestId,

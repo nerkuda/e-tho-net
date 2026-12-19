@@ -140,12 +140,21 @@ function seedValue(
 }
 
 function seedAttachment(ndb: NetworkDb, thoughtId: string): void {
+  const id = randomUUID();
   ndb
     .prepare(
       `INSERT INTO attachments (id, owner_type, owner_id, kind, url, created_at, created_by)
        VALUES (?, 'thought', ?, 'url', 'https://example.test/a', '2024', 'u')`,
     )
-    .run(randomUUID(), thoughtId);
+    .run(id, thoughtId);
+  // Источник истины владения — `attachment_owners` (ADR 9f90b010); отборы и
+  // счётчики читают его, а не legacy-зеркало (ошибка 6ff63265).
+  ndb
+    .prepare(
+      `INSERT INTO attachment_owners (id, attachment_id, owner_type, owner_id, created_at, created_by)
+       VALUES (?, ?, 'thought', ?, '2024', 'u')`,
+    )
+    .run(randomUUID(), id, thoughtId);
 }
 
 function seedChronology(ndb: NetworkDb, thoughtId: string): void {

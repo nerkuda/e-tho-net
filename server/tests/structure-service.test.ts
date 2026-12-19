@@ -202,12 +202,21 @@ function seedComment(
 
 /** Insert a URL attachment row for a thought owner. */
 function seedAttachment(ndb: NetworkDb, thoughtId: string): void {
+  const id = randomUUID();
   ndb
     .prepare(
       `INSERT INTO attachments (id, owner_type, owner_id, kind, url, position, created_at, created_by)
        VALUES (?, 'thought', ?, 'url', 'https://example.com', 0, '2024-01-01T00:00:00Z', 'u')`,
     )
-    .run(randomUUID(), thoughtId);
+    .run(id, thoughtId);
+  // Источник истины владения — `attachment_owners` (ADR 9f90b010); отборы и
+  // счётчики читают его, а не legacy-зеркало (ошибка 6ff63265).
+  ndb
+    .prepare(
+      `INSERT INTO attachment_owners (id, attachment_id, owner_type, owner_id, position, created_at, created_by)
+       VALUES (?, ?, 'thought', ?, 0, '2024-01-01T00:00:00Z', 'u')`,
+    )
+    .run(randomUUID(), id, thoughtId);
 }
 
 /** Insert a property value row for a thought owner. */
