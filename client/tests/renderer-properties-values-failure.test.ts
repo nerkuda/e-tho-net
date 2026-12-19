@@ -192,7 +192,7 @@ async function installEtn(source: ValuesSource): Promise<void> {
     },
     propertyRegistry: { list: async () => [] },
     thoughts: { resolve: async () => [], findDuplicates: async () => [] },
-    system: { openExternal: async () => '' },
+    system: { openExternal: async () => ({ status: 'ok' }) },
   };
   const { store } = await import('../src/renderer/state.js');
   store.update({ networkId: 'n1' } as any);

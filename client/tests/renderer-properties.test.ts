@@ -134,7 +134,7 @@ describe('editor properties group body (DOM-shimmed)', () => {
     etnApi['types'] = { listTypeProperties: async () => definitions };
     etnApi['properties'] = { get: async () => values };
     if (etnApi['system'] === undefined) etnApi['system'] = {};
-    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => '';
+    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => ({ status: 'ok' });
 
     const { propertiesInternals } = await import('../src/renderer/editor/properties.js');
     const { store } = await import('../src/renderer/state.js');
@@ -318,7 +318,7 @@ describe('editor properties group body (DOM-shimmed)', () => {
         })),
     };
     if (etnApi['system'] === undefined) etnApi['system'] = {};
-    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => '';
+    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => ({ status: 'ok' });
 
     const { propertiesInternals } = await import('../src/renderer/editor/properties.js');
     const { store } = await import('../src/renderer/state.js');
@@ -521,7 +521,7 @@ describe('editor properties — «Свойства вне типа» group (0.6.
     if (sharedWindow['etn'] === undefined) sharedWindow['etn'] = {};
     const etnApi = sharedWindow['etn'] as Record<string, unknown>;
     if (etnApi['system'] === undefined) etnApi['system'] = {};
-    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => '';
+    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => ({ status: 'ok' });
 
     etnApi['types'] = {
       // Одно свойство «Новое», которое есть в типе — основная таблица
@@ -679,7 +679,7 @@ describe('editor properties — внетиповые свойства-связи
     if (sharedWindow['etn'] === undefined) sharedWindow['etn'] = {};
     const etnApi = sharedWindow['etn'] as Record<string, unknown>;
     if (etnApi['system'] === undefined) etnApi['system'] = {};
-    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => '';
+    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => ({ status: 'ok' });
 
     const { propertiesInternals } = await import('../src/renderer/editor/properties.js');
     const table = propertiesInternals.buildOutsideTypeTable(
@@ -759,7 +759,7 @@ describe('editor properties — внетиповые свойства-связи
     ensureWindowShims(sharedWindow);
     if (sharedWindow['etn'] === undefined) sharedWindow['etn'] = {};
     const etnApi = sharedWindow['etn'] as Record<string, unknown>;
-    etnApi['system'] = { openExternal: async () => '' };
+    etnApi['system'] = { openExternal: async () => ({ status: 'ok' }) };
 
     const scalar = (id: string, propertyId: string, name: string, value: string) => ({
       id,
@@ -850,7 +850,7 @@ describe('editor properties — внетиповые свойства-связи
     ensureWindowShims(sharedWindow);
     if (sharedWindow['etn'] === undefined) sharedWindow['etn'] = {};
     const etnApi = sharedWindow['etn'] as Record<string, unknown>;
-    etnApi['system'] = { openExternal: async () => '' };
+    etnApi['system'] = { openExternal: async () => ({ status: 'ok' }) };
     etnApi['thoughts'] = { resolve: async () => [] };
 
     const linkRow = (linkTypeId: string, targetId: string) => ({
@@ -1210,7 +1210,7 @@ describe('типовая строка связи и значение чужой 
         })),
     };
     if (etnApi['system'] === undefined) etnApi['system'] = {};
-    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => '';
+    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => ({ status: 'ok' });
 
     const { propertiesInternals } = await import('../src/renderer/editor/properties.js');
     const { store } = await import('../src/renderer/state.js');
@@ -1357,7 +1357,7 @@ describe('типовая строка связи и значение чужой 
     };
     etnApi['thoughts'] = { findDuplicates: async () => [], resolve: async () => [] };
     if (etnApi['system'] === undefined) etnApi['system'] = {};
-    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => '';
+    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => ({ status: 'ok' });
 
     const { propertiesInternals } = await import('../src/renderer/editor/properties.js');
     const { store } = await import('../src/renderer/state.js');
@@ -1522,7 +1522,7 @@ describe('порядок и клавиатурная навигация табл
           font_strike: null,
         })),
     };
-    etnApi['system'] = { openExternal: async () => '' };
+    etnApi['system'] = { openExternal: async () => ({ status: 'ok' }) };
     return { getCount: () => reads };
   }
 
@@ -2349,7 +2349,7 @@ describe('buildValueEditor — множественный url чипами (ве
     const etnApi = win['etn'] as Record<string, unknown>;
     if (etnApi['system'] === undefined) etnApi['system'] = {};
     const system = etnApi['system'] as Record<string, unknown>;
-    system['openExternal'] = async () => '';
+    system['openExternal'] = async () => ({ status: 'ok' });
     return import('../src/renderer/editor/value-editor.js');
   }
 
@@ -2434,7 +2434,7 @@ describe('buildValueEditor — множественный url чипами (ве
     const system = (etnApi['system'] ?? {}) as Record<string, unknown>;
     system['openExternal'] = async (url: string) => {
       seen.push(url);
-      return '';
+      return { status: 'ok' };
     };
     etnApi['system'] = system;
 
@@ -2737,7 +2737,7 @@ describe('editor properties — flush недописанного значени�
     etnApi['thoughts'] = { resolve: async () => [] };
     etnApi['propertyRegistry'] = { list: async () => [] };
     if (etnApi['system'] === undefined) etnApi['system'] = {};
-    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => '';
+    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => ({ status: 'ok' });
 
     const { propertiesInternals } = await import('../src/renderer/editor/properties.js');
     const { store } = await import('../src/renderer/state.js');
@@ -2882,7 +2882,7 @@ describe('editor properties — flush недописанного значени�
     ensureWindowShims(sharedWindow);
     if (sharedWindow['etn'] === undefined) sharedWindow['etn'] = {};
     const etnApi = sharedWindow['etn'] as Record<string, unknown>;
-    etnApi['system'] = { openExternal: async () => '' };
+    etnApi['system'] = { openExternal: async () => ({ status: 'ok' }) };
     const saves: unknown[][] = [];
     const scalar = (value: string): Record<string, unknown> => ({
       id: 'v1',

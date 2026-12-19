@@ -7,8 +7,10 @@
  *    (страница релиза — `client_download_url`, требование e3ef572c); пустые,
  *    относительные и чужие схемы (`file:`, `javascript:`) отвергаются;
  *  - `openClientUpdatePage`: успех — нормализованный адрес уходит в системный
- *    браузер; отказ ОС — `{ ok: false, reason }` человеческим текстом;
- *    негодный адрес не доходит до открытия.
+ *    браузер; отказ ОС — `{ ok: false, code: 'open_failed' }`, негодный адрес
+ *    — `{ ok: false, code: 'invalid_url' }` (пользовательский текст собирает
+ *    рендерер по словарю — ошибка e0c0ef0c); негодный адрес не доходит до
+ *    открытия.
  *
  * Файл не скачивается, SHA-256 не проверяется, установщик не запускается —
  * это делает сервер (48312755) или пользователь вручную.
@@ -63,16 +65,13 @@ describe('openClientUpdatePage: открыть страницу релиза в 
     assert.deepEqual(opened, [RELEASE_PAGE]);
   });
 
-  it('отказ ОС: человеческая причина, без исключения наружу', async () => {
+  it('отказ ОС: код open_failed, без исключения и без текста наружу', async () => {
     const result = await openClientUpdatePage(RELEASE_PAGE, {
       openExternal: async () => {
         throw new Error('нет ассоциации для протокола');
       },
     });
-    assert.equal(result.ok, false);
-    assert.ok(!result.ok);
-    assert.match(result.reason, /Не удалось открыть/);
-    assert.match(result.reason, /нет ассоциации для протокола/);
+    assert.deepEqual(result, { ok: false, code: 'open_failed' });
   });
 
   it('негодный адрес не доходит до открытия', async () => {
@@ -82,9 +81,7 @@ describe('openClientUpdatePage: открыть страницу релиза в 
         called = true;
       },
     });
-    assert.equal(result.ok, false);
-    assert.ok(!result.ok);
-    assert.match(result.reason, /http:\/\/ или https:\/\//);
+    assert.deepEqual(result, { ok: false, code: 'invalid_url' });
     assert.equal(called, false, 'файл и чужие схемы в браузер не отдаются');
   });
 });

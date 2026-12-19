@@ -10,16 +10,23 @@
  */
 
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { afterEach, describe, it } from 'node:test';
 
 import { EtnError, NOT_CONNECTED_ERROR_TEXT } from '@etn/shared';
 
 import { errText, isConnectionLostError, isServerUpdatingError } from '../src/renderer/lib/dom.js';
-import { t } from '../src/renderer/lib/i18n.js';
+import { DEFAULT_LANG, setLang, t } from '../src/renderer/lib/i18n.js';
 
 const CONNECTION_LOST = 'нет соединения с сервером';
 const SERVER_UNAVAILABLE = 'сервер недоступен, попробуйте позже';
 const ACTION_CANCELLED = 'действие отменено';
+
+/** Кириллица в переводе en/zh — признак непереведённого текста main. */
+const CYRILLIC_RE = /[\u0400-\u04FF]/;
+
+afterEach(() => {
+  setLang(DEFAULT_LANG);
+});
 
 /** Слова, которых не должно быть в дружелюбном сообщении. */
 const TECHNICAL_RE = /запрос|IPC|fetch|abort|сокет|WebSocket|REST|ECONN|ETIMEDOUT|stack/i;
@@ -554,5 +561,73 @@ describe('errText: дружелюбные сообщения', () => {
       errText(new EtnError('NOT_FOUND', 'type X not found', { entity: 'type', id: 'X' })),
       'объект не найден — возможно, его удалили',
     );
+  });
+});
+
+describe('errText: отказы main и локальная валидация локализуются (ошибка e0c0ef0c)', () => {
+  it('INTERNAL + details.kind=safe-storage-unavailable → словарный текст во всех локалях', () => {
+    const err = new EtnError('INTERNAL', 'secure storage (safeStorage) is unavailable', {
+      kind: 'safe-storage-unavailable',
+    });
+    for (const lang of ['ru', 'en', 'zh'] as const) {
+      assert.equal(setLang(lang), true, `язык ${lang} зарегистрирован`);
+      const text = errText(err);
+      assert.equal(text, t('errors.safeStorageUnavailable'), `язык ${lang}`);
+      assertFriendly(text);
+      if (lang !== 'ru') {
+        assert.equal(CYRILLIC_RE.test(text), false, `кириллица в ${lang}: «${text}»`);
+      }
+    }
+  });
+
+  it('INTERNAL + details.kind=client-log-unavailable → словарный текст во всех локалях', () => {
+    // Значение может прийти конвертом IPC (plain-объект) или EtnError.
+    const envelope = { code: 'INTERNAL', details: { kind: 'client-log-unavailable' } };
+    for (const lang of ['ru', 'en', 'zh'] as const) {
+      assert.equal(setLang(lang), true, `язык ${lang} зарегистрирован`);
+      const text = errText(envelope);
+      assert.equal(text, t('errors.clientLogUnavailable'), `язык ${lang}`);
+      assertFriendly(text);
+      if (lang !== 'ru') {
+        assert.equal(CYRILLIC_RE.test(text), false, `кириллица в ${lang}: «${text}»`);
+      }
+    }
+  });
+
+  it('VALIDATION_ERROR + details.code адреса/ключа → адресный текст по словарю', () => {
+    const cases: ReadonlyArray<readonly ['server_address_invalid' | 'api_key_empty', string]> = [
+      ['server_address_invalid', 'errors.serverAddressInvalid'],
+      ['api_key_empty', 'errors.apiKeyEmpty'],
+    ];
+    for (const [detailsCode, key] of cases) {
+      const err = new EtnError('VALIDATION_ERROR', 'main diagnostic in English', {
+        field: 'field',
+        code: detailsCode,
+      });
+      for (const lang of ['ru', 'en', 'zh'] as const) {
+        assert.equal(setLang(lang), true, `язык ${lang} зарегистрирован`);
+        const text = errText(err);
+        assert.equal(text, t(key as Parameters<typeof t>[0]), `${detailsCode} / ${lang}`);
+        assertFriendly(text);
+        if (lang !== 'ru') {
+          assert.equal(CYRILLIC_RE.test(text), false, `кириллица в ${lang}: «${text}»`);
+        }
+      }
+    }
+  });
+
+  it('диагностический английский message main не проявляется в en/zh', () => {
+    // Раньше main отдавал готовые русские фразы, а при en/zh текст оставался
+    // русским. Теперь код/kind из main переводится словарём.
+    for (const lang of ['en', 'zh'] as const) {
+      assert.equal(setLang(lang), true);
+      const text = errText({
+        code: 'INTERNAL',
+        message: 'secure storage (safeStorage) is unavailable',
+        details: { kind: 'safe-storage-unavailable' },
+      });
+      assert.equal(text, t('errors.safeStorageUnavailable'));
+      assert.equal(CYRILLIC_RE.test(text), false);
+    }
   });
 });

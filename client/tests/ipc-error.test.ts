@@ -43,4 +43,27 @@ describe('cleanIpcError', () => {
     const clean = cleanIpcError(original);
     assert.equal(clean.stack, original.stack);
   });
+
+  it('preserves EtnError structure (code/details/requestId) — рендерер восстанавливает EtnError (e0c0ef0c)', () => {
+    const original = Object.assign(
+      new Error(`Error invoking remote method 'etn:invoke': EtnError: diagnostic message`),
+      {
+        code: 'VALIDATION_ERROR',
+        details: { code: 'import_layer_unsupported', layer_title: 'Layer 1' },
+        requestId: 'req-42',
+      },
+    );
+    const clean = cleanIpcError(original) as Error & {
+      code?: unknown;
+      details?: unknown;
+      requestId?: unknown;
+    };
+    assert.equal(clean.message, 'diagnostic message');
+    assert.equal(clean.code, 'VALIDATION_ERROR');
+    assert.deepEqual(clean.details, {
+      code: 'import_layer_unsupported',
+      layer_title: 'Layer 1',
+    });
+    assert.equal(clean.requestId, 'req-42');
+  });
 });

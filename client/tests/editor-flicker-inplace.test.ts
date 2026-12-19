@@ -316,7 +316,7 @@ function installEtn(): void {
         },
       ],
     },
-    system: { openExternal: async () => '' },
+    system: { openExternal: async () => ({ status: 'ok' }) },
     tasks: {
       list: async () => ({ items: [], cursor: null, max_revision: 1 }),
       patch: async () => ({ results: [], revisions: [] }),

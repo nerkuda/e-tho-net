@@ -11,16 +11,23 @@
  * подстановкой имени слоя. Неизвестный `details.code` идёт прежним путём:
  * общий текст кода ошибки, серверный `message` не показывается (ADR daab6ac4).
  *
- * Клиентский `errText` — единственная точка перевода: его же зовёт main-процесс
- * в IPC-обработчике `system.importEtnx` (handlers.ts), поэтому проверка на
- * уровне `errText` покрывает и тост GUI «Импорт не выполнен: …».
+ * Клиентский `errText` — единственная точка перевода: main не форматирует
+ * серверный отказ сам (ошибка e0c0ef0c). IPC-обработчик `system.importEtnx`
+ * пробрасывает `EtnError` целым (конверт IPC сохраняет `code`/`details`),
+ * рендерер восстанавливает его и зовёт `errText`. Проверка на уровне `errText`
+ * покрывает тост GUI «Импорт не удался: …»; отдельный тест ниже держит сам
+ * main-путь `system.importEtnx`.
  */
 
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 
 import { EtnError } from '@etn/shared';
 
+import { createHandlers, type HandlerDeps } from '../src/main/ipc/handlers.js';
 import { errText } from '../src/renderer/lib/dom.js';
 import { DEFAULT_LANG, setLang, t } from '../src/renderer/lib/i18n.js';
 
@@ -134,5 +141,48 @@ describe('errText: отказ импорта .etnx в небазовом сло�
       }),
       t('errors.code.VALIDATION_ERROR.no-occurrence'),
     );
+  });
+});
+
+describe('main: system.importEtnx пробрасывает серверный EtnError целым (DoD б)', () => {
+  it('отказ сервера доходит до IPC с code/details без переформатирования', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-import-etnx-'));
+    const file = path.join(dir, 'archive.etnx');
+    writeFileSync(file, Buffer.from('PK\x03\x04'));
+    const serverError = layerUnsupportedError();
+    const received: unknown[][] = [];
+    const fakeRest = {
+      importEtnx: async (...args: unknown[]) => {
+        received.push(args);
+        throw serverError;
+      },
+    };
+    const handlers = createHandlers({ getRest: () => fakeRest } as unknown as HandlerDeps);
+    const handler = handlers.get('system.importEtnx');
+    assert.ok(handler !== undefined, 'обработчик system.importEtnx зарегистрирован');
+    try {
+      await assert.rejects(
+        () =>
+          Promise.resolve(
+            handler(['net-1', 'parent-1', file], { signal: new AbortController().signal }),
+          ),
+        (err: unknown) => {
+          assert.ok(err instanceof EtnError, 'EtnError не завёрнут в plain-Error');
+          assert.equal(err.code, 'VALIDATION_ERROR');
+          assert.deepEqual(err.details, {
+            code: 'import_layer_unsupported',
+            layer_id: '8f0c7f2e-9a51-4a6d-9c1e-2b3d4e5f6a7b',
+            layer_title: LAYER_TITLE,
+          });
+          assert.equal(err.message, SERVER_MESSAGE, 'сообщение не переформатировано');
+          return true;
+        },
+      );
+      assert.equal(received.length, 1, 'REST-клиент получил вызов');
+      assert.equal(received[0]![0], 'net-1');
+      assert.equal(received[0]![1], 'parent-1');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

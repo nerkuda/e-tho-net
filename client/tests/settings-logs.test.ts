@@ -64,7 +64,7 @@ interface MockOptions {
     files?: Array<{ name: string; sizeBytes: number; date: string }>;
   };
   serverError?: Error;
-  downloadResult?: { saved_path: string | null; cancelled: boolean; error?: string };
+  downloadResult?: { status: 'saved'; saved_path: string } | { status: 'cancelled' } | { status: 'error'; code: 'write_failed' | 'server_log_missing' };
 }
 
 function makeMock(opts: MockOptions = {}): { calls: MockCalls } {
@@ -106,7 +106,7 @@ function makeMock(opts: MockOptions = {}): { calls: MockCalls } {
         },
         openClientLog: () => {
           calls.openClientLog++;
-          return Promise.resolve('');
+          return Promise.resolve({ status: 'ok' });
         },
         deleteClientLogs: () => {
           calls.deleteClientLogs++;
@@ -136,11 +136,11 @@ function makeMock(opts: MockOptions = {}): { calls: MockCalls } {
         },
         downloadServerLog: (filename?: string) => {
           calls.downloadServerLog.push(filename);
-          return Promise.resolve(opts.downloadResult ?? { saved_path: 'C:\\out\\log.log', cancelled: false });
+          return Promise.resolve(opts.downloadResult ?? { status: 'saved', saved_path: 'C:\\out\\log.log' });
         },
         openServerLog: () => {
           calls.openServerLog++;
-          return Promise.resolve('');
+          return Promise.resolve({ status: 'ok' });
         },
         deleteServerLogs: () => {
           calls.deleteServerLogs++;
@@ -351,6 +351,60 @@ describe('действия с файлами журналов', () => {
     btnOpen.fire('click');
     await flush();
     assert.equal(calls.openClientLog, 1);
+  });
+
+  it('кодовый отказ openClientLog → локализованный текст в строке состояния (e0c0ef0c)', async () => {
+    makeMock();
+    (globalThis as any).window.etn.system.openClientLog = () =>
+      Promise.resolve({ status: 'error', code: 'client_log_unavailable' });
+    const section = (await makeSection()) as unknown as ShimElement;
+    await flush();
+
+    const [btnOpen] = buttonsByLabel(section, 'Открыть');
+    assert.ok(btnOpen !== undefined);
+    btnOpen.fire('click');
+    await flush();
+    assert.ok(
+      section.flatText().includes('клиентский журнал недоступен'),
+      `ожидался текст по коду client_log_unavailable, получено: ${section.flatText()}`,
+    );
+  });
+
+  it('кодовый отказ openServerLog → локализованный текст в строке состояния (e0c0ef0c)', async () => {
+    makeMock();
+    (globalThis as any).window.etn.system.openServerLog = () =>
+      Promise.resolve({ status: 'error', code: 'server_log_missing' });
+    const section = (await makeSection()) as unknown as ShimElement;
+    await flush();
+
+    const opens = buttonsByLabel(section, 'Открыть');
+    const btnServerOpen = opens[1];
+    assert.ok(btnServerOpen !== undefined, 'кнопка открытия журнала сервера присутствует');
+    btnServerOpen.fire('click');
+    await flush();
+    assert.ok(
+      section.flatText().includes('Файлы журнала сервера не найдены.'),
+      `ожидался текст по коду server_log_missing, получено: ${section.flatText()}`,
+    );
+  });
+
+  it('downloadServerLog error → локализованный текст отказа (write_failed / server_log_missing)', async () => {
+    for (const [code, expected] of [
+      ['write_failed', 'ошибка записи файла'],
+      ['server_log_missing', 'Файлы журнала сервера не найдены.'],
+    ] as const) {
+      makeMock({ downloadResult: { status: 'error', code } });
+      const section = (await makeSection()) as unknown as ShimElement;
+      await flush();
+      const [btnDownload] = buttonsByLabel(section, 'Скачать…');
+      assert.ok(btnDownload !== undefined);
+      btnDownload.fire('click');
+      await flush();
+      assert.ok(
+        section.flatText().includes(expected),
+        `${code}: ожидался «${expected}», получено: ${section.flatText()}`,
+      );
+    }
   });
 });
 

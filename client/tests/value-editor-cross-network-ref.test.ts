@@ -101,7 +101,7 @@ function installShim(): void {
         crossResolve: async () => ({ values: [] }),
       },
       ui: { setState: async () => undefined },
-      system: { openExternal: async () => '' },
+      system: { openExternal: async () => ({ status: 'ok' }) },
     },
   };
 }

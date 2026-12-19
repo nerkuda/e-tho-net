@@ -233,7 +233,7 @@ function installEtn(): void {
         },
       ],
     },
-    system: { openExternal: async () => '' },
+    system: { openExternal: async () => ({ status: 'ok' }) },
     thoughts: {
       resolve: async () => [],
       findDuplicates: async () => [],

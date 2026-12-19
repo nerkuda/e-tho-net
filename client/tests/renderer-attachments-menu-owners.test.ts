@@ -262,8 +262,8 @@ async function mountPane(
     admin: { listUsers: async () => [] },
     networks: { list: async () => [] },
     system: {
-      openAttachmentFile: async () => '',
-      openExternal: async () => '',
+      openAttachmentFile: async () => ({ status: 'ok' }),
+      openExternal: async () => ({ status: 'ok' }),
       pickFile: async () => ({ status: 'cancelled' }),
     },
     realtime: {
