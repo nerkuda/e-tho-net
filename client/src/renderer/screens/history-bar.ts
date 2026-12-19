@@ -496,6 +496,12 @@ function buildChip(id: string, ref: import('@etn/shared').ThoughtRef | undefined
   // a history mini-cloud — Ctrl+hover on the whole chip shows the thought's
   // permanent comment.
   markThoughtCommentPreview(chip, id, ref?.title ?? id);
+  // Мини-облачко полосы — источник перетаскивания на холст, как чип
+  // закреплённых и строка дропдауна (08-ui-spec.md §11.1; требование карточки
+  // 30691be8). Канал один — общий жест `wireExternalDragSource`; без него
+  // нажатие чипа не начинало жест (ошибка 10c5bdcf), хотя строка дропдауна,
+  // построенная в `openHistoryMenu`, канал получала.
+  wireExternalDragSource(chip, id, 'history');
   return chip;
 }
 
