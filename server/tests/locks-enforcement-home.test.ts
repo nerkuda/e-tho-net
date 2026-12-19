@@ -209,17 +209,26 @@ describe(
         const holder = addMember(ctx);
         const one = await createThought(ctx, ctx.adminKey, 'Цель HOME');
         const extra = await createThought(ctx, ctx.adminKey, 'Лишний корень');
+        // Детерминированность аномалии: `getHomeThoughtId` выбирает корень
+        // `ORDER BY id ASC LIMIT 1`, поэтому лишний корень получает заведомо
+        // старший id — тогда при аномалии `previous` всегда HOME, и проверка
+        // захвата лишнего корня не может опираться на `previous` (мутация
+        // снятия сбора лишних корней краснеет стабильно).
+        const extraRootId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+        ctx.ndb
+          .prepare('UPDATE thoughts SET id = ? WHERE id = ?')
+          .run(extraRootId, extra);
         // Аномалия: два is_root=1 в основе (прямая запись — вне API).
         ctx.ndb
           .prepare('UPDATE thoughts SET is_root = 1, is_protected = 1 WHERE id = ?')
-          .run(extra);
-        const lockExtra = await lock(ctx, holder.key, 'thought', extra);
+          .run(extraRootId);
+        const lockExtra = await lock(ctx, holder.key, 'thought', extraRootId);
 
         expectLocked(
           await api(ctx, ctx.adminKey, 'PATCH', '', { home_thought_id: one }),
           holder.userId,
         );
-        assert.deepEqual(flagsOf(ctx, extra), { is_root: 1, is_protected: 1 }, 'лишний корень не снят');
+        assert.deepEqual(flagsOf(ctx, extraRootId), { is_root: 1, is_protected: 1 }, 'лишний корень не снят');
         assert.deepEqual(flagsOf(ctx, one), { is_root: 0, is_protected: 0 }, 'цель не стала HOME');
         assert.equal((await api(ctx, holder.key, 'DELETE', `/locks/${lockExtra}`)).statusCode, 204);
 
@@ -227,7 +236,7 @@ describe(
         const fixed = await api(ctx, ctx.adminKey, 'PATCH', '', { home_thought_id: one });
         assert.equal(fixed.statusCode, 200, JSON.stringify(fixed.raw));
         assert.equal(homeIdOf(ctx), one);
-        assert.deepEqual(flagsOf(ctx, extra), { is_root: 0, is_protected: 0 });
+        assert.deepEqual(flagsOf(ctx, extraRootId), { is_root: 0, is_protected: 0 });
       } finally {
         await closeRestContext(ctx);
       }

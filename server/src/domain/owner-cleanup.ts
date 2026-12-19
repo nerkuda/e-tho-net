@@ -395,6 +395,14 @@ function tombstoneChunk(ndb: NetworkDb, ownerType: OwnerType, ownerIds: string[]
  * владелец ещё видим. Остаток после переноса надгробится вызывающим
  * ({@link tombstoneOwnerDependants}) — страховка от сирот, перенесённое он уже
  * не видит.
+ *
+ * Захват переносимых дочерних объектов (комментариев, их привязок и вложений)
+ * проверяется до первой записи (f8d55c19, остаток 4ba7e788, блокер Б):
+ * комментарии — в `repointOwnerCommentsInLayer`, вложения — здесь, по тем же
+ * видимым строкам, что перенесёт `repointAttachmentOwnersInLayer` (владения
+ * `attachment_owners_v` и их зеркало `attachments_v`). Значения свойств
+ * (`property_values`) отдельного вида захвата не имеют — они часть
+ * владельца-связи, чей захват уже проверен `enforceLinkLock` в `updateLink`.
  */
 export function repointOwnerDependantsInLayer(
   ndb: NetworkDb,
@@ -404,6 +412,22 @@ export function repointOwnerDependantsInLayer(
   actorUserId: string,
 ): void {
   repointOwnerCommentsInLayer(ndb, ownerType, fromOwnerId, toOwnerId, actorUserId);
+  // Захват переносимых вложений: смена владельца — изменение вложения, чужой
+  // захват любого из них — LOCKED до переноса (f8d55c19).
+  const ownerships = ndb
+    .prepare(
+      'SELECT DISTINCT attachment_id FROM attachment_owners_v WHERE owner_type = ? AND owner_id = ?',
+    )
+    .all(ownerType, fromOwnerId) as { attachment_id: string }[];
+  const mirrored = ndb
+    .prepare('SELECT id FROM attachments_v WHERE owner_type = ? AND owner_id = ?')
+    .all(ownerType, fromOwnerId) as { id: string }[];
+  enforceLocks(
+    ndb,
+    'attachment',
+    [...ownerships.map((row) => row.attachment_id), ...mirrored.map((row) => row.id)],
+    actorUserId,
+  );
   repointAttachmentOwnersInLayer(ndb, ownerType, fromOwnerId, toOwnerId);
   // Значения свойств: id строки переезжает вместе с владельцем (то же
   // соглашение, что у детерминированного id — миграция 036); `updated_at`

@@ -48,7 +48,7 @@ import { DEFAULT_MAX_LENGTH, renderMarkdown } from '@etn/markdown';
 import { applySectionOps, type EditOp } from './markdown-sections.js';
 import { queryTargets } from './comment-targets.js';
 import { normaliseInstant } from './dates.js';
-import { enforceLock } from './lock-service.js';
+import { enforceLock, enforceLocks } from './lock-service.js';
 import { getHomeThoughtId } from './network-structure-service.js';
 import type { BodyExpander } from './transclusion-service.js';
 import { transclusionLossWarning } from './transclusion-service.js';
@@ -1361,6 +1361,10 @@ export function addCommentTarget(
     // запись мысли не должна появляться в комментариях ребра.
     assertChronologyHasNoLinkOwners(current.kind, [{ owner_type: ot, owner_id: ownerId }]);
     ensureOwnerExists(ndb, ot, ownerId);
+    // Захват новой цели-владельца запрещает привязку (f8d55c19 «…и связей с
+    // захваченной мыслью»): владелец — часть изменения комментария; проверка
+    // до INSERT и до `touchOwnerActivity` (остаток 4ba7e788, блокер А).
+    enforceLock(ndb, ot, ownerId, actorUserId);
     const duplicate = ndb
       .prepare(
         'SELECT 1 FROM comment_targets_v WHERE comment_id = ? AND owner_type = ? AND owner_id = ? LIMIT 1',
@@ -1459,6 +1463,10 @@ export function removeCommentTarget(
       if (homeId === null) {
         throw new EtnError('INTERNAL', 'network has no HOME thought', {});
       }
+      // Переезд на HOME — запись в HOME-мысль (двигается её активность):
+      // чужой захват HOME запрещает отвязку последней цели до INSERT
+      // `comment_targets` и `touchOwnerActivity` (остаток 4ba7e788, блокер В).
+      enforceLock(ndb, 'thought', homeId, actorUserId);
       ndb
         .prepare(
           'INSERT INTO comment_targets (comment_id, owner_type, owner_id, layer_id) VALUES (?, ?, ?, ?)',
@@ -1546,6 +1554,12 @@ function bumpVersion(ndb: NetworkDb, commentId: string, currentVersion: number, 
  * Проекция задач ставится в очередь пере-парса: строки адресуют владельца
  * (оба конца ребра), и их надо пересобрать по новому адресу.
  *
+ * Захват переносимых комментариев проверяется до первой записи
+ * (`enforceLocks`, f8d55c19): перенос меняет владельца комментария и его
+ * привязок, чужой захват любого из них — `LOCKED` с держателем (остаток
+ * 4ba7e788, блокер Б). Собираются те же видимые строки, что перенесут
+ * выборки ниже: первичные (`comments_v`) и вторичные (`comment_targets_v`).
+ *
  * Возвращает id перенесённых комментариев (для пере-парса/диагностики).
  */
 export function repointOwnerCommentsInLayer(
@@ -1561,6 +1575,15 @@ export function repointOwnerCommentsInLayer(
   const comments = ndb
     .prepare('SELECT id FROM comments_v WHERE owner_type = ? AND owner_id = ?')
     .all(ownerType, fromOwnerId) as { id: string }[];
+  const targets = ndb
+    .prepare('SELECT id, comment_id FROM comment_targets_v WHERE owner_type = ? AND owner_id = ?')
+    .all(ownerType, fromOwnerId) as { id: string; comment_id: string }[];
+  enforceLocks(
+    ndb,
+    'comment',
+    [...comments.map((row) => row.id), ...targets.map((row) => row.comment_id)],
+    actorUserId,
+  );
   for (const comment of comments) {
     materializeShadow(ndb, 'comments', comment.id);
     ndb
@@ -1573,9 +1596,6 @@ export function repointOwnerCommentsInLayer(
     moved.push(comment.id);
   }
   // Вторичные привязки чужих комментариев (L20) — тот же владелец в m2m.
-  const targets = ndb
-    .prepare('SELECT id FROM comment_targets_v WHERE owner_type = ? AND owner_id = ?')
-    .all(ownerType, fromOwnerId) as { id: string }[];
   for (const target of targets) {
     materializeShadow(ndb, 'comment_targets', target.id);
     ndb

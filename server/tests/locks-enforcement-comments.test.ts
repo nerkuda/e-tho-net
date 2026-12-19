@@ -14,9 +14,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { openNetworkDb } from '../src/db/network-db.js';
+import { BASE_LAYER_ID, EtnError } from '@etn/shared';
+
+import { createInMemoryNetworkDb, openNetworkDb } from '../src/db/network-db.js';
+import { createAttachment } from '../src/domain/attachment-service.js';
 import { createComment } from '../src/domain/comment-service.js';
-import { acquireLock } from '../src/domain/lock-service.js';
+import { createLink, updateLink } from '../src/domain/link-service.js';
+import { acquireLock, releaseLock } from '../src/domain/lock-service.js';
+import { createThought as createThoughtDomain } from '../src/domain/thought-service.js';
 import {
   buildRestContext,
   closeRestContext,
@@ -404,6 +409,327 @@ describe(
         }
       } finally {
         await closeMcpContext(ctx);
+      }
+    });
+  },
+);
+
+/** Домен: свежая in-memory БД с одним рабочим слоем. */
+function inMemoryLayerDb(): { ndb: ReturnType<typeof createInMemoryNetworkDb>; layerId: string } {
+  const ndb = createInMemoryNetworkDb();
+  const layerId = '22222222-2222-4222-8222-222222222222';
+  const now = new Date().toISOString();
+  ndb
+    .prepare(
+      `INSERT INTO layers (id, parent_id, title, is_base, depth, created_by, created_at, last_activity_at)
+       VALUES (?, ?, 'Слой переноса', 0, 1, 'u', ?, ?)`,
+    )
+    .run(layerId, BASE_LAYER_ID, now, now);
+  return { ndb, layerId };
+}
+
+function expectLockedError(err: unknown, holderId: string): boolean {
+  assert.ok(err instanceof EtnError, `ожидался EtnError, получено ${String(err)}`);
+  assert.equal(err.code, 'LOCKED');
+  const holder = (err.details as { holder?: { user_id?: string } } | undefined)?.holder;
+  assert.equal(holder?.user_id, holderId, 'LOCKED обязан указать держателя');
+  return true;
+}
+
+describe(
+  'захват (LOCKED) — привязки комментария и перенос зависимостей связи в слое (блокеры А, В, Б)',
+  nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
+  () => {
+    const USER = 'lock-user-4ba7';
+    const HOLDER = 'lock-holder-4ba7';
+
+    it('А REST: addCommentTarget к захваченной мысли — LOCKED, привязка не добавлена, активность мысли не тронута', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const bob = addMember(ctx);
+        const owner = await createThought(ctx, ctx.adminKey, 'Мысль-владелец комментария');
+        const locked = await createThought(ctx, ctx.adminKey, 'Захваченная цель привязки');
+        const created = await api(ctx, ctx.adminKey, 'POST', `/thoughts/${owner}/comments`, {
+          kind: 'chronological',
+          body_md: 'запись для привязки',
+        });
+        assert.equal(created.statusCode, 201, JSON.stringify(created.raw));
+        const commentId = created.data.id as string;
+        const version = created.data.version as number;
+
+        const lockId = await lock(ctx, ctx.adminKey, 'thought', locked);
+        const before = ctx.ndb
+          .prepare('SELECT updated_at, updated_by FROM thoughts_v WHERE id = ?')
+          .get(locked) as { updated_at: string; updated_by: string };
+
+        expectLocked(
+          await api(ctx, bob.key, 'POST', `/comments/${commentId}/targets`, {
+            owner_type: 'thought',
+            owner_id: locked,
+          }),
+          ctx.adminId,
+        );
+
+        const after = ctx.ndb
+          .prepare('SELECT updated_at, updated_by FROM thoughts_v WHERE id = ?')
+          .get(locked) as { updated_at: string; updated_by: string };
+        assert.equal(after.updated_at, before.updated_at, 'активность цели не изменена');
+        assert.equal(after.updated_by, before.updated_by, 'редактор цели не изменён');
+        const targets = ctx.ndb
+          .prepare('SELECT owner_id FROM comment_targets_v WHERE comment_id = ?')
+          .all(commentId) as { owner_id: string }[];
+        assert.deepEqual(
+          targets.map((row) => row.owner_id),
+          [owner],
+          'новая привязка не добавлена',
+        );
+        const stored = ctx.ndb
+          .prepare('SELECT version FROM comments_v WHERE id = ?')
+          .get(commentId) as { version: number };
+        assert.equal(stored.version, version, 'версия комментария не изменилась');
+
+        // Без чужого захвата привязка проходит штатно.
+        assert.equal((await api(ctx, ctx.adminKey, 'DELETE', `/locks/${lockId}`)).statusCode, 204);
+        const ok = await api(ctx, bob.key, 'POST', `/comments/${commentId}/targets`, {
+          owner_type: 'thought',
+          owner_id: locked,
+        });
+        assert.equal(ok.statusCode, 200, JSON.stringify(ok.raw));
+        const attached = ctx.ndb
+          .prepare('SELECT COUNT(*) AS c FROM comment_targets_v WHERE comment_id = ? AND owner_id = ?')
+          .get(commentId, locked) as { c: number };
+        assert.equal(attached.c, 1, 'привязка добавлена после снятия захвата');
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('В REST: removeCommentTarget последней цели при захваченной HOME — LOCKED, HOME и привязки не изменены', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const bob = addMember(ctx);
+        const thought = await createThought(ctx, ctx.adminKey, 'Мысль-владелец хроники');
+        const created = await api(ctx, ctx.adminKey, 'POST', `/thoughts/${thought}/comments`, {
+          kind: 'chronological',
+          body_md: 'единственная цель',
+        });
+        assert.equal(created.statusCode, 201, JSON.stringify(created.raw));
+        const commentId = created.data.id as string;
+        const version = created.data.version as number;
+
+        const lockId = await lock(ctx, ctx.adminKey, 'thought', ctx.homeId);
+        const before = ctx.ndb
+          .prepare('SELECT updated_at, updated_by FROM thoughts_v WHERE id = ?')
+          .get(ctx.homeId) as { updated_at: string; updated_by: string };
+
+        expectLocked(
+          await api(ctx, bob.key, 'DELETE', `/comments/${commentId}/targets/thought/${thought}`),
+          ctx.adminId,
+        );
+
+        const after = ctx.ndb
+          .prepare('SELECT updated_at, updated_by FROM thoughts_v WHERE id = ?')
+          .get(ctx.homeId) as { updated_at: string; updated_by: string };
+        assert.equal(after.updated_at, before.updated_at, 'активность HOME не изменена');
+        assert.equal(after.updated_by, before.updated_by, 'редактор HOME не изменён');
+        const targets = ctx.ndb
+          .prepare('SELECT owner_type, owner_id FROM comment_targets_v WHERE comment_id = ?')
+          .all(commentId) as { owner_type: string; owner_id: string }[];
+        assert.deepEqual(
+          targets,
+          [{ owner_type: 'thought', owner_id: thought }],
+          'привязки комментария не изменены',
+        );
+        const stored = ctx.ndb
+          .prepare('SELECT owner_type, owner_id, version FROM comments_v WHERE id = ?')
+          .get(commentId) as { owner_type: string; owner_id: string; version: number };
+        assert.equal(stored.owner_type, 'thought');
+        assert.equal(stored.owner_id, thought, 'первичный владелец не изменён');
+        assert.equal(stored.version, version, 'версия комментария не изменилась');
+
+        // Без чужого захвата отвязка последней цели штатно переезжает на HOME.
+        assert.equal((await api(ctx, ctx.adminKey, 'DELETE', `/locks/${lockId}`)).statusCode, 204);
+        const moved = await api(
+          ctx,
+          bob.key,
+          'DELETE',
+          `/comments/${commentId}/targets/thought/${thought}`,
+        );
+        assert.equal(moved.statusCode, 200, JSON.stringify(moved.raw));
+        const homeTarget = ctx.ndb
+          .prepare(
+            "SELECT 1 AS x FROM comment_targets_v WHERE comment_id = ? AND owner_type = 'thought' AND owner_id = ?",
+          )
+          .get(commentId, ctx.homeId);
+        assert.ok(homeTarget !== undefined, 'комментарий переехал на HOME');
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('Б: смена концов связи в слое с захваченным комментарием связи — LOCKED, комментарий и связь не тронуты', () => {
+      const { ndb, layerId } = inMemoryLayerDb();
+      try {
+        const a = createThoughtDomain(ndb, { title: 'B-A' }, USER).id;
+        const b = createThoughtDomain(ndb, { title: 'B-B' }, USER).id;
+        const c = createThoughtDomain(ndb, { title: 'B-C' }, USER).id;
+        const link = createLink(ndb, { source_id: a, target_id: b, type_id: null }, USER);
+        const comment = createComment(
+          ndb,
+          'link',
+          link.id,
+          { kind: 'permanent', body_md: 'комментарий ребра' },
+          USER,
+        );
+        const lockRow = acquireLock(ndb, {
+          entityType: 'comment',
+          entityId: comment.id,
+          userId: HOLDER,
+          clientId: 'holder-client',
+        });
+        ndb.useLayer(layerId);
+
+        assert.throws(
+          () => updateLink(ndb, link.id, { source_id: a, target_id: c }, undefined, USER),
+          (err: unknown) => expectLockedError(err, HOLDER),
+        );
+
+        const row = ndb
+          .prepare('SELECT owner_id, version FROM comments_v WHERE id = ?')
+          .get(comment.id) as { owner_id: string; version: number } | undefined;
+        assert.ok(row !== undefined, 'комментарий не исчез');
+        assert.equal(row.owner_id, link.id, 'владелец комментария не изменён');
+        assert.equal(row.version, 1, 'версия комментария не изменилась');
+        const visible = ndb
+          .prepare('SELECT id, version FROM links_v WHERE id = ?')
+          .get(link.id) as { id: string; version: number } | undefined;
+        assert.ok(visible !== undefined, 'исходная связь не надгроблена');
+        assert.equal(visible.version, 1, 'версия связи не изменилась');
+        const linksCount = ndb.prepare('SELECT COUNT(*) AS c FROM links_v').get() as { c: number };
+        assert.equal(linksCount.c, 1, 'новая связь не вставлена (транзакция откатилась)');
+
+        // Свой захват не блокирует: после снятия чужого перенос проходит.
+        releaseLock(ndb, lockRow.id, HOLDER);
+        const updated = updateLink(ndb, link.id, { source_id: a, target_id: c }, undefined, USER);
+        assert.notEqual(updated.id, link.id, 'в слое смена концов даёт новый id связи');
+        const moved = ndb
+          .prepare('SELECT owner_id, version FROM comments_v WHERE id = ?')
+          .get(comment.id) as { owner_id: string; version: number };
+        assert.equal(moved.owner_id, updated.id, 'комментарий переехал за новым id связи');
+        assert.equal(moved.version, 2, 'версия комментария выросла при переносе');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('Б-аналог: смена концов связи в слое с захваченным вложением связи — LOCKED, вложение не перенесено', () => {
+      const { ndb, layerId } = inMemoryLayerDb();
+      try {
+        const a = createThoughtDomain(ndb, { title: 'ATT-A' }, USER).id;
+        const b = createThoughtDomain(ndb, { title: 'ATT-B' }, USER).id;
+        const c = createThoughtDomain(ndb, { title: 'ATT-C' }, USER).id;
+        const link = createLink(ndb, { source_id: a, target_id: b, type_id: null }, USER);
+        const attachment = createAttachment(
+          ndb,
+          'link',
+          link.id,
+          { kind: 'url', url: 'https://example.com/locked-link-attachment' },
+          USER,
+        );
+        const lockRow = acquireLock(ndb, {
+          entityType: 'attachment',
+          entityId: attachment.id,
+          userId: HOLDER,
+          clientId: 'holder-client',
+        });
+        ndb.useLayer(layerId);
+
+        assert.throws(
+          () => updateLink(ndb, link.id, { source_id: a, target_id: c }, undefined, USER),
+          (err: unknown) => expectLockedError(err, HOLDER),
+        );
+
+        const ownership = ndb
+          .prepare('SELECT owner_id FROM attachment_owners_v WHERE attachment_id = ?')
+          .get(attachment.id) as { owner_id: string } | undefined;
+        assert.ok(ownership !== undefined, 'владение вложением не исчезло');
+        assert.equal(ownership.owner_id, link.id, 'владение вложением не перенесено');
+        const mirror = ndb
+          .prepare('SELECT owner_id FROM attachments_v WHERE id = ?')
+          .get(attachment.id) as { owner_id: string } | undefined;
+        assert.ok(mirror !== undefined, 'вложение не исчезло');
+        assert.equal(mirror.owner_id, link.id, 'зеркало владельца вложения не изменено');
+        const linksCount = ndb.prepare('SELECT COUNT(*) AS c FROM links_v').get() as { c: number };
+        assert.equal(linksCount.c, 1, 'новая связь не вставлена (транзакция откатилась)');
+
+        // Свой захват не блокирует.
+        releaseLock(ndb, lockRow.id, HOLDER);
+        const updated = updateLink(ndb, link.id, { source_id: a, target_id: c }, undefined, USER);
+        const moved = ndb
+          .prepare('SELECT owner_id FROM attachment_owners_v WHERE attachment_id = ?')
+          .get(attachment.id) as { owner_id: string };
+        assert.equal(moved.owner_id, updated.id, 'вложение переехало за новым id связи');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('Б-аналог: смена концов связи в слое с захваченной вторичной привязкой комментария (comment_targets) — LOCKED', () => {
+      const { ndb, layerId } = inMemoryLayerDb();
+      try {
+        const a = createThoughtDomain(ndb, { title: 'CT-A' }, USER).id;
+        const b = createThoughtDomain(ndb, { title: 'CT-B' }, USER).id;
+        const c = createThoughtDomain(ndb, { title: 'CT-C' }, USER).id;
+        const t1 = createThoughtDomain(ndb, { title: 'CT-мысль' }, USER).id;
+        const link = createLink(ndb, { source_id: a, target_id: b, type_id: null }, USER);
+        const note = createComment(
+          ndb,
+          'thought',
+          t1,
+          { kind: 'chronological', body_md: 'запись с целью-связью' },
+          USER,
+        );
+        // Легаси-строка m2m: новым записям хроника на связи запрещена (ADR),
+        // но перенос существующих привязок обязан уважать захват комментария.
+        ndb
+          .prepare(
+            "INSERT INTO comment_targets (comment_id, owner_type, owner_id, layer_id) VALUES (?, 'link', ?, ?)",
+          )
+          .run(note.id, link.id, BASE_LAYER_ID);
+        const lockRow = acquireLock(ndb, {
+          entityType: 'comment',
+          entityId: note.id,
+          userId: HOLDER,
+          clientId: 'holder-client',
+        });
+        ndb.useLayer(layerId);
+
+        assert.throws(
+          () => updateLink(ndb, link.id, { source_id: a, target_id: c }, undefined, USER),
+          (err: unknown) => expectLockedError(err, HOLDER),
+        );
+
+        const target = ndb
+          .prepare(
+            "SELECT owner_id FROM comment_targets_v WHERE comment_id = ? AND owner_type = 'link'",
+          )
+          .get(note.id) as { owner_id: string } | undefined;
+        assert.ok(target !== undefined, 'вторичная привязка не исчезла');
+        assert.equal(target.owner_id, link.id, 'вторичная привязка не перенесена');
+        const linksCount = ndb.prepare('SELECT COUNT(*) AS c FROM links_v').get() as { c: number };
+        assert.equal(linksCount.c, 1, 'новая связь не вставлена (транзакция откатилась)');
+
+        // Свой захват не блокирует.
+        releaseLock(ndb, lockRow.id, HOLDER);
+        const updated = updateLink(ndb, link.id, { source_id: a, target_id: c }, undefined, USER);
+        const moved = ndb
+          .prepare(
+            "SELECT owner_id FROM comment_targets_v WHERE comment_id = ? AND owner_type = 'link'",
+          )
+          .get(note.id) as { owner_id: string };
+        assert.equal(moved.owner_id, updated.id, 'вторичная привязка переехала за новым id связи');
+      } finally {
+        ndb.close();
       }
     });
   },
