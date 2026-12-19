@@ -296,7 +296,7 @@ export function createPropertiesRoutes(deps: RouteDeps): FastifyPluginAsync {
         const input = parseRest(RestThoughtPropertiesOrder, req);
         const ndb = openRouteNetworkDb(deps, req, input.network_id, app.appLogger);
         const ordered = runWrite(ndb, restWriteFx(deps, req, input.network_id), () => {
-          const items = setThoughtPropertyOrder(ndb, input.owner_id, input.items);
+          const items = setThoughtPropertyOrder(ndb, input.owner_id, input.items, req.auth!.user.id);
           return {
             result: items,
             // Полный набор — ОДНО событие с вычисленными сервером сторонами

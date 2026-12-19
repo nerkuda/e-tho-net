@@ -706,5 +706,59 @@ describe(
       }
     });
 
+    it('остаток 4ba7e788: PUT /thoughts/:id/properties/order под чужим захватом мысли — LOCKED, порядок не изменён', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const bob = addMember(ctx);
+        const prop = await createProperty(ctx, ctx.adminKey, {
+          name: 'порядок-свойство',
+          value_type: 'text',
+        });
+        const t = await createThought(ctx, ctx.adminKey, 'T-порядок');
+        const put = await api(
+          ctx,
+          ctx.adminKey,
+          'PUT',
+          `/thoughts/${t}/properties/${encodeURIComponent(prop.name)}`,
+          { value: 'x' },
+        );
+        assert.equal(put.statusCode, 200, JSON.stringify(put.raw));
+        await lock(ctx, ctx.adminKey, 'thought', t);
+
+        expectLocked(
+          await api(ctx, bob.key, 'PUT', `/thoughts/${t}/properties/order`, {
+            items: [{ property_id: prop.id, position: 0 }],
+          }),
+          ctx.adminId,
+        );
+        // Пустой набор — тоже запись порядка: захват проверяется до валидации.
+        expectLocked(
+          await api(ctx, bob.key, 'PUT', `/thoughts/${t}/properties/order`, { items: [] }),
+          ctx.adminId,
+        );
+        const rows = (
+          ctx.ndb
+            .prepare('SELECT COUNT(*) AS c FROM thought_property_order_v WHERE thought_id = ?')
+            .get(t) as { c: number }
+        ).c;
+        assert.equal(rows, 0, 'порядок захваченной мысли не изменён');
+
+        // Свой захват проходит.
+        const own = await api(ctx, ctx.adminKey, 'PUT', `/thoughts/${t}/properties/order`, {
+          items: [{ property_id: prop.id, position: 0 }],
+        });
+        assert.equal(own.statusCode, 200, JSON.stringify(own.raw));
+        const stored = ctx.ndb
+          .prepare(
+            'SELECT position FROM thought_property_order_v WHERE thought_id = ? AND property_id = ?',
+          )
+          .get(t, prop.id) as { position: number } | undefined;
+        assert.ok(stored !== undefined, 'порядок записан владельцем захвата');
+        assert.equal(stored.position, 0);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
   },
 );

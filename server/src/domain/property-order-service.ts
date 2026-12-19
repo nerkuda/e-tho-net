@@ -27,6 +27,7 @@ import {
 import type { NetworkDb } from '../db/network-db.js';
 import { deleteRowLayered, materializeShadow } from '../db/layer-write.js';
 import { thoughtPropertyOrderId } from '../db/property-order-id.js';
+import { enforceLock } from './lock-service.js';
 import { thoughtPropertyOrderKey } from './property-order.js';
 import {
   attachedPropertyIds,
@@ -156,8 +157,13 @@ export function setThoughtPropertyOrder(
   ndb: NetworkDb,
   thoughtId: string,
   items: readonly ThoughtPropertyOrderInput[],
+  actorUserId: string | null = null,
 ): ThoughtPropertyOrderItem[] {
   return ndb.transaction(() => {
+    // Захват мысли-владельца запрещает менять её порядок свойств (f8d55c19;
+    // остаток класса 7f333e76 — ошибка 4ba7e788). `null` — внутренние вызовы
+    // без актора; продуктовый маршрут передаёт пользователя.
+    enforceLock(ndb, 'thought', thoughtId, actorUserId);
     const thought = ndb.prepare('SELECT 1 FROM thoughts_v WHERE id = ?').get(thoughtId);
     if (thought === undefined) {
       throw new EtnError('NOT_FOUND', `thought ${thoughtId} not found`, {
