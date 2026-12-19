@@ -43,6 +43,7 @@ import {
 } from './link-live-triple.js';
 import {
   enforceOwnerDependantsLocks,
+  enforceOwnerRepointLocks,
   purgeOwnerDependants,
   repointOwnerDependantsInLayer,
   tombstoneOwnerDependants,
@@ -557,6 +558,19 @@ export function updateLink(
       ...(changes.target_id === undefined ? [] : [changes.target_id]),
     ]);
     const current = getLinkOrThrow(ndb, id);
+    // Смена концов в рабочем слое переносит зависимости владельца за новым
+    // id: захват переносимых комментариев/привязок/вложений проверяется до
+    // сверки версии и до первой записи `repointLinkInLayer` (остаток 4ba7e788,
+    // блокер Б — порядок «захват → версия»; при чужом захвате и устаревшем
+    // expected_version отвечает LOCKED с держателем).
+    if (
+      !isBaseContext(ndb) &&
+      changes.source_id !== undefined &&
+      changes.target_id !== undefined &&
+      (changes.source_id !== current.source_id || changes.target_id !== current.target_id)
+    ) {
+      enforceOwnerRepointLocks(ndb, 'link', id, actorUserId);
+    }
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'link version mismatch', {
         entity: 'link',

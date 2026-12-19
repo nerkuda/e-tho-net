@@ -12,13 +12,16 @@
  */
 
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 
 import { BASE_LAYER_ID, EtnError } from '@etn/shared';
 
+import { generateApiKey, hashApiKey } from '../src/auth/api-key.js';
 import { createInMemoryNetworkDb, openNetworkDb } from '../src/db/network-db.js';
 import { createAttachment } from '../src/domain/attachment-service.js';
 import { createComment } from '../src/domain/comment-service.js';
+import { createLayer } from '../src/domain/layer-service.js';
 import { createLink, updateLink } from '../src/domain/link-service.js';
 import { acquireLock, releaseLock } from '../src/domain/lock-service.js';
 import { createThought as createThoughtDomain } from '../src/domain/thought-service.js';
@@ -35,8 +38,11 @@ import {
   closeMcpContext,
   connectMcpClient,
   createThoughtViaWrite,
+  toolJson,
   toolText,
   upsertPermanentViaWrite,
+  type McpClientHandle,
+  type McpTestContext,
 } from './mcp-helpers.js';
 
 interface ApiResult {
@@ -101,6 +107,25 @@ function addMember(ctx: RestTestContext): { userId: string; key: string } {
   const member = createPlainUser(ctx);
   ctx.sys.addNetworkMember(ctx.networkId, member.userId, 'member', ctx.adminId);
   return member;
+}
+
+/** Второй участник сети для MCP-клиента (не-администратор, член сети). */
+async function addMcpMember(
+  ctx: McpTestContext,
+): Promise<{ userId: string; handle: McpClientHandle }> {
+  const userId = randomUUID();
+  ctx.sys.createUser({ id: userId, username: `member-${userId.slice(0, 8)}`, displayName: null });
+  const gen = generateApiKey();
+  ctx.sys.createApiKey({
+    id: randomUUID(),
+    userId,
+    label: 'member',
+    keyHash: hashApiKey(gen.key),
+    keyPrefix: gen.keyPrefix,
+  });
+  ctx.sys.addNetworkMember(ctx.networkId, userId, 'member', ctx.adminId);
+  const handle = await connectMcpClient(ctx, gen.key);
+  return { userId, handle };
 }
 
 async function createThought(ctx: RestTestContext, key: string, title: string): Promise<string> {
@@ -730,6 +755,318 @@ describe(
         assert.equal(moved.owner_id, updated.id, 'вторичная привязка переехала за новым id связи');
       } finally {
         ndb.close();
+      }
+    });
+
+    it('А порядок: захват новой цели раньше версии; без захвата устаревшая версия — VERSION_CONFLICT', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const bob = addMember(ctx);
+        const owner = await createThought(ctx, ctx.adminKey, 'A-порядок: владелец');
+        const target = await createThought(ctx, ctx.adminKey, 'A-порядок: цель');
+        const created = await api(ctx, ctx.adminKey, 'POST', `/thoughts/${owner}/comments`, {
+          kind: 'chronological',
+          body_md: 'запись порядка А',
+        });
+        assert.equal(created.statusCode, 201, JSON.stringify(created.raw));
+        const commentId = created.data.id as string;
+        const version = created.data.version as number;
+
+        const lockId = await lock(ctx, ctx.adminKey, 'thought', target);
+        // Порядок «захват → версия»: устаревшая и актуальная If-Match при
+        // чужом захвате цели дают LOCKED с держателем.
+        expectLocked(
+          await api(
+            ctx,
+            bob.key,
+            'POST',
+            `/comments/${commentId}/targets`,
+            { owner_type: 'thought', owner_id: target },
+            { 'If-Match': '99' },
+          ),
+          ctx.adminId,
+        );
+        expectLocked(
+          await api(
+            ctx,
+            bob.key,
+            'POST',
+            `/comments/${commentId}/targets`,
+            { owner_type: 'thought', owner_id: target },
+            { 'If-Match': String(version) },
+          ),
+          ctx.adminId,
+        );
+        // Регресс в обратную сторону: без захвата устаревшая версия — VERSION_CONFLICT.
+        assert.equal((await api(ctx, ctx.adminKey, 'DELETE', `/locks/${lockId}`)).statusCode, 204);
+        const stale = await api(
+          ctx,
+          bob.key,
+          'POST',
+          `/comments/${commentId}/targets`,
+          { owner_type: 'thought', owner_id: target },
+          { 'If-Match': '99' },
+        );
+        assert.equal(stale.statusCode, 409, JSON.stringify(stale.raw));
+        assert.equal(stale.errorCode, 'VERSION_CONFLICT');
+        const targets = ctx.ndb
+          .prepare('SELECT owner_id FROM comment_targets_v WHERE comment_id = ?')
+          .all(commentId) as { owner_id: string }[];
+        assert.deepEqual(targets.map((row) => row.owner_id), [owner], 'привязка не добавлена');
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('А форма: цель-связь при чужом захвате — 422 link_chronology_not_supported до захвата (ADR 45f3d9a4)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const bob = addMember(ctx);
+        const owner = await createThought(ctx, ctx.adminKey, 'A-форма: владелец');
+        const a = await createThought(ctx, ctx.adminKey, 'A-форма: a');
+        const b = await createThought(ctx, ctx.adminKey, 'A-форма: b');
+        const link = createLink(ctx.ndb, { source_id: a, target_id: b, type_id: null }, ctx.adminId);
+        const created = await api(ctx, ctx.adminKey, 'POST', `/thoughts/${owner}/comments`, {
+          kind: 'chronological',
+          body_md: 'запись для цели-связи',
+        });
+        assert.equal(created.statusCode, 201, JSON.stringify(created.raw));
+        const commentId = created.data.id as string;
+        await lock(ctx, ctx.adminKey, 'link', link.id);
+        // Порядок «валидация формы → захват»: хроника на связи отвергается
+        // ADR независимо от захвата связи.
+        const res = await api(ctx, bob.key, 'POST', `/comments/${commentId}/targets`, {
+          owner_type: 'link',
+          owner_id: link.id,
+        });
+        assert.equal(res.statusCode, 422, JSON.stringify(res.raw));
+        assert.equal(res.errorCode, 'VALIDATION_ERROR');
+        const details = (res.raw.error as { details?: { reason?: string } } | undefined)?.details;
+        assert.equal(details?.reason, 'link_chronology_not_supported');
+        const count = ctx.ndb
+          .prepare('SELECT COUNT(*) AS c FROM comment_targets_v WHERE comment_id = ?')
+          .get(commentId) as { c: number };
+        assert.equal(count.c, 1, 'привязка к связи не добавлена');
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('В порядок: захват HOME раньше версии; без захвата устаревшая версия — VERSION_CONFLICT', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const bob = addMember(ctx);
+        const thought = await createThought(ctx, ctx.adminKey, 'В-порядок: последняя цель');
+        const created = await api(ctx, ctx.adminKey, 'POST', `/thoughts/${thought}/comments`, {
+          kind: 'chronological',
+          body_md: 'единственная цель порядка В',
+        });
+        assert.equal(created.statusCode, 201, JSON.stringify(created.raw));
+        const commentId = created.data.id as string;
+        const version = created.data.version as number;
+
+        const lockId = await lock(ctx, ctx.adminKey, 'thought', ctx.homeId);
+        expectLocked(
+          await api(
+            ctx,
+            bob.key,
+            'DELETE',
+            `/comments/${commentId}/targets/thought/${thought}`,
+            undefined,
+            { 'If-Match': '99' },
+          ),
+          ctx.adminId,
+        );
+        expectLocked(
+          await api(
+            ctx,
+            bob.key,
+            'DELETE',
+            `/comments/${commentId}/targets/thought/${thought}`,
+            undefined,
+            { 'If-Match': String(version) },
+          ),
+          ctx.adminId,
+        );
+        // Регресс в обратную сторону: без захвата устаревшая версия — VERSION_CONFLICT.
+        assert.equal((await api(ctx, ctx.adminKey, 'DELETE', `/locks/${lockId}`)).statusCode, 204);
+        const stale = await api(
+          ctx,
+          bob.key,
+          'DELETE',
+          `/comments/${commentId}/targets/thought/${thought}`,
+          undefined,
+          { 'If-Match': '99' },
+        );
+        assert.equal(stale.statusCode, 409, JSON.stringify(stale.raw));
+        assert.equal(stale.errorCode, 'VERSION_CONFLICT');
+        const target = ctx.ndb
+          .prepare('SELECT 1 AS x FROM comment_targets_v WHERE comment_id = ? AND owner_id = ?')
+          .get(commentId, thought);
+        assert.ok(target !== undefined, 'строка цели осталась');
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('Б REST порядок: смена концов связи в слое — захват зависимостей раньше версии; без захвата — VERSION_CONFLICT', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const bob = addMember(ctx);
+        const a = await createThought(ctx, ctx.adminKey, 'B-порядок a');
+        const b = await createThought(ctx, ctx.adminKey, 'B-порядок b');
+        const c = await createThought(ctx, ctx.adminKey, 'B-порядок c');
+        const link = createLink(ctx.ndb, { source_id: a, target_id: b, type_id: null }, ctx.adminId);
+        const comment = createComment(
+          ctx.ndb,
+          'link',
+          link.id,
+          { kind: 'permanent', body_md: 'B-порядок: комментарий ребра' },
+          ctx.adminId,
+        );
+        const layer = await api(ctx, ctx.adminKey, 'POST', '/layers', { title: 'B-порядок слой' });
+        assert.equal(layer.statusCode, 201, JSON.stringify(layer.raw));
+        const layerId = layer.data.id as string;
+        const selected = await api(ctx, bob.key, 'POST', `/layers/${layerId}/select`, {});
+        assert.equal(selected.statusCode, 200, JSON.stringify(selected.raw));
+
+        const lockId = await lock(ctx, ctx.adminKey, 'comment', comment.id);
+        expectLocked(
+          await api(
+            ctx,
+            bob.key,
+            'PATCH',
+            `/links/${link.id}`,
+            { source_id: a, target_id: c },
+            { 'If-Match': '99' },
+          ),
+          ctx.adminId,
+        );
+        expectLocked(
+          await api(
+            ctx,
+            bob.key,
+            'PATCH',
+            `/links/${link.id}`,
+            { source_id: a, target_id: c },
+            { 'If-Match': String(link.version) },
+          ),
+          ctx.adminId,
+        );
+        const layerLinks = ctx.ndb
+          .prepare('SELECT COUNT(*) AS c FROM links WHERE layer_id = ?')
+          .get(layerId) as { c: number };
+        assert.equal(layerLinks.c, 0, 'новая связь не вставлена');
+        const layerComments = ctx.ndb
+          .prepare('SELECT COUNT(*) AS c FROM comments WHERE layer_id = ?')
+          .get(layerId) as { c: number };
+        assert.equal(layerComments.c, 0, 'слоёных строк комментария нет');
+
+        // Регресс в обратную сторону: без захвата устаревшая версия — VERSION_CONFLICT.
+        assert.equal((await api(ctx, ctx.adminKey, 'DELETE', `/locks/${lockId}`)).statusCode, 204);
+        const stale = await api(
+          ctx,
+          bob.key,
+          'PATCH',
+          `/links/${link.id}`,
+          { source_id: a, target_id: c },
+          { 'If-Match': '99' },
+        );
+        assert.equal(stale.statusCode, 409, JSON.stringify(stale.raw));
+        assert.equal(stale.errorCode, 'VERSION_CONFLICT');
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('Б MCP порядок: links.invert в слое — захват зависимостей раньше expected_version; без захвата — VERSION_CONFLICT', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const member = await addMcpMember(ctx);
+        try {
+          const base = openNetworkDb(ctx.dataDir, ctx.networkId, undefined, BASE_LAYER_ID);
+          const a = createThoughtDomain(base, { title: 'M-порядок a' }, USER).id;
+          const b = createThoughtDomain(base, { title: 'M-порядок b' }, USER).id;
+          const link = createLink(base, { source_id: a, target_id: b, type_id: null }, USER);
+          const comment = createComment(
+            base,
+            'link',
+            link.id,
+            { kind: 'permanent', body_md: 'M-порядок комментарий' },
+            USER,
+          );
+          const layer = createLayer(base, {
+            parentId: BASE_LAYER_ID,
+            title: 'M-порядок слой',
+            createdBy: ctx.adminId,
+          });
+          const sel = await member.handle.client.callTool({
+            name: 'etn.layers.select',
+            arguments: { network_id: ctx.networkId, layer_id: layer.id },
+          });
+          assert.equal(sel.isError, undefined, toolText(sel));
+          const lockRow = acquireLock(base, {
+            entityType: 'comment',
+            entityId: comment.id,
+            userId: ctx.adminId,
+            clientId: 'admin-client',
+          });
+
+          const locked = await callOp(member.handle.client, 'links.invert', {
+            network_id: ctx.networkId,
+            link_id: link.id,
+            expected_version: 99,
+          });
+          assert.equal(locked.isError, true, toolText(locked));
+          const lockedErr = errorOf(toolText(locked));
+          assert.equal(lockedErr.code, 'LOCKED');
+          assert.equal(
+            (lockedErr.details.holder as { user_id?: string } | undefined)?.user_id,
+            ctx.adminId,
+            'LOCKED обязан указать держателя',
+          );
+          assert.equal(lockedErr.details.entity_type, 'comment');
+          assert.equal(lockedErr.details.entity_id, comment.id);
+
+          const lockedFresh = await callOp(member.handle.client, 'links.invert', {
+            network_id: ctx.networkId,
+            link_id: link.id,
+            expected_version: link.version,
+          });
+          assert.equal(lockedFresh.isError, true, toolText(lockedFresh));
+          assert.equal(errorOf(toolText(lockedFresh)).code, 'LOCKED');
+
+          // Регресс в обратную сторону: без захвата устаревшая версия — VERSION_CONFLICT.
+          releaseLock(base, lockRow.id, ctx.adminId);
+          const stale = await callOp(member.handle.client, 'links.invert', {
+            network_id: ctx.networkId,
+            link_id: link.id,
+            expected_version: 99,
+          });
+          assert.equal(stale.isError, true, toolText(stale));
+          assert.equal(errorOf(toolText(stale)).code, 'VERSION_CONFLICT');
+
+          // Актуальная версия без захвата: инверсия проходит, комментарий переехал.
+          const ok = await callOp(member.handle.client, 'links.invert', {
+            network_id: ctx.networkId,
+            link_id: link.id,
+            expected_version: link.version,
+          });
+          assert.equal(ok.isError, undefined, toolText(ok));
+          const out = toolJson<{ items: Array<{ link_id: string; new_link_id: string }> }>(ok);
+          const item = out.items[0]!;
+          assert.notEqual(item.new_link_id, link.id, 'в слое инверсия даёт новый id');
+          const moved = base
+            .prepare('SELECT owner_id, version FROM comments WHERE id = ? AND layer_id = ?')
+            .get(comment.id, layer.id) as { owner_id: string; version: number } | undefined;
+          assert.ok(moved !== undefined, 'слоёная строка комментария есть');
+          assert.equal(moved.owner_id, item.new_link_id, 'комментарий переехал за новым id');
+          assert.equal(moved.version, 2, 'версия комментария выросла');
+        } finally {
+          await member.handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
       }
     });
   },

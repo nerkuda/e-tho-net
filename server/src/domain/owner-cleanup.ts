@@ -377,6 +377,63 @@ function tombstoneChunk(ndb: NetworkDb, ownerType: OwnerType, ownerIds: string[]
 }
 
 /**
+ * Собрать видимые в текущем слое зависимости владельца, которые перенесёт
+ * {@link repointOwnerDependantsInLayer}: комментарии (первичные `comments_v` +
+ * вторичные привязки `comment_targets_v`) и вложения (владения
+ * `attachment_owners_v` + legacy-зеркало `attachments_v`) — те же строки, что
+ * перенесут `repointOwnerCommentsInLayer` и `repointAttachmentOwnersInLayer`.
+ */
+function collectOwnerRepointLockIds(
+  ndb: NetworkDb,
+  ownerType: OwnerType,
+  ownerId: string,
+): { commentIds: string[]; attachmentIds: string[] } {
+  const comments = ndb
+    .prepare('SELECT id FROM comments_v WHERE owner_type = ? AND owner_id = ?')
+    .all(ownerType, ownerId) as { id: string }[];
+  const targets = ndb
+    .prepare('SELECT comment_id FROM comment_targets_v WHERE owner_type = ? AND owner_id = ?')
+    .all(ownerType, ownerId) as { comment_id: string }[];
+  const ownerships = ndb
+    .prepare(
+      'SELECT DISTINCT attachment_id FROM attachment_owners_v WHERE owner_type = ? AND owner_id = ?',
+    )
+    .all(ownerType, ownerId) as { attachment_id: string }[];
+  const mirrored = ndb
+    .prepare('SELECT id FROM attachments_v WHERE owner_type = ? AND owner_id = ?')
+    .all(ownerType, ownerId) as { id: string }[];
+  return {
+    commentIds: [
+      ...new Set([...comments.map((row) => row.id), ...targets.map((row) => row.comment_id)]),
+    ],
+    attachmentIds: [
+      ...new Set([...ownerships.map((row) => row.attachment_id), ...mirrored.map((row) => row.id)]),
+    ],
+  };
+}
+
+/**
+ * Захват переносимых зависимостей владельца (f8d55c19, остаток 4ba7e788,
+ * блокер Б): смена владельца комментария, его привязки или вложения — запись
+ * в объект, чужой захват любого из них — `LOCKED` с держателем. Вызывается до
+ * первой записи: `updateLink` — до сверки версии и до `repointLinkInLayer`
+ * (порядок «захват → версия»), а также в начале
+ * {@link repointOwnerDependantsInLayer} — до переноса комментариев и вложений.
+ * `actorUserId = null` пропускает проверку (системные операции).
+ */
+export function enforceOwnerRepointLocks(
+  ndb: NetworkDb,
+  ownerType: OwnerType,
+  ownerId: string,
+  actorUserId: string | null,
+): void {
+  if (actorUserId === null) return;
+  const { commentIds, attachmentIds } = collectOwnerRepointLockIds(ndb, ownerType, ownerId);
+  enforceLocks(ndb, 'comment', commentIds, actorUserId);
+  enforceLocks(ndb, 'attachment', attachmentIds, actorUserId);
+}
+
+/**
  * Перенос зависимостей владельца на другой логический id в ТЕКУЩЕМ слое —
  * операция-сестра {@link tombstoneOwnerDependants} (S14: смена концов ребра в
  * рабочем слое — надгробие старой строки и вставка под новым `id`, требование
@@ -397,10 +454,13 @@ function tombstoneChunk(ndb: NetworkDb, ownerType: OwnerType, ownerIds: string[]
  * не видит.
  *
  * Захват переносимых дочерних объектов (комментариев, их привязок и вложений)
- * проверяется до первой записи (f8d55c19, остаток 4ba7e788, блокер Б):
- * комментарии — в `repointOwnerCommentsInLayer`, вложения — здесь, по тем же
- * видимым строкам, что перенесёт `repointAttachmentOwnersInLayer` (владения
- * `attachment_owners_v` и их зеркало `attachments_v`). Значения свойств
+ * проверяется до первой записи (`enforceOwnerRepointLocks`, f8d55c19, остаток
+ * 4ba7e788, блокер Б): вызывающий `updateLink` вызывает его до сверки версии и
+ * до `repointLinkInLayer`, а эта функция повторяет проверку до переноса — до
+ * первой записи обеих групп зависимостей. Собираются те же видимые строки, что
+ * перенесут `repointOwnerCommentsInLayer` (комментарии `comments_v` + их
+ * привязки `comment_targets_v`) и `repointAttachmentOwnersInLayer` (владения
+ * `attachment_owners_v` + legacy-зеркало `attachments_v`). Значения свойств
  * (`property_values`) отдельного вида захвата не имеют — они часть
  * владельца-связи, чей захват уже проверен `enforceLinkLock` в `updateLink`.
  */
@@ -411,23 +471,10 @@ export function repointOwnerDependantsInLayer(
   toOwnerId: string,
   actorUserId: string,
 ): void {
+  // Захват переносимых зависимостей — до переноса комментариев и вложений
+  // (чужой захват любого из них — LOCKED с держателем).
+  enforceOwnerRepointLocks(ndb, ownerType, fromOwnerId, actorUserId);
   repointOwnerCommentsInLayer(ndb, ownerType, fromOwnerId, toOwnerId, actorUserId);
-  // Захват переносимых вложений: смена владельца — изменение вложения, чужой
-  // захват любого из них — LOCKED до переноса (f8d55c19).
-  const ownerships = ndb
-    .prepare(
-      'SELECT DISTINCT attachment_id FROM attachment_owners_v WHERE owner_type = ? AND owner_id = ?',
-    )
-    .all(ownerType, fromOwnerId) as { attachment_id: string }[];
-  const mirrored = ndb
-    .prepare('SELECT id FROM attachments_v WHERE owner_type = ? AND owner_id = ?')
-    .all(ownerType, fromOwnerId) as { id: string }[];
-  enforceLocks(
-    ndb,
-    'attachment',
-    [...ownerships.map((row) => row.attachment_id), ...mirrored.map((row) => row.id)],
-    actorUserId,
-  );
   repointAttachmentOwnersInLayer(ndb, ownerType, fromOwnerId, toOwnerId);
   // Значения свойств: id строки переезжает вместе с владельцем (то же
   // соглашение, что у детерминированного id — миграция 036); `updated_at`
