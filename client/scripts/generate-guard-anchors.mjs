@@ -130,7 +130,7 @@ async function recomputeFile(relFile, checkOnly) {
   const skeleton = helpers.selfSourceSkeletonHash(source);
   let updated = source.replace(
     SKELETON_RE,
-    (_match, _oldHash) => `const SELF_SOURCE_SKELETON_HASH = '${skeleton}';`,
+    () => `const SELF_SOURCE_SKELETON_HASH = '${skeleton}';`,
   );
   const anchors = helpers.collectSelfSourceItAnchors(updated);
   const fresh =
