@@ -76,28 +76,52 @@
  * содержать «мёртвых» ключей: ожидание на языке, которого нет в словаре, — это
  * провал прогона на этом языке, а мёртвый ключ копится как долг.
  *
- * Самопроверка. Кейсы — таблицами с базовыми линиями включения по данным:
- * позитивы (`violationCases`), негативы (`cleanCases`), typeof-негативы
- * (`typeCases`) и записанные границы (`boundaryCases`); у каждой линии проверка
- * «линия пуста — красный», а для линий кейсов ещё и двусторонняя сверка с
- * таблицей — снятие строки кейса и строки линии краснит. Сам помощник линий и
- * линия реестра удержаны таблицей фикстурных кейсов (`FIXTURE_LINE_CASES`,
- * базовая линия `FIXTURE_LINE_BASELINE`): пустота, обе стороны сверки и
- * согласованная пара — каждый кейс со своим именем; снятие строки кейса краснит
- * с именем кейса. Граница линий кейсов: одновременное удаление строки
- * линии и строки кейса неотличимо от «так и было» — обе стороны данные одного
- * файла. Базовая линия реестра зачищенных сценариев держит пустоту и включение
- * (новый зачищенный файл линию не требует); её граница — удаление строки самой
- * линии при живой записи реестра: обе стороны данные одного файла, молчаливое
- * удаление неотличимо от «так и было».
+ * Самопроверка (стандарт `f36a5207`, ревизия 0.17.3). Логика сторожа —
+ * извлечённые чистые функции; именованные кейсы `SELF_CHECK_CASES` держат
+ * «должно краснить» и «должно быть чисто» на каждое правило и каждую
+ * фикстуру, каждый кейс — ровно одна проверка. Имена кейсов сверяются с
+ * линией `SELF_CHECK_BASELINE` двусторонне (`caseLineViolations`): снятый
+ * кейс, кейс вне линии и пустая линия — красный. Пустой `run()` (снятый
+ * ассерт при живом имени) ловит счётчик проверок
+ * `assertionCountViolations` (обёртка `assert` через Proxy): его правило
+ * удержано фикстурными кейсами «нулевое число проверок — красный» и «тело
+ * кейса — no-op — красный», а сам счётчик, цикл самопроверки, `it` реестра,
+ * линия имён, главный ассерт, `it` линии имён и положительных проверок —
+ * позитивами-мета `GUARD_POSITIVE_CHECKS` по собственному тексту файла
+ * (`positiveCheckViolations`) с взаимным якорем в первом и последнем `it».
+ * Помощник линий (`caseLineViolations`) и линия реестра
+ * (`registryLineViolations`) удержаны фикстурными кейсами: пустота, изолированные
+ * стороны сверки и согласованная пара — каждый кейс со своим именем.
+ * Граница линий кейсов: одновременное удаление строки линии и строки кейса
+ * неотличимо от «так и было» — обе стороны данные одного файла. Базовая линия
+ * реестра зачищенных сценариев (`REGISTRY_BASELINE`) держит пустоту и
+ * включение (новый зачищенный файл линию не требует); её граница — удаление
+ * строки самой линии при живой записи реестра: обе стороны данные одного
+ * файла, молчаливое удаление неотличимо от «так и было».
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
 
-import assert from 'node:assert/strict';
+import nodeAssert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+
+/**
+ * Счётчик проверок: кейс самопроверки обязан выполнить хотя бы одну проверку.
+ * Пустой `run()` (снятый ассерт при живом имени кейса) — красный.
+ */
+let selfCheckAssertions = 0;
+const assert: typeof nodeAssert = new Proxy(nodeAssert, {
+  get(target, prop, receiver) {
+    const value = Reflect.get(target, prop, receiver) as unknown;
+    if (typeof value !== 'function') return value;
+    return (...args: unknown[]): unknown => {
+      selfCheckAssertions += 1;
+      return Reflect.apply(value, target, args);
+    };
+  },
+});
 
 import { en } from '../src/renderer/lib/locales/en.js';
 import { ru } from '../src/renderer/lib/locales/ru.js';
@@ -106,6 +130,8 @@ import { zh } from '../src/renderer/lib/locales/zh.js';
 const CLIENT_ROOT = path.resolve(import.meta.dirname, '..');
 const SCRIPTS_ROOT = path.join(CLIENT_ROOT, 'scripts');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
+/** Сам файл сторожа: позитивы-мета проверяют его собственный текст. */
+const SELF_FILE = path.join(import.meta.dirname, 'guard-scenario-language-lookup.test.ts');
 
 /** Языки, на которых сценарии стенда обязаны быть зелёными (решение заказчика 2026-11-10). */
 const REQUIRED_LANGS = ['ru', 'en'];
@@ -569,34 +595,508 @@ function registryLineViolations(
     .map((file) => `из реестра снят зачищенный сценарий: ${file}`);
 }
 
-/** Фикстурный кейс самопроверки помощника линий и линии реестра. */
-interface FixtureLineCase {
+/** Фикстурный кейс самопроверки: один именованный кейс с одной проверкой. */
+interface SelfCheckCase {
   name: string;
-  expected: 'red' | 'clean';
-  violations: string[];
+  run: () => void;
+}
+
+/** Позитив-мета: шаблон по собственному тексту файла сторожа. */
+interface PositiveCheck {
+  name: string;
+  pattern: RegExp;
+  reason: string;
+}
+
+/** Проверка позитива-мета на фикстуре. */
+const POSITIVE_FIXTURE_CHECK: PositiveCheck = {
+  name: 'fixture',
+  pattern: /needle/,
+  reason: 'шаблон не найден',
+};
+
+/**
+ * Счётчик проверок: кейс самопроверки обязан выполнить хотя бы одну проверку.
+ * Пустой `run()` (снятый ассерт при живом имени кейса) — красный.
+ */
+function assertionCountViolations(caseName: string, before: number, after: number): string[] {
+  if (after > before) return [];
+  return [`кейс самопроверки «${caseName}» не выполнил ни одной проверки`];
+}
+
+/** Нарушения позитивов-мета по переданному тексту файла сторожа. */
+function positiveCheckViolations(checks: readonly PositiveCheck[], source: string): string[] {
+  return checks
+    .filter((check) => !check.pattern.test(source))
+    .map((check) => `${check.name}: ${check.reason}`);
+}
+
+/** Все нарушения правила 1 в шаге (одна проверка — один кейс самопроверки). */
+function expectViolation(step: unknown, stepName: string, rule: string, text: string): void {
+  const violations = labelLookupViolations(step, stepName);
+  assert.ok(
+    violations.some((violation) => violation.rule === rule && violation.text === text),
+    `${stepName}: ожидалось [${rule}] «${text}», получено ${JSON.stringify(violations)}`,
+  );
+}
+
+/** Наличие правила в нарушениях шага — для кейсов, где важен только класс правила. */
+function expectRule(step: unknown, stepName: string, rule: string, message: string): void {
+  const violations = labelLookupViolations(step, stepName);
+  assert.ok(
+    violations.some((violation) => violation.rule === rule),
+    `${message}: ожидалось правило [${rule}], получено ${JSON.stringify(violations)}`,
+  );
+}
+
+/** Шаг без нарушений: негатив обязан остаться чистым. */
+function expectClean(step: unknown, stepName: string): void {
+  assert.deepEqual(
+    labelLookupViolations(step, stepName),
+    [],
+    `негатив «${stepName}» должен остаться чистым`,
+  );
+}
+
+/** Шаг с кириллическими подписями — позитивы правила краснеют. */
+const CYRILLIC_STEP = {
+  name: 'menu',
+  probe:
+    "(() => [...document.querySelectorAll('.menu .menu-item')].find((b)=>b.textContent.includes('Очистить')))()",
+  click: 'button[title="Меню пользователя"]',
+  waitFor: 'document.querySelector("input[placeholder=\'Заголовок свойства\']") !== null',
+  eval:
+    "(() => { const b=[...document.querySelectorAll('.trash-toolbar button')].find((x)=>x.textContent.trim()==='Восстановить'); if(!b) return 'no-btn'; b.click(); return 'ok'; })()",
+};
+
+/** Шаг с английскими подписями — реальный пропуск 0c5e4522 (коммит 809848d1). */
+const ENGLISH_STEP = {
+  name: 'en',
+  probe:
+    "(() => { const el = document.activeElement; return el !== null && el.getAttribute('title')?.startsWith('Sort publications'); })()",
+  click: 'button[title="Sort publications"]',
+  waitFor: 'document.querySelector("input[placeholder=\'Search\']") !== null',
+  menu:
+    "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.trim() === 'Settings')",
+  eval:
+    "(() => { const b=[...document.querySelectorAll('.trash-toolbar button')].find((x)=>x.textContent.trim()==='Restore'); return b !== undefined; })()",
+};
+
+/** Строки с подписями-литералами: каждая — отдельный кейс «должно краснить». */
+const VIOLATION_FIXTURES: ReadonlyArray<{ name: string; step: string; rule: string; text: string }> =
+  [
+    {
+      name: 'lowercaseMenu',
+      step: "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent === 'manual')",
+      rule: 'menu-item-label',
+      text: 'manual',
+    },
+    {
+      name: 'zhPrefixTitle',
+      step: "document.activeElement?.getAttribute('title')?.startsWith('对书架内的出版物排序')",
+      rule: 'label-attribute-read',
+      text: '对书架内的出版物排序',
+    },
+    {
+      name: 'zhPrefixMenu',
+      step: "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.startsWith('对书架内的出版物排序'))",
+      rule: 'menu-item-label',
+      text: '对书架内的出版物排序',
+    },
+    {
+      name: 'assignedTitle',
+      step: "(() => { const t = el.getAttribute('title'); return t?.startsWith('Sort publications'); })()",
+      rule: 'label-attribute-read',
+      text: 'Sort publications',
+    },
+    {
+      name: 'titleProperty',
+      step: "el.title === 'Sort publications'",
+      rule: 'label-attribute-read',
+      text: 'Sort publications',
+    },
+    {
+      name: 'textContentStarts',
+      step: "[...document.querySelectorAll('button')].find((b) => b.textContent.startsWith('Sort publications'))",
+      rule: 'button-label-equality',
+      text: 'Sort publications',
+    },
+    {
+      name: 'typeofValueTitle',
+      step: "typeofValue && el.title === 'Sort publications'",
+      rule: 'label-attribute-read',
+      text: 'Sort publications',
+    },
+  ];
+
+/** Шаги-негативы: идентификаторы и данные нарушением не считаются. */
+const CLEAN_FIXTURES: ReadonlyArray<{ name: string; step: string }> = [
+  {
+    name: 'dataset-key',
+    step: "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.dataset.key === 'publications')",
+  },
+  {
+    name: 'data-kind',
+    step: "document.querySelector('.ui-btn').getAttribute('data-kind') === 'manual'",
+  },
+  {
+    name: 'aria-label-read',
+    step: "document.querySelector('.ui-btn').getAttribute('aria-label') === 'manual'",
+  },
+  {
+    name: 'class-and-id',
+    step: "document.querySelector('.menu-item.manual') !== null && document.getElementById('manual') !== null",
+  },
+  {
+    name: 'graph-title',
+    step: "[...document.querySelectorAll('.mini-node')].find((x) => x.title === 'Класс-сосед')",
+  },
+  { name: 'document-title', step: "document.title === 'Publications'" },
+];
+
+/** typeof-негативы обеих форм записи — `typeof x` и `typeof(x)`. */
+const TYPE_FIXTURES: ReadonlyArray<{ name: string; step: string }> = [
+  { name: 'typeof-title', step: "typeof el.title === 'string'" },
+  { name: 'typeof-placeholder', step: "typeof el.placeholder === 'string'" },
+  { name: 'typeof-attribute', step: "typeof el.getAttribute('title') === 'string'" },
+  { name: 'typeof-title-paren', step: "typeof(el.title) === 'string'" },
+  { name: 'typeof-attribute-paren', step: "typeof(el.getAttribute('title')) === 'string'" },
+];
+
+/** Записанные границы правила: обходы, которые статический сторож не ловит. */
+const BOUNDARY_FIXTURES: ReadonlyArray<{ name: string; step: string }> = [
+  {
+    name: 'property-in-variable',
+    step: "const t = el.title; return t === 'Sort publications'",
+  },
+  {
+    name: 'reverse-comparison',
+    step: "const t = el.getAttribute('title'); return 'Sort publications' === t",
+  },
+  {
+    name: 'destructuring',
+    step: "const { title } = el; return title === 'Sort publications'",
+  },
+];
+
+/** Проблемы словарей ожиданий всех сценариев и число словарей (реальное чтение). */
+function dictionaryProblems(): { problems: string[]; dictionaries: number } {
+  const problems: string[] = [];
+  let dictionaries = 0;
+  for (const file of scenarioFiles()) {
+    const scenario = readScenario(file);
+    const used = usedTextKeys(scenario);
+    if (scenario.texts === undefined) {
+      if (used.size > 0) problems.push(`${file}: {{text:…}} без словаря texts`);
+      continue;
+    }
+    dictionaries += 1;
+    for (const [key, langs] of Object.entries(scenario.texts)) {
+      for (const lang of REQUIRED_LANGS) {
+        if (typeof langs[lang] !== 'string' || langs[lang]!.trim() === '') {
+          problems.push(`${file}: texts.${key} — нет текста для языка «${lang}»`);
+        }
+      }
+      if (!used.has(key)) problems.push(`${file}: texts.${key} — ключ нигде не используется`);
+    }
+    for (const key of used) {
+      if (scenario.texts[key] === undefined)
+        problems.push(`${file}: {{text:${key}}} — ключа нет в словаре`);
+    }
+  }
+  return { problems, dictionaries };
 }
 
 /**
- * Фикстурные кейсы помощника линий (`caseLineViolations`) и линии реестра
- * (`registryLineViolations`): каждый кейс — строка таблицы со своим именем.
- * Пустота и каждая сторона сверки различимы только отдельным кейсом: в паре с
- * непустой таблицей обе стороны отчитываются одновременно и маскируют друг
- * друга (шестой круг 0c5e4522).
+ * Именованные кейсы самопроверки: каждый кейс — ровно одна проверка; пустой
+ * `run()` (снятый ассерт) ловит счётчик `assertionCountViolations`. Таблица
+ * сверяется с линией `SELF_CHECK_BASELINE` двусторонне.
  */
-const FIXTURE_LINE_CASES: FixtureLineCase[] = [
-  { name: 'помощник линий: пустая линия с кейсами', expected: 'red', violations: caseLineViolations('fixtureLine', [], [{ name: 'a' }]) },
-  { name: 'помощник линий: линия разошлась с кейсами', expected: 'red', violations: caseLineViolations('fixtureLine', ['missing'], [{ name: 'a' }]) },
-  { name: 'помощник линий: пустая линия без кейсов', expected: 'red', violations: caseLineViolations('fixtureLine', [], []) },
-  { name: 'помощник линий: строка линии без кейса', expected: 'red', violations: caseLineViolations('fixtureLine', ['a', 'b'], [{ name: 'a' }]) },
-  { name: 'помощник линий: кейс без строки линии', expected: 'red', violations: caseLineViolations('fixtureLine', ['a'], [{ name: 'a' }, { name: 'b' }]) },
-  { name: 'помощник линий: согласована с кейсами', expected: 'clean', violations: caseLineViolations('fixtureLine', ['a'], [{ name: 'a' }]) },
-  { name: 'линия реестра: пустая линия', expected: 'red', violations: registryLineViolations([], LANGUAGE_CLEAN_SCENARIOS) },
-  { name: 'линия реестра: снятая запись реестра', expected: 'red', violations: registryLineViolations(['ui-probe.fixture.scenario.json'], LANGUAGE_CLEAN_SCENARIOS) },
-  { name: 'линия реестра: согласована с реестром', expected: 'clean', violations: registryLineViolations(LANGUAGE_CLEAN_SCENARIOS, LANGUAGE_CLEAN_SCENARIOS) },
+const SELF_CHECK_CASES: readonly SelfCheckCase[] = [
+  {
+    name: 'помощник линий: пустая линия с кейсами',
+    run: () =>
+      assert.deepEqual(caseLineViolations('fixtureLine', [], [{ name: 'a' }]), [
+        'линия fixtureLine пуста — перечень кейсов не сокращается до нуля',
+      ]),
+  },
+  {
+    name: 'помощник линий: линия разошлась с кейсами',
+    run: () =>
+      assert.deepEqual(caseLineViolations('fixtureLine', ['missing'], [{ name: 'a' }]), [
+        'missing: кейс линии fixtureLine снят',
+        'a: кейса нет в линии fixtureLine',
+      ]),
+  },
+  {
+    name: 'помощник линий: пустая линия без кейсов',
+    run: () =>
+      assert.deepEqual(caseLineViolations('fixtureLine', [], []), [
+        'линия fixtureLine пуста — перечень кейсов не сокращается до нуля',
+      ]),
+  },
+  {
+    name: 'помощник линий: строка линии без кейса',
+    run: () =>
+      assert.deepEqual(caseLineViolations('fixtureLine', ['a', 'b'], [{ name: 'a' }]), [
+        'b: кейс линии fixtureLine снят',
+      ]),
+  },
+  {
+    name: 'помощник линий: кейс без строки линии',
+    run: () =>
+      assert.deepEqual(
+        caseLineViolations('fixtureLine', ['a'], [{ name: 'a' }, { name: 'b' }]),
+        ['b: кейса нет в линии fixtureLine'],
+      ),
+  },
+  {
+    name: 'помощник линий: согласована с кейсами',
+    run: () =>
+      assert.deepEqual(caseLineViolations('fixtureLine', ['a'], [{ name: 'a' }]), []),
+  },
+  {
+    name: 'линия реестра: пустая линия',
+    run: () =>
+      assert.deepEqual(registryLineViolations([], LANGUAGE_CLEAN_SCENARIOS), [
+        'линия реестра зачищенных сценариев пуста — базовая линия не сокращается до нуля',
+      ]),
+  },
+  {
+    name: 'линия реестра: снятая запись реестра',
+    run: () =>
+      assert.deepEqual(
+        registryLineViolations(['ui-probe.fixture.scenario.json'], LANGUAGE_CLEAN_SCENARIOS),
+        ['из реестра снят зачищенный сценарий: ui-probe.fixture.scenario.json'],
+      ),
+  },
+  {
+    name: 'линия реестра: согласована с реестром',
+    run: () =>
+      assert.deepEqual(
+        registryLineViolations(LANGUAGE_CLEAN_SCENARIOS, LANGUAGE_CLEAN_SCENARIOS),
+        [],
+      ),
+  },
+  {
+    name: 'счётчик проверок: проверка выполнена — чисто',
+    run: () => assert.deepEqual(assertionCountViolations('fixture', 0, 1), []),
+  },
+  {
+    name: 'счётчик проверок: нулевое число проверок — красный',
+    run: () =>
+      assert.deepEqual(assertionCountViolations('fixture', 0, 0), [
+        'кейс самопроверки «fixture» не выполнил ни одной проверки',
+      ]),
+  },
+  {
+    name: 'счётчик проверок: тело кейса — no-op — красный',
+    run: () => {
+      const noopCase = { name: 'fixture-noop', run: (): void => {} };
+      const before = selfCheckAssertions;
+      noopCase.run();
+      assert.deepEqual(assertionCountViolations(noopCase.name, before, selfCheckAssertions), [
+        'кейс самопроверки «fixture-noop» не выполнил ни одной проверки',
+      ]);
+    },
+  },
+  {
+    name: 'позитив-мета: шаблон найден — чисто',
+    run: () => assert.deepEqual(positiveCheckViolations([POSITIVE_FIXTURE_CHECK], 'needle'), []),
+  },
+  {
+    name: 'позитив-мета: шаблон не найден — красный',
+    run: () =>
+      assert.deepEqual(positiveCheckViolations([POSITIVE_FIXTURE_CHECK], 'other'), [
+        'fixture: шаблон не найден',
+      ]),
+  },
+  {
+    name: 'правило краснеет: пункт меню по подписи',
+    run: () =>
+      expectRule(CYRILLIC_STEP, 'menu', 'menu-item-label', 'пункт меню по подписи — нарушение'),
+  },
+  {
+    name: 'правило краснеет: селектор по title',
+    run: () =>
+      expectRule(CYRILLIC_STEP, 'menu', 'title-attribute', 'селектор по title — нарушение'),
+  },
+  {
+    name: 'правило краснеет: селектор по placeholder',
+    run: () =>
+      expectRule(
+        CYRILLIC_STEP,
+        'menu',
+        'placeholder-attribute',
+        'селектор по placeholder — нарушение',
+      ),
+  },
+  {
+    name: 'правило краснеет: сравнение подписи кнопки с кириллицей',
+    run: () =>
+      expectRule(
+        CYRILLIC_STEP,
+        'menu',
+        'button-label-equality',
+        'сравнение подписи кнопки с кириллическим литералом — нарушение',
+      ),
+  },
+  {
+    name: 'правило чисто: подстановка словаря и data-group-id',
+    run: () =>
+      expectClean(
+        {
+          name: 'ok',
+          probe:
+            "[...document.querySelectorAll('.menu .menu-item')].find((b)=>b.textContent.includes('{{text:clearItem}}'))",
+          waitFor:
+            'document.querySelector(\'[data-group-id="properties.outside"] > .group-header\') !== null',
+        },
+        'ok',
+      ),
+  },
+  {
+    name: 'английское правило: чтение title и сравнение',
+    run: () =>
+      expectRule(
+        ENGLISH_STEP,
+        'en',
+        'label-attribute-read',
+        'чтение title и сравнение с английской подписью — нарушение',
+      ),
+  },
+  {
+    name: 'английское правило: селектор по title',
+    run: () =>
+      expectRule(ENGLISH_STEP, 'en', 'title-attribute', 'селектор по английской подписи — нарушение'),
+  },
+  {
+    name: 'английское правило: селектор по placeholder',
+    run: () =>
+      expectRule(
+        ENGLISH_STEP,
+        'en',
+        'placeholder-attribute',
+        'селектор по английскому placeholder — нарушение',
+      ),
+  },
+  {
+    name: 'английское правило: пункт меню по подписи',
+    run: () =>
+      expectRule(ENGLISH_STEP, 'en', 'menu-item-label', 'пункт меню по английской подписи — нарушение'),
+  },
+  {
+    name: 'английское правило: сравнение подписи кнопки',
+    run: () =>
+      expectRule(
+        ENGLISH_STEP,
+        'en',
+        'button-label-equality',
+        'сравнение подписи кнопки с английским литералом — нарушение',
+      ),
+  },
+  {
+    name: 'английское правило: кодовые идентификаторы и aria-label чисты',
+    run: () =>
+      expectClean(
+        {
+          name: 'code',
+          probe:
+            "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.dataset.key === 'publications')",
+          click: "button[title^='{{text:sortPublications}}'], .ui-btn[data-action='save']",
+          waitFor:
+            'document.querySelector(\'[data-group-id="properties.outside"] > .group-header\') !== null',
+          eval: "document.querySelector('.ui-btn[aria-label=\"Sort publications\"]') !== null",
+          ariaRead:
+            "document.querySelector('.ui-btn').getAttribute('aria-label') === 'Sort publications'",
+        },
+        'code',
+      ),
+  },
+  ...VIOLATION_FIXTURES.map((fixture) => ({
+    name: `литерал подписи: ${fixture.name}`,
+    run: () => expectViolation(fixture.step, fixture.name, fixture.rule, fixture.text),
+  })),
+  ...CLEAN_FIXTURES.map((fixture) => ({
+    name: `негатив подписи: ${fixture.name}`,
+    run: () => expectClean(fixture.step, fixture.name),
+  })),
+  {
+    name: 'typeof: реальный сценарий календаря чист',
+    run: () => {
+      const scenario = readScenario('ui-probe.fd6aa128-calendar-table.scenario.json');
+      const found: string[] = [];
+      for (const step of scenario.steps) {
+        if (step.name !== 'single-tab-stop' && step.name !== 'focus-lands-on-day') continue;
+        for (const violation of labelLookupViolations(step, step.name)) {
+          found.push(`${violation.step} :: [${violation.rule}] ${violation.text}`);
+        }
+      }
+      assert.deepEqual(found, [], `JS-тип — не подпись:\n${found.join('\n')}`);
+    },
+  },
+  ...TYPE_FIXTURES.map((fixture) => ({
+    name: `typeof: ${fixture.name}`,
+    run: () => expectClean(fixture.step, fixture.name),
+  })),
+  {
+    name: 'typeof: свойство — позитив остаётся',
+    run: () =>
+      expectRule(
+        { name: 'property', titleValue: "el.title === 'string'" },
+        'property',
+        'label-attribute-read',
+        'обычное сравнение названия свойства с литералом остаётся нарушением',
+      ),
+  },
+  ...BOUNDARY_FIXTURES.map((fixture) => ({
+    name: `граница правила: ${fixture.name}`,
+    run: () => expectClean(fixture.step, fixture.name),
+  })),
+  {
+    name: 'группы редактора: collapsible пишет data-group-id',
+    run: () =>
+      assert.match(
+        fs.readFileSync(path.join(RENDERER_ROOT, 'lib', 'ui', 'collapsible.ts'), 'utf8'),
+        /root\.dataset\.groupId = spec\.id/,
+        'корень группы пишет data-group-id',
+      ),
+  },
+  {
+    name: 'группы редактора: group передаёт id группы',
+    run: () =>
+      assert.match(
+        fs.readFileSync(path.join(RENDERER_ROOT, 'editor', 'group.ts'), 'utf8'),
+        /id: spec\.id/,
+        'groupSection передаёт id группы компоненту',
+      ),
+  },
+  {
+    name: 'словари ожиданий: двуязычны и без мёртвых ключей',
+    run: () => {
+      const { problems } = dictionaryProblems();
+      assert.deepEqual(problems, [], `Словари ожиданий:\n${problems.join('\n')}`);
+    },
+  },
+  {
+    name: 'словари ожиданий: вакуумный гейт',
+    run: () => {
+      const { dictionaries } = dictionaryProblems();
+      assert.ok(
+        dictionaries >= LANGUAGE_CLEAN_SCENARIOS.length - 3,
+        `словари ожиданий должны использоваться большинством зачищенных сценариев (их ${dictionaries})`,
+      );
+    },
+  },
 ];
 
-/** Снимок фикстурных кейсов: перечень только растёт (снятие строки краснит). */
-const FIXTURE_LINE_BASELINE = [
+/**
+ * Базовая линия имён кейсов самопроверки: снимок таблицы `SELF_CHECK_CASES`.
+ * Строка сокращается только вместе с кейсом; новый кейс заводится вместе со
+ * строкой линии. Граница — в шапке файла: удаление строки линии вместе с
+ * кейсом неотличимо от «так и было», обе стороны — данные одного файла.
+ */
+const SELF_CHECK_BASELINE: readonly string[] = [
   'помощник линий: пустая линия с кейсами',
   'помощник линий: линия разошлась с кейсами',
   'помощник линий: пустая линия без кейсов',
@@ -606,9 +1106,256 @@ const FIXTURE_LINE_BASELINE = [
   'линия реестра: пустая линия',
   'линия реестра: снятая запись реестра',
   'линия реестра: согласована с реестром',
+  'счётчик проверок: проверка выполнена — чисто',
+  'счётчик проверок: нулевое число проверок — красный',
+  'счётчик проверок: тело кейса — no-op — красный',
+  'позитив-мета: шаблон найден — чисто',
+  'позитив-мета: шаблон не найден — красный',
+  'правило краснеет: пункт меню по подписи',
+  'правило краснеет: селектор по title',
+  'правило краснеет: селектор по placeholder',
+  'правило краснеет: сравнение подписи кнопки с кириллицей',
+  'правило чисто: подстановка словаря и data-group-id',
+  'английское правило: чтение title и сравнение',
+  'английское правило: селектор по title',
+  'английское правило: селектор по placeholder',
+  'английское правило: пункт меню по подписи',
+  'английское правило: сравнение подписи кнопки',
+  'английское правило: кодовые идентификаторы и aria-label чисты',
+  'литерал подписи: lowercaseMenu',
+  'литерал подписи: zhPrefixTitle',
+  'литерал подписи: zhPrefixMenu',
+  'литерал подписи: assignedTitle',
+  'литерал подписи: titleProperty',
+  'литерал подписи: textContentStarts',
+  'литерал подписи: typeofValueTitle',
+  'негатив подписи: dataset-key',
+  'негатив подписи: data-kind',
+  'негатив подписи: aria-label-read',
+  'негатив подписи: class-and-id',
+  'негатив подписи: graph-title',
+  'негатив подписи: document-title',
+  'typeof: реальный сценарий календаря чист',
+  'typeof: typeof-title',
+  'typeof: typeof-placeholder',
+  'typeof: typeof-attribute',
+  'typeof: typeof-title-paren',
+  'typeof: typeof-attribute-paren',
+  'typeof: свойство — позитив остаётся',
+  'граница правила: property-in-variable',
+  'граница правила: reverse-comparison',
+  'граница правила: destructuring',
+  'группы редактора: collapsible пишет data-group-id',
+  'группы редактора: group передаёт id группы',
+  'словари ожиданий: двуязычны и без мёртвых ключей',
+  'словари ожиданий: вакуумный гейт',
 ];
 
+/**
+ * Базовая линия реестра зачищенных сценариев: снимок реестра на момент
+ * доработки сторожа (ошибка 0c5e4522, 42 сценария) + записи задач 62ad518e и
+ * 2faeff9d (0.17.3: снятие новой записи из реестра обязано краснить тест).
+ * Запись линии из реестра снять нельзя: удаление молча возвращает известный
+ * долг, а основной прогон остаётся зелёным. Добавление нового зачищенного
+ * сценария линию не требует — проверка на включение, а не на равенство.
+ * Граница — удаление строки самой линии при живой записи реестра: обе стороны
+ * данные одного файла, неотличимо от «так и было».
+ */
+const REGISTRY_BASELINE: readonly string[] = [
+  'ui-probe.330b6096-layout-palette.scenario.json',
+  'ui-probe.b48d4737-publication-card.scenario.json',
+  'ui-probe.21b9d23b-type-change.scenario.json',
+  'ui-probe.27b63955-network-tab-cycle.scenario.json',
+  'ui-probe.2e87285b-property-order.scenario.json',
+  'ui-probe.42a7c0a1-graph-refresh-class.scenario.json',
+  'ui-probe.42a7c0a1-mass-links.scenario.json',
+  'ui-probe.42a7c0a1-trash-chip.scenario.json',
+  'ui-probe.45248206-outside-removal.scenario.json',
+  'ui-probe.5db41abf-wallpaper-networks.scenario.json',
+  'ui-probe.611d47d1-menu-factory.scenario.json',
+  'ui-probe.d0b7f292-structures-panel.scenario.json',
+  'ui-probe.d0b7f292-chronicle-panel.scenario.json',
+  'ui-probe.d0b7f292-publications-panel.scenario.json',
+  'ui-probe.d0b7f292-activity-panel.scenario.json',
+  'ui-probe.ceae3f38-panel-jumps.scenario.json',
+  'ui-probe.49c66a95-filters-panel.scenario.json',
+  'ui-probe.5d756190-shortcut-editor.scenario.json',
+  'ui-probe.de6044d4-old-dialog-removed.scenario.json',
+  'ui-probe.7d3e3818-search-nav-keys.scenario.json',
+  'ui-probe.dadb0706-chronicle-tasks-panel.scenario.json',
+  'ui-probe.dadb0706-publication-reader-panel.scenario.json',
+  'ui-probe.80324150-wallpaper-tint.scenario.json',
+  'ui-probe.626b29bd-properties-add.scenario.json',
+  'ui-probe.92172035-property-lifecycle.scenario.json',
+  'ui-probe.b0a80a89-user-menu-anchor.scenario.json',
+  'ui-probe.b88c22dc-palette-configure.scenario.json',
+  'ui-probe.bfe1bc24-reload-window.scenario.json',
+  'ui-probe.edfbd8c4-palette-shortcut-not-editable.scenario.json',
+  'ui-probe.ff5ce798-screen-open-names.scenario.json',
+  'ui-probe.fd7a27f7-palette-memory.scenario.json',
+  'ui-probe.fd1ed139-jump-entry.scenario.json',
+  'ui-probe.d720265c-properties-read-fail.scenario.json',
+  'ui-probe.d9bc6012-bulk-reverse-side.scenario.json',
+  'ui-probe.da7bbb53-clear-row.scenario.json',
+  'ui-probe.ddaec9b0-late-layout-editor.scenario.json',
+  'ui-probe.ddaec9b0-late-layout-palette.scenario.json',
+  'ui-probe.f803afb6-definitions-read-fail.scenario.json',
+  'ui-probe.f8f8fa49-link-target-type-restriction.scenario.json',
+  'ui-probe.ffc173c9-links-sibling.scenario.json',
+  'ui-probe.snippet-wiki-links.scenario.json',
+  'ui-probe.58fa0d00-fd8d194d-publications-keyboard.scenario.json',
+  // Задача 62ad518e (0.17.3, круг 2): запись удерживается линией.
+  'ui-probe.62ad518e-structures-summary.scenario.json',
+  // Ошибка 2faeff9d (0.17.3, круг 1): запись удерживается линией.
+  'ui-probe.2faeff9d-date-chip-move.scenario.json',
+];
+
+/**
+ * Позитивы-мета сторожа: их исполнение в самом файле ловится шаблоном по
+ * тексту `SELF_FILE`. Снятие счётчика, проверки в цикле самопроверки, `it`
+ * реестра, линии имён, главного ассерта или положительных проверок краснит
+ * прогон (взаимный якорь в первом и последнем `it`).
+ */
+const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
+  {
+    name: 'счётчик проверок: объявлен',
+    pattern: /let selfCheckAssertions\s*=\s*0;/,
+    reason: 'счётчик проверок снят',
+  },
+  {
+    name: 'счётчик проверок: Proxy считает вызовы',
+    pattern: /const assert: typeof nodeAssert = new Proxy\(nodeAssert,\s*\{/,
+    reason: 'Proxy-счётчик проверок заменён обычным assert',
+  },
+  {
+    name: 'счётчик проверок: инкремент на каждом вызове',
+    pattern: /selfCheckAssertions \+= 1;/,
+    reason: 'счётчик проверок не увеличивается',
+  },
+  {
+    name: 'проверка счётчика: before до run в цикле',
+    pattern:
+      /for \(const testCase of SELF_CHECK_CASES\) \{\s*const before = selfCheckAssertions;\s*try \{\s*testCase\.run\(\);/,
+    reason: 'снимок счётчика до run() в цикле самопроверки снят',
+  },
+  {
+    name: 'проверка счётчика: вызов и проверка в цикле',
+    pattern:
+      /const assertionViolations = assertionCountViolations\(\s*testCase\.name,\s*before,\s*selfCheckAssertions,?\s*\);\s*assert\.deepEqual\(assertionViolations, \[\], assertionViolations\.join\('\\n'\)\);/,
+    reason: 'проверка числа проверок в цикле самопроверки снята или изменена',
+  },
+  {
+    name: 'самопроверка: ошибка кейса не глотается',
+    pattern: /catch \(error\) \{\s*assert\.fail\(/,
+    reason: 'ошибка кейса самопроверки не превращается в красный через assert.fail',
+  },
+  {
+    name: 'самопроверка логики: it удерживается',
+    pattern:
+      /it\(\s*'самопроверка логики сторожа',\s*\(\)\s*=>\s*\{\s*for \(const testCase of SELF_CHECK_CASES\) \{\s*const before = selfCheckAssertions;\s*try \{\s*testCase\.run\(\);\s*\} catch \(error\) \{\s*assert\.fail\([^;]*;\s*\}\s*const assertionViolations = assertionCountViolations\(\s*testCase\.name,\s*before,\s*selfCheckAssertions,?\s*\);\s*assert\.deepEqual\(assertionViolations, \[\], assertionViolations\.join\('\\n'\)\);\s*\}\s*\}\);/,
+    reason: 'it самопроверки логики сторожа снят или его цикл изменён',
+  },
+  {
+    name: 'реестр: it удерживается',
+    pattern:
+      /it\(\s*'реестр зачищенных сценариев только растёт \(0c5e4522\)',\s*\(\)\s*=>\s*\{\s*const problems = registryLineViolations\(REGISTRY_BASELINE, LANGUAGE_CLEAN_SCENARIOS\);\s*assert\.deepEqual\(\s*problems,\s*\[\],\s*`из реестра сняты зачищенные сценарии:\\n\$\{problems\.join\('\\n'\)\}`,\s*\);\s*\}\);/,
+    reason: 'it реестра зачищенных сценариев снят или его ассерт изменён',
+  },
+  {
+    name: 'реестр: якорь в первом it на месте',
+    pattern:
+      /assert\.deepEqual\(\s*registryLineViolations\(REGISTRY_BASELINE, LANGUAGE_CLEAN_SCENARIOS\),\s*\[\],\s*'якорь: реестр зачищенных сценариев разошёлся с базовой линией',\s*\);/,
+    reason: 'якорная сверка реестра в первом it снята или изменена',
+  },
+  {
+    name: 'линия имён кейсов: it удерживается',
+    pattern:
+      /it\(\s*'линия имён кейсов самопроверки совпадает с таблицей \(двусторонняя\)',\s*\(\)\s*=>\s*\{\s*assert\.equal\(\s*SELF_CHECK_BASELINE\.length,\s*SELF_CHECK_CASES\.length,[^;]*\);\s*const found = caseLineViolations\('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES\);\s*assert\.deepEqual\(found, \[\], `линия кейсов самопроверки нарушена:\\n\$\{found\.join\('\\n'\)\}`\);\s*\}\);/,
+    reason: 'it двусторонней сверки линии имён кейсов снят или его ассерт изменён',
+  },
+  {
+    name: 'линия имён кейсов: якорь в первом it на месте',
+    pattern:
+      /assert\.equal\(\s*caseLineViolations\('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES\)\.length,\s*0,\s*'якорь: линия кейсов самопроверки разошлась с таблицей',\s*\);/,
+    reason: 'якорная сверка линии имён кейсов в первом it снята или изменена',
+  },
+  {
+    name: 'главное правило: ассерт удерживается',
+    pattern: /assert\.deepEqual\(\s*found,\s*\[\],\s*'Подписи локализованы/,
+    reason: 'главный ассерт проверки сценариев снят или изменён',
+  },
+  {
+    name: 'позитивы сторожа: it удерживается',
+    pattern:
+      /it\(\s*'позитивы сторожа: проверки реально исполняются в файле',\s*\(\)\s*=>\s*\{\s*assert\.deepEqual\(\s*caseLineViolations\('GUARD_POSITIVE_BASELINE', GUARD_POSITIVE_BASELINE, GUARD_POSITIVE_CHECKS,?\s*\),\s*\[\],\s*'линия позитивов сторожа разошлась с таблицей',?\s*\);\s*assert\.deepEqual\(\s*positiveCheckViolations\(GUARD_POSITIVE_CHECKS, fs\.readFileSync\(SELF_FILE, 'utf8'\),?\s*\),\s*\[\],\s*'позитив сторожа не исполняется в его файле',?\s*\);\s*\}\);/,
+    reason: 'it проверки позитивов-мета снят или его вызовы изменены',
+  },
+  {
+    name: 'позитивы сторожа: якорь в первом it на месте',
+    pattern:
+      /assert\.deepEqual\(\s*caseLineViolations\('GUARD_POSITIVE_BASELINE', GUARD_POSITIVE_BASELINE, GUARD_POSITIVE_CHECKS,?\s*\),\s*\[\],\s*'якорь: линия позитивов сторожа разошлась с таблицей',?\s*\);\s*assert\.deepEqual\(\s*positiveCheckViolations\(GUARD_POSITIVE_CHECKS, fs\.readFileSync\(SELF_FILE, 'utf8'\),?\s*\),\s*\[\],\s*'якорь: позитив сторожа не исполняется в его файле',?\s*\);/,
+    reason: 'якорная сверка позитивов-мета в первом it снята или изменена',
+  },
+  {
+    name: 'якорь: пустота линий проверяется вызовом',
+    pattern: /^\s{4}assertNonEmptyLines\(\);/m,
+    reason: 'вызов проверки пустоты линий из первого it снят',
+  },
+];
+
+const GUARD_POSITIVE_BASELINE: readonly string[] = [
+  'счётчик проверок: объявлен',
+  'счётчик проверок: Proxy считает вызовы',
+  'счётчик проверок: инкремент на каждом вызове',
+  'проверка счётчика: before до run в цикле',
+  'проверка счётчика: вызов и проверка в цикле',
+  'самопроверка: ошибка кейса не глотается',
+  'самопроверка логики: it удерживается',
+  'реестр: it удерживается',
+  'реестр: якорь в первом it на месте',
+  'линия имён кейсов: it удерживается',
+  'линия имён кейсов: якорь в первом it на месте',
+  'главное правило: ассерт удерживается',
+  'позитивы сторожа: it удерживается',
+  'позитивы сторожа: якорь в первом it на месте',
+  'якорь: пустота линий проверяется вызовом',
+];
+
+/** Линии включения по данным и таблицы самопроверки не пусты. */
+function assertNonEmptyLines(): void {
+  assert.ok(LANGUAGE_CLEAN_SCENARIOS.length > 0, 'линия LANGUAGE_CLEAN_SCENARIOS пуста');
+  assert.ok(REGISTRY_BASELINE.length > 0, 'линия REGISTRY_BASELINE пуста');
+  assert.ok(SELF_CHECK_CASES.length > 0, 'таблица SELF_CHECK_CASES пуста');
+  assert.ok(SELF_CHECK_BASELINE.length > 0, 'линия SELF_CHECK_BASELINE пуста');
+  assert.ok(GUARD_POSITIVE_CHECKS.length > 0, 'таблица GUARD_POSITIVE_CHECKS пуста');
+  assert.ok(GUARD_POSITIVE_BASELINE.length > 0, 'линия GUARD_POSITIVE_BASELINE пуста');
+}
+
 describe('guard: сценарии стенда не ищут интерфейс по русской подписи (c73bcb60)', () => {
+  it('линии включения по данным, позитивы и самопроверка не пусты', () => {
+    assert.deepEqual(
+      caseLineViolations('GUARD_POSITIVE_BASELINE', GUARD_POSITIVE_BASELINE, GUARD_POSITIVE_CHECKS),
+      [],
+      'якорь: линия позитивов сторожа разошлась с таблицей',
+    );
+    assert.deepEqual(
+      positiveCheckViolations(GUARD_POSITIVE_CHECKS, fs.readFileSync(SELF_FILE, 'utf8')),
+      [],
+      'якорь: позитив сторожа не исполняется в его файле',
+    );
+    assert.deepEqual(
+      registryLineViolations(REGISTRY_BASELINE, LANGUAGE_CLEAN_SCENARIOS),
+      [],
+      'якорь: реестр зачищенных сценариев разошёлся с базовой линией',
+    );
+    assert.equal(
+      caseLineViolations('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES).length,
+      0,
+      'якорь: линия кейсов самопроверки разошлась с таблицей',
+    );
+    assertNonEmptyLines();
+  });
+
   it('в зачищенных сценариях нет поиска UI-подписи кириллическим литералом', () => {
     const found: string[] = [];
     for (const file of LANGUAGE_CLEAN_SCENARIOS) {
@@ -633,63 +1380,7 @@ describe('guard: сценарии стенда не ищут интерфейс 
   });
 
   it('реестр зачищенных сценариев только растёт (0c5e4522)', () => {
-    // Базовая линия — снимок реестра на момент доработки сторожа (ошибка
-    // 0c5e4522, 42 сценария) + запись задачи 62ad518e (0.17.3, круг 2:
-    // снятие новой записи из реестра обязано краснить этот тест). Запись
-    // линии из реестра снять нельзя: удаление молча возвращает известный
-    // долг, а основной прогон остаётся зелёным. Добавление нового зачищенного
-    // сценария линию не требует — проверка на включение, а не на равенство.
-    // Граница — удаление строки самой линии при живой записи реестра: обе
-    // стороны данные одного файла, неотличимо от «так и было».
-    const baseline = [
-      'ui-probe.330b6096-layout-palette.scenario.json',
-      'ui-probe.b48d4737-publication-card.scenario.json',
-      'ui-probe.21b9d23b-type-change.scenario.json',
-      'ui-probe.27b63955-network-tab-cycle.scenario.json',
-      'ui-probe.2e87285b-property-order.scenario.json',
-      'ui-probe.42a7c0a1-graph-refresh-class.scenario.json',
-      'ui-probe.42a7c0a1-mass-links.scenario.json',
-      'ui-probe.42a7c0a1-trash-chip.scenario.json',
-      'ui-probe.45248206-outside-removal.scenario.json',
-      'ui-probe.5db41abf-wallpaper-networks.scenario.json',
-      'ui-probe.611d47d1-menu-factory.scenario.json',
-      'ui-probe.d0b7f292-structures-panel.scenario.json',
-      'ui-probe.d0b7f292-chronicle-panel.scenario.json',
-      'ui-probe.d0b7f292-publications-panel.scenario.json',
-      'ui-probe.d0b7f292-activity-panel.scenario.json',
-      'ui-probe.ceae3f38-panel-jumps.scenario.json',
-      'ui-probe.49c66a95-filters-panel.scenario.json',
-      'ui-probe.5d756190-shortcut-editor.scenario.json',
-      'ui-probe.de6044d4-old-dialog-removed.scenario.json',
-      'ui-probe.7d3e3818-search-nav-keys.scenario.json',
-      'ui-probe.dadb0706-chronicle-tasks-panel.scenario.json',
-      'ui-probe.dadb0706-publication-reader-panel.scenario.json',
-      'ui-probe.80324150-wallpaper-tint.scenario.json',
-      'ui-probe.626b29bd-properties-add.scenario.json',
-      'ui-probe.92172035-property-lifecycle.scenario.json',
-      'ui-probe.b0a80a89-user-menu-anchor.scenario.json',
-      'ui-probe.b88c22dc-palette-configure.scenario.json',
-      'ui-probe.bfe1bc24-reload-window.scenario.json',
-      'ui-probe.edfbd8c4-palette-shortcut-not-editable.scenario.json',
-      'ui-probe.ff5ce798-screen-open-names.scenario.json',
-      'ui-probe.fd7a27f7-palette-memory.scenario.json',
-      'ui-probe.fd1ed139-jump-entry.scenario.json',
-      'ui-probe.d720265c-properties-read-fail.scenario.json',
-      'ui-probe.d9bc6012-bulk-reverse-side.scenario.json',
-      'ui-probe.da7bbb53-clear-row.scenario.json',
-      'ui-probe.ddaec9b0-late-layout-editor.scenario.json',
-      'ui-probe.ddaec9b0-late-layout-palette.scenario.json',
-      'ui-probe.f803afb6-definitions-read-fail.scenario.json',
-      'ui-probe.f8f8fa49-link-target-type-restriction.scenario.json',
-      'ui-probe.ffc173c9-links-sibling.scenario.json',
-      'ui-probe.snippet-wiki-links.scenario.json',
-      'ui-probe.58fa0d00-fd8d194d-publications-keyboard.scenario.json',
-      // Задача 62ad518e (0.17.3, круг 2): запись удерживается линией.
-      'ui-probe.62ad518e-structures-summary.scenario.json',
-      // Ошибка 2faeff9d (0.17.3, круг 1): запись удерживается линией.
-      'ui-probe.2faeff9d-date-chip-move.scenario.json',
-    ];
-    const problems = registryLineViolations(baseline, LANGUAGE_CLEAN_SCENARIOS);
+    const problems = registryLineViolations(REGISTRY_BASELINE, LANGUAGE_CLEAN_SCENARIOS);
     assert.deepEqual(
       problems,
       [],
@@ -697,387 +1388,43 @@ describe('guard: сценарии стенда не ищут интерфейс 
     );
   });
 
-  it('самопроверка: фикстурные кейсы помощника линий и линии реестра (0c5e4522)', () => {
-    // Каждый кейс — строка таблицы с именем; снятие любого кейса краснит
-    // базовую линию ниже с именем кейса.
-    const failures: string[] = [];
-    for (const testCase of FIXTURE_LINE_CASES) {
-      const red = testCase.violations.length > 0;
-      if (testCase.expected === 'red' && !red) {
-        failures.push(`кейс «${testCase.name}»: ожидался красный, нарушений нет`);
+  it('самопроверка логики сторожа', () => {
+    for (const testCase of SELF_CHECK_CASES) {
+      const before = selfCheckAssertions;
+      try {
+        testCase.run();
+      } catch (error) {
+        assert.fail(`кейс самопроверки «${testCase.name}»: ${(error as Error).message}`);
       }
-      if (testCase.expected === 'clean' && red) {
-        failures.push(
-          `кейс «${testCase.name}»: ожидалась чистота, получено ${JSON.stringify(testCase.violations)}`,
-        );
-      }
-    }
-    assert.deepEqual(failures, [], `самопроверка фикстуры разошлась с логикой:\n${failures.join('\n')}`);
-    assert.deepEqual(
-      caseLineViolations('FIXTURE_LINE_BASELINE', FIXTURE_LINE_BASELINE, FIXTURE_LINE_CASES),
-      [],
-      'линия фикстурных кейсов разошлась с таблицей',
-    );
-  });
-
-  it('правило краснеет на умышленном нарушении', () => {
-    const step = {
-      name: 'menu',
-      probe:
-        "(() => [...document.querySelectorAll('.menu .menu-item')].find((b)=>b.textContent.includes('Очистить')))()",
-      click: 'button[title="Меню пользователя"]',
-      waitFor: 'document.querySelector("input[placeholder=\'Заголовок свойства\']") !== null',
-      eval: "(() => { const b=[...document.querySelectorAll('.trash-toolbar button')].find((x)=>x.textContent.trim()==='Восстановить'); if(!b) return 'no-btn'; b.click(); return 'ok'; })()",
-    };
-    const violations = labelLookupViolations(step, 'menu');
-    assert.ok(
-      violations.some((v) => v.rule === 'menu-item-label'),
-      'пункт меню по подписи — нарушение',
-    );
-    assert.ok(
-      violations.some((v) => v.rule === 'title-attribute'),
-      'селектор по title — нарушение',
-    );
-    assert.ok(
-      violations.some((v) => v.rule === 'placeholder-attribute'),
-      'селектор по placeholder — нарушение',
-    );
-    assert.ok(
-      violations.some((v) => v.rule === 'button-label-equality'),
-      'сравнение подписи кнопки с кириллическим литералом — нарушение',
-    );
-    // Подстановка словаря и устойчивый признак нарушением не считаются.
-    assert.deepEqual(
-      labelLookupViolations(
-        {
-          name: 'ok',
-          probe:
-            "[...document.querySelectorAll('.menu .menu-item')].find((b)=>b.textContent.includes('{{text:clearItem}}'))",
-          waitFor:
-            'document.querySelector(\'[data-group-id="properties.outside"] > .group-header\') !== null',
-        },
-        'ok',
-      ),
-      [],
-    );
-  });
-
-  it('правило краснеет на умышленном английском литерале подписи (0c5e4522)', () => {
-    // Реальный пропуск: шаг 39 сценария публикаций искал подпись кнопки
-    // сортировки английским литералом (коммит 809848d1).
-    const step = {
-      name: 'en',
-      probe:
-        "(() => { const el = document.activeElement; return el !== null && el.getAttribute('title')?.startsWith('Sort publications'); })()",
-      click: 'button[title="Sort publications"]',
-      waitFor: 'document.querySelector("input[placeholder=\'Search\']") !== null',
-      menu: "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.trim() === 'Settings')",
-      eval: "(() => { const b=[...document.querySelectorAll('.trash-toolbar button')].find((x)=>x.textContent.trim()==='Restore'); return b !== undefined; })()",
-    };
-    const violations = labelLookupViolations(step, 'en');
-    assert.ok(
-      violations.some((v) => v.rule === 'label-attribute-read'),
-      'чтение title и сравнение с английской подписью — нарушение',
-    );
-    assert.ok(
-      violations.some((v) => v.rule === 'title-attribute'),
-      'селектор по английской подписи — нарушение',
-    );
-    assert.ok(
-      violations.some((v) => v.rule === 'placeholder-attribute'),
-      'селектор по английскому placeholder — нарушение',
-    );
-    assert.ok(
-      violations.some((v) => v.rule === 'menu-item-label'),
-      'пункт меню по английской подписи — нарушение',
-    );
-    assert.ok(
-      violations.some((v) => v.rule === 'button-label-equality'),
-      'сравнение подписи кнопки с английским литералом — нарушение',
-    );
-    // Кодовые идентификаторы и aria-label нарушением не считаются.
-    assert.deepEqual(
-      labelLookupViolations(
-        {
-          name: 'code',
-          probe:
-            "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.dataset.key === 'publications')",
-          click: "button[title^='{{text:sortPublications}}'], .ui-btn[data-action='save']",
-          waitFor:
-            'document.querySelector(\'[data-group-id="properties.outside"] > .group-header\') !== null',
-          eval: "document.querySelector('.ui-btn[aria-label=\"Sort publications\"]') !== null",
-          ariaRead:
-            "document.querySelector('.ui-btn').getAttribute('aria-label') === 'Sort publications'",
-        },
-        'code',
-      ),
-      [],
-    );
-  });
-
-  it('строчные, китайские и обходные литералы подписей краснят (доработка 0c5e4522)', () => {
-    // Каждый позитив — строка таблицы с базовой линией включения по данным:
-    // удаление строки (или правила, которое её питает) краснит самопроверку.
-    const violationCases: Array<{ name: string; step: string; rule: string; text: string }> = [
-      // Строчная одиночная подпись каталога (`contextMenu.ruchnoy` = manual):
-      // фильтр регистра не скрывает её от сверки с корпусом.
-      {
-        name: 'lowercaseMenu',
-        step: "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent === 'manual')",
-        rule: 'menu-item-label',
-        text: 'manual',
-      },
-      // Китайское начало подписи (`publications.sort.hint` zh): у письменности
-      // без пробелов префикс виден без границы слова.
-      {
-        name: 'zhPrefixTitle',
-        step: "document.activeElement?.getAttribute('title')?.startsWith('对书架内的出版物排序')",
-        rule: 'label-attribute-read',
-        text: '对书架内的出版物排序',
-      },
-      {
-        name: 'zhPrefixMenu',
-        step: "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.startsWith('对书架内的出版物排序'))",
-        rule: 'menu-item-label',
-        text: '对书架内的出版物排序',
-      },
-      // Обход через переменную: сверку видит отдельный проход по объявлению.
-      {
-        name: 'assignedTitle',
-        step: "(() => { const t = el.getAttribute('title'); return t?.startsWith('Sort publications'); })()",
-        rule: 'label-attribute-read',
-        text: 'Sort publications',
-      },
-      // Обход через свойство элемента (`el.title === …`).
-      {
-        name: 'titleProperty',
-        step: "el.title === 'Sort publications'",
-        rule: 'label-attribute-read',
-        text: 'Sort publications',
-      },
-      // Обход через `textContent.startsWith` у кнопки.
-      {
-        name: 'textContentStarts',
-        step: "[...document.querySelectorAll('button')].find((b) => b.textContent.startsWith('Sort publications'))",
-        rule: 'button-label-equality',
-        text: 'Sort publications',
-      },
-      // Идентификатор, начинающийся с `typeof`, не открывает вычет: `typeofValue`
-      // — не оператор, подпись в сравнении остаётся нарушением (замечание круга
-      // 3: граница слова в вычете `typeof`).
-      {
-        name: 'typeofValueTitle',
-        step: "typeofValue && el.title === 'Sort publications'",
-        rule: 'label-attribute-read',
-        text: 'Sort publications',
-      },
-    ];
-    for (const { name, step, rule, text } of violationCases) {
-      const violations = labelLookupViolations(step, name);
-      assert.ok(
-        violations.some((v) => v.rule === rule && v.text === text),
-        `${name}: ожидалось [${rule}] «${text}», получено ${JSON.stringify(violations)}`,
+      const assertionViolations = assertionCountViolations(
+        testCase.name,
+        before,
+        selfCheckAssertions,
       );
+      assert.deepEqual(assertionViolations, [], assertionViolations.join('\n'));
     }
-    // Позитивы только растут: линия пуста или строки нет — красный.
-    const violationBaseline = [
-      'lowercaseMenu',
-      'zhPrefixTitle',
-      'zhPrefixMenu',
-      'assignedTitle',
-      'titleProperty',
-      'textContentStarts',
-      'typeofValueTitle',
-    ];
-    assert.deepEqual(
-      caseLineViolations('violationBaseline', violationBaseline, violationCases),
-      [],
-      'линия позитивов разошлась с таблицей кейсов',
-    );
-    // Помощник линий удержан таблицей фикстурных кейсов — отдельный тест
-    // «самопроверка: фикстурные кейсы помощника линий и линии реестра (0c5e4522)».
-    // Идентификаторы и данные нарушением не считаются: контекст вычитается
-    // до сверки с корпусом, каждый негатив — отдельный пустой список.
-    const cleanCases: Array<{ name: string; step: string }> = [
-      {
-        name: 'dataset-key',
-        step: "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.dataset.key === 'publications')",
-      },
-      {
-        name: 'data-kind',
-        step: "document.querySelector('.ui-btn').getAttribute('data-kind') === 'manual'",
-      },
-      {
-        name: 'aria-label-read',
-        step: "document.querySelector('.ui-btn').getAttribute('aria-label') === 'manual'",
-      },
-      {
-        name: 'class-and-id',
-        step: "document.querySelector('.menu-item.manual') !== null && document.getElementById('manual') !== null",
-      },
-      {
-        name: 'graph-title',
-        step: "[...document.querySelectorAll('.mini-node')].find((x) => x.title === 'Класс-сосед')",
-      },
-      { name: 'document-title', step: "document.title === 'Publications'" },
-    ];
-    for (const { name, step } of cleanCases) {
-      assert.deepEqual(
-        labelLookupViolations(step, name),
-        [],
-        `негатив «${name}» должен остаться чистым`,
-      );
-    }
-    // Сторож негативов по образцу реестра: перечень только растёт, удаление
-    // любой строки краснит самопроверку (третий круг 0c5e4522).
-    const cleanBaseline = [
-      'dataset-key',
-      'data-kind',
-      'aria-label-read',
-      'class-and-id',
-      'graph-title',
-      'document-title',
-    ];
-    assert.deepEqual(
-      caseLineViolations('cleanBaseline', cleanBaseline, cleanCases),
-      [],
-      'линия негативов разошлась с таблицей кейсов',
-    );
   });
 
-  it('typeof-проверка типа не считается чтением подписи (0c5e4522)', () => {
-    // Реальный сценарий календаря проверяет наличие подписи через typeof:
-    // `typeof stops[0]?.title === 'string'` (шаг single-tab-stop) и
-    // `typeof active?.title === 'string'` (шаг focus-lands-on-day). `string`
-    // есть в каталоге (`filterValue.string.line`), но это JS-тип, а не подпись:
-    // до вычета контекста правило давало здесь [label-attribute-read] "string".
-    const scenario = readScenario('ui-probe.fd6aa128-calendar-table.scenario.json');
-    const found: string[] = [];
-    for (const step of scenario.steps) {
-      if (step.name !== 'single-tab-stop' && step.name !== 'focus-lands-on-day') continue;
-      for (const violation of labelLookupViolations(step, step.name)) {
-        found.push(`${violation.step} :: [${violation.rule}] ${violation.text}`);
-      }
-    }
-    assert.deepEqual(found, [], `JS-тип — не подпись:\n${found.join('\n')}`);
-    // Прямые негативы обеих форм записи — `typeof x` и `typeof(x)` — для
-    // свойства и чтения атрибута. Перечень не сокращается: удаление любой
-    // строки краснит самопроверку.
-    const typeCases: Array<{ name: string; step: string }> = [
-      { name: 'typeof-title', step: "typeof el.title === 'string'" },
-      { name: 'typeof-placeholder', step: "typeof el.placeholder === 'string'" },
-      { name: 'typeof-attribute', step: "typeof el.getAttribute('title') === 'string'" },
-      { name: 'typeof-title-paren', step: "typeof(el.title) === 'string'" },
-      { name: 'typeof-attribute-paren', step: "typeof(el.getAttribute('title')) === 'string'" },
-    ];
-    for (const { name, step } of typeCases) {
-      assert.deepEqual(
-        labelLookupViolations(step, name),
-        [],
-        `негатив «${name}» должен остаться чистым`,
-      );
-    }
-    const typeBaseline = [
-      'typeof-title',
-      'typeof-placeholder',
-      'typeof-attribute',
-      'typeof-title-paren',
-      'typeof-attribute-paren',
-    ];
+  it('линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', () => {
+    assert.equal(
+      SELF_CHECK_BASELINE.length,
+      SELF_CHECK_CASES.length,
+      'линия SELF_CHECK_BASELINE покрывает таблицу кейсов один к одному',
+    );
+    const found = caseLineViolations('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES);
+    assert.deepEqual(found, [], `линия кейсов самопроверки нарушена:\n${found.join('\n')}`);
+  });
+
+  it('позитивы сторожа: проверки реально исполняются в файле', () => {
     assert.deepEqual(
-      caseLineViolations('typeBaseline', typeBaseline, typeCases),
+      caseLineViolations('GUARD_POSITIVE_BASELINE', GUARD_POSITIVE_BASELINE, GUARD_POSITIVE_CHECKS),
       [],
-      'линия typeof-негативов разошлась с таблицей кейсов',
+      'линия позитивов сторожа разошлась с таблицей',
     );
-    // Позитив рядом: обычное сравнение свойства с литералом по-прежнему
-    // краснит — вычет не расширен на сами значения `string`.
-    const propertyViolations = labelLookupViolations(
-      { name: 'property', titleValue: "el.title === 'string'" },
-      'property',
-    );
-    assert.ok(
-      propertyViolations.some((v) => v.rule === 'label-attribute-read' && v.text === 'string'),
-      'обычное сравнение названия свойства с литералом остаётся нарушением',
-    );
-  });
-
-  it('границы правила записаны и остаются чистыми (0c5e4522)', () => {
-    // Границы из шапки файла и карточки компонента: правило читает окно
-    // строки и однократное объявление через `getAttribute('title'|'placeholder')`,
-    // поэтому перечисленные обходы не ловятся. Кейсы держат точность текста:
-    // расширение правила краснит их и требует перенести строку в violationCases.
-    const boundaryCases: Array<{ name: string; step: string }> = [
-      {
-        name: 'property-in-variable',
-        step: "const t = el.title; return t === 'Sort publications'",
-      },
-      {
-        name: 'reverse-comparison',
-        step: "const t = el.getAttribute('title'); return 'Sort publications' === t",
-      },
-      {
-        name: 'destructuring',
-        step: "const { title } = el; return title === 'Sort publications'",
-      },
-    ];
-    for (const { name, step } of boundaryCases) {
-      assert.deepEqual(
-        labelLookupViolations(step, name),
-        [],
-        `граница «${name}» должна остаться чистой — иначе обновите шапку и карточку`,
-      );
-    }
-    const boundaryBaseline = ['property-in-variable', 'reverse-comparison', 'destructuring'];
     assert.deepEqual(
-      caseLineViolations('boundaryBaseline', boundaryBaseline, boundaryCases),
+      positiveCheckViolations(GUARD_POSITIVE_CHECKS, fs.readFileSync(SELF_FILE, 'utf8')),
       [],
-      'линия границ разошлась с таблицей кейсов',
-    );
-  });
-
-  it('группы редактора несут data-group-id (устойчивый признак для сценариев)', () => {
-    const collapsible = fs.readFileSync(
-      path.join(RENDERER_ROOT, 'lib', 'ui', 'collapsible.ts'),
-      'utf8',
-    );
-    assert.match(
-      collapsible,
-      /root\.dataset\.groupId = spec\.id/,
-      'корень группы пишет data-group-id',
-    );
-    const group = fs.readFileSync(path.join(RENDERER_ROOT, 'editor', 'group.ts'), 'utf8');
-    assert.match(group, /id: spec\.id/, 'groupSection передаёт id группы компоненту');
-  });
-
-  it('словари ожиданий двуязычны и не содержат мёртвых ключей', () => {
-    const problems: string[] = [];
-    let dictionaries = 0;
-    for (const file of scenarioFiles()) {
-      const scenario = readScenario(file);
-      const used = usedTextKeys(scenario);
-      if (scenario.texts === undefined) {
-        if (used.size > 0) problems.push(`${file}: {{text:…}} без словаря texts`);
-        continue;
-      }
-      dictionaries += 1;
-      for (const [key, langs] of Object.entries(scenario.texts)) {
-        for (const lang of REQUIRED_LANGS) {
-          if (typeof langs[lang] !== 'string' || langs[lang]!.trim() === '') {
-            problems.push(`${file}: texts.${key} — нет текста для языка «${lang}»`);
-          }
-        }
-        if (!used.has(key)) problems.push(`${file}: texts.${key} — ключ нигде не используется`);
-      }
-      for (const key of used) {
-        if (scenario.texts[key] === undefined)
-          problems.push(`${file}: {{text:${key}}} — ключа нет в словаре`);
-      }
-    }
-    assert.deepEqual(problems, [], `Словари ожиданий:\n${problems.join('\n')}`);
-    // Вакуумный гейт: без словарей правило ничего не проверяет.
-    assert.ok(
-      dictionaries >= LANGUAGE_CLEAN_SCENARIOS.length - 3,
-      `словари ожиданий должны использоваться большинством зачищенных сценариев (их ${dictionaries})`,
+      'позитив сторожа не исполняется в его файле',
     );
   });
 });

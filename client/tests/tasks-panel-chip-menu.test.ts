@@ -20,6 +20,15 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 
+import { EtnError } from '@etn/shared';
+
+import { t } from '../src/renderer/lib/i18n.js';
+import {
+  beginTaskOwnWrite,
+  endTaskOwnWrite,
+  onTaskOwnWrite,
+  type TaskOwnWriteEvent,
+} from '../src/renderer/lib/task-own-write.js';
 import { ShimElement } from './dom-shim.js';
 
 /** Минимальный `CustomEvent`: шиму нужен `type`/`bubbles`, продукту — `detail`. */
@@ -281,11 +290,16 @@ function installApi(state: ServerState): void {
         for (const op of ops) {
           const id = String(op['comment_id']);
           const lineNo = Number(op['line_no']);
-          // Как сервер: ревизия из `expected_revision` устарела — отказ операции.
+          // Как сервер: ревизия из `expected_revision` устарела — 409
+          // `VERSION_CONFLICT` (исключение, `server/src/domain/task-service.ts:773`).
           const expected = op['expected_revision'];
           if (typeof expected === 'number' && expected !== state.version) {
-            results.push({ comment_id: id, line_no: lineNo, ok: false, error: 'version_conflict' });
-            continue;
+            throw new EtnError('VERSION_CONFLICT', 'comment version mismatch', {
+              entity: 'comment',
+              id,
+              expected,
+              current: state.version,
+            });
           }
           if (op['action'] === 'move' && typeof op['days'] === 'number') {
             const days = op['days'] as number;
@@ -704,6 +718,10 @@ describe('панель задач: перенос date-чипа в строке 
       releaseSecond();
       await Promise.all([first, second]);
       await h.settle();
+      assert.ok(
+        errorToasts().some((text) => text.includes(t('wikiLink.dateMenu.stale'))),
+        'конфликт второй операции (409 VERSION_CONFLICT) — тост «запись изменена»',
+      );
       // Вторая операция ушла с прежней ревизией и отклонена сервером;
       // успешный итог первой обязан примениться по завершении серии.
       assert.equal(h.chipDate(), MOVED_DATE, 'итог успешной первой операции применён');
@@ -721,5 +739,105 @@ describe('панель задач: перенос date-чипа в строке 
     } finally {
       h.destroy();
     }
+  });
+});
+
+describe('канал своей записи task-own-write: семантика счётчика нахлёста (2faeff9d)', () => {
+  /** Прогнать серию операций одной записи; вернуть события до первого `end`. */
+  async function runSeries(commentId: string, drive: () => void): Promise<TaskOwnWriteEvent[]> {
+    const events: TaskOwnWriteEvent[] = [];
+    const done = new Promise<void>((resolve) => {
+      const off = onTaskOwnWrite((event) => {
+        if (event.commentId !== commentId) return;
+        events.push(event);
+        if (event.phase === 'end') {
+          off();
+          resolve();
+        }
+      });
+    });
+    drive();
+    await done;
+    return events;
+  }
+
+  const seriesCases: Array<{
+    name: string;
+    drive: (id: string) => void;
+    outcome: { ok: boolean; version: number | null };
+  }> = [
+    {
+      name: 'обе успешны, версии по возрастанию (v2 → v3) — наибольшая',
+      drive: (id) => {
+        beginTaskOwnWrite(id);
+        beginTaskOwnWrite(id);
+        endTaskOwnWrite(id, { ok: true, version: 2 });
+        endTaskOwnWrite(id, { ok: true, version: 3 });
+      },
+      outcome: { ok: true, version: 3 },
+    },
+    {
+      name: 'обе успешны, версии по убыванию (v3 → v2) — наибольшая',
+      drive: (id) => {
+        beginTaskOwnWrite(id);
+        beginTaskOwnWrite(id);
+        endTaskOwnWrite(id, { ok: true, version: 3 });
+        endTaskOwnWrite(id, { ok: true, version: 2 });
+      },
+      outcome: { ok: true, version: 3 },
+    },
+    {
+      name: 'первая неудачна, вторая успешна (v5) — ok и версия второй',
+      drive: (id) => {
+        beginTaskOwnWrite(id);
+        beginTaskOwnWrite(id);
+        endTaskOwnWrite(id, { ok: false, version: null });
+        endTaskOwnWrite(id, { ok: true, version: 5 });
+      },
+      outcome: { ok: true, version: 5 },
+    },
+    {
+      name: 'первая успешна (v5), вторая неудачна — успех не теряется',
+      drive: (id) => {
+        beginTaskOwnWrite(id);
+        beginTaskOwnWrite(id);
+        endTaskOwnWrite(id, { ok: true, version: 5 });
+        endTaskOwnWrite(id, { ok: false, version: null });
+      },
+      outcome: { ok: true, version: 5 },
+    },
+    {
+      name: 'обе неудачны — end ok:false без версии',
+      drive: (id) => {
+        beginTaskOwnWrite(id);
+        beginTaskOwnWrite(id);
+        endTaskOwnWrite(id, { ok: false, version: null });
+        endTaskOwnWrite(id, { ok: false, version: null });
+      },
+      outcome: { ok: false, version: null },
+    },
+  ];
+
+  it('серия нахлёста: один begin и один end с ok любой операции и max(version)', async () => {
+    for (const [index, testCase] of seriesCases.entries()) {
+      const id = `series-${index}`;
+      const events = await runSeries(id, () => testCase.drive(id));
+      assert.deepEqual(
+        events,
+        [
+          { phase: 'begin', commentId: id },
+          { phase: 'end', commentId: id, ...testCase.outcome },
+        ],
+        testCase.name,
+      );
+    }
+  });
+
+  it('снятие эхо-токенов серии очищает все ревизии <= итоговой этой записи', async () => {
+    shimDom();
+    const { forgetEchoedOwnVersions } = await import('../src/renderer/lib/ui/task-list.js');
+    const echoed = new Set(['c1:2', 'c1:3', 'c1:5', 'c2:1']);
+    forgetEchoedOwnVersions(echoed, 'c1', 3);
+    assert.deepEqual([...echoed].sort(), ['c1:5', 'c2:1']);
   });
 });

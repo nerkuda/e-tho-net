@@ -369,6 +369,25 @@ function emptyState(): TaskListState {
 }
 
 /**
+ * Снять из набора эхо-токены ревизий не выше завершённой для `commentId`: эхо
+ * этих версий уже не придёт (сервер публикует его до ответа), а токен меньшей
+ * версии серии нахлёста иначе оставался бы в `echoedOwnVersions` навсегда
+ * (замечание проверки `2faeff9d`).
+ */
+export function forgetEchoedOwnVersions(
+  echoed: Set<string>,
+  commentId: string,
+  version: number,
+): void {
+  const prefix = `${commentId}:`;
+  for (const token of [...echoed]) {
+    if (!token.startsWith(prefix)) continue;
+    const echoedVersion = Number(token.slice(prefix.length));
+    if (Number.isFinite(echoedVersion) && echoedVersion <= version) echoed.delete(token);
+  }
+}
+
+/**
  * Смонтировать единую панель списка задач. Компонента ведёт загрузку, операции,
  * устаревание, realtime и кэш субъектов; экран задаёт только источник, вид и
  * переходы.
@@ -2398,6 +2417,7 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
     if (event.version !== null) {
       rememberVersion(event.commentId, event.version);
       rememberOwnOp(event.commentId, event.version);
+      forgetEchoedOwnVersions(echoedOwnVersions, event.commentId, event.version);
     }
     void finishExternalOwnWrite(event.commentId, event.version ?? undefined, beforeRows);
   });
