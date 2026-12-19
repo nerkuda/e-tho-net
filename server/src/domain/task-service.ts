@@ -63,7 +63,7 @@ import {
 } from '@etn/markdown';
 
 import type { NetworkDb } from '../db/network-db.js';
-import { getVisibleComment, updateComment } from './comment-service.js';
+import { enforceCommentLocks, getVisibleComment, updateComment } from './comment-service.js';
 import { REF_COLUMNS, rowToThoughtRef } from './thought-ref.js';
 import {
   buildTaskRows,
@@ -718,7 +718,9 @@ function validateShift(shift: { days?: number; months?: number }): {
 /**
  * Применить ops к строкам задач: правка `body_md` источника одной новой
  * ревизией на комментарий. Первая op каждой записи обязана нести
- * `expected_revision`; несовпадение — `VERSION_CONFLICT` (409).
+ * `expected_revision`; несовпадение — `VERSION_CONFLICT` (409). Захват
+ * владельца проверяется раньше версии: захваченный комментарий даёт `LOCKED`
+ * независимо от `expected_revision` (паритет с `updateComment`/`editComment`).
  *
  * Ошибка отдельной строки (нет строки, не задача, нет дат) не отменяет
  * остальные: она попадает в `results` с `ok: false`. Ошибки входа (нет
@@ -760,6 +762,13 @@ export function applyTaskOps(
         { field: 'ops', comment_id: commentId },
       );
     }
+    // Захват владельца — ДО проверки `expected_revision` (канон
+    // `updateComment`: locks → version). Иначе `etn.tasks.apply` на
+    // захваченном объекте с устаревшей ревизией отвечал бы
+    // `VERSION_CONFLICT`, тогда как `comments.update`/`comments.edit` и
+    // `links.comment` в тех же условиях — `LOCKED` (ошибка c056adeb).
+    // `updateComment` ниже сверит захват повторно.
+    enforceCommentLocks(ndb, comment.targets, actorUserId);
     if (comment.version !== expected) {
       throw new EtnError('VERSION_CONFLICT', 'comment version mismatch', {
         entity: 'comment',

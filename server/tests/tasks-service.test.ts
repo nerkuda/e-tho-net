@@ -21,8 +21,13 @@ import { BASE_LAYER_ID, EtnError } from '@etn/shared';
 import { removeTaskLineDates } from '@etn/markdown';
 
 import { createInMemoryNetworkDb, type NetworkDb } from '../src/db/network-db.js';
-import { createCommentWithTargets } from '../src/domain/comment-service.js';
+import {
+  createCommentWithTargets,
+  getVisibleComment,
+  updateComment,
+} from '../src/domain/comment-service.js';
 import { createLink, updateLink } from '../src/domain/link-service.js';
+import { acquireLock } from '../src/domain/lock-service.js';
 import {
   applyTaskMassCommand,
   applyTaskOps,
@@ -483,6 +488,86 @@ describe(
             ),
           (err: unknown) => err instanceof EtnError && err.code === 'VERSION_CONFLICT',
         );
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('захват владельца проверяется раньше версии: LOCKED, паритет с comments.update', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        seedThought(ndb, 't-1', 'Мысль');
+        const body = '- [ ] Задача [[2026-11-20]]';
+        const commentId = createTaskComment(ndb, 't-1', body);
+        // Владелец-мысль захвачен другим участником (ошибка 68be6829).
+        acquireLock(ndb, {
+          entityType: 'thought',
+          entityId: 't-1',
+          userId: 'another-member',
+          clientId: 'another-client',
+        });
+
+        // (а) Устаревшая ревизия + захват: захват важнее версии — LOCKED,
+        // как у comments.update/edit и links.comment (locks → version).
+        assert.throws(
+          () =>
+            write(ndb, () =>
+              applyTaskOps(
+                ndb,
+                [{ comment_id: commentId, line_no: 0, action: 'toggle', expected_revision: 7 }],
+                USER,
+              ),
+            ),
+          (err: unknown) => {
+            assert.ok(err instanceof EtnError);
+            assert.equal(err.code, 'LOCKED', 'захват проверяется раньше версии');
+            const holder = (err.details as { holder?: { user_id?: string } }).holder;
+            assert.equal(holder?.user_id, 'another-member');
+            return true;
+          },
+        );
+
+        // (б) Совпавшая ревизия + захват — тоже LOCKED.
+        assert.throws(
+          () =>
+            write(ndb, () =>
+              applyTaskOps(
+                ndb,
+                [{ comment_id: commentId, line_no: 0, action: 'toggle', expected_revision: 1 }],
+                USER,
+              ),
+            ),
+          (err: unknown) => err instanceof EtnError && err.code === 'LOCKED',
+        );
+
+        // Тело, версия и проекция прежние — правка не применилась.
+        const lockedAfter = getVisibleComment(ndb, commentId);
+        assert.equal(lockedAfter?.body_md, body);
+        assert.equal(lockedAfter?.version, 1);
+        assert.equal(listTasks(ndb, { scope: 'done' }).items.length, 0);
+
+        // Паритет: comments.update в тех же условиях (захват + устаревшая
+        // версия) отвечает так же — LOCKED.
+        assert.throws(
+          () => updateComment(ndb, commentId, { body_md: 'другое тело' }, 7, USER),
+          (err: unknown) => err instanceof EtnError && err.code === 'LOCKED',
+        );
+
+        // (в) Без захвата устаревшая ревизия — прежний VERSION_CONFLICT.
+        seedThought(ndb, 't-free', 'Свободная мысль');
+        const freeId = createTaskComment(ndb, 't-free', body);
+        assert.throws(
+          () =>
+            write(ndb, () =>
+              applyTaskOps(
+                ndb,
+                [{ comment_id: freeId, line_no: 0, action: 'toggle', expected_revision: 7 }],
+                USER,
+              ),
+            ),
+          (err: unknown) => err instanceof EtnError && err.code === 'VERSION_CONFLICT',
+        );
+        assert.equal(getVisibleComment(ndb, freeId)?.version, 1);
       } finally {
         ndb.close();
       }

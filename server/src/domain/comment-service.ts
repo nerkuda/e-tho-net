@@ -245,7 +245,7 @@ export interface CreateCommentOptions {
  * проверяется — тип сущности берётся из цели. `actorUserId = null` пропускает
  * проверку (системные операции), как и в {@link enforceLock}.
  */
-function enforceCommentLocks(
+export function enforceCommentLocks(
   ndb: NetworkDb,
   targets: readonly CommentTarget[],
   actorUserId: string | null,
