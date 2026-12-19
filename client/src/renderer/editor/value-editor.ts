@@ -187,6 +187,15 @@ export interface ValueEditorOptions {
    * «настоящим» (ошибка 7e99a712).
    */
   linkRefs?: ReadonlyMap<string, ThoughtRef>;
+  /**
+   * Хост просит вернуть фокус после ЖЕСТА завершения правки (`Ctrl+Enter` —
+   * сохранить, `Escape` — отменить). Зовётся после blur-коммита: таблица
+   * «Свойства» возвращает каретку строке, из которой F2 открыл правку (ошибка
+   * a34406af, сценарий de1c4f20 шаг 6). Уход фокуса (blur) хук НЕ зовёт: там
+   * фокус уходит туда, куда его увёл пользователь. Хосты без такого правила
+   * (диалог массовой правки, конструктор условий) хук не передают.
+   */
+  onEditExit?: () => void;
 }
 
 /**
@@ -1029,12 +1038,18 @@ function buildMultiTextChipsEditor(opts: {
    *  кнопке (массовый диалог, отбор) или пересобирающих строку, — см.
    *  {@link ValueEditorOptions.registerPendingCommit}. */
   registerPendingCommit?: (commit: () => Promise<void>) => void;
+  /** Возврат фокуса после жеста завершения правки — см.
+   *  {@link ValueEditorOptions.onEditExit}; чип-поле пересоздаётся на каждый
+   *  чип, хук передаётся каждой новой отрисовке. */
+  onEditExit?: () => void;
 }): HTMLElement {
   const { kind, definition } = opts;
   let items = [...opts.items];
   const root = div('st-f-chipfield value-chips-field');
   /** Поле добавления текущей отрисовки — источник недописанного текста. */
   let currentInput: HTMLInputElement | null = null;
+  /** Снятие контекста жестов поля прошлой отрисовки (поле пересоздаётся). */
+  let releaseGestures: (() => void) | null = null;
 
   // Свойство со списком вариантов: история не ведётся — выпадашку занимает
   // сам список, который открывается сразу при входе в поле добавления и до
@@ -1089,6 +1104,10 @@ function buildMultiTextChipsEditor(opts: {
   };
 
   const render = (): void => {
+    // Поле пересоздаётся на каждый чип: снимаем контекст прошлой отрисовки,
+    // иначе стек диспетчера копит записи снятых полей.
+    releaseGestures?.();
+    releaseGestures = null;
     root.replaceChildren();
     for (const item of items) {
       root.append(
@@ -1177,6 +1196,11 @@ function buildMultiTextChipsEditor(opts: {
     // обработан `wireSuggest` (event.defaultPrevented — выбор строки).
     input.addEventListener('keydown', (event) => {
       if (event.key !== 'Enter' || event.defaultPrevented) return;
+      // Ctrl/Meta+Enter — жест «сохранить и выйти» области `property-value`
+      // (ошибка a34406af): событие обязано дойти до диспетчера неотменённым,
+      // иначе blur-коммит не сработает и фокус не вернётся строке. Этот
+      // обработчик отвечает только за «Enter на свободном тексте — чип».
+      if (event.ctrlKey || event.metaKey) return;
       const value = input.value.trim();
       if (value === '') return;
       event.preventDefault();
@@ -1197,6 +1221,16 @@ function buildMultiTextChipsEditor(opts: {
       const related = (event as { relatedTarget?: unknown }).relatedTarget;
       if (related !== null && related !== undefined && root.contains(related as Node)) return;
       void commitPending();
+    });
+    // Ctrl+Enter — зафиксировать набранное чипом и выйти, Esc — отбросить
+    // набранное и выйти (ошибка a34406af, сценарий de1c4f20 шаг 6). Приём тот
+    // же, что у скаляров: отмена — до blur, запись — штатным blur-коммитом
+    // (`commitPending`), поэтому второй точки записи нет.
+    releaseGestures = wireValueEditGestures(input, {
+      cancel: () => {
+        input.value = '';
+      },
+      ...(opts.onEditExit !== undefined ? { onExit: opts.onEditExit } : {}),
     });
     root.append(input);
     // Вернуть фокус в поле ввода после добавления чипа (замечание п.6г). Фокус
@@ -1222,34 +1256,49 @@ async function openUrlExternally(value: string): Promise<void> {
 }
 
 /**
- * Жесты завершения правки скалярного значения (ошибка a34406af, сценарий
+ * Жесты завершения правки значения свойства (ошибка a34406af, сценарий
  * de1c4f20 шаг 6, согласован заказчиком 2026-12-06): `Ctrl+Enter` — сохранить
- * и выйти из правки, `Escape` — вернуть последнее сохранённое значение
- * (baseline) и выйти без записи. Blur сохраняет как раньше — у жеста и у
- * ухода фокуса одна точка записи.
+ * и выйти из правки, `Escape` — отменить правку (вернуть последнее сохранённое
+ * значение) и выйти без записи. Blur сохраняет как раньше — у жеста и у ухода
+ * фокуса одна точка записи.
+ *
+ * Один хелпер для всех полей свойства (скалярные text/url/number/date и поле
+ * добавления чипов): приём — `input.blur()` и штатный blur-коммит поля, поэтому
+ * второй точки записи нет. `cancel` отменяет правку ДО blur: скаляр возвращает
+ * baseline, чип-поле отбрасывает набранное (пустой blur-коммит — no-op).
  *
  * Сочетания — записи реестра области `property-value` (требование f806ea75):
  * контекст живёт, пока поле в фокусе, поэтому вне правки жест молчит. Локального
- * `keydown`-обработчика нет — перехват только через диспетчер (ADR b420b08c).
+ * `keydown`-обработчика нет — перехват только через диспетчер (ADR b420b08c);
+ * поля, у которых есть свой `keydown`, обязаны пропускать `Ctrl/Meta+Enter`
+ * (см. чип-поле ниже).
  *
- * `restore` возвращает baseline в поле; следующий за отменой blur-коммит видит
- * равенство baseline и запроса не шлёт.
+ * `onExit` — хост просит вернуть фокус после ЖЕСТА (таблица «Свойства» ставит
+ * каретку строке, из которой F2 открыл правку). Уход фокуса его не зовёт: там
+ * фокус уходит туда, куда его увёл пользователь.
  */
-function wireScalarEditGestures(input: HTMLInputElement, restore: () => void): void {
-  bindFieldActionKeys(PROPERTY_VALUE_ACTION_SCOPE, input, [
+function wireValueEditGestures(
+  input: HTMLInputElement,
+  hooks: { cancel: () => void; onExit?: () => void },
+): () => void {
+  return bindFieldActionKeys(PROPERTY_VALUE_ACTION_SCOPE, input, [
     {
       actionId: 'property.value.save',
       run: () => {
         // Blur-коммит сравнивает введённое с baseline и пишет только разницу.
         input.blur();
+        hooks.onExit?.();
         return true;
       },
     },
     {
       actionId: 'property.value.cancel',
       run: () => {
-        restore();
+        // Отмена до blur: следующий за ней blur-коммит видит baseline
+        // (у чип-поля — пустое поле) и запроса не шлёт.
+        hooks.cancel();
         input.blur();
+        hooks.onExit?.();
         return true;
       },
     },
@@ -1327,8 +1376,11 @@ function buildScalarTextEditor(opts: ValueEditorOptions, kind: 'text' | 'url'): 
     opts.registerPendingCommit?.(() => commitValue(input.value));
     // Ctrl+Enter — сохранить и выйти, Esc — вернуть baseline и выйти
     // (ошибка a34406af, сценарий de1c4f20 шаг 6).
-    wireScalarEditGestures(input, () => {
-      input.value = baseline ?? '';
+    wireValueEditGestures(input, {
+      cancel: () => {
+        input.value = baseline ?? '';
+      },
+      ...(opts.onEditExit !== undefined ? { onExit: opts.onEditExit } : {}),
     });
   }
 
@@ -1431,6 +1483,7 @@ function buildTextEditor(opts: ValueEditorOptions): HTMLElement {
       ...(opts.registerPendingCommit !== undefined
         ? { registerPendingCommit: opts.registerPendingCommit }
         : {}),
+      ...(opts.onEditExit !== undefined ? { onEditExit: opts.onEditExit } : {}),
     });
   }
   return buildScalarTextEditor(opts, 'text');
@@ -1450,6 +1503,7 @@ function buildUrlEditor(opts: ValueEditorOptions): HTMLElement {
       ...(opts.registerPendingCommit !== undefined
         ? { registerPendingCommit: opts.registerPendingCommit }
         : {}),
+      ...(opts.onEditExit !== undefined ? { onEditExit: opts.onEditExit } : {}),
     });
   }
   return buildScalarTextEditor(opts, 'url');
@@ -1501,8 +1555,11 @@ function buildNumberEditor(opts: ValueEditorOptions): HTMLElement {
     opts.registerPendingCommit?.(commitValue);
     // Ctrl+Enter — сохранить и выйти, Esc — вернуть baseline и выйти
     // (ошибка a34406af, сценарий de1c4f20 шаг 6).
-    wireScalarEditGestures(input, () => {
-      input.value = baseline === null ? '' : String(baseline);
+    wireValueEditGestures(input, {
+      cancel: () => {
+        input.value = baseline === null ? '' : String(baseline);
+      },
+      ...(opts.onEditExit !== undefined ? { onExit: opts.onEditExit } : {}),
     });
   }
   return wrapClearable(input, clearNow);
@@ -1544,8 +1601,11 @@ function buildDateEditor(opts: ValueEditorOptions): HTMLElement {
     opts.registerPendingCommit?.(commitValue);
     // Ctrl+Enter — сохранить и выйти, Esc — вернуть baseline и выйти
     // (ошибка a34406af, сценарий de1c4f20 шаг 6).
-    wireScalarEditGestures(input, () => {
-      input.value = baseline ?? '';
+    wireValueEditGestures(input, {
+      cancel: () => {
+        input.value = baseline ?? '';
+      },
+      ...(opts.onEditExit !== undefined ? { onExit: opts.onEditExit } : {}),
     });
   }
   return wrapClearable(input, clearNow);

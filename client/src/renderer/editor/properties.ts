@@ -1666,6 +1666,10 @@ function buildOutsidePropertiesBody(
   const nodeOf = (row: OutsideRow): { tr: HTMLElement; nameCell: HTMLElement } | null =>
     rowNodes.get(rowKeyOf(row)) ?? null;
 
+  /** Возврат каретки строке после `Ctrl+Enter`/`Escape` в её редакторе
+   *  (ошибка a34406af): переживает keyed-сверку своей записи значения. */
+  const editExitFocus = createEditExitFocus(box, () => rowNodes);
+
   /** Строка, содержащая узел (клик/фокус): поднимаемся до `tr` с `data-key`. */
   const rowOfNode = (start: HTMLElement | null): OutsideRow | null => {
     let node: HTMLElement | null = start;
@@ -1684,6 +1688,7 @@ function buildOutsidePropertiesBody(
     collectRowNodes();
     nav?.refresh();
     reorder?.refresh();
+    editExitFocus.restore();
     revealRequestedOutsideRow();
   };
 
@@ -1785,6 +1790,7 @@ function buildOutsidePropertiesBody(
     (propertyId) => registryById.get(propertyId),
     reorderSlotOf,
     pendingCommits.register,
+    editExitFocus.request,
   );
 
   // Навигация ↑/↓ и Enter — общий компонент списка над ядром nav-core.
@@ -2218,6 +2224,56 @@ function focusRowValue(root: HTMLElement | null): boolean {
 }
 
 /**
+ * Возврат каретки строке свойства после жеста завершения правки значения
+ * (`Ctrl+Enter`/`Escape`) — ошибка a34406af, сценарий de1c4f20 шаг 6. Жест
+ * завершается blur-коммитом, и без этого каретка уходит в `body`; F2 открыл
+ * правку ИЗ строки, поэтому по выходу строка получает фокус обратно.
+ *
+ * `request` — сразу навести каретку на ячейку имени строки `key`. `restore` —
+ * повтор после keyed-сверки строк: своя запись значения приходит
+ * realtime-событием и ПЕРЕСОБИРАЕТ строку (новый узел), снятый узел уносит
+ * фокус. Поэтому восстанавливаем только когда узел строки сменился, каретка
+ * потеряна (`body`/`null`/снятый узел) и с жеста прошло немного времени:
+ * чужой фокус и обычные перечитывания без пересборки строки не перехватываются.
+ */
+function createEditExitFocus(
+  box: HTMLElement,
+  rowNodes: () => ReadonlyMap<string, { nameCell: HTMLElement }>,
+): { request: (key: string) => void; restore: () => void } {
+  /** Окно восстановления: дольше — это уже другая правка пользователя. */
+  const windowMs = 2000;
+  let request: { key: string; nameCell: HTMLElement | null; at: number } | null = null;
+  return {
+    request: (key) => {
+      const nameCell = rowNodes().get(key)?.nameCell ?? null;
+      request = { key, nameCell, at: Date.now() };
+      nameCell?.focus?.();
+    },
+    restore: () => {
+      const pending = request;
+      if (pending === null) return;
+      if (Date.now() - pending.at > windowMs) {
+        request = null;
+        return;
+      }
+      const nameCell = rowNodes().get(pending.key)?.nameCell ?? null;
+      // Строки ещё нет — дождёмся следующей сверки.
+      if (nameCell === null) return;
+      // Узел не менялся: каретку снимать было некому, возвращать нечего.
+      if (nameCell === pending.nameCell) return;
+      request = null;
+      const active =
+        typeof document === 'undefined' ? null : (document.activeElement as HTMLElement | null);
+      const lost =
+        active === null ||
+        active === (typeof document === 'undefined' ? null : document.body) ||
+        (active.isConnected === false && !box.contains(active));
+      if (lost) nameCell.focus?.();
+    },
+  };
+}
+
+/**
  * Ближайший предок-узел (включая сам узел): у браузерного DOM — `parentElement`,
  * у DOM-шима — `parent`. Навигация/меню ищут по нему строку.
  */
@@ -2261,6 +2317,9 @@ function outsideRowSpec(
   registryLookup?: (propertyId: string) => PropertyRegistryRow | undefined,
   reorderOf?: (key: string) => OutsideReorderSlot | null,
   registerPendingCommit?: (commit: () => Promise<void>, key: string) => void,
+  /** Возврат каретки строке после жеста завершения правки значения
+   *  (`Ctrl+Enter`/`Escape`, ошибка a34406af) — ключ строки. */
+  requestEditExitFocus?: (key: string) => void,
 ): KeyedRenderSpec<OutsideRow> {
   const fill = (
     row: HTMLElement,
@@ -2278,6 +2337,7 @@ function outsideRowSpec(
         onRemove,
         pending.property.description ?? null,
         registerPendingCommit,
+        requestEditExitFocus,
       );
       return;
     }
@@ -2364,6 +2424,9 @@ function outsideRowSpec(
         current,
         onSaved: onRemove,
         ...(registerPendingCommit !== undefined ? { registerPendingCommit } : {}),
+        ...(requestEditExitFocus !== undefined
+          ? { onEditExit: () => requestEditExitFocus(outsideRowKey(current)) }
+          : {}),
       }),
     );
   };
@@ -2434,6 +2497,7 @@ function fillPendingOutsideRow(
   onChanged: () => void,
   hint: string | null = null,
   registerPendingCommit?: (commit: () => Promise<void>, key: string) => void,
+  requestEditExitFocus?: (key: string) => void,
 ): void {
   const definition = pendingOutsideDefinition(pending, target.ownerType);
   const isLink = definition.value_type === 'link';
@@ -2477,6 +2541,9 @@ function fillPendingOutsideRow(
       side: pending.side,
       onSaved: onChanged,
       ...(registerPendingCommit !== undefined ? { registerPendingCommit } : {}),
+      ...(requestEditExitFocus !== undefined
+        ? { onEditExit: () => requestEditExitFocus(pendingOutsideKey(pending)) }
+        : {}),
     }),
   );
 }
@@ -2830,6 +2897,11 @@ function buildTypePropertiesBody(
           nameText.textContent = propertyNameLabel(definition, next);
         },
         registerPendingCommit: pendingCommits.register,
+        // Жест завершения правки (`Ctrl+Enter`/`Escape`) возвращает каретку
+        // этой строке (ошибка a34406af).
+        onEditExit: () => {
+          editExitFocus.request(definition.id !== '' ? definition.id : definition.property_id);
+        },
       }),
     );
   };
@@ -2881,6 +2953,9 @@ function buildTypePropertiesBody(
       if (nameCell !== null) rowNodes.set(key, { tr: child, nameCell });
     }
   };
+  /** Возврат каретки строке после `Ctrl+Enter`/`Escape` в её редакторе
+   *  (ошибка a34406af): переживает keyed-сверку своей записи значения. */
+  const editExitFocus = createEditExitFocus(box, () => rowNodes);
   const rowOfNode = (start: HTMLElement | null): PropertyRow | null => {
     let node: HTMLElement | null = start;
     while (node !== null && node !== box) {
@@ -3045,6 +3120,7 @@ function buildTypePropertiesBody(
         reconcileKeyed(tbody, previousRows, rowSpec);
         collectRowNodes();
         nav?.refresh();
+        editExitFocus.restore();
         revealRequestedRow();
         return;
       }
@@ -3186,6 +3262,7 @@ function buildTypePropertiesBody(
     reconcileKeyed(tbody, rows, rowSpec);
     collectRowNodes();
     nav?.refresh();
+    editExitFocus.restore();
     revealRequestedRow();
     logUiEvent('ui.editor.props.loaded', {
       id: requestOwnerId,
@@ -3258,6 +3335,10 @@ function buildEditorCell(opts: {
    *  строка таблицы: повторная сборка заменяет коммит, неизменённая строка
    *  сохраняет регистрацию между перечитываниями (круг 2). */
   registerPendingCommit?: (commit: () => Promise<void>, key: string) => void;
+  /** Жест завершения правки значения (`Ctrl+Enter`/`Escape`): вернуть каретку
+   *  строке таблицы, из которой F2 открыл правку (ошибка a34406af). Blur его
+   *  не зовёт — там фокус уходит туда, куда его увёл пользователь. */
+  onEditExit?: () => void;
 }): HTMLElement {
   const { networkId, ownerType, ownerId, definition, current } = opts;
   // Ключ строки: свойство + сторона у связи + владелец. Пересборка строки
@@ -3345,6 +3426,7 @@ function buildEditorCell(opts: {
                 registerPending(commit, commitKey),
             }
           : {}),
+        ...(opts.onEditExit !== undefined ? { onEditExit: opts.onEditExit } : {}),
       }),
     );
   return cell;
