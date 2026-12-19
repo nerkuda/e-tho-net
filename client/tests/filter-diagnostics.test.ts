@@ -419,3 +419,87 @@ describe('диагностика строк отбора: потерянные �
     );
   });
 });
+
+// ---------------------------------------------------------------------------
+// Сравнение наборов серверной диагностики (ошибка 2cf05666)
+// ---------------------------------------------------------------------------
+
+describe('диагностика строк отбора: сравнение наборов перед точечным обновлением (2cf05666)', () => {
+  before(async () => {
+    mod = await import('../src/renderer/lib/filter-diagnostics.js');
+  });
+
+  /** Полная запись — база таблицы отличий по каждому значимому полю. */
+  const base = {
+    severity: 'error' as const,
+    source: 'server' as const,
+    code: 'entity_deleted' as const,
+    path: 'filter.children[0].entity',
+    message: 'Свойство удалено — отбор нельзя применить.',
+    blocking: true as const,
+    label: 'Город',
+    valueLabel: 'Москва',
+    deletedAt: '2026-10-01T00:00:00.000Z',
+  };
+
+  it('пустые и совпадающие наборы равны; порядок записей не значим', () => {
+    assert.equal(mod.sameFilterIssues([], []), true, 'пусто → пусто');
+    assert.equal(mod.sameFilterIssues([base], [base]), true, 'та же запись');
+    assert.equal(mod.sameFilterIssues([base], [{ ...base }]), true, 'поля те же — запись та же');
+
+    const second = {
+      ...base,
+      code: 'property_detached' as const,
+      path: 'filter.children[1]',
+      message: 'Свойство отвязано — отбор исполняется.',
+      blocking: undefined,
+    };
+    assert.equal(
+      mod.sameFilterIssues([base, second], [second, base]),
+      true,
+      'порядок записей не значим: строки адресуются путями',
+    );
+    assert.equal(mod.sameFilterIssues([base, base], [base]), false, 'повтор записи — другое число строк');
+  });
+
+  it('отличие по каждому значимому полю ловится', () => {
+    const diffs: Array<[string, Record<string, unknown>]> = [
+      ['severity', { severity: 'warning' }],
+      ['source', { source: 'constructor' }],
+      ['code', { code: 'property_detached' }],
+      ['path', { path: 'filter.children[1]' }],
+      ['message', { message: 'Другой текст' }],
+      ['blocking', { blocking: undefined }],
+      ['label', { label: 'Улица' }],
+      ['valueLabel', { valueLabel: 'Петербург' }],
+      ['deletedAt', { deletedAt: '2026-10-02T00:00:00.000Z' }],
+    ];
+    for (const [field, patch] of diffs) {
+      assert.equal(
+        mod.sameFilterIssues([base], [{ ...base, ...patch }]),
+        false,
+        `отличие по «${field}» делает набор другим`,
+      );
+    }
+  });
+
+  it('необязательные поля: отсутствие и null равнозначны', () => {
+    const without = { ...base } as Record<string, unknown>;
+    delete without['blocking'];
+    delete without['label'];
+    delete without['valueLabel'];
+    delete without['deletedAt'];
+    const withNull = {
+      ...base,
+      blocking: undefined,
+      label: null,
+      valueLabel: null,
+      deletedAt: null,
+    };
+    assert.equal(
+      mod.sameFilterIssues([without as never], [withNull as never]),
+      true,
+      'undefined и null в необязательных полях — одно и то же отсутствие',
+    );
+  });
+});

@@ -316,6 +316,14 @@ export interface FilterEditorHandle {
   /** Перечитать вид из модели: дерево, сортировку, футер. */
   refresh: () => void;
   /**
+   * Обновить только диагностику (ошибка 2cf05666): строки дерева перекрашиваются
+   * по существующему DOM (`filter-tree.refreshDiagnostics`), футер перечитывает
+   * фразу и запрет. Поля ввода, чипы и открытая выпадашка живого поиска
+   * сохраняются — ответ realtime-запроса не обрывает ввод. Полный `refresh`
+   * остаётся для структурных правок модели.
+   */
+  refreshDiagnostics: () => void;
+  /**
    * Очистить условия отбора: основная (корневая) группа обнуляется до пустой
    * `И` — все её группы и условия снимаются, пустая основная группа остаётся
    * (`defaultFilterTreeGroup`). Модель — единственный источник состояния
@@ -581,6 +589,16 @@ export function buildFilterEditor(opts: FilterEditorOptions): FilterEditorHandle
   };
 
   /**
+   * Точечное обновление диагностики (ошибка 2cf05666): realtime-ответ меняет
+   * только серверные записи — дерево перекрашивает существующие строки, футер
+   * перечитывает фразу и запрет. Пересборки DOM полей ввода/чипов нет.
+   */
+  const refreshDiagnostics = (): void => {
+    tree.refreshDiagnostics();
+    footer?.refresh();
+  };
+
+  /**
    * Живой справочник свойств (ошибка 6d25c224): место монтажа передало ЖИВУЮ
    * карту (`lib/property-catalogue.ts`) — значит, любое изменение реестра сети
    * (создание/переименование/удаление свойства) обязано отразиться в уже
@@ -625,5 +643,5 @@ export function buildFilterEditor(opts: FilterEditorOptions): FilterEditorHandle
     tree.destroy();
   };
 
-  return { root, profile, nameRow: footer?.nameRow ?? null, refresh, clear, destroy };
+  return { root, profile, nameRow: footer?.nameRow ?? null, refresh, refreshDiagnostics, clear, destroy };
 }

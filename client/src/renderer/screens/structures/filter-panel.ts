@@ -60,6 +60,7 @@ import {
 import {
   filterIssuesFromError,
   filterIssuesFromPayload,
+  sameFilterIssues,
   type FilterIssue,
 } from '../../lib/filter-diagnostics.js';
 import { canonicalFilterTree } from '../../lib/filter-canonical.js';
@@ -213,10 +214,16 @@ export function setFilterState(next: FilterState): void {
 /**
  * Серверная диагностика последнего отбора (выборка/ошибка): строки редактора
  * подсвечиваются, футер запрещает применение красного (требование 44d61c8a).
+ *
+ * Ответ realtime-запроса приходит после КАЖДОЙ выборки (в том числе пустой
+ * диагностикой) — набор сравнивается с прежним: тот же не пересобирает
+ * редактор и не обрывает ввод в живом поиске (ошибка 2cf05666). Изменившийся
+ * набор красит существующие строки точечно (`refreshDiagnostics`).
  */
 export function setFilterServerIssues(issues: readonly FilterIssue[]): void {
+  if (sameFilterIssues(serverIssues, issues)) return;
   serverIssues = issues;
-  editor?.refresh();
+  editor?.refreshDiagnostics();
 }
 
 /** Разбор ошибки запроса в записи диагностики (красное ядро — `details.diagnostics`). */

@@ -31,6 +31,7 @@ import { buildFilterEditor, type FilterEditorHandle } from '../../lib/filter-edi
 import {
   filterIssuesFromError,
   mergeFilterIssues,
+  sameFilterIssues,
   type FilterIssue,
 } from '../../lib/filter-diagnostics.js';
 import { ACTIVITY_ACTION_FILTERS, buildFilterAst, parseActivityCriteriaTreeDetailed } from '../../lib/filter-builder.js';
@@ -836,9 +837,11 @@ async function applyQuery(): Promise<void> {
     if (!isCurrentScreenPair(pair)) return;
     // Успешный запрос снимает красную диагностику прежнего (битого) отбора
     // (требование 44d61c8a): строки редактора очищаются вместе с ошибкой.
-    if (serverIssues.length > 0) {
+    // Тот же путь сравнивает наборы: ответ без изменений не пересобирает
+    // редактор и не обрывает ввод в живом поиске (2cf05666).
+    if (!sameFilterIssues(serverIssues, [])) {
       serverIssues = [];
-      filterEditor?.refresh();
+      filterEditor?.refreshDiagnostics();
     }
     const page = result.rows;
     rows = page;
@@ -862,8 +865,12 @@ async function applyQuery(): Promise<void> {
     // Красная диагностика ядра (`VALIDATION_ERROR` → `details.diagnostics`) —
     // в строки редактора: битая строка подсвечена, применение запрещено
     // (требования 44d61c8a, 0fd1dc5d). Таблицу заменяет сообщение об ошибке.
-    serverIssues = filterIssuesFromError(err);
-    filterEditor?.refresh();
+    // Повтор той же ошибки не пересобирает редактор (2cf05666).
+    const nextIssues = filterIssuesFromError(err);
+    if (!sameFilterIssues(serverIssues, nextIssues)) {
+      serverIssues = nextIssues;
+      filterEditor?.refreshDiagnostics();
+    }
     renderError(err);
   }
 }

@@ -52,6 +52,7 @@ import {
   hasBlockingIssues,
   lostConditionIssues,
   mergeFilterIssues,
+  sameFilterIssues,
   type FilterIssue,
 } from '../../lib/filter-diagnostics.js';
 import {
@@ -405,8 +406,11 @@ async function buildAndShowImpl(opts: OpenViewEditorOptions): Promise<void> {
       field: () => (body.querySelector('.ff-name__input') as HTMLElement | null) ?? body,
     },
     setServerIssues: (issues) => {
+      // Отказ сохранения с тем же набором записей не пересобирает редактор:
+      // поля ввода и открытая выпадашка живого поиска сохраняются (2cf05666).
+      if (sameFilterIssues(serverIssues, issues)) return;
       serverIssues = issues;
-      editor.refresh();
+      editor.refreshDiagnostics();
     },
     refreshEditor: () => editor.refresh(),
     lossRiskReason: () => lossRiskReason,

@@ -66,6 +66,7 @@ import {
 import {
   filterIssuesFromError,
   filterIssuesFromPayload,
+  sameFilterIssues,
   type FilterIssue,
 } from '../../lib/filter-diagnostics.js';
 import { canonicalFilterTree } from '../../lib/filter-canonical.js';
@@ -588,10 +589,15 @@ export function getSavedFilterId(): string | null {
   return savedFilterId;
 }
 
-/** Серверная диагностика последнего отбора — строки редактора. */
+/**
+ * Серверная диагностика последнего отбора — строки редактора. Набор сравнивается
+ * с прежним: тот же ответ realtime-перезапроса не пересобирает редактор и не
+ * обрывает ввод; изменившийся красит существующие строки точечно (2cf05666).
+ */
 export function setFilterServerIssues(issues: readonly FilterIssue[]): void {
+  if (sameFilterIssues(serverIssues, issues)) return;
   serverIssues = issues;
-  editor?.refresh();
+  editor?.refreshDiagnostics();
 }
 
 /** Записи диагностики из ошибки запроса (красное ядро). */

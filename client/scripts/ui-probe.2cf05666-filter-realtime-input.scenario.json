@@ -1,0 +1,177 @@
+{
+  "name": "2cf05666-filter-realtime-input",
+  "description": "GUI-сценарий ошибки 2cf05666: realtime-перезапрос отбора не обрывает ввод в живом поиске. На экране «Структуры» строится условие «Родители — входит в выборку» с ОДНИМ выбранным родителем (так отбор валиден и применён), затем в чип-поле набора начинается набор второго родителя: выпадашка живого поиска открыта, поле сохраняет фокус. Вторая сессия не нужна — сценарий создаёт мысль «Realtime 2cf05666» ребёнком выбранного родителя вызовом `window.etn.thoughts.create`, сервер присылает realtime-событие, экран перезапрашивает применённый отбор (новая мысль появляется в результате — это доказательство, что перезапрос действительно произошёл), после чего проверяется: поле ввода — ТОТ ЖЕ узел DOM, фокус и набранный текст сохранены, открытая выпадашка — тот же узел и осталась в документе. На дофиксовой сборке сценарий красный на шаге after-realtime: полная пересборка редактора заменяет поле и закрывает выпадашку. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.2cf05666-filter-realtime-input.scenario.json --server-language ru --out .tmp/2cf05666/gui.",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.tab-strip [role=\"tablist\"], [role=\"tablist\"].tab-strip') !== null"
+    },
+    {
+      "name": "switch-structures",
+      "probe": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[1]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "structures-visible",
+      "timeout": 60000,
+      "waitFor": "(() => { const host = document.querySelector('.structures'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "filter-ready",
+      "timeout": 60000,
+      "waitFor": "(() => { const b = document.querySelector('.st-filter .ft-add-condition'); return b !== null && b.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "install-helpers",
+      "probe": {
+        "name": "installHelpers",
+        "expression": "(() => { const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; window.__rt = { vis, lastRow: () => { const rows = [...document.querySelectorAll('.st-filter .ft-row')]; return rows[rows.length - 1] ?? null; }, add: () => { const buttons = [...document.querySelectorAll('.st-filter .ft-add-condition')].filter(vis); const b = buttons.pop(); if (b === undefined) return 'no-button'; b.click(); return 'ok'; }, openWhat: () => { const b = window.__rt.lastRow()?.querySelector('.ft-row__what'); if (!b) return 'no-what'; b.click(); return 'ok'; }, openOp: () => { const b = window.__rt.lastRow()?.querySelector('.ft-row__op'); if (!b) return 'no-op'; b.click(); return 'ok'; }, pick: (key) => { const items = [...document.querySelectorAll('.ft-choice__item[data-key=\"' + key + '\"]')].filter(vis); const item = items.pop(); if (item === undefined) return 'no-item'; item.click(); return 'ok'; }, chipInput: () => { const wraps = [...document.querySelectorAll('.fv-entity[data-multiple=\"yes\"]')]; const wrap = wraps.pop(); return wrap?.querySelector('.entity-chip-input') ?? null; }, type: (text) => { const input = window.__rt.chipInput(); if (!input) return 'no-input'; input.focus(); input.value = text; input.dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; }, pickRow: (text) => { const rows = [...document.querySelectorAll('.type-combo-item')].filter(vis); const hit = rows.find((row) => (row.textContent || '').includes(text)); if (hit === undefined) return 'no-row'; hit.click(); return 'picked'; }, dropdown: () => document.querySelector('.type-combo-list'), mark: () => { const input = window.__rt.chipInput(); const dropdown = window.__rt.dropdown(); if (input === null || dropdown === null) return 'no-nodes'; window.__rtEdge = { input, dropdown }; return 'marked'; }, createChild: async () => { const t = await window.etn.thoughts.create('{{networkId}}', { title: 'Realtime 2cf05666', parent_id: '{{thoughtId}}' }); window.__rtChild = t.id; return t.id; }, probe: () => { const edge = window.__rtEdge; if (!edge) return JSON.stringify({ marked: false }); const input = window.__rt.chipInput(); const dropdown = window.__rt.dropdown(); return JSON.stringify({ sameInput: input === edge.input && edge.input.isConnected, focused: document.activeElement === edge.input, value: edge.input.value, dropdownSame: dropdown === edge.dropdown && edge.dropdown.isConnected }); } }; return true; })()"
+      },
+      "expect": true
+    },
+    {
+      "name": "add-condition",
+      "probe": "window.__rt.add()",
+      "expect": "ok"
+    },
+    {
+      "name": "open-what",
+      "probe": "window.__rt.openWhat()",
+      "expect": "ok"
+    },
+    {
+      "name": "choice-parents",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.ft-choice__item[data-key=\"parents\"]')].some((x) => x.getBoundingClientRect().width > 0)"
+    },
+    {
+      "name": "pick-parents",
+      "probe": "window.__rt.pick('parents')",
+      "expect": "ok"
+    },
+    {
+      "name": "row-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const b = window.__rt.lastRow()?.querySelector('.ft-row__op'); return b !== undefined && b !== null && b.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "open-op",
+      "probe": "window.__rt.openOp()",
+      "expect": "ok"
+    },
+    {
+      "name": "choice-in",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.ft-choice__item[data-key=\"in\"]')].some((x) => x.getBoundingClientRect().width > 0)"
+    },
+    {
+      "name": "pick-in",
+      "probe": "window.__rt.pick('in')",
+      "expect": "ok"
+    },
+    {
+      "name": "set-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const input = window.__rt.chipInput(); return input !== null && input.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "type-first-parent",
+      "probe": "window.__rt.type('{{seedTitle}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "first-parent-suggest",
+      "timeout": 30000,
+      "waitFor": "[...document.querySelectorAll('.type-combo-item')].some((row) => row.getBoundingClientRect().width > 0)"
+    },
+    {
+      "name": "pick-first-parent",
+      "probe": "window.__rt.pickRow('{{seedTitle}}')",
+      "expect": "picked"
+    },
+    {
+      "name": "first-parent-chip",
+      "timeout": 20000,
+      "waitFor": "(() => { const wraps = [...document.querySelectorAll('.fv-entity[data-multiple=\"yes\"]')]; const wrap = wraps.pop(); return wrap !== undefined && [...wrap.querySelectorAll('.prop-ref-cloud')].some((chip) => chip.getBoundingClientRect().width > 0); })()"
+    },
+    {
+      "name": "apply-filter",
+      "timeout": 20000,
+      "waitFor": "(() => { const b = document.querySelector('.st-filter .ff-apply'); return b !== null && !b.disabled && b.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "click-apply",
+      "click": ".st-filter .ff-apply"
+    },
+    {
+      "name": "applied",
+      "timeout": 20000,
+      "waitFor": "(() => { const p = document.querySelector('.st-filter .ff-preview__text'); return p !== null && (p.textContent || '').length > 0; })()"
+    },
+    {
+      "name": "type-second-parent",
+      "probe": "window.__rt.type('{{seedTitle}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "second-parent-suggest",
+      "timeout": 30000,
+      "waitFor": "(() => { const list = window.__rt.dropdown(); return list !== null && list.isConnected && list.getBoundingClientRect().width > 0 && [...list.querySelectorAll('.type-combo-item')].some((row) => row.getBoundingClientRect().width > 0); })()"
+    },
+    {
+      "name": "mark-open-search",
+      "probe": "window.__rt.mark()",
+      "expect": "marked"
+    },
+    {
+      "name": "create-child",
+      "probe": "(async () => { await window.__rt.createChild(); return 1; })()",
+      "expect": 1
+    },
+    {
+      "name": "realtime-result",
+      "timeout": 30000,
+      "waitFor": "(() => { const host = document.querySelector('.structures'); return host !== null && (host.textContent || '').includes('Realtime 2cf05666'); })()"
+    },
+    {
+      "name": "after-realtime",
+      "probe": "window.__rt.probe()",
+      "expect": "{\"sameInput\":true,\"focused\":true,\"value\":\"{{seedTitle}}\",\"dropdownSame\":true}"
+    }
+  ]
+}

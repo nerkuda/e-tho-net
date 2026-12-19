@@ -1855,3 +1855,185 @@ describe('дерево условий: добавление условия фи�
   });
 });
 
+// ---------------------------------------------------------------------------
+// Точечное обновление диагностики без пересборки дерева (ошибка 2cf05666)
+// ---------------------------------------------------------------------------
+
+describe('дерево условий: refreshDiagnostics без пересборки строк (2cf05666)', () => {
+  before(async () => {
+    installShim();
+    const builder = await import('../src/renderer/lib/filter-builder.js');
+    leafOf = (entity) => builder.defaultFilterTreeLeaf(entity as any);
+  });
+
+  /** Дерево из двух строк; диагностика — изменяемый снаружи набор. */
+  async function buildTwoRows(): Promise<{
+    handle: any;
+    root: ShimElement;
+    state: any;
+    setIssues: (next: readonly any[]) => void;
+    inputs: ShimElement[];
+  }> {
+    const mod = await import('../src/renderer/lib/filter-tree.js');
+    const builder = await import('../src/renderer/lib/filter-builder.js');
+    const state = builder.defaultFilterCriteriaState() as any;
+    const city = builder.defaultFilterTreeLeaf({ kind: 'property', property_id: CITY.id } as any);
+    city.operator = 'contains';
+    city.value = { kind: 'scalar', value: 'Москва' };
+    const words = builder.defaultFilterTreeLeaf({ kind: 'keywords' } as any);
+    words.value = { kind: 'scalar', value: 'слово' };
+    state.tree = { kind: 'group', op: 'and', children: [city, words] };
+    let issues: readonly any[] = [];
+    const inputs: ShimElement[] = [];
+    const handle = mod.buildFilterTree({
+      profile: 'thoughts',
+      getState: () => state,
+      data: DATA,
+      issues: () => issues,
+      renderValue: () => {
+        const widget = new ShimElement('div', 'fv');
+        const input = new ShimElement('input', 'prop-editor');
+        widget.append(input);
+        inputs.push(input);
+        return widget as unknown as HTMLElement;
+      },
+    });
+    return {
+      handle,
+      root: handle.root as unknown as ShimElement,
+      state,
+      setIssues: (next) => {
+        issues = next;
+      },
+      inputs,
+    };
+  }
+
+  const issue = (patch: Record<string, unknown> = {}): any => ({
+    severity: 'warning',
+    source: 'server',
+    code: 'property_detached',
+    path: 'filter.children[0].entity',
+    message: 'Свойство отвязано — отбор исполняется.',
+    ...patch,
+  });
+
+  it('перекрашивает существующие строки: DOM, поле ввода и фокус сохраняются', async () => {
+    const { handle, root, setIssues, inputs } = await buildTwoRows();
+    const row0 = exact(root, 'ft-row')[0]!;
+    const row1 = exact(root, 'ft-row')[1]!;
+    const input = inputs[0]!;
+    input.focus();
+    assert.equal(exact(root, 'ft-issue').length, 0, 'записей нет — строки чисты');
+
+    setIssues([issue()]);
+    handle.refreshDiagnostics();
+
+    assert.equal(exact(root, 'ft-row')[0], row0, 'строка — тот же узел DOM');
+    assert.equal(exact(root, 'ft-row')[1], row1, 'соседняя строка тоже не пересобрана');
+    assert.equal(inputs[0], input, 'поле ввода — тот же узел');
+    assert.equal(input.focused, true, 'фокус остался в поле ввода');
+    assert.equal(row0.dataset['severity'], 'warning');
+    assert.ok(row0.classList.contains('ft-node--warning'));
+    const line = exactOne(row0, 'ft-issue')!;
+    assert.match(line.flatText(), /отвязано/);
+
+    // Тот же набор (новый массив объектов с теми же полями) — перерисовки нет.
+    setIssues([issue()]);
+    handle.refreshDiagnostics();
+    assert.equal(exactOne(row0, 'ft-issue'), line, 'неизменная запись не пересобирается');
+    assert.equal(input.focused, true, 'фокус не тронут повторным обновлением');
+
+    // Запись изменилась — та же строка, новая подпись, поле и фокус на месте.
+    setIssues([issue({ severity: 'error', code: 'entity_deleted', message: 'Свойство удалено.' })]);
+    handle.refreshDiagnostics();
+    assert.equal(exact(root, 'ft-row')[0], row0, 'строка не заменена');
+    assert.equal(inputs[0], input, 'поле ввода не заменено');
+    assert.equal(input.focused, true, 'фокус сохранён');
+    assert.equal(row0.dataset['severity'], 'error', 'класс строки обновлён');
+    assert.match(exactOne(row0, 'ft-issue')!.flatText(), /удалено/);
+    assert.equal(row1.dataset['severity'], undefined, 'чистая строка осталась чистой');
+
+    // Запись переехала на другую строку — прежняя очищается, новая красится.
+    setIssues([issue({ path: 'filter.children[1]', severity: 'error', code: 'entity_deleted', message: 'Слова удалены.' })]);
+    handle.refreshDiagnostics();
+    assert.equal(exact(row0, 'ft-issue').length, 0, 'снятая строка диагностики удалена');
+    assert.equal(row0.dataset['severity'], undefined);
+    assert.equal(row1.dataset['severity'], 'error');
+    assert.ok(row1.contains(exactOne(row1, 'ft-issue')!));
+    assert.equal(input.focused, true, 'правка диагностики соседней строки не отбирает фокус');
+  });
+
+  it('адреса перехода «исправить» не накапливают старые строки', async () => {
+    const { handle, root, setIssues } = await buildTwoRows();
+    const row0 = exact(root, 'ft-row')[0]!;
+    const row1 = exact(root, 'ft-row')[1]!;
+
+    setIssues([issue()]);
+    handle.refreshDiagnostics();
+    row0.focused = false;
+    handle.focusIssue('filter.children[0].entity');
+    assert.equal(row0.focused, true, 'переход ведёт в первую строку');
+
+    // Запись переехала: старый адрес больше не должен никуда вести.
+    setIssues([issue({ path: 'filter.children[1]' })]);
+    handle.refreshDiagnostics();
+    row0.focused = false;
+    row1.focused = false;
+    handle.focusIssue('filter.children[0].entity');
+    assert.equal(row0.focused, false, 'снятый адрес не остался в карте переходов');
+    handle.focusIssue('filter.children[1]');
+    assert.equal(row1.focused, true, 'новый адрес ведёт во вторую строку');
+
+    // Запись снята — очищаются и класс, и адрес.
+    setIssues([]);
+    handle.refreshDiagnostics();
+    row1.focused = false;
+    handle.focusIssue('filter.children[1]');
+    assert.equal(row1.focused, false, 'снятая запись не оставила адрес перехода');
+  });
+
+  it('диагностика группы и её строк — независимые записи (снятие группы не трогает строку)', async () => {
+    const mod = await import('../src/renderer/lib/filter-tree.js');
+    const builder = await import('../src/renderer/lib/filter-builder.js');
+    const state = builder.defaultFilterCriteriaState() as any;
+    state.tree = {
+      kind: 'group',
+      op: 'and',
+      children: [
+        { kind: 'group', op: 'or', children: [builder.defaultFilterTreeLeaf({ kind: 'keywords' } as any)] },
+      ],
+    };
+    let issues: readonly any[] = [];
+    const handle = mod.buildFilterTree({
+      profile: 'thoughts',
+      getState: () => state,
+      data: DATA,
+      issues: () => issues,
+      renderValue: () => new ShimElement('div', 'fv') as unknown as HTMLElement,
+    });
+    const root = handle.root as unknown as ShimElement;
+    const nested = exact(root, 'ft-group')[1]!;
+    const innerRow = exact(nested, 'ft-row')[0]!;
+    /** Своя (прямая дочерняя) строка диагностики узла, не вложенных строк. */
+    const ownIssue = (node: ShimElement): ShimElement | null =>
+      node.children.find((child) => child.classList.contains('ft-issue')) ?? null;
+
+    issues = [
+      issue({ path: 'filter.children[0]', message: 'Группа пуста.' }),
+      issue({ path: 'filter.children[0].children[0].entity', message: 'Свойство отвязано.' }),
+    ];
+    handle.refreshDiagnostics();
+    assert.ok(ownIssue(nested) !== null, 'строка группы подписана');
+    assert.equal(exact(innerRow, 'ft-issue').length, 1, 'строка условия тоже подписана');
+
+    // Снимаем запись группы: её строка уходит, строка ВНУТРИ остаётся.
+    issues = [issue({ path: 'filter.children[0].children[0].entity', message: 'Свойство отвязано.' })];
+    handle.refreshDiagnostics();
+    assert.equal(ownIssue(nested), null, 'запись группы снята');
+    assert.equal(exact(innerRow, 'ft-issue').length, 1, 'чужая строка диагностики не задета');
+    assert.equal(nested.dataset['severity'], undefined, 'подсветка группы снята');
+    assert.equal(innerRow.dataset['severity'], 'warning', 'подсветка строки осталась');
+  });
+});
+

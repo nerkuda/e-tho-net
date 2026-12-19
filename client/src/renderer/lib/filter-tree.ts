@@ -109,6 +109,7 @@ import {
   filterIssueForNode,
   filterIssueNodePath,
   filterIssueReason,
+  sameFilterIssues,
   type FilterIssue,
 } from './filter-diagnostics.js';
 import { VALUE_TYPE_LABELS, valueTypeIconName } from './property-list.js';
@@ -1330,6 +1331,14 @@ export interface FilterTreeHandle {
   /** Перерисовать дерево из модели (после правок хоста). */
   rerender: () => void;
   /**
+   * Перекрасить ТОЛЬКО диагностику по существующим строкам (ошибка 2cf05666):
+   * записи перечитываются (`ctx.issues`), классы строк и строки причин
+   * обновляются точечно — DOM строк, полей ввода и чипов НЕ заменяется, фокус
+   * и открытая выпадашка живого поиска сохраняются. Полная перерисовка
+   * (`rerender`) остаётся для структурных правок модели.
+   */
+  refreshDiagnostics: () => void;
+  /**
    * Перевести фокус в строку с диагностикой по её адресу (тот же переход, что у
    * кнопки «исправить» в строке) — общая точка для сообщения о запрете в футере
    * (требования 0fd1dc5d, 44d61c8a). Адрес не отрисован (нет записи/строка
@@ -2194,6 +2203,80 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
   };
 
   /**
+   * Перекрасить диагностику ОДНОГО узла (строки/группы) по актуальному
+   * `issueMap`: снять прежнюю запись (класс, `data-severity`, строку причины,
+   * адрес перехода) и поставить новую. DOM самого узла и его контролов не
+   * заменяется — фокус и открытая выпадашка живут.
+   */
+  const repaintNodeDiagnostics = (
+    node: HTMLElement,
+    path: FilterTreePath,
+    previous: readonly FilterIssue[],
+  ): void => {
+    const nodePath = filterIssueNodePath(path);
+    const before = filterIssueForNode(previous, nodePath);
+    const after = filterIssueForNode(issueMap, nodePath);
+    if (sameFilterIssues(before === null ? [] : [before], after === null ? [] : [after])) {
+      return;
+    }
+    // Адрес перехода «исправить» мог смениться/исчезнуть — старую запись
+    // снимаем, чтобы клик по фразе не вёл в никуда.
+    if (before !== null) fixers.delete(before.path);
+    node.classList.remove('ft-node--error', 'ft-node--warning');
+    delete node.dataset['severity'];
+    // Строка причины принадлежит ЭТОМУ узлу: у группы `querySelector` нашёл бы
+    // и строку вложенного условия, поэтому снимаем только прямого ребёнка.
+    const ownLine = Array.from(node.children).find((child) =>
+      child.classList.contains(FILTER_TREE_ISSUE_CLASS),
+    );
+    ownLine?.remove();
+    const issue = applyIssue(node, path);
+    if (issue === null) return;
+    node.tabIndex = -1;
+    node.append(
+      buildIssueLine(issue, () => {
+        node.scrollIntoView();
+        node.focus();
+      }),
+    );
+  };
+
+  /**
+   * Перекрасить диагностику ВСЕГО дерева без пересборки (ошибка 2cf05666):
+   * realtime-ответ обновляет серверные записи, но строки, поля ввода и чипы
+   * остаются теми же узлами. Обходятся существующие `.ft-row` и `.ft-group`;
+   * адреса, которых больше нет, уходят из карты переходов.
+   */
+  const refreshDiagnostics = (): void => {
+    const restoreFocus = captureFocusWithin(root);
+    const previous = issueMap;
+    issueMap = [...(ctx.issues?.() ?? [])];
+    const nodes = Array.from(
+      root.querySelectorAll(`.${FILTER_TREE_ROW_CLASS}, .${FILTER_TREE_GROUP_CLASS}`),
+    ) as HTMLElement[];
+    for (const node of nodes) {
+      const key = node.dataset['path'];
+      if (key === undefined) continue;
+      const path = key === '' ? [] : key.split('.').map((part) => Number(part));
+      repaintNodeDiagnostics(node, path, previous);
+    }
+    // Снятая запись не должна остаться адресом перехода «исправить».
+    for (const path of [...fixers.keys()]) {
+      if (!issueMap.some((issue) => issue.path === path)) fixers.delete(path);
+    }
+    // Если снятая строка причины всё-таки держала каретку — вернуть её в дерево
+    // (обычно фокус стоит на строке/поле, и восстановление не требуется).
+    const active = (globalThis as { document?: { activeElement?: unknown } }).document
+      ?.activeElement as Node | null | undefined;
+    if (
+      restoreFocus !== null &&
+      (active === null || active === undefined || !root.contains(active))
+    ) {
+      restoreFocus();
+    }
+  };
+
+  /**
    * Точечно перекрасить диагностику ОДНОЙ строки после правки её значения
    * (ошибка 7d36f439): дерево НЕ пересобирается — DOM строки с полем ввода
    * сохраняется, фокус и каретка не теряются, — но класс строки и её строка
@@ -2202,31 +2285,12 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
    * Записи перечитываются, как в {@link render}, меняется только эта строка.
    */
   const refreshRowDiagnostics = (path: FilterTreePath): void => {
-    const nodePath = filterIssueNodePath(path);
-    const previous = filterIssueForNode(issueMap, nodePath);
+    const previous = issueMap;
     issueMap = [...(ctx.issues?.() ?? [])];
     const rows = Array.from(root.querySelectorAll(`.${FILTER_TREE_ROW_CLASS}`)) as HTMLElement[];
     const row = rows.find((node) => node.dataset['path'] === filterTreePathKey(path));
     if (row === undefined) return;
-    const next = filterIssueForNode(issueMap, nodePath);
-    // Адрес перехода «исправить» мог смениться (запись появилась/ушла) — старую
-    // запись футера снимаем, чтобы клик по фразе не вёл в никуда.
-    if (previous !== null && (next === null || next.path !== previous.path)) {
-      fixers.delete(previous.path);
-    }
-    row.classList.remove('ft-node--error', 'ft-node--warning');
-    delete row.dataset['severity'];
-    row.querySelector(`.${FILTER_TREE_ISSUE_CLASS}`)?.remove();
-    const issue = applyIssue(row, path);
-    if (issue !== null) {
-      row.tabIndex = -1;
-      row.append(
-        buildIssueLine(issue, () => {
-          row.scrollIntoView();
-          row.focus();
-        }),
-      );
-    }
+    repaintNodeDiagnostics(row, path, previous);
   };
 
   /**
@@ -2686,6 +2750,7 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
   return {
     root,
     rerender: render,
+    refreshDiagnostics,
     focusIssue: (path: string): void => fixers.get(path)?.(),
     destroy,
   };

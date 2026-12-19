@@ -450,6 +450,44 @@ export function mergeFilterIssues(...lists: ReadonlyArray<readonly FilterIssue[]
 }
 
 /**
+ * Совпадают ли наборы записей по значимым полям (ошибка 2cf05666): ответ
+ * realtime-запроса обязан сравниваться ДО пересборки редактора — та же
+ * диагностика не повод терять фокус и открытую выпадашку живого поиска.
+ *
+ * Порядок записей не значим: каждая адресует свою строку (`path`), и витрина
+ * раскладывает их по адресам, а не по месту в ответе. Кратность значима: две
+ * одинаковые записи — это две строки, а не одна. Необязательные поля
+ * сравниваются в нормализованном виде (`undefined` и `null` — «поля нет»);
+ * `blocking` — булево (жёлтая нечестная форма запирает применение).
+ * Чистая — юнит-тест.
+ */
+export function sameFilterIssues(
+  a: readonly FilterIssue[],
+  b: readonly FilterIssue[],
+): boolean {
+  if (a.length !== b.length) return false;
+  const signatures = (list: readonly FilterIssue[]): string[] =>
+    list
+      .map((issue) =>
+        JSON.stringify([
+          issue.severity,
+          issue.source,
+          issue.code,
+          issue.path,
+          issue.message,
+          issue.blocking === true,
+          issue.label ?? null,
+          issue.valueLabel ?? null,
+          issue.deletedAt ?? null,
+        ]),
+      )
+      .sort();
+  const left = signatures(a);
+  const right = signatures(b);
+  return left.every((signature, index) => signature === right[index]);
+}
+
+/**
  * Жёлтые записи диагностики для условий, ОТБРОШЕННЫХ при чтении сохранённого
  * определения отбора (`readFilterDefinitionDetailed.lost`): сохранённый отбор
  * не перезаписывается молча, потеря видна пользователю. Адреса строки у таких
