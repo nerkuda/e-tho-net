@@ -601,6 +601,7 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
             ownerType,
             input.owner_id as string,
             input.confirm === true,
+            req.auth!.user.id,
           );
           // Снятие владения — `attachment.owner.removed` (операция 4924d61e);
           // уход последнего владельца дополнительно удаляет вложение —
@@ -682,7 +683,7 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
         };
         const ndb = openRouteNetworkDb(deps, req, input.network_id, app.appLogger);
         const result = runWrite(ndb, restWriteFx(deps, req, input.network_id), () => {
-          const written = updateAttachmentContent(ndb, input.attachment_id, parsed);
+          const written = updateAttachmentContent(ndb, input.attachment_id, parsed, req.auth!.user.id);
           const updated = getAttachment(ndb, input.attachment_id);
           return {
             result: written,

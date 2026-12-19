@@ -902,7 +902,7 @@ function replaceStructuralParent(
       kept = true;
       continue;
     }
-    deleteLink(ndb, link.id, undefined);
+    deleteLink(ndb, link.id, undefined, actorUserId);
     removed.push(link);
   }
   const created = kept

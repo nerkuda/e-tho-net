@@ -40,6 +40,7 @@ import type { NetworkDb } from '../db/network-db.js';
 import { isBaseContext, materializeShadow } from '../db/layer-write.js';
 import { listLinkHoldingLayers } from './holding-layers.js';
 import { findTripleSlotRow, throwTripleSlotTaken } from './link-live-triple.js';
+import { enforceLinkLock } from './lock-service.js';
 import { purgeOwnerDependants } from './owner-cleanup.js';
 
 /** Что произошло с ребром при удалении цели свойства-связи. */
@@ -173,12 +174,13 @@ function throwDuplicateTriple(rows: readonly VisibleLinkRow[]): never {
 export function removeLinkTargets(
   ndb: NetworkDb,
   linkId: string,
-  actorUserId: string,
+  actorUserId: string | null,
 ): LinkRemoval[] {
   const row = ndb
     .prepare('SELECT * FROM links_v WHERE id = ?')
     .get(linkId) as VisibleLinkRow | undefined;
   if (row === undefined) return [];
+  enforceLinkLock(ndb, linkId, actorUserId);
   // Уже в корзине — повторная пометка не создаётся, событие не эмитится
   // (уточнение аудита цикла 1).
   if (row.marked_for_deletion === 1) return [];
@@ -202,6 +204,9 @@ export function removeLinkTargets(
   // строку по логическому `id`, а не по тройке. Корзинные строки сюда не
   // попадают — они уже сняты и в разборе дубля не участвуют.
   const liveRows = listTripleRows(ndb, row);
+  for (const liveRow of liveRows) {
+    enforceLinkLock(ndb, liveRow.id, actorUserId);
+  }
   const ownRow = liveRows.find((r) => r.layer_id === ndb.layerId);
   // Своя строка слоя, созданная здесь и нигде выше, — её можно снести физически.
   const ownIsFresh = ownRow !== undefined && ownRow.base_version === 0;
@@ -246,6 +251,7 @@ export function removeLinkTargets(
     materializeShadow(ndb, 'links', anc.id);
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
+    const attribution = actorUserId ?? 'system';
     ndb
       .prepare(
         `UPDATE links SET marked_for_deletion = 1, marked_for_deletion_at = ?,
@@ -253,7 +259,7 @@ export function removeLinkTargets(
                           updated_at_ms = ?, version = version + 1
           WHERE id = ? AND layer_id = ?`,
       )
-      .run(now, actorUserId, now, actorUserId, nowMs, anc.id, ndb.layerId);
+      .run(now, attribution, now, attribution, nowMs, anc.id, ndb.layerId);
     removals.push({ link_id: anc.id, action: 'trashed', link: rowToLink(anc) });
   }
   // Запрошенная строка — первой: ответ и события читаются по ней.

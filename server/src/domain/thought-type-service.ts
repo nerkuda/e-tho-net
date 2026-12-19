@@ -37,6 +37,7 @@ import {
   typeAncestors,
 } from './type-hierarchy.js';
 import { assertIconColor } from './icon-view.js';
+import { enforceLock } from './lock-service.js';
 
 /** Raw `thought_types` row (INTEGER booleans, may be NULL for font_*). */
 interface ThoughtTypeRow {
@@ -317,6 +318,7 @@ export function updateThoughtType(
   opts: UpdateThoughtTypeOptions = {},
 ): ThoughtType {
   return ndb.transaction(() => {
+    enforceLock(ndb, 'thought_type', id, actorUserId);
     const current = getThoughtTypeOrThrow(ndb, id);
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'thought type version mismatch', {
@@ -538,6 +540,7 @@ export function deleteThoughtType(
   opts: DeleteThoughtTypeOptions = {},
 ): void {
   ndb.transaction(() => {
+    enforceLock(ndb, 'thought_type', id, opts.actorUserId ?? null);
     const current = getThoughtTypeOrThrow(ndb, id);
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'thought type version mismatch', {
@@ -576,6 +579,9 @@ export function deleteThoughtType(
       );
     }
     const actorUserId = opts.actorUserId ?? 'system';
+    for (const typeId of subtree) {
+      enforceLock(ndb, 'thought_type', typeId, opts.actorUserId ?? null);
+    }
     const bottomUp = [...subtree].reverse();
     if (!isBaseContext(ndb)) {
       for (const typeId of bottomUp) tombstoneThoughtTypeSubtree(ndb, typeId, actorUserId);

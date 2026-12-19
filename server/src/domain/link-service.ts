@@ -48,6 +48,7 @@ import {
 } from './owner-cleanup.js';
 import { assertLinkTypeAssignable } from './link-type-service.js';
 import { upsertPermanentComment } from './comment-service.js';
+import { enforceLinkLock } from './lock-service.js';
 import { setPropertyValues } from './property-service.js';
 import { queueTaskReparse } from './task-projection.js';
 import { linkTypeFilterClause } from './type-hierarchy.js';
@@ -417,6 +418,8 @@ export function createLink(
         id: input.target_id,
       });
     }
+    // Захват мысли-конца блокирует изменение связей с ней (f8d55c19).
+    enforceLinkLock(ndb, null, actorUserId, [input.source_id, input.target_id]);
     if (typeId !== null) {
       // The root type is never assignable to links (L21, docs/08-ui-spec.md §8.1).
       assertLinkTypeAssignable(ndb, typeId);
@@ -445,6 +448,7 @@ export function createLink(
       // создание связи с `position`/`color`/`style`/`width`/`active` возвращало
       // ребро с прежними значениями. Не переданный атрибут остаётся прежним —
       // восстановление «как было».
+      enforceLinkLock(ndb, twin.id, actorUserId);
       restoreLinkRow(ndb, twin.id, actorUserId, {
         ...(input.position === undefined ? {} : { position: input.position }),
         ...(input.color === undefined ? {} : { color: input.color }),
@@ -547,6 +551,10 @@ export function updateLink(
   actorUserId: string,
 ): Link {
   return ndb.transaction(() => {
+    enforceLinkLock(ndb, id, actorUserId, [
+      ...(changes.source_id === undefined ? [] : [changes.source_id]),
+      ...(changes.target_id === undefined ? [] : [changes.target_id]),
+    ]);
     const current = getLinkOrThrow(ndb, id);
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'link version mismatch', {
@@ -881,8 +889,14 @@ export function checkLinkDeletion(ndb: NetworkDb, id: string): LinkDeletionCheck
  * (422) when deletion is blocked by a holding layer (S13/S2, §6.5a — base
  * layer / physical deletion only).
  */
-export function deleteLink(ndb: NetworkDb, id: string, expectedVersion: number | undefined): void {
+export function deleteLink(
+  ndb: NetworkDb,
+  id: string,
+  expectedVersion: number | undefined,
+  actorUserId: string | null = null,
+): void {
   ndb.transaction(() => {
+    enforceLinkLock(ndb, id, actorUserId);
     const current = getLinkOrThrow(ndb, id);
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'link version mismatch', {

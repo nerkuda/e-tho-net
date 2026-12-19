@@ -134,7 +134,7 @@ import { findMentions } from '../../domain/search-service.js';
 import { findBacklinks } from '../../domain/backlinks-service.js';
 import { deleteComment, getComment, upsertPermanentComment } from '../../domain/comment-service.js';
 import { copySubtree as copySubtreeFn } from '../../domain/thought-subtree-copy-service.js';
-import { importFromBuffer, planImportFromBuffer, readImportSource } from '../../domain/import-service-mcp.js';
+import { importFromBuffer, importSourceDirectory, planImportFromBuffer, readImportSource } from '../../domain/import-service-mcp.js';
 import { listTrash, purgeTrash } from '../../domain/trash-service.js';
 import { exportToEtnxFile, exportToMarkdown, getExportJobContent, startExportJob } from '../../domain/export-service.js';
 import { clampReadMetricsParams, getColdReads, getTopReads } from '../../domain/read-metrics-service.js';
@@ -856,7 +856,14 @@ const HANDLERS: Record<string, OpHandler> = {
       const ndb = openMemberNetwork(rt, a.network_id);
       const fx = mcpWriteFx(rt, a.network_id, extra.requestId);
       const removed = runWrite(ndb, fx, () => {
-        const result = removeOwner(ndb, a.attachment_id, a.owner_type, a.owner_id);
+        const result = removeOwner(
+          ndb,
+          a.attachment_id,
+          a.owner_type,
+          a.owner_id,
+          false,
+          rt.deps.auth.userId,
+        );
         return {
           result,
           // Снятие владения — `attachment.owner.removed` (операция 4924d61e);
@@ -1511,7 +1518,7 @@ const HANDLERS: Record<string, OpHandler> = {
       const fx = mcpWriteFx(rt, a.network_id, extra.requestId);
       const cleared = runWrite(ndb, fx, () => {
         getThoughtOrThrow(ndb, a.thought_id);
-        const result = clearThoughtRefUsages(ndb, a.thought_id);
+        const result = clearThoughtRefUsages(ndb, a.thought_id, rt.deps.auth.userId);
         return {
           result,
           audit: {
@@ -2037,7 +2044,12 @@ const HANDLERS: Record<string, OpHandler> = {
     const a = p as unknown as z.infer<typeof ImportDryRun.schema>;
     return runTool(async () => {
       const ndb = openMemberNetwork(rt, a.network_id);
-      const buf = readImportSource(a.source);
+      // Граница `etnx_file` (ошибка f4895fc1, 0.17.3): только `<dataDir>/imports`,
+      // внешний путь — по явно включённой `ETN_ALLOW_EXTERNAL_IMPORT_PATHS`.
+      const buf = readImportSource(a.source, {
+        importDir: importSourceDirectory(rt.deps.dataDir),
+        allowExternalPaths: rt.deps.allowExternalImportPaths === true,
+      });
       const plan = await planImportFromBuffer(ndb, buf, a.collision_policy, rt.deps.logger);
       return {
         ok: true as const,
@@ -2053,7 +2065,11 @@ const HANDLERS: Record<string, OpHandler> = {
     return runWriteTool(rt, a.network_id, async () => {
       requireWritable(rt);
       requireWriteBudget(rt);
-      const buf = readImportSource(a.source);
+      // Та же граница `etnx_file`, что и у `import.dry_run` (ошибка f4895fc1).
+      const buf = readImportSource(a.source, {
+        importDir: importSourceDirectory(rt.deps.dataDir),
+        allowExternalPaths: rt.deps.allowExternalImportPaths === true,
+      });
       const ndb = openMemberNetwork(rt, a.network_id);
       let parentId = a.parent_thought_id;
       if (parentId === undefined) {

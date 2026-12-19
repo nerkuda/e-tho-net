@@ -375,7 +375,7 @@ export function createPropertiesRegistryRoutes(deps: RouteDeps): FastifyPluginAs
                 ? linkPropertyLinkTypeId(existing.config)
                 : null;
             const pairType = pairTypeId === null ? null : getLinkType(ndb, pairTypeId);
-            const removed = deleteNetworkProperty(ndb, id);
+            const removed = deleteNetworkProperty(ndb, id, { actorUserId: req.auth!.user.id });
             const activity: WriteActivityEntry[] = [];
             if (existing !== null) {
               activity.push({ kind: 'property', action: 'deleted', property: existing });

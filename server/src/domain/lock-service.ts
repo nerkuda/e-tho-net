@@ -26,11 +26,13 @@
  *   * {@link clearAllLocks}       — called by `openNetworkDb` on first open
  *     of a network in the current process (requirement 9ac48831 — «старт»).
  *
- * And one guard every mutating domain service calls before it touches a
- * locked entity:
+ * And the guards mutating domain services call before touching a locked
+ * entity:
  *
  *   * {@link enforceLock} — throws `LOCKED` when a foreign user holds the
- *     lock; own locks always pass.
+ *     lock; own locks always pass;
+ *   * {@link enforceLinkLock} — the same for a link plus the thoughts playing
+ *     its endpoints (requirement f8d55c19: «и связей с захваченной мыслью»).
  *
  * The lock service itself is **purely a table layer**: it does not emit
  * real-time events and does not consult `users` / `members`. Route and
@@ -301,8 +303,15 @@ export function clearAllLocks(ndb: NetworkDb): LockRow[] {
  * held by the same user through another client/session). Unknown / unheld
  * objects also pass.
  *
- * Called at the head of every mutating domain service (thoughts, links,
- * types, comments, attachments, layers, property values, property registry).
+ * Called by mutating domain services before validation/version checks:
+ * thoughts, links (with endpoints via {@link enforceLinkLock}), thought and
+ * link types, comments (through their owner locks), attachments (attachment
+ * plus owner locks), property registry, type bindings/overrides and property
+ * values. Named views (`thought-custom-views-service`,
+ * `thought-type-views-service`) and layers (`layer-service`) are NOT
+ * lock-checked: requirement f8d55c19 does not list them as lockable objects,
+ * and operation 5e55b7bb explicitly exempts custom views from a thought's
+ * `edit.acquired` lock.
  * Read services do NOT call it — reads are never blocked (requirement
  * f8d55c19, «Чтение никогда не блокируется»).
  *
@@ -346,4 +355,39 @@ export function enforceLock(
       acquired_at_ms: row.acquired_at_ms,
     },
   );
+}
+
+/**
+ * Lock check for operations on a relation: the link itself (when `linkId` is
+ * given) and the thoughts playing its endpoints. Current endpoints are read
+ * from `links_v`; `thoughtIds` carries additional participants — endpoints of
+ * a new or repointed relation, or an explicit pair for edge creation.
+ *
+ * Requirement f8d55c19 blocks changing the object AND links with a captured
+ * thought; `actorUserId = null` skips the check (system operations).
+ */
+export function enforceLinkLock(
+  ndb: NetworkDb,
+  linkId: string | null,
+  actorUserId: string | null,
+  thoughtIds: readonly string[] = [],
+): void {
+  if (actorUserId === null) {
+    return;
+  }
+  if (linkId !== null) {
+    enforceLock(ndb, 'link', linkId, actorUserId);
+    const row = ndb
+      .prepare('SELECT source_id, target_id FROM links_v WHERE id = ?')
+      .get(linkId) as { source_id: string; target_id: string } | undefined;
+    if (row !== undefined) {
+      enforceLock(ndb, 'thought', row.source_id, actorUserId);
+      enforceLock(ndb, 'thought', row.target_id, actorUserId);
+    }
+  }
+  for (const thoughtId of new Set(thoughtIds)) {
+    if (thoughtId.length > 0) {
+      enforceLock(ndb, 'thought', thoughtId, actorUserId);
+    }
+  }
 }

@@ -235,7 +235,7 @@ export function deleteOntologyEntity(
         // Пара удаляется после типа: deleteNetworkProperty не найдёт тип и не
         // станет повторно каскадить рёбра, а сам снесёт строку реестра слоевым
         // удалением. Порядок сохраняет атомарность (одна транзакция).
-        if (pair !== null) deleteNetworkProperty(ndb, pair.id);
+        if (pair !== null) deleteNetworkProperty(ndb, pair.id, { actorUserId });
         break;
       }
       case 'property': {

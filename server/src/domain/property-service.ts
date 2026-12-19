@@ -115,6 +115,34 @@ import {
 } from './type-hierarchy.js';
 import { resolveThoughtId } from './thought-id.js';
 import { firstSentence } from './response-projection.js';
+import { enforceLinkLock, enforceLock } from './lock-service.js';
+
+/**
+ * Захват владельца значения свойства: мысль — `thought`, связь — сама связь
+ * и её концы (f8d55c19: связь с захваченной мыслью недоступна для записи).
+ */
+function enforcePropertyOwnerLock(
+  ndb: NetworkDb,
+  ownerType: PropertyOwnerType,
+  ownerId: string,
+  actorUserId: string | null,
+): void {
+  if (ownerType === 'thought') {
+    enforceLock(ndb, 'thought', ownerId, actorUserId);
+  } else {
+    enforceLinkLock(ndb, ownerId, actorUserId);
+  }
+}
+
+/** Захват типа-владельца привязки/переопределения свойства. */
+function enforceTypeOwnerLock(
+  ndb: NetworkDb,
+  ownerType: TypeOwnerType,
+  ownerId: string,
+  actorUserId: string | null,
+): void {
+  enforceLock(ndb, ownerType, ownerId, actorUserId);
+}
 
 // ===========================================================================
 // Shared helpers
@@ -1181,8 +1209,10 @@ function insertLinkRow(
   position: number,
   actorUserId: string,
 ): { id: string; created: boolean; restored: boolean } {
+  enforceLinkLock(ndb, null, actorUserId, [sourceId, targetId]);
   const twin = findLinkTripleRow(ndb, sourceId, targetId, linkTypeId);
   if (twin !== null) {
+    enforceLinkLock(ndb, twin.id, actorUserId);
     if (twin.marked_for_deletion) {
       restoreLinkRow(ndb, twin.id, actorUserId, { position });
       return { id: twin.id, created: false, restored: true };
@@ -1351,6 +1381,7 @@ export function writePropertySet(
   options: PropertyWriteSetOptions = {},
 ): PropertyWriteSetResult {
   return ndb.transaction(() => {
+    enforceLock(ndb, 'thought', ownerId, actorUserId);
     const addMap = blocks.properties ?? {};
     const removeMap = blocks.properties_remove ?? {};
     const replaceMap = blocks.properties_replace ?? {};
@@ -1713,6 +1744,9 @@ function setLinkPropertyTargets(
       );
     }
   }
+  // Захват владельца или любой цели блокирует запись набора связей (f8d55c19).
+  enforceLock(ndb, 'thought', ownerId, actorUserId);
+  enforceLinkLock(ndb, null, actorUserId, targetIds);
 
   const existing = listLiveLinkTargets(ndb, ownerId, linkTypeId, direction);
   const wanted = new Set(targetIds);
@@ -1788,6 +1822,7 @@ export function setLinkPropertySourcesForTarget(
     const resolvedSourceIds = [
       ...new Set(sourceIds.map((id) => resolveTargetThoughtId(ndb, id))),
     ];
+    enforceLinkLock(ndb, null, actorUserId, [ownerId, ...resolvedSourceIds]);
     // owner — цель: рёбра ищем направлением `in`, противоположный конец — источник.
     const existing = listLiveLinkTargets(ndb, ownerId, linkTypeId, 'in');
     const wanted = new Set(resolvedSourceIds);
@@ -1819,6 +1854,7 @@ function setLinkPosition(
   position: number,
   actorUserId: string,
 ): void {
+  enforceLinkLock(ndb, linkId, actorUserId);
   // Живой дубль тройки в слое делает вставку тени невозможной — внятная 422
   // `duplicate edges` вместо сырого сбоя SQLite (ошибка a9615f9b).
   materializeLiveLinkShadow(ndb, linkId);
@@ -1957,12 +1993,14 @@ function addLinkPropertyTarget(
       },
     );
   }
+  enforceLinkLock(ndb, null, actorUserId, [ownerId, targetId]);
   const existing = listLiveTargetEdges(ndb, ownerId, prop, directions).get(targetId);
   if (existing !== undefined) {
     return { linkId: existing.link_id, created: false, restored: false };
   }
   const trashed = findTrashedTwin(ndb, ownerId, prop, targetId, directions);
   if (trashed !== null) {
+    enforceLinkLock(ndb, trashed, actorUserId);
     // Restore keeps the edge's permanent comment, attachments and properties.
     restoreLinkRow(
       ndb,
@@ -2878,6 +2916,7 @@ export function updateNetworkProperty(
   actorUserId: string,
   opts: PropertyWriteOptions = {},
 ): NetworkProperty {
+  enforceLock(ndb, 'property', id, actorUserId);
   const current = getNetworkProperty(ndb, id);
   if (!current) {
     throw new EtnError('NOT_FOUND', `property ${id} not found`, { entity: 'property', id });
@@ -3133,6 +3172,7 @@ export function deleteNetworkProperty(
   id: string,
   opts: DeleteNetworkPropertyOptions = {},
 ): DeletePropertyResult {
+  enforceLock(ndb, 'property', id, opts.actorUserId ?? null);
   const current = getNetworkProperty(ndb, id);
   if (!current) {
     throw new EtnError('NOT_FOUND', `property ${id} not found`, { entity: 'property', id });
@@ -3789,6 +3829,7 @@ export function setTypePropertyDefaultOverride(
   actorUserId: string,
 ): boolean {
   return ndb.transaction(() => {
+    enforceTypeOwnerLock(ndb, ownerType, ownerId, actorUserId);
     const { prop, side } = assertOverridableProperty(ndb, ownerType, ownerId, propertyId, {
       requireInherited: false,
     });
@@ -3875,6 +3916,7 @@ export function setTypePropertyDescriptionOverride(
 ): void {
   const normalized = normalizeDescription(description);
   ndb.transaction(() => {
+    enforceTypeOwnerLock(ndb, ownerType, ownerId, actorUserId);
     const { prop } = assertOverridableProperty(ndb, ownerType, ownerId, propertyId, {
       requireInherited: true,
     });
@@ -4048,6 +4090,7 @@ export function createTypeProperty(
   validateTypeOwnerType(ownerType);
   const key = validateKey(input.key);
   return ndb.transaction(() => {
+    enforceTypeOwnerLock(ndb, ownerType, ownerId, actorUserId);
     // S5 (13-layers.md §13): the owner must resolve in the connection's layer
     // context — a base write cannot attach a binding to a layer-only type,
     // and a layer write cannot attach one to a type tombstoned in its chain.
@@ -4335,6 +4378,7 @@ export function updateTypeProperty(
   const nextType = changes.value_type !== undefined ? validateValueType(changes.value_type) : undefined;
 
   return ndb.transaction(() => {
+    enforceTypeOwnerLock(ndb, current.owner_type, current.owner_id, actorUserId);
     // Registry-level edits (nature): one property, every attaching type.
     const registryChanges: NetworkPropertyUpdateInput = {};
     if (nextKey !== undefined && nextKey !== current.key) registryChanges.name = nextKey;
@@ -4420,6 +4464,7 @@ export function deleteTypeProperty(ndb: NetworkDb, id: string, actorUserId: stri
     throw new EtnError('NOT_FOUND', `property ${id} not found`, { entity: 'type_property', id });
   }
   ndb.transaction(() => {
+    enforceTypeOwnerLock(ndb, current.owner_type, current.owner_id, actorUserId);
     // S4 (13-layers.md §5.2): in a working layer the detach materialises a
     // tombstone over the binding; the base rows stay intact.
     deleteRowLayered(ndb, 'type_properties', id);
@@ -4470,6 +4515,7 @@ function stripLegacyAllowedTargetType(
   const cfg = prop.config ?? {};
   const allowed = cfg.allowed_target_type_ids;
   if (!Array.isArray(allowed) || !allowed.includes(typeId)) return;
+  enforceLock(ndb, 'property', propertyId, actorUserId);
   const nextConfig: PropertyConfig = { ...cfg };
   const remaining = allowed.filter((entry) => entry !== typeId);
   if (remaining.length > 0) nextConfig.allowed_target_type_ids = remaining;
@@ -4505,6 +4551,7 @@ export function reorderTypeProperties(
   actorUserId: string,
 ): PropertyDefinition[] {
   return ndb.transaction(() => {
+    enforceTypeOwnerLock(ndb, ownerType, ownerId, actorUserId);
     // S4: в слое порядок — правка теневых копий привязок (13-layers.md §5.1).
     const stmt = ndb.prepare(
       'UPDATE type_properties SET position = ? WHERE id = ? AND owner_type = ? AND owner_id = ? AND layer_id = ?',
@@ -6327,7 +6374,12 @@ export function countThoughtRefUsages(ndb: NetworkDb, thoughtId: string): number
  * двумя строками. Плечо `thought_ref`-значений исчезло вместе с видом значения
  * (миграция 040) — все ссылки рёбра.
  */
-export function clearThoughtRefUsages(ndb: NetworkDb, thoughtId: string): number {
+export function clearThoughtRefUsages(
+  ndb: NetworkDb,
+  thoughtId: string,
+  actorUserId: string | null = null,
+): number {
+  enforceLock(ndb, 'thought', thoughtId, actorUserId);
   let cleared = 0;
   // Legacy (миграция 040): удаляем оставшиеся строки property_values с
   // thought_ref-ссылкой на цель (тестовые фикстуры, унаследованные архивы).
@@ -6365,7 +6417,7 @@ export function clearThoughtRefUsages(ndb: NetworkDb, thoughtId: string): number
       // корзина для ребра из основы/предков. Живой дубль тройки снимается
       // целиком (ошибка 374c9776), но счёт — по логическим ссылкам: вторая
       // строка того же ребра ничего не добавляет, это одна снятая ссылка.
-      if (removeLinkTargets(ndb, link.id, 'system').length > 0) cleared += 1;
+      if (removeLinkTargets(ndb, link.id, actorUserId).length > 0) cleared += 1;
     }
   }
   return cleared;
@@ -6685,6 +6737,7 @@ export function setPropertyValue(
     });
   }
   return ndb.transaction(() => {
+    enforcePropertyOwnerLock(ndb, ownerType, ownerId, actorUserId);
     // Порядок фиксирован контрактом, а не тестами (аудит 12.12.2026): сначала
     // резолв свойства. Владельца проверяет единственное место —
     // `attachedPropertyIds` в общей ветке записи (для владельца-ребра — та же
@@ -6988,6 +7041,7 @@ export function setPropertyValueById(
     });
   }
   return ndb.transaction(() => {
+    enforcePropertyOwnerLock(ndb, ownerType, ownerId, actorUserId);
     const owner = ndb.prepare(`SELECT 1 FROM ${ownerTable(ownerType)} WHERE id = ?`).get(ownerId);
     if (!owner) {
       throw new EtnError('NOT_FOUND', `${ownerType} ${ownerId} not found`, {
@@ -7036,6 +7090,7 @@ export function setPropertyValues(
   crossNetworkAccess?: CrossNetworkAccessContext,
 ): Record<string, PropertyValue> {
   return ndb.transaction(() => {
+    enforcePropertyOwnerLock(ndb, ownerType, ownerId, actorUserId);
     const stored: Record<string, PropertyValue> = {};
     for (const [key, value] of Object.entries(values)) {
       stored[key] = setPropertyValue(
@@ -7101,6 +7156,7 @@ export function addLinkPropertyValue(
     });
   }
   return ndb.transaction(() => {
+    enforceLock(ndb, 'thought', ownerId, actorUserId);
     // Владелец — мысль (выше): без него ребро было бы сиротским, а событие и
     // аудит описывали бы несуществующую карточку (ошибка 4d522a2e). Проверка —
     // ДО резолва определения: иначе ненайденный владелец молча получает
@@ -7195,6 +7251,7 @@ export function removeLinkPropertyValue(
     });
   }
   return ndb.transaction(() => {
+    enforceLock(ndb, 'thought', ownerId, actorUserId);
     // Симметричное имя при обеих живых сторонах не должно отказывать `remove`:
     // стороны у значения нет, снимаются оба встречных ребра (876a59ac).
     const prop = resolveDefinition(ndb, ownerType, ownerId, key, side, {
@@ -7352,6 +7409,7 @@ export function deletePropertyValue(
     });
   }
   return ndb.transaction(() => {
+    enforcePropertyOwnerLock(ndb, ownerType, ownerId, actorUserId);
     // MCP-путь `properties.remove` (sideAddressOnly): `side` — только адрес
     // коллизии display-имён РАЗНЫХ свойств (ce82641f), направление им не
     // выбирается. Поэтому неоднозначность симметричного имени здесь

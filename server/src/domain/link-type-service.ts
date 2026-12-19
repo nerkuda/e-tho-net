@@ -30,6 +30,7 @@ import {
 import type { NetworkDb } from '../db/network-db.js';
 import { isBaseContext, materializeShadow, materializeTombstone } from '../db/layer-write.js';
 import { materializeLiveLinkShadow } from './link-live-triple.js';
+import { enforceLock } from './lock-service.js';
 import {
   assertParentValid,
   computeReparentImpact,
@@ -311,6 +312,7 @@ export function updateLinkType(
   actorUserId: string,
 ): LinkType {
   return ndb.transaction(() => {
+    enforceLock(ndb, 'link_type', id, actorUserId);
     const current = getLinkTypeOrThrow(ndb, id);
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'link type version mismatch', {
@@ -466,6 +468,7 @@ export function deleteLinkType(
   opts: DeleteLinkTypeOptions = {},
 ): void {
   ndb.transaction(() => {
+    enforceLock(ndb, 'link_type', id, opts.actorUserId ?? null);
     const current = getLinkTypeOrThrow(ndb, id);
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'link type version mismatch', {

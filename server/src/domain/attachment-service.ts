@@ -80,9 +80,47 @@ import { parseFilterAst } from './filter-ast.js';
 import { assertFilterAstInProfile } from './filter-profile-validation.js';
 import { diagnoseFilterAst, filterDiagnosticsError } from './filter-diagnostics.js';
 import { buildThoughtIdSelect } from './query-service.js';
+import { enforceLinkLock, enforceLock } from './lock-service.js';
 import { registerWriteRollback } from './write-wrapper.js';
 
 export { isPathParentInsideDir, resolveStoredAttachmentPathInside };
+
+/**
+ * Захват владельца вложения: мысль — `thought`, связь — сама связь и её концы
+ * (f8d55c19). Публикация не имеет записи в `LockEntityType` — пропускаем.
+ */
+function enforceAttachmentOwnerLock(
+  ndb: NetworkDb,
+  ownerType: AttachmentOwnerType,
+  ownerId: string,
+  actorUserId: string | null,
+): void {
+  if (ownerType === 'publication') return;
+  if (ownerType === 'link') {
+    enforceLinkLock(ndb, ownerId, actorUserId);
+    return;
+  }
+  enforceLock(ndb, 'thought', ownerId, actorUserId);
+}
+
+/**
+ * Захват самого вложения и всех его живых владельцев. `extraOwners` — новые
+ * владельцы операции (перенос/добавление), которых ещё нет в `attachment_owners_v`.
+ */
+function enforceAttachmentLocks(
+  ndb: NetworkDb,
+  attachmentId: string,
+  actorUserId: string | null,
+  extraOwners: readonly { owner_type: AttachmentOwnerType; owner_id: string }[] = [],
+): void {
+  enforceLock(ndb, 'attachment', attachmentId, actorUserId);
+  for (const owner of listLiveOwners(ndb, attachmentId)) {
+    enforceAttachmentOwnerLock(ndb, owner.owner_type as AttachmentOwnerType, owner.owner_id, actorUserId);
+  }
+  for (const owner of extraOwners) {
+    enforceAttachmentOwnerLock(ndb, owner.owner_type, owner.owner_id, actorUserId);
+  }
+}
 
 /** Raw `attachments` row shape. */
 interface AttachmentRow {
@@ -661,6 +699,7 @@ export function addOwners(
   const ids = Array.from(new Set(ownerIds));
   if (ids.length === 0) return { added: [], skipped: [] };
   return ndb.transaction(() => {
+    enforceAttachmentLocks(ndb, attachmentId, actorUserId, ids.map((owner_id) => ({ owner_type: ot, owner_id })));
     getAttachmentOrThrow(ndb, attachmentId);
     ensureOwnersExist(ndb, ot, ids);
     const added: { owner_type: AttachmentOwnerType; owner_id: string }[] = [];
@@ -706,9 +745,11 @@ export function removeOwner(
   ownerId: string,
   // Точка подтверждения предупреждения о текстах (87c455db) — пока не используется.
   _confirm = false,
+  actorUserId: string | null = null,
 ): AttachmentOwnerRemoveResult {
   const ot = validateOwnerType(ownerType);
   return ndb.transaction(() => {
+    enforceAttachmentLocks(ndb, attachmentId, actorUserId, [{ owner_type: ot, owner_id: ownerId }]);
     const current = getAttachmentOrThrow(ndb, attachmentId);
     const ownership = liveOwnership(ndb, attachmentId, ot, ownerId);
     if (ownership === undefined) {
@@ -1016,6 +1057,7 @@ export function createAttachmentResult(
   }
 
   return ndb.transaction(() => {
+    enforceAttachmentOwnerLock(ndb, ot, ownerId, actorUserId);
     ensureOwnerExists(ndb, ot, ownerId);
     // Хэш — только для файла, реально читаемого сервером (загрузка/серверный
     // путь); клиентские локальные пути и URL дедупликации не подлежат.
@@ -1026,6 +1068,7 @@ export function createAttachmentResult(
     if (hash !== null) {
       const reusedId = findReusableByHash(ndb, hash);
       if (reusedId !== null) {
+        enforceLock(ndb, 'attachment', reusedId, actorUserId);
         // Переиспользование строки из ЛЮБОГО слоя (ADR e3a35864): строку и файл
         // не создаём; если строка вне цепочки текущего контекста — материализуем
         // её в текущий слой, затем пишем владение.
@@ -1233,6 +1276,7 @@ export function createAttachmentFileResult(
 
   // Ensure the owner exists before touching the filesystem.
   ensureOwnerExists(ndb, ot, ownerId);
+  enforceAttachmentOwnerLock(ndb, ot, ownerId, actorUserId);
 
   // Дедупликация по хэшу содержимого (ADR e3a35864): совпало — не пишем файл и
   // не создаём строку, лишь добавляем владение существующему вложению. Строка
@@ -1241,6 +1285,7 @@ export function createAttachmentFileResult(
   const hash = sha256Hex(buffer);
   const reusedId = findReusableByHash(ndb, hash);
   if (reusedId !== null) {
+    enforceLock(ndb, 'attachment', reusedId, actorUserId);
     const reused = ndb.transaction(() =>
       reuseAttachmentRow(ndb, reusedId, ot, ownerId, nextOwnerPosition(ndb, ot, ownerId), actorUserId),
     );
@@ -2223,6 +2268,7 @@ export function updateAttachment(
   actorUserId: string,
 ): Attachment {
   return ndb.transaction(() => {
+    enforceAttachmentLocks(ndb, id, actorUserId);
     const current = getAttachmentOrThrow(ndb, id);
 
     const sets: string[] = [];
@@ -2295,6 +2341,9 @@ export function updateAttachment(
         movedId = nextId;
       }
     }
+    if (moved) {
+      enforceAttachmentOwnerLock(ndb, movedType, movedId, actorUserId);
+    }
     if (changes.description !== undefined) {
       sets.push('description = ?');
       args.push(nullable(changes.description));
@@ -2345,6 +2394,7 @@ export function updateAttachment(
         }[]
       ).map((r) => r.id);
       for (const ownerId of iconOwners) {
+        enforceLock(ndb, 'thought', ownerId, actorUserId);
         materializeShadow(ndb, 'thoughts', ownerId);
         ndb
           .prepare(
@@ -2413,8 +2463,13 @@ export function storedFileInUse(ndb: NetworkDb, resolvedPath: string): boolean {
  * full picture from the file). Otherwise only the row is deleted and the file
  * stays.
  */
-export function deleteAttachment(ndb: NetworkDb, id: string): void {
+export function deleteAttachment(
+  ndb: NetworkDb,
+  id: string,
+  actorUserId: string | null = null,
+): void {
   ndb.transaction(() => {
+    enforceAttachmentLocks(ndb, id, actorUserId);
     const current = getAttachmentOrThrow(ndb, id);
     if (!isBaseContext(ndb)) {
       // A layer never deletes the shared file — tombstone the binding (§5.3).
@@ -2824,12 +2879,14 @@ export function updateAttachmentContent(
   ndb: NetworkDb,
   id: string,
   input: AttachmentContentUpdateInput,
+  actorUserId: string | null = null,
 ): AttachmentContentUpdateResult {
   // Стадия замены видна внешнему catch: коммит транзакции выполняется ПОСЛЕ
   // возврата колбэка, и его сбой должен вернуть прежние байты.
   let staging: StagedFileReplacement | undefined;
   try {
     const result = ndb.transaction(() => {
+      enforceAttachmentLocks(ndb, id, actorUserId);
       const current = getAttachmentOrThrow(ndb, id);
       if (!isTextLikeFile(current)) {
         throw new EtnError(

@@ -482,7 +482,7 @@ export function composeThoughtBatch(
             throw new EtnError('NOT_FOUND', `No link between ${sourceId} and ${targetId}.`);
           }
           for (const link of found) {
-            deleteLink(ndb, link.id, undefined);
+            deleteLink(ndb, link.id, undefined, payload.actorUserId);
             events.push({ type: 'link.deleted', data: { id: link.id } });
             activity.push({ kind: 'link', action: 'deleted', link });
           }

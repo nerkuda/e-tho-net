@@ -145,7 +145,7 @@ export function applyBulkThoughtOp(
 
   /** Удалить связь, занести эффект и строку журнала с её реальным снимком. */
   const deleteAndRecord = (link: Link): void => {
-    deleteLink(ndb, link.id, undefined);
+    deleteLink(ndb, link.id, undefined, userId);
     events.push({ type: 'link.deleted', data: { id: link.id } });
     // `link` прочитан из представления ДО удаления и несёт настоящий
     // `type_id` — журнал отражает то, что записано (требование 7f526da1,

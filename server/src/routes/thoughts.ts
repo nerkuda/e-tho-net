@@ -878,7 +878,7 @@ export function createThoughtsRoutes(deps: RouteDeps): FastifyPluginAsync {
         // удалёнными при отказе на одном из следующих. События/журнал — по
         // прежнему не эмитятся (решение оркестратора для usage_clear).
         const cleared = runWrite(ndb, restWriteFx(deps, req, networkId), () => ({
-          result: clearThoughtRefUsages(ndb, id),
+          result: clearThoughtRefUsages(ndb, id, req.auth!.user.id),
         }));
         sendSuccess(reply, { cleared } satisfies UsageClearResult);
       },

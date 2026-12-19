@@ -256,7 +256,8 @@ export function purgeTrash(ndb: NetworkDb, ids?: string[]): TrashPurgeWrite {
       skipped += 1;
       continue;
     }
-    deleteLink(ndb, id, undefined);
+    // `null` actor bypasses object-lock checks — same system purge as deleteThought.
+    deleteLink(ndb, id, undefined, null);
     deletedLinkIds.push(id);
     purged += 1;
   }
