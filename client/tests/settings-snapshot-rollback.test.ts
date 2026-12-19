@@ -2732,4 +2732,91 @@ describe('настройки: картинка фона и язык прилож
       console.error = originalError;
     }
   });
+
+  it('сбой обновления раздела в pickWallpaper: busy сброшен, загрузка завершена, кнопки доступны', async () => {
+    const { backdrop, calls, server } = await openDialog('appearance');
+    installFakeWallpaperPipeline();
+    const preview = wallpaperPreview(backdrop);
+    const originalRemoveAttribute = preview.removeAttribute.bind(preview);
+    let refreshThrows = 0;
+    preview.removeAttribute = (name: string) => {
+      if (refreshThrows === 0) {
+        refreshThrows += 1;
+        throw new Error('Сбой обновления раздела «Оформление».');
+      }
+      originalRemoveAttribute(name);
+    };
+    const originalError = console.error;
+    const logged: unknown[][] = [];
+    console.error = (...args: unknown[]) => {
+      logged.push(args);
+    };
+    try {
+      sectionButton(backdrop, 'Загрузить…').click();
+      for (let i = 0; i < 16; i++) await flush();
+
+      assert.equal(refreshThrows, 1, 'обновление раздела на старте загрузки упало один раз');
+      assert.equal(logged.length, 1, 'сбой обновления раздела залогирован');
+      assert.equal(calls.uploads.length, 1, 'загрузка картинки дошла до сервера');
+      assert.equal(server.wallpaper.status, 'ok', 'картинка сохранена на сервере');
+      assert.equal(
+        sectionButton(backdrop, 'Загрузить…').disabled,
+        false,
+        'busy сброшен — «Загрузить…» снова доступна',
+      );
+      assert.equal(
+        sectionButton(backdrop, 'Убрать картинку').disabled,
+        false,
+        'картинка есть — «Убрать картинку» доступна',
+      );
+    } finally {
+      console.error = originalError;
+    }
+  });
+
+  it('сбой обновления раздела в dropWallpaper: busy сброшен, удаление завершено, кнопки доступны', async () => {
+    const { backdrop, calls, server } = await openDialog('appearance', {
+      wallpaper: okWallpaper('OLD', 'h-OLD'),
+    });
+    const preview = wallpaperPreview(backdrop);
+    let refreshThrows = 0;
+    let srcValue = preview.src;
+    Object.defineProperty(preview, 'src', {
+      configurable: true,
+      get: () => srcValue,
+      set: (value: string) => {
+        if (refreshThrows === 0) {
+          refreshThrows += 1;
+          throw new Error('Сбой обновления раздела «Оформление».');
+        }
+        srcValue = value;
+      },
+    });
+    const originalError = console.error;
+    const logged: unknown[][] = [];
+    console.error = (...args: unknown[]) => {
+      logged.push(args);
+    };
+    try {
+      sectionButton(backdrop, 'Убрать картинку').click();
+      for (let i = 0; i < 16; i++) await flush();
+
+      assert.equal(refreshThrows, 1, 'обновление раздела на старте удаления упало один раз');
+      assert.equal(logged.length, 1, 'сбой обновления раздела залогирован');
+      assert.equal(calls.removes, 1, 'удаление картинки дошло до сервера');
+      assert.equal(server.wallpaper.status, 'none', 'картинка удалена на сервере');
+      assert.equal(
+        sectionButton(backdrop, 'Загрузить…').disabled,
+        false,
+        'busy сброшен — «Загрузить…» снова доступна',
+      );
+      assert.equal(
+        sectionButton(backdrop, 'Убрать картинку').disabled,
+        true,
+        'картинки нет — «Убрать картинку» недоступна',
+      );
+    } finally {
+      console.error = originalError;
+    }
+  });
 });

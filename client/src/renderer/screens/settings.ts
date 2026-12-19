@@ -345,8 +345,21 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
   // пересобирается при каждом переходе, и слушатель, заведённый в разделе,
   // копился бы на каждый переход. Снимается в `onClose`.
   let refreshWallpaperSection: (() => void) | null = null;
+  /**
+   * Обновить раздел «Оформление», не роняя вызывающего: сбой отрисовки
+   * раздела не должен прерывать откат или запись картинки, оставлять
+   * `wallpaperBusy` залипшим и отвергать отслеживаемую цепочку (замечания
+   * проверки 5b06611e). Причина — в диагностический журнал.
+   */
+  function safeRefreshWallpaperSection(): void {
+    try {
+      refreshWallpaperSection?.();
+    } catch (err) {
+      console.error('[settings] не удалось обновить раздел «Оформление»', err); // i18n: technical — диагностика для разработчика
+    }
+  }
   const unsubscribeWallpaper = subscribeWallpaper(() => {
-    refreshWallpaperSection?.();
+    safeRefreshWallpaperSection();
     refreshApplyButtons();
   });
 
@@ -925,14 +938,9 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       // стартует (замечание проверки круга 2, 5b06611e). Сброс — в `finally`,
       // чтобы отказ restore не залипал на кнопках.
       wallpaperBusy = true;
-      try {
-        refreshWallpaperSection?.();
-      } catch (err) {
-        // Сбой обновления раздела не должен прерывать откат: иначе `wallpaperBusy`
-        // залипнет, а restore не попадёт в отслеживаемые записи (замечание
-        // проверки круга 3, 5b06611e).
-        console.error('[settings] не удалось обновить раздел «Оформление»', err); // i18n: technical — диагностика для разработчика
-      }
+      // Сбой обновления раздела не должен прерывать откат: иначе `wallpaperBusy`
+      // залипнет, а restore не попадёт в отслеживаемые записи.
+      safeRefreshWallpaperSection();
       tasks.push(
         trackWallpaperWrite(restore)
           .catch((err: unknown) => {
@@ -945,7 +953,7 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
           })
           .finally(() => {
             wallpaperBusy = false;
-            refreshWallpaperSection?.();
+            safeRefreshWallpaperSection();
           }),
       );
     }
@@ -1739,7 +1747,7 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
         return;
       }
       wallpaperBusy = true;
-      refreshWallpaperSection?.();
+      safeRefreshWallpaperSection();
       const operation = { cancelled: false };
       wallpaperOperation = operation;
       // Вся операция — «запись в полёте»: отслеживается с фазы подготовки,
@@ -1778,7 +1786,7 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
         } finally {
           if (wallpaperOperation === operation) wallpaperOperation = null;
           wallpaperBusy = false;
-          refreshWallpaperSection?.();
+          safeRefreshWallpaperSection();
         }
       })();
       await trackWallpaperWrite(run);
@@ -1789,7 +1797,7 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       if (wallpaperBusy) return;
       errorLine.clear();
       wallpaperBusy = true;
-      refreshWallpaperSection?.();
+      safeRefreshWallpaperSection();
       try {
         await trackWallpaperWrite(removeWallpaper());
         wallpaperTouched = true;
@@ -1802,7 +1810,7 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
         wallpaperWriteError = text;
       } finally {
         wallpaperBusy = false;
-        refreshWallpaperSection?.();
+        safeRefreshWallpaperSection();
       }
     }
 
