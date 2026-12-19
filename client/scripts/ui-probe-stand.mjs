@@ -638,15 +638,20 @@ export function parseInitKey(log) {
 /**
  * Правила серверного лога из сценария (необязательный верхний ключ
  * `serverLog`: `{ "absent": [<regex>…], "present": [<regex>…],
- * "atMost": [{ "pattern": <regex>, "max": <n> }] }`).
+ * "atMost": [{ "pattern": <regex>, "max": <n> }],
+ * "atOnly": [{ "pattern": <regex>, "step": "<имя шага>", "count": <n> }] }`).
  *
  * Это единственный способ честно проверить «в лог не ушёл чужой запрос»:
  * рендерер не видит серверный лог, а шаги сценария работают в странице.
  * Стенд читает правила и проверяет накопленный лог сервера после прогона.
  * `atMost` — верхняя граница числа совпадений: этим проверяется «панель не
  * крутит» (ошибка b213cf60), когда одного «запрещено/обязательно» мало.
+ * `atOnly` — at-фильтр времени: правило считает совпадения ТОЛЬКО внутри окна
+ * времени указанного шага (метки шага в `report.json` прогона) и требует ровно
+ * `count` совпадений (инструкция «Проверить работу субагентом-тестировщиком»:
+ * серверные логи стенда читают только за окно шага, задача 5eea6e62).
  *
- * @returns {{absent:string[], present:string[], atMost:Array<{pattern:string, max:number}>}|null}
+ * @returns {{absent:string[], present:string[], atMost:Array<{pattern:string, max:number}>, atOnly:Array<{pattern:string, step:string, count:number}>}|null}
  */
 export function readScenarioLogRules(file) {
   let parsed;
@@ -658,7 +663,9 @@ export function readScenarioLogRules(file) {
   const rules = parsed?.serverLog;
   if (rules === undefined || rules === null) return null;
   if (typeof rules !== 'object' || Array.isArray(rules)) {
-    throw new Error('serverLog: ожидается объект { absent?: string[], present?: string[], atMost?: [{pattern, max}] }');
+    throw new Error(
+      'serverLog: ожидается объект { absent?: string[], present?: string[], atMost?: [{pattern, max}], atOnly?: [{pattern, step, count}] }',
+    );
   }
   const list = (value, key) => {
     if (value === undefined) return [];
@@ -683,11 +690,68 @@ export function readScenarioLogRules(file) {
       throw new Error('serverLog.atMost[]: нужны непустой pattern и целый max ≥ 0');
     }
   }
+  const atOnly = rules.atOnly === undefined ? [] : rules.atOnly;
+  if (!Array.isArray(atOnly)) {
+    throw new Error('serverLog.atOnly: ожидается массив { pattern, step, count }');
+  }
+  for (const rule of atOnly) {
+    if (
+      typeof rule !== 'object' ||
+      rule === null ||
+      typeof rule.pattern !== 'string' ||
+      rule.pattern === '' ||
+      typeof rule.step !== 'string' ||
+      rule.step === '' ||
+      !Number.isInteger(rule.count) ||
+      rule.count < 0
+    ) {
+      throw new Error('serverLog.atOnly[]: нужны непустой pattern, непустое step и целый count ≥ 0');
+    }
+  }
   return {
     absent: list(rules.absent, 'absent'),
     present: list(rules.present, 'present'),
     atMost: atMost.map((rule) => ({ pattern: rule.pattern, max: rule.max })),
+    atOnly: atOnly.map((rule) => ({ pattern: rule.pattern, step: rule.step, count: rule.count })),
   };
+}
+
+/**
+ * Окна времени шагов из `report.json` прогона (`<out>/report.json`): имя шага
+ * и метки начала/конца (epoch ms, пишет `ui-probe.mjs` в каждый шаг отчёта).
+ * Нужны правилам `serverLog.atOnly`: совпадения считаются только внутри окна
+ * указанного шага.
+ *
+ * @returns {Array<{name:string, startedAtMs:number, endedAtMs:number}>}
+ */
+export function readReportStepWindows(reportFile) {
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(reportFile, 'utf8'));
+  } catch (err) {
+    throw new Error(
+      `не удалось прочитать отчёт прогона «${reportFile}»: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  const steps = parsed?.steps;
+  if (!Array.isArray(steps)) {
+    throw new Error(`отчёт прогона «${reportFile}»: нет массива steps`);
+  }
+  const windows = [];
+  for (const step of steps) {
+    if (step === null || typeof step !== 'object') continue;
+    const name = step.name;
+    if (typeof name !== 'string' || name === '') continue;
+    const startedAtMs = step.startedAtMs;
+    const endedAtMs = step.endedAtMs;
+    if (!Number.isFinite(startedAtMs) || !Number.isFinite(endedAtMs)) {
+      throw new Error(
+        `отчёт прогона «${reportFile}»: у шага «${name}» нет меток времени startedAtMs/endedAtMs`,
+      );
+    }
+    windows.push({ name, startedAtMs, endedAtMs });
+  }
+  return windows;
 }
 
 /**
@@ -759,11 +823,15 @@ export function muteGateResult(stat) {
  * Нарушения правил серверного лога: `absent` — шаблон найден (нельзя),
  * `present` — шаблон не найден (обязан быть), `atMost` — совпадений больше
  * предела ИЛИ не найдено ни одного (вакуумный гейт: опечатка в pattern не
- * должна давать молчаливо зелёный прогон). Некорректная регулярка — ошибка
- * сценария (код возврата 2), а не «тихий пропуск». Счётчик и первые совпавшие
- * строки — в нарушении: по ним видно, СКОЛЬКО и КАКИЕ запросы нарушили гейт.
+ * должна давать молчаливо зелёный прогон), `atOnly` — в окне времени шага
+ * совпадений не ровно `count` ИЛИ шага с таким именем нет в отчёте прогона.
+ * Окна шагов (`steps` — `{ name, startedAtMs, endedAtMs }` из report.json)
+ * обязательны, если в правилах есть `atOnly`; строка без числового `time` в
+ * окно не попадает. Некорректная регулярка — ошибка сценария (код возврата 2),
+ * а не «тихий пропуск». Счётчик и первые совпавшие строки — в нарушении: по
+ * ним видно, СКОЛЬКО и КАКИЕ запросы нарушили гейт.
  */
-export function serverLogViolations(log, rules) {
+export function serverLogViolations(log, rules, steps = null) {
   const violations = [];
   const compile = (pattern) => {
     try {
@@ -807,6 +875,62 @@ export function serverLogViolations(log, rules) {
         kind: 'atMost',
         pattern: rule.pattern,
         max: rule.max,
+        count: matches.length,
+        matches: matches.slice(0, 3).map((line) => line.slice(0, 400)),
+      });
+    }
+  }
+  const atOnly = rules.atOnly ?? [];
+  if (atOnly.length > 0 && !Array.isArray(steps)) {
+    throw new Error(
+      'serverLog.atOnly: нужны метки времени шагов из отчёта прогона (третий аргумент serverLogViolations)',
+    );
+  }
+  /** Время строки лога (epoch ms из pino `"time"`); не-JSON/без time — null. */
+  const lineTime = (line) => {
+    try {
+      const parsed = JSON.parse(line);
+      return typeof parsed?.time === 'number' && Number.isFinite(parsed.time) ? parsed.time : null;
+    } catch {
+      return null;
+    }
+  };
+  for (const rule of atOnly) {
+    const regex = compile(rule.pattern);
+    // Окна всех шагов с этим именем: шаги одного прогона идут последовательно,
+    // поэтому окна не пересекаются и совпадение считается один раз.
+    const windows = (steps ?? []).filter((step) => step?.name === rule.step);
+    if (windows.length === 0) {
+      // Имени шага нет в отчёте — опечатка в step/шаг не выполнен: гейт
+      // вакуумный, это нарушение, а не «ноль совпадений в порядке нормы».
+      violations.push({
+        kind: 'atOnly',
+        pattern: rule.pattern,
+        step: rule.step,
+        expected: rule.count,
+        count: 0,
+        matches: [],
+        reason: 'step-not-found',
+      });
+      continue;
+    }
+    for (const step of windows) {
+      if (!Number.isFinite(step?.startedAtMs) || !Number.isFinite(step?.endedAtMs)) {
+        throw new Error(`serverLog.atOnly: у шага «${rule.step}» нет меток времени startedAtMs/endedAtMs`);
+      }
+    }
+    const matches = lines.filter((line) => {
+      if (!regex.test(line)) return false;
+      const time = lineTime(line);
+      if (time === null) return false;
+      return windows.some((step) => time >= step.startedAtMs && time <= step.endedAtMs);
+    });
+    if (matches.length !== rule.count) {
+      violations.push({
+        kind: 'atOnly',
+        pattern: rule.pattern,
+        step: rule.step,
+        expected: rule.count,
         count: matches.length,
         matches: matches.slice(0, 3).map((line) => line.slice(0, 400)),
       });
@@ -1118,7 +1242,13 @@ async function main(argv) {
       if (code === 0) {
         const rules = readScenarioLogRules(opts.scenario);
         if (rules !== null) {
-          const violations = serverLogViolations(server.getLog(), rules);
+          // Правилам atOnly нужны окна времени шагов прогона (`report.json`
+          // пишет ui-probe.mjs в --out); без них правило не проверить.
+          const stepWindows =
+            (rules.atOnly?.length ?? 0) > 0
+              ? readReportStepWindows(path.join(opts.out, 'report.json'))
+              : null;
+          const violations = serverLogViolations(server.getLog(), rules, stepWindows);
           for (const violation of violations) {
             const label =
               violation.kind === 'absent'
@@ -1127,10 +1257,16 @@ async function main(argv) {
                   ? violation.count === 0
                     ? 'шаблон не совпал ни разу — гейт вакуумный'
                     : `превышен предел ${violation.max}`
-                  : 'не найдено обязательное';
+                  : violation.kind === 'atOnly'
+                    ? violation.reason === 'step-not-found'
+                      ? `шаг «${violation.step}» не найден в отчёте прогона — гейт вакуумный`
+                      : `в окне шага «${violation.step}» совпадений ${violation.count}, ожидалось ${violation.expected}`
+                    : 'не найдено обязательное';
             process.stderr.write(
               `ui-probe-stand: серверный лог — ${label} «${violation.pattern}»` +
-                (violation.count > 0 ? ` (строк: ${violation.count})` : '') +
+                (violation.count > 0 && violation.kind !== 'atOnly'
+                  ? ` (строк: ${violation.count})`
+                  : '') +
                 '\n',
             );
             for (const line of violation.matches ?? []) {
@@ -1142,7 +1278,8 @@ async function main(argv) {
             code = 1;
           } else {
             // Счётчик на успехе: видно, сколько совпадений реально дал каждый
-            // atMost-шаблон (иначе «зелёный» не отличить от вакуумного).
+            // atMost-шаблон (иначе «зелёный» не отличить от вакуумного), и что
+            // atOnly-правило сработало ровно ожиданное число раз в окне шага.
             const atMostReport = (rules.atMost ?? [])
               .map((rule) => {
                 const count = server
@@ -1152,9 +1289,16 @@ async function main(argv) {
                 return `${count}/${rule.max}`;
               })
               .join(', ');
+            const atOnlyReport = (rules.atOnly ?? [])
+              .map((rule) => `${rule.count}/${rule.count} @ ${rule.step}`)
+              .join(', ');
+            const summary = [
+              atMostReport === '' ? '' : `atMost: ${atMostReport}`,
+              atOnlyReport === '' ? '' : `atOnly: ${atOnlyReport}`,
+            ].filter((part) => part !== '');
             process.stdout.write(
               'ui-probe-stand: серверный лог соответствует правилам сценария' +
-                (atMostReport === '' ? '' : ` (atMost: ${atMostReport})`) +
+                (summary.length === 0 ? '' : ` (${summary.join('; ')})`) +
                 '\n',
             );
           }

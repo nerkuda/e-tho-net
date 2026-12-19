@@ -161,6 +161,18 @@ export interface ServerLogAtMostRule {
   max: number;
 }
 
+/**
+ * At-фильтр времени: ровно `count` совпадений шаблона ТОЛЬКО внутри окна
+ * времени шага `step` (метки шага в `report.json` прогона, задача 5eea6e62).
+ */
+export interface ServerLogAtOnlyRule {
+  pattern: string;
+  /** Имя шага сценария (одно или несколько — окна объединяются). */
+  step: string;
+  /** Ожидаемое число совпадений в окне (целое ≥ 0). */
+  count: number;
+}
+
 /** Правила серверного лога из сценария (`serverLog`). */
 export interface ServerLogRules {
   /** Шаблоны, которых в логе быть НЕ ДОЛЖНО. */
@@ -169,20 +181,42 @@ export interface ServerLogRules {
   present?: string[];
   /** Шаблоны с верхней границей числа совпадений (например, «нет цикла»). */
   atMost?: ServerLogAtMostRule[];
+  /** Шаблоны с ровно `count` совпадений в окне времени шага `step`. */
+  atOnly?: ServerLogAtOnlyRule[];
+}
+
+/** Окно времени шага прогона (`report.json`): имя и метки начала/конца. */
+export interface StepWindow {
+  name: string;
+  startedAtMs: number;
+  endedAtMs: number;
 }
 
 /** Нарушение правил лога: вид, шаблон, число строк и первые совпадения. */
 export interface ServerLogViolation {
-  kind: 'absent' | 'present' | 'atMost';
+  kind: 'absent' | 'present' | 'atMost' | 'atOnly';
   pattern: string;
   /** Предел `atMost` (только у нарушения этого вида). */
   max?: number;
+  /** Ожидаемое число совпадений `atOnly` (только у нарушения этого вида). */
+  expected?: number;
+  /** Имя шага правила `atOnly` (только у нарушения этого вида). */
+  step?: string;
+  /** Причина нарушения `atOnly`: например, шага нет в отчёте прогона. */
+  reason?: 'step-not-found';
   count: number;
   matches: string[];
 }
 
 export declare function readScenarioLogRules(file: string): ServerLogRules | null;
-export declare function serverLogViolations(log: string, rules: ServerLogRules): ServerLogViolation[];
+/** Окна времени шагов из `report.json` прогона (для правил `serverLog.atOnly`). */
+export declare function readReportStepWindows(reportFile: string): StepWindow[];
+export declare function serverLogViolations(
+  log: string,
+  rules: ServerLogRules,
+  /** Окна шагов из `report.json`; обязательны, если в правилах есть `atOnly`. */
+  steps?: StepWindow[] | null,
+): ServerLogViolation[];
 
 /** Флаги стенда, объявленные самим сценарием (верхний ключ `stand`). */
 export interface ScenarioStandFlags {

@@ -554,20 +554,126 @@ test('serverLogViolations: atMost без совпадений — вакуумн
   ]);
 });
 
+test('serverLogViolations: atOnly — ровно N совпадений в окне времени шага', () => {
+  const inWindow =
+    '{"level":30,"time":1500,"method":"GET","url":"/api/v1/me","status":200,"msg":"request completed"}';
+  const early =
+    '{"level":30,"time":500,"method":"GET","url":"/api/v1/me","status":200,"msg":"request completed"}';
+  const late =
+    '{"level":30,"time":2500,"method":"GET","url":"/api/v1/me","status":200,"msg":"request completed"}';
+  const pattern = '"url":"/api/v1/me"';
+  const steps = [{ name: 'probe-window', startedAtMs: 1000, endedAtMs: 2000 }];
+  // Ровно одно совпадение в окне шага — чисто; строки до и после окна не
+  // считаются (at-фильтр времени: лог читается только за окно шага).
+  assert.deepEqual(
+    serverLogViolations([early, inWindow, late].join('\n'), {
+      atOnly: [{ pattern, step: 'probe-window', count: 1 }],
+    }, steps),
+    [],
+  );
+  // 2 совпадения в окне при ожидании 1 — нарушение со счётчиком и ожиданием.
+  assert.deepEqual(
+    serverLogViolations([inWindow, inWindow].join('\n'), {
+      atOnly: [{ pattern, step: 'probe-window', count: 1 }],
+    }, steps),
+    [
+      {
+        kind: 'atOnly',
+        pattern,
+        step: 'probe-window',
+        expected: 1,
+        count: 2,
+        matches: [inWindow, inWindow],
+      },
+    ],
+  );
+  // 0 в окне (совпадения только вне окна) при ожидании 1 — нарушение.
+  assert.deepEqual(
+    serverLogViolations([early, late].join('\n'), {
+      atOnly: [{ pattern, step: 'probe-window', count: 1 }],
+    }, steps),
+    [
+      { kind: 'atOnly', pattern, step: 'probe-window', expected: 1, count: 0, matches: [] },
+    ],
+  );
+  // Ожидание 0 — законное правило: в окне ни одного совпадения.
+  assert.deepEqual(
+    serverLogViolations([early].join('\n'), {
+      atOnly: [{ pattern, step: 'probe-window', count: 0 }],
+    }, steps),
+    [],
+  );
+  // Строка без числового time в окно не попадает (её время не определить).
+  assert.deepEqual(
+    serverLogViolations('"url":"/api/v1/me"', {
+      atOnly: [{ pattern, step: 'probe-window', count: 1 }],
+    }, steps),
+    [
+      { kind: 'atOnly', pattern, step: 'probe-window', expected: 1, count: 0, matches: [] },
+    ],
+  );
+  // Имени шага нет в отчёте прогона — гейт вакуумный: нарушение с reason.
+  assert.deepEqual(
+    serverLogViolations(inWindow, {
+      atOnly: [{ pattern, step: 'missing-step', count: 1 }],
+    }, steps),
+    [
+      {
+        kind: 'atOnly',
+        pattern,
+        step: 'missing-step',
+        expected: 1,
+        count: 0,
+        matches: [],
+        reason: 'step-not-found',
+      },
+    ],
+  );
+  // Повтор имени шага — окна всех шагов с этим именем объединяются.
+  const twoSteps = [
+    { name: 'probe-window', startedAtMs: 1000, endedAtMs: 2000 },
+    { name: 'probe-window', startedAtMs: 3000, endedAtMs: 4000 },
+  ];
+  const second = '{"level":30,"time":3500,"url":"/api/v1/me"}';
+  assert.deepEqual(
+    serverLogViolations([inWindow, second].join('\n'), {
+      atOnly: [{ pattern, step: 'probe-window', count: 1 }],
+    }, twoSteps),
+    [
+      {
+        kind: 'atOnly',
+        pattern,
+        step: 'probe-window',
+        expected: 1,
+        count: 2,
+        matches: [inWindow, second],
+      },
+    ],
+  );
+  // Без меток времени шагов правило atOnly не проверить — ошибка, а не
+  // молчаливый зелёный прогон.
+  assert.throws(
+    () => serverLogViolations(inWindow, { atOnly: [{ pattern, step: 'probe-window', count: 1 }] }),
+    /serverLog\.atOnly/,
+  );
+});
+
 test('readScenarioLogRules: правила из сценария; без ключа — null', () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-stand-rules-'));
   try {
     const withRules = path.join(dir, 'with.json');
     const atMost = [{ pattern: 'resolve', max: 4 }];
+    const atOnly = [{ pattern: '"url":"/api/v1/me"', step: 'probe-window', count: 1 }];
     writeFileSync(
       withRules,
-      JSON.stringify({ name: 's', serverLog: { absent: ['a'], present: ['b'], atMost } }),
+      JSON.stringify({ name: 's', serverLog: { absent: ['a'], present: ['b'], atMost, atOnly } }),
       'utf8',
     );
     assert.deepEqual(readScenarioLogRules(withRules), {
       absent: ['a'],
       present: ['b'],
       atMost,
+      atOnly,
     });
 
     const without = path.join(dir, 'without.json');
@@ -593,6 +699,34 @@ test('readScenarioLogRules: правила из сценария; без клю�
       'utf8',
     );
     assert.throws(() => readScenarioLogRules(brokenMax), /serverLog\.atMost/);
+
+    const brokenAtOnlyNotArray = path.join(dir, 'broken-atonly-not-array.json');
+    writeFileSync(brokenAtOnlyNotArray, JSON.stringify({ serverLog: { atOnly: {} } }), 'utf8');
+    assert.throws(() => readScenarioLogRules(brokenAtOnlyNotArray), /serverLog\.atOnly/);
+
+    const brokenAtOnlyStep = path.join(dir, 'broken-atonly-step.json');
+    writeFileSync(
+      brokenAtOnlyStep,
+      JSON.stringify({ serverLog: { atOnly: [{ pattern: 'x', step: '', count: 1 }] } }),
+      'utf8',
+    );
+    assert.throws(() => readScenarioLogRules(brokenAtOnlyStep), /serverLog\.atOnly/);
+
+    const brokenAtOnlyCount = path.join(dir, 'broken-atonly-count.json');
+    writeFileSync(
+      brokenAtOnlyCount,
+      JSON.stringify({ serverLog: { atOnly: [{ pattern: 'x', step: 's', count: -1 }] } }),
+      'utf8',
+    );
+    assert.throws(() => readScenarioLogRules(brokenAtOnlyCount), /serverLog\.atOnly/);
+
+    const brokenAtOnlyPattern = path.join(dir, 'broken-atonly-pattern.json');
+    writeFileSync(
+      brokenAtOnlyPattern,
+      JSON.stringify({ serverLog: { atOnly: [{ pattern: '', step: 's', count: 1 }] } }),
+      'utf8',
+    );
+    assert.throws(() => readScenarioLogRules(brokenAtOnlyPattern), /serverLog\.atOnly/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

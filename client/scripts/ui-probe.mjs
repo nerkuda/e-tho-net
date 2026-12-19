@@ -1080,7 +1080,17 @@ async function runScenario(cdp, scenario, outDir, base, context) {
   const startedAt = Date.now();
   for (const rawStep of scenario.steps) {
     const started = Date.now();
-    const entry = { index: rawStep.index, kind: rawStep.kind, name: rawStep.name, status: 'ok', ms: 0 };
+    // Метки времени шага (epoch ms) — окно времени для правил serverLog.atOnly
+    // стенда: совпадения серверного лога считаются только между ними.
+    const entry = {
+      index: rawStep.index,
+      kind: rawStep.kind,
+      name: rawStep.name,
+      status: 'ok',
+      ms: 0,
+      startedAtMs: started,
+      endedAtMs: 0,
+    };
     try {
       let step = rawStep;
       // Тексты ожиданий выбираются по фактическому языку интерфейса (стенд
@@ -1105,7 +1115,8 @@ async function runScenario(cdp, scenario, outDir, base, context) {
       entry.status = 'failed';
       entry.error = err instanceof Error ? err.message : String(err);
     }
-    entry.ms = Date.now() - started;
+    entry.endedAtMs = Date.now();
+    entry.ms = entry.endedAtMs - started;
     report.steps.push(entry);
     process.stdout.write(`${formatStep(entry)}\n`);
     if (entry.status === 'failed') break;
