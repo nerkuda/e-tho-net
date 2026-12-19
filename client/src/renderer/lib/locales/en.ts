@@ -2688,11 +2688,11 @@ export const en = {
   'publication.recipe.group.hierarchy': 'SECTION HIERARCHY',
   'publication.recipe.group.hierarchyHint':
     'Choose which links build the section tree: structural parents, all links, or selected link types.',
-  'publication.recipe.hierarchy.copyFromRecipe': 'Take types from recipe condition',
+  'publication.recipe.hierarchy.copyFromRecipe': 'Take hierarchy from recipe',
   'publication.recipe.hierarchy.copyFromRecipeHint':
-    'Fill the link-type set from an “in hierarchy” condition of the title recipe.',
+    'Copy the “in hierarchy” condition from the title recipe into the section setting.',
   'publication.recipe.hierarchy.copyUnavailable':
-    'The recipe has no “in hierarchy” condition with a non-empty link-type set.',
+    'The recipe has no “in hierarchy” condition that defines links.',
   'publication.recipe.hierarchy.emptyNotSaved':
     'The link-type set is empty — the setting was not saved. Pick a link type or “Untyped link”.',
   // Диалог обложки публикации (задача b02ef1cf).

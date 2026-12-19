@@ -17,6 +17,9 @@
  *      (`tabindex=-1`), каретка не оказывается в `body`.
  *   4. панель отбора «Дневника» (`mountChronicleFilterPanel`, свой
  *      `renderPanel`) — тот же поздний ответ реестра не отбирает каретку.
+ *   5–6. baseline маркера ● при открытии сохранённого legacy-отбора: обе панели
+ *      кладут в снимок НОРМАЛИЗОВАННОЕ определение (задача 89e389b3), поэтому
+ *      только что открытый `link_types` + `{all:true}` не выглядит изменённым.
  *
  * Запуск: обычный прогон `npm -w @etn/client test` (DOM-шим, без jsdom).
  */
@@ -295,5 +298,84 @@ describe('каретка в панели отборов при поздней п
     const after = activeElement();
     assert.ok(after !== null, 'каретка не ушла в body');
     assert.ok(host.contains(after as unknown as ShimElement), 'поздняя пересборка не выбросила каретку из панели «Дневника»');
+  });
+});
+
+describe('открытие legacy-отбора не помечает его изменённым (89e389b3)', () => {
+  /** Устаревшая запись отбора: `link_types` + `{all:true}` (эквивалент all_links). */
+  const legacyHierarchy = {
+    version: 1,
+    filter: {
+      entity: { kind: 'parents' },
+      operator: 'in_hierarchy',
+      mode: 'link_types',
+      link_types: { all: true },
+      value: ['t-1'],
+    },
+    sort: [],
+  };
+
+  /** Маркер ● «отбор изменён» в футере панели. */
+  const changedMarker = (root: ShimElement): ShimElement | undefined =>
+    root.findAll((node) => node.classList.contains('ff-changed'))[0];
+
+  it('5. «Структуры»: baseline — нормализованное определение, маркер скрыт', async () => {
+    stateMod.store.update({
+      networkId: NET,
+      network: null,
+      activeView: 'structures',
+      screen: 'workspace',
+      tabs: [{ tab_id: 'tab-A', network_id: NET, structures_state: null }] as any,
+      activeTabId: 'tab-A',
+      rtStatusByNetwork: { [NET]: 'connected' },
+    } as any);
+
+    const host = make('div');
+    panelMod.mountFilterPanel(host as unknown as HTMLElement, {
+      onApply: () => undefined,
+      onStatePersist: () => undefined,
+      onCommands: () => undefined,
+    });
+    await flush();
+    await releaseRegistry();
+
+    panelMod.applySavedFilter({
+      id: 'sf-legacy',
+      name: 'Старый отбор',
+      definition: legacyHierarchy,
+    });
+
+    const marker = changedMarker(host);
+    assert.ok(marker !== undefined, 'маркер ● построен футером');
+    assert.equal(marker!.hidden, true, 'только что открытый отбор не изменён');
+  });
+
+  it('6. «Дневник»: baseline — `{ast, order}`, маркер скрыт', async () => {
+    stateMod.store.update({
+      networkId: NET,
+      network: null,
+      activeView: 'chronicle',
+      screen: 'workspace',
+      tabs: [{ tab_id: 'tab-A', network_id: NET }] as any,
+      activeTabId: 'tab-A',
+      rtStatusByNetwork: { [NET]: 'connected' },
+    } as any);
+
+    const host = make('div');
+    chroniclePanelMod.mountChronicleFilterPanel(host as unknown as HTMLElement, {
+      apply: () => undefined,
+    });
+    await flush();
+    await releaseRegistry();
+
+    chroniclePanelMod.applySavedFilter({
+      id: 'sf-legacy',
+      name: 'Старый отбор',
+      definition: { ast: legacyHierarchy, order: 'desc' },
+    });
+
+    const marker = changedMarker(host);
+    assert.ok(marker !== undefined, 'маркер ● построен футером «Дневника»');
+    assert.equal(marker!.hidden, true, 'только что открытый отбор не изменён');
   });
 });

@@ -915,8 +915,9 @@ function buildRecipePane(): HTMLElement {
     );
   };
 
-  /** Кнопка переноса типов из условия рецепта: доступна, только если в текущем
-   *  определении есть лист «в иерархии» с непустым набором типов связей. */
+  /** Кнопка переноса иерархии из условия рецепта: доступна, только если в
+   *  текущем определении есть применимый лист «в иерархии» с непустой
+   *  иерархией связей (набор типов либо режим «по всем связям»). */
   const refreshHierarchyCopyButton = (): void => {
     const recipe = builder?.getDefinition() ?? instance?.publication?.title_recipe ?? null;
     const available = recipeHierarchyLinkTypes(recipe) !== undefined;

@@ -1070,7 +1070,7 @@ function openSavedPicker(): void {
  * ЕДИНЫЙ конвертер (`parseFilterDefinitionTree`) — прежний плоский отбор
  * (`parent_ids` + `link_filter`) компилируется в строку «в иерархии».
  */
-function applySavedFilter(entry: { id: string; name: string; definition: unknown }): void {
+export function applySavedFilter(entry: { id: string; name: string; definition: unknown }): void {
   const criteria = readFilterDefinition(entry.definition);
   state = {
     ...state,
@@ -1079,7 +1079,12 @@ function applySavedFilter(entry: { id: string; name: string; definition: unknown
   };
   filterName = entry.name;
   savedFilterName = entry.name;
-  savedDefinition = entry.definition;
+  // Baseline маркера ● — определение в ТОЙ ЖЕ форме, что уходит в сохранение
+  // (`buildDefinition` контроллера), а не сырое серверное: читатель нормализует
+  // устаревшую запись (`link_types` + `{all:true}` → `all_links`), и сырьё с
+  // текущим состоянием уже не совпадало бы — только что открытый отбор выглядел
+  // бы изменённым (ошибка проверки 89e389b3).
+  savedDefinition = buildSavedDefinition();
   serverIssues = [];
   renderPanel();
   callbacks?.onStatePersist();

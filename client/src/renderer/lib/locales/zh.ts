@@ -1584,11 +1584,11 @@ export const zh = {
   'publication.recipe.group.hierarchy': '章节层级',
   'publication.recipe.group.hierarchyHint':
     '选择用于构建章节树的链接：结构化父级、全部链接或选定的链接类型。',
-  'publication.recipe.hierarchy.copyFromRecipe': '从条件中取类型',
+  'publication.recipe.hierarchy.copyFromRecipe': '从条件中取层级',
   'publication.recipe.hierarchy.copyFromRecipeHint':
-    '用标题条件中“在层级中”的链接类型填充集合。',
+    '将标题条件中“在层级中”的设置复制到章节设置。',
   'publication.recipe.hierarchy.copyUnavailable':
-    '条件中没有带非空链接类型集合的“在层级中”条件。',
+    '标题条件中没有定义链接的“在层级中”条件。',
   'publication.recipe.hierarchy.emptyNotSaved':
     '链接类型集合为空——设置未保存。请选择链接类型或“无类型链接”。',
   'publication.cover.title': '封面',

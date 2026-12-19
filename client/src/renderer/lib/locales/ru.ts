@@ -2747,11 +2747,11 @@ export const ru = {
   'publication.recipe.group.hierarchy': 'ИЕРАРХИЯ РАЗДЕЛОВ',
   'publication.recipe.group.hierarchyHint':
     'Выберите, по каким связям строить дерево разделов: по структурным родителям, по всем связям или по выбранным типам связей.',
-  'publication.recipe.hierarchy.copyFromRecipe': 'Взять типы из условия рецепта',
+  'publication.recipe.hierarchy.copyFromRecipe': 'Взять иерархию из рецепта',
   'publication.recipe.hierarchy.copyFromRecipeHint':
-    'Заполнить набор типов связей из условия «в иерархии» рецепта заголовков.',
+    'Перенести условие «в иерархии» из рецепта заголовков в настройку разделов.',
   'publication.recipe.hierarchy.copyUnavailable':
-    'В рецепте нет условия «в иерархии» с непустым набором типов связей.',
+    'В рецепте нет условия «в иерархии», задающего связи.',
   'publication.recipe.hierarchy.emptyNotSaved':
     'Набор типов связей пуст — настройка не сохранена. Выберите тип связи или «Связь без типа».',
   // Диалог обложки публикации (задача b02ef1cf).

@@ -11,8 +11,9 @@
  *     третьего режима НЕ сохраняется (блокирующая ошибка, как в редакторе) —
  *     при заполнении набора сохранение уходит;
  *   * открытая карточка показывает сохранённую настройку (режим и набор);
- *   * кнопка «Взять типы из условия рецепта» заполняет набор типами связей из
- *     условия «в иерархии» AST-рецепта (решение заказчика 16.12.2026).
+ *   * кнопка «Взять иерархию из рецепта» переносит иерархию из условия
+ *     «в иерархии» AST-рецепта: набор типов либо режим «по всем связям» для
+ *     устаревшей формы `{all:true}` (решение заказчика 16.12.2026).
  *
  * DOM-шим — общий (`dom-shim.ts`); markdown-редактор подменяется заглушкой
  * через тестовый шов карточки (CodeMirror в шиме не исполняется).
@@ -236,13 +237,13 @@ function checkboxes(control: ShimElement): ShimElement[] {
     .map((row) => row.findAll((node) => node.tagName.toUpperCase() === 'INPUT')[0]!);
 }
 
-/** Кнопка «Взять типы из условия рецепта» (в строке действий группы). */
+/** Кнопка «Взять иерархию из рецепта» (в строке действий группы). */
 function copyButton(scrollBox: ShimElement): ShimElement {
   assert.ok(scrollBox.querySelector('.pub-card-hierarchy') !== null, 'группа построена');
   const button = scrollBox.findAll(
     (node) =>
       node.tagName.toUpperCase() === 'BUTTON' &&
-      node.textContent === 'Взять типы из условия рецепта',
+      node.textContent === 'Взять иерархию из рецепта',
   )[0];
   assert.ok(button !== undefined, 'кнопка переноса типов из рецепта есть');
   return button;
@@ -351,7 +352,7 @@ describe('карточка публикации: иерархия раздело
     );
   });
 
-  it('«Взять типы из условия рецепта» заполняет набор типами из AST', async () => {
+  it('«Взять иерархию из рецепта» заполняет набор типами из AST', async () => {
     db.set('pub-1', publication({ title_recipe: astRecipe({ type_ids: ['lt-book'], include_untyped: false }) }));
     await openRecipeTab(scrollBox, db.get('pub-1') as Publication);
 
@@ -369,7 +370,7 @@ describe('карточка публикации: иерархия раздело
     assert.equal(segments(control)[2]!.getAttribute('aria-pressed'), 'true', 'контрол переведён в третий режим');
   });
 
-  it('«Взять типы из условия рецепта» с `{all:true}` переключает на «по всем связям»', async () => {
+  it('«Взять иерархию из рецепта» с `{all:true}` переключает на «по всем связям»', async () => {
     db.set('pub-1', publication({ title_recipe: astRecipe({ all: true }) }));
     await openRecipeTab(scrollBox, db.get('pub-1') as Publication);
 

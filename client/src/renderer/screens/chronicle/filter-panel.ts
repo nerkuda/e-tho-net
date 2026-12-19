@@ -1226,7 +1226,7 @@ function openSavedPicker(): void {
 }
 
 /** Применить сохранённый отбор (в т.ч. прежний плоский v1) и выполнить запрос. */
-function applySavedFilter(entry: SavedFilterRow): void {
+export function applySavedFilter(entry: SavedFilterRow): void {
   // Период записи — НЕУДАЛЯЕМАЯ строка панели (ошибка 609deba0 п.2). Определение
   // могло не нести лист `record_time` (легаси/импорт) — тогда строку периода
   // восстанавливаем из текущих границ, иначе она молча пропала бы вместе с
@@ -1237,7 +1237,12 @@ function applySavedFilter(entry: SavedFilterRow): void {
   savedFilterId = entry.id;
   filterName = entry.name;
   savedFilterName = entry.name;
-  savedDefinition = entry.definition;
+  // Baseline маркера ● — определение в ТОЙ ЖЕ форме, что отдаёт `chronicleDefinition`
+  // при сохранении, а не сырое серверное: читатель нормализует устаревшую запись
+  // (`link_types` + `{all:true}` → `all_links`), и сырьё с текущим состоянием уже
+  // не совпадало бы — только что открытый отбор выглядел бы изменённым
+  // (ошибка проверки 89e389b3).
+  savedDefinition = chronicleDefinition();
   serverIssues = [];
   renderPanel();
   actions.apply();
