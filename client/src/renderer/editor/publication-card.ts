@@ -867,7 +867,10 @@ function buildRecipePane(): HTMLElement {
    *  сохранения контрол не пересобирает (фокус чип-поля не теряется). */
   let hierarchyFromKey: string | null = null;
 
-  /** Значение по проводу из черновика контрола; `null` — набор пуст (блокировка). */
+  /** Значение по проводу из черновика контрола; `null` — набор пуст (блокировка).
+   *  Устаревшая форма набора `{all:true}` по исполнению равна обходу «по всем
+   *  связям» (ADR 421dc47d, ревизия 2026-12-19): на провод уходит `all_links`,
+   *  набор в определении не остаётся. */
   const hierarchyPayload = (): PublicationSectionHierarchy | null => {
     if (hierarchyMode === 'structural' || hierarchyMode === 'all_links') {
       return { mode: hierarchyMode };
@@ -875,6 +878,7 @@ function buildRecipePane(): HTMLElement {
     if (hierarchyLinkTypes === undefined || filterHierarchyLinkTypesEmpty(hierarchyLinkTypes)) {
       return null;
     }
+    if ('all' in hierarchyLinkTypes) return { mode: 'all_links' };
     return { mode: 'link_types', link_types: hierarchyLinkTypes };
   };
 
@@ -931,10 +935,15 @@ function buildRecipePane(): HTMLElement {
       const recipe = builder?.getDefinition() ?? instance?.publication?.title_recipe ?? null;
       const linkTypes = recipeHierarchyLinkTypes(recipe);
       if (linkTypes === undefined) return;
-      hierarchyMode = 'link_types';
-      hierarchyLinkTypes = linkTypes;
+      // Условие рецепта «все типы связей» — это обход «по всем связям»: набор в
+      // настройке не создаём (ADR 421dc47d, ревизия 2026-12-19).
+      const payload: PublicationSectionHierarchy =
+        'all' in linkTypes
+          ? { mode: 'all_links' }
+          : { mode: 'link_types', link_types: linkTypes };
+      hierarchyMode = payload.mode;
+      hierarchyLinkTypes = payload.mode === 'link_types' ? payload.link_types : undefined;
       hierarchyError.classList.add('hidden');
-      const payload: PublicationSectionHierarchy = { mode: 'link_types', link_types: linkTypes };
       hierarchyFromKey = JSON.stringify(payload);
       renderHierarchy();
       queueSave({ section_hierarchy: payload });
@@ -949,6 +958,17 @@ function buildRecipePane(): HTMLElement {
     hierarchyFromKey = key;
     hierarchyMode = value?.mode ?? 'structural';
     hierarchyLinkTypes = value?.mode === 'link_types' ? value.link_types : undefined;
+    // Устаревшая запись настройки «все типы связей» показывается как обход «по
+    // всем связям» (ADR 421dc47d, ревизия 2026-12-19): набора в контроле нет,
+    // следующее сохранение запишет `all_links`.
+    if (
+      hierarchyMode === 'link_types' &&
+      hierarchyLinkTypes !== undefined &&
+      'all' in hierarchyLinkTypes
+    ) {
+      hierarchyMode = 'all_links';
+      hierarchyLinkTypes = undefined;
+    }
     hierarchyError.classList.add('hidden');
     renderHierarchy();
   };

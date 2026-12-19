@@ -1248,7 +1248,7 @@ describe('общий контрол «в иерархии»: три режима
     const row = one(control, mod.FILTER_VALUE_MODE_CLASS);
     return row === null ? [] : buttons(row);
   };
-  /** Флажки набора третьего режима: «Связь без типа», «Все типы связей». */
+  /** Флажок набора третьего режима: единственный пункт «Связь без типа». */
   const checkboxes = (control: ShimElement): ShimElement[] =>
     all(control, 'ui-choice-row').map(
       (row) => row.findAll((node) => node.tagName.toUpperCase() === 'INPUT')[0]!,
@@ -1276,46 +1276,48 @@ describe('общий контрол «в иерархии»: три режима
       field.findAll((node) => node.classList.contains('entity-chip-field')).length > 0,
       'набор типов — общее чип-поле `lib/entity-picker.ts`',
     );
-    assert.equal(checkboxes(control).length, 2, 'два взаимоисключающих пункта');
+    assert.equal(
+      checkboxes(control).length,
+      1,
+      'единственный флажок набора — «Связь без типа» (опции «Все типы связей» нет)',
+    );
     const diagnostic = one(control, mod.FILTER_VALUE_LINK_TYPES_DIAGNOSTIC_CLASS)!;
     assert.equal(diagnostic.hidden, false, 'пустой набор честно называет себя (S4)');
     assert.equal(diagnostic.getAttribute('role'), 'status');
   });
 
-  it('«Все типы связей» снимает набор и блокирует чип-поле; диагностика гаснет', () => {
+  it('опции «Все типы связей» нет; устаревшая форма `{all:true}` показывается как «по всем связям»', () => {
     const { control, changes } = build({
       mode: 'link_types',
-      linkTypes: { type_ids: ['lt-includes'], include_untyped: true },
+      linkTypes: { all: true },
     });
-    const [untyped, allTypes] = checkboxes(control);
-    assert.equal(untyped!.checked, true, 'include_untyped отмечен из значения');
-    assert.equal(allTypes!.checked, false);
-    assert.equal(
-      one(control, mod.FILTER_VALUE_LINK_TYPES_DIAGNOSTIC_CLASS)!.hidden,
-      true,
-      'непустой набор — диагностики нет',
+    assert.deepEqual(
+      segments(control).map((btn) => btn.getAttribute('aria-pressed')),
+      ['false', 'true', 'false'],
+      'устаревшая запись равна обходу «по всем связям» (ADR 421dc47d, ревизия 2026-12-19)',
     );
+    assert.equal(
+      one(control, mod.FILTER_VALUE_LINK_TYPES_CLASS),
+      null,
+      'поля набора у этого режима нет — пустой набор из старой записи не изобретаем',
+    );
+    assert.equal(
+      one(control, mod.FILTER_VALUE_LINK_TYPES_DIAGNOSTIC_CLASS),
+      null,
+      'жёлтой диагностики пустого набора нет',
+    );
+    assert.equal(checkboxes(control).length, 0, 'флажков набора в этом режиме нет');
 
-    allTypes!.checked = true;
-    allTypes!.fire('change');
+    segments(control)[2]!.fire('click');
     assert.deepEqual(
       changes.at(-1),
-      { mode: 'link_types', linkTypes: { all: true }, changed: 'link_types' },
-      '«все типы» — ровно `{all:true}`, набор снят (XOR, ADR п.1)',
+      { mode: 'link_types', linkTypes: undefined, changed: 'mode' },
+      'при возврате в третий режим набора нет — пользователь его не выбирал',
     );
-    const field = one(control, mod.FILTER_VALUE_LINK_TYPES_CLASS)!;
-    const chipRoot = field.findAll((node) => node.classList.contains('entity-chip-field'))[0]!;
-    assert.ok(chipRoot.classList.contains('disabled'), 'чип-поле набора заблокировано при «все типы»');
-    assert.equal(
-      chipRoot.findAll((node) => node.tagName.toUpperCase() === 'INPUT')[0]!.disabled,
-      true,
-      'ввод набора при «все типы» недоступен',
-    );
-    assert.equal(checkboxes(control)[1]!.checked, true);
     assert.equal(
       one(control, mod.FILTER_VALUE_LINK_TYPES_DIAGNOSTIC_CLASS)!.hidden,
-      true,
-      '`{all:true}` — не пустой набор',
+      false,
+      'пустой набор честно называет себя (S4)',
     );
   });
 

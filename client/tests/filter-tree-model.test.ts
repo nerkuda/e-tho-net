@@ -964,11 +964,10 @@ describe('набор типов связей режима link_types: запис
   const wire = (leafNode: FilterTreeLeaf): Record<string, unknown> =>
     filterTreeToAst(leafNode) as unknown as Record<string, unknown>;
 
-  it('{type_ids, include_untyped} и {all:true} переживают пересохранение тем же AST', () => {
+  it('{type_ids, include_untyped} переживают пересохранение тем же AST', () => {
     const forms: NonNullable<FilterTreeLeaf['link_types']>[] = [
       { type_ids: ['lt-1', 'lt-2'], include_untyped: true },
       { type_ids: ['lt-1'], include_untyped: false },
-      { all: true },
     ];
     for (const linkTypes of forms) {
       const source = leaf(
@@ -985,6 +984,45 @@ describe('набор типов связей режима link_types: запис
       assert.deepEqual(back.link_types, linkTypes, 'чтение возвращает набор');
       assert.deepEqual(wire(back), ast, 'пересохранение даёт тот же AST (сохранение/переоткрытие)');
     }
+  });
+
+  it('устаревшая модель `link_types` + `{all:true}` пересохраняется как all_links', () => {
+    const source = leaf(
+      { kind: 'parents' },
+      'in_hierarchy',
+      { kind: 'list', items: ['t-1'] },
+      { mode: 'link_types', link_types: { all: true } },
+    );
+    const ast = wire(source);
+    assert.equal(ast['mode'], 'all_links', 'по исполнению это обход «по всем связям»');
+    assert.equal('link_types' in ast, false, 'набор в определении не остаётся');
+    const back = filterAstToTree(JSON.parse(JSON.stringify(ast))) as FilterTreeLeaf;
+    assert.equal(back.mode, 'all_links');
+    assert.equal(back.link_types, undefined);
+    assert.deepEqual(wire(back), ast, 'пересохранение стабильно');
+  });
+
+  it('старое сохранённое определение `link_types` + `{all:true}` открывается как all_links', () => {
+    const stored = {
+      entity: { kind: 'children' },
+      operator: 'in_hierarchy',
+      mode: 'link_types',
+      link_types: { all: true },
+      value: ['t-1'],
+    };
+    const back = filterAstToTree(JSON.parse(JSON.stringify(stored))) as FilterTreeLeaf;
+    assert.equal(back.mode, 'all_links', 'устаревшая запись не создаёт пустой набор третьего режима');
+    assert.equal(back.link_types, undefined);
+    assert.deepEqual(
+      wire(back),
+      {
+        entity: { kind: 'children' },
+        operator: 'in_hierarchy',
+        mode: 'all_links',
+        value: ['t-1'],
+      },
+      'пересохранение нормализует запись (обратная совместимость, ADR 421dc47d)',
+    );
   });
 
   it('черновик набора при structural/all_links в AST не уходит (ADR 421dc47d п.11)', () => {
@@ -1095,11 +1133,11 @@ describe('режим «в иерархии» после смены операт�
         const ast = wire(
           leaf(entity, operator, { kind: 'list', items: ['t-1'] }, {
             mode: 'link_types',
-            link_types: { all: true },
+            link_types: { type_ids: ['lt-1'], include_untyped: true },
           }),
         );
         assert.equal(ast['mode'], 'link_types', `${entity.kind}/${operator}: режим уходит в wire`);
-        assert.deepEqual(ast['link_types'], { all: true });
+        assert.deepEqual(ast['link_types'], { type_ids: ['lt-1'], include_untyped: true });
       }
     }
   });

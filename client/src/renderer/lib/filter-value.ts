@@ -2216,8 +2216,9 @@ export interface FilterHierarchyControlOptions {
  * ОБЩИЙ трёхрежимный контрол «в иерархии» (требование ad129d4c, ADR 421dc47d
  * п.1/п.13): «по структуре» / «по всем связям» / «по выбранным типам связей».
  * В третьем режиме под переключателем — чип-поле типов связей
- * (`lib/entity-picker.ts`, вид `link-types`) и два взаимоисключающих пункта:
- * «Все типы связей» (`{all: true}`) и «Связь без типа» (`include_untyped`).
+ * (`lib/entity-picker.ts`, вид `link-types`) и флажок «Связь без типа»
+ * (`include_untyped`). Опции «Все типы связей» нет: все живые рёбра выбираются
+ * режимом «по всем связям» (ревизия ADR 2026-12-19).
  *
  * Контрол НЕ привязан к `FilterTreeLeaf`: значение и запись — параметрами, так
  * его же использует карточка публикации («Иерархия разделов», dea01588). Второго
@@ -2230,10 +2231,18 @@ export function buildFilterHierarchyControl(
   if (opts.extraClass !== undefined && opts.extraClass.trim() !== '') {
     root.classList.add(...opts.extraClass.trim().split(/\s+/));
   }
+  // Устаревшая wire-форма `mode:'link_types'` + `{all:true}` эквивалентна
+  // `all_links` (ADR 421dc47d, ревизия 2026-12-19). UI её больше не создаёт,
+  // но обязан прочитать: показываем «по всем связям», пустого поля набора и
+  // жёлтой диагностики не изобретаем.
+  const legacyAll =
+    (opts.mode ?? 'structural') === 'link_types' &&
+    opts.linkTypes !== undefined &&
+    'all' in opts.linkTypes;
   // Черновик набора — состояние контрола: при переключении режима он не
   // стирается, а лишь прячется (ADR 421dc47d п.11).
-  let mode: FilterAstHierarchyMode = opts.mode ?? 'structural';
-  let linkTypes = opts.linkTypes;
+  let mode: FilterAstHierarchyMode = legacyAll ? 'all_links' : (opts.mode ?? 'structural');
+  let linkTypes = legacyAll ? undefined : opts.linkTypes;
 
   const emit = (changed: FilterHierarchyChange['changed']): void => {
     opts.onChange({ mode, linkTypes, changed });
@@ -2277,18 +2286,24 @@ export function buildFilterHierarchyControl(
 }
 
 /** Действующий набор режима `link_types` (черновик пустого набора — явная форма). */
-function currentLinkTypesSet(linkTypes: FilterAstLinkTypes | undefined): FilterAstLinkTypes {
-  if (linkTypes === undefined) return { type_ids: [], include_untyped: false };
-  if ('all' in linkTypes) return { all: true };
+function currentLinkTypesSet(linkTypes: FilterAstLinkTypes | undefined): {
+  type_ids: string[];
+  include_untyped: boolean;
+} {
+  // `{all:true}` — устаревшая wire-форма: контрол нормализует её в `all_links`
+  // ДО построения поля, сюда она не доходит. Защитно — пустой набор.
+  if (linkTypes === undefined || 'all' in linkTypes) {
+    return { type_ids: [], include_untyped: false };
+  }
   return { type_ids: [...linkTypes.type_ids], include_untyped: linkTypes.include_untyped === true };
 }
 
 /**
  * Поле набора типов связей третьего режима: чип-поле типов, «Связь без типа» и
- * «Все типы связей», плюс жёлтая диагностика пустого набора (требование
- * ad129d4c, S4 `8d06f52a`). Правки — локальные операциями контрола: чип-поле
- * перерисовывается само, поэтому фокус ввода не теряется; узел «всё»
- * пересобирает только срез набора.
+ * жёлтая диагностика пустого набора (требование ad129d4c, S4 `8d06f52a`).
+ * Опции «Все типы связей» нет — все живые рёбра выбираются режимом «по всем
+ * связям» (ADR 421dc47d, ревизия 2026-12-19). Правки — локальными операциями
+ * контрола: чип-поле перерисовывается само, поэтому фокус ввода не теряется.
  */
 function linkTypesField(opts: {
   linkTypes: FilterAstLinkTypes | undefined;
@@ -2297,17 +2312,15 @@ function linkTypesField(opts: {
 }): HTMLElement {
   const wrap = div(FILTER_VALUE_LINK_TYPES_CLASS);
   const initial = currentLinkTypesSet(opts.linkTypes);
-  let all = 'all' in initial;
-  let typeIds: string[] = 'all' in initial ? [] : [...initial.type_ids];
-  let includeUntyped = 'all' in initial ? false : initial.include_untyped;
+  let typeIds: string[] = [...initial.type_ids];
+  let includeUntyped = initial.include_untyped;
 
-  const currentSet = (): FilterAstLinkTypes =>
-    all ? { all: true } : { type_ids: [...typeIds], include_untyped: includeUntyped };
+  const currentSet = (): FilterAstLinkTypes => ({
+    type_ids: [...typeIds],
+    include_untyped: includeUntyped,
+  });
   const emit = (): void => {
-    const next = currentSet();
-    // Пункты взаимно исключают друг друга: «все типы» несовместим с набором
-    // (ADR 421dc47d п.1), поэтому форма всегда ровно одна.
-    opts.onChange(next);
+    opts.onChange(currentSet());
     sync();
   };
 
@@ -2318,7 +2331,6 @@ function linkTypesField(opts: {
   const field = buildEntityChipField({
     getValues: () => typeIds,
     onChange: (values) => {
-      if (all) return;
       typeIds = [...values];
       emit();
     },
@@ -2336,35 +2348,17 @@ function linkTypesField(opts: {
     label: t('filterValue.label.linkWithoutType'),
     checked: includeUntyped,
     onChange: (checked) => {
-      if (all) return;
       includeUntyped = checked;
       emit();
     },
   });
-  const allRow = choiceRow({
-    kind: 'checkbox',
-    label: t('filterValue.label.allLinkTypes'),
-    checked: all,
-    onChange: (checked) => {
-      all = checked;
-      if (all) {
-        // «Все типы связей» СНИМАЕТ набор, а не смешивается с ним.
-        typeIds = [];
-        includeUntyped = false;
-      }
-      emit();
-    },
-  });
 
-  /** Согласовать вид с состоянием: блокировка набора при «все типы» + диагностика. */
+  /** Согласовать вид с состоянием: диагностика пустого набора. */
   function sync(): void {
-    field.setDisabled(all);
-    untypedRow.input.disabled = all;
-    if (all) field.refresh();
     diagnostic.hidden = !filterHierarchyLinkTypesEmpty(currentSet());
   }
 
-  wrap.append(field.root, untypedRow.row, allRow.row, diagnostic);
+  wrap.append(field.root, untypedRow.row, diagnostic);
   sync();
   return wrap;
 }

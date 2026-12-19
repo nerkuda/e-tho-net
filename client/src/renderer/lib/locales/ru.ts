@@ -2753,7 +2753,7 @@ export const ru = {
   'publication.recipe.hierarchy.copyUnavailable':
     'В рецепте нет условия «в иерархии» с непустым набором типов связей.',
   'publication.recipe.hierarchy.emptyNotSaved':
-    'Набор типов связей пуст — настройка не сохранена. Выберите тип связи или «Все типы связей».',
+    'Набор типов связей пуст — настройка не сохранена. Выберите тип связи или «Связь без типа».',
   // Диалог обложки публикации (задача b02ef1cf).
   'publication.cover.title': 'Обложка',
   'publication.cover.tab.attachments': 'Вложения',
@@ -3960,7 +3960,6 @@ export const ru = {
   'filterPhrase.andMore': '%1 и ещё %2',
   'filterPhrase.byVsemLinks': ' (по всем связям)',
   'filterPhrase.linkTypes': ' (по типам связей: %1)',
-  'filterPhrase.allLinkTypes': ' (по всем типам связей)',
   'filterPhrase.untypedLink': 'связь без типа',
   'filterPhrase.linkTypesEmpty': ' (типы связей не выбраны)',
   'filterPhrase.link': ' (связи: %1)',
@@ -4113,7 +4112,6 @@ export const ru = {
   'filterValue.label.byStrukture': 'по структуре',
   'filterValue.label.byVsemLinks': 'по всем связям',
   'filterValue.label.byVydelennymTipamSvyazey': 'по выбранным типам связей',
-  'filterValue.label.allLinkTypes': 'Все типы связей',
   'filterValue.label.linkWithoutType': 'Связь без типа',
   'filterValue.placeholder.linkType': 'тип связи…',
   'filterValue.ariaLabel.rezhimObhodaIerarhii': 'Режим обхода иерархии',

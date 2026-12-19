@@ -229,7 +229,7 @@ function segments(control: ShimElement): ShimElement[] {
     .findAll((node) => node.tagName.toUpperCase() === 'BUTTON');
 }
 
-/** Флажки набора третьего режима: «Связь без типа», «Все типы связей». */
+/** Флажок набора третьего режима: единственный пункт «Связь без типа». */
 function checkboxes(control: ShimElement): ShimElement[] {
   return control
     .findAll((node) => node.classList.contains('ui-choice-row'))
@@ -299,13 +299,13 @@ describe('карточка публикации: иерархия раздело
       'причина видна: набор пуст (словарь редактора)',
     );
 
-    checkboxes(control)[1]!.checked = true; // «Все типы связей»
-    checkboxes(control)[1]!.fire('change');
+    checkboxes(control)[0]!.checked = true; // «Связь без типа»
+    checkboxes(control)[0]!.fire('change');
     await wait(450);
     assert.equal(calls.updates.length, 1, 'непустой набор сохранён');
     assert.deepEqual(calls.updates[0]!.changes.section_hierarchy, {
       mode: 'link_types',
-      link_types: { all: true },
+      link_types: { type_ids: [], include_untyped: true },
     });
   });
 
@@ -329,7 +329,26 @@ describe('карточка публикации: иерархия раздело
       'поле набора построено из сохранённого значения',
     );
     assert.equal(checkboxes(control)[0]!.checked, true, '«Связь без типа» отмечена из значения');
-    assert.equal(checkboxes(control)[1]!.checked, false);
+    assert.equal(checkboxes(control).length, 1, 'опции «Все типы связей» в контроле нет');
+  });
+
+  it('устаревшая настройка `link_types` + `{all:true}` показывается как «по всем связям»', async () => {
+    const pub = publication({
+      section_hierarchy: { mode: 'link_types', link_types: { all: true } },
+    });
+    db.set('pub-1', pub);
+    await openRecipeTab(scrollBox, pub);
+    const control = hierarchyControl(scrollBox);
+    assert.deepEqual(
+      segments(control).map((btn) => btn.getAttribute('aria-pressed')),
+      ['false', 'true', 'false'],
+      'запись по исполнению равна обходу «по всем связям» (ADR 421dc47d, ревизия 2026-12-19)',
+    );
+    assert.equal(
+      control.querySelector('.fv-linktypes'),
+      null,
+      'пустого поля набора и жёлтой диагностики из старой записи не изобретаем',
+    );
   });
 
   it('«Взять типы из условия рецепта» заполняет набор типами из AST', async () => {
@@ -348,6 +367,26 @@ describe('карточка публикации: иерархия раздело
     });
     const control = hierarchyControl(scrollBox);
     assert.equal(segments(control)[2]!.getAttribute('aria-pressed'), 'true', 'контрол переведён в третий режим');
+  });
+
+  it('«Взять типы из условия рецепта» с `{all:true}` переключает на «по всем связям»', async () => {
+    db.set('pub-1', publication({ title_recipe: astRecipe({ all: true }) }));
+    await openRecipeTab(scrollBox, db.get('pub-1') as Publication);
+
+    const button = copyButton(scrollBox);
+    assert.equal(button.disabled, false, 'условие «все типы связей» в рецепте есть — кнопка доступна');
+    button.fire('click');
+    await wait(450);
+
+    assert.equal(calls.updates.length, 1, 'выбор сохранён');
+    assert.deepEqual(
+      calls.updates[0]!.changes.section_hierarchy,
+      { mode: 'all_links' },
+      'набор `{all:true}` не создаётся — записывается эквивалентный режим (ADR, ревизия 2026-12-19)',
+    );
+    const control = hierarchyControl(scrollBox);
+    assert.equal(segments(control)[1]!.getAttribute('aria-pressed'), 'true', 'активен режим «по всем связям»');
+    assert.equal(control.querySelector('.fv-linktypes'), null, 'поля набора нет');
   });
 
   it('без условия «в иерархии» в рецепте кнопка недоступна', async () => {
@@ -437,5 +476,27 @@ describe('recipeHierarchyLinkTypes: набор типов из условия р
       sort: [],
     };
     assert.deepEqual(recipeHierarchyLinkTypes(ast), { all: true });
+  });
+
+  it('условие «по всем связям» — тот же перенос «все связи» (эквивалент `{all:true}`)', () => {
+    const ast: FilterAst = {
+      version: 1,
+      filter: {
+        op: 'and',
+        children: [
+          {
+            entity: { kind: 'parents' },
+            operator: 'in_hierarchy',
+            mode: 'all_links',
+          } as never,
+        ],
+      },
+      sort: [],
+    };
+    assert.deepEqual(
+      recipeHierarchyLinkTypes(ast),
+      { all: true },
+      'редактор нормализует устаревшую запись в all_links — перенос обязан видеть её как «все связи»',
+    );
   });
 });

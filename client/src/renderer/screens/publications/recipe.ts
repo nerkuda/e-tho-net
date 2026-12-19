@@ -259,13 +259,16 @@ export function buildRecipeBuilder(opts: {
 }
 
 /**
- * Типы связей, заданные условиями «в иерархии» рецепта (0.17.2, задача
+ * Набор типов связей, заданный условиями «в иерархии» рецепта (0.17.2, задача
  * dea01588; кнопка «Взять типы из условия рецепта» — решение заказчика
  * 16.12.2026). Обходит AST-тело рецепта, включая подвыборки, и объединяет
  * наборы всех листов `mode: "link_types"`: `{ all: true }` выигрывает, иначе
- * union `type_ids` с OR `include_untyped`. Режим учитывается только у
- * применимого операнда — общий предикат `filterAstHierarchyModeApplies`
- * (та же точка правды, что у записи wire редактора; второй проверки нет).
+ * union `type_ids` с OR `include_untyped`. Условие `mode: "all_links"` — тот же
+ * обход «по всем связям» (`{ all: true }` эквивалентен ему по исполнению), в
+ * него редактор нормализует устаревшую запись при чтении (ADR 421dc47d,
+ * ревизия 2026-12-19). Режим учитывается только у применимого операнда — общий
+ * предикат `filterAstHierarchyModeApplies` (та же точка правды, что у записи
+ * wire редактора; второй проверки нет).
  *
  * Плоский формат и рецепт без таких условий — `undefined` (переносить нечего);
  * пустой набор ({@link filterHierarchyLinkTypesEmpty}) не копируется — он сам
@@ -284,11 +287,12 @@ export function recipeHierarchyLinkTypes(
       for (const child of node.children) walk(child);
       return;
     }
-    if (
-      node.mode === 'link_types' &&
-      node.link_types !== undefined &&
-      filterAstHierarchyModeApplies(node.entity.kind, node.operator)
-    ) {
+    const applies = filterAstHierarchyModeApplies(node.entity.kind, node.operator);
+    if (applies && node.mode === 'all_links') {
+      found = true;
+      all = true;
+    }
+    if (node.mode === 'link_types' && node.link_types !== undefined && applies) {
       found = true;
       const set = node.link_types;
       if ('all' in set) {

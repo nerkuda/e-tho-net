@@ -1590,7 +1590,7 @@ export const zh = {
   'publication.recipe.hierarchy.copyUnavailable':
     '条件中没有带非空链接类型集合的“在层级中”条件。',
   'publication.recipe.hierarchy.emptyNotSaved':
-    '链接类型集合为空——设置未保存。请选择链接类型或“全部链接类型”。',
+    '链接类型集合为空——设置未保存。请选择链接类型或“无类型链接”。',
   'publication.cover.title': '封面',
   'publication.cover.tab.attachments': '附件',
   'publication.cover.tab.url': '超链接（URL）',
@@ -2472,7 +2472,6 @@ export const zh = {
   'filterPhrase.andMore': '%1 还有 %2',
   'filterPhrase.byVsemLinks': ' （按所有链接）',
   'filterPhrase.linkTypes': ' （按链接类型：%1）',
-  'filterPhrase.allLinkTypes': ' （按所有链接类型）',
   'filterPhrase.untypedLink': '无类型链接',
   'filterPhrase.linkTypesEmpty': ' （未选择链接类型）',
   'filterPhrase.link': ' （链接：%1）',
@@ -2609,7 +2608,6 @@ export const zh = {
   'filterValue.label.byStrukture': '按结构',
   'filterValue.label.byVsemLinks': '按所有链接',
   'filterValue.label.byVydelennymTipamSvyazey': '按所选链接类型',
-  'filterValue.label.allLinkTypes': '所有链接类型',
   'filterValue.label.linkWithoutType': '无类型链接',
   'filterValue.placeholder.linkType': '链接类型…',
   'filterValue.ariaLabel.rezhimObhodaIerarhii': '层级遍历模式',

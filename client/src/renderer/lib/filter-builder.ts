@@ -2393,7 +2393,13 @@ export function filterTreeToAst(node: FilterTreeNode): FilterAstNode {
   // остаётся, но в wire не уходит — иначе сервер отверг бы условие формой (422),
   // а контрол режима в строке уже скрыт (блокер проверки 2026-12-16).
   const hierarchyModeApplies = filterAstHierarchyModeApplies(node.entity.kind, node.operator);
-  if (node.mode !== undefined && hierarchyModeApplies) leaf.mode = node.mode;
+  // Устаревшая форма `link_types` + `{all:true}` больше не создаётся редактором:
+  // по исполнению она равна `all_links` (ADR 421dc47d, ревизия 2026-12-19),
+  // поэтому в wire уходит только `mode:'all_links'` — без поля набора.
+  const legacyAll =
+    node.mode === 'link_types' && node.link_types !== undefined && 'all' in node.link_types;
+  const mode = legacyAll ? 'all_links' : node.mode;
+  if (mode !== undefined && hierarchyModeApplies) leaf.mode = mode;
   // Набор типов уходит в wire ТОЛЬКО при своём режиме (ADR 421dc47d п.11):
   // черновик модели, оставшийся после переключения режима, условием не является.
   if (leaf.mode === 'link_types') leaf.link_types = normalizeFilterAstLinkTypes(node.link_types);
@@ -2441,11 +2447,15 @@ export function filterAstToTree(node: unknown): FilterTreeNode | null {
   const labels = parseFilterAstLabels(rec['labels']);
   if (labels !== undefined) leaf.labels = labels;
   if (isFilterAstHierarchyMode(rec['mode'])) leaf.mode = rec['mode'];
-  // Набор типов связей читается только при своём режиме (форма уже
-  // нормализована сервером; пустая форма — черновик, не условие).
+  // Устаревшая форма `link_types` + `{all:true}` по исполнению равна обходу «по
+  // всем связям» (ADR 421dc47d, ревизия 2026-12-19): редактор показывает её как
+  // `all_links` и набора в модели не держит — пересохранение даст `all_links`.
   if (rec['mode'] === 'link_types') {
     const linkTypes = parseFilterAstLinkTypes(rec['link_types']);
-    if (linkTypes !== undefined) leaf.link_types = linkTypes;
+    if (linkTypes !== undefined) {
+      if ('all' in linkTypes) leaf.mode = 'all_links';
+      else leaf.link_types = linkTypes;
+    }
   }
   // Метка служебного листа читается строго как `true`: любое другое значение
   // меткой не является (сервер такую форму отвергает, читатель сохранённого

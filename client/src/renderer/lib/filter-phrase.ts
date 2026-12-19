@@ -475,16 +475,18 @@ export function truncateFilterName(text: string, limit: number = FILTER_PHRASE_N
 /**
  * Хвост фразы третьего режима обхода «в иерархии» — по ВЫБРАННЫМ типам связей
  * (требование ad129d4c, ADR 421dc47d п.1): имена типов в порядке набора,
- * «связь без типа» — отдельным пунктом, `{all: true}` — словами «по всем типам
- * связей». Пустой набор честно называет себя: условие не исполняется (диагностика
- * ячейки — `filterDiagnostics.linkTypesEmpty`, `lib/filter-diagnostics.ts`).
- * Имя типа — из каталога контекста (`ctx.linkTypes`, поле `name_forward`), как и
- * прочие ссылочные значения; каталога нет — id (деградация юнит-тестов).
+ * «связь без типа» — отдельным пунктом. Устаревшая форма `{all: true}` по
+ * исполнению равна обходу «по всем связям» и называется теми же словами (ADR,
+ * ревизия 2026-12-19). Пустой набор честно называет себя: условие не исполняется
+ * (диагностика ячейки — `filterDiagnostics.linkTypesEmpty`,
+ * `lib/filter-diagnostics.ts`). Имя типа — из каталога контекста (`ctx.linkTypes`,
+ * поле `name_forward`), как и прочие ссылочные значения; каталога нет — id
+ * (деградация юнит-тестов).
  */
 function filterPhraseLinkTypes(leaf: FilterTreeLeaf, ctx: FilterPhraseContext): string {
   const linkTypes = leaf.link_types;
   if (linkTypes === undefined) return t('filterPhrase.linkTypesEmpty');
-  if ('all' in linkTypes) return t('filterPhrase.allLinkTypes');
+  if ('all' in linkTypes) return t('filterPhrase.byVsemLinks');
   const names = linkTypes.type_ids.map((id) =>
     truncateFilterName(filterPhraseCatalogueValue('link_type', id, ctx) ?? id),
   );

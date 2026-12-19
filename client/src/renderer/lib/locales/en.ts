@@ -2694,7 +2694,7 @@ export const en = {
   'publication.recipe.hierarchy.copyUnavailable':
     'The recipe has no “in hierarchy” condition with a non-empty link-type set.',
   'publication.recipe.hierarchy.emptyNotSaved':
-    'The link-type set is empty — the setting was not saved. Pick a link type or “All link types”.',
+    'The link-type set is empty — the setting was not saved. Pick a link type or “Untyped link”.',
   // Диалог обложки публикации (задача b02ef1cf).
   'publication.cover.title': 'Cover',
   'publication.cover.tab.attachments': 'Attachments',
@@ -3886,7 +3886,6 @@ export const en = {
   'filterPhrase.andMore': '%1 and %2 more',
   'filterPhrase.byVsemLinks': ' (all links)',
   'filterPhrase.linkTypes': ' (by link types: %1)',
-  'filterPhrase.allLinkTypes': ' (by all link types)',
   'filterPhrase.untypedLink': 'untyped link',
   'filterPhrase.linkTypesEmpty': ' (no link types selected)',
   'filterPhrase.link': ' (links: %1)',
@@ -4039,7 +4038,6 @@ export const en = {
   'filterValue.label.byStrukture': 'by structure',
   'filterValue.label.byVsemLinks': 'by all links',
   'filterValue.label.byVydelennymTipamSvyazey': 'by selected link types',
-  'filterValue.label.allLinkTypes': 'All link types',
   'filterValue.label.linkWithoutType': 'Untyped link',
   'filterValue.placeholder.linkType': 'link type…',
   'filterValue.ariaLabel.rezhimObhodaIerarhii': 'Hierarchy traversal mode',
