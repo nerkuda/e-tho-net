@@ -224,6 +224,72 @@ describe(
       }
     });
 
+    it('отказной вызов не создаёт <dataDir>/exports', async () => {
+      const ctx = await buildMcpContext();
+      const outsideDir = makeOutsideDir();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const root = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Корень отказного вызова',
+            link: { direction: 'parent', target_thought_id: ctx.homeId },
+          });
+          const exportDir = path.join(ctx.dataDir, 'exports');
+          assert.equal(existsSync(exportDir), false, 'каталога экспорта ещё нет');
+          const base = {
+            network_id: ctx.networkId,
+            seed_ids: [root.id],
+            radius: 0,
+            format: 'etnx',
+          } as const;
+
+          // Внешний путь: отказ границы не создаёт каталог экспорта.
+          const outsideTarget = path.join(outsideDir, 'refused.etnx');
+          const outsideRes = await callOp(handle.client, 'export.subgraph', {
+            ...base,
+            destination: { kind: 'etnx_file', path: outsideTarget },
+          });
+          assert.equal(outsideRes.isError, true, toolText(outsideRes));
+          assert.match(toolText(outsideRes), /ETN error \[FORBIDDEN\]/);
+          assert.equal(errorDetails(toolText(outsideRes)).reason, 'outside_export_dir');
+          assert.equal(existsSync(outsideTarget), false, 'внешний файл не создан');
+          assert.equal(existsSync(exportDir), false, 'отказ границы не создаёт каталог экспорта');
+
+          // Путь через .. наружу — тот же отказ и тоже без создания каталога.
+          const traversal = path.join(exportDir, '..', 'traversal.etnx');
+          const traversalRes = await callOp(handle.client, 'export.subgraph', {
+            ...base,
+            destination: { kind: 'etnx_file', path: traversal },
+          });
+          assert.equal(traversalRes.isError, true, toolText(traversalRes));
+          assert.match(toolText(traversalRes), /ETN error \[FORBIDDEN\]/);
+          assert.equal(errorDetails(toolText(traversalRes)).reason, 'outside_export_dir');
+          assert.equal(existsSync(exportDir), false, 'путь через .. не создаёт каталог экспорта');
+
+          // Отсутствующая подпапка внутри каталога экспорта — прежний
+          // VALIDATION_ERROR и тоже без создания каталога: путь не прошёл
+          // проверку каталога назначения.
+          const missingSubdirTarget = path.join(exportDir, 'nope', 'x.etnx');
+          const missingRes = await callOp(handle.client, 'export.subgraph', {
+            ...base,
+            destination: { kind: 'etnx_file', path: missingSubdirTarget },
+          });
+          assert.equal(missingRes.isError, true, toolText(missingRes));
+          assert.match(toolText(missingRes), /VALIDATION_ERROR/);
+          assert.equal(
+            existsSync(exportDir),
+            false,
+            'отказ по отсутствующей подпапке не создаёт каталог экспорта',
+          );
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        rmSync(outsideDir, { recursive: true, force: true });
+        await closeMcpContext(ctx);
+      }
+    });
+
     it('overwrite внутри каталога: без флага VALIDATION_ERROR, с флагом перезапись', async () => {
       const ctx = await buildMcpContext();
       try {

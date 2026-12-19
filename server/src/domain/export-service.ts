@@ -479,7 +479,9 @@ export async function exportToEtnxFile(
  * Проверить путь назначения и вернуть путь для записи. Граница `etnx_file`
  * (ошибка 7fe66e8e, 0.17.3) проверяется ДО `overwrite` и проверок каталога:
  * внешний путь — `FORBIDDEN`, а не `VALIDATION_ERROR` про существующий файл.
- * Бросает `VALIDATION_ERROR` с указанием поля `destination.path`.
+ * Отсутствующий каталог экспорта создаётся только после того, как путь прошёл
+ * границу и проверки (круг 1, 2026-12-19). Бросает `VALIDATION_ERROR` с
+ * указанием поля `destination.path`.
  */
 function resolveEtnxTargetPath(
   destination: EtnxFileDestination,
@@ -494,10 +496,22 @@ function resolveEtnxTargetPath(
   // Нормализация `..`/`.` до границы: выход наружу отвергнется по реальному
   // предку, а путь, остающийся внутри, пишется как обычно.
   const target = path.resolve(rawTarget);
-  const checkedTarget =
+  const bounded =
     boundary.allowExternalPaths === true
-      ? target
+      ? { path: target }
       : resolveBoundedEtnxTargetPath(target, boundary.exportDir);
+  const checkedTarget = bounded.path;
+  // Авто-создание отсутствующего `<dataDir>/exports` — только для пути,
+  // прошедшего границу (createDir возвращается лишь для цели прямо внутри
+  // каталога экспорта): отказной вызов (внешний путь, `..` наружу,
+  // отсутствующая подпапка) каталог не создаёт.
+  if (bounded.createDir !== undefined) {
+    try {
+      mkdirSync(bounded.createDir, { recursive: true });
+    } catch {
+      // Не удалось создать — ниже прежняя VALIDATION_ERROR по каталогу.
+    }
+  }
   const dir = path.dirname(checkedTarget);
   let dirStat;
   try {
@@ -544,23 +558,48 @@ function outsideExportDirError(): EtnError {
 }
 
 /**
+ * Результат проверки границы записи `.etnx`: путь для записи и, если
+ * каталога экспорта ещё нет, — каталог, который нужно создать ПОСЛЕ проверки
+ * границы и пути (ошибка 7fe66e8e, круг 1, 2026-12-19).
+ */
+interface BoundedEtnxTargetPath {
+  /** Путь для записи (реальный путь существующего файла или цель как есть). */
+  path: string;
+  /**
+   * Отсутствующий каталог экспорта: создаётся только для цели прямо внутри
+   * него; отказной вызов (внешний путь, `..` наружу, отсутствующая подпапка)
+   * каталог не создаёт.
+   */
+  createDir?: string;
+}
+
+/**
+ * Путь лексически (без раскрытия ссылок) лежит строго внутри каталога
+ * (`path.resolve` уже нормализовал `..`/`.`). Для отсутствующего каталога
+ * экспорта ссылок внутри него быть не может, поэтому лексической проверки
+ * достаточно; у существующего каталога дополнительно проверяется реальный
+ * предок через `resolveStoredAttachmentPathInside`.
+ */
+function isStrictlyInsideDir(dir: string, filePath: string): boolean {
+  const rel = path.relative(path.resolve(dir), path.resolve(filePath));
+  return rel !== '' && !rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel);
+}
+
+/**
  * Граница записи `.etnx` в каталог экспорта сервера `<dataDir>/exports`
  * (ошибка 7fe66e8e, 0.17.3). Существующая запись (включая битую ссылку)
  * обязана раскрываться `resolveStoredAttachmentPathInside` в реальный путь
  * внутри `exportDir`; отсутствующий файл — иметь ближайшего существующего
  * предка реальным каталогом внутри `exportDir` (симлинки/junction и `..`
- * наружу не проходят). Каталог экспорта создаётся по потребности — агент не
- * умеет создавать каталоги, а `<dataDir>/exports` — штатное место сервера.
+ * наружу не проходят). Каталог экспорта не создаётся до проверки границы:
+ * авто-создание откладывается до пути, прошедшего проверку (круг 1).
  */
-function resolveBoundedEtnxTargetPath(target: string, exportDir: string | undefined): string {
+function resolveBoundedEtnxTargetPath(
+  target: string,
+  exportDir: string | undefined,
+): BoundedEtnxTargetPath {
   if (exportDir === undefined) throw outsideExportDirError();
-  if (!existsSync(exportDir)) {
-    try {
-      mkdirSync(exportDir, { recursive: true });
-    } catch {
-      // Не удалось создать — граница ниже откажет по реальному пути.
-    }
-  }
+  const exportDirResolved = path.resolve(exportDir);
   let entryExists = false;
   try {
     lstatSync(target);
@@ -571,11 +610,20 @@ function resolveBoundedEtnxTargetPath(target: string, exportDir: string | undefi
   if (entryExists) {
     const real = resolveStoredAttachmentPathInside(exportDir, target);
     if (real === null) throw outsideExportDirError();
-    return real;
+    return { path: real };
   }
-  // Файла ещё нет: ближайший существующий предок обязан быть реальным
-  // каталогом внутри exportDir. Отсутствующая подпапка ВНУТРИ каталога
-  // экспорта остаётся прежним VALIDATION_ERROR «Destination directory not found».
+  // Файла ещё нет: путь обязан лежать строго внутри каталога экспорта.
+  if (!isStrictlyInsideDir(exportDirResolved, target)) throw outsideExportDirError();
+  if (!existsSync(exportDir)) {
+    // Каталог экспорта создаётся по потребности — только для цели прямо в
+    // нём (агент не умеет создавать каталоги). Отсутствующая подпапка ВНУТРИ
+    // каталога экспорта остаётся прежним VALIDATION_ERROR «Destination
+    // directory not found» и каталог не создаёт.
+    if (path.dirname(target) !== exportDirResolved) return { path: target };
+    return { path: target, createDir: exportDirResolved };
+  }
+  // Ближайший существующий предок обязан быть реальным каталогом внутри
+  // exportDir.
   let ancestor = path.dirname(target);
   for (;;) {
     if (existsSync(ancestor)) break;
@@ -585,7 +633,7 @@ function resolveBoundedEtnxTargetPath(target: string, exportDir: string | undefi
   }
   const ancestorReal = resolveStoredAttachmentPathInside(exportDir, ancestor);
   if (ancestorReal === null) throw outsideExportDirError();
-  return target;
+  return { path: target };
 }
 
 /** Имя файла для download-роута: убрать символы, невалидные в имени файла. */
