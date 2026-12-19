@@ -1,23 +1,22 @@
 /**
  * Регресс-тест ошибки 5d3afab8: клики по облачкам мыслей в полях выбора мыслей
- * диалогов и форм обязаны открывать мысль в редакторе.
+ * диалогов и форм обязаны открывать мысль в редакторе, а контекст поля решает
+ * судьбу двойного клика (элемент 1bd47ca3):
+ *
+ *   • диалог, перекрывающий основной экран (`.dialog-backdrop`): одиночный
+ *     клик / Enter / Space открывают значение; двойной клик / Ctrl+Enter —
+ *     открывают его же РОВНО ОДИН РАЗ, карта не активируется (задача
+ *     ef085714);
+ *   • поле основного экрана (панель отбора «Структур» и другие не-диалоговые
+ *     формы): одиночный клик открывает редактор без смены фокуса/вида, а
+ *     двойной уходит в общий `focusThoughtOnMap` («открыть + фокус + карта»).
  *
  * Дефект: `lib/entity-picker.ts` собирает чипы значений через
- * `createThoughtCloud` с `navigation: false` (решение задачи ef085714: двойной
- * клик в диалоге не активирует «Карту мыслей»). При этом собственного
- * `onDoubleClick` не было, а у комбо не было и `onOpen` вовсе: двойной клик
- * отменял отложенный одиночный и не делал ничего. Тесты фиксируют контракт
- * области диалога:
- *
- *   • одиночный клик / Enter / Space — открыть значение (одиночное действие);
- *   • двойной клик / Ctrl+Enter — открыть значение РОВНО ОДИН РАЗ, без
- *     активации карты (её и не может быть при `navigation: false` — это
- *     проверяет сторож в `guard-filter-thought-open.test.ts`).
- *
- * Чип-поле (набор) и комбо (одиночный выбор) проверяются отдельно — это два
- * разных пути одного дефекта. DOM — общий шим проекта (`./dom-shim.js`), время —
- * `mock.timers` (как в `thought-cloud.test.ts`), поэтому отложенный одиночный
- * клик управляем.
+ * `createThoughtCloud` с `navigation: false`; собственного `onDoubleClick` не
+ * было, а у комбо не было и `onOpen` вовсе — двойной клик отменял отложенный
+ * одиночный и не делал ничего. Чип-поле (набор) и комбо (одиночный выбор)
+ * проверяются отдельно. DOM — общий шим проекта (`./dom-shim.js`), время —
+ * `mock.timers`, поэтому отложенный одиночный клик управляем.
  */
 
 import assert from 'node:assert/strict';
@@ -30,7 +29,7 @@ import {
   type EntityComboOptions,
   type EntityOption,
 } from '../src/renderer/lib/entity-picker.js';
-import { SINGLE_CLICK_DELAY_MS } from '../src/renderer/lib/thought-cloud.js';
+import { SINGLE_CLICK_DELAY_MS, valueChipOpenActions } from '../src/renderer/lib/thought-cloud.js';
 import { ShimElement } from './dom-shim.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -142,22 +141,36 @@ function tickSingleClick(): void {
   mock.timers.tick(SINGLE_CLICK_DELAY_MS + 10);
 }
 
+/**
+ * Помещает корень поля в диалог, перекрывающий основной экран: контекст
+ * определяется по `.dialog-backdrop` в момент жеста (как в боевом DOM).
+ */
+function placeInDialog(root: ShimElement): void {
+  const backdrop = new ShimElement('div', 'dialog-backdrop');
+  const body = (globalThis as any).document.body as ShimElement;
+  body.append(backdrop);
+  backdrop.append(root);
+}
+
 // ---------------------------------------------------------------------------
 // Чип-поле (набор значений)
 // ---------------------------------------------------------------------------
 
 /** Набор из одного значения-мысли; `onOpen` — шпион открытия. */
-function buildSetField(open: (value: string) => void): ShimElement {
+function buildSetField(open: (value: string) => void, dialog = true): ShimElement {
   const opts: EntityChipFieldOptions = {
     getValues: () => ['t-1'],
     onChange: () => undefined,
     loadOptions: () => [],
     cloudOf: (value) => ({ id: value, title: 'Мысль 5d3afab8' }),
     thoughtPreview: true,
+    thoughtNavigation: true,
     onOpen: open,
   };
   const field = buildEntityChipField(opts);
-  return field.root as unknown as ShimElement;
+  const root = field.root as unknown as ShimElement;
+  if (dialog) placeInDialog(root);
+  return root;
 }
 
 describe('entity-picker: чип-поле набора — открытие мысли (ошибка 5d3afab8)', () => {
@@ -222,19 +235,22 @@ const COMBO_THOUGHT: EntityOption = {
 };
 
 /** Заполненное комбо с одним значением-мыслью; `onOpen` — шпион открытия. */
-function buildSingleCombo(open: (value: string) => void): ShimElement {
+function buildSingleCombo(open: (value: string) => void, dialog = true): ShimElement {
   const opts: ComboOptionsWithOpen = {
     networkId: 'n',
     kind: 'thoughts',
     value: 't-1',
     options: () => [COMBO_THOUGHT],
     thoughtPreview: true,
+    thoughtNavigation: true,
     titleOf: () => 'Мысль 5d3afab8',
     onChange: () => undefined,
     onOpen: open,
   };
   const combo = buildEntityCombo(opts as EntityComboOptions);
-  return combo.root as unknown as ShimElement;
+  const root = combo.root as unknown as ShimElement;
+  if (dialog) placeInDialog(root);
+  return root;
 }
 
 describe('entity-picker: комбо одиночного выбора — открытие мысли (ошибка 5d3afab8)', () => {
@@ -274,5 +290,77 @@ describe('entity-picker: комбо одиночного выбора — отк
     assert.deepEqual(opened, ['t-1'], 'Enter открыл мысль');
     chip.fire('keydown', keyEvent({ ctrlKey: true }));
     assert.deepEqual(opened, ['t-1', 't-1'], 'Ctrl+Enter открыл ту же мысль');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Различие «диалог / не-диалог» (элемент 1bd47ca3, задача ef085714)
+// ---------------------------------------------------------------------------
+
+describe('entity-picker: вне диалога двойной клик уходит в общий жест', () => {
+  it('чип-поле вне диалога не открывает значение вторым кликом — это путь на карту', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const opened: string[] = [];
+      const chip = chipOf(buildSetField((id) => opened.push(id), false));
+      chip.fire('click', mouseEvent());
+      chip.fire('click', mouseEvent());
+      chip.fire('dblclick', mouseEvent());
+      tickSingleClick();
+      assert.deepEqual(
+        opened,
+        [],
+        'вне диалога двойной клик ведёт общим focusThoughtOnMap, а не в onOpen',
+      );
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it('комбо вне диалога также не открывает значение двойным кликом', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const opened: string[] = [];
+      const chip = chipOf(buildSingleCombo((id) => opened.push(id), false));
+      chip.fire('click', mouseEvent());
+      chip.fire('click', mouseEvent());
+      chip.fire('dblclick', mouseEvent());
+      tickSingleClick();
+      assert.deepEqual(opened, [], 'двойной клик комбо вне диалога — общий жест карты');
+    } finally {
+      mock.timers.reset();
+    }
+  });
+});
+
+describe('фабрика: valueChipOpenActions решает двойной клик по контексту', () => {
+  it('вне диалога двойной клик идёт общим «фокус + карта», одиночный — открытием', () => {
+    const opened: string[] = [];
+    const focused: string[] = [];
+    const actions = valueChipOpenActions((id) => opened.push(id), {
+      focusOnDoubleClick: () => true,
+      focusOnMap: (id) => focused.push(id),
+    });
+    actions.onClick?.('t-1');
+    actions.onDoubleClick?.('t-2');
+    assert.deepEqual(opened, ['t-1'], 'одиночный жест — открыть значение');
+    assert.deepEqual(focused, ['t-2'], 'двойной жест — общий путь «открыть + фокус + карта»');
+  });
+
+  it('в диалоге двойной клик только открывает значение, карту не трогает', () => {
+    const opened: string[] = [];
+    const focused: string[] = [];
+    const actions = valueChipOpenActions((id) => opened.push(id), {
+      focusOnDoubleClick: () => false,
+      focusOnMap: (id) => focused.push(id),
+    });
+    actions.onClick?.('t-1');
+    actions.onDoubleClick?.('t-2');
+    assert.deepEqual(opened, ['t-1', 't-2'], 'оба жеста открывают значение');
+    assert.deepEqual(focused, [], 'карта в диалоге не активируется');
+  });
+
+  it('без действия открытия чип не получает обработчиков', () => {
+    assert.deepEqual(valueChipOpenActions(undefined), {});
   });
 });

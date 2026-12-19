@@ -37,6 +37,15 @@ const FILTER_FORM_SRC = fs.readFileSync(path.join(LIB_ROOT, 'filter-form.ts'), '
 /** Опция открытия, которую обязаны передавать поля-мысли. */
 const OPEN_OPTION = 'onOpen: openThoughtInEditorById';
 
+/**
+ * Навигационная семантика двойного клика: поле-мысль вне диалога обязано
+ * передавать `thoughtNavigation: true`, иначе двойной клик в панели «Структур»
+ * останется простым открытием без фокуса и карты (элемент 1bd47ca3, ошибка
+ * 5d3afab8). В диалоге жест всё равно остаётся «только открыть» — это решает
+ * общий пикер по `.dialog-backdrop` в момент клика.
+ */
+const THOUGHT_NAVIGATION = 'thoughtNavigation: true';
+
 // ---------------------------------------------------------------------------
 // Сканер исходника: тело функции и тексты вызовов со скобочным балансом
 // ---------------------------------------------------------------------------
@@ -181,23 +190,28 @@ function singleCall(src: string, functionName: string, callName: string): string
 // ---------------------------------------------------------------------------
 
 /**
- * Нарушения контракта: пусто — все поля-мысли передают действие открытия.
- * Возвращает коды мест, а не текст, — мутационная самопроверка сверяет место.
+ * Нарушения контракта: пусто — все поля-мысли передают действие открытия и
+ * навигационную семантику двойного клика. Возвращает коды мест, а не текст, —
+ * мутационная самопроверка сверяет место.
  */
 export function missingThoughtOpen(srcValue: string, srcForm: string): string[] {
   const problems: string[] = [];
 
   const combo = singleCall(srcValue, 'entityOperandControl', 'buildEntityCombo');
   if (!combo.includes(OPEN_OPTION)) problems.push('combo');
+  if (!combo.includes(THOUGHT_NAVIGATION)) problems.push('combo-nav');
 
   const chip = singleCall(srcValue, 'entityOperandControl', 'buildEntityChipField');
   if (!chip.includes(OPEN_OPTION)) problems.push('chip');
+  if (!chip.includes(THOUGHT_NAVIGATION)) problems.push('chip-nav');
 
   const roots = singleCall(srcForm, 'buildParentThoughtsSection', 'buildEntityChipSection');
   if (!roots.includes(OPEN_OPTION)) problems.push('roots');
+  if (!roots.includes(THOUGHT_NAVIGATION)) problems.push('roots-nav');
 
   const forwarded = singleCall(srcForm, 'buildEntityChipSection', 'buildEntityChipField');
   if (!forwarded.includes('onOpen: opts.onOpen')) problems.push('forward');
+  if (!forwarded.includes(THOUGHT_NAVIGATION)) problems.push('forward-nav');
 
   return problems;
 }
@@ -274,18 +288,77 @@ describe('сторож: поля-мысли отбора передают дей
     assert.ok(problems.includes('forward'), 'опция секции не доходит до чип-поля — нарушение');
   });
 
-  it('чипы диалогов не включают навигацию двойным кликом (решение задачи ef085714)', () => {
+  it('снятие thoughtNavigation у комбо, набора, корней и проброса ловится (мутационная самопроверка)', () => {
+    // Мутации по одной: каждая обязана попасть в свой код нарушения. Иначе
+    // проверка навигационной семантики «вакуумно зелёная».
+    const cases: readonly {
+      code: string;
+      src: 'value' | 'form';
+      functionName: string;
+      callName: string;
+      pattern: RegExp;
+    }[] = [
+      {
+        code: 'combo-nav',
+        src: 'value',
+        functionName: 'entityOperandControl',
+        callName: 'buildEntityCombo',
+        pattern: /,\s*thoughtNavigation: true/,
+      },
+      {
+        code: 'chip-nav',
+        src: 'value',
+        functionName: 'entityOperandControl',
+        callName: 'buildEntityChipField',
+        pattern: /,\s*thoughtNavigation: true/,
+      },
+      {
+        code: 'roots-nav',
+        src: 'form',
+        functionName: 'buildParentThoughtsSection',
+        callName: 'buildEntityChipSection',
+        pattern: /thoughtNavigation: true,\s*/,
+      },
+      {
+        code: 'forward-nav',
+        src: 'form',
+        functionName: 'buildEntityChipSection',
+        callName: 'buildEntityChipField',
+        pattern: /thoughtNavigation: true/,
+      },
+    ];
+    for (const testCase of cases) {
+      const source = testCase.src === 'value' ? FILTER_VALUE_SRC : FILTER_FORM_SRC;
+      const mutated = withoutOption(
+        source,
+        testCase.functionName,
+        testCase.callName,
+        testCase.pattern,
+      );
+      const problems =
+        testCase.src === 'value'
+          ? missingThoughtOpen(mutated, FILTER_FORM_SRC)
+          : missingThoughtOpen(FILTER_VALUE_SRC, mutated);
+      assert.ok(
+        problems.includes(testCase.code),
+        `${testCase.code}: снятие навигации обязано ловиться`,
+      );
+    }
+  });
+
+  it('чипы полей не включают фабричную навигацию двойным кликом (решение задачи ef085714)', () => {
     // Требование карточки ошибки: двойной клик в диалоге НЕ активирует «Карту
-    // мыслей». ИНТЕРАКТИВНЫЕ чипы диалогов (у них есть действия) собираются с
+    // мыслей». ИНТЕРАКТИВНЫЕ чипы полей (у них есть действия) собираются с
     // `navigation: false`; вместе с собственным `onDoubleClick` из
-    // `dialogChipOpenActions` это даёт открытие редактора без переключения
-    // вида. Облачко-подпись строки дерева модального пикера действий не имеет
-    // (жесты не подключаются вовсе) — правило к нему не относится.
+    // `valueChipOpenActions` это даёт открытие редактора без переключения
+    // вида, а вне диалога — общий жест «фокус + карта». Облачко-подпись строки
+    // дерева модального пикера действий не имеет (жесты не подключаются
+    // вовсе) — правило к нему не относится.
     const src = fs.readFileSync(path.join(LIB_ROOT, 'entity-picker.ts'), 'utf8');
     const interactiveChips = callTexts(src, 'createThoughtCloud').filter(
       (call) => call.includes("profile: 'chip'") && call.includes('actions:'),
     );
-    assert.ok(interactiveChips.length >= 3, 'найдены все интерактивные чипы диалогов');
+    assert.ok(interactiveChips.length >= 3, 'найдены все интерактивные чипы полей');
     for (const call of interactiveChips) {
       assert.ok(
         call.includes('navigation: false'),

@@ -1949,12 +1949,13 @@ function entityOperandControl(
       kind,
       value: currentValue === '' ? null : currentValue,
       placeholder: t('filterValue.placeholder.select'),
-      ...(kind === 'thoughts' ? { thoughtPreview: true } : {}),
+      ...(kind === 'thoughts' ? { thoughtPreview: true, thoughtNavigation: true } : {}),
       ...(kind === 'thoughts' && ctx.networkId !== ''
         ? {
             // Клик по облачку-значению открывает мысль в редакторе (ошибка
-            // 5d3afab8): одиночный и двойной клик, Enter и Ctrl+Enter; карта
-            // при этом не активируется (navigation:false у чипа диалога).
+            // 5d3afab8): одиночный клик и Enter — всегда; двойной клик вне
+            // диалога — общий жест «редактор + фокус + карта», в диалоге —
+            // только редактор (элемент 1bd47ca3, задача ef085714).
             onOpen: openThoughtInEditorById,
             // Чип-значение условия — то же облачко мысли: правый клик/
             // Shift+F10 открывают ОБЩЕЕ меню мысли (ошибка ada6a69d).
@@ -2037,12 +2038,13 @@ function entityOperandControl(
       placeholder: t('entityPicker.addValue'),
       cloudOf,
       titleOf,
-      ...(kind === 'thoughts' ? { thoughtPreview: true } : {}),
+      ...(kind === 'thoughts' ? { thoughtPreview: true, thoughtNavigation: true } : {}),
       ...(kind === 'thoughts' && ctx.networkId !== ''
         ? {
             // Клик по облачку-значению открывает мысль в редакторе (ошибка
-            // 5d3afab8): тот же жест, что у одиночного комбо; карта не
-            // активируется (navigation:false у чипа диалога).
+            // 5d3afab8): тот же жест, что у одиночного комбо — вне диалога
+            // двойной клик ведёт на карту, в диалоге только открывает
+            // (элемент 1bd47ca3, задача ef085714).
             onOpen: openThoughtInEditorById,
             // Тот же чип-мысль, что и в одиночном значении: общее меню мысли
             // (ошибка ada6a69d) и кликабельная метка корзины.
