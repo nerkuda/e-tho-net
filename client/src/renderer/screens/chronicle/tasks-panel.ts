@@ -51,6 +51,12 @@ export interface TasksPanelDeps {
   onRecordsChanged(): void;
   /** Панель свёрнута/развёрнута: экран прячет слайдер высоты. */
   onPanelCollapsed?(collapsed: boolean): void;
+  /**
+   * Не запускать стартовую загрузку при монтировании: экран «Дневника» —
+   * часть заранее смонтированного (скрытого) рабочего пространства, первая
+   * загрузка панели — `refresh()` входа в вид (ошибка 5616a8d9).
+   */
+  deferInitialLoad?: boolean;
 }
 
 /** Дескриптор панели для экрана. */
@@ -124,6 +130,7 @@ export function mountTasksPanel(host: HTMLElement, deps: TasksPanelDeps): TasksP
         feedMin: TASKS_PANEL_FEED_MIN,
       },
     },
+    ...(deps.deferInitialLoad === true ? { autoLoad: false } : {}),
   });
   return {
     refresh: () => list.refresh(),

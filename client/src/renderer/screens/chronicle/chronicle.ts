@@ -1075,6 +1075,11 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
     onPanelCollapsed: (collapsed) => {
       tasksSplitter.hidden = collapsed;
     },
+    // Экран смонтирован заранее (скрытый вид рабочего пространства):
+    // стартовую загрузку панели делает `refresh()` входа в вид, иначе на
+    // входе она шла поверх уже сделанной — два запроса на каждый срез
+    // (ошибка 5616a8d9).
+    deferInitialLoad: true,
   });
   tasksPanel = tasksHandle;
   // «Задачи и напоминания» — отдельная экранная панель «Дневника» (af1b8485

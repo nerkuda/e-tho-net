@@ -273,6 +273,14 @@ export interface TaskListOptions {
    * См. {@link TaskPanelOptions.onCounters}.
    */
   onCounters?: (text: string, error: string | null) => void;
+  /**
+   * Стартовая загрузка настроек и панели при монтировании (по умолчанию
+   * `true`). `false` — экран монтируется заранее, скрытым (рабочее
+   * пространство поднимает все виды сразу, ошибка 5616a8d9): первая загрузка
+   * уходит по `refresh()` входа в вид, иначе скрытая панель грузится зря и
+   * затем перечитывается на входе вторым комплектом запросов.
+   */
+  autoLoad?: boolean;
 }
 
 /** Публичный дескриптор панели. */
@@ -2440,10 +2448,33 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
   // Жизненный цикл
   // -------------------------------------------------------------------------
 
-  void loadSettings().then(() => loadPanel());
+  /**
+   * Единственная стартовая загрузка: настройки панели, затем первый `loadPanel`.
+   * Повторные вызовы до её завершения (например, `refresh()` входа в вид) не
+   * запускают второй комплект запросов — ждут уже начатую (`autoLoad: false`,
+   * ошибка 5616a8d9); после завершения `refresh()` перечитывает панель как
+   * раньше.
+   */
+  let initialLoad: Promise<void> | null = null;
+  function startInitialLoad(): Promise<void> {
+    if (initialLoad === null) {
+      initialLoad = loadSettings().then(() => {
+        // `loadSeq !== 0` — `refresh()` уже успел начать перечитывание после
+        // настроек; второй `loadPanel` не нужен.
+        if (!disposed && loadSeq === 0) return loadPanel();
+      });
+    }
+    return initialLoad;
+  }
+
+  if (options.autoLoad !== false) void startInitialLoad();
 
   return {
     refresh(): void {
+      if (!settingsLoaded) {
+        void startInitialLoad();
+        return;
+      }
       void loadPanel();
     },
     destroy(): void {
