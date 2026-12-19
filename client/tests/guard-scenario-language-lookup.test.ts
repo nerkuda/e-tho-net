@@ -167,6 +167,8 @@ const LANGUAGE_CLEAN_SCENARIOS = [
   'ui-probe.ad682693-canvas-background.scenario.json',
   // Задача 62ad518e (0.17.3): строка итогов и кнопка «Вниз» на «Структурах».
   'ui-probe.62ad518e-structures-summary.scenario.json',
+  // Ошибка 2faeff9d (0.17.3): перенос date-чипа в строке панели задач.
+  'ui-probe.2faeff9d-date-chip-move.scenario.json',
 ];
 
 const CYR = /[А-Яа-яЁё]/;
@@ -684,6 +686,8 @@ describe('guard: сценарии стенда не ищут интерфейс 
       'ui-probe.58fa0d00-fd8d194d-publications-keyboard.scenario.json',
       // Задача 62ad518e (0.17.3, круг 2): запись удерживается линией.
       'ui-probe.62ad518e-structures-summary.scenario.json',
+      // Ошибка 2faeff9d (0.17.3, круг 1): запись удерживается линией.
+      'ui-probe.2faeff9d-date-chip-move.scenario.json',
     ];
     const problems = registryLineViolations(baseline, LANGUAGE_CLEAN_SCENARIOS);
     assert.deepEqual(

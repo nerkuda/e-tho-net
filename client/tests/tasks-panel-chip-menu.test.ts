@@ -168,6 +168,15 @@ interface ServerState {
   listCalls: Array<Record<string, unknown>>;
   patchCalls: Array<Record<string, unknown>>;
   updateCalls: Array<{ id: string; changes: { body_md?: string }; version: number }>;
+  /** Исход PATCH: успех, отказ `ok:false`, исключение сети, ответ без эха. */
+  patchMode: 'ok' | 'fail' | 'reject' | 'late-echo';
+  /** Ответы PATCH без эха `comment.updated`: тест эмитит их сам. */
+  lateEvents: Array<{ id: string; version: number }>;
+  /** Засовы PATCH: вызов ждёт свой засов перед выполнением (тест нахлёста). */
+  patchGates: Array<Promise<void>>;
+  /** Задержать точечное перечитывание записи (гонка «end до эха»). */
+  holdCommentList: boolean;
+  listGate: Promise<void> | null;
 }
 
 /** Подставной сервер: мутирует запись и публикует `comment.updated` ДО ответа. */
@@ -180,6 +189,11 @@ function makeServer(): ServerState {
     listCalls: [],
     patchCalls: [],
     updateCalls: [],
+    patchMode: 'ok',
+    lateEvents: [],
+    patchGates: [],
+    holdCommentList: false,
+    listGate: null,
   };
 }
 
@@ -214,6 +228,7 @@ function installApi(state: ServerState): void {
       list: async (_networkId: string, query: Record<string, unknown> = {}) => {
         state.listCalls.push(query);
         if (typeof query['comment_id'] === 'string') {
+          if (state.holdCommentList && state.listGate !== null) await state.listGate;
           const items = state.rows
             .filter((row) => row['comment_id'] === query['comment_id'])
             .map((row) => ({ ...row }));
@@ -246,12 +261,32 @@ function installApi(state: ServerState): void {
       },
       patch: async (_networkId: string, input: Record<string, unknown>) => {
         state.patchCalls.push(input);
+        const gate = state.patchGates.shift();
+        if (gate !== undefined) await gate;
         const ops = (input['ops'] ?? []) as Array<Record<string, unknown>>;
+        if (state.patchMode === 'reject') throw new Error('network down');
+        if (state.patchMode === 'fail') {
+          return {
+            results: ops.map((op) => ({
+              comment_id: op['comment_id'],
+              line_no: op['line_no'],
+              ok: false,
+              error: 'line_not_found',
+            })),
+            revisions: [],
+          };
+        }
         const results: Array<Record<string, unknown>> = [];
         const revisions: Array<{ id: string; version: number }> = [];
         for (const op of ops) {
           const id = String(op['comment_id']);
           const lineNo = Number(op['line_no']);
+          // Как сервер: ревизия из `expected_revision` устарела — отказ операции.
+          const expected = op['expected_revision'];
+          if (typeof expected === 'number' && expected !== state.version) {
+            results.push({ comment_id: id, line_no: lineNo, ok: false, error: 'version_conflict' });
+            continue;
+          }
           if (op['action'] === 'move' && typeof op['days'] === 'number') {
             const days = op['days'] as number;
             const row = state.rows.find(
@@ -275,7 +310,8 @@ function installApi(state: ServerState): void {
             }
           }
           // Сервер публикует `comment.updated` ДО ответа на запись.
-          await emitCommentUpdated(state, id, version);
+          if (state.patchMode === 'late-echo') state.lateEvents.push({ id, version });
+          else await emitCommentUpdated(state, id, version);
           results.push({ comment_id: id, line_no: lineNo, ok: true });
           revisions.push({ id, version });
         }
@@ -326,6 +362,20 @@ function renderTextWithDateChip(node: any, item: { text: string }): void {
   }
 }
 
+/** Тексты тостов ошибки на экране (стек `.notice` в `document.body`). */
+function errorToasts(): string[] {
+  const body = (globalThis as any).document.body as {
+    querySelectorAll(
+      selector: string,
+    ): Array<{ classList: { contains(name: string): boolean }; textContent?: string }>;
+  };
+  return body
+    .querySelectorAll('.notice')
+    .filter((node) => node.classList.contains('error'))
+    .map((node) => (node.textContent ?? '').trim())
+    .filter((text) => text.length > 0);
+}
+
 interface Harness {
   host: ShimElement;
   state: ServerState;
@@ -334,6 +384,8 @@ interface Harness {
   chipDate(): string | null;
   /** То же, что делает контекстное меню чипа в строке панели. */
   moveFromPanelChip(days: number): Promise<void>;
+  /** То же без ожидания цепочек панели — для гонок и нахлёста операций. */
+  moveRaw(days: number): Promise<void>;
   /** То же для чипа той же строки в ленте/просмотре (не строка панели). */
   moveFromFeedChip(days: number): Promise<void>;
   settle(): Promise<void>;
@@ -388,6 +440,20 @@ async function setup(
     return chip!;
   };
 
+  const moveRaw = async (days: number): Promise<void> => {
+    // Ключ строки панели `comment_id:line_no` → chipContext отдаёт lineNo.
+    await __testing.moveChip(
+      {
+        kind: 'view',
+        commentId: 'c1',
+        offset: null,
+        ordinal: 0,
+        lineNo: 0,
+      } as never,
+      { days },
+    );
+  };
+
   return {
     host,
     state,
@@ -402,18 +468,9 @@ async function setup(
     chipDate(): string | null {
       return chipOf().getAttribute('data-wiki-date');
     },
+    moveRaw,
     async moveFromPanelChip(days: number): Promise<void> {
-      // Ключ строки панели `comment_id:line_no` → chipContext отдаёт lineNo.
-      await __testing.moveChip(
-        {
-          kind: 'view',
-          commentId: 'c1',
-          offset: null,
-          ordinal: 0,
-          lineNo: 0,
-        } as never,
-        { days },
-      );
+      await moveRaw(days);
       await flush();
     },
     async moveFromFeedChip(days: number): Promise<void> {
@@ -531,6 +588,136 @@ describe('панель задач: перенос date-чипа в строке 
       // Своего дебаунс-перечитывания сверх точечного нет: лишних запросов не шлём.
       await wait(220);
       assert.equal(h.chipDate(), MOVED_DATE, 'после окна дебаунса строка стабильна');
+    } finally {
+      h.destroy();
+    }
+  });
+
+  it('отказ PATCH (ok:false и исключение): тост, pending снят, перечитывания нет, чужое событие красит строку', async () => {
+    for (const mode of ['fail', 'reject'] as const) {
+      const h = await setup();
+      try {
+        h.state.patchMode = mode;
+        await h.moveFromPanelChip(1);
+
+        assert.equal(h.state.patchCalls.length, 1, `${mode}: ровно один PATCH /tasks`);
+        assert.equal(
+          h.state.listCalls.some((query) => query['comment_id'] === 'c1'),
+          false,
+          `${mode}: при отказе точечного перечитывания записи нет`,
+        );
+        assert.ok(errorToasts().length > 0, `${mode}: показан тост ошибки`);
+        assert.equal(h.chipDate(), INITIAL_DATE, `${mode}: строка держит прежний текст`);
+        assert.equal(h.row().classList.contains('is-stale'), false, `${mode}: строка не серая`);
+        assert.equal(h.refresh().classList.contains('is-stale'), false, `${mode}: маркер не зажжён`);
+
+        // `pendingOwnWrites` снят завершением с `ok:false`: чужое событие снова
+        // красит строку и зажигает маркер «Обновить».
+        await emitCommentUpdated(h.state, 'c1', h.state.version + 5);
+        await h.settle();
+        assert.equal(
+          h.row().classList.contains('is-stale'),
+          true,
+          `${mode}: чужое событие после отказа красит строку`,
+        );
+        assert.equal(
+          h.refresh().classList.contains('is-stale'),
+          true,
+          `${mode}: чужое событие после отказа зажигает маркер`,
+        );
+      } finally {
+        h.destroy();
+      }
+    }
+  });
+
+  it('гонка end до эха: поздний comment.updated во время точечного перечитывания не красит строку', async () => {
+    const h = await setup();
+    try {
+      h.state.patchMode = 'late-echo';
+      let release!: () => void;
+      h.state.listGate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      h.state.holdCommentList = true;
+      await h.moveRaw(1);
+
+      assert.equal(h.state.patchCalls.length, 1, 'ровно один PATCH /tasks');
+      assert.equal(h.state.lateEvents.length, 1, 'сервер вернул ответ до события');
+      assert.equal(
+        h.state.listCalls.some((query) => query['comment_id'] === 'c1'),
+        true,
+        'точечное перечитывание записи в полёте',
+      );
+      const late = h.state.lateEvents[0]!;
+      // Эхо приходит ПОКА точечное перечитывание ещё не вернулось: ревизия из
+      // ответа обязана погасить его, иначе строка остаётся серой навсегда.
+      await emitCommentUpdated(h.state, late.id, late.version);
+      h.state.holdCommentList = false;
+      release();
+      await h.settle();
+
+      assert.equal(h.chipDate(), MOVED_DATE, 'подпись чипа обновилась из перечитывания');
+      assert.equal(h.row().classList.contains('is-stale'), false, 'позднее эхо не красит строку серым');
+      assert.equal(h.refresh().classList.contains('is-stale'), true, 'смена срока зажгла «Обновить»');
+    } finally {
+      h.destroy();
+    }
+  });
+
+  it('нахлёст двух операций по одной записи: pending держится до второго end, итог успешной не теряется', async () => {
+    const h = await setup();
+    try {
+      let releaseFirst!: () => void;
+      let releaseSecond!: () => void;
+      h.state.patchGates.push(
+        new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        }),
+        new Promise<void>((resolve) => {
+          releaseSecond = resolve;
+        }),
+      );
+      const first = h.moveRaw(1);
+      const second = h.moveRaw(1);
+      await h.settle();
+      assert.equal(h.state.patchCalls.length, 2, 'оба PATCH /tasks ушли до первого ответа');
+
+      releaseFirst();
+      await h.settle();
+      // Первая операция завершилась, вторая ещё в полёте: счётчик держит
+      // `pending`, панель не перечитывает запись и не считает эхо чужим.
+      assert.equal(
+        h.state.listCalls.some((query) => query['comment_id'] === 'c1'),
+        false,
+        'до второго end точечного перечитывания нет',
+      );
+      assert.equal(h.chipDate(), INITIAL_DATE, 'до второго end панель ждёт завершения обеих записей');
+      await emitCommentUpdated(h.state, 'c1', h.state.version + 5);
+      await h.settle();
+      assert.equal(
+        h.row().classList.contains('is-stale'),
+        false,
+        'pending держится до второго end: событие ещё считается своим эхом',
+      );
+
+      releaseSecond();
+      await Promise.all([first, second]);
+      await h.settle();
+      // Вторая операция ушла с прежней ревизией и отклонена сервером;
+      // успешный итог первой обязан примениться по завершении серии.
+      assert.equal(h.chipDate(), MOVED_DATE, 'итог успешной первой операции применён');
+      assert.equal(h.row().classList.contains('is-stale'), false, 'строка не серая');
+      assert.equal(h.refresh().classList.contains('is-stale'), true, 'маркер «Обновить» зажжён');
+
+      // Второй end снял pending: чужое событие снова помечает строку.
+      await emitCommentUpdated(h.state, 'c1', h.state.version + 5);
+      await h.settle();
+      assert.equal(
+        h.row().classList.contains('is-stale'),
+        true,
+        'после второго end чужое событие красит строку',
+      );
     } finally {
       h.destroy();
     }
