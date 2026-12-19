@@ -50,7 +50,10 @@ function makeRoot(name: string): string {
 afterEach(() => {
   while (tmpRoots.length > 0) {
     const root = tmpRoots.pop()!;
-    fs.rmSync(root, { recursive: true, force: true });
+    // После дочернего CLI бэкапа `_system.db` на Windows может ещё мгновение
+    // удерживаться антивирусом/индексатором (EBUSY/ENOTEMPTY) — повторы
+    // `rmSync` с паузой (ошибка ebe37163, класс 4902596a).
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 

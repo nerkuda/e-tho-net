@@ -64,7 +64,24 @@ function tempDir(prefix: string): string {
 }
 
 function removeDir(dir: string): void {
-  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+}
+
+/**
+ * Дождаться фактического `close` дочернего процесса SDK-транспорта: в ветке
+ * SIGKILL `StdioClientTransport.close()` возвращается сразу после kill, не
+ * дождавшись `close` процесса (ошибка ebe37163, класс 4902596a). Хук ставится
+ * ДО `connect`: `Protocol.connect` оборачивает существующий `onclose`, а
+ * транспорт вызывает его по событию `close` дочернего процесса.
+ */
+function watchTransportClose(transport: StdioClientTransport): Promise<void> {
+  return new Promise((resolve) => {
+    const previous = transport.onclose;
+    transport.onclose = () => {
+      previous?.();
+      resolve();
+    };
+  });
 }
 
 describe('стражи платформы etn-mcp', () => {
@@ -332,6 +349,8 @@ describe(
       const root = tempDir('etn-bin-');
       const env = cleanEnv(path.join(root, 'home'));
       let client: Client | null = null;
+      let transportClosed: Promise<void> | null = null;
+      let connected = false;
       try {
         const spawnEnv: Record<string, string> = {};
         for (const [name, value] of Object.entries(env)) {
@@ -346,8 +365,10 @@ describe(
           env: spawnEnv,
           stderr: 'pipe',
         });
+        transportClosed = watchTransportClose(transport);
         client = new Client({ name: 'etn-bin-test', version: '1.0.0' }, { capabilities: {} });
         await client.connect(transport);
+        connected = true;
 
         const tools = await client.listTools();
         const names = tools.tools.map((tool) => tool.name);
@@ -377,6 +398,7 @@ describe(
         assert.match(key, /^etn_[0-9a-f]{32}$/);
       } finally {
         if (client !== null) await client.close();
+        if (connected && transportClosed !== null) await transportClosed;
         removeDir(root);
       }
     });
@@ -386,6 +408,8 @@ describe(
       const dataDir = path.join(root, 'data');
       const env = { ...cleanEnv(path.join(root, 'home')), ETN_DATA_DIR: dataDir };
       let client: Client | null = null;
+      let transportClosed: Promise<void> | null = null;
+      let connected = false;
       try {
         const init = spawnSync(
           process.execPath,
@@ -408,8 +432,10 @@ describe(
           env: spawnEnv,
           stderr: 'pipe',
         });
+        transportClosed = watchTransportClose(transport);
         client = new Client({ name: 'etn-bin-join', version: '1.0.0' }, { capabilities: {} });
         await client.connect(transport);
+        connected = true;
         const tools = await client.listTools();
         assert.ok(tools.tools.some((tool) => tool.name === 'etn.guide'));
         assert.equal(
@@ -419,6 +445,7 @@ describe(
         );
       } finally {
         if (client !== null) await client.close();
+        if (connected && transportClosed !== null) await transportClosed;
         removeDir(root);
       }
     });

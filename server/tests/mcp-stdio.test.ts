@@ -59,6 +59,23 @@ function removeTempDir(dir: string): void {
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 }
 
+/**
+ * Дождаться фактического `close` дочернего процесса SDK-транспорта: в ветке
+ * SIGKILL `StdioClientTransport.close()` возвращается сразу после kill, не
+ * дождавшись `close` процесса (ошибка ebe37163, класс 4902596a). Хук ставится
+ * ДО `connect`: `Protocol.connect` оборачивает существующий `onclose`, а
+ * транспорт вызывает его по событию `close` дочернего процесса.
+ */
+function watchTransportClose(transport: StdioClientTransport): Promise<void> {
+  return new Promise((resolve) => {
+    const previous = transport.onclose;
+    transport.onclose = () => {
+      previous?.();
+      resolve();
+    };
+  });
+}
+
 /** Feed one JSON-RPC line and collect the first initialize response. */
 function handshake(dataDir: string, key: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -216,6 +233,8 @@ describe('MCP stdio: stdout несёт только кадры протокол�
     const outDir = path.join(root, 'out');
     fs.mkdirSync(outDir);
     let client: Client | null = null;
+    let transportClosed: Promise<void> | null = null;
+    let connected = false;
     try {
       const world = await seedExportWorld(dataDir);
       const spawnEnv: Record<string, string> = {};
@@ -243,8 +262,10 @@ describe('MCP stdio: stdout несёт только кадры протокол�
       errStream.on('data', (chunk: Buffer) => {
         stderrText += chunk.toString('utf8');
       });
+      transportClosed = watchTransportClose(transport);
       client = new Client({ name: 'etn-stdio-export', version: '0.0.1' }, { capabilities: {} });
       await client.connect(transport);
+      connected = true;
 
       const exportArgs = (target: string): Record<string, unknown> => ({
         network_id: world.networkId,
@@ -300,6 +321,7 @@ describe('MCP stdio: stdout несёт только кадры протокол�
       assert.match(stderrText, /etnx manifest built/);
     } finally {
       if (client !== null) await client.close();
+      if (connected && transportClosed !== null) await transportClosed;
       removeTempDir(root);
     }
   });
