@@ -2747,8 +2747,9 @@ function newestServerLogName(status: SystemLoggingStatus): string | null {
  * Opens the current server journal file in the OS default application
  * (task f051bf95 §4). Same-machine setup — the file lives under the server's
  * `logDir` on this machine too — opens directly; a remote server's file is
- * downloaded into a temp file and the copy opened. Returns '' on success or
- * a human-readable error (mirrors {@link openPathShell}).
+ * downloaded into a temp file and the copy opened. Returns an `OpenResult`:
+ * `{ status: 'ok' }` or `{ status: 'error', code }` — the renderer builds the
+ * localized text (mirrors {@link openPathShell}).
  */
 async function openServerLogFile(deps: HandlerDeps): Promise<OpenResult> {
   const rest = requireRest(deps);
@@ -2813,8 +2814,9 @@ async function preferredLanguage(): Promise<ClientLanguage> {
  * not exist on this machine (the attachment was stored by a **remote**
  * server, so its `file_path` only resolves there), the stored copy is
  * downloaded into `<temp>/etn-attachments/` under its original name and that
- * copy is opened — editing it does not touch the server file. Returns '' on
- * success or a human-readable error (mirrors {@link openPathShell}).
+ * copy is opened — editing it does not touch the server file. Returns an
+ * `OpenResult`: `{ status: 'ok' }` or `{ status: 'error', code }` — the
+ * renderer builds the localized text (mirrors {@link openPathShell}).
  */
 async function openAttachmentFile(deps: HandlerDeps, filePath: string): Promise<OpenResult> {
   if (typeof filePath !== 'string' || filePath.trim() === '') {
@@ -2849,9 +2851,10 @@ async function openAttachmentFile(deps: HandlerDeps, filePath: string): Promise<
 /**
  * Opens an external target with the OS default application: local paths and
  * `file://` URLs via `shell.openPath`, http/https and any other registered
- * protocol (e.g. `obsidian://`) via `shell.openExternal`. Returns '' on
- * success or a human-readable error (mirrors {@link openPathShell}), so the
- * renderer can surface «cannot open» feedback instead of failing silently.
+ * protocol (e.g. `obsidian://`) via `shell.openExternal`. Returns an
+ * `OpenResult`: `{ status: 'ok' }` or `{ status: 'error', code, scheme? }` —
+ * the renderer builds the localized «cannot open» feedback from the code
+ * instead of failing silently (mirrors {@link openPathShell}).
  */
 async function openExternalShell(target: string): Promise<OpenResult> {
   const { shell } = await import('electron');
