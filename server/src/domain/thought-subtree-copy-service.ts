@@ -511,6 +511,15 @@ function decodePropertyValue(
       // служебные данные, в копии останется прежним до явного `cross-resolve`
       // в новой сети.
       return text;
+    case 'publication': {
+      // Многозначный publication (ошибка e1b5daa0): JSON-массив id лежит в
+      // `value_text` (как у `url`/`cross_network_ref`); одиночное значение —
+      // строкой. Валидацию существования публикаций делает `setPropertyValue`
+      // (в другой сети значение уйдёт в warnings, а не потеряется молча).
+      if (text === null) return null;
+      if (text.startsWith('[')) return parseStoredRefList(text);
+      return multiple ? [text] : text;
+    }
     default:
       return text ?? number ?? date;
   }
