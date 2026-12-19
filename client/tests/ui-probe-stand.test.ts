@@ -374,6 +374,21 @@ test('needsDelay: медленная сеть — только по сегмен
   assert.equal(needsDelay('/api/v1/networks/x/', ''), false);
 });
 
+test('needsDelay: сеть в query network_id=<id> — маршрут картинки фона (5b06611e)', () => {
+  const id = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const wallpaper = `/api/v1/users/me/wallpaper?network_id=${id}`;
+  // Маршруты без id в пути несут сеть только в query: без этого правила
+  // отказ/задержка картинки фона стендом не моделировались (замечание 5b06611e).
+  assert.equal(needsDelay(wallpaper, id, 'users/me/wallpaper'), true);
+  assert.equal(needsDelay(`/api/v1/users/me/wallpaper/raw?network_id=${id}`, id), true);
+  assert.equal(needsDelay(`/api/v1/users/me/wallpaper?foo=1&network_id=${id}`, id), true);
+  // Чужая сеть, похожий префикс id и пустое значение — не своя сеть.
+  assert.equal(needsDelay('/api/v1/users/me/wallpaper?network_id=other', id), false);
+  assert.equal(needsDelay(`/api/v1/users/me/wallpaper?network_id=${id}x`, id), false);
+  assert.equal(needsDelay('/api/v1/users/me/wallpaper?network_id=', id), false);
+  assert.equal(needsDelay('/api/v1/users/me/wallpaper', id), false);
+});
+
 test('resolveDelaySeedPath: id засеянных сущностей подставляются в путь фильтра', () => {
   const seed = {
     networkId: 'net-1',
@@ -1144,6 +1159,54 @@ test('startDelayProxy: failPath — форвард + подмена статус
     assert.equal(proxy.failedCount(), 1, 'счётчик считает только подмены');
     assert.equal(upstreamHits, 2);
     assert.equal(proxy.delayedCount(), 0, 'без delay-правил задержки нет');
+  } finally {
+    await proxy.close();
+    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+  }
+});
+
+test('startDelayProxy: failPath на маршруте с network_id в query (картинка фона, 5b06611e)', async () => {
+  const NET = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  let upstreamHits = 0;
+  const upstream = http.createServer((_req, res) => {
+    upstreamHits += 1;
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{"ok":true}');
+  });
+  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  const address = upstream.address();
+  const upstreamPort = typeof address === 'object' && address !== null ? address.port : 0;
+  const proxy = await startDelayProxy({
+    targetPort: upstreamPort,
+    networkId: NET,
+    delayMs: 0,
+    failPath: 'users/me/wallpaper',
+    failStatus: 500,
+  });
+  const get = (pathname: string): Promise<{ status: number; body: string }> =>
+    new Promise((resolve, reject) => {
+      http
+        .get({ host: '127.0.0.1', port: proxy.port, path: pathname }, (res) => {
+          let body = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk: string) => {
+            body += chunk;
+          });
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+        })
+        .on('error', reject);
+    });
+  try {
+    const injected = await get(`/api/v1/users/me/wallpaper?network_id=${NET}`);
+    assert.equal(injected.status, 500, 'отказ картинки фона смоделирован');
+    assert.match(injected.body, /PROBE_INJECTED/);
+    assert.equal(proxy.failedCount(), 1);
+    assert.equal(upstreamHits, 1, 'подменённый запрос всё равно ушёл на сервер');
+
+    const other = await get('/api/v1/users/me/wallpaper?network_id=other');
+    assert.equal(other.status, 200, 'чужая сеть — обычный форвард');
+    assert.equal(proxy.failedCount(), 1, 'счётчик считает только подмены');
+    assert.equal(upstreamHits, 2);
   } finally {
     await proxy.close();
     await new Promise<void>((resolve) => upstream.close(() => resolve()));

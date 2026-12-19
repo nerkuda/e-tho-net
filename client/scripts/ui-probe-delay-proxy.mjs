@@ -3,10 +3,13 @@
  * ошибки 58c55bb9/6d78ccab) и подмена статуса на отказе (ошибка b213cf60).
  *
  * Прокси стоит между скрытым клиентом и сервером стенда и задерживает ТОЛЬКО
- * запросы, в пути которых есть `/<networkId>/` (медленная сеть). Остальные
- * проходят сразу, поэтому вторая сеть открывается быстрее первой и может
- * «перекрыть» её запуск. WebSocket-апгрейды не задерживаются: задержка нужна
- * HTTP-ответам открытия сети, а не realtime-каналу.
+ * запросы засеянной сети: путь содержит сегмент `/<networkId>/` или
+ * заканчивается им, либо в query есть `network_id=<networkId>` (маршруты без
+ * id в пути — например, `/api/v1/users/me/wallpaper?network_id=<uuid>`,
+ * замечание 5b06611e). Остальные проходят сразу, поэтому вторая сеть
+ * открывается быстрее первой и может «перекрыть» её запуск. WebSocket-апгрейды
+ * не задерживаются: задержка нужна HTTP-ответам открытия сети, а не
+ * realtime-каналу.
  *
  * Режим `failPath` — «форвард + подмена статуса»: запрос ВСЁ РАВНО уходит на
  * сервер как есть — метод не ограничен, эффект мутации в БД сохраняется; и
@@ -32,9 +35,28 @@ import http from 'node:http';
 import net from 'node:net';
 
 /**
+ * Есть ли в query URL параметр `network_id=<networkId>` (значение точно равно
+ * id сети). Маршруты вроде `/api/v1/users/me/wallpaper?network_id=<uuid>` несут
+ * сеть только в query — без этого их отказ/задержка стендом не совпадали бы
+ * (замечание 5b06611e: картинка фона).
+ */
+function hasSeedNetworkQuery(url, networkId) {
+  const question = url.indexOf('?');
+  if (question < 0) return false;
+  for (const part of url.slice(question + 1).split('&')) {
+    const eq = part.indexOf('=');
+    if (eq < 0) continue;
+    if (part.slice(0, eq) !== 'network_id') continue;
+    if (part.slice(eq + 1).split('#')[0] === networkId) return true;
+  }
+  return false;
+}
+
+/**
  * Относится ли URL к запросам засеянной сети: путь содержит сегмент
  * `/<networkId>/` или ЗАКАНЧИВАЕТСЯ этим сегментом (`/networks/<id>` — само
- * открытие сети, `/networks/<id>?…`). Похожий префикс id (`<id>x`) своей сетью
+ * открытие сети, `/networks/<id>?…`), ЛИБО в query есть `network_id=<networkId>`
+ * (маршрут картинки фона и подобные). Похожий префикс id (`<id>x`) своей сетью
  * не считается.
  */
 function isSeedNetworkUrl(url, networkId) {
@@ -42,9 +64,11 @@ function isSeedNetworkUrl(url, networkId) {
   if (typeof networkId !== 'string' || networkId === '') return false;
   const marker = `/${networkId}`;
   const at = url.indexOf(marker);
-  if (at < 0) return false;
-  const next = url.charAt(at + marker.length);
-  return next === '' || next === '/' || next === '?';
+  if (at >= 0) {
+    const next = url.charAt(at + marker.length);
+    if (next === '' || next === '/' || next === '?') return true;
+  }
+  return hasSeedNetworkQuery(url, networkId);
 }
 
 /**

@@ -14,7 +14,10 @@ export interface DelayProxyRule {
   method?: string;
 }
 
-/** Задерживать ли запрос этой сети (сегмент `<networkId>` в пути + pathFilter). */
+/**
+ * Задерживать ли запрос этой сети: сегмент `<networkId>` в пути ИЛИ
+ * `network_id=<networkId>` в query (картинка фона), плюс pathFilter.
+ */
 export declare function needsDelay(
   url: string | undefined,
   networkId: string | undefined,
@@ -68,9 +71,10 @@ export interface DelayProxyOptions {
    */
   muteWsEvent?: string;
   /**
-   * Режим «форвард + подмена статуса»: запросы засеянной сети, чей путь
-   * содержит подстроку, уходят на сервер, а клиент получает `failStatus`
-   * (ошибка b213cf60). `''` — режим выключен.
+   * Режим «форвард + подмена статуса»: запросы засеянной сети (сегмент id в
+   * пути или `network_id=<id>` в query), чей URL содержит подстроку, уходят на
+   * сервер, а клиент получает `failStatus` (ошибка b213cf60; query-маршрут —
+   * замечание 5b06611e). `''` — режим выключен.
    */
   failPath?: string;
   /** Подменяемый статус (по умолчанию 404). */
