@@ -10,7 +10,7 @@ import { describe, it } from 'node:test';
 
 import DatabaseConstructor from 'better-sqlite3';
 
-import { COMMENT_PREVIEW_CHARS } from '@etn/shared';
+import { BASE_LAYER_ID, COMMENT_PREVIEW_CHARS } from '@etn/shared';
 
 import { createInMemoryNetworkDb } from '../src/db/network-db.js';
 import type { NetworkDb } from '../src/db/network-db.js';
@@ -75,14 +75,22 @@ function seedComment(
     .run(randomUUID(), thoughtId, kind, body, body);
 }
 
-/** Insert an attachment on a thought. */
+/** Insert an attachment on a thought (row + ownership: источник истины — attachment_owners). */
 function seedAttachment(ndb: NetworkDb, thoughtId: string, kind: 'url' | 'file'): void {
+  const id = randomUUID();
   ndb
     .prepare(
       `INSERT INTO attachments (id, owner_type, owner_id, kind, created_at, created_by)
        VALUES (?, 'thought', ?, ?, '2024', 'u')`,
     )
-    .run(randomUUID(), thoughtId, kind);
+    .run(id, thoughtId, kind);
+  ndb
+    .prepare(
+      `INSERT INTO attachment_owners (id, layer_id, deleted, base_version, attachment_id,
+                                      owner_type, owner_id, position, created_at, created_by)
+       VALUES (?, ?, 0, 0, ?, 'thought', ?, 0, '2024', 'u')`,
+    )
+    .run(randomUUID(), BASE_LAYER_ID, id, thoughtId);
 }
 
 describe('thought meta (N2)', { skip: !nativeAvailable() }, () => {

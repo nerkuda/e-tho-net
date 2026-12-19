@@ -69,8 +69,15 @@ function buildCounters(ndb: NetworkDb, thoughtId: string): {
     'links_v WHERE source_id = ? AND active = 1 AND marked_for_deletion = 0',
     thoughtId,
   );
+  // Владение — в `attachment_owners` (ADR 9f90b010), а не в legacy-зеркале
+  // `attachments.owner_type/owner_id`: при дедупликации файла у вложения
+  // несколько владельцев, а зеркало хранит только первичного (ошибка 193130e5).
+  // Считаем ровно то же, что показывает вкладка «Вложения» (`listAttachments`):
+  // живое владение мысли, у которого строка вложения видна в слое.
   const attachments_count = count(
-    "attachments_v WHERE owner_type = 'thought' AND owner_id = ?",
+    `attachment_owners_v o
+       JOIN attachments_v a ON a.id = o.attachment_id
+      WHERE o.owner_type = 'thought' AND o.owner_id = ?`,
     thoughtId,
   );
   const chrono_count = count(
