@@ -33,6 +33,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { startDelayProxy } from './ui-probe-delay-proxy.mjs';
+import { substituteVarsInString } from './ui-probe-scenario.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const clientDir = path.resolve(__dirname, '..');
@@ -986,25 +987,24 @@ export function collectProbeVars(opts, ports, seed, key, fixtureVars = {}) {
 }
 
 /**
- * Подставить `{{имя}}` из переменных прогона в строку — та же семантика, что
- * у `ui-probe.mjs`: `{{text:…}}` не трогается, неизвестное имя остаётся как
- * есть (раннер на нём падает раньше).
+ * Подставить `{{имя}}` из переменных прогона в строку — общая с раннером
+ * реализация `substituteVarsInString` (`ui-probe-scenario.mjs`): `{{text:…}}`
+ * не трогается, неизвестное имя остаётся как есть (раннер на нём падает
+ * раньше).
  */
 export function substituteProbeVars(text, vars) {
-  if (typeof text !== 'string' || !text.includes('{{')) return text;
-  return text.replace(/\{\{([^{}]+)\}\}/g, (match, raw) => {
-    const name = raw.trim();
-    if (name.startsWith('text:')) return match;
-    return Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match;
-  });
+  return substituteVarsInString(text, (key) =>
+    Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : undefined,
+  );
 }
 
 /**
  * Правила `serverLog` с подставленными `{{переменные}}`: раннер подставляет
  * переменные во ВСЮ строку сценария — включая имена шагов и шаблоны правил.
- * Без этого `atOnly.step: "probe-{{networkId}}"` сравнивался бы с сырым именем
- * шага отчёта `probe-<id>` и давал ложный `step-not-found` (замечание
- * верификатора, задача 5eea6e62).
+ * Подстановка идёт во ВСЕ виды правил (`absent`, `present`, `atMost.pattern`,
+ * `atOnly.pattern`, `atOnly.step`): без неё `atOnly.step: "probe-{{networkId}}"`
+ * сравнивался бы с сырым именем шага отчёта `probe-<id>` и давал ложный
+ * `step-not-found` (замечание верификатора, задача 5eea6e62).
  */
 export function resolveLogRuleVars(rules, vars) {
   if (rules === null || rules === undefined) return rules;

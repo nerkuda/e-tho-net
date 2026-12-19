@@ -9,6 +9,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 
 import {
   DEFAULT_STEP_TIMEOUT,
@@ -21,6 +23,7 @@ import {
   resolveStepTexts,
   stepHasTexts,
   stepKind,
+  substituteVarsInString,
   validateScenario,
 } from '../scripts/ui-probe-scenario.mjs';
 
@@ -750,4 +753,36 @@ test('pickText/resolveStepTexts: текст выбирается по факти
     stepHasTexts({ ...step, expect: 'literal', waitFor: { expression: '1', frames: 0 } }),
     false,
   );
+});
+
+test('substituteVarsInString: {{имя}} подставляется, {{text:…}} и неизвестное имя — нет', () => {
+  const vars: Record<string, string> = { networkId: 'abc-123', probe: 'me' };
+  const resolve = (key: string): string | undefined =>
+    Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : undefined;
+  assert.equal(substituteVarsInString('probe-{{networkId}}', resolve), 'probe-abc-123');
+  // Пробелы вокруг имени и несколько токенов в одной строке.
+  assert.equal(substituteVarsInString('{{ probe }} / {{networkId}}', resolve), 'me / abc-123');
+  // Словарь ожиданий {{text:…}} пропускается; неизвестное имя остаётся как есть.
+  assert.equal(substituteVarsInString('{{text:apply}}', resolve), '{{text:apply}}');
+  assert.equal(substituteVarsInString('{{missing}}', resolve), '{{missing}}');
+  assert.equal(substituteVarsInString('plain', resolve), 'plain');
+});
+
+test('substituteVarsInString: единая реализация у раннера и стенда (нет копий regex)', () => {
+  // Сторож на расхождение (задача 5eea6e62): оба скрипта импортируют общую
+  // подстановку из модуля сценария и не держат собственного regex `{{…}}`.
+  const scripts = path.resolve(import.meta.dirname, '..', 'scripts');
+  for (const file of ['ui-probe.mjs', 'ui-probe-stand.mjs']) {
+    const src = readFileSync(path.join(scripts, file), 'utf8');
+    assert.match(
+      src,
+      /import\s*\{[^}]*\bsubstituteVarsInString\b[^}]*\}\s*from\s*'\.\/ui-probe-scenario\.mjs'/,
+      `${file}: нет импорта substituteVarsInString`,
+    );
+    assert.equal(
+      src.includes('\\{\\{([^{}]+)\\}\\}'),
+      false,
+      `${file}: локальная копия regex подстановки — используй ui-probe-scenario.mjs`,
+    );
+  }
 });

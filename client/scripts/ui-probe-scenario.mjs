@@ -776,6 +776,28 @@ const TEXT_KEY = /^[A-Za-z0-9_.-]+$/;
 /** Подстановка словаря ожиданий `{{text:<ключ>}}`. */
 const TEXT_PLACEHOLDER = /\{\{text:([^{}]+)\}\}/g;
 
+/** Подстановка переменной сценария `{{имя}}` (кроме словаря `{{text:<ключ>}}`). */
+const VAR_PLACEHOLDER = /\{\{([^{}]+)\}\}/g;
+
+/**
+ * Подставить значения переменных `{{имя}}` в строку сценария; `{{text:<ключ>}}`
+ * не трогается — это словарь ожиданий, его разрешает раннер по фактическому
+ * языку интерфейса. `resolveVar(имя)` возвращает значение или `undefined`:
+ * неизвестное имя остаётся в строке как есть (ошибка это или допустимо —
+ * решает вызывающий: раннер с `--var` бросает UsageError, стенд оставляет).
+ * Единая реализация для `ui-probe.mjs` и `ui-probe-stand.mjs` (задача
+ * 5eea6e62): копий regex подстановки в скриптах быть не должно.
+ */
+export function substituteVarsInString(text, resolveVar) {
+  if (typeof text !== 'string' || !text.includes('{{')) return text;
+  return text.replace(VAR_PLACEHOLDER, (match, raw) => {
+    const key = raw.trim();
+    if (key.startsWith('text:')) return match;
+    const value = resolveVar(key);
+    return value === undefined ? match : value;
+  });
+}
+
 /**
  * Провалидировать словарь ожиданий `texts`: ключ → набор текстов по языкам.
  * Значения — готовые строки интерфейса (из каталога локализации клиента) для

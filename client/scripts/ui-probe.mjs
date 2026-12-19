@@ -33,6 +33,7 @@ import {
   parseScenario,
   resolveStepTexts,
   stepHasTexts,
+  substituteVarsInString,
 } from './ui-probe-scenario.mjs';
 import { decodePng, runRegionChecks } from './ui-probe-image.mjs';
 import {
@@ -212,15 +213,13 @@ function parseArgs(argv) {
 
 /**
  * Подставить значения `--var` в строки сценария (`{{имя}}`). Рекурсивно по
- * объектам/массивам; неизвестная переменная — ошибка вызова (код 2).
+ * объектам/массивам; неизвестная переменная — ошибка вызова (код 2). Разбор
+ * `{{…}}` общий со стендом — `substituteVarsInString` (`ui-probe-scenario.mjs`):
+ * `{{text:<ключ>}}` (словарь ожиданий) она пропускает.
  */
 function substituteVars(value, vars) {
   if (typeof value === 'string') {
-    return value.replace(/\{\{([^{}]+)\}\}/g, (match, raw) => {
-      const key = raw.trim();
-      // `{{text:<ключ>}}` — подстановка словаря ожиданий сценария, а не --var:
-      // её разрешает раннер по фактическому языку интерфейса перед шагом.
-      if (key.startsWith('text:')) return match;
+    return substituteVarsInString(value, (key) => {
       if (!Object.prototype.hasOwnProperty.call(vars, key)) {
         throw new UsageError(`в сценарии нет значения переменной {{${key}}} (задайте --var ${key}=…)`);
       }

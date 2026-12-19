@@ -177,3 +177,12 @@ export declare function resolveStepTexts(
   lang: string,
 ): ScenarioStep;
 export declare function stepHasTexts(step: ScenarioStep): boolean;
+/**
+ * Подстановка переменных `{{имя}}` в строку (без `{{text:<ключ>}}`); неизвестное
+ * имя (`resolveVar` вернул `undefined`) остаётся как есть. Общая для раннера и
+ * стенда (задача 5eea6e62).
+ */
+export declare function substituteVarsInString(
+  text: string,
+  resolveVar: (key: string) => string | undefined,
+): string;

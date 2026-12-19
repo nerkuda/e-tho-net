@@ -676,7 +676,7 @@ test('serverLogViolations: atOnly — ровно N совпадений в ок�
   );
 });
 
-test('resolveLogRuleVars: {{переменные}} в atOnly.step и pattern (задача 5eea6e62)', () => {
+test('resolveLogRuleVars: {{переменные}} во всех видах правил (задача 5eea6e62)', () => {
   const inWindow = '{"level":30,"time":1500,"url":"/api/v1/networks/abc-123/thoughts"}';
   const steps = [{ name: 'probe-abc-123', startedAtMs: 1000, endedAtMs: 2000 }];
   const raw = {
@@ -712,6 +712,25 @@ test('resolveLogRuleVars: {{переменные}} в atOnly.step и pattern (з
   assert.equal(raw.atOnly[0]?.step, 'probe-{{networkId}}');
   assert.equal(substituteProbeVars('probe-{{missing}}', vars), 'probe-{{missing}}');
   assert.equal(substituteProbeVars('{{text:apply}}', vars), '{{text:apply}}');
+  // Все четыре вида правил: переменные подставляются и в pattern (плюс step у
+  // atOnly) — иначе отключение подстановки в absent/present/atMost (мутация D,
+  // круг 3) осталось бы зелёным.
+  const allKinds = {
+    absent: ['"url":"/api/v1/networks/{{networkId}}/secret"'],
+    present: ['"networkId":"{{networkId}}"'],
+    atMost: [{ pattern: 'networks/{{networkId}}/thoughts/resolve', max: 2 }],
+    atOnly: raw.atOnly,
+  };
+  assert.deepEqual(resolveLogRuleVars(allKinds, vars), {
+    absent: ['"url":"/api/v1/networks/abc-123/secret"'],
+    present: ['"networkId":"abc-123"'],
+    atMost: [{ pattern: 'networks/abc-123/thoughts/resolve', max: 2 }],
+    atOnly: [
+      { pattern: '"url":"/api/v1/networks/abc-123/thoughts"', step: 'probe-abc-123', count: 1 },
+    ],
+  });
+  // Исходные правила не мутированы подстановкой.
+  assert.equal(allKinds.absent[0], '"url":"/api/v1/networks/{{networkId}}/secret"');
 });
 
 test('readReportStepWindows: нет report.json — ошибка', () => {
