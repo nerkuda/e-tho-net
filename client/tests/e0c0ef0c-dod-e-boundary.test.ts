@@ -1,0 +1,298 @@
+/**
+ * Границы GUI-сценариев DoD (е) ошибки e0c0ef0c, невоспроизводимые на стенде
+ * `ui-probe-stand` штатными средствами.
+ *
+ * - 78450c33 «Сервер обновляется (503) при en и zh» — стенд не переводит
+ *   сервер в обслуживание: прокси `--fail-seed-path` подменяет тело ответа
+ *   фиксированным `PROBE_INJECTED` без конверта `SERVER_UPDATING`. Здесь:
+ *   тексты обслуживания и `SERVER_UPDATING` в ru/en/zh, проброс конверта
+ *   `system.importEtnx` (детали `retry_after`/`target_version` не теряются,
+ *   русская диагностика `EtnError.message` в en/zh не показывается).
+ * - 94b7297a «Несовместимость версий при en и zh (регресс)» — GUI-прогон
+ *   `compat-outdated-*` проверяет ветку `client-outdated` на экране
+ *   подключения; `server-outdated`, `426` в середине сессии, `check-failed`
+ *   и блокирующий диалог требуют другого сервера или смены версии в сессии.
+ *   Здесь: причина, строка версий и отказ подключения в ru/en/zh без
+ *   кириллицы в en/zh, ключи причины диалога для всех `details.reason`.
+ * - 2490684d «Системное хранилище секретов недоступно при en и zh» — новый
+ *   профиль прогнан в `safe-storage-*`; ветка сохранённого профиля (сбой
+ *   расшифровки при доступном хранилище) штатно не воспроизводится. Общий
+ *   путь показа отказа подключения (`describeConnectFailure` → `errText`)
+ *   проверен здесь в ru/en/zh.
+ * - 9f5b748e «Первый запуск …» — сбой старта до окна остаётся в консоли
+ *   main (ОС-диалогов нет; это держит `guard-main-no-user-text`); ошибка main
+ *   до серверной резолюции (транспортный отказ) проверена здесь в ru/en/zh.
+ * - 8da9146a «Ошибки main вне импорта при en и zh» — отказы записи прогнаны
+ *   в `write-fail-*`, коды печати/архива/журнала — в `main-failure`; офлайн
+ *   загрузка фоновой картинки (`me.uploadWallpaper`) и её локализованный
+ *   текст в ru/en/zh проверены здесь (диагностика main — английская
+ *   `NOT_CONNECTED_NETWORK_ERROR_TEXT`, не пользовательский текст).
+ */
+
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, it } from 'node:test';
+
+import { EtnError, NOT_CONNECTED_NETWORK_ERROR_TEXT } from '@etn/shared';
+
+import type { CompatibilityResult } from '../src/main/compatibility.js';
+import type { IpcCallContext } from '../src/main/ipc/contract.js';
+import { createHandlers, type HandlerDeps } from '../src/main/ipc/handlers.js';
+import { serverUpdatingError } from '../src/main/server-maintenance.js';
+import {
+  compatibilityFactsText,
+  compatibilityReasonKey,
+  compatibilityReasonText,
+} from '../src/renderer/lib/compatibility-reason.js';
+import { describeConnectFailure } from '../src/renderer/lib/connect-failure.js';
+import { errText } from '../src/renderer/lib/dom.js';
+import { DEFAULT_LANG, setLang, t } from '../src/renderer/lib/i18n.js';
+import {
+  activeServerMaintenanceText,
+  serverMaintenanceText,
+} from '../src/renderer/lib/server-maintenance-text.js';
+import { wallpaperUploadError } from '../src/renderer/lib/wallpaper-errors.js';
+
+const CTX: IpcCallContext = { signal: new AbortController().signal };
+const LANGS = ['ru', 'en', 'zh'] as const;
+const CYRILLIC_RE = /[\u0400-\u04FF]/;
+const RELEASE_PAGE = 'https://github.com/nerkuda/e-tho-net/releases/tag/v0.17.4';
+
+afterEach(() => {
+  setLang(DEFAULT_LANG);
+});
+
+function assertLocalized(lang: (typeof LANGS)[number], text: string, label: string): void {
+  assert.ok(text.trim().length > 0, `${label}: пустой текст`);
+  if (lang !== 'ru') {
+    assert.equal(
+      CYRILLIC_RE.test(text),
+      false,
+      `${label} (${lang}): кириллица в пользовательском тексте: «${text}»`,
+    );
+  }
+}
+
+function makeHandlers(deps: Partial<HandlerDeps>): ReturnType<typeof createHandlers> {
+  return createHandlers({
+    getRest: () => null,
+    getCurrentNetworkId: () => null,
+    ...deps,
+  } as unknown as HandlerDeps);
+}
+
+async function call(
+  handlers: ReturnType<typeof createHandlers>,
+  method: string,
+  args: unknown[],
+): Promise<unknown> {
+  const handler = handlers.get(method);
+  assert.ok(handler !== undefined, `обработчик ${method} зарегистрирован`);
+  return await Promise.resolve(handler(args, CTX));
+}
+
+function verdict(overrides: Partial<CompatibilityResult>): CompatibilityResult {
+  return {
+    status: 'client-outdated',
+    banner: 'hidden',
+    blocking: true,
+    reason: 'client-outdated',
+    clientVersion: '0.17.3',
+    clientCompatibility: '>=0.17.0 <0.18.0',
+    serverVersion: '0.17.3',
+    serverCompatibility: '>=0.16.0 <0.17.0',
+    recommendedClientVersion: null,
+    downloadUrl: RELEASE_PAGE,
+    roleConfirmed: false,
+    is_admin: false,
+    serverReason: null,
+    ...overrides,
+  };
+}
+
+describe('граница 78450c33: обслуживание сервера и SERVER_UPDATING в ru/en/zh', () => {
+  it('serverMaintenanceText: срок и формулировка без срока переведены, en/zh без кириллицы', () => {
+    for (const lang of LANGS) {
+      assert.equal(setLang(lang), true);
+      const waiting = serverMaintenanceText({ active: true, retry_after: 30 });
+      assert.ok(waiting !== null, `${lang}: текст со сроком`);
+      assert.match(waiting, /30/, `${lang}: число секунд в тексте`);
+      assertLocalized(lang, waiting, 'serverMaintenanceText(waiting)');
+
+      const noRetry = activeServerMaintenanceText({ active: true });
+      assertLocalized(lang, noRetry, 'activeServerMaintenanceText(noRetry)');
+      assert.notEqual(noRetry, waiting, `${lang}: формулировки различаются`);
+
+      assert.equal(serverMaintenanceText({ active: false }), null);
+      assert.equal(serverMaintenanceText(null), null);
+    }
+  });
+
+  it('errText(SERVER_UPDATING): срок из details.retry_after, en/zh без кириллицы', () => {
+    const err = serverUpdatingError({ retry_after: 42.4, target_version: '0.18.0' });
+    for (const lang of LANGS) {
+      assert.equal(setLang(lang), true);
+      const text = errText(err);
+      assert.match(text, /43/, `${lang}: срок округлён вверх`);
+      assert.doesNotMatch(text, /недоступен|unavailable/i, `${lang}: не путает с недоступностью`);
+      assertLocalized(lang, text, 'errText(SERVER_UPDATING)');
+    }
+  });
+
+  it('system.importEtnx: конверт SERVER_UPDATING не переформатируется, диагностика main не видна', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-e0c0-import-'));
+    const file = path.join(dir, 'sample.etnx');
+    writeFileSync(file, Buffer.from('etnx'));
+    const handlers = makeHandlers({
+      getRest: () =>
+        ({
+          importEtnx: async () => {
+            throw serverUpdatingError({ retry_after: 42, target_version: '0.18.0' });
+          },
+        }) as never,
+    });
+    try {
+      await assert.rejects(
+        () => call(handlers, 'system.importEtnx', ['net-1', 'parent-1', file]),
+        (err: unknown) => {
+          assert.ok(err instanceof EtnError, 'EtnError проброшен целым');
+          assert.equal(err.code, 'SERVER_UPDATING');
+          assert.deepEqual(err.details, { retry_after: 42, target_version: '0.18.0' });
+          for (const lang of ['en', 'zh'] as const) {
+            assert.equal(setLang(lang), true);
+            const text = errText(err);
+            assert.match(text, /42/);
+            assertLocalized(lang, text, 'errText(importEtnx SERVER_UPDATING)');
+          }
+          return true;
+        },
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('граница 94b7297a: несовместимость версий вне ветки client-outdated', () => {
+  const clientOutdated = verdict({});
+  const serverOutdated = verdict({
+    status: 'server-outdated',
+    reason: 'server-outdated',
+    serverVersion: '0.16.0',
+  });
+  // Чужое значение `serverReason` (наследие/новый сервер) — общая формулировка.
+  const refused: CompatibilityResult = {
+    ...verdict({}),
+    serverReason: 'version-refused' as unknown as CompatibilityResult['serverReason'],
+  };
+  const reasons = [
+    clientOutdated,
+    verdict({ serverReason: 'version-missing' }),
+    verdict({ serverReason: 'version-invalid' }),
+    verdict({ serverReason: 'version-out-of-range' }),
+    refused,
+    serverOutdated,
+  ];
+
+  it('причина и строка версий переведены для всех статусов и reasons; en/zh без кириллицы', () => {
+    for (const lang of LANGS) {
+      assert.equal(setLang(lang), true);
+      for (const result of reasons) {
+        assertLocalized(lang, compatibilityReasonText(result), `reason(${result.status})`);
+        assertLocalized(lang, t(compatibilityReasonKey(result)), `reasonKey(${result.status})`);
+        const facts = compatibilityFactsText(result);
+        assert.match(facts, /0\.17\.3/, `${lang}: версия клиента`);
+        assert.match(
+          facts,
+          result.status === 'server-outdated' ? /0\.16\.0/ : /0\.17\.3/,
+          `${lang}: версия сервера`,
+        );
+        assert.match(facts, />=/, `${lang}: требуемый диапазон`);
+        assertLocalized(lang, facts, `facts(${result.status})`);
+      }
+      assertLocalized(lang, t('compatibility.dialog.title'), 'dialog.title');
+    }
+  });
+
+  it('server-outdated: диапазон в строке версий — встроенный диапазон клиента', () => {
+    for (const lang of LANGS) {
+      assert.equal(setLang(lang), true);
+      const facts = compatibilityFactsText(serverOutdated);
+      assert.match(facts, />=0\.17\.0 <0\.18\.0/, `${lang}: диапазон клиента, не сервера`);
+      assert.equal(facts.includes('>=0.16.0 <0.17.0'), false);
+      assertLocalized(lang, facts, 'facts(server-outdated)');
+    }
+  });
+
+  it('describeConnectFailure: отказ совместимости и check-failed в ru/en/zh без сырого текста main', () => {
+    const target = { baseUrl: 'http://127.0.0.1:9' };
+    const compatibilityError = new EtnError(
+      'CLIENT_VERSION_UNSUPPORTED',
+      'Клиент не подходит серверу — работа с этим сервером невозможна.',
+      { kind: 'client-compatibility', result: serverOutdated },
+    );
+    const transportError = new EtnError('INTERNAL', 'fetch failed: ECONNREFUSED', {
+      kind: 'connect-failed',
+      reason: 'refused',
+    });
+    for (const lang of LANGS) {
+      assert.equal(setLang(lang), true);
+      const refusal = describeConnectFailure(compatibilityError, target);
+      assert.ok(refusal.includes(target.baseUrl), `${lang}: адрес назван`);
+      assert.ok(refusal.includes(t('compatibility.reason.serverOutdated')), `${lang}: причина`);
+      assert.ok(refusal.includes('0.17.3'), `${lang}: версии`);
+      assertLocalized(lang, refusal, 'describeConnectFailure(compatibility)');
+
+      const unreachable = describeConnectFailure(transportError, target);
+      assert.ok(unreachable.includes(target.baseUrl), `${lang}: адрес назван`);
+      assert.ok(unreachable.includes(t('connect.reason.refused')), `${lang}: причина отказа`);
+      assert.doesNotMatch(unreachable, /ECONNREFUSED|fetch failed/, `${lang}: без сырой причины`);
+      assertLocalized(lang, unreachable, 'describeConnectFailure(connect-failed)');
+    }
+  });
+});
+
+describe('граница 2490684d: отказ подключения сохранённого профиля (safeStorage)', () => {
+  it('describeConnectFailure по конверту safe-storage-unavailable — локализован, без имени safeStorage', () => {
+    const envelope = {
+      code: 'INTERNAL',
+      message: 'secure storage (safeStorage) is unavailable',
+      details: { kind: 'safe-storage-unavailable' },
+    };
+    const target = { baseUrl: 'http://127.0.0.1:9' };
+    for (const lang of LANGS) {
+      assert.equal(setLang(lang), true);
+      const text = describeConnectFailure(envelope, target);
+      assert.ok(text.includes(target.baseUrl), `${lang}: адрес назван`);
+      assert.ok(text.includes(t('errors.safeStorageUnavailable')), `${lang}: причина локализована`);
+      assert.doesNotMatch(text, /safeStorage/, `${lang}: без технического имени safeStorage`);
+      assertLocalized(lang, text, 'describeConnectFailure(safe-storage)');
+    }
+  });
+});
+
+describe('граница 8da9146a: офлайн-загрузка фоновой картинки', () => {
+  it('me.uploadWallpaper без профиля/сети отказывает, текст в ru/en/zh локализован', async () => {
+    const handlers = makeHandlers({
+      getRest: () => null,
+      getProfile: () => null,
+      localDb: { getActiveProfile: () => null } as never,
+    });
+    let caught: unknown = null;
+    try {
+      await call(handlers, 'me.uploadWallpaper', [{ networkId: 'net-1' }]);
+    } catch (err) {
+      caught = err;
+    }
+    assert.ok(caught instanceof Error, 'отказ без сети — ошибка');
+    assert.equal(caught.message, NOT_CONNECTED_NETWORK_ERROR_TEXT);
+    for (const lang of LANGS) {
+      assert.equal(setLang(lang), true);
+      const text = wallpaperUploadError(caught);
+      assert.equal(text, t('errors.connectionLost'), `${lang}: словарный текст обрыва связи`);
+      assertLocalized(lang, text, 'wallpaperUploadError(offline)');
+    }
+  });
+});
