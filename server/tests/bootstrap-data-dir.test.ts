@@ -310,16 +310,22 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
     }
   });
 
-  it('свой маркер и _system.db-journal: журнал SQLite не считается чужим', () => {
+  it('свой маркер и _system.db-journal: горячий журнал SQLite не считается чужим', () => {
     const dataDir = tempDir('etn-mcp-boot-');
     try {
       bootstrapDataDir({ dataDir, env: {} });
       for (const name of [SYSTEM_DB_FILENAME, `${SYSTEM_DB_FILENAME}-wal`, `${SYSTEM_DB_FILENAME}-shm`]) {
         fs.rmSync(path.join(dataDir, name), { force: true });
       }
-      // Журнал отката остаётся при прерванной записи/параллельном запуске —
-      // это служебный файл нашей `_system.db`, а не чужое содержимое.
-      fs.writeFileSync(path.join(dataDir, `${SYSTEM_DB_FILENAME}-journal`), '');
+      // Журнал отката остаётся непустым (горячим) при прерванной записи или
+      // параллельном запуске — это служебный файл нашей `_system.db`, а не
+      // чужое содержимое.
+      const journalPath = path.join(dataDir, `${SYSTEM_DB_FILENAME}-journal`);
+      fs.writeFileSync(
+        journalPath,
+        Buffer.from('hot rollback journal: interrupted write leaves non-empty journal'),
+      );
+      assert.ok(fs.statSync(journalPath).size > 0, 'журнал цели непустой');
       const result = bootstrapDataDir({ dataDir, env: {} });
       assert.equal(result.source, 'created');
       assert.equal(authWorks(dataDir, result.apiKey), true);
