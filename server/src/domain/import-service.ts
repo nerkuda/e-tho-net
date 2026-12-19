@@ -22,10 +22,15 @@
  * `pinned_thoughts`, `saved_filters`, `thought_read_metrics`). UUIDs are
  * preserved on creation. Признаки HOME (`is_root`/`is_protected`) в строках
  * `thoughts[]` не едут: единственный их источник — поле манифеста
- * `home_thought_id` (задача 1013b281, 0.17.2). Если поле задано и HOME вошла
- * в применённый набор, импорт переносит вход на неё, снимая признаки с прежней
- * HOME целевой сети; манифест без поля (архив до 0.17.2) HOME целевой сети не
- * трогает.
+ * `home_thought_id` (задача 1013b281, 0.17.2). В сеансе ОСНОВЫ, если поле
+ * задано и HOME вошла в применённый набор, импорт переносит вход на неё, снимая
+ * признаки с прежней HOME целевой сети; манифест без поля (архив до 0.17.2)
+ * HOME целевой сети не трогает. В сеансе СЛОЯ признак HOME архива не
+ * применяется (инвариант «основа не меняется» — `restoreHomeThought` пишет
+ * физически во все слои): в `warnings` возвращается `home_thought_skipped` с
+ * адресом мысли HOME архива. Временная мера до ответа заказчика на Q1
+ * техпроекта `6d4161de`; вариант «применять в слое» потребует отдельной
+ * слой-осознанной реализации признаков HOME.
  *
  * The route layer (`routes/import.ts`, P4) wraps this in
  * `POST /import/commit` (idempotent) and `POST /import/preview`.
@@ -2158,6 +2163,7 @@ export function applyManifest(
       publication_order_skipped: 0,
       shelves_created: 0,
       shelves_updated: 0,
+      warnings: [],
       manifest_version: manifest.version,
     };
     const thoughtIdRemap = new Map<string, string>();
@@ -2434,17 +2440,35 @@ export function applyManifest(
     // сети не трогает — обратная совместимость.
     const manifestHomeId = manifest.home_thought_id ?? null;
     if (manifestHomeId !== null) {
-      const resolvedHomeId = thoughtIdRemap.get(manifestHomeId);
-      if (resolvedHomeId === undefined) {
+      if (!isBaseContext(ndb)) {
+        // Инвариант слоя (техпроект 6d4161de, ошибка 7dcc1396): в сеансе слоя
+        // признаки HOME не применяются — `restoreHomeThought` пишет их
+        // физически во все слои (включая основу), а основа в слое не меняется.
+        // Временная мера до ответа заказчика на Q1: вариант (а) — пропуск с
+        // предупреждением; вариант (б) «применять в слое» потребует отдельной
+        // слой-осознанной реализации признаков HOME.
+        summary.warnings.push({
+          code: 'home_thought_skipped',
+          entity_type: 'thought',
+          entity_id: manifestHomeId,
+        });
         logger.warn(
-          { home: manifestHomeId },
-          'import: HOME thought is not in the applied set — HOME flags left as is',
+          { home: manifestHomeId, layer: ndb.layerId },
+          'import: HOME thought skipped in layer session — HOME flags left as is',
         );
-      } else if (!restoreHomeThought(ndb, resolvedHomeId)) {
-        logger.warn(
-          { home: manifestHomeId, resolved: resolvedHomeId },
-          'import: HOME thought row is missing — HOME flags left as is',
-        );
+      } else {
+        const resolvedHomeId = thoughtIdRemap.get(manifestHomeId);
+        if (resolvedHomeId === undefined) {
+          logger.warn(
+            { home: manifestHomeId },
+            'import: HOME thought is not in the applied set — HOME flags left as is',
+          );
+        } else if (!restoreHomeThought(ndb, resolvedHomeId)) {
+          logger.warn(
+            { home: manifestHomeId, resolved: resolvedHomeId },
+            'import: HOME thought row is missing — HOME flags left as is',
+          );
+        }
       }
     }
 

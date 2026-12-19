@@ -34,6 +34,8 @@ import { createInMemoryNetworkDb, type NetworkDb } from '../src/db/network-db.js
 import { permanentCommentId } from '../src/db/comment-permanent-id.js';
 import { createComment, getComment, updateComment } from '../src/domain/comment-service.js';
 import { applyManifest } from '../src/domain/import-service.js';
+import { assignHomeThought } from '../src/domain/network-home-service.js';
+import { getHomeThoughtId } from '../src/domain/network-structure-service.js';
 import {
   createThought,
   deleteThought,
@@ -181,6 +183,18 @@ function physicalPermanent(
     .get(ownerId, layerId) as
     | { id: string; body_md: string; deleted: number; version: number; base_version: number }
     | undefined;
+}
+
+/** Флаги HOME физической строки основы (проверка неизменности признаков). */
+function baseHomeFlags(
+  ndb: NetworkDb,
+  thoughtId: string,
+): { is_root: number; is_protected: number } | undefined {
+  return ndb
+    .prepare(
+      'SELECT is_root, is_protected FROM thoughts WHERE id = ? AND layer_id = ? AND deleted = 0',
+    )
+    .get(thoughtId, BASE_LAYER_ID) as { is_root: number; is_protected: number } | undefined;
 }
 
 describe(
@@ -726,6 +740,95 @@ describe(
           .prepare('SELECT id, synonym_norm, deleted FROM thought_synonyms WHERE layer_id = ? ORDER BY id')
           .all(LAYER_A);
         assert.deepEqual(layerSynAfter, layerSynBefore, 'синонимы слоя не тронуты импортом в основу');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('сессия слоя: home_thought_id архива не применяется — основа не меняется, предупреждение home_thought_skipped', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertLayerA(ndb);
+        const previousHome = createThought(ndb, { title: 'Прежняя HOME сети' }, USER);
+        assignHomeThought(ndb, previousHome.id);
+        const archiveHome = createThought(ndb, { title: 'HOME архива' }, USER);
+        const archiveHomeDto = getThought(ndb, archiveHome.id);
+        assert.ok(archiveHomeDto !== null);
+        assert.equal(getHomeThoughtId(ndb), previousHome.id);
+        const before = baseSnapshot(ndb);
+
+        const manifest = minimalManifest({
+          thoughts: [{ ...archiveHomeDto, synonyms: [] }],
+          home_thought_id: archiveHome.id,
+        });
+
+        ndb.useLayer(LAYER_A);
+        const result = applyManifest(
+          ndb,
+          manifest,
+          new Map(),
+          { actorUserId: USER, parentThoughtId: previousHome.id },
+          log,
+        );
+
+        // Инвариант слоя: импорт в сеансе слоя не меняет основу — ни строк,
+        // ни признаков HOME (до любого ответа Q1 техпроекта 6d4161de).
+        assert.equal(baseSnapshot(ndb), before, 'снимок основы до и после совпадает');
+        assert.deepEqual(
+          baseHomeFlags(ndb, previousHome.id),
+          { is_root: 1, is_protected: 1 },
+          'прежняя HOME основа осталась HOME',
+        );
+        assert.deepEqual(
+          baseHomeFlags(ndb, archiveHome.id),
+          { is_root: 0, is_protected: 0 },
+          'мысль HOME архива не получила признаки в основе',
+        );
+        assert.equal(getHomeThoughtId(ndb), previousHome.id, 'в чтении слоя HOME прежняя');
+        assert.deepEqual(
+          (result.warnings ?? []).filter((w) => w.code === 'home_thought_skipped'),
+          [{ code: 'home_thought_skipped', entity_type: 'thought', entity_id: archiveHome.id }],
+          'предупреждение адресует мысль HOME архива',
+        );
+
+        ndb.useLayer(BASE_LAYER_ID);
+        assert.equal(getHomeThoughtId(ndb), previousHome.id, 'в чтении основы HOME прежняя');
+        assert.deepEqual(baseHomeFlags(ndb, archiveHome.id), { is_root: 0, is_protected: 0 });
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('сессия основы: home_thought_id архива по-прежнему применяется (предупреждения нет)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertLayerA(ndb);
+        const previousHome = createThought(ndb, { title: 'Прежняя HOME сети' }, USER);
+        assignHomeThought(ndb, previousHome.id);
+        const archiveHome = createThought(ndb, { title: 'HOME архива' }, USER);
+        const archiveHomeDto = getThought(ndb, archiveHome.id);
+        assert.ok(archiveHomeDto !== null);
+
+        const manifest = minimalManifest({
+          thoughts: [{ ...archiveHomeDto, synonyms: [] }],
+          home_thought_id: archiveHome.id,
+        });
+        const result = applyManifest(
+          ndb,
+          manifest,
+          new Map(),
+          { actorUserId: USER, parentThoughtId: previousHome.id },
+          log,
+        );
+
+        assert.deepEqual(baseHomeFlags(ndb, archiveHome.id), { is_root: 1, is_protected: 1 });
+        assert.deepEqual(baseHomeFlags(ndb, previousHome.id), { is_root: 0, is_protected: 0 });
+        assert.equal(getHomeThoughtId(ndb), archiveHome.id);
+        assert.deepEqual(
+          (result.warnings ?? []).filter((w) => w.code === 'home_thought_skipped'),
+          [],
+          'в основе предупреждения о пропуске нет',
+        );
       } finally {
         ndb.close();
       }

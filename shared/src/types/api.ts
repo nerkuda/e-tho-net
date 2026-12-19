@@ -241,6 +241,38 @@ export interface ImportRequest {
 }
 
 /**
+ * Вид сущности-адресата машинного предупреждения импорта `.etnx` (требование
+ * `6679e3d3-833c-454f-b93c-8dda13c41c98`).
+ */
+export type ImportWarningEntityType =
+  | 'thought'
+  | 'link'
+  | 'thought_type'
+  | 'link_type'
+  | 'property'
+  | 'type_property'
+  | 'publication'
+  | 'shelf'
+  | 'attachment'
+  | 'comment';
+
+/**
+ * Машинное предупреждение импорта `.etnx` (требование `6679e3d3`): без
+ * пользовательского текста — стабильный `code`, адрес сущности и машинные
+ * `details`; текст формирует клиент по словарю локалей.
+ */
+export interface ImportWarning {
+  /** Стабильный машинный код предупреждения. */
+  code: string;
+  /** Вид сущности-адресата; необязателен для общих предупреждений. */
+  entity_type?: ImportWarningEntityType;
+  /** id сущности-адресата. */
+  entity_id?: string;
+  /** Машинные подробности (без свободного текста). */
+  details?: Record<string, unknown>;
+}
+
+/**
  * Per-entity counters returned by the import endpoint (phase P, P3).
  * Surfaces the effect of the dedup policy without forcing the caller to
  * diff the resulting graph.
@@ -338,6 +370,15 @@ export interface ImportSummary {
    * `VALIDATION_ERROR` с `details.publication_order`.
    */
   publication_order_skipped?: number;
+  /**
+   * Машинные предупреждения импорта (требование `6679e3d3-833c-454f-b93c-8dda13c41c98`):
+   * всегда массив, пустой — предупреждений нет. Предупреждение адресует
+   * сущность машинно (`code`, `entity_type`, `entity_id`, `details`) без
+   * пользовательского текста. Например, `home_thought_skipped` в сеансе слоя:
+   * признак HOME архива не применяется — инвариант «основа не меняется»
+   * (техпроект `6d4161de-1751-4a9a-992d-4042c55c07e1`, ошибка 7dcc1396).
+   */
+  warnings: ImportWarning[];
   /** Manifest version echoed back for the caller to log. */
   manifest_version: string;
 }
