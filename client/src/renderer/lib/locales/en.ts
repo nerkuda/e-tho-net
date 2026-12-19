@@ -4115,14 +4115,14 @@ export const en = {
   // -- lockGuard ---------------------------------------------------------
   'lockGuard.notSucceededPostavitZahvat': 'Failed to set the lock: %1',
   'lockGuard.redaktiruetFieldsZablokirovany': '%2 is editing %1 — fields are locked.',
-  'lockGuard.etuThought': 'This thought',
-  'lockGuard.etuLink': 'This link',
-  'lockGuard.etotTypeThought': 'This thought type',
-  'lockGuard.etotTypeLink': 'This link type',
-  'lockGuard.thisProperty': 'This property',
-  'lockGuard.etoVlozhenie': 'This attachment',
-  'lockGuard.etotKommentariy': 'This comment',
-  'lockGuard.obekt': 'Object',
+  'lockGuard.etuThought': 'this thought',
+  'lockGuard.etuLink': 'this link',
+  'lockGuard.etotTypeThought': 'this thought type',
+  'lockGuard.etotTypeLink': 'this link type',
+  'lockGuard.thisProperty': 'this property',
+  'lockGuard.etoVlozhenie': 'this attachment',
+  'lockGuard.etotKommentariy': 'this comment',
+  'lockGuard.obekt': 'object',
 
   // -- metadata ----------------------------------------------------------
   'metadata.avtorCreate': 'Created by',

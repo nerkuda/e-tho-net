@@ -131,7 +131,47 @@ describe('lock-guard: сообщение о захвате называет ви
   });
 });
 
-describe('lock-guard: сообщение о захвате называет вид сущности (комментарий) и порядок слов en/zh', () => {
+describe('lock-guard: сообщение о захвате — вид сущности и порядок слов во всех языках', () => {
+  const ENTITY_TYPES = [
+    'thought',
+    'link',
+    'thought_type',
+    'link_type',
+    'property',
+    'attachment',
+    'comment',
+  ] as const;
+
+  const EXPECTED: Record<'ru' | 'en' | 'zh', Record<(typeof ENTITY_TYPES)[number], string>> = {
+    ru: {
+      thought: 'Эту мысль редактирует user-1 — поля заблокированы.',
+      link: 'Эту связь редактирует user-1 — поля заблокированы.',
+      thought_type: 'Этот тип мысли редактирует user-1 — поля заблокированы.',
+      link_type: 'Этот тип связи редактирует user-1 — поля заблокированы.',
+      property: 'Это свойство редактирует user-1 — поля заблокированы.',
+      attachment: 'Это вложение редактирует user-1 — поля заблокированы.',
+      comment: 'Этот комментарий редактирует user-1 — поля заблокированы.',
+    },
+    en: {
+      thought: 'user-1 is editing this thought — fields are locked.',
+      link: 'user-1 is editing this link — fields are locked.',
+      thought_type: 'user-1 is editing this thought type — fields are locked.',
+      link_type: 'user-1 is editing this link type — fields are locked.',
+      property: 'user-1 is editing this property — fields are locked.',
+      attachment: 'user-1 is editing this attachment — fields are locked.',
+      comment: 'user-1 is editing this comment — fields are locked.',
+    },
+    zh: {
+      thought: 'user-1 正在编辑 此想法 —— 字段已锁定。',
+      link: 'user-1 正在编辑 此链接 —— 字段已锁定。',
+      thought_type: 'user-1 正在编辑 此想法类型 —— 字段已锁定。',
+      link_type: 'user-1 正在编辑 此链接类型 —— 字段已锁定。',
+      property: 'user-1 正在编辑 此属性 —— 字段已锁定。',
+      attachment: 'user-1 正在编辑 此附件 —— 字段已锁定。',
+      comment: 'user-1 正在编辑 此评论 —— 字段已锁定。',
+    },
+  };
+
   function holderOf(entityType: string) {
     return {
       id: `lock-${entityType}`,
@@ -153,32 +193,41 @@ describe('lock-guard: сообщение о захвате называет ви
     }
   }
 
-  it('LOCKED на комментарии (ru): подпись «Этот комментарий», а не «Объект»', () => {
-    withLang('ru', () => {
-      const message = blockedByLockMessage('comment', holderOf('comment'));
-      assert.equal(message, 'Этот комментарий редактирует user-1 — поля заблокированы.');
+  for (const lang of ['ru', 'en', 'zh'] as const) {
+    it(`${lang}: полные строки для всех видов сущностей`, () => {
+      withLang(lang, () => {
+        for (const entityType of ENTITY_TYPES) {
+          const message = blockedByLockMessage(entityType, holderOf(entityType));
+          assert.equal(message, EXPECTED[lang][entityType], `${lang}/${entityType}: ${message}`);
+        }
+      });
     });
-  });
+  }
 
-  it('LOCKED на комментарии (en): держатель — субъект, сущность — объект', () => {
+  it('en: держатель — в начале, после «is editing» подпись вида — со строчной буквы', () => {
     withLang('en', () => {
-      const message = blockedByLockMessage('comment', holderOf('comment'));
-      assert.equal(message, 'user-1 is editing This comment — fields are locked.');
-      assert.ok(
-        message.indexOf('user-1') < message.indexOf('This comment'),
-        `держатель должен стоять раньше подписи сущности: ${message}`,
-      );
+      for (const entityType of ENTITY_TYPES) {
+        const message = blockedByLockMessage(entityType, holderOf(entityType));
+        assert.ok(
+          message.startsWith('user-1 is editing '),
+          `держатель — субъект в начале сообщения: ${message}`,
+        );
+        const entityPart = message.slice('user-1 is editing '.length);
+        assert.match(entityPart, /^[a-z]/, `подпись вида — со строчной буквы: ${message}`);
+      }
     });
   });
 
-  it('LOCKED на комментарии (zh): держатель — субъект, сущность — объект', () => {
+  it('неизвестный вид: общая подпись (ru/zh прежние, en — со строчной буквы)', () => {
+    const message = (): string => blockedByLockMessage('unknown-kind', holderOf('unknown-kind'));
+    withLang('ru', () => {
+      assert.equal(message(), 'Объект редактирует user-1 — поля заблокированы.');
+    });
+    withLang('en', () => {
+      assert.equal(message(), 'user-1 is editing object — fields are locked.');
+    });
     withLang('zh', () => {
-      const message = blockedByLockMessage('comment', holderOf('comment'));
-      assert.equal(message, 'user-1 正在编辑 此评论 —— 字段已锁定。');
-      assert.ok(
-        message.indexOf('user-1') < message.indexOf('此评论'),
-        `держатель должен стоять раньше подписи сущности: ${message}`,
-      );
+      assert.equal(message(), 'user-1 正在编辑 对象 —— 字段已锁定。');
     });
   });
 });
