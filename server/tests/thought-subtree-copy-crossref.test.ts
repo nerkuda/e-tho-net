@@ -353,5 +353,110 @@ describe(
         w.cleanup();
       }
     });
+
+    it('одиночное cross_network_ref: JSON-строка массива из одного адреса сворачивается в строку', () => {
+      const w = makeWorld();
+      try {
+        const srcId = createThought(w.src, { title: 'JSON один адрес' }, ACTOR).id;
+        seedCrossRef(w.src, srcId, CROSS_KEY, [w.address]);
+        const summary = copySubtree({
+          ...makeParams(w, 'create_always'),
+          root_thought_ids: [srcId],
+          crossNetworkAccess: crossCtx(w),
+        });
+        assert.deepEqual(warningsOf(summary), []);
+        const newId = summary.thought_id_map[srcId]!;
+        const values = getPropertyValues(w.dst, 'thought', newId);
+        const cross = values.find((v) => v.property_name === CROSS_KEY);
+        assert.ok(cross, 'JSON из одного адреса перенесён');
+        const stored = cross!.value as CrossNetworkRefValue[];
+        assert.equal(stored.length, 1);
+        assert.equal(stored[0]!.thought_id, w.foreignThoughtId);
+      } finally {
+        w.cleanup();
+      }
+    });
+
+    it('JSON-массив с невалидным адресом остаётся как есть: предупреждение, прочие свойства перенесены', () => {
+      const w = makeWorld();
+      try {
+        const srcId = createThought(w.src, { title: 'JSON с невалидным адресом' }, ACTOR).id;
+        setPropertyValue(w.src, 'thought', srcId, PLAIN_KEY, 'обычное', ACTOR);
+        seedCrossRef(w.src, srcId, MULTI_CROSS_KEY, [w.address, 'n:not-a-uuid#nope']);
+        const summary = copySubtree({
+          ...makeParams(w, 'create_always'),
+          root_thought_ids: [srcId],
+          crossNetworkAccess: crossCtx(w),
+        });
+        const warnings = warningsOf(summary);
+        assert.equal(warnings.length, 1, 'одно предупреждение о непереносимом свойстве');
+        assert.equal(warnings[0]!.code, 'PROPERTY_NOT_COPIED');
+        assert.deepEqual(warnings[0]!.properties, [MULTI_CROSS_KEY]);
+        const newId = summary.thought_id_map[srcId]!;
+        const values = getPropertyValues(w.dst, 'thought', newId);
+        assert.equal(
+          values.find((v) => v.property_name === PLAIN_KEY)?.value,
+          'обычное',
+          'прочие свойства перенесены',
+        );
+        assert.equal(
+          values.some((v) => v.property_name === MULTI_CROSS_KEY),
+          false,
+          'невалидный JSON-массив не записан',
+        );
+      } finally {
+        w.cleanup();
+      }
+    });
+
+    it('C6: text-свойство с буквальным JSON-массивом из одного адреса копируется как есть', () => {
+      const w = makeWorld();
+      try {
+        const srcId = createThought(w.src, { title: 'Текст с JSON одного адреса' }, ACTOR).id;
+        const oneAddress = JSON.stringify([w.address]);
+        setPropertyValue(w.src, 'thought', srcId, PLAIN_KEY, oneAddress, ACTOR);
+        const summary = copySubtree({
+          ...makeParams(w, 'create_always'),
+          root_thought_ids: [srcId],
+          crossNetworkAccess: crossCtx(w),
+        });
+        assert.deepEqual(warningsOf(summary), [], 'текстовое значение не теряется и не предупреждает');
+        const newId = summary.thought_id_map[srcId]!;
+        const values = getPropertyValues(w.dst, 'thought', newId);
+        assert.equal(
+          values.find((v) => v.property_name === PLAIN_KEY)?.value,
+          oneAddress,
+          'JSON-массив из одного адреса в text-свойстве не разворачивается',
+        );
+      } finally {
+        w.cleanup();
+      }
+    });
+
+    it('C7: text-свойство с буквальным JSON-массивом из двух адресов копируется как есть', () => {
+      const w = makeWorld();
+      try {
+        seedProperty(w.src, 'jsontext', 'text');
+        seedProperty(w.dst, 'jsontext', 'text');
+        const srcId = createThought(w.src, { title: 'Текст с JSON двух адресов' }, ACTOR).id;
+        const twoAddresses = JSON.stringify([w.address, w.address2]);
+        setPropertyValue(w.src, 'thought', srcId, 'jsontext', twoAddresses, ACTOR);
+        const summary = copySubtree({
+          ...makeParams(w, 'create_always'),
+          root_thought_ids: [srcId],
+          crossNetworkAccess: crossCtx(w),
+        });
+        assert.deepEqual(warningsOf(summary), [], 'текстовое значение не теряется и не предупреждает');
+        const newId = summary.thought_id_map[srcId]!;
+        const values = getPropertyValues(w.dst, 'thought', newId);
+        assert.equal(
+          values.find((v) => v.property_name === 'jsontext')?.value,
+          twoAddresses,
+          'JSON-массив из двух адресов в text-свойстве не отвергается и не теряется',
+        );
+      } finally {
+        w.cleanup();
+      }
+    });
   },
 );

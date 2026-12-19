@@ -388,7 +388,24 @@ describe(
   },
 );
 
-describe('copyBatchNeedsMainThread (ошибка 24d1293a)', () => {
+describe(
+  'copyBatchNeedsMainThread (ошибка 24d1293a)',
+  nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
+  () => {
+  let tmpDir: string;
+  let ndb: NetworkDb;
+
+  beforeEach(() => {
+    closeAll();
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-copy-pred-'));
+    ndb = openNetworkDb(tmpDir, randomUUID());
+  });
+
+  afterEach(() => {
+    closeAll();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
   const copyInput = (properties: Record<string, unknown>): ThoughtCopyInput =>
     ({
       source_network_id: randomUUID(),
@@ -403,14 +420,24 @@ describe('copyBatchNeedsMainThread (ошибка 24d1293a)', () => {
       links: [],
     }) as ThoughtCopyInput;
 
-  it('распознаёт адрес-строку, адрес в массиве и клиентскую DTO-форму', () => {
+  it('распознаёт адрес-строку, адрес в массиве, клиентскую DTO-форму и JSON-строку свойства cross_network_ref', () => {
+    createNetworkProperty(ndb, { name: 'кросс-ссылка', value_type: 'cross_network_ref' }, ACTOR);
+    createNetworkProperty(
+      ndb,
+      { name: 'кросс-ссылки', value_type: 'cross_network_ref', config: { multiple: true } },
+      ACTOR,
+    );
     const netId = randomUUID();
     const thoughtId = randomUUID();
     const address = `n:${netId}#${thoughtId}`;
-    assert.equal(copyBatchNeedsMainThread(copyInput({ другое: address })), true);
-    assert.equal(copyBatchNeedsMainThread(copyInput({ другое: ['x', address] })), true);
+    assert.equal(copyBatchNeedsMainThread(ndb, copyInput({ 'кросс-ссылка': address })), true);
+    assert.equal(
+      copyBatchNeedsMainThread(ndb, copyInput({ 'кросс-ссылки': ['x', address] })),
+      true,
+    );
     assert.equal(
       copyBatchNeedsMainThread(
+        ndb,
         copyInput({
           'кросс-ссылка': [
             {
@@ -428,6 +455,7 @@ describe('copyBatchNeedsMainThread (ошибка 24d1293a)', () => {
     );
     assert.equal(
       copyBatchNeedsMainThread(
+        ndb,
         copyInput({
           'кросс-ссылки': JSON.stringify([address, `n:${netId}#${randomUUID()}`]),
         }),
@@ -437,12 +465,30 @@ describe('copyBatchNeedsMainThread (ошибка 24d1293a)', () => {
     );
   });
 
-  it('обычные значения и безсетевые массивы строк остаются в пуле', () => {
-    assert.equal(copyBatchNeedsMainThread(copyInput({ обычное: 'текст' })), false);
-    assert.equal(copyBatchNeedsMainThread(copyInput({ список: ['a', 'b'] })), false);
-    assert.equal(copyBatchNeedsMainThread(copyInput({ число: 5 })), false);
+  it('обычные значения и текст, похожий на JSON, остаются в пуле (то же правило вида)', () => {
+    createNetworkProperty(ndb, { name: 'обычное', value_type: 'text' }, ACTOR);
+    const address = `n:${randomUUID()}#${randomUUID()}`;
+    assert.equal(copyBatchNeedsMainThread(ndb, copyInput({ обычное: 'текст' })), false);
+    assert.equal(copyBatchNeedsMainThread(ndb, copyInput({ список: ['a', 'b'] })), false);
+    assert.equal(copyBatchNeedsMainThread(ndb, copyInput({ число: 5 })), false);
+    assert.equal(
+      copyBatchNeedsMainThread(ndb, copyInput({ обычное: JSON.stringify([address]) })),
+      false,
+      'текстовое свойство с JSON-массивом адресов не разворачивается и остаётся в пуле',
+    );
+    assert.equal(
+      copyBatchNeedsMainThread(ndb, copyInput({ неизвестное: JSON.stringify([address]) })),
+      false,
+      'свойства нет в реестре-получателе — JSON-строка не разворачивается',
+    );
+    assert.equal(
+      copyBatchNeedsMainThread(ndb, copyInput({ обычное: address })),
+      true,
+      'голый адрес-строка распознаётся широко по форме — безопасная сторона ошибки',
+    );
   });
-});
+  },
+);
 
 /** Тип опций фасада — чтобы тест ловил изменение контракта (не только рантайм). */
 export type { ThoughtsWriteOptions };

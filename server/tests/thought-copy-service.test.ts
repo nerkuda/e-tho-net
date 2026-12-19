@@ -50,6 +50,7 @@ import { createThought } from '../src/domain/thought-service.js';
 import {
   copyThoughtsBatch,
   makeCopyFileCopier,
+  normaliseCopyPropertyValue,
   type CopyBatchOptions,
 } from '../src/domain/thought-copy-service.js';
 
@@ -806,3 +807,74 @@ describe(
     });
   },
 );
+
+// ---------------------------------------------------------------------------
+// Границы разворачивания JSON-строки (ошибка 24d1293a, круг 2)
+// ---------------------------------------------------------------------------
+
+describe('normaliseCopyPropertyValue — только для свойства-получателя cross_network_ref', () => {
+  const netId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const thoughtA = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const thoughtB = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const addressA = formatCrossNetworkAddress(netId, thoughtA);
+  const addressB = formatCrossNetworkAddress(netId, thoughtB);
+  const dto = (thoughtId: string): CrossNetworkRefValue => ({
+    network_id: netId,
+    thought_id: thoughtId,
+    title_snapshot: 'Цель',
+    unresolved: false,
+    resolved_at: null,
+  });
+
+  it('cross_network_ref: JSON-массив адресов разворачивается, один адрес — строкой', () => {
+    assert.equal(normaliseCopyPropertyValue(addressA, 'cross_network_ref'), addressA);
+    assert.deepEqual(
+      normaliseCopyPropertyValue(JSON.stringify([addressA, addressB]), 'cross_network_ref'),
+      [addressA, addressB],
+    );
+    assert.equal(
+      normaliseCopyPropertyValue(JSON.stringify([addressA]), 'cross_network_ref'),
+      addressA,
+      'один адрес сворачивается в строку: массив у одиночного свойства запись отвергает',
+    );
+    assert.equal(
+      normaliseCopyPropertyValue([dto(thoughtA)] as never, 'cross_network_ref'),
+      addressA,
+    );
+    assert.deepEqual(
+      normaliseCopyPropertyValue([dto(thoughtA), dto(thoughtB)] as never, 'cross_network_ref'),
+      [addressA, addressB],
+    );
+  });
+
+  it('cross_network_ref: JSON не-массива, с невалидным адресом и текст без адресов — как есть', () => {
+    const withInvalid = JSON.stringify([addressA, 'n:not-a-uuid#nope']);
+    for (const raw of [
+      JSON.stringify({ x: 1 }),
+      withInvalid,
+      '["hello","world"]',
+      '[]',
+      '[broken',
+    ]) {
+      assert.equal(normaliseCopyPropertyValue(raw, 'cross_network_ref'), raw);
+    }
+  });
+
+  it('прочие виды (text и нет свойства): значение не меняется, в т.ч. буквальный JSON-массив адресов', () => {
+    const oneAddress = JSON.stringify([addressA]);
+    const twoAddresses = JSON.stringify([addressA, addressB]);
+    for (const value of [
+      oneAddress,
+      twoAddresses,
+      addressA,
+      JSON.stringify({ x: 1 }),
+      '["hello","world"]',
+    ]) {
+      assert.equal(normaliseCopyPropertyValue(value, 'text'), value);
+      assert.equal(normaliseCopyPropertyValue(value, null), value);
+      assert.equal(normaliseCopyPropertyValue(value, undefined), value);
+    }
+    const dtoList = [dto(thoughtA), dto(thoughtB)] as never;
+    assert.deepEqual(normaliseCopyPropertyValue(dtoList, 'text'), dtoList);
+  });
+});

@@ -33,6 +33,7 @@ import {
   isCrossNetworkAddress,
   type Link,
   type LinkStyle,
+  type PropertyValueType,
   type PropertyValueValue,
   type Thought,
   type ThoughtCopyAttachment,
@@ -50,7 +51,7 @@ import { createComment } from './comment-service.js';
 import type { CrossNetworkAccessContext } from './cross-network-ref-service.js';
 import { createLink } from './link-service.js';
 import { resolveLinkTypeIdByName } from './link-type-service.js';
-import { setPropertyValue } from './property-service.js';
+import { getNetworkPropertyByName, setPropertyValue } from './property-service.js';
 import { resolveThoughtTypeIdByName } from './thought-type-service.js';
 import { createThought, getThoughtOrThrow } from './thought-service.js';
 
@@ -147,6 +148,11 @@ function expandCrossNetworkAddressList(value: string): PropertyValueValue {
 /**
  * Значение свойства из снапшота копирования → форма для записи.
  *
+ * Нормализация применяется ТОЛЬКО к свойству-получателю вида
+ * `cross_network_ref`: у остальных видов значение копируется как есть (обычное
+ * `text`-свойство с буквальным JSON-массивом адресов не должно менять
+ * представление или терять значение — ошибка 24d1293a, круг 2).
+ *
  * Клиентский снапшот несёт значение `cross_network_ref` в DTO-форме
  * `CrossNetworkRefValue[]` (как его отдаёт чтение свойств), а серверный снапшот
  * `copySubtree` — сырой `value_text`: строку адреса или JSON-массив адресов
@@ -158,7 +164,11 @@ function expandCrossNetworkAddressList(value: string): PropertyValueValue {
  * адресов разворачивается в массив (один адрес — строкой: массив у одиночного
  * свойства запись отвергает); прочие значения возвращаются как есть.
  */
-export function normaliseCopyPropertyValue(value: PropertyValueValue): PropertyValueValue {
+export function normaliseCopyPropertyValue(
+  value: PropertyValueValue,
+  valueType: PropertyValueType | null | undefined,
+): PropertyValueValue {
+  if (valueType !== 'cross_network_ref') return value;
   if (typeof value === 'string') return expandCrossNetworkAddressList(value);
   if (!Array.isArray(value) || value.length === 0) return value;
   const addresses: string[] = [];
@@ -197,12 +207,13 @@ function resolveProperties(
   const missed: string[] = [];
   for (const [key, value] of Object.entries(raw)) {
     try {
+      const targetType = getNetworkPropertyByName(ndb, key)?.value_type ?? null;
       setPropertyValue(
         ndb,
         'thought',
         thoughtId,
         key,
-        normaliseCopyPropertyValue(value),
+        normaliseCopyPropertyValue(value, targetType),
         actorUserId,
         crossNetworkAccess,
       );

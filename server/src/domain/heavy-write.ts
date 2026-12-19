@@ -332,7 +332,7 @@ export async function runThoughtsCopy(
     sourceAttachmentsDir: options.sourceAttachmentsDir ?? null,
   };
   const task: WriteTask = { context: taskContext(ndb), op: 'write.thought.copy', payload };
-  const poolable = options.poolable ?? !copyBatchNeedsMainThread(input);
+  const poolable = options.poolable ?? !copyBatchNeedsMainThread(ndb, input);
   const outcome = (await runWriteTaskWithInvalidation(ndb, task, {
     poolable,
     sync: () => composeThoughtCopyOutcome(ndb, payload, options.crossNetworkAccess),

@@ -60,7 +60,11 @@ import { listComments } from './comment-service.js';
 import type { CrossNetworkAccessContext } from './cross-network-ref-service.js';
 import { traverse } from './graph-traversal.js';
 import { createLink, findLinksBetween } from './link-service.js';
-import { getPropertyValues, setPropertyValue } from './property-service.js';
+import {
+  getNetworkPropertyByName,
+  getPropertyValues,
+  setPropertyValue,
+} from './property-service.js';
 import { findDuplicates } from './search-service.js';
 import { getThought } from './thought-service.js';
 import {
@@ -789,12 +793,13 @@ function fillReusedThoughts(
     for (const [key, value] of Object.entries(plan.properties)) {
       if (existingKeys.has(key)) continue;
       try {
+        const targetType = getNetworkPropertyByName(target, key)?.value_type ?? null;
         setPropertyValue(
           target,
           'thought',
           plan.target_id,
           key,
-          normaliseCopyPropertyValue(value),
+          normaliseCopyPropertyValue(value, targetType),
           actorUserId,
           crossNetworkAccess,
         );

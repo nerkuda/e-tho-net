@@ -110,9 +110,12 @@ describe('сторож: рутина — в статусбар, сбой и от
 
   it('неперенесённые свойства при вставке — warning-тост', () => {
     const source = read('canvas/clipboard.ts');
+    // Пробелы/переносы строк внутри связки не меняют семантику: шаблон
+    // сверяет существо связки (сбор ключей → непустой список → notice с
+    // уровнем 'warning'), а не форматирование.
     assert.match(
       source,
-      /const notCopied = copyWarningPropertyKeys\(result\.warnings\);\s*if \(notCopied\.length > 0\) \{\s*notice\(\s*t\('clipboard\.propertiesNotCopied',\s*\[notCopied\.join\(', '\)\]\),\s*'warning',?\s*\)/,
+      /const\s+notCopied\s*=\s*copyWarningPropertyKeys\(\s*result\.warnings\s*\)\s*;[\s\S]*?if\s*\(\s*notCopied\.length\s*>\s*0\s*\)\s*\{[^}]*?notice\(\s*t\(\s*'clipboard\.propertiesNotCopied'\s*,\s*\[\s*notCopied\.join\(\s*', '\s*\)\s*\]\s*\)\s*,\s*'warning'\s*,?\s*\)/,
       'потеря значений свойств не должна быть молчаливой — тост с перечнем свойств',
     );
   });

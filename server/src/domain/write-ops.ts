@@ -32,6 +32,7 @@ import {
   EtnError,
   isCrossNetworkAddress,
   type McpThoughtWriteParams,
+  type PropertyValueType,
   type PropertyValueValue,
   type Thought,
   type ThoughtBatchFailure,
@@ -56,6 +57,7 @@ import {
 import { getComment, listComments } from './comment-service.js';
 import type { CrossNetworkAccessContext } from './cross-network-ref-service.js';
 import { createLink, deleteLink, findLinksBetween, getLink } from './link-service.js';
+import { getNetworkPropertyByName } from './property-service.js';
 import {
   applyBulkThoughtOp,
   BULK_THOUGHT_OPS,
@@ -637,15 +639,22 @@ export function thoughtsBatchNeedsMainThread(input: McpThoughtWriteParams): bool
  * Несёт ли снапшот копирования кросс-сетевые адреса значений свойств
  * (`n:<network>#<thought>`), в т.ч. в клиентской DTO-форме
  * `CrossNetworkRefValue[]` и в JSON-строке массива адресов серверного
- * снапшота (обе приводятся к адресам {@link normaliseCopyPropertyValue}). Тот же барьер, что у
+ * снапшота: к свойству-получателю применяется то же правило нормализации, что
+ * и при записи ({@link normaliseCopyPropertyValue} — только для вида
+ * `cross_network_ref`, по реестру целевой сети `ndb`). Тот же барьер, что у
  * {@link thoughtsBatchNeedsMainThread}: резолв цели открывает чужую сеть, чего
  * воркер write-пула делать не умеет (ADR ca3a9218). Таким задачам — только
  * синхронный путь главного потока с `CrossNetworkAccessContext` (ошибка
- * 24d1293a); проверка широкая, по форме строки, — безопасная сторона ошибки.
+ * 24d1293a). Распознавание адреса после нормализации остаётся широким по форме
+ * (текст, буквально равный адресу, тоже уведёт батч в синхронный путь —
+ * безопасная сторона ошибки), но JSON-строка массива адресов разворачивается
+ * только у свойства `cross_network_ref`: буквальный JSON-массив адресов в
+ * `text`-свойстве — не адрес и остаётся в пуле (результат записи от места
+ * исполнения не зависит).
  */
-export function copyBatchNeedsMainThread(input: ThoughtCopyInput): boolean {
-  const scalarIsAddress = (value: unknown): boolean => {
-    const normalised = normaliseCopyPropertyValue(value as PropertyValueValue);
+export function copyBatchNeedsMainThread(ndb: NetworkDb, input: ThoughtCopyInput): boolean {
+  const scalarIsAddress = (value: unknown, valueType: PropertyValueType | null): boolean => {
+    const normalised = normaliseCopyPropertyValue(value as PropertyValueValue, valueType);
     if (typeof normalised === 'string') return isCrossNetworkAddress(normalised);
     if (Array.isArray(normalised)) {
       return normalised.some((v) => typeof v === 'string' && isCrossNetworkAddress(v));
@@ -655,7 +664,10 @@ export function copyBatchNeedsMainThread(input: ThoughtCopyInput): boolean {
   for (const item of input.thoughts) {
     const properties: unknown = item.properties;
     if (properties === null || typeof properties !== 'object') continue;
-    if (Object.values(properties as Record<string, unknown>).some(scalarIsAddress)) return true;
+    for (const [key, value] of Object.entries(properties as Record<string, unknown>)) {
+      const valueType = getNetworkPropertyByName(ndb, key)?.value_type ?? null;
+      if (scalarIsAddress(value, valueType)) return true;
+    }
   }
   return false;
 }
