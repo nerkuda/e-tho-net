@@ -20,7 +20,7 @@
 
 import { Buffer } from 'node:buffer';
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import {
@@ -40,7 +40,7 @@ import {
   type ImportOptions,
   type ImportResult,
 } from './import-service.js';
-import { isPathParentInsideDir, resolveStoredAttachmentPathInside } from './attachment-path.js';
+import { resolveStoredAttachmentPathInside } from './attachment-path.js';
 import { parseManifest } from './etnx-format.js';
 
 /** Результат `planImportFromBuffer` — что произойдёт при импорте. */
@@ -108,6 +108,42 @@ export function importSourceDirectory(dataDir: string): string {
   return path.join(dataDir, 'imports');
 }
 
+/**
+ * Путь лексически (без раскрытия ссылок) лежит внутри каталога. Для
+ * отсутствующего файла внутри серверного каталога импорта отдаётся прежний
+ * `NOT_FOUND`, а не запрет границы (ошибка f4895fc1, круг 1).
+ */
+function isLexicallyInsideDir(dir: string, filePath: string): boolean {
+  if (!path.isAbsolute(filePath)) return false;
+  const rel = path.relative(path.resolve(dir), path.resolve(filePath));
+  return rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel));
+}
+
+/**
+ * Отсутствующий файл лексически внутри каталога импорта и не уходит наружу
+ * ссылкой: ближайший существующий предок (включая сам путь — битую ссылку)
+ * обязан раскрываться реальным путём внутрь каталога. Несозданный каталог
+ * импорта означает, что компоненты внутри него не существуют, — файла нет.
+ */
+function isMissingPathInsideImportDir(importDir: string, filePath: string): boolean {
+  if (!isLexicallyInsideDir(importDir, filePath)) return false;
+  if (existsSync(filePath)) return false;
+  if (!existsSync(importDir)) return true;
+  let probe = path.resolve(filePath);
+  for (;;) {
+    let present = true;
+    try {
+      lstatSync(probe);
+    } catch {
+      present = false;
+    }
+    if (present) return resolveStoredAttachmentPathInside(importDir, probe) !== null;
+    const parent = path.dirname(probe);
+    if (parent === probe) return false;
+    probe = parent;
+  }
+}
+
 /** Граница чтения источника импорта (`etnx_file`, ошибка f4895fc1). */
 export interface ImportSourceOptions {
   /** Каталог импорта сервера, внутри которого разрешено читать `etnx_file`. */
@@ -143,13 +179,11 @@ export function readImportSource(
           ? null
           : resolveStoredAttachmentPathInside(importDir, source.path);
       if (resolved === null) {
-        // Файла нет, но его родитель — реальный каталог внутри разрешённого:
-        // это прежний NOT_FOUND (отсутствие не маскируется под запрет).
-        if (
-          importDir !== undefined &&
-          !existsSync(source.path) &&
-          isPathParentInsideDir(importDir, source.path)
-        ) {
+        // Файла нет, но путь лексически внутри разрешённого каталога (включая
+        // отсутствующий подкаталог и несозданный каталог импорта) — это
+        // прежний NOT_FOUND (отсутствие не маскируется под запрет). Ссылка/
+        // junction наружу и `..` за границу остаются FORBIDDEN.
+        if (importDir !== undefined && isMissingPathInsideImportDir(importDir, source.path)) {
           throw new EtnError('NOT_FOUND', `File not found: ${source.path}`, {
             path: source.path,
           });

@@ -200,6 +200,90 @@ describe('readImportSource: граница каталога импорта (f489
     }
   });
 
+  it('несуществующий файл в отсутствующем подкаталоге импорта — NOT_FOUND с path', () => {
+    const world = makeWorld();
+    try {
+      const missingNested = path.join(world.importDir, 'no-such-dir', 'missing.etnx');
+      assert.throws(
+        () =>
+          readImportSource({ kind: 'etnx_file', path: missingNested }, { importDir: world.importDir }),
+        (err: unknown) => {
+          assert.ok(err instanceof EtnError);
+          assert.equal(err.code, 'NOT_FOUND');
+          assert.equal((err.details as { path?: string } | undefined)?.path, missingNested);
+          return true;
+        },
+      );
+    } finally {
+      world.cleanup();
+    }
+  });
+
+  it('несуществующий файл при несозданном каталоге импорта — NOT_FOUND с path', () => {
+    const world = makeWorld();
+    try {
+      const absentImportDir = path.join(world.root, 'imports-not-created');
+      const missingInside = path.join(absentImportDir, 'missing.etnx');
+      assert.throws(
+        () => readImportSource({ kind: 'etnx_file', path: missingInside }, { importDir: absentImportDir }),
+        (err: unknown) => {
+          assert.ok(err instanceof EtnError);
+          assert.equal(err.code, 'NOT_FOUND');
+          assert.equal((err.details as { path?: string } | undefined)?.path, missingInside);
+          return true;
+        },
+      );
+    } finally {
+      world.cleanup();
+    }
+  });
+
+  it('несуществующий файл под junction наружу — FORBIDDEN (граница не ослаблена)', () => {
+    const world = makeWorld();
+    try {
+      const linkedDir = path.join(world.importDir, 'linked-out');
+      const outsideDir = path.dirname(world.outsideFile);
+      symlinkSync(outsideDir, linkedDir, process.platform === 'win32' ? 'junction' : 'dir');
+      const escapedMissing = path.join(linkedDir, `missing-${randomUUID()}.etnx`);
+      assert.throws(
+        () =>
+          readImportSource({ kind: 'etnx_file', path: escapedMissing }, { importDir: world.importDir }),
+        (err: unknown) => {
+          assert.ok(err instanceof EtnError);
+          assert.equal(err.code, 'FORBIDDEN');
+          assert.equal((err.details as { reason?: string } | undefined)?.reason, 'outside_import_dir');
+          return true;
+        },
+      );
+    } finally {
+      world.cleanup();
+    }
+  });
+
+  it('несуществующий файл вне каталога через .. — FORBIDDEN', () => {
+    const world = makeWorld();
+    try {
+      const traversalMissing = path.join(
+        world.importDir,
+        '..',
+        'outside',
+        `missing-${randomUUID()}.etnx`,
+      );
+      assert.throws(
+        () =>
+          readImportSource({ kind: 'etnx_file', path: traversalMissing }, { importDir: world.importDir }),
+        (err: unknown) => {
+          assert.ok(err instanceof EtnError);
+          assert.equal(err.code, 'FORBIDDEN');
+          assert.equal((err.details as { reason?: string } | undefined)?.reason, 'outside_import_dir');
+          return true;
+        },
+      );
+    } finally {
+      world.cleanup();
+    }
+  });
+
   it('junction/симлинк каталога из импорта наружу — FORBIDDEN', () => {
     const world = makeWorld();
     try {
