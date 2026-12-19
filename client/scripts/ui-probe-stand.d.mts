@@ -150,6 +150,33 @@ export declare function buildProbeArgs(
 ): string[];
 
 /**
+ * Переменные прогона (`--var` раннера): адрес/ключ стенда, засев, id
+ * засеянной сети и переменные фикстуры (последние перекрывают одноимённые).
+ */
+export declare function collectProbeVars(
+  opts: StandOptions,
+  ports: StandPorts,
+  seed: StandSeed | null,
+  key: string,
+  fixtureVars?: Record<string, string>,
+): Record<string, string>;
+
+/**
+ * Подставить `{{имя}}` из переменных прогона в строку — семантика
+ * `ui-probe.mjs`: `{{text:…}}` и неизвестные имена не трогаются.
+ */
+export declare function substituteProbeVars(text: string, vars: Record<string, string>): string;
+
+/**
+ * Правила `serverLog` с подставленными `{{переменные}}` (шаблоны и имена
+ * шагов): раннер подставляет их во всю строку сценария (задача 5eea6e62).
+ */
+export declare function resolveLogRuleVars(
+  rules: ServerLogRules | null,
+  vars: Record<string, string>,
+): ServerLogRules | null;
+
+/**
  * Переменные сценария из stdout фикстуры: последняя строка, валидная как
  * JSON-объект; подставляются только скаляры (id сущностей).
  */

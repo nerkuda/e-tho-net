@@ -961,6 +961,66 @@ async function seedStand(base, key, opts) {
   return { networkId, networkName: opts.seedName, homeId: home.id, thoughtId: thought.id };
 }
 
+/**
+ * Переменные прогона сценария, известные стенду (`--var` раннера): адрес и
+ * ключ стенда, засев (`seedTitle`/`seedComment`), id засеянной сети и
+ * переменные фикстуры `--scenario-seed`. Переменные фикстуры идут последними:
+ * её id — про созданные ею сущности, и для одноимённого ключа они точнее общих
+ * id стенда.
+ */
+export function collectProbeVars(opts, ports, seed, key, fixtureVars = {}) {
+  const vars = {
+    serverUrl: ports.serverRoot,
+    apiKey: key,
+    seedTitle: opts.seedTitle,
+    seedComment: opts.seedComment,
+  };
+  if (seed !== null) {
+    vars.networkId = seed.networkId;
+    vars.networkName = seed.networkName;
+    vars.thoughtId = seed.thoughtId;
+    vars.homeId = seed.homeId;
+  }
+  for (const [name, value] of Object.entries(fixtureVars)) vars[name] = value;
+  return vars;
+}
+
+/**
+ * Подставить `{{имя}}` из переменных прогона в строку — та же семантика, что
+ * у `ui-probe.mjs`: `{{text:…}}` не трогается, неизвестное имя остаётся как
+ * есть (раннер на нём падает раньше).
+ */
+export function substituteProbeVars(text, vars) {
+  if (typeof text !== 'string' || !text.includes('{{')) return text;
+  return text.replace(/\{\{([^{}]+)\}\}/g, (match, raw) => {
+    const name = raw.trim();
+    if (name.startsWith('text:')) return match;
+    return Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match;
+  });
+}
+
+/**
+ * Правила `serverLog` с подставленными `{{переменные}}`: раннер подставляет
+ * переменные во ВСЮ строку сценария — включая имена шагов и шаблоны правил.
+ * Без этого `atOnly.step: "probe-{{networkId}}"` сравнивался бы с сырым именем
+ * шага отчёта `probe-<id>` и давал ложный `step-not-found` (замечание
+ * верификатора, задача 5eea6e62).
+ */
+export function resolveLogRuleVars(rules, vars) {
+  if (rules === null || rules === undefined) return rules;
+  const s = (text) => substituteProbeVars(text, vars);
+  return {
+    absent: (rules.absent ?? []).map(s),
+    present: (rules.present ?? []).map(s),
+    atMost: (rules.atMost ?? []).map((rule) => ({ pattern: s(rule.pattern), max: rule.max })),
+    atOnly: (rules.atOnly ?? []).map((rule) => ({
+      pattern: s(rule.pattern),
+      step: s(rule.step),
+      count: rule.count,
+    })),
+  };
+}
+
 /** Подтянуть id/ключ/адрес сценарию; собрать команду ui-probe. */
 export function buildProbeArgs(opts, ports, seed, key, fixtureVars = {}) {
   const args = [path.join(clientDir, 'scripts', 'ui-probe.mjs')];
@@ -978,25 +1038,10 @@ export function buildProbeArgs(opts, ports, seed, key, fixtureVars = {}) {
     // холодный старт: в диагностике таймаутов он назван своим именем, а не
     // «шаг упал» (ошибка af96d388).
     '--cold-start',
-    // Подстановки для онбординга и шагов api/селекторов сценария.
-    '--var',
-    `serverUrl=${ports.serverRoot}`,
-    '--var',
-    `apiKey=${key}`,
-    '--var',
-    `seedTitle=${opts.seedTitle}`,
-    '--var',
-    `seedComment=${opts.seedComment}`,
   );
-  if (seed !== null) {
-    args.push('--var', `networkId=${seed.networkId}`);
-    args.push('--var', `networkName=${seed.networkName}`);
-    args.push('--var', `thoughtId=${seed.thoughtId}`);
-    args.push('--var', `homeId=${seed.homeId}`);
-  }
-  // Переменные фикстуры сценария идут последними: её id — про созданные ею
-  // сущности, и для одноимённого ключа они точнее общих id стенда.
-  for (const [name, value] of Object.entries(fixtureVars)) {
+  // Подстановки для онбординга и шагов api/селекторов сценария.
+  const vars = collectProbeVars(opts, ports, seed, key, fixtureVars);
+  for (const [name, value] of Object.entries(vars)) {
     args.push('--var', `${name}=${value}`);
   }
   return args;
@@ -1226,13 +1271,8 @@ async function main(argv) {
 
     // Онбординг (переменная serverUrl) идёт через прокси задержки, шаги `api`
     // — напрямую: служебные проверки не должны ждать медленную сеть.
-    const probeArgs = buildProbeArgs(
-      opts,
-      { cdp: cdpPort, apiBase, serverRoot: clientRoot },
-      seed,
-      apiKey,
-      fixtureVars,
-    );
+    const standPorts = { cdp: cdpPort, apiBase, serverRoot: clientRoot };
+    const probeArgs = buildProbeArgs(opts, standPorts, seed, apiKey, fixtureVars);
 
     // --- 5а. Прогон сценария ----------------------------------------------
     if (opts.scenario !== null) {
@@ -1242,8 +1282,16 @@ async function main(argv) {
       // Правила серверного лога из сценария (`serverLog`): «чужой запрос не
       // ушёл» проверяется по логу сервера — рендерер его не видит.
       if (code === 0) {
-        const rules = readScenarioLogRules(opts.scenario);
-        if (rules !== null) {
+        const rawRules = readScenarioLogRules(opts.scenario);
+        if (rawRules !== null) {
+          // Раннер подставляет переменные прогона во всю строку сценария
+          // (включая имена шагов и шаблоны), поэтому правила проверяются в том
+          // же виде — иначе atOnly.step «probe-{{networkId}}» не находит шаг
+          // «probe-<id>» в отчёте прогона (задача 5eea6e62).
+          const rules = resolveLogRuleVars(
+            rawRules,
+            collectProbeVars(opts, standPorts, seed, apiKey, fixtureVars),
+          );
           // Правилам atOnly нужны окна времени шагов прогона (`report.json`
           // пишет ui-probe.mjs в --out); без них правило не проверить.
           const stepWindows =

@@ -22,10 +22,13 @@ import {
   parseDelaySeedRule,
   parseFixtureVars,
   parseInitKey,
+  readReportStepWindows,
   readScenarioLogRules,
   readScenarioStandFlags,
   resolveDelaySeedPath,
+  resolveLogRuleVars,
   serverLogViolations,
+  substituteProbeVars,
   waitAuthReady,
 } from '../scripts/ui-probe-stand.mjs';
 import {
@@ -671,6 +674,79 @@ test('serverLogViolations: atOnly — ровно N совпадений в ок�
     () => serverLogViolations(inWindow, { atOnly: [{ pattern, step: 'probe-window', count: 1 }] }),
     /serverLog\.atOnly/,
   );
+});
+
+test('resolveLogRuleVars: {{переменные}} в atOnly.step и pattern (задача 5eea6e62)', () => {
+  const inWindow = '{"level":30,"time":1500,"url":"/api/v1/networks/abc-123/thoughts"}';
+  const steps = [{ name: 'probe-abc-123', startedAtMs: 1000, endedAtMs: 2000 }];
+  const raw = {
+    atOnly: [
+      {
+        pattern: '"url":"/api/v1/networks/{{networkId}}/thoughts"',
+        step: 'probe-{{networkId}}',
+        count: 1,
+      },
+    ],
+  };
+  const vars = { networkId: 'abc-123' };
+  // Сырое имя шага в отчёте не встречается — ложный step-not-found.
+  assert.deepEqual(serverLogViolations(inWindow, raw, steps), [
+    {
+      kind: 'atOnly',
+      pattern: '"url":"/api/v1/networks/{{networkId}}/thoughts"',
+      step: 'probe-{{networkId}}',
+      expected: 1,
+      count: 0,
+      matches: [],
+      reason: 'step-not-found',
+    },
+  ]);
+  // После подстановки (как у раннера) шаг и шаблон совпадают с отчётом/логом.
+  const resolved = resolveLogRuleVars(raw, vars);
+  assert.ok(resolved !== null);
+  assert.deepEqual(resolved.atOnly, [
+    { pattern: '"url":"/api/v1/networks/abc-123/thoughts"', step: 'probe-abc-123', count: 1 },
+  ]);
+  assert.deepEqual(serverLogViolations(inWindow, resolved, steps), []);
+  // Исходное правило не мутировано; неизвестное имя и {{text:…}} не трогаются.
+  assert.equal(raw.atOnly[0]?.step, 'probe-{{networkId}}');
+  assert.equal(substituteProbeVars('probe-{{missing}}', vars), 'probe-{{missing}}');
+  assert.equal(substituteProbeVars('{{text:apply}}', vars), '{{text:apply}}');
+});
+
+test('readReportStepWindows: нет report.json — ошибка', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-stand-windows-'));
+  try {
+    assert.throws(
+      () => readReportStepWindows(path.join(dir, 'missing-report.json')),
+      /не удалось прочитать отчёт прогона/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('readReportStepWindows: шаг без меток startedAtMs/endedAtMs — ошибка', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-stand-windows-'));
+  try {
+    const file = path.join(dir, 'report.json');
+    writeFileSync(
+      file,
+      JSON.stringify({
+        steps: [
+          { name: 'probe-window', startedAtMs: 1000, endedAtMs: 2000 },
+          { name: 'no-times', kind: 'api' },
+        ],
+      }),
+      'utf8',
+    );
+    assert.throws(
+      () => readReportStepWindows(file),
+      /у шага «no-times» нет меток времени startedAtMs\/endedAtMs/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('readScenarioLogRules: правила из сценария; без ключа — null', () => {
