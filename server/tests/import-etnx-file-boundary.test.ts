@@ -350,6 +350,23 @@ describe('readImportSource: граница каталога импорта (f489
       world.cleanup();
     }
   });
+
+  it('взаимный якорь: readImportSource без опций отвергает тот же файл внутри каталога', () => {
+    const world = makeWorld();
+    try {
+      assert.throws(
+        () => readImportSource({ kind: 'etnx_file', path: world.insideFile }),
+        (err: unknown) => {
+          assert.ok(err instanceof EtnError);
+          assert.equal(err.code, 'FORBIDDEN');
+          assert.equal((err.details as { reason?: string } | undefined)?.reason, 'outside_import_dir');
+          return true;
+        },
+      );
+    } finally {
+      world.cleanup();
+    }
+  });
 });
 
 describe('MCP import: etnx_file граница каталога импорта (f4895fc1)', { skip: !nativeAvailable() }, () => {
@@ -396,6 +413,17 @@ describe('MCP import: etnx_file граница каталога импорта (
         assert.equal(applied.isError, true, toolText(applied));
         assert.match(toolText(applied), /ETN error \[FORBIDDEN\]/);
         assert.equal(errorDetails(toolText(applied)).reason, 'outside_import_dir');
+
+        const appliedInside = await callOp(
+          handle.client,
+          'import.subgraph',
+          {
+            network_id: ctx.networkId,
+            source: { kind: 'etnx_file', path: insidePath },
+          },
+          true,
+        );
+        assert.equal(appliedInside.isError, undefined, toolText(appliedInside));
       } finally {
         await handle.close();
       }
@@ -470,6 +498,45 @@ describe('MCP import: etnx_file граница каталога импорта (
       assert.equal(result.isError, undefined, result.content?.[0]?.text ?? '');
       const text = result.content?.[0]?.text ?? '';
       assert.match(text, /"ok":\s*true/);
+
+      const resSubgraph = await ctx.app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          ...authHeaders(ctx),
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-session-id': sessionId as string,
+        },
+        payload: {
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: {
+            name: 'etn.ops',
+            arguments: {
+              action: 'import.subgraph',
+              confirm: true,
+              params: {
+                network_id: ctx.networkId,
+                source: { kind: 'etnx_file', path: outsidePath },
+              },
+            },
+          },
+        },
+      });
+      assert.equal(resSubgraph.statusCode, 200);
+      const resultSubgraph = resSubgraph.json().result as {
+        content?: Array<{ text?: string }>;
+        isError?: boolean;
+      };
+      assert.equal(
+        resultSubgraph.isError,
+        undefined,
+        resultSubgraph.content?.[0]?.text ?? '',
+      );
+      const textSubgraph = resultSubgraph.content?.[0]?.text ?? '';
+      assert.match(textSubgraph, /"manifest_version"/);
     } finally {
       await closeRestContext(ctx);
       rmSync(outsideDir, { recursive: true, force: true });

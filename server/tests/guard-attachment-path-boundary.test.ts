@@ -21,9 +21,12 @@
  *   `getAttachmentRawByPath` / `removeStoredFile` →
  *   `resolveServerStoredAttachmentPath`;
  *   `AttachmentFileCopier.resolveFilePath` → `resolveStoredAttachmentPathInside`.
- * Файловые точки экспорта ведутся отдельным реестром {@link BOUNDARY_FILE_POINTS}:
- *   `joinWithinDir` (экспорт `.etnx`) и `storedAttachmentPath` (экспорт
- *   публикации) → `resolveStoredAttachmentPathInside`.
+ * Файловые точки вне сервиса вложений ведутся отдельным реестром
+ *   {@link BOUNDARY_FILE_POINTS}: `joinWithinDir` (экспорт `.etnx`),
+ *   `storedAttachmentPath` (экспорт публикации), `readImportSource` (чтение
+ *   `etnx_file` в MCP-импорте, ошибка f4895fc1) и `resolveBoundedEtnxTargetPath`
+ *   (запись `destination.etnx_file` в MCP-экспорте, ошибка 7fe66e8e) →
+ *   `resolveStoredAttachmentPathInside`.
  * Миграционный хеш `etn_file_sha256` (ошибка fb21b6ba) ведётся реестром
  *   {@link BOUNDARY_DB_POINTS}: `registerMigrationHelpers` в `db/network-db.ts` →
  *   `resolveStoredAttachmentPathInside`.
@@ -59,6 +62,7 @@
  * Граница сторожа: он видит только текст `server/src/domain/attachment-service.ts`,
  * `server/src/domain/attachment-path.ts` (реализация границы),
  * `server/src/db/network-db.ts` (миграционный хеш),
+ * `server/src/domain/import-service-mcp.ts` (чтение `etnx_file`),
  * `server/src/domain/export-service.ts`, `server/src/domain/publication-export-service.ts`
  * и `server/src/index.ts` (проводка) и наличие вызова по имени. Вызов из
  * другого файла, обход вида `void assertAttachmentFileServiceable;` и вызов в
