@@ -95,6 +95,7 @@ function taskContext(ndb: NetworkDb): WriteTaskContext {
   return (
     writeContextFor(ndb) ?? {
       dbPath: ndb.dbPath,
+      dataDir: ndb.dataDir,
       networkId: ndb.networkId,
       layerId: ndb.layerId,
       schemaVersion: 0,

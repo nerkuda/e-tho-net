@@ -5940,6 +5940,13 @@ export type ReaderTaskResponse = ReaderTaskOk | ReaderTaskFail;
 export interface WriteTaskContext {
   /** Абсолютный путь к `data.db` сети (воркер открывает своё writer-соединение). */
   dbPath: string;
+  /**
+   * Каталог данных сервера (`<dataDir>`): от него воркер строит границы
+   * вложений/импорта/экспорта (`NetworkDb.dataDir`, ошибка 75d37f9b). Без этого
+   * поля `NetworkDb` молча берёт каталог `dbPath`, и межсетевое копирование
+   * считает каталог вложений сети-источника внешним (регресс write-пула).
+   */
+  dataDir: string;
   /** Логический id сети — ключ sticky-привязки в диспетчере пула. */
   networkId: string;
   /** Контекст слоя: `*_v` резолвятся по цепочке предков этого слоя. */

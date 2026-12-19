@@ -95,7 +95,10 @@ function openConnection(context: WriteTaskContext): NetworkDb {
   db.pragma('foreign_keys = ON');
   applyConnectionPragmas(db);
   registerQueryFunctions(db);
-  return new NetworkDb(db, context.networkId, context.dbPath, context.layerId);
+  // `dataDir` передаётся явно: дефолт конструктора — каталог `dbPath`, и
+  // границы вложений/импорта/экспорта в воркере считали бы каталог сети
+  // внешним (регресс межсетевого копирования, ошибка 75d37f9b).
+  return new NetworkDb(db, context.networkId, context.dbPath, context.layerId, context.dataDir);
 }
 
 /** Получить соединение под контекст задачи, переоткрывая его при смене схемы. */
