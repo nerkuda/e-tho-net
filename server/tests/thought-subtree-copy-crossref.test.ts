@@ -50,14 +50,20 @@ function nativeAvailable(): boolean {
 
 const ACTOR = '11111111-2222-3333-4444-555555555555';
 const CROSS_KEY = 'кросс-ссылка';
+const MULTI_CROSS_KEY = 'кросс-ссылки';
 const PLAIN_KEY = 'обычное';
 
 /** Зарегистрировать свойство в реестре сети (слой соединения). */
-function seedProperty(ndb: NetworkDb, name: string, valueType: 'text' | 'cross_network_ref'): void {
+function seedProperty(
+  ndb: NetworkDb,
+  name: string,
+  valueType: 'text' | 'cross_network_ref',
+  multiple = false,
+): void {
   ndb
     .prepare(
       `INSERT INTO properties (id, layer_id, deleted, base_version, name, name_key, value_type, config, description, created_at, updated_at)
-       VALUES (?, ?, 0, 0, ?, ?, ?, NULL, NULL, ?, ?)`,
+       VALUES (?, ?, 0, 0, ?, ?, ?, ?, NULL, ?, ?)`,
     )
     .run(
       randomUUID(),
@@ -65,17 +71,24 @@ function seedProperty(ndb: NetworkDb, name: string, valueType: 'text' | 'cross_n
       name,
       name.toLowerCase(),
       valueType,
+      multiple ? JSON.stringify({ multiple: true }) : null,
       '2026-01-01T00:00:00.000Z',
       '2026-01-01T00:00:00.000Z',
     );
 }
 
 /** Записать значение `cross_network_ref` напрямую (модель данных источника). */
-function seedCrossRef(ndb: NetworkDb, thoughtId: string, propertyName: string, address: string): void {
+function seedCrossRef(
+  ndb: NetworkDb,
+  thoughtId: string,
+  propertyName: string,
+  address: string | string[],
+): void {
   const prop = ndb
     .prepare('SELECT id FROM properties_v WHERE name = ? LIMIT 1')
     .get(propertyName) as { id: string } | undefined;
   assert.ok(prop, `свойство ${propertyName} должно быть в реестре`);
+  const stored = Array.isArray(address) ? JSON.stringify(address) : address;
   ndb
     .prepare(
       `INSERT INTO property_values (id, layer_id, owner_type, owner_id, property_id, value_text, updated_at, created_by, updated_by, created_at_ms, updated_at_ms)
@@ -86,7 +99,7 @@ function seedCrossRef(ndb: NetworkDb, thoughtId: string, propertyName: string, a
       ndb.layerId,
       thoughtId,
       prop.id,
-      address,
+      stored,
       '2026-01-01T00:00:00.000Z',
       ACTOR,
       ACTOR,
@@ -98,8 +111,10 @@ interface World {
   dst: NetworkDb;
   rootId: string;
   address: string;
+  address2: string;
   foreignNetId: string;
   foreignThoughtId: string;
+  foreignThoughtId2: string;
   dataDir: string;
   cleanup(): void;
 }
@@ -110,6 +125,7 @@ function makeWorld(): World {
   for (const ndb of [src, dst]) {
     seedProperty(ndb, PLAIN_KEY, 'text');
     seedProperty(ndb, CROSS_KEY, 'cross_network_ref');
+    seedProperty(ndb, MULTI_CROSS_KEY, 'cross_network_ref', true);
   }
   const rootId = createThought(src, { title: 'Корень' }, ACTOR).id;
   setPropertyValue(src, 'thought', rootId, PLAIN_KEY, 'текст', ACTOR);
@@ -119,7 +135,9 @@ function makeWorld(): World {
   const foreignNetId = randomUUID();
   const foreignNdb = openNetworkDb(dataDir, foreignNetId, createLogger('silent'));
   const foreignThoughtId = createThought(foreignNdb, { title: 'Цель в чужой сети' }, ACTOR).id;
+  const foreignThoughtId2 = createThought(foreignNdb, { title: 'Вторая цель в чужой сети' }, ACTOR).id;
   const address = formatCrossNetworkAddress(foreignNetId, foreignThoughtId);
+  const address2 = formatCrossNetworkAddress(foreignNetId, foreignThoughtId2);
   seedCrossRef(src, rootId, CROSS_KEY, address);
 
   return {
@@ -127,8 +145,10 @@ function makeWorld(): World {
     dst,
     rootId,
     address,
+    address2,
     foreignNetId,
     foreignThoughtId,
+    foreignThoughtId2,
     dataDir,
     cleanup() {
       closeNetworkDb(foreignNetId);
@@ -235,6 +255,37 @@ describe(
       }
     });
 
+    it('с контекстом: многозначное значение (config.multiple) переносит все ссылки', () => {
+      const w = makeWorld();
+      try {
+        seedCrossRef(w.src, w.rootId, MULTI_CROSS_KEY, [w.address, w.address2]);
+        const summary = copySubtree({
+          ...makeParams(w, 'create_always'),
+          crossNetworkAccess: crossCtx(w),
+        });
+        assert.deepEqual(warningsOf(summary), [], 'warnings пуст');
+        const newId = summary.thought_id_map[w.rootId]!;
+
+        const values = getPropertyValues(w.dst, 'thought', newId);
+        const cross = values.find((v) => v.property_name === MULTI_CROSS_KEY);
+        assert.ok(cross, 'многозначное значение cross_network_ref обязано перенестись');
+        const stored = cross!.value as CrossNetworkRefValue[];
+        assert.equal(stored.length, 2, 'перенесены обе ссылки');
+        for (const [thoughtId, title] of [
+          [w.foreignThoughtId, 'Цель в чужой сети'],
+          [w.foreignThoughtId2, 'Вторая цель в чужой сети'],
+        ] as const) {
+          const ref = stored.find((v) => v.thought_id === thoughtId);
+          assert.ok(ref, `ссылка на ${thoughtId} перенесена`);
+          assert.equal(ref.network_id, w.foreignNetId);
+          assert.equal(ref.unresolved, false, 'живой резолв цели прошёл');
+          assert.equal(ref.title_snapshot, title);
+        }
+      } finally {
+        w.cleanup();
+      }
+    });
+
     it('reuse: без контекста — предупреждение, с контекстом значение докопировано', () => {
       const w = makeWorld();
       try {
@@ -273,6 +324,31 @@ describe(
         const stored = cross!.value as CrossNetworkRefValue[];
         assert.equal(stored[0]!.unresolved, false);
         assert.equal(stored[0]!.title_snapshot, 'Цель в чужой сети');
+      } finally {
+        w.cleanup();
+      }
+    });
+
+    it('reuse: многозначное значение докопируется с контекстом', () => {
+      const w = makeWorld();
+      try {
+        const existing = createThought(w.dst, { title: 'Корень' }, ACTOR).id;
+        seedCrossRef(w.src, w.rootId, MULTI_CROSS_KEY, [w.address, w.address2]);
+        const summary = copySubtree({
+          ...makeParams(w, 'reuse'),
+          crossNetworkAccess: crossCtx(w),
+        });
+        assert.equal(summary.thoughts_reused, 1);
+        assert.deepEqual(warningsOf(summary), []);
+
+        const values = getPropertyValues(w.dst, 'thought', existing);
+        const cross = values.find((v) => v.property_name === MULTI_CROSS_KEY);
+        assert.ok(cross, 'многозначное значение докопировано');
+        const stored = cross!.value as CrossNetworkRefValue[];
+        assert.deepEqual(
+          stored.map((v) => v.thought_id).sort(),
+          [w.foreignThoughtId, w.foreignThoughtId2].sort(),
+        );
       } finally {
         w.cleanup();
       }

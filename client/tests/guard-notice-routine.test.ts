@@ -14,7 +14,9 @@
  * Мутации, которые краснят: вернуть `'error'` любому из семи рутинных
  * вызовов; убрать `'error'` у отказа `ATTACHMENT_OWNER_IS_ICON` в карточке
  * публикации; вернуть `'warning'` отклонению несовместимого drop фильтра;
- * убрать `'error'` у сбоя дублирования записи в хронике.
+ * убрать `'error'` у сбоя дублирования записи в хронике; снять тост
+ * предупреждения о неперенесённых свойствах при вставке
+ * (`canvas/clipboard.ts`, ошибка 24d1293a).
  */
 
 import assert from 'node:assert/strict';
@@ -103,6 +105,15 @@ describe('сторож: рутина — в статусбар, сбой и от
       source,
       /notice\(filterValueDropRejectionText\(payload\), 'warning'\)/,
       'рутинная валидация не должна идти предупреждающим тостом',
+    );
+  });
+
+  it('неперенесённые свойства при вставке — warning-тост', () => {
+    const source = read('canvas/clipboard.ts');
+    assert.match(
+      source,
+      /const notCopied = copyWarningPropertyKeys\(result\.warnings\);\s*if \(notCopied\.length > 0\) \{\s*notice\(\s*t\('clipboard\.propertiesNotCopied',\s*\[notCopied\.join\(', '\)\]\),\s*'warning',?\s*\)/,
+      'потеря значений свойств не должна быть молчаливой — тост с перечнем свойств',
     );
   });
 });

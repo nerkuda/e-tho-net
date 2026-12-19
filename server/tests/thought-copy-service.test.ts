@@ -551,11 +551,12 @@ function seedProperty(
   ndb: NetworkDb,
   name: string,
   valueType: 'text' | 'cross_network_ref',
+  multiple = false,
 ): void {
   ndb
     .prepare(
       `INSERT INTO properties (id, layer_id, deleted, base_version, name, name_key, value_type, config, description, created_at, updated_at)
-       VALUES (?, ?, 0, 0, ?, ?, ?, NULL, NULL, ?, ?)`,
+       VALUES (?, ?, 0, 0, ?, ?, ?, ?, NULL, ?, ?)`,
     )
     .run(
       randomUUID(),
@@ -563,6 +564,7 @@ function seedProperty(
       name,
       name.toLowerCase(),
       valueType,
+      multiple ? JSON.stringify({ multiple: true }) : null,
       '2026-01-01T00:00:00.000Z',
       '2026-01-01T00:00:00.000Z',
     );
@@ -683,6 +685,61 @@ describe(
 
         const warnings = (result as { warnings?: unknown[] }).warnings;
         assert.ok(Array.isArray(warnings) && warnings.length === 0, 'warnings пуст');
+      } finally {
+        closeNetworkDb(foreignNetId);
+        ndb.close();
+        rmSync(dataDir, { recursive: true, force: true });
+      }
+    });
+
+    it('многозначное значение из серверного снапшота (JSON-строка массива адресов) с контекстом: обе ссылки переносятся', () => {
+      const ndb = setup();
+      seedProperty(ndb, 'кросс-ссылки', 'cross_network_ref', true);
+      const dataDir = mkdtempSync(path.join(os.tmpdir(), 'etn-copy-xref-multi-'));
+      const foreignNetId = randomUUID();
+      try {
+        const foreignNdb = openNetworkDb(dataDir, foreignNetId, createLogger('silent'));
+        const first = createThought(foreignNdb, { title: 'Цель 1' }, ACTOR);
+        const second = createThought(foreignNdb, { title: 'Цель 2' }, ACTOR);
+        const address1 = formatCrossNetworkAddress(foreignNetId, first.id);
+        const address2 = formatCrossNetworkAddress(foreignNetId, second.id);
+        // Серверный снапшот (copySubtree) несёт сырой value_text — JSON-массив адресов.
+        const input: ThoughtCopyInput = {
+          source_network_id: 'source-net',
+          parent_thought_id: PASTE_TARGET,
+          thoughts: [
+            snapshotWithProperties('С двумя ссылками', 'src-1', {
+              'кросс-ссылки': JSON.stringify([address1, address2]),
+            }),
+          ],
+          links: [],
+        };
+        const options = {
+          crossNetworkAccess: {
+            dataDir,
+            userId: ACTOR,
+            clientId: '',
+            logger: createLogger('silent'),
+            accessibleNetworkIds: new Set([foreignNetId]),
+            currentNetworkId: ndb.networkId,
+          },
+        } as CopyBatchOptions;
+
+        const result = copyThoughtsBatch(ndb, input, ACTOR, options);
+        assert.deepEqual(result.warnings, [], 'warnings пуст');
+        const newId = result.thought_id_map['src-1']!;
+        const values = getPropertyValues(ndb, 'thought', newId);
+        const cross = values.find((v) => v.property_name === 'кросс-ссылки');
+        assert.ok(cross, 'многозначное значение cross_network_ref обязано перенестись');
+        const stored = cross!.value as CrossNetworkRefValue[];
+        assert.deepEqual(
+          stored.map((v) => v.thought_id).sort(),
+          [first.id, second.id].sort(),
+        );
+        assert.ok(
+          stored.every((v) => v.network_id === foreignNetId && v.unresolved === false),
+          'обе ссылки резолвятся в чужой сети',
+        );
       } finally {
         closeNetworkDb(foreignNetId);
         ndb.close();

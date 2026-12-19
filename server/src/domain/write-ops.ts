@@ -636,8 +636,8 @@ export function thoughtsBatchNeedsMainThread(input: McpThoughtWriteParams): bool
 /**
  * Несёт ли снапшот копирования кросс-сетевые адреса значений свойств
  * (`n:<network>#<thought>`), в т.ч. в клиентской DTO-форме
- * `CrossNetworkRefValue[]` (сворачивается в адреса
- * {@link normaliseCopyPropertyValue}). Тот же барьер, что у
+ * `CrossNetworkRefValue[]` и в JSON-строке массива адресов серверного
+ * снапшота (обе приводятся к адресам {@link normaliseCopyPropertyValue}). Тот же барьер, что у
  * {@link thoughtsBatchNeedsMainThread}: резолв цели открывает чужую сеть, чего
  * воркер write-пула делать не умеет (ADR ca3a9218). Таким задачам — только
  * синхронный путь главного потока с `CrossNetworkAccessContext` (ошибка

@@ -30,6 +30,7 @@ import {
   EtnError,
   formatCrossNetworkAddress,
   type IconKind,
+  isCrossNetworkAddress,
   type Link,
   type LinkStyle,
   type PropertyValueValue,
@@ -122,18 +123,43 @@ function resolveByNames(
 }
 
 /**
+ * Развернуть JSON-строку массива кросс-сетевых адресов из `value_text`
+ * серверного снапшота (`copySubtree`) в массив адресов. Строка разворачивается,
+ * только если целиком является непустым JSON-массивом валидных адресов
+ * `n:<network_id>#<thought_id>`; любой прочий текст остаётся как есть. Один
+ * адрес возвращается строкой: массив у одиночного свойства запись отвергает.
+ */
+function expandCrossNetworkAddressList(value: string): PropertyValueValue {
+  if (!value.startsWith('[')) return value;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return value;
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) return value;
+  if (!parsed.every((item) => typeof item === 'string' && isCrossNetworkAddress(item))) {
+    return value;
+  }
+  return parsed.length === 1 ? (parsed[0] as string) : (parsed as string[]);
+}
+
+/**
  * Значение свойства из снапшота копирования → форма для записи.
  *
  * Клиентский снапшот несёт значение `cross_network_ref` в DTO-форме
- * `CrossNetworkRefValue[]` (как его отдаёт чтение свойств), а запись принимает
- * адреса-строки `n:<network_id>#<thought_id>`: без свёртки значение отвергалось
- * бы `VALIDATION_ERROR` даже с кросс-сетевым контекстом (ошибка 24d1293a).
- * Массив объектов с валидными `network_id`/`thought_id` сворачивается в адреса
- * (один адрес — строкой: DTO-форма всегда массив, даже у одиночного свойства,
- * а массив у одиночного свойства запись отвергает); прочие значения (в т.ч.
- * строки-адреса серверных снапшотов) возвращаются как есть.
+ * `CrossNetworkRefValue[]` (как его отдаёт чтение свойств), а серверный снапшот
+ * `copySubtree` — сырой `value_text`: строку адреса или JSON-массив адресов
+ * (`config.multiple`). Запись принимает адреса-строки
+ * `n:<network_id>#<thought_id>` (для многозначного — их массив): без свёртки и
+ * разворачивания значение отвергалось бы `VALIDATION_ERROR` даже с кросс-сетевым
+ * контекстом (ошибка 24d1293a). Массив объектов с валидными
+ * `network_id`/`thought_id` сворачивается в адреса, JSON-строка массива
+ * адресов разворачивается в массив (один адрес — строкой: массив у одиночного
+ * свойства запись отвергает); прочие значения возвращаются как есть.
  */
 export function normaliseCopyPropertyValue(value: PropertyValueValue): PropertyValueValue {
+  if (typeof value === 'string') return expandCrossNetworkAddressList(value);
   if (!Array.isArray(value) || value.length === 0) return value;
   const addresses: string[] = [];
   for (const item of value as unknown[]) {
@@ -204,7 +230,7 @@ export function propertyNotCopiedWarning(
     thought_id: thoughtId,
     source_thought_id: sourceThoughtId,
     properties,
-    message: `Не удалось перенести значения свойств: ${properties.join(', ')}.`,
+    message: `Failed to copy property values: ${properties.join(', ')}.`,
   };
 }
 
