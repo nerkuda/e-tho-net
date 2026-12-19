@@ -573,6 +573,46 @@ describe(
       }
     });
 
+    it('захват самого комментария-источника проверяется раньше версии: LOCKED', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        seedThought(ndb, 't-1', 'Мысль');
+        const body = '- [ ] Задача [[2026-11-20]]';
+        const commentId = createTaskComment(ndb, 't-1', body);
+        // Захвачен сам комментарий-источник (требование f8d55c19, остаток
+        // 4ba7e788, п.6): проверка владельца-мысли его не замечала, и
+        // устаревшая ревизия давала VERSION_CONFLICT вместо LOCKED.
+        acquireLock(ndb, {
+          entityType: 'comment',
+          entityId: commentId,
+          userId: 'another-member',
+          clientId: 'another-client',
+        });
+        assert.throws(
+          () =>
+            write(ndb, () =>
+              applyTaskOps(
+                ndb,
+                [{ comment_id: commentId, line_no: 0, action: 'toggle', expected_revision: 7 }],
+                USER,
+              ),
+            ),
+          (err: unknown) => {
+            assert.ok(err instanceof EtnError);
+            assert.equal(err.code, 'LOCKED', 'захват комментария проверяется раньше версии');
+            const holder = (err.details as { holder?: { user_id?: string } }).holder;
+            assert.equal(holder?.user_id, 'another-member');
+            return true;
+          },
+        );
+        const after = getVisibleComment(ndb, commentId);
+        assert.equal(after?.body_md, body);
+        assert.equal(after?.version, 1);
+      } finally {
+        ndb.close();
+      }
+    });
+
     it('строка содержимого с маркером на отдельной строке правится по line_no', () => {
       const ndb = createInMemoryNetworkDb();
       try {
