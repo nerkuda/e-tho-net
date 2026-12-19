@@ -1,0 +1,78 @@
+{
+  "name": "2faeff9d-date-chip-move-panel",
+  "description": "Ошибка 2faeff9d: в панели «Задачи и напоминания» Дневника «Перенести на завтра» из контекстного меню date-чипа строки задачи. Серверный PATCH меняет body_md, подпись чипа в панели обязана обновиться сразу, строка не серая, маркер «Обновить» зажжён сменой срока.",
+  "timeout": 180000,
+  "texts": {
+    "moveTomorrow": { "ru": "Перенести на завтра", "en": "Move to tomorrow" }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.view-switch .view-tab') !== null"
+    },
+    {
+      "name": "prepare-record",
+      "timeout": 60000,
+      "probe": "(async () => { const now = new Date().toISOString(); await window.etn.comments.create('{{networkId}}', 'thought', '{{thoughtId}}', { kind: 'chronological', title: 'chip-move-record', body_md: '- [ ] chip-move-task [[2026-11-02]]', valid_from: now, valid_to: now }); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "switch-view-diary",
+      "eval": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[2]; if (button === undefined) throw new Error('no diary tab'); button.click(); return true; })()"
+    },
+    {
+      "name": "task-chip-ready",
+      "timeout": 40000,
+      "waitFor": "(() => { const rows = [...document.querySelectorAll('[data-panel-id=\"chronicle.tasks\"] [data-row-key]')]; const row = rows.find((r) => (r.textContent || '').includes('chip-move-task')); return row?.querySelector('.wiki-link-date')?.getAttribute('data-wiki-date') === '2026-11-02'; })()"
+    },
+    {
+      "name": "open-chip-menu",
+      "eval": "(() => { const rows = [...document.querySelectorAll('[data-panel-id=\"chronicle.tasks\"] [data-row-key]')]; const row = rows.find((r) => (r.textContent || '').includes('chip-move-task')); const chip = row?.querySelector('.wiki-link-date'); if (chip === null || chip === undefined) throw new Error('no date chip'); const rect = chip.getBoundingClientRect(); chip.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: Math.round(rect.left + 4), clientY: Math.round(rect.top + 4) })); return true; })()"
+    },
+    {
+      "name": "chip-menu-open",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.menu .menu-item') !== null"
+    },
+    {
+      "name": "click-move-tomorrow",
+      "eval": "(() => { const item = Array.from(document.querySelectorAll('.menu .menu-item')).find((e) => (e.textContent || '').trim() === '{{text:moveTomorrow}}'); if (item === undefined) throw new Error('no move tomorrow item'); item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); item.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "after-click",
+      "probe": "(async () => { await new Promise((resolve) => setTimeout(resolve, 800)); const rows = [...document.querySelectorAll('[data-panel-id=\"chronicle.tasks\"] [data-row-key]')]; const row = rows.find((r) => (r.textContent || '').includes('chip-move-task')); const refresh = document.querySelector('[data-panel-id=\"chronicle.tasks\"] .ui-task-panel-refresh'); return { chip: row?.querySelector('.wiki-link-date')?.getAttribute('data-wiki-date') ?? null, stale: row?.classList.contains('is-stale') ?? null, marker: refresh?.classList.contains('is-stale') ?? null, error: document.querySelector('.notice.error')?.textContent ?? null }; })()"
+    },
+    {
+      "name": "body-after-click",
+      "api": {
+        "name": "body-after-click",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/thoughts/{{thoughtId}}/comments",
+        "expression": "(Array.isArray(data) ? data : data.items).find((c) => c.title === 'chip-move-record').body_md"
+      },
+      "expect": "- [ ] chip-move-task [[2026-11-03]]"
+    },
+    {
+      "name": "chip-moved",
+      "timeout": 8000,
+      "waitFor": "(() => { const rows = [...document.querySelectorAll('[data-panel-id=\"chronicle.tasks\"] [data-row-key]')]; const row = rows.find((r) => (r.textContent || '').includes('chip-move-task')); if (row === undefined) return false; const chip = row.querySelector('.wiki-link-date'); const refresh = document.querySelector('[data-panel-id=\"chronicle.tasks\"] .ui-task-panel-refresh'); return chip?.getAttribute('data-wiki-date') === '2026-11-03' && !row.classList.contains('is-stale') && refresh?.classList.contains('is-stale') === true; })()"
+    }
+  ]
+}

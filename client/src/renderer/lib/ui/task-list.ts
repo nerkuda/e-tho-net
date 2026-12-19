@@ -81,6 +81,7 @@ import { MENU_SEPARATOR, menuAction, menuSubmenu, type MenuItem } from '../menu.
 import { notice } from '../notice.js';
 import { isNotFoundError } from '../pure.js';
 import { openReminderEditor } from '../reminder-editor.js';
+import { onTaskOwnWrite } from '../task-own-write.js';
 import { createPublicationCloud } from './publication-cloud.js';
 import {
   createThoughtCloud,
@@ -410,6 +411,8 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
   const pendingOwnWrites = new Set<string>();
   /** Ревизии, пришедшие эхом раньше ответа: их токен уже не нужен. */
   const echoedOwnVersions = new Set<string>();
+  /** Строки комментария до внешней своей записи (меню date-чипа). */
+  const ownWriteBefore = new Map<string, TaskDTO[]>();
   let remindersChanged = false;
   /** В сети изменилась запись/напоминание — «Обновить» светится. */
   let foreignChange = false;
@@ -2373,6 +2376,46 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
     }
   });
 
+  /**
+   * Своя запись строки задачи вне компоненты (контекстное меню date-чипа в
+   * строке панели, ошибка 2faeff9d): до ответа — признак «запись в полёте»
+   * (эхо `comment.updated` считается своим), после ответа — токен ревизии,
+   * точечное перечитывание записи и маркер «Обновить» при смене структуры.
+   * Чип в ленте/просмотре этим каналом не ходит: там правка записи внешняя
+   * для панели (серая строка до «Обновить», правило 0e85b66e).
+   */
+  const stopTaskOwnWrite = onTaskOwnWrite((event) => {
+    if (disposed) return;
+    if (event.phase === 'begin') {
+      pendingOwnWrites.add(event.commentId);
+      ownWriteBefore.set(event.commentId, rowsOfComment(event.commentId));
+      return;
+    }
+    pendingOwnWrites.delete(event.commentId);
+    const beforeRows = ownWriteBefore.get(event.commentId) ?? [];
+    ownWriteBefore.delete(event.commentId);
+    if (!event.ok) return;
+    if (event.version !== null) {
+      rememberVersion(event.commentId, event.version);
+      rememberOwnOp(event.commentId, event.version);
+    }
+    void finishExternalOwnWrite(event.commentId, event.version ?? undefined, beforeRows);
+  });
+
+  /** Перечитать запись после внешней своей записи — зеркало команды строки. */
+  async function finishExternalOwnWrite(
+    commentId: string,
+    version: number | undefined,
+    beforeRows: readonly TaskDTO[],
+  ): Promise<void> {
+    const fresh = await refreshAfterOwnOp(commentId, version);
+    if (disposed) return;
+    if (fresh === null || ownEditStructureChanged(beforeRows, fresh, commentId)) {
+      ownRebuildPending = true;
+    }
+    renderView();
+  }
+
   // -------------------------------------------------------------------------
   // Жизненный цикл
   // -------------------------------------------------------------------------
@@ -2400,6 +2443,8 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
       retryStop?.();
       retryStop = null;
       unsubscribe();
+      stopTaskOwnWrite();
+      ownWriteBefore.clear();
       panel.destroy();
     },
     headActions(): HTMLElement[] {
