@@ -1,0 +1,244 @@
+{
+  "name": "e75e66c8-editor-update-inplace",
+  "description": "GUI-проба ошибки e75e66c8: внешнее обновление мысли (title) и значений свойств (property-value.set) не пересобирает шапку и строки «Свойств» на месте: узлы шапки/заголовка/строк/полей сохраняются, значения обновляются, черновик и фокус не затираются, соседняя строка не трогается; смена типа пересобирает шапку. Без скриншотов: доказательства — пробы узлов/значений и контроль в БД через api. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e75e66c8-editor-update-inplace.scenario.json --out .tmp/e75e66c8/out.",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "seed-properties",
+      "probe": "(async () => { const nid='{{networkId}}'; const tid='{{homeId}}'; const typeName='e75e66c8 type'; let types=await window.etn.types.listThoughtTypes(nid); let type=types.find((t)=>t.name===typeName); if(!type) type=await window.etn.types.createThoughtType(nid,{name:typeName}); const reg=await window.etn.propertyRegistry.list(nid); const specs=[['e75e66c8_text','text',null,'baseline-e75e66c8'],['e75e66c8_multi','text',{multiple:true},'one, two']]; let bound=await window.etn.types.listTypeProperties(nid,'thought_type',type.id); for(const [name,vt,cfg,val] of specs){ let p=reg.find((r)=>r.name===name); if(!p) p=await window.etn.propertyRegistry.create(nid,{name,value_type:vt,...(cfg?{config:cfg}:{})}); if(!bound.some((b)=>b.property_id===p.id)){ await window.etn.types.createTypeProperty(nid,'thought_type',type.id,{property_id:p.id}); bound=await window.etn.types.listTypeProperties(nid,'thought_type',type.id); } await window.etn.properties.set(nid,'thought',tid,name,val); } let pOut=reg.find((r)=>r.name==='e75e66c8_outside'); if(!pOut) pOut=await window.etn.propertyRegistry.create(nid,{name:'e75e66c8_outside',value_type:'text'}); await window.etn.properties.set(nid,'thought',tid,'e75e66c8_outside','outside-baseline-e75e66c8'); const th=await window.etn.thoughts.get(nid,tid); if(th.type_id!==type.id) await window.etn.thoughts.update(nid,tid,{type_id:type.id},th.version); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "thought-visible",
+      "timeout": 30000,
+      "waitFor": "(() => { const el = document.querySelector('[data-id=\"{{homeId}}\"].cloud'); return el !== null && el.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "open-thought",
+      "click": "[data-id=\"{{homeId}}\"].cloud"
+    },
+    {
+      "name": "editor-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input') !== null"
+    },
+    {
+      "name": "focus-title",
+      "probe": "(() => { const el=document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input'); if(el===null) return 'no-title'; el.focus(); return document.activeElement===el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "alt-2",
+      "key": "2",
+      "modifiers": ["alt"]
+    },
+    {
+      "name": "props-ready",
+      "timeout": 30000,
+      "waitFor": "(() => { const names=[...document.querySelectorAll('.properties-type-body .prop-name-cell')].map((c)=>c.textContent ?? ''); const out=[...document.querySelectorAll('.properties-outside-body .prop-name-cell')].map((c)=>c.textContent ?? ''); return names.some((n)=>n.includes('e75e66c8_text')) && names.some((n)=>n.includes('e75e66c8_multi')) && out.some((n)=>n.includes('e75e66c8_outside')); })()"
+    },
+    {
+      "name": "capture-markers",
+      "probe": "(() => { const rows=[...document.querySelectorAll('.properties-type-body tr')]; const row=rows.find((r)=>((r.querySelector('.prop-name-cell')?.textContent) ?? '').includes('e75e66c8_text')); const rowMulti=rows.find((r)=>((r.querySelector('.prop-name-cell')?.textContent) ?? '').includes('e75e66c8_multi')); const rowOut=[...document.querySelectorAll('.properties-outside-body tr')].find((r)=>((r.querySelector('.prop-name-cell')?.textContent) ?? '').includes('e75e66c8_outside')); if(row===undefined||rowMulti===undefined||rowOut===undefined) return 'missing'; const header=document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-fields'); const title=document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input'); const input=row.querySelector('.prop-editor'); const inputMulti=rowMulti.querySelector('.prop-editor'); const inputOut=rowOut.querySelector('.prop-editor'); if(header===null||title===null||input===null||inputMulti===null||inputOut===null) return 'missing-nodes'; window.__e75={header,title,row,rowName:row.querySelector('.prop-name-cell'),input,rowMulti,inputMulti,rowOut,rowNameOut:rowOut.querySelector('.prop-name-cell'),inputOut}; return {value:input.value,multiHasOne:(rowMulti.textContent??'').includes('one'),multiHasTwo:(rowMulti.textContent??'').includes('two')}; })()",
+      "expect": {
+        "value": "baseline-e75e66c8",
+        "multiHasOne": true,
+        "multiHasTwo": true
+      }
+    },
+    {
+      "name": "external-title",
+      "api": {
+        "name": "externalTitle",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}",
+        "body": { "title": "External e75e66c8" },
+        "expression": "data.title"
+      },
+      "expect": "External e75e66c8"
+    },
+    {
+      "name": "external-title-arrived",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input')?.value === 'External e75e66c8'"
+    },
+    {
+      "name": "external-title-nodes",
+      "probe": "(() => { const header=document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-fields'); const title=document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input'); return {headerSame:header===window.__e75.header,titleSame:title===window.__e75.title,titleValue:title?.value ?? null}; })()",
+      "expect": {
+        "headerSame": true,
+        "titleSame": true,
+        "titleValue": "External e75e66c8"
+      }
+    },
+    {
+      "name": "external-prop",
+      "api": {
+        "name": "externalProp",
+        "method": "PUT",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}/properties/e75e66c8_text",
+        "body": { "value": "external-prop-e75e66c8" },
+        "expression": "data.value"
+      },
+      "expect": "external-prop-e75e66c8"
+    },
+    {
+      "name": "external-prop-arrived",
+      "timeout": 15000,
+      "waitFor": "window.__e75?.input?.value === 'external-prop-e75e66c8'"
+    },
+    {
+      "name": "external-prop-nodes",
+      "probe": "(() => { const rows=[...document.querySelectorAll('.properties-type-body tr')]; const row=rows.find((r)=>((r.querySelector('.prop-name-cell')?.textContent) ?? '').includes('e75e66c8_text')); const rowMulti=rows.find((r)=>((r.querySelector('.prop-name-cell')?.textContent) ?? '').includes('e75e66c8_multi')); const rowOut=[...document.querySelectorAll('.properties-outside-body tr')].find((r)=>((r.querySelector('.prop-name-cell')?.textContent) ?? '').includes('e75e66c8_outside')); return {rowSame:row===window.__e75.row, nameSame:row?.querySelector('.prop-name-cell')===window.__e75.rowName, inputSame:row?.querySelector('.prop-editor')===window.__e75.input, multiRowSame:rowMulti===window.__e75.rowMulti, multiInputSame:rowMulti?.querySelector('.prop-editor')===window.__e75.inputMulti, outsideRowSame:rowOut===window.__e75.rowOut, outsideInputSame:rowOut?.querySelector('.prop-editor')===window.__e75.inputOut, textValue:row?.querySelector('.prop-editor')?.value ?? null, outsideValue:rowOut?.querySelector('.prop-editor')?.value ?? null}; })()",
+      "expect": {
+        "rowSame": true,
+        "nameSame": true,
+        "inputSame": true,
+        "multiRowSame": true,
+        "multiInputSame": true,
+        "outsideRowSame": true,
+        "outsideInputSame": true,
+        "textValue": "external-prop-e75e66c8",
+        "outsideValue": "outside-baseline-e75e66c8"
+      }
+    },
+    {
+      "name": "local-edit-focus",
+      "probe": "(() => { const i=window.__e75.input; i.focus(); i.select(); return document.activeElement===i; })()",
+      "expect": true
+    },
+    {
+      "name": "local-edit-type",
+      "text": "local-prop-e75e66c8"
+    },
+    {
+      "name": "local-edit-blur",
+      "probe": "(() => { const el=document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input'); if(el===null) return 'no-title'; el.focus(); return document.activeElement===el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "local-edit-stored",
+      "timeout": 15000,
+      "waitFor": "(async () => { const props=await window.etn.properties.get('{{networkId}}','thought','{{homeId}}'); const p=props.find((v)=>v.property_name==='e75e66c8_text'); return (p?.value ?? null) === 'local-prop-e75e66c8'; })()"
+    },
+    {
+      "name": "local-edit-nodes",
+      "probe": "(() => { const rows=[...document.querySelectorAll('.properties-type-body tr')]; const row=rows.find((r)=>((r.querySelector('.prop-name-cell')?.textContent) ?? '').includes('e75e66c8_text')); const multi=rows.find((r)=>((r.querySelector('.prop-name-cell')?.textContent) ?? '').includes('e75e66c8_multi')); const input=row?.querySelector('.prop-editor'); return {rowSame:row===window.__e75.row, inputSame:input===window.__e75.input, value:input?.value ?? null, multiInputSame:multi?.querySelector('.prop-editor')===window.__e75.inputMulti}; })()",
+      "expect": {
+        "rowSame": true,
+        "inputSame": true,
+        "value": "local-prop-e75e66c8",
+        "multiInputSame": true
+      }
+    },
+    {
+      "name": "draft-focus",
+      "probe": "(() => { const i=window.__e75.input; i.focus(); i.select(); return document.activeElement===i; })()",
+      "expect": true
+    },
+    {
+      "name": "draft-type",
+      "text": "draft-e75e66c8"
+    },
+    {
+      "name": "external-while-draft",
+      "api": {
+        "name": "externalWhileDraft",
+        "method": "PUT",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}/properties/e75e66c8_text",
+        "body": { "value": "external-while-draft-e75e66c8" },
+        "expression": "data.value"
+      },
+      "expect": "external-while-draft-e75e66c8"
+    },
+    {
+      "name": "outside-external",
+      "api": {
+        "name": "outsideExternal",
+        "method": "PUT",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}/properties/e75e66c8_outside",
+        "body": { "value": "outside-external-e75e66c8" },
+        "expression": "data.value"
+      },
+      "expect": "outside-external-e75e66c8"
+    },
+    {
+      "name": "outside-updated",
+      "timeout": 15000,
+      "waitFor": "window.__e75?.inputOut?.value === 'outside-external-e75e66c8'"
+    },
+    {
+      "name": "draft-preserved",
+      "probe": "(() => { const rows=[...document.querySelectorAll('.properties-type-body tr')]; const row=rows.find((r)=>((r.querySelector('.prop-name-cell')?.textContent) ?? '').includes('e75e66c8_text')); const input=row?.querySelector('.prop-editor'); const rowOut=[...document.querySelectorAll('.properties-outside-body tr')].find((r)=>((r.querySelector('.prop-name-cell')?.textContent) ?? '').includes('e75e66c8_outside')); const inputOut=rowOut?.querySelector('.prop-editor'); return {value:input?.value ?? null, inputSame:input===window.__e75.input, rowSame:row===window.__e75.row, focused:document.activeElement===input, outsideRowSame:rowOut===window.__e75.rowOut, outsideInputSame:inputOut===window.__e75.inputOut, outsideValue:inputOut?.value ?? null}; })()",
+      "expect": {
+        "value": "draft-e75e66c8",
+        "inputSame": true,
+        "rowSame": true,
+        "focused": true,
+        "outsideRowSame": true,
+        "outsideInputSame": true,
+        "outsideValue": "outside-external-e75e66c8"
+      }
+    },
+    {
+      "name": "type-detach",
+      "api": {
+        "name": "typeDetach",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}",
+        "body": { "type_id": null }
+      }
+    },
+    {
+      "name": "type-change-header-rebuilt",
+      "timeout": 15000,
+      "waitFor": "(() => { const header=document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-fields'); return header !== null && header !== window.__e75.header; })()"
+    },
+    {
+      "name": "type-change-nodes",
+      "probe": "(() => { const header=document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-fields'); const title=document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input'); return {headerSame:header===window.__e75.header,titleSame:title===window.__e75.title,titleValue:title?.value ?? null}; })()",
+      "expect": {
+        "headerSame": false,
+        "titleSame": false,
+        "titleValue": "External e75e66c8"
+      }
+    }
+  ]
+}

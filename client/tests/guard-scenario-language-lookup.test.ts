@@ -161,6 +161,8 @@ const LANGUAGE_CLEAN_SCENARIOS = [
   'ui-probe.58fa0d00-fd8d194d-publications-keyboard.scenario.json',
   // Задача ab38af1f (0.17.3): дневниковые записи в статистике мыслесети.
   'ui-probe.network-stats-diary.scenario.json',
+  // Ошибка e75e66c8 (0.17.3): точечное обновление шапки и строк свойств.
+  'ui-probe.e75e66c8-editor-update-inplace.scenario.json',
 ];
 
 const CYR = /[А-Яа-яЁё]/;

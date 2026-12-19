@@ -2529,13 +2529,16 @@ async function render(): Promise<void> {
     return;
   }
   // A change of the SAME open entity (version bump, server-side type detach):
-  // patch only the header and, on a type change, the type-dependent panes. The
-  // tab cache — and with it the comment's CodeMirror — survives (bug 6b757336 /
+  // retarget the LIVE header in place when its shape (owner kind + type) is
+  // unchanged — nodes/inputs survive the update (ошибка e75e66c8: «поля
+  // редактора мысли мигают при обновлении»). A type change (shape mismatch)
+  // rebuilds the header and drops the type-dependent panes. The tab cache — and
+  // with it the comment's CodeMirror — survives either way (bug 6b757336 /
   // 206e33a1). `headerEl`/`tabBarEl`/`paneHostEl` are non-null here by
   // `skeletonLive`, and `mountEditor` resets them on every (re)mount, so they
   // can only belong to the CURRENT `scrollBox` — no DOM containment check.
   if (sameOwner && ctxLoaded(prevCtx) && ctxLoaded(ctx)) {
-    patchHeader(ctx);
+    if (!retargetHeader(ctx)) patchHeader(ctx);
     applyPendingEditorReveal(ctx);
     applyPendingAttachmentAdd(ctx);
     return;
@@ -3936,25 +3939,54 @@ function buildThoughtHeader(initial: Thought): HTMLElement {
    * icon and the field values in place, without recreating a single node (task
    * 90b2256e, круг 1). Drops the previous entity's pending title draft so it
    * cannot resurface on the reused field.
+   *
+   * Обновление версии ТОЙ ЖЕ мысли (ошибка e75e66c8) не затирает недописанный
+   * черновик: поле меняется только если в нём показано прежнее серверное
+   * значение; набранный пользователем текст остаётся, а `thought` уже несёт
+   * новую версию для сравнения при blur-коммите.
    */
   const applyThought = (next: Thought): void => {
+    const sameEntity = next.id === thought.id;
+    const previousTitle = thought.title;
+    const previousSynonymsText = thought.synonyms.join(', ');
     thought = next;
-    // The previous entity's pending title mirror is settled (its debounce is
-    // cancelled): the text belongs to another thought and must not be written
-    // under the new target's key. A late in-flight write deletes its own row.
-    titleDraftMirror.settle();
-    titleDraftId = null;
+    if (!sameEntity) {
+      // The previous entity's pending title mirror is settled (its debounce is
+      // cancelled): the text belongs to another thought and must not be written
+      // under the new target's key. A late in-flight write deletes its own row.
+      titleDraftMirror.settle();
+      titleDraftId = null;
+    }
     applyThoughtIcon(iconBox, next);
-    titleArea.value = next.title;
+    if (titleArea.value !== next.title) {
+      const titleDirty =
+        sameEntity &&
+        titleArea.value !== previousTitle &&
+        titleArea.value.trim() !== next.title;
+      if (!titleDirty) {
+        titleArea.value = next.title;
+        resizeTitle();
+      }
+    }
     titleArea.classList.toggle('title-strike', next.marked_for_deletion === true);
-    resizeTitle();
-    synonymsInput.value = next.synonyms.join(', ');
+    const nextSynonymsText = next.synonyms.join(', ');
+    if (synonymsInput.value !== nextSynonymsText) {
+      const synonymsDirty =
+        sameEntity &&
+        synonymsInput.value !== previousSynonymsText &&
+        !synonymsEqual(parseSynonymsField(synonymsInput.value), next.synonyms);
+      if (!synonymsDirty) {
+        synonymsInput.value = nextSynonymsText;
+      }
+    }
     typeCombo.setValue(next.type_id);
     activeCheck.checked = next.active;
     activeCheck.disabled = next.is_protected && next.is_root;
     syncThoughtHeaderLock();
     // Живая шапка переживает смену мысли — флаг переходит на новую цель.
-    reminderFlag.setTarget(next.id, next.title);
+    if (!sameEntity || next.title !== previousTitle) {
+      reminderFlag.setTarget(next.id, next.title);
+    }
   };
   headerRetarget = (ctx): void => {
     if (ctx.ownerType === 'thought' && ctx.thought !== null) applyThought(ctx.thought);
