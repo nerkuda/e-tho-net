@@ -485,6 +485,30 @@ describe('guard: MCP — описания несут контрактные фо
     );
   });
 
+  it('etn.guide export.subgraph: условная read-only и граница записи (7fe66e8e, круг 1)', async () => {
+    // Вариант B (решение оркестратора): вызов без `destination` — read-only,
+    // с `destination` — изменяющий (пишет `.etnx` на ФС и блокируется при
+    // обслуживании). Тема гайда не должна возвращать безусловное «Read-only:
+    // yes.» и обязана называть границу, настройку и код отказа.
+    const topics = await guideTexts(['export.subgraph']);
+    const text = topics.get('export.subgraph') ?? '';
+    assert.ok(text.length > 0, 'etn.guide { topic: "export.subgraph" } пуст');
+    assert.doesNotMatch(
+      text,
+      /^Read-only: yes\.$/m,
+      `export.subgraph: безусловное «Read-only: yes.» противоречит записи файла с destination\n---\n${text}`,
+    );
+    assertMentions(text, 'etn.guide export.subgraph', [
+      'Read-only: yes without mutating arguments',
+      '`destination` present is mutating',
+      'blocked during server maintenance (SERVER_UPDATING)',
+      '<dataDir>/exports',
+      'ETN_ALLOW_EXTERNAL_EXPORT_PATHS',
+      'FORBIDDEN',
+      'outside_export_dir',
+    ]);
+  });
+
   it('etn.ops: перечень деструктивных действий полон и не теряет usage_clear', async () => {
     // Замечание верификатора к эпосу 0.17.2: список деструктивных примеров в
     // описании `etn.ops` — проза, и удаление `usage_clear` из него не краснит

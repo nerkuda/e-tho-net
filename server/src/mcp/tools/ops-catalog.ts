@@ -129,17 +129,28 @@ export interface OpParamDoc {
 
 /**
  * Аргумент, при котором действие, помеченное `readOnly`, фактически пишет в БД
- * (ошибка df2d971f). Пример — `thoughts.mentions_scan` с `create_links: true`:
- * базовый режим читает, режим создания связей изменяет. Диспетчер `etn.ops`
- * считает такой вызов изменяющим и применяет к нему гейт обслуживания, как к
+ * или на диск (ошибка df2d971f; наличие параметра — ошибка 7fe66e8e). Примеры:
+ * `thoughts.mentions_scan` с `create_links: true` (базовый режим читает, режим
+ * создания связей изменяет) и `export.subgraph` с `destination` (без него —
+ * архив в ответе, с ним — запись `.etnx` на ФС). Диспетчер `etn.ops` считает
+ * такой вызов изменяющим и применяет к нему гейт обслуживания, как к
  * действиям с `readOnly: false`.
  */
-export interface MutatingParamRule {
-  /** Имя параметра в `params` действия. */
-  param: string;
-  /** Значение параметра, включающее мутацию (строгое равенство). */
-  equals: string | number | boolean;
-}
+export type MutatingParamRule =
+  | {
+      /** Имя параметра в `params` действия. */
+      param: string;
+      /** Значение параметра, включающее мутацию (строгое равенство). */
+      equals: string | number | boolean;
+      present?: undefined;
+    }
+  | {
+      /** Имя параметра в `params` действия. */
+      param: string;
+      /** Параметр присутствует в `params` (значение не `undefined`) — мутация. */
+      present: true;
+      equals?: undefined;
+    };
 
 /**
  * Запись реестра редких операций. `tool` — имя снятого инструмента (совпадает
@@ -775,7 +786,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     action: 'thoughts.mentions_scan',
     tool: 'etn.thoughts.mentions_scan',
     group: 'thoughts',
-    when: 'scan a text/comment for thought mentions; with `create_links: true` also creates links',
+    when: 'scan text for mentions; with `create_links: true` creates links',
     params: [
       { name: 'network_id', required: true, desc: 'network' },
       { name: 'text', desc: 'text to scan (XOR with `source`)' },
@@ -1048,7 +1059,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     action: 'export.subgraph',
     tool: 'etn.export.subgraph',
     group: 'export',
-    when: 'export a subgraph as Markdown/HTML/`.etnx` archive (in the response or as a file by path)',
+    when: 'export a subgraph as Markdown/HTML/`.etnx` (response or file)',
     params: [
       { name: 'network_id', required: true, desc: 'network' },
       { name: 'seed_ids', required: true, desc: 'traversal seeds (≤ 50)' },
@@ -1059,8 +1070,12 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     ],
     destructive: false,
     readOnly: true,
+    // Круг 1 (2026-12-19, решение оркестратора, вариант B): без `destination` —
+    // чтение (архив в `content_b64`), с `destination` — запись `.etnx` на ФС,
+    // поэтому вызов с `destination` изменяющий для гейта обслуживания.
+    mutatingParams: [{ param: 'destination', present: true }],
     effects:
-      'read-only; `format: etnx` without `destination` returns a base64 archive in `content_b64` — the diskless alternative for agents; with `destination` — writes the archive only inside `<dataDir>/exports` (symlinks and `..` cannot escape it; an outside path is `FORBIDDEN` unless `ETN_ALLOW_EXTERNAL_EXPORT_PATHS` is enabled) and returns `{ path, size, counts }` (thoughts/links/attachments/types). The subgraph is exported from the seeds: "the whole network" is emulated by the HOME seed with `include_subtree: true` and `subtree_depth` (up to 20) — `radius` is then secondary.',
+      'read-only without `destination`: `format: etnx` returns a base64 archive in `content_b64` — the diskless alternative for agents (`markdown`/`html` return text in the response); mutating with `destination`: writes the `.etnx` archive only inside `<dataDir>/exports` (symlinks and `..` cannot escape it; an outside path is `FORBIDDEN` unless `ETN_ALLOW_EXTERNAL_EXPORT_PATHS` is enabled), returns `{ path, size, counts }` (thoughts/links/attachments/types), and is blocked during server maintenance (SERVER_UPDATING) as any mutating call. The subgraph is exported from the seeds: "the whole network" is emulated by the HOME seed with `include_subtree: true` and `subtree_depth` (up to 20) — `radius` is then secondary.',
     errors:
       '`VALIDATION_ERROR`, `FORBIDDEN` (`destination.path` outside the export directory, `details.field = "destination.path"`, `details.reason = "outside_export_dir"`), `INTERNAL`.',
     paramsContract: ExportSubgraph,
@@ -2089,21 +2104,25 @@ export const OPS_ACTIONS_BY_TOOL: ReadonlyMap<string, OpEntry> = new Map(
 export const OPS_ACTION_NAMES: readonly string[] = OPS_ACTIONS.map((e) => e.action);
 
 /**
- * Пишет ли вызов действия при данных аргументах (ошибка df2d971f).
+ * Пишет ли вызов действия при данных аргументах (ошибка df2d971f; наличие
+ * параметра — 7fe66e8e).
  *
  * Единственный источник решения «изменяющее/читающее» для диспетчера
  * `etn.ops`: действие с `readOnly: false` изменяет всегда; действие с
  * `readOnly: true` — только когда аргументы совпали с `mutatingParams`
- * (например, `thoughts.mentions_scan` с `create_links: true`). Сравнение
- * строгое — до валидации `params` значения имеют исходный JSON-тип, а
- * неверный тип отклонит контракт.
+ * (например, `thoughts.mentions_scan` с `create_links: true` или
+ * `export.subgraph` с `destination`). Сравнение равенства строгое — до
+ * валидации `params` значения имеют исходный JSON-тип, а неверный тип
+ * отклонит контракт; правило `present` срабатывает на само наличие параметра.
  */
 export function isMutatingOpCall(
   entry: OpEntry,
   params: Readonly<Record<string, unknown>>,
 ): boolean {
   if (!entry.readOnly) return true;
-  return (entry.mutatingParams ?? []).some((rule) => params[rule.param] === rule.equals);
+  return (entry.mutatingParams ?? []).some((rule) =>
+    rule.present === true ? params[rule.param] !== undefined : params[rule.param] === rule.equals,
+  );
 }
 
 // ---------------------------------------------------------------------------

@@ -253,8 +253,10 @@ const READ_ONLY_OPS_ACTIONS: Readonly<Record<string, ReadOnlyCoverage>> = {
   'export.subgraph': {
     exception:
       'REST-двойник `POST /export` создаёт задачу экспорта (изменяющее по HTTP-классификации) и ' +
-      'блокируется при обслуживании; MCP-действие отдаёт результат в ответе (или пишет файл по ' +
-      'пути) без задачи и audit-строки — расхождение осознанное, читающего REST-аналога нет',
+      'блокируется при обслуживании; MCP-действие без `destination` отдаёт результат в ответе ' +
+      '(read-only: архив в `content_b64`/текст), а с `destination` пишет файл на ФС и объявлено ' +
+      'условно мутирующим (`mutatingParams`: `destination` present, 7fe66e8e) — гейт обслуживания ' +
+      'блокирует такой вызов как изменяющее; читающего REST-аналога нет',
   },
   'import.dry_run': {
     rest: { method: 'POST', path: '/api/v1/networks/:networkId/import/preview' },
@@ -523,7 +525,8 @@ const TASKS_TOOL_SOURCE = fs.readFileSync(
 const CONTRACTS_SOURCE = fs.readFileSync(path.join(SERVER_ROOT, 'src', 'contracts.ts'), 'utf8');
 
 /** Признаки пути записи в фасаде: обёртка записи, бюджет, контекст записи. */
-const WRITE_PATH_RE = /runWriteTool\(|runWrite\(|requireWriteBudget\(|mcpWriteFx\(/;
+const WRITE_PATH_RE =
+  /runWriteTool\(|runWrite\(|requireWriteBudget\(|mcpWriteFx\(|exportToEtnxFile\(/;
 
 /**
  * Read-only действия, которые пишут ПРОИЗВОДНЫЕ данные и остаются read-only по
@@ -679,6 +682,31 @@ describe('read-only не пишет: статические правила (ош
     assert.equal(isMutatingOpCall(scan!, {}), false, 'скан без create_links — чтение');
     assert.equal(isMutatingOpCall(scan!, { create_links: false }), false, 'create_links: false — чтение');
     assert.equal(isMutatingOpCall(scan!, { create_links: true }), true, 'create_links: true — изменяющее');
+    // 7fe66e8e (круг 1, вариант B): export.subgraph с destination пишет файл
+    // на ФС — правило наличия параметра выделяет его среди read-only.
+    const exportOp = OPS_ACTIONS_BY_NAME.get('export.subgraph');
+    assert.ok(exportOp !== undefined, 'в реестре нет export.subgraph');
+    assert.equal(isMutatingOpCall(exportOp!, {}), false, 'экспорт без destination — чтение');
+    assert.equal(
+      isMutatingOpCall(exportOp!, { format: 'etnx' }),
+      false,
+      'format etnx без destination (content_b64) — чтение',
+    );
+    assert.equal(
+      isMutatingOpCall(exportOp!, {
+        format: 'etnx',
+        destination: { kind: 'etnx_file', path: '/tmp/x.etnx' },
+      }),
+      true,
+      'destination присутствует — изменяющее (запись файла)',
+    );
+    const destinationRule = exportOp!.mutatingParams?.find((rule) => rule.param === 'destination');
+    assert.ok(destinationRule !== undefined, 'export.subgraph: нет правила destination');
+    assert.equal(
+      destinationRule.present,
+      true,
+      'export.subgraph: правило destination срабатывает на наличие параметра',
+    );
     for (const entry of OPS_ACTIONS) {
       if (entry.readOnly) continue;
       assert.equal(
@@ -754,6 +782,36 @@ describe('read-only не пишет: поведение (ошибка df2d971f)'
         create_links: true,
       });
       assert.equal(blocked.isError, true);
+      assert.match(toolText(blocked), /ETN error \[SERVER_UPDATING\]/);
+    } finally {
+      await handle.close();
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('при обслуживании export.subgraph с destination блокируется, без destination — чтение (7fe66e8e)', async () => {
+    const ctx = await buildMcpContext();
+    const handle = await connectMcpClient(ctx, ctx.adminKey, {
+      maintenance: () => UPDATING_STATE,
+    });
+    try {
+      // Без destination (markdown) — чтение, гейт пропускает.
+      const read = await callOp(handle.client, 'export.subgraph', {
+        network_id: ctx.networkId,
+        seed_ids: [ctx.homeId],
+        radius: 0,
+        format: 'markdown',
+      });
+      assert.equal(read.isError, undefined, toolText(read));
+      // С destination — изменяющее (пишет файл), SERVER_UPDATING до обработчика.
+      const blocked = await callOp(handle.client, 'export.subgraph', {
+        network_id: ctx.networkId,
+        seed_ids: [ctx.homeId],
+        radius: 0,
+        format: 'etnx',
+        destination: { kind: 'etnx_file', path: '/tmp/blocked-by-maintenance.etnx' },
+      });
+      assert.equal(blocked.isError, true, toolText(blocked));
       assert.match(toolText(blocked), /ETN error \[SERVER_UPDATING\]/);
     } finally {
       await handle.close();

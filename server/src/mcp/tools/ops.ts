@@ -194,7 +194,7 @@ import { mcpTokenContext } from './token-context.js';
 import { PUBLICATION_OPS_HANDLERS } from './publications.js';
 import { REMINDER_OPS_HANDLERS } from './reminders.js';
 import { TASK_OPS_HANDLERS } from './tasks.js';
-import { GUIDE_TOPICS, GUIDE_TOPICS_BY_NAME, GUIDE_TOPIC_NAMES, MODEL_TOPIC, OPS_ACTIONS, OPS_ACTIONS_BY_NAME, OPS_ACTION_NAMES, isMutatingOpCall, type OpEntry } from './ops-catalog.js';
+import { GUIDE_TOPICS, GUIDE_TOPICS_BY_NAME, GUIDE_TOPIC_NAMES, MODEL_TOPIC, OPS_ACTIONS, OPS_ACTIONS_BY_NAME, OPS_ACTION_NAMES, isMutatingOpCall, type MutatingParamRule, type OpEntry } from './ops-catalog.js';
 
 /** Разложить `params` по схеме действия (уже провалидированы контрактом). */
 export type Params = Record<string, unknown>;
@@ -2885,6 +2885,20 @@ function assertAccess(rt: McpRuntime, networkId: string): void {
 // Регистрация инструментов
 // ---------------------------------------------------------------------------
 
+/** Условие условной мутируемости для гайда: равенство или наличие параметра. */
+function mutatingParamCondition(rule: MutatingParamRule): string {
+  return rule.present === true
+    ? `\`${rule.param}\` present`
+    : `\`${rule.param}: ${JSON.stringify(rule.equals)}\``;
+}
+
+/** Короткое условие для пометки реестра (бюджет реестра ≤ 16 КБ). */
+function mutatingRegistryCondition(rule: MutatingParamRule): string {
+  return rule.present === true
+    ? rule.param
+    : `${rule.param}: ${JSON.stringify(rule.equals)}`;
+}
+
 /** Текст реестра «действие → когда нужно» (бюджет ≤ 16 КБ). */
 function renderRegistry(): string {
   const groups: { group: string; entries: OpEntry[] }[] = [];
@@ -2909,7 +2923,17 @@ function renderRegistry(): string {
   for (const { group, entries } of groups) {
     lines.push(`## ${group}`);
     for (const entry of entries) {
-      const flag = entry.destructive ? ' (confirm)' : entry.readOnly ? ' (read-only)' : '';
+      const mutating = entry.mutatingParams ?? [];
+      // Условно мутирующее действие (ошибка df2d971f, 7fe66e8e) не получает
+      // безусловную пометку `(read-only)`: без изменяющих аргументов оно
+      // читает, с ними — блокируется гейтом обслуживания.
+      const flag = entry.destructive
+        ? ' (confirm)'
+        : entry.readOnly
+          ? mutating.length === 0
+            ? ' (read-only)'
+            : ` (read-only unless ${mutating.map(mutatingRegistryCondition).join(', ')})`
+          : '';
       // Действие, доступное постоянным инструментом, называет его
       // предпочтительным (0.17.2, задача 20c704a7).
       const toolPref =
@@ -2932,6 +2956,17 @@ function renderRegistry(): string {
 /** Текст полной инструкции по действию. */
 function renderTopic(entry: OpEntry): string {
   const permanent = entry.permanentTool === true;
+  const mutating = entry.mutatingParams ?? [];
+  // Строка «Read-only» условная для условно мутирующего действия
+  // (ошибка df2d971f, 7fe66e8e): `export.subgraph` без `destination` читает,
+  // с `destination` пишет файл.
+  const readOnly = entry.readOnly
+    ? mutating.length === 0
+      ? 'yes'
+      : `yes without mutating arguments; a call with ${mutating
+          .map(mutatingParamCondition)
+          .join(', ')} is mutating`
+    : 'no';
   const lines: string[] = [
     `# ${entry.action}`,
     '',
@@ -2948,12 +2983,12 @@ function renderTopic(entry: OpEntry): string {
       ? []
       : [`Call only via \`etn.ops { action: "${entry.action}" }\`.`]),
     `Destructive: ${entry.destructive ? 'yes — `confirm: true` is required at the top level of `etn.ops`' : 'no'}.`,
-    `Read-only: ${entry.readOnly ? 'yes' : 'no'}.`,
-    ...((entry.mutatingParams ?? []).length === 0
+    `Read-only: ${readOnly}.`,
+    ...(mutating.length === 0
       ? []
       : [
-          `Writes to the DB with arguments: ${entry.mutatingParams!
-            .map((rule) => `\`${rule.param}: ${JSON.stringify(rule.equals)}\``)
+          `Mutating with arguments: ${mutating
+            .map(mutatingParamCondition)
             .join(', ')} — such a call is blocked during server maintenance (SERVER_UPDATING).`,
         ]),
     '',
@@ -3084,7 +3119,8 @@ export function registerGuideTools(mcp: McpServer, rt: McpRuntime): void {
         // SERVER_UPDATING до валидации params и любой записи. Тул-уровневая
         // проверка диспетчера (`mcp/server.ts`) `etn.ops` пропускает — здесь
         // роль «изменяющий» играет флаг действия в реестре, а у условно
-        // мутирующих (`mutatingParams`, ошибка df2d971f) — ещё и аргументы:
+        // мутирующих (`mutatingParams`, ошибка df2d971f; `export.subgraph` с
+        // `destination` пишет файл, 7fe66e8e) — ещё и аргументы:
         // `thoughts.mentions_scan` с `create_links: true` пишет связи и
         // обязан блокироваться так же, как действие с `readOnly: false`.
         if (isMutatingOpCall(entry, args.params ?? {})) {

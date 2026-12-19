@@ -112,6 +112,52 @@ describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
       await closeMcpContext(ctx);
     }
   });
+  it('export.subgraph: пометка read-only условная — с destination изменяющее (7fe66e8e)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const registry = toolText(
+          await handle.client.callTool({ name: 'etn.guide', arguments: {} }),
+        );
+        const line = registry.split('\n').find((row) => row.includes('**export.subgraph**'));
+        assert.ok(line !== undefined, 'реестр не упоминает действие export.subgraph');
+        assert.match(
+          line!,
+          /\(read-only unless destination\)/,
+          'реестр обязан помечать read-only условно при наличии destination',
+        );
+        assert.doesNotMatch(
+          line!,
+          /\(read-only\)/,
+          'безусловная пометка (read-only) противоречит записи файла с destination',
+        );
+        // То же правило для ранее условно мутирующего mentions_scan.
+        const scanLine = registry
+          .split('\n')
+          .find((row) => row.includes('**thoughts.mentions_scan**'));
+        assert.ok(scanLine !== undefined, 'реестр не упоминает thoughts.mentions_scan');
+        assert.match(scanLine!, /\(read-only unless create_links: true\)/);
+
+        const topic = toolText(
+          await handle.client.callTool({
+            name: 'etn.guide',
+            arguments: { topic: 'export.subgraph' },
+          }),
+        );
+        assert.match(topic, /Read-only: yes without mutating arguments/);
+        assert.doesNotMatch(topic, /^Read-only: yes\.$/m);
+        assert.match(topic, /`destination` present/);
+        assert.match(topic, /blocked during server maintenance \(SERVER_UPDATING\)/);
+        assert.match(topic, /outside_export_dir/);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
   it('etn.guide { topic } отдаёт инструкцию, неизвестный topic → VALIDATION_ERROR', async () => {
     const ctx = await buildMcpContext();
     try {
