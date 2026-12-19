@@ -873,7 +873,7 @@ async function pasteThoughtsTo(networkId: string, targetId: string): Promise<voi
 }
 
 /** Build a SnapshotDeps bound to the current renderer / network. */
-function makeSnapshotDeps(networkId: string): SnapshotDeps {
+export function makeSnapshotDeps(networkId: string): SnapshotDeps {
   const typeNames = new Map<string | null, string | null>();
   for (const t of store.state.thoughtTypes) {
     typeNames.set(t.id, t.name);
@@ -886,10 +886,25 @@ function makeSnapshotDeps(networkId: string): SnapshotDeps {
 
   // Cache for `property_id → key` lookups. The PropertyValue DTO carries
   // only the id, so we resolve the key through the type's effective
-  // property list. Each thought type is looked up at most once.
+  // property list. Each thought type is looked up at most once. Для мысли без
+  // типа — весь реестр свойств сети (ошибка e1b5daa0): пустая Map теряла её
+  // свойства в снапшоте.
   const propertyKeyCache = new Map<string, string>();
+  const registryPropertyKeys = new Map<string, string>();
+  let registryKeysLoaded = false;
+  async function resolveRegistryPropertyKeys(): Promise<Map<string, string>> {
+    if (registryKeysLoaded) return registryPropertyKeys;
+    try {
+      const props = await etn.propertyRegistry.list(networkId);
+      for (const prop of props) registryPropertyKeys.set(prop.id, prop.name);
+      registryKeysLoaded = true;
+    } catch {
+      // Пустая карта; getProperties подстрахует name из DTO значения.
+    }
+    return registryPropertyKeys;
+  }
   async function resolvePropertyKeys(thought: { type_id: string | null }): Promise<Map<string, string>> {
-    if (thought.type_id === null) return new Map();
+    if (thought.type_id === null) return resolveRegistryPropertyKeys();
     const cached = propertyKeyCache.get(thought.type_id);
     if (cached !== undefined) return new Map(Object.entries(JSON.parse(cached) as Record<string, string>));
     try {
@@ -901,7 +916,7 @@ function makeSnapshotDeps(networkId: string): SnapshotDeps {
       propertyKeyCache.set(thought.type_id, JSON.stringify(Object.fromEntries(map)));
       return map;
     } catch {
-      return new Map();
+      return resolveRegistryPropertyKeys();
     }
   }
 
@@ -928,7 +943,11 @@ function makeSnapshotDeps(networkId: string): SnapshotDeps {
         // Свойства-связи приходят формой LinkPropertyValues (без .value) —
         // в шаблоны подставляются только скаляры.
         if ('values' in v) continue;
-        const key = keys.get(v.property_id);
+        const key =
+          keys.get(v.property_id) ??
+          (typeof v.property_name === 'string' && v.property_name !== ''
+            ? v.property_name
+            : undefined);
         if (key === undefined) continue;
         out[key] = v.value;
       }

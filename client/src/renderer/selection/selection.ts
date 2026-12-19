@@ -894,12 +894,26 @@ export function makeSelectionSnapshotDeps(networkId: string): SnapshotDeps {
 
   // Same property-key cache the context menu uses — the PropertyValue DTO
   // carries only the id, so we resolve the key through the type's effective
-  // property list (cached per type_id).
+  // property list (cached per type_id). Для мысли без типа берём весь реестр
+  // свойств сети (ошибка e1b5daa0): иначе её свойства терялись в снапшоте.
   const propertyKeyCache = new Map<string, string>();
+  const registryPropertyKeys = new Map<string, string>();
+  let registryKeysLoaded = false;
+  async function resolveRegistryPropertyKeys(): Promise<Map<string, string>> {
+    if (registryKeysLoaded) return registryPropertyKeys;
+    try {
+      const props = await etn.propertyRegistry.list(networkId);
+      for (const prop of props) registryPropertyKeys.set(prop.id, prop.name);
+      registryKeysLoaded = true;
+    } catch {
+      // Пустая карта; getProperties подстрахует name из DTO значения.
+    }
+    return registryPropertyKeys;
+  }
   async function resolvePropertyKeys(thought: {
     type_id: string | null;
   }): Promise<Map<string, string>> {
-    if (thought.type_id === null) return new Map();
+    if (thought.type_id === null) return resolveRegistryPropertyKeys();
     const cached = propertyKeyCache.get(thought.type_id);
     if (cached !== undefined)
       return new Map(Object.entries(JSON.parse(cached) as Record<string, string>));
@@ -913,7 +927,7 @@ export function makeSelectionSnapshotDeps(networkId: string): SnapshotDeps {
       propertyKeyCache.set(thought.type_id, JSON.stringify(Object.fromEntries(map)));
       return map;
     } catch {
-      return new Map();
+      return resolveRegistryPropertyKeys();
     }
   }
 
@@ -939,7 +953,11 @@ export function makeSelectionSnapshotDeps(networkId: string): SnapshotDeps {
         // Свойства-связи приходят формой LinkPropertyValues (без .value) —
         // в подстановки идут только скаляры.
         if ('values' in v) continue;
-        const key = keys.get(v.property_id);
+        const key =
+          keys.get(v.property_id) ??
+          (typeof v.property_name === 'string' && v.property_name !== ''
+            ? v.property_name
+            : undefined);
         if (key === undefined) continue;
         out[key] = v.value;
       }
