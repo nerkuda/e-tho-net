@@ -70,11 +70,18 @@ export interface NetworkService {
    * прежняя HOME теряет `is_root`/`is_protected`, назначенная получает их —
    * одна транзакция в БАЗОВОМ контексте `data.db`. Валидация и семантика —
    * `domain/network-home-service.ts`; соединение сети остаётся в пуле.
+   * Смена HOME — изменение мысли: захват прежней и новой HOME проверяется до
+   * записи (требование f8d55c19, `actorUserId` — инициатор из фасада).
    *
    * @throws EtnError `NOT_FOUND` — мысли нет в основе сети;
-   *   `VALIDATION_ERROR` — мысль неактивна или помечена на удаление.
+   *   `VALIDATION_ERROR` — мысль неактивна или помечена на удаление;
+   *   `LOCKED` — чужая мысль (прежняя/новая HOME) захвачена.
    */
-  setHomeThought(networkId: string, thoughtId: string): AssignHomeThoughtResult;
+  setHomeThought(
+    networkId: string,
+    thoughtId: string,
+    actorUserId?: string | null,
+  ): AssignHomeThoughtResult;
 }
 
 /**
@@ -234,11 +241,15 @@ export class NetworkServiceImpl implements NetworkService {
     return out;
   }
 
-  setHomeThought(networkId: string, thoughtId: string): AssignHomeThoughtResult {
+  setHomeThought(
+    networkId: string,
+    thoughtId: string,
+    actorUserId: string | null = null,
+  ): AssignHomeThoughtResult {
     // Контекст ОСНОВЫ (задача 1013b281): признак HOME — свойство сети, а не
     // слоя; сессия может работать в рабочем слое, но назначение адресует
     // строку основы. Соединение кэшируется процессом — не закрываем.
     const baseNdb = openNetworkDb(this.dataDir, networkId, this.log, BASE_LAYER_ID);
-    return assignHomeThought(baseNdb, thoughtId);
+    return assignHomeThought(baseNdb, thoughtId, actorUserId);
   }
 }

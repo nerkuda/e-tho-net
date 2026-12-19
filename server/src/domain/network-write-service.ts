@@ -226,7 +226,11 @@ export function updateNetwork(
         { field: 'home_thought_id', value: patch.home_thought_id },
       );
     }
-    homeResult = networkService.setHomeThought(existing.id, patch.home_thought_id.trim());
+    homeResult = networkService.setHomeThought(
+      existing.id,
+      patch.home_thought_id.trim(),
+      actor.userId,
+    );
   }
 
   // Real-time (E3, 04-realtime.md §4.6): только изменённые поля — подписчики
