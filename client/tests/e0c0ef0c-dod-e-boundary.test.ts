@@ -31,9 +31,20 @@
  *   всем кодам, а не только в `main-failure.test.ts`.
  *
  * Словарь границы проверяется по значениям ключей (`BOUNDARY_MESSAGE_KEYS`):
- * zh-значение обязано содержать CJK и не содержать английских фраз, en — без
- * CJK и кириллицы; собранная строка с CJK-шаблоном такой фрагмент маскирует
- * (мутация B3 круга 1 — `errors.safeStorageUnavailable` в zh).
+ * zh-значение обязано содержать CJK и не содержать латинского текста вне
+ * явного списка технических токенов (`ZH_ALLOWED_LATIN_TOKENS`, минимальный
+ * набор по факту 41 значения), en — без CJK и кириллицы; собранная строка с
+ * CJK-шаблоном такой фрагмент маскирует (мутация B3 круга 1 —
+ * `errors.safeStorageUnavailable` в zh).
+ *
+ * Состав `BOUNDARY_MESSAGE_KEYS` удерживается строкой-снимком
+ * `BOUNDARY_MESSAGE_KEYS_SNAPSHOT` (литерал полного списка, не выведенный из
+ * массива): сверка в обе стороны — отсутствующий или лишний ключ красный.
+ * Сузить границу правкой одного места нельзя: удаление ключа из массива
+ * ловит эталон, правку эталона без массива — сверка, снятие проверки —
+ * самопроверка (`assertBoundaryCatalogLocalized` с испорченным перечнем обязана
+ * бросить ошибку). Это и есть граница теста: для молчаливого сужения нужны
+ * согласованные правки массива, эталона и самопроверок.
  */
 
 import assert from 'node:assert/strict';
@@ -77,8 +88,29 @@ const CTX: IpcCallContext = { signal: new AbortController().signal };
 const LANGS = ['ru', 'en', 'zh'] as const;
 const CYRILLIC_RE = /[\u0400-\u04FF]/;
 const CJK_RE = /[\u3400-\u4DBF\u4E00-\u9FFF]/;
-const EN_PHRASE_RE = /[A-Za-z]{2,}\s+[A-Za-z]{2,}/;
 const RELEASE_PAGE = 'https://github.com/nerkuda/e-tho-net/releases/tag/v0.17.4';
+
+/**
+ * Технические латинские токены, допустимые в zh-значениях границы. Список
+ * минимален по факту реального словаря (все 41 значение `zh` из
+ * `BOUNDARY_MESSAGE_KEYS`):
+ * - `PDF` — имя формата в `mainFailure.printFailed` («PDF 生成错误»);
+ * - `URL` — термин в `mainFailure.invalidFileUrl`/`mainFailure.invalidUrl`;
+ * - `API` — термин в `connect.reason.unauthorized` («API 密钥»);
+ * - `file://` — схема URL в `mainFailure.invalidFileUrl` («file:// URL 无效»).
+ * Подстановки `%1`/`%2`/`%3` — не латиница и снимаются отдельно; любой другой
+ * латинский текст, включая одиночное слово, обязан давать RED.
+ */
+const ZH_ALLOWED_LATIN_TOKENS = ['PDF', 'URL', 'API', 'file://'] as const;
+
+/** Остаток zh-значения после снятия подстановок и разрешённых технических токенов. */
+function zhLatinOutsideAllowed(value: string): string {
+  let rest = value.replace(/%\d+/g, ' ');
+  for (const token of ZH_ALLOWED_LATIN_TOKENS) {
+    rest = rest.split(token).join(' ');
+  }
+  return rest;
+}
 
 afterEach(() => {
   setLang(DEFAULT_LANG);
@@ -163,7 +195,94 @@ const BOUNDARY_MESSAGE_KEYS: readonly MessageKey[] = [
   'mainFailure.archiveUnreadable',
 ];
 
-/** Локализация значения словаря: en — без CJK, zh — CJK без английских фраз, оба без кириллицы. */
+/**
+ * Эталон состава `BOUNDARY_MESSAGE_KEYS` — строка-снимок полного списка, НЕ
+ * выведенная из самого массива. Сверяется в обе стороны: отсутствующий в
+ * массиве ключ, лишний ключ и дубль — RED. Удаление ключа из массива ловит
+ * эталон; правка эталона без массива — сверка; снятие самой сверки —
+ * самопроверка в `describe` ниже.
+ */
+const BOUNDARY_MESSAGE_KEYS_SNAPSHOT = `
+realtime.maintenance.waiting
+realtime.maintenance.noRetry
+errors.serverUpdating
+errors.serverUpdatingNoRetry
+errors.safeStorageUnavailable
+errors.connectionLost
+errors.clientLogUnavailable
+connect.failed.address
+connect.failed.withLabel
+connect.reason.refused
+connect.reason.timeout
+connect.reason.dns
+connect.reason.unreachable
+connect.reason.reset
+connect.reason.other
+connect.reason.unauthorized
+connect.reason.forbidden
+connect.reason.rateLimited
+connect.reason.compatibility
+compatibility.dialog.title
+compatibility.reason.clientOutdated
+compatibility.reason.serverOutdated
+compatibility.reason.versionMissing
+compatibility.reason.versionInvalid
+compatibility.reason.versionOutOfRange
+compatibility.facts
+compatibility.value.unknown
+mainFailure.emptyPath
+mainFailure.emptyTarget
+mainFailure.invalidTarget
+mainFailure.invalidFileUrl
+mainFailure.invalidUrl
+mainFailure.protocolUnsupported
+mainFailure.protocolUnsupportedNoScheme
+mainFailure.openFailed
+mainFailure.writeFailed
+mainFailure.printFailed
+mainFailure.serverLogMissing
+mainFailure.attachmentNotFound
+mainFailure.archiveTooLarge
+mainFailure.archiveUnreadable
+`.trim();
+
+/** Сверка состава перечня ключей с эталоном-снимком в обе стороны. */
+function assertBoundaryKeyListComplete(
+  keys: readonly MessageKey[],
+  snapshot: string = BOUNDARY_MESSAGE_KEYS_SNAPSHOT,
+): void {
+  const expected = snapshot.split(/\s+/).filter((key) => key !== '');
+  const expectedSet = new Set(expected);
+  assert.equal(
+    expectedSet.size,
+    expected.length,
+    'эталон состава BOUNDARY_MESSAGE_KEYS_SNAPSHOT содержит дубли',
+  );
+  const duplicates = keys.filter((key, index) => keys.indexOf(key) !== index);
+  assert.deepEqual(
+    duplicates,
+    [],
+    `BOUNDARY_MESSAGE_KEYS: дубли ключей: ${duplicates.join(', ')}`,
+  );
+  const actualSet = new Set<string>(keys);
+  const missing = expected.filter((key) => !actualSet.has(key));
+  assert.deepEqual(
+    missing,
+    [],
+    `BOUNDARY_MESSAGE_KEYS: ключи эталона отсутствуют в перечне: ${missing.join(', ')}`,
+  );
+  const extra = keys.filter((key) => !expectedSet.has(key));
+  assert.deepEqual(
+    extra,
+    [],
+    `BOUNDARY_MESSAGE_KEYS: лишние ключи вне эталона: ${extra.join(', ')}`,
+  );
+}
+
+/**
+ * Локализация значения словаря: en — без CJK, zh — CJK без латинского текста
+ * вне `ZH_ALLOWED_LATIN_TOKENS`, оба без кириллицы.
+ */
 function assertCatalogValueLocalized(
   lang: 'en' | 'zh',
   key: MessageKey,
@@ -189,17 +308,23 @@ function assertCatalogValueLocalized(
     CJK_RE.test(value),
     `${where}: нет иероглифов CJK в значении словаря (непереведённый текст): «${value}»`,
   );
+  const latin = zhLatinOutsideAllowed(value).match(/[A-Za-z]+/g);
   assert.equal(
-    EN_PHRASE_RE.test(value),
-    false,
-    `${where}: английская фраза в китайском тексте: «${value}»`,
+    latin,
+    null,
+    `${where}: английский текст в китайском значении вне технических токенов ` +
+      `(${ZH_ALLOWED_LATIN_TOKENS.join(', ')}): «${value}»` +
+      (latin === null ? '' : ` — найдено: ${latin.join(', ')}`),
   );
 }
 
-function assertBoundaryCatalogLocalized(): void {
+function assertBoundaryCatalogLocalized(
+  keys: readonly MessageKey[] = BOUNDARY_MESSAGE_KEYS,
+): void {
+  assertBoundaryKeyListComplete(keys);
   for (const lang of ['en', 'zh'] as const) {
     const catalog = lang === 'en' ? en : zh;
-    for (const key of BOUNDARY_MESSAGE_KEYS) {
+    for (const key of keys) {
       const value = catalog[key];
       assert.equal(typeof value, 'string', `${lang}: ключ «${key}» есть в словаре границы`);
       assertCatalogValueLocalized(lang, key, value as string, 'словарь границы');
@@ -219,12 +344,12 @@ describe('самопроверка assertLocalized: язык текста раз
 });
 
 describe('словарь границы: значения ключей локализованы отдельно от шаблона', () => {
-  it('значения en/zh из ключей границы: zh — CJK без английских фраз, en — без CJK, оба без кириллицы', () => {
+  it('значения en/zh из ключей границы: zh — CJK без латинского текста вне технических токенов, en — без CJK, оба без кириллицы', () => {
     assert.ok(BOUNDARY_MESSAGE_KEYS.length > 0, 'список ключей границы не пуст');
     assertBoundaryCatalogLocalized();
   });
 
-  it('самопроверка assertCatalogValueLocalized: ловит английский фрагмент в zh и CJK в en', () => {
+  it('самопроверка assertCatalogValueLocalized: ловит одиночный латинский текст в zh и CJK в en', () => {
     assert.doesNotThrow(() =>
       assertCatalogValueLocalized('zh', 'errors.safeStorageUnavailable', '安全存储不可用', 'zh-ok'),
     );
@@ -246,7 +371,55 @@ describe('словарь границы: значения ключей лока�
           '安全存储 secure storage',
           'zh-en-phrase',
         ),
-      /английская фраза/,
+      /английский текст/,
+    );
+    assert.throws(
+      () =>
+        assertCatalogValueLocalized(
+          'zh',
+          'errors.connectionLost',
+          '未连接到服务器 unavailable',
+          'zh-en-word',
+        ),
+      /английский текст/,
+    );
+    assert.throws(
+      () =>
+        assertCatalogValueLocalized(
+          'zh',
+          'errors.connectionLost',
+          '连接 %1 失败 failed',
+          'zh-en-word-in-template',
+        ),
+      /английский текст/,
+    );
+    for (const value of [
+      '保存 PDF',
+      '链接 URL 无效',
+      'file:// URL 无效',
+      '服务器拒绝了 API 密钥',
+      '连接 %1 失败',
+    ]) {
+      assert.doesNotThrow(
+        () =>
+          assertCatalogValueLocalized(
+            'zh',
+            'errors.connectionLost',
+            value,
+            'zh-allowed-token-or-placeholder',
+          ),
+        `технический токен или подстановка %n допустимы: «${value}»`,
+      );
+    }
+    assert.throws(
+      () =>
+        assertCatalogValueLocalized(
+          'zh',
+          'mainFailure.printFailed',
+          '保存 pdf 错误',
+          'zh-en-word-lowercase',
+        ),
+      /английский текст/,
     );
     assert.throws(
       () => assertCatalogValueLocalized('zh', 'errors.connectionLost', 'Нет иероглифов', 'zh-ru'),
@@ -273,6 +446,39 @@ describe('словарь границы: значения ключей лока�
     assert.throws(
       () => assertCatalogValueLocalized('en', 'mainFailure.openFailed', 'Нет текста', 'en-ru'),
       /кириллица/,
+    );
+  });
+
+  it('самопроверка состава BOUNDARY_MESSAGE_KEYS: эталон сверяется в обе стороны, снятие проверки красно', () => {
+    assert.doesNotThrow(() => assertBoundaryKeyListComplete(BOUNDARY_MESSAGE_KEYS));
+    const withoutKey = BOUNDARY_MESSAGE_KEYS.filter(
+      (key) => key !== 'errors.safeStorageUnavailable',
+    );
+    assert.throws(
+      () => assertBoundaryKeyListComplete(withoutKey),
+      /отсутствуют в перечне: errors\.safeStorageUnavailable/,
+    );
+    assert.throws(
+      () => assertBoundaryCatalogLocalized(withoutKey),
+      /отсутствуют в перечне: errors\.safeStorageUnavailable/,
+    );
+    const extraKey: MessageKey = 'dialog.unsaved.title';
+    assert.throws(
+      () => assertBoundaryKeyListComplete([...BOUNDARY_MESSAGE_KEYS, extraKey]),
+      /лишние ключи вне эталона: dialog\.unsaved\.title/,
+    );
+    assert.throws(
+      () => assertBoundaryCatalogLocalized([...BOUNDARY_MESSAGE_KEYS, extraKey]),
+      /лишние ключи вне эталона: dialog\.unsaved\.title/,
+    );
+    assert.throws(
+      () =>
+        assertBoundaryKeyListComplete([...BOUNDARY_MESSAGE_KEYS, 'realtime.maintenance.waiting']),
+      /дубли ключей/,
+    );
+    assert.throws(
+      () => assertBoundaryKeyListComplete([], BOUNDARY_MESSAGE_KEYS_SNAPSHOT),
+      /отсутствуют в перечне/,
     );
   });
 });
