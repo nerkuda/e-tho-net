@@ -169,7 +169,11 @@ export function listTrash(ndb: NetworkDb): TrashListResult {
  * остаётся. События и журнал — в исходе, из фактически удалённых строк;
  * обёртка исполняет их после коммита.
  */
-export function purgeTrash(ndb: NetworkDb, ids?: string[]): TrashPurgeWrite {
+export function purgeTrash(
+  ndb: NetworkDb,
+  ids?: string[],
+  actorUserId: string | null = null,
+): TrashPurgeWrite {
   let purged = 0;
   let skipped = 0;
   const base = isBaseContext(ndb);
@@ -235,9 +239,10 @@ export function purgeTrash(ndb: NetworkDb, ids?: string[]): TrashPurgeWrite {
       skipped += 1;
       continue;
     }
-    // `null` actor bypasses object-lock checks (task 2031df5e): the trash
-    // purge is a system-level cleanup, not a user-driven write.
-    deleteThought(ndb, id, undefined, null);
+    // Захват мысли чужим участником — LOCKED (f8d55c19); исключение
+    // откатывает весь проход корзины. `actorUserId = null` — только
+    // системный внутренний авто-purge (удаление/слияние слоя).
+    deleteThought(ndb, id, undefined, actorUserId);
     deletedThoughtIds.push(id);
     purged += 1;
   }
@@ -256,8 +261,8 @@ export function purgeTrash(ndb: NetworkDb, ids?: string[]): TrashPurgeWrite {
       skipped += 1;
       continue;
     }
-    // `null` actor bypasses object-lock checks — same system purge as deleteThought.
-    deleteLink(ndb, id, undefined, null);
+    // Захват связи или её конца чужим участником — LOCKED (f8d55c19).
+    deleteLink(ndb, id, undefined, actorUserId);
     deletedLinkIds.push(id);
     purged += 1;
   }

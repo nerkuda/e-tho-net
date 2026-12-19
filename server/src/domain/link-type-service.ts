@@ -30,7 +30,7 @@ import {
 import type { NetworkDb } from '../db/network-db.js';
 import { isBaseContext, materializeShadow, materializeTombstone } from '../db/layer-write.js';
 import { materializeLiveLinkShadow } from './link-live-triple.js';
-import { enforceLock } from './lock-service.js';
+import { enforceLocks, enforceLock } from './lock-service.js';
 import {
   assertParentValid,
   computeReparentImpact,
@@ -468,8 +468,32 @@ export function deleteLinkType(
   opts: DeleteLinkTypeOptions = {},
 ): void {
   ndb.transaction(() => {
-    enforceLock(ndb, 'link_type', id, opts.actorUserId ?? null);
+    const lockActor = opts.actorUserId ?? null;
+    enforceLock(ndb, 'link_type', id, lockActor);
     const current = getLinkTypeOrThrow(ndb, id);
+    // Каскад force обнуляет type_id у рёбер типа; захват самих рёбер и их
+    // мыслей-концов проверяется до сверки версии («захват → версия»).
+    const affectedLinks = (
+      isBaseContext(ndb)
+        ? ndb
+            .prepare('SELECT id, source_id, target_id FROM links WHERE type_id = ? AND layer_id = ?')
+            .all(id, ndb.layerId)
+        : ndb.prepare('SELECT id, source_id, target_id FROM links_v WHERE type_id = ?').all(id)
+    ) as { id: string; source_id: string; target_id: string }[];
+    if (affectedLinks.length > 0) {
+      enforceLocks(
+        ndb,
+        'link',
+        affectedLinks.map((link) => link.id),
+        lockActor,
+      );
+      enforceLocks(
+        ndb,
+        'thought',
+        affectedLinks.flatMap((link) => [link.source_id, link.target_id]),
+        lockActor,
+      );
+    }
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'link type version mismatch', {
         entity: 'link_type',

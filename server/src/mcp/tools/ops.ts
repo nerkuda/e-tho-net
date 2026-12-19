@@ -1928,7 +1928,7 @@ const HANDLERS: Record<string, OpHandler> = {
       const ndb = openMemberNetwork(rt, a.network_id);
       const fx = mcpWriteFx(rt, a.network_id, extra.requestId);
       const { purged, skipped } = runWrite(ndb, fx, () => {
-        const swept = purgeTrash(ndb);
+        const swept = purgeTrash(ndb, undefined, rt.deps.auth.userId);
         return {
           ...swept,
           audit: {

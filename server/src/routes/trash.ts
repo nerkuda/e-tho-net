@@ -68,7 +68,7 @@ export function createTrashRoutes(deps: RouteDeps): FastifyPluginAsync {
         // 3269a025): сбой посреди не оставляет частичного удаления. События
         // `*.deleted` и журнал — из результата очистки, после коммита.
         const outcome = runWrite(ndb, restWriteFx(deps, req, input.network_id), () =>
-          purgeTrash(ndb, ids),
+          purgeTrash(ndb, ids, req.auth!.user.id),
         );
         // Wire-ответ несёт только счётчики (03-server-api.md §14b) —
         // списки удалённых id остаются внутри исхода для событий/журнала.
