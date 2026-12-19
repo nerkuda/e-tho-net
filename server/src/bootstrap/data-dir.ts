@@ -67,8 +67,8 @@ export const MCP_FIRST_ADMIN_DISPLAY_NAME = 'ETN MCP (local)';
 /** Права файла ключа (на POSIX; на Windows — ACL каталога пользователя). */
 const KEY_FILE_MODE = 0o600;
 
-/** Побочные файлы SQLite рядом с `_system.db`. */
-const SYSTEM_DB_SIDECAR_SUFFIXES = ['-wal', '-shm'] as const;
+/** Побочные файлы SQLite рядом с `_system.db` (включая журнал отката). */
+const SYSTEM_DB_SIDECAR_SUFFIXES = ['-journal', '-wal', '-shm'] as const;
 
 /** Ошибка bootstrap (сообщение готово для stderr, английское). */
 export class BootstrapError extends Error {
@@ -302,27 +302,55 @@ function assertWritable(dataDir: string): void {
 }
 
 /**
+ * Преходящие ошибки `writeFileAtomic` при параллельном старте двух
+ * экземпляров: оба переименовывают свои temp-файлы в одну цель, и на Windows
+ * один `renameSync` получает EPERM/EBUSY/EACCES (sharing violation), пока
+ * второй завершает переименование; ENOENT — temp мог успеть удалить соседний
+ * `removeOwnTempFiles`. Повтор с новой попыткой перезаписи temp устраняет гонку.
+ */
+const TRANSIENT_ATOMIC_WRITE_ERRORS = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOENT']);
+/** Попыток атомарной записи: 20 × 50 мс = до 1 с на преходящую гонку. */
+const ATOMIC_WRITE_RETRIES = 20;
+const ATOMIC_WRITE_RETRY_DELAY_MS = 50;
+
+/** Код ошибки ФС (`err.code`), если он есть. */
+function errorCode(err: unknown): string | undefined {
+  if (typeof err !== 'object' || err === null) return undefined;
+  const code = (err as { code?: unknown }).code;
+  return typeof code === 'string' ? code : undefined;
+}
+
+/**
  * Атомарная запись: временный файл создаётся **в корне каталога данных**
  * (не в `mcp/`), затем переименовывается в цель. При сбое temp удаляется, а
  * если не удалось — при следующем запуске распознаётся как наш и стирается.
+ * Преходящие ошибки параллельной записи в ту же цель (EPERM/EBUSY/EACCES,
+ * ENOENT от удалённого temp) повторяются (ошибка 195c7cce).
  */
 function writeFileAtomic(dataDir: string, target: string, contents: string, mode?: number): void {
-  mkdirSync(path.dirname(target), { recursive: true });
-  const tmp = path.join(dataDir, ownTempName(path.basename(target)));
-  try {
-    writeFileSync(tmp, contents, mode === undefined ? undefined : { mode });
-    renameSync(tmp, target);
-    if (mode !== undefined && process.platform !== 'win32') {
-      chmodSync(target, mode);
-    }
-  } catch (err) {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < ATOMIC_WRITE_RETRIES; attempt += 1) {
+    mkdirSync(path.dirname(target), { recursive: true });
+    const tmp = path.join(dataDir, ownTempName(path.basename(target)));
     try {
-      unlinkSync(tmp);
-    } catch {
-      // см. контракт функции
+      writeFileSync(tmp, contents, mode === undefined ? undefined : { mode });
+      renameSync(tmp, target);
+      if (mode !== undefined && process.platform !== 'win32') {
+        chmodSync(target, mode);
+      }
+      return;
+    } catch (err) {
+      lastError = err;
+      try {
+        unlinkSync(tmp);
+      } catch {
+        // см. контракт функции
+      }
+      if (!TRANSIENT_ATOMIC_WRITE_ERRORS.has(errorCode(err) ?? '')) throw err;
+      sleepSync(ATOMIC_WRITE_RETRY_DELAY_MS);
     }
-    throw err;
   }
+  throw lastError;
 }
 
 /** Записать маркер владения (первым, до БД). */

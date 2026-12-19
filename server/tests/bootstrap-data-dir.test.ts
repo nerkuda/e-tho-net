@@ -19,6 +19,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -305,6 +306,63 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       assert.deepEqual(SystemDb.checkFirstUser(dataDir), { state: 'initialized' });
       assert.equal(authWorks(dataDir, second.apiKey), true);
     } finally {
+      removeTempDir(dataDir);
+    }
+  });
+
+  it('свой маркер и _system.db-journal: журнал SQLite не считается чужим', () => {
+    const dataDir = tempDir('etn-mcp-boot-');
+    try {
+      bootstrapDataDir({ dataDir, env: {} });
+      for (const name of [SYSTEM_DB_FILENAME, `${SYSTEM_DB_FILENAME}-wal`, `${SYSTEM_DB_FILENAME}-shm`]) {
+        fs.rmSync(path.join(dataDir, name), { force: true });
+      }
+      // Журнал отката остаётся при прерванной записи/параллельном запуске —
+      // это служебный файл нашей `_system.db`, а не чужое содержимое.
+      fs.writeFileSync(path.join(dataDir, `${SYSTEM_DB_FILENAME}-journal`), '');
+      const result = bootstrapDataDir({ dataDir, env: {} });
+      assert.equal(result.source, 'created');
+      assert.equal(authWorks(dataDir, result.apiKey), true);
+    } finally {
+      removeTempDir(dataDir);
+    }
+  });
+
+  it('EPERM при rename mcp/key (гонка параллельных запусков): запись повторяется', () => {
+    const dataDir = tempDir('etn-mcp-key-race-');
+    const keyFile = path.join(dataDir, MCP_DIRNAME, MCP_KEY_FILENAME);
+    const originalRename = fs.renameSync;
+    let failedOnce = false;
+    let keyRenames = 0;
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((
+      oldPath: fs.PathLike,
+      newPath: fs.PathLike,
+    ): void => {
+      if (String(newPath) === keyFile) {
+        keyRenames += 1;
+        if (!failedOnce) {
+          failedOnce = true;
+          throw Object.assign(
+            new Error(
+              `EPERM: operation not permitted, rename '${String(oldPath)}' -> '${String(newPath)}'`,
+            ),
+            { code: 'EPERM' },
+          );
+        }
+      }
+      originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    syncBuiltinESMExports();
+    try {
+      const result = bootstrapDataDir({ dataDir, env: {} });
+      assert.equal(result.source, 'created');
+      assert.equal(failedOnce, true, 'проба обязана дать один EPERM на rename mcp/key');
+      assert.ok(keyRenames >= 2, `ожидали повтор rename mcp/key, вызовов: ${keyRenames}`);
+      assert.equal(fs.readFileSync(keyFile, 'utf8').trim(), result.apiKey);
+      assert.equal(authWorks(dataDir, result.apiKey), true);
+    } finally {
+      (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+      syncBuiltinESMExports();
       removeTempDir(dataDir);
     }
   });
