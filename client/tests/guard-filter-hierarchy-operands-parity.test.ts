@@ -21,7 +21,10 @@
  *    функции; на каждую — таблица фикстурных кейсов «должно краснить»/«должно
  *    быть чисто»; у каждой линии включения и базовой линии кейсов — проверка
  *    «линия пуста — красный» и сверка состава таблицы с базовой линией;
- *    реестр канона удержан парой `CANON`/`CANON_BASELINE`.
+ *    реестр канона удержан парой `CANON`/`CANON_BASELINE`. Счётчик
+ *    выполненных проверок (обёртка `assert` через Proxy) требует от каждой
+ *    таблицы ожидаемое число проверок: снятый ассерт ветки при живом имени
+ *    кейса краснит тест.
  *
  * ## Что НЕ удерживает (границы)
  *
@@ -31,9 +34,13 @@
  *   сторожем не исполняется; изменение поведения парсера (например, лишнее
  *   условие отказа вне списка) — не дрейф состава и проверяется серверными
  *   тестами.
- * - Как и у любого статического реестра, одновременное удаление строки
- *   базовой линии и соответствующей записи канона/кейса неотличимо от «так
- *   и было»; снятие только одной стороны краснит тест.
+ * - Граница базовых линий таблиц кейсов: одновременное удаление кейса из
+ *   таблицы и соответствующей строки из её линии имён (`*_CASE_NAMES`)
+ *   неотличимо от «так и было» — обе стороны данные одного файла. Канон
+ *   этой границей не покрыт: удаление записи из `HIERARCHY_OPERANDS_CANON`
+ *   вместе со строкой `HIERARCHY_OPERANDS_CANON_BASELINE` краснит сторож,
+ *   так как канон дополнительно сверяется с `FILTER_AST_HIERARCHY_OPERANDS`
+ *   из shared.
  * - Сторож потребителей и профилей `link_types` — отдельный
  *   `server/tests/guard-filter-hierarchy-consumers.test.ts` (задача
  *   `7f86f4b0`): здесь только состав операндов, его не дублируем и не
@@ -43,7 +50,7 @@
  * `npm test`).
  */
 
-import assert from 'node:assert/strict';
+import nodeAssert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -62,6 +69,44 @@ import { stripSourceComments } from './guard-helpers.js';
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
 const SERVER_FILTER_AST = path.join(REPO_ROOT, 'server', 'src', 'domain', 'filter-ast.ts');
 const SHARED_OPERAND_NAME = 'FILTER_AST_HIERARCHY_OPERANDS';
+
+/**
+ * Счётчик выполненных проверок (образец — `guard-client-ipc-live-routes.test.ts`).
+ * Снятый ассерт в цикле самопроверки при живом имени кейса не двигает
+ * счётчик — тест обязан покраснеть.
+ */
+let selfCheckAssertions = 0;
+const assert: typeof nodeAssert = new Proxy(nodeAssert, {
+  get(target, prop, receiver) {
+    const value = Reflect.get(target, prop, receiver) as unknown;
+    if (typeof value !== 'function') return value;
+    return (...args: unknown[]): unknown => {
+      selfCheckAssertions += 1;
+      return Reflect.apply(value, target, args);
+    };
+  },
+});
+
+/**
+ * Кейс самопроверки обязан выполнить ровно одну проверку: если ассерт ветки
+ * заменён на `void`/пустой блок, счётчик не сдвинулся — красный.
+ */
+function assertCasePerformed(before: number, label: string): void {
+  nodeAssert.equal(
+    selfCheckAssertions - before,
+    1,
+    `${label}: кейс самопроверки не выполнил проверку (ассерт снят?)`,
+  );
+}
+
+/** Таблица самопроверки обязана выполнить ожидаемое число проверок. */
+function assertTableChecks(performed: number, expected: number, table: string): void {
+  nodeAssert.equal(
+    performed,
+    expected,
+    `${table}: выполнено проверок ${performed}, ожидалось ${expected}`,
+  );
+}
 
 /** Канон состава операндов иерархии (требование ad129d4c, ADR 421dc47d). */
 export const HIERARCHY_OPERANDS_CANON = [
@@ -636,13 +681,21 @@ describe('сторож: паритет состава операндов иер�
       'таблица PARSE_SERVER_CASES разошлась с базовой линией',
     );
     assert.ok(PARSE_SERVER_CASE_NAMES.length > 0, 'линия имён PARSE_SERVER_CASE_NAMES пуста');
+    const checksBefore = selfCheckAssertions;
     for (const testCase of PARSE_SERVER_CASES) {
+      const caseBefore = selfCheckAssertions;
       assert.deepEqual(
         parseServerHierarchyOperands(testCase.source),
         testCase.expected,
         `${testCase.name}: разбор серверной декларации`,
       );
+      assertCasePerformed(caseBefore, testCase.name);
     }
+    assertTableChecks(
+      selfCheckAssertions - checksBefore,
+      PARSE_SERVER_CASE_NAMES.length,
+      'PARSE_SERVER_CASES',
+    );
   });
 
   it('самопроверка extractSharedImportNames: таблица импортов', () => {
@@ -652,13 +705,21 @@ describe('сторож: паритет состава операндов иер�
       'таблица IMPORT_CASES разошлась с базовой линией',
     );
     assert.ok(IMPORT_CASE_NAMES.length > 0, 'линия имён IMPORT_CASE_NAMES пуста');
+    const checksBefore = selfCheckAssertions;
     for (const testCase of IMPORT_CASES) {
+      const caseBefore = selfCheckAssertions;
       assert.deepEqual(
         extractSharedImportNames(testCase.source),
         [...testCase.expected].sort(),
         `${testCase.name}: разбор импортов @etn/shared`,
       );
+      assertCasePerformed(caseBefore, testCase.name);
     }
+    assertTableChecks(
+      selfCheckAssertions - checksBefore,
+      IMPORT_CASE_NAMES.length,
+      'IMPORT_CASES',
+    );
   });
 
   it('самопроверка hierarchyOperandParityViolations: чистые и красные кейсы', () => {
@@ -668,22 +729,37 @@ describe('сторож: паритет состава операндов иер�
       'таблица PARITY_CASES разошлась с базовой линией',
     );
     assert.ok(PARITY_CASE_NAMES.length > 0, 'линия имён PARITY_CASE_NAMES пуста');
+    const checksBefore = selfCheckAssertions;
+    let redPerformed = 0;
+    let cleanPerformed = 0;
     for (const testCase of PARITY_CASES) {
       const problems = hierarchyOperandParityViolations(
         testCase.sharedOperands,
         testCase.canon,
         analyzeServerHierarchySource(testCase.source),
       );
+      const caseBefore = selfCheckAssertions;
       if (testCase.red) {
         assert.notDeepEqual(
           problems,
           [],
           `${testCase.name}: нарушение паритета обязано краснить сторож`,
         );
+        redPerformed += selfCheckAssertions - caseBefore;
       } else {
         assert.deepEqual(problems, [], `${testCase.name}: согласованный вход должен быть чистым`);
+        cleanPerformed += selfCheckAssertions - caseBefore;
       }
+      assertCasePerformed(caseBefore, testCase.name);
     }
+    assertTableChecks(
+      selfCheckAssertions - checksBefore,
+      PARITY_CASE_NAMES.length,
+      'PARITY_CASES',
+    );
+    const redCases = PARITY_CASES.filter((testCase) => testCase.red).length;
+    assertTableChecks(redPerformed, redCases, 'PARITY_CASES (красная ветка)');
+    assertTableChecks(cleanPerformed, PARITY_CASES.length - redCases, 'PARITY_CASES (зелёная ветка)');
   });
 
   it('самопроверка applicabilityViolations: чистые и красные кейсы', () => {
@@ -693,6 +769,9 @@ describe('сторож: паритет состава операндов иер�
       'таблица APPLICABILITY_CASES разошлась с базовой линией',
     );
     assert.ok(APPLICABILITY_CASE_NAMES.length > 0, 'линия имён APPLICABILITY_CASE_NAMES пуста');
+    const checksBefore = selfCheckAssertions;
+    let redPerformed = 0;
+    let cleanPerformed = 0;
     for (const testCase of APPLICABILITY_CASES) {
       const applies = (kind: string, operator: string): boolean =>
         testCase.truePairs.includes(`${kind}:${operator}`);
@@ -702,16 +781,32 @@ describe('сторож: паритет состава операндов иер�
         testCase.operators,
         applies,
       );
+      const caseBefore = selfCheckAssertions;
       if (testCase.red) {
         assert.notDeepEqual(
           problems,
           [],
           `${testCase.name}: расхождение применимости обязано краснить сторож`,
         );
+        redPerformed += selfCheckAssertions - caseBefore;
       } else {
         assert.deepEqual(problems, [], `${testCase.name}: согласованная применимость чиста`);
+        cleanPerformed += selfCheckAssertions - caseBefore;
       }
+      assertCasePerformed(caseBefore, testCase.name);
     }
+    assertTableChecks(
+      selfCheckAssertions - checksBefore,
+      APPLICABILITY_CASE_NAMES.length,
+      'APPLICABILITY_CASES',
+    );
+    const redCases = APPLICABILITY_CASES.filter((testCase) => testCase.red).length;
+    assertTableChecks(redPerformed, redCases, 'APPLICABILITY_CASES (красная ветка)');
+    assertTableChecks(
+      cleanPerformed,
+      APPLICABILITY_CASES.length - redCases,
+      'APPLICABILITY_CASES (зелёная ветка)',
+    );
   });
 
   it('самопроверка registryViolations: реестр канона удержан мутациями', () => {
@@ -721,13 +816,28 @@ describe('сторож: паритет состава операндов иер�
       'таблица REGISTRY_CASES разошлась с базовой линией',
     );
     assert.ok(REGISTRY_CASE_NAMES.length > 0, 'линия имён REGISTRY_CASE_NAMES пуста');
+    const checksBefore = selfCheckAssertions;
+    let redPerformed = 0;
+    let cleanPerformed = 0;
     for (const testCase of REGISTRY_CASES) {
       const problems = registryViolations(testCase.baseline, testCase.canon);
+      const caseBefore = selfCheckAssertions;
       if (testCase.red) {
         assert.notDeepEqual(problems, [], `${testCase.name}: нарушение реестра обязано краснить`);
+        redPerformed += selfCheckAssertions - caseBefore;
       } else {
         assert.deepEqual(problems, [], `${testCase.name}: согласованный реестр чист`);
+        cleanPerformed += selfCheckAssertions - caseBefore;
       }
+      assertCasePerformed(caseBefore, testCase.name);
     }
+    assertTableChecks(
+      selfCheckAssertions - checksBefore,
+      REGISTRY_CASE_NAMES.length,
+      'REGISTRY_CASES',
+    );
+    const redCases = REGISTRY_CASES.filter((testCase) => testCase.red).length;
+    assertTableChecks(redPerformed, redCases, 'REGISTRY_CASES (красная ветка)');
+    assertTableChecks(cleanPerformed, REGISTRY_CASES.length - redCases, 'REGISTRY_CASES (зелёная ветка)');
   });
 });
