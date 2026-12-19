@@ -237,6 +237,84 @@ function withoutOption(
   return src.slice(0, start) + body.replace(call, () => mutatedCall) + src.slice(end);
 }
 
+// ---------------------------------------------------------------------------
+// Реестр навигационных мутаций и его полнота
+// ---------------------------------------------------------------------------
+
+/**
+ * Коды навигационной самопроверки — ЯВНЫЙ ожидаемый набор. Новое место с
+ * `thoughtNavigation` обязано получить запись в {@link NAV_MUTATION_CASES};
+ * удаление или подмена записи делает реестр неполным, и тест краснеет
+ * (стандарт «Самопроверка сторожа — мутации на саму самопроверку»).
+ */
+const EXPECTED_NAV_CODES = ['combo-nav', 'chip-nav', 'roots-nav', 'forward-nav'] as const;
+
+interface NavMutationCase {
+  code: string;
+  src: 'value' | 'form';
+  functionName: string;
+  callName: string;
+  pattern: RegExp;
+}
+
+/**
+ * Где какую мутацию снимать. Реестр — единственный источник итерации
+ * самопроверки; полноту стережёт {@link navRegistryProblems}.
+ */
+const NAV_MUTATION_CASES: readonly NavMutationCase[] = [
+  {
+    code: 'combo-nav',
+    src: 'value',
+    functionName: 'entityOperandControl',
+    callName: 'buildEntityCombo',
+    pattern: /,\s*thoughtNavigation: true/,
+  },
+  {
+    code: 'chip-nav',
+    src: 'value',
+    functionName: 'entityOperandControl',
+    callName: 'buildEntityChipField',
+    pattern: /,\s*thoughtNavigation: true/,
+  },
+  {
+    code: 'roots-nav',
+    src: 'form',
+    functionName: 'buildParentThoughtsSection',
+    callName: 'buildEntityChipSection',
+    pattern: /thoughtNavigation: true,\s*/,
+  },
+  {
+    code: 'forward-nav',
+    src: 'form',
+    functionName: 'buildEntityChipSection',
+    callName: 'buildEntityChipField',
+    pattern: /thoughtNavigation: true/,
+  },
+];
+
+/** Нарушения реестра: пропущенный, лишний или повторный код. */
+function navRegistryProblems(cases: readonly NavMutationCase[]): string[] {
+  const expected: readonly string[] = EXPECTED_NAV_CODES;
+  const problems: string[] = [];
+  // Ожидаемый набор сам обязан быть без дублей: полнота реестра сверяется по
+  // нему как по множеству, и повтор кода в ожиданиях делает контракт двусмысленным.
+  for (const code of new Set(expected)) {
+    if (expected.filter((entry) => entry === code).length > 1) {
+      problems.push(`expected-duplicate:${code}`);
+    }
+  }
+  const seen = new Set<string>();
+  for (const entry of cases) {
+    if (!expected.includes(entry.code)) problems.push(`extra:${entry.code}`);
+    if (seen.has(entry.code)) problems.push(`duplicate:${entry.code}`);
+    seen.add(entry.code);
+  }
+  for (const code of expected) {
+    if (!seen.has(code)) problems.push(`missing:${code}`);
+  }
+  return problems;
+}
+
 describe('сторож: поля-мысли отбора передают действие открытия (ошибка 5d3afab8)', () => {
   it('одиночное комбо, набор, корни и проброс опции — на месте', () => {
     assert.deepEqual(missingThoughtOpen(FILTER_VALUE_SRC, FILTER_FORM_SRC), []);
@@ -291,43 +369,7 @@ describe('сторож: поля-мысли отбора передают дей
   it('снятие thoughtNavigation у комбо, набора, корней и проброса ловится (мутационная самопроверка)', () => {
     // Мутации по одной: каждая обязана попасть в свой код нарушения. Иначе
     // проверка навигационной семантики «вакуумно зелёная».
-    const cases: readonly {
-      code: string;
-      src: 'value' | 'form';
-      functionName: string;
-      callName: string;
-      pattern: RegExp;
-    }[] = [
-      {
-        code: 'combo-nav',
-        src: 'value',
-        functionName: 'entityOperandControl',
-        callName: 'buildEntityCombo',
-        pattern: /,\s*thoughtNavigation: true/,
-      },
-      {
-        code: 'chip-nav',
-        src: 'value',
-        functionName: 'entityOperandControl',
-        callName: 'buildEntityChipField',
-        pattern: /,\s*thoughtNavigation: true/,
-      },
-      {
-        code: 'roots-nav',
-        src: 'form',
-        functionName: 'buildParentThoughtsSection',
-        callName: 'buildEntityChipSection',
-        pattern: /thoughtNavigation: true,\s*/,
-      },
-      {
-        code: 'forward-nav',
-        src: 'form',
-        functionName: 'buildEntityChipSection',
-        callName: 'buildEntityChipField',
-        pattern: /thoughtNavigation: true/,
-      },
-    ];
-    for (const testCase of cases) {
+    for (const testCase of NAV_MUTATION_CASES) {
       const source = testCase.src === 'value' ? FILTER_VALUE_SRC : FILTER_FORM_SRC;
       const mutated = withoutOption(
         source,
@@ -344,6 +386,33 @@ describe('сторож: поля-мысли отбора передают дей
         `${testCase.code}: снятие навигации обязано ловиться`,
       );
     }
+  });
+
+  it('реестр навигационных мутаций полон, без дублей и лишних записей', () => {
+    assert.deepEqual(navRegistryProblems(NAV_MUTATION_CASES), []);
+  });
+
+  it('неполный/подменённый/задвоенный реестр ловится (самопроверка самопроверки)', () => {
+    // Удаление любой записи должно краснеть: каждая запись реестра — рабочая
+    // мутация, а не «мёртвый» элемент.
+    for (const code of EXPECTED_NAV_CODES) {
+      const removed = NAV_MUTATION_CASES.filter((entry) => entry.code !== code);
+      assert.ok(
+        navRegistryProblems(removed).includes(`missing:${code}`),
+        `удаление записи ${code} обязано попадать в нарушения`,
+      );
+    }
+    const renamed = NAV_MUTATION_CASES.map((entry) =>
+      entry.code === 'combo-nav' ? { ...entry, code: 'combo-nav-renamed' } : entry,
+    );
+    const renameProblems = navRegistryProblems(renamed);
+    assert.ok(renameProblems.includes('missing:combo-nav'), 'подмена кода теряет ожидаемое место');
+    assert.ok(renameProblems.includes('extra:combo-nav-renamed'), 'подмена кода даёт лишнюю запись');
+    const duplicated = [...NAV_MUTATION_CASES, NAV_MUTATION_CASES[0]!];
+    assert.ok(
+      navRegistryProblems(duplicated).includes('duplicate:combo-nav'),
+      'повторная запись — нарушение полноты',
+    );
   });
 
   it('чипы полей не включают фабричную навигацию двойным кликом (решение задачи ef085714)', () => {

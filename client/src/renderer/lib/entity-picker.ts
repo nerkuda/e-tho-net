@@ -1241,6 +1241,14 @@ export interface EntityChipFieldOptions {
    */
   thoughtNavigation?: boolean;
   /**
+   * Жест «открыть + фокус + Карта мыслей» для двойного клика вне диалога.
+   * По умолчанию общий {@link doubleClickFocusOnMap}; точка подмены нужна
+   * тестам (настоящий жест грузит редактор и экраны динамическими импортами)
+   * и встраиванию, где навигация основного экрана не подходит. Контекст
+   * «диалог / не-диалог» всё равно решает само поле.
+   */
+  focusOnMap?: (value: string) => void;
+  /**
    * Контекстное меню чипа-МЫСЛИ (значения поля — мысли, `kind: 'thoughts'`):
    * правый клик по чипу и клавиатурный путь `Shift+F10`/клавиша `ContextMenu`
    * (привязки общеклиентского диспетчера, `lib/keymap.ts`) открывают меню — то
@@ -1363,7 +1371,7 @@ function thoughtMenuOf(
   return (anchor, event) => onThoughtMenu(id, anchor, event);
 }
 
-/** Есть ли у значения метка корзины/меню — только у настоящей мысли. */
+/** Настоящая мысль (не токен `$…` и не пусто): открытие, меню, метка корзины. */
 function isThoughtValue(id: string): boolean {
   return id !== '' && !id.startsWith('$');
 }
@@ -1632,9 +1640,14 @@ export function buildEntityChipField(opts: EntityChipFieldOptions): EntityChipFi
         // (ошибка 5d3afab8); её собирает фабрика (valueChipOpenActions).
         navigation: false,
         actions: {
-          ...valueChipOpenActions(opts.onOpen, {
+          // Токен отбора `$…` — не сущность: открытия (редактор/карта), как и
+          // меню с меткой корзины, у него нет. Иначе клик уходил бы в
+          // `openThoughtInEditorById` с токеном и молча падал (5d3afab8,
+          // круг 2).
+          ...valueChipOpenActions(isThoughtValue(value) ? opts.onOpen : undefined, {
             focusOnDoubleClick: () =>
               opts.thoughtNavigation === true && !fieldInDialog(field),
+            ...(opts.focusOnMap !== undefined ? { focusOnMap: opts.focusOnMap } : {}),
           }),
           // Контекстное меню — жест фабрики; правый клик уже гасит системное
           // меню, обработчик вызывающего открывает меню мысли (ошибка ada6a69d).
@@ -1873,6 +1886,12 @@ export interface EntityComboOptions {
    */
   thoughtNavigation?: boolean;
   /**
+   * Жест «открыть + фокус + Карта мыслей» для двойного клика вне диалога —
+   * тот же контракт и та же точка подмены, что у чип-поля
+   * ({@link EntityChipFieldOptions.focusOnMap}).
+   */
+  focusOnMap?: (value: string) => void;
+  /**
    * Контекстное меню чипа-МЫСЛИ заполненного поля (правый клик,
    * `Shift+F10`/клавиша `ContextMenu` — привязки контекста комбо в общем
    * диспетчере). Тот же контракт, что у чип-поля
@@ -2109,7 +2128,13 @@ export function buildEntityCombo(opts: EntityComboOptions): EntityCombo {
     }
     // Мысль ищется на сервере по запросу и в каталог не попадает: облачко
     // начального значения догружаем резолвом (иначе чип показывал бы сырой id).
-    if (currentCloud === null && opt === undefined && opts.kind === 'thoughts') {
+    // Токен `$…` — не мысль: его резолв заведомо пуст (5d3afab8, круг 2).
+    if (
+      currentCloud === null &&
+      opt === undefined &&
+      opts.kind === 'thoughts' &&
+      isThoughtValue(current)
+    ) {
       void etn.thoughts
         .resolve(opts.networkId, [current])
         .then((refs) => {
@@ -2148,9 +2173,13 @@ export function buildEntityCombo(opts: EntityComboOptions): EntityCombo {
       // Меню — навигация, а не правка: у недоступного поля оно тоже работает
       // (решение по ошибке ada6a69d); очистка значения — только у активного.
       actions: {
-        ...valueChipOpenActions(opts.onOpen, {
+        // Токен отбора `$…` — не сущность: открытия (редактор/карта) у него
+        // нет, как нет меню и метки корзины (5d3afab8, круг 2). Иначе клик
+        // уходил бы в `openThoughtInEditorById` с токеном и молча падал.
+        ...valueChipOpenActions(isThoughtValue(current) ? opts.onOpen : undefined, {
           focusOnDoubleClick: () =>
             opts.thoughtNavigation === true && !fieldInDialog(root),
+          ...(opts.focusOnMap !== undefined ? { focusOnMap: opts.focusOnMap } : {}),
         }),
         ...(openMenu !== undefined
           ? { onContextMenu: (event: MouseEvent) => openMenu(chip, event) }

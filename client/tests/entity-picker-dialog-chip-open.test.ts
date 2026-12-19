@@ -157,7 +157,11 @@ function placeInDialog(root: ShimElement): void {
 // ---------------------------------------------------------------------------
 
 /** Набор из одного значения-мысли; `onOpen` — шпион открытия. */
-function buildSetField(open: (value: string) => void, dialog = true): ShimElement {
+function buildSetField(
+  open: (value: string) => void,
+  dialog = true,
+  extra: Partial<EntityChipFieldOptions> = {},
+): ShimElement {
   const opts: EntityChipFieldOptions = {
     getValues: () => ['t-1'],
     onChange: () => undefined,
@@ -166,6 +170,7 @@ function buildSetField(open: (value: string) => void, dialog = true): ShimElemen
     thoughtPreview: true,
     thoughtNavigation: true,
     onOpen: open,
+    ...extra,
   };
   const field = buildEntityChipField(opts);
   const root = field.root as unknown as ShimElement;
@@ -235,7 +240,11 @@ const COMBO_THOUGHT: EntityOption = {
 };
 
 /** Заполненное комбо с одним значением-мыслью; `onOpen` — шпион открытия. */
-function buildSingleCombo(open: (value: string) => void, dialog = true): ShimElement {
+function buildSingleCombo(
+  open: (value: string) => void,
+  dialog = true,
+  extra: Partial<EntityComboOptions> = {},
+): ShimElement {
   const opts: ComboOptionsWithOpen = {
     networkId: 'n',
     kind: 'thoughts',
@@ -246,6 +255,7 @@ function buildSingleCombo(open: (value: string) => void, dialog = true): ShimEle
     titleOf: () => 'Мысль 5d3afab8',
     onChange: () => undefined,
     onOpen: open,
+    ...extra,
   };
   const combo = buildEntityCombo(opts as EntityComboOptions);
   const root = combo.root as unknown as ShimElement;
@@ -298,38 +308,93 @@ describe('entity-picker: комбо одиночного выбора — отк
 // ---------------------------------------------------------------------------
 
 describe('entity-picker: вне диалога двойной клик уходит в общий жест', () => {
-  it('чип-поле вне диалога не открывает значение вторым кликом — это путь на карту', () => {
+  it('чип-поле вне диалога зовёт жест «фокус + карта», а не onOpen', () => {
     mock.timers.enable({ apis: ['setTimeout'] });
     try {
       const opened: string[] = [];
-      const chip = chipOf(buildSetField((id) => opened.push(id), false));
+      const focused: string[] = [];
+      const chip = chipOf(
+        buildSetField((id) => opened.push(id), false, {
+          focusOnMap: (id) => focused.push(id),
+        }),
+      );
       chip.fire('click', mouseEvent());
       chip.fire('click', mouseEvent());
       chip.fire('dblclick', mouseEvent());
       tickSingleClick();
-      assert.deepEqual(
-        opened,
-        [],
-        'вне диалога двойной клик ведёт общим focusThoughtOnMap, а не в onOpen',
-      );
+      assert.deepEqual(opened, [], 'вне диалога двойной клик не идёт в onOpen');
+      assert.deepEqual(focused, ['t-1'], 'жест «открыть + фокус + карта» обязан выполниться');
     } finally {
       mock.timers.reset();
     }
   });
 
-  it('комбо вне диалога также не открывает значение двойным кликом', () => {
+  it('комбо вне диалога также зовёт жест «фокус + карта», а не onOpen', () => {
     mock.timers.enable({ apis: ['setTimeout'] });
     try {
       const opened: string[] = [];
-      const chip = chipOf(buildSingleCombo((id) => opened.push(id), false));
+      const focused: string[] = [];
+      const chip = chipOf(
+        buildSingleCombo((id) => opened.push(id), false, {
+          focusOnMap: (id) => focused.push(id),
+        }),
+      );
       chip.fire('click', mouseEvent());
       chip.fire('click', mouseEvent());
       chip.fire('dblclick', mouseEvent());
       tickSingleClick();
-      assert.deepEqual(opened, [], 'двойной клик комбо вне диалога — общий жест карты');
+      assert.deepEqual(opened, [], 'вне диалога двойной клик комбо не идёт в onOpen');
+      assert.deepEqual(focused, ['t-1'], 'комбо вне диалога обязано позвать карту с фокусом');
     } finally {
       mock.timers.reset();
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Значение-токен `$…`: не сущность (5d3afab8, круг 2)
+// ---------------------------------------------------------------------------
+
+describe('entity-picker: значение-токен не открывает мысль', () => {
+  it('чип-поле: ни одиночный, ни двойной клик по $thought не зовут открытие/карту', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const opened: string[] = [];
+      const focused: string[] = [];
+      const chip = chipOf(
+        buildSetField((id) => opened.push(id), false, {
+          getValues: () => ['$thought'],
+          focusOnMap: (id) => focused.push(id),
+        }),
+      );
+      chip.fire('click', mouseEvent());
+      tickSingleClick();
+      chip.fire('click', mouseEvent());
+      chip.fire('click', mouseEvent());
+      chip.fire('dblclick', mouseEvent());
+      tickSingleClick();
+      assert.deepEqual(opened, [], 'токен — не мысль: открывать нечего');
+      assert.deepEqual(focused, [], 'токен не ставится в фокус и не открывает карту');
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it('комбо: токен $thought не открывает редактор ни кликом, ни Enter', () => {
+    const opened: string[] = [];
+    const focused: string[] = [];
+    const chip = chipOf(
+      buildSingleCombo((id) => opened.push(id), false, {
+        value: '$thought',
+        focusOnMap: (id) => focused.push(id),
+      }),
+    );
+    chip.fire('click', mouseEvent());
+    chip.fire('dblclick', mouseEvent());
+    chip.fire('keydown', keyEvent());
+    chip.fire('keydown', keyEvent({ ctrlKey: true }));
+    assert.deepEqual(opened, [], 'токен — не мысль: onOpen не вызывается');
+    assert.deepEqual(focused, [], 'токен не ведёт на карту');
   });
 });
 
