@@ -2612,4 +2612,124 @@ describe('настройки: картинка фона и язык прилож
       'после завершения restore-отката диалог закрыт',
     );
   });
+
+  it('исключение в обновлении раздела при restore-откате: busy не залипает, restore отслеживается, кнопки доступны', async () => {
+    const { errText } = await import('../src/renderer/lib/dom.js');
+    const failure = new Error('Сервер недоступен для картинки.');
+    const { backdrop, calls, server } = await openDialog('appearance', {
+      wallpaper: okWallpaper('OLD', 'h-OLD'),
+    });
+    sectionButton(backdrop, 'Убрать картинку').click();
+    await flush();
+    assert.equal(calls.removes, 1, 'удаление прошло');
+    assert.equal(server.wallpaper.status, 'none');
+
+    // Сервер пропал, а обновление раздела «Оформление» падает на первом же
+    // вызове в начале restore-отката: busy-состояние не должно залипнуть, а
+    // restore обязан остаться отслеживаемой записью (замечание круга 3,
+    // 5b06611e).
+    server.failWallpaperUpload = failure;
+    const preview = wallpaperPreview(backdrop);
+    const originalRemoveAttribute = preview.removeAttribute.bind(preview);
+    let refreshThrows = 0;
+    preview.removeAttribute = (name: string) => {
+      if (refreshThrows === 0) {
+        refreshThrows += 1;
+        throw new Error('Сбой обновления раздела «Оформление».');
+      }
+      originalRemoveAttribute(name);
+    };
+    const originalError = console.error;
+    const logged: unknown[][] = [];
+    console.error = (...args: unknown[]) => {
+      logged.push(args);
+    };
+    try {
+      footerButton(backdrop, 'Отмена').click();
+      for (let i = 0; i < 10; i++) await flush();
+
+      assert.equal(refreshThrows, 1, 'обновление раздела во время restore упало один раз');
+      assert.equal(logged.length, 1, 'сбой обновления раздела залогирован');
+      assert.equal(
+        (globalThis as any).document.body.findAll('dialog-backdrop').length,
+        1,
+        'неудачный restore-откат не закрывает диалог',
+      );
+      assert.equal(
+        footerError(backdrop),
+        errText(failure),
+        'в футере ошибка restore, а не сбоя обновления раздела',
+      );
+      assert.equal(calls.uploads.length, 1, 'откат попытался вернуть прежние байты');
+      assert.equal(calls.uploads[0]?.data_base64, 'OLD');
+      assert.equal(server.wallpaper.status, 'none', 'на сервере картинки всё ещё нет');
+      assert.equal(
+        sectionButton(backdrop, 'Загрузить…').disabled,
+        false,
+        'после отказа restore контролы раздела снова доступны (busy не залип)',
+      );
+
+      // Сервер вернулся: повторная «Отмена» доносит снимок и закрывает диалог.
+      server.failWallpaperUpload = undefined;
+      footerButton(backdrop, 'Отмена').click();
+      for (let i = 0; i < 12; i++) await flush();
+      assert.equal(calls.uploads.length, 2, 'повторный откат загрузил прежнюю картинку');
+      const restoredWallpaper = server.wallpaper as { status: string; content_hash?: string };
+      assert.equal(
+        restoredWallpaper.status === 'ok' ? restoredWallpaper.content_hash : null,
+        'h-OLD',
+        'на сервере снова прежняя картинка',
+      );
+      assert.equal(
+        (globalThis as any).document.body.findAll('dialog-backdrop').length,
+        0,
+        'после успешного отката диалог закрыт',
+      );
+    } finally {
+      console.error = originalError;
+    }
+  });
+
+  it('исключение в обновлении раздела не прерывает успешный restore-откат картинки', async () => {
+    const { backdrop, calls, server } = await openDialog('appearance', {
+      wallpaper: okWallpaper('OLD', 'h-OLD'),
+    });
+    sectionButton(backdrop, 'Убрать картинку').click();
+    await flush();
+    assert.equal(calls.removes, 1, 'удаление прошло');
+
+    const preview = wallpaperPreview(backdrop);
+    const originalRemoveAttribute = preview.removeAttribute.bind(preview);
+    let refreshThrows = 0;
+    preview.removeAttribute = (name: string) => {
+      if (refreshThrows === 0) {
+        refreshThrows += 1;
+        throw new Error('Сбой обновления раздела «Оформление».');
+      }
+      originalRemoveAttribute(name);
+    };
+    const originalError = console.error;
+    console.error = () => undefined;
+    try {
+      footerButton(backdrop, 'Отмена').click();
+      for (let i = 0; i < 14; i++) await flush();
+
+      assert.equal(refreshThrows, 1, 'обновление раздела во время restore упало один раз');
+      assert.equal(calls.uploads.length, 1, 'restore-откат загрузил прежние байты');
+      assert.equal(calls.uploads[0]?.data_base64, 'OLD');
+      const restoredWallpaper = server.wallpaper as { status: string; content_hash?: string };
+      assert.equal(
+        restoredWallpaper.status === 'ok' ? restoredWallpaper.content_hash : null,
+        'h-OLD',
+        'на сервере снова прежняя картинка',
+      );
+      assert.equal(
+        (globalThis as any).document.body.findAll('dialog-backdrop').length,
+        0,
+        'исключение в обновлении раздела не прерывает успешный откат — диалог закрыт',
+      );
+    } finally {
+      console.error = originalError;
+    }
+  });
 });

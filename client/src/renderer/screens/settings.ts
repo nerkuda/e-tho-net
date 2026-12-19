@@ -925,7 +925,14 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       // стартует (замечание проверки круга 2, 5b06611e). Сброс — в `finally`,
       // чтобы отказ restore не залипал на кнопках.
       wallpaperBusy = true;
-      refreshWallpaperSection?.();
+      try {
+        refreshWallpaperSection?.();
+      } catch (err) {
+        // Сбой обновления раздела не должен прерывать откат: иначе `wallpaperBusy`
+        // залипнет, а restore не попадёт в отслеживаемые записи (замечание
+        // проверки круга 3, 5b06611e).
+        console.error('[settings] не удалось обновить раздел «Оформление»', err); // i18n: technical — диагностика для разработчика
+      }
       tasks.push(
         trackWallpaperWrite(restore)
           .catch((err: unknown) => {
