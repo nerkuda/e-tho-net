@@ -86,7 +86,9 @@ function openConnection(context: ReaderTaskContext): NetworkDb {
   // `unicode_lower` в comment-scope keyword-поиске и `type_name_key` в запросах
   // свойств. Без них воркер падал «no such function: unicode_lower» (ошибка 883267ea).
   registerQueryFunctions(db);
-  return new NetworkDb(db, context.networkId, context.dbPath, context.layerId);
+  // `dataDir` передаётся явно — единый контракт контекста с write-воркером
+  // (ошибка 75d37f9b): дефолт конструктора сужает границы до каталога сети.
+  return new NetworkDb(db, context.networkId, context.dbPath, context.layerId, context.dataDir);
 }
 
 /** Получить соединение под контекст задачи, переоткрывая его при смене схемы. */

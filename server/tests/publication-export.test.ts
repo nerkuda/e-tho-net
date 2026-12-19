@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, it } from 'node:test';
@@ -664,6 +665,88 @@ describe('publication-export: одиночный экспорт', { skip }, () =
     assert.ok(printHtml.includes('src="data:image/png;base64,'), printHtml);
     assert.ok(!printHtml.includes(secretBytes.toString('base64')), 'внешние байты не вклеены');
     assert.ok(printHtml.includes(`etnimg://attachment/${secretAtt.id}`), printHtml);
+  });
+
+  it('сам каталог вложений — ссылка наружу: ассеты не собираются, warn outside_attachments (75d37f9b)', async () => {
+    const ctx = await buildRestContext();
+    cleanups.push(() => closeRestContext(ctx));
+
+    const docType = createThoughtType(ctx.ndb, { name: 'Doc' }, ctx.adminId);
+    const a = seedThought(ctx.ndb, 'Раздел A', docType.id, ctx.adminId);
+
+    const attachmentsDir = path.join(ctx.dataDir, 'networks', ctx.networkId, 'attachments');
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-pub-out-'));
+    cleanups.push(async () => {
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+    });
+    const secretBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 9, 9, 9, 9]);
+    fs.writeFileSync(path.join(outsideDir, 'secret.png'), secretBytes);
+    // Сам каталог вложений — junction наружу (за пределы dataDir).
+    fs.rmSync(attachmentsDir, { recursive: true, force: true });
+    fs.symlinkSync(outsideDir, attachmentsDir, process.platform === 'win32' ? 'junction' : 'dir');
+
+    // Существующий внешний файл через каталог-ссылку — storedAttachmentPath.
+    const secretAtt = createAttachment(
+      ctx.ndb,
+      'thought',
+      a,
+      { kind: 'file', file_path: path.join(attachmentsDir, 'secret.png'), mime_type: 'image/png' },
+      ctx.adminId,
+    );
+    // Отсутствующий файл в том же каталоге-цели — unavailableReason.
+    const missingAtt = createAttachment(
+      ctx.ndb,
+      'thought',
+      a,
+      { kind: 'file', file_path: path.join(attachmentsDir, 'missing.png'), mime_type: 'image/png' },
+      ctx.adminId,
+    );
+    seedComment(
+      ctx.ndb,
+      a,
+      `![secret](etnimg://attachment/${secretAtt.id})\n\n![missing](etnimg://attachment/${missingAtt.id})`,
+      ctx.adminId,
+    );
+    const pub = createPublication(
+      ctx.ndb,
+      { title: 'Junction Dir Doc', title_recipe: { type_ids: [docType.id], sort: 'alpha', order: 'asc' } },
+      ctx.adminId,
+    );
+
+    const jobId = await startExport(ctx, pub.id, 'html');
+    const job = await getJob(ctx, jobId);
+    assert.equal(job.status, 'done');
+    const warnings = job.report?.publications[0]?.warnings ?? [];
+    for (const url of [`etnimg://attachment/${secretAtt.id}`, `etnimg://attachment/${missingAtt.id}`]) {
+      const warning = warnings.find(
+        (w) => w.code === 'attachment_unavailable' && w.details?.url === url,
+      );
+      assert.ok(warning, `ожидалось предупреждение для ${url}: ${JSON.stringify(warnings)}`);
+      assert.equal(
+        warning.details?.reason,
+        'outside_attachments',
+        `причина отказа для ${url} — outside_attachments, не file_missing: ${JSON.stringify(warning)}`,
+      );
+    }
+
+    const zip = await downloadJob(ctx, jobId);
+    const entries = await listZipEntries(zip);
+    assert.equal(
+      entries.filter((e) => e.fileName.startsWith('assets/')).length,
+      0,
+      `внешние ассеты через каталог-ссылку в архив не попали: ${JSON.stringify(entries)}`,
+    );
+
+    const res = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/networks/${ctx.networkId}/publications/${pub.id}/print`,
+      headers: authHeaders(ctx),
+    });
+    assert.equal(res.statusCode, 200);
+    const printHtml = res.body;
+    assert.ok(!printHtml.includes('src="data:image/png;base64,'), 'внешние байты не вклеены в печать');
+    assert.ok(printHtml.includes(`etnimg://attachment/${secretAtt.id}`), printHtml);
+    assert.ok(printHtml.includes(`etnimg://attachment/${missingAtt.id}`), printHtml);
   });
 
   it('отсутствующий каталог вложений целиком: предупреждение outside_attachments (378341fd)', async () => {

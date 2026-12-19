@@ -412,6 +412,71 @@ describe(
       }
     });
 
+    it('сам каталог вложений — ссылка наружу: файл не попадает в архив .etnx (75d37f9b)', async () => {
+      const ctx = await buildRestContext();
+      const outPath = path.join(tmpdir(), `etnx-att-dir-link-${randomUUID()}.zip`);
+      const outsideDir = path.join(tmpdir(), `etnx-att-dir-out-${randomUUID()}`);
+      mkdirSync(outsideDir, { recursive: true });
+      const originalWarn = logger.warn;
+      const warned: unknown[][] = [];
+      logger.warn = ((...args: unknown[]) => {
+        warned.push(args);
+      }) as typeof logger.warn;
+      try {
+        const created = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts`,
+          headers: authHeaders(ctx),
+          payload: { title: 'Каталог вложений — ссылка наружу' },
+        });
+        assert.equal(created.statusCode, 201);
+        const thoughtId = (created.json().data as { id: string }).id;
+
+        const attachmentsDir = path.join(ctx.dataDir, 'networks', ctx.networkId, 'attachments');
+        writeFileSync(path.join(outsideDir, 'secret.txt'), 'external through dir junction');
+        // Сам каталог вложений — junction наружу (за пределы dataDir): путь
+        // `attachments/secret.txt` лексически «внутри», но реальный файл вне.
+        rmSync(attachmentsDir, { recursive: true, force: true });
+        symlinkSync(outsideDir, attachmentsDir, process.platform === 'win32' ? 'junction' : 'dir');
+        createAttachment(
+          ctx.ndb,
+          'thought',
+          thoughtId,
+          {
+            kind: 'file',
+            file_path: path.join(attachmentsDir, 'secret.txt'),
+            mime_type: 'text/plain',
+          },
+          ctx.adminId,
+        );
+
+        await exportToEtnx(
+          ctx.ndb,
+          [thoughtId],
+          { include_attachments: true, include_chronology: false, include_types: true },
+          { network_id: ctx.networkId, network_name: ctx.networkId, user_id: 'test-user' },
+          outPath,
+        );
+
+        const names = await listZipEntryNames(readFileSync(outPath));
+        assert.ok(
+          !names.some((name) => name.startsWith('attachments/')),
+          `файл через каталог-ссылку наружу в архив не попал: ${names.join(', ')}`,
+        );
+        assert.ok(
+          warned.some((args) =>
+            args.includes('attachment path outside the attachments directory on export — skipping'),
+          ),
+          `ожидалось предупреждение об отказе границы: ${JSON.stringify(warned)}`,
+        );
+      } finally {
+        logger.warn = originalWarn;
+        rmSync(outPath, { force: true });
+        rmSync(outsideDir, { recursive: true, force: true });
+        await closeRestContext(ctx);
+      }
+    });
+
     it(
       'файл через симлинк наружу не попадает в архив .etnx (378341fd)',
       {

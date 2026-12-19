@@ -5658,6 +5658,13 @@ export const RestPropertyUpdateBody = defineContract(
 export interface ReaderTaskContext {
   /** Абсолютный путь к `data.db` сети (воркер открывает своё read-only соединение). */
   dbPath: string;
+  /**
+   * Каталог данных сервера (`<dataDir>`) — тот же контракт контекста, что у
+   * write-воркера (ошибка 75d37f9b): от него `NetworkDb` воркера строит
+   * границы вложений/импорта/экспорта. Без него `NetworkDb` молча берёт
+   * каталог `dbPath` и сужает границы до каталога сети.
+   */
+  dataDir: string;
   /** Логический id сети — диагностика/лог. */
   networkId: string;
   /** Контекст слоя: `*_v` резолвятся по цепочке предков этого слоя. */

@@ -1973,5 +1973,56 @@ describe(
         rmSync(outside, { recursive: true, force: true });
       }
     });
+
+    it('каталог вложений — ссылка наружу: отсутствующий файл в цели — NOT_FOUND, а не 422 (75d37f9b)', () => {
+      const tmp = mkdtempSync(path.join(os.tmpdir(), 'etn-att-p2-'));
+      const outside = mkdtempSync(path.join(os.tmpdir(), 'etn-att-p2-out-'));
+      const db = new DatabaseConstructor(':memory:');
+      db.pragma('foreign_keys = ON');
+      registerMigrationHelpers(db);
+      runMigrations(db, networkMigrationsDir());
+      const ndb = new NetworkDb(db, 'att-p2', path.join(tmp, 'data.db'));
+      const link = path.join(tmp, 'attachments');
+      symlinkSync(outside, link, process.platform === 'win32' ? 'junction' : 'dir');
+      try {
+        const t = seedThought(ndb);
+        const missingViaLink = path.join(link, 'missing.txt');
+        const row = createAttachment(
+          ndb,
+          'thought',
+          t,
+          { kind: 'file', file_path: missingViaLink, mime_type: 'text/plain', title: 'нет файла' },
+          USER,
+        );
+        // Проверка «родитель внутри каталога» (isPathParentInsideStoredDir)
+        // при каталоге-ссылке наружу не имеет права считать внешний путь
+        // серверным местом: иначе отсутствующий файл даёт 422 «не читается»
+        // вместо 404 с контрактом границы.
+        assert.throws(
+          () => getAttachmentContent(ndb, row.id),
+          (err: unknown) => {
+            assert.ok(err instanceof EtnError);
+            assert.equal(err.code, 'NOT_FOUND');
+            const details = err.details as { field?: string; reason?: string } | undefined;
+            assert.equal(details?.reason, 'not_server_stored');
+            return true;
+          },
+        );
+        assert.throws(
+          () => getAttachmentRawByPath(ndb, missingViaLink),
+          (err: unknown) => {
+            assert.ok(err instanceof EtnError);
+            assert.equal(err.code, 'NOT_FOUND');
+            assert.equal((err.details as { field?: string } | undefined)?.field, 'path');
+            return true;
+          },
+        );
+      } finally {
+        ndb.close();
+        rmSync(link, { force: true });
+        rmSync(tmp, { recursive: true, force: true });
+        rmSync(outside, { recursive: true, force: true });
+      }
+    });
   },
 );

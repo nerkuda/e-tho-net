@@ -2876,19 +2876,25 @@ export function applyManifest(
     // файл не распаковывает вовсе (дедупликация по id строки), поэтому
     // прежние и чужие файлы уборке недоступны.
     const attachDir = path.join(path.dirname(ndb.dbPath), 'attachments');
-    if (!isBoundaryDirInsideDataDir(attachDir, ndb.dataDir)) {
-      throw new EtnError('FORBIDDEN', 'The attachment file must be inside the server attachments directory.', {
-        field: 'file_path',
-        reason: 'not_server_stored',
-      });
-    }
-    mkdirSync(attachDir, { recursive: true });
     if (!includeAttachments) {
       logger.info(
         { attachments: manifest.attachments.length },
         'import: skipping attachments slice (user opted out)',
       );
-    } else
+    } else {
+      // Граница каталога вложений проверяется только когда есть что
+      // импортировать: архив без вложений (или отключённый слайс) каталога не
+      // касается и не должен падать из-за ссылки в нём (замечание 75d37f9b).
+      if (manifest.attachments.length > 0) {
+        if (!isBoundaryDirInsideDataDir(attachDir, ndb.dataDir)) {
+          throw new EtnError(
+            'FORBIDDEN',
+            'The attachment file must be inside the server attachments directory.',
+            { field: 'file_path', reason: 'not_server_stored' },
+          );
+        }
+        mkdirSync(attachDir, { recursive: true });
+      }
       for (const raw of manifest.attachments) {
         const a = normaliseAttachmentDefaults(raw, opts.actorUserId, now);
         // Владелец вложения: мысль резолвится через remap импорта; публикация
@@ -2951,6 +2957,7 @@ export function applyManifest(
         insertAttachmentOwnership(ndb, a, resolvedOwnerId, opts.actorUserId);
         summary.attachments_imported += 1;
       }
+    }
 
     // 10. Attach roots to parent_thought_id -------------------------------
     // Прикрепляются ТОЛЬКО мысли, созданные этим импортом (ошибка e1082889):

@@ -305,6 +305,7 @@ describe(
           .run({
             context: {
               dbPath: ndb.dbPath,
+              dataDir: ndb.dataDir,
               networkId: NETWORK_ID,
               layerId: randomUUID(),
               schemaVersion: rows[0]?.schema_version ?? 0,
