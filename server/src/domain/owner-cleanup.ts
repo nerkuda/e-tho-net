@@ -415,11 +415,10 @@ function collectOwnerRepointLockIds(
 /**
  * Захват переносимых зависимостей владельца (f8d55c19, остаток 4ba7e788,
  * блокер Б): смена владельца комментария, его привязки или вложения — запись
- * в объект, чужой захват любого из них — `LOCKED` с держателем. Вызывается до
- * первой записи: `updateLink` — до сверки версии и до `repointLinkInLayer`
- * (порядок «захват → версия»), а также в начале
- * {@link repointOwnerDependantsInLayer} — до переноса комментариев и вложений.
- * `actorUserId = null` пропускает проверку (системные операции).
+ * в объект, чужой захват любого из них — `LOCKED` с держателем. Вызывается
+ * вызывающим до первой записи — `updateLink` вызывает его до сверки версии и
+ * до `repointLinkInLayer` (порядок «захват → версия»). `actorUserId = null`
+ * пропускает проверку (системные операции).
  */
 export function enforceOwnerRepointLocks(
   ndb: NetworkDb,
@@ -454,12 +453,13 @@ export function enforceOwnerRepointLocks(
  * не видит.
  *
  * Захват переносимых дочерних объектов (комментариев, их привязок и вложений)
- * проверяется до первой записи (`enforceOwnerRepointLocks`, f8d55c19, остаток
- * 4ba7e788, блокер Б): вызывающий `updateLink` вызывает его до сверки версии и
- * до `repointLinkInLayer`, а эта функция повторяет проверку до переноса — до
- * первой записи обеих групп зависимостей. Собираются те же видимые строки, что
- * перенесут `repointOwnerCommentsInLayer` (комментарии `comments_v` + их
- * привязки `comment_targets_v`) и `repointAttachmentOwnersInLayer` (владения
+ * проверяет вызывающий до первой записи (`enforceOwnerRepointLocks`, f8d55c19,
+ * остаток 4ba7e788, блокер Б): `updateLink` вызывает его до сверки версии и до
+ * `repointLinkInLayer`. Функция сама захват не проверяет — как и каскадные
+ * помощники (`purge*`/`tombstone*`), она выполняет перенос по уже проверенному
+ * захвату. Собираются те же видимые строки, что перенесут
+ * `repointOwnerCommentsInLayer` (комментарии `comments_v` + их привязки
+ * `comment_targets_v`) и `repointAttachmentOwnersInLayer` (владения
  * `attachment_owners_v` + legacy-зеркало `attachments_v`). Значения свойств
  * (`property_values`) отдельного вида захвата не имеют — они часть
  * владельца-связи, чей захват уже проверен `enforceLinkLock` в `updateLink`.
@@ -471,9 +471,6 @@ export function repointOwnerDependantsInLayer(
   toOwnerId: string,
   actorUserId: string,
 ): void {
-  // Захват переносимых зависимостей — до переноса комментариев и вложений
-  // (чужой захват любого из них — LOCKED с держателем).
-  enforceOwnerRepointLocks(ndb, ownerType, fromOwnerId, actorUserId);
   repointOwnerCommentsInLayer(ndb, ownerType, fromOwnerId, toOwnerId, actorUserId);
   repointAttachmentOwnersInLayer(ndb, ownerType, fromOwnerId, toOwnerId);
   // Значения свойств: id строки переезжает вместе с владельцем (то же
