@@ -18,6 +18,13 @@ export interface StandOptions {
   cdpPort: number;
   out: string | null;
   work: string | null;
+  /**
+   * Стендовый стаб main: `true` — включён (`--stub-main`), `false` — запрещён
+   * (`--no-stub-main`), `null` — решает объявление сценария `stand.stubMain`.
+   */
+  stubMain: boolean | null;
+  /** Каталог собранного клиента для копии стаба (`null` — client/out). */
+  clientOut: string | null;
   seed: boolean;
   seedName: string;
   seedTitle: string;
@@ -147,11 +154,14 @@ export declare function buildProbeArgs(
   key: string,
   /** Переменные из stdout фикстуры (`--scenario-seed`): `{{имя}}` сценария. */
   fixtureVars?: Record<string, string>,
+  /** Переменные стенда (журналы стаба: `dialogLog`, `shellLog`, счётчики). */
+  standVars?: Record<string, string>,
 ): string[];
 
 /**
  * Переменные прогона (`--var` раннера): адрес/ключ стенда, засев, id
- * засеянной сети и переменные фикстуры (последние перекрывают одноимённые).
+ * засеянной сети, переменные стенда и переменные фикстуры (последние
+ * перекрывают одноимённые).
  */
 export declare function collectProbeVars(
   opts: StandOptions,
@@ -159,6 +169,7 @@ export declare function collectProbeVars(
   seed: StandSeed | null,
   key: string,
   fixtureVars?: Record<string, string>,
+  standVars?: Record<string, string>,
 ): Record<string, string>;
 
 /**
@@ -248,11 +259,38 @@ export declare function serverLogViolations(
 /** Флаги стенда, объявленные самим сценарием (верхний ключ `stand`). */
 export interface ScenarioStandFlags {
   /** Подстрока серверных WS-кадров, которые стенд подавляет (mute-гейт). */
-  muteWsEvent: string;
+  muteWsEvent?: string;
+  /** Включить стендовый стаб копии собранного main. */
+  stubMain?: boolean;
+  /** Язык сервера стенда (`--server-language`). */
+  serverLanguage?: string;
+  /** Фикстура сценария относительно каталога файла сценария. */
+  scenarioSeed?: string;
+  /** Переменные окружения клиента (без управляемых стабом). */
+  clientEnv?: Record<string, string>;
+  /** Переменные окружения сервера стенда. */
+  serverEnv?: Record<string, string>;
+  /** Очередь ответов стаба диалогов (`{ mode }` или объект/массив ответов). */
+  dialogQueue?: unknown;
+  /** Очередь ответов стаба shell (объект/массив ответов). */
+  shellQueue?: unknown;
 }
 
 /** Прочитать объявленные флаги стенда; без ключа `stand` — `null`. */
 export declare function readScenarioStandFlags(file: string): ScenarioStandFlags | null;
+
+/** Имена стендовых переменных сценария `{{dialogLog}}`… в тексте сценария. */
+export declare function scenarioStubVarNames(scenarioText: string): string[];
+
+/**
+ * Применить объявленные сценарием флаги стенда (CLI перекрывает объявление) и
+ * решить, включён ли стаб main; сценарий, требующий стаба без него, — ошибка.
+ */
+export declare function applyDeclaredStandFlags(
+  opts: StandOptions,
+  declared: ScenarioStandFlags | null,
+  options?: { scenarioText?: string; env?: Record<string, string | undefined> },
+): { opts: StandOptions; stubMain: boolean; stubReasons: string[] };
 
 /** Счётчик объявленного подавления WS: подстрока и реально подавленное. */
 export interface MuteGateStat {

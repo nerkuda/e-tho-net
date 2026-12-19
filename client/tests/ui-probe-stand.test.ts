@@ -7,15 +7,17 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
 import {
+  applyDeclaredStandFlags,
   applyServerLanguage,
   buildProbeArgs,
+  collectProbeVars,
   muteGateResult,
   normalizeLanguageTag,
   parseArgs,
@@ -27,10 +29,19 @@ import {
   readScenarioStandFlags,
   resolveDelaySeedPath,
   resolveLogRuleVars,
+  scenarioStubVarNames,
   serverLogViolations,
   substituteProbeVars,
   waitAuthReady,
 } from '../scripts/ui-probe-stand.mjs';
+import {
+  STUB_MARK,
+  buildDialogQueue,
+  buildShellQueue,
+  patchMainSource,
+  prepareStubApp,
+  stubEnvKeys,
+} from '../scripts/ui-probe-stand-stub.mjs';
 import {
   createWsMuteFilter,
   delayForUrl,
@@ -1410,4 +1421,353 @@ test('startDelayProxy: responseLimit придерживает только пе�
     await proxy.close();
     await new Promise<void>((resolve) => upstream.close(() => resolve()));
   }
+});
+
+/** Минимальный «собранный main» с якорями стендового стаба. */
+const STUB_FIXTURE_MAIN = [
+  'const x = 1;',
+  'dialog.showOpenDialog(win, opts);',
+  'dialog.showSaveDialog(win, opts);',
+  'shell2.openExternal(url);',
+  'shell.openExternal(url);',
+  'shell2.openPath(p);',
+  'safeStorage.isEncryptionAvailable();',
+  'app2.getPreferredSystemLanguages();',
+  'const f = (networkId) => pool?.getStatus(networkId) ?? "idle";',
+  'const ETNIMG_CONTENT_TYPES = { png: "image/png" };',
+].join('\n');
+
+test('parseArgs: --stub-main / --no-stub-main / --client-out', () => {
+  assert.equal(parseArgs([]).stubMain, null, 'по умолчанию решает сценарий');
+  assert.equal(parseArgs([]).clientOut, null);
+  assert.equal(parseArgs(['--stub-main']).stubMain, true);
+  assert.equal(parseArgs(['--no-stub-main']).stubMain, false);
+  assert.equal(parseArgs(['--client-out', 'dir']).clientOut, path.resolve('dir'));
+  assert.throws(() => parseArgs(['--client-out']), /требует значения/);
+});
+
+test('readScenarioStandFlags: расширенные флаги стенда и их проверка', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-stand-flags2-'));
+  try {
+    const full = path.join(dir, 'full.json');
+    writeFileSync(
+      full,
+      JSON.stringify({
+        stand: {
+          stubMain: true,
+          serverLanguage: 'ZH_CN',
+          scenarioSeed: 'ui-probe.seed.mjs',
+          clientEnv: { ETN_FAKE_SYSTEM_LANGS: 'zh-CN' },
+          serverEnv: { ETN_CLIENT_COMPATIBILITY: '>=0.16.0 <0.17.0' },
+          dialogQueue: { mode: 'import-errors' },
+          shellQueue: [{ ok: true }],
+        },
+      }),
+      'utf8',
+    );
+    assert.deepEqual(readScenarioStandFlags(full), {
+      stubMain: true,
+      serverLanguage: 'zh-CN',
+      scenarioSeed: 'ui-probe.seed.mjs',
+      clientEnv: { ETN_FAKE_SYSTEM_LANGS: 'zh-CN' },
+      serverEnv: { ETN_CLIENT_COMPATIBILITY: '>=0.16.0 <0.17.0' },
+      dialogQueue: { mode: 'import-errors' },
+      shellQueue: [{ ok: true }],
+    });
+
+    const write = (name: string, stand: unknown): string => {
+      const file = path.join(dir, name);
+      writeFileSync(file, JSON.stringify({ stand }), 'utf8');
+      return file;
+    };
+    assert.throws(
+      () => readScenarioStandFlags(write('bad-stub.json', { stubMain: 'yes' })),
+      /stand\.stubMain/,
+    );
+    assert.throws(
+      () => readScenarioStandFlags(write('bad-lang.json', { serverLanguage: 'русский' })),
+      /stand\.serverLanguage/,
+    );
+    assert.throws(
+      () => readScenarioStandFlags(write('bad-seed.json', { scenarioSeed: '' })),
+      /stand\.scenarioSeed/,
+    );
+    assert.throws(
+      () => readScenarioStandFlags(write('bad-env.json', { clientEnv: [] })),
+      /stand\.clientEnv/,
+    );
+    assert.throws(
+      () => readScenarioStandFlags(write('bad-env-key.json', { clientEnv: { 'BAD-NAME': 'x' } })),
+      /некорректное имя/,
+    );
+    assert.throws(
+      () => readScenarioStandFlags(write('bad-env-val.json', { clientEnv: { X: 1 } })),
+      /ожидается строка/,
+    );
+    assert.throws(
+      () => readScenarioStandFlags(write('managed-env.json', { clientEnv: { ETN_DIALOG_LOG: 'x' } })),
+      /управляется стендом/,
+    );
+    assert.throws(
+      () =>
+        readScenarioStandFlags(
+          write('stub-env-no-stub.json', { clientEnv: { ETN_FAKE_SYSTEM_LANGS: 'en-US' } }),
+        ),
+      /требует stand\.stubMain/,
+    );
+    assert.throws(
+      () => readScenarioStandFlags(write('queue-no-stub.json', { dialogQueue: { mode: 'import-errors' } })),
+      /требует stand\.stubMain/,
+    );
+    assert.throws(
+      () =>
+        readScenarioStandFlags(
+          write('bad-mode.json', { stubMain: true, dialogQueue: { mode: 'nope' } }),
+        ),
+      /неизвестный режим/,
+    );
+    assert.throws(
+      () => readScenarioStandFlags(write('empty-queue.json', { stubMain: true, dialogQueue: [] })),
+      /пустой массив/,
+    );
+    assert.throws(
+      () => readScenarioStandFlags(write('empty-shell.json', { stubMain: true, shellQueue: {} })),
+      /ожидается объект или массив/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('applyDeclaredStandFlags: применяет флаги, CLI перекрывает, стаб-требования', () => {
+  const scenarioPath = path.resolve('client/scripts/s.scenario.json');
+  const declared = {
+    muteWsEvent: 'edit.released',
+    stubMain: true,
+    serverLanguage: 'zh',
+    scenarioSeed: 'seed.mjs',
+    clientEnv: { ETN_FAKE_SYSTEM_LANGS: 'zh-CN' },
+    serverEnv: { X: '1' },
+  };
+  const opts = parseArgs(['--scenario', 'client/scripts/s.scenario.json']);
+  const applied = applyDeclaredStandFlags(opts, declared, { env: {} });
+  assert.equal(applied.stubMain, true);
+  assert.equal(applied.opts.muteWsEvent, 'edit.released');
+  assert.equal(applied.opts.serverLanguage, 'zh');
+  assert.equal(applied.opts.scenarioSeed, path.resolve(path.dirname(scenarioPath), 'seed.mjs'));
+
+  // Явные флаги CLI перекрывают объявление.
+  const cli = parseArgs([
+    '--scenario',
+    'client/scripts/s.scenario.json',
+    '--mute-ws-event',
+    'cli.event',
+    '--server-language',
+    'en',
+    '--scenario-seed',
+    'other.mjs',
+  ]);
+  const cliApplied = applyDeclaredStandFlags(cli, declared, { env: {} });
+  assert.equal(cliApplied.opts.muteWsEvent, 'cli.event');
+  assert.equal(cliApplied.opts.serverLanguage, 'en');
+  assert.equal(cliApplied.opts.scenarioSeed, path.resolve('other.mjs'));
+
+  // --stub-main включает стаб без объявления; сценарий без требований — нет.
+  assert.equal(applyDeclaredStandFlags(parseArgs(['--stub-main']), null, { env: {} }).stubMain, true);
+  assert.equal(applyDeclaredStandFlags(parseArgs([]), null, { env: {} }).stubMain, false);
+  assert.equal(
+    applyDeclaredStandFlags(parseArgs([]), { serverLanguage: 'ru' }, { env: {} }).stubMain,
+    false,
+  );
+
+  // Требование стаба без него — понятная ошибка (не таймаут сценария).
+  assert.throws(
+    () => applyDeclaredStandFlags(parseArgs(['--no-stub-main']), declared, { env: {} }),
+    /--no-stub-main запрещает стаб/,
+  );
+  assert.throws(
+    () => applyDeclaredStandFlags(parseArgs([]), null, { scenarioText: '{{dialogLog}}', env: {} }),
+    /требует стаба.*dialogLog/,
+  );
+  assert.throws(
+    () => applyDeclaredStandFlags(parseArgs([]), null, { env: { ETN_DIALOG_LOG: 'x.log' } }),
+    /ETN_DIALOG_LOG/,
+  );
+  assert.deepEqual(scenarioStubVarNames('{"file":"{{dialogLog}}"}{{shellCounter}}'), [
+    'dialogLog',
+    'shellCounter',
+  ]);
+  assert.deepEqual(scenarioStubVarNames('plain {{text:x}}'), []);
+});
+
+test('buildDialogQueue/buildShellQueue: режимы очередей и валидация', () => {
+  const dataDir = path.resolve('work-data', 'data');
+  const importErrors = buildDialogQueue({ mode: 'import-errors' }, { dataDir }) as Array<
+    Record<string, unknown>
+  >;
+  assert.equal(importErrors.length, 5);
+  assert.deepEqual(
+    importErrors.map((item) => (item.filePaths as string[])?.[0]?.split(path.sep).pop()),
+    [
+      'e0c0ef0c-missing.etnx',
+      'e0c0ef0c-too-large.etnx',
+      'e0c0ef0c-not-etnx.etnx',
+      'e0c0ef0c-not-etnx.zip',
+      undefined,
+    ],
+  );
+  assert.deepEqual(importErrors[4], { canceled: true, filePaths: [] });
+
+  const writeFail = buildDialogQueue({ mode: 'write-fail' }, { dataDir }) as Array<
+    Record<string, unknown>
+  >;
+  assert.equal(writeFail.length, 3);
+  assert.deepEqual(
+    writeFail.map((item) => (item.filePath as string).split(path.sep).pop()),
+    ['e0c0-export.html', 'e0c0-export.pdf', 'e0c0-server.log'],
+  );
+  for (const item of writeFail) {
+    assert.ok((item.filePath as string).includes(`no-such-dir-e0c0${path.sep}`));
+  }
+  assert.equal(
+    path.dirname(path.dirname(writeFail[0]!.filePath as string)),
+    path.dirname(dataDir),
+  );
+
+  assert.deepEqual(buildDialogQueue([{ canceled: true }], {}), [{ canceled: true }]);
+  assert.deepEqual(buildDialogQueue({ canceled: false, filePaths: ['x'] }, {}), {
+    canceled: false,
+    filePaths: ['x'],
+  });
+  assert.deepEqual(buildShellQueue([{ ok: true }]), [{ ok: true }]);
+  assert.deepEqual(buildShellQueue({ ok: false, message: 'm' }), { ok: false, message: 'm' });
+  assert.throws(() => buildDialogQueue({ mode: 'nope' }, { dataDir }), /неизвестный режим/);
+  assert.throws(() => buildDialogQueue({ mode: 'import-errors' }, {}), /dataDir/);
+  assert.throws(() => buildDialogQueue('x', {}), /ожидается/);
+  assert.throws(() => buildShellQueue([]), /пустой массив/);
+  assert.throws(() => buildShellQueue('x'), /ожидается/);
+});
+
+test('patchMainSource: заменяет вызовы, вставляет стаб, ловит чужую сборку', () => {
+  const patched = patchMainSource(STUB_FIXTURE_MAIN);
+  assert.ok(patched.includes(STUB_MARK));
+  assert.ok(patched.includes("__etnStubDialog('showOpenDialog', win, opts)"));
+  assert.ok(patched.includes("__etnStubDialog('showSaveDialog', win, opts)"));
+  assert.equal(patched.split('__etnStubOpenExternal(url)').length - 1, 2);
+  assert.ok(patched.includes('__etnStubOpenPath(p)'));
+  assert.ok(patched.includes('__etnStubSafeStorageAvailable()'));
+  assert.ok(patched.includes('__etnStubSystemLanguages(app2)'));
+  assert.ok(patched.includes('__etnStubNetworkStatus(pool, networkId)'));
+  assert.ok(patched.includes('const ETNIMG_CONTENT_TYPES = { png: "image/png" };'));
+  assert.throws(() => patchMainSource(patched), /уже содержит/);
+  assert.throws(() => patchMainSource('const x = 1;'), /не найден фрагмент/);
+  const noAnchor = STUB_FIXTURE_MAIN.replace(
+    'const ETNIMG_CONTENT_TYPES = { png: "image/png" };',
+    '',
+  );
+  assert.throws(() => patchMainSource(noAnchor), /не найден якорь/);
+  assert.equal(STUB_FIXTURE_MAIN.includes(STUB_MARK), false, 'исходная строка не мутирует');
+});
+
+test('prepareStubApp: копия out со стабом, версия клиента, ресурсы; исходник цел', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-stub-app-'));
+  try {
+    const client = path.join(dir, 'client');
+    mkdirSync(path.join(client, 'out', 'main'), { recursive: true });
+    mkdirSync(path.join(client, 'out', 'renderer'), { recursive: true });
+    writeFileSync(path.join(client, 'out', 'main', 'index.js'), STUB_FIXTURE_MAIN, 'utf8');
+    writeFileSync(path.join(client, 'out', 'renderer', 'index.html'), '<html></html>', 'utf8');
+    writeFileSync(
+      path.join(client, 'package.json'),
+      JSON.stringify({ name: '@etn/client', version: '9.8.7' }),
+      'utf8',
+    );
+    mkdirSync(path.join(client, 'migrations'));
+    writeFileSync(path.join(client, 'migrations', '001.sql'), '--', 'utf8');
+    mkdirSync(path.join(client, 'resources', 'dictionaries'), { recursive: true });
+    writeFileSync(path.join(client, 'resources', 'dictionaries', 'en.dic'), 'x', 'utf8');
+    const repoRoot = path.join(dir, 'repo');
+    mkdirSync(path.join(repoRoot, 'node_modules'), { recursive: true });
+    const appDir = path.join(dir, 'work', 'app');
+
+    const prepared = prepareStubApp({
+      outSourceDir: path.join(client, 'out'),
+      appDir,
+      clientDir: client,
+      repoRoot,
+    });
+    assert.equal(prepared.appDir, appDir);
+    assert.equal(
+      readFileSync(path.join(client, 'out', 'main', 'index.js'), 'utf8'),
+      STUB_FIXTURE_MAIN,
+      'общий client/out не изменён',
+    );
+    assert.ok(
+      readFileSync(path.join(appDir, 'out', 'main', 'index.js'), 'utf8').includes(STUB_MARK),
+    );
+    const pkg = JSON.parse(readFileSync(path.join(appDir, 'package.json'), 'utf8')) as {
+      version?: string;
+      main?: string;
+      type?: string;
+    };
+    assert.equal(pkg.version, '9.8.7', 'версия клиента — иначе Electron подставит свою');
+    assert.equal(pkg.main, 'out/main/index.js');
+    assert.equal(pkg.type, 'module');
+    assert.ok(existsSync(path.join(appDir, 'migrations', '001.sql')));
+    assert.ok(existsSync(path.join(appDir, 'resources', 'dictionaries', 'en.dic')));
+    assert.ok(existsSync(path.join(appDir, 'node_modules')));
+
+    assert.throws(
+      () =>
+        prepareStubApp({
+          outSourceDir: path.join(dir, 'none'),
+          appDir: path.join(dir, 'x'),
+          clientDir: client,
+          repoRoot,
+        }),
+      /нет собранного клиента/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('stubEnvKeys: только заданные непустые переменные стаба', () => {
+  assert.deepEqual(
+    stubEnvKeys({
+      ETN_FAKE_SYSTEM_LANGS: 'en-US',
+      ETN_DIALOG_LOG: '',
+      OTHER: '1',
+    }),
+    ['ETN_FAKE_SYSTEM_LANGS'],
+  );
+  assert.deepEqual(stubEnvKeys(null), []);
+});
+
+test('buildProbeArgs: переменные стенда (журналы стаба) перед переменными фикстуры', () => {
+  const opts = parseArgs(['--scenario', 's.json']);
+  const ports = {
+    cdp: 9455,
+    serverRoot: 'http://127.0.0.1:4455',
+    apiBase: 'http://127.0.0.1:4455/api/v1',
+  };
+  const args = buildProbeArgs(
+    opts,
+    ports,
+    null,
+    'etn_key',
+    { pubId: 'p1' },
+    { dialogLog: 'd.log', shellLog: 's.log' },
+  );
+  assert.equal(args.filter((arg) => arg === '--var').length, 7, '4 общие + 2 стенда + 1 фикстуры');
+  const vars = collectProbeVars(
+    opts,
+    ports,
+    null,
+    'etn_key',
+    { x: 'fixture' },
+    { x: 'stand', dialogLog: 'd' },
+  );
+  assert.equal(vars.x, 'fixture', 'переменные фикстуры перекрывают одноимённые');
+  assert.equal(vars.dialogLog, 'd');
 });
