@@ -18,7 +18,10 @@ import { describe, it } from 'node:test';
 
 import DatabaseConstructor from 'better-sqlite3';
 
+import { BASE_LAYER_ID } from '@etn/shared';
+
 import { createInMemoryNetworkDb, NetworkDb, registerMigrationHelpers } from '../src/db/network-db.js';
+import { materializeTombstone } from '../src/db/layer-write.js';
 import { runMigrations } from '../src/db/migrator.js';
 import {
   addOwners,
@@ -105,6 +108,48 @@ describe('thought meta: счётчик вложений по владениям 
     } finally {
       ndb.close();
       rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('слой: надгробие вложения в слое скрывает его и из счётчика (JOIN attachments_v), и из вкладки', () => {
+    const ndb = createInMemoryNetworkDb();
+    try {
+      const t1 = seedThought(ndb, 'Владелец');
+      const a = createAttachment(
+        ndb,
+        'thought',
+        t1,
+        { kind: 'url', url: 'https://e.com/doc', title: 'Doc' },
+        USER,
+      );
+      assert.equal(getThoughtMeta(ndb, t1).attachments_count, 1);
+      assert.equal(listAttachments(ndb, 'thought', t1).length, 1);
+
+      const layerId = 'layer-tombstone-att';
+      const now = new Date().toISOString();
+      ndb
+        .prepare(
+          `INSERT INTO layers (id, parent_id, title, is_service, is_base, depth,
+                               created_by, created_at, last_activity_at)
+           VALUES (?, ?, 'Слой', 0, 0, 1, 'u', ?, ?)`,
+        )
+        .run(layerId, BASE_LAYER_ID, now, now);
+      ndb.useLayer(layerId);
+      // В слое вложение удалено (надгробие), владение в основе осталось видно
+      // по цепочке: без JOIN `attachments_v` счётчик посчитал бы владение,
+      // хотя ни вкладка, ни карточка вложения не показывают.
+      assert.equal(materializeTombstone(ndb, 'attachments', a.id), true);
+      assert.equal(listAttachments(ndb, 'thought', t1).length, 0, 'вкладка пуста в слое');
+      assert.equal(
+        getThoughtMeta(ndb, t1).attachments_count,
+        0,
+        'счётчик карточки в слое = вкладке (0)',
+      );
+
+      ndb.useLayer(BASE_LAYER_ID);
+      assert.equal(getThoughtMeta(ndb, t1).attachments_count, 1, 'в основе вложение живо');
+    } finally {
+      ndb.close();
     }
   });
 
