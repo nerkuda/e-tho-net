@@ -127,7 +127,7 @@ describe('панель «Структур»: своего Enter-обработч
     const keywords = host.querySelector('.st-f-keywords');
     assert.ok(keywords === undefined || keywords === null, 'спец-поля «Ключевые слова» в панели не осталось');
     const src = await import('node:fs').then((f) =>
-      f.readFileSync('src/renderer/screens/structures/filter-panel.ts', 'utf8'),
+      f.readFileSync(new URL('../src/renderer/screens/structures/filter-panel.ts', import.meta.url), 'utf8'),
     );
     assert.ok(!src.includes('keymap'), 'свой контекст клавиатуры панель не заводит');
   });
