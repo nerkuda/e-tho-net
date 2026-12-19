@@ -4122,7 +4122,7 @@ export const en = {
   'lockGuard.thisProperty': 'this property',
   'lockGuard.etoVlozhenie': 'this attachment',
   'lockGuard.etotKommentariy': 'this comment',
-  'lockGuard.obekt': 'object',
+  'lockGuard.obekt': 'an object',
 
   // -- metadata ----------------------------------------------------------
   'metadata.avtorCreate': 'Created by',

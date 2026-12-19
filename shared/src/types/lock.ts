@@ -27,8 +27,12 @@ export type LockEntityType =
 export interface LockRow {
   /** Lock id (UUID) — used as the path parameter on `DELETE /locks/:lockId`. */
   id: string;
-  /** What kind of entity is being edited. */
-  entity_type: LockEntityType | string;
+  /**
+   * What kind of entity is being edited. Wire/DB data: `locks.acquire`
+   * accepts any non-empty string, so unknown kinds are possible; the known
+   * kinds are {@link LockEntityType}.
+   */
+  entity_type: string;
   /** Id of the locked entity within `entity_type`. */
   entity_id: string;
   /** User that holds the lock. */

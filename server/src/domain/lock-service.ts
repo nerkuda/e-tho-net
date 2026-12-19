@@ -44,7 +44,7 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { EtnError } from '@etn/shared';
+import { EtnError, type LockEntityType } from '@etn/shared';
 
 import type { NetworkDb } from '../db/network-db.js';
 
@@ -325,7 +325,7 @@ export function clearAllLocks(ndb: NetworkDb): LockRow[] {
  */
 export function enforceLock(
   ndb: NetworkDb,
-  entityType: string,
+  entityType: LockEntityType,
   entityId: string,
   actorUserId: string | null,
 ): void {
@@ -406,7 +406,7 @@ export function enforceLinkLock(
  */
 export function enforceLocks(
   ndb: NetworkDb,
-  entityType: string,
+  entityType: LockEntityType,
   entityIds: readonly string[],
   actorUserId: string | null,
 ): void {

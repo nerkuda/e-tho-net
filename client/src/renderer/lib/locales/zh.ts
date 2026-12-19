@@ -2661,7 +2661,7 @@ export const zh = {
   'imagePreview.notSucceededUzhatImageLimitIcon': '无法将图片压缩到图标限制',
   'layerResync.notSucceededFindKornevuyuThoughtNetwork': '无法找到此网络的根想法。',
   'lockGuard.notSucceededPostavitZahvat': '无法设置锁定：%1',
-  'lockGuard.redaktiruetFieldsZablokirovany': '%2 正在编辑 %1 —— 字段已锁定。',
+  'lockGuard.redaktiruetFieldsZablokirovany': '%2 正在编辑%1——字段已锁定。',
   'lockGuard.etuThought': '此想法',
   'lockGuard.etuLink': '此链接',
   'lockGuard.etotTypeThought': '此想法类型',

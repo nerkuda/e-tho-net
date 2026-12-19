@@ -18,6 +18,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import type { LockEntityType } from '@etn/shared';
+
 import { ShimElement } from './dom-shim.js';
 
 /** Минимальный `document`/`window` под `notice()` и косвенные чтения модулей. */
@@ -162,13 +164,13 @@ describe('lock-guard: сообщение о захвате — вид сущно
       comment: 'user-1 is editing this comment — fields are locked.',
     },
     zh: {
-      thought: 'user-1 正在编辑 此想法 —— 字段已锁定。',
-      link: 'user-1 正在编辑 此链接 —— 字段已锁定。',
-      thought_type: 'user-1 正在编辑 此想法类型 —— 字段已锁定。',
-      link_type: 'user-1 正在编辑 此链接类型 —— 字段已锁定。',
-      property: 'user-1 正在编辑 此属性 —— 字段已锁定。',
-      attachment: 'user-1 正在编辑 此附件 —— 字段已锁定。',
-      comment: 'user-1 正在编辑 此评论 —— 字段已锁定。',
+      thought: 'user-1 正在编辑此想法——字段已锁定。',
+      link: 'user-1 正在编辑此链接——字段已锁定。',
+      thought_type: 'user-1 正在编辑此想法类型——字段已锁定。',
+      link_type: 'user-1 正在编辑此链接类型——字段已锁定。',
+      property: 'user-1 正在编辑此属性——字段已锁定。',
+      attachment: 'user-1 正在编辑此附件——字段已锁定。',
+      comment: 'user-1 正在编辑此评论——字段已锁定。',
     },
   };
 
@@ -218,16 +220,17 @@ describe('lock-guard: сообщение о захвате — вид сущно
     });
   });
 
-  it('неизвестный вид: общая подпись (ru/zh прежние, en — со строчной буквы)', () => {
-    const message = (): string => blockedByLockMessage('unknown-kind', holderOf('unknown-kind'));
+  it('неизвестный вид: общая подпись (ru/zh прежние, en — «an object»)', () => {
+    const message = (): string =>
+      blockedByLockMessage('unknown-kind' as LockEntityType, holderOf('unknown-kind'));
     withLang('ru', () => {
       assert.equal(message(), 'Объект редактирует user-1 — поля заблокированы.');
     });
     withLang('en', () => {
-      assert.equal(message(), 'user-1 is editing object — fields are locked.');
+      assert.equal(message(), 'user-1 is editing an object — fields are locked.');
     });
     withLang('zh', () => {
-      assert.equal(message(), 'user-1 正在编辑 对象 —— 字段已锁定。');
+      assert.equal(message(), 'user-1 正在编辑对象——字段已锁定。');
     });
   });
 });
