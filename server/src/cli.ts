@@ -853,6 +853,9 @@ export async function main(opts: MainOptions = {}): Promise<number> {
         dataDir: config.dataDir,
         apiKey: boot.apiKey,
         ...(config.publicBaseUrl === undefined ? {} : { publicBaseUrl: config.publicBaseUrl }),
+        // Граница чтения `etnx_file` (ошибка f4895fc1, 0.17.3): та же
+        // настройка конфига, что и у HTTP `/mcp`.
+        allowExternalImportPaths: config.allowExternalImportPaths === true,
       });
       return 0;
     } catch (err) {

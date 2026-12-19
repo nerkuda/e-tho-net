@@ -297,6 +297,46 @@ describe('loadConfig: граница внешних путей вложений 
   });
 });
 
+describe('loadConfig: граница внешних путей etnx_file (f4895fc1)', () => {
+  it('по умолчанию внешние пути запрещены', () => {
+    const cfg = loadConfig({ ETN_DATA_DIR: '/tmp/etn-data' });
+    assert.equal(cfg.allowExternalImportPaths, false);
+    const blank = loadConfig({ ETN_DATA_DIR: '/tmp/etn-data', ETN_ALLOW_EXTERNAL_IMPORT_PATHS: '  ' });
+    assert.equal(blank.allowExternalImportPaths, false);
+  });
+
+  it('разбирает истинные и ложные значения', () => {
+    for (const value of ['1', 'true', 'YES', 'On']) {
+      const cfg = loadConfig({
+        ETN_DATA_DIR: '/tmp/etn-data',
+        ETN_ALLOW_EXTERNAL_IMPORT_PATHS: value,
+      });
+      assert.equal(cfg.allowExternalImportPaths, true, value);
+    }
+    for (const value of ['0', 'false', 'NO', 'off']) {
+      const cfg = loadConfig({
+        ETN_DATA_DIR: '/tmp/etn-data',
+        ETN_ALLOW_EXTERNAL_IMPORT_PATHS: value,
+      });
+      assert.equal(cfg.allowExternalImportPaths, false, value);
+    }
+  });
+
+  it('мусорное значение — ConfigError на старте', () => {
+    for (const value of ['yes please', '2', 'enabled']) {
+      assert.throws(
+        () =>
+          loadConfig({
+            ETN_DATA_DIR: '/tmp/etn-data',
+            ETN_ALLOW_EXTERNAL_IMPORT_PATHS: value,
+          }),
+        (err: unknown) =>
+          err instanceof ConfigError && /ETN_ALLOW_EXTERNAL_IMPORT_PATHS/.test(err.message),
+      );
+    }
+  });
+});
+
 describe('loadConfig: публичный адрес сервера (0ba37e4d, требование 63e54320)', () => {
   it('по умолчанию не задан; пустое значение — как незаданное', () => {
     const defaults = loadConfig({ ETN_DATA_DIR: '/tmp/etn-data' });

@@ -162,6 +162,13 @@ const BOUNDARY_FILE_POINTS: Readonly<
     function: 'storedAttachmentPath',
     required: 'resolveStoredAttachmentPathInside',
   },
+  // Чтение `etnx_file` в MCP-импорте (ошибка f4895fc1, 0.17.3): граница
+  // каталога импорта через тот же помощник реальных путей.
+  'import-service-mcp.ts:readImportSource': {
+    file: 'domain/import-service-mcp.ts',
+    function: 'readImportSource',
+    required: 'resolveStoredAttachmentPathInside',
+  },
 };
 
 /** Снимок реестра вызывающих на момент введения сторожа (только растёт). */
@@ -188,6 +195,7 @@ const BOUNDARY_HELPER_CHAIN_LINE = [
 const BOUNDARY_FILE_POINTS_LINE = [
   'export-service.ts:joinWithinDir',
   'publication-export-service.ts:storedAttachmentPath',
+  'import-service-mcp.ts:readImportSource',
 ];
 
 /**

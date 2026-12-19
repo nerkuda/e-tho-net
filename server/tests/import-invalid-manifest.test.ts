@@ -25,6 +25,7 @@
 
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -604,9 +605,12 @@ describe(
     });
 
     it('MCP etnx_file: NOT_FOUND без cause, path — машинное поле', async () => {
-      const missingPath = path.join(tmpdir(), `etnx-missing-${randomUUID()}.etnx`);
+      const importRoot = mkdtempSync(path.join(tmpdir(), 'etn-etnx-missing-'));
+      const importDir = path.join(importRoot, 'imports');
+      mkdirSync(importDir, { recursive: true });
+      const missingPath = path.join(importDir, `etnx-missing-${randomUUID()}.etnx`);
       assert.throws(
-        () => readImportSource({ kind: 'etnx_file', path: missingPath }),
+        () => readImportSource({ kind: 'etnx_file', path: missingPath }, { importDir }),
         (err: unknown) => {
           assert.ok(err instanceof EtnError);
           assert.equal(err.code, 'NOT_FOUND');
@@ -625,6 +629,9 @@ describe(
           mcp: { enabled: true, port: null, sessionIdleTtlMs: DEFAULT_MCP_SESSION_IDLE_TTL_MS },
         },
       });
+      const httpImportDir = path.join(ctx.dataDir, 'imports');
+      mkdirSync(httpImportDir, { recursive: true });
+      const httpMissingPath = path.join(httpImportDir, `etnx-missing-${randomUUID()}.etnx`);
       try {
         const init = await ctx.app.inject({
           method: 'POST',
@@ -666,7 +673,7 @@ describe(
                 action: 'import.dry_run',
                 params: {
                   network_id: ctx.networkId,
-                  source: { kind: 'etnx_file', path: missingPath },
+                  source: { kind: 'etnx_file', path: httpMissingPath },
                 },
               },
             },
@@ -685,6 +692,7 @@ describe(
         assert.ok(!text.includes('"cause"'), 'cause не уходит');
       } finally {
         await closeRestContext(ctx);
+        rmSync(importRoot, { recursive: true, force: true });
       }
     });
 

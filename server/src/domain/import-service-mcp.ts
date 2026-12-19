@@ -11,11 +11,17 @@
  *     `Buffer` вместо пути к файлу.
  *
  * Чтение источника (`etnx_file` / `etnx_base64`) делает MCP-фасад.
+ *
+ * Граница чтения `etnx_file` (ошибка f4895fc1, ревизия 0.17.3): файл
+ * читается только внутри каталога импорта сервера (`<dataDir>/imports`);
+ * внешний путь — лишь при явно включённой `ETN_ALLOW_EXTERNAL_IMPORT_PATHS`
+ * (по умолчанию выключена, та же семантика, что у границы вложений).
  */
 
 import { Buffer } from 'node:buffer';
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 
 import {
   EtnError,
@@ -34,6 +40,7 @@ import {
   type ImportOptions,
   type ImportResult,
 } from './import-service.js';
+import { isPathParentInsideDir, resolveStoredAttachmentPathInside } from './attachment-path.js';
 import { parseManifest } from './etnx-format.js';
 
 /** Результат `planImportFromBuffer` — что произойдёт при импорте. */
@@ -93,16 +100,70 @@ export function toMcpImportConflicts(
 }
 
 /**
+ * Каталог импорта сервера (`<dataDir>/imports`) — единственное место, откуда
+ * MCP `etnx_file` читает файл при выключенной `ETN_ALLOW_EXTERNAL_IMPORT_PATHS`
+ * (ошибка f4895fc1, ревизия 0.17.3).
+ */
+export function importSourceDirectory(dataDir: string): string {
+  return path.join(dataDir, 'imports');
+}
+
+/** Граница чтения источника импорта (`etnx_file`, ошибка f4895fc1). */
+export interface ImportSourceOptions {
+  /** Каталог импорта сервера, внутри которого разрешено читать `etnx_file`. */
+  importDir?: string;
+  /**
+   * Разрешение внешних путей `etnx_file` (`ETN_ALLOW_EXTERNAL_IMPORT_PATHS`,
+   * по умолчанию выключена). `true` — путь читается без границы каталога.
+   */
+  allowExternalPaths?: boolean;
+}
+
+/**
  * Прочитать .etnx-источник (file или base64) и вернуть Buffer. Лимит — те же
  * `ETNX_MAX_BYTES`, что и у импорт-сервиса (защита от OOM).
+ *
+ * Граница `etnx_file` (ошибка f4895fc1, 0.17.3): без явного разрешения
+ * внешних путей файл обязан лежать внутри `options.importDir` по РЕАЛЬНОМУ
+ * пути (симлинки и `..` раскрываются помощником границы
+ * `resolveStoredAttachmentPathInside`). Внешний путь — `FORBIDDEN` с
+ * `details.reason = "outside_import_dir"`; отсутствующий файл внутри каталога —
+ * прежний `NOT_FOUND` с машинным `path` (ошибка 64f01b78).
  */
 export function readImportSource(
   source: { kind: 'etnx_file'; path: string } | { kind: 'etnx_base64'; content_base64: string },
+  options: ImportSourceOptions = {},
 ): Buffer {
   if (source.kind === 'etnx_file') {
+    let filePath = source.path;
+    if (options.allowExternalPaths !== true) {
+      const importDir = options.importDir;
+      const resolved =
+        importDir === undefined
+          ? null
+          : resolveStoredAttachmentPathInside(importDir, source.path);
+      if (resolved === null) {
+        // Файла нет, но его родитель — реальный каталог внутри разрешённого:
+        // это прежний NOT_FOUND (отсутствие не маскируется под запрет).
+        if (
+          importDir !== undefined &&
+          !existsSync(source.path) &&
+          isPathParentInsideDir(importDir, source.path)
+        ) {
+          throw new EtnError('NOT_FOUND', `File not found: ${source.path}`, {
+            path: source.path,
+          });
+        }
+        throw new EtnError('FORBIDDEN', 'The import file must be inside the server import directory.', {
+          field: 'source.path',
+          reason: 'outside_import_dir',
+        });
+      }
+      filePath = resolved;
+    }
     let buf: Buffer;
     try {
-      buf = readFileSync(source.path);
+      buf = readFileSync(filePath);
     } catch {
       // Текст файловой ошибки (ENOENT) на провод не уходит: `details.cause`
       // не используется, `path` остаётся машинным полем (ошибка 64f01b78).

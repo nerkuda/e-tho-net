@@ -582,6 +582,9 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
         // единственный источник — `ETN_PUBLIC_BASE_URL`; из запроса адрес не
         // берётся (сценарий `d5993dac`).
         publicBaseUrl: config.publicBaseUrl,
+        // Граница чтения `etnx_file` (ошибка f4895fc1, 0.17.3): та же
+        // настройка конфига, что и у stdio-транспорта.
+        allowExternalImportPaths: config.allowExternalImportPaths === true,
       },
       { sessionIdleTtlMs: config.mcp.sessionIdleTtlMs },
     );
