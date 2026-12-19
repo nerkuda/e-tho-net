@@ -34,7 +34,13 @@
  * и «тело кейса — no-op — красный», а сам счётчик, его вызов в цикле
  * самопроверки, якоря линий и независимое чтение реальных источников —
  * позитивами-мета `GUARD_POSITIVE_CHECKS` по собственному тексту файла
- * (взаимный якорь в первом и последнем `it`). Реальные источники читаются
+ * (взаимный якорь в первом и последнем `it`). Шаблоны полного текста держат
+ * первый и последний `it`, оба `it` двусторонних линий и тело
+ * `assertNonEmptyLines`; сверка `path.resolve(SELF_FILE)` с `import.meta.url`
+ * в первом и последнем `it` удерживается теми же шаблонами. Дублирующего
+ * слоя, оставшегося зелёным, нет: снятие любого ассерта основного правила,
+ * двусторонней линии, вызова `assertNonEmptyLines` или отдельного его
+ * ассерта краснит прогон. Реальные источники читаются
  * независимо и сверяются на равенство со снимками (`REAL_PACKAGE_TEXT`,
  * `REAL_DECLARED_RANGE`, `REAL_INSTALLED_VERSION`, `REAL_VENDOR_TEXTS`):
  * подмена снимка фикстурой и реальное нарушение в `client/package.json` или
@@ -48,6 +54,15 @@
  * поведение гашения в рантайме он не проверяет.
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
+ * Якорь самопроверки: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations` держат
+ * полный текст каждого `it(...)`, `SELF_SOURCE_SKELETON_HASH` + `selfSourceSkeletonViolations` —
+ * весь код, фикстуры и чтения источников вне `it`; подмена чтения/источника, no-op
+ * помощника, снятие `it`/ассерта — красный (скелет помнит и число `it`); пара
+ * взаимных якорных `it` ловит снятие каждого из них, identity `SELF_FILE` (где есть) и
+ * `fs.statSync`-сверка — подмену собственного файла копией-фикстурой. Действующая
+ * граница — только одновременное удаление блока якорей целиком; прежние границы
+ * «одновременное удаление строки линии/записи и кейса», «удаление строки линии
+ * реестра» сняты — якорь скелета и тексты `it` краснят их.
  */
 
 import nodeAssert from 'node:assert/strict';
@@ -55,6 +70,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
+import {
+  selfSourceAnchorHash,
+  selfSourceAnchorsViolations,
+  selfSourceSkeletonHash,
+  selfSourceSkeletonViolations,
+} from './guard-helpers.js';
 
 /**
  * Счётчик проверок: кейс самопроверки обязан выполнить хотя бы одну проверку.
@@ -640,14 +661,14 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   {
     name: 'позитивы сторожа: it удерживается',
     pattern:
-      /it\(\s*'позитивы сторожа: проверки реально исполняются в файле',\s*\(\)\s*=>\s*\{\s*assert\.deepEqual\(\s*caseLineViolations\(\s*'GUARD_POSITIVE_BASELINE',\s*GUARD_POSITIVE_BASELINE,\s*GUARD_POSITIVE_CHECKS,?\s*\),\s*\[\],\s*'линия позитивов сторожа разошлась с таблицей',?\s*\);\s*assert\.deepEqual\(\s*positiveCheckViolations\(\s*GUARD_POSITIVE_CHECKS,\s*fs\.readFileSync\(SELF_FILE,\s*'utf8'\),?\s*\),\s*\[\],\s*'позитив сторожа не исполняется в его файле',?\s*\);\s*\}\);/,
+      /it\(\s*'позитивы сторожа: проверки реально исполняются в файле',\s*\(\)\s*=>\s*\{\s*assert\.equal\(\s*path\.resolve\(SELF_FILE\),\s*path\.resolve\(fileURLToPath\(import\.meta\.url\)\),\s*'SELF_FILE указывает не на сам файл сторожа',?\s*\);\s*assert\.deepEqual\(\s*caseLineViolations\(\s*'GUARD_POSITIVE_BASELINE',\s*GUARD_POSITIVE_BASELINE,\s*GUARD_POSITIVE_CHECKS,?\s*\),\s*\[\],\s*'линия позитивов сторожа разошлась с таблицей',?\s*\);\s*assert\.deepEqual\(\s*positiveCheckViolations\(\s*GUARD_POSITIVE_CHECKS,\s*fs\.readFileSync\(SELF_FILE,\s*'utf8'\),?\s*\),\s*\[\],\s*'позитив сторожа не исполняется в его файле',?\s*\);\s*\}\);/,
     reason: 'it проверки позитивов-мета снят или его вызовы изменены',
   },
   {
     name: 'позитивы сторожа: якорь в первом it на месте',
     pattern:
-      /assert\.deepEqual\(\s*caseLineViolations\(\s*'GUARD_POSITIVE_BASELINE',\s*GUARD_POSITIVE_BASELINE,\s*GUARD_POSITIVE_CHECKS,?\s*\),\s*\[\],\s*'якорь: линия позитивов сторожа разошлась с таблицей',?\s*\);\s*assert\.deepEqual\(\s*positiveCheckViolations\(\s*GUARD_POSITIVE_CHECKS,\s*fs\.readFileSync\(SELF_FILE,\s*'utf8'\),?\s*\),\s*\[\],\s*'якорь: позитив сторожа не исполняется в его файле',?\s*\);/,
-    reason: 'якорная сверка позитивов-мета в первом it снята или изменена',
+      /it\(\s*'линии включения по данным, позитивы и самопроверка не пусты',\s*\(\)\s*=>\s*\{\s*assert\.equal\(\s*path\.resolve\(SELF_FILE\),\s*path\.resolve\(fileURLToPath\(import\.meta\.url\)\),\s*'SELF_FILE указывает не на сам файл сторожа',?\s*\);\s*assert\.deepEqual\(\s*caseLineViolations\(\s*'GUARD_POSITIVE_BASELINE',\s*GUARD_POSITIVE_BASELINE,\s*GUARD_POSITIVE_CHECKS,?\s*\),\s*\[\],\s*'якорь: линия позитивов сторожа разошлась с таблицей',?\s*\);\s*assert\.deepEqual\(\s*positiveCheckViolations\(\s*GUARD_POSITIVE_CHECKS,\s*fs\.readFileSync\(SELF_FILE,\s*'utf8'\),?\s*\),\s*\[\],\s*'якорь: позитив сторожа не исполняется в его файле',?\s*\);\s*assertNonEmptyLines\(\);\s*\}\);/,
+    reason: 'первый it с якорной сверкой позитивов-мета снят или изменён',
   },
   {
     name: 'якорь: пустота линий проверяется вызовом',
@@ -655,15 +676,22 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
     reason: 'вызов проверки пустоты линий из первого it снят',
   },
   {
-    name: 'линия кейсов самопроверки: сверка удерживается',
-    pattern: /caseLineViolations\('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES\)/,
-    reason: 'двусторонняя сверка SELF_CHECK_BASELINE с таблицей кейсов снята',
+    name: 'линии включения: assertNonEmptyLines проверяет все четыре линии',
+    pattern:
+      /function assertNonEmptyLines\(\): void \{\s*assert\.ok\(VENDOR_SYMBOLS\.length > 0, 'линия VENDOR_SYMBOLS пуста'\);\s*assert\.ok\(VENDOR_SYMBOLS_BASELINE\.length > 0, 'линия VENDOR_SYMBOLS_BASELINE пуста'\);\s*assert\.ok\(SELF_CHECK_CASES\.length > 0, 'таблица SELF_CHECK_CASES пуста'\);\s*assert\.ok\(SELF_CHECK_BASELINE\.length > 0, 'линия SELF_CHECK_BASELINE пуста'\);\s*\}/,
+    reason: 'проверка непустоты линий включения ослаблена или снята',
   },
   {
-    name: 'линия записей реестра: сверка удерживается',
+    name: 'якорь: линия имён кейсов самопроверки удерживается',
     pattern:
-      /caseLineViolations\(\s*'VENDOR_SYMBOLS_BASELINE',\s*VENDOR_SYMBOLS_BASELINE,\s*VENDOR_SYMBOLS,?\s*\)/,
-    reason: 'двусторонняя сверка VENDOR_SYMBOLS_BASELINE с реестром снята',
+      /it\(\s*'линия имён кейсов самопроверки совпадает с таблицей \(двусторонняя\)',\s*\(\)\s*=>\s*\{\s*assert\.equal\(\s*SELF_CHECK_BASELINE\.length,\s*SELF_CHECK_CASES\.length,\s*'линия SELF_CHECK_BASELINE покрывает таблицу кейсов один к одному',?\s*\);\s*const found = caseLineViolations\('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES\);\s*assert\.deepEqual\(found, \[\], `линия кейсов самопроверки нарушена:\\n\$\{found\.join\('\\n'\)\}`\);\s*\}\);/,
+    reason: 'it двусторонней сверки линии имён кейсов снят или его ассерты изменены',
+  },
+  {
+    name: 'якорь: линия записей реестра VENDOR_SYMBOLS удерживается',
+    pattern:
+      /it\(\s*'линия записей реестра VENDOR_SYMBOLS совпадает с таблицей \(двусторонняя\)',\s*\(\)\s*=>\s*\{\s*assert\.equal\(\s*VENDOR_SYMBOLS_BASELINE\.length,\s*VENDOR_SYMBOLS\.length,\s*'линия VENDOR_SYMBOLS_BASELINE покрывает записи реестра один к одному',?\s*\);\s*const found = caseLineViolations\(\s*'VENDOR_SYMBOLS_BASELINE',\s*VENDOR_SYMBOLS_BASELINE,\s*VENDOR_SYMBOLS,?\s*\);\s*assert\.deepEqual\(found, \[\], `линия записей реестра нарушена:\\n\$\{found\.join\('\\n'\)\}`\);\s*\}\);/,
+    reason: 'it двусторонней сверки линии записей реестра снят или его ассерты изменены',
   },
   {
     name: 'независимое чтение: снимок client/package.json инициализирован чтением',
@@ -679,8 +707,8 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   {
     name: 'независимое чтение: диапазон и версия читаются в прямом тесте',
     pattern:
-      /const declared = declaredGridRange\(\);\s*const installed = installedGridVersion\(\);\s*assert\.equal\(\s*REAL_DECLARED_RANGE,\s*declared,\s*'[^']*',?\s*\);\s*assert\.equal\(\s*REAL_INSTALLED_VERSION,\s*installed,\s*'[^']*',?\s*\);\s*const violations = versionViolations\(declared, installed\);/,
-    reason: 'прямой тест перестал независимо читать диапазон и версию вендора',
+      /const declared = declaredGridRange\(\);\s*const installed = installedGridVersion\(\);\s*assert\.equal\(\s*REAL_DECLARED_RANGE,\s*declared,\s*'[^']*',?\s*\);\s*assert\.equal\(\s*REAL_INSTALLED_VERSION,\s*installed,\s*'[^']*',?\s*\);\s*const violations = versionViolations\(declared, installed\);\s*assert\.deepEqual\(violations, \[\], violations\.join\('\\n'\)\);/,
+    reason: 'прямой тест перестал независимо читать диапазон и версию вендора или снял сверку с линией',
   },
   {
     name: 'независимое чтение: снимок файлов вендора инициализирован чтением',
@@ -696,8 +724,9 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   },
   {
     name: 'вендорские символы проверяются по реальному чтению',
-    pattern: /const violations = vendorSymbolViolations\(VENDOR_SYMBOLS, readVendorFile\);/,
-    reason: 'проверка символов переведена на фикстурный источник',
+    pattern:
+      /const violations = vendorSymbolViolations\(VENDOR_SYMBOLS, readVendorFile\);\s*assert\.deepEqual\(violations, \[\], violations\.join\('\\n'\)\);/,
+    reason: 'проверка символов переведена на фикстурный источник или снята сверка с линией',
   },
 ];
 
@@ -711,8 +740,9 @@ const GUARD_POSITIVE_BASELINE: readonly string[] = [
   'позитивы сторожа: it удерживается',
   'позитивы сторожа: якорь в первом it на месте',
   'якорь: пустота линий проверяется вызовом',
-  'линия кейсов самопроверки: сверка удерживается',
-  'линия записей реестра: сверка удерживается',
+  'линии включения: assertNonEmptyLines проверяет все четыре линии',
+  'якорь: линия имён кейсов самопроверки удерживается',
+  'якорь: линия записей реестра VENDOR_SYMBOLS удерживается',
   'независимое чтение: снимок client/package.json инициализирован чтением',
   'независимое чтение: package.json читается в прямом тесте',
   'независимое чтение: диапазон и версия читаются в прямом тесте',
@@ -731,6 +761,11 @@ function assertNonEmptyLines(): void {
 
 describe('guard: таблица — защита от апгрейда вендора (9ccc567b)', () => {
   it('линии включения по данным, позитивы и самопроверка не пусты', () => {
+    assert.equal(
+      path.resolve(SELF_FILE),
+      path.resolve(fileURLToPath(import.meta.url)),
+      'SELF_FILE указывает не на сам файл сторожа',
+    );
     assert.deepEqual(
       caseLineViolations('GUARD_POSITIVE_BASELINE', GUARD_POSITIVE_BASELINE, GUARD_POSITIVE_CHECKS),
       [],
@@ -818,6 +853,11 @@ describe('guard: таблица — защита от апгрейда венд�
   });
 
   it('позитивы сторожа: проверки реально исполняются в файле', () => {
+    assert.equal(
+      path.resolve(SELF_FILE),
+      path.resolve(fileURLToPath(import.meta.url)),
+      'SELF_FILE указывает не на сам файл сторожа',
+    );
     assert.deepEqual(
       caseLineViolations('GUARD_POSITIVE_BASELINE', GUARD_POSITIVE_BASELINE, GUARD_POSITIVE_CHECKS),
       [],
@@ -830,3 +870,81 @@ describe('guard: таблица — защита от апгрейда венд�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` этого
+ * файла удержан по хешу, а весь остальной код, фикстуры и чтения источников —
+ * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
+ * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
+ * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
+ * чтения; граница — только одновременное удаление блока якорей целиком.
+ */
+const SELF_SOURCE_SKELETON_HASH = 'bfffd83139b5e4b7';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'линии включения по данным, позитивы и самопроверка не пусты', hash: '165446168426700b' },
+  { name: 'самопроверка логики сторожа', hash: '194017f23fcd5ebf' },
+  { name: 'линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', hash: 'e2bd1ca42f46e233' },
+  { name: 'линия записей реестра VENDOR_SYMBOLS совпадает с таблицей (двусторонняя)', hash: 'cbc33c3fceeba22d' },
+  { name: 'установленная версия @vaadin/grid совпадает с закреплённой линией и диапазоном', hash: 'de9f6043feb3c3e6' },
+  { name: 'вендорские символы, на которые опирается гашение, на месте', hash: 'dda8a222721f950f' },
+  { name: 'позитивы сторожа: проверки реально исполняются в файле', hash: '50e1cfe0c5dcb594' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: 'a94dbe54e000a51d' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
+];
+
+describe('якорь самопроверки: тексты it не сокращены', () => {
+  it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    assert.equal(
+      path.resolve(SELF_FILE),
+      path.resolve(fileURLToPath(import.meta.url)),
+      'SELF_FILE указывает не на сам файл сторожа',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+      1,
+      'фикстура скелета: несовпавший якорь — красный',
+    );
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+      0,
+      'фикстура скелета: совпавший якорь — чисто',
+    );
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+    const probe = 'it("x", () => { assert.ok(true); })';
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }]).length,
+      0,
+      'фикстура якоря: совпадающий текст — чисто',
+    );
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+      1,
+      'фикстура якоря: изменённый текст — красный',
+    );
+  });
+
+  it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+  });
+});
+/* self-source-anchors:end */
