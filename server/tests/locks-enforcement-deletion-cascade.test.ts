@@ -17,11 +17,16 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 
+import { BASE_LAYER_ID, EtnError } from '@etn/shared';
+
 import { generateApiKey, hashApiKey } from '../src/auth/api-key.js';
-import { openNetworkDb } from '../src/db/network-db.js';
-import { createAttachmentFile } from '../src/domain/attachment-service.js';
+import { createInMemoryNetworkDb, openNetworkDb } from '../src/db/network-db.js';
+import { createAttachment, createAttachmentFile } from '../src/domain/attachment-service.js';
 import { createComment } from '../src/domain/comment-service.js';
-import { createLink, updateLink } from '../src/domain/link-service.js';
+import { createLink, getLink, updateLink } from '../src/domain/link-service.js';
+import { removeLinkTargets } from '../src/domain/link-target-removal.js';
+import { acquireLock } from '../src/domain/lock-service.js';
+import { createThought as createThoughtDomain } from '../src/domain/thought-service.js';
 import {
   buildRestContext,
   closeRestContext,
@@ -563,6 +568,89 @@ describe(
         }
       } finally {
         await closeMcpContext(ctx);
+      }
+    });
+  },
+);
+
+describe(
+  'захват (LOCKED) — слойный путь removeLinkTargets уважает захват дочерних объектов (п.7)',
+  nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
+  () => {
+    const USER = 'layer-user';
+    const HOLDER = 'layer-holder';
+    const LAYER_A = '11111111-1111-4111-8111-111111111111';
+
+    it('свежая связь слоя с захваченным вложением или комментарием — LOCKED, строка слоя цела', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const now = new Date().toISOString();
+        ndb
+          .prepare(
+            `INSERT INTO layers (id, parent_id, title, is_base, depth, created_by, created_at, last_activity_at)
+             VALUES (?, ?, 'Слой A', 0, 1, 'u', ?, ?)`,
+          )
+          .run(LAYER_A, BASE_LAYER_ID, now, now);
+        const a = createThoughtDomain(ndb, { title: 'A' }, USER).id;
+        const b = createThoughtDomain(ndb, { title: 'B' }, USER).id;
+        const c = createThoughtDomain(ndb, { title: 'C' }, USER).id;
+        ndb.useLayer(LAYER_A);
+        const linkWithAttachment = createLink(
+          ndb,
+          { source_id: a, target_id: b, type_id: null },
+          USER,
+        );
+        const att = createAttachment(
+          ndb,
+          'link',
+          linkWithAttachment.id,
+          { kind: 'url', url: 'https://example.com/layer-att' },
+          USER,
+        );
+        const linkWithComment = createLink(ndb, { source_id: a, target_id: c, type_id: null }, USER);
+        const note = createComment(
+          ndb,
+          'link',
+          linkWithComment.id,
+          { kind: 'permanent', body_md: 'комментарий связи слоя' },
+          USER,
+        );
+        acquireLock(ndb, {
+          entityType: 'attachment',
+          entityId: att.id,
+          userId: HOLDER,
+          clientId: 'holder-client',
+        });
+        acquireLock(ndb, {
+          entityType: 'comment',
+          entityId: note.id,
+          userId: HOLDER,
+          clientId: 'holder-client',
+        });
+        for (const linkId of [linkWithAttachment.id, linkWithComment.id]) {
+          assert.throws(
+            () => removeLinkTargets(ndb, linkId, USER),
+            (err: unknown) => {
+              assert.ok(err instanceof EtnError);
+              assert.equal(err.code, 'LOCKED');
+              const holder = (err.details as { holder?: { user_id?: string } }).holder;
+              assert.equal(holder?.user_id, HOLDER);
+              return true;
+            },
+          );
+        }
+        assert.notEqual(getLink(ndb, linkWithAttachment.id), null, 'связь слоя не удалена');
+        assert.notEqual(getLink(ndb, linkWithComment.id), null, 'связь слоя не удалена');
+        assert.ok(
+          ndb.prepare('SELECT 1 AS x FROM attachments_v WHERE id = ?').get(att.id) !== undefined,
+          'вложение слоя не удалено',
+        );
+        assert.ok(
+          ndb.prepare('SELECT 1 AS x FROM comments_v WHERE id = ?').get(note.id) !== undefined,
+          'комментарий слоя не удалён',
+        );
+      } finally {
+        ndb.close();
       }
     });
   },
