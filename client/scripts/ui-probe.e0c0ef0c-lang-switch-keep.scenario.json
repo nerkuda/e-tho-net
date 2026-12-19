@@ -1,0 +1,244 @@
+{
+  "name": "e0c0ef0c-lang-switch-keep",
+  "description": "GUI-гейт ошибки e0c0ef0c: решение Q3 (уже показанное сообщение остаётся на прежнем языке), TTL тоста и смена языка с сервера при открытом модальном диалоге. Стенд сеет URL-вложение «E0C0 js link» (фикстура ui-probe.e0c0ef0c-dod-e-seed.mjs). A: при en открыт диалог добавления вложения, язык сервера меняется PUT /admin/settings/language zh — UI переключается на zh, диалог остаётся открыт. B: отказ внешней ссылки javascript: даёт тост на zh. C: пользователь меняет язык в настройках на en, пока тост виден — тост остаётся zh (Q3). D: тост скрывается по TTL (4 с). E: повторный отказ — новый тост на en. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-lang-switch-keep.scenario.json --scenario-seed client/scripts/ui-probe.e0c0ef0c-dod-e-seed.mjs",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas-focus-row .focus-cloud') !== null"
+    },
+    {
+      "name": "workspace-lang-en",
+      "timeout": 20000,
+      "waitFor": "document.documentElement.lang === 'en'"
+    },
+    {
+      "name": "install-helper",
+      "probe": "(() => {\n  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\n  const text = (el) => (el?.textContent || '').trim();\n  const notices = () => [...document.querySelectorAll('.notice')].map((n) => (n.querySelector('.notice-text')?.textContent || '').trim());\n  window.__e0k = {\n    sleep,\n    text,\n    notices,\n    openCenterThought: (id) => { const c = document.querySelector('.cloud[data-id=\"' + id + '\"]'); if (!c) return 'no-cloud'; c.click(); return 'ok'; },\n    openTab: (index) => { const b = document.querySelectorAll('.editor-tab')[index]; if (!b) return 'no-tab'; b.click(); return 'ok'; },\n    dblclickAttachment: (title) => { const item = [...document.querySelectorAll('.attachment-item')].find((r) => text(r.querySelector('.att-title')) === title); if (!item) return 'no-item'; item.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); return 'ok'; },\n    closeNotices: () => { for (const b of [...document.querySelectorAll('.notice-close')]) b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); return document.querySelectorAll('.notice').length; },\n    clickUserMenu: () => { const b = document.querySelector('.top-right button'); if (!b) return 'no-button'; b.click(); return 'ok'; },\n    openSettings: () => { const row = [...document.querySelectorAll('.menu-item')].find((e) => ['Настройки', 'Settings', '设置'].includes(text(e))); if (!row) return 'no-item'; row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return 'ok'; },\n    nav: (labels) => { const item = [...document.querySelectorAll('.settings-nav-item')].find((e) => labels.includes(text(e))); if (!item) return 'no-nav'; item.click(); return 'ok'; },\n    pickLang: (code) => { const r = document.querySelector('input[name=\"settings-app-lang\"][value=\"' + code + '\"]'); if (!r) return 'no-radio'; r.click(); return r.checked ? 'ok' : 'not-checked'; },\n    applyClose: () => { const b = document.querySelector('.settings-footer-buttons button:last-child'); if (!b) return 'no-apply'; if (b.disabled) return 'disabled'; b.click(); return 'ok'; },\n    dialogOpen: () => document.querySelector('.dialog-backdrop') !== null,\n    dialogTitle: () => text(document.querySelector('.dialog-backdrop .dialog-title')),\n    cancelDialog: () => { const b = [...document.querySelectorAll('.dialog-backdrop .dialog-footer button')].find((e) => ['Cancel', 'Отмена', '取消'].includes(text(e))) ?? document.querySelector('.dialog-backdrop .dialog-footer button'); if (!b) return 'no-button'; b.click(); return 'ok'; }\n  };\n  return 'ok';\n})()",
+      "expect": "ok"
+    },
+    {
+      "name": "open-center-thought",
+      "probe": "window.__e0k.openCenterThought('{{centerId}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "editor-center-thought",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    {
+      "name": "open-attachments-tab",
+      "probe": "window.__e0k.openTab(2)",
+      "expect": "ok"
+    },
+    {
+      "name": "attachments-visible",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.attachment-item .att-title')].some((e) => (e.textContent || '').trim() === 'E0C0 js link')"
+    },
+    {
+      "name": "open-add-attachment",
+      "probe": "(() => { const b = document.querySelector('.attachments-tab .attachments-actions button'); if (!b) return 'no-button'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "add-dialog-open-en",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.dialog-backdrop .dialog-title')?.textContent?.trim() === 'Add attachment'"
+    },
+    {
+      "name": "server-language-change",
+      "api": {
+        "name": "serverLanguage",
+        "method": "PUT",
+        "path": "/admin/settings/language",
+        "body": {
+          "language": "zh"
+        }
+      }
+    },
+    {
+      "name": "server-lang-applied-with-dialog-open",
+      "timeout": 20000,
+      "waitFor": "document.documentElement.lang === 'zh' && document.querySelector('.dialog-backdrop') !== null"
+    },
+    {
+      "name": "dialog-still-open",
+      "probe": "window.__e0k.dialogOpen()",
+      "expect": true
+    },
+    {
+      "name": "cancel-add-dialog",
+      "probe": "window.__e0k.cancelDialog()",
+      "expect": "ok"
+    },
+    {
+      "name": "add-dialog-closed",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "toast-zh-trigger",
+      "probe": "window.__e0k.dblclickAttachment('E0C0 js link')",
+      "expect": "ok"
+    },
+    {
+      "name": "toast-zh-visible",
+      "timeout": 10000,
+      "waitFor": "[...document.querySelectorAll('.notice-text')].some((e) => (e.textContent || '').trim() === '无法打开：不支持的协议「javascript:」')"
+    },
+    {
+      "name": "toast-zh-clean",
+      "probe": "(() => { const list = window.__e0k.notices(); const joined = list.join(' '); return { list, cyrillic: /[А-Яа-яЁё]/.test(joined), english: /Failed to open|unsupported protocol/.test(joined) }; })()",
+      "expect": {
+        "list": [
+          "无法打开：不支持的协议「javascript:」"
+        ],
+        "cyrillic": false,
+        "english": false
+      }
+    },
+    {
+      "name": "keep-open-menu",
+      "probe": "window.__e0k.clickUserMenu()",
+      "expect": "ok"
+    },
+    {
+      "name": "keep-open-settings",
+      "probe": "window.__e0k.openSettings()",
+      "expect": "ok"
+    },
+    {
+      "name": "keep-settings-dialog",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop .settings-nav-item').length >= 5"
+    },
+    {
+      "name": "keep-nav-client",
+      "probe": "window.__e0k.nav(['Клиент', 'Client', '客户端'])",
+      "expect": "ok"
+    },
+    {
+      "name": "keep-en-radio",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('input[name=\"settings-app-lang\"][value=\"en\"]') !== null"
+    },
+    {
+      "name": "keep-pick-en",
+      "probe": "window.__e0k.pickLang('en')",
+      "expect": "ok"
+    },
+    {
+      "name": "keep-apply-enabled",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.settings-footer-buttons button:last-child')?.disabled === false"
+    },
+    {
+      "name": "keep-apply-close",
+      "probe": "window.__e0k.applyClose()",
+      "expect": "ok"
+    },
+    {
+      "name": "keep-lang-en-applied",
+      "timeout": 20000,
+      "waitFor": "document.documentElement.lang === 'en' && document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "old-toast-kept-zh",
+      "probe": "(() => { const list = window.__e0k.notices(); return { list, lang: document.documentElement.lang }; })()",
+      "expect": {
+        "list": [
+          "无法打开：不支持的协议「javascript:」"
+        ],
+        "lang": "en"
+      }
+    },
+    {
+      "name": "toast-ttl-gone",
+      "timeout": 9000,
+      "waitFor": "document.querySelectorAll('.notice').length === 0"
+    },
+    {
+      "name": "toast-ttl-probe",
+      "probe": "({ notices: window.__e0k.notices(), lang: document.documentElement.lang })",
+      "expect": {
+        "notices": [],
+        "lang": "en"
+      }
+    },
+    {
+      "name": "toast-en-trigger",
+      "probe": "window.__e0k.dblclickAttachment('E0C0 js link')",
+      "expect": "ok"
+    },
+    {
+      "name": "toast-en-visible",
+      "timeout": 10000,
+      "waitFor": "[...document.querySelectorAll('.notice-text')].some((e) => (e.textContent || '').trim() === 'Failed to open: unsupported protocol “javascript:”')"
+    },
+    {
+      "name": "toast-en-clean",
+      "probe": "(() => { const list = window.__e0k.notices(); const joined = list.join(' '); return { list, cyrillic: /[А-Яа-яЁё]/.test(joined), zh: /[\\u4e00-\\u9fff]/.test(joined) }; })()",
+      "expect": {
+        "list": [
+          "Failed to open: unsupported protocol “javascript:”"
+        ],
+        "cyrillic": false,
+        "zh": false
+      }
+    },
+    {
+      "name": "toast-en-close",
+      "probe": "window.__e0k.closeNotices()",
+      "expect": 0
+    },
+    {
+      "name": "notices-clear",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.notice').length === 0"
+    },
+    {
+      "name": "final-surfaces-clean",
+      "probe": "(() => { const nodes = [...document.querySelectorAll('.notice, .dialog-backdrop, .settings-footer, .update-banner')]; const joined = nodes.map((e) => e.innerText || '').join(' '); return { cyrillic: /[А-Яа-яЁё]/.test(joined), notices: document.querySelectorAll('.notice').length }; })()",
+      "expect": {
+        "cyrillic": false,
+        "notices": 0
+      }
+    }
+  ]
+}

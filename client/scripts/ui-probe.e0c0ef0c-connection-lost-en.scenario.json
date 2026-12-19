@@ -1,0 +1,143 @@
+{
+  "name": "e0c0ef0c-connection-lost-en",
+  "description": "GUI-гейт ошибки e0c0ef0c (en): отказ изменяющего действия при обрыве связи с сервером. Стендовый патч main подменяет статус сокета сети в центральном IPC-гейте (ETN_FAULT_CONNECTION_LOST=1 → reconnecting). Язык интерфейса: язык сервера по умолчанию en. Пользователь открывает контекстное меню центральной мысли стенда и выбирает «Изменить актуальность»: гейт отклоняет thoughts.update до REST и возвращает EtnError INTERNAL details.kind=connection-lost, рендерер показывает диалог с локализованным заголовком и текстом без кириллицы. Проверяются конверт ошибки IPC (code/details.kind/details.networkId), что чтение мысли не блокируется и что мысль на сервере не изменилась (active=true). Запуск: ETN_FAULT_CONNECTION_LOST=1 node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-connection-lost-en.scenario.json",
+  "timeout": 240000,
+  "texts": {
+    "editActive": {
+      "ru": "Изменить актуальность",
+      "en": "Change active status",
+      "zh": "更改有效性"
+    },
+    "connectionLost": {
+      "ru": "нет соединения с сервером",
+      "en": "no connection to the server",
+      "zh": "未连接到服务器"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas-focus-row .focus-cloud') !== null"
+    },
+    {
+      "name": "workspace-lang",
+      "timeout": 20000,
+      "waitFor": "document.documentElement.lang === 'en'"
+    },
+    {
+      "name": "install-helper",
+      "probe": "(() => {\n  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\n  const text = (el) => (el?.textContent || '').trim();\n  window.__e0c = {\n    sleep,\n    text,\n    notices: () => [...document.querySelectorAll('.notice')].map((n) => (n.querySelector('.notice-text')?.textContent || '').trim()),\n    openThoughtMenu: (id) => { const c = document.querySelector('.cloud[data-id=\"' + id + '\"]'); if (!c) return 'no-cloud'; const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + Math.max(1, r.width / 2), clientY: r.top + Math.max(1, r.height / 2) })); return 'ok'; },\n    clickMenuItem: (label) => { const item = [...document.querySelectorAll('.menu .menu-item')].find((e) => { const l = e.querySelector('.menu-item-label'); return text(l || e) === label; }); if (!item) return 'no-item'; item.click(); return 'ok'; },\n    clickDialogPrimary: () => { const b = document.querySelector('.dialog-backdrop .dialog-footer button.ui-btn--primary'); if (!b) return 'no-button'; b.click(); return 'ok'; }\n  };\n  return 'ok';\n})()",
+      "expect": "ok"
+    },
+    {
+      "name": "open-thought-menu",
+      "probe": "window.__e0c.openThoughtMenu('{{thoughtId}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "edit-active-visible",
+      "timeout": 10000,
+      "waitFor": "[...document.querySelectorAll('.menu .menu-item')].some((e) => { const l = e.querySelector('.menu-item-label'); return ((l ? l.textContent : e.textContent) || '').trim() === '{{text:editActive}}'; })"
+    },
+    {
+      "name": "click-edit-active",
+      "probe": "window.__e0c.clickMenuItem('{{text:editActive}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "error-dialog-open",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .dialog-title')?.textContent?.trim() === '{{text:editActive}}' && document.querySelector('.dialog-backdrop .dialog-text-error')?.textContent?.trim() === '{{text:connectionLost}}'"
+    },
+    {
+      "name": "error-dialog-content",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const title = d?.querySelector('.dialog-title')?.textContent?.trim() ?? null; const body = d?.querySelector('.dialog-text-error')?.textContent?.trim() ?? null; return { title, body, cyrillic: /[А-Яа-яЁё]/.test((title || '') + ' ' + (body || '')) }; })()",
+      "expect": {
+        "title": "{{text:editActive}}",
+        "body": "{{text:connectionLost}}",
+        "cyrillic": false
+      }
+    },
+    {
+      "name": "close-dialog",
+      "probe": "window.__e0c.clickDialogPrimary()",
+      "expect": "ok"
+    },
+    {
+      "name": "dialog-closed",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "envelope-connection-lost",
+      "probe": "(async () => { const res = await window.etn.thoughts.update('{{networkId}}', '{{thoughtId}}', { active: false }, 1); if (res && res.__etnError) return { envelope: true, code: res.error.code, kind: res.error.details?.kind ?? null, networkId: res.error.details?.networkId ?? null }; return { envelope: false, issue: res ? 'result' : 'null' }; })()",
+      "expect": {
+        "envelope": true,
+        "code": "INTERNAL",
+        "kind": "connection-lost",
+        "networkId": "{{networkId}}"
+      }
+    },
+    {
+      "name": "read-not-blocked",
+      "probe": "(async () => { const res = await window.etn.thoughts.get('{{networkId}}', '{{thoughtId}}'); if (res && res.__etnError) return { envelope: true, code: res.error.code }; return { ok: true, id: res?.id ?? null, title: res?.title ?? null }; })()",
+      "expect": {
+        "ok": true,
+        "id": "{{thoughtId}}",
+        "title": "{{seedTitle}}"
+      }
+    },
+    {
+      "name": "server-thought-unchanged",
+      "api": {
+        "name": "thought",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/thoughts/{{thoughtId}}",
+        "expression": "data.active"
+      },
+      "expect": true
+    },
+    {
+      "name": "final-surfaces-clean",
+      "probe": "(() => { const nodes = [...document.querySelectorAll('.notice, .dialog-backdrop, .settings-footer, .update-banner')]; const joined = nodes.map((e) => e.innerText || '').join(' '); return { cyrillic: /[А-Яа-яЁё]/.test(joined), notices: document.querySelectorAll('.notice').length }; })()",
+      "expect": {
+        "cyrillic": false,
+        "notices": 0
+      }
+    }
+  ]
+}
