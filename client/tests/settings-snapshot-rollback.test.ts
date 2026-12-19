@@ -1852,14 +1852,17 @@ function appLanguageRadios(backdrop: ShimElement): ShimElement[] {
 /**
  * Фейковый браузерный пайплайн подготовки картинки: `Image.decode` и канва
  * без DOM. Возвращает годный data-URL малого размера, чтобы `pickWallpaper`
- * дошёл до `uploadWallpaper` и его серверного отказа.
+ * дошёл до `uploadWallpaper` и его серверного отказа. С переданным гейтом
+ * `decode` держит фазу подготовки до `release()` — гонка «Применить/Отмена
+ * во время подготовки» (блокер проверки круга 1).
  */
-function installFakeWallpaperPipeline(): void {
+function installFakeWallpaperPipeline(decodeGate?: Gate): void {
   (globalThis as any).Image = class {
     naturalWidth = 64;
     naturalHeight = 36;
     src = '';
     async decode(): Promise<void> {
+      if (decodeGate !== undefined) await decodeGate.promise;
       return undefined;
     }
   };
@@ -2304,6 +2307,108 @@ describe('настройки: картинка фона и язык прилож
       (globalThis as any).document.body.findAll('dialog-backdrop').length,
       0,
       'после успешного отката диалог закрыт',
+    );
+  });
+
+  it('«Применить и закрыть» во время подготовки картинки ждёт её завершения и применяет подтверждённый результат', async () => {
+    const decode = makeGate();
+    const { backdrop, calls, server } = await openDialog('appearance');
+    installFakeWallpaperPipeline(decode);
+    sectionButton(backdrop, 'Загрузить…').click();
+    await flush();
+    assert.equal(calls.uploads.length, 0, 'подготовка ещё не дошла до загрузки');
+    assert.equal(
+      footerButton(backdrop, 'Применить и закрыть').disabled,
+      false,
+      'идущая подготовка картинки — непринятое состояние, кнопка доступна',
+    );
+
+    footerButton(backdrop, 'Применить и закрыть').click();
+    await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      '«Применить и закрыть» ждёт завершения подготовки картинки',
+    );
+    assert.equal(calls.uploads.length, 0, 'до завершения подготовки загрузки нет');
+
+    decode.release();
+    for (let i = 0; i < 12; i++) await flush();
+    assert.equal(calls.uploads.length, 1, 'после подготовки — одна загрузка');
+    assert.equal(server.wallpaper.status, 'ok', 'на сервере подтверждённая картинка');
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'после подтверждённой загрузки диалог закрыт',
+    );
+
+    // Снимок зафиксировал подтверждённую картинку: повторное открытие не
+    // показывает непринятых изменений.
+    const second = await openDialog('appearance', { wallpaper: server.wallpaper });
+    assert.equal(
+      footerButton(second.backdrop, 'Применить и закрыть').disabled,
+      true,
+      'подтверждённое состояние стало снимком',
+    );
+  });
+
+  it('«Отмена» во время подготовки картинки: ждёт завершения, загрузку не начинает, состояние прежнее', async () => {
+    const decode = makeGate();
+    const { backdrop, calls, server } = await openDialog('appearance');
+    installFakeWallpaperPipeline(decode);
+    sectionButton(backdrop, 'Загрузить…').click();
+    await flush();
+    assert.equal(calls.uploads.length, 0, 'подготовка в полёте');
+
+    footerButton(backdrop, 'Отмена').click();
+    await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      '«Отмена» ждёт завершения подготовки картинки',
+    );
+
+    decode.release();
+    for (let i = 0; i < 12; i++) await flush();
+    assert.equal(calls.uploads.length, 0, 'отменённая картинка не загружена');
+    assert.equal(server.wallpaper.status, 'none', 'на сервере картинки нет');
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'после завершения подготовки диалог закрыт',
+    );
+  });
+
+  it('«Отмена» во время подготовки новой картинки при существующей: прежняя картинка остаётся', async () => {
+    const decode = makeGate();
+    const { backdrop, calls, server } = await openDialog('appearance', {
+      wallpaper: okWallpaper('OLD', 'h-OLD'),
+    });
+    installFakeWallpaperPipeline(decode);
+    sectionButton(backdrop, 'Загрузить…').click();
+    await flush();
+    footerButton(backdrop, 'Отмена').click();
+    await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      '«Отмена» ждёт завершения подготовки новой картинки',
+    );
+
+    decode.release();
+    for (let i = 0; i < 12; i++) await flush();
+    assert.equal(calls.uploads.length, 0, 'новая картинка не загружена');
+    assert.equal(calls.removes, 0, 'прежняя картинка не удалялась');
+    const wallpaper = server.wallpaper;
+    assert.equal(
+      wallpaper.status === 'ok' ? wallpaper.content_hash : null,
+      'h-OLD',
+      'прежняя картинка осталась на сервере',
+    );
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'после завершения подготовки диалог закрыт',
     );
   });
 });

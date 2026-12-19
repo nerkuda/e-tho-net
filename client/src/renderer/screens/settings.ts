@@ -540,6 +540,14 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
   let wallpaperPending = false;
   /** Текст последней ошибки записи картинки — для закреплённого футера. */
   let wallpaperWriteError: string | null = null;
+  /**
+   * Идущая выборка картинки (подготовка + загрузка) — токен отмены (блокер
+   * проверки круга 1): «Отмена» во время подготовки помечает выборку
+   * отменённой, и загрузка не начинается. Сама операция отслеживается в
+   * `wallpaperWrites` уже с фазы подготовки, поэтому «Применить»/«Отмена»
+   * ждут её завершения.
+   */
+  let wallpaperOperation: { cancelled: boolean } | null = null;
 
   function trackWallpaperWrite(write: Promise<unknown>): Promise<unknown> {
     const settled = write.then(
@@ -855,6 +863,10 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
    * уже совпадает со снимком — лишнего запроса не отправляется.
    */
   async function rollbackImmediate(): Promise<void> {
+    // «Отмена» во время подготовки картинки: помечаем идущую выборку
+    // отменённой — после подготовки загрузка не начнётся, а ожидание ниже
+    // дождётся её завершения (блокер проверки круга 1).
+    if (wallpaperOperation !== null) wallpaperOperation.cancelled = true;
     await waitAppearanceWrites();
     await waitLogsWrites();
     await waitCanvasWrites();
@@ -1710,39 +1722,48 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       }
       wallpaperBusy = true;
       refreshWallpaperSection?.();
-      try {
-        const prepared = await prepareWallpaper({
-          data_url: picked.dataUrl,
-          mime: picked.mime,
-          size: picked.size,
-        });
-        if (prepared.status === 'error') {
-          errorLine.show(wallpaperPrepareError(prepared.message));
-          return;
-        }
-        await trackWallpaperWrite(
-          uploadWallpaper({
+      const operation = { cancelled: false };
+      wallpaperOperation = operation;
+      // Вся операция — «запись в полёте»: отслеживается с фазы подготовки,
+      // иначе «Применить»/«Отмена» закрывали диалог до её завершения, а
+      // загрузка уходила после закрытия (блокер проверки круга 1).
+      const run = (async (): Promise<void> => {
+        try {
+          const prepared = await prepareWallpaper({
+            data_url: picked.dataUrl,
+            mime: picked.mime,
+            size: picked.size,
+          });
+          // «Отмена» пришла во время подготовки: загрузку не начинаем.
+          if (operation.cancelled) return;
+          if (prepared.status === 'error') {
+            errorLine.show(wallpaperPrepareError(prepared.message));
+            return;
+          }
+          await uploadWallpaper({
             data_base64: prepared.prepared.data_base64,
             mime_type: prepared.prepared.mime_type,
             meta: prepared.prepared.meta,
-          }),
-        );
-        // Снимок «принятого» состояния не должен подхватить эту картинку:
-        // иначе «Отмена» не вернёт прежнюю.
-        wallpaperTouched = true;
-        wallpaperPending = false;
-        wallpaperWriteError = null;
-      } catch (err) {
-        const text = wallpaperUploadError(err);
-        errorLine.show(text);
-        // Запись не подтверждена сервером — отложенное состояние: снимок не
-        // двигаем, «Применить»/«Применить и закрыть» не закрывают диалог молча.
-        wallpaperPending = true;
-        wallpaperWriteError = text;
-      } finally {
-        wallpaperBusy = false;
-        refreshWallpaperSection?.();
-      }
+          });
+          // Снимок «принятого» состояния не должен подхватить эту картинку:
+          // иначе «Отмена» не вернёт прежнюю.
+          wallpaperTouched = true;
+          wallpaperPending = false;
+          wallpaperWriteError = null;
+        } catch (err) {
+          const text = wallpaperUploadError(err);
+          errorLine.show(text);
+          // Запись не подтверждена сервером — отложенное состояние: снимок не
+          // двигаем, «Применить»/«Применить и закрыть» не закрывают диалог молча.
+          wallpaperPending = true;
+          wallpaperWriteError = text;
+        } finally {
+          if (wallpaperOperation === operation) wallpaperOperation = null;
+          wallpaperBusy = false;
+          refreshWallpaperSection?.();
+        }
+      })();
+      await trackWallpaperWrite(run);
     }
 
     /** «Убрать картинку»: без подтверждения — обратимо новой загрузкой. */
