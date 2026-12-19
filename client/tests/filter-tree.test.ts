@@ -1993,6 +1993,30 @@ describe('дерево условий: refreshDiagnostics без пересбо�
     assert.equal(row1.focused, false, 'снятая запись не оставила адрес перехода');
   });
 
+  it('снятие диагностики возвращает узлу исходный Tab-стоп (2cf05666)', async () => {
+    const { handle, root, setIssues, inputs } = await buildTwoRows();
+    const row0 = exact(root, 'ft-row')[0]!;
+    const input = inputs[0]!;
+    input.focus();
+    assert.equal(row0.tabIndex, 0, 'без записи строка — Tab-стоп');
+    assert.equal(row0.hasAttribute('tabindex'), false, 'явного tabindex в разметке нет');
+
+    setIssues([issue()]);
+    handle.refreshDiagnostics();
+    assert.equal(row0.tabIndex, -1, 'запись подавляет Tab-стоп строки');
+    assert.equal(input.focused, true, 'фокус остался в поле живого поиска');
+
+    // Повторный refresh с той же записью не должен затирать исходное значение.
+    handle.refreshDiagnostics();
+    setIssues([]);
+    handle.refreshDiagnostics();
+
+    assert.equal(exact(root, 'ft-row')[0], row0, 'строка не заменена');
+    assert.equal(row0.tabIndex, 0, 'Tab-стоп строки восстановлен');
+    assert.equal(row0.hasAttribute('tabindex'), false, 'явный tabindex не заведён');
+    assert.equal(input.focused, true, 'восстановление стопа не перетянуло фокус');
+  });
+
   it('диагностика группы и её строк — независимые записи (снятие группы не трогает строку)', async () => {
     const mod = await import('../src/renderer/lib/filter-tree.js');
     const builder = await import('../src/renderer/lib/filter-builder.js');

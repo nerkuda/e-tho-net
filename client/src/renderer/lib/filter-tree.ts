@@ -2203,6 +2203,15 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
   };
 
   /**
+   * Исходный Tab-стоп узла до подавления диагностикой (ошибка 2cf05666).
+   * Строка/группа с записью получает `tabindex=-1`; при снятии записи узел
+   * обязан вернуть прежнее состояние, иначе теряет остановку Tab. Запись
+   * хранится с момента ПЕРВОГО подавления, чтобы повторные refresh с записью
+   * не затирали исходное значение.
+   */
+  const suppressedTabStops = new WeakMap<HTMLElement, { had: boolean; value: number }>();
+
+  /**
    * Перекрасить диагностику ОДНОГО узла (строки/группы) по актуальному
    * `issueMap`: снять прежнюю запись (класс, `data-severity`, строку причины,
    * адрес перехода) и поставить новую. DOM самого узла и его контролов не
@@ -2231,7 +2240,22 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
     );
     ownLine?.remove();
     const issue = applyIssue(node, path);
-    if (issue === null) return;
+    if (issue === null) {
+      // Запись снята — вернуть узлу исходный Tab-стоп (ошибка 2cf05666):
+      // `tabindex=-1`, поставленный диагностикой, иначе остаётся навсегда.
+      const saved = suppressedTabStops.get(node);
+      if (saved !== undefined) {
+        node.tabIndex = saved.value;
+        // Атрибута не было — не заводим его и при восстановлении (в реальном
+        // DOM без атрибута узел не Tab-стоп; в DOM-шиме значение — `saved.value`).
+        if (!saved.had) node.removeAttribute('tabindex');
+        suppressedTabStops.delete(node);
+      }
+      return;
+    }
+    if (!suppressedTabStops.has(node)) {
+      suppressedTabStops.set(node, { had: node.hasAttribute('tabindex'), value: node.tabIndex });
+    }
     node.tabIndex = -1;
     node.append(
       buildIssueLine(issue, () => {

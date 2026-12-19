@@ -116,6 +116,13 @@ export interface FilterSortSectionHandle {
   root: HTMLElement;
   /** Перерисовать чипы из модели. */
   rerender: () => void;
+  /**
+   * Перекрасить ТОЛЬКО диагностику существующих чипов (ошибка 2cf05666):
+   * realtime-ответ меняет записи `sort[i]`, но DOM чипов и фокус на их кнопках
+   * сохраняются. Структурное расхождение состава — повод для полного
+   * `rerender`, диагностика его не требует.
+   */
+  refreshDiagnostics: () => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -266,21 +273,43 @@ export function buildFilterSortSection(opts: FilterSortSectionOptions): FilterSo
     });
   };
 
+  /**
+   * Перекрасить диагностику ОДНОГО чипа по актуальной записи `sort[index]`
+   * (ошибка 2cf05666): класс, `data-severity` и подсказка обновляются, DOM чипа
+   * не заменяется — фокус на кнопке направления/снятия сохраняется.
+   */
+  function paintChip(
+    chip: HTMLElement,
+    entry: FilterAstSortKey,
+    index: number,
+    byPath: ReadonlyMap<string, FilterIssue>,
+  ): void {
+    const label = filterSortKeyLabel(entry.key, opts.data, opts.options());
+    const issue = byPath.get(`sort[${index}]`);
+    chip.classList.remove(`${FILTER_SORT_CHIP_CLASS}--error`, `${FILTER_SORT_CHIP_CLASS}--warning`);
+    if (issue === undefined) {
+      delete chip.dataset['severity'];
+    } else {
+      chip.dataset['severity'] = issue.severity;
+      chip.classList.add(`${FILTER_SORT_CHIP_CLASS}--${issue.severity}`);
+    }
+    // Причина диагностики — тем же текстом, что у строк дерева (код ядра,
+    // снапшот имени и дата): «исправить» на чипе — это его снятие или замена.
+    chip.title = issue === undefined
+      ? filterSortChipTitle(entry.key, entry.order, label)
+      : `${filterIssueReason(issue)} (${filterSortChipTitle(entry.key, entry.order, label)})`;
+  }
+
   function rerender(): void {
     clear(chipsRow);
     const keys = normalizeKeys(opts.getKeys());
     const byPath = filterIssuesByPath(opts.issues?.() ?? []);
     keys.forEach((entry, index) => {
-      const label = filterSortKeyLabel(entry.key, opts.data, opts.options());
       const chip = div(FILTER_SORT_CHIP_CLASS);
       chip.dataset['key'] = entry.key;
       chip.dataset['order'] = entry.order;
-      const issue = byPath.get(`sort[${index}]`);
-      if (issue !== undefined) {
-        chip.dataset['severity'] = issue.severity;
-        chip.classList.add(`${FILTER_SORT_CHIP_CLASS}--${issue.severity}`);
-      }
-      chip.append(span(label, 'fs-chip__label'));
+      paintChip(chip, entry, index, byPath);
+      chip.append(span(filterSortKeyLabel(entry.key, opts.data, opts.options()), 'fs-chip__label'));
       chip.append(
         uiButton({
           label: FILTER_SORT_ORDER_GLYPHS[entry.order],
@@ -304,11 +333,6 @@ export function buildFilterSortSection(opts: FilterSortSectionOptions): FilterSo
           onClick: () => commit(keys.filter((_, i) => i !== index)),
         }),
       );
-      // Причина диагностики — тем же текстом, что у строк дерева (код ядра,
-      // снапшот имени и дата): «исправить» на чипе — это его снятие или замена.
-      chip.title = issue === undefined
-        ? filterSortChipTitle(entry.key, entry.order, label)
-        : `${filterIssueReason(issue)} (${filterSortChipTitle(entry.key, entry.order, label)})`;
       chipsRow.append(chip);
     });
 
@@ -323,6 +347,25 @@ export function buildFilterSortSection(opts: FilterSortSectionOptions): FilterSo
     chipsRow.append(addButton);
   }
 
+  /**
+   * Обновить ТОЛЬКО диагностику чипов (ошибка 2cf05666): realtime-ответ меняет
+   * серверные записи `sort[i]`, а чипы и фокус на их кнопках остаются. Состав
+   * чипов сверяется с моделью: структурное расхождение — не диагностика,
+   * поэтому секция пересобирается полным путём.
+   */
+  function refreshDiagnostics(): void {
+    const keys = normalizeKeys(opts.getKeys());
+    const chips = (Array.from(chipsRow.children) as HTMLElement[]).filter((node) =>
+      node.classList.contains(FILTER_SORT_CHIP_CLASS),
+    );
+    if (chips.length !== keys.length) {
+      rerender();
+      return;
+    }
+    const byPath = filterIssuesByPath(opts.issues?.() ?? []);
+    chips.forEach((chip, index) => paintChip(chip, keys[index]!, index, byPath));
+  }
+
   rerender();
-  return { root, rerender };
+  return { root, rerender, refreshDiagnostics };
 }

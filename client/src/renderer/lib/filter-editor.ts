@@ -590,11 +590,13 @@ export function buildFilterEditor(opts: FilterEditorOptions): FilterEditorHandle
 
   /**
    * Точечное обновление диагностики (ошибка 2cf05666): realtime-ответ меняет
-   * только серверные записи — дерево перекрашивает существующие строки, футер
-   * перечитывает фразу и запрет. Пересборки DOM полей ввода/чипов нет.
+   * только серверные записи — дерево и чипы сортировки перекрашиваются по
+   * существующему DOM, футер перечитывает фразу и запрет. Пересборки DOM
+   * полей ввода и чипов нет: фокус и открытая выпадашка живого поиска сохраняются.
    */
   const refreshDiagnostics = (): void => {
     tree.refreshDiagnostics();
+    sortSection?.refreshDiagnostics();
     footer?.refresh();
   };
 
