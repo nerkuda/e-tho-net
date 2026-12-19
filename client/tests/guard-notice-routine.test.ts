@@ -119,4 +119,13 @@ describe('сторож: рутина — в статусбар, сбой и от
       'потеря значений свойств не должна быть молчаливой — тост с перечнем свойств',
     );
   });
+
+  it('неперенесённые части мысли/связи при вставке — warning-тост (e1b5daa0)', () => {
+    const source = read('canvas/clipboard.ts');
+    assert.match(
+      source,
+      /const\s+notCopiedParts\s*=\s*copyWarningPartKeys\(\s*result\.warnings\s*\)\s*;[\s\S]*?if\s*\(\s*notCopiedParts\.length\s*>\s*0\s*\)\s*\{[^}]*?notice\([\s\S]*?'clipboard\.partsNotCopied'[\s\S]*?'warning'\s*,?\s*\)/,
+      'потеря комментария/вложения/связи не должна быть молчаливой — warning-тост',
+    );
+  });
 });

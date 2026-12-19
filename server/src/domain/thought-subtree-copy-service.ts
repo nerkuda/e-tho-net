@@ -68,8 +68,10 @@ import {
 import { findDuplicates } from './search-service.js';
 import { getThought } from './thought-service.js';
 import {
+  attachmentNotCopiedWarning,
   copyThoughtsBatch,
   linkIdentity,
+  linkNotCopiedWarning,
   normaliseCopyPropertyValue,
   propertyNotCopiedWarning,
   resolveCopyLinkTypeId,
@@ -818,7 +820,8 @@ function fillReusedThoughts(
     }
 
     const existingAttachments = listAttachments(target, 'thought', plan.target_id);
-    for (const a of plan.attachments) {
+    for (let attachmentIndex = 0; attachmentIndex < plan.attachments.length; attachmentIndex += 1) {
+      const a = plan.attachments[attachmentIndex]!;
       if (existingAttachments.some((e) => sameVisibleAttachment(e, a))) continue;
       // Межсетевое копирование: файл вложения переносится в сеть-получатель
       // (общий планировщик с `copyThoughtsBatch`, ошибка b83a7d89).
@@ -843,7 +846,17 @@ function fillReusedThoughts(
           actorUserId,
         );
       } catch (err) {
+        // Остаток класса 24d1293a (e1b5daa0): сбой вложения не роняет копию,
+        // но и не теряется молча — уходит в предупреждения с индексом вложения.
         if (!(err instanceof EtnError)) throw err;
+        warnings.push(
+          attachmentNotCopiedWarning(
+            'thought',
+            plan.target_id,
+            plan.source_thought_id,
+            attachmentIndex,
+          ),
+        );
       }
     }
   }
@@ -878,7 +891,16 @@ function fillReusedThoughts(
       linkIdMap[linkIdentity(link)] = created.id;
       createdLinkIds.push(created.id);
     } catch (err) {
+      // Остаток класса 24d1293a (e1b5daa0): связь при `reuse` не создана —
+      // копия продолжается, пропуск возвращается предупреждением с адресом связи.
       if (!(err instanceof EtnError)) throw err;
+      warnings.push(
+        linkNotCopiedWarning(
+          sourceId,
+          link.source_id === '' ? null : link.source_id,
+          { source_id: sourceId, target_id: targetId, type_id: typeId },
+        ),
+      );
     }
   }
   return { link_id_map: linkIdMap, created_link_ids: createdLinkIds, warnings };

@@ -265,6 +265,17 @@ export async function pasteThoughtsTo(targetId: string): Promise<void> {
     if (notCopied.length > 0) {
       notice(t('clipboard.propertiesNotCopied', [notCopied.join(', ')]), 'warning');
     }
+    // Неперенесённые части мысли/связи (ошибка e1b5daa0): комментарий,
+    // вложение, связь — тот же механизм предупреждающего тоста.
+    const notCopiedParts = copyWarningPartKeys(result.warnings);
+    if (notCopiedParts.length > 0) {
+      notice(
+        t('clipboard.partsNotCopied', [
+          notCopiedParts.map((part) => t(COPY_WARNING_PART_KEYS[part])).join(', '),
+        ]),
+        'warning',
+      );
+    }
   } catch (err) {
     errorDialog(t('clipboard.paste'), err);
   }
@@ -286,6 +297,32 @@ export function copyWarningPropertyKeys(
     }
   }
   return keys;
+}
+
+/** Виды неперенесённых частей, кроме свойств (свойства — отдельный тост). */
+export type CopyWarningPart = 'permanent_comment' | 'attachment' | 'link';
+
+const COPY_WARNING_PART_KEYS: Record<
+  CopyWarningPart,
+  'clipboard.notCopiedComment' | 'clipboard.notCopiedAttachment' | 'clipboard.notCopiedLink'
+> = {
+  permanent_comment: 'clipboard.notCopiedComment',
+  attachment: 'clipboard.notCopiedAttachment',
+  link: 'clipboard.notCopiedLink',
+};
+
+/** Части из предупреждений копирования (ошибка e1b5daa0), уникально и по порядку. */
+export function copyWarningPartKeys(
+  warnings: readonly ThoughtCopyWarning[] | undefined,
+): CopyWarningPart[] {
+  if (warnings === undefined) return [];
+  const parts: CopyWarningPart[] = [];
+  for (const warning of warnings) {
+    const part = warning.part;
+    if (part !== 'permanent_comment' && part !== 'attachment' && part !== 'link') continue;
+    if (!parts.includes(part)) parts.push(part);
+  }
+  return parts;
 }
 
 /**

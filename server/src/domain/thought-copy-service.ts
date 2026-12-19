@@ -40,6 +40,7 @@ import {
   type ThoughtCopyInput,
   type ThoughtCopyItem,
   type ThoughtCopyLink,
+  type ThoughtCopyLinkAddress,
   type ThoughtCopyResult,
   type ThoughtCopySnapshot,
   type ThoughtCopyWarning,
@@ -238,10 +239,67 @@ export function propertyNotCopiedWarning(
 ): ThoughtCopyWarning {
   return {
     code: 'PROPERTY_NOT_COPIED',
+    part: 'property',
+    owner_type: 'thought',
     thought_id: thoughtId,
     source_thought_id: sourceThoughtId,
     properties,
     message: `Failed to copy property values: ${properties.join(', ')}.`,
+  };
+}
+
+/** Предупреждение: постоянный комментарий мысли/связи не перенесён (e1b5daa0). */
+export function permanentCommentNotCopiedWarning(
+  ownerType: 'thought' | 'link',
+  thoughtId: string,
+  sourceThoughtId: string | null,
+  link?: { link_id?: string | null; link?: ThoughtCopyLinkAddress },
+): ThoughtCopyWarning {
+  return {
+    code: 'PERMANENT_COMMENT_NOT_COPIED',
+    part: 'permanent_comment',
+    owner_type: ownerType,
+    thought_id: thoughtId,
+    source_thought_id: sourceThoughtId,
+    properties: [],
+    ...(link ?? {}),
+  };
+}
+
+/** Предупреждение: вложение мысли/связи не перенесено (e1b5daa0). */
+export function attachmentNotCopiedWarning(
+  ownerType: 'thought' | 'link',
+  thoughtId: string,
+  sourceThoughtId: string | null,
+  attachmentIndex: number,
+  link?: { link_id?: string | null; link?: ThoughtCopyLinkAddress },
+): ThoughtCopyWarning {
+  return {
+    code: 'ATTACHMENT_NOT_COPIED',
+    part: 'attachment',
+    owner_type: ownerType,
+    thought_id: thoughtId,
+    source_thought_id: sourceThoughtId,
+    properties: [],
+    attachment_index: attachmentIndex,
+    ...(link ?? {}),
+  };
+}
+
+/** Предупреждение: связь не создана при `reuse` (e1b5daa0). */
+export function linkNotCopiedWarning(
+  thoughtId: string,
+  sourceThoughtId: string | null,
+  link: ThoughtCopyLinkAddress,
+): ThoughtCopyWarning {
+  return {
+    code: 'LINK_NOT_COPIED',
+    part: 'link',
+    owner_type: 'link',
+    thought_id: thoughtId,
+    source_thought_id: sourceThoughtId,
+    properties: [],
+    link,
   };
 }
 
@@ -354,17 +412,18 @@ export function copyThoughtsBatch(
         options.crossNetworkAccess,
       );
       if (created === null) continue;
-      const { sourceId, thought, missedProperties } = created;
+      const { sourceId, thought, missedProperties, commentFailed, failedAttachmentIndices } = created;
+      const sourceRef = sourceId === '' ? null : sourceId;
       thoughtIdMap[sourceId] = thought.id;
       createdThoughts.push(thought);
       if (missedProperties.length > 0) {
-        warnings.push(
-          propertyNotCopiedWarning(
-            thought.id,
-            sourceId === '' ? null : sourceId,
-            missedProperties,
-          ),
-        );
+        warnings.push(propertyNotCopiedWarning(thought.id, sourceRef, missedProperties));
+      }
+      if (commentFailed) {
+        warnings.push(permanentCommentNotCopiedWarning('thought', thought.id, sourceRef));
+      }
+      for (const attachmentIndex of failedAttachmentIndices) {
+        warnings.push(attachmentNotCopiedWarning('thought', thought.id, sourceRef, attachmentIndex));
       }
       // Рёбра link-дефолтов типа — в общий список созданных связей, чтобы по
       // ним ушёл `link.created` (ошибка 8655842b). Идентичность рёбер здесь не
@@ -388,8 +447,31 @@ export function copyThoughtsBatch(
     for (const link of input.links) {
       const newLink = createOneLink(ndb, link, thoughtIdMap, actorUserId, createdAttachments, copier);
       if (newLink === null) continue;
-      linkIdMap[linkIdentity(link)] = newLink.id;
-      createdLinks.push(newLink);
+      const { link: createdLink, commentFailed, failedAttachmentIndices } = newLink;
+      linkIdMap[linkIdentity(link)] = createdLink.id;
+      createdLinks.push(createdLink);
+      const sourceRef = link.source_id === '' ? null : link.source_id;
+      const linkAddress = {
+        source_id: createdLink.source_id,
+        target_id: createdLink.target_id,
+        type_id: createdLink.type_id,
+      };
+      if (commentFailed) {
+        warnings.push(
+          permanentCommentNotCopiedWarning('link', createdLink.source_id, sourceRef, {
+            link_id: createdLink.id,
+            link: linkAddress,
+          }),
+        );
+      }
+      for (const attachmentIndex of failedAttachmentIndices) {
+        warnings.push(
+          attachmentNotCopiedWarning('link', createdLink.source_id, sourceRef, attachmentIndex, {
+            link_id: createdLink.id,
+            link: linkAddress,
+          }),
+        );
+      }
     }
 
     // Re-read the freshly created links so the result carries the canonical
@@ -444,6 +526,8 @@ function createOneThought(
   thought: Thought;
   defaultLinkIds: string[];
   missedProperties: string[];
+  commentFailed: boolean;
+  failedAttachmentIndices: number[];
 } | null {
   const snap = item.thought;
   const trimmedTitle = snap.title.trim();
@@ -476,6 +560,7 @@ function createOneThought(
     defaultLinkIds,
   );
 
+  let commentFailed = false;
   if (item.permanent_comment !== undefined && item.permanent_comment !== null) {
     const pc = item.permanent_comment;
     try {
@@ -491,8 +576,10 @@ function createOneThought(
         actorUserId,
       );
     } catch (err) {
-      // A comment we cannot create must not abort the rest of the batch.
+      // Сбой комментария не должен ронять остаток батча, но и теряться молча
+      // не должен: вызывающий получит предупреждение (ошибка e1b5daa0).
       if (!(err instanceof EtnError)) throw err;
+      commentFailed = true;
     }
   }
 
@@ -507,8 +594,10 @@ function createOneThought(
     );
   }
 
+  const failedAttachmentIndices: number[] = [];
   if (item.attachments !== undefined && item.attachments.length > 0) {
-    for (const a of item.attachments) {
+    for (let attachmentIndex = 0; attachmentIndex < item.attachments.length; attachmentIndex += 1) {
+      const a = item.attachments[attachmentIndex]!;
       try {
         const created = createAttachment(
           ndb,
@@ -527,13 +616,21 @@ function createOneThought(
         );
         createdAttachments.push(created);
       } catch (err) {
-        // Best-effort: skip malformed attachments and keep going.
+        // Битое вложение пропускаем, но фиксируем для предупреждения (e1b5daa0).
         if (!(err instanceof EtnError)) throw err;
+        failedAttachmentIndices.push(attachmentIndex);
       }
     }
   }
 
-  return { sourceId: snapshotSourceId(item), thought, defaultLinkIds, missedProperties };
+  return {
+    sourceId: snapshotSourceId(item),
+    thought,
+    defaultLinkIds,
+    missedProperties,
+    commentFailed,
+    failedAttachmentIndices,
+  };
 }
 
 /** Read the original thought id the client tagged this snapshot with. */
@@ -575,7 +672,11 @@ function createOneLink(
   actorUserId: string,
   createdAttachments: Attachment[],
   copier: AttachmentFileCopier | null,
-): Link | null {
+): {
+  link: Link;
+  commentFailed: boolean;
+  failedAttachmentIndices: number[];
+} | null {
   const sourceId = thoughtIdMap[link.source_id];
   const targetId = thoughtIdMap[link.target_id];
   if (sourceId === undefined || targetId === undefined) return null;
@@ -595,6 +696,7 @@ function createOneLink(
     actorUserId,
   );
 
+  let commentFailed = false;
   if (link.permanent_comment !== undefined && link.permanent_comment !== null) {
     try {
       createComment(
@@ -610,10 +712,13 @@ function createOneLink(
       );
     } catch (err) {
       if (!(err instanceof EtnError)) throw err;
+      commentFailed = true;
     }
   }
+  const failedAttachmentIndices: number[] = [];
   if (link.attachments !== undefined && link.attachments.length > 0) {
-    for (const a of link.attachments) {
+    for (let attachmentIndex = 0; attachmentIndex < link.attachments.length; attachmentIndex += 1) {
+      const a = link.attachments[attachmentIndex]!;
       try {
         const att = createAttachment(
           ndb,
@@ -633,10 +738,11 @@ function createOneLink(
         createdAttachments.push(att);
       } catch (err) {
         if (!(err instanceof EtnError)) throw err;
+        failedAttachmentIndices.push(attachmentIndex);
       }
     }
   }
-  return created;
+  return { link: created, commentFailed, failedAttachmentIndices };
 }
 
 /**
