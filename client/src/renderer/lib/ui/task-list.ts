@@ -265,6 +265,13 @@ export interface TaskListOptions {
    * (`current-element.ts`). Токен — `kind:key`.
    */
   onCurrentRowChange?(token: string | null): void;
+  /**
+   * Счётчики панели для встроенной шапки (headless, группа `main.tasks`
+   * редактора мысли): `text` — подпись бейджа (счётчики или явная подпись
+   * ошибки загрузки), `error` — сырой текст ошибки загрузки (`null` — нет).
+   * См. {@link TaskPanelOptions.onCounters}.
+   */
+  onCounters?: (text: string, error: string | null) => void;
 }
 
 /** Публичный дескриптор панели. */
@@ -375,6 +382,8 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
   let disposed = false;
   let loading = false;
   let loadError: string | null = null;
+  /** Первая загрузка завершилась (успех или ошибка) — до неё счётчики не публикуются. */
+  let hasLoaded = false;
   let state = emptyState();
   let showDone = false;
   let collapsed: Record<string, boolean> = {};
@@ -503,6 +512,7 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
       // Облачка строк выключает зона «Задачи» редактора мысли (пункт 1).
       rowSubjectClouds: view.rowSubjectClouds !== false,
       onCurrentRowChange: options.onCurrentRowChange,
+      ...(options.onCounters !== undefined ? { onCounters: options.onCounters } : {}),
     },
   );
 
@@ -653,6 +663,7 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
     } finally {
       if (!disposed && seq === loadSeq) {
         loading = false;
+        hasLoaded = true;
         renderView();
         // Открытый список «Ещё связанные мысли» — статичный снимок облачков:
         // после перечитывания перерисовываем его пункты из свежего кэша
@@ -1092,6 +1103,7 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
       reminderSections: sections,
       loading,
       error: loadError,
+      hasLoaded,
     };
     panel.render(snapshot);
     actions.onViewState?.({

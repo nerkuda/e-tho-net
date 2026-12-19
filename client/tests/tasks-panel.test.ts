@@ -422,6 +422,18 @@ describe('панель задач: секции, строки и счётчик�
     destroy();
   });
 
+  it('ошибка загрузки: счётчик группы показывает явную подпись, не нули (f01455ee)', () => {
+    const { host, render, destroy } = mount();
+    const counters = host.querySelector('.ui-task-group-counters') as unknown as ShimElement;
+    render(panelView([], { error: 'network down' }));
+    assert.equal(counters.textContent, t('errors.prefix'), 'явная подпись ошибки, не нули');
+    assert.equal(counters.title, 'network down', 'сырой текст ошибки — в title');
+    render(panelView([taskRow()]));
+    assert.equal(counters.textContent, t('tasks.counters', [1, 0]), 'успех вернул счётчики');
+    assert.equal(counters.title, '', 'подсказка ошибки снята');
+    destroy();
+  });
+
   it('чекбокс — одиночный клик: включает задачу без режима правки', () => {
     const { host, calls, destroy } = mount();
     const check = host.querySelector('.ui-task-row-check') as unknown as ShimElement;
@@ -1499,6 +1511,7 @@ function flatView(active: TaskPanelRow[], done: TaskPanelRow[]): TaskPanelView {
 function mountHeadless(
   view: TaskPanelView,
   overrides: Partial<TaskPanelActions> = {},
+  options: { onCounters?: (text: string, error: string | null) => void } = {},
 ): {
   host: ShimElement;
   calls: Calls;
@@ -1568,6 +1581,7 @@ function mountHeadless(
   const handle = mountTaskPanel(host as unknown as HTMLElement, actions, {
     headless: true,
     createRowEditor: fakeRowEditor(calls),
+    ...(options.onCounters !== undefined ? { onCounters: options.onCounters } : {}),
   });
   handle.render(view);
   return {
@@ -1688,6 +1702,80 @@ describe('панель редактора мысли: headless, плоские �
     const chip = host.querySelector('.ui-task-row-date') as unknown as ShimElement;
     chip.click();
     assert.deepEqual(calls.days, ['source:c1:0']);
+    destroy();
+  });
+});
+
+describe('панель редактора мысли: onCounters (f01455ee)', () => {
+  beforeEach(() => keymap.keymapInternals.reset());
+
+  it('счётчики и ошибка передаются в onCounters, событие etn:set-count сохранено', () => {
+    const seen: Array<{ text: string; error: string | null }> = [];
+    const { host, render, destroy } = mountHeadless(flatView([taskRow()], []), {}, {
+      onCounters: (text, error) => seen.push({ text, error }),
+    });
+    assert.deepEqual(
+      seen,
+      [{ text: t('tasks.counters', [1, 0]), error: null }],
+      'первичная отрисовка с контентом публикует счётчики',
+    );
+    seen.length = 0;
+    const root = host.querySelector('.ui-task-panel') as unknown as ShimElement;
+    const events: string[] = [];
+    root.addEventListener('etn:set-count', (event: { detail?: string }) => {
+      if (typeof event.detail === 'string') events.push(event.detail);
+    });
+    render(
+      flatView([taskRow(), taskRow({ key: 'c1:1', lineNo: 1 })], [taskRow({ key: 'c2:0' })]),
+    );
+    assert.deepEqual(seen, [{ text: t('tasks.counters', [2, 1]), error: null }]);
+    assert.deepEqual(events, [t('tasks.counters', [2, 1])], 'событие осталось для совместимости');
+    destroy();
+  });
+
+  it('первичная loading-отрисовка без контента и снимок до загрузки нули не публикуют', () => {
+    const seen: Array<{ text: string; error: string | null }> = [];
+    const { host, render, destroy } = mountHeadless(
+      { ...flatView([], []), loading: true },
+      {},
+      { onCounters: (text, error) => seen.push({ text, error }) },
+    );
+    assert.deepEqual(seen, [], 'первичная loading-отрисовка без контента молчит');
+    render({ ...flatView([], []), hasLoaded: false });
+    assert.deepEqual(seen, [], 'до завершения первой загрузки — заглушка «…», не нули');
+    const root = host.querySelector('.ui-task-panel') as unknown as ShimElement;
+    const events: string[] = [];
+    root.addEventListener('etn:set-count', (event: { detail?: string }) => {
+      if (typeof event.detail === 'string') events.push(event.detail);
+    });
+    render({ ...flatView([], []), loading: true, hasLoaded: false });
+    assert.deepEqual(events, [], 'нули не уходят и событием');
+    destroy();
+  });
+
+  it('обновление с показанным списком публикует текущие счётчики', () => {
+    const seen: Array<{ text: string; error: string | null }> = [];
+    const { render, destroy } = mountHeadless(flatView([taskRow()], []), {}, {
+      onCounters: (text, error) => seen.push({ text, error }),
+    });
+    seen.length = 0;
+    render({ ...flatView([taskRow()], []), loading: true });
+    assert.deepEqual(seen, [{ text: t('tasks.counters', [1, 0]), error: null }]);
+    destroy();
+  });
+
+  it('ошибка загрузки: подпись ошибки вместо счётчиков, сырой текст — в error', () => {
+    const seen: Array<{ text: string; error: string | null }> = [];
+    const { render, destroy } = mountHeadless(flatView([], []), {}, {
+      onCounters: (text, error) => seen.push({ text, error }),
+    });
+    assert.deepEqual(seen, [{ text: t('tasks.counters', [0, 0]), error: null }]);
+    seen.length = 0;
+    render({ ...flatView([taskRow()], []), error: 'network down' });
+    assert.deepEqual(seen, [{ text: t('errors.prefix'), error: 'network down' }]);
+    seen.length = 0;
+    render(flatView([taskRow()], []));
+    assert.deepEqual(seen, [{ text: t('tasks.counters', [1, 0]), error: null }]);
     destroy();
   });
 });

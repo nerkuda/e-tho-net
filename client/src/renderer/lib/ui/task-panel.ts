@@ -228,6 +228,12 @@ export interface TaskPanelView {
   loading: boolean;
   /** Текст ошибки загрузки, `null` — ошибки нет. */
   error: string | null;
+  /**
+   * Первая загрузка завершилась (успех или ошибка). До неё headless-панель не
+   * публикует счётчики — бейдж остаётся на заглушке `…`, а не показывает нули
+   * (ошибка f01455ee). Не задано — считается завершённой (готовый снимок).
+   */
+  hasLoaded?: boolean;
 }
 
 /** Команда строки задачи. */
@@ -452,6 +458,16 @@ export interface TaskPanelOptions {
    * компонента отдаёт через {@link TaskPanelHandle.headActions}.
    */
   headless?: boolean;
+  /**
+   * Счётчики панели для встроенной шапки (только `headless`): `text` — готовая
+   * подпись бейджа («(N открыто · M выполнено)» или явная подпись ошибки
+   * загрузки), `error` — сырой текст ошибки загрузки (`null` — ошибки нет).
+   * Позволяет экрану обновить бейдж, даже когда тело панели снято с экрана
+   * (группа свёрнута): событие `etn:set-count` из отсоединённого тела до
+   * корня группы не всплывает (ошибка f01455ee). Не публикуется до завершения
+   * первой загрузки и при первичной загрузке без контента.
+   */
+  onCounters?: (text: string, error: string | null) => void;
   /**
    * Текущая строка сменилась штатной навигацией списка (стрелки, клик).
    * Токен — `kind:key` (тот же адрес, что у каретки панели). Экран переводит его
@@ -2035,20 +2051,29 @@ export function mountTaskPanel(
     }
 
     if (taskGroup !== null) {
-      taskGroup.counters.textContent = t('tasks.counters', [
-        next.counters.open,
-        next.counters.done,
-      ]);
+      // Ошибка загрузки — явной подписью в шапке группы, а не нулями
+      // (ошибка f01455ee); сырой текст — в подсказке (`title`).
+      taskGroup.counters.textContent =
+        next.error !== null
+          ? t('errors.prefix')
+          : t('tasks.counters', [next.counters.open, next.counters.done]);
+      taskGroup.counters.title = next.error ?? '';
     }
-    if (headless) {
-      // Счётчики панели редактора живут в бейдже группы `main.tasks`: тело
-      // публикует их тем же событием, что и группы «Упоминаний».
-      root.dispatchEvent(
-        new CustomEvent('etn:set-count', {
-          bubbles: true,
-          detail: t('tasks.counters', [next.counters.open, next.counters.done]),
-        }),
-      );
+    if (headless && next.hasLoaded !== false && !(next.loading && !hasContent)) {
+      // Счётчики панели редактора живут в бейдже группы `main.tasks`: подпись
+      // считается один раз — явная подпись ошибки загрузки или счётчики.
+      // Пока первая загрузка не завершилась (или идёт первичная загрузка без
+      // контента), не публикуем ничего: бейдж остаётся на заглушке `…`
+      // (ошибка f01455ee — «(0 · 0)» при отказе загрузки и нули до ответа).
+      const text =
+        next.error !== null
+          ? t('errors.prefix')
+          : t('tasks.counters', [next.counters.open, next.counters.done]);
+      options.onCounters?.(text, next.error);
+      // Событие на корне панели — прежний контракт для совместимости; экран
+      // редактора дополнительно слушает `onCounters` и шлёт событие прямо на
+      // корень группы, пока тело снято с экрана.
+      root.dispatchEvent(new CustomEvent('etn:set-count', { bubbles: true, detail: text }));
     }
     if (reminderGroup !== null) {
       reminderGroup.root.hidden = next.reminderSections.length === 0 && next.reminderCount === 0;

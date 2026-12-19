@@ -1,0 +1,223 @@
+{
+  "name": "f01455ee-editor-tasks-counters",
+  "description": "GUI-проба ошибки f01455ee (версия 0.17.3): панель «Задачи» редактора мысли показывает счётчики в шапке и обновляется в свёрнутой зоне. Программные ассерты: раскрытая зона показывает счётчики «(1 открыто · 0 выполнено)» и строку задачи; после сворачивания бейдж сохраняет счётчики (не «…»), тело снято; «Обновить» в свёрнутой зоне обновляет бейдж до «(2 открыто · 1 выполнено)» без раскрытия; раскрытие показывает две активные строки; свёрнутость переживает перезагрузку клиента, и после неё свёрнутая при монтировании зона тоже сразу показывает счётчики, а не «…». Ассерты — по DOM-атрибутам и словарю texts (ru/en). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.f01455ee-editor-tasks-counters.scenario.json",
+  "texts": {
+    "counters10": { "ru": "(1 открыто · 0 выполнено)", "en": "(1 open · 0 done)" },
+    "counters21": { "ru": "(2 открыто · 1 выполнено)", "en": "(2 open · 1 done)" }
+  },
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "seed-tasks",
+      "api": {
+        "name": "seedTasks",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}/comments",
+        "body": {
+          "kind": "permanent",
+          "body_md": "Проба f01455ee.\n\n- [ ] Первая задача пробы"
+        },
+        "expression": "data.kind"
+      },
+      "expect": "permanent"
+    },
+    {
+      "name": "home-visible",
+      "timeout": 30000,
+      "waitFor": "(() => { const el = document.querySelector('[data-id=\"{{homeId}}\"]'); return el !== null && el.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "open-home",
+      "click": "[data-id=\"{{homeId}}\"]"
+    },
+    {
+      "name": "tasks-counters-expanded",
+      "timeout": 40000,
+      "waitFor": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); if (g === null) return false; const b = g.querySelector(':scope > .group-header .ui-badge'); const rows = g.querySelectorAll('.ui-task-row[data-row-key]').length; return b !== null && b.textContent.trim() === '{{text:counters10}}' && rows >= 1; })()"
+    },
+    {
+      "name": "expanded-counts",
+      "probe": {
+        "name": "expandedCounts",
+        "expression": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const h = g?.querySelector(':scope > .group-header'); const b = g?.querySelector(':scope > .group-header .ui-badge'); return { aria: h?.getAttribute('aria-expanded') ?? '-', badge: b?.textContent?.trim() ?? '-', title: b?.title ?? '-', rows: g?.querySelectorAll('.ui-task-row[data-row-key]').length ?? -1 }; })()"
+      },
+      "expect": {
+        "aria": "true",
+        "badge": "{{text:counters10}}",
+        "title": "",
+        "rows": 1
+      }
+    },
+    {
+      "name": "focus-tasks-header",
+      "probe": "(() => { const h = document.querySelector('[data-group-id=\"main.tasks\"] > .group-header'); if (h === null) return 'no-header'; h.focus(); return document.activeElement === h ? 'focused' : 'not-focused'; })()",
+      "expect": "focused"
+    },
+    {
+      "name": "space-collapse",
+      "key": " "
+    },
+    {
+      "name": "collapsed-aria",
+      "waitFor": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const h = g?.querySelector(':scope > .group-header'); return h?.getAttribute('aria-expanded') === 'false' && g?.querySelector(':scope > .group-body') === null && g?.querySelectorAll('.ui-task-row[data-row-key]').length === 0; })()"
+    },
+    {
+      "name": "collapsed-counts",
+      "probe": {
+        "name": "collapsedCounts",
+        "expression": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const h = g?.querySelector(':scope > .group-header'); const b = g?.querySelector(':scope > .group-header .ui-badge'); return { aria: h?.getAttribute('aria-expanded') ?? '-', badge: b?.textContent?.trim() ?? '-', title: b?.title ?? '-', rows: g?.querySelectorAll('.ui-task-row[data-row-key]').length ?? -1, body: g?.querySelector(':scope > .group-body') !== null }; })()"
+      },
+      "expect": {
+        "aria": "false",
+        "badge": "{{text:counters10}}",
+        "title": "",
+        "rows": 0,
+        "body": false
+      }
+    },
+    {
+      "name": "add-record",
+      "probe": "(async () => { const nid = '{{networkId}}'; const now = new Date().toISOString(); await window.etn.comments.create(nid, 'thought', '{{homeId}}', { kind: 'chronological', title: 'Запись f01455ee', body_md: '- [ ] Вторая задача пробы [[#{{homeId}}]]\\n- [x] Выполненная задача пробы [[#{{homeId}}]]', valid_from: now, valid_to: now }); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "refresh-collapsed",
+      "click": "[data-group-id=\"main.tasks\"] > .group-header .ui-task-panel-refresh"
+    },
+    {
+      "name": "counters-after-refresh-collapsed",
+      "timeout": 30000,
+      "waitFor": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const h = g?.querySelector(':scope > .group-header'); const b = g?.querySelector(':scope > .group-header .ui-badge'); return h?.getAttribute('aria-expanded') === 'false' && b !== null && b.textContent.trim() === '{{text:counters21}}' && g?.querySelector(':scope > .group-body') === null; })()"
+    },
+    {
+      "name": "collapsed-refreshed",
+      "probe": {
+        "name": "collapsedRefreshed",
+        "expression": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const h = g?.querySelector(':scope > .group-header'); const b = g?.querySelector(':scope > .group-header .ui-badge'); return { aria: h?.getAttribute('aria-expanded') ?? '-', badge: b?.textContent?.trim() ?? '-', rows: g?.querySelectorAll('.ui-task-row[data-row-key]').length ?? -1, body: g?.querySelector(':scope > .group-body') !== null }; })()"
+      },
+      "expect": {
+        "aria": "false",
+        "badge": "{{text:counters21}}",
+        "rows": 0,
+        "body": false
+      }
+    },
+    {
+      "name": "focus-tasks-header-expand",
+      "probe": "(() => { const h = document.querySelector('[data-group-id=\"main.tasks\"] > .group-header'); if (h === null) return 'no-header'; h.focus(); return document.activeElement === h ? 'focused' : 'not-focused'; })()",
+      "expect": "focused"
+    },
+    {
+      "name": "space-expand",
+      "key": " "
+    },
+    {
+      "name": "expanded-after-refresh",
+      "timeout": 30000,
+      "waitFor": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const h = g?.querySelector(':scope > .group-header'); const b = g?.querySelector(':scope > .group-header .ui-badge'); return h?.getAttribute('aria-expanded') === 'true' && b !== null && b.textContent.trim() === '{{text:counters21}}' && g.querySelectorAll('.ui-task-row[data-row-key]').length >= 2; })()"
+    },
+    {
+      "name": "expanded-refreshed",
+      "probe": {
+        "name": "expandedRefreshed",
+        "expression": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const h = g?.querySelector(':scope > .group-header'); const b = g?.querySelector(':scope > .group-header .ui-badge'); return { aria: h?.getAttribute('aria-expanded') ?? '-', badge: b?.textContent?.trim() ?? '-', rows: g?.querySelectorAll('.ui-task-row[data-row-key]').length ?? -1, body: g?.querySelector(':scope > .group-body') !== null }; })()"
+      },
+      "expect": {
+        "aria": "true",
+        "badge": "{{text:counters21}}",
+        "rows": 2,
+        "body": true
+      }
+    },
+    {
+      "name": "focus-tasks-header-for-reload",
+      "probe": "(() => { const h = document.querySelector('[data-group-id=\"main.tasks\"] > .group-header'); if (h === null) return 'no-header'; h.focus(); return document.activeElement === h ? 'focused' : 'not-focused'; })()",
+      "expect": "focused"
+    },
+    {
+      "name": "space-collapse-for-reload",
+      "key": " "
+    },
+    {
+      "name": "collapsed-before-reload",
+      "waitFor": "document.querySelector('[data-group-id=\"main.tasks\"] > .group-header')?.getAttribute('aria-expanded') === 'false'"
+    },
+    {
+      "name": "reload-client",
+      "eval": "(() => { setTimeout(() => location.reload(), 120); return 'scheduled'; })()"
+    },
+    {
+      "name": "workspace-after-reload",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.workspace') !== null && document.querySelector('[data-id=\"{{homeId}}\"]') !== null"
+    },
+    {
+      "name": "open-home-after-reload",
+      "click": "[data-id=\"{{homeId}}\"].cloud"
+    },
+    {
+      "name": "collapsed-counters-after-reload",
+      "timeout": 40000,
+      "waitFor": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); if (g === null) return false; const h = g.querySelector(':scope > .group-header'); const b = g.querySelector(':scope > .group-header .ui-badge'); return h?.getAttribute('aria-expanded') === 'false' && b !== null && b.textContent.trim() === '{{text:counters21}}' && g.querySelector(':scope > .group-body') === null; })()"
+    },
+    {
+      "name": "collapsed-after-reload",
+      "probe": {
+        "name": "collapsedAfterReload",
+        "expression": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const h = g?.querySelector(':scope > .group-header'); const b = g?.querySelector(':scope > .group-header .ui-badge'); return { aria: h?.getAttribute('aria-expanded') ?? '-', badge: b?.textContent?.trim() ?? '-', rows: g?.querySelectorAll('.ui-task-row[data-row-key]').length ?? -1, body: g?.querySelector(':scope > .group-body') !== null }; })()"
+      },
+      "expect": {
+        "aria": "false",
+        "badge": "{{text:counters21}}",
+        "rows": 0,
+        "body": false
+      }
+    },
+    {
+      "name": "focus-tasks-header-after-reload",
+      "probe": "(() => { const h = document.querySelector('[data-group-id=\"main.tasks\"] > .group-header'); if (h === null) return 'no-header'; h.focus(); return document.activeElement === h ? 'focused' : 'not-focused'; })()",
+      "expect": "focused"
+    },
+    {
+      "name": "space-expand-after-reload",
+      "key": " "
+    },
+    {
+      "name": "expanded-after-reload",
+      "timeout": 30000,
+      "waitFor": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const h = g?.querySelector(':scope > .group-header'); const b = g?.querySelector(':scope > .group-header .ui-badge'); return h?.getAttribute('aria-expanded') === 'true' && b !== null && b.textContent.trim() === '{{text:counters21}}' && g.querySelectorAll('.ui-task-row[data-row-key]').length >= 2; })()"
+    }
+  ]
+}

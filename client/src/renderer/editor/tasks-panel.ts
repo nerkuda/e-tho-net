@@ -8,12 +8,14 @@
  * компонента `lib/ui/task-list.ts` (источник `thought`): выборка
  * `GET /tasks?thought_id=`, вложенные строки (`include_nested`), «сегодня» для
  * красной просрочки, операции строк и mass-команды по мысли, realtime-маркер
- * «Обновить». Здесь — только шапка группы (`main.tasks`), переход к источнику
- * строки и скрытие пустой зоны.
+ * «Обновить». Здесь — только шапка группы (`main.tasks`), бейдж счётчиков
+ * (в том числе в свёрнутой зоне) и переход к источнику строки.
  *
  * **Шапка.** Панель монтируется БЕЗ своей шапки (`headless`): заголовок
  * «Задачи», счётчики и кнопки «Обновить»/«⋮» отдаёт компонента, а зона кладёт
- * их в свою шапку.
+ * их в свою шапку. Счётчики и ошибка загрузки приходят колбэком `onCounters`
+ * и публикуются ПРЯМО на корень группы: событие из тела панели не всплывает к
+ * шапке, пока тело снято с экрана (группа свёрнута) — ошибка f01455ee.
  *
  * **Пустая зона.** Зона видима ВСЕГДА (уточнение к ошибке 7e99a712): нет
  * задач — панель пуста, но остаётся на месте со своей шапкой и сплиттером.
@@ -46,7 +48,7 @@ import {
   type EditorContext,
   type TabPaneLifecycle,
 } from './editor.js';
-import type { GroupSpec } from './group.js';
+import { createGroupCount, type GroupSpec } from './group.js';
 import { renderTaskBlock } from './task-lines-view.js';
 import { renderMarkdownWithWikiLinks } from './wiki-link-resolver.js';
 
@@ -77,7 +79,10 @@ export function createEditorTasksSection(
 ): GroupSpec | null {
   if (ctx.ownerType !== 'thought') return null;
   const host = div('main-tasks-body');
+  /** Счётчики/ошибка загрузки в бейдж шапки — прямо на корень группы. */
+  const counts = createGroupCount();
   const list = mountTaskList(host, {
+    onCounters: (text, error) => counts.publish(text, error),
     source: { kind: 'thought', ownerId: ctx.ownerId },
     view: {
       headless: true,
@@ -138,6 +143,7 @@ export function createEditorTasksSection(
     stopCaretSync();
     unregisterCaretContainer(EDITOR_TASKS_CARET_ID);
     list.destroy();
+    counts.bind(null);
   });
   return {
     id: 'main.tasks',
@@ -145,8 +151,10 @@ export function createEditorTasksSection(
     // Панель раскрыта по умолчанию: свёрнутость `main.tasks` — пользовательский
     // персист (`editor_collapsed_groups`), дефолт — раскрытая зона.
     defaultCollapsed: false,
-    // Бейдж шапки: счётчики публикует тело панели событием `etn:set-count`.
+    // Бейдж шапки: счётчики и ошибку загрузки панель публикует (`onCounters`)
+    // прямо на корень группы — и в свёрнутой зоне, где тело снято с экрана.
     lazyCount: true,
+    onRoot: (root) => counts.bind(root),
     actions: list.headActions(),
     buildBody: () => host,
   };

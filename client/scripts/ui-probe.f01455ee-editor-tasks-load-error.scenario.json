@@ -1,0 +1,167 @@
+{
+  "name": "f01455ee-editor-tasks-load-error",
+  "description": "GUI-проба ошибки f01455ee (версия 0.17.3): отказ загрузки панели «Задачи» редактора мысли показывается явной подписью в бейдже шапки, а не нулями. Стенд поднимается с --fail-seed-path networks/{{networkId}}/tasks (прокси форвардит запросы, клиенту отдаёт 404): в раскрытой зоне бейдж показывает подпись ошибки, её сырой текст — в title бейджа и в теле панели; после сворачивания и перезагрузки клиента (свёрнутая при монтировании зона) бейдж по-прежнему показывает подпись ошибки, а не «…» и не нули; раскрытие показывает текст ошибки в теле. Ассерты — по DOM-атрибутам и словарю texts (ru/en). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.f01455ee-editor-tasks-load-error.scenario.json --fail-seed-path 'networks/{{networkId}}/tasks'",
+  "texts": {
+    "errorLabel": { "ru": "Ошибка", "en": "Error" }
+  },
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "seed-tasks",
+      "api": {
+        "name": "seedTasks",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}/comments",
+        "body": {
+          "kind": "permanent",
+          "body_md": "Проба f01455ee (ошибка загрузки).\n\n- [ ] Задача пробы"
+        },
+        "expression": "data.kind"
+      },
+      "expect": "permanent"
+    },
+    {
+      "name": "home-visible",
+      "timeout": 30000,
+      "waitFor": "(() => { const el = document.querySelector('[data-id=\"{{homeId}}\"]'); return el !== null && el.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "open-home",
+      "click": "[data-id=\"{{homeId}}\"]"
+    },
+    {
+      "name": "error-badge-expanded",
+      "timeout": 40000,
+      "waitFor": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); if (g === null) return false; const h = g.querySelector(':scope > .group-header'); const b = g.querySelector(':scope > .group-header .ui-badge'); const s = g.querySelector('.ui-task-panel-status'); return h?.getAttribute('aria-expanded') === 'true' && b !== null && b.textContent.trim() === '{{text:errorLabel}}' && s !== null && !s.hidden && s.textContent.trim().length > 0; })()"
+    },
+    {
+      "name": "error-expanded-probe",
+      "probe": {
+        "name": "errorExpanded",
+        "expression": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const b = g?.querySelector(':scope > .group-header .ui-badge'); const s = g?.querySelector('.ui-task-panel-status'); const text = s ? s.textContent.trim() : ''; return { badge: b?.textContent?.trim() ?? '-', titleNonEmpty: (b?.title ?? '').length > 0, titleMatchesStatus: (b?.title ?? '') === text, statusVisible: s !== null && s !== undefined && !s.hidden && text.length > 0, rows: g?.querySelectorAll('.ui-task-row[data-row-key]').length ?? -1 }; })()"
+      },
+      "expect": {
+        "badge": "{{text:errorLabel}}",
+        "titleNonEmpty": true,
+        "titleMatchesStatus": true,
+        "statusVisible": true,
+        "rows": 0
+      }
+    },
+    {
+      "name": "focus-tasks-header",
+      "probe": "(() => { const h = document.querySelector('[data-group-id=\"main.tasks\"] > .group-header'); if (h === null) return 'no-header'; h.focus(); return document.activeElement === h ? 'focused' : 'not-focused'; })()",
+      "expect": "focused"
+    },
+    {
+      "name": "space-collapse",
+      "key": " "
+    },
+    {
+      "name": "collapsed-aria",
+      "waitFor": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const h = g?.querySelector(':scope > .group-header'); return h?.getAttribute('aria-expanded') === 'false' && g?.querySelector(':scope > .group-body') === null; })()"
+    },
+    {
+      "name": "error-collapsed-probe",
+      "probe": {
+        "name": "errorCollapsed",
+        "expression": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const h = g?.querySelector(':scope > .group-header'); const b = g?.querySelector(':scope > .group-header .ui-badge'); return { aria: h?.getAttribute('aria-expanded') ?? '-', badge: b?.textContent?.trim() ?? '-', titleNonEmpty: (b?.title ?? '').length > 0, body: g?.querySelector(':scope > .group-body') !== null }; })()"
+      },
+      "expect": {
+        "aria": "false",
+        "badge": "{{text:errorLabel}}",
+        "titleNonEmpty": true,
+        "body": false
+      }
+    },
+    {
+      "name": "reload-client",
+      "eval": "(() => { setTimeout(() => location.reload(), 120); return 'scheduled'; })()"
+    },
+    {
+      "name": "workspace-after-reload",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.workspace') !== null && document.querySelector('[data-id=\"{{homeId}}\"]') !== null"
+    },
+    {
+      "name": "open-home-after-reload",
+      "click": "[data-id=\"{{homeId}}\"].cloud"
+    },
+    {
+      "name": "error-badge-collapsed-after-reload",
+      "timeout": 40000,
+      "waitFor": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); if (g === null) return false; const h = g.querySelector(':scope > .group-header'); const b = g.querySelector(':scope > .group-header .ui-badge'); return h?.getAttribute('aria-expanded') === 'false' && b !== null && b.textContent.trim() === '{{text:errorLabel}}' && (b.title ?? '').length > 0 && g.querySelector(':scope > .group-body') === null; })()"
+    },
+    {
+      "name": "error-collapsed-after-reload-probe",
+      "probe": {
+        "name": "errorCollapsedAfterReload",
+        "expression": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const h = g?.querySelector(':scope > .group-header'); const b = g?.querySelector(':scope > .group-header .ui-badge'); return { aria: h?.getAttribute('aria-expanded') ?? '-', badge: b?.textContent?.trim() ?? '-', titleNonEmpty: (b?.title ?? '').length > 0, body: g?.querySelector(':scope > .group-body') !== null }; })()"
+      },
+      "expect": {
+        "aria": "false",
+        "badge": "{{text:errorLabel}}",
+        "titleNonEmpty": true,
+        "body": false
+      }
+    },
+    {
+      "name": "focus-tasks-header-after-reload",
+      "probe": "(() => { const h = document.querySelector('[data-group-id=\"main.tasks\"] > .group-header'); if (h === null) return 'no-header'; h.focus(); return document.activeElement === h ? 'focused' : 'not-focused'; })()",
+      "expect": "focused"
+    },
+    {
+      "name": "space-expand-after-reload",
+      "key": " "
+    },
+    {
+      "name": "error-expanded-after-reload",
+      "timeout": 30000,
+      "waitFor": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const h = g?.querySelector(':scope > .group-header'); const b = g?.querySelector(':scope > .group-header .ui-badge'); const s = g?.querySelector('.ui-task-panel-status'); return h?.getAttribute('aria-expanded') === 'true' && b !== null && b.textContent.trim() === '{{text:errorLabel}}' && s !== null && !s.hidden && s.textContent.trim().length > 0; })()"
+    },
+    {
+      "name": "error-expanded-after-reload-probe",
+      "probe": {
+        "name": "errorExpandedAfterReload",
+        "expression": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const b = g?.querySelector(':scope > .group-header .ui-badge'); const s = g?.querySelector('.ui-task-panel-status'); return { badge: b?.textContent?.trim() ?? '-', statusVisible: s !== null && s !== undefined && !s.hidden && s.textContent.trim().length > 0, rows: g?.querySelectorAll('.ui-task-row[data-row-key]').length ?? -1 }; })()"
+      },
+      "expect": {
+        "badge": "{{text:errorLabel}}",
+        "statusVisible": true,
+        "rows": 0
+      }
+    }
+  ]
+}

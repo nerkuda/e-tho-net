@@ -128,6 +128,12 @@ interface Harness {
   patches: Array<Record<string, unknown>>;
   /** Запросы `GET /tasks` (в том числе точечные по `comment_id`). */
   queries: Array<Record<string, unknown>>;
+  /** Отложенные ответы `GET /tasks` (`SetupExtra.deferLoad`) — управление из теста. */
+  pendingLoads: Array<{ resolve(): void; reject(err: unknown): void }>;
+  /** Включить/выключить отказ загрузки (следующее «Обновить»). */
+  setFailLoad(fail: boolean): void;
+  /** События `etn:set-count`, дошедшие до корня группы. */
+  groupCountEvents: string[];
   settle(): Promise<void>;
   destroy(): void;
 }
@@ -148,6 +154,12 @@ interface SetupExtra {
    * вердикта `e984a2db`).
    */
   beforeResponse?: (commentId: string, version: number) => void;
+  /** Сохранённая свёрнутость групп редактора (`store.state.collapsedGroups`). */
+  collapsedGroups?: Record<string, boolean>;
+  /** Отложить ответы `GET /tasks` до `pendingLoads[i].resolve()` (гонка сети). */
+  deferLoad?: boolean;
+  /** Загрузка `GET /tasks` падает (ошибка сети); снимается `setFailLoad(false)`. */
+  failLoad?: boolean;
 }
 
 /** Установить DOM-глобалы до импорта модулей рендерера. */
@@ -237,6 +249,8 @@ async function setup(initial: TaskDTO[], extra: SetupExtra = {}): Promise<Harnes
   const tasks = [...initial];
   const patches: Array<Record<string, unknown>> = [];
   const queries: Array<Record<string, unknown>> = [];
+  const pendingLoads: Array<{ resolve(): void; reject(err: unknown): void }> = [];
+  let failLoad = extra.failLoad === true;
   /** Версии комментариев и их тексты (подставной PATCH и правка `body_md`). */
   const versions = new Map<string, number>();
   const bodies = new Map<string, string>();
@@ -250,6 +264,12 @@ async function setup(initial: TaskDTO[], extra: SetupExtra = {}): Promise<Harnes
       list: async (_networkId: string, query: Record<string, unknown> = {}) => {
         queries.push(query);
         const commentId = query['comment_id'];
+        if (typeof commentId !== 'string' && extra.deferLoad === true) {
+          await new Promise<void>((resolve, reject) => {
+            pendingLoads.push({ resolve, reject });
+          });
+        }
+        if (failLoad) throw new Error('network down');
         const items =
           typeof commentId === 'string' ? (extra.commentRows?.[commentId] ?? []) : [...tasks];
         // Как у сервера: вложенные строки отдаются той странице, чьи задачи в
@@ -330,6 +350,7 @@ async function setup(initial: TaskDTO[], extra: SetupExtra = {}): Promise<Harnes
     editorTarget: null,
     selectedLinkId: null,
     showInactive: true,
+    collapsedGroups: { ...(extra.collapsedGroups ?? {}) },
   } as any);
 
   const { createEditorTasksSection } = await import('../src/renderer/editor/tasks-panel.js');
@@ -337,7 +358,13 @@ async function setup(initial: TaskDTO[], extra: SetupExtra = {}): Promise<Harnes
   const { resetEventRouter } = await import('../src/renderer/lib/live/event-router.js');
   resetEventRouter();
 
-  const lifecycle = { onDispose: (): void => undefined, onShow: (): void => undefined };
+  const disposers: Array<() => void> = [];
+  const lifecycle = {
+    onDispose: (callback: () => void): void => {
+      disposers.push(callback);
+    },
+    onShow: (): void => undefined,
+  };
   const ctx = {
     ownerType: 'thought',
     ownerId: 't1',
@@ -347,6 +374,10 @@ async function setup(initial: TaskDTO[], extra: SetupExtra = {}): Promise<Harnes
   const spec = createEditorTasksSection(ctx, lifecycle);
   assert.ok(spec !== null, 'у мысли зона «Задачи» есть');
   const group = groupSection(spec) as unknown as ShimElement;
+  const groupCountEvents: string[] = [];
+  group.addEventListener('etn:set-count', (event: { detail?: unknown }) => {
+    if (typeof event?.detail === 'string') groupCountEvents.push(event.detail);
+  });
 
   const settle = async (): Promise<void> => {
     for (let i = 0; i < 12; i += 1) await new Promise((resolve) => setImmediate(resolve));
@@ -360,9 +391,15 @@ async function setup(initial: TaskDTO[], extra: SetupExtra = {}): Promise<Harnes
     headActions: spec.actions ?? [],
     patches,
     queries,
+    pendingLoads,
+    setFailLoad(fail: boolean): void {
+      failLoad = fail;
+    },
+    groupCountEvents,
     settle,
     destroy(): void {
       // Тело панели снимает подписки по dispose; у группы своего teardown нет.
+      for (const dispose of disposers) dispose();
       group.remove();
     },
   };
@@ -407,6 +444,155 @@ describe('зона «Задачи» редактора: счётчики шап�
         t('tasks.counters', [2, 1]),
         'бейдж обновился событием etn:set-count после перечитывания',
       );
+    } finally {
+      h.destroy();
+    }
+  });
+});
+
+describe('зона «Задачи» редактора: счётчики в свёрнутой зоне и ошибка загрузки (f01455ee)', () => {
+  beforeEach(() => shimDom());
+
+  /** Бейдж счётчиков в шапке зоны «Задачи». */
+  function badgeOf(host: ShimElement): ShimElement {
+    const badge = host.querySelector('.ui-badge') as unknown as ShimElement | null;
+    assert.ok(badge, 'бейдж счётчиков в шапке зоны «Задачи»');
+    return badge;
+  }
+
+  /** Кнопка «Обновить» в шапке зоны. */
+  function refreshButton(h: Harness): ShimElement {
+    const refresh = h.headActions.find((node) =>
+      (node as unknown as ShimElement).classList.contains('ui-task-panel-refresh'),
+    );
+    assert.ok(refresh, 'кнопка «Обновить» в шапке зоны');
+    return refresh as unknown as ShimElement;
+  }
+
+  it('свёрнутая при монтировании зона: бейдж показывает счётчики, раскрытие — строки', async () => {
+    const h = await setup([taskRow()], { collapsedGroups: { 'main.tasks': true } });
+    try {
+      const badge = badgeOf(h.group);
+      assert.equal(
+        badge.textContent,
+        t('tasks.counters', [1, 0]),
+        'свёрнутая зона: счётчики в шапке, а не «…»',
+      );
+      assert.equal(rowsOf(h.group).length, 0, 'тело свёрнутой зоны не построено');
+      (h.group.querySelector('.group-header') as unknown as ShimElement).click();
+      await h.settle();
+      assert.equal(rowsOf(h.group).length, 1, 'после раскрытия строки видны');
+      assert.equal(badge.textContent, t('tasks.counters', [1, 0]), 'бейдж сохраняет счётчики');
+    } finally {
+      h.destroy();
+    }
+  });
+
+  it('«Обновить» в свёрнутой зоне: бейдж обновляется без раскрытия тела', async () => {
+    const h = await setup([taskRow()], { collapsedGroups: { 'main.tasks': true } });
+    try {
+      const badge = badgeOf(h.group);
+      assert.equal(badge.textContent, t('tasks.counters', [1, 0]), 'стартовые счётчики');
+      h.tasks.length = 0;
+      h.tasks.push(
+        taskRow(),
+        taskRow({ comment_id: 'c2', line_no: 0, text: 'вторая' }),
+        taskRow({ comment_id: 'c3', line_no: 0, text: 'выполненная', done: true }),
+      );
+      refreshButton(h).click();
+      await h.settle();
+      assert.equal(
+        badge.textContent,
+        t('tasks.counters', [2, 1]),
+        'бейдж обновился при свёрнутой зоне',
+      );
+      assert.equal(rowsOf(h.group).length, 0, 'тело осталось снятым с экрана');
+      (h.group.querySelector('.group-header') as unknown as ShimElement).click();
+      await h.settle();
+      assert.equal(rowsOf(h.group).length, 2, 'активные строки после раскрытия');
+    } finally {
+      h.destroy();
+    }
+  });
+
+  it('отложенный ответ сети: до первого ответа бейдж «…», нули не публикуются', async () => {
+    const h = await setup([taskRow()], {
+      collapsedGroups: { 'main.tasks': true },
+      deferLoad: true,
+    });
+    try {
+      const badge = badgeOf(h.group);
+      assert.equal(badge.textContent, '…', 'до первого ответа — заглушка, а не нули');
+      assert.equal(h.pendingLoads.length, 1, 'запрос загрузки в полёте');
+      assert.deepEqual(h.groupCountEvents, [], 'нули не опубликованы');
+      h.pendingLoads[0]!.resolve();
+      await h.settle();
+      assert.equal(badge.textContent, t('tasks.counters', [1, 0]), 'после ответа — счётчики');
+      assert.deepEqual(h.groupCountEvents, [t('tasks.counters', [1, 0])]);
+    } finally {
+      h.destroy();
+    }
+  });
+
+  it('раскрытая зона: отложенный ответ не показывает нули до первого ответа', async () => {
+    const h = await setup([taskRow()], { deferLoad: true });
+    try {
+      const badge = badgeOf(h.group);
+      assert.equal(badge.textContent, '…', 'до ответа — заглушка');
+      h.pendingLoads[0]!.resolve();
+      await h.settle();
+      assert.equal(badge.textContent, t('tasks.counters', [1, 0]), 'после ответа — счётчики');
+      assert.equal(rowsOf(h.group).length, 1, 'строки показаны');
+    } finally {
+      h.destroy();
+    }
+  });
+
+  it('ошибка загрузки в свёрнутой зоне: явная подпись в бейдже, текст в title, восстановление', async () => {
+    const h = await setup([taskRow()], {
+      collapsedGroups: { 'main.tasks': true },
+      failLoad: true,
+    });
+    try {
+      const badge = badgeOf(h.group);
+      assert.equal(
+        badge.textContent,
+        t('errors.prefix'),
+        'в бейдже явная подпись ошибки, а не нули',
+      );
+      assert.equal(badge.title, 'network down', 'сырой текст ошибки — в title бейджа');
+      assert.equal(rowsOf(h.group).length, 0, 'тело свёрнуто');
+      h.setFailLoad(false);
+      refreshButton(h).click();
+      await h.settle();
+      assert.equal(
+        badge.textContent,
+        t('tasks.counters', [1, 0]),
+        'после успешного «Обновить» бейдж вернулся к счётчикам',
+      );
+      assert.equal(badge.title, '', 'подсказка ошибки снята');
+    } finally {
+      h.destroy();
+    }
+  });
+
+  it('ошибка загрузки в раскрытой зоне: бейдж с ошибкой, тело показывает полный текст', async () => {
+    const h = await setup([taskRow()], { failLoad: true });
+    try {
+      const badge = badgeOf(h.group);
+      assert.equal(badge.textContent, t('errors.prefix'), 'бейдж — явная подпись ошибки');
+      assert.equal(badge.title, 'network down', 'сырой текст в title');
+      const host = h.group.querySelector('.main-tasks-body') as unknown as ShimElement | null;
+      assert.ok(host, 'тело панели раскрыто');
+      const status = host.querySelector('.ui-task-panel-status') as unknown as ShimElement | null;
+      assert.ok(status, 'статус ошибки в теле');
+      assert.equal(status.hidden, false, 'статус ошибки видим');
+      assert.equal(status.textContent, 'network down', 'тело показывает полный текст ошибки');
+      h.setFailLoad(false);
+      refreshButton(h).click();
+      await h.settle();
+      assert.equal(badge.textContent, t('tasks.counters', [1, 0]), 'бейдж снова счётчики');
+      assert.equal(rowsOf(h.group).length, 1, 'строки загружены');
     } finally {
       h.destroy();
     }
