@@ -44,6 +44,7 @@ import { buildEntityChipField, thoughtEntityOption, type EntityChipFieldOptions,
 import {
   openFilterThoughtMenu,
   openFilterThoughtTrashDialog,
+  openThoughtInEditorById,
   watchFilterClouds,
 } from './filter-value.js';
 import { etn } from './etn.js';
@@ -402,6 +403,11 @@ export interface EntityChipSectionOptions {
   /** Клик по метке корзины чипа-МЫСЛИ — диалог «Удалить/Восстановить». */
   onThoughtTrashBadge?: EntityChipFieldOptions['onThoughtTrashBadge'];
   /**
+   * Клик по чипу-значению открывает сущность (ошибка 5d3afab8): для секции
+   * корней поддерева — мысль в редакторе. Пробрасывается в общий чип-лист.
+   */
+  onOpen?: EntityChipFieldOptions['onOpen'];
+  /**
    * Поле-МЫСЛЬ: Enter по набранному имени без выбранного варианта открывает
    * пикер с предзаполненным именем (ошибка ff179cda).
    */
@@ -439,6 +445,7 @@ export function buildEntityChipSection(ctx: FilterFormContext, opts: EntityChipS
     ...(opts.onThoughtTrashBadge !== undefined
       ? { onThoughtTrashBadge: opts.onThoughtTrashBadge }
       : {}),
+    ...(opts.onOpen !== undefined ? { onOpen: opts.onOpen } : {}),
   });
   if (opts.tooltip !== undefined) setTooltip(field.root, opts.tooltip);
   section.body.append(field.root);
@@ -542,6 +549,9 @@ export function buildParentThoughtsSection(
     // мысли (ошибка ada6a69d) и кликабельная метка корзины.
     ...(ctx.networkId !== ''
       ? {
+          // Корни — мысли: клик по чипу открывает мысль в редакторе (ошибка
+          // 5d3afab8); жест общий с условиями отбора, карта не активируется.
+          onOpen: openThoughtInEditorById,
           onThoughtMenu: (value: string, anchor: HTMLElement) => {
             openFilterThoughtMenu({
               networkId: ctx.networkId,

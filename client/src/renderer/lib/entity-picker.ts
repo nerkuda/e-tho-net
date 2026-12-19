@@ -86,7 +86,11 @@ import {
   type SuggestHandle,
   type SuggestSource,
 } from './suggest-dropdown.js';
-import { createThoughtCloud, type ThoughtCloudInput } from './thought-cloud.js';
+import {
+  createThoughtCloud,
+  valueChipOpenActions,
+  type ThoughtCloudInput,
+} from './thought-cloud.js';
 import { orderedTypeRows, resolveLinkTypeVisual } from './type-tree.js';
 import { iconButton, uiButton } from './ui/button.js';
 import { fieldInput } from './ui/field.js';
@@ -795,6 +799,9 @@ export async function pickEntitiesModal(
             // Чип ЗНАЧЕНИЯ диалога: двойной клик — не навигация, вид под
             // открытым диалогом не переключается (элемент 1bd47ca3 v3).
             navigation: false,
+            // Чип модального выбора — черновик набора, а не поле формы:
+            // навигация под модальной подложкой недоступна, поэтому действия
+            // открытия здесь нет (аудит класса ошибки 5d3afab8).
             actions: {
               onRemove: () => {
                 checked.delete(id);
@@ -1598,7 +1605,7 @@ export function buildEntityChipField(opts: EntityChipFieldOptions): EntityChipFi
         // вид под открытым диалогом не переключается.
         navigation: false,
         actions: {
-          ...(opts.onOpen !== undefined ? { onClick: (id: string) => opts.onOpen?.(id) } : {}),
+          ...valueChipOpenActions(opts.onOpen),
           // Контекстное меню — жест фабрики; правый клик уже гасит системное
           // меню, обработчик вызывающего открывает меню мысли (ошибка ada6a69d).
           ...(openMenu !== undefined
@@ -1818,6 +1825,14 @@ export interface EntityComboOptions {
    * всех местах выбора (ошибка f4e99090 п.5). Значимо только у `thoughts`.
    */
   thoughtPreview?: boolean;
+  /**
+   * Клик по чипу заполненного поля открывает сущность — тот же контракт, что
+   * у чип-поля ({@link EntityChipFieldOptions.onOpen}): одиночный и двойной
+   * клик, Enter и Ctrl/Cmd+Enter. Двойной клик НЕ активирует «Карту мыслей»:
+   * чип диалога собирается с `navigation: false` (решение задачи ef085714,
+   * ошибка 5d3afab8 — без собственного двойного действия клик был «мёртвым»).
+   */
+  onOpen?: (value: string) => void;
   /**
    * Контекстное меню чипа-МЫСЛИ заполненного поля (правый клик,
    * `Shift+F10`/клавиша `ContextMenu` — привязки контекста комбо в общем
@@ -2092,6 +2107,7 @@ export function buildEntityCombo(opts: EntityComboOptions): EntityCombo {
       // Меню — навигация, а не правка: у недоступного поля оно тоже работает
       // (решение по ошибке ada6a69d); очистка значения — только у активного.
       actions: {
+        ...valueChipOpenActions(opts.onOpen),
         ...(openMenu !== undefined
           ? { onContextMenu: (event: MouseEvent) => openMenu(chip, event) }
           : {}),

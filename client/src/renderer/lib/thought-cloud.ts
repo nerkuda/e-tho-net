@@ -298,6 +298,27 @@ export interface ThoughtCloudActions {
 }
 
 /**
+ * Действия чипа-ЗНАЧЕНИЯ поля диалога/формы: одиночный и двойной клик
+ * открывают значение, вид под полем не переключается. Чип такого поля
+ * собирается с `navigation: false` (элемент 1bd47ca3 v3, задача ef085714), и
+ * без собственного двойного жеста отложенный одиночный клик отменяется, а
+ * `onDoubleClick` фабрика не подставляет — двойной клик становится «мёртвым»
+ * (ошибка 5d3afab8). Семантика двойного клика живёт здесь, у владельца
+ * жеста: потребитель (общий пикер сущностей) только передаёт действие
+ * открытия, а ручную сборку жеста запрещает сторож `focus-on-map`.
+ *
+ * Клавиатура фабрики согласована с мышью: `Enter` — одиночный жест,
+ * `Ctrl/Cmd+Enter` — двойной, оба ведут в `onOpen`.
+ */
+export function valueChipOpenActions(
+  onOpen: ((value: string) => void) | undefined,
+): Pick<ThoughtCloudActions, 'onClick' | 'onDoubleClick'> {
+  if (onOpen === undefined) return {};
+  const open = (value: string): void => onOpen(value);
+  return { onClick: open, onDoubleClick: open };
+}
+
+/**
  * Атрибут корня облачка «клавиатурные жесты компонента подключены» (требование
  * `0d64d860`). По нему полосы (`lib/ui/strip-nav`) узнают, что `Enter`/`Space`
  * уже обработаны element-scoped `keydown` облачка, и не кликают его повторно —

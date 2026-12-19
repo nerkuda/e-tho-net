@@ -1659,8 +1659,13 @@ function lazily(run: () => Promise<unknown>): void {
   void run().catch((err: unknown) => notice(errText(err), 'error'));
 }
 
-/** Открыть мысль в текущем редакторе, не сдвигая фокус холста (контекст условия). */
-function openThoughtInEditorById(id: string): void {
+/**
+ * Открыть мысль в текущем редакторе, не сдвигая фокус холста (контекст условия).
+ * Экспортируется для полей-мыслей формы отбора (`lib/filter-form.ts`), чтобы
+ * секция корней и ячейка значения открывали мысль ОДНИМ и тем же путём
+ * (ошибка 5d3afab8).
+ */
+export function openThoughtInEditorById(id: string): void {
   lazily(async () => {
     const { openThoughtInEditor } = await import('../editor/editor.js');
     openThoughtInEditor(id);
@@ -1947,6 +1952,10 @@ function entityOperandControl(
       ...(kind === 'thoughts' ? { thoughtPreview: true } : {}),
       ...(kind === 'thoughts' && ctx.networkId !== ''
         ? {
+            // Клик по облачку-значению открывает мысль в редакторе (ошибка
+            // 5d3afab8): одиночный и двойной клик, Enter и Ctrl+Enter; карта
+            // при этом не активируется (navigation:false у чипа диалога).
+            onOpen: openThoughtInEditorById,
             // Чип-значение условия — то же облачко мысли: правый клик/
             // Shift+F10 открывают ОБЩЕЕ меню мысли (ошибка ada6a69d).
             onThoughtMenu: (value: string, anchor: HTMLElement) => {
@@ -2031,6 +2040,10 @@ function entityOperandControl(
       ...(kind === 'thoughts' ? { thoughtPreview: true } : {}),
       ...(kind === 'thoughts' && ctx.networkId !== ''
         ? {
+            // Клик по облачку-значению открывает мысль в редакторе (ошибка
+            // 5d3afab8): тот же жест, что у одиночного комбо; карта не
+            // активируется (navigation:false у чипа диалога).
+            onOpen: openThoughtInEditorById,
             // Тот же чип-мысль, что и в одиночном значении: общее меню мысли
             // (ошибка ada6a69d) и кликабельная метка корзины.
             onThoughtMenu: (value: string, anchor: HTMLElement) => {
