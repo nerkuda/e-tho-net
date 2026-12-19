@@ -53,7 +53,7 @@ import { deleteThoughtTypeWithViews } from './thought-type-delete-service.js';
 import { deleteLinkType } from './link-type-service.js';
 import { deleteThoughtTypeView } from './thought-type-views-service.js';
 import { assertTypesFreeOfRoles } from './type-roles.js';
-import { enforceLock } from './lock-service.js';
+import { enforceLock, enforceLocks } from './lock-service.js';
 
 export {
   EtnError,
@@ -116,6 +116,93 @@ function buildUsageDetails(
     details.children = counts.children_count;
   }
   return details;
+}
+
+/**
+ * Захват объектов, которые изменит каскад удаления реестрового свойства
+ * (требование f8d55c19): привязки свойства снимаются с типов (в основе —
+ * физически, по всем слоям), а с `force` удаляются и значения свойства на
+ * мыслях и связях. Затрагиваемые строки собираются до изменения и
+ * проверяются массово (`enforceLocks`, без N+1); чужой захват любого из
+ * затронутых объектов — `LOCKED` до начала каскада.
+ */
+function enforcePropertyCascadeLocks(
+  ndb: NetworkDb,
+  propertyId: string,
+  force: boolean,
+  actorUserId: string,
+): void {
+  const base = isBaseContext(ndb);
+  const bindings = (
+    base
+      ? ndb
+          // layers:physical-read — основа: физическая чистка снимает привязки всех слоёв
+          .prepare(
+            'SELECT DISTINCT owner_type, owner_id FROM type_properties WHERE property_id = ? AND deleted = 0',
+          )
+          .all(propertyId)
+      : ndb
+          .prepare('SELECT DISTINCT owner_type, owner_id FROM type_properties_v WHERE property_id = ?')
+          .all(propertyId)
+  ) as { owner_type: string; owner_id: string }[];
+  enforceLocks(
+    ndb,
+    'thought_type',
+    bindings.filter((b) => b.owner_type === 'thought_type').map((b) => b.owner_id),
+    actorUserId,
+  );
+  enforceLocks(
+    ndb,
+    'link_type',
+    bindings.filter((b) => b.owner_type === 'link_type').map((b) => b.owner_id),
+    actorUserId,
+  );
+  if (!force) {
+    return;
+  }
+  const values = (
+    base
+      ? ndb
+          // layers:physical-read — основа: физическая чистка удаляет значения всех слоёв
+          .prepare(
+            'SELECT DISTINCT owner_type, owner_id FROM property_values WHERE property_id = ? AND deleted = 0',
+          )
+          .all(propertyId)
+      : ndb
+          .prepare('SELECT DISTINCT owner_type, owner_id FROM property_values_v WHERE property_id = ?')
+          .all(propertyId)
+  ) as { owner_type: string; owner_id: string }[];
+  const thoughtIds = values.filter((v) => v.owner_type === 'thought').map((v) => v.owner_id);
+  const linkIds = values.filter((v) => v.owner_type === 'link').map((v) => v.owner_id);
+  enforceLocks(ndb, 'thought', thoughtIds, actorUserId);
+  if (linkIds.length === 0) {
+    return;
+  }
+  enforceLocks(ndb, 'link', linkIds, actorUserId);
+  const endpoints = (
+    base
+      ? ndb
+          // layers:physical-read — концы рёбер всех слоёв, чьи значения уносит каскад
+          .prepare(
+            `SELECT DISTINCT l.source_id, l.target_id FROM property_values pv
+               JOIN links l ON l.id = pv.owner_id
+              WHERE pv.property_id = ? AND pv.deleted = 0 AND pv.owner_type = 'link'`,
+          )
+          .all(propertyId)
+      : ndb
+          .prepare(
+            `SELECT DISTINCT l.source_id, l.target_id FROM property_values_v pv
+               JOIN links_v l ON l.id = pv.owner_id
+              WHERE pv.property_id = ? AND pv.owner_type = 'link'`,
+          )
+          .all(propertyId)
+  ) as { source_id: string; target_id: string }[];
+  enforceLocks(
+    ndb,
+    'thought',
+    endpoints.flatMap((e) => [e.source_id, e.target_id]),
+    actorUserId,
+  );
 }
 
 /**
@@ -255,6 +342,9 @@ export function deleteOntologyEntity(
             id: params.id,
           });
         }
+        // Захват типов с привязками свойства и (при force) мыслей/связей со
+        // значениями — до любых изменений (f8d55c19).
+        enforcePropertyCascadeLocks(ndb, params.id, force, actorUserId);
         if (isBaseContext(ndb)) {
           // Основа: широкая физическая чистка по `property_id` (снимает и
           // слойные строки — сирот не остаётся), затем строка реестра.

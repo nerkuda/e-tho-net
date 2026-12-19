@@ -9,9 +9,18 @@
  */
 
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 
+import { generateApiKey, hashApiKey } from '../src/auth/api-key.js';
+import { openNetworkDb } from '../src/db/network-db.js';
 import { createLink } from '../src/domain/link-service.js';
+import {
+  createNetworkProperty,
+  createTypeProperty,
+  setPropertyValue,
+} from '../src/domain/property-service.js';
+import { createThoughtType } from '../src/domain/thought-type-service.js';
 import {
   buildRestContext,
   closeRestContext,
@@ -19,6 +28,17 @@ import {
   nativeAvailable,
   type RestTestContext,
 } from './rest-helpers.js';
+import {
+  buildMcpContext,
+  callOp,
+  closeMcpContext,
+  connectMcpClient,
+  createThoughtViaWrite,
+  toolJson,
+  toolText,
+  type McpClientHandle,
+  type McpTestContext,
+} from './mcp-helpers.js';
 
 interface ApiResult {
   statusCode: number;
@@ -97,6 +117,25 @@ async function createProperty(
   const res = await api(ctx, key, 'POST', '/properties', payload);
   assert.equal(res.statusCode, 201, JSON.stringify(res.raw));
   return { id: res.data.id as string, name: res.data.name as string };
+}
+
+/** Второй участник сети для MCP-контекста (отдельный ключ и пользователь). */
+async function addMcpMember(
+  ctx: McpTestContext,
+): Promise<McpClientHandle & { userId: string }> {
+  const userId = randomUUID();
+  ctx.sys.createUser({ id: userId, username: `member-${userId.slice(0, 8)}`, displayName: null });
+  const gen = generateApiKey();
+  ctx.sys.createApiKey({
+    id: randomUUID(),
+    userId,
+    label: 'member',
+    keyHash: hashApiKey(gen.key),
+    keyPrefix: gen.keyPrefix,
+  });
+  ctx.sys.addNetworkMember(ctx.networkId, userId, 'member', ctx.adminId);
+  const handle = await connectMcpClient(ctx, gen.key);
+  return { ...handle, userId };
 }
 
 describe(
@@ -237,6 +276,181 @@ describe(
         assert.equal(lrow.marked_for_deletion, 1);
       } finally {
         await closeRestContext(ctx);
+      }
+    });
+
+    it('каскад ontology.delete property force (основа): захваченная мысль со значением — LOCKED, значение и свойство целы', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        const prop = createNetworkProperty(ndb, { name: 'вес-каскад', value_type: 'number' }, ctx.adminId);
+        const admin = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const t = (await createThoughtViaWrite(admin.client, ctx.networkId, { title: 'T-значение' })).id;
+          setPropertyValue(ndb, 'thought', t, 'вес-каскад', 5, ctx.adminId);
+          const acq = await callOp(admin.client, 'locks.acquire', {
+            network_id: ctx.networkId,
+            entity_type: 'thought',
+            entity_id: t,
+          });
+          assert.equal(acq.isError, undefined, toolText(acq));
+          const bob = await addMcpMember(ctx);
+          try {
+            const res = await callOp(
+              bob.client,
+              'ontology.delete',
+              { network_id: ctx.networkId, kind: 'property', id: prop.id, force: true },
+              true,
+            );
+            assert.notEqual(res.isError, undefined, 'ожидалась ошибка LOCKED');
+            assert.match(toolText(res), /ETN error \[LOCKED\]/);
+            assert.ok(
+              ndb.prepare('SELECT 1 AS x FROM properties_v WHERE id = ?').get(prop.id) !== undefined,
+              'свойство не удалено',
+            );
+            assert.equal(
+              (
+                ndb
+                  .prepare('SELECT COUNT(*) AS c FROM property_values_v WHERE property_id = ? AND owner_id = ?')
+                  .get(prop.id, t) as { c: number }
+              ).c,
+              1,
+              'значение на захваченной мысли не удалено',
+            );
+          } finally {
+            await bob.close();
+          }
+        } finally {
+          await admin.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('каскад ontology.delete property force (основа): захваченный тип с привязкой — LOCKED, привязка и свойство целы', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        const prop = createNetworkProperty(ndb, { name: 'ранг-каскад', value_type: 'number' }, ctx.adminId);
+        const tt = createThoughtType(ndb, { name: 'Тип-каскад-свойства' }, ctx.adminId);
+        const binding = createTypeProperty(
+          ndb,
+          'thought_type',
+          tt.id,
+          { key: 'ранг-каскад', value_type: 'number' },
+          ctx.adminId,
+        );
+        const admin = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const acq = await callOp(admin.client, 'locks.acquire', {
+            network_id: ctx.networkId,
+            entity_type: 'thought_type',
+            entity_id: tt.id,
+          });
+          assert.equal(acq.isError, undefined, toolText(acq));
+          const bob = await addMcpMember(ctx);
+          try {
+            const res = await callOp(
+              bob.client,
+              'ontology.delete',
+              { network_id: ctx.networkId, kind: 'property', id: prop.id, force: true },
+              true,
+            );
+            assert.notEqual(res.isError, undefined, 'ожидалась ошибка LOCKED');
+            assert.match(toolText(res), /ETN error \[LOCKED\]/);
+            assert.ok(
+              ndb.prepare('SELECT 1 AS x FROM type_properties_v WHERE id = ?').get(binding.id) !== undefined,
+              'привязка захваченного типа не удалена',
+            );
+            assert.ok(
+              ndb.prepare('SELECT 1 AS x FROM properties_v WHERE id = ?').get(prop.id) !== undefined,
+              'свойство не удалено',
+            );
+          } finally {
+            await bob.close();
+          }
+        } finally {
+          await admin.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('каскад ontology.delete property force (рабочий слой): захваченная мысль со значением — LOCKED, слой не тронут', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const admin = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const created = await callOp(admin.client, 'layers.create', {
+            network_id: ctx.networkId,
+            title: 'Слой-свойства',
+          });
+          assert.equal(created.isError, undefined, toolText(created));
+          const layer = toolJson<{ id: string }>(created);
+          const sel = await admin.client.callTool({
+            name: 'etn.layers.select',
+            arguments: { network_id: ctx.networkId, layer_id: layer.id },
+          });
+          assert.equal(sel.isError, undefined, toolText(sel));
+          const written = await admin.client.callTool({
+            name: 'etn.ontology.write',
+            arguments: {
+              network_id: ctx.networkId,
+              properties: [{ ref: 'p', name: 'вес-слой', value_type: 'number' }],
+            },
+          });
+          assert.equal(written.isError, undefined, toolText(written));
+          const propId = toolJson<{ properties: { id: string }[] }>(written).properties[0]!.id;
+          const t = (await createThoughtViaWrite(admin.client, ctx.networkId, { title: 'T-слой' })).id;
+          const setRes = await admin.client.callTool({
+            name: 'etn.thoughts.write',
+            arguments: {
+              network_id: ctx.networkId,
+              thoughts: [{ thought_id: t, properties: { 'вес-слой': 7 } }],
+            },
+          });
+          assert.equal(setRes.isError, undefined, toolText(setRes));
+          const acq = await callOp(admin.client, 'locks.acquire', {
+            network_id: ctx.networkId,
+            entity_type: 'thought',
+            entity_id: t,
+          });
+          assert.equal(acq.isError, undefined, toolText(acq));
+          const bob = await addMcpMember(ctx);
+          try {
+            const bobSel = await bob.client.callTool({
+              name: 'etn.layers.select',
+              arguments: { network_id: ctx.networkId, layer_id: layer.id },
+            });
+            assert.equal(bobSel.isError, undefined, toolText(bobSel));
+            const res = await callOp(
+              bob.client,
+              'ontology.delete',
+              { network_id: ctx.networkId, kind: 'property', id: propId, force: true },
+              true,
+            );
+            assert.notEqual(res.isError, undefined, 'ожидалась ошибка LOCKED');
+            assert.match(toolText(res), /ETN error \[LOCKED\]/);
+            const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+            const valueRow = ndb
+              .prepare('SELECT deleted FROM property_values WHERE property_id = ? AND layer_id = ?')
+              .get(propId, layer.id) as { deleted: number } | undefined;
+            assert.ok(valueRow !== undefined, 'значение слоя не удалено');
+            assert.equal(valueRow.deleted, 0, 'значение слоя не помечено надгробием');
+            const propRow = ndb
+              .prepare('SELECT deleted FROM properties WHERE id = ? AND layer_id = ?')
+              .get(propId, layer.id) as { deleted: number } | undefined;
+            assert.ok(propRow !== undefined && propRow.deleted === 0, 'свойство слоя не удалено');
+          } finally {
+            await bob.close();
+          }
+        } finally {
+          await admin.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
       }
     });
   },
