@@ -25,18 +25,23 @@
  *
  * Самопроверка. Логика сторожа — извлечённые чистые функции; именованные
  * кейсы `SELF_CHECK_CASES` держат «должно краснить» и «должно быть чисто» для
- * извлечения, сопоставления маршрутов и паритета слоёв. Позитив и негативы
- * `clientRouteViolations` и каждая мутация-поломка `ipcParityViolations` —
- * отдельные кейсы. Имена кейсов сверяются с линией `SELF_CHECK_BASELINE`
- * двусторонне (`caseLineViolations`): снятый кейс и кейс вне линии — красный;
- * пустой `run()` (снятый ассерт при живом имени) ловит счётчик проверок.
- * Линии включения по данным (`LOCAL_CONTRACT_METHODS`,
+ * извлечения, сопоставления маршрутов и паритета слоёв. Каждый кейс — ровно
+ * одна проверка: позитив, негатив и каждая мутация-поломка разведены на
+ * отдельные именованные кейсы. Имена кейсов сверяются с линией
+ * `SELF_CHECK_BASELINE` двусторонне (`caseLineViolations`): снятый кейс и кейс
+ * вне линии — красный. Пустой `run()` (снятый ассерт при живом имени) ловит
+ * счётчик проверок `assertionCountViolations`: его правило удержано
+ * фикстурными кейсами «нулевое число проверок — красный» и «тело кейса — no-op
+ * — красный», а сам счётчик и его вызов в цикле самопроверки — позитивами-мета
+ * `GUARD_POSITIVE_CHECKS` по собственному тексту файла (взаимный якорь в первом
+ * и последнем `it`). Линии включения по данным (`LOCAL_CONTRACT_METHODS`,
  * `CONTRACT_HANDLER_ALIASES`, `SELF_CHECK_BASELINE`) проверяются на непустоту
  * отдельно: пустая линия — красный.
  *
- * Граница базовой линии. `SELF_CHECK_BASELINE` — снимок имён кейсов этого же
- * файла: одновременное удаление строки линии и кейса неотличимо от «так и
- * было» — обе стороны данные одного файла.
+ * Граница базовых линий. `SELF_CHECK_BASELINE` и `GUARD_POSITIVE_BASELINE` —
+ * снимки имён кейсов/записей позитивов этого же файла: одновременное удаление
+ * строки линии и кейса (записи позитива) неотличимо от «так и было» — обе
+ * стороны данные одного файла.
  *
  * Граница. Сторож статический, компилятор типов он не заменяет: формы
  * параметров и ответов держат `guard-rest-response-contracts.test.ts` и
@@ -78,6 +83,8 @@ const REST_CLIENT_TS = path.join(REPO_ROOT, 'client', 'src', 'main', 'net', 'res
 const PRELOAD_TS = path.join(REPO_ROOT, 'client', 'src', 'preload', 'index.ts');
 const SERVER_HTTP_TS = path.join(REPO_ROOT, 'server', 'src', 'http', 'server.ts');
 const SERVER_ROUTES_DIR = path.join(REPO_ROOT, 'server', 'src', 'routes');
+/** Сам файл сторожа: позитивы-мета проверяют его собственный текст. */
+const SELF_FILE = path.join(import.meta.dirname, 'guard-client-ipc-live-routes.test.ts');
 
 /**
  * Методы `EtnApi`, реализованные в самом preload (события, подписки,
@@ -629,17 +636,42 @@ const IPC_PARITY_FIXTURE: IpcLayers = {
   aliases: { 'system.openAttachmentFile': 'system.openAttachment' },
 };
 
+/** Позитив-мета: шаблон обязан присутствовать в тексте файла сторожа. */
+interface PositiveCheck {
+  name: string;
+  pattern: RegExp;
+  reason: string;
+}
+
+const POSITIVE_FIXTURE_CHECK: PositiveCheck = {
+  name: 'fixture',
+  pattern: /needle/,
+  reason: 'шаблон не найден',
+};
+
+/** Исходник для кейсов stripComments: `//` в строке, строчный и блочный комментарии. */
+const STRIP_COMMENTS_FIXTURE = "const a = 'http://x/y'; // comment\n/* block\n */ const b = 1;\n";
+
 const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
   {
-    name: 'stripComments: комментарии удалены, строки и номера строк живы',
-    run: () => {
-      const src = "const a = 'http://x/y'; // comment\n/* block\n */ const b = 1;\n";
-      const out = stripComments(src);
-      assert.match(out, /'http:\/\/x\/y'/);
-      assert.doesNotMatch(out, /comment/);
-      assert.doesNotMatch(out, /block/);
-      assert.equal(out.split('\n').length, src.split('\n').length);
-    },
+    name: 'stripComments: строка с // внутри кавычек сохранена',
+    run: () => assert.match(stripComments(STRIP_COMMENTS_FIXTURE), /'http:\/\/x\/y'/),
+  },
+  {
+    name: 'stripComments: строчный комментарий удалён',
+    run: () => assert.doesNotMatch(stripComments(STRIP_COMMENTS_FIXTURE), /comment/),
+  },
+  {
+    name: 'stripComments: блочный комментарий удалён',
+    run: () => assert.doesNotMatch(stripComments(STRIP_COMMENTS_FIXTURE), /block/),
+  },
+  {
+    name: 'stripComments: номера строк сохранены',
+    run: () =>
+      assert.equal(
+        stripComments(STRIP_COMMENTS_FIXTURE).split('\n').length,
+        STRIP_COMMENTS_FIXTURE.split('\n').length,
+      ),
   },
   {
     name: 'extractContractMethods: группы и методы EtnApi',
@@ -735,38 +767,83 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
     },
   },
   {
-    name: 'clientPathPatterns: параметры, динамические сегменты, запрос и typeCollectionPath',
-    run: () => {
+    name: 'clientPathPatterns: параметр encodeURIComponent и запрос отброшены',
+    run: () =>
       assert.deepEqual(clientPathPatterns('/networks/${encodeURIComponent(id)}/link-types?x=1'), [
         ['networks', ':', 'link-types'],
-      ]);
+      ]),
+  },
+  {
+    name: 'clientPathPatterns: динамический сегмент становится *',
+    run: () =>
       assert.deepEqual(
         clientPathPatterns(
           '/networks/${encodeURIComponent(id)}/publications/${encodeURIComponent(id)}/${action}',
         ),
         [['networks', ':', 'publications', ':', '*']],
-      );
-      const expanded = clientPathPatterns(
-        '${RestClient.typeCollectionPath(networkId, ownerType)}/${encodeURIComponent(id)}/properties',
-      );
-      assert.deepEqual(expanded, [
-        ['networks', ':', 'thought-types', ':', 'properties'],
-        ['networks', ':', 'link-types', ':', 'properties'],
-      ]);
-    },
+      ),
   },
   {
-    name: 'routeMatches: параметр, динамический сегмент, длина и литерал',
-    run: () => {
-      assert.equal(routeMatches(['networks', ':', 'link-types'], ['networks', ':', 'link-types']), true);
-      assert.equal(routeMatches(['networks', ':', '*'], ['networks', ':', 'trash']), true);
-      assert.equal(routeMatches(['networks', ':', '*'], ['networks', ':', ':']), true);
-      assert.equal(routeMatches(['networks', ':', ':'], ['networks', ':', 'trash']), false);
-      assert.equal(routeMatches(['networks', ':', ':'], ['networks', ':', ':']), true);
-      assert.equal(routeMatches(['networks', ':', 'link-types'], ['networks', ':', 'link-types', ':']), false);
-      assert.equal(routeMatches(['networks', ':', 'link-types'], ['networks', ':', 'properties']), false);
-      assert.equal(routeMatches(['networks', 'x', 'link-types'], ['networks', ':', 'link-types']), false);
-    },
+    name: 'clientPathPatterns: typeCollectionPath разворачивается в thought-types и link-types',
+    run: () =>
+      assert.deepEqual(
+        clientPathPatterns(
+          '${RestClient.typeCollectionPath(networkId, ownerType)}/${encodeURIComponent(id)}/properties',
+        ),
+        [
+          ['networks', ':', 'thought-types', ':', 'properties'],
+          ['networks', ':', 'link-types', ':', 'properties'],
+        ],
+      ),
+  },
+  {
+    name: 'routeMatches: литеральный маршрут совпадает',
+    run: () =>
+      assert.equal(
+        routeMatches(['networks', ':', 'link-types'], ['networks', ':', 'link-types']),
+        true,
+      ),
+  },
+  {
+    name: 'routeMatches: * совпадает с литералом',
+    run: () => assert.equal(routeMatches(['networks', ':', '*'], ['networks', ':', 'trash']), true),
+  },
+  {
+    name: 'routeMatches: * совпадает с параметром',
+    run: () => assert.equal(routeMatches(['networks', ':', '*'], ['networks', ':', ':']), true),
+  },
+  {
+    name: 'routeMatches: параметр не совпадает с литералом',
+    run: () =>
+      assert.equal(routeMatches(['networks', ':', ':'], ['networks', ':', 'trash']), false),
+  },
+  {
+    name: 'routeMatches: параметр совпадает с параметром',
+    run: () => assert.equal(routeMatches(['networks', ':', ':'], ['networks', ':', ':']), true),
+  },
+  {
+    name: 'routeMatches: разная длина — не совпадает',
+    run: () =>
+      assert.equal(
+        routeMatches(['networks', ':', 'link-types'], ['networks', ':', 'link-types', ':']),
+        false,
+      ),
+  },
+  {
+    name: 'routeMatches: разные литералы — не совпадает',
+    run: () =>
+      assert.equal(
+        routeMatches(['networks', ':', 'link-types'], ['networks', ':', 'properties']),
+        false,
+      ),
+  },
+  {
+    name: 'routeMatches: литерал не совпадает с параметром',
+    run: () =>
+      assert.equal(
+        routeMatches(['networks', 'x', 'link-types'], ['networks', ':', 'link-types']),
+        false,
+      ),
   },
   {
     name: 'clientRouteViolations: живой маршрут — чисто',
@@ -916,6 +993,39 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
       ),
   },
   {
+    name: 'позитив-мета: шаблон найден — чисто',
+    run: () => assert.deepEqual(positiveCheckViolations([POSITIVE_FIXTURE_CHECK], 'needle'), []),
+  },
+  {
+    name: 'позитив-мета: шаблон не найден — красный',
+    run: () =>
+      assert.deepEqual(positiveCheckViolations([POSITIVE_FIXTURE_CHECK], 'other'), [
+        'fixture: шаблон не найден',
+      ]),
+  },
+  {
+    name: 'счётчик проверок: проверка выполнена — чисто',
+    run: () => assert.deepEqual(assertionCountViolations('fixture', 0, 1), []),
+  },
+  {
+    name: 'счётчик проверок: нулевое число проверок — красный',
+    run: () =>
+      assert.deepEqual(assertionCountViolations('fixture', 0, 0), [
+        'кейс самопроверки «fixture» не выполнил ни одной проверки',
+      ]),
+  },
+  {
+    name: 'счётчик проверок: тело кейса — no-op — красный',
+    run: () => {
+      const noopCase = { name: 'fixture-noop', run: (): void => {} };
+      const before = selfCheckAssertions;
+      noopCase.run();
+      assert.deepEqual(assertionCountViolations(noopCase.name, before, selfCheckAssertions), [
+        'кейс самопроверки «fixture-noop» не выполнил ни одной проверки',
+      ]);
+    },
+  },
+  {
     name: 'линия кейсов: пустая линия',
     run: () =>
       assert.deepEqual(caseLineViolations('fixtureLine', [], [{ name: 'fixture-a' }]), [
@@ -963,7 +1073,10 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
  * неотличимо от «так и было», обе стороны — данные одного файла.
  */
 const SELF_CHECK_BASELINE: readonly string[] = [
-  'stripComments: комментарии удалены, строки и номера строк живы',
+  'stripComments: строка с // внутри кавычек сохранена',
+  'stripComments: строчный комментарий удалён',
+  'stripComments: блочный комментарий удалён',
+  'stripComments: номера строк сохранены',
   'extractContractMethods: группы и методы EtnApi',
   'extractPreloadMethods: методы групп buildApi',
   'extractHandlerKeys: ключи handlers.set',
@@ -971,8 +1084,17 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'extractServerRoutes: живой и мёртвый маршруты различаются',
   'extractServerRoutes: ${pathBase} раскрывается по вызовам register*Routes',
   'extractRestCalls: прямые вызовы, шаблоны и обобщённые типы; комментарий игнорируется',
-  'clientPathPatterns: параметры, динамические сегменты, запрос и typeCollectionPath',
-  'routeMatches: параметр, динамический сегмент, длина и литерал',
+  'clientPathPatterns: параметр encodeURIComponent и запрос отброшены',
+  'clientPathPatterns: динамический сегмент становится *',
+  'clientPathPatterns: typeCollectionPath разворачивается в thought-types и link-types',
+  'routeMatches: литеральный маршрут совпадает',
+  'routeMatches: * совпадает с литералом',
+  'routeMatches: * совпадает с параметром',
+  'routeMatches: параметр не совпадает с литералом',
+  'routeMatches: параметр совпадает с параметром',
+  'routeMatches: разная длина — не совпадает',
+  'routeMatches: разные литералы — не совпадает',
+  'routeMatches: литерал не совпадает с параметром',
   'clientRouteViolations: живой маршрут — чисто',
   'clientRouteViolations: мёртвый маршрут-заглушка — красный',
   'clientRouteViolations: отсутствующий маршрут — красный',
@@ -987,6 +1109,11 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'ipcParityViolations: алиас из метода, которого нет в контракте',
   'ipcParityViolations: локальный метод не найден в контракте',
   'ipcParityViolations: обработчик локального метода — лишний',
+  'позитив-мета: шаблон найден — чисто',
+  'позитив-мета: шаблон не найден — красный',
+  'счётчик проверок: проверка выполнена — чисто',
+  'счётчик проверок: нулевое число проверок — красный',
+  'счётчик проверок: тело кейса — no-op — красный',
   'линия кейсов: пустая линия',
   'линия кейсов: пустая линия без кейсов',
   'линия кейсов: строка линии без кейса',
@@ -1019,6 +1146,22 @@ function caseLineViolations(
   ];
 }
 
+/**
+ * Счётчик проверок: кейс самопроверки обязан выполнить хотя бы одну проверку.
+ * Пустой `run()` (снятый ассерт при живом имени кейса) — красный.
+ */
+function assertionCountViolations(caseName: string, before: number, after: number): string[] {
+  if (after > before) return [];
+  return [`кейс самопроверки «${caseName}» не выполнил ни одной проверки`];
+}
+
+/** Нарушения позитивов-мета по переданному тексту файла сторожа. */
+function positiveCheckViolations(checks: readonly PositiveCheck[], source: string): string[] {
+  return checks
+    .filter((check) => !check.pattern.test(source))
+    .map((check) => `${check.name}: ${check.reason}`);
+}
+
 /** Линии включения по данным и таблица самопроверки не пусты. */
 function assertNonEmptyLines(): void {
   assert.ok(LOCAL_CONTRACT_METHODS.length > 0, 'линия LOCAL_CONTRACT_METHODS пуста');
@@ -1030,8 +1173,81 @@ function assertNonEmptyLines(): void {
   assert.ok(SELF_CHECK_BASELINE.length > 0, 'линия SELF_CHECK_BASELINE пуста');
 }
 
+/**
+ * Позитивы-мета сторожа: их исполнение в самом файле ловится шаблоном по
+ * тексту `SELF_FILE`. Снятие счётчика, проверки в цикле самопроверки или
+ * самого `it` (либо его якоря в первом `it`) краснит прогон.
+ */
+const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
+  {
+    name: 'счётчик проверок: объявлен',
+    pattern: /let selfCheckAssertions\s*=\s*0;/,
+    reason: 'счётчик проверок снят',
+  },
+  {
+    name: 'счётчик проверок: Proxy считает вызовы',
+    pattern: /const assert: typeof nodeAssert = new Proxy\(nodeAssert,\s*\{/,
+    reason: 'Proxy-счётчик проверок заменён обычным assert',
+  },
+  {
+    name: 'счётчик проверок: инкремент на каждом вызове',
+    pattern: /selfCheckAssertions \+= 1;/,
+    reason: 'счётчик проверок не увеличивается',
+  },
+  {
+    name: 'проверка счётчика: before до run в цикле',
+    pattern:
+      /for \(const probe of SELF_CHECK_CASES\) \{\s*const before = selfCheckAssertions;\s*try \{\s*probe\.run\(\);/,
+    reason: 'снимок счётчика до run() в цикле самопроверки снят',
+  },
+  {
+    name: 'проверка счётчика: вызов и проверка в цикле',
+    pattern:
+      /const assertionViolations = assertionCountViolations\(\s*probe\.name,\s*before,\s*selfCheckAssertions,?\s*\);\s*assert\.deepEqual\(assertionViolations, \[\], assertionViolations\.join\('\\n'\)\);/,
+    reason: 'проверка числа проверок в цикле самопроверки снята или изменена',
+  },
+  {
+    name: 'самопроверка: ошибка кейса не глотается',
+    pattern: /catch \(error\) \{\s*assert\.fail\(/,
+    reason: 'ошибка кейса самопроверки не превращается в красный через assert.fail',
+  },
+  {
+    name: 'позитивы сторожа: it удерживается',
+    pattern:
+      /it\(\s*'позитивы сторожа: проверки реально исполняются в файле',\s*\(\)\s*=>\s*\{\s*assert\.deepEqual\(\s*caseLineViolations\(\s*'GUARD_POSITIVE_BASELINE',\s*GUARD_POSITIVE_BASELINE,\s*GUARD_POSITIVE_CHECKS,?\s*\),\s*\[\],\s*'линия позитивов сторожа разошлась с таблицей',?\s*\);\s*assert\.deepEqual\(\s*positiveCheckViolations\(\s*GUARD_POSITIVE_CHECKS,\s*fs\.readFileSync\(SELF_FILE,\s*'utf8'\),?\s*\),\s*\[\],\s*'позитив сторожа не исполняется в его файле',?\s*\);\s*\}\);/,
+    reason: 'it проверки позитивов-мета снят или его вызовы изменены',
+  },
+  {
+    name: 'позитивы сторожа: якорь в первом it на месте',
+    pattern:
+      /assert\.deepEqual\(\s*caseLineViolations\(\s*'GUARD_POSITIVE_BASELINE',\s*GUARD_POSITIVE_BASELINE,\s*GUARD_POSITIVE_CHECKS,?\s*\),\s*\[\],\s*'якорь: линия позитивов сторожа разошлась с таблицей',?\s*\);\s*assert\.deepEqual\(\s*positiveCheckViolations\(\s*GUARD_POSITIVE_CHECKS,\s*fs\.readFileSync\(SELF_FILE,\s*'utf8'\),?\s*\),\s*\[\],\s*'якорь: позитив сторожа не исполняется в его файле',?\s*\);/,
+    reason: 'якорная сверка позитивов-мета в первом it снята или изменена',
+  },
+];
+
+const GUARD_POSITIVE_BASELINE: readonly string[] = [
+  'счётчик проверок: объявлен',
+  'счётчик проверок: Proxy считает вызовы',
+  'счётчик проверок: инкремент на каждом вызове',
+  'проверка счётчика: before до run в цикле',
+  'проверка счётчика: вызов и проверка в цикле',
+  'самопроверка: ошибка кейса не глотается',
+  'позитивы сторожа: it удерживается',
+  'позитивы сторожа: якорь в первом it на месте',
+];
+
 describe('сторож: клиентский IPC не ведёт на мёртвые маршруты (98f4a38b)', () => {
   it('линии включения по данным и самопроверка не пусты', () => {
+    assert.deepEqual(
+      caseLineViolations('GUARD_POSITIVE_BASELINE', GUARD_POSITIVE_BASELINE, GUARD_POSITIVE_CHECKS),
+      [],
+      'якорь: линия позитивов сторожа разошлась с таблицей',
+    );
+    assert.deepEqual(
+      positiveCheckViolations(GUARD_POSITIVE_CHECKS, fs.readFileSync(SELF_FILE, 'utf8')),
+      [],
+      'якорь: позитив сторожа не исполняется в его файле',
+    );
     assertNonEmptyLines();
   });
 
@@ -1043,10 +1259,8 @@ describe('сторож: клиентский IPC не ведёт на мёртв
       } catch (error) {
         assert.fail(`кейс самопроверки «${probe.name}»: ${(error as Error).message}`);
       }
-      assert.ok(
-        selfCheckAssertions > before,
-        `кейс самопроверки «${probe.name}» не выполнил ни одной проверки`,
-      );
+      const assertionViolations = assertionCountViolations(probe.name, before, selfCheckAssertions);
+      assert.deepEqual(assertionViolations, [], assertionViolations.join('\n'));
     }
   });
 
@@ -1101,5 +1315,18 @@ describe('сторож: клиентский IPC не ведёт на мёртв
     assert.ok(calls.length > 100, `клиентские REST-вызовы не разобраны: ${calls.length}`);
     const violations = clientRouteViolations(calls, liveRoutes, deadRoutes);
     assert.equal(violations.length, 0, violations.join('\n'));
+  });
+
+  it('позитивы сторожа: проверки реально исполняются в файле', () => {
+    assert.deepEqual(
+      caseLineViolations('GUARD_POSITIVE_BASELINE', GUARD_POSITIVE_BASELINE, GUARD_POSITIVE_CHECKS),
+      [],
+      'линия позитивов сторожа разошлась с таблицей',
+    );
+    assert.deepEqual(
+      positiveCheckViolations(GUARD_POSITIVE_CHECKS, fs.readFileSync(SELF_FILE, 'utf8')),
+      [],
+      'позитив сторожа не исполняется в его файле',
+    );
   });
 });
