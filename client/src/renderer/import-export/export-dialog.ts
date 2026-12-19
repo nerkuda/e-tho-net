@@ -24,6 +24,7 @@ import {
   type ExportEtnxOptions,
 } from '@etn/shared';
 import { t } from '../lib/i18n.js';
+import { exportDialogLabels } from '../lib/main-failure.js';
 
 import { div, el } from '../lib/dom.js';
 import { showDialog } from '../lib/dialog.js';
@@ -71,7 +72,7 @@ export function showExportEtnxDialog(
       spellcheck: false,
       onPick: async (current) => {
         const suggested = current.trim() || defaultFilename;
-        const picked = await etn.system.pickSavePath(suggested, 'etnx');
+        const picked = await etn.system.pickSavePath(suggested, 'etnx', exportDialogLabels());
         if (picked.cancelled || picked.filePath === null) return null;
         return picked.filePath;
       },

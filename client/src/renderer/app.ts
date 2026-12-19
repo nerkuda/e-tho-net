@@ -25,6 +25,7 @@ import { errorDialog, hasOpenDialog } from './lib/dialog.js';
 import { flushLiveEdits } from './lib/field-exit.js';
 import { openShortcutEditor } from './lib/shortcut-editor.js';
 import { errText, hasTextSelection } from './lib/dom.js';
+import { openResultFailure } from './lib/main-failure.js';
 import { describeConnectFailure } from './lib/connect-failure.js';
 import { etn } from './lib/etn.js';
 import {
@@ -1130,7 +1131,10 @@ export async function boot(): Promise<void> {
     }),
     subscribe: (listener) => store.subscribe(listener),
     // Страница релиза клиента — только через `client-update.ts` (задача 61cec451).
-    openExternal: (url) => etn.system.openClientUpdatePage(url),
+    openExternal: async (url) => {
+      const failure = openResultFailure(await etn.system.openClientUpdatePage(url));
+      return failure ?? '';
+    },
     // «Обновить сервер» из блокирующего диалога — реальный диалог обновления
     // (элемент c9c96e5c, задача ca26c59d); роль администратора проверяет сам.
     openServerUpdate: () => openServerUpdateDialog(),

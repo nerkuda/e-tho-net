@@ -15,6 +15,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type {
   CompatibilityResult,
   DeepLinkPayload,
+  DialogLabels,
   EtnBridgeApi,
   IpcInvokePayload,
 } from '../main/ipc/contract.js';
@@ -242,7 +243,8 @@ function buildApi(): EtnBridgeApi {
       usage: (networkId, thoughtId, query) =>
         invoke('publications.usage', networkId, thoughtId, query),
       export: (networkId, id, request) => invoke('publications.export', networkId, id, request),
-      exportPdf: (networkId, id) => invoke('publications.exportPdf', networkId, id),
+      exportPdf: (networkId, id, labels) =>
+        invoke('publications.exportPdf', networkId, id, labels),
       listShelves: (networkId) => invoke('publications.listShelves', networkId),
       createShelf: (networkId, input) => invoke('publications.createShelf', networkId, input),
       updateShelf: (networkId, id, input) =>
@@ -602,10 +604,17 @@ function buildApi(): EtnBridgeApi {
       getServerUpdateProgress: () => invoke('system.getServerUpdateProgress'),
       export: (networkId, request) => invoke('system.export', networkId, request),
       getJob: (jobId) => invoke('system.getJob', jobId),
-      downloadExport: (jobId: string, suggestedFilename: string, targetPath?: string) =>
-        invoke('system.downloadExport', jobId, suggestedFilename, targetPath),
-      pickSavePath: (suggestedFilename: string, defaultExt: string) =>
-        invoke('system.pickSavePath', suggestedFilename, defaultExt),
+      downloadExport: (
+        jobId: string,
+        suggestedFilename: string,
+        targetPath?: string,
+        labels?: DialogLabels,
+      ) => invoke('system.downloadExport', jobId, suggestedFilename, targetPath, labels),
+      pickSavePath: (
+        suggestedFilename: string,
+        defaultExt: string,
+        labels: DialogLabels,
+      ) => invoke('system.pickSavePath', suggestedFilename, defaultExt, labels),
       importEtnx: (
         networkId: string,
         parentThoughtId: string,
@@ -616,9 +625,9 @@ function buildApi(): EtnBridgeApi {
           include_chronology?: boolean;
         },
       ) => invoke('system.importEtnx', networkId, parentThoughtId, filePath, slices),
-      pickArchiveFile: () => invoke('system.pickArchiveFile'),
-      pickImage: (options) => invoke('system.pickImage', options),
-      pickFile: () => invoke('system.pickFile'),
+      pickArchiveFile: (labels) => invoke('system.pickArchiveFile', labels),
+      pickImage: (options, labels) => invoke('system.pickImage', options, labels),
+      pickFile: (labels) => invoke('system.pickFile', labels),
       openPath: (filePath: string) => invoke('system.openPath', filePath),
       openAttachmentFile: (filePath: string) => invoke('system.openAttachment', filePath),
       openExternal: (url: string) => invoke('system.openExternal', url),
@@ -630,8 +639,11 @@ function buildApi(): EtnBridgeApi {
       deleteClientLogs: () => invoke('system.deleteClientLogs'),
       getServerLogging: () => invoke('system.getServerLogging'),
       setServerLogging: (enabled: boolean) => invoke('system.setServerLogging', enabled),
-      downloadServerLog: (filename?: string, savePath?: string) =>
-        invoke('system.downloadServerLog', filename, savePath),
+      downloadServerLog: (
+        filename?: string,
+        savePath?: string,
+        labels?: DialogLabels,
+      ) => invoke('system.downloadServerLog', filename, savePath, labels),
       openServerLog: () => invoke('system.openServerLog'),
       deleteServerLogs: () => invoke('system.deleteServerLogs'),
     },

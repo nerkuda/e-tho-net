@@ -12,15 +12,22 @@
  * reaches the network only through IPC (task G7).
  */
 import { safeStorage } from 'electron';
+import { EtnError } from '@etn/shared';
 
 /**
  * Thrown when the platform cannot provide secure storage, e.g. a headless
  * Linux box without libsecret or a keyring daemon. The UI must surface this as
  * a hard blocker for saving a server profile.
+ *
+ * Несёт `code` и машиночитаемый `details.kind`: конверт IPC сохраняет их, а
+ * текста пользователю main не собирает — рендерер локализует причину
+ * (`errText` → `errors.safeStorageUnavailable`, ошибка e0c0ef0c).
  */
-export class SafeStorageUnavailableError extends Error {
-  public constructor(message = 'Безопасное хранилище (safeStorage) недоступно.') {
-    super(message);
+export class SafeStorageUnavailableError extends EtnError {
+  public constructor() {
+    super('INTERNAL', 'secure storage (safeStorage) is unavailable', {
+      kind: 'safe-storage-unavailable',
+    });
     this.name = 'SafeStorageUnavailableError';
   }
 }

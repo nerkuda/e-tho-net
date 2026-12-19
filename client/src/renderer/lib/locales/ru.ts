@@ -1446,6 +1446,43 @@ export const ru = {
   'errors.code.UPDATE_INSTALLER_FAILED.installer-launch': 'установщик обновления не запустился',
   'errors.unknownCode': 'не удалось выполнить действие',
 
+  // -- Отказы main и подписи его системных диалогов (ошибка e0c0ef0c) ------
+  /** Безопасное хранилище ОС недоступно (main: details.kind=safe-storage-unavailable). */
+  'errors.safeStorageUnavailable': 'безопасное хранилище недоступно',
+  /** Клиентский журнал не инициализирован (main: details.kind=client-log-unavailable). */
+  'errors.clientLogUnavailable': 'клиентский журнал недоступен',
+  /** Отказ валидации адреса сервера при добавлении подключения. */
+  'errors.serverAddressInvalid': 'адрес сервера должен начинаться с http:// или https://',
+  /** Отказ валидации пустого API-key при добавлении подключения. */
+  'errors.apiKeyEmpty': 'API-key не может быть пустым',
+  /** Отказ действия main: пустой путь к файлу. */
+  'mainFailure.emptyPath': 'пустой путь к файлу',
+  'mainFailure.emptyTarget': 'пустой адрес',
+  'mainFailure.invalidTarget': 'некорректный адрес',
+  'mainFailure.invalidFileUrl': 'некорректный адрес file://',
+  'mainFailure.invalidUrl': 'некорректный адрес ссылки',
+  /** Подстановка — схема протокола без двоеточия. */
+  'mainFailure.protocolUnsupported': 'протокол «%1:» не поддерживается',
+  'mainFailure.protocolUnsupportedNoScheme': 'протокол не поддерживается',
+  'mainFailure.openFailed': 'система не смогла открыть объект',
+  'mainFailure.writeFailed': 'ошибка записи файла',
+  'mainFailure.printFailed': 'ошибка подготовки PDF',
+  'mainFailure.serverLogMissing': 'Файлы журнала сервера не найдены.',
+  'mainFailure.attachmentNotFound': 'файл не найден на этом компьютере, а сервер не подключён',
+  /** Подстановка — предельный размер файла в байтах. */
+  'mainFailure.archiveTooLarge': 'файл больше %1 байт',
+  'mainFailure.archiveUnreadable': 'не удалось прочитать файл архива',
+  // Подписи системных диалогов ОС (DialogLabels: заголовок и подпись фильтра).
+  'dialog.savePdf.title': 'Сохранить PDF',
+  'dialog.savePdf.filter': 'Файлы PDF',
+  'dialog.saveServerLog.title': 'Сохранить журнал сервера',
+  'dialog.saveExport.title': 'Сохранить экспорт',
+  'dialog.pickArchive.title': 'Выбрать .etnx архив',
+  'dialog.pickArchive.filter': 'Экспорт ETN (.etnx, .zip)',
+  'dialog.pickImage.title': 'Выбрать изображение',
+  'dialog.pickImage.filter': 'Изображения',
+  'dialog.pickFile.title': 'Выбрать файл',
+
   // -- Подключение к серверу (ошибка 390e9746) -----------------------------
   /** Отказ подключения к сохранённому серверу: «метка» + адрес + причина. */
   'connect.failed.withLabel': 'Не удалось подключиться к серверу «%1» (%2): %3',

@@ -13,7 +13,13 @@
 
 import { randomUUID } from 'node:crypto';
 import { ipcMain, type BrowserWindow } from 'electron';
-import { NOT_CONNECTED_ERROR_TEXT, UI_STATE_KEY, type CurrentUser, type VersionResponse } from '@etn/shared';
+import {
+  EtnError,
+  NOT_CONNECTED_ERROR_TEXT,
+  UI_STATE_KEY,
+  type CurrentUser,
+  type VersionResponse,
+} from '@etn/shared';
 
 import type { LocalDb, ServerProfileRow } from '../db/local-db.js';
 import type { ConnectPrefill } from '../connect-prefill.js';
@@ -186,7 +192,9 @@ export function registerIpc(opts: RegisterIpcOptions): IpcHandle {
 
   const connectProfile = async (profileId: string): Promise<CurrentUser> => {
     const p = opts.localDb.getProfile(profileId);
-    if (!p) throw new Error(`Unknown server profile: ${profileId}`);
+    if (!p) {
+      throw new EtnError('NOT_FOUND', 'Unknown server profile', { profileId });
+    }
 
     const restClient = new RestClient({
       baseUrl: p.base_url,
@@ -377,10 +385,18 @@ export function registerIpc(opts: RegisterIpcOptions): IpcHandle {
   }): Promise<CurrentUser> => {
     const baseUrl = input.baseUrl.trim().replace(/\/+$/, '');
     if (!/^https?:\/\//i.test(baseUrl)) {
-      throw new Error('Адрес сервера должен начинаться с http:// или https://');
+      // Код причины + `details.code`: текст собирает рендерер по словарю
+      // (ошибка e0c0ef0c); сообщение — английская диагностика для журнала.
+      throw new EtnError('VALIDATION_ERROR', 'server address must start with http:// or https://', {
+        field: 'base_url',
+        code: 'server_address_invalid',
+      });
     }
     if (input.apiKey.trim() === '') {
-      throw new Error('API-key не может быть пустым.');
+      throw new EtnError('VALIDATION_ERROR', 'API-key must not be empty', {
+        field: 'api_key',
+        code: 'api_key_empty',
+      });
     }
     const id = randomUUID();
     const encrypted = encryptApiKey(input.apiKey);
@@ -475,7 +491,7 @@ export function registerIpc(opts: RegisterIpcOptions): IpcHandle {
     const handler = handlers.get(payload.method);
     if (!handler) {
       getClientLog()?.error('ipc', 'unknown method', { method: payload.method });
-      throw new Error(`Unknown IPC method: ${payload.method}`);
+      throw new Error(`Unknown IPC method: ${payload.method}`); // i18n: technical — контрактная ошибка программиста (неизвестный метод IPC)
     }
     const args = payload.args ?? [];
     // Centralised mutation gate (defect de34b35b): while the call's network is
@@ -585,7 +601,7 @@ export function registerIpc(opts: RegisterIpcOptions): IpcHandle {
   // `requestId` отменяемого вызова; сигнал гасит fetch в main.
   const onCancel = (_event: unknown, requestId: unknown): void => {
     if (typeof requestId !== 'string') return;
-    inflight.get(requestId)?.abort(new Error('IPC call cancelled by renderer'));
+    inflight.get(requestId)?.abort(new Error('IPC call cancelled by renderer')); // i18n: technical — причина отмены fetch во внутреннем AbortController
   };
   ipcMain.on('etn:cancel', onCancel);
 

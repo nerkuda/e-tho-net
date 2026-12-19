@@ -26,6 +26,7 @@
 import { showDialog } from '../lib/dialog.js';
 import { t } from '../lib/i18n.js';
 import { button, div, el } from '../lib/dom.js';
+import { openResultFailure } from '../lib/main-failure.js';
 import { etn } from '../lib/etn.js';
 import { notice } from '../lib/notice.js';
 import { THIRD_PARTY_COMPONENTS, type ThirdPartyComponent } from '../lib/third-party.js';
@@ -171,6 +172,6 @@ function thirdPartyRow(comp: ThirdPartyComponent): HTMLElement {
 
 /** Opens an external link in the OS browser; failures surface as a toast. */
 async function openLink(url: string): Promise<void> {
-  const err = await etn.system.openExternal(url);
-  if (err !== '') notice(t('attachments.notSucceededOpen', err), 'error');
+  const failure = openResultFailure(await etn.system.openExternal(url));
+  if (failure !== null) notice(t('attachments.notSucceededOpen', failure), 'error');
 }

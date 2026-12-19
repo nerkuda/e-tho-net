@@ -30,6 +30,7 @@
 import type { Attachment } from '@etn/shared';
 
 import { errText } from './dom.js';
+import { openResultFailure } from './main-failure.js';
 import { etn } from './etn.js';
 import { notice } from './notice.js';
 import { store } from '../state.js';
@@ -129,8 +130,8 @@ async function openEtnimgLink(anchor: HTMLElement, href: string): Promise<void> 
   // the OS default app, downloading a server copy when the local file is
   // missing (remote-server attachments).
   try {
-    const err = await etn.system.openAttachmentFile(attachment.file_path);
-    if (err !== '') notice(t('attachments.notSucceededOpen', err), 'error');
+    const failure = openResultFailure(await etn.system.openAttachmentFile(attachment.file_path));
+    if (failure !== null) notice(t('attachments.notSucceededOpen', failure), 'error');
   } catch (err) {
     notice(t('attachments.notSucceededOpen', errText(err)), 'error');
   }

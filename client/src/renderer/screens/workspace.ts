@@ -26,6 +26,7 @@
 import { BASE_LAYER_ID } from '@etn/shared';
 
 import { div, el, setTooltip, span } from '../lib/dom.js';
+import { openResultFailure } from '../lib/main-failure.js';
 import { t } from '../lib/i18n.js';
 import { etn } from '../lib/etn.js';
 import { activeServerMaintenanceText } from '../lib/server-maintenance-text.js';
@@ -668,7 +669,10 @@ export function buildWorkspace(): HTMLElement {
       }),
       subscribe: (listener) => store.subscribe(listener),
       // Страница релиза клиента — через `client-update.ts` (задача 61cec451).
-      openExternal: (url) => etn.system.openClientUpdatePage(url),
+      openExternal: async (url) => {
+        const failure = openResultFailure(await etn.system.openClientUpdatePage(url));
+        return failure ?? '';
+      },
     }),
   );
   onWorkspaceTeardown(mountSearch({ input: searchInput, host: searchHost }));

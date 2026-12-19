@@ -39,6 +39,12 @@ import { showExportEtnxDialog } from '../import-export/export-dialog.js';
 import { showImportEtnxDialog } from '../import-export/import-dialog.js';
 import { confirmDialog, errorDialog } from '../lib/dialog.js';
 import { button, div, errText, span } from '../lib/dom.js';
+import {
+  archiveDialogLabels,
+  archiveErrorText,
+  exportDialogLabels,
+  saveResultFailure,
+} from '../lib/main-failure.js';
 import { etn } from '../lib/etn.js';
 import { markThoughtCommentPreview } from '../lib/hover-preview.js';
 import { MENU_SEPARATOR, showMenuAt, type MenuItem } from '../lib/menu.js';
@@ -1232,12 +1238,19 @@ async function runExport(format: ExportFormat, etnxOptions?: ExportEtnxOptions):
       return;
     }
     const suggested = format === 'etnx' ? `etnx-${job_id}` : `etnx-${job_id}.${format}`;
-    const result = await etn.system.downloadExport(job_id, suggested, targetPath);
-    if (result.error !== undefined) {
-      notice(t('contextMenu.notSucceededSaveFile', result.error), 'error');
+    const result = await etn.system.downloadExport(
+      job_id,
+      suggested,
+      targetPath,
+      exportDialogLabels(),
+    );
+    if (result.status === 'cancelled') return;
+    const failure = saveResultFailure(result);
+    if (failure !== null) {
+      notice(t('contextMenu.notSucceededSaveFile', failure), 'error');
       return;
     }
-    notice(t('contextMenu.exportSaved', String(result.saved_path)));
+    notice(t('contextMenu.exportSaved', result.status === 'saved' ? result.saved_path : ''));
   } catch (err) {
     notice(t('contextMenu.exportNotSucceeded', errText(err)), 'error');
   }
@@ -1272,17 +1285,14 @@ async function runImport(): Promise<void> {
   }
   let picked: Awaited<ReturnType<typeof etn.system.pickArchiveFile>>;
   try {
-    picked = await etn.system.pickArchiveFile();
+    picked = await etn.system.pickArchiveFile(archiveDialogLabels());
   } catch (err) {
     notice(t('contextMenu.importNotSucceeded', errText(err)), 'error');
     return;
   }
-  if (picked.cancelled) return;
-  if (picked.error !== undefined || picked.filePath === null) {
-    notice(
-      t('contextMenu.importNotSucceeded', picked.error ?? t('contextMenu.fileNotSelected')),
-      'error',
-    );
+  if (picked.status === 'cancel') return;
+  if (picked.status === 'error') {
+    notice(t('contextMenu.importNotSucceeded', archiveErrorText(picked)), 'error');
     return;
   }
   const dialog = await showImportEtnxDialog(picked.filePath);
@@ -1294,9 +1304,8 @@ async function runImport(): Promise<void> {
       dialog.filePath,
       dialog.options,
     );
-    if (result.cancelled) return;
-    if (result.error !== undefined) {
-      notice(t('contextMenu.importNotSucceeded', result.error), 'error');
+    if (result.status === 'error') {
+      notice(t('contextMenu.importNotSucceeded', archiveErrorText(result)), 'error');
       return;
     }
     const s = result.summary;

@@ -165,7 +165,9 @@ export async function uploadWallpaper(
   input: WallpaperUploadInput,
 ): Promise<WallpaperView> {
   if (deps.remote === null) {
-    throw new Error('the server is not connected: connect and try again later.');
+    // Кодовый отказ обрыва связи: текст собирает рендерер по `details.kind`,
+    // английская plain-строка попадала в fallback и при en/zh (ошибка e0c0ef0c).
+    throw new EtnError('INTERNAL', 'the server is not connected', { kind: 'connection-lost' });
   }
   const info = await deps.remote.uploadWallpaper(deps.networkId, {
     data_base64: input.data_base64,

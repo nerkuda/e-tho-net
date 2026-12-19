@@ -55,6 +55,7 @@ import { formatCrossNetworkAddress, parseCrossNetworkAddress } from '@etn/shared
 
 import { store } from '../state.js';
 import { button, div, el, errText, setTooltip, span } from '../lib/dom.js';
+import { openResultFailure } from '../lib/main-failure.js';
 import { etn } from '../lib/etn.js';
 import { notice, noticePartial } from '../lib/notice.js';
 import { notifyPropertyValuesRefreshed } from '../lib/property-values-refresh.js';
@@ -1322,8 +1323,8 @@ function buildMultiTextChipsEditor(opts: {
 async function openUrlExternally(value: string): Promise<void> {
   const trimmed = value.trim();
   if (trimmed === '') return;
-  const err = await etn.system.openExternal(trimmed);
-  if (err !== '') notice(t('attachments.notSucceededOpen', err), 'error');
+  const failure = openResultFailure(await etn.system.openExternal(trimmed));
+  if (failure !== null) notice(t('attachments.notSucceededOpen', failure), 'error');
 }
 
 /**

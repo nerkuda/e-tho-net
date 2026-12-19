@@ -66,6 +66,11 @@ import {
 } from '../editor/editor.js';
 import { applyCommentTemplateIfEmpty } from '../lib/comment-template.js';
 import { errText } from '../lib/dom.js';
+import {
+  archiveDialogLabels,
+  archiveErrorText,
+  saveResultFailure,
+} from '../lib/main-failure.js';
 import { showExportEtnxDialog } from '../import-export/export-dialog.js';
 import { showImportEtnxDialog } from '../import-export/import-dialog.js';
 import { openLinkDeleteDialog, openThoughtDeleteDialog } from '../trash.js';
@@ -93,11 +98,13 @@ async function exportSingleThought(networkId: string, thoughtId: string): Promis
       return;
     }
     const result = await etn.system.downloadExport(job_id, '', dialog.targetPath);
-    if (result.error !== undefined) {
-      notice(t('contextMenu.notSucceededSaveFile', result.error), 'error');
+    if (result.status === 'cancelled') return;
+    const failure = saveResultFailure(result);
+    if (failure !== null) {
+      notice(t('contextMenu.notSucceededSaveFile', failure), 'error');
       return;
     }
-    notice(t('contextMenu.exportSaved', String(result.saved_path)));
+    notice(t('contextMenu.exportSaved', result.status === 'saved' ? result.saved_path : ''));
   } catch (err) {
     notice(t('contextMenu.exportNotSucceeded', errText(err)), 'error');
   }
@@ -114,14 +121,14 @@ async function exportSingleThought(networkId: string, thoughtId: string): Promis
 async function importToThought(networkId: string, parentThoughtId: string): Promise<void> {
   let picked: Awaited<ReturnType<typeof etn.system.pickArchiveFile>>;
   try {
-    picked = await etn.system.pickArchiveFile();
+    picked = await etn.system.pickArchiveFile(archiveDialogLabels());
   } catch (err) {
     notice(t('contextMenu.importNotSucceeded', errText(err)), 'error');
     return;
   }
-  if (picked.cancelled) return;
-  if (picked.error !== undefined || picked.filePath === null) {
-    notice(t('contextMenu.importNotSucceeded', picked.error ?? t('contextMenu.fileNotSelected')), 'error');
+  if (picked.status === 'cancel') return;
+  if (picked.status === 'error') {
+    notice(t('contextMenu.importNotSucceeded', archiveErrorText(picked)), 'error');
     return;
   }
   const dialog = await showImportEtnxDialog(picked.filePath);
@@ -133,9 +140,8 @@ async function importToThought(networkId: string, parentThoughtId: string): Prom
       dialog.filePath,
       dialog.options,
     );
-    if (result.cancelled) return;
-    if (result.error !== undefined) {
-      notice(t('contextMenu.importNotSucceeded', result.error), 'error');
+    if (result.status === 'error') {
+      notice(t('contextMenu.importNotSucceeded', archiveErrorText(result)), 'error');
       return;
     }
     const s = result.summary;

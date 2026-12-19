@@ -35,6 +35,7 @@ import {
 } from '../lib/live/index.js';
 import { closeDialog, confirmDialog, showDialog } from '../lib/dialog.js';
 import { div, el, errText, isConnectionLostError, isHttpUrl, span } from '../lib/dom.js';
+import { fileDialogLabels, openResultFailure } from '../lib/main-failure.js';
 import { radioRow } from '../lib/ui/choice-row.js';
 import { fieldInput, fieldRow } from '../lib/ui/field.js';
 import { filePathField } from '../lib/ui/file-path-field.js';
@@ -807,11 +808,13 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
   async function openDefault(attachment: Attachment): Promise<void> {
     try {
       if (attachment.kind === 'file' && attachment.file_path !== null) {
-        const err = await etn.system.openAttachmentFile(attachment.file_path);
-        if (err !== '') notice(t('attachments.notSucceededOpen', err), 'error');
+        const failure = openResultFailure(
+          await etn.system.openAttachmentFile(attachment.file_path),
+        );
+        if (failure !== null) notice(t('attachments.notSucceededOpen', failure), 'error');
       } else if (attachment.kind === 'url' && attachment.url !== null) {
-        const err = await etn.system.openExternal(attachment.url);
-        if (err !== '') notice(t('attachments.notSucceededOpen', err), 'error');
+        const failure = openResultFailure(await etn.system.openExternal(attachment.url));
+        if (failure !== null) notice(t('attachments.notSucceededOpen', failure), 'error');
       }
     } catch (err) {
       notice(t('attachments.notSucceededOpen', errText(err)), 'error');
@@ -1182,7 +1185,7 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
       placeholder: 'https://…',
       onPick: async () => {
         try {
-          const picked = await etn.system.pickFile();
+          const picked = await etn.system.pickFile(fileDialogLabels());
           if (picked.status !== 'ok') return null;
           if (titleInput.value.trim() === '') titleInput.value = picked.name;
           return picked.path;

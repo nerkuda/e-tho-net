@@ -27,6 +27,7 @@ import { t } from '../lib/i18n.js';
 import type { ClientLogState, DeleteLogsResult } from '../../main/ipc/contract.js';
 import { confirmDialog } from '../lib/dialog.js';
 import { div, el, errText, span } from '../lib/dom.js';
+import { openResultFailure, saveResultFailure, serverLogDialogLabels } from '../lib/main-failure.js';
 import { errorParagraph, setStatusText } from '../lib/ui/messages.js';
 import { etn } from '../lib/etn.js';
 import { uiButton } from '../lib/ui/button.js';
@@ -157,8 +158,8 @@ export function buildLogsSection(opts: LogsSectionOptions = {}): HTMLElement {
 
   async function openClientJournal(): Promise<void> {
     try {
-      const err = await etn.system.openClientLog();
-      if (err !== '') setClientMsg(err, true);
+      const failure = openResultFailure(await etn.system.openClientLog());
+      if (failure !== null) setClientMsg(failure, true);
     } catch (err) {
       setClientMsg(errText(err), true);
     }
@@ -337,13 +338,18 @@ export function buildLogsSection(opts: LogsSectionOptions = {}): HTMLElement {
 
   async function downloadServerJournal(): Promise<void> {
     try {
-      const result = await etn.system.downloadServerLog(selectedServerFile ?? undefined);
-      if (result.error !== undefined && result.error !== '') {
-        setServerMsg(result.error, true);
+      const result = await etn.system.downloadServerLog(
+        selectedServerFile ?? undefined,
+        undefined,
+        serverLogDialogLabels(),
+      );
+      if (result.status === 'cancelled') return;
+      const failure = saveResultFailure(result);
+      if (failure !== null) {
+        setServerMsg(failure, true);
         return;
       }
-      if (result.cancelled) return;
-      setServerMsg(t('settingsLogs.saved', result.saved_path ?? ''));
+      setServerMsg(t('settingsLogs.saved', result.status === 'saved' ? result.saved_path : ''));
     } catch (err) {
       setServerMsg(errText(err), true);
     }
@@ -351,8 +357,8 @@ export function buildLogsSection(opts: LogsSectionOptions = {}): HTMLElement {
 
   async function openServerJournal(): Promise<void> {
     try {
-      const err = await etn.system.openServerLog();
-      if (err !== '') setServerMsg(err, true);
+      const failure = openResultFailure(await etn.system.openServerLog());
+      if (failure !== null) setServerMsg(failure, true);
     } catch (err) {
       setServerMsg(errText(err), true);
     }

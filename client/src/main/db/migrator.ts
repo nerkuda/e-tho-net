@@ -59,7 +59,7 @@ export function loadMigrations(dir: string): Migration[] {
   for (const name of names) {
     const match = /^(\d+)_/.exec(name);
     if (!match) {
-      throw new Error(`ETN: миграция должна начинаться с числа: ${name}`);
+      throw new Error(`ETN: миграция должна начинаться с числа: ${name}`); // i18n: technical — диагностика загрузчика миграций для разработчика
     }
     const id = Number.parseInt(match[1]!, 10);
     const sql = fs.readFileSync(path.join(dir, name), 'utf8');
@@ -72,7 +72,7 @@ export function loadMigrations(dir: string): Migration[] {
   for (let i = 1; i < migrations.length; i++) {
     if (migrations[i]!.id === migrations[i - 1]!.id) {
       throw new Error(
-        `ETN: дублирующийся id миграции ${migrations[i]!.id} (${migrations[i]!.name}, ${migrations[i - 1]!.name})`,
+        `ETN: дублирующийся id миграции ${migrations[i]!.id} (${migrations[i]!.name}, ${migrations[i - 1]!.name})`, // i18n: technical — диагностика загрузчика миграций для разработчика
       );
     }
   }

@@ -1428,6 +1428,43 @@ export const en = {
   'errors.code.UPDATE_INSTALLER_FAILED.installer-launch': 'the update installer did not start',
   'errors.unknownCode': 'the action could not be completed',
 
+  // -- Отказы main и подписи его системных диалогов (ошибка e0c0ef0c) ------
+  /** Безопасное хранилище ОС недоступно (main: details.kind=safe-storage-unavailable). */
+  'errors.safeStorageUnavailable': 'secure storage is unavailable',
+  /** Клиентский журнал не инициализирован (main: details.kind=client-log-unavailable). */
+  'errors.clientLogUnavailable': 'client log is unavailable',
+  /** Отказ валидации адреса сервера при добавлении подключения. */
+  'errors.serverAddressInvalid': 'the server address must start with http:// or https://',
+  /** Отказ валидации пустого API-key при добавлении подключения. */
+  'errors.apiKeyEmpty': 'API key must not be empty',
+  /** Отказ действия main: пустой путь к файлу. */
+  'mainFailure.emptyPath': 'empty file path',
+  'mainFailure.emptyTarget': 'empty target',
+  'mainFailure.invalidTarget': 'invalid target',
+  'mainFailure.invalidFileUrl': 'invalid file:// URL',
+  'mainFailure.invalidUrl': 'invalid link URL',
+  /** Подстановка — схема протокола без двоеточия. */
+  'mainFailure.protocolUnsupported': 'unsupported protocol “%1:”',
+  'mainFailure.protocolUnsupportedNoScheme': 'unsupported protocol',
+  'mainFailure.openFailed': 'the system could not open the item',
+  'mainFailure.writeFailed': 'file write error',
+  'mainFailure.printFailed': 'PDF preparation error',
+  'mainFailure.serverLogMissing': 'No server log files found.',
+  'mainFailure.attachmentNotFound': 'file not found on this computer and no server is connected',
+  /** Подстановка — предельный размер файла в байтах. */
+  'mainFailure.archiveTooLarge': 'the file is larger than %1 bytes',
+  'mainFailure.archiveUnreadable': 'could not read the archive file',
+  // Подписи системных диалогов ОС (DialogLabels: заголовок и подпись фильтра).
+  'dialog.savePdf.title': 'Save PDF',
+  'dialog.savePdf.filter': 'PDF',
+  'dialog.saveServerLog.title': 'Save server log',
+  'dialog.saveExport.title': 'Save export',
+  'dialog.pickArchive.title': 'Select .etnx archive',
+  'dialog.pickArchive.filter': 'ETN export (.etnx, .zip)',
+  'dialog.pickImage.title': 'Select image',
+  'dialog.pickImage.filter': 'Images',
+  'dialog.pickFile.title': 'Select file',
+
   // -- Подключение к серверу (ошибка 390e9746) -----------------------------
   /** Отказ подключения к сохранённому серверу: «метка» + адрес + причина. */
   'connect.failed.withLabel': 'Failed to connect to server “%1” (%2): %3',
