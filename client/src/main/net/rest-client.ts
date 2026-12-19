@@ -1872,18 +1872,6 @@ export class RestClient {
     );
   }
 
-  /** `POST /networks/{nid}/link-types`. */
-  public async createLinkType(
-    networkId: string,
-    input: import('@etn/shared').LinkTypeInput,
-    opts?: RequestOptions,
-  ): Promise<import('@etn/shared').LinkType> {
-    return this.request('POST', `/networks/${encodeURIComponent(networkId)}/link-types`, {
-      body: input,
-      requestOptions: opts,
-    });
-  }
-
   /** `PATCH /networks/{nid}/link-types/{id}` — `If-Match` required. */
   public async updateLinkType(
     networkId: string,
@@ -1896,20 +1884,6 @@ export class RestClient {
       'PATCH',
       `/networks/${encodeURIComponent(networkId)}/link-types/${encodeURIComponent(id)}`,
       { body: input, requestOptions: { ...opts, expectedVersion } },
-    );
-  }
-
-  /** `DELETE /networks/{nid}/link-types/{id}` — `If-Match` required, `?force=1`. */
-  public async deleteLinkType(
-    networkId: string,
-    id: string,
-    expectedVersion: number,
-    opts?: { force?: boolean } & RequestOptions,
-  ): Promise<void> {
-    await this.request(
-      'DELETE',
-      `/networks/${encodeURIComponent(networkId)}/link-types/${encodeURIComponent(id)}`,
-      { query: opts?.force ? { force: '1' } : undefined, requestOptions: opts },
     );
   }
 
@@ -2938,19 +2912,6 @@ export class RestClient {
         body: input,
         requestOptions: opts,
       },
-    );
-  }
-
-  /** `DELETE /networks/{nid}/attachments/{id}`. */
-  public async deleteAttachment(
-    networkId: string,
-    id: string,
-    opts?: RequestOptions,
-  ): Promise<void> {
-    await this.request(
-      'DELETE',
-      `/networks/${encodeURIComponent(networkId)}/attachments/${encodeURIComponent(id)}`,
-      { requestOptions: opts },
     );
   }
 

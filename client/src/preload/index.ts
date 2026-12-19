@@ -269,11 +269,8 @@ function buildApi(): EtnBridgeApi {
       listLinkTypes: (networkId) => invoke('types.listLinkTypes', networkId),
       getLinkTypeCounts: (networkId) => invoke('types.getLinkTypeCounts', networkId),
       getLinkType: (networkId, id) => invoke('types.getLinkType', networkId, id),
-      createLinkType: (networkId, input) => invoke('types.createLinkType', networkId, input),
       updateLinkType: (networkId, id, input, expectedVersion) =>
         invoke('types.updateLinkType', networkId, id, input, expectedVersion),
-      removeLinkType: (networkId, id, expectedVersion, force) =>
-        invoke('types.removeLinkType', networkId, id, expectedVersion, force),
       listTypeProperties: (networkId, ownerType, typeId) =>
         invoke('types.listTypeProperties', networkId, ownerType, typeId),
       createTypeProperty: (networkId, ownerType, typeId, input) =>
@@ -393,7 +390,6 @@ function buildApi(): EtnBridgeApi {
       uploadFile: (networkId, ownerType, ownerId, input) =>
         invoke('attachments.uploadFile', networkId, ownerType, ownerId, input),
       update: (networkId, id, input) => invoke('attachments.update', networkId, id, input),
-      remove: (networkId, id) => invoke('attachments.remove', networkId, id),
       getContent: (networkId, id) => invoke('attachments.getContent', networkId, id),
       updateContent: (networkId, id, input) =>
         invoke('attachments.updateContent', networkId, id, input),

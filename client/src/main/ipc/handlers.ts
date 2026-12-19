@@ -1249,12 +1249,6 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
     bind((networkId: string, id: string) => requireRest(deps).getLinkType(networkId, id)),
   );
   handlers.set(
-    'types.createLinkType',
-    bind((networkId: string, input: Parameters<RestClient['createLinkType']>[1]) =>
-      requireRest(deps).createLinkType(networkId, input),
-    ),
-  );
-  handlers.set(
     'types.updateLinkType',
     bind(
       (
@@ -1263,17 +1257,6 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
         input: Parameters<RestClient['updateLinkType']>[2],
         expectedVersion: number,
       ) => requireRest(deps).updateLinkType(networkId, id, input, expectedVersion),
-    ),
-  );
-  handlers.set(
-    'types.removeLinkType',
-    bind((networkId: string, id: string, expectedVersion: number, force?: boolean) =>
-      requireRest(deps).deleteLinkType(
-        networkId,
-        id,
-        expectedVersion,
-        force ? { force } : undefined,
-      ),
     ),
   );
   handlers.set(
@@ -1799,10 +1782,6 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
     bind((networkId: string, id: string, input: Parameters<RestClient['updateAttachment']>[2]) =>
       requireRest(deps).updateAttachment(networkId, id, input),
     ),
-  );
-  handlers.set(
-    'attachments.remove',
-    bind((networkId: string, id: string) => requireRest(deps).deleteAttachment(networkId, id)),
   );
   handlers.set(
     'attachments.getContent',
@@ -2895,7 +2874,6 @@ const SELF_MUTATING_IPC_METHODS: ReadonlySet<string> = new Set([
   'reminders.remove',
   'attachments.add',
   'attachments.update',
-  'attachments.remove',
   'attachments.uploadFile',
   'attachments.updateContent',
   'attachments.copy',

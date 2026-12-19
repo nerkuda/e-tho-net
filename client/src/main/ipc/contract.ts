@@ -92,7 +92,6 @@ import type {
   LinkDeletionCheckResult,
   LinkType,
   LinkTypeFilterInput,
-  LinkTypeInput,
   LinkTypeUpdateInput,
   LinkUpdateInput,
   LockRow,
@@ -1147,19 +1146,12 @@ export interface EtnApi {
     getLinkTypeCounts(networkId: string): Promise<Record<string, number>>;
     /** `GET /link-types/{id}` — один тип связи (для резолва кликов по activity). */
     getLinkType(networkId: string, id: string): Promise<LinkType>;
-    createLinkType(networkId: string, input: LinkTypeInput): Promise<LinkType>;
     updateLinkType(
       networkId: string,
       id: string,
       input: LinkTypeUpdateInput,
       expectedVersion: number,
     ): Promise<LinkType>;
-    removeLinkType(
-      networkId: string,
-      id: string,
-      expectedVersion: number,
-      force?: boolean,
-    ): Promise<void>;
     /**
      * Property definitions of a type (L6/L21); `ownerType` picks the type
      * kind. Since L21 the list is effective: the type's own definitions plus
@@ -1530,7 +1522,6 @@ export interface EtnApi {
       input: AttachmentFileInput,
     ): Promise<Attachment>;
     update(networkId: string, id: string, input: AttachmentUpdateInput): Promise<Attachment>;
-    remove(networkId: string, id: string): Promise<void>;
     /**
      * `GET /attachments/{id}/usage` — владельцы (мысли, публикации, связи),
      * держащие тот же физический носитель; «облачка» в диалоге выбора обложки
