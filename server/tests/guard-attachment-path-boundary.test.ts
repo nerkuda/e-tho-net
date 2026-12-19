@@ -40,14 +40,16 @@
  * {@link WIRING_SELF_CHECK_BASELINE}).
  *
  * Линии включения: {@link BOUNDARY_CALLERS} и {@link BOUNDARY_HELPER_CHAIN} —
- * реестры «функция → обязательный вызов»; опустошение линии и снятие записи из
- * реестра краснят тест, добавление записи линию не требует (рост разрешён).
+ * реестры «функция → обязательный вызов»; сверка линии с реестром
+ * двусторонняя: опустошение линии, снятие записи из реестра и запись реестра
+ * без строки линии краснят тест (новая запись вносится вместе со строкой линии).
  * Строгие линии кейсов самопроверки (`SELF_CHECK_BASELINE`,
  * `LEAF_SHAPE_BASELINE`, `LINE_HELPER_BASELINE`, `REGISTRY_LINE_BASELINE`,
  * `POINT_SELF_CHECK_BASELINE`, `POSITIVE_SELF_CHECK_BASELINE`,
  * `WIRING_SELF_CHECK_BASELINE`, `GUARD_POSITIVE_BASELINE`): кейс без строки
  * линии и строка линии без кейса краснят. Таблица `REGISTRY_LINE_CASES` держит
- * позитив и оба негатива каждой линии реестра, `LEAF_SHAPE_CASES` — каждое
+ * позитив и три негатива (пустая линия, строка линии без реестра, запись реестра
+ * без строки линии) каждой линии реестра, `LEAF_SHAPE_CASES` — каждое
  * правило формы листового модуля, `POSITIVE_SELF_CHECK_CASES` — позитив и
  * негатив проверки мета-позитивов. Позитивы реальных файлов читаются и
  * проверяются независимо по путям (не только через фикстуру/переменную), а у
@@ -84,6 +86,15 @@
  * на обеих платформах (raw, удаление, копирование, публикация).
  *
  * Сторож входит в обычный прогон `npm -w @etn/server test`.
+ * Якорь самопроверки: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations` держат
+ * полный текст каждого `it(...)`, `SELF_SOURCE_SKELETON_HASH` + `selfSourceSkeletonViolations` —
+ * весь код, фикстуры и чтения источников вне `it`; подмена чтения/источника, no-op
+ * помощника, снятие `it`/ассерта — красный (скелет помнит и число `it`); пара
+ * взаимных якорных `it` ловит снятие каждого из них, identity `SELF_FILE` (где есть) и
+ * `fs.statSync`-сверка — подмену собственного файла копией-фикстурой. Действующая
+ * граница — только одновременное удаление блока якорей целиком; прежние границы
+ * «одновременное удаление строки линии/записи и кейса», «удаление строки линии
+ * реестра» сняты — якорь скелета и тексты `it` краснят их.
  */
 
 import assert from 'node:assert/strict';
@@ -91,6 +102,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import {
+  selfSourceAnchorHash,
+  selfSourceAnchorsViolations,
+  selfSourceSkeletonHash,
+  selfSourceSkeletonViolations,
+} from './guard-helpers.js';
 
 /** Корень `server/src` — для файловых точек вне сервиса вложений. */
 const SERVER_SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
@@ -417,8 +434,9 @@ function positiveCheckViolations(checks: readonly PositiveCheck[], source: strin
 }
 
 /**
- * Линия реестра: пустая линия — красный, запись линии, снятая из реестра, —
- * красный. Новая запись реестра строки линии не требует.
+ * Линия реестра: двусторонняя строгая сверка с реестром — пустая линия,
+ * запись линии, снятая из реестра, и запись реестра без строки линии —
+ * красный.
  */
 function registryGrowthViolations(
   lineName: string,
@@ -428,9 +446,15 @@ function registryGrowthViolations(
   if (line.length === 0) {
     return [`линия ${lineName} пуста — реестр не сокращается до нуля`];
   }
-  return line
-    .filter((fn) => !(fn in registry))
-    .map((fn) => `${fn}: строка линии ${lineName} снята из реестра`);
+  const lineSet = new Set(line);
+  return [
+    ...line
+      .filter((fn) => !(fn in registry))
+      .map((fn) => `${fn}: строка линии ${lineName} снята из реестра`),
+    ...Object.keys(registry)
+      .filter((fn) => !lineSet.has(fn))
+      .map((fn) => `${fn}: запись реестра ${lineName} без строки линии`),
+  ];
 }
 
 /** Линия кейсов самопроверки: строгая сверка таблицы кейсов со снимком. */
@@ -810,12 +834,17 @@ const LINE_HELPER_CASES: readonly LineHelperCase[] = [
   {
     name: 'линия реестра: строка линии снята из реестра — красная',
     expected: 'red',
-    evaluate: () => registryGrowthViolations('fixture', ['ghost'], { a: 'b' }),
+    evaluate: () => registryGrowthViolations('fixture', ['ghost'], {}),
+  },
+  {
+    name: 'линия реестра: запись реестра без строки линии — красная',
+    expected: 'red',
+    evaluate: () => registryGrowthViolations('fixture', ['a'], { a: 'a', b: 'b' }),
   },
   {
     name: 'линия реестра: согласована — чисто',
     expected: 'clean',
-    evaluate: () => registryGrowthViolations('fixture', ['a'], { a: 'b' }),
+    evaluate: () => registryGrowthViolations('fixture', ['a'], { a: 'a' }),
   },
   {
     name: 'линия кейсов: пустая линия — красная',
@@ -842,6 +871,7 @@ const LINE_HELPER_CASES: readonly LineHelperCase[] = [
 const LINE_HELPER_BASELINE = [
   'линия реестра: пустая линия — красная',
   'линия реестра: строка линии снята из реестра — красная',
+  'линия реестра: запись реестра без строки линии — красная',
   'линия реестра: согласована — чисто',
   'линия кейсов: пустая линия — красная',
   'линия кейсов: строка линии без кейса — красная',
@@ -908,7 +938,16 @@ const REGISTRY_LINE_CASES: readonly RegistryLineCase[] = [
       name: `негатив: строка ghost снята из реестра ${entry.lineName}`,
       lineName: entry.lineName,
       line: ['ghost'],
-      registry: entry.registry,
+      registry: {},
+      expected: 'red',
+    }),
+  ),
+  ...REGISTRY_LINES.map(
+    (entry): RegistryLineCase => ({
+      name: `негатив: запись ghost без строки линии ${entry.lineName}`,
+      lineName: entry.lineName,
+      line: entry.line,
+      registry: { ...entry.registry, ghost: 'ghost' },
       expected: 'red',
     }),
   ),
@@ -927,6 +966,10 @@ const REGISTRY_LINE_BASELINE = [
   'негатив: строка ghost снята из реестра BOUNDARY_HELPER_CHAIN',
   'негатив: строка ghost снята из реестра BOUNDARY_FILE_POINTS',
   'негатив: строка ghost снята из реестра BOUNDARY_DB_POINTS',
+  'негатив: запись ghost без строки линии BOUNDARY_CALLERS',
+  'негатив: запись ghost без строки линии BOUNDARY_HELPER_CHAIN',
+  'негатив: запись ghost без строки линии BOUNDARY_FILE_POINTS',
+  'негатив: запись ghost без строки линии BOUNDARY_DB_POINTS',
 ];
 
 /** Кейс самопроверки позитивов-мета. */
@@ -1439,3 +1482,86 @@ describe('guard: граница серверного хранения файло
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` этого
+ * файла удержан по хешу, а весь остальной код, фикстуры и чтения источников —
+ * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
+ * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
+ * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
+ * чтения; граница — только одновременное удаление блока якорей целиком.
+ */
+const SELF_SOURCE_SKELETON_HASH = '416f00b7aa1adc55';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'файловые функции, хеш, поток, удаление и копирование вызывают помощник границы', hash: 'd794ac5ef695af06' },
+  { name: 'помощники ведут к единственной реализации правила', hash: 'c02476db49234e22' },
+  { name: 'файловые точки экспорта вызывают помощник границы', hash: '42276a0558e6743e' },
+  { name: 'миграционный хеш файла вложения вызывает помощник границы', hash: 'afb5c310560398f3' },
+  { name: 'помощник границы экспортируется и сравнивает реальные пути (форма листового модуля)', hash: 'bf8895061ed6c0cb' },
+  { name: 'линии реестров: позитивы и негативы (таблица)', hash: '7e00bd98230272fa' },
+  { name: 'настройка из конфига доходит до домена (index.ts)', hash: 'da130d172b0bbf07' },
+  { name: 'самопроверка: проводка настройки краснит и чистит', hash: 'a7980f950558820d' },
+  { name: 'самопроверка: фикстурные кейсы краснят и чистят', hash: 'bbd34996c3a096cc' },
+  { name: 'самопроверка: помощники линий держат пустоту и обе стороны сверки', hash: '1b413f78019a549b' },
+  { name: 'самопроверка: точки и позитивы-мета держат красный и чистый', hash: 'b5a839504e69a3ec' },
+  { name: 'позитивы сторожа: проверки реально исполняются в файле', hash: 'b607b41265c8fc51' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: 'a94dbe54e000a51d' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
+];
+
+describe('якорь самопроверки: тексты it не сокращены', () => {
+  it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    assert.equal(
+      path.resolve(SELF_FILE),
+      path.resolve(fileURLToPath(import.meta.url)),
+      'SELF_FILE указывает не на сам файл сторожа',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+      1,
+      'фикстура скелета: несовпавший якорь — красный',
+    );
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+      0,
+      'фикстура скелета: совпавший якорь — чисто',
+    );
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+    const probe = 'it("x", () => { assert.ok(true); })';
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }]).length,
+      0,
+      'фикстура якоря: совпадающий текст — чисто',
+    );
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+      1,
+      'фикстура якоря: изменённый текст — красный',
+    );
+  });
+
+  it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+  });
+});
+/* self-source-anchors:end */
