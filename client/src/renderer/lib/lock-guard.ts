@@ -421,6 +421,8 @@ function entityLabel(entityType: string): string {
       return t('lockGuard.etotTypeLink');
     case 'property':
       return t('lockGuard.thisProperty');
+    case 'attachment':
+      return t('lockGuard.etoVlozhenie');
     default:
       return t('lockGuard.obekt');
   }

@@ -48,7 +48,9 @@ function shimDom(): void {
 shimDom();
 
 const { store } = await import('../src/renderer/state.js');
-const { acquireOrShowBlocked } = await import('../src/renderer/lib/lock-guard.js');
+const { acquireOrShowBlocked, blockedByLockMessage } = await import(
+  '../src/renderer/lib/lock-guard.js'
+);
 
 /**
  * Кладёт дублёр моста `etn`. `lib/etn.ts` читает мост лениво: при
@@ -109,5 +111,21 @@ describe('lock-guard: неудачный захват не блокирует (8
     } finally {
       store.update({ networkId: prevNetworkId });
     }
+  });
+});
+
+describe('lock-guard: сообщение о захвате называет вид сущности (вложение)', () => {
+  it('LOCKED на вложении: «вложение», а не общее «объект»', () => {
+    const holder = {
+      id: 'lock-a',
+      entity_type: 'attachment',
+      entity_id: 'attachment-1',
+      user_id: 'user-1',
+      client_id: null,
+      acquired_at_ms: 0,
+    };
+    const message = blockedByLockMessage('attachment', holder);
+    assert.match(message, /вложение/i, `ожидали вид «вложение», получили: ${message}`);
+    assert.doesNotMatch(message, /объект/i, `общее «объект» недопустимо: ${message}`);
   });
 });

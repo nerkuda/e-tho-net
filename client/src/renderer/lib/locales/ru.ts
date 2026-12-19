@@ -4194,6 +4194,7 @@ export const ru = {
   'lockGuard.etotTypeThought': 'Этот тип мысли',
   'lockGuard.etotTypeLink': 'Этот тип связи',
   'lockGuard.thisProperty': 'Это свойство',
+  'lockGuard.etoVlozhenie': 'Это вложение',
   'lockGuard.obekt': 'Объект',
 
   // -- metadata ----------------------------------------------------------

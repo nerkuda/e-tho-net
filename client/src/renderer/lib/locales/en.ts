@@ -4120,6 +4120,7 @@ export const en = {
   'lockGuard.etotTypeThought': 'This thought type',
   'lockGuard.etotTypeLink': 'This link type',
   'lockGuard.thisProperty': 'This property',
+  'lockGuard.etoVlozhenie': 'This attachment',
   'lockGuard.obekt': 'Object',
 
   // -- metadata ----------------------------------------------------------

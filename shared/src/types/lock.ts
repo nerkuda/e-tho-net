@@ -14,7 +14,13 @@
  */
 
 /** Logical entity kinds the lock table can hold a row for. */
-export type LockEntityType = 'thought' | 'link' | 'thought_type' | 'link_type' | 'property';
+export type LockEntityType =
+  | 'thought'
+  | 'link'
+  | 'thought_type'
+  | 'link_type'
+  | 'property'
+  | 'attachment';
 
 /** Wire shape of an active lock as returned by `/locks` and `edit.*` events. */
 export interface LockRow {

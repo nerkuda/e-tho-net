@@ -2667,6 +2667,7 @@ export const zh = {
   'lockGuard.etotTypeThought': '此想法类型',
   'lockGuard.etotTypeLink': '此链接类型',
   'lockGuard.thisProperty': '此属性',
+  'lockGuard.etoVlozhenie': '此附件',
   'lockGuard.obekt': '对象',
   'metadata.avtorCreate': '创建者',
   'metadata.lastEditor': '最后编辑者',
