@@ -1,6 +1,16 @@
 {
   "name": "e0c0ef0c-import-en",
-  "description": "GUI-гейт ошибки e0c0ef0c (en): импорт .etnx в небазовом слое. Стенд сеет слой «E2E Layer» и .etnx-архив (фикстура ui-probe.e0c0ef0c-seed.mjs). Нативный диалог ОС подменён стендовым стабом (ETN_DIALOG_RESULT/ETN_DIALOG_LOG): заголовок и фильтр диалога .etnx фиксируются в журнале и проверяются драйвером; в сценарии проверяются язык диалога импорта, локализованный тост с именем слоя и отсутствие смешанного текста. Запуск: ETN_DIALOG_RESULT='{\"canceled\":false,\"filePaths\":[\"<path>\"]}' ETN_DIALOG_LOG=<log> node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-import-en.scenario.json --scenario-seed client/scripts/ui-probe.e0c0ef0c-seed.mjs",
+  "description": "GUI-гейт ошибки e0c0ef0c (en): импорт .etnx в небазовом слое. Стенд сеет слой «E2E Layer» и .etnx-архив (stand.scenarioSeed — фикстура ui-probe.e0c0ef0c-seed.mjs). Нативный диалог ОС подменён штатным стабом main (stand.stubMain, stand.dialogQueue с путём {{etnxPath}}): шаг fileLog сверяет журнал диалогов {{dialogLog}} ПО ПОРЯДКУ — вид, заголовок, имя фильтра ETN export (.etnx, .zip) и свойства openFile; в сценарии проверяются локализованный тост с именем слоя и отсутствие смешанного текста. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-import-en.scenario.json (режим стенда объявлен в stand сценария).",
+  "stand": {
+    "stubMain": true,
+    "scenarioSeed": "ui-probe.e0c0ef0c-seed.mjs",
+    "dialogQueue": {
+      "canceled": false,
+      "filePaths": [
+        "{{etnxPath}}"
+      ]
+    }
+  },
   "timeout": 180000,
   "steps": [
     { "name": "onboarding-visible", "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null" },
@@ -62,6 +72,24 @@
       "waitFor": "[...document.querySelectorAll('.notice-text')].some((e) => (e.textContent || '').trim() === 'Import failed: Import is not available in layer “{{layerTitle}}”. Switch to the base layer and try again.')"
     },
     { "name": "toast-text", "probe": "[...document.querySelectorAll('.notice-text')].map((e) => (e.textContent || '').trim()).filter((s) => s.startsWith('Import failed:'))", "expect": ["Import failed: Import is not available in layer “{{layerTitle}}”. Switch to the base layer and try again."] },
-    { "name": "toast-no-cyrillic", "probe": "/[А-Яа-яЁё]/.test([...document.querySelectorAll('.notice-text')].map((e) => e.textContent || '').join(' '))", "expect": false }
+    { "name": "toast-no-cyrillic", "probe": "/[А-Яа-яЁё]/.test([...document.querySelectorAll('.notice-text')].map((e) => e.textContent || '').join(' '))", "expect": false },
+    {
+      "name": "dialog-log",
+      "fileLog": {
+        "file": "{{dialogLog}}",
+        "expect": [
+          {
+            "kind": "showOpenDialog",
+            "title": "Select .etnx archive",
+            "filterNames": [
+              "ETN export (.etnx, .zip)"
+            ],
+            "properties": [
+              "openFile"
+            ]
+          }
+        ]
+      }
+    }
   ]
 }

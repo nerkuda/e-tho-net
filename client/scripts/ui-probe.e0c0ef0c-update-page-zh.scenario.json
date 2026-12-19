@@ -1,6 +1,23 @@
 {
   "name": "e0c0ef0c-update-page-zh",
-  "description": "GUI-гейт ошибки e0c0ef0c (zh): баннер рекомендованной версии клиента и открытие страницы релиза. Сервер стенда запускается с ETN_RECOMMENDED_CLIENT_VERSION=0.17.4 и ETN_CLIENT_DOWNLOAD_URL=https://github.com/nerkuda/e-tho-net/releases/tag/v0.17.4; нативный shell.openExternal подменён стендовым стабом (ETN_SHELL_LOG/ETN_SHELL_COUNTER, очередь ETN_SHELL_RESULT [{\"ok\":false,\"message\":\"stub: no handler\"},{\"ok\":true}]). Язык интерфейса берётся с сервера: запуск с --server-language zh. Проверяются локализованные заголовок/подзаголовок/кнопки баннера, вердикт getCompatibility, локализованная строка ошибки при отказе ОС, её исчезновение после успешного повтора и код invalid_url границы openClientUpdatePage. Запуск: ETN_RECOMMENDED_CLIENT_VERSION=0.17.4 ETN_CLIENT_DOWNLOAD_URL=https://github.com/nerkuda/e-tho-net/releases/tag/v0.17.4 ETN_SHELL_RESULT='[{\"ok\":false,\"message\":\"stub: no handler\"},{\"ok\":true}]' ETN_SHELL_COUNTER=<абс-файл> ETN_SHELL_LOG=<абс-файл> node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-update-page-zh.scenario.json --server-language zh",
+  "description": "GUI-гейт ошибки e0c0ef0c (zh): баннер рекомендованной версии клиента и открытие страницы релиза. Режим стенда объявлен в stand: serverEnv задаёт серверу ETN_RECOMMENDED_CLIENT_VERSION=0.17.4 и ETN_CLIENT_DOWNLOAD_URL=https://github.com/nerkuda/e-tho-net/releases/tag/v0.17.4; stubMain подменяет shell.openExternal, stand.shellQueue — [отказ ОС, успех], serverLanguage zh. Шаг fileLog сверяет журнал {{shellLog}} ПО ПОРЯДКУ — два вызова openExternal на страницу релиза (отказ, успех). Проверяются локализованные заголовок/подзаголовок/кнопки баннера, вердикт getCompatibility, локализованная строка ошибки при отказе ОС, её исчезновение после успешного повтора и код invalid_url границы openClientUpdatePage. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-update-page-zh.scenario.json (режим стенда объявлен в stand сценария).",
+  "stand": {
+    "stubMain": true,
+    "serverLanguage": "zh",
+    "serverEnv": {
+      "ETN_RECOMMENDED_CLIENT_VERSION": "0.17.4",
+      "ETN_CLIENT_DOWNLOAD_URL": "https://github.com/nerkuda/e-tho-net/releases/tag/v0.17.4"
+    },
+    "shellQueue": [
+      {
+        "ok": false,
+        "message": "stub: no handler"
+      },
+      {
+        "ok": true
+      }
+    ]
+  },
   "timeout": 240000,
   "texts": {
     "bannerTitle": {
@@ -152,6 +169,24 @@
       "expect": {
         "status": "error",
         "code": "invalid_url"
+      }
+    },
+    {
+      "name": "shell-log",
+      "fileLog": {
+        "file": "{{shellLog}}",
+        "expect": [
+          {
+            "kind": "openExternal",
+            "target": "https://github.com/nerkuda/e-tho-net/releases/tag/v0.17.4",
+            "result": "stub: no handler"
+          },
+          {
+            "kind": "openExternal",
+            "target": "https://github.com/nerkuda/e-tho-net/releases/tag/v0.17.4",
+            "result": "ok"
+          }
+        ]
       }
     },
     {

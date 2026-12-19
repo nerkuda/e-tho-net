@@ -1,6 +1,13 @@
 {
   "name": "e0c0ef0c-import-errors-en",
-  "description": "GUI-гейт ошибки e0c0ef0c (en): ошибки выбора и импорта .etnx вне базового слоя — нет доступа/файл исчез, размер больше 52428800 байт, не архив ETN (.etnx и .zip), отмена выбора. Стенд сеет файлы и публикацию фикстурой ui-probe.e0c0ef0c-dod-e-seed.mjs; нативный диалог выбора подменён стендовым стабом ETN_DIALOG_RESULT (очередь из пяти ответов: missing, too-large, garbage .etnx, garbage .zip, cancel) и ETN_DIALOG_LOG; проверяются локализованные тосты, заголовок диалога импорта, тихая отмена и сохранность details.reason=invalid_zip в конверте ошибки IPC. Запуск: ETN_DIALOG_RESULT=<json-очередь> ETN_DIALOG_COUNTER=<файл-счётчик> ETN_DIALOG_LOG=<log> node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-import-errors-en.scenario.json --scenario-seed client/scripts/ui-probe.e0c0ef0c-dod-e-seed.mjs",
+  "description": "GUI-гейт ошибки e0c0ef0c (en): ошибки выбора и импорта .etnx вне базового слоя — нет доступа/файл исчез, размер больше 52428800 байт, не архив ETN (.etnx и .zip), отмена выбора. Стенд сеет файлы и публикацию фикстурой stand.scenarioSeed (ui-probe.e0c0ef0c-dod-e-seed.mjs); нативный диалог выбора подменён штатным стабом main (stand.stubMain, stand.dialogQueue mode import-errors — пять ответов: missing, too-large, garbage .etnx, garbage .zip, cancel). Шаг fileLog сверяет журнал {{dialogLog}} ПО ПОРЯДКУ — пять вызовов (вид, заголовок, имя фильтра, свойства openFile); проверяются локализованные тосты, заголовок диалога импорта, тихая отмена и сохранность details.reason=invalid_zip в конверте ошибки IPC. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-import-errors-en.scenario.json (режим стенда объявлен в stand сценария).",
+  "stand": {
+    "stubMain": true,
+    "scenarioSeed": "ui-probe.e0c0ef0c-dod-e-seed.mjs",
+    "dialogQueue": {
+      "mode": "import-errors"
+    }
+  },
   "timeout": 240000,
   "texts": {
     "settings": {
@@ -364,6 +371,64 @@
         "envelope": true,
         "code": "VALIDATION_ERROR",
         "reason": "invalid_zip"
+      }
+    },
+    {
+      "name": "dialog-log",
+      "fileLog": {
+        "file": "{{dialogLog}}",
+        "expect": [
+          {
+            "kind": "showOpenDialog",
+            "title": "Select .etnx archive",
+            "filterNames": [
+              "ETN export (.etnx, .zip)"
+            ],
+            "properties": [
+              "openFile"
+            ]
+          },
+          {
+            "kind": "showOpenDialog",
+            "title": "Select .etnx archive",
+            "filterNames": [
+              "ETN export (.etnx, .zip)"
+            ],
+            "properties": [
+              "openFile"
+            ]
+          },
+          {
+            "kind": "showOpenDialog",
+            "title": "Select .etnx archive",
+            "filterNames": [
+              "ETN export (.etnx, .zip)"
+            ],
+            "properties": [
+              "openFile"
+            ]
+          },
+          {
+            "kind": "showOpenDialog",
+            "title": "Select .etnx archive",
+            "filterNames": [
+              "ETN export (.etnx, .zip)"
+            ],
+            "properties": [
+              "openFile"
+            ]
+          },
+          {
+            "kind": "showOpenDialog",
+            "title": "Select .etnx archive",
+            "filterNames": [
+              "ETN export (.etnx, .zip)"
+            ],
+            "properties": [
+              "openFile"
+            ]
+          }
+        ]
       }
     },
     {

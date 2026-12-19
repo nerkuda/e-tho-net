@@ -1,6 +1,10 @@
 {
   "name": "e0c0ef0c-dialogs-en",
-  "description": "GUI-гейт ошибки e0c0ef0c (en): заголовки и фильтры нативных диалогов main и тихая отмена. Стенд сеет слой, архив, публикацию «E0C0-PUB» и включает журнал сервера (фикстура ui-probe.e0c0ef0c-dod-e-seed.mjs). Нативные диалоги ОС подменены стендовым стабом (ETN_DIALOG_RESULT/ETN_DIALOG_LOG): сценарий по очереди открывает выбор изображения (обои), сохранение пути экспорта мысли (pickSavePath), выбор файла вложения (pickFile), сохранение экспорта публикации HTML (downloadExport), сохранение PDF публикации (exportPdf), сохранение журнала сервера (downloadServerLog) и отменяет каждый диалог; проверяет, что отмена не даёт ошибок и тостов, подписи — на языке интерфейса по журналу диалогов. Запуск: ETN_DIALOG_LOG=<log> node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-dialogs-en.scenario.json --scenario-seed client/scripts/ui-probe.e0c0ef0c-dod-e-seed.mjs",
+  "description": "GUI-гейт ошибки e0c0ef0c (en): заголовки и фильтры нативных диалогов main и тихая отмена. Стенд сеет слой, архив, публикацию «E0C0-PUB» и включает журнал сервера (stand.scenarioSeed — фикстура ui-probe.e0c0ef0c-dod-e-seed.mjs). Нативные диалоги ОС подменены штатным стабом main (stand.stubMain; журнал {{dialogLog}}, по умолчанию отмена): сценарий по очереди открывает выбор изображения (обои), сохранение пути экспорта мысли (pickSavePath), выбор файла вложения (pickFile), сохранение экспорта публикации HTML (downloadExport), сохранение PDF публикации (exportPdf), сохранение журнала сервера (downloadServerLog) и отменяет каждый диалог. Шаг fileLog сверяет журнал диалогов ПО ПОРЯДКУ: вид, заголовок, имена фильтров и свойства; пробы проверяют, что отмена не даёт ошибок и тостов. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-dialogs-en.scenario.json (режим стенда объявлен в stand сценария).",
+  "stand": {
+    "stubMain": true,
+    "scenarioSeed": "ui-probe.e0c0ef0c-dod-e-seed.mjs"
+  },
   "timeout": 240000,
   "texts": {
     "settings": {
@@ -416,6 +420,50 @@
       "name": "save-log-settings-closed",
       "timeout": 15000,
       "waitFor": "document.querySelector('.dialog-backdrop') === null && document.querySelectorAll('.notice').length === 0"
+    },
+    {
+      "name": "dialog-log",
+      "fileLog": {
+        "file": "{{dialogLog}}",
+        "expect": [
+          {
+            "kind": "showOpenDialog",
+            "title": "Select image",
+            "filterNames": [
+              "Images"
+            ],
+            "properties": [
+              "openFile"
+            ]
+          },
+          {
+            "kind": "showSaveDialog",
+            "title": "Save export"
+          },
+          {
+            "kind": "showOpenDialog",
+            "title": "Select file",
+            "properties": [
+              "openFile"
+            ]
+          },
+          {
+            "kind": "showSaveDialog",
+            "title": "Save export"
+          },
+          {
+            "kind": "showSaveDialog",
+            "title": "Save PDF",
+            "filterNames": [
+              "PDF"
+            ]
+          },
+          {
+            "kind": "showSaveDialog",
+            "title": "Save server log"
+          }
+        ]
+      }
     },
     {
       "name": "final-surfaces-clean",

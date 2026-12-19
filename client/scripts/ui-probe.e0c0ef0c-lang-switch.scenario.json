@@ -1,6 +1,6 @@
 {
   "name": "e0c0ef0c-language-switch",
-  "description": "GUI-гейт ошибки e0c0ef0c (смена языка и новое сообщение main): в живом диалоге настроек язык переключается ru → en → zh кнопкой «Применить» (диалог не закрывается и перерисовывается), после каждого переключения новое сообщение main — отказ system.openServerLog (в свежем стенде файлов журнала сервера нет) — показывается на текущем языке интерфейса, без русских и английских вставок при en/zh. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-lang-switch.scenario.json",
+  "description": "GUI-гейт ошибки e0c0ef0c (смена языка и новое сообщение main): в живом диалоге настроек язык переключается ru → en → zh кнопкой «Применить» (диалог не закрывается и перерисовывается), после каждого переключения новое сообщение main — отказ system.openServerLog (в свежем стенде файлов журнала сервера нет) — показывается на текущем языке интерфейса, без русских и английских вставок при en/zh. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-lang-switch.scenario.json (сеть и язык — по умолчанию стенда).",
   "timeout": 180000,
   "steps": [
     {

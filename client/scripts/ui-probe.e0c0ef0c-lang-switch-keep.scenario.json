@@ -1,6 +1,9 @@
 {
   "name": "e0c0ef0c-lang-switch-keep",
-  "description": "GUI-гейт ошибки e0c0ef0c: решение Q3 (уже показанное сообщение остаётся на прежнем языке), TTL тоста и смена языка с сервера при открытом модальном диалоге. Стенд сеет URL-вложение «E0C0 js link» (фикстура ui-probe.e0c0ef0c-dod-e-seed.mjs). A: при en открыт диалог добавления вложения, язык сервера меняется PUT /admin/settings/language zh — UI переключается на zh, диалог остаётся открыт. B: отказ внешней ссылки javascript: даёт тост на zh. C: пользователь меняет язык в настройках на en, пока тост виден — тост остаётся zh (Q3). D: тост скрывается по TTL (4 с). E: повторный отказ — новый тост на en. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-lang-switch-keep.scenario.json --scenario-seed client/scripts/ui-probe.e0c0ef0c-dod-e-seed.mjs",
+  "description": "GUI-гейт ошибки e0c0ef0c: решение Q3 (уже показанное сообщение остаётся на прежнем языке), TTL и повторный показ при смене языка; фикстура stand.scenarioSeed (ui-probe.e0c0ef0c-dod-e-seed.mjs) засевает слой, публикацию и включает журнал сервера. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-lang-switch-keep.scenario.json (режим стенда объявлен в stand сценария).",
+  "stand": {
+    "scenarioSeed": "ui-probe.e0c0ef0c-dod-e-seed.mjs"
+  },
   "timeout": 240000,
   "steps": [
     {

@@ -1,6 +1,16 @@
 {
   "name": "e0c0ef0c-compat-outdated-en",
-  "description": "GUI-гейт ошибки e0c0ef0c (en): отказ подключения из-за несовместимых версий до аутентификации. Сервер стенда запускается с ETN_CLIENT_COMPATIBILITY='>=0.16.0 <0.17.0' и ETN_RECOMMENDED_CLIENT_VERSION=0.16.5 (клиент 0.17.3 вне диапазона сервера); язык интерфейса до входа задаёт локаль ОС: ETN_FAKE_SYSTEM_LANGS=en-US. Проверяются локализованная строка отказа на экране подключения (connect.failed.address + connect.reason.compatibility + reason/facts из вердикта, без технического текста main и без кириллицы на en/zh), блокирующий вердикт getCompatibility, что блокирующий диалог до входа не показывается, форма возвращается в рабочее состояние и коды границы addProfile (server_address_invalid, api_key_empty) в конверте ошибки IPC. Запуск: ETN_CLIENT_COMPATIBILITY='>=0.16.0 <0.17.0' ETN_RECOMMENDED_CLIENT_VERSION=0.16.5 ETN_FAKE_SYSTEM_LANGS=en-US node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-compat-outdated-en.scenario.json",
+  "description": "GUI-гейт ошибки e0c0ef0c (en): отказ подключения из-за несовместимых версий до аутентификации. Режим стенда объявлен в stand: serverEnv задаёт серверу ETN_CLIENT_COMPATIBILITY='>=0.16.0 <0.17.0' и ETN_RECOMMENDED_CLIENT_VERSION=0.16.5 (клиент 0.17.3 вне диапазона сервера), clientEnv — локаль ОС ETN_FAKE_SYSTEM_LANGS=en-US, stubMain включает стаб main. Проверяются локализованная строка отказа на экране подключения (connect.failed.address + connect.reason.compatibility + reason/facts из вердикта, без технического текста main и без кириллицы на en/zh), блокирующий вердикт getCompatibility, что блокирующий диалог до входа не показывается, форма возвращается в рабочее состояние и коды границы addProfile (server_address_invalid, api_key_empty) в конверте ошибки IPC. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-compat-outdated-en.scenario.json (режим стенда объявлен в stand сценария).",
+  "stand": {
+    "stubMain": true,
+    "clientEnv": {
+      "ETN_FAKE_SYSTEM_LANGS": "en-US"
+    },
+    "serverEnv": {
+      "ETN_CLIENT_COMPATIBILITY": ">=0.16.0 <0.17.0",
+      "ETN_RECOMMENDED_CLIENT_VERSION": "0.16.5"
+    }
+  },
   "timeout": 240000,
   "texts": {
     "expectedError": {

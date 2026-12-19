@@ -1,6 +1,12 @@
 {
   "name": "e0c0ef0c-connection-lost-en",
-  "description": "GUI-гейт ошибки e0c0ef0c (en): отказ изменяющего действия при обрыве связи с сервером. Стендовый патч main подменяет статус сокета сети в центральном IPC-гейте (ETN_FAULT_CONNECTION_LOST=1 → reconnecting). Язык интерфейса: язык сервера по умолчанию en. Пользователь открывает контекстное меню центральной мысли стенда и выбирает «Изменить актуальность»: гейт отклоняет thoughts.update до REST и возвращает EtnError INTERNAL details.kind=connection-lost, рендерер показывает диалог с локализованным заголовком и текстом без кириллицы. Проверяются конверт ошибки IPC (code/details.kind/details.networkId), что чтение мысли не блокируется и что мысль на сервере не изменилась (active=true). Запуск: ETN_FAULT_CONNECTION_LOST=1 node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-connection-lost-en.scenario.json",
+  "description": "GUI-гейт ошибки e0c0ef0c (en): отказ изменяющего действия при обрыве связи с сервером. Режим стенда объявлен в stand: stubMain подменяет статус сокета сети в центральном IPC-гейте (clientEnv ETN_FAULT_CONNECTION_LOST=1 → reconnecting); язык интерфейса — язык сервера по умолчанию en. Пользователь открывает контекстное меню центральной мысли стенда и выбирает «Изменить актуальность»: гейт отклоняет thoughts.update до REST и возвращает EtnError INTERNAL details.kind=connection-lost, рендерер показывает диалог с локализованным заголовком и текстом без кириллицы. Проверяются конверт ошибки IPC (code/details.kind/details.networkId), что чтение мысли не блокируется и что мысль на сервере не изменилась (active=true). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-connection-lost-en.scenario.json (режим стенда объявлен в stand сценария).",
+  "stand": {
+    "stubMain": true,
+    "clientEnv": {
+      "ETN_FAULT_CONNECTION_LOST": "1"
+    }
+  },
   "timeout": 240000,
   "texts": {
     "editActive": {

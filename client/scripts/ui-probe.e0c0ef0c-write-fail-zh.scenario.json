@@ -1,6 +1,14 @@
 {
   "name": "e0c0ef0c-write-fail-zh",
-  "description": "GUI-гейт ошибки e0c0ef0c (zh): ошибки записи файла в main — экспорт публикации (HTML и PDF) и журнал сервера. Стенд сеет публикацию «E0C0-PUB» и включает журнал сервера (фикстура ui-probe.e0c0ef0c-dod-e-seed.mjs). Язык интерфейса: сервер запущен с --server-language zh. Стендовый стаб диалогов сохранения (ETN_DIALOG_RESULT/ETN_DIALOG_COUNTER) трижды возвращает путь в несуществующем каталоге (<work>/no-such-dir-e0c0/…), поэтому запись падает с write_failed: для HTML-экспорта и PDF — тост «Не удалось сохранить файл: ошибка записи файла», для журнала сервера — строка состояния блока сервера «ошибка записи файла»; проверяются локализованные тексты без кириллицы (en/zh) и коды границы пустого пути openAttachmentFile/openPath. Запуск: ETN_DIALOG_RESULT=$(node .tmp/e0c0ef0c-dod-e/make-dialog-queue.mjs <work>/data write-fail) ETN_DIALOG_COUNTER=<абс-файл> ETN_DIALOG_LOG=<абс-файл> node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-write-fail-zh.scenario.json --scenario-seed client/scripts/ui-probe.e0c0ef0c-dod-e-seed.mjs --server-language zh",
+  "description": "GUI-гейт ошибки e0c0ef0c (zh): ошибки записи файла в main — экспорт публикации (HTML и PDF) и журнал сервера. Стенд сеет публикацию «E0C0-PUB» и включает журнал сервера (stand.scenarioSeed — фикстура ui-probe.e0c0ef0c-dod-e-seed.mjs); serverLanguage zh задаёт язык интерфейса. Штатный стаб main (stand.stubMain, stand.dialogQueue mode write-fail) трижды возвращает путь в несуществующем каталоге no-such-dir-e0c0 рабочего каталога стенда, поэтому запись падает с write_failed: для HTML-экспорта и PDF — тост об ошибке записи файла, для журнала сервера — строка состояния блока сервера; шаг fileLog сверяет журнал {{dialogLog}} ПО ПОРЯДКУ (локализованные заголовки и фильтр PDF); проверяются локализованные тексты без кириллицы и коды границы пустого пути openAttachmentFile/openPath. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-write-fail-zh.scenario.json (режим стенда объявлен в stand сценария).",
+  "stand": {
+    "stubMain": true,
+    "serverLanguage": "zh",
+    "scenarioSeed": "ui-probe.e0c0ef0c-dod-e-seed.mjs",
+    "dialogQueue": {
+      "mode": "write-fail"
+    }
+  },
   "timeout": 240000,
   "texts": {
     "settings": {
@@ -250,6 +258,29 @@
           "status": "error",
           "code": "empty_path"
         }
+      }
+    },
+    {
+      "name": "dialog-log",
+      "fileLog": {
+        "file": "{{dialogLog}}",
+        "expect": [
+          {
+            "kind": "showSaveDialog",
+            "title": "保存导出"
+          },
+          {
+            "kind": "showSaveDialog",
+            "title": "保存 PDF",
+            "filterNames": [
+              "PDF"
+            ]
+          },
+          {
+            "kind": "showSaveDialog",
+            "title": "保存服务器日志"
+          }
+        ]
       }
     },
     {

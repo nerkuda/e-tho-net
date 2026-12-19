@@ -17,11 +17,15 @@ import {
   DEFAULT_STEP_TIMEOUT,
   REGION_CHECK_KINDS,
   ScenarioError,
+  fileLogViolations,
+  formatFileLogViolations,
   normalizeModifiers,
+  parseLogLines,
   parseScenario,
   pickText,
   resolveKey,
   resolveStepTexts,
+  sameLogValue,
   stepHasTexts,
   stepKind,
   substituteVarsInString,
@@ -813,4 +817,143 @@ test('substituteVarsInString: единая реализация у раннер�
       `${file}: локальный regex-литерал с {{ — используй substituteVarsInString из ui-probe-scenario.mjs`,
     );
   }
+});
+
+test('fileLog: валидация шага — file/expect и filterNames', () => {
+  const ok = validateScenario({
+    name: 'log',
+    steps: [
+      {
+        name: 'dialog-log',
+        fileLog: {
+          file: '{{dialogLog}}',
+          expect: [
+            { kind: 'showOpenDialog', title: 'Select image', filterNames: ['Images'] },
+          ],
+        },
+      },
+    ],
+  });
+  assert.equal(ok.steps[0]?.kind, 'fileLog');
+  assert.deepEqual(ok.steps[0]?.fileLog, {
+    file: '{{dialogLog}}',
+    expect: [{ kind: 'showOpenDialog', title: 'Select image', filterNames: ['Images'] }],
+  });
+  assert.throws(
+    () => validateScenario(scenarioFrom([{ fileLog: 'x' }])),
+    /fileLog: ожидается объект/,
+  );
+  assert.throws(
+    () => validateScenario(scenarioFrom([{ fileLog: { file: '', expect: [{ title: 'a' }] } }])),
+    /fileLog\.file/,
+  );
+  assert.throws(
+    () => validateScenario(scenarioFrom([{ fileLog: { file: 'x', expect: [] } }])),
+    /fileLog\.expect/,
+  );
+  assert.throws(
+    () => validateScenario(scenarioFrom([{ fileLog: { file: 'x', expect: [{}] } }])),
+    /пустая запись/,
+  );
+  assert.throws(
+    () => validateScenario(scenarioFrom([{ fileLog: { file: 'x', expect: [{ filterNames: 'Images' }] } }])),
+    /filterNames/,
+  );
+  assert.throws(
+    () => validateScenario(scenarioFrom([{ fileLog: { file: 'x', expect: [{ filterNames: [''] }] } }])),
+    /filterNames/,
+  );
+  assert.throws(
+    () =>
+      validateScenario(
+        scenarioFrom([{ fileLog: { file: 'x', expect: [{ title: 'a' }], extra: 1 } }]),
+      ),
+    /неизвестное поле/,
+  );
+  // Верхнеуровневый expect — только у probe/api; у fileLog ожидание внутри.
+  assert.throws(
+    () =>
+      validateScenario(
+        scenarioFrom([{ fileLog: { file: 'x', expect: [{ title: 'a' }] }, expect: [] }]),
+      ),
+    /expect/,
+  );
+});
+
+test('parseLogLines: JSONL, пустые строки, ошибки с номером строки', () => {
+  assert.deepEqual(parseLogLines('{"a":1}\n\n{"b":2}\r\n'), [{ a: 1 }, { b: 2 }]);
+  assert.deepEqual(parseLogLines(''), []);
+  assert.throws(() => parseLogLines('{"a":1}\n{oops}', 'журнал'), /строка 2 — не JSON/);
+  assert.throws(() => parseLogLines('[1,2]'), /строка 1 — ожидается JSON-объект/);
+});
+
+test('fileLogViolations: порядок, title, filterNames, число записей', () => {
+  const expected = [
+    {
+      kind: 'showOpenDialog',
+      title: 'Select image',
+      filterNames: ['Images'],
+      properties: ['openFile'],
+    },
+    { kind: 'showSaveDialog', title: 'Save export' },
+  ];
+  const log = [
+    '{"kind":"showOpenDialog","title":"Select image","filters":[{"name":"Images","extensions":["png"]}],"properties":["openFile"]}',
+    '{"kind":"showSaveDialog","title":"Save export"}',
+  ].join('\n');
+  assert.deepEqual(fileLogViolations(log, expected), []);
+
+  // Подменённый заголовок: видно запись, поле и пару факт/ожидание.
+  const vTitle = fileLogViolations(log.replace('Select image', 'Выбор изображения'), expected);
+  assert.equal(vTitle.length, 1);
+  assert.equal(vTitle[0]?.field, 'title');
+  assert.match(
+    vTitle[0]?.message ?? '',
+    /запись 1: title — факт "Выбор изображения", ожидание "Select image"/,
+  );
+
+  // Подменённое имя фильтра.
+  const vFilter = fileLogViolations(log.replace('"name":"Images"', '"name":"图片"'), expected);
+  assert.equal(vFilter.length, 1);
+  assert.equal(vFilter[0]?.field, 'filterNames');
+  assert.match(vFilter[0]?.message ?? '', /filterNames/);
+
+  // Нарушен порядок записей: первая запись не совпала по kind/title.
+  const vOrder = fileLogViolations(log.split('\n').reverse().join('\n'), expected);
+  assert.ok(vOrder.length >= 1);
+  assert.ok(vOrder.some((v) => v.index === 0 && v.field === 'kind'));
+
+  // Число записей: не хватает и лишняя.
+  const vFewer = fileLogViolations(log.split('\n')[0]!, expected);
+  assert.ok(
+    vFewer.some(
+      (v) => v.field === 'records' && v.message === 'записей в журнале 1, ожидалось 2',
+    ),
+  );
+  const vExtra = fileLogViolations(`${log}\n{"kind":"showSaveDialog","title":"Extra"}`, expected);
+  assert.ok(
+    vExtra.some((v) => v.field === 'records' && /записей в журнале 3, ожидалось 2/.test(v.message)),
+  );
+
+  // У фактической записи нет filters, а ожидается имя фильтра — это нарушение.
+  const noFilters = [
+    '{"kind":"showOpenDialog","title":"Select image"}',
+    '{"kind":"showSaveDialog","title":"Save export"}',
+  ].join('\n');
+  const vNoFilters = fileLogViolations(noFilters, expected);
+  assert.ok(vNoFilters.some((v) => v.field === 'filterNames' && /отсутствует/.test(v.message)));
+
+  // Глубокое равенство: порядок ключей не важен, undefined ≠ отсутствие ключа.
+  assert.equal(sameLogValue({ b: 1, a: [2, { y: 1, x: 2 }] }, { a: [2, { x: 2, y: 1 }], b: 1 }), true);
+  assert.equal(sameLogValue({ a: undefined }, {}), false);
+
+  // Текстовое описание нарушений ограничено первыми пятью.
+  assert.match(formatFileLogViolations(vTitle), /запись 1: title/);
+  assert.equal(formatFileLogViolations([]), '');
+  const many = Array.from({ length: 7 }, (_, i) => ({
+    index: i,
+    field: 'title',
+    message: `m${i}`,
+  }));
+  assert.match(formatFileLogViolations(many), /…ещё 2/);
 });

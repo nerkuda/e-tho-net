@@ -1,6 +1,12 @@
 {
   "name": "e0c0ef0c-first-run-fallback",
-  "description": "GUI-гейт ошибки e0c0ef0c (локаль ОС без каталога de-DE → ru): первый запуск в чистом профиле. Локаль ОС подменена стендовым стабом (ETN_FAKE_SYSTEM_LANGS=de-DE). Проверяются: язык интерфейса онбординга по языку ОС (до серверной резолюции), локализованные тексты экрана и меток полей, что детект не записан в client_meta.lang, пустой список сохранённых профилей, локальная валидация формы (пустой адрес, не http(s), пустой API-key) на языке интерфейса, а после успешного подключения — серверная резолюция эффективного языка (интерфейс → en) и запись кэша client_meta.lang=en. Запуск: ETN_FAKE_SYSTEM_LANGS=de-DE node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-first-run-fallback.scenario.json",
+  "description": "GUI-гейт ошибки e0c0ef0c (локаль ОС без каталога de-DE → ru): первый запуск в чистом профиле. Режим стенда объявлен в stand: stubMain и clientEnv ETN_FAKE_SYSTEM_LANGS=de-DE (локаль ОС подменена стабом main). Проверяются: язык интерфейса онбординга по языку ОС (до серверной резолюции), локализованные тексты экрана и меток полей, что детект не записан в client_meta.lang, пустой список сохранённых профилей, локальная валидация формы (пустой адрес, не http(s), пустой API-key) на языке интерфейса, а после успешного подключения — серверная резолюция эффективного языка (интерфейс → en) и запись кэша client_meta.lang=en. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-first-run-fallback.scenario.json (режим стенда объявлен в stand сценария).",
+  "stand": {
+    "stubMain": true,
+    "clientEnv": {
+      "ETN_FAKE_SYSTEM_LANGS": "de-DE"
+    }
+  },
   "timeout": 240000,
   "texts": {
     "sub": {

@@ -30,6 +30,9 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   ScenarioError,
+  fileLogViolations,
+  formatFileLogViolations,
+  parseLogLines,
   parseScenario,
   resolveStepTexts,
   stepHasTexts,
@@ -104,6 +107,11 @@ Page.setWebLifecycleState('active')) — иначе rAF/layout замороже�
 промах валит шаг, и событие НЕ отправляется — ни mouseMoved, ни mousePressed.
 Флага allowMismatch у них нет: наведение и захват обязаны попадать в свой
 элемент (холст наводится на сам элемент холста, поэтому исключения не нужны).
+
+Шаг «fileLog» читает JSON-lines журнал стенда (например, {{dialogLog}} стаба
+main) и сверяет записи ПО ПОРЯДКУ: число записей равно длине expect, у каждой
+проверяются указанные поля (filterNames — имена фильтров диалога, остальные —
+глубоким равенством).
 
 Код возврата: 0 — все шаги прошли; 1 — провал/таймаут шага или несошедшееся
 ожидание; 2 — ошибка вызова, сценария или подключения к CDP.
@@ -971,6 +979,34 @@ async function runStep(cdp, step, outDir, entry, report, context) {
     case 'eval':
       entry.eval = { name: step.eval.name, value: await evaluate(cdp, step.eval.expression) };
       break;
+    case 'fileLog': {
+      const file = step.fileLog.file;
+      let text;
+      try {
+        text = readFileSync(file, 'utf8');
+      } catch (err) {
+        throw new Error(
+          `fileLog: не удалось прочитать журнал «${file}»: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      let violations;
+      try {
+        violations = fileLogViolations(text, step.fileLog.expect);
+      } catch (err) {
+        throw new Error(
+          `fileLog «${file}»: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      entry.fileLog = {
+        file,
+        expect: step.fileLog.expect.length,
+        records: parseLogLines(text, file).length,
+      };
+      if (violations.length > 0) {
+        throw new Error(`fileLog «${file}»: ${formatFileLogViolations(violations)}`);
+      }
+      break;
+    }
     case 'shot': {
       const file = await doShot(cdp, step.shot, outDir);
       entry.shot = file;
@@ -1023,6 +1059,10 @@ function formatStep(entry) {
     detail = ` → ${entry.shot}`;
   } else if (entry.eval !== undefined) {
     detail = ` ${entry.eval.name}`;
+  } else if (entry.fileLog !== undefined) {
+    detail =
+      ` ${path.basename(entry.fileLog.file)}: записей ${entry.fileLog.records ?? '?'}` +
+      `, ожидалось ${entry.fileLog.expect}`;
   }
   if (entry.click !== undefined) {
     detail += pointCheckText(entry.click, entry.click.allowed === true);

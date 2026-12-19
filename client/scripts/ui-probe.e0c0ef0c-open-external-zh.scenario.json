@@ -1,6 +1,26 @@
 {
   "name": "e0c0ef0c-open-external-zh",
-  "description": "GUI-гейт ошибки e0c0ef0c (zh): открытие внешних ссылок из значения свойства url и URL-вложений. Стенд засеивает свойство e0c0-url (javascript:, некорректный file://, obsidian://, http://127.0.0.1:9/…) и три URL-вложения (фикстура ui-probe.e0c0ef0c-dod-e-seed.mjs). Нативный shell.openExternal подменён стендовым стабом с журналом ETN_SHELL_LOG и очередью ETN_SHELL_RESULT [отказ ОС, успех, отказ ОС, успех]: запрещённые схемы и некорректный file:// в ОС не уходят, отказ ОС даёт локализованный тост, успешный http — без тоста; проверяются тосты из свойства и вложения, коды границы (пустой адрес/путь, invalid_url страницы релиза). Запуск: ETN_SHELL_RESULT=<очередь> ETN_SHELL_COUNTER=<файл> ETN_SHELL_LOG=<log> node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-open-external-zh.scenario.json --scenario-seed client/scripts/ui-probe.e0c0ef0c-dod-e-seed.mjs",
+  "description": "GUI-гейт ошибки e0c0ef0c (zh): открытие внешних ссылок из значения свойства url и URL-вложений. Стенд засеивает свойство e0c0-url (javascript:, некорректный file://, obsidian://, http://127.0.0.1:9/…) и три URL-вложения (stand.scenarioSeed — фикстура ui-probe.e0c0ef0c-dod-e-seed.mjs); язык интерфейса переключается на zh в диалоге настроек. Нативный shell.openExternal подменён штатным стабом main (stand.stubMain, stand.shellQueue [отказ ОС, успех, отказ ОС, успех]): шаг fileLog сверяет журнал {{shellLog}} ПО ПОРЯДКУ — четыре вызова openExternal (obsidian://open?vault=E0C0 — stub: no handler, http://127.0.0.1:9/e0c0 — ok, повтор); запрещённые схемы и некорректный file:// в ОС не уходят, отказ ОС даёт локализованный тост, успешный http — без тоста; проверяются тосты из свойства и вложения, коды границы (пустой адрес/путь, invalid_url страницы релиза). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-open-external-zh.scenario.json (режим стенда объявлен в stand сценария).",
+  "stand": {
+    "stubMain": true,
+    "scenarioSeed": "ui-probe.e0c0ef0c-dod-e-seed.mjs",
+    "shellQueue": [
+      {
+        "ok": false,
+        "message": "stub: no handler"
+      },
+      {
+        "ok": true
+      },
+      {
+        "ok": false,
+        "message": "stub: no handler"
+      },
+      {
+        "ok": true
+      }
+    ]
+  },
   "timeout": 240000,
   "texts": {
     "settings": {
@@ -366,6 +386,34 @@
           "code": "invalid_url",
           "scheme": null
         }
+      }
+    },
+    {
+      "name": "shell-log",
+      "fileLog": {
+        "file": "{{shellLog}}",
+        "expect": [
+          {
+            "kind": "openExternal",
+            "target": "{{urlObsidian}}",
+            "result": "stub: no handler"
+          },
+          {
+            "kind": "openExternal",
+            "target": "{{urlHttp}}",
+            "result": "ok"
+          },
+          {
+            "kind": "openExternal",
+            "target": "{{urlObsidian}}",
+            "result": "stub: no handler"
+          },
+          {
+            "kind": "openExternal",
+            "target": "{{urlHttp}}",
+            "result": "ok"
+          }
+        ]
       }
     },
     {

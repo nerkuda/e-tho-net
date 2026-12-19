@@ -1,6 +1,13 @@
 {
   "name": "e0c0ef0c-safe-storage-en",
-  "description": "GUI-гейт ошибки e0c0ef0c (en): недоступное безопасное хранилище ОС на экране подключения. Стендовый патч main подменяет safeStorage.isEncryptionAvailable() (ETN_FAULT_SAFE_STORAGE=1 → false), язык онбординга — локаль ОС: ETN_FAKE_SYSTEM_LANGS=en-US. Пользователь вводит новый адрес и API-key; main отказывает на шифровании ключа (SafeStorageUnavailableError: INTERNAL, details.kind=safe-storage-unavailable), рендерер показывает локализованную строку «адрес + причина» без технического имени safeStorage и без русских вставок; профиль не сохраняется, конверт ошибки IPC сохраняет code/details.kind. Запуск: ETN_FAKE_SYSTEM_LANGS=en-US ETN_FAULT_SAFE_STORAGE=1 node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-safe-storage-en.scenario.json",
+  "description": "GUI-гейт ошибки e0c0ef0c (en): недоступное безопасное хранилище ОС на экране подключения. Режим стенда объявлен в stand: stubMain (подменяет safeStorage.isEncryptionAvailable()), clientEnv ETN_FAKE_SYSTEM_LANGS=en-US и ETN_FAULT_SAFE_STORAGE=1 (язык онбординга — локаль ОС, хранилище недоступно). Пользователь вводит новый адрес и API-key; main отказывает на шифровании ключа (SafeStorageUnavailableError: INTERNAL, details.kind=safe-storage-unavailable), рендерер показывает локализованную строку «адрес + причина» без технического имени safeStorage и без русских вставок; профиль не сохраняется, конверт ошибки IPC сохраняет code/details.kind. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-safe-storage-en.scenario.json (режим стенда объявлен в stand сценария).",
+  "stand": {
+    "stubMain": true,
+    "clientEnv": {
+      "ETN_FAKE_SYSTEM_LANGS": "en-US",
+      "ETN_FAULT_SAFE_STORAGE": "1"
+    }
+  },
   "timeout": 240000,
   "texts": {
     "sub": {
