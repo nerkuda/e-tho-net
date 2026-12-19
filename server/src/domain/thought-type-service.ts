@@ -547,9 +547,10 @@ export function deleteThoughtType(
     // helper reads the layer-resolved tree). Deletion goes bottom-up — a child
     // before its parent (ошибка d4802371).
     const subtree = subtreeIds(ndb, 'thought_types', id);
-    // Захват всех типов поддерева и мыслей, у которых force снимет type_id,
-    // проверяется до сверки версии (порядок «захват → версия»).
-    enforceLocks(ndb, 'thought_type', subtree, lockActor);
+    // Захват потомков поддерева (корень уже проверен enforceLock выше) и
+    // мыслей, у которых force снимет type_id, проверяется до сверки версии
+    // (порядок «захват → версия»).
+    enforceLocks(ndb, 'thought_type', subtree.slice(1), lockActor);
     if (opts.force && subtree.length > 0) {
       const placeholders = subtree.map(() => '?').join(', ');
       const affectedThoughtIds = (
