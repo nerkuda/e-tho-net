@@ -268,10 +268,11 @@
   flex: 0 0 auto;
 }
 
+/* Вид индикатора (в том числе `flex: 0 0 auto` и `white-space: nowrap`) даёт
+   общий `.ui-zoom` (`lib/ui/zoom-indicator.css`); модификатор строки только
+   прижимает индикатор вправо и не дублирует объявления. */
 .st-summary-zoom {
-  flex: 0 0 auto;
   margin-left: auto;
-  white-space: nowrap;
 }
 
 /* Right: results tree on the same dot-grid backdrop as the canvas. */

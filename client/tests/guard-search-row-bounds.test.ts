@@ -435,6 +435,62 @@ function clearButtonBaseViolations(css: string): string[] {
   return [];
 }
 
+/**
+ * Нарушения общего вида индикатора масштаба `.ui-zoom` (задача 62ad518e):
+ * значок и проценты, `display: inline-flex`, выравнивание по центру,
+ * `text-dim`, кегль xs, без переноса и без сжатия, без числовой ширины. Вид
+ * общий для карты и «Структур мыслей»; каскадный дубль правила ниже по файлу
+ * ловится (побеждает последнее объявление свойства).
+ */
+function zoomIndicatorViolations(css: string): string[] {
+  const bodies = ruleBodies(css, '.ui-zoom').map(norm);
+  if (bodies.length === 0) return ['нет правила .ui-zoom'];
+  const out: string[] = [];
+  if (lastDeclaration(bodies, 'display') !== 'inline-flex') out.push('общий индикатор не inline-flex');
+  if (lastDeclaration(bodies, 'align-items') !== 'center') out.push('общий индикатор не выровнен по центру');
+  if (lastDeclaration(bodies, 'flex') !== '0 0 auto') out.push('общий индикатор не сжимается');
+  if (lastDeclaration(bodies, 'white-space') !== 'nowrap') out.push('проценты не переносятся внутри индикатора');
+  if (lastDeclaration(bodies, 'color') !== 'var(--text-dim)') out.push('общий вид индикатора — text-dim');
+  if (lastDeclaration(bodies, 'font-size') !== 'var(--font-size-xs)') out.push('общий вид индикатора — размер xs');
+  if (lastDeclaration(bodies, 'width') !== null) out.push('индикатору не задаётся числовая ширина');
+  return out;
+}
+
+/**
+ * Строка поиска карты не дублирует и не перекрывает общий вид `.ui-zoom`:
+ * своего правила с `flex`/`white-space`/`width` у `.search-row-zoom` нет
+ * (круг 2 задачи 62ad518e: дубли сняты, вид даёт общий `.ui-zoom`).
+ */
+function zoomRowOverrideViolations(css: string): string[] {
+  const bodies = ruleBodies(css, '.search-row .search-row-zoom').map(norm);
+  if (bodies.length === 0) return [];
+  const out: string[] = [];
+  for (const property of ['flex', 'white-space', 'width']) {
+    if (isDeclared(bodies, property)) out.push(`строка поиска дублирует ${property} общего .ui-zoom`);
+  }
+  return out;
+}
+
+/**
+ * Линия кейсов самопроверки: пустая линия, снятый кейс и кейс вне линии —
+ * красный. Проверка строгая (кейс и линия в одном файле): линия — снимок
+ * таблицы кейсов, поэтому её строка не сокращается молча.
+ */
+function caseLineViolations(
+  lineName: string,
+  baseline: readonly string[],
+  cases: readonly { name: string }[],
+): string[] {
+  if (baseline.length === 0) {
+    return [`линия ${lineName} пуста — перечень кейсов не сокращается до нуля`];
+  }
+  const names = new Set(cases.map((testCase) => testCase.name));
+  return [
+    ...baseline.filter((name) => !names.has(name)).map((name) => `${name}: кейс линии ${lineName} снят`),
+    ...[...names].filter((name) => !baseline.includes(name)).map((name) => `${name}: кейса нет в линии ${lineName}`),
+  ];
+}
+
 describe('сторожа раскладки строки поиска карты (4c1d1fa6)', () => {
   it('поле — у левого края холста: ширина max(50ch, 30%), строка переносит воронку', () => {
     const layout = read(path.join('styles', 'layout.css'));
@@ -456,19 +512,15 @@ describe('сторожа раскладки строки поиска карты
     );
     // Индикатор масштаба карты (задача b56fe330): общий вид вынесен в помощник
     // `lib/ui/zoom-indicator.ts` (задача 62ad518e) — тот же индикатор теперь и
-    // в строке итогов «Структур». Вид (значок, проценты, `text-dim`, без
-    // переноса) задаёт `.ui-zoom`; правило строки держит только устойчивость
-    // в строке, числовых ширин нет ни там, ни там.
-    const zoom = norm(ruleBody(layout, '.search-row .search-row-zoom') ?? '');
-    assert.ok(zoom.includes('flex: 0 0 auto'), 'индикатор масштаба не сжимается в строке');
-    assert.ok(!/(?:^|;)\s*width\s*:/.test(zoom), 'индикатору не задаётся числовая ширина');
-    const sharedZoomCss = read(path.join('lib', 'ui', 'zoom-indicator.css'));
-    const sharedZoom = norm(ruleBody(sharedZoomCss, '.ui-zoom') ?? '');
-    assert.ok(sharedZoom.includes('color: var(--text-dim)'), 'общий вид индикатора — text-dim');
-    assert.ok(sharedZoom.includes('font-size: var(--font-size-xs)'), 'общий вид индикатора — размер xs');
-    assert.ok(sharedZoom.includes('white-space: nowrap'), 'проценты не переносятся внутри индикатора');
-    assert.ok(sharedZoom.includes('flex: 0 0 auto'), 'общий индикатор не сжимается');
-    assert.ok(!/(?:^|;)\s*width\s*:/.test(sharedZoom), 'индикатору не задаётся числовая ширина');
+    // в строке итогов «Структур». Вид (значок, проценты, `text-dim`, кегль xs,
+    // без переноса и сжатия) задаёт `.ui-zoom`; дубли в строке поиска сняты
+    // (круг 2), строка не переопределяет его `flex`/`white-space`/`width`.
+    assert.deepEqual(
+      zoomIndicatorViolations(read(path.join('lib', 'ui', 'zoom-indicator.css'))),
+      [],
+      'общий вид индикатора масштаба нарушен',
+    );
+    assert.deepEqual(zoomRowOverrideViolations(layout), [], 'строка поиска переопределяет общий .ui-zoom');
     assert.ok(!layout.includes('.sb-zoom'), 'класс статус-бара sb-zoom убран');
   });
 
@@ -1288,5 +1340,202 @@ describe('сторожа раскладки строки поиска карты
       'background: var(--surface); border: 1px solid var(--border-strong); position: absolute; } ' +
       '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); }';
     assert.deepEqual(clearButtonLookViolations(absolute), [], 'position: absolute — не ломает центрирование');
+  });
+
+  // Самопроверка общего вида индикатора масштаба `.ui-zoom` (задача 62ad518e,
+  // круг 2): на каждое правило — красная фикстура и чистый контроль. Снятие
+  // любой проверки (color, white-space, …) краснит свой кейс, снятие кейса —
+  // линию кейсов ниже.
+  const CLEAN_ZOOM_CSS =
+    '.ui-zoom { display: inline-flex; align-items: center; flex: 0 0 auto; ' +
+    'color: var(--text-dim); font-size: var(--font-size-xs); white-space: nowrap; }';
+
+  const zoomCases: Array<{ name: string; css: string; violations: string[] }> = [
+    { name: 'clean: общий вид индикатора', css: CLEAN_ZOOM_CSS, violations: [] },
+    {
+      name: 'нет правила .ui-zoom',
+      css: '.ui-panel { display: flex; }',
+      violations: ['нет правила .ui-zoom'],
+    },
+    {
+      name: 'не inline-flex',
+      css: CLEAN_ZOOM_CSS.replace('display: inline-flex', 'display: inline'),
+      violations: ['общий индикатор не inline-flex'],
+    },
+    {
+      name: 'не выровнен по центру',
+      css: CLEAN_ZOOM_CSS.replace('align-items: center', 'align-items: flex-start'),
+      violations: ['общий индикатор не выровнен по центру'],
+    },
+    {
+      name: 'сжимается (flex: 1)',
+      css: CLEAN_ZOOM_CSS.replace('flex: 0 0 auto', 'flex: 1'),
+      violations: ['общий индикатор не сжимается'],
+    },
+    {
+      name: 'проценты переносятся',
+      css: CLEAN_ZOOM_CSS.replace('white-space: nowrap', 'white-space: normal'),
+      violations: ['проценты не переносятся внутри индикатора'],
+    },
+    {
+      name: 'цвет не text-dim',
+      css: CLEAN_ZOOM_CSS.replace('color: var(--text-dim)', 'color: var(--text)'),
+      violations: ['общий вид индикатора — text-dim'],
+    },
+    {
+      name: 'кегль не xs',
+      css: CLEAN_ZOOM_CSS.replace('font-size: var(--font-size-xs)', 'font-size: 12px'),
+      violations: ['общий вид индикатора — размер xs'],
+    },
+    {
+      name: 'задана числовая ширина',
+      css: CLEAN_ZOOM_CSS.replace('white-space: nowrap;', 'white-space: nowrap; width: 60px;'),
+      violations: ['индикатору не задаётся числовая ширина'],
+    },
+    {
+      name: 'каскадный дубль ниже перекрыл white-space',
+      css: `${CLEAN_ZOOM_CSS} .ui-zoom { white-space: normal; }`,
+      violations: ['проценты не переносятся внутри индикатора'],
+    },
+  ];
+
+  const ZOOM_CASES_BASELINE = [
+    'clean: общий вид индикатора',
+    'нет правила .ui-zoom',
+    'не inline-flex',
+    'не выровнен по центру',
+    'сжимается (flex: 1)',
+    'проценты переносятся',
+    'цвет не text-dim',
+    'кегль не xs',
+    'задана числовая ширина',
+    'каскадный дубль ниже перекрыл white-space',
+  ];
+
+  const zoomRowCases: Array<{ name: string; css: string; violations: string[] }> = [
+    {
+      name: 'clean: своего правила у индикатора строки нет',
+      css: '.search-row { display: flex; }',
+      violations: [],
+    },
+    {
+      name: 'clean: правило строки не трогает общие свойства',
+      css: '.search-row .search-row-zoom { margin-left: 4px; }',
+      violations: [],
+    },
+    {
+      name: 'строка дублирует flex',
+      css: '.search-row .search-row-zoom { flex: 0 0 auto; }',
+      violations: ['строка поиска дублирует flex общего .ui-zoom'],
+    },
+    {
+      name: 'строка дублирует white-space',
+      css: '.search-row .search-row-zoom { white-space: nowrap; }',
+      violations: ['строка поиска дублирует white-space общего .ui-zoom'],
+    },
+    {
+      name: 'строка задаёт width',
+      css: '.search-row .search-row-zoom { width: 60px; }',
+      violations: ['строка поиска дублирует width общего .ui-zoom'],
+    },
+    {
+      name: 'каскадный дубль правила строки перекрыл flex',
+      css:
+        '.search-row .search-row-zoom { margin-left: 4px; } ' +
+        '.search-row .search-row-zoom { flex: 0 0 auto; }',
+      violations: ['строка поиска дублирует flex общего .ui-zoom'],
+    },
+  ];
+
+  const ZOOM_ROW_CASES_BASELINE = [
+    'clean: своего правила у индикатора строки нет',
+    'clean: правило строки не трогает общие свойства',
+    'строка дублирует flex',
+    'строка дублирует white-space',
+    'строка задаёт width',
+    'каскадный дубль правила строки перекрыл flex',
+  ];
+
+  /** Фикстурный кейс самопроверки помощника линий. */
+  const lineFixtureCases: Array<{ name: string; expected: 'red' | 'clean'; violations: string[] }> = [
+    {
+      name: 'линия: пустая линия с кейсами',
+      expected: 'red',
+      violations: caseLineViolations('fixtureLine', [], [{ name: 'a' }]),
+    },
+    {
+      name: 'линия: линия разошлась с кейсами',
+      expected: 'red',
+      violations: caseLineViolations('fixtureLine', ['missing'], [{ name: 'a' }]),
+    },
+    {
+      name: 'линия: пустая линия без кейсов',
+      expected: 'red',
+      violations: caseLineViolations('fixtureLine', [], []),
+    },
+    {
+      name: 'линия: строка линии без кейса',
+      expected: 'red',
+      violations: caseLineViolations('fixtureLine', ['a', 'b'], [{ name: 'a' }]),
+    },
+    {
+      name: 'линия: кейс без строки линии',
+      expected: 'red',
+      violations: caseLineViolations('fixtureLine', ['a'], [{ name: 'a' }, { name: 'b' }]),
+    },
+    {
+      name: 'линия: согласована с кейсами',
+      expected: 'clean',
+      violations: caseLineViolations('fixtureLine', ['a'], [{ name: 'a' }]),
+    },
+  ];
+
+  const LINE_FIXTURE_BASELINE = [
+    'линия: пустая линия с кейсами',
+    'линия: линия разошлась с кейсами',
+    'линия: пустая линия без кейсов',
+    'линия: строка линии без кейса',
+    'линия: кейс без строки линии',
+    'линия: согласована с кейсами',
+  ];
+
+  it('мутации общего вида .ui-zoom: каждое правило и каскадный дубль краснеют', () => {
+    for (const item of zoomCases) {
+      assert.deepEqual(zoomIndicatorViolations(item.css), item.violations, item.name);
+    }
+    assert.deepEqual(
+      caseLineViolations('ZOOM_CASES_BASELINE', ZOOM_CASES_BASELINE, zoomCases),
+      [],
+      'линия кейсов .ui-zoom разошлась с таблицей',
+    );
+    assert.deepEqual(
+      caseLineViolations('ZOOM_ROW_CASES_BASELINE', ZOOM_ROW_CASES_BASELINE, zoomRowCases),
+      [],
+      'линия кейсов переопределения строки разошлась с таблицей',
+    );
+    for (const item of zoomRowCases) {
+      assert.deepEqual(zoomRowOverrideViolations(item.css), item.violations, item.name);
+    }
+  });
+
+  it('самопроверка: помощник линий держит пустоту и обе стороны сверки', () => {
+    const failures: string[] = [];
+    for (const testCase of lineFixtureCases) {
+      const red = testCase.violations.length > 0;
+      if (testCase.expected === 'red' && !red) {
+        failures.push(`кейс «${testCase.name}»: ожидался красный, нарушений нет`);
+      }
+      if (testCase.expected === 'clean' && red) {
+        failures.push(
+          `кейс «${testCase.name}»: ожидалась чистота, получено ${JSON.stringify(testCase.violations)}`,
+        );
+      }
+    }
+    assert.deepEqual(failures, [], `самопроверка помощника линий разошлась:\n${failures.join('\n')}`);
+    assert.deepEqual(
+      caseLineViolations('LINE_FIXTURE_BASELINE', LINE_FIXTURE_BASELINE, lineFixtureCases),
+      [],
+      'линия фикстурных кейсов разошлась с таблицей',
+    );
   });
 });
