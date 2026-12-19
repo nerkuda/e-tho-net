@@ -41,6 +41,24 @@ function initServer(dataDir: string): string {
   return match[1] as string;
 }
 
+/**
+ * Сколько ждать ответа initialize. Под полным прогоном серверных тестов
+ * (`node --test` запускает десятки файлов параллельно, здесь 373 файла при
+ * concurrency 31) старт `tsx` и миграции могут занять больше десяти секунд —
+ * запас 30 с, как у rpc в тесте кадров ниже.
+ */
+const HANDSHAKE_TIMEOUT_MS = 30_000;
+
+/**
+ * Удалить временный каталог данных после дочернего процесса. На Windows
+ * `_system.db` может ещё мгновение удерживаться антивирусом/индексатором
+ * (EBUSY/EPERM) — `maxRetries`/`retryDelay` повторяют `rmSync` с паузой
+ * (ошибка 4902596a).
+ */
+function removeTempDir(dir: string): void {
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+}
+
 /** Feed one JSON-RPC line and collect the first initialize response. */
 function handshake(dataDir: string, key: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -49,18 +67,25 @@ function handshake(dataDir: string, key: string): Promise<string> {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let out = '';
+    let errOut = '';
     let response: string | null = null;
-    const exited = new Promise<void>((res) => child.on('exit', () => res()));
+    let timedOut = false;
     const timer = setTimeout(() => {
+      timedOut = true;
+      // Дожидаемся `close` ниже: kill без ожидания завершения процесса
+      // оставляет `_system.db` занятой, и `rmSync` в finally падает EBUSY,
+      // маскируя исходный тайм-аут (ошибка 4902596a).
       child.kill();
-      reject(new Error(`timed out waiting for initialize response; got: ${out}`));
-    }, 10_000);
+    }, HANDSHAKE_TIMEOUT_MS);
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => {
+      errOut += chunk;
+    });
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => {
       out += chunk;
       if (response === null && out.includes('"serverInfo"')) {
         response = out;
-        clearTimeout(timer);
         child.kill();
       }
     });
@@ -68,12 +93,28 @@ function handshake(dataDir: string, key: string): Promise<string> {
       clearTimeout(timer);
       reject(err);
     });
-    child.on('exit', () => {
-      // Resolve only after the child released its SQLite handles, so the
-      // caller can remove the data dir on Windows.
+    // Резолвим и отклоняем ТОЛЬКО после `close` (exit + закрытые stdio):
+    // к этому моменту дочерний процесс отпустил SQLite-хендлы, и caller может
+    // удалить каталог данных на Windows.
+    child.on('close', (code, signal) => {
+      clearTimeout(timer);
       if (response !== null) {
-        void exited.then(() => resolve(response as string));
+        resolve(response);
+        return;
       }
+      if (timedOut) {
+        reject(
+          new Error(
+            `timed out waiting for initialize response; got: ${out} (stderr: ${errOut})`,
+          ),
+        );
+        return;
+      }
+      reject(
+        new Error(
+          `mcp exited before initialize response (code=${String(code)}, signal=${String(signal)}): ${errOut}`,
+        ),
+      );
     });
     child.stdin.write(
       JSON.stringify({
@@ -99,7 +140,7 @@ describe('MCP stdio transport (F1)', { skip: !nativeAvailable() }, () => {
       assert.match(response, /"serverInfo":\{"name":"etn-mcp-server"/);
       assert.match(response, /"tools"/);
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -118,7 +159,7 @@ describe('MCP stdio transport (F1)', { skip: !nativeAvailable() }, () => {
       assert.equal(run.status, 1);
       assert.match(run.stderr, /API key/);
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 });
@@ -259,7 +300,7 @@ describe('MCP stdio: stdout несёт только кадры протокол�
       assert.match(stderrText, /etnx manifest built/);
     } finally {
       if (client !== null) await client.close();
-      fs.rmSync(root, { recursive: true, force: true });
+      removeTempDir(root);
     }
   });
 
@@ -402,12 +443,12 @@ describe('MCP stdio: stdout несёт только кадры протокол�
       assert.match(stderrText, /ENOENT|ENAMETOOLONG/);
     } finally {
       if (child !== null) {
-        if (child.exitCode === null) {
+        if (child.exitCode === null && child.signalCode === null) {
           child.kill();
-          await new Promise<void>((resolve) => child?.once('exit', () => resolve()));
+          await new Promise<void>((resolve) => child?.once('close', () => resolve()));
         }
       }
-      fs.rmSync(root, { recursive: true, force: true });
+      removeTempDir(root);
     }
   });
 });
