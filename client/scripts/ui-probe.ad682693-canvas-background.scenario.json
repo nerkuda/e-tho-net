@@ -1,6 +1,6 @@
 {
   "name": "ad682693-canvas-background",
-  "description": "Задача ad682693 «Фоновый цвет карты мыслей как вариант оформления фона» (версия 0.17.3; требование на фоновый цвет карты, элемент edc921ab, сценарий ad682693-canvas-background). Стенд: язык сервера ru, сеть A — пробная сеть стенда, сеть B и второй пользователь — из --scenario-seed (ui-probe.ad682693-canvas-background-seed.mjs). Проверяется: по умолчанию фон без картинки и без цвета (сетка, атрибутов фона нет); в разделе «Оформление» сегмент из трёх вариантов, контролы выбранного варианта, цвета верхнего/среднего/нижнего сектора (HEX) и угол −90…+90 (aria-valuetext); сохранение на change (три цвета #ff0000/#00ff00/#0000ff и 45°) уходит в user_preferences ключа canvas_background, мини-превью 16:9 обновляется; на холсте атрибут data-canvas-color='on', градиент linear-gradient в --canvas-color-backdrop, сетка скрыта, background-origin border-box без fixed; растровый ассерт центра плекса даёт средний цвет #00ff00 (центр градиента = центр border-box .canvas) и ≥3 оттенков; зум (Ctrl+Alt+=) и прокрутка зоны детей фон не сдвигают; док редактора «Слева» меняет коробку холста, фон остаётся тем же, центр плекса по-прежнему средний цвет; перезагрузка страницы восстанавливает цвет из серверной настройки; загрузка картинки при активном цвете не переключает холст на картинку; цвет → картинка → цвет → без фона (сетка, файл картинки сохраняется) → цвет (цвета и угол сохраняются) → картинка → «Убрать картинку» (файл удалён, холст без фона, сетка) → цвет; «Отмена» откатывает изменённый цвет к снимку и на сервере; у второго пользователя сети A настройки фона нет: при загруженной картинке действует legacy-вариант image; выбор «Без фона» пишет явный none, а «Отмена» к снимку absent удаляет ключ (DELETE) — на сервере настройки снова нет, холст возвращается к legacy-картинке; в сети B фон без цвета и у пары нет настройки; возврат в сеть A восстанавливает цвет; второй пользователь в сети A видит фон без цвета (настройка своя у каждого пользователя), возврат к первому пользователю восстанавливает его цвет; при недоступном сервере ошибка записи показывается в закреплённом футере без потери введённых значений, а серверное значение остаётся прежним; «Применить и закрыть» после такой ошибки не фиксирует снимок, не закрывает диалог и оставляет ошибку видимой. Запуск: npm -w @etn/server run build && npm -w @etn/client run build && node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ad682693-canvas-background.scenario.json --scenario-seed client/scripts/ui-probe.ad682693-canvas-background-seed.mjs --server-language ru --out .tmp/ad682693/out",
+  "description": "Задача ad682693 «Фоновый цвет карты мыслей как вариант оформления фона» (версия 0.17.3; требование на фоновый цвет карты, элемент edc921ab, сценарий ad682693-canvas-background). Стенд: язык сервера ru, сеть A — пробная сеть стенда, сеть B и второй пользователь — из --scenario-seed (ui-probe.ad682693-canvas-background-seed.mjs). Проверяется: по умолчанию фон без картинки и без цвета (сетка, атрибутов фона нет); в разделе «Оформление» сегмент из трёх вариантов, контролы выбранного варианта, цвета верхнего/среднего/нижнего сектора (HEX) и угол −90…+90 (aria-valuetext); сохранение на change (три цвета #ff0000/#00ff00/#0000ff и 45°) уходит в user_preferences ключа canvas_background, мини-превью 16:9 обновляется; на холсте атрибут data-canvas-color='on', градиент linear-gradient в --canvas-color-backdrop, сетка скрыта, background-origin border-box без fixed; растровый ассерт центра плекса даёт средний цвет #00ff00 (центр градиента = центр border-box .canvas) и ≥3 оттенков; зум (Ctrl+Alt+=) и прокрутка зоны детей фон не сдвигают; док редактора «Слева» меняет коробку холста, фон остаётся тем же, центр плекса по-прежнему средний цвет; перезагрузка страницы восстанавливает цвет из серверной настройки; загрузка картинки при активном цвете не переключает холст на картинку; цвет → картинка → цвет → без фона (сетка, файл картинки сохраняется) → цвет (цвета и угол сохраняются) → картинка → «Убрать картинку» (файл удалён, холст без фона, сетка) → цвет; «Отмена» откатывает изменённый цвет к снимку и на сервере; у второго пользователя сети A настройки фона нет: при загруженной картинке действует legacy-вариант image; выбор «Без фона» пишет явный none, а «Отмена» к снимку absent удаляет ключ (DELETE) — на сервере настройки снова нет, холст возвращается к legacy-картинке; в сети B фон без цвета и у пары нет настройки; возврат в сеть A восстанавливает цвет; второй пользователь в сети A видит фон без цвета (настройка своя у каждого пользователя), возврат к первому пользователю восстанавливает его цвет; при недоступном сервере ошибка записи показывается в закреплённом футере без потери введённых значений, а серверное значение остаётся прежним; «Применить и закрыть» после такой ошибки не фиксирует снимок, не закрывает диалог и оставляет ошибку видимой; при отключённом сервере «Отмена» (отказ отката фона) оставляет диалог открытым с непустой строкой ошибки в закреплённом футере, а после восстановления соединения повторная «Отмена» закрывает диалог и возвращает снимок; отказ записи темы (сервер отключён) применяет её локально и показывает в футере отложенную синхронизацию, «Применить и закрыть» тогда оставляет диалог открытым с ошибкой и не меняет серверную тему. Запуск: npm -w @etn/server run build && npm -w @etn/client run build && node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ad682693-canvas-background.scenario.json --scenario-seed client/scripts/ui-probe.ad682693-canvas-background-seed.mjs --server-language ru --out .tmp/ad682693/out",
   "timeout": 300000,
   "texts": {
     "userMenuTitle": { "ru": "Меню пользователя", "en": "User menu" },
@@ -19,6 +19,10 @@
     "editorPosLeft": { "ru": "Слева", "en": "Left" },
     "applyClose": { "ru": "Применить и закрыть", "en": "Apply and close" },
     "cancel": { "ru": "Отмена", "en": "Cancel" },
+    "syncDeferred": {
+      "ru": "Не удалось сохранить выбор на сервере. Он применён на этом клиенте; синхронизация повторится при подключении.",
+      "en": "Could not save the choice on the server. It is applied on this client; synchronization will retry on the next connection."
+    },
     "wallpaperRemove": { "ru": "Убрать картинку", "en": "Remove image" }
   },
   "steps": [
@@ -907,6 +911,122 @@
         "bottom": "#0000ff",
         "angle": 45
       }
+    },
+    {
+      "name": "cancel-after-error-click",
+      "probe": "(() => { const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:cancel}}'); if (btn === undefined) throw new Error('cancel button not found'); if (btn.disabled) return 'disabled'; btn.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cancel-after-error-shows-footer-error",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') !== null && ((document.querySelector('.settings-error')?.textContent || '').trim().length > 0)"
+    },
+    {
+      "name": "cancel-after-error-probe",
+      "probe": "(() => ({ dialogOpen: document.querySelector('.dialog-backdrop') !== null, errorShown: (document.querySelector('.settings-error')?.textContent || '').trim().length > 0, colorAttr: document.documentElement.getAttribute('data-canvas-color') }))()",
+      "expect": { "dialogOpen": true, "errorShown": true, "colorAttr": "on" }
+    },
+    {
+      "name": "reconnect-server-after-error",
+      "probe": "(async () => { const profiles = await window.etn.server.listProfiles(); const p = profiles.find((x) => x.isActive) ?? profiles[0]; if (p === undefined) return 'no-profile'; await window.etn.server.connect(p.id); await window.etn.networks.open('{{networkId}}'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "connection-restored-after-error",
+      "timeout": 30000,
+      "waitFor": "window.etn.server.getStatus().then((s) => s === 'connected')"
+    },
+    {
+      "name": "cancel-after-reconnect-click",
+      "probe": "(() => { const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:cancel}}'); if (btn === undefined) throw new Error('cancel button not found'); if (btn.disabled) return 'disabled'; btn.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cancel-after-reconnect-closes",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "cancel-after-reconnect-probe",
+      "probe": "window.__cb.state()",
+      "expect": {
+        "colorAttr": "on",
+        "wallpaperAttr": null,
+        "hasGrid": false,
+        "hasGradient": true,
+        "hasImage": false,
+        "origin": "border-box",
+        "fixed": false,
+        "colors": true,
+        "angle45": true,
+        "screenTint": false
+      }
+    },
+    { "name": "open-user-menu-theme-error", "click": "button[title^='{{text:userMenuTitle}}'], .top-right button" },
+    { "name": "user-menu-visible-theme-error", "waitFor": "document.querySelector('.menu-item') !== null" },
+    {
+      "name": "open-settings-theme-error",
+      "eval": "(() => { const row = [...document.querySelectorAll('.menu-item')].find((e) => (e.textContent || '').trim() === '{{text:userMenuSettings}}'); if (row === undefined) throw new Error('settings menu item not found'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "settings-dialog-theme-error",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .settings-nav-item') !== null"
+    },
+    {
+      "name": "open-appearance-section-theme-error",
+      "eval": "(() => { const nav = [...document.querySelectorAll('.settings-nav-item')].find((e) => (e.textContent || '').trim() === '{{text:sectionAppearance}}'); if (nav === undefined) throw new Error('appearance section not found'); nav.click(); return true; })()"
+    },
+    {
+      "name": "theme-select-ready",
+      "timeout": 10000,
+      "waitFor": "Array.from(document.querySelectorAll('.settings-section select')).some((s) => Array.from(s.options).some((o) => o.value === 'blue-topaz'))"
+    },
+    {
+      "name": "disconnect-server-for-theme",
+      "probe": "(async () => { const p = (await window.etn.server.listProfiles()).find((x) => x.isActive); if (p === undefined) return 'no-profile'; await window.etn.server.disconnect(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "pick-blue-topaz-without-server",
+      "probe": "(() => { const s = Array.from(document.querySelectorAll('.settings-section select')).find((x) => Array.from(x.options).some((o) => o.value === 'blue-topaz')); if (!s) throw new Error('theme select not found'); s.value = 'blue-topaz'; s.dispatchEvent(new Event('change', { bubbles: true })); return s.value; })()",
+      "expect": "blue-topaz"
+    },
+    {
+      "name": "theme-applied-locally",
+      "timeout": 10000,
+      "waitFor": "document.documentElement.dataset.theme === 'blue-topaz'"
+    },
+    {
+      "name": "theme-sync-deferred-footer",
+      "timeout": 10000,
+      "waitFor": "(() => { const el = document.querySelector('.settings-error'); return el !== null && (el.textContent || '').includes('{{text:syncDeferred}}'); })()"
+    },
+    {
+      "name": "apply-close-theme-failed-click",
+      "probe": "(() => { const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:applyClose}}'); if (btn === undefined) throw new Error('apply-close button not found'); if (btn.disabled) return 'disabled'; btn.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "apply-close-theme-failed-keeps-dialog",
+      "timeout": 10000,
+      "waitFor": "(() => { const dialog = document.querySelector('.dialog-backdrop'); const err = (document.querySelector('.settings-error')?.textContent || '').trim(); return dialog !== null && err.length > 0 && document.documentElement.dataset.theme === 'blue-topaz'; })()"
+    },
+    {
+      "name": "apply-close-theme-failed-probe",
+      "probe": "(() => { const err = (document.querySelector('.settings-error')?.textContent || '').trim(); const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:applyClose}}'); return { dialogOpen: document.querySelector('.dialog-backdrop') !== null, errorShown: err.includes('{{text:syncDeferred}}'), theme: document.documentElement.dataset.theme, applyCloseEnabled: btn !== undefined && !btn.disabled }; })()",
+      "expect": { "dialogOpen": true, "errorShown": true, "theme": "blue-topaz", "applyCloseEnabled": true }
+    },
+    {
+      "name": "api-theme-unchanged-while-offline",
+      "api": {
+        "name": "api-theme-unchanged-while-offline",
+        "method": "GET",
+        "path": "/users/me/settings",
+        "expression": "data.ui_theme ?? null"
+      },
+      "expect": null
     }
   ]
 }

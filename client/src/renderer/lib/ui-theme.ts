@@ -117,6 +117,24 @@ async function writeSetting(key: string, value: string): Promise<boolean> {
   }
 }
 
+/**
+ * Очередь записей настроек в профиль: две быстрые смены одного поля (две
+ * смены темы или две смены режима) не должны переставлять итоговое значение
+ * на сервере — каждая следующая запись ждёт завершения предыдущей (задача
+ * ad682693, круг 4).
+ */
+let settingsWrites: Promise<void> = Promise.resolve();
+
+/** Записать настройку через очередь: предыдущая запись завершается раньше. */
+function enqueueSettingWrite(key: string, value: string): Promise<boolean> {
+  const result = settingsWrites.then(() => writeSetting(key, value));
+  settingsWrites = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
 /** Выставить/снять флаг кэша (`theme_migrated`). */
 async function setMetaFlag(key: string, value: boolean): Promise<void> {
   try {
@@ -217,7 +235,7 @@ export async function initUiTheme(userId: string | null): Promise<void> {
     const wantsMode = serverMode === null && (pendingParts.has('mode') || !migrated);
     const wantsTheme = serverTheme === null && pendingParts.has('theme');
     if (wantsMode) {
-      if (await writeSetting(USER_SETTING_KEY.UI_MODE, cache.mode)) {
+      if (await enqueueSettingWrite(USER_SETTING_KEY.UI_MODE, cache.mode)) {
         serverMode = cache.mode;
         pendingParts.delete('mode');
       } else {
@@ -225,7 +243,7 @@ export async function initUiTheme(userId: string | null): Promise<void> {
       }
     }
     if (wantsTheme) {
-      if (await writeSetting(USER_SETTING_KEY.UI_THEME, cache.theme)) {
+      if (await enqueueSettingWrite(USER_SETTING_KEY.UI_THEME, cache.theme)) {
         serverTheme = cache.theme;
         pendingParts.delete('theme');
       } else {
@@ -290,7 +308,14 @@ export async function changeUiTheme(theme: UiTheme): Promise<boolean> {
     await writePendingParts();
     return false;
   }
-  if (await writeSetting(USER_SETTING_KEY.UI_THEME, theme)) {
+  // Сервер уже хранит этот выбор (например, откат к снимку после неудачной
+  // записи нового значения): запись не нужна и ошибкой не считается.
+  if (state.serverTheme === theme) {
+    pendingParts.delete('theme');
+    await writePendingParts();
+    return true;
+  }
+  if (await enqueueSettingWrite(USER_SETTING_KEY.UI_THEME, theme)) {
     state = { ...state, serverTheme: theme, unknownTheme: null };
     pendingParts.delete('theme');
     await writePendingParts();
@@ -315,7 +340,13 @@ export async function changeUiMode(mode: 'light' | 'dark'): Promise<boolean> {
     await writePendingParts();
     return false;
   }
-  if (await writeSetting(USER_SETTING_KEY.UI_MODE, mode)) {
+  // Сервер уже хранит этот режим — та же сверка, что и для темы.
+  if (state.serverMode === mode) {
+    pendingParts.delete('mode');
+    await writePendingParts();
+    return true;
+  }
+  if (await enqueueSettingWrite(USER_SETTING_KEY.UI_MODE, mode)) {
     state = { ...state, serverMode: mode };
     pendingParts.delete('mode');
     await writePendingParts();
@@ -330,6 +361,7 @@ export async function changeUiMode(mode: 'light' | 'dark'): Promise<boolean> {
 export function resetUiThemeState(): void {
   state = { ...INITIAL_STATE };
   pendingParts = new Set();
+  settingsWrites = Promise.resolve();
 }
 
 /** Внутренности для юнит-тестов. */

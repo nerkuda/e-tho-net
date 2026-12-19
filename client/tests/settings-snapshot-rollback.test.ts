@@ -113,8 +113,12 @@ interface FakeServer {
   failCanvasDelete?: Error;
   /** Управляемая запись темы/режима: держит ответ до `release` теста. */
   gateSetting?: Gate;
+  /** Управляемые записи темы/режима по номеру вызова (порядок очереди). */
+  gateSettingsByCall?: Array<Gate | undefined>;
   /** Запись темы/режима завершается ошибкой сервера. */
   failSetting?: Error;
+  /** Записи перечисленных ключей настроек завершаются ошибкой сервера. */
+  failSettingKeys?: string[];
 }
 
 /** Промис, который тест отпускает сам: воспроизводит запись «в полёте». */
@@ -210,10 +214,16 @@ async function openDialog(
         return server.wallpaper;
       },
       setSetting: async (key: string, value: unknown) => {
+        const callIndex = calls.settingWrites.length;
         calls.settingWrites.push({ key, value });
         if (key === USER_SETTING_KEY.UI_THEME || key === USER_SETTING_KEY.UI_MODE) {
           if (server.gateSetting !== undefined) await server.gateSetting.promise;
+          const gate = server.gateSettingsByCall?.[callIndex];
+          if (gate !== undefined) await gate.promise;
           if (server.failSetting !== undefined) throw server.failSetting;
+          if (server.failSettingKeys?.includes(key) === true) {
+            throw new Error(`Сервер отверг запись ${key}.`);
+          }
         }
         if (key === USER_SETTING_KEY.UI_THEME) server.uiTheme = String(value);
         if (key === USER_SETTING_KEY.UI_MODE) server.uiMode = String(value);
@@ -292,6 +302,11 @@ async function openDialog(
   // иначе превью покажет картинку прошлого теста.
   const wallpaperState = await import('../src/renderer/lib/wallpaper-state.js');
   wallpaperState.resetWallpaperState();
+
+  // Серверный слой темы/режима — тоже модульное состояние: сброс владельца,
+  // pending-частей и очереди записей, иначе состояния тестов складываются.
+  const uiTheme = await import('../src/renderer/lib/ui-theme.js');
+  uiTheme.uiThemeInternals.reset();
 
   const { showSettingsDialog } = await import('../src/renderer/screens/settings.js');
   showSettingsDialog(section);
@@ -766,6 +781,288 @@ describe('настройки: снимок и откат мгновенных и
     );
     assert.equal(store.state.theme, 'light', 'локальный выбор режима сохранён');
     assert.equal(footerButton(backdrop, 'Применить').disabled, false, 'снимок не зафиксирован');
+  });
+
+  it('отказ записи темы + успех режима: признак темы не перетирается, снимок не продвигается', async () => {
+    const { t } = await import('../src/renderer/lib/i18n.js');
+    const { backdrop, server, store } = await openDialog('appearance', {
+      failSettingKeys: [USER_SETTING_KEY.UI_THEME],
+    });
+    const select = themeSelect(backdrop);
+    select.value = 'blue-topaz';
+    select.fire('change');
+    await flush();
+    assert.equal(store.state.uiTheme, 'blue-topaz', 'тема применена локально');
+    assert.equal(server.uiTheme, 'current', 'тема на сервере не изменилась');
+
+    const light = modeRadio(backdrop, 'light');
+    light.checked = true;
+    light.fire('change');
+    await flush();
+    assert.equal(store.state.theme, 'light');
+    assert.equal(server.uiMode, 'light', 'режим записан успешно');
+    assert.equal(server.uiTheme, 'current');
+
+    footerButton(backdrop, 'Применить и закрыть').click();
+    await flush();
+
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'отложенная тема не даёт закрыть диалог, даже если режим сохранился',
+    );
+    assert.equal(
+      footerError(backdrop),
+      t('settings.uiThemeSyncDeferred'),
+      'причина — в закреплённом футере',
+    );
+    assert.equal(server.uiTheme, 'current', 'снимок не продвинут: серверная тема прежняя');
+    assert.equal(store.state.uiTheme, 'blue-topaz', 'локальный выбор темы сохранён');
+    assert.equal(
+      footerButton(backdrop, 'Применить и закрыть').disabled,
+      false,
+      'применять всё ещё есть что',
+    );
+  });
+
+  it('отказ записи режима + успех темы: признак режима не перетирается, снимок не продвигается', async () => {
+    const { t } = await import('../src/renderer/lib/i18n.js');
+    const { backdrop, server, store } = await openDialog('appearance', {
+      failSettingKeys: [USER_SETTING_KEY.UI_MODE],
+    });
+    const light = modeRadio(backdrop, 'light');
+    light.checked = true;
+    light.fire('change');
+    await flush();
+    assert.equal(server.uiMode, 'dark', 'режим на сервере не изменился');
+    assert.equal(store.state.theme, 'light', 'режим применён локально');
+
+    const select = themeSelect(backdrop);
+    select.value = 'blue-topaz';
+    select.fire('change');
+    await flush();
+    assert.equal(server.uiTheme, 'blue-topaz', 'тема записана успешно');
+    assert.equal(server.uiMode, 'dark');
+
+    footerButton(backdrop, 'Применить и закрыть').click();
+    await flush();
+
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'отложенный режим не даёт закрыть диалог, даже если тема сохранилась',
+    );
+    assert.equal(footerError(backdrop), t('settings.uiThemeSyncDeferred'));
+    assert.equal(server.uiMode, 'dark', 'снимок не продвинут: режим на сервере прежний');
+    assert.equal(store.state.theme, 'light', 'локальный выбор режима сохранён');
+  });
+
+  it('отказ отката темы: «Отмена» оставляет диалог открытым с ошибкой в футере', async () => {
+    const { t } = await import('../src/renderer/lib/i18n.js');
+    const { backdrop, server, store } = await openDialog('appearance');
+    const select = themeSelect(backdrop);
+    select.value = 'blue-topaz';
+    select.fire('change');
+    await flush();
+    assert.equal(server.uiTheme, 'blue-topaz', 'запись темы прошла');
+
+    server.failSetting = new Error('Сервер недоступен для отката темы.');
+    footerButton(backdrop, 'Отмена').click();
+    for (let i = 0; i < 8; i++) await flush();
+
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'неудачный откат темы не закрывает диалог',
+    );
+    assert.equal(footerError(backdrop), t('settings.uiThemeSyncDeferred'), 'ошибка видна в футере');
+    assert.equal(store.state.uiTheme, 'current', 'локально тема вернулась к снимку');
+    assert.equal(server.uiTheme, 'blue-topaz', 'на сервере осталась записанная тема');
+  });
+
+  it('отказ отката режима: «Отмена» оставляет диалог открытым с ошибкой в футере', async () => {
+    const { t } = await import('../src/renderer/lib/i18n.js');
+    const { backdrop, server, store } = await openDialog('appearance');
+    const light = modeRadio(backdrop, 'light');
+    light.checked = true;
+    light.fire('change');
+    await flush();
+    assert.equal(server.uiMode, 'light', 'запись режима прошла');
+
+    server.failSetting = new Error('Сервер недоступен для отката режима.');
+    footerButton(backdrop, 'Отмена').click();
+    for (let i = 0; i < 8; i++) await flush();
+
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'неудачный откат режима не закрывает диалог',
+    );
+    assert.equal(footerError(backdrop), t('settings.uiThemeSyncDeferred'), 'ошибка видна в футере');
+    assert.equal(store.state.theme, 'dark', 'локально режим вернулся к снимку');
+    assert.equal(server.uiMode, 'light', 'на сервере остался записанный режим');
+  });
+
+  it('«Применить и закрыть» после неудачного отката не закрывает диалог; повторная «Отмена» доносит снимок', async () => {
+    const { t } = await import('../src/renderer/lib/i18n.js');
+    const { backdrop, calls, server, store } = await openDialog('appearance');
+    const select = themeSelect(backdrop);
+    select.value = 'blue-topaz';
+    select.fire('change');
+    await flush();
+    assert.equal(server.uiTheme, 'blue-topaz');
+
+    // Сервер пропал: откат к снимку не доезжает.
+    server.failSetting = new Error('Сервер недоступен.');
+    footerButton(backdrop, 'Отмена').click();
+    for (let i = 0; i < 8; i++) await flush();
+    assert.equal(store.state.uiTheme, 'current', 'локально откат выполнен');
+    assert.equal(server.uiTheme, 'blue-topaz', 'на сервере значение осталось');
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'диалог открыт после ошибки отката',
+    );
+    assert.equal(
+      footerButton(backdrop, 'Применить и закрыть').disabled,
+      false,
+      'отложенная запись — непринятое состояние, кнопка доступна',
+    );
+    const writesBefore = calls.settingWrites.length;
+
+    footerButton(backdrop, 'Применить и закрыть').click();
+    for (let i = 0; i < 6; i++) await flush();
+
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      '«Применить и закрыть» не закрывает диалог, пока сервер не получил снимок',
+    );
+    assert.equal(footerError(backdrop), t('settings.uiThemeSyncDeferred'));
+    assert.equal(server.uiTheme, 'blue-topaz', 'на сервере всё ещё значение до отката');
+    assert.equal(
+      calls.settingWrites.length,
+      writesBefore,
+      'пока сервер недоступен, повторной записи нет',
+    );
+
+    // Сервер вернулся: повторная «Отмена» записывает снимок и закрывает диалог.
+    server.failSetting = undefined;
+    footerButton(backdrop, 'Отмена').click();
+    for (let i = 0; i < 10; i++) await flush();
+
+    assert.equal(server.uiTheme, 'current', 'снимок доехал до сервера');
+    assert.equal(store.state.uiTheme, 'current');
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'после успешного отката диалог закрыт',
+    );
+  });
+
+  it('откат к снимку при недоступном сервере: сервер уже равен снимку — запись не нужна, диалог закрывается', async () => {
+    const { backdrop, calls, server, store } = await openDialog('appearance', {
+      failSettingKeys: [USER_SETTING_KEY.UI_THEME],
+    });
+    const uiTheme = await import('../src/renderer/lib/ui-theme.js');
+    uiTheme.uiThemeInternals.setState({
+      support: 'supported',
+      serverTheme: 'current',
+      serverMode: 'dark',
+    });
+
+    const select = themeSelect(backdrop);
+    select.value = 'blue-topaz';
+    select.fire('change');
+    await flush();
+    assert.equal(store.state.uiTheme, 'blue-topaz', 'выбор применён локально');
+    assert.equal(server.uiTheme, 'current', 'сервер не менялся');
+    assert.equal(calls.settingWrites.length, 1, 'неудачная попытка записи была');
+
+    footerButton(backdrop, 'Отмена').click();
+    for (let i = 0; i < 8; i++) await flush();
+
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'откат к значению, которое уже на сервере, закрывает диалог',
+    );
+    assert.equal(store.state.uiTheme, 'current', 'тема вернулась к снимку');
+    assert.equal(calls.settingWrites.length, 1, 'лишней записи к серверу нет');
+    assert.equal(server.uiTheme, 'current');
+  });
+
+  it('откат режима к снимку при недоступном сервере: сервер уже равен снимку — запись не нужна, диалог закрывается', async () => {
+    const { backdrop, calls, server, store } = await openDialog('appearance', {
+      failSettingKeys: [USER_SETTING_KEY.UI_MODE],
+    });
+    const uiTheme = await import('../src/renderer/lib/ui-theme.js');
+    uiTheme.uiThemeInternals.setState({
+      support: 'supported',
+      serverTheme: 'current',
+      serverMode: 'dark',
+    });
+
+    const light = modeRadio(backdrop, 'light');
+    light.checked = true;
+    light.fire('change');
+    await flush();
+    assert.equal(store.state.theme, 'light', 'выбор применён локально');
+    assert.equal(server.uiMode, 'dark', 'сервер не менялся');
+    assert.equal(calls.settingWrites.length, 1, 'неудачная попытка записи была');
+
+    footerButton(backdrop, 'Отмена').click();
+    for (let i = 0; i < 8; i++) await flush();
+
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'откат к режиму, который уже на сервере, закрывает диалог',
+    );
+    assert.equal(store.state.theme, 'dark', 'режим вернулся к снимку');
+    assert.equal(calls.settingWrites.length, 1, 'лишней записи к серверу нет');
+    assert.equal(server.uiMode, 'dark');
+  });
+
+  it('две смены темы подряд: записи сериализованы, на сервере остаётся последняя', async () => {
+    const first = makeGate();
+    const second = makeGate();
+    const { backdrop, calls, server, store } = await openDialog('appearance', {
+      gateSettingsByCall: [first, second],
+    });
+    const select = themeSelect(backdrop);
+    select.value = 'blue-topaz';
+    select.fire('change');
+    await flush();
+    assert.equal(calls.settingWrites.length, 1, 'первая запись в полёте');
+    assert.equal(store.state.uiTheme, 'blue-topaz', 'локально применено сразу');
+
+    select.value = 'catppuccin';
+    select.fire('change');
+    await flush();
+    assert.equal(
+      calls.settingWrites.length,
+      1,
+      'вторая запись ждёт завершения первой (очередь), а не уходит параллельно',
+    );
+    assert.equal(store.state.uiTheme, 'catppuccin', 'локально применено сразу');
+
+    // Вторая освобождается раньше: без очереди она обогнала бы первую и
+    // сервер остался бы с blue-topaz.
+    second.release();
+    first.release();
+    for (let i = 0; i < 12; i++) await flush();
+
+    assert.deepEqual(
+      calls.settingWrites,
+      [
+        { key: USER_SETTING_KEY.UI_THEME, value: 'blue-topaz' },
+        { key: USER_SETTING_KEY.UI_THEME, value: 'catppuccin' },
+      ],
+      'порядок записей — порядок выбора',
+    );
+    assert.equal(server.uiTheme, 'catppuccin', 'на сервере последнее выбранное значение');
+    assert.equal(store.state.uiTheme, 'catppuccin');
   });
 });
 
@@ -1261,5 +1558,43 @@ describe('настройки: фон карты мыслей — вариант,
 
     assert.equal(calls.preferenceWrites.length, 1, 'лишней записи нет');
     assert.equal(footerError(backdrop), failure.message, 'ошибка не стёрта ранним возвратом');
+  });
+
+  it('ошибка неудавшегося отката не блокирует «Применить и закрыть», если значение уже на сервере', async () => {
+    const failure = new Error('Сервер не удалил настройку фона.');
+    const { backdrop, calls, server, store } = await openDialog('appearance');
+    segmentButton(backdrop, 'Фоновый цвет').click();
+    await flush();
+    assert.equal(calls.preferenceWrites.length, 1, 'PUT значения прошёл');
+    const written = { ...(store.state.canvasBackground as any).value };
+    assert.deepEqual(server.canvasBackground, { status: 'ok', value: written });
+
+    // Откат к снимку absent: DELETE падает — ошибка остаётся в футере.
+    server.failCanvasDelete = failure;
+    footerButton(backdrop, 'Отмена').click();
+    for (let i = 0; i < 8; i++) await flush();
+    assert.equal(calls.preferenceDeletes.length, 1, 'откат попытался удалить ключ');
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'ошибка отката оставляет диалог открытым',
+    );
+    assert.equal(footerError(backdrop), failure.message, 'ошибка отката видна');
+
+    // Текущее значение (ok color) уже сохранено на сервере: применение
+    // принимает его, а не залипает на ошибке удаления.
+    server.failCanvasDelete = undefined;
+    footerButton(backdrop, 'Применить и закрыть').click();
+    for (let i = 0; i < 8; i++) await flush();
+
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'значение уже на сервере — «Применить и закрыть» закрывает диалог',
+    );
+    assert.equal(calls.preferenceWrites.length, 1, 'лишней записи при применении нет');
+    assert.equal(calls.preferenceDeletes.length, 1, 'лишнего удаления нет');
+    assert.deepEqual(server.canvasBackground, { status: 'ok', value: written });
+    assert.deepEqual(store.state.canvasBackground, { status: 'ok', value: written });
   });
 });
