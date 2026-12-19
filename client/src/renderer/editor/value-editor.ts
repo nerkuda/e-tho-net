@@ -93,7 +93,7 @@ import { t } from '../lib/i18n.js';
 import { showMenuAt, type MenuItem } from '../lib/menu.js';
 import { uiButton } from '../lib/ui/button.js';
 import { choiceControl } from '../lib/ui/choice-row.js';
-import { fieldInput, wrapClearable } from '../lib/ui/field.js';
+import { fieldInput, syncClearable, wrapClearable } from '../lib/ui/field.js';
 import { notifyListContentChanged } from '../lib/ui/list.js';
 import { PROPERTY_VALUE_ACTION_SCOPE } from '../lib/action-registry.js';
 import { bindFieldActionKeys } from './field-keys.js';
@@ -1415,6 +1415,8 @@ function buildScalarTextEditor(opts: ValueEditorOptions, kind: 'text' | 'url'): 
   let baseline: string | null = stored === '' ? null : stored;
   /** Доп. синхронизация узлов поля после точечного обновления (кнопка URL). */
   let syncAux: (() => void) | null = null;
+  /** Обёртка «✕» текущей ветки поля — для синхронизации после программной записи значения. */
+  let clearWrap: HTMLElement | null = null;
   const applyValue = (value: unknown): void => {
     const next = asSingleString(value as StoredTextValue);
     if (next === storedValue) return;
@@ -1425,6 +1427,7 @@ function buildScalarTextEditor(opts: ValueEditorOptions, kind: 'text' | 'url'): 
     if (input.value === prev) {
       input.value = next;
       syncAux?.();
+      if (clearWrap !== null) syncClearable(clearWrap);
     }
     baseline = next === '' ? null : next;
   };
@@ -1515,8 +1518,10 @@ function buildScalarTextEditor(opts: ValueEditorOptions, kind: 'text' | 'url'): 
   if (options.length > 0 && handle !== null) {
     const row = div('form-row');
     row.style.marginBottom = '0';
+    const clear = wrapClearable(input, clearNow);
+    clearWrap = clear;
     row.append(
-      wrapClearable(input, clearNow),
+      clear,
       uiButton({
         label: '▾',
         role: 'secondary',
@@ -1552,11 +1557,14 @@ function buildScalarTextEditor(opts: ValueEditorOptions, kind: 'text' | 'url'): 
     };
     const row = div('form-row');
     row.style.marginBottom = '0';
-    row.append(wrapClearable(input, clearUrl), openBtn);
+    const clear = wrapClearable(input, clearUrl);
+    clearWrap = clear;
+    row.append(clear, openBtn);
     registerValueUpdater(row, applyValue);
     return row;
   }
   const root = wrapClearable(input, clearNow);
+  clearWrap = root;
   registerValueUpdater(root, applyValue);
   return root;
 }
@@ -1618,6 +1626,7 @@ function buildNumberEditor(opts: ValueEditorOptions): HTMLElement {
   const commitOn = opts.commitOn ?? 'blur';
   const clearNow = makeClearNow(input, commitOn, opts.save);
   let baseline: number | null = stored;
+  let clearWrap: HTMLElement | null = null;
   const applyValue = (value: unknown): void => {
     const next = typeof value === 'number' && Number.isFinite(value) ? value : null;
     if (next === storedValue) return;
@@ -1625,6 +1634,7 @@ function buildNumberEditor(opts: ValueEditorOptions): HTMLElement {
     storedValue = next;
     if (input.value === prevText) {
       input.value = next === null ? '' : String(next);
+      if (clearWrap !== null) syncClearable(clearWrap);
     }
     baseline = next;
   };
@@ -1668,6 +1678,7 @@ function buildNumberEditor(opts: ValueEditorOptions): HTMLElement {
     });
   }
   const root = wrapClearable(input, clearNow);
+  clearWrap = root;
   registerValueUpdater(root, applyValue);
   return root;
 }
@@ -1689,6 +1700,7 @@ function buildDateEditor(opts: ValueEditorOptions): HTMLElement {
   const commitOn = opts.commitOn ?? 'blur';
   const clearNow = makeClearNow(input, commitOn, opts.save);
   let baseline: string | null = stored;
+  let clearWrap: HTMLElement | null = null;
   const applyValue = (value: unknown): void => {
     const next =
       typeof value === 'string' && value !== '' ? value.slice(0, 10) : null;
@@ -1697,6 +1709,7 @@ function buildDateEditor(opts: ValueEditorOptions): HTMLElement {
     storedValue = next;
     if (input.value === prevText) {
       input.value = next ?? '';
+      if (clearWrap !== null) syncClearable(clearWrap);
     }
     baseline = next;
   };
@@ -1729,6 +1742,7 @@ function buildDateEditor(opts: ValueEditorOptions): HTMLElement {
     });
   }
   const root = wrapClearable(input, clearNow);
+  clearWrap = root;
   registerValueUpdater(root, applyValue);
   return root;
 }
@@ -2342,16 +2356,17 @@ export function buildLinkValueEditor(opts: {
   // внутренняя прокрутка (CSS max-height) — таблица свойств больше не
   // растягивается на высоту списка.
   const corner = div('link-value-corner');
+  const clearBtn = button(
+    '✕',
+    () => {
+      if (current.length > 0) removeEdges([...current], 'auto');
+    },
+    'link-value-corner-btn',
+    t('valueEditor.clearValue'),
+  );
   corner.append(
     button('…', openPicker, 'link-value-corner-btn', t('valueEditor.title.selectCreateThought')),
-    button(
-      '✕',
-      () => {
-        if (current.length > 0) removeEdges([...current], 'auto');
-      },
-      'link-value-corner-btn',
-      t('valueEditor.clearValue'),
-    ),
+    clearBtn,
   );
   const wrap = div('link-value-wrap');
   wrap.append(field, corner);
@@ -2388,6 +2403,9 @@ export function buildLinkValueEditor(opts: {
     addInput.placeholder = current.length === 0
       ? (definition.required === true ? t('valueEditor.titleThoughtObyazatelno') : t('valueEditor.titleThought'))
       : t('valueEditor.moreOdnuThought');
+    // Крестик очистки — только у заполненного поля (как у обёртки wrapClearable
+    // и чип-поля сущностей): у пустого значения очищать нечего (ошибка e75e66c8).
+    clearBtn.hidden = current.length === 0;
     // Содержимое поля пересобрано (в т.ч. асинхронный резолв подписей целей):
     // объявляем контейнеру-списку, что Tab-стопы строк надо переприменить —
     // иначе новые контролы значения возвращаются в Tab-обход (требование

@@ -226,7 +226,7 @@ interface HarnessState {
 
 let state: HarnessState;
 
-function freshState(activeTab = TAB): HarnessState {
+function freshState(activeTab = TAB, textValue: unknown = 'baseline'): HarnessState {
   return {
     currentThought: makeThought(),
     focusResponses: [],
@@ -236,7 +236,7 @@ function freshState(activeTab = TAB): HarnessState {
         owner_type: 'thought',
         owner_id: FOCUS,
         property_id: 'p-text',
-        value: 'baseline',
+        value: textValue,
         updated_at: '2026-01-01T00:00:00.000Z',
       },
       {
@@ -338,6 +338,43 @@ async function flush(ms = 0): Promise<void> {
   for (let i = 0; i < 40; i += 1) await new Promise((r) => setImmediate(r));
 }
 
+function findClass(root: ShimElement, cls: string): ShimElement | null {
+  if (root.className.split(/\s+/).includes(cls)) return root;
+  for (const child of root.children) {
+    const found = findClass(child, cls);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+function findAllByClass(root: ShimElement, cls: string): ShimElement[] {
+  const out: ShimElement[] = [];
+  const walk = (node: ShimElement): void => {
+    if (node.className.split(/\s+/).includes(cls)) out.push(node);
+    for (const child of node.children) walk(child);
+  };
+  walk(root);
+  return out;
+}
+
+async function loadValueEditor(): Promise<any> {
+  shimDom();
+  installEtn();
+  return import('../src/renderer/editor/value-editor.js');
+}
+
+function syntheticDefinition(valueType: string, config: any = null): any {
+  return {
+    value_type: valueType,
+    config,
+    required: false,
+    default_value: null,
+    key: 'syntheticProp',
+    property_id: 'p-synthetic',
+    allowed_opposite_type_ids: [],
+  };
+}
+
 interface Mounted {
   host: ShimElement;
   scrollBox: ShimElement;
@@ -345,8 +382,8 @@ interface Mounted {
   editorInternals: any;
 }
 
-async function mountEditorHarness(activeTab: string): Promise<Mounted> {
-  state = freshState(activeTab);
+async function mountEditorHarness(activeTab: string, textValue: unknown = 'baseline'): Promise<Mounted> {
+  state = freshState(activeTab, textValue);
   shimDom();
   installEtn();
 
@@ -640,5 +677,368 @@ describe('e75e66c8: обновление той же сущности не пе�
     assert.equal(input1, input0, 'input значения — тот же узел, фокус не потерян');
     assert.equal((globalThis as any).document.activeElement, input1, 'фокус остался в поле');
     assert.equal(input1.value, 'draft', 'недописанный черновик не затёрт внешним значением');
+  });
+
+  it('черновик заголовка и фокус не затираются внешним thought.updated', async () => {
+    const { scrollBox, store } = await mountEditorHarness('main');
+    const title0 = scrollBox.querySelector('.editor-title-input') as ShimElement;
+    assert.ok(title0 !== null, 'поле заголовка построено');
+    title0.focus();
+    title0.value = 'Draft title';
+    title0.emit('input', {});
+    assert.equal((globalThis as any).document.activeElement, title0, 'фокус в заголовке');
+
+    const updated = makeThought({ title: 'External title', version: 2 });
+    state.currentThought = updated;
+    state.focusResponses = [makeFocus(updated), makeFocus(updated)];
+    routeEvent(
+      'thought.updated',
+      { id: FOCUS, version: 2, changes: { title: 'External title' } },
+      70,
+    );
+    await flush(320);
+    await flush(80);
+
+    const title1 = scrollBox.querySelector('.editor-title-input') as ShimElement;
+    assert.equal(title1, title0, 'поле заголовка — тот же узел');
+    assert.equal(title1.value, 'Draft title', 'черновик заголовка не затёрт внешним значением');
+    assert.equal(
+      (globalThis as any).document.activeElement,
+      title1,
+      'фокус остался в поле заголовка',
+    );
+    assert.equal(store.state.focus?.focused?.title, 'External title', 'версия мысли обновлена');
+  });
+
+  it('черновик синонимов и фокус не затираются внешним thought.updated', async () => {
+    const { scrollBox } = await mountEditorHarness('main');
+    const synonyms0 = scrollBox.querySelector('.synonyms-input') as ShimElement;
+    assert.ok(synonyms0 !== null, 'поле синонимов построено');
+    synonyms0.focus();
+    synonyms0.value = 'draftSyn';
+    synonyms0.emit('input', {});
+    assert.equal((globalThis as any).document.activeElement, synonyms0, 'фокус в синонимах');
+
+    const updated = makeThought({ synonyms: ['externalSyn'], version: 2 });
+    state.currentThought = updated;
+    state.focusResponses = [makeFocus(updated), makeFocus(updated)];
+    routeEvent(
+      'thought.updated',
+      { id: FOCUS, version: 2, changes: { synonyms: ['externalSyn'] } },
+      71,
+    );
+    await flush(320);
+    await flush(80);
+
+    const synonyms1 = scrollBox.querySelector('.synonyms-input') as ShimElement;
+    assert.equal(synonyms1, synonyms0, 'поле синонимов — тот же узел');
+    assert.equal(synonyms1.value, 'draftSyn', 'черновик синонимов не затёрт внешним значением');
+    assert.equal(
+      (globalThis as any).document.activeElement,
+      synonyms1,
+      'фокус остался в поле синонимов',
+    );
+  });
+
+  it('clear-кнопка text-свойства синхронна после внешнего property-value.set (пусто ↔ значение)', async () => {
+    const { scrollBox } = await mountEditorHarness('properties', '');
+    const propsTab = scrollBox.querySelector('.properties-tab');
+    assert.ok(propsTab !== null, 'вкладка «Свойства» построена');
+    const findTextRow = (): ShimElement =>
+      propsTab!.querySelectorAll('tr').find((r: any) =>
+        (r.querySelector('.prop-name-cell')?.textContent ?? '').includes('textProp'),
+      ) as ShimElement;
+    const tr0 = findTextRow();
+    const input0 = tr0.querySelector('.prop-editor') as ShimElement;
+    const clear0 = tr0.querySelector('.ui-clearable-btn') as ShimElement;
+    assert.ok(input0 !== null && clear0 !== null, 'поле и «✕» построены');
+    assert.equal(input0.value, '');
+    assert.equal(clear0.hidden, true, 'у пустого поля «✕» скрыта');
+
+    state.values = state.values.map((v) =>
+      v.property_id === 'p-text' ? { ...v, value: 'external-new' } : v,
+    );
+    routeEvent(
+      'property-value.set',
+      {
+        owner_type: 'thought',
+        owner_id: FOCUS,
+        property_id: 'p-text',
+        value: 'external-new',
+      },
+      80,
+    );
+    await flush(320);
+    await flush(80);
+
+    const tr1 = findTextRow();
+    const input1 = tr1.querySelector('.prop-editor') as ShimElement;
+    const clear1 = tr1.querySelector('.ui-clearable-btn') as ShimElement;
+    assert.equal(input1, input0, 'input значения — тот же узел');
+    assert.equal(clear1, clear0, 'кнопка очистки — тот же узел');
+    assert.equal(input1.value, 'external-new', 'значение обновлено');
+    assert.equal(clear1.hidden, false, 'у непустого поля «✕» видима');
+
+    state.values = state.values.map((v) =>
+      v.property_id === 'p-text' ? { ...v, value: null } : v,
+    );
+    routeEvent(
+      'property-value.set',
+      {
+        owner_type: 'thought',
+        owner_id: FOCUS,
+        property_id: 'p-text',
+        value: null,
+      },
+      81,
+    );
+    await flush(320);
+    await flush(80);
+
+    const tr2 = findTextRow();
+    const input2 = tr2.querySelector('.prop-editor') as ShimElement;
+    const clear2 = tr2.querySelector('.ui-clearable-btn') as ShimElement;
+    assert.equal(input2, input0, 'input значения — тот же узел после очистки');
+    assert.equal(clear2, clear0, 'кнопка очистки — тот же узел после очистки');
+    assert.equal(input2.value, '');
+    assert.equal(clear2.hidden, true, 'после очистки «✕» скрыта');
+  });
+});
+
+describe('e75e66c8: updateValueEditor — все апдейтеры и clear-кнопка', () => {
+  it('text (scalar): пусто → значение → пусто, input тот же, «✕» синхронна', async () => {
+    const { buildValueEditor, updateValueEditor } = await loadValueEditor();
+    const root = buildValueEditor({
+      networkId: NET,
+      definition: syntheticDefinition('text'),
+      value: '',
+      save: async () => true,
+    }) as unknown as ShimElement;
+    const input = findClass(root, 'prop-editor') as ShimElement;
+    const clear = findClass(root, 'ui-clearable-btn') as ShimElement;
+    assert.ok(input !== null && clear !== null, 'поле и «✕» построены');
+    assert.equal(clear.hidden, true, 'пустое поле — «✕» скрыта');
+    assert.equal(updateValueEditor(root, 'new-value'), true, 'апдейтер зарегистрирован');
+    assert.equal(input.value, 'new-value', 'значение обновлено');
+    assert.equal(clear.hidden, false, 'непустое поле — «✕» видима');
+    assert.equal(findClass(root, 'prop-editor'), input, 'input — тот же узел');
+    assert.equal(findClass(root, 'ui-clearable-btn'), clear, 'кнопка «✕» — тот же узел');
+    assert.equal(updateValueEditor(root, ''), true, 'повторный апдейт');
+    assert.equal(input.value, '');
+    assert.equal(clear.hidden, true, 'очистка — «✕» снова скрыта');
+  });
+
+  it('text (config.options): значение обновляет поле и «✕» в строке с кнопкой ▾', async () => {
+    const { buildValueEditor, updateValueEditor } = await loadValueEditor();
+    const root = buildValueEditor({
+      networkId: NET,
+      definition: syntheticDefinition('text', { options: ['alpha', 'beta'] }),
+      value: '',
+      save: async () => true,
+    }) as unknown as ShimElement;
+    const input = findClass(root, 'prop-editor') as ShimElement;
+    const clear = findClass(root, 'ui-clearable-btn') as ShimElement;
+    assert.ok(input !== null && clear !== null, 'поле и «✕» построены');
+    assert.equal(clear.hidden, true);
+    assert.equal(updateValueEditor(root, 'alpha'), true, 'апдейтер зарегистрирован');
+    assert.equal(input.value, 'alpha');
+    assert.equal(clear.hidden, false, '«✕» синхронизирована');
+    assert.equal(findClass(root, 'prop-editor'), input, 'input — тот же узел');
+  });
+
+  it('url: значение обновляет поле и «✕» в строке с кнопкой «Открыть»', async () => {
+    const { buildValueEditor, updateValueEditor } = await loadValueEditor();
+    const root = buildValueEditor({
+      networkId: NET,
+      definition: syntheticDefinition('url'),
+      value: '',
+      save: async () => true,
+    }) as unknown as ShimElement;
+    const input = findClass(root, 'prop-editor') as ShimElement;
+    const clear = findClass(root, 'ui-clearable-btn') as ShimElement;
+    assert.ok(input !== null && clear !== null, 'поле и «✕» построены');
+    assert.equal(clear.hidden, true);
+    assert.equal(updateValueEditor(root, 'https://example.test'), true, 'апдейтер зарегистрирован');
+    assert.equal(input.value, 'https://example.test');
+    assert.equal(clear.hidden, false, '«✕» синхронизирована');
+    assert.equal(findClass(root, 'prop-editor'), input, 'input — тот же узел');
+  });
+
+  it('text (multiple): чипы меняются, input добавления тот же', async () => {
+    const { buildValueEditor, updateValueEditor } = await loadValueEditor();
+    const root = buildValueEditor({
+      networkId: NET,
+      definition: syntheticDefinition('text', { multiple: true }),
+      value: 'one',
+      save: async () => true,
+    }) as unknown as ShimElement;
+    const input = findClass(root, 'value-chips-input') as ShimElement;
+    assert.ok(input !== null, 'поле добавления построено');
+    assert.equal(findAllByClass(root, 'prop-ref-cloud').length, 1, 'один чип');
+    assert.equal(updateValueEditor(root, 'one, two'), true, 'апдейтер зарегистрирован');
+    const chips = findAllByClass(root, 'prop-ref-cloud');
+    assert.equal(chips.length, 2, 'два чипа');
+    assert.ok(chips.some((chip) => (chip.textContent ?? '').includes('two')), 'новый чип на месте');
+    assert.equal(findClass(root, 'value-chips-input'), input, 'input — тот же узел');
+    assert.equal(updateValueEditor(root, null), true, 'очистка значения');
+    assert.equal(findAllByClass(root, 'prop-ref-cloud').length, 0, 'чипы убраны');
+    assert.equal(findClass(root, 'value-chips-input'), input, 'input — тот же узел после очистки');
+  });
+
+  it('number: значение меняет input и «✕», затем очистка', async () => {
+    const { buildValueEditor, updateValueEditor } = await loadValueEditor();
+    const root = buildValueEditor({
+      networkId: NET,
+      definition: syntheticDefinition('number'),
+      value: null,
+      save: async () => true,
+    }) as unknown as ShimElement;
+    const input = findClass(root, 'prop-editor') as ShimElement;
+    const clear = findClass(root, 'ui-clearable-btn') as ShimElement;
+    assert.ok(input !== null && clear !== null, 'поле и «✕» построены');
+    assert.equal(input.value, '');
+    assert.equal(clear.hidden, true, 'пустое поле — «✕» скрыта');
+    assert.equal(updateValueEditor(root, 42), true, 'апдейтер зарегистрирован');
+    assert.equal(input.value, '42');
+    assert.equal(clear.hidden, false, 'непустое поле — «✕» видима');
+    assert.equal(findClass(root, 'prop-editor'), input, 'input — тот же узел');
+    assert.equal(updateValueEditor(root, null), true, 'очистка значения');
+    assert.equal(input.value, '');
+    assert.equal(clear.hidden, true, 'после очистки «✕» скрыта');
+  });
+
+  it('date: значение меняет input и «✕», затем очистка', async () => {
+    const { buildValueEditor, updateValueEditor } = await loadValueEditor();
+    const root = buildValueEditor({
+      networkId: NET,
+      definition: syntheticDefinition('date'),
+      value: null,
+      save: async () => true,
+    }) as unknown as ShimElement;
+    const input = findClass(root, 'prop-editor') as ShimElement;
+    const clear = findClass(root, 'ui-clearable-btn') as ShimElement;
+    assert.ok(input !== null && clear !== null, 'поле и «✕» построены');
+    assert.equal(input.value, '');
+    assert.equal(clear.hidden, true, 'пустое поле — «✕» скрыта');
+    assert.equal(updateValueEditor(root, '2026-12-19'), true, 'апдейтер зарегистрирован');
+    assert.equal(input.value, '2026-12-19');
+    assert.equal(clear.hidden, false, 'непустое поле — «✕» видима');
+    assert.equal(findClass(root, 'prop-editor'), input, 'input — тот же узел');
+    assert.equal(updateValueEditor(root, null), true, 'очистка значения');
+    assert.equal(input.value, '');
+    assert.equal(clear.hidden, true, 'после очистки «✕» скрыта');
+  });
+
+  it('bool: checkbox и трёхзначный select обновляются на месте', async () => {
+    const { buildValueEditor, updateValueEditor } = await loadValueEditor();
+    const check = buildValueEditor({
+      networkId: NET,
+      definition: syntheticDefinition('bool'),
+      value: false,
+      save: async () => true,
+    }) as unknown as ShimElement;
+    assert.equal(updateValueEditor(check, true), true, 'checkbox: апдейтер зарегистрирован');
+    assert.equal(check.checked, true, 'checkbox включён');
+    assert.equal(updateValueEditor(check, false), true, 'checkbox: повторный апдейт');
+    assert.equal(check.checked, false, 'checkbox выключен');
+
+    const select = buildValueEditor({
+      networkId: NET,
+      definition: syntheticDefinition('bool'),
+      value: null,
+      boolTriState: true,
+      save: async () => true,
+    }) as unknown as ShimElement;
+    const initial = select.value;
+    assert.equal(updateValueEditor(select, true), true, 'select: апдейтер зарегистрирован');
+    assert.notEqual(select.value, initial, 'значение select изменилось');
+    assert.equal(updateValueEditor(select, null), true, 'select: очистка');
+    assert.equal(select.value, initial, 'значение select вернулось к пустому');
+  });
+
+  it('link: чипы меняются, input тот же, угловая «✕» синхронна', async () => {
+    const { buildValueEditor, updateValueEditor } = await loadValueEditor();
+    const root = buildValueEditor({
+      networkId: NET,
+      definition: syntheticDefinition('link'),
+      value: [],
+      save: async () => true,
+    }) as unknown as ShimElement;
+    const input = findClass(root, 'link-value-add') as ShimElement;
+    const corner = findClass(root, 'link-value-corner') as ShimElement;
+    const clear = corner?.children.find((c) => c.textContent === '✕') as ShimElement;
+    assert.ok(input !== null && clear !== null, 'поле и «✕» построены');
+    assert.equal(clear.hidden, true, 'пустое значение — «✕» скрыта');
+    assert.equal(
+      updateValueEditor(root, [
+        {
+          link_id: 'l1',
+          target_id: 't2',
+          target_title: 'Target',
+          target_type_id: null,
+          comment: null,
+        },
+      ]),
+      true,
+      'апдейтер зарегистрирован',
+    );
+    const chips = findAllByClass(root, 'prop-ref-cloud');
+    assert.equal(chips.length, 1, 'чип добавлен');
+    assert.ok((chips[0]!.textContent ?? '').includes('Target'), 'подпись чипа обновлена');
+    assert.equal(clear.hidden, false, 'непустое значение — «✕» видима');
+    assert.equal(findClass(root, 'link-value-add'), input, 'input — тот же узел');
+    assert.equal(updateValueEditor(root, []), true, 'очистка значения');
+    assert.equal(findAllByClass(root, 'prop-ref-cloud').length, 0, 'чипы убраны');
+    assert.equal(clear.hidden, true, 'после очистки «✕» скрыта');
+  });
+
+  it('cross_network_ref: чипы меняются, input тот же, «✕» синхронна', async () => {
+    const { buildValueEditor, updateValueEditor } = await loadValueEditor();
+    const address = 'n:22222222-2222-4222-8222-222222222222#33333333-3333-4333-8333-333333333333';
+    const root = buildValueEditor({
+      networkId: NET,
+      definition: syntheticDefinition('cross_network_ref'),
+      value: null,
+      save: async () => true,
+    }) as unknown as ShimElement;
+    const input = findClass(root, 'cross-network-ref-add') as ShimElement;
+    const corner = findClass(root, 'link-value-corner') as ShimElement;
+    const clear = corner?.children.find((c) => c.textContent === '✕') as ShimElement;
+    assert.ok(input !== null && clear !== null, 'поле и «✕» построены');
+    assert.equal(clear.hidden, true, 'пустое значение — «✕» скрыта');
+    assert.equal(updateValueEditor(root, address), true, 'апдейтер зарегистрирован');
+    const chips = findAllByClass(root, 'cross-network-ref-chip');
+    assert.equal(chips.length, 1, 'чип добавлен');
+    assert.equal(clear.hidden, false, 'непустое значение — «✕» видима');
+    assert.equal(findClass(root, 'cross-network-ref-add'), input, 'input — тот же узел');
+    assert.equal(updateValueEditor(root, null), true, 'очистка значения');
+    assert.equal(findAllByClass(root, 'cross-network-ref-chip').length, 0, 'чипы убраны');
+    assert.equal(clear.hidden, true, 'после очистки «✕» скрыта');
+  });
+
+  it('publication: чипы меняются, input тот же, «✕» синхронна', async () => {
+    const { buildValueEditor, updateValueEditor } = await loadValueEditor();
+    const pubId = '44444444-4444-4444-8444-444444444444';
+    const root = buildValueEditor({
+      networkId: NET,
+      definition: syntheticDefinition('publication'),
+      value: null,
+      save: async () => true,
+    }) as unknown as ShimElement;
+    await flush(20);
+    const input = findClass(root, 'entity-chip-input') as ShimElement;
+    const corner = findClass(root, 'link-value-corner') as ShimElement;
+    const clear = corner?.children.find((c) => c.textContent === '✕') as ShimElement;
+    assert.ok(input !== null && clear !== null, 'поле и «✕» построены');
+    assert.equal(clear.hidden, true, 'пустое значение — «✕» скрыта');
+    assert.equal(updateValueEditor(root, pubId), true, 'апдейтер зарегистрирован');
+    await flush(20);
+    assert.equal(findAllByClass(root, 'prop-ref-cloud').length, 1, 'чип добавлен');
+    assert.equal(clear.hidden, false, 'непустое значение — «✕» видима');
+    assert.equal(findClass(root, 'entity-chip-input'), input, 'input — тот же узел');
+    assert.equal(updateValueEditor(root, null), true, 'очистка значения');
+    await flush(20);
+    assert.equal(findAllByClass(root, 'prop-ref-cloud').length, 0, 'чипы убраны');
+    assert.equal(clear.hidden, true, 'после очистки «✕» скрыта');
   });
 });

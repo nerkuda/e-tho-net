@@ -430,6 +430,7 @@ export function wrapClearable(input: HTMLElement, onClear: () => void): HTMLElem
     const node = input as HTMLInputElement;
     btn.hidden = typeof node.value === 'string' && node.value === '';
   };
+  clearableSync.set(wrap, sync);
   btn.addEventListener('click', (event) => {
     event.stopPropagation();
     onClear();
@@ -440,6 +441,19 @@ export function wrapClearable(input: HTMLElement, onClear: () => void): HTMLElem
   sync();
   wrap.append(btn);
   return wrap;
+}
+
+/** Синхронизация кнопки «✕» обёрток {@link wrapClearable}. */
+const clearableSync = new WeakMap<HTMLElement, () => void>();
+
+/**
+ * Пересчитать видимость кнопки «✕» после ПРОГРАММНОЙ установки значения поля
+ * (ошибка e75e66c8): `input`/`change` не возникают при `input.value = ...`,
+ * поэтому апдейтеры значения зовут этот хелпер явно. Диспатч `input`/`change`
+ * не годится: в режиме `commitOn: 'change'` он запустил бы сохранение.
+ */
+export function syncClearable(wrap: HTMLElement): void {
+  clearableSync.get(wrap)?.();
 }
 
 /**
