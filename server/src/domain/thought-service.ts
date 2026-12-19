@@ -1402,9 +1402,10 @@ export function deleteThought(
 ): void {
   ndb.transaction(() => {
     // Object-lock enforcement (task 2031df5e): чужой захват мысли запрещает
-    // её удаление — 409 LOCKED. Аналогично updateThought. `actorUserId = null`
-    // — для системных операций (trash purge, layer merge cascade): блокировка
-    // чужого держателя не должна мешать системной очистке.
+    // её удаление — 409 LOCKED. Аналогично updateThought. Пользовательская
+    // чистка корзины передаёт реального актора (`routes/trash.ts`, `ops.ts`);
+    // `actorUserId = null` — только авто-purge слоя/merge: блокировка чужого
+    // держателя не должна мешать системной очистке.
     enforceLock(ndb, 'thought', id, actorUserId);
     const current = getThoughtOrThrow(ndb, id);
     // Захват дочерних объектов каскада (инцидентные связи, их концы,
