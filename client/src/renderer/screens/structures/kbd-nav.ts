@@ -357,11 +357,31 @@ function stepLeft(): void {
 
 /** Home/End: first/last row of the flat tree order. */
 function jumpToEdge(toStart: boolean): void {
+  if (!toStart) {
+    jumpStructuresToLastRow();
+    return;
+  }
   const rows = navRows();
-  const target = toStart ? rows[0] : rows[rows.length - 1];
+  const target = rows[0];
   if (target === undefined) return;
   setCursor(target.key);
   target.cloud.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+/**
+ * Перейти к последней строке дерева (кнопка «Вниз», задача 62ad518e):
+ * последний `.st-row` в DOM-порядке (`navRows().at(-1)`), включая раскрытые
+ * ветви; `.st-more` не нажимается и данные не догружаются. Курсор ставится
+ * на ключ строки (`data-key`, не id мысли), прокрутка подводит облачко в
+ * видимую область. `false` — строк нет (кнопка недоступна). Мысль не
+ * открывается — это забота Enter/клика, а не перехода.
+ */
+export function jumpStructuresToLastRow(): boolean {
+  const target = navRows().at(-1);
+  if (target === undefined) return false;
+  setCursor(target.key);
+  target.cloud.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  return true;
 }
 
 /** Ctrl+Up/Down: toggle the cursor thought's parents/children expansion. */

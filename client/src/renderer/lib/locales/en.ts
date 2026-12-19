@@ -4752,6 +4752,7 @@ export const en = {
   'structures.nichegoNotFoundIzmeniteKriteriiView': 'Nothing found — change the view criteria',
   'structures.showMore': 'Show more',
   'structures.pokazano': '%1 of %2 shown',
+  'structures.toBottom': 'Down',
   'structures.link': 'Link: %1',
 
   // -- tabs --------------------------------------------------------------

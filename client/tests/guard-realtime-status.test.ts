@@ -47,7 +47,7 @@ const ALL_STATUSES: RtStatus[] = [
  */
 function zoomPlacementViolations(source: string): string[] {
   const out: string[] = [];
-  if (!/const zoomLabel = span\('', 'search-row-zoom'\);/.test(source)) {
+  if (!/const zoomLabel = zoomIndicator\(store\.state\.canvasZoom, 'search-row-zoom'\);/.test(source)) {
     out.push('индикатор масштаба не создан в строке поиска (класс search-row-zoom)');
   }
   const rows = [...source.matchAll(/searchRow\.append\(([^;]*)\);/g)];
@@ -207,7 +207,7 @@ describe('guard: статусы realtime-соединения', () => {
     // Самопроверка сторожа (стандарт мутаций): каждый возврат к прежнему
     // размещению обязан краснеть, чтобы кейс не был «вакуумно зелёным».
     const clean = [
-      "const zoomLabel = span('', 'search-row-zoom');",
+      "const zoomLabel = zoomIndicator(store.state.canvasZoom, 'search-row-zoom');",
       'const searchRow = div(\'search-row\');',
       'searchRow.append(searchInput, bindSearchRowLinkFilter(), zoomLabel);',
     ].join('\n');
@@ -221,7 +221,7 @@ describe('guard: статусы realtime-соединения', () => {
       {
         name: 'индикатор переставлен перед кнопкой фильтра',
         source: [
-          "const zoomLabel = span('', 'search-row-zoom');",
+          "const zoomLabel = zoomIndicator(store.state.canvasZoom, 'search-row-zoom');",
           "const searchRow = div('search-row');",
           'searchRow.append(searchInput, zoomLabel, bindSearchRowLinkFilter());',
         ].join('\n'),
@@ -233,7 +233,7 @@ describe('guard: статусы realtime-соединения', () => {
       {
         name: 'индикатор выпал из строки поиска',
         source: [
-          "const zoomLabel = span('', 'search-row-zoom');",
+          "const zoomLabel = zoomIndicator(store.state.canvasZoom, 'search-row-zoom');",
           "const searchRow = div('search-row');",
           'searchRow.append(searchInput, bindSearchRowLinkFilter());',
         ].join('\n'),
@@ -262,7 +262,7 @@ describe('guard: статусы realtime-соединения', () => {
       {
         name: 'вызова searchRow.append нет вовсе',
         source: [
-          "const zoomLabel = span('', 'search-row-zoom');",
+          "const zoomLabel = zoomIndicator(store.state.canvasZoom, 'search-row-zoom');",
           "const searchRow = div('search-row');",
         ].join('\n'),
         violations: ['нет вызова searchRow.append(...)'],
@@ -270,7 +270,7 @@ describe('guard: статусы realtime-соединения', () => {
       {
         name: 'первым в строке поиска идёт не поле поиска',
         source: [
-          "const zoomLabel = span('', 'search-row-zoom');",
+          "const zoomLabel = zoomIndicator(store.state.canvasZoom, 'search-row-zoom');",
           "const searchRow = div('search-row');",
           'searchRow.append(searchField, bindSearchRowLinkFilter(), zoomLabel);',
         ].join('\n'),
@@ -279,7 +279,7 @@ describe('guard: статусы realtime-соединения', () => {
       {
         name: 'второй аргумент — не кнопка фильтра типов связей',
         source: [
-          "const zoomLabel = span('', 'search-row-zoom');",
+          "const zoomLabel = zoomIndicator(store.state.canvasZoom, 'search-row-zoom');",
           "const searchRow = div('search-row');",
           'searchRow.append(searchInput, someButton, zoomLabel);',
         ].join('\n'),

@@ -454,13 +454,21 @@ describe('сторожа раскладки строки поиска карты
       funnel.includes('margin-left: auto'),
       'воронка смещена вправо — справа от неё индикатор масштаба',
     );
-    // Индикатор масштаба карты (задача b56fe330): перенос существующего span
-    // из статус-бара, а не новый контрол. Правило — только устойчивость в
-    // строке: не сжимается и не переносит проценты, числовых ширин нет.
+    // Индикатор масштаба карты (задача b56fe330): общий вид вынесен в помощник
+    // `lib/ui/zoom-indicator.ts` (задача 62ad518e) — тот же индикатор теперь и
+    // в строке итогов «Структур». Вид (значок, проценты, `text-dim`, без
+    // переноса) задаёт `.ui-zoom`; правило строки держит только устойчивость
+    // в строке, числовых ширин нет ни там, ни там.
     const zoom = norm(ruleBody(layout, '.search-row .search-row-zoom') ?? '');
     assert.ok(zoom.includes('flex: 0 0 auto'), 'индикатор масштаба не сжимается в строке');
-    assert.ok(zoom.includes('white-space: nowrap'), 'проценты не переносятся внутри индикатора');
     assert.ok(!/(?:^|;)\s*width\s*:/.test(zoom), 'индикатору не задаётся числовая ширина');
+    const sharedZoomCss = read(path.join('lib', 'ui', 'zoom-indicator.css'));
+    const sharedZoom = norm(ruleBody(sharedZoomCss, '.ui-zoom') ?? '');
+    assert.ok(sharedZoom.includes('color: var(--text-dim)'), 'общий вид индикатора — text-dim');
+    assert.ok(sharedZoom.includes('font-size: var(--font-size-xs)'), 'общий вид индикатора — размер xs');
+    assert.ok(sharedZoom.includes('white-space: nowrap'), 'проценты не переносятся внутри индикатора');
+    assert.ok(sharedZoom.includes('flex: 0 0 auto'), 'общий индикатор не сжимается');
+    assert.ok(!/(?:^|;)\s*width\s*:/.test(sharedZoom), 'индикатору не задаётся числовая ширина');
     assert.ok(!layout.includes('.sb-zoom'), 'класс статус-бара sb-zoom убран');
   });
 

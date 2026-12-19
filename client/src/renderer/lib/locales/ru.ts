@@ -4827,6 +4827,7 @@ export const ru = {
   'structures.nichegoNotFoundIzmeniteKriteriiView': 'Ничего не найдено — измените критерии отбора',
   'structures.showMore': 'Показать ещё',
   'structures.pokazano': 'Показано %1 из %2',
+  'structures.toBottom': 'Вниз',
   'structures.link': 'Связь: %1',
 
   // -- tabs --------------------------------------------------------------

@@ -3235,6 +3235,7 @@ export const zh = {
   'structures.nichegoNotFoundIzmeniteKriteriiView': '未找到结果——请更改视图条件',
   'structures.showMore': '显示更多',
   'structures.pokazano': '已显示 %1 / %2',
+  'structures.toBottom': '到底部',
   'structures.link': '链接：%1',
   'tabs.openNetwork': '打开网络',
   'tabs.selectNetworkSozdayteNovuyuCloseLyuboy': '选择网络或创建新网络。关闭——任意其他标签页。',

@@ -50,7 +50,7 @@ const SCREEN_PANELS: readonly ScreenPanelExpectation[] = [
     file: 'screens/structures/structures.ts',
     id: 'screen.structures',
     labelKey: 'panel.structures',
-    root: 'results',
+    root: 'resultsArea',
   },
   {
     file: 'screens/chronicle/chronicle.ts',
