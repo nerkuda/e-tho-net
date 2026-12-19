@@ -120,9 +120,22 @@ export interface WaitProcessCloseOptions {
 }
 
 /**
+ * Процесс уже полностью закрыт? `exitCode`/`signalCode` выставляются на
+ * `exit`, но `close` наступает позже, пока stdio-пайпы держит внук; поэтому
+ * одних кодов недостаточно — потоки тоже должны быть уничтожены.
+ */
+function isProcessClosed(child: ChildProcess): boolean {
+  if (child.exitCode === null && child.signalCode === null) return false;
+  return [child.stdin, child.stdout, child.stderr].every(
+    (stream) => stream === null || stream.destroyed,
+  );
+}
+
+/**
  * Дождаться именно `close` дочернего процесса (exit + закрытые stdio-потоки).
  * `exit` наступает раньше `close`, если stdio-пайпы унаследовал внук: дочерний
  * процесс уже завершён, а читать его вывод и удалять каталог данных ещё нельзя.
+ * Если процесс уже закрыт до вызова, резолвим сразу (`close` не повторится).
  */
 export function waitProcessClose(
   child: ChildProcess,
@@ -130,6 +143,9 @@ export function waitProcessClose(
 ): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
   const timeoutMs = options.timeoutMs ?? PROCESS_CLOSE_TIMEOUT_MS;
   const label = options.label ?? 'child process';
+  if (isProcessClosed(child)) {
+    return Promise.resolve({ code: child.exitCode, signal: child.signalCode });
+  }
   return new Promise((resolve, reject) => {
     let settled = false;
     let timer: NodeJS.Timeout | null = null;
