@@ -7,7 +7,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -76,24 +76,45 @@ function watchTransportClose(transport: StdioClientTransport): Promise<void> {
   });
 }
 
+/** Параметры рукопожатия; тестовые хуки нужны для детерминированного пути тайм-аута. */
+export interface HandshakeOptions {
+  /** Сколько ждать ответа initialize, мс (по умолчанию HANDSHAKE_TIMEOUT_MS). */
+  timeoutMs?: number;
+  /** Подменить запуск дочернего процесса (только для юнит-теста тайм-аута). */
+  spawnChild?: () => ChildProcessWithoutNullStreams;
+  /** Дождаться готовности дочернего процесса (открытия `_system.db`) до запуска таймера. */
+  ready?: Promise<void>;
+}
+
 /** Feed one JSON-RPC line and collect the first initialize response. */
-function handshake(dataDir: string, key: string): Promise<string> {
+export function handshake(
+  dataDir: string,
+  key: string,
+  options: HandshakeOptions = {},
+): Promise<string> {
+  const timeoutMs = options.timeoutMs ?? HANDSHAKE_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['--import', 'tsx', CLI_FILE, 'mcp'], {
-      env: { ...process.env, ETN_DATA_DIR: dataDir, ETN_API_KEY: key },
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    const child =
+      options.spawnChild?.() ??
+      spawn(process.execPath, ['--import', 'tsx', CLI_FILE, 'mcp'], {
+        env: { ...process.env, ETN_DATA_DIR: dataDir, ETN_API_KEY: key },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
     let out = '';
     let errOut = '';
     let response: string | null = null;
     let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      // Дожидаемся `close` ниже: kill без ожидания завершения процесса
-      // оставляет `_system.db` занятой, и `rmSync` в finally падает EBUSY,
-      // маскируя исходный тайм-аут (ошибка 4902596a).
-      child.kill();
-    }, HANDSHAKE_TIMEOUT_MS);
+    let timer: NodeJS.Timeout | null = null;
+    const armTimer = (): void => {
+      if (timer !== null || timedOut) return;
+      timer = setTimeout(() => {
+        timedOut = true;
+        // Дожидаемся `close` ниже: kill без ожидания завершения процесса
+        // оставляет `_system.db` занятой, и `rmSync` в finally падает EBUSY,
+        // маскируя исходный тайм-аут (ошибка 4902596a).
+        child.kill();
+      }, timeoutMs);
+    };
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk: string) => {
       errOut += chunk;
@@ -107,14 +128,14 @@ function handshake(dataDir: string, key: string): Promise<string> {
       }
     });
     child.on('error', (err) => {
-      clearTimeout(timer);
+      if (timer !== null) clearTimeout(timer);
       reject(err);
     });
     // Резолвим и отклоняем ТОЛЬКО после `close` (exit + закрытые stdio):
     // к этому моменту дочерний процесс отпустил SQLite-хендлы, и caller может
     // удалить каталог данных на Windows.
     child.on('close', (code, signal) => {
-      clearTimeout(timer);
+      if (timer !== null) clearTimeout(timer);
       if (response !== null) {
         resolve(response);
         return;
@@ -133,6 +154,14 @@ function handshake(dataDir: string, key: string): Promise<string> {
         ),
       );
     });
+    if (options.ready !== undefined) {
+      void options.ready.then(armTimer, (err: unknown) => {
+        if (timer !== null) clearTimeout(timer);
+        reject(err);
+      });
+    } else {
+      armTimer();
+    }
     child.stdin.write(
       JSON.stringify({
         jsonrpc: '2.0',
@@ -177,6 +206,79 @@ describe('MCP stdio transport (F1)', { skip: !nativeAvailable() }, () => {
       assert.match(run.stderr, /API key/);
     } finally {
       removeTempDir(dataDir);
+    }
+  });
+});
+
+describe('MCP stdio: путь тайм-аута рукопожатия (4902596a)', { skip: !nativeAvailable() }, () => {
+  it('малый тайм-аут после открытия _system.db: reject, каталог удалён с повторами, процесса нет', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-stdio-timeout-'));
+    const dataDir = path.join(root, 'data');
+    fs.mkdirSync(dataDir);
+    const dbPath = path.join(dataDir, '_system.db');
+    const spawnedRef: { current: ChildProcessWithoutNullStreams | null } = { current: null };
+    let markReady: (() => void) | undefined;
+    let dbOpened = false;
+    const ready = new Promise<void>((resolve) => {
+      markReady = () => {
+        dbOpened = true;
+        resolve();
+      };
+    });
+    // Фикстура открывает настоящую `_system.db` и держит хендл, но не отвечает
+    // на initialize: тайм-аут рукопожатия бьёт после открытия БД — окно, в
+    // котором до фикса kill+reject без ожидания close давал EBUSY на rmSync.
+    const fixture = [
+      "const Database = require('better-sqlite3');",
+      'const db = new Database(process.argv[1]);',
+      "db.pragma('journal_mode = WAL');",
+      "db.exec('CREATE TABLE IF NOT EXISTS hold (id INTEGER PRIMARY KEY)');",
+      "process.stderr.write('db-ready\\n');",
+      'setInterval(() => {}, 1000);',
+    ].join('\n');
+    try {
+      const result = handshake(dataDir, 'etn_timeout_fixture', {
+        timeoutMs: 1,
+        spawnChild: () => {
+          const spawned = spawn(process.execPath, ['-e', fixture, dbPath], {
+            cwd: SERVER_DIR,
+            stdio: ['pipe', 'pipe', 'pipe'],
+          });
+          spawnedRef.current = spawned;
+          spawned.stderr.setEncoding('utf8');
+          spawned.stderr.on('data', (chunk: string) => {
+            if (chunk.includes('db-ready')) markReady?.();
+          });
+          return spawned;
+        },
+        ready,
+      });
+      await assert.rejects(result, (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /^timed out waiting for initialize response;/);
+        return true;
+      });
+      assert.equal(dbOpened, true, 'тайм-аут обязан стартовать после открытия _system.db');
+      assert.equal(fs.existsSync(dbPath), true, '_system.db должна существовать к моменту тайм-аута');
+      const proc = spawnedRef.current;
+      assert.ok(proc !== null, 'дочерний процесс фикстуры обязан быть создан');
+      assert.ok(
+        proc.exitCode !== null || proc.signalCode !== null,
+        'reject обязан наступать только после close дочернего процесса (4902596a)',
+      );
+      assert.throws(
+        () => process.kill(proc.pid as number, 0),
+        'дочерний процесс не должен остаться живым',
+      );
+      removeTempDir(root);
+      assert.equal(fs.existsSync(root), false, 'временный каталог данных обязан быть удалён');
+    } finally {
+      const liveChild = spawnedRef.current;
+      if (liveChild !== null && liveChild.exitCode === null && liveChild.signalCode === null) {
+        liveChild.kill();
+        await new Promise<void>((resolve) => liveChild.once('close', () => resolve()));
+      }
+      if (fs.existsSync(root)) removeTempDir(root);
     }
   });
 });
