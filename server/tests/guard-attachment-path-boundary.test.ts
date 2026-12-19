@@ -30,6 +30,13 @@
  * Миграционный хеш `etn_file_sha256` (ошибка fb21b6ba) ведётся реестром
  *   {@link BOUNDARY_DB_POINTS}: `registerMigrationHelpers` в `db/network-db.ts` →
  *   `resolveStoredAttachmentPathInside`.
+ * Сам каталог границы не должен быть ссылкой наружу (ошибка 75d37f9b): функции,
+ *   берущие каталог границы (`exports`, `imports`, `attachments`) за корень
+ *   сравнения реальных путей, обязаны сначала убедиться, что реальный каталог
+ *   границы лежит внутри реального `dataDir`, — реестр
+ *   {@link BOUNDARY_ROOT_POINTS} → `isBoundaryDirInsideDataDir` (иначе
+ *   `resolveStoredAttachmentPathInside` берёт `realpath` ссылки за корень и
+ *   пропускает внешние файлы).
  * Единственная реализация сравнения реальных путей живёт в листовом модуле
  *   `domain/attachment-path.ts` (без импортов домена/БД); `attachment-service.ts`
  *   импортирует и реэкспортирует её для прежних вызывающих.
@@ -65,6 +72,7 @@
  * `server/src/domain/attachment-path.ts` (реализация границы),
  * `server/src/db/network-db.ts` (миграционный хеш),
  * `server/src/domain/import-service-mcp.ts` (чтение `etnx_file`),
+ * `server/src/domain/import-service.ts` (запись вложений при импорте),
  * `server/src/domain/export-service.ts`, `server/src/domain/publication-export-service.ts`
  * и `server/src/index.ts` (проводка) и наличие вызова по имени. Вызов из
  * другого файла, обход вида `void assertAttachmentFileServiceable;` и вызов в
@@ -243,6 +251,86 @@ const BOUNDARY_DB_POINTS: Readonly<
 
 /** Снимок точек БД с файловыми помощниками (только растёт). */
 const BOUNDARY_DB_POINTS_LINE = ['network-db.ts:registerMigrationHelpers'];
+
+/**
+ * Функции, берущие каталог границы за корень сравнения реальных путей: сам
+ * каталог границы обязан лежать внутри реального `dataDir` (ошибка 75d37f9b).
+ * Иначе junction/симлинк на сам каталог границы наружу проходит границу.
+ */
+const BOUNDARY_ROOT_POINTS: Readonly<
+  Record<string, { file: string; function: string; required: string }>
+> = {
+  'attachment-service.ts:resolveServerStoredAttachmentPath': {
+    file: 'domain/attachment-service.ts',
+    function: 'resolveServerStoredAttachmentPath',
+    required: 'isBoundaryDirInsideDataDir',
+  },
+  'attachment-service.ts:isPathParentInsideStoredDir': {
+    file: 'domain/attachment-service.ts',
+    function: 'isPathParentInsideStoredDir',
+    required: 'isBoundaryDirInsideDataDir',
+  },
+  'attachment-service.ts:createAttachmentFileResult': {
+    file: 'domain/attachment-service.ts',
+    function: 'createAttachmentFileResult',
+    required: 'isBoundaryDirInsideDataDir',
+  },
+  'attachment-service.ts:AttachmentFileCopier.resolveFilePath': {
+    file: 'domain/attachment-service.ts',
+    function: 'AttachmentFileCopier.resolveFilePath',
+    required: 'isBoundaryDirInsideDataDir',
+  },
+  'export-service.ts:resolveBoundedEtnxTargetPath': {
+    file: 'domain/export-service.ts',
+    function: 'resolveBoundedEtnxTargetPath',
+    required: 'isBoundaryDirInsideDataDir',
+  },
+  'export-service.ts:joinWithinDir': {
+    file: 'domain/export-service.ts',
+    function: 'joinWithinDir',
+    required: 'isBoundaryDirInsideDataDir',
+  },
+  'publication-export-service.ts:storedAttachmentPath': {
+    file: 'domain/publication-export-service.ts',
+    function: 'storedAttachmentPath',
+    required: 'isBoundaryDirInsideDataDir',
+  },
+  'publication-export-service.ts:unavailableReason': {
+    file: 'domain/publication-export-service.ts',
+    function: 'unavailableReason',
+    required: 'isBoundaryDirInsideDataDir',
+  },
+  'import-service-mcp.ts:readImportSource': {
+    file: 'domain/import-service-mcp.ts',
+    function: 'readImportSource',
+    required: 'isBoundaryDirInsideDataDir',
+  },
+  'import-service.ts:applyManifest': {
+    file: 'domain/import-service.ts',
+    function: 'applyManifest',
+    required: 'isBoundaryDirInsideDataDir',
+  },
+  'network-db.ts:registerMigrationHelpers': {
+    file: 'db/network-db.ts',
+    function: 'registerMigrationHelpers',
+    required: 'isBoundaryDirInsideDataDir',
+  },
+};
+
+/** Снимок функций с проверкой каталога границы внутри dataDir (только растёт). */
+const BOUNDARY_ROOT_POINTS_LINE = [
+  'attachment-service.ts:resolveServerStoredAttachmentPath',
+  'attachment-service.ts:isPathParentInsideStoredDir',
+  'attachment-service.ts:createAttachmentFileResult',
+  'attachment-service.ts:AttachmentFileCopier.resolveFilePath',
+  'export-service.ts:resolveBoundedEtnxTargetPath',
+  'export-service.ts:joinWithinDir',
+  'publication-export-service.ts:storedAttachmentPath',
+  'publication-export-service.ts:unavailableReason',
+  'import-service-mcp.ts:readImportSource',
+  'import-service.ts:applyManifest',
+  'network-db.ts:registerMigrationHelpers',
+];
 
 /**
  * Снимок таблицы самопроверки. Линия строгая: снятый кейс и кейс вне линии —
@@ -912,6 +1000,11 @@ const REGISTRY_LINES: readonly {
     line: BOUNDARY_DB_POINTS_LINE,
     registry: pointRegistry(BOUNDARY_DB_POINTS),
   },
+  {
+    lineName: 'BOUNDARY_ROOT_POINTS',
+    line: BOUNDARY_ROOT_POINTS_LINE,
+    registry: pointRegistry(BOUNDARY_ROOT_POINTS),
+  },
 ];
 
 const REGISTRY_LINE_CASES: readonly RegistryLineCase[] = [
@@ -958,18 +1051,22 @@ const REGISTRY_LINE_BASELINE = [
   'позитив: линия BOUNDARY_HELPER_CHAIN согласована с реестром',
   'позитив: линия BOUNDARY_FILE_POINTS согласована с реестром',
   'позитив: линия BOUNDARY_DB_POINTS согласована с реестром',
+  'позитив: линия BOUNDARY_ROOT_POINTS согласована с реестром',
   'негатив: линия BOUNDARY_CALLERS пуста',
   'негатив: линия BOUNDARY_HELPER_CHAIN пуста',
   'негатив: линия BOUNDARY_FILE_POINTS пуста',
   'негатив: линия BOUNDARY_DB_POINTS пуста',
+  'негатив: линия BOUNDARY_ROOT_POINTS пуста',
   'негатив: строка ghost снята из реестра BOUNDARY_CALLERS',
   'негатив: строка ghost снята из реестра BOUNDARY_HELPER_CHAIN',
   'негатив: строка ghost снята из реестра BOUNDARY_FILE_POINTS',
   'негатив: строка ghost снята из реестра BOUNDARY_DB_POINTS',
+  'негатив: строка ghost снята из реестра BOUNDARY_ROOT_POINTS',
   'негатив: запись ghost без строки линии BOUNDARY_CALLERS',
   'негатив: запись ghost без строки линии BOUNDARY_HELPER_CHAIN',
   'негатив: запись ghost без строки линии BOUNDARY_FILE_POINTS',
   'негатив: запись ghost без строки линии BOUNDARY_DB_POINTS',
+  'негатив: запись ghost без строки линии BOUNDARY_ROOT_POINTS',
 ];
 
 /** Кейс самопроверки позитивов-мета. */
@@ -1024,6 +1121,16 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
     name: 'миграционный хеш: позитив исполняется',
     pattern: /pointBoundaryViolations\(\s*BOUNDARY_DB_POINTS,\s*readServerSource\s*\)/,
     reason: 'позитив BOUNDARY_DB_POINTS не исполняется',
+  },
+  {
+    name: 'каталог границы внутри dataDir: it на месте',
+    pattern: /it\('каталоги границ лежат внутри реального dataDir'/,
+    reason: 'it проверки каталога границы внутри dataDir снят',
+  },
+  {
+    name: 'каталог границы внутри dataDir: позитив исполняется',
+    pattern: /pointBoundaryViolations\(\s*BOUNDARY_ROOT_POINTS,\s*readServerSource\s*\)/,
+    reason: 'позитив BOUNDARY_ROOT_POINTS не исполняется',
   },
   {
     name: 'форма листового модуля: позитив исполняется',
@@ -1095,6 +1202,8 @@ const GUARD_POSITIVE_BASELINE = [
   'файловые точки экспорта: позитив исполняется',
   'миграционный хеш: it на месте',
   'миграционный хеш: позитив исполняется',
+  'каталог границы внутри dataDir: it на месте',
+  'каталог границы внутри dataDir: позитив исполняется',
   'форма листового модуля: позитив исполняется',
   'линии реестров: таблица исполняется',
   'помощники линий: таблица исполняется',
@@ -1265,6 +1374,21 @@ describe('guard: граница серверного хранения файло
       readServerSource('db/network-db.ts'),
       fs.readFileSync(path.join(SERVER_SRC, 'db', 'network-db.ts'), 'utf8'),
       'readServerSource обязан читать реальный network-db.ts',
+    );
+  });
+
+  it('каталоги границ лежат внутри реального dataDir', () => {
+    assert.deepEqual(
+      pointBoundaryViolations(BOUNDARY_ROOT_POINTS, readServerSource),
+      [],
+      'функция берёт каталог границы за корень без проверки внутри dataDir',
+    );
+    const direct = (rel: string): string =>
+      fs.readFileSync(path.join(SERVER_SRC, rel), 'utf8');
+    assert.deepEqual(
+      pointBoundaryViolations(BOUNDARY_ROOT_POINTS, direct),
+      [],
+      'реальные файлы берут каталог границы за корень без проверки внутри dataDir',
     );
   });
 
@@ -1492,23 +1616,24 @@ describe('guard: граница серверного хранения файло
  * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
  * чтения; граница — только одновременное удаление блока якорей целиком.
  */
-const SELF_SOURCE_SKELETON_HASH = '416f00b7aa1adc55';
+const SELF_SOURCE_SKELETON_HASH = '69dae4146ff1926f';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
-  { name: 'файловые функции, хеш, поток, удаление и копирование вызывают помощник границы', hash: 'd794ac5ef695af06' },
-  { name: 'помощники ведут к единственной реализации правила', hash: 'c02476db49234e22' },
-  { name: 'файловые точки экспорта вызывают помощник границы', hash: '42276a0558e6743e' },
-  { name: 'миграционный хеш файла вложения вызывает помощник границы', hash: 'afb5c310560398f3' },
-  { name: 'помощник границы экспортируется и сравнивает реальные пути (форма листового модуля)', hash: 'bf8895061ed6c0cb' },
-  { name: 'линии реестров: позитивы и негативы (таблица)', hash: '7e00bd98230272fa' },
-  { name: 'настройка из конфига доходит до домена (index.ts)', hash: 'da130d172b0bbf07' },
-  { name: 'самопроверка: проводка настройки краснит и чистит', hash: 'a7980f950558820d' },
-  { name: 'самопроверка: фикстурные кейсы краснят и чистят', hash: 'bbd34996c3a096cc' },
-  { name: 'самопроверка: помощники линий держат пустоту и обе стороны сверки', hash: '1b413f78019a549b' },
-  { name: 'самопроверка: точки и позитивы-мета держат красный и чистый', hash: 'b5a839504e69a3ec' },
-  { name: 'позитивы сторожа: проверки реально исполняются в файле', hash: 'b607b41265c8fc51' },
-  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: 'a94dbe54e000a51d' },
-  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
+  { name: "файловые функции, хеш, поток, удаление и копирование вызывают помощник границы", hash: 'd794ac5ef695af06' },
+  { name: "помощники ведут к единственной реализации правила", hash: 'c02476db49234e22' },
+  { name: "файловые точки экспорта вызывают помощник границы", hash: '42276a0558e6743e' },
+  { name: "миграционный хеш файла вложения вызывает помощник границы", hash: 'afb5c310560398f3' },
+  { name: "каталоги границ лежат внутри реального dataDir", hash: 'ba99967155cc6476' },
+  { name: "помощник границы экспортируется и сравнивает реальные пути (форма листового модуля)", hash: 'bf8895061ed6c0cb' },
+  { name: "линии реестров: позитивы и негативы (таблица)", hash: '7e00bd98230272fa' },
+  { name: "настройка из конфига доходит до домена (index.ts)", hash: 'da130d172b0bbf07' },
+  { name: "самопроверка: проводка настройки краснит и чистит", hash: 'a7980f950558820d' },
+  { name: "самопроверка: фикстурные кейсы краснят и чистят", hash: 'bbd34996c3a096cc' },
+  { name: "самопроверка: помощники линий держат пустоту и обе стороны сверки", hash: '1b413f78019a549b' },
+  { name: "самопроверка: точки и позитивы-мета держат красный и чистый", hash: 'b5a839504e69a3ec' },
+  { name: "позитивы сторожа: проверки реально исполняются в файле", hash: 'b607b41265c8fc51' },
+  { name: "якорь самопроверки: тексты it не сокращены (прямой)", hash: 'a94dbe54e000a51d' },
+  { name: "якорь самопроверки: тексты it не сокращены (взаимный)", hash: '9af619796dab2b86' },
 ];
 
 describe('якорь самопроверки: тексты it не сокращены', () => {
