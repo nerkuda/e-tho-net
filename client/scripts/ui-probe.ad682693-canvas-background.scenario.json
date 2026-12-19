@@ -1,6 +1,6 @@
 {
   "name": "ad682693-canvas-background",
-  "description": "Задача ad682693 «Фоновый цвет карты мыслей как вариант оформления фона» (версия 0.17.3; требование на фоновый цвет карты, элемент edc921ab, сценарий ad682693-canvas-background). Стенд: язык сервера ru, сеть A — пробная сеть стенда, сеть B и второй пользователь — из --scenario-seed (ui-probe.ad682693-canvas-background-seed.mjs). Проверяется: по умолчанию фон без картинки и без цвета (сетка, атрибутов фона нет); в разделе «Оформление» сегмент из трёх вариантов, контролы выбранного варианта, цвета верхнего/среднего/нижнего сектора (HEX) и угол −90…+90 (aria-valuetext); сохранение на change (три цвета #ff0000/#00ff00/#0000ff и 45°) уходит в user_preferences ключа canvas_background, мини-превью 16:9 обновляется; на холсте атрибут data-canvas-color='on', градиент linear-gradient в --canvas-color-backdrop, сетка скрыта, background-origin border-box без fixed; растровый ассерт центра плекса даёт средний цвет #00ff00 (центр градиента = центр border-box .canvas) и ≥3 оттенков; зум (Ctrl+Alt+=) и прокрутка зоны детей фон не сдвигают; док редактора «Слева» меняет коробку холста, фон остаётся тем же, центр плекса по-прежнему средний цвет; перезагрузка страницы восстанавливает цвет из серверной настройки; загрузка картинки при активном цвете не переключает холст на картинку; цвет → картинка → цвет → без фона (сетка, файл картинки сохраняется) → цвет (цвета и угол сохраняются) → картинка → «Убрать картинку» (файл удалён, холст без фона, сетка) → цвет; «Отмена» откатывает изменённый цвет к снимку и на сервере; в сети B фон без цвета и у пары нет настройки; возврат в сеть A восстанавливает цвет; второй пользователь в сети A видит фон без цвета (настройка своя у каждого пользователя), возврат к первому пользователю восстанавливает его цвет; при недоступном сервере ошибка записи показывается в закреплённом футере без потери введённых значений, а серверное значение остаётся прежним; «Применить и закрыть» после такой ошибки не фиксирует снимок, не закрывает диалог и оставляет ошибку видимой. Запуск: npm -w @etn/server run build && npm -w @etn/client run build && node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ad682693-canvas-background.scenario.json --scenario-seed client/scripts/ui-probe.ad682693-canvas-background-seed.mjs --server-language ru --out .tmp/ad682693/out",
+  "description": "Задача ad682693 «Фоновый цвет карты мыслей как вариант оформления фона» (версия 0.17.3; требование на фоновый цвет карты, элемент edc921ab, сценарий ad682693-canvas-background). Стенд: язык сервера ru, сеть A — пробная сеть стенда, сеть B и второй пользователь — из --scenario-seed (ui-probe.ad682693-canvas-background-seed.mjs). Проверяется: по умолчанию фон без картинки и без цвета (сетка, атрибутов фона нет); в разделе «Оформление» сегмент из трёх вариантов, контролы выбранного варианта, цвета верхнего/среднего/нижнего сектора (HEX) и угол −90…+90 (aria-valuetext); сохранение на change (три цвета #ff0000/#00ff00/#0000ff и 45°) уходит в user_preferences ключа canvas_background, мини-превью 16:9 обновляется; на холсте атрибут data-canvas-color='on', градиент linear-gradient в --canvas-color-backdrop, сетка скрыта, background-origin border-box без fixed; растровый ассерт центра плекса даёт средний цвет #00ff00 (центр градиента = центр border-box .canvas) и ≥3 оттенков; зум (Ctrl+Alt+=) и прокрутка зоны детей фон не сдвигают; док редактора «Слева» меняет коробку холста, фон остаётся тем же, центр плекса по-прежнему средний цвет; перезагрузка страницы восстанавливает цвет из серверной настройки; загрузка картинки при активном цвете не переключает холст на картинку; цвет → картинка → цвет → без фона (сетка, файл картинки сохраняется) → цвет (цвета и угол сохраняются) → картинка → «Убрать картинку» (файл удалён, холст без фона, сетка) → цвет; «Отмена» откатывает изменённый цвет к снимку и на сервере; у второго пользователя сети A настройки фона нет: при загруженной картинке действует legacy-вариант image; выбор «Без фона» пишет явный none, а «Отмена» к снимку absent удаляет ключ (DELETE) — на сервере настройки снова нет, холст возвращается к legacy-картинке; в сети B фон без цвета и у пары нет настройки; возврат в сеть A восстанавливает цвет; второй пользователь в сети A видит фон без цвета (настройка своя у каждого пользователя), возврат к первому пользователю восстанавливает его цвет; при недоступном сервере ошибка записи показывается в закреплённом футере без потери введённых значений, а серверное значение остаётся прежним; «Применить и закрыть» после такой ошибки не фиксирует снимок, не закрывает диалог и оставляет ошибку видимой. Запуск: npm -w @etn/server run build && npm -w @etn/client run build && node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ad682693-canvas-background.scenario.json --scenario-seed client/scripts/ui-probe.ad682693-canvas-background-seed.mjs --server-language ru --out .tmp/ad682693/out",
   "timeout": 300000,
   "texts": {
     "userMenuTitle": { "ru": "Меню пользователя", "en": "User menu" },
@@ -723,6 +723,71 @@
       "name": "second-user-pref-absent",
       "timeout": 10000,
       "waitFor": "(async () => { const prefs = await window.etn.networks.getPreferences('{{networkId}}'); return !prefs.some((p) => p.key === 'canvas_background'); })()"
+    },
+    {
+      "name": "upload-wallpaper-second-user",
+      "probe": "(async () => { const c = document.createElement('canvas'); c.width = 64; c.height = 36; const ctx = c.getContext('2d'); ctx.fillStyle = '#2060c0'; ctx.fillRect(0, 0, 64, 36); const dataUrl = c.toDataURL('image/png'); const state = await window.etn.me.uploadWallpaper({ networkId: '{{networkId}}', data_base64: dataUrl.slice(dataUrl.indexOf(',') + 1), mime_type: 'image/png', meta: { width: 64, height: 36, avg_luminance: 0.35 } }); return { status: state.status, network_id: state.network_id }; })()",
+      "expect": {
+        "status": "ok",
+        "network_id": "{{networkId}}"
+      }
+    },
+    { "name": "open-user-menu-second-cancel", "click": "button[title^='{{text:userMenuTitle}}'], .top-right button" },
+    { "name": "user-menu-visible-second-cancel", "waitFor": "document.querySelector('.menu-item') !== null" },
+    {
+      "name": "open-settings-second-cancel",
+      "eval": "(() => { const row = [...document.querySelectorAll('.menu-item')].find((e) => (e.textContent || '').trim() === '{{text:userMenuSettings}}'); if (row === undefined) throw new Error('settings menu item not found'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "settings-dialog-second-cancel",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .settings-nav-item') !== null"
+    },
+    {
+      "name": "open-appearance-section-second-cancel",
+      "eval": "(() => { const nav = [...document.querySelectorAll('.settings-nav-item')].find((e) => (e.textContent || '').trim() === '{{text:sectionAppearance}}'); if (nav === undefined) throw new Error('appearance section not found'); nav.click(); return true; })()"
+    },
+    {
+      "name": "canvas-controls-ready-second-cancel",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.settings-canvas-color .ui-slider') !== null"
+    },
+    {
+      "name": "second-user-legacy-wallpaper-on",
+      "timeout": 15000,
+      "waitFor": "document.documentElement.getAttribute('data-canvas-wallpaper') === 'on' && document.documentElement.getAttribute('data-canvas-color') === null"
+    },
+    {
+      "name": "legacy-image-active-second-user",
+      "probe": "(() => { const buttons = [...document.querySelectorAll('.settings-canvas-variant-field .ui-segmented .ui-btn')]; const active = buttons.find((b) => b.getAttribute('aria-pressed') === 'true'); const block = document.querySelector('.settings-canvas-image-field'); return { active: active?.textContent.trim() ?? null, imageHidden: block.hidden, colorHidden: document.querySelector('.settings-canvas-color').hidden }; })()",
+      "expect": {
+        "active": "{{text:variantImage}}",
+        "imageHidden": false,
+        "colorHidden": true
+      }
+    },
+    {
+      "name": "choose-none-second-user",
+      "eval": "(() => { const btn = [...document.querySelectorAll('.settings-canvas-variant-field .ui-segmented .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:variantNone}}'); if (btn === undefined) throw new Error('none variant button not found'); btn.click(); return true; })()"
+    },
+    {
+      "name": "second-user-server-none-written",
+      "timeout": 15000,
+      "waitFor": "(async () => { const prefs = await window.etn.networks.getPreferences('{{networkId}}'); const v = prefs.find((p) => p.key === 'canvas_background')?.value; return v !== undefined && v.variant === 'none'; })()"
+    },
+    {
+      "name": "second-user-none-on-canvas",
+      "timeout": 15000,
+      "waitFor": "document.documentElement.getAttribute('data-canvas-wallpaper') === null && document.documentElement.getAttribute('data-canvas-color') === null && window.__cb.state().hasGrid === true"
+    },
+    {
+      "name": "cancel-settings-second-user",
+      "eval": "(() => { const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:cancel}}'); if (btn === undefined) throw new Error('cancel button not found'); btn.click(); return true; })()"
+    },
+    {
+      "name": "second-user-cancel-deletes-pref",
+      "timeout": 15000,
+      "waitFor": "(async () => { if (document.querySelector('.dialog-backdrop') !== null) return false; const prefs = await window.etn.networks.getPreferences('{{networkId}}'); const st = window.__cb.state(); return !prefs.some((p) => p.key === 'canvas_background') && st.wallpaperAttr === 'on' && st.colorAttr === null && st.hasImage === true; })()"
     },
     { "name": "open-user-menu-logout-b", "click": "button[title^='{{text:userMenuTitle}}'], .top-right button" },
     { "name": "user-menu-visible-logout-b", "waitFor": "document.querySelector('.menu-item') !== null" },

@@ -109,6 +109,12 @@ interface FakeServer {
   gateCanvas?: Gate;
   /** Запись фона карты завершается ошибкой сервера. */
   failCanvasWrite?: Error;
+  /** Удаление настройки фона при откате завершается ошибкой сервера. */
+  failCanvasDelete?: Error;
+  /** Управляемая запись темы/режима: держит ответ до `release` теста. */
+  gateSetting?: Gate;
+  /** Запись темы/режима завершается ошибкой сервера. */
+  failSetting?: Error;
 }
 
 /** Промис, который тест отпускает сам: воспроизводит запись «в полёте». */
@@ -205,6 +211,10 @@ async function openDialog(
       },
       setSetting: async (key: string, value: unknown) => {
         calls.settingWrites.push({ key, value });
+        if (key === USER_SETTING_KEY.UI_THEME || key === USER_SETTING_KEY.UI_MODE) {
+          if (server.gateSetting !== undefined) await server.gateSetting.promise;
+          if (server.failSetting !== undefined) throw server.failSetting;
+        }
         if (key === USER_SETTING_KEY.UI_THEME) server.uiTheme = String(value);
         if (key === USER_SETTING_KEY.UI_MODE) server.uiMode = String(value);
       },
@@ -226,6 +236,7 @@ async function openDialog(
       deletePreference: async (_networkId: string, key: string) => {
         calls.preferenceDeletes.push({ key });
         if (key === PREF_KEY.CANVAS_BACKGROUND) {
+          if (server.failCanvasDelete !== undefined) throw server.failCanvasDelete;
           server.canvasBackground = { status: 'absent' };
         }
       },
@@ -651,6 +662,110 @@ describe('настройки: снимок и откат мгновенных и
       0,
       'ошибка записи не мешает закрыть диалог',
     );
+  });
+
+  it('«Применить и закрыть» ждёт запись темы и не закрывает диалог до ответа сервера', async () => {
+    const gate = makeGate();
+    const { backdrop, server } = await openDialog('appearance', { gateSetting: gate });
+    const select = themeSelect(backdrop);
+    select.value = 'blue-topaz';
+    select.fire('change');
+    await flush();
+    assert.equal(footerButton(backdrop, 'Применить и закрыть').disabled, false);
+
+    footerButton(backdrop, 'Применить и закрыть').click();
+    await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'диалог открыт, пока запись темы в полёте',
+    );
+
+    gate.release();
+    for (let i = 0; i < 6; i++) await flush();
+    assert.equal(server.uiTheme, 'blue-topaz', 'тема записана до закрытия');
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'после успешной записи диалог закрыт',
+    );
+  });
+
+  it('ошибка записи темы: «Применить и закрыть» не закрывает диалог и показывает ошибку', async () => {
+    const { t } = await import('../src/renderer/lib/i18n.js');
+    const failure = new Error('Сервер отверг выбор темы.');
+    const gate = makeGate();
+    const { backdrop, store } = await openDialog('appearance', {
+      gateSetting: gate,
+      failSetting: failure,
+    });
+    const select = themeSelect(backdrop);
+    select.value = 'blue-topaz';
+    select.fire('change');
+    await flush();
+    assert.equal(footerButton(backdrop, 'Применить и закрыть').disabled, false);
+
+    footerButton(backdrop, 'Применить и закрыть').click();
+    await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      '«Применить и закрыть» ждёт завершения записи',
+    );
+
+    gate.release();
+    for (let i = 0; i < 6; i++) await flush();
+
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'после ошибки диалог не закрыт',
+    );
+    assert.equal(
+      footerError(backdrop),
+      t('settings.uiThemeSyncDeferred'),
+      'ошибка записи видна в закреплённом футере',
+    );
+    assert.equal(store.state.uiTheme, 'blue-topaz', 'локальный выбор сохранён');
+    assert.equal(
+      footerButton(backdrop, 'Применить').disabled,
+      false,
+      'снимок не зафиксирован — применять всё ещё есть что',
+    );
+    assert.equal(footerButton(backdrop, 'Применить и закрыть').disabled, false);
+  });
+
+  it('ошибка записи режима: «Применить и закрыть» не закрывает диалог и показывает ошибку', async () => {
+    const { t } = await import('../src/renderer/lib/i18n.js');
+    const failure = new Error('Сервер отверг выбор режима.');
+    const gate = makeGate();
+    const { backdrop, store } = await openDialog('appearance', {
+      gateSetting: gate,
+      failSetting: failure,
+    });
+    const light = modeRadio(backdrop, 'light');
+    light.checked = true;
+    light.fire('change');
+    await flush();
+    assert.equal(footerButton(backdrop, 'Применить и закрыть').disabled, false);
+
+    footerButton(backdrop, 'Применить и закрыть').click();
+    await flush();
+    gate.release();
+    for (let i = 0; i < 6; i++) await flush();
+
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'после ошибки диалог не закрыт',
+    );
+    assert.equal(
+      footerError(backdrop),
+      t('settings.uiThemeSyncDeferred'),
+      'ошибка записи режима видна в закреплённом футере',
+    );
+    assert.equal(store.state.theme, 'light', 'локальный выбор режима сохранён');
+    assert.equal(footerButton(backdrop, 'Применить').disabled, false, 'снимок не зафиксирован');
   });
 });
 
@@ -1080,5 +1195,71 @@ describe('настройки: фон карты мыслей — вариант,
       0,
       'после отката диалог закрыт',
     );
+  });
+
+  it('ошибка удаления при откате к absent: диалог открыт, ошибка видна и переживает смену раздела', async () => {
+    const failure = new Error('Сервер не удалил настройку фона.');
+    const { backdrop, calls, server } = await openDialog('appearance', {
+      wallpaper: okWallpaper('AAA', 'h-AAA'),
+      failCanvasDelete: failure,
+    });
+    segmentButton(backdrop, 'Без фона').click();
+    await flush();
+    assert.equal(calls.preferenceWrites.length, 1, 'выбор без фона записал явный none');
+    assert.deepEqual(server.canvasBackground, {
+      status: 'ok',
+      value: { variant: 'none', ...CANVAS_FALLBACK },
+    });
+
+    footerButton(backdrop, 'Отмена').click();
+    for (let i = 0; i < 6; i++) await flush();
+
+    assert.equal(calls.preferenceDeletes.length, 1, 'откат попытался удалить ключ');
+    assert.equal(calls.preferenceDeletes[0]?.key, PREF_KEY.CANVAS_BACKGROUND);
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'ошибка отката не закрывает диалог',
+    );
+    assert.equal(footerError(backdrop), failure.message, 'ошибка отката видна в футере');
+    assert.deepEqual(
+      server.canvasBackground,
+      { status: 'ok', value: { variant: 'none', ...CANVAS_FALLBACK } },
+      'на сервере настройка осталась',
+    );
+    assert.equal(
+      segmentButton(backdrop, 'Без фона').getAttribute('aria-pressed'),
+      'true',
+      'раздел перерисован по фактическому состоянию',
+    );
+
+    // Строка ошибки живёт в закреплённом футере и переживает смену раздела.
+    const userNav = backdrop
+      .findAll('settings-nav-item')
+      .find((b) => (b.textContent ?? '').trim() === 'Пользователь');
+    assert.ok(userNav !== undefined, 'пункт навигации «Пользователь» на месте');
+    userNav!.click();
+    await flush();
+    assert.equal(footerError(backdrop), failure.message, 'смена раздела не стирает ошибку');
+  });
+
+  it('повторный change контрола на то же оптимистичное значение не стирает ошибку записи', async () => {
+    const failure = new Error('Сервер отверг настройку фона.');
+    const { backdrop, calls } = await openDialog('appearance', {
+      failCanvasWrite: failure,
+    });
+    segmentButton(backdrop, 'Фоновый цвет').click();
+    await flush();
+    assert.equal(footerError(backdrop), failure.message, 'ошибка показана в футере');
+    assert.equal(calls.preferenceWrites.length, 1);
+
+    // Слайдер фиксирует то же значение, что уже стоит оптимистично в store
+    // (0°): commitCanvas выходит по совпадению сигнатуры — ошибка остаётся.
+    const slider = angleSlider(backdrop);
+    slider.fire('change');
+    await flush();
+
+    assert.equal(calls.preferenceWrites.length, 1, 'лишней записи нет');
+    assert.equal(footerError(backdrop), failure.message, 'ошибка не стёрта ранним возвратом');
   });
 });

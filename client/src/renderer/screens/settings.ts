@@ -499,6 +499,60 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
   }
 
   /**
+   * Записи выбора темы и режима в полёте (замечание проверки круга 2):
+   * `changeUiTheme`/`changeUiMode` применяют выбор сразу, а сохраняют его на
+   * сервере асинхронно. «Применить» ждёт завершения записи, а при отложенной
+   * синхронизации не фиксирует снимок и не закрывает диалог — тем же
+   * механизмом, что и ошибка записи фона карты.
+   */
+  let appearanceWrites: Promise<void> = Promise.resolve();
+
+  /** Последняя запись темы/режима не сохранена на сервере (отложена). */
+  let appearanceSyncDeferred = false;
+
+  function trackAppearanceWrite(write: Promise<boolean>): Promise<boolean> {
+    const result = write.then(
+      (synced) => {
+        // Старый сервер выбор не хранит: локальное применение — не ошибка
+        // записи (раздел показывает подсказку «только на этом устройстве»).
+        appearanceSyncDeferred = !synced && getUiThemeState().support !== 'unsupported';
+        return synced;
+      },
+      (err: unknown) => {
+        appearanceSyncDeferred = true;
+        throw err;
+      },
+    );
+    const settled = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    appearanceWrites = Promise.all([appearanceWrites, settled]).then(() => undefined);
+    return result;
+  }
+
+  async function waitAppearanceWrites(): Promise<void> {
+    for (;;) {
+      const tail = appearanceWrites;
+      await tail;
+      if (tail === appearanceWrites) return;
+    }
+  }
+
+  /**
+   * Откат темы/режима к снимку: несохранённый на сервере откат — ошибка
+   * отката (диалог не закрывается, причина видна в футере). На старом
+   * сервере выбор локальный — откат ошибкой не считается.
+   */
+  function restoreUiChoice(write: Promise<boolean>): Promise<void> {
+    return trackAppearanceWrite(write).then((synced) => {
+      if (!synced && getUiThemeState().support !== 'unsupported') {
+        throw new Error(t('settings.uiThemeSyncDeferred'));
+      }
+    });
+  }
+
+  /**
    * Оптимистично применить настройку фона карты (store → холст и превью сразу)
    * и записать её в `canvas_background` активной сети. Без открытой сети —
    * только локальное состояние (контролы в этом случае недоступны).
@@ -727,11 +781,12 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
    * уже совпадает со снимком — лишнего запроса не отправляется.
    */
   async function rollbackImmediate(): Promise<void> {
+    await waitAppearanceWrites();
     await waitLogsWrites();
     await waitCanvasWrites();
     const tasks: Array<Promise<unknown>> = [];
-    if (snapshot.theme !== store.state.uiTheme) tasks.push(changeUiTheme(snapshot.theme));
-    if (snapshot.mode !== store.state.theme) tasks.push(changeUiMode(snapshot.mode));
+    if (snapshot.theme !== store.state.uiTheme) tasks.push(restoreUiChoice(changeUiTheme(snapshot.theme)));
+    if (snapshot.mode !== store.state.theme) tasks.push(restoreUiChoice(changeUiMode(snapshot.mode)));
     if (
       canvasBackgroundStoredSignature(store.state.canvasBackground) !==
       canvasBackgroundStoredSignature(snapshot.canvasBackground)
@@ -790,9 +845,12 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       close();
     } catch (err) {
       // Откат не выполнен — закрывать нельзя: пользователь остался бы с
-      // непринятым состоянием. Показываем причину и оставляем диалог открытым.
-      errorLine.show(errText(err));
+      // непринятым состоянием. Сначала перерисовываем раздел (контролы — по
+      // фактическому состоянию), затем показываем причину в закреплённом
+      // футере: наоборот renderContent() сотрёт только что показанный текст
+      // (блокер проверки круга 2). Диалог остаётся открытым.
       renderContent();
+      errorLine.show(errText(err));
       setBusy(false);
     }
   }
@@ -1300,11 +1358,21 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       onChange: (value) => {
         if (value === store.state.uiTheme) return;
         errorLine.clear();
-        void changeUiTheme(value as Parameters<typeof changeUiTheme>[0]).then((synced) => {
-          refreshUiThemeHints();
-          refreshApplyButtons();
-          if (!synced) errorLine.show(t('settings.uiThemeSyncDeferred'));
-        });
+        const write = trackAppearanceWrite(
+          changeUiTheme(value as Parameters<typeof changeUiTheme>[0]),
+        );
+        void write.then(
+          (synced) => {
+            refreshUiThemeHints();
+            refreshApplyButtons();
+            if (!synced) errorLine.show(t('settings.uiThemeSyncDeferred'));
+          },
+          (err: unknown) => {
+            refreshUiThemeHints();
+            refreshApplyButtons();
+            errorLine.show(errText(err));
+          },
+        );
         // Применение к store — синхронное: признак «изменено» обновляется сразу,
         // не дожидаясь ответа сервера.
         refreshApplyButtons();
@@ -1320,11 +1388,19 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
         onChange: (checked) => {
           if (!checked) return;
           errorLine.clear();
-          void changeUiMode(mode).then((synced) => {
-            refreshUiThemeHints();
-            refreshApplyButtons();
-            if (!synced) errorLine.show(t('settings.uiThemeSyncDeferred'));
-          });
+          const write = trackAppearanceWrite(changeUiMode(mode));
+          void write.then(
+            (synced) => {
+              refreshUiThemeHints();
+              refreshApplyButtons();
+              if (!synced) errorLine.show(t('settings.uiThemeSyncDeferred'));
+            },
+            (err: unknown) => {
+              refreshUiThemeHints();
+              refreshApplyButtons();
+              errorLine.show(errText(err));
+            },
+          );
           refreshApplyButtons();
         },
       });
@@ -1466,15 +1542,18 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
      * сервера — в закреплённый футер, введённые значения не теряются.
      */
     function commitCanvas(next: CanvasBackgroundSetting): void {
-      errorLine.clear();
       refreshCanvasVisibility(next);
       if (
         canvasBackgroundSignature(next) ===
         canvasBackgroundSignature(displayCanvasBackgroundSetting())
       ) {
+        // Значение не изменилось (повторный change контрола на то же
+        // оптимистичное значение): ничего не пишем и не стираем уже
+        // показанную ошибку записи — она ждёт «Применить»/«Отмены».
         refreshApplyButtons();
         return;
       }
+      errorLine.clear();
       const write = persistCanvasBackground(next);
       refreshApplyButtons();
       void write.then(
@@ -1602,7 +1681,10 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       navButtons[key].setAttribute('aria-current', key === active ? 'page' : 'false');
     }
     content.replaceChildren();
-    errorLine.clear();
+    // Строку ошибки здесь не чистим: она живёт в закреплённом футере и обязана
+    // переживать пересборку раздела — переключение раздела, смену языка и
+    // показ ошибки отката (блокер проверки круга 2). Очистка — в начале
+    // нового действия и успешного «Применить».
     // Превью картинки обслуживает только живой раздел «Оформление»: ссылка на
     // разобранный раздел снимается при каждой пересборке.
     refreshWallpaperSection = null;
@@ -1798,10 +1880,24 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
     if (busy) return;
     setBusy(true);
     try {
-      // Записи тумблеров и фона в полёте: снимок фиксирует их фактический
-      // итог, а не «последнее запрошенное» значение (a6ad0143, ad682693).
+      // Записи темы/режима, тумблеров и фона в полёте: снимок фиксирует их
+      // фактический итог, а не «последнее запрошенное» значение (a6ad0143,
+      // ad682693).
+      await waitAppearanceWrites();
       await waitLogsWrites();
       await waitCanvasWrites();
+      if (
+        appearanceSyncDeferred &&
+        (store.state.uiTheme !== snapshot.theme || store.state.theme !== snapshot.mode)
+      ) {
+        // Выбор темы/режима не сохранён на сервере (ошибка записи или офлайн):
+        // как и ошибка фона, не становится принятым — снимок не двигаем,
+        // диалог не закрываем, причина остаётся в закреплённом футере.
+        // (Если выбор уже совпал со снимком — например, после локального
+        // отката — блокировать нечего.)
+        errorLine.show(t('settings.uiThemeSyncDeferred'));
+        return;
+      }
       if (canvasWriteError !== null) {
         // Неуспешная запись фона не становится принятой: снимок не двигаем,
         // диалог не закрываем, введённые значения и ошибка остаются видимыми.
