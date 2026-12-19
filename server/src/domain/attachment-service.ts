@@ -1085,15 +1085,26 @@ export function createAttachmentResult(
  * строки (`deleted = 0`): надгробие в слое — «слой тоже удалил это вложение»,
  * воскрешать его нельзя (иначе повторная загрузка тех же байт дала бы
  * невидимое reused-вложение).
+ *
+ * Защитная проверка границы (ошибка fb21b6ba): кандидат переиспользуется,
+ * только если его `file_path` — реальный файл внутри каталога вложений сети.
+ * Внешний путь не участвует в дедупликации даже с оставшимся `content_hash`
+ * (старая 050 на уже смигрированной БД, ручная/битая строка): иначе загрузка
+ * тех же байт вернула бы `reused` со строкой, чей файл сервер не хранит.
  */
 function findReusableByHash(ndb: NetworkDb, hash: string): string | null {
   // layers:physical-read — дедупликация ищет по всем слоям: байты не дублируются.
-  const row = ndb
+  const rows = ndb
     .prepare(
-      "SELECT id FROM attachments WHERE kind = 'file' AND content_hash = ? AND deleted = 0 LIMIT 1", // layers:physical-read
+      "SELECT id, file_path FROM attachments WHERE kind = 'file' AND content_hash = ? AND deleted = 0 ORDER BY pk", // layers:physical-read
     )
-    .get(hash) as { id: string } | undefined;
-  return row?.id ?? null;
+    .all(hash) as Array<{ id: string; file_path: string | null }>;
+  for (const row of rows) {
+    if (row.file_path !== null && isServerStoredAttachmentPath(ndb, row.file_path)) {
+      return row.id;
+    }
+  }
+  return null;
 }
 
 /**

@@ -8,6 +8,11 @@
  * Проверка идёт через продуктовое открытие сети (`openNetworkDb`): до 050 в
  * файловой БД лежат строки вложений, затем мигратор применяет 050 с контекстом
  * `attachmentsDir`; после — проверяем хеши и повторную загрузку тех же байт.
+ *
+ * Круг 2 (блокер 1): на уже смигрированной базе, где 050 применена старой
+ * версией и внешний файл получил `content_hash`, миграция 059 пересчитывает
+ * хеш с границей каталога (внешний → NULL), а `findReusableByHash` защитно
+ * проверяет путь кандидата — даже «отравленная» строка не даёт `reused`.
  */
 
 import assert from 'node:assert/strict';
@@ -89,6 +94,41 @@ function seedPre050Db(
     registerMigrationHelpers(db);
     runMigrations(db, migDir);
     seed(db);
+  } finally {
+    db.close();
+    rmSync(migDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Симулировать БД, где миграция 050 уже применена старой версией 0.12.1–0.17.2:
+ * строки вставляются до 050, а сама 050 выполняется с широким контекстом
+ * `attachmentsDir = dataDir` — старое чтение без границы каталога считало хеш
+ * любого пути, поэтому внешний файл получает `content_hash` и запись 050 в
+ * `_migrations`. Дальнейшие миграции (включая ремонтную 059) применяет
+ * продуктовый `openNetworkDb` при открытии сети.
+ */
+function seedOld050Db(
+  dataDir: string,
+  networkId: string,
+  seed: (db: Database.Database) => void,
+): void {
+  mkdirSync(path.join(networkDir(dataDir, networkId), 'attachments'), { recursive: true });
+  const db = new Database(networkDbPath(dataDir, networkId));
+  const migDir = mkdtempSync(path.join(tmpdir(), 'etn-old050-'));
+  const source = networkMigrationsDir();
+  const all = readdirSync(source).filter((f) => f.endsWith('.sql'));
+  const copy = (file: string): void => {
+    cpSync(path.join(source, file), path.join(migDir, file));
+  };
+  try {
+    db.pragma('foreign_keys = ON');
+    for (const file of all.filter((f) => Number(f.slice(0, 3)) < 50)) copy(file);
+    registerMigrationHelpers(db, { attachmentsDir: dataDir });
+    runMigrations(db, migDir);
+    seed(db);
+    for (const file of all.filter((f) => Number(f.slice(0, 3)) === 50)) copy(file);
+    runMigrations(db, migDir);
   } finally {
     db.close();
     rmSync(migDir, { recursive: true, force: true });
@@ -209,6 +249,120 @@ describe(
           .get() as { content_hash: string | null; file_path: string };
         assert.equal(after.content_hash, null, 'строка внешнего вложения не тронута');
         assert.equal(after.file_path, outerPath);
+      } finally {
+        closeNetworkDb(networkId);
+        rmSync(dataDir, { recursive: true, force: true });
+      }
+    });
+
+    it('старый 050: миграция 059 очищает хеш внешнего файла, загрузка тех же байт создаёт строку в каталоге', () => {
+      const dataDir = mkdtempSync(path.join(tmpdir(), 'etn-old050-repair-'));
+      const networkId = randomUUID();
+      const attDir = path.join(networkDir(dataDir, networkId), 'attachments');
+      const extDir = path.join(dataDir, 'external');
+      mkdirSync(attDir, { recursive: true });
+      mkdirSync(extDir, { recursive: true });
+      const innerPayload = Buffer.from('inner payload for old 050', 'utf8');
+      const outerPayload = Buffer.from('external payload with spurious hash', 'utf8');
+      const innerPath = path.join(attDir, 'inner.bin');
+      const outerPath = path.join(extDir, 'outer.bin');
+      writeFileSync(innerPath, innerPayload);
+      writeFileSync(outerPath, outerPayload);
+
+      seedOld050Db(dataDir, networkId, (db) => {
+        insertPre050Attachment(db, { id: 'at-inner-old', kind: 'file', filePath: innerPath });
+        insertPre050Attachment(db, { id: 'at-external-old', kind: 'file', filePath: outerPath });
+      });
+
+      try {
+        const ndb = openNetworkDb(dataDir, networkId);
+        const migrated = ndb
+          .prepare('SELECT id, content_hash, file_path FROM attachments ORDER BY id')
+          .all() as Array<{ id: string; content_hash: string | null; file_path: string }>;
+        const byId = new Map(migrated.map((r) => [r.id, r.content_hash]));
+        assert.equal(
+          byId.get('at-inner-old'),
+          sha256(innerPayload),
+          'внутренний файл после 059 имеет верный хеш',
+        );
+        assert.equal(
+          byId.get('at-external-old'),
+          null,
+          'старый хеш внешнего файла очищен ремонтной миграцией 059',
+        );
+        assert.equal(
+          migrated.find((r) => r.id === 'at-external-old')?.file_path,
+          outerPath,
+          'строка и file_path внешнего вложения не переписываются',
+        );
+
+        const thoughtId = seedThought(ndb);
+        const upload = createAttachmentFileResult(
+          ndb,
+          'thought',
+          thoughtId,
+          {
+            title: 'upload',
+            mime_type: 'application/octet-stream',
+            data_base64: outerPayload.toString('base64'),
+          },
+          USER,
+        );
+        assert.equal(upload.reused, false, 'старая внешняя строка не переиспользуется');
+        assert.notEqual(upload.attachment.id, 'at-external-old');
+        const storedDir = path.join(path.dirname(ndb.dbPath), 'attachments') + path.sep;
+        assert.ok(
+          upload.attachment.file_path !== null &&
+            upload.attachment.file_path.startsWith(storedDir),
+          'новая строка указывает на файл внутри каталога вложений сети',
+        );
+      } finally {
+        closeNetworkDb(networkId);
+        rmSync(dataDir, { recursive: true, force: true });
+      }
+    });
+
+    it('защита findReusableByHash: внешний путь с content_hash не даёт reused даже после миграции', () => {
+      const dataDir = mkdtempSync(path.join(tmpdir(), 'etn-hash-defensive-'));
+      const networkId = randomUUID();
+      const extDir = path.join(dataDir, 'external');
+      mkdirSync(extDir, { recursive: true });
+      const payload = Buffer.from('external poisoned hash bytes', 'utf8');
+      const outerPath = path.join(extDir, 'outer.bin');
+      writeFileSync(outerPath, payload);
+
+      seedPre050Db(dataDir, networkId, (db) => {
+        insertPre050Attachment(db, { id: 'at-external-poison', kind: 'file', filePath: outerPath });
+      });
+
+      try {
+        const ndb = openNetworkDb(dataDir, networkId);
+        // Моделируем «отравленную» строку: content_hash у внешнего пути остался
+        // (старая база без 059 / ручная правка). Защита дедупликации обязана
+        // проверить путь кандидата сама.
+        ndb
+          .prepare("UPDATE attachments SET content_hash = ? WHERE id = 'at-external-poison'")
+          .run(sha256(payload));
+        const thoughtId = seedThought(ndb);
+        const upload = createAttachmentFileResult(
+          ndb,
+          'thought',
+          thoughtId,
+          {
+            title: 'upload',
+            mime_type: 'application/octet-stream',
+            data_base64: payload.toString('base64'),
+          },
+          USER,
+        );
+        assert.equal(upload.reused, false, 'внешний кандидат с хешем не переиспользуется');
+        assert.notEqual(upload.attachment.id, 'at-external-poison');
+        const storedDir = path.join(path.dirname(ndb.dbPath), 'attachments') + path.sep;
+        assert.ok(
+          upload.attachment.file_path !== null &&
+            upload.attachment.file_path.startsWith(storedDir),
+          'новая строка указывает на файл внутри каталога вложений сети',
+        );
       } finally {
         closeNetworkDb(networkId);
         rmSync(dataDir, { recursive: true, force: true });
