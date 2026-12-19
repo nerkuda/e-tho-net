@@ -2353,6 +2353,50 @@ describe('настройки: картинка фона и язык прилож
     );
   });
 
+  it('офлайн-удаление картинки: ошибка в футере, снимок не двигается, после восстановления удаление проходит', async () => {
+    const { t } = await import('../src/renderer/lib/i18n.js');
+    const offline = new EtnError('INTERNAL', 'the server is not connected', {
+      kind: 'connection-lost',
+    });
+    const { backdrop, calls, server } = await openDialog('appearance', {
+      wallpaper: okWallpaper('AAA', 'h-AAA'),
+    });
+    server.failWallpaperRemove = offline;
+    sectionButton(backdrop, 'Убрать картинку').click();
+    await flush();
+    assert.equal(calls.removes, 1, 'попытка удаления была');
+    assert.equal(footerError(backdrop), t('errors.connectionLost'), 'ошибка сети в футере');
+    assert.equal(server.wallpaper.status, 'ok', 'картинка на сервере осталась');
+    assert.equal(wallpaperPreview(backdrop).hidden, false, 'превью прежней картинки на месте');
+
+    footerButton(backdrop, 'Применить и закрыть').click();
+    await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'отказ удаления не закрывает диалог',
+    );
+    assert.equal(footerError(backdrop), t('errors.connectionLost'), 'причина осталась в футере');
+    assert.equal(
+      footerButton(backdrop, 'Применить и закрыть').disabled,
+      false,
+      'снимок не сдвинут — применять есть что',
+    );
+
+    // Сервер вернулся: удаление проходит, «Применить и закрыть» закрывает диалог.
+    server.failWallpaperRemove = undefined;
+    sectionButton(backdrop, 'Убрать картинку').click();
+    await flush();
+    assert.equal(server.wallpaper.status, 'none', 'картинка удалена на сервере');
+    footerButton(backdrop, 'Применить и закрыть').click();
+    for (let i = 0; i < 10; i++) await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      'после подтверждённого удаления диалог закрыт',
+    );
+  });
+
   it('«Отмена» во время удаления картинки ждёт запись и восстанавливает прежнюю картинку', async () => {
     const gate = makeGate();
     const { backdrop, calls, server } = await openDialog('appearance', {

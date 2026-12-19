@@ -194,12 +194,16 @@ export async function uploadWallpaper(
 /**
  * Убрать картинку этой сети: `DELETE /users/me/wallpaper?network_id=…`
  * (идемпотентен, сервер всегда 204), затем очистить кэш сети. Ошибка сети
- * пробрасывается — картинка на сервере не удалена, и UI честно сообщает
- * «повторите позже».
+ * (включая офлайн, `remote === null`) пробрасывается — картинка на сервере не
+ * удалена, кэш не чистится (локальное состояние соответствует серверу), и UI
+ * честно сообщает «повторите позже» (ошибка 1ad01102).
  */
 export async function removeWallpaper(deps: WallpaperServiceDeps): Promise<void> {
-  if (deps.remote !== null) {
-    await deps.remote.deleteWallpaper(deps.networkId);
+  if (deps.remote === null) {
+    // Кодовый отказ обрыва связи: удаление без сервера не подтверждено,
+    // кэш не трогаем (как и в uploadWallpaper).
+    throw new EtnError('INTERNAL', 'the server is not connected', { kind: 'connection-lost' });
   }
+  await deps.remote.deleteWallpaper(deps.networkId);
   clearWallpaperCache(deps.cacheDir);
 }

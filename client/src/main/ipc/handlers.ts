@@ -2001,7 +2001,10 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
           ? requestedNetworkId
           : null;
       const wpDeps = networkId === null ? null : wallpaperServiceDeps(networkId);
-      if (wpDeps === null) return { status: 'none' as const };
+      // Без профиля/сети (подсистема картинки недоступна) удаление не
+      // подтверждается: отказ как у me.uploadWallpaper, а не {status:'none'}
+      // (ошибка 1ad01102).
+      if (wpDeps === null) throw new Error(NOT_CONNECTED_NETWORK_ERROR_TEXT);
       await removeWallpaper(wpDeps);
       return { status: 'none' as const };
     }),

@@ -10,12 +10,20 @@
  */
 
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { EtnError } from '@etn/shared';
+import { EtnError, NOT_CONNECTED_NETWORK_ERROR_TEXT } from '@etn/shared';
 
 import { createHandlers, type HandlerDeps } from '../src/main/ipc/handlers.js';
 import type { IpcCallContext } from '../src/main/ipc/contract.js';
+import {
+  readWallpaperCache,
+  wallpaperCacheDir,
+  writeWallpaperCache,
+} from '../src/main/wallpaper/wallpaper-cache.js';
 
 const CTX: IpcCallContext = { signal: new AbortController().signal };
 
@@ -123,5 +131,107 @@ describe('main IPC: коды отказов вместо текста (e0c0ef0c)
       ]),
       { status: 'error', code: 'print_failed' },
     );
+  });
+});
+
+const WALLPAPER_BYTES = Buffer.from([1, 2, 3]);
+
+const WALLPAPER_PROFILE = {
+  id: 'p1',
+  label: 'Test',
+  base_url: 'http://localhost',
+  api_key_encrypted: null,
+  user_id: 'u1',
+  is_active: 1,
+  created_at: '2026-12-20T00:00:00.000Z',
+};
+
+function seedWallpaperCache(userDataDir: string): string {
+  const cacheDir = wallpaperCacheDir(userDataDir, WALLPAPER_PROFILE.id, 'u1', 'net-1');
+  writeWallpaperCache(cacheDir, {
+    bytes: WALLPAPER_BYTES,
+    mime_type: 'image/jpeg',
+    file_size: WALLPAPER_BYTES.length,
+    content_hash: 'cached',
+    meta: { width: 1, height: 1, avg_luminance: 0 },
+    updated_at: 1,
+  });
+  return cacheDir;
+}
+
+describe('main IPC: удаление картинки без сервера — не успех (ошибка 1ad01102)', () => {
+  it('офлайн: me.removeWallpaper бросает ошибку сети, кэш не чистится', async () => {
+    const userDataDir = mkdtempSync(path.join(os.tmpdir(), 'etn-ipc-wallpaper-'));
+    const cacheDir = seedWallpaperCache(userDataDir);
+    const handlers = makeHandlers({
+      getRest: () => null,
+      getProfile: () => WALLPAPER_PROFILE as never,
+      localDb: { setMeta: () => undefined } as never,
+      userDataDir,
+    });
+    try {
+      await assert.rejects(
+        () => call(handlers, 'me.removeWallpaper', ['net-1']),
+        (err: unknown) => {
+          assert.ok(err instanceof EtnError, 'кодовая ошибка сети, а не {status:none}');
+          assert.equal(err.code, 'INTERNAL');
+          assert.deepEqual(err.details, { kind: 'connection-lost' });
+          return true;
+        },
+      );
+      assert.ok(
+        readWallpaperCache(cacheDir) !== null,
+        'кэш не очищен: на сервере картинка осталась',
+      );
+    } finally {
+      rmSync(userDataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('нет профиля (wpDeps === null): me.removeWallpaper — отказ, а не {status:none}', async () => {
+    const handlers = makeHandlers({
+      getRest: () => null,
+      getProfile: () => null,
+      localDb: {
+        getActiveProfile: () => null,
+        setMeta: () => undefined,
+        getMeta: () => null,
+      } as never,
+      userDataDir: path.join(os.tmpdir(), 'etn-ipc-wallpaper-none'),
+    });
+    await assert.rejects(
+      () => call(handlers, 'me.removeWallpaper', ['net-1']),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.equal(err.message, NOT_CONNECTED_NETWORK_ERROR_TEXT);
+        return true;
+      },
+    );
+  });
+
+  it('онлайн: me.removeWallpaper удаляет картинку на сервере, чистит кэш и возвращает none', async () => {
+    const userDataDir = mkdtempSync(path.join(os.tmpdir(), 'etn-ipc-wallpaper-online-'));
+    const cacheDir = seedWallpaperCache(userDataDir);
+    const deleted: string[] = [];
+    const handlers = makeHandlers({
+      getRest: () =>
+        ({
+          deleteWallpaper: async (networkId: string) => {
+            deleted.push(networkId);
+          },
+        }) as never,
+      getProfile: () => WALLPAPER_PROFILE as never,
+      localDb: { setMeta: () => undefined } as never,
+      userDataDir,
+    });
+    try {
+      assert.deepEqual(await call(handlers, 'me.removeWallpaper', ['net-1']), {
+        status: 'none',
+      });
+      assert.deepEqual(deleted, ['net-1'], 'DELETE ушёл на сервер для нужной сети');
+      assert.equal(readWallpaperCache(cacheDir), null, 'кэш очищен после серверного удаления');
+    } finally {
+      rmSync(userDataDir, { recursive: true, force: true });
+    }
   });
 });
