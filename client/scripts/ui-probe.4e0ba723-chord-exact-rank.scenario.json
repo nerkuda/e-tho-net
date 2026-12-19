@@ -1,0 +1,140 @@
+{
+  "name": "4e0ba723-chord-exact-rank",
+  "description": "GUI-проба ошибки 4e0ba723: в палитре команд области комментария точное сочетание ранжируется выше частичного. Ввод полного Ctrl+Alt+Shift+T («Вставить трансклюзию мысли…») выделяет строку comment.insertThoughtTransclusion, а не comment.insertThoughtLink (Ctrl+Alt+Shift+K, совпадает частями из-за буквы t в ctrl). Частичный поиск «ctrl+alt» по-прежнему находит оба сочетания. Сценарий языко-независимый: id действий и сочетания, без локализованных литералов.",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "seeded-cloud-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "open-thought",
+      "click": ".canvas .cloud[data-id=\"{{thoughtId}}\"]"
+    },
+    {
+      "name": "thought-opened",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    {
+      "name": "comment-field-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const field = document.querySelector('[data-etn-comment-field]'); return field !== null && field.closest('.hidden') === null; })()"
+    },
+    {
+      "name": "enter-comment-edit",
+      "eval": "(() => { const field = document.querySelector('[data-etn-comment-field]'); if (field === null) throw new Error('нет поля комментария'); const view = field.querySelector('.md-field-view') ?? field; view.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "comment-editing",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.md-field--editing') !== null"
+    },
+    {
+      "name": "click-comment-editor",
+      "click": ".md-field--editing .cm-content"
+    },
+    {
+      "name": "open-edit-palette",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "edit-palette-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "focus-search",
+      "click": ".command-palette-search"
+    },
+    {
+      "name": "exact-chord-typed",
+      "text": "Ctrl+Alt+Shift+T"
+    },
+    {
+      "name": "exact-chord-filtered",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search')?.value === 'Ctrl+Alt+Shift+T' && document.querySelectorAll('.command-palette-row').length > 0 && document.querySelector('[data-key=\"action:comment.insertThoughtTransclusion\"]') !== null && document.querySelector('[data-key=\"action:comment.insertThoughtLink\"]') !== null"
+    },
+    {
+      "name": "exact-chord-rows",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.command-palette-row')]; const ids = rows.map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')); const selected = rows.find((row) => row.getAttribute('aria-selected') === 'true'); return { ids, first: ids[0] ?? null, selected: (selected?.getAttribute('data-key') ?? '').replace(/^action:/, '') }; })()"
+    },
+    {
+      "name": "exact-chord-first-is-transclusion",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.command-palette-row')]; const ids = rows.map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')); const selected = rows.find((row) => row.getAttribute('aria-selected') === 'true'); return { first: ids[0] ?? null, selected: (selected?.getAttribute('data-key') ?? '').replace(/^action:/, '') }; })()",
+      "expect": {
+        "first": "comment.insertThoughtTransclusion",
+        "selected": "comment.insertThoughtTransclusion"
+      }
+    },
+    {
+      "name": "clear-exact-query",
+      "eval": {
+        "expression": "(() => { const input = document.querySelector('.command-palette-search'); input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true })); return input.value; })()"
+      }
+    },
+    {
+      "name": "partial-chord-focus",
+      "click": ".command-palette-search"
+    },
+    {
+      "name": "partial-chord-typed",
+      "text": "ctrl+alt"
+    },
+    {
+      "name": "partial-chord-rows-ready",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search')?.value === 'ctrl+alt' && document.querySelectorAll('.command-palette-row').length >= 2 && document.querySelector('[data-key=\"action:comment.insertThoughtTransclusion\"]') !== null && document.querySelector('[data-key=\"action:comment.insertThoughtLink\"]') !== null"
+    },
+    {
+      "name": "partial-chord-keeps-both",
+      "probe": "({ transclusion: document.querySelector('[data-key=\"action:comment.insertThoughtTransclusion\"]') !== null, link: document.querySelector('[data-key=\"action:comment.insertThoughtLink\"]') !== null })",
+      "expect": {
+        "transclusion": true,
+        "link": true
+      }
+    }
+  ]
+}

@@ -5,11 +5,11 @@
  *
  * Проверяем закрытый контракт модуля на двух уровнях:
  *   • ЧИСТАЯ модель — {@link buildPaletteEntries} и {@link filterPaletteEntries}:
- *     строки берутся только из реестра, порядок — доступные первыми и совпадение
- *     с начала названия, поиск подстрочный по названию и по виду сочетания,
- *     несколько слов — AND, локализованные псевдонимы сочетаний (`шифт+f` =
- *     `Shift+F`, ADR `1711a783`), недоступное локальное действие несёт пометку
- *     контекста;
+ *     строки берутся только из реестра, порядок — доступные первыми, точное
+ *     сочетание выше частичного (ошибка 4e0ba723) и совпадение с начала
+ *     названия, поиск подстрочный по названию и по виду сочетания, несколько
+ *     слов — AND, локализованные псевдонимы сочетаний (`шифт+f` = `Shift+F`,
+ *     ADR `1711a783`), недоступное локальное действие несёт пометку контекста;
  *   • ДИАЛОГ на каркасе `lib/dialog.ts`: поле поиска — `combobox`, строки —
  *     `option` с `aria-activedescendant` у поля, Enter на доступной строке
  *     закрывает палитру ДО исполнения (`runAction`), Enter на недоступной не
@@ -568,8 +568,8 @@ describe('command-palette: модель строк и поиск', () => {
     );
     assert.deepEqual(
       filterPaletteEntries(entries, 'ctrl+f').map((item) => item.id),
-      ['globalSearch', 'fieldFind'],
-      '«ctrl+f» находит и Ctrl+F, и Ctrl+Shift+F (каждая часть слова — в форме)',
+      ['fieldFind', 'globalSearch'],
+      '«ctrl+f» находит и Ctrl+F, и Ctrl+Shift+F; точное Ctrl+F — выше частичного',
     );
     assert.deepEqual(
       filterPaletteEntries(entries, 'SHIFT+CTRL+f').map((item) => item.id),
@@ -582,6 +582,51 @@ describe('command-palette: модель строк и поиск', () => {
       'частям слова обязаны найтись в одном сочетании, а не в разных',
     );
     assert.deepEqual(filterPaletteEntries(entries, 'zzz'), [], 'несовпадение — пустой список');
+  });
+
+  it('точное сочетание ранжируется выше частичного (ошибка 4e0ba723)', () => {
+    const entries = [
+      entry('link', 'Вставить ссылку на мысль…', {
+        chord: 'Ctrl+Alt+Shift+K',
+        chordForms: ['ctrl+alt+shift+k'],
+      }),
+      entry('transclusion', 'Вставить трансклюзию мысли…', {
+        chord: 'Ctrl+Alt+Shift+T',
+        chordForms: ['ctrl+alt+shift+t'],
+      }),
+    ];
+    assert.deepEqual(
+      filterPaletteEntries(entries, 'Ctrl+Alt+Shift+T').map((item) => item.id),
+      ['transclusion', 'link'],
+      'точное сочетание выше частичного, хотя «ссылка» идёт раньше по алфавиту',
+    );
+    assert.deepEqual(
+      filterPaletteEntries(entries, 'shift+ctrl+alt+t').map((item) => item.id),
+      ['transclusion', 'link'],
+      'порядок модификаторов нормализуется при точном совпадении',
+    );
+    assert.deepEqual(
+      filterPaletteEntries(entries, 'ctrl+alt').map((item) => item.id),
+      ['link', 'transclusion'],
+      'частичный поиск находит оба сочетания и сохраняет порядок по названию',
+    );
+    assert.deepEqual(
+      filterPaletteEntries(
+        [
+          entry('partial', 'Альфа', {
+            chord: 'Ctrl+Alt+Shift+K',
+            chordForms: ['ctrl+alt+shift+k'],
+          }),
+          entry('exact', 'Якорь', {
+            chord: 'Ctrl+Alt+Shift+T',
+            chordForms: ['ctrl+alt+shift+t'],
+          }),
+        ],
+        'ctrl+alt+shift+t',
+      ).map((item) => item.id),
+      ['exact', 'partial'],
+      'точное выше частичного, даже когда частичное первое по названию',
+    );
   });
 
   it('нераспознанная строка ищется только по названию', () => {
