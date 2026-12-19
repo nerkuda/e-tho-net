@@ -56,6 +56,7 @@ import { hasOwnership } from './attachment-service.js';
 import { parseFilterAst, parseHierarchySetting } from './filter-ast.js';
 import { diagnoseFilterAst, filterDiagnosticsError } from './filter-diagnostics.js';
 import { assertFilterDefinitionInProfile } from './filter-profile-validation.js';
+import { enforceLocks } from './lock-service.js';
 import { purgeOwnerAttachments } from './owner-cleanup.js';
 import { invalidatePublicationMembershipCache } from './publication-membership-cache.js';
 import { selectRecipeIds } from './publication-recipe.js';
@@ -883,6 +884,31 @@ export function checkPublicationDeletion(
 }
 
 /**
+ * Захват вложений, владения которых снимает каскад физического удаления
+ * публикации (требование f8d55c19, ошибка 42f46f27): до удаления собираем id
+ * вложений публикации по СЫРОЙ `attachment_owners` (физический каскад выметает
+ * строки всех слоёв) и проверяем захват массово (`enforceLocks`, порциями);
+ * чужой захват — `LOCKED` с держателем до каскада. `actorUserId = null`
+ * пропускает проверку (системные операции).
+ */
+function enforcePublicationAttachmentLocks(
+  ndb: NetworkDb,
+  publicationId: string,
+  actorUserId: string | null,
+): void {
+  if (actorUserId === null) return;
+  const attachmentIds = (
+    ndb
+      .prepare(
+        `SELECT DISTINCT attachment_id FROM attachment_owners -- layers:physical-read
+          WHERE owner_type = 'publication' AND owner_id = ?`,
+      )
+      .all(publicationId) as { attachment_id: string }[]
+  ).map((row) => row.attachment_id);
+  enforceLocks(ndb, 'attachment', attachmentIds, actorUserId);
+}
+
+/**
  * Физическое удаление публикации — только в основе (в слое
  * `VALIDATION_ERROR purge_base_only`). Каскад: строки `publication_order`,
  * `publication_exclusions`, `shelf_items` и владения вложениями-обложками
@@ -891,9 +917,19 @@ export function checkPublicationDeletion(
  * объектов (ADR 9f90b010, задача da59a4cf) — общее вложение не разрушается.
  * Блокировки (`deletion_blocked`): живые значения свойств типа «Публикация» и
  * живая теневая строка в ином слое.
+ *
+ * Захват вложений публикации — до каскада: чужой захват любого из них даёт
+ * `LOCKED` с держателем и ничего не удаляет (f8d55c19, ошибка 42f46f27).
+ * Пользовательские каналы передают реального актора; `actorUserId = null` —
+ * только системный авто-purge слоя/merge.
  */
-export function purgePublication(ndb: NetworkDb, id: string): void {
+export function purgePublication(
+  ndb: NetworkDb,
+  id: string,
+  actorUserId: string | null = null,
+): void {
   ndb.transaction(() => {
+    enforcePublicationAttachmentLocks(ndb, id, actorUserId);
     if (!isBaseContext(ndb)) {
       throw new EtnError(
         'VALIDATION_ERROR',

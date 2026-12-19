@@ -281,7 +281,11 @@ export function purgeTrash(
       skipped += 1;
       continue;
     }
-    purgePublication(ndb, id);
+    // Захват вложений публикации чужим участником — LOCKED (f8d55c19,
+    // ошибка 42f46f27); исключение откатывает весь проход корзины.
+    // `actorUserId = null` — только системный внутренний авто-purge
+    // (удаление/слияние слоя).
+    purgePublication(ndb, id, actorUserId);
     deletedPublicationIds.push(id);
     purged += 1;
   }

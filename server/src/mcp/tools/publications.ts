@@ -686,7 +686,7 @@ export const PUBLICATION_OPS_HANDLERS: Record<string, OpHandler> = {
       runWrite(ndb, fx, () => {
         // Снимок для журнала берём до физического удаления строки.
         const snapshot = publicationRef(ndb, a.publication_id);
-        purgePublication(ndb, a.publication_id);
+        purgePublication(ndb, a.publication_id, rt.deps.auth.userId);
         return {
           result: undefined,
           events: [{ type: 'publication.purged' as const, data: { id: a.publication_id } }],

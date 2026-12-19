@@ -388,7 +388,7 @@ export function createPublicationsRoutes(deps: RouteDeps): FastifyPluginAsync {
         runWrite(ndb, restWriteFx(deps, req, input.network_id), () => {
           // Снимок для журнала берём до физического удаления строки.
           const snapshot = publicationRef(ndb, input.publication_id);
-          purgePublication(ndb, input.publication_id);
+          purgePublication(ndb, input.publication_id, req.auth!.user.id);
           return {
             result: undefined,
             events: [
