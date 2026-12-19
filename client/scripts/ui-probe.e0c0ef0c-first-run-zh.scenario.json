@@ -1,0 +1,194 @@
+{
+  "name": "e0c0ef0c-first-run-zh",
+  "description": "GUI-гейт ошибки e0c0ef0c (zh): первый запуск в чистом профиле. Локаль ОС подменена стендовым стабом (ETN_FAKE_SYSTEM_LANGS=zh-CN, сервер запущен с --server-language zh). Проверяются: язык интерфейса онбординга по языку ОС (до серверной резолюции), локализованные тексты экрана и меток полей, что детект не записан в client_meta.lang, пустой список сохранённых профилей, локальная валидация формы (пустой адрес, не http(s), пустой API-key) на языке интерфейса, а после успешного подключения — серверная резолюция эффективного языка (интерфейс → zh) и запись кэша client_meta.lang=zh. Запуск: ETN_FAKE_SYSTEM_LANGS=zh-CN --server-language zh node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-first-run-zh.scenario.json",
+  "timeout": 240000,
+  "texts": {
+    "sub": {
+      "ru": "Self-hosted граф мыслей. Подключитесь к своему серверу ETN, чтобы начать.",
+      "en": "Self-hosted thought graph. Connect to your ETN server to get started.",
+      "zh": "自托管想法图谱。连接到自己的 ETN 服务器以开始。"
+    },
+    "formTitle": {
+      "ru": "Новое подключение",
+      "en": "New connection",
+      "zh": "新建连接"
+    },
+    "labelTitle": {
+      "ru": "Название",
+      "en": "Title",
+      "zh": "名称"
+    },
+    "labelUrl": {
+      "ru": "Адрес сервера",
+      "en": "Server address",
+      "zh": "服务器地址"
+    },
+    "labelKey": {
+      "ru": "API-key",
+      "en": "API-key",
+      "zh": "API-key"
+    },
+    "submit": {
+      "ru": "Подключиться",
+      "en": "Connect",
+      "zh": "连接"
+    },
+    "enterUrl": {
+      "ru": "Введите адрес сервера, например http://localhost:3000",
+      "en": "Enter the server address, for example http://localhost:3000",
+      "zh": "请输入服务器地址，例如 http://localhost:3000"
+    },
+    "enterKey": {
+      "ru": "Введите API-key.",
+      "en": "Enter the API key.",
+      "zh": "请输入 API 密钥。"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "onboarding-lang",
+      "timeout": 20000,
+      "waitFor": "document.documentElement.lang === 'zh'"
+    },
+    {
+      "name": "onboarding-content",
+      "probe": "(() => { const q = (s) => document.querySelector(s)?.textContent?.trim() ?? null; const card = document.querySelector('.onboarding-card'); return { title: q('.onboarding-title'), sub: q('.onboarding-sub'), formTitle: q('.onboarding-card .form-title'), labels: [...document.querySelectorAll('.onboarding-card .ui-field-label')].map((e) => (e.textContent || '').trim()), submit: (document.querySelector('.onboarding-card .ui-btn--primary')?.textContent || '').trim(), cyrillic: /[А-Яа-яЁё]/.test(card?.innerText || '') }; })()",
+      "expect": {
+        "title": "ETN",
+        "sub": "{{text:sub}}",
+        "formTitle": "{{text:formTitle}}",
+        "labels": [
+          "{{text:labelTitle}}",
+          "{{text:labelUrl}}",
+          "{{text:labelKey}}"
+        ],
+        "submit": "{{text:submit}}",
+        "cyrillic": false
+      }
+    },
+    {
+      "name": "meta-lang-absent",
+      "probe": "(async () => (await window.etn.meta.get('lang')) ?? null)()",
+      "expect": null
+    },
+    {
+      "name": "profiles-empty",
+      "probe": "(async () => await window.etn.server.listProfiles())()",
+      "expect": []
+    },
+    {
+      "name": "submit-empty",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "error-empty-url",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.onboarding-card .error-text')?.textContent?.trim() === '{{text:enterUrl}}'"
+    },
+    {
+      "name": "fill-bad-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "bad-url-select",
+      "key": "a",
+      "modifiers": [
+        "ctrl"
+      ]
+    },
+    {
+      "name": "bad-url-typed",
+      "text": "ftp://e0c0"
+    },
+    {
+      "name": "submit-bad-url",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "error-bad-url",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.onboarding-card .error-text')?.textContent?.trim() === '{{text:enterUrl}}'"
+    },
+    {
+      "name": "fill-good-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "good-url-select",
+      "key": "a",
+      "modifiers": [
+        "ctrl"
+      ]
+    },
+    {
+      "name": "good-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "submit-empty-key",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "error-empty-key",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.onboarding-card .error-text')?.textContent?.trim() === '{{text:enterKey}}'"
+    },
+    {
+      "name": "validation-clean",
+      "probe": "(() => { const err = document.querySelector('.onboarding-card .error-text')?.textContent?.trim() ?? ''; return { cyrillic: /[А-Яа-яЁё]/.test(err) }; })()",
+      "expect": {
+        "cyrillic": false
+      }
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas-focus-row .focus-cloud') !== null"
+    },
+    {
+      "name": "post-login-lang",
+      "timeout": 20000,
+      "waitFor": "document.documentElement.lang === 'zh'"
+    },
+    {
+      "name": "cache-lang-written",
+      "probe": "(async () => { for (let i = 0; i < 40; i += 1) { const v = await window.etn.meta.get('lang'); if (v === 'zh') return { lang: v }; await new Promise((r) => setTimeout(r, 100)); } return { lang: (await window.etn.meta.get('lang')) ?? null }; })()",
+      "expect": {
+        "lang": "zh"
+      }
+    },
+    {
+      "name": "final-surfaces-clean",
+      "probe": "(() => { const nodes = [...document.querySelectorAll('.onboarding-card .error-text, .dialog-backdrop, .notice, .update-banner')]; const joined = nodes.map((e) => e.innerText || '').join(' '); return { cyrillic: /[А-Яа-яЁё]/.test(joined), notices: document.querySelectorAll('.notice').length }; })()",
+      "expect": {
+        "cyrillic": false,
+        "notices": 0
+      }
+    }
+  ]
+}
