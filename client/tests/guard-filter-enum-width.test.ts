@@ -25,8 +25,9 @@
  * извлечённая чистая функция `collectEnumWidthViolations` (разбор CSS —
  * `stripComments`, `parseRules`, `mergedDeclarations`, `declarationsOf`,
  * `normalizeSelector`); именованные кейсы `SELF_CHECK_CASES` держат «должно
- * краснить» и «должно быть чисто» для КАЖДОЙ ветки детектора (e1–e13) на
- * компактной фикстуре `CLEAN_ENUM_CSS` с точным перечнем нарушений
+ * краснить» и «должно быть чисто» для КАЖДОЙ ветки детектора (e1–e13, включая
+ * порог `padding-right` 56px/80px) на компактной фикстуре `CLEAN_ENUM_CSS`
+ * с точным перечнем нарушений
  * (`deepEqual`). Каждый кейс — ровно одна проверка; имена кейсов сверяются с
  * линией `SELF_CHECK_BASELINE` двусторонне (`caseLineViolations`). Пустой
  * `run()` ловит счётчик проверок `assertionCountViolations` и его фикстурные
@@ -44,8 +45,11 @@
  * Границы самопроверки (точный список; пересчёт — `npm run guard:anchors -- <пакет>`,
  * проверка без записи — `npm run guard:anchors:check -- <пакет>`; свежесть якорей
  * стережёт `guard-anchors-fresh.test.ts`):
- *  1. Удаление якорного блока целиком (`self-source-anchors:start`…`end`) или обоих
- *     якорных `it` при целых константах — зелёный.
+ *  1. Снятие якорного блока целиком (`self-source-anchors:start`…`end`) или обоих
+ *     якорных `it` при целых константах — красный: срабатывают логические `it` «линии
+ *     включения по данным и самопроверка не пусты» и «позитивы сторожа: проверки
+ *     реально исполняются в файле» (их держат позитивы-мета «якорь: прямой it якорей
+ *     удерживается» и «якорь: взаимный it якорей удерживается» по тексту файла).
  *  2. Правка теста с полным пересчётом обоих хешей штатным генератором (включая
  *     подмену источника/чтения с пересчётом) — открытая граница, вынесена заказчику
  *     (решение по стандарту `f36a5207`).
@@ -391,6 +395,18 @@ const WITHOUT_CHIP_TITLE_MIN_WIDTH_CSS = CLEAN_ENUM_CSS.replace(
 /** e13: поле снова резервирует запас под две угловые кнопки (`padding-right` пропал). */
 const WITHOUT_CHIP_FIELD_PAD_CSS = CLEAN_ENUM_CSS.replace('  padding-right: 26px;\n', '');
 
+/** e13 (граница): поле резервирует ровно порог 56px — нарушение. */
+const CHIP_FIELD_PAD_56_CSS = CLEAN_ENUM_CSS.replace(
+  '  padding-right: 26px;\n',
+  '  padding-right: 56px;\n',
+);
+
+/** e13 (граница): поле резервирует больше порога — 80px — нарушение. */
+const CHIP_FIELD_PAD_80_CSS = CLEAN_ENUM_CSS.replace(
+  '  padding-right: 26px;\n',
+  '  padding-right: 80px;\n',
+);
+
 const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
   // --- ветки детектора e1–e13 ---
   {
@@ -485,6 +501,20 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
     name: 'e13: поле не снимает запас под две угловые кнопки',
     run: () =>
       assert.deepEqual(collectEnumWidthViolations(WITHOUT_CHIP_FIELD_PAD_CSS), [
+        'у «.ft-row__value .fv-enum .link-value-field» не снят запас 56px под две угловые кнопки',
+      ]),
+  },
+  {
+    name: 'e13: padding-right: 56px на пороге — красный',
+    run: () =>
+      assert.deepEqual(collectEnumWidthViolations(CHIP_FIELD_PAD_56_CSS), [
+        'у «.ft-row__value .fv-enum .link-value-field» не снят запас 56px под две угловые кнопки',
+      ]),
+  },
+  {
+    name: 'e13: padding-right: 80px выше порога — красный',
+    run: () =>
+      assert.deepEqual(collectEnumWidthViolations(CHIP_FIELD_PAD_80_CSS), [
         'у «.ft-row__value .fv-enum .link-value-field» не снят запас 56px под две угловые кнопки',
       ]),
   },
@@ -584,6 +614,8 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'e11: у чипа не уменьшен зазор',
   'e12: подпись чипа не сжимается без min-width: 0',
   'e13: поле не снимает запас под две угловые кнопки',
+  'e13: padding-right: 56px на пороге — красный',
+  'e13: padding-right: 80px выше порога — красный',
   'позитив-мета: шаблон найден — чисто',
   'позитив-мета: шаблон не найден — красный',
   'счётчик проверок: проверка выполнена — чисто',
@@ -1241,7 +1273,7 @@ const GUARD_POSITIVE_BASELINE: readonly string[] = [
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '7d07f3a5e5a06731';
+const SELF_SOURCE_SKELETON_HASH = 'ad3ebb9b5f735e14';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
