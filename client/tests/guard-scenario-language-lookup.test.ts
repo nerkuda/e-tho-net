@@ -250,7 +250,7 @@ function catalogValues(catalog: object): string[] {
  * UI-подпись, а не кодовый идентификатор: его место — подстановка
  * `{{text:<ключ>}}`.
  */
-function buildLabelCorpus(): Set<string> {
+function buildLabelCorpus(sources: readonly ScenarioSource[]): Set<string> {
   const corpus = new Set<string>();
   const add = (values: readonly string[]): void => {
     for (const value of values) {
@@ -261,14 +261,19 @@ function buildLabelCorpus(): Set<string> {
   add(catalogValues(ru));
   add(catalogValues(en));
   add(catalogValues(zh));
-  for (const file of scenarioFiles()) {
-    const scenario = readScenario(file);
+  for (const { scenario } of sources) {
     for (const langs of Object.values(scenario.texts ?? {})) add(Object.values(langs));
   }
   return corpus;
 }
 
-const LABEL_CORPUS = buildLabelCorpus();
+/**
+ * Общее чтение сценариев стенда: основа корпуса подписей и реальной проверки
+ * словарей; прямая проверка читает сценарии независимо и сверяет равенство.
+ */
+const SCENARIO_SOURCES: readonly ScenarioSource[] = scenarioSources();
+
+const LABEL_CORPUS = buildLabelCorpus(SCENARIO_SOURCES);
 /** Корпус в стабильном порядке: проверка «литерал — начало подписи». */
 const LABEL_CORPUS_VALUES: readonly string[] = [...LABEL_CORPUS].sort();
 
@@ -550,6 +555,12 @@ interface ScenarioJson {
   texts?: Record<string, Record<string, string>>;
 }
 
+/** Источник сценария: имя файла и разобранное содержимое — вход чистой функции словаря. */
+interface ScenarioSource {
+  file: string;
+  scenario: ScenarioJson;
+}
+
 /** Прочитать сценарий (JSON без комментариев — разбор как есть). */
 function readScenario(file: string): ScenarioJson {
   return JSON.parse(fs.readFileSync(path.join(SCRIPTS_ROOT, file), 'utf8')) as ScenarioJson;
@@ -561,6 +572,23 @@ function scenarioFiles(): string[] {
     .readdirSync(SCRIPTS_ROOT)
     .filter((file) => file.endsWith('.scenario.json') && !file.endsWith('.example.json'))
     .sort();
+}
+
+/** Общее чтение всех сценариев стенда: точки вызова инъектируют его в чистые функции. */
+function scenarioSources(): ScenarioSource[] {
+  return scenarioFiles().map((file) => ({ file, scenario: readScenario(file) }));
+}
+
+/** Независимое чтение всех сценариев стенда: прямая проверка сверяет его с `SCENARIO_SOURCES`. */
+function independentScenarioSources(): ScenarioSource[] {
+  return fs
+    .readdirSync(SCRIPTS_ROOT)
+    .filter((file) => file.endsWith('.scenario.json') && !file.endsWith('.example.json'))
+    .sort()
+    .map((file) => ({
+      file,
+      scenario: JSON.parse(fs.readFileSync(path.join(SCRIPTS_ROOT, file), 'utf8')) as ScenarioJson,
+    }));
 }
 
 /** Ключи подстановок `{{text:<ключ>}}` из строк шагов. */
@@ -907,12 +935,18 @@ const BOUNDARY_FIXTURES: ReadonlyArray<{ name: string; step: string }> = [
   },
 ];
 
-/** Проблемы словарей ожиданий всех сценариев и число словарей (реальное чтение). */
-function dictionaryProblems(): { problems: string[]; dictionaries: number } {
+/**
+ * Проблемы словарей ожиданий и число словарей переданных сценариев. Чистая
+ * функция: источники инъектируются (реальное чтение — в точке вызова
+ * `SCENARIO_SOURCES` и прямой проверке независимого чтения), поэтому каждая
+ * ветка покрывается синтетической фикстурой без файлов на диске.
+ */
+function dictionaryProblemsFor(
+  sources: readonly ScenarioSource[],
+): { problems: string[]; dictionaries: number } {
   const problems: string[] = [];
   let dictionaries = 0;
-  for (const file of scenarioFiles()) {
-    const scenario = readScenario(file);
+  for (const { file, scenario } of sources) {
     const used = usedTextKeys(scenario);
     if (scenario.texts === undefined) {
       if (used.size > 0) problems.push(`${file}: {{text:…}} без словаря texts`);
@@ -934,6 +968,119 @@ function dictionaryProblems(): { problems: string[]; dictionaries: number } {
   }
   return { problems, dictionaries };
 }
+
+/** Фикстурный кейс словаря: синтетические источники → точный результат. */
+interface DictionaryFixture {
+  name: string;
+  sources: readonly ScenarioSource[];
+  expected: { problems: readonly string[]; dictionaries: number };
+}
+
+/**
+ * Адресные фикстуры словаря: каждая ветка `dictionaryProblemsFor` (s29–s32)
+ * и чистое поведение проверяются точным `deepEqual` без чтения реальных
+ * файлов сценариев. Имена кейсов — `словари ожиданий: <name>`.
+ */
+const DICTIONARY_FIXTURES: readonly DictionaryFixture[] = [
+  {
+    name: 'чисто — двуязычный словарь без мёртвых ключей',
+    sources: [
+      {
+        file: 'fixture-clean.scenario.json',
+        scenario: {
+          steps: [{ name: 'probe', probe: "text === '{{text:hello}}'" }],
+          texts: { hello: { ru: 'Привет', en: 'Hello' } },
+        },
+      },
+    ],
+    expected: { problems: [], dictionaries: 1 },
+  },
+  {
+    // s29: подстановка есть, словаря texts нет.
+    name: '{{text:…}} без словаря texts',
+    sources: [
+      {
+        file: 'fixture-no-texts.scenario.json',
+        scenario: { steps: [{ name: 'probe', probe: "text === '{{text:hello}}'" }] },
+      },
+    ],
+    expected: {
+      problems: ['fixture-no-texts.scenario.json: {{text:…}} без словаря texts'],
+      dictionaries: 0,
+    },
+  },
+  {
+    // s30: нет текста языка (ключ без en и пустая строка en — оба подусловия).
+    name: 'texts.<key> — нет текста для языка',
+    sources: [
+      {
+        file: 'fixture-missing-lang.scenario.json',
+        scenario: {
+          steps: [{ name: 'probe', probe: "a === '{{text:hello}}' && b === '{{text:bye}}'" }],
+          texts: {
+            hello: { ru: 'Привет' },
+            bye: { ru: 'Пока', en: '   ' },
+          },
+        },
+      },
+    ],
+    expected: {
+      problems: [
+        'fixture-missing-lang.scenario.json: texts.hello — нет текста для языка «en»',
+        'fixture-missing-lang.scenario.json: texts.bye — нет текста для языка «en»',
+      ],
+      dictionaries: 1,
+    },
+  },
+  {
+    // s31: ключ словаря не используется ни в одном шаге.
+    name: 'texts.<key> — ключ нигде не используется',
+    sources: [
+      {
+        file: 'fixture-unused-key.scenario.json',
+        scenario: {
+          steps: [{ name: 'probe', probe: "a === '{{text:used}}'" }],
+          texts: {
+            used: { ru: 'Используется', en: 'Used' },
+            dead: { ru: 'Лишний', en: 'Dead' },
+          },
+        },
+      },
+    ],
+    expected: {
+      problems: ['fixture-unused-key.scenario.json: texts.dead — ключ нигде не используется'],
+      dictionaries: 1,
+    },
+  },
+  {
+    // s32: подстановка ссылается на ключ, которого нет в словаре.
+    name: '{{text:<key>}} — ключа нет в словаре',
+    sources: [
+      {
+        file: 'fixture-missing-key.scenario.json',
+        scenario: {
+          steps: [{ name: 'probe', probe: "a === '{{text:known}}' && b === '{{text:missing}}'" }],
+          texts: { known: { ru: 'Известный', en: 'Known' } },
+        },
+      },
+    ],
+    expected: {
+      problems: ['fixture-missing-key.scenario.json: {{text:missing}} — ключа нет в словаре'],
+      dictionaries: 1,
+    },
+  },
+  {
+    // Ветка `texts === undefined` без подстановок: сценарий чист, словарь не считается.
+    name: 'сценарий без texts и без {{text:…}} — чист',
+    sources: [
+      {
+        file: 'fixture-no-dictionary.scenario.json',
+        scenario: { steps: [{ name: 'probe', click: '.ui-btn' }] },
+      },
+    ],
+    expected: { problems: [], dictionaries: 0 },
+  },
+];
 
 /**
  * Именованные кейсы самопроверки: каждый кейс — ровно одна проверка; пустой
@@ -1143,23 +1290,10 @@ const SELF_CHECK_CASES: readonly SelfCheckCase[] = [
         'groupSection передаёт id группы компоненту',
       ),
   },
-  {
-    name: 'словари ожиданий: двуязычны и без мёртвых ключей',
-    run: () => {
-      const { problems } = dictionaryProblems();
-      assert.deepEqual(problems, [], `Словари ожиданий:\n${problems.join('\n')}`);
-    },
-  },
-  {
-    name: 'словари ожиданий: вакуумный гейт',
-    run: () => {
-      const { dictionaries } = dictionaryProblems();
-      assert.ok(
-        dictionaries >= LANGUAGE_CLEAN_SCENARIOS.length - 3,
-        `словари ожиданий должны использоваться большинством зачищенных сценариев (их ${dictionaries})`,
-      );
-    },
-  },
+  ...DICTIONARY_FIXTURES.map((fixture) => ({
+    name: `словари ожиданий: ${fixture.name}`,
+    run: () => assert.deepEqual(dictionaryProblemsFor(fixture.sources), fixture.expected),
+  })),
 ];
 
 /**
@@ -1225,8 +1359,12 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'граница правила: destructuring',
   'группы редактора: collapsible пишет data-group-id',
   'группы редактора: group передаёт id группы',
-  'словари ожиданий: двуязычны и без мёртвых ключей',
-  'словари ожиданий: вакуумный гейт',
+  'словари ожиданий: чисто — двуязычный словарь без мёртвых ключей',
+  'словари ожиданий: {{text:…}} без словаря texts',
+  'словари ожиданий: texts.<key> — нет текста для языка',
+  'словари ожиданий: texts.<key> — ключ нигде не используется',
+  'словари ожиданий: {{text:<key>}} — ключа нет в словаре',
+  'словари ожиданий: сценарий без texts и без {{text:…}} — чист',
 ];
 
 /**
@@ -1346,6 +1484,18 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
     reason: 'якорная сверка реестра в первом it снята или изменена',
   },
   {
+    name: 'словари ожиданий: независимое чтение и ассерт удерживаются',
+    pattern:
+      /it\(\s*'словари ожиданий сценариев двуязычны и без мёртвых ключей',\s*\(\)\s*=>\s*\{\s*const sources = independentScenarioSources\(\);\s*assert\.deepEqual\(\s*sources,\s*SCENARIO_SOURCES,\s*'независимое чтение сценариев совпадает с общим',?\s*\);\s*const \{ problems \} = dictionaryProblemsFor\(sources\);\s*assert\.deepEqual\(\s*problems,\s*\[\],\s*`Словари ожиданий:\\n\$\{problems\.join\('\\n'\)\}`\s*,?\s*\);\s*\}\);/,
+    reason: 'it реальной проверки словарей сценариев снят или его проверки изменены',
+  },
+  {
+    name: 'словари ожиданий: вакуумный гейт удерживается',
+    pattern:
+      /it\(\s*'словари ожиданий сценариев: вакуумный гейт',\s*\(\)\s*=>\s*\{\s*const \{ dictionaries \} = dictionaryProblemsFor\(independentScenarioSources\(\)\);\s*assert\.ok\(\s*dictionaries >= LANGUAGE_CLEAN_SCENARIOS\.length - 3,\s*`словари ожиданий должны использоваться большинством зачищенных сценариев \(их \$\{dictionaries\}\)`,\s*\);\s*\}\);/,
+    reason: 'it вакуумного гейта словарей сценариев снят или изменён',
+  },
+  {
     name: 'линия имён кейсов: it удерживается',
     pattern:
       /it\(\s*'линия имён кейсов самопроверки совпадает с таблицей \(двусторонняя\)',\s*\(\)\s*=>\s*\{\s*assert\.equal\(\s*SELF_CHECK_BASELINE\.length,\s*SELF_CHECK_CASES\.length,[^;]*\);\s*const found = caseLineViolations\('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES\);\s*assert\.deepEqual\(found, \[\], `линия кейсов самопроверки нарушена:\\n\$\{found\.join\('\\n'\)\}`\);\s*\}\);/,
@@ -1391,6 +1541,8 @@ const GUARD_POSITIVE_BASELINE: readonly string[] = [
   'самопроверка логики: it удерживается',
   'реестр: it удерживается',
   'реестр: якорь в первом it на месте',
+  'словари ожиданий: независимое чтение и ассерт удерживаются',
+  'словари ожиданий: вакуумный гейт удерживается',
   'линия имён кейсов: it удерживается',
   'линия имён кейсов: якорь в первом it на месте',
   'главное правило: ассерт удерживается',
@@ -1466,6 +1618,21 @@ describe('guard: сценарии стенда не ищут интерфейс 
     );
   });
 
+  it('словари ожиданий сценариев двуязычны и без мёртвых ключей', () => {
+    const sources = independentScenarioSources();
+    assert.deepEqual(sources, SCENARIO_SOURCES, 'независимое чтение сценариев совпадает с общим');
+    const { problems } = dictionaryProblemsFor(sources);
+    assert.deepEqual(problems, [], `Словари ожиданий:\n${problems.join('\n')}`);
+  });
+
+  it('словари ожиданий сценариев: вакуумный гейт', () => {
+    const { dictionaries } = dictionaryProblemsFor(independentScenarioSources());
+    assert.ok(
+      dictionaries >= LANGUAGE_CLEAN_SCENARIOS.length - 3,
+      `словари ожиданий должны использоваться большинством зачищенных сценариев (их ${dictionaries})`,
+    );
+  });
+
   it('самопроверка логики сторожа', () => {
     for (const testCase of SELF_CHECK_CASES) {
       const before = selfCheckAssertions;
@@ -1518,12 +1685,14 @@ describe('guard: сценарии стенда не ищут интерфейс 
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '1b1fc1e8e01423c1';
+const SELF_SOURCE_SKELETON_HASH = 'cf822de65fa8140f';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным, позитивы и самопроверка не пусты', hash: '01b7fbcd8ec241ba' },
   { name: 'в зачищенных сценариях нет поиска UI-подписи кириллическим литералом', hash: '454e39c9d5fa0496' },
   { name: 'реестр зачищенных сценариев только растёт (0c5e4522)', hash: '4c2dd6ee54cd0f14' },
+  { name: 'словари ожиданий сценариев двуязычны и без мёртвых ключей', hash: '2d198e4ba927d95c' },
+  { name: 'словари ожиданий сценариев: вакуумный гейт', hash: '5b4fb2c043fa30cf' },
   { name: 'самопроверка логики сторожа', hash: 'c9217e9359c750bd' },
   { name: 'линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', hash: 'e2bd1ca42f46e233' },
   { name: 'позитивы сторожа: проверки реально исполняются в файле', hash: '1a86b2fbee27c9ac' },
