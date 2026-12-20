@@ -1,0 +1,211 @@
+{
+  "name": "5e2ea541-editor-realtime-update",
+  "description": "GUI-проба ошибки 5e2ea541: внешнее realtime-обновление открытой в редакторе сущности доходит до шапки. Мысль-цель открывается кликом по облачку (снимок editorTarget.thought), связь — хитом поиска (снимок editorTarget.link). Внешние PATCH через шаг api: название мысли обновляет шапку НА МЕСТЕ (узлы шапки/заголовка/поля живы); смена типа мысли пересобирает шапку (новый тип в поле); активность связи обновляет шапку НА МЕСТЕ (флажок «актуально» снят, узлы живы); смена типа связи пересобирает шапку (новый тип в поле). Без скриншотов: доказательства — пробы узлов/значений и подписка window.etn.realtime.onEvent. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.5e2ea541-editor-realtime-update.scenario.json --scenario-seed client/scripts/ui-probe.5e2ea541-seed.mjs --out .tmp/editor-realtime/run-out/out.",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "target-cloud-visible",
+      "timeout": 30000,
+      "waitFor": "(() => { const el=document.querySelector('[data-id=\"{{targetId}}\"].cloud'); return el !== null && el.getBoundingClientRect().width > 0; })()"
+    },
+    { "name": "open-target", "click": "[data-id=\"{{targetId}}\"].cloud" },
+    {
+      "name": "editor-title-loaded",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input')?.value === 'Realtime target 5e2ea541'"
+    },
+    {
+      "name": "install-capture",
+      "probe": "(() => { window.__rt=[]; window.etn.realtime.onEvent((e)=>{ if(e && e.type) window.__rt.push({type:e.type, id:e.data?.id, version:e.data?.version, changes:e.data?.changes}); }); const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const header=p?.querySelector('.editor-fields'); const title=p?.querySelector('.editor-title-input'); const field=p?.querySelector('.md-field'); if(!header||!title||!field) return 'missing-nodes'; window.__r={header, title, field}; return {titleValue:title.value}; })()",
+      "expect": { "titleValue": "Realtime target 5e2ea541" }
+    },
+    {
+      "name": "external-thought-title",
+      "api": {
+        "name": "externalThoughtTitle",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{targetId}}",
+        "body": { "title": "External 5e2ea541" },
+        "expression": "data.title"
+      },
+      "expect": "External 5e2ea541"
+    },
+    {
+      "name": "rt-thought-updated-arrived",
+      "timeout": 15000,
+      "waitFor": "window.__rt.some((e)=>e.type==='thought.updated' && e.id==='{{targetId}}' && e.changes && e.changes.title==='External 5e2ea541')"
+    },
+    {
+      "name": "settle-thought",
+      "timeout": 5000,
+      "waitFor": "(async () => { await new Promise((res)=>setTimeout(res,1000)); return true; })()"
+    },
+    {
+      "name": "thought-title-in-place",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const header=p?.querySelector('.editor-fields'); const title=p?.querySelector('.editor-title-input'); const field=p?.querySelector('.md-field'); return {titleValue:title?.value ?? null, headerSame:header===window.__r.header, titleSame:title===window.__r.title, fieldSame:field===window.__r.field}; })()",
+      "expect": {
+        "titleValue": "External 5e2ea541",
+        "headerSame": true,
+        "titleSame": true,
+        "fieldSame": true
+      }
+    },
+    {
+      "name": "external-thought-type",
+      "api": {
+        "name": "externalThoughtType",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{targetId}}",
+        "body": { "type_id": "{{thoughtTypeId}}" },
+        "expression": "data.type_id"
+      },
+      "expect": "{{thoughtTypeId}}"
+    },
+    {
+      "name": "rt-thought-type-arrived",
+      "timeout": 15000,
+      "waitFor": "window.__rt.some((e)=>e.type==='thought.updated' && e.id==='{{targetId}}' && e.changes && e.changes.type_id==='{{thoughtTypeId}}')"
+    },
+    {
+      "name": "settle-thought-type",
+      "timeout": 5000,
+      "waitFor": "(async () => { await new Promise((res)=>setTimeout(res,800)); return true; })()"
+    },
+    {
+      "name": "thought-type-rebuilt-wait",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const header=p?.querySelector('.editor-fields'); return header !== null && header !== window.__r.header && p.querySelector('.editor-title-input')?.value === 'External 5e2ea541'; })()"
+    },
+    {
+      "name": "thought-type-nodes",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const header=p?.querySelector('.editor-fields'); const title=p?.querySelector('.editor-title-input'); const combo=header?.querySelector('.editor-header-row .entity-combo'); return {headerDifferent:header!==window.__r.header, titleValue:title?.value ?? null, comboFilled:combo?.classList.contains('entity-combo-filled') ?? false, comboHasType:(combo?.textContent ?? '').includes('5e2ea541 Type')}; })()",
+      "expect": {
+        "headerDifferent": true,
+        "titleValue": "External 5e2ea541",
+        "comboFilled": true,
+        "comboHasType": true
+      }
+    },
+    {
+      "name": "open-search",
+      "probe": "(() => { const i=document.querySelector('.search-input'); if(!i) return 'no-input'; i.focus(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "panel-open",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('.search-panel'); return p !== null && !p.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "query-typed",
+      "probe": "(() => { const i=document.querySelector('.search-input'); if(!i) return 'no-input'; i.value='Marker5e2ea541'; i.dispatchEvent(new Event('input',{bubbles:true})); return i.value; })()",
+      "expect": "Marker5e2ea541"
+    },
+    {
+      "name": "link-hit-visible",
+      "timeout": 25000,
+      "waitFor": "document.querySelector('.search-results .search-hit[data-key^=\"link:\"]') !== null"
+    },
+    {
+      "name": "click-link-hit",
+      "probe": "(() => { const r=document.querySelector('.search-results .search-hit[data-key^=\"link:\"]'); if(!r) return 'no-row'; r.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "link-editor-visible",
+      "timeout": 25000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); return p !== null && p.querySelector('.editor-header-row') !== null && p.querySelector('.editor-title-input') === null; })()"
+    },
+    {
+      "name": "capture-link-markers",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const header=p?.querySelector('.editor-fields'); const combo=p?.querySelector('.editor-header-row .entity-combo'); const check=p?.querySelector('.editor-header-row input[type=\"checkbox\"]'); if(!header||!combo||!check) return 'missing-nodes'; window.__r.lheader=header; window.__r.lcombo=combo; window.__r.lcheck=check; return {checked:check.checked, comboFilled:combo.classList.contains('entity-combo-filled')}; })()",
+      "expect": { "checked": true, "comboFilled": false }
+    },
+    {
+      "name": "external-link-active",
+      "api": {
+        "name": "externalLinkActive",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/links/{{linkId}}",
+        "body": { "active": false },
+        "expression": "data.active"
+      },
+      "expect": false
+    },
+    {
+      "name": "rt-link-active-arrived",
+      "timeout": 15000,
+      "waitFor": "window.__rt.some((e)=>e.type==='link.updated' && e.id==='{{linkId}}' && e.changes && e.changes.active===false)"
+    },
+    {
+      "name": "settle-link",
+      "timeout": 5000,
+      "waitFor": "(async () => { await new Promise((res)=>setTimeout(res,800)); return true; })()"
+    },
+    {
+      "name": "link-active-in-place",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const header=p?.querySelector('.editor-fields'); const combo=p?.querySelector('.editor-header-row .entity-combo'); const check=p?.querySelector('.editor-header-row input[type=\"checkbox\"]'); return {checked:check?.checked ?? null, headerSame:header===window.__r.lheader, comboSame:combo===window.__r.lcombo, checkSame:check===window.__r.lcheck}; })()",
+      "expect": {
+        "checked": false,
+        "headerSame": true,
+        "comboSame": true,
+        "checkSame": true
+      }
+    },
+    {
+      "name": "external-link-type",
+      "api": {
+        "name": "externalLinkType",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/links/{{linkId}}",
+        "body": { "type_id": "{{linkTypeId}}" },
+        "expression": "data.type_id"
+      },
+      "expect": "{{linkTypeId}}"
+    },
+    {
+      "name": "rt-link-type-arrived",
+      "timeout": 15000,
+      "waitFor": "window.__rt.some((e)=>e.type==='link.updated' && e.id==='{{linkId}}' && e.changes && e.changes.type_id==='{{linkTypeId}}')"
+    },
+    {
+      "name": "settle-link-type",
+      "timeout": 5000,
+      "waitFor": "(async () => { await new Promise((res)=>setTimeout(res,800)); return true; })()"
+    },
+    {
+      "name": "link-type-rebuilt-wait",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const header=p?.querySelector('.editor-fields'); const combo=header?.querySelector('.editor-header-row .entity-combo'); return header !== null && header !== window.__r.lheader && (combo?.textContent ?? '').includes('5e2ea541 forward'); })()"
+    },
+    {
+      "name": "link-type-nodes",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const header=p?.querySelector('.editor-fields'); const combo=p?.querySelector('.editor-header-row .entity-combo'); const check=p?.querySelector('.editor-header-row input[type=\"checkbox\"]'); return {headerDifferent:header!==window.__r.lheader, comboFilled:combo?.classList.contains('entity-combo-filled') ?? false, comboHasType:(combo?.textContent ?? '').includes('5e2ea541 forward'), checked:check?.checked ?? null}; })()",
+      "expect": {
+        "headerDifferent": true,
+        "comboFilled": true,
+        "comboHasType": true,
+        "checked": false
+      }
+    }
+  ]
+}
