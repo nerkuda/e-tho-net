@@ -776,6 +776,64 @@ const VIOLATION_FIXTURES: ReadonlyArray<{
     step: "typeofValue && el.title === 'Sort publications'",
     expected: [{ rule: 'label-attribute-read', text: 'Sort publications' }],
   },
+  {
+    // s15: идентификатор на `typeof` не открывает вычет — оператор `typeof`
+    // распознаётся по границе слова с обеих сторон (lookbehind сохраняет `s15`).
+    name: 'typeofSuffixIdentifier',
+    step: "itemtypeof && el.title === 'Sort publications'",
+    expected: [{ rule: 'label-attribute-read', text: 'Sort publications' }],
+  },
+  {
+    // s2: кириллица — подпись всегда, даже если её нет в корпусе подписей.
+    name: 'cyrillicNotInCorpus',
+    step: "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent === 'Несуществующая подпись')",
+    expected: [
+      { rule: 'button-label-equality', text: 'Несуществующая подпись' },
+      { rule: 'menu-item-label', text: 'Несуществующая подпись' },
+    ],
+  },
+  {
+    name: 'groupTitleLabel',
+    step: "document.querySelector('.group-header').textContent.trim() === 'Publications'",
+    expected: [{ rule: 'group-title-label', text: 'Publications' }],
+  },
+  {
+    name: 'noticeTextLabel',
+    step: "document.querySelector('.notice-text').textContent.trim() === 'Publications'",
+    expected: [{ rule: 'notice-text-label', text: 'Publications' }],
+  },
+  {
+    name: 'loadingPlaceholderLabel',
+    step: "document.querySelector('span.muted').textContent.trim() === 'Publications'",
+    expected: [{ rule: 'loading-placeholder-label', text: 'Publications' }],
+  },
+  {
+    name: 'unreadableMarkLabel',
+    step: "document.querySelector('.prop-unreadable').title === 'Publications'",
+    expected: [
+      { rule: 'label-attribute-read', text: 'Publications' },
+      { rule: 'unreadable-mark-label', text: 'Publications' },
+    ],
+  },
+  {
+    name: 'buttonLabelText',
+    step: "document.querySelector('.ui-btn').textContent.trim() === 'Publications'",
+    expected: [
+      { rule: 'button-label-equality', text: 'Publications' },
+      { rule: 'button-label', text: 'Publications' },
+    ],
+  },
+  {
+    name: 'viewTabLabel',
+    step: "document.querySelector('.view-tab').textContent.trim() === 'Publications'",
+    expected: [{ rule: 'view-tab-label', text: 'Publications' }],
+  },
+  {
+    // s33: кириллица в `title`-атрибуте — подпись всегда (вердикт не только по корпусу).
+    name: 'cyrillicTitleAttribute',
+    step: "document.querySelector('button[title=\"Несуществующая подпись\"]') !== null",
+    expected: [{ rule: 'title-attribute', text: 'Несуществующая подпись' }],
+  },
 ];
 
 /** Шаги-негативы: идентификаторы и данные нарушением не считаются. */
@@ -801,6 +859,27 @@ const CLEAN_FIXTURES: ReadonlyArray<{ name: string; step: string }> = [
     step: "[...document.querySelectorAll('.mini-node')].find((x) => x.title === 'Класс-сосед')",
   },
   { name: 'document-title', step: "document.title === 'Publications'" },
+  {
+    // s1: подстановка словаря не проверяется, даже если в ключе кириллица.
+    name: 'dictionary-substitution',
+    step: "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent === '{{text:Очистить}}')",
+  },
+  {
+    // s6: порог длины префикса — одиночный иероглиф (письменность без пробелов) чист.
+    name: 'short-cjk-literal',
+    step: "document.querySelector('.menu-item').textContent.trim() === '中'",
+  },
+  {
+    // s8: начало многословной подписи сверяется по границе слова: `Sort public`
+    // — не начало `Sort publications…`, литерал чист.
+    name: 'prefix-no-word-boundary',
+    step: "document.querySelector('.menu-item').textContent.trim() === 'Sort public'",
+  },
+  {
+    // s9: значение не-подписного атрибута (`data-kind='manual'`) — идентификатор.
+    name: 'attribute-value-selector',
+    step: ".menu-item[data-kind='manual']",
+  },
 ];
 
 /** typeof-негативы обеих форм записи — `typeof x` и `typeof(x)`. */
@@ -1115,12 +1194,25 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'литерал подписи: titleProperty',
   'литерал подписи: textContentStarts',
   'литерал подписи: typeofValueTitle',
+  'литерал подписи: typeofSuffixIdentifier',
+  'литерал подписи: cyrillicNotInCorpus',
+  'литерал подписи: groupTitleLabel',
+  'литерал подписи: noticeTextLabel',
+  'литерал подписи: loadingPlaceholderLabel',
+  'литерал подписи: unreadableMarkLabel',
+  'литерал подписи: buttonLabelText',
+  'литерал подписи: viewTabLabel',
+  'литерал подписи: cyrillicTitleAttribute',
   'негатив подписи: dataset-key',
   'негатив подписи: data-kind',
   'негатив подписи: aria-label-read',
   'негатив подписи: class-and-id',
   'негатив подписи: graph-title',
   'негатив подписи: document-title',
+  'негатив подписи: dictionary-substitution',
+  'негатив подписи: short-cjk-literal',
+  'негатив подписи: prefix-no-word-boundary',
+  'негатив подписи: attribute-value-selector',
   'typeof: реальный сценарий календаря чист',
   'typeof: typeof-title',
   'typeof: typeof-placeholder',
@@ -1426,7 +1518,7 @@ describe('guard: сценарии стенда не ищут интерфейс 
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '18f187c4798bb511';
+const SELF_SOURCE_SKELETON_HASH = '1b1fc1e8e01423c1';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным, позитивы и самопроверка не пусты', hash: '01b7fbcd8ec241ba' },
