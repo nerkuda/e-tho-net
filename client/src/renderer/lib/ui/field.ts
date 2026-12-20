@@ -410,7 +410,10 @@ export function fieldRow(o: FieldRowOptions): HTMLDivElement {
  * Оборачивает поле ввода кнопкой «✕» очистки значения (приёмка 0.8.1):
  * у любого поля ввода должен быть однозначный способ убрать значение
  * целиком. У пустого поля кнопка скрыта — очищать нечего (ошибка a8e9eef1);
- * видимость следит за событиями `input`/`change` и за самой очисткой.
+ * видимость следит за событиями `input`/`change`, за самой очисткой и за
+ * ПРОГРАММНОЙ установкой значения (ошибка e75e66c8, задача 11055e57): обёртка
+ * перехватывает присваивание `input.value = ...` и пересчитывает кнопку сама,
+ * поэтому звать отдельный синхронизатор из апдейтеров значения не нужно.
  *
  * Перенесена из `editor/value-editor.ts` в фасад поля (требование e64083b5:
  * «clearable поглощается Field»); поля дат панели фильтра «Структур»
@@ -430,7 +433,6 @@ export function wrapClearable(input: HTMLElement, onClear: () => void): HTMLElem
     const node = input as HTMLInputElement;
     btn.hidden = typeof node.value === 'string' && node.value === '';
   };
-  clearableSync.set(wrap, sync);
   btn.addEventListener('click', (event) => {
     event.stopPropagation();
     onClear();
@@ -438,22 +440,60 @@ export function wrapClearable(input: HTMLElement, onClear: () => void): HTMLElem
   });
   input.addEventListener('input', sync);
   input.addEventListener('change', sync);
+  // Программная установка значения (`input.value = ...`) не порождает
+  // `input`/`change` — без перехвата «✕» расходилась со значением (ошибка
+  // e75e66c8: апдейтер значения забывал синхронизировать кнопку).
+  watchValueAssignment(input, sync);
   sync();
   wrap.append(btn);
   return wrap;
 }
 
-/** Синхронизация кнопки «✕» обёрток {@link wrapClearable}. */
-const clearableSync = new WeakMap<HTMLElement, () => void>();
-
 /**
- * Пересчитать видимость кнопки «✕» после ПРОГРАММНОЙ установки значения поля
- * (ошибка e75e66c8): `input`/`change` не возникают при `input.value = ...`,
- * поэтому апдейтеры значения зовут этот хелпер явно. Диспатч `input`/`change`
- * не годится: в режиме `commitOn: 'change'` он запустил бы сохранение.
+ * Следит за ПРОГРАММНОЙ установкой значения контрола: подменяет свойство
+ * `value` элемента так, чтобы после записи вызывался `onSet`. В DOM `value` —
+ * аксессор прототипа (`HTMLInputElement`/`HTMLTextAreaElement`/
+ * `HTMLSelectElement`), в DOM-шиме тестов — собственное поле данных; поддержаны
+ * обе формы. Диспатч `input`/`change` не годится: в режиме `commitOn: 'change'`
+ * он запустил бы сохранение.
  */
-export function syncClearable(wrap: HTMLElement): void {
-  clearableSync.get(wrap)?.();
+function watchValueAssignment(input: HTMLElement, onSet: () => void): void {
+  let descriptor: PropertyDescriptor | undefined;
+  let proto: object | null = Object.getPrototypeOf(input) as object | null;
+  while (proto !== null && descriptor === undefined) {
+    descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
+    proto = Object.getPrototypeOf(proto) as object | null;
+  }
+  const read = descriptor?.get;
+  const write = descriptor?.set;
+  if (typeof read === 'function' && typeof write === 'function') {
+    Object.defineProperty(input, 'value', {
+      configurable: true,
+      enumerable: true,
+      get(this: HTMLElement): unknown {
+        return read.call(this);
+      },
+      set(this: HTMLElement, next: unknown): void {
+        write.call(this, next);
+        onSet();
+      },
+    });
+    return;
+  }
+  const own = Object.getOwnPropertyDescriptor(input, 'value');
+  if (own === undefined || !('value' in own)) return;
+  let current: unknown = own.value;
+  Object.defineProperty(input, 'value', {
+    configurable: true,
+    enumerable: own.enumerable === true,
+    get(): unknown {
+      return current;
+    },
+    set(next: unknown): void {
+      current = next;
+      onSet();
+    },
+  });
 }
 
 /**

@@ -165,6 +165,24 @@ describe('футер отбора: имя, маркер ● и сохранен�
     assert.equal(input.value, '');
   });
 
+  it('имя из модели при refresh синхронизирует «✕» (ошибка 9c7877ac)', () => {
+    const { handle, state } = buildFooter();
+    const root = handle.root as unknown as ShimElement;
+    const input = exactOne(root, 'ff-name__input')! as unknown as ShimElement;
+    const clear = exactOne(root, fieldMod.FIELD_CLEAR_BTN_CLASS)! as unknown as ShimElement;
+    assert.equal(clear.hidden, true, 'пустое имя — «✕» скрыта');
+
+    state.name = 'Сохранённый отбор';
+    handle.refresh();
+    assert.equal(input.value, 'Сохранённый отбор', 'имя подтянуто из модели');
+    assert.equal(clear.hidden, false, 'непустое имя из модели — «✕» видна');
+
+    state.name = '';
+    handle.refresh();
+    assert.equal(input.value, '');
+    assert.equal(clear.hidden, true, 'имя очищено моделью — «✕» скрыта');
+  });
+
   it('«Сохранить»: смена имени даёт копию, неизменное имя — запись того же отбора', () => {
     const { handle, state, calls } = buildFooter();
     const root = handle.root as unknown as ShimElement;
