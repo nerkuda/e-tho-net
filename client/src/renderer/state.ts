@@ -603,6 +603,34 @@ export function patchFocusEdge(link: Link): void {
   }
 }
 
+/**
+ * Цель редактора удалена (ошибка 095cbb6b): единый помощник для внешнего
+ * события `thought.deleted`/`link.deleted` и локальных путей физического
+ * удаления. Сбрасывает цель, если удалена именно она; для связи снимает и её
+ * выделение (`selectedLinkId`), для мысли — дублирующий «активную мысль
+ * Структур» (`structuresActiveThoughtId`/`structuresActiveThought`).
+ * Идемпотентен: эхо-событие после локального удаления, где сброс уже сделан
+ * явно (или существующим путём `onThoughtDeleted`), — no-op.
+ */
+export function dropDeletedEditorTarget(kind: 'thought' | 'link', id: string): void {
+  const st = store.state;
+  const target = st.editorTarget;
+  const dropTarget =
+    target !== null &&
+    ((kind === 'thought' && target.kind === 'thought' && target.id === id) ||
+      (kind === 'link' && target.kind === 'link' && target.id === id));
+  const dropSelection = kind === 'link' && st.selectedLinkId === id;
+  const dropStructures = kind === 'thought' && st.structuresActiveThoughtId === id;
+  if (!dropTarget && !dropSelection && !dropStructures) return;
+  store.update({
+    ...(dropTarget ? { editorTarget: null } : {}),
+    ...(dropSelection ? { selectedLinkId: null } : {}),
+    ...(dropStructures
+      ? { structuresActiveThoughtId: null, structuresActiveThought: null }
+      : {}),
+  });
+}
+
 /** Helper: current network id, or throws for callers that require an open network. */
 export function requireNetworkId(): string {
   const id = store.state.networkId;

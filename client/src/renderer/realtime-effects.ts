@@ -35,7 +35,7 @@ import { inFocusNeighbourhood, inNeighbourhood } from './lib/focus-neighbourhood
 import { reloadTypeCatalogues } from './lib/type-catalogues.js';
 import { invalidateHistoryBar } from './screens/history-bar.js';
 import { syncLayersForTab } from './screens/layers.js';
-import { store } from './state.js';
+import { dropDeletedEditorTarget, store } from './state.js';
 
 /**
  * Участвует ли владелец события вложения в текущей окрестности: мысль — по
@@ -78,6 +78,10 @@ export function applyDerivedRealtime(evt: AnyRealtimeEvent): void {
   if (evt.network_id !== store.state.networkId) return;
   switch (evt.type) {
     case 'thought.deleted':
+      // Открытая цель редактора, удалённая внешним клиентом/агентом, сбрасывается
+      // тем же помощником, что и локальный путь (ошибка 095cbb6b). Фокусная
+      // мысль (цель следует за фокусом) сюда не попадает: editorTarget === null.
+      dropDeletedEditorTarget('thought', evt.data.id);
       // Ref-кэш холста и панель истории — бесхитростные кэши вне слоя.
       invalidateRef(evt.data.id, true);
       invalidateHistoryBar();
@@ -88,6 +92,13 @@ export function applyDerivedRealtime(evt: AnyRealtimeEvent): void {
         store.update({ pins: store.state.pins.filter((id) => id !== evt.data.id) });
       }
       if (inNeighbourhood(evt.data.id)) scheduleRefresh(evt);
+      break;
+
+    case 'link.deleted':
+      // Внешнее физическое удаление открытой связи: цель редактора и её
+      // выделение сбрасываются (ошибка 095cbb6b); кэш и окрестность гасит
+      // роутер, панель использования/редактор получают пустое состояние.
+      dropDeletedEditorTarget('link', evt.data.id);
       break;
 
     case 'thought.updated':

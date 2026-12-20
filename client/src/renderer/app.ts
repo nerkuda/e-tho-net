@@ -162,7 +162,7 @@ import {
   findOpenTargetTab,
   isCurrentScreenPair,
 } from './screens/tabs/tab-state.js';
-import { serverLabelOf, resolveWorkspaceView, store, type WorkspaceView } from './state.js';
+import { dropDeletedEditorTarget, serverLabelOf, resolveWorkspaceView, store, type WorkspaceView } from './state.js';
 import { syncLayersForTab } from './screens/layers.js';
 import { t } from './lib/i18n.js';
 
@@ -953,6 +953,10 @@ export { requireNetworkId };
 export async function onThoughtDeleted(deletedId: string, realtime = false): Promise<void> {
   const networkId = store.state.networkId;
   if (networkId === null) return;
+  // Открытая в редакторе мысль, если удалена именно она, сбрасывается тем же
+  // помощником, что и внешнее событие (ошибка 095cbb6b); повторный вызов из
+  // `invalidateStructuresThought`/эха идемпотентен.
+  dropDeletedEditorTarget('thought', deletedId);
   // Причина дальнейших инвалидаций: realtime-канал (focus-lost от сервера)
   // или локальное действие (удаление из корзины/контекстного меню).
   const cause = realtime ? REALTIME_CONTROL_CAUSE : LOCAL_CAUSE;
