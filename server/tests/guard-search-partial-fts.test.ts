@@ -29,6 +29,7 @@ import DatabaseConstructor from 'better-sqlite3';
 
 import { createInMemoryNetworkDb, type NetworkDb } from '../src/db/network-db.js';
 import { findDuplicates } from '../src/domain/search-service.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /** True when the `better-sqlite3` native binding loads. */
 function nativeAvailable(): boolean {
@@ -249,3 +250,23 @@ describe(
     });
   },
 );
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '26a17b6d0f9357ca';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'только длинное слово → MATCH без LIKE', hash: 'cf3b42975a19fe04' },
+  { name: 'смесь длинного и короткого → MATCH есть, LIKE допустим только для короткого', hash: 'bdd877b70bd31268' },
+  { name: 'только короткое слово → документированный LIKE-фолбэк без MATCH', hash: '56107fcbb084f5f2' },
+  { name: 'план: FTS-индекс ведёт выборку, а не thoughts_v (регрессия стоимости)', hash: '717001d802f3fed1' },
+  { name: 'NFC/NFD: include-фраза покрывает обе канонические формы (грабли 6898ef75)', hash: '6158c4ba0d96d1a2' },
+  { name: 'NFC/NFD: исключение покрывает обе формы группой NOT', hash: 'ac58be916ab2bcda' },
+  { name: 'мутация: откатанный на полный LIKE-скан SQL нарушает правило', hash: '6ced68e2ad007349' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-search-partial-fts.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

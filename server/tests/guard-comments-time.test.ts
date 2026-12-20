@@ -35,6 +35,7 @@ import { registerMigrationHelpers } from '../src/db/network-db.js';
 import { runMigrations } from '../src/db/migrator.js';
 import { networkMigrationsDir } from '../src/paths.js';
 import { networkMigrationFilesFrom } from './migration-files.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /** Файл миграции, ради которой заведён этот набор. */
 const MIGRATION = '046_comments_time.sql';
@@ -264,3 +265,20 @@ describe(
     });
   },
 );
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '4b2d628962ba2f7a';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'схема: comments.use_time — NOT NULL INTEGER DEFAULT 0', hash: '1a755fb4eff6aca8' },
+  { name: 'приведение данных: date-only → 00:00:01.000Z, пустой valid_to → valid_from', hash: '122624044a73d566' },
+  { name: 'правило: после 046 нет date-only и нет пустого valid_to у хронологической', hash: '78693409341786a8' },
+  { name: 'повторный прогон приведения данных ничего не меняет (идемпотентность)', hash: 'e4cf263f2bd1a24a' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-comments-time.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

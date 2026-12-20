@@ -35,6 +35,7 @@ import {
   nativeAvailable,
   toolJson,
 } from './mcp-helpers.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /** Прочитать заголовок мысли через MCP. */
 async function thoughtTitle(
@@ -157,3 +158,18 @@ describe(
     });
   },
 );
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '5b958382e43b4405';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'chronicle[].title не меняет заголовок мысли; item-level title его переименовывает', hash: 'dc5104e701816952' },
+  { name: 'контракт обязан различать item-level title и chronicle[].title', hash: 'be3e807f28e006a4' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-thought-write-title.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

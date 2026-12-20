@@ -20,7 +20,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean } from './guard-helpers.js';
+import { assertGuardClean, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const SERVER_SRC_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 
@@ -130,3 +130,20 @@ describe('guard: кэш результатов отборов — единая �
     assert.match(source, /storeViewResult\(/, 'успешный результат обязан попадать в кэш');
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '8cf01ee1c6834c5f';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'модуль кэша не импортируют в обход разрешённых точек', hash: 'a099778bfd6a6b63' },
+  { name: 'обёртка записи инвалидирует кэш после коммита, изменившего данные', hash: '17f560369a7ef1bf' },
+  { name: 'write-пул инвалидирует кэш в главном потоке через единый helper', hash: 'cac10c3dcafe5010' },
+  { name: 'домен отборов читает и пишет кэш', hash: '720ad58132caefda' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-view-result-cache.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

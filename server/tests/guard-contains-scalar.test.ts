@@ -58,6 +58,7 @@ import {
   type ThoughtQueryRequest as CanonicalQueryRequest,
 } from '../src/domain/query-service.js';
 import { parseStructureFilter } from '../src/domain/structure-service.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const SERVER_SRC = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -366,3 +367,21 @@ describe(
     );
   },
 );
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '605a7c380229e58f';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'канон текста и details ошибки contains', hash: 'c9759cc0d2e4929e' },
+  { name: 'все три слоя ссылаются на общие константы и не держат своего текста', hash: '2674f06d999e7c0d' },
+  { name: 'отказ не-строки одинаков на MCP и REST: код, текст, details', hash: '7572e53172b43620' },
+  { name: 'presence не зависит от формы value — границы входа MCP и REST', hash: 'f6ab78fdbd1df092' },
+  { name: 'движок — вторая линия: массив падает, строка работает, presence не зависит от value', hash: '416cc052e089168a' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-contains-scalar.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

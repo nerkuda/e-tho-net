@@ -33,6 +33,7 @@ import {
   toolText,
 } from './mcp-helpers.js';
 import { authHeaders, buildRestContext, closeRestContext } from './rest-helpers.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const SERVER_SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 
@@ -876,3 +877,34 @@ describe('guard: паритет REST ↔ MCP отбора хроники (0.10.1
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'b7a265747272e440';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'оба фасада делегируют разбор и исполнение домену', hash: 'c4dcbbb5637a9c51' },
+  { name: 'сортировка и SQL живут только в домене — на фасадах ORDER BY нет', hash: 'a743895de01a1c45' },
+  { name: 'ключ сортировки задан один раз и не содержит класса записи', hash: '84c6852fe0be0b1a' },
+  { name: 'MCP-фасад прокидывает все поля 0.10.1 из args в тело', hash: '8146924a528b4a6b' },
+  { name: 'контракт etn.chronicle.query объявляет targets и период', hash: '39a110d05f92a2c6' },
+  { name: 'MCP-фасад прокидывает keyword_scope в тело (задача 46057359)', hash: '2ca82b22d6ace229' },
+  { name: 'словарь областей keyword_scope — один (shared-константа), без локальной копии', hash: 'b9113a15c33b485c' },
+  { name: 'фаза 1 отбора хроники ставит контекст «comment + комментарии связей» (ошибка fc97548d)', hash: '96addd794c397b72' },
+  { name: 'SQL батч-выдачи строк привязок существует в server/src в одном экземпляре', hash: '078ba4119204b2f6' },
+  { name: 'REST и MCP: snippet хроники MCP согласован с развёрнутым телом, REST — без трансформа (ошибка a3fb62b6)', hash: '973ee3acfc0985de' },
+  { name: 'REST и MCP: keyword_scope без comment отключает поиск по тексту записи', hash: '1169d83d42c7218e' },
+  { name: 'REST и MCP: область diary отбирает мысль по её дневниковой записи (ошибка 2bc251de)', hash: '05abb360bb5f10dc' },
+  { name: 'REST и MCP дают одинаковый порядок и состав для одного отбора', hash: '713d988aa3004480' },
+  { name: 'REST: ast-тело хроники — 200; XOR с плоскими критериями и link_scope!=both → 422 (задача 4752b065)', hash: '2f193bb04431e493' },
+  { name: 'REST: первый день недели сети доходит в POST /chronicle/query (задача 7a798b17)', hash: 'b1076841d13a5323' },
+  { name: 'формат тела записи: MCP — md по умолчанию и html по запросу, REST — три значения с дефолтом html (ошибки 50a94510, 35e1319a)', hash: 'd9d4c536a9464bd5' },
+  { name: 'MCP отдаёт meta.warnings той же формы, что REST (ошибка 5c24af2f)', hash: '0d1276bf992d94f0' },
+  { name: 'замер: MCP-ответ на 50 записей в md меньше, чем в html (ошибка 50a94510)', hash: '265bfa2b0c50a7f8' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-chronicle-parity.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

@@ -34,7 +34,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { openNetworkDb } from '../src/db/network-db.js';
-import { collectViolations, formatViolations } from './guard-helpers.js';
+import { collectViolations, formatViolations, selfSourceAnchorSuite } from './guard-helpers.js';
 import {
   buildMcpContext,
   closeMcpContext,
@@ -196,3 +196,19 @@ describe('guard-link-type-property-pair (0.15.4, ошибка 117a999a)', () => 
     },
   );
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'e1cdc8b4ae30f9b4';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'createLinkType вызывается только из известных мест', hash: '2323334d00422b42' },
+  { name: 'обе точки автосоздания пары зовут ensureLinkPropertyForLinkType', hash: '3ac7fe6bb15493d3' },
+  { name: 'после ontology.write у каждого живого нерутового типа ровно одна пара', hash: '83ed8334c09583c1' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-link-type-property-pair.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);
