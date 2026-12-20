@@ -33,6 +33,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const SERVER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MIGRATIONS_ROOT = path.join(SERVER_ROOT, 'migrations');
@@ -182,3 +183,18 @@ describe('guard: неизменяемость выпущенных миграц�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '097bf6c67472ba00';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'каждый выпущенный файл на месте и совпадает с манифестом по sha256', hash: '5a73a8d1f06f1f54' },
+  { name: 'новые миграции идут только после выпущенных', hash: '5473877ffc8f921a' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-migrations-immutable.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

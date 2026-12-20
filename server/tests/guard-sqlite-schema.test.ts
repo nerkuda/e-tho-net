@@ -27,6 +27,7 @@ import { describe, it } from 'node:test';
 import DatabaseConstructor from 'better-sqlite3';
 
 import { createInMemoryNetworkDb } from '../src/db/network-db.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /** True when the `better-sqlite3` native binding loads. */
 function nativeAvailable(): boolean {
@@ -115,3 +116,19 @@ describe(
     });
   },
 );
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '37c38b7f613725e8';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'неселективные idx_links_active/idx_thoughts_active отсутствуют', hash: '44646595e0c6ba75' },
+  { name: 'целевые частичные покрывающие индексы связей на месте и устроены по ADR', hash: '48fd2ca1c0361d9d' },
+  { name: 'после миграций собрана статистика планировщика (sqlite_stat1)', hash: '3a0810302a4e8df5' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-sqlite-schema.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

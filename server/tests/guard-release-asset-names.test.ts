@@ -37,6 +37,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const SERVER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = path.resolve(SERVER_ROOT, '..');
@@ -277,3 +278,20 @@ describe('guard: имена релизных ассетов', () => {
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '075b8f5950dbe76c';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'каждый файл контракта знает обязательные для него имена ассетов', hash: 'fb4734764321fd1b' },
+  { name: 'в файлах контракта нет имён ассетов вне канонического шаблона', hash: '304e057c8148241b' },
+  { name: 'release.yml: expected-массив и публикация знают все четыре MCPB-бандла', hash: '98116d87f3ad65fa' },
+  { name: 'MCPB: четыре цели матрицы, имя без платформы и чужая арх отвергаются', hash: '7e0ebaaa756b540d' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-release-asset-names.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

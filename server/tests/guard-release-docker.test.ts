@@ -47,6 +47,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildOciRegistryPackage, dockerImageRef } from '../src/docker/registry.js';
 import { githubSlugFromRegistryName } from '../src/mcpb/manifest.js';
 import { MCP_REGISTRY_NAME } from '../src/mcp/server.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const SERVER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = path.resolve(SERVER_ROOT, '..');
@@ -1220,3 +1221,32 @@ describe('guard: публикация релиза — только релизн
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '75e754fd55cc3c01';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: '`${DOCKER_WORKFLOW}: workflow_call и workflow_dispatch с обязательным входом tag`', hash: '2af7a08151ef9b4b' },
+  { name: '`${DOCKER_WORKFLOW}: собирает и пушит etn-server и etn-mcp в GHCR и Docker Hub`', hash: '1b8ee1e58180502d' },
+  { name: '`${DOCKER_WORKFLOW}: источник кода — вход source_ref, иначе tag`', hash: '5c91f2201bad35ea' },
+  { name: '`${RELEASE_WORKFLOW}: джоба docker-image вызывает reusable workflow с тегом релиза`', hash: 'fb035febb7233e9f' },
+  { name: '`${RELEASE_WORKFLOW}: publish зависит от docker-image`', hash: 'b1345bbe2b98f89d' },
+  { name: '`${DOCKERFILE}: две цели — HTTP-сервер и MCP stdio через общий cli.js mcp`', hash: '1fe75610aa0c43f0' },
+  { name: '`${DOCKERFILE}: метки OCI из build-args, MCP-метка только у stdio-образа`', hash: '45862cfe5d60b4ce' },
+  { name: 'метаданные образов совпадают с серверным кодом и манифестами', hash: '945340f82b0438be' },
+  { name: 'локальный сборщик: цель обязательна, пуша нет, метки из общего расчёта', hash: '427a43b5f48be9bd' },
+  { name: 'docker-compose.yml собирает HTTP-цель, а не последнюю стадию', hash: 'd7304c140990f045' },
+  { name: '.dockerignore не пускает в контекст данные, артефакты и клиент', hash: '5cc644babe3d3750' },
+  { name: '`${RELEASE_WORKFLOW}: publish скачивает только артефакты release-*`', hash: '3f0b9b748159009f' },
+  { name: '`${RELEASE_WORKFLOW}: все upload-artifact названы release-*`', hash: 'cbb6b03d267d1b6b' },
+  { name: '`${RELEASE_WORKFLOW}: ровно четыре upload-artifact с контрактными именами`', hash: '6031486c0ca7fb84' },
+  { name: '`${RELEASE_WORKFLOW}: md-контракт — шесть ассетов релиза, .dockerbuild не ассет`', hash: 'ee8260e69b1f02a5' },
+  { name: '`${RELEASE_WORKFLOW}: gh-release публикует artifacts/* и install.sh`', hash: '1c4dee47b16b734a' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-release-docker.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

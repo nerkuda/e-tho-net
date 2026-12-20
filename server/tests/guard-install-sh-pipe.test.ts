@@ -31,6 +31,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const SERVER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = path.resolve(SERVER_ROOT, '..');
@@ -278,3 +279,21 @@ describe('guard: scripts/install.sh работает в пайпе', () => {
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '2fcecdb4d5e390b5';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'не выводит своё местоположение из $0 и BASH_SOURCE', hash: '22a159b564929d40' },
+  { name: 'не читает stdin: нет голых read и cat без аргументов', hash: '4d99dc98d82035b6' },
+  { name: 'определяет версию из статического <base>/releases/latest', hash: '82c757cfaf0a551f' },
+  { name: 'скачивает через curl, при его отсутствии — через wget', hash: '7a7b7de3e4ec5e24' },
+  { name: 'по умолчанию ставит в домашний каталог и не вызывает sudo', hash: '24f840723f22218e' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-install-sh-pipe.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

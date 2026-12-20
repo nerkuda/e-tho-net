@@ -47,6 +47,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const SERVER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = path.resolve(SERVER_ROOT, '..');
@@ -1107,3 +1108,33 @@ describe('guard: исходник установщика — высокоцен�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '87b3ab7699238a45';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: '`${ISS}: в [Code] нет MsgBox (только SuppressibleMsgBox)`', hash: '9d289cc76e92cc8b' },
+  { name: '`${ISS}: кириллические литералы [Code] — только в [CustomMessages]`', hash: '40e6c0b7255e406b' },
+  { name: '`${ISS}: CustomMessages определены и уникальны`', hash: 'd467c94a68f16dd5' },
+  { name: '`${ISS}: AppId — единственный источник идентификатора`', hash: 'b6da5df00fc6819e' },
+  { name: '`${ISS}: PrivilegesRequired=lowest и /ALLUSERS через commandline`', hash: '95826df7260671a3' },
+  { name: '`${ISS}: порядок обновления — личность → остановка → бэкап → снимок`', hash: '2bdafa07a29362a1' },
+  { name: '`${ISS}: health-check — тело ответа, фактический бюджет, fail-closed`', hash: 'c39a8d07e597cc78' },
+  { name: '`${ISS}: откат — остановка, файлы и БД, причина с архивом`', hash: '6c855cd243db62b6' },
+  { name: '`${ISS}: legacy NSIS-деинсталлятор — /S и _?=, без Inno-флагов`', hash: '28db4e1f3c1ee8ee' },
+  { name: '`${ISS}: служба — etn-service.exe, без sc query`', hash: 'a186fa73ffa5704d' },
+  { name: '`${ISS}: etn-service.xml — правки пользователя переживают обновление (6c2fc89e)`', hash: '59d2f34cfbcc36dc' },
+  { name: '`${ISS}: etn-service.xml — пользовательский файл выходит до записи (6c2fc89e)`', hash: '4d7855ecde99bcfe' },
+  { name: '`${ISS}: SQLite-логики в Pascal нет — только CLI etn-db-tool.mjs`', hash: '4b7a353ea14ecc92' },
+  { name: '`${ISS}: журнал — своё имя на запуск и подтверждённая запись (f7887a35)`', hash: '0a2e4a067daeaab1' },
+  { name: '`${ISS}: снимок отката — перенос каталога, копия только запасной путь (a34f48da)`', hash: 'b5c0f34be5e3f180' },
+  { name: '`${ISS}: комментарии [Code] без вложенных фигурных скобок (a34f48da)`', hash: 'a14ab6978a641181' },
+  { name: '`${ISS}: тестовых хуков нет — /TEST*, #ifdef TestMode (8789381a, этап 6)`', hash: 'e7ef22f4b57fe68a' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-installer-iss.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

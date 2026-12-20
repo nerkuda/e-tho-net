@@ -76,6 +76,7 @@ import {
   toolText,
 } from './mcp-helpers.js';
 import { buildRestContext, closeRestContext } from './rest-helpers.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /** Читающий REST-аналог MCP-инструмента/действия. */
 interface RestReadAnalog {
@@ -856,3 +857,26 @@ describe('read-only не пишет: поведение (ошибка df2d971f)'
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'f6671cbde9d01191';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'read-only MCP-инструменты: явный список с REST-аналогами или исключениями', hash: '42b44d5010d0eaec' },
+  { name: 'read-only действия etn.ops: явный список с REST-аналогами или исключениями', hash: '97f3770bc0595275' },
+  { name: 'allowlist читающих POST — только POST-маршруты, зарегистрированные в REST', hash: '4a551846158ac19e' },
+  { name: 'read-only действия etn.ops не содержат пути записи (кроме условных и исключений)', hash: '4642cd2fe97e00b1' },
+  { name: 'диспетчер etn.ops классифицирует условно мутирующие вызовы по аргументам', hash: 'ce020a9f331b2c8b' },
+  { name: 'REST-паритет: GET не пишет, читающий POST /mentions/scan не несёт create_links', hash: 'b8148f88cc0ac843' },
+  { name: 'read-only MCP-инструменты не содержат пути записи', hash: '1fc28cc9ed0bd52e' },
+  { name: 'при обслуживании mentions_scan{create_links:true} блокируется, чтение проходит', hash: '0035ee1d9be25ed1' },
+  { name: 'при обслуживании export.subgraph с destination блокируется, без destination — чтение (7fe66e8e)', hash: '1dd33302bf897fbd' },
+  { name: 'shelves.list не создаёт полку — проверка отсутствия вставки', hash: 'fcbe1a0a7bee00fc' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-maintenance-parity.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);
