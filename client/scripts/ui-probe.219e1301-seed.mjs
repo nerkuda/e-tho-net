@@ -6,12 +6,16 @@
  *    облачку);
  *  • две дневниковые записи цели: базовая (выбирается авто-выбором как верхняя
  *    по периоду) и удаляемая (её сценарий удалит внешним DELETE, чтобы строка
- *    исчезла из таблицы и счётчик уменьшился).
+ *    исчезла из таблицы и счётчик уменьшился);
+ *  • запись со сменной целью `Сменная цель 219e1301`, изначально привязанная
+ *    только к HOME: сценарий REST-шагами добавит и снимет цель `{{targetId}}`;
+ *  • `todayIso` — сегодняшний полдень локального пояса стенда для записи,
+ *    созданной при одновременно открытых экране «Дневник» и вкладке.
  *
  * Идемпотентна: находит или создаёт цель, удаляет прежние записи-маркеры
- * `219e1301` у цели (включая следы прошлого прогона сценария, в т.ч. записи
- * с вторичной целью-целью) и создаёт две записи заново. Печатает JSON
- * `{ targetId, baseId, extraId }`.
+ * `219e1301` у цели и HOME (включая следы прошлого прогона сценария) и создаёт
+ * записи заново. Печатает JSON
+ * `{ targetId, baseId, extraId, shiftId, todayIso }`.
  */
 import path from 'node:path';
 
@@ -21,6 +25,8 @@ const BASE_TITLE = 'Базовая запись 219e1301';
 const BASE_BODY = 'Исходное тело базовой записи 219e1301';
 const EXTRA_TITLE = 'Удаляемая запись 219e1301';
 const EXTRA_BODY = 'Тело удаляемой записи 219e1301';
+const SHIFT_TITLE = 'Сменная цель 219e1301';
+const SHIFT_BODY = 'Тело записи со сменной целью 219e1301';
 
 function parseArgs(argv) {
   const opts = {};
@@ -133,14 +139,16 @@ async function main(argv) {
     });
   }
 
-  // Чистим прежние записи-маркеры цели (идемпотентность повторного прогона).
-  const existing = asList(
-    await rest(opts, 'GET', `/networks/${opts.networkId}/thoughts/${target.id}/comments`),
-  );
-  for (const comment of existing) {
-    if (comment.kind !== 'chronological') continue;
-    if (typeof comment.title !== 'string' || !comment.title.includes(MARKER)) continue;
-    await rest(opts, 'DELETE', `/networks/${opts.networkId}/comments/${comment.id}`);
+  // Чистим прежние записи-маркеры цели и HOME (идемпотентность повторного прогона).
+  for (const ownerId of [target.id, home.id]) {
+    const existing = asList(
+      await rest(opts, 'GET', `/networks/${opts.networkId}/thoughts/${ownerId}/comments`),
+    );
+    for (const comment of existing) {
+      if (comment.kind !== 'chronological') continue;
+      if (typeof comment.title !== 'string' || !comment.title.includes(MARKER)) continue;
+      await rest(opts, 'DELETE', `/networks/${opts.networkId}/comments/${comment.id}`);
+    }
   }
 
   const createRecord = (body) =>
@@ -162,9 +170,31 @@ async function main(argv) {
     valid_to: '2026-12-01T09:00:00.000Z',
     use_time: false,
   });
+  // Запись со сменной целью: висит только на HOME, сценарий добавит/снимет
+  // цель {{targetId}} через REST — вкладка цели увидит и приход строки, и уход.
+  const shift = await rest(opts, 'POST', `/networks/${opts.networkId}/comments`, {
+    kind: 'chronological',
+    title: SHIFT_TITLE,
+    body_md: SHIFT_BODY,
+    valid_from: '2026-12-17T08:00:00.000Z',
+    valid_to: '2026-12-17T08:00:00.000Z',
+    use_time: false,
+    targets: [{ owner_type: 'thought', owner_id: home.id }],
+  });
+  // Сегодняшний полдень в локальном поясе стенда: дефолтный отбор экрана
+  // «Дневник» ($today) покажет запись, созданную при одновременно открытых
+  // экране и вкладке редактора.
+  const now = new Date();
+  const todayIso = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0, 0).toISOString();
 
   process.stdout.write(
-    JSON.stringify({ targetId: target.id, baseId: base.id, extraId: extra.id }) + '\n',
+    JSON.stringify({
+      targetId: target.id,
+      baseId: base.id,
+      extraId: extra.id,
+      shiftId: shift.id,
+      todayIso,
+    }) + '\n',
   );
   return 0;
 }
