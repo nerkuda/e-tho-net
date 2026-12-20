@@ -101,9 +101,9 @@
  * линии и строки данных (кейса или записи реестра) краснит якорь скелета и
  * тексты `it`. Словари ожиданий проверяет чистая `dictionaryProblemsFor` с
  * инъекцией источников: ветки s29–s32 покрыты синтетическими фикстурами, а
- * реальные сценарии читает независимое `independentScenarioSources`, сверяемое
- * на равенство с общим чтением `SCENARIO_SOURCES` в `it` «словари ожиданий
- * сценариев двуязычны и без мёртвых ключей».
+ * реальные сценарии читает независимое `independentScenarioSources` — отпечаток
+ * этого чтения сверяется с отпечатком общего чтения `SCENARIO_SOURCES` в `it`
+ * «словари ожиданий сценариев двуязычны и без мёртвых ключей».
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  * Якорь самопроверки: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations` держат
@@ -125,6 +125,7 @@
  */
 
 import nodeAssert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -592,6 +593,23 @@ function independentScenarioSources(): ScenarioSource[] {
       file,
       scenario: JSON.parse(fs.readFileSync(path.join(SCRIPTS_ROOT, file), 'utf8')) as ScenarioJson,
     }));
+}
+
+/**
+ * Отпечаток чтения сценариев (имена файлов и содержимое): равенство
+ * независимого и общего чтения сверяется по отпечатку — дифф массивов из
+ * сотен сценариев на падении не строится, а подмена файла или источника
+ * видна сразу.
+ */
+function scenarioSourcesFingerprint(sources: readonly ScenarioSource[]): string {
+  const hash = createHash('sha256');
+  for (const { file, scenario } of sources) {
+    hash.update(file);
+    hash.update('\u0000');
+    hash.update(JSON.stringify(scenario));
+    hash.update('\u0000');
+  }
+  return hash.digest('hex');
 }
 
 /** Ключи подстановок `{{text:<ключ>}}` из строк шагов. */
@@ -1496,7 +1514,7 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   {
     name: 'словари ожиданий: независимое чтение и ассерт удерживаются',
     pattern:
-      /it\(\s*'словари ожиданий сценариев двуязычны и без мёртвых ключей',\s*\(\)\s*=>\s*\{\s*const sources = independentScenarioSources\(\);\s*assert\.deepEqual\(\s*sources,\s*SCENARIO_SOURCES,\s*'независимое чтение сценариев совпадает с общим',?\s*\);\s*const \{ problems \} = dictionaryProblemsFor\(sources\);\s*assert\.deepEqual\(\s*problems,\s*\[\],\s*`Словари ожиданий:\\n\$\{problems\.join\('\\n'\)\}`\s*,?\s*\);\s*\}\);/,
+      /it\(\s*'словари ожиданий сценариев двуязычны и без мёртвых ключей',\s*\(\)\s*=>\s*\{\s*const sources = independentScenarioSources\(\);\s*assert\.equal\(\s*scenarioSourcesFingerprint\(sources\),\s*scenarioSourcesFingerprint\(SCENARIO_SOURCES\),\s*'независимое чтение сценариев совпадает с общим',?\s*\);\s*const \{ problems \} = dictionaryProblemsFor\(sources\);\s*assert\.deepEqual\(\s*problems,\s*\[\],\s*`Словари ожиданий:\\n\$\{problems\.join\('\\n'\)\}`\s*,?\s*\);\s*\}\);/,
     reason: 'it реальной проверки словарей сценариев снят или его проверки изменены',
   },
   {
@@ -1630,7 +1648,11 @@ describe('guard: сценарии стенда не ищут интерфейс 
 
   it('словари ожиданий сценариев двуязычны и без мёртвых ключей', () => {
     const sources = independentScenarioSources();
-    assert.deepEqual(sources, SCENARIO_SOURCES, 'независимое чтение сценариев совпадает с общим');
+    assert.equal(
+      scenarioSourcesFingerprint(sources),
+      scenarioSourcesFingerprint(SCENARIO_SOURCES),
+      'независимое чтение сценариев совпадает с общим',
+    );
     const { problems } = dictionaryProblemsFor(sources);
     assert.deepEqual(problems, [], `Словари ожиданий:\n${problems.join('\n')}`);
   });
@@ -1695,13 +1717,13 @@ describe('guard: сценарии стенда не ищут интерфейс 
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '00291406e8d99ffd';
+const SELF_SOURCE_SKELETON_HASH = '1defdaf150326b0b';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным, позитивы и самопроверка не пусты', hash: '01b7fbcd8ec241ba' },
   { name: 'в зачищенных сценариях нет поиска UI-подписи кириллическим литералом', hash: '454e39c9d5fa0496' },
   { name: 'реестр зачищенных сценариев только растёт (0c5e4522)', hash: '4c2dd6ee54cd0f14' },
-  { name: 'словари ожиданий сценариев двуязычны и без мёртвых ключей', hash: '2d198e4ba927d95c' },
+  { name: 'словари ожиданий сценариев двуязычны и без мёртвых ключей', hash: 'f541336ad24b983b' },
   { name: 'словари ожиданий сценариев: вакуумный гейт', hash: '5b4fb2c043fa30cf' },
   { name: 'самопроверка логики сторожа', hash: 'c9217e9359c750bd' },
   { name: 'линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', hash: 'e2bd1ca42f46e233' },
