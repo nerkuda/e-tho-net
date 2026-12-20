@@ -215,6 +215,69 @@ describe(
       }
     });
 
+    it('comments: привязка 100-й цели проходит, 101-я — 422 VALIDATION_ERROR targets max 100 (54791704)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const thoughtIds: string[] = [];
+        for (let i = 0; i < 101; i += 1) thoughtIds.push(await createThought(ctx, `Цель ${i}`));
+        const created = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/comments`,
+          headers: authHeaders(ctx),
+          payload: {
+            kind: 'chronological',
+            body_md: 'Многоцелевая запись',
+            targets: thoughtIds.slice(0, 99).map((id) => ({ owner_type: 'thought', owner_id: id })),
+          },
+        });
+        assert.equal(created.statusCode, 201, created.body);
+        const comment = created.json().data as { id: string; version: number; targets: unknown[] };
+        assert.equal(comment.targets.length, 99);
+
+        // 100-я цель — успех, ответ и версия прежней формы.
+        const attached = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${comment.id}/targets`,
+          headers: authHeaders(ctx),
+          payload: { owner_type: 'thought', owner_id: thoughtIds[99] },
+        });
+        assert.equal(attached.statusCode, 200, attached.body);
+        const attachedData = attached.json().data as { version: number; targets: unknown[] };
+        assert.equal(attachedData.targets.length, 100);
+        assert.equal(attachedData.version, comment.version + 1);
+
+        // 101-я цель — 422 VALIDATION_ERROR с details field/max.
+        const overflow = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${comment.id}/targets`,
+          headers: authHeaders(ctx),
+          payload: { owner_type: 'thought', owner_id: thoughtIds[100] },
+        });
+        assert.equal(overflow.statusCode, 422, overflow.body);
+        const error = overflow.json().error as {
+          code: string;
+          details?: { field?: string; max?: number };
+        };
+        assert.equal(error.code, 'VALIDATION_ERROR');
+        assert.equal(error.details?.field, 'targets');
+        assert.equal(error.details?.max, 100);
+
+        // Набор и версия не изменились.
+        const read = await ctx.app.inject({
+          method: 'GET',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${comment.id}`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(read.statusCode, 200, read.body);
+        const after = read.json().data as { version: number; targets: Array<{ owner_id: string }> };
+        assert.equal(after.version, attachedData.version, 'версия не выросла');
+        assert.equal(after.targets.length, 100);
+        assert.ok(!after.targets.some((t) => t.owner_id === thoughtIds[100]));
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
     it('attachments: url/file validation, list, patch metadata', async () => {
       const ctx = await buildRestContext();
       try {

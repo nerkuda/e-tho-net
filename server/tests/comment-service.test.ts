@@ -1678,3 +1678,113 @@ describe(
     });
   },
 );
+
+describe(
+  'comment-service: лимит целей addCommentTarget (ошибка 54791704)',
+  nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
+  () => {
+    const USER = 'user-1';
+
+    function seedThoughts(ndb: NetworkDb, count: number): string[] {
+      const ids: string[] = [];
+      for (let i = 0; i < count; i += 1) ids.push(seedThought(ndb, `T${i}`));
+      return ids;
+    }
+
+    it('54791704: 100-я цель добавляется; 101-я — VALIDATION_ERROR targets max 100, набор и версия не меняются', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const ids = seedThoughts(ndb, 101);
+        const comment = createCommentWithTargets(
+          ndb,
+          ids.slice(0, 99).map((id) => ({ owner_type: 'thought' as const, owner_id: id })),
+          { kind: 'chronological', body_md: 'x' },
+          USER,
+        );
+        assert.equal(comment.targets.length, 99);
+        const hundred = addCommentTarget(ndb, comment.id, 'thought', ids[99]!, comment.version, USER);
+        assert.equal(hundred.targets.length, 100);
+        assert.equal(hundred.version, comment.version + 1);
+        const before = getComment(ndb, comment.id);
+        assert.throws(
+          () => addCommentTarget(ndb, comment.id, 'thought', ids[100]!, hundred.version, USER),
+          (e: unknown) =>
+            e instanceof EtnError &&
+            e.code === 'VALIDATION_ERROR' &&
+            (e.details as { field?: string }).field === 'targets' &&
+            (e.details as { max?: number }).max === 100,
+        );
+        const after = getComment(ndb, comment.id);
+        assert.equal(after?.version, before?.version, 'версия не выросла');
+        assert.deepEqual(after?.targets, before?.targets, 'набор целей не изменился');
+        assert.equal(after?.targets.length, 100);
+        const rows = ndb
+          .prepare('SELECT COUNT(*) AS c FROM comment_targets_v WHERE comment_id = ?')
+          .get(comment.id) as { c: number };
+        assert.equal(rows.c, 100, 'строк привязок по-прежнему 100');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('54791704: дубль существующей цели при полном наборе — DUPLICATE, а не лимит', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const ids = seedThoughts(ndb, 100);
+        const comment = createCommentWithTargets(
+          ndb,
+          ids.map((id) => ({ owner_type: 'thought' as const, owner_id: id })),
+          { kind: 'chronological', body_md: 'x' },
+          USER,
+        );
+        assert.equal(comment.targets.length, 100);
+        assert.throws(
+          () => addCommentTarget(ndb, comment.id, 'thought', ids[0]!, comment.version, USER),
+          (e: unknown) => e instanceof EtnError && e.code === 'DUPLICATE',
+        );
+        const after = getComment(ndb, comment.id);
+        assert.equal(after?.version, comment.version);
+        assert.equal(after?.targets.length, 100);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('54791704: рабочий слой — снятые в слое цели не считаются, лимит по живому набору слоя', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertLayerA(ndb);
+        const ids = seedThoughts(ndb, 102);
+        const comment = createCommentWithTargets(
+          ndb,
+          ids.slice(0, 100).map((id) => ({ owner_type: 'thought' as const, owner_id: id })),
+          { kind: 'chronological', body_md: 'x' },
+          USER,
+        );
+        ndb.useLayer(LAYER_A);
+        const removed = removeCommentTarget(ndb, comment.id, 'thought', ids[1]!, comment.version, USER);
+        assert.equal(removed.targets.length, 99);
+        const added = addCommentTarget(ndb, comment.id, 'thought', ids[100]!, removed.version, USER);
+        assert.equal(added.targets.length, 100);
+        assert.equal(added.version, removed.version + 1);
+        assert.throws(
+          () => addCommentTarget(ndb, comment.id, 'thought', ids[101]!, added.version, USER),
+          (e: unknown) =>
+            e instanceof EtnError &&
+            e.code === 'VALIDATION_ERROR' &&
+            (e.details as { field?: string }).field === 'targets' &&
+            (e.details as { max?: number }).max === 100,
+        );
+        const after = getComment(ndb, comment.id);
+        assert.equal(after?.version, added.version);
+        assert.equal(after?.targets.length, 100);
+        ndb.useLayer(BASE_LAYER_ID);
+        const base = getComment(ndb, comment.id);
+        assert.equal(base?.version, comment.version, 'основа не затронута');
+        assert.equal(base?.targets.length, 100, 'привязки основы целы');
+      } finally {
+        ndb.close();
+      }
+    });
+  },
+);
