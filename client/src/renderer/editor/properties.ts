@@ -1247,25 +1247,31 @@ function buildPropertiesTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HT
     outsideReload?.();
     outsideRefreshCount?.();
   };
-  // Раскладка пары (приёмка 0.8.1): сплиттер и фиксированные высоты действуют
-  // только когда ОБЕ группы развёрнуты; свёрнутая группа схлопывается до
-  // заголовка, единственная развёрнутая растягивается на всю вкладку,
-  // сплиттер над свёрнутой группой инертен (тела нет — bodyOf → null).
+  // Раскладка пары (приёмка 0.8.1, ошибка 763b1eb8): сплиттер и фиксированные
+  // высоты действуют, только когда ОБЕ группы развёрнуты; свёрнутая группа
+  // схлопывается до заголовка, единственная развёрнутая растягивается на всю
+  // вкладку, а полоса скрывается (`hidden` — вне наведения и Tab) и бездействует
+  // для мыши/клавиатуры/программного пути: тело для драга есть только при двух
+  // телах (образец — зоны «Основного», ошибка a869edd7).
   const bodyOf = (group: HTMLElement): HTMLElement | null =>
     group.querySelector(':scope > .group-body') as HTMLElement | null;
+  const splitter = rowSplitter(
+    () => {
+      const typeBody = bodyOf(typeGroup);
+      return typeBody !== null && bodyOf(outsideGroup) !== null ? typeBody : null;
+    },
+    { min: 50, persistKey: 'properties.type' },
+  );
   const relayout = (): void => {
     const both = bodyOf(typeGroup) !== null && bodyOf(outsideGroup) !== null;
     applyTabGroupClamp(typeGroup, 'properties.type', both);
     applyTabGroupClamp(outsideGroup, 'properties.outside', both);
+    splitter.hidden = !both;
   };
   typeGroup.addEventListener('etn:toggled', () => relayout());
   outsideGroup.addEventListener('etn:toggled', () => relayout());
   relayout();
-  box.append(
-    typeGroup,
-    rowSplitter(() => bodyOf(typeGroup), { min: 50, persistKey: 'properties.type' }),
-    outsideGroup,
-  );
+  box.append(typeGroup, splitter, outsideGroup);
   return box;
 }
 
