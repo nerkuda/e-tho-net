@@ -1595,6 +1595,21 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       color.picker.addEventListener('change', () => commitCanvas(controlsCanvasSetting()));
       color.hex?.addEventListener('change', () => commitCanvas(controlsCanvasSetting()));
     }
+    // Кнопка «Сбросить» угла наклона секторов (задача 683e2468): стоит в одной
+    // строке с ползунком (раскладка `.input-with-btn`, новых CSS-классов нет),
+    // возвращает угол в 0° тем же путём, что и ручное изменение — `commitCanvas`.
+    // Доступное имя совпадает с подсказкой (прецедент — кнопка очистки
+    // `lib/ui/field.ts`); фасад `uiButton` опции ariaLabel не имеет и не
+    // расширяется.
+    const angleResetButton = uiButton({
+      label: t('settings.canvasBackground.angleReset'),
+      title: t('settings.canvasBackground.angleResetTitle'),
+      role: 'secondary',
+      size: 's',
+      onClick: () => resetCanvasAngle(),
+    });
+    angleResetButton.setAttribute('aria-label', t('settings.canvasBackground.angleResetTitle'));
+
     const angleSlider = uiSlider({
       min: CANVAS_BACKGROUND_ANGLE_MIN,
       max: CANVAS_BACKGROUND_ANGLE_MAX,
@@ -1602,9 +1617,18 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       value: displayedCanvas.angle,
       ariaLabel: t('settings.canvasBackground.angle'),
       formatValue: (value) => `${value}°`,
-      onInput: () => syncCanvasPreview(),
-      onChange: () => commitCanvas(controlsCanvasSetting()),
+      onInput: () => {
+        syncCanvasPreview();
+        syncAngleResetState();
+      },
+      onChange: () => {
+        syncAngleResetState();
+        commitCanvas(controlsCanvasSetting());
+      },
     });
+    // Доступность «Сбросить» по показанному углу: при 0° сбрасывать нечего.
+    // `uiSlider.setValue` событий не порождает — пересчёт явный.
+    syncAngleResetState();
     const colorPreview = div('settings-canvas-color-preview');
     colorPreview.setAttribute('role', 'img');
     colorPreview.setAttribute('aria-label', t('settings.canvasBackground.previewAlt'));
@@ -1621,6 +1645,28 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
 
     function syncCanvasPreview(): void {
       colorPreview.style.background = canvasBackgroundCss(controlsCanvasSetting());
+    }
+
+    /** Доступность «Сбросить»: при показанном угле 0° сбрасывать нечего. */
+    function syncAngleResetState(): void {
+      angleResetButton.disabled = angleSlider.value() === 0;
+    }
+
+    /**
+     * Сброс угла наклона секторов в 0°: первой строкой — проверка «угол уже
+     * 0°» (DOM-шим не проверяет `disabled` при программном `click()`, а
+     * реальная кнопка с `disabled` кликов не получает). Дальше — тот же путь,
+     * что у ручного изменения ползунка: `commitCanvas` (оптимистичное
+     * применение, запись PUT, снимок и откат). Фокус с кнопки переносится на
+     * ползунок: кнопка становится `disabled` и иначе потеряла бы фокус.
+     */
+    function resetCanvasAngle(): void {
+      if (angleSlider.value() === 0) return;
+      const hadFocus = document.activeElement === angleResetButton;
+      angleSlider.setValue(0);
+      syncAngleResetState();
+      commitCanvas(controlsCanvasSetting());
+      if (hadFocus) angleSlider.root.focus();
     }
 
     // «Фоновая картинка карты» (0.16.1, задача 80324150, элемент edc921ab):
@@ -1651,12 +1697,17 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       class: 'settings-canvas-image-field',
     });
 
+    // Строка угла — раскладка «ползунок + кнопка» `.input-with-btn`: ползунок
+    // сохраняет свою ширину (`.ui-slider`), кнопка «Сбросить» стоит справа.
+    const angleRow = div('input-with-btn');
+    angleRow.append(angleSlider.root, angleResetButton);
+
     const colorBlock = div('settings-canvas-color');
     colorBlock.append(
       fieldRow({ label: t('settings.canvasBackground.top'), control: topColor.root }),
       fieldRow({ label: t('settings.canvasBackground.middle'), control: middleColor.root }),
       fieldRow({ label: t('settings.canvasBackground.bottom'), control: bottomColor.root }),
-      fieldRow({ label: t('settings.canvasBackground.angle'), control: angleSlider.root }),
+      fieldRow({ label: t('settings.canvasBackground.angle'), control: angleRow }),
       colorPreview,
     );
 

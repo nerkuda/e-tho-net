@@ -1781,6 +1781,9 @@ export const ru = {
   'settings.canvasBackground.middle': 'Средний сектор',
   'settings.canvasBackground.bottom': 'Нижний сектор',
   'settings.canvasBackground.angle': 'Угол наклона секторов',
+  /** Кнопка сброса угла наклона секторов (задача 683e2468, 0.17.3). */
+  'settings.canvasBackground.angleReset': 'Сбросить',
+  'settings.canvasBackground.angleResetTitle': 'Сбросить угол наклона секторов',
   'settings.canvasBackground.previewAlt': 'Предпросмотр фона карты',
   'settings.wallpaper': 'Фоновая картинка карты',
   'settings.wallpaperUpload': 'Загрузить…',

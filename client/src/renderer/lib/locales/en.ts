@@ -1758,6 +1758,9 @@ export const en = {
   'settings.canvasBackground.middle': 'Middle sector',
   'settings.canvasBackground.bottom': 'Bottom sector',
   'settings.canvasBackground.angle': 'Sector tilt angle',
+  /** Кнопка сброса угла наклона секторов (задача 683e2468, 0.17.3). */
+  'settings.canvasBackground.angleReset': 'Reset',
+  'settings.canvasBackground.angleResetTitle': 'Reset sector tilt angle',
   'settings.canvasBackground.previewAlt': 'Map background preview',
   'settings.wallpaper': 'Map background image',
   'settings.wallpaperUpload': 'Upload…',

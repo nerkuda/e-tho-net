@@ -1025,6 +1025,9 @@ export const zh = {
   'settings.canvasBackground.middle': '中部扇区',
   'settings.canvasBackground.bottom': '底部扇区',
   'settings.canvasBackground.angle': '扇区倾斜角度',
+  /** Кнопка сброса угла наклона секторов (задача 683e2468, 0.17.3). */
+  'settings.canvasBackground.angleReset': '重置',
+  'settings.canvasBackground.angleResetTitle': '重置扇区倾斜角度',
   'settings.canvasBackground.previewAlt': '地图背景预览',
   'settings.wallpaper': '地图背景图片',
   'settings.wallpaperUpload': '上传…',
