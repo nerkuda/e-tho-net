@@ -42,10 +42,13 @@
  *     (`export-service.ts`) остаётся зелёным.
  */
 
+import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 /** Одно найденное нарушение. */
 export interface GuardViolation {
@@ -427,4 +430,89 @@ export function selfSourceSkeletonViolations(source: string, expectedHash: strin
   return actual === expectedHash
     ? []
     : [`скелет сторожа разошёлся с якорем: ожидалось ${expectedHash}, получено ${actual}`];
+}
+
+/**
+ * Общий механизм якорного блока `self-source-anchors` для всех сторожей:
+ * регистрирует два взаимных якорных `it` («прямой» и «взаимный»). Вызывается
+ * из файла сторожа сразу после блока объявлений:
+ * `selfSourceAnchorSuite(import.meta.url, 'guard-foo.test.ts',
+ * SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS)`.
+ * `expectedFile` — имя файла сторожа (identity: читается именно он); размер
+ * чтения сверяется с `fs.statSync`; скелет и тексты `it` проверяются теми же
+ * функциями и фикстурами, что в полном варианте блока. Файл без
+ * верхнеуровневых `it(...)` (например, только `test(...)`) имеет законно
+ * пустую линию якорей — его тела `test(...)` держит скелет.
+ */
+export function selfSourceAnchorSuite(
+  selfUrl: string,
+  expectedFile: string,
+  skeleton: string,
+  anchors: readonly SelfSourceAnchor[],
+): void {
+  const selfFile = fileURLToPath(selfUrl);
+  const readSelf = (): string => fs.readFileSync(selfFile, 'utf8');
+  const anchorsViolations = (source: string): string[] =>
+    anchors.length === 0 && collectSelfSourceItAnchors(source).length === 0
+      ? []
+      : selfSourceAnchorsViolations(source, anchors);
+  describe('якорь самопроверки: тексты it не сокращены', () => {
+    it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+      const source = readSelf();
+      assert.equal(
+        fs.statSync(selfFile).size,
+        Buffer.byteLength(source, 'utf8'),
+        'чтение сторожа не совпадает с реальным размером файла',
+      );
+      assert.equal(
+        path.basename(selfFile),
+        expectedFile,
+        'SELF_FILE указывает не на сам файл сторожа',
+      );
+      const skeletonFound = selfSourceSkeletonViolations(source, skeleton);
+      assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+      assert.equal(
+        selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+        1,
+        'фикстура скелета: несовпавший якорь — красный',
+      );
+      assert.equal(
+        selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+        0,
+        'фикстура скелета: совпавший якорь — чисто',
+      );
+      const found = anchorsViolations(source);
+      assert.deepEqual(found, [], found.join('\n'));
+      const probe = 'it("x", () => { assert.ok(true); })';
+      assert.equal(
+        selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }])
+          .length,
+        0,
+        'фикстура якоря: совпадающий текст — чисто',
+      );
+      assert.equal(
+        selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+        1,
+        'фикстура якоря: изменённый текст — красный',
+      );
+    });
+
+    it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+      const source = readSelf();
+      assert.equal(
+        fs.statSync(selfFile).size,
+        Buffer.byteLength(source, 'utf8'),
+        'чтение сторожа не совпадает с реальным размером файла',
+      );
+      assert.equal(
+        path.basename(selfFile),
+        expectedFile,
+        'SELF_FILE указывает не на сам файл сторожа',
+      );
+      const skeletonFound = selfSourceSkeletonViolations(source, skeleton);
+      assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+      const found = anchorsViolations(source);
+      assert.deepEqual(found, [], found.join('\n'));
+    });
+  });
 }
