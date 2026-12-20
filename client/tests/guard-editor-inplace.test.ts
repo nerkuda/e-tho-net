@@ -39,7 +39,7 @@
  * Каждый кейс — ровно одна проверка; имена кейсов сверяются с линией
  * `SELF_CHECK_BASELINE` двусторонне (`caseLineViolations`). Пустой `run()`
  * ловит счётчик проверок `assertionCountViolations` и его фикстурные кейсы;
- * сам счётчик и вызовы в цикле самопроверки — позитивами-мета
+ * сам счётчик, вызовы в цикле самопроверки и якорные `it` — позитивами-мета
  * `GUARD_POSITIVE_CHECKS` по собственному тексту файла; линии включения по
  * данным (`VALUE_UPDATER_SITES`, `UPDATER_CASES`,
  * `PROPERTIES_REBUILD_WHITELIST`, `SELF_CHECK_CASES`, `SELF_CHECK_BASELINE`)
@@ -959,65 +959,188 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
     run: () => assert.deepEqual(headerPathViolations(HEADER_CLEAN_FIXTURE), []),
   },
   {
+    name: 'headerPathViolations: render() не найдена — красный',
+    run: () =>
+      assert.deepEqual(
+        headerPathViolations(
+          'function renderRetarget(ctx) { if (!retargetHeader(ctx)) replaceHeader(ctx); }',
+        ),
+        ['editor.ts: render() не найдена или не разобрана'],
+      ),
+  },
+  {
     name: 'headerPathViolations: безусловный patchHeader в render — красный',
     run: () =>
-      assert.notDeepEqual(
+      assert.deepEqual(
         headerPathViolations(
           HEADER_CLEAN_FIXTURE.replace(
             'if (!retargetHeader(ctx)) patchHeader(ctx);',
             'patchHeader(ctx);',
           ),
         ),
-        [],
+        [
+          'render(): путь той же сущности не идёт через retargetHeader с запасным patchHeader',
+          'render(): на пути той же сущности не вызывается retargetHeader',
+          'render(): patchHeader вызван безусловно или вне запасного пути',
+        ],
       ),
   },
   {
     name: 'headerPathViolations: replaceHeader в ветке той же сущности — красный',
     run: () =>
-      assert.notDeepEqual(
+      assert.deepEqual(
         headerPathViolations(
           HEADER_CLEAN_FIXTURE.replace(
             'if (!retargetHeader(ctx)) patchHeader(ctx);',
             'replaceHeader(ctx);',
           ),
         ),
-        [],
+        [
+          'render(): путь той же сущности не идёт через retargetHeader с запасным patchHeader',
+          'render(): ветка той же сущности зовёт replaceHeader в обход retargetHeader',
+          'render(): на пути той же сущности не вызывается retargetHeader',
+        ],
       ),
   },
   {
     name: 'headerPathViolations: безусловный replaceHeader в renderRetarget — красный',
     run: () =>
-      assert.notDeepEqual(
+      assert.deepEqual(
         headerPathViolations(
           HEADER_CLEAN_FIXTURE.replace(
             'if (!retargetHeader(ctx)) replaceHeader(ctx);',
             'replaceHeader(ctx);',
           ),
         ),
-        [],
+        [
+          'renderRetarget(): шапка не идёт через retargetHeader с запасным replaceHeader',
+          'renderRetarget(): replaceHeader вызван безусловно или вне запасного пути',
+        ],
       ),
   },
   {
     name: 'headerPathViolations: ветка той же сущности не найдена — красный',
     run: () =>
-      assert.notDeepEqual(
+      assert.deepEqual(
         headerPathViolations(
           'function render() { return; }\nfunction renderRetarget(ctx) { if (!retargetHeader(ctx)) replaceHeader(ctx); }',
         ),
-        [],
+        ['render(): ветка обновления той же открытой сущности не найдена'],
+      ),
+  },
+  {
+    name: 'headerPathViolations: ветка той же сущности без тела — красный',
+    run: () =>
+      assert.deepEqual(
+        headerPathViolations(
+          'function render() { if (sameOwner && ctxLoaded(prevCtx) && ctxLoaded(ctx)) return; }\nfunction renderRetarget(ctx) { if (!retargetHeader(ctx)) replaceHeader(ctx); }',
+        ),
+        ['render(): ветка обновления той же открытой сущности без тела'],
+      ),
+  },
+  {
+    name: 'headerPathViolations: путь без запасного patchHeader — красный',
+    run: () =>
+      assert.deepEqual(
+        headerPathViolations(
+          HEADER_CLEAN_FIXTURE.replace(
+            'if (!retargetHeader(ctx)) patchHeader(ctx);',
+            'if (retargetHeader(ctx)) return;',
+          ),
+        ),
+        ['render(): путь той же сущности не идёт через retargetHeader с запасным patchHeader'],
       ),
   },
   {
     name: 'headerPathViolations: retargetHeader не вызывается в render — красный',
     run: () =>
-      assert.notDeepEqual(
+      assert.deepEqual(
         headerPathViolations(
           HEADER_CLEAN_FIXTURE.replace(
             'if (!retargetHeader(ctx)) patchHeader(ctx);',
             'if (other(ctx)) patchHeader(ctx);',
           ),
         ),
-        [],
+        [
+          'render(): путь той же сущности не идёт через retargetHeader с запасным patchHeader',
+          'render(): на пути той же сущности не вызывается retargetHeader',
+          'render(): patchHeader вызван безусловно или вне запасного пути',
+        ],
+      ),
+  },
+  {
+    name: 'headerPathViolations: лишний replaceHeader в ветке той же сущности — красный',
+    run: () =>
+      assert.deepEqual(
+        headerPathViolations(
+          HEADER_CLEAN_FIXTURE.replace(
+            'if (!retargetHeader(ctx)) patchHeader(ctx);',
+            'if (!retargetHeader(ctx)) patchHeader(ctx);\n    replaceHeader(ctx);',
+          ),
+        ),
+        ['render(): ветка той же сущности зовёт replaceHeader в обход retargetHeader'],
+      ),
+  },
+  {
+    name: 'headerPathViolations: лишний patchHeader в render — красный',
+    run: () =>
+      assert.deepEqual(
+        headerPathViolations(
+          HEADER_CLEAN_FIXTURE.replace(
+            'if (!retargetHeader(ctx)) patchHeader(ctx);',
+            'if (!retargetHeader(ctx)) patchHeader(ctx);\n    patchHeader(ctx);',
+          ),
+        ),
+        ['render(): patchHeader вызван безусловно или вне запасного пути'],
+      ),
+  },
+  {
+    name: 'headerPathViolations: renderRetarget() не найдена — красный',
+    run: () =>
+      assert.deepEqual(
+        headerPathViolations(
+          'function render() { if (sameOwner && ctxLoaded(prevCtx) && ctxLoaded(ctx)) { if (!retargetHeader(ctx)) patchHeader(ctx); return; } }',
+        ),
+        ['editor.ts: renderRetarget() не найдена или не разобрана'],
+      ),
+  },
+  {
+    name: 'headerPathViolations: renderRetarget без запасного replaceHeader — красный',
+    run: () =>
+      assert.deepEqual(
+        headerPathViolations(
+          HEADER_CLEAN_FIXTURE.replace(
+            'if (!retargetHeader(ctx)) replaceHeader(ctx);',
+            'if (!retargetHeader(ctx)) other(ctx);',
+          ),
+        ),
+        ['renderRetarget(): шапка не идёт через retargetHeader с запасным replaceHeader'],
+      ),
+  },
+  {
+    name: 'headerPathViolations: patchHeader в renderRetarget — красный',
+    run: () =>
+      assert.deepEqual(
+        headerPathViolations(
+          HEADER_CLEAN_FIXTURE.replace(
+            'if (!retargetHeader(ctx)) replaceHeader(ctx);',
+            'if (!retargetHeader(ctx)) replaceHeader(ctx);\n  patchHeader(ctx);',
+          ),
+        ),
+        ['renderRetarget(): patchHeader не место на пути перецеливания шапки'],
+      ),
+  },
+  {
+    name: 'headerPathViolations: лишний replaceHeader в renderRetarget — красный',
+    run: () =>
+      assert.deepEqual(
+        headerPathViolations(
+          HEADER_CLEAN_FIXTURE.replace(
+            'if (!retargetHeader(ctx)) replaceHeader(ctx);',
+            'if (!retargetHeader(ctx)) replaceHeader(ctx);\n  replaceHeader(ctx);',
+          ),
+        ),
+        ['renderRetarget(): replaceHeader вызван безусловно или вне запасного пути'],
       ),
   },
   {
@@ -1035,75 +1158,138 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
   {
     name: 'rebuildViolations: пересборка вне белого списка — красный',
     run: () =>
-      assert.ok(
-        rebuildViolations(
-          REBUILD_FIXTURE,
-          new Map([['outer.fill', 'слот строки']]),
-        ).some((violation) => violation.includes('outer.update')),
-      ),
+      assert.deepEqual(rebuildViolations(REBUILD_FIXTURE, new Map([['outer.fill', 'слот строки']])), [
+        'properties.ts:8: пересборка вне белого списка адресов (outer.update)',
+      ]),
   },
   {
     name: 'rebuildViolations: мёртвая запись белого списка — красный',
     run: () => {
       const whitelist = new Map(REBUILD_WHITELIST_FIXTURE);
       whitelist.set('outer.missing', 'лишняя запись');
-      assert.equal(rebuildViolations(REBUILD_FIXTURE, whitelist).length, 1);
+      assert.deepEqual(rebuildViolations(REBUILD_FIXTURE, whitelist), [
+        'properties.ts: запись белого списка outer.missing не соответствует ни одной пересборке',
+      ]);
     },
   },
   {
     name: 'rebuildViolations: пустой белый список — красный',
-    run: () => assert.equal(rebuildViolations(REBUILD_FIXTURE, new Map()).length, 2),
+    run: () =>
+      assert.deepEqual(rebuildViolations(REBUILD_FIXTURE, new Map()), [
+        'properties.ts:4: пересборка вне белого списка адресов (outer.fill)',
+        'properties.ts:8: пересборка вне белого списка адресов (outer.update)',
+      ]),
   },
   {
     name: 'typedUpdateViolations: чистый update — чисто',
     run: () => assert.deepEqual(typedUpdateViolations(TYPED_UPDATE_CLEAN), []),
   },
   {
+    name: 'typedUpdateViolations: update не найден — красный',
+    run: () =>
+      assert.deepEqual(typedUpdateViolations('function buildTypePropertiesBody() { return {}; }'), [
+        'properties.ts: rowSpec.update не найден или не разобран',
+      ]),
+  },
+  {
     name: 'typedUpdateViolations: sameShape без deepEqual определения — красный',
     run: () =>
-      assert.ok(
+      assert.deepEqual(
         typedUpdateViolations(
           TYPED_UPDATE_CLEAN.replace(
             'deepEqual(state.definition, row.definition)',
             'true',
           ),
-        ).some((violation) => violation.includes('sameShape')),
+        ),
+        [
+          'rowSpec.update: форма строки не проверяется по владельцу/нечитаемости/определению (sameShape)',
+        ],
+      ),
+  },
+  {
+    name: 'typedUpdateViolations: пересборка без смены формы (!sameShape) — красный',
+    run: () =>
+      assert.deepEqual(
+        typedUpdateViolations(
+          TYPED_UPDATE_CLEAN.replace(
+            '      if (!sameShape) {\n        fillRow(tr, row.definition, row.value, row.unreadable);\n        return;\n      }',
+            '      if (!sameShape) {\n        return;\n      }',
+          ),
+        ),
+        ['rowSpec.update: пересборка строки не привязана к смене формы (!sameShape)'],
+      ),
+  },
+  {
+    name: 'typedUpdateViolations: без возврата при unreadable — красный',
+    run: () =>
+      assert.deepEqual(
+        typedUpdateViolations(TYPED_UPDATE_CLEAN.replace('      if (row.unreadable) return;\n', '')),
+        ['rowSpec.update: пометка «не удалось прочитать» не сохраняет строку'],
+      ),
+  },
+  {
+    name: 'typedUpdateViolations: без точечной замены ячейки значения — красный',
+    run: () =>
+      assert.deepEqual(
+        typedUpdateViolations(
+          TYPED_UPDATE_CLEAN.replace(
+            '        tr.replaceChild(replacement, valueCell);',
+            '        tr.append(replacement);',
+          ),
+        ),
+        ['rowSpec.update: нет точечной замены только ячейки значения'],
       ),
   },
   {
     name: 'typedUpdateViolations: fillRow вне смены формы — красный',
     run: () =>
-      assert.ok(
+      assert.deepEqual(
         typedUpdateViolations(
           TYPED_UPDATE_CLEAN.replace(
             '      if (row.unreadable) return;',
             '      fillRow(tr, row.definition, row.value, row.unreadable);\n      if (row.unreadable) return;',
           ),
-        ).some((violation) => violation.includes('fillRow')),
+        ),
+        ['rowSpec.update: fillRow вызывается вне смены формы — строка пересобирается'],
       ),
   },
   {
     name: 'typedUpdateViolations: replaceChildren в обновлении строки — красный',
     run: () =>
-      assert.ok(
+      assert.deepEqual(
         typedUpdateViolations(
           TYPED_UPDATE_CLEAN.replace(
             '      const valueCell = state.valueCell;',
             '      const valueCell = state.valueCell;\n      tr.replaceChildren();',
           ),
-        ).some((violation) => violation.includes('replaceChildren')),
+        ),
+        ['rowSpec.update: replaceChildren в обновлении строки'],
+      ),
+  },
+  {
+    name: 'typedUpdateViolations: лишняя замена узла — красный',
+    run: () =>
+      assert.deepEqual(
+        typedUpdateViolations(
+          TYPED_UPDATE_CLEAN.replace(
+            '      const valueCell = state.valueCell;',
+            '      const valueCell = state.valueCell;\n      tr.replaceChild(extra, valueCell);',
+          ),
+        ),
+        ['rowSpec.update: лишняя замена узла в обновлении строки'],
       ),
   },
   {
     name: 'typedUpdateViolations: без updateEditorCellValue — красный',
     run: () =>
-      assert.ok(
+      assert.deepEqual(
         typedUpdateViolations(
           TYPED_UPDATE_CLEAN.replace(
             'updateEditorCellValue(valueCell, row.definition, row.value)',
             'false',
           ),
-        ).some((violation) => violation.includes('updateEditorCellValue')),
+        ),
+        ['rowSpec.update: updateEditorCellValue не вызывается — точечного апдейта нет'],
       ),
   },
   {
@@ -1111,39 +1297,104 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
     run: () => assert.deepEqual(outsideUpdateViolations(OUTSIDE_UPDATE_CLEAN), []),
   },
   {
+    name: 'outsideUpdateViolations: update не найден — красный',
+    run: () =>
+      assert.deepEqual(outsideUpdateViolations('function outsideRowSpec() { return {}; }'), [
+        'properties.ts: outsideRowSpec.update не найден или не разобран',
+      ]),
+  },
+  {
+    name: 'outsideUpdateViolations: пересборка без привязки к владельцу/pending — красный',
+    run: () =>
+      assert.deepEqual(
+        outsideUpdateViolations(OUTSIDE_UPDATE_CLEAN.replace('state.ownerId !== row.ownerId ||', '')),
+        [
+          'outsideRowSpec.update: пересборка строки не привязана к владельцу/pending/читаемости',
+          'outsideRowSpec.update: fill вызывается вне смены формы/владельца — строка пересобирается',
+        ],
+      ),
+  },
+  {
     name: 'outsideUpdateViolations: без проверки deepEqual определения — красный',
     run: () =>
-      assert.ok(
+      assert.deepEqual(
         outsideUpdateViolations(
           OUTSIDE_UPDATE_CLEAN.replace(
             '!deepEqual(state.definition, definition)',
             'false',
           ),
-        ).some((violation) => violation.includes('deepEqual')),
+        ),
+        [
+          'outsideRowSpec.update: пересборка строки не привязана к смене определения (!deepEqual)',
+          'outsideRowSpec.update: fill вызывается вне смены формы/владельца — строка пересобирается',
+        ],
+      ),
+  },
+  {
+    name: 'outsideUpdateViolations: без updateEditorCellValue — красный',
+    run: () =>
+      assert.deepEqual(
+        outsideUpdateViolations(
+          OUTSIDE_UPDATE_CLEAN.replace(
+            'updateEditorCellValue(valueCell, definition, current)',
+            'false',
+          ),
+        ),
+        ['outsideRowSpec.update: updateEditorCellValue не вызывается — точечного апдейта нет'],
+      ),
+  },
+  {
+    name: 'outsideUpdateViolations: без точечной замены ячейки значения — красный',
+    run: () =>
+      assert.deepEqual(
+        outsideUpdateViolations(
+          OUTSIDE_UPDATE_CLEAN.replace(
+            'tr.replaceChild(replacement, valueCell)',
+            'tr.append(replacement)',
+          ),
+        ),
+        ['outsideRowSpec.update: нет точечной замены только ячейки значения'],
       ),
   },
   {
     name: 'outsideUpdateViolations: fill вне смены формы — красный',
     run: () =>
-      assert.ok(
+      assert.deepEqual(
         outsideUpdateViolations(
           OUTSIDE_UPDATE_CLEAN.replace(
             '      const valueCell = state.valueCell;',
             '      fill(tr, row.value, row.pending, row.ownerId);\n      const valueCell = state.valueCell;',
           ),
-        ).some((violation) => violation.includes('fill')),
+        ),
+        [
+          'outsideRowSpec.update: fill вызывается вне смены формы/владельца — строка пересобирается',
+        ],
       ),
   },
   {
     name: 'outsideUpdateViolations: replaceChildren в обновлении строки — красный',
     run: () =>
-      assert.ok(
+      assert.deepEqual(
         outsideUpdateViolations(
           OUTSIDE_UPDATE_CLEAN.replace(
             '      const valueCell = state.valueCell;',
             '      const valueCell = state.valueCell;\n      tr.replaceChildren();',
           ),
-        ).some((violation) => violation.includes('replaceChildren')),
+        ),
+        ['outsideRowSpec.update: replaceChildren в обновлении строки'],
+      ),
+  },
+  {
+    name: 'outsideUpdateViolations: лишняя замена узла — красный',
+    run: () =>
+      assert.deepEqual(
+        outsideUpdateViolations(
+          OUTSIDE_UPDATE_CLEAN.replace(
+            '      const valueCell = state.valueCell;',
+            '      const valueCell = state.valueCell;\n      tr.replaceChild(other, valueCell);',
+          ),
+        ),
+        ['outsideRowSpec.update: лишняя замена узла в обновлении строки'],
       ),
   },
   {
@@ -1155,45 +1406,92 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
       ),
   },
   {
+    name: 'clearableHookViolations: wrapClearable не найдена — красный',
+    run: () =>
+      assert.deepEqual(
+        clearableHookViolations(
+          CLEARABLE_FIELD_CLEAN.replace('export function wrapClearable(', 'export function wrapOther('),
+          CLEARABLE_VALUE_EDITOR_CLEAN,
+        ),
+        ['field.ts: wrapClearable не найдена или не разобрана'],
+      ),
+  },
+  {
     name: 'clearableHookViolations: перехват value снят — красный',
     run: () =>
-      assert.ok(
+      assert.deepEqual(
         clearableHookViolations(
           CLEARABLE_FIELD_CLEAN.replace('  watchValueAssignment(input, sync);\n', ''),
           CLEARABLE_VALUE_EDITOR_CLEAN,
-        ).some((violation) => violation.includes('watchValueAssignment')),
+        ),
+        [
+          'field.ts: wrapClearable не вызывает watchValueAssignment(input, sync) — программная установка значения не синхронизирует «✕»',
+        ],
+      ),
+  },
+  {
+    name: 'clearableHookViolations: watchValueAssignment не найдена — красный',
+    run: () =>
+      assert.deepEqual(
+        clearableHookViolations(
+          CLEARABLE_FIELD_CLEAN.replace(
+            'function watchValueAssignment(input, onSet) {',
+            'function watchOther(input, onSet) {',
+          ),
+          CLEARABLE_VALUE_EDITOR_CLEAN,
+        ),
+        ['field.ts: watchValueAssignment не найдена или не разобрана'],
       ),
   },
   {
     name: 'clearableHookViolations: watchValueAssignment не переопределяет value — красный',
     run: () =>
-      assert.ok(
+      assert.deepEqual(
         clearableHookViolations(
           CLEARABLE_FIELD_CLEAN.split("Object.defineProperty(input, 'value'").join(
             "Object.assign(input, 'value'",
           ),
           CLEARABLE_VALUE_EDITOR_CLEAN,
-        ).some((violation) => violation.includes('не переопределяет')),
+        ),
+        ['field.ts: watchValueAssignment не переопределяет свойство value'],
+      ),
+  },
+  {
+    name: 'clearableHookViolations: onSet не зовётся в обеих формах — красный',
+    run: () =>
+      assert.deepEqual(
+        clearableHookViolations(
+          CLEARABLE_FIELD_CLEAN.replace(
+            '    set(next) { onSet(); },\n  });\n}\n',
+            '    set(next) {},\n  });\n}\n',
+          ),
+          CLEARABLE_VALUE_EDITOR_CLEAN,
+        ),
+        [
+          'field.ts: перехват value не зовёт onSet в обеих формах (аксессор прототипа и поле данных)',
+        ],
       ),
   },
   {
     name: 'clearableHookViolations: syncClearable вернулся в field.ts — красный',
     run: () =>
-      assert.ok(
+      assert.deepEqual(
         clearableHookViolations(
           `${CLEARABLE_FIELD_CLEAN}\nexport function syncClearable(wrap) {}\n`,
           CLEARABLE_VALUE_EDITOR_CLEAN,
-        ).some((violation) => violation.includes('field.ts: вернулся')),
+        ),
+        ['field.ts: вернулся ручной синхронизатор syncClearable'],
       ),
   },
   {
     name: 'clearableHookViolations: syncClearable вернулся в value-editor.ts — красный',
     run: () =>
-      assert.ok(
+      assert.deepEqual(
         clearableHookViolations(
           CLEARABLE_FIELD_CLEAN,
           "import { syncClearable } from '../lib/ui/field.js';\n",
-        ).some((violation) => violation.includes('value-editor.ts: вернулся')),
+        ),
+        ['value-editor.ts: вернулся ручной вызов syncClearable'],
       ),
   },
   {
@@ -1251,11 +1549,17 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
   {
     name: 'updaterCoverageViolations: дубль кейса — красный',
     run: () =>
-      assert.ok(
-        updaterCoverageViolations(['a#1'], [{ id: 'a#1' }, { id: 'a#1' }]).some((violation) =>
-          violation.includes('объявлен дважды'),
-        ),
+      assert.deepEqual(
+        updaterCoverageViolations(['a#1'], [{ id: 'a#1' }, { id: 'a#1' }]),
+        ['кейс апдейтера a#1 объявлен дважды'],
       ),
+  },
+  {
+    name: 'updaterCoverageViolations: дубль апдейтера — красный',
+    run: () =>
+      assert.deepEqual(updaterCoverageViolations(['a#1', 'a#1'], [{ id: 'a#1' }]), [
+        'апдейтер a#1 найден дважды',
+      ]),
   },
   {
     name: 'позитив-мета: шаблон найден — чисто',
@@ -1345,28 +1649,50 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'extractFunctionBody: тело функции извлечено',
   'extractFunctionBody: отсутствующая функция — пусто',
   'headerPathViolations: чистая ветка render и renderRetarget — чисто',
+  'headerPathViolations: render() не найдена — красный',
   'headerPathViolations: безусловный patchHeader в render — красный',
   'headerPathViolations: replaceHeader в ветке той же сущности — красный',
   'headerPathViolations: безусловный replaceHeader в renderRetarget — красный',
   'headerPathViolations: ветка той же сущности не найдена — красный',
+  'headerPathViolations: ветка той же сущности без тела — красный',
+  'headerPathViolations: путь без запасного patchHeader — красный',
   'headerPathViolations: retargetHeader не вызывается в render — красный',
+  'headerPathViolations: лишний replaceHeader в ветке той же сущности — красный',
+  'headerPathViolations: лишний patchHeader в render — красный',
+  'headerPathViolations: renderRetarget() не найдена — красный',
+  'headerPathViolations: renderRetarget без запасного replaceHeader — красный',
+  'headerPathViolations: patchHeader в renderRetarget — красный',
+  'headerPathViolations: лишний replaceHeader в renderRetarget — красный',
   'rebuildSites: адреса функций для вложенных пересборок',
   'rebuildViolations: чисто по белому списку адресов',
   'rebuildViolations: пересборка вне белого списка — красный',
   'rebuildViolations: мёртвая запись белого списка — красный',
   'rebuildViolations: пустой белый список — красный',
   'typedUpdateViolations: чистый update — чисто',
+  'typedUpdateViolations: update не найден — красный',
   'typedUpdateViolations: sameShape без deepEqual определения — красный',
+  'typedUpdateViolations: пересборка без смены формы (!sameShape) — красный',
+  'typedUpdateViolations: без возврата при unreadable — красный',
+  'typedUpdateViolations: без точечной замены ячейки значения — красный',
   'typedUpdateViolations: fillRow вне смены формы — красный',
   'typedUpdateViolations: replaceChildren в обновлении строки — красный',
+  'typedUpdateViolations: лишняя замена узла — красный',
   'typedUpdateViolations: без updateEditorCellValue — красный',
   'outsideUpdateViolations: чистый update — чисто',
+  'outsideUpdateViolations: update не найден — красный',
+  'outsideUpdateViolations: пересборка без привязки к владельцу/pending — красный',
   'outsideUpdateViolations: без проверки deepEqual определения — красный',
+  'outsideUpdateViolations: без updateEditorCellValue — красный',
+  'outsideUpdateViolations: без точечной замены ячейки значения — красный',
   'outsideUpdateViolations: fill вне смены формы — красный',
   'outsideUpdateViolations: replaceChildren в обновлении строки — красный',
+  'outsideUpdateViolations: лишняя замена узла — красный',
   'clearableHookViolations: чистая обёртка с перехватом value — чисто',
+  'clearableHookViolations: wrapClearable не найдена — красный',
   'clearableHookViolations: перехват value снят — красный',
+  'clearableHookViolations: watchValueAssignment не найдена — красный',
   'clearableHookViolations: watchValueAssignment не переопределяет value — красный',
+  'clearableHookViolations: onSet не зовётся в обеих формах — красный',
   'clearableHookViolations: syncClearable вернулся в field.ts — красный',
   'clearableHookViolations: syncClearable вернулся в value-editor.ts — красный',
   'extractUpdaterSites: адреса функций и порядок вызовов',
@@ -1377,6 +1703,7 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'updaterCoverageViolations: пустой список апдейтеров — красный',
   'updaterCoverageViolations: пустой список кейсов — красный',
   'updaterCoverageViolations: дубль кейса — красный',
+  'updaterCoverageViolations: дубль апдейтера — красный',
   'позитив-мета: шаблон найден — чисто',
   'позитив-мета: шаблон не найден — красный',
   'счётчик проверок: проверка выполнена — чисто',
@@ -1963,6 +2290,16 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
     pattern: /^\s{4}assertNonEmptyLines\(\);/m,
     reason: 'вызов проверки пустоты линий из первого it снят',
   },
+  {
+    name: 'якорь: прямой it якорей удерживается',
+    pattern: /it\(\s*'якорь самопроверки: тексты it не сокращены \(прямой\)'/,
+    reason: 'прямой якорный it снят',
+  },
+  {
+    name: 'якорь: взаимный it якорей удерживается',
+    pattern: /it\(\s*'якорь самопроверки: тексты it не сокращены \(взаимный\)'/,
+    reason: 'взаимный якорный it снят',
+  },
 ];
 
 const GUARD_POSITIVE_BASELINE: readonly string[] = [
@@ -1982,6 +2319,8 @@ const GUARD_POSITIVE_BASELINE: readonly string[] = [
   'якорь: реестр апдейтеров и кейсы',
   'якорь: корпус апдейтеров исполняется',
   'якорь: пустота линий проверяется вызовом',
+  'якорь: прямой it якорей удерживается',
+  'якорь: взаимный it якорей удерживается',
 ];
 
 describe('сторож: обновление редактора на месте (11055e57, e75e66c8)', () => {
@@ -2119,7 +2458,7 @@ describe('сторож: обновление редактора на месте 
  * `npm run guard:anchors:check -- client`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = 'b071cc71e5c7123e';
+const SELF_SOURCE_SKELETON_HASH = '9f2aaeab89e63396';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
