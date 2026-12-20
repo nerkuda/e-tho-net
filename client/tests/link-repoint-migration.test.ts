@@ -626,6 +626,123 @@ describe('92618488: локальная смена концов связи пер
     assert.equal((live.getEntity('link', OLD_LINK) as any)?.id, OLD_LINK);
   });
 
+  it('92618488: ошибка разворота после эха link.deleted в полёте — отложенный сброс цели и выделения', async () => {
+    const { store, routeEvent } = await setupWorld(true);
+    const deferred: { reject?: (err: unknown) => void } = {};
+    apiState.linkUpdateImpl = () =>
+      new Promise((_resolve, reject) => {
+        deferred.reject = reject;
+      });
+    await clickInvertMenuItem();
+    assert.equal(apiState.updateCalls.length, 1, 'PATCH разворота ушёл');
+    routeEvent('link.deleted', { id: OLD_LINK }, 71);
+    await flush();
+    assert.equal(store.state.editorTarget?.id, OLD_LINK, 'эхо в полёте цель не сбрасывает');
+    assert.ok(deferred.reject !== undefined, 'ответ ещё не пришёл');
+    deferred.reject?.({ code: 'NETWORK', message: 'fail' });
+    await tick(120);
+    await flush();
+    assert.equal(store.state.editorTarget, null, 'после ошибки и эха цель сброшена отложенно');
+    assert.equal(store.state.selectedLinkId, null, 'выделение снято');
+  });
+
+  it('92618488: saveLink с эхом link.deleted в полёте удерживает цель, мигрирует её и снимает ожидание', async () => {
+    const { store, routeEvent } = await setupWorld(true);
+    const deferred: { release?: (value: any) => void } = {};
+    apiState.linkUpdateImpl = () =>
+      new Promise((resolve) => {
+        deferred.release = resolve;
+      });
+    const { editorInternals } = await import('../src/renderer/editor/editor.js');
+    const { isLinkRepointPending } = await import('../src/renderer/state.js');
+    const pending = editorInternals.saveLink(apiState.oldLink, {
+      source_id: NEIGHBOR,
+      target_id: FOCUS,
+    });
+    await flush();
+    assert.equal(apiState.updateCalls.length, 1, 'PATCH смены концов ушёл');
+    assert.equal(isLinkRepointPending(OLD_LINK), true, 'begin: связь в полёте');
+    routeEvent('link.deleted', { id: OLD_LINK }, 73);
+    await flush();
+    assert.equal(store.state.editorTarget?.id, OLD_LINK, 'эхо в полёте цель не сбрасывает');
+    const next = makeLink(NEW_LINK, {
+      ...apiState.oldLink,
+      id: NEW_LINK,
+      source_id: NEIGHBOR,
+      target_id: FOCUS,
+      version: 1,
+    });
+    apiState.byId.delete(OLD_LINK);
+    apiState.byId.set(NEW_LINK, next);
+    deferred.release?.(next);
+    const ok = await pending;
+    await flush();
+    assert.equal(ok, true, 'saveLink успешен');
+    assert.equal(store.state.editorTarget?.id, NEW_LINK, 'после ответа цель перешла на новый id');
+    assert.equal(store.state.selectedLinkId, NEW_LINK, 'выделение перешло на новый id');
+    assert.equal(isLinkRepointPending(OLD_LINK), false, 'end снял ожидание');
+  });
+
+  it('92618488: saveLink со сменой концов перечитывает окрестность (scheduleRefresh)', async () => {
+    await setupWorld(true);
+    const api = (globalThis as any).etn;
+    let focusCalls = 0;
+    api.thoughts.focus = async (): Promise<any> => {
+      focusCalls += 1;
+      return makeFocus(apiState.byId.get(NEW_LINK) ?? apiState.oldLink);
+    };
+    const resync = await import('../src/renderer/lib/layer-resync.js');
+    resync.deactivateFocusQuery();
+    resync.resetZoneOrderTrackingForTests();
+    resync.activateFocusQuery(NET, FOCUS);
+    // Слить отложенные таймеры дебаунса соседних кейсов и начать счёт с нуля.
+    await tick(250);
+    focusCalls = 0;
+    const { editorInternals } = await import('../src/renderer/editor/editor.js');
+    const ok = await editorInternals.saveLink(apiState.oldLink, {
+      source_id: NEIGHBOR,
+      target_id: FOCUS,
+    });
+    assert.equal(ok, true, 'saveLink успешен');
+    await tick(260);
+    assert.ok(focusCalls >= 1, 'после смены концов scheduleRefresh перечитал окрестность');
+  });
+
+  it('92618488: saveLink со сменой только target_id удерживает цель в полёте и мигрирует на новый id', async () => {
+    const { store, routeEvent } = await setupWorld(true);
+    const deferred: { release?: (value: any) => void } = {};
+    apiState.linkUpdateImpl = () =>
+      new Promise((resolve) => {
+        deferred.release = resolve;
+      });
+    const { editorInternals } = await import('../src/renderer/editor/editor.js');
+    const { isLinkRepointPending } = await import('../src/renderer/state.js');
+    const pending = editorInternals.saveLink(apiState.oldLink, { target_id: 'c2' });
+    await flush();
+    assert.equal(apiState.updateCalls.length, 1, 'PATCH частичной смены концов ушёл');
+    assert.deepEqual(apiState.updateCalls[0]?.patch, { target_id: 'c2' });
+    assert.equal(isLinkRepointPending(OLD_LINK), true, 'begin по target_id: связь в полёте');
+    routeEvent('link.deleted', { id: OLD_LINK }, 74);
+    await flush();
+    assert.equal(store.state.editorTarget?.id, OLD_LINK, 'эхо в полёте цель не сбрасывает');
+    const next = makeLink(NEW_LINK, {
+      ...apiState.oldLink,
+      id: NEW_LINK,
+      source_id: FOCUS,
+      target_id: 'c2',
+      version: 1,
+    });
+    apiState.byId.delete(OLD_LINK);
+    apiState.byId.set(NEW_LINK, next);
+    deferred.release?.(next);
+    const ok = await pending;
+    await flush();
+    assert.equal(ok, true, 'saveLink успешен');
+    assert.equal(store.state.editorTarget?.id, NEW_LINK, 'цель мигрировала на новый id');
+    assert.equal(store.state.editorTarget?.link?.target_id, 'c2', 'снимок цели несёт новый конец');
+    assert.equal(isLinkRepointPending(OLD_LINK), false, 'ожидание снято');
+  });
+
   it('открытый редактор связи переживает смену id на месте; следующее сохранение идёт по новому id', async () => {
     const world = await setupWorld(true);
     const { store } = world;
@@ -677,6 +794,45 @@ describe('92618488: локальная смена концов связи пер
     assert.equal(apiState.updateCalls[1]?.version, 1, 'версия новой связи');
     assert.deepEqual(apiState.updateCalls[1]?.patch, { active: false });
     assert.equal(store.state.editorTarget?.link?.active, false, 'снимок цели обновлён');
+  });
+
+  it('92618488: миграция смены концов пересобирает открытую вкладку «Граф»', async () => {
+    const { store } = await setupWorld(true);
+    const targetThought = makeThought(FOCUS);
+    store.update({
+      editorTarget: { kind: 'thought', id: FOCUS, thought: targetThought },
+      structuresActiveThoughtId: FOCUS,
+      structuresActiveThought: targetThought,
+    } as any);
+    const api = (globalThis as any).etn;
+    api.thoughts.neighborsPage = async () => ({ items: [], total: 0 });
+    api.links.listByThought = async () => ({ by_type: [], untyped_parents: [], untyped_children: [] });
+    const keymap = await import('../src/renderer/lib/keymap.js');
+    const reg = await import('../src/renderer/lib/action-registry.js');
+    keymap.keymapInternals.reset();
+    reg.actionRegistryInternals.reset();
+    reg.registerFieldActions();
+    const resync = await import('../src/renderer/lib/layer-resync.js');
+    resync.deactivateFocusQuery();
+    resync.resetZoneOrderTrackingForTests();
+    resync.activateFocusQuery(NET, FOCUS);
+    const { mountEditor, editorInternals } = await import('../src/renderer/editor/editor.js');
+    const host = new ShimElement('div');
+    mountEditor(host as unknown as HTMLElement);
+    await flush(80);
+    await flush(80);
+    editorInternals.activateTab('graph');
+    await flush(80);
+    await flush(80);
+    const before = editorInternals.paneBuildCount('graph');
+    assert.ok(before >= 1, 'вкладка «Граф» построена у открытой мысли');
+    await clickInvertMenuItem();
+    await flush(80);
+    await flush(80);
+    assert.ok(
+      editorInternals.paneBuildCount('graph') > before,
+      'миграция смены концов пересобирает открытую вкладку «Граф»',
+    );
   });
 });
 
