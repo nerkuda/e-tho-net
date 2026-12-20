@@ -2207,15 +2207,18 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
   }
 
   /**
-   * Релевантность `comment.updated` строкам задач (0.16.1, пачка 3, пункт 5):
-   * строки живут в `body_md` источника, поэтому событие с непустым `changes`
-   * без `body_md` (title, targets, период комментария) панель не трогает.
-   * Пустой/отсутствующий `changes` — неизвестно, считаем релевантным.
+   * Релевантность `comment.updated` строкам задач (0.16.1, пачка 3, пункт 5;
+   * 0.17.3, ошибка b51c23db): строки живут в `body_md` источника, а смена
+   * привязок (`changes.targets`) меняет владельца строки в DTO — адрес
+   * «Открыть источник», видимость и состояние субъекта. Поэтому релевантны
+   * `body_md` и `targets`; событие с непустым `changes` без них (заголовок,
+   * период записи) панель не трогает. Пустой/отсутствующий `changes` —
+   * неизвестно, считаем релевантным.
    */
   function taskChangesRelevant(changes: unknown): boolean {
     if (changes === null || typeof changes !== 'object') return true;
     const keys = Object.keys(changes as Record<string, unknown>);
-    return keys.length === 0 || keys.includes('body_md');
+    return keys.length === 0 || keys.includes('body_md') || keys.includes('targets');
   }
 
   /**

@@ -130,6 +130,23 @@ function updatedAuthorshipOf(data: {
   return extra;
 }
 
+/**
+ * Владелец комментария из события обновления (ошибка b51c23db): при смене
+ * первичного владельца `changes` несёт только `targets`, а новые
+ * `owner_type`/`owner_id` приходят полями `data`. Берём только присутствующие
+ * ключи, чтобы событие старого сервера или фикстуры без них не затирало
+ * кэшированного владельца.
+ */
+function commentOwnerOf(data: {
+  owner_type?: string;
+  owner_id?: string;
+}): Record<string, unknown> {
+  const extra: Record<string, unknown> = {};
+  if (data.owner_type !== undefined) extra['owner_type'] = data.owner_type;
+  if (data.owner_id !== undefined) extra['owner_id'] = data.owner_id;
+  return extra;
+}
+
 function drop(kind: EntityKind, id: string): string[] {
   removeEntity(kind, id);
   syncProjection(kind, id, undefined);
@@ -443,7 +460,17 @@ export const realtimeRoutes: RouteTable = {
   ],
   'comment.updated': [
     ruleFor<'comment.updated'>({
-      patch: (evt) => patch('comment', evt.data.id, evt.data.changes, evt, evt.data.version),
+      // Владелец — из `data` рядом с `changes` (ошибка b51c23db): при смене
+      // первичного владельца `changes` несёт только полный `targets`.
+      patch: (evt) =>
+        patch(
+          'comment',
+          evt.data.id,
+          evt.data.changes,
+          evt,
+          evt.data.version,
+          commentOwnerOf(evt.data),
+        ),
       invalidate: (evt) => [
         queryKeys.indicatorsAll(),
         queryKeys.chronicleFeedAll(),

@@ -756,3 +756,63 @@ describe('паритет: поток событий сети гасит ровн
     );
   });
 });
+
+describe('b51c23db: comment.updated накладывает первичного владельца из data', () => {
+  it('смена первичного владельца: owner_id/owner_type из data вместе с changes.targets', () => {
+    putEntity('comment', 'c1', {
+      id: 'c1',
+      kind: 'chronological',
+      owner_type: 'thought',
+      owner_id: 't1',
+      targets: [{ owner_type: 'thought', owner_id: 't1' }],
+      version: 1,
+    });
+    const res = routeRealtimeEvent(
+      mkEvent(
+        'comment.updated',
+        {
+          id: 'c1',
+          owner_type: 'thought',
+          owner_id: 't2',
+          kind: 'chronological',
+          changes: { targets: [{ owner_type: 'thought', owner_id: 't2' }] },
+          version: 2,
+        },
+        1,
+      ),
+      { networkId: NET },
+    );
+    assert.deepEqual(res.patched, ['comment:c1']);
+    const entity = asRecord(getEntity('comment', 'c1'));
+    assert.equal(entity['owner_id'], 't2', 'новый первичный владелец — из полей data события');
+    assert.equal(entity['owner_type'], 'thought', 'вид владельца — из полей data события');
+    assert.deepEqual(
+      entity['targets'],
+      [{ owner_type: 'thought', owner_id: 't2' }],
+      'полный список привязок — из changes.targets',
+    );
+  });
+
+  it('событие без owner-полей в data не затирает прежнего владельца кэша', () => {
+    putEntity('comment', 'c2', {
+      id: 'c2',
+      kind: 'chronological',
+      owner_type: 'thought',
+      owner_id: 't1',
+      targets: [{ owner_type: 'thought', owner_id: 't1' }],
+      version: 1,
+    });
+    routeRealtimeEvent(
+      mkEvent(
+        'comment.updated',
+        { id: 'c2', kind: 'chronological', changes: { body_md: 'новый текст' }, version: 2 },
+        1,
+      ),
+      { networkId: NET },
+    );
+    const entity = asRecord(getEntity('comment', 'c2'));
+    assert.equal(entity['owner_id'], 't1', 'прежний владелец сохранён');
+    assert.equal(entity['owner_type'], 'thought', 'прежний вид владельца сохранён');
+    assert.equal(entity['body_md'], 'новый текст', 'изменения из changes применены');
+  });
+});

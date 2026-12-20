@@ -1806,6 +1806,83 @@ describe('панель задач: маркер «Обновить» по люб
   });
 });
 
+// ---------------------------------------------------------------------------
+// Ошибка b51c23db: смена владельцев хроно-записи видна панели задач.
+// ---------------------------------------------------------------------------
+
+describe('панель задач: смена привязок записи (ошибка b51c23db)', () => {
+  it('changes.targets поднимает маркер «Обновить» и красит строки записи', async () => {
+    const h = await setup({ tasks: [taskRow({ kind: 'chronological' })] });
+    try {
+      const { resetEventRouter, routeRealtimeEvent } =
+        await import('../src/renderer/lib/live/event-router.js');
+      resetEventRouter();
+      const refreshBtn = (): ShimElement =>
+        h.host.querySelector('.ui-task-panel-refresh') as unknown as ShimElement;
+      const row = h.host.querySelector('[data-row-key="c1:0"]') as unknown as ShimElement;
+      assert.equal(
+        refreshBtn().classList.contains('is-stale'),
+        false,
+        'до события маркер не горит',
+      );
+
+      routeRealtimeEvent(
+        realtimeEvent(
+          'comment.updated',
+          {
+            id: 'c1',
+            version: 9,
+            kind: 'chronological',
+            owner_type: 'thought',
+            owner_id: 't-other',
+            changes: { targets: [{ owner_type: 'thought', owner_id: 't-other' }] },
+          },
+          1,
+        ),
+      );
+      await h.settle();
+      assert.equal(
+        refreshBtn().classList.contains('is-stale'),
+        true,
+        'смена владельцев записи — повод пересобрать панель',
+      );
+      assert.equal(row.classList.contains('is-stale'), true, 'строка изменённой записи серая');
+    } finally {
+      h.destroy();
+    }
+  });
+
+  it('правка периода записи без body_md и без targets панель не трогает', async () => {
+    const h = await setup({ tasks: [taskRow({ kind: 'chronological' })] });
+    try {
+      const { resetEventRouter, routeRealtimeEvent } =
+        await import('../src/renderer/lib/live/event-router.js');
+      resetEventRouter();
+      const refreshBtn = (): ShimElement =>
+        h.host.querySelector('.ui-task-panel-refresh') as unknown as ShimElement;
+      routeRealtimeEvent(
+        realtimeEvent(
+          'comment.updated',
+          {
+            id: 'c1',
+            version: 9,
+            kind: 'chronological',
+            changes: {
+              valid_from: '2026-11-10T00:00:00.000Z',
+              valid_to: '2026-11-12T00:00:00.000Z',
+            },
+          },
+          1,
+        ),
+      );
+      await h.settle();
+      assert.equal(refreshBtn().classList.contains('is-stale'), false, 'строки задач не изменились');
+    } finally {
+      h.destroy();
+    }
+  });
+});
+
 describe('панель задач: пункт чек-листа правит источник (замечание 4 ТЗ 2026-11-18)', () => {
   it('клик по чекбоксу пункта ставит `[x]` правкой `body_md` (серверного toggle у пункта нет)', async () => {
     const body = '- [ ] задача\n  - [ ] пункт';

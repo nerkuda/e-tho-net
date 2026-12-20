@@ -1216,3 +1216,86 @@ describe('зона «Задачи» — группа панели редакто
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// Ошибка b51c23db: смена владельцев хроно-записи — зона перечитывается сама,
+// строка ведёт к новому владельцу.
+// ---------------------------------------------------------------------------
+
+describe('зона «Задачи» редактора: смена владельцев записи (ошибка b51c23db)', () => {
+  beforeEach(() => shimDom());
+
+  it('changes.targets запускает авто-перечитывание, «Открыть источник» ведёт к новому владельцу', async () => {
+    const h = await setup([
+      taskRow({ subject_thoughts: ['t1'], kind: 'chronological', owner_id: 't1' }),
+    ]);
+    const { routeRealtimeEvent } = await import('../src/renderer/lib/live/event-router.js');
+    const { takePendingRecord } = await import('../src/renderer/editor/editor.js');
+    const { store } = await import('../src/renderer/state.js');
+    try {
+      const queriesBefore = h.queries.length;
+      // Сервер заменяет первичного владельца записи A→B: в выдаче строки уже
+      // новый owner_id, а событие несёт только changes.targets.
+      h.tasks.length = 0;
+      h.tasks.push(taskRow({ subject_thoughts: ['t1'], kind: 'chronological', owner_id: 't2' }));
+      routeRealtimeEvent(
+        routedEvent(
+          'comment.updated',
+          {
+            id: 'c1',
+            version: 2,
+            kind: 'chronological',
+            owner_type: 'thought',
+            owner_id: 't2',
+            changes: { targets: [{ owner_type: 'thought', owner_id: 't2' }] },
+          },
+          1,
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await h.settle();
+      assert.ok(
+        h.queries.length > queriesBefore,
+        'зона перечитала строки по changes.targets (автообновление зоны редактора)',
+      );
+      const row = rowsOf(h.group).find((node) => node.getAttribute('data-row-key') === 'c1:0');
+      assert.ok(row, 'строка после перечитывания на месте');
+      (row!.querySelector('.ui-task-row-date') as unknown as ShimElement).click();
+      await h.settle();
+      assert.deepEqual(
+        takePendingRecord('t2'),
+        { commentId: 'c1', thoughtId: 't2' },
+        '«Открыть источник» ведёт к новому владельцу записи',
+      );
+      assert.equal(
+        (store.state.editorTarget as unknown as { id?: string } | null)?.id,
+        't2',
+        'открыта карточка нового владельца',
+      );
+    } finally {
+      h.destroy();
+    }
+  });
+
+  it('правка только заголовка записи зону не перечитывает', async () => {
+    const h = await setup([
+      taskRow({ subject_thoughts: ['t1'], kind: 'chronological', owner_id: 't1' }),
+    ]);
+    const { routeRealtimeEvent } = await import('../src/renderer/lib/live/event-router.js');
+    try {
+      const queriesBefore = h.queries.length;
+      routeRealtimeEvent(
+        routedEvent(
+          'comment.updated',
+          { id: 'c1', version: 2, kind: 'chronological', changes: { title: 'только заголовок' } },
+          1,
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await h.settle();
+      assert.equal(h.queries.length, queriesBefore, 'заголовок не меняет строки задач');
+    } finally {
+      h.destroy();
+    }
+  });
+});
