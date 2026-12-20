@@ -39,6 +39,7 @@ import {
   type McpClientHandle,
   type McpTestContext,
 } from './mcp-helpers.js';
+import { assertEventVersionsAscending } from './event-order-helpers.js';
 
 /** Результат MCP-вызова `bulk_update` (после эха слоя). */
 interface BulkResult {
@@ -169,6 +170,7 @@ describe(
         const result = await callBulkUpdate(handle, ctx, ids, 'set_active');
         unsubscribe();
 
+        assertEventVersionsAscending(events, 'bulk_update в пуле: events[]');
         assert.equal(result.affected, 3);
         assert.deepEqual(result.failures, []);
         assert.ok(getWritePool()!.stats().completed >= 1, 'задача исполнена пулом');

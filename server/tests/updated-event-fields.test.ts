@@ -42,7 +42,7 @@ import {
 import { createThought, getThought } from '../src/domain/thought-service.js';
 import { composeThoughtsWrite } from '../src/domain/write-ops.js';
 import { linkUpdatedData, thoughtUpdatedData } from '../src/realtime/updated-event.js';
-import { runWriteCore } from '../src/domain/write-wrapper.js';
+import { runWriteCore, type AnyWriteEvent, type WriteOutcome } from '../src/domain/write-wrapper.js';
 import {
   authHeaders,
   buildRestContext,
@@ -50,6 +50,7 @@ import {
   nativeAvailable,
   type RestTestContext,
 } from './rest-helpers.js';
+import { assertEventVersionsAscending } from './event-order-helpers.js';
 import {
   buildMcpContext,
   callOp,
@@ -156,6 +157,49 @@ async function getLinkRest(ctx: RestTestContext, linkId: string): Promise<Link> 
   return res.json().data as Link;
 }
 
+/** Краткая форма link-события для проверки порядка в `events[]`. */
+interface LinkEventSummary {
+  type: 'link.created' | 'link.updated' | 'link.deleted';
+  id: string;
+  version?: number;
+  marked_for_deletion?: boolean;
+  changes?: unknown;
+}
+
+/** Link-события одного ребра в порядке `events[]` (0.17.3, ошибка ac768a1f). */
+function linkEventsOf(
+  outcome: { events?: readonly { type: string; data: unknown }[] },
+  linkId: string,
+): LinkEventSummary[] {
+  const result: LinkEventSummary[] = [];
+  for (const event of outcome.events ?? []) {
+    if (event.type === 'link.created') {
+      const link = (event.data as { link: Link }).link;
+      if (link.id !== linkId) continue;
+      result.push({
+        type: 'link.created',
+        id: link.id,
+        version: link.version,
+        marked_for_deletion: link.marked_for_deletion,
+      });
+    } else if (event.type === 'link.updated') {
+      const data = event.data as { id: string; version: number; changes: unknown };
+      if (data.id !== linkId) continue;
+      result.push({
+        type: 'link.updated',
+        id: data.id,
+        version: data.version,
+        changes: data.changes,
+      });
+    } else if (event.type === 'link.deleted') {
+      const data = event.data as { id: string };
+      if (data.id !== linkId) continue;
+      result.push({ type: 'link.deleted', id: data.id });
+    }
+  }
+  return result;
+}
+
 /**
  * Свойство-связь + мысль-владелец + две цели; одна цель уже записана.
  * Возвращает id созданного ребра в основе.
@@ -192,6 +236,22 @@ function seedLinkProperty(
     linkTypeId,
     linkId,
   };
+}
+
+/** Батч `etn.thoughts.write` через обёртку — исход с событиями и журналом. */
+function composeBatch(
+  ndb: NetworkDb,
+  thoughts: McpThoughtWriteParams['thoughts'],
+): WriteOutcome<ReturnType<typeof composeThoughtsWrite>['result']> & {
+  events: readonly AnyWriteEvent[];
+} {
+  const payload: McpThoughtWriteParams = { network_id: ndb.networkId, thoughts };
+  const outcome = runWriteCore(
+    ndb,
+    { networkId: ndb.networkId, userId: USER, layerId: ndb.layerId },
+    () => composeThoughtsWrite(ndb, { input: payload, actorUserId: USER }),
+  );
+  return { ...outcome, events: outcome.events ?? [] };
 }
 
 /** Полный DTO мысли через MCP `etn.thoughts.get { view: "full" }`. */
@@ -363,6 +423,7 @@ describe(
           { networkId: ndb.networkId, userId: USER, layerId: ndb.layerId },
           () => composeThoughtsWrite(ndb, { input: payload, actorUserId: USER }),
         );
+        assertEventVersionsAscending(outcome.events, 'thought.updated батча');
         const event = (outcome.events ?? []).find((e) => e.type === 'thought.updated');
         assert.ok(event !== undefined, 'событие thought.updated эмитировано');
         const dto = getThought(ndb, thought.id)!;
@@ -392,6 +453,7 @@ describe(
           { networkId: ndb.networkId, userId: USER, layerId: ndb.layerId },
           () => composeThoughtsWrite(ndb, { input: payload, actorUserId: USER }),
         );
+        assertEventVersionsAscending(outcome.events, 'дубль thought_id');
         const events = (outcome.events ?? []).filter((e) => e.type === 'thought.updated');
         assert.equal(events.length, 2, 'оба элемента батча дали thought.updated');
         const data = events.map((event) => event.data as unknown as Record<string, unknown>);
@@ -458,6 +520,7 @@ describe(
           () => composeThoughtsWrite(ndb, { input: payload, actorUserId: USER }),
         );
         const allEvents = outcome.events ?? [];
+        assertEventVersionsAscending(allEvents, 'корзина и восстановление связи (2 шага)');
         const updated = allEvents.filter((event) => event.type === 'link.updated');
         assert.equal(updated.length, 1, 'снятие в корзину дало одно link.updated');
         const updatedData = updated[0]!.data as unknown as Record<string, unknown>;
@@ -477,6 +540,369 @@ describe(
         assert.equal(dto.version, 3);
         assert.equal(dto.marked_for_deletion, false);
         assertUpdatedEvent(updatedData, dto, 'link.updated корзины в пачке');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('composeThoughtsWrite (ac768a1f): корзина → восстановление одной связи — события v2 → v3 в рабочем слое', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const seeded = seedLinkProperty(ndb, USER, 'rel-order-layer-tr-rest');
+        insertLayer(ndb);
+        ndb.useLayer(LAYER_A);
+        const outcome = composeBatch(ndb, [
+          { thought_id: seeded.ownerId, properties_remove: { [seeded.key]: [seeded.t1Id] } },
+          { thought_id: seeded.ownerId, properties: { [seeded.key]: [seeded.t1Id] } },
+        ]);
+        assertEventVersionsAscending(outcome.events, 'слой: корзина → восстановление');
+        assert.deepEqual(linkEventsOf(outcome, seeded.linkId), [
+          {
+            type: 'link.updated',
+            id: seeded.linkId,
+            version: 2,
+            changes: { marked_for_deletion: true },
+          },
+          {
+            type: 'link.created',
+            id: seeded.linkId,
+            version: 3,
+            marked_for_deletion: false,
+          },
+        ]);
+        assert.equal(getLink(ndb, seeded.linkId)?.version, 3, 'итоговая строка — живая v3');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('composeThoughtsWrite (ac768a1f): восстановление → корзина одной связи — события v3 → v4 в рабочем слое', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const seeded = seedLinkProperty(ndb, USER, 'rel-order-layer-rest-tr');
+        insertLayer(ndb);
+        ndb.useLayer(LAYER_A);
+        updateLink(ndb, seeded.linkId, { marked_for_deletion: true }, undefined, USER);
+        const outcome = composeBatch(ndb, [
+          { thought_id: seeded.ownerId, properties: { [seeded.key]: [seeded.t1Id] } },
+          { thought_id: seeded.ownerId, properties_remove: { [seeded.key]: [seeded.t1Id] } },
+        ]);
+        assertEventVersionsAscending(outcome.events, 'слой: восстановление → корзина');
+        assert.deepEqual(linkEventsOf(outcome, seeded.linkId), [
+          {
+            type: 'link.created',
+            id: seeded.linkId,
+            version: 3,
+            marked_for_deletion: false,
+          },
+          {
+            type: 'link.updated',
+            id: seeded.linkId,
+            version: 4,
+            changes: { marked_for_deletion: true },
+          },
+        ]);
+        const final = getLink(ndb, seeded.linkId)!;
+        assert.equal(final.version, 4);
+        assert.equal(final.marked_for_deletion, true);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('composeThoughtsWrite (ac768a1f): три шага корзина → восстановление → корзина — события v2 → v3 → v4 в слое', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const seeded = seedLinkProperty(ndb, USER, 'rel-order-layer-3-tr');
+        insertLayer(ndb);
+        ndb.useLayer(LAYER_A);
+        const outcome = composeBatch(ndb, [
+          { thought_id: seeded.ownerId, properties_remove: { [seeded.key]: [seeded.t1Id] } },
+          { thought_id: seeded.ownerId, properties: { [seeded.key]: [seeded.t1Id] } },
+          { thought_id: seeded.ownerId, properties_remove: { [seeded.key]: [seeded.t1Id] } },
+        ]);
+        assertEventVersionsAscending(outcome.events, 'слой: три шага корзина → восстановление → корзина');
+        assert.deepEqual(linkEventsOf(outcome, seeded.linkId), [
+          {
+            type: 'link.updated',
+            id: seeded.linkId,
+            version: 2,
+            changes: { marked_for_deletion: true },
+          },
+          {
+            type: 'link.created',
+            id: seeded.linkId,
+            version: 3,
+            marked_for_deletion: false,
+          },
+          {
+            type: 'link.updated',
+            id: seeded.linkId,
+            version: 4,
+            changes: { marked_for_deletion: true },
+          },
+        ]);
+        // Снимок восстановления — полный DTO шага: миллисекундные штампы
+        // присутствуют, как у getLink (0.17.3, ошибка ac768a1f).
+        const createdEvent = outcome.events.find(
+          (event) => event.type === 'link.created',
+        );
+        assert.ok(createdEvent !== undefined, 'link.created восстановления эмитирован');
+        const createdLink = (createdEvent.data as { link: Link }).link;
+        assert.equal(typeof createdLink.created_at_ms, 'number');
+        assert.equal(typeof createdLink.updated_at_ms, 'number');
+        assert.equal(createdLink.updated_at_ms, Date.parse(createdLink.updated_at));
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('composeThoughtsWrite (ac768a1f): три шага восстановление → корзина → восстановление — события v3 → v4 → v5 в слое', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const seeded = seedLinkProperty(ndb, USER, 'rel-order-layer-3-rest');
+        insertLayer(ndb);
+        ndb.useLayer(LAYER_A);
+        updateLink(ndb, seeded.linkId, { marked_for_deletion: true }, undefined, USER);
+        const outcome = composeBatch(ndb, [
+          { thought_id: seeded.ownerId, properties: { [seeded.key]: [seeded.t1Id] } },
+          { thought_id: seeded.ownerId, properties_remove: { [seeded.key]: [seeded.t1Id] } },
+          { thought_id: seeded.ownerId, properties: { [seeded.key]: [seeded.t1Id] } },
+        ]);
+        assertEventVersionsAscending(outcome.events, 'слой: три шага восстановление → корзина → восстановление');
+        assert.deepEqual(linkEventsOf(outcome, seeded.linkId), [
+          {
+            type: 'link.created',
+            id: seeded.linkId,
+            version: 3,
+            marked_for_deletion: false,
+          },
+          {
+            type: 'link.updated',
+            id: seeded.linkId,
+            version: 4,
+            changes: { marked_for_deletion: true },
+          },
+          {
+            type: 'link.created',
+            id: seeded.linkId,
+            version: 5,
+            marked_for_deletion: false,
+          },
+        ]);
+        const final = getLink(ndb, seeded.linkId)!;
+        assert.equal(final.version, 5);
+        assert.equal(final.marked_for_deletion, false);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('composeThoughtsWrite (ac768a1f): базовый слой — снятие физически удаляет, возврат создаёт новое ребро; порядок версий не нарушен', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const seeded = seedLinkProperty(ndb, USER, 'rel-order-base-tr-rest');
+        const outcome = composeBatch(ndb, [
+          { thought_id: seeded.ownerId, properties_remove: { [seeded.key]: [seeded.t1Id] } },
+          { thought_id: seeded.ownerId, properties: { [seeded.key]: [seeded.t1Id] } },
+        ]);
+        assertEventVersionsAscending(outcome.events, 'основа: корзина → восстановление');
+        const deleted = outcome.events.filter(
+          (event) =>
+            event.type === 'link.deleted' &&
+            (event.data as { id: string }).id === seeded.linkId,
+        );
+        assert.equal(deleted.length, 1, 'снятие в основе — физическое link.deleted старого ребра');
+        const created = outcome.events.filter((event) => event.type === 'link.created');
+        assert.equal(created.length, 1, 'возврат цели в основе создаёт новое ребро');
+        const newLink = (created[0]!.data as { link: Link }).link;
+        assert.notEqual(newLink.id, seeded.linkId, 'у нового ребра новый id');
+        assert.equal(newLink.version, 1);
+        assert.equal(newLink.marked_for_deletion, false);
+        assert.equal(getLink(ndb, seeded.linkId), null);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('composeThoughtsWrite (ac768a1f): базовый слой — восстановление → снятие; порядок версий не нарушен', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const seeded = seedLinkProperty(ndb, USER, 'rel-order-base-rest-tr');
+        updateLink(ndb, seeded.linkId, { marked_for_deletion: true }, undefined, USER);
+        const outcome = composeBatch(ndb, [
+          { thought_id: seeded.ownerId, properties: { [seeded.key]: [seeded.t1Id] } },
+          { thought_id: seeded.ownerId, properties_remove: { [seeded.key]: [seeded.t1Id] } },
+        ]);
+        assertEventVersionsAscending(outcome.events, 'основа: восстановление → корзина');
+        assert.equal(getLink(ndb, seeded.linkId), null, 'в основе итоговое снятие физическое');
+        assert.ok(
+          linkEventsOf(outcome, seeded.linkId).some((event) => event.type === 'link.deleted'),
+          'физическое удаление отражено link.deleted',
+        );
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('composeThoughtsWrite (ac768a1f): базовый слой — три шага; порядок версий не нарушен', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const seeded = seedLinkProperty(ndb, USER, 'rel-order-base-3');
+        const outcome = composeBatch(ndb, [
+          { thought_id: seeded.ownerId, properties_remove: { [seeded.key]: [seeded.t1Id] } },
+          { thought_id: seeded.ownerId, properties: { [seeded.key]: [seeded.t1Id] } },
+          { thought_id: seeded.ownerId, properties_remove: { [seeded.key]: [seeded.t1Id] } },
+        ]);
+        assertEventVersionsAscending(outcome.events, 'основа: три шага');
+        assert.equal(getLink(ndb, seeded.linkId), null);
+        assert.equal(
+          outcome.events.filter((event) => event.type === 'link.deleted').length,
+          2,
+          'два физических снятия — два link.deleted',
+        );
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('composeThoughtsWrite (ac768a1f): смешанный пакет — мысли, скаляр и связь — порядок версий каждой сущности', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const seeded = seedLinkProperty(ndb, USER, 'rel-order-mixed');
+        const thought = createThought(ndb, { title: 'Смешанная мысль' }, USER);
+        const scalar = createNetworkProperty(
+          ndb,
+          { name: 'rel-order-scalar', value_type: 'text' },
+          USER,
+        );
+        insertLayer(ndb);
+        ndb.useLayer(LAYER_A);
+        const outcome = composeBatch(ndb, [
+          { thought_id: thought.id, title: 'Смешанная мысль 1' },
+          { thought_id: seeded.ownerId, properties_remove: { [seeded.key]: [seeded.t1Id] } },
+          { thought_id: thought.id, title: 'Смешанная мысль 2' },
+          {
+            thought_id: seeded.ownerId,
+            properties: { [seeded.key]: [seeded.t1Id], [scalar.name]: 'значение' },
+          },
+        ]);
+        assertEventVersionsAscending(outcome.events, 'смешанный пакет');
+        const thoughtVersions = outcome.events
+          .filter(
+            (event) =>
+              event.type === 'thought.updated' &&
+              (event.data as { id: string }).id === thought.id,
+          )
+          .map((event) => (event.data as { version: number }).version);
+        assert.deepEqual(thoughtVersions, [2, 3], 'версии событий мысли идут по элементам');
+        assert.deepEqual(linkEventsOf(outcome, seeded.linkId), [
+          {
+            type: 'link.updated',
+            id: seeded.linkId,
+            version: 2,
+            changes: { marked_for_deletion: true },
+          },
+          {
+            type: 'link.created',
+            id: seeded.linkId,
+            version: 3,
+            marked_for_deletion: false,
+          },
+        ]);
+        assert.ok(
+          outcome.events.some((event) => event.type === 'property-value.set'),
+          'скалярное свойство дало property-value.set',
+        );
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('composeThoughtsWrite (ac768a1f): мысль дважды в пакете (актуальность) — версии событий 2 и 3', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const thought = createThought(ndb, { title: 'Актуальность мысли' }, USER);
+        const outcome = composeBatch(ndb, [
+          { thought_id: thought.id, active: false },
+          { thought_id: thought.id, active: true },
+        ]);
+        assertEventVersionsAscending(outcome.events, 'мысль дважды в пакете');
+        const updates = outcome.events.filter((event) => event.type === 'thought.updated');
+        assert.equal(updates.length, 2, 'оба элемента дали thought.updated');
+        assert.deepEqual(
+          updates.map((event) => (event.data as { version: number }).version),
+          [2, 3],
+        );
+        assert.deepEqual(
+          updates.map((event) => (event.data as { changes: unknown }).changes),
+          [{ active: false }, { active: true }],
+        );
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('composeThoughtsWrite (ac768a1f): мысль создана и обновлена в одном пакете — события v1 → v2', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const outcome = composeBatch(ndb, [
+          { ref: 'a', thought: { title: 'Дубль ac768a1f' } },
+          { ref: 'b', thought: { title: 'Дубль ac768a1f' }, on_duplicate: 'update' },
+        ]);
+        assertEventVersionsAscending(outcome.events, 'мысль создана и обновлена');
+        const thoughtEvents = outcome.events.filter(
+          (event) => event.type === 'thought.created' || event.type === 'thought.updated',
+        );
+        assert.deepEqual(
+          thoughtEvents.map((event) => {
+            const data = event.data as unknown as Record<string, unknown>;
+            const version =
+              event.type === 'thought.created'
+                ? (data.thought as { version: number }).version
+                : (data.version as number);
+            return { type: event.type, version };
+          }),
+          [
+            { type: 'thought.created', version: 1 },
+            { type: 'thought.updated', version: 2 },
+          ],
+        );
+        assert.deepEqual(
+          outcome.result.items.map((item) => item.thought_action),
+          ['created', 'updated'],
+        );
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('composeThoughtsWrite (ac768a1f): комментарий создан и обновлён в одном пакете — события v1 → v2', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const thought = createThought(ndb, { title: 'Комментарий батча' }, USER);
+        const outcome = composeBatch(ndb, [
+          { thought_id: thought.id, comment: { body_md: 'первая версия' } },
+          { thought_id: thought.id, comment: { body_md: 'вторая версия' } },
+        ]);
+        assertEventVersionsAscending(outcome.events, 'комментарий создан и обновлён');
+        const commentEvents = outcome.events.filter(
+          (event) => event.type === 'comment.created' || event.type === 'comment.updated',
+        );
+        assert.deepEqual(
+          commentEvents.map((event) => {
+            const data = event.data as unknown as Record<string, unknown>;
+            const version =
+              event.type === 'comment.created'
+                ? (data.comment as { version: number }).version
+                : (data.version as number);
+            return { type: event.type, version };
+          }),
+          [
+            { type: 'comment.created', version: 1 },
+            { type: 'comment.updated', version: 2 },
+          ],
+        );
       } finally {
         ndb.close();
       }
@@ -502,6 +928,7 @@ describe(
           { networkId: ndb.networkId, userId: USER, layerId: ndb.layerId },
           () => composeThoughtsWrite(ndb, { input: payload, actorUserId: USER }),
         );
+        assertEventVersionsAscending(outcome.events, 'link.updated корзины батча');
         const event = (outcome.events ?? []).find((e) => e.type === 'link.updated');
         assert.ok(event !== undefined, 'событие link.updated эмитировано');
         const dto = getLink(ndb, seeded.linkId)!;
@@ -534,6 +961,7 @@ describe(
           },
         });
         assert.equal(res.isError, undefined, toolText(res));
+        assertEventVersionsAscending(eventsAfter(ctx, cursor), 'etn.thoughts_bulk_update');
         const dto = await getThoughtMcp(handle.client, ctx, created.id);
         const data = singleEvent(ctx, cursor, 'thought.updated');
         assert.equal(data.id, created.id);

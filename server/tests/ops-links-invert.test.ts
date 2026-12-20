@@ -46,6 +46,7 @@ import {
   toolText,
   type McpTestContext,
 } from './mcp-helpers.js';
+import { assertEventVersionsAscending } from './event-order-helpers.js';
 
 /** Актор прямых доменных вызовов (как в links-delete.test.ts). */
 const USER = 'test-user';
@@ -476,6 +477,10 @@ describe(
             link_ids: [first.linkId, second.linkId],
           });
           assert.equal(ok.isError, undefined, toolText(ok));
+          assertEventVersionsAscending(
+            linkEventsAfter(ctx, cursor),
+            'etn.ops links.invert (два шага)',
+          );
           const out = toolJson<InvertResponse>(ok);
           assert.deepEqual(
             out.items.map((item) => item.link_id),

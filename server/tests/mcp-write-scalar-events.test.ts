@@ -34,6 +34,7 @@ import {
   nativeAvailable,
   type RestTestContext,
 } from './rest-helpers.js';
+import { assertEventVersionsAscending } from './event-order-helpers.js';
 import {
   buildMcpContext,
   callOp,
@@ -198,6 +199,7 @@ describe(
               since_seq: mcpCursor,
             }),
           );
+          assertEventVersionsAscending(delta.events, 'changes.list (скалярный батч)');
           const deltaTypes = delta.events
             .filter((event) => WATCHED_EVENT_TYPES.has(event.type))
             .map((event) => event.type);
@@ -382,6 +384,7 @@ describe(
               since_seq: cursor,
             }),
           );
+          assertEventVersionsAscending(delta.events, 'changes.list (скаляр в пуле)');
           assert.deepEqual(
             delta.events
               .filter((event) => WATCHED_EVENT_TYPES.has(event.type))
