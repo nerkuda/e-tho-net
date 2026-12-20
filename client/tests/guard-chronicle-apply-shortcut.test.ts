@@ -25,6 +25,7 @@ import * as keymap from '../src/renderer/lib/keymap.js';
 import { isFeedRecordEditorTarget } from '../src/renderer/screens/chronicle/feed-nav.js';
 import { wireChronicleApplyShortcut } from '../src/renderer/screens/chronicle/filter-panel.js';
 import { ShimElement } from './dom-shim.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 // Клавиатура вида идёт через диспетчер контекстов: стек между тестами чист.
 beforeEach(() => keymap.keymapInternals.reset());
@@ -164,3 +165,23 @@ describe('Ctrl+Enter в «Дневнике»: редактор записи vs �
     assert.equal(isFeedRecordEditorTarget(null), false);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '0c0c14a058f92896';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'из CM6-редактора записи (клавишу уже поглотил CM6) отбор не применяется, прокрутка на месте', hash: '50e16d266b506dd8' },
+  { name: 'из CM6-редактора без defaultPrevented отбор тоже не применяется (страховка по источнику)', hash: '6050b74c9ed06c76' },
+  { name: 'из поля заголовка записи внутри ленты отбор не применяется', hash: '62ea689f069a625c' },
+  { name: 'из поля панели отбора Ctrl+Enter по-прежнему применяет отбор и показывает ленту с начала', hash: '5f3736a4a616fa5f' },
+  { name: 'Ctrl+Enter на корне вида (вне редакторов) применяет отбор — старое поведение цело', hash: '9e8fb3f7dfe95d62' },
+  { name: 'другие комбинации и клавиши шорткат не трогает', hash: '2b75f6395fdc7ecd' },
+  { name: 'предикат isFeedRecordEditorTarget различает источники', hash: '9dd4ea907c9830d3' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-chronicle-apply-shortcut.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

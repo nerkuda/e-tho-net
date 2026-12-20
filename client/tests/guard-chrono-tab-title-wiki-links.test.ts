@@ -18,6 +18,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it } from 'node:test';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CHRONO_TAB = readFileSync(
   resolve(import.meta.dirname, '..', 'src', 'renderer', 'editor', 'chrono-tab.ts'),
@@ -84,3 +85,21 @@ describe('сторож: резолв ID-форм в заголовке вкла�
     assert.match(body, /table\.refresh\(\)/, 'после дорезолва таблица перерисовывается');
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'cbe6793a074f0af9';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'chrono-tab.ts подключает общий резолвер сниппетов, а не второй свой', hash: '3495adfd10596d5b' },
+  { name: 'derivedTitleLabel резолвит ID-формы синхронно через paintWikiIdsInSnippet', hash: 'd3e670a0969d6a07' },
+  { name: 'recordTitle идёт через derivedTitleLabel (не сырой recordDisplayTitle над body_md)', hash: '0cf0cd80e7ad1203' },
+  { name: 'заголовок открытой записи дорезолвит надпись батчем (resolveWikiIdsInSnippet)', hash: '3e29ae289481e4f7' },
+  { name: 'таблица дорезолвит заголовки строк тем же резолвером', hash: 'da0c4eeb0c6ba558' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-chrono-tab-title-wiki-links.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

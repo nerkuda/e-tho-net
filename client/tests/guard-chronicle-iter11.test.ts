@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it } from 'node:test';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER = resolve(import.meta.dirname, '..', 'src', 'renderer');
 const CHRONICLE = readFileSync(resolve(RENDERER, 'screens', 'chronicle', 'chronicle.ts'), 'utf8');
@@ -61,3 +62,19 @@ describe('сторож: группы дат переключаются на ме
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '648179808f23ac17';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'сворачивание группы меняет её состояние на месте, без полной пересборки', hash: '99a7ad124c78fbfb' },
+  { name: 'перерисовка ленты обновляет список инкрементально, не теряя прокрутку', hash: '614972200e8eb206' },
+  { name: 'поле «мысли» в навигации — сама кнопка «+ мысль»', hash: 'fcda60315b74274a' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-chronicle-iter11.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

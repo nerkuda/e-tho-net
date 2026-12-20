@@ -28,6 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -245,3 +246,20 @@ describe('сторож: диалоги-редакторы подключены �
     assert.equal(broken.length, EDITOR_SPECS.length * 3, 'каждый токен отсутствует у каждого редактора');
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '4a2fdca9f73ad008';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'каждый редактор объявляет dirty: { isDirty, save }', hash: 'eb274607461e9fe0' },
+  { name: 'классификация полна: редактор или allow-список, без пересечений', hash: '475e90e348463ae4' },
+  { name: 'у диалогов-не-редакторов dirty нет (не заводится по ошибке)', hash: 'c35af954c755ee51' },
+  { name: 'правило «есть dirty» краснеет на редакторе без него', hash: 'f4b659c7e3f965a6' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-editor-dirty-close.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

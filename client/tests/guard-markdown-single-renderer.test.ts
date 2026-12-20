@@ -58,6 +58,7 @@ import {
   formatViolations,
   type GuardRule,
   type GuardScanOptions,
+  selfSourceAnchorSuite,
 } from './guard-helpers.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
@@ -388,3 +389,25 @@ describe('сторож: единый рендерер покрывает нов�
     assert.ok(html.includes('до') && html.includes('после'), 'окружающий текст сохраняется');
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '64b1c917d05572a9';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'второй markdown-it подключён только внутри @etn/markdown', hash: 'a43a1668dda73576' },
+  { name: 'альтернативный markdown-парсер не подключён нигде', hash: '2f378089afa86604' },
+  { name: 'новые конструкции рендерит только @etn/markdown (нет своего HTML и своей функции)', hash: '5eedde80b4896b86' },
+  { name: 'маркер пункта задачи вне @etn/markdown запрещён (сторож краснеет на пробе)', hash: '4762363855683a4c' },
+  { name: 'грамматика date-ссылки вне @etn/markdown запрещена (сторож краснеет на пробе)', hash: '3ac5d5d1c5abc40c' },
+  { name: 'разбор/развёртка трансклюзий `![[…]]` — только в @etn/markdown', hash: 'b55d4b64f5214139' },
+  { name: 'task-списки `- [ ]` / `- [x]` — классы и чекбокс', hash: '3fb0de28b258a577' },
+  { name: 'выделение `==…==` рендерится как <mark>, подчёркивание `<u>` — как <u>', hash: '271efaae440a1e3d' },
+  { name: 'HTML-комментарии `<!-- … -->` скрыты в выводе рендерера', hash: '1c8f0bcb142e7c15' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-markdown-single-renderer.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

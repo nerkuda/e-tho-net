@@ -27,6 +27,7 @@ import { beforeEach, describe, it } from 'node:test';
 
 import * as keymap from '../src/renderer/lib/keymap.js';
 import { ShimElement } from './dom-shim.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 // Клавиатура заголовка идёт через диспетчер контекстов: стек между тестами чист.
 beforeEach(() => keymap.keymapInternals.reset());
@@ -343,3 +344,18 @@ describe('guard: HOME «Дневника» привязан к сети (оши�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '68c45f3a50db0230';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'запись в сети B создаётся с HOME сети B, а не прежней A', hash: 'f20084cbe104599e' },
+  { name: 'поздний промис HOME сети A после смены на B не затирает кэш (гонка)', hash: '506118701c92b3e0' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-chronicle-home-network.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);
