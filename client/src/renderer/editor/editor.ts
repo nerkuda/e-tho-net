@@ -3741,6 +3741,7 @@ export async function refreshEditorOwnerMeta(
         ? await etn.thoughts.get(networkId, ownerId)
         : await etn.links.get(networkId, ownerId);
     if (ownerMetaRefreshSeq.get(key) !== seq) return;
+    if (fresh.id !== ownerId) return;
     const ctxAfter = currentEditorContext();
     if (
       ctxAfter === null ||
@@ -3758,6 +3759,41 @@ export async function refreshEditorOwnerMeta(
 }
 
 /**
+ * Владельцы, у которых активность двигает `updated_at`/`updated_by` БЕЗ
+ * отдельного `thought.updated`/`link.updated`: значение свойства (`touchOwner`)
+ * и комментарий (`touchOwnerActivity`). Событие несёт только факт изменения,
+ * полей авторства в нём нет — свежий штамп берётся однократным GET владельца
+ * тем же путём `refreshEditorOwnerMeta`, что у локальной записи (ошибка
+ * 46867a36). Вызывается только для показанного в редакторе владельца — чужие
+ * события GET не запускают (проверка внутри `refreshEditorOwnerMeta`).
+ */
+function refreshEditorOwnerForActivityEvent(evt: AnyRealtimeEvent): void {
+  const refs: Array<{ ownerType: 'thought' | 'link'; ownerId: string }> = [];
+  const push = (ownerType: unknown, ownerId: unknown): void => {
+    if (
+      (ownerType === 'thought' || ownerType === 'link') &&
+      typeof ownerId === 'string' &&
+      ownerId !== ''
+    ) {
+      refs.push({ ownerType, ownerId });
+    }
+  };
+  if (evt.type === 'property-value.set' || evt.type === 'property-value.deleted') {
+    push(evt.data.owner_type, evt.data.owner_id);
+  } else if (evt.type === 'comment.created') {
+    const comment = evt.data.comment;
+    if (Array.isArray(comment.targets) && comment.targets.length > 0) {
+      for (const target of comment.targets) push(target.owner_type, target.owner_id);
+    } else {
+      push(comment.owner_type, comment.owner_id);
+    }
+  } else if (evt.type === 'comment.updated' || evt.type === 'comment.deleted') {
+    push(evt.data.owner_type, evt.data.owner_id);
+  }
+  for (const ref of refs) void refreshEditorOwnerMeta(ref.ownerType, ref.ownerId);
+}
+
+/**
  * Внешнее realtime-обновление открытой сущности применяется к снимку
  * `editorTarget` (ошибка 5e2ea541). Событие слоя несёт только изменившиеся
  * поля (`changes`) и новую версию; кэш и окрестность роутер уже обновил, а
@@ -3772,6 +3808,18 @@ export async function refreshEditorOwnerMeta(
  */
 function applyRealtimeToEditorTarget(evt: AnyRealtimeEvent): void {
   if (evt.network_id !== store.state.networkId) return;
+  if (
+    evt.type === 'property-value.set' ||
+    evt.type === 'property-value.deleted' ||
+    evt.type === 'comment.created' ||
+    evt.type === 'comment.updated' ||
+    evt.type === 'comment.deleted'
+  ) {
+    // События без полей авторства, но меняющие авторство владельца: штамп
+    // перечитывается однократным GET (см. `refreshEditorOwnerForActivityEvent`).
+    refreshEditorOwnerForActivityEvent(evt);
+    return;
+  }
   const target = store.state.editorTarget;
   if (target === null) return;
   if (evt.type === 'thought.updated') {
@@ -3785,7 +3833,12 @@ function applyRealtimeToEditorTarget(evt: AnyRealtimeEvent): void {
     if (snapshot === undefined) return;
     if (snapshot.version >= evt.data.version) return;
     const { parent_id: _parentId, ...fields } = evt.data.changes;
-    const updated: Thought = { ...snapshot, ...fields, version: evt.data.version };
+    // Поля авторства приходят в событии рядом с `changes` (сервер 0.17.3+,
+    // ошибка 046cd76a); у старого сервера их нет — прежнее поведение.
+    const updated: Thought = withAuthorship(
+      { ...snapshot, ...fields, version: evt.data.version },
+      authorshipPatchOf(evt.data),
+    );
     store.update({
       editorTarget: { kind: 'thought' as const, id: target.id, thought: updated },
       ...(store.state.structuresActiveThought?.id === target.id
@@ -3797,7 +3850,10 @@ function applyRealtimeToEditorTarget(evt: AnyRealtimeEvent): void {
   if (evt.type === 'link.updated') {
     if (target.kind !== 'link' || target.id !== evt.data.id) return;
     if (target.link.version >= evt.data.version) return;
-    const updated: Link = { ...target.link, ...evt.data.changes, version: evt.data.version };
+    const updated: Link = withAuthorship(
+      { ...target.link, ...evt.data.changes, version: evt.data.version },
+      authorshipPatchOf(evt.data),
+    );
     store.update({ editorTarget: { kind: 'link', id: target.id, link: updated } });
   }
 }

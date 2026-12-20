@@ -260,6 +260,8 @@ function makeLinkType(id: string, overrides: Record<string, unknown> = {}): any 
 
 interface HarnessState {
   currentThought: any;
+  /** DTO мыслей по id для `thoughts.get` (иначе — `currentThought`). */
+  thoughtsById: Record<string, any>;
   focusResponses: any[];
   values: any[];
   updateCalls: Array<{ patch: any; version: number }>;
@@ -280,6 +282,7 @@ let state: HarnessState;
 function freshState(activeTab = TAB, textValue: unknown = 'baseline'): HarnessState {
   return {
     currentThought: makeThought(),
+    thoughtsById: {},
     focusResponses: [],
     currentLink: null,
     linkTypes: [],
@@ -332,7 +335,8 @@ function installEtn(): void {
     comments: { list: async () => [], create: async () => undefined },
     attachments: { list: async () => [] },
     thoughts: {
-      get: async () => state.currentThought,
+      get: async (_n: string, id?: string) =>
+        (id !== undefined ? state.thoughtsById[id] : undefined) ?? state.currentThought,
       resolve: async () => [],
       findDuplicates: async () => [],
       focus: async () => {
@@ -1851,5 +1855,277 @@ describe('46867a36: вкладка «Метаданные» обновляетс
     assert.equal(tr1, tr0, 'строка свойства — тот же узел');
     assert.equal(tr1.querySelector('.prop-name-cell'), nameCell0, 'ячейка имени — тот же узел');
     assert.equal(tr1.querySelector('.prop-editor'), input0, 'input значения — тот же узел');
+  });
+});
+
+describe('046cd76a: авторство внешних событий доходит до вкладки «Метаданные»', () => {
+  const OLD_MS = Date.UTC(2026, 0, 2, 10, 0, 0);
+  const NEW_MS = Date.UTC(2026, 0, 2, 12, 34, 56);
+  const OLD_ISO = new Date(OLD_MS).toISOString();
+  const NEW_ISO = new Date(NEW_MS).toISOString();
+
+  it('цель-снимок мысли: внешнее thought.updated с полями авторства обновляет метаданные на месте', async () => {
+    const target = makeTargetThought({
+      updated_at: OLD_ISO,
+      updated_at_ms: OLD_MS,
+      updated_by: 'u1',
+    });
+    const { scrollBox, store, editorInternals } = await mountEditorHarness(
+      'metadata',
+      'baseline',
+      target,
+    );
+    const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
+    const before = readMetadata(scrollBox);
+    assert.equal(before.values[3]!.textContent, formatDateTime(OLD_MS), 'исходное время изменения');
+    assert.equal(before.values[2]!.textContent, '(u1)', 'исходный автор изменения');
+    const header0 = scrollBox.querySelector('.editor-fields');
+    const buildsBefore = editorInternals.paneBuildCount('metadata');
+
+    routeEvent(
+      'thought.updated',
+      {
+        id: TARGET,
+        version: 2,
+        changes: { title: 'TargetNew' },
+        updated_at: NEW_ISO,
+        updated_at_ms: NEW_MS,
+        updated_by: 'u2',
+      },
+      80,
+    );
+    await flush(60);
+    await flush(60);
+
+    const snap = store.state.editorTarget?.thought;
+    assert.equal(snap?.updated_at, NEW_ISO, 'снимок цели получил updated_at');
+    assert.equal(snap?.updated_at_ms, NEW_MS, 'снимок цели получил updated_at_ms');
+    assert.equal(snap?.updated_by, 'u2', 'снимок цели получил updated_by');
+    assert.equal(store.state.structuresActiveThought?.updated_by, 'u2', 'пассажир «Структур» получил автора');
+    const after = readMetadata(scrollBox);
+    assert.equal(after.values[3]!.textContent, formatDateTime(NEW_MS), 'время изменения обновлено');
+    assert.equal(after.values[2]!.textContent, '(u2)', 'автор изменения обновлён');
+    assert.equal(after.tab, before.tab, 'корень вкладки — тот же узел');
+    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
+    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
+    assert.equal(scrollBox.querySelector('.editor-fields'), header0, 'шапка мысли не пересоздана');
+    assert.equal(
+      editorInternals.paneBuildCount('metadata'),
+      buildsBefore,
+      'панель «Метаданные» не пересобиралась',
+    );
+  });
+
+  it('цель-снимок связи: внешнее link.updated с полями авторства обновляет метаданные на месте', async () => {
+    const link = makeLink('l1', {
+      type_id: 'la',
+      active: true,
+      version: 1,
+      updated_at: OLD_ISO,
+      updated_at_ms: OLD_MS,
+      updated_by: 'u1',
+    });
+    const { scrollBox, store, editorInternals } = await mountLinkEditorHarness('metadata', link);
+    const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
+    const before = readMetadata(scrollBox);
+    assert.equal(before.values[3]!.textContent, formatDateTime(OLD_MS), 'исходное время связи');
+    assert.equal(before.values[2]!.textContent, '(u1)', 'исходный автор связи');
+    const header0 = scrollBox.querySelector('.editor-fields');
+    const buildsBefore = editorInternals.paneBuildCount('metadata');
+
+    routeEvent(
+      'link.updated',
+      {
+        id: 'l1',
+        version: 2,
+        changes: { active: false },
+        updated_at: NEW_ISO,
+        updated_at_ms: NEW_MS,
+        updated_by: 'u2',
+      },
+      81,
+    );
+    await flush(60);
+    await flush(60);
+
+    assert.equal(store.state.editorTarget?.link?.updated_at, NEW_ISO, 'снимок связи получил updated_at');
+    assert.equal(store.state.editorTarget?.link?.updated_at_ms, NEW_MS, 'снимок связи получил updated_at_ms');
+    assert.equal(store.state.editorTarget?.link?.updated_by, 'u2', 'снимок связи получил updated_by');
+    const after = readMetadata(scrollBox);
+    assert.equal(after.values[3]!.textContent, formatDateTime(NEW_MS), 'время связи обновлено');
+    assert.equal(after.values[2]!.textContent, '(u2)', 'автор связи обновлён');
+    assert.equal(after.tab, before.tab, 'корень вкладки — тот же узел');
+    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
+    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
+    assert.equal(scrollBox.querySelector('.editor-fields'), header0, 'шапка связи не пересоздана');
+    assert.equal(
+      editorInternals.paneBuildCount('metadata'),
+      buildsBefore,
+      'панель «Метаданные» не пересобиралась',
+    );
+  });
+
+  it('событие без полей авторства (сервер прежней версии): метаданные остаются прежними', async () => {
+    const target = makeTargetThought({
+      updated_at: OLD_ISO,
+      updated_at_ms: OLD_MS,
+      updated_by: 'u1',
+    });
+    const { scrollBox, store } = await mountEditorHarness('metadata', 'baseline', target);
+    const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
+    const before = readMetadata(scrollBox);
+
+    routeEvent('thought.updated', { id: TARGET, version: 2, changes: { title: 'LegacyNew' } }, 82);
+    await flush(60);
+    await flush(60);
+
+    const snap = store.state.editorTarget?.thought;
+    assert.equal(snap?.title, 'LegacyNew', 'заголовок снимка обновлён');
+    assert.equal(snap?.updated_at_ms, OLD_MS, 'updated_at_ms не подменён');
+    assert.equal(snap?.updated_by, 'u1', 'updated_by не подменён');
+    const after = readMetadata(scrollBox);
+    assert.equal(after.values[3]!.textContent, formatDateTime(OLD_MS), 'время прежнее');
+    assert.equal(after.values[2]!.textContent, '(u1)', 'автор прежний');
+    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
+  });
+
+  it('цель-снимок мысли: внешнее property-value.set перечитывает владельца и обновляет метаданные на месте', async () => {
+    const target = makeTargetThought({
+      updated_at: OLD_ISO,
+      updated_at_ms: OLD_MS,
+      updated_by: 'u1',
+    });
+    const { scrollBox, store, editorInternals } = await mountEditorHarness(
+      'metadata',
+      'baseline',
+      target,
+    );
+    const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
+    const before = readMetadata(scrollBox);
+    const buildsBefore = editorInternals.paneBuildCount('metadata');
+
+    // `touchOwner`: версия владельца не растёт, авторство — свежее.
+    state.thoughtsById[TARGET] = makeTargetThought({
+      updated_at: NEW_ISO,
+      updated_at_ms: NEW_MS,
+      updated_by: 'u2',
+    });
+    routeEvent(
+      'property-value.set',
+      { owner_type: 'thought', owner_id: TARGET, property_id: 'p-text', value: 'v2' },
+      84,
+    );
+    await flush(80);
+    await flush(60);
+
+    assert.equal(store.state.editorTarget?.thought?.updated_at_ms, NEW_MS, 'снимок цели перечитан');
+    assert.equal(store.state.editorTarget?.thought?.updated_by, 'u2', 'автор снимка цели свежий');
+    assert.equal(store.state.structuresActiveThought?.updated_by, 'u2', 'пассажир «Структур» свежий');
+    const after = readMetadata(scrollBox);
+    assert.equal(after.values[3]!.textContent, formatDateTime(NEW_MS), 'время изменения обновлено');
+    assert.equal(after.values[2]!.textContent, '(u2)', 'автор изменения обновлён');
+    assert.equal(after.tab, before.tab, 'корень вкладки — тот же узел');
+    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
+    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
+    assert.equal(
+      editorInternals.paneBuildCount('metadata'),
+      buildsBefore,
+      'панель «Метаданные» не пересобиралась',
+    );
+  });
+
+  it('цель-снимок связи: внешний comment.created перечитывает владельца и обновляет метаданные на месте', async () => {
+    const link = makeLink('l1', {
+      type_id: 'la',
+      active: true,
+      version: 1,
+      updated_at: OLD_ISO,
+      updated_at_ms: OLD_MS,
+      updated_by: 'u1',
+    });
+    const { scrollBox, store, editorInternals } = await mountLinkEditorHarness('metadata', link);
+    const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
+    const before = readMetadata(scrollBox);
+    const buildsBefore = editorInternals.paneBuildCount('metadata');
+
+    // `touchOwnerActivity`: активность комментария обновляет авторство связи.
+    state.currentLink = makeLink('l1', {
+      type_id: 'la',
+      active: true,
+      version: 1,
+      updated_at: NEW_ISO,
+      updated_at_ms: NEW_MS,
+      updated_by: 'u2',
+    });
+    routeEvent(
+      'comment.created',
+      {
+        comment: {
+          id: 'c1',
+          owner_type: 'link',
+          owner_id: 'l1',
+          targets: [{ owner_type: 'link', owner_id: 'l1' }],
+          kind: 'permanent',
+        },
+      },
+      85,
+    );
+    await flush(80);
+    await flush(60);
+
+    assert.equal(store.state.editorTarget?.link?.updated_at_ms, NEW_MS, 'снимок связи перечитан');
+    assert.equal(store.state.editorTarget?.link?.updated_by, 'u2', 'автор снимка связи свежий');
+    const after = readMetadata(scrollBox);
+    assert.equal(after.values[3]!.textContent, formatDateTime(NEW_MS), 'время изменения обновлено');
+    assert.equal(after.values[2]!.textContent, '(u2)', 'автор изменения обновлён');
+    assert.equal(after.tab, before.tab, 'корень вкладки — тот же узел');
+    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
+    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
+    assert.equal(
+      editorInternals.paneBuildCount('metadata'),
+      buildsBefore,
+      'панель «Метаданные» не пересобиралась',
+    );
+  });
+
+  it('цель из фокуса: внешнее thought.updated обновляет метаданные после перечитывания фокуса', async () => {
+    const baseThought = makeThought({
+      updated_at: OLD_ISO,
+      updated_at_ms: OLD_MS,
+      updated_by: 'u1',
+    });
+    const updated = makeThought({
+      title: 'FocusNew',
+      version: 2,
+      updated_at: NEW_ISO,
+      updated_at_ms: NEW_MS,
+      updated_by: 'u2',
+    });
+    const { scrollBox, store } = await mountEditorHarness(
+      'metadata',
+      'baseline',
+      null,
+      baseThought,
+    );
+    const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
+    const before = readMetadata(scrollBox);
+    state.currentThought = updated;
+    state.focusResponses = [makeFocus(updated), makeFocus(updated), makeFocus(updated)];
+
+    routeEvent(
+      'thought.updated',
+      { id: FOCUS, version: 2, changes: { title: 'FocusNew' }, updated_at: NEW_ISO, updated_at_ms: NEW_MS, updated_by: 'u2' },
+      83,
+    );
+    await flush(400);
+    await flush(60);
+
+    assert.equal(store.state.focus?.focused?.updated_by, 'u2', 'фокус получил свежего автора');
+    const after = readMetadata(scrollBox);
+    assert.equal(after.values[3]!.textContent, formatDateTime(NEW_MS), 'время изменения обновлено');
+    assert.equal(after.values[2]!.textContent, '(u2)', 'автор изменения обновлён');
+    assert.equal(after.tab, before.tab, 'корень вкладки — тот же узел');
+    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
+    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
   });
 });

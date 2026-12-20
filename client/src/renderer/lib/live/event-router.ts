@@ -102,10 +102,32 @@ function patch(
   changes: unknown,
   evt: AnyRealtimeEvent,
   version?: number,
+  extra?: Record<string, unknown>,
 ): string[] {
-  const record = patchEntity(kind, id, asPatch(changes), { seq: evt.seq, version });
+  const base = asPatch(changes);
+  const merged =
+    extra === undefined || Object.keys(extra).length === 0 ? base : { ...base, ...extra };
+  const record = patchEntity(kind, id, merged, { seq: evt.seq, version });
   syncProjection(kind, id, record?.entity);
   return [`${kind}:${id}`];
+}
+
+/**
+ * Поля авторства из события обновления сущности (ошибка 046cd76a): сервер
+ * 0.17.3+ кладёт `updated_at`/`updated_at_ms`/`updated_by` в `data` рядом с
+ * `changes`. Берём только присутствующие ключи, чтобы событие старого сервера
+ * или фикстуры без полей не затирало кэшированное значение.
+ */
+function updatedAuthorshipOf(data: {
+  updated_at?: string;
+  updated_at_ms?: number;
+  updated_by?: string;
+}): Record<string, unknown> {
+  const extra: Record<string, unknown> = {};
+  if (data.updated_at !== undefined) extra['updated_at'] = data.updated_at;
+  if (data.updated_at_ms !== undefined) extra['updated_at_ms'] = data.updated_at_ms;
+  if (data.updated_by !== undefined) extra['updated_by'] = data.updated_by;
+  return extra;
 }
 
 function drop(kind: EntityKind, id: string): string[] {
@@ -302,7 +324,15 @@ export const realtimeRoutes: RouteTable = {
   ],
   'thought.updated': [
     ruleFor<'thought.updated'>({
-      patch: (evt) => patch('thought', evt.data.id, evt.data.changes, evt, evt.data.version),
+      patch: (evt) =>
+        patch(
+          'thought',
+          evt.data.id,
+          evt.data.changes,
+          evt,
+          evt.data.version,
+          updatedAuthorshipOf(evt.data),
+        ),
       invalidate: (evt) => [
         ...thoughtUpdateKeys(evt.data.id, evt.data.changes as Record<string, unknown>),
         queryKeys.publicationAssemblyAll(),
@@ -369,7 +399,15 @@ export const realtimeRoutes: RouteTable = {
       ],
     }),
     ruleFor<'link.updated'>({
-      patch: (evt) => patch('link', evt.data.id, evt.data.changes, evt, evt.data.version),
+      patch: (evt) =>
+        patch(
+          'link',
+          evt.data.id,
+          evt.data.changes,
+          evt,
+          evt.data.version,
+          updatedAuthorshipOf(evt.data),
+        ),
     }),
   ],
   'link.deleted': [

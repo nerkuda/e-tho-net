@@ -447,6 +447,81 @@ describe('роутер событий', () => {
   });
 });
 
+describe('046cd76a: поля авторства события в нормализованном кэше', () => {
+  it('thought.updated и link.updated переносят updated_at/updated_at_ms/updated_by в кэш и проекцию', () => {
+    putEntity('thought', 't-auth', {
+      id: 't-auth',
+      title: 'Old',
+      version: 1,
+      updated_at: '2026-01-01T00:00:00.000Z',
+      updated_at_ms: 1,
+      updated_by: 'u1',
+    });
+    routeRealtimeEvent(
+      mkEvent('thought.updated', {
+        id: 't-auth',
+        changes: { title: 'New' },
+        version: 2,
+        updated_at: '2026-12-20T06:00:00.000Z',
+        updated_at_ms: 1797746400000,
+        updated_by: 'u2',
+      }, 30),
+      { networkId: NET },
+    );
+    const thought = asRecord(getEntity('thought', 't-auth'));
+    assert.equal(thought['title'], 'New');
+    assert.equal(thought['updated_at'], '2026-12-20T06:00:00.000Z', 'updated_at в кэш мысли');
+    assert.equal(thought['updated_at_ms'], 1797746400000, 'updated_at_ms в кэш мысли');
+    assert.equal(thought['updated_by'], 'u2', 'updated_by в кэш мысли');
+
+    putEntity('link', 'l-auth', {
+      id: 'l-auth',
+      source_id: 'a',
+      target_id: 'b',
+      version: 1,
+      updated_at: '2026-01-01T00:00:00.000Z',
+      updated_at_ms: 1,
+      updated_by: 'u1',
+    });
+    routeRealtimeEvent(
+      mkEvent('link.updated', {
+        id: 'l-auth',
+        changes: { active: false },
+        version: 2,
+        updated_at: '2026-12-20T06:00:01.000Z',
+        updated_at_ms: 1797746401000,
+        updated_by: 'u2',
+      }, 31),
+      { networkId: NET },
+    );
+    const link = asRecord(getEntity('link', 'l-auth'));
+    assert.equal(link['active'], false);
+    assert.equal(link['updated_at'], '2026-12-20T06:00:01.000Z', 'updated_at в кэш связи');
+    assert.equal(link['updated_at_ms'], 1797746401000, 'updated_at_ms в кэш связи');
+    assert.equal(link['updated_by'], 'u2', 'updated_by в кэш связи');
+  });
+
+  it('событие без полей авторства не затирает прежнее значение в кэше', () => {
+    putEntity('thought', 't-legacy', {
+      id: 't-legacy',
+      title: 'Old',
+      version: 1,
+      updated_at: '2026-01-01T00:00:00.000Z',
+      updated_at_ms: 1,
+      updated_by: 'u1',
+    });
+    routeRealtimeEvent(
+      mkEvent('thought.updated', { id: 't-legacy', changes: { title: 'Legacy' }, version: 2 }, 32),
+      { networkId: NET },
+    );
+    const thought = asRecord(getEntity('thought', 't-legacy'));
+    assert.equal(thought['title'], 'Legacy');
+    assert.equal(thought['updated_at'], '2026-01-01T00:00:00.000Z');
+    assert.equal(thought['updated_at_ms'], 1);
+    assert.equal(thought['updated_by'], 'u1');
+  });
+});
+
 describe('mutator-слой', () => {
   it('commitEntity кладёт сущность и её запись-проекцию', () => {
     commitEntity('thought', 't1', { id: 't1', title: 'A', version: 1 });
