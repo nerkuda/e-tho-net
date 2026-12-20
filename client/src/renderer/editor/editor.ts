@@ -1127,13 +1127,17 @@ let storeUnsubscribe: (() => void) | null = null;
  * authoritative filter for an actual rebuild. The `typeId` leg (ETN error
  * 94b28014) covers a type detached server-side (its type was deleted): the
  * thought's version does not change, but its type — and with it the header
- * and the «Свойства» table — does.
+ * and the «Свойства» table — does. The `authorship` leg (ошибка 46867a36)
+ * covers a same-version update of the authorship fields: a property-value write
+ * touches `updated_at`/`updated_by` without bumping the version, and the
+ * «Метаданные» tab must refresh from that change.
  */
 let liveRenderedKey: {
   ownerId: string;
   layerId: string | null;
   version: string | number;
   typeId: string | null;
+  authorship: string;
 } | null = null;
 
 /** Badge spans of the current render, per counted tab (for refreshTabCount). */
@@ -1373,7 +1377,8 @@ export function mountEditor(editorHost: HTMLElement): void {
       liveRenderedKey.ownerId === ctx.ownerId &&
       liveRenderedKey.layerId === liveLayerId &&
       liveRenderedKey.version === (liveVersion ?? '') &&
-      liveRenderedKey.typeId === ctxTypeId(ctx)
+      liveRenderedKey.typeId === ctxTypeId(ctx) &&
+      liveRenderedKey.authorship === ctxAuthorshipStamp(ctx)
     ) {
       return;
     }
@@ -2377,6 +2382,21 @@ function ctxLoaded(ctx: EditorContext | null): boolean {
 }
 
 /**
+ * Authorship stamp of the context's loaded entity (`updated_at_ms`/`updated_at`
+ * and `updated_by`). Part of both the render signature and the store-subscribe
+ * gate (ошибка 46867a36): a property-value write updates the owner's authorship
+ * WITHOUT bumping its version, so the version legs alone would swallow the
+ * fresh metadata.
+ */
+function ctxAuthorshipStamp(ctx: EditorContext): string {
+  const entity = ctx.ownerType === 'thought' ? ctx.thought : ctx.link;
+  if (entity === null || entity === undefined) return '';
+  const updatedAt = entity.updated_at_ms ?? entity.updated_at ?? '';
+  const updatedBy = entity.updated_by ?? '';
+  return `${updatedAt}|${updatedBy}`;
+}
+
+/**
  * Shape key of the header for a context: same owner kind + same type (or both a
  * loading placeholder) means the field set is identical, so the header can be
  * retargeted in place instead of rebuilt (task 90b2256e). A loaded entity and a
@@ -2492,7 +2512,7 @@ async function render(): Promise<void> {
   const fullSignature =
     ctx === null
       ? 'null'
-      : `${identitySignature}|${ctx.ownerId}|${ctx.thought?.version ?? ''}|${ctx.link?.version ?? ''}|${ctxTypeId(ctx) ?? ''}`;
+      : `${identitySignature}|${ctx.ownerId}|${ctx.thought?.version ?? ''}|${ctx.link?.version ?? ''}|${ctxTypeId(ctx) ?? ''}|${ctxAuthorshipStamp(ctx)}`;
   if (fullSignature === lastSignature) {
     // Цель та же: дешёвый путь. Отложенный переход (задача 3054fe86) обязан
     // примениться и здесь — например, повторный клик по тому же свойству.
@@ -2550,6 +2570,7 @@ async function render(): Promise<void> {
           version:
             ctx.ownerType === 'thought' ? (ctx.thought?.version ?? '') : (ctx.link?.version ?? ''),
           typeId: ctxTypeId(ctx),
+          authorship: ctxAuthorshipStamp(ctx),
         };
 
   if (ctx === null || !identitySame || !skeletonLive) {
@@ -2567,6 +2588,7 @@ async function render(): Promise<void> {
   // can only belong to the CURRENT `scrollBox` — no DOM containment check.
   if (sameOwner && ctxLoaded(prevCtx) && ctxLoaded(ctx)) {
     if (!retargetHeader(ctx)) patchHeader(ctx);
+    refreshMetadataPane(ctx);
     applyPendingEditorReveal(ctx);
     applyPendingAttachmentAdd(ctx);
     return;
@@ -2664,6 +2686,20 @@ function retargetBuiltPanes(ctx: EditorContext): void {
       stalePanes.add(id);
     }
   }
+}
+
+/**
+ * Обновляет построенную вкладку «Метаданные» на месте при изменении ТОЙ ЖЕ
+ * открытой сущности (ошибка 46867a36). Локальное сохранение заголовка/типа/
+ * полей связи поднимает версию, а запись значения свойства и свежее авторство
+ * из ответа/фокуса — подпись авторства; обе дороги приходят в ветку той же
+ * сущности `render()`. Остальные панели не трогаются: строки свойств, поле
+ * комментария и прочие вкладки живут в своём кэше без пересборки.
+ */
+function refreshMetadataPane(ctx: EditorContext): void {
+  const pane = builtPanes.get('metadata');
+  if (pane === undefined) return;
+  tabRetargets.get('metadata')?.(pane, ctx);
 }
 
 /**
@@ -3577,6 +3613,148 @@ export function reflectLinkUpdate(updated: Link): void {
   // `saveLink`.
   scheduleStructuresRefresh();
   if (linkChangeAffectsGraph(before, updated)) invalidateGraphTab();
+}
+
+/** Поля авторства последней правки сущности (часть DTO мысли/связи). */
+type OwnerAuthorship = Partial<Pick<Thought, 'updated_at' | 'updated_at_ms' | 'updated_by'>>;
+
+/**
+ * Отбирает присутствующие поля авторства из DTO или события: отсутствующие
+ * ключи не попадают в патч (сервер прежней версии/фикстура без полей — поведение
+ * прежнее).
+ */
+function authorshipPatchOf(source: {
+  updated_at?: string;
+  updated_at_ms?: number;
+  updated_by?: string;
+}): OwnerAuthorship {
+  const patch: OwnerAuthorship = {};
+  if (source.updated_at !== undefined) patch.updated_at = source.updated_at;
+  if (source.updated_at_ms !== undefined) patch.updated_at_ms = source.updated_at_ms;
+  if (source.updated_by !== undefined) patch.updated_by = source.updated_by;
+  return patch;
+}
+
+/** Есть ли в патче хотя бы одно поле авторства. */
+function hasAuthorship(patch: OwnerAuthorship): boolean {
+  return (
+    patch.updated_at !== undefined ||
+    patch.updated_at_ms !== undefined ||
+    patch.updated_by !== undefined
+  );
+}
+
+/** Копия сущности со свежими полями авторства (та же ссылка, если нечего менять). */
+function withAuthorship<T extends Thought | Link>(entity: T, patch: OwnerAuthorship): T {
+  if (!hasAuthorship(patch)) return entity;
+  const next = { ...entity, ...patch };
+  if (
+    next.updated_at === entity.updated_at &&
+    next.updated_at_ms === entity.updated_at_ms &&
+    next.updated_by === entity.updated_by
+  ) {
+    return entity;
+  }
+  return next;
+}
+
+/**
+ * Разносит свежие поля авторства по всем снимкам открытой сущности в store
+ * (фокус, цель-снимок `editorTarget`, пассажир «Структур»). Версия сущности
+ * при этом не меняется — редактор перерисует метаданные по подписи авторства
+ * (`ctxAuthorshipStamp`), не пересоздавая шапку и панели.
+ */
+function applyOwnerAuthorship(
+  ownerType: 'thought' | 'link',
+  ownerId: string,
+  patch: OwnerAuthorship,
+): void {
+  if (!hasAuthorship(patch)) return;
+  const st = store.state;
+  if (ownerType === 'thought') {
+    const focus = st.focus;
+    if (focus !== null && focus.focused.id === ownerId) {
+      const updated = withAuthorship(focus.focused, patch);
+      if (updated !== focus.focused) applyFocusPatch({ ...focus, focused: updated });
+    }
+  }
+  const storePatch: Record<string, unknown> = {};
+  const target = st.editorTarget;
+  if (ownerType === 'thought') {
+    if (target !== null && target.kind === 'thought' && target.id === ownerId) {
+      if (target.thought !== undefined) {
+        const updated = withAuthorship(target.thought, patch);
+        if (updated !== target.thought) {
+          storePatch.editorTarget = { kind: 'thought' as const, id: ownerId, thought: updated };
+        }
+      }
+      const active = st.structuresActiveThought;
+      if (active !== null && active.id === ownerId) {
+        const updated = withAuthorship(active, patch);
+        if (updated !== active) {
+          storePatch.structuresActiveThought = updated;
+          storePatch.structuresActiveThoughtId = ownerId;
+        }
+      }
+    }
+  } else if (target !== null && target.kind === 'link' && target.id === ownerId) {
+    const updated = withAuthorship(target.link, patch);
+    if (updated !== target.link) {
+      storePatch.editorTarget = { kind: 'link' as const, id: ownerId, link: updated };
+    }
+  }
+  if (Object.keys(storePatch).length > 0) store.update(storePatch);
+}
+
+/** Номера последних перечитываний авторства по владельцу (гонки ответов). */
+const ownerMetaRefreshSeq = new Map<string, number>();
+
+/**
+ * Обновляет поля авторства ОТКРЫТОЙ в редакторе сущности после локальной
+ * записи, которая не возвращает DTO владельца (значение свойства: сервер
+ * поднимает `updated_at`/`updated_by` без инкремента версии, а REST отвечает
+ * значением, не сущностью — ошибка 46867a36). Один GET владельца, если редактор
+ * показывает именно его; патчим ТОЛЬКО поля авторства, чтобы не затереть более
+ * свежие локальные правки полей. Best-effort: ошибка чтения не всплывает.
+ */
+export async function refreshEditorOwnerMeta(
+  ownerType: 'thought' | 'link',
+  ownerId: string,
+): Promise<void> {
+  const networkId = store.state.networkId;
+  if (networkId === null) return;
+  const ctx = currentEditorContext();
+  if (
+    ctx === null ||
+    ctx.ownerType !== ownerType ||
+    ctx.ownerId !== ownerId ||
+    !ctxLoaded(ctx)
+  ) {
+    return;
+  }
+  const key = `${ownerType}:${ownerId}`;
+  const seq = (ownerMetaRefreshSeq.get(key) ?? 0) + 1;
+  ownerMetaRefreshSeq.set(key, seq);
+  try {
+    const fresh: Thought | Link =
+      ownerType === 'thought'
+        ? await etn.thoughts.get(networkId, ownerId)
+        : await etn.links.get(networkId, ownerId);
+    if (ownerMetaRefreshSeq.get(key) !== seq) return;
+    const ctxAfter = currentEditorContext();
+    if (
+      ctxAfter === null ||
+      ctxAfter.ownerType !== ownerType ||
+      ctxAfter.ownerId !== ownerId ||
+      !ctxLoaded(ctxAfter)
+    ) {
+      return;
+    }
+    applyOwnerAuthorship(ownerType, ownerId, authorshipPatchOf(fresh));
+  } catch {
+    // Перечитать не удалось — метаданные обновятся следующим сохранением или
+    // realtime-событием; сама запись значения уже прошла.
+  }
 }
 
 /**

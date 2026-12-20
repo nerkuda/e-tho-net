@@ -34,40 +34,107 @@ export interface MetadataFields {
   updatedBy: string | null;
 }
 
+/** Handle of an in-place updatable «Метаданные» block (вкладка редактора). */
+export interface MetadataBlockHandle {
+  /** Root `.metadata-block` node. */
+  root: HTMLElement;
+  /** Rewrites the displayed fields in place, keeping the row nodes. */
+  update(fields: MetadataFields): void;
+  /** Unsubscribes the block from the user cache. */
+  dispose(): void;
+}
+
 /** Builds the standalone «Метаданные» block; returns the root element. */
 export function buildMetadataBlock(fields: MetadataFields): HTMLElement {
-  ensureLoaded();
-  const root = div('metadata-block');
-  // Re-render the names when the user cache resolves a previously unknown id —
-  // cheap because the same two cells are rewritten; the date/id rows are
-  // untouched.
-  const unsubscribe = subscribe(repaintNames);
-  root.addEventListener('etn:metadata-dispose', unsubscribe);
-  repaintNames();
-  return root;
+  return createMetadataBlock(fields).root;
+}
 
-  function repaintNames(): void {
-    root.replaceChildren();
-    root.append(buildIdRow(fields.id));
-    const grid = div('metadata-grid');
-    grid.append(
-      buildAuthorRow(t('metadata.avtorCreate'), fields.createdBy),
-      buildDateRow(t('filter.created_at.dateCreate'), fields.createdAtMs),
-      buildAuthorRow(t('metadata.lastEditor'), fields.updatedBy),
-      buildDateRow(t('filter.updated_at.dateChanges'), fields.updatedAtMs),
-    );
-    root.append(grid);
-  }
+/**
+ * Builds the «Метаданные» block with an in-place updater (ошибка 46867a36):
+ * a same-entity refresh (local save or realtime `thought.updated`/`link.updated`)
+ * rewrites the author/date value nodes without recreating the block or the
+ * rows. The `id` row is swapped only when its shape changes (null ↔ non-null);
+ * the grid rows keep their nodes in that case too.
+ */
+export function createMetadataBlock(initial: MetadataFields): MetadataBlockHandle {
+  ensureLoaded();
+  let fields = initial;
+  const root = div('metadata-block');
+  let idView = buildIdRow(() => fields.id);
+  const createdBy = buildFieldRow(t('metadata.avtorCreate'));
+  const createdAt = buildFieldRow(t('filter.created_at.dateCreate'));
+  const updatedBy = buildFieldRow(t('metadata.lastEditor'));
+  const updatedAt = buildFieldRow(t('filter.updated_at.dateChanges'));
+  const grid = div('metadata-grid');
+  grid.append(createdBy.row, createdAt.row, updatedBy.row, updatedAt.row);
+  root.append(idView.row, grid);
+
+  // Same two text cells are rewritten when the user cache resolves a previously
+  // unknown id (or on an in-place `update`); the row nodes are untouched.
+  const repaint = (): void => {
+    const idIsNull = fields.id === null;
+    if ((idView.code === null) !== idIsNull) {
+      const next = buildIdRow(() => fields.id);
+      root.replaceChild(next.row, idView.row);
+      idView = next;
+    } else if (idView.code !== null) {
+      idView.code.textContent = fields.id ?? '';
+    }
+    createdBy.value.textContent = authorText(fields.createdBy);
+    createdAt.value.textContent = formatDateTime(fields.createdAtMs);
+    updatedBy.value.textContent = authorText(fields.updatedBy);
+    updatedAt.value.textContent = formatDateTime(fields.updatedAtMs);
+  };
+
+  const unsubscribe = subscribe(repaint);
+  root.addEventListener('etn:metadata-dispose', unsubscribe);
+  repaint();
+  return {
+    root,
+    update(next: MetadataFields): void {
+      fields = next;
+      repaint();
+    },
+    dispose(): void {
+      unsubscribe();
+    },
+  };
+}
+
+interface FieldRowView {
+  row: HTMLElement;
+  value: HTMLElement;
+}
+
+/** One label/value row of the grid, exposing its value node for in-place updates. */
+function buildFieldRow(label: string): FieldRowView {
+  const row = div('metadata-field');
+  row.append(el('span', 'metadata-field-label', label));
+  const value = el('span', 'metadata-field-value', '');
+  row.append(value);
+  return { row, value };
+}
+
+/** Text of an author cell: resolved name, else the neutral `(id)` fallback. */
+function authorText(userId: string | null): string {
+  return userId === null || userId === '' ? '—' : resolve(userId) ?? `(${userId})`;
+}
+
+interface IdRowView {
+  row: HTMLElement;
+  code: HTMLElement | null;
+  hint: HTMLElement | null;
 }
 
 /** The id row: a monospace id + a copy button (or the «will be assigned» hint). */
-function buildIdRow(id: string | null): HTMLElement {
+function buildIdRow(getId: () => string | null): IdRowView {
   const row = div('metadata-id-row');
   const label = el('span', 'metadata-id-label', 'id');
+  const id = getId();
   if (id === null) {
     const hint = el('span', 'muted metadata-id-hint', t('metadata.willPrisvoenSohranenii'));
     row.append(label, hint);
-    return row;
+    return { row, code: null, hint };
   }
   const value = el('code', 'metadata-id-value', id);
   setTooltip(value, t('metadata.clickToVydelit'));
@@ -89,32 +156,30 @@ function buildIdRow(id: string | null): HTMLElement {
     size: 's',
     title: t('metadata.copyIdBuferObmena'),
     onClick: () => {
-      void navigator.clipboard.writeText(id).then(
+      const currentId = getId();
+      if (currentId === null) return;
+      void navigator.clipboard.writeText(currentId).then(
         () => notice(t('metadata.idSkopirovan')),
         () => notice(t('contextMenu.notSucceededCopyId')),
       );
     },
   });
   row.append(label, value, copyBtn);
-  return row;
+  return { row, code: value, hint: null };
 }
 
 /** «Автор создания» / «Последний редактор» — резолвит id через кэш пользователей. */
 function buildAuthorRow(label: string, userId: string | null): HTMLElement {
-  const row = div('metadata-field');
-  row.append(el('span', 'metadata-field-label', label));
-  const text =
-    userId === null || userId === '' ? '—' : resolve(userId) ?? `(${userId})`;
-  row.append(el('span', 'metadata-field-value', text));
-  return row;
+  const view = buildFieldRow(label);
+  view.value.textContent = authorText(userId);
+  return view.row;
 }
 
 /** «Дата создания» / «Дата изменения» — формат `yyyy-MM-dd hh:mm:ss`. */
 function buildDateRow(label: string, value: number | string | null): HTMLElement {
-  const row = div('metadata-field');
-  row.append(el('span', 'metadata-field-label', label));
-  row.append(el('span', 'metadata-field-value', formatDateTime(value)));
-  return row;
+  const view = buildFieldRow(label);
+  view.value.textContent = formatDateTime(value);
+  return view.row;
 }
 
 /** Pads a 1- or 2-digit value to 2 digits (manual ISO-style formatting). */
@@ -153,7 +218,7 @@ export function buildMetadataRows(fields: MetadataFields): HTMLElement {
 
   function repaint(): void {
     root.replaceChildren();
-    root.append(buildIdRow(fields.id));
+    root.append(buildIdRow(() => fields.id).row);
     root.append(
       buildAuthorRow(t('metadata.avtorCreate'), fields.createdBy),
       buildDateRow(t('filter.created_at.dateCreate'), fields.createdAtMs),

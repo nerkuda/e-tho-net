@@ -68,6 +68,7 @@ import {
   invalidateGraphTab,
   clearPendingPropertyReveal,
   pendingPropertyRevealFor,
+  refreshEditorOwnerMeta,
   registerTabContent,
   registerTabRetarget,
   type EditorContext,
@@ -578,6 +579,10 @@ async function clearRowValue(ref: RowPropertyRef): Promise<void> {
     const networkId = requireNetworkId();
     if (!ref.isLink) {
       await etn.properties.remove(networkId, ref.ownerType, ref.ownerId, ref.key);
+      // Удаление значения обновляет авторство владельца на сервере (`touchOwner`
+      // без инкремента версии) — освежаем метаданные открытой сущности (ошибка
+      // 46867a36).
+      void refreshEditorOwnerMeta(ref.ownerType, ref.ownerId);
       // Своя мутация значения — граница чтения (спека d9f1dd6f, ошибка
       // da7bbb53, круг 3): чтение, начатое ДО удаления и доехавшее последним,
       // не имеет права вернуть удалённое значение. Сдвигаем поколение
@@ -627,6 +632,9 @@ async function removeOutsideRowValue(ref: RowPropertyRef): Promise<void> {
       ref.key,
       ref.isLink ? ref.side : null,
     );
+    // Удаление значения обновляет авторство владельца на сервере (`touchOwner`)
+    // — освежаем метаданные открытой сущности (ошибка 46867a36).
+    void refreshEditorOwnerMeta(ref.ownerType, ref.ownerId);
     // Своя мутация: поздний ответ чтения, начатого до удаления, не должен
     // вернуть удалённое значение (ошибка da7bbb53, круг 3).
     bumpValueReads({ ownerType: ref.ownerType, ownerId: ref.ownerId });
@@ -2735,6 +2743,9 @@ function buildOutsideLinkCell(
         remaining.length > 0 ? remaining : null,
         side,
       );
+      // Запись значения обновляет авторство владельца (`touchOwner`) — освежаем
+      // метаданные открытой сущности (ошибка 46867a36).
+      void refreshEditorOwnerMeta(ownerType, ownerId);
       repaintAfterLinkValueWrite(ownerType, ownerId);
       // Своё значение свойства-связи меняет состав публикации: сигнал слоя —
       // ускоритель (своё realtime-эхо приходит с B1, но асинхронно); гейт
@@ -3512,6 +3523,10 @@ function buildEditorCell(opts: {
           definition.value_type === 'link' ? opts.side ?? null : null,
         );
       }
+      // Запись/удаление значения обновляет авторство владельца на сервере
+      // (`touchOwner` без инкремента версии; REST отвечает значением, не
+      // сущностью) — освежаем метаданные открытой сущности (ошибка 46867a36).
+      void refreshEditorOwnerMeta(ownerType, ownerId);
       // Своя запись значения свойства меняет состав публикации: сигнал слоя —
       // ускоритель (своё realtime-эхо приходит с B1, но асинхронно). Скаляр —
       // как в realtime `property-value.set` — тоже помечает живой текст
