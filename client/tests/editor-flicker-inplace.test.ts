@@ -1456,3 +1456,82 @@ describe('e75e66c8: редактор связи — обновление на м
     assert.ok(headerText.includes('lb / lb_back'), `шапка показывает новый тип: ${headerText}`);
   });
 });
+
+describe('5e2ea541: ветки applyRealtimeToEditorTarget удержаны постоянными тестами', () => {
+  it('устаревшее thought.updated (version <= снимка) игнорируется', async () => {
+    const target = makeTargetThought({ version: 3, title: 'Current' });
+    const { scrollBox, store } = await mountEditorHarness('main', 'baseline', target);
+    assert.equal((scrollBox.querySelector('.editor-title-input') as ShimElement).value, 'Current');
+    routeEvent('thought.updated', { id: TARGET, version: 2, changes: { title: 'Stale' } }, 60);
+    await flush(60);
+    await flush(60);
+    assert.equal(store.state.editorTarget?.thought?.version, 3, 'версия снимка не откатилась');
+    assert.equal(store.state.editorTarget?.thought?.title, 'Current', 'заголовок снимка не откатился');
+    assert.equal((scrollBox.querySelector('.editor-title-input') as ShimElement).value, 'Current');
+  });
+
+  it('событие чужой сети не трогает снимок (и через роутер, и в обход ctx)', async () => {
+    const target = makeTargetThought();
+    const { scrollBox, store } = await mountEditorHarness('main', 'baseline', target);
+    const mods = (globalThis as any).__etnTestModules;
+    const evt: any = {
+      seq: 70,
+      network_id: 'n2',
+      type: 'thought.updated',
+      occurred_at: new Date().toISOString(),
+      data: { id: TARGET, version: 2, changes: { title: 'Foreign' } },
+    };
+    mods.router.routeRealtimeEvent(evt, { networkId: NET });
+    mods.router.routeRealtimeEvent(evt);
+    mods.effects.applyDerivedRealtime(evt);
+    await flush(60);
+    await flush(60);
+    assert.equal(store.state.editorTarget?.thought?.version, 1, 'версия снимка не изменилась');
+    assert.equal(store.state.editorTarget?.thought?.title, 'TargetOld', 'заголовок снимка не изменился');
+    assert.equal((scrollBox.querySelector('.editor-title-input') as ShimElement).value, 'TargetOld');
+  });
+
+  it('parent_id из changes не попадает в снимок мысли', async () => {
+    const target = makeTargetThought();
+    const { scrollBox, store } = await mountEditorHarness('main', 'baseline', target);
+    routeEvent(
+      'thought.updated',
+      { id: TARGET, version: 2, changes: { title: 'Moved', parent_id: 'pX' } },
+      61,
+    );
+    await flush(60);
+    await flush(60);
+    const snap = store.state.editorTarget?.thought;
+    assert.equal(snap?.title, 'Moved');
+    assert.equal(snap?.version, 2);
+    assert.equal(Object.prototype.hasOwnProperty.call(snap, 'parent_id'), false, 'parent_id отброшен');
+    assert.equal((scrollBox.querySelector('.editor-title-input') as ShimElement).value, 'Moved');
+  });
+
+  it('устаревшее link.updated (version <= снимка) игнорируется', async () => {
+    const { scrollBox, store } = await mountLinkEditorHarness();
+    const header0 = scrollBox.querySelector('.editor-fields') as ShimElement;
+    const row0 = header0.querySelector('.ui-choice-row') as ShimElement;
+    const checkbox0 = firstByTag(row0, 'input') as ShimElement;
+    assert.equal((checkbox0 as any).checked, true, 'исходно связь актуальна');
+    routeEvent('link.updated', { id: 'l1', version: 1, changes: { active: false } }, 62);
+    await flush(60);
+    await flush(60);
+    assert.equal(store.state.editorTarget?.link?.active, true, 'активность связи не откатилась');
+    assert.equal(store.state.editorTarget?.link?.version, 1);
+    assert.equal((checkbox0 as any).checked, true, 'флажок не изменился');
+  });
+
+  it('внешнее thought.updated обновляет и structuresActiveThought той же мысли', async () => {
+    const target = makeTargetThought();
+    const { scrollBox, store } = await mountEditorHarness('main', 'baseline', target);
+    assert.equal(store.state.structuresActiveThought?.id, TARGET);
+    routeEvent('thought.updated', { id: TARGET, version: 2, changes: { title: 'BothNew' } }, 63);
+    await flush(60);
+    await flush(60);
+    assert.equal(store.state.editorTarget?.thought?.title, 'BothNew', 'снимок цели обновлён');
+    assert.equal(store.state.structuresActiveThought?.title, 'BothNew', 'structuresActiveThought обновлён');
+    assert.equal(store.state.structuresActiveThought?.version, 2);
+    assert.equal((scrollBox.querySelector('.editor-title-input') as ShimElement).value, 'BothNew');
+  });
+});
