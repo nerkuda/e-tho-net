@@ -1461,8 +1461,8 @@ export const en = {
   'dialog.saveExport.title': 'Save export',
   'dialog.pickArchive.title': 'Select .etnx archive',
   'dialog.pickArchive.filter': 'ETN export (.etnx, .zip)',
-  'dialog.pickImage.title': 'Select image',
-  'dialog.pickImage.filter': 'Images',
+  'dialog.imagePicker.title': 'Select image',
+  'dialog.imagePicker.filter': 'Images',
   'dialog.pickFile.title': 'Select file',
 
   // -- Подключение к серверу (ошибка 390e9746) -----------------------------

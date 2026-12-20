@@ -114,8 +114,8 @@ export function archiveDialogLabels(): DialogLabels {
 /** Диалог выбора изображения. */
 export function imageDialogLabels(): DialogLabels {
   return {
-    title: t('dialog.pickImage.title'),
-    filterName: t('dialog.pickImage.filter'),
+    title: t('dialog.imagePicker.title'),
+    filterName: t('dialog.imagePicker.filter'),
   };
 }
 
