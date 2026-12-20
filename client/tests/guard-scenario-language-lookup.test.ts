@@ -911,6 +911,12 @@ const CLEAN_FIXTURES: ReadonlyArray<{ name: string; step: string }> = [
     name: 'attribute-value-selector',
     step: ".menu-item[data-kind='manual']",
   },
+  {
+    // s5: ASCII-литерал без пробелов не считается началом подписи (`public` —
+    // начало `publication`, но одиночное слово-идентификатор, не подпись).
+    name: 'ascii-word-prefix',
+    step: "document.querySelector('.menu-item').textContent.trim() === 'public'",
+  },
 ];
 
 /** typeof-негативы обеих форм записи — `typeof x` и `typeof(x)`. */
@@ -1350,6 +1356,7 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'негатив подписи: short-cjk-literal',
   'негатив подписи: prefix-no-word-boundary',
   'негатив подписи: attribute-value-selector',
+  'негатив подписи: ascii-word-prefix',
   'typeof: реальный сценарий календаря чист',
   'typeof: typeof-title',
   'typeof: typeof-placeholder',
@@ -1688,7 +1695,7 @@ describe('guard: сценарии стенда не ищут интерфейс 
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = 'cf822de65fa8140f';
+const SELF_SOURCE_SKELETON_HASH = '00291406e8d99ffd';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным, позитивы и самопроверка не пусты', hash: '01b7fbcd8ec241ba' },
