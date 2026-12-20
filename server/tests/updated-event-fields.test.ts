@@ -1501,6 +1501,49 @@ describe(
         assert.equal(cache.body_md, db.body_md);
         assert.equal(cache.body_html, db.body_html);
         assert.equal(cache.title, db.title);
+
+        const activityComments = (outcome.activity ?? [])
+          .filter(
+            (entry): entry is Extract<WriteActivityEntry, { kind: 'comment' }> =>
+              entry.kind === 'comment',
+          )
+          .map((entry) => ({
+            action: entry.action,
+            comment: entry.comment as unknown as Comment,
+          }));
+        assert.deepEqual(
+          activityComments.map(({ action, comment }) => ({
+            action,
+            version: comment.version,
+            body_md: comment.body_md,
+            body_html: comment.body_html,
+            title: comment.title,
+          })),
+          [
+            {
+              action: 'created',
+              version: 1,
+              body_md: 'шаг 1',
+              body_html: renderMarkdown('шаг 1'),
+              title: null,
+            },
+            {
+              action: 'updated',
+              version: 2,
+              body_md: 'шаг 2',
+              body_html: renderMarkdown('шаг 2'),
+              title: null,
+            },
+            {
+              action: 'updated',
+              version: 3,
+              body_md: 'шаг 3',
+              body_html: renderMarkdown('шаг 3'),
+              title: null,
+            },
+          ],
+          'журнал активности комментария держит тело своего шага',
+        );
       } finally {
         ndb.close();
       }
