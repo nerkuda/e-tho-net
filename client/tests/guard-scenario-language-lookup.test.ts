@@ -25,8 +25,9 @@
  * `lib/locales/ru|en|zh.ts` + словари `texts` всех сценариев) целиком или как
  * начало подписи. У многословных подписей начало сверяется по границе слова
  * (подсказка «Sort publications within shelves; …» ищется как «Sort
- * publications»); у письменностей без пробелов (китайская, японская,
- * корейская) границы слова нет — началом считается любой префикс.
+ * publications») и порог длины — от 8 символов; у письменностей без пробелов
+ * (китайская, японская, корейская) границы слова нет — началом считается
+ * любой префикс от 2 символов (односимвольный литерал чист).
  * До сверки с корпусом вычитаются контексты-идентификаторы: значения атрибутов
  * (кроме подписных `title`/`placeholder`), имена атрибутов, аргументы-селекторы
  * (`querySelector*`, `closest`, `matches`, `getElementById`, `classList.*`),
@@ -41,9 +42,11 @@
  *     краснят, хотя это кодовые идентификаторы: вычет контекста знает
  *     `dataset.*`, атрибуты и селекторы, но не свойства `className`/`id`;
  *   - `document.title` сам не входит в правило (заголовок документа, а не
- *     элемент интерфейса), но литерал в строке, где раньше встретился
- *     `.menu-item`/`.ui-btn`, проверяется как подпись — `document.title === …`
- *     в такой строке краснит;
+ *     элемент интерфейса), но окно `.menu-item`/`.ui-btn` — выражение до `;`
+ *     (не длиннее 160/200 символов): литерал в том же выражении до `;` после
+ *     селектора проверяется как подпись — `document.title === …` в одном
+ *     выражении с `.menu-item` краснит, а `document.querySelector('.menu-item');
+ *     document.title === 'Publications'` (через `;`) — чист;
  *   - однократное объявление (`const/let/var x = …getAttribute('title')…`)
  *     отслеживается вместе со сравнением переменной, даже если в
  *     инициализаторе обёртка (`normalize(…)`) или конкатенация (`… + '…'`);
@@ -288,9 +291,10 @@ const LABEL_CORPUS_VALUES: readonly string[] = [...LABEL_CORPUS].sort();
 /**
  * Литерал — начало подписи корпуса? Многословный литерал сверяется по границе
  * слова (`Sort publications` — начало подсказки «Sort publications within
- * shelves; …»). Для письменностей без пробелов (китайская, японская, корейская)
- * границы слова нет — началом считается любой префикс, поэтому `startsWith`
- * по началу подписи виден без требования пробела.
+ * shelves; …») и порогу длины 8 символов. Для письменностей без пробелов
+ * (китайская, японская, корейская) границы слова нет — началом считается любой
+ * префикс от 2 символов (`text.length < 2` отсекает одиночный литерал), поэтому
+ * `startsWith` по началу подписи виден без требования пробела.
  */
 function isLabelPrefix(text: string): boolean {
   const spaced = text.includes(' ');
@@ -807,6 +811,17 @@ const VIOLATION_FIXTURES: ReadonlyArray<{
     expected: [
       { rule: 'button-label-equality', text: '对书架内的出版物排序' },
       { rule: 'menu-item-label', text: '对书架内的出版物排序' },
+    ],
+  },
+  {
+    // Граница порога длины для письменностей без пробелов: префикс от 2
+    // символов — красный (`text.length < 2` в `isLabelPrefix`); односимвольный
+    // литерал (`short-cjk-literal`) — чист.
+    name: 'zhTwoCharPrefix',
+    step: "document.querySelector('.menu-item').textContent.trim() === '对书'",
+    expected: [
+      { rule: 'button-label-equality', text: '对书' },
+      { rule: 'menu-item-label', text: '对书' },
     ],
   },
   {
@@ -1355,6 +1370,7 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'литерал подписи: lowercaseMenu',
   'литерал подписи: zhPrefixTitle',
   'литерал подписи: zhPrefixMenu',
+  'литерал подписи: zhTwoCharPrefix',
   'литерал подписи: assignedTitle',
   'литерал подписи: titleProperty',
   'литерал подписи: textContentStarts',
@@ -1721,7 +1737,7 @@ describe('guard: сценарии стенда не ищут интерфейс 
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '1defdaf150326b0b';
+const SELF_SOURCE_SKELETON_HASH = '40da32f525fad5a5';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным, позитивы и самопроверка не пусты', hash: '01b7fbcd8ec241ba' },
