@@ -145,7 +145,7 @@ async function resourceTemplateDescriptions(): Promise<Map<string, string>> {
 /** Якорные фразы `etn.comments.update` (0.17.3, ошибка 8e34b02f). */
 const COMMENTS_UPDATE_ANCHORS: readonly string[] = [
   '`changes.targets`',
-  'chronological only',
+  'apply to chronological entries only',
   'the full new owner list as thought ids',
   'first is primary',
   '`[]` re-attaches to HOME',
@@ -224,16 +224,25 @@ const PHRASE_FIXTURES: readonly PhraseFixture[] = [
   {
     name: 'чисто: все якорные фразы в описании',
     description:
-      'Patch a comment. `changes.targets` — chronological only: the full new owner list as thought ids, first is primary, `[]` re-attaches to HOME. Returns { id, version, targets }.',
+      'Patch any comment by `comment_id` — last-write-wins per field. `valid_from`/`valid_to` apply to chronological entries only. `changes.targets` — chronological only: the full new owner list as thought ids, first is primary, `[]` re-attaches to HOME. Returns { id, version, targets }.',
     phrases: COMMENTS_UPDATE_ANCHORS,
     expectedMissing: [],
   },
   {
     name: 'красный: снята фраза «first is primary» (M3)',
     description:
-      'Patch a comment. `changes.targets` — chronological only: the full new owner list as thought ids, `[]` re-attaches to HOME. Returns { id, version, targets }.',
+      'Patch any comment by `comment_id` — last-write-wins per field. `valid_from`/`valid_to` apply to chronological entries only. `changes.targets` — chronological only: the full new owner list as thought ids, `[]` re-attaches to HOME. Returns { id, version, targets }.',
     phrases: COMMENTS_UPDATE_ANCHORS,
     expectedMissing: ['first is primary'],
+  },
+  {
+    // Уникальный якорь: «chronological only» есть и в фразе про changes.targets,
+    // поэтому потеря «only» в «entries only» ловится только полной фразой.
+    name: 'красный: снято «only» в «entries only» (8e34b02f)',
+    description:
+      'Patch any comment by `comment_id` — last-write-wins per field. `valid_from`/`valid_to` apply to chronological entries. `changes.targets` — chronological only: the full new owner list as thought ids, first is primary, `[]` re-attaches to HOME. Returns { id, version, targets }.',
+    phrases: COMMENTS_UPDATE_ANCHORS,
+    expectedMissing: ['apply to chronological entries only'],
   },
   {
     name: 'чисто: якоря comments.delete в теме гайда',
@@ -267,6 +276,7 @@ const PHRASE_FIXTURES: readonly PhraseFixture[] = [
 const PHRASE_FIXTURE_REGISTRY: readonly string[] = [
   'чисто: все якорные фразы в описании',
   'красный: снята фраза «first is primary» (M3)',
+  'красный: снято «only» в «entries only» (8e34b02f)',
   'чисто: якоря comments.delete в теме гайда',
   'красный: снята фраза «with its targets» (314c427f)',
   'красный: снята фраза «and its targets» (314c427f)',
@@ -900,7 +910,7 @@ describe('guard: MCP — описания несут контрактные фо
  * чтения; пересчёт — `npm run guard:anchors -- server/tests/guard-mcp-description-contracts.test.ts`,
  * свежесть якорей стережёт `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = 'b3c9d0356d432436';
+const SELF_SOURCE_SKELETON_HASH = 'cd2e6fe6cac63238';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'самопроверка: фикстуры детектора и линии включения краснят и чистят по таблицам', hash: '23f45c66d91b1311' },
