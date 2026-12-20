@@ -57,9 +57,11 @@
  * извлечённые чистые функции `liveCatalogueViolations`, `phraseComposerCallersAt`
  * и правила `GuardRule`; именованные кейсы `SELF_CHECK_CASES` держат «должно
  * краснить» и «должно быть чисто» для КАЖДОЙ ветки: изолированные кейсы живого
- * справочника, правила (включая inline- и allow-ветки), оба точных перечня
- * большой фикстуры (`REGISTRY_VIOLATIONS` — 5, `ALL_FIXTURE_VIOLATIONS` — 13) и
- * потребители композера фразы. Каждый кейс — ровно одна проверка; имена кейсов
+ * справочника (включая границу распознавания `propertyCatalogueRows`/`WithSides`
+ * и непустой `new Map(rows)` в месте без операндов), правила (включая inline- и
+ * allow-ветки), оба точных перечня большой фикстуры (`REGISTRY_VIOLATIONS` — 5,
+ * `ALL_FIXTURE_VIOLATIONS` — 13) и потребители композера фразы. Каждый кейс — ровно
+ * одна проверка; имена кейсов
  * сверяются с линией `SELF_CHECK_BASELINE` двусторонне (`caseLineViolations`).
  * Пустой `run()` ловит счётчик проверок `assertionCountViolations` и его
  * фикстурные кейсы; сам счётчик, вызовы в цикле самопроверки и якорные `it` —
@@ -77,8 +79,11 @@
  * Границы самопроверки (точный список; пересчёт — `npm run guard:anchors -- <пакет>`,
  * проверка без записи — `npm run guard:anchors:check -- <пакет>`; свежесть якорей
  * стережёт `guard-anchors-fresh.test.ts`):
- *  1. Удаление якорного блока целиком (`self-source-anchors:start`…`end`) или обоих
- *     якорных `it` при целых константах — зелёный.
+ *  1. Снятие якорного блока целиком (`self-source-anchors:start`…`end`) или обоих
+ *     якорных `it` при целых константах — красный: срабатывают логические `it` «линии
+ *     включения по данным и самопроверка не пусты» и «позитивы сторожа: проверки
+ *     реально исполняются в файле» (их держат позитивы-мета «якорь: прямой it якорей
+ *     удерживается» и «якорь: взаимный it якорей удерживается» по тексту файла).
  *  2. Правка теста с полным пересчётом обоих хешей штатным генератором (включая
  *     подмену источника/чтения с пересчётом) — открытая граница, вынесена заказчику
  *     (решение по стандарту `f36a5207`).
@@ -830,6 +835,26 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
       ),
   },
   {
+    name: 'живой справочник: место без операндов с непустым new Map(rows) — красный',
+    run: () =>
+      assert.deepEqual(
+        catalogueViolations(
+          ['screens/activity/activity.ts'],
+          {
+            'screens/activity/activity.ts': [
+              '// пустая карта кэша не делает data.registry пустым',
+              'const cache = new Map();',
+              'buildFilterEditor({ data: { registry: new Map(rows) } });',
+              '',
+            ].join('\n'),
+            'editor/publication-card.ts': VALID_PUBLICATION_CARD,
+          },
+          () => VALID_FILTER_EDITOR_LIB,
+        ),
+        ['screens/activity/activity.ts: ожидался явный пустой реестр (место без операндов-свойств)'],
+      ),
+  },
+  {
     name: 'живой справочник: рецепт публикации без opts.registry — красный',
     run: () =>
       assert.deepEqual(
@@ -871,6 +896,23 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
           ['screens/fake/panel.ts'],
           {
             'screens/fake/panel.ts': 'buildFilterEditor({ data: { registry } });\n',
+            'editor/publication-card.ts': VALID_PUBLICATION_CARD,
+          },
+          () => VALID_FILTER_EDITOR_LIB,
+        ),
+        ['screens/fake/panel.ts: data.registry не из общего живого справочника lib/property-catalogue.ts'],
+      ),
+  },
+  {
+    name: 'живой справочник: ревизия без чтения справочника — красный',
+    run: () =>
+      assert.deepEqual(
+        catalogueViolations(
+          ['screens/fake/panel.ts'],
+          {
+            'screens/fake/panel.ts':
+              'const sinceRevision = propertyCatalogueRevision(networkId);\n' +
+              'buildFilterEditor({ data: { registry } });\n',
             'editor/publication-card.ts': VALID_PUBLICATION_CARD,
           },
           () => VALID_FILTER_EDITOR_LIB,
@@ -1668,9 +1710,11 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'живой справочник: большая фикстура — точный перечень 5',
   'живой справочник: чистые места, карточка и редактор — чисто',
   'живой справочник: место без операндов без пустого реестра — красный',
+  'живой справочник: место без операндов с непустым new Map(rows) — красный',
   'живой справочник: рецепт публикации без opts.registry — красный',
   'живой справочник: снимок реестра вместо живого — красный',
   'живой справочник: место без чтения живого справочника — красный',
+  'живой справочник: ревизия без чтения справочника — красный',
   'живой справочник: собственное чтение реестра — красный',
   'живой справочник: карточка публикации не найдена — красный',
   'живой справочник: карточка без живого справочника — красный',
@@ -2423,7 +2467,7 @@ const GUARD_POSITIVE_BASELINE: readonly string[] = [
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = 'bf4f1c40340568a2';
+const SELF_SOURCE_SKELETON_HASH = '718b694b6e9e95d1';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
