@@ -17,7 +17,9 @@
  *   npm run guard:anchors:check -- client      # только проверка, без записи
  *
  * `--check` — режим проверки: расхождение объявленных якорей с текущим
- * текстом печатается и даёт ненулевой код возврата; файлы не меняются. Тот же
+ * текстом печатается и даёт ненулевой код возврата; файлы не меняются. В
+ * режиме пакета проверяются все `guard-*.test.ts` (и прочие тесты с блоком
+ * якорей): сторож без блока якорей тоже даёт `STALE` и код 1. Тот же
  * инвариант проверяет тест `tests/guard-anchors-fresh.test.ts` в каждом пакете.
  *
  * Порядок после правки сторожа: правка → `npm run guard:anchors -- <пакет>` →
@@ -59,22 +61,23 @@ function packageOf(relFile) {
   return first === 'client' || first === 'server' ? first : null;
 }
 
-/** Все сторожа пакета, в которых уже есть блок якорей. */
-function listAnchoredTests(packageName) {
+/** Все сторожа пакета (`guard-*.test.ts`) и прочие тесты пакета с блоком якорей. */
+function listPackageTests(packageName) {
   const testsDir = path.join(REPO_ROOT, packageName, 'tests');
   return fs
     .readdirSync(testsDir)
     .filter((name) => name.endsWith('.test.ts'))
     .map((name) => `${packageName}/tests/${name}`)
-    .filter((relFile) =>
-      ANCHOR_BLOCK_MARKER_RE.test(fs.readFileSync(path.join(REPO_ROOT, relFile), 'utf8')),
-    )
+    .filter((relFile) => {
+      if (path.basename(relFile).startsWith('guard-')) return true;
+      return ANCHOR_BLOCK_MARKER_RE.test(fs.readFileSync(path.join(REPO_ROOT, relFile), 'utf8'));
+    })
     .sort();
 }
 
 /** Разворачивает аргумент CLI (имя пакета или путь к файлу) в список целей. */
 function resolveTargetArg(arg) {
-  if (arg === 'client' || arg === 'server') return listAnchoredTests(arg);
+  if (arg === 'client' || arg === 'server') return listPackageTests(arg);
   const fromRoot = path.resolve(REPO_ROOT, arg);
   const abs = fs.existsSync(fromRoot) ? fromRoot : path.resolve(process.cwd(), arg);
   if (!fs.existsSync(abs)) throw new Error(`файл не найден: ${arg}`);
@@ -178,7 +181,16 @@ async function main() {
   const targets = [...new Set(args.flatMap(resolveTargetArg))];
   let stale = 0;
   for (const relFile of targets) {
-    const result = await recomputeFile(relFile, checkOnly);
+    let result;
+    try {
+      result = await recomputeFile(relFile, checkOnly);
+    } catch (error) {
+      if (!checkOnly) throw error;
+      stale += 1;
+      const message = error instanceof Error ? error.message : String(error);
+      console.log(`STALE ${relFile} (${message})`);
+      continue;
+    }
     if (checkOnly) {
       if (!result.fresh) {
         stale += 1;
@@ -193,7 +205,9 @@ async function main() {
     }
   }
   if (checkOnly && stale > 0) {
-    console.error(`Якоря устарели в ${stale} файл(ах) — пересчитай: npm run guard:anchors -- <пакет>`);
+    console.error(
+      `Якоря устарели или неполны в ${stale} файл(ах) — пересчитай: npm run guard:anchors -- <пакет>`,
+    );
     process.exitCode = 1;
   }
 }

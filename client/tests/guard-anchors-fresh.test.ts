@@ -141,6 +141,25 @@ function listAnchoredGuardFiles(): string[] {
     .sort();
 }
 
+/** Нарушения полноты: каждый guard-*.test.ts обязан иметь якорный блок (чистая функция). */
+function missingAnchorBlockViolations(
+  entries: readonly { name: string; source: string }[],
+): string[] {
+  if (entries.length === 0) return ['в пакете нет guard-*.test.ts — линия включения пуста'];
+  return entries
+    .filter((entry) => !ANCHOR_BLOCK_MARKER_RE.test(entry.source))
+    .map((entry) => `${entry.name}: сторож без якорного блока self-source-anchors`);
+}
+
+/** Все guard-*.test.ts пакета с содержимым — для проверки полноты якорных блоков. */
+function listGuardFiles(): { name: string; source: string }[] {
+  return fs
+    .readdirSync(TESTS_DIR)
+    .filter((name) => name.startsWith('guard-') && name.endsWith('.test.ts'))
+    .map((name) => ({ name, source: fs.readFileSync(path.join(TESTS_DIR, name), 'utf8') }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
 describe('свежесть якорей самопроверки сторожей', () => {
   const PROBE_IT = "it('кейс', () => { assert.ok(true); })";
   const FIXTURE_BASE = `const before = 1;\n${PROBE_IT}`;
@@ -179,6 +198,26 @@ describe('свежесть якорей самопроверки стороже�
 
   it('блок якорей не найден — красный (фикстура)', () => {
     assert.deepEqual(anchorFreshnessViolations(FIXTURE_BASE), [NOT_FOUND_MESSAGE]);
+  });
+
+  it('сторож без якорного блока — красный (фикстура)', () => {
+    assert.deepEqual(
+      missingAnchorBlockViolations([{ name: 'guard-x.test.ts', source: FIXTURE_BASE }]),
+      ['guard-x.test.ts: сторож без якорного блока self-source-anchors'],
+    );
+  });
+
+  it('все сторожа с якорным блоком — чисто (фикстура)', () => {
+    assert.deepEqual(
+      missingAnchorBlockViolations([{ name: 'guard-x.test.ts', source: FRESH_SOURCE }]),
+      [],
+    );
+  });
+
+  it('пустой список guard-*.test.ts — красный (фикстура)', () => {
+    assert.deepEqual(missingAnchorBlockViolations([]), [
+      'в пакете нет guard-*.test.ts — линия включения пуста',
+    ]);
   });
 
   it('неполное объявление якорей — красный (фикстура)', () => {
@@ -227,6 +266,11 @@ describe('свежесть якорей самопроверки стороже�
     assert.deepEqual(anchorFreshnessViolations(quotedSource), []);
   });
 
+  it('у каждого сторожа пакета есть якорный блок', () => {
+    const failures = missingAnchorBlockViolations(listGuardFiles());
+    assert.deepEqual(failures, [], failures.join('\n'));
+  });
+
   it('якоря всех сторожей пакета соответствуют текущему тексту', () => {
     const files = listAnchoredGuardFiles();
     assert.ok(files.length > 0, 'в пакете нет размеченных сторожей — линия включения пуста');
@@ -252,17 +296,21 @@ describe('свежесть якорей самопроверки стороже�
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '4ab70607a838f55f';
+const SELF_SOURCE_SKELETON_HASH = '7b93612c9ca7bd15';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'свежий блок якорей — чисто (фикстура)', hash: '86f18ee0a0a884ab' },
   { name: 'изменённый текст it — красный (фикстура)', hash: '42b14b7da3135250' },
   { name: 'изменённый код вне it — красный (фикстура)', hash: 'ab9d302b9e6a55d1' },
   { name: 'блок якорей не найден — красный (фикстура)', hash: '1c35778442106140' },
+  { name: 'сторож без якорного блока — красный (фикстура)', hash: '3508aff5f722ad50' },
+  { name: 'все сторожа с якорным блоком — чисто (фикстура)', hash: '6ccaf7af7c18aa6b' },
+  { name: 'пустой список guard-*.test.ts — красный (фикстура)', hash: '78b0d5088c7c3437' },
   { name: 'неполное объявление якорей — красный (фикстура)', hash: '3b2430ce573c4686' },
   { name: 'счёт якорей разошёлся — красный (фикстура)', hash: '9705faeeb55e2474' },
   { name: 'имя it в SELF_SOURCE_ANCHORS разошлось — красный (фикстура)', hash: '7fc3350027846fa3' },
   { name: 'имя it в двойных кавычках и с экранированием разобрано (фикстура)', hash: 'a89c0969dc35b0e7' },
+  { name: 'у каждого сторожа пакета есть якорный блок', hash: 'd3e51b4b26166660' },
   { name: 'якоря всех сторожей пакета соответствуют текущему тексту', hash: '336bb0daa144c2d5' },
   { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: 'a94dbe54e000a51d' },
   { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
