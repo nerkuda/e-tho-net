@@ -1731,9 +1731,10 @@ describe(
       const dir = mkdtempSync(path.join(tmpdir(), 'etn-hash-'));
       const attachmentsDir = path.join(dir, 'attachments');
       mkdirSync(attachmentsDir, { recursive: true });
-      // Граница каталога вложений (ошибка fb21b6ba): хешируется только файл
-      // внутри каталога вложений; без контекста каталога хеш не считается.
-      const db = pre050Db({ attachmentsDir });
+      // Граница каталога вложений (ошибки fb21b6ba, 75d37f9b): хешируется
+      // только файл внутри каталога вложений, а сам каталог обязан лежать
+      // внутри dataDir; без контекста каталога хеш не считается.
+      const db = pre050Db({ attachmentsDir, dataDir: dir });
       try {
         const filePath = path.join(attachmentsDir, 'sample.bin');
         const payload = Buffer.from('ETN attachment payload', 'utf8');
@@ -1778,7 +1779,7 @@ describe(
       const dir = mkdtempSync(path.join(tmpdir(), 'etn-hash-cap-'));
       const attachmentsDir = path.join(dir, 'attachments');
       mkdirSync(attachmentsDir, { recursive: true });
-      const db = pre050Db({ attachmentsDir });
+      const db = pre050Db({ attachmentsDir, dataDir: dir });
       try {
         // Разреженные файлы на потолке и на байт больше: потолок — это
         // ATTACHMENT_FILE_MAX_BYTES (тот же, что у серверного хранения
@@ -1845,6 +1846,70 @@ describe(
       } finally {
         db.close();
         rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('050 keeps content_hash NULL when the attachments dir is outside dataDir or dataDir is absent', () => {
+      // Граница 75d37f9b на уровне миграций: каталог вложений обязан лежать
+      // внутри dataDir. Каталог вложений вне dataDir (отдельный временный
+      // каталог) и контекст без dataDir — файл не читается, content_hash NULL.
+      const dataDir = mkdtempSync(path.join(tmpdir(), 'etn-hash-data-'));
+      const outsideDir = mkdtempSync(path.join(tmpdir(), 'etn-hash-outside-'));
+      const makeFile = (attachmentsDir: string): string => {
+        mkdirSync(attachmentsDir, { recursive: true });
+        const filePath = path.join(attachmentsDir, 'sample.bin');
+        writeFileSync(filePath, Buffer.from('ETN attachment payload', 'utf8'));
+        return filePath;
+      };
+      try {
+        const outsideAttachments = path.join(outsideDir, 'attachments');
+        const insideAttachments = path.join(dataDir, 'attachments');
+        const cases: Array<{ name: string; ctx: MigrationHelpersContext; filePath: string }> = [
+          {
+            name: 'attachmentsDir outside dataDir',
+            ctx: { attachmentsDir: outsideAttachments, dataDir },
+            filePath: makeFile(outsideAttachments),
+          },
+          {
+            name: 'attachmentsDir without dataDir',
+            ctx: { attachmentsDir: insideAttachments },
+            filePath: makeFile(insideAttachments),
+          },
+        ];
+
+        for (const c of cases) {
+          const db = pre050Db(c.ctx);
+          try {
+            const insAtt = db.prepare(
+              `INSERT INTO attachments (id, layer_id, owner_type, owner_id, kind, url, file_path, title, position, created_at, created_by)
+               VALUES (?, ?, 'thought', 't1', 'file', NULL, ?, 'файл', 0, '2026-10-10T00:00:00Z', 'u1')`,
+            );
+            insAtt.run('at-file', BASE, c.filePath);
+
+            const readSpy = mock.method(fs, 'readFileSync');
+            syncBuiltinESMExports();
+            try {
+              runMigrations(db, networkMigrationsDir());
+            } finally {
+              readSpy.mock.restore();
+              syncBuiltinESMExports();
+            }
+            const readPaths = readSpy.mock.calls.map((call) => String(call.arguments[0]));
+            const row = db
+              .prepare("SELECT content_hash FROM attachments WHERE id = 'at-file'")
+              .get() as { content_hash: string | null };
+            assert.equal(row.content_hash, null, `${c.name}: content_hash stays NULL`);
+            assert.ok(
+              !readPaths.includes(c.filePath),
+              `${c.name}: file must not reach readFileSync`,
+            );
+          } finally {
+            db.close();
+          }
+        }
+      } finally {
+        rmSync(dataDir, { recursive: true, force: true });
+        rmSync(outsideDir, { recursive: true, force: true });
       }
     });
 
