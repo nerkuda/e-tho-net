@@ -18,8 +18,9 @@
  * извлечённая чистая функция `collectGroupRemoveViolations` (разбор CSS —
  * `stripComments`, `parseRules`, `mergedDeclarations`; мутации фикстур —
  * `mutateBaseBody`); именованные кейсы `SELF_CHECK_CASES` держат «должно
- * краснить» и «должно быть чисто» для КАЖДОЙ ветки детектора (g1–g8 и показ
- * `:focus-within` целиком) на компактной фикстуре `CLEAN_GROUP_REMOVE_CSS`
+ * краснить» и «должно быть чисто» для КАЖДОЙ ветки детектора (g1–g8, включая
+ * границу `opacity: 0.5` в покое, и показ `:focus-within` целиком) на компактной
+ * фикстуре `CLEAN_GROUP_REMOVE_CSS`
  * с точным перечнем нарушений (`deepEqual`). Каждый кейс — ровно одна
  * проверка; имена кейсов сверяются с линией `SELF_CHECK_BASELINE`
  * двусторонне (`caseLineViolations`). Пустой `run()` ловит счётчик проверок
@@ -37,8 +38,11 @@
  * Границы самопроверки (точный список; пересчёт — `npm run guard:anchors -- <пакет>`,
  * проверка без записи — `npm run guard:anchors:check -- <пакет>`; свежесть якорей
  * стережёт `guard-anchors-fresh.test.ts`):
- *  1. Удаление якорного блока целиком (`self-source-anchors:start`…`end`) или обоих
- *     якорных `it` при целых константах — зелёный.
+ *  1. Снятие якорного блока целиком (`self-source-anchors:start`…`end`) или обоих
+ *     якорных `it` при целых константах — красный: срабатывают логические `it` «линии
+ *     включения по данным и самопроверка не пусты» и «позитивы сторожа: проверки
+ *     реально исполняются в файле» (их держат позитивы-мета «якорь: прямой it якорей
+ *     удерживается» и «якорь: взаимный it якорей удерживается» по тексту файла).
  *  2. Правка теста с полным пересчётом обоих хешей штатным генератором (включая
  *     подмену источника/чтения с пересчётом) — открытая граница, вынесена заказчику
  *     (решение по стандарту `f36a5207`).
@@ -252,6 +256,11 @@ const WITHOUT_OPACITY_CSS = mutateBaseBody(CLEAN_GROUP_REMOVE_CSS, (body) =>
   body.replace(/opacity:\s*0;/, ''),
 );
 
+/** g1 (граница): в покое не ноль, а половина (`opacity: 0.5`) — тоже нарушение. */
+const OPACITY_HALF_CSS = mutateBaseBody(CLEAN_GROUP_REMOVE_CSS, (body) =>
+  body.replace(/opacity:\s*0;/, 'opacity: 0.5;'),
+);
+
 /** g2: из покоя пропал `pointer-events: none`. */
 const WITHOUT_POINTER_EVENTS_CSS = mutateBaseBody(CLEAN_GROUP_REMOVE_CSS, (body) =>
   body.replace(/pointer-events:\s*none;/, ''),
@@ -306,6 +315,13 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
     name: 'g1: пропал opacity: 0 в покое',
     run: () =>
       assert.deepEqual(collectGroupRemoveViolations(WITHOUT_OPACITY_CSS), [
+        'в покое у .ft-group__remove нет opacity: 0',
+      ]),
+  },
+  {
+    name: 'g1: opacity: 0.5 в покое — не ноль — красный',
+    run: () =>
+      assert.deepEqual(collectGroupRemoveViolations(OPACITY_HALF_CSS), [
         'в покое у .ft-group__remove нет opacity: 0',
       ]),
   },
@@ -462,6 +478,7 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
 const SELF_CHECK_BASELINE: readonly string[] = [
   'чисто: пара opacity+pointer-events в покое и показ по hover/focus',
   'g1: пропал opacity: 0 в покое',
+  'g1: opacity: 0.5 в покое — не ноль — красный',
   'g2: пропал pointer-events: none в покое',
   'g3: пропал opacity: 1 на показе',
   'g4: пропал pointer-events: auto на показе',
@@ -721,7 +738,7 @@ const GUARD_POSITIVE_BASELINE: readonly string[] = [
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '9b67ac9d8e8d2e1a';
+const SELF_SOURCE_SKELETON_HASH = '1fed8dc2b39f2b5d';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
