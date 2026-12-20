@@ -1293,6 +1293,72 @@ describe(
       }
     });
 
+    it('composeThoughtsWrite (d2b7bde8): запись свойства того же элемента входит в штампы события мысли (обычная и отложенная)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const thought = createThought(ndb, { title: 'Мысль d2b7bde8: свойство' }, USER);
+        const scalar = createNetworkProperty(
+          ndb,
+          { name: 'rel-d2-prop-stamp', value_type: 'text' },
+          USER,
+        );
+
+        // Обычная запись свойства в фазе 2 трогает штампы владельца после
+        // обновления мысли — событие несёт итоговый штамп своего шага.
+        const plain = withFakeClock(() =>
+          composeBatch(ndb, [
+            {
+              thought_id: thought.id,
+              title: 'Мысль d2b7bde8: свойство (новая)',
+              properties: { [scalar.name]: 'значение' },
+            },
+          ]),
+        );
+        assertEventVersionsAscending(plain.events, 'мысль + свойство (фаза 2)');
+        const plainEvent = plain.events.find((event) => event.type === 'thought.updated');
+        assert.ok(plainEvent !== undefined, 'thought.updated эмитировано');
+        const plainData = plainEvent.data as unknown as Record<string, unknown>;
+        const plainDto = getThought(ndb, thought.id)!;
+        assert.equal(plainData.version, 2);
+        assert.deepEqual(plainData.changes, { title: 'Мысль d2b7bde8: свойство (новая)' });
+        assertUpdatedEvent(plainData, plainDto, 'мысль + свойство (фаза 2)');
+
+        // Отложенная запись свойства (значение называет ref батча) идёт в
+        // фазе 2.5: снимок шага обновляется штампами после неё.
+        const alias = 'alias-d2-prop-stamp';
+        const deferredPayload: McpThoughtWriteParams = {
+          network_id: ndb.networkId,
+          local_refs: { [alias]: thought.id },
+          thoughts: [
+            {
+              thought_id: thought.id,
+              title: 'Мысль d2b7bde8: свойство (отложенная)',
+              properties: { [scalar.name]: alias },
+            },
+          ],
+        };
+        const deferred = withFakeClock(() =>
+          runWriteCore(
+            ndb,
+            { networkId: ndb.networkId, userId: USER, layerId: ndb.layerId },
+            () => composeThoughtsWrite(ndb, { input: deferredPayload, actorUserId: USER }),
+          ),
+        );
+        assertEventVersionsAscending(deferred.events, 'мысль + свойство (фаза 2.5)');
+        const deferredEvent = (deferred.events ?? []).find(
+          (event) => event.type === 'thought.updated',
+        );
+        assert.ok(deferredEvent !== undefined, 'thought.updated эмитировано (фаза 2.5)');
+        const deferredData = deferredEvent.data as unknown as Record<string, unknown>;
+        const deferredDto = getThought(ndb, thought.id)!;
+        assert.equal(deferredData.version, 3);
+        assert.deepEqual(deferredData.changes, { title: 'Мысль d2b7bde8: свойство (отложенная)' });
+        assertUpdatedEvent(deferredData, deferredDto, 'мысль + свойство (фаза 2.5)');
+      } finally {
+        ndb.close();
+      }
+    });
+
     it('composeThoughtsWrite (ac768a1f): комментарий создан и обновлён в одном пакете — события v1 → v2', () => {
       const ndb = createInMemoryNetworkDb();
       try {
