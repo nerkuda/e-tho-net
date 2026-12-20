@@ -375,14 +375,21 @@
 /* Groups are direct children of the tab. An expanded group (one that has a
    body) flex-fills the tab together with the other expanded ones — content
    occupies the whole remaining height (§6.3); a collapsed group is
-   header-only and does not grow. A splitter clamps the group above it via
-   max-height; unclamped groups absorb the freed space. The compact
+   header-only and does not grow. Since 0.17.3 (bug e47ed4f3) the «Упоминания»
+   tab computes proportional body heights inline (links-layout.ts): groups do
+   not take margins and the header never shrinks. The rules remain as the
+   first-paint fallback until the tab measures the container. The compact
    sub-groups inside the bodies are nested deeper and keep natural height. */
 .links-tab > .group {
   flex: 0 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  margin-bottom: 0;
+}
+
+.links-tab > .group > .group-header {
+  flex: 0 0 auto;
 }
 
 .links-tab > .group:has(> .group-body) {

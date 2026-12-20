@@ -31,8 +31,14 @@
  * collapsed — a splitter next to a collapsed group is inert.
  */
 
-import { uiSplitter } from '../lib/ui/splitter.js';
+import { uiSplitter, type SplitterPlan } from '../lib/ui/splitter.js';
 import { t } from '../lib/i18n.js';
+import {
+  applyPairDrag,
+  LINKS_MIN_BODY_PX,
+  pairDragLimits,
+  startDragWeights,
+} from './links-layout.js';
 import { applyGroupClamp, saveListClamp } from './list-heights.js';
 
 /**
@@ -107,6 +113,139 @@ export function rowSplitter(
         saveListClamp(options.persistKey, value);
         applyGroupClamp(resizeEl, options.persistKey);
       }
+    },
+  });
+}
+
+/** Снимок одной группы для пропорционального разделителя вкладки «Упоминания». */
+export interface WeightedGroupSnapshot {
+  /** Ключ группы (он же ключ веса в L4 `editor_list_heights`). */
+  key: string;
+  /** Группа развёрнута (тело построено). */
+  expanded: boolean;
+  /** Тело развёрнутой группы — источник фактической высоты; `null` у свёрнутой. */
+  body: HTMLElement | null;
+  /** Сохранённый вес группы или `null`. */
+  weight: number | null;
+}
+
+/** Карта весов групп: ключ группы → вес или `null` (вес не настроен). */
+export type GroupWeightMap = Record<string, number | null>;
+
+/** Опции {@link groupWeightSplitter}. */
+export interface GroupWeightSplitterOptions {
+  /** Индексы пары соседних групп в снимке: `[верхняя, нижняя]`. */
+  pair: readonly [number, number];
+  /** Снимок групп вкладки в порядке DOM. */
+  groups: () => readonly WeightedGroupSnapshot[];
+  /** Живое применение весов (во время перетаскивания и клавиатуры). */
+  apply: (weights: GroupWeightMap) => void;
+  /** Фиксация весов; `moved=false` — клик/отмена, веса возвращены к исходным. */
+  commit?: (weights: GroupWeightMap, moved: boolean) => void;
+  /** Минимум тела группы, px (по умолчанию {@link LINKS_MIN_BODY_PX}). */
+  min?: number;
+}
+
+interface GroupDragState {
+  /** Индексы пары. */
+  pair: readonly [number, number];
+  /** Ключи групп в порядке снимка. */
+  keys: string[];
+  /** Исходные веса до старта перетаскивания (для отмены/клика). */
+  original: GroupWeightMap;
+  /** Веса на старте: развёрнутые — фактические высоты, отсутствующие — среднее. */
+  startWeights: number[];
+}
+
+/**
+ * Разделитель соседней пары групп с пропорциональной моделью (ошибка
+ * e47ed4f3): полоса существует только пока обе соседние группы развёрнуты
+ * (`plan()` возвращает `null` для скрытой полосы — бездействует для мыши и
+ * клавиатуры). В начале перетаскивания веса развёрнутых групп — их фактические
+ * высоты, перетаскивание меняет только веса пары при постоянной сумме
+ * (курсор идёт 1:1), веса свёрнутых групп не трогаются. Превью живое:
+ * владелец пересчитывает раскладку на каждом применении, поэтому высоты
+ * следуют за курсором уже во время движения, а при отпускании скачка нет.
+ */
+export function groupWeightSplitter(options: GroupWeightSplitterOptions): HTMLElement {
+  const min = options.min ?? LINKS_MIN_BODY_PX;
+  const [upperIndex, lowerIndex] = options.pair;
+  const states = new WeakMap<SplitterPlan, GroupDragState>();
+
+  const mapOf = (keys: readonly string[], weights: readonly number[]): GroupWeightMap => {
+    const out: GroupWeightMap = {};
+    for (let index = 0; index < keys.length; index += 1) {
+      out[keys[index]!] = weights[index] ?? null;
+    }
+    return out;
+  };
+
+  return uiSplitter({
+    extraClass: 'row-splitter',
+    title: t('splitter.resizeHint'),
+    ariaLabel: t('splitter.resizeAriaVertical'),
+    plan: () => {
+      const snapshot = options.groups();
+      const upper = snapshot[upperIndex];
+      const lower = snapshot[lowerIndex];
+      if (
+        upper === undefined ||
+        lower === undefined ||
+        !upper.expanded ||
+        !lower.expanded ||
+        upper.body === null ||
+        lower.body === null
+      ) {
+        return null;
+      }
+      const expanded = snapshot.map((group) => group.expanded && group.body !== null);
+      const actual = snapshot.map((group, index) =>
+        expanded[index] && group.body !== null
+          ? group.body.getBoundingClientRect().height
+          : null,
+      );
+      const startWeights = startDragWeights(
+        snapshot.map((group) => group.weight),
+        expanded,
+        actual,
+      );
+      const keys = snapshot.map((group) => group.key);
+      const original: GroupWeightMap = {};
+      for (const group of snapshot) original[group.key] = group.weight;
+      const pairTotal = (startWeights[upperIndex] ?? 0) + (startWeights[lowerIndex] ?? 0);
+      const limits = pairDragLimits(pairTotal, min);
+      const plan: SplitterPlan = {
+        axis: 'y',
+        start: startWeights[upperIndex] ?? 0,
+        min: limits.min,
+        max: limits.max,
+      };
+      states.set(plan, {
+        pair: options.pair,
+        keys,
+        original,
+        startWeights,
+      });
+      return plan;
+    },
+    apply: (value, plan) => {
+      const state = states.get(plan);
+      if (state === undefined) return;
+      const next = applyPairDrag(state.startWeights, state.pair[0], value, min);
+      options.apply(mapOf(state.keys, next));
+    },
+    commit: (value, plan, moved) => {
+      const state = states.get(plan);
+      if (state === undefined) return;
+      if (!moved) {
+        // Клик без движения или отмена (Esc/потеря фокуса без сдвига):
+        // возвращаем исходные веса, в том числе группе без веса.
+        options.apply({ ...state.original });
+        options.commit?.({ ...state.original }, false);
+        return;
+      }
+      const next = applyPairDrag(state.startWeights, state.pair[0], value, min);
+      options.commit?.(mapOf(state.keys, next), true);
     },
   });
 }

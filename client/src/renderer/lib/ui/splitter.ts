@@ -318,7 +318,8 @@ export function wireSplitter(element: HTMLElement, options: SplitterDragOptions)
     if (event.button !== 0) return;
     const plan = options.plan();
     if (plan === null) return;
-    const sign: SplitterSign = plan.sign ?? 1;
+    const activePlan: SplitterPlan = plan;
+    const sign: SplitterSign = activePlan.sign ?? 1;
     event.preventDefault();
 
     const stateHost = hostOf(options.stateHost, null);
@@ -330,24 +331,72 @@ export function wireSplitter(element: HTMLElement, options: SplitterDragOptions)
 
     const startX = event.clientX;
     const startY = event.clientY;
-    let value = plan.start;
+    let value = activePlan.start;
     let moved = false;
+    let finished = false;
+    // Живое применение объединяется по кадрам: длинный список на каждое
+    // движение указателя не пересчитывается, а отпускание/потеря захвата
+    // сбрасывают отложенное значение до коммита — скачка при отпускании нет.
+    let pendingValue: number | null = null;
+    let pendingEvent: PointerEvent | null = null;
+    let rafId: number | null = null;
+
+    const flushPending = (): void => {
+      if (rafId !== null) {
+        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (pendingValue === null) return;
+      const nextValue = pendingValue;
+      const nextEvent = pendingEvent;
+      pendingValue = null;
+      pendingEvent = null;
+      options.apply(nextValue, activePlan, nextEvent);
+    };
+
+    const scheduleApply = (ev: PointerEvent, nextValue: number): void => {
+      pendingValue = nextValue;
+      pendingEvent = ev;
+      if (rafId !== null) return;
+      if (typeof requestAnimationFrame !== 'function') {
+        flushPending();
+        return;
+      }
+      let ranSync = false;
+      const id = requestAnimationFrame(() => {
+        ranSync = true;
+        rafId = null;
+        flushPending();
+      });
+      // Синхронная заглушка requestAnimationFrame (тесты) уже выполнила
+      // колбэк: не оставляем «висящий» id, иначе следующий кадр не запланируется.
+      if (!ranSync) rafId = id;
+    };
 
     const requested = (ev: PointerEvent): number => {
-      if (options.resolve !== undefined) return options.resolve(ev, plan);
-      const delta = plan.axis === 'x' ? ev.clientX - startX : ev.clientY - startY;
-      return plan.start + sign * delta;
+      if (options.resolve !== undefined) return options.resolve(ev, activePlan);
+      const delta = activePlan.axis === 'x' ? ev.clientX - startX : ev.clientY - startY;
+      return activePlan.start + sign * delta;
     };
 
-    const onMove = (ev: PointerEvent): void => {
-      moved = true;
-      value = clampToPlan(requested(ev), plan);
-      options.apply(value, plan, ev);
-    };
-    const onUp = (ev: PointerEvent): void => {
+    function removeListeners(): void {
       element.removeEventListener('pointermove', onMove);
       element.removeEventListener('pointerup', onUp);
       element.removeEventListener('pointercancel', onUp);
+      element.removeEventListener('lostpointercapture', onLostCapture);
+    }
+
+    function onMove(ev: PointerEvent): void {
+      moved = true;
+      value = clampToPlan(requested(ev), activePlan);
+      scheduleApply(ev, value);
+    }
+
+    function onUp(ev: PointerEvent): void {
+      if (finished) return;
+      finished = true;
+      removeListeners();
+      flushPending();
       try {
         element.releasePointerCapture(ev.pointerId);
       } catch {
@@ -357,12 +406,28 @@ export function wireSplitter(element: HTMLElement, options: SplitterDragOptions)
       if (stateHost !== null && options.stateClass !== undefined) {
         stateHost.classList.remove(options.stateClass);
       }
-      options.commit?.(value, plan, moved);
-    };
+      options.commit?.(value, activePlan, moved);
+    }
+
+    // Потеря захвата указателя (окно потеряло фокус, система забрала
+    // указатель) завершает драг ровно один раз: иначе слушатели и класс
+    // `dragging` оставались бы на элементе, а коммит не происходил.
+    function onLostCapture(_ev: Event): void {
+      if (finished) return;
+      finished = true;
+      removeListeners();
+      flushPending();
+      element.classList.remove(DRAGGING_CLASS);
+      if (stateHost !== null && options.stateClass !== undefined) {
+        stateHost.classList.remove(options.stateClass);
+      }
+      options.commit?.(value, activePlan, moved);
+    }
 
     element.addEventListener('pointermove', onMove);
     element.addEventListener('pointerup', onUp);
     element.addEventListener('pointercancel', onUp);
+    element.addEventListener('lostpointercapture', onLostCapture);
   });
 
   return {

@@ -1,13 +1,19 @@
 /**
  * Editor tab «Упоминания» (задача 8ab775d9, единая модель связей;
- * 08-ui-spec.md §6.7). Для мысли — две плоские сворачиваемые группы,
- * разделённые сплиттером высоты:
- *  - «Ссылки на мысль» (явные `[[#<id>]]` в body_md);
- *  - «Упоминания в тексте» (FTS5 по title/synonyms).
+ * 08-ui-spec.md §6.7). Для мысли — три плоские сворачиваемые группы:
+ *  - «Ссылки на мысль» (`links.backlinks`, явные `[[#<id>]]` в body_md);
+ *  - «Упоминания в тексте» (`links.text-mentions`, FTS5 по title/synonyms);
+ *  - «Публикации» (`links.publications`, использования в публикациях).
  * Строки открывают упоминающую мысль (focus) или связь (link editor);
- * активная вкладка не меняется. Сплиттер и фиксированные высоты действуют
- * только когда ОБЕ группы развёрнуты — свёрнутая схлопывается до заголовка,
- * единственная развёрнутая растягивается на всю вкладку.
+ * активная вкладка не меняется.
+ *
+ * Раскладка (ревизия 0.17.3, ошибка e47ed4f3): развёрнутые группы делят
+ * высоту вкладки пропорционально весам (по умолчанию — поровну); веса
+ * хранятся под ключами групп в L4 `ui_state.editor_list_heights`; разделитель
+ * есть только между двумя соседними развёрнутыми группами, иначе скрыт и
+ * бездействует для мыши и клавиатуры; одна развёрнутая занимает всё место,
+ * все свёрнуты — тел и разделителей нет. Чистая раскладка — `links-layout.ts`,
+ * перетаскивание пары — `groupWeightSplitter` (`splitter.ts`).
  *
  * Прямые типизированные связи и структурные «Родители»/«Потомки» живут
  * на вкладке «Свойства» как свойства-связи (счётчики + чипы). Мини-граф
@@ -61,12 +67,20 @@ import {
   type TabPaneLifecycle,
 } from './editor.js';
 import { groupSection } from './group.js';
-import { applyTabGroupClamp } from './list-heights.js';
+import { getListClamp, saveGroupWeights } from './list-heights.js';
+import { distributeGroupHeights, LINKS_MIN_BODY_PX } from './links-layout.js';
 import { paintWikiIdsInSnippet, resolveWikiIdsInSnippet } from './wiki-link-resolver.js';
-import { rowSplitter } from './splitter.js';
+import {
+  groupWeightSplitter,
+  type GroupWeightMap,
+  type WeightedGroupSnapshot,
+} from './splitter.js';
 
 /** Cap on the batched resolve call — server-side limit of `thoughts.resolve`. */
 const RESOLVE_BATCH = 100;
+
+/** Высота полосы `.row-splitter` по CSS — запасной размер, если она скрыта. */
+const SPLITTER_FALLBACK_PX = 14;
 
 /**
  * Слот группы-списка «Упоминаний»: перечитывание, пока её тело построено.
@@ -256,30 +270,143 @@ export function buildLinksTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): 
     defaultCollapsed: true,
     buildBody: () => buildPublicationsBody(ctx, lifecycle),
   });
-  // Раскладка групп (приёмка 0.8.1): сплиттеры и фиксированные высоты
-  // действуют, только когда ВСЕ группы развёрнуты; каждая свёрнутая группа
-  // схлопывается до заголовка, а единственная/частично развёрнутые
-  // растягиваются на всю вкладку, сплиттеры над свёрнутыми инертны.
-  const bodyOf = (group: HTMLElement): HTMLElement | null =>
-    group.querySelector(':scope > .group-body') as HTMLElement | null;
+  // Раскладка групп (ревизия 0.17.3, ошибка e47ed4f3): три группы делят
+  // высоту вкладки пропорционально весам; полоса есть только между двумя
+  // соседними развёрнутыми группами, иначе скрыта и бездействует. Веса
+  // хранятся под ключами групп; прежний ключ links.mentions не читается.
   const groups = [backlinks, textMentions, publications];
   const groupKeys = ['links.backlinks', 'links.text-mentions', 'links.publications'];
-  const relayout = (): void => {
-    const all = groups.every((group) => bodyOf(group) !== null);
-    groups.forEach((group, i) => applyTabGroupClamp(group, groupKeys[i]!, all));
+  const bodyOf = (group: HTMLElement): HTMLElement | null =>
+    group.querySelector(':scope > .group-body') as HTMLElement | null;
+  const headerOf = (group: HTMLElement): HTMLElement | null =>
+    group.querySelector(':scope > .group-header') as HTMLElement | null;
+  const storedWeight = (key: string): number | null => {
+    const value = getListClamp(key);
+    return value !== null && Number.isFinite(value) && value > 0 ? value : null;
   };
+  let weights: GroupWeightMap = {
+    [groupKeys[0]!]: storedWeight(groupKeys[0]!),
+    [groupKeys[1]!]: storedWeight(groupKeys[1]!),
+    [groupKeys[2]!]: storedWeight(groupKeys[2]!),
+  };
+
+  function pxOf(value: string): number {
+    const parsed = Number.parseFloat(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+
+  /** Высота заголовка и вертикальных рамок группы — всё, что не тело. */
+  function overheadOf(group: HTMLElement): number {
+    const header = headerOf(group);
+    const headerPx = header !== null ? header.getBoundingClientRect().height : 0;
+    let borderPx = 0;
+    try {
+      const style = typeof getComputedStyle === 'function' ? getComputedStyle(group) : null;
+      borderPx = pxOf(style?.borderTopWidth ?? '') + pxOf(style?.borderBottomWidth ?? '');
+    } catch {
+      borderPx = 0;
+    }
+    return headerPx + borderPx;
+  }
+
+  function snapshotOf(): WeightedGroupSnapshot[] {
+    return groups.map((group, index) => {
+      const key = groupKeys[index]!;
+      const body = bodyOf(group);
+      return {
+        key,
+        expanded: body !== null,
+        body,
+        weight: weights[key] ?? null,
+      };
+    });
+  }
+
+  function splitterPxOf(): number {
+    for (const splitter of splitters) {
+      const height = splitter.getBoundingClientRect().height;
+      if (height > 0) return height;
+    }
+    return SPLITTER_FALLBACK_PX;
+  }
+
+  function relayout(): void {
+    const snapshot = snapshotOf();
+    splitters.forEach((splitter, index) => {
+      const visible = snapshot[index]?.expanded === true && snapshot[index + 1]?.expanded === true;
+      splitter.hidden = !visible;
+    });
+    const containerPx = root.getBoundingClientRect().height;
+    if (!(containerPx > 0)) return;
+    const result = distributeGroupHeights({
+      containerPx,
+      groups: snapshot.map((entry, index) => ({
+        id: entry.key,
+        expanded: entry.expanded,
+        weight: entry.weight,
+        overheadPx: overheadOf(groups[index]!),
+      })),
+      splitterPx: splitterPxOf(),
+      minBodyPx: LINKS_MIN_BODY_PX,
+    });
+    groups.forEach((group, index) => {
+      group.style.flexGrow = '0';
+      group.style.flexShrink = '0';
+      group.style.flexBasis = 'auto';
+      const body = bodyOf(group);
+      if (body === null) return;
+      const height = result.bodies[index];
+      if (height === null || height === undefined) return;
+      body.style.height = `${height}px`;
+      body.style.flexGrow = '0';
+      body.style.flexShrink = '0';
+      body.style.flexBasis = 'auto';
+      body.style.maxHeight = 'none';
+    });
+  }
+
+  function applyWeights(next: GroupWeightMap): void {
+    weights = { ...next };
+    relayout();
+  }
+
+  function commitWeights(next: GroupWeightMap, moved: boolean): void {
+    if (!moved) return;
+    weights = { ...next };
+    const numeric: Record<string, number> = {};
+    for (const key of groupKeys) {
+      const value = weights[key];
+      if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+        numeric[key] = value;
+      }
+    }
+    saveGroupWeights(numeric);
+  }
+
+  const splitters = [
+    groupWeightSplitter({
+      pair: [0, 1],
+      groups: snapshotOf,
+      apply: applyWeights,
+      commit: commitWeights,
+    }),
+    groupWeightSplitter({
+      pair: [1, 2],
+      groups: snapshotOf,
+      apply: applyWeights,
+      commit: commitWeights,
+    }),
+  ];
   for (const group of groups) group.addEventListener('etn:toggled', () => relayout());
   relayout();
-  // persistKey «links.mentions» сохраняем — это та же высота, что была
-  // между группами «Упоминания» и «Локальный граф» раньше, чтобы пользователь
-  // не потерял настройку при миграции вкладки.
-  root.append(
-    backlinks,
-    rowSplitter(() => bodyOf(backlinks), { min: 50, persistKey: 'links.mentions' }),
-    textMentions,
-    rowSplitter(() => bodyOf(textMentions), { min: 50, persistKey: 'links.publications' }),
-    publications,
-  );
+  // Смена размера окна пересчитывает высоты по тем же весам (не пикселям).
+  const resizeObserver =
+    typeof ResizeObserver === 'function' ? new ResizeObserver(() => relayout()) : null;
+  resizeObserver?.observe(root);
+  lifecycle.onDispose(() => {
+    resizeObserver?.disconnect();
+  });
+  root.append(backlinks, splitters[0]!, textMentions, splitters[1]!, publications);
   // Подписка живёт ровно с панелью: снимается на `lifecycle.onDispose` вместе
   // с таймерами волны, а слоты групп очищаются при сворачивании.
   createMentionsRefresher(root, ctx.ownerId, [backlinksSlot, textMentionsSlot], lifecycle);
