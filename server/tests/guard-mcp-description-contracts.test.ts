@@ -24,7 +24,9 @@
  * фикстур сверяется двусторонне с `PHRASE_FIXTURE_REGISTRY`. Существующие
  * `it` идут через общие `assertMentions`/`phraseGaps`; для нового правила
  * `etn.comments.update` (8e34b02f) линия `COMMENTS_UPDATE_ANCHORS` проверяется
- * ещё и независимым чтением `server/src/mcp/tools/comments.ts`. Якорный блок
+ * ещё и независимым чтением `server/src/mcp/tools/comments.ts`; тема
+ * `comments.delete` (314c427f) держит линию `COMMENTS_DELETE_ANCHORS` и
+ * запрет упоминать `attachments`. Якорный блок
  * `self-source-anchors` держит тексты всех `it` и скелет файла; пересчёт —
  * `npm run guard:anchors -- server/tests/guard-mcp-description-contracts.test.ts`.
  * Граница: таблицы фикстур не дублируют 20 прежних списков фраз — они
@@ -153,6 +155,12 @@ const COMMENTS_UPDATE_ANCHORS: readonly string[] = [
 /** Источник описания `etn.comments.update` — для независимой сверки чтения. */
 const COMMENTS_TOOL_SOURCE_URL = new URL('../src/mcp/tools/comments.ts', import.meta.url);
 
+/** Якорные фразы темы `comments.delete` (0.17.3, ошибка 314c427f). */
+const COMMENTS_DELETE_ANCHORS: readonly string[] = [
+  'with its targets',
+  'and its targets',
+];
+
 /** Чистый детектор: фразы линии, которых нет в тексте описания. */
 function phraseGaps(description: string, phrases: readonly string[]): string[] {
   return phrases.filter((phrase) => !description.includes(phrase));
@@ -228,6 +236,27 @@ const PHRASE_FIXTURES: readonly PhraseFixture[] = [
     expectedMissing: ['first is primary'],
   },
   {
+    name: 'чисто: якоря comments.delete в теме гайда',
+    description:
+      '# comments.delete\n\ndelete a comment (permanent or chronological) with its targets\n\n## Effects\ndeletes the comment and its targets, event `comment.deleted`.',
+    phrases: COMMENTS_DELETE_ANCHORS,
+    expectedMissing: [],
+  },
+  {
+    name: 'красный: снята фраза «with its targets» (314c427f)',
+    description:
+      '# comments.delete\n\ndelete a comment (permanent or chronological)\n\n## Effects\ndeletes the comment and its targets, event `comment.deleted`.',
+    phrases: COMMENTS_DELETE_ANCHORS,
+    expectedMissing: ['with its targets'],
+  },
+  {
+    name: 'красный: снята фраза «and its targets» (314c427f)',
+    description:
+      '# comments.delete\n\ndelete a comment (permanent or chronological) with its targets\n\n## Effects\ndeletes the comment, event `comment.deleted`.',
+    phrases: COMMENTS_DELETE_ANCHORS,
+    expectedMissing: ['and its targets'],
+  },
+  {
     name: 'красный: пустое описание — отсутствуют все фразы',
     description: '',
     phrases: ['`changes.targets`', 'first is primary'],
@@ -238,6 +267,9 @@ const PHRASE_FIXTURES: readonly PhraseFixture[] = [
 const PHRASE_FIXTURE_REGISTRY: readonly string[] = [
   'чисто: все якорные фразы в описании',
   'красный: снята фраза «first is primary» (M3)',
+  'чисто: якоря comments.delete в теме гайда',
+  'красный: снята фраза «with its targets» (314c427f)',
+  'красный: снята фраза «and its targets» (314c427f)',
   'красный: пустое описание — отсутствуют все фразы',
 ];
 
@@ -373,6 +405,12 @@ describe('самопроверка: детектор якорей и фикст�
       lineProblems,
       [],
       `COMMENTS_UPDATE_ANCHORS: ${lineProblems.join('; ')}`,
+    );
+    const deleteLineProblems = anchorListProblems(COMMENTS_DELETE_ANCHORS);
+    countedAssert.deepEqual(
+      deleteLineProblems,
+      [],
+      `COMMENTS_DELETE_ANCHORS: ${deleteLineProblems.join('; ')}`,
     );
     const executed = selfCheckAssertions - before;
     const executionProblems = caseExecutionViolations(executed);
@@ -702,6 +740,20 @@ describe('guard: MCP — описания несут контрактные фо
     );
   });
 
+  it('etn.guide comments.delete: удаляет комментарий вместе с целями, без вложений (314c427f)', async () => {
+    // 0.17.3 (ошибка 314c427f): описание действия обещало удалять вложения,
+    // которых у комментария нет. Тема обязана называть цели и не упоминать
+    // attachments; потеря любой из двух фраз — красный логический кейс.
+    const topics = await guideTexts(['comments.delete']);
+    const text = topics.get('comments.delete') ?? '';
+    assert.ok(text.length > 0, 'etn.guide { topic: "comments.delete" } пуст');
+    assertMentions(text, 'etn.guide comments.delete', COMMENTS_DELETE_ANCHORS);
+    assert.ok(
+      !text.includes('attachments'),
+      `etn.guide comments.delete: тема снова упоминает вложения, которых у комментария нет\n---\n${text}`,
+    );
+  });
+
   it('etn.thoughts.write: chronicle[] добавляет записи и не заменяет журнал (append-only)', async () => {
     // 0.17.2: `chronicle[]` — append к журналу мысли, а не замена набора
     // записей (в отличие от `synonyms`, которые REPLACE). Агент, читающий
@@ -848,12 +900,12 @@ describe('guard: MCP — описания несут контрактные фо
  * чтения; пересчёт — `npm run guard:anchors -- server/tests/guard-mcp-description-contracts.test.ts`,
  * свежесть якорей стережёт `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = 'ca5af33963bc225c';
+const SELF_SOURCE_SKELETON_HASH = 'b3c9d0356d432436';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'самопроверка: фикстуры детектора и линии включения краснят и чистят по таблицам', hash: '23f45c66d91b1311' },
   { name: 'самопроверка: двусторонняя сверка перечней и счётчик проверок', hash: 'f25f469b933dee1e' },
-  { name: 'самопроверка: перечни фикстур и реестр согласованы, линия якорей не пуста', hash: '291f609b1bfc512e' },
+  { name: 'самопроверка: перечни фикстур и реестр согласованы, линия якорей не пуста', hash: '21adbe123a88254f' },
   { name: 'etn.chronicle.query документирует keywords/keyword_scope и *-синонимы (d47e5ba3)', hash: 'aeab8a570ac0e17c' },
   { name: 'etn.instructions: ROOT only — нет ДРУГОЙ инструкции среди родителей (feb520de)', hash: 'b8ef357bc1b28220' },
   { name: 'etn.thoughts.find_duplicates перечисляет четвёртый тир — stored *-синоним (1eaf36df)', hash: '83312846cca3bccd' },
@@ -869,6 +921,7 @@ const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'etn.thoughts.usage: витрина значений по property, умолчания рёбер и comment_id показанного ребра (efb6feea)', hash: '5d001531ccf10363' },
   { name: 'etn.comments.get: проекция только body_md, HTML-дубля нет (c1bc3522, требование 24183478)', hash: '65aa9e63929f1130' },
   { name: 'etn.comments.update: changes.targets заменяет набор владельцев, ответ несёт targets (8e34b02f)', hash: 'f302488ac7d2af97' },
+  { name: 'etn.guide comments.delete: удаляет комментарий вместе с целями, без вложений (314c427f)', hash: '40ebc188a6605f39' },
   { name: 'etn.thoughts.write: chronicle[] добавляет записи и не заменяет журнал (append-only)', hash: '5dc58539ea903719' },
   { name: 'etn.thoughts.get: meta.permanent — полный постоянный комментарий, не превью (3ea09a54)', hash: '9cd807a4aafc6de0' },
   { name: 'etn.types.list/get: витрина свойств — scope properties, обе стороны пары, описание (1b8c9b7e)', hash: '5c62502d86c16a16' },
