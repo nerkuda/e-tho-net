@@ -657,21 +657,20 @@ function positiveCheckViolations(checks: readonly PositiveCheck[], source: strin
     .map((check) => `${check.name}: ${check.reason}`);
 }
 
-/** Все нарушения правила 1 в шаге (одна проверка — один кейс самопроверки). */
-function expectViolation(step: unknown, stepName: string, rule: string, text: string): void {
-  const violations = labelLookupViolations(step, stepName);
-  assert.ok(
-    violations.some((violation) => violation.rule === rule && violation.text === text),
-    `${stepName}: ожидалось [${rule}] «${text}», получено ${JSON.stringify(violations)}`,
-  );
-}
-
-/** Наличие правила в нарушениях шага — для кейсов, где важен только класс правила. */
-function expectRule(step: unknown, stepName: string, rule: string, message: string): void {
-  const violations = labelLookupViolations(step, stepName);
-  assert.ok(
-    violations.some((violation) => violation.rule === rule),
-    `${message}: ожидалось правило [${rule}], получено ${JSON.stringify(violations)}`,
+/**
+ * Точный перечень нарушений шага: `deepEqual` по полным сообщениям с адресом
+ * шага (`rule`, `step`, `text`). Снятие любой ветки детектора меняет перечень
+ * и краснит кейс — маскировка перекрывающимся правилом невозможна.
+ */
+function expectViolations(
+  step: unknown,
+  stepName: string,
+  expected: readonly LabelViolation[],
+): void {
+  assert.deepEqual(
+    labelLookupViolations(step, stepName),
+    expected,
+    `нарушения шага «${stepName}» разошлись с ожидаемым перечнем`,
   );
 }
 
@@ -708,52 +707,76 @@ const ENGLISH_STEP = {
     "(() => { const b=[...document.querySelectorAll('.trash-toolbar button')].find((x)=>x.textContent.trim()==='Restore'); return b !== undefined; })()",
 };
 
-/** Строки с подписями-литералами: каждая — отдельный кейс «должно краснить». */
-const VIOLATION_FIXTURES: ReadonlyArray<{ name: string; step: string; rule: string; text: string }> =
-  [
-    {
-      name: 'lowercaseMenu',
-      step: "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent === 'manual')",
-      rule: 'menu-item-label',
-      text: 'manual',
-    },
-    {
-      name: 'zhPrefixTitle',
-      step: "document.activeElement?.getAttribute('title')?.startsWith('对书架内的出版物排序')",
-      rule: 'label-attribute-read',
-      text: '对书架内的出版物排序',
-    },
-    {
-      name: 'zhPrefixMenu',
-      step: "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.startsWith('对书架内的出版物排序'))",
-      rule: 'menu-item-label',
-      text: '对书架内的出版物排序',
-    },
-    {
-      name: 'assignedTitle',
-      step: "(() => { const t = el.getAttribute('title'); return t?.startsWith('Sort publications'); })()",
-      rule: 'label-attribute-read',
-      text: 'Sort publications',
-    },
-    {
-      name: 'titleProperty',
-      step: "el.title === 'Sort publications'",
-      rule: 'label-attribute-read',
-      text: 'Sort publications',
-    },
-    {
-      name: 'textContentStarts',
-      step: "[...document.querySelectorAll('button')].find((b) => b.textContent.startsWith('Sort publications'))",
-      rule: 'button-label-equality',
-      text: 'Sort publications',
-    },
-    {
-      name: 'typeofValueTitle',
-      step: "typeofValue && el.title === 'Sort publications'",
-      rule: 'label-attribute-read',
-      text: 'Sort publications',
-    },
-  ];
+/** Точные перечни нарушений CYRILLIC_STEP (прогон детектора на чистом коде). */
+const CYRILLIC_VIOLATIONS: readonly LabelViolation[] = [
+  { rule: 'button-label-equality', step: 'menu', text: 'Очистить' },
+  { rule: 'menu-item-label', step: 'menu', text: 'Очистить' },
+  { rule: 'title-attribute', step: 'menu', text: 'Меню пользователя' },
+  { rule: 'placeholder-attribute', step: 'menu', text: 'Заголовок свойства' },
+  { rule: 'button-label-equality', step: 'menu', text: 'Восстановить' },
+];
+
+/** Точные перечни нарушений ENGLISH_STEP (прогон детектора на чистом коде). */
+const ENGLISH_VIOLATIONS: readonly LabelViolation[] = [
+  { rule: 'label-attribute-read', step: 'en', text: 'Sort publications' },
+  { rule: 'title-attribute', step: 'en', text: 'Sort publications' },
+  { rule: 'placeholder-attribute', step: 'en', text: 'Search' },
+  { rule: 'button-label-equality', step: 'en', text: 'Settings' },
+  { rule: 'menu-item-label', step: 'en', text: 'Settings' },
+  { rule: 'button-label-equality', step: 'en', text: 'Restore' },
+];
+
+/**
+ * Строки с подписями-литералами: каждая — отдельный кейс «должно краснить»
+ * с точным перечнем нарушений (`rule`/`text`, адрес шага — имя фикстуры).
+ */
+const VIOLATION_FIXTURES: ReadonlyArray<{
+  name: string;
+  step: string;
+  expected: ReadonlyArray<{ rule: string; text: string }>;
+}> = [
+  {
+    name: 'lowercaseMenu',
+    step: "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent === 'manual')",
+    expected: [
+      { rule: 'button-label-equality', text: 'manual' },
+      { rule: 'menu-item-label', text: 'manual' },
+    ],
+  },
+  {
+    name: 'zhPrefixTitle',
+    step: "document.activeElement?.getAttribute('title')?.startsWith('对书架内的出版物排序')",
+    expected: [{ rule: 'label-attribute-read', text: '对书架内的出版物排序' }],
+  },
+  {
+    name: 'zhPrefixMenu',
+    step: "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.startsWith('对书架内的出版物排序'))",
+    expected: [
+      { rule: 'button-label-equality', text: '对书架内的出版物排序' },
+      { rule: 'menu-item-label', text: '对书架内的出版物排序' },
+    ],
+  },
+  {
+    name: 'assignedTitle',
+    step: "(() => { const t = el.getAttribute('title'); return t?.startsWith('Sort publications'); })()",
+    expected: [{ rule: 'label-attribute-read', text: 'Sort publications' }],
+  },
+  {
+    name: 'titleProperty',
+    step: "el.title === 'Sort publications'",
+    expected: [{ rule: 'label-attribute-read', text: 'Sort publications' }],
+  },
+  {
+    name: 'textContentStarts',
+    step: "[...document.querySelectorAll('button')].find((b) => b.textContent.startsWith('Sort publications'))",
+    expected: [{ rule: 'button-label-equality', text: 'Sort publications' }],
+  },
+  {
+    name: 'typeofValueTitle',
+    step: "typeofValue && el.title === 'Sort publications'",
+    expected: [{ rule: 'label-attribute-read', text: 'Sort publications' }],
+  },
+];
 
 /** Шаги-негативы: идентификаторы и данные нарушением не считаются. */
 const CLEAN_FIXTURES: ReadonlyArray<{ name: string; step: string }> = [
@@ -938,34 +961,8 @@ const SELF_CHECK_CASES: readonly SelfCheckCase[] = [
       ]),
   },
   {
-    name: 'правило краснеет: пункт меню по подписи',
-    run: () =>
-      expectRule(CYRILLIC_STEP, 'menu', 'menu-item-label', 'пункт меню по подписи — нарушение'),
-  },
-  {
-    name: 'правило краснеет: селектор по title',
-    run: () =>
-      expectRule(CYRILLIC_STEP, 'menu', 'title-attribute', 'селектор по title — нарушение'),
-  },
-  {
-    name: 'правило краснеет: селектор по placeholder',
-    run: () =>
-      expectRule(
-        CYRILLIC_STEP,
-        'menu',
-        'placeholder-attribute',
-        'селектор по placeholder — нарушение',
-      ),
-  },
-  {
-    name: 'правило краснеет: сравнение подписи кнопки с кириллицей',
-    run: () =>
-      expectRule(
-        CYRILLIC_STEP,
-        'menu',
-        'button-label-equality',
-        'сравнение подписи кнопки с кириллическим литералом — нарушение',
-      ),
+    name: 'кириллический шаг: точный перечень нарушений',
+    run: () => expectViolations(CYRILLIC_STEP, 'menu', CYRILLIC_VIOLATIONS),
   },
   {
     name: 'правило чисто: подстановка словаря и data-group-id',
@@ -982,44 +979,8 @@ const SELF_CHECK_CASES: readonly SelfCheckCase[] = [
       ),
   },
   {
-    name: 'английское правило: чтение title и сравнение',
-    run: () =>
-      expectRule(
-        ENGLISH_STEP,
-        'en',
-        'label-attribute-read',
-        'чтение title и сравнение с английской подписью — нарушение',
-      ),
-  },
-  {
-    name: 'английское правило: селектор по title',
-    run: () =>
-      expectRule(ENGLISH_STEP, 'en', 'title-attribute', 'селектор по английской подписи — нарушение'),
-  },
-  {
-    name: 'английское правило: селектор по placeholder',
-    run: () =>
-      expectRule(
-        ENGLISH_STEP,
-        'en',
-        'placeholder-attribute',
-        'селектор по английскому placeholder — нарушение',
-      ),
-  },
-  {
-    name: 'английское правило: пункт меню по подписи',
-    run: () =>
-      expectRule(ENGLISH_STEP, 'en', 'menu-item-label', 'пункт меню по английской подписи — нарушение'),
-  },
-  {
-    name: 'английское правило: сравнение подписи кнопки',
-    run: () =>
-      expectRule(
-        ENGLISH_STEP,
-        'en',
-        'button-label-equality',
-        'сравнение подписи кнопки с английским литералом — нарушение',
-      ),
+    name: 'английский шаг: точный перечень нарушений',
+    run: () => expectViolations(ENGLISH_STEP, 'en', ENGLISH_VIOLATIONS),
   },
   {
     name: 'английское правило: кодовые идентификаторы и aria-label чисты',
@@ -1041,7 +1002,16 @@ const SELF_CHECK_CASES: readonly SelfCheckCase[] = [
   },
   ...VIOLATION_FIXTURES.map((fixture) => ({
     name: `литерал подписи: ${fixture.name}`,
-    run: () => expectViolation(fixture.step, fixture.name, fixture.rule, fixture.text),
+    run: () =>
+      expectViolations(
+        fixture.step,
+        fixture.name,
+        fixture.expected.map((violation) => ({
+          rule: violation.rule,
+          step: fixture.name,
+          text: violation.text,
+        })),
+      ),
   })),
   ...CLEAN_FIXTURES.map((fixture) => ({
     name: `негатив подписи: ${fixture.name}`,
@@ -1068,12 +1038,9 @@ const SELF_CHECK_CASES: readonly SelfCheckCase[] = [
   {
     name: 'typeof: свойство — позитив остаётся',
     run: () =>
-      expectRule(
-        { name: 'property', titleValue: "el.title === 'string'" },
-        'property',
-        'label-attribute-read',
-        'обычное сравнение названия свойства с литералом остаётся нарушением',
-      ),
+      expectViolations({ name: 'property', titleValue: "el.title === 'string'" }, 'property', [
+        { rule: 'label-attribute-read', step: 'property', text: 'string' },
+      ]),
   },
   ...BOUNDARY_FIXTURES.map((fixture) => ({
     name: `граница правила: ${fixture.name}`,
@@ -1137,16 +1104,9 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'счётчик проверок: тело кейса — no-op — красный',
   'позитив-мета: шаблон найден — чисто',
   'позитив-мета: шаблон не найден — красный',
-  'правило краснеет: пункт меню по подписи',
-  'правило краснеет: селектор по title',
-  'правило краснеет: селектор по placeholder',
-  'правило краснеет: сравнение подписи кнопки с кириллицей',
+  'кириллический шаг: точный перечень нарушений',
   'правило чисто: подстановка словаря и data-group-id',
-  'английское правило: чтение title и сравнение',
-  'английское правило: селектор по title',
-  'английское правило: селектор по placeholder',
-  'английское правило: пункт меню по подписи',
-  'английское правило: сравнение подписи кнопки',
+  'английский шаг: точный перечень нарушений',
   'английское правило: кодовые идентификаторы и aria-label чисты',
   'литерал подписи: lowercaseMenu',
   'литерал подписи: zhPrefixTitle',
@@ -1466,7 +1426,7 @@ describe('guard: сценарии стенда не ищут интерфейс 
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '189209ec854db653';
+const SELF_SOURCE_SKELETON_HASH = '18f187c4798bb511';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным, позитивы и самопроверка не пусты', hash: '01b7fbcd8ec241ba' },
