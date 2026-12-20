@@ -1737,6 +1737,58 @@ describe(
       }
     });
 
+    it('54791704: полный набор — лимит раньше захвата новой цели и сверки версии', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const ids = seedThoughts(ndb, 101);
+        const comment = createCommentWithTargets(
+          ndb,
+          ids.slice(0, 100).map((id) => ({ owner_type: 'thought' as const, owner_id: id })),
+          { kind: 'chronological', body_md: 'x' },
+          USER,
+        );
+        assert.equal(comment.targets.length, 100);
+        const before = getComment(ndb, comment.id);
+
+        // Лимит раньше сверки версии (порядок «валидация формы → захват →
+        // версия»): устаревшая версия при полном наборе — отказ лимита, а не
+        // VERSION_CONFLICT (мутация «лимит после версии» обязана краснеть).
+        assert.throws(
+          () => addCommentTarget(ndb, comment.id, 'thought', ids[100]!, comment.version + 5, USER),
+          (e: unknown) =>
+            e instanceof EtnError &&
+            e.code === 'VALIDATION_ERROR' &&
+            (e.details as { field?: string }).field === 'targets' &&
+            (e.details as { max?: number }).max === 100,
+          'полный набор + устаревшая версия — отказ лимита, а не VERSION_CONFLICT',
+        );
+
+        // Лимит раньше захвата новой цели: захваченная новая цель при полном
+        // наборе и верной версии — тоже VALIDATION_ERROR, а не LOCKED.
+        acquireLock(ndb, {
+          entityType: 'thought',
+          entityId: ids[100]!,
+          userId: '00000000-0000-4000-8000-00000000a11ce',
+          clientId: 'lock-owner-cli',
+        });
+        assert.throws(
+          () => addCommentTarget(ndb, comment.id, 'thought', ids[100]!, comment.version, USER),
+          (e: unknown) =>
+            e instanceof EtnError &&
+            e.code === 'VALIDATION_ERROR' &&
+            (e.details as { field?: string }).field === 'targets' &&
+            (e.details as { max?: number }).max === 100,
+          'полный набор + захваченная новая цель — отказ лимита раньше LOCKED',
+        );
+
+        const after = getComment(ndb, comment.id);
+        assert.equal(after?.version, before?.version, 'версия не выросла');
+        assert.deepEqual(after?.targets, before?.targets, 'набор целей не изменился');
+      } finally {
+        ndb.close();
+      }
+    });
+
     it('54791704: дубль существующей цели при полном наборе — DUPLICATE, а не лимит', () => {
       const ndb = createInMemoryNetworkDb();
       try {
