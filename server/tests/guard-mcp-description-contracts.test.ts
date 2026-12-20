@@ -405,6 +405,22 @@ describe('guard: MCP — описания несут контрактные фо
     ]);
   });
 
+  it('etn.comments.update: changes.targets заменяет набор владельцев, ответ несёт targets (8e34b02f)', async () => {
+    // 0.17.3 (ошибка 8e34b02f): `changes.targets` — chronological only,
+    // полный новый набор id мыслей (первый — первичный), `[]` возвращает в
+    // HOME; ответ обязан называть итоговый `targets`. Потеря формулировок
+    // вернёт класс «поведение расширено — описание молчит».
+    const all = await toolDescriptions();
+    assertMentions(descriptionOf(all, 'etn.comments.update'), 'etn.comments.update', [
+      '`changes.targets`',
+      'chronological only',
+      'the full new owner list as thought ids',
+      'first is primary',
+      '`[]` re-attaches to HOME',
+      'Returns { id, version, targets }',
+    ]);
+  });
+
   it('etn.thoughts.write: chronicle[] добавляет записи и не заменяет журнал (append-only)', async () => {
     // 0.17.2: `chronicle[]` — append к журналу мысли, а не замена набора
     // записей (в отличие от `synonyms`, которые REPLACE). Агент, читающий

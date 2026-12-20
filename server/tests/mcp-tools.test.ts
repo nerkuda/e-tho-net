@@ -1383,6 +1383,215 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
     }
   });
 
+  it('8e34b02f: etn.comments.update заменяет цели хроно-записи, отдаёт targets и одно событие', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const events: AnyRealtimeEvent[] = [];
+      const unsubscribe = ctx.pubsub.subscribe(ctx.networkId, (event) => {
+        events.push(event as unknown as AnyRealtimeEvent);
+      });
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const t1 = await createThoughtViaWrite(handle.client, ctx.networkId, { title: 'Цель 1' });
+          const t2 = await createThoughtViaWrite(handle.client, ctx.networkId, { title: 'Цель 2' });
+          const t3 = await createThoughtViaWrite(handle.client, ctx.networkId, { title: 'Цель 3' });
+          const upserted = await callWrite(handle.client, ctx.networkId, [
+            {
+              thought_id: t1.id,
+              chronicle: [
+                { title: 'Запись', body_md: 'Исходный текст', valid_from: '2026-08-01' },
+              ],
+            },
+          ]);
+          const commentId = upserted.items[0]!.chronicle![0]!.id;
+          events.length = 0;
+
+          // Текст и targets одним вызовом: версия +1, ответ несёт итоговый targets.
+          const updated = await handle.client.callTool({
+            name: 'etn.comments.update',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: commentId,
+              changes: { body_md: 'Новый текст', targets: [t2.id, t3.id] },
+              expected_version: 1,
+            },
+          });
+          assert.equal(updated.isError, undefined, toolText(updated));
+          const result = toolJson<{
+            id: string;
+            version: number;
+            targets: Array<{ owner_type: string; owner_id: string }>;
+            request_id?: string;
+          }>(updated);
+          assert.equal(result.id, commentId);
+          assert.equal(result.version, 2, 'текст и targets — одна версия');
+          assert.equal(typeof result.request_id, 'string');
+          assert.deepEqual(result.targets, [
+            { owner_type: 'thought', owner_id: t2.id },
+            { owner_type: 'thought', owner_id: t3.id },
+          ]);
+
+          const got = toolJson<{
+            body_md: string;
+            owner_id: string;
+            version: number;
+            targets: Array<{ owner_type: string; owner_id: string }>;
+          }>(
+            await handle.client.callTool({
+              name: 'etn.comments.get',
+              arguments: { network_id: ctx.networkId, comment_id: commentId },
+            }),
+          );
+          assert.equal(got.body_md, 'Новый текст');
+          assert.equal(got.owner_id, t2.id, 'первый элемент targets — первичный владелец');
+          assert.deepEqual(got.targets, result.targets);
+          assert.equal(got.version, 2);
+
+          const updatedEvents = events.filter((e) => e.type === 'comment.updated');
+          assert.equal(updatedEvents.length, 1, 'одно событие comment.updated на вызов');
+          const data = updatedEvents[0]!.data as {
+            id: string;
+            owner_id: string;
+            owner_type: string;
+            kind: string;
+            version: number;
+            changes: Record<string, unknown>;
+          };
+          assert.equal(data.id, commentId);
+          assert.equal(data.owner_id, t2.id);
+          assert.equal(data.owner_type, 'thought');
+          assert.equal(data.kind, 'chronological');
+          assert.equal(data.version, 2);
+          assert.deepEqual(data.changes, {
+            body_md: 'Новый текст',
+            targets: [
+              { owner_type: 'thought', owner_id: t2.id },
+              { owner_type: 'thought', owner_id: t3.id },
+            ],
+          });
+          // Форма `changes.targets` — как у REST-события привязки цели: CommentTarget[].
+          assert.deepEqual(data.changes.targets, result.targets);
+
+          // Только targets — это поле (changes не пуст); событие несёт только targets.
+          events.length = 0;
+          const onlyTargets = await handle.client.callTool({
+            name: 'etn.comments.update',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: commentId,
+              changes: { targets: [t1.id] },
+              expected_version: 2,
+            },
+          });
+          assert.equal(onlyTargets.isError, undefined, toolText(onlyTargets));
+          const onlyResult = toolJson<{
+            version: number;
+            targets: Array<{ owner_type: string; owner_id: string }>;
+          }>(onlyTargets);
+          assert.equal(onlyResult.version, 3);
+          assert.deepEqual(onlyResult.targets, [{ owner_type: 'thought', owner_id: t1.id }]);
+          const onlyEvents = events.filter((e) => e.type === 'comment.updated');
+          assert.equal(onlyEvents.length, 1);
+          assert.deepEqual((onlyEvents[0]!.data as { changes: unknown }).changes, {
+            targets: [{ owner_type: 'thought', owner_id: t1.id }],
+          });
+
+          // `[]` возвращает запись в HOME.
+          const homeUpdate = await handle.client.callTool({
+            name: 'etn.comments.update',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: commentId,
+              changes: { targets: [] },
+              expected_version: 3,
+            },
+          });
+          assert.equal(homeUpdate.isError, undefined, toolText(homeUpdate));
+          const homeResult = toolJson<{
+            version: number;
+            targets: Array<{ owner_type: string; owner_id: string }>;
+          }>(homeUpdate);
+          assert.equal(homeResult.version, 4);
+          assert.deepEqual(homeResult.targets, [
+            { owner_type: 'thought', owner_id: ctx.homeId },
+          ]);
+
+          // changes остаётся строгим: неизвестный ключ — ошибка схемы.
+          const unknownKey = await handle.client.callTool({
+            name: 'etn.comments.update',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: commentId,
+              changes: { body_md: 'Новый текст', bogus: true },
+              expected_version: 4,
+            },
+          });
+          assert.equal(unknownKey.isError, true, 'неизвестный ключ в changes обязан отвергаться');
+
+          // targets — только непустые строки: число отвергается схемой.
+          const nonString = await handle.client.callTool({
+            name: 'etn.comments.update',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: commentId,
+              changes: { body_md: 'Новый текст', targets: [123] },
+              expected_version: 4,
+            },
+          });
+          assert.equal(nonString.isError, true, 'не-строка в targets обязана отвергаться');
+
+          // targets — массив непустых строк: пустая строка отвергается схемой.
+          const emptyTarget = await handle.client.callTool({
+            name: 'etn.comments.update',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: commentId,
+              changes: { targets: [''] },
+              expected_version: 4,
+            },
+          });
+          assert.equal(emptyTarget.isError, true, 'пустая строка в targets обязана отвергаться');
+
+          // Пустой changes недопустим: targets — поле, но только когда присутствует.
+          const emptyChanges = await handle.client.callTool({
+            name: 'etn.comments.update',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: commentId,
+              changes: {},
+              expected_version: 4,
+            },
+          });
+          assert.equal(emptyChanges.isError, true, 'пустой changes обязан отвергаться');
+
+          // Отвергнутые вызовы не изменили комментарий.
+          const finalGot = toolJson<{
+            version: number;
+            body_md: string;
+            targets: Array<{ owner_type: string; owner_id: string }>;
+          }>(
+            await handle.client.callTool({
+              name: 'etn.comments.get',
+              arguments: { network_id: ctx.networkId, comment_id: commentId },
+            }),
+          );
+          assert.equal(finalGot.version, 4);
+          assert.equal(finalGot.body_md, 'Новый текст');
+          assert.deepEqual(finalGot.targets, [
+            { owner_type: 'thought', owner_id: ctx.homeId },
+          ]);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        unsubscribe();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
   it('etn.types.list returns both catalogues with hierarchy and effective properties (O4)', async () => {
     const ctx = await buildMcpContext();
     try {

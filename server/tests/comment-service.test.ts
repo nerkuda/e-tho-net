@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 
-import { EtnError } from '@etn/shared';
+import { BASE_LAYER_ID, EtnError } from '@etn/shared';
 
 import DatabaseConstructor from 'better-sqlite3';
 
@@ -19,6 +19,7 @@ import {
   addCommentTarget,
   removeCommentTarget,
   deleteComment,
+  getComment,
   getCommentsPreview,
   listComments,
   updateComment,
@@ -1037,6 +1038,640 @@ describe(
         );
         assert.equal(listComments(ndb, 'thought', t).length, 1, 'привязка не изменилась');
         assert.equal(listComments(ndb, 'thought', other).length, 0);
+      } finally {
+        ndb.close();
+      }
+    });
+  },
+);
+
+const LAYER_A = '11111111-1111-4111-8111-111111111111';
+
+/** Seed layer A (child of base) for layered target-replacement tests. */
+function insertLayerA(ndb: NetworkDb): void {
+  const now = new Date().toISOString();
+  ndb
+    .prepare(
+      `INSERT INTO layers (id, parent_id, title, is_base, depth, created_by, created_at, last_activity_at)
+       VALUES (?, ?, ?, 0, ?, 'u', ?, ?)`,
+    )
+    .run(LAYER_A, BASE_LAYER_ID, 'Слой A', 1, now, now);
+}
+
+/** Read a thought's activity columns through the layer chain. */
+function readThoughtActivity(
+  ndb: NetworkDb,
+  id: string,
+): { updated_at: string; updated_by: string; version: number } {
+  return ndb
+    .prepare('SELECT updated_at, updated_by, version FROM thoughts_v WHERE id = ?')
+    .get(id) as { updated_at: string; updated_by: string; version: number };
+}
+
+describe(
+  'comment-service: замена набора целей хронологической записи (8e34b02f)',
+  nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
+  () => {
+    const USER = 'user-1';
+    const ALICE = '00000000-0000-4000-8000-00000000a11ce';
+    const BOB = '00000000-0000-4000-8000-00000000b0b00';
+
+    /** Seed `count` thoughts with unique titles (for the limit test). */
+    function seedThoughts(ndb: NetworkDb, count: number): string[] {
+      const ids: string[] = [];
+      for (let i = 0; i < count; i += 1) ids.push(seedThought(ndb, `T${i}`));
+      return ids;
+    }
+
+    it('8e34b02f: targets заменяет набор владельцев целиком, первый — первичный, активность сдвинута', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const a = seedThought(ndb, 'A');
+        const b = seedThought(ndb, 'B');
+        const c = seedThought(ndb, 'C');
+        const comment = createCommentWithTargets(
+          ndb,
+          [
+            { owner_type: 'thought', owner_id: a },
+            { owner_type: 'thought', owner_id: b },
+          ],
+          { kind: 'chronological', body_md: 'исходный', valid_from: '2024-03-01' },
+          USER,
+        );
+        const beforeA = readThoughtActivity(ndb, a);
+        const beforeC = readThoughtActivity(ndb, c);
+        const updated = updateComment(ndb, comment.id, { targets: [b, c] }, comment.version, USER);
+        assert.equal(updated.version, comment.version + 1);
+        assert.equal(updated.owner_type, 'thought');
+        assert.equal(updated.owner_id, b, 'первый элемент targets — первичный владелец');
+        assert.deepEqual(updated.targets, [
+          { owner_type: 'thought', owner_id: b },
+          { owner_type: 'thought', owner_id: c },
+        ]);
+        assert.equal(updated.body_md, 'исходный', 'текст не тронут');
+        assert.equal(listComments(ndb, 'thought', a).length, 0, 'потерявший владелец запись не видит');
+        assert.equal(listComments(ndb, 'thought', b).length, 1);
+        assert.equal(listComments(ndb, 'thought', c).length, 1, 'получивший владелец запись видит');
+        const afterA = readThoughtActivity(ndb, a);
+        assert.notEqual(afterA.updated_at, beforeA.updated_at, 'активность потерявшего владельца сдвинута');
+        assert.equal(afterA.updated_by, USER);
+        const afterC = readThoughtActivity(ndb, c);
+        assert.notEqual(afterC.updated_at, beforeC.updated_at, 'активность получившего владельца сдвинута');
+        assert.equal(afterC.updated_by, USER);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('8e34b02f: смена первичного владельца при том же наборе переносит первичность', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const a = seedThought(ndb, 'A');
+        const b = seedThought(ndb, 'B');
+        const comment = createCommentWithTargets(
+          ndb,
+          [
+            { owner_type: 'thought', owner_id: a },
+            { owner_type: 'thought', owner_id: b },
+          ],
+          { kind: 'chronological', body_md: 'x' },
+          USER,
+        );
+        const updated = updateComment(ndb, comment.id, { targets: [b, a] }, comment.version, USER);
+        assert.equal(updated.version, comment.version + 1);
+        assert.equal(updated.owner_id, b, 'новый первый элемент стал первичным');
+        assert.deepEqual(updated.targets, [
+          { owner_type: 'thought', owner_id: b },
+          { owner_type: 'thought', owner_id: a },
+        ]);
+        assert.equal(listComments(ndb, 'thought', a).length, 1);
+        assert.equal(listComments(ndb, 'thought', b).length, 1);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('8e34b02f: пустой targets возвращает запись в HOME и двигает его активность', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const home = seedHome(ndb);
+        const a = seedThought(ndb, 'A');
+        const comment = createComment(
+          ndb,
+          'thought',
+          a,
+          { kind: 'chronological', body_md: 'x' },
+          USER,
+        );
+        const beforeHome = readThoughtActivity(ndb, home);
+        const updated = updateComment(ndb, comment.id, { targets: [] }, comment.version, USER);
+        assert.equal(updated.version, comment.version + 1);
+        assert.equal(updated.owner_id, home);
+        assert.deepEqual(updated.targets, [{ owner_type: 'thought', owner_id: home }]);
+        assert.equal(listComments(ndb, 'thought', a).length, 0);
+        assert.equal(listComments(ndb, 'thought', home).length, 1);
+        const afterHome = readThoughtActivity(ndb, home);
+        assert.notEqual(afterHome.updated_at, beforeHome.updated_at);
+        assert.equal(afterHome.updated_by, USER);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('8e34b02f: дубликаты targets схлопываются с сохранением первого вхождения', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const a = seedThought(ndb, 'A');
+        const b = seedThought(ndb, 'B');
+        const comment = createComment(
+          ndb,
+          'thought',
+          a,
+          { kind: 'chronological', body_md: 'x' },
+          USER,
+        );
+        const updated = updateComment(ndb, comment.id, { targets: [b, a, b] }, comment.version, USER);
+        assert.equal(updated.owner_id, b);
+        assert.deepEqual(updated.targets, [
+          { owner_type: 'thought', owner_id: b },
+          { owner_type: 'thought', owner_id: a },
+        ]);
+        assert.equal(updated.version, comment.version + 1);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('8e34b02f: итоговый набор не больше 100 целей (дубли схлопываются до лимита)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const ids = seedThoughts(ndb, 101);
+        const first = ids[0]!;
+        const comment = createComment(
+          ndb,
+          'thought',
+          first,
+          { kind: 'chronological', body_md: 'x' },
+          USER,
+        );
+        assert.throws(
+          () => updateComment(ndb, comment.id, { targets: ids }, comment.version, USER),
+          (e: unknown) =>
+            e instanceof EtnError &&
+            e.code === 'VALIDATION_ERROR' &&
+            (e.details as { field?: string }).field === 'targets' &&
+            (e.details as { max?: number }).max === 100,
+        );
+        const unchanged = getComment(ndb, comment.id);
+        assert.equal(unchanged?.version, comment.version);
+        assert.deepEqual(unchanged?.targets, [{ owner_type: 'thought', owner_id: first }]);
+
+        const hundredWithDuplicate = [...ids.slice(0, 100), first];
+        const updated = updateComment(
+          ndb,
+          comment.id,
+          { targets: hundredWithDuplicate },
+          comment.version,
+          USER,
+        );
+        assert.equal(updated.targets.length, 100);
+        assert.equal(updated.version, comment.version + 1);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('8e34b02f: отсутствующая мысль — NOT_FOUND, набор и версия не меняются', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const a = seedThought(ndb, 'A');
+        const b = seedThought(ndb, 'B');
+        const comment = createComment(
+          ndb,
+          'thought',
+          a,
+          { kind: 'chronological', body_md: 'x' },
+          USER,
+        );
+        assert.throws(
+          () =>
+            updateComment(
+              ndb,
+              comment.id,
+              { targets: [b, randomUUID()] },
+              comment.version,
+              USER,
+            ),
+          (e: unknown) => e instanceof EtnError && e.code === 'NOT_FOUND',
+        );
+        const after = getComment(ndb, comment.id);
+        assert.equal(after?.version, comment.version);
+        assert.deepEqual(after?.targets, [{ owner_type: 'thought', owner_id: a }]);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('8e34b02f: постоянный комментарий targets отвергает — VALIDATION_ERROR field targets', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const a = seedThought(ndb, 'A');
+        const b = seedThought(ndb, 'B');
+        const permanent = createComment(
+          ndb,
+          'thought',
+          a,
+          { kind: 'permanent', body_md: 'постоянный' },
+          USER,
+        );
+        assert.throws(
+          () => updateComment(ndb, permanent.id, { targets: [b] }, permanent.version, USER),
+          (e: unknown) =>
+            e instanceof EtnError &&
+            e.code === 'VALIDATION_ERROR' &&
+            (e.details as { field?: string }).field === 'targets',
+        );
+        const after = getComment(ndb, permanent.id);
+        assert.equal(after?.version, permanent.version);
+        assert.equal(after?.body_md, 'постоянный');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('8e34b02f: захват цели, новой цели, HOME и комментария — LOCKED раньше VERSION_CONFLICT', () => {
+      // 1. Захвачена текущая цель.
+      {
+        const ndb = createInMemoryNetworkDb();
+        try {
+          const a = seedThought(ndb, 'A');
+          const b = seedThought(ndb, 'B');
+          const comment = createComment(
+            ndb,
+            'thought',
+            a,
+            { kind: 'chronological', body_md: 'x' },
+            ALICE,
+          );
+          acquireLock(ndb, { entityType: 'thought', entityId: a, userId: ALICE, clientId: 'alice-cli' });
+          assert.throws(
+            () =>
+              updateComment(
+                ndb,
+                comment.id,
+                { targets: [b] },
+                comment.version + 5,
+                BOB,
+              ),
+            (e: unknown) => e instanceof EtnError && e.code === 'LOCKED',
+            'текущая цель под чужим захватом — LOCKED до проверки версии',
+          );
+        } finally {
+          ndb.close();
+        }
+      }
+      // 2. Захвачена новая цель.
+      {
+        const ndb = createInMemoryNetworkDb();
+        try {
+          const a = seedThought(ndb, 'A');
+          const b = seedThought(ndb, 'B');
+          const comment = createComment(
+            ndb,
+            'thought',
+            a,
+            { kind: 'chronological', body_md: 'x' },
+            BOB,
+          );
+          acquireLock(ndb, { entityType: 'thought', entityId: b, userId: ALICE, clientId: 'alice-cli' });
+          assert.throws(
+            () =>
+              updateComment(
+                ndb,
+                comment.id,
+                { targets: [b] },
+                comment.version + 5,
+                BOB,
+              ),
+            (e: unknown) => e instanceof EtnError && e.code === 'LOCKED',
+            'новая цель под чужим захватом — LOCKED до проверки версии',
+          );
+        } finally {
+          ndb.close();
+        }
+      }
+      // 3. Захвачен HOME при возврате пустым набором.
+      {
+        const ndb = createInMemoryNetworkDb();
+        try {
+          const home = seedHome(ndb);
+          const a = seedThought(ndb, 'A');
+          const comment = createComment(
+            ndb,
+            'thought',
+            a,
+            { kind: 'chronological', body_md: 'x' },
+            BOB,
+          );
+          acquireLock(ndb, { entityType: 'thought', entityId: home, userId: ALICE, clientId: 'alice-cli' });
+          assert.throws(
+            () =>
+              updateComment(
+                ndb,
+                comment.id,
+                { targets: [] },
+                comment.version + 5,
+                BOB,
+              ),
+            (e: unknown) => e instanceof EtnError && e.code === 'LOCKED',
+            'HOME под чужим захватом — LOCKED до проверки версии',
+          );
+        } finally {
+          ndb.close();
+        }
+      }
+      // 4. Захвачен сам комментарий.
+      {
+        const ndb = createInMemoryNetworkDb();
+        try {
+          const a = seedThought(ndb, 'A');
+          const b = seedThought(ndb, 'B');
+          const comment = createComment(
+            ndb,
+            'thought',
+            a,
+            { kind: 'chronological', body_md: 'x' },
+            BOB,
+          );
+          acquireLock(ndb, { entityType: 'comment', entityId: comment.id, userId: ALICE, clientId: 'alice-cli' });
+          assert.throws(
+            () =>
+              updateComment(
+                ndb,
+                comment.id,
+                { targets: [b] },
+                comment.version + 5,
+                BOB,
+              ),
+            (e: unknown) => e instanceof EtnError && e.code === 'LOCKED',
+            'сам комментарий под чужим захватом — LOCKED до проверки версии',
+          );
+        } finally {
+          ndb.close();
+        }
+      }
+    });
+
+    it('8e34b02f: VERSION_CONFLICT не меняет набор целей', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const a = seedThought(ndb, 'A');
+        const b = seedThought(ndb, 'B');
+        const comment = createComment(
+          ndb,
+          'thought',
+          a,
+          { kind: 'chronological', body_md: 'x' },
+          USER,
+        );
+        const updated = updateComment(ndb, comment.id, { targets: [b] }, comment.version, USER);
+        assert.deepEqual(updated.targets, [{ owner_type: 'thought', owner_id: b }]);
+        assert.throws(
+          () =>
+            updateComment(
+              ndb,
+              comment.id,
+              { targets: [a] },
+              comment.version,
+              USER,
+            ),
+          (e: unknown) => e instanceof EtnError && e.code === 'VERSION_CONFLICT',
+        );
+        const after = getComment(ndb, comment.id);
+        assert.equal(after?.version, updated.version);
+        assert.deepEqual(after?.targets, [{ owner_type: 'thought', owner_id: b }]);
+        assert.equal(after?.owner_id, b);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('8e34b02f: прежние легаси-привязки записи к связям при замене снимаются', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const a = seedThought(ndb, 'A');
+        const b = seedThought(ndb, 'B');
+        const linkId = seedLink(ndb);
+        const comment = createComment(
+          ndb,
+          'thought',
+          a,
+          { kind: 'chronological', body_md: 'x' },
+          USER,
+        );
+        ndb
+          .prepare(
+            "INSERT INTO comment_targets (comment_id, owner_type, owner_id) VALUES (?, 'link', ?)",
+          )
+          .run(comment.id, linkId);
+        assert.equal(getComment(ndb, comment.id)?.targets.length, 2);
+        const updated = updateComment(ndb, comment.id, { targets: [b] }, comment.version, USER);
+        assert.deepEqual(updated.targets, [{ owner_type: 'thought', owner_id: b }]);
+        assert.equal(listComments(ndb, 'link', linkId).length, 0, 'привязка к связи снята');
+        assert.equal(listComments(ndb, 'thought', a).length, 0, 'прежний владелец-мысль снят');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('8e34b02f: текст и targets в одном вызове — одна версия, ошибка цели откатывает всё', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const a = seedThought(ndb, 'A');
+        const b = seedThought(ndb, 'B');
+        const comment = createComment(
+          ndb,
+          'thought',
+          a,
+          { kind: 'chronological', body_md: 'старый', valid_from: '2024-01-01' },
+          USER,
+        );
+        const updated = updateComment(
+          ndb,
+          comment.id,
+          {
+            title: 'Заголовок',
+            body_md: 'новый',
+            use_time: true,
+            valid_from: '2024-05-01T10:00:00.000Z',
+            valid_to: '2024-05-02T10:00:00.000Z',
+            targets: [b],
+          },
+          comment.version,
+          USER,
+        );
+        assert.equal(updated.version, comment.version + 1, 'версия растёт ровно на 1');
+        assert.equal(updated.title, 'Заголовок');
+        assert.equal(updated.body_md, 'новый');
+        assert.equal(updated.use_time, true);
+        assert.equal(updated.valid_from, '2024-05-01T10:00:00.000Z');
+        assert.equal(updated.valid_to, '2024-05-02T10:00:00.000Z');
+        assert.equal(updated.owner_id, b);
+        assert.deepEqual(updated.targets, [{ owner_type: 'thought', owner_id: b }]);
+
+        const before = getComment(ndb, comment.id);
+        assert.throws(
+          () =>
+            updateComment(
+              ndb,
+              comment.id,
+              { title: 'Не должен примениться', body_md: 'тоже нет', targets: [randomUUID()] },
+              updated.version,
+              USER,
+            ),
+          (e: unknown) => e instanceof EtnError && e.code === 'NOT_FOUND',
+        );
+        const after = getComment(ndb, comment.id);
+        assert.equal(after?.version, before?.version);
+        assert.equal(after?.title, before?.title);
+        assert.equal(after?.body_md, before?.body_md);
+        assert.deepEqual(after?.targets, before?.targets);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('8e34b02f: рабочий слой — надгробия старых привязок и тень комментария, основа нетронута', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertLayerA(ndb);
+        const a = seedThought(ndb, 'A');
+        const b = seedThought(ndb, 'B');
+        const c = seedThought(ndb, 'C');
+        const d = seedThought(ndb, 'D');
+        const comment = createCommentWithTargets(
+          ndb,
+          [
+            { owner_type: 'thought', owner_id: a },
+            { owner_type: 'thought', owner_id: b },
+          ],
+          { kind: 'chronological', body_md: 'base-body' },
+          USER,
+        );
+        const baseVersion = comment.version;
+        ndb.useLayer(LAYER_A);
+        const updated = updateComment(
+          ndb,
+          comment.id,
+          { body_md: 'layer-body', targets: [c, d] },
+          comment.version,
+          USER,
+        );
+        assert.equal(updated.version, baseVersion + 1);
+        assert.equal(updated.owner_id, c);
+        assert.deepEqual(updated.targets, [
+          { owner_type: 'thought', owner_id: c },
+          { owner_type: 'thought', owner_id: d },
+        ]);
+        assert.equal(updated.body_md, 'layer-body');
+
+        const commentRowA = ndb
+          .prepare('SELECT deleted, base_version, owner_id, version FROM comments WHERE id = ? AND layer_id = ?')
+          .get(comment.id, LAYER_A) as
+          | { deleted: number; base_version: number; owner_id: string; version: number }
+          | undefined;
+        assert.ok(commentRowA !== undefined, 'тень комментария в слое создана');
+        assert.equal(commentRowA.deleted, 0);
+        assert.equal(commentRowA.base_version, baseVersion);
+        assert.equal(commentRowA.owner_id, c);
+        assert.equal(commentRowA.version, baseVersion + 1);
+
+        const layerTargets = ndb
+          .prepare(
+            'SELECT owner_type, owner_id, deleted FROM comment_targets WHERE comment_id = ? AND layer_id = ?',
+          )
+          .all(comment.id, LAYER_A) as Array<{
+          owner_type: string;
+          owner_id: string;
+          deleted: number;
+        }>;
+        assert.deepEqual(
+          layerTargets
+            .filter((row) => row.deleted === 0)
+            .map((row) => row.owner_id)
+            .sort(),
+          [c, d].sort(),
+          'живые привязки слоя — новый набор',
+        );
+        assert.deepEqual(
+          layerTargets
+            .filter((row) => row.deleted === 1)
+            .map((row) => row.owner_id)
+            .sort(),
+          [a, b].sort(),
+          'старые привязки — надгробия слоя',
+        );
+
+        ndb.useLayer(BASE_LAYER_ID);
+        const baseComment = getComment(ndb, comment.id);
+        assert.equal(baseComment?.version, baseVersion);
+        assert.equal(baseComment?.body_md, 'base-body');
+        assert.equal(baseComment?.owner_id, a);
+        assert.deepEqual(baseComment?.targets, [
+          { owner_type: 'thought', owner_id: a },
+          { owner_type: 'thought', owner_id: b },
+        ]);
+        const baseLive = ndb
+          .prepare(
+            'SELECT COUNT(*) AS c FROM comment_targets WHERE comment_id = ? AND layer_id = ? AND deleted = 0',
+          )
+          .get(comment.id, BASE_LAYER_ID) as { c: number };
+        assert.equal(baseLive.c, 2, 'привязки основы целы');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('8e34b02f: возврат снятой в слое цели оживляет надгробие привязки', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertLayerA(ndb);
+        const a = seedThought(ndb, 'A');
+        const b = seedThought(ndb, 'B');
+        const comment = createComment(
+          ndb,
+          'thought',
+          a,
+          { kind: 'chronological', body_md: 'x' },
+          USER,
+        );
+        ndb.useLayer(LAYER_A);
+        const first = updateComment(ndb, comment.id, { targets: [b] }, comment.version, USER);
+        assert.deepEqual(first.targets, [{ owner_type: 'thought', owner_id: b }]);
+        const restored = updateComment(
+          ndb,
+          comment.id,
+          { targets: [a, b] },
+          first.version,
+          USER,
+        );
+        assert.equal(restored.owner_id, a);
+        assert.deepEqual(restored.targets, [
+          { owner_type: 'thought', owner_id: a },
+          { owner_type: 'thought', owner_id: b },
+        ]);
+        const rowA = ndb
+          .prepare(
+            'SELECT deleted FROM comment_targets WHERE comment_id = ? AND owner_type = ? AND owner_id = ? AND layer_id = ?',
+          )
+          .all(comment.id, 'thought', a, LAYER_A) as Array<{ deleted: number }>;
+        assert.equal(rowA.length, 1, 'одна строка привязки к A в слое');
+        assert.equal(rowA[0]?.deleted, 0, 'надгробие оживлено');
+
+        ndb.useLayer(BASE_LAYER_ID);
+        const baseComment = getComment(ndb, comment.id);
+        assert.equal(baseComment?.version, comment.version);
+        assert.deepEqual(baseComment?.targets, [{ owner_type: 'thought', owner_id: a }]);
       } finally {
         ndb.close();
       }
