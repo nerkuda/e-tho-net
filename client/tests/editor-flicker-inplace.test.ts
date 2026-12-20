@@ -212,6 +212,45 @@ const definitions = [
   },
 ];
 
+function makeLink(id: string, overrides: Record<string, unknown> = {}): any {
+  return {
+    id,
+    source_id: 's1',
+    target_id: 't2',
+    type_id: null,
+    color: null,
+    style: null,
+    width: null,
+    active: true,
+    marked_for_deletion: false,
+    marked_for_deletion_at: null,
+    marked_for_deletion_by: null,
+    version: 1,
+    created_at: '2026-01-01T00:00:00.000Z',
+    updated_at: '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function makeLinkType(id: string, overrides: Record<string, unknown> = {}): any {
+  return {
+    id,
+    name_forward: id,
+    name_reverse: `${id}_back`,
+    parent_id: null,
+    is_root: false,
+    color: null,
+    style: null,
+    width: null,
+    description: null,
+    version: 1,
+    created_at: '2026-01-01T00:00:00.000Z',
+    updated_at: '2026-01-01T00:00:00.000Z',
+    created_by: 'u1',
+    ...overrides,
+  };
+}
+
 interface HarnessState {
   currentThought: any;
   focusResponses: any[];
@@ -222,6 +261,11 @@ interface HarnessState {
   tabs: string;
   updateResult: any;
   activeTab: string;
+  currentLink: any;
+  linkTypes: any[];
+  linkUpdateCalls: Array<{ patch: any; version: number }>;
+  linkUpdateResult: any;
+  thoughtTypes: any[];
 }
 
 let state: HarnessState;
@@ -230,6 +274,11 @@ function freshState(activeTab = TAB, textValue: unknown = 'baseline'): HarnessSt
   return {
     currentThought: makeThought(),
     focusResponses: [],
+    currentLink: null,
+    linkTypes: [],
+    linkUpdateCalls: [],
+    linkUpdateResult: null,
+    thoughtTypes: [],
     values: [
       {
         id: 'v-text',
@@ -293,7 +342,9 @@ function installEtn(): void {
         // У другого типа другой набор свойств — панели обязаны пересобраться.
         return typeId === 'ty2' ? definitions.slice(0, 1) : definitions;
       },
-      list: async () => [],
+      list: async () => state.thoughtTypes ?? [],
+      listThoughtTypes: async () => state.thoughtTypes ?? [],
+      listLinkTypes: async () => state.linkTypes,
     },
     properties: {
       get: async () => state.values,
@@ -322,7 +373,15 @@ function installEtn(): void {
       patch: async () => ({ results: [], revisions: [] }),
     },
     reminders: { list: async () => ({ reminders: [], from: null, to: null }) },
-    links: { get: async () => null },
+    links: {
+      get: async (_n: string, id: string) =>
+        state.currentLink !== null && state.currentLink.id === id ? state.currentLink : null,
+      update: async (_n: string, id: string, patch: any, version: number) => {
+        state.linkUpdateCalls.push({ patch, version });
+        if (state.linkUpdateResult !== null) return state.linkUpdateResult;
+        return makeLink(id, { ...state.currentLink, ...patch, version: version + 1 });
+      },
+    },
     linksApi: {},
     publications: { get: async () => null },
     history: { rotate: async () => undefined },
@@ -454,6 +513,79 @@ function routeEvent(type: string, data: Record<string, unknown>, seq: number): v
   };
   mods.router.routeRealtimeEvent(evt, { networkId: NET });
   mods.effects.applyDerivedRealtime(evt);
+}
+
+/** Текст всех узлов поддерева — для проверки содержимого шапки связи. */
+function collectText(node: ShimElement, out: string[] = []): string[] {
+  if (node.textContent !== '') out.push(node.textContent);
+  for (const child of node.children) collectText(child, out);
+  return out;
+}
+
+/** Первый элемент-потомок с точным тегом (обход, не селектор шима). */
+function firstByTag(root: ShimElement, tag: string): ShimElement | null {
+  if (root.tagName.toLowerCase() === tag) return root;
+  for (const child of root.children) {
+    const found = firstByTag(child, tag);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+/** Показать редактор связи l1 (тип `la`, активна) в изолированном store. */
+async function mountLinkEditorHarness(): Promise<Mounted> {
+  state = freshState('main');
+  state.currentLink = makeLink('l1', { type_id: 'la', active: true, version: 1 });
+  state.linkTypes = [
+    makeLinkType('root', { is_root: true }),
+    makeLinkType('la', { parent_id: 'root' }),
+    makeLinkType('lb', { parent_id: 'root' }),
+  ];
+  shimDom();
+  installEtn();
+
+  const keymap = await import('../src/renderer/lib/keymap.js');
+  const reg = await import('../src/renderer/lib/action-registry.js');
+  keymap.keymapInternals.reset();
+  reg.actionRegistryInternals.reset();
+  reg.registerFieldActions();
+
+  const { store } = await import('../src/renderer/state.js');
+  const { mountEditor, editorInternals } = await import('../src/renderer/editor/editor.js');
+  const resync = await import('../src/renderer/lib/layer-resync.js');
+  const registry = await import('../src/renderer/lib/live/query-registry.js');
+  const router = await import('../src/renderer/lib/live/event-router.js');
+  const effects = await import('../src/renderer/realtime-effects.js');
+
+  registry.resetQueryRegistry();
+  resync.deactivateFocusQuery();
+  resync.resetZoneOrderTrackingForTests();
+  router.resetEventRouter();
+
+  state.focusResponses = [makeFocus(state.currentThought)];
+  store.update({
+    networkId: NET,
+    screen: 'workspace',
+    focus: makeFocus(state.currentThought),
+    thoughtTypes: [makeType('root', { is_root: true }), makeType('ty1'), makeType('ty2')],
+    linkTypes: state.linkTypes,
+    selectedLinkId: 'l1',
+    editorTarget: { kind: 'link', id: 'l1', link: state.currentLink },
+    structuresActiveThought: null,
+    structuresActiveThoughtId: null,
+    collapsedGroups: {},
+    showInactive: true,
+    editorPosition: 'right',
+    rtStatus: 'connected',
+    rtStatusByNetwork: { [NET]: 'connected' },
+  } as any);
+
+  const host = new ShimElement('div');
+  mountEditor(host as unknown as HTMLElement);
+  await flush(30);
+  await flush(30);
+  (globalThis as any).__etnTestModules = { router, effects, resync, store };
+  return { host, scrollBox: host.children[1] as ShimElement, store, editorInternals };
 }
 
 describe('e75e66c8: обновление той же сущности не пересобирает поля редактора', () => {
@@ -1040,5 +1172,125 @@ describe('e75e66c8: updateValueEditor — все апдейтеры и clear-к�
     await flush(20);
     assert.equal(findAllByClass(root, 'prop-ref-cloud').length, 0, 'чипы убраны');
     assert.equal(clear.hidden, true, 'после очистки «✕» скрыта');
+  });
+});
+
+describe('e75e66c8: редактор связи — обновление на месте (11055e57)', () => {
+  it('внешнее обновление reflectLinkUpdate: шапка на месте, узлы живы', async () => {
+    const { scrollBox, store, editorInternals } = await mountLinkEditorHarness();
+    const { reflectLinkUpdate } = await import('../src/renderer/editor/editor.js');
+    const header0 = scrollBox.querySelector('.editor-fields') as ShimElement;
+    const combo0 = scrollBox.querySelector('.entity-combo') as ShimElement;
+    const row0 = header0.querySelector('.ui-choice-row') as ShimElement;
+    const checkbox0 = firstByTag(row0, 'input') as ShimElement;
+    assert.ok(header0 !== null && combo0 !== null && checkbox0 !== null, 'шапка связи построена');
+    const headerText0 = collectText(header0).join(' | ');
+    assert.ok(headerText0.includes('la / la_back'), `шапка показывает тип связи «la»: ${headerText0}`);
+
+    const updated = makeLink('l1', { type_id: 'la', active: false, version: 2 });
+    state.currentLink = updated;
+    reflectLinkUpdate(updated);
+    await flush(60);
+    await flush(60);
+
+    const header1 = scrollBox.querySelector('.editor-fields') as ShimElement;
+    const combo1 = scrollBox.querySelector('.entity-combo') as ShimElement;
+    const checkbox1 = firstByTag(header1.querySelector('.ui-choice-row') as ShimElement, 'input') as ShimElement;
+    assert.equal(store.state.editorTarget?.link?.version, 2, 'снимок связи в store обновлён');
+    assert.equal(header1, header0, 'шапка .editor-fields не пересоздана');
+    assert.equal(combo1, combo0, 'поле типа связи — тот же узел');
+    assert.equal(checkbox1, checkbox0, 'флажок «актуально» — тот же узел');
+    assert.equal((checkbox1 as any).checked, false, 'флажок показывает внешнее значение');
+    // Отличие от мысли (в отчёт): внутреннее облачко типа в поле combo
+    // перерисовывает `setValue` (entity-picker) даже при том же type_id —
+    // узел чипа и его «✕» пересоздаются, корни шапки/поля/флажка живы.
+    assert.ok(editorInternals.paneBuildCount('main') >= 1, 'вкладка «Комментарий» построена');
+  });
+
+  it('локальное сохранение «актуально» обновляет шапку на месте (узлы живы)', async () => {
+    const { scrollBox, store } = await mountLinkEditorHarness();
+    const header0 = scrollBox.querySelector('.editor-fields') as ShimElement;
+    const combo0 = scrollBox.querySelector('.entity-combo') as ShimElement;
+    const row0 = header0.querySelector('.ui-choice-row') as ShimElement;
+    const checkbox0 = firstByTag(row0, 'input') as ShimElement;
+    assert.ok(checkbox0 !== null, 'флажок «актуально» построен');
+
+    checkbox0.checked = false;
+    checkbox0.emit('change', {});
+    await flush(60);
+    await flush(60);
+
+    assert.deepEqual(
+      state.linkUpdateCalls,
+      [{ patch: { active: false }, version: 1 }],
+      'связь сохранена одним PATCH',
+    );
+    assert.equal(store.state.editorTarget?.link?.active, false, 'снимок связи в store обновлён');
+    assert.equal(store.state.editorTarget?.link?.version, 2, 'версия связи продвинулась');
+    const header1 = scrollBox.querySelector('.editor-fields') as ShimElement;
+    const combo1 = scrollBox.querySelector('.entity-combo') as ShimElement;
+    const checkbox1 = firstByTag(header1.querySelector('.ui-choice-row') as ShimElement, 'input') as ShimElement;
+    assert.equal(header1, header0, 'шапка .editor-fields не пересоздана при локальном сохранении');
+    assert.equal(combo1, combo0, 'поле типа связи — тот же узел');
+    assert.equal(checkbox1, checkbox0, 'флажок — тот же узел');
+    assert.equal((checkbox1 as any).checked, false, 'флажок показывает сохранённое значение');
+  });
+
+  it('у редактора связи нет вкладки «Свойства» (отличие от мысли)', async () => {
+    const { editorInternals } = await import('../src/renderer/editor/editor.js');
+    const propertiesBefore = editorInternals.paneBuildCount('properties');
+    const { scrollBox } = await mountLinkEditorHarness();
+    assert.equal(
+      scrollBox.querySelectorAll('.editor-tab').length,
+      3,
+      'у связи три вкладки: Комментарий, Мысли, Метаданные',
+    );
+    assert.equal(
+      editorInternals.paneBuildCount('properties'),
+      propertiesBefore,
+      'вкладка «Свойства» у связи не строится',
+    );
+    assert.equal(scrollBox.querySelector('.properties-tab'), null, 'таблицы свойств у связи нет');
+  });
+
+  it('кнопка «✕» облачка типа очищает тип связи и сохраняет его', async () => {
+    const { scrollBox, store } = await mountLinkEditorHarness();
+    const header0 = scrollBox.querySelector('.editor-fields') as ShimElement;
+    const clear = findClass(header0, 'st-f-clear-inline') as ShimElement;
+    assert.ok(clear !== null, 'кнопка «✕» облачка типа построена');
+
+    const cleared = makeLink('l1', { type_id: null, active: true, version: 2 });
+    state.currentLink = cleared;
+    state.linkUpdateResult = cleared;
+    clear.emit('click', { stopPropagation: () => undefined });
+    await flush(60);
+    await flush(60);
+
+    assert.deepEqual(
+      state.linkUpdateCalls,
+      [{ patch: { type_id: null }, version: 1 }],
+      '«✕» сохраняет очистку типа связи',
+    );
+    assert.equal(store.state.editorTarget?.link?.type_id, null, 'тип связи очищен в store');
+    assert.equal(store.state.editorTarget?.link?.version, 2, 'версия связи продвинулась');
+    const header1 = scrollBox.querySelector('.editor-fields') as ShimElement;
+    assert.notEqual(header1, header0, 'смена типа (la → без типа) пересобирает шапку');
+  });
+
+  it('смена типа связи внешним обновлением пересобирает шапку и показывает новый тип', async () => {
+    const { scrollBox, store } = await mountLinkEditorHarness();
+    const { reflectLinkUpdate } = await import('../src/renderer/editor/editor.js');
+    const header0 = scrollBox.querySelector('.editor-fields') as ShimElement;
+    const updated = makeLink('l1', { type_id: 'lb', active: true, version: 2 });
+    state.currentLink = updated;
+    reflectLinkUpdate(updated);
+    await flush(60);
+    await flush(60);
+
+    const header1 = scrollBox.querySelector('.editor-fields') as ShimElement;
+    assert.equal(store.state.editorTarget?.link?.type_id, 'lb', 'снимок связи в store обновлён');
+    assert.notEqual(header1, header0, 'смена типа связи пересобирает шапку');
+    const headerText = collectText(header1).join(' | ');
+    assert.ok(headerText.includes('lb / lb_back'), `шапка показывает новый тип: ${headerText}`);
   });
 });

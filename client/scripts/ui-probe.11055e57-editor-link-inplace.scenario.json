@@ -1,0 +1,199 @@
+{
+  "name": "11055e57-editor-link-inplace",
+  "description": "GUI-проба задачи 11055e57 (e75e66c8 круг 0.17.3): редактор СВЯЗИ обновляется на месте. Сценарий сам засеивает связь HOME↔цель с типом A и постоянным комментарием-маркером, находит связь через поиск (хит группы связей) и открывает редактор связи. Проверяет: обновление связи через общий путь отражения (контекстное меню ребра «Изменить активность» → reflectLinkUpdate) не пересобирает шапку (корень .editor-fields, .entity-combo и чекбокс «актуально» живы, значение обновилось); локальное сохранение чекбоксом сохраняет узлы; кнопка «✕» облачка типа очищает тип (type_id null) и пересобирает шапку; смена типа через пикер применяет тип B и пересобирает шапку. Без скриншотов: доказательства — пробы узлов/значений и контроль через window.etn. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.11055e57-editor-link-inplace.scenario.json --out .tmp/editor-inplace/link-run/out.",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "seed-link",
+      "probe": "(async () => { const nid='{{networkId}}'; const home='{{homeId}}'; const etn=window.etn; const target=await etn.thoughts.create(nid,{title:'Link target 11055e57', create_link:{direction:'parent', target_thought_id:home}}); await etn.propertyRegistry.create(nid,{name:'11055e57 link A', value_type:'link', config:{show_on_map:true}, name_forward:'11055e57 A forward', name_reverse:'11055e57 A reverse'}); await etn.propertyRegistry.create(nid,{name:'11055e57 link B', value_type:'link', config:{show_on_map:true}, name_forward:'11055e57 B forward', name_reverse:'11055e57 B reverse'}); const linkTypes=await etn.types.listLinkTypes(nid); const typeA=linkTypes.find((t)=>t.name_forward==='11055e57 A forward'); const typeB=linkTypes.find((t)=>t.name_forward==='11055e57 B forward'); if(!typeA||!typeB) return 'no-types'; const grouped=await etn.links.listByThought(nid, home, false); const items=[...(grouped.by_type ?? []).flatMap((g)=>g.items ?? []), ...(grouped.untyped_parents ?? []), ...(grouped.untyped_children ?? [])]; const hit=items.find((it)=>{ const other=it.target_thought ?? it.source_thought; return it.link && other && other.id===target.id; }); if(!hit) return 'no-link'; const linkId=hit.link.id; const full=await etn.links.get(nid, linkId); const typed=await etn.links.update(nid, linkId, {type_id:typeA.id}, full.version); await etn.comments.create(nid,'link',linkId,{kind:'permanent',body_md:'Marker11055e57 link comment.'}); window.__el={linkId, targetId:target.id, typeA:typeA.id, typeB:typeB.id, nameA:'11055e57 A forward', nameB:'11055e57 B forward', marker:'Marker11055e57'}; return typed.type_id===typeA.id ? 'ok' : 'type-failed'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "link-line-on-canvas",
+      "timeout": 30000,
+      "waitFor": "(() => { const linkId=window.__el?.linkId; if(!linkId) return false; return [...document.querySelectorAll('.link-line')].some((l)=>(l.dataset.links||'').split(',').includes(linkId)); })()"
+    },
+    {
+      "name": "open-search",
+      "expect": "ok",
+      "probe": "(() => { const i=document.querySelector('.search-input'); if (!i) return 'no-input'; i.focus(); return 'ok'; })()"
+    },
+    {
+      "name": "panel-open",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('.search-panel'); return p !== null && !p.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "query-typed",
+      "probe": "(() => { const i=document.querySelector('.search-input'); if (!i) return 'no-input'; i.value=window.__el.marker; i.dispatchEvent(new Event('input',{bubbles:true})); return i.value; })()",
+      "expect": "Marker11055e57"
+    },
+    {
+      "name": "link-hit-visible",
+      "timeout": 25000,
+      "waitFor": "document.querySelector('.search-results .search-hit[data-key^=\"link:\"]') !== null"
+    },
+    {
+      "name": "click-link-hit",
+      "expect": "ok",
+      "probe": "(() => { const r=document.querySelector('.search-results .search-hit[data-key^=\"link:\"]'); if (!r) return 'no-row'; r.click(); return 'ok'; })()"
+    },
+    {
+      "name": "link-editor-visible",
+      "timeout": 25000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); return p !== null && p.querySelector('.editor-header-row') !== null && p.querySelector('.editor-title-input') === null; })()"
+    },
+    {
+      "name": "capture-markers",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const header=p?.querySelector('.editor-fields'); const combo=p?.querySelector('.editor-header-row .entity-combo'); const check=p?.querySelector('.editor-header-row input[type=\"checkbox\"]'); if(header===null||header===undefined||combo===null||combo===undefined||check===null||check===undefined) return 'missing-nodes'; window.__el.header=header; window.__el.combo=combo; window.__el.check=check; const clear=combo.querySelector('.st-f-clear-inline'); return {comboFilled:combo.classList.contains('entity-combo-filled'), comboHasA:(combo.textContent||'').includes(window.__el.nameA), checked:check.checked, clearExists:clear!==null}; })()",
+      "expect": {
+        "comboFilled": true,
+        "comboHasA": true,
+        "checked": true,
+        "clearExists": true
+      }
+    },
+    {
+      "name": "open-link-context-menu",
+      "probe": "(() => { const linkId=window.__el.linkId; const line=[...document.querySelectorAll('.link-line')].find((l)=>(l.dataset.links||'').split(',').includes(linkId)); if(!line) return 'no-line'; const key=line.dataset.key; const hit=[...document.querySelectorAll('.link-hit')].find((h)=>h.dataset.key===key); if(!hit) return 'no-hit'; const r=hit.getBoundingClientRect(); hit.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:Math.round(r.left+r.width/2),clientY:Math.round(r.top+r.height/2)})); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "link-menu-visible",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.menu .menu-item').length >= 2"
+    },
+    {
+      "name": "click-link-menu-active",
+      "probe": "(() => { const items=[...document.querySelectorAll('.menu .menu-item')]; if(items.length < 2) return 'no-items'; items[1].click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "external-activity-arrived",
+      "timeout": 15000,
+      "waitFor": "(async () => { const l=await window.etn.links.get('{{networkId}}', window.__el.linkId); return l.active === false; })()"
+    },
+    {
+      "name": "external-update-nodes",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const header=p?.querySelector('.editor-fields'); const combo=p?.querySelector('.editor-header-row .entity-combo'); const check=p?.querySelector('.editor-header-row input[type=\"checkbox\"]'); return {headerSame:header===window.__el.header, comboSame:combo===window.__el.combo, checkSame:check===window.__el.check, checked:check?.checked ?? null, clearExists:combo?.querySelector('.st-f-clear-inline')!==null && combo?.querySelector('.st-f-clear-inline')!==undefined}; })()",
+      "expect": {
+        "headerSame": true,
+        "comboSame": true,
+        "checkSame": true,
+        "checked": false,
+        "clearExists": true
+      }
+    },
+    {
+      "name": "local-save-checkbox-click",
+      "probe": "(() => { const check=window.__el.check; if(!check) return 'no-check'; check.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "local-save-stored",
+      "timeout": 15000,
+      "waitFor": "(async () => { const l=await window.etn.links.get('{{networkId}}', window.__el.linkId); return l.active === true; })()"
+    },
+    {
+      "name": "local-save-nodes",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const header=p?.querySelector('.editor-fields'); const combo=p?.querySelector('.editor-header-row .entity-combo'); const check=p?.querySelector('.editor-header-row input[type=\"checkbox\"]'); return {headerSame:header===window.__el.header, comboSame:combo===window.__el.combo, checkSame:check===window.__el.check, checked:check?.checked ?? null}; })()",
+      "expect": {
+        "headerSame": true,
+        "comboSame": true,
+        "checkSame": true,
+        "checked": true
+      }
+    },
+    {
+      "name": "clear-type-click",
+      "probe": "(() => { const btn=document.querySelector('.editor-header-row .entity-combo .st-f-clear-inline'); if(!btn) return 'no-button'; btn.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "clear-type-stored",
+      "timeout": 15000,
+      "waitFor": "(async () => { const l=await window.etn.links.get('{{networkId}}', window.__el.linkId); const c=document.querySelector('.editor-header-row .entity-combo'); return l.type_id === null && c !== null && !c.classList.contains('entity-combo-filled'); })()"
+    },
+    {
+      "name": "clear-type-nodes",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const header=p?.querySelector('.editor-fields'); const combo=p?.querySelector('.editor-header-row .entity-combo'); const check=p?.querySelector('.editor-header-row input[type=\"checkbox\"]'); if(header===null||header===undefined||combo===null||combo===undefined||check===null||check===undefined) return 'missing-nodes'; const out={headerDifferent:header!==window.__el.header, comboFilled:combo.classList.contains('entity-combo-filled'), checked:check.checked}; window.__el.header2=header; window.__el.combo2=combo; window.__el.check2=check; return out; })()",
+      "expect": {
+        "headerDifferent": true,
+        "comboFilled": false,
+        "checked": true
+      }
+    },
+    {
+      "name": "open-type-picker",
+      "probe": "(() => { const b=document.querySelector('.editor-header-row .entity-combo-pick'); if(!b) return 'no-pick'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "type-picker-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.st-f-picker-list .ui-tree-row') !== null"
+    },
+    {
+      "name": "pick-type-b",
+      "probe": "(() => { const row=[...document.querySelectorAll('.st-f-picker-list .ui-tree-row')].find((r)=>(r.textContent||'').includes(window.__el.nameB)); if(!row) return 'no-row'; row.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true})); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "type-b-applied",
+      "timeout": 20000,
+      "waitFor": "(() => { const c=document.querySelector('.editor-header-row .entity-combo'); return c!==null && (c.textContent||'').includes(window.__el.nameB) && document.querySelector('.st-f-picker-list') === null; })()"
+    },
+    {
+      "name": "type-b-stored",
+      "timeout": 15000,
+      "waitFor": "(async () => { const l=await window.etn.links.get('{{networkId}}', window.__el.linkId); return l.type_id === window.__el.typeB; })()"
+    },
+    {
+      "name": "type-b-nodes",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const header=p?.querySelector('.editor-fields'); const combo=p?.querySelector('.editor-header-row .entity-combo'); const check=p?.querySelector('.editor-header-row input[type=\"checkbox\"]'); return {headerDifferent:header!==window.__el.header2, comboFilled:combo?.classList.contains('entity-combo-filled') ?? null, comboHasB:(combo?.textContent||'').includes(window.__el.nameB), checked:check?.checked ?? null}; })()",
+      "expect": {
+        "headerDifferent": true,
+        "comboFilled": true,
+        "comboHasB": true,
+        "checked": true
+      }
+    }
+  ]
+}
