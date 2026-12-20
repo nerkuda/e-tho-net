@@ -27,6 +27,8 @@ const NET = 'n1';
 const FOCUS = 't1';
 /** Мысль-цель снимка `editorTarget` (открыта кликом по облачку/«Структурами»). */
 const TARGET = 't9';
+/** Чужая мысль (не открыта в редакторе) — для проверок «чужого владельца». */
+const OTHER = 't8';
 const TAB = 'main';
 
 class ShimCustomEvent {
@@ -340,6 +342,18 @@ interface HarnessState {
   commentCreateCalls: Array<{ ownerType: string; ownerId: string; input: any }>;
   commentUpdateCalls: Array<{ id: string; fields: any; version: number | undefined }>;
   commentRemoveCalls: Array<{ id: string; version: number | undefined }>;
+  /** Id, по которым уходил `etn.thoughts.get` (счётчик GET владельца). */
+  thoughtsGets: string[];
+  /** Подмена ответа `etn.thoughts.get` (гонки и чужие ответы, 46867a36). */
+  thoughtsGetImpl: ((id: string) => Promise<any>) | null;
+  /** Id, по которым уходил `etn.links.get`. */
+  linksGets: string[];
+  /** Подмена ответа `etn.links.get`. */
+  linksGetImpl: ((id: string) => Promise<any>) | null;
+  /** Ключи, снятые `etn.properties.remove` (меню строки «Очистить»/«Удалить»). */
+  removeCalls: Array<{ key: string }>;
+  /** Ростер для `etn.networks.listMembers` (кэш имён `lib/users.ts`). */
+  members: any[];
 }
 
 let state: HarnessState;
@@ -358,6 +372,12 @@ function freshState(activeTab = TAB, textValue: unknown = 'baseline'): HarnessSt
     commentCreateCalls: [],
     commentUpdateCalls: [],
     commentRemoveCalls: [],
+    thoughtsGets: [],
+    thoughtsGetImpl: null,
+    linksGets: [],
+    linksGetImpl: null,
+    removeCalls: [],
+    members: [],
     values: [
       {
         id: 'v-text',
@@ -484,8 +504,13 @@ function installEtn(): void {
     },
     attachments: { list: async () => [] },
     thoughts: {
-      get: async (_n: string, id?: string) =>
-        (id !== undefined ? state.thoughtsById[id] : undefined) ?? state.currentThought,
+      get: async (_n: string, id?: string) => {
+        if (id !== undefined) {
+          state.thoughtsGets.push(id);
+          if (state.thoughtsGetImpl !== null) return state.thoughtsGetImpl(id);
+        }
+        return (id !== undefined ? state.thoughtsById[id] : undefined) ?? state.currentThought;
+      },
       resolve: async () => [],
       findDuplicates: async () => [],
       focus: async () => {
@@ -512,7 +537,10 @@ function installEtn(): void {
         state.setCalls.push({ key, value });
         return true;
       },
-      remove: async () => true,
+      remove: async (_n: string, _ot: string, _oid: string, key: string) => {
+        state.removeCalls.push({ key });
+        return true;
+      },
       reorder: async () => undefined,
     },
     propertyRegistry: {
@@ -534,8 +562,11 @@ function installEtn(): void {
     },
     reminders: { list: async () => ({ reminders: [], from: null, to: null }) },
     links: {
-      get: async (_n: string, id: string) =>
-        state.currentLink !== null && state.currentLink.id === id ? state.currentLink : null,
+      get: async (_n: string, id: string) => {
+        state.linksGets.push(id);
+        if (state.linksGetImpl !== null) return state.linksGetImpl(id);
+        return state.currentLink !== null && state.currentLink.id === id ? state.currentLink : null;
+      },
       update: async (_n: string, id: string, patch: any, version: number) => {
         state.linkUpdateCalls.push({ patch, version });
         if (state.linkUpdateResult !== null) return state.linkUpdateResult;
@@ -546,7 +577,7 @@ function installEtn(): void {
     publications: { get: async () => null },
     history: { rotate: async () => undefined },
     trash: { list: async () => ({ items: [], total: 0 }) },
-    networks: { list: async () => [] },
+    networks: { list: async () => [], listMembers: async () => state.members },
   };
   (globalThis as any).etn = api;
   ((globalThis as any).window as Record<string, any>)['etn'] = api;
@@ -555,6 +586,16 @@ function installEtn(): void {
 async function flush(ms = 0): Promise<void> {
   if (ms > 0) await new Promise((r) => setTimeout(r, ms));
   for (let i = 0; i < 40; i += 1) await new Promise((r) => setImmediate(r));
+}
+
+/** Ждёт выполнения условия не дольше `timeoutMs` (шаг 10 мс). */
+async function waitFor(cond: () => boolean, timeoutMs = 1500, label = 'waitFor'): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.ok(cond(), `не дождались: ${label}`);
 }
 
 function findClass(root: ShimElement, cls: string): ShimElement | null {
@@ -574,6 +615,31 @@ function findAllByClass(root: ShimElement, cls: string): ShimElement[] {
   };
   walk(root);
   return out;
+}
+
+/**
+ * Открыть контекстное меню строки свойства (реальный путь `contextmenu` на
+ * ячейке имени) и нажать пункт по подписи — действия меню зовут серверные
+ * операции ровно как у пользователя.
+ */
+function clickRowMenuItem(scrollBox: ShimElement, rowName: string, label: string): void {
+  const cell = findAllByClass(scrollBox, 'prop-name-cell').find((node) =>
+    node.textContent.includes(rowName),
+  );
+  assert.ok(cell !== undefined, `ячейка имени строки «${rowName}» найдена`);
+  cell!.dispatchEvent({
+    type: 'contextmenu',
+    clientX: 10,
+    clientY: 10,
+    preventDefault: () => undefined,
+    stopPropagation: () => undefined,
+  });
+  const body = (globalThis as any).document.body as ShimElement;
+  const item = body
+    .findAll((node) => node.className.split(/\s+/).includes('menu-item'))
+    .find((node) => node.textContent.includes(label));
+  assert.ok(item !== undefined, `пункт меню «${label}» найден`);
+  item!.dispatchEvent({ type: 'click', stopPropagation: () => undefined });
 }
 
 async function loadValueEditor(): Promise<any> {
@@ -2566,5 +2632,557 @@ describe('7064b22b: вкладка «Метаданные» обновляетс
     await flush(30);
     await flush(30);
     assertMetadataFresh(scrollBox, before, formatDateTime, buildsBefore, editorInternals, header0);
+  });
+});
+
+describe('46867a36 / 046cd76a: ветки обновления «Метаданных» закреплены постоянными тестами (круг 1)', () => {
+  const OLD_MS = Date.UTC(2026, 0, 4, 10, 0, 0);
+  const NEW_MS = Date.UTC(2026, 0, 4, 12, 34, 56);
+  const NEW2_MS = Date.UTC(2026, 0, 4, 14, 56, 7);
+  const OLD_ISO = new Date(OLD_MS).toISOString();
+  const NEW_ISO = new Date(NEW_MS).toISOString();
+  let eventSeq = 300;
+  const nextSeq = (): number => (eventSeq += 1);
+
+  function oldFocus(): any {
+    return makeThought({ updated_at: OLD_ISO, updated_at_ms: OLD_MS, updated_by: 'u1' });
+  }
+
+  function oldTarget(): any {
+    return makeTargetThought({ updated_at: OLD_ISO, updated_at_ms: OLD_MS, updated_by: 'u1' });
+  }
+
+  function freshTarget(ms: number, by: string, overrides: Record<string, unknown> = {}): any {
+    return makeTargetThought({
+      updated_at: new Date(ms).toISOString(),
+      updated_at_ms: ms,
+      updated_by: by,
+      ...overrides,
+    });
+  }
+
+  function freshFocus(ms: number, by: string): any {
+    return makeThought({
+      updated_at: new Date(ms).toISOString(),
+      updated_at_ms: ms,
+      updated_by: by,
+    });
+  }
+
+  /** Ожидает свежие строки времени/автора и нетронутые узлы вкладки. */
+  async function assertFreshMetadata(
+    scrollBox: ShimElement,
+    before: MetadataSnapshot,
+    header0: ShimElement | null,
+    buildsBefore: number,
+    editorInternals: any,
+    ms: number,
+    by: string,
+  ): Promise<void> {
+    const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
+    editorInternals.activateTab('metadata');
+    await flush(30);
+    await flush(30);
+    const after = readMetadata(scrollBox);
+    assert.equal(after.values[3]!.textContent, formatDateTime(ms), 'время изменения свежее');
+    assert.equal(after.values[2]!.textContent, `(${by})`, 'автор изменения свежий');
+    assert.equal(after.tab, before.tab, 'корень вкладки — тот же узел');
+    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
+    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
+    assert.deepEqual(after.labels, before.labels, 'подписи строк — те же узлы');
+    assert.equal(scrollBox.querySelector('.editor-fields'), header0, 'шапка жива');
+    assert.equal(
+      editorInternals.paneBuildCount('metadata'),
+      buildsBefore,
+      'панель «Метаданные» не пересобиралась',
+    );
+  }
+
+  it('properties.ts: «Очистить» скаляр типовой строки обновляет метаданные на месте (W1-P01)', async () => {
+    const { scrollBox, editorInternals } = await mountEditorHarness(
+      'metadata',
+      'baseline',
+      null,
+      oldFocus(),
+    );
+    const before = readMetadata(scrollBox);
+    const header0 = scrollBox.querySelector('.editor-fields');
+    const buildsBefore = editorInternals.paneBuildCount('metadata');
+    state.thoughtsGets.length = 0;
+    state.removeCalls.length = 0;
+    state.currentThought = freshFocus(NEW_MS, 'u2');
+
+    editorInternals.activateTab('properties');
+    await flush(60);
+    await flush(60);
+    clickRowMenuItem(scrollBox, 'textProp', 'Очистить');
+    await waitFor(() => state.removeCalls.length === 1, 1500, 'properties.remove после «Очистить»');
+    await waitFor(() => state.thoughtsGets.length === 1, 1500, 'GET владельца после «Очистить»');
+    await flush(60);
+    await flush(60);
+
+    assert.deepEqual(state.removeCalls, [{ key: 'textProp' }], 'скалярное значение снято');
+    assert.deepEqual(state.thoughtsGets, [FOCUS], 'ровно один GET владельца');
+
+    await assertFreshMetadata(scrollBox, before, header0, buildsBefore, editorInternals, NEW_MS, 'u2');
+  });
+
+  it('properties.ts: «Удалить» внетиповой скалярной строки обновляет метаданные на месте (W1-P02)', async () => {
+    const { scrollBox, editorInternals } = await mountEditorHarness(
+      'metadata',
+      'baseline',
+      null,
+      oldFocus(),
+    );
+    state.values = [
+      ...state.values,
+      {
+        id: 'v-out-text',
+        owner_type: 'thought',
+        owner_id: FOCUS,
+        property_id: 'p-out-text',
+        property_name: 'Внешнее',
+        value_type: 'text',
+        value: 'old',
+        outside_type: true,
+        updated_at: '2026-01-01T00:00:00.000Z',
+      },
+    ];
+    const before = readMetadata(scrollBox);
+    const header0 = scrollBox.querySelector('.editor-fields');
+    const buildsBefore = editorInternals.paneBuildCount('metadata');
+    state.thoughtsGets.length = 0;
+    state.removeCalls.length = 0;
+    state.currentThought = freshFocus(NEW_MS, 'u2');
+
+    editorInternals.activateTab('properties');
+    await flush(60);
+    await flush(60);
+    assert.ok(
+      findAllByClass(scrollBox, 'prop-name-cell').some((node) =>
+        node.textContent.includes('Внешнее'),
+      ),
+      'внетиповая строка построена',
+    );
+    clickRowMenuItem(scrollBox, 'Внешнее', 'Удалить');
+    await waitFor(() => state.removeCalls.length === 1, 1500, 'properties.remove после «Удалить»');
+    await waitFor(() => state.thoughtsGets.length === 1, 1500, 'GET владельца после «Удалить»');
+    await flush(60);
+    await flush(60);
+
+    assert.deepEqual(state.removeCalls, [{ key: 'Внешнее' }], 'внетиповое значение удалено');
+    assert.deepEqual(state.thoughtsGets, [FOCUS], 'ровно один GET владельца');
+
+    await assertFreshMetadata(scrollBox, before, header0, buildsBefore, editorInternals, NEW_MS, 'u2');
+  });
+
+  it('properties.ts: запись набора внетипового свойства-связи («×» ячейки) обновляет метаданные на месте (W1-P03)', async () => {
+    const { scrollBox, editorInternals } = await mountEditorHarness(
+      'metadata',
+      'baseline',
+      null,
+      oldFocus(),
+    );
+    state.values = [
+      ...state.values,
+      {
+        id: 'v-out-link',
+        owner_type: 'thought',
+        owner_id: FOCUS,
+        property_id: '',
+        property_name: 'Цели',
+        value_type: 'link',
+        link_type_id: 'la',
+        structural: false,
+        count: 1,
+        values: [{ target_id: 't2', link_id: 'l2', target_title: 'Target' }],
+        outside_type: true,
+        side: null,
+      },
+    ];
+    const before = readMetadata(scrollBox);
+    const header0 = scrollBox.querySelector('.editor-fields');
+    const buildsBefore = editorInternals.paneBuildCount('metadata');
+
+    editorInternals.activateTab('properties');
+    await flush(60);
+    await flush(60);
+    const clearBtn = findAllByClass(scrollBox, 'prop-outside-remove')[0];
+    assert.ok(clearBtn !== undefined, 'крестик очистки набора внетиповой связи построен');
+
+    state.setCalls.length = 0;
+    state.thoughtsGets.length = 0;
+    state.currentThought = freshFocus(NEW_MS, 'u2');
+    clearBtn!.click();
+    await waitFor(() => state.setCalls.length === 1, 1500, 'properties.set набора связей');
+    await waitFor(() => state.thoughtsGets.length === 1, 1500, 'GET владельца после записи набора');
+    await flush(80);
+    await flush(80);
+
+    assert.deepEqual(
+      state.setCalls.map((call) => ({ key: call.key, value: call.value })),
+      [{ key: 'Цели', value: null }],
+      'набор внетиповых связей очищен записью',
+    );
+    assert.deepEqual(state.thoughtsGets, [FOCUS], 'ровно один GET владельца');
+
+    await assertFreshMetadata(scrollBox, before, header0, buildsBefore, editorInternals, NEW_MS, 'u2');
+  });
+
+  it('editor.ts: смена автора без смены времени обновляет строку автора (штамп с updated_by, W1-E23)', async () => {
+    const target = oldTarget();
+    const { scrollBox, store, editorInternals } = await mountEditorHarness(
+      'metadata',
+      'baseline',
+      target,
+    );
+    const before = readMetadata(scrollBox);
+    const header0 = scrollBox.querySelector('.editor-fields');
+    const buildsBefore = editorInternals.paneBuildCount('metadata');
+    state.thoughtsGets.length = 0;
+
+    // Владение читается GET-ом после внешней активности (property-value.set):
+    // версия и время прежние, автор — новый.
+    state.thoughtsById[TARGET] = freshTarget(NEW_MS, 'u2', {
+      version: 1,
+      updated_at: OLD_ISO,
+      updated_at_ms: OLD_MS,
+    });
+    routeEvent(
+      'property-value.set',
+      { owner_type: 'thought', owner_id: TARGET, property_id: 'p-text', value: 'v2' },
+      nextSeq(),
+    );
+    await waitFor(() => state.thoughtsGets.length === 1, 1500, 'GET владельца');
+    await flush(80);
+    await flush(80);
+
+    assert.equal(store.state.editorTarget?.thought?.updated_by, 'u2', 'снимок цели получил автора');
+    assert.equal(store.state.editorTarget?.thought?.updated_at_ms, OLD_MS, 'время не изменилось');
+    assert.equal(store.state.editorTarget?.thought?.version, 1, 'версия не изменилась');
+    const after = readMetadata(scrollBox);
+    assert.equal(after.values[2]!.textContent, '(u2)', 'строка автора обновлена по одному автору');
+    const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
+    assert.equal(after.values[3]!.textContent, formatDateTime(OLD_MS), 'время прежнее');
+    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
+    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
+    assert.equal(scrollBox.querySelector('.editor-fields'), header0, 'шапка жива');
+    assert.equal(editorInternals.paneBuildCount('metadata'), buildsBefore, 'панель не пересобиралась');
+  });
+
+  it('editor.ts: ответ GET с чужим id (fresh.id !== ownerId) не применяется (W2-E12)', async () => {
+    const target = oldTarget();
+    const { scrollBox, store } = await mountEditorHarness('metadata', 'baseline', target);
+    const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
+    state.thoughtsGets.length = 0;
+    state.thoughtsGetImpl = async () =>
+      makeThought({
+        id: OTHER,
+        title: 'Wrong',
+        updated_at: NEW_ISO,
+        updated_at_ms: NEW_MS,
+        updated_by: 'u2',
+      });
+
+    routeEvent(
+      'property-value.set',
+      { owner_type: 'thought', owner_id: TARGET, property_id: 'p-text', value: 'v' },
+      nextSeq(),
+    );
+    await waitFor(() => state.thoughtsGets.length === 1, 1500, 'GET владельца');
+    await flush(80);
+    await flush(80);
+
+    assert.deepEqual(state.thoughtsGets, [TARGET], 'GET был');
+    assert.equal(
+      store.state.editorTarget?.thought?.updated_by,
+      'u1',
+      'ответ с чужим id не переписал авторство',
+    );
+    const after = readMetadata(scrollBox);
+    assert.equal(after.values[2]!.textContent, '(u1)', 'автор прежний');
+    assert.equal(after.values[3]!.textContent, formatDateTime(OLD_MS), 'время прежнее');
+  });
+
+  it('editor.ts: поздний ответ первого GET отбрасывается по seq, свежий остаётся (W2-E13/E14)', async () => {
+    const target = oldTarget();
+    const { scrollBox, store } = await mountEditorHarness('metadata', 'baseline', target);
+    const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
+    state.thoughtsGets.length = 0;
+    const resolvers: Array<(v: any) => void> = [];
+    state.thoughtsGetImpl = () =>
+      new Promise<any>((resolve) => {
+        resolvers.push(resolve);
+      });
+
+    routeEvent(
+      'property-value.set',
+      { owner_type: 'thought', owner_id: TARGET, property_id: 'p-text', value: 'v1' },
+      nextSeq(),
+    );
+    routeEvent(
+      'property-value.set',
+      { owner_type: 'thought', owner_id: TARGET, property_id: 'p-text', value: 'v2' },
+      nextSeq(),
+    );
+    await waitFor(() => resolvers.length === 2, 1500, 'два GET в полёте');
+
+    // Сначала приходит свежий (второй) ответ, затем поздний старый.
+    resolvers[1]!(freshTarget(NEW2_MS, 'u3'));
+    await flush(80);
+    await flush(80);
+    assert.equal(store.state.editorTarget?.thought?.updated_by, 'u3', 'свежий второй ответ применён');
+    let after = readMetadata(scrollBox);
+    assert.equal(after.values[2]!.textContent, '(u3)');
+    assert.equal(after.values[3]!.textContent, formatDateTime(NEW2_MS));
+
+    resolvers[0]!(freshTarget(NEW_MS, 'u2'));
+    await flush(80);
+    await flush(80);
+    assert.equal(
+      store.state.editorTarget?.thought?.updated_by,
+      'u3',
+      'поздний ответ первого GET отброшен по seq',
+    );
+    after = readMetadata(scrollBox);
+    assert.equal(after.values[2]!.textContent, '(u3)', 'автор не откатился');
+    assert.equal(after.values[3]!.textContent, formatDateTime(NEW2_MS), 'время не откатилось');
+  });
+
+  it('editor.ts: контекст сменился, пока GET в полёте — поздний ответ не применяется (ctxAfter, W2-E15)', async () => {
+    const target = oldTarget();
+    const { scrollBox, store } = await mountEditorHarness(
+      'metadata',
+      'baseline',
+      target,
+      target,
+    );
+    const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
+    state.thoughtsGets.length = 0;
+    let resolveGet!: (v: any) => void;
+    state.thoughtsGetImpl = () =>
+      new Promise<any>((resolve) => {
+        resolveGet = resolve;
+      });
+
+    routeEvent(
+      'property-value.set',
+      { owner_type: 'thought', owner_id: TARGET, property_id: 'p-text', value: 'v2' },
+      nextSeq(),
+    );
+    await waitFor(() => state.thoughtsGets.length === 1, 1500, 'GET в полёте');
+    // Дать закрыться realtime-окну: перечитывание фокуса по событию уже прошло
+    // до переключения контекста и не затрёт результат позднего ответа.
+    await waitFor(() => state.focusCalls >= 2, 1500, 'перечитывание фокуса по событию');
+    await flush(30);
+    await flush(30);
+
+    // Пока GET в полёте, редактор переключён на другую мысль (фокус остался
+    // на прежней цели — без ctxAfter поздний ответ переписал бы его авторство).
+    const other = makeThought({
+      id: OTHER,
+      title: 'OtherThought',
+      updated_at: OLD_ISO,
+      updated_at_ms: OLD_MS,
+      updated_by: 'u7',
+    });
+    store.update({
+      editorTarget: { kind: 'thought', id: OTHER, thought: other },
+      structuresActiveThought: other,
+      structuresActiveThoughtId: OTHER,
+    });
+    await flush(80);
+    await flush(80);
+
+    resolveGet(freshTarget(NEW_MS, 'u2'));
+    await flush(80);
+    await flush(80);
+
+    assert.equal(store.state.editorTarget?.thought?.updated_by, 'u7', 'снимок новой цели не тронут');
+    assert.equal(
+      store.state.focus?.focused?.updated_by,
+      'u1',
+      'поздний ответ прежнему владельцу не применён (контекст сменился)',
+    );
+    const after = readMetadata(scrollBox);
+    assert.equal(after.values[2]!.textContent, '(u7)', 'вкладка показывает новую цель');
+    assert.equal(after.values[3]!.textContent, formatDateTime(OLD_MS));
+  });
+
+  it('editor.ts: comment.created перечитывает открытую цель-мысль, отличную от владельца комментария (W2-E19)', async () => {
+    const target = oldTarget();
+    const { scrollBox, store, editorInternals } = await mountEditorHarness(
+      'metadata',
+      'baseline',
+      target,
+    );
+    const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
+    const before = readMetadata(scrollBox);
+    const header0 = scrollBox.querySelector('.editor-fields');
+    const buildsBefore = editorInternals.paneBuildCount('metadata');
+    state.thoughtsGets.length = 0;
+    state.thoughtsById[TARGET] = freshTarget(NEW_MS, 'u2');
+
+    routeEvent(
+      'comment.created',
+      {
+        comment: {
+          id: 'c1',
+          owner_type: 'thought',
+          owner_id: OTHER,
+          targets: [
+            { owner_type: 'thought', owner_id: OTHER },
+            { owner_type: 'thought', owner_id: TARGET },
+          ],
+          kind: 'permanent',
+        },
+      },
+      nextSeq(),
+    );
+    await waitFor(() => state.thoughtsGets.length >= 1, 1500, 'GET цели комментария');
+    await flush(80);
+    await flush(80);
+
+    assert.deepEqual(state.thoughtsGets, [TARGET], 'перечитана открытая цель, а не чужой владелец');
+    assert.equal(store.state.editorTarget?.thought?.updated_by, 'u2', 'снимок цели свежий');
+    const after = readMetadata(scrollBox);
+    assert.equal(after.values[2]!.textContent, '(u2)', 'автор обновлён');
+    assert.equal(after.values[3]!.textContent, formatDateTime(NEW_MS), 'время обновлено');
+    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
+    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
+    assert.equal(scrollBox.querySelector('.editor-fields'), header0, 'шапка жива');
+    assert.equal(editorInternals.paneBuildCount('metadata'), buildsBefore, 'панель не пересобиралась');
+  });
+
+  it('editor.ts: comment.updated и comment.deleted (без снимка) перечитывают открытого владельца (W2-E20)', async () => {
+    const target = oldTarget();
+    const { scrollBox, store } = await mountEditorHarness('metadata', 'baseline', target);
+    const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
+    state.thoughtsGets.length = 0;
+
+    state.thoughtsById[TARGET] = freshTarget(NEW_MS, 'u2');
+    routeEvent(
+      'comment.updated',
+      {
+        id: 'c1',
+        owner_type: 'thought',
+        owner_id: TARGET,
+        kind: 'chronological',
+        changes: { body_md: 'b' },
+        version: 2,
+      },
+      nextSeq(),
+    );
+    await waitFor(() => state.thoughtsGets.length === 1, 1500, 'GET после comment.updated');
+    await flush(80);
+    await flush(80);
+    let after = readMetadata(scrollBox);
+    assert.equal(after.values[2]!.textContent, '(u2)', 'автор после comment.updated');
+    assert.equal(after.values[3]!.textContent, formatDateTime(NEW_MS), 'время после comment.updated');
+
+    state.thoughtsById[TARGET] = freshTarget(NEW2_MS, 'u3');
+    routeEvent(
+      'comment.deleted',
+      { id: 'c1', owner_type: 'thought', owner_id: TARGET },
+      nextSeq(),
+    );
+    await waitFor(() => state.thoughtsGets.length === 2, 1500, 'GET после comment.deleted');
+    await flush(80);
+    await flush(80);
+    after = readMetadata(scrollBox);
+    assert.equal(after.values[2]!.textContent, '(u3)', 'автор после comment.deleted');
+    assert.equal(after.values[3]!.textContent, formatDateTime(NEW2_MS), 'время после comment.deleted');
+    assert.deepEqual(state.thoughtsGets, [TARGET, TARGET], 'по одному GET на событие');
+    assert.equal(store.state.editorTarget?.thought?.updated_by, 'u3');
+  });
+
+  it('lib/metadata.ts: смена формы id (null ↔ строка) подменяет строку id, сохраняя строки метаданных (W1-M03)', async () => {
+    shimDom();
+    installEtn();
+    const users = await import('../src/renderer/lib/users.js');
+    users.__resetForTests();
+    const { createMetadataBlock } = await import('../src/renderer/lib/metadata.js');
+    const fields = {
+      id: null as string | null,
+      createdAtMs: OLD_MS,
+      createdBy: 'u1',
+      updatedAtMs: NEW_MS,
+      updatedBy: 'u2',
+    };
+    const handle = createMetadataBlock(fields);
+    const root = handle.root as unknown as ShimElement;
+    assert.ok(root.querySelector('.metadata-id-hint') !== null, 'пустой id — подсказка');
+    assert.equal(root.querySelector('.metadata-id-value'), null, 'кода id нет');
+    const valueNodes = findAllByClass(root, 'metadata-field-value');
+
+    handle.update({ ...fields, id: 'abc-123' });
+    assert.equal(root.querySelector('.metadata-id-hint'), null, 'подсказка убрана');
+    const code = root.querySelector('.metadata-id-value') as ShimElement | null;
+    assert.ok(code !== null, 'код id построен');
+    assert.equal(code.textContent, 'abc-123', 'значение id показано');
+    assert.deepEqual(
+      findAllByClass(root, 'metadata-field-value'),
+      valueNodes,
+      'строки метаданных пережили подмену id',
+    );
+
+    handle.update({ ...fields, id: null });
+    assert.ok(root.querySelector('.metadata-id-hint') !== null, 'подсказка вернулась');
+    assert.equal(root.querySelector('.metadata-id-value'), null, 'код id убран');
+    assert.deepEqual(
+      findAllByClass(root, 'metadata-field-value'),
+      valueNodes,
+      'строки метаданных живы после обратной подмены',
+    );
+    handle.dispose();
+    users.__resetForTests();
+  });
+
+  it('metadata-tab.ts: onDispose снимает подписку блока — кэш имён не трогает разобранную вкладку (W1-T04)', async () => {
+    const users = await import('../src/renderer/lib/users.js');
+    users.__resetForTests();
+    const base = makeThought({
+      updated_at: OLD_ISO,
+      updated_at_ms: OLD_MS,
+      updated_by: 'u2',
+    });
+    const { scrollBox, store } = await mountEditorHarness('metadata', 'baseline', null, base);
+    const before = readMetadata(scrollBox);
+    assert.equal(before.values[2]!.textContent, '(u2)', 'исходно имя автора не резолвится');
+    const oldBlock = before.block;
+    const oldValues = before.values;
+
+    // Закрытие вкладки: полная пересборка каркаса (смена слоя) вызывает
+    // disposePane('metadata') → lifecycle.onDispose.
+    store.update({ currentLayer: { id: 'layer-2', title: 'Слой 2' } });
+    await flush(80);
+    await flush(80);
+    assert.equal(
+      findAllByClass(scrollBox, 'metadata-block').includes(oldBlock),
+      false,
+      'старый блок снят с панели',
+    );
+
+    // Кэш имён получает имя автора: живой блок перерисуется, разобранный — нет.
+    state.members = [{ user_id: 'u2', username: 'user2', display_name: 'User Two' }];
+    store.update({ networkId: 'n2' });
+    users.ensureLoaded();
+    await flush(80);
+    await flush(80);
+
+    const live = findAllByClass(scrollBox, 'metadata-block')[0];
+    assert.ok(live !== undefined, 'новая вкладка «Метаданные» построена');
+    assert.notEqual(live, oldBlock, 'новый блок — другой узел');
+    await waitFor(
+      () => findAllByClass(live!, 'metadata-field-value')[2]?.textContent === 'User Two',
+      1500,
+      'живой блок получил имя автора из кэша',
+    );
+    assert.equal(
+      oldValues[2]!.textContent,
+      '(u2)',
+      'разобранная вкладка не тронута обновлением кэша имён',
+    );
+    users.__resetForTests();
   });
 });
