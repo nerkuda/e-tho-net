@@ -27,6 +27,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { readRendererCss } from './renderer-css.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CSS = readRendererCss();
 
@@ -219,3 +220,24 @@ describe('guard: визуальные слои блока трансклюзии
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '34f69b3caf623749';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'фон блока вычисляется из токенов темы, без hex-литералов', hash: 'b7e3dfd024391d85' },
+  { name: 'заданы уровни глубины 1..5 (глубина ADR — пять)', hash: 'b13a806db6527db2' },
+  { name: 'анимация идёт токеном, обнуляемым при prefers-reduced-motion', hash: 'c5767ab4d3bb5062' },
+  { name: '«замочек» — парное правило правки и просмотра, блок просмотра якорный (f60f99e0)', hash: 'f611d6678a1114ef' },
+  { name: 'содержимое блока не зависит от white-space редактора (4453f2e4)', hash: 'e5a12faa678191a7' },
+  { name: 'выделенный целиком блок — рамка внутри поля и подавление нативной подсветки (39553204)', hash: '49ecae359505847e' },
+  { name: 'строки списка разделов поповера не сжимаются — прокручивается контейнер (dc6f4121)', hash: '39ade1bb9a76e2c7' },
+  { name: 'уровень раздела виден меткой H1–H6 и отступом (9cdbefd2)', hash: 'bb227b82b6f4141c' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-transclusion-visual.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

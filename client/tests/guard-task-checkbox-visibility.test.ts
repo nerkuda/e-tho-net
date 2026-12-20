@@ -32,6 +32,7 @@ import { describe, it } from 'node:test';
 import { renderMarkdown } from '@etn/markdown';
 
 import { readRendererCss } from './renderer-css.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /** CSS рендерера в порядке манифеста (тот же бандл, что видит клиент). */
 const CSS = readRendererCss();
@@ -226,3 +227,21 @@ describe('guard: видимость чек-боксов task-списков (5c6
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'f355fc2d000bb358';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'рендерер эмитит класс, на который опираются стили', hash: 'e761155b33756ac1' },
+  { name: 'вид чек-бокса задан токенами без приглушения и без класса-хоста', hash: '63bb24618c89a887' },
+  { name: 'в правилах чек-бокса нет hex-литералов (цвет — только из темы)', hash: '7f67f442288c64ec' },
+  { name: 'маркер списка снят ТОЛЬКО у пункта-задачи (обычный пункт смешанного списка его сохраняет)', hash: 'ec1d5720b5f2ffd7' },
+  { name: 'каретка гаттера правки выровнена по ВЕРХНЕМУ краю строки (пачка 8)', hash: 'c2f0acc1669df63c' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-task-checkbox-visibility.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

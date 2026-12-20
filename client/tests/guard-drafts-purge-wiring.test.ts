@@ -23,6 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -107,3 +108,20 @@ describe('guard: чистка черновиков при старте (fb9d6058
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '7820131ed234c63d';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'main чистит черновики после открытия local.db и до registerIpc/createWindow', hash: 'd8ec089031c1dbc3' },
+  { name: 'счётчик пишется безусловно ВНУТРИ try/catch пуржа и чистка журналируется', hash: '2f7f55de7145b938' },
+  { name: 'модуль пуржа не тянет SQLite/Electron — остаётся тестируемым швом', hash: '3ebfb6ed57b401cc' },
+  { name: 'renderer сообщает о чистке из initDrafts и очищает ключ', hash: '548e235213f6295f' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-drafts-purge-wiring.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

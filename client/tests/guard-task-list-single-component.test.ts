@@ -25,6 +25,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -166,3 +167,21 @@ describe('сторож: единая компонента списка зада�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '03480f1f78a7e57b';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'оба экрана используют одну компоненту, а не свой контроллер', hash: '39a8629ffef4a006' },
+  { name: 'обвязки экранов остаются тонкими (порог 220 строк)', hash: '83d4a2fde76891e4' },
+  { name: 'единый контроллер держит загрузку, операции, realtime и правки источника', hash: 'f15d9b88c127cc2c' },
+  { name: 'живые облачка субъектов — эталон мысли с действиями, а не подпись (замечание 5)', hash: '6d7e4ec0ded18fed' },
+  { name: 'правка строки и чек-лист-пункт реализованы в рендере, компоненте и модели (пункты 1, 3, 4)', hash: '2edfde2af0fe5fd1' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-task-list-single-component.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);
