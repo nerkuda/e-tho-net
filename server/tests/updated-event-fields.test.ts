@@ -38,12 +38,12 @@
  *     уже равна версии элемента, поэтому снятие строки не меняет события при
  *     наличии канала `thought_snapshots`; нормализация нужна только
  *     fallback-ветке без канала;
- *   * D10 — сверка версии в фазе 2.5 (`thought-write-service.ts`): в круге 1
- *     без неё отложенная запись свойств более раннего элемента подменила бы
- *     снимок его шага итоговой строкой следующего элемента, но сценарий не
- *     был покрыт тестом; граница закрыта тестом комбинации P5/P6 и правкой
- *     круга 1 доработки — снимок последнего элемента этого id с совпавшей
- *     версией получает штамп `touchOwner` фазы 2.5 (событие последнего шага).
+ *   * D10 — сверка версии в петле фазы 2.5 (`thought-write-service.ts`)
+ *     защитная: петля идёт с конца и выбирает последний снимок этого id,
+ *     версия которого после `touchOwner` всегда равна итоговой (версию он не
+ *     меняет); сценарий круга 1 (отложенное свойство + обновление той же
+ *     мысли) держит тест комбинации P5/P6 (мутация M1 красная), а сверку id
+ *     в петле удерживает кейс двух мыслей с равной версией.
  *
  * Skipped when the `better-sqlite3` native binding is unavailable.
  */
@@ -1478,6 +1478,41 @@ describe(
         assert.equal(p6Cache.entity.updated_at, p6Dto.updated_at);
         assert.equal(p6Cache.entity.updated_at_ms, p6Dto.updated_at_ms);
         assert.equal(p6Cache.entity.updated_by, p6Dto.updated_by);
+
+        // Сверка id в петле фазы 2.5: две существующие мысли с одинаковой
+        // версией; элемент 0 обновляет A с отложенным свойством, элемент 1 —
+        // B. Снимок B (последнего шага) обязан остаться мыслью B со штампом B,
+        // а не получить итоговую строку A.
+        const thoughtA = createThought(ndb, { title: 'Мысль d2b7bde8 id-check A: старт' }, USER);
+        const thoughtB = createThought(ndb, { title: 'Мысль d2b7bde8 id-check B: старт' }, USER);
+        const pId = withFakeClock(() =>
+          composeBatch(ndb, [
+            {
+              thought_id: thoughtA.id,
+              title: 'Мысль d2b7bde8 id-check A: шаг',
+              properties: { [scalar.name]: 'id-check-ref' },
+            },
+            {
+              thought_id: thoughtB.id,
+              ref: 'id-check-ref',
+              title: 'Мысль d2b7bde8 id-check B: шаг',
+            },
+          ]),
+        );
+        assertEventVersionsAscending(pId.events, 'id-сверка P5/P6: две мысли с равной версией');
+        const pIdEvents = pId.events.filter((event) => event.type === 'thought.updated');
+        assert.equal(pIdEvents.length, 2);
+        const pIdDtoA = getThought(ndb, thoughtA.id)!;
+        const pIdDtoB = getThought(ndb, thoughtB.id)!;
+        assert.equal(pIdDtoA.version, 2);
+        assert.equal(pIdDtoB.version, 2, 'версии мыслей совпадают');
+        const pIdDataA = pIdEvents[0]!.data as unknown as Record<string, unknown>;
+        const pIdDataB = pIdEvents[1]!.data as unknown as Record<string, unknown>;
+        assert.equal(pIdDataA.id, thoughtA.id, 'событие A несёт id A');
+        assert.equal(pIdDataB.id, thoughtB.id, 'событие B несёт id B');
+        assertUpdatedEvent(pIdDataA, pIdDtoA, 'мысль d2b7bde8: id-сверка A');
+        assertUpdatedEvent(pIdDataB, pIdDtoB, 'мысль d2b7bde8: id-сверка B');
+        assert.deepEqual(pIdDataB.changes, { title: 'Мысль d2b7bde8 id-check B: шаг' });
       } finally {
         ndb.close();
       }
