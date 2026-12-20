@@ -1447,8 +1447,9 @@ export function deleteComment(
  * docs/03-server-api.md §10). The primary owner does not change.
  *
  * Throws `NOT_FOUND` (404, comment or owner), `VERSION_CONFLICT` (409),
- * `VALIDATION_ERROR` (422, permanent comment or invalid owner type) or
- * `DUPLICATE` (409, already attached).
+ * `VALIDATION_ERROR` (422, permanent comment, invalid owner type или живой
+ * набор уже достиг {@link COMMENT_TARGETS_MAX}) или `DUPLICATE` (409, already
+ * attached).
  */
 export function addCommentTarget(
   ndb: NetworkDb,
@@ -1479,6 +1480,25 @@ export function addCommentTarget(
     // запись мысли не должна появляться в комментариях ребра.
     assertChronologyHasNoLinkOwners(current.kind, [{ owner_type: ot, owner_id: ownerId }]);
     ensureOwnerExists(ndb, ot, ownerId);
+    // Дубль проверяется полем раньше лимита (ошибка 54791704): повторное
+    // добавление уже привязанной цели при полном наборе — 409 DUPLICATE, а не
+    // 422. Само отклонение дубля остаётся на прежнем месте — после захвата и
+    // версии (порядок 4ba7e788 не меняется).
+    const duplicate = ndb
+      .prepare(
+        'SELECT 1 FROM comment_targets_v WHERE comment_id = ? AND owner_type = ? AND owner_id = ? LIMIT 1',
+      )
+      .get(commentId, ot, ownerId);
+    // Лимит целей хронологической записи (операция 80acb4cf: 1..100; ошибка
+    // 54791704): живой набор считается в слое через `current.targets`
+    // (`comment_targets_v`), снятые в рабочем слое цели не учитываются.
+    // Проверка формы — до захвата новой цели и версии; только для новой цели.
+    if (duplicate === undefined && current.targets.length >= COMMENT_TARGETS_MAX) {
+      throw new EtnError('VALIDATION_ERROR', `at most ${COMMENT_TARGETS_MAX} targets are allowed`, {
+        field: 'targets',
+        max: COMMENT_TARGETS_MAX,
+      });
+    }
     // Захват новой цели-владельца запрещает привязку (f8d55c19 «…и связей с
     // захваченной мыслью»): владелец — часть изменения комментария; проверка
     // до сверки версии, до INSERT и до `touchOwnerActivity` (остаток 4ba7e788,
@@ -1492,12 +1512,7 @@ export function addCommentTarget(
         current: current.version,
       });
     }
-    const duplicate = ndb
-      .prepare(
-        'SELECT 1 FROM comment_targets_v WHERE comment_id = ? AND owner_type = ? AND owner_id = ? LIMIT 1',
-      )
-      .get(commentId, ot, ownerId);
-    if (duplicate) {
+    if (duplicate !== undefined) {
       throw new EtnError('DUPLICATE', 'the comment is already attached to this owner', {
         owner_type: ot,
         owner_id: ownerId,
