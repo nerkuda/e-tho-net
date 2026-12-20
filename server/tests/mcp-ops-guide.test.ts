@@ -46,6 +46,7 @@ import {
   toolJson,
   toolText,
 } from './mcp-helpers.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
   it('etn.guide без topic отдаёт реестр ≤ 20 КБ и перечисляет все действия', async () => {
@@ -799,3 +800,26 @@ describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого `it(...)` удержан `SELF_SOURCE_ANCHORS`,
+ * остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH` (пересчёт —
+ * `npm run guard:anchors -- <путь файла>`, свежесть — `guard-anchors-fresh.test.ts`,
+ * два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '90f6b231e5eee095';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'etn.guide без topic отдаёт реестр ≤ 20 КБ и перечисляет все действия', hash: '4c33d1f597ec266a' },
+  { name: 'networks.list: постоянный инструмент назван в реестре, строк снятия нет (20c704a7)', hash: '16e93ed9f7cf40f7' },
+  { name: 'export.subgraph: пометка read-only условная — с destination изменяющее (7fe66e8e)', hash: '3e508b64b0040cff' },
+  { name: 'thoughts.copy_subtree: тема гайда называет все коды предупреждений (e1b5daa0)', hash: '93d72a8d44370a2a' },
+  { name: 'etn.guide { topic } отдаёт инструкцию, неизвестный topic → VALIDATION_ERROR', hash: '8057cd3953d3a0e2' },
+  { name: 'etn.ops: неизвестное действие → VALIDATION_ERROR со списком допустимых', hash: 'b7035bb41fff2078' },
+  { name: 'etn.ops: деструктивное без confirm → VALIDATION_ERROR, с confirm проходит', hash: '43e246cd66f1e5d5' },
+  { name: 'etn.ops: невалидные params дают каноническую VALIDATION_ERROR действия', hash: '8b536de2d891b585' },
+  { name: 'etn.ops: каждая группа действий исполняется через диспетчер', hash: '770398d7b720bb9c' },
+  { name: 'etn.ops: допакованные действия d379e091 (trash / links.restore / properties.resolve / ontology.delete)', hash: '72d23f74c990b23a' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'mcp-ops-guide.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

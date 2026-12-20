@@ -40,6 +40,7 @@ import {
   toolJson,
   toolText,
 } from './mcp-helpers.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /** Raw telemetry row of `_system.db`. */
 interface MetricRow {
@@ -886,3 +887,26 @@ describe('Progressive disclosure (940a499d, ADR b2eebf8b)', { skip: !nativeAvail
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого `it(...)` удержан `SELF_SOURCE_ANCHORS`,
+ * остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH` (пересчёт —
+ * `npm run guard:anchors -- <путь файла>`, свежесть — `guard-anchors-fresh.test.ts`,
+ * два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'b56d71164ff1e2fa';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'increments calls_count on success and errors_count on error', hash: 'bf09c505d2e81e77' },
+  { name: 'counts read-only keys (success and rejected mutation)', hash: '4d441dec53459e54' },
+  { name: 'separates rows per network and per key', hash: '3c578289ef1c72d5' },
+  { name: 'a broken telemetry table never fails the tool call', hash: 'da7571e8a3068914' },
+  { name: 'aggregates by tool and cuts permissions for a regular member', hash: '12b40f239f9f63c3' },
+  { name: 'supports tool+key grouping and the from_ms window', hash: 'b303b0ebfbe423eb' },
+  { name: 'how_to prompts return procedural instructions', hash: '97fdf51ff7426598' },
+  { name: 'an unclosed partial merge points to etn.how_to_merge_partial (level 2)', hash: '69110249e8ee8640' },
+  { name: 'a blocked physical deletion points to etn.how_to_purge (level 2)', hash: '580b7dff72c8c771' },
+  { name: 'tools/list stays within the 0.7.3 size budget', hash: '9c8f3ae1cec8ef86' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'mcp-telemetry.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);
