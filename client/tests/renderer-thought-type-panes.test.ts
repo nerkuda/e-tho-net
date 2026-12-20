@@ -438,9 +438,27 @@ describe('проводка реакции редактора на изменен
     // отвязывание типа версию мысли не меняет. Id сущности тоже входит в
     // fullSignature (задача 90b2256e): skeleton identity его не содержит,
     // поэтому смена сущности обязана менять полную сигнатуру, иначе ранний
-    // выход «ничего не изменилось» пропустил бы перерисовку.
-    const fullSignature = /const fullSignature =\s*ctx === null\s*\? 'null'\s*: `\$\{identitySignature\}\|\$\{ctx\.ownerId\}\|\$\{ctx\.thought\?\.version \?\? ''\}\|\$\{ctx\.link\?\.version \?\? ''\}\|\$\{ctxTypeId\(ctx\) \?\? ''\}`/;
-    assert.ok(fullSignature.test(editor), 'тип сущности входит в сигнатуру рендера');
+    // выход «ничего не изменилось» пропустил бы перерисовку. Штамп авторства
+    // (`updated_at*`/`updated_by`, ошибка 46867a36) замыкает ту же сигнатуру:
+    // запись значения свойства обновляет авторство владельца без бампа версии.
+    const fullSignatureDecl =
+      /const fullSignature =\s*ctx === null\s*\? 'null'\s*: `([^`]*)`;/.exec(editor);
+    assert.ok(fullSignatureDecl, 'объявление fullSignature найдено');
+    const fullSignatureTemplate = fullSignatureDecl[1];
+    assert.ok(fullSignatureTemplate !== undefined, 'шаблон сигнатуры рендера найден');
+    assert.ok(
+      fullSignatureTemplate.endsWith('|${ctxAuthorshipStamp(ctx)}'),
+      'штамп авторства входит в сигнатуру рендера',
+    );
+    assert.ok(
+      fullSignatureTemplate.includes("|${ctxTypeId(ctx) ?? ''}|"),
+      'тип сущности входит в сигнатуру рендера',
+    );
+    assert.equal(
+      fullSignatureTemplate,
+      "${identitySignature}|${ctx.ownerId}|${ctx.thought?.version ?? ''}|${ctx.link?.version ?? ''}|${ctxTypeId(ctx) ?? ''}|${ctxAuthorshipStamp(ctx)}",
+      'сигнатура рендера: identity|владелец|версии|тип|штамп авторства',
+    );
     assert.ok(
       /liveRenderedKey\.typeId === ctxTypeId\(ctx\)/.test(editor),
       'тип сущности входит в гейт store',
