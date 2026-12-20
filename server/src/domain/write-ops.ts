@@ -235,9 +235,16 @@ export function composeThoughtsWrite(
         // `PATCH /thoughts/{id}`. Пустой объект — запись без фактической
         // правки полей (например, повтор того же значения).
         const thought = getThoughtOrThrow(ndb, item.id);
+        // Версия — своя у элемента батча (item.version): дубль `thought_id`
+        // дважды правит одну строку, и оба события обязаны нести версии своих
+        // шагов (2, 3), иначе клиент отбросит второе по дедупу B1. Поля
+        // времени/автора — из записанной строки (0.17.3, ошибка 046cd76a).
         events.push({
           type: 'thought.updated',
-          data: thoughtUpdatedData(thought, written.thought_changes?.[index] ?? {}),
+          data: thoughtUpdatedData(
+            { ...thought, version: item.version },
+            written.thought_changes?.[index] ?? {},
+          ),
         });
         activity.push({ kind: 'thought', action: 'updated', thought });
       }
@@ -380,9 +387,16 @@ export function composeThoughtsWrite(
     }
     const link = getLink(ndb, removal.link_id);
     if (link !== null) {
+      // Версия — версия шага снятия (`version_after`): если следующий элемент
+      // батча уже восстановил эту связь, итоговая строка несёт версию 3, а
+      // событие корзины обязано нести версию 2 (0.17.3, ошибка 046cd76a).
+      // Поля времени/автора — из записанной строки.
       events.push({
         type: 'link.updated',
-        data: linkUpdatedData(link, { marked_for_deletion: true }),
+        data: linkUpdatedData(
+          { ...link, version: removal.version_after },
+          { marked_for_deletion: true },
+        ),
       });
       activity.push({ kind: 'link', action: 'trashed', link });
     }

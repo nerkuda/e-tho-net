@@ -52,6 +52,14 @@ export interface LinkRemoval {
   action: LinkRemovalAction;
   /** Снимок ребра ДО операции — для журнала `deleted` (после удаления его нет). */
   link: Link;
+  /**
+   * Версия ребра ПОСЛЕ этого шага снятия (0.17.3, ошибка 046cd76a): для
+   * `trashed` строка помечается корзиной и получает `version + 1`. Фасад
+   * батча берёт её в `link.updated`, даже если следующий элемент того же
+   * батча уже восстановил ребро и итоговая строка ушла вперёд. Для `deleted`
+   * не используется (`link.deleted` версии не несёт).
+   */
+  version_after: number;
 }
 
 /** Видимая в цепочке слоя строка ребра. */
@@ -198,7 +206,7 @@ export function removeLinkTargets(
     // до S4 (`deleteLink`); держащих слоёв здесь уже нет. Дубля тройки в
     // основе быть не может: уникальность держится внутри слоя (029).
     ndb.prepare('DELETE FROM links WHERE id = ?').run(linkId); // layers:physical-write — физическое удаление в основе: держащих слоёв уже нет
-    return [{ link_id: linkId, action: 'deleted', link: rowToLink(row) }];
+    return [{ link_id: linkId, action: 'deleted', link: rowToLink(row), version_after: row.version }];
   }
 
   // Слой. Живая тройка `source -> target` может быть видна несколькими
@@ -232,7 +240,12 @@ export function removeLinkTargets(
     enforceOwnerDependantsLocks(ndb, 'link', [ownRow.id], actorUserId);
     purgeOwnerDependants(ndb, 'link', [ownRow.id]);
     ndb.prepare('DELETE FROM links WHERE id = ? AND layer_id = ?').run(ownRow.id, ndb.layerId);
-    removals.push({ link_id: ownRow.id, action: 'deleted', link: rowToLink(ownRow) });
+    removals.push({
+      link_id: ownRow.id,
+      action: 'deleted',
+      link: rowToLink(ownRow),
+      version_after: ownRow.version,
+    });
   }
 
   // Строка предка (или её материализованная тень) означает, что ребро
@@ -265,7 +278,12 @@ export function removeLinkTargets(
           WHERE id = ? AND layer_id = ?`,
       )
       .run(now, attribution, now, attribution, nowMs, anc.id, ndb.layerId);
-    removals.push({ link_id: anc.id, action: 'trashed', link: rowToLink(anc) });
+    removals.push({
+      link_id: anc.id,
+      action: 'trashed',
+      link: rowToLink(anc),
+      version_after: anc.version + 1,
+    });
   }
   // Запрошенная строка — первой: ответ и события читаются по ней.
   const requested = removals.findIndex((r) => r.link_id === linkId);
