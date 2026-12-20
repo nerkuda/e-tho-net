@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 
-import type { ActivityRow } from '@etn/shared';
+import { BASE_LAYER_ID, type ActivityRow } from '@etn/shared';
 
 import {
   authHeaders,
@@ -506,6 +506,218 @@ describe(
             systemDb: ctx.sys,
           });
         }
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('REST: привязка и отвязка цели комментария пишут activity comment/updated (6d44b14c)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const thoughtA = (await apiCreateThought(ctx, { title: 'Мысль A' })).data.id as string;
+        const thoughtB = (await apiCreateThought(ctx, { title: 'Мысль B' })).data.id as string;
+        const created = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtA}/comments`,
+          headers: authHeaders(ctx),
+          payload: { kind: 'chronological', body_md: 'Запись хроники' },
+        });
+        assert.equal(created.statusCode, 201, created.body);
+        const comment = created.json().data as { id: string; version: number };
+
+        // Привязка цели: ровно одна новая строка activity_log (comment/updated).
+        const attached = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${comment.id}/targets`,
+          headers: authHeaders(ctx),
+          payload: { owner_type: 'thought', owner_id: thoughtB },
+        });
+        assert.equal(attached.statusCode, 200, attached.body);
+        let list = await apiListActivity(
+          ctx,
+          ctx.adminKey,
+          `?entity_type=comment&entity_id=${comment.id}`,
+        );
+        assert.equal(list.statusCode, 200);
+        assert.equal(list.meta.total, 2, 'создание + привязка цели');
+        assert.equal(list.data[0]!.action, 'updated');
+        assert.equal(list.data[0]!.entity_type, 'comment');
+        assert.equal(list.data[0]!.entity_id, comment.id);
+        assert.equal(list.data[0]!.user_id, ctx.adminId);
+        assert.equal(list.data[0]!.layer_id, BASE_LAYER_ID);
+        assert.equal(list.data[0]!.entity_title, 'comment on thought "Запись хроники"');
+
+        // Отвязка цели: ещё одна строка activity_log.
+        const detached = await ctx.app.inject({
+          method: 'DELETE',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${comment.id}/targets/thought/${thoughtB}`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(detached.statusCode, 200, detached.body);
+        list = await apiListActivity(
+          ctx,
+          ctx.adminKey,
+          `?entity_type=comment&entity_id=${comment.id}`,
+        );
+        assert.equal(list.meta.total, 3, 'создание + привязка + отвязка');
+        assert.equal(list.data.filter((r) => r.action === 'updated').length, 2);
+        assert.equal(list.data[0]!.action, 'updated');
+        assert.equal(list.data[0]!.entity_id, comment.id);
+        assert.equal(list.data[0]!.user_id, ctx.adminId);
+        assert.equal(list.data[0]!.entity_title, 'comment on thought "Запись хроники"');
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('REST: отказ привязки/отвязки цели комментария activity не пишет (6d44b14c)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const thoughtA = (await apiCreateThought(ctx, { title: 'Мысль A' })).data.id as string;
+        const thoughtB = (await apiCreateThought(ctx, { title: 'Мысль B' })).data.id as string;
+        const thoughtC = (await apiCreateThought(ctx, { title: 'Мысль C' })).data.id as string;
+        const created = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtA}/comments`,
+          headers: authHeaders(ctx),
+          payload: { kind: 'chronological', body_md: 'Запись хроники' },
+        });
+        assert.equal(created.statusCode, 201, created.body);
+        const comment = created.json().data as { id: string; version: number };
+        // Постоянный комментарий той же мысли — для ошибки валидации смены привязок.
+        const perm = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtA}/comments`,
+          headers: authHeaders(ctx),
+          payload: { kind: 'permanent', body_md: 'Постоянный' },
+        });
+        assert.equal(perm.statusCode, 201, perm.body);
+        const permanentId = (perm.json().data as { id: string }).id;
+
+        const countFor = async (commentId: string): Promise<number> => {
+          const list = await apiListActivity(
+            ctx,
+            ctx.adminKey,
+            `?entity_type=comment&entity_id=${commentId}`,
+          );
+          assert.equal(list.statusCode, 200);
+          return list.meta.total;
+        };
+        assert.equal(await countFor(comment.id), 1);
+        assert.equal(await countFor(permanentId), 1);
+
+        // Второй участник держит захват комментария — LOCKED для обоих маршрутов.
+        const member = createPlainUser(ctx);
+        ctx.sys.addNetworkMember(ctx.networkId, member.userId, 'member', ctx.adminId);
+        const lockRes = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/locks`,
+          headers: { authorization: `Bearer ${member.key}` },
+          payload: { entity_type: 'comment', entity_id: comment.id },
+        });
+        assert.equal(lockRes.statusCode, 200, lockRes.body);
+        const lockId = (lockRes.json().data as { id: string }).id;
+
+        const lockedAttach = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${comment.id}/targets`,
+          headers: authHeaders(ctx),
+          payload: { owner_type: 'thought', owner_id: thoughtB },
+        });
+        assert.equal(lockedAttach.statusCode, 409, lockedAttach.body);
+        assert.equal(lockedAttach.json().error.code, 'LOCKED');
+        assert.equal(await countFor(comment.id), 1, 'LOCKED (привязка) — записи нет');
+
+        const lockedDetach = await ctx.app.inject({
+          method: 'DELETE',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${comment.id}/targets/thought/${thoughtB}`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(lockedDetach.statusCode, 409, lockedDetach.body);
+        assert.equal(lockedDetach.json().error.code, 'LOCKED');
+        assert.equal(await countFor(comment.id), 1, 'LOCKED (отвязка) — записи нет');
+
+        const release = await ctx.app.inject({
+          method: 'DELETE',
+          url: `/api/v1/networks/${ctx.networkId}/locks/${lockId}`,
+          headers: { authorization: `Bearer ${member.key}` },
+        });
+        assert.equal(release.statusCode, 204, release.body);
+
+        // VERSION_CONFLICT (привязка).
+        const staleAttach = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${comment.id}/targets`,
+          headers: { ...authHeaders(ctx), 'if-match': '999' },
+          payload: { owner_type: 'thought', owner_id: thoughtB },
+        });
+        assert.equal(staleAttach.statusCode, 409, staleAttach.body);
+        assert.equal(staleAttach.json().error.code, 'VERSION_CONFLICT');
+        assert.equal(await countFor(comment.id), 1, 'VERSION_CONFLICT (привязка) — записи нет');
+
+        // VALIDATION_ERROR (привязка цели к постоянному комментарию).
+        const permAttach = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${permanentId}/targets`,
+          headers: authHeaders(ctx),
+          payload: { owner_type: 'thought', owner_id: thoughtB },
+        });
+        assert.equal(permAttach.statusCode, 422, permAttach.body);
+        assert.equal(permAttach.json().error.code, 'VALIDATION_ERROR');
+        assert.equal(await countFor(permanentId), 1, 'VALIDATION_ERROR (привязка) — записи нет');
+        assert.equal(await countFor(comment.id), 1);
+
+        // Успешная привязка — база для остальных отказов.
+        const attached = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${comment.id}/targets`,
+          headers: { ...authHeaders(ctx), 'if-match': String(comment.version) },
+          payload: { owner_type: 'thought', owner_id: thoughtB },
+        });
+        assert.equal(attached.statusCode, 200, attached.body);
+        assert.equal(await countFor(comment.id), 2);
+
+        // DUPLICATE (повторная привязка уже существующей цели).
+        const duplicate = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${comment.id}/targets`,
+          headers: authHeaders(ctx),
+          payload: { owner_type: 'thought', owner_id: thoughtB },
+        });
+        assert.equal(duplicate.statusCode, 409, duplicate.body);
+        assert.equal(duplicate.json().error.code, 'DUPLICATE');
+        assert.equal(await countFor(comment.id), 2, 'DUPLICATE — записи нет');
+
+        // NOT_FOUND (отвязка отсутствующей цели).
+        const missingDetach = await ctx.app.inject({
+          method: 'DELETE',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${comment.id}/targets/thought/${thoughtC}`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(missingDetach.statusCode, 404, missingDetach.body);
+        assert.equal(missingDetach.json().error.code, 'NOT_FOUND');
+        assert.equal(await countFor(comment.id), 2, 'NOT_FOUND — записи нет');
+
+        // VERSION_CONFLICT (отвязка).
+        const staleDetach = await ctx.app.inject({
+          method: 'DELETE',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${comment.id}/targets/thought/${thoughtB}`,
+          headers: { ...authHeaders(ctx), 'if-match': '999' },
+        });
+        assert.equal(staleDetach.statusCode, 409, staleDetach.body);
+        assert.equal(staleDetach.json().error.code, 'VERSION_CONFLICT');
+        assert.equal(await countFor(comment.id), 2, 'VERSION_CONFLICT (отвязка) — записи нет');
+
+        // VALIDATION_ERROR (отвязка от постоянного комментария).
+        const permDetach = await ctx.app.inject({
+          method: 'DELETE',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${permanentId}/targets/thought/${thoughtA}`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(permDetach.statusCode, 422, permDetach.body);
+        assert.equal(permDetach.json().error.code, 'VALIDATION_ERROR');
+        assert.equal(await countFor(permanentId), 1, 'VALIDATION_ERROR (отвязка) — записи нет');
+        assert.equal(await countFor(comment.id), 2);
       } finally {
         await closeRestContext(ctx);
       }
