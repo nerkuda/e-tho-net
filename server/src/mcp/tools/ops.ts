@@ -3,7 +3,7 @@
  * (задача 86ef2ff4, версия 0.8.3).
  *
  * `etn.guide` — read-only витрина: без параметров отдаёт компактный реестр
- * «действие → когда нужно» (бюджет ≤ 16 КБ), с `topic` — полную инструкцию
+ * «действие → когда нужно» (бюджет ≤ 20 КБ), с `topic` — полную инструкцию
  * вызова (состав `params`, обязательность `confirm`, эффекты, коды ошибок).
  * `etn.ops` — исполнитель: `action` + плоский `params` + `confirm: true` для
  * деструктивных. Перечень действий и схемы — в `ops-catalog.ts` (данные в
@@ -2875,14 +2875,14 @@ function mutatingParamCondition(rule: MutatingParamRule): string {
     : `\`${rule.param}: ${JSON.stringify(rule.equals)}\``;
 }
 
-/** Короткое условие для пометки реестра (бюджет реестра ≤ 16 КБ). */
+/** Короткое условие для пометки реестра (бюджет реестра ≤ 20 КБ). */
 function mutatingRegistryCondition(rule: MutatingParamRule): string {
   return rule.present === true
     ? rule.param
     : `${rule.param}: ${JSON.stringify(rule.equals)}`;
 }
 
-/** Текст реестра «действие → когда нужно» (бюджет ≤ 16 КБ). */
+/** Текст реестра «действие → когда нужно» (бюджет ≤ 20 КБ). */
 function renderRegistry(): string {
   const groups: { group: string; entries: OpEntry[] }[] = [];
   for (const entry of OPS_ACTIONS) {
@@ -2893,8 +2893,8 @@ function renderRegistry(): string {
   const lines: string[] = [
     '# ETN model and rare operations (etn.ops)',
     '',
-    'Model of ETN: `etn.guide { topic: "model" }`. Call: `etn.ops { action, params, confirm: true }` — `confirm` is required for destructive ones.',
-    'Full instruction for an action: `etn.guide { topic: "<action>" }`.',
+    'Model of ETN: `etn.guide { topic: "model" }`. Call: `etn.ops { action, params, confirm: true }` — `confirm` required when destructive.',
+    'Full instruction: `etn.guide { topic: "<action>" }`.',
     '',
   ];
   // Строка модели — до групп действий: реестр открывается устройством системы,

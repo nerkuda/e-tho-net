@@ -139,8 +139,8 @@ export function registerCommentsWriteTools(mcp: McpServer, rt: McpRuntime): void
     {
       title: 'Update comment',
       description:
-        'Patch a comment (permanent or chronological) by `comment_id` — last-write-wins per field. ' +
-        '`valid_from`/`valid_to` apply to chronological entries (permanent ignores them). ' +
+        'Patch any comment by `comment_id` — last-write-wins per field. ' +
+        '`valid_from`/`valid_to` apply to chronological entries only. ' +
         '`changes.targets` — chronological only: the full new owner list as thought ids, first is primary, ' +
         '`[]` re-attaches to HOME. `expected_version` — VERSION_CONFLICT on mismatch. ' +
         'Returns { id, version, targets }.',

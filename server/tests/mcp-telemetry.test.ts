@@ -689,7 +689,9 @@ describe('Progressive disclosure (940a499d, ADR b2eebf8b)', { skip: !nativeAvail
         // 2026-12-20): планка поднята 54 500 → 59 500 одновременно со
         // сжатием формулировок. Замер до правки: `tools/list` 54 431 Б
         // (запас 69), D+I 49 660 Б (запас 340), реестр `etn.guide` 16 367 Б
-        // (запас 17); факт после сжатия — в блоке D+I.
+        // (запас 17). После сжатия двух фраз `etn.comments.update` (−47 Б) и
+        // вводных строк реестра (−21 Б): `tools/list` 54 384 Б (запас 5 116),
+        // D+I 49 613 Б (запас 5 387), реестр 16 346 Б (запас 4 134).
         assert.ok(
           bytes <= 59_500,
           `tools/list JSON is ${bytes} bytes — over the 0.17.3 budget of 59500`,
@@ -869,7 +871,9 @@ describe('Progressive disclosure (940a499d, ADR b2eebf8b)', { skip: !nativeAvail
         // 0.17.3 (задача 37ef3206, решение заказчика 20.12.2026): планка
         // поднята 50 000 → 55 000 (пересмотр ADR b2eebf8b, дата 2026-12-20);
         // замер до правки — D+I 49 660 Б (запас 340), реестр `etn.guide`
-        // 16 367 Б из 16 384 Б (запас 17). См. блок `tools/list` выше.
+        // 16 367 Б из 16 384 Б (запас 17). После сжатия — D+I 49 613 Б (запас
+        // 5 387), реестр 16 346 Б из 20 480 Б (запас 4 134); см. блок
+        // `tools/list` выше.
         assert.ok(
           descriptionsPlusInputSchema <= 55_000,
           `descriptions+inputSchema is ${descriptionsPlusInputSchema} bytes — over the ADR b2eebf8b budget of 55000`,
