@@ -18,7 +18,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { BASE_LAYER_ID, type Layer, type Link, type McpThoughtWriteParams, type Thought } from '@etn/shared';
+import {
+  BASE_LAYER_ID,
+  EtnError,
+  type Layer,
+  type Link,
+  type McpThoughtWriteParams,
+  type Thought,
+} from '@etn/shared';
 
 import {
   createInMemoryNetworkDb,
@@ -34,6 +41,7 @@ import {
 } from '../src/domain/property-service.js';
 import { createThought, getThought } from '../src/domain/thought-service.js';
 import { composeThoughtsWrite } from '../src/domain/write-ops.js';
+import { linkUpdatedData, thoughtUpdatedData } from '../src/realtime/updated-event.js';
 import { runWriteCore } from '../src/domain/write-wrapper.js';
 import {
   authHeaders,
@@ -723,3 +731,66 @@ describe(
     });
   },
 );
+
+const STAMP_ISO = '2026-12-20T00:00:00.000Z';
+
+/** Бросок INTERNAL при отсутствии updated_at_ms/updated_by у сущности сборщика. */
+function expectInternalStamp(
+  label: string,
+  entityId: string,
+  build: () => unknown,
+): void {
+  let caught: unknown;
+  try {
+    build();
+  } catch (error) {
+    caught = error;
+  }
+  assert.ok(caught instanceof EtnError, `${label}: ожидается EtnError`);
+  if (!(caught instanceof EtnError)) return;
+  assert.equal(caught.code, 'INTERNAL', `${label}: код ошибки`);
+  assert.equal(
+    caught.message,
+    `update event entity ${entityId} has no updated_at_ms/updated_by`,
+    `${label}: сообщение`,
+  );
+  assert.deepEqual(caught.details, { entity_id: entityId }, `${label}: details.entity_id`);
+}
+
+describe('сборщики событий обновления: неполный штамп — INTERNAL (046cd76a)', () => {
+  it('thoughtUpdatedData: нет updated_at_ms — INTERNAL с entity_id', () => {
+    expectInternalStamp('thoughtUpdatedData без updated_at_ms', 'thought-1', () =>
+      thoughtUpdatedData(
+        { id: 'thought-1', version: 2, updated_at: STAMP_ISO, updated_by: USER },
+        { title: 'Без штампа' },
+      ),
+    );
+  });
+
+  it('thoughtUpdatedData: нет updated_by — INTERNAL с entity_id', () => {
+    expectInternalStamp('thoughtUpdatedData без updated_by', 'thought-1', () =>
+      thoughtUpdatedData(
+        { id: 'thought-1', version: 2, updated_at: STAMP_ISO, updated_at_ms: 1797747008009 },
+        { title: 'Без автора' },
+      ),
+    );
+  });
+
+  it('linkUpdatedData: нет updated_at_ms — INTERNAL с entity_id', () => {
+    expectInternalStamp('linkUpdatedData без updated_at_ms', 'link-1', () =>
+      linkUpdatedData(
+        { id: 'link-1', version: 2, updated_at: STAMP_ISO, updated_by: USER },
+        { marked_for_deletion: true },
+      ),
+    );
+  });
+
+  it('linkUpdatedData: нет updated_by — INTERNAL с entity_id', () => {
+    expectInternalStamp('linkUpdatedData без updated_by', 'link-1', () =>
+      linkUpdatedData(
+        { id: 'link-1', version: 2, updated_at: STAMP_ISO, updated_at_ms: 1797747008009 },
+        { marked_for_deletion: true },
+      ),
+    );
+  });
+});
