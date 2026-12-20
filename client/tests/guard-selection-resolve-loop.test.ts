@@ -43,6 +43,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import type { ThoughtRef } from '@etn/shared';
 
 import { ShimElement } from './dom-shim.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -395,3 +396,23 @@ describe('панель выделенных: resolve не зацикливает
     assert.equal(resolveCalls.length, 2);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '6404c9cc8dfbc19c';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'resolve → []: ровно один запрос, строка «недоступна», повторного render нет', hash: 'f7c2c6f3b0c0eeac' },
+  { name: 'resolve rejected: ровно один запрос, без unhandled rejection и без «недоступна»', hash: 'e3c294790b9c0398' },
+  { name: 'смешанный набор [X, Y] → [X]: X назван, Y «недоступна», второго запроса нет', hash: 'a9e4612a328812f3' },
+  { name: 'invalidateRef(X) — ровно один новый запрос, имя восстанавливается', hash: '40dd374949163d90' },
+  { name: 'смена поколения в полёте: поздний ответ не публикуется, finally не открывает дубль', hash: 'e20593ab3b094879' },
+  { name: 'инвалидация другого id в полёте: отброшенный X получает повтор и имя', hash: '92700eba33a62eaa' },
+  { name: 'после отказа снятие и повторное добавление id дают новую попытку', hash: '91ee45b16b86156f' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-selection-resolve-loop.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

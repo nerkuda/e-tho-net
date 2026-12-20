@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { RENDERER_ROOT, readRendererCss } from './renderer-css.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const LAYOUT_CSS = path.join(RENDERER_ROOT, 'styles', 'layout.css');
 const WORKSPACE_TS = path.join(RENDERER_ROOT, 'screens', 'workspace.ts');
@@ -141,3 +142,22 @@ describe('guard: панель выделения — плавающий слой
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '89d0658595dbb415';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'базовая панель не участвует во flex-раскладке', hash: 'a848ab77b7d249a1' },
+  { name: 'панель абсолютно позиционирована поверх канвы и смещается от дока/панели использования', hash: '7b60b8c214411b73' },
+  { name: 'слой панели выше слоёв канвы, шов выше слоя панели', hash: '8f3ed393342a5396' },
+  { name: 'при доке сверху/снизу панель — полоса под доком редактора', hash: 'ad2a0033d9dbeefb' },
+  { name: 'шов панели использования не сдвигается плавающей панелью выделения', hash: '9dbf3638ecd43370' },
+  { name: 'проверка краснеет на flex-панели (не вакуумная)', hash: 'ab8fcb2e2a54d9eb' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-selection-panel-overlay.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

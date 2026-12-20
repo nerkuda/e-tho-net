@@ -21,6 +21,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { isThoughtVisualEvent } from '../src/renderer/lib/live/thought-visual-events.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const THOUGHT_TYPES = path.join(ROOT, 'shared', 'src', 'types', 'thought.ts');
@@ -103,3 +104,19 @@ describe('сторож классификатора визуала мысли (7
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'bfe8d9a32167c490';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'учитывает КАЖДОЕ визуальное поле ThoughtRef', hash: '14de284caee7a0f1' },
+  { name: 'срабатывает на каждое объявленное поле в thought.updated', hash: '8daa9ff82b32268a' },
+  { name: 'не трогает корзину и посторонние события', hash: 'f4d3b59ea7a84521' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-thought-visual-events.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

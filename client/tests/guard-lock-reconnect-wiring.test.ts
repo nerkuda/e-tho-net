@@ -26,6 +26,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const APP_PATH = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -94,3 +95,18 @@ it('boot() вызывает initLockReconnect между initLockCache и initRe
       'должна быть подключена до старта realtime-планировки (ошибка 0702efb6)',
   );
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '9ce0291877a1d8d2';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'app.ts импортирует initLockReconnect из lib/lock-guard', hash: '64e9466d66f96a2e' },
+  { name: 'boot() вызывает initLockReconnect между initLockCache и initRealtime', hash: 'a7d117467a00063c' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-lock-reconnect-wiring.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

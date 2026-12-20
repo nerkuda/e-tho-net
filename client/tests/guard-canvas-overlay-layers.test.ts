@@ -68,6 +68,7 @@ import {
   stripCssComments,
   themeBlockBody,
 } from './theme-css.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CANVAS_CSS = path.join(RENDERER_ROOT, 'styles', 'canvas.css');
 const TOKENS_CSS = path.join(RENDERER_ROOT, 'styles', 'tokens.css');
@@ -1226,3 +1227,39 @@ describe('сторож: смена режима перекрашивает те�
     mountHost = null;
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '116cf3801d96bfa8';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'реальный canvas.css удовлетворяет всем правилам слоёв счётчика и подписей', hash: '7a199e3f83c42288' },
+  { name: 'счётчик зоны — верхний слой канвы (z=12), выше анимационных копий (8)', hash: '17ed50eeb6378a0a' },
+  { name: 'при активной картинке счётчик получает непрозрачную тематическую плашку', hash: 'd21a1aed03ac1ff9' },
+  { name: 'подписи канвы выше сетки зоны и читаемы на картинке «тихой» плашкой', hash: '1819e670a4acf833' },
+  { name: 'фоновый цвет карты: счётчик и подписи защищены теми же правилами (ad682693)', hash: '0c776585871f2da5' },
+  { name: 'вложенные состояния подписи (загрузка/ошибка) наследуют цвет плашки', hash: '971710071ee2fca9' },
+  { name: 'доля плашки в CSS совпадает с константой цвета счётчика', hash: '2d5f8cc8ccabda8d' },
+  { name: 'негативная проба: откат правки в РЕАЛЬНОМ canvas.css ловится', hash: 'aa9996d00ad219a7' },
+  { name: 'все 12 блоков (6 тем × 2 режима): с картинкой и без неё ≥ 7 : 1', hash: '101158a3574a0027' },
+  { name: 'мутационная проба: цвет от --bg вместо плашки ловится', hash: '9ded4c6c18d04efa' },
+  { name: 'доли подложки и текста — 85 % / 92 %, как в инварианте', hash: 'f6b4c89d238d5cec' },
+  { name: 'все 12 блоков: текст на композите подложки ≥ 4.5 : 1 при любой светлоте картинки', hash: '24e3ade211f4fbf0' },
+  { name: 'мутации: непрозрачная плашка, полный текст и отклонённые 80 %/88 % ловятся', hash: 'ebf2a804390d606e' },
+  { name: 'контур круга 1 в canvas.css не остался нигде', hash: 'b37ca1fa65d7e5b9' },
+  { name: 'токены: fade 73px (честный ÷2 от 427px) и плотность 0.7', hash: '1e295c4ebd8b87b0' },
+  { name: 'протяжённость полосы = ядро + 2 × fade ≈ ½ прежней (мутационно)', hash: 'c38353081f6e337c' },
+  { name: 'полоса красится этими токенами, затухание сохранено', hash: 'c3150d22fd41f216' },
+  { name: 'полоса остаётся заметной при максимальном тинте картинки', hash: '00a840947be30b8a' },
+  { name: 'светлый → тёмный → светлый: цифры перекрашены и читаемы без рендера', hash: '5b72661c5526bf06' },
+  { name: 'фоновый цвет карты считается той же непрозрачной плашкой, что и картинка (ad682693)', hash: '01b61907adf3f5b2' },
+  { name: 'негативная проба: плашка перекрасилась, текст остался — краснеет', hash: '6aa5e530f8858822' },
+  { name: 'смена слоя с собственными цветами перекрашивает цифры от --layer-bg', hash: 'bd2da229bb45e668' },
+  { name: 'правка цвета фона активного слоя (id тот же) перекрашивает каждый счётчик', hash: '439136617e935efe' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-canvas-overlay-layers.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

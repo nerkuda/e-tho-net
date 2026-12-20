@@ -44,7 +44,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean } from './guard-helpers.js';
+import { assertGuardClean, selfSourceAnchorSuite } from './guard-helpers.js';
 import { assembledStylesFile } from './renderer-css.js';
 
 const RENDERER_ROOT = path.resolve(
@@ -631,3 +631,24 @@ describe('guard: представление мысли строится толь
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '0a22b9b65270722a';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'визуальные поля мысли не читаются вне разрешённых мест', hash: '9aaded82355610c9' },
+  { name: 'канон облачка не импортируется из canvas.ts (старый путь закрыт)', hash: 'edc8f51fee34aac6' },
+  { name: 'элементы облачка не собираются вручную вне фабрики', hash: '7f90a66807a99c0e' },
+  { name: 'ширина «по контейнеру» — только библиотечным классом, без контекстных обходов', hash: '209058363140deec' },
+  { name: 'класс ширины вешается только фабрикой, не вызывающим', hash: 'd6c6bd77479c081a' },
+  { name: 'иконочная полоса всегда берёт фон облачка — inherit, без признака cloud-has-bg', hash: 'b549ff18bb0dc523' },
+  { name: 'картинка-иконка в полосе масштабируется вместе с эмодзи (font-size полосы)', hash: '350b780256e52691' },
+  { name: 'в каждом месте ширина облачка объявлена явно или задана раскладкой места', hash: 'd6e9644c8e24f0fb' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-thought-cloud.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

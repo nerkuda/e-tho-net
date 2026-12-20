@@ -31,6 +31,7 @@ import type { FocusResponse, LockRow, Thought } from '@etn/shared';
 
 import { store } from '../src/renderer/state.js';
 import { ShimElement } from './dom-shim.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 type CanvasModule = typeof import('../src/renderer/canvas/canvas.js');
 
@@ -280,3 +281,18 @@ describe('guard: реактивный значок захвата на холс�
     dispose();
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'fe4db417ed6afd62';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'смена lockCacheTick добавляет и снимает .cloud-lock-badge без полной пересборки', hash: '6eefaa0205f024ee' },
+  { name: 'свой захват помечает значок как own (мягкая подсветка)', hash: '3d60b4bae61575f3' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-canvas-lock-badge-refresh.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

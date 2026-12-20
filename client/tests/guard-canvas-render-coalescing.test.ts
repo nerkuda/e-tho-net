@@ -32,6 +32,7 @@ import type { FocusResponse, Thought } from '@etn/shared';
 
 import { store } from '../src/renderer/state.js';
 import { ShimElement } from './dom-shim.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 type CanvasModule = typeof import('../src/renderer/canvas/canvas.js');
 
@@ -417,3 +418,22 @@ describe('guard: коалессирование render() холста (зада�
     dispose2();
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '50677f3a8e3b77ec';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'пачка синхронных уведомлений стора → ровно один render, отложенный на микротаск', hash: '631a42d56ce0376a' },
+  { name: 'одиночный триггер → один render без лишних проходов', hash: '1186a0e011f87f8f' },
+  { name: 'смена режима полосы отборов и уведомление стора за один тик → один render', hash: '02dfe52c914c5df3' },
+  { name: 'отложенный рендер после teardown: микротаск не потерян, render вошёл и стал no-op', hash: '2bcb831a274142b6' },
+  { name: 'дискриминирующая сила: синхронный рендер (имитация регрессии) делает ассерт «отложен» красным', hash: '3801166c147f88ba' },
+  { name: 'быстрый remount в том же тике: отложенный рендер рисует новый хост, рендер не теряется', hash: 'f98bb4c72615c60b' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-canvas-render-coalescing.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

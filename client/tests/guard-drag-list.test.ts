@@ -21,7 +21,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean, collectViolations, type GuardRule } from './guard-helpers.js';
+import { assertGuardClean, collectViolations, type GuardRule, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'renderer');
 
@@ -101,3 +101,20 @@ describe('guard: общий drag-фасад lib/ui (d13fd645)', () => {
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '8e9064f09819d0c0';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'фасад объявлен и экспортируется из barrel lib/ui', hash: '41c52ac5bae60c8d' },
+  { name: 'оглавление и холст просмотра подключают фасад, а не свой DnD', hash: '0cd9af82bf373138' },
+  { name: 'в экранах и карточке публикации нет собственного нативного DnD', hash: '4fb83c570c3d26bb' },
+  { name: 'правило краснеет на умышленном нарушении', hash: '9a46914ec6f831b4' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-drag-list.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);
