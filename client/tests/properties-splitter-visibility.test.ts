@@ -8,7 +8,9 @@
  *  • обе развёрнуты — полоса видна (`hidden=false`), сохранённый кламп
  *    `properties.type` применён;
  *  • свёрнута любая группа — полоса скрыта (`hidden`), вне Tab-обхода,
- *    бездействует для мыши и клавиатуры, сохранённая высота не теряется и
+ *    бездействует для мыши и клавиатуры, кламп с единственной развёрнутой
+ *    группы снят (инлайн `height`/`flexGrow`/`flexBasis`/`maxHeight` пусты —
+ *    группа растягивается на вкладку), сохранённая высота не теряется и
  *    возвращается вместе с полосой при развороте;
  *  • обе развёрнуты снова — перетаскивание работает как прежде (1:1 до
  *    курсора, коммит в L4 `editor_list_heights`).
@@ -258,6 +260,45 @@ describe('вкладка «Свойства»: полоса только меж�
     assert.equal(h.splitter.hidden, true, 'развёрнута одна — полосы нет');
     h.setExpanded(0, true);
     assert.equal(h.splitter.hidden, false, 'развёрнуты обе — полоса вернулась');
+    h.dispose();
+  });
+
+  it('свёрнута одна группа: кламп снят, развёрнуты обе — сохранённые высоты возвращаются', async () => {
+    const h = await buildTab({ 'properties.type': 220, 'properties.outside': 180 });
+    await flush();
+    assert.equal(h.body(0)!.style.height, '220px', 'типовая группа зафиксирована до сворачивания');
+    assert.equal(h.body(1)!.style.height, '180px', 'внетиповая группа зафиксирована до сворачивания');
+    assert.equal(h.body(0)!.style.flexGrow, '0', 'кламп обеих групп держит flex-grow: 0');
+    assert.equal(h.body(1)!.style.flexGrow, '0');
+
+    h.setExpanded(1, false);
+    assert.equal(h.splitter.hidden, true, 'свёрнута внетиповая — полоса скрыта');
+    const typeBody = h.body(0)!;
+    assert.equal(typeBody.style.height, '', 'единственная развёрнутая группа растягивается: высота снята');
+    assert.equal(typeBody.style.flexGrow, '', 'flex-grow снят — группа занимает вкладку');
+    assert.equal(typeBody.style.flexBasis, '', 'flex-basis снят');
+    assert.equal(typeBody.style.maxHeight, '', 'max-height снят');
+    assert.equal(h.groups[0]!.style.flexGrow, '', 'родительская группа не зафиксирована');
+    assert.equal(h.groups[0]!.style.flexBasis, '');
+    h.setExpanded(1, true);
+    assert.equal(h.body(0)!.style.height, '220px', 'высота типовой группы вернулась');
+    assert.equal(h.body(1)!.style.height, '180px', 'высота внетиповой группы вернулась');
+    assert.equal(h.body(0)!.style.flexGrow, '0', 'фиксация flex вернулась');
+    assert.equal(h.body(1)!.style.flexGrow, '0');
+
+    h.setExpanded(0, false);
+    assert.equal(h.splitter.hidden, true, 'свёрнута типовая — полоса скрыта');
+    const outsideBody = h.body(1)!;
+    assert.equal(outsideBody.style.height, '', 'внетиповая растягивается: высота снята');
+    assert.equal(outsideBody.style.flexGrow, '', 'flex-grow снят');
+    assert.equal(outsideBody.style.flexBasis, '', 'flex-basis снят');
+    assert.equal(outsideBody.style.maxHeight, '', 'max-height снят');
+    assert.equal(h.groups[1]!.style.flexGrow, '', 'родительская группа не зафиксирована');
+    assert.equal(h.groups[1]!.style.flexBasis, '');
+    h.setExpanded(0, true);
+    assert.equal(h.body(0)!.style.height, '220px', 'высота типовой вернулась после второй пары');
+    assert.equal(h.body(1)!.style.height, '180px', 'высота внетиповой вернулась после второй пары');
+    assert.equal(h.splitter.hidden, false, 'обе развёрнуты — полоса снова видна');
     h.dispose();
   });
 
