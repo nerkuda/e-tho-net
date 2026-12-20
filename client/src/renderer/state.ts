@@ -563,15 +563,20 @@ export function applyFocusPatch(next: FocusResponse): void {
  * Патч идёт через `applyFocusPatch`: store и кэш `focus:@id` получают один
  * объект (ошибка c5bfd043).
  */
-export function patchFocusEdge(link: Link): void {
+export function patchFocusEdge(link: Link, previousId?: string): void {
   const focus = store.state.focus;
   if (focus === null) return;
-  const has = focus.edges.some((e) => e.id === link.id);
+  // Смена концов в рабочем слое возвращает НОВЫЙ id связи (ошибка 92618488):
+  // `previousId` — прежний id, чьё ребро в фокусе заменяется новым на месте,
+  // без дубля старого и нового id. Без `previousId` поведение прежнее.
+  const matches = (id: string): boolean =>
+    id === link.id || (previousId !== undefined && id === previousId);
+  const has = focus.edges.some((e) => matches(e.id));
   if (!link.active) {
     if (!has) return;
     applyFocusPatch({
       ...focus,
-      edges: focus.edges.filter((e) => e.id !== link.id),
+      edges: focus.edges.filter((e) => !matches(e.id)),
     });
     return;
   }
@@ -586,10 +591,21 @@ export function patchFocusEdge(link: Link): void {
     width: link.width,
   };
   if (has) {
-    applyFocusPatch({
-      ...focus,
-      edges: focus.edges.map((e) => (e.id === link.id ? edge : e)),
-    });
+    let replaced = false;
+    const edges: FocusEdge[] = [];
+    for (const e of focus.edges) {
+      if (!matches(e.id)) {
+        edges.push(e);
+        continue;
+      }
+      // Одно ребро на месте старого (или уже появившегося нового) — дубль,
+      // если оба id успели побывать в списке, отбрасываем.
+      if (!replaced) {
+        edges.push(edge);
+        replaced = true;
+      }
+    }
+    applyFocusPatch({ ...focus, edges });
     return;
   }
   const visible = new Set([
@@ -600,6 +616,45 @@ export function patchFocusEdge(link: Link): void {
   ]);
   if (visible.has(link.source_id) && visible.has(link.target_id)) {
     applyFocusPatch({ ...focus, edges: [...focus.edges, edge] });
+  }
+}
+
+/**
+ * Локальная смена концов связи в полёте (ошибка 92618488): в рабочем слое
+ * сервер публикует `link.deleted` прежнего id ДО HTTP-ответа с новой связью.
+ * Пока запрос в полёте, событие удаления этого id не должно сбрасывать цель
+ * редактора и выделение — иначе ответу нечего мигрировать. Если запрос не
+ * удался, а событие удаления всё же пришло, отложенный сброс выполняет
+ * {@link endLinkRepoint}.
+ */
+const pendingLinkRepoints = new Map<string, { deletedEventSeen: boolean }>();
+
+/** Отметить начало локального PATCH связи со сменой концов (прежний id). */
+export function beginLinkRepoint(previousId: string): void {
+  pendingLinkRepoints.set(previousId, { deletedEventSeen: false });
+}
+
+/** Идёт ли локальный PATCH смены концов этой связи прямо сейчас. */
+export function isLinkRepointPending(previousId: string): boolean {
+  return pendingLinkRepoints.has(previousId);
+}
+
+/** Запомнить, что эхо `link.deleted` прежнего id пришло во время запроса. */
+export function noteLinkDeletedDuringRepoint(previousId: string): void {
+  const pending = pendingLinkRepoints.get(previousId);
+  if (pending !== undefined) pending.deletedEventSeen = true;
+}
+
+/**
+ * Завершить локальный PATCH смены концов. При успехе миграцию цели уже сделал
+ * ответ (или id не менялся — базовый слой); при ошибке, если событие удаления
+ * успело прийти, сбрасываем цель/выделение как при обычном удалении.
+ */
+export function endLinkRepoint(previousId: string, ok: boolean): void {
+  const pending = pendingLinkRepoints.get(previousId);
+  pendingLinkRepoints.delete(previousId);
+  if (!ok && pending?.deletedEventSeen === true) {
+    dropDeletedEditorTarget('link', previousId);
   }
 }
 

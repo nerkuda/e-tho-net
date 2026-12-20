@@ -44,7 +44,7 @@ import {
   zoneBulkAvailability,
   type ZoneBulkSnapshot,
 } from './zone-bulk.js';
-import { store } from '../state.js';
+import { beginLinkRepoint, endLinkRepoint, store } from '../state.js';
 import { errorDialog, promptDialog } from '../lib/dialog.js';
 import { pickEntitiesModal } from '../lib/entity-picker.js';
 import { etn } from '../lib/etn.js';
@@ -60,6 +60,7 @@ import { setMenuAddressee } from '../lib/menu-addressee.js';
 import { notice, toastAction } from '../lib/notice.js';
 import { isPinned, togglePinned } from '../pinned/pins.js';
 import {
+  migrateRepointedLink,
   openThoughtInEditor,
   reflectLinkUpdate,
   reflectThoughtUpdate,
@@ -287,20 +288,31 @@ async function toggleLinkActive(networkId: string, linkId: string): Promise<void
 async function invertLink(networkId: string, linkId: string): Promise<void> {
   try {
     const link = await etn.links.get(networkId, linkId);
-    const updated = await etn.links.update(
-      networkId,
-      linkId,
-      { source_id: link.target_id, target_id: link.source_id },
-      link.version,
-    );
-    // Own event arrives asynchronously (B1) — patch locally for instant feedback. Both
-    // store updates render synchronously BEFORE the animation flag is armed,
-    // so the flag is consumed by the debounced zone-reconciling refresh only.
-    // Общий путь также пересобирает вкладку «Граф»: инверсия меняет концы
-    // рёбер, видимые на графе (ошибка 42a7c0a1, круг 3).
-    reflectLinkUpdate(updated);
-    requestZoneAnimation();
-    notice(t('contextMenu.linkInverted'));
+    // В рабочем слое смена концов вернёт новую связь с новым id, а эхо
+    // link.deleted прежнего id может прийти ДО ответа (ошибка 92618488):
+    // пока запрос в полёте, цель редактора/выделение не сбрасываем.
+    beginLinkRepoint(linkId);
+    let ok = false;
+    try {
+      const updated = await etn.links.update(
+        networkId,
+        linkId,
+        { source_id: link.target_id, target_id: link.source_id },
+        link.version,
+      );
+      if (updated.id !== linkId) migrateRepointedLink(linkId, updated);
+      ok = true;
+      // Own event arrives asynchronously (B1) — patch locally for instant feedback. Both
+      // store updates render synchronously BEFORE the animation flag is armed,
+      // so the flag is consumed by the debounced zone-reconciling refresh only.
+      // Общий путь также пересобирает вкладку «Граф»: инверсия меняет концы
+      // рёбер, видимые на графе (ошибка 42a7c0a1, круг 3).
+      reflectLinkUpdate(updated);
+      requestZoneAnimation();
+      notice(t('contextMenu.linkInverted'));
+    } finally {
+      endLinkRepoint(linkId, ok);
+    }
   } catch (err) {
     if ((err as { code?: string } | null)?.code === 'DUPLICATE') {
       notice(t('contextMenu.inObratnomNapravleniiTakayaLinkAlready'));

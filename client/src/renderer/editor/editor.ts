@@ -96,6 +96,8 @@ import {
 // `etn:attachments-changed` и индекс показанных вложений снесены (G4).
 import {
   asRealtimeCause,
+  commitEntity,
+  commitEntityRemoval,
   invalidateQueries,
   onQueryInvalidated,
   onRoutedRealtimeEvent,
@@ -122,7 +124,13 @@ import {
   type ShownTypeChain,
   type TypeChangeFacts,
 } from '../lib/type-definitions.js';
-import { applyFocusPatch, patchFocusEdge, store } from '../state.js';
+import {
+  applyFocusPatch,
+  beginLinkRepoint,
+  endLinkRepoint,
+  patchFocusEdge,
+  store,
+} from '../state.js';
 import {
   groupSection,
   getGroupHandle,
@@ -3514,6 +3522,32 @@ export function reflectThoughtUpdate(
 }
 
 /**
+ * Переносит локальные ссылки на связь после смены её концов в рабочем слое
+ * (ошибка 92618488): сервер отвечает новой связью с новым `id` (`version: 1`),
+ * прежний id мёртв. Мигрируем цель открытого редактора (если открыта именно
+ * эта связь), выделение, ребро фокуса (замена на месте, без дубля id) и
+ * нормализованный кэш с его проекцией: старую запись убираем, новую кладём.
+ * В базовом слое `id` не меняется — помощник не вызывается/не делает ничего.
+ */
+export function migrateRepointedLink(previousId: string, updated: Link): void {
+  if (previousId === updated.id) return;
+  commitEntityRemoval('link', previousId);
+  commitEntity('link', updated.id, updated);
+  patchFocusEdge(updated, previousId);
+  const st = store.state;
+  const target = st.editorTarget;
+  const patch: Record<string, unknown> = {};
+  if (target !== null && target.kind === 'link' && target.id === previousId) {
+    patch.editorTarget = { kind: 'link' as const, id: updated.id, link: updated };
+  }
+  if (st.selectedLinkId === previousId) patch.selectedLinkId = updated.id;
+  if (Object.keys(patch).length > 0) store.update(patch);
+  // Смена концов видна на вкладке «Граф» всегда — даже если link.created уже
+  // успел положить новую связь в кэш и `reflectLinkUpdate` не увидел разницы.
+  invalidateGraphTab();
+}
+
+/**
  * Отражение обновлённой связи во всех местах, где она может быть видна —
  * зеркало {@link reflectThoughtUpdate} для ссылок (задача d23279f6: restore
  * связи из панели использования/корзины). Своё realtime-эхо приходит
@@ -3645,12 +3679,18 @@ async function saveThought(patch: ThoughtUpdateInput): Promise<boolean> {
  */
 async function saveLink(link: Link, patch: LinkUpdateInput): Promise<boolean> {
   const networkId = requireNetworkId();
+  const endpointsChanging =
+    patch.source_id !== undefined || patch.target_id !== undefined;
+  if (endpointsChanging) beginLinkRepoint(link.id);
+  let ok = false;
   try {
     const updated = await etn.links.update(networkId, link.id, patch, link.version);
+    if (updated.id !== link.id) migrateRepointedLink(link.id, updated);
+    ok = true;
     // Repaint the line at once — the actor's own event arrives asynchronously
     // (04-realtime.md §5), so the focus edges are patched from the response.
     patchFocusEdge(updated);
-    if (patch.active !== undefined) {
+    if (patch.active !== undefined || updated.id !== link.id) {
       // Activity changes the neighbour zones too — reconcile from server truth.
       scheduleRefresh();
     }
@@ -3674,6 +3714,8 @@ async function saveLink(link: Link, patch: LinkUpdateInput): Promise<boolean> {
       notice(t('chronoTab.notSucceededSave', errText(err)), 'error');
     }
     return false;
+  } finally {
+    if (endpointsChanging) endLinkRepoint(link.id, ok);
   }
 }
 
@@ -4449,6 +4491,11 @@ export const editorInternals = {
    * что шаблонный комментарий создаётся ДО отражения апдейта в store.
    */
   saveThought,
+  /**
+   * `saveLink` (ошибка 92618488): тест проверяет перенос цели/выделения/ребра
+   * фокуса на новый id, когда ответ PATCH вернул новую связь (рабочий слой).
+   */
+  saveLink,
   /**
    * Сколько раз строилась вкладка за время жизни модуля (ошибка 786bcd69:
    * смена типа обязана перечитать набор свойств — вкладка «Свойства» должна

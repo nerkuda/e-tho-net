@@ -35,7 +35,12 @@ import { inFocusNeighbourhood, inNeighbourhood } from './lib/focus-neighbourhood
 import { reloadTypeCatalogues } from './lib/type-catalogues.js';
 import { invalidateHistoryBar } from './screens/history-bar.js';
 import { syncLayersForTab } from './screens/layers.js';
-import { dropDeletedEditorTarget, store } from './state.js';
+import {
+  dropDeletedEditorTarget,
+  isLinkRepointPending,
+  noteLinkDeletedDuringRepoint,
+  store,
+} from './state.js';
 
 /**
  * Участвует ли владелец события вложения в текущей окрестности: мысль — по
@@ -98,7 +103,14 @@ export function applyDerivedRealtime(evt: AnyRealtimeEvent): void {
       // Внешнее физическое удаление открытой связи: цель редактора и её
       // выделение сбрасываются (ошибка 095cbb6b); кэш и окрестность гасит
       // роутер, панель использования/редактор получают пустое состояние.
-      dropDeletedEditorTarget('link', evt.data.id);
+      // В рабочем слое локальная смена концов присылает это эхо своего
+      // прежнего id ДО ответа с новой связью (ошибка 92618488): пока запрос в
+      // полёте, цель не сбрасываем — ответ мигрирует её на новый id.
+      if (isLinkRepointPending(evt.data.id)) {
+        noteLinkDeletedDuringRepoint(evt.data.id);
+      } else {
+        dropDeletedEditorTarget('link', evt.data.id);
+      }
       break;
 
     case 'thought.updated':
