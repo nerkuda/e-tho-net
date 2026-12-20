@@ -28,8 +28,13 @@
  * Границы самопроверки (точный список; пересчёт — `npm run guard:anchors -- <путь>`,
  * проверка без записи — `npm run guard:anchors:check -- <пакет>`; свежесть
  * якорей стережёт `guard-anchors-fresh.test.ts`):
- *  1. Удаление якорного блока целиком (`self-source-anchors:start`…`end`) или
- *     обоих якорных `it` при целых константах — зелёный.
+ *  1. Снятие обоих якорных `it` при целых константах: сам сторож зелёный
+ *     (5/5), но `guard-anchors-fresh` красный («объявлено 7 it, в файле 5») —
+ *     полный `npm test` красный. Снятие всего якорного блока
+ *     (`self-source-anchors:start`…`end`): `guard-anchors-fresh` и
+ *     `guard:anchors:check -- server` зелёные (файл без маркера в перечень не
+ *     попадает), но `guard:anchors:check -- <путь этого файла>` выходит с
+ *     кодом 1 («нет блока якорей»).
  *  2. Правка теста с полным пересчётом обоих хешей штатным генератором
  *     (включая подмену источника/чтения с пересчётом) — открытая граница,
  *     вынесена заказчику (решение по стандарту `f36a5207`).
@@ -38,6 +43,11 @@
  *  4. Сторож не прослеживает событие через переменную/помощник и data через
  *     промежуточную переменную; объект с `type` не в списке двух событий
  *     пропускается.
+ *  5. Как и пара «кейс + строка линии» (`SELF_CHECK_CASES` ↔
+ *     `SELF_CHECK_BASELINE`), согласованное снятие позитива из
+ *     `GUARD_POSITIVE_CHECKS` вместе с его строкой `GUARD_POSITIVE_BASELINE`
+ *     и строкой канона `GUARD_POSITIVE_REQUIRED` логически неотличимо от
+ *     «так и было» — ловится только якорным блоком.
  */
 
 import assertNode from 'node:assert/strict';
@@ -293,6 +303,9 @@ const MANUAL_LINK_WITH_FIELDS_FIXTURE =
 const MANUAL_LINK_AS_CONST_FIXTURE =
   "const event = { type: 'link.updated' as const, data: { id: link.id } };";
 
+const STRING_KEY_MANUAL_FIXTURE =
+  "const event = { \"type\": \"thought.updated\", \"data\": { id: 'x' } };";
+
 /**
  * Таблица самопроверки: чистые кейсы «должно быть чисто» и «должно краснить»
  * для каждой ветки детектора и помощников линий. Имена сверяются с линией
@@ -361,6 +374,14 @@ const SELF_CHECK_CASES: readonly SelfCheckCase[] = [
     run: () => {
       assert.deepEqual(updatedEventPayloadViolations(MANUAL_LINK_AS_CONST_FIXTURE), [
         'fixture.ts:1: link.updated — data не собирается через linkUpdatedData()',
+      ]);
+    },
+  },
+  {
+    name: 'детектор: строковые ключи type и data с ручной data — красный',
+    run: () => {
+      assert.deepEqual(updatedEventPayloadViolations(STRING_KEY_MANUAL_FIXTURE), [
+        'fixture.ts:1: thought.updated — data не собирается через thoughtUpdatedData()',
       ]);
     },
   },
@@ -554,6 +575,7 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'детектор: thought.updated с ручной data и полями (M4) — красный',
   'детектор: link.updated с ручной data и полями — красный',
   'детектор: link.updated as const с ручной data — красный',
+  'детектор: строковые ключи type и data с ручной data — красный',
   'детектор: thought.updated без поля data — красный',
   'детектор: link.updated с data-переменной вместо вызова — красный',
   'детектор: thought.updated с чужим сборщиком — красный',
@@ -602,7 +624,7 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   {
     name: 'линии включения: assertNonEmptyLines проверяет все линии',
     pattern:
-      /function assertNonEmptyLines\(\): void \{\s*assert\.ok\(EXEMPT_MODULES\.length > 0, 'линия EXEMPT_MODULES пуста'\);\s*assert\.ok\(\s*Object\.keys\(UPDATED_EVENT_BUILDERS\)\.length > 0,\s*'линия UPDATED_EVENT_BUILDERS пуста',?\s*\);\s*assert\.deepEqual\(\s*builderRegistryViolations\(UPDATED_EVENT_BUILDERS\),\s*\[\],\s*'реестр сборщиков неполон',?\s*\);\s*assert\.ok\(SELF_CHECK_CASES\.length > 0, 'таблица SELF_CHECK_CASES пуста'\);\s*assert\.ok\(SELF_CHECK_BASELINE\.length > 0, 'линия SELF_CHECK_BASELINE пуста'\);\s*assert\.ok\(GUARD_POSITIVE_CHECKS\.length > 0, 'таблица GUARD_POSITIVE_CHECKS пуста'\);\s*assert\.ok\(\s*GUARD_POSITIVE_BASELINE\.length > 0,\s*'линия GUARD_POSITIVE_BASELINE пуста',?\s*\);\s*\}/,
+      /function assertNonEmptyLines\(\): void \{\s*assert\.ok\(EXEMPT_MODULES\.length > 0, 'линия EXEMPT_MODULES пуста'\);\s*assert\.deepEqual\(\s*exemptModulesViolations\(EXEMPT_MODULES\),\s*\[\],\s*'линия исключений нарушена',?\s*\);\s*assert\.ok\(\s*Object\.keys\(UPDATED_EVENT_BUILDERS\)\.length > 0,\s*'линия UPDATED_EVENT_BUILDERS пуста',?\s*\);\s*assert\.deepEqual\(\s*builderRegistryViolations\(UPDATED_EVENT_BUILDERS\),\s*\[\],\s*'реестр сборщиков неполон',?\s*\);\s*assert\.ok\(SELF_CHECK_CASES\.length > 0, 'таблица SELF_CHECK_CASES пуста'\);\s*assert\.ok\(SELF_CHECK_BASELINE\.length > 0, 'линия SELF_CHECK_BASELINE пуста'\);\s*assert\.ok\(GUARD_POSITIVE_CHECKS\.length > 0, 'таблица GUARD_POSITIVE_CHECKS пуста'\);\s*assert\.ok\(\s*GUARD_POSITIVE_BASELINE\.length > 0,\s*'линия GUARD_POSITIVE_BASELINE пуста',?\s*\);\s*assert\.ok\(\s*GUARD_POSITIVE_REQUIRED\.length > 0,\s*'линия GUARD_POSITIVE_REQUIRED пуста',?\s*\);\s*assert\.deepEqual\(\s*caseLineViolations\(\s*'GUARD_POSITIVE_REQUIRED',\s*GUARD_POSITIVE_REQUIRED,\s*GUARD_POSITIVE_CHECKS,?\s*\),\s*\[\],\s*'состав позитивов сторожа разошёлся с каноном',?\s*\);\s*\}/,
     reason: 'проверка непустоты линий включения ослаблена или снята',
   },
   {
@@ -630,6 +652,22 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   },
 ];
 
+/**
+ * Канон состава позитивов (круг 2, замечание S15): согласованное снятие
+ * позитива и его строки `GUARD_POSITIVE_BASELINE` ловится сверкой канона с
+ * `GUARD_POSITIVE_CHECKS`; снятие всех трёх строк — граница 5 в шапке.
+ */
+const GUARD_POSITIVE_REQUIRED: readonly string[] = [
+  'счётчик проверок: Proxy считает вызовы',
+  'позитивы сторожа: it удерживается',
+  'позитивы сторожа: якорь в первом it на месте',
+  'линии включения: assertNonEmptyLines проверяет все линии',
+  'якорь: самопроверка таблицы кейсов исполняется',
+  'якорь: линия имён кейсов самопроверки удерживается',
+  'якорь: реальные исходники сканируются независимо',
+  'якорь: пустота линий проверяется вызовом',
+];
+
 /** Линия имён позитивов: таблица и линия правятся вместе (двусторонне). */
 const GUARD_POSITIVE_BASELINE: readonly string[] = [
   'счётчик проверок: Proxy считает вызовы',
@@ -644,6 +682,11 @@ const GUARD_POSITIVE_BASELINE: readonly string[] = [
 
 function assertNonEmptyLines(): void {
   assert.ok(EXEMPT_MODULES.length > 0, 'линия EXEMPT_MODULES пуста');
+  assert.deepEqual(
+    exemptModulesViolations(EXEMPT_MODULES),
+    [],
+    'линия исключений нарушена',
+  );
   assert.ok(
     Object.keys(UPDATED_EVENT_BUILDERS).length > 0,
     'линия UPDATED_EVENT_BUILDERS пуста',
@@ -659,6 +702,19 @@ function assertNonEmptyLines(): void {
   assert.ok(
     GUARD_POSITIVE_BASELINE.length > 0,
     'линия GUARD_POSITIVE_BASELINE пуста',
+  );
+  assert.ok(
+    GUARD_POSITIVE_REQUIRED.length > 0,
+    'линия GUARD_POSITIVE_REQUIRED пуста',
+  );
+  assert.deepEqual(
+    caseLineViolations(
+      'GUARD_POSITIVE_REQUIRED',
+      GUARD_POSITIVE_REQUIRED,
+      GUARD_POSITIVE_CHECKS,
+    ),
+    [],
+    'состав позитивов сторожа разошёлся с каноном',
   );
 }
 
@@ -744,11 +800,11 @@ describe('сторож: события update собираются общим с
  * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
  * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
  * пара взаимных якорных `it` ловит снятие каждого из них; границы
- * самопроверки — точный список 1–4 в шапке файла, пересчёт —
+ * самопроверки — точный список 1–5 в шапке файла, пересчёт —
  * `npm run guard:anchors -- <путь файла>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '52b6a6762ba8d072';
+const SELF_SOURCE_SKELETON_HASH = 'c7584c21a782e5ab';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'самопроверка логики сторожа', hash: '25f6224a17a6f211' },
