@@ -31,6 +31,7 @@
 import {
   EtnError,
   isCrossNetworkAddress,
+  type Comment,
   type Link,
   type McpThoughtWriteParams,
   type PropertyValueType,
@@ -42,6 +43,7 @@ import {
   type ThoughtCopyResult,
   type ThoughtCreateInput,
 } from '@etn/shared';
+import { renderMarkdown } from '@etn/markdown';
 
 import type {
   WriteThoughtBatchPayload,
@@ -294,6 +296,65 @@ function eventEntityVersionKey(
   }
 }
 
+/** Постоянный комментарий элемента батча `etn.thoughts.write`. */
+type WriteCommentInput = NonNullable<McpThoughtWriteParams['thoughts'][number]['comment']>;
+
+/**
+ * Снимок комментария для события `comment.created` своей версии (0.17.3,
+ * ошибка ac768a1f): тело, заголовок и HTML — из создающего элемента, а не из
+ * итоговой строки после всего пакета; в момент создания штампы правки равны
+ * штампам создания (`updated_*` = `created_*`).
+ */
+function createdCommentSnapshot(
+  final: Comment,
+  stepVersion: number,
+  input: WriteCommentInput | undefined,
+): Comment {
+  const bodyMd = input?.body_md ?? final.body_md;
+  return {
+    ...final,
+    version: stepVersion,
+    title: input === undefined ? final.title : (input.title ?? null),
+    body_md: bodyMd,
+    body_html: renderMarkdown(bodyMd),
+    updated_at: final.created_at,
+    updated_at_ms: final.created_at_ms,
+    updated_by: final.created_by,
+  };
+}
+
+/**
+ * Реальное изменение шага обновления комментария для `comment.updated`
+ * (0.17.3, ошибка ac768a1f). Домен (`upsertPermanentComment` →
+ * `updateComment`) всегда пишет `body_md` и `body_html` и пишет `title`,
+ * когда он задан в элементе; `changes` обязаны нести значения своего шага,
+ * а не заглушку.
+ */
+function commentStepChanges(input: WriteCommentInput | undefined): Partial<Comment> {
+  if (input === undefined) return {};
+  return {
+    ...(input.title !== undefined ? { title: input.title } : {}),
+    body_md: input.body_md,
+    body_html: renderMarkdown(input.body_md),
+  };
+}
+
+/** Снимок комментария шага обновления для журнала активности. */
+function updatedCommentSnapshot(
+  final: Comment,
+  stepVersion: number,
+  input: WriteCommentInput | undefined,
+): Comment {
+  if (input === undefined) return { ...final, version: stepVersion };
+  return {
+    ...final,
+    version: stepVersion,
+    ...(input.title !== undefined ? { title: input.title } : {}),
+    body_md: input.body_md,
+    body_html: renderMarkdown(input.body_md),
+  };
+}
+
 /**
  * Упорядочить события одной сущности по возрастанию `version` (0.17.3, ошибка
  * ac768a1f): события разных сущностей остаются на своих местах, меняются
@@ -429,13 +490,14 @@ export function composeThoughtsWrite(
       activity.push({ kind: 'owner', entityType: 'thought', entity: thought });
     }
     if (item.comment !== undefined) {
+      // Содержимое события — своего шага (0.17.3, ошибка ac768a1f): итоговая
+      // строка комментария после всего пакета уже несёт последнюю правку,
+      // поэтому тело/заголовок/HTML берутся из элемента этого шага.
+      const stepInput = payload.input.thoughts[index]?.comment;
       if (item.comment.action === 'created') {
         const c = getComment(ndb, item.comment.id);
         if (c !== null) {
-          // Версия — версия своего шага (item.comment.version): если другой
-          // элемент того же батча уже правит комментарий, итоговая строка
-          // ушла вперёд (0.17.3, ошибка ac768a1f).
-          const comment = { ...c, version: item.comment.version };
+          const comment = createdCommentSnapshot(c, item.comment.version, stepInput);
           events.push({ type: 'comment.created', data: { comment } });
           activity.push({ kind: 'comment', action: 'created', comment });
         }
@@ -453,10 +515,14 @@ export function composeThoughtsWrite(
               owner_type: c.owner_type,
               kind: c.kind,
               version: item.comment.version,
-              changes: { body_md: '' },
+              changes: commentStepChanges(stepInput),
             },
           });
-          activity.push({ kind: 'comment', action: 'updated', comment: c });
+          activity.push({
+            kind: 'comment',
+            action: 'updated',
+            comment: updatedCommentSnapshot(c, item.comment.version, stepInput),
+          });
         }
       }
     }
@@ -540,12 +606,30 @@ export function composeThoughtsWrite(
       activity.push({ kind: 'link', action: 'deleted', link: removal.link });
       continue;
     }
+    // Версия и штампы — своего шага снятия (0.17.3, ошибки 046cd76a,
+    // ac768a1f): если следующий элемент батча уже восстановил эту связь,
+    // итоговая строка ушла вперёд. Время/автор шага корзины — из UPDATE
+    // снятия (`step_stamp`), снимок ДО снятия (`removal.link`) — в журнал.
+    const stamp = removal.step_stamp;
+    if (stamp !== undefined) {
+      events.push({
+        type: 'link.updated',
+        data: linkUpdatedData(
+          {
+            id: removal.link_id,
+            version: removal.version_after,
+            updated_at: stamp.updated_at,
+            updated_at_ms: stamp.updated_at_ms,
+            updated_by: stamp.updated_by,
+          },
+          { marked_for_deletion: true },
+        ),
+      });
+      activity.push({ kind: 'link', action: 'trashed', link: removal.link });
+      continue;
+    }
     const link = getLink(ndb, removal.link_id);
     if (link !== null) {
-      // Версия — версия шага снятия (`version_after`): если следующий элемент
-      // батча уже восстановил эту связь, итоговая строка несёт версию 3, а
-      // событие корзины обязано нести версию 2 (0.17.3, ошибка 046cd76a).
-      // Поля времени/автора — из записанной строки.
       events.push({
         type: 'link.updated',
         data: linkUpdatedData(

@@ -65,6 +65,18 @@ export interface LinkRemoval {
    * не используется (`link.deleted` версии не несёт).
    */
   version_after: number;
+  /**
+   * Штамп последней правки, записанный ЭТИМ шагом снятия (0.17.3, ошибка
+   * ac768a1f): для `trashed` — значения `updated_at`/`updated_at_ms`/
+   * `updated_by` из UPDATE пометки корзины (время и автор своего шага, а не
+   * итоговой строки батча). Для `deleted` не заполняется: `link.deleted`
+   * штампов не несёт, строка удалена.
+   */
+  step_stamp?: {
+    updated_at: string;
+    updated_at_ms: number;
+    updated_by: string;
+  };
 }
 
 /** Видимая в цепочке слоя строка ребра. */
@@ -292,6 +304,7 @@ export function removeLinkTargets(
       action: 'trashed',
       link: rowToLink(anc),
       version_after: anc.version + 1,
+      step_stamp: { updated_at: now, updated_at_ms: nowMs, updated_by: attribution },
     });
   }
   // Запрошенная строка — первой: ответ и события читаются по ней.
