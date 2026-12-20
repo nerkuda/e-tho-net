@@ -32,7 +32,7 @@
  * удалённые байты, у уборки файла своя семантика (`removeStoredFile`,
  * best-effort) — это отдельный класс, не «сирота без строки».
  *
- * Границы (записаны и удержаны фикстурами):
+ * Границы (записаны; методы, динамический импорт/require, реэкспорт и вызов через переменную фикстурами не упражнены):
  *   - граф не видит вызовы методов (`obj.save()`), динамический импорт/require,
  *     реэкспорт и алиасы через default/namespace импорты проекта, вызовы через
  *     переменную; эффект в таком скрытом вызове сторож не поймает;
@@ -225,7 +225,7 @@ interface ModuleFacts {
   imports: Map<string, ImportBinding>;
   /** Локальные имена, за которыми стоит `node:fs` (default/namespace). */
   fsNamespaces: Set<string>;
-  /** Имена `node:fs` из именованного импорта: локальное имя → имя эффекта. */
+  /** Именованный импорт `node:fs`: локальное имя → импортированное имя; фильтр эффектов — в effectCallName. */
   fsAliases: Map<string, string>;
   /** Верхнеуровневые функции модуля: объявления и константы-функции. */
   functions: Map<string, ts.Node>;
@@ -1355,7 +1355,7 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   {
     name: 'линии включения: assertNonEmptyLines проверяет все линии',
     pattern:
-      /function assertNonEmptyLines\(\): void \{[\s\S]*?WRITE_PATH_ROOTS\.length > 0[\s\S]*?FS_CREATION_CALLS\.length > 0[\s\S]*?KNOWN_EFFECT_SITES\.length > 0[\s\S]*?FIXTURE_CASES\.length > 0[\s\S]*?FIXTURE_CASE_BASELINE\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_REQUIRED\.length > 0[\s\S]*?\n\}/,
+      /function assertNonEmptyLines\(\): void \{[\s\S]*?WRITE_PATH_ROOTS\.length > 0[\s\S]*?FS_CREATION_CALLS\.length > 0[\s\S]*?KNOWN_EFFECT_SITES\.length > 0[\s\S]*?FIXTURE_CASES\.length > 0[\s\S]*?FIXTURE_CASE_BASELINE\.length > 0[\s\S]*?assert\.deepEqual\(\s*caseLineViolations\('FIXTURE_CASE_BASELINE', FIXTURE_CASE_BASELINE, FIXTURE_CASES\),\s*\[\],\s*'линия фикстурных кейсов разошлась с таблицей',?\s*\);[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_REQUIRED\.length > 0[\s\S]*?assert\.deepEqual\(\s*caseLineViolations\(\s*'GUARD_POSITIVE_REQUIRED',\s*GUARD_POSITIVE_REQUIRED,\s*GUARD_POSITIVE_CHECKS,?\s*\),\s*\[\],\s*'состав позитивов сторожа разошёлся с каноном',?\s*\);[\s\S]*?\n\}/,
     reason: 'проверка непустоты линий включения ослаблена или снята',
   },
   {
@@ -1621,7 +1621,7 @@ describe('guard: нетранзакционный эффект пути запи
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '50deeff4ab53a444';
+const SELF_SOURCE_SKELETON_HASH = 'ad29854806240c8b';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'd5a971ffc3fa7cf3' },
