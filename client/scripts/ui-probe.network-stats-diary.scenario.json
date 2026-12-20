@@ -1,6 +1,6 @@
 {
   "name": "network-stats-diary",
-  "description": "GUI-гейт задачи ab38af1f (0.17.3): дневниковые записи в статистике мыслесети. Фикстура --scenario-seed ui-probe.network-stats-diary-seed.mjs готовит у штатной мысли стенда 2 дневниковые записи (хронологические комментарии) и 1 постоянный комментарий. Через меню «Мыслесеть» открывается диалог «Статистика мыслесети». DOM-пробы: заголовок диалога; строка «Дневниковые записи» строго между «Публикации» и «Задачи»; подпись колонки «Количество всего»; значение строки в колонке «Количество всего» = 2; три клетки разбивки (Актуальных / Не актуальных / В корзине) пусты; кнопка «Закрыть» закрывает диалог. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.network-stats-diary.scenario.json --scenario-seed client/scripts/ui-probe.network-stats-diary-seed.mjs --server-language ru --out .tmp/ab38af1f/gui",
+  "description": "GUI-гейт задачи ab38af1f (0.17.3): дневниковые записи в статистике мыслесети. Фикстура --scenario-seed ui-probe.network-stats-diary-seed.mjs готовит у штатной мысли стенда 2 дневниковые записи (хронологические комментарии) и 1 постоянный комментарий. Через меню «Мыслесеть» открывается диалог «Статистика мыслесети». DOM-пробы: заголовок диалога; строка «Дневниковые записи» строго между «Публикации» и «Задачи»; подпись колонки «Количество всего»; значение строки в колонке «Количество всего» = 2; три клетки разбивки (Актуальных / Не актуальных / В корзине) пусты; раскладка таблицы стабильна на ≥20 кадрах rAF (ошибка 3ebd988f: одна полоса прокрутки внутри сетки, обёртка не прокручивается, атрибут overflow постоянен); кнопка «Закрыть» закрывает диалог. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.network-stats-diary.scenario.json --scenario-seed client/scripts/ui-probe.network-stats-diary-seed.mjs --server-language ru --out .tmp/ab38af1f/gui",
   "timeout": 120000,
   "texts": {
     "statsTitle": { "ru": "Статистика мыслесети", "en": "Thought network statistics" },
@@ -50,6 +50,11 @@
       "name": "stats-table-ready",
       "waitFor": "(() => { const g = document.querySelector('.dialog-backdrop .dialog-box.dialog-stats vaadin-grid'); return Array.isArray(g?.items) && g.items.length > 0; })()",
       "timeout": 20000
+    },
+    {
+      "name": "stats-layout-stable",
+      "probe": "(() => new Promise((resolve) => { const box = document.querySelector('.dialog-backdrop .dialog-box.dialog-stats'); const wrap = box?.querySelector('.admin-table-wrap'); const ui = wrap?.querySelector('.ui-table'); const grid = wrap?.querySelector('vaadin-grid'); const t = grid?.shadowRoot?.querySelector('#table'); if (!wrap || !ui || !grid || !t) { resolve({ error: 'no-elements' }); return; } const sig = () => JSON.stringify({ wCW: wrap.clientWidth, wOH: wrap.offsetHeight, wSH: wrap.scrollHeight, uOH: ui.offsetHeight, gOH: grid.offsetHeight, tOW: t.offsetWidth, tCW: t.clientWidth, tSH: t.scrollHeight, tOH: t.offsetHeight, ov: grid.getAttribute('overflow') }); const t0 = performance.now(); let frames = 0; let transitions = 0; let prev = ''; const sample = () => { const s = sig(); if (s !== prev) { transitions += 1; prev = s; } frames += 1; if (performance.now() - t0 < 1000) { requestAnimationFrame(sample); return; } const wrapScroll = wrap.scrollHeight - wrap.clientHeight; const innerBar = t.offsetWidth - t.clientWidth; resolve({ stable: transitions === 1 && frames >= 20, transitions, wrapScroll, innerScroll: t.scrollHeight > t.clientHeight, innerBar: innerBar > 0, overflow: grid.getAttribute('overflow') }); }; const warmup = () => { if (performance.now() - t0 < 200) { requestAnimationFrame(warmup); } else { prev = ''; requestAnimationFrame(sample); } }; requestAnimationFrame(warmup); }))()",
+      "expect": { "stable": true, "transitions": 1, "wrapScroll": 0, "innerScroll": true, "innerBar": true, "overflow": "bottom" }
     },
 
     {

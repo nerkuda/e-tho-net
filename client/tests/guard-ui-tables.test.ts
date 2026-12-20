@@ -49,6 +49,13 @@
  * только когда из файла уйдут ВСЕ самодельные `<table>` (перевод списка на
  * `createTable`).
  *
+ * **Редакция ошибки 3ebd988f.** Таблица фасада в обёртке `.admin-table-wrap`
+ * получает ограниченную высоту: обёртка с `.ui-table` — flex-колонка
+ * (`:has(> .ui-table)`), таблица тянется на её высоту, и прокручивает
+ * единственная полоса — внутри сетки. Без этого вендорская сетка держит
+ * `:host { height: 400px }` поверх потолка `max-height` обёртки: две полосы
+ * прокрутки и петля перераскладки по атрибуту `overflow` Vaadin.
+ *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
 
@@ -140,6 +147,19 @@ function rules(): GuardRule[] {
 describe('guard: единый табличный компонент lib/ui (dad2b029)', () => {
   it('самодельных таблиц вне lib/ui нет', () => {
     assertGuardClean(RENDERER_ROOT, rules());
+  });
+
+  it('обёртка `.admin-table-wrap` с таблицей фасада — flex-колонка (одна полоса прокрутки, ошибка 3ebd988f)', () => {
+    const css = fs
+      .readFileSync(path.join(RENDERER_ROOT, 'styles', 'dialogs.css'), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.match(
+      css,
+      /\.admin-table-wrap:has\(\s*>\s*\.ui-table\s*\)\s*\{(?=[^}]*\bdisplay:\s*flex\b)(?=[^}]*\bflex-direction:\s*column\b)/s,
+      'обёртка `.admin-table-wrap` с таблицей фасада обязана быть flex-колонкой: иначе сетка ' +
+        'Vaadin (`:host { height: 400px }`) вылезает за потолок `max-height` обёртки — две полосы ' +
+        'прокрутки и петля перераскладки по атрибуту `overflow` (ошибка 3ebd988f)',
+    );
   });
 
   it('правило краснеет на умышленном нарушении', () => {
