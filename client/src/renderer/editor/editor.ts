@@ -3564,22 +3564,18 @@ function applyRealtimeToEditorTarget(evt: AnyRealtimeEvent): void {
   if (target === null) return;
   if (evt.type === 'thought.updated') {
     if (target.kind !== 'thought' || target.id !== evt.data.id) return;
-    // Снимок мысли живёт в `editorTarget.thought` (явная цель с холста) либо
-    // в `structuresActiveThought` (цель, открытая по одному id из «Структур»
-    // и ещё не загруженная в цель) — обновляем тот пассажир, что на месте.
-    const snapshot =
-      target.thought ??
-      (store.state.structuresActiveThought?.id === target.id
-        ? (store.state.structuresActiveThought ?? null)
-        : null);
-    if (snapshot === null) return;
+    // Снимок открытой мысли живёт в `editorTarget.thought`: все пути открытия
+    // кладут мысль туда (на время загрузки `thought` ещё нет — событие
+    // пропускаем, свежий ответ `etn.thoughts.get` придёт сам). Цели без
+    // payload не бывает; `structuresActiveThought` — дублирующий пассажир той
+    // же мысли для экранов «Структур», обновляем его вместе со снимком цели.
+    const snapshot = target.thought;
+    if (snapshot === undefined) return;
     if (snapshot.version >= evt.data.version) return;
     const { parent_id: _parentId, ...fields } = evt.data.changes;
     const updated: Thought = { ...snapshot, ...fields, version: evt.data.version };
     store.update({
-      ...(target.thought !== undefined
-        ? { editorTarget: { kind: 'thought' as const, id: target.id, thought: updated } }
-        : {}),
+      editorTarget: { kind: 'thought' as const, id: target.id, thought: updated },
       ...(store.state.structuresActiveThought?.id === target.id
         ? { structuresActiveThought: updated, structuresActiveThoughtId: target.id }
         : {}),
