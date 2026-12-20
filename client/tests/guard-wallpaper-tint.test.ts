@@ -38,6 +38,7 @@ import {
 } from '../src/renderer/lib/wallpaper-image.js';
 import { RENDERER_ROOT, readRendererCss } from './renderer-css.js';
 import { stripCssComments, topLevelBlocks } from './theme-css.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /** Ссылка на тинт экранов: пустая переменная = прозрачный слой. */
 const SCREEN_TINT_REF = 'var(--wallpaper-screen-tint, transparent)';
@@ -363,3 +364,26 @@ describe('сторож: цвет вуали — исходный цвет пол
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'a670acae9ddb6683';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'диапазон карты удерживает различимость картинки', hash: 'd2d73b5a77fad76b' },
+  { name: 'слой и экраны слабее основы карты', hash: '7d7173db0008741d' },
+  { name: 'фон каждого экрана подмешивает тинт первым слоем', hash: '241df6dbcca65938' },
+  { name: 'тинт встречается только в правилах экранов — не на контентных поверхностях', hash: 'c3a06fd09510142a' },
+  { name: 'негативная проба: правило без тинт-слоя сторож замечает', hash: '2232fec48e5f9470' },
+  { name: 'базовый холст рисует сетку, фон с картинкой — нет', hash: 'd891410570870d4e' },
+  { name: 'сторож краснеет на сетке поверх картинки и на пропавшей сетке', hash: '6a0c9a032b9880a2' },
+  { name: 'фоновый цвет карты: сетка скрыта, правило читает --canvas-color-backdrop (ad682693)', hash: '1ba14a3a0b57bea5' },
+  { name: 'обе переменные вуали строятся из исходного цвета пользователя', hash: '98d084831f6e3742' },
+  { name: 'детектор краснеет, когда цвет вуали снова берётся из фактического фона', hash: '0523e9afd276884f' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-wallpaper-tint.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

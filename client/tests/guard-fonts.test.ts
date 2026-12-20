@@ -35,7 +35,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { collectViolations, type GuardRule } from './guard-helpers.js';
+import { collectViolations, type GuardRule, selfSourceAnchorSuite } from './guard-helpers.js';
 import { readRendererCss, RENDERER_ROOT } from './renderer-css.js';
 
 const FONTS_CSS = path.join(RENDERER_ROOT, 'styles', 'fonts.css');
@@ -759,3 +759,27 @@ describe('guard: шрифтовой бандл клиента (e622824e)', () =>
     });
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '66f5eb019b0fc13b';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'состав @font-face — только перечень ADR, все src локальные и на месте', hash: 'e4e12cc55c8dbcb6' },
+  { name: 'лицензии SIL OFL 1.1 обоих семейств лежат в public/licenses', hash: '64e88a263dbe470b' },
+  { name: 'все файлы бандла — настоящие woff2 (сигнатура wOF2)', hash: '67487d348427aaf3' },
+  { name: 'в исходниках нет внешних шрифтовых источников и второго @font-face', hash: 'a401f286a05330af' },
+  { name: 'CSP font-src допускает только локальные источники', hash: 'ccfc870fc74d8129' },
+  { name: 'шрифты подключены токенами, системный фолбэк сохранён', hash: 'c953f536c039d3b0' },
+  { name: 'вендорские гарнитуры Web Awesome связаны с токенами ETN', hash: 'af9985c60bd741f4' },
+  { name: 'в CSS рендерера нет литеральных font-family', hash: 'f74f83144570fbe0' },
+  { name: 'жирность не выше 600: CSS, токен strong и строки TS', hash: '8376ee37d719abc5' },
+  { name: 'сторож краснеет на внешнем src, лишнем весе и пропавшем файле', hash: '42d693ec09b681fa' },
+  { name: 'сторож краснеет на отсутствии лицензии и на внешнем CDN в исходниках', hash: '0bf2f19561b61ea8' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-fonts.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

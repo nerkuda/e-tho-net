@@ -26,7 +26,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { listSourceFiles } from './guard-helpers.js';
+import { listSourceFiles, selfSourceAnchorSuite } from './guard-helpers.js';
 import { RENDERER_ROOT } from './renderer-css.js';
 import { THEME_MODES, declaredTokens as blockDeclaredTokens, themeBlockBody } from './theme-css.js';
 
@@ -216,3 +216,20 @@ describe('guard: ссылки на CSS-токены рендерера', () => {
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '0f6a8dcade2c55d9';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'каждый var(--token) объявлен в CSS или выставляется из JS', hash: 'd0e68084340f88ce' },
+  { name: 'нет ссылок на var(--muted)/var(--text-muted) (регресс d0bc4c1c)', hash: '7c26fa3d582a2eb1' },
+  { name: 'канонические токены приглушённого текста объявлены в обоих режимах темы', hash: 'a0b9a4fffda88e3e' },
+  { name: 'allow-список RUNTIME_TOKENS не содержит мёртвых записей', hash: '343ceb4cadeefc9d' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-css-token-refs.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

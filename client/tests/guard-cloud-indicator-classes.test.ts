@@ -24,7 +24,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean } from './guard-helpers.js';
+import { assertGuardClean, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/renderer');
 
@@ -113,3 +113,19 @@ describe('ряд индикаторов облачка — смысловые к
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'b88f21643bb230bf';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'нет позиционной адресации ячеек и селекторов без ind-*', hash: 'a2b1c1565a4cfeee' },
+  { name: 'все четыре смысловых класса объявлены там, где строятся ячейки', hash: '3fbccf03c07dfb04' },
+  { name: 'ячейку ⏰ создаёт фабрика облачка, а ряд дополняют потребители', hash: 'c0376584c664a3f5' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-cloud-indicator-classes.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

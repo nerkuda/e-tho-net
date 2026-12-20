@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 
 import { readRendererCss } from './renderer-css.js';
-import { collectViolations, type GuardRule } from './guard-helpers.js';
+import { collectViolations, type GuardRule, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -164,3 +164,20 @@ describe('guard: высота однострочных полей — тольк
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '0d29bcf7a88a53fb';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'в стилях нет объявлений height/min-height полей вне токена', hash: '612a9a794966eee2' },
+  { name: 'правило краснеет на умышленном обходе (высота полем-литералом)', hash: '1b39ca7ad0cf8ede' },
+  { name: 'глобальное правило высоты поля объявлено по токену (стили не отменяют его молча)', hash: 'b12a7e6be456f04d' },
+  { name: 'высота однострочного поля не задаётся инлайном в TS (обход CSS-правила)', hash: '1dc23bf92f912cf1' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-field-height.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

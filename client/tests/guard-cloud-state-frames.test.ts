@@ -71,6 +71,7 @@ import {
   themeBlockBody,
   type ThemeMode,
 } from './theme-css.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CANVAS = path.join(RENDERER_ROOT, 'styles', 'canvas.css');
 const PUBLICATIONS = path.join(RENDERER_ROOT, 'styles', 'screens', 'publications.css');
@@ -753,3 +754,28 @@ describe('сторож: --frame-* перекрашиваются тем же т�
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'dcca479df9d22e90';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'все три состояния — свои токены --frame-*, кант открытой 1px', hash: '468f50921d9b9133' },
+  { name: 'контрастный кант остаётся общим токеном тем (не удалён)', hash: 'ff0049482e93f4f9' },
+  { name: 'мутации реального canvas.css ловятся: 4px, полоса слоя в CSS, старые токены', hash: '4567036b74b19adf' },
+  { name: 'контраст ≥ 3 : 1, попарная различимость ≥ 40, различие тем ≥ 25', hash: '338a7285e9442c4e' },
+  { name: 'открытая — «в тон, но ярче» курсора, а не кант темы', hash: '65d973677ef4fe46' },
+  { name: 'с картинкой любой светлоты: хотя бы одно кольцо читается ≥ 3 : 1', hash: '2e6366eb74e0781b' },
+  { name: 'мутации расчёта ловятся: без подъёма светлоты и один цвет на все темы', hash: 'd836310172593a33' },
+  { name: 'набор полос и фонов: открытая ≥ 3 : 1, попарные Δ ≥ 40, открытая ≠ полоса', hash: 'ecfed71beba0a656' },
+  { name: 'полоса слоя перекрашивает ВСЕ три состояния, а не только открытую', hash: '03d07551e23c2861' },
+  { name: 'мутации деривации ловятся: слой игнорируется, все три состояния одного цвета', hash: '1c52bbf00aad25b8' },
+  { name: 'без слоя рамки идут от токенов темы и перекрашиваются сменой темы', hash: 'cfbb019b3d5fc12b' },
+  { name: 'слой с полосой: все три рамки производны от неё, смена полосы перекрашивает', hash: '01415b35d7720288' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-cloud-state-frames.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

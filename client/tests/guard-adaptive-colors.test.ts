@@ -94,6 +94,7 @@ import {
   themeBlockBody,
   type ThemeMode,
 } from './theme-css.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const THEMES = fs
   .readdirSync(THEMES_DIR)
@@ -1362,3 +1363,28 @@ describe('сторож: refreshLayerTheme пишет производные, и�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '7ba6b12c3de1d382';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'текст, поверхность и полоса проходят пороги WCAG', hash: '423c77e4965ea865' },
+  { name: 'диапазон полосы: пастель сохраняет цвет, полный — только при недостижимости', hash: 'eb75a4108b4e4ecb' },
+  { name: 'кольца экранов: 3 : 1 к --surface и поверхности слоя, мутации краснеют', hash: '20aef50ed4679dfb' },
+  { name: 'кольца экранов с фоновой картинкой: вуаль над поверхностями учтена, мутации краснеют', hash: '9f7ce7453690dbb0' },
+  { name: 'мутации расчёта ловятся: без адаптации, сниженный порог, полоса «в цвете»', hash: '3a199b16090ad40f' },
+  { name: 'оба направления: светлый слой + чёрная картинка опасен, тёмный + светлая — нет', hash: 'f2b93148d3e701bd' },
+  { name: 'модель подложки и единый алгоритм на месте', hash: '5238cd95eab3947f' },
+  { name: 'мутации реальных файлов ловятся: инверсия в диалоге, исходники на корень, тинт под картинкой', hash: 'bd07bc1238016f5e' },
+  { name: 'экстремальные цвета: на корне производные, в сторе — исходники', hash: '55246fa9bdfc68af' },
+  { name: 'живая проводка: слой с картинкой — признак слоя доходит до композита', hash: '9ba463db0c330ea7' },
+  { name: 'экранное кольцо читается на вуали картинки (композит над поверхностями)', hash: 'a39a30583740f339' },
+  { name: 'смена режима пересчитывает производные под новую подложку', hash: '499c75796a2dd130' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-adaptive-colors.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

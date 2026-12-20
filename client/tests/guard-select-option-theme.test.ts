@@ -27,6 +27,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { readRendererCss } from './renderer-css.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /** Правило CSS: нормализованный список селекторов, тело и объемлющие at-правила. */
 interface CssRule {
@@ -178,3 +179,19 @@ describe('guard: тема нативных выпадающих списков (
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '83fc490956c27d9e';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'select option / select optgroup / option:disabled красятся токенами темы', hash: '86f16aa64101d447' },
+  { name: 'сторож краснеет на дофиксовом CSS (правил нет — есть нарушения)', hash: '20581ea7a470bf1d' },
+  { name: 'опции не красятся по значению (placeholder-опции «любой»/«без полки»)', hash: '5c1ccbd1e5fd4d8f' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-select-option-theme.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

@@ -23,6 +23,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import { THEMES_DIR, THEME_MODES, readTheme, themeBlockBody } from './theme-css.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 
@@ -133,3 +134,22 @@ describe('guard: двойная рамка открытого — единый �
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '95fc5131b60e8044';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'токены фокуса объявлены в каждой теме в обоих режимах', hash: 'b1bfad17cd31528a' },
+  { name: 'гало карты и «Структур» (.cloud.halo) несёт контрастный кант', hash: '01832bcb46bd0460' },
+  { name: 'фокусное облачко (.cloud.focus-cloud.halo) не теряет двойную рамку', hash: 'db1dd217c0ff4ea0' },
+  { name: 'строка библиотеки (.pub-open) и блок документа (.pub-doc-editor) — тот же кант', hash: '2d78bb7c50b53162' },
+  { name: '«Структуры» переиспользуют общий класс гало (единый механизм)', hash: '396fcadbb85dbc2e' },
+  { name: 'пунктирная рамка текущего не получает контрастный кант', hash: 'afe67c35e4e9a9c1' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-focus-ring-contrast.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

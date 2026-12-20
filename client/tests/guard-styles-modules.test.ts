@@ -25,6 +25,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -247,3 +248,22 @@ describe('guard: модульный styles.css (de23c709)', () => {
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'd1fc02dd24a7a9db';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'манифест не содержит правил — только комментарии и @import', hash: 'b22c2497ef047b49' },
+  { name: 'порядок @import совпадает со снимком состава модулей', hash: '1f26045549d5e228' },
+  { name: 'каждый модуль импортирован ровно один раз, лишних файлов нет', hash: 'e8f2a7ddb033a8e8' },
+  { name: 'суммарный набор правил не скукожился', hash: 'aef9db626ed9d844' },
+  { name: 'ключевые селекторы крупных блоков на месте', hash: '857be2ec1108b69c' },
+  { name: 'сторож краснеет на потерянном модуле и на нарушении порядка', hash: '0df759760eb21942' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-styles-modules.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);
