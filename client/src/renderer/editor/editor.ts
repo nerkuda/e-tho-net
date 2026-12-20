@@ -45,6 +45,7 @@
 import {
   EtnError,
   UI_STATE_KEY,
+  type AnyRealtimeEvent,
   type Link,
   type LinkUpdateInput,
   type Thought,
@@ -97,6 +98,7 @@ import {
   asRealtimeCause,
   invalidateQueries,
   onQueryInvalidated,
+  onRoutedRealtimeEvent,
   queryKeys,
   signalThoughtSaved,
   signalThoughtUpdated,
@@ -1250,6 +1252,17 @@ export function mountEditor(editorHost: HTMLElement): void {
     registerLinksTab();
     registerGraphTab();
     registerMetadataTab();
+
+    // Внешнее realtime-обновление ОТКРЫТОЙ сущности доходит до снимка
+    // `editorTarget` (ошибка 5e2ea541). Снимок — единственный источник шапки,
+    // когда редактор открыт по явной цели: локальные правки обновляют его
+    // через `reflectThoughtUpdate`/`reflectLinkUpdate`, а событие слоя лишь
+    // патчит кэш и гасит ключи — снимок оставался прежним, гейт подписки
+    // стора сравнивал его версию и пропускал `render()`. Дальше срабатывает
+    // штатный путь той же сущности: `retargetHeader` (форма та же) или
+    // `patchHeader` (смена типа — с перечитыванием типозависимых вкладок).
+    // Подписка живёт всё время жизни приложения (регистрация один раз).
+    onRoutedRealtimeEvent(applyRealtimeToEditorTarget);
 
     // Изменение НАБОРА ВЛОЖЕНИЙ владельца обновляет и счётчик, и список вкладки
     // «Вложения». Оба источника (локальные правки и чужие realtime-события)
@@ -3530,6 +3543,55 @@ export function reflectLinkUpdate(updated: Link): void {
   // `saveLink`.
   scheduleStructuresRefresh();
   if (linkChangeAffectsGraph(before, updated)) invalidateGraphTab();
+}
+
+/**
+ * Внешнее realtime-обновление открытой сущности применяется к снимку
+ * `editorTarget` (ошибка 5e2ea541). Событие слоя несёт только изменившиеся
+ * поля (`changes`) и новую версию; кэш и окрестность роутер уже обновил, а
+ * снимок цели живёт в store сам по себе — его обновляют лишь локальные
+ * ответы REST (`reflectThoughtUpdate`/`reflectLinkUpdate`). Патчим снимок тем
+ * же `changes` (входной `parent_id` — не поле мысли, а команда перемещения:
+ * его отбрасываем). Версия снимка продвигается, поэтому гейт подписки стора
+ * пускает `render()`, и шапка обновляется существующим путём той же
+ * сущности: `retargetHeader` (узлы живы, черновики защищены `applyThought`)
+ * либо `patchHeader` при смене типа. Устаревшее событие (версия не выше
+ * снимка) и событие чужой сети игнорируются.
+ */
+function applyRealtimeToEditorTarget(evt: AnyRealtimeEvent): void {
+  if (evt.network_id !== store.state.networkId) return;
+  const target = store.state.editorTarget;
+  if (target === null) return;
+  if (evt.type === 'thought.updated') {
+    if (target.kind !== 'thought' || target.id !== evt.data.id) return;
+    // Снимок мысли живёт в `editorTarget.thought` (явная цель с холста) либо
+    // в `structuresActiveThought` (цель, открытая по одному id из «Структур»
+    // и ещё не загруженная в цель) — обновляем тот пассажир, что на месте.
+    const snapshot =
+      target.thought ??
+      (store.state.structuresActiveThought?.id === target.id
+        ? (store.state.structuresActiveThought ?? null)
+        : null);
+    if (snapshot === null) return;
+    if (snapshot.version >= evt.data.version) return;
+    const { parent_id: _parentId, ...fields } = evt.data.changes;
+    const updated: Thought = { ...snapshot, ...fields, version: evt.data.version };
+    store.update({
+      ...(target.thought !== undefined
+        ? { editorTarget: { kind: 'thought' as const, id: target.id, thought: updated } }
+        : {}),
+      ...(store.state.structuresActiveThought?.id === target.id
+        ? { structuresActiveThought: updated, structuresActiveThoughtId: target.id }
+        : {}),
+    });
+    return;
+  }
+  if (evt.type === 'link.updated') {
+    if (target.kind !== 'link' || target.id !== evt.data.id) return;
+    if (target.link.version >= evt.data.version) return;
+    const updated: Link = { ...target.link, ...evt.data.changes, version: evt.data.version };
+    store.update({ editorTarget: { kind: 'link', id: target.id, link: updated } });
+  }
 }
 
 /**
