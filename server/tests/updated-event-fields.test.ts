@@ -368,6 +368,112 @@ describe(
       }
     });
 
+    it('composeThoughtsWrite (etn.thoughts.write): дубль thought_id — версии событий по элементу, второе изменение не теряется', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const thought = createThought(ndb, { title: 'Исходное' }, USER);
+        const payload: McpThoughtWriteParams = {
+          network_id: ndb.networkId,
+          thoughts: [
+            { thought_id: thought.id, title: 'Первое' },
+            { thought_id: thought.id, title: 'Второе' },
+          ],
+        };
+        const outcome = runWriteCore(
+          ndb,
+          { networkId: ndb.networkId, userId: USER, layerId: ndb.layerId },
+          () => composeThoughtsWrite(ndb, { input: payload, actorUserId: USER }),
+        );
+        const events = (outcome.events ?? []).filter((e) => e.type === 'thought.updated');
+        assert.equal(events.length, 2, 'оба элемента батча дали thought.updated');
+        const data = events.map((event) => event.data as unknown as Record<string, unknown>);
+        assert.deepEqual(
+          data.map((eventData) => eventData.version),
+          [2, 3],
+          'версия события — версия своего элемента батча, а не итоговой строки',
+        );
+        assert.deepEqual(
+          data.map((eventData) => eventData.changes),
+          [{ title: 'Первое' }, { title: 'Второе' }],
+          'changes событий — фактические изменения своих элементов',
+        );
+        const dto = getThought(ndb, thought.id)!;
+        assert.equal(dto.version, 3);
+        assert.equal(dto.title, 'Второе');
+        assertUpdatedEvent(data[0]!, dto, 'дубль thought_id: первое событие');
+        assertUpdatedEvent(data[1]!, dto, 'дубль thought_id: второе событие');
+
+        // Эквивалент клиентского дедупа B1: event-router передаёт явный version
+        // в patchEntity, а entities.ts принимает только version > кэшированной.
+        let cache = { version: thought.version, title: thought.title };
+        const applied: number[] = [];
+        for (const eventData of data) {
+          const incomingVersion = eventData.version as number;
+          if (incomingVersion > cache.version) {
+            const changes = eventData.changes as { title?: string };
+            cache = {
+              version: incomingVersion,
+              title: changes.title ?? cache.title,
+            };
+            applied.push(incomingVersion);
+          }
+        }
+        assert.deepEqual(applied, [2, 3], 'клиент применяет оба изменения подряд');
+        assert.equal(cache.title, dto.title, 'кэш клиента после событий совпадает с БД');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('composeThoughtsWrite (etn.thoughts.write): корзина и восстановление одной связи — пара событий с версиями 2 и 3', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const seeded = seedLinkProperty(ndb, USER, 'rel-write-ops-toggle');
+        insertLayer(ndb);
+        ndb.useLayer(LAYER_A);
+        const payload: McpThoughtWriteParams = {
+          network_id: ndb.networkId,
+          thoughts: [
+            {
+              thought_id: seeded.ownerId,
+              properties_remove: { [seeded.key]: [seeded.t1Id] },
+            },
+            {
+              thought_id: seeded.ownerId,
+              properties: { [seeded.key]: [seeded.t1Id] },
+            },
+          ],
+        };
+        const outcome = runWriteCore(
+          ndb,
+          { networkId: ndb.networkId, userId: USER, layerId: ndb.layerId },
+          () => composeThoughtsWrite(ndb, { input: payload, actorUserId: USER }),
+        );
+        const allEvents = outcome.events ?? [];
+        const updated = allEvents.filter((event) => event.type === 'link.updated');
+        assert.equal(updated.length, 1, 'снятие в корзину дало одно link.updated');
+        const updatedData = updated[0]!.data as unknown as Record<string, unknown>;
+        assert.deepEqual(updatedData.changes, { marked_for_deletion: true });
+        assert.equal(
+          updatedData.version,
+          2,
+          'link.updated корзины несёт версию шага (2), а не итоговой живой строки (3)',
+        );
+        const created = allEvents.filter((event) => event.type === 'link.created');
+        assert.equal(created.length, 1, 'восстановление в том же батче дало link.created');
+        const createdData = created[0]!.data as { link: Link };
+        assert.equal(createdData.link.id, seeded.linkId);
+        assert.equal(createdData.link.version, 3, 'восстановленная связь несёт итоговую версию 3');
+        assert.equal(createdData.link.marked_for_deletion, false);
+        const dto = getLink(ndb, seeded.linkId)!;
+        assert.equal(dto.version, 3);
+        assert.equal(dto.marked_for_deletion, false);
+        assertUpdatedEvent(updatedData, dto, 'link.updated корзины в пачке');
+      } finally {
+        ndb.close();
+      }
+    });
+
     it('composeThoughtsWrite (etn.thoughts.write): link.updated корзины несёт поля записанной строки', () => {
       const ndb = createInMemoryNetworkDb();
       try {
