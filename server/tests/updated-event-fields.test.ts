@@ -15,8 +15,13 @@
  * **Порядок и правдивость событий пакета write (0.17.3, ошибка ac768a1f).**
  * События одной сущности идут по возрастанию версии; каждое событие несёт
  * содержимое и штампы своей версии (комментарий — тело/заголовок/HTML шага,
- * связь — штампы своего шага). Выжившие мутации проверки круга 1 описаны как
- * осознанные границы:
+ * связь — штампы своего шага). **События мысли (0.17.3, ошибка d2b7bde8).**
+ * `thought.created` несёт состояние создающего элемента и штампы создания,
+ * промежуточные `thought.updated` — изменения и штампы своего шага
+ * (`thought_snapshots` из `writeThoughts`), а не итоговую строку после пакета;
+ * применение событий к кэшу по правилу клиента сходится с БД, относительный
+ * порядок событий разных сущностей сохранён. Выжившие мутации проверки круга 1
+ * описаны как осознанные границы:
  *   * A13 — `comment.updated` в `eventEntityVersionKey`/сортировке: в одном
  *     пакете события одного комментария эмитятся строго в порядке элементов
  *     (`comment.created` v1 → `comment.updated` v2 → …), версия растёт на
@@ -293,6 +298,66 @@ function withFakeClock<T>(fn: () => T): T {
   }
 }
 
+/**
+ * Применить события мысли по правилу клиентского кэша (`entities.ts` +
+ * `event-router.ts`, ошибка d2b7bde8): создание — `putEntity` целиком,
+ * обновление — поверхностное слияние `changes` и полей авторства; версия
+ * записи кэша — из события (дедуп B1 по версии).
+ */
+function applyThoughtEventsToCache(events: readonly AnyWriteEvent[]): {
+  entity: Thought | undefined;
+  version: number;
+} {
+  let entity: Thought | undefined;
+  let version = 0;
+  for (const event of events) {
+    if (event.type === 'thought.created') {
+      const thought = (event.data as { thought: Thought }).thought;
+      entity = { ...thought };
+      version = thought.version;
+      continue;
+    }
+    if (event.type !== 'thought.updated' || entity === undefined) continue;
+    const data = event.data as {
+      id: string;
+      version: number;
+      changes: Partial<Thought>;
+      updated_at: string;
+      updated_at_ms: number;
+      updated_by: string;
+    };
+    if (data.id !== entity.id || data.version <= version) continue;
+    entity = {
+      ...entity,
+      ...data.changes,
+      updated_at: data.updated_at,
+      updated_at_ms: data.updated_at_ms,
+      updated_by: data.updated_by,
+    };
+    version = data.version;
+  }
+  return { entity, version };
+}
+
+/** Строки журнала активности мысли: действие и снимок заголовка своего шага. */
+function thoughtActivityRows(
+  ndb: NetworkDb,
+  thoughtId: string,
+): Array<{ action: string; entity_title: string }> {
+  return ndb
+    .prepare(
+      `SELECT action, entity_title FROM activity_log
+        WHERE entity_id = ? AND entity_type = 'thought'
+        ORDER BY rowid ASC`,
+    )
+    .all(thoughtId) as Array<{ action: string; entity_title: string }>;
+}
+
+/** Снимок заголовка мысли без типа в `activity_log.entity_title`. */
+function activityTitle(title: string): string {
+  return `thought without type, "${title}"`;
+}
+
 /** Полный DTO мысли через MCP `etn.thoughts.get { view: "full" }`. */
 async function getThoughtMcp(
   client: Awaited<ReturnType<typeof connectMcpClient>>['client'],
@@ -487,10 +552,12 @@ describe(
             { thought_id: thought.id, title: 'Второе' },
           ],
         };
-        const outcome = runWriteCore(
-          ndb,
-          { networkId: ndb.networkId, userId: USER, layerId: ndb.layerId },
-          () => composeThoughtsWrite(ndb, { input: payload, actorUserId: USER }),
+        const outcome = withFakeClock(() =>
+          runWriteCore(
+            ndb,
+            { networkId: ndb.networkId, userId: USER, layerId: ndb.layerId },
+            () => composeThoughtsWrite(ndb, { input: payload, actorUserId: USER }),
+          ),
         );
         assertEventVersionsAscending(outcome.events, 'дубль thought_id');
         const events = (outcome.events ?? []).filter((e) => e.type === 'thought.updated');
@@ -509,7 +576,23 @@ describe(
         const dto = getThought(ndb, thought.id)!;
         assert.equal(dto.version, 3);
         assert.equal(dto.title, 'Второе');
-        assertUpdatedEvent(data[0]!, dto, 'дубль thought_id: первое событие');
+        // Первое событие v2 несёт штампы своего шага, а не итоговой строки v3
+        // (0.17.3, ошибка d2b7bde8); второе v3 — штампы итоговой строки.
+        assert.equal(typeof data[0]!.updated_at, 'string');
+        assert.equal(
+          data[0]!.updated_at,
+          new Date(data[0]!.updated_at_ms as number).toISOString(),
+        );
+        assert.equal(data[0]!.updated_by, USER);
+        assert.ok(
+          (data[0]!.updated_at_ms as number) < dto.updated_at_ms!,
+          'первое событие v2 строго раньше итоговой строки v3',
+        );
+        assert.notEqual(
+          data[0]!.updated_at_ms,
+          dto.updated_at_ms,
+          'первое событие не дублирует штамп итоговой строки',
+        );
         assertUpdatedEvent(data[1]!, dto, 'дубль thought_id: второе событие');
 
         // Эквивалент клиентского дедупа B1: event-router передаёт явный version
@@ -1018,6 +1101,193 @@ describe(
           outcome.result.items.map((item) => item.thought_action),
           ['created', 'updated'],
         );
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('composeThoughtsWrite (d2b7bde8): мысль создана и обновлена в одном пакете — события несут состояние и штампы своего шага, кэш сходится с БД', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const other = createThought(ndb, { title: 'Соседняя мысль d2b7bde8' }, USER);
+        const T0 = 'Мысль d2b7bde8: черновик';
+        const T1 = 'Мысль d2b7bde8: итог';
+        const S = 'синоним итога d2b7bde8';
+        const outcome = withFakeClock(() =>
+          composeBatch(ndb, [
+            { ref: 'a', thought: { title: T0, synonyms: [T1] } },
+            { thought_id: other.id, title: 'Соседняя мысль d2b7bde8 (новая)' },
+            { ref: 'b', thought: { title: T1, synonyms: [S] }, on_duplicate: 'update' },
+          ]),
+        );
+        assertEventVersionsAscending(outcome.events, 'мысль создана и обновлена');
+        const thoughtEvents = outcome.events.filter(
+          (event) => event.type === 'thought.created' || event.type === 'thought.updated',
+        );
+        const createdEvent = thoughtEvents[0]!;
+        assert.equal(createdEvent.type, 'thought.created');
+        const created = (createdEvent.data as { thought: Thought }).thought;
+        assert.deepEqual(
+          thoughtEvents.map((event) => {
+            if (event.type === 'thought.created') {
+              const thought = (event.data as { thought: Thought }).thought;
+              return { type: event.type, id: thought.id, version: thought.version };
+            }
+            const data = event.data as { id: string; version: number };
+            return { type: event.type, id: data.id, version: data.version };
+          }),
+          [
+            { type: 'thought.created', id: created.id, version: 1 },
+            { type: 'thought.updated', id: other.id, version: 2 },
+            { type: 'thought.updated', id: created.id, version: 2 },
+          ],
+          'относительный порядок событий разных сущностей не переставлен',
+        );
+        assert.equal(created.title, T0, 'created несёт заголовок создающего элемента');
+        assert.deepEqual(created.synonyms, [T1], 'created несёт синонимы создающего элемента');
+        assert.equal(created.version, 1);
+        assert.equal(created.active, true);
+        assert.equal(created.updated_at, created.created_at, 'created несёт штампы создания');
+        assert.equal(created.updated_at_ms, created.created_at_ms);
+        assert.equal(created.updated_by, created.created_by);
+        assert.equal(created.created_by, USER);
+
+        const updateEvent = thoughtEvents[2]!;
+        assert.equal(updateEvent.type, 'thought.updated');
+        const updateData = updateEvent.data as unknown as Record<string, unknown>;
+        assert.deepEqual(updateData.changes, { title: T1, synonyms: [S] });
+        assert.equal(updateData.version, 2);
+        assert.equal(typeof updateData.updated_at, 'string');
+        assert.equal(
+          updateData.updated_at,
+          new Date(updateData.updated_at_ms as number).toISOString(),
+        );
+        assert.equal(updateData.updated_by, USER);
+        assert.ok(
+          (created.updated_at_ms as number) < (updateData.updated_at_ms as number),
+          'штамп создания раньше штампа обновления',
+        );
+
+        const dto = getThought(ndb, created.id)!;
+        assert.equal(dto.version, 2);
+        assert.equal(dto.title, T1);
+        assert.deepEqual(dto.synonyms, [S]);
+        assert.equal(dto.active, true);
+        assertUpdatedEvent(updateData, dto, 'мысль d2b7bde8: обновление v2');
+
+        assert.deepEqual(thoughtActivityRows(ndb, created.id), [
+          { action: 'created', entity_title: activityTitle(T0) },
+          { action: 'updated', entity_title: activityTitle(T1) },
+        ]);
+
+        const cached = applyThoughtEventsToCache(outcome.events);
+        assert.ok(cached.entity !== undefined, 'кэш получил мысль');
+        assert.equal(cached.version, dto.version, 'версия записи кэша равна версии БД');
+        assert.equal(cached.entity.id, dto.id);
+        assert.equal(cached.entity.title, dto.title);
+        assert.deepEqual(cached.entity.synonyms, dto.synonyms);
+        assert.equal(cached.entity.type_id, dto.type_id);
+        assert.equal(cached.entity.active, dto.active);
+        assert.equal(cached.entity.created_at, dto.created_at);
+        assert.equal(cached.entity.created_by, dto.created_by);
+        assert.equal(cached.entity.updated_at, dto.updated_at);
+        assert.equal(cached.entity.updated_at_ms, dto.updated_at_ms);
+        assert.equal(cached.entity.updated_by, dto.updated_by);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('composeThoughtsWrite (d2b7bde8): мысль создана и дважды обновлена — changes и штампы каждого шага свои', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const T0 = 'Мысль d2b7bde8-3: черновик';
+        const T1 = 'Мысль d2b7bde8-3: середина';
+        const T2 = 'Мысль d2b7bde8-3: итог';
+        const S3 = 'синоним итога d2b7bde8-3';
+        const outcome = withFakeClock(() =>
+          composeBatch(ndb, [
+            { ref: 'a', thought: { title: T0, synonyms: [T1] } },
+            { ref: 'b', thought: { title: T1, synonyms: [T2] }, on_duplicate: 'update' },
+            { ref: 'c', thought: { title: T2, synonyms: [S3] }, on_duplicate: 'update' },
+          ]),
+        );
+        assertEventVersionsAscending(outcome.events, 'мысль создана и дважды обновлена');
+        const thoughtEvents = outcome.events.filter(
+          (event) => event.type === 'thought.created' || event.type === 'thought.updated',
+        );
+        assert.deepEqual(
+          thoughtEvents.map((event) => event.type),
+          ['thought.created', 'thought.updated', 'thought.updated'],
+        );
+        const created = (thoughtEvents[0]!.data as { thought: Thought }).thought;
+        assert.equal(created.version, 1);
+        assert.equal(created.title, T0);
+        assert.deepEqual(created.synonyms, [T1]);
+        assert.equal(created.updated_at, created.created_at);
+        assert.equal(created.updated_at_ms, created.created_at_ms);
+        assert.equal(created.updated_by, created.created_by);
+
+        const updates = thoughtEvents.slice(1).map((event) => event.data as unknown as {
+          id: string;
+          version: number;
+          changes: Record<string, unknown>;
+          updated_at: string;
+          updated_at_ms: number;
+          updated_by: string;
+        });
+        assert.deepEqual(
+          updates.map((update) => update.version),
+          [2, 3],
+        );
+        assert.deepEqual(
+          updates.map((update) => update.changes),
+          [
+            { title: T1, synonyms: [T2] },
+            { title: T2, synonyms: [S3] },
+          ],
+          'changes каждого шага — реальное изменение своего элемента',
+        );
+        for (const update of updates) {
+          assert.equal(update.id, created.id);
+          assert.equal(update.updated_by, USER);
+          assert.equal(typeof update.updated_at, 'string');
+          assert.equal(update.updated_at, new Date(update.updated_at_ms).toISOString());
+        }
+        assert.ok(
+          (created.updated_at_ms as number) < updates[0]!.updated_at_ms &&
+            updates[0]!.updated_at_ms < updates[1]!.updated_at_ms,
+          'штампы шагов строго возрастают: создание < v2 < v3',
+        );
+
+        const dto = getThought(ndb, created.id)!;
+        assert.equal(dto.version, 3);
+        assert.equal(dto.title, T2);
+        assert.deepEqual(dto.synonyms, [S3]);
+        assert.equal(updates[1]!.updated_at, dto.updated_at, 'v3 несёт штампы итоговой строки');
+        assert.equal(updates[1]!.updated_at_ms, dto.updated_at_ms);
+        assert.equal(updates[1]!.updated_by, dto.updated_by);
+        assert.notEqual(
+          updates[0]!.updated_at_ms,
+          dto.updated_at_ms,
+          'промежуточный v2 не несёт штамп итоговой строки v3',
+        );
+
+        assert.deepEqual(thoughtActivityRows(ndb, created.id), [
+          { action: 'created', entity_title: activityTitle(T0) },
+          { action: 'updated', entity_title: activityTitle(T1) },
+          { action: 'updated', entity_title: activityTitle(T2) },
+        ]);
+
+        const cached = applyThoughtEventsToCache(outcome.events);
+        assert.ok(cached.entity !== undefined);
+        assert.equal(cached.version, dto.version);
+        assert.equal(cached.entity.title, dto.title);
+        assert.deepEqual(cached.entity.synonyms, dto.synonyms);
+        assert.equal(cached.entity.active, dto.active);
+        assert.equal(cached.entity.updated_at, dto.updated_at);
+        assert.equal(cached.entity.updated_at_ms, dto.updated_at_ms);
+        assert.equal(cached.entity.updated_by, dto.updated_by);
       } finally {
         ndb.close();
       }
