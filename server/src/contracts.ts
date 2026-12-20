@@ -2049,7 +2049,14 @@ const CommentChangesFields = z
     valid_from: z.string().min(1).optional(),
     valid_to: z.string().nullable().optional(),
     use_time: z.boolean().optional(),
+    // 0.17.3 (ошибка 8e34b02f): полный новый набор владельцев хронологической
+    // записи — id мыслей; первый элемент становится первичным, `[]` возвращает
+    // запись в HOME. `targets` — поле `changes`: одна цель тоже допустима.
+    targets: z.array(z.string().min(1)).optional(),
   })
+  // `.strict()` (ошибка c245e7de): неизвестный ключ внутри `changes` —
+  // ошибка валидации, а не молчаливое отбрасывание; до `.refine()`.
+  .strict()
   .refine((c) => Object.keys(c).length > 0, { message: 'changes must not be empty' });
 export const CommentsUpdate = defineContract(
   'etn.comments.update',
