@@ -50,6 +50,7 @@ import {
   NPM_MAIN_PATH,
   NPM_PACKAGE_NAME,
 } from '../src/npm/package-manifest.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const SERVER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = path.resolve(SERVER_ROOT, '..');
@@ -388,3 +389,32 @@ describe('guard: маркеры MCP-пакета etn-mcp', () => {
     assert.match(source, /if \(isNativeLoadFailure\(err\)\) \{/);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'a75fab72ca837323';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'константы идентичности объявлены рядом и различаются по назначению', hash: '45e08d0e6d1ee94d' },
+  { name: 'имя рукопожатия осталось контрактом теста mcp-stdio', hash: 'ff76361216e3be1d' },
+  { name: 'шаблон манифеста ставит mcpName из константы и bin на обёртку', hash: 'd3ce9aace744c49c' },
+  { name: 'шаблон манифеста отвергает bundled-зависимость без объявления', hash: '49e80035aadf9b9a' },
+  { name: 'исходник обёртки на месте и попадает в сборку пакета', hash: 'bd16c0d4434a4ad3' },
+  { name: 'закоммиченный server.json совпадает с генератором', hash: '2e00b0d52dca1bc3' },
+  { name: 'server.json: записи npm, канонического MCPB-бандла и OCI-образа', hash: 'a60a0e9e2b7a18df' },
+  { name: 'манифест MCPB: идентичность, точка входа, user_config и платформы', hash: 'a764d57fafefc35c' },
+  { name: 'манифест MCPB: любая цель матрицы даёт свою ОС, чужая цель отвергается', hash: '32984c71b2d096af' },
+  { name: 'маркер целевой платформы бандла собирается из той же цели', hash: 'f0db3379eb069bf8' },
+  { name: 'имена артефактов несут версию, платформу и архитектуру', hash: 'e40668927efe5e7e' },
+  { name: 'генератор server.json не принимает fileSha256 не в нижнем регистре', hash: '4bbaa5bc9a6820d9' },
+  { name: 'официальный mcp-publisher принимает server.json (если бинарник в PATH)', hash: '9e0b255b2a9073f1' },
+  { name: 'маркер владения пишется до открытия системной БД', hash: '1d6335e6bb08ab14' },
+  { name: 'ключ mcp/key пишется с режимом 0600', hash: '1a5defaba55a3cc3' },
+  { name: 'обёртка вызывает стражи платформы и перехват нативной загрузки', hash: 'cbd1ef81fc23edc0' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-mcp-package.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

@@ -88,6 +88,7 @@ import { diagnoseFilterAst } from '../src/domain/filter-diagnostics.js';
 import { assertFilterAstInProfile } from '../src/domain/filter-profile-validation.js';
 import { buildThoughtIdSelect } from '../src/domain/query-service.js';
 import { GUIDE_TOPICS_BY_NAME, OPS_ACTIONS_BY_NAME } from '../src/mcp/tools/ops-catalog.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const REQUEST_ID = 'guard-filter-operators';
 
@@ -817,3 +818,29 @@ describe(
     });
   },
 );
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'fcc23a8a35f556a8';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'thoughts.query: операнды профиля мыслей документированы ровно по реестру', hash: '3176edc774163005' },
+  { name: 'activity.list: каждый операнд профиля «события» документирован ровно по реестру', hash: '8ea310b0de495c4e' },
+  { name: 'thoughts.query: операнды профиля «хроника» документированы ровно по реестру', hash: 'b0a621f03e021789' },
+  { name: 'attachments.search: операнды профиля «вложения» документированы ровно по реестру', hash: '0dc6b23678770b28' },
+  { name: 'thoughts.query: состояния рёбер документированы вне секции операндов (60db9614)', hash: '6626fec41bb8bce4' },
+  { name: 'thoughts.query: режимы `mode` документированы по словарю FILTER_AST_HIERARCHY_MODES (ad129d4c)', hash: '334a0d9447eb9524' },
+  { name: 'профиль «мысли»: реестр ⊆ клаузы исполнителя (все операнды и природы свойства)', hash: 'ccec603aa36edff0' },
+  { name: 'профиль «мысли»: исполнитель клауз не принимает операторов вне реестра операнда (03db4cb0)', hash: '0994bca7a3d043ba' },
+  { name: 'профили «хроника», «события», «вложения»: реестр ⊆ публичный исполнитель', hash: '797288d5085ff086' },
+  { name: 'датовые операнды несут «равно»/«не равно» (ошибка 03db4cb0, аналог e219112e)', hash: 'e2c51a2ffe1bc523' },
+  { name: 'движковые ключи AST исполняются и не краснеют в диагностике', hash: 'e0d781c9670b5ae5' },
+  { name: 'свойство по id, имени и имени обратной стороны — исполнимы (335b23cb)', hash: 'e5b7f95549d9c9b5' },
+  { name: 'неизвестный ключ отвергается и краснеет диагностикой', hash: '83b89eb06088e0ca' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-guide-filter-operators.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

@@ -27,6 +27,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { GUIDE_TOPICS_BY_NAME, OPS_ACTIONS } from '../src/mcp/tools/ops-catalog.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /** Ключи закрытой грамматики повтора (поля интервалов и перенос выходных). */
 const GRAMMAR_INTERVAL_KEYS = [
@@ -106,3 +107,18 @@ describe('guard: гайд reminders/tasks совпадает с граммати
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'de6a8ff9bcaa32cb';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'тема reminders знает интервалы грамматики и ПРОПУСК краёв серии', hash: '1a7a872ac639bded' },
+  { name: 'params tasks.*/reminders.* покрывают поля своих контрактов', hash: '7c8786d80c763a02' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-guide-reminders-contracts.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

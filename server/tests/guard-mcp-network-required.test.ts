@@ -37,6 +37,7 @@ import {
   connectMcpClient,
   nativeAvailable,
 } from './mcp-helpers.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /** Минимальный срез JSON Schema инструмента, который нам нужен. */
 interface JsonSchema {
@@ -190,3 +191,17 @@ describe('guard: MCP — обязательность сети видна в с�
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'e7dbbd2b1bcbac2c';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'у инструментов с обязательной сетью требование выражено required или описанием (XOR)', hash: 'ccc8b7aa7a787bbd' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-mcp-network-required.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

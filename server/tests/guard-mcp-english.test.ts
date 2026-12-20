@@ -23,6 +23,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import ts from 'typescript';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MCP_ROOT = path.join(REPO_ROOT, 'server', 'src', 'mcp');
@@ -206,3 +207,22 @@ describe('guard: поверхность MCP — английская (daab6ac4, 
     assert.match(violations[0]!.text, /Заметка/);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'd8b70efd2f3a0f10';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'в server/src/mcp, контрактах и общих типах MCP нет кириллицы в строках', hash: 'c9ffcb519aad1013' },
+  { name: 'мутационная проверка: русское описание инструмента краснит сторож', hash: '938f5faf0bd8028a' },
+  { name: 'мутационная проверка: русский фрагмент шаблонной строки тоже ловится', hash: '9ca4fcb217a92bd9' },
+  { name: 'пример данных: русские имена в JSON-строке гайда разрешены (ADR §6)', hash: '049f80e73248aae0' },
+  { name: 'пример данных не открывает лазейку прозе, начинающейся с кавычки', hash: '2155203deae66994' },
+  { name: 'пример данных не открывает лазейку прозе с парой «ключ»:', hash: '0bd05981635fc12d' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-mcp-english.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

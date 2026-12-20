@@ -52,6 +52,7 @@ import { MCP_TOOL_ANNOTATIONS } from '@etn/shared';
 
 import { contractsByName } from '../src/contracts.js';
 import { OPS_ACTIONS_BY_TOOL } from '../src/mcp/tools/ops-catalog.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const TESTS_DIR = path.dirname(fileURLToPath(import.meta.url));
 
@@ -469,3 +470,20 @@ describe('guard: каждое значение вида MCP-инструмент
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'ddc331698e1dbce4';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'охват: каждое поле-вид MCP-контракта заявлено в реестре', hash: '20e41accb00c78ae' },
+  { name: 'классификация: вид чтения — только на readOnlyHint-инструменте, вид записи на нём — с причиной', hash: '342644847e4e605f' },
+  { name: 'каждое значение вида покрыто тестом исполнения или исключением', hash: 'faa3492f1ee7fb40' },
+  { name: 'заявленные тесты исполнения существуют и названы точно', hash: '1fab90c8138d260f' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-mcp-view-coverage.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);
