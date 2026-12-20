@@ -863,7 +863,7 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   {
     name: 'линии включения: assertNonEmptyLines проверяет все линии',
     pattern:
-      /function assertNonEmptyLines\(\): void \{[\s\S]*?SCAN_ROOTS\.length > 0[\s\S]*?MESSAGE_PROPERTIES\.size > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_REQUIRED\.length > 0[\s\S]*?\n\}/,
+      /function assertNonEmptyLines\(\): void \{[\s\S]*?SCAN_ROOTS\.length > 0[\s\S]*?assert\.deepEqual\(\s*scanRootsViolations\(SCAN_ROOTS\),\s*\[\],\s*'корни сканирования разошлись с каноном',?\s*\);[\s\S]*?REQUIRED_SCAN_ROOTS\.length > 0[\s\S]*?MESSAGE_PROPERTIES\.size > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_REQUIRED\.length > 0[\s\S]*?assert\.deepEqual\(\s*caseLineViolations\(\s*'GUARD_POSITIVE_REQUIRED',\s*GUARD_POSITIVE_REQUIRED,\s*GUARD_POSITIVE_CHECKS,?\s*\),\s*\[\],\s*'состав позитивов сторожа разошёлся с каноном',?\s*\);[\s\S]*?\n\}/,
     reason: 'проверка непустоты линий включения ослаблена или снята',
   },
   {
@@ -1052,7 +1052,7 @@ describe('guard: сообщения серверных поверхностей 
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = 'f15c4a987f24132c';
+const SELF_SOURCE_SKELETON_HASH = 'a8913555d3d91f68';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'd5a971ffc3fa7cf3' },
