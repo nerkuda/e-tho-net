@@ -372,6 +372,29 @@ describe('095cbb6b: локальные пути физического удал�
     assert.equal(store.state.editorTarget, null, 'цель редактора сброшена');
   });
 
+  it('095cbb6b: панель использования мысли при цели вне активной мысли «Структур» сбрасывает цель', async () => {
+    const { store, mock } = await setup('thought');
+    // «Структуры» на этой мысли не активны: legacy-путь очистки активной мысли
+    // молчит, сброс обязан дать `dropDeletedEditorTarget` из `onThoughtDeleted`.
+    store.update({ structuresActiveThoughtId: null, structuresActiveThought: null } as any);
+    mock.api.thoughts.get = async () => makeThought({ marked_for_deletion: true });
+    const L = await labels();
+    const { createUsagePanel } = await import('../src/renderer/screens/usage-panel.js');
+    const host = new ShimEl('div');
+    const resizer = new ShimEl('div');
+    const panel = createUsagePanel({ host: host as unknown as HTMLElement, resizer: resizer as unknown as HTMLElement, mode: 'screen' });
+    panel.open({ kind: 'thought', id: TARGET, title: 'Target' });
+    await tick(80);
+    const purgeBtn = host.findAll((n) => n.dataset?.usageAction === 'purge')[0];
+    assert.ok(purgeBtn !== undefined, 'кнопка удаления на панели построена');
+    purgeBtn.fire('click', {});
+    await tick(80);
+    button(topDialog(), L.deleteForever).fire('click', {});
+    await tick(120);
+    assert.ok(mock.calls.includes('thoughts.remove'), 'физическое удаление мысли выполнено');
+    assert.equal(store.state.editorTarget, null, 'цель редактора сброшена (onThoughtDeleted)');
+  });
+
   it('удаление связи из корзины (purgeTrashedLink) сбрасывает цель и выделение; заблокированная — нет', async () => {
     const { store, mock } = await setup('link');
     const { purgeTrashedLink } = await import('../src/renderer/trash.js');
