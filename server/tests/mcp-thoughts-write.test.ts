@@ -158,6 +158,45 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
     }
   });
 
+  it('ответ не проецирует внутренний канал thought_snapshots (d2b7bde8)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const result = await handle.client.callTool({
+          name: 'etn.thoughts.write',
+          arguments: {
+            network_id: ctx.networkId,
+            thoughts: [
+              { ref: 'snap', thought: { title: 'Форма ответа d2b7bde8' } },
+            ],
+          },
+        });
+        assert.equal(result.isError, undefined, toolText(result));
+        const data = toolJson<Record<string, unknown>>(result);
+        assert.deepEqual(
+          Object.keys(data).sort(),
+          ['items', 'layer', 'request_id', 'warnings'],
+          'ответ etn.thoughts.write несёт только публичные ключи',
+        );
+        assert.equal(
+          Object.prototype.hasOwnProperty.call(data, 'thought_snapshots'),
+          false,
+          'внутренний канал thought_snapshots не проецируется в MCP-ответ',
+        );
+        assert.equal(
+          toolText(result).includes('thought_snapshots'),
+          false,
+          'сериализованный ответ не содержит thought_snapshots',
+        );
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
   it('resolves property refs regardless of declaration order (target earlier or later)', async () => {
     // Фаза 2 создаёт все мысли батча, значения свойств-связей резолвятся в
     // фазе 2.5 — поэтому и «target объявлен позже», и «target объявлен раньше»

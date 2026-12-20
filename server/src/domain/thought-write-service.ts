@@ -720,15 +720,20 @@ export function writeThoughts(
       );
       linkRemovals.push(...written.link_removals);
       // Отложенная запись свойств этого элемента тоже трогает штампы
-      // владельца: если мысль с тех пор не меняла версию, обновляем снимок
-      // шага штампами после записи (0.17.3, ошибка d2b7bde8). Если версия
-      // ушла вперёд (следующий элемент обновил ту же мысль), снимок своего
-      // шага не подменяем итоговой строкой.
-      const stepSnapshot = thoughtSnapshots[index];
-      if (stepSnapshot !== undefined) {
-        const fresh = getThought(ndb, itemResult.id);
-        if (fresh !== null && fresh.version === stepSnapshot.version) {
-          thoughtSnapshots[index] = fresh;
+      // владельца (`touchOwner` не меняет версию). Если версия уже ушла
+      // вперёд, штамп фазы 2.5 принадлежит последнему элементу пакета,
+      // обновившему эту мысль: обновляем снимок последнего элемента этого id
+      // с совпавшей версией, чтобы событие его шага несло итоговый штамп
+      // (0.17.3, ошибка d2b7bde8). Более ранние снимки остаются штампами
+      // своих версий.
+      const fresh = getThought(ndb, itemResult.id);
+      if (fresh !== null) {
+        for (let candidate = thoughtSnapshots.length - 1; candidate >= 0; candidate -= 1) {
+          const snapshot = thoughtSnapshots[candidate];
+          if (snapshot === undefined || snapshot.id !== itemResult.id) continue;
+          if (snapshot.version !== fresh.version) continue;
+          thoughtSnapshots[candidate] = fresh;
+          break;
         }
       }
       // Сырые значения отложенной записи — тоже в канал событий свойства

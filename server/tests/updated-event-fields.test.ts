@@ -21,7 +21,7 @@
  * (`thought_snapshots` из `writeThoughts`), а не итоговую строку после пакета;
  * применение событий к кэшу по правилу клиента сходится с БД, относительный
  * порядок событий разных сущностей сохранён. Выжившие мутации проверки круга 1
- * описаны как осознанные границы:
+ * по ошибке ac768a1f описаны как осознанные границы:
  *   * A13 — `comment.updated` в `eventEntityVersionKey`/сортировке: в одном
  *     пакете события одного комментария эмитятся строго в порядке элементов
  *     (`comment.created` v1 → `comment.updated` v2 → …), версия растёт на
@@ -32,6 +32,18 @@
  *     снимок ДО снятия; `version_after` читается только у `trashed`
  *     (`link.updated`) — значение для `deleted` информационное (см.
  *     `LinkRemoval` в `link-target-removal.ts`).
+ * Границы круга 1 по ошибке d2b7bde8 (мутации D06/D10):
+ *   * D06 — защитная нормализация `version: item.version` в сборке
+ *     `stepThought` (`server/src/domain/write-ops.ts`): у снимка шага версия
+ *     уже равна версии элемента, поэтому снятие строки не меняет события при
+ *     наличии канала `thought_snapshots`; нормализация нужна только
+ *     fallback-ветке без канала;
+ *   * D10 — сверка версии в фазе 2.5 (`thought-write-service.ts`): в круге 1
+ *     без неё отложенная запись свойств более раннего элемента подменила бы
+ *     снимок его шага итоговой строкой следующего элемента, но сценарий не
+ *     был покрыт тестом; граница закрыта тестом комбинации P5/P6 и правкой
+ *     круга 1 доработки — снимок последнего элемента этого id с совпавшей
+ *     версией получает штамп `touchOwner` фазы 2.5 (событие последнего шага).
  *
  * Skipped when the `better-sqlite3` native binding is unavailable.
  */
@@ -304,12 +316,15 @@ function withFakeClock<T>(fn: () => T): T {
  * обновление — поверхностное слияние `changes` и полей авторства; версия
  * записи кэша — из события (дедуп B1 по версии).
  */
-function applyThoughtEventsToCache(events: readonly AnyWriteEvent[]): {
+function applyThoughtEventsToCache(
+  events: readonly AnyWriteEvent[],
+  initial?: Thought,
+): {
   entity: Thought | undefined;
   version: number;
 } {
-  let entity: Thought | undefined;
-  let version = 0;
+  let entity: Thought | undefined = initial === undefined ? undefined : { ...initial };
+  let version = initial?.version ?? 0;
   for (const event of events) {
     if (event.type === 'thought.created') {
       const thought = (event.data as { thought: Thought }).thought;
@@ -1354,6 +1369,115 @@ describe(
         assert.equal(deferredData.version, 3);
         assert.deepEqual(deferredData.changes, { title: 'Мысль d2b7bde8: свойство (отложенная)' });
         assertUpdatedEvent(deferredData, deferredDto, 'мысль + свойство (фаза 2.5)');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('composeThoughtsWrite (d2b7bde8): отложенное свойство элемента + другой элемент обновляет ту же мысль — штамп фазы 2.5 в событии последнего шага (P5, P6)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const scalar = createNetworkProperty(
+          ndb,
+          { name: 'rel-d2-deferred-chain', value_type: 'text' },
+          USER,
+        );
+
+        // P5: элемент 0 создаёт мысль с отложенным свойством (значение —
+        // объявленный ref батча), элемент 1 обновляет ту же мысль
+        // (on_duplicate: 'update'); touchOwner фазы 2.5 идёт после элемента 1
+        // и обязан попасть в снимок последнего шага (v2).
+        const P5_T0 = 'Мысль d2b7bde8 P5: черновик';
+        const P5_T1 = 'Мысль d2b7bde8 P5: итог';
+        const P5_S = 'синоним P5 d2b7bde8';
+        const p5 = withFakeClock(() =>
+          composeBatch(ndb, [
+            {
+              ref: 'p5-a',
+              thought: { title: P5_T0, synonyms: [P5_T1] },
+              properties: { [scalar.name]: 'p5-b' },
+            },
+            {
+              ref: 'p5-b',
+              thought: { title: P5_T1, synonyms: [P5_S] },
+              on_duplicate: 'update',
+            },
+          ]),
+        );
+        assertEventVersionsAscending(p5.events, 'P5: отложенное свойство + обновление');
+        const p5ThoughtEvents = p5.events.filter(
+          (event) => event.type === 'thought.created' || event.type === 'thought.updated',
+        );
+        assert.deepEqual(
+          p5ThoughtEvents.map((event) =>
+            event.type === 'thought.created'
+              ? (event.data as { thought: Thought }).thought.version
+              : (event.data as { version: number }).version,
+          ),
+          [1, 2],
+        );
+        const p5Created = (p5ThoughtEvents[0]!.data as { thought: Thought }).thought;
+        const p5Update = p5ThoughtEvents[1]!.data as unknown as Record<string, unknown>;
+        const p5Dto = getThought(ndb, p5Created.id)!;
+        assert.equal(p5Dto.version, 2);
+        assert.equal(p5Update.version, 2);
+        assert.deepEqual(p5Update.changes, { title: P5_T1, synonyms: [P5_S] });
+        assertUpdatedEvent(p5Update, p5Dto, 'мысль d2b7bde8: P5');
+        assert.ok(
+          (p5Created.updated_at_ms as number) < (p5Update.updated_at_ms as number),
+          'P5: штамп создания раньше штампа touchOwner фазы 2.5',
+        );
+        const p5Cache = applyThoughtEventsToCache(p5.events);
+        assert.ok(p5Cache.entity !== undefined);
+        assert.equal(p5Cache.version, p5Dto.version);
+        assert.equal(p5Cache.entity.updated_at, p5Dto.updated_at);
+        assert.equal(p5Cache.entity.updated_at_ms, p5Dto.updated_at_ms);
+        assert.equal(p5Cache.entity.updated_by, p5Dto.updated_by);
+
+        // P6: существующая мысль дважды обновляется в одном пакете, у первого
+        // элемента отложенное свойство; touchOwner фазы 2.5 обязан попасть в
+        // снимок последнего шага (v3), а не остаться только в итоговой строке.
+        const base = createThought(ndb, { title: 'Мысль d2b7bde8 P6: старт' }, USER);
+        const P6_T1 = 'Мысль d2b7bde8 P6: шаг 1';
+        const P6_T2 = 'Мысль d2b7bde8 P6: шаг 2';
+        const p6 = withFakeClock(() =>
+          composeBatch(ndb, [
+            {
+              thought_id: base.id,
+              title: P6_T1,
+              properties: { [scalar.name]: 'p6-ref' },
+            },
+            { thought_id: base.id, ref: 'p6-ref', title: P6_T2 },
+          ]),
+        );
+        assertEventVersionsAscending(p6.events, 'P6: отложенное свойство + два обновления');
+        const p6Events = p6.events.filter((event) => event.type === 'thought.updated');
+        assert.deepEqual(
+          p6Events.map((event) => (event.data as { version: number }).version),
+          [2, 3],
+        );
+        const p6Updates = p6Events.map((event) => event.data as unknown as Record<string, unknown>);
+        const p6Dto = getThought(ndb, base.id)!;
+        assert.equal(p6Dto.version, 3);
+        assert.equal(p6Dto.title, P6_T2);
+        assert.deepEqual(p6Updates[0]!.changes, { title: P6_T1 });
+        assert.deepEqual(p6Updates[1]!.changes, { title: P6_T2 });
+        assertUpdatedEvent(p6Updates[1]!, p6Dto, 'мысль d2b7bde8: P6 v3');
+        assert.ok(
+          (p6Updates[0]!.updated_at_ms as number) < (p6Updates[1]!.updated_at_ms as number),
+          'P6: штампы шагов строго возрастают',
+        );
+        assert.ok(
+          (p6Updates[0]!.updated_at_ms as number) < p6Dto.updated_at_ms!,
+          'P6: штамп v2 не подменён итоговой строкой',
+        );
+        const p6Cache = applyThoughtEventsToCache(p6.events, base);
+        assert.ok(p6Cache.entity !== undefined);
+        assert.equal(p6Cache.version, p6Dto.version);
+        assert.equal(p6Cache.entity.title, p6Dto.title);
+        assert.equal(p6Cache.entity.updated_at, p6Dto.updated_at);
+        assert.equal(p6Cache.entity.updated_at_ms, p6Dto.updated_at_ms);
+        assert.equal(p6Cache.entity.updated_by, p6Dto.updated_by);
       } finally {
         ndb.close();
       }
