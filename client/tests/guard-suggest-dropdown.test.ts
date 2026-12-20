@@ -35,6 +35,7 @@ import {
   collectViolations,
   DEFAULT_GUARD_EXTENSIONS,
   type GuardRule,
+  selfSourceAnchorSuite,
 } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(
@@ -143,3 +144,19 @@ describe('guard: выпадашка подсказок существует в �
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '1eb2c1e47a7e48af';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'своя выпадашка и своя навигация ↑/↓ не пишутся вне общей', hash: '7400c85855a71c8b' },
+  { name: 'список кандидатов рисует общая выпадашка — прежних классов нет', hash: 'cd980bbf3c7c98a2' },
+  { name: 'каждое правило краснеет на умышленно добавленном нарушении', hash: 'a746e43e193f0d8d' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-suggest-dropdown.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

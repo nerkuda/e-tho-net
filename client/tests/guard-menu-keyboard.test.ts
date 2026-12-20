@@ -23,6 +23,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 const MENU_REL = 'lib/menu.ts';
@@ -151,3 +152,20 @@ describe('сторож: меню клавиатурное по умолчани�
     assert.match(source, /shift\(/, 'shift: меню сдвигается внутрь окна у боковых краёв');
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'f8074d6d5c61f0a4';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'опция `keyboard: true` упразднена — профиль включён по умолчанию', hash: '20b857aa6973b813' },
+  { name: '`keyboard: false` встречается только в белом списке с обоснованием', hash: '21a68ff1108026cd' },
+  { name: 'у пунктов меню нет самодельной клавиатурной навигации вне lib/menu.ts', hash: '61a210a2beedbacf' },
+  { name: 'фабрика: клавиатура по умолчанию и позиционирование через floating-ui', hash: '83235a7b5649dad4' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-menu-keyboard.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

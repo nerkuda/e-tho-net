@@ -30,7 +30,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { assertGuardClean, collectViolations, type GuardRule } from './guard-helpers.js';
+import { assertGuardClean, collectViolations, type GuardRule, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 
@@ -179,3 +179,21 @@ describe('guard: разделитель рендерера — единый ко
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '872b3531be3d919c';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'собственный pointer-drag и собственный элемент разделителя запрещены', hash: '76b841d6dc6780ac' },
+  { name: 'компонент ведёт весь жизненный цикл драга и создаёт гриф', hash: '2fa3acef81242593' },
+  { name: 'все шесть точек идут через компонент, а не через свой drag', hash: '22622d9a58d7ee77' },
+  { name: 'разделитель с `hidden` реально скрывается (ошибка a869edd7)', hash: 'e02ebe9b3be78e48' },
+  { name: 'оба правила краснеют на умышленном нарушении', hash: '97ca21e4730fb977' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-splitter.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

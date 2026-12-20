@@ -45,7 +45,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { stripSourceComments } from './guard-helpers.js';
+import { stripSourceComments, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 const KEYMAP_REL = 'lib/keymap.ts';
@@ -408,7 +408,7 @@ describe('сторож: keyup — тоже только через диспет�
     );
   });
 
-  it('в инвентаре нет устаревших записей', () => {
+  it('в инвентаре keyup нет устаревших записей', () => {
     const stale: string[] = [];
     for (const site of LEGACY_KEYUP_SITES) {
       const source = SOURCES.get(site.file);
@@ -641,3 +641,36 @@ describe('сторож: Ctrl+Tab и Alt+цифры — только записи
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '1f8ffd05b24b029b';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'диспетчер владеет по одному слушателю на пару «тип × фаза»', hash: '0ef244381433b85c' },
+  { name: 'счётчик фаз отличает capture-слушатель от bubble-слушателя', hash: '9b8c1134851ca1d2' },
+  { name: 'вне инвентаря нет ни одного локального слушателя keydown', hash: '8e04ed7b8e0480f5' },
+  { name: 'в инвентаре нет устаревших записей', hash: 'ab1453609b7e804c' },
+  { name: 'каждая запись инвентаря обоснована', hash: '70526c1b6690393a' },
+  { name: 'категория mechanism — только у временного capture-слушателя записи сочетания', hash: 'a2f25565f8dfbdb5' },
+  { name: 'поля с действиями реестра не держат литеральных жестов (задача cd8aac0d)', hash: '6f87835569d14d23' },
+  { name: 'app.ts не заводит собственный слушатель keydown', hash: '1fb99f299bdb5c58' },
+  { name: 'main.ts поднимает клавиатуру через initKeyboard', hash: '7128d09e9305a8af' },
+  { name: 'вне инвентаря нет ни одного локального слушателя keyup', hash: 'f36e465ecc9cadf7' },
+  { name: 'в инвентаре keyup нет устаревших записей', hash: 'd209a6f43f34de9c' },
+  { name: 'каждая запись инвентаря keyup обоснована', hash: '36c68b59a47aa14a' },
+  { name: 'счётчик keyup видит установку слушателя и не считает keydown', hash: '9d67ee2da5b4f256' },
+  { name: 'каждый всплывающий слой регистрирует Escape через keymap.pushKeyOverlay', hash: '5299a9550ef1efbe' },
+  { name: 'диалог — слой реестра: закрывается через handleEscape, а не решает приоритет сам', hash: '321ad87901b51e71' },
+  { name: 'модули не назначают onkeydown в обход диспетчера', hash: '6047cc2dbd33e3df' },
+  { name: 'второго реестра слоёв/приоритетов Escape в клиенте нет', hash: '71e2dfa30dc54149' },
+  { name: 'литерал сочетания живёт только в записях реестра', hash: '7525aaaa0131acf8' },
+  { name: 'действия вкладок объявлены и привязаны в реестре и контексте', hash: '4a355144a85e1c82' },
+  { name: 'детекторы краснеют на ручном перехвате сочетания и на втором объявлении действия', hash: '6247accc316dbff1' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-keymap-single-point.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

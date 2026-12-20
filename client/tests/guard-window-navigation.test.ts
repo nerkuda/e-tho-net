@@ -25,6 +25,7 @@ import { describe, it } from 'node:test';
 
 import { decideNavigation, EXTERNAL_SCHEMES } from '../src/main/navigation-policy.js';
 import { externalLinkInternals } from '../src/renderer/editor/external-link.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = resolve(import.meta.dirname, '..');
 
@@ -194,3 +195,24 @@ describe('политика навигации окна: своё приложе�
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '3ef1cb591e9e838a';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'страница самого приложения — разрешена (файл prod и origin dev)', hash: '9fd399e80de3a6c6' },
+  { name: 'protocol-relative, относительный и ошибка навигации — отказ БЕЗ внешнего открытия', hash: '1f8c809b9506d871' },
+  { name: 'схемы вне http(s)/mailto НИКОГДА не уходят в системный браузер', hash: 'a039851915fe16de' },
+  { name: 'внешние http(s)/mailto — окно НЕ навигируется, адрес идёт в браузер', hash: '83ab990055436b31' },
+  { name: 'мусор и враждебные адреса — отказ (fail-closed)', hash: '089bfb7e1c50de5d' },
+  { name: 'главный процесс ОБЯЗАН держать гейт will-navigate с этой политикой', hash: 'e9ed394d21039942' },
+  { name: 'набор внешних схем ОДИН на оба гейта: политика и setWindowOpenHandler', hash: '190ae95eafe93f62' },
+  { name: 'КОПИЯ набора в рендерере не расходится с EXTERNAL_SCHEMES — ни в одну сторону', hash: '33751943710662ad' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-window-navigation.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

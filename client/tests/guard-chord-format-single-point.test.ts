@@ -24,6 +24,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(import.meta.dirname, '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -155,3 +156,22 @@ describe('guard: отображение сочетания — одна точк
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '5a72ff94d625d0e9';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'вне lib/chord-label.ts и разбора нет новой склейки сочетания', hash: '6d570395980277e5' },
+  { name: 'список известных мест не больше фактического (сокращается, а не растёт)', hash: '167e509deebffc83' },
+  { name: 'детектор видит шаблонную склейку и второе определение formatChord', hash: 'c0f2fe2dd503fadb' },
+  { name: 'возврат второго форматтера в редактор краснит (долг 6f4c3220 закрыт)', hash: 'ac06180b8c5f47aa' },
+  { name: 'детектор краснит новый файл вне списка', hash: 'b847a631201ba681' },
+  { name: 'разбор и точка отображения из периметра исключены', hash: '759d157526a178b0' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-chord-format-single-point.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

@@ -28,7 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { listSourceFiles, stripSourceComments } from './guard-helpers.js';
+import { listSourceFiles, stripSourceComments, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 
@@ -185,3 +185,22 @@ describe('guard-nav-caret: курсорная рамка и aria-activedescendan
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '222a202f5293a982';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'экран не регистрирует свой контейнер каретки', hash: 'ad5d030812651b4e' },
+  { name: 'каждая названная поверхность действительно объявляет контейнер', hash: '0778a53efc31c173' },
+  { name: 'детектор краснеет на контейнере в экранном модуле', hash: 'f5ed55d6a9c45e3a' },
+  { name: 'свою курсорную рамку рисуют только карта и дерево «Структур»', hash: 'e99f8702f1d80d5d' },
+  { name: 'экраны и канва не выставляют aria-activedescendant сами', hash: '9cacccc70bbbfb2f' },
+  { name: 'детекторы краснеют на второй каретке экрана', hash: '13b52ea445f705b2' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-nav-caret.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);
