@@ -36,7 +36,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean, collectViolations, type GuardRule } from './guard-helpers.js';
+import { assertGuardClean, collectViolations, type GuardRule, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -178,3 +178,21 @@ describe('guard: осмысленные пустые состояния (d7b7c36
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '17037cc37b494179';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'нет литеральных заглушек «Загрузка…»/«Пусто» и литерального текста состояния', hash: '6d6bdd292098aefe' },
+  { name: 'списочные фасады рисуют пустое состояние общим компонентом и умеют подсказку', hash: '296f11fa65042236' },
+  { name: 'таблица умеет менять пустое состояние (текст зависит от фильтра)', hash: '6fd3b33905e6037c' },
+  { name: 'общий компонент состояний и его реэкспорт на месте', hash: '2ec7139a7367c342' },
+  { name: 'правило «нет литеральных заглушек» краснеет на умышленном нарушении', hash: '0c105c072a7d201d' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-ui-empty-state.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

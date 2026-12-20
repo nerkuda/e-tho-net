@@ -49,7 +49,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 
-import { assertGuardClean, listSourceFiles, type GuardRule } from './guard-helpers.js';
+import { assertGuardClean, listSourceFiles, type GuardRule, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -301,3 +301,21 @@ describe('guard: слой-панель вне lib/ui — закрытый спи
     assert.deepEqual(layerViolations('styles/new-screen.css', '.foo { position: relative; }'), []);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '0606fb1ae5713126';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'панель и её механика — только через компонент lib/ui/popover', hash: 'd1f8a1a04529429c' },
+  { name: 'поле комментария проводит «клик вне» через компонент, а не своим слушателем', hash: 'af044e1b9acad2a0' },
+  { name: 'новый самодельный слой-подсказка или fixed-слой вне lib/ui запрещён', hash: 'dace4700985c8010' },
+  { name: 'закрытые списки не имеют мёртвых записей', hash: 'fcab893defd1a413' },
+  { name: 'правила краснеют на умышленном нарушении', hash: 'b8300f7ff54e7720' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-ui-popover.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

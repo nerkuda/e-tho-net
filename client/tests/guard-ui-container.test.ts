@@ -26,7 +26,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean, collectViolations, type GuardRule } from './guard-helpers.js';
+import { assertGuardClean, collectViolations, type GuardRule, selfSourceAnchorSuite } from './guard-helpers.js';
 import { readRendererCss } from './renderer-css.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -172,3 +172,20 @@ describe('guard: контейнерная адаптивность lib/ui (ca9f5
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '0d4200e84d2f5ab7';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'жёстких ширин литералом и ширинных @media в lib/ui нет', hash: '9fc8ea7d3b78cd28' },
+  { name: 'ключевые компоненты объявляют контейнер и имеют контейнерный запрос', hash: 'f825f59def371d9f' },
+  { name: 'обёртка таблицы даёт горизонтальную прокрутку (не распирается содержимым)', hash: '7143fed92ac82cb7' },
+  { name: 'правило о жёсткой ширине краснеет на умышленном нарушении', hash: '565d240043734eb6' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-ui-container.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

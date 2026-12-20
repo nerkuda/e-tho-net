@@ -28,7 +28,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean, listSourceFiles } from './guard-helpers.js';
+import { assertGuardClean, listSourceFiles, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -192,3 +192,19 @@ describe('guard: словарь кнопок lib/ui', () => {
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '5f128a482dacd88b';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'старых классов кнопок (`btn*`, `dialog-btn*`, `icon-btn`, `sfb-btn`, `tb-btn`) нет в разметке', hash: 'baea71d8d722cd4d' },
+  { name: 'классы словаря (`ui-btn*`) объявляются только в lib/ui/button.ts', hash: 'f4d9e939b388c048' },
+  { name: 'кнопки-действия создаются через словарь, а не напрямую', hash: 'b14f66db143d3d7e' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-ui-buttons.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

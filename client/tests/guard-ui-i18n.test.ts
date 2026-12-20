@@ -74,7 +74,7 @@ import { fileURLToPath } from 'node:url';
 
 import ts from 'typescript';
 
-import { assertGuardClean, listSourceFiles } from './guard-helpers.js';
+import { assertGuardClean, listSourceFiles, selfSourceAnchorSuite } from './guard-helpers.js';
 import { ru, ruPlurals } from '../src/renderer/lib/locales/ru.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -1100,3 +1100,31 @@ describe('guard: локализация renderer', () => {
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '475b5f2c18034b39';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'в renderer нет русских строковых литералов вне словаря', hash: '82d05f8db757f21e' },
+  { name: 'в renderer нет многострочных литералов с кириллицей вне словаря', hash: 'ca08e66d80b3ad1b' },
+  { name: 'каждый ключ из t(…) есть в словаре ru', hash: '95981b8cf2a89e38' },
+  { name: 'каждый ключ из tp(…) есть в каталоге форм ruPlurals', hash: '99b9acffdac16b43' },
+  { name: 'сбор ключей видит многострочные вызовы t()/tp()', hash: '04200857ef83002f' },
+  { name: 'сбор ключей видит алиасы, namespace и реэкспорт словаря', hash: '30eec69e24ab5cc7' },
+  { name: 'каждый ключ словаря ru имеет непустой русский текст', hash: '08f475c95e198698' },
+  { name: 'исключение для имён собственных не глохнет: ключи живые и действительно латинские', hash: '9a2619567350cd52' },
+  { name: 'исключение подписей клавиш не глотает переведённые ключи', hash: '22be7ab26ca4a809' },
+  { name: 'детектор модульных t()/tp() различает импорт и ленивое вычисление', hash: '14420bccc4c52c14' },
+  { name: 'детектор производных модульных обёрток видит цепочку своего файла', hash: 'adfbdcbc846de00c' },
+  { name: 'маркеры i18n обязаны нести обоснование', hash: '94039fd5de6babc1' },
+  { name: 'в renderer нет t()/tp() на верхнем уровне модуля — текст вычисляется лениво', hash: 'daeed842f2e4cf79' },
+  { name: 'в renderer нет модульных вызовов производных обёрток текста', hash: 'd787a3a08dafe934' },
+  { name: 'маркеры исключений i18n имеют обоснование', hash: 'b9bead2cd8791add' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-ui-i18n.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

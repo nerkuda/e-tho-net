@@ -28,6 +28,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { assembledStylesFile } from './renderer-css.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -200,3 +201,21 @@ describe('guard: состояния контролов lib/ui', () => {
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'c39a764d8ba2e8be';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'у каждого интерактивного контрола объявлен полный набор состояний', hash: 'f5fff9395528ce69' },
+  { name: 'правило :focus не снимает обводку без видимой замены', hash: '1dd5467c775ff867' },
+  { name: 'микроанимации идут через --transition-hover и гасятся при reduce-motion', hash: '5e89ed1307bb1a1c' },
+  { name: 'приглушение недоступных контролов — через --state-disabled-opacity', hash: '24306c7deebd969f' },
+  { name: 'состояния строк таблицы заданы токенами Vaadin Grid', hash: '65b4010d3160877a' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-ui-states.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

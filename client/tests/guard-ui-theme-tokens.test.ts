@@ -41,7 +41,7 @@ import { describe, it } from 'node:test';
 
 import { UI_THEME_NAMES } from '@etn/shared';
 
-import { listSourceFiles } from './guard-helpers.js';
+import { listSourceFiles, selfSourceAnchorSuite } from './guard-helpers.js';
 import { RENDERER_ROOT } from './renderer-css.js';
 import {
   THEMES_DIR,
@@ -911,3 +911,26 @@ describe('guard: токен-наборы тем интерфейса (aaeb6761)'
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '1600848dbd646a73';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'все темы версии заведены файлами и подключены импортом в register.ts', hash: '2d57c10e12a2b759' },
+  { name: 'сторож краснеет на теме из shared без файла CSS и импорта', hash: 'e6418025153141f9' },
+  { name: 'каждый файл темы задаёт полный набор токенов в обоих режимах', hash: 'f001f75fcb5928b9' },
+  { name: 'токены версии вне тем замкнуты: производитель в TS, потребитель в CSS, не в теме', hash: 'b782efe0094ba6b3' },
+  { name: 'файлы тем содержат только блоки значений своей темы (ни классов, ни правил)', hash: '17e1608fedf7be1a' },
+  { name: 'прямые цвета есть только в блоках тем, в styles/ их нет вовсе', hash: '32fc4f333a4f6e09' },
+  { name: 'пара --accent/--accent-fg читается во всех темах и режимах (WCAG ≥ 4.5:1)', hash: '2aa7ef1368bbb5bc' },
+  { name: 'рамки состояний на карте и в публикациях берут только токены темы', hash: 'faf560d0a198db76' },
+  { name: 'состояния различимы внутри темы: акцент, рамка выделения, курсор', hash: 'affa1da5fbf3481b' },
+  { name: 'сторож краснеет на неполном блоке, постороннем селекторе и цвете вне темы', hash: 'd2f2c4318dba6019' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-ui-theme-tokens.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

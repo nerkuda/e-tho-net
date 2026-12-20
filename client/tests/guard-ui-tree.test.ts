@@ -26,7 +26,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean, collectViolations, type GuardRule } from './guard-helpers.js';
+import { assertGuardClean, collectViolations, type GuardRule, selfSourceAnchorSuite } from './guard-helpers.js';
 import { assembledStylesFile } from './renderer-css.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -166,3 +166,21 @@ describe('guard: единое дерево списков lib/ui (d1c15a2d)', ()
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '543df37cc91d75cc';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'самодельных деревьев типов вне lib/ui нет', hash: '90a372cbb1702fc5' },
+  { name: 'правило про классы дерева краснеет на умышленной копии', hash: '632e04c1b9552563' },
+  { name: 'размеры строки дерева согласованы токеном --hit-area', hash: '03885a31788fdf49' },
+  { name: 'колонки дерева по умолчанию без переноса, каретка читаема', hash: '1702efbee6c87e6c' },
+  { name: 'строки дерева одной ширины: без min-width: min-content', hash: '142407c42e2c8088' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-ui-tree.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);
