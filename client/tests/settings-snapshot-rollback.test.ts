@@ -1897,9 +1897,24 @@ describe('настройки: кнопка «Сбросить» для угла 
     assert.equal(
       canvasColorBlock(none.backdrop).contains(angleResetButton(none.backdrop)),
       true,
-      'кнопка скрыта вместе с блоком цвета',
+      'кнопка скрыта вместе с блоком цвета (none)',
     );
     await closeDialogs(none.backdrop);
+
+    const image = await openDialog('appearance', {
+      canvasBackground: { status: 'ok', value: { variant: 'image', ...CANVAS_FALLBACK } },
+    });
+    assert.equal(
+      canvasColorBlock(image.backdrop).hidden,
+      true,
+      '«Фоновая картинка» — блок цвета скрыт',
+    );
+    assert.equal(
+      canvasColorBlock(image.backdrop).contains(angleResetButton(image.backdrop)),
+      true,
+      'кнопка скрыта вместе с блоком цвета (image)',
+    );
+    await closeDialogs(image.backdrop);
   });
 
   it('клик при 45°: ползунок 0, aria-valuetext «0°», превью и PUT с angle 0 и прежними цветами, «Отмена» возвращает снимок', async () => {
@@ -1983,7 +1998,7 @@ describe('настройки: кнопка «Сбросить» для угла 
   });
 
   it('доступность «Сбросить»: пересчёт в onInput/onChange ползунка, пересборка сменой языка, бездействие при 0°', async () => {
-    const { backdrop, calls } = await openDialog('appearance', {
+    const { backdrop, calls, store } = await openDialog('appearance', {
       canvasBackground: { status: 'ok', value: canvasColorAt(0) },
     });
     const slider = angleSlider(backdrop);
@@ -1991,12 +2006,25 @@ describe('настройки: кнопка «Сбросить» для угла 
     assert.equal(reset.disabled, true, '0° — кнопка disabled');
 
     // Программный click() по disabled-кнопке (DOM-шим не проверяет disabled):
-    // обработчик обязан выйти по проверке «угол уже 0°».
+    // обработчик обязан выйти по проверке «угол уже 0°» — даже если store уже
+    // несёт другой угол (внешний user-preference.updated обновляет store, а
+    // открытый раздел показывает прежние 0°). Без этой проверки commitCanvas
+    // увидит расхождение со store и запишет показанный 0°, затерев внешнее
+    // значение.
+    store.update({ canvasBackground: { status: 'ok', value: canvasColorAt(45) } });
     reset.click();
     await flush();
     assert.equal(calls.preferenceWrites.length, 0, 'при 0° кнопка ничего не пишет');
     assert.equal(slider.value, '0', 'ползунок не тронут');
     assert.equal(reset.disabled, true, 'кнопка осталась disabled');
+    assert.deepEqual(
+      store.state.canvasBackground,
+      { status: 'ok', value: canvasColorAt(45) },
+      'внешнее значение в store не затёрто',
+    );
+    // Возвращаем store к показанному разделом значению (0°) — дальнейшие
+    // шаги ползунка считают базой 0°.
+    store.update({ canvasBackground: { status: 'ok', value: canvasColorAt(0) } });
 
     // Программная установка значения + только `input`: доступность пересчитана.
     slider.value = '30';
