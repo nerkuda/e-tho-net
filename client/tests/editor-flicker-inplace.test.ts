@@ -25,6 +25,8 @@ import { ShimElement } from './dom-shim.js';
 
 const NET = 'n1';
 const FOCUS = 't1';
+/** Мысль-цель снимка `editorTarget` (открыта кликом по облачку/«Структурами»). */
+const TARGET = 't9';
 const TAB = 'main';
 
 class ShimCustomEvent {
@@ -146,6 +148,11 @@ function makeThought(overrides: Record<string, unknown> = {}): any {
     created_by: 'u1',
     ...overrides,
   };
+}
+
+/** Мысль-цель снимка `editorTarget` (ошибка 5e2ea541). */
+function makeTargetThought(overrides: Record<string, unknown> = {}): any {
+  return makeThought({ id: TARGET, title: 'TargetOld', ...overrides });
 }
 
 function makeType(id: string, overrides: Record<string, unknown> = {}): any {
@@ -441,8 +448,15 @@ interface Mounted {
   editorInternals: any;
 }
 
-async function mountEditorHarness(activeTab: string, textValue: unknown = 'baseline'): Promise<Mounted> {
+async function mountEditorHarness(
+  activeTab: string,
+  textValue: unknown = 'baseline',
+  targetThought: any = null,
+): Promise<Mounted> {
   state = freshState(activeTab, textValue);
+  if (targetThought !== null) {
+    state.values = state.values.map((v) => ({ ...v, owner_id: targetThought.id }));
+  }
   shimDom();
   installEtn();
 
@@ -471,9 +485,12 @@ async function mountEditorHarness(activeTab: string, textValue: unknown = 'basel
     focus: makeFocus(state.currentThought),
     thoughtTypes: [makeType('root', { is_root: true }), makeType('ty1'), makeType('ty2')],
     selectedLinkId: null,
-    editorTarget: null,
-    structuresActiveThought: null,
-    structuresActiveThoughtId: null,
+    editorTarget:
+      targetThought === null
+        ? null
+        : { kind: 'thought', id: targetThought.id, thought: targetThought },
+    structuresActiveThought: targetThought,
+    structuresActiveThoughtId: targetThought === null ? null : targetThought.id,
     collapsedGroups: {},
     showInactive: true,
     editorPosition: 'right',
@@ -488,12 +505,12 @@ async function mountEditorHarness(activeTab: string, textValue: unknown = 'basel
   await flush(30);
   // `activeTabLoaded` — модульный флаг: сохранённое предпочтение читается один
   // раз за жизнь модуля (первый тест файла). Для последующих монтирований
-  // нужную вкладку открываем штатным путём.
-  if (activeTab === 'properties') {
-    editorInternals.activateTab('properties');
-    await flush(30);
-    await flush(30);
-  }
+  // нужную вкладку открываем штатным путём: активная вкладка — модульное
+  // состояние редактора и переживает монтирование (после «Свойств» «главная»
+  // осталась бы на «Свойствах», и `.md-field` не построен).
+  editorInternals.activateTab(activeTab as any);
+  await flush(30);
+  await flush(30);
 
   (globalThis as any).__etnTestModules = { router, effects, resync, store };
   return { host, scrollBox: host.children[1] as ShimElement, store, editorInternals };
@@ -935,6 +952,104 @@ describe('e75e66c8: обновление той же сущности не пе�
     assert.equal(input2.value, '');
     assert.equal(clear2.hidden, true, 'после очистки «✕» скрыта');
   });
+  it('внешнее thought.updated обновляет шапку цели-снимка editorTarget на месте', async () => {
+    const target = makeTargetThought();
+    const { scrollBox, store } = await mountEditorHarness('main', 'baseline', target);
+    const header0 = scrollBox.querySelector('.editor-fields');
+    const title0 = scrollBox.querySelector('.editor-title-input') as ShimElement;
+    const field0 = scrollBox.querySelector('.md-field');
+    assert.ok(header0 !== null && title0 !== null && field0 !== null, 'шапка цели построена');
+    assert.equal(title0.value, 'TargetOld', 'поле заголовка показывает снимок цели');
+
+    routeEvent('thought.updated', { id: TARGET, version: 2, changes: { title: 'TargetNew' } }, 20);
+    await flush(320);
+    await flush(60);
+
+    const header1 = scrollBox.querySelector('.editor-fields');
+    const title1 = scrollBox.querySelector('.editor-title-input') as ShimElement;
+    const field1 = scrollBox.querySelector('.md-field');
+    assert.equal(store.state.editorTarget?.thought?.title, 'TargetNew', 'снимок цели обновлён');
+    assert.equal(store.state.editorTarget?.thought?.version, 2, 'версия снимка цели продвинулась');
+    assert.equal(title1?.value, 'TargetNew', 'поле заголовка показывает внешнее название');
+    assert.equal(header1, header0, 'шапка .editor-fields не пересоздана');
+    assert.equal(title1, title0, 'поле заголовка — тот же узел');
+    assert.equal(field1, field0, 'поле комментария не пересоздано');
+  });
+
+  it('внешняя пометка корзины цели-снимка доходит до шапки (title-strike)', async () => {
+    const target = makeTargetThought();
+    const { scrollBox, store } = await mountEditorHarness('main', 'baseline', target);
+    const header0 = scrollBox.querySelector('.editor-fields');
+    const title0 = scrollBox.querySelector('.editor-title-input') as ShimElement;
+    assert.ok(header0 !== null && title0 !== null, 'шапка цели построена');
+
+    routeEvent(
+      'thought.updated',
+      { id: TARGET, version: 2, changes: { marked_for_deletion: true } },
+      21,
+    );
+    await flush(60);
+    await flush(60);
+
+    assert.equal(
+      store.state.editorTarget?.thought?.marked_for_deletion,
+      true,
+      'пометка корзины в снимке',
+    );
+    assert.equal(store.state.editorTarget?.thought?.version, 2, 'версия снимка продвинулась');
+    const title1 = scrollBox.querySelector('.editor-title-input') as ShimElement;
+    assert.equal(title1, title0, 'поле заголовка — тот же узел');
+    assert.ok(title1.className.split(/\s+/).includes('title-strike'), 'заголовок зачёркнут');
+  });
+
+  it('черновик заголовка цели-снимка не затирается внешним thought.updated', async () => {
+    const target = makeTargetThought();
+    const { scrollBox, store } = await mountEditorHarness('main', 'baseline', target);
+    const title0 = scrollBox.querySelector('.editor-title-input') as ShimElement;
+    assert.ok(title0 !== null, 'поле заголовка построено');
+    title0.focus();
+    title0.value = 'Draft target';
+    title0.emit('input', {});
+
+    routeEvent('thought.updated', { id: TARGET, version: 2, changes: { title: 'TargetNew' } }, 22);
+    await flush(60);
+    await flush(60);
+
+    const title1 = scrollBox.querySelector('.editor-title-input') as ShimElement;
+    assert.equal(title1, title0, 'поле заголовка — тот же узел');
+    assert.equal(title1.value, 'Draft target', 'черновик заголовка не затёрт');
+    assert.equal((globalThis as any).document.activeElement, title1, 'фокус остался в поле');
+    assert.equal(store.state.editorTarget?.thought?.version, 2, 'версия снимка цели продвинулась');
+  });
+
+  it('внешняя смена типа цели-снимка пересобирает шапку и типозависимые вкладки', async () => {
+    const target = makeTargetThought();
+    const { scrollBox, editorInternals, store } = await mountEditorHarness(
+      'properties',
+      'baseline',
+      target,
+    );
+    const header0 = scrollBox.querySelector('.editor-fields');
+    assert.ok(header0 !== null, 'шапка цели построена');
+    assert.ok(
+      scrollBox.querySelector('.properties-tab') !== null,
+      'вкладка «Свойства» построена при монтировании',
+    );
+    const buildsBefore = editorInternals.paneBuildCount('properties');
+
+    routeEvent('thought.updated', { id: TARGET, version: 2, changes: { type_id: 'ty2' } }, 23);
+    await flush(60);
+    await flush(60);
+
+    const header1 = scrollBox.querySelector('.editor-fields');
+    assert.equal(store.state.editorTarget?.thought?.type_id, 'ty2', 'тип снимка цели обновлён');
+    assert.notEqual(header1, header0, 'смена типа пересобирает шапку');
+    assert.equal(
+      editorInternals.paneBuildCount('properties'),
+      buildsBefore + 1,
+      'смена типа перечитывает типозависимую вкладку «Свойства»',
+    );
+  });
 });
 
 describe('e75e66c8: updateValueEditor — все апдейтеры и clear-кнопка', () => {
@@ -1289,6 +1404,53 @@ describe('e75e66c8: редактор связи — обновление на м
 
     const header1 = scrollBox.querySelector('.editor-fields') as ShimElement;
     assert.equal(store.state.editorTarget?.link?.type_id, 'lb', 'снимок связи в store обновлён');
+    assert.notEqual(header1, header0, 'смена типа связи пересобирает шапку');
+    const headerText = collectText(header1).join(' | ');
+    assert.ok(headerText.includes('lb / lb_back'), `шапка показывает новый тип: ${headerText}`);
+  });
+
+  it('внешнее link.updated (активность) обновляет шапку связи на месте', async () => {
+    const { scrollBox, store } = await mountLinkEditorHarness();
+    const header0 = scrollBox.querySelector('.editor-fields') as ShimElement;
+    const combo0 = scrollBox.querySelector('.entity-combo') as ShimElement;
+    const row0 = header0.querySelector('.ui-choice-row') as ShimElement;
+    const checkbox0 = firstByTag(row0, 'input') as ShimElement;
+    assert.ok(header0 !== null && combo0 !== null && checkbox0 !== null, 'шапка связи построена');
+    assert.equal((checkbox0 as any).checked, true, 'исходно связь актуальна');
+
+    routeEvent('link.updated', { id: 'l1', version: 2, changes: { active: false } }, 30);
+    await flush(60);
+    await flush(60);
+
+    assert.equal(
+      store.state.editorTarget?.link?.active,
+      false,
+      'снимок связи в store обновлён realtime-событием',
+    );
+    assert.equal(store.state.editorTarget?.link?.version, 2, 'версия снимка связи продвинулась');
+    const header1 = scrollBox.querySelector('.editor-fields') as ShimElement;
+    const combo1 = scrollBox.querySelector('.entity-combo') as ShimElement;
+    const checkbox1 = firstByTag(
+      header1.querySelector('.ui-choice-row') as ShimElement,
+      'input',
+    ) as ShimElement;
+    assert.equal(header1, header0, 'шапка .editor-fields не пересоздана');
+    assert.equal(combo1, combo0, 'поле типа связи — тот же узел');
+    assert.equal(checkbox1, checkbox0, 'флажок «актуально» — тот же узел');
+    assert.equal((checkbox1 as any).checked, false, 'флажок показывает внешнее значение');
+  });
+
+  it('внешняя смена типа связи через link.updated пересобирает шапку и показывает новый тип', async () => {
+    const { scrollBox, store } = await mountLinkEditorHarness();
+    const header0 = scrollBox.querySelector('.editor-fields') as ShimElement;
+
+    routeEvent('link.updated', { id: 'l1', version: 2, changes: { type_id: 'lb' } }, 31);
+    await flush(60);
+    await flush(60);
+
+    assert.equal(store.state.editorTarget?.link?.type_id, 'lb', 'тип связи в снимке store обновлён');
+    assert.equal(store.state.editorTarget?.link?.version, 2, 'версия снимка связи продвинулась');
+    const header1 = scrollBox.querySelector('.editor-fields') as ShimElement;
     assert.notEqual(header1, header0, 'смена типа связи пересобирает шапку');
     const headerText = collectText(header1).join(' | ');
     assert.ok(headerText.includes('lb / lb_back'), `шапка показывает новый тип: ${headerText}`);
