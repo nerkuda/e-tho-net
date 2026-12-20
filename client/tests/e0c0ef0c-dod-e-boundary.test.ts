@@ -51,15 +51,44 @@
  * трёх ключей согласованная правка массива и эталона тоже краснит, а для
  * остальных 38 ключей согласованная правка массива и эталона — записанная
  * граница (зелёная).
+ *
+ * Якорь самопроверки всего файла: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations`
+ * держат полный текст каждого верхнеуровневого `it(...)`, `SELF_SOURCE_SKELETON_HASH` +
+ * `selfSourceSkeletonViolations` — весь остальной код, фикстуры и чтения источников;
+ * пара взаимных якорных `it` ловит снятие каждого из них, identity `SELF_FILE` и
+ * `fs.statSync`-сверка — подмену собственного файла копией-фикстурой.
+ * Границы самопроверки (точный список; пересчёт — `npm run guard:anchors -- <пакет>`,
+ * проверка без записи — `npm run guard:anchors:check -- <пакет>`; свежесть якорей
+ * стережёт `guard-anchors-fresh.test.ts`):
+ *  1. Удаление якорного блока целиком (`self-source-anchors:start`…`end`) или обоих
+ *     якорных `it` при целых константах — зелёный.
+ *  2. Правка теста с полным пересчётом обоих хешей штатным генератором (включая
+ *     подмену источника/чтения с пересчётом) — открытая граница, вынесена заказчику
+ *     (решение по стандарту `f36a5207`).
+ *  3. `fs.statSync`-сверка сравнивает длину, а не содержимое: подмена чтения
+ *     собственного файла копией-фикстурой той же длины ею не ловится.
+ *  4. Только `guard-attachment-path-boundary`: правило проверяет присутствие вызова
+ *     `resolveStoredAttachmentPathInside` в теле функции, а не в каждой ветке —
+ *     снятие одного из двух вызовов в `resolveBoundedEtnxTargetPath`
+ *     (`export-service.ts`) остаётся зелёным.
  */
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { EtnError, NOT_CONNECTED_NETWORK_ERROR_TEXT } from '@etn/shared';
+
+import {
+  selfSourceAnchorHash,
+  selfSourceAnchorsViolations,
+  selfSourceSkeletonHash,
+  selfSourceSkeletonViolations,
+} from './guard-helpers.js';
 
 import type { CompatibilityResult } from '../src/main/compatibility.js';
 import type {
@@ -95,6 +124,7 @@ const LANGS = ['ru', 'en', 'zh'] as const;
 const CYRILLIC_RE = /[\u0400-\u04FF]/;
 const CJK_RE = /[\u3400-\u4DBF\u4E00-\u9FFF]/;
 const RELEASE_PAGE = 'https://github.com/nerkuda/e-tho-net/releases/tag/v0.17.4';
+const SELF_FILE = fileURLToPath(import.meta.url);
 
 /**
  * Технические латинские токены, допустимые в zh-значениях границы. Список
@@ -840,3 +870,91 @@ describe('граница 8da9146a: офлайн-загрузка фоновой 
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` этого
+ * файла удержан по хешу, а весь остальной код, фикстуры и чтения источников —
+ * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
+ * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
+ * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
+ * чтения; границы самопроверки — точный список 1–4 в шапке файла, пересчёт —
+ * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
+ * `guard-anchors-fresh.test.ts`.
+ */
+const SELF_SOURCE_SKELETON_HASH = 'c7bddb3f0ca7725b';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'zh требует CJK и отвергает английский; en отвергает кириллицу и CJK', hash: 'b5115bb7815d706a' },
+  { name: 'значения en/zh из ключей границы: zh — CJK без латинского текста вне технических токенов, en — без CJK, оба без кириллицы', hash: '0406c15729836825' },
+  { name: 'самопроверка assertCatalogValueLocalized: ловит одиночный латинский текст в zh и CJK в en', hash: '666d6242e43de725' },
+  { name: 'самопроверка состава BOUNDARY_MESSAGE_KEYS: эталон сверяется в обе стороны, снятие проверки красно', hash: 'ab89a88d0c846f4e' },
+  { name: 'самопроверка assertBoundaryCatalogLocalized: испорченный zh- или en-каталог красный', hash: '1b15e0c262b9d762' },
+  { name: 'самопроверка минимальности ZH_ALLOWED_LATIN_TOKENS: неиспользуемый токен красный', hash: '9d4e4d3c07432912' },
+  { name: 'serverMaintenanceText: срок и формулировка без срока переведены, en/zh без кириллицы', hash: '70453b722d0502f8' },
+  { name: 'errText(SERVER_UPDATING): срок из details.retry_after, en/zh без кириллицы', hash: 'dc281ed1e275bae4' },
+  { name: 'system.importEtnx: конверт SERVER_UPDATING не переформатируется, диагностика main не видна', hash: '61a31ec43f209743' },
+  { name: 'причина и строка версий переведены для всех статусов и reasons; en/zh без кириллицы', hash: '36d161e421fc2e43' },
+  { name: 'server-outdated: диапазон в строке версий — встроенный диапазон клиента', hash: 'd3a55649e907a542' },
+  { name: 'describeConnectFailure: отказ совместимости и check-failed в ru/en/zh без сырого текста main', hash: 'e07e54efa8071088' },
+  { name: 'describeConnectFailure по конверту safe-storage-unavailable — локализован, без имени safeStorage', hash: '63eb9db165e9da1d' },
+  { name: 'все коды открытия, сохранения и архива дают локализованный текст в ru/en/zh', hash: '457c6ed19b287d7b' },
+  { name: 'me.uploadWallpaper без профиля/сети отказывает, текст в ru/en/zh локализован', hash: 'f1400b7d7a5766df' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: 'f1ce8427586027b3' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '92b3cce21172f61a' },
+];
+
+describe('якорь самопроверки: тексты it не сокращены', () => {
+  it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение теста не совпадает с реальным размером файла',
+    );
+    assert.equal(
+      path.resolve(SELF_FILE),
+      path.resolve(fileURLToPath(import.meta.url)),
+      'SELF_FILE указывает не на сам файл теста',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+      1,
+      'фикстура скелета: несовпавший якорь — красный',
+    );
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+      0,
+      'фикстура скелета: совпавший якорь — чисто',
+    );
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+    const probe = 'it("x", () => { assert.ok(true); })';
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }]).length,
+      0,
+      'фикстура якоря: совпадающий текст — чисто',
+    );
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+      1,
+      'фикстура якоря: изменённый текст — красный',
+    );
+  });
+
+  it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение теста не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+  });
+});
+/* self-source-anchors:end */
