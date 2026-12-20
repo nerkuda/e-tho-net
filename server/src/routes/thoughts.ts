@@ -103,6 +103,7 @@ import {
   updateThought,
 } from '../domain/thought-service.js';
 import { BULK_THOUGHT_OPS } from '../domain/thought-bulk-service.js';
+import { thoughtUpdatedData } from '../realtime/updated-event.js';
 
 /** Route params for `:networkId`. */
 interface NetworkIdParams {
@@ -440,7 +441,7 @@ export function createThoughtsRoutes(deps: RouteDeps): FastifyPluginAsync {
           return {
             result: updated,
             events: [
-              { type: 'thought.updated', data: { id, changes, version: updated.version } },
+              { type: 'thought.updated', data: thoughtUpdatedData(updated, changes) },
               ...linkChanges.removed.map((link) => ({
                 type: 'link.deleted' as const,
                 data: { id: link.id },

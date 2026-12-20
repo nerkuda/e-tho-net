@@ -167,6 +167,7 @@ import {
 import { resolveSessionLayer, resolveSessionSwitchSeq } from '../../domain/layer-service.js';
 import { isEventVisibleInLayer } from '../../realtime/layer-visibility.js';
 import { emitDomainEvent, emitNetworkDeletedEvent } from '../../realtime/emit.js';
+import { linkUpdatedData, thoughtUpdatedData } from '../../realtime/updated-event.js';
 import { projectLinkRow, projectThoughtRows } from '../../domain/response-projection.js';
 import { thoughtTypeCatalog, withSanitizedIcon } from '../catalogs.js';
 import type { AnyWriteEvent, WriteActivityEntry } from '../../domain/write-wrapper.js';
@@ -1552,11 +1553,7 @@ const HANDLERS: Record<string, OpHandler> = {
           events: [
             {
               type: 'thought.updated',
-              data: {
-                id: updated.id,
-                changes: { marked_for_deletion: a.trashed },
-                version: updated.version,
-              },
+              data: thoughtUpdatedData(updated, { marked_for_deletion: a.trashed }),
             },
           ],
           activity: [
@@ -1602,11 +1599,7 @@ const HANDLERS: Record<string, OpHandler> = {
           events: [
             {
               type: 'link.updated',
-              data: {
-                id: updated.id,
-                changes: { marked_for_deletion: false },
-                version: updated.version,
-              },
+              data: linkUpdatedData(updated, { marked_for_deletion: false }),
             },
           ],
           activity: [{ kind: 'link', action: 'restored', link: updated }],
@@ -1670,11 +1663,7 @@ const HANDLERS: Record<string, OpHandler> = {
           if (marked === null) continue;
           events.push({
             type: 'link.updated',
-            data: {
-              id: marked.id,
-              changes: { marked_for_deletion: true },
-              version: marked.version,
-            },
+            data: linkUpdatedData(marked, { marked_for_deletion: true }),
           });
           activity.push({ kind: 'link', action: 'trashed', link: marked });
         }
@@ -1755,11 +1744,10 @@ const HANDLERS: Record<string, OpHandler> = {
           } else {
             events.push({
               type: 'link.updated',
-              data: {
-                id: linkId,
-                changes: { source_id: updated.source_id, target_id: updated.target_id },
-                version: updated.version,
-              },
+              data: linkUpdatedData(updated, {
+                source_id: updated.source_id,
+                target_id: updated.target_id,
+              }),
             });
           }
           // Журнал — по строкам, как у REST-инверсии: новое состояние ребра
@@ -2549,11 +2537,7 @@ const HANDLERS: Record<string, OpHandler> = {
                 : [
                     {
                       type: 'link.updated' as const,
-                      data: {
-                        id: link.id,
-                        changes: { marked_for_deletion: true },
-                        version: link.version,
-                      },
+                      data: linkUpdatedData(link, { marked_for_deletion: true }),
                     },
                   ];
             }),
@@ -2606,11 +2590,7 @@ const HANDLERS: Record<string, OpHandler> = {
           if (marked === null) continue;
           events.push({
             type: 'link.updated',
-            data: {
-              id: marked.id,
-              changes: { marked_for_deletion: true },
-              version: marked.version,
-            },
+            data: linkUpdatedData(marked, { marked_for_deletion: true }),
           });
           activity.push({ kind: 'link', action: 'trashed', link: marked });
         }

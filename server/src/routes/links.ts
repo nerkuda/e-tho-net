@@ -42,6 +42,7 @@ import {
   listLinksByThought,
   updateLink,
 } from '../domain/link-service.js';
+import { linkUpdatedData } from '../realtime/updated-event.js';
 
 /** `/api/v1/networks*` link routes plugin factory. */
 export function createLinksRoutes(deps: RouteDeps): FastifyPluginAsync {
@@ -107,7 +108,7 @@ export function createLinksRoutes(deps: RouteDeps): FastifyPluginAsync {
           }
           return {
             result: updated,
-            events: [{ type: 'link.updated', data: { id, changes, version: updated.version } }],
+            events: [{ type: 'link.updated', data: linkUpdatedData(updated, changes) }],
             activity: [{ kind: 'link', action: actionOfChanges(changes), link: updated }],
           };
         });

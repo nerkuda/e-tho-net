@@ -42,6 +42,7 @@ import {
 } from './write-wrapper.js';
 import { createLink, deleteLink, findLinksBetween, incomingLinksOf } from './link-service.js';
 import { updateThought } from './thought-service.js';
+import { thoughtUpdatedData } from '../realtime/updated-event.js';
 
 /** Операции, общие для REST-батча и MCP-тула (подмножество `ThoughtBatchOp`). */
 export const BULK_THOUGHT_OPS = [
@@ -113,7 +114,7 @@ export function applyBulkThoughtOp(
     action: 'updated' | 'trashed',
   ): void => {
     const updated = updateThought(ndb, id, changes, undefined, userId);
-    events.push({ type: 'thought.updated', data: { id, changes, version: updated.version } });
+    events.push({ type: 'thought.updated', data: thoughtUpdatedData(updated, changes) });
     activity.push({ kind: 'thought', action, thought: updated });
   };
 

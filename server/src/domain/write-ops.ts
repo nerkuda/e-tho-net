@@ -57,6 +57,7 @@ import {
 import { getComment, listComments } from './comment-service.js';
 import type { CrossNetworkAccessContext } from './cross-network-ref-service.js';
 import { createLink, deleteLink, findLinksBetween, getLink } from './link-service.js';
+import { linkUpdatedData, thoughtUpdatedData } from '../realtime/updated-event.js';
 import { getNetworkPropertyByName } from './property-service.js';
 import {
   applyBulkThoughtOp,
@@ -233,15 +234,11 @@ export function composeThoughtsWrite(
         // «только изменённые поля» (спека d819137a), как у REST
         // `PATCH /thoughts/{id}`. Пустой объект — запись без фактической
         // правки полей (например, повтор того же значения).
+        const thought = getThoughtOrThrow(ndb, item.id);
         events.push({
           type: 'thought.updated',
-          data: {
-            id: item.id,
-            version: item.version,
-            changes: written.thought_changes?.[index] ?? {},
-          },
+          data: thoughtUpdatedData(thought, written.thought_changes?.[index] ?? {}),
         });
-        const thought = getThoughtOrThrow(ndb, item.id);
         activity.push({ kind: 'thought', action: 'updated', thought });
       }
     }
@@ -385,11 +382,7 @@ export function composeThoughtsWrite(
     if (link !== null) {
       events.push({
         type: 'link.updated',
-        data: {
-          id: link.id,
-          changes: { marked_for_deletion: true },
-          version: link.version,
-        },
+        data: linkUpdatedData(link, { marked_for_deletion: true }),
       });
       activity.push({ kind: 'link', action: 'trashed', link });
     }

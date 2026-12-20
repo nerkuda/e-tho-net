@@ -47,6 +47,7 @@ import type { CrossNetworkAccessContext } from '../domain/cross-network-ref-serv
 import { getAccessibleNetworkIdsForUser } from './helpers.js';
 import { getThought } from '../domain/thought-service.js';
 import { getLink } from '../domain/link-service.js';
+import { linkUpdatedData } from '../realtime/updated-event.js';
 import {
   parseRest,
   RestPropertyCrossResolve,
@@ -155,11 +156,7 @@ export function createPropertiesRoutes(deps: RouteDeps): FastifyPluginAsync {
                     : [
                         {
                           type: 'link.updated' as const,
-                          data: {
-                            id: link.id,
-                            changes: { marked_for_deletion: true },
-                            version: link.version,
-                          },
+                          data: linkUpdatedData(link, { marked_for_deletion: true }),
                         },
                       ];
                 }),
@@ -224,11 +221,7 @@ export function createPropertiesRoutes(deps: RouteDeps): FastifyPluginAsync {
                     : [
                         {
                           type: 'link.updated' as const,
-                          data: {
-                            id: link.id,
-                            changes: { marked_for_deletion: true },
-                            version: link.version,
-                          },
+                          data: linkUpdatedData(link, { marked_for_deletion: true }),
                         },
                       ];
                 }),
