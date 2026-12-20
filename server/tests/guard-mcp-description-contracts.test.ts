@@ -15,9 +15,24 @@
  * Проверка идёт по реально рекламируемому каталогу (`tools/list`), а не по
  * исходникам: агент видит именно его. Правило действует вместе со сторожем
  * (AGENTS.md §2 п.5).
+ *
+ * Самопроверка (стандарт f36a5207). Логика — чистые функции `phraseGaps`,
+ * `anchorListProblems`, `listPairViolations`, `caseExecutionViolations`;
+ * фикстуры «должно краснить / должно быть чисто» — таблицы `PHRASE_FIXTURES`,
+ * `ANCHOR_LIST_FIXTURES`, `PAIR_FIXTURES`, `COUNTER_FIXTURES` с одним
+ * `countedAssert` на кейс и проверкой счётчика выполненных проверок; перечень
+ * фикстур сверяется двусторонне с `PHRASE_FIXTURE_REGISTRY`. Существующие
+ * `it` идут через общие `assertMentions`/`phraseGaps`; для нового правила
+ * `etn.comments.update` (8e34b02f) линия `COMMENTS_UPDATE_ANCHORS` проверяется
+ * ещё и независимым чтением `server/src/mcp/tools/comments.ts`. Якорный блок
+ * `self-source-anchors` держит тексты всех `it` и скелет файла; пересчёт —
+ * `npm run guard:anchors -- server/tests/guard-mcp-description-contracts.test.ts`.
+ * Граница: таблицы фикстур не дублируют 20 прежних списков фраз — они
+ * удержаны живым `tools/list` и якорями `it`.
  */
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { describe, it } from 'node:test';
 
 import {
@@ -27,6 +42,12 @@ import {
   nativeAvailable,
   toolText,
 } from './mcp-helpers.js';
+import {
+  selfSourceAnchorHash,
+  selfSourceAnchorsViolations,
+  selfSourceSkeletonHash,
+  selfSourceSkeletonViolations,
+} from './guard-helpers.js';
 
 /** Карточка инструмента из `tools/list`: описание и имена свойств схемы. */
 interface ToolCard {
@@ -115,9 +136,264 @@ async function resourceTemplateDescriptions(): Promise<Map<string, string>> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Самопроверка детектора (стандарт f36a5207)
+// ---------------------------------------------------------------------------
+
+/** Якорные фразы `etn.comments.update` (0.17.3, ошибка 8e34b02f). */
+const COMMENTS_UPDATE_ANCHORS: readonly string[] = [
+  '`changes.targets`',
+  'chronological only',
+  'the full new owner list as thought ids',
+  'first is primary',
+  '`[]` re-attaches to HOME',
+  'Returns { id, version, targets }',
+];
+
+/** Источник описания `etn.comments.update` — для независимой сверки чтения. */
+const COMMENTS_TOOL_SOURCE_URL = new URL('../src/mcp/tools/comments.ts', import.meta.url);
+
+/** Чистый детектор: фразы линии, которых нет в тексте описания. */
+function phraseGaps(description: string, phrases: readonly string[]): string[] {
+  return phrases.filter((phrase) => !description.includes(phrase));
+}
+
+/** Линия включения по данным: пустая линия и пустой якорь — нарушения. */
+function anchorListProblems(phrases: readonly string[]): string[] {
+  const problems: string[] = [];
+  if (phrases.length === 0) problems.push('линия якорей пуста');
+  for (const phrase of phrases) {
+    if (phrase.trim().length === 0) problems.push('пустой якорь');
+  }
+  return problems;
+}
+
+/** Двусторонняя сверка перечней: расхождение в любую сторону и пустота. */
+function listPairViolations(left: readonly string[], right: readonly string[]): string[] {
+  const violations: string[] = [];
+  if (left.length === 0) violations.push('левая линия пуста');
+  if (right.length === 0) violations.push('правая линия пуста');
+  for (const name of left) {
+    if (!right.includes(name)) violations.push(`только слева: ${name}`);
+  }
+  for (const name of right) {
+    if (!left.includes(name)) violations.push(`только справа: ${name}`);
+  }
+  return violations;
+}
+
+/** Счётчик выполненных проверок: ноль проверок — нарушение. */
+function caseExecutionViolations(executed: number): string[] {
+  return executed > 0 ? [] : ['кейс не выполнил ни одной проверки'];
+}
+
+let selfCheckAssertions = 0;
+
+/** assert с Proxy-счётчиком: каждый вызов увеличивает число проверок. */
+const countedAssert: typeof assert = new Proxy(assert, {
+  apply(target, thisArg, args) {
+    selfCheckAssertions += 1;
+    return Reflect.apply(target, thisArg, args);
+  },
+  get(target, prop, receiver) {
+    const value = Reflect.get(target, prop, receiver);
+    if (typeof value !== 'function') return value;
+    return (...args: unknown[]) => {
+      selfCheckAssertions += 1;
+      return Reflect.apply(value, target, args);
+    };
+  },
+}) as typeof assert;
+
+interface PhraseFixture {
+  name: string;
+  description: string;
+  phrases: readonly string[];
+  expectedMissing: readonly string[];
+}
+
+const PHRASE_FIXTURES: readonly PhraseFixture[] = [
+  {
+    name: 'чисто: все якорные фразы в описании',
+    description:
+      'Patch a comment. `changes.targets` — chronological only: the full new owner list as thought ids, first is primary, `[]` re-attaches to HOME. Returns { id, version, targets }.',
+    phrases: COMMENTS_UPDATE_ANCHORS,
+    expectedMissing: [],
+  },
+  {
+    name: 'красный: снята фраза «first is primary» (M3)',
+    description:
+      'Patch a comment. `changes.targets` — chronological only: the full new owner list as thought ids, `[]` re-attaches to HOME. Returns { id, version, targets }.',
+    phrases: COMMENTS_UPDATE_ANCHORS,
+    expectedMissing: ['first is primary'],
+  },
+  {
+    name: 'красный: пустое описание — отсутствуют все фразы',
+    description: '',
+    phrases: ['`changes.targets`', 'first is primary'],
+    expectedMissing: ['`changes.targets`', 'first is primary'],
+  },
+];
+
+const PHRASE_FIXTURE_REGISTRY: readonly string[] = [
+  'чисто: все якорные фразы в описании',
+  'красный: снята фраза «first is primary» (M3)',
+  'красный: пустое описание — отсутствуют все фразы',
+];
+
+const ANCHOR_LIST_FIXTURES: readonly {
+  name: string;
+  phrases: readonly string[];
+  expected: readonly string[];
+}[] = [
+  { name: 'пустая линия — красный', phrases: [], expected: ['линия якорей пуста'] },
+  { name: 'пустой якорь — красный', phrases: ['ok', '  '], expected: ['пустой якорь'] },
+  { name: 'непустая линия — чисто', phrases: ['ok', '`changes.targets`'], expected: [] },
+];
+
+const PAIR_FIXTURES: readonly {
+  name: string;
+  left: readonly string[];
+  right: readonly string[];
+  expected: readonly string[];
+}[] = [
+  { name: 'оба перечня совпадают — чисто', left: ['a', 'b'], right: ['a', 'b'], expected: [] },
+  {
+    name: 'строка линии без кейса — красный',
+    left: ['a'],
+    right: ['a', 'b'],
+    expected: ['только справа: b'],
+  },
+  {
+    name: 'кейс без строки линии — красный',
+    left: ['a', 'b'],
+    right: ['a'],
+    expected: ['только слева: b'],
+  },
+  {
+    name: 'пустая линия — красный',
+    left: [],
+    right: ['a'],
+    expected: ['левая линия пуста', 'только справа: a'],
+  },
+  {
+    name: 'пустой реестр — красный',
+    left: ['a'],
+    right: [],
+    expected: ['правая линия пуста', 'только слева: a'],
+  },
+];
+
+const COUNTER_FIXTURES: readonly {
+  name: string;
+  executed: number;
+  expected: readonly string[];
+}[] = [
+  {
+    name: 'нулевое число проверок — красный',
+    executed: 0,
+    expected: ['кейс не выполнил ни одной проверки'],
+  },
+  { name: 'одна проверка — чисто', executed: 1, expected: [] },
+];
+
+/**
+ * Прогон фикстурной таблицы: на кейс — один countedAssert, затем проверка,
+ * что кейс действительно выполнил хотя бы одну проверку (снятие ассерта —
+ * красный, а не зелёный).
+ */
+function runFixtureTable<T extends { name: string }>(
+  label: string,
+  cases: readonly T[],
+  actualOf: (fixture: T) => readonly string[],
+  expectedOf: (fixture: T) => readonly string[],
+): void {
+  const failures: string[] = [];
+  for (const fixture of cases) {
+    const before = selfCheckAssertions;
+    const actual = actualOf(fixture);
+    const expected = expectedOf(fixture);
+    countedAssert.deepEqual(
+      actual,
+      expected,
+      `${label} «${fixture.name}»: ожидали ${JSON.stringify(expected)}, получили ${JSON.stringify(actual)}`,
+    );
+    const executed = selfCheckAssertions - before;
+    const executionProblems = caseExecutionViolations(executed);
+    if (executionProblems.length > 0) {
+      failures.push(`${label} «${fixture.name}»: ${executionProblems.join('; ')}`);
+    }
+  }
+  selfCheckAssertions += 1;
+  assert.deepEqual(failures, [], `${label}: нарушения самопроверки:\n${failures.join('\n')}`);
+}
+
+describe('самопроверка: детектор якорей и фикстуры', () => {
+  it('самопроверка: фикстуры детектора и линии включения краснят и чистят по таблицам', () => {
+    runFixtureTable(
+      'PHRASE_FIXTURES',
+      PHRASE_FIXTURES,
+      (fixture) => phraseGaps(fixture.description, fixture.phrases),
+      (fixture) => fixture.expectedMissing,
+    );
+    runFixtureTable(
+      'ANCHOR_LIST_FIXTURES',
+      ANCHOR_LIST_FIXTURES,
+      (fixture) => anchorListProblems(fixture.phrases),
+      (fixture) => fixture.expected,
+    );
+  });
+
+  it('самопроверка: двусторонняя сверка перечней и счётчик проверок', () => {
+    runFixtureTable(
+      'PAIR_FIXTURES',
+      PAIR_FIXTURES,
+      (fixture) => listPairViolations(fixture.left, fixture.right),
+      (fixture) => fixture.expected,
+    );
+    runFixtureTable(
+      'COUNTER_FIXTURES',
+      COUNTER_FIXTURES,
+      (fixture) => caseExecutionViolations(fixture.executed),
+      (fixture) => fixture.expected,
+    );
+  });
+
+  it('самопроверка: перечни фикстур и реестр согласованы, линия якорей не пуста', () => {
+    const before = selfCheckAssertions;
+    const names = PHRASE_FIXTURES.map((fixture) => fixture.name);
+    const pairViolations = listPairViolations(names, PHRASE_FIXTURE_REGISTRY);
+    countedAssert.deepEqual(
+      pairViolations,
+      [],
+      `PHRASE_FIXTURES ↔ PHRASE_FIXTURE_REGISTRY: ${pairViolations.join('; ')}`,
+    );
+    const lineProblems = anchorListProblems(COMMENTS_UPDATE_ANCHORS);
+    countedAssert.deepEqual(
+      lineProblems,
+      [],
+      `COMMENTS_UPDATE_ANCHORS: ${lineProblems.join('; ')}`,
+    );
+    const executed = selfCheckAssertions - before;
+    const executionProblems = caseExecutionViolations(executed);
+    selfCheckAssertions += 1;
+    assert.deepEqual(
+      executionProblems,
+      [],
+      `самопроверка перечней: ${executionProblems.join('; ')}`,
+    );
+  });
+});
+
 /** Каждая фраза обязана присутствовать в описании. */
-function assertMentions(description: string, name: string, phrases: string[]): void {
-  const missing = phrases.filter((phrase) => !description.includes(phrase));
+function assertMentions(description: string, name: string, phrases: readonly string[]): void {
+  const lineProblems = anchorListProblems(phrases);
+  assert.deepEqual(
+    lineProblems,
+    [],
+    `${name}: линия якорей пуста или содержит пустой якорь: ${lineProblems.join('; ')}`,
+  );
+  const missing = phraseGaps(description, phrases);
   assert.deepEqual(
     missing,
     [],
@@ -411,14 +687,19 @@ describe('guard: MCP — описания несут контрактные фо
     // HOME; ответ обязан называть итоговый `targets`. Потеря формулировок
     // вернёт класс «поведение расширено — описание молчит».
     const all = await toolDescriptions();
-    assertMentions(descriptionOf(all, 'etn.comments.update'), 'etn.comments.update', [
-      '`changes.targets`',
-      'chronological only',
-      'the full new owner list as thought ids',
-      'first is primary',
-      '`[]` re-attaches to HOME',
-      'Returns { id, version, targets }',
-    ]);
+    assertMentions(
+      descriptionOf(all, 'etn.comments.update'),
+      'etn.comments.update',
+      COMMENTS_UPDATE_ANCHORS,
+    );
+    // Независимое чтение реального источника: подмена `tools/list` фикстурой
+    // не спрячет потерю фразы в исходнике, и наоборот.
+    const source = fs.readFileSync(COMMENTS_TOOL_SOURCE_URL, 'utf8');
+    assert.deepEqual(
+      phraseGaps(source, COMMENTS_UPDATE_ANCHORS),
+      [],
+      'server/src/mcp/tools/comments.ts: описание потеряло якорные фразы',
+    );
   });
 
   it('etn.thoughts.write: chronicle[] добавляет записи и не заменяет журнал (append-only)', async () => {
@@ -556,3 +837,94 @@ describe('guard: MCP — описания несут контрактные фо
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` этого
+ * файла удержан по хешу, а весь остальной код, фикстуры и чтения источников —
+ * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
+ * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
+ * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
+ * чтения; пересчёт — `npm run guard:anchors -- server/tests/guard-mcp-description-contracts.test.ts`,
+ * свежесть якорей стережёт `guard-anchors-fresh.test.ts`.
+ */
+const SELF_SOURCE_SKELETON_HASH = 'ca5af33963bc225c';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'самопроверка: фикстуры детектора и линии включения краснят и чистят по таблицам', hash: '23f45c66d91b1311' },
+  { name: 'самопроверка: двусторонняя сверка перечней и счётчик проверок', hash: 'f25f469b933dee1e' },
+  { name: 'самопроверка: перечни фикстур и реестр согласованы, линия якорей не пуста', hash: '291f609b1bfc512e' },
+  { name: 'etn.chronicle.query документирует keywords/keyword_scope и *-синонимы (d47e5ba3)', hash: 'aeab8a570ac0e17c' },
+  { name: 'etn.instructions: ROOT only — нет ДРУГОЙ инструкции среди родителей (feb520de)', hash: 'b8ef357bc1b28220' },
+  { name: 'etn.thoughts.find_duplicates перечисляет четвёртый тир — stored *-синоним (1eaf36df)', hash: '83312846cca3bccd' },
+  { name: 'etn.thoughts.query: direction стороны и эхо имени со стороной (39e75e8f)', hash: 'b8861e25da9f80d8' },
+  { name: 'etn.thoughts.query: NOT_FOUND для плоских имён, только id в ast-листьях, unresolved — только ast-токены (6ff9749f, 54573522)', hash: '86e808838e802acd' },
+  { name: 'etn.thoughts.query: спуск in_subtree_of — ВСЕ активные связи, структурный — link_filter (953e60e1)', hash: '7959964d8cc7187d' },
+  { name: 'etn.thoughts.get/resolve: компактная карточка и словарь описаний свойств (68e7d0ed)', hash: '278800fe3670922d' },
+  { name: 'etn.views.run: якорная мысль исключается из выдачи и total (8a87586d)', hash: 'edeee69e5d6ea262' },
+  { name: 'etn.thoughts.write: `ref` новой мысли — на уровне элемента thoughts[], не внутри thought (f87ca85d)', hash: 'b2f90967239c078a' },
+  { name: 'etn.thoughts.write: ADD по умолчанию, эхо added[]/removed[] и target-in-basket (cd67777c)', hash: '81fea13dba1ef944' },
+  { name: 'etn.properties.add: ответ created/restored, живое ребро — no-op, side — адрес коллизии, комментарий — через links.comment (74e94948, 35f01958)', hash: 'da0a681b742783a4' },
+  { name: 'etn.thoughts.neighbors/subgraph: направления данных и comment_id ребра (d1e9627a, efaa94f4)', hash: 'f56525da993996a4' },
+  { name: 'etn.thoughts.usage: витрина значений по property, умолчания рёбер и comment_id показанного ребра (efb6feea)', hash: '5d001531ccf10363' },
+  { name: 'etn.comments.get: проекция только body_md, HTML-дубля нет (c1bc3522, требование 24183478)', hash: '65aa9e63929f1130' },
+  { name: 'etn.comments.update: changes.targets заменяет набор владельцев, ответ несёт targets (8e34b02f)', hash: 'f302488ac7d2af97' },
+  { name: 'etn.thoughts.write: chronicle[] добавляет записи и не заменяет журнал (append-only)', hash: '5dc58539ea903719' },
+  { name: 'etn.thoughts.get: meta.permanent — полный постоянный комментарий, не превью (3ea09a54)', hash: '9cd807a4aafc6de0' },
+  { name: 'etn.types.list/get: витрина свойств — scope properties, обе стороны пары, описание (1b8c9b7e)', hash: '5c62502d86c16a16' },
+  { name: 'etn.ops usage_clear/thoughts.delete: темы гайда держат фактическую семантику (4c9e50a5, d5db0806)', hash: 'be568f12cfb02c48' },
+  { name: 'etn.guide export.subgraph: условная read-only и граница записи (7fe66e8e, круг 1)', hash: '9bb3dec43ab32af7' },
+  { name: 'etn.ops: перечень деструктивных действий полон и не теряет usage_clear', hash: 'f6b9dee39833126b' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: '20a7fb8741d0850c' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
+];
+
+describe('якорь самопроверки: тексты it не сокращены', () => {
+  it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+      1,
+      'фикстура скелета: несовпавший якорь — красный',
+    );
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+      0,
+      'фикстура скелета: совпавший якорь — чисто',
+    );
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+    const probe = 'it("x", () => { assert.ok(true); })';
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }]).length,
+      0,
+      'фикстура якоря: совпадающий текст — чисто',
+    );
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+      1,
+      'фикстура якоря: изменённый текст — красный',
+    );
+  });
+
+  it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+  });
+});
+/* self-source-anchors:end */
