@@ -30,6 +30,7 @@ import {
 } from '@etn/shared';
 
 import { ShimElement } from './dom-shim.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -121,3 +122,19 @@ describe('guard: типовые операнды — без выборки (пр
     assert.equal(sub.filterSubqueryRelevantLeaf(leafOf('id', 'in'), DATA), true, '«Мысль» — наборная выборка');
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'a42d0c3ad9627190';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'скрыты РОВНО типовые операнды (type/link_type) по единому реестру видов', hash: 'a5034d1d084a17a1' },
+  { name: 'ни на одном операторе ядра скрытый операнд не получает переключатель режима', hash: '6a74efabc296af9e' },
+  { name: 'обратная сторона: нетривиальные ссылочные операнды выборку получают', hash: '083f3d601a26cbb1' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-filter-subquery-hidden.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

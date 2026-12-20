@@ -34,7 +34,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean, collectViolations, DEFAULT_GUARD_EXTENSIONS, type GuardRule } from './guard-helpers.js';
+import { assertGuardClean, collectViolations, DEFAULT_GUARD_EXTENSIONS, type GuardRule, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -331,3 +331,29 @@ describe('guard: выбор сущности делается только об�
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '3a57ebc6fb398ef5';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: '<select> не собирается из типов мыслей или типов связей', hash: '4a2bef79a7919ad3' },
+  { name: 'модальный чек-лист выбора сущностей не пишется вне пикера', hash: '5a9c00f288a18ec8' },
+  { name: 'строка списка типов собирается только общим модулем выпадашки', hash: '849c943eee67de9f' },
+  { name: 'рамка поля одиночного выбора сущности собирается только общим пикером', hash: 'e189d5b4fbc9f43b' },
+  { name: 'облачко-чип ячейки значения редактора отбора собирает только общий пикер', hash: '3419677a2d3ea1dd' },
+  { name: 'правило про облачко в ячейке отбора краснеет на умышленно добавленной сборке', hash: 'dec5a41a47bdae90' },
+  { name: 'поле выбора свойства-связи — только общий пикер, прежних классов нет', hash: '2a6b833da054df5c' },
+  { name: 'модуль отдельного поля свойства-связи удалён', hash: '4c8d1110c3c313ae' },
+  { name: 'правило про классы поля свойства-связи краснеет на умышленной копии', hash: '30f5b117c3b1ebf6' },
+  { name: 'чип-поля каталогов фильтруют выпадашку по вводу (ошибка 698800be)', hash: '640203b734f08aaf' },
+  { name: 'правило про type-combo-item краснеет на умышленно добавленной копии', hash: 'cbf77323a0ca97b9' },
+  { name: 'правило про entity-combo-field краснеет на умышленно добавленной копии', hash: '120a3d5ad0b79a85' },
+  { name: 'правило про нефильтрованный каталог краснеет на loadOptions без query', hash: '8ab15a097a650839' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-entity-picker.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

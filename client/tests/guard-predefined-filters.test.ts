@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -82,3 +83,21 @@ describe('сторож предопределённых наборов отбо�
     assert.match(BAR, /badge\(t\('savedFilters\.predefined'\)/, 'использован фасад badge');
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '80ebd3b2bc737518';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'посев подключён хуком beforePicker ОБЕИХ панелей и идёт до открытия диалога', hash: '010c839242a6428e' },
+  { name: 'каждая панель объявляет свои предопределённые наборы и канонизатор', hash: '77997524b9f0a377' },
+  { name: 'сопоставление — по каноничным условиям (единый модуль), не по имени', hash: '97931c334f9a6395' },
+  { name: 'посев создаёт наборы хранилищем СВОЕГО вида', hash: 'c0b3aade89086acd' },
+  { name: 'метка предопределённого набора — общий бейдж дизайн-системы', hash: '00bc5c5b13037df8' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-predefined-filters.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

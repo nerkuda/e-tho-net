@@ -18,6 +18,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it } from 'node:test';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER = resolve(import.meta.dirname, '..', 'src', 'renderer');
 
@@ -113,3 +114,21 @@ describe('сторож: единый разбор производного за�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '16814a325e1e1125';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'разбор и пределы длины живут в lib/record-title.ts', hash: 'ccc4d869386fb0f2' },
+  { name: 'лента не держит вторую реализацию разбора', hash: 'e4be1f402ee4f7ed' },
+  { name: 'вкладка редактора использует общий модуль, а не свои строки заметки', hash: '4f6de4ed8cddffd7' },
+  { name: 'редактор не тянет экран «Дневник» ни статически, ни лениво', hash: 'b593f73d55ba423a' },
+  { name: 'правило краснеет и на статическом, и на ленивом импорте экрана', hash: '1e0e52752e9e8143' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-record-title.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

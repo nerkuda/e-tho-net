@@ -28,7 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { assertGuardClean } from './guard-helpers.js';
+import { assertGuardClean, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 const PICKER = 'editor/resource-picker.ts';
@@ -155,3 +155,22 @@ describe('сторож: единый диалог выбора ресурса (d
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'b485491f8776c4bc';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'системный выбор картинки — только в общем компоненте выбора вложения', hash: 'e4d3ea721fd08c4a' },
+  { name: 'набор эмодзи подключает только источник «Эмодзи» компонента', hash: 'a4cb4d6f68581f65' },
+  { name: 'фабрики источников зовут только каркас и его адаптеры', hash: '7038fe8c77860858' },
+  { name: 'оба прежних диалога собраны через универсальный каркас', hash: '4f7ead66c7475b92' },
+  { name: 'вкладка «Вложения» обоих диалогов — из общего компонента', hash: 'af27c23b5814c9fd' },
+  { name: 'второго `showDialog` под выбор ресурса вне компонента нет', hash: 'e4076550d3479090' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-resource-picker.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

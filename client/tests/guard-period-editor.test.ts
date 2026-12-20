@@ -30,7 +30,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean, collectViolations, type GuardRule } from './guard-helpers.js';
+import { assertGuardClean, collectViolations, type GuardRule, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -155,3 +155,20 @@ describe('guard: даты периода задаёт только редакт�
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '2dbb100a13b19cd0';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'полей дат периода мимо общего контрола нет', hash: '24a5f4bcf456521b' },
+  { name: 'точка входа контрола объявлена ровно в lib/period-editor.ts', hash: 'e75c86a98baa251f' },
+  { name: 'перечень разрешённых мест закрыт (осознанное расширение)', hash: 'ae5b5bbb96813b6d' },
+  { name: 'правила краснеют на умышленных нарушениях', hash: '2372ceeba171580f' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-period-editor.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

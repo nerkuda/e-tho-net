@@ -34,7 +34,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean, collectViolations } from './guard-helpers.js';
+import { assertGuardClean, collectViolations, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -206,3 +206,23 @@ describe('guard: один предикат видимых привязок за�
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'a960e259e3c1beb6';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'второе объявление `visibleRecordTargets` запрещено', hash: '89cea830edc5771b' },
+  { name: 'фильтрация привязок записи — только в общем предикате', hash: 'faa126a0299acbd2' },
+  { name: 'фильтр HOME по привязке-мысли живёт только в предикате', hash: '979e0ae294349e33' },
+  { name: 'поверхности строки-записи не заводят своей логики корзины', hash: '0b628d8e2971c565' },
+  { name: 'K4 закодирован в предикате: мысль — по пометке, связь — только по active', hash: '9ae32c37a6e5e7b3' },
+  { name: 'экранная обёртка `visibleChips` остаётся тонкой (граница версии)', hash: 'db741e8e26154fd0' },
+  { name: 'правила краснеют на умышленном нарушении', hash: '9cd353d44ff150cd' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-record-targets.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

@@ -18,7 +18,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it } from 'node:test';
 
-import { assertGuardClean } from './guard-helpers.js';
+import { assertGuardClean, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = resolve(import.meta.dirname, '..', 'src', 'renderer');
 
@@ -89,3 +89,21 @@ describe('сторож общего списка свойств (задача 6e
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'bc979ddc10bbb04b';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'в экранах нет параллельных построителей/фильтров списка свойств', hash: '90495a2687cee9a9' },
+  { name: 'в строках списка нет кнопки-крестика удаления', hash: '9912538fa5112b0e' },
+  { name: 'команда меню «Мыслесеть» называется «Свойства»', hash: '2d53a7c4e65dcc7c' },
+  { name: 'оба потребителя берут список из общего модуля', hash: '14a92e4b1ff68087' },
+  { name: 'исключение присутствующих — новый ОПЦИОНАЛЬНЫЙ параметр списка (626b29bd)', hash: '6af332115b4e387b' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-property-list.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

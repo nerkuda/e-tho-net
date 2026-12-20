@@ -24,6 +24,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 const FILTER_EDITOR_CSS = path.join(RENDERER, 'styles', 'filter-editor.css');
@@ -86,3 +87,18 @@ describe('guard: раскраска фразы-превью — только т�
     assert.deepEqual(paintViolations('.ff-preview__tip {\n  color: var(--text);\n}'), []);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '9d648b12d8358dbd';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'каждое правило оператора и скобки задаёт color токеном', hash: '64685802f7ab571c' },
+  { name: 'правила краснеют на умышленном нарушении', hash: '4fe65c4b88061247' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-filter-phrase-paint.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);
