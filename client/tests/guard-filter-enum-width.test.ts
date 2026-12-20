@@ -20,19 +20,81 @@
  * DOM-пробы — на общем `tests/dom-shim.ts` (jsdom в проекте нет), мутации CSS
  * доказывают, что правило ширины краснеет. Входит в обычный
  * `npm -w @etn/client test`.
+ *
+ * Самопроверка (стандарт `f36a5207`, ревизия 0.17.3). Логика CSS-правила —
+ * извлечённая чистая функция `collectEnumWidthViolations` (разбор CSS —
+ * `stripComments`, `parseRules`, `mergedDeclarations`, `declarationsOf`,
+ * `normalizeSelector`); именованные кейсы `SELF_CHECK_CASES` держат «должно
+ * краснить» и «должно быть чисто» для КАЖДОЙ ветки детектора (e1–e13) на
+ * компактной фикстуре `CLEAN_ENUM_CSS` с точным перечнем нарушений
+ * (`deepEqual`). Каждый кейс — ровно одна проверка; имена кейсов сверяются с
+ * линией `SELF_CHECK_BASELINE` двусторонне (`caseLineViolations`). Пустой
+ * `run()` ловит счётчик проверок `assertionCountViolations` и его фикстурные
+ * кейсы; сам счётчик, вызовы в цикле самопроверки и якорные `it` —
+ * позитивами-мета `GUARD_POSITIVE_CHECKS` по собственному тексту файла.
+ * Прямые проверки читают реальный `filter-tree.css` и `filter-value.ts`
+ * независимо и сверяют чтение с общим (`CSS`, `FILTER_VALUE_SOURCE`).
+ *
+ * Якорь самопроверки: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations` держат
+ * полный текст каждого `it(...)`, `SELF_SOURCE_SKELETON_HASH` + `selfSourceSkeletonViolations` —
+ * весь код, фикстуры и чтения источников вне `it`; подмена чтения/источника, no-op
+ * помощника, снятие `it`/ассерта — красный (скелет помнит и число `it`); пара
+ * взаимных якорных `it` ловит снятие каждого из них, identity `SELF_FILE` и
+ * `fs.statSync`-сверка — подмену собственного файла копией-фикстурой.
+ * Границы самопроверки (точный список; пересчёт — `npm run guard:anchors -- <пакет>`,
+ * проверка без записи — `npm run guard:anchors:check -- <пакет>`; свежесть якорей
+ * стережёт `guard-anchors-fresh.test.ts`):
+ *  1. Удаление якорного блока целиком (`self-source-anchors:start`…`end`) или обоих
+ *     якорных `it` при целых константах — зелёный.
+ *  2. Правка теста с полным пересчётом обоих хешей штатным генератором (включая
+ *     подмену источника/чтения с пересчётом) — открытая граница, вынесена заказчику
+ *     (решение по стандарту `f36a5207`).
+ *  3. `fs.statSync`-сверка сравнивает длину, а не содержимое: подмена чтения
+ *     собственного файла копией-фикстурой той же длины ею не ловится.
  */
 
-import assert from 'node:assert/strict';
+import nodeAssert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { ShimElement } from './dom-shim.js';
+import {
+  selfSourceAnchorHash,
+  selfSourceAnchorsViolations,
+  selfSourceSkeletonHash,
+  selfSourceSkeletonViolations,
+} from './guard-helpers.js';
+
+/**
+ * Счётчик проверок: кейс самопроверки обязан выполнить хотя бы одну проверку.
+ * Пустой `run()` (снятый ассерт при живом имени кейса) — красный.
+ */
+let selfCheckAssertions = 0;
+const assert: typeof nodeAssert = new Proxy(nodeAssert, {
+  get(target, prop, receiver) {
+    const value = Reflect.get(target, prop, receiver) as unknown;
+    if (typeof value !== 'function') return value;
+    return (...args: unknown[]): unknown => {
+      selfCheckAssertions += 1;
+      return Reflect.apply(value, target, args);
+    };
+  },
+});
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const STYLESHEET = path.join(CLIENT_ROOT, 'src', 'renderer', 'styles', 'filter-tree.css');
 const FILTER_VALUE_SRC = path.join(CLIENT_ROOT, 'src', 'renderer', 'lib', 'filter-value.ts');
+
+/** Сам файл сторожа: позитивы-мета проверяют его собственный текст. */
+const SELF_FILE = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  'guard-filter-enum-width.test.ts',
+);
+
+/** Общее чтение реального стиля: прямая проверка сверяет с ним своё чтение. */
+const CSS = fs.readFileSync(STYLESHEET, 'utf8');
 
 /** Селектор растяжения ячейки значения с перечислением. */
 const ENUM_CELL_SELECTOR = '.ft-row__value .fv:has(> .fv-enum)';
@@ -197,6 +259,389 @@ function functionBody(source: string, name: string): string {
   const stop = source.indexOf('\n}\n', start);
   assert.ok(stop > start, `${name}: тело не закрыто`);
   return source.slice(start, stop);
+}
+
+/** Общее чтение исходника без комментариев: прямая проверка сверяет с ним своё. */
+const FILTER_VALUE_SOURCE = withoutComments(fs.readFileSync(FILTER_VALUE_SRC, 'utf8'));
+
+/* ------------------------------------------------------------------ *
+ * Самопроверка: чистая функция и фикстурные кейсы CSS-правила.
+ * ------------------------------------------------------------------ */
+
+/** Позитив-мета: шаблон обязан присутствовать в тексте файла сторожа. */
+interface PositiveCheck {
+  name: string;
+  pattern: RegExp;
+  reason: string;
+}
+
+const POSITIVE_FIXTURE_CHECK: PositiveCheck = {
+  name: 'fixture',
+  pattern: /needle/,
+  reason: 'шаблон не найден',
+};
+
+/**
+ * Компактная фикстура правила ширины: растянутая ячейка, обёртка на всю
+ * ширину, снятый пол, компактный чип и подпись с остатком ширины. Все
+ * веточные кейсы ниже — мутации этой фикстуры.
+ */
+const CLEAN_ENUM_CSS = [
+  '.ft-row__value .fv:has(> .fv-user),',
+  '.ft-row__value .fv:has(> .fv-enum) {',
+  '  align-self: stretch;',
+  '  min-width: 0;',
+  '}',
+  '',
+  '.ft-row__value .fv-user,',
+  '.ft-row__value .fv-enum {',
+  '  width: 100%;',
+  '  min-width: 0;',
+  '}',
+  '',
+  '.ft-row__value .fv-enum .entity-chip-field,',
+  '.ft-row__value .fv-enum .link-value-wrap {',
+  '  width: 100%;',
+  '  min-width: 0;',
+  '}',
+  '',
+  '.ft-row__value .fv-enum .link-value-field {',
+  '  padding-right: 26px;',
+  '}',
+  '',
+  '.fv-enum .prop-ref-cloud {',
+  '  gap: 2px;',
+  '  padding: 1px 2px 1px 4px;',
+  '}',
+  '',
+  '.fv-enum .prop-ref-cloud .mini-icon:empty {',
+  '  display: none;',
+  '}',
+  '',
+  '.fv-enum .prop-ref-cloud .prc-title {',
+  '  flex: 1 1 auto;',
+  '  min-width: 0;',
+  '}',
+  '',
+].join('\n');
+
+/** e1: правила растяжения ячейки нет. */
+const WITHOUT_CELL_CSS = CLEAN_ENUM_CSS.replace(
+  '.ft-row__value .fv:has(> .fv-enum)',
+  '.fv-enum-mutated',
+);
+
+/** e2: у ячейки пропал `align-self: stretch`. */
+const WITHOUT_STRETCH_CSS = CLEAN_ENUM_CSS.replace('  align-self: stretch;\n', '');
+
+/** e3: у ячейки пропал `min-width: 0`. */
+const WITHOUT_CELL_MIN_WIDTH_CSS = CLEAN_ENUM_CSS.replace(
+  '  align-self: stretch;\n  min-width: 0;\n',
+  '  align-self: stretch;\n',
+);
+
+/** e4: правила обёртки нет. */
+const WITHOUT_WRAP_CSS = CLEAN_ENUM_CSS.replace(
+  '.ft-row__value .fv-enum',
+  '.fv-enum-mutated',
+);
+
+/** e5: у обёртки пропал `width: 100%`. */
+const WITHOUT_WRAP_WIDTH_CSS = CLEAN_ENUM_CSS.replace(
+  '.ft-row__value .fv-user,\n.ft-row__value .fv-enum {\n  width: 100%;\n  min-width: 0;\n}',
+  '.ft-row__value .fv-user,\n.ft-row__value .fv-enum {\n  min-width: 0;\n}',
+);
+
+/** e6: у обёртки пропал `min-width: 0`. */
+const WITHOUT_WRAP_MIN_WIDTH_CSS = CLEAN_ENUM_CSS.replace(
+  '.ft-row__value .fv-user,\n.ft-row__value .fv-enum {\n  width: 100%;\n  min-width: 0;\n}',
+  '.ft-row__value .fv-user,\n.ft-row__value .fv-enum {\n  width: 100%;\n}',
+);
+
+/** e7: правила снятия пола `.link-value-wrap` нет. */
+const WITHOUT_FLOOR_CSS = CLEAN_ENUM_CSS.replace(
+  '.ft-row__value .fv-enum .link-value-wrap',
+  '.fv-enum-field-mutated',
+);
+
+/** e8: у поля пропал `min-width: 0`. */
+const WITHOUT_FIELD_MIN_WIDTH_CSS = CLEAN_ENUM_CSS.replace(
+  '.ft-row__value .fv-enum .entity-chip-field,\n.ft-row__value .fv-enum .link-value-wrap {\n  width: 100%;\n  min-width: 0;\n}',
+  '.ft-row__value .fv-enum .entity-chip-field,\n.ft-row__value .fv-enum .link-value-wrap {\n  width: 100%;\n}',
+);
+
+/** e9: пустой слот значка снова занимает место (`display: none` снят). */
+const WITHOUT_ICON_DISPLAY_CSS = CLEAN_ENUM_CSS.replace('  display: none;\n', '');
+
+/** e10: правила компактного чипа нет. */
+const WITHOUT_CHIP_RULE_CSS = CLEAN_ENUM_CSS.replace(
+  '.fv-enum .prop-ref-cloud {\n  gap: 2px;\n  padding: 1px 2px 1px 4px;\n}\n\n',
+  '',
+);
+
+/** e11: у чипа не уменьшен зазор (`gap` пропал). */
+const WITHOUT_CHIP_GAP_CSS = CLEAN_ENUM_CSS.replace('  gap: 2px;\n', '');
+
+/** e12: подпись чипа перестала сжиматься (`min-width: 0` пропал). */
+const WITHOUT_CHIP_TITLE_MIN_WIDTH_CSS = CLEAN_ENUM_CSS.replace(
+  '.fv-enum .prop-ref-cloud .prc-title {\n  flex: 1 1 auto;\n  min-width: 0;\n}',
+  '.fv-enum .prop-ref-cloud .prc-title {\n  flex: 1 1 auto;\n}',
+);
+
+/** e13: поле снова резервирует запас под две угловые кнопки (`padding-right` пропал). */
+const WITHOUT_CHIP_FIELD_PAD_CSS = CLEAN_ENUM_CSS.replace('  padding-right: 26px;\n', '');
+
+const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
+  // --- ветки детектора e1–e13 ---
+  {
+    name: 'чисто: ячейка растянута, обёртка на всю ширину, чип компактен',
+    run: () => assert.deepEqual(collectEnumWidthViolations(CLEAN_ENUM_CSS), []),
+  },
+  {
+    name: 'e1: нет правила растяжения ячейки',
+    run: () =>
+      assert.deepEqual(collectEnumWidthViolations(WITHOUT_CELL_CSS), [
+        'нет правила «.ft-row__value .fv:has(> .fv-enum)» — ячейка перечисления не растягивается',
+      ]),
+  },
+  {
+    name: 'e2: у ячейки пропал align-self: stretch',
+    run: () =>
+      assert.deepEqual(collectEnumWidthViolations(WITHOUT_STRETCH_CSS), [
+        'у «.ft-row__value .fv:has(> .fv-enum)» нет align-self: stretch',
+      ]),
+  },
+  {
+    name: 'e3: у ячейки пропал min-width: 0',
+    run: () =>
+      assert.deepEqual(collectEnumWidthViolations(WITHOUT_CELL_MIN_WIDTH_CSS), [
+        'у «.ft-row__value .fv:has(> .fv-enum)» нет min-width: 0',
+      ]),
+  },
+  {
+    name: 'e4: нет правила обёртки перечисления',
+    run: () =>
+      assert.deepEqual(collectEnumWidthViolations(WITHOUT_WRAP_CSS), [
+        'нет правила «.ft-row__value .fv-enum» — обёртка не заполняет ширину ячейки',
+      ]),
+  },
+  {
+    name: 'e5: у обёртки пропал width: 100%',
+    run: () =>
+      assert.deepEqual(collectEnumWidthViolations(WITHOUT_WRAP_WIDTH_CSS), [
+        'у «.ft-row__value .fv-enum» нет width: 100%',
+      ]),
+  },
+  {
+    name: 'e6: у обёртки пропал min-width: 0',
+    run: () =>
+      assert.deepEqual(collectEnumWidthViolations(WITHOUT_WRAP_MIN_WIDTH_CSS), [
+        'у «.ft-row__value .fv-enum» нет min-width: 0',
+      ]),
+  },
+  {
+    name: 'e7: нет правила снятия пола .link-value-wrap',
+    run: () =>
+      assert.deepEqual(collectEnumWidthViolations(WITHOUT_FLOOR_CSS), [
+        'нет правила «.ft-row__value .fv-enum .link-value-wrap» — пол поля не снят',
+      ]),
+  },
+  {
+    name: 'e8: у поля пропал min-width: 0',
+    run: () =>
+      assert.deepEqual(collectEnumWidthViolations(WITHOUT_FIELD_MIN_WIDTH_CSS), [
+        'у «.ft-row__value .fv-enum .link-value-wrap» нет min-width: 0',
+      ]),
+  },
+  {
+    name: 'e9: пустой слот значка не скрыт',
+    run: () =>
+      assert.deepEqual(collectEnumWidthViolations(WITHOUT_ICON_DISPLAY_CSS), [
+        '«.fv-enum .prop-ref-cloud .mini-icon:empty» не скрывает пустой слот — он съедает ширину подписи',
+      ]),
+  },
+  {
+    name: 'e10: нет правила компактного чипа',
+    run: () =>
+      assert.deepEqual(collectEnumWidthViolations(WITHOUT_CHIP_RULE_CSS), [
+        'нет правила «.fv-enum .prop-ref-cloud» — чип не приведён к компактному виду',
+      ]),
+  },
+  {
+    name: 'e11: у чипа не уменьшен зазор',
+    run: () =>
+      assert.deepEqual(collectEnumWidthViolations(WITHOUT_CHIP_GAP_CSS), [
+        'у «.fv-enum .prop-ref-cloud» не уменьшен зазор (gap)',
+      ]),
+  },
+  {
+    name: 'e12: подпись чипа не сжимается без min-width: 0',
+    run: () =>
+      assert.deepEqual(collectEnumWidthViolations(WITHOUT_CHIP_TITLE_MIN_WIDTH_CSS), [
+        'у «.fv-enum .prop-ref-cloud .prc-title» нет min-width: 0 — подпись не сжимается',
+      ]),
+  },
+  {
+    name: 'e13: поле не снимает запас под две угловые кнопки',
+    run: () =>
+      assert.deepEqual(collectEnumWidthViolations(WITHOUT_CHIP_FIELD_PAD_CSS), [
+        'у «.ft-row__value .fv-enum .link-value-field» не снят запас 56px под две угловые кнопки',
+      ]),
+  },
+  // --- помощники самопроверки ---
+  {
+    name: 'позитив-мета: шаблон найден — чисто',
+    run: () => assert.deepEqual(positiveCheckViolations([POSITIVE_FIXTURE_CHECK], 'needle'), []),
+  },
+  {
+    name: 'позитив-мета: шаблон не найден — красный',
+    run: () =>
+      assert.deepEqual(positiveCheckViolations([POSITIVE_FIXTURE_CHECK], 'other'), [
+        'fixture: шаблон не найден',
+      ]),
+  },
+  {
+    name: 'счётчик проверок: проверка выполнена — чисто',
+    run: () => assert.deepEqual(assertionCountViolations('fixture', 0, 1), []),
+  },
+  {
+    name: 'счётчик проверок: нулевое число проверок — красный',
+    run: () =>
+      assert.deepEqual(assertionCountViolations('fixture', 0, 0), [
+        'кейс самопроверки «fixture» не выполнил ни одной проверки',
+      ]),
+  },
+  {
+    name: 'счётчик проверок: тело кейса — no-op — красный',
+    run: () => {
+      const noopCase = { name: 'fixture-noop', run: (): void => {} };
+      const before = selfCheckAssertions;
+      noopCase.run();
+      assert.deepEqual(assertionCountViolations(noopCase.name, before, selfCheckAssertions), [
+        'кейс самопроверки «fixture-noop» не выполнил ни одной проверки',
+      ]);
+    },
+  },
+  {
+    name: 'линия кейсов: пустая линия',
+    run: () =>
+      assert.deepEqual(caseLineViolations('fixtureLine', [], [{ name: 'fixture-a' }]), [
+        'линия fixtureLine пуста — перечень кейсов не сокращается до нуля',
+      ]),
+  },
+  {
+    name: 'линия кейсов: пустая линия без кейсов',
+    run: () =>
+      assert.deepEqual(caseLineViolations('fixtureLine', [], []), [
+        'линия fixtureLine пуста — перечень кейсов не сокращается до нуля',
+      ]),
+  },
+  {
+    name: 'линия кейсов: строка линии без кейса',
+    run: () =>
+      assert.deepEqual(
+        caseLineViolations('fixtureLine', ['fixture-a', 'fixture-b'], [{ name: 'fixture-a' }]),
+        ['fixture-b: кейс линии fixtureLine снят'],
+      ),
+  },
+  {
+    name: 'линия кейсов: кейс вне линии',
+    run: () =>
+      assert.deepEqual(
+        caseLineViolations(
+          'fixtureLine',
+          ['fixture-a'],
+          [{ name: 'fixture-a' }, { name: 'fixture-b' }],
+        ),
+        ['fixture-b: кейса нет в линии fixtureLine'],
+      ),
+  },
+  {
+    name: 'линия кейсов: согласована',
+    run: () =>
+      assert.deepEqual(caseLineViolations('fixtureLine', ['fixture-a'], [{ name: 'fixture-a' }]), []),
+  },
+];
+
+/**
+ * Базовая линия имён кейсов самопроверки: снимок таблицы `SELF_CHECK_CASES`.
+ * Строка сокращается только вместе с кейсом; новый кейс заводится вместе со
+ * строкой линии. Снятие строки линии вместе с кейсом краснит якорь скелета и
+ * тексты `it` (точный список границ — в шапке файла).
+ */
+const SELF_CHECK_BASELINE: readonly string[] = [
+  'чисто: ячейка растянута, обёртка на всю ширину, чип компактен',
+  'e1: нет правила растяжения ячейки',
+  'e2: у ячейки пропал align-self: stretch',
+  'e3: у ячейки пропал min-width: 0',
+  'e4: нет правила обёртки перечисления',
+  'e5: у обёртки пропал width: 100%',
+  'e6: у обёртки пропал min-width: 0',
+  'e7: нет правила снятия пола .link-value-wrap',
+  'e8: у поля пропал min-width: 0',
+  'e9: пустой слот значка не скрыт',
+  'e10: нет правила компактного чипа',
+  'e11: у чипа не уменьшен зазор',
+  'e12: подпись чипа не сжимается без min-width: 0',
+  'e13: поле не снимает запас под две угловые кнопки',
+  'позитив-мета: шаблон найден — чисто',
+  'позитив-мета: шаблон не найден — красный',
+  'счётчик проверок: проверка выполнена — чисто',
+  'счётчик проверок: нулевое число проверок — красный',
+  'счётчик проверок: тело кейса — no-op — красный',
+  'линия кейсов: пустая линия',
+  'линия кейсов: пустая линия без кейсов',
+  'линия кейсов: строка линии без кейса',
+  'линия кейсов: кейс вне линии',
+  'линия кейсов: согласована',
+];
+
+/**
+ * Линия кейсов самопроверки: пустая линия, снятый кейс и кейс вне линии —
+ * красный. Проверка двусторонняя (образец — `guard-keymap-registry`,
+ * `caseLineViolations`): линия — снимок таблицы кейсов.
+ */
+function caseLineViolations(
+  lineName: string,
+  baseline: readonly string[],
+  cases: readonly { name: string }[],
+): string[] {
+  if (baseline.length === 0) {
+    return [`линия ${lineName} пуста — перечень кейсов не сокращается до нуля`];
+  }
+  const names = new Set(cases.map((testCase) => testCase.name));
+  return [
+    ...baseline
+      .filter((name) => !names.has(name))
+      .map((name) => `${name}: кейс линии ${lineName} снят`),
+    ...[...names]
+      .filter((name) => !baseline.includes(name))
+      .map((name) => `${name}: кейса нет в линии ${lineName}`),
+  ];
+}
+
+/**
+ * Счётчик проверок: кейс самопроверки обязан выполнить хотя бы одну проверку.
+ * Пустой `run()` (снятый ассерт при живом имени кейса) — красный.
+ */
+function assertionCountViolations(caseName: string, before: number, after: number): string[] {
+  if (after > before) return [];
+  return [`кейс самопроверки «${caseName}» не выполнил ни одной проверки`];
+}
+
+/** Нарушения позитивов-мета по переданному тексту файла сторожа. */
+function positiveCheckViolations(checks: readonly PositiveCheck[], source: string): string[] {
+  return checks
+    .filter((check) => !check.pattern.test(source))
+    .map((check) => `${check.name}: ${check.reason}`);
+}
+
+/** Линии включения по данным и таблица самопроверки не пусты. */
+function assertNonEmptyLines(): void {
+  assert.ok(SELF_CHECK_CASES.length > 0, 'таблица SELF_CHECK_CASES пуста');
+  assert.ok(SELF_CHECK_BASELINE.length > 0, 'линия SELF_CHECK_BASELINE пуста');
+  assert.ok(GUARD_POSITIVE_CHECKS.length > 0, 'таблица GUARD_POSITIVE_CHECKS пуста');
+  assert.ok(GUARD_POSITIVE_BASELINE.length > 0, 'линия GUARD_POSITIVE_BASELINE пуста');
 }
 
 // ---------------------------------------------------------------------------
@@ -396,48 +841,59 @@ async function commitFreeText(root: ShimElement, text: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 describe('guard: перечисления редактора отбора — стандартное поле закрытого набора (1f3f0df5)', () => {
-  const css = fs.readFileSync(STYLESHEET, 'utf8');
-  const source = withoutComments(fs.readFileSync(FILTER_VALUE_SRC, 'utf8'));
-  const enumBody = functionBody(source, 'enumControl');
+  it('линии включения по данным и самопроверка не пусты', () => {
+    assert.equal(
+      path.resolve(SELF_FILE),
+      path.resolve(fileURLToPath(import.meta.url)),
+      'SELF_FILE указывает не на сам файл сторожа',
+    );
+    assert.deepEqual(
+      caseLineViolations('GUARD_POSITIVE_BASELINE', GUARD_POSITIVE_BASELINE, GUARD_POSITIVE_CHECKS),
+      [],
+      'якорь: линия позитивов сторожа разошлась с таблицей',
+    );
+    assert.deepEqual(
+      positiveCheckViolations(GUARD_POSITIVE_CHECKS, fs.readFileSync(SELF_FILE, 'utf8')),
+      [],
+      'якорь: позитив сторожа не исполняется в его файле',
+    );
+    assertNonEmptyLines();
+  });
+
+  it('самопроверка логики сторожа', () => {
+    for (const probe of SELF_CHECK_CASES) {
+      const before = selfCheckAssertions;
+      try {
+        probe.run();
+      } catch (error) {
+        assert.fail(`кейс самопроверки «${probe.name}»: ${(error as Error).message}`);
+      }
+      const assertionViolations = assertionCountViolations(probe.name, before, selfCheckAssertions);
+      assert.deepEqual(assertionViolations, [], assertionViolations.join('\n'));
+    }
+  });
+
+  it('линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', () => {
+    assert.equal(
+      SELF_CHECK_BASELINE.length,
+      SELF_CHECK_CASES.length,
+      'линия SELF_CHECK_BASELINE покрывает таблицу кейсов один к одному',
+    );
+    const found = caseLineViolations('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES);
+    assert.deepEqual(found, [], `линия кейсов самопроверки нарушена:\n${found.join('\n')}`);
+  });
 
   it('ячейка-перечисление получает ширину колонки значения (нулевых ширин нет)', () => {
-    assert.deepEqual(collectEnumWidthViolations(css), []);
-  });
-
-  it('правило краснеет, если перечисление перестало растягиваться', () => {
-    const withoutCell = css.replace(ENUM_CELL_SELECTOR, '.fv-enum-mutated');
-    assert.ok(
-      collectEnumWidthViolations(withoutCell).some((v) => v.includes('не растягивается')),
-      'без растяжения ячейки чип-поле снова схлопнется',
-    );
-
-    const withoutStretch = css.replace(
-      /(\.ft-row__value \.fv:has\(> \.fv-enum\)[^{]*\{)([\s\S]*?)(\n\})/,
-      (_all, head: string, bodyText: string, tail: string) =>
-        `${head}${bodyText.replace(/\s*align-self:\s*stretch;/, '')}${tail}`,
-    );
-    assert.notEqual(withoutStretch, css, 'мутация обязана менять CSS');
-    assert.ok(
-      collectEnumWidthViolations(withoutStretch).some((v) => v.includes('align-self: stretch')),
-      'потеря align-self: stretch обязана краснеть',
-    );
-  });
-
-  it('правило краснеет, если обёртка перестала заполнять ширину или вернулся пол 220px', () => {
-    const withoutWrap = css.replace(ENUM_WRAP_SELECTOR, '.fv-enum-mutated');
-    assert.ok(
-      collectEnumWidthViolations(withoutWrap).some((v) => v.includes('не заполняет ширину')),
-      'без width: 100% чип-поле не получает ширину колонки',
-    );
-
-    const withoutFloor = css.replace(ENUM_WRAP_FIELD_SELECTOR, '.fv-enum-field-mutated');
-    assert.ok(
-      collectEnumWidthViolations(withoutFloor).some((v) => v.includes('пол поля не снят')),
-      'без снятия пола `.link-value-wrap` поле выходит за узкую колонку',
-    );
+    const css = fs.readFileSync(STYLESHEET, 'utf8');
+    assert.equal(css, CSS, 'прямое чтение filter-tree.css совпадает с общим чтением');
+    const violations = collectEnumWidthViolations(css);
+    assert.deepEqual(violations, [], violations.join('\n'));
   });
 
   it('enumControl строит buildEntityChipField закрытого набора, без прежних компонентов', () => {
+    const source = withoutComments(fs.readFileSync(FILTER_VALUE_SRC, 'utf8'));
+    assert.equal(source, FILTER_VALUE_SOURCE, 'прямое чтение filter-value.ts совпадает с общим чтением');
+    const enumBody = functionBody(source, 'enumControl');
     assert.ok(enumBody.includes('buildEntityChipField('), 'перечисление — чип-поле закрытого набора');
     assert.ok(enumBody.includes("optionsHeader: t('filterValue.optionsHeader.values')"), 'выпадашка — группа «Значения»');
     assert.ok(enumBody.includes('initialOptions'), 'каталог заполняет подписи чипов сразу');
@@ -595,4 +1051,271 @@ describe('guard: перечисления редактора отбора — с
       'свободный текст в модель не попал',
     );
   });
+
+  it('позитивы сторожа: проверки реально исполняются в файле', () => {
+    assert.equal(
+      path.resolve(SELF_FILE),
+      path.resolve(fileURLToPath(import.meta.url)),
+      'SELF_FILE указывает не на сам файл сторожа',
+    );
+    assert.deepEqual(
+      caseLineViolations('GUARD_POSITIVE_BASELINE', GUARD_POSITIVE_BASELINE, GUARD_POSITIVE_CHECKS),
+      [],
+      'линия позитивов сторожа разошлась с таблицей',
+    );
+    assert.deepEqual(
+      positiveCheckViolations(GUARD_POSITIVE_CHECKS, fs.readFileSync(SELF_FILE, 'utf8')),
+      [],
+      'позитив сторожа не исполняется в его файле',
+    );
+  });
 });
+
+/**
+ * Позитивы-мета сторожа: их исполнение в самом файле ловится шаблоном по
+ * тексту `SELF_FILE`. Снятие счётчика, проверки в цикле самопроверки, `it`
+ * самопроверки, линии имён, главного ассерта или положительных проверок
+ * краснит прогон (взаимный якорь в первом и последнем `it`).
+ */
+const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
+  {
+    name: 'счётчик проверок: объявлен',
+    pattern: /let selfCheckAssertions\s*=\s*0;/,
+    reason: 'счётчик проверок снят',
+  },
+  {
+    name: 'счётчик проверок: Proxy считает вызовы',
+    pattern: /const assert: typeof nodeAssert = new Proxy\(nodeAssert,\s*\{/,
+    reason: 'Proxy-счётчик проверок заменён обычным assert',
+  },
+  {
+    name: 'счётчик проверок: инкремент на каждом вызове',
+    pattern: /selfCheckAssertions \+= 1;/,
+    reason: 'счётчик проверок не увеличивается',
+  },
+  {
+    name: 'проверка счётчика: before до run в цикле',
+    pattern:
+      /for \(const probe of SELF_CHECK_CASES\) \{\s*const before = selfCheckAssertions;\s*try \{\s*probe\.run\(\);/,
+    reason: 'снимок счётчика до run() в цикле самопроверки снят',
+  },
+  {
+    name: 'проверка счётчика: вызов и проверка в цикле',
+    pattern:
+      /const assertionViolations = assertionCountViolations\(\s*probe\.name,\s*before,\s*selfCheckAssertions,?\s*\);\s*assert\.deepEqual\(assertionViolations, \[\], assertionViolations\.join\('\\n'\)\);/,
+    reason: 'проверка числа проверок в цикле самопроверки снята или изменена',
+  },
+  {
+    name: 'самопроверка: ошибка кейса не глотается',
+    pattern: /catch \(error\) \{\s*assert\.fail\(/,
+    reason: 'ошибка кейса самопроверки не превращается в красный через assert.fail',
+  },
+  {
+    name: 'самопроверка логики: it удерживается',
+    pattern:
+      /it\(\s*'самопроверка логики сторожа',\s*\(\)\s*=>\s*\{[\s\S]*?for \(const probe of SELF_CHECK_CASES\)/,
+    reason: 'it самопроверки логики сторожа снят или его цикл изменён',
+  },
+  {
+    name: 'линия имён кейсов: it удерживается',
+    pattern:
+      /it\(\s*'линия имён кейсов самопроверки совпадает с таблицей \(двусторонняя\)',\s*\(\)\s*=>\s*\{[\s\S]*?caseLineViolations\('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES\)/,
+    reason: 'it двусторонней сверки линии имён кейсов снят или его ассерт изменён',
+  },
+  {
+    name: 'позитивы сторожа: it удерживается',
+    pattern:
+      /it\(\s*'позитивы сторожа: проверки реально исполняются в файле',\s*\(\)\s*=>\s*\{[\s\S]*?positiveCheckViolations\(GUARD_POSITIVE_CHECKS, fs\.readFileSync\(SELF_FILE, 'utf8'\)\)/,
+    reason: 'it проверки позитивов-мета снят или его вызовы изменены',
+  },
+  {
+    name: 'якорь: первый it самопроверки удерживается',
+    pattern:
+      /it\(\s*'линии включения по данным и самопроверка не пусты',\s*\(\)\s*=>\s*\{[\s\S]*?positiveCheckViolations\(GUARD_POSITIVE_CHECKS, fs\.readFileSync\(SELF_FILE, 'utf8'\)\)[\s\S]*?assertNonEmptyLines\(\);/,
+    reason: 'первый it с якорной сверкой позитивов-мета снят или изменён',
+  },
+  {
+    name: 'линии включения: assertNonEmptyLines проверяет все линии',
+    pattern:
+      /function assertNonEmptyLines\(\): void \{[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0[\s\S]*?\n\}/,
+    reason: 'проверка непустоты линий включения ослаблена или снята',
+  },
+  {
+    name: 'якорь: вызов assertNonEmptyLines из первого it',
+    pattern: /^\s{4}assertNonEmptyLines\(\);/m,
+    reason: 'вызов проверки пустоты линий из первого it снят',
+  },
+  {
+    name: 'якорь: прямой it якорей удерживается',
+    pattern: /it\(\s*'якорь самопроверки: тексты it не сокращены \(прямой\)'/,
+    reason: 'прямой якорный it снят',
+  },
+  {
+    name: 'якорь: взаимный it якорей удерживается',
+    pattern: /it\(\s*'якорь самопроверки: тексты it не сокращены \(взаимный\)'/,
+    reason: 'взаимный якорный it снят',
+  },
+  {
+    name: 'якорь: прямая проверка читает реальный filter-tree.css',
+    pattern:
+      /it\(\s*'ячейка-перечисление получает ширину колонки значения \(нулевых ширин нет\)',\s*\(\)\s*=>\s*\{\s*const css = fs\.readFileSync\(STYLESHEET, 'utf8'\);\s*assert\.equal\(css, CSS, 'прямое чтение filter-tree\.css совпадает с общим чтением'\);\s*const violations = collectEnumWidthViolations\(css\);/,
+    reason: 'прямая проверка фильтра стиля снята, переименована или читает не тот источник',
+  },
+  {
+    name: 'якорь: прямая проверка читает реальный filter-value.ts',
+    pattern:
+      /it\(\s*'enumControl строит buildEntityChipField закрытого набора, без прежних компонентов',\s*\(\)\s*=>\s*\{\s*const source = withoutComments\(fs\.readFileSync\(FILTER_VALUE_SRC, 'utf8'\)\);\s*assert\.equal\(source, FILTER_VALUE_SOURCE, 'прямое чтение filter-value\.ts совпадает с общим чтением'\);/,
+    reason: 'прямая проверка enumControl снята, переименована или читает не тот источник',
+  },
+  {
+    name: 'якорь: ячейка — разметка buildEntityChipField',
+    pattern:
+      /it\(\s*'ячейка — разметка buildEntityChipField: поле, чипы, угловой крестик, без прежних'/,
+    reason: 'it проверки разметки ячейки снят или переименован',
+  },
+  {
+    name: 'якорь: фокус открывает выпадашку «Значения»',
+    pattern:
+      /it\(\s*'фокус открывает выпадашку «Значения» с чекбоксами во всех строках'/,
+    reason: 'it проверки выпадашки снят или переименован',
+  },
+  {
+    name: 'якорь: чекбокс добавляет и снимает код',
+    pattern:
+      /it\(\s*'чекбокс добавляет код, повторная отметка снимает; список не закрывается'/,
+    reason: 'it проверки чекбокса снят или переименован',
+  },
+  {
+    name: 'якорь: устаревший код вне словаря сохраняется',
+    pattern:
+      /it\(\s*'устаревший код вне словаря сохраняется при отметке и снятии \(ревизия № 3\)'/,
+    reason: 'it проверки устаревшего кода снят или переименован',
+  },
+  {
+    name: 'якорь: крестик чипа и угловой крестик удаляют коды',
+    pattern:
+      /it\(\s*'крестик чипа и угловой крестик удаляют коды; свободный текст не попадает'/,
+    reason: 'it проверки крестиков снят или переименован',
+  },
+  {
+    name: 'якорь: свободный текст не пишется в AST',
+    pattern:
+      /it\(\s*'свободный текст не пишется в AST, даже когда набор не пуст'/,
+    reason: 'it проверки свободного текста снят или переименован',
+  },
+];
+
+const GUARD_POSITIVE_BASELINE: readonly string[] = [
+  'счётчик проверок: объявлен',
+  'счётчик проверок: Proxy считает вызовы',
+  'счётчик проверок: инкремент на каждом вызове',
+  'проверка счётчика: before до run в цикле',
+  'проверка счётчика: вызов и проверка в цикле',
+  'самопроверка: ошибка кейса не глотается',
+  'самопроверка логики: it удерживается',
+  'линия имён кейсов: it удерживается',
+  'позитивы сторожа: it удерживается',
+  'якорь: первый it самопроверки удерживается',
+  'линии включения: assertNonEmptyLines проверяет все линии',
+  'якорь: вызов assertNonEmptyLines из первого it',
+  'якорь: прямой it якорей удерживается',
+  'якорь: взаимный it якорей удерживается',
+  'якорь: прямая проверка читает реальный filter-tree.css',
+  'якорь: прямая проверка читает реальный filter-value.ts',
+  'якорь: ячейка — разметка buildEntityChipField',
+  'якорь: фокус открывает выпадашку «Значения»',
+  'якорь: чекбокс добавляет и снимает код',
+  'якорь: устаревший код вне словаря сохраняется',
+  'якорь: крестик чипа и угловой крестик удаляют коды',
+  'якорь: свободный текст не пишется в AST',
+];
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` этого
+ * файла удержан по хешу, а весь остальной код, фикстуры и чтения источников —
+ * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
+ * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
+ * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
+ * чтения; границы самопроверки — точный список 1–3 в шапке файла, пересчёт —
+ * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
+ * `guard-anchors-fresh.test.ts`.
+ */
+const SELF_SOURCE_SKELETON_HASH = '7d07f3a5e5a06731';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
+  { name: 'самопроверка логики сторожа', hash: '194017f23fcd5ebf' },
+  { name: 'линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', hash: 'e2bd1ca42f46e233' },
+  { name: 'ячейка-перечисление получает ширину колонки значения (нулевых ширин нет)', hash: '7643814c32c4ab77' },
+  { name: 'enumControl строит buildEntityChipField закрытого набора, без прежних компонентов', hash: 'de505c7f05a11ab3' },
+  { name: 'ячейка — разметка buildEntityChipField: поле, чипы, угловой крестик, без прежних', hash: 'db1880ae02c3846f' },
+  { name: 'фокус открывает выпадашку «Значения» с чекбоксами во всех строках', hash: '7b89cd90e0da75fe' },
+  { name: 'чекбокс добавляет код, повторная отметка снимает; список не закрывается', hash: 'b5441dcd901da640' },
+  { name: 'устаревший код вне словаря сохраняется при отметке и снятии (ревизия № 3)', hash: '5037db425a2a5498' },
+  { name: 'крестик чипа и угловой крестик удаляют коды; свободный текст не попадает', hash: '3f56a8f350d70ac8' },
+  { name: 'свободный текст не пишется в AST, даже когда набор не пуст', hash: '5687b1d4a8058b9e' },
+  { name: 'позитивы сторожа: проверки реально исполняются в файле', hash: '50e1cfe0c5dcb594' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: 'a94dbe54e000a51d' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: 'd894d6d162e42688' },
+];
+
+describe('якорь самопроверки: тексты it не сокращены', () => {
+  it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    assert.equal(
+      path.resolve(SELF_FILE),
+      path.resolve(fileURLToPath(import.meta.url)),
+      'SELF_FILE указывает не на сам файл сторожа',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+      1,
+      'фикстура скелета: несовпавший якорь — красный',
+    );
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+      0,
+      'фикстура скелета: совпавший якорь — чисто',
+    );
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+    const probe = 'it("x", () => { assert.ok(true); })';
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }]).length,
+      0,
+      'фикстура якоря: совпадающий текст — чисто',
+    );
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+      1,
+      'фикстура якоря: изменённый текст — красный',
+    );
+  });
+
+  it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    assert.equal(
+      path.resolve(SELF_FILE),
+      path.resolve(fileURLToPath(import.meta.url)),
+      'SELF_FILE указывает не на сам файл сторожа',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+  });
+});
+/* self-source-anchors:end */
