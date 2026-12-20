@@ -24,6 +24,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -129,3 +130,24 @@ describe('сторож: рутина — в статусбар, сбой и от
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '9d069ad058349ecf';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'копирование в буфер в карточке публикации — без вида (два места)', hash: 'dcd7150277c27231' },
+  { name: 'отказ сервера 409 по обложке публикации — error-тост', hash: '6f97bdab092b7136' },
+  { name: 'дублирование записи в хронике — error-тост (серверная операция)', hash: '5b3a2be4ec2306e2' },
+  { name: 'копирование блока в буфер трансклюзии — без вида', hash: '27e928331ae4d9d3' },
+  { name: 'подсказки etnimg-ссылки — в статусбар, сбой открытия — error-тостом', hash: 'e70db6469a78c0e8' },
+  { name: 'отклонение несовместимого drop фильтра — в статусбар (два места)', hash: '4d3724904ca867e7' },
+  { name: 'неперенесённые свойства при вставке — warning-тост', hash: '6e30b5142cd5ac26' },
+  { name: 'неперенесённые части мысли/связи при вставке — warning-тост (e1b5daa0)', hash: 'bea589548076795f' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-notice-routine.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

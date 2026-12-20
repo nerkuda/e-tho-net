@@ -30,6 +30,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { pluralCategory, type PluralCatalog } from '../src/renderer/lib/plural.js';
 import { ruPlurals } from '../src/renderer/lib/locales/ru.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LOCALES_DIR = path.join(CLIENT_ROOT, 'src', 'renderer', 'lib', 'locales');
@@ -131,3 +132,18 @@ describe('guard: категории плюрализации', () => {
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '782e6a7f63cf558a';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'каждый язык заполняет обязательные категории и не заводит лишних', hash: '840151468530f227' },
+  { name: 'выбор формы покрывает весь корпус чисел (категория всегда есть в формах)', hash: '95c49f4e3e5b241d' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-plural-categories.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

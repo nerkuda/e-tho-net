@@ -28,7 +28,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean } from './guard-helpers.js';
+import { assertGuardClean, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -95,3 +95,19 @@ describe('guard: electron-updater удалён из клиента (61cec451)', 
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'ef14d5062eae8930';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'исходники клиента не импортируют electron-updater', hash: '4c3711f12c613cc9' },
+  { name: 'в зависимостях клиента нет electron-updater', hash: 'd1a03434b53cdf28' },
+  { name: 'electron-builder.yml не публикует фид автообновления', hash: '04ed19fb38d7f7be' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-no-electron-updater.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

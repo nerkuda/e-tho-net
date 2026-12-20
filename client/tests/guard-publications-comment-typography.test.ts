@@ -27,6 +27,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RENDERER = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -157,3 +158,23 @@ describe('документ публикации не переопределяе�
     assert.match(body, /max-height:\s*none/);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'fa55fb00714db0e1';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'токены внутриблочной типографики объявлены', hash: '228abbfdfda4ec03' },
+  { name: '.comment-view берёт line-height и метрики цитаты из токенов', hash: 'ed4ed0f662f66015' },
+  { name: '.comment-view blockquote явно перебивает прозу Web Awesome', hash: '5463dde5376427c3' },
+  { name: '.comment-view strong и заголовки не наследуют прозу Web Awesome', hash: 'b736b81e0e2146db' },
+  { name: 'тема редактора CodeMirror использует те же токены', hash: 'e7025200702a9d83' },
+  { name: 'нет правил прозы .pub-doc <тег> с типографикой', hash: '4b1b0baf28172816' },
+  { name: '.pub-doc.comment-view переопределяет только раскладку (max-height)', hash: '138a609eb3402641' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-publications-comment-typography.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

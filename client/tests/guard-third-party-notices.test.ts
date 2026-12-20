@@ -52,6 +52,7 @@ import {
 } from '../src/renderer/lib/third-party.js';
 import { ru } from '../src/renderer/lib/locales/ru.js';
 import { buildNotices } from '../scripts/generate-notices.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -437,3 +438,25 @@ describe('guard: перечень сторонних компонентов (35b
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '9563d1ae64bbbbe6';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'каждая прямая зависимость клиента описана в lib/third-party.ts', hash: '416c0ec34615ea8b' },
+  { name: 'записи каталога заполнены: библиотека npm или ассет, без дублей пакетов', hash: '622ce7263cad000c' },
+  { name: 'файлы лицензий ассетов упомянуты, записи-ассеты ссылаются на существующие файлы', hash: '38b8e154e4b499e1' },
+  { name: 'генератор notices включает вендоренные ассеты и полные тексты их лицензий', hash: 'd7bfab49a0f4f1e9' },
+  { name: 'генерация notices подключена к сборке', hash: '3bb6bc67f52dbfbd' },
+  { name: 'каждая тема интерфейса описана в каталоге и имеет полный текст MIT', hash: '57ba24ae1e3ca91e' },
+  { name: 'дисклеймер тем и фраза автора Blue Topaz — в notices и в шапке темы', hash: '67f2135e9057895e' },
+  { name: 'счётчики разделов notices сходятся с числом строк под ними', hash: 'a0579522db56a25c' },
+  { name: 'файлы лицензий тем едут в сборку и в extraResources', hash: '59b89032ad219ac1' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-third-party-notices.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

@@ -24,7 +24,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { parseEtnimgTarget } from '../src/main/etnimg.js';
-import { assertGuardClean } from './guard-helpers.js';
+import { assertGuardClean, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MAIN_ETNIMG = path.join(CLIENT_ROOT, 'src', 'main', 'etnimg.ts');
@@ -123,3 +123,22 @@ describe('guard: рендерер не резолвит вложения сам 
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '0b47d7bbd7062c40';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'обе разрешённые формы разбираются', hash: 'caab5f7680343c33' },
+  { name: 'неизвестный хост — POSIX-путь, а не третья форма', hash: '32f53717d4494564' },
+  { name: 'неразбираемый адрес и злоупотребление attachment-формой → null', hash: 'cb6614e1f8e303ff' },
+  { name: 'контракт зафиксирован в типе: вариантов `kind` ровно два', hash: '2b8eb05df61bd8b3' },
+  { name: 'в src/renderer нет rest-client и обращений к raw-вложениям', hash: '4049b088a410bd97' },
+  { name: 'cover.ts адресует картинку формой attachment/<id>, а не путём', hash: '365b2fb56e7b5c17' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-etnimg-forms.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

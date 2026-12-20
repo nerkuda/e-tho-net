@@ -38,6 +38,7 @@ import {
   listSourceFiles,
   type GuardRule,
   type GuardViolation,
+  selfSourceAnchorSuite,
 } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(
@@ -288,3 +289,24 @@ describe('диалоги: строка ошибки записи прикреп�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '179ce306e0e9bce4';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'строка ошибки не живёт в теле вкладки', hash: 'b6dfd2f706d82632' },
+  { name: 'у каждого вкладочного диалога есть footerError', hash: '2a9ba43c4e1750bd' },
+  { name: 'правило 1 краснеет на умышленно добавленном нарушении', hash: 'f97e6296d68f81fc' },
+  { name: 'правило 2 краснеет, если вкладочный диалог не передаёт footerError', hash: '93d8f07fb03e5942' },
+  { name: 'правило 3 краснеет на самодельном error-text вне lib/ui', hash: '085575bbd8ff97a1' },
+  { name: 'правила 3–5 не трогают словарь lib/ui', hash: '238033b4c62b245a' },
+  { name: 'правило 5 краснеет, если строка ошибки добавлена в тело диалога', hash: 'b9f118ce08d77212' },
+  { name: 'property-manager: редактор свойства передаёт footerError', hash: 'dd2c4721fcab410d' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-dialog-tab-error.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);
