@@ -1260,7 +1260,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     action: 'comments.delete',
     tool: 'etn.comments.delete',
     group: 'comments',
-    when: 'delete a comment (permanent or chronological) together with attachments',
+    when: 'delete a comment (permanent or chronological) with its targets',
     params: [
       { name: 'network_id', required: true, desc: 'network' },
       { name: 'comment_id', required: true, desc: 'comment id' },
@@ -1268,7 +1268,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     ],
     destructive: true,
     readOnly: false,
-    effects: 'deletes the comment, event `comment.deleted`.',
+    effects: 'deletes the comment and its targets, event `comment.deleted`.',
     errors: '`NOT_FOUND`, `VERSION_CONFLICT`.',
     paramsContract: CommentsDelete,
   },
