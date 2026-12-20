@@ -41,6 +41,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(CLIENT_TEST_DIR, '..', '..');
@@ -300,3 +301,20 @@ describe('guard: формы ответов RestClient — общие контр�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '172c9ebd5fcc2d6d';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'ответы типизированы именованными общими типами, не inline-формами', hash: '75507a443a7853d3' },
+  { name: 'ответы типизированы только типами из @etn/shared (клиентский named-тип — красный)', hash: '4a787aff8ca85603' },
+  { name: 'сторож распознаёт клиентский named-тип в ответе (self-проба)', hash: 'e56180f73c5e320b' },
+  { name: 'общие типы ответов используются и на сервере', hash: '1fbd1cc4714a9426' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-rest-response-contracts.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

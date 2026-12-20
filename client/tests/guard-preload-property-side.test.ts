@@ -18,6 +18,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it } from 'node:test';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 function read(...parts: string[]): string {
   return readFileSync(resolve(import.meta.dirname, '..', 'src', ...parts), 'utf8');
@@ -55,3 +56,18 @@ describe('сторож: side свойства-связи доходит до mai
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '4cc439d1d95d7803';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'preload передаёт side в invoke для set и remove', hash: '4fb37a2f9aa0e9aa' },
+  { name: 'контракт EtnApi объявляет side у set и remove', hash: 'c99c6147e71f5150' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-preload-property-side.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

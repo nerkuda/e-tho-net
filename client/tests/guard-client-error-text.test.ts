@@ -34,6 +34,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -177,3 +178,21 @@ describe('сторож: серверный error.message не показывае
     assert.ok(!PLAIN_ERROR_WRAP.test(correct));
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '8a8226d48255fde4';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'самодоказательство: синтетический показ message ловится, комментарий — нет', hash: 'a102de8d7e6470df' },
+  { name: 'модули с ошибками действий используют локализацию, а не сырой message', hash: 'bb233a56dd4ea04c' },
+  { name: 'isNotFoundError читает machine-readable code, а не текст', hash: 'c35ba70ce28c56ac' },
+  { name: 'link-ops пробрасывает отказ DTO через EtnError, а не plain-Error', hash: '7d1a34300ac55a05' },
+  { name: 'самодоказательство: new Error(first.message) и new Error(message) краснят', hash: '44ef1a4ea2b9f816' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-client-error-text.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

@@ -25,6 +25,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -83,3 +84,20 @@ describe('сторож: отказ подключения показывает �
     assert.match(block, /bootConnectFailure = describeConnectFailure\(err,/, 'причина отказа в boot()');
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'cb60c57524ce873b';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'выбор сохранённого сервера: describeConnectFailure, не errText', hash: 'c573f69aa27c7f27' },
+  { name: 'форма нового подключения: describeConnectFailure, не errText', hash: '6b62f125a30a28f3' },
+  { name: 'онбординг показывает отказ автоподключения при запуске', hash: '0bec151243e5f441' },
+  { name: 'boot() запоминает причину отказа автоподключения', hash: '970cef6d49b8d92f' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-connect-failure-message.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

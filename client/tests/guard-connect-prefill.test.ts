@@ -19,6 +19,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const SRC_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 
@@ -73,3 +74,21 @@ describe('проводка connect-предзаполнения установщ
     assert.match(onboarding, /urlInput\.value = prefill\.url/);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '3191badf4b89dd01';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'main разбирает argv и передаёт предзаполнение в IPC', hash: '332db10797571887' },
+  { name: 'register отдаёт предзаполнение обработчику', hash: 'da5eed3ee602572a' },
+  { name: 'handler server.connectPrefill существует', hash: 'dd12d21f2bdec4e2' },
+  { name: 'preload и контракт объявляют server.connectPrefill', hash: 'e4154a0d032b0a9b' },
+  { name: 'онбординг читает предзаполнение и заполняет поля', hash: '1dd2c6eb32e97c26' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-connect-prefill.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

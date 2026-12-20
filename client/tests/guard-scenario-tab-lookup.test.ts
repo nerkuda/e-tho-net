@@ -24,7 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { assertGuardClean, collectViolations, type GuardRule } from './guard-helpers.js';
+import { assertGuardClean, collectViolations, type GuardRule, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(import.meta.dirname, '..');
 const SCRIPTS_ROOT = path.join(CLIENT_ROOT, 'scripts');
@@ -83,3 +83,19 @@ describe('guard: вкладки стенда ищутся по позиции, �
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '5b898db45c371b9c';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'в сценариях стенда нет поиска вкладки по локализованной подписи', hash: '79601ddfde5da7de' },
+  { name: 'эталонный сценарий bfc8e6d6 адресует вкладки индексами TABS_THOUGHT', hash: '6e9f9b7747babe9d' },
+  { name: 'правило краснеет на умышленном нарушении', hash: '572e61116d8108e8' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-scenario-tab-lookup.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

@@ -30,6 +30,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 const LOCALES = path.join(RENDERER, 'lib', 'locales');
@@ -619,3 +620,29 @@ describe('guard-screen-panels: рукоятки прыжка в отборы (Ct
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '4c31a682f6c0879c';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'каждый экран объявляет свою панель с подписью и снимает её в teardown', hash: '632a75b816c39ed8' },
+  { name: 'подписи панелей есть во всех трёх словарях (ru/en/zh)', hash: '3d208a3c7466a277' },
+  { name: 'id экранных панелей не повторяются и не совпадают с панелями хрома', hash: '1b2697a07f6d1ef4' },
+  { name: 'детектор краснеет на удалении объявления, снятия панели, корня и подписи', hash: 'f12a4211e667d60a' },
+  { name: 'на каждом экране с каркасом: объявление, корень, isHidden и снятие', hash: 'b72682f15f4a4588' },
+  { name: 'подпись «Отборы» есть во всех трёх словарях', hash: '444d1575641fd816' },
+  { name: 'детектор краснеет без isHidden по каркасу и без снятия панели', hash: '53054c4b1f1f6fa7' },
+  { name: 'панели объявлены с подписью, корнем, состоянием свёртки и снятием', hash: '3c05f90a17f34b0c' },
+  { name: 'подписи отдельных панелей есть во всех трёх словарях', hash: '64e3ff05165c9963' },
+  { name: 'id панелей уникальны во всех списках', hash: '9259670f77635ea6' },
+  { name: 'детектор краснеет без объявления, состояния свёртки, снятия и подписи', hash: 'f71f0802af39c262' },
+  { name: 'каждый экран регистрирует рукоятку отборов и снимает её в teardown', hash: '9a7d4dfaeded2012' },
+  { name: 'детектор краснеет на заглушке регистрации, чужом panelId и без снятия', hash: 'd327b9104b2cc382' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-screen-panels.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

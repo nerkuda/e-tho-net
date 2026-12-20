@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REST_CLIENT_TS = path.join(
@@ -52,3 +53,18 @@ describe('сторож: meta ответа RestClient привязана к св�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '05d908efc3fba1df';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'общего поля с meta последнего ответа больше нет', hash: 'b9dc56d12da48499' },
+  { name: 'конверт ответа (data + meta) несёт сам запрос', hash: '9c7f29c77f629904' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-rest-response-meta.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

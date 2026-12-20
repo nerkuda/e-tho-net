@@ -34,7 +34,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 
-import { collectViolations, listSourceFiles, type GuardRule } from './guard-helpers.js';
+import { collectViolations, listSourceFiles, type GuardRule, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -867,3 +867,40 @@ describe('guard: ревизия всех диалогов и панелей (76c
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '6a4f110c90db60b5';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'R1: поиск — первая строка диалога, плейсхолдер из словаря', hash: '48535628affe9b02' },
+  { name: 'R2: строка управления под поиском; кнопки текущей строки гаснут без неё', hash: 'c3831a3608e249d4' },
+  { name: 'R3: футер объединённого диалога-списка — только кнопки решения', hash: '767a5ed354a14746' },
+  { name: 'R4: заголовок колонок дерева закреплён (sticky), таблица — фасад Vaadin Grid', hash: '8598f212b1c32973' },
+  { name: 'R6: редактор строки подключён двойным кликом, а не одиночным', hash: 'e21644e41fa19369' },
+  { name: 'R7: после записи список позиционируется на новой строке', hash: '0dca11e5937c9495' },
+  { name: 'R8: команды над строкой — в контекстном меню строки, без построчных крестиков', hash: '2a545c2cc6e87a2c' },
+  { name: 'R6b: пикер подтверждает выбор двойным кликом и Enter через общий фасад', hash: 'ec65c3679f6e277a' },
+  { name: 'R9: размер диалога-списка задан ролью и стабилен (fixedHeight)', hash: '0a69b337cf56ab46' },
+  { name: 'R9b: ТЕЛО диалога-списка само несёт .list-dialog-body (пустоты под списком нет)', hash: '23e213783576e6d0' },
+  { name: 'R13: смена текущей строки не сдвигает прокрутку списка (85dea121)', hash: '5e1e9bca457a2565' },
+  { name: 'правило о плейсхолдере краснеет на умышленной копии', hash: '86c9a32fa793683a' },
+  { name: 'R1: поиск — первая строка над списком, плейсхолдер из словаря', hash: '4807a95ea1ca061a' },
+  { name: 'R2: строка управления над списком; кнопки действуют на текущую строку', hash: 'd075a829bd4991ed' },
+  { name: 'R3: футер диалогов-списков — только кнопки решения', hash: 'b4e307d3cab23644' },
+  { name: 'R6: двойной клик/Enter — действие активации списка; у корзины это панель использования', hash: '8ee280e7418e2e22' },
+  { name: 'R7: после создания копии отбора список позиционируется на новой записи', hash: '8388a3328df34b50' },
+  { name: 'Слои: списка-диалога нет — выбор слоя это меню (allow-край)', hash: 'a0ceca0ab4ebfd14' },
+  { name: 'правило о подписи кнопки управления краснеет на литерале', hash: '7945b11b3d0f47e0' },
+  { name: 'полный перечень диалогов: неучтённого модуля с showDialog нет', hash: 'e4f4d35853cbd8e2' },
+  { name: 'каждый диалог-список несёт раскладку .list-dialog-body (правило 9)', hash: 'deb5ca16c1570462' },
+  { name: 'правило 10: ОБА фасада списков несут общий якорь фокуса', hash: '932f2a6bbbf23899' },
+  { name: 'правило 12: компактная высота покрывает ВСЕ ряды управления', hash: 'b73402bf67a8a8ef' },
+  { name: 'правило 8: табличные списки админки дают команды в меню строки', hash: '7e6c96ad3ac2344f' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-list-dialogs.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);
