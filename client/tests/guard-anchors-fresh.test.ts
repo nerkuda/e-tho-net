@@ -56,6 +56,14 @@ import {
 
 const TESTS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const SELF_FILE = fileURLToPath(import.meta.url);
+/**
+ * Не-guard тесты пакета, которым якорный блок обязателен (реестр полноты):
+ * снятие блока у любого из них краснит полноту и свежесть, как у сторожей.
+ */
+const ANCHORED_NON_GUARD_TESTS = [
+  'e0c0ef0c-dod-e-boundary.test.ts',
+  'layer-resync-focus-patch-cache.test.ts',
+];
 // Маркеры якорного блока разведены конкатенацией: иначе `selfSourceSkeletonHash`
 // и генератор находят их в этих литералах раньше настоящего блока.
 const SKELETON_START = '/* self-source-anchors:' + 'start */';
@@ -164,6 +172,33 @@ function listGuardFiles(): { name: string; source: string }[] {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Нарушения полноты реестра не-guard тестов с блоком (чистая функция). */
+function missingRegisteredAnchorBlockViolations(
+  entries: readonly { name: string; source: string }[],
+  registry: readonly string[],
+): string[] {
+  if (registry.length === 0) {
+    return ['реестр не-guard тестов с блоком якорей пуст — линия включения пуста'];
+  }
+  const violations: string[] = [];
+  for (const name of registry) {
+    const entry = entries.find((item) => item.name === name);
+    if (!entry) {
+      violations.push(`${name}: файл реестра не найден в пакете`);
+    } else if (!ANCHOR_BLOCK_MARKER_RE.test(entry.source)) {
+      violations.push(`${name}: файл реестра без якорного блока self-source-anchors`);
+    }
+  }
+  return violations;
+}
+
+/** Файлы реестра не-guard тестов, найденные в пакете (содержимое читает тест). */
+function listRegisteredFiles(registry: readonly string[]): { name: string; source: string }[] {
+  return registry
+    .filter((name) => fs.existsSync(path.join(TESTS_DIR, name)))
+    .map((name) => ({ name, source: fs.readFileSync(path.join(TESTS_DIR, name), 'utf8') }));
+}
+
 describe('свежесть якорей самопроверки сторожей', () => {
   const PROBE_IT = "it('кейс', () => { assert.ok(true); })";
   const FIXTURE_BASE = `const before = 1;\n${PROBE_IT}`;
@@ -224,6 +259,38 @@ describe('свежесть якорей самопроверки стороже�
     ]);
   });
 
+  it('файл реестра без якорного блока — красный (фикстура)', () => {
+    assert.deepEqual(
+      missingRegisteredAnchorBlockViolations(
+        [{ name: 'registered.test.ts', source: FIXTURE_BASE }],
+        ['registered.test.ts'],
+      ),
+      ['registered.test.ts: файл реестра без якорного блока self-source-anchors'],
+    );
+  });
+
+  it('файл реестра с якорным блоком — чисто (фикстура)', () => {
+    assert.deepEqual(
+      missingRegisteredAnchorBlockViolations(
+        [{ name: 'registered.test.ts', source: FRESH_SOURCE }],
+        ['registered.test.ts'],
+      ),
+      [],
+    );
+  });
+
+  it('файл реестра не найден — красный (фикстура)', () => {
+    assert.deepEqual(missingRegisteredAnchorBlockViolations([], ['registered.test.ts']), [
+      'registered.test.ts: файл реестра не найден в пакете',
+    ]);
+  });
+
+  it('пустой реестр не-guard файлов — красный (фикстура)', () => {
+    assert.deepEqual(missingRegisteredAnchorBlockViolations([], []), [
+      'реестр не-guard тестов с блоком якорей пуст — линия включения пуста',
+    ]);
+  });
+
   it('неполное объявление якорей — красный (фикстура)', () => {
     const noSkeleton = FRESH_SOURCE.replace(/^const SELF_SOURCE_SKELETON_HASH = '[^']*';\n/m, '');
     assert.deepEqual(anchorFreshnessViolations(noSkeleton), [NOT_FOUND_MESSAGE]);
@@ -275,6 +342,29 @@ describe('свежесть якорей самопроверки стороже�
     assert.deepEqual(failures, [], failures.join('\n'));
   });
 
+  it('каждый файл реестра не-guard тестов имеет якорный блок', () => {
+    const failures = missingRegisteredAnchorBlockViolations(
+      listRegisteredFiles(ANCHORED_NON_GUARD_TESTS),
+      ANCHORED_NON_GUARD_TESTS,
+    );
+    assert.deepEqual(failures, [], failures.join('\n'));
+  });
+
+  it('якоря файлов реестра не-guard тестов соответствуют текущему тексту', () => {
+    const files = listRegisteredFiles(ANCHORED_NON_GUARD_TESTS);
+    assert.ok(
+      files.length === ANCHORED_NON_GUARD_TESTS.length,
+      `файлы реестра не найдены в пакете: ${ANCHORED_NON_GUARD_TESTS.join(', ')}`,
+    );
+    const failures: string[] = [];
+    for (const entry of files) {
+      for (const violation of anchorFreshnessViolations(entry.source)) {
+        failures.push(`${entry.name}: ${violation}`);
+      }
+    }
+    assert.deepEqual(failures, [], failures.join('\n'));
+  });
+
   it('якоря всех сторожей пакета соответствуют текущему тексту', () => {
     const files = listAnchoredGuardFiles();
     assert.ok(files.length > 0, 'в пакете нет размеченных сторожей — линия включения пуста');
@@ -300,7 +390,7 @@ describe('свежесть якорей самопроверки стороже�
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '7b93612c9ca7bd15';
+const SELF_SOURCE_SKELETON_HASH = 'e5f986586f841951';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'свежий блок якорей — чисто (фикстура)', hash: '86f18ee0a0a884ab' },
@@ -310,11 +400,17 @@ const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'сторож без якорного блока — красный (фикстура)', hash: '3508aff5f722ad50' },
   { name: 'все сторожа с якорным блоком — чисто (фикстура)', hash: '6ccaf7af7c18aa6b' },
   { name: 'пустой список guard-*.test.ts — красный (фикстура)', hash: '78b0d5088c7c3437' },
+  { name: 'файл реестра без якорного блока — красный (фикстура)', hash: '77291e26166ff1b7' },
+  { name: 'файл реестра с якорным блоком — чисто (фикстура)', hash: 'd3258dc95feeb998' },
+  { name: 'файл реестра не найден — красный (фикстура)', hash: '31252aba14424785' },
+  { name: 'пустой реестр не-guard файлов — красный (фикстура)', hash: '3e1f044a5e5fd170' },
   { name: 'неполное объявление якорей — красный (фикстура)', hash: '3b2430ce573c4686' },
   { name: 'счёт якорей разошёлся — красный (фикстура)', hash: '9705faeeb55e2474' },
   { name: 'имя it в SELF_SOURCE_ANCHORS разошлось — красный (фикстура)', hash: '7fc3350027846fa3' },
   { name: 'имя it в двойных кавычках и с экранированием разобрано (фикстура)', hash: 'a89c0969dc35b0e7' },
   { name: 'у каждого сторожа пакета есть якорный блок', hash: 'd3e51b4b26166660' },
+  { name: 'каждый файл реестра не-guard тестов имеет якорный блок', hash: 'ec8f85cd8d33b3c6' },
+  { name: 'якоря файлов реестра не-guard тестов соответствуют текущему тексту', hash: '98d2b7867d1221d7' },
   { name: 'якоря всех сторожей пакета соответствуют текущему тексту', hash: '336bb0daa144c2d5' },
   { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: 'a94dbe54e000a51d' },
   { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
