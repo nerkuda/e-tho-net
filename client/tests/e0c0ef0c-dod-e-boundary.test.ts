@@ -33,18 +33,24 @@
  * Словарь границы проверяется по значениям ключей (`BOUNDARY_MESSAGE_KEYS`):
  * zh-значение обязано содержать CJK и не содержать латинского текста вне
  * явного списка технических токенов (`ZH_ALLOWED_LATIN_TOKENS`, минимальный
- * набор по факту 41 значения), en — без CJK и кириллицы; собранная строка с
- * CJK-шаблоном такой фрагмент маскирует (мутация B3 круга 1 —
- * `errors.safeStorageUnavailable` в zh).
+ * набор по факту 41 значения; минимальность удерживает самопроверка), en — без
+ * CJK и кириллицы; собранная строка с CJK-шаблоном такой фрагмент маскирует
+ * (мутация B3 круга 1 — `errors.safeStorageUnavailable` в zh). Одиночная
+ * латинская буква в zh и одиночная буква запрещённого письма в en — красный.
  *
  * Состав `BOUNDARY_MESSAGE_KEYS` удерживается строкой-снимком
  * `BOUNDARY_MESSAGE_KEYS_SNAPSHOT` (литерал полного списка, не выведенный из
- * массива): сверка в обе стороны — отсутствующий или лишний ключ красный.
- * Сузить границу правкой одного места нельзя: удаление ключа из массива
- * ловит эталон, правку эталона без массива — сверка, снятие проверки —
- * самопроверка (`assertBoundaryCatalogLocalized` с испорченным перечнем обязана
- * бросить ошибку). Это и есть граница теста: для молчаливого сужения нужны
- * согласованные правки массива, эталона и самопроверок.
+ * массива): сверка в обе стороны — отсутствующий, лишний или дублированный
+ * ключ красный. Сузить границу правкой одного места нельзя: удаление ключа из
+ * массива ловит эталон, правку эталона без массива — сверка, снятие проверки —
+ * самопроверки (`assertBoundaryCatalogLocalized` с испорченным zh- или
+ * en-каталогом, дубль эталона, одиночная латинская буква в zh, минимальность
+ * `ZH_ALLOWED_LATIN_TOKENS` — обязаны бросить ошибку). Самопроверки ссылаются
+ * на три ключа (`errors.safeStorageUnavailable`,
+ * `realtime.maintenance.waiting`, `dialog.unsaved.title`), поэтому для этих
+ * трёх ключей согласованная правка массива и эталона тоже краснит, а для
+ * остальных 38 ключей согласованная правка массива и эталона — записанная
+ * граница (зелёная).
  */
 
 import assert from 'node:assert/strict';
@@ -318,17 +324,40 @@ function assertCatalogValueLocalized(
   );
 }
 
+/** Каталоги словаря границы: полные наборы ключей en и zh. */
+type BoundaryCatalogs = Readonly<
+  Record<'en' | 'zh', Readonly<Record<MessageKey, string>>>
+>;
+
 function assertBoundaryCatalogLocalized(
   keys: readonly MessageKey[] = BOUNDARY_MESSAGE_KEYS,
+  catalogs: BoundaryCatalogs = { en, zh },
 ): void {
   assertBoundaryKeyListComplete(keys);
   for (const lang of ['en', 'zh'] as const) {
-    const catalog = lang === 'en' ? en : zh;
+    const catalog = catalogs[lang];
     for (const key of keys) {
       const value = catalog[key];
       assert.equal(typeof value, 'string', `${lang}: ключ «${key}» есть в словаре границы`);
       assertCatalogValueLocalized(lang, key, value as string, 'словарь границы');
     }
+  }
+}
+
+/**
+ * Минимальность `ZH_ALLOWED_LATIN_TOKENS`: каждый разрешённый токен обязан
+ * встречаться хотя бы в одном из 41 реального zh-значения (иначе белый список
+ * расширен без надобности — `'foo'` краснит).
+ */
+function assertZhAllowedTokensMinimal(
+  tokens: readonly string[] = ZH_ALLOWED_LATIN_TOKENS,
+  values: readonly string[] = BOUNDARY_MESSAGE_KEYS.map((key) => zh[key]),
+): void {
+  for (const token of tokens) {
+    assert.ok(
+      values.some((value) => value.includes(token)),
+      `ZH_ALLOWED_LATIN_TOKENS: токен «${token}» не встречается ни в одном значении границы — список не минимален`,
+    );
   }
 }
 
@@ -340,6 +369,9 @@ describe('самопроверка assertLocalized: язык текста раз
     assert.doesNotThrow(() => assertLocalized('en', 'Cannot open link', 'en-ok'));
     assert.throws(() => assertLocalized('en', 'Нет текста', 'en-ru'), /кириллица/);
     assert.throws(() => assertLocalized('en', '无法打开链接', 'en-zh'), /иероглифы CJK/);
+    assert.throws(() => assertLocalized('en', 'Cannot open Н', 'en-ru-letter'), /кириллица/);
+    assert.throws(() => assertLocalized('en', 'Cannot open 安', 'en-zh-letter'), /иероглифы CJK/);
+    assert.throws(() => assertLocalized('zh', '无法打开 Н', 'zh-ru-letter'), /кириллица/);
   });
 });
 
@@ -393,6 +425,16 @@ describe('словарь границы: значения ключей лока�
         ),
       /английский текст/,
     );
+    assert.throws(
+      () =>
+        assertCatalogValueLocalized(
+          'zh',
+          'errors.connectionLost',
+          '未连接到服务器 x',
+          'zh-en-letter',
+        ),
+      /английский текст/,
+    );
     for (const value of [
       '保存 PDF',
       '链接 URL 无效',
@@ -425,6 +467,10 @@ describe('словарь границы: значения ключей лока�
       () => assertCatalogValueLocalized('zh', 'errors.connectionLost', 'Нет иероглифов', 'zh-ru'),
       /кириллица/,
     );
+    assert.throws(
+      () => assertCatalogValueLocalized('zh', 'errors.connectionLost', '无法打开 Н', 'zh-ru-letter'),
+      /кириллица/,
+    );
     assert.doesNotThrow(() =>
       assertCatalogValueLocalized(
         'en',
@@ -446,6 +492,16 @@ describe('словарь границы: значения ключей лока�
     assert.throws(
       () => assertCatalogValueLocalized('en', 'mainFailure.openFailed', 'Нет текста', 'en-ru'),
       /кириллица/,
+    );
+    assert.throws(
+      () =>
+        assertCatalogValueLocalized('en', 'mainFailure.openFailed', 'Cannot open Н', 'en-ru-letter'),
+      /кириллица/,
+    );
+    assert.throws(
+      () =>
+        assertCatalogValueLocalized('en', 'mainFailure.openFailed', 'Cannot open 安', 'en-zh-letter'),
+      /иероглифы CJK/,
     );
   });
 
@@ -479,6 +535,33 @@ describe('словарь границы: значения ключей лока�
     assert.throws(
       () => assertBoundaryKeyListComplete([], BOUNDARY_MESSAGE_KEYS_SNAPSHOT),
       /отсутствуют в перечне/,
+    );
+    const duplicatedSnapshot = `${BOUNDARY_MESSAGE_KEYS_SNAPSHOT}\nrealtime.maintenance.waiting`;
+    assert.throws(
+      () => assertBoundaryKeyListComplete(BOUNDARY_MESSAGE_KEYS, duplicatedSnapshot),
+      /эталон состава BOUNDARY_MESSAGE_KEYS_SNAPSHOT содержит дубли/,
+    );
+  });
+
+  it('самопроверка assertBoundaryCatalogLocalized: испорченный zh- или en-каталог красный', () => {
+    assert.doesNotThrow(() => assertBoundaryCatalogLocalized(BOUNDARY_MESSAGE_KEYS));
+    const brokenZh = { ...zh, 'errors.safeStorageUnavailable': '未连接到服务器 unavailable' };
+    assert.throws(
+      () => assertBoundaryCatalogLocalized(BOUNDARY_MESSAGE_KEYS, { en, zh: brokenZh }),
+      /английский текст/,
+    );
+    const brokenEn = { ...en, 'errors.safeStorageUnavailable': '安全存储不可用' };
+    assert.throws(
+      () => assertBoundaryCatalogLocalized(BOUNDARY_MESSAGE_KEYS, { en: brokenEn, zh }),
+      /иероглифы CJK/,
+    );
+  });
+
+  it('самопроверка минимальности ZH_ALLOWED_LATIN_TOKENS: неиспользуемый токен красный', () => {
+    assert.doesNotThrow(() => assertZhAllowedTokensMinimal());
+    assert.throws(
+      () => assertZhAllowedTokensMinimal([...ZH_ALLOWED_LATIN_TOKENS, 'foo']),
+      /ZH_ALLOWED_LATIN_TOKENS: токен «foo» не встречается/,
     );
   });
 });
