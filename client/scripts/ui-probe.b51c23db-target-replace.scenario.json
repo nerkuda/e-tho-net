@@ -143,9 +143,14 @@
       }
     },
     {
+      "name": "remember-row-chip",
+      "probe": "(() => { window.__b51chipBefore = document.querySelector('[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key=\"{{recordId}}:0\"] .ui-task-row-date'); return window.__b51chipBefore !== null; })()",
+      "expect": true
+    },
+    {
       "name": "wait-autorefresh",
       "timeout": 15000,
-      "waitFor": "(async () => { await new Promise((r) => setTimeout(r, 1500)); return true; })()"
+      "waitFor": "(() => { const chip = document.querySelector('[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key=\"{{recordId}}:0\"] .ui-task-row-date'); return window.__b51chipBefore != null && chip !== null && chip !== window.__b51chipBefore; })()"
     },
     {
       "name": "row-after-reload-probe",

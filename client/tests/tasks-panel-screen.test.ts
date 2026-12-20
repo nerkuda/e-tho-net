@@ -1852,6 +1852,30 @@ describe('панель задач: смена привязок записи (о�
     }
   });
 
+  it('событие без changes (или с changes: null) — релевантно, как раньше (защитная ветка)', async () => {
+    for (const changes of [undefined, null]) {
+      const h = await setup({ tasks: [taskRow({ kind: 'chronological' })] });
+      try {
+        const { resetEventRouter, routeRealtimeEvent } =
+          await import('../src/renderer/lib/live/event-router.js');
+        resetEventRouter();
+        const refreshBtn = (): ShimElement =>
+          h.host.querySelector('.ui-task-panel-refresh') as unknown as ShimElement;
+        const data: Record<string, unknown> = { id: 'c1', version: 9, kind: 'chronological' };
+        if (changes !== undefined) data['changes'] = changes;
+        routeRealtimeEvent(realtimeEvent('comment.updated', data, 1));
+        await h.settle();
+        assert.equal(
+          refreshBtn().classList.contains('is-stale'),
+          true,
+          `отсутствие объекта changes (${String(changes)}) не глушит событие`,
+        );
+      } finally {
+        h.destroy();
+      }
+    }
+  });
+
   it('правка периода записи без body_md и без targets панель не трогает', async () => {
     const h = await setup({ tasks: [taskRow({ kind: 'chronological' })] });
     try {

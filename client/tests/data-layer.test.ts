@@ -759,12 +759,14 @@ describe('паритет: поток событий сети гасит ровн
 
 describe('b51c23db: comment.updated накладывает первичного владельца из data', () => {
   it('смена первичного владельца: owner_id/owner_type из data вместе с changes.targets', () => {
+    // Легаси-запись с целью-связью: тип владельца в кэше отличен от типа из
+    // события, поэтому перенос owner_type из data отличим от его отсутствия.
     putEntity('comment', 'c1', {
       id: 'c1',
       kind: 'chronological',
-      owner_type: 'thought',
-      owner_id: 't1',
-      targets: [{ owner_type: 'thought', owner_id: 't1' }],
+      owner_type: 'link',
+      owner_id: 'l1',
+      targets: [{ owner_type: 'link', owner_id: 'l1' }],
       version: 1,
     });
     const res = routeRealtimeEvent(
@@ -785,7 +787,11 @@ describe('b51c23db: comment.updated накладывает первичного 
     assert.deepEqual(res.patched, ['comment:c1']);
     const entity = asRecord(getEntity('comment', 'c1'));
     assert.equal(entity['owner_id'], 't2', 'новый первичный владелец — из полей data события');
-    assert.equal(entity['owner_type'], 'thought', 'вид владельца — из полей data события');
+    assert.equal(
+      entity['owner_type'],
+      'thought',
+      'вид владельца — из полей data события (в кэше был link)',
+    );
     assert.deepEqual(
       entity['targets'],
       [{ owner_type: 'thought', owner_id: 't2' }],
