@@ -1836,6 +1836,307 @@ describe('настройки: фон карты мыслей — вариант,
 });
 
 // ---------------------------------------------------------------------------
+// Кнопка «Сбросить» для угла наклона секторов (задача 683e2468, 0.17.3)
+// ---------------------------------------------------------------------------
+
+/** Настройка фонового цвета с заданным углом (цвета отличимы от дефолтов). */
+function canvasColorAt(angle: number): CanvasBackgroundSetting {
+  return { variant: 'color', top: '#112233', middle: '#445566', bottom: '#778899', angle };
+}
+
+/** Строка «Угол наклона секторов» — раскладка «ползунок + кнопка» `.input-with-btn`. */
+function angleRow(backdrop: ShimElement): ShimElement {
+  const row = angleSlider(backdrop).closest('.input-with-btn');
+  assert.ok(row !== null, 'строка угла — раскладка .input-with-btn');
+  return row!;
+}
+
+/** Кнопка «Сбросить» в строке угла (единственная кнопка раскладки). */
+function angleResetButton(backdrop: ShimElement): ShimElement {
+  const btn = angleRow(backdrop).querySelectorAll('button')[0];
+  assert.ok(btn !== undefined, 'кнопка «Сбросить» в строке угла на месте');
+  return btn!;
+}
+
+describe('настройки: кнопка «Сбросить» для угла наклона фона карты (683e2468)', () => {
+  it('строка «ползунок + Сбросить»: фасад uiButton, справа от ползунка, тексты словаря, скрыта вместе с блоком цвета', async () => {
+    const { t } = await import('../src/renderer/lib/i18n.js');
+    const zero = await openDialog('appearance', {
+      canvasBackground: { status: 'ok', value: canvasColorAt(0) },
+    });
+    assert.equal(canvasColorBlock(zero.backdrop).hidden, false, 'блок цвета показан');
+    const row = angleRow(zero.backdrop);
+    const slider = angleSlider(zero.backdrop);
+    const reset = angleResetButton(zero.backdrop);
+    assert.equal(row.children[0], slider, 'ползунок слева');
+    assert.equal(row.children[1], reset, 'кнопка справа от ползунка');
+    assert.equal(reset.textContent, t('settings.canvasBackground.angleReset'), 'подпись из словаря');
+    assert.equal(t('settings.canvasBackground.angleReset'), 'Сбросить');
+    assert.equal(reset.title, t('settings.canvasBackground.angleResetTitle'), 'title из словаря');
+    assert.equal(
+      reset.getAttribute('aria-label'),
+      t('settings.canvasBackground.angleResetTitle'),
+      'aria-label равен подсказке',
+    );
+    assert.equal(t('settings.canvasBackground.angleResetTitle'), 'Сбросить угол наклона секторов');
+    assert.equal(reset.classList.contains('ui-btn'), true, 'фасад uiButton');
+    assert.equal(reset.classList.contains('ui-btn--secondary'), true, 'роль secondary');
+    assert.equal(reset.classList.contains('ui-btn--s'), true, 'размер s');
+    assert.equal(reset.disabled, true, 'при 0° сбрасывать нечего');
+    await closeDialogs(zero.backdrop);
+
+    const fortyFive = await openDialog('appearance', {
+      canvasBackground: { status: 'ok', value: canvasColorAt(45) },
+    });
+    assert.equal(angleResetButton(fortyFive.backdrop).disabled, false, 'при 45° кнопка доступна');
+    await closeDialogs(fortyFive.backdrop);
+
+    // «Без фона» и «Фоновая картинка»: блок цвета скрыт вместе со строкой — кнопка в нём.
+    const none = await openDialog('appearance');
+    assert.equal(canvasColorBlock(none.backdrop).hidden, true, '«Без фона» — блок цвета скрыт');
+    assert.equal(
+      canvasColorBlock(none.backdrop).contains(angleResetButton(none.backdrop)),
+      true,
+      'кнопка скрыта вместе с блоком цвета',
+    );
+    await closeDialogs(none.backdrop);
+  });
+
+  it('клик при 45°: ползунок 0, aria-valuetext «0°», превью и PUT с angle 0 и прежними цветами, «Отмена» возвращает снимок', async () => {
+    const initial = canvasColorAt(45);
+    const { backdrop, calls, server, store } = await openDialog('appearance', {
+      canvasBackground: { status: 'ok', value: initial },
+    });
+    const slider = angleSlider(backdrop);
+    assert.equal(slider.value, '45');
+    assert.equal(slider.getAttribute('aria-valuetext'), '45°');
+    assert.ok(
+      canvasColorPreview(backdrop).style.background.startsWith('linear-gradient(calc(180deg + 45deg),'),
+      'превью с исходным углом',
+    );
+    assert.equal(angleResetButton(backdrop).disabled, false, 'при 45° кнопка доступна');
+    assert.equal(calls.preferenceWrites.length, 0, 'при открытии записей нет');
+
+    angleResetButton(backdrop).click();
+    await flush();
+
+    assert.equal(slider.value, '0', 'ползунок показывает 0');
+    assert.equal(slider.getAttribute('aria-valuetext'), '0°', 'aria-valuetext «0°»');
+    assert.equal(angleResetButton(backdrop).disabled, true, 'при 0° кнопка disabled');
+    assert.equal(
+      canvasColorPreview(backdrop).style.background,
+      'linear-gradient(calc(180deg + 0deg), #112233 16.67%, #445566 50%, #778899 83.33%)',
+      'мини-превью с углом 0°',
+    );
+    assert.deepEqual(
+      store.state.canvasBackground,
+      { status: 'ok', value: { ...initial, angle: 0 } },
+      'холст/оптимистичное значение — угол 0°',
+    );
+    assert.deepEqual(
+      calls.preferenceWrites.at(-1),
+      { key: PREF_KEY.CANVAS_BACKGROUND, value: { ...initial, angle: 0 } },
+      'PUT с прежними цветами и angle: 0',
+    );
+    assert.deepEqual(
+      server.canvasBackground,
+      { status: 'ok', value: { ...initial, angle: 0 } },
+      'на сервере угол 0°',
+    );
+    assert.equal(footerButton(backdrop, 'Применить').disabled, false, 'сброс — изменение для снимка');
+
+    footerButton(backdrop, 'Отмена').click();
+    await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      0,
+      '«Отмена» закрыла диалог',
+    );
+    assert.deepEqual(
+      calls.preferenceWrites.at(-1),
+      { key: PREF_KEY.CANVAS_BACKGROUND, value: initial },
+      'откат записал снимок (45°)',
+    );
+    assert.deepEqual(server.canvasBackground, { status: 'ok', value: initial });
+  });
+
+  it('«Применить» фиксирует сброс: пересобранный раздел показывает 0° и disabled, «Отмена» больше не пишет', async () => {
+    const { backdrop, calls, server } = await openDialog('appearance', {
+      canvasBackground: { status: 'ok', value: canvasColorAt(45) },
+    });
+    angleResetButton(backdrop).click();
+    await flush();
+    assert.equal(calls.preferenceWrites.length, 1, 'сброс записал угол 0°');
+
+    footerButton(backdrop, 'Применить').click();
+    await flush();
+    assert.equal(angleSlider(backdrop).value, '0', 'раздел пересобран с показанным 0°');
+    assert.equal(angleResetButton(backdrop).disabled, true, 'после пересборки кнопка disabled при 0°');
+
+    footerButton(backdrop, 'Отмена').click();
+    await flush();
+    assert.equal(calls.preferenceWrites.length, 1, 'откат к принятому 0° лишней записи не делает');
+    assert.deepEqual(server.canvasBackground, {
+      status: 'ok',
+      value: { ...canvasColorAt(45), angle: 0 },
+    });
+  });
+
+  it('доступность «Сбросить»: пересчёт в onInput/onChange ползунка, пересборка сменой языка, бездействие при 0°', async () => {
+    const { backdrop, calls } = await openDialog('appearance', {
+      canvasBackground: { status: 'ok', value: canvasColorAt(0) },
+    });
+    const slider = angleSlider(backdrop);
+    let reset = angleResetButton(backdrop);
+    assert.equal(reset.disabled, true, '0° — кнопка disabled');
+
+    // Программный click() по disabled-кнопке (DOM-шим не проверяет disabled):
+    // обработчик обязан выйти по проверке «угол уже 0°».
+    reset.click();
+    await flush();
+    assert.equal(calls.preferenceWrites.length, 0, 'при 0° кнопка ничего не пишет');
+    assert.equal(slider.value, '0', 'ползунок не тронут');
+    assert.equal(reset.disabled, true, 'кнопка осталась disabled');
+
+    // Программная установка значения + только `input`: доступность пересчитана.
+    slider.value = '30';
+    slider.fire('input');
+    assert.equal(reset.disabled, false, 'onInput ненулевого угла — кнопка доступна');
+    assert.equal(calls.preferenceWrites.length, 0, 'input ползунка не сохраняет');
+    slider.value = '0';
+    slider.fire('input');
+    assert.equal(reset.disabled, true, 'onInput 0° — кнопка снова disabled');
+
+    // Программная установка значения + только `change` (как у тестов и стенда).
+    slider.value = '45';
+    slider.fire('change');
+    await flush();
+    assert.equal(calls.preferenceWrites.length, 1, 'change сохраняет угол');
+    assert.equal(reset.disabled, false, 'onChange ненулевого угла — кнопка доступна');
+    slider.value = '0';
+    slider.fire('change');
+    await flush();
+    assert.equal(calls.preferenceWrites.length, 2, 'change нуля сохраняет угол');
+    assert.equal(reset.disabled, true, 'onChange 0° — кнопка disabled');
+
+    // Пересборка раздела сменой языка: тексты и доступность — по показанному углу.
+    slider.value = '20';
+    slider.fire('change');
+    await flush();
+    assert.equal(reset.disabled, false, '20° — кнопка доступна');
+    const { applyLang } = await import('../src/renderer/lib/lang.js');
+    applyLang('en');
+    await flush();
+    reset = angleResetButton(backdrop);
+    assert.equal(reset.textContent, 'Reset', 'английская подпись');
+    assert.equal(reset.title, 'Reset sector tilt angle', 'английская подсказка');
+    assert.equal(reset.getAttribute('aria-label'), 'Reset sector tilt angle');
+    assert.equal(angleSlider(backdrop).value, '20', 'раздел пересобран с показанным углом');
+    assert.equal(reset.disabled, false, 'после смены языка доступность по показанному 20°');
+    applyLang('zh');
+    await flush();
+    reset = angleResetButton(backdrop);
+    assert.equal(reset.textContent, '重置', 'китайская подпись');
+    assert.equal(reset.title, '重置扇区倾斜角度', 'китайская подсказка');
+    assert.equal(reset.getAttribute('aria-label'), '重置扇区倾斜角度');
+    applyLang('ru');
+    await flush();
+    assert.equal(angleResetButton(backdrop).textContent, 'Сбросить', 'русская подпись вернулась');
+  });
+
+  it('после неудачного отката раздел пересобран: доступность кнопки по показанному углу', async () => {
+    const failure = new Error('Сервер недоступен.');
+    const { backdrop, server } = await openDialog('appearance', {
+      canvasBackground: { status: 'ok', value: canvasColorAt(0) },
+    });
+    const slider = angleSlider(backdrop);
+    assert.equal(angleResetButton(backdrop).disabled, true, 'снимок 0° — кнопка disabled');
+    slider.value = '30';
+    slider.fire('change');
+    await flush();
+    assert.equal(angleResetButton(backdrop).disabled, false, '30° — кнопка доступна');
+
+    server.failCanvasWrite = failure;
+    footerButton(backdrop, 'Отмена').click();
+    for (let i = 0; i < 8; i++) await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'неудачный откат не закрывает диалог',
+    );
+    assert.equal(footerError(backdrop), failure.message, 'ошибка отката в футере');
+    assert.equal(angleSlider(backdrop).value, '0', 'раздел пересобран по снимку (0°)');
+    assert.equal(angleResetButton(backdrop).disabled, true, 'после пересборки кнопка снова disabled');
+  });
+
+  it('фокус: после сброса с фокусом на кнопке переходит на ползунок; с чужого элемента не перехватывается', async () => {
+    const { backdrop } = await openDialog('appearance', {
+      canvasBackground: { status: 'ok', value: canvasColorAt(45) },
+    });
+    const doc = (globalThis as any).document;
+    doc.activeElementTracking = true;
+    const slider = angleSlider(backdrop);
+    const reset = angleResetButton(backdrop);
+    reset.focus();
+    assert.equal(doc.activeElement, reset, 'фокус на кнопке');
+
+    reset.click();
+    await flush();
+    assert.equal(angleResetButton(backdrop).disabled, true, 'после сброса кнопка disabled');
+    assert.equal(doc.activeElement, slider, 'фокус переведён на ползунок');
+
+    const second = await openDialog('appearance', {
+      canvasBackground: { status: 'ok', value: canvasColorAt(45) },
+    });
+    const doc2 = (globalThis as any).document;
+    doc2.activeElementTracking = true;
+    const hex = colorHexInputs(second.backdrop)[0]!;
+    hex.focus();
+    assert.equal(doc2.activeElement, hex, 'фокус на поле HEX');
+    angleResetButton(second.backdrop).click();
+    await flush();
+    assert.equal(doc2.activeElement, hex, 'сброс не перехватывает фокус с чужого элемента');
+  });
+
+  it('ошибка сервера при сбросе: строка в футере, значение не теряется, «Применить и закрыть» не фиксирует снимок', async () => {
+    const initial = canvasColorAt(45);
+    const failure = new Error('Сервер отверг настройку фона.');
+    const { backdrop, calls, server, store } = await openDialog('appearance', {
+      canvasBackground: { status: 'ok', value: initial },
+      failCanvasWrite: failure,
+    });
+    angleResetButton(backdrop).click();
+    await flush();
+    assert.equal(angleSlider(backdrop).value, '0', 'значение показано: 0°');
+    assert.equal(angleResetButton(backdrop).disabled, true, 'кнопка disabled при 0°');
+    assert.equal(footerError(backdrop), failure.message, 'ошибка в закреплённом футере');
+    assert.deepEqual(
+      store.state.canvasBackground,
+      { status: 'ok', value: { ...initial, angle: 0 } },
+      'введённое значение не потеряно',
+    );
+    assert.deepEqual(
+      server.canvasBackground,
+      { status: 'ok', value: initial },
+      'на сервере осталось прежнее значение',
+    );
+    assert.equal(calls.preferenceWrites.length, 1, 'попытка записи одна');
+
+    footerButton(backdrop, 'Применить и закрыть').click();
+    for (let i = 0; i < 8; i++) await flush();
+    assert.equal(
+      (globalThis as any).document.body.findAll('dialog-backdrop').length,
+      1,
+      'после ошибки диалог не закрыт',
+    );
+    assert.equal(footerError(backdrop), failure.message, 'ошибка осталась в футере');
+    assert.equal(angleSlider(backdrop).value, '0', 'значение осталось 0°');
+    assert.equal(calls.preferenceWrites.length, 1, 'лишних записей нет');
+    assert.deepEqual(server.canvasBackground, { status: 'ok', value: initial });
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Фоновая картинка и язык приложения: остаток класса ad682693 (ошибка 5b06611e)
 // ---------------------------------------------------------------------------
 

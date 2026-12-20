@@ -14,6 +14,8 @@
     "middleSector": { "ru": "Средний сектор", "en": "Middle sector" },
     "bottomSector": { "ru": "Нижний сектор", "en": "Bottom sector" },
     "angleLabel": { "ru": "Угол наклона секторов", "en": "Sector tilt angle" },
+    "angleReset": { "ru": "Сбросить", "en": "Reset" },
+    "angleResetTitle": { "ru": "Сбросить угол наклона секторов", "en": "Reset sector tilt angle" },
     "previewAlt": { "ru": "Предпросмотр фона карты", "en": "Map background preview" },
     "editorPosButton": { "ru": "Положение редактора", "en": "Editor position" },
     "editorPosLeft": { "ru": "Слева", "en": "Left" },
@@ -174,6 +176,85 @@
       "name": "preview-colored",
       "probe": "(() => { const block = document.querySelector('.settings-canvas-color'); const preview = block.querySelector('.settings-canvas-color-preview'); const background = preview.style.background || getComputedStyle(preview).backgroundImage; return { hasGradient: background.includes('linear-gradient'), hasColors: background.includes('255, 0, 0') || background.includes('#ff0000') }; })()",
       "expect": { "hasGradient": true, "hasColors": true }
+    },
+    {
+      "name": "angle-reset-row-ready",
+      "probe": "(() => { const row = document.querySelector('.settings-canvas-color .input-with-btn'); if (row === null) return { missingRow: true }; const slider = row.querySelector('.ui-slider'); const btn = row.querySelector('button'); if (slider === null || btn === null) return { missingControls: true }; return { order: row.children[0] === slider && row.children[1] === btn, slider: slider.value, aria: slider.getAttribute('aria-valuetext'), label: (btn.textContent || '').trim(), title: btn.title, ariaLabel: btn.getAttribute('aria-label'), disabled: btn.disabled, classes: ['ui-btn', 'ui-btn--secondary', 'ui-btn--s'].every((c) => btn.classList.contains(c)) }; })()",
+      "expect": {
+        "order": true,
+        "slider": "45",
+        "aria": "45°",
+        "label": "{{text:angleReset}}",
+        "title": "{{text:angleResetTitle}}",
+        "ariaLabel": "{{text:angleResetTitle}}",
+        "disabled": false,
+        "classes": true
+      }
+    },
+    {
+      "name": "angle-reset-click",
+      "probe": "(() => { const row = document.querySelector('.settings-canvas-color .input-with-btn'); if (row === null) throw new Error('angle row .input-with-btn not found'); const slider = row.querySelector('.ui-slider'); if (slider === null) throw new Error('angle slider not found'); const btn = [...row.querySelectorAll('button')].find((b) => (b.textContent || '').trim() === '{{text:angleReset}}'); if (btn === undefined) throw new Error('angle reset button not found'); if (btn.disabled) return { click: 'disabled' }; btn.click(); const preview = document.querySelector('.settings-canvas-color .settings-canvas-color-preview'); const bg = preview === null ? '' : ((preview.style.background || '') + ' ' + (getComputedStyle(preview).backgroundImage || '')); const has = (hex, rgb) => bg.includes(hex) || bg.includes(rgb); return { click: 'ok', slider: slider.value, aria: slider.getAttribute('aria-valuetext'), disabled: btn.disabled, previewAngle0: bg.includes('linear-gradient') && bg.includes('180deg') && !bg.includes('225deg') && !bg.includes('+ 45deg'), previewColors: has('#ff0000', 'rgb(255, 0, 0)') && has('#00ff00', 'rgb(0, 255, 0)') && has('#0000ff', 'rgb(0, 0, 255)') }; })()",
+      "expect": {
+        "click": "ok",
+        "slider": "0",
+        "aria": "0°",
+        "disabled": true,
+        "previewAngle0": true,
+        "previewColors": true
+      }
+    },
+    {
+      "name": "server-pref-angle-reset",
+      "timeout": 15000,
+      "waitFor": "(async () => { const prefs = await window.etn.networks.getPreferences('{{networkId}}'); const v = prefs.find((p) => p.key === 'canvas_background')?.value; return v !== undefined && v.variant === 'color' && v.top === '#ff0000' && v.middle === '#00ff00' && v.bottom === '#0000ff' && v.angle === 0; })()"
+    },
+    {
+      "name": "api-pref-angle-reset",
+      "api": {
+        "name": "api-pref-angle-reset",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/preferences",
+        "expression": "data.find((p) => p.key === 'canvas_background')?.value ?? null"
+      },
+      "expect": {
+        "variant": "color",
+        "top": "#ff0000",
+        "middle": "#00ff00",
+        "bottom": "#0000ff",
+        "angle": 0
+      }
+    },
+    {
+      "name": "angle-reset-restore-45",
+      "probe": "(() => { const row = document.querySelector('.settings-canvas-color .input-with-btn'); if (row === null) throw new Error('angle row .input-with-btn not found'); const slider = row.querySelector('.ui-slider'); const btn = row.querySelector('button'); const preview = document.querySelector('.settings-canvas-color .settings-canvas-color-preview'); slider.value = '45'; slider.dispatchEvent(new Event('input', { bubbles: true })); const bg = (preview.style.background || '') + ' ' + (getComputedStyle(preview).backgroundImage || ''); const afterInput = { disabled: btn.disabled, preview45: bg.includes('225deg') || bg.includes('+ 45deg') }; slider.dispatchEvent(new Event('change', { bubbles: true })); return { value: slider.value, aria: slider.getAttribute('aria-valuetext'), disabledAfterInput: afterInput.disabled, preview45: afterInput.preview45, disabledAfterChange: btn.disabled }; })()",
+      "expect": {
+        "value": "45",
+        "aria": "45°",
+        "disabledAfterInput": false,
+        "preview45": true,
+        "disabledAfterChange": false
+      }
+    },
+    {
+      "name": "server-pref-angle-restored",
+      "timeout": 15000,
+      "waitFor": "(async () => { const prefs = await window.etn.networks.getPreferences('{{networkId}}'); const v = prefs.find((p) => p.key === 'canvas_background')?.value; return v !== undefined && v.variant === 'color' && v.top === '#ff0000' && v.middle === '#00ff00' && v.bottom === '#0000ff' && v.angle === 45; })()"
+    },
+    {
+      "name": "api-pref-angle-restored",
+      "api": {
+        "name": "api-pref-angle-restored",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/preferences",
+        "expression": "data.find((p) => p.key === 'canvas_background')?.value ?? null"
+      },
+      "expect": {
+        "variant": "color",
+        "top": "#ff0000",
+        "middle": "#00ff00",
+        "bottom": "#0000ff",
+        "angle": 45
+      }
     },
     {
       "name": "close-settings-applied",
