@@ -790,7 +790,7 @@ const CLEAN_REGISTRY = [
   '# ETN model and rare operations (etn.ops)',
   '',
   'Model of ETN: `etn.guide { topic: "model" }`',
-  'Full instruction for an action: `etn.guide { topic: "<action>" }`.',
+  'Full instruction: `etn.guide { topic: "<action>" }`.',
   '',
   '- **model** — the ETN model: server and networks, reading and writing',
   '',
@@ -1386,7 +1386,7 @@ describe('guard: костяк и тема model справочника etn.guide
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '02b2ede972916319';
+const SELF_SOURCE_SKELETON_HASH = '9accd04e8fff1562';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения не пусты: пустая линия — красный (стандарт f36a5207)', hash: '8157efd5bacab948' },
