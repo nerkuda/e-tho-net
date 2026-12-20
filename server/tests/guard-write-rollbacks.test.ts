@@ -40,8 +40,8 @@
  *     верхнеуровневой функции (метка «вне функции» не ставится); модульная
  *     константа-функция (`const f = (...) => ...` или `function (...)`) —
  *     самостоятельная верхнеуровневая функция с именем константы; эффект в
- *     методе класса или в выражении уровня модуля — «вне верхнеуровневой
- *     функции», нарушение;
+ *     методе класса или в выражении уровня модуля (в том числе в константе,
+ *     которая не функция) — «вне верхнеуровневой функции», нарушение;
  *   - проверяется наличие вызова `registerWriteRollback(` в той же
  *     верхнеуровневой функции, а не смысл undo-колбэка: что откат действительно
  *     убирает созданное, держат поведенческие тесты `write-busy-retry` и
@@ -64,19 +64,32 @@
  *   - линия `FIXTURE_CASE_BASELINE` ловит одностороннее снятие кейса (кейс
  *     убрали, строку линии оставили); одновременное удаление кейса и его
  *     строки (например, «эффект в методе класса в модуле пути записи») краснит
- *     якорь скелета и тексты `it`.
+ *     якорный блок.
  *
- * Самопроверка. Логика извлечена в чистые функции над картой «модуль →
- * исходник»: `resolveRelativeModule`, `parseModule`, `collectModuleEffectSites`,
- * `reachableWritePath`, `guardViolations`. Фикстуры — таблицей: позитивы
- * (эффект без отката, в том числе через пространство `fs`, в вызванной функции
- * и за относительным импортом, в том числе под алиасом `as`), негативы
- * (эффект с откатом, эффект вне пути записи) и записанные границы; у каждой
- * линии по данным (`WRITE_PATH_ROOTS`, `FS_CREATION_CALLS`,
- * `KNOWN_EFFECT_SITES`, таблица фикстур) — проверка
- * «линия пуста — красный», а у `resolveRelativeModule` — таблица разрешения
- * `.js`-спецификатора, расширения и нормализации пути. Вакуумный гейт
- * известного сайта держит и достижимость: сайт обязан быть в графе.
+ * Самопроверка (стандарт `f36a5207`, ревизия 0.17.3, задача `249a3b87`).
+ * Логика извлечена в чистые функции над картой «модуль → исходник»:
+ * `resolveRelativeModule`, `parseModule`, `collectModuleEffectSites`,
+ * `reachableWritePath`, `guardViolations`. Таблица `FIXTURE_CASES` держит
+ * «должно краснить» и «должно быть чисто» с ТОЧНЫМИ перечнями нарушений
+ * (`deepEqual`, без `.some(v => v.includes(...))`: лишнее нарушение при снятой
+ * ранней ветке валит кейс, а не маскируется); каждая фикстура — один
+ * `assert.deepEqual` с именем в линии `FIXTURE_CASE_BASELINE`. Новые кейсы
+ * закрывают дыры аудита: «точка входа в отсутствующем модуле» (адресно ловит
+ * и снятый push «модуль не найден», и снятый ранний return после проверки
+ * точек входа) и «эффект в верхнеуровневой константе не-функции» (адресно
+ * ловит снятую проверку вида `moduleFunctionName`: константа с вызовом
+ * эффекта — не функция, эффект вне верхнеуровневой функции). Таблица
+ * `SELF_CHECK_CASES` держит кейсы помощников на `deepEqual`: `caseLineViolations`
+ * (пустая линия, обе стороны сверки, согласовано), `assertionCountViolations`
+ * (ноль/одна проверка, no-op тело кейса), `positiveCheckViolations`,
+ * `resolveRelativeModule` (`.js` → `.ts`, без расширения, `.ts`,
+ * `../`, нормализация). Каждый кейс — ровно одна проверка; счётчик
+ * `selfCheckAssertions` (Proxy над `assert`) ловит пустое тело кейса. Позитивы-мета
+ * `GUARD_POSITIVE_CHECKS` проверяют по собственному тексту файла исполнение
+ * счётчика, циклов, линий, реального `it` и якорных `it`; их состав сверяется
+ * с линией `GUARD_POSITIVE_BASELINE` и каноном `GUARD_POSITIVE_REQUIRED`.
+ * Прямая проверка реальных файлов читает каждый файл независимо
+ * (`fs.readFileSync`) и сверяет с общим чтением `SERVER_SOURCES`.
  * Мутации, которые обязаны краснить: снятие `registerWriteRollback` в
  * `createAttachmentFileResult`, новый `writeFileSync` в достижимой функции,
  * вырождение списка точек входа или парсера графа (исчезновение известного
@@ -87,7 +100,7 @@
  * полный текст каждого `it(...)`, `SELF_SOURCE_SKELETON_HASH` + `selfSourceSkeletonViolations` —
  * весь код, фикстуры и чтения источников вне `it`; подмена чтения/источника, no-op
  * помощника, снятие `it`/ассерта — красный (скелет помнит и число `it`); пара
- * взаимных якорных `it` ловит снятие каждого из них, identity `SELF_FILE` (где есть) и
+ * взаимных якорных `it` ловит снятие каждого из них, identity `SELF_FILE` и
  * `fs.statSync`-сверка — подмену собственного файла копией-фикстурой.
  * Границы самопроверки (точный список; пересчёт — `npm run guard:anchors -- <пакет>`,
  * проверка без записи — `npm run guard:anchors:check -- <пакет>`; свежесть якорей
@@ -99,13 +112,20 @@
  *     (решение по стандарту `f36a5207`).
  *  3. `fs.statSync`-сверка сравнивает длину, а не содержимое: подмена чтения
  *     собственного файла копией-фикстурой той же длины ею не ловится.
- *  4. Только `guard-attachment-path-boundary`: правило проверяет присутствие вызова
- *     `resolveStoredAttachmentPathInside` в теле функции, а не в каждой ветке —
- *     снятие одного из двух вызовов в `resolveBoundedEtnxTargetPath`
- *     (`export-service.ts`) остаётся зелёным.
+ *  4. Ветка `reachable.size === 0` в `guardViolations` («граф пути записи пуст —
+ *     точки входа выродились») защитная и после проверки roots логически
+ *     недостижима: при непустых `roots` и найденном модуле и функции каждого
+ *     корня `reachableWritePath` добавляет каждый корень в множество (размер ≥
+ *     `roots.length` ≥ 1). Снятие этой ветки ловит только якорный блок; фикстуры
+ *     без подмены `parseModule`/`reachableWritePath` для неё не существует.
+ *  5. Согласованное снятие кейса из `FIXTURE_CASES` вместе с его строкой
+ *     `FIXTURE_CASE_BASELINE` (как и из `SELF_CHECK_CASES` ↔ `SELF_CHECK_BASELINE`,
+ *     и согласованное снятие позитива вместе со строками
+ *     `GUARD_POSITIVE_BASELINE` и `GUARD_POSITIVE_REQUIRED`) логически неотличимо
+ *     от «так и было» — ловится только якорным блоком.
  */
 
-import assert from 'node:assert/strict';
+import nodeAssert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -113,13 +133,33 @@ import { fileURLToPath } from 'node:url';
 
 import ts from 'typescript';
 import {
+  listSourceFiles,
   selfSourceAnchorHash,
   selfSourceAnchorsViolations,
   selfSourceSkeletonHash,
   selfSourceSkeletonViolations,
 } from './guard-helpers.js';
 
+/**
+ * Счётчик проверок: кейс самопроверки обязан выполнить хотя бы одну проверку.
+ * Пустой `run()` (снятый ассерт при живом имени кейса) — красный.
+ */
+let selfCheckAssertions = 0;
+const assert: typeof nodeAssert = new Proxy(nodeAssert, {
+  get(target, prop, receiver) {
+    const value = Reflect.get(target, prop, receiver) as unknown;
+    if (typeof value !== 'function') return value;
+    return (...args: unknown[]): unknown => {
+      selfCheckAssertions += 1;
+      return Reflect.apply(value, target, args);
+    };
+  },
+});
+
 const SERVER_SRC_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
+
+/** Сам файл сторожа: позитивы-мета проверяют его собственный текст. */
+const SELF_FILE = fileURLToPath(import.meta.url);
 
 /** Одна ссылка «модуль → верхнеуровневая функция». */
 interface FunctionRef {
@@ -530,11 +570,45 @@ function caseLineViolations(
   }
   const names = new Set(cases.map((testCase) => testCase.name));
   return [
-    ...baseline.filter((name) => !names.has(name)).map((name) => `${name}: кейс линии ${lineName} снят`),
+    ...baseline
+      .filter((name) => !names.has(name))
+      .map((name) => `${name}: кейс линии ${lineName} снят`),
     ...[...names]
       .filter((name) => !baseline.includes(name))
       .map((name) => `${name}: кейса нет в линии ${lineName}`),
   ];
+}
+
+/** Счётчик выполненных проверок: ноль проверок — нарушение. */
+function assertionCountViolations(caseName: string, before: number, after: number): string[] {
+  if (after > before) return [];
+  return [`кейс самопроверки «${caseName}» не выполнил ни одной проверки`];
+}
+
+/** Позитив-мета: шаблон обязан присутствовать в тексте файла сторожа. */
+interface PositiveCheck {
+  name: string;
+  pattern: RegExp;
+  reason: string;
+}
+
+/** Нарушения позитивов-мета: шаблон не найден в тексте файла сторожа. */
+function positiveCheckViolations(checks: readonly PositiveCheck[], source: string): string[] {
+  return checks
+    .filter((check) => !check.pattern.test(source))
+    .map((check) => `${check.name}: ${check.reason}`);
+}
+
+const POSITIVE_FIXTURE_CHECK: PositiveCheck = {
+  name: 'fixture',
+  pattern: /needle/,
+  reason: 'шаблон не найден',
+};
+
+/** Кейс самопроверки: именованный запуск ровно одной проверки. */
+interface SelfCheckCase {
+  name: string;
+  run: () => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -546,13 +620,11 @@ function fixtureModule(lines: readonly string[]): string {
   return `${lines.join('\n')}\n`;
 }
 
-/** Фикстурный кейс: вход вердикта и ожидаемый результат. */
+/** Фикстурный кейс: вход вердикта и точный ожидаемый перечень нарушений. */
 interface GuardFixtureCase {
   name: string;
-  expected: 'red' | 'clean';
   input: GuardInput;
-  /** Фрагменты, обязанные быть в нарушениях (проверка причины, не факта). */
-  expectIncludes?: readonly string[];
+  expected: readonly string[];
 }
 
 /** Базовый вход фикстуры: точки входа и модуль пути записи с известным сайтом. */
@@ -604,8 +676,6 @@ function fixtureInput(
 const FIXTURE_CASES: readonly GuardFixtureCase[] = [
   {
     name: 'эффект во вложенной стрелочной функции без отката',
-    expected: 'red',
-    expectIncludes: ['writeFileSync'],
     input: fixtureInput([
       'export function composeThoughtsWrite(ndb: NetworkDb) {',
       '  return ndb.transaction(() => {',
@@ -614,10 +684,12 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
       '  });',
       '}',
     ]),
+    expected: [
+      'domain/write-ops.ts:4 composeThoughtsWrite — нетранзакционный эффект (writeFileSync) без registerWriteRollback',
+    ],
   },
   {
     name: 'эффект во вложенной стрелочной функции с откатом охватывающей',
-    expected: 'clean',
     input: fixtureInput([
       'export function composeThoughtsWrite(ndb: NetworkDb) {',
       '  return ndb.transaction(() => {',
@@ -627,11 +699,10 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
       '  });',
       '}',
     ]),
+    expected: [],
   },
   {
     name: 'эффект в методе класса в модуле пути записи',
-    expected: 'red',
-    expectIncludes: ['вне верхнеуровневой функции'],
     input: fixtureInput([
       'export function composeThoughtsWrite(ndb: NetworkDb) {',
       '  return null;',
@@ -642,11 +713,12 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
       '  }',
       '}',
     ]),
+    expected: [
+      'domain/write-ops.ts:7 — нетранзакционный эффект (writeFileSync) вне верхнеуровневой функции пути записи',
+    ],
   },
   {
     name: 'эффект в модульной стрелке-константе без отката',
-    expected: 'red',
-    expectIncludes: ['saveSnapshot', 'без registerWriteRollback'],
     input: fixtureInput([
       'export const saveSnapshot = (ndb: NetworkDb) => {',
       '  writeFileSync("/tmp/a", "a");',
@@ -655,10 +727,12 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
       '  return saveSnapshot(ndb);',
       '}',
     ]),
+    expected: [
+      'domain/write-ops.ts:3 saveSnapshot — нетранзакционный эффект (writeFileSync) без registerWriteRollback',
+    ],
   },
   {
     name: 'эффект в модульной стрелке-константе с откатом',
-    expected: 'clean',
     input: fixtureInput([
       'export const saveSnapshot = (ndb: NetworkDb) => {',
       '  writeFileSync("/tmp/a", "a");',
@@ -668,10 +742,10 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
       '  return saveSnapshot(ndb);',
       '}',
     ]),
+    expected: [],
   },
   {
     name: 'эффект в модульной функции-выражении с откатом',
-    expected: 'clean',
     input: fixtureInput([
       'export const saveSnapshot = function (ndb: NetworkDb) {',
       '  writeFileSync("/tmp/a", "a");',
@@ -681,31 +755,31 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
       '  return saveSnapshot(ndb);',
       '}',
     ]),
+    expected: [],
   },
   {
     name: 'эффект в достижимой функции без отката',
-    expected: 'red',
-    expectIncludes: ['без registerWriteRollback'],
     input: fixtureInput([
       'export function composeThoughtsWrite(ndb: NetworkDb) {',
       '  writeFileSync("/tmp/a", "a");',
       '}',
     ]),
+    expected: [
+      'domain/write-ops.ts:3 composeThoughtsWrite — нетранзакционный эффект (writeFileSync) без registerWriteRollback',
+    ],
   },
   {
     name: 'эффект в достижимой функции с откатом',
-    expected: 'clean',
     input: fixtureInput([
       'export function composeThoughtsWrite(ndb: NetworkDb) {',
       '  writeFileSync("/tmp/a", "a");',
       '  registerWriteRollback(ndb, () => rmSync("/tmp/a"));',
       '}',
     ]),
+    expected: [],
   },
   {
     name: 'эффект в вызванной функции без отката',
-    expected: 'red',
-    expectIncludes: ['domain/write-ops.ts:', 'helper'],
     input: fixtureInput([
       'export function composeThoughtsWrite(ndb: NetworkDb) {',
       '  return helper(ndb);',
@@ -715,10 +789,12 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
       '  return null;',
       '}',
     ]),
+    expected: [
+      'domain/write-ops.ts:6 helper — нетранзакционный эффект (copyFileSync) без registerWriteRollback',
+    ],
   },
   {
     name: 'эффект в вызванной функции с откатом',
-    expected: 'clean',
     input: fixtureInput([
       'export function composeThoughtsWrite(ndb: NetworkDb) {',
       '  return helper(ndb);',
@@ -729,11 +805,10 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
       '  return null;',
       '}',
     ]),
+    expected: [],
   },
   {
     name: 'эффект за относительным импортом без отката',
-    expected: 'red',
-    expectIncludes: ['domain/file-effect.ts:', 'saveArchive'],
     input: fixtureInput(
       [
         'import { saveArchive } from "./file-effect.js";',
@@ -749,10 +824,12 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
         ],
       },
     ),
+    expected: [
+      'domain/file-effect.ts:2 saveArchive — нетранзакционный эффект (writeFileSync) без registerWriteRollback',
+    ],
   },
   {
     name: 'эффект за относительным импортом с откатом',
-    expected: 'clean',
     input: fixtureInput(
       [
         'import { saveArchive } from "./file-effect.js";',
@@ -769,11 +846,10 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
         ],
       },
     ),
+    expected: [],
   },
   {
     name: 'эффект за относительным импортом с алиасом без отката',
-    expected: 'red',
-    expectIncludes: ['domain/file-effect.ts:', 'saveArchive'],
     input: fixtureInput(
       [
         'import { saveArchive as saveArchiveAlias } from "./file-effect.js";',
@@ -789,10 +865,12 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
         ],
       },
     ),
+    expected: [
+      'domain/file-effect.ts:2 saveArchive — нетранзакционный эффект (writeFileSync) без registerWriteRollback',
+    ],
   },
   {
     name: 'эффект за относительным импортом с алиасом и откатом',
-    expected: 'clean',
     input: fixtureInput(
       [
         'import { saveArchive as saveArchiveAlias } from "./file-effect.js";',
@@ -809,43 +887,46 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
         ],
       },
     ),
+    expected: [],
   },
   {
     name: 'эффект через пространство fs без отката',
-    expected: 'red',
-    expectIncludes: ['fs.writeFileSync'],
     input: fixtureInput([
       'import * as fs from "node:fs";',
       'export function composeThoughtsWrite(ndb: NetworkDb) {',
       '  fs.writeFileSync("/tmp/a", "a");',
       '}',
     ]),
+    expected: [
+      'domain/write-ops.ts:4 composeThoughtsWrite — нетранзакционный эффект (fs.writeFileSync) без registerWriteRollback',
+    ],
   },
   {
     name: 'эффект через default-импорт fs без отката',
-    expected: 'red',
-    expectIncludes: ['fs.createWriteStream'],
     input: fixtureInput([
       'import fs from "node:fs";',
       'export function composeThoughtsWrite(ndb: NetworkDb) {',
       '  fs.createWriteStream("/tmp/a");',
       '}',
     ]),
+    expected: [
+      'domain/write-ops.ts:4 composeThoughtsWrite — нетранзакционный эффект (fs.createWriteStream) без registerWriteRollback',
+    ],
   },
   {
     name: 'эффект через именованный алиас node:fs без отката',
-    expected: 'red',
-    expectIncludes: ['writeFileSync'],
     input: fixtureInput([
       'import { writeFileSync as saveBytes } from "node:fs";',
       'export function composeThoughtsWrite(ndb: NetworkDb) {',
       '  saveBytes("/tmp/a", "a");',
       '}',
     ]),
+    expected: [
+      'domain/write-ops.ts:4 composeThoughtsWrite — нетранзакционный эффект (writeFileSync) без registerWriteRollback',
+    ],
   },
   {
     name: 'эффект через именованный алиас node:fs с откатом',
-    expected: 'clean',
     input: fixtureInput([
       'import { writeFileSync as saveBytes } from "node:fs";',
       'export function composeThoughtsWrite(ndb: NetworkDb) {',
@@ -853,21 +934,22 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
       '  registerWriteRollback(ndb, () => rmSync("/tmp/a"));',
       '}',
     ]),
+    expected: [],
   },
   {
     name: 'эффект вне верхнеуровневой функции в модуле пути записи',
-    expected: 'red',
-    expectIncludes: ['вне верхнеуровневой функции'],
     input: fixtureInput([
       'writeFileSync("/tmp/top", "top");',
       'export function composeThoughtsWrite(ndb: NetworkDb) {',
       '  return null;',
       '}',
     ]),
+    expected: [
+      'domain/write-ops.ts:2 — нетранзакционный эффект (writeFileSync) вне верхнеуровневой функции пути записи',
+    ],
   },
   {
     name: 'эффект в модуле вне пути записи',
-    expected: 'clean',
     input: fixtureInput(
       ['export function composeThoughtsWrite(ndb: NetworkDb) {', '  return null;', '}'],
       {
@@ -878,11 +960,10 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
         ],
       },
     ),
+    expected: [],
   },
   {
     name: 'откат в соседней функции не покрывает эффект достижимой',
-    expected: 'red',
-    expectIncludes: ['без registerWriteRollback'],
     input: fixtureInput([
       'export function composeThoughtsWrite(ndb: NetworkDb) {',
       '  writeFileSync("/tmp/a", "a");',
@@ -895,11 +976,12 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
       '  return saveSnapshot(ndb);',
       '}',
     ]),
+    expected: [
+      'domain/write-ops.ts:3 composeThoughtsWrite — нетранзакционный эффект (writeFileSync) без registerWriteRollback',
+    ],
   },
   {
     name: 'эффект в функции с объектным типом возврата',
-    expected: 'red',
-    expectIncludes: ['writeFileSync'],
     input: fixtureInput([
       'export function composeThoughtsWrite(',
       '  ndb: NetworkDb,',
@@ -908,72 +990,111 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
       '  return {};',
       '}',
     ]),
+    expected: [
+      'domain/write-ops.ts:5 composeThoughtsWrite — нетранзакционный эффект (writeFileSync) без registerWriteRollback',
+    ],
   },
   {
     name: 'эффект удаления правилом не считается',
-    expected: 'clean',
     input: fixtureInput([
       'export function composeThoughtsWrite(ndb: NetworkDb) {',
       '  rmSync("/tmp/a");',
       '  return null;',
       '}',
     ]),
+    expected: [],
   },
   {
     name: 'известный сайт вне пути записи',
-    expected: 'red',
-    expectIncludes: ['вне пути записи'],
     input: fixtureInput(
       ['export function composeThoughtsWrite(ndb: NetworkDb) {', '  return null;', '}'],
       {},
       { roots: [{ module: 'domain/write-ops.ts', name: 'composeThoughtsWrite' }] },
     ),
+    expected: [
+      'известный сайт эффекта domain/attachment-service.ts::createAttachmentFileResult вне пути записи — граф выродился (потеряны импорты или разрешение модулей)',
+    ],
   },
   {
     name: 'точка входа не найдена',
-    expected: 'red',
-    expectIncludes: ['не найдена'],
     input: fixtureInput(['export function composeOther(ndb: NetworkDb) {', '}']),
+    expected: ['точка входа domain/write-ops.ts::composeThoughtsWrite не найдена'],
   },
   {
     name: 'линия точек входа пуста',
-    expected: 'red',
-    expectIncludes: ['линия точек входа пути записи пуста'],
-    input: fixtureInput(['export function composeThoughtsWrite(ndb: NetworkDb) {', '}'], {}, { roots: [] }),
+    input: fixtureInput(
+      ['export function composeThoughtsWrite(ndb: NetworkDb) {', '}'],
+      {},
+      { roots: [] },
+    ),
+    expected: ['линия точек входа пути записи пуста — правило нечего проверять'],
   },
   {
     name: 'линия эффектов пуста',
-    expected: 'red',
-    expectIncludes: ['линия нетранзакционных эффектов пуста'],
-    input: fixtureInput(['export function composeThoughtsWrite(ndb: NetworkDb) {', '}'], {}, {
-      effectCalls: [],
-    }),
+    input: fixtureInput(
+      ['export function composeThoughtsWrite(ndb: NetworkDb) {', '}'],
+      {},
+      { effectCalls: [] },
+    ),
+    expected: ['линия нетранзакционных эффектов пуста — правило нечего искать'],
   },
   {
     name: 'линия известных сайтов пуста',
-    expected: 'red',
-    expectIncludes: ['линия известных сайтов эффекта пуста'],
-    input: fixtureInput(['export function composeThoughtsWrite(ndb: NetworkDb) {', '}'], {}, {
-      knownSites: [],
-    }),
+    input: fixtureInput(
+      ['export function composeThoughtsWrite(ndb: NetworkDb) {', '}'],
+      {},
+      { knownSites: [] },
+    ),
+    expected: ['линия известных сайтов эффекта пуста — вакуумный гейт снят'],
   },
   {
     name: 'известный сайт исчез',
-    expected: 'red',
-    expectIncludes: ['исчез'],
-    input: fixtureInput(['export function composeThoughtsWrite(ndb: NetworkDb) {', '}'], {}, {
-      knownSites: [{ module: 'domain/gone.ts', name: 'createAttachmentFileResult' }],
-    }),
+    input: fixtureInput(
+      ['export function composeThoughtsWrite(ndb: NetworkDb) {', '}'],
+      {},
+      { knownSites: [{ module: 'domain/gone.ts', name: 'createAttachmentFileResult' }] },
+    ),
+    expected: [
+      'известный сайт эффекта domain/gone.ts::createAttachmentFileResult исчез — граф или парсер выродился',
+    ],
   },
   {
     name: 'известный сайт потерял откат',
-    expected: 'red',
-    expectIncludes: ['потерял registerWriteRollback'],
     input: fixtureInput(
-      ['export function composeThoughtsWrite(ndb: NetworkDb) {', '  writeFileSync("/tmp/a", "a");', '}'],
+      [
+        'export function composeThoughtsWrite(ndb: NetworkDb) {',
+        '  writeFileSync("/tmp/a", "a");',
+        '}',
+      ],
       {},
       { knownSites: [{ module: 'domain/write-ops.ts', name: 'composeThoughtsWrite' }] },
     ),
+    expected: [
+      'domain/write-ops.ts:3 composeThoughtsWrite — нетранзакционный эффект (writeFileSync) без registerWriteRollback',
+      'известный сайт эффекта domain/write-ops.ts::composeThoughtsWrite потерял registerWriteRollback',
+    ],
+  },
+  {
+    name: 'точка входа в отсутствующем модуле',
+    input: fixtureInput(
+      ['export function composeThoughtsWrite(ndb: NetworkDb) {', '  return null;', '}'],
+      {},
+      { roots: [{ module: 'domain/absent.ts', name: 'composeThoughtsWrite' }] },
+    ),
+    expected: ['точка входа domain/absent.ts не найдена'],
+  },
+  {
+    name: 'эффект в верхнеуровневой константе не-функции',
+    input: fixtureInput([
+      'import { writeFileSync } from "node:fs";',
+      'const FACTORY = writeFileSync(\'/tmp/a\', \'a\');',
+      'export function composeThoughtsWrite(ndb: NetworkDb) {',
+      '  return FACTORY;',
+      '}',
+    ]),
+    expected: [
+      'domain/write-ops.ts:3 — нетранзакционный эффект (writeFileSync) вне верхнеуровневой функции пути записи',
+    ],
   },
 ];
 
@@ -981,8 +1102,7 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
  * Снимок фикстурных кейсов: перечень только растёт (снятие строки краснит).
  * Литерал, а не производная от таблицы: производная молча следовала бы за
  * правкой кейсов, литерал делает одностороннее снятие кейса красным.
- * Одновременное удаление кейса (например, «эффект в методе класса в модуле
- * пути записи») и его строки краснит якорь скелета и тексты `it`.
+ * Одновременное удаление кейса и его строки краснит якорный блок (граница 5).
  */
 const FIXTURE_CASE_BASELINE: readonly string[] = [
   'эффект во вложенной стрелочной функции без отката',
@@ -1015,9 +1135,304 @@ const FIXTURE_CASE_BASELINE: readonly string[] = [
   'линия известных сайтов пуста',
   'известный сайт исчез',
   'известный сайт потерял откат',
+  'точка входа в отсутствующем модуле',
+  'эффект в верхнеуровневой константе не-функции',
 ];
 
-/** Прочитать исходники всего дерева `server/src`. */
+/** Кейсы помощников и разрешения импорта: каждый — один точный `deepEqual`/`equal`. */
+const SELF_CHECK_CASES: readonly SelfCheckCase[] = [
+  {
+    name: 'линия кейсов: пустая линия',
+    run: () =>
+      assert.deepEqual(caseLineViolations('fixture', [], [{ name: 'a' }]), [
+        'линия fixture пуста — перечень кейсов не сокращается до нуля',
+      ]),
+  },
+  {
+    name: 'линия кейсов: пустая линия без кейсов',
+    run: () =>
+      assert.deepEqual(caseLineViolations('fixture', [], []), [
+        'линия fixture пуста — перечень кейсов не сокращается до нуля',
+      ]),
+  },
+  {
+    name: 'линия кейсов: строка линии без кейса',
+    run: () =>
+      assert.deepEqual(caseLineViolations('fixture', ['a', 'b'], [{ name: 'a' }]), [
+        'b: кейс линии fixture снят',
+      ]),
+  },
+  {
+    name: 'линия кейсов: кейс вне линии',
+    run: () =>
+      assert.deepEqual(
+        caseLineViolations('fixture', ['a'], [{ name: 'a' }, { name: 'b' }]),
+        ['b: кейса нет в линии fixture'],
+      ),
+  },
+  {
+    name: 'линия кейсов: согласована',
+    run: () =>
+      assert.deepEqual(caseLineViolations('fixture', ['a'], [{ name: 'a' }]), []),
+  },
+  {
+    name: 'позитив-мета: шаблон найден — чисто',
+    run: () => assert.deepEqual(positiveCheckViolations([POSITIVE_FIXTURE_CHECK], 'needle'), []),
+  },
+  {
+    name: 'позитив-мета: шаблон не найден — красный',
+    run: () =>
+      assert.deepEqual(positiveCheckViolations([POSITIVE_FIXTURE_CHECK], 'other'), [
+        'fixture: шаблон не найден',
+      ]),
+  },
+  {
+    name: 'счётчик проверок: проверка выполнена — чисто',
+    run: () => assert.deepEqual(assertionCountViolations('fixture', 0, 1), []),
+  },
+  {
+    name: 'счётчик проверок: нулевое число проверок — красный',
+    run: () =>
+      assert.deepEqual(assertionCountViolations('fixture', 0, 0), [
+        'кейс самопроверки «fixture» не выполнил ни одной проверки',
+      ]),
+  },
+  {
+    name: 'счётчик проверок: тело кейса — no-op — красный',
+    run: () => {
+      const noopCase = { name: 'fixture-noop', run: (): void => {} };
+      const before = selfCheckAssertions;
+      noopCase.run();
+      assert.deepEqual(assertionCountViolations(noopCase.name, before, selfCheckAssertions), [
+        'кейс самопроверки «fixture-noop» не выполнил ни одной проверки',
+      ]);
+    },
+  },
+  {
+    name: 'разрешение импорта: .js → .ts',
+    run: () =>
+      assert.equal(
+        resolveRelativeModule('domain/write-ops.ts', './attachment-service.js'),
+        'domain/attachment-service.ts',
+      ),
+  },
+  {
+    name: 'разрешение импорта: без расширения',
+    run: () =>
+      assert.equal(
+        resolveRelativeModule('domain/write-ops.ts', './attachment-service'),
+        'domain/attachment-service.ts',
+      ),
+  },
+  {
+    name: 'разрешение импорта: .ts остаётся',
+    run: () =>
+      assert.equal(
+        resolveRelativeModule('domain/write-ops.ts', './attachment-service.ts'),
+        'domain/attachment-service.ts',
+      ),
+  },
+  {
+    name: 'разрешение импорта: ../ из вложенного модуля',
+    run: () =>
+      assert.equal(
+        resolveRelativeModule('domain/sub/deep.ts', '../file-effect.js'),
+        'domain/file-effect.ts',
+      ),
+  },
+  {
+    name: 'разрешение импорта: нормализация ./sub/..',
+    run: () =>
+      assert.equal(
+        resolveRelativeModule('domain/write-ops.ts', './sub/../file-effect.js'),
+        'domain/file-effect.ts',
+      ),
+  },
+];
+
+/** Линия имён кейсов помощников и разрешения импорта (двусторонне). */
+const SELF_CHECK_BASELINE: readonly string[] = [
+  'линия кейсов: пустая линия',
+  'линия кейсов: пустая линия без кейсов',
+  'линия кейсов: строка линии без кейса',
+  'линия кейсов: кейс вне линии',
+  'линия кейсов: согласована',
+  'позитив-мета: шаблон найден — чисто',
+  'позитив-мета: шаблон не найден — красный',
+  'счётчик проверок: проверка выполнена — чисто',
+  'счётчик проверок: нулевое число проверок — красный',
+  'счётчик проверок: тело кейса — no-op — красный',
+  'разрешение импорта: .js → .ts',
+  'разрешение импорта: без расширения',
+  'разрешение импорта: .ts остаётся',
+  'разрешение импорта: ../ из вложенного модуля',
+  'разрешение импорта: нормализация ./sub/..',
+];
+
+/** Позитивы-мета сторожа: их исполнение в самом файле ловится шаблоном. */
+const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
+  {
+    name: 'счётчик проверок: объявлен',
+    pattern: /let selfCheckAssertions = 0;/,
+    reason: 'счётчик проверок снят',
+  },
+  {
+    name: 'счётчик проверок: Proxy считает вызовы',
+    pattern: /const assert: typeof nodeAssert = new Proxy\(nodeAssert, \{/,
+    reason: 'Proxy-счётчик проверок заменён обычным assert',
+  },
+  {
+    name: 'счётчик проверок: инкремент на каждом вызове',
+    pattern: /selfCheckAssertions \+= 1;/,
+    reason: 'счётчик проверок не увеличивается',
+  },
+  {
+    name: 'проверка счётчика: before до run в цикле',
+    pattern:
+      /for \(const probe of SELF_CHECK_CASES\) \{\s*const before = selfCheckAssertions;\s*try \{\s*probe\.run\(\);/,
+    reason: 'снимок счётчика до run() в цикле самопроверки снят',
+  },
+  {
+    name: 'проверка счётчика: вызов и проверка в цикле',
+    pattern:
+      /const assertionViolations = assertionCountViolations\(\s*probe\.name,\s*before,\s*selfCheckAssertions,?\s*\);\s*assert\.deepEqual\(assertionViolations, \[\], assertionViolations\.join\('\\n'\)\);/,
+    reason: 'проверка числа проверок в цикле самопроверки снята или изменена',
+  },
+  {
+    name: 'самопроверка: ошибка кейса не глотается',
+    pattern: /catch \(error\) \{\s*assert\.fail\(/,
+    reason: 'ошибка кейса самопроверки не превращается в красный через assert.fail',
+  },
+  {
+    name: 'самопроверка логики: it удерживается',
+    pattern:
+      /it\(\s*'самопроверка логики сторожа',\s*\(\)\s*=>\s*\{[\s\S]*?for \(const probe of SELF_CHECK_CASES\)/,
+    reason: 'it самопроверки логики сторожа снят или его цикл изменён',
+  },
+  {
+    name: 'линия имён кейсов: it удерживается',
+    pattern:
+      /it\(\s*'линия имён кейсов самопроверки совпадает с таблицей \(двусторонняя\)',\s*\(\)\s*=>\s*\{[\s\S]*?caseLineViolations\('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES\)/,
+    reason: 'it двусторонней сверки линии имён кейсов снят или его ассерт изменён',
+  },
+  {
+    name: 'самопроверка фикстур: it удерживается',
+    pattern:
+      /it\(\s*'самопроверка: фикстурные кейсы вердикта',\s*\(\)\s*=>\s*\{[\s\S]*?for \(const testCase of FIXTURE_CASES\)[\s\S]*?caseLineViolations\(\s*'FIXTURE_CASE_BASELINE',\s*FIXTURE_CASE_BASELINE,\s*FIXTURE_CASES,?\s*\)/,
+    reason: 'it фикстурных кейсов вердикта снят или его цикл/сверка изменены',
+  },
+  {
+    name: 'позитивы сторожа: it удерживается',
+    pattern:
+      /it\(\s*'позитивы сторожа: проверки реально исполняются в файле',\s*\(\)\s*=>\s*\{[\s\S]*?positiveCheckViolations\(GUARD_POSITIVE_CHECKS, fs\.readFileSync\(SELF_FILE, 'utf8'\)\)/,
+    reason: 'it проверки позитивов-мета снят или его вызовы изменены',
+  },
+  {
+    name: 'якорь: первый it самопроверки удерживается',
+    pattern:
+      /it\(\s*'линии включения по данным и самопроверка не пусты',\s*\(\)\s*=>\s*\{[\s\S]*?positiveCheckViolations\(GUARD_POSITIVE_CHECKS, fs\.readFileSync\(SELF_FILE, 'utf8'\)\)[\s\S]*?assertNonEmptyLines\(\);/,
+    reason: 'первый it с якорной сверкой позитивов-мета снят или изменён',
+  },
+  {
+    name: 'линии включения: assertNonEmptyLines проверяет все линии',
+    pattern:
+      /function assertNonEmptyLines\(\): void \{[\s\S]*?WRITE_PATH_ROOTS\.length > 0[\s\S]*?FS_CREATION_CALLS\.length > 0[\s\S]*?KNOWN_EFFECT_SITES\.length > 0[\s\S]*?FIXTURE_CASES\.length > 0[\s\S]*?FIXTURE_CASE_BASELINE\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_REQUIRED\.length > 0[\s\S]*?\n\}/,
+    reason: 'проверка непустоты линий включения ослаблена или снята',
+  },
+  {
+    name: 'якорь: вызов assertNonEmptyLines из первого it',
+    pattern: /^\s{4}assertNonEmptyLines\(\);/m,
+    reason: 'вызов проверки пустоты линий из первого it снят',
+  },
+  {
+    name: 'якорь: реальные исходники сканируются независимо',
+    pattern:
+      /it\(\s*'все нетранзакционные эффекты пути записи регистрируют откат',\s*\(\)\s*=>\s*\{[\s\S]*?const files = listSourceFiles\(SERVER_SRC_ROOT, \{ extensions: \['\.ts'\] \}\);\s*assert\.ok\(files\.length > 50,[\s\S]*?const direct = fs\.readFileSync\(file, 'utf8'\);\s*assert\.equal\(SERVER_SOURCES\.get\(rel\), direct, `общее чтение \$\{rel\} разошлось с независимым`\);\s*directModules\.set\(rel, direct\);[\s\S]*?guardViolations\(\{\s*modules: directModules,/,
+    reason: 'it сканирования реальных исходников снят или его независимое чтение изменено',
+  },
+  {
+    name: 'якорь: прямой it якорей удерживается',
+    pattern: /it\(\s*'якорь самопроверки: тексты it не сокращены \(прямой\)'/,
+    reason: 'прямой якорный it снят',
+  },
+  {
+    name: 'якорь: взаимный it якорей удерживается',
+    pattern: /it\(\s*'якорь самопроверки: тексты it не сокращены \(взаимный\)'/,
+    reason: 'взаимный якорный it снят',
+  },
+];
+
+/**
+ * Канон состава позитивов: согласованное снятие позитива и его строки
+ * `GUARD_POSITIVE_BASELINE` ловится сверкой канона с `GUARD_POSITIVE_CHECKS`;
+ * снятие всех трёх строк — граница 5 в шапке файла.
+ */
+const GUARD_POSITIVE_REQUIRED: readonly string[] = [
+  'счётчик проверок: объявлен',
+  'счётчик проверок: Proxy считает вызовы',
+  'счётчик проверок: инкремент на каждом вызове',
+  'проверка счётчика: before до run в цикле',
+  'проверка счётчика: вызов и проверка в цикле',
+  'самопроверка: ошибка кейса не глотается',
+  'самопроверка логики: it удерживается',
+  'линия имён кейсов: it удерживается',
+  'самопроверка фикстур: it удерживается',
+  'позитивы сторожа: it удерживается',
+  'якорь: первый it самопроверки удерживается',
+  'линии включения: assertNonEmptyLines проверяет все линии',
+  'якорь: вызов assertNonEmptyLines из первого it',
+  'якорь: реальные исходники сканируются независимо',
+  'якорь: прямой it якорей удерживается',
+  'якорь: взаимный it якорей удерживается',
+];
+
+const GUARD_POSITIVE_BASELINE: readonly string[] = [
+  'счётчик проверок: объявлен',
+  'счётчик проверок: Proxy считает вызовы',
+  'счётчик проверок: инкремент на каждом вызове',
+  'проверка счётчика: before до run в цикле',
+  'проверка счётчика: вызов и проверка в цикле',
+  'самопроверка: ошибка кейса не глотается',
+  'самопроверка логики: it удерживается',
+  'линия имён кейсов: it удерживается',
+  'самопроверка фикстур: it удерживается',
+  'позитивы сторожа: it удерживается',
+  'якорь: первый it самопроверки удерживается',
+  'линии включения: assertNonEmptyLines проверяет все линии',
+  'якорь: вызов assertNonEmptyLines из первого it',
+  'якорь: реальные исходники сканируются независимо',
+  'якорь: прямой it якорей удерживается',
+  'якорь: взаимный it якорей удерживается',
+];
+
+function assertNonEmptyLines(): void {
+  assert.ok(WRITE_PATH_ROOTS.length > 0, 'линия WRITE_PATH_ROOTS пуста');
+  assert.ok(FS_CREATION_CALLS.length > 0, 'линия FS_CREATION_CALLS пуста');
+  assert.ok(KNOWN_EFFECT_SITES.length > 0, 'линия KNOWN_EFFECT_SITES пуста');
+  assert.ok(FIXTURE_CASES.length > 0, 'таблица FIXTURE_CASES пуста');
+  assert.ok(FIXTURE_CASE_BASELINE.length > 0, 'линия FIXTURE_CASE_BASELINE пуста');
+  assert.deepEqual(
+    caseLineViolations('FIXTURE_CASE_BASELINE', FIXTURE_CASE_BASELINE, FIXTURE_CASES),
+    [],
+    'линия фикстурных кейсов разошлась с таблицей',
+  );
+  assert.ok(SELF_CHECK_CASES.length > 0, 'таблица SELF_CHECK_CASES пуста');
+  assert.ok(SELF_CHECK_BASELINE.length > 0, 'линия SELF_CHECK_BASELINE пуста');
+  assert.ok(GUARD_POSITIVE_CHECKS.length > 0, 'таблица GUARD_POSITIVE_CHECKS пуста');
+  assert.ok(GUARD_POSITIVE_BASELINE.length > 0, 'линия GUARD_POSITIVE_BASELINE пуста');
+  assert.ok(GUARD_POSITIVE_REQUIRED.length > 0, 'линия GUARD_POSITIVE_REQUIRED пуста');
+  assert.deepEqual(
+    caseLineViolations(
+      'GUARD_POSITIVE_REQUIRED',
+      GUARD_POSITIVE_REQUIRED,
+      GUARD_POSITIVE_CHECKS,
+    ),
+    [],
+    'состав позитивов сторожа разошёлся с каноном',
+  );
+}
+
+/** Прочитать исходники всего дерева `server/src` (общее чтение). */
 function readServerSources(root: string): Map<string, string> {
   const modules = new Map<string, string>();
   const stack = [root];
@@ -1037,10 +1452,108 @@ function readServerSources(root: string): Map<string, string> {
   return modules;
 }
 
+/** Общее чтение реальных исходников сервера (с ним сверяется независимое). */
+const SERVER_SOURCES = readServerSources(SERVER_SRC_ROOT);
+
 describe('guard: нетранзакционный эффект пути записи обязан регистрировать откат', () => {
+  it('линии включения по данным и самопроверка не пусты', () => {
+    assert.equal(
+      path.resolve(SELF_FILE),
+      path.resolve(fileURLToPath(import.meta.url)),
+      'SELF_FILE указывает не на сам файл сторожа',
+    );
+    assert.deepEqual(
+      caseLineViolations(
+        'GUARD_POSITIVE_BASELINE',
+        GUARD_POSITIVE_BASELINE,
+        GUARD_POSITIVE_CHECKS,
+      ),
+      [],
+      'якорь: линия позитивов сторожа разошлась с таблицей',
+    );
+    assert.deepEqual(
+      positiveCheckViolations(GUARD_POSITIVE_CHECKS, fs.readFileSync(SELF_FILE, 'utf8')),
+      [],
+      'якорь: позитив сторожа не исполняется в его файле',
+    );
+    assertNonEmptyLines();
+  });
+
+  it('самопроверка логики сторожа', () => {
+    for (const probe of SELF_CHECK_CASES) {
+      const before = selfCheckAssertions;
+      try {
+        probe.run();
+      } catch (error) {
+        assert.fail(`кейс самопроверки «${probe.name}»: ${(error as Error).message}`);
+      }
+      const assertionViolations = assertionCountViolations(
+        probe.name,
+        before,
+        selfCheckAssertions,
+      );
+      assert.deepEqual(assertionViolations, [], assertionViolations.join('\n'));
+    }
+  });
+
+  it('линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', () => {
+    assert.equal(
+      SELF_CHECK_BASELINE.length,
+      SELF_CHECK_CASES.length,
+      'линия SELF_CHECK_BASELINE покрывает таблицу кейсов один к одному',
+    );
+    const found = caseLineViolations('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES);
+    assert.deepEqual(found, [], `линия кейсов самопроверки нарушена:\n${found.join('\n')}`);
+  });
+
+  it('самопроверка: фикстурные кейсы вердикта', () => {
+    for (const testCase of FIXTURE_CASES) {
+      const before = selfCheckAssertions;
+      try {
+        assert.deepEqual(
+          guardViolations(testCase.input),
+          testCase.expected,
+          `кейс «${testCase.name}»: вердикт разошёлся с точным перечнем`,
+        );
+      } catch (error) {
+        assert.fail(`кейс самопроверки «${testCase.name}»: ${(error as Error).message}`);
+      }
+      const assertionViolations = assertionCountViolations(
+        testCase.name,
+        before,
+        selfCheckAssertions,
+      );
+      assert.deepEqual(assertionViolations, [], assertionViolations.join('\n'));
+    }
+    const lineFound = caseLineViolations(
+      'FIXTURE_CASE_BASELINE',
+      FIXTURE_CASE_BASELINE,
+      FIXTURE_CASES,
+    );
+    assert.deepEqual(
+      lineFound,
+      [],
+      `линия фикстурных кейсов разошлась с таблицей:\n${lineFound.join('\n')}`,
+    );
+  });
+
   it('все нетранзакционные эффекты пути записи регистрируют откат', () => {
+    const files = listSourceFiles(SERVER_SRC_ROOT, { extensions: ['.ts'] });
+    assert.ok(files.length > 50, `исходники server/src не разобраны: ${files.length}`);
+    const directModules = new Map<string, string>();
+    for (const file of files) {
+      const rel = path.relative(SERVER_SRC_ROOT, file).replace(/\\/g, '/');
+      const direct = fs.readFileSync(file, 'utf8');
+      assert.equal(SERVER_SOURCES.get(rel), direct, `общее чтение ${rel} разошлось с независимым`);
+      directModules.set(rel, direct);
+    }
+    assert.equal(
+      directModules.size,
+      SERVER_SOURCES.size,
+      'состав файлов server/src разошёлся с общим чтением',
+    );
     const violations = guardViolations({
-      modules: readServerSources(SERVER_SRC_ROOT),
+      modules: directModules,
       roots: WRITE_PATH_ROOTS,
       effectCalls: FS_CREATION_CALLS,
       knownSites: KNOWN_EFFECT_SITES,
@@ -1055,116 +1568,26 @@ describe('guard: нетранзакционный эффект пути запи
     );
   });
 
-  it('линии по данным не пусты (пустая линия — красный)', () => {
-    const emptyLines: string[] = [];
-    if (WRITE_PATH_ROOTS.length === 0) emptyLines.push('WRITE_PATH_ROOTS');
-    if (FS_CREATION_CALLS.length === 0) emptyLines.push('FS_CREATION_CALLS');
-    if (KNOWN_EFFECT_SITES.length === 0) emptyLines.push('KNOWN_EFFECT_SITES');
-    if (FIXTURE_CASE_BASELINE.length === 0) emptyLines.push('FIXTURE_CASE_BASELINE');
-    assert.deepEqual(emptyLines, [], `линии данных выродились: ${emptyLines.join(', ')}`);
-  });
-
-  it('разрешение относительного импорта: `.js` → `.ts`, расширение и нормализация', () => {
-    const cases: ReadonlyArray<{ from: string; specifier: string; expected: string }> = [
-      {
-        from: 'domain/write-ops.ts',
-        specifier: './attachment-service.js',
-        expected: 'domain/attachment-service.ts',
-      },
-      {
-        from: 'domain/write-ops.ts',
-        specifier: './attachment-service',
-        expected: 'domain/attachment-service.ts',
-      },
-      {
-        from: 'domain/write-ops.ts',
-        specifier: './attachment-service.ts',
-        expected: 'domain/attachment-service.ts',
-      },
-      {
-        from: 'domain/sub/deep.ts',
-        specifier: '../file-effect.js',
-        expected: 'domain/file-effect.ts',
-      },
-      {
-        from: 'domain/write-ops.ts',
-        specifier: './sub/../file-effect.js',
-        expected: 'domain/file-effect.ts',
-      },
-    ];
-    assert.notEqual(cases.length, 0, 'таблица разрешения импорта пуста');
-    const failures = cases
-      .filter((fixture) => resolveRelativeModule(fixture.from, fixture.specifier) !== fixture.expected)
-      .map(
-        (fixture) =>
-          `${fixture.from} + ${fixture.specifier}: ожидалось ${fixture.expected}, ` +
-          `получено ${resolveRelativeModule(fixture.from, fixture.specifier)}`,
-      );
-    assert.deepEqual(failures, [], `разрешение импорта разошлось с логикой:\n${failures.join('\n')}`);
-  });
-
-  it('самопроверка: фикстурные кейсы вердикта', () => {
-    const failures: string[] = [];
-    for (const testCase of FIXTURE_CASES) {
-      const violations = guardViolations(testCase.input);
-      if (testCase.expected === 'red' && violations.length === 0) {
-        failures.push(`кейс «${testCase.name}»: ожидался красный, нарушений нет`);
-        continue;
-      }
-      if (testCase.expected === 'clean' && violations.length > 0) {
-        failures.push(
-          `кейс «${testCase.name}»: ожидалась чистота, получено ${JSON.stringify(violations)}`,
-        );
-        continue;
-      }
-      for (const fragment of testCase.expectIncludes ?? []) {
-        if (!violations.some((violation) => violation.includes(fragment))) {
-          failures.push(
-            `кейс «${testCase.name}»: в нарушениях нет «${fragment}» — ${JSON.stringify(violations)}`,
-          );
-        }
-      }
-    }
-    assert.deepEqual(failures, [], `самопроверка разошлась с логикой:\n${failures.join('\n')}`);
-    assert.deepEqual(
-      caseLineViolations('FIXTURE_CASE_BASELINE', FIXTURE_CASE_BASELINE, FIXTURE_CASES),
-      [],
-      'линия фикстурных кейсов разошлась с таблицей',
+  it('позитивы сторожа: проверки реально исполняются в файле', () => {
+    assert.equal(
+      path.resolve(SELF_FILE),
+      path.resolve(fileURLToPath(import.meta.url)),
+      'SELF_FILE указывает не на сам файл сторожа',
     );
-  });
-
-  it('помощник линии фикстур: пустота и обе стороны сверки краснят', () => {
-    const cases: Array<{ name: string; expected: 'red' | 'clean'; violations: string[] }> = [
-      { name: 'пустая линия', expected: 'red', violations: caseLineViolations('fixture', [], [{ name: 'a' }]) },
-      {
-        name: 'снятый кейс линии',
-        expected: 'red',
-        violations: caseLineViolations('fixture', ['a', 'b'], [{ name: 'a' }]),
-      },
-      {
-        name: 'кейс вне линии',
-        expected: 'red',
-        violations: caseLineViolations('fixture', ['a'], [{ name: 'a' }, { name: 'b' }]),
-      },
-      {
-        name: 'линия согласована',
-        expected: 'clean',
-        violations: caseLineViolations('fixture', ['a'], [{ name: 'a' }]),
-      },
-    ];
-    const failures: string[] = [];
-    for (const testCase of cases) {
-      const red = testCase.violations.length > 0;
-      if (testCase.expected === 'red' && !red) {
-        failures.push(`кейс «${testCase.name}»: ожидался красный, нарушений нет`);
-      }
-      if (testCase.expected === 'clean' && red) {
-        failures.push(
-          `кейс «${testCase.name}»: ожидалась чистота, получено ${JSON.stringify(testCase.violations)}`,
-        );
-      }
-    }
-    assert.deepEqual(failures, [], `помощник линии разошёлся с логикой:\n${failures.join('\n')}`);
+    assert.deepEqual(
+      caseLineViolations(
+        'GUARD_POSITIVE_BASELINE',
+        GUARD_POSITIVE_BASELINE,
+        GUARD_POSITIVE_CHECKS,
+      ),
+      [],
+      'линия позитивов сторожа разошлась с таблицей',
+    );
+    assert.deepEqual(
+      positiveCheckViolations(GUARD_POSITIVE_CHECKS, fs.readFileSync(SELF_FILE, 'utf8')),
+      [],
+      'позитив сторожа не исполняется в его файле',
+    );
   });
 });
 
@@ -1175,19 +1598,20 @@ describe('guard: нетранзакционный эффект пути запи
  * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
  * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
  * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
- * чтения; границы самопроверки — точный список 1–4 в шапке файла, пересчёт —
+ * чтения; границы самопроверки — точный список 1–5 в шапке файла, пересчёт —
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '8c5670fff408012b';
+const SELF_SOURCE_SKELETON_HASH = '5ca791e1631be735';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
-  { name: 'все нетранзакционные эффекты пути записи регистрируют откат', hash: 'e58370fb20e01b52' },
-  { name: 'линии по данным не пусты (пустая линия — красный)', hash: '11d9f063c199f75d' },
-  { name: 'разрешение относительного импорта: `.js` → `.ts`, расширение и нормализация', hash: 'cd37cb28eaae2058' },
-  { name: 'самопроверка: фикстурные кейсы вердикта', hash: '5872e62413674df5' },
-  { name: 'помощник линии фикстур: пустота и обе стороны сверки краснят', hash: '9d6391e007938de5' },
-  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: '20a7fb8741d0850c' },
+  { name: 'линии включения по данным и самопроверка не пусты', hash: 'd5a971ffc3fa7cf3' },
+  { name: 'самопроверка логики сторожа', hash: '291cbbfa1b97f813' },
+  { name: 'линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', hash: 'e2bd1ca42f46e233' },
+  { name: 'самопроверка: фикстурные кейсы вердикта', hash: 'f24af7e245b23857' },
+  { name: 'все нетранзакционные эффекты пути записи регистрируют откат', hash: '72e31bbaaa47b9a5' },
+  { name: 'позитивы сторожа: проверки реально исполняются в файле', hash: 'd4d6814c2015527a' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: 'a94dbe54e000a51d' },
   { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
 ];
 
@@ -1198,6 +1622,11 @@ describe('якорь самопроверки: тексты it не сокращ
       fs.statSync(new URL(import.meta.url)).size,
       Buffer.byteLength(source, 'utf8'),
       'чтение сторожа не совпадает с реальным размером файла',
+    );
+    assert.equal(
+      path.resolve(SELF_FILE),
+      path.resolve(fileURLToPath(import.meta.url)),
+      'SELF_FILE указывает не на сам файл сторожа',
     );
     const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
     assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
