@@ -1,0 +1,186 @@
+{
+  "name": "095cbb6b-editor-target-deleted",
+  "description": "GUI-проба ошибки 095cbb6b: внешнее физическое удаление открытой в редакторе сущности сбрасывает цель редактора. Мысль-цель открывается кликом по облачку, в заголовок вводится несохранённый текст; внешняя пометка в корзину цель НЕ закрывает (черновик переживает обновление), а внешняя очистка корзины (thought.deleted) возвращает редактор к фокусной мысли. Затем через поиск открывается связь (хит поиска, снимок editorTarget.link); её пометка цель не закрывает, а точечный purge (link.deleted) сбрасывает цель и выделение — редактор показывает фокусную мысль. До исправления после удаления цель остаётся на удалённой сущности. Без скриншотов: доказательства — пробы значений/узлов и подписка window.etn.realtime.onEvent. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.095cbb6b-editor-target-deleted.scenario.json --scenario-seed client/scripts/ui-probe.095cbb6b-seed.mjs --out .tmp/editor-target-deleted/run-out/out.",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "focus-cloud-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.focus-cloud .cloud-title') !== null"
+    },
+    {
+      "name": "capture-focus-title-and-rt",
+      "probe": "(() => { const f=document.querySelector('.focus-cloud .cloud-title')?.textContent?.trim() ?? null; window.__focusTitle = f; window.__rt=[]; let hasRt=false; try { if(window.etn && window.etn.realtime && typeof window.etn.realtime.onEvent==='function'){ window.etn.realtime.onEvent((e)=>{ if(e && e.type) window.__rt.push({type:e.type, id:e.data?.id, changes:e.data?.changes}); }); hasRt=true; } } catch(err) { return {focusTitlePresent:false, hasRt:false}; } return {focusTitlePresent: f !== null && f.length > 0, hasRt}; })()",
+      "expect": { "focusTitlePresent": true, "hasRt": true }
+    },
+    {
+      "name": "target-cloud-visible",
+      "timeout": 30000,
+      "waitFor": "(() => { const el=document.querySelector('[data-id=\"{{targetId}}\"].cloud'); return el !== null && el.getBoundingClientRect().width > 0; })()"
+    },
+    { "name": "open-target", "click": "[data-id=\"{{targetId}}\"].cloud" },
+    {
+      "name": "editor-title-loaded",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input')?.value === 'Target 095cbb6b'"
+    },
+    {
+      "name": "type-unsaved-title",
+      "probe": "(() => { const i=document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input'); if(!i) return 'no-input'; i.focus(); i.value='Unsaved 095cbb6b'; i.dispatchEvent(new Event('input',{bubbles:true})); return i.value; })()",
+      "expect": "Unsaved 095cbb6b"
+    },
+    {
+      "name": "mark-target-trash",
+      "api": {
+        "name": "markTargetTrash",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{targetId}}",
+        "body": { "marked_for_deletion": true },
+        "expression": "data.marked_for_deletion"
+      },
+      "expect": true
+    },
+    {
+      "name": "rt-thought-marked-arrived",
+      "timeout": 15000,
+      "waitFor": "window.__rt.some((e)=>e.type==='thought.updated' && e.id==='{{targetId}}' && e.changes && e.changes.marked_for_deletion===true)"
+    },
+    {
+      "name": "settle-thought-marked",
+      "timeout": 5000,
+      "waitFor": "(async () => { await new Promise((res)=>setTimeout(res,800)); return true; })()"
+    },
+    {
+      "name": "marking-keeps-target-and-draft",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const title=p?.querySelector('.editor-title-input'); return { titleValue: title?.value ?? null, headerAlive: title !== null && title.isConnected !== false, dialogCount: document.querySelectorAll('.dialog-backdrop').length }; })()",
+      "expect": { "titleValue": "Unsaved 095cbb6b", "headerAlive": true, "dialogCount": 0 }
+    },
+    {
+      "name": "purge-target-trash",
+      "api": {
+        "name": "purgeTargetTrash",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/trash/purge",
+        "body": { "ids": ["{{targetId}}"] },
+        "expression": "data.purged"
+      },
+      "expect": 1
+    },
+    {
+      "name": "rt-thought-deleted-arrived",
+      "timeout": 15000,
+      "waitFor": "window.__rt.some((e)=>e.type==='thought.deleted' && e.id==='{{targetId}}')"
+    },
+    {
+      "name": "settle-thought-deleted",
+      "timeout": 5000,
+      "waitFor": "(async () => { await new Promise((res)=>setTimeout(res,1000)); return true; })()"
+    },
+    {
+      "name": "thought-target-reset",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const title=p?.querySelector('.editor-title-input'); const v=title?.value ?? null; return { titleMatchesFocus: v !== null && v === window.__focusTitle, deletedTitleGone: v !== 'Target 095cbb6b' && v !== 'Unsaved 095cbb6b', dialogCount: document.querySelectorAll('.dialog-backdrop').length }; })()",
+      "expect": { "titleMatchesFocus": true, "deletedTitleGone": true, "dialogCount": 0 }
+    },
+    {
+      "name": "open-search",
+      "probe": "(() => { const i=document.querySelector('.search-input'); if(!i) return 'no-input'; i.focus(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "search-panel-open",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('.search-panel'); return p !== null && !p.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "query-typed",
+      "probe": "(() => { const i=document.querySelector('.search-input'); if(!i) return 'no-input'; i.value='Marker095cbb6b'; i.dispatchEvent(new Event('input',{bubbles:true})); return i.value; })()",
+      "expect": "Marker095cbb6b"
+    },
+    {
+      "name": "link-hit-visible",
+      "timeout": 25000,
+      "waitFor": "document.querySelector('.search-results .search-hit[data-key^=\"link:\"]') !== null"
+    },
+    {
+      "name": "click-link-hit",
+      "probe": "(() => { const r=document.querySelector('.search-results .search-hit[data-key^=\"link:\"]'); if(!r) return 'no-row'; r.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "link-editor-visible",
+      "timeout": 25000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); return p !== null && p.querySelector('.editor-header-row') !== null && p.querySelector('.editor-title-input') === null; })()"
+    },
+    {
+      "name": "mark-link-trash",
+      "api": {
+        "name": "markLinkTrash",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/links/{{linkId}}",
+        "body": { "marked_for_deletion": true },
+        "expression": "data.marked_for_deletion"
+      },
+      "expect": true
+    },
+    {
+      "name": "rt-link-marked-arrived",
+      "timeout": 15000,
+      "waitFor": "window.__rt.some((e)=>e.type==='link.updated' && e.id==='{{linkId}}' && e.changes && e.changes.marked_for_deletion===true)"
+    },
+    {
+      "name": "settle-link-marked",
+      "timeout": 5000,
+      "waitFor": "(async () => { await new Promise((res)=>setTimeout(res,800)); return true; })()"
+    },
+    {
+      "name": "marking-keeps-link-target",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); return { linkHeaderPresent: p?.querySelector('.editor-header-row') !== null, titleInputAbsent: p?.querySelector('.editor-title-input') === null, dialogCount: document.querySelectorAll('.dialog-backdrop').length }; })()",
+      "expect": { "linkHeaderPresent": true, "titleInputAbsent": true, "dialogCount": 0 }
+    },
+    {
+      "name": "purge-link-trash",
+      "api": {
+        "name": "purgeLinkTrash",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/trash/purge",
+        "body": { "ids": ["{{linkId}}"] },
+        "expression": "data.purged"
+      },
+      "expect": 1
+    },
+    {
+      "name": "rt-link-deleted-arrived",
+      "timeout": 15000,
+      "waitFor": "window.__rt.some((e)=>e.type==='link.deleted' && e.id==='{{linkId}}')"
+    },
+    {
+      "name": "settle-link-deleted",
+      "timeout": 5000,
+      "waitFor": "(async () => { await new Promise((res)=>setTimeout(res,1000)); return true; })()"
+    },
+    {
+      "name": "link-target-reset",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const title=p?.querySelector('.editor-title-input'); const v=title?.value ?? null; return { titleMatchesFocus: v !== null && v === window.__focusTitle, titleInputPresent: title !== null, dialogCount: document.querySelectorAll('.dialog-backdrop').length }; })()",
+      "expect": { "titleMatchesFocus": true, "titleInputPresent": true, "dialogCount": 0 }
+    }
+  ]
+}
