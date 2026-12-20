@@ -1,0 +1,574 @@
+{
+  "name": "7064b22b-metadata-local-comment",
+  "description": "GUI-проба ошибки 7064b22b: открытая вкладка «Метаданные» показывает свежие время и автора изменения сразу после ЛОКАЛЬНОГО сохранения постоянного комментария (вкладка «Комментарий»), правки хроно-записи (вкладка «Дневник») и создания хроно-записи кнопкой «Добавить» — без переоткрытия, НА МЕСТЕ (корень вкладки, блок, строки значений/подписей, шапка и поле заголовка — те же узлы). Мысль-цель и её комментарий/запись созданы вторым пользователем («Other Author 7064b22b»); локальные сохранения выполняет пользователь стенда «stand», поэтому меняются и время, и автор. Доказательства — пробы узлов/значений и сверка с DTO window.etn.thoughts.get; без скриншотов. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.7064b22b-metadata-local-comment.scenario.json --scenario-seed client/scripts/ui-probe.7064b22b-seed.mjs --stub-main --client-out <своя сборка> --out .tmp/7064b22b/gui-out/out.",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "target-cloud-visible",
+      "timeout": 30000,
+      "waitFor": "(() => { const el=document.querySelector('[data-id=\"{{targetId}}\"].cloud'); return el !== null && el.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "open-target",
+      "click": "[data-id=\"{{targetId}}\"].cloud"
+    },
+    {
+      "name": "editor-title-loaded",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input')?.value === 'Metadata local 7064b22b'"
+    },
+    {
+      "name": "focus-editor-title",
+      "click": "[data-panel-id=\"workspace.editor\"] .editor-title-input"
+    },
+    {
+      "name": "open-metadata-tab",
+      "key": "7",
+      "modifiers": [
+        "alt"
+      ]
+    },
+    {
+      "name": "metadata-block-visible",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); if(!p) return false; const tabs=[...p.querySelectorAll('.editor-tab')]; return tabs.findIndex((tab)=>tab.classList.contains('active'))===6 && p.querySelector('.metadata-tab .metadata-block') !== null && p.querySelectorAll('.metadata-tab .metadata-field-value').length===4; })()"
+    },
+    {
+      "name": "metadata-author-before-wait",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const v=p?.querySelectorAll('.metadata-tab .metadata-field-value'); return v !== undefined && v.length===4 && v[2].textContent === 'Other Author 7064b22b'; })()"
+    },
+    {
+      "name": "capture-before",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const tab=p.querySelector('.metadata-tab'); const block=p.querySelector('.metadata-tab .metadata-block'); if(!tab||!block) return 'missing-block'; const values=[...block.querySelectorAll('.metadata-field-value')]; const labels=[...block.querySelectorAll('.metadata-field-label')]; if(values.length!==4||labels.length!==4) return 'bad-rows'; window.__m706={ tab, block, values, labels, header:p.querySelector('.editor-fields'), title:p.querySelector('.editor-title-input'), updatedText:values[3].textContent, authorText:values[2].textContent }; return { updatedText: window.__m706.updatedText, authorText: window.__m706.authorText, titleValue: window.__m706.title?.value ?? null }; })()"
+    },
+    {
+      "name": "before-shape",
+      "probe": "(() => { const m=window.__m706; const shape=/^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$/; return { updatedPresent: shape.test(m.updatedText ?? ''), authorBefore: m.authorText ?? null, titleValue: m.title?.value ?? null }; })()",
+      "expect": {
+        "updatedPresent": true,
+        "authorBefore": "Other Author 7064b22b",
+        "titleValue": "Metadata local 7064b22b"
+      }
+    },
+    {
+      "name": "open-main-tab",
+      "eval": {
+        "name": "openMainTab",
+        "expression": "(() => { /* «Комментарий» — индекс 0 в наборе TABS_THOUGHT (editor.ts); подписи локализованы, поэтому позиция. */ const tab = Array.from(document.querySelectorAll('.editor-tab'))[0]; if (!tab) throw new Error('вкладка «Комментарий» не найдена'); tab.click(); return true; })()"
+      }
+    },
+    {
+      "name": "main-comment-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.ui-comment .md-field-view')?.textContent?.includes('Initial permanent 7064b22b') === true"
+    },
+    {
+      "name": "wait-second-tick-main",
+      "timeout": 15000,
+      "waitFor": "(async () => { await new Promise((r) => setTimeout(r, 1200)); return true; })()"
+    },
+    {
+      "name": "enter-comment-edit",
+      "click": {
+        "selector": ".ui-comment .md-field-view",
+        "at": [
+          40,
+          16
+        ],
+        "count": 2
+      }
+    },
+    {
+      "name": "comment-editor-mounted",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.ui-comment .md-field--editing .cm-content') !== null"
+    },
+    {
+      "name": "comment-editor-laid-out",
+      "timeout": 20000,
+      "waitFor": {
+        "expression": "(() => { const el = document.querySelector('.ui-comment .md-field--editing .cm-content'); if (el === null) return false; const r = el.getBoundingClientRect(); return r.width > 40 && r.height > 20; })()"
+      }
+    },
+    {
+      "name": "focus-comment-editor",
+      "eval": {
+        "name": "focusCommentEditor",
+        "expression": "(() => { const el = document.querySelector('.ui-comment .md-field--editing .cm-content'); if (el === null) return false; el.focus(); return true; })()"
+      }
+    },
+    {
+      "name": "comment-select-all",
+      "key": {
+        "key": "a",
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "comment-type-new",
+      "text": "7064b22b saved comment",
+      "timeout": 30000
+    },
+    {
+      "name": "comment-typed",
+      "probe": {
+        "name": "commentTyped",
+        "expression": "document.querySelector('.ui-comment .md-field--editing .cm-content')?.textContent?.includes('7064b22b saved comment') === true"
+      },
+      "expect": true
+    },
+    {
+      "name": "comment-save",
+      "key": {
+        "key": "Enter",
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "comment-edit-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.ui-comment .md-field--editing') === null"
+    },
+    {
+      "name": "comment-saved-on-server",
+      "timeout": 15000,
+      "waitFor": "(async () => { const list = await window.etn.comments.list('{{networkId}}','thought','{{targetId}}'); return list.some((c) => c.kind === 'permanent' && (c.body_md || '').includes('7064b22b saved comment')); })()"
+    },
+    {
+      "name": "metadata-updated-wait-main",
+      "timeout": 15000,
+      "waitFor": "(async () => { const v = window.__m706.values; if (!v || v.length !== 4) return false; const t = await window.etn.thoughts.get('{{networkId}}','{{targetId}}'); const d = new Date(t.updated_at_ms ?? Date.parse(t.updated_at)); const pad = (n) => n < 10 ? '0' + n : String(n); const want = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; return v[3].textContent === want && v[3].textContent !== window.__m706.updatedText && v[2].textContent === 'stand' && v[2].textContent !== window.__m706.authorText; })()"
+    },
+    {
+      "name": "open-metadata-tab-after-main",
+      "eval": {
+        "name": "openMetadataTabAfterMain",
+        "expression": "(() => { const tab = Array.from(document.querySelectorAll('.editor-tab'))[6]; if (!tab) throw new Error('вкладка «Метаданные» не найдена'); tab.click(); return true; })()"
+      }
+    },
+    {
+      "name": "metadata-reattached-after-main",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); return p !== null && p.querySelector('.metadata-tab') === window.__m706.tab && p.querySelector('.metadata-tab .metadata-block') === window.__m706.block; })()"
+    },
+    {
+      "name": "metadata-after-main",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const tab=p.querySelector('.metadata-tab'); const block=p.querySelector('.metadata-block'); const values=[...(block?.querySelectorAll('.metadata-field-value') ?? [])]; const labels=[...(block?.querySelectorAll('.metadata-field-label') ?? [])]; const m=window.__m706; const title=p.querySelector('.editor-title-input'); return { updatedChanged: (values[3]?.textContent ?? null) !== m.updatedText, authorFresh: (values[2]?.textContent ?? null) === 'stand', authorChanged: (values[2]?.textContent ?? null) !== m.authorText, tabSame: tab === m.tab, blockSame: block === m.block, valuesSame: values.length===4 && values.every((v,i)=>v===m.values[i]), labelsSame: labels.length===4 && labels.every((v,i)=>v===m.labels[i]), headerSame: p.querySelector('.editor-fields') === m.header, titleSame: title === m.title, titleValue: title?.value ?? null }; })()",
+      "expect": {
+        "updatedChanged": true,
+        "authorFresh": true,
+        "authorChanged": true,
+        "tabSame": true,
+        "blockSame": true,
+        "valuesSame": true,
+        "labelsSame": true,
+        "headerSame": true,
+        "titleSame": true,
+        "titleValue": "Metadata local 7064b22b"
+      }
+    },
+    {
+      "name": "capture-before-chrono",
+      "probe": "(() => { const v = window.__m706.values; window.__m706c = { updatedText: v[3].textContent, authorText: v[2].textContent }; return { updatedText: window.__m706c.updatedText, authorText: window.__m706c.authorText }; })()"
+    },
+    {
+      "name": "open-chrono-tab",
+      "eval": {
+        "name": "openChronoTab",
+        "expression": "(() => { /* «Дневник» — индекс 4 в наборе TABS_THOUGHT (editor.ts). */ const tab = Array.from(document.querySelectorAll('.editor-tab'))[4]; if (!tab) throw new Error('вкладка «Дневник» не найдена'); tab.click(); return true; })()"
+      }
+    },
+    {
+      "name": "record-open",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.chrono-title-view')?.textContent === 'Initial record 7064b22b'"
+    },
+    {
+      "name": "record-field-built",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.chrono-editor .md-field-view') !== null"
+    },
+    {
+      "name": "wait-second-tick-chrono",
+      "timeout": 15000,
+      "waitFor": "(async () => { await new Promise((r) => setTimeout(r, 1200)); return true; })()"
+    },
+    {
+      "name": "enter-record-edit",
+      "click": {
+        "selector": ".chrono-editor .md-field-view",
+        "at": [
+          40,
+          16
+        ],
+        "count": 2
+      }
+    },
+    {
+      "name": "record-editor-mounted",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.chrono-editor .md-field--editing .cm-content') !== null"
+    },
+    {
+      "name": "record-editor-laid-out",
+      "timeout": 20000,
+      "waitFor": {
+        "expression": "(() => { const el = document.querySelector('.chrono-editor .md-field--editing .cm-content'); if (el === null) return false; const r = el.getBoundingClientRect(); return r.width > 40 && r.height > 20; })()"
+      }
+    },
+    {
+      "name": "focus-record-editor",
+      "eval": {
+        "name": "focusRecordEditor",
+        "expression": "(() => { const el = document.querySelector('.chrono-editor .md-field--editing .cm-content'); if (el === null) return false; el.focus(); return true; })()"
+      }
+    },
+    {
+      "name": "record-select-all",
+      "key": {
+        "key": "a",
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "record-type-new",
+      "text": "7064b22b saved record",
+      "timeout": 30000
+    },
+    {
+      "name": "record-typed",
+      "probe": {
+        "name": "recordTyped",
+        "expression": "document.querySelector('.chrono-editor .md-field--editing .cm-content')?.textContent?.includes('7064b22b saved record') === true"
+      },
+      "expect": true
+    },
+    {
+      "name": "record-save",
+      "key": {
+        "key": "Enter",
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "record-edit-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.chrono-editor .md-field--editing') === null"
+    },
+    {
+      "name": "record-saved-on-server",
+      "timeout": 15000,
+      "waitFor": "(async () => { const list = await window.etn.comments.list('{{networkId}}','thought','{{targetId}}'); return list.some((c) => c.kind === 'chronological' && (c.body_md || '').includes('7064b22b saved record')); })()"
+    },
+    {
+      "name": "metadata-updated-wait-chrono",
+      "timeout": 15000,
+      "waitFor": "(async () => { const v = window.__m706.values; if (!v || v.length !== 4) return false; const t = await window.etn.thoughts.get('{{networkId}}','{{targetId}}'); const d = new Date(t.updated_at_ms ?? Date.parse(t.updated_at)); const pad = (n) => n < 10 ? '0' + n : String(n); const want = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; return v[3].textContent === want && v[3].textContent !== window.__m706c.updatedText && v[2].textContent === 'stand'; })()"
+    },
+    {
+      "name": "open-metadata-tab-after-chrono",
+      "eval": {
+        "name": "openMetadataTabAfterChrono",
+        "expression": "(() => { const tab = Array.from(document.querySelectorAll('.editor-tab'))[6]; if (!tab) throw new Error('вкладка «Метаданные» не найдена'); tab.click(); return true; })()"
+      }
+    },
+    {
+      "name": "metadata-reattached-after-chrono",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); return p !== null && p.querySelector('.metadata-tab') === window.__m706.tab && p.querySelector('.metadata-tab .metadata-block') === window.__m706.block; })()"
+    },
+    {
+      "name": "metadata-after-chrono",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const tab=p.querySelector('.metadata-tab'); const block=p.querySelector('.metadata-block'); const values=[...(block?.querySelectorAll('.metadata-field-value') ?? [])]; const labels=[...(block?.querySelectorAll('.metadata-field-label') ?? [])]; const m=window.__m706; const mc=window.__m706c; const title=p.querySelector('.editor-title-input'); return { updatedChanged: (values[3]?.textContent ?? null) !== mc.updatedText, authorFresh: (values[2]?.textContent ?? null) === 'stand', tabSame: tab === m.tab, blockSame: block === m.block, valuesSame: values.length===4 && values.every((v,i)=>v===m.values[i]), labelsSame: labels.length===4 && labels.every((v,i)=>v===m.labels[i]), headerSame: p.querySelector('.editor-fields') === m.header, titleSame: title === m.title, titleValue: title?.value ?? null }; })()",
+      "expect": {
+        "updatedChanged": true,
+        "authorFresh": true,
+        "tabSame": true,
+        "blockSame": true,
+        "valuesSame": true,
+        "labelsSame": true,
+        "headerSame": true,
+        "titleSame": true,
+        "titleValue": "Metadata local 7064b22b"
+      }
+    },
+    {
+      "name": "capture-before-add",
+      "probe": "(() => { const v = window.__m706.values; window.__m706a = { updatedText: v[3].textContent }; return { updatedText: window.__m706a.updatedText }; })()"
+    },
+    {
+      "name": "wait-second-tick-add",
+      "timeout": 15000,
+      "waitFor": "(async () => { await new Promise((r) => setTimeout(r, 1200)); return true; })()"
+    },
+    {
+      "name": "open-chrono-tab-for-add",
+      "eval": {
+        "name": "openChronoTabForAdd",
+        "expression": "(() => { const tab = Array.from(document.querySelectorAll('.editor-tab'))[4]; if (!tab) throw new Error('вкладка «Дневник» не найдена'); tab.click(); return true; })()"
+      }
+    },
+    {
+      "name": "chrono-toolbar-visible",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.chrono-toolbar button') !== null"
+    },
+    {
+      "name": "chrono-add-record",
+      "click": ".chrono-toolbar button"
+    },
+    {
+      "name": "chrono-add-saved-on-server",
+      "timeout": 15000,
+      "waitFor": "(async () => { const list = await window.etn.comments.list('{{networkId}}','thought','{{targetId}}'); return list.some((c) => c.kind === 'chronological' && (c.body_md ?? '') === ''); })()"
+    },
+    {
+      "name": "metadata-updated-wait-add",
+      "timeout": 15000,
+      "waitFor": "(async () => { const v = window.__m706.values; if (!v || v.length !== 4) return false; const t = await window.etn.thoughts.get('{{networkId}}','{{targetId}}'); const d = new Date(t.updated_at_ms ?? Date.parse(t.updated_at)); const pad = (n) => n < 10 ? '0' + n : String(n); const want = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; return v[3].textContent === want && v[3].textContent !== window.__m706a.updatedText && v[2].textContent === 'stand'; })()"
+    },
+    {
+      "name": "open-metadata-tab-after-add",
+      "eval": {
+        "name": "openMetadataTabAfterAdd",
+        "expression": "(() => { const tab = Array.from(document.querySelectorAll('.editor-tab'))[6]; if (!tab) throw new Error('вкладка «Метаданные» не найдена'); tab.click(); return true; })()"
+      }
+    },
+    {
+      "name": "metadata-reattached-after-add",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); return p !== null && p.querySelector('.metadata-tab') === window.__m706.tab && p.querySelector('.metadata-tab .metadata-block') === window.__m706.block; })()"
+    },
+    {
+      "name": "metadata-after-add",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const tab=p.querySelector('.metadata-tab'); const block=p.querySelector('.metadata-block'); const values=[...(block?.querySelectorAll('.metadata-field-value') ?? [])]; const labels=[...(block?.querySelectorAll('.metadata-field-label') ?? [])]; const m=window.__m706; const ma=window.__m706a; const title=p.querySelector('.editor-title-input'); return { updatedChanged: (values[3]?.textContent ?? null) !== ma.updatedText, authorFresh: (values[2]?.textContent ?? null) === 'stand', tabSame: tab === m.tab, blockSame: block === m.block, valuesSame: values.length===4 && values.every((v,i)=>v===m.values[i]), labelsSame: labels.length===4 && labels.every((v,i)=>v===m.labels[i]), headerSame: p.querySelector('.editor-fields') === m.header, titleSame: title === m.title, titleValue: title?.value ?? null }; })()",
+      "expect": {
+        "updatedChanged": true,
+        "authorFresh": true,
+        "tabSame": true,
+        "blockSame": true,
+        "valuesSame": true,
+        "labelsSame": true,
+        "headerSame": true,
+        "titleSame": true,
+        "titleValue": "Metadata local 7064b22b"
+      }
+    },
+    {
+      "name": "target-b-cloud-visible",
+      "timeout": 30000,
+      "waitFor": "(() => { const el=document.querySelector('[data-id=\"{{targetBId}}\"].cloud'); return el !== null && el.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "open-target-b",
+      "click": "[data-id=\"{{targetBId}}\"].cloud"
+    },
+    {
+      "name": "editor-title-b-loaded",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input')?.value === 'Metadata target B 7064b22b'"
+    },
+    {
+      "name": "open-metadata-tab-b",
+      "eval": {
+        "name": "openMetadataTabB",
+        "expression": "(() => { const tab = Array.from(document.querySelectorAll('.editor-tab'))[6]; if (!tab) throw new Error('вкладка «Метаданные» не найдена'); tab.click(); return true; })()"
+      }
+    },
+    {
+      "name": "metadata-block-visible-b",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); if(!p) return false; const tabs=[...p.querySelectorAll('.editor-tab')]; return tabs.findIndex((tab)=>tab.classList.contains('active'))===6 && p.querySelector('.metadata-tab .metadata-block') !== null && p.querySelectorAll('.metadata-tab .metadata-field-value').length===4; })()"
+    },
+    {
+      "name": "metadata-author-before-wait-b",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const v=p?.querySelectorAll('.metadata-tab .metadata-field-value'); return v !== undefined && v.length===4 && v[2].textContent === 'Other Author 7064b22b' && p.querySelector('.editor-title-input')?.value === 'Metadata target B 7064b22b'; })()"
+    },
+    {
+      "name": "capture-before-b",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const tab=p.querySelector('.metadata-tab'); const block=p.querySelector('.metadata-tab .metadata-block'); if(!tab||!block) return 'missing-block'; const values=[...block.querySelectorAll('.metadata-field-value')]; const labels=[...block.querySelectorAll('.metadata-field-label')]; if(values.length!==4||labels.length!==4) return 'bad-rows'; window.__m706b={ tab, block, values, labels, header:p.querySelector('.editor-fields'), title:p.querySelector('.editor-title-input'), updatedText:values[3].textContent, authorText:values[2].textContent }; return { updatedText: window.__m706b.updatedText, authorText: window.__m706b.authorText, titleValue: window.__m706b.title?.value ?? null }; })()"
+    },
+    {
+      "name": "before-shape-b",
+      "probe": "(() => { const m=window.__m706b; const shape=/^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$/; return { updatedPresent: shape.test(m.updatedText ?? ''), authorBefore: m.authorText ?? null, titleValue: m.title?.value ?? null }; })()",
+      "expect": {
+        "updatedPresent": true,
+        "authorBefore": "Other Author 7064b22b",
+        "titleValue": "Metadata target B 7064b22b"
+      }
+    },
+    {
+      "name": "open-chrono-tab-b",
+      "eval": {
+        "name": "openChronoTabB",
+        "expression": "(() => { const tab = Array.from(document.querySelectorAll('.editor-tab'))[4]; if (!tab) throw new Error('вкладка «Дневник» не найдена'); tab.click(); return true; })()"
+      }
+    },
+    {
+      "name": "record-b-open",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.chrono-title-view')?.textContent === 'Initial record target B 7064b22b'"
+    },
+    {
+      "name": "record-b-field-built",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.chrono-editor .md-field-view') !== null"
+    },
+    {
+      "name": "wait-second-tick-b",
+      "timeout": 15000,
+      "waitFor": "(async () => { await new Promise((r) => setTimeout(r, 1200)); return true; })()"
+    },
+    {
+      "name": "enter-record-b-edit",
+      "click": {
+        "selector": ".chrono-editor .md-field-view",
+        "at": [
+          40,
+          16
+        ],
+        "count": 2
+      }
+    },
+    {
+      "name": "record-b-editor-mounted",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.chrono-editor .md-field--editing .cm-content') !== null"
+    },
+    {
+      "name": "record-b-editor-laid-out",
+      "timeout": 20000,
+      "waitFor": {
+        "expression": "(() => { const el = document.querySelector('.chrono-editor .md-field--editing .cm-content'); if (el === null) return false; const r = el.getBoundingClientRect(); return r.width > 40 && r.height > 20; })()"
+      }
+    },
+    {
+      "name": "focus-record-b-editor",
+      "eval": {
+        "name": "focusRecordBEditor",
+        "expression": "(() => { const el = document.querySelector('.chrono-editor .md-field--editing .cm-content'); if (el === null) return false; el.focus(); return true; })()"
+      }
+    },
+    {
+      "name": "record-b-select-all",
+      "key": {
+        "key": "a",
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "record-b-type-new",
+      "text": "7064b22b saved record B",
+      "timeout": 30000
+    },
+    {
+      "name": "record-b-typed",
+      "probe": {
+        "name": "recordBTyped",
+        "expression": "document.querySelector('.chrono-editor .md-field--editing .cm-content')?.textContent?.includes('7064b22b saved record B') === true"
+      },
+      "expect": true
+    },
+    {
+      "name": "record-b-save",
+      "key": {
+        "key": "Enter",
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "record-b-edit-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.chrono-editor .md-field--editing') === null"
+    },
+    {
+      "name": "record-b-saved-on-server",
+      "timeout": 15000,
+      "waitFor": "(async () => { const c = await window.etn.comments.get('{{networkId}}','{{recordBId}}'); return ((c.body_md || '').includes('7064b22b saved record B')); })()"
+    },
+    {
+      "name": "metadata-updated-wait-b",
+      "timeout": 15000,
+      "waitFor": "(async () => { const v = window.__m706b.values; if (!v || v.length !== 4) return false; const t = await window.etn.thoughts.get('{{networkId}}','{{targetBId}}'); const d = new Date(t.updated_at_ms ?? Date.parse(t.updated_at)); const pad = (n) => n < 10 ? '0' + n : String(n); const want = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; return v[3].textContent === want && v[3].textContent !== window.__m706b.updatedText && v[2].textContent === 'stand' && v[2].textContent !== window.__m706b.authorText; })()"
+    },
+    {
+      "name": "open-metadata-tab-b-again",
+      "eval": {
+        "name": "openMetadataTabBAgain",
+        "expression": "(() => { const tab = Array.from(document.querySelectorAll('.editor-tab'))[6]; if (!tab) throw new Error('вкладка «Метаданные» не найдена'); tab.click(); return true; })()"
+      }
+    },
+    {
+      "name": "metadata-reattached-b",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); return p !== null && p.querySelector('.metadata-tab') === window.__m706b.tab && p.querySelector('.metadata-tab .metadata-block') === window.__m706b.block; })()"
+    },
+    {
+      "name": "metadata-after-b",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const tab=p.querySelector('.metadata-tab'); const block=p.querySelector('.metadata-block'); const values=[...(block?.querySelectorAll('.metadata-field-value') ?? [])]; const labels=[...(block?.querySelectorAll('.metadata-field-label') ?? [])]; const m=window.__m706b; const title=p.querySelector('.editor-title-input'); return { updatedChanged: (values[3]?.textContent ?? null) !== m.updatedText, authorFresh: (values[2]?.textContent ?? null) === 'stand', authorChanged: (values[2]?.textContent ?? null) !== m.authorText, tabSame: tab === m.tab, blockSame: block === m.block, valuesSame: values.length===4 && values.every((v,i)=>v===m.values[i]), labelsSame: labels.length===4 && labels.every((v,i)=>v===m.labels[i]), headerSame: p.querySelector('.editor-fields') === m.header, titleSame: title === m.title, titleValue: title?.value ?? null }; })()",
+      "expect": {
+        "updatedChanged": true,
+        "authorFresh": true,
+        "authorChanged": true,
+        "tabSame": true,
+        "blockSame": true,
+        "valuesSame": true,
+        "labelsSame": true,
+        "headerSame": true,
+        "titleSame": true,
+        "titleValue": "Metadata target B 7064b22b"
+      }
+    }
+  ]
+}

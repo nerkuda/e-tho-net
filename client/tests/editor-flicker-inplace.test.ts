@@ -40,8 +40,31 @@ class ShimCustomEvent {
   }
 }
 
+/**
+ * Элемент шима, годный для вендорской сетки: фасад списков (`lib/ui/table.ts`)
+ * создаёт `<vaadin-grid>` и ждёт у него методы Grid (шапка `table-grid.ts`).
+ * Копия стаба из `chrono-tab-esc-cancel.test.ts`.
+ */
+function vendorElement(tag: string): ShimElement {
+  const node = new ShimElement(tag) as ShimElement & Record<string, unknown>;
+  if (tag === 'vaadin-grid') {
+    node['items'] = [];
+    node['activeItem'] = null;
+    node['selectedItems'] = [];
+    node['shadowRoot'] = null;
+    node['clearCache'] = () => undefined;
+    node['generateCellPartNames'] = () => undefined;
+    node['scrollToIndex'] = () => undefined;
+    node['getEventContext'] = () => null;
+  }
+  return node;
+}
+
 function shimDom(): void {
   (globalThis as any).HTMLElement = ShimElement;
+  // CodeMirror в `isScrolledToBottom` проверяет `elt instanceof Window` —
+  // без класса глобал падает при измерении после входа поля в правку.
+  (globalThis as any).Window = class Window {};
   (globalThis as any).CustomEvent = ShimCustomEvent;
   (globalThis as any).MutationObserver = class {
     observe(): void {}
@@ -63,9 +86,16 @@ function shimDom(): void {
   const docElementStyle = { setProperty: () => undefined, removeProperty: () => undefined };
   const body = new ShimElement('body');
   const doc: any = {
-    createElement: (tag: string) => new ShimElement(tag),
-    createElementNS: (_ns: string, tag: string) => new ShimElement(tag),
+    createElement: (tag: string) => vendorElement(tag),
+    createElementNS: (_ns: string, tag: string) => vendorElement(tag),
     createTextNode: (text: string) => new ShimElement('#text', undefined, text),
+    // CodeMirror измеряет текст через Range (`textRange` → `createRange`).
+    createRange: () => ({
+      setStart: () => undefined,
+      setEnd: () => undefined,
+      getClientRects: () => [],
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+    }),
     documentElement: { style: docElementStyle },
     body,
     head: new ShimElement('head'),
@@ -102,6 +132,10 @@ function shimDom(): void {
   Object.defineProperty(ShimElement.prototype, 'nodeValue', {
     get(this: { textContent: string }): string {
       return this.textContent;
+    },
+    // CodeMirror пишет `textNode.nodeValue = '…'` при обновлении строки.
+    set(this: { textContent: string }, value: string): void {
+      this.textContent = value;
     },
     configurable: true,
   });
@@ -258,6 +292,32 @@ function makeLinkType(id: string, overrides: Record<string, unknown> = {}): any 
   };
 }
 
+/** Хроно-запись/комментарий владельца для моков `etn.comments.*` (7064b22b). */
+function makeComment(overrides: Record<string, unknown> = {}): any {
+  const ownerId = (overrides['owner_id'] as string | undefined) ?? FOCUS;
+  const ownerType = (overrides['owner_type'] as string | undefined) ?? 'thought';
+  return {
+    id: 'cm1',
+    owner_type: ownerType,
+    owner_id: ownerId,
+    targets: [{ owner_type: ownerType, owner_id: ownerId }],
+    kind: 'chronological',
+    title: null,
+    body_md: 'Текст записи',
+    body_html: '<p>Текст записи</p>',
+    valid_from: '2026-02-01T00:00:00.000Z',
+    valid_to: '2026-02-01T00:00:00.000Z',
+    use_time: false,
+    version: 1,
+    created_at: '2026-02-01T00:00:00.000Z',
+    updated_at: '2026-02-01T00:00:00.000Z',
+    updated_at_ms: Date.UTC(2026, 1, 1),
+    created_by: 'u1',
+    updated_by: 'u1',
+    ...overrides,
+  };
+}
+
 interface HarnessState {
   currentThought: any;
   /** DTO мыслей по id для `thoughts.get` (иначе — `currentThought`). */
@@ -275,6 +335,11 @@ interface HarnessState {
   linkUpdateCalls: Array<{ patch: any; version: number }>;
   linkUpdateResult: any;
   thoughtTypes: any[];
+  /** Комментарии/хроно-записи владельца (мок `etn.comments.*`, 7064b22b). */
+  comments: any[];
+  commentCreateCalls: Array<{ ownerType: string; ownerId: string; input: any }>;
+  commentUpdateCalls: Array<{ id: string; fields: any; version: number | undefined }>;
+  commentRemoveCalls: Array<{ id: string; version: number | undefined }>;
 }
 
 let state: HarnessState;
@@ -289,6 +354,10 @@ function freshState(activeTab = TAB, textValue: unknown = 'baseline'): HarnessSt
     linkUpdateCalls: [],
     linkUpdateResult: null,
     thoughtTypes: [],
+    comments: [],
+    commentCreateCalls: [],
+    commentUpdateCalls: [],
+    commentRemoveCalls: [],
     values: [
       {
         id: 'v-text',
@@ -332,7 +401,87 @@ function installEtn(): void {
       draftSetStatus: async () => undefined,
     },
     meta: { get: async () => null, set: async () => undefined },
-    comments: { list: async () => [], create: async () => undefined },
+    comments: {
+      list: async (_n: string, ownerType: string, ownerId: string) =>
+        state.comments.filter(
+          (c) =>
+            (c.owner_type === ownerType && c.owner_id === ownerId) ||
+            (Array.isArray(c.targets) &&
+              c.targets.some((t: any) => t.owner_type === ownerType && t.owner_id === ownerId)),
+        ),
+      get: async (_n: string, id: string) => state.comments.find((c) => c.id === id) ?? null,
+      create: async (_n: string, ownerType: string, ownerId: string, input: any) => {
+        state.commentCreateCalls.push({ ownerType, ownerId, input });
+        const created = makeComment({
+          id: `cm${state.comments.length + 1}`,
+          owner_type: ownerType,
+          owner_id: ownerId,
+          targets: [{ owner_type: ownerType, owner_id: ownerId }],
+          kind: input?.kind ?? 'permanent',
+          title: input?.title ?? null,
+          body_md: input?.body_md ?? '',
+          body_html: `<p>${input?.body_md ?? ''}</p>`,
+          valid_from: input?.valid_from ?? '2026-02-01T00:00:00.000Z',
+          valid_to: input?.valid_to ?? input?.valid_from ?? '2026-02-01T00:00:00.000Z',
+          use_time: input?.use_time === true,
+        });
+        state.comments.push(created);
+        return { ...created };
+      },
+      createMulti: async (_n: string, targets: any[], input: any) => {
+        const created = makeComment({
+          id: `cm${state.comments.length + 1}`,
+          owner_type: targets[0]?.owner_type ?? 'thought',
+          owner_id: targets[0]?.owner_id ?? FOCUS,
+          targets,
+          kind: input?.kind ?? 'chronological',
+          title: input?.title ?? null,
+          body_md: input?.body_md ?? '',
+          body_html: `<p>${input?.body_md ?? ''}</p>`,
+        });
+        state.comments.push(created);
+        return { ...created };
+      },
+      update: async (_n: string, id: string, fields: any, version?: number) => {
+        state.commentUpdateCalls.push({ id, fields, version });
+        const index = state.comments.findIndex((c) => c.id === id);
+        const base = index >= 0 ? state.comments[index] : makeComment({ id });
+        const body = fields?.body_md ?? base.body_md;
+        const updated = {
+          ...base,
+          ...fields,
+          body_html: `<p>${body}</p>`,
+          version: (base.version ?? 1) + 1,
+        };
+        if (index >= 0) state.comments[index] = updated;
+        return { ...updated };
+      },
+      remove: async (_n: string, id: string, version?: number) => {
+        state.commentRemoveCalls.push({ id, version });
+        state.comments = state.comments.filter((c) => c.id !== id);
+      },
+      addTarget: async (_n: string, id: string, ownerType: string, ownerId: string) => {
+        const index = state.comments.findIndex((c) => c.id === id);
+        const base = index >= 0 ? state.comments[index] : makeComment({ id });
+        const updated = {
+          ...base,
+          targets: [...base.targets, { owner_type: ownerType, owner_id: ownerId }],
+          version: (base.version ?? 1) + 1,
+        };
+        if (index >= 0) state.comments[index] = updated;
+        return { ...updated };
+      },
+      removeTarget: async (_n: string, id: string, ownerType: string, ownerId: string) => {
+        const index = state.comments.findIndex((c) => c.id === id);
+        const base = index >= 0 ? state.comments[index] : makeComment({ id });
+        const targets = base.targets.filter(
+          (t: any) => !(t.owner_type === ownerType && t.owner_id === ownerId),
+        );
+        const updated = { ...base, targets, version: (base.version ?? 1) + 1 };
+        if (index >= 0) state.comments[index] = updated;
+        return { ...updated };
+      },
+    },
     attachments: { list: async () => [] },
     thoughts: {
       get: async (_n: string, id?: string) =>
@@ -457,8 +606,10 @@ async function mountEditorHarness(
   textValue: unknown = 'baseline',
   targetThought: any = null,
   focusThought: any = null,
+  comments: any[] = [],
 ): Promise<Mounted> {
   state = freshState(activeTab, textValue);
+  state.comments = comments;
   if (focusThought !== null) state.currentThought = focusThought;
   if (targetThought !== null) {
     state.values = state.values.map((v) => ({ ...v, owner_id: targetThought.id }));
@@ -2127,5 +2278,293 @@ describe('046cd76a: авторство внешних событий доход�
     assert.equal(after.tab, before.tab, 'корень вкладки — тот же узел');
     assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
     assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
+  });
+});
+
+describe('7064b22b: вкладка «Метаданные» обновляется после локальной записи комментария и хроно-записи', () => {
+  const OLD_MS = Date.UTC(2026, 0, 3, 10, 0, 0);
+  const NEW_MS = Date.UTC(2026, 0, 3, 12, 34, 56);
+  const OLD_ISO = new Date(OLD_MS).toISOString();
+  const NEW_ISO = new Date(NEW_MS).toISOString();
+
+  function baseThought(): any {
+    return makeThought({ updated_at: OLD_ISO, updated_at_ms: OLD_MS, updated_by: 'u1' });
+  }
+
+  /** Свежее авторство владельца после `touchOwnerActivity` на сервере. */
+  function freshThought(): any {
+    return makeThought({ updated_at: NEW_ISO, updated_at_ms: NEW_MS, updated_by: 'u2' });
+  }
+
+  /** Войти в правку поля и заменить весь текст (как вставка пользователя). */
+  async function startEditWith(field: ShimElement, text: string): Promise<any> {
+    const md = await import('../src/renderer/editor/markdown-field.js');
+    const { EditorView } = await import('@codemirror/view');
+    md.editMarkdownField(field as unknown as HTMLElement);
+    const editorDom = field.querySelector('.cm-editor');
+    assert.ok(editorDom !== null, 'редактор поля смонтирован');
+    const view = EditorView.findFromDOM(editorDom as unknown as HTMLElement);
+    assert.ok(view !== null, 'инстанс редактора найден по DOM');
+    view!.dispatch({
+      changes: { from: 0, to: view!.state.doc.length, insert: text },
+      userEvent: 'input.paste',
+    });
+    return md;
+  }
+
+  function assertMetadataFresh(
+    scrollBox: ShimElement,
+    before: MetadataSnapshot,
+    formatDateTime: (ms: number) => string,
+    buildsBefore: number,
+    editorInternals: any,
+    header0: ShimElement | null,
+  ): void {
+    const after = readMetadata(scrollBox);
+    assert.equal(after.values[3]!.textContent, formatDateTime(NEW_MS), 'время изменения обновлено');
+    assert.equal(after.values[2]!.textContent, '(u2)', 'автор изменения обновлён');
+    assert.equal(after.tab, before.tab, 'корень вкладки — тот же узел');
+    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
+    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
+    assert.deepEqual(after.labels, before.labels, 'подписи строк — те же узлы');
+    assert.equal(scrollBox.querySelector('.editor-fields'), header0, 'шапка не пересоздана');
+    assert.equal(
+      editorInternals.paneBuildCount('metadata'),
+      buildsBefore,
+      'панель «Метаданные» не пересобиралась',
+    );
+  }
+
+  it('постоянный комментарий: сохранение обновляет метаданные на месте', async () => {
+    const { scrollBox, editorInternals } = await mountEditorHarness(
+      'metadata',
+      'baseline',
+      null,
+      baseThought(),
+      [
+        makeComment({ id: 'cm1', kind: 'permanent', body_md: 'Старый текст', body_html: '<p>Старый текст</p>' }),
+      ],
+    );
+    const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
+    const before = readMetadata(scrollBox);
+    assert.equal(before.values[3]!.textContent, formatDateTime(OLD_MS), 'исходное время изменения');
+    assert.equal(before.values[2]!.textContent, '(u1)', 'исходный автор изменения');
+    const header0 = scrollBox.querySelector('.editor-fields');
+    const buildsBefore = editorInternals.paneBuildCount('metadata');
+
+    editorInternals.activateTab('main');
+    await flush(60);
+    await flush(60);
+    const fields = scrollBox.findAll((el) => el.classList.contains('md-field'));
+    assert.equal(fields.length, 1, 'поле постоянного комментария построено');
+    const md = await startEditWith(fields[0]!, 'Новый текст комментария');
+    state.thoughtsById[FOCUS] = freshThought();
+    md.commitMarkdownField(fields[0] as unknown as HTMLElement);
+    await flush(80);
+    await flush(80);
+
+    assert.equal(state.commentUpdateCalls.length, 1, 'постоянный комментарий сохранён одним PATCH');
+    assert.deepEqual(
+      state.commentUpdateCalls[0]!.fields,
+      { body_md: 'Новый текст комментария' },
+      'уходит только тело',
+    );
+
+    editorInternals.activateTab('metadata');
+    await flush(30);
+    await flush(30);
+    assertMetadataFresh(scrollBox, before, formatDateTime, buildsBefore, editorInternals, header0);
+  });
+
+  it('постоянный комментарий: создание обновляет метаданные на месте', async () => {
+    const { scrollBox, editorInternals } = await mountEditorHarness(
+      'metadata',
+      'baseline',
+      null,
+      baseThought(),
+    );
+    const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
+    const before = readMetadata(scrollBox);
+    const header0 = scrollBox.querySelector('.editor-fields');
+    const buildsBefore = editorInternals.paneBuildCount('metadata');
+
+    editorInternals.activateTab('main');
+    await flush(60);
+    await flush(60);
+    const fields = scrollBox.findAll((el) => el.classList.contains('md-field'));
+    assert.equal(fields.length, 1, 'поле постоянного комментария построено');
+    const md = await startEditWith(fields[0]!, 'Первый комментарий');
+    state.thoughtsById[FOCUS] = freshThought();
+    md.commitMarkdownField(fields[0] as unknown as HTMLElement);
+    await flush(80);
+    await flush(80);
+
+    assert.equal(state.commentCreateCalls.length, 1, 'постоянный комментарий создан');
+    assert.equal(state.commentCreateCalls[0]!.input.kind, 'permanent', 'вид — постоянный');
+    assert.equal(state.commentCreateCalls[0]!.input.body_md, 'Первый комментарий', 'тело записано');
+
+    editorInternals.activateTab('metadata');
+    await flush(30);
+    await flush(30);
+    assertMetadataFresh(scrollBox, before, formatDateTime, buildsBefore, editorInternals, header0);
+  });
+
+  it('хроно-запись: «Добавить» (создание) обновляет метаданные на месте', async () => {
+    const { scrollBox, editorInternals } = await mountEditorHarness(
+      'metadata',
+      'baseline',
+      null,
+      baseThought(),
+    );
+    const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
+    const before = readMetadata(scrollBox);
+    const header0 = scrollBox.querySelector('.editor-fields');
+    const buildsBefore = editorInternals.paneBuildCount('metadata');
+
+    state.comments = [];
+    editorInternals.activateTab('chrono');
+    await flush(60);
+    await flush(60);
+    const toolbar = scrollBox.findAll((el) => el.classList.contains('chrono-toolbar'))[0];
+    assert.ok(toolbar !== undefined, 'панель «Дневник» построена');
+    const addBtn = toolbar!.querySelector('button');
+    assert.ok(addBtn !== null, 'кнопка «Добавить» построена');
+    state.thoughtsById[FOCUS] = freshThought();
+    addBtn!.click();
+    await flush(100);
+    await flush(80);
+
+    assert.equal(state.commentCreateCalls.length, 1, 'хроно-запись создана');
+    assert.equal(state.commentCreateCalls[0]!.input.kind, 'chronological', 'вид — хронологический');
+
+    editorInternals.activateTab('metadata');
+    await flush(30);
+    await flush(30);
+    assertMetadataFresh(scrollBox, before, formatDateTime, buildsBefore, editorInternals, header0);
+  });
+
+  it('хроно-запись: правка заголовка и тела (единый PATCH) обновляет метаданные на месте', async () => {
+    const { scrollBox, editorInternals } = await mountEditorHarness(
+      'metadata',
+      'baseline',
+      null,
+      baseThought(),
+    );
+    const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
+    const before = readMetadata(scrollBox);
+    const header0 = scrollBox.querySelector('.editor-fields');
+    const buildsBefore = editorInternals.paneBuildCount('metadata');
+
+    state.comments = [
+      makeComment({ id: 'cm1', kind: 'chronological', body_md: 'Старое тело записи' }),
+    ];
+    editorInternals.activateTab('chrono');
+    await flush(80);
+    await flush(80);
+    const fields = scrollBox.findAll((el) => el.classList.contains('md-field'));
+    assert.equal(fields.length, 1, 'поле записи построено');
+    const md = await startEditWith(fields[0]!, 'Новое тело записи');
+    state.thoughtsById[FOCUS] = freshThought();
+    md.commitMarkdownField(fields[0] as unknown as HTMLElement);
+    await flush(100);
+    await flush(80);
+
+    assert.equal(state.commentUpdateCalls.length, 1, 'запись сохранена одним PATCH');
+    assert.equal(
+      state.commentUpdateCalls[0]!.fields.body_md,
+      'Новое тело записи',
+      'новое тело в PATCH',
+    );
+
+    editorInternals.activateTab('metadata');
+    await flush(30);
+    await flush(30);
+    assertMetadataFresh(scrollBox, before, formatDateTime, buildsBefore, editorInternals, header0);
+  });
+
+  it('хроно-запись: запись дат из диалога периода обновляет метаданные на месте', async () => {
+    const { scrollBox, editorInternals } = await mountEditorHarness(
+      'metadata',
+      'baseline',
+      null,
+      baseThought(),
+      [makeComment({ id: 'cm1', kind: 'chronological', body_md: 'Запись с датами' })],
+    );
+    const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
+    const before = readMetadata(scrollBox);
+    const header0 = scrollBox.querySelector('.editor-fields');
+    const buildsBefore = editorInternals.paneBuildCount('metadata');
+
+    editorInternals.activateTab('chrono');
+    await flush(80);
+    await flush(80);
+    const dateBtn = scrollBox.findAll((el) => el.classList.contains('chrono-date-value'))[0];
+    assert.ok(dateBtn !== undefined, 'кнопка периода построена');
+    state.thoughtsById[FOCUS] = freshThought();
+    dateBtn!.click();
+    await flush(40);
+    await flush(40);
+    const body = (globalThis as any).document.body as ShimElement;
+    const day = body.findAll((node) => node.classList.contains('cal-day'))[0];
+    assert.ok(day !== undefined, 'диалог периода открыт');
+    day!.emit('click', { detail: 1 });
+    day!.emit('click', { detail: 2 });
+    await flush(100);
+    await flush(80);
+
+    assert.equal(state.commentUpdateCalls.length, 1, 'даты записаны одним PATCH');
+    assert.ok(
+      state.commentUpdateCalls[0]!.fields.valid_from !== undefined &&
+        state.commentUpdateCalls[0]!.fields.valid_to !== undefined,
+      'в PATCH переданы обе границы периода',
+    );
+
+    editorInternals.activateTab('metadata');
+    await flush(30);
+    await flush(30);
+    assertMetadataFresh(scrollBox, before, formatDateTime, buildsBefore, editorInternals, header0);
+  });
+
+  it('хроно-запись: удаление обновляет метаданные на месте', async () => {
+    const { scrollBox, editorInternals } = await mountEditorHarness(
+      'metadata',
+      'baseline',
+      null,
+      baseThought(),
+      [makeComment({ id: 'cm1', kind: 'chronological', body_md: 'Удаляемая запись' })],
+    );
+    const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
+    const before = readMetadata(scrollBox);
+    const header0 = scrollBox.querySelector('.editor-fields');
+    const buildsBefore = editorInternals.paneBuildCount('metadata');
+
+    editorInternals.activateTab('chrono');
+    await flush(80);
+    await flush(80);
+    const grid = scrollBox.findAll((el) => el.tagName.toLowerCase() === 'vaadin-grid')[0];
+    assert.ok(grid !== undefined, 'сетка записей построена');
+    (grid as any).getEventContext = () => ({ index: 0 });
+    state.thoughtsById[FOCUS] = freshThought();
+    grid!.dispatchContextMenu(10, 20);
+    await flush(60);
+    const body = (globalThis as any).document.body as ShimElement;
+    const deleteItem = body.findAll((el) => el.classList.contains('menu-item-danger'))[0];
+    assert.ok(deleteItem !== undefined, 'пункт «Удалить» в меню строки');
+    deleteItem!.click();
+    await flush(60);
+    const footer = body.findAll((el) => el.classList.contains('dialog-footer'))[0];
+    assert.ok(footer !== undefined, 'подтверждение удаления открыто');
+    const buttons = footer!.findAll((el) => el.tagName.toLowerCase() === 'button');
+    assert.ok(buttons.length >= 2, 'кнопки подтверждения есть');
+    buttons[buttons.length - 1]!.click();
+    await flush(100);
+    await flush(80);
+
+    assert.equal(state.commentRemoveCalls.length, 1, 'запись удалена');
+
+    editorInternals.activateTab('metadata');
+    await flush(30);
+    await flush(30);
+    assertMetadataFresh(scrollBox, before, formatDateTime, buildsBefore, editorInternals, header0);
   });
 });

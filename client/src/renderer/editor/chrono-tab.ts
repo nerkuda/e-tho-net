@@ -52,6 +52,7 @@ import { foreignCommentLockBlocks } from '../lib/lock-guard.js';
 import { attachThoughtsToRecord } from '../lib/record-attach.js';
 import { openChronicleRecord } from '../lib/chronicle-nav.js';
 import {
+  refreshEditorOwnerMeta,
   refreshTabCount,
   registerTabContent,
   registerTabCount,
@@ -337,6 +338,9 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
       // Активность записи двигает updated_at владельца (ошибка 228df7a4): гасим
       // ключи владельца тем же набором, что роутер на событиях comment.* (04344707).
       signalOwnerActivity(ctx.ownerId);
+      // Открытая вкладка «Метаданные» показывает свежие время и автора без
+      // переоткрытия (ошибка 7064b22b).
+      void refreshEditorOwnerMeta(ctx.ownerType, ctx.ownerId);
       selectedId = created.id;
       await reload();
       table.setCurrent(created.id);
@@ -605,6 +609,9 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
       // Активность записи двигает updated_at владельца (ошибка 228df7a4): гасим
       // ключи владельца тем же набором, что роутер на событиях comment.* (04344707).
       signalOwnerActivity(ctx.ownerId);
+      // Открытая вкладка «Метаданные» показывает свежие время и автора без
+      // переоткрытия (ошибка 7064b22b).
+      void refreshEditorOwnerMeta(ctx.ownerType, ctx.ownerId);
       await reload();
       return updated.body_html;
     };
@@ -632,6 +639,9 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
       // Активность записи двигает updated_at владельца (ошибка 228df7a4): гасим
       // ключи владельца тем же набором, что роутер на событиях comment.* (04344707).
       signalOwnerActivity(ctx.ownerId);
+      // Открытая вкладка «Метаданные» показывает свежие время и автора без
+      // переоткрытия (ошибка 7064b22b).
+      void refreshEditorOwnerMeta(ctx.ownerType, ctx.ownerId);
       return { body_md: updated.body_md, body_html: updated.body_html };
     };
 
@@ -649,6 +659,9 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
         // Активность записи двигает updated_at владельца (ошибка 228df7a4): гасим
         // ключи владельца тем же набором, что роутер на событиях comment.* (04344707).
         signalOwnerActivity(ctx.ownerId);
+        // Открытая вкладка «Метаданные» показывает свежие время и автора без
+        // переоткрытия (ошибка 7064b22b).
+        void refreshEditorOwnerMeta(ctx.ownerType, ctx.ownerId);
         await reload();
       } catch (err) {
         notice(t('chronoTab.notSucceededSave', errText(err)), 'error');
@@ -720,6 +733,9 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
       // Активность записи двигает updated_at владельца (ошибка 228df7a4): гасим
       // ключи владельца тем же набором, что роутер на событиях comment.* (04344707).
       signalOwnerActivity(ctx.ownerId);
+      // Открытая вкладка «Метаданные» показывает свежие время и автора без
+      // переоткрытия (ошибка 7064b22b).
+      void refreshEditorOwnerMeta(ctx.ownerType, ctx.ownerId);
       if (selectedId === comment.id) showEmptyEditor();
       await reload();
     } catch (err) {

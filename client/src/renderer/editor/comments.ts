@@ -43,7 +43,12 @@ import {
 import { logUiEvent } from '../lib/ui-log.js';
 import { requireNetworkId } from '../app.js';
 import { onReconnected, store } from '../state.js';
-import { registerMainSection, type EditorContext, type TabPaneLifecycle } from './editor.js';
+import {
+  refreshEditorOwnerMeta,
+  registerMainSection,
+  type EditorContext,
+  type TabPaneLifecycle,
+} from './editor.js';
 import {
   createMarkdownField,
   cancelMarkdownFieldEdit,
@@ -421,6 +426,9 @@ function buildPermanentBody(ctx: EditorContext, lifecycle: TabPaneLifecycle): HT
         // Своя правка постоянного комментария: открытый документ публикации
         // обязан обновить блок мысли — сигнал слоя (ускоритель; с B1 приходит и своё событие).
         signalPermanentCommentSaved(ctx.ownerId, md);
+        // Открытая вкладка «Метаданные» показывает свежие время и автора без
+        // переоткрытия (ошибка 7064b22b).
+        void refreshEditorOwnerMeta(ctx.ownerType, ctx.ownerId);
         return html;
       } finally {
         releaseWrite();
