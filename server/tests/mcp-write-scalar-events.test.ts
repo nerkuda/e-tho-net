@@ -173,6 +173,18 @@ describe(
           await callWrite(handle.client, ctx.networkId, [
             { thought_id: mcpThought.id, title: mcpRenamed },
           ]);
+          // DTO на момент правки: следующая запись (очистка скаляра) тоже
+          // двигает `updated_at` владельца, поэтому снимаем карточку сразу.
+          const renamedCard = await handle.client.callTool({
+            name: 'etn.thoughts.get',
+            arguments: { network_id: ctx.networkId, thought_id: mcpThought.id, view: 'full' },
+          });
+          assert.equal(renamedCard.isError, undefined, toolText(renamedCard));
+          const mcpRenamedDto = toolJson<{
+            updated_at: string;
+            updated_at_ms?: number;
+            updated_by?: string;
+          }>(renamedCard);
           await setPropertiesViaWrite(handle.client, ctx.networkId, mcpThought.id, {
             [key]: null,
           });
@@ -215,6 +227,11 @@ describe(
             payload: { title: restRenamed },
           });
           assert.equal(patched.statusCode, 200, patched.body);
+          const restRenamedDto = patched.json().data as {
+            updated_at: string;
+            updated_at_ms?: number;
+            updated_by?: string;
+          };
           const deleted = await ctx.app.inject({
             method: 'DELETE',
             url: propertyUrl(ctx, restThought.id, key),
@@ -254,11 +271,19 @@ describe(
             property_id: property.id,
             value: 'готово',
           });
-          assert.deepEqual(renamed?.data, {
-            id: mcpThought.id,
-            changes: { title: mcpRenamed },
-            version: mcpThought.version + 1,
-          });
+          assert.equal(renamed?.data.id, mcpThought.id);
+          assert.deepEqual(renamed?.data.changes, { title: mcpRenamed });
+          assert.equal(renamed?.data.version, mcpThought.version + 1);
+          // 0.17.3 (046cd76a): событие несёт время и автора правки из строки —
+          // те же значения, что в DTO карточки на момент правки.
+          assert.equal(renamed?.data.updated_at, mcpRenamedDto.updated_at);
+          assert.equal(renamed?.data.updated_at_ms, mcpRenamedDto.updated_at_ms);
+          assert.equal(renamed?.data.updated_by, mcpRenamedDto.updated_by);
+          const restRenamedEvent = restEvents.find((event) => event.type === 'thought.updated');
+          assert.ok(restRenamedEvent !== undefined);
+          assert.equal(restRenamedEvent.data.updated_at, restRenamedDto.updated_at);
+          assert.equal(restRenamedEvent.data.updated_at_ms, restRenamedDto.updated_at_ms);
+          assert.equal(restRenamedEvent.data.updated_by, restRenamedDto.updated_by);
           assert.deepEqual(cleared?.data, {
             owner_type: 'thought',
             owner_id: mcpThought.id,

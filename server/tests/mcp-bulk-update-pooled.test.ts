@@ -127,6 +127,12 @@ describe(
         const events: AnyRealtimeEvent[] = [];
         const activeAtEvent: Array<number> = [];
         const activityAtEvent: Array<number> = [];
+        // 0.17.3 (046cd76a): в момент события его поля времени/автора правки
+        // уже совпадают с закоммиченной строкой мысли (поля пересекли воркер).
+        const stampsAtEvent: Array<{
+          event: Record<string, unknown>;
+          row: { updated_at: string; updated_at_ms: number; updated_by: string };
+        }> = [];
         const unsubscribe = ctx.pubsub.subscribe(ctx.networkId, (event) => {
           const ev = event as unknown as AnyRealtimeEvent;
           events.push(ev);
@@ -136,6 +142,17 @@ describe(
             | { active: number }
             | undefined;
           activeAtEvent.push(row?.active ?? -1);
+          const stampRow = ndb
+            .prepare('SELECT updated_at, updated_at_ms, updated_by FROM thoughts_v WHERE id = ?')
+            .get(id) as
+            | { updated_at: string; updated_at_ms: number; updated_by: string }
+            | undefined;
+          if (stampRow !== undefined) {
+            stampsAtEvent.push({
+              event: ev.data as unknown as Record<string, unknown>,
+              row: stampRow,
+            });
+          }
           const journal = ndb
             .prepare(
               `SELECT COUNT(*) AS n FROM activity_log
@@ -192,6 +209,13 @@ describe(
           activityAtEvent.every((n) => n >= 1),
           'на момент события строка журнала уже записана',
         );
+        assert.equal(stampsAtEvent.length, 3, 'у каждого события есть строка для сверки');
+        for (const { event, row } of stampsAtEvent) {
+          assert.equal(event.updated_at, row.updated_at, 'updated_at равен строке');
+          assert.equal(event.updated_at_ms, row.updated_at_ms, 'updated_at_ms равен строке');
+          assert.equal(event.updated_by, row.updated_by, 'updated_by равен строке');
+          assert.equal(event.updated_by, ctx.adminId, 'автор правки — актор вызова');
+        }
 
         // Аудит: ровно одна строка на вызов, после коммита.
         const audit = ctx.sys.queryAudit({ category: 'data' });
