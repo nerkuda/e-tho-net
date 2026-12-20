@@ -1,7 +1,7 @@
 /**
  * Сквозные тесты `etn.guide` + `etn.ops` (задача 86ef2ff4, версия 0.8.3).
  *
- * Покрывают: реестр гайда (≤ 16 КБ) и инструкцию по `topic`; диспетчер
+ * Покрывают: реестр гайда (≤ 20 КБ) и инструкцию по `topic`; диспетчер
  * `etn.ops` — неизвестное действие, confirm-отказ для деструктивных, обход по
  * группам действий (locks, attachments, activity, layers, thoughts, trash,
  * export, metrics, networks, members, changes, comments, properties/usage,
@@ -16,6 +16,11 @@
  * `description` инструмента `etn.guide`, см. `mcp-telemetry.test.ts`); перенос
  * 25 публикационных/полочных действий добавил ~4,8 КБ строк «действие — когда
  * нужно». Кап поднят ровно под это с запасом, чтобы описания не расползлись.
+ *
+ * Кап реестра (0.17.3, задача 37ef3206, решение заказчика 20.12.2026):
+ * 16 384 → 20 480 Б — пересмотр ADR b2eebf8b (дата 2026-12-20). Замер до
+ * правки: 16 367 Б из 16 384 Б (запас 17); планка поднята одновременно со
+ * сжатием вводных строк реестра.
  *
  * Пропускается, если нативный биндинг `better-sqlite3` недоступен.
  */
@@ -43,7 +48,7 @@ import {
 } from './mcp-helpers.js';
 
 describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
-  it('etn.guide без topic отдаёт реестр ≤ 16 КБ и перечисляет все действия', async () => {
+  it('etn.guide без topic отдаёт реестр ≤ 20 КБ и перечисляет все действия', async () => {
     const ctx = await buildMcpContext();
     try {
       const handle = await connectMcpClient(ctx, ctx.adminKey);
@@ -52,8 +57,8 @@ describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
         assert.equal(res.isError, undefined, toolText(res));
         const text = toolText(res);
         assert.ok(
-          Buffer.byteLength(text, 'utf8') <= 16_384,
-          `реестр гайда ${Buffer.byteLength(text, 'utf8')} Б — превышает бюджет 16 КБ`,
+          Buffer.byteLength(text, 'utf8') <= 20_480,
+          `реестр гайда ${Buffer.byteLength(text, 'utf8')} Б — превышает бюджет 20 КБ`,
         );
         for (const action of OPS_ACTION_NAMES) {
           assert.ok(text.includes(`**${action}**`), `реестр не упоминает действие ${action}`);

@@ -684,9 +684,15 @@ describe('Progressive disclosure (940a499d, ADR b2eebf8b)', { skip: !nativeAvail
         // реестр `etn.guide` 15 096 → 15 362 Б из 16 384 Б. Планки подняты
         // 52 400 → 54 500 и 47 200 → 50 000 (осознанный пересмотр ADR
         // b2eebf8b, дата 2026-12-15; факт + малый запас 1 042 / 1 154).
+        // 0.17.3 (задача 37ef3206, «Запас бюджетов MCP критически мал»;
+        // решение заказчика 20.12.2026, пересмотр ADR b2eebf8b, дата
+        // 2026-12-20): планка поднята 54 500 → 59 500 одновременно со
+        // сжатием формулировок. Замер до правки: `tools/list` 54 431 Б
+        // (запас 69), D+I 49 660 Б (запас 340), реестр `etn.guide` 16 367 Б
+        // (запас 17); факт после сжатия — в блоке D+I.
         assert.ok(
-          bytes <= 54_500,
-          `tools/list JSON is ${bytes} bytes — over the 0.17.2 budget of 54500`,
+          bytes <= 59_500,
+          `tools/list JSON is ${bytes} bytes — over the 0.17.3 budget of 59500`,
         );
         // Потолок числа инструментов: фактическое 27 + запас 3 = 30 (нижняя
         // граница ориентира техпроекта 22e34ba5). Превышение — только
@@ -860,9 +866,13 @@ describe('Progressive disclosure (940a499d, ADR b2eebf8b)', { skip: !nativeAvail
         // сжатием соседних фраз — факт `tools/list` 54 222 Б, D+I 49 451 Б
         // (запас 278 / 549 Б; бюджет не вырос). Планки НЕ менялись
         // (54 500 / 50 000).
+        // 0.17.3 (задача 37ef3206, решение заказчика 20.12.2026): планка
+        // поднята 50 000 → 55 000 (пересмотр ADR b2eebf8b, дата 2026-12-20);
+        // замер до правки — D+I 49 660 Б (запас 340), реестр `etn.guide`
+        // 16 367 Б из 16 384 Б (запас 17). См. блок `tools/list` выше.
         assert.ok(
-          descriptionsPlusInputSchema <= 50_000,
-          `descriptions+inputSchema is ${descriptionsPlusInputSchema} bytes — over the ADR b2eebf8b budget of 50000`,
+          descriptionsPlusInputSchema <= 55_000,
+          `descriptions+inputSchema is ${descriptionsPlusInputSchema} bytes — over the ADR b2eebf8b budget of 55000`,
         );
       } finally {
         await handle.close();
