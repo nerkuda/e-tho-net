@@ -2392,7 +2392,11 @@ function retargetHeader(ctx: EditorContext): boolean {
  * position button, tab bar with its buttons, pane host and the overflow
  * machinery — is built once by {@link renderFull} and then reused:
  *
- *  • same open entity, new version/type → {@link patchHeader} (header only);
+ *  • same open entity, new version → {@link retargetHeader} in place (header
+ *    nodes survive, values only; ошибка e75e66c8); the same-entity path falls
+ *    back to {@link patchHeader} (header rebuilt, tab cache kept) only when the
+ *    header shape changed — a type change (spot-обновление шапки, not a full
+ *    rebuild);
  *  • another entity of the SAME kind/dock, or the loading→loaded transition →
  *    {@link renderRetarget} (header + tab CONTENT rebuilt, skeleton kept);
  *  • another entity of the same kind whose full payload has not arrived yet
@@ -2406,8 +2410,11 @@ function retargetHeader(ctx: EditorContext): boolean {
  * re-read shadowed properties. The entity's TYPE belongs to `fullSignature`
  * only (94b28014): a server-side detach changes `type_id` without bumping the
  * version, and the header plus the «Свойства» set must follow it — but a type
- * change on the SAME entity must stay the cheap `patchHeader` (206e33a1), so
- * the type must NOT enter `identitySignature`. The entity ID is likewise out
+ * change on the SAME entity must not tear the panel down: the same-owner branch
+ * of {@link render} sees the shape mismatch in {@link retargetHeader} and
+ * rebuilds only the header via {@link patchHeader} with type-dependent pane
+ * invalidation (206e33a1), so the type must NOT enter `identitySignature`. The
+ * entity ID is likewise out
  * of `identitySignature` (90b2256e): switching to another thought of the same
  * kind must reuse the skeleton, not tear the panel down.
  */
