@@ -76,9 +76,12 @@
  * `assert.deepEqual` с именем в линии `FIXTURE_CASE_BASELINE`. Новые кейсы
  * закрывают дыры аудита: «точка входа в отсутствующем модуле» (адресно ловит
  * и снятый push «модуль не найден», и снятый ранний return после проверки
- * точек входа) и «эффект в верхнеуровневой константе не-функции» (адресно
+ * точек входа), «эффект в верхнеуровневой константе не-функции» (адресно
  * ловит снятую проверку вида `moduleFunctionName`: константа с вызовом
- * эффекта — не функция, эффект вне верхнеуровневой функции). Таблица
+ * эффекта — не функция, эффект вне верхнеуровневой функции) и «пустая линия
+ * эффектов останавливает проверку точек входа» (адресно ловит снятый ранний
+ * return после пустых линий: без него к сообщению о пустой линии добавилось
+ * бы «точка входа … не найдена»). Таблица
  * `SELF_CHECK_CASES` держит кейсы помощников на `deepEqual`: `caseLineViolations`
  * (пустая линия, обе стороны сверки, согласовано), `assertionCountViolations`
  * (ноль/одна проверка, no-op тело кейса), `positiveCheckViolations`,
@@ -1087,7 +1090,7 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
     name: 'эффект в верхнеуровневой константе не-функции',
     input: fixtureInput([
       'import { writeFileSync } from "node:fs";',
-      'const FACTORY = writeFileSync(\'/tmp/a\', \'a\');',
+      "const FACTORY = writeFileSync('/tmp/a', 'a');",
       'export function composeThoughtsWrite(ndb: NetworkDb) {',
       '  return FACTORY;',
       '}',
@@ -1095,6 +1098,18 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
     expected: [
       'domain/write-ops.ts:3 — нетранзакционный эффект (writeFileSync) вне верхнеуровневой функции пути записи',
     ],
+  },
+  {
+    name: 'пустая линия эффектов останавливает проверку точек входа',
+    input: fixtureInput(
+      ['export function composeThoughtsWrite(ndb: NetworkDb) {', '}'],
+      {},
+      {
+        effectCalls: [],
+        roots: [{ module: 'domain/absent.ts', name: 'composeThoughtsWrite' }],
+      },
+    ),
+    expected: ['линия нетранзакционных эффектов пуста — правило нечего искать'],
   },
 ];
 
@@ -1137,6 +1152,7 @@ const FIXTURE_CASE_BASELINE: readonly string[] = [
   'известный сайт потерял откат',
   'точка входа в отсутствующем модуле',
   'эффект в верхнеуровневой константе не-функции',
+  'пустая линия эффектов останавливает проверку точек входа',
 ];
 
 /** Кейсы помощников и разрешения импорта: каждый — один точный `deepEqual`/`equal`. */
@@ -1602,7 +1618,7 @@ describe('guard: нетранзакционный эффект пути запи
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '5ca791e1631be735';
+const SELF_SOURCE_SKELETON_HASH = '50deeff4ab53a444';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'd5a971ffc3fa7cf3' },
