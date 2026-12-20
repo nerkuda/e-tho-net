@@ -42,6 +42,7 @@ import type {
   McpThoughtWriteParams,
   PropertyValue,
   PropertyValueValue,
+  Thought,
   ThoughtBundleInput,
   MutationWarning,
 } from '@etn/shared';
@@ -57,6 +58,7 @@ import { resolveThoughtTypeIdByName } from './thought-type-service.js';
 import { resolveLinkTypeIdByName } from './link-type-service.js';
 import { createLink } from './link-service.js';
 import { listComments } from './comment-service.js';
+import { getThought, getThoughtOrThrow } from './thought-service.js';
 import {
   computeThoughtCardWarnings,
   getPropertyValues,
@@ -100,6 +102,13 @@ export interface ThoughtWriteResult {
    * проецируется — публичный контракт остаётся `items[]`.
    */
   thought_changes?: Array<ThoughtWriteChanges | undefined>;
+  /**
+   * Снимок мысли на конец шага каждого элемента батча (индекс — позиция в
+   * `items`): состояние полей и штампы своей версии для `thought.created` /
+   * `thought.updated` (0.17.3, ошибка d2b7bde8). Внутренний канал для фасада;
+   * в MCP-ответ не проецируется.
+   */
+  thought_snapshots?: Array<Thought | undefined>;
   /**
    * Сырые записанные значения свойств по каждому элементу батча (индекс —
    * позиция в `items`). Внутренний канал для `property-value.set` /
@@ -551,6 +560,9 @@ export function writeThoughts(
     /** Фактически изменённые поля мысли по каждому элементу батча (0.17.2,
      *  ошибка e5d44812): фасад собирает из них `thought.updated.changes`. */
     const thoughtChanges: Array<ThoughtWriteChanges | undefined> = [];
+    /** Снимок мысли на конец шага своего элемента (0.17.3, ошибка d2b7bde8):
+     *  фасад берёт из него содержимое и штампы `thought.created`/`updated`. */
+    const thoughtSnapshots: Array<Thought | undefined> = [];
     /** Сырые значения свойств по каждому элементу батча — для
      *  `property-value.set`/`.deleted` (0.17.2, ошибка e5d44812). */
     const writtenProperties: Array<PropertyValue[] | undefined> = [];
@@ -585,6 +597,10 @@ export function writeThoughts(
       const result = upsertThoughtBundle(ndb, bundleInput, actorUserId, crossNetworkAccess);
       linkRemovals.push(...(result.link_removals ?? []));
       thoughtChanges.push(result.thought_changes);
+      // Снимок мысли своего шага: `result.thought` уже свежий после частей
+      // бандла (комментарий/хроника/вложения); запись свойств этого элемента
+      // ниже тоже трогает штампы владельца — обновляем снимок после неё.
+      let thoughtSnapshot: Thought = result.thought;
 
       // Свойства элемента — после создания мысли: блоки ADD/remove/replace
       // пишет единый домен (без чтения полного набора для add). Отложенные
@@ -606,7 +622,9 @@ export function writeThoughts(
         propertyValues = written.values;
         itemPropertyValues = Object.values(written.values);
         linkRemovals.push(...written.link_removals);
+        thoughtSnapshot = getThoughtOrThrow(ndb, result.thought.id);
       }
+      thoughtSnapshots.push(thoughtSnapshot);
       writtenProperties.push(itemPropertyValues);
 
       // Fill the ref map AFTER creation so a later batch item can target_ref
@@ -701,6 +719,18 @@ export function writeThoughts(
         { rejectBasketTargets: true },
       );
       linkRemovals.push(...written.link_removals);
+      // Отложенная запись свойств этого элемента тоже трогает штампы
+      // владельца: если мысль с тех пор не меняла версию, обновляем снимок
+      // шага штампами после записи (0.17.3, ошибка d2b7bde8). Если версия
+      // ушла вперёд (следующий элемент обновил ту же мысль), снимок своего
+      // шага не подменяем итоговой строкой.
+      const stepSnapshot = thoughtSnapshots[index];
+      if (stepSnapshot !== undefined) {
+        const fresh = getThought(ndb, itemResult.id);
+        if (fresh !== null && fresh.version === stepSnapshot.version) {
+          thoughtSnapshots[index] = fresh;
+        }
+      }
       // Сырые значения отложенной записи — тоже в канал событий свойства
       // (0.17.2, ошибка e5d44812); эхо элемента ниже остаётся проекцией.
       const deferredValues = Object.values(written.values);
@@ -840,6 +870,7 @@ export function writeThoughts(
       ...(thoughtChanges.some((changes) => changes !== undefined)
         ? { thought_changes: thoughtChanges }
         : {}),
+      thought_snapshots: thoughtSnapshots,
       ...(writtenProperties.some((values) => values !== undefined)
         ? { property_values: writtenProperties }
         : {}),

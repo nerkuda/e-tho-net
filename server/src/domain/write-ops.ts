@@ -420,13 +420,21 @@ export function composeThoughtsWrite(
     // (`comment`/`chronicle`/`links`/`properties`/`attachments`) записаны и
     // обязаны дать события и журнал (ошибка d3da79e0).
     if (item.thought_action !== 'reused') {
+      // Содержимое и штампы события — своего шага (0.17.3, ошибка d2b7bde8):
+      // итоговая строка после всего пакета уже несёт последнюю правку, поэтому
+      // снимок берётся на конец этого элемента (создание — состояние создающего
+      // элемента, обновление — штампы своего шага); версия — своя у элемента
+      // (ошибка 046cd76a).
+      const stepThought = {
+        ...(written.thought_snapshots?.[index] ?? getThoughtOrThrow(ndb, item.id)),
+        version: item.version,
+      };
       if (item.thought_action === 'created') {
-        const thought = getThoughtOrThrow(ndb, item.id);
         events.push({
           type: 'thought.created',
-          data: { thought: { ...thought, version: item.version } },
+          data: { thought: stepThought },
         });
-        activity.push({ kind: 'thought', action: 'created', thought });
+        activity.push({ kind: 'thought', action: 'created', thought: stepThought });
       } else {
         // 'updated' — also covers the 'set_active' scenario: a batch item that
         // only sets `active: false` (HOME is rejected, see domain service) lands
@@ -435,19 +443,11 @@ export function composeThoughtsWrite(
         // «только изменённые поля» (спека d819137a), как у REST
         // `PATCH /thoughts/{id}`. Пустой объект — запись без фактической
         // правки полей (например, повтор того же значения).
-        const thought = getThoughtOrThrow(ndb, item.id);
-        // Версия — своя у элемента батча (item.version): дубль `thought_id`
-        // дважды правит одну строку, и оба события обязаны нести версии своих
-        // шагов (2, 3), иначе клиент отбросит второе по дедупу B1. Поля
-        // времени/автора — из записанной строки (0.17.3, ошибка 046cd76a).
         events.push({
           type: 'thought.updated',
-          data: thoughtUpdatedData(
-            { ...thought, version: item.version },
-            written.thought_changes?.[index] ?? {},
-          ),
+          data: thoughtUpdatedData(stepThought, written.thought_changes?.[index] ?? {}),
         });
-        activity.push({ kind: 'thought', action: 'updated', thought });
+        activity.push({ kind: 'thought', action: 'updated', thought: stepThought });
       }
     }
     // Значения скалярных свойств элемента (0.17.2, ошибка e5d44812):
