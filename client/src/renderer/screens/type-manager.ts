@@ -1853,13 +1853,16 @@ function buildStagedPropertySection(opts: {
   /**
    * Раскладка пары групп: обе раскрыты — верхняя держит сохранённую долю,
    * нижняя добирает остаток, сплиттер активен; одна раскрыта — она занимает
-   * всю свободную высоту, вторая схлопота до заголовка, сплиттер инертен
-   * (ошибка 58807d03). Свёрнутость между открытиями не сохраняется.
+   * всю свободную высоту, вторая схлопота до заголовка, сплиттер скрыт и
+   * инертен (ошибки 58807d03, a232810c — правило класса e47ed4f3: слайдер
+   * только между двумя развёрнутыми панелями). Свёрнутость между открытиями
+   * не сохраняется.
    */
   function relayoutSplit(): void {
     const inheritedOpen = !inheritedGroup.collapsed();
     const ownOpen = !ownGroup.collapsed();
     splitActive = inheritedOpen && ownOpen;
+    splitter.hidden = !splitActive;
     splitter.setAttribute('aria-disabled', splitActive ? 'false' : 'true');
     splitter.classList.toggle('disabled', !splitActive);
     if (splitActive) {
