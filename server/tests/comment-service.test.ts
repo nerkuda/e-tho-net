@@ -1098,7 +1098,17 @@ describe(
           { kind: 'chronological', body_md: 'исходный', valid_from: '2024-03-01' },
           USER,
         );
+        // Создание записи уже сдвинуло активность владельца A к текущему
+        // моменту; возвращаем A к сиду, чтобы проверка сдвига заменой не
+        // зависела от миллисекунды (плавающий тест: создание и замена могли
+        // попасть в одну мс — `updated_at` совпадали).
+        ndb
+          .prepare(
+            "UPDATE thoughts SET updated_at = '2024-01-01T00:00:00Z', updated_by = 'u', updated_at_ms = 0 WHERE id = ?",
+          )
+          .run(a);
         const beforeA = readThoughtActivity(ndb, a);
+        assert.equal(beforeA.updated_at, '2024-01-01T00:00:00Z', 'A возвращён к сиду');
         const beforeC = readThoughtActivity(ndb, c);
         const updated = updateComment(ndb, comment.id, { targets: [b, c] }, comment.version, USER);
         assert.equal(updated.version, comment.version + 1);
