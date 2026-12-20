@@ -50,7 +50,12 @@ export type LinkRemovalAction = 'deleted' | 'trashed';
 export interface LinkRemoval {
   link_id: string;
   action: LinkRemovalAction;
-  /** Снимок ребра ДО операции — для журнала `deleted` (после удаления его нет). */
+  /**
+   * Снимок ребра ДО операции — для журнала `deleted` (после удаления его нет)
+   * и для события `link.created` восстановленного шага, если тот же батч
+   * затем снова снял ребро (0.17.3, ошибка ac768a1f). Несёт полный DTO `Link`,
+   * включая `created_at_ms`/`updated_at_ms`.
+   */
   link: Link;
   /**
    * Версия ребра ПОСЛЕ этого шага снятия (0.17.3, ошибка 046cd76a): для
@@ -80,11 +85,13 @@ interface VisibleLinkRow {
   updated_at: string;
   created_by: string;
   updated_by: string;
+  created_at_ms: number;
+  updated_at_ms: number;
   layer_id: string;
   base_version: number;
 }
 
-/** Снимок видимой строки ребра в форму `Link` (для журнала активности). */
+/** Снимок видимой строки ребра в форму `Link` (для журнала и событий). */
 function rowToLink(row: VisibleLinkRow): Link {
   return {
     id: row.id,
@@ -103,6 +110,8 @@ function rowToLink(row: VisibleLinkRow): Link {
     updated_at: row.updated_at,
     created_by: row.created_by,
     updated_by: row.updated_by,
+    created_at_ms: row.created_at_ms,
+    updated_at_ms: row.updated_at_ms,
   };
 }
 

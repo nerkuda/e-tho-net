@@ -31,6 +31,7 @@
 import {
   EtnError,
   isCrossNetworkAddress,
+  type Link,
   type McpThoughtWriteParams,
   type PropertyValueType,
   type PropertyValueValue,
@@ -191,6 +192,141 @@ export function composeThoughtCreate(
   return { result: created, events, activity };
 }
 
+/** Событие `link.created` в форме, которую принимает `AnyWriteEvent`. */
+type LinkCreatedEvent = Extract<AnyWriteEvent, { type: 'link.created' }>;
+
+/**
+ * Отложенный `link.created` из `item.properties[*].added[]`: снимок и версия
+ * уточняются после разбора всех шагов батча (0.17.3, ошибка ac768a1f).
+ */
+interface PendingPropertyLinkCreate {
+  linkId: string;
+  event: LinkCreatedEvent;
+  activity: { kind: 'link'; action: 'created'; link: Link };
+}
+
+/**
+ * Проставить событиям `link.created` снимок и версию своего шага.
+ *
+ * В батче одна связь может переходить несколько раз (корзина → восстановление
+ * → корзина → восстановление). `item.properties[*].added[]` не несёт версию
+ * шага, а `getLink` после всего батча возвращает итоговую строку, поэтому
+ * восстановление получало бы версию последнего шага. Живые снимки шагов
+ * восстанавливаются из `link_removals` (снимок ДО каждого снятия — это
+ * состояние после предыдущего восстановления) и итоговой живой строки.
+ */
+function assignPropertyLinkCreatedSnapshots(
+  ndb: NetworkDb,
+  written: ThoughtWriteResult,
+  pending: readonly PendingPropertyLinkCreate[],
+): void {
+  if (pending.length === 0) return;
+  const removals = written.link_removals ?? [];
+  const byLink = new Map<string, PendingPropertyLinkCreate[]>();
+  for (const slot of pending) {
+    const list = byLink.get(slot.linkId);
+    if (list === undefined) byLink.set(slot.linkId, [slot]);
+    else list.push(slot);
+  }
+  for (const [linkId, slots] of byLink) {
+    const finalLink = getLink(ndb, linkId);
+    const liveByVersion = new Map<number, Link>();
+    for (const removal of removals) {
+      if (removal.link_id !== linkId) continue;
+      // Снимок снятия — состояние ДО операции; корзинная строка снятий не
+      // даёт (removeLinkTargets пропускает уже помеченные), но проверяем явно.
+      if (removal.link.marked_for_deletion) continue;
+      liveByVersion.set(removal.link.version, removal.link);
+    }
+    if (finalLink !== null && !finalLink.marked_for_deletion) {
+      liveByVersion.set(finalLink.version, finalLink);
+    }
+    const liveSnapshots = [...liveByVersion.values()].sort(
+      (a, b) => a.version - b.version,
+    );
+    // Начальное живое состояние (если связь была живой до батча) — не
+    // результат шага этого батча. K слотов создания/восстановления получают
+    // последние K живых снимков в порядке версий.
+    const excess = Math.max(0, liveSnapshots.length - slots.length);
+    const selected = liveSnapshots.slice(excess);
+    for (const [index, slot] of slots.entries()) {
+      const snapshot = selected[index] ?? finalLink ?? slot.event.data.link;
+      slot.event.data.link = snapshot;
+      slot.activity.link = snapshot;
+    }
+  }
+}
+
+/** Ключ версионируемой сущности события; `null` — событие версии не несёт. */
+function eventEntityVersionKey(
+  event: AnyWriteEvent,
+): { entity: string; version: number } | null {
+  const data = event.data as unknown as Record<string, unknown>;
+  const asKey = (
+    entityType: string,
+    id: unknown,
+    version: unknown,
+  ): { entity: string; version: number } | null =>
+    typeof id === 'string' && typeof version === 'number'
+      ? { entity: `${entityType}:${id}`, version }
+      : null;
+  const nested = (entityType: string, key: string): { entity: string; version: number } | null => {
+    const entity = data[key];
+    if (typeof entity !== 'object' || entity === null) return null;
+    const record = entity as Record<string, unknown>;
+    return asKey(entityType, record.id, record.version);
+  };
+  switch (event.type) {
+    case 'thought.created':
+      return nested('thought', 'thought');
+    case 'thought.updated':
+      return asKey('thought', data.id, data.version);
+    case 'link.created':
+      return nested('link', 'link');
+    case 'link.updated':
+      return asKey('link', data.id, data.version);
+    case 'comment.created':
+      return nested('comment', 'comment');
+    case 'comment.updated':
+      return asKey('comment', data.id, data.version);
+    default:
+      return null;
+  }
+}
+
+/**
+ * Упорядочить события одной сущности по возрастанию `version` (0.17.3, ошибка
+ * ac768a1f): события разных сущностей остаются на своих местах, меняются
+ * только позиции событий одной сущности.
+ */
+function sortEventsByEntityVersion(events: AnyWriteEvent[]): void {
+  const groups = new Map<
+    string,
+    Array<{ event: AnyWriteEvent; index: number; version: number }>
+  >();
+  for (let index = 0; index < events.length; index += 1) {
+    const event = events[index]!;
+    const key = eventEntityVersionKey(event);
+    if (key === null) continue;
+    const group = groups.get(key.entity);
+    if (group === undefined) {
+      groups.set(key.entity, [{ event, index, version: key.version }]);
+    } else {
+      group.push({ event, index, version: key.version });
+    }
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const sorted = [...group].sort((a, b) => a.version - b.version || a.index - b.index);
+    const changed = sorted.some((entry, i) => entry.event !== group[i]!.event);
+    if (!changed) continue;
+    const positions = group.map((entry) => entry.index);
+    for (let i = 0; i < positions.length; i += 1) {
+      events[positions[i]!] = sorted[i]!.event;
+    }
+  }
+}
+
 /**
  * Исход батч-записи мыслей: результат + события + журнал (аудит — фасада).
  * `events` собираются ВНУТРИ транзакции из результата записи, поэтому событие
@@ -217,6 +353,7 @@ export function composeThoughtsWrite(
   // коммита.
   const events: AnyWriteEvent[] = [];
   const activity: WriteActivityEntry[] = [];
+  const pendingPropertyLinkCreates: PendingPropertyLinkCreate[] = [];
   for (const [index, item] of written.items.entries()) {
     // `reused` пропускает ТОЛЬКО событие самой мысли: вложенные блоки
     // (`comment`/`chronicle`/`links`/`properties`/`attachments`) записаны и
@@ -224,7 +361,10 @@ export function composeThoughtsWrite(
     if (item.thought_action !== 'reused') {
       if (item.thought_action === 'created') {
         const thought = getThoughtOrThrow(ndb, item.id);
-        events.push({ type: 'thought.created', data: { thought } });
+        events.push({
+          type: 'thought.created',
+          data: { thought: { ...thought, version: item.version } },
+        });
         activity.push({ kind: 'thought', action: 'created', thought });
       } else {
         // 'updated' — also covers the 'set_active' scenario: a batch item that
@@ -292,8 +432,12 @@ export function composeThoughtsWrite(
       if (item.comment.action === 'created') {
         const c = getComment(ndb, item.comment.id);
         if (c !== null) {
-          events.push({ type: 'comment.created', data: { comment: c } });
-          activity.push({ kind: 'comment', action: 'created', comment: c });
+          // Версия — версия своего шага (item.comment.version): если другой
+          // элемент того же батча уже правит комментарий, итоговая строка
+          // ушла вперёд (0.17.3, ошибка ac768a1f).
+          const comment = { ...c, version: item.comment.version };
+          events.push({ type: 'comment.created', data: { comment } });
+          activity.push({ kind: 'comment', action: 'created', comment });
         }
       } else {
         // Строка комментария после записи батча существует; событие и
@@ -346,8 +490,19 @@ export function composeThoughtsWrite(
           if (!added.created && !added.restored) continue;
           const l = getLink(ndb, added.link_id);
           if (l !== null) {
-            events.push({ type: 'link.created', data: { link: l } });
-            activity.push({ kind: 'link', action: 'created', link: l });
+            const event: LinkCreatedEvent = { type: 'link.created', data: { link: l } };
+            const activityEntry: { kind: 'link'; action: 'created'; link: Link } = {
+              kind: 'link',
+              action: 'created',
+              link: l,
+            };
+            events.push(event);
+            activity.push(activityEntry);
+            pendingPropertyLinkCreates.push({
+              linkId: added.link_id,
+              event,
+              activity: activityEntry,
+            });
           }
         }
       }
@@ -401,6 +556,12 @@ export function composeThoughtsWrite(
       activity.push({ kind: 'link', action: 'trashed', link });
     }
   }
+
+  // Снимок/версия восстановленного ребра — по его шагу, а не по итоговой
+  // строке; затем события каждой сущности выстраиваются по возрастанию версии
+  // (0.17.3, ошибка ac768a1f).
+  assignPropertyLinkCreatedSnapshots(ndb, written, pendingPropertyLinkCreates);
+  sortEventsByEntityVersion(events);
 
   return { result: written, events, activity };
 }
