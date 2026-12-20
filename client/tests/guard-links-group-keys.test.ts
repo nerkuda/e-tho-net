@@ -14,7 +14,9 @@
  * Проверяется статически по коду `editor/links-tab.ts` и
  * `editor/links-layout.ts`:
  *  1. три `groupSection({ id: … })` дают канонический список id групп;
- *  2. массив `groupKeys` (ключи весов) равен канону и порядку групп;
+ *  2. массив `groupKeys` (ключи весов) равен канону и порядку групп, а массив
+ *     `groups = [ … ]` собирает группы в порядке ключей (перестановка — мутация
+ *     E16, иначе вес одной группы применяется к другой);
  *  3. в коде (без комментариев) обоих файлов нет `links.mentions`;
  *  4. `links-tab.ts` читает веса через `getListClamp(` и пишет через
  *     `saveGroupWeights(`;
@@ -114,6 +116,28 @@ export function extractGroupKeys(source: string): string[] {
 }
 
 /**
+ * Извлекает id групп в порядке массива `groups = [ … ]`: имена переменных
+ * сопоставляются с объявлениями `const имя = groupSection({ id: '…' })`
+ * (комментарии вырезаны).
+ */
+export function extractGroupOrder(source: string): string[] {
+  const code = stripSourceComments(source);
+  const names = new Map<string, string>();
+  const decl = /const\s+([A-Za-z_$][\w$]*)\s*=\s*groupSection\(\s*\{\s*id:\s*['"]([^'"]+)['"]/g;
+  for (const match of code.matchAll(decl)) {
+    if (match[1] !== undefined && match[2] !== undefined) names.set(match[1], match[2]);
+  }
+  const groups = /\bconst\s+groups\s*=\s*\[([^\]]*)\]/.exec(code);
+  if (groups === null) return [];
+  const order: string[] = [];
+  for (const item of (groups[1] ?? '').matchAll(/[A-Za-z_$][\w$]*/g)) {
+    const name = item[0];
+    if (name !== undefined) order.push(names.get(name) ?? name);
+  }
+  return order;
+}
+
+/**
  * Сверка коллекции id/ключей с каноном: пустая линия, дубли, пропущенные,
  * чужие и перестановка — отдельные коды нарушений; совпадение — пусто.
  */
@@ -174,9 +198,17 @@ export function storageWiringViolations(source: string): string[] {
 export function linksKeysViolations(input: { linksTab: string; layout: string }): string[] {
   const groupIds = extractGroupIds(input.linksTab);
   const groupKeys = extractGroupKeys(input.linksTab);
+  const groupOrder = extractGroupOrder(input.linksTab);
+  const orderViolations =
+    groupOrder.length > 0 &&
+    groupOrder.length === groupKeys.length &&
+    groupOrder.every((id, index) => id === groupKeys[index])
+      ? []
+      : ['group-order:order'];
   return [
     ...collectionViolations('group-id', groupIds, EXPECTED_GROUP_IDS),
     ...collectionViolations('group-key', groupKeys, EXPECTED_GROUP_IDS),
+    ...orderViolations,
     ...legacyKeyViolations([
       { id: 'links-tab.ts', source: input.linksTab },
       { id: 'links-layout.ts', source: input.layout },
@@ -292,15 +324,23 @@ function sharedSources(): { linksTab: string; layout: string } {
 function fixtureSource(options: {
   ids?: readonly string[];
   keys?: readonly string[] | null;
+  groups?: readonly string[] | null;
   legacy?: boolean;
   reader?: boolean;
   writer?: boolean;
 } = {}): string {
   const ids = options.ids ?? EXPECTED_GROUP_IDS;
   const chunks: string[] = [];
+  const names = new Map<string, string>();
   ids.forEach((id, index) => {
-    chunks.push(`const group${index} = groupSection({\n  id: '${id}',\n  title: 'x',\n});`);
+    const name = `group${index}`;
+    names.set(id, name);
+    chunks.push(`const ${name} = groupSection({\n  id: '${id}',\n  title: 'x',\n});`);
   });
+  if (options.groups !== null) {
+    const order = options.groups ?? ids;
+    chunks.push(`const groups = [${order.map((id) => names.get(id) ?? id).join(', ')}];`);
+  }
   if (options.keys !== null) {
     const keys = options.keys ?? ids;
     chunks.push(`const groupKeys = [${keys.map((key) => `'${key}'`).join(', ')}];`);
@@ -322,6 +362,8 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'extract: без groupSection id пусто',
   'extract: ключи из groupKeys',
   'extract: без groupKeys пусто',
+  'extract: порядок groups из имён groupSection',
+  'extract: без groups порядок пуст',
   'collection: пустая линия группы красная',
   'collection: пустая линия ключей красная',
   'collection: дубль группы красный',
@@ -340,12 +382,19 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'storage: нет записи saveGroupWeights красный',
   'storage: оба вызова есть чисто',
   'guard: полный набор нарушений собирается вместе',
+  'guard: перестановка groups относительно groupKeys красная',
   'guard: канонический файл чист',
   'счётчик: нулевое число проверок красное',
   'счётчик: положительное число проверок чисто',
   'обвязка: собственный файл сторожа чист',
   'обвязка: снятый инкремент счётчика красный',
   'обвязка: снятая проверка счётчика в цикле красная',
+  'обвязка: снятое объявление счётчика красное',
+  'обвязка: снятый Proxy-assert красный',
+  'обвязка: снятый снимок счётчика до кейса красный',
+  'обвязка: скрытая ошибка кейса красная',
+  'обвязка: снятое прямое чтение links-tab красное',
+  'обвязка: снятое прямое чтение links-layout красное',
   'линия: строка линии без кейса красная',
   'линия: кейс без строки линии красный',
   'линия: пустая линия красная',
@@ -375,6 +424,18 @@ const SELF_CHECK_CASES: readonly SelfCheckCase[] = [
     name: 'extract: без groupKeys пусто',
     run: () => {
       assert.deepEqual(extractGroupKeys('const x = 1;'), []);
+    },
+  },
+  {
+    name: 'extract: порядок groups из имён groupSection',
+    run: () => {
+      assert.deepEqual(extractGroupOrder(fixtureSource()), [...EXPECTED_GROUP_IDS]);
+    },
+  },
+  {
+    name: 'extract: без groups порядок пуст',
+    run: () => {
+      assert.deepEqual(extractGroupOrder(fixtureSource({ groups: null })), []);
     },
   },
   {
@@ -572,9 +633,24 @@ const SELF_CHECK_CASES: readonly SelfCheckCase[] = [
           'group-id:missing:links.publications',
           'group-key:missing:links.publications',
           'group-key:unknown:links.other',
+          'group-order:order',
           'legacy-key:links-tab.ts',
           'storage:no-writer',
         ],
+      );
+    },
+  },
+  {
+    name: 'guard: перестановка groups относительно groupKeys красная',
+    run: () => {
+      assert.deepEqual(
+        linksKeysViolations({
+          linksTab: fixtureSource({
+            groups: ['links.backlinks', 'links.publications', 'links.text-mentions'],
+          }),
+          layout: 'const x = 1;',
+        }),
+        ['group-order:order'],
       );
     },
   },
@@ -625,6 +701,57 @@ const SELF_CHECK_CASES: readonly SelfCheckCase[] = [
         '  /* removed */',
       );
       assert.deepEqual(selfWiringViolations(source), ['self-wiring:counter-check-in-loop']);
+    },
+  },
+  {
+    name: 'обвязка: снятое объявление счётчика красное',
+    run: () => {
+      const source = wiringFixture().replace('let selfCheckAssertions = 0;\n', '');
+      assert.deepEqual(selfWiringViolations(source), ['self-wiring:counter-declared']);
+    },
+  },
+  {
+    name: 'обвязка: снятый Proxy-assert красный',
+    run: () => {
+      const source = wiringFixture().replace(
+        'const assert: typeof nodeAssert = new Proxy(nodeAssert, {',
+        'const assert = nodeAssert;',
+      );
+      assert.deepEqual(selfWiringViolations(source), ['self-wiring:assert-proxy']);
+    },
+  },
+  {
+    name: 'обвязка: снятый снимок счётчика до кейса красный',
+    run: () => {
+      const source = wiringFixture().replace('  const before = selfCheckAssertions;\n', '');
+      assert.deepEqual(selfWiringViolations(source), ['self-wiring:snapshot-before-run']);
+    },
+  },
+  {
+    name: 'обвязка: скрытая ошибка кейса красная',
+    run: () => {
+      const source = wiringFixture().replace('    assert.fail("ошибка");\n', '');
+      assert.deepEqual(selfWiringViolations(source), ['self-wiring:case-error-visible']);
+    },
+  },
+  {
+    name: 'обвязка: снятое прямое чтение links-tab красное',
+    run: () => {
+      const source = wiringFixture().replace(
+        "    const directLinksTab = fs.readFileSync(LINKS_TAB_FILE, 'utf8');\n",
+        '',
+      );
+      assert.deepEqual(selfWiringViolations(source), ['self-wiring:direct-read-tab']);
+    },
+  },
+  {
+    name: 'обвязка: снятое прямое чтение links-layout красное',
+    run: () => {
+      const source = wiringFixture().replace(
+        "    const directLayout = fs.readFileSync(LINKS_LAYOUT_FILE, 'utf8');",
+        '',
+      );
+      assert.deepEqual(selfWiringViolations(source), ['self-wiring:direct-read-layout']);
     },
   },
   {
@@ -720,7 +847,7 @@ describe('guard: группы вкладки «Упоминания» и клю�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '4907c9b69fa37b90';
+const SELF_SOURCE_SKELETON_HASH = '7c4cd7be51f5aacf';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'группы вкладки и ключи весов совпадают с каноном, прежнего ключа нет', hash: '44e0548e0144ff25' },
   { name: 'самопроверка логики сторожа: фикстурные кейсы исполняются', hash: '95f0a120ab356e7f' },
