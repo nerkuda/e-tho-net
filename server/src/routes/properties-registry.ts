@@ -317,7 +317,13 @@ export function createPropertiesRegistryRoutes(deps: RouteDeps): FastifyPluginAs
         const typeChanged =
           changes.value_type !== undefined && changes.value_type !== current.value_type;
         if (typeChanged) {
-          const counts = classifyStoredValues(ndb, id, current.value_type, changes.value_type!);
+          const counts = classifyStoredValues(
+            ndb,
+            id,
+            current.value_type,
+            changes.value_type!,
+            current.config?.multiple === true,
+          );
           converted = counts.converted;
           dropped = counts.dropped;
         }
