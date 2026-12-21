@@ -597,12 +597,20 @@ function buildLinkThoughtsTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): 
     }
     if (slot.cloud !== null && slot.signature === signature) return;
     const next = buildThoughtCloud(ref);
+    // Фокус внутри пересобираемого облачка (решение предполёта 688130a6:
+    // фокус сохраняется; ошибка 907a2150): замена узла уводит фокус в BODY —
+    // запоминаем до `replaceChild` и возвращаем на новое облачко.
+    const hadFocus =
+      slot.cloud !== null &&
+      typeof document !== 'undefined' &&
+      slot.cloud.contains(document.activeElement);
     if (slot.cloud !== null && slot.cloud.parentNode === slot.block) {
       slot.block.replaceChild(next, slot.cloud);
     } else {
       slot.block.querySelector('.cloud')?.remove();
       slot.block.append(next);
     }
+    if (hadFocus) next.focus();
     slot.cloud = next;
     slot.signature = signature;
   }
