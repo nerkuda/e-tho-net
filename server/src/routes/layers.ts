@@ -55,6 +55,7 @@ import {
 import { BRANCHABLE_TABLES } from '../db/layer-chain.js';
 import type { BranchableTable } from '../db/layer-write.js';
 import type { WriteActivityEntry } from '../domain/write-wrapper.js';
+import { deletedAttachmentActivityEntries } from '../domain/write-wrapper.js';
 import { closeNetworkDb, openNetworkDb } from '../db/network-db.js';
 import {
   LayersConflicts,
@@ -485,7 +486,12 @@ export function createLayersRoutes(deps: RouteDeps): FastifyPluginAsync {
                   options: { layerId: report.layer.id },
                 },
               ],
-              activity: [{ kind: 'layer' as const, action: 'updated' as const, layer: report.layer }],
+              // Журнал: слой обновлён + attachment/deleted для вложений,
+              // физически убранных отказом (ошибка 0f3600f7, требование b0c7a57c).
+              activity: [
+                { kind: 'layer' as const, action: 'updated' as const, layer: report.layer },
+                ...deletedAttachmentActivityEntries(report.deleted_attachments),
+              ],
               audit: {
                 action: 'etn.layers.discard',
                 targetType: 'layer',
@@ -495,7 +501,14 @@ export function createLayersRoutes(deps: RouteDeps): FastifyPluginAsync {
             };
           },
         );
-        sendSuccess(reply, result);
+        // Служебный список снимков (`deleted_attachments`) в ответ не входит.
+        sendSuccess(reply, {
+          layer: result.layer,
+          target_layer: result.target_layer,
+          thought_id: result.thought_id,
+          discarded: result.discarded,
+          total: result.total,
+        });
       },
     );
 

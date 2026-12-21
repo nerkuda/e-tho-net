@@ -77,6 +77,7 @@ import {
   queueTaskReparseAtLayer,
 } from './task-projection.js';
 import { purgeTrash } from './trash-service.js';
+import type { DeletedAttachmentSnapshot } from './owner-cleanup.js';
 import type { WriteActivityEntry } from './write-wrapper.js';
 
 /** Subset selection of a partial merge: logical row ids per branchable table. */
@@ -1687,20 +1688,80 @@ export function mergeLayerThought(
 }
 
 /**
+ * Итог отказа слоя: отчёт операции плюс снимки вложений, которые отказ убрал
+ * физически (ошибка 0f3600f7). Фасад пишет по ним `attachment`/`deleted` в
+ * журнал активности (требование b0c7a57c); в ответ операции снимки не входят.
+ */
+export interface LayerDiscardOutcome extends LayerDiscardReport {
+  deleted_attachments: DeletedAttachmentSnapshot[];
+}
+
+/**
+ * Снимки живых строк вложений слоя, которые отказ физически удалит: читаются
+ * ДО удаления (ошибка 0f3600f7). Надгробия слоя (`deleted = 1`) пропускаются —
+ * такое вложение уже скрыто в слое, повторной записи `attachment/deleted` нет.
+ */
+function readDiscardAttachmentSnapshots(
+  ndb: NetworkDb,
+  layerId: string,
+  attachmentIds: readonly string[],
+): DeletedAttachmentSnapshot[] {
+  const snapshots: DeletedAttachmentSnapshot[] = [];
+  for (let i = 0; i < attachmentIds.length; i += 500) {
+    const chunk = attachmentIds.slice(i, i + 500);
+    const rows = ndb
+      .prepare(
+        `SELECT id, title, url, file_path FROM attachments -- layers:physical-read
+          WHERE layer_id = ? AND deleted = 0 AND id IN (${chunk.map(() => '?').join(', ')})`,
+      )
+      .all(layerId, ...chunk) as DeletedAttachmentSnapshot[];
+    snapshots.push(...rows);
+  }
+  return snapshots;
+}
+
+/**
+ * Осталось ли у вложения что-то живое в рабочих слоях после удаления строк
+ * отказа: живая строка `attachments` или живое владение (ADR 9f90b010), как в
+ * исчезновении вложения при слиянии (Phase E2 выше). Нет — отказ физически
+ * убрал вложение, и в журнал идёт `attachment`/`deleted` (ошибка 0f3600f7).
+ */
+function attachmentSurvivesDiscard(ndb: NetworkDb, attachmentId: string): boolean {
+  const row = ndb
+    .prepare(
+      `SELECT 1 FROM attachments a -- layers:physical-read
+         JOIN layers l ON l.id = a.layer_id AND l.is_service = 0
+        WHERE a.id = ? AND a.deleted = 0
+        LIMIT 1`,
+    )
+    .get(attachmentId);
+  if (row !== undefined) return true;
+  return hasLiveOwnershipAnywhere(ndb, attachmentId);
+}
+
+/**
  * «Отказаться от изменений»: физически удалить из слоя все строки, принадлежащие
  * мысли (замкнутое подмножество {@link collectThoughtLayerRows}). Основа не
  * затрагивается: мысль возвращается к своему состоянию в основе, а созданная
  * только в слое — исчезает. Деструктивно по смыслу (правки слоя теряются),
- * поэтому GUI спрашивает подтверждение.
+ * поэтому GUI спрашивает подтверждение. Вложения, физически убранные отказом
+ * (не осталось ни живой строки, ни живого владения в рабочих слоях),
+ * возвращаются в `deleted_attachments` — фасад пишет `attachment`/`deleted`
+ * (ошибка 0f3600f7, требование b0c7a57c).
  */
 export function discardLayerThought(
   ndb: NetworkDb,
   layerId: string,
   thoughtId: string,
-): LayerDiscardReport {
+): LayerDiscardOutcome {
   return ndb.transaction(() => {
     const { layer, target } = loadMergeTarget(ndb, layerId);
     const selection = collectThoughtLayerRows(ndb, layerId, thoughtId);
+    const attachmentSnapshots = readDiscardAttachmentSnapshots(
+      ndb,
+      layerId,
+      selection.attachments ?? [],
+    );
     const discarded: Record<string, number> = {};
     let total = 0;
     for (const table of BRANCHABLE_TABLES) {
@@ -1737,6 +1798,9 @@ export function discardLayerThought(
       thought_id: thoughtId,
       discarded,
       total,
+      deleted_attachments: attachmentSnapshots.filter(
+        (snapshot) => !attachmentSurvivesDiscard(ndb, snapshot.id),
+      ),
     };
   });
 }

@@ -1353,7 +1353,12 @@ const HANDLERS: Record<string, OpHandler> = {
               options: { layerId: report.layer.id },
             },
           ],
-          activity: [{ kind: 'layer' as const, action: 'updated' as const, layer: report.layer }],
+          // Журнал: слой обновлён + attachment/deleted для вложений, физически
+          // убранных отказом (ошибка 0f3600f7, требование b0c7a57c).
+          activity: [
+            { kind: 'layer' as const, action: 'updated' as const, layer: report.layer },
+            ...deletedAttachmentActivityEntries(report.deleted_attachments),
+          ],
           audit: {
             action: 'etn.layers.discard',
             targetType: 'layer',
@@ -1362,7 +1367,15 @@ const HANDLERS: Record<string, OpHandler> = {
           },
         };
       });
-      return { ...result, request_id: String(extra.requestId) };
+      // Служебный список снимков (`deleted_attachments`) в ответ не входит.
+      return {
+        layer: result.layer,
+        target_layer: result.target_layer,
+        thought_id: result.thought_id,
+        discarded: result.discarded,
+        total: result.total,
+        request_id: String(extra.requestId),
+      };
     });
   },
 

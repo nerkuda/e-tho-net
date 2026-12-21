@@ -1802,6 +1802,95 @@ describe(
       }
     });
 
+    it('REST: отказ слоя пишет attachment/deleted физически удалённого вложения слоя (0f3600f7)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const layerRes = await restApi(ctx, 'POST', '/layers', { title: 'Слой отказа' });
+        assert.equal(layerRes.statusCode, 201, layerRes.body);
+        const layerId = (layerRes.json().data as { id: string }).id;
+        assert.equal(
+          (await restApi(ctx, 'POST', `/layers/${layerId}/select`, {})).statusCode,
+          200,
+        );
+        const thoughtId = (await apiCreateThought(ctx, { title: 'Отказываемая мысль' })).data
+          .id as string;
+        const attachRes = await restApi(ctx, 'POST', `/thoughts/${thoughtId}/attachments`, {
+          kind: 'url',
+          url: 'https://example.com/layer-discard-attachment',
+          title: 'Вложение отказа слоя',
+        });
+        assert.equal(attachRes.statusCode, 201, attachRes.body);
+        const attId = (attachRes.json().data as { id: string }).id;
+        const before = await restEntityActivity(ctx, 'attachment', attId);
+        assert.deepEqual(before.map((r) => r.action), ['created']);
+        assert.equal(before[0]!.layer_id, layerId);
+
+        const discardRes = await restApi(ctx, 'POST', `/layers/${layerId}/discard`, {
+          thought_id: thoughtId,
+        });
+        assert.equal(discardRes.statusCode, 200, discardRes.body);
+        // Служебный список снимков не попадает в ответ операции.
+        assert.equal(
+          Object.hasOwn(discardRes.json().data as object, 'deleted_attachments'),
+          false,
+          'ответ discard не несёт deleted_attachments',
+        );
+
+        const rows = await restEntityActivity(ctx, 'attachment', attId);
+        assert.deepEqual(rows.map((r) => r.action), ['deleted', 'created']);
+        assert.equal(rows[0]!.layer_id, layerId, 'attachment/deleted — в слой отказа');
+        assert.equal(rows[0]!.user_id, ctx.adminId);
+        assert.equal(rows[0]!.entity_title, 'attachment "Вложение отказа слоя"');
+        assert.equal((await restApi(ctx, 'GET', `/attachments/${attId}`)).statusCode, 404);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('REST: отказ слоя не пишет attachment/deleted вложению с живой строкой в основе (0f3600f7)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const thoughtId = (await apiCreateThought(ctx, { title: 'Мысль с вложением основы' })).data
+          .id as string;
+        const attachRes = await restApi(ctx, 'POST', `/thoughts/${thoughtId}/attachments`, {
+          kind: 'url',
+          url: 'https://example.com/base-attachment-discard-shadow',
+          title: 'Вложение основы',
+        });
+        assert.equal(attachRes.statusCode, 201, attachRes.body);
+        const attId = (attachRes.json().data as { id: string }).id;
+
+        const layerRes = await restApi(ctx, 'POST', '/layers', { title: 'Слой правки вложения' });
+        assert.equal(layerRes.statusCode, 201, layerRes.body);
+        const layerId = (layerRes.json().data as { id: string }).id;
+        assert.equal(
+          (await restApi(ctx, 'POST', `/layers/${layerId}/select`, {})).statusCode,
+          200,
+        );
+        const patchAtt = await restApi(ctx, 'PATCH', `/attachments/${attId}`, {
+          title: 'Вложение основы (слой)',
+        });
+        assert.equal(patchAtt.statusCode, 200, patchAtt.body);
+
+        const discardRes = await restApi(ctx, 'POST', `/layers/${layerId}/discard`, {
+          thought_id: thoughtId,
+        });
+        assert.equal(discardRes.statusCode, 200, discardRes.body);
+
+        const rows = await restEntityActivity(ctx, 'attachment', attId);
+        assert.equal(
+          rows.some((r) => r.action === 'deleted'),
+          false,
+          'attachment/deleted не пишется: живая строка в основе осталась',
+        );
+        const after = await restApi(ctx, 'GET', `/attachments/${attId}`);
+        assert.equal(after.statusCode, 200, after.body);
+        assert.equal((after.json().data as { title: string }).title, 'Вложение основы');
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
     it('REST: авто-очистка корзины при слиянии слоя пишет thought/deleted и attachment/deleted основы', async () => {
       const ctx = await buildRestContext();
       try {

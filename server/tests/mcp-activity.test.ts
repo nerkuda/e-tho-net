@@ -2310,6 +2310,84 @@ describe(
       }
     });
 
+    it('MCP layers.discard: отказ слоя пишет attachment/deleted удалённого вложения слоя (0f3600f7)', async () => {
+      const ctx = await buildMcpContext();
+      const seen: AnyRealtimeEvent[] = [];
+      const unsubscribe = ctx.pubsub.subscribe(ctx.networkId, (e) =>
+        seen.push(e as unknown as AnyRealtimeEvent),
+      );
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const layerRes = await callOp(handle.client, 'layers.create', {
+            network_id: ctx.networkId,
+            title: 'Слой отказа MCP',
+          });
+          assert.equal(layerRes.isError, undefined, toolText(layerRes));
+          const layerId = toolJson<{ id: string }>(layerRes).id;
+          const select = await handle.client.callTool({
+            name: 'etn.layers.select',
+            arguments: { network_id: ctx.networkId, layer_id: layerId },
+          });
+          assert.equal(select.isError, undefined, toolText(select));
+
+          const thoughtId = (await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Отказываемая мысль MCP',
+          })).id;
+          const attRes = await callOp(handle.client, 'attachments.add', {
+            network_id: ctx.networkId,
+            owner_type: 'thought',
+            owner_id: thoughtId,
+            kind: 'url',
+            url: 'https://example.com/mcp-layer-discard-attachment',
+            title: 'Вложение отказа MCP',
+          });
+          assert.equal(attRes.isError, undefined, toolText(attRes));
+          const attId = toolJson<{ id: string }>(attRes).id;
+          const before = rowsOf(ctx, 'attachment', attId);
+          assert.deepEqual(before.map((r) => r.action), ['created']);
+          assert.equal(before[0]!.layer_id, layerId);
+
+          seen.length = 0;
+          const discard = await callOp(
+            handle.client,
+            'layers.discard',
+            { network_id: ctx.networkId, layer_id: layerId, thought_id: thoughtId },
+            true,
+          );
+          assert.equal(discard.isError, undefined, toolText(discard));
+          const report = toolJson<Record<string, unknown>>(discard);
+          assert.equal(
+            Object.hasOwn(report, 'deleted_attachments'),
+            false,
+            'ответ layers.discard не несёт deleted_attachments',
+          );
+
+          const rows = rowsOf(ctx, 'attachment', attId);
+          assert.deepEqual(rows.map((r) => r.action), ['created', 'deleted']);
+          assert.equal(rows[1]!.layer_id, layerId, 'attachment/deleted — в слой отказа');
+          assert.equal(rows[1]!.user_id, ctx.adminId);
+          assert.equal(rows[1]!.entity_title, 'attachment "Вложение отказа MCP"');
+          const attEvents = seen.filter((e) => e.type.startsWith('attachment.'));
+          assert.deepEqual(
+            attEvents.map((e) => e.type),
+            [],
+            'события attachment.* не эмитятся (как в c997ddc7)',
+          );
+          assert.ok(
+            seen.some((e) => e.type === 'layer.merged'),
+            'layer.merged эмитится',
+          );
+          assert.equal(getAttachment(openNetworkDb(ctx.dataDir, ctx.networkId), attId), null);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        unsubscribe();
+        await closeMcpContext(ctx);
+      }
+    });
+
     it('MCP layers.merge: авто-очистка пишет thought/deleted и attachment/deleted основы (c997ddc7)', async () => {
       const ctx = await buildMcpContext();
       try {

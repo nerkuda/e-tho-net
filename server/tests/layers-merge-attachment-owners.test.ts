@@ -365,6 +365,73 @@ describe(
       }
     });
 
+    it('отбрасывание мысли возвращает снимок физически удалённого вложения слоя (0f3600f7)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const t = randomUUID();
+        const att = randomUUID();
+        seedThought(ndb, t, 'T');
+
+        const layer = seedLayer(ndb);
+        ndb.useLayer(layer);
+        seedThought(ndb, randomUUID(), 'не-трогаемая', layer);
+        seedAttachment(ndb, att, layer, 'thought', t);
+        seedOwnership(ndb, {
+          id: 'own-discard-1',
+          layerId: layer,
+          attachmentId: att,
+          ownerId: t,
+          ownerType: 'thought',
+        });
+        assert.equal(materializeShadow(ndb, 'thoughts', t), true);
+        ndb.useLayer(BASE_LAYER_ID);
+
+        const discarded = discardLayerThought(ndb, layer, t);
+
+        assert.equal(discarded.discarded.attachments, 1);
+        assert.equal(liveAttachmentRows(ndb, att), 0);
+        assert.deepEqual(discarded.deleted_attachments, [
+          { id: att, title: null, url: 'http://example.test/a', file_path: null },
+        ]);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('отбрасывание мысли не отчитывается о вложении, живая строка которого осталась в основе (0f3600f7)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const t = randomUUID();
+        const att = randomUUID();
+        seedThought(ndb, t, 'T');
+        seedAttachment(ndb, att, BASE_LAYER_ID, 'thought', t);
+        seedOwnership(ndb, {
+          id: 'own-base-1',
+          attachmentId: att,
+          ownerId: t,
+          ownerType: 'thought',
+        });
+
+        const layer = seedLayer(ndb);
+        ndb.useLayer(layer);
+        // Правка вложения в слое — тень строки вложения в слое.
+        assert.equal(materializeShadow(ndb, 'attachments', att), true);
+        ndb
+          .prepare('UPDATE attachments SET title = ? WHERE id = ? AND layer_id = ?')
+          .run('в слое', att, layer);
+        assert.equal(materializeShadow(ndb, 'thoughts', t), true);
+        ndb.useLayer(BASE_LAYER_ID);
+
+        const discarded = discardLayerThought(ndb, layer, t);
+
+        assert.equal(discarded.discarded.attachments, 1, 'тень вложения слоя удалена');
+        assert.deepEqual(discarded.deleted_attachments, [], 'живое вложение основы не удалено');
+        assert.equal(liveAttachmentRows(ndb, att), 1);
+      } finally {
+        ndb.close();
+      }
+    });
+
     it('исчезновение вложения обнуляет cover_attachment_id публикации', () => {
       const ndb = createInMemoryNetworkDb();
       try {
