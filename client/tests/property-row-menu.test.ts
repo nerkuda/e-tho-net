@@ -83,7 +83,10 @@ describe('меню строки свойства: состав по состоя
   });
 
   it('системная строка: меню не строится', () => {
-    assert.deepEqual(propertyRowMenuItems(state({ structural: true }), actions()), []);
+    assert.ok(
+      propertyRowMenuItems(state({ structural: true }), actions()).length === 0,
+      'системная строка: меню не строится',
+    );
   });
 
   it('легаси-ребро без реестрового свойства: только очистить и удалить', () => {

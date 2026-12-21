@@ -752,7 +752,7 @@ describe('markdown-field: шаблон типа мысли и источник �
       enterEdit(root);
       const host = currentCommentCommandHost();
       assert.ok(host !== null);
-      assert.equal(insertTemplateMenuItem(host), null, 'без шаблона пункта меню нет');
+      assert.ok(insertTemplateMenuItem(host) === null, 'без шаблона пункта меню нет');
       assert.equal(
         runCommentCommand('comment.insertTemplate'),
         false,

@@ -141,7 +141,11 @@ describe('drag-tree: расчёт позиции вставки (31b228f0)', () 
       { index: resolveDragTreeRowTarget(rows, 35).index, position: resolveDragTreeRowTarget(rows, 35).position },
       { index: 2, position: 'after' },
     );
-    assert.deepEqual(resolveDragTreeRowTarget([], 100), { index: 0, position: 'empty', row: null });
+    const emptyTarget = resolveDragTreeRowTarget([], 100);
+    assert.ok(
+      emptyTarget.index === 0 && emptyTarget.position === 'empty' && emptyTarget.row === null,
+      'пустой список строк — empty без строки',
+    );
   });
 });
 
@@ -151,7 +155,7 @@ describe('drag-tree: канал жеста (31b228f0)', () => {
     const b = makeRow('b', 20, 40);
     const { drops } = setup([a, b]);
     drag(a.handle, { x: 10, y: 5 }, { x: 10, y: 7 });
-    assert.deepEqual(drops, []);
+    assert.ok(drops.length === 0, 'до порога дропа нет');
     assert.equal(a.element.classList.contains(DRAG_ACTIVE_CLASS), false);
     assert.equal(b.element.classList.contains(DRAG_OVER_BEFORE_CLASS), false);
   });
@@ -221,7 +225,7 @@ describe('drag-tree: канал жеста (31b228f0)', () => {
     a.handle.emit('pointerup', { clientX: 10, clientY: 35, pointerId: 1 });
     assert.equal(cancels.length, 1);
     assert.equal(cancels[0]!.key, 'a');
-    assert.deepEqual(drops, [], 'после Escape бросок не выполняется');
+    assert.ok(drops.length === 0, 'после Escape бросок не выполняется');
     assert.equal(a.element.classList.contains(DRAG_ACTIVE_CLASS), false);
   });
 
@@ -239,7 +243,7 @@ describe('drag-tree: канал жеста (31b228f0)', () => {
     a.handle.emit('pointermove', { clientX: 10, clientY: 35, pointerId: 1 });
     a.handle.emit('pointercancel', { pointerId: 1 });
     assert.equal(first.cancels.length, 1);
-    assert.deepEqual(first.drops, []);
+    assert.ok(first.drops.length === 0, 'pointercancel отменяет жест — дропа нет');
     assert.equal(a.element.classList.contains(DRAG_ACTIVE_CLASS), false);
 
     const c = makeRow('c', 0, 20);
@@ -254,7 +258,7 @@ describe('drag-tree: канал жеста (31b228f0)', () => {
     c.handle.emit('pointermove', { clientX: 10, clientY: 35, pointerId: 1 });
     c.handle.emit('lostpointercapture', { pointerId: 1 });
     assert.equal(second.cancels.length, 1);
-    assert.deepEqual(second.drops, []);
+    assert.ok(second.drops.length === 0, 'потеря захвата отменяет жест — дропа нет');
   });
 
   it('ручка находится по селектору, если адаптер не передал её явно', () => {
@@ -271,7 +275,7 @@ describe('drag-tree: канал жеста (31b228f0)', () => {
     const { tree, drops } = setup([a, b]);
     tree.destroy();
     drag(a.handle, { x: 10, y: 5 }, { x: 10, y: 35 });
-    assert.deepEqual(drops, []);
+    assert.ok(drops.length === 0, 'destroy снимает слушатели — дропа нет');
   });
 
   it('делегированный pointerdown на корне находит ручку и запускает жест', () => {
@@ -366,7 +370,7 @@ describe('drag-tree: канал жеста (31b228f0)', () => {
     });
     a.handle.emit('pointermove', { clientX: 10, clientY: 25, pointerId: 1 });
     a.handle.emit('pointerup', { clientX: 10, clientY: 55, pointerId: 1 });
-    assert.deepEqual(drops, [], 'дропа нет — цель на pointerup не резолвится');
+    assert.ok(drops.length === 0, 'дропа нет — цель на pointerup не резолвится');
     assert.equal(cancels.length, 1);
     assert.equal(cancels[0]!.key, 'a');
     assert.equal(a.element.classList.contains(DRAG_ACTIVE_CLASS), false, 'состояние жеста очищено');
