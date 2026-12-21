@@ -573,7 +573,7 @@ describe('runAction', () => {
     assert.equal(handler.calls(), 1);
     const event = handler.events[0];
     assert.ok(event !== undefined, 'обработчик получил событие');
-    assert.equal(event?.target, null, 'цель — активный элемент (его нет)');
+    assert.ok(event?.target === null, 'цель — активный элемент (его нет)');
   });
 
   it('навигационное действие исполняется при фокусе в поле ввода', () => {
