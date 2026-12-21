@@ -54,8 +54,9 @@ get_description() {
 const fs = require('fs');
 const file = process.argv[2];
 const lines = fs.readFileSync(file, 'utf8').split('\n');
-for (let i = 0; i < lines.length; i++) {
-  if (!/^\s*\[\[sources\]\]\s*$/.test(lines[i])) continue;
+let i = 0;
+while (i < lines.length) {
+  if (!/^\s*\[\[sources\]\]\s*$/.test(lines[i])) { i++; continue; }
   let j = i + 1;
   while (j < lines.length && !/^\s*\[/.test(lines[j])) j++;
   const block = lines.slice(i, j);
@@ -68,9 +69,13 @@ for (let i = 0; i < lines.length; i++) {
         process.exit(0);
       }
     }
+    console.error('TOML ' + file + ': у источника kb_copy нет строки description');
+    process.exit(1);
   }
   i = j;
 }
+console.error('TOML ' + file + ': источник kb_copy не найден');
+process.exit(1);
 NODE
 }
 
@@ -81,12 +86,12 @@ set_description() {
   KB_COPY_DESC="$desc" node - "$TOML_ZCODE" "$TOML_OPENCODE" <<'NODE'
 const fs = require('fs');
 const desc = process.env.KB_COPY_DESC;
-let changedAny = false;
+const plans = [];
 for (const file of process.argv.slice(2)) {
   const text = fs.readFileSync(file, 'utf8');
   const lines = text.split('\n');
-  let found = false;
-  let changed = false;
+  let blockFound = false;
+  let descIndex = -1;
   let i = 0;
   while (i < lines.length) {
     if (!/^\s*\[\[sources\]\]\s*$/.test(lines[i])) { i++; continue; }
@@ -94,19 +99,24 @@ for (const file of process.argv.slice(2)) {
     while (j < lines.length && !/^\s*\[/.test(lines[j])) j++;
     const block = lines.slice(i, j);
     if (block.some((l) => /^\s*id\s*=\s*"kb_copy"\s*$/.test(l))) {
-      found = true;
+      blockFound = true;
       for (let k = i + 1; k < j; k++) {
-        if (/^\s*description\s*=/.test(lines[k])) {
-          const next = 'description = ' + JSON.stringify(desc);
-          if (lines[k] !== next) { lines[k] = next; changed = true; }
-          break;
-        }
+        if (/^\s*description\s*=/.test(lines[k])) { descIndex = k; break; }
       }
     }
     i = j;
   }
-  if (!found) { console.error('TOML ' + file + ': источник kb_copy не найден'); process.exit(1); }
-  if (changed) { fs.writeFileSync(file, lines.join('\n')); changedAny = true; }
+  if (!blockFound) { console.error('TOML ' + file + ': источник kb_copy не найден'); process.exit(1); }
+  if (descIndex < 0) { console.error('TOML ' + file + ': у источника kb_copy нет строки description — добавьте её вручную'); process.exit(1); }
+  plans.push({ file, lines, descIndex });
+}
+let changedAny = false;
+for (const plan of plans) {
+  const next = 'description = ' + JSON.stringify(desc);
+  if (plan.lines[plan.descIndex] === next) continue;
+  plan.lines[plan.descIndex] = next;
+  fs.writeFileSync(plan.file, plan.lines.join('\n'));
+  changedAny = true;
 }
 if (changedAny) console.log('    Описание kb_copy обновлено в обоих TOML');
 NODE
@@ -285,8 +295,11 @@ print_holders() {
 
 echo "3/6 Резервная копия прежнего файла -> $(basename "$BACKUP")..."
 WAIT_TRIES=2
-if [ -n "$FINAL_DESC" ] && [ -f "$TOML_ZCODE" ]; then
+if [ -n "$FINAL_DESC" ]; then
+  if [ ! -f "$TOML_ZCODE" ]; then echo "Ошибка: не найден $TOML_ZCODE" >&2; exit 1; fi
+  if [ ! -f "$TOML_OPENCODE" ]; then echo "Ошибка: не найден $TOML_OPENCODE" >&2; exit 1; fi
   ORIG_DESC="$(get_description "$TOML_ZCODE")"
+  get_description "$TOML_OPENCODE" >/dev/null
   if [ "$ORIG_DESC" != "$FINAL_DESC" ]; then
     set_description "$FINAL_DESC"
     DESC_TOUCHED=1
