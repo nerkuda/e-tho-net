@@ -1085,8 +1085,11 @@ const HANDLERS: Record<string, OpHandler> = {
                 },
               ]),
           // Авто-очистка корзины (deleted-строки жертв, включая
-          // attachment/deleted — ошибка c997ddc7).
-          ...res.purge_activity,
+          // attachment/deleted — ошибка c997ddc7). Жертвы удалены
+          // физически из основы, поэтому записи идут в основу, а не в слой
+          // перепривязки (`parentRow?.parent_id`): иначе DELETE родителя
+          // вычищает их из журнала по layer_id ∈ subtree.
+          ...res.purge_activity.map((entry) => ({ ...entry, layerId: BASE_LAYER_ID })),
         ];
         return {
           result: res,

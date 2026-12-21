@@ -2203,6 +2203,113 @@ describe(
       }
     });
 
+    it('MCP layers.delete: авто-очистка вложенного слоя пишет deleted основы и переживает удаление родителя (c997ddc7)', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const thoughtId = (await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Мысль авто-очистки MCP nested delete',
+          })).id;
+          const attRes = await callOp(handle.client, 'attachments.add', {
+            network_id: ctx.networkId,
+            owner_type: 'thought',
+            owner_id: thoughtId,
+            kind: 'url',
+            url: 'https://example.com/mcp-nested-layer-delete-autopurge',
+            title: 'Вложение вложенного слоя MCP delete',
+          });
+          assert.equal(attRes.isError, undefined, toolText(attRes));
+          const attId = toolJson<{ id: string }>(attRes).id;
+          const trashed = await callOp(handle.client, 'thoughts.trash', {
+            network_id: ctx.networkId,
+            thought_id: thoughtId,
+            trashed: true,
+          });
+          assert.equal(trashed.isError, undefined, toolText(trashed));
+
+          const l1Res = await callOp(handle.client, 'layers.create', {
+            network_id: ctx.networkId,
+            title: 'Родитель L1 MCP delete',
+          });
+          assert.equal(l1Res.isError, undefined, toolText(l1Res));
+          const l1 = toolJson<{ id: string }>(l1Res).id;
+          const selectL1 = await handle.client.callTool({
+            name: 'etn.layers.select',
+            arguments: { network_id: ctx.networkId, layer_id: l1 },
+          });
+          assert.equal(selectL1.isError, undefined, toolText(selectL1));
+          const l2Res = await callOp(handle.client, 'layers.create', {
+            network_id: ctx.networkId,
+            title: 'Вложенный L2 MCP delete',
+            parent_id: l1,
+          });
+          assert.equal(l2Res.isError, undefined, toolText(l2Res));
+          const l2 = toolJson<{ id: string }>(l2Res).id;
+          const selectL2 = await handle.client.callTool({
+            name: 'etn.layers.select',
+            arguments: { network_id: ctx.networkId, layer_id: l2 },
+          });
+          assert.equal(selectL2.isError, undefined, toolText(selectL2));
+          await callWrite(handle.client, ctx.networkId, [
+            { thought_id: thoughtId, title: 'Мысль авто-очистки MCP nested delete (L2)' },
+          ]);
+
+          const checkDeleted = (): void => {
+            const attDeleted = rowsOf(ctx, 'attachment', attId).find(
+              (r) => r.action === 'deleted',
+            );
+            assert.ok(attDeleted !== undefined);
+            assert.equal(
+              attDeleted.layer_id,
+              BASE_LAYER_ID,
+              'attachment/deleted — в основу, а не в L1',
+            );
+            assert.equal(attDeleted.user_id, ctx.adminId);
+            assert.match(attDeleted.entity_title, /Вложение вложенного слоя MCP delete/);
+            const thoughtDeleted = rowsOf(ctx, 'thought', thoughtId).filter(
+              (r) => r.action === 'deleted',
+            );
+            assert.equal(thoughtDeleted.length, 1, 'thought/deleted — одна запись');
+            assert.equal(
+              thoughtDeleted[0]?.layer_id,
+              BASE_LAYER_ID,
+              'thought/deleted — в основу, а не в L1',
+            );
+            assert.equal(thoughtDeleted[0]?.user_id, ctx.adminId);
+          };
+
+          const delL2 = await callOp(
+            handle.client,
+            'layers.delete',
+            { network_id: ctx.networkId, layer_id: l2 },
+            true,
+          );
+          assert.equal(delL2.isError, undefined, toolText(delL2));
+          // layer/deleted сохраняет слой перепривязки сессий — рабочего родителя L1.
+          const layerDeleted = rowsOf(ctx, 'layer', l2).find((r) => r.action === 'deleted');
+          assert.ok(layerDeleted !== undefined, 'layer/deleted записан');
+          assert.equal(layerDeleted.layer_id, l1, 'layer/deleted — в слой L1');
+          checkDeleted();
+
+          // DELETE родителя без слияния не должен унести записи основы.
+          const delL1 = await callOp(
+            handle.client,
+            'layers.delete',
+            { network_id: ctx.networkId, layer_id: l1 },
+            true,
+          );
+          assert.equal(delL1.isError, undefined, toolText(delL1));
+          checkDeleted();
+          assert.equal(getAttachment(openNetworkDb(ctx.dataDir, ctx.networkId), attId), null);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
     it('MCP layers.merge: авто-очистка пишет thought/deleted и attachment/deleted основы (c997ddc7)', async () => {
       const ctx = await buildMcpContext();
       try {
