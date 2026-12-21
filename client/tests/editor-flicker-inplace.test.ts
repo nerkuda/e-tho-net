@@ -880,9 +880,9 @@ describe('e75e66c8: обновление той же сущности не пе�
     assert.equal(store.state.focus?.focused?.version, 2, 'фокус получил новую версию');
     assert.equal(store.state.focus?.focused?.title, 'External', 'фокус получил новое название');
     assert.equal(title1?.value, 'External', 'поле заголовка показывает внешнее значение');
-    assert.equal(header1, header0, 'шапка .editor-fields не пересоздана');
-    assert.equal(title1, title0, 'поле заголовка — тот же узел');
-    assert.equal(field1, field0, 'поле комментария не пересоздано');
+    assert.ok(header1 === header0, 'шапка .editor-fields не пересоздана');
+    assert.ok(title1 === title0, 'поле заголовка — тот же узел');
+    assert.ok(field1 === field0, 'поле комментария не пересоздано');
   });
 
   it('локальное сохранение заголовка обновляет шапку на месте (узлы живы)', async () => {
@@ -910,8 +910,8 @@ describe('e75e66c8: обновление той же сущности не пе�
     const title1 = scrollBox.querySelector('.editor-title-input') as ShimElement;
     assert.equal(store.state.focus?.focused?.version, 2, 'фокус получил новую версию');
     assert.equal(title1?.value, 'Local', 'поле показывает сохранённое значение');
-    assert.equal(header1, header0, 'шапка .editor-fields не пересоздана при локальном сохранении');
-    assert.equal(title1, title0, 'поле заголовка — тот же узел');
+    assert.ok(header1 === header0, 'шапка .editor-fields не пересоздана при локальном сохранении');
+    assert.ok(title1 === title0, 'поле заголовка — тот же узел');
   });
 
   it('смена типа мысли пересобирает шапку и типозависимые вкладки', async () => {
@@ -928,7 +928,7 @@ describe('e75e66c8: обновление той же сущности не пе�
     await flush(60);
 
     const header1 = scrollBox.querySelector('.editor-fields');
-    assert.notEqual(header1, header0, 'смена типа обязана пересобрать шапку');
+    assert.ok(header1 !== header0, 'смена типа обязана пересобрать шапку');
     assert.equal(
       editorInternals.paneBuildCount('properties'),
       buildsBefore + 1,
@@ -978,18 +978,16 @@ describe('e75e66c8: обновление той же сущности не пе�
     const input1 = tr1.querySelector('.prop-editor') as ShimElement;
     const multiTr1 = findMultiRow();
     assert.equal(input1?.value, 'external-new', 'значение обновлено');
-    assert.equal(tr1, tr0, 'строка tr — тот же узел');
-    assert.equal(nameCell1, nameCell0, 'ячейка имени — тот же узел');
-    assert.equal(input1, input0, 'input значения — тот же узел');
-    assert.equal(multiTr1, multiTr0, 'соседняя строка tr не тронута');
-    assert.equal(
-      multiTr1.querySelector('.prop-name-cell'),
-      multiNameCell0,
+    assert.ok(tr1 === tr0, 'строка tr — тот же узел');
+    assert.ok(nameCell1 === nameCell0, 'ячейка имени — тот же узел');
+    assert.ok(input1 === input0, 'input значения — тот же узел');
+    assert.ok(multiTr1 === multiTr0, 'соседняя строка tr не тронута');
+    assert.ok(
+      multiTr1.querySelector('.prop-name-cell') === multiNameCell0,
       'ячейка имени соседней строки не тронута',
     );
-    assert.equal(
-      multiTr1.querySelector('.value-chips-input'),
-      multiInput0,
+    assert.ok(
+      multiTr1.querySelector('.value-chips-input') === multiInput0,
       'input соседней строки не тронут',
     );
   });
@@ -1036,9 +1034,9 @@ describe('e75e66c8: обновление той же сущности не пе�
     const nameCell1 = tr1.querySelector('.prop-name-cell') as ShimElement;
     const input1 = tr1.querySelector('.prop-editor') as ShimElement;
     assert.equal(input1?.value, 'local-new', 'значение — сохранённое');
-    assert.equal(tr1, tr0, 'строка tr — тот же узел');
-    assert.equal(nameCell1, nameCell0, 'ячейка имени — тот же узел');
-    assert.equal(input1, input0, 'input значения — тот же узел');
+    assert.ok(tr1 === tr0, 'строка tr — тот же узел');
+    assert.ok(nameCell1 === nameCell0, 'ячейка имени — тот же узел');
+    assert.ok(input1 === input0, 'input значения — тот же узел');
   });
 
   it('фокус и недописанный черновик не затираются внешним обновлением', async () => {
@@ -1055,7 +1053,7 @@ describe('e75e66c8: обновление той же сущности не пе�
 
     input0.focus();
     input0.value = 'draft';
-    assert.equal((globalThis as any).document.activeElement, input0, 'фокус в поле значения');
+    assert.ok((globalThis as any).document.activeElement === input0, 'фокус в поле значения');
 
     // Внешнее обновление пришло, пока пользователь не дописал значение.
     state.values = state.values.map((v) =>
@@ -1076,9 +1074,9 @@ describe('e75e66c8: обновление той же сущности не пе�
 
     const tr1 = findTextRow();
     const input1 = tr1.querySelector('.prop-editor') as ShimElement;
-    assert.equal(tr1, tr0, 'строка tr не тронута');
-    assert.equal(input1, input0, 'input значения — тот же узел, фокус не потерян');
-    assert.equal((globalThis as any).document.activeElement, input1, 'фокус остался в поле');
+    assert.ok(tr1 === tr0, 'строка tr не тронута');
+    assert.ok(input1 === input0, 'input значения — тот же узел, фокус не потерян');
+    assert.ok((globalThis as any).document.activeElement === input1, 'фокус остался в поле');
     assert.equal(input1.value, 'draft', 'недописанный черновик не затёрт внешним значением');
   });
 
@@ -1089,7 +1087,7 @@ describe('e75e66c8: обновление той же сущности не пе�
     title0.focus();
     title0.value = 'Draft title';
     title0.emit('input', {});
-    assert.equal((globalThis as any).document.activeElement, title0, 'фокус в заголовке');
+    assert.ok((globalThis as any).document.activeElement === title0, 'фокус в заголовке');
 
     const updated = makeThought({ title: 'External title', version: 2 });
     state.currentThought = updated;
@@ -1103,11 +1101,10 @@ describe('e75e66c8: обновление той же сущности не пе�
     await flush(80);
 
     const title1 = scrollBox.querySelector('.editor-title-input') as ShimElement;
-    assert.equal(title1, title0, 'поле заголовка — тот же узел');
+    assert.ok(title1 === title0, 'поле заголовка — тот же узел');
     assert.equal(title1.value, 'Draft title', 'черновик заголовка не затёрт внешним значением');
-    assert.equal(
-      (globalThis as any).document.activeElement,
-      title1,
+    assert.ok(
+      (globalThis as any).document.activeElement === title1,
       'фокус остался в поле заголовка',
     );
     assert.equal(store.state.focus?.focused?.title, 'External title', 'версия мысли обновлена');
@@ -1120,7 +1117,7 @@ describe('e75e66c8: обновление той же сущности не пе�
     synonyms0.focus();
     synonyms0.value = 'draftSyn';
     synonyms0.emit('input', {});
-    assert.equal((globalThis as any).document.activeElement, synonyms0, 'фокус в синонимах');
+    assert.ok((globalThis as any).document.activeElement === synonyms0, 'фокус в синонимах');
 
     const updated = makeThought({ synonyms: ['externalSyn'], version: 2 });
     state.currentThought = updated;
@@ -1134,11 +1131,10 @@ describe('e75e66c8: обновление той же сущности не пе�
     await flush(80);
 
     const synonyms1 = scrollBox.querySelector('.synonyms-input') as ShimElement;
-    assert.equal(synonyms1, synonyms0, 'поле синонимов — тот же узел');
+    assert.ok(synonyms1 === synonyms0, 'поле синонимов — тот же узел');
     assert.equal(synonyms1.value, 'draftSyn', 'черновик синонимов не затёрт внешним значением');
-    assert.equal(
-      (globalThis as any).document.activeElement,
-      synonyms1,
+    assert.ok(
+      (globalThis as any).document.activeElement === synonyms1,
       'фокус остался в поле синонимов',
     );
   });
@@ -1177,8 +1173,8 @@ describe('e75e66c8: обновление той же сущности не пе�
     const tr1 = findTextRow();
     const input1 = tr1.querySelector('.prop-editor') as ShimElement;
     const clear1 = tr1.querySelector('.ui-clearable-btn') as ShimElement;
-    assert.equal(input1, input0, 'input значения — тот же узел');
-    assert.equal(clear1, clear0, 'кнопка очистки — тот же узел');
+    assert.ok(input1 === input0, 'input значения — тот же узел');
+    assert.ok(clear1 === clear0, 'кнопка очистки — тот же узел');
     assert.equal(input1.value, 'external-new', 'значение обновлено');
     assert.equal(clear1.hidden, false, 'у непустого поля «✕» видима');
 
@@ -1201,8 +1197,8 @@ describe('e75e66c8: обновление той же сущности не пе�
     const tr2 = findTextRow();
     const input2 = tr2.querySelector('.prop-editor') as ShimElement;
     const clear2 = tr2.querySelector('.ui-clearable-btn') as ShimElement;
-    assert.equal(input2, input0, 'input значения — тот же узел после очистки');
-    assert.equal(clear2, clear0, 'кнопка очистки — тот же узел после очистки');
+    assert.ok(input2 === input0, 'input значения — тот же узел после очистки');
+    assert.ok(clear2 === clear0, 'кнопка очистки — тот же узел после очистки');
     assert.equal(input2.value, '');
     assert.equal(clear2.hidden, true, 'после очистки «✕» скрыта');
   });
@@ -1225,9 +1221,9 @@ describe('e75e66c8: обновление той же сущности не пе�
     assert.equal(store.state.editorTarget?.thought?.title, 'TargetNew', 'снимок цели обновлён');
     assert.equal(store.state.editorTarget?.thought?.version, 2, 'версия снимка цели продвинулась');
     assert.equal(title1?.value, 'TargetNew', 'поле заголовка показывает внешнее название');
-    assert.equal(header1, header0, 'шапка .editor-fields не пересоздана');
-    assert.equal(title1, title0, 'поле заголовка — тот же узел');
-    assert.equal(field1, field0, 'поле комментария не пересоздано');
+    assert.ok(header1 === header0, 'шапка .editor-fields не пересоздана');
+    assert.ok(title1 === title0, 'поле заголовка — тот же узел');
+    assert.ok(field1 === field0, 'поле комментария не пересоздано');
   });
 
   it('внешняя пометка корзины цели-снимка доходит до шапки (title-strike)', async () => {
@@ -1252,7 +1248,7 @@ describe('e75e66c8: обновление той же сущности не пе�
     );
     assert.equal(store.state.editorTarget?.thought?.version, 2, 'версия снимка продвинулась');
     const title1 = scrollBox.querySelector('.editor-title-input') as ShimElement;
-    assert.equal(title1, title0, 'поле заголовка — тот же узел');
+    assert.ok(title1 === title0, 'поле заголовка — тот же узел');
     assert.ok(title1.className.split(/\s+/).includes('title-strike'), 'заголовок зачёркнут');
   });
 
@@ -1270,9 +1266,9 @@ describe('e75e66c8: обновление той же сущности не пе�
     await flush(60);
 
     const title1 = scrollBox.querySelector('.editor-title-input') as ShimElement;
-    assert.equal(title1, title0, 'поле заголовка — тот же узел');
+    assert.ok(title1 === title0, 'поле заголовка — тот же узел');
     assert.equal(title1.value, 'Draft target', 'черновик заголовка не затёрт');
-    assert.equal((globalThis as any).document.activeElement, title1, 'фокус остался в поле');
+    assert.ok((globalThis as any).document.activeElement === title1, 'фокус остался в поле');
     assert.equal(store.state.editorTarget?.thought?.version, 2, 'версия снимка цели продвинулась');
   });
 
@@ -1297,7 +1293,7 @@ describe('e75e66c8: обновление той же сущности не пе�
 
     const header1 = scrollBox.querySelector('.editor-fields');
     assert.equal(store.state.editorTarget?.thought?.type_id, 'ty2', 'тип снимка цели обновлён');
-    assert.notEqual(header1, header0, 'смена типа пересобирает шапку');
+    assert.ok(header1 !== header0, 'смена типа пересобирает шапку');
     assert.equal(
       editorInternals.paneBuildCount('properties'),
       buildsBefore + 1,
@@ -1322,8 +1318,8 @@ describe('e75e66c8: updateValueEditor — все апдейтеры и clear-к�
     assert.equal(updateValueEditor(root, 'new-value'), true, 'апдейтер зарегистрирован');
     assert.equal(input.value, 'new-value', 'значение обновлено');
     assert.equal(clear.hidden, false, 'непустое поле — «✕» видима');
-    assert.equal(findClass(root, 'prop-editor'), input, 'input — тот же узел');
-    assert.equal(findClass(root, 'ui-clearable-btn'), clear, 'кнопка «✕» — тот же узел');
+    assert.ok(findClass(root, 'prop-editor') === input, 'input — тот же узел');
+    assert.ok(findClass(root, 'ui-clearable-btn') === clear, 'кнопка «✕» — тот же узел');
     assert.equal(updateValueEditor(root, ''), true, 'повторный апдейт');
     assert.equal(input.value, '');
     assert.equal(clear.hidden, true, 'очистка — «✕» снова скрыта');
@@ -1344,7 +1340,7 @@ describe('e75e66c8: updateValueEditor — все апдейтеры и clear-к�
     assert.equal(updateValueEditor(root, 'alpha'), true, 'апдейтер зарегистрирован');
     assert.equal(input.value, 'alpha');
     assert.equal(clear.hidden, false, '«✕» синхронизирована');
-    assert.equal(findClass(root, 'prop-editor'), input, 'input — тот же узел');
+    assert.ok(findClass(root, 'prop-editor') === input, 'input — тот же узел');
   });
 
   it('url: значение обновляет поле и «✕» в строке с кнопкой «Открыть»', async () => {
@@ -1362,7 +1358,7 @@ describe('e75e66c8: updateValueEditor — все апдейтеры и clear-к�
     assert.equal(updateValueEditor(root, 'https://example.test'), true, 'апдейтер зарегистрирован');
     assert.equal(input.value, 'https://example.test');
     assert.equal(clear.hidden, false, '«✕» синхронизирована');
-    assert.equal(findClass(root, 'prop-editor'), input, 'input — тот же узел');
+    assert.ok(findClass(root, 'prop-editor') === input, 'input — тот же узел');
   });
 
   it('text (multiple): чипы меняются, input добавления тот же', async () => {
@@ -1380,10 +1376,10 @@ describe('e75e66c8: updateValueEditor — все апдейтеры и clear-к�
     const chips = findAllByClass(root, 'prop-ref-cloud');
     assert.equal(chips.length, 2, 'два чипа');
     assert.ok(chips.some((chip) => (chip.textContent ?? '').includes('two')), 'новый чип на месте');
-    assert.equal(findClass(root, 'value-chips-input'), input, 'input — тот же узел');
+    assert.ok(findClass(root, 'value-chips-input') === input, 'input — тот же узел');
     assert.equal(updateValueEditor(root, null), true, 'очистка значения');
     assert.equal(findAllByClass(root, 'prop-ref-cloud').length, 0, 'чипы убраны');
-    assert.equal(findClass(root, 'value-chips-input'), input, 'input — тот же узел после очистки');
+    assert.ok(findClass(root, 'value-chips-input') === input, 'input — тот же узел после очистки');
   });
 
   it('number: значение меняет input и «✕», затем очистка', async () => {
@@ -1402,7 +1398,7 @@ describe('e75e66c8: updateValueEditor — все апдейтеры и clear-к�
     assert.equal(updateValueEditor(root, 42), true, 'апдейтер зарегистрирован');
     assert.equal(input.value, '42');
     assert.equal(clear.hidden, false, 'непустое поле — «✕» видима');
-    assert.equal(findClass(root, 'prop-editor'), input, 'input — тот же узел');
+    assert.ok(findClass(root, 'prop-editor') === input, 'input — тот же узел');
     assert.equal(updateValueEditor(root, null), true, 'очистка значения');
     assert.equal(input.value, '');
     assert.equal(clear.hidden, true, 'после очистки «✕» скрыта');
@@ -1424,7 +1420,7 @@ describe('e75e66c8: updateValueEditor — все апдейтеры и clear-к�
     assert.equal(updateValueEditor(root, '2026-12-19'), true, 'апдейтер зарегистрирован');
     assert.equal(input.value, '2026-12-19');
     assert.equal(clear.hidden, false, 'непустое поле — «✕» видима');
-    assert.equal(findClass(root, 'prop-editor'), input, 'input — тот же узел');
+    assert.ok(findClass(root, 'prop-editor') === input, 'input — тот же узел');
     assert.equal(updateValueEditor(root, null), true, 'очистка значения');
     assert.equal(input.value, '');
     assert.equal(clear.hidden, true, 'после очистки «✕» скрыта');
@@ -1487,7 +1483,7 @@ describe('e75e66c8: updateValueEditor — все апдейтеры и clear-к�
     assert.equal(chips.length, 1, 'чип добавлен');
     assert.ok((chips[0]!.textContent ?? '').includes('Target'), 'подпись чипа обновлена');
     assert.equal(clear.hidden, false, 'непустое значение — «✕» видима');
-    assert.equal(findClass(root, 'link-value-add'), input, 'input — тот же узел');
+    assert.ok(findClass(root, 'link-value-add') === input, 'input — тот же узел');
     assert.equal(updateValueEditor(root, []), true, 'очистка значения');
     assert.equal(findAllByClass(root, 'prop-ref-cloud').length, 0, 'чипы убраны');
     assert.equal(clear.hidden, true, 'после очистки «✕» скрыта');
@@ -1511,7 +1507,7 @@ describe('e75e66c8: updateValueEditor — все апдейтеры и clear-к�
     const chips = findAllByClass(root, 'cross-network-ref-chip');
     assert.equal(chips.length, 1, 'чип добавлен');
     assert.equal(clear.hidden, false, 'непустое значение — «✕» видима');
-    assert.equal(findClass(root, 'cross-network-ref-add'), input, 'input — тот же узел');
+    assert.ok(findClass(root, 'cross-network-ref-add') === input, 'input — тот же узел');
     assert.equal(updateValueEditor(root, null), true, 'очистка значения');
     assert.equal(findAllByClass(root, 'cross-network-ref-chip').length, 0, 'чипы убраны');
     assert.equal(clear.hidden, true, 'после очистки «✕» скрыта');
@@ -1536,7 +1532,7 @@ describe('e75e66c8: updateValueEditor — все апдейтеры и clear-к�
     await flush(20);
     assert.equal(findAllByClass(root, 'prop-ref-cloud').length, 1, 'чип добавлен');
     assert.equal(clear.hidden, false, 'непустое значение — «✕» видима');
-    assert.equal(findClass(root, 'entity-chip-input'), input, 'input — тот же узел');
+    assert.ok(findClass(root, 'entity-chip-input') === input, 'input — тот же узел');
     assert.equal(updateValueEditor(root, null), true, 'очистка значения');
     await flush(20);
     assert.equal(findAllByClass(root, 'prop-ref-cloud').length, 0, 'чипы убраны');
@@ -1566,9 +1562,9 @@ describe('e75e66c8: редактор связи — обновление на м
     const combo1 = scrollBox.querySelector('.entity-combo') as ShimElement;
     const checkbox1 = firstByTag(header1.querySelector('.ui-choice-row') as ShimElement, 'input') as ShimElement;
     assert.equal(store.state.editorTarget?.link?.version, 2, 'снимок связи в store обновлён');
-    assert.equal(header1, header0, 'шапка .editor-fields не пересоздана');
-    assert.equal(combo1, combo0, 'поле типа связи — тот же узел');
-    assert.equal(checkbox1, checkbox0, 'флажок «актуально» — тот же узел');
+    assert.ok(header1 === header0, 'шапка .editor-fields не пересоздана');
+    assert.ok(combo1 === combo0, 'поле типа связи — тот же узел');
+    assert.ok(checkbox1 === checkbox0, 'флажок «актуально» — тот же узел');
     assert.equal((checkbox1 as any).checked, false, 'флажок показывает внешнее значение');
     // Отличие от мысли (в отчёт): внутреннее облачко типа в поле combo
     // перерисовывает `setValue` (entity-picker) даже при том же type_id —
@@ -1599,9 +1595,9 @@ describe('e75e66c8: редактор связи — обновление на м
     const header1 = scrollBox.querySelector('.editor-fields') as ShimElement;
     const combo1 = scrollBox.querySelector('.entity-combo') as ShimElement;
     const checkbox1 = firstByTag(header1.querySelector('.ui-choice-row') as ShimElement, 'input') as ShimElement;
-    assert.equal(header1, header0, 'шапка .editor-fields не пересоздана при локальном сохранении');
-    assert.equal(combo1, combo0, 'поле типа связи — тот же узел');
-    assert.equal(checkbox1, checkbox0, 'флажок — тот же узел');
+    assert.ok(header1 === header0, 'шапка .editor-fields не пересоздана при локальном сохранении');
+    assert.ok(combo1 === combo0, 'поле типа связи — тот же узел');
+    assert.ok(checkbox1 === checkbox0, 'флажок — тот же узел');
     assert.equal((checkbox1 as any).checked, false, 'флажок показывает сохранённое значение');
   });
 
@@ -1619,7 +1615,7 @@ describe('e75e66c8: редактор связи — обновление на м
       propertiesBefore,
       'вкладка «Свойства» у связи не строится',
     );
-    assert.equal(scrollBox.querySelector('.properties-tab'), null, 'таблицы свойств у связи нет');
+    assert.ok(scrollBox.querySelector('.properties-tab') === null, 'таблицы свойств у связи нет');
   });
 
   it('кнопка «✕» облачка типа очищает тип связи и сохраняет его', async () => {
@@ -1643,7 +1639,7 @@ describe('e75e66c8: редактор связи — обновление на м
     assert.equal(store.state.editorTarget?.link?.type_id, null, 'тип связи очищен в store');
     assert.equal(store.state.editorTarget?.link?.version, 2, 'версия связи продвинулась');
     const header1 = scrollBox.querySelector('.editor-fields') as ShimElement;
-    assert.notEqual(header1, header0, 'смена типа (la → без типа) пересобирает шапку');
+    assert.ok(header1 !== header0, 'смена типа (la → без типа) пересобирает шапку');
   });
 
   it('смена типа связи внешним обновлением пересобирает шапку и показывает новый тип', async () => {
@@ -1658,7 +1654,7 @@ describe('e75e66c8: редактор связи — обновление на м
 
     const header1 = scrollBox.querySelector('.editor-fields') as ShimElement;
     assert.equal(store.state.editorTarget?.link?.type_id, 'lb', 'снимок связи в store обновлён');
-    assert.notEqual(header1, header0, 'смена типа связи пересобирает шапку');
+    assert.ok(header1 !== header0, 'смена типа связи пересобирает шапку');
     const headerText = collectText(header1).join(' | ');
     assert.ok(headerText.includes('lb / lb_back'), `шапка показывает новый тип: ${headerText}`);
   });
@@ -1688,9 +1684,9 @@ describe('e75e66c8: редактор связи — обновление на м
       header1.querySelector('.ui-choice-row') as ShimElement,
       'input',
     ) as ShimElement;
-    assert.equal(header1, header0, 'шапка .editor-fields не пересоздана');
-    assert.equal(combo1, combo0, 'поле типа связи — тот же узел');
-    assert.equal(checkbox1, checkbox0, 'флажок «актуально» — тот же узел');
+    assert.ok(header1 === header0, 'шапка .editor-fields не пересоздана');
+    assert.ok(combo1 === combo0, 'поле типа связи — тот же узел');
+    assert.ok(checkbox1 === checkbox0, 'флажок «актуально» — тот же узел');
     assert.equal((checkbox1 as any).checked, false, 'флажок показывает внешнее значение');
   });
 
@@ -1705,7 +1701,7 @@ describe('e75e66c8: редактор связи — обновление на м
     assert.equal(store.state.editorTarget?.link?.type_id, 'lb', 'тип связи в снимке store обновлён');
     assert.equal(store.state.editorTarget?.link?.version, 2, 'версия снимка связи продвинулась');
     const header1 = scrollBox.querySelector('.editor-fields') as ShimElement;
-    assert.notEqual(header1, header0, 'смена типа связи пересобирает шапку');
+    assert.ok(header1 !== header0, 'смена типа связи пересобирает шапку');
     const headerText = collectText(header1).join(' | ');
     assert.ok(headerText.includes('lb / lb_back'), `шапка показывает новый тип: ${headerText}`);
   });
@@ -1859,11 +1855,19 @@ describe('46867a36: вкладка «Метаданные» обновляетс
     const after = readMetadata(scrollBox);
     assert.equal(after.values[3]!.textContent, formatDateTime(NEW_MS), 'время изменения обновлено');
     assert.equal(after.values[2]!.textContent, '(u2)', 'автор изменения обновлён');
-    assert.equal(after.tab, before.tab, 'корень вкладки — тот же узел');
-    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
-    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
-    assert.deepEqual(after.labels, before.labels, 'подписи строк — те же узлы');
-    assert.equal(scrollBox.querySelector('.editor-fields'), header0, 'шапка не пересоздана');
+    assert.ok(after.tab === before.tab, 'корень вкладки — тот же узел');
+    assert.ok(after.block === before.block, 'блок метаданных — тот же узел');
+    assert.ok(
+      after.values.length === before.values.length &&
+        after.values.every((node, i) => node === before.values[i]),
+      'строки значений — те же узлы',
+    );
+    assert.ok(
+      after.labels.length === before.labels.length &&
+        after.labels.every((node, i) => node === before.labels[i]),
+      'подписи строк — те же узлы',
+    );
+    assert.ok(scrollBox.querySelector('.editor-fields') === header0, 'шапка не пересоздана');
     assert.equal(
       editorInternals.paneBuildCount('metadata'),
       buildsBefore,
@@ -1914,9 +1918,13 @@ describe('46867a36: вкладка «Метаданные» обновляетс
     const after = readMetadata(scrollBox);
     assert.equal(after.values[3]!.textContent, formatDateTime(NEW_MS), 'время цели обновлено');
     assert.equal(after.values[2]!.textContent, '(u2)', 'автор цели обновлён');
-    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
-    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
-    assert.equal(scrollBox.querySelector('.editor-fields'), header0, 'шапка не пересоздана');
+    assert.ok(after.block === before.block, 'блок метаданных — тот же узел');
+    assert.ok(
+      after.values.length === before.values.length &&
+        after.values.every((node, i) => node === before.values[i]),
+      'строки значений — те же узлы',
+    );
+    assert.ok(scrollBox.querySelector('.editor-fields') === header0, 'шапка не пересоздана');
     assert.equal(
       editorInternals.paneBuildCount('metadata'),
       buildsBefore,
@@ -1966,9 +1974,13 @@ describe('46867a36: вкладка «Метаданные» обновляетс
     const after = readMetadata(scrollBox);
     assert.equal(after.values[3]!.textContent, formatDateTime(NEW_MS), 'время связи обновлено');
     assert.equal(after.values[2]!.textContent, '(u2)', 'автор связи обновлён');
-    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
-    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
-    assert.equal(scrollBox.querySelector('.editor-fields'), header0, 'шапка связи не пересоздана');
+    assert.ok(after.block === before.block, 'блок метаданных — тот же узел');
+    assert.ok(
+      after.values.length === before.values.length &&
+        after.values.every((node, i) => node === before.values[i]),
+      'строки значений — те же узлы',
+    );
+    assert.ok(scrollBox.querySelector('.editor-fields') === header0, 'шапка связи не пересоздана');
     assert.equal(
       editorInternals.paneBuildCount('metadata'),
       buildsBefore,
@@ -2014,9 +2026,16 @@ describe('46867a36: вкладка «Метаданные» обновляетс
     const after = readMetadata(scrollBox);
     assert.equal(after.values[3]!.textContent, formatDateTime(NEW_MS), 'время изменения обновлено');
     assert.equal(after.values[2]!.textContent, '(u2)', 'автор изменения обновлён');
-    assert.equal(after.block, before.block, 'блок метаданных пережил смену типа');
-    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
-    assert.notEqual(scrollBox.querySelector('.editor-fields'), header0, 'шапка пересобрана сменой типа');
+    assert.ok(after.block === before.block, 'блок метаданных пережил смену типа');
+    assert.ok(
+      after.values.length === before.values.length &&
+        after.values.every((node, i) => node === before.values[i]),
+      'строки значений — те же узлы',
+    );
+    assert.ok(
+      scrollBox.querySelector('.editor-fields') !== header0,
+      'шапка пересобрана сменой типа',
+    );
     assert.equal(
       editorInternals.paneBuildCount('metadata'),
       buildsBefore,
@@ -2083,18 +2102,22 @@ describe('46867a36: вкладка «Метаданные» обновляетс
     const after = readMetadata(scrollBox);
     assert.equal(after.values[3]!.textContent, formatDateTime(NEW_MS), 'время изменения обновлено');
     assert.equal(after.values[2]!.textContent, '(u2)', 'автор изменения обновлён');
-    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
-    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
-    assert.equal(scrollBox.querySelector('.editor-fields'), header0, 'шапка не пересоздана');
+    assert.ok(after.block === before.block, 'блок метаданных — тот же узел');
+    assert.ok(
+      after.values.length === before.values.length &&
+        after.values.every((node, i) => node === before.values[i]),
+      'строки значений — те же узлы',
+    );
+    assert.ok(scrollBox.querySelector('.editor-fields') === header0, 'шапка не пересоздана');
     assert.equal(
       editorInternals.paneBuildCount('metadata'),
       buildsBefore,
       'панель «Метаданные» не пересобиралась',
     );
     const tr1 = findTextRow();
-    assert.equal(tr1, tr0, 'строка свойства — тот же узел');
-    assert.equal(tr1.querySelector('.prop-name-cell'), nameCell0, 'ячейка имени — тот же узел');
-    assert.equal(tr1.querySelector('.prop-editor'), input0, 'input значения — тот же узел');
+    assert.ok(tr1 === tr0, 'строка свойства — тот же узел');
+    assert.ok(tr1.querySelector('.prop-name-cell') === nameCell0, 'ячейка имени — тот же узел');
+    assert.ok(tr1.querySelector('.prop-editor') === input0, 'input значения — тот же узел');
   });
 });
 
@@ -2145,10 +2168,14 @@ describe('046cd76a: авторство внешних событий доход�
     const after = readMetadata(scrollBox);
     assert.equal(after.values[3]!.textContent, formatDateTime(NEW_MS), 'время изменения обновлено');
     assert.equal(after.values[2]!.textContent, '(u2)', 'автор изменения обновлён');
-    assert.equal(after.tab, before.tab, 'корень вкладки — тот же узел');
-    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
-    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
-    assert.equal(scrollBox.querySelector('.editor-fields'), header0, 'шапка мысли не пересоздана');
+    assert.ok(after.tab === before.tab, 'корень вкладки — тот же узел');
+    assert.ok(after.block === before.block, 'блок метаданных — тот же узел');
+    assert.ok(
+      after.values.length === before.values.length &&
+        after.values.every((node, i) => node === before.values[i]),
+      'строки значений — те же узлы',
+    );
+    assert.ok(scrollBox.querySelector('.editor-fields') === header0, 'шапка мысли не пересоздана');
     assert.equal(
       editorInternals.paneBuildCount('metadata'),
       buildsBefore,
@@ -2194,10 +2221,14 @@ describe('046cd76a: авторство внешних событий доход�
     const after = readMetadata(scrollBox);
     assert.equal(after.values[3]!.textContent, formatDateTime(NEW_MS), 'время связи обновлено');
     assert.equal(after.values[2]!.textContent, '(u2)', 'автор связи обновлён');
-    assert.equal(after.tab, before.tab, 'корень вкладки — тот же узел');
-    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
-    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
-    assert.equal(scrollBox.querySelector('.editor-fields'), header0, 'шапка связи не пересоздана');
+    assert.ok(after.tab === before.tab, 'корень вкладки — тот же узел');
+    assert.ok(after.block === before.block, 'блок метаданных — тот же узел');
+    assert.ok(
+      after.values.length === before.values.length &&
+        after.values.every((node, i) => node === before.values[i]),
+      'строки значений — те же узлы',
+    );
+    assert.ok(scrollBox.querySelector('.editor-fields') === header0, 'шапка связи не пересоздана');
     assert.equal(
       editorInternals.paneBuildCount('metadata'),
       buildsBefore,
@@ -2226,7 +2257,11 @@ describe('046cd76a: авторство внешних событий доход�
     const after = readMetadata(scrollBox);
     assert.equal(after.values[3]!.textContent, formatDateTime(OLD_MS), 'время прежнее');
     assert.equal(after.values[2]!.textContent, '(u1)', 'автор прежний');
-    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
+    assert.ok(
+      after.values.length === before.values.length &&
+        after.values.every((node, i) => node === before.values[i]),
+      'строки значений — те же узлы',
+    );
   });
 
   it('цель-снимок мысли: внешнее property-value.set перечитывает владельца и обновляет метаданные на месте', async () => {
@@ -2264,9 +2299,13 @@ describe('046cd76a: авторство внешних событий доход�
     const after = readMetadata(scrollBox);
     assert.equal(after.values[3]!.textContent, formatDateTime(NEW_MS), 'время изменения обновлено');
     assert.equal(after.values[2]!.textContent, '(u2)', 'автор изменения обновлён');
-    assert.equal(after.tab, before.tab, 'корень вкладки — тот же узел');
-    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
-    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
+    assert.ok(after.tab === before.tab, 'корень вкладки — тот же узел');
+    assert.ok(after.block === before.block, 'блок метаданных — тот же узел');
+    assert.ok(
+      after.values.length === before.values.length &&
+        after.values.every((node, i) => node === before.values[i]),
+      'строки значений — те же узлы',
+    );
     assert.equal(
       editorInternals.paneBuildCount('metadata'),
       buildsBefore,
@@ -2318,9 +2357,13 @@ describe('046cd76a: авторство внешних событий доход�
     const after = readMetadata(scrollBox);
     assert.equal(after.values[3]!.textContent, formatDateTime(NEW_MS), 'время изменения обновлено');
     assert.equal(after.values[2]!.textContent, '(u2)', 'автор изменения обновлён');
-    assert.equal(after.tab, before.tab, 'корень вкладки — тот же узел');
-    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
-    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
+    assert.ok(after.tab === before.tab, 'корень вкладки — тот же узел');
+    assert.ok(after.block === before.block, 'блок метаданных — тот же узел');
+    assert.ok(
+      after.values.length === before.values.length &&
+        after.values.every((node, i) => node === before.values[i]),
+      'строки значений — те же узлы',
+    );
     assert.equal(
       editorInternals.paneBuildCount('metadata'),
       buildsBefore,
@@ -2364,9 +2407,13 @@ describe('046cd76a: авторство внешних событий доход�
     const after = readMetadata(scrollBox);
     assert.equal(after.values[3]!.textContent, formatDateTime(NEW_MS), 'время изменения обновлено');
     assert.equal(after.values[2]!.textContent, '(u2)', 'автор изменения обновлён');
-    assert.equal(after.tab, before.tab, 'корень вкладки — тот же узел');
-    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
-    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
+    assert.ok(after.tab === before.tab, 'корень вкладки — тот же узел');
+    assert.ok(after.block === before.block, 'блок метаданных — тот же узел');
+    assert.ok(
+      after.values.length === before.values.length &&
+        after.values.every((node, i) => node === before.values[i]),
+      'строки значений — те же узлы',
+    );
   });
 });
 
@@ -2412,11 +2459,19 @@ describe('7064b22b: вкладка «Метаданные» обновляетс
     const after = readMetadata(scrollBox);
     assert.equal(after.values[3]!.textContent, formatDateTime(NEW_MS), 'время изменения обновлено');
     assert.equal(after.values[2]!.textContent, '(u2)', 'автор изменения обновлён');
-    assert.equal(after.tab, before.tab, 'корень вкладки — тот же узел');
-    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
-    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
-    assert.deepEqual(after.labels, before.labels, 'подписи строк — те же узлы');
-    assert.equal(scrollBox.querySelector('.editor-fields'), header0, 'шапка не пересоздана');
+    assert.ok(after.tab === before.tab, 'корень вкладки — тот же узел');
+    assert.ok(after.block === before.block, 'блок метаданных — тот же узел');
+    assert.ok(
+      after.values.length === before.values.length &&
+        after.values.every((node, i) => node === before.values[i]),
+      'строки значений — те же узлы',
+    );
+    assert.ok(
+      after.labels.length === before.labels.length &&
+        after.labels.every((node, i) => node === before.labels[i]),
+      'подписи строк — те же узлы',
+    );
+    assert.ok(scrollBox.querySelector('.editor-fields') === header0, 'шапка не пересоздана');
     assert.equal(
       editorInternals.paneBuildCount('metadata'),
       buildsBefore,
@@ -2747,11 +2802,19 @@ describe('46867a36 / 046cd76a: ветки обновления «Метадан�
     const after = readMetadata(scrollBox);
     assert.equal(after.values[3]!.textContent, formatDateTime(ms), 'время изменения свежее');
     assert.equal(after.values[2]!.textContent, `(${by})`, 'автор изменения свежий');
-    assert.equal(after.tab, before.tab, 'корень вкладки — тот же узел');
-    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
-    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
-    assert.deepEqual(after.labels, before.labels, 'подписи строк — те же узлы');
-    assert.equal(scrollBox.querySelector('.editor-fields'), header0, 'шапка жива');
+    assert.ok(after.tab === before.tab, 'корень вкладки — тот же узел');
+    assert.ok(after.block === before.block, 'блок метаданных — тот же узел');
+    assert.ok(
+      after.values.length === before.values.length &&
+        after.values.every((node, i) => node === before.values[i]),
+      'строки значений — те же узлы',
+    );
+    assert.ok(
+      after.labels.length === before.labels.length &&
+        after.labels.every((node, i) => node === before.labels[i]),
+      'подписи строк — те же узлы',
+    );
+    assert.ok(scrollBox.querySelector('.editor-fields') === header0, 'шапка жива');
     assert.equal(
       editorInternals.paneBuildCount('metadata'),
       buildsBefore,
@@ -2933,9 +2996,13 @@ describe('46867a36 / 046cd76a: ветки обновления «Метадан�
     assert.equal(after.values[2]!.textContent, '(u2)', 'строка автора обновлена по одному автору');
     const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
     assert.equal(after.values[3]!.textContent, formatDateTime(OLD_MS), 'время прежнее');
-    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
-    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
-    assert.equal(scrollBox.querySelector('.editor-fields'), header0, 'шапка жива');
+    assert.ok(after.block === before.block, 'блок метаданных — тот же узел');
+    assert.ok(
+      after.values.length === before.values.length &&
+        after.values.every((node, i) => node === before.values[i]),
+      'строки значений — те же узлы',
+    );
+    assert.ok(scrollBox.querySelector('.editor-fields') === header0, 'шапка жива');
     assert.equal(editorInternals.paneBuildCount('metadata'), buildsBefore, 'панель не пересобиралась');
   });
 
@@ -3013,9 +3080,13 @@ describe('46867a36 / 046cd76a: ветки обновления «Метадан�
     let after = readMetadata(scrollBox);
     assert.equal(after.values[2]!.textContent, '(u3)');
     assert.equal(after.values[3]!.textContent, formatDateTime(NEW2_MS));
-    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
-    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
-    assert.equal(scrollBox.querySelector('.editor-fields'), header0, 'шапка жива');
+    assert.ok(after.block === before.block, 'блок метаданных — тот же узел');
+    assert.ok(
+      after.values.length === before.values.length &&
+        after.values.every((node, i) => node === before.values[i]),
+      'строки значений — те же узлы',
+    );
+    assert.ok(scrollBox.querySelector('.editor-fields') === header0, 'шапка жива');
     assert.equal(editorInternals.paneBuildCount('metadata'), buildsBefore, 'панель не пересобиралась');
 
     // Завершённый полёт снят с карты: следующее событие снова идёт в GET.
@@ -3133,9 +3204,13 @@ describe('46867a36 / 046cd76a: ветки обновления «Метадан�
     const after = readMetadata(scrollBox);
     assert.equal(after.values[2]!.textContent, '(u2)', 'автор обновлён');
     assert.equal(after.values[3]!.textContent, formatDateTime(NEW_MS), 'время обновлено');
-    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
-    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
-    assert.equal(scrollBox.querySelector('.editor-fields'), header0, 'шапка жива');
+    assert.ok(after.block === before.block, 'блок метаданных — тот же узел');
+    assert.ok(
+      after.values.length === before.values.length &&
+        after.values.every((node, i) => node === before.values[i]),
+      'строки значений — те же узлы',
+    );
+    assert.ok(scrollBox.querySelector('.editor-fields') === header0, 'шапка жива');
     assert.equal(editorInternals.paneBuildCount('metadata'), buildsBefore, 'панель не пересобиралась');
   });
 
@@ -3197,26 +3272,26 @@ describe('46867a36 / 046cd76a: ветки обновления «Метадан�
     const handle = createMetadataBlock(fields);
     const root = handle.root as unknown as ShimElement;
     assert.ok(root.querySelector('.metadata-id-hint') !== null, 'пустой id — подсказка');
-    assert.equal(root.querySelector('.metadata-id-value'), null, 'кода id нет');
+    assert.ok(root.querySelector('.metadata-id-value') === null, 'кода id нет');
     const valueNodes = findAllByClass(root, 'metadata-field-value');
 
     handle.update({ ...fields, id: 'abc-123' });
-    assert.equal(root.querySelector('.metadata-id-hint'), null, 'подсказка убрана');
+    assert.ok(root.querySelector('.metadata-id-hint') === null, 'подсказка убрана');
     const code = root.querySelector('.metadata-id-value') as ShimElement | null;
     assert.ok(code !== null, 'код id построен');
     assert.equal(code.textContent, 'abc-123', 'значение id показано');
-    assert.deepEqual(
-      findAllByClass(root, 'metadata-field-value'),
-      valueNodes,
+    assert.ok(
+      findAllByClass(root, 'metadata-field-value').length === valueNodes.length &&
+        findAllByClass(root, 'metadata-field-value').every((node, i) => node === valueNodes[i]),
       'строки метаданных пережили подмену id',
     );
 
     handle.update({ ...fields, id: null });
     assert.ok(root.querySelector('.metadata-id-hint') !== null, 'подсказка вернулась');
-    assert.equal(root.querySelector('.metadata-id-value'), null, 'код id убран');
-    assert.deepEqual(
-      findAllByClass(root, 'metadata-field-value'),
-      valueNodes,
+    assert.ok(root.querySelector('.metadata-id-value') === null, 'код id убран');
+    assert.ok(
+      findAllByClass(root, 'metadata-field-value').length === valueNodes.length &&
+        findAllByClass(root, 'metadata-field-value').every((node, i) => node === valueNodes[i]),
       'строки метаданных живы после обратной подмены',
     );
     handle.dispose();
@@ -3257,7 +3332,7 @@ describe('46867a36 / 046cd76a: ветки обновления «Метадан�
 
     const live = findAllByClass(scrollBox, 'metadata-block')[0];
     assert.ok(live !== undefined, 'новая вкладка «Метаданные» построена');
-    assert.notEqual(live, oldBlock, 'новый блок — другой узел');
+    assert.ok(live !== oldBlock, 'новый блок — другой узел');
     await waitFor(
       () => findAllByClass(live!, 'metadata-field-value')[2]?.textContent === 'User Two',
       1500,
@@ -3334,11 +3409,19 @@ describe('90d40f50: локальные сохранения вне вкладо�
       p.formatDateTime(expectedMs),
       'время изменения обновлено',
     );
-    assert.equal(after.tab, p.before.tab, 'корень вкладки — тот же узел');
-    assert.equal(after.block, p.before.block, 'блок метаданных — тот же узел');
-    assert.deepEqual(after.values, p.before.values, 'строки значений — те же узлы');
-    assert.deepEqual(after.labels, p.before.labels, 'подписи строк — те же узлы');
-    assert.equal(p.scrollBox.querySelector('.editor-fields'), p.header0, 'шапка не пересоздана');
+    assert.ok(after.tab === p.before.tab, 'корень вкладки — тот же узел');
+    assert.ok(after.block === p.before.block, 'блок метаданных — тот же узел');
+    assert.ok(
+      after.values.length === p.before.values.length &&
+        after.values.every((node, i) => node === p.before.values[i]),
+      'строки значений — те же узлы',
+    );
+    assert.ok(
+      after.labels.length === p.before.labels.length &&
+        after.labels.every((node, i) => node === p.before.labels[i]),
+      'подписи строк — те же узлы',
+    );
+    assert.ok(p.scrollBox.querySelector('.editor-fields') === p.header0, 'шапка не пересоздана');
     assert.equal(
       p.editorInternals.paneBuildCount('metadata'),
       p.buildsBefore,
@@ -3833,9 +3916,13 @@ describe('90d40f50: локальные сохранения вне вкладо�
       formatDateTime(NEW_MS),
       'время изменения связи обновлено',
     );
-    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
-    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
-    assert.equal(scrollBox.querySelector('.editor-fields'), header0, 'шапка связи не пересоздана');
+    assert.ok(after.block === before.block, 'блок метаданных — тот же узел');
+    assert.ok(
+      after.values.length === before.values.length &&
+        after.values.every((node, i) => node === before.values[i]),
+      'строки значений — те же узлы',
+    );
+    assert.ok(scrollBox.querySelector('.editor-fields') === header0, 'шапка связи не пересоздана');
     assert.equal(
       editorInternals.paneBuildCount('metadata'),
       buildsBefore,

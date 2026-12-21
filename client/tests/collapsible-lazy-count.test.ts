@@ -102,7 +102,7 @@ describe('сворачиваемая группа: ленивый счётчик
       onBeforeHide: () => {
         hidden += 1;
         // Тело ещё в дереве: потребитель успевает зафиксировать недописанное.
-        assert.notEqual(section.body, null, 'onBeforeHide до снятия тела');
+        assert.ok(section.body !== null, 'onBeforeHide до снятия тела');
       },
       buildBody: () => new ShimElement('div') as unknown as HTMLElement,
     });

@@ -582,9 +582,8 @@ describe('«Создать задачу на сегодня»: запись от
     bodyGate.release();
     await waitFor(() => editing(), 'правка тела записи открылась');
 
-    assert.equal(
-      cardBody(),
-      bodyBefore,
+    assert.ok(
+      cardBody() === bodyBefore,
       'после входа правка живёт в том же узле тела — карточку не пересобирали',
     );
     assert.deepEqual(

@@ -129,14 +129,13 @@ describe('команды поля комментария (editor/comment-command
     // сочетаний комментария (задача de6044d4, требование 463a8ab3).
     assert.ok(bar.querySelector('[data-submenu="comment.submenu.inline"]') !== null);
     assert.ok(bar.querySelector('[data-submenu="comment.submenu.block"]') !== null);
-    assert.equal(
-      bar.querySelector('[data-submenu="comment.submenu.settings"]'),
-      null,
+    assert.ok(
+      bar.querySelector('[data-submenu="comment.submenu.settings"]') === null,
       'подменю настроек в тулбаре нет',
     );
 
     // Распорки правого края больше нет.
-    assert.equal(findByClass(bar, 'md-field-toolbar__spacer'), undefined);
+    assert.ok(findByClass(bar, 'md-field-toolbar__spacer') === undefined);
     // 8 командных кнопок + 2 подменю.
     assert.equal(bar.children.length, 10);
   });

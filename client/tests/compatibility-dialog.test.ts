@@ -518,7 +518,7 @@ describe('initCompatibilityDialog: блокирующий диалог (0afec967
         profileId: 'p1',
       });
       assert.equal(backdrops().length, 1, 'второго диалога нет');
-      assert.equal(backdrops()[0], first, 'тот же диалог');
+      assert.ok(backdrops()[0] === first, 'тот же диалог');
       assert.ok(first.flatText().includes(t('compatibility.reason.serverOutdated')));
     } finally {
       harness.stop();

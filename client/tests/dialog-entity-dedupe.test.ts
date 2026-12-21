@@ -150,9 +150,8 @@ describe('raiseOpenDialog — повторное открытие редакто
     const backdrop = openDialog(thoughtTypeDialogKey('t1'), 'Тип t1');
     resetFocus();
     assert.equal(raiseOpenDialog(thoughtTypeDialogKey('t1')), true);
-    assert.equal(
-      focused,
-      backdrop.querySelector('input'),
+    assert.ok(
+      focused === backdrop.querySelector('input'),
       'фокус перешёл в первое поле уже открытого диалога',
     );
     assert.equal(backdrop.classList.contains('dialog-raised'), true, 'диалог подсвечен');

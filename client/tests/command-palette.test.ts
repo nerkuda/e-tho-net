@@ -948,7 +948,7 @@ describe('command-palette: рамка области-источника (зад�
     const backdrop = paletteBackdrop();
     const frame = frameOf(backdrop);
     assert.ok(frame !== null, 'рамка живёт в подложке палитры');
-    assert.equal(frame!.parent, backdrop, 'рамка — прямой ребёнок подложки');
+    assert.ok(frame!.parent === backdrop, 'рамка — прямой ребёнок подложки');
     const box = backdrop.querySelector('.dialog-box');
     assert.ok(box !== null, 'окно диалога смонтировано');
     assert.ok(
@@ -998,7 +998,7 @@ describe('command-palette: рамка области-источника (зад�
   it('закрытие любой ветвью снимает рамку: Escape, ×, «Закрыть», Enter, execute === false', () => {
     registerSurfaceHost('map', { left: 10, top: 20, width: 300, height: 200 });
     const gone = (): void => {
-      assert.equal(body().querySelector('.ui-source-frame'), null, 'следов рамки нет');
+      assert.ok(body().querySelector('.ui-source-frame') === null, 'следов рамки нет');
     };
 
     // Escape.
@@ -1053,7 +1053,7 @@ describe('command-palette: рамка области-источника (зад�
     // Удаление подложки унесло бы слой и без явного снятия; проверяем ровно
     // снятие по ЗАПОМНЕННОМУ элементу: рамка отцеплена от подложки, а её
     // наблюдение за окном отпущено (мутация «убрать sourceFrame.remove()»).
-    assert.equal(frame!.parent, null, 'рамка снята с подложки до её удаления');
+    assert.ok(frame!.parent === null, 'рамка снята с подложки до её удаления');
     assert.equal(resizeListenerCount(), before, 'наблюдение за окном отпущено');
   });
 
@@ -1083,7 +1083,7 @@ describe('command-palette: рамка области-источника (зад�
 
     closeByEscape();
     assert.equal(backdrops().length, 0, 'палитра закрыта');
-    assert.equal(body().querySelector('.ui-source-frame'), null, 'рамка снята вместе с палитрой');
+    assert.ok(body().querySelector('.ui-source-frame') === null, 'рамка снята вместе с палитрой');
   });
 
   it('панельный уровень F6 не страдает: его рамка остаётся, рамка источника — своя', () => {
@@ -1139,7 +1139,7 @@ describe('command-palette: рамка области-источника (зад�
     assert.equal(frame!.hidden, true, 'отсоединённый контейнер скрывает кольцо');
 
     closeByEscape();
-    assert.equal(body().querySelector('.ui-source-frame'), null, 'после закрытия следов нет');
+    assert.ok(body().querySelector('.ui-source-frame') === null, 'после закрытия следов нет');
   });
 });
 
@@ -1174,8 +1174,8 @@ describe('command-palette: настройка сочетания из строк
     assert.equal(all.length, 2, 'поверх палитры — диалог записи, а не редактор-список');
     const capture = all[1]!;
     assert.ok(capture.querySelector('[data-capture-chord]') !== null, 'поле нажатых клавиш есть');
-    assert.equal(capture.querySelector('.shortcut-editor-row'), null, 'списка сочетаний нет');
-    assert.equal(capture.querySelector('.list-dialog-body'), null, 'раскладки списка нет');
+    assert.ok(capture.querySelector('.shortcut-editor-row') === null, 'списка сочетаний нет');
+    assert.ok(capture.querySelector('.list-dialog-body') === null, 'раскладки списка нет');
     assert.equal(
       capture.querySelector('.dialog-title')?.textContent,
       t('shortcutEditor.capture.title'),
@@ -1198,7 +1198,7 @@ describe('command-palette: настройка сочетания из строк
       'сочетание в строке — новое',
     );
     assert.equal(input.value, t('userMenu.settings'), 'запрос сохранён');
-    assert.equal(activeElement(), input, 'фокус возвращён в поле поиска');
+    assert.ok(activeElement() === input, 'фокус возвращён в поле поиска');
   });
 
   it('повторный F2 при открытом диалоге записи второго не создаёт', () => {
@@ -1988,7 +1988,7 @@ describe('command-palette: память последней выполненно�
     // Другая поверхность: команды области комментария в списке нет вовсе.
     openCommandPalette({ platform: '', execute: () => true });
     const backdrop = paletteBackdrop();
-    assert.equal(rowOf(backdrop, 'comment.bold'), null, 'команды нет в списке');
+    assert.ok(rowOf(backdrop, 'comment.bold') === null, 'команды нет в списке');
     assert.equal(
       currentRow(backdrop)?.getAttribute('data-key'),
       rowsOf(backdrop)[0]?.getAttribute('data-key'),

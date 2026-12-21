@@ -49,7 +49,7 @@ function installShim(): void {
 function pressOk(): void {
   const body = (globalThis as any).document.body as ShimElement;
   const ok = body.findAll((node: ShimElement) => node.classList.contains('ui-btn--primary'))[0];
-  assert.notEqual(ok, undefined, 'в диалоге есть основная кнопка');
+  assert.ok(ok !== undefined, 'в диалоге есть основная кнопка');
   ok!.emit('click', {});
 }
 
