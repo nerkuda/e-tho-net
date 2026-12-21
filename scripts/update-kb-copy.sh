@@ -263,14 +263,17 @@ try_move() {
 
 # Маскирует значения секретных флагов во входном тексте (stdin): --auth-token,
 # --api-key, --token, --secret, --password, --key, --authorization, --bearer и
-# аналогичных, а также присваивания *TOKEN=/*SECRET=/*API_KEY= и Bearer <токен>.
+# аналогичных, а также присваивания *TOKEN=/*SECRET=/*API_KEY=, Bearer <токен>
+# и секретные заголовки (X-Api-Key, X-Auth-Token и т.п.).
 mask_cmdline() {
   node -e "$(cat <<'NODE'
 const fs = require('fs');
 let text = '';
 try { text = fs.readFileSync(0, 'utf8'); } catch (e) { process.exit(0); }
-const SENSITIVE_FLAG = /token|secret|password|passwd|credential|api[-_]?key|auth(?:orization)?|bearer|(?:^|[-_])key$/i;
+const SENSITIVE_FLAG = /token|secret|password|passwd|credential|api[-_]?key|(?:^|[-_])auth(?:orization)?(?:$|[-_])|(?:^|[-_])bearer(?:$|[-_])|(?:^|[-_])key$/i;
+const SENSITIVE_HEADER = /^(?:x[-_])?(?:api[-_]?key|auth[-_]?token|access[-_]?token|refresh[-_]?token|token|secret|password|passwd|credential)$/i;
 const VALUE = "(?:\"[^\"]*\"|'[^']*'|[^\\s]+)";
+const HEADER_VALUE = "(?:\"[^\"]*\"|'[^']*'|[^\\s\"']+)";
 const flagRe = new RegExp('(^|\\s)(--?[A-Za-z0-9][A-Za-z0-9_-]*)(=|\\s+)(' + VALUE + ')', 'g');
 text = text.replace(flagRe, (match, pre, flag, sep, value) => {
   if (!SENSITIVE_FLAG.test(flag.replace(/^-+/, ''))) return match;
@@ -291,6 +294,14 @@ text = text.replace(/\b(Bearer\s+)((?:"[^"]*"|'[^']*'|[^\s"']+))/gi, (match, pre
   if (value.startsWith('"')) return pre + '"***"';
   if (value.startsWith("'")) return pre + "'***'";
   return pre + '***';
+});
+const headerRe = new RegExp('\\b([A-Za-z][A-Za-z0-9_-]*)(\\s*:\\s*)(' + HEADER_VALUE + ')', 'g');
+text = text.replace(headerRe, (match, name, sep, value) => {
+  if (!SENSITIVE_HEADER.test(name)) return match;
+  let masked = '***';
+  if (value.startsWith('"')) masked = '"***"';
+  else if (value.startsWith("'")) masked = "'***'";
+  return name + sep + masked;
 });
 process.stdout.write(text);
 NODE
