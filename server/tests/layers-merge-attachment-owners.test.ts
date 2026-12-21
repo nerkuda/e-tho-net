@@ -558,6 +558,38 @@ describe(
       }
     });
 
+    it('отбрасывание мысли не пишет deleted о надгробиях слоя (ef36e23a)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const other = randomUUID();
+        const t = randomUUID();
+        const link = randomUUID();
+        const comment = randomUUID();
+        seedThought(ndb, other, 'Другая мысль основы');
+
+        const layer = seedLayer(ndb);
+        ndb.useLayer(layer);
+        seedThought(ndb, t, 'Надгробие мысли слоя', layer);
+        seedLink(ndb, link, other, t, layer);
+        seedComment(ndb, comment, t, 'Надгробие комментария слоя', layer);
+        assert.equal(materializeTombstone(ndb, 'thoughts', t), true);
+        assert.equal(materializeTombstone(ndb, 'links', link), true);
+        assert.equal(materializeTombstone(ndb, 'comments', comment), true);
+        ndb.useLayer(BASE_LAYER_ID);
+
+        const discarded = discardLayerThought(ndb, layer, t);
+
+        assert.equal(discarded.discarded.thoughts, 1);
+        assert.equal(discarded.discarded.links, 1);
+        assert.equal(discarded.discarded.comments, 1);
+        assert.deepEqual(discarded.deleted_thoughts, [], 'надгробие мысли слоя не даёт deleted');
+        assert.deepEqual(discarded.deleted_links, [], 'надгробие связи слоя не даёт deleted');
+        assert.deepEqual(discarded.deleted_comments, [], 'надгробие комментария слоя не даёт deleted');
+      } finally {
+        ndb.close();
+      }
+    });
+
     it('исчезновение вложения обнуляет cover_attachment_id публикации', () => {
       const ndb = createInMemoryNetworkDb();
       try {
