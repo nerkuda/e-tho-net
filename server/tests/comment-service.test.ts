@@ -1316,6 +1316,65 @@ describe(
       }
     });
 
+    it('1035abe7: createCommentWithTargets — существование целей проверяется до лимита (101 несуществующая → NOT_FOUND, 101 существующая → VALIDATION_ERROR)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const ids: string[] = [];
+        for (let i = 0; i < 101; i += 1) ids.push(seedThought(ndb, `Цель ${i}`));
+        const targetsOf = (ownerIds: readonly string[]) =>
+          ownerIds.map((id) => ({ owner_type: 'thought' as const, owner_id: id }));
+        const missing = randomUUID();
+
+        // 101 существующая цель — превышение лимита: VALIDATION_ERROR field/max.
+        assert.throws(
+          () =>
+            createCommentWithTargets(
+              ndb,
+              targetsOf(ids),
+              { kind: 'chronological', body_md: 'x' },
+              USER,
+            ),
+          (e: unknown) =>
+            e instanceof EtnError &&
+            e.code === 'VALIDATION_ERROR' &&
+            (e.details as { field?: string }).field === 'targets' &&
+            (e.details as { max?: number }).max === 100,
+        );
+
+        // 100 существующих + 1 несуществующая = 101: существование целей
+        // проверяется до лимита — NOT_FOUND, а не VALIDATION_ERROR.
+        assert.throws(
+          () =>
+            createCommentWithTargets(
+              ndb,
+              targetsOf([...ids.slice(0, 100), missing]),
+              { kind: 'chronological', body_md: 'x' },
+              USER,
+            ),
+          (e: unknown) => e instanceof EtnError && e.code === 'NOT_FOUND',
+          '101 цель с несуществующей — NOT_FOUND',
+        );
+
+        // Несуществующая цель в начале списка из 101 цели — тоже NOT_FOUND.
+        assert.throws(
+          () =>
+            createCommentWithTargets(
+              ndb,
+              targetsOf([missing, ...ids.slice(0, 100)]),
+              { kind: 'chronological', body_md: 'x' },
+              USER,
+            ),
+          (e: unknown) => e instanceof EtnError && e.code === 'NOT_FOUND',
+        );
+
+        // Ни одна отклонённая попытка не оставила строки комментария.
+        const count = ndb.prepare('SELECT COUNT(*) AS n FROM comments_v').get() as { n: number };
+        assert.equal(count.n, 0);
+      } finally {
+        ndb.close();
+      }
+    });
+
     it('8e34b02f: постоянный комментарий targets отвергает — VALIDATION_ERROR field targets', () => {
       const ndb = createInMemoryNetworkDb();
       try {

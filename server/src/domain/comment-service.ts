@@ -792,12 +792,6 @@ export function createCommentWithTargets(
       field: 'targets',
     });
   }
-  if (targets.length > COMMENT_TARGETS_MAX) {
-    throw new EtnError('VALIDATION_ERROR', `at most ${COMMENT_TARGETS_MAX} targets are allowed`, {
-      field: 'targets',
-      max: COMMENT_TARGETS_MAX,
-    });
-  }
   // Хроника — только у мыслей (ADR 45f3d9a4): любая цель-связь в
   // хронологической записи даёт ребру запись в его комментариях.
   assertChronologyHasNoLinkOwners(kind, targets);
@@ -822,6 +816,14 @@ export function createCommentWithTargets(
   return ndb.transaction(() => {
     for (const t of targets) {
       ensureOwnerExists(ndb, t.owner_type, t.owner_id);
+    }
+    // Лимит целей — ПОСЛЕ существования (ошибка 1035abe7, единый порядок
+    // 51a1f579): несуществующая цель важнее превышения лимита — NOT_FOUND.
+    if (targets.length > COMMENT_TARGETS_MAX) {
+      throw new EtnError('VALIDATION_ERROR', `at most ${COMMENT_TARGETS_MAX} targets are allowed`, {
+        field: 'targets',
+        max: COMMENT_TARGETS_MAX,
+      });
     }
     // Захват владельца запрещает запись комментария (ошибка 68be6829).
     enforceCommentLocks(ndb, targets, actorUserId);

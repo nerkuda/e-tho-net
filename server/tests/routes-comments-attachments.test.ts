@@ -289,6 +289,53 @@ describe(
       }
     });
 
+    it('comments: POST /comments — существование целей проверяется до лимита (1035abe7)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const thoughtIds: string[] = [];
+        for (let i = 0; i < 101; i += 1) thoughtIds.push(await createThought(ctx, `Цель ${i}`));
+        const missing = '00000000-0000-0000-0000-000000000000';
+        const post = (ids: readonly string[]) =>
+          ctx.app.inject({
+            method: 'POST',
+            url: `/api/v1/networks/${ctx.networkId}/comments`,
+            headers: authHeaders(ctx),
+            payload: {
+              kind: 'chronological',
+              body_md: 'Многоцелевая запись',
+              targets: ids.map((id) => ({ owner_type: 'thought', owner_id: id })),
+            },
+          });
+
+        // 101 существующая цель — 422 VALIDATION_ERROR (лимит 100).
+        const overflow = await post(thoughtIds);
+        assert.equal(overflow.statusCode, 422, overflow.body);
+        const error = overflow.json().error as {
+          code: string;
+          details?: { field?: string; max?: number };
+        };
+        assert.equal(error.code, 'VALIDATION_ERROR');
+        assert.equal(error.details?.field, 'targets');
+        assert.equal(error.details?.max, 100);
+
+        // 101 цель, среди которых несуществующая, — 404 NOT_FOUND раньше лимита.
+        const withMissing = await post([...thoughtIds.slice(0, 100), missing]);
+        assert.equal(withMissing.statusCode, 404, withMissing.body);
+        assert.equal(withMissing.json().error.code, 'NOT_FOUND');
+
+        // Ни одна отклонённая попытка не создала комментарий.
+        const list = await ctx.app.inject({
+          method: 'GET',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtIds[0]}/comments`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(list.statusCode, 200, list.body);
+        assert.deepEqual(list.json().data, []);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
     it('attachments: url/file validation, list, patch metadata', async () => {
       const ctx = await buildRestContext();
       try {
