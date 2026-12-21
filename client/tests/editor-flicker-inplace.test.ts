@@ -344,6 +344,8 @@ interface HarnessState {
   commentRemoveCalls: Array<{ id: string; version: number | undefined }>;
   /** Id, по которым уходил `etn.thoughts.get` (счётчик GET владельца). */
   thoughtsGets: string[];
+  /** Макрозадачная задержка `ui.draftList` (e8a8ca12). */
+  draftListDelayMs: number;
   /** Подмена ответа `etn.thoughts.get` (гонки и чужие ответы, 46867a36). */
   thoughtsGetImpl: ((id: string) => Promise<any>) | null;
   /** Id, по которым уходил `etn.links.get`. */
@@ -380,6 +382,7 @@ function freshState(activeTab = TAB, textValue: unknown = 'baseline'): HarnessSt
     commentUpdateCalls: [],
     commentRemoveCalls: [],
     thoughtsGets: [],
+    draftListDelayMs: 0,
     thoughtsGetImpl: null,
     linksGets: [],
     linksGetImpl: null,
@@ -427,7 +430,12 @@ function installEtn(): void {
         state.activeTab = value;
       },
       draftSave: async () => ({ id: 'draft-1' }),
-      draftList: async () => [],
+      draftList: async () => {
+        if (state.draftListDelayMs > 0) {
+          await new Promise<void>((resolve) => setTimeout(resolve, state.draftListDelayMs));
+        }
+        return [];
+      },
       draftDelete: async () => undefined,
       draftSetStatus: async () => undefined,
     },
@@ -2488,6 +2496,44 @@ describe('7064b22b: вкладка «Метаданные» обновляетс
     await flush(30);
     await flush(30);
     assertMetadataFresh(scrollBox, before, formatDateTime, buildsBefore, editorInternals, header0);
+  });
+
+  it('e8a8ca12: макрозадачная задержка clearDraft не рождает второй GET владельца', async () => {
+    const { scrollBox, editorInternals } = await mountEditorHarness(
+      'metadata',
+      'baseline',
+      null,
+      baseThought(),
+      [
+        makeComment({
+          id: 'cm1',
+          kind: 'permanent',
+          body_md: 'Старый текст',
+          body_html: '<p>Старый текст</p>',
+        }),
+      ],
+    );
+
+    editorInternals.activateTab('main');
+    await flush(60);
+    await flush(60);
+    const fields = scrollBox.findAll((el) => el.classList.contains('md-field'));
+    assert.equal(fields.length, 1, 'поле постоянного комментария построено');
+    const md = await startEditWith(fields[0]!, 'Новый текст комментария');
+    state.thoughtsById[FOCUS] = freshThought();
+    state.thoughtsGets.length = 0;
+    // ui.draftList — IPC: ответ приходит следующей макрозадачей (e8a8ca12).
+    state.draftListDelayMs = 5;
+    md.commitMarkdownField(fields[0] as unknown as HTMLElement);
+    await flush(80);
+    await flush(80);
+
+    assert.equal(state.commentUpdateCalls.length, 1, 'постоянный комментарий сохранён одним PATCH');
+    assert.deepEqual(
+      state.thoughtsGets,
+      [FOCUS],
+      'одно сохранение — один GET владельца (без лишнего GET2 из-за clearDraft)',
+    );
   });
 
   it('хроно-запись: «Добавить» (создание) обновляет метаданные на месте', async () => {
