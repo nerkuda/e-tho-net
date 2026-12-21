@@ -28,7 +28,7 @@ import type {
 import { EtnError } from '@etn/shared';
 
 import type { NetworkDb } from '../db/network-db.js';
-import { createAttachmentFromInput } from './attachment-service.js';
+import { createAttachmentFromInputResult } from './attachment-service.js';
 import { createComment, listComments, updateComment } from './comment-service.js';
 import type { CrossNetworkAccessContext } from './cross-network-ref-service.js';
 import { createLink } from './link-service.js';
@@ -69,6 +69,18 @@ export type ThoughtWriteChanges = Pick<
   ThoughtUpdateInput,
   'title' | 'synonyms' | 'type_id' | 'active'
 >;
+
+/**
+ * Исход создания вложения бандла (ошибка 75db9781): `reused` — строка
+ * переиспользована по хэшу (ADR e3a35864), `ownership_added` — этой записью
+ * добавлено новое владение. Внутренний канал для событий/журнала фасада;
+ * в MCP-ответ не проецируется.
+ */
+export interface ThoughtAttachmentOutcome {
+  id: string;
+  reused: boolean;
+  ownership_added: boolean;
+}
 
 /** Diff запрошенных полей мысли до/после правки (значения — итоговые). */
 function thoughtChangesOf(
@@ -279,6 +291,7 @@ export function upsertThoughtBundle(
 ): ThoughtBundleResult & {
   link_removals?: LinkRemoval[];
   thought_changes?: ThoughtWriteChanges;
+  attachment_outcomes?: ThoughtAttachmentOutcome[];
 } {
   return ndb.transaction(() => {
     // Коллектор рёбер, удалённых set-записью свойств-связей этого бандла:
@@ -418,10 +431,19 @@ export function upsertThoughtBundle(
     }
 
     let attachments: Attachment[] | undefined;
+    // Исходы вложений (ошибка 75db9781): фасад различает создание, reuse с
+    // новым владением (updated) и полный no-op (без записи в журнал).
+    let attachmentOutcomes: ThoughtAttachmentOutcome[] | undefined;
     if (input.attachments !== undefined) {
-      attachments = input.attachments.map((a) =>
-        createAttachmentFromInput(ndb, 'thought', thought.id, a, actorUserId),
+      const results = input.attachments.map((a) =>
+        createAttachmentFromInputResult(ndb, 'thought', thought.id, a, actorUserId),
       );
+      attachments = results.map((r) => r.attachment);
+      attachmentOutcomes = results.map((r) => ({
+        id: r.attachment.id,
+        reused: r.reused,
+        ownership_added: r.ownership_added,
+      }));
     }
 
     // Task O6: "card completeness" warnings — computed against the freshly
@@ -455,9 +477,11 @@ export function upsertThoughtBundle(
       ...(changes !== undefined && Object.keys(changes).length > 0
         ? { thought_changes: changes }
         : {}),
+      ...(attachmentOutcomes !== undefined ? { attachment_outcomes: attachmentOutcomes } : {}),
     } satisfies ThoughtBundleResult & {
       link_removals?: LinkRemoval[];
       thought_changes?: ThoughtWriteChanges;
+      attachment_outcomes?: ThoughtAttachmentOutcome[];
     };
   });
 }

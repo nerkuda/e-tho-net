@@ -118,6 +118,34 @@ async function apiUploadPng(
   return (res.json().data as { id: string }).id;
 }
 
+/** Multipart-загрузка PNG на маршрут создания вложения мысли (поле `file`). */
+function multipartPngPayload(description?: string): { payload: Buffer; contentType: string } {
+  const boundary = '----etn-activity-multipart-boundary';
+  const chunks: Buffer[] = [];
+  const textPart = (name: string, value: string): void => {
+    chunks.push(Buffer.from(`--${boundary}\r\n`));
+    chunks.push(Buffer.from(`Content-Disposition: form-data; name="${name}"\r\n\r\n`));
+    chunks.push(Buffer.from(value));
+    chunks.push(Buffer.from('\r\n'));
+  };
+  chunks.push(Buffer.from(`--${boundary}\r\n`));
+  chunks.push(
+    Buffer.from(
+      'Content-Disposition: form-data; name="file"; filename="pixel.png"\r\n' +
+        'Content-Type: image/png\r\n\r\n',
+    ),
+  );
+  chunks.push(Buffer.from(PNG_BASE64, 'base64'));
+  chunks.push(Buffer.from('\r\n'));
+  textPart('title', 'Картинка-multipart');
+  if (description !== undefined) textPart('description', description);
+  chunks.push(Buffer.from(`--${boundary}--\r\n`));
+  return {
+    payload: Buffer.concat(chunks),
+    contentType: `multipart/form-data; boundary=${boundary}`,
+  };
+}
+
 async function apiCreateType(ctx: RestTestContext, name: string): Promise<string> {
   const res = await ctx.app.inject({
     method: 'POST',
@@ -899,6 +927,113 @@ describe(
           'created',
         ]);
         assert.equal(list.data[0]!.entity_title, 'attachment "Картинка-журнал"');
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('REST: загрузка вложения на reuse пишет журнал по факту (75db9781)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const a = (await apiCreateThought(ctx, { title: 'Владелец A' })).data.id as string;
+        const b = (await apiCreateThought(ctx, { title: 'Владелец B' })).data.id as string;
+        const c = (await apiCreateThought(ctx, { title: 'Владелец C' })).data.id as string;
+        const d = (await apiCreateThought(ctx, { title: 'Владелец D' })).data.id as string;
+        const actionsFor = async (id: string): Promise<string[]> =>
+          (
+            await apiListActivity(ctx, ctx.adminKey, `?entity_type=attachment&entity_id=${id}`)
+          ).data.map((r) => r.action);
+
+        // --- POST .../attachments/file: создание → created; повтор тому же
+        // владельцу (reuse, новых владений 0) — без записи; новому владельцу —
+        // одна строка updated (не created).
+        const uploadFile = (thoughtId: string) =>
+          ctx.app.inject({
+            method: 'POST',
+            url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}/attachments/file`,
+            headers: authHeaders(ctx),
+            payload: { mime_type: 'image/png', data_base64: PNG_BASE64, title: 'Картинка-reuse' },
+          });
+        const first = await uploadFile(a);
+        assert.equal(first.statusCode, 201, first.body);
+        const attId = (first.json().data as { id: string }).id;
+        const filePath = (first.json().data as { file_path: string }).file_path;
+        assert.equal((first.json().meta as { reused?: boolean }).reused, false);
+        assert.deepEqual(await actionsFor(attId), ['created']);
+
+        const again = await uploadFile(a);
+        assert.equal(again.statusCode, 201, again.body);
+        assert.equal((again.json().data as { id: string }).id, attId, 'reuse — та же строка');
+        assert.equal((again.json().meta as { reused?: boolean }).reused, true);
+        assert.deepEqual(await actionsFor(attId), ['created'], 'no-op — записи нет');
+
+        const toB = await uploadFile(b);
+        assert.equal(toB.statusCode, 201, toB.body);
+        assert.equal((toB.json().data as { id: string }).id, attId);
+        assert.equal((toB.json().meta as { reused?: boolean }).reused, true);
+        assert.deepEqual(await actionsFor(attId), ['updated', 'created']);
+
+        // --- POST .../attachments (JSON, kind=file, file_path серверной копии):
+        // существующему владельцу — no-op без записи; новому — updated.
+        const jsonCreate = (thoughtId: string) =>
+          ctx.app.inject({
+            method: 'POST',
+            url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}/attachments`,
+            headers: authHeaders(ctx),
+            payload: { kind: 'file', file_path: filePath, title: 'Картинка-JSON' },
+          });
+        const jsonAgain = await jsonCreate(a);
+        assert.equal(jsonAgain.statusCode, 201, jsonAgain.body);
+        assert.equal((jsonAgain.json().data as { id: string }).id, attId);
+        assert.deepEqual(await actionsFor(attId), ['updated', 'created'], 'JSON no-op — без записи');
+
+        const jsonToC = await jsonCreate(c);
+        assert.equal(jsonToC.statusCode, 201, jsonToC.body);
+        assert.equal((jsonToC.json().data as { id: string }).id, attId);
+        assert.deepEqual(await actionsFor(attId), ['updated', 'updated', 'created']);
+
+        // --- POST .../attachments (multipart): тот же файл — reuse; повтор тому
+        // же владельцу — без записи; новому — updated.
+        const multipartCreate = (thoughtId: string, description?: string) => {
+          const { payload, contentType } = multipartPngPayload(description);
+          return ctx.app.inject({
+            method: 'POST',
+            url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}/attachments`,
+            headers: { ...authHeaders(ctx), 'content-type': contentType },
+            payload,
+          });
+        };
+        const multiAgain = await multipartCreate(a);
+        assert.equal(multiAgain.statusCode, 201, multiAgain.body);
+        assert.equal((multiAgain.json().data as { id: string }).id, attId);
+        assert.deepEqual(await actionsFor(attId), ['updated', 'updated', 'created']);
+
+        // multipart с description на reuse тому же владельцу: метаданные
+        // вложения изменены — одна строка updated.
+        const multiDesc = await multipartCreate(a, 'Описание на reuse');
+        assert.equal(multiDesc.statusCode, 201, multiDesc.body);
+        assert.equal((multiDesc.json().data as { id: string }).id, attId);
+        assert.equal(
+          (multiDesc.json().data as { description: string | null }).description,
+          'Описание на reuse',
+        );
+        assert.deepEqual(await actionsFor(attId), [
+          'updated',
+          'updated',
+          'updated',
+          'created',
+        ]);
+
+        const multiToD = await multipartCreate(d);
+        assert.equal(multiToD.statusCode, 201, multiToD.body);
+        assert.equal((multiToD.json().data as { id: string }).id, attId);
+        assert.deepEqual(await actionsFor(attId), [
+          'updated',
+          'updated',
+          'updated',
+          'updated',
+          'created',
+        ]);
       } finally {
         await closeRestContext(ctx);
       }

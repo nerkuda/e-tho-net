@@ -527,7 +527,13 @@ const HANDLERS: Record<string, OpHandler> = {
                 ]
               : []
             : [{ type: 'attachment.created', data: { attachment: created } }],
-          activity: [{ kind: 'attachment', action: 'created', attachment: created }],
+          // Журнал по факту (ошибка 75db9781): создание — `created`, reuse с
+          // новым владением — `updated`, полный no-op — без записи.
+          activity: !reused
+            ? [{ kind: 'attachment', action: 'created', attachment: created }]
+            : ownership_added
+              ? [{ kind: 'attachment', action: 'updated', attachment: created }]
+              : [],
           audit: {
             action: 'etn.attachments.add',
             targetType: 'attachment',

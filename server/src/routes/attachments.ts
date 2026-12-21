@@ -286,7 +286,14 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
                     ? ownerAddedEvents(attachment.id, [{ owner_type: ownerType, owner_id }])
                     : []
                   : [{ type: 'attachment.created', data: { attachment } }],
-                activity: [{ kind: 'attachment', action: 'created', attachment }],
+                // Журнал по факту (ошибка 75db9781): создание — `created`;
+                // reuse с новым владением или правкой описания — `updated`;
+                // полный no-op (reuse без нового владения и без правки) — без записи.
+                activity: !stored.reused
+                  ? [{ kind: 'attachment', action: 'created', attachment }]
+                  : stored.ownership_added || upload.description !== null
+                    ? [{ kind: 'attachment', action: 'updated', attachment }]
+                    : [],
               };
             });
             sendCreated(reply, created, { request_id: req.id });
@@ -336,7 +343,13 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
                   ])
                 : []
               : [{ type: 'attachment.created', data: { attachment } }],
-            activity: [{ kind: 'attachment', action: 'created', attachment }],
+            // Журнал по факту (ошибка 75db9781): создание — `created`, reuse с
+            // новым владением — `updated`, полный no-op — без записи.
+            activity: !created.reused
+              ? [{ kind: 'attachment', action: 'created', attachment }]
+              : created.ownership_added
+                ? [{ kind: 'attachment', action: 'updated', attachment }]
+                : [],
           }));
           sendCreated(reply, attachment, { request_id: req.id });
         },
@@ -385,7 +398,13 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
                     ])
                   : []
                 : [{ type: 'attachment.created', data: { attachment: created } }],
-              activity: [{ kind: 'attachment', action: 'created', attachment: created }],
+              // Журнал по факту (ошибка 75db9781): создание — `created`, reuse с
+              // новым владением — `updated`, полный no-op — без записи.
+              activity: !reused
+                ? [{ kind: 'attachment', action: 'created', attachment: created }]
+                : ownership_added
+                  ? [{ kind: 'attachment', action: 'updated', attachment: created }]
+                  : [],
             };
           });
           sendCreated(reply, outcome.created, { request_id: req.id, reused: outcome.reused });

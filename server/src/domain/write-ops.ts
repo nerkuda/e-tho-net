@@ -574,11 +574,27 @@ export function composeThoughtsWrite(
       }
     }
     if (item.attachments !== undefined) {
-      for (const att of item.attachments) {
+      const outcomes = written.attachment_outcomes?.[index];
+      for (let attIndex = 0; attIndex < item.attachments.length; attIndex += 1) {
+        const att = item.attachments[attIndex]!;
         const a = getAttachment(ndb, att.id);
-        if (a !== null) {
+        if (a === null) continue;
+        const outcome = outcomes?.[attIndex];
+        // Новое вложение — `attachment.created` и строка `created`; reuse
+        // существующей строки (ADR e3a35864) — не создание: с новым владением
+        // `attachment.owner.added` и строка `updated`, без нового владения
+        // (полный no-op) — ни события, ни записи (ошибка 75db9781).
+        if (outcome === undefined || !outcome.reused) {
           events.push({ type: 'attachment.created', data: { attachment: a } });
           activity.push({ kind: 'attachment', action: 'created', attachment: a });
+          continue;
+        }
+        if (outcome.ownership_added) {
+          events.push({
+            type: 'attachment.owner.added',
+            data: { attachment_id: a.id, owner_type: 'thought', owner_id: item.id },
+          });
+          activity.push({ kind: 'attachment', action: 'updated', attachment: a });
         }
       }
     }

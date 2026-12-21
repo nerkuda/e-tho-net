@@ -52,6 +52,7 @@ import type { NetworkDb } from '../db/network-db.js';
 import type { CrossNetworkAccessContext } from './cross-network-ref-service.js';
 import {
   upsertThoughtBundle,
+  type ThoughtAttachmentOutcome,
   type ThoughtWriteChanges,
 } from './thought-bundle-service.js';
 import { resolveThoughtTypeIdByName } from './thought-type-service.js';
@@ -116,6 +117,13 @@ export interface ThoughtWriteResult {
    * проецируется — эхо элемента несёт только `{ id }`/`added[]`.
    */
   property_values?: Array<PropertyValue[] | undefined>;
+  /**
+   * Исходы вложений батча (индекс — позиция в `items`, внутри — позиция в
+   * `items[i].attachments`): создание, reuse с новым владением или полный
+   * no-op. Внутренний канал для событий и журнала (ошибка 75db9781); в
+   * MCP-ответ не проецируется — эхо несёт только `{ id }`.
+   */
+  attachment_outcomes?: Array<ThoughtAttachmentOutcome[] | undefined>;
 }
 
 /** Validate the batch envelope before any work happens (cheap). */
@@ -566,6 +574,8 @@ export function writeThoughts(
     /** Сырые значения свойств по каждому элементу батча — для
      *  `property-value.set`/`.deleted` (0.17.2, ошибка e5d44812). */
     const writtenProperties: Array<PropertyValue[] | undefined> = [];
+    /** Исходы вложений по каждому элементу батча (ошибка 75db9781). */
+    const attachmentOutcomes: Array<ThoughtAttachmentOutcome[] | undefined> = [];
     /** Spec links per item, indexed by batch position. Filled during phase 2
      *  and consumed by phase 3 — needs to be in a closure-scoped array so
      *  the link-writing pass can walk it AFTER phase 2 has populated refToId. */
@@ -596,6 +606,7 @@ export function writeThoughts(
 
       const result = upsertThoughtBundle(ndb, bundleInput, actorUserId, crossNetworkAccess);
       linkRemovals.push(...(result.link_removals ?? []));
+      attachmentOutcomes.push(result.attachment_outcomes);
       thoughtChanges.push(result.thought_changes);
       // Снимок мысли своего шага: `result.thought` уже свежий после частей
       // бандла (комментарий/хроника/вложения); запись свойств этого элемента
@@ -878,6 +889,9 @@ export function writeThoughts(
       thought_snapshots: thoughtSnapshots,
       ...(writtenProperties.some((values) => values !== undefined)
         ? { property_values: writtenProperties }
+        : {}),
+      ...(attachmentOutcomes.some((outcomes) => outcomes !== undefined)
+        ? { attachment_outcomes: attachmentOutcomes }
         : {}),
     };
   });

@@ -46,6 +46,10 @@ import {
 /** Actor-строка для прямых доменных вызовов (как в mcp-tools.test.ts). */
 const USER = 'test-user';
 
+/** Крошечный PNG (1×1) — файловое вложение без сетевого обогащения. */
+const PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
 interface ActivityDbRow {
   action: string;
   entity_type: string;
@@ -521,6 +525,117 @@ describe(
           ]);
           assert.equal(rows[3]!.entity_title, 'attachment "Удаляемое"');
           assert.equal(rows[3]!.layer_id, BASE_LAYER_ID);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('вложения: attachments.add на reuse пишет журнал по факту (75db9781)', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const ownerA = (await createThoughtViaWrite(handle.client, ctx.networkId, { title: 'Владелец A' })).id;
+          const ownerB = (await createThoughtViaWrite(handle.client, ctx.networkId, { title: 'Владелец B' })).id;
+          const addTo = (ownerId: string) =>
+            callOp(handle.client, 'attachments.add', {
+              network_id: ctx.networkId,
+              owner_type: 'thought',
+              owner_id: ownerId,
+              kind: 'file',
+              mime_type: 'image/png',
+              data_base64: PNG_BASE64,
+              title: 'Картинка-reuse',
+            });
+
+          const first = await addTo(ownerA);
+          assert.equal(first.isError, undefined, toolText(first));
+          const attachmentId = toolJson<{ id: string }>(first).id;
+          assert.deepEqual(
+            rowsOf(ctx, 'attachment', attachmentId).map((r) => r.action),
+            ['created'],
+          );
+
+          // Повтор тому же владельцу: reuse, новых владений 0 — записи нет.
+          const again = await addTo(ownerA);
+          assert.equal(again.isError, undefined, toolText(again));
+          assert.equal(toolJson<{ id: string }>(again).id, attachmentId);
+          assert.deepEqual(
+            rowsOf(ctx, 'attachment', attachmentId).map((r) => r.action),
+            ['created'],
+            'no-op — записи нет',
+          );
+
+          // Тот же файл новому владельцу — reuse + новое владение → одна
+          // строка updated (не created).
+          const toB = await addTo(ownerB);
+          assert.equal(toB.isError, undefined, toolText(toB));
+          assert.equal(toolJson<{ id: string }>(toB).id, attachmentId);
+          const rows = rowsOf(ctx, 'attachment', attachmentId);
+          assert.deepEqual(
+            rows.map((r) => r.action),
+            ['created', 'updated'],
+          );
+          assert.equal(rows[1]!.entity_title, 'attachment "Картинка-reuse"');
+          assert.equal(rows[1]!.user_id, ctx.adminId);
+          assert.equal(rows[1]!.layer_id, BASE_LAYER_ID);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('вложения: attachments[] в etn.thoughts.write на reuse пишет журнал по факту (75db9781)', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const spec = {
+            kind: 'file',
+            mime_type: 'image/png',
+            data_base64: PNG_BASE64,
+            title: 'Картинка-батч',
+          };
+          const created = await callWrite(handle.client, ctx.networkId, [
+            { ref: 'a', thought: { title: 'Хозяин вложения' }, attachments: [spec] },
+          ]);
+          const thoughtA = created.items[0]!.id;
+          const attachmentId = created.items[0]!.attachments?.[0]?.id;
+          assert.ok(attachmentId !== undefined);
+          assert.deepEqual(
+            rowsOf(ctx, 'attachment', attachmentId).map((r) => r.action),
+            ['created'],
+          );
+
+          // Повтор тому же владельцу: reuse без нового владения — журнал
+          // вложения не растёт.
+          const again = await callWrite(handle.client, ctx.networkId, [
+            { thought_id: thoughtA, attachments: [spec] },
+          ]);
+          assert.equal(again.items[0]!.attachments?.[0]?.id, attachmentId);
+          assert.deepEqual(
+            rowsOf(ctx, 'attachment', attachmentId).map((r) => r.action),
+            ['created'],
+            'no-op — записи нет',
+          );
+
+          // Тот же файл другой мысли — reuse + новое владение → одна строка updated.
+          const target = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Новый владелец',
+          });
+          const toB = await callWrite(handle.client, ctx.networkId, [
+            { thought_id: target.id, attachments: [spec] },
+          ]);
+          assert.equal(toB.items[0]!.attachments?.[0]?.id, attachmentId);
+          assert.deepEqual(
+            rowsOf(ctx, 'attachment', attachmentId).map((r) => r.action),
+            ['created', 'updated'],
+          );
         } finally {
           await handle.close();
         }
