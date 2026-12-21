@@ -1721,6 +1721,87 @@ describe(
       }
     });
 
+    it('REST: авто-очистка корзины при DELETE вложенного слоя пишет deleted основы и переживает удаление родителя', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const thoughtId = (await apiCreateThought(ctx, { title: 'Мысль под вложенным слоем' })).data
+          .id as string;
+        const attachRes = await restApi(ctx, 'POST', `/thoughts/${thoughtId}/attachments`, {
+          kind: 'url',
+          url: 'https://example.com/nested-layer-delete-autopurge',
+          title: 'Вложение вложенного слоя',
+        });
+        assert.equal(attachRes.statusCode, 201, attachRes.body);
+        const attId = (attachRes.json().data as { id: string }).id;
+        assert.equal(
+          (await restApi(ctx, 'PATCH', `/thoughts/${thoughtId}`, { marked_for_deletion: true }))
+            .statusCode,
+          200,
+        );
+
+        const l1Res = await restApi(ctx, 'POST', '/layers', { title: 'Родитель L1' });
+        assert.equal(l1Res.statusCode, 201, l1Res.body);
+        const l1 = (l1Res.json().data as { id: string }).id;
+        assert.equal((await restApi(ctx, 'POST', `/layers/${l1}/select`, {})).statusCode, 200);
+        const l2Res = await restApi(ctx, 'POST', '/layers', {
+          title: 'Вложенный L2',
+          parent_id: l1,
+        });
+        assert.equal(l2Res.statusCode, 201, l2Res.body);
+        const l2 = (l2Res.json().data as { id: string }).id;
+        assert.equal((await restApi(ctx, 'POST', `/layers/${l2}/select`, {})).statusCode, 200);
+        // Тень в L2 копирует пометку основы: в сырой таблице две marked-строки.
+        assert.equal(
+          (await restApi(ctx, 'PATCH', `/thoughts/${thoughtId}`, { icon: '🧪' })).statusCode,
+          200,
+        );
+
+        const delL2 = await restApi(ctx, 'DELETE', `/layers/${l2}`);
+        assert.equal(delL2.statusCode, 200, delL2.body);
+
+        // layer/deleted сохраняет слой перепривязки сессий — рабочего родителя L1.
+        const layerDeleted = (await restEntityActivity(ctx, 'layer', l2)).find(
+          (r) => r.action === 'deleted',
+        );
+        assert.ok(layerDeleted !== undefined, 'layer/deleted записан');
+        assert.equal(layerDeleted.layer_id, l1, 'layer/deleted — в слой L1');
+
+        const attAfterL2 = await restEntityActivity(ctx, 'attachment', attId);
+        assert.deepEqual(attAfterL2.map((r) => r.action), ['deleted', 'created']);
+        assert.equal(
+          attAfterL2[0]!.layer_id,
+          BASE_LAYER_ID,
+          'attachment/deleted — в основу, а не в L1',
+        );
+        const thoughtAfterL2 = (await restEntityActivity(ctx, 'thought', thoughtId)).filter(
+          (r) => r.action === 'deleted',
+        );
+        assert.equal(thoughtAfterL2.length, 1, 'thought/deleted — одна запись');
+        assert.equal(
+          thoughtAfterL2[0]!.layer_id,
+          BASE_LAYER_ID,
+          'thought/deleted — в основу, а не в L1',
+        );
+
+        // DELETE родителя без слияния вычищает журнал по subtree(L1): записи
+        // основы о физически удалённых жертвах обязаны пережить его.
+        const delL1 = await restApi(ctx, 'DELETE', `/layers/${l1}`);
+        assert.equal(delL1.statusCode, 200, delL1.body);
+        const attAfterL1 = await restEntityActivity(ctx, 'attachment', attId);
+        assert.deepEqual(attAfterL1.map((r) => r.action), ['deleted', 'created']);
+        assert.equal(attAfterL1[0]!.layer_id, BASE_LAYER_ID);
+        const thoughtAfterL1 = (await restEntityActivity(ctx, 'thought', thoughtId)).filter(
+          (r) => r.action === 'deleted',
+        );
+        assert.equal(thoughtAfterL1.length, 1);
+        assert.equal(thoughtAfterL1[0]!.layer_id, BASE_LAYER_ID);
+        assert.equal((await restApi(ctx, 'GET', `/thoughts/${thoughtId}`)).statusCode, 404);
+        assert.equal((await restApi(ctx, 'GET', `/attachments/${attId}`)).statusCode, 404);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
     it('REST: авто-очистка корзины при слиянии слоя пишет thought/deleted и attachment/deleted основы', async () => {
       const ctx = await buildRestContext();
       try {

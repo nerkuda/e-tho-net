@@ -233,8 +233,11 @@ export function createLayersRoutes(deps: RouteDeps): FastifyPluginAsync {
                     },
                   ]),
               // Авто-очистка корзины (deleted-строки жертв, включая
-              // attachment/deleted — ошибка c997ddc7).
-              ...res.purge_activity,
+              // attachment/deleted — ошибка c997ddc7). Жертвы удалены
+              // физически из основы, поэтому записи идут в основу, а не в
+              // `newLayerId` (иначе DELETE родителя вычищает их из журнала
+              // по layer_id ∈ subtree(родителя)).
+              ...res.purge_activity.map((entry) => ({ ...entry, layerId: BASE_LAYER_ID })),
             ];
             return {
               result: res,

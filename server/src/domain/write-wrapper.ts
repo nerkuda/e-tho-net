@@ -93,7 +93,7 @@ export type AnyWriteEvent = {
  * `activity-service` (те же `record*Activity`-обёртки, что раньше вызывали
  * фасады напрямую).
  */
-export type WriteActivityEntry =
+export type WriteActivityEntry = (
   | { kind: 'thought'; action: ActivityAction; thought: Pick<Thought, 'id' | 'title' | 'type_id'> }
   | {
       kind: 'link';
@@ -140,7 +140,16 @@ export type WriteActivityEntry =
       action: ActivityAction;
       publication: Pick<Publication, 'id' | 'title'>;
     }
-  | { kind: 'shelf'; action: ActivityAction; shelf: Pick<Shelf, 'id' | 'title'> };
+  | { kind: 'shelf'; action: ActivityAction; shelf: Pick<Shelf, 'id' | 'title'> }
+) & {
+  /**
+   * Слой строки журнала, если он не совпадает со слоем контекста записи
+   * (`fx.layerId`). Нужен операциям, которые одной транзакцией пишут в разные
+   * слои: DELETE слоя адресует `layer/deleted` слою перепривязки сессий, а
+   * `purge_activity` авто-очистки корзины — основе (ошибка c997ddc7).
+   */
+  layerId?: string;
+};
 
 /** Запись аудита — форма определяется фасадом (для MCP — одна строка на вызов). */
 export interface WriteAuditEntry {
@@ -208,7 +217,7 @@ function applyActivityEntry(
   const base = {
     networkId: fx.networkId,
     userId: fx.userId,
-    layerId: fx.layerId,
+    layerId: entry.layerId ?? fx.layerId,
     occurredAtMs,
   };
   switch (entry.kind) {

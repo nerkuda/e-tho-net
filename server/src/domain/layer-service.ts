@@ -562,14 +562,17 @@ export function deleteLayerWithEvents(
 ): LayerDeleteOutcome {
   const markedBefore = {
     // layers:physical-read — дифф помеченных строк всех слоёв для событий автоочистки.
+    // DISTINCT: у строки основы и её тени в слое может быть по строке с
+    // пометкой — id мысли/связи обязан попасть в deleted_*_ids один раз,
+    // иначе фасад эмитит дубль `*.deleted` (ошибка c997ddc7, раунд 2).
     thoughts: (
       ndb
-        .prepare('SELECT id FROM thoughts WHERE marked_for_deletion = 1 -- layers:physical-read')
+        .prepare('SELECT DISTINCT id FROM thoughts WHERE marked_for_deletion = 1 -- layers:physical-read')
         .all() as { id: string }[]
     ).map((r) => r.id),
     links: (
       ndb
-        .prepare('SELECT id FROM links WHERE marked_for_deletion = 1 -- layers:physical-read')
+        .prepare('SELECT DISTINCT id FROM links WHERE marked_for_deletion = 1 -- layers:physical-read')
         .all() as { id: string }[]
     ).map((r) => r.id),
   };

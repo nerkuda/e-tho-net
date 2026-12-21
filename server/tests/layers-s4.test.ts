@@ -60,6 +60,7 @@ import {
   getThought,
   updateThought,
 } from '../src/domain/thought-service.js';
+import { deleteLayerWithEvents } from '../src/domain/layer-service.js';
 import { listTrash, purgeTrash } from '../src/domain/trash-service.js';
 
 /** True when the `better-sqlite3` native binding loads. */
@@ -455,6 +456,51 @@ describe(
         );
         assert.throws(() => deleteThought(ndb, t.id, undefined, USER), /not found/);
         assert.deepEqual(thoughtRow(ndb, t.id, LAYER_B), tomb);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('autopurge of a nested layer reports each deleted thought once (no duplicate *.deleted events)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertHierarchyLayers(ndb);
+        const marked = createThought(ndb, { title: 'Помеченная в основе' }, USER);
+        const attach = createAttachment(
+          ndb,
+          'thought',
+          marked.id,
+          { kind: 'url', url: 'https://example.com/nested-autopurge', title: 'Вложение вложенного слоя' },
+          USER,
+        );
+        updateThought(ndb, marked.id, { marked_for_deletion: true }, undefined, USER);
+
+        // Тень в B (вложенный слой A → B) копирует пометку: в сырой таблице
+        // thoughts две marked_for_deletion=1 строки — основы и B (ошибка c997ddc7).
+        ndb.useLayer(LAYER_B);
+        updateThought(ndb, marked.id, { title: 'Тень в B' }, undefined, USER);
+        const shadow = ndb
+          .prepare('SELECT marked_for_deletion FROM thoughts WHERE id = ? AND layer_id = ?')
+          .get(marked.id, LAYER_B) as { marked_for_deletion: number } | undefined;
+        assert.equal(shadow?.marked_for_deletion, 1, 'тень B несёт пометку основы');
+        ndb.useLayer(BASE_LAYER_ID);
+
+        const outcome = deleteLayerWithEvents(ndb, LAYER_B, undefined, 0);
+
+        assert.deepEqual(
+          outcome.deleted_thought_ids,
+          [marked.id],
+          'id жертвы авто-очистки — один раз, без дубля события thought.deleted',
+        );
+        const deletedThoughts = outcome.purge_activity.filter(
+          (entry) => entry.kind === 'thought' && entry.action === 'deleted',
+        );
+        assert.equal(deletedThoughts.length, 1, 'thought/deleted в журнале — одна запись');
+        const deletedAttachments = outcome.purge_activity.filter(
+          (entry) => entry.kind === 'attachment' && entry.action === 'deleted',
+        );
+        assert.equal(deletedAttachments.length, 1, 'attachment/deleted в журнале — одна запись');
+        assert.equal(getAttachment(ndb, attach.id), null, 'вложение удалено физически');
       } finally {
         ndb.close();
       }
