@@ -114,15 +114,18 @@ for (const file of process.argv.slice(2)) {
   if (descIndex < 0) { console.error('TOML ' + file + ': у источника kb_copy нет строки description — добавьте её вручную'); process.exit(1); }
   plans.push({ file, lines, descIndex });
 }
-let changedAny = false;
+const changed = [];
 for (const plan of plans) {
   const next = 'description = ' + JSON.stringify(desc);
   if (plan.lines[plan.descIndex] === next) continue;
   plan.lines[plan.descIndex] = next;
   fs.writeFileSync(plan.file, plan.lines.join('\n'));
-  changedAny = true;
+  changed.push(plan.file);
 }
-if (changedAny) console.log('    Описание kb_copy обновлено в обоих TOML');
+if (changed.length > 0) {
+  const where = changed.length === 2 ? 'в обоих TOML' : 'в TOML: ' + changed.join(', ');
+  console.log('    Описание kb_copy обновлено ' + where);
+}
 NODE
 }
 
@@ -215,14 +218,16 @@ BACKUP_DONE=0
 NEW_IN_PLACE=0
 ORIG_DESC=""
 ORIG_DESC_OPENCODE=""
+ORIG_DESC_SET=0
+ORIG_DESC_OPENCODE_SET=0
 DESC_TOUCHED=0
 
 cleanup() {
   local code=$?
   trap - EXIT
   if [ "$NEW_IN_PLACE" = 0 ] && [ "$DESC_TOUCHED" = 1 ]; then
-    if [ -n "$ORIG_DESC" ]; then set_description "$ORIG_DESC" "$TOML_ZCODE" >/dev/null 2>&1 || true; fi
-    if [ -n "$ORIG_DESC_OPENCODE" ]; then set_description "$ORIG_DESC_OPENCODE" "$TOML_OPENCODE" >/dev/null 2>&1 || true; fi
+    if [ "$ORIG_DESC_SET" = 1 ]; then set_description "$ORIG_DESC" "$TOML_ZCODE" >/dev/null 2>&1 || true; fi
+    if [ "$ORIG_DESC_OPENCODE_SET" = 1 ]; then set_description "$ORIG_DESC_OPENCODE" "$TOML_OPENCODE" >/dev/null 2>&1 || true; fi
   fi
   if [ "$BACKUP_DONE" = 1 ] && [ "$NEW_IN_PLACE" = 0 ] && [ -f "${BACKUP:-}" ] && [ ! -f "$TARGET_DB" ]; then
     echo "Откат: возвращаю прежний файл копии из $BACKUP" >&2
@@ -321,7 +326,9 @@ if [ -n "$FINAL_DESC" ]; then
   if [ ! -f "$TOML_ZCODE" ]; then echo "Ошибка: не найден $TOML_ZCODE" >&2; exit 1; fi
   if [ ! -f "$TOML_OPENCODE" ]; then echo "Ошибка: не найден $TOML_OPENCODE" >&2; exit 1; fi
   ORIG_DESC="$(get_description "$TOML_ZCODE")"
+  ORIG_DESC_SET=1
   ORIG_DESC_OPENCODE="$(get_description "$TOML_OPENCODE")"
+  ORIG_DESC_OPENCODE_SET=1
   if [ "$ORIG_DESC" != "$FINAL_DESC" ] || [ "$ORIG_DESC_OPENCODE" != "$FINAL_DESC" ]; then
     set_description "$FINAL_DESC"
     DESC_TOUCHED=1
