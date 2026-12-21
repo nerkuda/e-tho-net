@@ -26,6 +26,7 @@ import { describe, it } from 'node:test';
 import { BASE_LAYER_ID, type AnyRealtimeEvent } from '@etn/shared';
 
 import { openNetworkDb } from '../src/db/network-db.js';
+import { listAttachments } from '../src/domain/attachment-service.js';
 import { updateLink } from '../src/domain/link-service.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
 import { createTypeProperty } from '../src/domain/property-service.js';
@@ -36,6 +37,7 @@ import {
   closeMcpContext,
   connectMcpClient,
   createThoughtViaWrite,
+  createSecondNetwork,
   nativeAvailable,
   setPropertiesViaWrite,
   toolJson,
@@ -787,6 +789,118 @@ describe(
         }
       } finally {
         await closeMcpContext(ctx);
+      }
+    });
+
+    it('копирование: copy_subtree пишет attachment created для созданных вложений и довложений reuse (497b4bb0)', async () => {
+      const src = await buildMcpContext();
+      const dst = await createSecondNetwork(src);
+      const seen: AnyRealtimeEvent[] = [];
+      const unsubscribe = dst.pubsub.subscribe(dst.networkId, (e) =>
+        seen.push(e as unknown as AnyRealtimeEvent),
+      );
+      const srcHandle = await connectMcpClient(src, src.adminKey);
+      const dstHandle = await connectMcpClient(dst, dst.adminKey);
+      try {
+        const sourceThought = await createThoughtViaWrite(srcHandle.client, src.networkId, {
+          title: 'Копируемая мысль с вложением',
+        });
+        const sourceAtt = await callOp(srcHandle.client, 'attachments.add', {
+          network_id: src.networkId,
+          owner_type: 'thought',
+          owner_id: sourceThought.id,
+          kind: 'url',
+          url: 'https://example.com/copy-subtree',
+          title: 'Вложение копии',
+        });
+        assert.equal(sourceAtt.isError, undefined, toolText(sourceAtt));
+
+        // create_always: вложение создаётся в целевой сети — одна строка created
+        // и одно событие attachment.created.
+        seen.length = 0;
+        const copied = await callOp(dstHandle.client, 'thoughts.copy_subtree', {
+          source_network_id: src.networkId,
+          target_network_id: dst.networkId,
+          root_thought_ids: [sourceThought.id],
+          max_depth: 1,
+          include: ['thought', 'attachments'],
+          duplicate_policy: 'create_always',
+        });
+        assert.equal(copied.isError, undefined, toolText(copied));
+        const copiedThoughtId =
+          toolJson<{ thought_id_map: Record<string, string> }>(copied).thought_id_map[
+            sourceThought.id
+          ]!;
+        const dstNdb = openNetworkDb(dst.dataDir, dst.networkId);
+        const copiedAttachments = listAttachments(dstNdb, 'thought', copiedThoughtId);
+        assert.equal(copiedAttachments.length, 1);
+        const copiedAtt = copiedAttachments[0]!;
+
+        let attRows = allActivity(dst).filter((r) => r.entity_type === 'attachment');
+        assert.equal(attRows.length, 1, 'одна запись на созданное вложение');
+        assert.equal(attRows[0]!.action, 'created');
+        assert.equal(attRows[0]!.entity_id, copiedAtt.id);
+        assert.equal(attRows[0]!.entity_title, 'attachment "Вложение копии"');
+        assert.equal(attRows[0]!.user_id, dst.adminId);
+        assert.equal(attRows[0]!.layer_id, BASE_LAYER_ID);
+        const createdEvents = seen.filter((e) => e.type === 'attachment.created');
+        assert.equal(createdEvents.length, 1);
+        assert.equal(createdEvents[0]!.layer_id, BASE_LAYER_ID);
+        assert.equal(
+          (createdEvents[0]!.data as unknown as { attachment: { id: string } }).attachment.id,
+          copiedAtt.id,
+        );
+
+        // reuse: у целевой мысли с тем же названием вложения нет — докопирование
+        // создаёт вложение и пишет created; повтор (вложение уже совпадает) — без записи.
+        const reusedTarget = await createThoughtViaWrite(dstHandle.client, dst.networkId, {
+          title: 'Дубль для довложения',
+        });
+        const sourceReuse = await createThoughtViaWrite(srcHandle.client, src.networkId, {
+          title: 'Дубль для довложения',
+        });
+        const reuseAtt = await callOp(srcHandle.client, 'attachments.add', {
+          network_id: src.networkId,
+          owner_type: 'thought',
+          owner_id: sourceReuse.id,
+          kind: 'url',
+          url: 'https://example.com/reuse-fill',
+          title: 'Докопированное вложение',
+        });
+        assert.equal(reuseAtt.isError, undefined, toolText(reuseAtt));
+        const reuseArgs = {
+          source_network_id: src.networkId,
+          target_network_id: dst.networkId,
+          root_thought_ids: [sourceReuse.id],
+          max_depth: 1,
+          include: ['thought', 'attachments'],
+          duplicate_policy: 'reuse',
+        };
+        const firstReuse = await callOp(dstHandle.client, 'thoughts.copy_subtree', reuseArgs);
+        assert.equal(firstReuse.isError, undefined, toolText(firstReuse));
+        const firstData = toolJson<{ thoughts_created: number; thoughts_reused: number }>(firstReuse);
+        assert.equal(firstData.thoughts_created, 0);
+        assert.equal(firstData.thoughts_reused, 1);
+        const targetAtts = listAttachments(dstNdb, 'thought', reusedTarget.id);
+        assert.equal(targetAtts.length, 1, 'вложение докопировано переиспользованной мысли');
+        attRows = allActivity(dst).filter((r) => r.entity_type === 'attachment');
+        const reuseRows = attRows.filter((r) => r.entity_id === targetAtts[0]!.id);
+        assert.deepEqual(reuseRows.map((r) => r.action), ['created']);
+        assert.equal(reuseRows[0]!.entity_title, 'attachment "Докопированное вложение"');
+        assert.equal(reuseRows[0]!.user_id, dst.adminId);
+        assert.equal(reuseRows[0]!.layer_id, BASE_LAYER_ID);
+
+        const secondReuse = await callOp(dstHandle.client, 'thoughts.copy_subtree', reuseArgs);
+        assert.equal(secondReuse.isError, undefined, toolText(secondReuse));
+        const afterRepeat = allActivity(dst).filter((r) => r.entity_type === 'attachment');
+        assert.equal(afterRepeat.length, attRows.length, 'совпавшее при reuse вложение — без записи');
+        assert.equal(listAttachments(dstNdb, 'thought', reusedTarget.id).length, 1);
+      } finally {
+        unsubscribe();
+        await srcHandle.close();
+        await dstHandle.close();
+        await closeMcpContext(dst, { systemDb: src.sys, dataDir: src.dataDir });
+        await closeMcpContext(src);
       }
     });
 

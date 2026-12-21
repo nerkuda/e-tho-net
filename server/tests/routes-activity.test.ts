@@ -1495,5 +1495,121 @@ describe(
         await closeRestContext(ctx);
       }
     });
+
+    it('REST: copy-batch пишет attachment created для созданных вложений, битое — без записи (497b4bb0)', async () => {
+      const ctx = await buildRestContext();
+      const seen: AnyRealtimeEvent[] = [];
+      const unsubscribe = ctx.app.pubsub.subscribe(ctx.networkId, (e) =>
+        seen.push(e as unknown as AnyRealtimeEvent),
+      );
+      try {
+        const parentId = (await apiCreateThought(ctx, { title: 'Куда копируем' })).data
+          .id as string;
+        const snapshot = (title: string, attachments: unknown[]) => ({
+          source_id: randomUUID(),
+          thought: {
+            title,
+            synonyms: [],
+            type: { id: null, name: null },
+            icon: null,
+            icon_kind: 'emoji',
+            active: true,
+            fg_color: null,
+            bg_color: null,
+            font_bold: null,
+            font_italic: null,
+            font_underline: null,
+            font_strike: null,
+          },
+          attachments,
+        });
+        const copyBatch = (thought: ReturnType<typeof snapshot>) =>
+          ctx.app.inject({
+            method: 'POST',
+            url: `/api/v1/networks/${ctx.networkId}/thoughts/copy-batch`,
+            headers: authHeaders(ctx),
+            payload: {
+              source_network_id: ctx.networkId,
+              parent_thought_id: parentId,
+              thoughts: [thought],
+              links: [],
+            },
+          });
+
+        seen.length = 0;
+        const copy = await copyBatch(
+          snapshot('Копия с вложениями', [
+            { kind: 'url', url: 'https://example.com/copy-1', title: 'Вложение-1' },
+            { kind: 'url', url: 'https://example.com/copy-2', title: 'Вложение-2' },
+            { kind: 'url', url: null, title: 'Битое-вложение' },
+          ]),
+        );
+        assert.equal(copy.statusCode, 200, copy.body);
+        const data = copy.json().data as {
+          created_attachments: Array<{ id: string; title: string | null }>;
+          warnings: Array<{ code: string }>;
+        };
+        assert.equal(data.created_attachments.length, 2, 'созданы два вложения');
+        assert.ok(
+          data.warnings.some((w) => w.code === 'ATTACHMENT_NOT_COPIED'),
+          'битое вложение — предупреждение',
+        );
+        const createdIds = data.created_attachments.map((a) => a.id).sort();
+
+        const list = await apiListActivity(ctx, ctx.adminKey, '?entity_type=attachment');
+        assert.equal(list.statusCode, 200);
+        assert.deepEqual(list.data.map((r) => r.entity_id).sort(), createdIds);
+        for (const row of list.data) {
+          assert.equal(row.action, 'created');
+          assert.equal(row.user_id, ctx.adminId);
+          assert.equal(row.layer_id, BASE_LAYER_ID);
+          const att = data.created_attachments.find((a) => a.id === row.entity_id)!;
+          assert.equal(row.entity_title, `attachment "${att.title}"`);
+        }
+        const createdEvents = seen.filter((e) => e.type === 'attachment.created');
+        assert.equal(createdEvents.length, 2, 'по событию attachment.created на вложение');
+        for (const ev of createdEvents) {
+          assert.equal(ev.layer_id, BASE_LAYER_ID);
+          const att = (ev.data as unknown as { attachment: { id: string } }).attachment;
+          assert.ok(createdIds.includes(att.id));
+        }
+
+        // Слой сессии: запись журнала получает layer_id выбранного слоя.
+        const layerRes = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/layers`,
+          headers: authHeaders(ctx),
+          payload: { title: 'Слой копии-497b4bb0' },
+        });
+        assert.equal(layerRes.statusCode, 201, layerRes.body);
+        const layerId = (layerRes.json().data as { id: string }).id;
+        const selectRes = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/layers/${layerId}/select`,
+          headers: authHeaders(ctx),
+          payload: {},
+        });
+        assert.equal(selectRes.statusCode, 200, selectRes.body);
+        const inLayer = await copyBatch(
+          snapshot('Копия в слое', [
+            { kind: 'url', url: 'https://example.com/copy-layer', title: 'Вложение в слое' },
+          ]),
+        );
+        assert.equal(inLayer.statusCode, 200, inLayer.body);
+        const layerCreated = (inLayer.json().data as { created_attachments: Array<{ id: string }> })
+          .created_attachments;
+        assert.equal(layerCreated.length, 1);
+        const layerList = await apiListActivity(ctx, ctx.adminKey, '?entity_type=attachment');
+        const layerRow = layerList.data.find((r) => r.entity_id === layerCreated[0]!.id);
+        assert.ok(layerRow !== undefined, 'строка журнала вложения в слое');
+        assert.equal(layerRow.action, 'created');
+        assert.equal(layerRow.layer_id, layerId);
+        assert.equal(layerRow.user_id, ctx.adminId);
+        assert.equal(layerRow.entity_title, 'attachment "Вложение в слое"');
+      } finally {
+        unsubscribe();
+        await closeRestContext(ctx);
+      }
+    });
   },
 );

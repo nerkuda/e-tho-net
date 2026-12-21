@@ -1479,6 +1479,15 @@ const HANDLERS: Record<string, OpHandler> = {
             activity.push({ kind: 'link', action: 'created', link });
           }
         }
+        // Вложения, созданные копированием (включая докопированные при reuse):
+        // `attachment.created` и строка журнала `created` (ошибка 497b4bb0).
+        for (const newId of copied.created_attachment_ids) {
+          const attachment = getAttachment(targetNdb, newId);
+          if (attachment !== null) {
+            events.push({ type: 'attachment.created', data: { attachment } });
+            activity.push({ kind: 'attachment', action: 'created', attachment });
+          }
+        }
         return {
           result: copied,
           events,

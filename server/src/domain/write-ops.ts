@@ -828,6 +828,16 @@ export function composeThoughtCopy(
     events.push({ type: 'link.created', data: { link } });
     activity.push({ kind: 'link', action: 'created', link });
   }
+  // Вложения, созданные копированием (мысли и связи): `attachment.created` и
+  // одна строка журнала `created` на вложение (ошибка 497b4bb0, требование
+  // b0c7a57c). Повтор id в `created_attachments` (дедуп по хэшу) запись не плодит.
+  const attachmentIds = new Set<string>();
+  for (const attachment of copied.created_attachments) {
+    if (attachmentIds.has(attachment.id)) continue;
+    attachmentIds.add(attachment.id);
+    events.push({ type: 'attachment.created', data: { attachment } });
+    activity.push({ kind: 'attachment', action: 'created', attachment });
+  }
   return { result: copied, events, activity };
 }
 

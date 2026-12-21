@@ -55,7 +55,11 @@ import {
 } from '@etn/shared';
 
 import type { NetworkDb } from '../db/network-db.js';
-import { AttachmentFileCopier, createAttachment, listAttachments } from './attachment-service.js';
+import {
+  AttachmentFileCopier,
+  createAttachmentResult,
+  listAttachments,
+} from './attachment-service.js';
 import { listComments } from './comment-service.js';
 import type { CrossNetworkAccessContext } from './cross-network-ref-service.js';
 import { traverse } from './graph-traversal.js';
@@ -138,6 +142,10 @@ export interface CopySubtreeSummary {
   created_thought_ids: string[];
   /** id РЕАЛЬНО созданных в целевой сети связей (см. `created_thought_ids`). */
   created_link_ids: string[];
+  /** id РЕАЛЬНО созданных в целевой сети вложений (включая докопированные
+   *  `fillReusedThoughts`); фасад эмитит `attachment.created` и пишет строку
+   *  журнала `attachment created` строго по этому списку (ошибка 497b4bb0). */
+  created_attachment_ids: string[];
   /** Конфликты при `duplicate_policy=fail`. */
   conflicts: Array<{ source_thought_id: string; target_thought_id: string; title: string }>;
   /** Нефатальные предупреждения: значения свойств, которые не перенеслись
@@ -272,6 +280,12 @@ export function copySubtree(params: CopySubtreeParams): CopySubtreeSummary {
       link_id_map: { ...base.link_id_map, ...fill.link_id_map },
       created_thought_ids: base.created_thoughts.map((t) => t.id),
       created_link_ids: [...base.created_links.map((l) => l.id), ...fill.created_link_ids],
+      created_attachment_ids: [
+        ...new Set([
+          ...base.created_attachments.map((a) => a.id),
+          ...fill.created_attachment_ids,
+        ]),
+      ],
       conflicts: built.conflicts,
       warnings: [...base.warnings, ...fill.warnings],
     };
@@ -865,9 +879,11 @@ function fillReusedThoughts(
 ): {
   link_id_map: Record<string, string>;
   created_link_ids: string[];
+  created_attachment_ids: string[];
   warnings: ThoughtCopyWarning[];
 } {
   const warnings: ThoughtCopyWarning[] = [];
+  const createdAttachmentIds: string[] = [];
   for (const plan of plans) {
     const existingKeys = new Set(
       getPropertyValues(target, 'thought', plan.target_id).map((p) => p.property_name),
@@ -911,7 +927,7 @@ function fillReusedThoughts(
           ? fileCopier.resolveFilePath(a.file_path)
           : (a.file_path ?? null);
       try {
-        createAttachment(
+        const created = createAttachmentResult(
           target,
           'thought',
           plan.target_id,
@@ -926,6 +942,9 @@ function fillReusedThoughts(
           },
           actorUserId,
         );
+        // Только реально созданная строка: reuse по хэшу (совпавшее вложение)
+        // записи журнала не даёт (ошибка 497b4bb0).
+        if (!created.reused) createdAttachmentIds.push(created.attachment.id);
       } catch (err) {
         // Остаток класса 24d1293a (e1b5daa0): сбой вложения не роняет копию,
         // но и не теряется молча — уходит в предупреждения с индексом вложения.
@@ -984,7 +1003,12 @@ function fillReusedThoughts(
       );
     }
   }
-  return { link_id_map: linkIdMap, created_link_ids: createdLinkIds, warnings };
+  return {
+    link_id_map: linkIdMap,
+    created_link_ids: createdLinkIds,
+    created_attachment_ids: createdAttachmentIds,
+    warnings,
+  };
 }
 
 /** Совпадают ли видимые поля вложения снапшота и уже существующего. */
@@ -1020,6 +1044,7 @@ function emptySummary(): CopySubtreeSummary {
     link_id_map: {},
     created_thought_ids: [],
     created_link_ids: [],
+    created_attachment_ids: [],
     conflicts: [],
     warnings: [],
   };
