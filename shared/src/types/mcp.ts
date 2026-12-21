@@ -1179,6 +1179,3 @@ export interface McpMentionsScanMatch {
   /** Создана ли связь (`create_links=true` + дубли не было). */
   link_created?: boolean;
 }
-
-/** Политика коллизий импорта. */
-export type McpImportPolicy = 'fail' | 'rename' | 'skip' | 'overwrite';

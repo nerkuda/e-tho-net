@@ -85,7 +85,12 @@ export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
         const ndb = openRouteNetworkDb(deps, request, networkId, app.appLogger);
         const archiveB64 = input.archive_b64 as string;
         const buf = decodeArchive(archiveB64, request.id);
-        const preview = await previewFromEtnx(ndb, buf, app.appLogger);
+        const preview = await previewFromEtnx(
+          ndb,
+          buf,
+          app.appLogger,
+          request.auth!.user.id,
+        );
         return sendSuccess(reply, preview);
       },
     );

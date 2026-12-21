@@ -1086,16 +1086,15 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     action: 'import.dry_run',
     tool: 'etn.import.dry_run',
     group: 'import',
-    when: 'preview of an `.etnx` import: the plan and conflicts without side effects',
+    when: 'preview of an `.etnx` import: the plan, conflicts and warnings without side effects',
     params: [
       { name: 'network_id', required: true, desc: 'target network' },
       { name: 'source', required: true, desc: '`{ kind: "etnx_file", path }` (the path must be inside the server import directory `<dataDir>/imports`; an external path needs `ETN_ALLOW_EXTERNAL_IMPORT_PATHS`, off by default) or `{ kind: "etnx_base64", content_base64 }`' },
-      { name: 'collision_policy', desc: '`fail` | `rename` | `skip` | `overwrite`' },
     ],
     destructive: false,
     readOnly: true,
     effects:
-      'read-only (manifest validation + plan); no writes. `etnx_file` reads only a real file inside `<dataDir>/imports` (symlinks and `..` cannot escape it); an outside path is `FORBIDDEN` with `details.reason = "outside_import_dir"` unless `ETN_ALLOW_EXTERNAL_IMPORT_PATHS` is enabled. `plan.rejected: true` with `collision_policy: fail` and conflicts — the import will be rejected entirely. Each conflict: `{ kind: "duplicate_id" | "duplicate_title", id, title, existing_id, reason }`.',
+      'read-only (manifest validation + the same dry-run plan as REST preview, rolled back); no writes. `etnx_file` reads only a real file inside `<dataDir>/imports` (symlinks and `..` cannot escape it); an outside path is `FORBIDDEN` with `details.reason = "outside_import_dir"` unless `ETN_ALLOW_EXTERNAL_IMPORT_PATHS` is enabled. Returns `{ ok: true, manifest_version, source_network_name, plan, conflicts, warnings }`. Single merge policy: `plan.rejected` is always `false`; `plan` has `{ rejected, thoughts, links, comments, attachments, thought_types, link_types, properties, type_properties, publications, shelves }` with counts matching the actual import. Each conflict: `{ kind: "duplicate_id" | "duplicate_title", id, title, existing_id, reason }`; `warnings` is always an array of `{ code, entity_type?, entity_id?, details? }` (no free text).',
     errors:
       '`VALIDATION_ERROR`, `NOT_FOUND` (`etnx_file` missing inside the import directory, `details.path`), `FORBIDDEN` (`etnx_file` outside the import directory, `details.field = "source.path"`, `details.reason = "outside_import_dir"`).',
     paramsContract: ImportDryRun,
@@ -1104,19 +1103,18 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     action: 'import.subgraph',
     tool: 'etn.import.subgraph',
     group: 'import',
-    when: 'apply `.etnx` to a network in one transaction',
+    when: 'apply `.etnx` to a network in one transaction under the single merge policy',
     params: [
       { name: 'network_id', required: true, desc: 'target network' },
       { name: 'source', required: true, desc: '`{ kind: "etnx_file", path }` (the path must be inside the server import directory `<dataDir>/imports`; an external path needs `ETN_ALLOW_EXTERNAL_IMPORT_PATHS`, off by default) or `{ kind: "etnx_base64", content_base64 }`' },
-      { name: 'collision_policy', desc: '`fail` | `rename` | `skip` | `overwrite` (default overwrite)' },
       { name: 'parent_thought_id', desc: 'where to hang the roots (by default — HOME)' },
     ],
     destructive: true,
     readOnly: false,
     effects:
-      'materializes thoughts/links/comments/attachments; returns counters and `layer`. `etnx_file` reads only a real file inside `<dataDir>/imports` (symlinks and `..` cannot escape it); an outside path is `FORBIDDEN` with `details.reason = "outside_import_dir"` unless `ETN_ALLOW_EXTERNAL_IMPORT_PATHS` is enabled.',
+      'materializes thoughts/links/comments/attachments under the single merge policy (Q16; `duplicate_id`/`duplicate_title` conflicts are merged, not rejected). `imported` repeats the full `ImportSummary` (including `warnings` and `manifest_version`) plus `updated_thought_ids`, `updated_link_ids`, `created_attachment_ids`, `updated_attachment_ids`; top level is `{ imported, conflicts, manifest_version, layer, request_id }` (`conflicts` is empty on success). `etnx_file` reads only a real file inside `<dataDir>/imports` (symlinks and `..` cannot escape it); an outside path is `FORBIDDEN` with `details.reason = "outside_import_dir"` unless `ETN_ALLOW_EXTERNAL_IMPORT_PATHS` is enabled.',
     errors:
-      '`VALIDATION_ERROR` (collisions with `fail`), `NOT_FOUND` (`etnx_file` missing inside the import directory, `details.path`), `FORBIDDEN` (`etnx_file` outside the import directory, `details.field = "source.path"`, `details.reason = "outside_import_dir"`); `details.conflicts` — the same record shape as in `import.dry_run`: `{ kind: "duplicate_id" | "duplicate_title", id, title, existing_id, reason }`.',
+      '`VALIDATION_ERROR`, `NOT_FOUND` (`etnx_file` missing inside the import directory, `details.path`), `FORBIDDEN` (`etnx_file` outside the import directory, `details.field = "source.path"`, `details.reason = "outside_import_dir"`).',
     paramsContract: IMPORT_SUBGRAPH,
   },
 

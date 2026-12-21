@@ -26,17 +26,17 @@ import path from 'node:path';
 import {
   EtnError,
   ETNX_MAX_BYTES,
-  type McpImportPolicy,
+  type ImportConflict,
+  type ImportPlan,
+  type ImportPreview,
+  type ImportWarning,
 } from '@etn/shared';
 
 import type { NetworkDb } from '../db/network-db.js';
 import type { Logger } from '../logger.js';
 import {
-  assertEtnxImportInBaseLayer,
   importFromEtnx,
-  planImportThoughts,
-  readManifestFromBuffer,
-  type ImportConflict,
+  previewFromEtnx,
   type ImportOptions,
   type ImportResult,
 } from './import-service.js';
@@ -46,57 +46,10 @@ import { parseManifest } from './etnx-format.js';
 /** Результат `planImportFromBuffer` — что произойдёт при импорте. */
 export interface ImportPlanResult {
   manifest_version: string;
-  source_network_name?: string;
-  plan: {
-    thoughts_to_create: number;
-    thoughts_to_reuse: number;
-    thoughts_to_skip: number;
-    /** `fail` + конфликты: импорт будет отвергнут целиком (0.8.3). */
-    rejected: boolean;
-    links_to_create: number;
-    attachments_to_import: number;
-    thought_types_to_create: number;
-    thought_types_to_reuse: number;
-    link_types_to_create: number;
-    link_types_to_reuse: number;
-  };
-  conflicts: McpImportConflict[];
-}
-
-/**
- * Единая форма записи о коллизии импорта в MCP (`import.dry_run` и ошибка
- * `import.subgraph`, 0.17.2, аудит). До унификации `dry_run` отдавал
- * `kind: "duplicate_title"` + `reason`, а ошибка `subgraph` — доменные
- * `kind: "title"`/`"id"` + `existing_id`; агент не мог читать две ветки одним
- * парсером. Теперь обе ветки несут один набор полей.
- */
-export interface McpImportConflict {
-  /** Природа коллизии: совпадение id манифеста или нормализованного title. */
-  kind: 'duplicate_id' | 'duplicate_title';
-  /** id мысли в манифесте. */
-  id: string;
-  /** title мысли в манифесте. */
-  title: string;
-  /** id существующей мысли целевой сети (для `duplicate_id` совпадает с `id`). */
-  existing_id: string;
-  /** Человекочитаемое пояснение для журнала/ошибки. */
-  reason: string;
-}
-
-/** Доменные коллизии → единая форма ответов MCP. */
-export function toMcpImportConflicts(
-  conflicts: ReadonlyArray<{ kind: 'id' | 'title'; id: string; title: string; existing_id?: string }>,
-): McpImportConflict[] {
-  return conflicts.map((c) => ({
-    kind: c.kind === 'id' ? 'duplicate_id' : 'duplicate_title',
-    id: c.id,
-    title: c.title,
-    existing_id: c.kind === 'id' ? c.id : (c.existing_id ?? ''),
-    reason:
-      c.kind === 'id'
-        ? 'a thought with this id already exists in the target network'
-        : `title matches thought ${c.existing_id ?? ''}`.trim(),
-  }));
+  source_network_name: string | null;
+  plan: ImportPlan;
+  conflicts: ImportConflict[];
+  warnings: ImportWarning[];
 }
 
 /**
@@ -264,84 +217,64 @@ export function readImportSource(
   return buf;
 }
 
+const fallbackLogger = {
+  info(): void {},
+  warn(): void {},
+  error(): void {},
+  debug(): void {},
+  trace(): void {},
+  fatal(): void {},
+  child(): unknown {
+    return fallbackLogger;
+  },
+} as unknown as Logger;
+
+function isLogger(value: unknown): value is Logger {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as Logger).info === 'function' &&
+    typeof (value as Logger).warn === 'function'
+  );
+}
+
 /**
- * Построить план импорта без побочных эффектов (dry_run). Используется и для
- * `import.subgraph` — план показывается в отчёте.
- *
- * Семантика `thoughts_to_create/reuse/skip` отражает `collision_policy`
- * относительно целевой сети (ошибка ebe93450): `findImportConflicts` даёт
- * список коллизий, `planImportThoughts` превращает его в счётчики. Коллизии
- * попадают в `conflicts` — так превью предупреждает об отказе `fail` и о
- * пропуске `skip` до фактической записи.
+ * Построить план импорта без побочных эффектов (dry_run): та же функция
+ * `previewFromEtnx`/`planImportManifest`, что и REST `preview` (требование
+ * 6679e3d3, Q16) — план, конфликты и предупреждения совпадают с фактом
+ * применения. Третий аргумент может быть логгером (новая форма вызова) или
+ * снятым `collision_policy` (совместимость сигнатуры).
  */
 export async function planImportFromBuffer(
   ndb: NetworkDb,
   buf: Buffer,
-  policy: McpImportPolicy | undefined,
-  logger: Logger,
+  policyOrLogger?: unknown,
+  logger?: Logger,
 ): Promise<ImportPlanResult> {
-  // Временная мера (задача 8d7ba446): план импорта в сессии небазового слоя
-  // отклоняется до чтения архива — `dry_run`/`subgraph` не обещают импорт,
-  // который `commit` всё равно отклонит.
-  assertEtnxImportInBaseLayer(ndb);
-  const manifest = await readManifestFromBuffer(buf, logger);
-  const thoughtPlan = planImportThoughts(ndb, manifest, policy ?? 'overwrite');
-  const plan: ImportPlanResult['plan'] = {
-    thoughts_to_create: thoughtPlan.thoughts_to_create,
-    thoughts_to_reuse: thoughtPlan.thoughts_to_reuse,
-    thoughts_to_skip: thoughtPlan.thoughts_to_skip,
-    rejected: thoughtPlan.rejected,
-    links_to_create: manifest.links.length,
-    attachments_to_import: manifest.attachments.length,
-    thought_types_to_create: manifest.thought_types.length,
-    thought_types_to_reuse: 0,
-    link_types_to_create: manifest.link_types.length,
-    link_types_to_reuse: 0,
-  };
+  const log = logger ?? (isLogger(policyOrLogger) ? policyOrLogger : fallbackLogger);
+  const preview: ImportPreview = await previewFromEtnx(ndb, buf, log);
   return {
-    manifest_version: manifest.version,
-    source_network_name: manifest.source.network_name ?? undefined,
-    plan,
-    conflicts: toMcpImportConflicts(thoughtPlan.conflicts),
+    manifest_version: preview.manifest_version,
+    source_network_name: preview.source_network_name,
+    plan: preview.plan,
+    conflicts: preview.conflicts,
+    warnings: preview.warnings,
   };
 }
 
 /**
- * Реальный импорт архива через `importFromEtnx` с учётом `collision_policy`
- * (ошибка ebe93450): политика пробрасывается в `ImportOptions.collisionPolicy`
- * и применяется на шаге мыслей `applyManifest` (`fail` — VALIDATION_ERROR со
- * списком конфликтов, `rename` — новая мысль с уникальным title, `skip` —
- * пропуск дубля и его подграфа, `overwrite` — историческое поведение).
+ * Реальный импорт архива через `importFromEtnx` (единая политика слияния
+ * Q16; `collision_policy` снят с контракта). Пятый аргумент оставлен для
+ * совместимости вызовов и игнорируется.
  */
 export async function importFromBuffer(
   ndb: NetworkDb,
   buf: Buffer,
   opts: ImportOptions,
   logger: Logger,
-  policy: McpImportPolicy | undefined,
+  _legacyPolicy?: unknown,
 ): Promise<ImportResult> {
-  try {
-    return await importFromEtnx(
-      ndb,
-      buf,
-      { ...opts, ...(policy !== undefined ? { collisionPolicy: policy } : {}) },
-      logger,
-    );
-  } catch (err) {
-    // Отказ политики `fail` несёт доменные коллизии (`kind: "id"|"title"`).
-    // MCP обязан отдать ту же форму, что `import.dry_run` (0.17.2, аудит):
-    // один парсер на превью и на ошибку импорта.
-    if (err instanceof EtnError && err.code === 'VALIDATION_ERROR') {
-      const details = err.details as { conflicts?: unknown } | undefined;
-      if (Array.isArray(details?.conflicts)) {
-        throw new EtnError('VALIDATION_ERROR', err.message, {
-          ...details,
-          conflicts: toMcpImportConflicts(details.conflicts as ImportConflict[]),
-        });
-      }
-    }
-    throw err;
-  }
+  return importFromEtnx(ndb, buf, opts, logger);
 }
 
 // Re-export `applyManifest`/`readArchive` не нужны — они приватные утилиты.

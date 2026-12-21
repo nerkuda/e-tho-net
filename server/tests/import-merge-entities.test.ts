@@ -1079,8 +1079,6 @@ describe(
         const result = apply(ndb, manifest, anchor.id);
         assert.equal(result.links_created, 0, 'второе ребро не создано');
         assert.equal(result.link_duplicates, 1, 'дубль тройки посчитан');
-        assert.equal(result.link_collisions, 0);
-        assert.equal(result.link_tombstones, 0);
         assert.deepEqual(result.createdLinkIds, []);
         assert.deepEqual(result.updatedLinkIds, [localLink.id], 'совпавшее ребро — обновлённое');
 
@@ -1160,7 +1158,6 @@ describe(
         const result = apply(ndb, manifest, anchor.id);
         assert.equal(result.links_created, 0, 'ребро не создано заново');
         assert.equal(result.link_duplicates, 0, 'совпадение по ID и тройке — не дубль');
-        assert.equal(result.link_collisions, 0);
         assert.deepEqual(result.createdLinkIds, []);
         assert.deepEqual(result.updatedLinkIds, [localLink.id], 'совпавшее ребро — обновлённое');
 
@@ -1261,8 +1258,6 @@ describe(
         const result = apply(ndb, manifest, anchor.id);
         const finishedAt = Date.now();
 
-        assert.equal(result.link_tombstones, 0, 'надгробие не считается пропуском');
-        assert.equal(result.link_collisions, 0);
         assert.equal(result.links_created, 0, 'ребро восстановлено, а не создано');
         assert.deepEqual(result.updatedLinkIds, [tombId]);
         const restoredWarning = findWarning(result.warnings, 'id_tombstone_restored', tombId);
@@ -1796,7 +1791,6 @@ describe(
         });
 
         const result = apply(ndb, manifest, anchor.id);
-        assert.equal(result.link_collisions, 1);
         assert.equal(result.links_created, 1);
         assert.equal(result.createdLinkIds.length, 1);
         const newLinkId = result.createdLinkIds[0]!;

@@ -273,6 +273,107 @@ export interface ImportWarning {
 }
 
 /**
+ * Конфликт импорта `.etnx` (требование `6679e3d3`, Q16 техпроекта
+ * `6d4161de-1751-4a9a-992d-4042c55c07e1`): единая политика слияния не
+ * отвергает импорт — конфликт остаётся диагностикой `preview`/`dry_run`.
+ */
+export interface ImportConflict {
+  kind: 'duplicate_id' | 'duplicate_title';
+  /** id мысли из манифеста. */
+  id: string;
+  /** Заголовок мысли из манифеста. */
+  title: string;
+  /** id существующей мысли сети-приёмника, с которой произошло совпадение. */
+  existing_id: string;
+  /** Машинная причина конфликта без пользовательского текста. */
+  reason: string;
+}
+
+/** План импорта одного вида сущностей. */
+export interface ImportPlanThoughts {
+  create: number;
+  update: number;
+  reuse: number;
+  skip: number;
+  restore: number;
+}
+
+/** План импорта рёбер. */
+export interface ImportPlanLinks {
+  create: number;
+  update: number;
+  reuse: number;
+  skip: number;
+  restore: number;
+}
+
+/** План импорта комментариев. */
+export interface ImportPlanComments {
+  create: number;
+  update: number;
+  skip: number;
+  restore: number;
+}
+
+/** План импорта вложений. */
+export interface ImportPlanAttachments {
+  create: number;
+  skip: number;
+}
+
+/** План импорта типа мысли. */
+export interface ImportPlanCounts {
+  create: number;
+  reuse: number;
+}
+
+/** План импорта свойства реестра. */
+export interface ImportPlanProperties {
+  create: number;
+  reuse: number;
+}
+
+/** План импорта привязки свойства к типу. */
+export interface ImportPlanTypeProperties {
+  create: number;
+  reuse: number;
+}
+
+/** План импорта публикации. */
+export interface ImportPlanPublications {
+  create: number;
+  update: number;
+  reuse: number;
+}
+
+/** План импорта полки. */
+export interface ImportPlanShelves {
+  create: number;
+  update: number;
+  reuse: number;
+}
+
+/**
+ * План импорта `.etnx` (требование `6679e3d3`, Q16): общая форма для
+ * `preview`/`dry_run` и применения; считается той же функцией, что и импорт,
+ * поэтому совпадает с фактом по действиям, конфликтам и предупреждениям.
+ */
+export interface ImportPlan {
+  /** Единая политика слияния (Q16) не отвергает импорт — всегда `false`. */
+  rejected: boolean;
+  thoughts: ImportPlanThoughts;
+  links: ImportPlanLinks;
+  comments: ImportPlanComments;
+  attachments: ImportPlanAttachments;
+  thought_types: ImportPlanCounts;
+  link_types: ImportPlanCounts;
+  properties: ImportPlanProperties;
+  type_properties: ImportPlanTypeProperties;
+  publications: ImportPlanPublications;
+  shelves: ImportPlanShelves;
+}
+
+/**
  * Per-entity counters returned by the import endpoint (phase P, P3).
  * Surfaces the effect of the dedup policy without forcing the caller to
  * diff the resulting graph.
@@ -289,39 +390,17 @@ export interface ImportSummary {
   thoughts_created: number;
   thoughts_updated: number;
   thoughts_reused: number;
-  /** Мысли, пропущенные политикой `collision_policy: 'skip'` (0.8.3, ошибка ebe93450). */
+  /**
+   * Совместимый счётчик: `collision_policy: 'skip'` снят (Q16), мысли не
+   * пропускаются — значение всегда `0`.
+   */
   thoughts_skipped?: number;
   /**
-   * Рёбра манифеста, чей id в сети-приёмнике занят другим живым ребром
-   * (несовпадение `(source, target, type)` после remap): данные такого ребра
-   * — постоянный комментарий, значения свойств, вложения — не привязаны
-   * (ошибка 9be614c4). При `collision_policy: 'fail'` импорт отвергается
-   * `VALIDATION_ERROR` с `details.link_conflicts`.
-   */
-  link_collisions?: number;
-  /**
-   * Рёбра манифеста, не созданные, потому что в сети-приёмнике уже есть
-   * живая связь с той же тройкой `(source, target, type)` под другим id
-   * (UNIQUE тройки): данные такого ребра — постоянный комментарий, значения
-   * свойств, вложения — не привязаны к существующему ребру, потеря видна по
-   * счётчику и предупреждению журнала (ошибка 9be614c4). Политика
-   * переиспользования чужого ребра — отдельный вопрос заказчику.
+   * Рёбра манифеста, совпавшие по тройке `(source, target, type)` с живой
+   * связью сети-приёмника под другим id (UNIQUE тройки): импорт сливает
+   * данные ребра в существующее ребро (ошибка 9be614c4, единая политика Q16).
    */
   link_duplicates?: number;
-  /**
-   * Рёбра манифеста, не созданные, потому что их id в сети-приёмнике занят
-   * надгробием (`deleted = 1`) в слое, куда пишет импорт (основа — `insertLink`
-   * пишет физически туда): `links_v` строку не показывает, но
-   * `UNIQUE (id, layer_id)` не даёт вставить ребро. Ветка неудачной вставки
-   * читает тот же слой (основу), что и пишет, — контекст сессии на неё не
-   * влияет (доработка 12г). Ребро из надгробия не восстанавливается (политика
-   * импорта — вопрос заказчику), данные такого ребра — постоянный комментарий,
-   * значения свойств, вложения — не привязаны; пропуск виден по счётчику и
-   * предупреждению журнала `{link}` (ошибка 9be614c4, доработки 12в/12г).
-   * При `collision_policy: 'fail'` импорт отвергается `VALIDATION_ERROR` с
-   * `details.link_tombstones`.
-   */
-  link_tombstones?: number;
   links_created: number;
   permanent_comments_updated: number;
   chronological_comments_added: number;
@@ -364,10 +443,9 @@ export interface ImportSummary {
   shelves_updated?: number;
   /**
    * Элементы `publication_order`, чей узел-ребро не подтверждён картой
-   * подтверждённых рёбер (ребро не создано: коллизия id или дубль тройки) и
-   * потому пропущен — элемент не лёг на живое ребро с тем же id (ошибка
-   * 9be614c4). При `collision_policy: 'fail'` импорт отвергается
-   * `VALIDATION_ERROR` с `details.publication_order`.
+   * подтверждённых рёбер (ребро не создано или не восстановлено) и потому
+   * пропущен — элемент не лёг на живое ребро с тем же id (ошибка 9be614c4,
+   * единая политика Q16).
    */
   publication_order_skipped?: number;
   /**
@@ -405,4 +483,10 @@ export interface ImportPreview {
     comments: number;
     attachments: number;
   };
+  /** План импорта: что произойдёт при применении архива (требование 6679e3d3). */
+  plan: ImportPlan;
+  /** Диагностика конфликтов (единая политика слияния Q16). */
+  conflicts: ImportConflict[];
+  /** Машинные предупреждения планируемого импорта (всегда массив). */
+  warnings: ImportWarning[];
 }

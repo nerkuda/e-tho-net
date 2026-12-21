@@ -65,7 +65,6 @@ const VIEW_FIELDS = new Set([
   'group_by',
   'link_scope',
   'duplicate_policy',
-  'collision_policy',
   'link_direction',
 ]);
 
@@ -468,7 +467,7 @@ describe('guard: каждое значение вида операции зап�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '47649800fdfa8e20';
+const SELF_SOURCE_SKELETON_HASH = '1a0f4e4a75408293';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'охват: каждое поле-вид REST-контракта заявлено в реестре', hash: '709fdb79e078e745' },
   { name: 'каждое значение вида операции записи покрыто тестом или исключением', hash: '2a0acfebbb37801b' },

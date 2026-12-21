@@ -213,83 +213,68 @@ describe('etn.thoughts.mentions_scan: значения link_direction (стан�
   });
 });
 
-describe('etn.import.subgraph: значения collision_policy (стандарт view-покрытия)', {
+describe('etn.import.subgraph: единая политика слияния (Q16, collision_policy снят)', {
   skip: !nativeAvailable(),
 }, () => {
-  it('etn.import.subgraph: каждое значение collision_policy отрабатывает свою ветку', async () => {
-    for (const policy of ['fail', 'rename', 'skip', 'overwrite'] as const) {
-      const src = await buildMcpContext();
-      const dst = await buildMcpContext();
-      const srcHandle = await connectMcpClient(src, src.adminKey);
-      const dstHandle = await connectMcpClient(dst, dst.adminKey);
-      try {
-        const srcNdb = openNetworkDb(src.dataDir, src.networkId);
-        const dupTitle = `Конфликт-${policy}`;
-        const root = createThought(srcNdb, { title: dupTitle }, src.adminId).id;
-        const child = createThought(srcNdb, { title: `Потомок-${policy}` }, src.adminId).id;
-        createLink(srcNdb, { source_id: root, target_id: child }, src.adminId);
+  it('etn.import.subgraph: дубль заголовка обновляется, потомок создаётся; collision_policy отвергается контрактом', async () => {
+    const src = await buildMcpContext();
+    const dst = await buildMcpContext();
+    const srcHandle = await connectMcpClient(src, src.adminKey);
+    const dstHandle = await connectMcpClient(dst, dst.adminKey);
+    try {
+      const srcNdb = openNetworkDb(src.dataDir, src.networkId);
+      const dupTitle = 'Единая-политика';
+      const root = createThought(srcNdb, { title: dupTitle }, src.adminId).id;
+      const child = createThought(srcNdb, { title: 'Единая-политика-потомок' }, src.adminId).id;
+      createLink(srcNdb, { source_id: root, target_id: child }, src.adminId);
 
-        // В целевой сети уже есть мысль с тем же title — коллизия по title.
-        createThought(openNetworkDb(dst.dataDir, dst.networkId), { title: dupTitle }, dst.adminId);
+      // В целевой сети уже есть мысль с тем же title — коллизия по title.
+      createThought(openNetworkDb(dst.dataDir, dst.networkId), { title: dupTitle }, dst.adminId);
 
-        const exportRes = await callOp(srcHandle.client, 'export.subgraph', {
-            network_id: src.networkId,
-            seed_ids: [root],
-            radius: 2,
-            format: 'etnx',
-            etnx_options: { include_attachments: false },
-          });
-        assert.equal(exportRes.isError, undefined, toolText(exportRes));
-        const { content_b64 } = toolJson<{ content_b64: string }>(exportRes);
+      const exportRes = await callOp(srcHandle.client, 'export.subgraph', {
+        network_id: src.networkId,
+        seed_ids: [root],
+        radius: 2,
+        format: 'etnx',
+        etnx_options: { include_attachments: false },
+      });
+      assert.equal(exportRes.isError, undefined, toolText(exportRes));
+      const { content_b64 } = toolJson<{ content_b64: string }>(exportRes);
+      const source = { kind: 'etnx_base64', content_base64: content_b64 };
 
-        const importRes = await callOp(dstHandle.client, 'import.subgraph', {
-            network_id: dst.networkId,
-            source: { kind: 'etnx_base64', content_base64: content_b64 },
-            collision_policy: policy,
-          }, true);
+      const importRes = await callOp(
+        dstHandle.client,
+        'import.subgraph',
+        { network_id: dst.networkId, source },
+        true,
+      );
+      assert.equal(importRes.isError, undefined, toolText(importRes));
+      const data = toolJson<{
+        imported: { thoughts_created: number; thoughts_updated: number };
+        conflicts: unknown[];
+      }>(importRes);
+      assert.equal(data.imported.thoughts_updated, 1, 'дубль обновлён по единой политике');
+      assert.equal(data.imported.thoughts_created, 1, 'уникальный потомок создан');
+      assert.deepEqual(data.conflicts, []);
+      assert.equal(countThoughts(dst), 2, 'дубль не размножен');
 
-        if (policy === 'fail') {
-          assert.ok(importRes.isError, 'fail: коллизия обязана отвергнуть импорт');
-          assert.ok(toolText(importRes).includes('VALIDATION_ERROR'), toolText(importRes));
-          assert.equal(countThoughts(dst), 1, 'fail: целевая сеть не изменилась');
-          continue;
-        }
-
-        assert.equal(importRes.isError, undefined, toolText(importRes));
-        const data = toolJson<{
-          imported: {
-            thoughts_created: number;
-            thoughts_updated: number;
-            thoughts_skipped: number;
-          };
-        }>(importRes);
-
-        if (policy === 'overwrite') {
-          assert.equal(data.imported.thoughts_updated, 1, 'overwrite: дубль обновлён');
-          assert.equal(data.imported.thoughts_created, 1, 'overwrite: потомок создан');
-          assert.equal(countThoughts(dst), 2, 'overwrite: дубль не размножен');
-        } else if (policy === 'rename') {
-          assert.equal(data.imported.thoughts_created, 2, 'rename: обе мысли созданы заново');
-          assert.equal(countThoughts(dst), 3, 'rename: дубль остался + две новые');
-          const renamed = openNetworkDb(dst.dataDir, dst.networkId)
-            .prepare('SELECT COUNT(*) AS c FROM thoughts_v WHERE title LIKE ?')
-            .get(`${dupTitle} (%`) as { c: number };
-          assert.equal(renamed.c, 1, 'rename: у новой мысли title уникализирован');
-        } else {
-          assert.equal(data.imported.thoughts_skipped, 2, 'skip: дубль и его подграф пропущены');
-          assert.equal(data.imported.thoughts_created, 0, 'skip: новых мыслей нет');
-          assert.equal(countThoughts(dst), 1, 'skip: целевая сеть не изменилась');
-        }
-      } finally {
-        await dstHandle.close();
-        await srcHandle.close();
-        await closeMcpContext(dst);
-        await closeMcpContext(src);
-      }
+      // Q16: параметр collision_policy снят с контракта — strict-схема его отвергает.
+      const legacyParam = await callOp(dstHandle.client, 'import.subgraph', {
+        network_id: dst.networkId,
+        source,
+        collision_policy: 'overwrite',
+      }, true);
+      assert.ok(legacyParam.isError, 'collision_policy больше не принимается');
+      assert.ok(toolText(legacyParam).includes('VALIDATION_ERROR'), toolText(legacyParam));
+    } finally {
+      await dstHandle.close();
+      await srcHandle.close();
+      await closeMcpContext(dst);
+      await closeMcpContext(src);
     }
   });
 
-  it('etn.import.dry_run: collision_policy отражается в плане превью', async () => {
+  it('etn.import.dry_run: план, конфликты и warnings без collision_policy (Q16)', async () => {
     const src = await buildMcpContext();
     const dst = await buildMcpContext();
     const srcHandle = await connectMcpClient(src, src.adminKey);
@@ -303,57 +288,47 @@ describe('etn.import.subgraph: значения collision_policy (стандар
       createThought(openNetworkDb(dst.dataDir, dst.networkId), { title: dupTitle }, dst.adminId);
 
       const exportRes = await callOp(srcHandle.client, 'export.subgraph', {
-          network_id: src.networkId,
-          seed_ids: [root],
-          radius: 2,
-          format: 'etnx',
-          etnx_options: { include_attachments: false },
-        });
+        network_id: src.networkId,
+        seed_ids: [root],
+        radius: 2,
+        format: 'etnx',
+        etnx_options: { include_attachments: false },
+      });
       assert.equal(exportRes.isError, undefined, toolText(exportRes));
       const { content_b64 } = toolJson<{ content_b64: string }>(exportRes);
 
-      // skip: превью предупреждает о пропуске дубля и его подграфа.
-      const skipRes = await callOp(dstHandle.client, 'import.dry_run', {
-          network_id: dst.networkId,
-          source: { kind: 'etnx_base64', content_base64: content_b64 },
-          collision_policy: 'skip',
-        });
-      assert.equal(skipRes.isError, undefined, toolText(skipRes));
-      const skipData = toolJson<{
-        plan: { thoughts_to_create: number; thoughts_to_reuse: number; thoughts_to_skip: number };
-        conflicts: Array<{ kind: string; title?: string }>;
-      }>(skipRes);
-      assert.equal(skipData.plan.thoughts_to_skip, 2, 'skip-превью: дубль и подграф пропущены');
-      assert.equal(skipData.plan.thoughts_to_create, 0, 'skip-превью: новых мыслей нет');
-      assert.equal(skipData.conflicts.length, 1, 'skip-превью: конфликт показан');
-
-      // fail: превью сигналит полный отказ (rejected), а не «пропуск» как у skip.
-      const failRes = await callOp(dstHandle.client, 'import.dry_run', {
+      const dryRes = await callOp(dstHandle.client, 'import.dry_run', {
         network_id: dst.networkId,
         source: { kind: 'etnx_base64', content_base64: content_b64 },
-        collision_policy: 'fail',
       });
-      assert.equal(failRes.isError, undefined, toolText(failRes));
-      const failData = toolJson<{
-        plan: { rejected: boolean; thoughts_to_create: number; thoughts_to_skip: number };
-        conflicts: unknown[];
-      }>(failRes);
-      assert.equal(failData.plan.rejected, true, 'fail-превью: импорт будет отвергнут');
-      assert.equal(failData.plan.thoughts_to_skip, 0, 'fail-превью: это не пропуск');
-      assert.equal(failData.plan.thoughts_to_create, 0, 'fail-превью: ничего не создаётся');
-      assert.equal(failData.conflicts.length, 1, 'fail-превью: конфликт показан');
-
-      // rename: превью обещает создание обеих мыслей без конфликтов-пропусков.
-      const renameRes = await callOp(dstHandle.client, 'import.dry_run', {
-          network_id: dst.networkId,
-          source: { kind: 'etnx_base64', content_base64: content_b64 },
-          collision_policy: 'rename',
-        });
-      const renameData = toolJson<{ plan: { thoughts_to_create: number; thoughts_to_skip: number } }>(
-        renameRes,
-      );
-      assert.equal(renameData.plan.thoughts_to_create, 2, 'rename-превью: обе мысли создаются');
-      assert.equal(renameData.plan.thoughts_to_skip, 0, 'rename-превью: пропусков нет');
+      assert.equal(dryRes.isError, undefined, toolText(dryRes));
+      const dryData = toolJson<{
+        ok: true;
+        manifest_version: string;
+        source_network_name: string;
+        plan: {
+          rejected: boolean;
+          thoughts: { create: number; update: number; skip: number };
+        };
+        conflicts: Array<{ kind: string; title?: string }>;
+        warnings: unknown[];
+      }>(dryRes);
+      assert.deepEqual(Object.keys(dryData).sort(), [
+        'conflicts',
+        'manifest_version',
+        'ok',
+        'plan',
+        'source_network_name',
+        'warnings',
+      ]);
+      assert.equal(dryData.ok, true);
+      assert.equal(dryData.plan.rejected, false);
+      assert.equal(dryData.plan.thoughts.update, 1, 'дубль заголовка — обновление');
+      assert.equal(dryData.plan.thoughts.create, 1, 'уникальный потомок — создание');
+      assert.equal(dryData.plan.thoughts.skip, 0, 'единая политика ничего не пропускает');
+      assert.equal(dryData.conflicts.length, 1, 'конфликт показан в диагностике');
+      assert.equal(dryData.conflicts[0]!.kind, 'duplicate_title');
+      assert.ok(Array.isArray(dryData.warnings), 'warnings — массив');
 
       // Превью не пишет в целевую сеть.
       assert.equal(countThoughts(dst), 1, 'dry_run: целевая сеть не изменилась');

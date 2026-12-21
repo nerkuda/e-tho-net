@@ -57,6 +57,8 @@ import {
   type EtnxPublicationOrder,
   type EtnxShelf,
   type EtnxShelfItem,
+  type ImportConflict,
+  type ImportPlan,
   type ImportPreview,
   type ImportSummary,
   type ImportWarning,
@@ -90,7 +92,8 @@ import {
 } from './font-style.js';
 import { ensureLinkPropertyForLinkType } from './property-service.js';
 import { restoreHomeThought } from './network-home-service.js';
-import { queueTaskReparse } from './task-projection.js';
+import { getHomeThoughtId } from './network-structure-service.js';
+import { discardTaskProjectionQueue, queueTaskReparse } from './task-projection.js';
 import { getThoughtOrThrow, normalizeTitle } from './thought-service.js';
 import { isBoundaryDirInsideDataDir } from './attachment-path.js';
 import { isServerStoredAttachmentPath } from './attachment-service.js';
@@ -111,19 +114,6 @@ export interface ImportOptions {
     include_attachments?: boolean;
     include_chronology?: boolean;
   };
-  /**
-   * Политика разрешения коллизий мыслей (MCP `collision_policy`, ошибка
-   * ebe93450). Значения:
-   *   * `fail` — любая коллизия (по id или по title) отвергает импорт
-   *     `VALIDATION_ERROR` со списком конфликтов;
-   *   * `overwrite` (по умолчанию) — существующая мысль обновляется
-   *     (историческое поведение импорта);
-   *   * `rename` — для коллизии создаётся новая мысль с уникализированным
-   *     title, существующая не трогается;
-   *   * `skip` — конфликтующая мысль пропускается вместе со своими связями,
-   *     комментариями, значениями свойств и вложениями.
-   */
-  collisionPolicy?: ImportCollisionPolicy;
 }
 
 /**
@@ -148,21 +138,6 @@ export interface ImportResult extends ImportSummary {
   createdAttachmentIds: string[];
   /** Thought attachment ids whose metadata or file was replaced/restored by merge. */
   updatedAttachmentIds: string[];
-}
-
-/** Политика разрешения коллизий при импорте (MCP `collision_policy`). */
-export type ImportCollisionPolicy = 'fail' | 'rename' | 'skip' | 'overwrite';
-
-/** Одна коллизия манифеста с существующей мыслью целевой сети. */
-export interface ImportConflict {
-  /** Природа коллизии: совпадение id манифеста или нормализованного title. */
-  kind: 'id' | 'title';
-  /** id мысли в манифесте. */
-  id: string;
-  /** title мысли в манифесте. */
-  title: string;
-  /** id существующей мысли целевой сети — только для `kind: 'title'`. */
-  existing_id?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -378,8 +353,9 @@ function readExistingThoughtsByTitle(
 
 /**
  * Коллизии мыслей манифеста с существующими мыслями целевой сети (ошибка
- * ebe93450): совпадение по id (та же мысль) или по нормализованному title.
- * Используется политикой `fail` и превью `dry_run`.
+ * ebe93450, требование 6679e3d3): совпадение по id (та же мысль) или по
+ * нормализованному title. Единая политика слияния (Q16) не отвергает импорт —
+ * конфликты остаются диагностикой `preview`/`dry_run`.
  */
 export function findImportConflicts(
   ndb: NetworkDb,
@@ -395,12 +371,24 @@ export function findImportConflicts(
   const conflicts: ImportConflict[] = [];
   for (const t of manifest.thoughts) {
     if (existingById.has(t.id)) {
-      conflicts.push({ kind: 'id', id: t.id, title: t.title });
+      conflicts.push({
+        kind: 'duplicate_id',
+        id: t.id,
+        title: t.title,
+        existing_id: t.id,
+        reason: 'a thought with this id already exists in the target network',
+      });
       continue;
     }
     const existingId = existingByTitle.get(normalizeTitle(t.title))?.[0]?.id;
     if (existingId !== undefined) {
-      conflicts.push({ kind: 'title', id: t.id, title: t.title, existing_id: existingId });
+      conflicts.push({
+        kind: 'duplicate_title',
+        id: t.id,
+        title: t.title,
+        existing_id: existingId,
+        reason: `title matches thought ${existingId}`.trim(),
+      });
     }
   }
   return conflicts;
@@ -515,52 +503,6 @@ function parentsCompatible(receiver: ReadonlySet<string>, archive: ReadonlySet<s
   return true;
 }
 
-
-/**
- * Множество id мыслей манифеста, которые политика `skip` пропускает: сами
- * конфликты (`findImportConflicts`) плюс их потомки по рёбрам манифеста
- * (пропуск дубля и его подграфа).
- */
-export function computeSkippedThoughtIds(
-  ndb: NetworkDb,
-  manifest: EtnxManifest,
-): Set<string> {
-  const skipped = new Set<string>();
-  for (const c of findImportConflicts(ndb, manifest)) skipped.add(c.id);
-  const adj = new Map<string, string[]>();
-  for (const l of manifest.links) {
-    const list = adj.get(l.source_id);
-    if (list === undefined) adj.set(l.source_id, [l.target_id]);
-    else list.push(l.target_id);
-  }
-  const queue = [...skipped];
-  while (queue.length > 0) {
-    const id = queue.pop() as string;
-    for (const child of adj.get(id) ?? []) {
-      if (!skipped.has(child)) {
-        skipped.add(child);
-        queue.push(child);
-      }
-    }
-  }
-  return skipped;
-}
-
-/**
- * Уникализировать title при политике `rename`: базовое название, при
- * совпадении `title_norm` с уже существующим (или только что созданным) —
- * суффикс ` (N)`, N = 1, 2, ….
- */
-function uniqueImportedTitle(ndb: NetworkDb, base: string): string {
-  const taken = (candidate: string): boolean =>
-    ndb.prepare('SELECT 1 FROM thoughts_v WHERE title_norm = ? LIMIT 1').get(normalizeTitle(candidate)) !==
-    undefined;
-  if (!taken(base)) return base;
-  for (let n = 1; ; n += 1) {
-    const candidate = `${base} (${n})`;
-    if (!taken(candidate)) return candidate;
-  }
-}
 
 /** Нарушение ограничения уникальности SQLite (не триггер/CHECK/NOT NULL). */
 function isUniqueConstraintError(err: unknown): boolean {
@@ -2048,21 +1990,6 @@ function fontManualBits(t: EtnxManifest['thoughts'][number]): number {
 }
 
 /**
- * Insert a thought under a generated id (legacy `collision_policy: rename`).
- */
-function createThoughtForTitleMatch(
-  ndb: NetworkDb,
-  t: EtnxManifest['thoughts'][number],
-  resolvedTypeId: string | null,
-  actorUserId: string,
-  now: string,
-): { id: string } {
-  const newId = randomUUID();
-  insertThoughtRow(ndb, newId, t, resolvedTypeId, actorUserId, now);
-  return { id: newId };
-}
-
-/**
  * Q4: новая мысль при слиянии сохраняет UUID архива (нет кандидата, дубль
  * заголовка в архиве, неоднозначность заголовка).
  */
@@ -2139,9 +2066,7 @@ type LinkInsertOutcome =
   | { kind: 'created'; id: string; collision?: { actual: LinkTriple } }
   | { kind: 'existing'; id: string; receiver: LinkVisualRow }
   | { kind: 'restored'; id: string }
-  | { kind: 'duplicate'; existingId: string; receiver: LinkVisualRow; collision?: { actual: LinkTriple } }
-  | { kind: 'tombstone'; id: string }
-  | { kind: 'collision'; actual: LinkTriple };
+  | { kind: 'duplicate'; existingId: string; receiver: LinkVisualRow; collision?: { actual: LinkTriple } };
 
 function sameLinkTriple(a: LinkTriple, b: LinkTriple): boolean {
   return a.source_id === b.source_id && a.target_id === b.target_id && a.type_id === b.type_id;
@@ -2332,15 +2257,13 @@ function pushLinkProtectedWarnings(
  *     (`duplicate` → данные идут на существующее ребро, `linkIdRemap`);
  *   * иначе INSERT с явным `layer_id` слоя сессии.
  *
- * `legacyFail` сохраняет прежнюю политику `collision_policy: 'fail'`
- * (коллизия/надгробие — отказ) до снятия политики задачей D (Q16).
+ * Единая политика слияния (Q16): коллизия id или тройки не отвергает импорт.
  */
 function insertLink(
   ndb: NetworkDb,
   row: Link,
   actorUserId: string,
   now: string,
-  legacyFail: boolean,
 ): LinkInsertOutcome {
   const expected: LinkTriple = {
     source_id: row.source_id,
@@ -2358,7 +2281,6 @@ function insertLink(
     if (sameLinkTriple(tripleOf(visibleById), expected)) {
       return { kind: 'existing', id: visibleById.id, receiver: visibleById };
     }
-    if (legacyFail) return { kind: 'collision', actual: tripleOf(visibleById) };
     const duplicate = visibleLinkRowByTriple(ndb, expected, row.id);
     if (duplicate !== undefined) {
       return {
@@ -2386,15 +2308,8 @@ function insertLink(
   if (own !== undefined) {
     const actual = tripleOf(own);
     if (own.deleted === 1) {
-      if (legacyFail) {
-        if (isBaseContext(ndb)) return { kind: 'tombstone', id: row.id };
-        if (!sameLinkTriple(actual, expected)) return { kind: 'collision', actual };
-        const duplicate = visibleLinkRowByTriple(ndb, expected, row.id);
-        if (duplicate !== undefined) return { kind: 'duplicate', existingId: duplicate.id, receiver: duplicate };
-      } else {
-        const duplicate = visibleLinkRowByTriple(ndb, expected, row.id);
-        if (duplicate !== undefined) return { kind: 'duplicate', existingId: duplicate.id, receiver: duplicate };
-      }
+      const duplicate = visibleLinkRowByTriple(ndb, expected, row.id);
+      if (duplicate !== undefined) return { kind: 'duplicate', existingId: duplicate.id, receiver: duplicate };
       const nowMs = Date.parse(now);
       ndb
         .prepare(
@@ -2426,7 +2341,6 @@ function insertLink(
     if (sameLinkTriple(actual, expected)) {
       return { kind: 'existing', id: own.id, receiver: own };
     }
-    if (legacyFail) return { kind: 'collision', actual };
     const duplicate = visibleLinkRowByTriple(ndb, expected, row.id);
     if (duplicate !== undefined) {
       return {
@@ -2521,7 +2435,7 @@ function insertComment(
   actorUserId: string,
   now: string,
   warnings: ImportWarning[],
-): { action: 'created' | 'updated' | 'unchanged'; id: string } | null {
+): { action: 'created' | 'updated' | 'unchanged'; id: string; restored?: boolean } | null {
   // 0.10.1: архив несёт полные UTC-инстансы, но старые/внешние .etnx могут
   // содержать «голую дату» или пустое окончание хронологической — приводим
   // их к конвенции записи, иначе импорт нарушил бы инвариант хранилища.
@@ -2613,7 +2527,7 @@ function insertComment(
           ndb.layerId,
         );
       queueTaskReparse(ndb, ownTombstone.id);
-      return { action: 'updated', id: ownTombstone.id };
+      return { action: 'updated', id: ownTombstone.id, restored: true };
     }
     const occupiedPermanent = ndb
       .prepare('SELECT id FROM comments_v WHERE id = ? LIMIT 1')
@@ -2749,7 +2663,7 @@ function insertComment(
         ndb.layerId,
       );
     queueTaskReparse(ndb, c.id);
-    return { action: 'updated', id: c.id };
+    return { action: 'updated', id: c.id, restored: true };
   }
   // Q10: поиск среди хроники той же мысли по периоду и нормализованному
   // заголовку; совпавшая запись дополняется импортируемым текстом в конец.
@@ -3491,6 +3405,7 @@ function prepareAttachmentWriteFields(
   existing: VisibleAttachmentRow | undefined,
   attachDir: string,
   writtenAttachmentFiles: string[],
+  dryRun: boolean,
 ): AttachmentWriteFields {
   let filePath = a.file_path;
   let contentHash: string | null = null;
@@ -3516,10 +3431,12 @@ function prepareAttachmentWriteFields(
       } else {
         const safeRel = (a.file_path ?? 'file').replace(/[^a-zA-Z0-9._-]/g, '_');
         const localPath = path.join(attachDir, `${randomUUID()}-${safeRel}`);
-        // Список — до записи: неудавшаяся запись тоже не должна оставлять
-        // файл (ошибка 2371b07d).
-        writtenAttachmentFiles.push(localPath);
-        writeFileSync(localPath, buf);
+        if (!dryRun) {
+          // Список — до записи: неудавшаяся запись тоже не должна оставлять
+          // файл (ошибка 2371b07d).
+          writtenAttachmentFiles.push(localPath);
+          writeFileSync(localPath, buf);
+        }
         filePath = localPath;
       }
     }
@@ -4423,79 +4340,42 @@ export async function readManifestFromBuffer(
   return manifest;
 }
 
-/** План импорта мыслей с учётом `collision_policy` — для превью `dry_run`. */
-export interface ImportThoughtPlan {
-  thoughts_to_create: number;
-  thoughts_to_reuse: number;
-  thoughts_to_skip: number;
-  /**
-   * `true`, когда политика `fail` и есть конфликты: импорт будет ОТВЕРГНУТ
-   * целиком (ничего не создастся, не переиспользуется и не пропустится).
-   * Отличает отказ `fail` от реального пропуска `skip` (мелкий дефект
-   * превью, 0.8.3).
-   */
-  rejected: boolean;
-  conflicts: ImportConflict[];
+/** Служебный сигнал отката пробного импорта (dry-run) внутри транзакции. */
+class DryRunRollback {
+  constructor(readonly value: { result: ImportResult; plan: ImportPlan }) {}
 }
 
 /**
- * Отражают ли план `overwrite`/`fail`-без-конфликтов обновление существующей
- * мысли, `fail`-с-конфликтами — полный отказ (`rejected: true`, счётчики
- * нулевые), `skip` — пропуск, `rename` — создание новой. Используется
- * `etn.import.dry_run`, чтобы превью совпадало с фактическим поведением
- * `importFromEtnx` (ошибки ebe93450, 0.8.3).
+ * Общая функция плана импорта `.etnx` (требование 6679e3d3, Q16): выполняет
+ * тот же `applyManifest` в режиме dry-run и откатывает транзакцию, поэтому
+ * план, конфликты и предупреждения совпадают с фактом применения.
  */
-export function planImportThoughts(
+export function planImportManifest(
   ndb: NetworkDb,
   manifest: EtnxManifest,
-  policy: ImportCollisionPolicy,
-): ImportThoughtPlan {
-  const conflicts = findImportConflicts(ndb, manifest);
-  const total = manifest.thoughts.length;
-  if (policy === 'fail' && conflicts.length > 0) {
-    // `fail` отвергает весь импорт — превью не должно показывать это как
-    // «пропуск» (`skip`): счётчики нулевые, отказ — в `rejected` + `conflicts`.
-    return {
-      thoughts_to_create: 0,
-      thoughts_to_reuse: 0,
-      thoughts_to_skip: 0,
-      rejected: true,
-      conflicts,
-    };
-  }
-  if (policy === 'skip') {
-    const skipped = computeSkippedThoughtIds(ndb, manifest);
-    return {
-      thoughts_to_create: total - skipped.size,
-      thoughts_to_reuse: 0,
-      thoughts_to_skip: skipped.size,
-      rejected: false,
-      conflicts,
-    };
-  }
-  if (policy === 'rename') {
-    return {
-      thoughts_to_create: total,
-      thoughts_to_reuse: 0,
-      thoughts_to_skip: 0,
-      rejected: false,
-      conflicts,
-    };
-  }
-  // `overwrite` (по умолчанию) и `fail` без конфликтов: существующая мысль
-  // обновляется/переиспользуется, новые создаются.
-  return {
-    thoughts_to_create: total - conflicts.length,
-    thoughts_to_reuse: conflicts.length,
-    thoughts_to_skip: 0,
-    rejected: false,
-    conflicts,
-  };
+  attachments: Map<string, Buffer>,
+  logger: Logger,
+  actorUserId = '',
+): { plan: ImportPlan; conflicts: ImportConflict[]; warnings: ImportWarning[] } {
+  assertEtnxImportInBaseLayer(ndb);
+  const parentThoughtId = getHomeThoughtId(ndb) ?? randomUUID();
+  const { result, plan } = applyManifest(
+    ndb,
+    manifest,
+    attachments,
+    { actorUserId, parentThoughtId },
+    logger,
+    true,
+  );
+  return { plan, conflicts: findImportConflicts(ndb, manifest), warnings: result.warnings };
 }
 
 /**
  * Apply a pre-parsed manifest (no zip reading). Public for tests and for the
  * preview route when it already has the manifest in hand.
+ *
+ * `dryRun: true` — служебный режим общей функции плана: транзакция
+ * откатывается, возвращается `{ result, plan }` (требование 6679e3d3).
  */
 export function applyManifest(
   ndb: NetworkDb,
@@ -4503,7 +4383,23 @@ export function applyManifest(
   attachments: Map<string, Buffer>,
   opts: ImportOptions,
   logger: Logger,
-): ImportResult {
+): ImportResult;
+export function applyManifest(
+  ndb: NetworkDb,
+  manifest: EtnxManifest,
+  attachments: Map<string, Buffer>,
+  opts: ImportOptions,
+  logger: Logger,
+  dryRun: true,
+): { result: ImportResult; plan: ImportPlan };
+export function applyManifest(
+  ndb: NetworkDb,
+  manifest: EtnxManifest,
+  attachments: Map<string, Buffer>,
+  opts: ImportOptions,
+  logger: Logger,
+  dryRun = false,
+): ImportResult | { result: ImportResult; plan: ImportPlan } {
   const now = new Date().toISOString();
   const includeTypes = opts.slices?.include_types ?? true;
   const includeAttachments = opts.slices?.include_attachments ?? true;
@@ -4516,7 +4412,7 @@ export function applyManifest(
    * локально и убирается в `catch`.
    */
   const writtenAttachmentFiles: string[] = [];
-  const applyInsideTransaction = (): ImportResult => {
+  const applyInsideTransaction = (): { result: ImportResult; plan: ImportPlan } => {
     const summary: ImportSummary = {
       thought_types_created: 0,
       thought_types_reused: 0,
@@ -4529,9 +4425,7 @@ export function applyManifest(
       thoughts_reused: 0,
       thoughts_skipped: 0,
       links_created: 0,
-      link_collisions: 0,
       link_duplicates: 0,
-      link_tombstones: 0,
       permanent_comments_updated: 0,
       chronological_comments_added: 0,
       chronological_comments_skipped: 0,
@@ -4546,6 +4440,19 @@ export function applyManifest(
       shelves_updated: 0,
       warnings: [],
       manifest_version: manifest.version,
+    };
+    const plan: ImportPlan = {
+      rejected: false,
+      thoughts: { create: 0, update: 0, reuse: 0, skip: 0, restore: 0 },
+      links: { create: 0, update: 0, reuse: 0, skip: 0, restore: 0 },
+      comments: { create: 0, update: 0, skip: 0, restore: 0 },
+      attachments: { create: 0, skip: 0 },
+      thought_types: { create: 0, reuse: 0 },
+      link_types: { create: 0, reuse: 0 },
+      properties: { create: 0, reuse: 0 },
+      type_properties: { create: 0, reuse: 0 },
+      publications: { create: 0, update: 0, reuse: 0 },
+      shelves: { create: 0, update: 0, reuse: 0 },
     };
     const thoughtIdRemap = new Map<string, string>();
     const typeIdRemap = new Map<string, string>();
@@ -4610,8 +4517,10 @@ export function applyManifest(
         typeIdRemap.set(t.id, outcome.id);
         if (outcome.created) {
           summary.thought_types_created += 1;
+          plan.thought_types.create += 1;
         } else {
           summary.thought_types_reused += 1;
+          plan.thought_types.reuse += 1;
         }
         if (outcome.created || outcome.restored || outcome.id === t.id) {
           placedThoughtTypeIds.add(t.id);
@@ -4649,8 +4558,10 @@ export function applyManifest(
         linkTypeIdRemap.set(t.id, outcome.id);
         if (outcome.created) {
           summary.link_types_created += 1;
+          plan.link_types.create += 1;
         } else {
           summary.link_types_reused += 1;
+          plan.link_types.reuse += 1;
         }
         if (outcome.created || outcome.restored || outcome.id === t.id) {
           placedLinkTypeIds.add(t.id);
@@ -4688,7 +4599,12 @@ export function applyManifest(
           now,
           summary.warnings,
         );
-        if (created) summary.properties_created += 1;
+        if (created) {
+          summary.properties_created += 1;
+          plan.properties.create += 1;
+        } else {
+          plan.properties.reuse += 1;
+        }
       }
 
       // 3a. Парное свойство-связь каждому типу без свойства (ошибка 117a999a).
@@ -4741,7 +4657,12 @@ export function applyManifest(
           resolvedPropertyId,
           summary.warnings,
         );
-        if (created) summary.property_definitions_created += 1;
+        if (created) {
+          summary.property_definitions_created += 1;
+          plan.type_properties.create += 1;
+        } else {
+          plan.type_properties.reuse += 1;
+        }
       }
     } else {
       // Skip types/properties entirely; imported thoughts will get null type_id
@@ -4754,29 +4675,10 @@ export function applyManifest(
     }
 
     // 4. Thoughts (with id/title dedup) -----------------------------------
-    const policy: ImportCollisionPolicy = opts.collisionPolicy ?? 'overwrite';
     const incomingIds = manifest.thoughts.map((t) => t.id);
     const existingById = readExistingThoughtIds(ndb, incomingIds);
     const titleNorms = Array.from(new Set(manifest.thoughts.map((t) => normalizeTitle(t.title))));
     const existingByTitle = readExistingThoughtsByTitle(ndb, titleNorms);
-
-    // `fail` — любая коллизия отвергает импорт целиком; проверяем до записей
-    // (транзакция откатит уже вставленные типы/свойства).
-    if (policy === 'fail') {
-      const conflicts = findImportConflicts(ndb, manifest);
-      if (conflicts.length > 0) {
-        throw new EtnError(
-          'VALIDATION_ERROR',
-          `The import conflicts with existing thoughts of the target network (${conflicts.length}).`,
-          { conflicts },
-        );
-      }
-    }
-
-    // `skip` — конфликтующая мысль и весь её подграф не импортируются
-    // (id не попадает в remap, потомки по рёбрам манифеста — тоже).
-    const skippedIds =
-      policy === 'skip' ? computeSkippedThoughtIds(ndb, manifest) : new Set<string>();
 
     // Q4: данные каскада заголовка — синонимы и структурные родители обеих
     // сторон (неактивные и корзина приёмника участвуют в отборе).
@@ -4806,28 +4708,6 @@ export function applyManifest(
         t.type_id === null ? null : typeIdRemap.get(t.type_id) ?? t.type_id;
       const normTitle = normalizeTitle(t.title);
       const idConflict = existingById.has(t.id);
-      const titleConflict = !idConflict && (existingByTitle.get(normTitle)?.length ?? 0) > 0;
-
-      // `skip` — конфликтующая мысль и её подграф не импортируются.
-      if (policy === 'skip' && skippedIds.has(t.id)) {
-        summary.thoughts_skipped = (summary.thoughts_skipped ?? 0) + 1;
-        continue;
-      }
-      // `rename` — создаём новую мысль с уникальным title, существующую не трогаем.
-      if (policy === 'rename' && (idConflict || titleConflict)) {
-        const renamed = uniqueImportedTitle(ndb, t.title);
-        const r = createThoughtForTitleMatch(
-          ndb,
-          { ...t, title: renamed },
-          resolvedTypeId,
-          opts.actorUserId,
-          now,
-        );
-        thoughtIdRemap.set(t.id, r.id);
-        createdThoughtIds.push(r.id);
-        summary.thoughts_created += 1;
-        continue;
-      }
 
       if (idConflict) {
         const r = insertOrUpdateThought(
@@ -4841,10 +4721,12 @@ export function applyManifest(
         thoughtIdRemap.set(t.id, r.id);
         if (r.action === 'updated') {
           summary.thoughts_updated += 1;
+          plan.thoughts.update += 1;
           markThoughtUpdated(r.id);
           seenArchiveTitleNorms.add(normTitle);
         } else {
           summary.thoughts_reused += 1;
+          plan.thoughts.reuse += 1;
         }
         continue;
       }
@@ -4862,6 +4744,7 @@ export function applyManifest(
       if (restoredFlags !== null) {
         thoughtIdRemap.set(t.id, t.id);
         summary.thoughts_updated += 1;
+        plan.thoughts.restore += 1;
         markThoughtUpdated(t.id);
         summary.warnings.push({
           code: 'id_tombstone_restored',
@@ -4879,98 +4762,92 @@ export function applyManifest(
         continue;
       }
 
-      if (policy === 'overwrite') {
-        // Q4, шаг 5: вторая мысль архива с тем же заголовком не сопоставляется
-        // повторно — создаётся с UUID архива и предупреждением.
-        if (seenArchiveTitleNorms.has(normTitle)) {
-          summary.warnings.push({
-            code: 'duplicate_title_in_archive',
-            entity_type: 'thought',
-            entity_id: t.id,
-          });
-          const r = createImportedThought(ndb, t, resolvedTypeId, opts.actorUserId, now);
-          thoughtIdRemap.set(t.id, r.id);
-          createdThoughtIds.push(r.id);
-          summary.thoughts_created += 1;
-          continue;
-        }
-        seenArchiveTitleNorms.add(normTitle);
-
-        // Q4, шаги 2–4: каскад по заголовку → синонимы → структурные родители.
-        // Мысли архива, уже существующие по id (в том числе созданные
-        // предыдущим прогоном), обрабатываются веткой idConflict и кандидатами
-        // слияния быть не должны — иначе повторный импорт дубля заголовка
-        // архива видит два «существующих» кандидата и создаёт лишнюю мысль.
-        const titleCandidates = (existingByTitle.get(normTitle) ?? []).filter(
-          (row) => !existingById.has(row.id),
-        );
-        if (titleCandidates.length > 0) {
-          let narrowed = titleCandidates;
-          if (narrowed.length > 1) {
-            const archiveSynonyms = archiveSynonymSets.get(t.id) ?? new Set<string>();
-            narrowed = narrowed.filter((row) =>
-              synonymsCompatible(receiverSynonymSets.get(row.id) ?? new Set<string>(), archiveSynonyms),
-            );
-            if (narrowed.length > 1) {
-              const mappedArchiveParents = new Set(
-                Array.from(archiveParents.get(t.id) ?? [], mapArchiveParent),
-              );
-              narrowed = narrowed.filter((row) =>
-                parentsCompatible(
-                  receiverParents.get(row.id) ?? new Set<string>(),
-                  mappedArchiveParents,
-                ),
-              );
-            }
-          }
-          if (narrowed.length === 1) {
-            const target = narrowed[0]!;
-            thoughtIdRemap.set(t.id, target.id);
-            // Q5: при совпадении по заголовку название и тип сохраняются
-            // (preserveIdentity), прочие поля — из архива; флаги приёмника
-            // сохраняются (Q14), расхождение — предупреждение.
-            materializeShadow(ndb, 'thoughts', target.id);
-            pushThoughtFlagWarnings(
-              summary.warnings,
-              target.id,
-              t,
-              target.active,
-              target.marked_for_deletion,
-            );
-            updateThoughtRow(
-              ndb,
-              { ...t, id: target.id },
-              resolvedTypeId,
-              opts.actorUserId,
-              now,
-              false,
-              true,
-            );
-            summary.thoughts_updated += 1;
-            markThoughtUpdated(target.id);
-            continue;
-          }
-          // Несколько кандидатов было, но каскад не оставил одного (0 или >1):
-          // новая мысль с UUID архива и предупреждением (Q4/требование).
-          summary.warnings.push({
-            code: 'title_match_ambiguous',
-            entity_type: 'thought',
-            entity_id: t.id,
-          });
-        }
+      // Q4: единая политика слияния (Q16) — коллизии не отвергают импорт.
+      // Q4, шаг 5: вторая мысль архива с тем же заголовком не сопоставляется
+      // повторно — создаётся с UUID архива и предупреждением.
+      if (seenArchiveTitleNorms.has(normTitle)) {
+        summary.warnings.push({
+          code: 'duplicate_title_in_archive',
+          entity_type: 'thought',
+          entity_id: t.id,
+        });
         const r = createImportedThought(ndb, t, resolvedTypeId, opts.actorUserId, now);
         thoughtIdRemap.set(t.id, r.id);
         createdThoughtIds.push(r.id);
         summary.thoughts_created += 1;
+        plan.thoughts.create += 1;
         continue;
       }
+      seenArchiveTitleNorms.add(normTitle);
 
-      // Не-слиятельные устаревшие политики (fail/rename/skip): новая мысль с
-      // новым id — как раньше; Q4 применяется к единой политике overwrite.
-      const r = createThoughtForTitleMatch(ndb, t, resolvedTypeId, opts.actorUserId, now);
+      // Q4, шаги 2–4: каскад по заголовку → синонимы → структурные родители.
+      // Мысли архива, уже существующие по id (в том числе созданные
+      // предыдущим прогоном), обрабатываются веткой idConflict и кандидатами
+      // слияния быть не должны — иначе повторный импорт дубля заголовка
+      // архива видит два «существующих» кандидата и создаёт лишнюю мысль.
+      const titleCandidates = (existingByTitle.get(normTitle) ?? []).filter(
+        (row) => !existingById.has(row.id),
+      );
+      if (titleCandidates.length > 0) {
+        let narrowed = titleCandidates;
+        if (narrowed.length > 1) {
+          const archiveSynonyms = archiveSynonymSets.get(t.id) ?? new Set<string>();
+          narrowed = narrowed.filter((row) =>
+            synonymsCompatible(receiverSynonymSets.get(row.id) ?? new Set<string>(), archiveSynonyms),
+          );
+          if (narrowed.length > 1) {
+            const mappedArchiveParents = new Set(
+              Array.from(archiveParents.get(t.id) ?? [], mapArchiveParent),
+            );
+            narrowed = narrowed.filter((row) =>
+              parentsCompatible(
+                receiverParents.get(row.id) ?? new Set<string>(),
+                mappedArchiveParents,
+              ),
+            );
+          }
+        }
+        if (narrowed.length === 1) {
+          const target = narrowed[0]!;
+          thoughtIdRemap.set(t.id, target.id);
+          // Q5: при совпадении по заголовку название и тип сохраняются
+          // (preserveIdentity), прочие поля — из архива; флаги приёмника
+          // сохраняются (Q14), расхождение — предупреждение.
+          materializeShadow(ndb, 'thoughts', target.id);
+          pushThoughtFlagWarnings(
+            summary.warnings,
+            target.id,
+            t,
+            target.active,
+            target.marked_for_deletion,
+          );
+          updateThoughtRow(
+            ndb,
+            { ...t, id: target.id },
+            resolvedTypeId,
+            opts.actorUserId,
+            now,
+            false,
+            true,
+          );
+          summary.thoughts_updated += 1;
+          plan.thoughts.update += 1;
+          markThoughtUpdated(target.id);
+          continue;
+        }
+        // Несколько кандидатов было, но каскад не оставил одного (0 или >1):
+        // новая мысль с UUID архива и предупреждением (Q4/требование).
+        summary.warnings.push({
+          code: 'title_match_ambiguous',
+          entity_type: 'thought',
+          entity_id: t.id,
+        });
+      }
+      const r = createImportedThought(ndb, t, resolvedTypeId, opts.actorUserId, now);
       thoughtIdRemap.set(t.id, r.id);
       createdThoughtIds.push(r.id);
       summary.thoughts_created += 1;
+      plan.thoughts.create += 1;
     }
 
     // 4a. HOME сети (задача 1013b281, требование 7de2f3e0) ------------------
@@ -5030,30 +4907,26 @@ export function applyManifest(
     /** Манифестные id рёбер: отличают адрес ребра от прочих адресов
      *  (публикации, узлы вне среза) при проверке owner-полей (9be614c4). */
     const manifestLinkIds = new Set<string>(manifest.links.map((l) => l.id));
-    /** Коллизии id ребра: чужие живые рёбра с тем же id (ошибка 9be614c4). */
-    const linkConflicts: Array<{
-      id: string;
-      expected: { source_id: string; target_id: string; type_id: string | null };
-      actual: { source_id: string; target_id: string; type_id: string | null };
-    }> = [];
-    /** id манифестных рёбер, занятые надгробием (`deleted = 1`, доработка 12в). */
-    const linkTombstones: string[] = [];
-    const legacyFail = opts.collisionPolicy === 'fail';
+    /** id фактических рёбер, совпавших по id/тройке: в конце делим на update/reuse. */
+    const mergedLinkOutcomes: string[] = [];
     for (const l of manifest.links) {
       const sourceId = thoughtIdRemap.get(l.source_id);
       const targetId = thoughtIdRemap.get(l.target_id);
       const typeId =
         l.type_id === null ? null : linkTypeIdRemap.get(l.type_id) ?? l.type_id;
-      if (sourceId === undefined || targetId === undefined) continue;
+      if (sourceId === undefined || targetId === undefined) {
+        plan.links.skip += 1;
+        continue;
+      }
       const expected = { source_id: sourceId, target_id: targetId, type_id: typeId };
       const linkRow: Link = { ...l, ...expected };
-      const outcome = insertLink(ndb, linkRow, opts.actorUserId, now, legacyFail);
+      const outcome = insertLink(ndb, linkRow, opts.actorUserId, now);
       if (outcome.kind === 'created') {
         linkIdRemap.set(l.id, outcome.id);
         markLinkCreated(outcome.id);
         summary.links_created += 1;
+        plan.links.create += 1;
         if (outcome.collision !== undefined) {
-          linkConflicts.push({ id: l.id, expected, actual: outcome.collision.actual });
           summary.warnings.push({
             code: 'link_id_collision',
             entity_type: 'link',
@@ -5069,6 +4942,7 @@ export function applyManifest(
       }
       if (outcome.kind === 'existing') {
         linkIdRemap.set(l.id, outcome.id);
+        mergedLinkOutcomes.push(outcome.id);
         // Q9: active/корзина/оформление приёмника не перезаписываются;
         // расхождение с архивом — машинное предупреждение.
         pushLinkProtectedWarnings(summary.warnings, outcome.id, linkRow, outcome.receiver);
@@ -5078,6 +4952,7 @@ export function applyManifest(
         // Надгробие собственной строки слоя ожило данными архива; владельцу
         // (комментарии, значения) адресуем восстановленное ребро.
         linkIdRemap.set(l.id, outcome.id);
+        plan.links.restore += 1;
         markLinkUpdated(outcome.id);
         summary.warnings.push({
           code: 'id_tombstone_restored',
@@ -5087,69 +4962,31 @@ export function applyManifest(
         logger.warn({ link: outcome.id }, 'import: link restored from layer tombstone');
         continue;
       }
-      if (outcome.kind === 'tombstone') {
-        // Сессия основы и устаревшая политика `collision_policy: fail`:
-        // ребро из надгробия не восстанавливается, отказ ниже (до Q16).
-        linkTombstones.push(l.id);
-        logger.warn(
-          { link: l.id },
-          'import: link id occupied by a tombstone — link-owned data skipped',
-        );
-        continue;
+      // Живая связь с той же тройкой `(source, target, type)` уже есть под
+      // другим id: данные владельца-связи адресуем ей через linkIdRemap
+      // (потеря данных запрещена, Q8/Q9).
+      linkIdRemap.set(l.id, outcome.existingId);
+      mergedLinkOutcomes.push(outcome.existingId);
+      summary.link_duplicates = (summary.link_duplicates ?? 0) + 1;
+      pushLinkProtectedWarnings(summary.warnings, outcome.existingId, linkRow, outcome.receiver);
+      if (outcome.collision !== undefined) {
+        summary.warnings.push({
+          code: 'link_id_collision',
+          entity_type: 'link',
+          entity_id: outcome.existingId,
+          details: { manifest_id: l.id },
+        });
       }
-      if (outcome.kind === 'duplicate') {
-        // Живая связь с той же тройкой `(source, target, type)` уже есть под
-        // другим id: данные владельца-связи адресуем ей через linkIdRemap
-        // (потеря данных запрещена, Q8/Q9).
-        linkIdRemap.set(l.id, outcome.existingId);
-        summary.link_duplicates = (summary.link_duplicates ?? 0) + 1;
-        pushLinkProtectedWarnings(summary.warnings, outcome.existingId, linkRow, outcome.receiver);
-        if (outcome.collision !== undefined) {
-          linkConflicts.push({ id: l.id, expected, actual: outcome.collision.actual });
-          summary.warnings.push({
-            code: 'link_id_collision',
-            entity_type: 'link',
-            entity_id: outcome.existingId,
-            details: { manifest_id: l.id },
-          });
-        }
-        logger.warn(
-          {
-            link: l.id,
-            source: expected.source_id,
-            target: expected.target_id,
-            type: expected.type_id,
-            existing_link: outcome.existingId,
-          },
-          'import: link duplicate triple — link-owned data remapped to existing link',
-        );
-        continue;
-      }
-      linkConflicts.push({ id: l.id, expected, actual: outcome.actual });
       logger.warn(
-        { link: l.id, expected, actual: outcome.actual },
-        'import: link id collision — link-owned data skipped',
+        {
+          link: l.id,
+          source: expected.source_id,
+          target: expected.target_id,
+          type: expected.type_id,
+          existing_link: outcome.existingId,
+        },
+        'import: link duplicate triple — link-owned data remapped to existing link',
       );
-    }
-    if (linkConflicts.length > 0) {
-      if (opts.collisionPolicy === 'fail') {
-        throw new EtnError(
-          'VALIDATION_ERROR',
-          `The import conflicts with existing links of the target network (${linkConflicts.length}).`,
-          { link_conflicts: linkConflicts },
-        );
-      }
-      summary.link_collisions = linkConflicts.length;
-    }
-    if (linkTombstones.length > 0) {
-      if (opts.collisionPolicy === 'fail') {
-        throw new EtnError(
-          'VALIDATION_ERROR',
-          `The import cannot recreate links of the target network: ids are occupied by tombstones (${linkTombstones.length}).`,
-          { link_tombstones: linkTombstones },
-        );
-      }
-      summary.link_tombstones = linkTombstones.length;
     }
 
     // 7. Comments -----------------------------------------------------------
@@ -5234,15 +5071,20 @@ export function applyManifest(
     for (const c of manifest.comments) {
       if (c.kind === 'chronological' && !includeChronology) {
         skippedChrono += 1;
+        plan.comments.skip += 1;
         continue;
       }
-      if (importedCommentIds.has(c.id)) continue;
+      if (importedCommentIds.has(c.id)) {
+        plan.comments.skip += 1;
+        continue;
+      }
       // Хронология с первичным владельцем-связью до решения заказчика не
       // переносится (9be614c4): в спецификации хронология связей упразднена,
       // хотя продукт такие записи ещё создаёт. Экспорт их несёт — импорт
       // пропускает с предупреждением и счётчиком.
       if (c.kind === 'chronological' && c.owner_type === 'link') {
         skippedLinkPrimaryIds.add(c.id);
+        plan.comments.skip += 1;
         summary.warnings.push({
           code: 'chronology_link_target_skipped',
           entity_type: 'comment',
@@ -5261,6 +5103,7 @@ export function applyManifest(
       // Q11: запись, пропущенная целиком, фиксируется в warnings[].
       if (c.kind === 'chronological' && thoughtTarget === undefined) {
         skippedNoThoughtIds.add(c.id);
+        plan.comments.skip += 1;
         const firstSkippedLinkId = skippedLinkManifestIds[0];
         summary.warnings.push({
           code: 'chronology_link_target_skipped',
@@ -5277,7 +5120,10 @@ export function applyManifest(
         continue;
       }
       const primary = thoughtTarget ?? targets[0];
-      if (primary === undefined) continue;
+      if (primary === undefined) {
+        plan.comments.skip += 1;
+        continue;
+      }
       // Q11: цель-связь смешанной записи не пишется; пропуск фиксируется
       // пометкой в начале текста переносимой записи (ID + имя), без
       // отдельного элемента warnings[]; счётчик считает отброшенные цели.
@@ -5302,7 +5148,14 @@ export function applyManifest(
         now,
         summary.warnings,
       );
-      if (inserted === null) continue;
+      if (inserted === null) {
+        plan.comments.skip += 1;
+        continue;
+      }
+      if (inserted.restored === true) plan.comments.restore += 1;
+      else if (inserted.action === 'created') plan.comments.create += 1;
+      else if (inserted.action === 'updated') plan.comments.update += 1;
+      else plan.comments.skip += 1;
       importedCommentIds.add(c.id);
       // Полный набор привязок — в comment_targets, чтобы запись была видна
       // в списке каждого владельца (L20); адрес — фактический id записи.
@@ -5446,6 +5299,7 @@ export function applyManifest(
             );
           if (result.changes > 0) {
             summary.links_created += 1;
+            plan.links.create += 1;
             position += 1;
           }
         }
@@ -5480,8 +5334,13 @@ export function applyManifest(
     for (const p of manifest.publications ?? []) {
       const outcome = upsertPublication(ndb, p, opts.actorUserId, now, summary.warnings);
       publicationIdRemap.set(p.id, outcome.id);
-      if (outcome.action === 'created') summary.publications_created = (summary.publications_created ?? 0) + 1;
-      else summary.publications_updated = (summary.publications_updated ?? 0) + 1;
+      if (outcome.action === 'created') {
+        summary.publications_created = (summary.publications_created ?? 0) + 1;
+        plan.publications.create += 1;
+      } else {
+        summary.publications_updated = (summary.publications_updated ?? 0) + 1;
+        plan.publications.update += 1;
+      }
     }
     /** Элементы порядка, чей узел-ребро не подтверждён картой (9be614c4). */
     const unconfirmedOrder: Array<{
@@ -5532,13 +5391,6 @@ export function applyManifest(
       );
     }
     if (unconfirmedOrder.length > 0) {
-      if (opts.collisionPolicy === 'fail') {
-        throw new EtnError(
-          'VALIDATION_ERROR',
-          `The import cannot confirm links of the publication order (${unconfirmedOrder.length}).`,
-          { publication_order: unconfirmedOrder },
-        );
-      }
       summary.publication_order_skipped = unconfirmedOrder.length;
     }
     for (const row of manifest.publication_exclusions ?? []) {
@@ -5559,8 +5411,13 @@ export function applyManifest(
     for (const row of manifest.shelves ?? []) {
       const outcome = upsertShelf(ndb, row, opts.actorUserId, now, summary.warnings);
       shelfIdRemap.set(row.id, outcome.id);
-      if (outcome.action === 'created') summary.shelves_created = (summary.shelves_created ?? 0) + 1;
-      else summary.shelves_updated = (summary.shelves_updated ?? 0) + 1;
+      if (outcome.action === 'created') {
+        summary.shelves_created = (summary.shelves_created ?? 0) + 1;
+        plan.shelves.create += 1;
+      } else {
+        summary.shelves_updated = (summary.shelves_updated ?? 0) + 1;
+        plan.shelves.update += 1;
+      }
     }
     for (const row of manifest.shelf_items ?? []) {
       // Состав полки имеет смысл, только когда есть и полка, и публикация;
@@ -5601,7 +5458,7 @@ export function applyManifest(
             { field: 'file_path', reason: 'not_server_stored' },
           );
         }
-        mkdirSync(attachDir, { recursive: true });
+        if (!dryRun) mkdirSync(attachDir, { recursive: true });
       }
       const nowMs = Date.parse(now);
       for (const raw of manifest.attachments) {
@@ -5618,6 +5475,7 @@ export function applyManifest(
             details: { link_id: linkIdRemap.get(a.owner_id) ?? a.owner_id },
           });
           summary.attachments_skipped = (summary.attachments_skipped ?? 0) + 1;
+          plan.attachments.skip += 1;
           logger.warn(
             { att: a.id, link: a.owner_id },
             'import: link attachment skipped — attachments on links abolished',
@@ -5632,11 +5490,15 @@ export function applyManifest(
             : a.owner_type === 'thought'
               ? thoughtIdRemap.get(a.owner_id)
               : undefined;
-        if (resolvedOwnerId === undefined) continue;
+        if (resolvedOwnerId === undefined) {
+          plan.attachments.skip += 1;
+          continue;
+        }
         let fileBuf: Buffer | undefined;
         if (a.kind === 'file') {
           fileBuf = a.file_path !== null ? attachments.get(a.file_path) : undefined;
           if (fileBuf === undefined) {
+            plan.attachments.skip += 1;
             summary.warnings.push({
               code: 'attachment_without_binary_skipped',
               entity_type: 'attachment',
@@ -5661,6 +5523,7 @@ export function applyManifest(
               byId,
               attachDir,
               writtenAttachmentFiles,
+              dryRun,
             );
             if (attachmentFieldsDiffer(byId, fields)) {
               updateMergedAttachment(ndb, byId.id, fields, opts.actorUserId, nowMs);
@@ -5673,6 +5536,7 @@ export function applyManifest(
               opts.actorUserId,
             );
             summary.attachments_skipped = (summary.attachments_skipped ?? 0) + 1;
+            plan.attachments.skip += 1;
             continue;
           }
           // Надгробие собственной строки слоя по id — оживает данными архива.
@@ -5690,6 +5554,7 @@ export function applyManifest(
               ownRow,
               attachDir,
               writtenAttachmentFiles,
+              dryRun,
             );
             if (
               restoreOwnAttachmentTombstone(
@@ -5710,6 +5575,7 @@ export function applyManifest(
               markAttachmentUpdated(a.id);
               insertAttachmentOwnership(ndb, a, resolvedOwnerId, opts.actorUserId);
               summary.attachments_imported += 1;
+              plan.attachments.create += 1;
               continue;
             }
           }
@@ -5728,6 +5594,7 @@ export function applyManifest(
               natural,
               attachDir,
               writtenAttachmentFiles,
+              dryRun,
             );
             if (attachmentFieldsDiffer(natural, fields)) {
               updateMergedAttachment(ndb, natural.id, fields, opts.actorUserId, nowMs);
@@ -5740,6 +5607,7 @@ export function applyManifest(
               opts.actorUserId,
             );
             summary.attachments_skipped = (summary.attachments_skipped ?? 0) + 1;
+            plan.attachments.skip += 1;
             continue;
           }
           const fields = prepareAttachmentWriteFields(
@@ -5749,12 +5617,14 @@ export function applyManifest(
             undefined,
             attachDir,
             writtenAttachmentFiles,
+            dryRun,
           );
           insertThoughtAttachmentRow(ndb, a, resolvedOwnerId, fields, opts.actorUserId, nowMs);
           insertAttachmentOwnership(ndb, a, resolvedOwnerId, opts.actorUserId);
           attachmentIdRemap.set(a.id, a.id);
           createdAttachmentIds.push(a.id);
           summary.attachments_imported += 1;
+          plan.attachments.create += 1;
           continue;
         }
 
@@ -5763,6 +5633,7 @@ export function applyManifest(
         if (attachmentRowExists(ndb, a.id)) {
           insertAttachmentOwnership(ndb, a, resolvedOwnerId, opts.actorUserId);
           summary.attachments_skipped = (summary.attachments_skipped ?? 0) + 1;
+          plan.attachments.skip += 1;
           continue;
         }
         if (a.kind === 'file' && a.file_path !== null) {
@@ -5775,8 +5646,10 @@ export function applyManifest(
           const localPath = path.join(attachDir, `${randomUUID()}-${safeRel}`);
           // Список — до записи: неудавшаяся запись тоже не должна оставлять
           // файл (ошибка 2371b07d).
-          writtenAttachmentFiles.push(localPath);
-          writeFileSync(localPath, buf);
+          if (!dryRun) {
+            writtenAttachmentFiles.push(localPath);
+            writeFileSync(localPath, buf);
+          }
           insertAttachment(
             ndb,
             { ...a, owner_id: resolvedOwnerId, file_path: localPath },
@@ -5795,6 +5668,7 @@ export function applyManifest(
         }
         insertAttachmentOwnership(ndb, a, resolvedOwnerId, opts.actorUserId);
         summary.attachments_imported += 1;
+        plan.attachments.create += 1;
       }
 
       // Вложения, слияние по имени/адресу которых переназначило фактический
@@ -5860,6 +5734,7 @@ export function applyManifest(
           if (inserted.changes > 0) {
             markLinkCreated(linkId);
             summary.links_created += 1;
+            plan.links.create += 1;
           }
         } catch (err) {
           rethrowImportConflict(
@@ -5872,8 +5747,13 @@ export function applyManifest(
       }
     }
 
-    logger.info({ ...summary }, 'etnx import finished');
-    return {
+    // Рёбра, совпавшие с приёмником и получившие данные владельца-связи
+    // (комментарии/значения), — update; без изменений — reuse.
+    for (const id of mergedLinkOutcomes) {
+      if (updatedLinkIds.includes(id)) plan.links.update += 1;
+      else plan.links.reuse += 1;
+    }
+    const result: ImportResult = {
       ...summary,
       thoughtIdRemap,
       createdThoughtIds,
@@ -5884,14 +5764,18 @@ export function applyManifest(
       createdAttachmentIds,
       updatedAttachmentIds,
     };
+    if (!dryRun) logger.info({ ...summary }, 'etnx import finished');
+    if (dryRun) throw new DryRunRollback({ result, plan });
+    return { result, plan };
   };
   // Родитель проверяется ДО транзакции и один для всех каналов (ошибка
   // ab854c72): отсутствующий `parent_thought_id` — `NOT_FOUND`, ни одна
   // строка импорта не записана, висячее ребро не создаётся (REST-маршрут
   // раньше проверял родителя сам, MCP `import.subgraph` — нет).
-  getThoughtOrThrow(ndb, opts.parentThoughtId);
+  if (!dryRun) getThoughtOrThrow(ndb, opts.parentThoughtId);
   try {
-    return ndb.transaction(applyInsideTransaction);
+    const outcome = ndb.transaction(applyInsideTransaction);
+    return dryRun ? outcome : outcome.result;
   } catch (err) {
     // Транзакция откатилась — убираем файлы вложений, которые успела
     // записать эта попытка: откат SQLite файловые эффекты не видит, а
@@ -5899,6 +5783,8 @@ export function applyManifest(
     // `runWriteCore`, и стек откатов попытки не создан (ошибка 2371b07d).
     // Успешный импорт возвращается выше, его файлы остаются на диске.
     discardWrittenAttachmentFiles(writtenAttachmentFiles);
+    discardTaskProjectionQueue(ndb);
+    if (err instanceof DryRunRollback) return dryRun ? err.value : err.value.result;
     throw err;
   }
 }
@@ -5921,9 +5807,11 @@ export async function previewFromEtnx(
   ndb: NetworkDb,
   zipBuffer: Buffer,
   logger: Logger,
+  actorUserId = '',
 ): Promise<ImportPreview> {
   assertEtnxImportInBaseLayer(ndb);
-  const { manifest } = await readArchive(zipBuffer, logger);
+  const { manifest, attachments } = await readArchive(zipBuffer, logger);
+  const planned = planImportManifest(ndb, manifest, attachments, logger, actorUserId);
   return {
     manifest_version: manifest.version,
     source_network_name: manifest.source.network_name,
@@ -5938,5 +5826,8 @@ export async function previewFromEtnx(
       comments: manifest.comments.length,
       attachments: manifest.attachments.length,
     },
+    plan: planned.plan,
+    conflicts: planned.conflicts,
+    warnings: planned.warnings,
   };
 }

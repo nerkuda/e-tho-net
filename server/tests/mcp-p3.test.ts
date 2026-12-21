@@ -143,14 +143,6 @@ function activityRows(ndb: ReturnType<typeof openNetworkDb>): ActivityDbRow[] {
     .all() as ActivityDbRow[];
 }
 
-/** Блок `Details:` из текста MCP-ошибки. */
-function errorDetails(text: string): Record<string, unknown> {
-  const marker = 'Details: ';
-  const index = text.indexOf(marker);
-  assert.ok(index >= 0, `в ошибке нет блока Details: ${text}`);
-  return JSON.parse(text.slice(index + marker.length)) as Record<string, unknown>;
-}
-
 // ===========================================================================
 // Тесты
 // ===========================================================================
@@ -886,13 +878,36 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
         imported: {
           thoughts_created: number;
           links_created: number;
-          link_collisions?: number;
           link_duplicates?: number;
-          link_tombstones?: number;
           publication_order_skipped?: number;
           chronological_comments_skipped?: number;
+          properties_created?: number;
+          property_definitions_created?: number;
+          publications_created?: number;
+          publications_updated?: number;
+          shelves_created?: number;
+          shelves_updated?: number;
+          manifest_version?: string;
+          warnings?: unknown[];
         };
+        conflicts?: unknown[];
+        layer?: { id: string; title: string };
+        manifest_version?: string;
+        request_id?: string;
+        ok?: unknown;
+        warnings?: unknown;
       }>(importRes);
+      // Верхний уровень ответа (требование 6679e3d3): imported, conflicts,
+      // manifest_version, layer, request_id — без ok и без дубля warnings.
+      assert.deepEqual(
+        Object.keys(importData).sort(),
+        ['conflicts', 'imported', 'layer', 'manifest_version', 'request_id'],
+      );
+      assert.equal(importData.ok, undefined, 'поля ok у import.subgraph нет');
+      assert.equal(importData.warnings, undefined, 'warnings на верхнем уровне не дублируется');
+      assert.deepEqual(importData.conflicts, []);
+      assert.equal(typeof importData.layer?.id, 'string');
+      assert.equal(importData.manifest_version, importData.imported.manifest_version);
       assert.equal(importData.imported.thoughts_created, beforeThoughts);
       // Внутренние связи архива + одна корневая связь HOME → корень подграфа
       // (ошибка e1082889: раньше корень оставался без привязки к родителю,
@@ -900,9 +915,7 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
       assert.equal(importData.imported.links_created, beforeLinks + 1);
       // Счётчики пропуска — числовой сигнал агенту через MCP (12г ошибки
       // 9be614c4): REST отдаёт ImportSummary целиком, MCP обязан не отставать.
-      assert.equal(importData.imported.link_collisions, 0, 'link_collisions в MCP-ответе');
       assert.equal(importData.imported.link_duplicates, 0, 'link_duplicates в MCP-ответе');
-      assert.equal(importData.imported.link_tombstones, 0, 'link_tombstones в MCP-ответе');
       assert.equal(
         importData.imported.publication_order_skipped,
         0,
@@ -914,6 +927,15 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
         0,
         'chronological_comments_skipped в MCP-ответе',
       );
+      // Полный паритет ImportSummary: поля, которых не хватало MCP до задачи D.
+      assert.equal(importData.imported.properties_created, 0);
+      assert.equal(importData.imported.property_definitions_created, 0);
+      assert.equal(importData.imported.publications_created, 0);
+      assert.equal(importData.imported.publications_updated, 0);
+      assert.equal(importData.imported.shelves_created, 0);
+      assert.equal(typeof importData.imported.shelves_updated, 'number');
+      assert.ok(Array.isArray(importData.imported.warnings), 'warnings — массив в imported');
+      assert.equal(typeof importData.imported.manifest_version, 'string');
     } finally {
       await w.closeAll();
     }
@@ -951,14 +973,45 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
       assert.equal(dryRes.isError, undefined, toolText(dryRes));
       const dryData = toolJson<{
         ok: boolean;
+        manifest_version: string;
+        source_network_name: string;
         plan: {
-          thoughts_to_create: number;
-          links_to_create: number;
+          rejected: boolean;
+          thoughts: { create: number; update: number; reuse: number; skip: number; restore: number };
+          links: { create: number; update: number; reuse: number; skip: number; restore: number };
+          comments: { create: number; update: number; skip: number; restore: number };
+          attachments: { create: number; skip: number };
+          thought_types: { create: number; reuse: number };
+          link_types: { create: number; reuse: number };
+          properties: { create: number; reuse: number };
+          type_properties: { create: number; reuse: number };
+          publications: { create: number; update: number; reuse: number };
+          shelves: { create: number; update: number; reuse: number };
         };
+        conflicts: unknown[];
+        warnings: unknown[];
       }>(dryRes);
+      // Верхний уровень dry_run (требование 6679e3d3): ok: true,
+      // manifest_version, source_network_name, plan, conflicts, warnings.
+      assert.deepEqual(
+        Object.keys(dryData).sort(),
+        [
+          'conflicts',
+          'manifest_version',
+          'ok',
+          'plan',
+          'source_network_name',
+          'warnings',
+        ],
+      );
       assert.equal(dryData.ok, true);
-      assert.ok(dryData.plan.thoughts_to_create >= 2);
-      assert.ok(dryData.plan.links_to_create >= 1);
+      assert.equal(dryData.plan.rejected, false);
+      assert.ok(dryData.plan.thoughts.create >= 2);
+      assert.ok(dryData.plan.links.create >= 1);
+      assert.ok(dryData.plan.comments.create >= 1);
+      assert.ok(Array.isArray(dryData.conflicts), 'conflicts — массив');
+      assert.ok(Array.isArray(dryData.warnings), 'warnings — массив');
+      assert.equal(dryData.source_network_name, 'Test Net');
 
       // dst не изменился.
       assert.equal(countThoughts(w.dst), beforeDstThoughts);
@@ -968,7 +1021,7 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
     }
   });
 
-  it('коллизии превью и ошибки импорта — одна форма записи (0.17.2, аудит)', async () => {
+  it('коллизия по title: dry_run показывает запись conflicts, subgraph применяет единую политику (Q16)', async () => {
     const w = await buildPair();
     try {
       // Архив с деревом; в приёмнике уже есть мысль с тем же title, но другим
@@ -990,44 +1043,46 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
       const dry = await callOp(w.handle.client, 'import.dry_run', {
         network_id: w.dst.networkId,
         source,
-        collision_policy: 'fail',
       });
       assert.equal(dry.isError, undefined, toolText(dry));
-      const dryConflicts = toolJson<{
+      const dryData = toolJson<{
+        ok: boolean;
         conflicts: Array<Record<string, unknown>>;
-      }>(dry).conflicts;
+        plan: { thoughts: { create: number; update: number } };
+        warnings: unknown[];
+      }>(dry);
+      const dryConflicts = dryData.conflicts;
       const recordKeys = ['existing_id', 'id', 'kind', 'reason', 'title'];
       assert.equal(dryConflicts.length, 1, 'одна коллизия по title');
       assert.deepEqual(Object.keys(dryConflicts[0]!).sort(), recordKeys, 'превью: полный набор полей');
       assert.equal(dryConflicts[0]!.kind, 'duplicate_title');
       assert.equal(dryConflicts[0]!.existing_id, existing.id);
       assert.equal(typeof dryConflicts[0]!.reason, 'string');
+      assert.equal(dryData.plan.thoughts.update, 1, 'дубль заголовка обновляет существующую мысль');
+      assert.equal(dryData.plan.thoughts.create, 1, 'уникальный потомок создаётся');
+      assert.ok(Array.isArray(dryData.warnings), 'warnings в dry_run — массив');
 
-      const failed = await callOp(
+      // Q16: collision_policy снят — единая политика слияния, конфликт не отвергает импорт.
+      const applied = await callOp(
         w.handle.client,
         'import.subgraph',
-        {
-          network_id: w.dst.networkId,
-          source,
-          collision_policy: 'fail',
-        },
+        { network_id: w.dst.networkId, source },
         true,
       );
-      assert.equal(failed.isError, true, 'fail отвергает импорт целиком');
-      const details = errorDetails(toolText(failed));
-      const failConflicts = details.conflicts as Array<Record<string, unknown>>;
-      assert.ok(Array.isArray(failConflicts), 'details.conflicts — массив');
-      assert.deepEqual(
-        failConflicts,
-        dryConflicts,
-        'ошибка импорта и превью отдают одну форму записи о коллизии',
-      );
+      assert.equal(applied.isError, undefined, toolText(applied));
+      const appliedData = toolJson<{
+        conflicts: unknown[];
+        imported: { thoughts_created: number; thoughts_updated: number };
+      }>(applied);
+      assert.deepEqual(appliedData.conflicts, [], 'применение отдаёт пустой conflicts');
+      assert.equal(appliedData.imported.thoughts_updated, 1, 'существующая мысль обновлена');
+      assert.equal(appliedData.imported.thoughts_created, 1, 'новая мысль создана');
     } finally {
       await w.closeAll();
     }
   });
 
-  it('коллизии по id: та же форма записи, existing_id === id, отдельный reason (0.17.2, аудит)', async () => {
+  it('коллизия по id: dry_run отдаёт duplicate_id с existing_id === id, subgraph идемпотентен (Q16)', async () => {
     const w = await buildPair();
     try {
       const tree = makeTree(w.src, ['Ид-конфликт-1', 'Ид-конфликт-2']);
@@ -1047,12 +1102,13 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
       const dry = await callOp(w.handle.client, 'import.dry_run', {
         network_id: w.src.networkId,
         source,
-        collision_policy: 'fail',
       });
       assert.equal(dry.isError, undefined, toolText(dry));
-      const dryConflicts = toolJson<{
+      const dryData = toolJson<{
         conflicts: Array<Record<string, unknown>>;
-      }>(dry).conflicts;
+        plan: { thoughts: { create: number; update: number }; links: { reuse: number } };
+      }>(dry);
+      const dryConflicts = dryData.conflicts;
       const recordKeys = ['existing_id', 'id', 'kind', 'reason', 'title'];
       assert.equal(dryConflicts.length, 2, 'обе мысли архива коллидируют по id');
       const byId = new Map(dryConflicts.map((conflict) => [String(conflict.id), conflict]));
@@ -1069,27 +1125,28 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
           'reason коллизии по id отличается от title-версии',
         );
       }
+      assert.equal(dryData.plan.thoughts.update, 2, 'коллизия по id — обновление существующих');
+      assert.equal(dryData.plan.thoughts.create, 0, 'новых мыслей нет');
+      assert.equal(dryData.plan.links.reuse, 1, 'ребро совпадает по id и тройке');
 
-      // Ошибка `import.subgraph` — та же форма, что превью (один парсер).
+      // Q16: применение вместо отказа — идемпотентное обновление.
       const before = countThoughts(w.src);
-      const failed = await callOp(
+      const applied = await callOp(
         w.handle.client,
         'import.subgraph',
-        {
-          network_id: w.src.networkId,
-          source,
-          collision_policy: 'fail',
-        },
+        { network_id: w.src.networkId, source },
         true,
       );
-      assert.equal(failed.isError, true, 'fail отвергает импорт целиком');
-      const details = errorDetails(toolText(failed));
-      assert.deepEqual(
-        details.conflicts,
-        dryConflicts,
-        'ошибка импорта и превью отдают одну форму записи о коллизии по id',
-      );
-      assert.equal(countThoughts(w.src), before, 'импорт отвергнут целиком');
+      assert.equal(applied.isError, undefined, toolText(applied));
+      const appliedData = toolJson<{
+        conflicts: unknown[];
+        imported: { thoughts_updated: number; thoughts_created: number; links_created: number };
+      }>(applied);
+      assert.deepEqual(appliedData.conflicts, []);
+      assert.equal(appliedData.imported.thoughts_updated, 2);
+      assert.equal(appliedData.imported.thoughts_created, 0);
+      assert.equal(appliedData.imported.links_created, 0);
+      assert.equal(countThoughts(w.src), before, 'сеть не размножила мысли');
     } finally {
       await w.closeAll();
     }

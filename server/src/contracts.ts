@@ -2541,7 +2541,6 @@ export const ImportDryRun = defineContract(
   z.object({
     network_id: NetworkId,
     source: ImportSourceSchema,
-    collision_policy: z.enum(['fail', 'rename', 'skip', 'overwrite']).optional(),
   }),
   {},
 );
@@ -2551,7 +2550,6 @@ export const ImportSubgraph = defineContract(
   z.object({
     network_id: NetworkId,
     source: ImportSourceSchema,
-    collision_policy: z.enum(['fail', 'rename', 'skip', 'overwrite']).optional(),
     confirm: z.literal(true),
     parent_thought_id: ThoughtId.optional(),
   }),

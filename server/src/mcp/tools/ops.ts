@@ -2162,13 +2162,14 @@ const HANDLERS: Record<string, OpHandler> = {
         dataDir: rt.deps.dataDir,
         allowExternalPaths: rt.deps.allowExternalImportPaths === true,
       });
-      const plan = await planImportFromBuffer(ndb, buf, a.collision_policy, rt.deps.logger);
+      const plan = await planImportFromBuffer(ndb, buf, rt.deps.logger);
       return {
         ok: true as const,
         manifest_version: plan.manifest_version,
         source_network_name: plan.source_network_name,
         plan: plan.plan,
         conflicts: plan.conflicts,
+        warnings: plan.warnings,
       };
     });
   },
@@ -2199,7 +2200,6 @@ const HANDLERS: Record<string, OpHandler> = {
         buf,
         { actorUserId: rt.deps.auth.userId, parentThoughtId: parentId },
         rt.deps.logger,
-        a.collision_policy,
       );
       runWrite(ndb, mcpWriteFx(rt, a.network_id, extra.requestId), () => {
         const events: AnyWriteEvent[] = [];
@@ -2287,41 +2287,34 @@ const HANDLERS: Record<string, OpHandler> = {
         };
       });
       const layer = resolveRuntimeLayer(rt, a.network_id);
+      // `imported` поимённо повторяет полный `ImportSummary` (требование
+      // 6679e3d3) плюс документированные расширения задачи C (id обновлённых
+      // мыслей/рёбер/вложений, 969f0955). Служебные id-массивы `ImportResult`
+      // в `ImportSummary` не входят — снимаем их перед spread.
+      const {
+        thoughtIdRemap: _thoughtIdRemap,
+        createdThoughtIds: _createdThoughtIds,
+        createdLinkIds: _createdLinkIds,
+        updatedThoughtIds,
+        updatedLinkIds,
+        updatedCommentIds: _updatedCommentIds,
+        createdAttachmentIds,
+        updatedAttachmentIds,
+        ...summary
+      } = result;
+      void _thoughtIdRemap;
+      void _createdThoughtIds;
+      void _createdLinkIds;
+      void _updatedCommentIds;
+      const imported = {
+        ...summary,
+        updated_thought_ids: [...updatedThoughtIds],
+        updated_link_ids: [...updatedLinkIds],
+        created_attachment_ids: [...createdAttachmentIds],
+        updated_attachment_ids: [...updatedAttachmentIds],
+      };
       return {
-        imported: {
-          thoughts_created: result.thoughts_created,
-          thoughts_updated: result.thoughts_updated,
-          thoughts_reused: result.thoughts_reused,
-          thoughts_skipped: result.thoughts_skipped ?? 0,
-          updated_thought_ids: [...result.updatedThoughtIds],
-          updated_link_ids: [...result.updatedLinkIds],
-          created_attachment_ids: [...result.createdAttachmentIds],
-          updated_attachment_ids: [...result.updatedAttachmentIds],
-          links_created: result.links_created,
-          // Счётчики пропуска — числовой сигнал агенту (12г ошибки 9be614c4):
-          // REST отдаёт ImportSummary целиком, MCP-ответ обязан не отставать,
-          // иначе предупреждение остаётся только в журнале сервера.
-          link_collisions: result.link_collisions ?? 0,
-          link_duplicates: result.link_duplicates ?? 0,
-          link_tombstones: result.link_tombstones ?? 0,
-          publication_order_skipped: result.publication_order_skipped ?? 0,
-          permanent_comments_updated: result.permanent_comments_updated,
-          chronological_comments_added: result.chronological_comments_added,
-          // Пропуск хронологии без мысли-владельца (12г ошибки 07f44e0b):
-          // норма f009d46e запрещает строки хронологии с владельцем-связью.
-          chronological_comments_skipped: result.chronological_comments_skipped ?? 0,
-          // Пропуск целей-связей хронологии (ошибка 80cb9639): смешанная
-          // запись переносится мыслями, привязки к связям отбрасываются —
-          // счётчик обязан дойти до агента так же, как в REST ImportSummary.
-          chronological_link_targets_skipped: result.chronological_link_targets_skipped ?? 0,
-          property_values_set: result.property_values_set,
-          attachments_imported: result.attachments_imported,
-          attachments_skipped: result.attachments_skipped ?? 0,
-          thought_types_created: result.thought_types_created,
-          thought_types_reused: result.thought_types_reused,
-          link_types_created: result.link_types_created,
-          link_types_reused: result.link_types_reused,
-        },
+        imported,
         conflicts: [],
         manifest_version: result.manifest_version,
         layer: { id: layer.id, title: layer.title },
