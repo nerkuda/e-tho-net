@@ -3272,8 +3272,6 @@ export const en = {
   'contextMenu.exportSaved': 'Export saved: %1',
   'contextMenu.exportNotSucceeded': 'Export failed: %1',
   'contextMenu.importNotSucceeded': 'Import failed: %1',
-  'contextMenu.importCreatedObnovlenoNovyhLinksAttachments':
-    'Import %1: created %2, updated %3, new links %4, attachments %5.',
   'contextMenu.editProperties': 'Edit properties',
   'contextMenu.editActive': 'Change active status',
   'contextMenu.invert': 'Invert',
@@ -3700,12 +3698,71 @@ export const en = {
   'importExport.label.importirovatHronologicheskieKommentarii': 'Import chronological comments',
   'importExport.label.fileArchive': 'Archive file',
   'importExport.chtoImportirovat': 'What to import',
-  'importExport.thoughtSovpadayuschimIdWillObnovlenySovpadeniyu':
-    'Thoughts with a matching id will be updated; matching by title will be reused (synonyms merged). Everything else will be created anew.',
+  'importExport.hintMergePolicy':
+    'Import merges data with existing thoughts: by id, then by title, synonyms and structural parents; if several matches are found, a new thought is created. Divergences and skipped items are reported as warnings. Once started, the import cannot be cancelled; on error, changes are rolled back.',
   'importExport.title.importEtnx': 'Import from .etnx',
   'importExport.label.importirovat': 'Import',
   'import.layerUnsupported':
     'Import is not available in layer “%1”. Switch to the base layer and try again.',
+
+  /**
+   * Import progress and result (task 423a4288, Q17/Q11 of tech design
+   * 6d4161de-1751-4a9a-992d-4042c55c07e1). Warning texts are built from the
+   * machine `code` and `details` of `ImportSummary.warnings`; the code itself
+   * is never shown to the user.
+   */
+  'import.targetLayer': 'Target layer: %1.',
+  'import.progress.title': 'Import .etnx',
+  'import.progress.file': 'File: %1',
+  'import.progress.running': 'Import in progress…',
+  'import.progress.done': 'Import completed.',
+  'import.progress.failed': 'Import failed.',
+  'import.progress.warningsTitle': 'Warnings: %1',
+  'import.progress.noWarnings': 'No warnings.',
+  'import.progress.barLabel': 'Import progress',
+  'import.result.head': 'Import %1 completed; target layer — “%2”.',
+  'import.result.counters':
+    'Thoughts created: %1, updated: %2, reused: %3; links created: %4; attachments imported: %5; chronology entries added: %6; comments updated: %7.',
+  'import.result.extra':
+    'Thought types created: %1, link types: %2, properties: %3, bindings: %4, publications: %5, shelves: %6.',
+  'import.result.skipped':
+    'Skipped: thoughts %1, duplicate links %2, chronology entries %3, chronology link targets %4, attachments %5, publication order items %6. See note texts and warnings for details.',
+  'import.result.warnings': 'Warnings: %1.',
+  'import.result.moreWarnings': '… and %1 more',
+  'import.warning.propertyValueConflict':
+    'Property value was not overwritten: in the network “%1”, in the archive “%2”.',
+  'import.warning.activeConflict':
+    'Active status was not changed: in the network “%1”, in the archive “%2”.',
+  'import.warning.markedConflict':
+    'Trash mark was not changed: in the network “%1”, in the archive “%2”.',
+  'import.warning.typeNameMismatch':
+    'Type matched by name: its local attributes were not overwritten and differ from the archive (in the network “%1”, in the archive “%2”).',
+  'import.warning.propertyNameMismatch':
+    'Property matched by name: its local attributes were not overwritten and differ from the archive (in the network “%1”, in the archive “%2”).',
+  'import.warning.bindingNameMismatch':
+    'Type-property binding matched by name: its local attributes were not overwritten and differ from the archive (in the network “%1”, in the archive “%2”).',
+  'import.warning.chronologyLinkTargetSkipped':
+    'Chronology entry skipped: its owner is link %1.',
+  'import.warning.chronologyNoThoughtTarget':
+    'Chronology entry skipped: it has no target thought.',
+  'import.warning.linkIdCollision':
+    'Archive link (%1) was created with a new ID: its ID is already taken by another link.',
+  'import.warning.titleMatchAmbiguous':
+    'Several thoughts matched by title — a new thought was created.',
+  'import.warning.duplicateTitleInArchive':
+    'Several thoughts in the archive share the same title — the second was created as a new thought.',
+  'import.warning.typePropertyOverridesSkipped':
+    'Type property overrides from the archive were not imported.',
+  'import.warning.attachmentWithoutBinarySkipped':
+    'Attachment skipped: its file is missing from the archive.',
+  'import.warning.linkAttachmentSkipped':
+    'Attachment on link %1 skipped: link attachments are not imported.',
+  'import.warning.homeThoughtSkipped':
+    'The archive home thought was not applied: the network HOME does not change.',
+  'import.warning.commentTargetsLimitExceeded':
+    'Chronology entry was imported in full although it has %1 target thoughts (limit %2).',
+  'import.warning.idTombstoneRestored': 'Entity restored from the layer trash.',
+  'import.warning.unknown': 'Import warning: %1.',
 
   // -- cloud -------------------------------------------------------------
   'cloud.hasPostoyannyyKommentariy': 'Has a permanent comment',

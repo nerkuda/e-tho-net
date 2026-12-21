@@ -2508,13 +2508,13 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
         // Серверный `EtnError` (в т.ч. `VALIDATION_ERROR` с
         // `details.code = import_layer_unsupported`) пробрасывается целым:
         // рендерер восстанавливает `EtnError` из конверта и локализует `errText`.
-        const summary = await rest.importEtnx(
+        const { summary, layer } = await rest.importEtnx(
           networkId,
           parentThoughtId,
           buf.toString('base64'),
           slices,
         );
-        return { status: 'ok', filename, summary };
+        return { status: 'ok', filename, summary, layer };
       },
     ),
   );

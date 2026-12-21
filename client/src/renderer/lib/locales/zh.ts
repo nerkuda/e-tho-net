@@ -1959,8 +1959,6 @@ export const zh = {
   'contextMenu.exportSaved': '导出已保存：%1',
   'contextMenu.exportNotSucceeded': '导出失败：%1',
   'contextMenu.importNotSucceeded': '导入失败：%1',
-  'contextMenu.importCreatedObnovlenoNovyhLinksAttachments':
-    '导入 %1：已创建 %2，已更新 %3，新链接 %4，附件 %5。',
   'contextMenu.editProperties': '编辑属性',
   'contextMenu.editActive': '更改有效性',
   'contextMenu.invert': '反转',
@@ -2321,11 +2319,57 @@ export const zh = {
   'importExport.label.importirovatHronologicheskieKommentarii': '导入时间线评论',
   'importExport.label.fileArchive': '归档文件',
   'importExport.chtoImportirovat': '导入内容',
-  'importExport.thoughtSovpadayuschimIdWillObnovlenySovpadeniyu':
-    'id 相同的想法将被更新；名称相同的将被复用（同义词合并）。其余内容将重新创建。',
+  'importExport.hintMergePolicy':
+    '导入会将数据与已有想法合并：先按 id，再按名称、同义词和结构父级；若有多个匹配，则创建新想法。差异与跳过项会显示为警告。启动后无法取消导入；出错时更改会回滚。',
   'importExport.title.importEtnx': '从 .etnx 导入',
   'importExport.label.importirovat': '导入',
   'import.layerUnsupported': '无法在层「%1」中导入。请切换到基础层后重试。',
+  /**
+   * 导入进度与结果（任务 423a4288，技术设计 6d4161de-1751-4a9a-992d-4042c55c07e1
+   * 的 Q17/Q11）。警告文本按 `ImportSummary.warnings` 的机器 `code` 与
+   * `details` 组装；不向用户显示机器代码。
+   */
+  'import.targetLayer': '目标层：%1。',
+  'import.progress.title': '导入 .etnx',
+  'import.progress.file': '文件：%1',
+  'import.progress.running': '正在导入…',
+  'import.progress.done': '导入完成。',
+  'import.progress.failed': '导入失败。',
+  'import.progress.warningsTitle': '警告：%1',
+  'import.progress.noWarnings': '没有警告。',
+  'import.progress.barLabel': '导入进度',
+  'import.result.head': '导入 %1 已完成；目标层为「%2」。',
+  'import.result.counters':
+    '想法：创建 %1，更新 %2，复用 %3；链接：创建 %4；附件：导入 %5；时间线记录：新增 %6；评论：更新 %7。',
+  'import.result.extra':
+    '想法类型：创建 %1，链接类型：%2，属性：%3，绑定：%4，发布：%5，书架：%6。',
+  'import.result.skipped':
+    '跳过：想法 %1，重复链接 %2，时间线记录 %3，时间线链接目标 %4，附件 %5，发布顺序项 %6。详情见注释文本和警告。',
+  'import.result.warnings': '警告：%1。',
+  'import.result.moreWarnings': '…另有 %1 条',
+  'import.warning.propertyValueConflict': '属性值未覆盖：网络为「%1」，归档为「%2」。',
+  'import.warning.activeConflict': '有效性未更改：网络为「%1」，归档为「%2」。',
+  'import.warning.markedConflict': '回收站标记未更改：网络为「%1」，归档为「%2」。',
+  'import.warning.typeNameMismatch':
+    '类型按名称匹配：本地属性未覆盖，与归档不一致（网络为「%1」，归档为「%2」）。',
+  'import.warning.propertyNameMismatch':
+    '属性按名称匹配：本地属性未覆盖，与归档不一致（网络为「%1」，归档为「%2」）。',
+  'import.warning.bindingNameMismatch':
+    '类型属性绑定按名称匹配：本地属性未覆盖，与归档不一致（网络为「%1」，归档为「%2」）。',
+  'import.warning.chronologyLinkTargetSkipped': '跳过时间线记录：其所属为链接 %1。',
+  'import.warning.chronologyNoThoughtTarget': '跳过时间线记录：缺少目标想法。',
+  'import.warning.linkIdCollision': '归档链接（%1）已使用新 ID 创建：其 ID 已被另一链接占用。',
+  'import.warning.titleMatchAmbiguous': '按名称找到多个想法——已创建新想法。',
+  'import.warning.duplicateTitleInArchive':
+    '归档中有多个同名想法——第二个已作为新想法创建。',
+  'import.warning.typePropertyOverridesSkipped': '归档中的类型属性覆盖未导入。',
+  'import.warning.attachmentWithoutBinarySkipped': '跳过附件：归档中缺少其文件。',
+  'import.warning.linkAttachmentSkipped': '跳过链接 %1 的附件：链接附件不导入。',
+  'import.warning.homeThoughtSkipped': '归档的主页想法未应用：网络的主页不改变。',
+  'import.warning.commentTargetsLimitExceeded':
+    '时间线记录已完整导入，尽管目标想法有 %1 个（上限 %2）。',
+  'import.warning.idTombstoneRestored': '实体已从层回收站恢复。',
+  'import.warning.unknown': '导入警告：%1。',
   'cloud.hasPostoyannyyKommentariy': '有永久评论',
   'cloud.postoyannogoKommentariyaNo': '没有永久评论',
   'cloud.hronologicheskihKommentariev': '时间线评论：%1',

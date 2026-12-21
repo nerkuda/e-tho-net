@@ -123,6 +123,7 @@ ADR «Основа lib/ui: готовые Web Components за фасадами»
 | `segmented.ts` / `segmented.css` | `segmentedControl` | Сегментный переключатель (взаимоисключающие кнопки) | задача `f351b894` |
 | `toggle.ts` / `toggle.css` | `toggleButton` | Тумблер — кнопка с состоянием «нажато» | требование `e64083b5` |
 | `slider.ts` / `slider.css` | `SLIDER_CLASS`, `uiSlider`, типы `SliderOptions`/`SliderHandle` | **Диапазонный ползунок** — единый фасад числового регулятора: владелец задаёт границы, шаг, начальное значение, доступное имя и обработчики `onInput` (поток) и `onChange` (завершение); разметка, ARIA и показ текущего значения (подсказка и `aria-valuetext`) живут здесь, экран не собирает `<input type="range">` вручную (сторож `guard-ui-slider`). Реализация — нативный `<input type="range">` под классом `.ui-slider` (вендорского ползунка нет), вид — `slider.css` по токенам | ADR `54dc94b8-ac5e-4942-9186-1b7daf9e2ecb`, задача `ea1b5f14-420b-4aac-8e8c-b8aa21bfbed1` |
+| `progress-bar.ts` / `progress-bar.css` | `PROGRESS_BAR_CLASS`, `PROGRESS_BAR_FILL_CLASS`, `PROGRESS_BAR_INDETERMINATE_CLASS`, `progressBar`, типы `ProgressBarOptions`/`ProgressBarHandle` | **Полоса прогресса** — единый фасад индикатора хода операции: `role="progressbar"`, `aria-valuemin`/`aria-valuemax`, `aria-valuenow` в определённом состоянии, доступное имя обязательно (`ariaLabel` или `ariaLabelledBy`), неопределённый ход — без `aria-valuenow` и с движущейся заливкой; экран не пишет `role="progressbar"` и не строит `<progress>` сам (сторож `guard-ui-progress-bar`). В коллекции эталонов члена не было — разработан по Q17 техпроекта; вид — `progress-bar.css` по токенам темы, движение гасится при `prefers-reduced-motion` | задача `423a4288-469d-4058-8645-b420d4ad9743`, техпроект `6d4161de-1751-4a9a-992d-4042c55c07e1` (Q17) |
 | `badge.ts` / `badge.css` | `badge`, `setBadgeText` | Метка/счётчик (тоны, виды) | задача `f351b894` |
 | `zoom-indicator.ts` / `zoom-indicator.css` | `ZOOM_INDICATOR_CLASS`, `zoomIndicator`, `setZoomIndicator` | **Индикатор масштаба полотна** — общий помощник (значок лупы и проценты, класс `.ui-zoom`) для строки поиска карты и строки итогов «Структур мыслей»; экраны задают только класс-модификатор раскладки, значение — доля `canvasZoom` (1 = 100%) | задача `62ad518e` |
 | `file-path-field.ts` | `filePathField` | «Поле + Обзор…» | задача `f351b894` |
@@ -232,7 +233,9 @@ CSS фасадов. Порядок внутри `register.ts` значим (см
 `guard-ui-tokens`, `guard-ui-theme-tokens`, `guard-ui-user-tokens`, `guard-ui-i18n`,
 `guard-ui-licenses`, `guard-ui-dialog`, `guard-ui-icons`, `guard-ui-slider`
 (диапазонный регулятор собирается только общим фасадом `uiSlider`: экран не
-строит нативный `<input type="range">` сам), `guard-keyed-lists`,
+строит нативный `<input type="range">` сам), `guard-ui-progress-bar` (полоса
+прогресса собирается только общим фасадом `progressBar`: экран не пишет
+`role="progressbar"` и не строит `<progress>` сам), `guard-keyed-lists`,
 `guard-list-nav`, `guard-drag-channel`, `guard-caret-module` (навигационная
 каретка: зависимости модуля `current-element.ts`, отсутствие перехвата клавиш,
 единственность класса `.ui-caret-frame`), `guard-nav-caret` (единственный

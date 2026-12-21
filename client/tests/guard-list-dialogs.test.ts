@@ -695,6 +695,10 @@ const DIALOG_FILES = new Set([
   'editor/style-dialog.ts',
   'import-export/export-dialog.ts',
   'import-export/import-dialog.ts',
+  // Блокирующий диалог прогресса импорта `.etnx` (задача 423a4288, Q17
+  // техпроекта 6d4161de-1751-4a9a-992d-4042c55c07e1): полоса прогресса,
+  // состояние и список предупреждений; не список.
+  'import-export/import-progress-dialog.ts',
   'lib/date-period-dialog.ts',
   // Блокирующий диалог несовместимости версий (элемент 8623b9ff, задача
   // 0afec967): оболочка `showDialog` с `dismissible: false`; не список.
@@ -875,7 +879,7 @@ describe('guard: ревизия всех диалогов и панелей (76c
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '6a4f110c90db60b5';
+const SELF_SOURCE_SKELETON_HASH = '3bddd134128151e0';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'R1: поиск — первая строка диалога, плейсхолдер из словаря', hash: '48535628affe9b02' },
   { name: 'R2: строка управления под поиском; кнопки текущей строки гаснут без неё', hash: 'c3831a3608e249d4' },

@@ -67,13 +67,9 @@ import {
 } from '../editor/editor.js';
 import { applyCommentTemplateIfEmpty } from '../lib/comment-template.js';
 import { errText } from '../lib/dom.js';
-import {
-  archiveDialogLabels,
-  archiveErrorText,
-  saveResultFailure,
-} from '../lib/main-failure.js';
+import { saveResultFailure } from '../lib/main-failure.js';
 import { showExportEtnxDialog } from '../import-export/export-dialog.js';
-import { showImportEtnxDialog } from '../import-export/import-dialog.js';
+import { runImportFlow } from '../import-export/import-flow.js';
 import { openLinkDeleteDialog, openThoughtDeleteDialog } from '../trash.js';
 import { isInBaseLayer } from '../lib/layer-base.js';
 import { setZoneOrderExplicit } from '../lib/layer-resync.js';
@@ -120,38 +116,7 @@ async function exportSingleThought(networkId: string, thoughtId: string): Promis
  *      the route fires realtime events so the canvas/panels refresh.
  */
 async function importToThought(networkId: string, parentThoughtId: string): Promise<void> {
-  let picked: Awaited<ReturnType<typeof etn.system.pickArchiveFile>>;
-  try {
-    picked = await etn.system.pickArchiveFile(archiveDialogLabels());
-  } catch (err) {
-    notice(t('contextMenu.importNotSucceeded', errText(err)), 'error');
-    return;
-  }
-  if (picked.status === 'cancel') return;
-  if (picked.status === 'error') {
-    notice(t('contextMenu.importNotSucceeded', archiveErrorText(picked)), 'error');
-    return;
-  }
-  const dialog = await showImportEtnxDialog(picked.filePath);
-  if (dialog.filePath === undefined || dialog.options === undefined) return;
-  try {
-    const result = await etn.system.importEtnx(
-      networkId,
-      parentThoughtId,
-      dialog.filePath,
-      dialog.options,
-    );
-    if (result.status === 'error') {
-      notice(t('contextMenu.importNotSucceeded', archiveErrorText(result)), 'error');
-      return;
-    }
-    const s = result.summary;
-    notice(
-      t('contextMenu.importCreatedObnovlenoNovyhLinksAttachments', [result.filename, s.thoughts_created, s.thoughts_updated, s.links_created, s.attachments_imported]),
-    );
-  } catch (err) {
-    notice(t('contextMenu.importNotSucceeded', errText(err)), 'error');
-  }
+  await runImportFlow(networkId, parentThoughtId);
 }
 
 async function pollJob(jobId: string): Promise<{ status: string }> {

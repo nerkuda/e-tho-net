@@ -36,12 +36,10 @@ import { registerDropActions, wireExternalDragSource } from '../canvas/drag-clou
 import { pickThoughtsDialog, pickedThoughtIds } from '../canvas/add-dialog.js';
 import { showThoughtStyleDialog, type ThoughtStylePatch } from '../editor/style-dialog.js';
 import { showExportEtnxDialog } from '../import-export/export-dialog.js';
-import { showImportEtnxDialog } from '../import-export/import-dialog.js';
+import { runImportFlow } from '../import-export/import-flow.js';
 import { confirmDialog, errorDialog } from '../lib/dialog.js';
 import { button, div, errText, span } from '../lib/dom.js';
 import {
-  archiveDialogLabels,
-  archiveErrorText,
   exportDialogLabels,
   saveResultFailure,
 } from '../lib/main-failure.js';
@@ -1301,44 +1299,7 @@ async function runImport(): Promise<void> {
     notice(t('selection.firstSfokusiruyteThoughtOnaStanetParent'));
     return;
   }
-  let picked: Awaited<ReturnType<typeof etn.system.pickArchiveFile>>;
-  try {
-    picked = await etn.system.pickArchiveFile(archiveDialogLabels());
-  } catch (err) {
-    notice(t('contextMenu.importNotSucceeded', errText(err)), 'error');
-    return;
-  }
-  if (picked.status === 'cancel') return;
-  if (picked.status === 'error') {
-    notice(t('contextMenu.importNotSucceeded', archiveErrorText(picked)), 'error');
-    return;
-  }
-  const dialog = await showImportEtnxDialog(picked.filePath);
-  if (dialog.filePath === undefined || dialog.options === undefined) return;
-  try {
-    const result = await etn.system.importEtnx(
-      networkId,
-      parentId,
-      dialog.filePath,
-      dialog.options,
-    );
-    if (result.status === 'error') {
-      notice(t('contextMenu.importNotSucceeded', archiveErrorText(result)), 'error');
-      return;
-    }
-    const s = result.summary;
-    notice(
-      t('contextMenu.importCreatedObnovlenoNovyhLinksAttachments', [
-        result.filename,
-        s.thoughts_created,
-        s.thoughts_updated,
-        s.links_created,
-        s.attachments_imported,
-      ]),
-    );
-  } catch (err) {
-    notice(t('contextMenu.importNotSucceeded', errText(err)), 'error');
-  }
+  await runImportFlow(networkId, parentId);
 }
 
 /** Internals for unit tests: the «Действия» item list. */

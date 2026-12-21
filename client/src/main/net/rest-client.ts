@@ -3976,7 +3976,12 @@ export class RestClient {
     });
   }
 
-  /** `POST /networks/{nid}/import/commit` — apply a `.etnx` archive (phase P). */
+  /**
+   * `POST /networks/{nid}/import/commit` — apply a `.etnx` archive (phase P).
+   * Возвращает итог импорта вместе с эхом слоя `meta.layer` (контракт D:
+   * onSend-хук сервера добавляет его в мутирующие ответы `/api/v1/networks…`;
+   * задача 423a4288 — диалог прогресса показывает фактический целевой слой).
+   */
   public async importEtnx(
     networkId: string,
     parentThoughtId: string,
@@ -3987,16 +3992,21 @@ export class RestClient {
       include_chronology?: boolean;
     },
     opts?: RequestOptions,
-  ): Promise<import('@etn/shared').ImportSummary> {
+  ): Promise<import('@etn/shared').ImportCommitResult> {
     const body: Record<string, unknown> = {
       archive_b64: archiveB64,
       parent_thought_id: parentThoughtId,
     };
     if (slices !== undefined) body['etnx'] = slices;
-    return this.request('POST', `/networks/${encodeURIComponent(networkId)}/import/commit`, {
-      body,
-      requestOptions: opts,
-    });
+    const { data, meta } = await this.requestEnvelope<import('@etn/shared').ImportSummary>(
+      'POST',
+      `/networks/${encodeURIComponent(networkId)}/import/commit`,
+      {
+        body,
+        requestOptions: opts,
+      },
+    );
+    return { summary: data, layer: meta?.layer ?? null };
   }
 
   /** `GET /jobs/{jobId}` — poll an export job. */

@@ -3333,8 +3333,6 @@ export const ru = {
   'contextMenu.exportSaved': 'Экспорт сохранён: %1',
   'contextMenu.exportNotSucceeded': 'Экспорт не удался: %1',
   'contextMenu.importNotSucceeded': 'Импорт не удался: %1',
-  'contextMenu.importCreatedObnovlenoNovyhLinksAttachments':
-    'Импорт %1: создано %2, обновлено %3, новых связей %4, вложений %5.',
   'contextMenu.editProperties': 'Изменить свойства',
   'contextMenu.editActive': 'Изменить актуальность',
   'contextMenu.invert': 'Инвертировать',
@@ -3768,8 +3766,8 @@ export const ru = {
     'Импортировать хронологические комментарии',
   'importExport.label.fileArchive': 'Файл архива',
   'importExport.chtoImportirovat': 'Что импортировать',
-  'importExport.thoughtSovpadayuschimIdWillObnovlenySovpadeniyu':
-    'Мысли с совпадающим id будут обновлены; по совпадению названия — переиспользованы (синонимы объединятся). Остальное создастся заново.',
+  'importExport.hintMergePolicy':
+    'Импорт сольёт данные с уже существующими мыслями: по id, затем по названию, синонимам и структурным родителям; если совпадений несколько, создаётся новая мысль. Расхождения и пропуски попадут в предупреждения. После запуска импорт не отменяется; при ошибке изменения откатываются.',
   'importExport.title.importEtnx': 'Импорт из .etnx',
   'importExport.label.importirovat': 'Импортировать',
 
@@ -3782,6 +3780,64 @@ export const ru = {
    */
   'import.layerUnsupported':
     'Импорт недоступен в слое «%1». Переключитесь на основу и повторите.',
+
+  /**
+   * Прогресс и результат импорта `.etnx` (задача 423a4288, Q17/Q11 техпроекта
+   * 6d4161de-1751-4a9a-992d-4042c55c07e1). Тексты предупреждений собираются
+   * по машинному `code` и `details` из `ImportSummary.warnings`; код
+   * пользователю не показывается.
+   */
+  'import.targetLayer': 'Целевой слой: %1.',
+  'import.progress.title': 'Импорт .etnx',
+  'import.progress.file': 'Файл: %1',
+  'import.progress.running': 'Импорт выполняется…',
+  'import.progress.done': 'Импорт завершён.',
+  'import.progress.failed': 'Импорт не удался.',
+  'import.progress.warningsTitle': 'Предупреждения: %1',
+  'import.progress.noWarnings': 'Предупреждений нет.',
+  'import.progress.barLabel': 'Ход импорта',
+  'import.result.head': 'Импорт %1 завершён; целевой слой — «%2».',
+  'import.result.counters':
+    'Создано мыслей: %1, обновлено: %2, переиспользовано: %3; создано связей: %4; вложений импортировано: %5; записей хронологии добавлено: %6; комментариев обновлено: %7.',
+  'import.result.extra':
+    'Типов мыслей создано: %1, типов связей: %2, свойств: %3, привязок: %4, публикаций: %5, полок: %6.',
+  'import.result.skipped':
+    'Пропущено: мыслей %1, связей-дублей %2, записей хронологии %3, целей-связей хронологии %4, вложений %5, элементов порядка публикаций %6. Детали — в текстах заметок и предупреждениях.',
+  'import.result.warnings': 'Предупреждения: %1.',
+  'import.result.moreWarnings': '… и ещё %1',
+  'import.warning.propertyValueConflict':
+    'Значение свойства не перезаписано: в сети «%1», в архиве «%2».',
+  'import.warning.activeConflict': 'Актуальность не изменена: в сети «%1», в архиве «%2».',
+  'import.warning.markedConflict':
+    'Пометка корзины не изменена: в сети «%1», в архиве «%2».',
+  'import.warning.typeNameMismatch':
+    'Тип сопоставлен по имени: его локальные атрибуты не перезаписаны и расходятся с архивом (в сети «%1», в архиве «%2»).',
+  'import.warning.propertyNameMismatch':
+    'Свойство сопоставлено по имени: его локальные атрибуты не перезаписаны и расходятся с архивом (в сети «%1», в архиве «%2»).',
+  'import.warning.bindingNameMismatch':
+    'Привязка свойства к типу сопоставлена по имени: её локальные атрибуты не перезаписаны и расходятся с архивом (в сети «%1», в архиве «%2»).',
+  'import.warning.chronologyLinkTargetSkipped':
+    'Запись хронологии пропущена: её владелец — связь %1.',
+  'import.warning.chronologyNoThoughtTarget':
+    'Запись хронологии пропущена: у неё нет цели-мысли.',
+  'import.warning.linkIdCollision':
+    'Связь из архива (%1) создана с новым ID: её ID уже занят другой связью.',
+  'import.warning.titleMatchAmbiguous':
+    'По названию нашлось несколько мыслей — создана новая мысль.',
+  'import.warning.duplicateTitleInArchive':
+    'В архиве несколько мыслей с одинаковым названием — вторая создана как новая мысль.',
+  'import.warning.typePropertyOverridesSkipped':
+    'Переопределения свойств типов из архива не перенесены.',
+  'import.warning.attachmentWithoutBinarySkipped':
+    'Вложение пропущено: в архиве нет его файла.',
+  'import.warning.linkAttachmentSkipped':
+    'Вложение при связи %1 пропущено: вложения у связей не переносятся.',
+  'import.warning.homeThoughtSkipped':
+    'Домашняя мысль архива не применена: HOME сети не меняется.',
+  'import.warning.commentTargetsLimitExceeded':
+    'Запись хронологии импортирована целиком, хотя целей-мыслей %1 (лимит %2).',
+  'import.warning.idTombstoneRestored': 'Сущность восстановлена из корзины слоя.',
+  'import.warning.unknown': 'Предупреждение импорта: %1.',
 
   // -- cloud -------------------------------------------------------------
   'cloud.hasPostoyannyyKommentariy': 'Есть постоянный комментарий',

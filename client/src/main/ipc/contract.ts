@@ -424,10 +424,16 @@ export type PickArchiveResult =
  * Результат импорта `.etnx` (`system.importEtnx`). Серверные отказы
  * (`EtnError` с `code`/`details`, например `import_layer_unsupported`)
  * пробрасываются целыми через конверт IPC — рендерер локализует их `errText`
- * (ошибка e0c0ef0c, DoD «б»).
+ * (ошибка e0c0ef0c, DoD «б»). `layer` — эхо слоя `meta.layer` из ответа REST
+ * commit (контракт D; задача 423a4288), `null` — сервер его не прислал.
  */
 export type ImportEtnxResult =
-  | { status: 'ok'; filename: string; summary: import('@etn/shared').ImportSummary }
+  | {
+      status: 'ok';
+      filename: string;
+      summary: import('@etn/shared').ImportSummary;
+      layer: import('@etn/shared').LayerEcho | null;
+    }
   | { status: 'error'; code: 'archive_too_large'; max_bytes: number }
   | { status: 'error'; code: 'archive_unreadable' };
 

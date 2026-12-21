@@ -1,0 +1,53 @@
+/* Полоса прогресса — вид фасада `lib/ui/progress-bar.ts` (задача 423a4288,
+   Q17 техпроекта 6d4161de-1751-4a9a-992d-4042c55c07e1).
+
+   Дорожка — приглушённый фон и рамка темы, заливка — акцент. Высота и
+   радиус — токенами шкалы (сторож `guard-ui-tokens`): магических px/rem/em
+   здесь нет. Ширина дорожки относительная (100% контейнера) — сторож
+   `guard-ui-container`. Неопределённый ход едет по дорожке; при
+   `prefers-reduced-motion` переход и анимация гасятся, полоса остаётся
+   видимой статичной. */
+
+.ui-progress {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--space-2);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2, var(--bg-active));
+}
+
+.ui-progress__fill {
+  width: 0;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  transition: width var(--transition-hover) ease;
+}
+
+.ui-progress--indeterminate .ui-progress__fill {
+  width: 35%;
+  animation: ui-progress-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes ui-progress-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-progress__fill {
+    transition: none;
+  }
+
+  .ui-progress--indeterminate .ui-progress__fill {
+    width: 100%;
+    animation: none;
+  }
+}

@@ -17,6 +17,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ShimElement } from './dom-shim.js';
 import { pressThroughDispatcher } from './key-press.js';
+import type { MessageKey } from '../src/renderer/lib/i18n.js';
 
 /** Слушатели `window` — каркас диалога вешает сюда Esc. */
 const windowListeners: Array<{ type: string; listener: (event: any) => void }> = [];
@@ -64,6 +65,7 @@ function pressEscape(): void {
 installShim();
 
 const { showImportEtnxDialog } = await import('../src/renderer/import-export/import-dialog.js');
+const { t, hasMessage } = await import('../src/renderer/lib/i18n.js');
 
 function body(): ShimElement {
   return (globalThis as any).document.body as ShimElement;
@@ -164,5 +166,48 @@ describe('showImportEtnxDialog: отмена любым путём закрыт�
       filePath: '/tmp/a.etnx',
       options: { include_types: true, include_attachments: true, include_chronology: false },
     });
+  });
+});
+
+describe('showImportEtnxDialog: актуальная подсказка и адрес слоя (423a4288)', () => {
+  it('устаревшая подсказка заменена текстом о слиянии, предупреждениях и откате', async () => {
+    installShim();
+    const done = showImportEtnxDialog('/tmp/a.etnx');
+    const backdrop = openBackdrop();
+    const texts = backdrop.querySelectorAll('p').map((p) => p.textContent);
+    assert.ok(texts.includes(t('importExport.hintMergePolicy')), 'актуальная подсказка показана');
+    assert.equal(
+      texts.some((text) => text.includes('совпадающим id')),
+      false,
+      'старая формулировка не показывается',
+    );
+    assert.equal(
+      hasMessage('ru', 'importExport.thoughtSovpadayuschimIdWillObnovlenySovpadeniyu' as MessageKey),
+      false,
+      'устаревший ключ удалён из словаря',
+    );
+    footerButton(backdrop, 'Отмена').click();
+    await done;
+  });
+
+  it('показывает адрес выбранного слоя', async () => {
+    installShim();
+    const done = showImportEtnxDialog('/tmp/a.etnx', {}, { layerTitle: 'Слой X' });
+    const texts = openBackdrop().querySelectorAll('p').map((p) => p.textContent);
+    assert.ok(texts.includes(t('import.targetLayer', 'Слой X')), 'адрес слоя показан');
+    footerButton(openBackdrop(), 'Отмена').click();
+    await done;
+  });
+
+  it('без имени слоя показывает «Основу»', async () => {
+    installShim();
+    const done = showImportEtnxDialog('/tmp/a.etnx');
+    const texts = openBackdrop().querySelectorAll('p').map((p) => p.textContent);
+    assert.ok(
+      texts.includes(t('import.targetLayer', t('layers.menu.base'))),
+      'по умолчанию — основа',
+    );
+    footerButton(openBackdrop(), 'Отмена').click();
+    await done;
   });
 });
