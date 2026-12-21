@@ -228,7 +228,7 @@ describe('профили отображения (закрытый перечен
     assert.ok(root.classList.contains('cloud'));
     assert.ok(findByClass(root, 'cloud-icon') !== undefined);
     assert.ok(findByClass(root, 'cloud-title') !== undefined);
-    assert.equal(findByClass(root, 'cloud-main'), undefined);
+    assert.ok(findByClass(root, 'cloud-main') === undefined);
   });
 });
 
@@ -296,7 +296,7 @@ describe('признаки состояния', () => {
     const mark = findByClass(root, 'list-trash-mark');
     assert.ok(mark !== undefined);
     assert.equal(mark.children[0]?.tagName, 'SVG');
-    assert.equal(findByClass(root, 'cloud-trash-badge'), undefined);
+    assert.ok(findByClass(root, 'cloud-trash-badge') === undefined);
   });
 
   it('в корзине (tree) — бледность + метка корзины, как на холсте (ошибка 8bbc9542)', () => {
@@ -314,8 +314,8 @@ describe('признаки состояния', () => {
   it('актуальная и не в корзине — без бледности и меток', () => {
     const root = cloud(thought(), { profile: 'canvas' });
     assert.ok(!root.classList.contains('dim'));
-    assert.equal(findByClass(root, 'cloud-trash-badge'), undefined);
-    assert.equal(findByClass(root, 'list-trash-mark'), undefined);
+    assert.ok(findByClass(root, 'cloud-trash-badge') === undefined);
+    assert.ok(findByClass(root, 'list-trash-mark') === undefined);
   });
 
   it('захват чужим клиентом — рамка locked-by-other и бейдж с именем', () => {
@@ -348,7 +348,7 @@ describe('признаки состояния', () => {
     const root = cloud(thought(), { profile: 'canvas', lock: null });
     assert.ok(!root.classList.contains('locked-by-other'));
     assert.ok(!root.classList.contains('locked-by-self'));
-    assert.equal(findByClass(root, 'cloud-lock-badge'), undefined);
+    assert.ok(findByClass(root, 'cloud-lock-badge') === undefined);
   });
 });
 
@@ -667,7 +667,7 @@ describe('единые жесты (клик / двойной клик / Ctrl+к�
 
   it('без onRemove кнопка удаления чипа не рисуется', () => {
     const root = cloud(thought(), { profile: 'chip', actions: { onClick: () => undefined } });
-    assert.equal(findByClass(root, 'st-f-clear-inline'), undefined);
+    assert.ok(findByClass(root, 'st-f-clear-inline') === undefined);
   });
 
   it('бейдж захвата подавляет собственные клики (stopPropagation)', () => {

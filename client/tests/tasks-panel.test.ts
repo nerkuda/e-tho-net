@@ -441,7 +441,7 @@ describe('панель задач: секции, строки и счётчик�
     check.checked = true;
     check.emit('change');
     assert.deepEqual(calls.toggles, [{ key: 'c1:0', done: true }]);
-    assert.equal(host.querySelector('.ui-task-row-edit'), null, 'правка не открывается');
+    assert.ok(host.querySelector('.ui-task-row-edit') === null, 'правка не открывается');
     destroy();
   });
 
@@ -460,7 +460,7 @@ describe('панель задач: секции, строки и счётчик�
     assert.deepEqual(calls.toggles, [{ key: 'c1:0', done: true }], 'клик ушёл в экран');
     const text = row.querySelector('.ui-task-row-text') as unknown as ShimElement;
     text.emit('dblclick', {});
-    assert.equal(row.querySelector('.ui-task-row-edit'), null, 'текст серой строки не правится');
+    assert.ok(row.querySelector('.ui-task-row-edit') === null, 'текст серой строки не правится');
     destroy();
   });
 
@@ -471,13 +471,12 @@ describe('панель задач: секции, строки и счётчик�
     ]);
     const rows = rowsOf(host);
     const staleText = rows[0]!.querySelector('.ui-task-row-text') as unknown as ShimElement;
-    assert.equal(
-      staleTaskRowOf(staleText as unknown as HTMLElement),
-      rows[0],
+    assert.ok(
+      staleTaskRowOf(staleText as unknown as HTMLElement) === (rows[0] as unknown as HTMLElement),
       'маркер серой строки — в её узле (один источник для меню строки и меню чипа)',
     );
     const freshText = rows[1]!.querySelector('.ui-task-row-text') as unknown as ShimElement;
-    assert.equal(staleTaskRowOf(freshText as unknown as HTMLElement), null, 'свежая строка — null');
+    assert.ok(staleTaskRowOf(freshText as unknown as HTMLElement) === null, 'свежая строка — null');
     destroy();
   });
 
@@ -742,9 +741,8 @@ describe('панель задач: секции, строки и счётчик�
       items.some((node) => node.flatText().includes(t('reminder.groupDismiss'))),
       'действующая команда группы остаётся',
     );
-    assert.equal(
-      items.find((node) => node.flatText().includes(t('reminder.skipOverdue'))),
-      undefined,
+    assert.ok(
+      items.find((node) => node.flatText().includes(t('reminder.skipOverdue'))) === undefined,
       'при отсутствии просроченных пункт не показывается',
     );
     destroy();
@@ -1045,9 +1043,8 @@ describe('панель задач: сворачивание блоков и ко
     assert.ok(host.querySelector('.ui-task-panel-body'), 'по умолчанию панель развёрнута');
     head.click();
     assert.deepEqual(state.saved, [['panel', true]], 'свёрнутость записана состоянием экрана');
-    assert.equal(
-      host.querySelector('.ui-task-panel-body'),
-      null,
+    assert.ok(
+      host.querySelector('.ui-task-panel-body') === null,
       'свёрнутая панель — только шапка',
     );
     // Класс свёрнутой панели (пункт 1 уточнения 2026-11-19): CSS снимает
@@ -1074,9 +1071,8 @@ describe('панель задач: сворачивание блоков и ко
     assert.equal(counters.textContent, t('tasks.counters', [2, 0]));
     head.click();
     assert.deepEqual(state.saved, [['group:tasks', true]]);
-    assert.equal(
-      group.querySelector('.ui-task-group-sections'),
-      null,
+    assert.ok(
+      group.querySelector('.ui-task-group-sections') === null,
       'тело группы «Задачи периода» снято',
     );
     assert.equal(rowsOf(host).length, 0, 'строки свёрнутой группы не показаны');
@@ -1220,14 +1216,12 @@ describe('панель задач: сворачивание блоков и ко
       { rowSubjectClouds: false },
     );
     const row = rowsOf(host)[0]!;
-    assert.equal(
-      row.querySelector('.ui-task-row-subject-cloud'),
-      null,
+    assert.ok(
+      row.querySelector('.ui-task-row-subject-cloud') === null,
       'облачков субъектов у строки нет',
     );
-    assert.equal(
-      row.querySelector('.ui-task-row-subjects'),
-      null,
+    assert.ok(
+      row.querySelector('.ui-task-row-subjects') === null,
       'слота облачков в DOM тоже нет — он не занимает место в строке',
     );
     assert.deepEqual(rendered, [], 'экран даже не просили нарисовать облачко');
@@ -1320,9 +1314,8 @@ describe('панель задач: сворачивание блоков и ко
     });
     const row = rowsOf(host)[0]!;
     assert.equal(row.querySelectorAll('.ui-task-row-subject-cloud').length, 1, 'облачко одно');
-    assert.equal(
-      row.querySelector('.ui-task-row-subjects')!.querySelector('button'),
-      null,
+    assert.ok(
+      row.querySelector('.ui-task-row-subjects')!.querySelector('button') === null,
       'кнопка «…» не нужна: список был бы пуст',
     );
     assert.deepEqual(opened, [], 'переходов нет');
@@ -1384,7 +1377,7 @@ describe('панель задач: сворачивание блоков и ко
     const item = body
       .querySelectorAll('.menu-item')
       .find((node) => node.flatText().includes(t('tasks.undateAllGroup')));
-    assert.equal(item, undefined, 'период записи вернул бы пере-парс — команды нет');
+    assert.ok(item === undefined, 'период записи вернул бы пере-парс — команды нет');
     destroy();
   });
 });
@@ -1408,7 +1401,7 @@ describe('панель задач: инлайн-правка строки ком
     );
     // Отмена (Esc) — жест самой компоненты: поле закрывается без записи.
     calls.rowEditors[0]?.options.closed();
-    assert.equal(row.querySelector('.ui-task-row-edit'), null, 'правка закрыта');
+    assert.ok(row.querySelector('.ui-task-row-edit') === null, 'правка закрыта');
     assert.deepEqual(calls.edits, [], 'отмена не сохраняет');
     destroy();
   });
@@ -1420,7 +1413,7 @@ describe('панель задач: инлайн-правка строки ком
     await flush();
     await commitRowEditor(calls, '- [x] новый');
     assert.deepEqual(calls.edits, [{ key: 'c1:0', text: '- [x] новый' }]);
-    assert.equal(row.querySelector('.ui-task-row-edit'), null, 'после сохранения правка закрыта');
+    assert.ok(row.querySelector('.ui-task-row-edit') === null, 'после сохранения правка закрыта');
     destroy();
   });
 
@@ -1600,8 +1593,8 @@ describe('панель редактора мысли: headless, плоские �
     const { host, destroy } = mountHeadless(
       flatView([taskRow(), taskRow({ key: 'c1:1', lineNo: 1, text: 'вторая' })], []),
     );
-    assert.equal(host.querySelector('.ui-task-panel-head'), null, 'шапку даёт группа редактора');
-    assert.equal(host.querySelector('.ui-task-group'), null, 'обёрток групп нет');
+    assert.ok(host.querySelector('.ui-task-panel-head') === null, 'шапку даёт группа редактора');
+    assert.ok(host.querySelector('.ui-task-group') === null, 'обёрток групп нет');
     assert.deepEqual(
       rowsOf(host).map((row) => row.getAttribute('data-row-key')),
       ['c1:0', 'c1:1'],
@@ -2198,9 +2191,8 @@ describe('панель задач: блочная правка строки-за
       [{ start: 0, end: 2, text: '- [ ] задача\n  - [x] пункт\n  текст' }],
       'сохранён весь блок строки-задачи включительно с вложенными строками',
     );
-    assert.equal(
-      row.querySelector('.ui-task-row-block-edit'),
-      null,
+    assert.ok(
+      row.querySelector('.ui-task-row-block-edit') === null,
       'после сохранения поле закрыто',
     );
     assert.ok(!row.classList.contains('is-editing'), 'после сохранения строка не в правке');
@@ -2383,9 +2375,8 @@ describe('панель задач: группы и секции — узлы н�
         'Ctrl+↓ развернул подчинённый блок строки',
       );
       press(panel, 'ArrowUp', { ctrlKey: true });
-      assert.equal(
-        h.host.querySelector('.ui-task-row-children'),
-        null,
+      assert.ok(
+        h.host.querySelector('.ui-task-row-children') === null,
         'Ctrl+↑ свернул подчинённый блок строки',
       );
     } finally {

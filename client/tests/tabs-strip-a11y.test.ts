@@ -212,17 +212,16 @@ describe('полоса табов: ARIA и roving tabindex (837badde)', () => {
       const second = tabButtons(root)[1]!;
       second.focus();
       root.emit('focusin', { target: second });
-      assert.equal((globalThis as any).document.activeElement, second, 'фокус на втором табе');
+      assert.ok((globalThis as any).document.activeElement === second, 'фокус на втором табе');
 
       // Тик стора пересобирает кнопки (dirty-метка — обычный повод).
       store.update({ dirtyTabIds: new Set(['t1']) });
 
       const after = tabButtons(root);
       assert.equal(after.length, 2);
-      assert.notEqual(after[1], second, 'кнопки пересобраны');
-      assert.equal(
-        (globalThis as any).document.activeElement,
-        after[1],
+      assert.ok(after[1] !== second, 'кнопки пересобраны');
+      assert.ok(
+        (globalThis as any).document.activeElement === after[1],
         'фокус вернулся на тот же таб (t2)',
       );
       assert.equal(after[1]!.tabIndex, 0, 'Tab-стоп остался на табе с фокусом');
@@ -244,7 +243,7 @@ describe('полоса табов: ARIA и roving tabindex (837badde)', () => {
       await activateTab('t2');
       const active = (globalThis as any).document.activeElement as ShimElement | null;
       assert.ok(active !== null, 'фокус не потерян');
-      assert.notEqual(active, (globalThis as any).document.body, 'фокус не уехал в body');
+      assert.ok(active !== (globalThis as any).document.body, 'фокус не уехал в body');
       assert.ok(active!.closest('.tab-strip') !== null, 'фокус остался в полосе табов');
     } finally {
       dispose();

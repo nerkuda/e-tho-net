@@ -705,7 +705,7 @@ describe('панель задач: облачка связанных мысле�
       [true, true],
       'строки не пересобраны — keyed-сверка',
     );
-    assert.equal(cloudOf(rowsAfter[1]!, 's2'), neighbourCloud, 'соседняя строка не тронута');
+    assert.ok(cloudOf(rowsAfter[1]!, 's2') === neighbourCloud, 'соседняя строка не тронута');
 
     const updated = cloudOf(rowsAfter[0]!, 's1')!;
     assert.equal(updated.querySelector('.prc-title')?.textContent, 'Первая (новая)');

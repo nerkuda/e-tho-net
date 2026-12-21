@@ -102,7 +102,7 @@ describe('сортируемая шапка: кнопка и направлен�
     const root = new ShimElement('div');
     column.headerRenderer(root, column, {});
 
-    assert.equal(buttonOf(root), null, 'мёртвой кнопки нет');
+    assert.ok(buttonOf(root) === null, 'мёртвой кнопки нет');
     assert.equal(root.textContent, 'Время');
   });
 });

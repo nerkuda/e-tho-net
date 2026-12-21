@@ -1092,9 +1092,8 @@ describe('панель задач: даты бессрочных строк (о�
         .querySelectorAll('.ui-task-section')
         .find((node) => node.getAttribute('data-section') === 'undated') as ShimElement;
       assert.ok(section, 'секция «Без срока» на панели');
-      assert.equal(
-        section.querySelector('.ui-task-subgroup'),
-        null,
+      assert.ok(
+        section.querySelector('.ui-task-subgroup') === null,
         'вложенной группы «Без даты» нет (ошибка f517d83a)',
       );
       assert.equal(
@@ -1124,9 +1123,8 @@ describe('панель задач: свёрнутость блоков в ui_sta
     });
     try {
       const group = h.host.querySelector('.ui-task-group-tasks') as unknown as ShimElement;
-      assert.equal(
-        group.querySelector('.ui-task-group-sections'),
-        null,
+      assert.ok(
+        group.querySelector('.ui-task-group-sections') === null,
         'группа свёрнута по сохранённой настройке',
       );
       assert.equal(
@@ -1155,9 +1153,8 @@ describe('панель задач: свёрнутость блоков в ui_sta
         { 'group:tasks': true },
         'ключ блока — в карте свёрнутости',
       );
-      assert.equal(
-        group.querySelector('.ui-task-group-sections'),
-        null,
+      assert.ok(
+        group.querySelector('.ui-task-group-sections') === null,
         'тело свёрнутой группы снято с экрана',
       );
       assert.equal(
@@ -1169,11 +1166,10 @@ describe('панель задач: свёрнутость блоков в ui_sta
       // пересобранного списка.
       (h.host.querySelector('.ui-task-panel-refresh') as unknown as ShimElement).click();
       await h.settle();
-      assert.equal(
+      assert.ok(
         (h.host.querySelector('.ui-task-group-tasks') as unknown as ShimElement).querySelector(
           '.ui-task-group-sections',
-        ),
-        null,
+        ) === null,
         'после перечитывания группа осталась свёрнутой',
       );
     } finally {
@@ -1717,10 +1713,9 @@ describe('панель задач: маркер «Обновить» по люб
         false,
         'постоянный комментарий вне панели маркер не зажигает',
       );
-      assert.equal(h.host.querySelector('[data-row-key="c1:0"]'), row, 'узел строки не пересоздан');
-      assert.equal(
-        row.querySelector('.ui-task-row-text'),
-        text,
+      assert.ok(h.host.querySelector('[data-row-key="c1:0"]') === row, 'узел строки не пересоздан');
+      assert.ok(
+        row.querySelector('.ui-task-row-text') === text,
         'содержимое строки не перерисовывалось',
       );
     } finally {
@@ -2100,9 +2095,8 @@ describe('панель задач: блочная правка компонен�
         ['- [ ] задача\n  - [x] пункт\n  текст\n- [ ] соседняя'],
         'заменён ровно блок строки-задачи; соседняя строка не тронута',
       );
-      assert.equal(
-        row.querySelector('.ui-task-row-block-edit'),
-        null,
+      assert.ok(
+        row.querySelector('.ui-task-row-block-edit') === null,
         'поле закрылось после сохранения',
       );
     } finally {
@@ -2245,9 +2239,8 @@ describe('панель задач: блочная правка компонен�
         ['- [ ] задача\n  - [x] пункт\n- [ ] соседняя'],
         'блок сохранён правкой body_md',
       );
-      assert.equal(
-        row.querySelector('.ui-task-row-block-edit'),
-        null,
+      assert.ok(
+        row.querySelector('.ui-task-row-block-edit') === null,
         'поле закрылось после сохранения',
       );
     } finally {

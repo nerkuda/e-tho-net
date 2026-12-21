@@ -188,13 +188,13 @@ describe('view-text-selection: текст просмотра ↔ смещени�
     assert.equal(textOffsetInView(asNode(root), atBold.node, atBold.offset), 7, 'граница блока');
     const insideBold = viewPositionAtTextOffset(asNode(root), 12);
     assert.equal(insideBold.offset, 5, 'позиция внутри выделенного фрагмента');
-    assert.equal((insideBold.node as unknown as ShimElement).parent, bold);
+    assert.ok((insideBold.node as unknown as ShimElement).parent === bold);
   });
 
   it('смещение за концом текста прижимается к концу последнего узла', () => {
     const { root, tail } = buildView();
     const atEnd = viewPositionAtTextOffset(asNode(root), 999);
-    assert.equal((atEnd.node as unknown as ShimElement).parent, tail);
+    assert.ok((atEnd.node as unknown as ShimElement).parent === tail);
     assert.equal(atEnd.offset, 13, 'конец хвоста');
   });
 });

@@ -863,9 +863,9 @@ test('updateDOM: сдвиг правкой выше блока не пересо
   const childrenAfter = [...box.children];
   assert.equal(childrenAfter.length, childrenBefore.length, 'состав детей блока прежний');
   for (let i = 0; i < childrenBefore.length; i += 1) {
-    assert.equal(childrenAfter[i], childrenBefore[i], `ребёнок #${i} — тот же DOM-узел`);
+    assert.ok(childrenAfter[i] === childrenBefore[i], `ребёнок #${i} — тот же DOM-узел`);
   }
-  assert.equal(body.parent, box, 'узел содержимого остался в блоке');
+  assert.ok(body.parent === box, 'узел содержимого остался в блоке');
   assert.equal(box.dataset.mdFrom, String(refAfter.start), 'data-md-from обновлён');
   assert.equal(box.dataset.mdTo, String(refAfter.end), 'data-md-to обновлён');
 });
@@ -905,7 +905,7 @@ test('updateDOM: смена HTML источника (realtime) пересоби�
 
   const children = [...box.children];
   const fresh = children[children.length - 1]!;
-  assert.equal(stale.parent, null, 'прежний узел содержимого снят');
+  assert.ok(stale.parent === null, 'прежний узел содержимого снят');
   assert.equal(fresh.innerHTML, '<p>новое тело</p>', 'содержимое обновлено по realtime источника');
   assert.ok(box.dataset.mdFrom === String(ref.start), 'смещения блока на месте');
 });
@@ -937,7 +937,7 @@ test('updateDOM: несколько трансклюзий — сдвиг выш
     const children = [...boxes[index]!.children];
     assert.equal(children.length, childrenBefore[index]!.length);
     for (let i = 0; i < children.length; i += 1) {
-      assert.equal(children[i], childrenBefore[index]![i], `блок #${index}: тот же ребёнок #${i}`);
+      assert.ok(children[i] === childrenBefore[index]![i], `блок #${index}: тот же ребёнок #${i}`);
     }
   });
   const shiftedRefs = parseTransclusions(after);
@@ -974,7 +974,7 @@ test('updateDOM: сдвиг выше АКТИВНОГО блока сохран�
 
   assert.equal(mutations(), 0, 'активный блок: ни одной childList-мутации при сдвиге выше');
   assert.ok(box.children.includes(nested), 'DOM вложенного редактора остался на месте (фокус цел)');
-  assert.equal(nested.parent, box, 'вложенный редактор не переставлен');
+  assert.ok(nested.parent === box, 'вложенный редактор не переставлен');
   assert.equal(box.dataset.mdFrom, String(refAfter.start), 'data-md-from актуален');
 });
 

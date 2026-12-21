@@ -371,7 +371,7 @@ describe('уровни и префиксы строк списка раздел�
         .querySelectorAll('.transclusion-popover-row');
       assert.equal(rows.length, 2, 'строка чужого раздела + раздел источника');
       assert.equal(rowLabel(rows[0]!), 'Чужой', 'чужой раздел — первой строкой, помечен активным');
-      assert.equal(rows[0]!.querySelector('.transclusion-popover-level'), null, 'без метки уровня');
+      assert.ok(rows[0]!.querySelector('.transclusion-popover-level') === null, 'без метки уровня');
       assert.equal(rows[0]!.getAttribute('data-level'), null, 'без отступа по уровню');
     } finally {
       await resetNetwork();

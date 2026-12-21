@@ -47,7 +47,7 @@ describe('renderNewTypeHint — заглушка несохранённого т
     assert.ok(text !== null, 'нет элемента с классом new-type-hint-text');
     assert.equal(text!.textContent, 'Подсказка для теста.');
     // Кнопки быть не должно — без onSave она не рисуется.
-    assert.equal(hint.querySelector('button'), null, 'кнопка не должна рисоваться без onSave');
+    assert.ok(hint.querySelector('button') === null, 'кнопка не должна рисоваться без onSave');
   });
 
   it('с onSave — рисуется кнопка «Сохранить» primary-роли словаря lib/ui', () => {
@@ -96,6 +96,6 @@ describe('renderNewTypeHint — заглушка несохранённого т
     // Структурный инвариант: раз кнопки нет, кликать не по чему — сценарий
     // невозможен. Заглушка остаётся стабильной при изменении родительского
     // контракта.
-    assert.equal(hint.querySelector('button'), null);
+    assert.ok(hint.querySelector('button') === null);
   });
 });

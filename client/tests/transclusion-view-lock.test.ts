@@ -92,7 +92,7 @@ describe('трансклюзии: «замочек» чужого захвата
 
     const found = badges(root);
     assert.equal(found.length, 1, 'ровно один индикатор — на захваченном блоке');
-    assert.equal(found[0]!.parent, outer, 'индикатор принадлежит внешнему блоку');
+    assert.ok(found[0]!.parent === outer, 'индикатор принадлежит внешнему блоку');
     assert.ok(!badges(nested).length, 'на свободном вложенном блоке индикатора нет');
     assert.match(found[0]!.title, /Алиса/, 'подсказка называет держателя захвата');
   });
