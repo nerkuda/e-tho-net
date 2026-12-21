@@ -405,6 +405,12 @@ function buildPermanentBody(ctx: EditorContext, lifecycle: TabPaneLifecycle): HT
             permanent = created;
             draftKind = 'comment';
             html = created.body_html;
+            // Сразу после записи, ДО await clearDraft/clearDraftsFor (IPC —
+            // следующая макрозадача): иначе явный вызов попадёт в следующую
+            // макрозадачу и родит лишний второй GET владельца (e8a8ca12).
+            // Открытая вкладка «Метаданные» показывает свежие время и автора
+            // без переоткрытия (ошибка 7064b22b).
+            void refreshEditorOwnerMeta(ctx.ownerType, ctx.ownerId);
           }
         } else {
           const updated = await etn.comments.update(
@@ -415,6 +421,8 @@ function buildPermanentBody(ctx: EditorContext, lifecycle: TabPaneLifecycle): HT
           );
           permanent = updated;
           html = updated.body_html;
+          // См. выше: до await очистки черновиков (e8a8ca12).
+          void refreshEditorOwnerMeta(ctx.ownerType, ctx.ownerId);
         }
         await clearDraft(draftId);
         draftId = null;
@@ -426,9 +434,6 @@ function buildPermanentBody(ctx: EditorContext, lifecycle: TabPaneLifecycle): HT
         // Своя правка постоянного комментария: открытый документ публикации
         // обязан обновить блок мысли — сигнал слоя (ускоритель; с B1 приходит и своё событие).
         signalPermanentCommentSaved(ctx.ownerId, md);
-        // Открытая вкладка «Метаданные» показывает свежие время и автора без
-        // переоткрытия (ошибка 7064b22b).
-        void refreshEditorOwnerMeta(ctx.ownerType, ctx.ownerId);
         return html;
       } finally {
         releaseWrite();
