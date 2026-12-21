@@ -3728,16 +3728,42 @@ function applyOwnerAuthorship(
   if (Object.keys(storePatch).length > 0) store.update(storePatch);
 }
 
-/** Номера последних перечитываний авторства по владельцу (гонки ответов). */
-const ownerMetaRefreshSeq = new Map<string, number>();
+/**
+ * Токен текущей макрозадачи (ошибка 90d40f50, круг 1): явный вызов 7064b22b и
+ * сигнал фасада одного сохранения идут через микрозадачи одного тика и должны
+ * дать один GET, а сигнал следующего сохранения приходит уже в следующей
+ * макрозадаче и ставит отложенный повтор.
+ */
+let ownerMetaRefreshTick = 0;
+let ownerMetaRefreshTickTimer: ReturnType<typeof setTimeout> | null = null;
+
+function currentOwnerMetaRefreshTick(): number {
+  if (ownerMetaRefreshTickTimer === null) {
+    ownerMetaRefreshTickTimer = setTimeout(() => {
+      ownerMetaRefreshTickTimer = null;
+      ownerMetaRefreshTick += 1;
+    }, 0);
+  }
+  return ownerMetaRefreshTick;
+}
+
+/** Состояние GET-перечитывания авторства одного владельца в полёте. */
+interface OwnerMetaRefreshState {
+  promise: Promise<void>;
+  /** Токен макрозадачи, в которой начат текущий GET. */
+  tick: number;
+  /** Пришёл сигнал следующей макрозадачи, пока GET в полёте. */
+  pending: boolean;
+}
 
 /**
  * GET-перечитывания авторства в полёте по ключу `ownerType:ownerId` (ошибка
- * 90d40f50): повторные сигналы, пока первый запрос не завершён, схлопываются в
- * него, а не плодят лишние GET. Явные вызовы 7064b22b и фасадный сигнал одного
- * сохранения дают один запрос.
+ * 90d40f50): сигналы одного тика (включая явный вызов 7064b22b и фасадный
+ * сигнал одного сохранения) схлопываются в один запрос. Сигнал следующего
+ * сохранения, пришедший во время полёта, ставит `pending`: устаревший ответ не
+ * применяется, а после завершения полёта запускается свежий GET владельца.
  */
-const ownerMetaRefreshInFlight = new Map<string, Promise<void>>();
+const ownerMetaRefreshInFlight = new Map<string, OwnerMetaRefreshState>();
 
 /**
  * Обновляет поля авторства ОТКРЫТОЙ в редакторе сущности после локальной
@@ -3746,8 +3772,10 @@ const ownerMetaRefreshInFlight = new Map<string, Promise<void>>();
  * значением, не сущностью — ошибка 46867a36). Один GET владельца, если редактор
  * показывает именно его; патчим ТОЛЬКО поля авторства, чтобы не затереть более
  * свежие локальные правки полей. Best-effort: ошибка чтения не всплывает.
- * In-flight коалессинг: пока GET по ключу не завершён, повторный вызов
- * возвращает тот же промис (ошибка 90d40f50).
+ * In-flight коалессинг: пока GET по ключу не завершён, повторный вызов из того
+ * же тика возвращает тот же промис; вызов следующей макрозадачи ставит
+ * `pending` — устаревший ответ не применяется, после завершения запускается
+ * свежий GET (ошибка 90d40f50).
  */
 export function refreshEditorOwnerMeta(
   ownerType: 'thought' | 'link',
@@ -3765,17 +3793,26 @@ export function refreshEditorOwnerMeta(
     return Promise.resolve();
   }
   const key = `${ownerType}:${ownerId}`;
+  const tick = currentOwnerMetaRefreshTick();
   const inFlight = ownerMetaRefreshInFlight.get(key);
-  if (inFlight !== undefined) return inFlight;
-  const seq = (ownerMetaRefreshSeq.get(key) ?? 0) + 1;
-  ownerMetaRefreshSeq.set(key, seq);
+  if (inFlight !== undefined) {
+    if (tick !== inFlight.tick) inFlight.pending = true;
+    return inFlight.promise;
+  }
+  const state: OwnerMetaRefreshState = {
+    promise: Promise.resolve(),
+    tick,
+    pending: false,
+  };
   const task = (async (): Promise<void> => {
     try {
       const fresh: Thought | Link =
         ownerType === 'thought'
           ? await etn.thoughts.get(networkId, ownerId)
           : await etn.links.get(networkId, ownerId);
-      if (ownerMetaRefreshSeq.get(key) !== seq) return;
+      // Пока GET летел, пришёл сигнал следующей записи: этот снимок уже
+      // устарел — не применяем его, свежий GET запустит `finally`.
+      if (state.pending) return;
       if (fresh.id !== ownerId) return;
       const ctxAfter = currentEditorContext();
       if (
@@ -3795,9 +3832,16 @@ export function refreshEditorOwnerMeta(
   const tracked = task.finally(() => {
     // Пока полёт в карте, новый вызов получает этот же промис; удаление
     // открывает путь следующему запросу только после завершения.
-    ownerMetaRefreshInFlight.delete(key);
+    if (ownerMetaRefreshInFlight.get(key) === state) {
+      ownerMetaRefreshInFlight.delete(key);
+    }
+    if (state.pending) {
+      state.pending = false;
+      void refreshEditorOwnerMeta(ownerType, ownerId);
+    }
   });
-  ownerMetaRefreshInFlight.set(key, tracked);
+  state.promise = tracked;
+  ownerMetaRefreshInFlight.set(key, state);
   return tracked;
 }
 

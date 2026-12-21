@@ -2816,7 +2816,12 @@ async function saveRecordDates(
   }
 }
 
-async function removeRecord(id: string): Promise<void> {
+/**
+ * Удалить запись ленты. Экспортируется ради поведенческого теста (ошибка
+ * 90d40f50): `etn.comments.remove` возвращает void, поэтому сигнал активности
+ * владельцев шлётся здесь явно по `fresh.targets`.
+ */
+export async function removeRecord(id: string): Promise<void> {
   const ok = await confirmDialog(t('diary.deleteTitle'), t('diary.deleteQuestion'), true);
   if (!ok) return;
   const networkId = requireNetworkId();
