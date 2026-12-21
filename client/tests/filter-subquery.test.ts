@@ -101,7 +101,7 @@ function dialogButton(label: string): ShimElement {
   const button = top
     .findAll((node) => node.tagName === 'button')
     .find((node) => node.flatText().trim() === label);
-  assert.notEqual(button, undefined, `в открытом диалоге есть кнопка «${label}»`);
+  assert.ok(button !== undefined, `в открытом диалоге есть кнопка «${label}»`);
   return button!;
 }
 
@@ -195,7 +195,7 @@ function choiceItem(key: string): ShimElement {
   const item = body()
     .findAll((node) => node.classList.contains('ft-choice__item'))
     .find((node) => node.dataset['key'] === key);
-  assert.notEqual(item, undefined, `в списке «Что» есть строка ${key}`);
+  assert.ok(item !== undefined, `в списке «Что» есть строка ${key}`);
   return item!;
 }
 
@@ -414,9 +414,9 @@ describe('под-выборка: ячейка значения «список �
     await tick();
     assert.equal(dialogs().length, 1, 'модал открылся общей панелью диалогов');
     const modalRoot = dialogs()[0]!.findAll((node) => node.classList.contains('fq-modal'))[0]!;
-    assert.notEqual(modalRoot, undefined, 'тело модала — контейнер fq-modal');
+    assert.ok(modalRoot !== undefined, 'тело модала — контейнер fq-modal');
     const tree = modalRoot.findAll((node) => node.classList.contains('ft'))[0]!;
-    assert.notEqual(tree, undefined, 'внутри — тот же компонент редактора дерева');
+    assert.ok(tree !== undefined, 'внутри — тот же компонент редактора дерева');
 
     // Правит под-дерево тем же редактором: «+ условие» добавляет строку.
     tree
@@ -464,7 +464,7 @@ describe('под-выборка: ячейка значения «список �
     );
     assert.equal(subqBtn().getAttribute('aria-pressed'), 'false');
     assert.ok(exactOne(cell, 'fv') !== null, 'представление списка на месте');
-    assert.equal(exactOne(cell, 'fq-chip'), null, 'чипа выборки нет');
+    assert.ok(exactOne(cell, 'fq-chip') === null, 'чипа выборки нет');
   });
 
   it('«Отмена» не меняет значение; повторное открытие — редактирование', async () => {
@@ -495,7 +495,7 @@ describe('под-выборка: ячейка значения «список �
     const cell = render({ ...PLACE_LEAF(), value }, api) as unknown as ShimElement;
     assert.equal(cell.dataset['mode'], 'subquery', 'режим вычисляется из вида значения');
     const chip = exactOne(cell, 'fq-chip')!;
-    assert.equal(exactOne(cell, 'fv'), null, 'в режиме «выборка» виджет списка не показывается');
+    assert.ok(exactOne(cell, 'fv') === null, 'в режиме «выборка» виджет списка не показывается');
     assert.equal(chip.dataset['summary'], 'Город = Москва');
     assert.equal(exactOne(chip, 'fq-chip__open')!.flatText(), 'Город = Москва', 'подпись чипа');
     assert.match(exactOne(chip, 'fq-chip__open')!.title, /Город = Москва/, 'тултип несёт полный текст');
@@ -575,7 +575,7 @@ describe('под-выборка: ячейка значения «список �
     await tick();
     const outerTree = dialogs()[0]!.findAll((node) => node.classList.contains('ft'))[0]!;
     const innerCell = outerTree.findAll((node) => node.classList.contains('fq-cell'))[0]!;
-    assert.notEqual(innerCell, undefined, 'у строки под-выборки своя ячейка с режимом');
+    assert.ok(innerCell !== undefined, 'у строки под-выборки своя ячейка с режимом');
 
     innerCell
       .findAll((node) => node.tagName === 'button' && node.flatText().trim() === 'Выборка')[0]!
@@ -605,7 +605,7 @@ describe('под-выборка: ячейка значения «список �
 
   it('нерелевантный лист получает прежний виджет без переключателя режима', () => {
     const { cell } = buildCell(leafOf({ kind: 'property', property_id: CITY.id }, 'in'));
-    assert.equal(exactOne(cell, 'fq-mode'), null, 'текстовому свойству выборка не предлагается');
+    assert.ok(exactOne(cell, 'fq-mode') === null, 'текстовому свойству выборка не предлагается');
     assert.ok(deepExactOne(cell, 'fv') !== null, 'виджет значения строится как раньше');
   });
 

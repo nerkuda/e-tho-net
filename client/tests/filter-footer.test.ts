@@ -228,11 +228,11 @@ describe('футер отбора: имя, маркер ● и сохранен�
     // только «Применить»/«Очистить», поэтому ряд места редактор уводит в
     // прокручиваемый низ (задача c20b26ef, круг доработки).
     const place = handle.placeButtons as unknown as ShimElement;
-    assert.equal(exactOne(root, 'ff-save'), null, 'стандартный набор отключён');
+    assert.ok(exactOne(root, 'ff-save') === null, 'стандартный набор отключён');
     buttonByText(place, 'Готово')!.emit('click', {});
     assert.equal(done, 1);
     assert.ok(exactOne(place, 'ff-extra--cancel') !== null, 'кнопки профиля помечены своим id');
-    assert.equal(exactOne(actions, 'ff-extra--cancel'), null, 'ряд места — не в полосе действий');
+    assert.ok(exactOne(actions, 'ff-extra--cancel') === null, 'ряд места — не в полосе действий');
   });
 
   it('двухрядная компоновка: действия над отбором сверху, имя и сохранённые снизу', () => {
@@ -247,7 +247,7 @@ describe('футер отбора: имя, маркер ● и сохранен�
     // Ряд действий отдаётся ОТДЕЛЬНО от корня: редактор держит его в полосе
     // `.fe-actions` — она одна приклеена при низкой высоте окна (c20b26ef).
     const actions = handle.actions as unknown as ShimElement;
-    assert.equal(exactOne(root, 'ff-actions'), null, 'ряд действий — не в корне футера');
+    assert.ok(exactOne(root, 'ff-actions') === null, 'ряд действий — не в корне футера');
     const nameRow = exactOne(root, 'ff-name')!;
     // Верхний ряд — действия над текущим отбором и его результатами.
     assert.ok(exactOne(actions, 'ff-apply') !== null, '«Применить» — в верхнем ряду');
@@ -255,9 +255,12 @@ describe('футер отбора: имя, маркер ● и сохранен�
     // «Команды ▾» — кнопка МЕСТА: свой ряд `.ff-place`, чтобы в компакте уехать
     // в прокручиваемый низ (приклеены только «Применить»/«Очистить», c20b26ef).
     const place = handle.placeButtons as unknown as ShimElement;
-    assert.equal(exactOne(actions, 'ff-extra--commands'), null, '«Команды ▾» — не в ряду действий');
+    assert.ok(exactOne(actions, 'ff-extra--commands') === null, '«Команды ▾» — не в ряду действий');
     assert.ok(exactOne(place, 'ff-extra--commands') !== null, '«Команды ▾» — в ряду места');
-    assert.equal(exactOne(actions, 'ff-extra--saved'), null, 'кнопка сохранённых — не в верхнем ряду');
+    assert.ok(
+      exactOne(actions, 'ff-extra--saved') === null,
+      'кнопка сохранённых — не в верхнем ряду',
+    );
     // Нижний ряд — манипуляции с сохранёнными отборами: имя + «Сохранить» + «…».
     assert.ok(exactOne(nameRow, 'ff-name__input') !== null, 'поле имени — в нижнем ряду');
     assert.ok(exactOne(nameRow, 'ff-save') !== null, '«Сохранить» — в нижнем ряду');
@@ -275,7 +278,7 @@ describe('футер отбора: имя, маркер ● и сохранен�
     const root = handle.root as unknown as ShimElement;
     const actions = handle.actions as unknown as ShimElement;
     const place = handle.placeButtons as unknown as ShimElement;
-    assert.equal(exactOne(root, 'ff-name'), null, 'строки имени нет — футер без имени');
+    assert.ok(exactOne(root, 'ff-name') === null, 'строки имени нет — футер без имени');
     assert.ok(exactOne(place, 'ff-extra--saved') !== null, 'кнопка сохранена, не потеряна');
     assert.ok(exactOne(actions, 'ff-save') !== null, '«Сохранить» ушло в ряд действий');
   });
@@ -425,7 +428,7 @@ describe('футер отбора: фраза-превью и запрет пр�
     const fixed: string[] = [];
     const { handle, state } = buildFooter({ onFixIssue: (path) => fixed.push(path) });
     const root = handle.root as unknown as ShimElement;
-    assert.equal(exactOne(root, 'ff-fix'), null, 'отдельной кнопки «исправить» нет (п.10)');
+    assert.ok(exactOne(root, 'ff-fix') === null, 'отдельной кнопки «исправить» нет (п.10)');
     const text = exactOne(root, 'ff-preview__text')!;
     const actionClass = mod.FILTER_FOOTER_PREVIEW_ACTION_CLASS;
     assert.equal(text.classList.contains(actionClass), false, 'пока ошибок нет — перехода нет');
@@ -577,7 +580,7 @@ describe('футер отбора: раскраска фразы и тултип
     handle.refresh();
     const text = exactOne(root, 'ff-preview__text')!;
     const tip = exactOne(root, mod.FILTER_FOOTER_TIP_CLASS)!;
-    assert.notEqual(tip, null, 'тултип фразы нарисован');
+    assert.ok(tip !== null, 'тултип фразы нарисован');
     assert.ok(tip.flatText().startsWith(NESTED_TEXT), 'тултип начинается с той же фразы');
     for (const cls of ['ff-ph-op--and', 'ff-ph-op--or', 'ff-ph-paren--t2']) {
       assert.equal(exact(tip, cls).length, exact(text, cls).length, `разметка «${cls}» та же, что в строке`);

@@ -217,7 +217,7 @@ describe('секция сортировки: единый словарь клю�
     assert.equal(exactOne(chips[0]!, 'fs-chip__order')!.flatText(), '↑');
     assert.equal(exactOne(chips[1]!, 'fs-chip__order')!.flatText(), '↓');
     assert.equal(chips.length, 2, 'кнопка «+» не чип');
-    assert.notEqual(exactOne(root, 'fs-add'), null);
+    assert.ok(exactOne(root, 'fs-add') !== null);
 
     exactOne(chips[0]!, 'fs-chip__order')!.emit('click', {});
     assert.deepEqual(
@@ -242,7 +242,7 @@ describe('секция сортировки: единый словарь клю�
     const menu = (globalThis as any).document.body.findAll((node: ShimElement) =>
       node.classList.contains('ft-choice'),
     )[0];
-    assert.notEqual(menu, undefined, 'список открылся общей панелью дерева');
+    assert.ok(menu !== undefined, 'список открылся общей панелью дерева');
     const item = (menu as ShimElement).findAll((node: ShimElement) => node.classList.contains('ft-choice__item'))
       .find((node) => node.flatText().trim() === 'Город')!;
     item.emit('click', {});
@@ -332,9 +332,8 @@ describe('секция сортировки: диагностика ключа (
       },
     ];
     handle.refreshDiagnostics();
-    assert.equal(
-      exact(handle.root as unknown as ShimElement, mod.FILTER_SORT_CHIP_CLASS)[0],
-      chip,
+    assert.ok(
+      exact(handle.root as unknown as ShimElement, mod.FILTER_SORT_CHIP_CLASS)[0] === chip,
       'чип — тот же узел DOM (полной пересборки нет)',
     );
     assert.equal(chip.dataset['severity'], 'error');
@@ -345,9 +344,8 @@ describe('секция сортировки: диагностика ключа (
     // Запись снята — та же DOM, краска и причина уходят, базовая подсказка назад.
     state.issues = [];
     handle.refreshDiagnostics();
-    assert.equal(
-      exact(handle.root as unknown as ShimElement, mod.FILTER_SORT_CHIP_CLASS)[0],
-      chip,
+    assert.ok(
+      exact(handle.root as unknown as ShimElement, mod.FILTER_SORT_CHIP_CLASS)[0] === chip,
       'чип не заменён и при снятии записи',
     );
     assert.equal(chip.dataset['severity'], undefined);

@@ -230,7 +230,7 @@ describe('buildLinkValueEditor — всегда чип-режим, поле жи
     const clearBtn = corner.children.find((c) => c.textContent === '✕')!;
     clearBtn.dispatch('click', { stopPropagation: () => undefined });
     await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(removalDialogBackdrop(), undefined, 'модальный диалог снятия не открывается');
+    assert.ok(removalDialogBackdrop() === undefined, 'модальный диалог снятия не открывается');
     assert.deepEqual(saved, [null], 'corner «✕» clears all values (persists null)');
   });
 
@@ -473,7 +473,7 @@ describe('buildLinkValueEditor — чип-режим мини-облачков (
     )!;
     firstRemove.dispatch('click', { stopPropagation: () => undefined });
     await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(removalDialogBackdrop(), undefined, 'модальный диалог снятия не открывается');
+    assert.ok(removalDialogBackdrop() === undefined, 'модальный диалог снятия не открывается');
     assert.deepEqual(
       saved,
       [['ta-2']],

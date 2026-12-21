@@ -257,8 +257,8 @@ describe('фабрика редактора: состав контейнера',
   it('сортировку и футер можно снять (модальные места соберут своё)', () => {
     const { root, calls } = buildEditor('thoughts', { sort: false, footer: false });
     assert.ok(one(root, 'ft') !== null, 'дерево на месте');
-    assert.equal(one(root, 'fs-sort'), null, 'секции сортировки нет');
-    assert.equal(one(root, 'ff'), null, 'футера нет');
+    assert.ok(one(root, 'fs-sort') === null, 'секции сортировки нет');
+    assert.ok(one(root, 'ff') === null, 'футера нет');
     assert.deepEqual(calls, [], 'ничего лишнего не вызвано');
   });
 });
@@ -294,7 +294,7 @@ describe('фабрика редактора: колбэки хоста', () => {
         ],
       },
     });
-    assert.equal(buttonByText(root, 'Применить'), null, 'стандартного набора нет');
+    assert.ok(buttonByText(root, 'Применить') === null, 'стандартного набора нет');
     buttonByText(root, 'Готово')!.emit('click');
     assert.deepEqual(calls, ['done'], 'своя кнопка места работает');
   });
@@ -348,7 +348,7 @@ describe('фабрика редактора: колбэки хоста', () => {
     });
     const root = handle.root as unknown as ShimElement;
     assert.equal(handle.profile, 'chronicle');
-    assert.equal(buttonByText(root, 'Применить'), null, 'стандартного набора нет');
+    assert.ok(buttonByText(root, 'Применить') === null, 'стандартного набора нет');
     assert.ok(buttonByText(root, 'Готово') !== null, 'своя кнопка места на месте');
   });
 });
@@ -409,7 +409,7 @@ describe('фабрика редактора: диагностика запира
     });
     const root = editor.root as unknown as ShimElement;
     const row = one(root, 'ft-row')!;
-    assert.equal(one(root, 'ff-fix'), null, 'отдельной кнопки «исправить» нет (требование п.10)');
+    assert.ok(one(root, 'ff-fix') === null, 'отдельной кнопки «исправить» нет (требование п.10)');
     const previewText = one(root, 'ff-preview__text')!;
     assert.equal(
       previewText.classList.contains('ff-preview__text--action'),
@@ -462,7 +462,7 @@ describe('фабрика редактора: диагностика запира
 describe('фабрика редактора: refresh из модели', () => {
   it('правка модели хостом видна после refresh', () => {
     const { handle, root, state } = buildEditor('thoughts');
-    assert.equal(one(root, 'ft-row'), null, 'пока условий нет');
+    assert.ok(one(root, 'ft-row') === null, 'пока условий нет');
     state.tree.children.push({
       kind: 'leaf',
       entity: { kind: 'active' },
@@ -500,13 +500,13 @@ describe('фабрика редактора: диагностика без пе�
       },
     ];
     handle.refreshDiagnostics();
-    assert.equal(one(root, 'fs-chip'), chip, 'чип — тот же узел DOM');
+    assert.ok(one(root, 'fs-chip') === chip, 'чип — тот же узел DOM');
     assert.equal(chip!.dataset['severity'], 'error', 'запись `sort[0]` покрасила существующий чип');
     assert.ok(chip!.classList.contains('fs-chip--error'));
 
     hostIssues = [];
     handle.refreshDiagnostics();
-    assert.equal(one(root, 'fs-chip'), chip, 'при снятии записи чип не пересобран');
+    assert.ok(one(root, 'fs-chip') === chip, 'при снятии записи чип не пересобран');
     assert.equal(chip!.dataset['severity'], undefined, 'краска снята');
     assert.equal(chip!.classList.contains('fs-chip--error'), false);
   });

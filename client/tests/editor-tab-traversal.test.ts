@@ -525,7 +525,10 @@ describe('остановки Tab по вкладкам мысли (требов�
       const { setGroupExpanded } = await import('../src/renderer/editor/group.js');
       const group = pane!.querySelector('.group') as unknown as ShimElement;
       assert.equal(setGroupExpanded(group as unknown as HTMLElement, false), true);
-      assert.equal(group.querySelector(':scope > .group-body'), null, 'тело свёрнутой группы снято');
+      assert.ok(
+        group.querySelector(':scope > .group-body') === null,
+        'тело свёрнутой группы снято',
+      );
       assert.equal(group.querySelector('.group-header')!.tabIndex, 0, 'заголовок остался остановкой');
     } finally {
       h.destroy();
@@ -557,7 +560,7 @@ describe('остановки Tab по вкладкам мысли (требов�
           'без каретки в теле не больше одной остановки — у первой строки',
         );
         for (const stop of stops) {
-          assert.equal(stop, cells[0], 'остановка без каретки — ячейка имени первой строки');
+          assert.ok(stop === cells[0], 'остановка без каретки — ячейка имени первой строки');
         }
       }
       const splitters = pane.querySelectorAll('.row-splitter') as unknown as ShimElement[];
@@ -586,7 +589,7 @@ describe('остановки Tab по вкладкам мысли (требов�
       assert.ok(rows.length >= 1, 'строки вложений построены');
       const rowStops = rows.filter((row) => row.tabIndex === 0);
       assert.equal(rowStops.length, 1, 'у списка вложений ровно одна остановка Tab — у строки');
-      assert.equal(rowStops[0], rows[0], 'без каретки остановка — первая строка');
+      assert.ok(rowStops[0] === rows[0], 'без каретки остановка — первая строка');
       for (const row of rows) {
         for (const control of row.querySelectorAll('button, [tabindex]') as unknown as ShimElement[]) {
           assert.ok(control.tabIndex < 0, 'кнопки строки выведены из Tab-обхода');
@@ -630,7 +633,7 @@ describe('остановки Tab по вкладкам мысли (требов�
       assert.ok(rows.length >= 1, 'строки упоминаний построены');
       const rowStops = rows.filter((row) => row.tabIndex === 0);
       assert.equal(rowStops.length, 1, 'у списка упоминаний ровно одна остановка Tab — у строки');
-      assert.equal(rowStops[0], rows[0], 'без каретки остановка — первая строка');
+      assert.ok(rowStops[0] === rows[0], 'без каретки остановка — первая строка');
     } finally {
       h.destroy();
     }
@@ -681,7 +684,10 @@ describe('остановки Tab по вкладкам мысли (требов�
     const h = await setup({ owner: 'link' });
     try {
       assert.equal(tabButtons(h.host).length, 3, 'у связи три вкладки');
-      assert.equal(h.scrollBox.querySelector('.editor-title-input'), null, 'поля наименования у связи нет');
+      assert.ok(
+        h.scrollBox.querySelector('.editor-title-input') === null,
+        'поля наименования у связи нет',
+      );
       const mainPane = h.pane()!;
       const entry = h.editor.editorPanelEntryTarget();
       if (entry !== null) {

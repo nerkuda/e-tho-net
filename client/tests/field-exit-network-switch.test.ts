@@ -96,12 +96,12 @@ describe('flushLiveEdits: живая правка до смены контекс
       blurCalls += 1;
     });
     input.focus();
-    assert.equal(active(), input, 'поле в фокусе перед уходом');
+    assert.ok(active() === input, 'поле в фокусе перед уходом');
 
     flushLiveEdits();
 
     assert.deepEqual(docEvents, [FLUSH_LIVE_EDITS_EVENT], 'живым редакторам разослан запрос записи');
-    assert.equal(active(), body(), 'фокус передан в body');
+    assert.ok(active() === body(), 'фокус передан в body');
     assert.equal(body().tabIndex, -1, 'body получил tabindex, как в панельном уровне');
     assert.equal(blurCalls, 0, 'blur() не вызывается: у markdown-поля это не коммит');
   });
@@ -111,7 +111,7 @@ describe('flushLiveEdits: живая правка до смены контекс
     body().focus();
     flushLiveEdits();
     assert.deepEqual(docEvents, [FLUSH_LIVE_EDITS_EVENT], 'запрос записи не зависит от фокуса');
-    assert.equal(active(), body());
+    assert.ok(active() === body());
   });
 
   it('нередактируемая цель (кнопка): событие уходит, фокус остаётся на кнопке', () => {
@@ -121,7 +121,7 @@ describe('flushLiveEdits: живая правка до смены контекс
     button.focus();
     flushLiveEdits();
     assert.deepEqual(docEvents, [FLUSH_LIVE_EDITS_EVENT], 'запрос записи не зависит от фокуса');
-    assert.equal(active(), button, 'фокус остался на кнопке');
+    assert.ok(active() === button, 'фокус остался на кнопке');
   });
 
   it('CodeMirror-поверхность (`.cm-content`) считается полем правки', () => {
@@ -133,7 +133,7 @@ describe('flushLiveEdits: живая правка до смены контекс
     body().append(host);
     editor.focus();
     flushLiveEdits();
-    assert.equal(active(), body(), 'фокус передан в body');
+    assert.ok(active() === body(), 'фокус передан в body');
   });
 });
 

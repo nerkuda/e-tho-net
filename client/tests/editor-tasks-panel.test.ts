@@ -678,10 +678,9 @@ describe('зона «Задачи» редактора: точечная пра�
       const textNode = rowNode.querySelector('.ui-task-row-text');
       click(true);
       await h.settle();
-      assert.equal(rowOf(h.group, 'c1:0'), rowNode, 'узел строки сохранён');
-      assert.equal(
-        rowNode.querySelector('.ui-task-row-text'),
-        textNode,
+      assert.ok(rowOf(h.group, 'c1:0') === rowNode, 'узел строки сохранён');
+      assert.ok(
+        rowNode.querySelector('.ui-task-row-text') === textNode,
         'содержимое строки не пересобрано: чекбокс патчится точечно',
       );
       assert.equal(
@@ -749,7 +748,7 @@ describe('зона «Задачи» редактора: точечная пра�
       const item = body
         .querySelectorAll('.menu-item')
         .find((node) => node.flatText().includes(t('tasks.undateRow')));
-      assert.equal(item, undefined, 'команды в меню нет (уточнение 2026-11-16)');
+      assert.ok(item === undefined, 'команды в меню нет (уточнение 2026-11-16)');
     } finally {
       h.destroy();
     }
