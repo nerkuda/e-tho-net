@@ -18,11 +18,18 @@
  *  3) скрытая вкладка не читает в фоне: репойнт копится dirty, показ
  *     перечитывает новые концы одним чтением на месте;
  *  4) переключение на другую связь (хук `registerTabRetarget('links')`)
- *     перецеливает вкладку на месте, не пересоздавая панель.
+ *     перецеливает вкладку на месте, не пересоздавая панель;
+ *  5) репойнт на конец с той же видимой подписью, но другим id, пересобирает
+ *     облачко (учёт `slot.thoughtId`): `data-hp-owner-id` — новый id;
+ *  6) у владельца-мысли вкладка `links` («Упоминания») при смене мысли идёт
+ *     прежним путём: хук возвращает `false`, панель пересобирает содержимое
+ *     (новый корень `.links-tab` в том же узле панели).
  *
  * Гейт для мутаций: убрать вызов хука в редакторе — падают кейсы 1–3;
  * не обновлять `link`/концы в хуке — кейсы 1–3; пересоздавать блоки — кейсы
- * 1–2; не проверять `isConnected` — кейс 3; убрать регистрацию хука — кейс 4.
+ * 1–2; не проверять `isConnected` — кейс 3; убрать регистрацию хука — кейс 4;
+ * снять `slot.thoughtId === ref.id` — кейс 5; вернуть `true` из хука `links`
+ * для владельца-мысли — кейс 6.
  */
 
 import assert from 'node:assert/strict';
@@ -202,6 +209,17 @@ const THOUGHT_TYPES: any[] = [
     font_strike: null,
   },
 ];
+
+/** Минимальный DTO мысли для цели редактора с владельцем-мыслью. */
+function makeThought(id: string, title: string): any {
+  return {
+    ...makeRef(id, { title }),
+    synonyms: [],
+    version: 1,
+    created_at: '2026-01-01T00:00:00.000Z',
+    updated_at: '2026-01-01T00:00:00.000Z',
+  };
+}
 
 interface EtnMock {
   refs: Map<string, ThoughtRef>;
@@ -462,6 +480,47 @@ async function openLinkEditor(options: OpenLinkOptions = {}): Promise<OpenedLink
   return { mods, mock, emit, host, root };
 }
 
+/** Монтирует редактор мысли (владелец-мысль) с открытой вкладкой `links`. */
+async function openThoughtEditor(
+  thought: any,
+): Promise<{ mods: EditorModules; host: ShimElement }> {
+  shimDom();
+  installEtn([]);
+  const mods = await loadModules();
+  mods.router.resetEventRouter();
+  mods.queryRegistry.resetQueryRegistry();
+  mods.locks.__resetForTests();
+  mods.keymap.keymapInternals.reset();
+  mods.actions.actionRegistryInternals.reset();
+  mods.actions.registerFieldActions();
+  mods.store.update({
+    networkId: NET,
+    screen: 'workspace',
+    me: { id: 'u1', display_name: 'Первый участник' },
+    focus: null,
+    editorTarget: { kind: 'thought', id: thought.id, thought },
+    selectedLinkId: null,
+    structuresActiveThoughtId: thought.id,
+    structuresActiveThought: thought,
+    thoughtTypes: THOUGHT_TYPES,
+    linkTypes: [],
+    collapsedGroups: {},
+    rtStatus: 'connected',
+    rtStatusByNetwork: { [NET]: 'connected' },
+  } as any);
+  const host = new ShimElement('div');
+  mods.editor.mountEditor(host as any);
+  await flush();
+  mods.editor.editorInternals.activateTab('links');
+  await flush();
+  await waitFor(
+    () => findAllByClass(host, 'links-tab').length > 0,
+    2000,
+    'вкладка «Упоминания» мысли построена',
+  );
+  return { mods, host };
+}
+
 // ---------------------------------------------------------------------------
 // Кейсы
 // ---------------------------------------------------------------------------
@@ -661,5 +720,66 @@ describe('вкладка «Мысли» редактора связи: внеш�
     assert.ok(blocks1[1] === targetBlock0, 'блок назначения — тот же узел при смене связи');
     assert.ok(cloudOf(blocks1[0]!) !== sourceCloud0, 'облачко источника пересобрано');
     assert.ok(cloudOf(blocks1[1]!) !== targetCloud0, 'облачко назначения пересобрано');
+  });
+
+  it('репойнт на конец с той же подписью пересобирает облачко по thoughtId', async () => {
+    const sharedTitle = 'Одинаковая подпись';
+    const { mock, emit, root } = await openLinkEditor({
+      refs: [
+        makeRef(SOURCE, { title: sharedTitle }),
+        makeRef(TARGET, { title: 'Назначение' }),
+        makeRef(NEW_SOURCE, { title: sharedTitle }),
+        makeRef(NEW_TARGET, { title: 'Новое назначение' }),
+      ],
+    });
+    const [sourceBlock0] = endpointBlocks(root) as [ShimElement, ShimElement];
+    const sourceCloud0 = cloudOf(sourceBlock0)!;
+    assert.equal(cloudTitle(sourceCloud0), sharedTitle);
+    assert.equal(sourceCloud0.dataset['hpOwnerId'], SOURCE);
+
+    const before = mock.resolveCalls;
+    emit('link.updated', {
+      id: LINK_ID,
+      changes: { source_id: NEW_SOURCE, target_id: NEW_TARGET },
+      version: 2,
+    });
+    await waitFor(() => mock.resolveCalls > before, 2000, 'перечитывание новых концов');
+    await waitFor(
+      () => cloudTitle(cloudOf(endpointBlocks(root)[1]!)) === 'Новое назначение',
+      2000,
+      'назначение перецелено',
+    );
+
+    assert.deepEqual(mock.resolveIds[mock.resolveIds.length - 1], [NEW_SOURCE, NEW_TARGET]);
+    const sourceCloud1 = cloudOf(endpointBlocks(root)[0]!)!;
+    assert.ok(sourceCloud1 !== sourceCloud0, 'облачко с той же подписью пересобрано под новый id');
+    assert.equal(sourceCloud1.dataset['hpOwnerId'], NEW_SOURCE, 'облачко указывает на новый id');
+    assert.equal(sourceCloud1.dataset['hpTitle'], sharedTitle, 'видимая подпись не изменилась');
+  });
+
+  it('смена мысли у владельца-мысли на вкладке links идёт прежним путём (хук вернул false)', async () => {
+    const first = makeThought('t-first', 'Первая мысль');
+    const second = makeThought('t-second', 'Вторая мысль');
+    const { mods, host } = await openThoughtEditor(first);
+    const root0 = findAllByClass(host, 'links-tab')[0]!;
+    const pane = root0.closest('.tab-pane');
+    assert.ok(pane !== null, 'панель вкладки найдена');
+
+    mods.store.update({
+      editorTarget: { kind: 'thought', id: second.id, thought: second },
+      structuresActiveThought: second,
+      structuresActiveThoughtId: second.id,
+    } as any);
+    await waitFor(
+      () => {
+        const roots = findAllByClass(host, 'links-tab');
+        return roots.length === 1 && roots[0] !== root0;
+      },
+      2000,
+      'вкладка «Упоминания» пересобрана по умолчанию при смене мысли',
+    );
+    const root1 = findAllByClass(host, 'links-tab')[0]!;
+    assert.ok(root1.closest('.tab-pane') === pane, 'панель вкладки — тот же узел');
+    assert.ok(!pane!.contains(root0), 'прежний корень вкладки снят');
   });
 });
