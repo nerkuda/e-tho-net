@@ -129,6 +129,7 @@ import { onRoutedRealtimeEvent } from '../../lib/live/event-router.js';
 import { isThoughtVisualEvent } from '../../lib/live/thought-visual-events.js';
 import { isTrashVisibilityEvent } from '../../lib/live/trash-events.js';
 import { matchesKeyPrefix, queryKeys } from '../../lib/live/query-keys.js';
+import { signalOwnerActivityChanged } from '../../lib/live/mutator.js';
 import {
   asRealtimeCause,
   invalidateQueries,
@@ -2822,6 +2823,12 @@ async function removeRecord(id: string): Promise<void> {
   try {
     const fresh = await etn.comments.get(networkId, id);
     await etn.comments.remove(networkId, id, fresh.version);
+    // `comments.remove` возвращает void (ответа с targets нет) — явный сигнал
+    // активности владельцев по прочитанным целям (ошибка 90d40f50): открытый
+    // редактор любого из них перечитает строки «кем и когда изменено».
+    for (const target of fresh.targets) {
+      signalOwnerActivityChanged(target.owner_type, target.owner_id);
+    }
     // Локальная мутация — тем же путём, что чужая: гасим ключ слоя, лента
     // перечитается отложенно до уже загруженной глубины (дозагруженные «+50»
     // не теряем, прокрутка не прыгает — f5809943).

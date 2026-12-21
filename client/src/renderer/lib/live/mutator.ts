@@ -170,6 +170,25 @@ export function signalOwnerActivity(ownerId: string): void {
 }
 
 /**
+ * Сигнал «активность владельца (мысль/связь) изменилась ЛОКАЛЬНОЙ записью»
+ * (ошибка 90d40f50): комментарий, хроно-запись, задача, значение свойства.
+ * Адресный сигнальный ключ `ownerActivity` без зарегистрированных записей —
+ * редактор перечитывает поля авторства показанного владельца через
+ * `onQueryInvalidated`. Не путать с {@link signalOwnerActivity}: тот гасит
+ * страницу отбора «Структур» по активности комментария.
+ */
+export function signalOwnerActivityChanged(
+  ownerType: 'thought' | 'link',
+  ownerId: string,
+): void {
+  invalidateQueries(queryKeys.ownerActivity(), {
+    local: 'owner-activity',
+    id: ownerId,
+    data: { owner_type: ownerType, owner_id: ownerId },
+  } satisfies LocalMutationSignal);
+}
+
+/**
  * Сигнал «сохранён ПОСТОЯННЫЙ комментарий мысли/связи» (своя правка из
  * редактора). `bodyMd` едет в сигнале, чтобы под stale рабочая область правила
  * блок точечно, без перечитывания сборки.

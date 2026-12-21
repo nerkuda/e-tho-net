@@ -90,6 +90,7 @@ export {
   putMutationResult,
   runOptimistic,
   signalOwnerActivity,
+  signalOwnerActivityChanged,
   signalPermanentCommentSaved,
   signalPublicationCompositionChanged,
   signalPublicationOrderChanged,

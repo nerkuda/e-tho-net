@@ -104,6 +104,7 @@ import {
   queryKeys,
   signalThoughtSaved,
   signalThoughtUpdated,
+  type LocalMutationSignal,
 } from '../lib/live/index.js';
 // Набор свойств показанной сущности зависит от определений свойств её типа
 // (ошибка 74b94c26): realtime-события `property-definition.*` и локальные
@@ -1275,6 +1276,27 @@ export function mountEditor(editorHost: HTMLElement): void {
     // `patchHeader` (смена типа — с перечитыванием типозависимых вкладок).
     // Подписка живёт всё время жизни приложения (регистрация один раз).
     onRoutedRealtimeEvent(applyRealtimeToEditorTarget);
+
+    // Локальная активность владельца (ошибка 90d40f50): после локального
+    // сохранения комментария/хроно-записи/задачи/свойства фасад `lib/etn.ts`
+    // эмитит сигнал `ownerActivity`; показанный в редакторе владелец
+    // перечитывает поля авторства тем же путём, что после внешнего события
+    // (refreshEditorOwnerMeta). Чужих владельцев отсекает проверка контекста
+    // внутри refreshEditorOwnerMeta, поэтому лишних GET нет.
+    onQueryInvalidated((prefix, _keys, cause) => {
+      if (prefix !== queryKeys.ownerActivity()) return;
+      const signal = cause as LocalMutationSignal | undefined;
+      if (signal?.local !== 'owner-activity') return;
+      const ownerType = signal.data?.['owner_type'];
+      const ownerId = signal.data?.['owner_id'];
+      if (
+        (ownerType === 'thought' || ownerType === 'link') &&
+        typeof ownerId === 'string' &&
+        ownerId !== ''
+      ) {
+        void refreshEditorOwnerMeta(ownerType, ownerId);
+      }
+    });
 
     // Изменение НАБОРА ВЛОЖЕНИЙ владельца обновляет и счётчик, и список вкладки
     // «Вложения». Оба источника (локальные правки и чужие realtime-события)
@@ -3710,19 +3732,29 @@ function applyOwnerAuthorship(
 const ownerMetaRefreshSeq = new Map<string, number>();
 
 /**
+ * GET-перечитывания авторства в полёте по ключу `ownerType:ownerId` (ошибка
+ * 90d40f50): повторные сигналы, пока первый запрос не завершён, схлопываются в
+ * него, а не плодят лишние GET. Явные вызовы 7064b22b и фасадный сигнал одного
+ * сохранения дают один запрос.
+ */
+const ownerMetaRefreshInFlight = new Map<string, Promise<void>>();
+
+/**
  * Обновляет поля авторства ОТКРЫТОЙ в редакторе сущности после локальной
  * записи, которая не возвращает DTO владельца (значение свойства: сервер
  * поднимает `updated_at`/`updated_by` без инкремента версии, а REST отвечает
  * значением, не сущностью — ошибка 46867a36). Один GET владельца, если редактор
  * показывает именно его; патчим ТОЛЬКО поля авторства, чтобы не затереть более
  * свежие локальные правки полей. Best-effort: ошибка чтения не всплывает.
+ * In-flight коалессинг: пока GET по ключу не завершён, повторный вызов
+ * возвращает тот же промис (ошибка 90d40f50).
  */
-export async function refreshEditorOwnerMeta(
+export function refreshEditorOwnerMeta(
   ownerType: 'thought' | 'link',
   ownerId: string,
 ): Promise<void> {
   const networkId = store.state.networkId;
-  if (networkId === null) return;
+  if (networkId === null) return Promise.resolve();
   const ctx = currentEditorContext();
   if (
     ctx === null ||
@@ -3730,32 +3762,43 @@ export async function refreshEditorOwnerMeta(
     ctx.ownerId !== ownerId ||
     !ctxLoaded(ctx)
   ) {
-    return;
+    return Promise.resolve();
   }
   const key = `${ownerType}:${ownerId}`;
+  const inFlight = ownerMetaRefreshInFlight.get(key);
+  if (inFlight !== undefined) return inFlight;
   const seq = (ownerMetaRefreshSeq.get(key) ?? 0) + 1;
   ownerMetaRefreshSeq.set(key, seq);
-  try {
-    const fresh: Thought | Link =
-      ownerType === 'thought'
-        ? await etn.thoughts.get(networkId, ownerId)
-        : await etn.links.get(networkId, ownerId);
-    if (ownerMetaRefreshSeq.get(key) !== seq) return;
-    if (fresh.id !== ownerId) return;
-    const ctxAfter = currentEditorContext();
-    if (
-      ctxAfter === null ||
-      ctxAfter.ownerType !== ownerType ||
-      ctxAfter.ownerId !== ownerId ||
-      !ctxLoaded(ctxAfter)
-    ) {
-      return;
+  const task = (async (): Promise<void> => {
+    try {
+      const fresh: Thought | Link =
+        ownerType === 'thought'
+          ? await etn.thoughts.get(networkId, ownerId)
+          : await etn.links.get(networkId, ownerId);
+      if (ownerMetaRefreshSeq.get(key) !== seq) return;
+      if (fresh.id !== ownerId) return;
+      const ctxAfter = currentEditorContext();
+      if (
+        ctxAfter === null ||
+        ctxAfter.ownerType !== ownerType ||
+        ctxAfter.ownerId !== ownerId ||
+        !ctxLoaded(ctxAfter)
+      ) {
+        return;
+      }
+      applyOwnerAuthorship(ownerType, ownerId, authorshipPatchOf(fresh));
+    } catch {
+      // Перечитать не удалось — метаданные обновятся следующим сохранением или
+      // realtime-событием; сама запись значения уже прошла.
     }
-    applyOwnerAuthorship(ownerType, ownerId, authorshipPatchOf(fresh));
-  } catch {
-    // Перечитать не удалось — метаданные обновятся следующим сохранением или
-    // realtime-событием; сама запись значения уже прошла.
-  }
+  })();
+  const tracked = task.finally(() => {
+    // Пока полёт в карте, новый вызов получает этот же промис; удаление
+    // открывает путь следующему запросу только после завершения.
+    ownerMetaRefreshInFlight.delete(key);
+  });
+  ownerMetaRefreshInFlight.set(key, tracked);
+  return tracked;
 }
 
 /**

@@ -24,6 +24,8 @@
 
 import { EtnError } from '@etn/shared';
 
+import { signalOwnerActivityChanged } from './live/index.js';
+
 import {
   isIpcErrorEnvelope,
   type IpcErrorEnvelope,
@@ -176,6 +178,131 @@ function structuresFacade(bridge: EtnBridgeApi): EtnApi['structures'] {
  * ({@link callCancellable}), остальные методы идут через восстановление
  * `EtnError`.
  */
+/**
+ * Сообщить слою, что активность владельца сдвинута локальной записью
+ * (ошибка 90d40f50). Адресат — редактор, открытый на этом владельце: он
+ * перечитает поля авторства для вкладки «Метаданные» через
+ * `refreshEditorOwnerMeta`. Чужие владельцы отсекаются проверкой контекста.
+ */
+function emitOwnerActivity(ownerType: unknown, ownerId: unknown): void {
+  if (
+    (ownerType === 'thought' || ownerType === 'link') &&
+    typeof ownerId === 'string' &&
+    ownerId !== ''
+  ) {
+    signalOwnerActivityChanged(ownerType, ownerId);
+  }
+}
+
+/**
+ * Разослать сигнал активности по владельцам комментария: полный список целей
+ * ответа (`targets`) плюс первичный владелец; `extra` — адрес из аргументов
+ * вызова (`create`, `addTarget`, `removeTarget`, входные `targets`). Повторы
+ * схлопываются; ошибочный/отсутствующий результат просто не даёт сигналов.
+ */
+function emitCommentActivity(
+  comment: unknown,
+  extra: ReadonlyArray<{ ownerType: unknown; ownerId: unknown }> = [],
+): void {
+  const seen = new Set<string>();
+  const emit = (ownerType: unknown, ownerId: unknown): void => {
+    if (
+      (ownerType !== 'thought' && ownerType !== 'link') ||
+      typeof ownerId !== 'string' ||
+      ownerId === ''
+    ) {
+      return;
+    }
+    const key = `${ownerType}|${ownerId}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    signalOwnerActivityChanged(ownerType, ownerId);
+  };
+  if (typeof comment === 'object' && comment !== null) {
+    const value = comment as { owner_type?: unknown; owner_id?: unknown; targets?: unknown };
+    if (Array.isArray(value.targets)) {
+      for (const target of value.targets) {
+        if (typeof target === 'object' && target !== null) {
+          const item = target as { owner_type?: unknown; owner_id?: unknown };
+          emit(item.owner_type, item.owner_id);
+        }
+      }
+    }
+    emit(value.owner_type, value.owner_id);
+  }
+  for (const item of extra) emit(item.ownerType, item.ownerId);
+}
+
+/**
+ * Фасад комментариев: восстановление `EtnError` + локальный сигнал активности
+ * владельца после успешной записи (ошибка 90d40f50). `remove` возвращает
+ * `void` без целей — явный эмит у вызывающего (экран «Дневник»/хроно-вкладка).
+ */
+function commentsFacade(bridge: EtnBridgeApi): EtnApi['comments'] {
+  const base = withIpcErrorRevival(bridge.comments);
+  return {
+    ...base,
+    create: (networkId, ownerType, ownerId, input) =>
+      base.create(networkId, ownerType, ownerId, input).then((comment) => {
+        emitCommentActivity(comment, [{ ownerType, ownerId }]);
+        return comment;
+      }),
+    createMulti: (networkId, targets, input) =>
+      base.createMulti(networkId, targets, input).then((comment) => {
+        emitCommentActivity(
+          comment,
+          targets.map((target) => ({ ownerType: target.owner_type, ownerId: target.owner_id })),
+        );
+        return comment;
+      }),
+    update: (networkId, id, input, expectedVersion) =>
+      base.update(networkId, id, input, expectedVersion).then((comment) => {
+        emitCommentActivity(comment);
+        return comment;
+      }),
+    addTarget: (networkId, id, ownerType, ownerId, expectedVersion) =>
+      base.addTarget(networkId, id, ownerType, ownerId, expectedVersion).then((comment) => {
+        emitCommentActivity(comment, [{ ownerType, ownerId }]);
+        return comment;
+      }),
+    removeTarget: (networkId, id, ownerType, ownerId, expectedVersion) =>
+      base.removeTarget(networkId, id, ownerType, ownerId, expectedVersion).then((comment) => {
+        // Удалённый владелец мог не попасть в targets ответа — берём из аргументов.
+        emitCommentActivity(comment, [{ ownerType, ownerId }]);
+        return comment;
+      }),
+  };
+}
+
+/** Фасад задач: `patch` несёт ревизии комментариев — сигнал по их целям. */
+function tasksFacade(bridge: EtnBridgeApi): EtnApi['tasks'] {
+  const base = withIpcErrorRevival(bridge.tasks);
+  return {
+    ...base,
+    patch: (networkId, input) =>
+      base.patch(networkId, input).then((result) => {
+        for (const revision of result.revisions ?? []) emitCommentActivity(revision);
+        return result;
+      }),
+  };
+}
+
+/** Фасад свойств: `set`/`remove` меняют активность владельца из аргументов. */
+function propertiesFacade(bridge: EtnBridgeApi): EtnApi['properties'] {
+  const base = withIpcErrorRevival(bridge.properties);
+  return {
+    ...base,
+    set: (networkId, ownerType, ownerId, key, value, side) =>
+      base.set(networkId, ownerType, ownerId, key, value, side).then(() => {
+        emitOwnerActivity(ownerType, ownerId);
+      }),
+    remove: (networkId, ownerType, ownerId, key, side) =>
+      base.remove(networkId, ownerType, ownerId, key, side).then(() => {
+        emitOwnerActivity(ownerType, ownerId);
+      }),
+  };
+}
+
 function thoughtTypeViewsFacade(bridge: EtnBridgeApi): EtnApi['thoughtTypeViews'] {
   const base = withIpcErrorRevival(bridge.thoughtTypeViews);
   return {
@@ -204,6 +331,9 @@ export const etn: EtnApi = new Proxy(
       }
       if (prop === 'structures') return withIpcErrorRevival(structuresFacade(api));
       if (prop === 'thoughtTypeViews') return thoughtTypeViewsFacade(api);
+      if (prop === 'comments') return commentsFacade(api);
+      if (prop === 'tasks') return tasksFacade(api);
+      if (prop === 'properties') return propertiesFacade(api);
       const value = (api as unknown as Record<string, unknown>)[prop];
       // Неймспейсы оборачиваем, чтобы их методы восстанавливали `EtnError`
       // из конверта ошибки (f14962ca); скаляры/промисы без обёртки отдаём как есть.
