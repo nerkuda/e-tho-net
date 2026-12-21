@@ -5247,7 +5247,7 @@ export function applyManifest(
           code: 'chronology_link_target_skipped',
           entity_type: 'comment',
           entity_id: c.id,
-          details: { link_id: c.owner_id },
+          details: { link_id: linkIdRemap.get(c.owner_id) ?? c.owner_id },
         });
         continue;
       }
@@ -5261,12 +5261,16 @@ export function applyManifest(
       // Q11: запись, пропущенная целиком, фиксируется в warnings[].
       if (c.kind === 'chronological' && thoughtTarget === undefined) {
         skippedNoThoughtIds.add(c.id);
+        const firstSkippedLinkId = skippedLinkManifestIds[0];
         summary.warnings.push({
           code: 'chronology_link_target_skipped',
           entity_type: 'comment',
           entity_id: c.id,
           details: {
-            link_id: skippedLinkManifestIds[0] ?? null,
+            link_id:
+              firstSkippedLinkId === undefined
+                ? null
+                : (linkIdRemap.get(firstSkippedLinkId) ?? firstSkippedLinkId),
             reason: 'no_thought_target',
           },
         });

@@ -1131,6 +1131,81 @@ describe(
       }
     });
 
+    it('Q9: тот же id и тройка — защищённые поля приёмника сохранены и property_value_conflict', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const anchor = createThought(ndb, { title: 'Q9 тот же id якорь' }, USER);
+        const a = createThought(ndb, { title: 'Q9 тот же id A' }, USER);
+        const b = createThought(ndb, { title: 'Q9 тот же id B' }, USER);
+        const localLink = createLink(ndb, { source_id: a.id, target_id: b.id }, USER);
+        const permId = randomUUID();
+        const manifest = minimalManifest({
+          thoughts: [makeThought(a.id, a.title), makeThought(b.id, b.title)],
+          links: [
+            makeLink(localLink.id, a.id, b.id, {
+              active: false,
+              marked_for_deletion: true,
+              marked_for_deletion_at: NOW,
+              marked_for_deletion_by: USER,
+              color: '#ff0000',
+              style: 'dashed',
+              width: 5,
+            }),
+          ],
+          comments: [
+            makeComment('link', localLink.id, permId, 'permanent', 'постоянник при совпадении id'),
+          ],
+        });
+
+        const result = apply(ndb, manifest, anchor.id);
+        assert.equal(result.links_created, 0, 'ребро не создано заново');
+        assert.equal(result.link_duplicates, 0, 'совпадение по ID и тройке — не дубль');
+        assert.equal(result.link_collisions, 0);
+        assert.deepEqual(result.createdLinkIds, []);
+        assert.deepEqual(result.updatedLinkIds, [localLink.id], 'совпавшее ребро — обновлённое');
+
+        const link = getLink(ndb, localLink.id);
+        assert.ok(link !== null);
+        assert.equal(link.active, true, 'active приёмника сохранён');
+        assert.equal(link.marked_for_deletion, false, 'корзина приёмника сохранена');
+        assert.equal(link.color, null, 'color приёмника сохранён');
+        assert.equal(link.style, null, 'style приёмника сохранён');
+        assert.equal(link.width, null, 'width приёмника сохранён');
+        const conflicts = warningsOf(result.warnings, 'property_value_conflict', localLink.id);
+        assert.deepEqual(
+          conflicts.map((w) => w.details?.property as string).sort(),
+          ['active', 'color', 'marked_for_deletion', 'style', 'width'],
+        );
+        for (const warning of conflicts) assert.equal(warning.entity_type, 'link');
+        const activeWarning = conflicts.find((w) => w.details?.property === 'active');
+        assert.deepEqual(activeWarning?.details, {
+          property: 'active',
+          existing_value: true,
+          imported_value: false,
+        });
+
+        const perm = ndb
+          .prepare("SELECT owner_id, body_md FROM comments_v WHERE id = ? AND kind = 'permanent'")
+          .get(permId) as { owner_id: string; body_md: string } | undefined;
+        assert.ok(perm !== undefined);
+        assert.equal(perm.owner_id, localLink.id);
+        assert.equal(perm.body_md, 'постоянник при совпадении id');
+
+        const repeat = apply(ndb, manifest, anchor.id);
+        assert.deepEqual(repeat.updatedLinkIds, [], 'повтор без изменений не обновляет');
+        assert.equal(
+          warningsOf(repeat.warnings, 'property_value_conflict', localLink.id).length,
+          5,
+        );
+        const commentsCount = ndb
+          .prepare('SELECT COUNT(*) AS n FROM comments_v WHERE owner_id = ?')
+          .get(localLink.id) as { n: number };
+        assert.equal(commentsCount.n, 1);
+      } finally {
+        ndb.close();
+      }
+    });
+
     it('Q6/Q8: надгробие ребра восстанавливается с created_at без изменений и updated_at — момент импорта', () => {
       const ndb = createInMemoryNetworkDb();
       try {
@@ -1664,6 +1739,123 @@ describe(
           link_id: linkId,
           reason: 'no_thought_target',
         });
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('Q11/Q8: при коллизии ID ребра details.link_id в chronology_link_target_skipped — фактический UUID', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const anchor = createThought(ndb, { title: 'Q11 коллизия якорь' }, USER);
+        const a = createThought(ndb, { title: 'Q11 коллизия A' }, USER);
+        const b = createThought(ndb, { title: 'Q11 коллизия B' }, USER);
+        const c = createThought(ndb, { title: 'Q11 коллизия C' }, USER);
+        const linkType = createLinkType(
+          ndb,
+          { name_forward: 'Q11 Коллизия включает', name_reverse: 'Q11 Коллизия входит' },
+          USER,
+        );
+        // Занятое локальное ребро c → a; манифест занимает его id под a → b.
+        const occupied = createLink(
+          ndb,
+          { source_id: c.id, target_id: a.id, type_id: linkType.id },
+          USER,
+        );
+        const primaryId = randomUUID();
+        const noThoughtId = randomUUID();
+        const mixedId = randomUUID();
+        const attId = randomUUID();
+        const manifest = minimalManifest({
+          thoughts: [
+            makeThought(a.id, a.title),
+            makeThought(b.id, b.title),
+            makeThought(c.id, c.title),
+          ],
+          links: [makeLink(occupied.id, a.id, b.id, { type_id: linkType.id })],
+          comments: [
+            makeComment('link', occupied.id, primaryId, 'chronological', 'тело владельца-связи', {
+              valid_from: '2025-01-01T00:00:00.000Z',
+              valid_to: '2025-01-02T00:00:00.000Z',
+            }),
+            makeComment('thought', randomUUID(), noThoughtId, 'chronological', 'тело без мысли', {
+              valid_from: '2025-01-03T00:00:00.000Z',
+              valid_to: '2025-01-04T00:00:00.000Z',
+              targets: [{ owner_type: 'link', owner_id: occupied.id }],
+            }),
+            makeComment('thought', a.id, mixedId, 'chronological', 'тело смешанной', {
+              valid_from: '2025-01-05T00:00:00.000Z',
+              valid_to: '2025-01-06T00:00:00.000Z',
+              targets: [
+                { owner_type: 'thought', owner_id: a.id },
+                { owner_type: 'link', owner_id: occupied.id },
+              ],
+            }),
+          ],
+          attachments: [makeAttachment('link', occupied.id, attId)],
+        });
+
+        const result = apply(ndb, manifest, anchor.id);
+        assert.equal(result.link_collisions, 1);
+        assert.equal(result.links_created, 1);
+        assert.equal(result.createdLinkIds.length, 1);
+        const newLinkId = result.createdLinkIds[0]!;
+        assert.notEqual(newLinkId, occupied.id, 'создано новое ребро с новым UUID');
+        const collisionWarning = findWarning(result.warnings, 'link_id_collision', newLinkId);
+        assert.ok(collisionWarning !== undefined);
+        assert.deepEqual(collisionWarning?.details, { manifest_id: occupied.id });
+
+        const primaryWarning = findWarning(
+          result.warnings,
+          'chronology_link_target_skipped',
+          primaryId,
+        );
+        assert.ok(primaryWarning !== undefined);
+        assert.equal(primaryWarning.entity_type, 'comment');
+        assert.deepEqual(
+          primaryWarning.details,
+          { link_id: newLinkId },
+          'первичный владелец-связь: фактический UUID нового ребра',
+        );
+
+        const noThoughtWarning = findWarning(
+          result.warnings,
+          'chronology_link_target_skipped',
+          noThoughtId,
+        );
+        assert.ok(noThoughtWarning !== undefined);
+        assert.equal(noThoughtWarning.entity_type, 'comment');
+        assert.deepEqual(noThoughtWarning.details, {
+          link_id: newLinkId,
+          reason: 'no_thought_target',
+        });
+
+        const mixedRow = ndb
+          .prepare(
+            "SELECT body_md, body_html FROM comments_v WHERE id = ? AND kind = 'chronological'",
+          )
+          .get(mixedId) as { body_md: string; body_html: string } | undefined;
+        assert.ok(mixedRow !== undefined);
+        assert.ok(
+          mixedRow.body_md.startsWith(
+            `Пропущено при импорте: цель-связь «Q11 Коллизия включает» (\`${newLinkId}\`).`,
+          ),
+          `пометка Q11 с фактическим UUID: ${JSON.stringify(mixedRow.body_md)}`,
+        );
+        assert.ok(!mixedRow.body_md.includes(occupied.id), 'занятый id не упоминается');
+        assert.deepEqual(
+          warningsOf(result.warnings, 'chronology_link_target_skipped', mixedId),
+          [],
+        );
+        assert.equal(result.chronological_link_targets_skipped, 1);
+        assert.equal(result.chronological_comments_added, 1);
+        assert.equal(result.chronological_comments_skipped, 2);
+
+        const attachmentWarning = findWarning(result.warnings, 'link_attachment_skipped', attId);
+        assert.ok(attachmentWarning !== undefined);
+        assert.deepEqual(attachmentWarning.details, { link_id: newLinkId });
+        assert.equal(result.attachments_imported, 0);
+        assert.equal(result.attachments_skipped, 1);
       } finally {
         ndb.close();
       }
