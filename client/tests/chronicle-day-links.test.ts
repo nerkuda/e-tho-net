@@ -165,10 +165,9 @@ describe('связи дня: разбор ответа и блок дня (1fb10
     const factRow = block.querySelector('.diary-day-link-fact');
     const linkRows = block.querySelectorAll('.diary-day-link-ref');
     renderDayLinks(block as unknown as HTMLElement, day, actions);
-    assert.equal(block.querySelector('.diary-day-link-fact'), factRow, 'тот же узел строки факта');
-    assert.equal(
-      block.querySelector('.diary-day-link-ref'),
-      linkRows[0],
+    assert.ok(block.querySelector('.diary-day-link-fact') === factRow, 'тот же узел строки факта');
+    assert.ok(
+      block.querySelector('.diary-day-link-ref') === linkRows[0],
       'тот же узел первой строки ссылки',
     );
     assert.equal(block.querySelectorAll('.diary-day-link-ref').length, 2, 'дублей нет');
@@ -186,9 +185,8 @@ describe('связи дня: разбор ответа и блок дня (1fb10
     const facts = block.querySelector('.diary-day-links-facts');
     const list = block.querySelector('.diary-day-links-list');
     assert.ok(facts !== null && list !== null);
-    assert.equal(
-      block.children[0],
-      facts,
+    assert.ok(
+      block.children[0] === facts,
       'датовые факты идут перед date-ссылками (порядок требования)',
     );
     assert.equal(facts.querySelectorAll('.diary-day-link-fact').length, 1);

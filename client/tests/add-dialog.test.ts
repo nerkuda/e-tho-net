@@ -487,9 +487,8 @@ describe('pickThoughtsDialog prefillText (карточка ETN 34ffbd75, при�
 describe('pickThoughtsDialog: охват поиска — только текущая сеть (ошибка 81be082f)', () => {
   it('в диалоге выбора цели внутрисетевой связи нет переключателя охвата', async () => {
     const ui = await openDialog();
-    assert.equal(
-      ui.formStack.querySelector('.cross-network-toggle'),
-      null,
+    assert.ok(
+      ui.formStack.querySelector('.cross-network-toggle') === null,
       'переключателя «по всем сетям» в диалоге нет',
     );
     ui.cancelBtn.click();

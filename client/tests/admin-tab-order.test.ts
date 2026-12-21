@@ -354,9 +354,8 @@ describe('админ-панель: таблицы вкладок — одна о
 
     const stops = await tabStops();
     const inside = stops.filter((node) => table.contains(node));
-    assert.deepEqual(
-      inside,
-      [table],
+    assert.ok(
+      inside.length === [table].length && inside.every((node, i) => node === [table][i]),
       'таблица «Пользователи» — ровно одна остановка Tab (обёртка .ui-table)',
     );
     const at = stops.indexOf(table);
@@ -380,7 +379,10 @@ describe('админ-панель: таблицы вкладок — одна о
 
     const stops = await tabStops();
     const inside = stops.filter((node) => table.contains(node));
-    assert.deepEqual(inside, [table], 'таблица «Сети» — ровно одна остановка Tab');
+    assert.ok(
+      inside.length === [table].length && inside.every((node, i) => node === [table][i]),
+      'таблица «Сети» — ровно одна остановка Tab',
+    );
     const at = stops.indexOf(table);
     assert.ok(at >= 0, 'обёртка таблицы входит в Tab-обход документа');
     const next = stops[at + 1];

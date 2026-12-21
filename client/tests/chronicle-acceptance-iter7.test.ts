@@ -128,7 +128,7 @@ describe('приёмка №7, п.1: строка значения в одну �
     );
     const line = root.querySelector('.dpd-value')!;
     for (const child of children) {
-      assert.equal(child.parent, line, 'контрол — прямой потомок строки, без обёртки-контейнера');
+      assert.ok(child.parent === line, 'контрол — прямой потомок строки, без обёртки-контейнера');
     }
     assert.equal(root.querySelectorAll('.dpd-times').length, 0, 'нет промежуточного контейнера времени');
     assertSingleRow();
@@ -152,7 +152,7 @@ describe('приёмка №7, п.1: строка значения в одну �
     );
     const line = root.querySelector('.dpd-value')!;
     for (const child of children) {
-      assert.equal(child.parent, line, 'контрол — прямой потомок строки, без обёртки-контейнера');
+      assert.ok(child.parent === line, 'контрол — прямой потомок строки, без обёртки-контейнера');
     }
     assertSingleRow();
   });

@@ -267,7 +267,7 @@ describe('запись целиком: Ctrl+↑/↓ сворачивают/ра�
     applyRecordCollapsed(feed.card('r1') as unknown as HTMLElement, true, LABELS);
     assert.equal(feed.body('r1').hidden, true, 'после Ctrl+↑ тело скрыто');
     assert.equal(feed.card('r1').classList.contains('is-collapsed'), true, 'карточка свёрнута');
-    assert.equal(feed.body('r1'), bodyNode, 'тело — тот же узел (переключение на месте)');
+    assert.ok(feed.body('r1') === bodyNode, 'тело — тот же узел (переключение на месте)');
 
     press(feed.root, 'ArrowDown', { ctrlKey: true });
     assert.deepEqual(calls[1], ['2026-09-11', 'r1', false], 'запрос развернуть тело записи');

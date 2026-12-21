@@ -202,7 +202,7 @@ function dayCell(day: string): ShimElement {
   const cell = host
     .querySelectorAll('.cal-day')
     .find((node) => ((node as unknown as { title?: string }).title ?? '') === day);
-  assert.notEqual(cell, undefined, `в календаре есть ячейка ${day}`);
+  assert.ok(cell !== undefined, `в календаре есть ячейка ${day}`);
   return cell!;
 }
 

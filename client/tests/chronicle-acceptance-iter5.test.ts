@@ -340,11 +340,7 @@ describe('приёмка №5, п.3: диалог «Дата/период»', ()
     yearBtn.click();
     const yearInput = byClass(root, 'cal-year-input')!;
     assert.notEqual(yearInput.style.display, 'none', 'поле года раскрыто');
-    assert.equal(
-      yearInput.parent,
-      byClass(root, 'cal-year-cell'),
-      'поле года стоит в ячейке года',
-    );
+    assert.ok(yearInput.parent === byClass(root, 'cal-year-cell'), 'поле года стоит в ячейке года');
     assert.equal(yearBtn.style.display, 'none', 'подпись года скрыта на время ввода');
     yearInput.value = '2027';
     yearInput.emit('change');

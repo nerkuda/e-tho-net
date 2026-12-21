@@ -207,7 +207,7 @@ describe('вкладка «Вложения»: roving-каретка списк�
     assert.equal(list!.tabIndex, -1, 'корень списка вне Tab-обхода');
     const stops = rows.filter((row) => row.tabIndex === 0);
     assert.equal(stops.length, 1, 'ровно одна строка — остановка Tab');
-    assert.equal(stops[0], rows[0], 'без каретки остановка — первая строка');
+    assert.ok(stops[0] === rows[0], 'без каретки остановка — первая строка');
     for (const row of rows) {
       for (const control of row.findAll((node) => node.tagName === 'button')) {
         assert.equal(control.tabIndex, -1, 'кнопки строки выведены из Tab-обхода');
@@ -217,7 +217,7 @@ describe('вкладка «Вложения»: roving-каретка списк�
     rows[0]!.focus();
     list!.emit('focusin', { target: rows[0] });
     assert.equal(press(rows[0]!, 'ArrowDown'), true, 'ArrowDown обработан списком');
-    assert.equal(active(), rows[1], 'DOM-фокус перешёл на вторую строку');
+    assert.ok(active() === rows[1], 'DOM-фокус перешёл на вторую строку');
     assert.equal(rows[1]!.tabIndex, 0, 'Tab-стоп переехал вместе с кареткой');
     assert.equal(rows[0]!.tabIndex, -1, 'прежняя строка выведена из Tab-обхода');
     assert.equal(rows[1]!.classList.contains('is-current'), true, 'каретка и фокус согласованы');
@@ -239,8 +239,8 @@ describe('вкладка «Вложения»: roving-каретка списк�
     rows[1]!.focus();
     list!.emit('focusin', { target: rows[1] });
     assert.equal(press(rows[1]!, 'End'), true, 'End обработан');
-    assert.equal(active(), rows[2], 'End — последняя строка');
+    assert.ok(active() === rows[2], 'End — последняя строка');
     assert.equal(press(rows[2]!, 'Home'), true, 'Home обработан');
-    assert.equal(active(), rows[0], 'Home — первая строка');
+    assert.ok(active() === rows[0], 'Home — первая строка');
   });
 });
