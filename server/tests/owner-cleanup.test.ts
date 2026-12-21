@@ -449,7 +449,7 @@ describe(
       }
     });
 
-    it('deleteThought in a layer hides the attachment there but keeps the base row and file', () => {
+    it('deleteThought in a layer hides the ownership there and keeps the base-owned attachment visible and the file', () => {
       const tmp = mkdtempSync(path.join(os.tmpdir(), 'etn-cleanup-layer-'));
       const db = new DatabaseConstructor(':memory:');
       db.pragma('foreign_keys = ON');
@@ -469,11 +469,11 @@ describe(
         ndb.useLayer(layerId);
         const deletedAttachments = deleteThought(ndb, a, undefined, USER);
 
-        // В слое вложение скрыто (надгробие владения + строки), файл на диске цел.
-        assert.deepEqual(deletedAttachments, [
-          { id: file.id, title: 'layer.txt', url: null, file_path: file.file_path },
-        ]);
-        assert.equal(getAttachment(ndb, file.id), null);
+        // В слое надгроблено только владение A; живое владение в основе удерживает
+        // вложение (hasLiveOwnershipAnywhere) — строка вложения и файл целы.
+        assert.deepEqual(deletedAttachments, []);
+        assert.notEqual(getAttachment(ndb, file.id), null);
+        assert.equal(hasOwnership(ndb, file.id, 'thought', a), false);
         assert.ok(file.file_path !== null && existsSync(file.file_path));
 
         // Основа не тронута: строка вложения и владение живы.
@@ -514,7 +514,7 @@ describe(
       }
     });
 
-    it('deleteThought in a layer hides and returns attachments of incident links', () => {
+    it('deleteThought in a layer keeps attachments of incident links visible while a live ownership exists in another layer', () => {
       const ndb = createInMemoryNetworkDb();
       try {
         const a = seedThought(ndb, null, 'A');
@@ -532,15 +532,127 @@ describe(
 
         const deletedAttachments = deleteThought(ndb, a, undefined, USER);
 
+        // Владение связи в основе живо (в слое — надгробие), поэтому вложение не скрыто.
+        assert.deepEqual(deletedAttachments, []);
+        assert.notEqual(getAttachment(ndb, att.id), null);
+        assert.equal(hasOwnership(ndb, att.id, 'link', link.id), false);
+        ndb.useLayer(BASE_LAYER_ID);
+        assert.notEqual(getAttachment(ndb, att.id), null);
+        assert.equal(hasOwnership(ndb, att.id, 'link', link.id), true);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('deleteThought in a layer hides and returns attachments of incident links created in the layer', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const a = seedThought(ndb, null, 'A');
+        const b = seedThought(ndb, null, 'B');
+        const layerId = seedLayerId(ndb);
+        ndb.useLayer(layerId);
+        const link = createLink(ndb, { source_id: a, target_id: b }, USER);
+        const att = createAttachment(
+          ndb,
+          'link',
+          link.id,
+          { kind: 'url', url: 'https://example.com/link-layer-own', title: 'Вложение связи слоя' },
+          USER,
+        );
+
+        const deletedAttachments = deleteThought(ndb, a, undefined, USER);
+
         assert.deepEqual(deletedAttachments, [
           {
             id: att.id,
-            title: 'Вложение связи',
-            url: 'https://example.com/link-layer',
+            title: 'Вложение связи слоя',
+            url: 'https://example.com/link-layer-own',
             file_path: null,
           },
         ]);
         assert.equal(getAttachment(ndb, att.id), null);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('deleteThought in a sibling layer keeps the attachment visible while a live owner exists in another layer', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const a = seedThought(ndb, null, 'A');
+        const b = seedThought(ndb, null, 'B');
+        const att = createAttachment(
+          ndb,
+          'thought',
+          a,
+          { kind: 'url', url: 'https://example.com/sibling-layer', title: 'Сиблинг-вложение' },
+          USER,
+        );
+        const layerL1 = seedLayerId(ndb);
+        ndb.useLayer(layerL1);
+        addOwners(ndb, att.id, 'thought', [b], USER);
+        const layerL2 = seedLayerId(ndb);
+        ndb.useLayer(layerL2);
+
+        const deletedAttachments = deleteThought(ndb, a, undefined, USER);
+
+        // Живое владение B в L1 (и владение A в основе) удерживает вложение:
+        // в L2 оно не скрывается, снимок не возвращается.
+        assert.deepEqual(deletedAttachments, []);
+        assert.notEqual(getAttachment(ndb, att.id), null);
+        assert.equal(hasOwnership(ndb, att.id, 'thought', a), false);
+        // Владение A в L2 надгроблено теневой строкой, основа не тронута.
+        const tomb = ndb
+          .prepare(
+            'SELECT deleted FROM attachment_owners WHERE attachment_id = ? AND owner_id = ? AND layer_id = ?',
+          )
+          .get(att.id, a, layerL2) as { deleted: number } | undefined;
+        assert.equal(tomb?.deleted, 1, 'владение A в L2 надгроблено');
+        ndb.useLayer(layerL1);
+        assert.equal(hasOwnership(ndb, att.id, 'thought', a), true);
+        assert.equal(hasOwnership(ndb, att.id, 'thought', b), true);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('deleteThought in a layer hides the attachment once the last live ownership in the layer is gone', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const a = seedThought(ndb, null, 'A');
+        const b = seedThought(ndb, null, 'B');
+        const layerId = seedLayerId(ndb);
+        ndb.useLayer(layerId);
+        const att = createAttachment(
+          ndb,
+          'thought',
+          a,
+          { kind: 'url', url: 'https://example.com/last-layer-owner', title: 'Последнее владение слоя' },
+          USER,
+        );
+        addOwners(ndb, att.id, 'thought', [b], USER);
+
+        // Пока живо владение B в том же слое — вложение остаётся видимым.
+        assert.deepEqual(deleteThought(ndb, a, undefined, USER), []);
+        assert.notEqual(getAttachment(ndb, att.id), null);
+
+        // Ушёл последний живой владелец в рабочих слоях — вложение скрыто, снимок возвращён.
+        const deleted = deleteThought(ndb, b, undefined, USER);
+        assert.deepEqual(deleted, [
+          {
+            id: att.id,
+            title: 'Последнее владение слоя',
+            url: 'https://example.com/last-layer-owner',
+            file_path: null,
+          },
+        ]);
+        assert.equal(getAttachment(ndb, att.id), null);
+        const rows = ndb
+          .prepare(
+            'SELECT owner_id, deleted FROM attachment_owners WHERE attachment_id = ? AND layer_id = ? ORDER BY owner_id',
+          )
+          .all(att.id, layerId) as { owner_id: string; deleted: number }[];
+        assert.deepEqual(rows.map((r) => r.deleted), [1, 1], 'оба владения слоя надгроблены');
       } finally {
         ndb.close();
       }
@@ -723,6 +835,90 @@ describe(
         const thoughtRows = thoughtActivityRes.json().data as ActivityRow[];
         assert.deepEqual(thoughtRows.map((row) => row.action), ['deleted', 'created']);
         assert.equal(thoughtRows[0]!.layer_id, layerId);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('REST: удаление мысли в сиблинг-слое не скрывает вложение с живым владением в L1 и не пишет attachment/deleted', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const thoughtA = (await apiCreateThought(ctx, { title: 'Сиблинг A' })).data.id as string;
+        const attachRes = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtA}/attachments`,
+          headers: authHeaders(ctx),
+          payload: { kind: 'url', url: 'https://example.com/rest-sibling', title: 'Вложение сиблинга' },
+        });
+        assert.equal(attachRes.statusCode, 201, attachRes.body);
+        const attId = (attachRes.json().data as { id: string }).id;
+
+        const l1Res = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/layers`,
+          headers: authHeaders(ctx),
+          payload: { title: 'Сиблинг L1' },
+        });
+        assert.equal(l1Res.statusCode, 201, l1Res.body);
+        const l1 = (l1Res.json().data as { id: string }).id;
+        const selL1 = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/layers/${l1}/select`,
+          headers: authHeaders(ctx),
+          payload: {},
+        });
+        assert.equal(selL1.statusCode, 200, selL1.body);
+        const thoughtB = (await apiCreateThought(ctx, { title: 'Сиблинг B' })).data.id as string;
+        const ownerRes = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/attachments/${attId}/owners`,
+          headers: authHeaders(ctx),
+          payload: { owner_type: 'thought', owner_ids: [thoughtB] },
+        });
+        assert.equal(ownerRes.statusCode, 200, ownerRes.body);
+
+        const l2Res = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/layers`,
+          headers: authHeaders(ctx),
+          payload: { title: 'Сиблинг L2', parent_id: BASE_LAYER_ID },
+        });
+        assert.equal(l2Res.statusCode, 201, l2Res.body);
+        const l2 = (l2Res.json().data as { id: string }).id;
+        const selL2 = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/layers/${l2}/select`,
+          headers: authHeaders(ctx),
+          payload: {},
+        });
+        assert.equal(selL2.statusCode, 200, selL2.body);
+
+        const delRes = await ctx.app.inject({
+          method: 'DELETE',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtA}`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(delRes.statusCode, 204, delRes.body);
+
+        const getAtt = await ctx.app.inject({
+          method: 'GET',
+          url: `/api/v1/networks/${ctx.networkId}/attachments/${attId}`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(getAtt.statusCode, 200, 'вложение видно в L2 при живом владении в L1');
+
+        const activityRes = await ctx.app.inject({
+          method: 'GET',
+          url: `/api/v1/networks/${ctx.networkId}/activity?entity_type=attachment&entity_id=${attId}`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(activityRes.statusCode, 200, activityRes.body);
+        const rows = activityRes.json().data as ActivityRow[];
+        assert.equal(
+          rows.some((row) => row.action === 'deleted'),
+          false,
+          'attachment/deleted в L2 не пишется при живом владении в L1',
+        );
       } finally {
         await closeRestContext(ctx);
       }
@@ -981,7 +1177,7 @@ describe(
       }
     });
 
-    it('deleteLink в слое скрывает вложение связи и возвращает снимок, не трогая основу', () => {
+    it('deleteLink в слое при живом владении основы не скрывает вложение связи и не возвращает снимок', () => {
       const ndb = createInMemoryNetworkDb();
       try {
         const a = seedThought(ndb, null, 'A');
@@ -999,6 +1195,36 @@ describe(
 
         const deleted = deleteLink(ndb, link.id, undefined, USER);
 
+        // Владение связи в основе живо (в слое — надгробие), вложение видно в слое.
+        assert.deepEqual(deleted, []);
+        assert.notEqual(getAttachment(ndb, att.id), null);
+        assert.equal(hasOwnership(ndb, att.id, 'link', link.id), false);
+        ndb.useLayer(BASE_LAYER_ID);
+        assert.notEqual(getAttachment(ndb, att.id), null);
+        assert.equal(hasOwnership(ndb, att.id, 'link', link.id), true);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('deleteLink в слое скрывает вложение связи и возвращает снимок, когда последнее живое владение — в слое', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const a = seedThought(ndb, null, 'A');
+        const b = seedThought(ndb, null, 'B');
+        const layerId = seedLayerId(ndb);
+        ndb.useLayer(layerId);
+        const link = createLink(ndb, { source_id: a, target_id: b }, USER);
+        const att = createAttachment(
+          ndb,
+          'link',
+          link.id,
+          { kind: 'url', url: 'https://example.com/delete-link-layer', title: 'Вложение слоя' },
+          USER,
+        );
+
+        const deleted = deleteLink(ndb, link.id, undefined, USER);
+
         assert.deepEqual(deleted, [
           {
             id: att.id,
@@ -1008,8 +1234,6 @@ describe(
           },
         ]);
         assert.equal(getAttachment(ndb, att.id), null);
-        ndb.useLayer(BASE_LAYER_ID);
-        assert.notEqual(getAttachment(ndb, att.id), null);
       } finally {
         ndb.close();
       }
@@ -1252,7 +1476,7 @@ describe(
       }
     });
 
-    it('REST: PATCH /thoughts/{id} со сменой parent_id в слое пишет attachment/deleted', async () => {
+    it('REST: PATCH /thoughts/{id} со сменой parent_id в слое не скрывает вложение при живом владении основы', async () => {
       const ctx = await buildRestContext();
       try {
         const oldParent = (await apiCreateThought(ctx, { title: 'Старый родитель' })).data.id as string;
@@ -1282,6 +1506,48 @@ describe(
         });
         assert.equal(patchRes.statusCode, 200, patchRes.body);
 
+        // Владение связи в основе живо — вложение не скрыто и deleted не пишется.
+        const rows = await restEntityActivity(ctx, 'attachment', attId);
+        assert.deepEqual(rows.map((r) => r.action), ['created']);
+        const still = await restApi(ctx, 'GET', `/attachments/${attId}`);
+        assert.equal(still.statusCode, 200, still.body);
+        assert.notEqual(getAttachment(ctx.ndb, attId), null);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('REST: PATCH /thoughts/{id} со сменой parent_id в слое пишет attachment/deleted, когда владение в слое', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const oldParent = (await apiCreateThought(ctx, { title: 'Старый родитель' })).data.id as string;
+        const newParent = (await apiCreateThought(ctx, { title: 'Новый родитель' })).data.id as string;
+        const child = (await apiCreateThought(ctx, { title: 'Ребёнок' })).data.id as string;
+        const link = createLink(
+          ctx.ndb,
+          { source_id: oldParent, target_id: child },
+          ctx.adminId,
+        );
+
+        const layerRes = await restApi(ctx, 'POST', '/layers', { title: 'Слой переноса' });
+        assert.equal(layerRes.statusCode, 201, layerRes.body);
+        const layerId = (layerRes.json().data as { id: string }).id;
+        const selectRes = await restApi(ctx, 'POST', `/layers/${layerId}/select`, {});
+        assert.equal(selectRes.statusCode, 200, selectRes.body);
+
+        const attachRes = await restApi(ctx, 'POST', `/links/${link.id}/attachments`, {
+          kind: 'url',
+          url: 'https://example.com/reparent-attachment-layer',
+          title: 'Вложение старого родителя',
+        });
+        assert.equal(attachRes.statusCode, 201, attachRes.body);
+        const attId = (attachRes.json().data as { id: string }).id;
+
+        const patchRes = await restApi(ctx, 'PATCH', `/thoughts/${child}`, {
+          parent_id: newParent,
+        });
+        assert.equal(patchRes.statusCode, 200, patchRes.body);
+
         const rows = await restEntityActivity(ctx, 'attachment', attId);
         assert.deepEqual(rows.map((r) => r.action), ['deleted', 'created']);
         assert.equal(rows[0]!.layer_id, layerId);
@@ -1289,7 +1555,7 @@ describe(
         assert.equal(rows[0]!.entity_title, 'attachment "Вложение старого родителя"');
         const hidden = await restApi(ctx, 'GET', `/attachments/${attId}`);
         assert.equal(hidden.statusCode, 404, hidden.body);
-        assert.notEqual(getAttachment(ctx.ndb, attId), null);
+        assert.equal(getAttachment(ctx.ndb, attId), null);
       } finally {
         await closeRestContext(ctx);
       }

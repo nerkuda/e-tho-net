@@ -379,12 +379,12 @@ function tombstoneChunk(
   }
   const hiddenAttachments: DeletedAttachmentSnapshot[] = [];
   for (const attachmentId of affectedAttachmentIds) {
-    // Вложение теряет видимость в этом слое, когда в его цепочке не осталось ни
-    // одного живого владения (файл общий для всех слоёв — из слоя не трогается).
-    const stillVisible = ndb
-      .prepare('SELECT 1 FROM attachment_owners_v WHERE attachment_id = ? LIMIT 1')
-      .get(attachmentId);
-    if (stillVisible === undefined) {
+    // Вложение теряет видимость в этом слое, лишь когда живых владений не
+    // осталось ни в одном рабочем слое (hasLiveOwnershipAnywhere, как в
+    // removeOwner): цепочная attachment_owners_v не видит владельца в
+    // сиблинг-слое и ошибочно скрывала живое вложение (ошибка 0eb0e466).
+    // Файл общий для всех слоёв — из слоя не трогается (§5.3).
+    if (!hasLiveOwnershipAnywhere(ndb, attachmentId)) {
       const snapshot = readLayerAttachmentSnapshot(ndb, attachmentId);
       if (snapshot !== null) hiddenAttachments.push(snapshot);
       materializeTombstone(ndb, 'attachments', attachmentId);
