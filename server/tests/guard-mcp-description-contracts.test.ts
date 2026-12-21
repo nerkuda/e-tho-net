@@ -26,7 +26,9 @@
  * `etn.comments.update` (8e34b02f) линия `COMMENTS_UPDATE_ANCHORS` проверяется
  * ещё и независимым чтением `server/src/mcp/tools/comments.ts`; тема
  * `comments.delete` (314c427f) держит линию `COMMENTS_DELETE_ANCHORS` и
- * запрет упоминать `attachments`. Якорный блок
+ * запрет упоминать `attachments`; контракт пустых строк на стыках секций
+ * `comments.edit` (d6344da2) держат линии `COMMENTS_EDIT_ANCHORS` и
+ * `COMMENTS_EDIT_GUIDE_ANCHORS`. Якорный блок
  * `self-source-anchors` держит тексты всех `it` и скелет файла; пересчёт —
  * `npm run guard:anchors -- server/tests/guard-mcp-description-contracts.test.ts`.
  * Граница: таблицы фикстур не дублируют 20 прежних списков фраз — они
@@ -161,6 +163,26 @@ const COMMENTS_DELETE_ANCHORS: readonly string[] = [
   'and its targets',
 ];
 
+/** Якорные фразы контракта пустых строк `etn.comments.edit` (0.17.3, ошибка d6344da2). */
+const COMMENTS_EDIT_ANCHORS: readonly string[] = [
+  '`replace_section` makes `text` the whole section body verbatim',
+  'empty lines right after the heading',
+  'empty line before the next heading',
+  'invents no separator',
+  'only if `text` carries it',
+  '`append`/`prepend` join through one empty line',
+  'etn.guide { topic: "comments.edit" }',
+];
+
+/** Якорные фразы контракта пустых строк в теме `comments.edit` (0.17.3, ошибка d6344da2). */
+const COMMENTS_EDIT_GUIDE_ANCHORS: readonly string[] = [
+  'Section separators are NOT invented',
+  'exists only if the body itself has it',
+  'including empty lines right',
+  'after the heading AND the empty line before the next heading',
+  'a leading empty line is kept, a trailing empty line is kept',
+];
+
 /** Чистый детектор: фразы линии, которых нет в тексте описания. */
 function phraseGaps(description: string, phrases: readonly string[]): string[] {
   return phrases.filter((phrase) => !description.includes(phrase));
@@ -266,6 +288,34 @@ const PHRASE_FIXTURES: readonly PhraseFixture[] = [
     expectedMissing: ['and its targets'],
   },
   {
+    name: 'чисто: контракт пустых строк comments.edit в описании инструмента',
+    description:
+      '`replace_section` makes `text` the whole section body verbatim: empty lines right after the heading and the empty line before the next heading are part of it — the server invents no separator, it exists only if `text` carries it. `append`/`prepend` join through one empty line. Details — `etn.guide { topic: "comments.edit" }`.',
+    phrases: COMMENTS_EDIT_ANCHORS,
+    expectedMissing: [],
+  },
+  {
+    name: 'красный: снята фраза «invents no separator» (d6344da2)',
+    description:
+      '`replace_section` makes `text` the whole section body verbatim: empty lines right after the heading and the empty line before the next heading are part of it, it exists only if `text` carries it. `append`/`prepend` join through one empty line. Details — `etn.guide { topic: "comments.edit" }`.',
+    phrases: COMMENTS_EDIT_ANCHORS,
+    expectedMissing: ['invents no separator'],
+  },
+  {
+    name: 'чисто: контракт пустых строк comments.edit в теме гайда',
+    description:
+      '# comments.edit — edit a comment by parts\n\nSection separators are NOT invented: an empty line between a body and the next heading exists only if the body itself has it.\n\nIn the source the body is everything after the heading line, including empty lines right after the heading AND the empty line before the next heading (if any). a leading empty line is kept, a trailing empty line is kept.',
+    phrases: COMMENTS_EDIT_GUIDE_ANCHORS,
+    expectedMissing: [],
+  },
+  {
+    name: 'красный: снята фраза «Section separators are NOT invented» (d6344da2)',
+    description:
+      '# comments.edit — edit a comment by parts\n\nAn empty line between a body and the next heading exists only if the body itself has it. In the source the body is everything after the heading line, including empty lines right after the heading AND the empty line before the next heading (if any). a leading empty line is kept, a trailing empty line is kept.',
+    phrases: COMMENTS_EDIT_GUIDE_ANCHORS,
+    expectedMissing: ['Section separators are NOT invented'],
+  },
+  {
     name: 'красный: пустое описание — отсутствуют все фразы',
     description: '',
     phrases: ['`changes.targets`', 'first is primary'],
@@ -280,6 +330,10 @@ const PHRASE_FIXTURE_REGISTRY: readonly string[] = [
   'чисто: якоря comments.delete в теме гайда',
   'красный: снята фраза «with its targets» (314c427f)',
   'красный: снята фраза «and its targets» (314c427f)',
+  'чисто: контракт пустых строк comments.edit в описании инструмента',
+  'красный: снята фраза «invents no separator» (d6344da2)',
+  'чисто: контракт пустых строк comments.edit в теме гайда',
+  'красный: снята фраза «Section separators are NOT invented» (d6344da2)',
   'красный: пустое описание — отсутствуют все фразы',
 ];
 
@@ -421,6 +475,18 @@ describe('самопроверка: детектор якорей и фикст�
       deleteLineProblems,
       [],
       `COMMENTS_DELETE_ANCHORS: ${deleteLineProblems.join('; ')}`,
+    );
+    const editLineProblems = anchorListProblems(COMMENTS_EDIT_ANCHORS);
+    countedAssert.deepEqual(
+      editLineProblems,
+      [],
+      `COMMENTS_EDIT_ANCHORS: ${editLineProblems.join('; ')}`,
+    );
+    const editGuideLineProblems = anchorListProblems(COMMENTS_EDIT_GUIDE_ANCHORS);
+    countedAssert.deepEqual(
+      editGuideLineProblems,
+      [],
+      `COMMENTS_EDIT_GUIDE_ANCHORS: ${editGuideLineProblems.join('; ')}`,
     );
     const executed = selfCheckAssertions - before;
     const executionProblems = caseExecutionViolations(executed);
@@ -750,6 +816,32 @@ describe('guard: MCP — описания несут контрактные фо
     );
   });
 
+  it('etn.comments.edit: пустые строки на стыках секций — контракт в описании и теме (d6344da2)', async () => {
+    // 0.17.3 (ошибка d6344da2): `replace_section` пишет `text` дословно — тело
+    // секции это весь `text`, включая пустые строки после заголовка и перед
+    // следующим заголовком; разделитель перед следующим заголовком сервер не
+    // изобретает. Без контракта в описании агент передаёт `text` без пустых
+    // строк на стыках и молча ломает форматирование.
+    const all = await toolDescriptions();
+    assertMentions(
+      descriptionOf(all, 'etn.comments.edit'),
+      'etn.comments.edit',
+      COMMENTS_EDIT_ANCHORS,
+    );
+    // Независимое чтение реального источника: подмена `tools/list` фикстурой
+    // не спрячет потерю фразы в исходнике.
+    const source = fs.readFileSync(COMMENTS_TOOL_SOURCE_URL, 'utf8');
+    assert.deepEqual(
+      phraseGaps(source, COMMENTS_EDIT_ANCHORS),
+      [],
+      'server/src/mcp/tools/comments.ts: описание потеряло якорные фразы контракта пустых строк',
+    );
+    const topics = await guideTexts(['comments.edit']);
+    const text = topics.get('comments.edit') ?? '';
+    assert.ok(text.length > 0, 'etn.guide { topic: "comments.edit" } пуст');
+    assertMentions(text, 'etn.guide comments.edit', COMMENTS_EDIT_GUIDE_ANCHORS);
+  });
+
   it('etn.guide comments.delete: удаляет комментарий вместе с целями, без вложений (314c427f)', async () => {
     // 0.17.3 (ошибка 314c427f): описание действия обещало удалять вложения,
     // которых у комментария нет. Тема обязана называть цели и не упоминать
@@ -910,12 +1002,12 @@ describe('guard: MCP — описания несут контрактные фо
  * чтения; пересчёт — `npm run guard:anchors -- server/tests/guard-mcp-description-contracts.test.ts`,
  * свежесть якорей стережёт `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = 'cd2e6fe6cac63238';
+const SELF_SOURCE_SKELETON_HASH = 'bde16425a9f39864';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'самопроверка: фикстуры детектора и линии включения краснят и чистят по таблицам', hash: '23f45c66d91b1311' },
   { name: 'самопроверка: двусторонняя сверка перечней и счётчик проверок', hash: 'f25f469b933dee1e' },
-  { name: 'самопроверка: перечни фикстур и реестр согласованы, линия якорей не пуста', hash: '21adbe123a88254f' },
+  { name: 'самопроверка: перечни фикстур и реестр согласованы, линия якорей не пуста', hash: '8553ba555a557eba' },
   { name: 'etn.chronicle.query документирует keywords/keyword_scope и *-синонимы (d47e5ba3)', hash: 'aeab8a570ac0e17c' },
   { name: 'etn.instructions: ROOT only — нет ДРУГОЙ инструкции среди родителей (feb520de)', hash: 'b8ef357bc1b28220' },
   { name: 'etn.thoughts.find_duplicates перечисляет четвёртый тир — stored *-синоним (1eaf36df)', hash: '83312846cca3bccd' },
@@ -931,6 +1023,7 @@ const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'etn.thoughts.usage: витрина значений по property, умолчания рёбер и comment_id показанного ребра (efb6feea)', hash: '5d001531ccf10363' },
   { name: 'etn.comments.get: проекция только body_md, HTML-дубля нет (c1bc3522, требование 24183478)', hash: '65aa9e63929f1130' },
   { name: 'etn.comments.update: changes.targets заменяет набор владельцев, ответ несёт targets (8e34b02f)', hash: 'f302488ac7d2af97' },
+  { name: 'etn.comments.edit: пустые строки на стыках секций — контракт в описании и теме (d6344da2)', hash: '7efdec4d5d3c133a' },
   { name: 'etn.guide comments.delete: удаляет комментарий вместе с целями, без вложений (314c427f)', hash: '40ebc188a6605f39' },
   { name: 'etn.thoughts.write: chronicle[] добавляет записи и не заменяет журнал (append-only)', hash: '5dc58539ea903719' },
   { name: 'etn.thoughts.get: meta.permanent — полный постоянный комментарий, не превью (3ea09a54)', hash: '9cd807a4aafc6de0' },
