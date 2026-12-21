@@ -19,8 +19,7 @@
  *     продолжают импортироваться»; доработка круга 1);
  *   * невалидный JSON манифеста — 422 без `cause`;
  *   * MCP `import.dry_run`/`import.subgraph` — та же доменная ошибка;
- *   * MCP `etnx_file` — `NOT_FOUND` без `cause`, `path` как машинное поле;
- *   * прочие сбои (нарушение FK) остаются `INTERNAL` без `cause`.
+ *   * MCP `etnx_file` — `NOT_FOUND` без `cause`, `path` как машинное поле.
  */
 
 import assert from 'node:assert/strict';

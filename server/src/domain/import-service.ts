@@ -500,35 +500,45 @@ function insertThoughtType(
       .get(ndb.layerId, row.name) as { id: string } | undefined);
   if (ownByName !== undefined) {
     const nowMs = Date.parse(now);
-    ndb
-      .prepare(
-        `UPDATE thought_types SET deleted = 0, name = ?, name_key = type_name_key(?), parent_id = ?,
-           icon = ?, icon_kind = ?, icon_color = ?, fg_color = ?, bg_color = ?, font_bold = ?, font_italic = ?,
-           font_underline = ?, font_strike = ?, description = ?, comment_template_md = ?,
-           version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
-         WHERE id = ? AND layer_id = ?`,
-      )
-      .run(
-        row.name,
-        row.name,
-        row.parent_id,
-        row.icon,
-        row.icon_kind,
-        row.icon_color ?? null,
-        row.fg_color,
-        row.bg_color,
-        row.font_bold === null ? null : row.font_bold ? 1 : 0,
-        row.font_italic === null ? null : row.font_italic ? 1 : 0,
-        row.font_underline === null ? null : row.font_underline ? 1 : 0,
-        row.font_strike === null ? null : row.font_strike ? 1 : 0,
-        row.description,
-        row.comment_template_md ?? null,
-        now,
-        actorUserId,
-        nowMs,
+    try {
+      ndb
+        .prepare(
+          `UPDATE thought_types SET deleted = 0, name = ?, name_key = type_name_key(?), parent_id = ?,
+             icon = ?, icon_kind = ?, icon_color = ?, fg_color = ?, bg_color = ?, font_bold = ?, font_italic = ?,
+             font_underline = ?, font_strike = ?, description = ?, comment_template_md = ?,
+             version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
+           WHERE id = ? AND layer_id = ?`,
+        )
+        .run(
+          row.name,
+          row.name,
+          row.parent_id,
+          row.icon,
+          row.icon_kind,
+          row.icon_color ?? null,
+          row.fg_color,
+          row.bg_color,
+          row.font_bold === null ? null : row.font_bold ? 1 : 0,
+          row.font_italic === null ? null : row.font_italic ? 1 : 0,
+          row.font_underline === null ? null : row.font_underline ? 1 : 0,
+          row.font_strike === null ? null : row.font_strike ? 1 : 0,
+          row.description,
+          row.comment_template_md ?? null,
+          now,
+          actorUserId,
+          nowMs,
+          ownByName.id,
+          ndb.layerId,
+        );
+    } catch (err) {
+      rethrowImportConflict(
+        err,
+        'thought_type',
         ownByName.id,
-        ndb.layerId,
+        `The import conflicts with an existing thought type (${ownByName.id}).`,
+        { field: 'name' },
       );
+    }
     return { created: false, restored: true, id: ownByName.id };
   }
 
@@ -624,32 +634,42 @@ function insertLinkType(
       .get(ndb.layerId, row.name_forward, row.name_reverse) as { id: string } | undefined);
   if (ownByName !== undefined) {
     const nowMs = Date.parse(now);
-    ndb
-      .prepare(
-        `UPDATE link_types SET deleted = 0, name_forward = ?, name_forward_key = type_name_key(?),
-           name_reverse = ?, name_reverse_key = type_name_key(?), parent_id = ?,
-           color = ?, style = ?, width = ?, style_set = ?, width_set = ?, description = ?,
-           version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
-         WHERE id = ? AND layer_id = ?`,
-      )
-      .run(
-        row.name_forward,
-        row.name_forward,
-        row.name_reverse,
-        row.name_reverse,
-        row.parent_id,
-        row.color,
-        row.style ?? 'solid',
-        row.width ?? 1,
-        row.style === null ? 0 : 1,
-        row.width === null ? 0 : 1,
-        row.description,
-        now,
-        actorUserId,
-        nowMs,
+    try {
+      ndb
+        .prepare(
+          `UPDATE link_types SET deleted = 0, name_forward = ?, name_forward_key = type_name_key(?),
+             name_reverse = ?, name_reverse_key = type_name_key(?), parent_id = ?,
+             color = ?, style = ?, width = ?, style_set = ?, width_set = ?, description = ?,
+             version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
+           WHERE id = ? AND layer_id = ?`,
+        )
+        .run(
+          row.name_forward,
+          row.name_forward,
+          row.name_reverse,
+          row.name_reverse,
+          row.parent_id,
+          row.color,
+          row.style ?? 'solid',
+          row.width ?? 1,
+          row.style === null ? 0 : 1,
+          row.width === null ? 0 : 1,
+          row.description,
+          now,
+          actorUserId,
+          nowMs,
+          ownByName.id,
+          ndb.layerId,
+        );
+    } catch (err) {
+      rethrowImportConflict(
+        err,
+        'link_type',
         ownByName.id,
-        ndb.layerId,
+        `The import conflicts with an existing link type (${ownByName.id}).`,
+        { field: 'name_forward' },
       );
+    }
     return { created: false, restored: true, id: ownByName.id };
   }
 
@@ -778,15 +798,25 @@ function upsertUpdLinkType(
     .get(ndb.layerId, name, name) as { id: string } | undefined;
   if (own !== undefined) {
     const nowMs = Date.parse(now);
-    ndb
-      .prepare(
-        `UPDATE link_types SET deleted = 0, name_forward = ?, name_forward_key = type_name_key(?),
-           name_reverse = ?, name_reverse_key = type_name_key(?), parent_id = ?,
-           color = NULL, style = 'solid', width = 1, style_set = 1, width_set = 1,
-           description = ?, version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
-         WHERE id = ? AND layer_id = ?`,
-      )
-      .run(name, name, name, name, rootLinkType, description, now, actorUserId, nowMs, own.id, ndb.layerId);
+    try {
+      ndb
+        .prepare(
+          `UPDATE link_types SET deleted = 0, name_forward = ?, name_forward_key = type_name_key(?),
+             name_reverse = ?, name_reverse_key = type_name_key(?), parent_id = ?,
+             color = NULL, style = 'solid', width = 1, style_set = 1, width_set = 1,
+             description = ?, version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
+           WHERE id = ? AND layer_id = ?`,
+        )
+        .run(name, name, name, name, rootLinkType, description, now, actorUserId, nowMs, own.id, ndb.layerId);
+    } catch (err) {
+      rethrowImportConflict(
+        err,
+        'link_type',
+        own.id,
+        `The import conflicts with an existing link type (${own.id}).`,
+        { field: 'name_forward' },
+      );
+    }
     return own.id;
   }
   const id = randomUUID();
@@ -954,24 +984,34 @@ function insertProperty(
       .get(ndb.layerId, prop.name) as { id: string } | undefined);
   if (own !== undefined) {
     const nowMs = Date.parse(now);
-    ndb
-      .prepare(
-        `UPDATE properties SET deleted = 0, name = ?, name_key = type_name_key(?), value_type = ?,
-           config = ?, description = ?, updated_at = ?, updated_by = ?, updated_at_ms = ?
-         WHERE id = ? AND layer_id = ?`,
-      )
-      .run(
-        prop.name,
-        prop.name,
-        prop.value_type,
-        configJson,
-        prop.description,
-        now,
-        actorUserId,
-        nowMs,
+    try {
+      ndb
+        .prepare(
+          `UPDATE properties SET deleted = 0, name = ?, name_key = type_name_key(?), value_type = ?,
+             config = ?, description = ?, updated_at = ?, updated_by = ?, updated_at_ms = ?
+           WHERE id = ? AND layer_id = ?`,
+        )
+        .run(
+          prop.name,
+          prop.name,
+          prop.value_type,
+          configJson,
+          prop.description,
+          now,
+          actorUserId,
+          nowMs,
+          own.id,
+          ndb.layerId,
+        );
+    } catch (err) {
+      rethrowImportConflict(
+        err,
+        'property',
         own.id,
-        ndb.layerId,
+        `The import conflicts with an existing property (${own.id}).`,
+        { field: 'name' },
       );
+    }
     remap.set(prop.id, own.id);
     return { propertyId: own.id, created: false };
   }
@@ -1052,22 +1092,32 @@ function insertPropertyDefinition(
       | { id: string }
       | undefined);
   if (own !== undefined) {
-    ndb
-      .prepare(
-        `UPDATE type_properties SET deleted = 0, owner_type = ?, owner_id = ?, property_id = ?,
-           side = ?, required = ?, position = ?
-         WHERE id = ? AND layer_id = ?`,
-      )
-      .run(
-        row.owner_type,
-        row.owner_id,
-        propertyId,
-        row.side ?? null,
-        row.required ? 1 : 0,
-        row.position,
+    try {
+      ndb
+        .prepare(
+          `UPDATE type_properties SET deleted = 0, owner_type = ?, owner_id = ?, property_id = ?,
+             side = ?, required = ?, position = ?
+           WHERE id = ? AND layer_id = ?`,
+        )
+        .run(
+          row.owner_type,
+          row.owner_id,
+          propertyId,
+          row.side ?? null,
+          row.required ? 1 : 0,
+          row.position,
+          own.id,
+          ndb.layerId,
+        );
+    } catch (err) {
+      rethrowImportConflict(
+        err,
+        'type_property',
         own.id,
-        ndb.layerId,
+        `The import conflicts with an existing type property binding (${own.id}).`,
+        { field: 'property_id' },
       );
+    }
     return { created: false };
   }
 

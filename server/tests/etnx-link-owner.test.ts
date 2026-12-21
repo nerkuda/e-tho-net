@@ -1499,9 +1499,11 @@ describe(
               WHERE source_id = ? AND target_id = ? AND deleted = 0`,
           )
           .all(t1.id, t2.id) as Array<{ layer_id: string }>;
-        assert.equal(edges.length, 0, 'ребро из legacy-значения не создано: цель скрыта в слое');
-        const baseEdge = edges.find((e) => e.layer_id === BASE_LAYER_ID);
-        assert.equal(baseEdge, undefined, 'основа из сессии слоя не изменилась');
+        assert.equal(
+          edges.length,
+          0,
+          'ребро из legacy-значения не создано: цель скрыта в слое; основа из сессии слоя не изменилась',
+        );
       } finally {
         ndb.close();
       }

@@ -21,6 +21,7 @@
 
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
+import { PassThrough } from 'node:stream';
 import { describe, it } from 'node:test';
 
 import {
@@ -36,6 +37,7 @@ import {
   type ThoughtType,
 } from '@etn/shared';
 import { renderMarkdown } from '@etn/markdown';
+import archiver from 'archiver';
 import DatabaseConstructor from 'better-sqlite3';
 
 import { createInMemoryNetworkDb, type NetworkDb } from '../src/db/network-db.js';
@@ -47,9 +49,18 @@ import {
 } from '../src/db/publication-id.js';
 import { materializeShadow, materializeTombstone } from '../src/db/layer-write.js';
 import { applyManifest } from '../src/domain/import-service.js';
+import { createLinkType } from '../src/domain/link-type-service.js';
+import { createNetworkProperty, createTypeProperty } from '../src/domain/property-service.js';
 import { createShelf } from '../src/domain/publication-service.js';
+import { createThoughtType } from '../src/domain/thought-type-service.js';
 import { normalizeTitle } from '../src/domain/thought-service.js';
 import { createLogger } from '../src/logger.js';
+import {
+  authHeaders,
+  buildRestContext,
+  closeRestContext,
+  type RestTestContext,
+} from './rest-helpers.js';
 
 function nativeAvailable(): boolean {
   try {
@@ -161,6 +172,147 @@ function layerTableCount(ndb: NetworkDb, table: string, layerId: string): number
       c: number;
     }
   ).c;
+}
+
+/** Якорь-родитель в основе (виден в слое); возвращает его id. */
+function insertAnchorThought(ndb: NetworkDb): string {
+  const id = randomUUID();
+  const inserted = ndb
+    .prepare(
+      `INSERT INTO thoughts (id, title, title_norm, active, version, created_at, created_by,
+                             updated_at, updated_by, created_at_ms, updated_at_ms)
+       VALUES (?, 'Якорь основы', ?, 1, 1, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      id,
+      normalizeTitle('Якорь основы'),
+      NOW,
+      USER,
+      NOW,
+      USER,
+      Date.parse(NOW),
+      Date.parse(NOW),
+    ).changes;
+  assert.equal(inserted, 1);
+  const row = ndb.prepare('SELECT id FROM thoughts_v WHERE id = ?').get(id) as { id: string };
+  return row.id;
+}
+
+/** id корневого типа мысли/связи сети. */
+function rootTypeIdOf(ndb: NetworkDb, table: 'thought_types_v' | 'link_types_v'): string {
+  return (
+    ndb.prepare(`SELECT id FROM ${table} WHERE is_root = 1 LIMIT 1`).get() as { id: string }
+  ).id;
+}
+
+function propertyRow(id: string, name: string): NetworkProperty {
+  return {
+    id,
+    name,
+    value_type: 'text',
+    config: null,
+    description: null,
+    created_at: NOW,
+    updated_at: NOW,
+    created_by: 'seed',
+    updated_by: 'seed',
+    created_at_ms: Date.parse(NOW),
+    updated_at_ms: Date.parse(NOW),
+  };
+}
+
+function assertImportConflict(
+  fn: () => unknown,
+  entityType: string,
+  entityId: string,
+  field?: string,
+): void {
+  assert.throws(fn, (err: unknown) => {
+    assert.ok(err instanceof EtnError, 'доменная ошибка, не SqliteError');
+    assert.equal(err.code, 'VALIDATION_ERROR');
+    const details = (err.details ?? {}) as Record<string, unknown>;
+    assert.equal(details.code, 'import_conflict');
+    assert.equal(details.entity_type, entityType);
+    assert.equal(details.entity_id, entityId);
+    if (field !== undefined) assert.equal(details.field, field);
+    return true;
+  });
+}
+
+/** Собрать zip в память для REST-импорта. */
+function buildZipBuffer(
+  entries: Array<{ name: string; data: Buffer | string }>,
+): Promise<Buffer> {
+  const archive = archiver('zip', { zlib: { level: 9 } });
+  const sink = new PassThrough();
+  const chunks: Buffer[] = [];
+  sink.on('data', (chunk: Buffer) => chunks.push(chunk));
+  const done = new Promise<Buffer>((resolve, reject) => {
+    sink.on('end', () => resolve(Buffer.concat(chunks)));
+    sink.on('error', reject);
+    archive.on('error', reject);
+  });
+  archive.pipe(sink);
+  for (const entry of entries) archive.append(entry.data, { name: entry.name });
+  void archive.finalize();
+  return done;
+}
+
+async function archiveOf(manifest: unknown): Promise<Buffer> {
+  return await buildZipBuffer([
+    { name: 'manifest.json', data: JSON.stringify(manifest, null, 2) },
+  ]);
+}
+
+function restThought(
+  id: string,
+  title: string,
+  icon: string | null,
+): EtnxManifest['thoughts'][number] {
+  const now = new Date().toISOString();
+  return {
+    id,
+    title,
+    type_id: null,
+    icon,
+    icon_kind: 'emoji',
+    icon_color: null,
+    icon_attachment_id: null,
+    active: true,
+    is_protected: false,
+    is_root: false,
+    marked_for_deletion: false,
+    marked_for_deletion_at: null,
+    marked_for_deletion_by: null,
+    fg_color: null,
+    bg_color: null,
+    font_bold: null,
+    font_italic: null,
+    font_underline: null,
+    font_strike: null,
+    synonyms: [],
+    version: 1,
+    created_at: now,
+    updated_at: now,
+    created_by: 'test',
+    updated_by: 'test',
+  } as EtnxManifest['thoughts'][number];
+}
+
+async function commitImport(
+  ctx: RestTestContext,
+  manifest: EtnxManifest,
+): Promise<{ statusCode: number; body: string }> {
+  const buf = await archiveOf(manifest);
+  const res = await ctx.app.inject({
+    method: 'POST',
+    url: `/api/v1/networks/${ctx.networkId}/import/commit`,
+    headers: { ...authHeaders(ctx), 'content-type': 'application/json' },
+    payload: Buffer.from(
+      JSON.stringify({ archive_b64: buf.toString('base64'), parent_thought_id: ctx.homeId }),
+    ),
+  });
+  return { statusCode: res.statusCode, body: res.body };
 }
 
 function thoughtType(id: string, name: string, parentId: string | null): ThoughtType {
@@ -1179,6 +1331,447 @@ describe(
         assert.equal(baseSnapshot(ndb), before, 'откат: основа не изменилась');
       } finally {
         ndb.close();
+      }
+    });
+
+    it('сессия слоя: восстановление надгробия thought_types с именем другого надгробия — VALIDATION_ERROR с адресом', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertLayerA(ndb);
+        const anchorId = insertAnchorThought(ndb);
+        const rootTT = rootTypeIdOf(ndb, 'thought_types_v');
+        const stamp = randomUUID().slice(0, 8);
+        const typeA = createThoughtType(ndb, { name: `Надгробие A ${stamp}`, parent_id: rootTT }, USER);
+        const typeB = createThoughtType(ndb, { name: `Надгробие B ${stamp}`, parent_id: rootTT }, USER);
+        const beforeBase = baseSnapshot(ndb);
+
+        ndb.useLayer(LAYER_A);
+        assert.equal(materializeTombstone(ndb, 'thought_types', typeA.id), true);
+        assert.equal(materializeTombstone(ndb, 'thought_types', typeB.id), true);
+        const layerBefore = layerSnapshot(ndb, LAYER_A);
+
+        const manifest = minimalManifest({
+          thought_types: [thoughtType(typeA.id, typeB.name, rootTT)],
+        });
+        assertImportConflict(
+          () =>
+            applyManifest(
+              ndb,
+              manifest,
+              new Map(),
+              { actorUserId: USER, parentThoughtId: anchorId },
+              log,
+            ),
+          'thought_type',
+          typeA.id,
+          'name',
+        );
+        assert.equal(layerSnapshot(ndb, LAYER_A), layerBefore, 'откат: слой не изменился');
+        assert.equal(baseSnapshot(ndb), beforeBase, 'откат: основа не изменилась');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('сессия слоя: восстановление надгробия link_types с парой имён другого надгробия — VALIDATION_ERROR с адресом', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertLayerA(ndb);
+        const anchorId = insertAnchorThought(ndb);
+        const rootLT = rootTypeIdOf(ndb, 'link_types_v');
+        const stamp = randomUUID().slice(0, 8);
+        const ltA = createLinkType(
+          ndb,
+          { name_forward: `A вперёд ${stamp}`, name_reverse: `A назад ${stamp}`, parent_id: rootLT },
+          USER,
+        );
+        const ltB = createLinkType(
+          ndb,
+          { name_forward: `B вперёд ${stamp}`, name_reverse: `B назад ${stamp}`, parent_id: rootLT },
+          USER,
+        );
+        const beforeBase = baseSnapshot(ndb);
+
+        ndb.useLayer(LAYER_A);
+        assert.equal(materializeTombstone(ndb, 'link_types', ltA.id), true);
+        assert.equal(materializeTombstone(ndb, 'link_types', ltB.id), true);
+        const layerBefore = layerSnapshot(ndb, LAYER_A);
+
+        const manifest = minimalManifest({
+          link_types: [linkType(ltA.id, ltB.name_forward, ltB.name_reverse, rootLT)],
+        });
+        assertImportConflict(
+          () =>
+            applyManifest(
+              ndb,
+              manifest,
+              new Map(),
+              { actorUserId: USER, parentThoughtId: anchorId },
+              log,
+            ),
+          'link_type',
+          ltA.id,
+          'name_forward',
+        );
+        assert.equal(layerSnapshot(ndb, LAYER_A), layerBefore, 'откат: слой не изменился');
+        assert.equal(baseSnapshot(ndb), beforeBase, 'откат: основа не изменилась');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('сессия слоя: восстановление надгробия properties с именем другого надгробия — VALIDATION_ERROR с адресом', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertLayerA(ndb);
+        const anchorId = insertAnchorThought(ndb);
+        const stamp = randomUUID().slice(0, 8);
+        const propA = createNetworkProperty(
+          ndb,
+          { name: `Свойство A ${stamp}`, value_type: 'text' },
+          USER,
+        );
+        const propB = createNetworkProperty(
+          ndb,
+          { name: `Свойство B ${stamp}`, value_type: 'text' },
+          USER,
+        );
+        const beforeBase = baseSnapshot(ndb);
+
+        ndb.useLayer(LAYER_A);
+        assert.equal(materializeTombstone(ndb, 'properties', propA.id), true);
+        assert.equal(materializeTombstone(ndb, 'properties', propB.id), true);
+        const layerBefore = layerSnapshot(ndb, LAYER_A);
+
+        const manifest = minimalManifest({
+          properties: [propertyRow(propA.id, propB.name)],
+        });
+        assertImportConflict(
+          () =>
+            applyManifest(
+              ndb,
+              manifest,
+              new Map(),
+              { actorUserId: USER, parentThoughtId: anchorId },
+              log,
+            ),
+          'property',
+          propA.id,
+          'name',
+        );
+        assert.equal(layerSnapshot(ndb, LAYER_A), layerBefore, 'откат: слой не изменился');
+        assert.equal(baseSnapshot(ndb), beforeBase, 'откат: основа не изменилась');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('сессия слоя: восстановление надгробия type_properties с ключом другого надгробия — VALIDATION_ERROR с адресом', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertLayerA(ndb);
+        const anchorId = insertAnchorThought(ndb);
+        const rootTT = rootTypeIdOf(ndb, 'thought_types_v');
+        const stamp = randomUUID().slice(0, 8);
+        const baseType = createThoughtType(
+          ndb,
+          { name: `Тип с привязками ${stamp}`, parent_id: rootTT },
+          USER,
+        );
+        const prop1 = createNetworkProperty(
+          ndb,
+          { name: `Привязка 1 ${stamp}`, value_type: 'text' },
+          USER,
+        );
+        const prop2 = createNetworkProperty(
+          ndb,
+          { name: `Привязка 2 ${stamp}`, value_type: 'text' },
+          USER,
+        );
+        const binding1 = createTypeProperty(
+          ndb,
+          'thought_type',
+          baseType.id,
+          { key: prop1.name, value_type: 'text' },
+          USER,
+        );
+        const binding2 = createTypeProperty(
+          ndb,
+          'thought_type',
+          baseType.id,
+          { key: prop2.name, value_type: 'text' },
+          USER,
+        );
+        const beforeBase = baseSnapshot(ndb);
+
+        ndb.useLayer(LAYER_A);
+        assert.equal(materializeTombstone(ndb, 'type_properties', binding1.id), true);
+        assert.equal(materializeTombstone(ndb, 'type_properties', binding2.id), true);
+        const layerBefore = layerSnapshot(ndb, LAYER_A);
+
+        const bindingRow: PropertyDefinition = {
+          id: binding1.id,
+          property_id: prop2.id,
+          owner_type: 'thought_type',
+          owner_id: baseType.id,
+          key: prop2.name,
+          value_type: 'text',
+          config: null,
+          description: null,
+          required: false,
+          position: 0,
+        };
+        const manifest = minimalManifest({
+          thought_types: [thoughtType(baseType.id, baseType.name, rootTT)],
+          properties: [propertyRow(prop2.id, prop2.name)],
+          type_properties: [bindingRow],
+        });
+        assertImportConflict(
+          () =>
+            applyManifest(
+              ndb,
+              manifest,
+              new Map(),
+              { actorUserId: USER, parentThoughtId: anchorId },
+              log,
+            ),
+          'type_property',
+          binding1.id,
+          'property_id',
+        );
+        assert.equal(layerSnapshot(ndb, LAYER_A), layerBefore, 'откат: слой не изменился');
+        assert.equal(baseSnapshot(ndb), beforeBase, 'откат: основа не изменилась');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('сессия слоя: обновление существующих видимых строк основы создаёт тени в слое и не меняет основу', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertLayerA(ndb);
+        const anchorId = insertAnchorThought(ndb);
+        const stamp = randomUUID().slice(0, 8);
+        const { manifest: v1, ids } = fullManifest(ndb, stamp, { variant: 'v1' });
+        const first = applyManifest(
+          ndb,
+          v1,
+          new Map(),
+          { actorUserId: USER, parentThoughtId: anchorId },
+          log,
+        );
+        const createdT1 = first.thoughtIdRemap.get(ids.t1ManifestId);
+        const createdT2 = first.thoughtIdRemap.get(ids.t2ManifestId);
+        assert.ok(createdT1 !== undefined && createdT2 !== undefined);
+
+        const pvThoughtIdValue = propertyValueId('thought', createdT1, ids.propertyId);
+        const orderIdValue = publicationOrderId(ids.publicationId, createdT2);
+        const exclusionIdValue = publicationExclusionId(ids.publicationId, createdT2);
+        const shelfItemIdValue = shelfItemId(ids.shelfId, ids.publicationId);
+        const ownerIdValue = (
+          ndb
+            .prepare(
+              `SELECT id FROM attachment_owners -- layers:physical-read — id владения в основе
+                WHERE layer_id = ? AND attachment_id = ? AND owner_type = 'thought' AND owner_id = ?`,
+            )
+            .get(BASE_LAYER_ID, ids.attachmentId, createdT1) as { id: string }
+        ).id;
+        const baseBefore = baseSnapshot(ndb);
+
+        const { manifest: v2 } = fullManifest(ndb, stamp, {
+          ids,
+          t1Id: createdT1,
+          t2Id: createdT2,
+          variant: 'v2',
+        });
+        // Явные изменения в v2, чтобы отличить обновление от теневой копии.
+        v2.property_values[0]!.value = `значение ${stamp} — архив`;
+        v2.comments[0]!.body_md = `постоянник ${stamp} — архив`;
+        v2.comments[0]!.body_html = renderMarkdown(v2.comments[0]!.body_md);
+        v2.attachments[0]!.position = 5;
+        v2.publication_order[0]!.position = 5;
+        v2.shelves[0]!.title = `Полка ${stamp} — архив`;
+        v2.shelf_items[0]!.position = 5;
+
+        ndb.useLayer(LAYER_A);
+        applyManifest(
+          ndb,
+          v2,
+          new Map(),
+          { actorUserId: USER, parentThoughtId: anchorId },
+          log,
+        );
+
+        const layerPv = physicalRow(ndb, 'property_values', pvThoughtIdValue, LAYER_A);
+        assert.ok(layerPv !== undefined, 'property_values: тень в слое');
+        assert.equal(layerPv.deleted, 0);
+        assert.equal(layerPv.value_text, `значение ${stamp} — архив`);
+        assert.equal(
+          (physicalRow(ndb, 'property_values', pvThoughtIdValue, BASE_LAYER_ID) ?? {}).value_text,
+          `значение ${stamp}`,
+        );
+
+        const layerPublication = physicalRow(ndb, 'publications', ids.publicationId, LAYER_A);
+        assert.ok(layerPublication !== undefined, 'publications: тень в слое');
+        assert.equal(layerPublication.deleted, 0);
+        assert.equal(layerPublication.title, `Публикация ${stamp} — архив`);
+        assert.equal(layerPublication.summary_md, 'резюме архива');
+        assert.equal(
+          (physicalRow(ndb, 'publications', ids.publicationId, BASE_LAYER_ID) ?? {}).title,
+          `Публикация ${stamp}`,
+        );
+
+        const layerComment = physicalRow(ndb, 'comments', ids.permanentId, LAYER_A);
+        assert.ok(layerComment !== undefined, 'comments: тень постоянника в слое');
+        assert.equal(layerComment.deleted, 0);
+        assert.equal(layerComment.body_md, `постоянник ${stamp} — архив`);
+        assert.equal(
+          (physicalRow(ndb, 'comments', ids.permanentId, BASE_LAYER_ID) ?? {}).body_md,
+          `постоянник ${stamp}`,
+        );
+
+        const layerOwner = physicalRow(ndb, 'attachment_owners', ownerIdValue, LAYER_A);
+        assert.ok(layerOwner !== undefined, 'attachment_owners: тень владения в слое');
+        assert.equal(layerOwner.deleted, 0);
+        assert.equal(layerOwner.position, 5);
+        assert.equal(
+          (physicalRow(ndb, 'attachment_owners', ownerIdValue, BASE_LAYER_ID) ?? {}).position,
+          0,
+        );
+
+        const layerOrder = physicalRow(ndb, 'publication_order', orderIdValue, LAYER_A);
+        assert.ok(layerOrder !== undefined, 'publication_order: тень в слое');
+        assert.equal(layerOrder.position, 5);
+        assert.equal(
+          (physicalRow(ndb, 'publication_order', orderIdValue, BASE_LAYER_ID) ?? {}).position,
+          0,
+        );
+
+        const layerExclusion = physicalRow(ndb, 'publication_exclusions', exclusionIdValue, LAYER_A);
+        assert.ok(layerExclusion !== undefined, 'publication_exclusions: тень в слое');
+        assert.equal(layerExclusion.deleted, 0);
+        assert.equal(
+          (physicalRow(ndb, 'publication_exclusions', exclusionIdValue, BASE_LAYER_ID) ?? {}).deleted,
+          0,
+        );
+
+        const layerShelf = physicalRow(ndb, 'shelves', ids.shelfId, LAYER_A);
+        assert.ok(layerShelf !== undefined, 'shelves: тень в слое');
+        assert.equal(layerShelf.title, `Полка ${stamp} — архив`);
+        assert.equal(
+          (physicalRow(ndb, 'shelves', ids.shelfId, BASE_LAYER_ID) ?? {}).title,
+          `Полка ${stamp}`,
+        );
+
+        const layerShelfItem = physicalRow(ndb, 'shelf_items', shelfItemIdValue, LAYER_A);
+        assert.ok(layerShelfItem !== undefined, 'shelf_items: тень в слое');
+        assert.equal(layerShelfItem.position, 5);
+        assert.equal(
+          (physicalRow(ndb, 'shelf_items', shelfItemIdValue, BASE_LAYER_ID) ?? {}).position,
+          0,
+        );
+
+        assert.equal(baseSnapshot(ndb), baseBefore, 'основа не изменилась');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('REST /import/commit: thought.updated для обновлённой мысли и отсутствие событий при отказе (m5)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const events = () => ctx.sys.readEventsAfter(ctx.networkId, 0, 500);
+        const maxSeq = () => ctx.sys.getMaxEventSeq(ctx.networkId) ?? 0;
+
+        // Создание новой мысли манифестом.
+        const manifestId = randomUUID();
+        const title = `REST импорт ${randomUUID().slice(0, 8)}`;
+        const createResult = await commitImport(
+          ctx,
+          minimalManifest({ thoughts: [restThought(manifestId, title, null)] }),
+        );
+        assert.equal(createResult.statusCode, 200, createResult.body);
+        const createdRow = ctx.ndb
+          .prepare('SELECT id FROM thoughts_v WHERE title = ? LIMIT 1')
+          .get(title) as { id: string } | undefined;
+        assert.ok(createdRow !== undefined, 'мысль создана');
+        const createdId = createdRow.id;
+
+        // Обновление по id: событие thought.updated с полным набором ключей.
+        const seqBeforeUpdate = maxSeq();
+        const updateResult = await commitImport(
+          ctx,
+          minimalManifest({ thoughts: [restThought(createdId, `${title} upd`, '🔥')] }),
+        );
+        assert.equal(updateResult.statusCode, 200, updateResult.body);
+        const updateBody = (
+          JSON.parse(updateResult.body) as { data?: Record<string, unknown> }
+        ).data ?? {};
+        assert.equal(updateBody.thoughts_updated, 1);
+        assert.equal('updatedThoughtIds' in updateBody, false, 'служебный список id не в ответе');
+        assert.equal('updated_thought_ids' in updateBody, false);
+        const updateEvents = ctx.sys.readEventsAfter(ctx.networkId, seqBeforeUpdate, 100);
+        const thoughtUpdated = updateEvents.find(
+          (e) =>
+            e.type === 'thought.updated' &&
+            (e.data as { id?: string }).id === createdId,
+        ) as { data: Record<string, unknown> } | undefined;
+        assert.ok(thoughtUpdated !== undefined, 'событие thought.updated опубликовано');
+        assert.deepEqual(
+          Object.keys(thoughtUpdated.data).sort(),
+          ['changes', 'id', 'updated_at', 'updated_at_ms', 'updated_by', 'version'],
+        );
+        assert.equal(thoughtUpdated.data.id, createdId);
+        assert.equal(thoughtUpdated.data.version, 2);
+        assert.equal(thoughtUpdated.data.updated_by, ctx.adminId);
+        const stored = ctx.ndb
+          .prepare('SELECT title, icon FROM thoughts_v WHERE id = ?')
+          .get(createdId) as { title: string; icon: string | null };
+        assert.equal(stored.title, `${title} upd`);
+        assert.equal(stored.icon, '🔥');
+
+        // Отказ (две полки с одинаковым именем → 422): события не публикуются.
+        const seqBeforeFail = maxSeq();
+        const eventsBeforeFail = events().length;
+        const dupTitle = `Отказ полки ${randomUUID().slice(0, 8)}`;
+        const shelf = (position: number): EtnxManifest['shelves'][number] => ({
+          id: randomUUID(),
+          title: dupTitle,
+          position,
+          version: 1,
+          marked_for_deletion: false,
+          marked_for_deletion_at: null,
+          marked_for_deletion_by: null,
+          created_at: NOW,
+          created_by: 'test',
+          updated_at: NOW,
+          updated_by: 'test',
+        });
+        const failResult = await commitImport(
+          ctx,
+          minimalManifest({ shelves: [shelf(0), shelf(1)] }),
+        );
+        assert.equal(failResult.statusCode, 422, failResult.body);
+        const failBody = JSON.parse(failResult.body) as {
+          error?: { code?: string; details?: Record<string, unknown> };
+        };
+        assert.equal(failBody.error?.code, 'VALIDATION_ERROR');
+        assert.equal(failBody.error?.details?.code, 'shelf_title_taken');
+        assert.equal(maxSeq(), seqBeforeFail, 'отказ не добавил записей в журнал событий');
+        assert.equal(events().length, eventsBeforeFail, 'отказ не опубликовал события');
+
+        // Отказ разбора манифеста — тоже без событий.
+        const invalidResult = await commitImport(
+          ctx,
+          minimalManifest({
+            thoughts: [null as unknown as EtnxManifest['thoughts'][number]],
+          }),
+        );
+        assert.equal(invalidResult.statusCode, 422, invalidResult.body);
+        assert.equal(maxSeq(), seqBeforeFail, 'невалидный манифест не добавил событий');
+        assert.equal(events().length, eventsBeforeFail, 'невалидный манифест не опубликовал события');
+      } finally {
+        await closeRestContext(ctx);
       }
     });
   },
