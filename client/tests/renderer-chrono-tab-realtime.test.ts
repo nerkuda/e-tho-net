@@ -28,13 +28,17 @@
  *  6) внешнее удаление выбранной вне правки — пустое состояние, счётчик −1,
  *     тост, черновик не уходит; удаление в правке редактор не закрывает
  *     (ошибка сохранения — существующим сообщением);
- *  7) свои сохранения (`startNew`/`saveBoth`/`saveDates`/`saveRecordBody`
- *     через чекбокс задачи/`removeComment`) дают одно обновление: собственное
- *     эхо `comment.*` (сервер публикует его ДО ответа) гасится по id/версии;
+ *  7) свои сохранения (`startNew`/`saveBoth`/`saveDates`/`removeComment`)
+ *     дают одно обновление: собственное эхо `comment.*` (сервер публикует его
+ *     ДО ответа) гасится по id/версии; чекбокс задачи в просмотре идёт своим
+ *     путём (`beginTaskSave`/`onTaskSaved`);
  *  8) смена мысли A → B → A: подписка прежней мысли снята, поздний ответ
  *     прежней мысли не применяется; поколение чтения отбрасывает устаревший
  *     ответ; новая строка не перехватывает выбор, однократный авто-выбор
- *     пустой вкладки сохранён.
+ *     пустой вкладки сохранён;
+ *  9) запись тела из меню ПРОСМОТРА (`saveBodyMd` → `saveRecordBody`): одно
+ *     перечитывание списка, собственное эхо `comment.updated` погашено,
+ *     заголовок и даты не тронуты.
  *
  * Гейт для мутаций: убрать подписку/фильтр — падают кейсы 1–2; убрать склейку
  * волны — кейс 2; убрать dirty/onShow — кейс 3; убрать `applyExternal` или
@@ -838,8 +842,11 @@ describe('вкладка «Дневник»: realtime-свежесть (ошиб
       buildsBefore,
       'каркас вкладки не пересобран',
     );
-    assert.strictEqual(root.findAll((el) => el.classList.contains('chrono-editor'))[0], bottom);
-    assert.strictEqual(recordField(scrollBox), field, 'узел поля не пересоздан');
+    assert.ok(
+      root.findAll((el) => el.classList.contains('chrono-editor'))[0] === bottom,
+      'нижняя область — тот же узел',
+    );
+    assert.ok(recordField(scrollBox) === field, 'узел поля не пересоздан');
 
     // (б) Внешняя правка выбранной записи: строка и просмотр обновляются на месте.
     const newFrom = '2026-01-03T10:00:00.000Z';
@@ -893,9 +900,12 @@ describe('вкладка «Дневник»: realtime-свежесть (ошиб
     );
     const c1Row = gridOf(root).items.find((c) => c.id === 'c1');
     assert.equal(c1Row?.title, 'Утро (правка извне)', 'строка таблицы обновлена');
-    assert.strictEqual(recordField(scrollBox), field, 'узел поля пережил обновление');
-    assert.strictEqual(root.findAll((el) => el.classList.contains('chrono-editor'))[0], bottom);
-    assert.strictEqual(gridOf(root), grid, 'таблица не пересоздана');
+    assert.ok(recordField(scrollBox) === field, 'узел поля пережил обновление');
+    assert.ok(
+      root.findAll((el) => el.classList.contains('chrono-editor'))[0] === bottom,
+      'нижняя область — тот же узел',
+    );
+    assert.ok(gridOf(root) === grid, 'таблица не пересоздана');
     assert.strictEqual(
       mods.editor.editorInternals.paneBuildCount('chrono'),
       buildsBefore,
@@ -1019,7 +1029,7 @@ describe('вкладка «Дневник»: realtime-свежесть (ошиб
     assert.equal(activeTabBadge(scrollBox), '(2)', 'счётчик после волны');
     assert.equal(gridOf(root).activeItem?.id, 'c1', 'выбор пользователя сохранён');
     assert.equal(shownTitle(scrollBox), 'Утро (волна)', 'просмотр обновлён волной');
-    assert.strictEqual(gridOf(root), grid, 'таблица та же');
+    assert.ok(gridOf(root) === grid, 'таблица та же');
     assert.strictEqual(
       (await loadModules()).editor.editorInternals.paneBuildCount('chrono'),
       buildsBefore,
@@ -1055,7 +1065,7 @@ describe('вкладка «Дневник»: realtime-свежесть (ошиб
     await sleep(400);
     assert.equal(mock.listCalls, baseline, 'скрытая вкладка не читает список в фоне');
     assert.equal(shownTitle(root), 'Утро', 'скрытая вкладка не перерисована в фоне');
-    assert.strictEqual(recordField(pane), field);
+    assert.ok(recordField(pane) === field, 'узел поля тот же');
 
     // Возврат на вкладку: `onShow` перечитывает помеченную грязной вкладку сразу.
     pane.isConnected = true;
@@ -1102,7 +1112,7 @@ describe('вкладка «Дневник»: realtime-свежесть (ошиб
     doc.activeElementTracking = true;
     titleInput.value = 'Черновик заголовка';
     titleInput.focus();
-    assert.strictEqual(doc.activeElement, titleInput, 'фокус в поле заголовка');
+    assert.ok(doc.activeElement === titleInput, 'фокус в поле заголовка');
 
     // Собственное эхо своей записи публикуется сервером ДО ответа PATCH.
     mock.onUpdate = (updated, fields) => {
@@ -1152,17 +1162,17 @@ describe('вкладка «Дневник»: realtime-свежесть (ошиб
       'строка списка обновлена',
     );
 
-    assert.strictEqual(recordField(scrollBox), field, 'узел поля тот же');
-    assert.strictEqual(field.querySelector('.cm-editor'), cmDom, 'редактор поля тот же');
+    assert.ok(recordField(scrollBox) === field, 'узел поля тот же');
+    assert.ok(field.querySelector('.cm-editor') === cmDom, 'редактор поля тот же');
     assert.equal(
       mods.markdownField.markdownFieldValue(field as unknown as HTMLElement),
       draftBody,
       'черновик тела не затёрт',
     );
     assert.strictEqual(titleInput.value, 'Черновик заголовка', 'черновик заголовка не затёрт');
-    assert.strictEqual(doc.activeElement, titleInput, 'фокус сохранён');
+    assert.ok(doc.activeElement === titleInput, 'фокус сохранён');
     assert.equal(shownPeriodLabel(scrollBox), periodBefore, 'период правки не перезаписан');
-    assert.equal(scrollBox.querySelector('.chrono-title-view'), null, 'правка остаётся открытой');
+    assert.ok(scrollBox.querySelector('.chrono-title-view') === null, 'правка остаётся открытой');
 
     // Сохранение: свежая версия (2) из `get`, черновик уходит одним PATCH.
     const updatesBefore = mock.updateCalls.length;
@@ -1176,7 +1186,7 @@ describe('вкладка «Дневник»: realtime-свежесть (ошиб
     assert.equal(patch.fields['title'], 'Черновик заголовка', 'ушедший заголовок');
     assert.equal(patch.fields['body_md'], draftBody, 'ушедшее тело');
     assert.equal(mock.listCalls - baseline - 2, 2, 'собственное эхо не дало второго reload');
-    assert.strictEqual(recordField(scrollBox), field, 'после сохранения узел поля тот же');
+    assert.ok(recordField(scrollBox) === field, 'после сохранения узел поля тот же');
   });
 
   it('свежие цели: canEditRecord считает по обновлённым targets; отвязка выбранной уводит в пустое состояние', async () => {
@@ -1218,9 +1228,8 @@ describe('вкладка «Дневник»: realtime-свежесть (ошиб
     // чужой захват EXTRA, вход обязан быть заблокирован.
     mods.markdownField.editMarkdownField(field as unknown as HTMLElement);
     await flush();
-    assert.equal(
-      field.querySelector('.cm-editor'),
-      null,
+    assert.ok(
+      field.querySelector('.cm-editor') === null,
       'чужая блокировка новой цели не пустила в правку',
     );
     assert.equal(root.querySelector('.chrono-title-view')?.textContent, 'Утро', 'просмотр на месте');
@@ -1323,15 +1332,15 @@ describe('вкладка «Дневник»: realtime-свежесть (ошиб
     await waitFor(() => mock.listCalls >= beforeEditDelete + 2, 1200, 'удаление в правке перечитано');
     await waitFor(() => gridOf(root).items.length === 0, 1200, 'список пуст');
     assert.equal(activeTabBadge(scrollBox), '(0)', 'счётчик записи 0');
-    assert.strictEqual(recordField(scrollBox), field, 'редактор не закрыт и не пересоздан');
-    assert.strictEqual(field.querySelector('.cm-editor'), cmDom, 'узел редактора тот же');
+    assert.ok(recordField(scrollBox) === field, 'редактор не закрыт и не пересоздан');
+    assert.ok(field.querySelector('.cm-editor') === cmDom, 'узел редактора тот же');
     assert.equal(
       mods.markdownField.markdownFieldValue(field as unknown as HTMLElement),
       draftBody,
       'черновик сохранён',
     );
     assert.strictEqual(titleInput.value, 'Черновик заголовка', 'заголовок-черновик сохранён');
-    assert.strictEqual(doc.activeElement, titleInput, 'фокус остался в правке');
+    assert.ok(doc.activeElement === titleInput, 'фокус остался в правке');
     assert.ok(
       toastTexts().includes(t('events.deletedKommentariy')),
       'тост об удалении показан и в правке',
@@ -1345,8 +1354,8 @@ describe('вкладка «Дневник»: realtime-свежесть (ошиб
       toastTexts().some((text) => text.startsWith('Не удалось сохранить комментарий')),
       `ошибка сохранения показана (${toastTexts().join(' | ')})`,
     );
-    assert.strictEqual(recordField(scrollBox), field, 'поле осталось в правке после сбоя');
-    assert.strictEqual(field.querySelector('.cm-editor'), cmDom);
+    assert.ok(recordField(scrollBox) === field, 'поле осталось в правке после сбоя');
+    assert.ok(field.querySelector('.cm-editor') === cmDom, 'узел редактора тот же после сбоя');
   });
 
   it('свои сохранения (startNew, saveDates, removeComment, чекбокс тела) дают одно обновление; эхо гасится', async () => {
@@ -1464,7 +1473,7 @@ describe('вкладка «Дневник»: realtime-свежесть (ошиб
       'просмотр получил тело-задачу',
     );
     await flush();
-    assert.equal(recordField(scrollBox), field, 'поле переживает обновление');
+    assert.ok(recordField(scrollBox) === field, 'поле переживает обновление');
     const viewEl = field.querySelector('.md-field-view')!;
     const box = new ShimElement('input');
     box.type = 'checkbox';
@@ -1532,6 +1541,150 @@ describe('вкладка «Дневник»: realtime-свежесть (ошиб
       'выбранная строка удалена локально — пустое состояние',
     );
     (grid as any).getEventContext = originalGetContext;
+  });
+
+  it('запись тела записи из меню ПРОСМОТРА (saveBodyMd → saveRecordBody): одно перечитывание списка, эхо погашено', async () => {
+    const bodyMd = '- Первая задача\n- Вторая задача';
+    const records = [
+      makeComment({
+        id: 'c1',
+        ownerId: OWNER,
+        title: 'Утро',
+        body: bodyMd,
+        validFrom: '2026-01-01T00:00:00.000Z',
+      }),
+    ];
+    const { mods, mock, emit, scrollBox } = await openChrono(records, 'c1');
+    const field = recordField(scrollBox);
+    const viewEl = field.querySelector('.md-field-view');
+    assert.ok(viewEl !== null, 'просмотр поля построен');
+    const doc = (globalThis as any).document;
+    const bodyEl = doc.body as ShimElement;
+
+    // Выделение просмотра — весь текст записи. Шим не разбирает `innerHTML`,
+    // поэтому размеченный блок (`data-md-start`/`data-md-end` единого
+    // рендерера) кладём в просмотр узлом — `sourceOffsetFromCaret` читает
+    // атрибуты и текст узла.
+    const block = new ShimElement('ul');
+    block.setAttribute('data-md-start', '0');
+    block.setAttribute('data-md-end', String(bodyMd.length));
+    const textNode = new ShimElement('#text');
+    textNode.textContent = bodyMd;
+    block.append(textNode);
+    viewEl!.append(block);
+    const selection = {
+      rangeCount: 1,
+      isCollapsed: false,
+      anchorNode: textNode,
+      anchorOffset: 0,
+      focusNode: textNode,
+      focusOffset: bodyMd.length,
+      toString: () => bodyMd,
+    };
+    doc.getSelection = () => selection;
+
+    // Эхо своего PATCH сервер публикует ДО ответа (B1).
+    mock.onUpdate = (updated, fields) => {
+      emit('comment.updated', {
+        id: updated.id,
+        owner_id: updated.owner_id,
+        owner_type: updated.owner_type,
+        kind: updated.kind,
+        changes: fields,
+        version: updated.version,
+      });
+    };
+
+    // Порт создания мысли (тестовый шов): команда меню просмотра «Разделить
+    // выделение на мысли» создаёт две мысли, затем пишет новое тело через
+    // `writeBodyMd` → `saveBodyMd` → `saveRecordBody`.
+    const thoughtCreate = await import('../src/renderer/editor/comment-thought-create.js');
+    const createdThoughts: Array<{ parentId: string; title: string; bodyMd: string }> = [];
+    thoughtCreate.setCommentThoughtCreatePort({
+      resolveParent: async () => OWNER,
+      create: async (request) => {
+        createdThoughts.push(request);
+        return { id: `th-${createdThoughts.length}` };
+      },
+      pick: async () => null,
+      thoughtTitle: async () => '',
+      candidates: async () => [],
+      choose: async () => null,
+    });
+
+    try {
+      viewEl!.dispatchContextMenu(10, 20);
+      const splitLabel = mods.i18n.t('comment.cmd.split');
+      const splitItem = bodyEl
+        .findAll((el) => el.classList.contains('menu-item'))
+        .find((item) => item.querySelector('.menu-item-label')?.textContent === splitLabel);
+      assert.ok(splitItem !== undefined, 'пункт «Разделить выделение на мысли» в меню просмотра');
+      assert.ok(
+        !splitItem!.classList.contains('menu-item-disabled'),
+        'пункт меню просмотра активен',
+      );
+      const baseline = mock.listCalls;
+      const updatesBefore = mock.updateCalls.length;
+      splitItem!.click();
+
+      await waitFor(
+        () => mock.updateCalls.length > updatesBefore,
+        1200,
+        'PATCH тела записи из меню просмотра',
+      );
+      await waitFor(
+        () => mock.listCalls >= baseline + 2,
+        1200,
+        'reload после записи тела из меню просмотра',
+      );
+      await waitFor(
+        () =>
+          mods.markdownField
+            .markdownFieldValue(field as unknown as HTMLElement)
+            .includes('[[#th-1]]'),
+        1200,
+        'просмотр получил новое тело',
+      );
+      await sleep(400);
+
+      assert.equal(createdThoughts.length, 2, 'команда создала две мысли');
+      assert.equal(mock.updateCalls.length - updatesBefore, 1, 'запись из просмотра — один PATCH');
+      const patch = mock.updateCalls[updatesBefore]!;
+      assert.equal(patch.id, 'c1', 'PATCH ушёл в открытую запись');
+      assert.deepEqual(
+        patch.fields,
+        { body_md: '- [[#th-1]]\n- [[#th-2]]' },
+        'записан только body_md — заголовок и даты не тронуты',
+      );
+      assert.equal(patch.version, 3, 'PATCH по свежей версии записи');
+      assert.equal(
+        mock.listCalls - baseline,
+        2,
+        'запись тела из меню просмотра — ровно один reload (эхо погашено)',
+      );
+      assert.equal(
+        mods.markdownField.markdownFieldValue(field as unknown as HTMLElement),
+        '- [[#th-1]]\n- [[#th-2]]',
+        'снапшот просмотра обновлён сохранённым телом',
+      );
+
+      // Позднее эхо обновления (после ответа PATCH) гасится по id/версии.
+      const c1Echo = mock.comments.find((c) => c.id === 'c1')!;
+      const afterEcho = mock.listCalls;
+      emit('comment.updated', {
+        id: 'c1',
+        owner_id: OWNER,
+        owner_type: 'thought',
+        kind: 'chronological',
+        changes: { body_md: c1Echo.body_md },
+        version: c1Echo.version,
+      });
+      await sleep(320);
+      assert.equal(mock.listCalls, afterEcho, 'позднее эхо записи тела из просмотра погашено');
+    } finally {
+      thoughtCreate.setCommentThoughtCreatePort(null);
+      doc.getSelection = () => null;
+    }
   });
 
   it('смена мысли A → B → A: поздние ответы отбрасываются, подписка одна; авто-выбор однократный', async () => {
