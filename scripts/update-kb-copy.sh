@@ -266,11 +266,15 @@ try_move() {
   return 1
 }
 
-# Маскирует значения секретных флагов во входном тексте (stdin): --auth-token,
+# Маскирует во входном тексте (stdin) значения секретных флагов (--auth-token,
 # --api-key, --token, --secret, --password, --key, --authorization, --bearer и
-# аналогичных, а также присваивания *TOKEN=/*SECRET=/*API_KEY=, Bearer <токен>
-# и секретные заголовки в --header и без него (Authorization/Proxy-Authorization,
-# X-Api-Key, X-Auth-Token, X-*-Key, X-*-Token, X-Secret-* и т.п.).
+# аналогичных), присваивания *TOKEN=/*SECRET=/*API_KEY=, Bearer <токен> и
+# значения секретных заголовков (имя содержит сегмент authorization/
+# authentication/auth/bearer/token/secret/password/passwd/credential/key/apikey
+# через - или _) в --header, -H и bare-форме. Учитывает реальные формы Win32
+# CommandLine: аргумент целиком в кавычках (в т.ч. "--flag=..." / "--header=..."),
+# экранированные кавычки \"...\" и многословные значения. Заголовки с
+# безопасными именами (например X-Custom, X-Request-Id, Accept) не меняются.
 mask_cmdline() {
   node -e "$(cat <<'NODE'
 const fs = require('fs');
@@ -308,6 +312,49 @@ function maskHeaderArgument(content) {
   if (!isSensitiveHeader(name)) return content;
   return lead + name + sep + '***';
 }
+function maskQuotedHeaderValue(rest) {
+  if (rest.length >= 2) {
+    if (rest.startsWith('"') && rest.endsWith('"')) {
+      const inner = rest.slice(1, -1);
+      const masked = maskHeaderArgument(inner);
+      return masked === inner ? rest : '"' + masked + '"';
+    }
+    if (rest.startsWith("'") && rest.endsWith("'")) {
+      const inner = rest.slice(1, -1);
+      const masked = maskHeaderArgument(inner);
+      return masked === inner ? rest : "'" + masked + "'";
+    }
+    if (rest.startsWith('\\"') && rest.endsWith('\\"')) {
+      const inner = rest.slice(2, -2);
+      const masked = maskHeaderArgument(inner);
+      return masked === inner ? rest : '\\"' + masked + '\\"';
+    }
+  }
+  return maskHeaderArgument(rest);
+}
+function maskQuotedToken(content) {
+  const headerOption = /^(\s*--header)(\s+|=)([\s\S]*)$/.exec(content);
+  if (headerOption !== null) {
+    const prefix = headerOption[1] + headerOption[2];
+    const rest = headerOption[3];
+    const masked = maskQuotedHeaderValue(rest);
+    return masked === rest ? content : prefix + masked;
+  }
+  const flagMatch = /^(\s*)(--?[A-Za-z0-9][A-Za-z0-9_-]*)(=|\s+)([\s\S]+)$/.exec(content);
+  if (flagMatch !== null && SENSITIVE_FLAG.test(flagMatch[2].replace(/^-+/, ''))) {
+    return flagMatch[1] + flagMatch[2] + flagMatch[3] + maskValue(flagMatch[4]);
+  }
+  return maskHeaderArgument(content);
+}
+text = text.split('\n').map((line) => line.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, (token, offset) => {
+  const before = line.slice(0, offset);
+  if (/(?:^|\s)--header(?:\s+|=)$/.test(before)) return token;
+  const quote = token[0];
+  const inner = token.slice(1, -1);
+  const masked = maskQuotedToken(inner);
+  if (masked === inner) return token;
+  return quote + masked + quote;
+})).join('\n');
 const headerArgRe = new RegExp('(^|\\s)(--header)(\\s+|=)(' + VALUE + ')', 'g');
 text = text.replace(headerArgRe, (match, pre, flag, sep, value) => {
   const quoted = value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")));
@@ -318,11 +365,31 @@ text = text.replace(headerArgRe, (match, pre, flag, sep, value) => {
   return pre + flag + sep + quote + masked + quote;
 });
 const BARE_HEADER_VALUE = '(?:(?:Basic|Bearer)\\s+)?(?:' + DOUBLE_QUOTED + '|' + SINGLE_QUOTED + '|[^\\s"\']+)';
-const headerRe = new RegExp('\\b([A-Za-z][A-Za-z0-9_-]*)(\\s*:\\s*)(' + BARE_HEADER_VALUE + ')', 'gi');
-text = text.replace(headerRe, (match, name, sep, value) => {
+const ESCAPED_DOUBLE_QUOTED = '\\\\"[^"]*?\\\\"';
+const PLAIN_HEADER_RUN = "(?!(?:Basic|Bearer)\\b)[^\\s\"']+(?:\\s+(?!(?:--?[A-Za-z]|[A-Za-z][A-Za-z0-9_-]*\\s*:))[^\\s\"']+)*";
+const BARE_HEADER_VALUE_EXT = '(?:' + '(?:(?:Basic|Bearer)\\s+)?' + ESCAPED_DOUBLE_QUOTED + '|' + PLAIN_HEADER_RUN + '|' + BARE_HEADER_VALUE + ')';
+const headerRe = new RegExp('\\b([A-Za-z][A-Za-z0-9_-]*)(\\s*:\\s*)(' + BARE_HEADER_VALUE_EXT + ')', 'gi');
+function isInsideQuotes(line, index) {
+  let quote = null;
+  for (let i = 0; i < index; i += 1) {
+    const ch = line[i];
+    if (ch === '\\') {
+      i += 1;
+      continue;
+    }
+    if (quote === null) {
+      if (ch === '"' || ch === "'") quote = ch;
+    } else if (ch === quote) {
+      quote = null;
+    }
+  }
+  return quote !== null;
+}
+text = text.split('\n').map((line) => line.replace(headerRe, (match, name, sep, value, offset) => {
   if (!isSensitiveHeader(name)) return match;
+  if (isInsideQuotes(line, offset)) return match;
   return name + sep + maskValue(value);
-});
+})).join('\n');
 text = text.replace(/\b(Bearer\s+)((?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s"']+))/gi, (match, pre, value) => {
   return pre + maskValue(value);
 });

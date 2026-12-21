@@ -256,12 +256,22 @@ describe('guard: scripts/update-kb-copy.sh — маскирование секр
       '101 node.exe --auth-token SYNTH_FLAG_AUTH_TOKEN --api-key "SYNTH FLAG API KEY" --token=SYNTH_FLAG_TOKEN --secret "SYNTH SECRET SPACE" --password=\'SYNTH_PASSWORD\' --key SYNTH_KEY --authorization "SYNTH AUTHZ" --bearer \'SYNTH_BEARER_FLAG\'',
       '102 node.exe --header "X-Api-Key: SYNTH_HEADER_APIKEY" --header "X-Auth-Token: SYNTH_HEADER_AUTHTOKEN" --header "Authorization: Bearer SYNTH_HEADER_BEARER"',
       '103 node.exe API_TOKEN=SYNTH_ENV_TOKEN MY_PASSWORD="SYNTH ENV PASS SPACE" API_SECRET=\'SYNTH_ENV_SECRET\' api_key=\'SYNTH_ENV_KEY\' Bearer "SYNTH BEARER QUOTED" Authorization: Bearer SYNTH_BEARER_PLAIN',
-      '104 node.exe --author "John Doe" --authors "Jane Roe" --oauth "keep" --port 8232 --name probe --host 127.0.0.1 NAME=keepme --monkey 5 --keyboard x',
+      '104 node.exe --author "John Doe" --authors "Jane Roe" --oauth "keep" --port 8232 --name probe --host 127.0.0.1 NAME=keepme --monkey 5 --keyboard x --mykey 5 --authentication keep',
       '105 node.exe --header "Authorization: Basic SYNTH_BASIC_AUTHZ" --header "Proxy-Authorization: Basic SYNTH_PROXY_AUTHZ" --header \'Authorization: Bearer SYNTH_SINGLE_AUTHZ\'',
       '106 node.exe --header "X-Api-Key: SYNTH_SPACE_PART_1 SYNTH_SPACE_PART_2" --header "X-Auth-Token: SYNTH_TOKEN_PART_1 SYNTH_TOKEN_PART_2" --header "X-Api-Key-Suffix: SYNTH_SUFFIX" --header "X-Secret-Key: SYNTH_SECRET_KEY" --header "X-Authorization: SYNTH_X_AUTHORIZATION"',
       '107 node.exe --header "X-Api-Key: SYNTH_NESTED \'inner\' TAIL_1" --header "X-Api-Key: \\"SYNTH_QUOTED\\"" --header "X-Api-Key: SYNTH_TAB\tTAIL_2"',
       '108 node.exe --api-key "SYNTH \\"ESCAPED QUOTED\\" TAIL_3" --header "X-Custom: keep-header" --header "X-Request-Id: keep-req"',
       '109 node.exe MY_PASSWORD="SYNTH \\"ENV QUOTED\\" TAIL_4" Bearer "SYNTH \\"BEARER QUOTED\\" TAIL_5" Authorization: Basic SYNTH_BARE_BASIC X-Custom: keep-bare',
+      '110 node.exe "--header=X-Api-Key: SYNTH_EQ_SPACE_1 SYNTH_EQ_SPACE_2" "--header=Authorization: Basic SYNTH_EQ_AUTHZ TAIL" "--header=X-Secret-Key: SYNTH_EQ_SECRET PART" --port 8232',
+      '111 node.exe "--header=\\"X-Api-Key: SYNTH_ESC_QUOTE PART\\"" "--header=X-Auth-Token: SYNTH_EQ_TAB\tTAIL" --port 8232',
+      '112 node.exe "--api-key=SYNTH_EQ_FLAG_1 PART" "--password=SYNTH_EQ_FLAG_2 PART" --port 8232',
+      '113 node.exe "X-Api-Key: SYNTH_BARE_QUOTED PART12" "X-Api-Key: \\"SYNTH_BARE_ESC PART23\\"" "Authorization: Basic SYNTH_BARE_BASIC2" --port 8232',
+      '114 node.exe X-Api-Key: \\"SYNTH_RAW_ESC_1\\" Authorization: Basic \\"SYNTH_RAW_ESC_2\\" Authorization: Bearer \\"SYNTH_RAW_ESC_3\\" --port 8232',
+      '115 node.exe X-Api-Key: SYNTH_RAW_RUN_1 PART_1 Authorization: Custom SYNTH_RAW_RUN_2 --port 8232',
+      '116 node.exe --header=\'X-Api-Key: SYNTH_EQ_SINGLE PART\' --header="X-Api-Key: SYNTH_EQ_DOUBLE PART" --port 8232',
+      '117 node.exe --header "X_Api_Key: SYNTH_UNDERSCORE_APIKEY" --header "X_Passwd: SYNTH_UNDERSCORE_PASSWD" --header "X-Access-Token: SYNTH_HDR_ACCESS" --header "X-Refresh-Token: SYNTH_HDR_REFRESH" --port 8232',
+      '118 node.exe --header "X-Secret-Sauce: SYNTH_HDR_SECRET" --header "Token: SYNTH_HDR_TOKEN" --header "Secret: SYNTH_HDR_SECRET2" --header "Password: SYNTH_HDR_PASSWORD" --header "Credential: SYNTH_HDR_CREDENTIAL" --port 8232',
+      '119 node.exe --header "Authentication: SYNTH_HDR_AUTHENTICATION" --header "X-Auth-Foo: SYNTH_HDR_AUTH" --header "X-Bearer: SYNTH_HDR_BEARER" --header "apikey: SYNTH_HDR_APIKEY" --port 8232',
     ].join('\n') + '\n';
 
     const result = runMask(input);
@@ -279,6 +289,13 @@ describe('guard: scripts/update-kb-copy.sh — маскирование секр
     assert.match(result.stdout, /^107 .*--header "X-Api-Key: \*\*\*" --header "X-Api-Key: \*\*\*" --header "X-Api-Key: \*\*\*"$/m);
     assert.match(result.stdout, /^108 node\.exe --api-key "\*\*\*" --header "X-Custom: keep-header" --header "X-Request-Id: keep-req"$/m);
     assert.match(result.stdout, /^109 node\.exe MY_PASSWORD="\*\*\*" Bearer "\*\*\*" Authorization: \*\*\* X-Custom: keep-bare$/m);
+    assert.match(result.stdout, /^110 node\.exe "--header=X-Api-Key: \*\*\*" "--header=Authorization: \*\*\*" "--header=X-Secret-Key: \*\*\*" --port 8232$/m);
+    assert.match(result.stdout, /^111 node\.exe "--header=\\"X-Api-Key: \*\*\*\\"" "--header=X-Auth-Token: \*\*\*" --port 8232$/m);
+    assert.match(result.stdout, /^112 node\.exe "--api-key=\*\*\*" "--password=\*\*\*" --port 8232$/m);
+    assert.match(result.stdout, /^113 node\.exe "X-Api-Key: \*\*\*" "X-Api-Key: \*\*\*" "Authorization: \*\*\*" --port 8232$/m);
+    assert.match(result.stdout, /^114 node\.exe X-Api-Key: \*\*\* Authorization: \*\*\* Authorization: \*\*\* --port 8232$/m);
+    assert.match(result.stdout, /^115 node\.exe X-Api-Key: \*\*\* Authorization: \*\*\* --port 8232$/m);
+    assert.match(result.stdout, /^116 node\.exe --header='X-Api-Key: \*\*\*' --header="X-Api-Key: \*\*\*" --port 8232$/m);
     for (const safe of [
       '--author "John Doe"',
       '--authors "Jane Roe"',
@@ -289,6 +306,8 @@ describe('guard: scripts/update-kb-copy.sh — маскирование секр
       'NAME=keepme',
       '--monkey 5',
       '--keyboard x',
+      '--mykey 5',
+      '--authentication keep',
       '--header "X-Custom: keep-header"',
       '--header "X-Request-Id: keep-req"',
       'X-Custom: keep-bare',
@@ -553,7 +572,7 @@ describe('guard: scripts/update-kb-copy.sh — маскирование секр
 const SELF_SOURCE_SKELETON_HASH = 'd625b7eaf67ac9c5';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'статически: print_holders без Format-List и mktemp, заголовок о скрытых секретах', hash: '7749ab77fb79ae98' },
-  { name: 'mask_cmdline маскирует флаги, env, Bearer, заголовки и не трогает безопасные аргументы', hash: 'e943a5561d4f4ae6' },
+  { name: 'mask_cmdline маскирует флаги, env, Bearer, заголовки и не трогает безопасные аргументы', hash: 'bc446e60050770f2' },
   { name: 'mask_cmdline переживает отказ mktemp, отказ node и отсутствие node в PATH', hash: '4902c51030df3b59' },
   { name: 'mask_cmdline сохраняет спецсимволы stdin без искажения', hash: 'b4bc2396e9a58bbc' },
   { name: 'get_description: пустой description, отсутствие строки и блока kb_copy', hash: '3f68386094d0f649' },
