@@ -49,6 +49,7 @@ import {
   type ThoughtCopyInput,
   type ThoughtCopyItem,
   type ThoughtCopyLink,
+  type ThoughtCopyLinkAddress,
   type ThoughtCopyResult,
   type ThoughtCopySnapshot,
   type ThoughtCopyWarning,
@@ -315,6 +316,8 @@ interface CollectedSnapshot {
     style: Link['style'];
     width: number | null;
     active: boolean;
+    /** Вложения ребра при `include: 'attachments'` (ошибка f794aae9). */
+    attachments?: ThoughtCopyAttachment[];
   }>;
 }
 
@@ -470,6 +473,21 @@ function collectSnapshot(
       style: r.style as Link['style'],
       width: r.width,
       active: r.active === 1,
+      // Вложения связей — часть `include: 'attachments'` наравне с вложениями
+      // мыслей (ошибка f794aae9, паритет с REST copy-batch).
+      ...(includeAttachments
+        ? {
+            attachments: listAttachments(src, 'link', r.id).map((a) => ({
+              kind: a.kind,
+              url: a.url,
+              file_path: a.file_path,
+              file_size: a.file_size,
+              mime_type: a.mime_type,
+              title: a.title,
+              description: a.description,
+            })),
+          }
+        : {}),
     }));
   }
 
@@ -784,6 +802,7 @@ function buildCopyInput(
       style: link.style,
       width: link.width,
       active: link.active,
+      ...(link.attachments !== undefined ? { attachments: link.attachments } : {}),
     };
     if (createdSourceIds.has(link.source_id) && createdSourceIds.has(link.target_id)) {
       linksToCopy.push(builtLink);
@@ -972,6 +991,17 @@ function fillReusedThoughts(
     const existing = findLinksBetween(target, sourceId, targetId, typeId).find((l) => l.active);
     if (existing !== undefined) {
       linkIdMap[linkIdentity(link)] = existing.id;
+      // Переиспользованная связь тоже докопирует недостающие вложения
+      // (ошибка f794aae9, паритет с докопированием вложений мысли выше).
+      fillLinkAttachments(
+        target,
+        existing,
+        link,
+        actorUserId,
+        fileCopier,
+        createdAttachmentIds,
+        warnings,
+      );
       continue;
     }
     try {
@@ -990,6 +1020,15 @@ function fillReusedThoughts(
       );
       linkIdMap[linkIdentity(link)] = created.id;
       createdLinkIds.push(created.id);
+      fillLinkAttachments(
+        target,
+        created,
+        link,
+        actorUserId,
+        fileCopier,
+        createdAttachmentIds,
+        warnings,
+      );
     } catch (err) {
       // Остаток класса 24d1293a (e1b5daa0): связь при `reuse` не создана —
       // копия продолжается, пропуск возвращается предупреждением с адресом связи.
@@ -1009,6 +1048,74 @@ function fillReusedThoughts(
     created_attachment_ids: createdAttachmentIds,
     warnings,
   };
+}
+
+/**
+ * Докопировать вложения связи из снапшота в целевую сеть (существующей при
+ * `reuse` или только что созданной `fillReusedThoughts`; ошибка f794aae9).
+ * Совпадающее по видимым полям вложение не дублируется; реально созданное
+ * (`!reused`) попадает в `createdAttachmentIds` для журнала и события
+ * `attachment.created`; межсетевое копирование файла идёт через общий
+ * `fileCopier`; сбой вложения не роняет копию и уходит в `warnings` с адресом
+ * связи (остаток класса e1b5daa0).
+ */
+function fillLinkAttachments(
+  target: NetworkDb,
+  targetLink: Link,
+  sourceLink: ThoughtCopyLink,
+  actorUserId: string,
+  fileCopier: AttachmentFileCopier | null,
+  createdAttachmentIds: string[],
+  warnings: ThoughtCopyWarning[],
+): void {
+  const attachments = sourceLink.attachments;
+  if (attachments === undefined || attachments.length === 0) return;
+  const existingAttachments = listAttachments(target, 'link', targetLink.id);
+  const sourceRef = sourceLink.source_id === '' ? null : sourceLink.source_id;
+  const linkAddress: ThoughtCopyLinkAddress = {
+    source_id: targetLink.source_id,
+    target_id: targetLink.target_id,
+    type_id: targetLink.type_id,
+  };
+  for (let attachmentIndex = 0; attachmentIndex < attachments.length; attachmentIndex += 1) {
+    const a = attachments[attachmentIndex]!;
+    if (existingAttachments.some((e) => sameVisibleAttachment(e, a))) continue;
+    const filePath =
+      a.kind === 'file' && a.file_path !== null && a.file_path !== undefined && fileCopier !== null
+        ? fileCopier.resolveFilePath(a.file_path)
+        : (a.file_path ?? null);
+    try {
+      const created = createAttachmentResult(
+        target,
+        'link',
+        targetLink.id,
+        {
+          kind: a.kind,
+          url: a.url ?? null,
+          file_path: filePath,
+          file_size: a.file_size ?? null,
+          mime_type: a.mime_type ?? null,
+          title: a.title ?? null,
+          description: a.description ?? null,
+        },
+        actorUserId,
+      );
+      // Только реально созданная строка: reuse по хэшу записи журнала не даёт
+      // (ошибка 497b4bb0).
+      if (!created.reused) createdAttachmentIds.push(created.attachment.id);
+    } catch (err) {
+      if (!(err instanceof EtnError)) throw err;
+      warnings.push(
+        attachmentNotCopiedWarning(
+          'link',
+          targetLink.source_id,
+          sourceRef,
+          attachmentIndex,
+          { link_id: targetLink.id, link: linkAddress },
+        ),
+      );
+    }
+  }
 }
 
 /** Совпадают ли видимые поля вложения снапшота и уже существующего. */

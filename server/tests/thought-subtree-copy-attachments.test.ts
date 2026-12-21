@@ -20,11 +20,12 @@ import { describe, it } from 'node:test';
 
 import DatabaseConstructor from 'better-sqlite3';
 
-import { AttachmentFileCopier, createAttachmentFile, listAttachments } from '../src/domain/attachment-service.js';
+import { AttachmentFileCopier, createAttachment, createAttachmentFile, listAttachments } from '../src/domain/attachment-service.js';
 import { NetworkDb, registerMigrationHelpers } from '../src/db/network-db.js';
 import { runMigrations } from '../src/db/migrator.js';
 import { networkMigrationsDir } from '../src/paths.js';
 import { copySubtree, type CopySubtreeParams } from '../src/domain/thought-subtree-copy-service.js';
+import { createLink, findLinksBetween } from '../src/domain/link-service.js';
 import { createThought } from '../src/domain/thought-service.js';
 
 /** True when the `better-sqlite3` native binding loads. */
@@ -155,6 +156,204 @@ describe(
           .prepare("SELECT COUNT(*) AS c FROM attachments_v WHERE kind = 'file'")
           .get() as { c: number };
         assert.equal(rows.c, 0);
+      } finally {
+        w.cleanup();
+      }
+    });
+  },
+);
+
+/** Две сети с мыслями-корнем/потомком и связью между ними (без вложений). */
+function makeLinkWorld(): {
+  src: NetworkDb;
+  dst: NetworkDb;
+  srcDir: string;
+  tgtDir: string;
+  srcRootId: string;
+  srcChildId: string;
+  srcLinkId: string;
+  cleanup(): void;
+} {
+  const rootDir = mkdtempSync(path.join(os.tmpdir(), 'etn-sub-link-pair-'));
+  const srcDir = path.join(rootDir, 'src');
+  const tgtDir = path.join(rootDir, 'tgt');
+  mkdirSync(srcDir, { recursive: true });
+  mkdirSync(tgtDir, { recursive: true });
+  const src = makeFileDb(srcDir, 'src-net', rootDir);
+  const dst = makeFileDb(tgtDir, 'tgt-net', rootDir);
+  const srcRootId = createThought(src, { title: 'Корень связи' }, ACTOR).id;
+  const srcChildId = createThought(src, { title: 'Потомок связи' }, ACTOR).id;
+  const srcLinkId = createLink(
+    src,
+    { source_id: srcRootId, target_id: srcChildId },
+    ACTOR,
+  ).id;
+  return {
+    src,
+    dst,
+    srcDir,
+    tgtDir,
+    srcRootId,
+    srcChildId,
+    srcLinkId,
+    cleanup() {
+      src.close();
+      dst.close();
+      rmSync(rootDir, { recursive: true, force: true });
+    },
+  };
+}
+
+describe(
+  'copySubtree — вложения связей (ошибка f794aae9)',
+  nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
+  () => {
+    it('межсетевое копирование: файловое вложение связи переносится в целевую сеть', () => {
+      const w = makeLinkWorld();
+      try {
+        const stored = createAttachmentFile(
+          w.src,
+          'link',
+          w.srcLinkId,
+          {
+            title: 'Файл связи',
+            mime_type: 'text/plain',
+            data_base64: Buffer.from('link subtree bytes').toString('base64'),
+          },
+          ACTOR,
+        );
+        const copier = new AttachmentFileCopier(w.dst, path.join(w.srcDir, 'attachments'));
+        const summary = w.dst.transaction(() =>
+          copySubtree({
+            source_ndb: w.src,
+            target_ndb: w.dst,
+            root_thought_ids: [w.srcRootId],
+            max_depth: 1,
+            include: ['thought', 'links', 'attachments'],
+            duplicate_policy: 'create_always',
+            target_parent_thought_id: '',
+            actor_user_id: ACTOR,
+            fileCopier: copier,
+          }),
+        );
+        copier.commit();
+
+        const dstChildId = summary.thought_id_map[w.srcChildId]!;
+        const dstRootId = summary.thought_id_map[w.srcRootId]!;
+        const dstLink = findLinksBetween(w.dst, dstRootId, dstChildId, null).find((l) => l.active);
+        assert.ok(dstLink !== undefined, 'связь скопирована');
+        const atts = listAttachments(w.dst, 'link', dstLink.id);
+        assert.equal(atts.length, 1, 'вложение связи перенесено');
+        const copied = atts[0]!;
+        assert.notEqual(copied.id, stored.id, 'межсетевое копирование создаёт строку вложения');
+        assert.equal(copied.title, 'Файл связи');
+        assert.ok(existsSync(copied.file_path!), 'файл копии должен существовать');
+        assert.equal(path.dirname(copied.file_path!), path.join(w.tgtDir, 'attachments'));
+        assert.deepEqual(summary.created_attachment_ids, [copied.id]);
+      } finally {
+        w.cleanup();
+      }
+    });
+
+    it('reuse: существующая связь докопирует недостающее вложение идемпотентно', () => {
+      const w = makeLinkWorld();
+      try {
+        createAttachment(
+          w.src,
+          'link',
+          w.srcLinkId,
+          { kind: 'url', url: 'https://example.org/link-reuse-docopy', title: 'Вложение reuse' },
+          ACTOR,
+        );
+        const dstRootId = createThought(w.dst, { title: 'Корень связи' }, ACTOR).id;
+        const dstChildId = createThought(w.dst, { title: 'Потомок связи' }, ACTOR).id;
+        const dstLinkId = createLink(
+          w.dst,
+          { source_id: dstRootId, target_id: dstChildId },
+          ACTOR,
+        ).id;
+
+        const first = w.dst.transaction(() =>
+          copySubtree({
+            source_ndb: w.src,
+            target_ndb: w.dst,
+            root_thought_ids: [w.srcRootId],
+            max_depth: 1,
+            include: ['thought', 'links', 'attachments'],
+            duplicate_policy: 'reuse',
+            target_parent_thought_id: '',
+            actor_user_id: ACTOR,
+            fileCopier: null,
+          }),
+        );
+        const atts = listAttachments(w.dst, 'link', dstLinkId);
+        assert.equal(atts.length, 1, 'вложение докопировано существующей связи');
+        assert.equal(atts[0]!.url, 'https://example.org/link-reuse-docopy');
+        assert.deepEqual(first.created_attachment_ids, [atts[0]!.id]);
+
+        const second = w.dst.transaction(() =>
+          copySubtree({
+            source_ndb: w.src,
+            target_ndb: w.dst,
+            root_thought_ids: [w.srcRootId],
+            max_depth: 1,
+            include: ['thought', 'links', 'attachments'],
+            duplicate_policy: 'reuse',
+            target_parent_thought_id: '',
+            actor_user_id: ACTOR,
+            fileCopier: null,
+          }),
+        );
+        assert.deepEqual(second.created_attachment_ids, [], 'повтор не создаёт вложение');
+        assert.equal(listAttachments(w.dst, 'link', dstLinkId).length, 1, 'повтор не дублирует');
+      } finally {
+        w.cleanup();
+      }
+    });
+
+    it('reuse: отсутствующая связь создаётся с файловым вложением (fileCopier)', () => {
+      const w = makeLinkWorld();
+      try {
+        createAttachmentFile(
+          w.src,
+          'link',
+          w.srcLinkId,
+          {
+            title: 'Файл связи reuse',
+            mime_type: 'text/plain',
+            data_base64: Buffer.from('link reuse file bytes').toString('base64'),
+          },
+          ACTOR,
+        );
+        // В целевой сети есть только одноимённый корень (reuse); потомка и связи нет.
+        createThought(w.dst, { title: 'Корень связи' }, ACTOR);
+        const copier = new AttachmentFileCopier(w.dst, path.join(w.srcDir, 'attachments'));
+        const summary = w.dst.transaction(() =>
+          copySubtree({
+            source_ndb: w.src,
+            target_ndb: w.dst,
+            root_thought_ids: [w.srcRootId],
+            max_depth: 1,
+            include: ['thought', 'links', 'attachments'],
+            duplicate_policy: 'reuse',
+            target_parent_thought_id: '',
+            actor_user_id: ACTOR,
+            fileCopier: copier,
+          }),
+        );
+        copier.commit();
+
+        const dstRootId = summary.thought_id_map[w.srcRootId]!;
+        const dstChildId = summary.thought_id_map[w.srcChildId]!;
+        const dstLink = findLinksBetween(w.dst, dstRootId, dstChildId, null).find((l) => l.active);
+        assert.ok(dstLink !== undefined, 'связь докопирована reuse');
+        const atts = listAttachments(w.dst, 'link', dstLink.id);
+        assert.equal(atts.length, 1, 'вложение связи докопировано');
+        const copied = atts[0]!;
+        assert.equal(copied.title, 'Файл связи reuse');
+        assert.ok(existsSync(copied.file_path!), 'файл копии должен существовать');
+        assert.equal(path.dirname(copied.file_path!), path.join(w.tgtDir, 'attachments'));
+        assert.deepEqual(summary.created_attachment_ids, [copied.id]);
       } finally {
         w.cleanup();
       }

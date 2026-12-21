@@ -27,7 +27,7 @@ import { BASE_LAYER_ID, type AnyRealtimeEvent } from '@etn/shared';
 
 import { openNetworkDb } from '../src/db/network-db.js';
 import { listAttachments } from '../src/domain/attachment-service.js';
-import { updateLink } from '../src/domain/link-service.js';
+import { createLink, updateLink } from '../src/domain/link-service.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
 import { createTypeProperty } from '../src/domain/property-service.js';
 import {
@@ -1075,6 +1075,275 @@ describe(
         unsubscribe();
         await handle.close();
         await closeMcpContext(ctx);
+      }
+    });
+
+    it('копирование: copy_subtree переносит вложение связи и пишет attachment created (f794aae9)', async () => {
+      const src = await buildMcpContext();
+      const dst = await createSecondNetwork(src);
+      const seen: AnyRealtimeEvent[] = [];
+      const unsubscribe = dst.pubsub.subscribe(dst.networkId, (e) =>
+        seen.push(e as unknown as AnyRealtimeEvent),
+      );
+      const srcHandle = await connectMcpClient(src, src.adminKey);
+      const dstHandle = await connectMcpClient(dst, dst.adminKey);
+      try {
+        const srcNdb = openNetworkDb(src.dataDir, src.networkId);
+        const srcRoot = await createThoughtViaWrite(srcHandle.client, src.networkId, {
+          title: 'Корень со связью',
+        });
+        const srcChild = await createThoughtViaWrite(srcHandle.client, src.networkId, {
+          title: 'Потомок со связью',
+        });
+        const link = createLink(
+          srcNdb,
+          { source_id: srcRoot.id, target_id: srcChild.id },
+          src.adminId,
+        );
+        const linkAtt = await callOp(srcHandle.client, 'attachments.add', {
+          network_id: src.networkId,
+          owner_type: 'link',
+          owner_id: link.id,
+          kind: 'url',
+          url: 'https://example.com/link-copy',
+          title: 'Вложение связи',
+        });
+        assert.equal(linkAtt.isError, undefined, toolText(linkAtt));
+
+        seen.length = 0;
+        const copied = await callOp(dstHandle.client, 'thoughts.copy_subtree', {
+          source_network_id: src.networkId,
+          target_network_id: dst.networkId,
+          root_thought_ids: [srcRoot.id],
+          max_depth: 1,
+          include: ['thought', 'links', 'attachments'],
+          duplicate_policy: 'create_always',
+        });
+        assert.equal(copied.isError, undefined, toolText(copied));
+        const data = toolJson<{
+          thought_id_map: Record<string, string>;
+          link_id_map: Record<string, string>;
+        }>(copied);
+        assert.notEqual(data.thought_id_map[srcRoot.id], srcRoot.id, 'мысль скопирована');
+        const copiedLinkId = data.link_id_map[`${srcRoot.id}:${srcChild.id}:`];
+        assert.ok(copiedLinkId !== undefined, 'связь скопирована');
+        assert.notEqual(copiedLinkId, link.id, 'связь копии — новая');
+
+        const dstNdb = openNetworkDb(dst.dataDir, dst.networkId);
+        const copiedAttachments = listAttachments(dstNdb, 'link', copiedLinkId);
+        assert.equal(copiedAttachments.length, 1, 'вложение связи перенесено');
+        const copiedAtt = copiedAttachments[0]!;
+        assert.equal(copiedAtt.url, 'https://example.com/link-copy');
+        assert.equal(copiedAtt.title, 'Вложение связи');
+
+        const attRows = allActivity(dst).filter((r) => r.entity_type === 'attachment');
+        assert.equal(attRows.length, 1, 'одна запись журнала на созданное вложение связи');
+        assert.equal(attRows[0]!.action, 'created');
+        assert.equal(attRows[0]!.entity_id, copiedAtt.id);
+        assert.equal(attRows[0]!.entity_title, 'attachment "Вложение связи"');
+        assert.equal(attRows[0]!.user_id, dst.adminId);
+        assert.equal(attRows[0]!.layer_id, BASE_LAYER_ID);
+
+        const createdEvents = seen.filter((e) => e.type === 'attachment.created');
+        assert.equal(createdEvents.length, 1, 'событие attachment.created для вложения связи');
+        assert.equal(
+          (createdEvents[0]!.data as unknown as { attachment: { id: string } }).attachment.id,
+          copiedAtt.id,
+        );
+        assert.equal(createdEvents[0]!.layer_id, BASE_LAYER_ID);
+      } finally {
+        unsubscribe();
+        await srcHandle.close();
+        await dstHandle.close();
+        await closeMcpContext(dst, { systemDb: src.sys, dataDir: src.dataDir });
+        await closeMcpContext(src);
+      }
+    });
+
+    it('копирование: copy_subtree внутри сети — хэш-reuse файла связи не пишет attachment created и событие (f794aae9)', async () => {
+      const ctx = await buildMcpContext();
+      const seen: AnyRealtimeEvent[] = [];
+      const unsubscribe = ctx.pubsub.subscribe(ctx.networkId, (e) =>
+        seen.push(e as unknown as AnyRealtimeEvent),
+      );
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        const root = await createThoughtViaWrite(handle.client, ctx.networkId, {
+          title: 'Внутрисетевое FILE связи — корень',
+        });
+        const child = await createThoughtViaWrite(handle.client, ctx.networkId, {
+          title: 'Внутрисетевое FILE связи — потомок',
+        });
+        const link = createLink(ndb, { source_id: root.id, target_id: child.id }, ctx.adminId);
+        const add = await callOp(handle.client, 'attachments.add', {
+          network_id: ctx.networkId,
+          owner_type: 'link',
+          owner_id: link.id,
+          kind: 'file',
+          mime_type: 'text/plain',
+          data_base64: Buffer.from('intra-network link file f794aae9').toString('base64'),
+          title: 'Файл связи',
+        });
+        assert.equal(add.isError, undefined, toolText(add));
+        const sourceAtt = toolJson<{ id: string }>(add);
+        const rowsBefore = allActivity(ctx).filter((r) => r.entity_type === 'attachment');
+        assert.deepEqual(
+          rowsBefore.filter((r) => r.entity_id === sourceAtt.id).map((r) => r.action),
+          ['created'],
+        );
+
+        seen.length = 0;
+        const copied = await callOp(handle.client, 'thoughts.copy_subtree', {
+          source_network_id: ctx.networkId,
+          target_network_id: ctx.networkId,
+          root_thought_ids: [root.id],
+          max_depth: 1,
+          include: ['thought', 'links', 'attachments'],
+          duplicate_policy: 'create_always',
+        });
+        assert.equal(copied.isError, undefined, toolText(copied));
+        const data = toolJson<{
+          thought_id_map: Record<string, string>;
+          link_id_map: Record<string, string>;
+        }>(copied);
+        assert.notEqual(data.thought_id_map[root.id], root.id, 'мысль скопирована');
+        const copiedLinkId = data.link_id_map[`${root.id}:${child.id}:`];
+        assert.ok(copiedLinkId !== undefined, 'связь скопирована');
+        assert.notEqual(copiedLinkId, link.id, 'связь копии — новая');
+
+        const copiedAttachments = listAttachments(ndb, 'link', copiedLinkId);
+        assert.equal(copiedAttachments.length, 1, 'вложение связи перенесено в копию');
+        assert.equal(
+          copiedAttachments[0]!.id,
+          sourceAtt.id,
+          'файл переиспользован по хэшу, новая строка вложения не создана',
+        );
+
+        const rowsAfter = allActivity(ctx).filter((r) => r.entity_type === 'attachment');
+        assert.equal(rowsAfter.length, rowsBefore.length, 'копия не добавила строк журнала вложений');
+        assert.deepEqual(
+          rowsAfter.filter((r) => r.entity_id === sourceAtt.id).map((r) => r.action),
+          ['created'],
+          'у переиспользованного вложения осталась только исходная строка created',
+        );
+        const createdEvents = seen.filter((e) => e.type === 'attachment.created');
+        assert.equal(createdEvents.length, 0, 'хэш-reuse не порождает событие attachment.created');
+      } finally {
+        unsubscribe();
+        await handle.close();
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('копирование: copy_subtree reuse докопирует вложение связи и пишет attachment created (f794aae9)', async () => {
+      const src = await buildMcpContext();
+      const dst = await createSecondNetwork(src);
+      const seen: AnyRealtimeEvent[] = [];
+      const unsubscribe = dst.pubsub.subscribe(dst.networkId, (e) =>
+        seen.push(e as unknown as AnyRealtimeEvent),
+      );
+      const srcHandle = await connectMcpClient(src, src.adminKey);
+      const dstHandle = await connectMcpClient(dst, dst.adminKey);
+      try {
+        const srcNdb = openNetworkDb(src.dataDir, src.networkId);
+        const dstNdb = openNetworkDb(dst.dataDir, dst.networkId);
+        const srcRoot = await createThoughtViaWrite(srcHandle.client, src.networkId, {
+          title: 'Корень reuse связи',
+        });
+        const srcChild = await createThoughtViaWrite(srcHandle.client, src.networkId, {
+          title: 'Потомок reuse связи',
+        });
+        const link = createLink(
+          srcNdb,
+          { source_id: srcRoot.id, target_id: srcChild.id },
+          src.adminId,
+        );
+        const linkAtt = await callOp(srcHandle.client, 'attachments.add', {
+          network_id: src.networkId,
+          owner_type: 'link',
+          owner_id: link.id,
+          kind: 'url',
+          url: 'https://example.com/link-reuse',
+          title: 'Вложение связи reuse',
+        });
+        assert.equal(linkAtt.isError, undefined, toolText(linkAtt));
+
+        // В целевой сети уже есть корень: он переиспользуется, потомок создаётся,
+        // связь создаёт `fillReusedThoughts` (один конец переиспользован).
+        await createThoughtViaWrite(dstHandle.client, dst.networkId, {
+          title: 'Корень reuse связи',
+        });
+
+        seen.length = 0;
+        const first = await callOp(dstHandle.client, 'thoughts.copy_subtree', {
+          source_network_id: src.networkId,
+          target_network_id: dst.networkId,
+          root_thought_ids: [srcRoot.id],
+          max_depth: 1,
+          include: ['thought', 'links', 'attachments'],
+          duplicate_policy: 'reuse',
+        });
+        assert.equal(first.isError, undefined, toolText(first));
+        const firstData = toolJson<{
+          thoughts_reused: number;
+          thoughts_created: number;
+          links_created: number;
+          link_id_map: Record<string, string>;
+        }>(first);
+        assert.equal(firstData.thoughts_reused, 1);
+        assert.equal(firstData.thoughts_created, 1);
+        assert.equal(firstData.links_created, 1, 'связь докопирована при reuse');
+        const copiedLinkId = firstData.link_id_map[`${srcRoot.id}:${srcChild.id}:`];
+        assert.ok(copiedLinkId !== undefined, 'связь скопирована');
+        const copiedAttachments = listAttachments(dstNdb, 'link', copiedLinkId);
+        assert.equal(copiedAttachments.length, 1, 'вложение связи докопировано');
+        const copiedAtt = copiedAttachments[0]!;
+        assert.equal(copiedAtt.url, 'https://example.com/link-reuse');
+
+        let attRows = allActivity(dst).filter((r) => r.entity_type === 'attachment');
+        assert.equal(attRows.length, 1, 'одна запись журнала на созданное вложение связи');
+        assert.equal(attRows[0]!.action, 'created');
+        assert.equal(attRows[0]!.entity_id, copiedAtt.id);
+        assert.equal(attRows[0]!.entity_title, 'attachment "Вложение связи reuse"');
+        assert.equal(attRows[0]!.user_id, dst.adminId);
+        assert.equal(attRows[0]!.layer_id, BASE_LAYER_ID);
+        const createdEvents = seen.filter((e) => e.type === 'attachment.created');
+        assert.equal(createdEvents.length, 1);
+        assert.equal(
+          (createdEvents[0]!.data as unknown as { attachment: { id: string } }).attachment.id,
+          copiedAtt.id,
+        );
+
+        // Повтор идемпотентен: связь уже есть, вложение совпадает — ни строки, ни события.
+        seen.length = 0;
+        const second = await callOp(dstHandle.client, 'thoughts.copy_subtree', {
+          source_network_id: src.networkId,
+          target_network_id: dst.networkId,
+          root_thought_ids: [srcRoot.id],
+          max_depth: 1,
+          include: ['thought', 'links', 'attachments'],
+          duplicate_policy: 'reuse',
+        });
+        assert.equal(second.isError, undefined, toolText(second));
+        attRows = allActivity(dst).filter((r) => r.entity_type === 'attachment');
+        assert.equal(attRows.length, 1, 'повтор не пишет attachment created');
+        assert.equal(
+          listAttachments(dstNdb, 'link', copiedLinkId).length,
+          1,
+          'повтор не дублирует вложение связи',
+        );
+        assert.equal(
+          seen.filter((e) => e.type === 'attachment.created').length,
+          0,
+          'повтор не эмитит attachment.created',
+        );
+      } finally {
+        unsubscribe();
+        await srcHandle.close();
+        await dstHandle.close();
+        await closeMcpContext(dst, { systemDb: src.sys, dataDir: src.dataDir });
+        await closeMcpContext(src);
       }
     });
 
