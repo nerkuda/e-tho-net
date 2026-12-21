@@ -831,13 +831,14 @@ export function composeThoughtCopy(
     events.push({ type: 'link.created', data: { link } });
     activity.push({ kind: 'link', action: 'created', link });
   }
-  // Вложения, созданные копированием (мысли и связи): `attachment.created` и
-  // одна строка журнала `created` на вложение (ошибка 497b4bb0, требование
-  // b0c7a57c). Повтор id в `created_attachments` (дедуп по хэшу) запись не плодит.
-  const attachmentIds = new Set<string>();
-  for (const attachment of copied.created_attachments) {
-    if (attachmentIds.has(attachment.id)) continue;
-    attachmentIds.add(attachment.id);
+  // Вложения, РЕАЛЬНО созданные копированием (мысли и связи): `attachment.created`
+  // и одна строка журнала `created` на вложение (ошибка 497b4bb0, требование
+  // b0c7a57c). Хэш-reuse существующей строки в `created_attachment_ids` не
+  // входит — ложного `created` по переиспользованному вложению нет.
+  const attachmentsById = new Map(copied.created_attachments.map((a) => [a.id, a]));
+  for (const id of copied.created_attachment_ids) {
+    const attachment = attachmentsById.get(id);
+    if (attachment === undefined) continue;
     events.push({ type: 'attachment.created', data: { attachment } });
     activity.push({ kind: 'attachment', action: 'created', attachment });
   }

@@ -47,7 +47,7 @@ import {
 } from '@etn/shared';
 
 import type { NetworkDb } from '../db/network-db.js';
-import { AttachmentFileCopier, createAttachment } from './attachment-service.js';
+import { AttachmentFileCopier, createAttachmentResult } from './attachment-service.js';
 import { createComment } from './comment-service.js';
 import type { CrossNetworkAccessContext } from './cross-network-ref-service.js';
 import { createLink } from './link-service.js';
@@ -379,6 +379,10 @@ export function copyThoughtsBatch(
     const createdThoughts: Thought[] = [];
     const createdLinks: Link[] = [];
     const createdAttachments: Attachment[] = [];
+    // id только РЕАЛЬНО созданных вложений (`!reused`): `created_attachments`
+    // сохраняет контракт ответа и включает переиспользованное по хэшу строку,
+    // но журнал/события `attachment.created` строятся по этому списку (497b4bb0).
+    const createdAttachmentIds: string[] = [];
     /** Нефатальные предупреждения: значения свойств, которые не перенеслись
      *  (ошибка 24d1293a). Молчаливая потеря данных недопустима. */
     const warnings: ThoughtCopyWarning[] = [];
@@ -408,6 +412,7 @@ export function copyThoughtsBatch(
         item,
         actorUserId,
         createdAttachments,
+        createdAttachmentIds,
         copier,
         options.crossNetworkAccess,
       );
@@ -445,7 +450,15 @@ export function copyThoughtsBatch(
     }
 
     for (const link of input.links) {
-      const newLink = createOneLink(ndb, link, thoughtIdMap, actorUserId, createdAttachments, copier);
+      const newLink = createOneLink(
+        ndb,
+        link,
+        thoughtIdMap,
+        actorUserId,
+        createdAttachments,
+        createdAttachmentIds,
+        copier,
+      );
       if (newLink === null) continue;
       const { link: createdLink, commentFailed, failedAttachmentIndices } = newLink;
       linkIdMap[linkIdentity(link)] = createdLink.id;
@@ -488,6 +501,7 @@ export function copyThoughtsBatch(
       created_thoughts: createdThoughts,
       created_links: finalLinks,
       created_attachments: createdAttachments,
+      created_attachment_ids: createdAttachmentIds,
       warnings,
     } satisfies ThoughtCopyResult;
   });
@@ -519,6 +533,7 @@ function createOneThought(
   item: ThoughtCopyItem,
   actorUserId: string,
   createdAttachments: Attachment[],
+  createdAttachmentIds: string[],
   copier: AttachmentFileCopier | null,
   crossNetworkAccess: CrossNetworkAccessContext | undefined,
 ): {
@@ -599,7 +614,7 @@ function createOneThought(
     for (let attachmentIndex = 0; attachmentIndex < item.attachments.length; attachmentIndex += 1) {
       const a = item.attachments[attachmentIndex]!;
       try {
-        const created = createAttachment(
+        const created = createAttachmentResult(
           ndb,
           'thought',
           thought.id,
@@ -614,7 +629,8 @@ function createOneThought(
           },
           actorUserId,
         );
-        createdAttachments.push(created);
+        createdAttachments.push(created.attachment);
+        if (!created.reused) createdAttachmentIds.push(created.attachment.id);
       } catch (err) {
         // Битое вложение пропускаем, но фиксируем для предупреждения (e1b5daa0).
         if (!(err instanceof EtnError)) throw err;
@@ -671,6 +687,7 @@ function createOneLink(
   thoughtIdMap: Record<string, string>,
   actorUserId: string,
   createdAttachments: Attachment[],
+  createdAttachmentIds: string[],
   copier: AttachmentFileCopier | null,
 ): {
   link: Link;
@@ -720,7 +737,7 @@ function createOneLink(
     for (let attachmentIndex = 0; attachmentIndex < link.attachments.length; attachmentIndex += 1) {
       const a = link.attachments[attachmentIndex]!;
       try {
-        const att = createAttachment(
+        const att = createAttachmentResult(
           ndb,
           'link',
           created.id,
@@ -735,7 +752,8 @@ function createOneLink(
           },
           actorUserId,
         );
-        createdAttachments.push(att);
+        createdAttachments.push(att.attachment);
+        if (!att.reused) createdAttachmentIds.push(att.attachment.id);
       } catch (err) {
         if (!(err instanceof EtnError)) throw err;
         failedAttachmentIndices.push(attachmentIndex);

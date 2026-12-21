@@ -1611,5 +1611,125 @@ describe(
         await closeRestContext(ctx);
       }
     });
+
+    it('REST: copy-batch внутри сети — хэш-reuse файла не пишет attachment created и событие (497b4bb0)', async () => {
+      const ctx = await buildRestContext();
+      const seen: AnyRealtimeEvent[] = [];
+      const unsubscribe = ctx.app.pubsub.subscribe(ctx.networkId, (e) =>
+        seen.push(e as unknown as AnyRealtimeEvent),
+      );
+      try {
+        const parentId = (await apiCreateThought(ctx, { title: 'Куда копируем файл' })).data
+          .id as string;
+        const sourceId = (await apiCreateThought(ctx, { title: 'Источник файла' })).data.id as string;
+        const upload = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${sourceId}/attachments/file`,
+          headers: authHeaders(ctx),
+          payload: { mime_type: 'image/png', data_base64: PNG_BASE64, title: 'Файл-reuse' },
+        });
+        assert.equal(upload.statusCode, 201, upload.body);
+        const uploaded = upload.json().data as { id: string; file_path: string };
+        const sourceAttachmentId = uploaded.id;
+
+        const rowsBefore = (await apiListActivity(ctx, ctx.adminKey, '?entity_type=attachment'))
+          .data;
+        assert.deepEqual(
+          rowsBefore
+            .filter((r) => r.entity_id === sourceAttachmentId)
+            .map((r) => r.action),
+          ['created'],
+          'загрузка исходного файла дала одну строку created',
+        );
+
+        const snapshot = (title: string) => ({
+          source_id: randomUUID(),
+          thought: {
+            title,
+            synonyms: [],
+            type: { id: null, name: null },
+            icon: null,
+            icon_kind: 'emoji',
+            active: true,
+            fg_color: null,
+            bg_color: null,
+            font_bold: null,
+            font_italic: null,
+            font_underline: null,
+            font_strike: null,
+          },
+          attachments: [],
+        });
+        const thoughtA = snapshot('Копия файла');
+        const thoughtB = snapshot('Цель связи');
+        const fileAttachment = {
+          kind: 'file',
+          file_path: uploaded.file_path,
+          mime_type: 'image/png',
+          title: 'Файл-reuse',
+        };
+        const thoughtWithFile = { ...thoughtA, attachments: [fileAttachment] };
+
+        seen.length = 0;
+        const copy = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/copy-batch`,
+          headers: authHeaders(ctx),
+          payload: {
+            source_network_id: ctx.networkId,
+            parent_thought_id: parentId,
+            thoughts: [thoughtWithFile, thoughtB],
+            links: [
+              {
+                source_id: thoughtA.source_id,
+                target_id: thoughtB.source_id,
+                type: { id: null, name_forward: null, name_reverse: null },
+                color: null,
+                style: null,
+                width: null,
+                active: true,
+                attachments: [fileAttachment],
+              },
+            ],
+          },
+        });
+        assert.equal(copy.statusCode, 200, copy.body);
+        const data = copy.json().data as {
+          created_attachments: Array<{ id: string }>;
+          thought_id_map: Record<string, string>;
+        };
+        const mappedIds = new Set(Object.values(data.thought_id_map));
+        const attachmentIds = new Set(data.created_attachments.map((a) => a.id));
+        assert.ok(mappedIds.size >= 2, 'мысли скопированы');
+        assert.ok(
+          attachmentIds.has(sourceAttachmentId),
+          'контракт created_attachments сохраняет хэш-reuse вложение',
+        );
+        assert.ok(
+          data.created_attachments.every((a) => a.id === sourceAttachmentId),
+          'все вложения копии — переиспользованный файл',
+        );
+
+        const rowsAfter = (await apiListActivity(ctx, ctx.adminKey, '?entity_type=attachment'))
+          .data;
+        assert.equal(rowsAfter.length, rowsBefore.length, 'копия не добавила строк журнала вложений');
+        assert.deepEqual(
+          rowsAfter
+            .filter((r) => r.entity_id === sourceAttachmentId)
+            .map((r) => r.action),
+          ['created'],
+          'у переиспользованного вложения остаётся только исходная строка created',
+        );
+        const createdEvents = seen.filter((e) => e.type === 'attachment.created');
+        assert.equal(
+          createdEvents.length,
+          0,
+          'хэш-reuse не порождает событие attachment.created (ни для мысли, ни для связи)',
+        );
+      } finally {
+        unsubscribe();
+        await closeRestContext(ctx);
+      }
+    });
   },
 );

@@ -1006,6 +1006,78 @@ describe(
       }
     });
 
+    it('копирование: copy_subtree внутри сети — хэш-reuse файла не пишет attachment created и событие (497b4bb0)', async () => {
+      const ctx = await buildMcpContext();
+      const seen: AnyRealtimeEvent[] = [];
+      const unsubscribe = ctx.pubsub.subscribe(ctx.networkId, (e) =>
+        seen.push(e as unknown as AnyRealtimeEvent),
+      );
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const sourceThought = await createThoughtViaWrite(handle.client, ctx.networkId, {
+          title: 'Внутрисетевое FILE',
+        });
+        const add = await callOp(handle.client, 'attachments.add', {
+          network_id: ctx.networkId,
+          owner_type: 'thought',
+          owner_id: sourceThought.id,
+          kind: 'file',
+          mime_type: 'text/plain',
+          data_base64: Buffer.from('intra-network file copy 497b4bb0').toString('base64'),
+          title: 'Внутрисетевое FILE',
+        });
+        assert.equal(add.isError, undefined, toolText(add));
+        const sourceAtt = toolJson<{ id: string; file_path: string }>(add);
+        const rowsBefore = allActivity(ctx).filter((r) => r.entity_type === 'attachment');
+        assert.deepEqual(
+          rowsBefore
+            .filter((r) => r.entity_id === sourceAtt.id)
+            .map((r) => r.action),
+          ['created'],
+        );
+
+        seen.length = 0;
+        const copied = await callOp(handle.client, 'thoughts.copy_subtree', {
+          source_network_id: ctx.networkId,
+          target_network_id: ctx.networkId,
+          root_thought_ids: [sourceThought.id],
+          max_depth: 1,
+          include: ['thought', 'attachments'],
+          duplicate_policy: 'create_always',
+        });
+        assert.equal(copied.isError, undefined, toolText(copied));
+        const copiedThoughtId =
+          toolJson<{ thought_id_map: Record<string, string> }>(copied).thought_id_map[
+            sourceThought.id
+          ]!;
+        assert.notEqual(copiedThoughtId, sourceThought.id, 'мысль скопирована');
+        const dstNdb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        const copiedAttachments = listAttachments(dstNdb, 'thought', copiedThoughtId);
+        assert.equal(copiedAttachments.length, 1);
+        assert.equal(
+          copiedAttachments[0]!.id,
+          sourceAtt.id,
+          'файл переиспользован по хэшу, новая строка вложения не создана',
+        );
+
+        const rowsAfter = allActivity(ctx).filter((r) => r.entity_type === 'attachment');
+        assert.equal(rowsAfter.length, rowsBefore.length, 'копия не добавила строк журнала вложений');
+        assert.deepEqual(
+          rowsAfter
+            .filter((r) => r.entity_id === sourceAtt.id)
+            .map((r) => r.action),
+          ['created'],
+          'у переиспользованного вложения остаётся только исходная строка created',
+        );
+        const createdEvents = seen.filter((e) => e.type === 'attachment.created');
+        assert.equal(createdEvents.length, 0, 'хэш-reuse не порождает событие attachment.created');
+      } finally {
+        unsubscribe();
+        await handle.close();
+        await closeMcpContext(ctx);
+      }
+    });
+
     it('внетиповые отборы: etn.custom_views.write пишет activity мысли-владельца по строке на изменение (51a1f579)', async () => {
       const ctx = await buildMcpContext();
       try {

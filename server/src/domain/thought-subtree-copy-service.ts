@@ -282,7 +282,7 @@ export function copySubtree(params: CopySubtreeParams): CopySubtreeSummary {
       created_link_ids: [...base.created_links.map((l) => l.id), ...fill.created_link_ids],
       created_attachment_ids: [
         ...new Set([
-          ...base.created_attachments.map((a) => a.id),
+          ...base.created_attachment_ids,
           ...fill.created_attachment_ids,
         ]),
       ],
@@ -1030,6 +1030,7 @@ function emptyCopyResult(): ThoughtCopyResult {
     created_thoughts: [],
     created_links: [],
     created_attachments: [],
+    created_attachment_ids: [],
     warnings: [],
   };
 }

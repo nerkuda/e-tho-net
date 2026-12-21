@@ -224,8 +224,14 @@ export interface ThoughtCopyResult {
   created_thoughts: Thought[];
   created_links: Link[];
   /** Attachments created on the destination — the client may want to
-   *  inventory them when reporting the result. */
+   *  inventory them when reporting the result. Контракт ответа сохраняет и
+   *  вложение, переиспользованное по хэшу (та же строка); для журнала и
+   *  событий используйте `created_attachment_ids`. */
   created_attachments: Attachment[];
+  /** id РЕАЛЬНО созданных вложений (`!reused`): хэш-reuse сюда не входит —
+   *  по этому списку публикуется `attachment.created` и пишется строка
+   *  журнала `attachment created` (ошибка 497b4bb0). */
+  created_attachment_ids: string[];
   /** Нефатальные предупреждения (значения свойств, которые не перенеслись). */
   warnings: ThoughtCopyWarning[];
 }
