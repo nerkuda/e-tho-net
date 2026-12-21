@@ -259,9 +259,7 @@ try_move() {
 # --api-key, --token, --secret, --password, --key, --authorization, --bearer и
 # аналогичных, а также присваивания *TOKEN=/*SECRET=/*API_KEY= и Bearer <токен>.
 mask_cmdline() {
-  local tmp
-  tmp="$(mktemp "${TMPDIR:-/tmp}/kb-copy-mask.XXXXXX")"
-  cat >"$tmp" <<'NODE'
+  node -e "$(cat <<'NODE'
 const fs = require('fs');
 let text = '';
 try { text = fs.readFileSync(0, 'utf8'); } catch (e) { process.exit(0); }
@@ -275,21 +273,28 @@ text = text.replace(flagRe, (match, pre, flag, sep, value) => {
   else if (value.startsWith("'")) masked = "'***'";
   return pre + flag + sep + masked;
 });
-const envRe = /\b([A-Za-z_][A-Za-z0-9_]*)=([^\s]+)/g;
-text = text.replace(envRe, (match, name, value) =>
-  /token|secret|password|passwd|credential|api[-_]?key/i.test(name) ? name + '=***' : match,
-);
-text = text.replace(/\b(Bearer\s+)([A-Za-z0-9._~+\/-]+=*)/gi, '$1***');
+const envRe = new RegExp('\\b([A-Za-z_][A-Za-z0-9_]*)=(' + VALUE + ')', 'g');
+text = text.replace(envRe, (match, name, value) => {
+  if (!/token|secret|password|passwd|credential|api[-_]?key/i.test(name)) return match;
+  let masked = '***';
+  if (value.startsWith('"')) masked = '"***"';
+  else if (value.startsWith("'")) masked = "'***'";
+  return name + '=' + masked;
+});
+text = text.replace(/\b(Bearer\s+)((?:"[^"]*"|'[^']*'|[^\s"']+))/gi, (match, pre, value) => {
+  if (value.startsWith('"')) return pre + '"***"';
+  if (value.startsWith("'")) return pre + "'***'";
+  return pre + '***';
+});
 process.stdout.write(text);
 NODE
-  node "$tmp"
-  rm -f "$tmp"
+)"
 }
 
 print_holders() {
   echo "Ошибка: не удалось освободить $TARGET_DB (файл держит процесс)." >&2
   echo "Процессы node.exe (проверьте держащего файл; секретные значения флагов скрыты):" >&2
-  (powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { \$_.CommandLine -match 'dbhub|253431e2|ETN' } | Select-Object ProcessId, CommandLine | Format-List" 2>&1 || true) | mask_cmdline >&2 || true
+  (powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { \$_.CommandLine -match 'dbhub|253431e2|ETN' } | ForEach-Object { [Console]::Out.WriteLine(\"\$(\$_.ProcessId) \$(\$_.CommandLine)\") }" 2>&1 || true) | mask_cmdline >&2 || true
   echo "Перезапустите MCP-сервер dbhub (Stop-ScheduledTask/Start-ScheduledTask ZCode-MCP-dbhub) и повторите." >&2
 }
 
