@@ -81,6 +81,8 @@ import { networkDir } from '../paths.js';
 import { setFocusOrder, setFocusPreferences } from '../domain/focus-service.js';
 import { runThoughtCreate, runThoughtsBatch, runThoughtsCopy } from '../domain/heavy-write.js';
 import { assertLibraryIcon } from '../domain/icon-view.js';
+import { deletedAttachmentActivityEntries } from '../domain/write-wrapper.js';
+import type { DeletedAttachmentSnapshot } from '../domain/owner-cleanup.js';
 import {
   clearThoughtRefUsages,
   findThoughtUsage,
@@ -425,9 +427,14 @@ export function createThoughtsRoutes(deps: RouteDeps): FastifyPluginAsync {
         // Коллектор рёбер перемещения `parent_id`: домен кладёт в него снятые
         // и созданное рёбра, фасад публикует события и пишет журнал (ошибка
         // d9ba9e68, 0.15.4).
-        const linkChanges: { removed: Link[]; created: Link | null } = {
+        const linkChanges: {
+          removed: Link[];
+          created: Link | null;
+          deletedAttachments: DeletedAttachmentSnapshot[];
+        } = {
           removed: [],
           created: null,
+          deletedAttachments: [],
         };
         const thought = runWrite(ndb, restWriteFx(deps, req, networkId), () => {
           const updated = updateThought(
@@ -460,6 +467,7 @@ export function createThoughtsRoutes(deps: RouteDeps): FastifyPluginAsync {
               ...(linkChanges.created === null
                 ? []
                 : [{ kind: 'link' as const, action: 'created' as const, link: linkChanges.created }]),
+              ...deletedAttachmentActivityEntries(linkChanges.deletedAttachments),
             ],
           };
         });

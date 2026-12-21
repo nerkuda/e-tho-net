@@ -267,7 +267,10 @@ export function purgeTrash(
       continue;
     }
     // Захват связи или её конца чужим участником — LOCKED (f8d55c19).
-    deleteLink(ndb, id, undefined, actorUserId);
+    // Вложения удалённой/скрытой связи — в общий снимок журнала (c997ddc7).
+    for (const attachment of deleteLink(ndb, id, undefined, actorUserId)) {
+      deletedAttachmentSnapshots.set(attachment.id, attachment);
+    }
     deletedLinkIds.push(id);
     purged += 1;
   }
@@ -290,7 +293,9 @@ export function purgeTrash(
     // ошибка 42f46f27); исключение откатывает весь проход корзины.
     // `actorUserId = null` — только системный внутренний авто-purge
     // (удаление/слияние слоя).
-    purgePublication(ndb, id, actorUserId);
+    for (const attachment of purgePublication(ndb, id, actorUserId)) {
+      deletedAttachmentSnapshots.set(attachment.id, attachment);
+    }
     deletedPublicationIds.push(id);
     purged += 1;
   }

@@ -47,6 +47,7 @@ import {
   purgeOwnerDependants,
   repointOwnerDependantsInLayer,
   tombstoneOwnerDependants,
+  type DeletedAttachmentSnapshot,
 } from './owner-cleanup.js';
 import { assertLinkTypeAssignable } from './link-type-service.js';
 import { upsertPermanentComment } from './comment-service.js';
@@ -551,6 +552,7 @@ export function updateLink(
   changes: LinkUpdateInput,
   expectedVersion: number | undefined,
   actorUserId: string,
+  deletedAttachments?: DeletedAttachmentSnapshot[],
 ): Link {
   return ndb.transaction(() => {
     enforceLinkLock(ndb, id, actorUserId, [
@@ -694,7 +696,7 @@ export function updateLink(
     // layer's final state is "old link deleted, new link created", and the
     // merge replays exactly that.
     if (endpointsRepointed && !isBaseContext(ndb)) {
-      return repointLinkInLayer(ndb, current, changes, newTypeId, actorUserId);
+      return repointLinkInLayer(ndb, current, changes, newTypeId, actorUserId, deletedAttachments);
     }
 
     const sets: string[] = [];
@@ -804,6 +806,7 @@ function repointLinkInLayer(
   changes: LinkUpdateInput,
   newTypeId: string | null,
   actorUserId: string,
+  deletedAttachments?: DeletedAttachmentSnapshot[],
 ): Link {
   // `position` is not part of the API Link yet (T1 owns its surfacing) —
   // carry it over from the resolved row so the manual order survives a
@@ -859,7 +862,8 @@ function repointLinkInLayer(
   materializeTombstone(ndb, 'links', current.id);
   // Safety net: whatever stayed visible behind the old id (the moved rows are
   // no longer seen by it) must not become an orphan.
-  tombstoneOwnerDependants(ndb, 'link', [current.id]);
+  const hiddenAttachments = tombstoneOwnerDependants(ndb, 'link', [current.id]);
+  if (deletedAttachments !== undefined) deletedAttachments.push(...hiddenAttachments);
   // Auto-subjects of task rows address both ends of the edge; the permanent
   // comment now lives on `newId` — re-parse it there (bug da805de1).
   queueLinkPermanentCommentReparse(ndb, newId);
@@ -909,8 +913,8 @@ export function deleteLink(
   id: string,
   expectedVersion: number | undefined,
   actorUserId: string | null = null,
-): void {
-  ndb.transaction(() => {
+): DeletedAttachmentSnapshot[] {
+  return ndb.transaction(() => {
     enforceLinkLock(ndb, id, actorUserId);
     const current = getLinkOrThrow(ndb, id);
     // Захват дочерних объектов каскада (комментарии и вложения связи) — до
@@ -925,11 +929,13 @@ export function deleteLink(
         current: current.version,
       });
     }
-    // S4: a working layer deletes by tombstone — §5.2.
+    // S4: a working layer deletes by tombstone — §5.2. Снимки скрытых в
+    // этом слое вложений — вызывающему фасаду для журнала `attachment/deleted`
+    // (ошибка c997ddc7).
     if (!isBaseContext(ndb)) {
-      tombstoneOwnerDependants(ndb, 'link', [id]);
+      const hiddenAttachments = tombstoneOwnerDependants(ndb, 'link', [id]);
       materializeTombstone(ndb, 'links', id);
-      return;
+      return hiddenAttachments;
     }
     // S13: refuse physical deletion while blocked (§6.5a).
     const check = checkLinkDeletion(ndb, id);
@@ -945,8 +951,9 @@ export function deleteLink(
     // m2m targets; secondary targets — detached, L20 §10.1), attachments
     // (incl. server-stored files) and property values are purged in the same
     // transaction.
-    purgeOwnerDependants(ndb, 'link', [id]);
+    const deletedAttachments = purgeOwnerDependants(ndb, 'link', [id]);
     ndb.prepare('DELETE FROM links WHERE id = ?').run(id); // layers:physical-write — физический purge ребра в основе
+    return deletedAttachments;
   });
 }
 

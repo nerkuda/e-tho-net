@@ -885,7 +885,7 @@ function replaceStructuralParent(
   thoughtId: string,
   parentId: string,
   actorUserId: string,
-): { removed: Link[]; created: Link | null } {
+): { removed: Link[]; created: Link | null; deletedAttachments: DeletedAttachmentSnapshot[] } {
   if (parentId === thoughtId) {
     throw new EtnError('VALIDATION_ERROR', 'a thought cannot be its own parent', {
       field: 'parent_id',
@@ -900,6 +900,7 @@ function replaceStructuralParent(
     });
   }
   const removed: Link[] = [];
+  const deletedAttachments: DeletedAttachmentSnapshot[] = [];
   let kept = false;
   for (const link of incomingLinksOf(ndb, thoughtId)) {
     if (link.type_id !== null || link.marked_for_deletion) continue;
@@ -907,13 +908,13 @@ function replaceStructuralParent(
       kept = true;
       continue;
     }
-    deleteLink(ndb, link.id, undefined, actorUserId);
+    deletedAttachments.push(...deleteLink(ndb, link.id, undefined, actorUserId));
     removed.push(link);
   }
   const created = kept
     ? null
     : createLink(ndb, { source_id: parentId, target_id: thoughtId, type_id: null }, actorUserId);
-  return { removed, created };
+  return { removed, created, deletedAttachments };
 }
 
 /**
@@ -1135,7 +1136,11 @@ export function updateThought(
    * пишет журнал активности. Форма «массив-коллектор» — та же, что у
    * `createThought` для рёбер link-дефолтов.
    */
-  linkChanges?: { removed: Link[]; created: Link | null },
+  linkChanges?: {
+    removed: Link[];
+    created: Link | null;
+    deletedAttachments?: DeletedAttachmentSnapshot[];
+  },
 ): Thought {
   return ndb.transaction(() => {
     // Object-lock enforcement (task 2031df5e, requirement f8d55c19): чужой
@@ -1307,6 +1312,7 @@ export function updateThought(
       if (linkChanges !== undefined) {
         linkChanges.removed.push(...reparent.removed);
         linkChanges.created = reparent.created;
+        linkChanges.deletedAttachments?.push(...reparent.deletedAttachments);
       }
     }
     return getThoughtOrThrow(ndb, id);

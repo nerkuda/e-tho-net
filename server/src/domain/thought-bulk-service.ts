@@ -35,6 +35,7 @@ import { EtnError, type Link, type ThoughtBatchFailure } from '@etn/shared';
 
 import type { NetworkDb } from '../db/network-db.js';
 import {
+  deletedAttachmentActivityEntries,
   rethrowIfWriteBusy,
   type AnyWriteEvent,
   type WriteActivityEntry,
@@ -146,12 +147,14 @@ export function applyBulkThoughtOp(
 
   /** Удалить связь, занести эффект и строку журнала с её реальным снимком. */
   const deleteAndRecord = (link: Link): void => {
-    deleteLink(ndb, link.id, undefined, userId);
+    const deletedAttachments = deleteLink(ndb, link.id, undefined, userId);
     events.push({ type: 'link.deleted', data: { id: link.id } });
     // `link` прочитан из представления ДО удаления и несёт настоящий
     // `type_id` — журнал отражает то, что записано (требование 7f526da1,
     // ошибка e8959ae7).
     activity.push({ kind: 'link', action: 'deleted', link });
+    // Вложения снятого ребра — отдельные строки `attachment/deleted` (c997ddc7).
+    activity.push(...deletedAttachmentActivityEntries(deletedAttachments));
   };
 
   for (const id of ids) {

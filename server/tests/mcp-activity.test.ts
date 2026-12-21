@@ -26,7 +26,7 @@ import { describe, it } from 'node:test';
 import { BASE_LAYER_ID, type AnyRealtimeEvent } from '@etn/shared';
 
 import { openNetworkDb } from '../src/db/network-db.js';
-import { listAttachments } from '../src/domain/attachment-service.js';
+import { getAttachment, listAttachments } from '../src/domain/attachment-service.js';
 import { createLink, updateLink } from '../src/domain/link-service.js';
 import { createThought } from '../src/domain/thought-service.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
@@ -1789,6 +1789,486 @@ describe(
 
         // Требование b0c7a57c: захваты не попадают в журнал активности.
         assert.deepEqual(allActivity(ctx), []);
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('MCP links.delete в основе: вложение связи получает attachment/deleted (c997ddc7)', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const source = (await createThoughtViaWrite(handle.client, ctx.networkId, { title: 'Источник MCP' })).id;
+          const target = (await createThoughtViaWrite(handle.client, ctx.networkId, { title: 'Цель MCP' })).id;
+          const addLink = await handle.client.callTool({
+            name: 'etn.properties.add',
+            arguments: {
+              network_id: ctx.networkId,
+              owner_type: 'thought',
+              owner_id: source,
+              key: 'Потомки',
+              value: target,
+            },
+          });
+          assert.equal(addLink.isError, undefined, toolText(addLink));
+          const linkId = toolJson<{ link_id: string }>(addLink).link_id;
+          const attRes = await callOp(handle.client, 'attachments.add', {
+            network_id: ctx.networkId,
+            owner_type: 'link',
+            owner_id: linkId,
+            kind: 'url',
+            url: 'https://example.com/mcp-links-delete',
+            title: 'Вложение MCP links delete',
+          });
+          assert.equal(attRes.isError, undefined, toolText(attRes));
+          const attId = toolJson<{ id: string }>(attRes).id;
+
+          const removed = await callOp(handle.client, 'links.delete', {
+            network_id: ctx.networkId,
+            link_id: linkId,
+          }, true);
+          assert.equal(removed.isError, undefined, toolText(removed));
+
+          const rows = rowsOf(ctx, 'attachment', attId);
+          assert.deepEqual(rows.map((r) => r.action), ['created', 'deleted']);
+          const deleted = rows.find((r) => r.action === 'deleted');
+          assert.ok(deleted !== undefined);
+          assert.equal(deleted.layer_id, BASE_LAYER_ID);
+          assert.equal(deleted.user_id, ctx.adminId);
+          assert.match(deleted.entity_title, /Вложение MCP links delete/);
+          assert.equal(getAttachment(openNetworkDb(ctx.dataDir, ctx.networkId), attId), null);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('MCP links.delete в слое для свежей связи: вложение получает attachment/deleted со layer_id (c997ddc7)', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const source = (await createThoughtViaWrite(handle.client, ctx.networkId, { title: 'Источник слоя' })).id;
+          const target = (await createThoughtViaWrite(handle.client, ctx.networkId, { title: 'Цель слоя' })).id;
+          const layerRes = await callOp(handle.client, 'layers.create', {
+            network_id: ctx.networkId,
+            title: 'Слой links.delete',
+          });
+          assert.equal(layerRes.isError, undefined, toolText(layerRes));
+          const layerId = toolJson<{ id: string }>(layerRes).id;
+          const select = await handle.client.callTool({
+            name: 'etn.layers.select',
+            arguments: { network_id: ctx.networkId, layer_id: layerId },
+          });
+          assert.equal(select.isError, undefined, toolText(select));
+          const layerNdb = openNetworkDb(ctx.dataDir, ctx.networkId, undefined, layerId);
+          const link = createLink(layerNdb, { source_id: source, target_id: target }, ctx.adminId);
+          const attRes = await callOp(handle.client, 'attachments.add', {
+            network_id: ctx.networkId,
+            owner_type: 'link',
+            owner_id: link.id,
+            kind: 'url',
+            url: 'https://example.com/mcp-links-delete-layer',
+            title: 'Вложение MCP links delete слоя',
+          });
+          assert.equal(attRes.isError, undefined, toolText(attRes));
+          const attId = toolJson<{ id: string }>(attRes).id;
+
+          const removed = await callOp(handle.client, 'links.delete', {
+            network_id: ctx.networkId,
+            link_id: link.id,
+          }, true);
+          assert.equal(removed.isError, undefined, toolText(removed));
+
+          const rows = rowsOf(ctx, 'attachment', attId);
+          assert.deepEqual(rows.map((r) => r.action), ['created', 'deleted']);
+          const deleted = rows.find((r) => r.action === 'deleted');
+          assert.ok(deleted !== undefined);
+          assert.equal(deleted.layer_id, layerId);
+          assert.equal(deleted.user_id, ctx.adminId);
+          assert.match(deleted.entity_title, /Вложение MCP links delete слоя/);
+          assert.equal(getAttachment(layerNdb, attId), null);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('MCP trash.purge в слое для помеченной свежей связи: вложение получает attachment/deleted (c997ddc7)', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const source = (await createThoughtViaWrite(handle.client, ctx.networkId, { title: 'Источник purge' })).id;
+          const target = (await createThoughtViaWrite(handle.client, ctx.networkId, { title: 'Цель purge' })).id;
+          const layerRes = await callOp(handle.client, 'layers.create', {
+            network_id: ctx.networkId,
+            title: 'Слой purge',
+          });
+          assert.equal(layerRes.isError, undefined, toolText(layerRes));
+          const layerId = toolJson<{ id: string }>(layerRes).id;
+          const select = await handle.client.callTool({
+            name: 'etn.layers.select',
+            arguments: { network_id: ctx.networkId, layer_id: layerId },
+          });
+          assert.equal(select.isError, undefined, toolText(select));
+          const layerNdb = openNetworkDb(ctx.dataDir, ctx.networkId, undefined, layerId);
+          const link = createLink(layerNdb, { source_id: source, target_id: target }, ctx.adminId);
+          const attRes = await callOp(handle.client, 'attachments.add', {
+            network_id: ctx.networkId,
+            owner_type: 'link',
+            owner_id: link.id,
+            kind: 'url',
+            url: 'https://example.com/mcp-trash-link-layer',
+            title: 'Вложение MCP purge слоя',
+          });
+          assert.equal(attRes.isError, undefined, toolText(attRes));
+          const attId = toolJson<{ id: string }>(attRes).id;
+          updateLink(layerNdb, link.id, { marked_for_deletion: true }, undefined, ctx.adminId);
+
+          const purge = await callOp(handle.client, 'trash.purge', { network_id: ctx.networkId }, true);
+          assert.equal(purge.isError, undefined, toolText(purge));
+          assert.ok(toolJson<{ purged: number }>(purge).purged >= 1);
+
+          const rows = rowsOf(ctx, 'attachment', attId);
+          assert.deepEqual(rows.map((r) => r.action), ['created', 'deleted']);
+          const deleted = rows.find((r) => r.action === 'deleted');
+          assert.ok(deleted !== undefined);
+          assert.equal(deleted.layer_id, layerId);
+          assert.equal(deleted.user_id, ctx.adminId);
+          assert.match(deleted.entity_title, /Вложение MCP purge слоя/);
+          assert.equal(getAttachment(layerNdb, attId), null);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('MCP publications.delete: вложение публикации получает attachment/deleted (c997ddc7)', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const pubRes = await callOp(handle.client, 'publications.create', {
+            network_id: ctx.networkId,
+            title: 'Публикация MCP delete',
+          });
+          assert.equal(pubRes.isError, undefined, toolText(pubRes));
+          const pubId = toolJson<{ id: string }>(pubRes).id;
+          const attRes = await callOp(handle.client, 'attachments.add', {
+            network_id: ctx.networkId,
+            owner_type: 'publication',
+            owner_id: pubId,
+            kind: 'url',
+            url: 'https://example.com/mcp-publication-delete',
+            title: 'Вложение публикации MCP',
+          });
+          assert.equal(attRes.isError, undefined, toolText(attRes));
+          const attId = toolJson<{ id: string }>(attRes).id;
+
+          const del = await callOp(handle.client, 'publications.delete', {
+            network_id: ctx.networkId,
+            publication_id: pubId,
+          }, true);
+          assert.equal(del.isError, undefined, toolText(del));
+
+          assert.deepEqual(rowsOf(ctx, 'publication', pubId).map((r) => r.action), ['created', 'deleted']);
+          const rows = rowsOf(ctx, 'attachment', attId);
+          assert.deepEqual(rows.map((r) => r.action), ['created', 'deleted']);
+          const deleted = rows.find((r) => r.action === 'deleted');
+          assert.ok(deleted !== undefined);
+          assert.equal(deleted.layer_id, BASE_LAYER_ID);
+          assert.equal(deleted.user_id, ctx.adminId);
+          assert.match(deleted.entity_title, /Вложение публикации MCP/);
+          assert.equal(getAttachment(openNetworkDb(ctx.dataDir, ctx.networkId), attId), null);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('MCP properties.remove (с value и без): вложения снятых связей получают attachment/deleted (c997ddc7)', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const owner = (await createThoughtViaWrite(handle.client, ctx.networkId, { title: 'Владелец MCP' })).id;
+          const targetA = (await createThoughtViaWrite(handle.client, ctx.networkId, { title: 'Цель MCP A' })).id;
+          const targetB = (await createThoughtViaWrite(handle.client, ctx.networkId, { title: 'Цель MCP B' })).id;
+          // Неструктурное свойство-связь: его снимает `deletePropertyValue`
+          // веткой рёбер (структурные «Потомки» — отдельная ветка).
+          const propRes = await handle.client.callTool({
+            name: 'etn.ontology.write',
+            arguments: {
+              network_id: ctx.networkId,
+              properties: [
+                {
+                  name: 'target-prop',
+                  value_type: 'link',
+                  name_forward: 'target-prop',
+                  name_reverse: 'target-reverse',
+                },
+              ],
+            },
+          });
+          assert.equal(propRes.isError, undefined, toolText(propRes));
+          const addLink = async (target: string): Promise<string> => {
+            const res = await handle.client.callTool({
+              name: 'etn.properties.add',
+              arguments: {
+                network_id: ctx.networkId,
+                owner_type: 'thought',
+                owner_id: owner,
+                key: 'target-prop',
+                value: target,
+              },
+            });
+            assert.equal(res.isError, undefined, toolText(res));
+            return toolJson<{ link_id: string }>(res).link_id;
+          };
+          const addAttachment = async (linkId: string, title: string): Promise<string> => {
+            const res = await callOp(handle.client, 'attachments.add', {
+              network_id: ctx.networkId,
+              owner_type: 'link',
+              owner_id: linkId,
+              kind: 'url',
+              url: `https://example.com/${encodeURIComponent(title)}`,
+              title,
+            });
+            assert.equal(res.isError, undefined, toolText(res));
+            return toolJson<{ id: string }>(res).id;
+          };
+          const base = openNetworkDb(ctx.dataDir, ctx.networkId);
+
+          const linkA = await addLink(targetA);
+          const attA = await addAttachment(linkA, 'Вложение снятия value');
+          const removedA = await callOp(handle.client, 'properties.remove', {
+            network_id: ctx.networkId,
+            owner_type: 'thought',
+            owner_id: owner,
+            key: 'target-prop',
+            value: targetA,
+          });
+          assert.equal(removedA.isError, undefined, toolText(removedA));
+          const rowsA = rowsOf(ctx, 'attachment', attA);
+          assert.deepEqual(rowsA.map((r) => r.action), ['created', 'deleted']);
+          assert.equal(rowsA.find((r) => r.action === 'deleted')?.layer_id, BASE_LAYER_ID);
+          assert.equal(rowsA.find((r) => r.action === 'deleted')?.user_id, ctx.adminId);
+          assert.equal(getAttachment(base, attA), null);
+
+          const linkB = await addLink(targetB);
+          const attB = await addAttachment(linkB, 'Вложение снятия свойства');
+          const removedB = await callOp(handle.client, 'properties.remove', {
+            network_id: ctx.networkId,
+            owner_type: 'thought',
+            owner_id: owner,
+            key: 'target-prop',
+          });
+          assert.equal(removedB.isError, undefined, toolText(removedB));
+          const rowsB = rowsOf(ctx, 'attachment', attB);
+          assert.deepEqual(rowsB.map((r) => r.action), ['created', 'deleted']);
+          assert.equal(rowsB.find((r) => r.action === 'deleted')?.layer_id, BASE_LAYER_ID);
+          assert.equal(rowsB.find((r) => r.action === 'deleted')?.user_id, ctx.adminId);
+          assert.equal(getAttachment(base, attB), null);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('MCP etn.thoughts.write properties_remove: вложение снятой связи получает attachment/deleted (c997ddc7)', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const owner = (await createThoughtViaWrite(handle.client, ctx.networkId, { title: 'Владелец write' })).id;
+          const target = (await createThoughtViaWrite(handle.client, ctx.networkId, { title: 'Цель write' })).id;
+          const addLink = await handle.client.callTool({
+            name: 'etn.properties.add',
+            arguments: {
+              network_id: ctx.networkId,
+              owner_type: 'thought',
+              owner_id: owner,
+              key: 'Потомки',
+              value: target,
+            },
+          });
+          assert.equal(addLink.isError, undefined, toolText(addLink));
+          const linkId = toolJson<{ link_id: string }>(addLink).link_id;
+          const attRes = await callOp(handle.client, 'attachments.add', {
+            network_id: ctx.networkId,
+            owner_type: 'link',
+            owner_id: linkId,
+            kind: 'url',
+            url: 'https://example.com/mcp-write-properties-remove',
+            title: 'Вложение write remove',
+          });
+          assert.equal(attRes.isError, undefined, toolText(attRes));
+          const attId = toolJson<{ id: string }>(attRes).id;
+
+          await callWrite(handle.client, ctx.networkId, [
+            { thought_id: owner, properties_remove: { Потомки: [target] } },
+          ]);
+
+          const rows = rowsOf(ctx, 'attachment', attId);
+          assert.deepEqual(rows.map((r) => r.action), ['created', 'deleted']);
+          const deleted = rows.find((r) => r.action === 'deleted');
+          assert.ok(deleted !== undefined);
+          assert.equal(deleted.layer_id, BASE_LAYER_ID);
+          assert.equal(deleted.user_id, ctx.adminId);
+          assert.match(deleted.entity_title, /Вложение write remove/);
+          assert.equal(getAttachment(openNetworkDb(ctx.dataDir, ctx.networkId), attId), null);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('MCP layers.delete: авто-очистка пишет thought/deleted и attachment/deleted основы (c997ddc7)', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const thoughtId = (await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Мысль авто-очистки MCP delete',
+          })).id;
+          const attRes = await callOp(handle.client, 'attachments.add', {
+            network_id: ctx.networkId,
+            owner_type: 'thought',
+            owner_id: thoughtId,
+            kind: 'url',
+            url: 'https://example.com/mcp-layer-delete-autopurge',
+            title: 'Вложение авто-очистки MCP delete',
+          });
+          assert.equal(attRes.isError, undefined, toolText(attRes));
+          const attId = toolJson<{ id: string }>(attRes).id;
+          const trashed = await callOp(handle.client, 'thoughts.trash', {
+            network_id: ctx.networkId,
+            thought_id: thoughtId,
+            trashed: true,
+          });
+          assert.equal(trashed.isError, undefined, toolText(trashed));
+          const layerRes = await callOp(handle.client, 'layers.create', {
+            network_id: ctx.networkId,
+            title: 'Слой авто-очистки delete',
+          });
+          assert.equal(layerRes.isError, undefined, toolText(layerRes));
+          const layerId = toolJson<{ id: string }>(layerRes).id;
+          const select = await handle.client.callTool({
+            name: 'etn.layers.select',
+            arguments: { network_id: ctx.networkId, layer_id: layerId },
+          });
+          assert.equal(select.isError, undefined, toolText(select));
+          await callWrite(handle.client, ctx.networkId, [
+            { thought_id: thoughtId, title: 'Мысль авто-очистки MCP delete (слой)' },
+          ]);
+
+          const del = await callOp(handle.client, 'layers.delete', {
+            network_id: ctx.networkId,
+            layer_id: layerId,
+          }, true);
+          assert.equal(del.isError, undefined, toolText(del));
+
+          const attRows = rowsOf(ctx, 'attachment', attId);
+          assert.deepEqual(attRows.map((r) => r.action), ['created', 'deleted']);
+          const attDeleted = attRows.find((r) => r.action === 'deleted');
+          assert.ok(attDeleted !== undefined);
+          assert.equal(attDeleted.layer_id, BASE_LAYER_ID);
+          assert.equal(attDeleted.user_id, ctx.adminId);
+          assert.match(attDeleted.entity_title, /Вложение авто-очистки MCP delete/);
+          const thoughtDeleted = rowsOf(ctx, 'thought', thoughtId).filter((r) => r.action === 'deleted');
+          assert.equal(thoughtDeleted.length, 1);
+          assert.equal(thoughtDeleted[0]?.layer_id, BASE_LAYER_ID);
+          assert.equal(thoughtDeleted[0]?.user_id, ctx.adminId);
+          assert.match(thoughtDeleted[0]?.entity_title ?? '', /Мысль авто-очистки MCP delete/);
+          assert.equal(getAttachment(openNetworkDb(ctx.dataDir, ctx.networkId), attId), null);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('MCP layers.merge: авто-очистка пишет thought/deleted и attachment/deleted основы (c997ddc7)', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const thoughtId = (await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Мысль авто-очистки MCP merge',
+          })).id;
+          const attRes = await callOp(handle.client, 'attachments.add', {
+            network_id: ctx.networkId,
+            owner_type: 'thought',
+            owner_id: thoughtId,
+            kind: 'url',
+            url: 'https://example.com/mcp-layer-merge-autopurge',
+            title: 'Вложение авто-очистки MCP merge',
+          });
+          assert.equal(attRes.isError, undefined, toolText(attRes));
+          const attId = toolJson<{ id: string }>(attRes).id;
+          const trashed = await callOp(handle.client, 'thoughts.trash', {
+            network_id: ctx.networkId,
+            thought_id: thoughtId,
+            trashed: true,
+          });
+          assert.equal(trashed.isError, undefined, toolText(trashed));
+          const layerRes = await callOp(handle.client, 'layers.create', {
+            network_id: ctx.networkId,
+            title: 'Слой авто-очистки merge',
+          });
+          assert.equal(layerRes.isError, undefined, toolText(layerRes));
+          const layerId = toolJson<{ id: string }>(layerRes).id;
+          const select = await handle.client.callTool({
+            name: 'etn.layers.select',
+            arguments: { network_id: ctx.networkId, layer_id: layerId },
+          });
+          assert.equal(select.isError, undefined, toolText(select));
+          await callWrite(handle.client, ctx.networkId, [
+            { thought_id: thoughtId, title: 'Мысль авто-очистки MCP merge (слой)' },
+          ]);
+
+          const merge = await callOp(handle.client, 'layers.merge', {
+            network_id: ctx.networkId,
+            layer_id: layerId,
+          }, true);
+          assert.equal(merge.isError, undefined, toolText(merge));
+
+          const attRows = rowsOf(ctx, 'attachment', attId);
+          assert.deepEqual(attRows.map((r) => r.action), ['created', 'deleted']);
+          const attDeleted = attRows.find((r) => r.action === 'deleted');
+          assert.ok(attDeleted !== undefined);
+          assert.equal(attDeleted.layer_id, BASE_LAYER_ID);
+          assert.equal(attDeleted.user_id, ctx.adminId);
+          assert.match(attDeleted.entity_title, /Вложение авто-очистки MCP merge/);
+          const thoughtRows = rowsOf(ctx, 'thought', thoughtId);
+          const thoughtDeleted = thoughtRows.filter((r) => r.action === 'deleted');
+          assert.equal(thoughtDeleted.length, 1);
+          assert.equal(thoughtDeleted[0]?.layer_id, BASE_LAYER_ID);
+          assert.equal(thoughtDeleted[0]?.user_id, ctx.adminId);
+          assert.match(thoughtDeleted[0]?.entity_title ?? '', /Мысль авто-очистки MCP merge/);
+          // Слоёная правка перед слиянием свёрнута в запись основы (layer_id = NULL).
+          const rolled = thoughtRows.find((r) => r.action === 'updated');
+          assert.ok(rolled !== undefined);
+          assert.equal(rolled.layer_id, null);
+          assert.equal(getAttachment(openNetworkDb(ctx.dataDir, ctx.networkId), attId), null);
+        } finally {
+          await handle.close();
+        }
       } finally {
         await closeMcpContext(ctx);
       }

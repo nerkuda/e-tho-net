@@ -57,7 +57,7 @@ import { parseFilterAst, parseHierarchySetting } from './filter-ast.js';
 import { diagnoseFilterAst, filterDiagnosticsError } from './filter-diagnostics.js';
 import { assertFilterDefinitionInProfile } from './filter-profile-validation.js';
 import { enforceLocks } from './lock-service.js';
-import { purgeOwnerAttachments } from './owner-cleanup.js';
+import { purgeOwnerAttachments, type DeletedAttachmentSnapshot } from './owner-cleanup.js';
 import { invalidatePublicationMembershipCache } from './publication-membership-cache.js';
 import { selectRecipeIds } from './publication-recipe.js';
 import { linkPropertyLinkTypeId } from './property-service.js';
@@ -937,8 +937,8 @@ export function purgePublication(
   ndb: NetworkDb,
   id: string,
   actorUserId: string | null = null,
-): void {
-  ndb.transaction(() => {
+): DeletedAttachmentSnapshot[] {
+  return ndb.transaction(() => {
     enforcePublicationAttachmentLocks(ndb, id, actorUserId);
     if (!isBaseContext(ndb)) {
       throw new EtnError(
@@ -960,7 +960,9 @@ export function purgePublication(
     // Вложения обложки: снимаются ТОЛЬКО владения публикации; вложение и файл
     // уходят, лишь если не осталось живых владельцев у других объектов
     // (ADR 9f90b010, задача da59a4cf) — общее вложение не разрушается.
-    purgeOwnerAttachments(ndb, 'publication', [id]);
+    // Снимки удалённых вложений — фасаду для журнала `attachment/deleted`
+    // (ошибка c997ddc7).
+    const deletedAttachments = purgeOwnerAttachments(ndb, 'publication', [id]);
 
     ndb.prepare('DELETE FROM publication_order WHERE publication_id = ?').run(id); // layers:physical-write — физическое удаление публикации только в основе
     ndb.prepare('DELETE FROM publication_exclusions WHERE publication_id = ?').run(id); // layers:physical-write — физическое удаление публикации только в основе
@@ -969,6 +971,7 @@ export function purgePublication(
     invalidatePublicationMembershipCache(id);
 
     // Строки состава полок удалены каскадом — «полки не блокируют удаление».
+    return deletedAttachments;
   });
 }
 

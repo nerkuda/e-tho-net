@@ -513,3 +513,29 @@ export function runWrite<T>(ndb: NetworkDb, fx: WriteFx, fn: () => WriteOutcome<
   }
   return outcome.result;
 }
+
+/**
+ * Записи журнала `attachment/deleted` из снимков вложений, удалённых или
+ * скрытых каскадом (ошибка c997ddc7). Дедуп по `id`: одно вложение может
+ * прийти из нескольких снятых рёбер одного батча (например, общее вложение
+ * или дубль тройки) — строка журнала должна быть одна.
+ */
+export function deletedAttachmentActivityEntries(
+  snapshots:
+    | readonly {
+        id: string;
+        title?: string | null;
+        url?: string | null;
+        file_path?: string | null;
+      }[]
+    | undefined,
+): WriteActivityEntry[] {
+  const seen = new Set<string>();
+  const entries: WriteActivityEntry[] = [];
+  for (const attachment of snapshots ?? []) {
+    if (seen.has(attachment.id)) continue;
+    seen.add(attachment.id);
+    entries.push({ kind: 'attachment', action: 'deleted', attachment });
+  }
+  return entries;
+}

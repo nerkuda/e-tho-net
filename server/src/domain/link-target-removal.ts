@@ -41,7 +41,11 @@ import { isBaseContext, materializeShadow } from '../db/layer-write.js';
 import { listLinkHoldingLayers } from './holding-layers.js';
 import { findTripleSlotRow, throwTripleSlotTaken } from './link-live-triple.js';
 import { enforceLinkLock } from './lock-service.js';
-import { enforceOwnerDependantsLocks, purgeOwnerDependants } from './owner-cleanup.js';
+import {
+  enforceOwnerDependantsLocks,
+  purgeOwnerDependants,
+  type DeletedAttachmentSnapshot,
+} from './owner-cleanup.js';
 
 /** Что произошло с ребром при удалении цели свойства-связи. */
 export type LinkRemovalAction = 'deleted' | 'trashed';
@@ -77,6 +81,12 @@ export interface LinkRemoval {
     updated_at_ms: number;
     updated_by: string;
   };
+  /**
+   * Снимки вложений ребра, физически удалённых (основа / свежая строка слоя)
+   * вместе с ним, — для журнала `attachment/deleted` (ошибка c997ddc7). При
+   * уходе ребра в корзину (`trashed`) вложения не скрываются — массив пуст.
+   */
+  deleted_attachments: DeletedAttachmentSnapshot[];
 }
 
 /** Видимая в цепочке слоя строка ребра. */
@@ -222,12 +232,20 @@ export function removeLinkTargets(
     // Захват дочерних объектов каскада (комментарии и вложения связи) — до
     // изменения (f8d55c19, остаток 4ba7e788, п.7).
     enforceOwnerDependantsLocks(ndb, 'link', [linkId], actorUserId);
-    purgeOwnerDependants(ndb, 'link', [linkId]);
+    const deletedAttachments = purgeOwnerDependants(ndb, 'link', [linkId]);
     // Физическое удаление логической строки во всех слоях — поведение основы
     // до S4 (`deleteLink`); держащих слоёв здесь уже нет. Дубля тройки в
     // основе быть не может: уникальность держится внутри слоя (029).
     ndb.prepare('DELETE FROM links WHERE id = ?').run(linkId); // layers:physical-write — физическое удаление в основе: держащих слоёв уже нет
-    return [{ link_id: linkId, action: 'deleted', link: rowToLink(row), version_after: row.version }];
+    return [
+      {
+        link_id: linkId,
+        action: 'deleted',
+        link: rowToLink(row),
+        version_after: row.version,
+        deleted_attachments: deletedAttachments,
+      },
+    ];
   }
 
   // Слой. Живая тройка `source -> target` может быть видна несколькими
@@ -259,13 +277,14 @@ export function removeLinkTargets(
     throwIfLinkHeld(ndb, ownRow.id);
     // Захват дочерних объектов каскада — до изменения (f8d55c19).
     enforceOwnerDependantsLocks(ndb, 'link', [ownRow.id], actorUserId);
-    purgeOwnerDependants(ndb, 'link', [ownRow.id]);
+    const deletedAttachments = purgeOwnerDependants(ndb, 'link', [ownRow.id]);
     ndb.prepare('DELETE FROM links WHERE id = ? AND layer_id = ?').run(ownRow.id, ndb.layerId);
     removals.push({
       link_id: ownRow.id,
       action: 'deleted',
       link: rowToLink(ownRow),
       version_after: ownRow.version,
+      deleted_attachments: deletedAttachments,
     });
   }
 
@@ -305,6 +324,7 @@ export function removeLinkTargets(
       link: rowToLink(anc),
       version_after: anc.version + 1,
       step_stamp: { updated_at: now, updated_at_ms: nowMs, updated_by: attribution },
+      deleted_attachments: [],
     });
   }
   // Запрошенная строка — первой: ответ и события читаются по ней.

@@ -75,6 +75,7 @@ import {
 import { createThought, deleteThought, getThought, getThoughtOrThrow } from './thought-service.js';
 import { writeThoughts, type ThoughtWriteResult } from './thought-write-service.js';
 import {
+  deletedAttachmentActivityEntries,
   rethrowIfWriteBusy,
   runWriteCore,
   runWriteWithBusyRetry,
@@ -82,6 +83,7 @@ import {
   type WriteActivityEntry,
   type WriteOutcome,
 } from './write-wrapper.js';
+import type { DeletedAttachmentSnapshot } from './owner-cleanup.js';
 
 /** Контракт задачи write-пула. */
 export type {
@@ -657,6 +659,14 @@ export function composeThoughtsWrite(
     }
   }
 
+  // Вложения связей, физически удалённых set-записью, — отдельная строка
+  // журнала `attachment/deleted` на каждое (ошибка c997ddc7), без дублей.
+  activity.push(
+    ...deletedAttachmentActivityEntries(
+      (written.link_removals ?? []).flatMap((removal) => removal.deleted_attachments),
+    ),
+  );
+
   // Снимок/версия восстановленного ребра — по его шагу, а не по итоговой
   // строке; затем события каждой сущности выстраиваются по возрастанию версии
   // (0.17.3, ошибка ac768a1f).
@@ -708,6 +718,7 @@ export function composeThoughtBatch(
   const failures: ThoughtBatchFailure[] = [];
   const events: AnyWriteEvent[] = [];
   const activity: WriteActivityEntry[] = [];
+  const deletedAttachmentSnapshots: DeletedAttachmentSnapshot[] = [];
   let affected = 0;
   const focus = payload.focus;
   for (const id of payload.ids) {
@@ -753,7 +764,9 @@ export function composeThoughtBatch(
             throw new EtnError('NOT_FOUND', `No link between ${sourceId} and ${targetId}.`);
           }
           for (const link of found) {
-            deleteLink(ndb, link.id, undefined, payload.actorUserId);
+            deletedAttachmentSnapshots.push(
+              ...deleteLink(ndb, link.id, undefined, payload.actorUserId),
+            );
             events.push({ type: 'link.deleted', data: { id: link.id } });
             activity.push({ kind: 'link', action: 'deleted', link });
           }
@@ -776,6 +789,9 @@ export function composeThoughtBatch(
       }
     }
   }
+  // Вложения связей, снятых локальными операциями (`unlink_from_focus`),
+  // журналируются отдельными `attachment/deleted` (ошибка c997ddc7).
+  activity.push(...deletedAttachmentActivityEntries(deletedAttachmentSnapshots));
   return { result: { affected, failures }, events, activity };
 }
 

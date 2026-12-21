@@ -170,7 +170,12 @@ import { emitDomainEvent, emitNetworkDeletedEvent } from '../../realtime/emit.js
 import { linkUpdatedData, thoughtUpdatedData } from '../../realtime/updated-event.js';
 import { projectLinkRow, projectThoughtRows } from '../../domain/response-projection.js';
 import { thoughtTypeCatalog, withSanitizedIcon } from '../catalogs.js';
-import type { AnyWriteEvent, WriteActivityEntry } from '../../domain/write-wrapper.js';
+import {
+  deletedAttachmentActivityEntries,
+  type AnyWriteEvent,
+  type WriteActivityEntry,
+} from '../../domain/write-wrapper.js';
+import type { DeletedAttachmentSnapshot } from '../../domain/owner-cleanup.js';
 import {
   assertNetworkAccess,
   auditAgentCall,
@@ -1069,23 +1074,27 @@ const HANDLERS: Record<string, OpHandler> = {
       };
       const result = runWrite(ndb, fx, () => {
         const res = deleteLayerWithEvents(ndb, a.layer_id, a.cascade, switchedAtSeq);
+        const activity: WriteActivityEntry[] = [
+          ...(parentRow === null
+            ? []
+            : [
+                {
+                  kind: 'layer' as const,
+                  action: 'deleted' as const,
+                  layer: { id: a.layer_id, title: parentRow.title },
+                },
+              ]),
+          // Авто-очистка корзины (deleted-строки жертв, включая
+          // attachment/deleted — ошибка c997ddc7).
+          ...res.purge_activity,
+        ];
         return {
           result: res,
           events: [
             ...res.deleted_thought_ids.map((id) => ({ type: 'thought.deleted' as const, data: { id } })),
             ...res.deleted_link_ids.map((id) => ({ type: 'link.deleted' as const, data: { id } })),
           ],
-          ...(parentRow === null
-            ? {}
-            : {
-                activity: [
-                  {
-                    kind: 'layer' as const,
-                    action: 'deleted' as const,
-                    layer: { id: a.layer_id, title: parentRow.title },
-                  },
-                ],
-              }),
+          ...(activity.length === 0 ? {} : { activity }),
           audit: {
             action: 'etn.layers.delete',
             targetType: 'layer',
@@ -1134,7 +1143,9 @@ const HANDLERS: Record<string, OpHandler> = {
       requireWritable(rt);
       requireWriteBudget(rt);
       const ndb = openMemberNetworkBase(rt, a.network_id);
-      const fx = mcpWriteFx(rt, a.network_id, extra.requestId);
+      // Записи журнала авто-очистки корзины пишутся в слой основы (ошибка
+      // c997ddc7), авто-свёртка слоя остаётся с layer_id = NULL.
+      const fx = { ...mcpWriteFx(rt, a.network_id, extra.requestId), layerId: BASE_LAYER_ID };
       // Задача f5c363a3: слияние одной мысли — сервер собирает замкнутое
       // подмножество её строк, `tables` не участвует.
       if (a.thought_id !== undefined) {
@@ -1166,6 +1177,9 @@ const HANDLERS: Record<string, OpHandler> = {
               ...merged.deleted_thought_ids.map((id) => ({ type: 'thought.deleted' as const, data: { id } })),
               ...merged.deleted_link_ids.map((id) => ({ type: 'link.deleted' as const, data: { id } })),
             ],
+            ...(merged.purge_activity.length === 0
+              ? {}
+              : { activity: merged.purge_activity }),
             audit: {
               action: 'etn.layers.merge',
               targetType: 'layer',
@@ -1224,6 +1238,9 @@ const HANDLERS: Record<string, OpHandler> = {
             ...merged.deleted_thought_ids.map((id) => ({ type: 'thought.deleted' as const, data: { id } })),
             ...merged.deleted_link_ids.map((id) => ({ type: 'link.deleted' as const, data: { id } })),
           ],
+          ...(merged.purge_activity.length === 0
+            ? {}
+            : { activity: merged.purge_activity }),
           audit: {
             action: 'etn.layers.merge',
             targetType: 'layer',
@@ -1716,6 +1733,8 @@ const HANDLERS: Record<string, OpHandler> = {
           if (removal.action === 'deleted') {
             events.push({ type: 'link.deleted', data: { id: removal.link_id } });
             activity.push({ kind: 'link', action: 'deleted', link: removal.link });
+            // Вложения удалённого ребра — отдельные строки журнала (c997ddc7).
+            activity.push(...deletedAttachmentActivityEntries(removal.deleted_attachments));
             continue;
           }
           // Корзина слоя: строка уже помечена — событие и журнал показывают
@@ -1789,12 +1808,14 @@ const HANDLERS: Record<string, OpHandler> = {
               link_id: linkId,
             });
           }
+          const deletedAttachments: DeletedAttachmentSnapshot[] = [];
           const updated = updateLink(
             ndb,
             linkId,
             { source_id: current.target_id, target_id: current.source_id },
             a.expected_version,
             rt.deps.auth.userId,
+            deletedAttachments,
           );
           if (updated.id !== linkId) {
             // S14: в слое смена концов — надгробие + вставка, поэтому
@@ -1814,6 +1835,7 @@ const HANDLERS: Record<string, OpHandler> = {
           // Журнал — по строкам, как у REST-инверсии: новое состояние ребра
           // показано обновлением (старая строка уже мертва в этом слое).
           activity.push({ kind: 'link', action: 'updated', link: updated });
+          activity.push(...deletedAttachmentActivityEntries(deletedAttachments));
           results.push({
             link_id: linkId,
             new_link_id: updated.id,
@@ -2607,6 +2629,7 @@ const HANDLERS: Record<string, OpHandler> = {
             a.owner_type === 'thought'
               ? getThought(ndb, a.owner_id)
               : getLink(ndb, a.owner_id);
+          const removals = result.removals ?? [];
           const events: AnyWriteEvent[] = [
             {
               type: 'property-value.deleted',
@@ -2618,7 +2641,7 @@ const HANDLERS: Record<string, OpHandler> = {
             },
             // Свойство-связь: умное удаление (ADR a967d865) — по каждому ребру
             // физическое `link.deleted` или корзина `link.updated`.
-            ...(result.removals ?? []).flatMap<AnyWriteEvent>((removal) => {
+            ...removals.flatMap<AnyWriteEvent>((removal) => {
               if (removal.action === 'deleted') {
                 return [{ type: 'link.deleted' as const, data: { id: removal.link_id } }];
               }
@@ -2636,10 +2659,14 @@ const HANDLERS: Record<string, OpHandler> = {
           return {
             result,
             events,
-            activity:
-              ownerEntity === null
+            activity: [
+              ...(ownerEntity === null
                 ? []
-                : [{ kind: 'owner' as const, entityType: a.owner_type, entity: ownerEntity }],
+                : [{ kind: 'owner' as const, entityType: a.owner_type, entity: ownerEntity }]),
+              ...deletedAttachmentActivityEntries(
+                removals.flatMap((removal) => removal.deleted_attachments),
+              ),
+            ],
           };
         });
         return {
@@ -2685,6 +2712,13 @@ const HANDLERS: Record<string, OpHandler> = {
           });
           activity.push({ kind: 'link', action: 'trashed', link: marked });
         }
+        // Вложения физически удалённых рёбер — отдельные строки журнала
+        // (ошибка c997ddc7), без дублей по id.
+        activity.push(
+          ...deletedAttachmentActivityEntries(
+            result.removals.flatMap((removal) => removal.deleted_attachments),
+          ),
+        );
         return {
           result,
           ...(events.length === 0 ? {} : { events }),

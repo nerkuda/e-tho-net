@@ -77,6 +77,7 @@ import {
   queueTaskReparseAtLayer,
 } from './task-projection.js';
 import { purgeTrash } from './trash-service.js';
+import type { WriteActivityEntry } from './write-wrapper.js';
 
 /** Subset selection of a partial merge: logical row ids per branchable table. */
 export type MergeSelection = Partial<Record<BranchableTable, string[]>>;
@@ -93,6 +94,10 @@ export interface LayerMergeOutcome extends LayerMergeReport {
    * 1f7f789b «авто-свёртка при слиянии слоя»): сколько ключевых сущностей
    * получили итоговую запись и сколько детальных строк удалено из журнала. */
   activity_rollup: { groups: number; removed: number };
+  /** Записи журнала авто-очистки корзины (Phase F): deleted-строки фактически
+   * удалённых purge-жертв, включая attachment/deleted (ошибка c997ddc7).
+   * Фасад пишет их в `runWrite` того же вызова — в слой основы. */
+  purge_activity: readonly WriteActivityEntry[];
 }
 
 /** A physical row of a branchable table, keyed by rowid. */
@@ -1200,9 +1205,9 @@ function mergeLayerInner(
   ].map(([publication_id, count]) => ({ publication_id, count }));
 
   // --- Phase F: trash auto-purge (§8.4, same call as layer deletion) ------
-  // Исход очистки (события/журнал) здесь не раздаётся — события раздаёт
-  // фасад по `deleted_*_ids` отчёта.
-  const purge = purgeTrash(ndb).result;
+  // События раздаёт фасад по `deleted_*_ids` отчёта, записи журнала
+  // (включая attachment/deleted — ошибка c997ddc7) — через `purge_activity`.
+  const purge = purgeTrash(ndb);
 
   // --- Phase G: авто-свёртка событий журнала для слоя (задача 6bcccd2b,
   // требование 1f7f789b «авто-свёртка при слиянии слоя»). Детальные
@@ -1217,12 +1222,13 @@ function mergeLayerInner(
     reorder_collapsed,
     publication_reorder_collapsed,
     reserve_layer_id: reserveLayerId,
-    purged: purge.purged,
-    deleted_thought_ids: purge.deleted_thought_ids,
-    deleted_link_ids: purge.deleted_link_ids,
+    purged: purge.result.purged,
+    deleted_thought_ids: purge.result.deleted_thought_ids,
+    deleted_link_ids: purge.result.deleted_link_ids,
     merged_layer: { id: layer.id, title: layer.title },
     target_layer: { id: target.id, title: target.title },
     activity_rollup: activityRollup,
+    purge_activity: purge.activity ?? [],
   };
 }
 
