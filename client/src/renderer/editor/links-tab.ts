@@ -37,7 +37,11 @@ import type {
 import { focusFromUi, requireNetworkId } from '../app.js';
 // Облачка мыслей во вкладке «Связи» (эндпоинты и строки упоминаний) собирает
 // общая фабрика: значок, цвета, начертание, бледность и единые жесты.
-import { createThoughtCloud, type ThoughtCloudActions } from '../lib/thought-cloud.js';
+import {
+  createThoughtCloud,
+  thoughtVisualSignature,
+  type ThoughtCloudActions,
+} from '../lib/thought-cloud.js';
 import { t } from '../lib/i18n.js';
 import { showOutOfCanvasThoughtMenu } from '../canvas/context-menu.js';
 import { div, el, isConnectionLostError, renderHtml, span } from '../lib/dom.js';
@@ -115,6 +119,32 @@ const MENTIONS_LINK_EVENT_TYPES: ReadonlySet<string> = new Set([
   'link.deleted',
   'link.updated',
 ]);
+
+/**
+ * События мыслей-концов связи во вкладке «Мысли» редактора связи (ошибка
+ * e77a8aae): изменение мысли (название, тип/визуал, активность, пометка
+ * корзины) и её удаление. События `link.*` вкладку не касаются.
+ */
+const LINK_THOUGHTS_EVENT_TYPES: ReadonlySet<string> = new Set([
+  'thought.updated',
+  'thought.deleted',
+]);
+
+/**
+ * Слот одного конца связи во вкладке «Мысли»: ролевая сборка блока и
+ * построенные узлы. Слоты сопоставляются по РОЛИ (источник/назначение), а не
+ * по id мысли: самопетля `source_id === target_id` даёт два блока одной мысли.
+ */
+interface LinkEndpointSlot {
+  /** Собрать блок конца: подпись роли + облачко мысли. */
+  build: (ref: ThoughtRef) => HTMLElement;
+  /** Построенный блок `.link-endpoint`; `null` — конца нет (удалён/нет в ответе). */
+  block: HTMLElement | null;
+  /** Облачко мысли внутри блока; `null` пока блока нет. */
+  cloud: HTMLElement | null;
+  /** Визуальная подпись облачка — пересборка только при её смене. */
+  signature: string | null;
+}
 
 /**
  * Realtime-свежесть вкладки «Упоминания» (ошибка 91b8afbb; 08-ui-spec.md §6.7,
@@ -418,6 +448,26 @@ export function buildLinksTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): 
  * edited link connects, as full thought clouds — «Источник» (`source_id`) and
  * «Назначение» (`target_id`). Both cards come from one `thoughts.resolve`
  * batch; an endpoint that fails to resolve gets no block at all.
+ *
+ * Realtime-свежесть (ошибка e77a8aae; 08-ui-spec.md §6.3, элемент 0115096c,
+ * решения предполёта 688130a6): подписка `onQueryInvalidated` на слой данных
+ * (как у «Упоминаний», прецедент 91b8afbb) слушает волну `thought.updated` /
+ * `thought.deleted` по `queryKeys.focus` своих концов в своей сети. Волна
+ * схлопывается окном {@link REALTIME_REFETCH_WINDOW_MS} с жёстким сроком
+ * {@link REALTIME_REFETCH_MAX_WAIT_MS} в одно перечитывание; скрытая вкладка
+ * копит dirty и читает на `lifecycle.onShow`; `lifecycle.onDispose` снимает
+ * подписку и таймеры; поколение `reloadSeq` отбрасывает поздний ответ.
+ *
+ * **На месте.** Корень `.link-thoughts-tab` и неизменённый блок конца
+ * сохраняют узлы; облачко пересобирается ВНУТРИ своего `.link-endpoint` только
+ * при смене визуальной подписи ({@link thoughtVisualSignature}); заглушка
+ * загрузки/ошибки — отдельный узел-плейсхолдер, снимаемый при показе
+ * содержимого (не `root.replaceChildren()`). Ошибка фонового перечитывания
+ * оставляет прежнее содержимое и повторяет попытку через `onReconnected`/dirty;
+ * текст ошибки — только пока содержимого ещё нет. Пометка корзины остаётся на
+ * месте (бледность + бейдж, `show_trash` не применяется), удалённый конец
+ * убирает свой блок; оба удалены — сообщение о ненайденных концах, редактор
+ * связи не закрывается.
  */
 function buildLinkThoughtsTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLElement {
   const networkId = requireNetworkId();
@@ -427,40 +477,191 @@ function buildLinkThoughtsTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): 
   /** Retry watch armed while a connection-lost error is on screen (de34b35b). */
   let retryStop: (() => void) | null = null;
   let disposed = false;
+  /** Поколение чтения: поздний ответ старого поколения DOM не трогает. */
+  let reloadSeq = 0;
+  /** Слоты концов по ролям: самопетля даёт два блока одной и той же мысли. */
+  const sourceSlot: LinkEndpointSlot = {
+    build: (ref) => endpointBlock(t('linksTab.istochnik'), ref),
+    block: null,
+    cloud: null,
+    signature: null,
+  };
+  const targetSlot: LinkEndpointSlot = {
+    build: (ref) => endpointBlock(t('linksTab.naznachenie'), ref),
+    block: null,
+    cloud: null,
+    signature: null,
+  };
+  const slots: readonly LinkEndpointSlot[] = [sourceSlot, targetSlot];
+  /** Узел-заглушка вместо блоков: загрузка, ошибка, «концы не найдены». */
+  let placeholder: HTMLElement | null = null;
+  /** На экране уже есть итог чтения (блоки или «концы не найдены»). */
+  let hasContent = false;
+  let windowTimer: ReturnType<typeof setTimeout> | null = null;
+  let maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
+  let pending = false;
+  let dirty = false;
+
+  const clearTimers = (): void => {
+    if (windowTimer !== null) {
+      clearTimeout(windowTimer);
+      windowTimer = null;
+    }
+    if (maxWaitTimer !== null) {
+      clearTimeout(maxWaitTimer);
+      maxWaitTimer = null;
+    }
+  };
+
+  /** Закрытие окна волны: одно перечитывание, если вкладка показана. */
+  const flush = (): void => {
+    clearTimers();
+    pending = false;
+    if (!root.isConnected) {
+      dirty = true;
+      return;
+    }
+    dirty = false;
+    void reload();
+  };
+
+  /** Завести/продлить окно волны (жёсткий срок — от первого события). */
+  const request = (): void => {
+    if (disposed) return;
+    if (!root.isConnected) {
+      dirty = true;
+      return;
+    }
+    pending = true;
+    if (windowTimer !== null) clearTimeout(windowTimer);
+    windowTimer = setTimeout(flush, REALTIME_REFETCH_WINDOW_MS);
+    if (maxWaitTimer === null) maxWaitTimer = setTimeout(flush, REALTIME_REFETCH_MAX_WAIT_MS);
+  };
+
+  const unsubscribe = onQueryInvalidated((prefix, _keys, cause) => {
+    const evt = asRealtimeCause(cause);
+    if (evt === null) return;
+    if (!LINK_THOUGHTS_EVENT_TYPES.has(evt.type)) return;
+    if (evt.network_id !== networkId) return;
+    if (prefix === queryKeys.focus(link.source_id) || prefix === queryKeys.focus(link.target_id)) {
+      request();
+    }
+  });
+
+  lifecycle.onShow(() => {
+    if (pending || dirty) flush();
+  });
   lifecycle.onDispose(() => {
     disposed = true;
+    clearTimers();
+    pending = false;
+    dirty = false;
+    unsubscribe();
     retryStop?.();
     retryStop = null;
   });
-  void reload();
+  void reload(true);
 
-  async function reload(): Promise<void> {
-    root.replaceChildren(el('span', 'muted', t('common.loading')));
+  function setPlaceholder(node: HTMLElement): void {
+    placeholder?.remove();
+    placeholder = node;
+    root.append(node);
+  }
+
+  function clearPlaceholder(): void {
+    placeholder?.remove();
+    placeholder = null;
+  }
+
+  function dropEndpointSlot(slot: LinkEndpointSlot): void {
+    slot.block?.remove();
+    slot.block = null;
+    slot.cloud = null;
+    slot.signature = null;
+  }
+
+  /** Обновить блок конца на месте: без смены подписи узел облачка не трогаем. */
+  function updateSlot(slot: LinkEndpointSlot, ref: ThoughtRef | undefined): void {
+    if (ref === undefined) {
+      dropEndpointSlot(slot);
+      return;
+    }
+    const signature = thoughtVisualSignature(ref);
+    if (slot.block === null) {
+      const block = slot.build(ref);
+      slot.block = block;
+      slot.cloud = block.querySelector<HTMLElement>('.cloud');
+      slot.signature = signature;
+      root.append(block);
+      return;
+    }
+    if (slot.cloud !== null && slot.signature === signature) return;
+    const next = buildThoughtCloud(ref);
+    if (slot.cloud !== null && slot.cloud.parentNode === slot.block) {
+      slot.block.replaceChild(next, slot.cloud);
+    } else {
+      slot.block.querySelector('.cloud')?.remove();
+      slot.block.append(next);
+    }
+    slot.cloud = next;
+    slot.signature = signature;
+  }
+
+  /** Держать порядок блоков «Источник» → «Назначение» (append переносит узел). */
+  function orderBlocks(): void {
+    const desired = slots
+      .map((slot) => slot.block)
+      .filter((block): block is HTMLElement => block !== null);
+    const current = [...root.children];
+    if (current.length === desired.length && desired.every((block, i) => current[i] === block)) {
+      return;
+    }
+    for (const block of desired) root.append(block);
+  }
+
+  async function reload(initial = false): Promise<void> {
+    const seq = ++reloadSeq;
+    if (initial) setPlaceholder(el('span', 'muted', t('common.loading')));
     let refs: ThoughtRef[];
     try {
       refs = await etn.thoughts.resolve(networkId, [link.source_id, link.target_id]);
     } catch (err) {
-      if (disposed) return;
-      root.replaceChildren(operationError(err));
+      if (disposed || seq !== reloadSeq) return;
+      if (hasContent) {
+        // Фоновое перечитывание сорвалось — на экране остаётся прежнее
+        // содержимое; повтор — по возврату связи или следующему сигналу.
+        if (isConnectionLostError(err)) {
+          retryStop?.();
+          retryStop = onReconnected(networkId, () => void reload());
+        } else {
+          dirty = true;
+        }
+        return;
+      }
+      setPlaceholder(operationError(err));
       if (isConnectionLostError(err)) {
         retryStop?.();
         retryStop = onReconnected(networkId, () => void reload());
       }
       return;
     }
+    if (disposed || seq !== reloadSeq) return;
     retryStop?.();
     retryStop = null;
-    if (disposed) return;
     const byId = new Map(refs.map((r) => [r.id, r]));
     const source = byId.get(link.source_id);
     const target = byId.get(link.target_id);
     if (source === undefined && target === undefined) {
-      root.replaceChildren(el('p', 'muted', t('linksTab.koncyLinkNotFoundPossibleThought')));
+      for (const slot of slots) dropEndpointSlot(slot);
+      hasContent = true;
+      setPlaceholder(el('p', 'muted', t('linksTab.koncyLinkNotFoundPossibleThought')));
       return;
     }
-    root.replaceChildren();
-    if (source !== undefined) root.append(endpointBlock(t('linksTab.istochnik'), source));
-    if (target !== undefined) root.append(endpointBlock(t('linksTab.naznachenie'), target));
+    hasContent = true;
+    clearPlaceholder();
+    updateSlot(sourceSlot, source);
+    updateSlot(targetSlot, target);
+    orderBlocks();
   }
 
   return root;
