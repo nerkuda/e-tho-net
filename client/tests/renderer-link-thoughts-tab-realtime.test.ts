@@ -13,23 +13,32 @@
  *     корзина (`dim` + бейдж) и обратно, активность (`dim`); корень
  *     `.link-thoughts-tab` и неизменённый `.link-endpoint` сохраняют узлы,
  *     изменённое облачко пересобирается внутри своего блока; синонимы дают
- *     перечитывание без видимого изменения DOM;
+ *     перечитывание без видимого изменения DOM; фокус на пересобранном
+ *     облачке остаётся на новом облачке, заглушка «Загрузка…» снята;
  *  2) `thought.deleted` убирает блок конца, второй блок — тот же узел; оба
  *     удалены — сообщение `linksTab.koncyLinkNotFoundPossibleThought`, тоста
  *     нет, редактор связи не закрывается;
  *  3) чужая сеть, чужой id, `link.*` и `comment.*` не перечитывают концы;
  *  4) волна из трёх событий схлопывается в ОДНО перечитывание (окно 250/1000
  *     мс); поколение `reloadSeq` отбрасывает поздний ответ;
- *  5) скрытая вкладка помечается dirty и не читает в фоне, показ перечитывает
+ *  5) ошибка фонового перечитывания (ошибка 907a2150) сохраняет прежнее
+ *     содержимое без заглушки ошибки и повторяется по dirty (`onShow`) или
+ *     `onReconnected`;
+ *  6) жёсткий срок волны 1000 мс (`maxWaitTimer`): поток событий чаще 250 мс
+ *     дольше 1 с всё равно читает концы на ~1 с, а не после конца потока;
+ *  7) скрытая вкладка помечается dirty и не читает в фоне, показ перечитывает
  *     свежее одним чтением; `lifecycle.onDispose` снимает подписку и таймеры,
  *     поздний ответ после dispose DOM не трогает;
- *  6) самопетля `source_id === target_id` обновляет оба блока (сопоставление
+ *  8) самопетля `source_id === target_id` обновляет оба блока (сопоставление
  *     по роли, а не только по id).
  *
  * Гейт для мутаций: убрать подписку/фильтр — падают кейсы 1–3; убрать склейку
- * волны — кейс 4; убрать dirty/onShow — кейс 5; убрать `reloadSeq` — кейс 4;
- * пересобирать корень/блок при обновлении — кейсы 1–2; сопоставлять концы
- * только по id — кейс 6.
+ * волны — кейс 4; убрать dirty/onShow — кейсы 5 и 7; убрать `reloadSeq` —
+ * кейс 4; пересобирать корень/блок при обновлении — кейсы 1–2; сопоставлять
+ * концы только по id — кейс 8; снять ветку сохранения содержимого при ошибке
+ * фонового чтения — кейс 5; убрать `maxWaitTimer` — кейс 6; сделать
+ * `clearPlaceholder` пустышкой — кейс 1; не возвращать фокус на новое
+ * облачко — кейс 1.
  */
 
 import assert from 'node:assert/strict';
@@ -231,6 +240,8 @@ interface EtnMock {
   resolveIds: string[][];
   /** Отложить ближайший resolve: вернуть промис, резолвящийся вручную. */
   deferNextResolve: (() => { promise: Promise<ThoughtRef[]>; release: (refs: ThoughtRef[]) => void }) | null;
+  /** Пока не null — `thoughts.resolve` падает этой ошибкой (сбой фонового чтения). */
+  resolveError: unknown | null;
 }
 
 function installEtn(initialRefs: ThoughtRef[]): EtnMock {
@@ -239,6 +250,7 @@ function installEtn(initialRefs: ThoughtRef[]): EtnMock {
     resolveCalls: 0,
     resolveIds: [],
     deferNextResolve: null,
+    resolveError: null,
   };
   const api: any = {
     ui: {
@@ -266,6 +278,7 @@ function installEtn(initialRefs: ThoughtRef[]): EtnMock {
       resolve: async (_n: string, ids: string[]) => {
         mock.resolveCalls += 1;
         mock.resolveIds.push([...ids]);
+        if (mock.resolveError !== null) throw mock.resolveError;
         if (mock.deferNextResolve !== null) {
           const deferred = mock.deferNextResolve();
           mock.deferNextResolve = null;
@@ -509,6 +522,23 @@ describe('вкладка «Мысли» редактора связи: realtime-
     assert.ok(sourceCloud0.classList.contains('cloud-width-container'), 'ширина облачка по колонке');
     assert.ok(!sourceCloud0.classList.contains('dim'), 'актуальная мысль не бледная');
     assert.equal(sourceCloud0.querySelector('.cloud-trash-badge'), null, 'бейджа корзины нет');
+    // Заглушка «Загрузка…» снята после первого чтения (ошибка 907a2150):
+    // мутация clearPlaceholder-no-op оставляет её в корне рядом с блоками.
+    assert.ok(
+      !root.textContent.includes(mods.i18n.t('common.loading')),
+      'заглушка «Загрузка…» снята после первичного чтения',
+    );
+    assert.equal(root.children.length, 2, 'в корне только два блока концов');
+
+    // Фокус на облачке источника до внешней правки (ошибка 907a2150):
+    // пересборка облачка обязана вернуть фокус на новое облачко, а не на BODY.
+    const doc = (globalThis as any).document as {
+      activeElement: unknown;
+      activeElementTracking: boolean;
+    };
+    doc.activeElementTracking = true;
+    sourceCloud0.focus();
+    assert.ok(doc.activeElement === sourceCloud0, 'фокус на облачке источника до правки');
 
     // (а) Название источника: облачко пересобирается ВНУТРИ своего блока;
     //     корень, блоки и облачко неизменённого назначения — те же узлы.
@@ -540,6 +570,8 @@ describe('вкладка «Мысли» редактора связи: realtime-
     assert.equal(sourceCloud1.dataset['hpTitle'], 'Источник (изменено извне)');
     assert.equal(sourceCloud1.dataset['hpOwnerId'], SOURCE);
     assert.equal(endpointBlocks(root).length, 2, 'состав блоков не изменился');
+    assert.ok(doc.activeElement === sourceCloud1, 'фокус переведён на новое облачко источника');
+    assert.ok(doc.activeElement !== sourceCloud0, 'фокус не остался на старом облачке');
 
     // (б) Тип/визуал назначения: стиль облачка сменился (цветной тип `ty2`
     //     даёт фон и цвет текста), блок назначения — прежний узел, облачко
@@ -559,6 +591,7 @@ describe('вкладка «Мысли» редактора связи: realtime-
     assert.ok(targetCloud2 !== targetCloud0, 'облачко назначения пересобрано');
     assert.ok(targetCloud2.parentNode === targetBlock2, 'облачко назначения внутри своего блока');
     assert.ok(cloudOf(endpointBlocks(root)[0]!) === sourceCloud1, 'облачко источника не тронуто');
+    assert.ok(doc.activeElement === sourceCloud1, 'пересборка чужого облачка не забирает фокус');
 
     // Собственный визуал мысли (начертание): смена `font_bold` тоже меняет
     // стиль облачка на месте.
@@ -594,6 +627,7 @@ describe('вкладка «Мысли» редактора связи: realtime-
     assert.ok(sourceBlock3 === sourceBlock, 'блок источника — тот же узел');
     assert.ok(sourceCloud3.querySelector('.cloud-trash-badge') !== null, 'бейдж корзины появился');
     assert.ok(!cloudOf(endpointBlocks(root)[1]!)?.classList.contains('dim'), 'назначение не бледное');
+    assert.ok(doc.activeElement === sourceCloud3, 'фокус переведён на новое облачко источника после корзины');
 
     before = mock.resolveCalls;
     setRef(mock, SOURCE, { marked_for_deletion: false });
@@ -799,6 +833,130 @@ describe('вкладка «Мысли» редактора связи: realtime-
       'Свежий ответ',
       'поздний ответ старого поколения не затёр свежий',
     );
+  });
+
+  it('ошибка фонового перечитывания сохраняет содержимое; повтор — по показу и по возврату связи', async () => {
+    const { mods, mock, emit, root } = await openLinkEditor();
+    const pane = root.closest('.tab-pane');
+    assert.ok(pane !== null, 'панель вкладки найдена');
+    const [sourceBlock0, targetBlock0] = endpointBlocks(root) as [ShimElement, ShimElement];
+    const sourceCloud0 = cloudOf(sourceBlock0)!;
+    const targetCloud0 = cloudOf(targetBlock0)!;
+    const text0 = root.textContent;
+
+    // (а) Несетевая ошибка фонового чтения: на экране остаётся прежнее
+    //     содержимое, ни заглушки, ни текста ошибки нет; вкладка помечена
+    //     dirty и повторяет чтение при показе.
+    mock.resolveError = Object.assign(new Error('Внутренняя ошибка'), { code: 'INTERNAL' });
+    let before = mock.resolveCalls;
+    setRef(mock, SOURCE, { title: 'Источник после ошибки' });
+    emit('thought.updated', {
+      id: SOURCE,
+      changes: { title: 'Источник после ошибки' },
+      version: 2,
+    });
+    await waitFor(() => mock.resolveCalls > before, 2500, 'фоновое чтение с ошибкой ушло');
+    await flush(60);
+    const blocksErr = endpointBlocks(root);
+    assert.equal(blocksErr.length, 2, 'оба блока на месте после ошибки фонового чтения');
+    assert.ok(
+      blocksErr[0] === sourceBlock0 && blocksErr[1] === targetBlock0,
+      'блоки — те же узлы после ошибки',
+    );
+    assert.ok(
+      cloudOf(blocksErr[0]!) === sourceCloud0 && cloudOf(blocksErr[1]!) === targetCloud0,
+      'облачка не пересобраны после ошибки',
+    );
+    assert.equal(cloudTitle(sourceCloud0), 'Источник', 'прежнее название сохранено');
+    assert.equal(root.textContent, text0, 'содержимое не изменилось, заглушки ошибки нет');
+    assert.ok(
+      !root.textContent.includes(mods.i18n.t('common.loading')),
+      'заглушки «Загрузка…» после ошибки нет',
+    );
+
+    // Скрытие и показ вкладки: dirty (не снят ошибкой) даёт повторное чтение.
+    mods.editor.editorInternals.activateTab('metadata');
+    await flush();
+    pane.isConnected = false;
+    mock.resolveError = null;
+    pane.isConnected = true;
+    mods.editor.editorInternals.activateTab('links');
+    await waitFor(
+      () => cloudTitle(cloudOf(endpointBlocks(root)[0]!)) === 'Источник после ошибки',
+      2000,
+      'показ вкладки повторил чтение после ошибки',
+    );
+    assert.ok(endpointBlocks(root)[0] === sourceBlock0, 'блок источника — тот же узел');
+    assert.ok(cloudOf(endpointBlocks(root)[0]!) !== sourceCloud0, 'облачко пересобрано повтором');
+    const text1 = root.textContent;
+
+    // (б) Обрыв связи при фоновом чтении: содержимое сохраняется, повтор —
+    //     по `onReconnected`, а не по таймеру.
+    mock.resolveError = Object.assign(new Error('Not connected'), {
+      details: { kind: 'connection-lost' },
+    });
+    before = mock.resolveCalls;
+    setRef(mock, TARGET, { title: 'Назначение после обрыва' });
+    emit('thought.updated', {
+      id: TARGET,
+      changes: { title: 'Назначение после обрыва' },
+      version: 2,
+    });
+    await waitFor(() => mock.resolveCalls > before, 2500, 'фоновое чтение при обрыве ушло');
+    await flush(60);
+    assert.ok(
+      cloudOf(endpointBlocks(root)[1]!) === targetCloud0,
+      'облачко назначения не пересобрано при обрыве',
+    );
+    assert.equal(cloudTitle(targetCloud0), 'Назначение', 'прежнее название назначения');
+    assert.equal(root.textContent, text1, 'содержимое сохранено и при обрыве');
+
+    // Переподключение: статус сети снова connected → `onReconnected` повторяет.
+    mock.resolveError = null;
+    mods.store.update({ rtStatusByNetwork: { [NET]: 'reconnecting' } } as any);
+    await flush(60);
+    assert.equal(mock.resolveCalls, before + 1, 'при переподключении чтение ещё не ушло');
+    mods.store.update({ rtStatusByNetwork: { [NET]: 'connected' } } as any);
+    await waitFor(
+      () => cloudTitle(cloudOf(endpointBlocks(root)[1]!)) === 'Назначение после обрыва',
+      2000,
+      'переподключение повторило чтение',
+    );
+    assert.ok(endpointBlocks(root)[1] === targetBlock0, 'блок назначения — тот же узел');
+  });
+
+  it('жёсткий срок волны 1000 мс: поток событий чаще 250 мс всё равно читает на ~1 с', async () => {
+    const { mock, emit, root } = await openLinkEditor();
+    const baseline = mock.resolveCalls;
+    const t0 = Date.now();
+    setRef(mock, SOURCE, { title: 'Поток' });
+    let readAt = 0;
+    let lastEmitAt = -1;
+    while (Date.now() - t0 < 3200) {
+      if (mock.resolveCalls > baseline) {
+        readAt = Date.now();
+        break;
+      }
+      if (Date.now() - t0 < 2000) {
+        lastEmitAt = Date.now() - t0;
+        emit('thought.updated', { id: SOURCE, changes: { title: 'Поток' }, version: 2 });
+      }
+      await sleep(60);
+    }
+    assert.ok(readAt > 0, 'поток событий дольше 1 с всё же дал чтение');
+    const elapsed = readAt - t0;
+    assert.ok(elapsed >= 900, `чтение не раньше жёсткого срока (${elapsed} мс)`);
+    assert.ok(
+      elapsed <= 1600,
+      `чтение по жёсткому сроку 1000 мс, а не после конца потока (${elapsed} мс, последнее событие ${lastEmitAt} мс)`,
+    );
+    await waitFor(
+      () => cloudTitle(cloudOf(endpointBlocks(root)[0]!)) === 'Поток',
+      2000,
+      'чтение потока применено',
+    );
+    await sleep(400);
+    assert.equal(mock.resolveCalls - baseline, 1, 'поток — одно чтение');
   });
 
   it('скрытая вкладка не читает; показ перечитывает; onDispose снимает подписку и не даёт позднему ответу тронуть DOM', async () => {
