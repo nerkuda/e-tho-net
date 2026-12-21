@@ -1092,6 +1092,94 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
     }
   });
 
+  it('import.subgraph публикует thought.updated, кладёт updated_thought_ids в imported; при отказе события не публикуются (969f0955)', async () => {
+    const w = await buildPair();
+    try {
+      const tree = makeTree(w.src, ['UPD-1', 'UPD-2']);
+      const exported = await callOp(w.srcHandle.client, 'export.subgraph', {
+        network_id: w.src.networkId,
+        seed_ids: [tree.root],
+        radius: 2,
+        format: 'etnx',
+        etnx_options: { include_attachments: false },
+      });
+      assert.equal(exported.isError, undefined, toolText(exported));
+      const { content_b64 } = toolJson<{ content_b64: string }>(exported);
+      const source = { kind: 'etnx_base64', content_base64: content_b64 };
+
+      const first = await callOp(
+        w.handle.client,
+        'import.subgraph',
+        { network_id: w.dst.networkId, source },
+        true,
+      );
+      assert.equal(first.isError, undefined, toolText(first));
+      const dstNdb = openNetworkDb(w.dst.dataDir, w.dst.networkId);
+      const dstRows = dstNdb
+        .prepare("SELECT id, title FROM thoughts_v WHERE title IN ('UPD-1', 'UPD-2')")
+        .all() as Array<{ id: string; title: string }>;
+      assert.equal(dstRows.length, 2, 'обе мысли созданы в приёмнике');
+      const expectedIds = dstRows.map((r) => r.id).sort();
+
+      // Повторный импорт по тем же id обновляет мысли и публикует thought.updated.
+      const seqBefore = w.dst.sys.getMaxEventSeq(w.dst.networkId) ?? 0;
+      const second = await callOp(
+        w.handle.client,
+        'import.subgraph',
+        { network_id: w.dst.networkId, source },
+        true,
+      );
+      assert.equal(second.isError, undefined, toolText(second));
+      const secondData = toolJson<{
+        imported: { thoughts_updated: number; updated_thought_ids?: string[] };
+      }>(second);
+      assert.equal(secondData.imported.thoughts_updated, 2);
+      assert.deepEqual(
+        [...(secondData.imported.updated_thought_ids ?? [])].sort(),
+        expectedIds,
+        'обновлённые id в imported',
+      );
+      const updateEvents = w.dst.sys
+        .readEventsAfter(w.dst.networkId, seqBefore, 200)
+        .filter((e) => e.type === 'thought.updated');
+      assert.equal(updateEvents.length, expectedIds.length, 'по событию на обновлённую мысль');
+      for (const event of updateEvents) {
+        const payload = event.data as unknown as Record<string, unknown>;
+        assert.deepEqual(
+          Object.keys(payload).sort(),
+          ['changes', 'id', 'updated_at', 'updated_at_ms', 'updated_by', 'version'],
+          'payload thought.updated как у REST',
+        );
+        assert.ok(expectedIds.includes(payload.id as string), 'id из обновлённых мыслей');
+        assert.equal(payload.version, 2);
+        assert.equal(payload.updated_by, w.dst.adminId);
+      }
+
+      // Отказ (collision_policy fail) — события не публикуются.
+      const seqBeforeFail = w.dst.sys.getMaxEventSeq(w.dst.networkId) ?? 0;
+      const eventsBeforeFail = w.dst.sys.readEventsAfter(w.dst.networkId, 0, 500).length;
+      const failed = await callOp(
+        w.handle.client,
+        'import.subgraph',
+        { network_id: w.dst.networkId, source, collision_policy: 'fail' },
+        true,
+      );
+      assert.equal(failed.isError, true, 'collision_policy fail отвергает импорт');
+      assert.equal(
+        w.dst.sys.getMaxEventSeq(w.dst.networkId) ?? 0,
+        seqBeforeFail,
+        'отказ не добавил записей в журнал событий',
+      );
+      assert.equal(
+        w.dst.sys.readEventsAfter(w.dst.networkId, 0, 500).length,
+        eventsBeforeFail,
+        'отказ не опубликовал события',
+      );
+    } finally {
+      await w.closeAll();
+    }
+  });
+
   it('export.subgraph format=markdown всё ещё работает (без регрессии)', async () => {
     const ctx = await buildMcpContext();
     try {

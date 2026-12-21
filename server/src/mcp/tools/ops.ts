@@ -884,11 +884,18 @@ const HANDLERS: Record<string, OpHandler> = {
           false,
           rt.deps.auth.userId,
         );
+        // В слое `attachment_deleted` остаётся false (файл общий, не
+        // удаляется — ADR 9f90b010), но надгробие строки вложения прячет
+        // его из `attachments_v`: факт удаления определяем по видимости
+        // (ошибка 82ca4d12).
+        const attachmentRemoved =
+          result.attachment_deleted || getAttachment(ndb, a.attachment_id) === null;
         return {
           result,
           // Снятие владения — `attachment.owner.removed` (операция 4924d61e);
-          // уход последнего владельца дополнительно удаляет вложение —
-          // `attachment.deleted` (0.12.1, задача f77382ba).
+          // уход последнего владельца (в том числе надгробие в слое)
+          // дополнительно удаляет вложение — `attachment.deleted`
+          // (0.12.1, задача f77382ba).
           events: [
             {
               type: 'attachment.owner.removed' as const,
@@ -898,22 +905,20 @@ const HANDLERS: Record<string, OpHandler> = {
                 owner_id: a.owner_id,
               },
             },
-            ...(result.attachment_deleted
+            ...(attachmentRemoved
               ? ([{ type: 'attachment.deleted' as const, data: { id: a.attachment_id } }] as const)
               : []),
           ],
           // Снятие владения — изменение вложения (51a1f579, требование
           // b0c7a57c): `updated`; уход последнего живого владельца удаляет
-          // вложение — `deleted` со снимком до удаления.
+          // вложение (в слое — надгробие) — `deleted` со снимком до удаления.
           ...(before === null
             ? {}
             : {
                 activity: [
                   {
                     kind: 'attachment' as const,
-                    action: result.attachment_deleted
-                      ? ('deleted' as const)
-                      : ('updated' as const),
+                    action: attachmentRemoved ? ('deleted' as const) : ('updated' as const),
                     attachment: before,
                   },
                 ],
@@ -2129,6 +2134,12 @@ const HANDLERS: Record<string, OpHandler> = {
           events.push({ type: 'thought.created', data: { thought } });
           activity.push({ kind: 'thought', action: 'created', thought });
         }
+        for (const id of result.updatedThoughtIds) {
+          const thought = getThought(ndb, id);
+          if (thought === null) continue;
+          events.push({ type: 'thought.updated', data: thoughtUpdatedData(thought, {}) });
+          activity.push({ kind: 'thought', action: 'updated', thought });
+        }
         for (const id of result.createdLinkIds) {
           const link = getLink(ndb, id);
           if (link !== null) {
@@ -2162,6 +2173,7 @@ const HANDLERS: Record<string, OpHandler> = {
           thoughts_updated: result.thoughts_updated,
           thoughts_reused: result.thoughts_reused,
           thoughts_skipped: result.thoughts_skipped ?? 0,
+          updated_thought_ids: [...result.updatedThoughtIds],
           links_created: result.links_created,
           // Счётчики пропуска — числовой сигнал агенту (12г ошибки 9be614c4):
           // REST отдаёт ImportSummary целиком, MCP-ответ обязан не отставать,
