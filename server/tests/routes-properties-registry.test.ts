@@ -391,6 +391,68 @@ describe(
       }
     });
 
+    it('PATCH value_type: NULL-строка значения даёт converted 0 / dropped 1', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const h = authHeaders(ctx);
+        const cases: Array<{
+          key: string;
+          to: 'number' | 'date';
+          config: Record<string, unknown> | null;
+        }> = [
+          { key: 'null-scalar-text', to: 'number', config: null },
+          { key: 'null-multi-text', to: 'date', config: { multiple: true } },
+        ];
+        for (const item of cases) {
+          const prop = await createRegistryProperty(ctx, {
+            name: item.key,
+            value_type: 'text',
+            ...(item.config === null ? {} : { config: item.config }),
+          });
+          const thoughtId = await createChild(ctx, `Мысль ${item.key}`);
+          const put = await ctx.app.inject({
+            method: 'PUT',
+            url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}/properties/${item.key}`,
+            headers: h,
+            payload: { value: null },
+          });
+          assert.equal(put.statusCode, 200, put.body?.toString());
+          assert.equal((put.json().data as { value: unknown }).value, null);
+          const before = ctx.ndb
+            .prepare('SELECT COUNT(*) AS c FROM property_values_v WHERE property_id = ?')
+            .get(prop.id) as { c: number };
+          assert.equal(before.c, 1, `${item.key}: NULL-строка создана`);
+          const patch = await ctx.app.inject({
+            method: 'PATCH',
+            url: `/api/v1/networks/${ctx.networkId}/properties/${prop.id}`,
+            headers: h,
+            payload: { value_type: item.to },
+          });
+          assert.equal(patch.statusCode, 200, patch.body?.toString());
+          const data = patch.json().data as { converted: number; dropped: number };
+          assert.equal(data.converted, 0, `${item.key}: converted`);
+          assert.equal(data.dropped, 1, `${item.key}: dropped`);
+          const after = ctx.ndb
+            .prepare('SELECT COUNT(*) AS c FROM property_values_v WHERE property_id = ?')
+            .get(prop.id) as { c: number };
+          assert.equal(after.c, 0, `${item.key}: строка удалена миграцией`);
+          const read = await ctx.app.inject({
+            method: 'GET',
+            url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}/properties`,
+            headers: h,
+          });
+          assert.equal(
+            (read.json().data as Array<{ property_id: string }>).find(
+              (v) => v.property_id === prop.id,
+            ),
+            undefined,
+          );
+        }
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
     it('DELETE refuses with 409 + types_count + values_count when the property is in use', async () => {
       const ctx = await buildRestContext();
       try {

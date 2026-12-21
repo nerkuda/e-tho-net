@@ -915,7 +915,7 @@ function canConvert(
   to: PropertyValueType,
   ISO_DATE_RE: RegExp,
 ): boolean {
-  if (value === null) return true;
+  if (value === null) return false; // NULL-строка удаляется миграцией (ошибка 396400ad)
   if (Array.isArray(value)) {
     return to === 'text' || to === 'url';
   }

@@ -57,6 +57,7 @@ import {
   createTypeProperty,
   ensureLinkPropertyForLinkType,
   listEffectiveTypeProperties,
+  setPropertyValue,
 } from '../src/domain/property-service.js';
 import { authHeaders, buildRestContext, closeRestContext } from './rest-helpers.js';
 
@@ -754,6 +755,47 @@ describe('etn.ontology.write / delete (0.7.2)', { skip: !nativeAvailable() }, ()
           .prepare('SELECT COUNT(*) AS c FROM property_values_v WHERE owner_id = ?')
           .get(thought.id) as { c: number };
         assert.equal(remaining.c, 0, 'легаси-скаляры удалены миграцией');
+      } finally {
+        await handle.close();
+        ndb.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('counts NULL value row as dropped on value_type change', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const prop = createNetworkProperty(
+          ndb,
+          { name: 'null row text', value_type: 'text' },
+          ctx.adminId,
+        );
+        const thought = createThought(ndb, { title: 'NULL row' }, ctx.adminId);
+        setPropertyValue(ndb, 'thought', thought.id, prop.name, null, ctx.adminId);
+        const before = ndb
+          .prepare('SELECT COUNT(*) AS c FROM property_values_v WHERE property_id = ?')
+          .get(prop.id) as { c: number };
+        assert.equal(before.c, 1, 'NULL-строка создана');
+        const updated = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            properties: [{ id: prop.id, value_type: 'number' }],
+          },
+        });
+        assert.equal(updated.isError, undefined, toolText(updated));
+        const data = toolJson<OntologyWriteResult>(updated);
+        assert.equal(data.properties[0]?.converted_values, 0);
+        assert.equal(data.properties[0]?.dropped_values, 1);
+        const after = ndb
+          .prepare('SELECT COUNT(*) AS c FROM property_values_v WHERE property_id = ?')
+          .get(prop.id) as { c: number };
+        assert.equal(after.c, 0, 'NULL-строка удалена миграцией');
       } finally {
         await handle.close();
         ndb.close();

@@ -7848,7 +7848,8 @@ export function getPropertyCounterMaps(ndb: NetworkDb): {
  * Walk every stored value of a property and classify it as convertible or
  * droppable for the requested `value_type`. Used to surface `converted`/
  * `dropped` counters from the PATCH endpoint without changing the service's
- * signature. Rules mirror {@link convertStoredValue}; NULL always stays NULL.
+ * signature. Rules mirror {@link convertStoredValue}; NULL-строка удаляется
+ * миграцией и считается dropped.
  */
 export function classifyStoredValues(
   ndb: NetworkDb,
@@ -7882,7 +7883,7 @@ function canStoredValueConvert(
   value: PropertyValueValue,
   to: PropertyValueType,
 ): boolean {
-  if (value === null) return true; // NULL always stays NULL
+  if (value === null) return false; // NULL-строка удаляется миграцией (ошибка 396400ad)
   if (Array.isArray(value)) {
     return to === 'text' || to === 'url';
   }
