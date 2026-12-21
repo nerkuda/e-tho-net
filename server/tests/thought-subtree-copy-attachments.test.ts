@@ -358,5 +358,74 @@ describe(
         w.cleanup();
       }
     });
+
+    it('reuse внутри сети: существующая связь + FILE-вложение источника — хэш-reuse, created_attachment_ids пуст (f794aae9)', () => {
+      const rootDir = mkdtempSync(path.join(os.tmpdir(), 'etn-sub-link-reuse-'));
+      const ndb = makeFileDb(rootDir, 'net-reuse', rootDir);
+      try {
+        // Цель-дубль создана РАНЬШЕ источника: dedupe при reuse выберет её.
+        const targetRoot = createThought(ndb, { title: 'Корень reuse' }, ACTOR);
+        const targetChild = createThought(ndb, { title: 'Потомок reuse' }, ACTOR);
+        const targetLink = createLink(
+          ndb,
+          { source_id: targetRoot.id, target_id: targetChild.id },
+          ACTOR,
+        );
+        const sourceRoot = createThought(ndb, { title: 'Корень reuse' }, ACTOR);
+        const sourceChild = createThought(ndb, { title: 'Потомок reuse' }, ACTOR);
+        const sourceLink = createLink(
+          ndb,
+          { source_id: sourceRoot.id, target_id: sourceChild.id },
+          ACTOR,
+        );
+        const sourceAtt = createAttachmentFile(
+          ndb,
+          'link',
+          sourceLink.id,
+          {
+            title: 'Файл связи reuse',
+            mime_type: 'text/plain',
+            data_base64: Buffer.from('link reuse hash bytes').toString('base64'),
+          },
+          ACTOR,
+        );
+        const rawBefore = (
+          ndb.prepare('SELECT COUNT(*) AS n FROM attachments').get() as { n: number }
+        ).n;
+
+        const summary = ndb.transaction(() =>
+          copySubtree({
+            source_ndb: ndb,
+            target_ndb: ndb,
+            root_thought_ids: [sourceRoot.id],
+            max_depth: 1,
+            include: ['thought', 'links', 'attachments'],
+            duplicate_policy: 'reuse',
+            target_parent_thought_id: '',
+            actor_user_id: ACTOR,
+            fileCopier: null,
+          }),
+        );
+
+        assert.equal(summary.thoughts_reused, 2, 'обе мысли переиспользованы');
+        assert.equal(summary.links_created, 0, 'существующая связь переиспользована');
+        assert.equal(summary.link_id_map[`${sourceRoot.id}:${sourceChild.id}:`], targetLink.id);
+        // Владение добавлено существующей связи, строка та же (хэш-reuse).
+        const atts = listAttachments(ndb, 'link', targetLink.id);
+        assert.equal(atts.length, 1, 'вложение докопировано существующей связи');
+        assert.equal(atts[0]!.id, sourceAtt.id, 'строка вложения переиспользована по хэшу');
+        assert.equal(
+          (ndb.prepare('SELECT COUNT(*) AS n FROM attachments').get() as { n: number }).n,
+          rawBefore,
+          'новая строка вложения не создана',
+        );
+        // Ключевое место fillLinkAttachments: хэш-reuse не попадает в
+        // created_attachment_ids (иначе фасад пишет ложные attachment created).
+        assert.deepEqual(summary.created_attachment_ids, [], 'хэш-reuse не в created_attachment_ids');
+      } finally {
+        ndb.close();
+        rmSync(rootDir, { recursive: true, force: true });
+      }
+    });
   },
 );

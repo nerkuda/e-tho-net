@@ -1422,6 +1422,97 @@ describe(
       }
     });
 
+    it('копирование: copy_subtree reuse внутри сети — хэш-reuse FILE-вложения существующей связи не пишет attachment created и событие (f794aae9)', async () => {
+      const ctx = await buildMcpContext();
+      const seen: AnyRealtimeEvent[] = [];
+      const unsubscribe = ctx.pubsub.subscribe(ctx.networkId, (e) =>
+        seen.push(e as unknown as AnyRealtimeEvent),
+      );
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        // Цель-дубль создана РАНЬШЕ источника: dedupe при reuse выберет её.
+        const targetRoot = createThought(ndb, { title: 'Корень reuse связи' }, ctx.adminId);
+        const targetChild = createThought(ndb, { title: 'Потомок reuse связи' }, ctx.adminId);
+        const targetLink = createLink(
+          ndb,
+          { source_id: targetRoot.id, target_id: targetChild.id },
+          ctx.adminId,
+        );
+        const sourceRoot = createThought(ndb, { title: 'Корень reuse связи' }, ctx.adminId);
+        const sourceChild = createThought(ndb, { title: 'Потомок reuse связи' }, ctx.adminId);
+        const sourceLink = createLink(
+          ndb,
+          { source_id: sourceRoot.id, target_id: sourceChild.id },
+          ctx.adminId,
+        );
+        const add = await callOp(handle.client, 'attachments.add', {
+          network_id: ctx.networkId,
+          owner_type: 'link',
+          owner_id: sourceLink.id,
+          kind: 'file',
+          mime_type: 'text/plain',
+          data_base64: Buffer.from('fillLinkAttachments intra-network reuse f794aae9').toString('base64'),
+          title: 'Файл связи reuse',
+        });
+        assert.equal(add.isError, undefined, toolText(add));
+        const sourceAtt = toolJson<{ id: string }>(add);
+        const rowsBefore = allActivity(ctx).filter((r) => r.entity_type === 'attachment');
+        assert.deepEqual(
+          rowsBefore.filter((r) => r.entity_id === sourceAtt.id).map((r) => r.action),
+          ['created'],
+        );
+        assert.equal(
+          listAttachments(ndb, 'link', targetLink.id).length,
+          0,
+          'у связи-дубля вложений ещё нет',
+        );
+
+        seen.length = 0;
+        const copied = await callOp(handle.client, 'thoughts.copy_subtree', {
+          source_network_id: ctx.networkId,
+          target_network_id: ctx.networkId,
+          root_thought_ids: [sourceRoot.id],
+          max_depth: 1,
+          include: ['thought', 'links', 'attachments'],
+          duplicate_policy: 'reuse',
+        });
+        assert.equal(copied.isError, undefined, toolText(copied));
+        const data = toolJson<{
+          thoughts_created: number;
+          thoughts_reused: number;
+          links_created: number;
+          link_id_map: Record<string, string>;
+        }>(copied);
+        assert.equal(data.thoughts_created, 0);
+        assert.equal(data.thoughts_reused, 2);
+        assert.equal(data.links_created, 0, 'существующая связь переиспользована');
+        assert.equal(data.link_id_map[`${sourceRoot.id}:${sourceChild.id}:`], targetLink.id);
+
+        // Владение добавлено существующей связи той же строкой вложения (хэш-reuse).
+        const targetAtts = listAttachments(ndb, 'link', targetLink.id);
+        assert.equal(targetAtts.length, 1, 'вложение докопировано существующей связи');
+        assert.equal(targetAtts[0]!.id, sourceAtt.id, 'строка вложения переиспользована по хэшу');
+
+        // fillLinkAttachments не журналирует хэш-reuse: ни строки, ни события.
+        const rowsAfter = allActivity(ctx).filter((r) => r.entity_type === 'attachment');
+        assert.equal(rowsAfter.length, rowsBefore.length, 'ложная строка attachment created не пишется');
+        assert.deepEqual(
+          rowsAfter.filter((r) => r.entity_id === sourceAtt.id).map((r) => r.action),
+          ['created'],
+        );
+        assert.equal(
+          seen.filter((e) => e.type === 'attachment.created').length,
+          0,
+          'хэш-reuse в fillLinkAttachments не эмитит attachment.created',
+        );
+      } finally {
+        unsubscribe();
+        await handle.close();
+        await closeMcpContext(ctx);
+      }
+    });
+
     it('внетиповые отборы: etn.custom_views.write пишет activity мысли-владельца по строке на изменение (51a1f579)', async () => {
       const ctx = await buildMcpContext();
       try {
