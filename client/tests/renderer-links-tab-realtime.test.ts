@@ -34,14 +34,15 @@
  *     в одно чтение; свёрнутая группа ленива и читает свежее при раскрытии;
  *     скрытая вкладка копит dirty и читает на показе; ошибка фонового
  *     перечитывания сохраняет прежнее содержимое; запоздавший ответ первого
- *     чтения не затирает свежий; dispose снимает подписку.
+ *     чтения не затирает свежий; dispose снимает подписку (счётчик
+ *     `queryInvalidationListenerCount` возвращается к исходному).
  *
  * Гейт для мутаций: убрать подписку/вызов перечитывания в `links-tab.ts` или
  * перечитывать вкладку на любое событие слоя — кейсы 1–3 падают; убрать
  * коалесирование — падает кейс 4; пересобирать группу вместо перечитывания
  * тела — падает кейс 5; не перечитывать «Публикации» по `pub-assembly`,
- * ломать его содержимое при ошибке или не отбрасывать запоздавший ответ —
- * падает кейс 8.
+ * ломать его содержимое при ошибке, не отбрасывать запоздавший ответ или не
+ * снимать подписку на dispose — падает кейс 8.
  */
 
 import assert from 'node:assert/strict';
@@ -686,6 +687,8 @@ describe('вкладка «Упоминания» и realtime-свежесть (
     const live = await import('../src/renderer/lib/live/index.js');
     live.resetEventRouter();
     live.resetQueryRegistry();
+    const queryRegistry = await import('../src/renderer/lib/live/query-registry.js');
+    const listenersBeforeMount = queryRegistry.queryInvalidationListenerCount();
     const { mountEditor, editorInternals } = await import('../src/renderer/editor/editor.js');
     const { store } = await import('../src/renderer/state.js');
 
@@ -713,6 +716,10 @@ describe('вкладка «Упоминания» и realtime-свежесть (
     const host = new ShimElement('div');
     mountEditor(host as any);
     await waitFor(() => groupOf(host, 'links.publications') !== null && usageCalls >= 1);
+    assert.ok(
+      queryRegistry.queryInvalidationListenerCount() > listenersBeforeMount,
+      'монтаж редактора подписал вкладку на onQueryInvalidated',
+    );
     const pubGroup0 = groupOf(host, 'links.publications');
     assert.ok(pubGroup0 !== null, 'группа «Публикации» построена');
     const body0 = mentionsBodyOf(pubGroup0);
@@ -964,9 +971,14 @@ describe('вкладка «Упоминания» и realtime-свежесть (
       'запоздавший ответ отброшен',
     );
 
-    // 9) Снятие панели снимает подписку.
+    // 9) Снятие панели снимает подписку (в т.ч. из списка onQueryInvalidated).
     store.update({ editorTarget: null } as any);
     await waitFor(() => findAllByClass(host, 'links-tab').length === 0, 2500);
+    assert.equal(
+      queryRegistry.queryInvalidationListenerCount(),
+      listenersBeforeMount,
+      'dispose снял подписку onQueryInvalidated',
+    );
     const beforeDispose = usageCalls;
     emit('publication.exclusions.changed', {
       publication_id: 'p7',
