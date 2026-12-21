@@ -609,6 +609,58 @@ describe(
       }
     });
 
+    it('Q4: повторный импорт дубля заголовка в архиве идемпотентен — лишняя мысль не создаётся', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const anchor = createThought(ndb, { title: 'Якорь Q4 повтор дубля' }, USER);
+        const outerParent = createThought(ndb, { title: 'Внешний родитель повтора' }, USER);
+        const receiverTitle = 'Дубль заголовка архива';
+        const receiver = createThought(ndb, { title: receiverTitle }, USER);
+        createLink(
+          ndb,
+          { source_id: outerParent.id, target_id: receiver.id, type_id: null },
+          USER,
+        );
+        const firstId = randomUUID();
+        const secondId = randomUUID();
+        const manifest = minimalManifest({
+          thoughts: [
+            makeThought(firstId, '  дубль заголовка АРХИВА  '),
+            makeThought(secondId, receiverTitle),
+          ],
+        });
+        const countMatches = (): number =>
+          (
+            ndb
+              .prepare('SELECT COUNT(*) AS cnt FROM thoughts_v WHERE title_norm = ?')
+              .get(normalizeTitle(receiverTitle)) as { cnt: number }
+          ).cnt;
+
+        const first = apply(ndb, manifest, anchor.id);
+        assertWarningsShape(first.warnings);
+        assert.equal(first.thoughts_updated, 1);
+        assert.equal(first.thoughts_created, 1);
+        assert.equal(first.thoughtIdRemap.get(firstId), receiver.id, 'первая сопоставлена');
+        assert.equal(first.thoughtIdRemap.get(secondId), secondId, 'вторая — новая с UUID архива');
+        assert.ok(findWarning(first.warnings, 'duplicate_title_in_archive', secondId) !== undefined);
+        assert.equal(countMatches(), 2);
+
+        const second = apply(ndb, manifest, anchor.id);
+        assertWarningsShape(second.warnings);
+        assert.equal(second.thoughts_created, 0, 'повтор не создаёт лишнюю мысль');
+        assert.equal(second.thoughts_updated, 2);
+        assert.equal(second.thoughtIdRemap.get(firstId), receiver.id);
+        assert.equal(second.thoughtIdRemap.get(secondId), secondId);
+        assert.equal(countMatches(), 2, 'число мыслей с заголовком не выросло');
+        assert.equal(findWarning(second.warnings, 'title_match_ambiguous', firstId), undefined);
+        assert.equal(findWarning(second.warnings, 'duplicate_title_in_archive', secondId), undefined);
+        assert.equal(getThought(ndb, receiver.id)?.title, receiverTitle);
+        assert.equal(getThought(ndb, secondId)?.title, receiverTitle);
+      } finally {
+        ndb.close();
+      }
+    });
+
     it('Q14/Q6: неактивные и корзина участвуют; флаги приёмника сохраняются; новые — из архива', () => {
       const ndb = createInMemoryNetworkDb();
       try {

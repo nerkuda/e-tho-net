@@ -4800,17 +4800,13 @@ export function applyManifest(
       return parentId;
     };
 
-    const titleMatchIds = new Set<string>();
     const seenArchiveTitleNorms = new Set<string>();
     for (const t of manifest.thoughts) {
       const resolvedTypeId =
         t.type_id === null ? null : typeIdRemap.get(t.type_id) ?? t.type_id;
       const normTitle = normalizeTitle(t.title);
       const idConflict = existingById.has(t.id);
-      const titleConflict =
-        !idConflict &&
-        (existingByTitle.get(normTitle)?.length ?? 0) > 0 &&
-        !titleMatchIds.has(normTitle);
+      const titleConflict = !idConflict && (existingByTitle.get(normTitle)?.length ?? 0) > 0;
 
       // `skip` — конфликтующая мысль и её подграф не импортируются.
       if (policy === 'skip' && skippedIds.has(t.id)) {
@@ -4901,7 +4897,13 @@ export function applyManifest(
         seenArchiveTitleNorms.add(normTitle);
 
         // Q4, шаги 2–4: каскад по заголовку → синонимы → структурные родители.
-        const titleCandidates = existingByTitle.get(normTitle) ?? [];
+        // Мысли архива, уже существующие по id (в том числе созданные
+        // предыдущим прогоном), обрабатываются веткой idConflict и кандидатами
+        // слияния быть не должны — иначе повторный импорт дубля заголовка
+        // архива видит два «существующих» кандидата и создаёт лишнюю мысль.
+        const titleCandidates = (existingByTitle.get(normTitle) ?? []).filter(
+          (row) => !existingById.has(row.id),
+        );
         if (titleCandidates.length > 0) {
           let narrowed = titleCandidates;
           if (narrowed.length > 1) {
