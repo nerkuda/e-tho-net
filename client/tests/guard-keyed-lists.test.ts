@@ -247,7 +247,7 @@ describe('guard: инкрементальный рендер списков (695
       spec,
     );
     assert.deepEqual(same, { added: [], removed: [], moved: false, updated: [] });
-    assert.equal((host.children as unknown as ShimElement[])[0], a, 'identity узла «a»');
+    assert.ok((host.children as unknown as ShimElement[])[0] === a, 'identity узла «a»');
 
     const inserted = reconcileKeyed(
       host,
@@ -259,8 +259,8 @@ describe('guard: инкрементальный рендер списков (695
       spec,
     );
     assert.deepEqual(inserted.added, ['x']);
-    assert.equal((host.children as unknown as ShimElement[])[0], a);
-    assert.equal((host.children as unknown as ShimElement[])[2], b);
+    assert.ok((host.children as unknown as ShimElement[])[0] === a);
+    assert.ok((host.children as unknown as ShimElement[])[2] === b);
 
     const removed = reconcileKeyed(
       host,
@@ -281,7 +281,7 @@ describe('guard: инкрементальный рендер списков (695
       spec,
     );
     assert.equal(moved.moved, true);
-    assert.equal((host.children as unknown as ShimElement[])[0], b);
+    assert.ok((host.children as unknown as ShimElement[])[0] === b);
 
     const changed = reconcileKeyed(
       host,
@@ -423,7 +423,7 @@ describe('guard: инкрементальный рендер списков (695
  */
 const SELF_SOURCE_SKELETON_HASH = '3c1213441dabdd8e';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
-  { name: '(а) reconcileKeyed держит identity неизменённых узлов и меняет только нужное', hash: '1e9ff908721d539d' },
+  { name: '(а) reconcileKeyed держит identity неизменённых узлов и меняет только нужное', hash: 'cc87cc823171bdb0' },
   { name: '(б) полная пересборка списка — только из белого списка файлов', hash: '34cb97f900ddc994' },
   { name: '(б) сторож краснеет на файле вне белого списка', hash: '9aa77f8179ec6ae1' },
   { name: '(в) экраны «Дневник» и «Структуры» используют reconcileKeyed', hash: 'f67e0e879fb3a878' },

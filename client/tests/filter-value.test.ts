@@ -354,9 +354,8 @@ describe('ячейка значения: сборка виджета и прав
   it('«значение не требуется» — поле правого операнда не рисуется (п.9)', () => {
     const box = render(leaf({ kind: 'keywords' }, 'is_empty'), slot().api);
     assert.equal(box.dataset['editor'], 'none');
-    assert.equal(
-      one(box, mod.FILTER_VALUE_HINT_CLASS),
-      null,
+    assert.ok(
+      one(box, mod.FILTER_VALUE_HINT_CLASS) === null,
       'подписи «значение не требуется» в ячейке нет',
     );
     assert.equal(box.flatText(), '', 'ячейка значения пуста');
@@ -774,7 +773,10 @@ describe('ячейка значения: сборка виджета и прав
     assert.equal(options[0]?.value, 'exact', 'первый пункт списка периода — «Точная дата» (п.11в)');
     assert.equal(options[0]?.textContent, 'Точная дата');
     assert.ok(options.some((o) => o.value === '$weekStart'), 'опоры — под «Относительные даты»');
-    assert.equal(one(box, 'date-field'), null, 'в режиме опоры поля точной даты в строке нет (п.11г)');
+    assert.ok(
+      one(box, 'date-field') === null,
+      'в режиме опоры поля точной даты в строке нет (п.11г)',
+    );
     // Легаси-ввод остаётся читаемым и приводится к канону (селект находит опору).
     const legacy = render(leaf({ kind: 'created_at' }, 'gte', { kind: 'token', token: '$week.start' }), slot().api);
     assert.equal(legacy.findAll((n) => n.dataset['part'] === 'anchor')[0]?.value, '$weekStart');
@@ -790,7 +792,10 @@ describe('ячейка значения: сборка виджета и прав
     const field = one(box, 'date-field');
     assert.ok(field !== null, 'поле даты показано');
     assert.ok(one(field!, 'date-field-pick') !== null, 'кнопка календаря — существующий диалог');
-    assert.equal(one(field!, 'date-field-clear'), null, 'свой крестик поля убран: очистка одна (в рамке)');
+    assert.ok(
+      one(field!, 'date-field-clear') === null,
+      'свой крестик поля убран: очистка одна (в рамке)',
+    );
     assert.ok(
       one(box, mod.FILTER_VALUE_DATE_FRAME_CLASS)!.classList.contains(mod.FILTER_VALUE_DATE_FRAME_EXACT_CLASS),
       'рамка помечена режимом точной даты',
@@ -1140,8 +1145,8 @@ describe('ячейка значения: сборка виджета и прав
     assert.ok(input !== null, 'поле добавления значения');
     assert.equal(input?.placeholder, 'Добавить значение…');
     assert.ok(one(box, 'link-value-corner-btn') !== null, 'угловой крестик очистки');
-    assert.equal(one(box, 'ui-chip-list'), null, 'своего чип-листа у перечисления нет');
-    assert.equal(one(box, 'value-chips-input'), null, 'свободного чип-редактора нет');
+    assert.ok(one(box, 'ui-chip-list') === null, 'своего чип-листа у перечисления нет');
+    assert.ok(one(box, 'value-chips-input') === null, 'свободного чип-редактора нет');
     assert.equal(all(box, 'ui-choice-row').length, 0, 'чекбоксы — в выпадашке, не «простынёй»');
   });
 
@@ -1263,7 +1268,10 @@ describe('общий контрол «в иерархии»: три режима
       ['по структуре', 'по всем связям', 'по выбранным типам связей'],
       'подписи — из словаря локали, третий пункт — набор типов',
     );
-    assert.equal(one(control, mod.FILTER_VALUE_LINK_TYPES_CLASS), null, 'структурный режим поля набора не несёт');
+    assert.ok(
+      one(control, mod.FILTER_VALUE_LINK_TYPES_CLASS) === null,
+      'структурный режим поля набора не несёт',
+    );
 
     segments(control)[2]!.fire('click');
     assert.deepEqual(
@@ -1297,14 +1305,12 @@ describe('общий контрол «в иерархии»: три режима
       ['false', 'true', 'false'],
       'устаревшая запись равна обходу «по всем связям» (ADR 421dc47d, ревизия 2026-12-19)',
     );
-    assert.equal(
-      one(control, mod.FILTER_VALUE_LINK_TYPES_CLASS),
-      null,
+    assert.ok(
+      one(control, mod.FILTER_VALUE_LINK_TYPES_CLASS) === null,
       'поля набора у этого режима нет — пустой набор из старой записи не изобретаем',
     );
-    assert.equal(
-      one(control, mod.FILTER_VALUE_LINK_TYPES_DIAGNOSTIC_CLASS),
-      null,
+    assert.ok(
+      one(control, mod.FILTER_VALUE_LINK_TYPES_DIAGNOSTIC_CLASS) === null,
       'жёлтой диагностики пустого набора нет',
     );
     assert.equal(checkboxes(control).length, 0, 'флажков набора в этом режиме нет');
@@ -1398,7 +1404,7 @@ describe('общий контрол «в иерархии»: три режима
         slot().api,
         ctx({ touch: () => undefined }),
       );
-      assert.equal(one(box, mod.FILTER_VALUE_HIERARCHY_CLASS), null, `${kind}: режима обхода нет`);
+      assert.ok(one(box, mod.FILTER_VALUE_HIERARCHY_CLASS) === null, `${kind}: режима обхода нет`);
     }
   });
 });

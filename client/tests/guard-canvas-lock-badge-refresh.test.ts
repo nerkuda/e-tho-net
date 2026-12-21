@@ -223,9 +223,8 @@ describe('guard: реактивный значок захвата на холс�
 
     const cloud = host.querySelector('.cloud[data-id="' + FOCUS_ID + '"]');
     assert.ok(cloud !== null, 'фокусное облачко должно отрисоваться в холсте');
-    assert.equal(
-      cloud!.querySelector('.cloud-lock-badge'),
-      null,
+    assert.ok(
+      cloud!.querySelector('.cloud-lock-badge') === null,
       'до захвата значка на облачке быть не должно',
     );
 
@@ -238,9 +237,8 @@ describe('guard: реактивный значок захвата на холс�
     });
     await settle();
 
-    assert.notEqual(
-      cloud!.querySelector('.cloud-lock-badge'),
-      null,
+    assert.ok(
+      cloud!.querySelector('.cloud-lock-badge') !== null,
       'после захвата значок обязан появиться реактивно (без пересборки облачка)',
     );
     assert.equal(
@@ -253,9 +251,8 @@ describe('guard: реактивный значок захвата на холс�
     store.update({ lockCache: {}, lockCacheTick: 2 });
     await settle();
 
-    assert.equal(
-      cloud!.querySelector('.cloud-lock-badge'),
-      null,
+    assert.ok(
+      cloud!.querySelector('.cloud-lock-badge') === null,
       'после освобождения значок обязан исчезнуть реактивно',
     );
 
@@ -291,7 +288,7 @@ describe('guard: реактивный значок захвата на холс�
  */
 const SELF_SOURCE_SKELETON_HASH = 'fe4db417ed6afd62';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
-  { name: 'смена lockCacheTick добавляет и снимает .cloud-lock-badge без полной пересборки', hash: '6eefaa0205f024ee' },
+  { name: 'смена lockCacheTick добавляет и снимает .cloud-lock-badge без полной пересборки', hash: 'd2397192fc1b1175' },
   { name: 'свой захват помечает значок как own (мягкая подсветка)', hash: '3d60b4bae61575f3' },
 ];
 /* self-source-anchors:end */

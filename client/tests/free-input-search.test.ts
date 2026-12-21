@@ -505,7 +505,7 @@ describe('панель открыта, фокус вне поля (требов�
       assert.equal(dispatchKeyEvent(event), true, 'нажатие обработано — начат новый запрос');
       assert.equal(input.value, 'п', 'прежнее значение затёрто, в поле ровно один символ');
       assert.equal(host.classList.contains('hidden'), false, 'панель осталась открытой');
-      assert.equal((globalThis as any).document.activeElement, input, 'фокус перешёл в поле');
+      assert.ok((globalThis as any).document.activeElement === input, 'фокус перешёл в поле');
     } finally {
       teardown();
     }

@@ -285,7 +285,7 @@ describe('диалог иконки: текущая картинка ТИПА м
     const urlInput = findByTag(lastBox(), 'INPUT').find(
       (el) => (el as any).placeholder === 'URL изображения',
     );
-    assert.equal(urlInput, undefined, 'поля URL нет на активной вкладке «Вложения»');
+    assert.ok(urlInput === undefined, 'поля URL нет на активной вкладке «Вложения»');
   });
 
   it('применение без изменений сохраняет самодостаточное data:-превью (без вложения)', async () => {

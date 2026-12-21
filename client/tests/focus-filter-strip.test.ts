@@ -572,7 +572,7 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
       pair: { networkId: NETWORK_ID, tabId: null },
     });
     assert.equal(state.effectiveList.calls.length, 0, 'запрос в чужую сеть не ушёл');
-    assert.equal(harness.findViewButton('v-1'), null, 'кнопки чужой пары не нарисованы');
+    assert.ok(harness.findViewButton('v-1') === null, 'кнопки чужой пары не нарисованы');
     assert.ok(harness.findStrip()!.classList.contains('hidden'), 'полоса не раскрыта чужим рендером');
   });
 
@@ -592,7 +592,7 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
     store.update({ networkId: OTHER_NETWORK_ID });
     release();
     await pending;
-    assert.equal(harness.findViewButton('v-1'), null, 'ответ прежней пары не опубликован');
+    assert.ok(harness.findViewButton('v-1') === null, 'ответ прежней пары не опубликован');
   });
 
   it('runActiveViewIfNeeded устаревшей пары не шлёт views.run (ff5efa1a)', async () => {
@@ -681,7 +681,7 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
     assert.ok(plus !== null);
     assert.equal(plus!.disabled, false, 'кнопка «+» больше не заблокирована (0.14.1)');
     plus!.click();
-    assert.equal(lastMenu(), undefined, 'безтиповая — без меню, сразу редактор');
+    assert.ok(lastMenu() === undefined, 'безтиповая — без меню, сразу редактор');
     await settle();
     assert.equal(state.propertyRegistry.calls, 1, 'открылся редактор отбора');
   });
@@ -896,9 +896,8 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
     harness.findViewButton('t-1')!.dispatchContextMenu();
     const menu = lastMenu();
     assert.ok(menu !== undefined);
-    assert.equal(
-      findMenuItemByLabel(menu, 'Сделать отбор по умолчанию'),
-      undefined,
+    assert.ok(
+      findMenuItemByLabel(menu, 'Сделать отбор по умолчанию') === undefined,
       'эффективная false не должна давать пункт «Сделать»',
     );
     const item = findMenuItemByLabel(menu, 'Снять «по умолчанию»');
@@ -1291,7 +1290,7 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
     assert.ok(menu !== undefined);
     findMenuItemByLabel(menu, 'Перенести отбор в отборы типа')!.click();
     await settle();
-    assert.equal(lastDialog(), undefined, 'подтверждение не открывается');
+    assert.ok(lastDialog() === undefined, 'подтверждение не открывается');
     assert.equal(state.customMoveToType.calls.length, 0);
     assert.ok(
       noticesOnBody().some((text) => text.includes('Для изменения отбора переключитесь в Основу')),
@@ -2010,7 +2009,7 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
     store.update({ currentLayer: { id: '11111111-2222-3333-4444-555555555555', title: 'Черновик' } });
     const harness = await mountWith([]);
     harness.findPlusButton()!.click();
-    assert.equal(lastMenu(), undefined, 'меню не открывается до гейта');
+    assert.ok(lastMenu() === undefined, 'меню не открывается до гейта');
     assert.ok(
       noticesOnBody().some((text) => text.includes('Для добавления отборов переключитесь в Основу')),
       `ожидался тост про Основу; фактически: ${JSON.stringify(noticesOnBody())}`,
@@ -2065,7 +2064,7 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
     assert.ok(menu !== undefined);
     findMenuItemByLabel(menu, 'Удалить отбор')!.click();
     await settle();
-    assert.equal(lastDialog(), undefined, 'подтверждение не открывается');
+    assert.ok(lastDialog() === undefined, 'подтверждение не открывается');
     assert.ok(
       noticesOnBody().some((text) => text.includes('Для удаления отбора переключитесь в Основу')),
       `ожидался тост про Основу; фактически: ${JSON.stringify(noticesOnBody())}`,

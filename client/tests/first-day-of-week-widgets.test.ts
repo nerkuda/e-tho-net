@@ -180,7 +180,7 @@ describe('первый день недели: календарные видже�
 
     calendar.setFirstDayOfWeek(7);
 
-    assert.equal(root, sameRoot, 'календарь не пересоздаётся');
+    assert.ok(root === sameRoot, 'календарь не пересоздаётся');
     assert.deepEqual(labels(root), ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб']);
     assert.equal(all(root, 'cal-day')[0]?.title, '2026-09-27', 'сетка от воскресенья');
     assert.deepEqual(calendar.getMonth(), { year: 2026, month: 10 }, 'показанный месяц сохранён');
@@ -237,7 +237,7 @@ describe('первый день недели: календарные видже�
 
     const after = host.querySelector('.fe');
     assert.ok(after !== null, 'редактор на месте');
-    assert.notEqual(after, before, 'панель пересобрана подпиской на store');
+    assert.ok(after !== before, 'панель пересобрана подпиской на store');
     panelMod.unmountFilterPanel();
     stateMod.store.update({ network: null, networkId: null });
   });
@@ -318,7 +318,7 @@ describe('первый день недели: календарные видже�
     await flush();
     const after = host.querySelector('.fe');
     assert.ok(after !== null, 'редактор на месте после повторного открытия сети');
-    assert.notEqual(after, before, 'панель перечиталась после повторного открытия сети');
+    assert.ok(after !== before, 'панель перечиталась после повторного открытия сети');
 
     panelMod.unmountFilterPanel();
     assert.equal(

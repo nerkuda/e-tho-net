@@ -1969,7 +1969,7 @@ const UPDATER_CASES: ReadonlyArray<{ id: string; run: () => Promise<void> }> = [
       assert.equal(updateValueEditor(root, pubId), true, 'публикация: апдейтер зарегистрирован');
       await flushCorpus();
       assert.equal(clear.hidden, false, 'публикация: значение — «✕» видима');
-      assert.equal(corpusFind(root, 'entity-chip-input'), input, 'публикация: input тот же');
+      assert.ok(corpusFind(root, 'entity-chip-input') === input, 'публикация: input тот же');
       assert.equal(updateValueEditor(root, null), true, 'публикация: очистка');
       await flushCorpus();
       assert.equal(clear.hidden, true, 'публикация: пусто — «✕» скрыта');
@@ -1992,7 +1992,7 @@ const UPDATER_CASES: ReadonlyArray<{ id: string; run: () => Promise<void> }> = [
       assert.equal(clear.hidden, true, 'кросс-ссылка: пусто — «✕» скрыта');
       assert.equal(updateValueEditor(root, address), true, 'кросс-ссылка: апдейтер зарегистрирован');
       assert.equal(clear.hidden, false, 'кросс-ссылка: значение — «✕» видима');
-      assert.equal(corpusFind(root, 'cross-network-ref-add'), input, 'кросс-ссылка: input тот же');
+      assert.ok(corpusFind(root, 'cross-network-ref-add') === input, 'кросс-ссылка: input тот же');
       assert.equal(updateValueEditor(root, null), true, 'кросс-ссылка: очистка');
       assert.equal(clear.hidden, true, 'кросс-ссылка: пусто — «✕» скрыта');
     },
@@ -2012,7 +2012,7 @@ const UPDATER_CASES: ReadonlyArray<{ id: string; run: () => Promise<void> }> = [
       assert.equal(corpusFindAll(root, 'prop-ref-cloud').length, 1, 'чипы текста: один чип');
       assert.equal(updateValueEditor(root, 'one, two'), true, 'чипы текста: апдейтер зарегистрирован');
       assert.equal(corpusFindAll(root, 'prop-ref-cloud').length, 2, 'чипы текста: два чипа');
-      assert.equal(corpusFind(root, 'value-chips-input'), input, 'чипы текста: input тот же');
+      assert.ok(corpusFind(root, 'value-chips-input') === input, 'чипы текста: input тот же');
       assert.equal(updateValueEditor(root, null), true, 'чипы текста: очистка');
       assert.equal(corpusFindAll(root, 'prop-ref-cloud').length, 0, 'чипы текста: чипы убраны');
     },
@@ -2033,7 +2033,7 @@ const UPDATER_CASES: ReadonlyArray<{ id: string; run: () => Promise<void> }> = [
       assert.equal(clear.hidden, true, 'text options: пусто — «✕» скрыта');
       assert.equal(updateValueEditor(root, 'alpha'), true, 'text options: апдейтер зарегистрирован');
       assert.equal(clear.hidden, false, 'text options: значение — «✕» видима');
-      assert.equal(corpusFind(root, 'prop-editor'), input, 'text options: input тот же');
+      assert.ok(corpusFind(root, 'prop-editor') === input, 'text options: input тот же');
       assert.equal(updateValueEditor(root, ''), true, 'text options: очистка');
       assert.equal(clear.hidden, true, 'text options: пусто — «✕» скрыта');
     },
@@ -2054,7 +2054,7 @@ const UPDATER_CASES: ReadonlyArray<{ id: string; run: () => Promise<void> }> = [
       assert.equal(clear.hidden, true, 'url: пусто — «✕» скрыта');
       assert.equal(updateValueEditor(root, 'https://example.test'), true, 'url: апдейтер зарегистрирован');
       assert.equal(clear.hidden, false, 'url: значение — «✕» видима');
-      assert.equal(corpusFind(root, 'prop-editor'), input, 'url: input тот же');
+      assert.ok(corpusFind(root, 'prop-editor') === input, 'url: input тот же');
       assert.equal(updateValueEditor(root, ''), true, 'url: очистка');
       assert.equal(clear.hidden, true, 'url: пусто — «✕» скрыта');
     },
@@ -2075,7 +2075,7 @@ const UPDATER_CASES: ReadonlyArray<{ id: string; run: () => Promise<void> }> = [
       assert.equal(clear.hidden, true, 'text: пусто — «✕» скрыта');
       assert.equal(updateValueEditor(root, 'new-value'), true, 'text: апдейтер зарегистрирован');
       assert.equal(clear.hidden, false, 'text: значение — «✕» видима');
-      assert.equal(corpusFind(root, 'prop-editor'), input, 'text: input тот же');
+      assert.ok(corpusFind(root, 'prop-editor') === input, 'text: input тот же');
       assert.equal(updateValueEditor(root, ''), true, 'text: очистка');
       assert.equal(clear.hidden, true, 'text: пусто — «✕» скрыта');
     },
@@ -2096,7 +2096,7 @@ const UPDATER_CASES: ReadonlyArray<{ id: string; run: () => Promise<void> }> = [
       assert.equal(clear.hidden, true, 'number: пусто — «✕» скрыта');
       assert.equal(updateValueEditor(root, 42), true, 'number: апдейтер зарегистрирован');
       assert.equal(clear.hidden, false, 'number: значение — «✕» видима');
-      assert.equal(corpusFind(root, 'prop-editor'), input, 'number: input тот же');
+      assert.ok(corpusFind(root, 'prop-editor') === input, 'number: input тот же');
       assert.equal(updateValueEditor(root, null), true, 'number: очистка');
       assert.equal(clear.hidden, true, 'number: пусто — «✕» скрыта');
     },
@@ -2117,7 +2117,7 @@ const UPDATER_CASES: ReadonlyArray<{ id: string; run: () => Promise<void> }> = [
       assert.equal(clear.hidden, true, 'date: пусто — «✕» скрыта');
       assert.equal(updateValueEditor(root, '2026-12-19'), true, 'date: апдейтер зарегистрирован');
       assert.equal(clear.hidden, false, 'date: значение — «✕» видима');
-      assert.equal(corpusFind(root, 'prop-editor'), input, 'date: input тот же');
+      assert.ok(corpusFind(root, 'prop-editor') === input, 'date: input тот же');
       assert.equal(updateValueEditor(root, null), true, 'date: очистка');
       assert.equal(clear.hidden, true, 'date: пусто — «✕» скрыта');
     },
@@ -2185,7 +2185,7 @@ const UPDATER_CASES: ReadonlyArray<{ id: string; run: () => Promise<void> }> = [
       );
       assert.equal(corpusFindAll(root, 'prop-ref-cloud').length, 1, 'link: чип добавлен');
       assert.equal(clear.hidden, false, 'link: значение — «✕» видима');
-      assert.equal(corpusFind(root, 'link-value-add'), input, 'link: input тот же');
+      assert.ok(corpusFind(root, 'link-value-add') === input, 'link: input тот же');
       assert.equal(updateValueEditor(root, []), true, 'link: очистка');
       assert.equal(corpusFindAll(root, 'prop-ref-cloud').length, 0, 'link: чипы убраны');
       assert.equal(clear.hidden, true, 'link: пусто — «✕» скрыта');
@@ -2458,7 +2458,7 @@ describe('сторож: обновление редактора на месте 
  * `npm run guard:anchors:check -- client`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '9f2aaeab89e63396';
+const SELF_SOURCE_SKELETON_HASH = '0461ae24dda0f03c';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },

@@ -85,7 +85,7 @@ describe('вкладка «Иконки мыслей»: растяжение и 
     const tab = thoughtIconSourceTab({ types: [typeWithIcon(null)], onPick: () => undefined });
     const root = tab.build(ctx()) as unknown as ShimElement;
     assert.ok(root.classList.contains('icon-type-grid'), 'корень — сама сетка');
-    assert.equal(root.querySelector('.icon-type-panel'), null, 'обёртки нет');
+    assert.ok(root.querySelector('.icon-type-panel') === null, 'обёртки нет');
   });
 
   it('клик по ячейке типа передаёт цвет символа типа', () => {

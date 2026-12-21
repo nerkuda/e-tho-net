@@ -485,9 +485,8 @@ describe('дерево условий: группы, тона, связатор�
     const rows = exact(root, 'ft-row');
     assert.equal(rows.length, hiddenKinds.length + 1);
     for (let i = 0; i < hiddenKinds.length; i += 1) {
-      assert.equal(
-        exactOne(rows[i]!, 'ft-row__op'),
-        null,
+      assert.ok(
+        exactOne(rows[i]!, 'ft-row__op') === null,
         `у «${hiddenKinds[i]}» ячейки оператора нет`,
       );
     }
@@ -1565,7 +1564,7 @@ describe('дерево условий: «Есть комментарий» — �
     const item = body
       .findAll((node: ShimElement) => node.classList.contains('ft-choice__item'))
       .find((node: ShimElement) => node.dataset['key'] === key);
-    assert.notEqual(item, undefined, `в списке «Что» есть строка ${key}`);
+    assert.ok(item !== undefined, `в списке «Что» есть строка ${key}`);
     return item!;
   }
 
@@ -1729,8 +1728,8 @@ describe('дерево условий: правка значения не пер
 
     assert.equal(calls.valueEdit, 1, 'правка значения ушла отдельным путём (без пересборки)');
     assert.equal(calls.touch, 0, 'полной перерисовки (общий touch) НЕ было');
-    assert.equal(exactOne(root, 'ft-row__value'), valueBox, 'ячейка значения — тот же узел DOM');
-    assert.equal(currentWidget(), widget, 'виджет значения не пересобирался');
+    assert.ok(exactOne(root, 'ft-row__value') === valueBox, 'ячейка значения — тот же узел DOM');
+    assert.ok(currentWidget() === widget, 'виджет значения не пересобирался');
     assert.ok(root.contains(input), 'поле ввода осталось в дереве');
     assert.equal(input.focused, true, 'поле не потеряло фокус');
     assert.deepEqual(
@@ -1751,13 +1750,13 @@ describe('дерево условий: правка значения не пер
     assert.equal(calls.valueEdit, 1, 'правка значения — отдельным путём');
     assert.equal(calls.touch, 0, 'перерисовки не было');
     assert.equal(exact(row, 'ft-issue').length, 1, 'значение снято — строка подписана БЕЗ перерисовки');
-    assert.equal(currentInput(), input, 'поле ввода то же (виджет не пересобран)');
+    assert.ok(currentInput() === input, 'поле ввода то же (виджет не пересобран)');
     assert.equal(input.focused, true, 'поле ввода не потеряло фокус');
     assert.equal(state.tree.children[0].value.kind, 'none', 'модель отражает пустое значение');
 
     api().setValue({ kind: 'scalar', value: 'снова' });
     assert.equal(exact(row, 'ft-issue').length, 0, 'значение вернулось — подпись снята точечно');
-    assert.equal(currentInput(), input, 'поле ввода то же и после снятия подписи');
+    assert.ok(currentInput() === input, 'поле ввода то же и после снятия подписи');
     assert.ok(root.contains(row), 'строка не пересобрана при снятии подписи');
   });
 
@@ -1767,7 +1766,7 @@ describe('дерево условий: правка значения не пер
     const row = exactOne(root, 'ft-row')!;
     // Одна правка значения до структурной — затем строка обязана пересобраться.
     api().setValue({ kind: 'scalar', value: 'набрано' });
-    assert.equal(valueBox, exactOne(root, 'ft-row__value'), 'после правки значения DOM тот же');
+    assert.ok(valueBox === exactOne(root, 'ft-row__value'), 'после правки значения DOM тот же');
 
     exactOne(ownActions(exact(root, 'ft-group')[0]!), 'ft-add-condition')!.emit('click');
 
@@ -1775,7 +1774,7 @@ describe('дерево условий: правка значения не пер
     assert.equal(calls.valueEdit, 1, 'структурная правка — не правка значения');
     assert.equal(state.tree.children.length, 2, 'условие дописано в модель');
     assert.equal(exact(root, 'ft-row').length, 2, 'дерево перерисовано из модели');
-    assert.notEqual(exactOne(root, 'ft-row__value'), valueBox, 'ячейка значения пересобрана');
+    assert.ok(exactOne(root, 'ft-row__value') !== valueBox, 'ячейка значения пересобрана');
     assert.equal(root.contains(row), false, 'старая строка заменена пересобранным деревом');
   });
 });
@@ -1929,9 +1928,9 @@ describe('дерево условий: refreshDiagnostics без пересбо�
     setIssues([issue()]);
     handle.refreshDiagnostics();
 
-    assert.equal(exact(root, 'ft-row')[0], row0, 'строка — тот же узел DOM');
-    assert.equal(exact(root, 'ft-row')[1], row1, 'соседняя строка тоже не пересобрана');
-    assert.equal(inputs[0], input, 'поле ввода — тот же узел');
+    assert.ok(exact(root, 'ft-row')[0] === row0, 'строка — тот же узел DOM');
+    assert.ok(exact(root, 'ft-row')[1] === row1, 'соседняя строка тоже не пересобрана');
+    assert.ok(inputs[0] === input, 'поле ввода — тот же узел');
     assert.equal(input.focused, true, 'фокус остался в поле ввода');
     assert.equal(row0.dataset['severity'], 'warning');
     assert.ok(row0.classList.contains('ft-node--warning'));
@@ -1941,14 +1940,14 @@ describe('дерево условий: refreshDiagnostics без пересбо�
     // Тот же набор (новый массив объектов с теми же полями) — перерисовки нет.
     setIssues([issue()]);
     handle.refreshDiagnostics();
-    assert.equal(exactOne(row0, 'ft-issue'), line, 'неизменная запись не пересобирается');
+    assert.ok(exactOne(row0, 'ft-issue') === line, 'неизменная запись не пересобирается');
     assert.equal(input.focused, true, 'фокус не тронут повторным обновлением');
 
     // Запись изменилась — та же строка, новая подпись, поле и фокус на месте.
     setIssues([issue({ severity: 'error', code: 'entity_deleted', message: 'Свойство удалено.' })]);
     handle.refreshDiagnostics();
-    assert.equal(exact(root, 'ft-row')[0], row0, 'строка не заменена');
-    assert.equal(inputs[0], input, 'поле ввода не заменено');
+    assert.ok(exact(root, 'ft-row')[0] === row0, 'строка не заменена');
+    assert.ok(inputs[0] === input, 'поле ввода не заменено');
     assert.equal(input.focused, true, 'фокус сохранён');
     assert.equal(row0.dataset['severity'], 'error', 'класс строки обновлён');
     assert.match(exactOne(row0, 'ft-issue')!.flatText(), /удалено/);
@@ -2011,7 +2010,7 @@ describe('дерево условий: refreshDiagnostics без пересбо�
     setIssues([]);
     handle.refreshDiagnostics();
 
-    assert.equal(exact(root, 'ft-row')[0], row0, 'строка не заменена');
+    assert.ok(exact(root, 'ft-row')[0] === row0, 'строка не заменена');
     assert.equal(row0.tabIndex, 0, 'Tab-стоп строки восстановлен');
     assert.equal(row0.hasAttribute('tabindex'), false, 'явный tabindex не заведён');
     assert.equal(input.focused, true, 'восстановление стопа не перетянуло фокус');
@@ -2054,7 +2053,7 @@ describe('дерево условий: refreshDiagnostics без пересбо�
     // Снимаем запись группы: её строка уходит, строка ВНУТРИ остаётся.
     issues = [issue({ path: 'filter.children[0].children[0].entity', message: 'Свойство отвязано.' })];
     handle.refreshDiagnostics();
-    assert.equal(ownIssue(nested), null, 'запись группы снята');
+    assert.ok(ownIssue(nested) === null, 'запись группы снята');
     assert.equal(exact(innerRow, 'ft-issue').length, 1, 'чужая строка диагностики не задета');
     assert.equal(nested.dataset['severity'], undefined, 'подсветка группы снята');
     assert.equal(innerRow.dataset['severity'], 'warning', 'подсветка строки осталась');
