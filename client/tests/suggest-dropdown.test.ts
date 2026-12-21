@@ -238,11 +238,11 @@ describe('suggest-dropdown: история последних значений (
     const filled = wire(source());
     filled.input.value = 'СПб';
     await openBy(() => filled.input.emit('focus'));
-    assert.equal(openList(filled.body), undefined, 'заполненное поле — без истории');
+    assert.ok(openList(filled.body) === undefined, 'заполненное поле — без истории');
 
     const empty = wire(historySuggestSource({ load: () => [] }));
     await openBy(() => empty.input.emit('focus'));
-    assert.equal(openList(empty.body), undefined, 'пустая история — без списка');
+    assert.ok(openList(empty.body) === undefined, 'пустая история — без списка');
   });
 
   it('ввод закрывает список, очистка до пустой строки открывает его снова', async () => {
@@ -252,7 +252,7 @@ describe('suggest-dropdown: история последних значений (
 
     w.input.value = 'Мос';
     w.input.emit('input');
-    assert.equal(openList(w.body), undefined, 'ввод закрывает историю');
+    assert.ok(openList(w.body) === undefined, 'ввод закрывает историю');
 
     w.input.value = '';
     await openBy(() => w.input.emit('input'));
@@ -278,7 +278,7 @@ describe('suggest-dropdown: история последних значений (
     w.input.emit('keydown', enter);
     assert.ok(enter.defaultPrevented, 'Enter потребляется открытым списком');
     assert.deepEqual(w.picked, [entries[0]]);
-    assert.equal(openList(w.body), undefined, 'список закрыт после выбора');
+    assert.ok(openList(w.body) === undefined, 'список закрыт после выбора');
   });
 
   it('Enter без выделения выбирает первую строку', async () => {
@@ -286,7 +286,7 @@ describe('suggest-dropdown: история последних значений (
     await openBy(() => w.input.emit('focus'));
     w.input.emit('keydown', key('Enter'));
     assert.deepEqual(w.picked, [entries[0]]);
-    assert.equal(openList(w.body), undefined);
+    assert.ok(openList(w.body) === undefined);
   });
 
   it('Esc: закрывает список через реестр слоёв диспетчера, ничего не выбирает', async () => {
@@ -296,7 +296,7 @@ describe('suggest-dropdown: история последних значений (
     const esc = pressEsc(w);
     assert.ok(esc.defaultPrevented, 'нажатие разрешено диспетчером — слой принял Esc');
     assert.ok(esc.immediateStopped, 'событие погашено до редактора/диалога под списком');
-    assert.equal(openList(w.body), undefined, 'список закрылся');
+    assert.ok(openList(w.body) === undefined, 'список закрылся');
     assert.deepEqual(w.picked, [], 'выбора не было');
     assert.equal(w.input.value, '', 'поле не тронуто');
 
@@ -323,28 +323,28 @@ describe('suggest-dropdown: история последних значений (
     const tab = key('Tab');
     w.input.emit('keydown', tab);
     assert.equal(tab.defaultPrevented, false, 'Tab не проглочен');
-    assert.equal(openList(w.body), undefined, 'Tab закрыл список');
+    assert.ok(openList(w.body) === undefined, 'Tab закрыл список');
 
     const shiftTab = key('Tab', { shiftKey: true });
     await openBy(() => w.input.emit('focus'));
     assert.equal(rowLabels(w.body).length, 3, 'список открыт заново');
     w.input.emit('keydown', shiftTab);
     assert.equal(shiftTab.defaultPrevented, false, 'Shift+Tab не проглочен');
-    assert.equal(openList(w.body), undefined, 'Shift+Tab закрыл список');
+    assert.ok(openList(w.body) === undefined, 'Shift+Tab закрыл список');
   });
 
   it('потеря фокуса: blur и клик мимо закрывают список без выбора', async () => {
     const w = wire(source());
     await openBy(() => w.input.emit('focus'));
     w.input.emit('blur');
-    assert.equal(openList(w.body), undefined, 'blur закрывает список');
+    assert.ok(openList(w.body) === undefined, 'blur закрывает список');
 
     await openBy(() => w.input.emit('focus'));
     assert.equal(rowLabels(w.body).length, 3, 'фокус открывает список снова');
 
     const outside = new ShimElement('button');
     w.win.dispatchCapture('mousedown', mousedown(outside));
-    assert.equal(openList(w.body), undefined, 'клик мимо закрывает список');
+    assert.ok(openList(w.body) === undefined, 'клик мимо закрывает список');
     assert.deepEqual(w.picked, []);
 
     // Клик обратно в поле список не закрывает.
@@ -363,7 +363,7 @@ describe('suggest-dropdown: история последних значений (
     assert.ok(down.defaultPrevented, 'mousedown предотвращён — нет blur-коммита');
     rows[1]?.click();
     assert.deepEqual(w.picked, [entries[1]]);
-    assert.equal(openList(w.body), undefined, 'список закрыт после выбора');
+    assert.ok(openList(w.body) === undefined, 'список закрыт после выбора');
   });
 
   it('handle.open() принудительно открывает историю и на заполненном поле', async () => {
@@ -371,7 +371,7 @@ describe('suggest-dropdown: история последних значений (
     w.input.value = 'уже введено';
     w.input.emit('focus');
     await flush();
-    assert.equal(openList(w.body), undefined, 'автоматически история не открывается');
+    assert.ok(openList(w.body) === undefined, 'автоматически история не открывается');
 
     await openBy(() => w.handle.open());
     assert.deepEqual(rowLabels(w.body), ['Москва', 'СПб', 'Казань'], 'все источники, игнорируя when');
@@ -388,14 +388,14 @@ describe('suggest-dropdown: история последних значений (
     typed.input.emit('input');
     resolveLoad(entries);
     await flush();
-    assert.equal(openList(typed.body), undefined, 'ввод выиграл гонку — списка нет');
+    assert.ok(openList(typed.body) === undefined, 'ввод выиграл гонку — списка нет');
 
     const blurred = wire(historySuggestSource({ load: () => gate }));
     blurred.input.emit('focus');
     blurred.input.emit('blur');
     resolveLoad(entries);
     await flush();
-    assert.equal(openList(blurred.body), undefined, 'blur выиграл гонку — списка нет');
+    assert.ok(openList(blurred.body) === undefined, 'blur выиграл гонку — списка нет');
   });
 });
 
@@ -430,7 +430,7 @@ describe('suggest-dropdown: результаты живого поиска (when
   it('пустое поле списка не открывает; после первого символа — открывает', async () => {
     const w = wire(source());
     await openBy(() => w.input.emit('focus'));
-    assert.equal(openList(w.body), undefined, 'без введённого символа поиска нет');
+    assert.ok(openList(w.body) === undefined, 'без введённого символа поиска нет');
 
     queries.length = 0;
     await openBy(() => {
@@ -456,7 +456,7 @@ describe('suggest-dropdown: результаты живого поиска (when
     });
     assert.deepEqual(queries, ['мос'], 'новый запрос — новый фрагмент');
     assert.deepEqual(rowLabels(w.body), ['Москва']);
-    assert.equal(openList(w.body), list, 'список перерисован на месте');
+    assert.ok(openList(w.body) === list, 'список перерисован на месте');
   });
 
   it('клавиатура: Enter выбирает выделенное; без выделения — первое', async () => {
@@ -469,7 +469,7 @@ describe('suggest-dropdown: результаты живого поиска (when
     w.input.emit('keydown', enter);
     assert.ok(enter.defaultPrevented);
     assert.deepEqual(w.picked, [catalogue[1]]);
-    assert.equal(openList(w.body), undefined);
+    assert.ok(openList(w.body) === undefined);
 
     // Открыть заново: выделения нет, Enter берёт первую строку.
     w.input.emit('focus');
@@ -485,17 +485,17 @@ describe('suggest-dropdown: результаты живого поиска (when
 
     const esc = pressEsc(w);
     assert.ok(esc.defaultPrevented, 'Esc разрешён диспетчером — список закрыт');
-    assert.equal(openList(w.body), undefined);
+    assert.ok(openList(w.body) === undefined);
     assert.deepEqual(w.picked, []);
 
     await openBy(() => w.input.emit('input'));
     w.input.emit('blur');
-    assert.equal(openList(w.body), undefined, 'blur закрывает список');
+    assert.ok(openList(w.body) === undefined, 'blur закрывает список');
 
     // После blur поле нужно снова сфокусировать — как в настоящем браузере.
     await openBy(() => w.input.emit('focus'));
     w.win.dispatchCapture('mousedown', mousedown(new ShimElement('div')));
-    assert.equal(openList(w.body), undefined, 'клик мимо закрывает список');
+    assert.ok(openList(w.body) === undefined, 'клик мимо закрывает список');
 
     await openBy(() => w.input.emit('input'));
     const rows = itemRows(w.body);
@@ -504,7 +504,7 @@ describe('suggest-dropdown: результаты живого поиска (when
     assert.ok(down.defaultPrevented);
     rows[1]?.click();
     assert.deepEqual(w.picked, [catalogue[1]]);
-    assert.equal(openList(w.body), undefined, 'список закрыт после выбора');
+    assert.ok(openList(w.body) === undefined, 'список закрыт после выбора');
   });
 });
 
@@ -550,7 +550,7 @@ describe('suggest-dropdown: закрытый список config.options', () =>
     assert.ok(down.defaultPrevented);
     w.input.emit('keydown', key('Enter'));
     assert.deepEqual(w.picked, [{ value: 'Москва', label: 'Москва' }]);
-    assert.equal(openList(w.body), undefined);
+    assert.ok(openList(w.body) === undefined);
   });
 
   it('Esc, blur, клик мимо и клик по строке — общий контракт', async () => {
@@ -560,21 +560,21 @@ describe('suggest-dropdown: закрытый список config.options', () =>
 
     const esc = pressEsc(w);
     assert.ok(esc.defaultPrevented, 'Esc разрешён диспетчером — список закрыт');
-    assert.equal(openList(w.body), undefined);
+    assert.ok(openList(w.body) === undefined);
 
     await openBy(() => w.handle.open());
     w.input.emit('blur');
-    assert.equal(openList(w.body), undefined, 'blur закрывает список');
+    assert.ok(openList(w.body) === undefined, 'blur закрывает список');
 
     await openBy(() => w.handle.open());
     w.win.dispatchCapture('mousedown', mousedown(new ShimElement('div')));
-    assert.equal(openList(w.body), undefined, 'клик мимо закрывает список');
+    assert.ok(openList(w.body) === undefined, 'клик мимо закрывает список');
 
     await openBy(() => w.handle.open());
     const rows = itemRows(w.body);
     rows[2]?.click();
     assert.deepEqual(w.picked, [{ value: 'Тверь', label: 'Тверь' }]);
-    assert.equal(openList(w.body), undefined, 'список закрыт после выбора');
+    assert.ok(openList(w.body) === undefined, 'список закрыт после выбора');
   });
 
   // Карточка ошибки 4a96d07a: у свойства со списком вариантов выпадашка
@@ -696,13 +696,13 @@ describe('suggest-dropdown: общие контракты', () => {
     assert.equal(w.win.captureCount('mousedown'), 1);
 
     w.handle.dispose();
-    assert.equal(openList(w.body), undefined, 'список закрыт');
+    assert.ok(openList(w.body) === undefined, 'список закрыт');
     assert.equal(suggestContextCount(), 0, 'контекст клавиатуры снят');
     assert.equal(w.win.captureCount('mousedown'), 0, 'capture-слушатель клика снят');
     assert.deepEqual(keymap.keymapInternals.overlayIds(), [], 'слой Escape снят');
 
     await openBy(() => w.input.emit('focus'));
-    assert.equal(openList(w.body), undefined, 'после dispose выпадашка молчит');
+    assert.ok(openList(w.body) === undefined, 'после dispose выпадашка молчит');
   });
 
   it('поле выпало из документа — слои и слушатели снимаются сами', async () => {
@@ -783,7 +783,7 @@ describe('suggest-dropdown: строка-мысль — облачко обще�
     });
     itemRows(w.body)[0]?.click();
     assert.deepEqual(w.picked, [rich]);
-    assert.equal(openList(w.body), undefined);
+    assert.ok(openList(w.body) === undefined);
   });
 
   it('секции строк дают заголовки групп', async () => {
@@ -880,7 +880,7 @@ describe('suggest-dropdown: строка-мысль — облачко обще�
     input.emit('keydown', enter);
     assert.ok(!enter.defaultPrevented, 'свободный Enter не потреблён');
     assert.deepEqual(picked, [], 'выбора нет');
-    assert.notEqual(openList(body), undefined, 'список остался открыт');
+    assert.ok(openList(body) !== undefined, 'список остался открыт');
 
     input.emit('keydown', key('ArrowDown'));
     input.emit('keydown', key('Enter'));

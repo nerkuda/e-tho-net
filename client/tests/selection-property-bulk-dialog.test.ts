@@ -499,7 +499,7 @@ describe('диалог значений свойств выделения: та�
     assert.ok(hintsOf(flag).includes('разные значения'), 'bool: подпись «разные значения» в ячейке');
     const flagEditor = editorBoxOf(flag);
     assert.ok(findTag(flagEditor, 'select') !== null, 'bool — трёхзначный селект');
-    assert.equal(findTag(flagEditor, 'input'), null, 'текстового поля с placeholder у bool нет');
+    assert.ok(findTag(flagEditor, 'input') === null, 'текстового поля с placeholder у bool нет');
   });
 
   it('без галочки поле приглушено и не редактируется, «Применить» недоступна', async () => {
@@ -519,7 +519,7 @@ describe('диалог значений свойств выделения: та�
     prepare();
     for (const thought of THOUGHTS) server.values.set(thought.id, []);
     const body = await open(['t-a', 't-b', 't-c']);
-    assert.equal(findByClass(body, 'prop-bulk-table'), null, 'таблицы нет');
+    assert.ok(findByClass(body, 'prop-bulk-table') === null, 'таблицы нет');
     const hint = body.flatText();
     assert.ok(hint.includes('У выделенных нет значений свойств — добавьте (+)'), 'подсказка');
     assert.ok(hasFooterButton('Закрыть'), 'диалог открыт');
@@ -539,7 +539,7 @@ describe('диалог значений свойств выделения: та�
     server.values = new Map();
     const body = await open(many.map((thought) => thought.id));
     assert.ok(body.flatText().includes('Обработаны первые 100 из 150'), 'усечение видно');
-    assert.equal(findByClass(body, 'prop-bulk-table'), null, 'у новых мыслей значений нет');
+    assert.ok(findByClass(body, 'prop-bulk-table') === null, 'у новых мыслей значений нет');
   });
 });
 
@@ -769,7 +769,7 @@ describe('диалог значений свойств выделения: пр�
     // Пустая таблица: у выделенных нет значений свойств.
     for (const thought of THOUGHTS) server.values.set(thought.id, []);
     const body = await open(['t-a', 't-b', 't-c']);
-    assert.equal(findByClass(body, 'prop-bulk-table'), null, 'до добавления таблицы нет');
+    assert.ok(findByClass(body, 'prop-bulk-table') === null, 'до добавления таблицы нет');
 
     await addProperty('Приоритет');
     const row = rowByKey(currentBody(), 'p-priority');
@@ -890,7 +890,7 @@ describe('диалог значений свойств выделения: пи�
     prepare();
     for (const thought of THOUGHTS) server.values.set(thought.id, []);
     const emptyBody = await open(['t-a', 't-b', 't-c']);
-    assert.equal(findByClass(emptyBody, 'prop-bulk-table'), null, 'до добавления таблицы нет');
+    assert.ok(findByClass(emptyBody, 'prop-bulk-table') === null, 'до добавления таблицы нет');
     assert.ok(emptyBody.flatText().includes('добавьте (+)'), 'подсказка пустого набора');
     await addProperty('Приоритет');
 

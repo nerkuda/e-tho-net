@@ -777,9 +777,8 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     );
 
     for (const excluded of EXCLUDED_ACTIONS) {
-      assert.equal(
-        listOf(backdrop).querySelector(`[data-key="action:${excluded.id}"]`),
-        null,
+      assert.ok(
+        listOf(backdrop).querySelector(`[data-key="action:${excluded.id}"]`) === null,
         `<${excluded.id}> не переназначается и в диалог не выводится`,
       );
     }
@@ -805,9 +804,8 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     openShortcutEditor();
     const backdrop = editorBackdrop();
     assert.equal(rowsOf(backdrop).length, 56, 'число строк не изменилось');
-    assert.equal(
-      listOf(backdrop).querySelector('[data-key="action:probe.chordless"]'),
-      null,
+    assert.ok(
+      listOf(backdrop).querySelector('[data-key="action:probe.chordless"]') === null,
       'строки действия без сочетания в редакторе нет',
     );
   });
@@ -846,9 +844,8 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
       false,
       '«также» не приклеено к основной комбинации',
     );
-    assert.equal(
-      zoomIn.children[1],
-      zoomIn.querySelector('[data-also]'),
+    assert.ok(
+      zoomIn.children[1] === zoomIn.querySelector('[data-also]'),
       '«также» — вторая строка контейнера',
     );
 
@@ -1273,7 +1270,7 @@ describe('shortcut-editor: сброс только в черновике (7e3e6b
     const updated = rowOf(backdrop, 'comment.bold');
     assert.equal(textOf('[data-chords]', updated), 'Ctrl+B', 'вернулась основная к умолчанию');
     assert.equal(updated.dataset['custom'], 'false', 'строка снова в умолчании');
-    assert.equal(activeElement(), searchOf(backdrop), 'после сброса фокус в поле поиска');
+    assert.ok(activeElement() === searchOf(backdrop), 'после сброса фокус в поле поиска');
     assert.deepEqual(
       keymap.getKeymapOverrides(),
       { 'comment.bold': 'Ctrl+Shift+B' },
@@ -1375,9 +1372,8 @@ describe('shortcut-editor: клавиатура и фокус (54334971, реш�
 
     pressInSearch(input, 'Enter');
     assert.equal(header.getAttribute('aria-expanded'), 'false', 'Enter свернул группу');
-    assert.equal(
-      rowOfSafe(backdrop, 'panel.jump.editor'),
-      null,
+    assert.ok(
+      rowOfSafe(backdrop, 'panel.jump.editor') === null,
       'строки свёрнутой группы ушли из списка',
     );
     assert.equal(
@@ -1418,14 +1414,14 @@ describe('shortcut-editor: клавиатура и фокус (54334971, реш�
     );
     // Нажатая кнопка стала disabled; фокус не должен упасть в BODY (замечание
     // приёмки 2026-11-28): иначе следующая ↓ не двигает текущую строку.
-    assert.equal(activeElement(), input, 'после «Свернуть все» фокус в поле поиска');
+    assert.ok(activeElement() === input, 'после «Свернуть все» фокус в поле поиска');
     pressInSearch(input, 'ArrowDown');
     assert.equal(
       input.getAttribute('aria-activedescendant'),
       navEntriesOf(backdrop)[1]!.id,
       '↓ двигает текущую по заголовкам свёрнутых групп',
     );
-    assert.equal(activeElement(), input, 'фокус остался в поле поиска');
+    assert.ok(activeElement() === input, 'фокус остался в поле поиска');
 
     expandAll.click();
     assert.equal(
@@ -1434,7 +1430,7 @@ describe('shortcut-editor: клавиатура и фокус (54334971, реш�
       'все группы развёрнуты',
     );
     assert.equal(rowsOf(backdrop).length, 56, 'строки вернулись');
-    assert.equal(activeElement(), input, 'после «Развернуть все» фокус в поле поиска');
+    assert.ok(activeElement() === input, 'после «Развернуть все» фокус в поле поиска');
 
     typeQuery(input, t('comment.cmd.bold'));
     assert.equal(collapseAll.disabled, true, 'при поиске «Свернуть все» недоступна');
@@ -1458,12 +1454,12 @@ describe('shortcut-editor: клавиатура и фокус (54334971, реш�
     const row = rowOf(backdrop, 'comment.h1');
     const title = row.querySelector('[data-title]') as ShimElement;
     title.focus();
-    assert.notEqual(activeElement(), input, 'до клика фокус вне поля');
+    assert.ok(activeElement() !== input, 'до клика фокус вне поля');
 
     clickInside(scroll, title);
 
     assert.equal(row.getAttribute('aria-selected'), 'true', 'клик выделил строку');
-    assert.equal(activeElement(), input, 'фокус вернулся в поле поиска');
+    assert.ok(activeElement() === input, 'фокус вернулся в поле поиска');
   });
 
   it('клик по заголовку группы не отнимает его фокус, но переключает группу', () => {
@@ -1472,12 +1468,12 @@ describe('shortcut-editor: клавиатура и фокус (54334971, реш�
     const scroll = scrollOf(backdrop);
     const header = headerOf(groupOf(backdrop, 'tabs'));
     header.focus();
-    assert.equal(activeElement(), header, 'фокус на раскрывашке');
+    assert.ok(activeElement() === header, 'фокус на раскрывашке');
 
     clickInside(scroll, header);
 
     assert.equal(header.getAttribute('aria-expanded'), 'false', 'клик свернул группу');
-    assert.equal(activeElement(), header, 'фокус остался на заголовке, а не ушёл в поиск');
+    assert.ok(activeElement() === header, 'фокус остался на заголовке, а не ушёл в поиск');
   });
 
   it('навигационная клавиша при фокусе на кнопке строки переводит фокус в поиск', () => {
@@ -1490,7 +1486,7 @@ describe('shortcut-editor: клавиатура и фокус (54334971, реш�
 
     pressOnListControl(scroll, record, 'ArrowDown');
 
-    assert.equal(activeElement(), input, 'фокус переведён в поле поиска');
+    assert.ok(activeElement() === input, 'фокус переведён в поле поиска');
     assert.notEqual(
       input.getAttribute('aria-activedescendant'),
       first,
@@ -1507,11 +1503,11 @@ describe('shortcut-editor: клавиатура и фокус (54334971, реш�
 
     const header = headerOf(groupOf(backdrop, 'comment-lines'));
     header.focus();
-    assert.equal(activeElement(), header, 'фокус на раскрывашке');
+    assert.ok(activeElement() === header, 'фокус на раскрывашке');
 
     pressOn(header, 'Enter');
     assert.equal(header.getAttribute('aria-expanded'), 'false', 'Enter свернул группу');
-    assert.equal(activeElement(), header, 'фокус остался на раскрывашке, а не ушёл в поиск');
+    assert.ok(activeElement() === header, 'фокус остался на раскрывашке, а не ушёл в поиск');
 
     pressOn(header, 'Enter');
     assert.equal(header.getAttribute('aria-expanded'), 'true', 'повторный Enter развернул группу');
@@ -1564,7 +1560,7 @@ describe('shortcut-editor: клавиатура и фокус (54334971, реш�
       'Ctrl+Shift+E',
       'сброс из меню вернул основную комбинацию',
     );
-    assert.equal(activeElement(), input, 'после сброса фокус в поле поиска');
+    assert.ok(activeElement() === input, 'после сброса фокус в поле поиска');
   });
 
   it('ContextMenu из поля поиска — тот же путь меню, без пункта сброса у строки в умолчании', () => {
@@ -1886,7 +1882,7 @@ describe('shortcut-editor: конфликт и перезапись (8d138bf5, f
     await settle();
 
     assert.equal(backdrops().length, 2, 'вопроса о перезаписи нет — сразу отказ');
-    assert.equal(capture, backdrops()[1], 'отказ показан в диалоге записи');
+    assert.ok(capture === backdrops()[1], 'отказ показан в диалоге записи');
     const status = statusOf(capture);
     assert.ok(status.includes('Ctrl+I'), `в отказе названо сочетание: ${status}`);
     assert.ok(status.includes(t('comment.cmd.italic')), `в отказе назван владелец: ${status}`);
@@ -1906,7 +1902,7 @@ describe('shortcut-editor: конфликт и перезапись (8d138bf5, f
     await settle();
 
     assert.equal(backdrops().length, 3, 'поверх диалога записи показан вопрос о занятости');
-    assert.equal(backdrops()[1], capture, 'диалог записи под вопросом');
+    assert.ok(backdrops()[1] === capture, 'диалог записи под вопросом');
     const warning = backdrops()[2]!;
     const message = warning.querySelector('.dialog-text')?.textContent ?? '';
     assert.ok(message.includes('Ctrl+Alt+J'), `предупреждение называет сочетание: ${message}`);
@@ -2132,7 +2128,7 @@ describe('shortcut-editor: публичный вход с id действия (2
     const backdrop = editorBackdrop();
     const input = searchOf(backdrop);
     typeQuery(input, t('shortcutEditor.tab.2'));
-    assert.equal(rowOfSafe(backdrop, 'tabs.container.1'), null, 'запрос отфильтровал строки');
+    assert.ok(rowOfSafe(backdrop, 'tabs.container.1') === null, 'запрос отфильтровал строки');
 
     openShortcutEditor({ actionId: 'comment.h1' });
 
@@ -2143,7 +2139,7 @@ describe('shortcut-editor: публичный вход с id действия (2
       rowOf(backdrop, 'comment.h1').id,
       'текущая строка — запрошенное действие',
     );
-    assert.equal(activeElement(), input, 'набор запроса продолжается в поле поиска');
+    assert.ok(activeElement() === input, 'набор запроса продолжается в поле поиска');
   });
 
   it('свёрнутая группа разворачивается при входе на её действие', () => {
@@ -2151,7 +2147,7 @@ describe('shortcut-editor: публичный вход с id действия (2
     const backdrop = editorBackdrop();
     const header = headerOf(groupOf(backdrop, 'comment-blocks'));
     header.click();
-    assert.equal(rowOfSafe(backdrop, 'comment.h1'), null, 'группа свёрнута');
+    assert.ok(rowOfSafe(backdrop, 'comment.h1') === null, 'группа свёрнута');
 
     openShortcutEditor({ actionId: 'comment.h1' });
 
@@ -2175,7 +2171,7 @@ describe('shortcut-editor: публичный вход с id действия (2
     );
     const backdrop = editorBackdrop();
     assert.equal(rowsOf(backdrop).length, 56, 'список показан целиком');
-    assert.equal(activeElement(), searchOf(backdrop), 'фокус в поиске, как при обычном входе');
+    assert.ok(activeElement() === searchOf(backdrop), 'фокус в поиске, как при обычном входе');
   });
 
   it('вход возвращает функцию закрытия; повторный вызов поднимает тот же диалог', () => {
@@ -2208,11 +2204,11 @@ describe('shortcut-editor: публичный вход записи сочета
 
     assert.equal(captureHintOf(capture), t('shortcutEditor.captureHint'), 'подсказка — в диалоге');
     assert.equal(captureChordOf(capture), '', 'поле пустое до нажатия');
-    assert.equal(activeElement(), capture.querySelector('[data-capture-chord]'), 'фокус в поле');
+    assert.ok(activeElement() === capture.querySelector('[data-capture-chord]'), 'фокус в поле');
     assert.equal(windowCaptureCount(), 1, 'в диалоге записи ровно один capture-слушатель');
-    assert.equal(capture.querySelector('.shortcut-editor-row'), null, 'строки-списка нет');
-    assert.equal(capture.querySelector('.shortcut-editor-toolbar'), null, 'поиска нет');
-    assert.equal(capture.querySelector('.list-dialog-body'), null, 'раскладки списка нет');
+    assert.ok(capture.querySelector('.shortcut-editor-row') === null, 'строки-списка нет');
+    assert.ok(capture.querySelector('.shortcut-editor-toolbar') === null, 'поиска нет');
+    assert.ok(capture.querySelector('.list-dialog-body') === null, 'раскладки списка нет');
     assert.equal(
       footerButton(capture, t('actions.apply')).disabled,
       true,

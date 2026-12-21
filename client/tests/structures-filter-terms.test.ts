@@ -104,9 +104,9 @@ before(async () => {
 
 describe('панель «Структур» — единый редактор отбора (задача 213bd2d2)', () => {
   it('спец-секций в экране нет: панель — корень редактора, а не список групп', () => {
-    assert.notEqual(host.querySelector('.fe'), null, 'панель смонтирована редактором');
-    assert.notEqual(host.querySelector('.fe-foot'), null, 'низ редактора на месте');
-    assert.equal(host.querySelector('.st-f-block'), null, 'спец-секций панели не осталось');
+    assert.ok(host.querySelector('.fe') !== null, 'панель смонтирована редактором');
+    assert.ok(host.querySelector('.fe-foot') !== null, 'низ редактора на месте');
+    assert.ok(host.querySelector('.st-f-block') === null, 'спец-секций панели не осталось');
     const text = textOf(host);
     for (const gone of [
       'Ключевые слова',

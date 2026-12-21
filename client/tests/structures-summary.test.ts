@@ -222,12 +222,12 @@ describe('«Структуры»: приклеенная строка итого
 
     // Геометрия DOM: обёртка → строка → скролл-хост; строка — сиблинг, а не
     // потомок прокручиваемого дерева.
-    assert.equal(summary.parent, wrap, 'строка итогов — ребёнок обёртки');
-    assert.equal(results.parent, wrap, 'дерево — ребёнок обёртки');
+    assert.ok(summary.parent === wrap, 'строка итогов — ребёнок обёртки');
+    assert.ok(results.parent === wrap, 'дерево — ребёнок обёртки');
     assert.equal(results.contains(summary), false, 'строка итогов не внутри прокрутки');
     assert.equal(summary.contains(results), false);
-    assert.equal(wrap.children[0], summary, 'строка итогов идёт перед деревом');
-    assert.equal(wrap.children[1], results);
+    assert.ok(wrap.children[0] === summary, 'строка итогов идёт перед деревом');
+    assert.ok(wrap.children[1] === results);
 
     assert.equal(counter.textContent, 'Показано 0 из 0');
     assert.equal(down.disabled, true, 'при нуле строк кнопка недоступна');
@@ -264,10 +264,13 @@ describe('«Структуры»: приклеенная строка итого
     assert.equal(lastCloud.dataset['id'], 'thought-3');
 
     // «Показать ещё» — внизу прокручиваемого дерева, не в строке итогов.
-    assert.equal(summary.querySelector('.st-more'), null);
+    assert.ok(summary.querySelector('.st-more') === null);
     const more = results.querySelector('.st-more');
     assert.ok(more, 'кнопка «Показать ещё» остаётся в дереве');
-    assert.equal(results.children[results.children.length - 1], more, '«Показать ещё» — внизу списка');
+    assert.ok(
+      results.children[results.children.length - 1] === more,
+      '«Показать ещё» — внизу списка',
+    );
 
     let scrolled: { block?: string; inline?: string } | null = null;
     (lastCloud as any).scrollIntoView = (options: { block?: string; inline?: string }) => {
@@ -282,7 +285,7 @@ describe('«Структуры»: приклеенная строка итого
     assert.equal(stateMod.store.state.structuresActiveThoughtId, beforeTarget);
     assert.equal(kbdNavMod.getStructuresCaretThought(), 'thought-3');
     const active = (globalThis as Dict).document as { activeElement: unknown };
-    assert.equal(active.activeElement, results, 'DOM-фокус на скролл-хосте дерева');
+    assert.ok(active.activeElement === results, 'DOM-фокус на скролл-хосте дерева');
   });
 
   it('3. «Показать ещё» догружает страницу: счётчик и строки растут, строка итогов на месте', async () => {
@@ -309,10 +312,10 @@ describe('«Структуры»: приклеенная строка итого
 
     assert.equal(results.querySelectorAll('.st-row').length, 5, 'строки второй страницы добавлены');
     assert.equal(counter.textContent, 'Показано 5 из 5');
-    assert.equal(results.querySelector('.st-more'), null, 'листание завершено');
+    assert.ok(results.querySelector('.st-more') === null, 'листание завершено');
     assert.equal(results.contains(summary), false, 'строка итогов осталась вне прокрутки');
-    assert.equal(wrap.children[0], summary);
-    assert.equal(wrap.children[1], results);
+    assert.ok(wrap.children[0] === summary);
+    assert.ok(wrap.children[1] === results);
   });
 
   it('4. индикатор масштаба обновляется независимо от дерева и вида, в том числе при смене сети', async () => {

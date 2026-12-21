@@ -70,7 +70,7 @@ describe('структуры: точечный патч облачков (зад
     const after = root.querySelectorAll(CLOUD_SELECTOR);
     // DOM-identity: те же самые узлы (никакого clear/replaceChildren).
     assert.equal(after.length, before.length);
-    for (let i = 0; i < before.length; i++) assert.equal(after[i], before[i]);
+    for (let i = 0; i < before.length; i++) assert.ok(after[i] === before[i]);
     assert.equal(scrollBefore, root.scrollTop, 'прокрутка списка не меняется');
     // halo переехал на новую мысль, у прежней снят; selected — по выборке.
     assert.equal(has(clouds.get('c')!, 'halo'), true);
@@ -93,7 +93,7 @@ describe('структуры: точечный патч облачков (зад
     // Новая выборка другого облачка — прежнее очищено, узлы те же.
     const aCloud = clouds.get('a')!;
     patch(root, { b: { selected: true, halo: true } });
-    assert.equal(clouds.get('a'), aCloud);
+    assert.ok(clouds.get('a') === aCloud);
     assert.equal(has(clouds.get('b')!, 'selected'), true);
     assert.equal(has(clouds.get('b')!, 'halo'), true);
   });

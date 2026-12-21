@@ -669,7 +669,7 @@ describe('Docker-инструкция: показ и копирование (c79
     try {
       await tick();
       const node = dialog();
-      assert.equal(copyInstructionButton(node), undefined, 'копировать нечего — кнопки нет');
+      assert.ok(copyInstructionButton(node) === undefined, 'копировать нечего — кнопки нет');
       assert.equal(
         node.flatText().includes(t('serverUpdate.instruction', '')),
         false,
@@ -684,7 +684,10 @@ describe('Docker-инструкция: показ и копирование (c79
     const harness = mount({ getStatus: async () => status({ instruction: '   ' }) });
     try {
       await tick();
-      assert.equal(copyInstructionButton(dialog()), undefined, 'пробельная инструкция — не команда');
+      assert.ok(
+        copyInstructionButton(dialog()) === undefined,
+        'пробельная инструкция — не команда',
+      );
     } finally {
       harness.stop();
     }

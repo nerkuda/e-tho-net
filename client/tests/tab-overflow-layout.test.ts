@@ -557,7 +557,7 @@ describe('buildOverflowButton — `▾N` на общем меню (задача 
 
     assert.equal(keydown('Enter').handled, true, 'Enter принадлежит меню');
     assert.deepEqual(chosen, ['Граф'], 'Enter открывает подсвеченную скрытую вкладку');
-    assert.equal(menuRoot(), null, 'выбор закрывает меню');
+    assert.ok(menuRoot() === null, 'выбор закрывает меню');
   });
 
   it('повторный клик по `▾N` закрывает открытое меню', () => {
@@ -566,6 +566,6 @@ describe('buildOverflowButton — `▾N` на общем меню (задача 
     assert.ok(menuRoot() !== null, 'меню открыто');
 
     clone.click();
-    assert.equal(menuRoot(), null, 'клик по кнопке переключает меню');
+    assert.ok(menuRoot() === null, 'клик по кнопке переключает меню');
   });
 });

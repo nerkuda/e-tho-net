@@ -220,7 +220,7 @@ describe('раздел «Логирование»: первичный ренде
     // The server block stays inert: no server checkbox, no action buttons.
     const [clientToggle, serverToggle] = toggles(section);
     assert.ok(clientToggle !== undefined, 'client block still works');
-    assert.equal(serverToggle, undefined, 'server toggle must not render');
+    assert.ok(serverToggle === undefined, 'server toggle must not render');
     assert.equal(buttonsByLabel(section, 'Скачать…').length, 0);
   });
 

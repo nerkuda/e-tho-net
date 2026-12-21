@@ -190,7 +190,7 @@ describe('панель выделенных: рамка каретки пере�
 
     const after = rowOf(X);
     assert.ok(after !== null, 'строка осталась в панели');
-    assert.notEqual(after, before, 'render() пересобрал строку новым узлом');
+    assert.ok(after !== before, 'render() пересобрал строку новым узлом');
     assert.equal(hasFrame(after), true, 'рамка каретки вернулась на новый узел');
     assert.equal(hasFrame(before), false, 'на снятом узле рамки нет');
   });
@@ -210,7 +210,7 @@ describe('панель выделенных: рамка каретки пере�
 
     const rebuilt = rowOf(X);
     assert.ok(rebuilt !== null);
-    assert.notEqual(rebuilt, first, 'applyResolvedRows заменил узел строки');
+    assert.ok(rebuilt !== first, 'applyResolvedRows заменил узел строки');
     assert.equal(hasFrame(rebuilt), true, 'рамка переехала на пересобранную строку');
   });
 });

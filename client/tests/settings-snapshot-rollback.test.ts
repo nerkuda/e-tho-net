@@ -1868,8 +1868,8 @@ describe('настройки: кнопка «Сбросить» для угла 
     const row = angleRow(zero.backdrop);
     const slider = angleSlider(zero.backdrop);
     const reset = angleResetButton(zero.backdrop);
-    assert.equal(row.children[0], slider, 'ползунок слева');
-    assert.equal(row.children[1], reset, 'кнопка справа от ползунка');
+    assert.ok(row.children[0] === slider, 'ползунок слева');
+    assert.ok(row.children[1] === reset, 'кнопка справа от ползунка');
     assert.equal(reset.textContent, t('settings.canvasBackground.angleReset'), 'подпись из словаря');
     assert.equal(t('settings.canvasBackground.angleReset'), 'Сбросить');
     assert.equal(reset.title, t('settings.canvasBackground.angleResetTitle'), 'title из словаря');
@@ -2106,12 +2106,12 @@ describe('настройки: кнопка «Сбросить» для угла 
     const slider = angleSlider(backdrop);
     const reset = angleResetButton(backdrop);
     reset.focus();
-    assert.equal(doc.activeElement, reset, 'фокус на кнопке');
+    assert.ok(doc.activeElement === reset, 'фокус на кнопке');
 
     reset.click();
     await flush();
     assert.equal(angleResetButton(backdrop).disabled, true, 'после сброса кнопка disabled');
-    assert.equal(doc.activeElement, slider, 'фокус переведён на ползунок');
+    assert.ok(doc.activeElement === slider, 'фокус переведён на ползунок');
 
     const second = await openDialog('appearance', {
       canvasBackground: { status: 'ok', value: canvasColorAt(45) },
@@ -2120,10 +2120,10 @@ describe('настройки: кнопка «Сбросить» для угла 
     doc2.activeElementTracking = true;
     const hex = colorHexInputs(second.backdrop)[0]!;
     hex.focus();
-    assert.equal(doc2.activeElement, hex, 'фокус на поле HEX');
+    assert.ok(doc2.activeElement === hex, 'фокус на поле HEX');
     angleResetButton(second.backdrop).click();
     await flush();
-    assert.equal(doc2.activeElement, hex, 'сброс не перехватывает фокус с чужого элемента');
+    assert.ok(doc2.activeElement === hex, 'сброс не перехватывает фокус с чужого элемента');
   });
 
   it('ошибка сервера при сбросе: строка в футере, значение не теряется, «Применить и закрыть» не фиксирует снимок', async () => {
