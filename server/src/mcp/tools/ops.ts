@@ -2149,6 +2149,29 @@ const HANDLERS: Record<string, OpHandler> = {
           events.push({ type: 'thought.updated', data: thoughtUpdatedData(thought, {}) });
           activity.push({ kind: 'thought', action: 'updated', thought });
         }
+        // Обновлённые постоянные комментарии: `comment.updated` и activity
+        // `comment updated` — та же форма, что у REST `/import/commit`
+        // (ошибка 969f0955, паритет REST/MCP).
+        for (const id of result.updatedCommentIds) {
+          const comment = getComment(ndb, id);
+          if (comment === null) continue;
+          events.push({
+            type: 'comment.updated',
+            data: {
+              id: comment.id,
+              owner_id: comment.owner_id,
+              owner_type: comment.owner_type,
+              kind: comment.kind,
+              changes: {
+                body_md: comment.body_md,
+                body_html: comment.body_html,
+                title: comment.title,
+              },
+              version: comment.version,
+            },
+          });
+          activity.push({ kind: 'comment', action: 'updated', comment });
+        }
         for (const id of result.createdLinkIds) {
           const link = getLink(ndb, id);
           if (link !== null) {

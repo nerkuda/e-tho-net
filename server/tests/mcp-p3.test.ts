@@ -17,6 +17,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 
+import { BASE_LAYER_ID } from '@etn/shared';
+
 import {
   callOp,
   buildMcpContext,
@@ -30,12 +32,13 @@ import {
   type McpTestContext,
 } from './mcp-helpers.js';
 import { openNetworkDb } from '../src/db/network-db.js';
-import { createThought } from '../src/domain/thought-service.js';
+import { createThought, updateThought } from '../src/domain/thought-service.js';
 import { createLink } from '../src/domain/link-service.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
 import { createLinkType } from '../src/domain/link-type-service.js';
 import { createAttachment, createAttachmentFile, listAttachments } from '../src/domain/attachment-service.js';
-import { createComment } from '../src/domain/comment-service.js';
+import { createComment, updateComment } from '../src/domain/comment-service.js';
+import { authHeaders, buildRestContext, closeRestContext } from './rest-helpers.js';
 import {
   createNetworkProperty,
   createTypeProperty,
@@ -120,6 +123,24 @@ function countLinks(ctx: McpTestContext): number {
     .prepare("SELECT COUNT(*) AS c FROM links_v WHERE active = 1")
     .get() as { c: number };
   return row.c;
+}
+
+interface ActivityDbRow {
+  action: string;
+  entity_type: string;
+  entity_id: string;
+  entity_title: string;
+  user_id: string;
+  layer_id: string | null;
+}
+
+/** Строки журнала активности в порядке записи (для дельт вокруг операции). */
+function activityRows(ndb: ReturnType<typeof openNetworkDb>): ActivityDbRow[] {
+  return ndb
+    .prepare(
+      'SELECT action, entity_type, entity_id, entity_title, user_id, layer_id FROM activity_log ORDER BY rowid ASC',
+    )
+    .all() as ActivityDbRow[];
 }
 
 /** Блок `Details:` из текста MCP-ошибки. */
@@ -1092,10 +1113,18 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
     }
   });
 
-  it('import.subgraph публикует thought.updated, кладёт updated_thought_ids в imported; при отказе события не публикуются (969f0955)', async () => {
+  it('import.subgraph: thought.updated, activity thought updated, updated_thought_ids; отказ без политики не публикует события (969f0955)', async () => {
     const w = await buildPair();
     try {
       const tree = makeTree(w.src, ['UPD-1', 'UPD-2']);
+      const srcNdb = openNetworkDb(w.src.dataDir, w.src.networkId);
+      createComment(
+        srcNdb,
+        'thought',
+        tree.root,
+        { kind: 'permanent', title: null, body_md: 'описание UPD-1' },
+        w.src.adminId,
+      );
       const exported = await callOp(w.srcHandle.client, 'export.subgraph', {
         network_id: w.src.networkId,
         seed_ids: [tree.root],
@@ -1123,6 +1152,7 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
 
       // Повторный импорт по тем же id обновляет мысли и публикует thought.updated.
       const seqBefore = w.dst.sys.getMaxEventSeq(w.dst.networkId) ?? 0;
+      const actBeforeSecond = activityRows(dstNdb).length;
       const second = await callOp(
         w.handle.client,
         'import.subgraph',
@@ -1154,17 +1184,44 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
         assert.equal(payload.version, 2);
         assert.equal(payload.updated_by, w.dst.adminId);
       }
+      // Журнал активности: строка `thought updated` на каждую обновлённую мысль
+      // (мутация m4 — без неё тест обязан краснеть).
+      const thoughtActs = activityRows(dstNdb)
+        .slice(actBeforeSecond)
+        .filter((r) => r.entity_type === 'thought' && r.action === 'updated');
+      assert.equal(thoughtActs.length, expectedIds.length, 'activity thought updated на мысль');
+      for (const row of thoughtActs) {
+        assert.ok(expectedIds.includes(row.entity_id), 'activity: id обновлённой мысли');
+        assert.equal(row.user_id, w.dst.adminId);
+        assert.equal(row.layer_id, BASE_LAYER_ID);
+      }
 
-      // Отказ (collision_policy fail) — события не публикуются.
+      // Отказ без collision_policy: меняем заголовок источника, постоянник с тем
+      // же id занят в приёмнике → import_conflict на шаге комментариев,
+      // транзакция откатывает новую мысль; события и журнал не растут.
+      updateThought(srcNdb, tree.root, { title: 'UPD-1 — изменённый' }, undefined, w.src.adminId);
+      const exportedV3 = await callOp(w.srcHandle.client, 'export.subgraph', {
+        network_id: w.src.networkId,
+        seed_ids: [tree.root],
+        radius: 2,
+        format: 'etnx',
+        etnx_options: { include_attachments: false },
+      });
+      assert.equal(exportedV3.isError, undefined, toolText(exportedV3));
+      const { content_b64: contentV3 } = toolJson<{ content_b64: string }>(exportedV3);
+      const sourceV3 = { kind: 'etnx_base64', content_base64: contentV3 };
       const seqBeforeFail = w.dst.sys.getMaxEventSeq(w.dst.networkId) ?? 0;
       const eventsBeforeFail = w.dst.sys.readEventsAfter(w.dst.networkId, 0, 500).length;
+      const actsBeforeFail = activityRows(dstNdb).length;
+      const thoughtsBeforeFail = countThoughts(w.dst);
       const failed = await callOp(
         w.handle.client,
         'import.subgraph',
-        { network_id: w.dst.networkId, source, collision_policy: 'fail' },
+        { network_id: w.dst.networkId, source: sourceV3 },
         true,
       );
-      assert.equal(failed.isError, true, 'collision_policy fail отвергает импорт');
+      assert.equal(failed.isError, true, 'конфликт комментария отвергает импорт');
+      assert.ok(toolText(failed).includes('import_conflict'), toolText(failed));
       assert.equal(
         w.dst.sys.getMaxEventSeq(w.dst.networkId) ?? 0,
         seqBeforeFail,
@@ -1175,7 +1232,137 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
         eventsBeforeFail,
         'отказ не опубликовал события',
       );
+      assert.equal(activityRows(dstNdb).length, actsBeforeFail, 'отказ не добавил строк активности');
+      assert.equal(countThoughts(w.dst), thoughtsBeforeFail, 'транзакция откатила новую мысль');
     } finally {
+      await w.closeAll();
+    }
+  });
+
+  it('импорт постоянника: comment.updated и activity comment updated — паритет REST/MCP (969f0955)', async () => {
+    const w = await buildPair();
+    const restDst = await buildRestContext();
+    try {
+      const srcNdb = openNetworkDb(w.src.dataDir, w.src.networkId);
+      const root = createThought(srcNdb, { title: 'Комментарий-источник' }, w.src.adminId).id;
+      const perm = createComment(
+        srcNdb,
+        'thought',
+        root,
+        { kind: 'permanent', title: null, body_md: 'комментарий v1' },
+        w.src.adminId,
+      );
+
+      const exportArchive = async (): Promise<string> => {
+        const exported = await callOp(w.srcHandle.client, 'export.subgraph', {
+          network_id: w.src.networkId,
+          seed_ids: [root],
+          radius: 2,
+          format: 'etnx',
+          etnx_options: { include_attachments: false },
+        });
+        assert.equal(exported.isError, undefined, toolText(exported));
+        return toolJson<{ content_b64: string }>(exported).content_b64;
+      };
+      const restCommit = async (archiveB64: string) =>
+        restDst.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${restDst.networkId}/import/commit`,
+          headers: { ...authHeaders(restDst), 'content-type': 'application/json' },
+          payload: Buffer.from(
+            JSON.stringify({ archive_b64: archiveB64, parent_thought_id: restDst.homeId }),
+          ),
+        });
+
+      const b64v1 = await exportArchive();
+      const sourceV1 = { kind: 'etnx_base64', content_base64: b64v1 };
+      const firstMcp = await callOp(
+        w.handle.client,
+        'import.subgraph',
+        { network_id: w.dst.networkId, source: sourceV1 },
+        true,
+      );
+      assert.equal(firstMcp.isError, undefined, toolText(firstMcp));
+      const firstRest = await restCommit(b64v1);
+      assert.equal(firstRest.statusCode, 200, firstRest.body);
+
+      // Правка постоянного комментария в источнике → повторный импорт.
+      updateComment(srcNdb, perm.id, { body_md: 'комментарий v2' }, perm.version, w.src.adminId);
+      const b64v2 = await exportArchive();
+      const sourceV2 = { kind: 'etnx_base64', content_base64: b64v2 };
+
+      const dstNdb = openNetworkDb(w.dst.dataDir, w.dst.networkId);
+      const mcpSeq = w.dst.sys.getMaxEventSeq(w.dst.networkId) ?? 0;
+      const mcpActBefore = activityRows(dstNdb).length;
+      const secondMcp = await callOp(
+        w.handle.client,
+        'import.subgraph',
+        { network_id: w.dst.networkId, source: sourceV2 },
+        true,
+      );
+      assert.equal(secondMcp.isError, undefined, toolText(secondMcp));
+      const secondMcpData = toolJson<{ imported: { permanent_comments_updated: number } }>(secondMcp);
+      assert.equal(secondMcpData.imported.permanent_comments_updated, 1, 'MCP обновил постоянник');
+      const mcpEvents = w.dst.sys.readEventsAfter(w.dst.networkId, mcpSeq, 200);
+      const mcpCommentEvents = mcpEvents.filter((e) => e.type === 'comment.updated');
+      assert.equal(mcpCommentEvents.length, 1, 'MCP публикует comment.updated');
+
+      const restSeq = restDst.sys.getMaxEventSeq(restDst.networkId) ?? 0;
+      const restActBefore = activityRows(restDst.ndb).length;
+      const secondRest = await restCommit(b64v2);
+      assert.equal(secondRest.statusCode, 200, secondRest.body);
+      const restBody = JSON.parse(secondRest.body) as {
+        data?: { permanent_comments_updated?: number };
+      };
+      assert.equal(restBody.data?.permanent_comments_updated, 1, 'REST обновил постоянник');
+      const restEvents = restDst.sys.readEventsAfter(restDst.networkId, restSeq, 200);
+      const restCommentEvents = restEvents.filter((e) => e.type === 'comment.updated');
+      assert.equal(restCommentEvents.length, 1, 'REST публикует comment.updated');
+
+      const mcpPayload = mcpCommentEvents[0]!.data as unknown as Record<string, unknown>;
+      const restPayload = restCommentEvents[0]!.data as unknown as Record<string, unknown>;
+      assert.deepEqual(
+        Object.keys(mcpPayload).sort(),
+        Object.keys(restPayload).sort(),
+        'поля comment.updated как у REST',
+      );
+      assert.equal(mcpPayload.id, restPayload.id);
+      assert.equal(mcpPayload.owner_type, restPayload.owner_type);
+      assert.equal(mcpPayload.kind, restPayload.kind);
+      assert.equal(mcpPayload.version, restPayload.version);
+      assert.deepEqual(mcpPayload.changes, restPayload.changes);
+      const changes = mcpPayload.changes as Record<string, unknown>;
+      assert.equal(changes.body_md, 'комментарий v2');
+      assert.equal(changes.title, null);
+      assert.equal(typeof changes.body_html, 'string');
+      assert.equal(
+        mcpEvents.filter((e) => e.type === 'thought.updated').length,
+        restEvents.filter((e) => e.type === 'thought.updated').length,
+        'thought.updated: паритет REST/MCP',
+      );
+
+      const mcpCommentActs = activityRows(dstNdb)
+        .slice(mcpActBefore)
+        .filter((r) => r.entity_type === 'comment' && r.action === 'updated');
+      assert.equal(mcpCommentActs.length, 1, 'MCP пишет activity comment updated');
+      const restCommentActs = activityRows(restDst.ndb)
+        .slice(restActBefore)
+        .filter((r) => r.entity_type === 'comment' && r.action === 'updated');
+      assert.equal(restCommentActs.length, 1, 'REST пишет activity comment updated');
+      assert.equal(mcpCommentActs[0]!.entity_id, mcpPayload.id);
+      assert.equal(mcpCommentActs[0]!.user_id, w.dst.adminId);
+      assert.equal(mcpCommentActs[0]!.layer_id, BASE_LAYER_ID);
+      assert.equal(restCommentActs[0]!.entity_id, restPayload.id);
+      assert.equal(restCommentActs[0]!.user_id, restDst.adminId);
+      assert.equal(restCommentActs[0]!.layer_id, BASE_LAYER_ID);
+      assert.equal(
+        mcpCommentActs[0]!.entity_title,
+        restCommentActs[0]!.entity_title,
+        'снимок заголовка activity совпадает',
+      );
+      assert.match(mcpCommentActs[0]!.entity_title, /комментарий v2/);
+    } finally {
+      await closeRestContext(restDst);
       await w.closeAll();
     }
   });
