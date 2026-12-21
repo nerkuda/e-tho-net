@@ -195,9 +195,8 @@ afterEach(() => {
 describe('индикатор напоминаний в облачке (ba827eb6)', () => {
   it('нет напоминаний — ячейки нет вовсе; есть — создаётся активной', () => {
     reminderIndicatorInternals.setCache([]);
-    assert.equal(
-      reminderIndicatorCell('t2', 'Другая мысль'),
-      null,
+    assert.ok(
+      reminderIndicatorCell('t2', 'Другая мысль') === null,
       'напоминаний нет — ячейки в DOM нет (не тусклая)',
     );
 
@@ -227,15 +226,13 @@ describe('индикатор напоминаний в облачке (ba827eb6)
       if (profile === 'canvas' || profile === 'tree') {
         const row = cloud.querySelectorAll('.cloud-ind')[0];
         assert.ok(row !== undefined, `${profile}: ряд индикаторов создан фабрикой`);
-        assert.equal(
-          row.children[0],
-          cells[0],
+        assert.ok(
+          row.children[0] === cells[0],
           `${profile}: ⏰ стоит ПЕРВОЙ в ряду — перед 📝/📅/📎`,
         );
       } else {
-        assert.equal(
-          cells[0]?.parentElement,
-          cloud,
+        assert.ok(
+          cells[0]?.parentElement === cloud,
           `${profile}: ⏰ — часть облачка-пилюли, без служебного ряда`,
         );
       }

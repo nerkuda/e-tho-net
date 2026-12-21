@@ -136,9 +136,9 @@ describe('строка поиска: крестик очистки (задача
   it('обёртка встаёт на место поля, поле — внутрь, воронка остаётся следующей', () => {
     const { row, input, funnel } = makeRow();
     const field = searchMod.attachSearchClear(asInput(input));
-    assert.equal(row.children[0], field as unknown as ShimElement, 'обёртка на месте поля');
-    assert.equal(row.children[1], funnel, 'воронка осталась следующей в строке');
-    assert.equal((field as unknown as ShimElement).children[0], input, 'поле внутри обёртки');
+    assert.ok(row.children[0] === field as unknown as ShimElement, 'обёртка на месте поля');
+    assert.ok(row.children[1] === funnel, 'воронка осталась следующей в строке');
+    assert.ok((field as unknown as ShimElement).children[0] === input, 'поле внутри обёртки');
     assert.ok(
       (field as unknown as ShimElement).classList.contains('ui-clearable'),
       'обёртка — фасад `wrapClearable`, своих классов нет',

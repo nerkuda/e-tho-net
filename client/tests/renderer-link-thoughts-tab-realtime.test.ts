@@ -521,7 +521,7 @@ describe('вкладка «Мысли» редактора связи: realtime-
     assert.equal(cloudTitle(targetCloud0), 'Назначение');
     assert.ok(sourceCloud0.classList.contains('cloud-width-container'), 'ширина облачка по колонке');
     assert.ok(!sourceCloud0.classList.contains('dim'), 'актуальная мысль не бледная');
-    assert.equal(sourceCloud0.querySelector('.cloud-trash-badge'), null, 'бейджа корзины нет');
+    assert.ok(sourceCloud0.querySelector('.cloud-trash-badge') === null, 'бейджа корзины нет');
     // Заглушка «Загрузка…» снята после первого чтения (ошибка 907a2150):
     // мутация clearPlaceholder-no-op оставляет её в корне рядом с блоками.
     assert.ok(
@@ -643,7 +643,7 @@ describe('вкладка «Мысли» редактора связи: realtime-
       'бейдж корзины снят',
     );
     const sourceCloud4 = cloudOf(endpointBlocks(root)[0]!)!;
-    assert.equal(sourceCloud4.querySelector('.cloud-trash-badge'), null, 'бейдж корзины снят');
+    assert.ok(sourceCloud4.querySelector('.cloud-trash-badge') === null, 'бейдж корзины снят');
     assert.ok(endpointBlocks(root)[0] === sourceBlock, 'блок источника — тот же узел');
 
     // (г) Неактуальность: `active: false` → `dim` без бейджа корзины.
@@ -657,7 +657,10 @@ describe('вкладка «Мысли» редактора связи: realtime-
       'назначение стало бледным',
     );
     const targetCloud5 = cloudOf(endpointBlocks(root)[1]!)!;
-    assert.equal(targetCloud5.querySelector('.cloud-trash-badge'), null, 'бледность без бейджа корзины');
+    assert.ok(
+      targetCloud5.querySelector('.cloud-trash-badge') === null,
+      'бледность без бейджа корзины',
+    );
 
     // (д) Синонимы: перечитывание есть, видимого изменения DOM нет — те же
     //     узлы облачков и блоков.
@@ -1059,7 +1062,7 @@ describe('вкладка «Мысли» редактора связи: realtime-
     assert.equal(targetBlock0.querySelector('.link-endpoint-label')?.textContent, mods.i18n.t('linksTab.naznachenie'));
     const sourceCloud0 = cloudOf(sourceBlock0)!;
     const targetCloud0 = cloudOf(targetBlock0)!;
-    assert.notEqual(sourceCloud0, targetCloud0, 'два отдельных облачка');
+    assert.ok(sourceCloud0 !== targetCloud0, 'два отдельных облачка');
     assert.equal(cloudTitle(sourceCloud0), 'Самопетля');
     assert.equal(cloudTitle(targetCloud0), 'Самопетля');
 

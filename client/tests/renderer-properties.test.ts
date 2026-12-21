@@ -616,19 +616,16 @@ describe('editor properties — «Свойства вне типа» group (0.6.
     await new Promise((resolve) => setTimeout(resolve, 50));
     // prop-outside-* — маркеры отдельной группы; их быть не должно в
     // buildPropertiesBody (это «Свойства типа», не «Свойства вне типа»).
-    assert.equal(
-      findByClass(box, 'prop-outside'),
-      undefined,
+    assert.ok(
+      findByClass(box, 'prop-outside') === undefined,
       'main table must not contain the outside-type root',
     );
-    assert.equal(
-      findByClass(box, 'prop-outside-table'),
-      undefined,
+    assert.ok(
+      findByClass(box, 'prop-outside-table') === undefined,
       'main table must not contain the outside-type table',
     );
-    assert.equal(
-      findByClass(box, 'prop-outside-wrap'),
-      undefined,
+    assert.ok(
+      findByClass(box, 'prop-outside-wrap') === undefined,
       'main table must not contain the legacy outside-type wrapper',
     );
     // И само название свойства «Отвалившееся» нигде в дереве нет —
@@ -646,9 +643,8 @@ describe('editor properties — «Свойства вне типа» group (0.6.
     // возвращает «Свойства типа» без каких-либо outside-type артефактов.
     const box = await renderWithOutsideType([]);
     await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.equal(
-      findByClass(box, 'prop-outside'),
-      undefined,
+    assert.ok(
+      findByClass(box, 'prop-outside') === undefined,
       'no outside-type root when there are no outside-type values',
     );
   });
@@ -814,13 +810,13 @@ describe('editor properties — внетиповые свойства-связи
     dispatchDocumentEvent('etn:property-values-refreshed', undefined);
     await new Promise((resolve) => setTimeout(resolve, 10));
 
-    assert.equal(wrap.children[0], table, 'узел таблицы сохранён');
-    assert.equal(table.children[0], tbody, 'узел tbody сохранён');
+    assert.ok(wrap.children[0] === table, 'узел таблицы сохранён');
+    assert.ok(table.children[0] === tbody, 'узел tbody сохранён');
     const row1After = tbody.children.find((r) => r.getAttribute('data-key') === 'po1')!;
     const row2After = tbody.children.find((r) => r.getAttribute('data-key') === 'po2')!;
-    assert.equal(row1After, row1, 'строка изменённого значения сохранена как узел');
-    assert.equal(row2After, row2, 'соседняя неизменившаяся строка — тот же узел');
-    assert.equal(row2After.children[0], row2Name, 'соседняя строка не пересобиралась');
+    assert.ok(row1After === row1, 'строка изменённого значения сохранена как узел');
+    assert.ok(row2After === row2, 'соседняя неизменившаяся строка — тот же узел');
+    assert.ok(row2After.children[0] === row2Name, 'соседняя строка не пересобиралась');
     assert.ok(JSON.stringify(row1After).includes('A2'), 'значение изменённой строки обновлено');
 
     // Перепривязка к другому владельцу: строки с теми же ключами переиспользуются
@@ -830,9 +826,9 @@ describe('editor properties — внетиповые свойства-связи
     dispatchDocumentEvent('etn:property-values-refreshed', undefined);
     await new Promise((resolve) => setTimeout(resolve, 10));
 
-    assert.equal(wrap.children[0], table, 'таблица не пересобрана при перепривязке');
+    assert.ok(wrap.children[0] === table, 'таблица не пересобрана при перепривязке');
     const row1T2 = tbody.children.find((r) => r.getAttribute('data-key') === 'po1')!;
-    assert.equal(row1T2, row1, 'строка того же ключа сохранена как узел при перепривязке');
+    assert.ok(row1T2 === row1, 'строка того же ключа сохранена как узел при перепривязке');
     assert.ok(JSON.stringify(row1T2).includes('C'), 'значение нового владельца отрисовано');
   });
 
@@ -3252,6 +3248,6 @@ describe('editor properties — text/url save failure rolls back baseline (7d094
     const errorText = cell?.children.find((c) =>
       (c as ShimElement).className.split(' ').includes('error-text'),
     );
-    assert.equal(errorText, undefined, 'no inline error-text span left in the cell');
+    assert.ok(errorText === undefined, 'no inline error-text span left in the cell');
   });
 });

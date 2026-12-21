@@ -327,7 +327,7 @@ describe('панель «Свойства»: отказ чтения значе�
       'старое',
       'при отказе чтения внетиповое значение стёрто',
     );
-    assert.equal(outsideScalarInput(box), inputBefore, 'строка пересобрана вместо сохранения');
+    assert.ok(outsideScalarInput(box) === inputBefore, 'строка пересобрана вместо сохранения');
     assert.ok(
       toastTexts().includes(FAILED_MESSAGE),
       `отказ чтения не сообщён пользователю: тосты ${JSON.stringify(toastTexts())}`,

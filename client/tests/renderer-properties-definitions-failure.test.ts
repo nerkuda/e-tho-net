@@ -257,9 +257,8 @@ describe('панель «Свойства»: отказ чтения опред�
       ['срочно'],
       'при отказе определений строки/значения потеряны или заменены технической строкой',
     );
-    assert.equal(
-      typedTbody(box)?.children[0],
-      renderedRow,
+    assert.ok(
+      typedTbody(box)?.children[0] === renderedRow,
       'строка пересобрана вместо сохранения прежнего снимка',
     );
     assert.equal(

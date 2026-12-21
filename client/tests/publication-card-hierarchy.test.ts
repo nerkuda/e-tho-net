@@ -345,9 +345,8 @@ describe('карточка публикации: иерархия раздело
       ['false', 'true', 'false'],
       'запись по исполнению равна обходу «по всем связям» (ADR 421dc47d, ревизия 2026-12-19)',
     );
-    assert.equal(
-      control.querySelector('.fv-linktypes'),
-      null,
+    assert.ok(
+      control.querySelector('.fv-linktypes') === null,
       'пустого поля набора и жёлтой диагностики из старой записи не изобретаем',
     );
   });
@@ -387,7 +386,7 @@ describe('карточка публикации: иерархия раздело
     );
     const control = hierarchyControl(scrollBox);
     assert.equal(segments(control)[1]!.getAttribute('aria-pressed'), 'true', 'активен режим «по всем связям»');
-    assert.equal(control.querySelector('.fv-linktypes'), null, 'поля набора нет');
+    assert.ok(control.querySelector('.fv-linktypes') === null, 'поля набора нет');
   });
 
   it('без условия «в иерархии» в рецепте кнопка недоступна', async () => {
