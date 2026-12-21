@@ -238,7 +238,7 @@ describe('вкладка «Свойства»: полоса только меж�
 
     h.setExpanded(0, false);
     assert.equal(h.splitter.hidden, true, 'свёрнута «Свойства типа» — полоса скрыта');
-    assert.equal(h.body(0), null, 'тело типовой группы снято');
+    assert.ok(h.body(0) === null, 'тело типовой группы снято');
     assert.equal(getListClamp('properties.type'), 220, 'сохранённая высота не потеряна');
     h.setExpanded(0, true);
     assert.equal(h.splitter.hidden, false, 'типовая развёрнута — полоса вернулась');
@@ -246,7 +246,7 @@ describe('вкладка «Свойства»: полоса только меж�
 
     h.setExpanded(1, false);
     assert.equal(h.splitter.hidden, true, 'свёрнута «Свойства вне типа» — полоса скрыта');
-    assert.equal(h.body(1), null, 'тело внетиповой группы снято');
+    assert.ok(h.body(1) === null, 'тело внетиповой группы снято');
     assert.equal(getListClamp('properties.type'), 220, 'высота по-прежнему сохранена');
     h.setExpanded(1, true);
     assert.equal(h.splitter.hidden, false, 'внетиповая развёрнута — полоса вернулась');

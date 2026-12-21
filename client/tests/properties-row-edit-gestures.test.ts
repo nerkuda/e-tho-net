@@ -337,7 +337,7 @@ describe('F2 из списка свойств: Esc / Ctrl+Enter / blur (a34406af
     pressF2(harness);
     const input = row.querySelector('.prop-editor');
     assert.ok(input !== null, 'F2 открыл поле значения строки');
-    assert.equal((globalThis as any).document.activeElement, input, 'фокус в поле значения');
+    assert.ok((globalThis as any).document.activeElement === input, 'фокус в поле значения');
 
     input!.value = 'dirty';
     const handled = harness.keymap.dispatchKeyEvent(
@@ -347,9 +347,8 @@ describe('F2 из списка свойств: Esc / Ctrl+Enter / blur (a34406af
     assert.equal(handled, true, 'Esc обработан диспетчером');
     assert.deepEqual(saveCalls, [], 'Esc не пишет значение');
     assert.equal(input!.value, 'baseline', 'Esc вернул прежнее значение в поле');
-    assert.equal(
-      (globalThis as any).document.activeElement,
-      cell,
+    assert.ok(
+      (globalThis as any).document.activeElement === cell,
       'Esc вернул фокус на строку свойства',
     );
   });
@@ -369,9 +368,8 @@ describe('F2 из списка свойств: Esc / Ctrl+Enter / blur (a34406af
     await flush();
     assert.equal(handled, true, 'Ctrl+Enter обработан диспетчером');
     assert.deepEqual(saveCalls, [{ key: 'textProp', value: 'saved' }], 'Ctrl+Enter сохранил введённое');
-    assert.equal(
-      (globalThis as any).document.activeElement,
-      cell,
+    assert.ok(
+      (globalThis as any).document.activeElement === cell,
       'Ctrl+Enter вернул фокус на строку свойства',
     );
   });
@@ -401,7 +399,7 @@ describe('F2 из списка свойств: Esc / Ctrl+Enter / blur (a34406af
     pressF2(harness);
     const input = row.querySelector('.value-chips-input');
     assert.ok(input !== null, 'F2 открыл поле добавления чипа');
-    assert.equal((globalThis as any).document.activeElement, input, 'фокус в поле добавления');
+    assert.ok((globalThis as any).document.activeElement === input, 'фокус в поле добавления');
 
     input!.value = 'draft';
     const handled = harness.keymap.dispatchKeyEvent(
@@ -411,9 +409,8 @@ describe('F2 из списка свойств: Esc / Ctrl+Enter / blur (a34406af
     assert.equal(handled, true, 'Esc обработан диспетчером');
     assert.deepEqual(saveCalls, [], 'Esc не пишет значение');
     assert.equal(input!.value, '', 'Esc отбросил набранное');
-    assert.equal(
-      (globalThis as any).document.activeElement,
-      cell,
+    assert.ok(
+      (globalThis as any).document.activeElement === cell,
       'Esc вернул фокус на строку свойства',
     );
   });
@@ -437,9 +434,8 @@ describe('F2 из списка свойств: Esc / Ctrl+Enter / blur (a34406af
       [{ key: 'multiProp', value: 'one, two' }],
       'Ctrl+Enter сохранил набор с новым чипом',
     );
-    assert.equal(
-      (globalThis as any).document.activeElement,
-      cell,
+    assert.ok(
+      (globalThis as any).document.activeElement === cell,
       'Ctrl+Enter вернул фокус на строку свойства',
     );
   });

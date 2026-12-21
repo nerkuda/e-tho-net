@@ -724,11 +724,11 @@ describe('позиция входа F2 из просмотра коммента�
     const first = viewBlock(10, 0);
     const visible = viewBlock(50, 120);
     const view = plainView([first, visible]);
-    assert.equal(firstVisibleCommentBlock(view), visible, 'верхняя граница в видимой части');
+    assert.ok(firstVisibleCommentBlock(view) === visible, 'верхняя граница в видимой части');
     assert.deepEqual(commentViewEntrySelection(view, null, ''), { anchor: 50, head: 50 });
 
     const hidden = plainView([first, visible], null, { top: 0, height: 0 });
-    assert.equal(firstVisibleCommentBlock(hidden), first, 'поле не видно — первый блок');
+    assert.ok(firstVisibleCommentBlock(hidden) === first, 'поле не видно — первый блок');
   });
 
   it('пробельное выделение считается отсутствующим и даёт первый видимый блок', () => {
@@ -744,7 +744,7 @@ describe('позиция входа F2 из просмотра коммента�
       toString: () => '   ',
     };
     const view = plainView([first, visible], blank);
-    assert.equal(commentViewSelectionStart(view), null, 'пробельное выделение — не каретка');
+    assert.ok(commentViewSelectionStart(view) === null, 'пробельное выделение — не каретка');
     assert.deepEqual(commentViewEntrySelection(view, null, ''), { anchor: 50, head: 50 });
   });
 
@@ -793,7 +793,7 @@ describe('позиция входа F2 из просмотра коммента�
 
   it('пустой комментарий — позиции нет (запасной путь «каретка в конец»)', () => {
     const view = plainView([]);
-    assert.equal(firstVisibleCommentBlock(view), null);
+    assert.ok(firstVisibleCommentBlock(view) === null);
     assert.equal(commentViewEntrySelection(view, null, ''), undefined);
   });
 });

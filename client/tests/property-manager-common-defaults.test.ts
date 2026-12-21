@@ -105,9 +105,9 @@ describe('linkSideColumnParts — общий дефолт сразу под св
     const nameField = { id: 'name' } as unknown as HTMLElement;
     const tableHost = { id: 'table' } as unknown as HTMLElement;
     const commonDefaultHost = { id: 'default' } as unknown as HTMLElement;
-    assert.deepEqual(
-      linkSideColumnParts({ nameField, tableHost, commonDefaultHost }),
-      [nameField, tableHost, commonDefaultHost],
+    assert.ok(
+      linkSideColumnParts({ nameField, tableHost, commonDefaultHost }).length === [nameField, tableHost, commonDefaultHost].length &&
+        linkSideColumnParts({ nameField, tableHost, commonDefaultHost }).every((node, i) => node === [nameField, tableHost, commonDefaultHost][i]),
     );
   });
 });

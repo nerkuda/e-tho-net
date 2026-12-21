@@ -52,7 +52,7 @@ describe('menu: rich row content', () => {
     assert.equal(row?.className, 'menu-item');
     const wrap = row?.children[0];
     assert.equal(wrap?.className, 'menu-item-content', 'узел обёрнут в menu-item-content');
-    assert.equal(wrap?.children[0], node, 'переданный узел — содержимое строки');
+    assert.ok(wrap?.children[0] === node, 'переданный узел — содержимое строки');
     assert.ok(
       row?.children.every((c) => c.className !== 'menu-item-label'),
       'голой подписи нет',

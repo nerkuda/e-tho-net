@@ -108,7 +108,7 @@ function inputByPlaceholder(root: ShimElement, placeholder: string): ShimElement
   const input = root
     .querySelectorAll('input')
     .find((node) => (node as any).placeholder === placeholder);
-  assert.notEqual(input, undefined, `не найдено поле с подсказкой «${placeholder}»`);
+  assert.ok(input !== undefined, `не найдено поле с подсказкой «${placeholder}»`);
   return input as ShimElement;
 }
 
