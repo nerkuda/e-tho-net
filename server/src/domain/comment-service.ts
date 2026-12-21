@@ -1080,8 +1080,10 @@ export interface CommentUpdateInputWithTargets extends CommentUpdateInput {
 
 /**
  * Нормализовать новый набор целей хронологической записи (ошибка 8e34b02f):
- * только мысли, дубли схлопываются с сохранением первого вхождения, лимит
- * {@link COMMENT_TARGETS_MAX} на итоговый набор, пустой набор — возврат в HOME.
+ * только мысли, дубли схлопываются с сохранением первого вхождения, пустой
+ * набор — возврат в HOME. Лимит {@link COMMENT_TARGETS_MAX} проверяется
+ * вызывающим ПОСЛЕ существования целей (51a1f579, единый порядок с
+ * `addCommentTarget`/REST-маршрутом целей).
  */
 function normaliseTargetReplace(
   ndb: NetworkDb,
@@ -1104,12 +1106,6 @@ function normaliseTargetReplace(
     if (seen.has(id)) continue;
     seen.add(id);
     ids.push(id);
-  }
-  if (ids.length > COMMENT_TARGETS_MAX) {
-    throw new EtnError('VALIDATION_ERROR', `at most ${COMMENT_TARGETS_MAX} targets are allowed`, {
-      field: 'targets',
-      max: COMMENT_TARGETS_MAX,
-    });
   }
   if (ids.length === 0) {
     const homeId = getHomeThoughtId(ndb);
@@ -1161,14 +1157,25 @@ export function updateComment(
     // требование 647fa34a/ADR fdb1a271 для записи блока трансклюзии в источник).
     // Захват самого комментария (`entity_type = 'comment'`) — тоже (f8d55c19).
     enforceCommentLocks(ndb, current.targets, actorUserId, id);
-    // Замена набора целей: форма (вид, дубли, лимит, HOME) → существование
-    // новых целей → захват новых целей и HOME → и только потом сверка версии
+    // Замена набора целей: форма (вид, дубли, HOME) → существование новых
+    // целей → лимит → захват новых целей и HOME → и только потом сверка версии
     // (канон «валидация формы → захват → версия», addCommentTarget, 4ba7e788).
+    // Существование — раньше лимита (51a1f579): при полном наборе и
+    // несуществующем владельце REST-маршрут добавления цели отвечает
+    // NOT_FOUND; MCP `changes.targets` приведён к тому же коду (спека
+    // cb6718dd порядок проверок не задаёт — NOT_FOUND как отсутствующая сущность).
     let targetReplace: CommentTarget[] | null = null;
     if (changes.targets !== undefined) {
       targetReplace = normaliseTargetReplace(ndb, current.kind, changes.targets);
       for (const t of targetReplace) {
         ensureOwnerExists(ndb, t.owner_type, t.owner_id);
+      }
+      if (targetReplace.length > COMMENT_TARGETS_MAX) {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          `at most ${COMMENT_TARGETS_MAX} targets are allowed`,
+          { field: 'targets', max: COMMENT_TARGETS_MAX },
+        );
       }
       for (const t of targetReplace) {
         enforceLock(ndb, t.owner_type, t.owner_id, actorUserId);

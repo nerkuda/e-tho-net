@@ -384,10 +384,240 @@ describe(
             assert.match(row.entity_title, new RegExp(`link ${sourceId} → ${targetId}`));
           }
 
+          // Копирование с новым владельцем — изменение вложения: после
+          // `created` идёт `updated` (51a1f579).
+          assert.deepEqual(
+            rowsOf(ctx, 'attachment', attachmentId).map((r) => r.action),
+            ['created', 'updated'],
+          );
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('вложения: attachments.copy/removeOwner — успех пишет, отказ и отсутствие изменений не пишут (51a1f579)', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const mkThought = async (title: string): Promise<string> =>
+            (await createThoughtViaWrite(handle.client, ctx.networkId, { title })).id;
+          const ownerA = await mkThought('Владелец A');
+          const ownerB = await mkThought('Владелец B');
+          const attRes = await callOp(handle.client, 'attachments.add', {
+            network_id: ctx.networkId,
+            owner_type: 'thought',
+            owner_id: ownerA,
+            kind: 'url',
+            url: 'https://example.com/removable',
+            title: 'Удаляемое',
+          });
+          assert.equal(attRes.isError, undefined, toolText(attRes));
+          const attachmentId = toolJson<{ id: string }>(attRes).id;
           assert.deepEqual(
             rowsOf(ctx, 'attachment', attachmentId).map((r) => r.action),
             ['created'],
           );
+
+          // Отказ copy (нет вложения) — записи нет.
+          const badCopy = await callOp(handle.client, 'attachments.copy', {
+            network_id: ctx.networkId,
+            attachment_id: randomUUID(),
+            target_owner_type: 'thought',
+            target_owner_ids: [ownerB],
+          });
+          assert.equal(badCopy.isError, true);
+          assert.deepEqual(
+            rowsOf(ctx, 'attachment', attachmentId).map((r) => r.action),
+            ['created'],
+          );
+
+          // Отказ removeOwner (нет владения) — записи нет.
+          const badRemove = await callOp(
+            handle.client,
+            'attachments.removeOwner',
+            {
+              network_id: ctx.networkId,
+              attachment_id: attachmentId,
+              owner_type: 'thought',
+              owner_id: ownerB,
+            },
+            true,
+          );
+          assert.equal(badRemove.isError, true);
+          assert.deepEqual(
+            rowsOf(ctx, 'attachment', attachmentId).map((r) => r.action),
+            ['created'],
+          );
+
+          // copy новому владельцу — одна строка updated.
+          const copy = await callOp(handle.client, 'attachments.copy', {
+            network_id: ctx.networkId,
+            attachment_id: attachmentId,
+            target_owner_type: 'thought',
+            target_owner_ids: [ownerB],
+          });
+          assert.equal(copy.isError, undefined, toolText(copy));
+          let rows = rowsOf(ctx, 'attachment', attachmentId);
+          assert.deepEqual(rows.map((r) => r.action), ['created', 'updated']);
+          assert.equal(rows[1]!.entity_title, 'attachment "Удаляемое"');
+          assert.equal(rows[1]!.user_id, ctx.adminId);
+          assert.equal(rows[1]!.layer_id, BASE_LAYER_ID);
+
+          // Повторный copy тому же владельцу — изменений нет, записи нет.
+          const copyAgain = await callOp(handle.client, 'attachments.copy', {
+            network_id: ctx.networkId,
+            attachment_id: attachmentId,
+            target_owner_type: 'thought',
+            target_owner_ids: [ownerB],
+          });
+          assert.equal(copyAgain.isError, undefined, toolText(copyAgain));
+          assert.deepEqual(toolJson<unknown[]>(copyAgain), []);
+          assert.deepEqual(
+            rowsOf(ctx, 'attachment', attachmentId).map((r) => r.action),
+            ['created', 'updated'],
+          );
+
+          // Снятие B (не последний владелец) — updated.
+          const removeB = await callOp(
+            handle.client,
+            'attachments.removeOwner',
+            {
+              network_id: ctx.networkId,
+              attachment_id: attachmentId,
+              owner_type: 'thought',
+              owner_id: ownerB,
+            },
+            true,
+          );
+          assert.equal(removeB.isError, undefined, toolText(removeB));
+          assert.deepEqual(
+            rowsOf(ctx, 'attachment', attachmentId).map((r) => r.action),
+            ['created', 'updated', 'updated'],
+          );
+
+          // Снятие A (последний живой владелец) — deleted со снимком до удаления.
+          const removeA = await callOp(
+            handle.client,
+            'attachments.removeOwner',
+            {
+              network_id: ctx.networkId,
+              attachment_id: attachmentId,
+              owner_type: 'thought',
+              owner_id: ownerA,
+            },
+            true,
+          );
+          assert.equal(removeA.isError, undefined, toolText(removeA));
+          rows = rowsOf(ctx, 'attachment', attachmentId);
+          assert.deepEqual(rows.map((r) => r.action), [
+            'created',
+            'updated',
+            'updated',
+            'deleted',
+          ]);
+          assert.equal(rows[3]!.entity_title, 'attachment "Удаляемое"');
+          assert.equal(rows[3]!.layer_id, BASE_LAYER_ID);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('внетиповые отборы: etn.custom_views.write пишет activity мысли-владельца по строке на изменение (51a1f579)', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const thought = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Мысль с отборами MCP',
+          });
+          assert.deepEqual(
+            rowsOf(ctx, 'thought', thought.id).map((r) => r.action),
+            ['created'],
+          );
+          const definition = JSON.stringify({ filters: [], sort: 'alpha', order: 'asc' });
+          const writeViews = (views: unknown[]) =>
+            handle.client.callTool({
+              name: 'etn.custom_views.write',
+              arguments: {
+                network_id: ctx.networkId,
+                thought_id: thought.id,
+                views,
+              },
+            });
+
+          // create — строка updated мысли-владельца.
+          const created = await writeViews([
+            { action: 'create', ref: 'a', name: 'Отбор 1', definition },
+          ]);
+          assert.equal(created.isError, undefined, toolText(created));
+          const viewId = toolJson<{ items: Array<{ id: string; version: number }> }>(
+            created,
+          ).items[0]!.id;
+          let rows = rowsOf(ctx, 'thought', thought.id);
+          assert.deepEqual(rows.map((r) => r.action), ['created', 'updated']);
+          assert.equal(rows[1]!.entity_title, 'thought without type, "Мысль с отборами MCP"');
+          assert.equal(rows[1]!.user_id, ctx.adminId);
+          assert.equal(rows[1]!.layer_id, BASE_LAYER_ID);
+
+          // Батч из двух изменений (update + create) — строка на каждое изменение.
+          const batch = await writeViews([
+            { action: 'update', id: viewId, expected_version: 1, name: 'Отбор 1 (правка)' },
+            { action: 'create', ref: 'b', name: 'Отбор 2', definition },
+          ]);
+          assert.equal(batch.isError, undefined, toolText(batch));
+          assert.deepEqual(
+            rowsOf(ctx, 'thought', thought.id).map((r) => r.action),
+            ['created', 'updated', 'updated', 'updated'],
+          );
+
+          // reuse (on_duplicate: 'reuse') изменением не считается — записи нет.
+          const reused = await writeViews([
+            { action: 'create', name: 'Отбор 2', definition, on_duplicate: 'reuse' },
+          ]);
+          assert.equal(reused.isError, undefined, toolText(reused));
+          assert.deepEqual(
+            rowsOf(ctx, 'thought', thought.id).map((r) => r.action),
+            ['created', 'updated', 'updated', 'updated'],
+          );
+
+          // Отказ (DUPLICATE имени при fail) — записи нет.
+          const duplicate = await writeViews([
+            { action: 'create', name: 'Отбор 1 (правка)', definition },
+          ]);
+          assert.equal(duplicate.isError, true);
+          assert.deepEqual(
+            rowsOf(ctx, 'thought', thought.id).map((r) => r.action),
+            ['created', 'updated', 'updated', 'updated'],
+          );
+
+          // Отказ (чужой id) — записи нет.
+          const foreign = await writeViews([
+            { action: 'update', id: randomUUID(), name: 'Чужой' },
+          ]);
+          assert.equal(foreign.isError, true);
+          assert.deepEqual(
+            rowsOf(ctx, 'thought', thought.id).map((r) => r.action),
+            ['created', 'updated', 'updated', 'updated'],
+          );
+
+          // delete — тоже строка обновления владельца (отбор исчез из мысли).
+          const deleted = await writeViews([{ action: 'delete', id: viewId }]);
+          assert.equal(deleted.isError, undefined, toolText(deleted));
+          rows = rowsOf(ctx, 'thought', thought.id);
+          assert.deepEqual(rows.map((r) => r.action), [
+            'created',
+            'updated',
+            'updated',
+            'updated',
+            'updated',
+          ]);
         } finally {
           await handle.close();
         }

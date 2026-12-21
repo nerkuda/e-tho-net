@@ -755,6 +755,10 @@ const HANDLERS: Record<string, OpHandler> = {
           { target_owner_type: a.target_owner_type, target_owner_ids: a.target_owner_ids },
           rt.deps.auth.userId,
         );
+        // Муль-владение: копия добавляет владельцев той же строке — новое
+        // владение меняет вложение, строка журнала `updated` (51a1f579,
+        // требование b0c7a57c). Без новых владельцев изменения нет, журнал молчит.
+        const snapshot = copied.added.length > 0 ? getAttachment(ndb, a.attachment_id) : null;
         return {
           result: copied,
           // Нет новых строк-копий (муль-владение): на каждое добавленное
@@ -767,7 +771,13 @@ const HANDLERS: Record<string, OpHandler> = {
               owner_id: ref.owner_id,
             },
           })),
-          activity: [],
+          ...(snapshot === null
+            ? {}
+            : {
+                activity: [
+                  { kind: 'attachment' as const, action: 'updated' as const, attachment: snapshot },
+                ],
+              }),
           audit: {
             action: 'etn.attachments.copy',
             targetType: 'attachment',
@@ -857,6 +867,9 @@ const HANDLERS: Record<string, OpHandler> = {
       const ndb = openMemberNetwork(rt, a.network_id);
       const fx = mcpWriteFx(rt, a.network_id, extra.requestId);
       const removed = runWrite(ndb, fx, () => {
+        // Снимок до снятия: при уходе последнего владельца вложение удаляется,
+        // и строка журнала обязана сохранить его заголовок (51a1f579).
+        const before = getAttachment(ndb, a.attachment_id);
         const result = removeOwner(
           ndb,
           a.attachment_id,
@@ -883,6 +896,22 @@ const HANDLERS: Record<string, OpHandler> = {
               ? ([{ type: 'attachment.deleted' as const, data: { id: a.attachment_id } }] as const)
               : []),
           ],
+          // Снятие владения — изменение вложения (51a1f579, требование
+          // b0c7a57c): `updated`; уход последнего живого владельца удаляет
+          // вложение — `deleted` со снимком до удаления.
+          ...(before === null
+            ? {}
+            : {
+                activity: [
+                  {
+                    kind: 'attachment' as const,
+                    action: result.attachment_deleted
+                      ? ('deleted' as const)
+                      : ('updated' as const),
+                    attachment: before,
+                  },
+                ],
+              }),
           audit: {
             action: 'etn.attachments.removeOwner',
             targetType: 'attachment',

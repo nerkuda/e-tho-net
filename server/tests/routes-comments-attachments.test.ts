@@ -262,6 +262,17 @@ describe(
         assert.equal(error.details?.field, 'targets');
         assert.equal(error.details?.max, 100);
 
+        // 51a1f579: несуществующая цель при полном наборе — 404 NOT_FOUND
+        // (существование раньше лимита; тот же порядок, что у MCP targets).
+        const missingAtFull = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${comment.id}/targets`,
+          headers: authHeaders(ctx),
+          payload: { owner_type: 'thought', owner_id: '00000000-0000-0000-0000-000000000000' },
+        });
+        assert.equal(missingAtFull.statusCode, 404, missingAtFull.body);
+        assert.equal(missingAtFull.json().error.code, 'NOT_FOUND');
+
         // Набор и версия не изменились.
         const read = await ctx.app.inject({
           method: 'GET',

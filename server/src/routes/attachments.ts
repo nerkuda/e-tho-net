@@ -513,10 +513,22 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
         const ndb = openRouteNetworkDb(deps, req, input.network_id, app.appLogger);
         const result = runWrite(ndb, restWriteFx(deps, req, input.network_id), () => {
           const copied = copyAttachment(ndb, input.attachment_id, parsed, req.auth!.user.id);
-          // С муль-владением (0.12.1) копия = добавление владельцев той же
-          // строке; на каждое новое владение — `attachment.owner.added`
-          // (задача f77382ba, операция 45903e1d).
-          return { result: copied, events: ownerAddedEvents(input.attachment_id, copied.added) };
+          // Муль-владение: копия = добавление владельцев той же строке; новое
+          // владение меняет вложение — строка журнала обновления (51a1f579,
+          // требование b0c7a57c). Без новых владельцев изменения нет, журнал молчит.
+          const snapshot =
+            copied.added.length > 0 ? getAttachment(ndb, input.attachment_id) : null;
+          return {
+            result: copied,
+            events: ownerAddedEvents(input.attachment_id, copied.added),
+            ...(snapshot === null
+              ? {}
+              : {
+                  activity: [
+                    { kind: 'attachment' as const, action: 'updated' as const, attachment: snapshot },
+                  ],
+                }),
+          };
         });
         sendSuccess(reply, result);
       },
@@ -580,8 +592,21 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
             input.owner_ids as string[],
             req.auth!.user.id,
           );
-          // На каждое новое владение — `attachment.owner.added` (операция 6ba247cc).
-          return { result: added, events: ownerAddedEvents(input.attachment_id, added.added) };
+          // Новое владение меняет вложение — строка журнала обновления
+          // (51a1f579, требование b0c7a57c); идемпотентный повтор без
+          // добавленных владений изменения не несёт и журнал не пишет.
+          const snapshot = added.added.length > 0 ? getAttachment(ndb, input.attachment_id) : null;
+          return {
+            result: added,
+            events: ownerAddedEvents(input.attachment_id, added.added),
+            ...(snapshot === null
+              ? {}
+              : {
+                  activity: [
+                    { kind: 'attachment' as const, action: 'updated' as const, attachment: snapshot },
+                  ],
+                }),
+          };
         });
         sendSuccess(reply, result);
       },
@@ -595,6 +620,9 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
         const ownerType = input.owner_type as AttachmentOwnerType;
         const ndb = openRouteNetworkDb(deps, req, input.network_id, app.appLogger);
         const result = runWrite(ndb, restWriteFx(deps, req, input.network_id), () => {
+          // Снимок до снятия: при уходе последнего владельца вложение
+          // удаляется, и строка журнала обязана сохранить его заголовок (51a1f579).
+          const before = getAttachment(ndb, input.attachment_id);
           const removed = removeOwner(
             ndb,
             input.attachment_id,
@@ -619,7 +647,23 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
               ? ([{ type: 'attachment.deleted', data: { id: input.attachment_id } }] as const)
               : []),
           ];
-          return { result: removed, events };
+          return {
+            result: removed,
+            events,
+            ...(before === null
+              ? {}
+              : {
+                  activity: [
+                    {
+                      kind: 'attachment' as const,
+                      action: removed.attachment_deleted
+                        ? ('deleted' as const)
+                        : ('updated' as const),
+                      attachment: before,
+                    },
+                  ],
+                }),
+          };
         });
         sendSuccess(reply, result);
       },

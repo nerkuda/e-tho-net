@@ -1282,6 +1282,40 @@ describe(
       }
     });
 
+    it('51a1f579: полный набор + несуществующая цель — NOT_FOUND раньше лимита (единый порядок с REST-маршрутом целей)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const ids = seedThoughts(ndb, 100);
+        const first = ids[0]!;
+        const comment = createComment(
+          ndb,
+          'thought',
+          first,
+          { kind: 'chronological', body_md: 'x' },
+          USER,
+        );
+        // 100 существующих + одна несуществующая = 101: существование целей
+        // проверяется до лимита — NOT_FOUND, а не VALIDATION_ERROR (51a1f579).
+        assert.throws(
+          () =>
+            updateComment(
+              ndb,
+              comment.id,
+              { targets: [...ids, randomUUID()] },
+              comment.version,
+              USER,
+            ),
+          (e: unknown) => e instanceof EtnError && e.code === 'NOT_FOUND',
+          'несуществующая цель при полном наборе — NOT_FOUND, а не лимит',
+        );
+        const after = getComment(ndb, comment.id);
+        assert.equal(after?.version, comment.version);
+        assert.deepEqual(after?.targets, [{ owner_type: 'thought', owner_id: first }]);
+      } finally {
+        ndb.close();
+      }
+    });
+
     it('8e34b02f: постоянный комментарий targets отвергает — VALIDATION_ERROR field targets', () => {
       const ndb = createInMemoryNetworkDb();
       try {
@@ -1784,6 +1818,32 @@ describe(
         const after = getComment(ndb, comment.id);
         assert.equal(after?.version, before?.version, 'версия не выросла');
         assert.deepEqual(after?.targets, before?.targets, 'набор целей не изменился');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('54791704/51a1f579: полный набор + несуществующая цель — NOT_FOUND раньше лимита', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const ids = seedThoughts(ndb, 100);
+        const comment = createCommentWithTargets(
+          ndb,
+          ids.map((id) => ({ owner_type: 'thought' as const, owner_id: id })),
+          { kind: 'chronological', body_md: 'x' },
+          USER,
+        );
+        assert.equal(comment.targets.length, 100);
+        // Существование цели — до лимита (тот же порядок, что у MCP targets):
+        // несуществующий владелец при полном наборе даёт NOT_FOUND.
+        assert.throws(
+          () => addCommentTarget(ndb, comment.id, 'thought', randomUUID(), comment.version, USER),
+          (e: unknown) => e instanceof EtnError && e.code === 'NOT_FOUND',
+          'полный набор + несуществующая цель — NOT_FOUND, а не VALIDATION_ERROR',
+        );
+        const after = getComment(ndb, comment.id);
+        assert.equal(after?.version, comment.version);
+        assert.equal(after?.targets.length, 100);
       } finally {
         ndb.close();
       }

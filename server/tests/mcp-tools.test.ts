@@ -1592,6 +1592,96 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
     }
   });
 
+  it('51a1f579: etn.comments.update targets при полном наборе и несуществующей цели — NOT_FOUND раньше лимита', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      // 100 существующих мыслей-целей — прямо в БД, как в прочих тестах MCP.
+      const targetIds: string[] = [];
+      for (let i = 0; i < 100; i += 1) {
+        const id = randomUUID();
+        targetIds.push(id);
+        ndb
+          .prepare(
+            `INSERT INTO thoughts (id, title, title_norm, type_id, active, is_protected, is_root,
+                                   version, created_at, created_by, updated_at, updated_by)
+             VALUES (?, ?, ?, NULL, 1, 0, 0, 1, '2024', ?, '2024', ?)`,
+          )
+          .run(id, `Цель ${i}`, `цель ${i}`, ctx.adminId, ctx.adminId);
+      }
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const owner = await createThoughtViaWrite(handle.client, ctx.networkId, {
+          title: 'Владелец записи',
+        });
+        const upserted = await callWrite(handle.client, ctx.networkId, [
+          {
+            thought_id: owner.id,
+            chronicle: [
+              { title: 'Запись', body_md: 'Исходный текст', valid_from: '2026-08-01' },
+            ],
+          },
+        ]);
+        const commentId = upserted.items[0]!.chronicle![0]!.id;
+
+        // 100 существующих + 1 несуществующая = 101: существование целей
+        // проверяется до лимита → NOT_FOUND (единый порядок с REST-маршрутом
+        // целей; спека cb6718dd порядок не задаёт — решение 51a1f579).
+        const res = await handle.client.callTool({
+          name: 'etn.comments.update',
+          arguments: {
+            network_id: ctx.networkId,
+            comment_id: commentId,
+            changes: { targets: [...targetIds, randomUUID()] },
+            expected_version: 1,
+          },
+        });
+        assert.equal(res.isError, true, toolText(res));
+        const text = toolText(res);
+        assert.match(text, /NOT_FOUND/, `ожидался NOT_FOUND, получено: ${text}`);
+        assert.ok(!text.includes('VALIDATION_ERROR'), `лимит не должен срабатывать раньше: ${text}`);
+
+        // Запись и версия не изменились.
+        const got = toolJson<{
+          version: number;
+          targets: Array<{ owner_type: string; owner_id: string }>;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.comments.get',
+            arguments: { network_id: ctx.networkId, comment_id: commentId },
+          }),
+        );
+        assert.equal(got.version, 1);
+        assert.deepEqual(got.targets, [{ owner_type: 'thought', owner_id: owner.id }]);
+
+        // Контроль: 101 существующая цель — по-прежнему VALIDATION_ERROR лимита.
+        const extra = randomUUID();
+        ndb
+          .prepare(
+            `INSERT INTO thoughts (id, title, title_norm, type_id, active, is_protected, is_root,
+                                   version, created_at, created_by, updated_at, updated_by)
+             VALUES (?, 'Цель 100', 'цель 100', NULL, 1, 0, 0, 1, '2024', ?, '2024', ?)`,
+          )
+          .run(extra, ctx.adminId, ctx.adminId);
+        const over = await handle.client.callTool({
+          name: 'etn.comments.update',
+          arguments: {
+            network_id: ctx.networkId,
+            comment_id: commentId,
+            changes: { targets: [...targetIds, extra] },
+            expected_version: 1,
+          },
+        });
+        assert.equal(over.isError, true, toolText(over));
+        assert.match(toolText(over), /VALIDATION_ERROR/, toolText(over));
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
   it('etn.types.list returns both catalogues with hierarchy and effective properties (O4)', async () => {
     const ctx = await buildMcpContext();
     try {

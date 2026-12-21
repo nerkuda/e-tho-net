@@ -99,6 +99,36 @@ async function apiDeleteThought(
   return res.statusCode;
 }
 
+/** Крошечный PNG (1×1) — файловое вложение без сетевого обогащения. */
+const PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+async function apiUploadPng(
+  ctx: RestTestContext,
+  thoughtId: string,
+  title: string,
+): Promise<string> {
+  const res = await ctx.app.inject({
+    method: 'POST',
+    url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}/attachments/file`,
+    headers: authHeaders(ctx),
+    payload: { mime_type: 'image/png', data_base64: PNG_BASE64, title },
+  });
+  assert.equal(res.statusCode, 201, res.body);
+  return (res.json().data as { id: string }).id;
+}
+
+async function apiCreateType(ctx: RestTestContext, name: string): Promise<string> {
+  const res = await ctx.app.inject({
+    method: 'POST',
+    url: `/api/v1/networks/${ctx.networkId}/thought-types`,
+    headers: authHeaders(ctx),
+    payload: { name },
+  });
+  assert.equal(res.statusCode, 201, res.body);
+  return (res.json().data as { id: string }).id;
+}
+
 async function apiAcquireLock(
   ctx: RestTestContext,
   key: string,
@@ -718,6 +748,487 @@ describe(
         assert.equal(permDetach.json().error.code, 'VALIDATION_ERROR');
         assert.equal(await countFor(permanentId), 1, 'VALIDATION_ERROR (отвязка) — записи нет');
         assert.equal(await countFor(comment.id), 2);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('REST: PATCH комментария пишет activity comment/updated; отказ — записи нет (51a1f579)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const thoughtId = (await apiCreateThought(ctx, { title: 'Мысль с комментарием' })).data
+          .id as string;
+        const created = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}/comments`,
+          headers: authHeaders(ctx),
+          payload: { kind: 'chronological', body_md: 'Исходный текст' },
+        });
+        assert.equal(created.statusCode, 201, created.body);
+        const comment = created.json().data as { id: string; version: number };
+        const rowsFor = async () =>
+          apiListActivity(
+            ctx,
+            ctx.adminKey,
+            `?entity_type=comment&entity_id=${comment.id}`,
+          );
+        let list = await rowsFor();
+        assert.equal(list.meta.total, 1, 'создание комментария');
+
+        // Успех PATCH → ровно одна новая строка comment/updated.
+        const patched = await ctx.app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${comment.id}`,
+          headers: { ...authHeaders(ctx), 'if-match': '1' },
+          payload: { body_md: 'Новый текст' },
+        });
+        assert.equal(patched.statusCode, 200, patched.body);
+        list = await rowsFor();
+        assert.equal(list.meta.total, 2, 'создание + правка');
+        assert.equal(list.data[0]!.action, 'updated');
+        assert.equal(list.data[0]!.entity_type, 'comment');
+        assert.equal(list.data[0]!.entity_id, comment.id);
+        assert.equal(list.data[0]!.user_id, ctx.adminId);
+        assert.equal(list.data[0]!.layer_id, BASE_LAYER_ID);
+        assert.equal(list.data[0]!.entity_title, 'comment on thought "Новый текст"');
+
+        // Отказ (VERSION_CONFLICT) — записи нет.
+        const stale = await ctx.app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${comment.id}`,
+          headers: { ...authHeaders(ctx), 'if-match': '999' },
+          payload: { body_md: 'Чужая правка' },
+        });
+        assert.equal(stale.statusCode, 409, stale.body);
+        assert.equal(stale.json().error.code, 'VERSION_CONFLICT');
+        list = await rowsFor();
+        assert.equal(list.meta.total, 2, 'VERSION_CONFLICT — записи нет');
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('REST: владельцы вложений (owners add / copy / owners remove) пишут activity (51a1f579)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const a = (await apiCreateThought(ctx, { title: 'Владелец A' })).data.id as string;
+        const b = (await apiCreateThought(ctx, { title: 'Владелец B' })).data.id as string;
+        const c = (await apiCreateThought(ctx, { title: 'Владелец C' })).data.id as string;
+        const att = await apiUploadPng(ctx, a, 'Картинка-журнал');
+        const rowsFor = async () =>
+          apiListActivity(
+            ctx,
+            ctx.adminKey,
+            `?entity_type=attachment&entity_id=${att}`,
+          );
+        let list = await rowsFor();
+        assert.deepEqual(list.data.map((r) => r.action), ['created']);
+
+        // POST /owners — добавление владельца B → одна строка updated.
+        const add = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/attachments/${att}/owners`,
+          headers: authHeaders(ctx),
+          payload: { owner_type: 'thought', owner_ids: [b] },
+        });
+        assert.equal(add.statusCode, 200, add.body);
+        list = await rowsFor();
+        assert.deepEqual(list.data.map((r) => r.action), ['updated', 'created']);
+        assert.equal(list.data[0]!.entity_type, 'attachment');
+        assert.equal(list.data[0]!.entity_id, att);
+        assert.equal(list.data[0]!.user_id, ctx.adminId);
+        assert.equal(list.data[0]!.layer_id, BASE_LAYER_ID);
+        assert.equal(list.data[0]!.entity_title, 'attachment "Картинка-журнал"');
+
+        // Идемпотентное добавление уже привязанного владельца — изменений нет, записи нет.
+        const idem = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/attachments/${att}/owners`,
+          headers: authHeaders(ctx),
+          payload: { owner_type: 'thought', owner_ids: [b] },
+        });
+        assert.equal(idem.statusCode, 200, idem.body);
+        list = await rowsFor();
+        assert.equal(list.meta.total, 2, 'идемпотентное добавление — без записи');
+
+        // POST /copy новому владельцу C → ещё одна строка updated.
+        const copy = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/attachments/${att}/copy`,
+          headers: authHeaders(ctx),
+          payload: { target_owner_type: 'thought', target_owner_ids: [c] },
+        });
+        assert.equal(copy.statusCode, 200, copy.body);
+        list = await rowsFor();
+        assert.deepEqual(list.data.map((r) => r.action), ['updated', 'updated', 'created']);
+
+        // DELETE /owners снятие B (остаются A и C) → updated.
+        const rmB = await ctx.app.inject({
+          method: 'DELETE',
+          url: `/api/v1/networks/${ctx.networkId}/attachments/${att}/owners`,
+          headers: authHeaders(ctx),
+          payload: { owner_type: 'thought', owner_id: b },
+        });
+        assert.equal(rmB.statusCode, 200, rmB.body);
+        list = await rowsFor();
+        assert.deepEqual(list.data.map((r) => r.action), [
+          'updated',
+          'updated',
+          'updated',
+          'created',
+        ]);
+        assert.equal(list.data[0]!.entity_title, 'attachment "Картинка-журнал"');
+
+        // Снятие A (остаётся C) → updated, снятие C (последний владелец) → deleted.
+        for (const owner of [a, c]) {
+          const res = await ctx.app.inject({
+            method: 'DELETE',
+            url: `/api/v1/networks/${ctx.networkId}/attachments/${att}/owners`,
+            headers: authHeaders(ctx),
+            payload: { owner_type: 'thought', owner_id: owner },
+          });
+          assert.equal(res.statusCode, 200, res.body);
+        }
+        list = await rowsFor();
+        assert.deepEqual(list.data.map((r) => r.action), [
+          'deleted',
+          'updated',
+          'updated',
+          'updated',
+          'updated',
+          'created',
+        ]);
+        assert.equal(list.data[0]!.entity_title, 'attachment "Картинка-журнал"');
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('REST: отказы владельцев вложений activity не пишут (51a1f579)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const a = (await apiCreateThought(ctx, { title: 'Владелец A' })).data.id as string;
+        const b = (await apiCreateThought(ctx, { title: 'Владелец B' })).data.id as string;
+        const att = await apiUploadPng(ctx, a, 'Картинка-отказы');
+        const missing = randomUUID();
+        const countFor = async (id: string): Promise<number> => {
+          const list = await apiListActivity(
+            ctx,
+            ctx.adminKey,
+            `?entity_type=attachment&entity_id=${id}`,
+          );
+          assert.equal(list.statusCode, 200);
+          return list.meta.total;
+        };
+        assert.equal(await countFor(att), 1);
+
+        // copy несуществующего вложения → 404.
+        const copyMissing = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/attachments/${missing}/copy`,
+          headers: authHeaders(ctx),
+          payload: { target_owner_type: 'thought', target_owner_ids: [b] },
+        });
+        assert.equal(copyMissing.statusCode, 404, copyMissing.body);
+        assert.equal(copyMissing.json().error.code, 'NOT_FOUND');
+        assert.equal(await countFor(missing), 0, 'copy 404 — записи нет');
+
+        // copy с несуществующей целью → 422.
+        const copyBadTarget = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/attachments/${att}/copy`,
+          headers: authHeaders(ctx),
+          payload: { target_owner_type: 'thought', target_owner_ids: [missing] },
+        });
+        assert.equal(copyBadTarget.statusCode, 422, copyBadTarget.body);
+        assert.equal(copyBadTarget.json().error.code, 'VALIDATION_ERROR');
+        assert.equal(await countFor(att), 1, 'copy 422 — записи нет');
+
+        // owners add несуществующего вложения → 404, несуществующего владельца → 422.
+        const addMissingAtt = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/attachments/${missing}/owners`,
+          headers: authHeaders(ctx),
+          payload: { owner_type: 'thought', owner_ids: [b] },
+        });
+        assert.equal(addMissingAtt.statusCode, 404, addMissingAtt.body);
+        assert.equal(await countFor(missing), 0, 'owners add 404 — записи нет');
+
+        const addMissingOwner = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/attachments/${att}/owners`,
+          headers: authHeaders(ctx),
+          payload: { owner_type: 'thought', owner_ids: [missing] },
+        });
+        assert.equal(addMissingOwner.statusCode, 422, addMissingOwner.body);
+        assert.equal(await countFor(att), 1, 'owners add 422 — записи нет');
+
+        // owners remove отсутствующего владения → 404.
+        const removeMissingOwnership = await ctx.app.inject({
+          method: 'DELETE',
+          url: `/api/v1/networks/${ctx.networkId}/attachments/${att}/owners`,
+          headers: authHeaders(ctx),
+          payload: { owner_type: 'thought', owner_id: b },
+        });
+        assert.equal(removeMissingOwnership.statusCode, 404, removeMissingOwnership.body);
+        assert.equal(removeMissingOwnership.json().error.code, 'NOT_FOUND');
+        assert.equal(await countFor(att), 1, 'owners remove 404 — записи нет');
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('REST: внетиповые отборы create/patch/delete пишут activity обновления мысли-владельца (51a1f579)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const thoughtId = (await apiCreateThought(ctx, { title: 'Мысль с отбором' })).data
+          .id as string;
+        const base = `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}/views`;
+        const rowsFor = async () =>
+          apiListActivity(
+            ctx,
+            ctx.adminKey,
+            `?entity_type=thought&entity_id=${thoughtId}`,
+          );
+        const definition = JSON.stringify({ filters: [], sort: 'alpha', order: 'asc' });
+        let list = await rowsFor();
+        assert.deepEqual(list.data.map((r) => r.action), ['created']);
+
+        // POST — одна строка thought/updated владельца.
+        const created = await ctx.app.inject({
+          method: 'POST',
+          url: base,
+          headers: authHeaders(ctx),
+          payload: { name: 'Мой отбор', definition },
+        });
+        assert.equal(created.statusCode, 201, created.body);
+        const view = created.json().data as { id: string; version: number };
+        list = await rowsFor();
+        assert.deepEqual(list.data.map((r) => r.action), ['updated', 'created']);
+        assert.equal(list.data[0]!.entity_type, 'thought');
+        assert.equal(list.data[0]!.entity_id, thoughtId);
+        assert.equal(list.data[0]!.user_id, ctx.adminId);
+        assert.equal(list.data[0]!.layer_id, BASE_LAYER_ID);
+        assert.equal(list.data[0]!.entity_title, 'thought without type, "Мысль с отбором"');
+
+        // PATCH — ещё одна строка.
+        const patched = await ctx.app.inject({
+          method: 'PATCH',
+          url: `${base}/${view.id}`,
+          headers: { ...authHeaders(ctx), 'if-match': '1' },
+          payload: { name: 'Мой отбор (правка)' },
+        });
+        assert.equal(patched.statusCode, 200, patched.body);
+        list = await rowsFor();
+        assert.deepEqual(list.data.map((r) => r.action), ['updated', 'updated', 'created']);
+
+        // DELETE — ещё одна строка.
+        const deleted = await ctx.app.inject({
+          method: 'DELETE',
+          url: `${base}/${view.id}`,
+          headers: { ...authHeaders(ctx), 'if-match': '2' },
+        });
+        assert.equal(deleted.statusCode, 204, deleted.body);
+        list = await rowsFor();
+        assert.deepEqual(list.data.map((r) => r.action), [
+          'updated',
+          'updated',
+          'updated',
+          'created',
+        ]);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('REST: отказы внетиповых отборов activity не пишут (51a1f579)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const thoughtId = (await apiCreateThought(ctx, { title: 'Мысль с отборами-отказы' })).data
+          .id as string;
+        const base = `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}/views`;
+        const definition = JSON.stringify({ filters: [], sort: 'alpha', order: 'asc' });
+        const countFor = async (): Promise<number> => {
+          const list = await apiListActivity(
+            ctx,
+            ctx.adminKey,
+            `?entity_type=thought&entity_id=${thoughtId}`,
+          );
+          assert.equal(list.statusCode, 200);
+          return list.meta.total;
+        };
+        assert.equal(await countFor(), 1);
+
+        const created = await ctx.app.inject({
+          method: 'POST',
+          url: base,
+          headers: authHeaders(ctx),
+          payload: { name: 'Отбор-1', definition },
+        });
+        assert.equal(created.statusCode, 201, created.body);
+        const view = created.json().data as { id: string; version: number };
+        assert.equal(await countFor(), 2);
+
+        // DUPLICATE имени — 409, записи нет.
+        const duplicate = await ctx.app.inject({
+          method: 'POST',
+          url: base,
+          headers: authHeaders(ctx),
+          payload: { name: '  отбор-1 ', definition },
+        });
+        assert.equal(duplicate.statusCode, 409, duplicate.body);
+        assert.equal(duplicate.json().error.code, 'DUPLICATE');
+        assert.equal(await countFor(), 2, 'DUPLICATE — записи нет');
+
+        // VERSION_CONFLICT на PATCH — 409, записи нет.
+        const stalePatch = await ctx.app.inject({
+          method: 'PATCH',
+          url: `${base}/${view.id}`,
+          headers: { ...authHeaders(ctx), 'if-match': '999' },
+          payload: { name: 'Отбор-2' },
+        });
+        assert.equal(stalePatch.statusCode, 409, stalePatch.body);
+        assert.equal(stalePatch.json().error.code, 'VERSION_CONFLICT');
+        assert.equal(await countFor(), 2, 'VERSION_CONFLICT — записи нет');
+
+        // Чужой/несуществующий viewId на PATCH и DELETE — 404, записи нет.
+        const foreign = randomUUID();
+        const missingPatch = await ctx.app.inject({
+          method: 'PATCH',
+          url: `${base}/${foreign}`,
+          headers: authHeaders(ctx),
+          payload: { name: 'Нет такого' },
+        });
+        assert.equal(missingPatch.statusCode, 404, missingPatch.body);
+        assert.equal(await countFor(), 2, 'PATCH 404 — записи нет');
+
+        const missingDelete = await ctx.app.inject({
+          method: 'DELETE',
+          url: `${base}/${foreign}`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(missingDelete.statusCode, 404, missingDelete.body);
+        assert.equal(await countFor(), 2, 'DELETE 404 — записи нет');
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('REST: move-to-type и move-to-thought пишут activity обоих владельцев (51a1f579)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const h = authHeaders(ctx);
+        const definition = JSON.stringify({ filters: [], sort: 'alpha', order: 'asc' });
+        const typeId = await apiCreateType(ctx, 'тип-журнал-переноса');
+        const thoughtId = (await apiCreateThought(ctx, {
+          title: 'Мысль-источник',
+          type_id: typeId,
+        })).data.id as string;
+        const targetThoughtId = (await apiCreateThought(ctx, {
+          title: 'Мысль-получатель',
+          type_id: typeId,
+        })).data.id as string;
+        const countFor = async (entityType: string, entityId: string): Promise<number> => {
+          const list = await apiListActivity(
+            ctx,
+            ctx.adminKey,
+            `?entity_type=${entityType}&entity_id=${entityId}`,
+          );
+          assert.equal(list.statusCode, 200);
+          return list.meta.total;
+        };
+        const latestFor = async (
+          entityType: string,
+          entityId: string,
+        ): Promise<ActivityRow> => {
+          const list = await apiListActivity(
+            ctx,
+            ctx.adminKey,
+            `?entity_type=${entityType}&entity_id=${entityId}`,
+          );
+          assert.equal(list.statusCode, 200);
+          assert.ok(list.data[0] !== undefined, 'должна быть запись');
+          return list.data[0]!;
+        };
+        const thoughtTitle = `thought of type ${typeId}, "Мысль-источник"`;
+        const typeTitle = 'thought type "тип-журнал-переноса"';
+
+        // move-to-type: внетиповой отбор мысли становится отбором типа.
+        const custom = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}/views`,
+          headers: h,
+          payload: { name: 'Переносимый', definition },
+        });
+        assert.equal(custom.statusCode, 201, custom.body);
+        const viewId = (custom.json().data as { id: string }).id;
+        const thoughtBefore = await countFor('thought', thoughtId);
+        const typeBefore = await countFor('thought_type', typeId);
+
+        const toType = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}/views/${viewId}/move-to-type`,
+          headers: h,
+        });
+        assert.equal(toType.statusCode, 200, toType.body);
+        assert.equal(await countFor('thought', thoughtId), thoughtBefore + 1);
+        assert.equal(await countFor('thought_type', typeId), typeBefore + 1);
+        const thoughtRow = await latestFor('thought', thoughtId);
+        assert.equal(thoughtRow.action, 'updated');
+        assert.equal(thoughtRow.entity_title, thoughtTitle);
+        const typeRow = await latestFor('thought_type', typeId);
+        assert.equal(typeRow.action, 'updated');
+        assert.equal(typeRow.entity_title, typeTitle);
+
+        // move-to-thought: отбор типа становится внетиповым у мысли-получателя.
+        const thoughtTwoBefore = await countFor('thought', targetThoughtId);
+        const typeBefore2 = await countFor('thought_type', typeId);
+        const toThought = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thought-types/${typeId}/views/${viewId}/move-to-thought`,
+          headers: h,
+          payload: { target_thought_id: targetThoughtId },
+        });
+        assert.equal(toThought.statusCode, 200, toThought.body);
+        assert.equal(await countFor('thought', targetThoughtId), thoughtTwoBefore + 1);
+        assert.equal(await countFor('thought_type', typeId), typeBefore2 + 1);
+        const targetRow = await latestFor('thought', targetThoughtId);
+        assert.equal(targetRow.action, 'updated');
+        assert.equal(targetRow.entity_title, `thought of type ${typeId}, "Мысль-получатель"`);
+        const typeRow2 = await latestFor('thought_type', typeId);
+        assert.equal(typeRow2.action, 'updated');
+        assert.equal(typeRow2.entity_title, typeTitle);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('REST: порядок свойств мысли (PUT /thoughts/:id/properties/order) activity не пишет — осознанное исключение (51a1f579)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const thoughtId = (await apiCreateThought(ctx, { title: 'Мысль с порядком свойств' })).data
+          .id as string;
+        const before = await apiListActivity(
+          ctx,
+          ctx.adminKey,
+          `?entity_type=thought&entity_id=${thoughtId}`,
+        );
+        assert.equal(before.meta.total, 1);
+
+        const res = await ctx.app.inject({
+          method: 'PUT',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}/properties/order`,
+          headers: authHeaders(ctx),
+          payload: { items: [] },
+        });
+        assert.equal(res.statusCode, 200, res.body);
+
+        const after = await apiListActivity(
+          ctx,
+          ctx.adminKey,
+          `?entity_type=thought&entity_id=${thoughtId}`,
+        );
+        assert.equal(after.meta.total, 1, 'порядок свойств — исключение: activity не пишется');
       } finally {
         await closeRestContext(ctx);
       }
