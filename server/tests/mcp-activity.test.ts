@@ -28,6 +28,7 @@ import { BASE_LAYER_ID, type AnyRealtimeEvent } from '@etn/shared';
 import { openNetworkDb } from '../src/db/network-db.js';
 import { listAttachments } from '../src/domain/attachment-service.js';
 import { createLink, updateLink } from '../src/domain/link-service.js';
+import { createThought } from '../src/domain/thought-service.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
 import { createTypeProperty } from '../src/domain/property-service.js';
 import {
@@ -1071,6 +1072,80 @@ describe(
         );
         const createdEvents = seen.filter((e) => e.type === 'attachment.created');
         assert.equal(createdEvents.length, 0, 'хэш-reuse не порождает событие attachment.created');
+      } finally {
+        unsubscribe();
+        await handle.close();
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('копирование: copy_subtree reuse внутри сети — хэш-reuse вложения дубля не пишет attachment created и событие (497b4bb0)', async () => {
+      const ctx = await buildMcpContext();
+      const seen: AnyRealtimeEvent[] = [];
+      const unsubscribe = ctx.pubsub.subscribe(ctx.networkId, (e) =>
+        seen.push(e as unknown as AnyRealtimeEvent),
+      );
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        // Дубль-цель создан РАНЬШЕ источника: dedupe при reuse выберет его,
+        // а не сам источник (иначе reuse вырождается в самоссылку).
+        const target = createThought(ndb, { title: 'Дубль reuse внутри сети' }, ctx.adminId);
+        const source = createThought(ndb, { title: 'Дубль reuse внутри сети' }, ctx.adminId);
+        const add = await callOp(handle.client, 'attachments.add', {
+          network_id: ctx.networkId,
+          owner_type: 'thought',
+          owner_id: source.id,
+          kind: 'file',
+          mime_type: 'text/plain',
+          data_base64: Buffer.from('fillReusedThoughts intra-network hash reuse 497b4bb0').toString('base64'),
+          title: 'Файл докопирования дубля',
+        });
+        assert.equal(add.isError, undefined, toolText(add));
+        const sourceAtt = toolJson<{ id: string }>(add);
+        const rowsBefore = allActivity(ctx).filter((r) => r.entity_type === 'attachment');
+        assert.deepEqual(
+          rowsBefore.filter((r) => r.entity_id === sourceAtt.id).map((r) => r.action),
+          ['created'],
+        );
+        assert.equal(listAttachments(ndb, 'thought', target.id).length, 0, 'у дубля вложений ещё нет');
+
+        seen.length = 0;
+        const copied = await callOp(handle.client, 'thoughts.copy_subtree', {
+          source_network_id: ctx.networkId,
+          target_network_id: ctx.networkId,
+          root_thought_ids: [source.id],
+          max_depth: 1,
+          include: ['thought', 'attachments'],
+          duplicate_policy: 'reuse',
+        });
+        assert.equal(copied.isError, undefined, toolText(copied));
+        const data = toolJson<{
+          thoughts_created: number;
+          thoughts_reused: number;
+          thought_id_map: Record<string, string>;
+        }>(copied);
+        assert.equal(data.thoughts_created, 0);
+        assert.equal(data.thoughts_reused, 1);
+        assert.equal(data.thought_id_map[source.id], target.id, 'reuse указывает на дубль-цель');
+
+        // Владение добавлено: та же строка вложения (хэш-reuse), файл не дублирован.
+        const targetAtts = listAttachments(ndb, 'thought', target.id);
+        assert.equal(targetAtts.length, 1, 'вложение докопировано дублю');
+        assert.equal(targetAtts[0]!.id, sourceAtt.id, 'строка вложения переиспользована по хэшу');
+
+        // fillReusedThoughts не журналирует хэш-reuse: ни строки, ни события.
+        const rowsAfter = allActivity(ctx).filter((r) => r.entity_type === 'attachment');
+        assert.equal(rowsAfter.length, rowsBefore.length, 'ложная строка attachment created не пишется');
+        assert.deepEqual(
+          rowsAfter.filter((r) => r.entity_id === sourceAtt.id).map((r) => r.action),
+          ['created'],
+        );
+        assert.equal(
+          seen.filter((e) => e.type === 'attachment.created').length,
+          0,
+          'хэш-reuse в fillReusedThoughts не эмитит attachment.created',
+        );
       } finally {
         unsubscribe();
         await handle.close();
