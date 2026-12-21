@@ -257,6 +257,11 @@ describe('guard: scripts/update-kb-copy.sh — маскирование секр
       '102 node.exe --header "X-Api-Key: SYNTH_HEADER_APIKEY" --header "X-Auth-Token: SYNTH_HEADER_AUTHTOKEN" --header "Authorization: Bearer SYNTH_HEADER_BEARER"',
       '103 node.exe API_TOKEN=SYNTH_ENV_TOKEN MY_PASSWORD="SYNTH ENV PASS SPACE" API_SECRET=\'SYNTH_ENV_SECRET\' api_key=\'SYNTH_ENV_KEY\' Bearer "SYNTH BEARER QUOTED" Authorization: Bearer SYNTH_BEARER_PLAIN',
       '104 node.exe --author "John Doe" --authors "Jane Roe" --oauth "keep" --port 8232 --name probe --host 127.0.0.1 NAME=keepme --monkey 5 --keyboard x',
+      '105 node.exe --header "Authorization: Basic SYNTH_BASIC_AUTHZ" --header "Proxy-Authorization: Basic SYNTH_PROXY_AUTHZ" --header \'Authorization: Bearer SYNTH_SINGLE_AUTHZ\'',
+      '106 node.exe --header "X-Api-Key: SYNTH_SPACE_PART_1 SYNTH_SPACE_PART_2" --header "X-Auth-Token: SYNTH_TOKEN_PART_1 SYNTH_TOKEN_PART_2" --header "X-Api-Key-Suffix: SYNTH_SUFFIX" --header "X-Secret-Key: SYNTH_SECRET_KEY" --header "X-Authorization: SYNTH_X_AUTHORIZATION"',
+      '107 node.exe --header "X-Api-Key: SYNTH_NESTED \'inner\' TAIL_1" --header "X-Api-Key: \\"SYNTH_QUOTED\\"" --header "X-Api-Key: SYNTH_TAB\tTAIL_2"',
+      '108 node.exe --api-key "SYNTH \\"ESCAPED QUOTED\\" TAIL_3" --header "X-Custom: keep-header" --header "X-Request-Id: keep-req"',
+      '109 node.exe MY_PASSWORD="SYNTH \\"ENV QUOTED\\" TAIL_4" Bearer "SYNTH \\"BEARER QUOTED\\" TAIL_5" Authorization: Basic SYNTH_BARE_BASIC X-Custom: keep-bare',
     ].join('\n') + '\n';
 
     const result = runMask(input);
@@ -267,7 +272,13 @@ describe('guard: scripts/update-kb-copy.sh — маскирование секр
     assert.match(result.stdout, /--header "X-Auth-Token: \*\*\*"/);
     assert.match(result.stdout, /--auth-token \*\*\*/);
     assert.match(result.stdout, /--api-key "\*\*\*"/);
-    assert.match(result.stdout, /Bearer \*\*\*/);
+    assert.match(result.stdout, /Bearer "\*\*\*"/);
+    assert.match(result.stdout, /Authorization: \*\*\*/);
+    assert.match(result.stdout, /^105 .*--header "Authorization: \*\*\*" --header "Proxy-Authorization: \*\*\*" --header 'Authorization: \*\*\*'$/m);
+    assert.match(result.stdout, /^106 .*--header "X-Api-Key: \*\*\*" --header "X-Auth-Token: \*\*\*" --header "X-Api-Key-Suffix: \*\*\*" --header "X-Secret-Key: \*\*\*" --header "X-Authorization: \*\*\*"$/m);
+    assert.match(result.stdout, /^107 .*--header "X-Api-Key: \*\*\*" --header "X-Api-Key: \*\*\*" --header "X-Api-Key: \*\*\*"$/m);
+    assert.match(result.stdout, /^108 node\.exe --api-key "\*\*\*" --header "X-Custom: keep-header" --header "X-Request-Id: keep-req"$/m);
+    assert.match(result.stdout, /^109 node\.exe MY_PASSWORD="\*\*\*" Bearer "\*\*\*" Authorization: \*\*\* X-Custom: keep-bare$/m);
     for (const safe of [
       '--author "John Doe"',
       '--authors "Jane Roe"',
@@ -278,6 +289,9 @@ describe('guard: scripts/update-kb-copy.sh — маскирование секр
       'NAME=keepme',
       '--monkey 5',
       '--keyboard x',
+      '--header "X-Custom: keep-header"',
+      '--header "X-Request-Id: keep-req"',
+      'X-Custom: keep-bare',
     ]) {
       assert.ok(result.stdout.includes(safe), `безопасный аргумент потерян: ${safe}`);
     }
@@ -539,7 +553,7 @@ describe('guard: scripts/update-kb-copy.sh — маскирование секр
 const SELF_SOURCE_SKELETON_HASH = 'd625b7eaf67ac9c5';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'статически: print_holders без Format-List и mktemp, заголовок о скрытых секретах', hash: '7749ab77fb79ae98' },
-  { name: 'mask_cmdline маскирует флаги, env, Bearer, заголовки и не трогает безопасные аргументы', hash: '1fe3179697809da5' },
+  { name: 'mask_cmdline маскирует флаги, env, Bearer, заголовки и не трогает безопасные аргументы', hash: 'e943a5561d4f4ae6' },
   { name: 'mask_cmdline переживает отказ mktemp, отказ node и отсутствие node в PATH', hash: '4902c51030df3b59' },
   { name: 'mask_cmdline сохраняет спецсимволы stdin без искажения', hash: 'b4bc2396e9a58bbc' },
   { name: 'get_description: пустой description, отсутствие строки и блока kb_copy', hash: '3f68386094d0f649' },

@@ -269,44 +269,62 @@ try_move() {
 # Маскирует значения секретных флагов во входном тексте (stdin): --auth-token,
 # --api-key, --token, --secret, --password, --key, --authorization, --bearer и
 # аналогичных, а также присваивания *TOKEN=/*SECRET=/*API_KEY=, Bearer <токен>
-# и секретные заголовки (X-Api-Key, X-Auth-Token и т.п.).
+# и секретные заголовки в --header и без него (Authorization/Proxy-Authorization,
+# X-Api-Key, X-Auth-Token, X-*-Key, X-*-Token, X-Secret-* и т.п.).
 mask_cmdline() {
   node -e "$(cat <<'NODE'
 const fs = require('fs');
 let text = '';
 try { text = fs.readFileSync(0, 'utf8'); } catch (e) { process.exit(0); }
 const SENSITIVE_FLAG = /token|secret|password|passwd|credential|api[-_]?key|(?:^|[-_])auth(?:orization)?(?:$|[-_])|(?:^|[-_])bearer(?:$|[-_])|(?:^|[-_])key$/i;
-const SENSITIVE_HEADER = /^(?:x[-_])?(?:api[-_]?key|auth[-_]?token|access[-_]?token|refresh[-_]?token|token|secret|password|passwd|credential)$/i;
-const VALUE = "(?:\"[^\"]*\"|'[^']*'|[^\\s]+)";
-const HEADER_VALUE = "(?:\"[^\"]*\"|'[^']*'|[^\\s\"']+)";
+const SENSITIVE_HEADER_PART = /^(?:authorization|authentication|auth|bearer|token|secret|password|passwd|credential|key|apikey)$/i;
+function isSensitiveHeader(name) {
+  return name.split(/[-_]+/).some((part) => SENSITIVE_HEADER_PART.test(part));
+}
+const DOUBLE_QUOTED = '"(?:[^"\\\\]|\\\\.)*"';
+const SINGLE_QUOTED = "'[^']*'";
+const VALUE = '(?:' + DOUBLE_QUOTED + '|' + SINGLE_QUOTED + '|[^\\s]+)';
+function maskValue(value) {
+  if (value.startsWith('"')) return '"***"';
+  if (value.startsWith("'")) return "'***'";
+  return '***';
+}
 const flagRe = new RegExp('(^|\\s)(--?[A-Za-z0-9][A-Za-z0-9_-]*)(=|\\s+)(' + VALUE + ')', 'g');
 text = text.replace(flagRe, (match, pre, flag, sep, value) => {
   if (!SENSITIVE_FLAG.test(flag.replace(/^-+/, ''))) return match;
-  let masked = '***';
-  if (value.startsWith('"')) masked = '"***"';
-  else if (value.startsWith("'")) masked = "'***'";
-  return pre + flag + sep + masked;
+  return pre + flag + sep + maskValue(value);
 });
 const envRe = new RegExp('\\b([A-Za-z_][A-Za-z0-9_]*)=(' + VALUE + ')', 'g');
 text = text.replace(envRe, (match, name, value) => {
   if (!/token|secret|password|passwd|credential|api[-_]?key/i.test(name)) return match;
-  let masked = '***';
-  if (value.startsWith('"')) masked = '"***"';
-  else if (value.startsWith("'")) masked = "'***'";
-  return name + '=' + masked;
+  return name + '=' + maskValue(value);
 });
-text = text.replace(/\b(Bearer\s+)((?:"[^"]*"|'[^']*'|[^\s"']+))/gi, (match, pre, value) => {
-  if (value.startsWith('"')) return pre + '"***"';
-  if (value.startsWith("'")) return pre + "'***'";
-  return pre + '***';
+function maskHeaderArgument(content) {
+  const match = /^(\s*)([A-Za-z][A-Za-z0-9_-]*)(\s*:\s*)([\s\S]*)$/.exec(content);
+  if (match === null) return content;
+  const lead = match[1];
+  const name = match[2];
+  const sep = match[3];
+  if (!isSensitiveHeader(name)) return content;
+  return lead + name + sep + '***';
+}
+const headerArgRe = new RegExp('(^|\\s)(--header)(\\s+|=)(' + VALUE + ')', 'g');
+text = text.replace(headerArgRe, (match, pre, flag, sep, value) => {
+  const quoted = value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")));
+  const quote = quoted ? value[0] : '';
+  const inner = quoted ? value.slice(1, -1) : value;
+  const masked = maskHeaderArgument(inner);
+  if (masked === inner) return match;
+  return pre + flag + sep + quote + masked + quote;
 });
-const headerRe = new RegExp('\\b([A-Za-z][A-Za-z0-9_-]*)(\\s*:\\s*)(' + HEADER_VALUE + ')', 'g');
+const BARE_HEADER_VALUE = '(?:(?:Basic|Bearer)\\s+)?(?:' + DOUBLE_QUOTED + '|' + SINGLE_QUOTED + '|[^\\s"\']+)';
+const headerRe = new RegExp('\\b([A-Za-z][A-Za-z0-9_-]*)(\\s*:\\s*)(' + BARE_HEADER_VALUE + ')', 'gi');
 text = text.replace(headerRe, (match, name, sep, value) => {
-  if (!SENSITIVE_HEADER.test(name)) return match;
-  let masked = '***';
-  if (value.startsWith('"')) masked = '"***"';
-  else if (value.startsWith("'")) masked = "'***'";
-  return name + sep + masked;
+  if (!isSensitiveHeader(name)) return match;
+  return name + sep + maskValue(value);
+});
+text = text.replace(/\b(Bearer\s+)((?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s"']+))/gi, (match, pre, value) => {
+  return pre + maskValue(value);
 });
 process.stdout.write(text);
 NODE
