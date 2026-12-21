@@ -48,6 +48,7 @@ import {
 import { renderMarkdown } from '@etn/markdown';
 
 import { createInMemoryNetworkDb, type NetworkDb } from '../src/db/network-db.js';
+import { createAttachment } from '../src/domain/attachment-service.js';
 import { applyManifest, type ImportResult } from '../src/domain/import-service.js';
 import { createLink } from '../src/domain/link-service.js';
 import { createThought, deleteThought, getThought, normalizeTitle, updateThought } from '../src/domain/thought-service.js';
@@ -1109,7 +1110,6 @@ describe(
         const thoughtId = randomUUID();
         const permId = randomUUID();
         const propertyId = randomUUID();
-        const attachmentId = randomUUID();
         const initialCreated = '2021-01-01T00:00:00.000Z';
         const initialManifest = minimalManifest({
           properties: [makeProperty(propertyId, 'Свойство надгробия')],
@@ -1123,18 +1123,23 @@ describe(
           ],
           comments: [makeComment('thought', thoughtId, permId, 'permanent', 'постоянник основы')],
           property_values: [makePropertyValue('thought', thoughtId, propertyId, 'значение основы')],
-          attachments: [
-            makeAttachment('thought', thoughtId, attachmentId, 'url', {
-              url: 'https://example.com/restore',
-              title: 'ссылка основы',
-            }),
-          ],
         });
         const initial = apply(ndb, initialManifest, anchor.id);
         assert.equal(initial.thoughts_created, 1);
         assertWarningsShape(initial.warnings);
 
         ndb.useLayer(LAYER_A);
+        // Вложение создаём в слое A: удаление мысли основы в слое больше не
+        // надгробляет строку вложения при живом владении основы
+        // (hasLiveOwnershipAnywhere, ошибка 0eb0e466) — надгробие вложения
+        // в слое возникает у вложения, созданного в самом слое.
+        const attachmentId = createAttachment(
+          ndb,
+          'thought',
+          thoughtId,
+          { kind: 'url', url: 'https://example.com/restore', title: 'ссылка основы' },
+          USER,
+        ).id;
         deleteThought(ndb, thoughtId, undefined, USER);
         assert.equal(getThought(ndb, thoughtId), null);
         const tombstones = ndb
