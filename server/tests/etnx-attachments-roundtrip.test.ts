@@ -376,7 +376,7 @@ describe(
         await closeRestContext(ctx);
       }
     });
-    it('вложение связи переживает экспорт → импорт в свежую сеть (889f43a8)', async () => {
+    it('вложение связи пропускается при импорте (Q18): warning link_attachment_skipped, файлы не разложены', async () => {
       const ctx = await buildRestContext();
       const outPath = path.join(tmpdir(), `etnx-att-link-${randomUUID()}.etnx`);
       const stamp = `LNKATT ${randomUUID().slice(0, 6)}`;
@@ -411,7 +411,21 @@ describe(
 
         const { netId, summary } = await importIntoFreshNetwork(ctx, archive, stamp);
         netB = netId;
-        assert.equal(summary.attachments_imported, 2, 'оба вложения связи импортированы');
+        assert.equal(summary.attachments_imported, 0, 'вложения связи не импортируются (Q18)');
+        assert.equal(summary.attachments_skipped, 2, 'обе строки вложений связи пропущены');
+        const warnings = (summary.warnings ?? []) as Json[];
+        const skippedWarnings = warnings.filter(
+          (w) => w.code === 'link_attachment_skipped',
+        );
+        assert.deepEqual(
+          skippedWarnings.map((w) => w.entity_id).sort(),
+          linkRows.map((a) => a.id).sort(),
+          'warning на каждое вложение связи',
+        );
+        for (const w of skippedWarnings) {
+          assert.equal(w.entity_type, 'attachment');
+          assert.deepEqual(w.details, { link_id: linkId });
+        }
 
         const ndbB = openNetworkDb(ctx.dataDir, netB);
         const linkRow = ndbB.prepare('SELECT id FROM links_v WHERE id = ?').get(linkId) as
@@ -419,29 +433,19 @@ describe(
           | undefined;
         assert.ok(linkRow, 'ребро импортировано с тем же id');
         const visible = listAttachments(ndbB, 'link', linkId);
-        assert.equal(visible.length, 2, 'доменное чтение видит оба вложения ребра');
-        assert.deepEqual(visible.map((a) => a.kind), ['url', 'file'], 'порядок из манифеста');
-        for (const a of visible) {
-          assert.equal(a.owner_type, 'link', 'владелец — связь');
-          assert.equal(a.owner_id, linkId, 'владение указывает на ребро приёмника');
-        }
-        const fileStored = visible.find((a) => a.kind === 'file');
-        assert.ok(
-          fileStored?.file_path !== null && fileStored?.file_path !== undefined &&
-            existsSync(fileStored.file_path),
-          'файл вложения ребра распакован на диск',
-        );
+        assert.equal(visible.length, 0, 'доменное чтение не видит вложений ребра');
+        const physical = ndbB
+          .prepare(
+            `SELECT COUNT(*) AS c FROM attachments WHERE id IN (${linkRows.map(() => '?').join(', ')})`,
+          )
+          .get(...linkRows.map((a) => a.id)) as { c: number };
+        assert.equal(physical.c, 0, 'строки вложений связи не созданы');
 
-        // Путь клиента: REST-список вложений ребра.
+        // Путь клиента: REST-список вложений ребра пуст.
         const restList = await call(ctx, 'GET', `/networks/${netB}/links/${linkId}/attachments`);
         assert.equal(restList.status, 200, restList.body);
         const restAtts = (restList.json.data ?? []) as Json[];
-        assert.equal(restAtts.length, 2, 'REST-чтение видит оба вложения ребра');
-        assert.deepEqual(
-          restAtts.map((a) => a.id).sort(),
-          visible.map((a) => a.id).sort(),
-          'REST отдаёт те же вложения',
-        );
+        assert.equal(restAtts.length, 0, 'REST-чтение не видит вложений ребра');
       } finally {
         rmSync(outPath, { force: true });
         if (netB !== null) closeNetworkDb(netB);
@@ -449,7 +453,7 @@ describe(
       }
     });
 
-    it('мульти-владение «мысль + связь»: импорт восстанавливает оба владения (889f43a8)', async () => {
+    it('мульти-владение «мысль + связь»: импорт сохраняет только владение-мысль, связь пропущена (Q18)', async () => {
       const ctx = await buildRestContext();
       const outPath = path.join(tmpdir(), `etnx-att-link-multi-${randomUUID()}.etnx`);
       const stamp = `LNKMUL ${randomUUID().slice(0, 6)}`;
@@ -484,8 +488,18 @@ describe(
 
         const { netId, summary } = await importIntoFreshNetwork(ctx, archive, stamp);
         netB = netId;
-        assert.equal(summary.attachments_imported, 1, 'строка вложения одна');
-        assert.equal(summary.attachments_skipped, 1, 'вторая строка — владение той же строки');
+        assert.equal(summary.attachments_imported, 1, 'вложение мысли импортировано');
+        assert.equal(summary.attachments_skipped, 1, 'строка-владение связи пропущена (Q18)');
+        const warnings = (summary.warnings ?? []) as Json[];
+        assert.ok(
+          warnings.some(
+            (w) =>
+              w.code === 'link_attachment_skipped' &&
+              w.entity_id === attId &&
+              (w.details as Json | undefined)?.link_id === linkId,
+          ),
+          'warning link_attachment_skipped для строки-владения связи',
+        );
 
         const ndbB = openNetworkDb(ctx.dataDir, netB);
         const thoughtRow = ndbB
@@ -505,18 +519,18 @@ describe(
           .all(attId) as { owner_type: string; owner_id: string }[];
         assert.deepEqual(
           ownerships.map((o) => `${o.owner_type}:${o.owner_id}`).sort(),
-          [`link:${linkId}`, `thought:${t1B}`].sort(),
-          'оба владения восстановлены',
+          [`thought:${t1B}`],
+          'владение восстановлено только для мысли',
         );
         assert.deepEqual(
           listAttachments(ndbB, 'thought', t1B).map((a) => a.id),
           [attId],
-          'мысль видит общее вложение',
+          'мысль видит вложение',
         );
         assert.deepEqual(
           listAttachments(ndbB, 'link', linkId).map((a) => a.id),
-          [attId],
-          'связь видит то же вложение',
+          [],
+          'связь не видит вложение (Q18)',
         );
       } finally {
         rmSync(outPath, { force: true });

@@ -262,6 +262,7 @@ describe(
 
         const summary = await importIntoNetwork(ctx, netB, homeId, archive);
 
+        let importedMixedBody = '';
         const ndbB = openNetworkDb(ctx.dataDir, netB);
         try {
           const c2 = thoughtIdByTitle(ndbB, `${stamp} C`);
@@ -284,7 +285,28 @@ describe(
           assert.equal(mixedRow.owner_type, 'thought', 'первичный владелец — мысль');
           assert.equal(mixedRow.owner_id, c2, 'владелец — импортированная мысль C');
           assert.equal(mixedRow.title, `${stamp} смешанная`, 'заголовок сохранён');
-          assert.equal(mixedRow.body_md, `${stamp} хроно с целями-связями`, 'текст сохранён');
+          // Q11: пропуск цели-связи фиксируется в начале текста записи с
+          // указанием, что пропущено, ID и именем пропущенного; исходный текст
+          // сохранён после пометки, отдельного элемента warnings[] нет.
+          assert.ok(
+            mixedRow.body_md.startsWith('Пропущено при импорте:'),
+            'пометка Q11 стоит в начале текста импортированной записи',
+          );
+          assert.ok(mixedRow.body_md.includes(scene.l1), 'ID первой пропущенной связи в пометке');
+          assert.ok(mixedRow.body_md.includes(scene.l2), 'ID второй пропущенной связи в пометке');
+          assert.ok(
+            mixedRow.body_md.includes(`${stamp} A → ${stamp} B`),
+            'имя пропущенной связи (концы структурного ребра) в пометке',
+          );
+          assert.ok(
+            mixedRow.body_md.includes(`${stamp} A → ${stamp} D`),
+            'имя второй пропущенной связи в пометке',
+          );
+          assert.ok(
+            mixedRow.body_md.endsWith(`\n\n${stamp} хроно с целями-связями`),
+            'исходный текст записи сохранён после пометки',
+          );
+          importedMixedBody = mixedRow.body_md;
 
           const mixedTargets = ndbB
             .prepare(
@@ -323,6 +345,36 @@ describe(
           summary.chronological_link_targets_skipped,
           2,
           'счётчик пропущенных целей-связей хронологии — 2',
+        );
+        assert.equal(
+          ((summary.warnings as Array<{ code?: string; entity_id?: string }> | undefined) ?? []).some(
+            (w) => w.code === 'chronology_link_target_skipped' && w.entity_id === scene.mixedId,
+          ),
+          false,
+          'Q11: смешанная запись не порождает warning — пропуск в пометке текста',
+        );
+
+        // Повтор импорта идемпотентен: пометка и текст не задваиваются.
+        const repeat = await importIntoNetwork(ctx, netB, homeId, archive);
+        assert.equal(repeat.chronological_comments_added, 0, 'повтор не добавляет запись');
+        assert.equal(
+          repeat.chronological_link_targets_skipped,
+          2,
+          'счётчик пропущенных целей-связей считается и на повторе',
+        );
+        const ndbAfterRepeat = openNetworkDb(ctx.dataDir, netB);
+        const repeatedRow = ndbAfterRepeat
+          .prepare('SELECT body_md FROM comments_v WHERE id = ?')
+          .get(scene.mixedId) as { body_md: string } | undefined;
+        assert.equal(
+          repeatedRow?.body_md,
+          importedMixedBody,
+          'повтор не задваивает пометку Q11 и текст',
+        );
+        assert.equal(
+          (repeatedRow?.body_md.match(/Пропущено при импорте:/g) ?? []).length,
+          1,
+          'пометка Q11 в тексте одна',
         );
 
         const listL1 = await commentsOf(ctx, netB, 'links', scene.l1);

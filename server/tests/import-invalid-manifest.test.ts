@@ -699,18 +699,19 @@ describe(
       }
     });
 
-    it('конфликт имени полки — доменная VALIDATION_ERROR с адресом сущности (не INTERNAL)', async () => {
+    it('дубликат имени полки в архиве: Q15 — слияние по названию, дубль не создаётся, не ошибка', async () => {
       const ctx = await buildRestContext();
       try {
-        // Схема валидна, но две полки с одинаковым названием нарушают
-        // частичный UNIQUE-индекс `shelves` — доменный конфликт с адресом
-        // сущности (b84c7351), а не сырой SQLITE_CONSTRAINT и не 500.
+        // Q15 (вариант (в)): две полки архива с одним названием — первая
+        // создаётся, вторая совпадает по нормализованному названию и
+        // обновляет ту же строку; частичный UNIQUE-индекс `shelves` не даёт
+        // сырой ошибки и дубля не появляется.
         const now = new Date().toISOString();
         const shelfIds: string[] = [randomUUID(), randomUUID()];
         const manifest = baseManifest();
         manifest.shelves = shelfIds.map((id, position) => ({
           id,
-          title: 'Дубликат',
+          title: '  Дубликат  ',
           position,
           version: 1,
           created_at: now,
@@ -721,27 +722,19 @@ describe(
         const archive = await archiveOf(manifest);
         assert.equal((await preview(ctx, archive)).statusCode, 200);
         const res = await commit(ctx, archive);
-        assert.equal(res.statusCode, 422, res.body.slice(0, 300));
-        const error = (JSON.parse(res.body) as ErrorBody).error;
-        assert.equal(error?.code, 'VALIDATION_ERROR');
-        const details = (error?.details ?? {}) as {
-          entity_type?: unknown;
-          entity_id?: unknown;
-          field?: unknown;
-          code?: unknown;
+        assert.equal(res.statusCode, 200, res.body.slice(0, 300));
+        const body = JSON.parse(res.body) as {
+          data?: { shelves_created?: number; shelves_updated?: number };
         };
-        assert.equal(details.entity_type, 'shelf');
-        assert.equal(typeof details.entity_id, 'string');
-        assert.ok(
-          shelfIds.includes(details.entity_id as string),
-          'entity_id — id конфликтующей полки манифеста',
-        );
-        assert.equal(details.field, 'title');
-        assert.equal(details.code, 'shelf_title_taken');
-        assert.ok(
-          typeof error?.message === 'string' && !error.message.includes('SQLITE'),
-          'сырой SQLITE_CONSTRAINT не уходит на провод',
-        );
+        assert.equal(body.data?.shelves_created, 1, 'первая полка создана');
+        assert.equal(body.data?.shelves_updated, 1, 'вторая слита по названию');
+        const rows = ctx.ndb
+          .prepare('SELECT id, title, position FROM shelves_v WHERE title_key = ?')
+          .all('дубликат') as Array<{ id: string; title: string; position: number }>;
+        assert.equal(rows.length, 1, 'дубль полки не создан');
+        assert.equal(rows[0]?.id, shelfIds[0], 'ID первой полки сохранён');
+        assert.equal(rows[0]?.title, '  Дубликат  ', 'поля архива перенесены');
+        assert.equal(rows[0]?.position, 1, 'позиция обновлена архивом');
       } finally {
         await closeRestContext(ctx);
       }

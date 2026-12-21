@@ -2213,6 +2213,28 @@ const HANDLERS: Record<string, OpHandler> = {
             activity.push({ kind: 'link', action: 'created', link });
           }
         }
+        // Обновлённые при слиянии связи (норма 09443c54): `link.updated` и
+        // activity `link updated` — та же форма, что у REST `/import/commit`.
+        for (const id of result.updatedLinkIds) {
+          const link = getLink(ndb, id);
+          if (link === null) continue;
+          events.push({ type: 'link.updated', data: linkUpdatedData(link, {}) });
+          activity.push({ kind: 'link', action: 'updated', link });
+        }
+        for (const id of result.createdAttachmentIds) {
+          const attachment = getAttachment(ndb, id);
+          if (attachment === null) continue;
+          events.push({ type: 'attachment.created', data: { attachment } });
+          activity.push({ kind: 'attachment', action: 'created', attachment });
+        }
+        // Обновлённые при слиянии вложения публикуют `attachment.created`
+        // (норма 09443c54), журнал — `updated` (паритет с REST).
+        for (const id of result.updatedAttachmentIds) {
+          const attachment = getAttachment(ndb, id);
+          if (attachment === null) continue;
+          events.push({ type: 'attachment.created', data: { attachment } });
+          activity.push({ kind: 'attachment', action: 'updated', attachment });
+        }
         return {
           result: undefined,
           events,
@@ -2240,6 +2262,9 @@ const HANDLERS: Record<string, OpHandler> = {
           thoughts_reused: result.thoughts_reused,
           thoughts_skipped: result.thoughts_skipped ?? 0,
           updated_thought_ids: [...result.updatedThoughtIds],
+          updated_link_ids: [...result.updatedLinkIds],
+          created_attachment_ids: [...result.createdAttachmentIds],
+          updated_attachment_ids: [...result.updatedAttachmentIds],
           links_created: result.links_created,
           // Счётчики пропуска — числовой сигнал агенту (12г ошибки 9be614c4):
           // REST отдаёт ImportSummary целиком, MCP-ответ обязан не отставать,

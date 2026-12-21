@@ -302,6 +302,7 @@ function restThought(
 async function commitImport(
   ctx: RestTestContext,
   manifest: EtnxManifest,
+  parentThoughtId: string = ctx.homeId,
 ): Promise<{ statusCode: number; body: string }> {
   const buf = await archiveOf(manifest);
   const res = await ctx.app.inject({
@@ -309,7 +310,7 @@ async function commitImport(
     url: `/api/v1/networks/${ctx.networkId}/import/commit`,
     headers: { ...authHeaders(ctx), 'content-type': 'application/json' },
     payload: Buffer.from(
-      JSON.stringify({ archive_b64: buf.toString('base64'), parent_thought_id: ctx.homeId }),
+      JSON.stringify({ archive_b64: buf.toString('base64'), parent_thought_id: parentThoughtId }),
     ),
   });
   return { statusCode: res.statusCode, body: res.body };
@@ -747,7 +748,14 @@ describe(
         assert.equal(result.links_created, 2, 'ребро манифеста + привязка корня в слое');
         assert.equal(result.chronological_comments_added, 1);
         assert.equal(result.property_values_set, 2);
-        assert.equal(result.attachments_imported, 2, 'оба URL-вложения импортированы');
+        assert.equal(result.attachments_imported, 1, 'URL-вложение мысли импортировано');
+        assert.equal(result.attachments_skipped, 1, 'вложение связи пропущено (Q18)');
+        assert.ok(
+          result.warnings.some(
+            (w) => w.code === 'link_attachment_skipped' && w.entity_id === ids.linkAttachmentId,
+          ),
+          'warning link_attachment_skipped для вложения связи',
+        );
         assert.equal(result.publications_created, 1);
         assert.equal(result.shelves_created, 1);
 
@@ -770,7 +778,6 @@ describe(
           ['comments', ids.permanentId],
           ['comments', ids.chronoId],
           ['attachments', ids.attachmentId],
-          ['attachments', ids.linkAttachmentId],
           ['publications', ids.publicationId],
           ['shelves', ids.shelfId],
         ] as const) {
@@ -779,6 +786,11 @@ describe(
           assert.equal(layerRow.deleted, 0, `${table} ${id} живая в слое`);
           assert.equal(physicalRow(ndb, table, id, BASE_LAYER_ID), undefined, `${table} ${id} не в основе`);
         }
+        assert.equal(
+          physicalRow(ndb, 'attachments', ids.linkAttachmentId, LAYER_A),
+          undefined,
+          'вложение связи не создано (Q18)',
+        );
 
         const synRows = ndb
           .prepare('SELECT layer_id, deleted FROM thought_synonyms WHERE thought_id = ? AND synonym_norm = ?')
@@ -831,13 +843,12 @@ describe(
           layer_id: string;
           deleted: number;
         }>;
-        assert.equal(owners.length, 2);
+        assert.equal(owners.length, 1);
         for (const o of owners) {
           assert.equal(o.layer_id, LAYER_A);
           assert.equal(o.deleted, 0);
         }
         assert.ok(owners.some((o) => o.owner_type === 'thought' && o.owner_id === createdT1));
-        assert.ok(owners.some((o) => o.owner_type === 'link' && o.owner_id === ids.linkId));
 
         // Публикация/порядок/исключение/полка/состав — в слое.
         const pub = physicalRow(ndb, 'publications', ids.publicationId, LAYER_A);
@@ -969,7 +980,7 @@ describe(
             )
             .all(ids.attachmentId, ids.linkAttachmentId, BASE_LAYER_ID) as Array<{ id: string }>
         ).map((r) => r.id);
-        assert.equal(ownerIds.length, 2);
+        assert.equal(ownerIds.length, 1, 'владение только вложения мысли (вложение связи пропущено)');
         const orderIds = [
           publicationOrderId(ids.publicationId, createdT2),
           publicationOrderId(ids.publicationId, ids.linkId),
@@ -991,7 +1002,7 @@ describe(
           ['comments', [ids.permanentId, ids.chronoId]],
           ['comment_targets', [...chronoTargetIds, ...permanentTargetIds]],
           ['property_values', pvIds],
-          ['attachments', [ids.attachmentId, ids.linkAttachmentId]],
+          ['attachments', [ids.attachmentId]],
           ['attachment_owners', ownerIds],
           ['publications', [ids.publicationId]],
           ['publication_order', orderIds],
@@ -1053,9 +1064,7 @@ describe(
           ['property_values', pvIds[0]!],
           ['property_values', pvIds[1]!],
           ['attachments', ids.attachmentId],
-          ['attachments', ids.linkAttachmentId],
           ['attachment_owners', ownerIds[0]!],
-          ['attachment_owners', ownerIds[1]!],
           ['publications', ids.publicationId],
           ['publication_order', orderIds[0]!],
           ['publication_order', orderIds[1]!],
@@ -1256,7 +1265,7 @@ describe(
       }
     });
 
-    it('сессия слоя: конфликт имени полки — доменная VALIDATION_ERROR с адресом сущности, без сырого SQLITE_CONSTRAINT', () => {
+    it('сессия слоя: полка с тем же названием — слияние по названию (Q15), без дубля и без ошибки', () => {
       const ndb = createInMemoryNetworkDb();
       try {
         insertLayerA(ndb);
@@ -1287,9 +1296,8 @@ describe(
 
         const title = `Занятая полка ${randomUUID().slice(0, 6)}`;
         ndb.useLayer(LAYER_A);
-        createShelf(ndb, { title }, USER);
+        const existingShelf = createShelf(ndb, { title }, USER);
         const before = baseSnapshot(ndb);
-        const layerBefore = layerSnapshot(ndb, LAYER_A);
 
         const newShelfId = randomUUID();
         const manifest = minimalManifest({
@@ -1309,26 +1317,36 @@ describe(
             },
           ],
         });
-        assert.throws(
-          () =>
-            applyManifest(
-              ndb,
-              manifest,
-              new Map(),
-              { actorUserId: USER, parentThoughtId: anchorId },
-              log,
-            ),
-          (err: unknown) => {
-            assert.ok(err instanceof EtnError, 'доменная ошибка, не SqliteError');
-            assert.equal(err.code, 'VALIDATION_ERROR');
-            const details = (err.details ?? {}) as Record<string, unknown>;
-            assert.equal(details.entity_type, 'shelf');
-            assert.equal(details.entity_id, newShelfId);
-            return true;
-          },
+        const result = applyManifest(
+          ndb,
+          manifest,
+          new Map(),
+          { actorUserId: USER, parentThoughtId: anchorId },
+          log,
         );
-        assert.equal(layerSnapshot(ndb, LAYER_A), layerBefore, 'откат: строки слоя не изменились');
-        assert.equal(baseSnapshot(ndb), before, 'откат: основа не изменилась');
+        assert.equal(result.shelves_created, 0, 'дубль полки не создан');
+        assert.equal(result.shelves_updated, 1, 'совпавшая по названию полка обновлена');
+        const rows = ndb
+          .prepare('SELECT id, title, position, updated_by FROM shelves WHERE title_key = ? AND layer_id = ?')
+          .all(normalizeTitle(title), LAYER_A) as Array<{
+          id: string;
+          title: string;
+          position: number;
+          updated_by: string;
+        }>;
+        assert.equal(rows.length, 1, 'ровно одна полка с этим названием в слое');
+        assert.equal(rows[0]!.id, existingShelf.id, 'ID совпавшей полки сохранён');
+        assert.equal(rows[0]!.title, title);
+        assert.equal(rows[0]!.position, 2, 'поля архива обновлены');
+        assert.equal(rows[0]!.updated_by, USER);
+        assert.equal(
+          (ndb
+            .prepare("SELECT COUNT(*) AS c FROM shelves WHERE id = ? AND layer_id = ?")
+            .get(newShelfId, LAYER_A) as { c: number }).c,
+          0,
+          'строка с id архива не создана',
+        );
+        assert.equal(baseSnapshot(ndb), before, 'основа не изменилась');
       } finally {
         ndb.close();
       }
@@ -1737,33 +1755,19 @@ describe(
         assert.equal(stored.title, `${title} upd`);
         assert.equal(stored.icon, '🔥');
 
-        // Отказ (две полки с одинаковым именем → 422): события не публикуются.
+        // Отказ (отсутствующий parent_thought_id → 404 NOT_FOUND): события не публикуются.
         const seqBeforeFail = maxSeq();
         const eventsBeforeFail = events().length;
-        const dupTitle = `Отказ полки ${randomUUID().slice(0, 8)}`;
-        const shelf = (position: number): EtnxManifest['shelves'][number] => ({
-          id: randomUUID(),
-          title: dupTitle,
-          position,
-          version: 1,
-          marked_for_deletion: false,
-          marked_for_deletion_at: null,
-          marked_for_deletion_by: null,
-          created_at: NOW,
-          created_by: 'test',
-          updated_at: NOW,
-          updated_by: 'test',
-        });
         const failResult = await commitImport(
           ctx,
-          minimalManifest({ shelves: [shelf(0), shelf(1)] }),
+          minimalManifest({ thoughts: [restThought(randomUUID(), 'Отказ', null)] }),
+          randomUUID(),
         );
-        assert.equal(failResult.statusCode, 422, failResult.body);
+        assert.equal(failResult.statusCode, 404, failResult.body);
         const failBody = JSON.parse(failResult.body) as {
           error?: { code?: string; details?: Record<string, unknown> };
         };
-        assert.equal(failBody.error?.code, 'VALIDATION_ERROR');
-        assert.equal(failBody.error?.details?.code, 'shelf_title_taken');
+        assert.equal(failBody.error?.code, 'NOT_FOUND');
         assert.equal(maxSeq(), seqBeforeFail, 'отказ не добавил записей в журнал событий');
         assert.equal(events().length, eventsBeforeFail, 'отказ не опубликовал события');
 

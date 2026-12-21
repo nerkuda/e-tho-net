@@ -42,7 +42,7 @@ import { getThought } from '../domain/thought-service.js';
 import { getLink } from '../domain/link-service.js';
 import { getComment } from '../domain/comment-service.js';
 import { getAttachment } from '../domain/attachment-service.js';
-import { thoughtUpdatedData } from '../realtime/updated-event.js';
+import { thoughtUpdatedData, linkUpdatedData } from '../realtime/updated-event.js';
 
 /** `/api/v1/networks*` import routes plugin factory. */
 export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
@@ -143,6 +143,15 @@ export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
             events.push({ type: 'thought.updated', data: thoughtUpdatedData(thought, {}) });
             activity.push({ kind: 'thought', action: 'updated', thought });
           }
+          // Обновлённые при слиянии связи публикуют `link.updated` (норма
+          // 09443c54): совпавшее по ID/тройке или восстановленное ребро,
+          // чьи данные владельца-связи изменились.
+          for (const id of result.updatedLinkIds) {
+            const link = getLink(ndb, id);
+            if (link === null) continue;
+            events.push({ type: 'link.updated', data: linkUpdatedData(link, {}) });
+            activity.push({ kind: 'link', action: 'updated', link });
+          }
           for (const id of result.updatedCommentIds) {
             const comment = getComment(ndb, id);
             if (comment === null) continue;
@@ -184,6 +193,7 @@ export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
           thoughtIdRemap: _remap,
           createdThoughtIds: _t,
           createdLinkIds: _l,
+          updatedLinkIds: _ul,
           updatedThoughtIds: _u,
           updatedCommentIds: _c,
           createdAttachmentIds: _ca,
@@ -193,6 +203,7 @@ export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
         void _remap;
         void _t;
         void _l;
+        void _ul;
         void _u;
         void _c;
         void _ca;
