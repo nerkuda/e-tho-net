@@ -45,6 +45,7 @@ import yauzl from 'yauzl';
 
 import {
   BASE_LAYER_ID,
+  COMMENT_TARGETS_MAX,
   EtnError,
   ETNX_MAX_BYTES,
   type Comment,
@@ -57,6 +58,7 @@ import {
   type EtnxShelfItem,
   type ImportPreview,
   type ImportSummary,
+  type ImportWarning,
   type Link,
   type LinkType,
   type NetworkProperty,
@@ -1742,6 +1744,26 @@ function resolveCommentTargets(
   return resolved;
 }
 
+/**
+ * Предупреждение о превышении лимита целей хроно-записи (решение заказчика
+ * 21.12.2026, ошибка 44d9a5c5, спека 80acb4cf, требование 6679e3d3).
+ *
+ * Импорт не отклоняет и не усекает такую запись: она переносится целиком со
+ * всеми целями-мыслями, а превышение `COMMENT_TARGETS_MAX` адресуется
+ * машинным предупреждением (`entity_type: 'comment'`, `entity_id` — id записи
+ * хроники, `details: { count, limit }`). `count` — число целей-мыслей: цели-
+ * связи отбрасываются по ADR 45f3d9a4 и в лимит не входят.
+ */
+function commentTargetsLimitWarning(commentId: string, count: number): ImportWarning | null {
+  if (count <= COMMENT_TARGETS_MAX) return null;
+  return {
+    code: 'comment_targets_limit_exceeded',
+    entity_type: 'comment',
+    entity_id: commentId,
+    details: { count, limit: COMMENT_TARGETS_MAX },
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Публикации и полки (0.11.1, задача 950e0a59; требование de697045)
 // ---------------------------------------------------------------------------
@@ -2612,6 +2634,10 @@ export function applyManifest(
     // переносится чистой частью: цели-мысли пишутся в comment_targets,
     // цели-связи отбрасываются со счётчиком `chronological_link_targets_skipped`
     // (ошибка 80cb9639: хроника у связей запрещена и при импорте).
+    // Лимит целей хроно-записи (ошибка 44d9a5c5, спека 80acb4cf): запись с
+    // числом целей-мыслей больше `COMMENT_TARGETS_MAX` импортируется целиком,
+    // без ошибки и усечения; превышение адресуется предупреждением
+    // `comment_targets_limit_exceeded` в `warnings` результата.
     let skippedChrono = 0;
     let skippedLinkTargets = 0;
     const skippedLinkPrimaryIds = new Set<string>();
@@ -2660,6 +2686,19 @@ export function applyManifest(
           upsertPermanentCommentTarget(ndb, inserted.id, t.owner_type, t.owner_id);
         } else {
           insertCommentTarget(ndb, inserted.id, t.owner_type, t.owner_id);
+        }
+      }
+      // Запись хронологии с целями-мыслями сверх лимита импортирована целиком
+      // (решение заказчика 21.12.2026, ошибка 44d9a5c5): предупреждение о факте
+      // манифеста, адрес — фактический id записи.
+      if (c.kind === 'chronological') {
+        const limitWarning = commentTargetsLimitWarning(inserted.id, owners.length);
+        if (limitWarning !== null) {
+          summary.warnings.push(limitWarning);
+          logger.warn(
+            { comment: inserted.id, count: owners.length, limit: COMMENT_TARGETS_MAX },
+            'import: chronological comment exceeds the target limit — imported all targets',
+          );
         }
       }
       if (c.kind === 'permanent') {
