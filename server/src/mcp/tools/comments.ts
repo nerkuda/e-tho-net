@@ -223,8 +223,14 @@ export function registerCommentsWriteTools(mcp: McpServer, rt: McpRuntime): void
         '(failure rolls back the call). Addressing by markdown heading ' +
         'text; for heading-less text the first non-empty line is a virtual ' +
         'heading, and a leading paragraph before the first heading is too. ' +
+        '`replace_section` makes `text` the whole section body verbatim: ' +
+        'empty lines right after the heading and the empty line before the next heading ' +
+        'are part of the body — the server invents no separator, ' +
+        'it exists only if `text` carries it (include them in `text` yourself). ' +
+        '`append`/`prepend` join through one empty line. ' +
         '`comment_id` XOR `thought_id`. Returns ' +
-        '`{ id, version, sections[], chars_total }`.',
+        '`{ id, version, sections[], chars_total }`. ' +
+        'Details — `etn.guide { topic: "comments.edit" }`.',
       inputSchema: CommentsEdit.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.comments.edit'],
     },
