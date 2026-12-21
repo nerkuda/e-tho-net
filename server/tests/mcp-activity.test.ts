@@ -681,6 +681,108 @@ describe(
       }
     });
 
+    it('удаление мысли в слое: каскад пишет attachment/deleted со снимком и layer_id (fb9639ab)', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const layer = toolJson<{ id: string }>(
+            await callOp(handle.client, 'layers.create', {
+              network_id: ctx.networkId,
+              title: 'Слой MCP удаления мысли',
+            }),
+          );
+          const layerId = layer.id;
+          const select = await handle.client.callTool({
+            name: 'etn.layers.select',
+            arguments: { network_id: ctx.networkId, layer_id: layerId },
+          });
+          assert.equal(select.isError, undefined, toolText(select));
+
+          const owner = (
+            await createThoughtViaWrite(handle.client, ctx.networkId, {
+              title: 'Мысль с вложением MCP',
+            })
+          ).id;
+          const add = await callOp(handle.client, 'attachments.add', {
+            network_id: ctx.networkId,
+            owner_type: 'thought',
+            owner_id: owner,
+            kind: 'url',
+            url: 'https://example.com/mcp-cascade',
+            title: 'Вложение каскада MCP',
+          });
+          assert.equal(add.isError, undefined, toolText(add));
+          const attId = toolJson<{ id: string }>(add).id;
+          let rows = rowsOf(ctx, 'attachment', attId);
+          assert.deepEqual(rows.map((r) => r.action), ['created']);
+          assert.equal(rows[0]!.layer_id, layerId);
+
+          const deleted = await callOp(
+            handle.client,
+            'thoughts.delete',
+            { network_id: ctx.networkId, thought_id: owner },
+            true,
+          );
+          assert.equal(deleted.isError, undefined, toolText(deleted));
+
+          rows = rowsOf(ctx, 'attachment', attId);
+          assert.deepEqual(rows.map((r) => r.action), ['created', 'deleted']);
+          assert.equal(rows[1]!.layer_id, layerId);
+          assert.equal(rows[1]!.user_id, ctx.adminId);
+          assert.equal(rows[1]!.entity_title, 'attachment "Вложение каскада MCP"');
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('удаление мысли в основе: каскад пишет attachment/deleted со снимком (fb9639ab)', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const owner = (
+            await createThoughtViaWrite(handle.client, ctx.networkId, {
+              title: 'Мысль основы MCP',
+            })
+          ).id;
+          const add = await callOp(handle.client, 'attachments.add', {
+            network_id: ctx.networkId,
+            owner_type: 'thought',
+            owner_id: owner,
+            kind: 'url',
+            url: 'https://example.com/mcp-base-cascade',
+            title: 'Вложение основы MCP',
+          });
+          assert.equal(add.isError, undefined, toolText(add));
+          const attId = toolJson<{ id: string }>(add).id;
+          let rows = rowsOf(ctx, 'attachment', attId);
+          assert.deepEqual(rows.map((r) => r.action), ['created']);
+
+          const deleted = await callOp(
+            handle.client,
+            'thoughts.delete',
+            { network_id: ctx.networkId, thought_id: owner },
+            true,
+          );
+          assert.equal(deleted.isError, undefined, toolText(deleted));
+
+          rows = rowsOf(ctx, 'attachment', attId);
+          assert.deepEqual(rows.map((r) => r.action), ['created', 'deleted']);
+          assert.equal(rows[1]!.layer_id, BASE_LAYER_ID);
+          assert.equal(rows[1]!.user_id, ctx.adminId);
+          assert.equal(rows[1]!.entity_title, 'attachment "Вложение основы MCP"');
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
     it('вложения: attachments.add на reuse пишет журнал по факту (75db9781)', async () => {
       const ctx = await buildMcpContext();
       try {

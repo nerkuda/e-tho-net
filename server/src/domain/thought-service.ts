@@ -49,6 +49,7 @@ import {
   enforceThoughtDeletionCascadeLocks,
   purgeThoughtDeletionDependants,
   tombstoneThoughtDeletionDependants,
+  type DeletedAttachmentSnapshot,
 } from './owner-cleanup.js';
 import {
   countThoughtRefUsages,
@@ -1377,6 +1378,12 @@ export function checkThoughtDeletion(ndb: NetworkDb, id: string): ThoughtDeletio
  * (views, focus, pins, read metrics) — runs explicitly in the same transaction
  * (see {@link purgeThoughtDeletionDependants}).
  *
+ * Возвращает снимки вложений, которые каскад скрыл в рабочем слое (надгробие
+ * строки) или физически удалил в основе: фасады (REST/MCP) пишут по ним
+ * отдельные записи `attachment`/`deleted` в журнал активности (требование
+ * `b0c7a57c`, ошибка `fb9639ab`). Живые вложения, оставшиеся у других
+ * владельцев, в список не попадают.
+ *
  * S4 (13-layers.md §5.2): in a working layer the deletion is **not** physical
  * — it materialises tombstones over the thought's whole dependent subtree
  * ({@link tombstoneThoughtDeletionDependants}): the thought itself, its
@@ -1399,8 +1406,8 @@ export function deleteThought(
   id: string,
   expectedVersion: number | undefined,
   actorUserId: string | null,
-): void {
-  ndb.transaction(() => {
+): DeletedAttachmentSnapshot[] {
+  return ndb.transaction(() => {
     // Object-lock enforcement (task 2031df5e): чужой захват мысли запрещает
     // её удаление — 409 LOCKED. Аналогично updateThought. Пользовательская
     // чистка корзины передаёт реального актора (`routes/trash.ts`, `ops.ts`);
@@ -1429,8 +1436,7 @@ export function deleteThought(
     // S4: a working layer deletes by tombstone — the base row stays intact,
     // the entity just disappears from this layer's chain (§5.2).
     if (!isBaseContext(ndb)) {
-      tombstoneThoughtDeletionDependants(ndb, id);
-      return;
+      return tombstoneThoughtDeletionDependants(ndb, id);
     }
     // S13: refuse physical deletion while other thoughts reference this one
     // through a blocking link-property edge, or while a non-base layer holds a live
@@ -1454,8 +1460,9 @@ export function deleteThought(
     // Everything that used to ride on SQL FKs (links, synonyms, per-user
     // state) or has none (comments, attachments, property values) is cleaned
     // up explicitly, in this transaction — see purgeThoughtDeletionDependants.
-    purgeThoughtDeletionDependants(ndb, id);
+    const deletedAttachments = purgeThoughtDeletionDependants(ndb, id);
     ndb.prepare('DELETE FROM thoughts WHERE id = ?').run(id); // layers:physical-write — физический purge мысли в основе
+    return deletedAttachments;
   });
 }
 

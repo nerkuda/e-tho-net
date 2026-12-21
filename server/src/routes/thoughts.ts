@@ -484,17 +484,24 @@ export function createThoughtsRoutes(deps: RouteDeps): FastifyPluginAsync {
           // Получаем снимок мысли до удаления — он уйдёт в activity_log.
           const existing = getThought(ndb, id);
           // actorUserId нужен для object-lock enforcement (задача 2031df5e).
-          deleteThought(ndb, id, expectedVersion, req.auth!.user.id);
+          // Каскад возвращает вложения, скрытые в слое или удалённые в основе:
+          // каждому — отдельная запись attachment/deleted (требование b0c7a57c,
+          // ошибка fb9639ab).
+          const deletedAttachments = deleteThought(ndb, id, expectedVersion, req.auth!.user.id);
+          const activity = [
+            ...(existing === null
+              ? []
+              : [{ kind: 'thought' as const, action: 'deleted' as const, thought: existing }]),
+            ...deletedAttachments.map((attachment) => ({
+              kind: 'attachment' as const,
+              action: 'deleted' as const,
+              attachment,
+            })),
+          ];
           return {
             result: undefined,
             events: [{ type: 'thought.deleted', data: { id } }],
-            ...(existing === null
-              ? {}
-              : {
-                  activity: [
-                    { kind: 'thought' as const, action: 'deleted' as const, thought: existing },
-                  ],
-                }),
+            ...(activity.length === 0 ? {} : { activity }),
           };
         });
         reply.code(204).send();

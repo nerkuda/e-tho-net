@@ -41,6 +41,7 @@ import {
   getShelf,
   purgePublication,
 } from './publication-service.js';
+import type { DeletedAttachmentSnapshot } from './owner-cleanup.js';
 import type { AnyWriteEvent, WriteActivityEntry, WriteOutcome } from './write-wrapper.js';
 
 /**
@@ -183,6 +184,7 @@ export function purgeTrash(
   const deletedShelfIds: string[] = [];
   const events: AnyWriteEvent[] = [];
   const activity: WriteActivityEntry[] = [];
+  const deletedAttachmentSnapshots = new Map<string, DeletedAttachmentSnapshot>();
 
   const wanted = ids === undefined ? null : new Set(ids);
   const takeId = (id: string): boolean => {
@@ -242,7 +244,10 @@ export function purgeTrash(
     // Захват мысли чужим участником — LOCKED (f8d55c19); исключение
     // откатывает весь проход корзины. `actorUserId = null` — только
     // системный внутренний авто-purge (удаление/слияние слоя).
-    deleteThought(ndb, id, undefined, actorUserId);
+    const deletedAttachments = deleteThought(ndb, id, undefined, actorUserId);
+    for (const attachment of deletedAttachments) {
+      deletedAttachmentSnapshots.set(attachment.id, attachment);
+    }
     deletedThoughtIds.push(id);
     purged += 1;
   }
@@ -337,6 +342,11 @@ export function purgeTrash(
     if (snapshot !== undefined) {
       activity.push({ kind: 'shelf', action: 'deleted', shelf: snapshot });
     }
+  }
+  // Каскад удаления мыслей мог скрыть (слой) или физически удалить (основа)
+  // их вложения — каждому отдельная запись attachment/deleted (fb9639ab).
+  for (const attachment of deletedAttachmentSnapshots.values()) {
+    activity.push({ kind: 'attachment', action: 'deleted', attachment });
   }
 
   return {

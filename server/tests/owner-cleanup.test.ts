@@ -18,11 +18,17 @@ import { describe, it } from 'node:test';
 
 import DatabaseConstructor from 'better-sqlite3';
 
-import { BASE_LAYER_ID } from '@etn/shared';
+import { BASE_LAYER_ID, type ActivityRow } from '@etn/shared';
 
 import { runMigrations } from '../src/db/migrator.js';
 import { createInMemoryNetworkDb, NetworkDb, registerMigrationHelpers } from '../src/db/network-db.js';
 import { networkMigrationsDir } from '../src/paths.js';
+import {
+  apiCreateThought,
+  authHeaders,
+  buildRestContext,
+  closeRestContext,
+} from './rest-helpers.js';
 import {
   addOwners,
   createAttachment,
@@ -37,7 +43,9 @@ import { createLink, deleteLink } from '../src/domain/link-service.js';
 import { createLinkType } from '../src/domain/link-type-service.js';
 import { createPublication, purgePublication } from '../src/domain/publication-service.js';
 import { createTypeProperty, setPropertyValue } from '../src/domain/property-service.js';
-import { deleteThought } from '../src/domain/thought-service.js';
+import { deleteThought, updateThought } from '../src/domain/thought-service.js';
+import { purgeTrash } from '../src/domain/trash-service.js';
+import { composeThoughtBatch } from '../src/domain/write-ops.js';
 import { seedLegacyLinkChronology } from './legacy-link-chronology.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
 
@@ -340,9 +348,10 @@ describe(
         assert.equal(listAttachments(ndb, 'thought', b).length, 1);
         assert.ok(file.file_path !== null && existsSync(file.file_path));
 
-        deleteThought(ndb, a, undefined, USER);
+        const deletedAttachments = deleteThought(ndb, a, undefined, USER);
 
         // Вложение и файл живы — у вложения остался живой владелец B.
+        assert.deepEqual(deletedAttachments, []);
         assert.notEqual(getAttachment(ndb, file.id), null);
         assert.ok(file.file_path !== null && existsSync(file.file_path));
         assert.equal(hasOwnership(ndb, file.id, 'thought', a), false);
@@ -377,9 +386,12 @@ describe(
         removeOwner(ndb, file.id, 'thought', b); // B отвязался, остался A
         assert.notEqual(getAttachment(ndb, file.id), null);
 
-        deleteThought(ndb, a, undefined, USER);
+        const deletedAttachments = deleteThought(ndb, a, undefined, USER);
 
         // Последний живой владелец ушёл — вложение, его владения и файл удалены.
+        assert.deepEqual(deletedAttachments, [
+          { id: file.id, title: 'last.txt', url: null, file_path: file.file_path },
+        ]);
         assert.equal(getAttachment(ndb, file.id), null);
         assert.ok(file.file_path !== null && !existsSync(file.file_path));
         assert.equal(
@@ -448,9 +460,12 @@ describe(
         );
         const layerId = seedLayerId(ndb);
         ndb.useLayer(layerId);
-        deleteThought(ndb, a, undefined, USER);
+        const deletedAttachments = deleteThought(ndb, a, undefined, USER);
 
         // В слое вложение скрыто (надгробие владения + строки), файл на диске цел.
+        assert.deepEqual(deletedAttachments, [
+          { id: file.id, title: 'layer.txt', url: null, file_path: file.file_path },
+        ]);
         assert.equal(getAttachment(ndb, file.id), null);
         assert.ok(file.file_path !== null && existsSync(file.file_path));
 
@@ -461,6 +476,135 @@ describe(
       } finally {
         ndb.close();
         rmSync(tmp, { recursive: true, force: true });
+      }
+    });
+
+    it('deleteThought in a layer keeps a shared attachment visible and returns no deleted attachments', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const a = seedThought(ndb, null, 'A');
+        const b = seedThought(ndb, null, 'B');
+        const att = createAttachment(
+          ndb,
+          'thought',
+          a,
+          { kind: 'url', url: 'https://example.com/shared-layer', title: 'Общее вложение' },
+          USER,
+        );
+        addOwners(ndb, att.id, 'thought', [b], USER);
+        const layerId = seedLayerId(ndb);
+        ndb.useLayer(layerId);
+
+        const deletedAttachments = deleteThought(ndb, a, undefined, USER);
+
+        // У вложения остался живой владелец B в этом же слое — строка не скрыта.
+        assert.deepEqual(deletedAttachments, []);
+        assert.notEqual(getAttachment(ndb, att.id), null);
+        assert.equal(hasOwnership(ndb, att.id, 'thought', a), false);
+        assert.equal(hasOwnership(ndb, att.id, 'thought', b), true);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('deleteThought in a layer hides and returns attachments of incident links', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const a = seedThought(ndb, null, 'A');
+        const b = seedThought(ndb, null, 'B');
+        const link = createLink(ndb, { source_id: a, target_id: b }, USER);
+        const att = createAttachment(
+          ndb,
+          'link',
+          link.id,
+          { kind: 'url', url: 'https://example.com/link-layer', title: 'Вложение связи' },
+          USER,
+        );
+        const layerId = seedLayerId(ndb);
+        ndb.useLayer(layerId);
+
+        const deletedAttachments = deleteThought(ndb, a, undefined, USER);
+
+        assert.deepEqual(deletedAttachments, [
+          {
+            id: att.id,
+            title: 'Вложение связи',
+            url: 'https://example.com/link-layer',
+            file_path: null,
+          },
+        ]);
+        assert.equal(getAttachment(ndb, att.id), null);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('composeThoughtBatch delete in a layer reports attachment deleted activity', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const a = seedThought(ndb, null, 'A');
+        const layerId = seedLayerId(ndb);
+        ndb.useLayer(layerId);
+        const att = createAttachment(
+          ndb,
+          'thought',
+          a,
+          { kind: 'url', url: 'https://example.com/batch-layer', title: 'Батч-вложение' },
+          USER,
+        );
+
+        const outcome = composeThoughtBatch(ndb, {
+          ids: [a],
+          op: 'delete',
+          actorUserId: USER,
+        });
+
+        assert.equal(outcome.result.affected, 1);
+        const attachmentEntries = (outcome.activity ?? []).filter(
+          (entry) => entry.kind === 'attachment',
+        );
+        assert.deepEqual(
+          attachmentEntries.map((entry) => ({
+            action: entry.action,
+            id: entry.attachment.id,
+            title: entry.attachment.title,
+          })),
+          [{ action: 'deleted', id: att.id, title: 'Батч-вложение' }],
+        );
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('purgeTrash reports attachment deleted activity for a thought purged in base', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const a = seedThought(ndb, null, 'A');
+        const att = createAttachment(
+          ndb,
+          'thought',
+          a,
+          { kind: 'url', url: 'https://example.com/trash-base', title: 'Корзинное вложение' },
+          USER,
+        );
+        updateThought(ndb, a, { marked_for_deletion: true }, undefined, USER);
+
+        const outcome = purgeTrash(ndb, undefined, USER);
+
+        assert.equal(outcome.result.purged, 1);
+        const attachmentEntries = (outcome.activity ?? []).filter(
+          (entry) => entry.kind === 'attachment',
+        );
+        assert.deepEqual(
+          attachmentEntries.map((entry) => ({
+            action: entry.action,
+            id: entry.attachment.id,
+            title: entry.attachment.title,
+          })),
+          [{ action: 'deleted', id: att.id, title: 'Корзинное вложение' }],
+        );
+      } finally {
+        ndb.close();
       }
     });
 
@@ -495,6 +639,144 @@ describe(
         );
       } finally {
         ndb.close();
+      }
+    });
+
+    it('REST: удаление мысли-владельца в слое пишет attachment/deleted в журнал', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const layerRes = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/layers`,
+          headers: authHeaders(ctx),
+          payload: { title: 'Слой удаления мысли' },
+        });
+        assert.equal(layerRes.statusCode, 201, layerRes.body);
+        const layerId = (layerRes.json().data as { id: string }).id;
+        const selectRes = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/layers/${layerId}/select`,
+          headers: authHeaders(ctx),
+          payload: {},
+        });
+        assert.equal(selectRes.statusCode, 200, selectRes.body);
+
+        const created = await apiCreateThought(ctx, { title: 'Мысль с вложением' });
+        assert.equal(created.statusCode, 201, JSON.stringify(created));
+        const thoughtId = created.data.id as string;
+        const attachRes = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}/attachments`,
+          headers: authHeaders(ctx),
+          payload: {
+            kind: 'url',
+            url: 'https://example.com/cascade',
+            title: 'Вложение каскада',
+          },
+        });
+        assert.equal(attachRes.statusCode, 201, attachRes.body);
+        const attId = (attachRes.json().data as { id: string }).id;
+
+        const delRes = await ctx.app.inject({
+          method: 'DELETE',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(delRes.statusCode, 204, delRes.body);
+
+        const getAtt = await ctx.app.inject({
+          method: 'GET',
+          url: `/api/v1/networks/${ctx.networkId}/attachments/${attId}`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(getAtt.statusCode, 404, getAtt.body);
+
+        const activityRes = await ctx.app.inject({
+          method: 'GET',
+          url:
+            `/api/v1/networks/${ctx.networkId}/activity` +
+            `?entity_type=attachment&entity_id=${attId}`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(activityRes.statusCode, 200, activityRes.body);
+        const rows = activityRes.json().data as ActivityRow[];
+        assert.deepEqual(rows.map((row) => row.action), ['deleted', 'created']);
+        assert.equal(rows[0]!.layer_id, layerId);
+        assert.equal(rows[0]!.user_id, ctx.adminId);
+        assert.equal(rows[0]!.entity_title, 'attachment "Вложение каскада"');
+
+        const thoughtActivityRes = await ctx.app.inject({
+          method: 'GET',
+          url:
+            `/api/v1/networks/${ctx.networkId}/activity` +
+            `?entity_type=thought&entity_id=${thoughtId}`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(thoughtActivityRes.statusCode, 200, thoughtActivityRes.body);
+        const thoughtRows = thoughtActivityRes.json().data as ActivityRow[];
+        assert.deepEqual(thoughtRows.map((row) => row.action), ['deleted', 'created']);
+        assert.equal(thoughtRows[0]!.layer_id, layerId);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('REST: удаление мысли-владельца в основе физически удаляет вложение и пишет attachment/deleted', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const created = await apiCreateThought(ctx, { title: 'Мысль основы' });
+        assert.equal(created.statusCode, 201, JSON.stringify(created));
+        const thoughtId = created.data.id as string;
+        const attachRes = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}/attachments`,
+          headers: authHeaders(ctx),
+          payload: {
+            kind: 'url',
+            url: 'https://example.com/base-cascade',
+            title: 'Вложение основы',
+          },
+        });
+        assert.equal(attachRes.statusCode, 201, attachRes.body);
+        const attId = (attachRes.json().data as { id: string }).id;
+
+        const delRes = await ctx.app.inject({
+          method: 'DELETE',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(delRes.statusCode, 204, delRes.body);
+
+        const getAtt = await ctx.app.inject({
+          method: 'GET',
+          url: `/api/v1/networks/${ctx.networkId}/attachments/${attId}`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(getAtt.statusCode, 404, getAtt.body);
+        assert.equal(
+          (
+            ctx.ndb.prepare('SELECT COUNT(*) AS n FROM attachments WHERE id = ?').get(attId) as {
+              n: number;
+            }
+          ).n,
+          0,
+        );
+
+        const activityRes = await ctx.app.inject({
+          method: 'GET',
+          url:
+            `/api/v1/networks/${ctx.networkId}/activity` +
+            `?entity_type=attachment&entity_id=${attId}`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(activityRes.statusCode, 200, activityRes.body);
+        const rows = activityRes.json().data as ActivityRow[];
+        assert.deepEqual(rows.map((row) => row.action), ['deleted', 'created']);
+        assert.equal(rows[0]!.layer_id, BASE_LAYER_ID);
+        assert.equal(rows[0]!.user_id, ctx.adminId);
+        assert.equal(rows[0]!.entity_title, 'attachment "Вложение основы"');
+      } finally {
+        await closeRestContext(ctx);
       }
     });
 

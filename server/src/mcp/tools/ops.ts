@@ -1532,11 +1532,23 @@ const HANDLERS: Record<string, OpHandler> = {
       const fx = mcpWriteFx(rt, a.network_id, extra.requestId);
       runWrite(ndb, fx, () => {
         const existing = getThoughtOrThrow(ndb, a.thought_id);
-        deleteThought(ndb, a.thought_id, a.expected_version, rt.deps.auth.userId);
+        const deletedAttachments = deleteThought(
+          ndb,
+          a.thought_id,
+          a.expected_version,
+          rt.deps.auth.userId,
+        );
         return {
           result: undefined,
           events: [{ type: 'thought.deleted', data: { id: a.thought_id } }],
-          activity: [{ kind: 'thought', action: 'deleted', thought: existing }],
+          activity: [
+            { kind: 'thought' as const, action: 'deleted' as const, thought: existing },
+            ...deletedAttachments.map((attachment) => ({
+              kind: 'attachment' as const,
+              action: 'deleted' as const,
+              attachment,
+            })),
+          ],
           audit: {
             action: 'etn.thoughts.delete',
             targetType: 'thought',

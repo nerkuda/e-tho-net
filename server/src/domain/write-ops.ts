@@ -719,10 +719,13 @@ export function composeThoughtBatch(
           // блокирующей проверкой (deleteThought отказывает при ссылке из свойства).
           // actorUserId — для object-lock enforcement (задача 2031df5e).
           const existing = getThought(ndb, id);
-          deleteThought(ndb, id, undefined, payload.actorUserId);
+          const deletedAttachments = deleteThought(ndb, id, undefined, payload.actorUserId);
           events.push({ type: 'thought.deleted', data: { id } });
           if (existing) {
             activity.push({ kind: 'thought', action: 'deleted', thought: existing });
+          }
+          for (const attachment of deletedAttachments) {
+            activity.push({ kind: 'attachment', action: 'deleted', attachment });
           }
           break;
         }

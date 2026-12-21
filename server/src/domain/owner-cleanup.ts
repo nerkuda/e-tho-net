@@ -72,6 +72,29 @@ type OwnerType = 'thought' | 'link';
 export type AttachmentPurgeOwnerType = 'thought' | 'link' | 'publication';
 
 /**
+ * Снимок вложения, которое каскад скрыл в слое или физически удалил в основе.
+ * Возвращается вызывающему, чтобы фасад записал `attachment`/`deleted` в
+ * журнал активности (требование `b0c7a57c`) с описанием на момент операции.
+ */
+export interface DeletedAttachmentSnapshot {
+  id: string;
+  title: string | null;
+  url: string | null;
+  file_path: string | null;
+}
+
+/** Снимок видимого в текущем слое вложения — до надгробия его строки. */
+function readLayerAttachmentSnapshot(
+  ndb: NetworkDb,
+  attachmentId: string,
+): DeletedAttachmentSnapshot | null {
+  const row = ndb
+    .prepare('SELECT id, title, url, file_path FROM attachments_v WHERE id = ? LIMIT 1')
+    .get(attachmentId) as DeletedAttachmentSnapshot | undefined;
+  return row ?? null;
+}
+
+/**
  * SQLite's bind-parameter cap is far above this; chunking keeps the `IN (…)`
  * lists bounded regardless of how many owners (e.g. incident links of a hub
  * thought) are passed in.
@@ -218,10 +241,14 @@ export function purgeOwnerDependants(
   ndb: NetworkDb,
   ownerType: OwnerType,
   ownerIds: string[],
-): void {
+): DeletedAttachmentSnapshot[] {
+  const deletedAttachments: DeletedAttachmentSnapshot[] = [];
   for (let i = 0; i < ownerIds.length; i += OWNER_CHUNK_SIZE) {
-    purgeChunk(ndb, ownerType, ownerIds.slice(i, i + OWNER_CHUNK_SIZE));
+    deletedAttachments.push(
+      ...purgeChunk(ndb, ownerType, ownerIds.slice(i, i + OWNER_CHUNK_SIZE)),
+    );
   }
+  return deletedAttachments;
 }
 
 /**
@@ -232,15 +259,23 @@ export function purgeOwnerDependants(
  * per-user state pointing at it (views, focus preferences/order, pins, read
  * metrics).
  */
-export function purgeThoughtDeletionDependants(ndb: NetworkDb, thoughtId: string): void {
+export function purgeThoughtDeletionDependants(
+  ndb: NetworkDb,
+  thoughtId: string,
+): DeletedAttachmentSnapshot[] {
+  const deletedAttachments = new Map<string, DeletedAttachmentSnapshot>();
   // layers:physical-read — физический каскад удаляет строки ВО ВСЕХ слоях, поэтому и собирает инцидентные связи по физической таблице (13-layers.md §3.1.2).
   const linkIds = (
     ndb
       .prepare('SELECT id FROM links WHERE source_id = ? OR target_id = ?') // layers:physical-read
       .all(thoughtId, thoughtId) as { id: string }[]
   ).map((row) => row.id);
-  purgeOwnerDependants(ndb, 'link', linkIds);
-  purgeOwnerDependants(ndb, 'thought', [thoughtId]);
+  for (const snapshot of purgeOwnerDependants(ndb, 'link', linkIds)) {
+    deletedAttachments.set(snapshot.id, snapshot);
+  }
+  for (const snapshot of purgeOwnerDependants(ndb, 'thought', [thoughtId])) {
+    deletedAttachments.set(snapshot.id, snapshot);
+  }
 
   // Former FK cascades (docs/13-layers.md §3): `thoughts.id` is no longer a
   // unique parent key, so these tables have no SQL FK any more and the app
@@ -260,6 +295,7 @@ export function purgeThoughtDeletionDependants(ndb: NetworkDb, thoughtId: string
     .run(thoughtId, thoughtId);
   ndb.prepare('DELETE FROM user_pinned_thoughts WHERE thought_id = ?').run(thoughtId);
   ndb.prepare('DELETE FROM thought_read_metrics WHERE thought_id = ?').run(thoughtId);
+  return [...deletedAttachments.values()];
 }
 
 // ---------------------------------------------------------------------------
@@ -275,15 +311,27 @@ export function purgeThoughtDeletionDependants(ndb: NetworkDb, thoughtId: string
  * представления `*_v` (надгробие нужно ставить лишь строкам, которые слой
  * сейчас показывает).
  */
-export function tombstoneOwnerDependants(ndb: NetworkDb, ownerType: OwnerType, ownerIds: string[]): void {
+export function tombstoneOwnerDependants(
+  ndb: NetworkDb,
+  ownerType: OwnerType,
+  ownerIds: string[],
+): DeletedAttachmentSnapshot[] {
+  const hiddenAttachments: DeletedAttachmentSnapshot[] = [];
   for (let i = 0; i < ownerIds.length; i += OWNER_CHUNK_SIZE) {
-    tombstoneChunk(ndb, ownerType, ownerIds.slice(i, i + OWNER_CHUNK_SIZE));
+    hiddenAttachments.push(
+      ...tombstoneChunk(ndb, ownerType, ownerIds.slice(i, i + OWNER_CHUNK_SIZE)),
+    );
   }
+  return hiddenAttachments;
 }
 
 /** Single-chunk tombstone sweep; `ownerIds` must be non-empty and ≤ OWNER_CHUNK_SIZE. */
-function tombstoneChunk(ndb: NetworkDb, ownerType: OwnerType, ownerIds: string[]): void {
-  if (ownerIds.length === 0) return;
+function tombstoneChunk(
+  ndb: NetworkDb,
+  ownerType: OwnerType,
+  ownerIds: string[],
+): DeletedAttachmentSnapshot[] {
+  if (ownerIds.length === 0) return [];
   const owners = ownerIds.map(() => '?').join(', ');
 
   // Комментарии, где владелец — первичный: надгробие самому комментарию и
@@ -329,13 +377,18 @@ function tombstoneChunk(ndb: NetworkDb, ownerType: OwnerType, ownerIds: string[]
     materializeTombstone(ndb, 'attachment_owners', ownership.id);
     affectedAttachmentIds.add(ownership.attachment_id);
   }
+  const hiddenAttachments: DeletedAttachmentSnapshot[] = [];
   for (const attachmentId of affectedAttachmentIds) {
     // Вложение теряет видимость в этом слое, когда в его цепочке не осталось ни
     // одного живого владения (файл общий для всех слоёв — из слоя не трогается).
     const stillVisible = ndb
       .prepare('SELECT 1 FROM attachment_owners_v WHERE attachment_id = ? LIMIT 1')
       .get(attachmentId);
-    if (stillVisible === undefined) materializeTombstone(ndb, 'attachments', attachmentId);
+    if (stillVisible === undefined) {
+      const snapshot = readLayerAttachmentSnapshot(ndb, attachmentId);
+      if (snapshot !== null) hiddenAttachments.push(snapshot);
+      materializeTombstone(ndb, 'attachments', attachmentId);
+    }
   }
 
   // Значения свойств владельца (и его связей — вызывающий код передаёт их id
@@ -374,6 +427,7 @@ function tombstoneChunk(ndb: NetworkDb, ownerType: OwnerType, ownerIds: string[]
     ).map((r) => r.id);
     for (const viewId of customViewIds) materializeTombstone(ndb, 'thought_custom_views', viewId);
   }
+  return hiddenAttachments;
 }
 
 /**
@@ -499,7 +553,11 @@ export function repointOwnerDependantsInLayer(
  * Дети не удаляются — каскад бьёт по строкам связей, а не по дочерним мыслям:
  * ребёнок остаётся, но теряет эту связь.
  */
-export function tombstoneThoughtDeletionDependants(ndb: NetworkDb, thoughtId: string): void {
+export function tombstoneThoughtDeletionDependants(
+  ndb: NetworkDb,
+  thoughtId: string,
+): DeletedAttachmentSnapshot[] {
+  const hiddenAttachments = new Map<string, DeletedAttachmentSnapshot>();
   // Сначала зависимые строки инцидентных связей, затем сами связи, затем
   // зависимые строки самой мысли и она сама.
   const linkIds = (
@@ -507,15 +565,24 @@ export function tombstoneThoughtDeletionDependants(ndb: NetworkDb, thoughtId: st
       .prepare('SELECT id FROM links_v WHERE source_id = ? OR target_id = ?')
       .all(thoughtId, thoughtId) as { id: string }[]
   ).map((r) => r.id);
-  tombstoneOwnerDependants(ndb, 'link', linkIds);
+  for (const snapshot of tombstoneOwnerDependants(ndb, 'link', linkIds)) {
+    hiddenAttachments.set(snapshot.id, snapshot);
+  }
   for (const linkId of linkIds) materializeTombstone(ndb, 'links', linkId);
-  tombstoneOwnerDependants(ndb, 'thought', [thoughtId]);
+  for (const snapshot of tombstoneOwnerDependants(ndb, 'thought', [thoughtId])) {
+    hiddenAttachments.set(snapshot.id, snapshot);
+  }
   materializeTombstone(ndb, 'thoughts', thoughtId);
+  return [...hiddenAttachments.values()];
 }
 
 /** Single-chunk purge; `ownerIds` must be non-empty and ≤ OWNER_CHUNK_SIZE. */
-function purgeChunk(ndb: NetworkDb, ownerType: OwnerType, ownerIds: string[]): void {
-  if (ownerIds.length === 0) return;
+function purgeChunk(
+  ndb: NetworkDb,
+  ownerType: OwnerType,
+  ownerIds: string[],
+): DeletedAttachmentSnapshot[] {
+  if (ownerIds.length === 0) return [];
   const owners = ownerIds.map(() => '?').join(', ');
 
   // layers:physical-write — физический каскад-вычистка владельца во всех слоях
@@ -551,11 +618,12 @@ function purgeChunk(ndb: NetworkDb, ownerType: OwnerType, ownerIds: string[]): v
   // Вложения: снимаем только ВЛАДЕНИЯ владельца (строки `attachment_owners`);
   // вложение и файл уходят по исчезновению последнего живого владельца (ADR
   // 9f90b010). Чужие владения и их файлы не трогаются.
-  purgeOwnerAttachmentsChunk(ndb, ownerType, ownerIds);
+  const deletedAttachments = purgeOwnerAttachmentsChunk(ndb, ownerType, ownerIds);
 
   ndb
     .prepare(`DELETE FROM property_values WHERE owner_type = ? AND owner_id IN (${owners})`) // layers:physical-write — физический каскад-вычистка владельца во всех слоях
     .run(ownerType, ...ownerIds);
+  return deletedAttachments;
 }
 
 // ---------------------------------------------------------------------------
@@ -575,10 +643,14 @@ export function purgeOwnerAttachments(
   ndb: NetworkDb,
   ownerType: AttachmentPurgeOwnerType,
   ownerIds: string[],
-): void {
+): DeletedAttachmentSnapshot[] {
+  const deletedAttachments: DeletedAttachmentSnapshot[] = [];
   for (let i = 0; i < ownerIds.length; i += OWNER_CHUNK_SIZE) {
-    purgeOwnerAttachmentsChunk(ndb, ownerType, ownerIds.slice(i, i + OWNER_CHUNK_SIZE));
+    deletedAttachments.push(
+      ...purgeOwnerAttachmentsChunk(ndb, ownerType, ownerIds.slice(i, i + OWNER_CHUNK_SIZE)),
+    );
   }
+  return deletedAttachments;
 }
 
 /** Single-chunk ownership purge; `ownerIds` non-empty and ≤ OWNER_CHUNK_SIZE. */
@@ -586,8 +658,8 @@ function purgeOwnerAttachmentsChunk(
   ndb: NetworkDb,
   ownerType: AttachmentPurgeOwnerType,
   ownerIds: string[],
-): void {
-  if (ownerIds.length === 0) return;
+): DeletedAttachmentSnapshot[] {
+  if (ownerIds.length === 0) return [];
   const owners = ownerIds.map(() => '?').join(', ');
 
   // Вложения, которыми владел удаляемый объект, — по СЫРОЙ таблице, во ВСЕХ
@@ -606,28 +678,54 @@ function purgeOwnerAttachmentsChunk(
     .prepare(`DELETE FROM attachment_owners WHERE owner_type = ? AND owner_id IN (${owners})`) // layers:physical-write — физический каскад-вычистка владельца во всех слоях
     .run(ownerType, ...ownerIds);
 
-  if (attachmentIds.length === 0) return;
+  if (attachmentIds.length === 0) return [];
 
   // Вложение и файл уходят, только если не осталось ни одного живого владения
   // во всех рабочих слоях (служебные слои не считаются).
   const orphanIds = attachmentIds.filter((id) => !hasLiveOwnershipAnywhere(ndb, id));
-  if (orphanIds.length === 0) return;
-  removeOrphanAttachments(ndb, orphanIds);
+  if (orphanIds.length === 0) return [];
+  return removeOrphanAttachments(ndb, orphanIds);
 }
 
 /**
  * Физически удалить осиротевшие вложения (живых владений нет) вместе с их
  * серверными файлами и почистить висячие ссылки-иконки/обложки. Строки всех
- * слоёв: вложение — общий ресурс сети.
+ * слоёв: вложение — общий ресурс сети. Возвращает снимки удалённых строк
+ * (до удаления) для журнала активности.
  */
-function removeOrphanAttachments(ndb: NetworkDb, attachmentIds: string[]): void {
+function removeOrphanAttachments(
+  ndb: NetworkDb,
+  attachmentIds: string[],
+): DeletedAttachmentSnapshot[] {
   const ids = attachmentIds.map(() => '?').join(', ');
   const rows = ndb
     .prepare(
-      `SELECT DISTINCT id, kind, file_path FROM attachments -- layers:physical-read
+      `SELECT DISTINCT id, kind, file_path, title, url FROM attachments -- layers:physical-read
         WHERE id IN (${ids})`,
     )
-    .all(...attachmentIds) as { id: string; kind: AttachmentKind; file_path: string | null }[];
+    .all(...attachmentIds) as {
+      id: string;
+      kind: AttachmentKind;
+      file_path: string | null;
+      title: string | null;
+      url: string | null;
+    }[];
+  const rawSnapshots = new Map<string, DeletedAttachmentSnapshot>();
+  for (const row of rows) {
+    if (!rawSnapshots.has(row.id)) {
+      rawSnapshots.set(row.id, {
+        id: row.id,
+        title: row.title,
+        url: row.url,
+        file_path: row.file_path,
+      });
+    }
+  }
+  const deletedAttachments: DeletedAttachmentSnapshot[] = [];
+  for (const id of attachmentIds) {
+    const snapshot = readLayerAttachmentSnapshot(ndb, id) ?? rawSnapshots.get(id);
+    if (snapshot !== undefined) deletedAttachments.push(snapshot);
+  }
 
   // Строки владений, оставшиеся в служебных слоях, тоже убираем — иначе они
   // ссылались бы на удалённое вложение.
@@ -654,4 +752,5 @@ function removeOrphanAttachments(ndb: NetworkDb, attachmentIds: string[]): void 
     }
     removeStoredFile(ndb, row.kind, row.file_path);
   }
+  return deletedAttachments;
 }
