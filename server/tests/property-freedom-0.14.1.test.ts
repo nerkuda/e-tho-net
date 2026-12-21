@@ -210,7 +210,7 @@ describe(
         assert.equal(replacedSingle.statusCode, 200, replacedSingle.body);
         assert.equal(await valueOf(single.id), 'Тверь', 'замена вне списка прочитана как есть');
 
-        // Множественное текстовое: набор строкой через запятую.
+        // Множественное текстовое: строка нормализуется в массив из одного.
         const createdMultiple = await putProperty(
           ctx,
           thoughtId,
@@ -218,7 +218,7 @@ describe(
           'Москва, Казань',
         );
         assert.equal(createdMultiple.statusCode, 200, createdMultiple.body);
-        assert.equal(await valueOf(multiple.id), 'Москва, Казань');
+        assert.deepEqual(await valueOf(multiple.id), ['Москва, Казань']);
 
         // Замена набора на значения вне списка.
         const replacedMultiple = await putProperty(
@@ -228,7 +228,7 @@ describe(
           'Тверь, Казань',
         );
         assert.equal(replacedMultiple.statusCode, 200, replacedMultiple.body);
-        assert.equal(await valueOf(multiple.id), 'Тверь, Казань');
+        assert.deepEqual(await valueOf(multiple.id), ['Тверь, Казань']);
 
         // Значение из списка тоже принимается (контроль).
         const inList = await putProperty(ctx, thoughtId, 'город-рекомендация', 'Москва');
@@ -1114,14 +1114,14 @@ describe(
           assert.notEqual(replacedSingle.isError, true, toolText(replacedSingle));
           assert.equal(await readValue(single.id), 'Тверь', 'замена вне списка прочитана как есть');
 
-          // Множественное текстовое: создание и замена набора вне списка.
+          // Множественное текстовое: строка нормализуется в массив из одного.
           const createdMultiple = await write({ 'города-рекомендация-MCP': 'Москва, Казань' });
           assert.notEqual(createdMultiple.isError, true, toolText(createdMultiple));
-          assert.equal(await readValue(multiple.id), 'Москва, Казань');
+          assert.deepEqual(await readValue(multiple.id), ['Москва, Казань']);
 
           const replacedMultiple = await write({ 'города-рекомендация-MCP': 'Тверь, Казань' });
           assert.notEqual(replacedMultiple.isError, true, toolText(replacedMultiple));
-          assert.equal(await readValue(multiple.id), 'Тверь, Казань');
+          assert.deepEqual(await readValue(multiple.id), ['Тверь, Казань']);
         } finally {
           await handle.close();
         }

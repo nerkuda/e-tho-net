@@ -2541,4 +2541,58 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
       await closeMcpContext(ctx);
     }
   });
+
+  it('multiple text: properties_replace принимает массив/строку/[] (ошибка 328189e2)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      try {
+        createNetworkProperty(
+          ndb,
+          { name: 'замены 328189e2', value_type: 'text', config: { multiple: true } },
+          ctx.adminId,
+        );
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const write = async (payload: Record<string, unknown>) =>
+            handle.client.callTool({
+              name: 'etn.thoughts.write',
+              arguments: { network_id: ctx.networkId, ...payload },
+            });
+          const created = await write({
+            thoughts: [{ ref: 't', thought: { title: 'Замены 328189e2' } }],
+          });
+          assert.equal(created.isError, undefined, toolText(created));
+          const id = toolJson<WriteResult>(created).items[0]!.id;
+          const value = () => getPropertyValues(ndb, 'thought', id)[0]!.value;
+
+          const byArray = await write({
+            thoughts: [
+              { thought_id: id, properties_replace: { 'замены 328189e2': ['a', 'a', 'b'] } },
+            ],
+          });
+          assert.equal(byArray.isError, undefined, toolText(byArray));
+          assert.deepEqual(value(), ['a', 'b'], 'properties_replace: массив, дубликаты схлопнуты');
+
+          const byString = await write({
+            thoughts: [{ thought_id: id, properties_replace: { 'замены 328189e2': 'один' } }],
+          });
+          assert.equal(byString.isError, undefined, toolText(byString));
+          assert.deepEqual(value(), ['один'], 'properties_replace: строка нормализуется в массив');
+
+          const byEmpty = await write({
+            thoughts: [{ thought_id: id, properties_replace: { 'замены 328189e2': [] } }],
+          });
+          assert.equal(byEmpty.isError, undefined, toolText(byEmpty));
+          assert.equal(value(), null, 'properties_replace: [] очищает значение');
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        ndb.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
 });

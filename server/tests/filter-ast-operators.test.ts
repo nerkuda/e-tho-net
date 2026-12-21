@@ -374,7 +374,16 @@ describe('AST operator vocabulary (aee021c8)', { skip: !nativeAvailable() }, () 
     // Легаси-скаляр множественного text (старая comma-joined строка) — одно значение.
     const t0 = seedThought(ndb, 'T0');
     seedValue(ndb, t0, textProp, 'text', 'Москва, Питер, Тверь');
-    assert.deepEqual(runAst(ndb, ast(leaf({ kind: 'property', property_id: textProp }, 'eq', 1))), ['T0']);
+    // JSON-массив не-строк — тоже легаси-скаляр (одно значение), не набор.
+    const t2 = seedThought(ndb, 'T2');
+    seedValue(ndb, t2, textProp, 'text', '["a", 1]');
+    const t3 = seedThought(ndb, 'T3');
+    seedValue(ndb, t3, textProp, 'text', '[1,2]');
+    assert.deepEqual(
+      runAst(ndb, ast(leaf({ kind: 'property', property_id: textProp }, 'eq', 1))),
+      ['T0', 'T2', 'T3'],
+    );
+    assert.deepEqual(runAst(ndb, ast(leaf({ kind: 'property', property_id: textProp }, 'eq', 2))), []);
   });
 
   it('scalar comparisons: numbers, dates, strings (lexicographic), «между» inclusive', () => {

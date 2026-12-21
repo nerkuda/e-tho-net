@@ -431,7 +431,7 @@ describe('F2 из списка свойств: Esc / Ctrl+Enter / blur (a34406af
     assert.equal(handled, true, 'Ctrl+Enter обработан диспетчером');
     assert.deepEqual(
       saveCalls,
-      [{ key: 'multiProp', value: 'one, two' }],
+      [{ key: 'multiProp', value: ['one', 'two'] }],
       'Ctrl+Enter сохранил набор с новым чипом',
     );
     assert.ok(

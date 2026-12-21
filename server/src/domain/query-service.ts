@@ -1155,9 +1155,23 @@ function coerceValueList(
   return [...new Set(value as string[])];
 }
 
-/** Раскрыть значение множественного свойства в набор элементов JSON-массива. */
-function multipleValueElementsSql(column: string): string {
-  return `json_each(CASE WHEN pv.${column} LIKE '[%' AND json_valid(pv.${column}) THEN pv.${column} ELSE '[' || json_quote(pv.${column}) || ']' END)`;
+/** SQL-условие: значение — JSON-массив, все элементы которого строки. */
+function stringArraySql(column: string): string {
+  return `pv.${column} LIKE '[%' AND json_valid(pv.${column}) AND json_type(pv.${column}) = 'array'
+    AND NOT EXISTS (SELECT 1 FROM json_each(pv.${column}) je WHERE je.type <> 'text')`;
+}
+
+/**
+ * Раскрыть значение множественного свойства в набор элементов JSON-массива.
+ * `stringsOnly` — строгая форма для множественного `text`: JSON-массив не-строк
+ * (`'["a", 1]'`, `'[1,2]'`) — легаси-скаляр и читается одним элементом, как в
+ * `property-service` (`parseStoredTextList`).
+ */
+function multipleValueElementsSql(column: string, stringsOnly = false): string {
+  const isArray = stringsOnly
+    ? stringArraySql(column)
+    : `pv.${column} LIKE '[%' AND json_valid(pv.${column})`;
+  return `json_each(CASE WHEN ${isArray} THEN pv.${column} ELSE '[' || json_quote(pv.${column}) || ']' END)`;
 }
 
 /**
@@ -1200,7 +1214,7 @@ function textListClause(
   // `unicode_lower` с обеих сторон — `COLLATE NOCASE` кириллицу не покрывает.
   const elementSql = multiple
     ? `EXISTS (
-    SELECT 1 FROM property_values_v pv, ${multipleValueElementsSql(column)} je
+    SELECT 1 FROM property_values_v pv, ${multipleValueElementsSql(column, true)} je
     WHERE pv.owner_type = 'thought' AND pv.owner_id = t.id AND pv.property_id = ?
       AND pv.${column} IS NOT NULL AND unicode_lower(je.value) = unicode_lower(?))`
     : `EXISTS (
@@ -2189,7 +2203,8 @@ function linkPropertyCountClause(
 /**
  * Предикат «количество» по множественному скалярному свойству: число элементов
  * значения (`text`/`url` — JSON-массив `["a","b"]` — `json_array_length`;
- * легаси-скаляр — одно значение). Требование bd0348b3.
+ * легаси-скаляр — одно значение). Для множественного `text` массивом считается
+ * только JSON-массив строк — как при чтении (ошибка 328189e2). Требование bd0348b3.
  */
 function multiplePropertyCountClause(
   def: RegistryPropertyRow,
@@ -2198,6 +2213,10 @@ function multiplePropertyCountClause(
   path: string,
   requestId?: string,
 ): Clause {
+  const stringsOnlySql =
+    def.value_type === 'text'
+      ? ` AND NOT EXISTS (SELECT 1 FROM json_each(pv.${column}) je WHERE je.type <> 'text')`
+      : '';
   // COALESCE → 0: отсутствие значения = пустой набор (требование bd0348b3),
   // иначе скалярный подзапрос без строк давал NULL, и «количество = 0» /
   // «не заполнено» не срабатывали для мысли без значения.
@@ -2205,7 +2224,7 @@ function multiplePropertyCountClause(
       SELECT CASE
         WHEN pv.${column} IS NULL OR pv.${column} = '' THEN 0
         WHEN pv.${column} LIKE '[%' AND json_valid(pv.${column})
-             AND json_type(pv.${column}) = 'array'
+             AND json_type(pv.${column}) = 'array'${stringsOnlySql}
           THEN json_array_length(pv.${column})
         ELSE 1
       END

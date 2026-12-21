@@ -27,6 +27,7 @@ import {
   queryThoughts,
   type ThoughtQueryResult,
 } from '../src/domain/query-service.js';
+import { getPropertyValues } from '../src/domain/property-service.js';
 
 /** True when the `better-sqlite3` native binding loads. */
 function nativeAvailable(): boolean {
@@ -206,6 +207,33 @@ describe('наборные операторы по множественному 
       { emptyFilterMode: 'all' },
     );
     assert.deepEqual(whole.items.map((i) => i.id), [legacy]);
+  });
+
+  it('легаси-скаляр множественного text из JSON-массива не-строк — одно значение (328189e2)', () => {
+    const ndb = createInMemoryNetworkDb();
+    const propId = seedTextProperty(ndb, 'города-нестроки', { multiple: true });
+    const mixed = seedThought(ndb, 'Mixed');
+    const numbers = seedThought(ndb, 'Numbers');
+    seedTextValue(ndb, mixed, propId, '["a", 1]');
+    seedTextValue(ndb, numbers, propId, '[1,2]');
+    // Чтение и SQL согласованы: JSON-массив не-строк — легаси-скаляр целиком,
+    // а не набор элементов.
+    assert.deepEqual(getPropertyValues(ndb, 'thought', mixed)[0]!.value, ['["a", 1]']);
+    assert.deepEqual(getPropertyValues(ndb, 'thought', numbers)[0]!.value, ['[1,2]']);
+    const element = queryThoughts(
+      ndb,
+      'u',
+      canonical([{ property_id: propId, operator: 'in', value: ['a'] }]),
+      { emptyFilterMode: 'all' },
+    );
+    assert.deepEqual(element.items, [], 'нестроковый JSON-массив не раскрывается поэлементно');
+    const whole = queryThoughts(
+      ndb,
+      'u',
+      canonical([{ property_id: propId, operator: 'in', value: ['["a", 1]', '[1,2]'] }]),
+      { emptyFilterMode: 'all' },
+    );
+    assert.deepEqual(whole.items.map((i) => i.id).sort(), [mixed, numbers].sort());
   });
 
   it('in ["Питер"] матчит обе мысли с этим элементом (REST-путь)', () => {
