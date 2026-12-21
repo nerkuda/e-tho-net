@@ -57,6 +57,7 @@ import {
   REALTIME_REFETCH_MAX_WAIT_MS,
   REALTIME_REFETCH_WINDOW_MS,
   asRealtimeCause,
+  matchesKeyPrefix,
   onQueryInvalidated,
   queryKeys,
 } from '../lib/live/index.js';
@@ -100,6 +101,12 @@ interface MentionsSlot {
   reload: (() => void) | null;
   /** Волна пришла, пока вкладка была скрыта: перечитать при показе. */
   dirty: boolean;
+  /**
+   * Класс инвалидаций слоя, который перечитывает эту группу: `mentions` —
+   * `comment.*`/`link.*` (ошибка 91b8afbb); `publications` — `pub-assembly`
+   * (ошибка b351a692).
+   */
+  kind: 'mentions' | 'publications';
 }
 
 /** Тело группы снято (свёрнута) — перечитывать нечего, слот очищается. */
@@ -160,10 +167,10 @@ interface LinkEndpointSlot {
 const linkThoughtsRetargets = new WeakMap<HTMLElement, (nextLink: Link) => void>();
 
 /**
- * Realtime-свежесть вкладки «Упоминания» (ошибка 91b8afbb; 08-ui-spec.md §6.7,
- * ревизия 2026-11-11). Механизм — как у вкладки «Свойства» (прецедент
- * cb875d0c/343448b6): подписка `onQueryInvalidated` на слой данных и
- * коалесирование волны тем же окном реестра запросов.
+ * Realtime-свежесть вкладки «Упоминания» (ошибки 91b8afbb и b351a692;
+ * 08-ui-spec.md §6.7, ревизия 2026-11-11). Механизм — как у вкладки
+ * «Свойства» (прецедент cb875d0c/343448b6): подписка `onQueryInvalidated` на
+ * слой данных и коалесирование волны тем же окном реестра запросов.
  *
  * **Адресация.** `comment.*` — глобальный сигнал {@link queryKeys.mentionsAll}:
  * строку «Ссылок на мысль» порождает постоянный комментарий ЛЮБОГО владельца
@@ -174,13 +181,20 @@ const linkThoughtsRetargets = new WeakMap<HTMLElement, (nextLink: Link) => void>
  * концы ребра: роутер гасит `focus:@<end>`, вкладка реагирует только если конец
  * — показанная мысль (чужая окрестность — не её дело, урок cb875d0c).
  * Окрестность фокуса на `comment.*` не гасится сознательно (ошибка 206e33a1).
+ * «Публикации» слушают инвалидацию `pub-assembly` (все и `pub-assembly:@id`):
+ * её гасят события публикаций (`publication.updated|order.reordered|
+ * exclusions.changed|rebuilt|trashed|restored|purged`) и всё, что меняет
+ * состав/роли мысли в публикациях (свойства-значения, мысли, рёбра,
+ * комментарии, определения типов/свойств). Классы не смешиваются: волна
+ * `thought.updated`/`property-value.*` перечитывает только «Публикации», а не
+ * списки упоминаний.
  *
  * **Поведение.** Повторы событий волны схлопываются окном
  * {@link REALTIME_REFETCH_WINDOW_MS} с жёстким сроком
  * {@link REALTIME_REFETCH_MAX_WAIT_MS} от первого события (как у «Свойств»,
- * ошибка da7bbb53): одна волна — один проход по развёрнутым группам. Скрытая
- * вкладка не читает: копит «грязные» слоты и перечитывает их на
- * `lifecycle.onShow` — та же граница чтения, что у вкладки «Свойства».
+ * ошибка da7bbb53): одна волна — один проход по затронутым развёрнутым
+ * группам. Скрытая вкладка не читает: копит «грязные» слоты и перечитывает их
+ * на `lifecycle.onShow` — та же граница чтения, что у вкладки «Свойства».
  */
 function createMentionsRefresher(
   root: HTMLElement,
@@ -190,7 +204,7 @@ function createMentionsRefresher(
 ): void {
   let windowTimer: ReturnType<typeof setTimeout> | null = null;
   let maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
-  let pending = false;
+  const pending = new Set<MentionsSlot>();
 
   const clearTimers = (): void => {
     if (windowTimer !== null) {
@@ -206,8 +220,10 @@ function createMentionsRefresher(
   /** Закрытие окна: перечитываем ровно построенные тела показанной вкладки. */
   const flush = (): void => {
     clearTimers();
-    pending = false;
-    for (const slot of slots) {
+    const targets = new Set<MentionsSlot>(pending);
+    pending.clear();
+    for (const slot of slots) if (slot.dirty) targets.add(slot);
+    for (const slot of targets) {
       if (slot.reload === null) {
         slot.dirty = false;
         continue;
@@ -221,15 +237,17 @@ function createMentionsRefresher(
     }
   };
 
-  /** Завести/продлить окно волны (жёсткий срок — от первого события). */
-  const request = (): void => {
+  /** Завести/продлить окно волны для слотов указанного класса. */
+  const request = (kind: MentionsSlot['kind']): void => {
+    const targets = slots.filter((slot) => slot.kind === kind && slot.reload !== null);
+    if (targets.length === 0) return;
     // Скрытая вкладка не читает: помечаем построенные тела и выходим — их
     // перечитает `onShow` (иначе фоновая вкладка грузила бы сервер зря).
     if (!root.isConnected) {
-      for (const slot of slots) if (slot.reload !== null) slot.dirty = true;
+      for (const slot of targets) slot.dirty = true;
       return;
     }
-    pending = true;
+    for (const slot of targets) pending.add(slot);
     if (windowTimer !== null) clearTimeout(windowTimer);
     windowTimer = setTimeout(flush, REALTIME_REFETCH_WINDOW_MS);
     if (maxWaitTimer === null) maxWaitTimer = setTimeout(flush, REALTIME_REFETCH_MAX_WAIT_MS);
@@ -238,22 +256,26 @@ function createMentionsRefresher(
   const unsubscribe = onQueryInvalidated((prefix, _keys, cause) => {
     const evt = asRealtimeCause(cause);
     if (evt === null) return;
-    if (MENTIONS_COMMENT_EVENT_TYPES.has(evt.type)) {
+    if (MENTIONS_COMMENT_EVENT_TYPES.has(evt.type) && prefix === queryKeys.mentionsAll()) {
       // Сигнал один: на прочие префиксы события (`structures-page`,
-      // `chronicle-feed`, …) вкладка не реагирует и не плодит перечитываний.
-      if (prefix === queryKeys.mentionsAll()) request();
+      // `chronicle-feed`, …) вкладка не реагирует и не плодит перечитываний;
+      // `pub-assembly` того же события проверяется ниже.
+      request('mentions');
       return;
     }
-    if (!MENTIONS_LINK_EVENT_TYPES.has(evt.type)) return;
-    if (prefix === queryKeys.focus(ownerId)) request();
+    if (MENTIONS_LINK_EVENT_TYPES.has(evt.type) && prefix === queryKeys.focus(ownerId)) {
+      request('mentions');
+      return;
+    }
+    if (matchesKeyPrefix(prefix, queryKeys.publicationAssemblyAll())) request('publications');
   });
 
   lifecycle.onShow(() => {
-    if (pending || slots.some((slot) => slot.dirty)) flush();
+    if (pending.size > 0 || slots.some((slot) => slot.dirty)) flush();
   });
   lifecycle.onDispose(() => {
     clearTimers();
-    pending = false;
+    pending.clear();
     unsubscribe();
     for (const slot of slots) dropMentionsSlot(slot);
   });
@@ -298,12 +320,14 @@ export function buildLinksTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): 
 
   const root = div('links-tab');
 
-  // Обе группы-списка получают слот realtime-перечитывания: их строки
-  // порождают комментарии и рёбра (ошибка 91b8afbb), а раскрытие и потолок
-  // строк обязаны пережить волну. «Публикации» живут своим запросом и в
-  // realtime-свежесть вкладки не входят (граница задачи).
-  const backlinksSlot: MentionsSlot = { reload: null, dirty: false };
-  const textMentionsSlot: MentionsSlot = { reload: null, dirty: false };
+  // Все три группы получают слот realtime-перечитывания: строки «Ссылок на
+  // мысль» и «Упоминаний в текстах» порождают комментарии и рёбра (ошибка
+  // 91b8afbb), «Публикаций» — события публикаций и изменения состава/ролей
+  // мысли в них (ошибка b351a692); раскрытие и потолок строк обязаны пережить
+  // волну.
+  const backlinksSlot: MentionsSlot = { reload: null, dirty: false, kind: 'mentions' };
+  const textMentionsSlot: MentionsSlot = { reload: null, dirty: false, kind: 'mentions' };
+  const publicationsSlot: MentionsSlot = { reload: null, dirty: false, kind: 'publications' };
 
   // Три плоские группы на верхнем уровне вкладки — больше нет родительской
   // группы-обёртки и нет отдельной группы «Локальный граф» (мини-граф
@@ -333,7 +357,8 @@ export function buildLinksTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): 
     title: t('publications.mentions.title'),
     lazyCount: true,
     defaultCollapsed: true,
-    buildBody: () => buildPublicationsBody(ctx, lifecycle),
+    onBeforeHide: () => dropMentionsSlot(publicationsSlot),
+    buildBody: () => buildPublicationsBody(ctx, lifecycle, publicationsSlot),
   });
   // Раскладка групп (ревизия 0.17.3, ошибка e47ed4f3): три группы делят
   // высоту вкладки пропорционально весам; полоса есть только между двумя
@@ -474,7 +499,12 @@ export function buildLinksTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): 
   root.append(backlinks, splitters[0]!, textMentions, splitters[1]!, publications);
   // Подписка живёт ровно с панелью: снимается на `lifecycle.onDispose` вместе
   // с таймерами волны, а слоты групп очищаются при сворачивании.
-  createMentionsRefresher(root, ctx.ownerId, [backlinksSlot, textMentionsSlot], lifecycle);
+  createMentionsRefresher(
+    root,
+    ctx.ownerId,
+    [backlinksSlot, textMentionsSlot, publicationsSlot],
+    lifecycle,
+  );
   return root;
 }
 
@@ -1127,8 +1157,17 @@ function publicationRoleLabel(item: PublicationUsageItem): string {
  * входит мысль, с ролью (раздел/текст/прямое свойство). Клик по строке
  * открывает публикацию на странице и якоре, которые посчитал сервер
  * (`usage.page`/`usage.anchor`); у прямой ссылки раздела нет — верх документа.
+ *
+ * Realtime-свежесть (ошибка b351a692): слот `publications` перечитывает
+ * построенное тело на месте по волне `pub-assembly`; при фоновой ошибке
+ * прежнее содержимое остаётся (заглушка ошибки — только пока содержимого нет),
+ * повтор — по возврату связи, следующему сигналу или показу вкладки.
  */
-function buildPublicationsBody(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLElement {
+function buildPublicationsBody(
+  ctx: EditorContext,
+  lifecycle: TabPaneLifecycle,
+  slot: MentionsSlot,
+): HTMLElement {
   const networkId = requireNetworkId();
   const box = div('mentions-body');
   // Список — одна остановка Tab (стандарт 6136196f, задача 9ccc567b): roving
@@ -1156,16 +1195,25 @@ function buildPublicationsBody(ctx: EditorContext, lifecycle: TabPaneLifecycle):
   });
   let retryStop: (() => void) | null = null;
   let disposed = false;
+  let loadSeq = 0;
+  /** На экране уже есть итог чтения: фоновая ошибка его не заменяет. */
+  let hasContent = false;
   lifecycle.onDispose(() => {
     disposed = true;
     retryStop?.();
     retryStop = null;
     publicationNav.destroy();
   });
+  // Слот волны: построенное тело перечитывается на месте; свёрнутое —
+  // очищает слот через `onBeforeHide` группы (раскрытие прочитает свежее).
+  slot.dirty = false;
+  slot.reload = () => void reload();
   void reload();
 
   async function reload(): Promise<void> {
-    box.replaceChildren(el('span', 'muted', t('publications.mentions.loading')));
+    const seq = (loadSeq += 1);
+    const stale = (): boolean => disposed || seq !== loadSeq;
+    if (!hasContent) box.replaceChildren(el('span', 'muted', t('publications.mentions.loading')));
     let items: PublicationUsageItem[];
     let total: number;
     let hasMore: boolean;
@@ -1175,7 +1223,18 @@ function buildPublicationsBody(ctx: EditorContext, lifecycle: TabPaneLifecycle):
       total = result.total;
       hasMore = result.has_more;
     } catch (err) {
-      if (disposed) return;
+      if (stale()) return;
+      if (hasContent) {
+        // Фоновое перечитывание сорвалось — на экране остаётся прежнее
+        // содержимое; повтор — по возврату связи, следующему сигналу/показу.
+        if (isConnectionLostError(err)) {
+          retryStop?.();
+          retryStop = onReconnected(networkId, () => void reload());
+        } else {
+          slot.dirty = true;
+        }
+        return;
+      }
       box.replaceChildren(operationError(err));
       if (isConnectionLostError(err)) {
         retryStop?.();
@@ -1183,9 +1242,10 @@ function buildPublicationsBody(ctx: EditorContext, lifecycle: TabPaneLifecycle):
       }
       return;
     }
+    if (stale()) return;
     retryStop?.();
     retryStop = null;
-    if (disposed) return;
+    hasContent = true;
     box
       .closest('.group')
       ?.dispatchEvent(new CustomEvent('etn:set-count', { detail: `(${total})` }));
