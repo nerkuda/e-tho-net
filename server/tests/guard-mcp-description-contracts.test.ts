@@ -31,8 +31,11 @@
  * `COMMENTS_EDIT_GUIDE_ANCHORS`. Якорный блок
  * `self-source-anchors` держит тексты всех `it` и скелет файла; пересчёт —
  * `npm run guard:anchors -- server/tests/guard-mcp-description-contracts.test.ts`.
- * Граница: таблицы фикстур не дублируют 20 прежних списков фраз — они
- * удержаны живым `tools/list` и якорями `it`.
+ * Граница: таблицы фикстур не дублируют прежние списки фраз — они
+ * удержаны живым `tools/list` и якорями `it`. Снятие кейса `PHRASE_FIXTURES`
+ * вместе с его строкой `PHRASE_FIXTURE_REGISTRY` (и пересчётом якорей)
+ * неотличимо от исходного файла — граница только для пары «кейс + строка
+ * линии»; по отдельности каждая половина краснит (проба M15 верификатора).
  */
 
 import assert from 'node:assert/strict';
@@ -154,7 +157,7 @@ const COMMENTS_UPDATE_ANCHORS: readonly string[] = [
   'Returns { id, version, targets }',
 ];
 
-/** Источник описания `etn.comments.update` — для независимой сверки чтения. */
+/** Источник описаний `etn.comments.update` и `etn.comments.edit` — для независимой сверки чтения. */
 const COMMENTS_TOOL_SOURCE_URL = new URL('../src/mcp/tools/comments.ts', import.meta.url);
 
 /** Якорные фразы темы `comments.delete` (0.17.3, ошибка 314c427f). */
@@ -165,7 +168,7 @@ const COMMENTS_DELETE_ANCHORS: readonly string[] = [
 
 /** Якорные фразы контракта пустых строк `etn.comments.edit` (0.17.3, ошибка d6344da2). */
 const COMMENTS_EDIT_ANCHORS: readonly string[] = [
-  '`replace_section` makes `text` the whole section body verbatim',
+  '`replace_section` makes `text` the whole section body, unchanged EXCEPT for normalizations',
   'empty lines right after the heading',
   'empty line before the next heading',
   'invents no separator',
@@ -290,14 +293,14 @@ const PHRASE_FIXTURES: readonly PhraseFixture[] = [
   {
     name: 'чисто: контракт пустых строк comments.edit в описании инструмента',
     description:
-      '`replace_section` makes `text` the whole section body verbatim: empty lines right after the heading and the empty line before the next heading are part of it — the server invents no separator, it exists only if `text` carries it. `append`/`prepend` join through one empty line. Details — `etn.guide { topic: "comments.edit" }`.',
+      '`replace_section` makes `text` the whole section body, unchanged EXCEPT for normalizations: empty lines right after the heading and the empty line before the next heading are part of it — the server invents no separator, it exists only if `text` carries it. `append`/`prepend` join through one empty line. Details — `etn.guide { topic: "comments.edit" }`.',
     phrases: COMMENTS_EDIT_ANCHORS,
     expectedMissing: [],
   },
   {
     name: 'красный: снята фраза «invents no separator» (d6344da2)',
     description:
-      '`replace_section` makes `text` the whole section body verbatim: empty lines right after the heading and the empty line before the next heading are part of it, it exists only if `text` carries it. `append`/`prepend` join through one empty line. Details — `etn.guide { topic: "comments.edit" }`.',
+      '`replace_section` makes `text` the whole section body, unchanged EXCEPT for normalizations: empty lines right after the heading and the empty line before the next heading are part of it, it exists only if `text` carries it. `append`/`prepend` join through one empty line. Details — `etn.guide { topic: "comments.edit" }`.',
     phrases: COMMENTS_EDIT_ANCHORS,
     expectedMissing: ['invents no separator'],
   },
@@ -1002,7 +1005,7 @@ describe('guard: MCP — описания несут контрактные фо
  * чтения; пересчёт — `npm run guard:anchors -- server/tests/guard-mcp-description-contracts.test.ts`,
  * свежесть якорей стережёт `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = 'bde16425a9f39864';
+const SELF_SOURCE_SKELETON_HASH = '242240acfd577e8b';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'самопроверка: фикстуры детектора и линии включения краснят и чистят по таблицам', hash: '23f45c66d91b1311' },
