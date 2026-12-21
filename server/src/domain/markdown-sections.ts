@@ -457,14 +457,13 @@ function replaceSection(body: string, section: string, text: string): string {
     // a39046d9) соседние реальные секции обязаны уцелеть. Пустой текст
     // удаляет вводный абзац целиком.
     if (text === '') return collapseBlankRuns(joinSections(sections.slice(0, idx).concat(sections.slice(idx + 1))));
-    const replacement: Section = {
-      level: 1,
-      heading: virtualHeading(text),
-      headingFull: firstNonEmptyLine(text),
-      contentLines: collapseBlankRuns(text).split('\n'),
-      virtual: true,
-    };
-    const next = sections.slice(0, idx).concat([replacement], sections.slice(idx + 1));
+    // `text` разбираем теми же секциями, что и обычный `replace_section`:
+    // заголовки, пришедшие в `text`, печатаются канонической формой
+    // (спека 154df95d — нормализации «Побайтового равенства» применяются к
+    // телу целиком). Без заголовков `text` остаётся одной виртуальной
+    // секцией и сохраняется дословно.
+    const replaced = parseSections(text);
+    const next = sections.slice(0, idx).concat(replaced, sections.slice(idx + 1));
     return collapseBlankRuns(joinSections(next));
   }
   const replacement = buildReplacement(found.level, found.heading, text);
