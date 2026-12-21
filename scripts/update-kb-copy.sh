@@ -79,11 +79,15 @@ process.exit(1);
 NODE
 }
 
-# Обновляет description источника kb_copy в обоих TOML (запись на месте —
-# её замечает watcher dbhub в .zcode/dbhub.polygon.toml).
+# Обновляет description источника kb_copy в TOML: по умолчанию в обоих
+# (.zcode и .opencode); конкретные файлы можно передать после desc (запись
+# на месте — её замечает watcher dbhub в .zcode/dbhub.polygon.toml).
 set_description() {
   local desc="$1"
-  KB_COPY_DESC="$desc" node - "$TOML_ZCODE" "$TOML_OPENCODE" <<'NODE'
+  shift
+  local -a files=("$@")
+  if [ "${#files[@]}" -eq 0 ]; then files=("$TOML_ZCODE" "$TOML_OPENCODE"); fi
+  KB_COPY_DESC="$desc" node - "${files[@]}" <<'NODE'
 const fs = require('fs');
 const desc = process.env.KB_COPY_DESC;
 const plans = [];
@@ -210,13 +214,15 @@ BACKUP=""
 BACKUP_DONE=0
 NEW_IN_PLACE=0
 ORIG_DESC=""
+ORIG_DESC_OPENCODE=""
 DESC_TOUCHED=0
 
 cleanup() {
   local code=$?
   trap - EXIT
-  if [ "$NEW_IN_PLACE" = 0 ] && [ "$DESC_TOUCHED" = 1 ] && [ -n "$ORIG_DESC" ]; then
-    set_description "$ORIG_DESC" >/dev/null 2>&1 || true
+  if [ "$NEW_IN_PLACE" = 0 ] && [ "$DESC_TOUCHED" = 1 ]; then
+    if [ -n "$ORIG_DESC" ]; then set_description "$ORIG_DESC" "$TOML_ZCODE" >/dev/null 2>&1 || true; fi
+    if [ -n "$ORIG_DESC_OPENCODE" ]; then set_description "$ORIG_DESC_OPENCODE" "$TOML_OPENCODE" >/dev/null 2>&1 || true; fi
   fi
   if [ "$BACKUP_DONE" = 1 ] && [ "$NEW_IN_PLACE" = 0 ] && [ -f "${BACKUP:-}" ] && [ ! -f "$TARGET_DB" ]; then
     echo "Откат: возвращаю прежний файл копии из $BACKUP" >&2
@@ -304,8 +310,8 @@ if [ -n "$FINAL_DESC" ]; then
   if [ ! -f "$TOML_ZCODE" ]; then echo "Ошибка: не найден $TOML_ZCODE" >&2; exit 1; fi
   if [ ! -f "$TOML_OPENCODE" ]; then echo "Ошибка: не найден $TOML_OPENCODE" >&2; exit 1; fi
   ORIG_DESC="$(get_description "$TOML_ZCODE")"
-  get_description "$TOML_OPENCODE" >/dev/null
-  if [ "$ORIG_DESC" != "$FINAL_DESC" ]; then
+  ORIG_DESC_OPENCODE="$(get_description "$TOML_OPENCODE")"
+  if [ "$ORIG_DESC" != "$FINAL_DESC" ] || [ "$ORIG_DESC_OPENCODE" != "$FINAL_DESC" ]; then
     set_description "$FINAL_DESC"
     DESC_TOUCHED=1
     WAIT_TRIES=20
@@ -331,8 +337,12 @@ rm -f "$TARGET_DB-shm" "$TARGET_DB-wal"
 mv "$NEW_DB" "$TARGET_DB"
 NEW_IN_PLACE=1
 chmod a-w "$TARGET_DB"
-if [ -n "$FINAL_DESC" ] && [ -f "$TOML_ZCODE" ] && [ "$(get_description "$TOML_ZCODE")" != "$FINAL_DESC" ]; then
-  set_description "$FINAL_DESC"
+if [ -n "$FINAL_DESC" ]; then
+  DESC_ZCODE="$(get_description "$TOML_ZCODE")"
+  DESC_OPENCODE="$(get_description "$TOML_OPENCODE")"
+  if [ "$DESC_ZCODE" != "$FINAL_DESC" ] || [ "$DESC_OPENCODE" != "$FINAL_DESC" ]; then
+    set_description "$FINAL_DESC"
+  fi
 fi
 
 echo "5/6 Проверка установленной копии..."
