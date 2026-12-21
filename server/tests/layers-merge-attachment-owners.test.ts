@@ -72,6 +72,55 @@ function seedThought(ndb: NetworkDb, id: string, title: string, layerId: string 
     .run(id, layerId, title, title.toLowerCase(), now, now);
 }
 
+/** Связь в указанном слое (сырые данные). */
+function seedLink(
+  ndb: NetworkDb,
+  id: string,
+  sourceId: string,
+  targetId: string,
+  layerId: string = BASE_LAYER_ID,
+): void {
+  const now = new Date().toISOString();
+  ndb
+    .prepare(
+      `INSERT INTO links (id, layer_id, source_id, target_id, active,
+         created_at, updated_at, created_by, updated_by)
+       VALUES (?, ?, ?, ?, 1, ?, ?, 'u', 'u')`,
+    )
+    .run(id, layerId, sourceId, targetId, now, now);
+}
+
+/** Постоянный комментарий мысли в указанном слое (сырые данные). */
+function seedComment(
+  ndb: NetworkDb,
+  id: string,
+  ownerId: string,
+  bodyMd: string,
+  layerId: string = BASE_LAYER_ID,
+): void {
+  const now = new Date().toISOString();
+  ndb
+    .prepare(
+      `INSERT INTO comments (id, layer_id, owner_type, owner_id, kind, body_md, body_html,
+         valid_from, created_at, updated_at, created_by, updated_by)
+       VALUES (?, ?, 'thought', ?, 'permanent', ?, ?, ?, ?, ?, 'u', 'u')`,
+    )
+    .run(id, layerId, ownerId, bodyMd, `<p>${bodyMd}</p>`, now, now, now);
+}
+
+/** Живые строки сущности `id` в рабочих (не служебных) слоях. */
+function liveEntityRows(ndb: NetworkDb, table: 'thoughts' | 'links' | 'comments', id: string): number {
+  return (
+    ndb
+      .prepare(
+        `SELECT COUNT(*) AS c FROM ${table} t
+         JOIN layers l ON l.id = t.layer_id AND l.is_service = 0
+         WHERE t.id = ? AND t.deleted = 0`,
+      )
+      .get(id) as { c: number }
+  ).c;
+}
+
 /** Строка вложения (owner-колонки — легаси-путь домена, переходный период). */
 function seedAttachment(
   ndb: NetworkDb,
@@ -427,6 +476,83 @@ describe(
         assert.equal(discarded.discarded.attachments, 1, 'тень вложения слоя удалена');
         assert.deepEqual(discarded.deleted_attachments, [], 'живое вложение основы не удалено');
         assert.equal(liveAttachmentRows(ndb, att), 1);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('отбрасывание мысли возвращает снимки физически удалённых мысли, связи и комментария слоя (ef36e23a)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const baseThought = randomUUID();
+        const t = randomUUID();
+        const link = randomUUID();
+        const comment = randomUUID();
+        seedThought(ndb, baseThought, 'Мысль основы');
+
+        const layer = seedLayer(ndb);
+        ndb.useLayer(layer);
+        seedThought(ndb, t, 'Создана в слое', layer);
+        seedLink(ndb, link, baseThought, t, layer);
+        seedComment(ndb, comment, t, 'Постоянный комментарий слоя', layer);
+        ndb.useLayer(BASE_LAYER_ID);
+
+        const discarded = discardLayerThought(ndb, layer, t);
+
+        assert.equal(discarded.discarded.thoughts, 1);
+        assert.equal(liveEntityRows(ndb, 'thoughts', t), 0);
+        assert.deepEqual(discarded.deleted_thoughts, [
+          { id: t, title: 'Создана в слое', type_id: null },
+        ]);
+        assert.equal(discarded.discarded.links, 1);
+        assert.equal(liveEntityRows(ndb, 'links', link), 0);
+        assert.deepEqual(discarded.deleted_links, [
+          { id: link, source_id: baseThought, target_id: t, type_id: null },
+        ]);
+        assert.equal(discarded.discarded.comments, 1);
+        assert.equal(liveEntityRows(ndb, 'comments', comment), 0);
+        assert.deepEqual(discarded.deleted_comments, [
+          { id: comment, owner_type: 'thought', body_md: 'Постоянный комментарий слоя' },
+        ]);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('отбрасывание мысли не отчитывается о мысли основы и её строках, оставшихся в основе (ef36e23a)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const t = randomUUID();
+        const other = randomUUID();
+        const link = randomUUID();
+        const comment = randomUUID();
+        seedThought(ndb, t, 'Мысль основы');
+        seedThought(ndb, other, 'Другая мысль основы');
+        seedLink(ndb, link, t, other);
+        seedComment(ndb, comment, t, 'Комментарий основы');
+
+        const layer = seedLayer(ndb);
+        ndb.useLayer(layer);
+        assert.equal(materializeShadow(ndb, 'thoughts', t), true);
+        ndb
+          .prepare('UPDATE thoughts SET title = ?, title_norm = ? WHERE id = ? AND layer_id = ?')
+          .run('Мысль основы (слой)', 'мысль основы (слой)', t, layer);
+        assert.equal(materializeShadow(ndb, 'links', link), true);
+        assert.equal(materializeShadow(ndb, 'comments', comment), true);
+        ndb
+          .prepare('UPDATE comments SET body_md = ? WHERE id = ? AND layer_id = ?')
+          .run('Комментарий основы (слой)', comment, layer);
+        ndb.useLayer(BASE_LAYER_ID);
+
+        const discarded = discardLayerThought(ndb, layer, t);
+
+        assert.equal(discarded.discarded.thoughts, 1, 'тень мысли слоя удалена');
+        assert.deepEqual(discarded.deleted_thoughts, [], 'мысль основы осталась');
+        assert.deepEqual(discarded.deleted_links, [], 'связь основы осталась');
+        assert.deepEqual(discarded.deleted_comments, [], 'комментарий основы остался');
+        assert.equal(liveEntityRows(ndb, 'thoughts', t), 1);
+        assert.equal(liveEntityRows(ndb, 'links', link), 1);
+        assert.equal(liveEntityRows(ndb, 'comments', comment), 1);
       } finally {
         ndb.close();
       }

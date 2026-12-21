@@ -1353,10 +1353,26 @@ const HANDLERS: Record<string, OpHandler> = {
               options: { layerId: report.layer.id },
             },
           ],
-          // Журнал: слой обновлён + attachment/deleted для вложений, физически
-          // убранных отказом (ошибка 0f3600f7, требование b0c7a57c).
+          // Журнал: слой обновлён + deleted для сущностей, физически убранных
+          // отказом: мысль, её связи, комментарии и вложения (ошибки ef36e23a,
+          // 0f3600f7; требование b0c7a57c).
           activity: [
             { kind: 'layer' as const, action: 'updated' as const, layer: report.layer },
+            ...report.deleted_thoughts.map((thought) => ({
+              kind: 'thought' as const,
+              action: 'deleted' as const,
+              thought,
+            })),
+            ...report.deleted_links.map((link) => ({
+              kind: 'link' as const,
+              action: 'deleted' as const,
+              link,
+            })),
+            ...report.deleted_comments.map((comment) => ({
+              kind: 'comment' as const,
+              action: 'deleted' as const,
+              comment,
+            })),
             ...deletedAttachmentActivityEntries(report.deleted_attachments),
           ],
           audit: {

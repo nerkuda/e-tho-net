@@ -48,6 +48,7 @@ import { randomUUID } from 'node:crypto';
 import {
   BASE_LAYER_ID,
   EtnError,
+  type Comment,
   type LayerDiscardReport,
   type LayerMergeConflict,
   type LayerMergeMissingClosure,
@@ -61,6 +62,8 @@ import {
   type LayerResetOverrideReport,
   type LayerThoughtMergeMode,
   type LayerThoughtMergeResult,
+  type Link,
+  type Thought,
 } from '@etn/shared';
 
 import { renderMarkdown } from '@etn/markdown';
@@ -1687,37 +1690,74 @@ export function mergeLayerThought(
   }
 }
 
+/** Снимок мысли, физически удалённой отказом слоя (ошибка ef36e23a). */
+export type DiscardThoughtSnapshot = Pick<Thought, 'id' | 'title' | 'type_id'>;
+
+/** Снимок связи, физически удалённой отказом слоя (ошибка ef36e23a). */
+export type DiscardLinkSnapshot = Pick<Link, 'id' | 'source_id' | 'target_id' | 'type_id'>;
+
+/** Снимок комментария, физически удалённого отказом слоя (ошибка ef36e23a). */
+export type DiscardCommentSnapshot = Pick<Comment, 'id' | 'owner_type' | 'body_md'>;
+
 /**
- * Итог отказа слоя: отчёт операции плюс снимки вложений, которые отказ убрал
- * физически (ошибка 0f3600f7). Фасад пишет по ним `attachment`/`deleted` в
- * журнал активности (требование b0c7a57c); в ответ операции снимки не входят.
+ * Итог отказа слоя: отчёт операции плюс снимки сущностей, которые отказ убрал
+ * физически: вложения (ошибка 0f3600f7), мысль, связи и комментарии слоя
+ * (ошибка ef36e23a). Фасад пишет по ним `deleted` в журнал активности
+ * (требование b0c7a57c); в ответ операции снимки не входят.
  */
 export interface LayerDiscardOutcome extends LayerDiscardReport {
   deleted_attachments: DeletedAttachmentSnapshot[];
+  deleted_thoughts: DiscardThoughtSnapshot[];
+  deleted_links: DiscardLinkSnapshot[];
+  deleted_comments: DiscardCommentSnapshot[];
 }
 
 /**
- * Снимки живых строк вложений слоя, которые отказ физически удалит: читаются
- * ДО удаления (ошибка 0f3600f7). Надгробия слоя (`deleted = 1`) пропускаются —
- * такое вложение уже скрыто в слое, повторной записи `attachment/deleted` нет.
+ * Снимки живых строк слоя (`deleted = 0`), которые отказ физически удалит:
+ * читаются ДО удаления (ошибки 0f3600f7, ef36e23a). Надгробия слоя
+ * (`deleted = 1`) пропускаются — сущность уже скрыта в слое, повторной записи
+ * `deleted` нет.
  */
-function readDiscardAttachmentSnapshots(
+function readDiscardSnapshots<T>(
   ndb: NetworkDb,
+  table: BranchableTable,
+  columns: string,
   layerId: string,
-  attachmentIds: readonly string[],
-): DeletedAttachmentSnapshot[] {
-  const snapshots: DeletedAttachmentSnapshot[] = [];
-  for (let i = 0; i < attachmentIds.length; i += 500) {
-    const chunk = attachmentIds.slice(i, i + 500);
+  ids: readonly string[],
+): T[] {
+  const snapshots: T[] = [];
+  for (let i = 0; i < ids.length; i += 500) {
+    const chunk = ids.slice(i, i + 500);
     const rows = ndb
       .prepare(
-        `SELECT id, title, url, file_path FROM attachments -- layers:physical-read
+        `SELECT ${columns} FROM ${table} -- layers:physical-read
           WHERE layer_id = ? AND deleted = 0 AND id IN (${chunk.map(() => '?').join(', ')})`,
       )
-      .all(layerId, ...chunk) as DeletedAttachmentSnapshot[];
+      .all(layerId, ...chunk) as T[];
     snapshots.push(...rows);
   }
   return snapshots;
+}
+
+/**
+ * Осталась ли строка сущности живой в рабочих слоях после удаления строк
+ * отказа: живая строка (`deleted = 0`) в слое с `is_service = 0`. Нет — отказ
+ * физически убрал сущность, и в журнал идёт `deleted` (ошибка ef36e23a).
+ */
+function rowSurvivesDiscard(
+  ndb: NetworkDb,
+  table: 'thoughts' | 'links' | 'comments' | 'attachments',
+  id: string,
+): boolean {
+  const row = ndb
+    .prepare(
+      `SELECT 1 FROM ${table} t -- layers:physical-read
+         JOIN layers l ON l.id = t.layer_id AND l.is_service = 0
+        WHERE t.id = ? AND t.deleted = 0
+        LIMIT 1`,
+    )
+    .get(id);
+  return row !== undefined;
 }
 
 /**
@@ -1727,15 +1767,7 @@ function readDiscardAttachmentSnapshots(
  * убрал вложение, и в журнал идёт `attachment`/`deleted` (ошибка 0f3600f7).
  */
 function attachmentSurvivesDiscard(ndb: NetworkDb, attachmentId: string): boolean {
-  const row = ndb
-    .prepare(
-      `SELECT 1 FROM attachments a -- layers:physical-read
-         JOIN layers l ON l.id = a.layer_id AND l.is_service = 0
-        WHERE a.id = ? AND a.deleted = 0
-        LIMIT 1`,
-    )
-    .get(attachmentId);
-  if (row !== undefined) return true;
+  if (rowSurvivesDiscard(ndb, 'attachments', attachmentId)) return true;
   return hasLiveOwnershipAnywhere(ndb, attachmentId);
 }
 
@@ -1744,10 +1776,11 @@ function attachmentSurvivesDiscard(ndb: NetworkDb, attachmentId: string): boolea
  * мысли (замкнутое подмножество {@link collectThoughtLayerRows}). Основа не
  * затрагивается: мысль возвращается к своему состоянию в основе, а созданная
  * только в слое — исчезает. Деструктивно по смыслу (правки слоя теряются),
- * поэтому GUI спрашивает подтверждение. Вложения, физически убранные отказом
- * (не осталось ни живой строки, ни живого владения в рабочих слоях),
- * возвращаются в `deleted_attachments` — фасад пишет `attachment`/`deleted`
- * (ошибка 0f3600f7, требование b0c7a57c).
+ * поэтому GUI спрашивает подтверждение. Сущности, физически убранные отказом
+ * (не осталось живой строки в рабочих слоях; для вложения — ещё и живого
+ * владения), возвращаются в `deleted_thoughts`/`deleted_links`/
+ * `deleted_comments`/`deleted_attachments` — фасад пишет по ним `deleted` в
+ * журнал активности (ошибки ef36e23a, 0f3600f7, требование b0c7a57c).
  */
 export function discardLayerThought(
   ndb: NetworkDb,
@@ -1757,8 +1790,31 @@ export function discardLayerThought(
   return ndb.transaction(() => {
     const { layer, target } = loadMergeTarget(ndb, layerId);
     const selection = collectThoughtLayerRows(ndb, layerId, thoughtId);
-    const attachmentSnapshots = readDiscardAttachmentSnapshots(
+    const thoughtSnapshots = readDiscardSnapshots<DiscardThoughtSnapshot>(
       ndb,
+      'thoughts',
+      'id, title, type_id',
+      layerId,
+      selection.thoughts ?? [],
+    );
+    const linkSnapshots = readDiscardSnapshots<DiscardLinkSnapshot>(
+      ndb,
+      'links',
+      'id, source_id, target_id, type_id',
+      layerId,
+      selection.links ?? [],
+    );
+    const commentSnapshots = readDiscardSnapshots<DiscardCommentSnapshot>(
+      ndb,
+      'comments',
+      'id, owner_type, body_md',
+      layerId,
+      selection.comments ?? [],
+    );
+    const attachmentSnapshots = readDiscardSnapshots<DeletedAttachmentSnapshot>(
+      ndb,
+      'attachments',
+      'id, title, url, file_path',
       layerId,
       selection.attachments ?? [],
     );
@@ -1800,6 +1856,15 @@ export function discardLayerThought(
       total,
       deleted_attachments: attachmentSnapshots.filter(
         (snapshot) => !attachmentSurvivesDiscard(ndb, snapshot.id),
+      ),
+      deleted_thoughts: thoughtSnapshots.filter(
+        (snapshot) => !rowSurvivesDiscard(ndb, 'thoughts', snapshot.id),
+      ),
+      deleted_links: linkSnapshots.filter(
+        (snapshot) => !rowSurvivesDiscard(ndb, 'links', snapshot.id),
+      ),
+      deleted_comments: commentSnapshots.filter(
+        (snapshot) => !rowSurvivesDiscard(ndb, 'comments', snapshot.id),
       ),
     };
   });

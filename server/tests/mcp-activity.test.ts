@@ -28,7 +28,7 @@ import { BASE_LAYER_ID, type AnyRealtimeEvent } from '@etn/shared';
 import { openNetworkDb } from '../src/db/network-db.js';
 import { getAttachment, listAttachments } from '../src/domain/attachment-service.js';
 import { createLink, updateLink } from '../src/domain/link-service.js';
-import { createThought } from '../src/domain/thought-service.js';
+import { createThought, getThought } from '../src/domain/thought-service.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
 import { createTypeProperty } from '../src/domain/property-service.js';
 import {
@@ -2379,6 +2379,114 @@ describe(
             'layer.merged эмитится',
           );
           assert.equal(getAttachment(openNetworkDb(ctx.dataDir, ctx.networkId), attId), null);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        unsubscribe();
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('MCP layers.discard: отказ слоя пишет thought/deleted, link/deleted и comment/deleted сущностей слоя (ef36e23a)', async () => {
+      const ctx = await buildMcpContext();
+      const seen: AnyRealtimeEvent[] = [];
+      const unsubscribe = ctx.pubsub.subscribe(ctx.networkId, (e) =>
+        seen.push(e as unknown as AnyRealtimeEvent),
+      );
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const baseThought = (await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Мысль основы для отказа MCP',
+          })).id;
+          const layerRes = await callOp(handle.client, 'layers.create', {
+            network_id: ctx.networkId,
+            title: 'Слой отказа мысли MCP',
+          });
+          assert.equal(layerRes.isError, undefined, toolText(layerRes));
+          const layerId = toolJson<{ id: string }>(layerRes).id;
+          const select = await handle.client.callTool({
+            name: 'etn.layers.select',
+            arguments: { network_id: ctx.networkId, layer_id: layerId },
+          });
+          assert.equal(select.isError, undefined, toolText(select));
+
+          const thoughtId = (await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Отказываемая мысль MCP',
+            link: { direction: 'parent', target_thought_id: baseThought },
+            comment: { body_md: 'Комментарий отказываемой мысли MCP' },
+          })).id;
+          const raw = openNetworkDb(ctx.dataDir, ctx.networkId);
+          const commentId = (
+            raw
+              .prepare(
+                "SELECT id FROM comments WHERE owner_type = 'thought' AND owner_id = ? LIMIT 1",
+              )
+              .get(thoughtId) as { id: string } | undefined
+          )?.id;
+          const linkId = (
+            raw
+              .prepare(
+                'SELECT id FROM links WHERE source_id = ? OR target_id = ? LIMIT 1',
+              )
+              .get(thoughtId, thoughtId) as { id: string } | undefined
+          )?.id;
+          assert.ok(commentId !== undefined, 'постоянный комментарий создан в слое');
+          assert.ok(linkId !== undefined, 'связь с основой создана в слое');
+
+          seen.length = 0;
+          const discard = await callOp(
+            handle.client,
+            'layers.discard',
+            { network_id: ctx.networkId, layer_id: layerId, thought_id: thoughtId },
+            true,
+          );
+          assert.equal(discard.isError, undefined, toolText(discard));
+          const report = toolJson<Record<string, unknown>>(discard);
+          for (const key of ['deleted_thoughts', 'deleted_links', 'deleted_comments']) {
+            assert.equal(
+              Object.hasOwn(report, key),
+              false,
+              `ответ layers.discard не несёт ${key}`,
+            );
+          }
+
+          const thoughtRows = rowsOf(ctx, 'thought', thoughtId);
+          assert.deepEqual(thoughtRows.map((r) => r.action), ['created', 'deleted']);
+          assert.equal(thoughtRows[1]!.layer_id, layerId, 'thought/deleted — в слой отказа');
+          assert.equal(thoughtRows[1]!.user_id, ctx.adminId);
+          assert.equal(
+            thoughtRows[1]!.entity_title,
+            'thought without type, "Отказываемая мысль MCP"',
+          );
+
+          const commentRows = rowsOf(ctx, 'comment', commentId);
+          assert.deepEqual(commentRows.map((r) => r.action), ['created', 'deleted']);
+          assert.equal(commentRows[1]!.layer_id, layerId, 'comment/deleted — в слой отказа');
+          assert.equal(commentRows[1]!.user_id, ctx.adminId);
+          assert.equal(
+            commentRows[1]!.entity_title,
+            'comment on thought "Комментарий отказываемой мысли MCP"',
+          );
+
+          const linkRows = rowsOf(ctx, 'link', linkId);
+          assert.deepEqual(linkRows.map((r) => r.action), ['created', 'deleted']);
+          assert.equal(linkRows[1]!.layer_id, layerId, 'link/deleted — в слой отказа');
+          assert.equal(linkRows[1]!.user_id, ctx.adminId);
+          assert.equal(linkRows[1]!.entity_title, `link ${baseThought} → ${thoughtId}`);
+
+          const thoughtEvents = seen.filter((e) => e.type.startsWith('thought.'));
+          assert.deepEqual(
+            thoughtEvents.map((e) => e.type),
+            [],
+            'события thought.* не эмитятся (как в 0f3600f7/c997ddc7)',
+          );
+          assert.ok(
+            seen.some((e) => e.type === 'layer.merged'),
+            'layer.merged эмитится',
+          );
+          assert.equal(getThought(openNetworkDb(ctx.dataDir, ctx.networkId), thoughtId), null);
         } finally {
           await handle.close();
         }

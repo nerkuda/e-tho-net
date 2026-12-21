@@ -1891,6 +1891,118 @@ describe(
       }
     });
 
+    it('REST: отказ слоя пишет thought/deleted, link/deleted и comment/deleted удалённых сущностей слоя (ef36e23a)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const baseThoughtId = (await apiCreateThought(ctx, { title: 'Мысль основы для отказа' }))
+          .data.id as string;
+        const layerRes = await restApi(ctx, 'POST', '/layers', { title: 'Слой отказа мысли' });
+        assert.equal(layerRes.statusCode, 201, layerRes.body);
+        const layerId = (layerRes.json().data as { id: string }).id;
+        assert.equal(
+          (await restApi(ctx, 'POST', `/layers/${layerId}/select`, {})).statusCode,
+          200,
+        );
+        const created = await apiCreateThought(ctx, {
+          title: 'Отказываемая мысль REST',
+          create_link: { direction: 'parent', target_thought_id: baseThoughtId },
+        });
+        assert.equal(created.statusCode, 201, JSON.stringify(created));
+        const thoughtId = created.data.id as string;
+        const commentRes = await restApi(ctx, 'POST', `/thoughts/${thoughtId}/comments`, {
+          kind: 'permanent',
+          body_md: 'Комментарий отказываемой мысли',
+        });
+        assert.equal(commentRes.statusCode, 201, commentRes.body);
+        const commentId = (commentRes.json().data as { id: string }).id;
+        const linksRes = await restApi(ctx, 'GET', `/thoughts/${thoughtId}/links?group=type`);
+        assert.equal(linksRes.statusCode, 200, linksRes.body);
+        const grouped = linksRes.json().data as {
+          untyped_parents: Array<{ link: { id: string } }>;
+        };
+        const linkId = grouped.untyped_parents[0]?.link.id;
+        assert.ok(linkId !== undefined, 'связь с основой создана в слое');
+        assert.equal(
+          (await restEntityActivity(ctx, 'thought', thoughtId)).map((r) => r.action).includes('created'),
+          true,
+          'мысль создана в слое',
+        );
+
+        const discardRes = await restApi(ctx, 'POST', `/layers/${layerId}/discard`, {
+          thought_id: thoughtId,
+        });
+        assert.equal(discardRes.statusCode, 200, discardRes.body);
+        const discardData = discardRes.json().data as Record<string, unknown>;
+        for (const key of ['deleted_thoughts', 'deleted_links', 'deleted_comments']) {
+          assert.equal(
+            Object.hasOwn(discardData, key),
+            false,
+            `ответ discard не несёт служебный список ${key}`,
+          );
+        }
+
+        const thoughtRows = await restEntityActivity(ctx, 'thought', thoughtId);
+        assert.deepEqual(thoughtRows.map((r) => r.action), ['deleted', 'created']);
+        assert.equal(thoughtRows[0]!.layer_id, layerId, 'thought/deleted — в слой отказа');
+        assert.equal(thoughtRows[0]!.user_id, ctx.adminId);
+        assert.equal(thoughtRows[0]!.entity_title, 'thought without type, "Отказываемая мысль REST"');
+        assert.equal((await restApi(ctx, 'GET', `/thoughts/${thoughtId}`)).statusCode, 404);
+
+        const commentRows = await restEntityActivity(ctx, 'comment', commentId);
+        assert.deepEqual(commentRows.map((r) => r.action), ['deleted', 'created']);
+        assert.equal(commentRows[0]!.layer_id, layerId, 'comment/deleted — в слой отказа');
+        assert.equal(commentRows[0]!.user_id, ctx.adminId);
+        assert.equal(commentRows[0]!.entity_title, 'comment on thought "Комментарий отказываемой мысли"');
+
+        const linkRows = await restEntityActivity(ctx, 'link', linkId);
+        assert.deepEqual(linkRows.map((r) => r.action), ['deleted', 'created']);
+        assert.equal(linkRows[0]!.layer_id, layerId, 'link/deleted — в слой отказа');
+        assert.equal(linkRows[0]!.user_id, ctx.adminId);
+        assert.equal(linkRows[0]!.entity_title, `link ${baseThoughtId} → ${thoughtId}`);
+        assert.equal((await restApi(ctx, 'GET', `/links/${linkId}`)).statusCode, 404);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('REST: отказ слоя не пишет thought/deleted мысли, возвращённой к основе (ef36e23a)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const thoughtId = (await apiCreateThought(ctx, { title: 'Мысль основы с правкой' })).data
+          .id as string;
+
+        const layerRes = await restApi(ctx, 'POST', '/layers', { title: 'Слой правки мысли' });
+        assert.equal(layerRes.statusCode, 201, layerRes.body);
+        const layerId = (layerRes.json().data as { id: string }).id;
+        assert.equal(
+          (await restApi(ctx, 'POST', `/layers/${layerId}/select`, {})).statusCode,
+          200,
+        );
+        assert.equal(
+          (await restApi(ctx, 'PATCH', `/thoughts/${thoughtId}`, { title: 'Мысль основы (слой)' }))
+            .statusCode,
+          200,
+        );
+
+        const discardRes = await restApi(ctx, 'POST', `/layers/${layerId}/discard`, {
+          thought_id: thoughtId,
+        });
+        assert.equal(discardRes.statusCode, 200, discardRes.body);
+
+        const rows = await restEntityActivity(ctx, 'thought', thoughtId);
+        assert.equal(
+          rows.some((r) => r.action === 'deleted'),
+          false,
+          'thought/deleted не пишется: мысль осталась в основе',
+        );
+        const after = await restApi(ctx, 'GET', `/thoughts/${thoughtId}`);
+        assert.equal(after.statusCode, 200, after.body);
+        assert.equal((after.json().data as { title: string }).title, 'Мысль основы с правкой');
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
     it('REST: авто-очистка корзины при слиянии слоя пишет thought/deleted и attachment/deleted основы', async () => {
       const ctx = await buildRestContext();
       try {
