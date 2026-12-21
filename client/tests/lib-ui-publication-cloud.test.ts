@@ -68,7 +68,7 @@ describe('lib/ui/publication-cloud', () => {
   it('без действий крестика и меню нет', () => {
     installShim();
     const cloud = asShim(createPublicationCloud({ id: 'p3', title: 'Док' }));
-    assert.equal(cloud.querySelector('.ui-pub-cloud-remove'), null, 'крестика нет');
+    assert.ok(cloud.querySelector('.ui-pub-cloud-remove') === null, 'крестика нет');
     assert.ok(!('contextmenu' in cloud.listeners), 'контекстное меню не монтируется');
   });
 

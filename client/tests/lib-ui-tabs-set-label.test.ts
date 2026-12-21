@@ -74,7 +74,7 @@ describe('uiTabs.setLabel: смена подписи сохраняет бейд
 
     assert.equal(btn!.textContent, 'Alpha(3)', 'подпись обновлена, бейдж сохранён');
     assert.equal(badge.textContent, '(3)', 'значение бейджа не потеряно');
-    assert.equal(badgeOf(btn!), badge, 'бейдж — тот же DOM-узел, не пересоздан');
+    assert.ok(badgeOf(btn!) === badge, 'бейдж — тот же DOM-узел, не пересоздан');
   });
 
   it('сохраняет скрытый бейдж при count=undefined и принимает число позже', () => {
@@ -94,7 +94,7 @@ describe('uiTabs.setLabel: смена подписи сохраняет бейд
     tabs.setCount('a', 7);
     assert.equal(btn!.textContent, 'Alpha(7)');
     assert.equal(badge.classList.contains('hidden'), false);
-    assert.equal(badgeOf(btn!), badge, 'тот же узел бейджа');
+    assert.ok(badgeOf(btn!) === badge, 'тот же узел бейджа');
 
     tabs.setCount('a', undefined);
     assert.equal(btn!.textContent, 'Alpha', 'после скрытия счётчика подпись на месте');

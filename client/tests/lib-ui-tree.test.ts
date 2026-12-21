@@ -212,8 +212,8 @@ describe('lib/ui/tree: рендер строк и раскрытие', () => {
 
     tree.setExpanded('a', true); // раскрывает ветвь a (появляется b)
     assert.ok(tree.getVisibleIds().includes('b'), 'новая строка b появилась');
-    assert.equal(rowById(host, 'c'), cBefore, 'identity неизменной строки c сохранён');
-    assert.equal(rowById(host, 'root'), rootBefore, 'identity неизменной строки root сохранён');
+    assert.ok(rowById(host, 'c') === cBefore, 'identity неизменной строки c сохранён');
+    assert.ok(rowById(host, 'root') === rootBefore, 'identity неизменной строки root сохранён');
   });
 
   it('пустое состояние — текст из опции', async () => {

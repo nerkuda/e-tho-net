@@ -117,7 +117,7 @@ describe('lib/ui/field: контрол и строка поля', () => {
     const label = shim(row.children[0]);
     assert.equal(label.textContent, 'Имя');
     assert.equal(label.htmlFor, 'nm');
-    assert.equal(row.children[1], input as unknown as ShimElement, 'контрол в строке');
+    assert.ok(row.children[1] === input as unknown as ShimElement, 'контрол в строке');
     assert.equal(row.children[2]!.textContent, 'подсказка');
     assert.ok(row.children[3]!.classList.contains('error-text'), 'строка ошибки общим видом');
   });

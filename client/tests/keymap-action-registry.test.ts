@@ -581,7 +581,7 @@ describe('runAction', () => {
     doc.activeElement = new ShimElement('INPUT');
     assert.equal(runAction('app.palette'), true);
     assert.equal(handler.calls(), 1);
-    assert.equal(handler.events[0]?.target, doc.activeElement, 'цель события — активный элемент');
+    assert.ok(handler.events[0]?.target === doc.activeElement, 'цель события — активный элемент');
   });
 
   it('текстовое действие из поля — no-op с сообщением, не тихий', () => {

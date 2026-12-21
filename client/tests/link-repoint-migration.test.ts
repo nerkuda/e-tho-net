@@ -777,8 +777,8 @@ describe('92618488: локальная смена концов связи пер
     assertSingleSwappedEdge(store);
     const header1 = scrollBox.querySelector('.editor-fields');
     const combo1 = scrollBox.querySelector('.entity-combo');
-    assert.equal(header1, header0, 'шапка связи перепривязана на месте, без пересборки');
-    assert.equal(combo1, combo0, 'поле типа связи — тот же узел');
+    assert.ok(header1 === header0, 'шапка связи перепривязана на месте, без пересборки');
+    assert.ok(combo1 === combo0, 'поле типа связи — тот же узел');
 
     const checkbox = firstByTag(
       (header1 ?? scrollBox).querySelector('.ui-choice-row') as ShimElement,

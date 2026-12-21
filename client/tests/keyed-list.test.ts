@@ -76,7 +76,10 @@ describe('reconcileKeyed: identity и статистика (6952c619)', () => {
     assert.deepEqual(second.removed, []);
     assert.equal(second.moved, false);
     assert.deepEqual(second.updated, []);
-    assert.deepEqual(kids(host), nodes, 'DOM-identity неизменённых узлов сохранена');
+    assert.ok(
+      kids(host).length === nodes.length && kids(host).every((node, i) => node === nodes[i]),
+      'DOM-identity неизменённых узлов сохранена',
+    );
     assert.deepEqual(trace.updated, []);
   });
 
@@ -91,8 +94,8 @@ describe('reconcileKeyed: identity и статистика (6952c619)', () => {
     assert.deepEqual(stats.added, ['x']);
     assert.deepEqual(stats.removed, []);
     assert.deepEqual(keys(host), ['a', 'x', 'b']);
-    assert.equal(kids(host)[0], a, 'узел «a» не пересоздан');
-    assert.equal(kids(host)[2], b, 'узел «b» не пересоздан');
+    assert.ok(kids(host)[0] === a, 'узел «a» не пересоздан');
+    assert.ok(kids(host)[2] === b, 'узел «b» не пересоздан');
   });
 
   it('удаление из середины убирает только пропавший узел', () => {
@@ -106,8 +109,8 @@ describe('reconcileKeyed: identity и статистика (6952c619)', () => {
     assert.deepEqual(stats.removed, ['x']);
     assert.deepEqual(stats.added, []);
     assert.deepEqual(keys(host), ['a', 'b']);
-    assert.equal(kids(host)[0], a);
-    assert.equal(kids(host)[1], b);
+    assert.ok(kids(host)[0] === a);
+    assert.ok(kids(host)[1] === b);
   });
 
   it('перемещение выравнивает порядок существующими узлами (moved=true)', () => {
@@ -122,7 +125,11 @@ describe('reconcileKeyed: identity и статистика (6952c619)', () => {
     assert.deepEqual(stats.added, []);
     assert.deepEqual(stats.removed, []);
     assert.deepEqual(keys(host), ['c', 'a', 'b']);
-    assert.deepEqual(kids(host), [c, a, b], 'перемещены те же узлы, не копии');
+    assert.ok(
+      kids(host).length === [c, a, b].length &&
+        kids(host).every((node, i) => node === [c, a, b][i]),
+      'перемещены те же узлы, не копии',
+    );
   });
 
   it('изменённый элемент обновляется через update с прежним значением', () => {
@@ -137,7 +144,7 @@ describe('reconcileKeyed: identity и статистика (6952c619)', () => {
     assert.deepEqual(stats.added, []);
     assert.deepEqual(stats.removed, []);
     assert.equal(stats.moved, false);
-    assert.equal(kids(host)[0], a, 'узел сохранён, обновлено только содержимое');
+    assert.ok(kids(host)[0] === a, 'узел сохранён, обновлено только содержимое');
     assert.equal(a.textContent, 'новое');
     assert.deepEqual(trace.updated, [{ id: 'a', prev: item('a', 'старое') }]);
   });
@@ -152,7 +159,9 @@ describe('reconcileKeyed: identity и статистика (6952c619)', () => {
     const [a, b] = kids(host);
     const stats = reconcileKeyed(host, [item('b'), item('a')], spec);
     assert.equal(stats.moved, true);
-    assert.deepEqual(kids(host), [b, a]);
+    assert.ok(
+      kids(host).length === [b, a].length && kids(host).every((node, i) => node === [b, a][i]),
+    );
   });
 
   it('дублирующийся ключ — ошибка вызывающего', () => {
@@ -220,9 +229,9 @@ describe('reconcileKeyed: двухуровневый случай «группы
       reconcileKeyed(listOf(sectionEl), group.rows, row);
     }
 
-    assert.equal(
-      (host.children[1] as unknown as ShimElement).querySelector('.group-list')?.children[0],
-      day2Row,
+    assert.ok(
+      (host.children[1] as unknown as ShimElement).querySelector('.group-list')?.children[0] ===
+        day2Row,
       'строка второй группы сохранила identity',
     );
     assert.equal(day2Row.textContent, 'r3');

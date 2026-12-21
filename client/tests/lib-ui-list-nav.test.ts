@@ -959,14 +959,12 @@ describe('lib/ui/list: roving — одна остановка Tab и шов F2 (
     (root as unknown as { compareDocumentPosition(node: ShimElement): number })
       .compareDocumentPosition = (node) => (node === after ? 4 : 2);
 
-    assert.equal(
-      tabStopOutside(root as unknown as HTMLElement),
-      after,
+    assert.ok(
+      tabStopOutside(root as unknown as HTMLElement) === (after as unknown as HTMLElement),
       'вперёд — первая остановка за списком',
     );
-    assert.equal(
-      tabStopOutside(root as unknown as HTMLElement, true),
-      before,
+    assert.ok(
+      tabStopOutside(root as unknown as HTMLElement, true) === (before as unknown as HTMLElement),
       'назад — остановка перед списком',
     );
 
@@ -981,14 +979,12 @@ describe('lib/ui/list: roving — одна остановка Tab и шов F2 (
     tailName.setAttribute('tabindex', '0');
     tailBefore.setAttribute('tabindex', '0');
     (tailRoot as unknown as { compareDocumentPosition(): number }).compareDocumentPosition = () => 2;
-    assert.equal(
-      tabStopOutside(tailRoot as unknown as HTMLElement),
-      null,
+    assert.ok(
+      tabStopOutside(tailRoot as unknown as HTMLElement) === null,
       'вперёд цели нет — нативный Tab',
     );
-    assert.equal(
-      tabStopOutside(tailRoot as unknown as HTMLElement, true),
-      tailBefore,
+    assert.ok(
+      tabStopOutside(tailRoot as unknown as HTMLElement, true) === (tailBefore as unknown as HTMLElement),
       'назад — остановка до списка',
     );
   });
@@ -1021,11 +1017,11 @@ describe('lib/ui/list: roving — одна остановка Tab и шов F2 (
     // Явное восстановление позиции (шов входа, требование c3aeba74): тот же
     // ключ → Tab-стоп; исчезнувший ключ откатывается к текущей строке.
     const restored = restoreNavRoving(record!.root, record!.token);
-    assert.equal(restored, stopOf(root, 'a') as unknown as HTMLElement, 'тот же ключ строки');
+    assert.ok(restored === stopOf(root, 'a') as unknown as HTMLElement, 'тот же ключ строки');
     assert.equal(stopOf(root, 'a').tabIndex, 0, 'восстановленный узел — Tab-стоп');
     assert.equal(stopOf(root, 'b').tabIndex, -1);
     const fallback = restoreNavRoving(record!.root, 'item\u0000missing');
-    assert.equal(fallback, stopOf(root, 'a') as unknown as HTMLElement, 'пропавший ключ — текущая');
+    assert.ok(fallback === stopOf(root, 'a') as unknown as HTMLElement, 'пропавший ключ — текущая');
     nav.destroy();
     delete (globalThis as { HTMLElement?: unknown }).HTMLElement;
   });

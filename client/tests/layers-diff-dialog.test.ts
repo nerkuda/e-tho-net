@@ -236,7 +236,7 @@ describe('diff dialog: загрузка и подгрузка (52c776f1)', () =>
           'Мысль t3',
         ],
       );
-      assert.equal(allRows[0], rowNode, 'ранее отрисованная строка сохранила identity (keyed)');
+      assert.ok(allRows[0] === rowNode, 'ранее отрисованная строка сохранила identity (keyed)');
       assert.deepEqual(
         listHost.querySelectorAll('.diff-group-title').map((h) => h.textContent),
         ['Добавленные связи · 2', 'Удалённые связи · 1', 'Изменённые мысли · 1'],
@@ -249,7 +249,7 @@ describe('diff dialog: загрузка и подгрузка (52c776f1)', () =>
     } finally {
       closeAllDialogs();
     }
-    assert.equal(body().querySelector('.dialog-backdrop'), null, 'диалог закрыт');
+    assert.ok(body().querySelector('.dialog-backdrop') === null, 'диалог закрыт');
   });
 
   it('клик по изменённой мысли открывает отдельный диалог построчного диффа', async () => {
@@ -285,7 +285,7 @@ describe('diff dialog: загрузка и подгрузка (52c776f1)', () =>
     } finally {
       closeAllDialogs();
     }
-    assert.equal(body().querySelector('.dialog-backdrop'), null);
+    assert.ok(body().querySelector('.dialog-backdrop') === null);
   });
 
   it('пустой отчёт показывает пустое состояние, а не бесконечную загрузку', async () => {
