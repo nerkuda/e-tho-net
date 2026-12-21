@@ -26,18 +26,35 @@
  *     тело группы перечитывается на месте, группа не пересобирается;
  *  6) свёрнутая группа ленива — волна её не читает, раскрытие читает свежее;
  *  7) снятие панели (`lifecycle.onDispose`) снимает подписку и таймеры: события
- *     после закрытия редактора чтений не дают.
+ *     после закрытия редактора чтений не дают;
+ *  8) группа «Публикации» (ошибка b351a692) обновляется по realtime на месте:
+ *     `property-value.set` (инвалидация `pub-assembly`) и
+ *     `publication.exclusions.changed` (`pub-assembly:@id`) перечитывают
+ *     развёрнутую группу с сохранением узлов группы и тела, волна схлопывается
+ *     в одно чтение; свёрнутая группа ленива и читает свежее при раскрытии;
+ *     скрытая вкладка копит dirty и читает на показе; ошибка фонового
+ *     перечитывания сохраняет прежнее содержимое; запоздавший ответ первого
+ *     чтения не затирает свежий; dispose снимает подписку.
  *
  * Гейт для мутаций: убрать подписку/вызов перечитывания в `links-tab.ts` или
  * перечитывать вкладку на любое событие слоя — кейсы 1–3 падают; убрать
  * коалесирование — падает кейс 4; пересобирать группу вместо перечитывания
- * тела — падает кейс 5.
+ * тела — падает кейс 5; не перечитывать «Публикации» по `pub-assembly`,
+ * ломать его содержимое при ошибке или не отбрасывать запоздавший ответ —
+ * падает кейс 8.
  */
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import type { AnyRealtimeEvent, BacklinkHit, MentionHit, RecordHit, Thought } from '@etn/shared';
+import type {
+  AnyRealtimeEvent,
+  BacklinkHit,
+  MentionHit,
+  PublicationUsageItem,
+  RecordHit,
+  Thought,
+} from '@etn/shared';
 import { ShimElement } from './dom-shim.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -601,5 +618,362 @@ describe('вкладка «Упоминания» и realtime-свежесть (
       [],
       `дефекты realtime-свежести вкладки «Упоминания»:\n${failures.join('\n')}`,
     );
+  });
+
+  it('«Публикации» перечитываются по realtime на месте; свёрнутая, скрытая и ошибка (ошибка b351a692)', async () => {
+    shimDom();
+    let usageCalls = 0;
+    let usageError: unknown = null;
+    let usageHold = false;
+    let heldUsage: { resolve: (value: unknown) => void; snapshot: unknown } | null = null;
+    let usageItems: PublicationUsageItem[] = [
+      {
+        publication_id: 'p1',
+        title: 'Публикация А',
+        role: 'direct',
+        property: 'Свойство публикации',
+      },
+    ];
+    const api: any = {
+      ui: { getState: async () => 'links', setState: async () => undefined },
+      thoughts: {
+        backlinks: async () => [],
+        mentions: async () => [],
+        resolve: async (_net: string, ids: string[]) =>
+          ids.map((id) => ({ id, title: id, icon: null, icon_kind: 'emoji' })),
+        get: async (_net: string, id: string) => makeThought({ id, title: 'HOME' }),
+        focus: async () => null,
+      },
+      links: { get: async () => null, update: async () => undefined },
+      structures: {
+        query: async () => ({ items: [{ id: 'home1' }], total: 1, limit: 1, offset: 0 }),
+      },
+      publications: {
+        usage: async () => {
+          usageCalls += 1;
+          if (usageError !== null) throw usageError;
+          const snapshot = {
+            items: usageItems.slice(),
+            total: usageItems.length,
+            limit: 50,
+            offset: 0,
+            has_more: false,
+          };
+          if (usageHold) {
+            usageHold = false;
+            return await new Promise((resolve) => {
+              heldUsage = { resolve, snapshot };
+            });
+          }
+          return snapshot;
+        },
+      },
+      comments: { list: async () => [], create: async () => undefined },
+      admin: { listUsers: async () => [] },
+      realtime: {
+        onStatusChange: () => undefined,
+        onMaintenance: () => undefined,
+        onStale: () => undefined,
+        onNetworkLost: () => undefined,
+        onLayerControl: () => undefined,
+        onLanguage: () => undefined,
+        onEvent: () => undefined,
+        notifyOnline: () => undefined,
+      },
+    };
+    (globalThis as any).window.etn = api;
+
+    const live = await import('../src/renderer/lib/live/index.js');
+    live.resetEventRouter();
+    live.resetQueryRegistry();
+    const { mountEditor, editorInternals } = await import('../src/renderer/editor/editor.js');
+    const { store } = await import('../src/renderer/state.js');
+
+    store.update({
+      networkId: NET,
+      screen: 'workspace',
+      editorTarget: { kind: 'thought', id: SHOWN, thought: makeThought() },
+      structuresActiveThoughtId: SHOWN,
+      structuresActiveThought: makeThought(),
+      thoughtTypes: [{ id: 'ty1', name: 'основной тип', is_root: true, parent_id: null } as any],
+      linkTypes: [],
+      collapsedGroups: { 'links.publications': false },
+      showInactive: false,
+      showTrash: false,
+      rtStatus: 'connected',
+      rtStatusByNetwork: { [NET]: 'connected' },
+    } as any);
+
+    let seq = 0;
+    const emit = (type: string, data: unknown): void => {
+      seq += 1;
+      live.routeRealtimeEvent(realtimeEvent(type, data, seq), { networkId: NET });
+    };
+
+    const host = new ShimElement('div');
+    mountEditor(host as any);
+    await waitFor(() => groupOf(host, 'links.publications') !== null && usageCalls >= 1);
+    const pubGroup0 = groupOf(host, 'links.publications');
+    assert.ok(pubGroup0 !== null, 'группа «Публикации» построена');
+    const body0 = mentionsBodyOf(pubGroup0);
+    assert.ok(body0 !== null, 'тело «Публикаций» развёрнуто');
+    await waitFor(() => body0!.textContent.includes('Публикация А'));
+    assert.equal(ownerRows(body0!).length, 1, 'исходная строка публикации');
+
+    // 1) Общая инвалидация состава (pub-assembly): прямое свойство публикации.
+    const beforeDirect = usageCalls;
+    usageItems = [
+      ...usageItems,
+      {
+        publication_id: 'p2',
+        title: 'Публикация Б',
+        role: 'direct',
+        property: 'Свойство публикации',
+      },
+    ];
+    emit('property-value.set', {
+      owner_type: 'thought',
+      owner_id: SHOWN,
+      property_id: 'p-direct',
+    });
+    await waitFor(() => usageCalls > beforeDirect, 2500);
+    assert.ok(usageCalls > beforeDirect, 'property-value.set перечитал «Публикации»');
+    await waitFor(
+      () => mentionsBodyOf(groupOf(host, 'links.publications'))?.textContent.includes('Публикация Б') ?? false,
+      2500,
+    );
+    const pubGroup1 = groupOf(host, 'links.publications');
+    const body1 = mentionsBodyOf(pubGroup1);
+    assert.ok(pubGroup1 === pubGroup0, 'группа «Публикации» — тот же узел');
+    assert.ok(body1 === body0, 'тело «Публикаций» — тот же узел');
+    assert.equal(ownerRows(body1!).length, 2, 'две строки после realtime');
+    assert.ok(body1!.textContent.includes('Публикация Б'), 'новая строка публикации на месте');
+
+    // 2) Адресная инвалидация публикации (`pub-assembly:@id`).
+    const beforeExclusion = usageCalls;
+    usageItems = [
+      {
+        publication_id: 'p2',
+        title: 'Публикация Б (обновлена)',
+        role: 'section',
+        breadcrumbs: ['Корень', 'Раздел'],
+      },
+    ];
+    emit('publication.exclusions.changed', {
+      publication_id: 'p2',
+      thought_id: SHOWN,
+      excluded: true,
+    });
+    await waitFor(() => usageCalls > beforeExclusion, 2500);
+    assert.ok(usageCalls > beforeExclusion, 'publication.exclusions.changed перечитал «Публикации»');
+    await waitFor(
+      () => mentionsBodyOf(groupOf(host, 'links.publications'))?.textContent.includes('Публикация Б (обновлена)') ?? false,
+      2500,
+    );
+    const body2 = mentionsBodyOf(groupOf(host, 'links.publications'));
+    assert.ok(body2 === body0, 'тело «Публикаций» сохранило узел после события публикации');
+    assert.equal(ownerRows(body2!).length, 1, 'состав строк обновлён');
+    assert.ok(body2!.textContent.includes('Публикация Б (обновлена)'), 'роль и заголовок обновлены');
+
+    // 2б) comment.* с другим префиксом упоминаний всё равно несёт pub-assembly.
+    const beforeComment = usageCalls;
+    usageItems = [
+      {
+        publication_id: 'p2',
+        title: 'Публикация Б (комментарий)',
+        role: 'section',
+        breadcrumbs: ['Корень'],
+      },
+    ];
+    emit('comment.created', {
+      comment: { id: 'c-pub-1', owner_id: SHOWN, owner_type: 'thought', kind: 'permanent' },
+    });
+    await waitFor(() => usageCalls > beforeComment, 2500);
+    assert.ok(usageCalls > beforeComment, 'comment.created перечитал «Публикации»');
+    await waitFor(
+      () =>
+        mentionsBodyOf(groupOf(host, 'links.publications'))?.textContent.includes(
+          'Публикация Б (комментарий)',
+        ) ?? false,
+      2500,
+    );
+    const body2b = mentionsBodyOf(groupOf(host, 'links.publications'));
+    assert.ok(body2b === body0, 'тело «Публикаций» сохранило узел после comment.created');
+    assert.ok(
+      body2b!.textContent.includes('Публикация Б (комментарий)'),
+      'comment.created обновил строки «Публикаций»',
+    );
+
+    // 3) Волна событий публикаций схлопывается в одно чтение.
+    const beforeWave = usageCalls;
+    usageItems = [
+      { publication_id: 'p3', title: 'Публикация В', role: 'direct', property: 'Свойство' },
+    ];
+    emit('publication.updated', {
+      id: 'p3',
+      changes: { title: 'Публикация В' },
+      version: 2,
+    });
+    emit('publication.order.reordered', { publication_id: 'p3', items: [] });
+    await waitFor(() => usageCalls > beforeWave, 2500);
+    await sleep(350);
+    assert.equal(usageCalls - beforeWave, 1, 'волна публикационных событий — одно чтение');
+    await waitFor(
+      () => mentionsBodyOf(groupOf(host, 'links.publications'))?.textContent.includes('Публикация В') ?? false,
+      2500,
+    );
+
+    // 4) Свёрнутая группа ленива: волна её не читает, раскрытие читает свежее.
+    const pubGroup = groupOf(host, 'links.publications')!;
+    const pubHeader = directChildByClass(pubGroup, 'group-header');
+    assert.ok(pubHeader !== null, 'заголовок «Публикаций» найден');
+    pubHeader!.click();
+    await sleep(20);
+    assert.ok(directChildByClass(pubGroup, 'group-body') === null, 'сворачивание сняло тело');
+    const beforeCollapsed = usageCalls;
+    usageItems = [
+      { publication_id: 'p4', title: 'Публикация Г', role: 'direct', property: 'Свойство' },
+    ];
+    emit('publication.exclusions.changed', {
+      publication_id: 'p4',
+      thought_id: SHOWN,
+      excluded: false,
+    });
+    await sleep(450);
+    assert.equal(usageCalls, beforeCollapsed, 'свёрнутая группа не читает в фоне');
+    pubHeader!.click();
+    await waitFor(() => usageCalls > beforeCollapsed, 2500);
+    assert.ok(usageCalls > beforeCollapsed, 'раскрытие прочитало свежие публикации');
+    await waitFor(
+      () => mentionsBodyOf(groupOf(host, 'links.publications'))?.textContent.includes('Публикация Г') ?? false,
+      2500,
+    );
+    const bodyRe = mentionsBodyOf(groupOf(host, 'links.publications'));
+    assert.ok(bodyRe !== null && bodyRe !== body0, 'раскрытие построило новое тело');
+
+    // 5) Скрытая вкладка копит dirty и перечитывает группы при показе.
+    const bodyHiddenBase = bodyRe!;
+    const pane = bodyHiddenBase.closest('.tab-pane');
+    assert.ok(pane !== null, 'панель вкладки найдена');
+    editorInternals.activateTab('metadata');
+    await sleep(20);
+    pane!.isConnected = false;
+    const beforeHidden = usageCalls;
+    usageItems = [
+      { publication_id: 'p5', title: 'Публикация Д', role: 'direct', property: 'Свойство' },
+    ];
+    emit('property-value.set', {
+      owner_type: 'thought',
+      owner_id: SHOWN,
+      property_id: 'p-direct',
+    });
+    await sleep(450);
+    assert.equal(usageCalls, beforeHidden, 'скрытая вкладка не читает «Публикации» в фоне');
+    pane!.isConnected = true;
+    editorInternals.activateTab('links');
+    await waitFor(() => usageCalls > beforeHidden, 2500);
+    assert.ok(usageCalls > beforeHidden, 'показ вкладки перечитал «Публикации»');
+    await waitFor(
+      () => mentionsBodyOf(groupOf(host, 'links.publications'))?.textContent.includes('Публикация Д') ?? false,
+      2500,
+    );
+    const bodyShown = mentionsBodyOf(groupOf(host, 'links.publications'));
+    assert.ok(bodyShown === bodyHiddenBase, 'показ перечитал тело «Публикаций» на месте');
+    assert.ok(bodyShown!.textContent.includes('Публикация Д'), 'показана свежая публикация');
+
+    // 6) Ошибка фонового перечитывания не ломает содержимое.
+    const beforeError = usageCalls;
+    usageError = new Error('boom-usage');
+    usageItems = [
+      { publication_id: 'p6', title: 'Публикация Е', role: 'direct', property: 'Свойство' },
+    ];
+    emit('property-value.set', {
+      owner_type: 'thought',
+      owner_id: SHOWN,
+      property_id: 'p-direct',
+    });
+    await waitFor(() => usageCalls > beforeError, 2500);
+    await sleep(150);
+    const bodyAfterError = mentionsBodyOf(groupOf(host, 'links.publications'));
+    assert.ok(bodyAfterError === bodyShown, 'тело «Публикаций» сохранено при ошибке перечитывания');
+    assert.equal(ownerRows(bodyAfterError!).length, 1, 'прежняя строка осталась');
+    assert.ok(bodyAfterError!.textContent.includes('Публикация Д'), 'прежнее содержимое не затёрто');
+    assert.ok(!bodyAfterError!.textContent.includes('boom-usage'), 'текст ошибки не заменил содержимое');
+
+    // 7) После ошибки следующее событие снова обновляет группу.
+    usageError = null;
+    const beforeRecover = usageCalls;
+    usageItems = [
+      { publication_id: 'p7', title: 'Публикация Ж', role: 'direct', property: 'Свойство' },
+    ];
+    emit('property-value.set', {
+      owner_type: 'thought',
+      owner_id: SHOWN,
+      property_id: 'p-direct',
+    });
+    await waitFor(() => usageCalls > beforeRecover, 2500);
+    await waitFor(
+      () => mentionsBodyOf(groupOf(host, 'links.publications'))?.textContent.includes('Публикация Ж') ?? false,
+      2500,
+    );
+    assert.ok(
+      mentionsBodyOf(groupOf(host, 'links.publications'))?.textContent.includes('Публикация Ж') ?? false,
+      'после ошибки следующее чтение обновило группу',
+    );
+
+    // 8) Запоздавший ответ первого чтения не затирает свежий результат.
+    const beforeRace = usageCalls;
+    usageItems = [
+      { publication_id: 'p8', title: 'Публикация З (медленная)', role: 'direct', property: 'Свойство' },
+    ];
+    usageHold = true;
+    emit('property-value.set', {
+      owner_type: 'thought',
+      owner_id: SHOWN,
+      property_id: 'p-direct',
+    });
+    await waitFor(() => heldUsage !== null, 2500);
+    assert.ok(heldUsage !== null, 'первое чтение удерживается');
+    usageItems = [
+      { publication_id: 'p9', title: 'Публикация И (свежая)', role: 'direct', property: 'Свойство' },
+    ];
+    emit('property-value.set', {
+      owner_type: 'thought',
+      owner_id: SHOWN,
+      property_id: 'p-direct',
+    });
+    await waitFor(() => usageCalls > beforeRace + 1, 2500);
+    await waitFor(
+      () =>
+        mentionsBodyOf(groupOf(host, 'links.publications'))?.textContent.includes(
+          'Публикация И (свежая)',
+        ) ?? false,
+      2500,
+    );
+    const held = heldUsage as { resolve: (value: unknown) => void; snapshot: unknown };
+    held.resolve(held.snapshot);
+    await sleep(80);
+    const bodyAfterRace = mentionsBodyOf(groupOf(host, 'links.publications'));
+    assert.ok(bodyAfterRace === bodyShown, 'тело «Публикаций» сохранено после гонки чтений');
+    assert.ok(
+      bodyAfterRace!.textContent.includes('Публикация И (свежая)'),
+      'свежий результат не затёрт запоздавшим ответом',
+    );
+    assert.ok(
+      !bodyAfterRace!.textContent.includes('Публикация З (медленная)'),
+      'запоздавший ответ отброшен',
+    );
+
+    // 9) Снятие панели снимает подписку.
+    store.update({ editorTarget: null } as any);
+    await waitFor(() => findAllByClass(host, 'links-tab').length === 0, 2500);
+    const beforeDispose = usageCalls;
+    emit('publication.exclusions.changed', {
+      publication_id: 'p7',
+      thought_id: SHOWN,
+      excluded: true,
+    });
+    await sleep(450);
+    assert.equal(usageCalls, beforeDispose, 'снятая панель не читает «Публикации» после dispose');
   });
 });
