@@ -243,7 +243,7 @@ describe(
         assert.equal(result.links_created, 1, 'прикрепление корня пишется связью в слой');
         const createdId = result.thoughtIdRemap.get(manifestId);
         assert.ok(createdId !== undefined);
-        assert.notEqual(createdId, manifestId, 'новой мысли импорт выдаёт новый id (политика не меняется)');
+        assert.equal(createdId, manifestId, 'новая мысль сохраняет UUID архива (Q4)');
         const rootLinkId = result.createdLinkIds[0];
         assert.ok(rootLinkId !== undefined, 'id связи прикрепления корня');
         const rootLink = ndb
@@ -437,13 +437,25 @@ describe(
         assert.ok(layerT2 !== undefined, 'тень мысли, совпавшей по заголовку');
         assert.equal(layerT2.title, 'Заголовок для слияния', 'заголовок при совпадении не меняется');
         assert.equal(layerT2.icon, '★');
-        assert.equal(layerT2.active, 0);
+        // Q14: флаги активности/корзины приёмника не перезаписываются архивом.
+        assert.equal(layerT2.active, 1, 'флаг активности приёмника сохранён');
+        assert.equal(
+          result.warnings.some(
+            (w) =>
+              w.code === 'property_value_conflict' &&
+              w.entity_type === 'thought' &&
+              w.entity_id === baseT2.id &&
+              w.details?.property === 'active',
+          ),
+          true,
+          'расхождение флага активности — предупреждение',
+        );
         assert.equal(layerT2.base_version, baseT2Before.version);
         assert.equal(layerT2.version, baseT2Before.version + 1);
 
         const layerPerm = physicalPermanent(ndb, baseT1.id, LAYER_A);
         assert.ok(layerPerm !== undefined);
-        assert.equal(layerPerm.body_md, 'тело импорта');
+        assert.equal(layerPerm.body_md, 'тело основы v2\n\nтело импорта');
         assert.equal(layerPerm.base_version, basePermBefore.version);
         assert.equal(layerPerm.version, basePermBefore.version + 1);
 
@@ -467,7 +479,7 @@ describe(
           'в слое видны и синоним основы, и добавленный импортом',
         );
         assert.equal(getThought(ndb, baseT1.id)?.version, baseT1Before.version + 1);
-        assert.equal(getComment(ndb, basePerm.id)?.body_md, 'тело импорта');
+        assert.equal(getComment(ndb, basePerm.id)?.body_md, 'тело основы v2\n\nтело импорта');
 
         // Основа не изменилась ни на строку.
         assert.equal(baseSnapshot(ndb), before, 'снимок основы до и после совпадает');
@@ -753,7 +765,10 @@ describe(
         assert.equal(baseT1After.title, 'Основа — импорт');
         assert.equal(baseT1After.version, baseT1VersionBefore + 1, 'версия основы выросла на 1');
         assert.equal(physicalThought(ndb, baseT2.id, BASE_LAYER_ID)?.icon, '🔥');
-        assert.equal(physicalPermanent(ndb, baseT1.id, BASE_LAYER_ID)?.body_md, 'импорт в основу');
+        assert.equal(
+          physicalPermanent(ndb, baseT1.id, BASE_LAYER_ID)?.body_md,
+          'основа\n\nимпорт в основу',
+        );
         const baseSyn = ndb
           .prepare(
             'SELECT synonym_norm FROM thought_synonyms WHERE thought_id = ? AND layer_id = ? ORDER BY synonym_norm',

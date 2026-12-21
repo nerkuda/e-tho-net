@@ -344,8 +344,9 @@ describe(
         assert.equal(counts2.comments, 1, 'повторный импорт не плодит строк записи');
         assert.equal(counts2.targets, 2, 'повторный импорт не плодит целей');
         // Счётчики равны факту (норма 07f44e0b, доработка 12г): на повторе
-        // строка хронологии не вставлена (`INSERT OR IGNORE`), значит добавлений
-        // ноль; постоянник при этом реально перезаписан (UPDATE) — счётчик 1.
+        // строка хронологии не вставлена, добавлений ноль. Постоянный
+        // комментарий с совпадающим текстом не переписывается (слияние 2.3,
+        // задача d4625178) — счётчик 0.
         const againSummary = dataOf(again);
         assert.equal(
           againSummary.chronological_comments_added,
@@ -354,8 +355,8 @@ describe(
         );
         assert.equal(
           againSummary.permanent_comments_updated,
-          1,
-          'постоянник на повторе реально обновлён',
+          0,
+          'совпавший постоянник не переписывается',
         );
       } finally {
         if (netB !== null) closeNetworkDb(netB);

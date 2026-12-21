@@ -635,9 +635,10 @@ describe('etn.thoughts.copy_subtree (0.7.2 P3)', { skip: !nativeAvailable() }, (
         'string',
         'переиспользованному корню сопоставлен id в целевой сети',
       );
-      assert.ok(
-        rd.thought_id_map[root] !== root,
-        'id переиспользованной мысли — это существующая копия в целевой сети',
+      assert.equal(
+        rd.thought_id_map[root],
+        root,
+        'id переиспользованной мысли — существующая копия с UUID архива (Q4, d4625178)',
       );
       assert.ok(
         Object.keys(rd.link_id_map).length >= 1,
@@ -1118,7 +1119,7 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
     try {
       const tree = makeTree(w.src, ['UPD-1', 'UPD-2']);
       const srcNdb = openNetworkDb(w.src.dataDir, w.src.networkId);
-      createComment(
+      const srcPermanent = createComment(
         srcNdb,
         'thought',
         tree.root,
@@ -1196,10 +1197,25 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
         assert.equal(row.layer_id, BASE_LAYER_ID);
       }
 
-      // Отказ без collision_policy: меняем заголовок источника, постоянник с тем
-      // же id занят в приёмнике → import_conflict на шаге комментариев,
-      // транзакция откатывает новую мысль; события и журнал не растут.
+      // Отказ без collision_policy: меняем заголовок источника, а в приёмнике
+      // переносим постоянник root на другую мысль — его id занят чужим
+      // владельцем → import_conflict на шаге комментариев, транзакция
+      // откатывает правку мысли; события и журнал не растут.
+      // (По Q4 тот же id архива обновляет ту же мысль, и без переноса
+      // коллизии по владельцу не было бы — постоянник сливался бы по норме 2.3.)
       updateThought(srcNdb, tree.root, { title: 'UPD-1 — изменённый' }, undefined, w.src.adminId);
+      const dstRootRow = dstNdb
+        .prepare("SELECT id FROM thoughts_v WHERE title = 'UPD-1' LIMIT 1")
+        .get() as { id: string };
+      const dstOtherRow = dstNdb
+        .prepare("SELECT id FROM thoughts_v WHERE title = 'UPD-2' LIMIT 1")
+        .get() as { id: string };
+      dstNdb
+        .prepare('UPDATE comments SET owner_id = ? WHERE id = ? AND layer_id = ?')
+        .run(dstOtherRow.id, srcPermanent.id, BASE_LAYER_ID);
+      dstNdb
+        .prepare('UPDATE comment_targets SET owner_id = ? WHERE comment_id = ? AND layer_id = ?')
+        .run(dstOtherRow.id, srcPermanent.id, BASE_LAYER_ID);
       const exportedV3 = await callOp(w.srcHandle.client, 'export.subgraph', {
         network_id: w.src.networkId,
         seed_ids: [tree.root],
@@ -1233,7 +1249,15 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
         'отказ не опубликовал события',
       );
       assert.equal(activityRows(dstNdb).length, actsBeforeFail, 'отказ не добавил строк активности');
-      assert.equal(countThoughts(w.dst), thoughtsBeforeFail, 'транзакция откатила новую мысль');
+      assert.equal(countThoughts(w.dst), thoughtsBeforeFail, 'транзакция не создала лишних мыслей');
+      const rootAfterFail = dstNdb
+        .prepare('SELECT title FROM thoughts_v WHERE id = ? LIMIT 1')
+        .get(dstRootRow.id) as { title: string } | undefined;
+      assert.equal(
+        rootAfterFail?.title,
+        'UPD-1',
+        'транзакция откатила правку мысли (заголовок остался прежним)',
+      );
     } finally {
       await w.closeAll();
     }
@@ -1332,7 +1356,11 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
       assert.equal(mcpPayload.version, restPayload.version);
       assert.deepEqual(mcpPayload.changes, restPayload.changes);
       const changes = mcpPayload.changes as Record<string, unknown>;
-      assert.equal(changes.body_md, 'комментарий v2');
+      assert.equal(
+        changes.body_md,
+        'комментарий v1\n\nкомментарий v2',
+        'постоянник сливается дописыванием в конец (норма 2.3, d4625178)',
+      );
       assert.equal(changes.title, null);
       assert.equal(typeof changes.body_html, 'string');
       assert.equal(

@@ -1576,6 +1576,12 @@ describe(
             )
             .get(BASE_LAYER_ID, ids.attachmentId, createdT1) as { id: string }
         ).id;
+        // Слияние скалярного свойства (2.3): существующее значение не
+        // перезаписывается. Чтобы проверить писатель property_values в слое,
+        // оставляем в основе пустое значение — архив его дополнит.
+        ndb
+          .prepare('UPDATE property_values SET value_text = NULL WHERE id = ? AND layer_id = ?')
+          .run(pvThoughtIdValue, BASE_LAYER_ID);
         const baseBefore = baseSnapshot(ndb);
 
         const { manifest: v2 } = fullManifest(ndb, stamp, {
@@ -1608,7 +1614,8 @@ describe(
         assert.equal(layerPv.value_text, `значение ${stamp} — архив`);
         assert.equal(
           (physicalRow(ndb, 'property_values', pvThoughtIdValue, BASE_LAYER_ID) ?? {}).value_text,
-          `значение ${stamp}`,
+          null,
+          'основа сохранила пустое значение',
         );
 
         const layerPublication = physicalRow(ndb, 'publications', ids.publicationId, LAYER_A);
@@ -1624,7 +1631,7 @@ describe(
         const layerComment = physicalRow(ndb, 'comments', ids.permanentId, LAYER_A);
         assert.ok(layerComment !== undefined, 'comments: тень постоянника в слое');
         assert.equal(layerComment.deleted, 0);
-        assert.equal(layerComment.body_md, `постоянник ${stamp} — архив`);
+        assert.equal(layerComment.body_md, `постоянник ${stamp}\n\nпостоянник ${stamp} — архив`);
         assert.equal(
           (physicalRow(ndb, 'comments', ids.permanentId, BASE_LAYER_ID) ?? {}).body_md,
           `постоянник ${stamp}`,

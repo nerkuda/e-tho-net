@@ -41,6 +41,7 @@ import { importFromEtnx, previewFromEtnx } from '../domain/import-service.js';
 import { getThought } from '../domain/thought-service.js';
 import { getLink } from '../domain/link-service.js';
 import { getComment } from '../domain/comment-service.js';
+import { getAttachment } from '../domain/attachment-service.js';
 import { thoughtUpdatedData } from '../realtime/updated-event.js';
 
 /** `/api/v1/networks*` import routes plugin factory. */
@@ -162,6 +163,20 @@ export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
             });
             activity.push({ kind: 'comment', action: 'updated', comment });
           }
+          for (const id of result.createdAttachmentIds) {
+            const attachment = getAttachment(ndb, id);
+            if (attachment === null) continue;
+            events.push({ type: 'attachment.created', data: { attachment } });
+            activity.push({ kind: 'attachment', action: 'created', attachment });
+          }
+          // Обновлённые при слиянии вложения публикуют `attachment.created`
+          // (норма 09443c54), журнал — `updated`.
+          for (const id of result.updatedAttachmentIds) {
+            const attachment = getAttachment(ndb, id);
+            if (attachment === null) continue;
+            events.push({ type: 'attachment.created', data: { attachment } });
+            activity.push({ kind: 'attachment', action: 'updated', attachment });
+          }
           return { result: undefined, events, activity };
         });
 
@@ -171,6 +186,8 @@ export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
           createdLinkIds: _l,
           updatedThoughtIds: _u,
           updatedCommentIds: _c,
+          createdAttachmentIds: _ca,
+          updatedAttachmentIds: _ua,
           ...summary
         } = result;
         void _remap;
@@ -178,6 +195,8 @@ export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
         void _l;
         void _u;
         void _c;
+        void _ca;
+        void _ua;
         const responseSummary: ImportSummary = summary;
         return sendSuccess(reply, responseSummary);
       },

@@ -682,15 +682,14 @@ describe(
         assert.equal(permanent.body_md, body);
         assert.deepEqual(targetKeys(permanent), [`link:${l}`]);
 
-        // Повторный импорт: запись не плодится, тело обновляется на месте.
+        // Повторный импорт: запись не плодится, совпавший текст не переписывается
+        // (слияние 2.3 — тело дописывается только при различии).
         const summary = await importIntoNetwork(ctx, imported.netId, imported.homeId, archive);
-        assert.equal(summary.permanent_comments_updated, 1);
+        assert.equal(summary.permanent_comments_updated, 0);
         const afterRepeat = await commentsOf(ctx, imported.netId, 'links', l);
-        assert.equal(
-          afterRepeat.filter((c) => c.kind === 'permanent').length,
-          1,
-          'повторный импорт не плодит постоянник связи',
-        );
+        const repeatPermanents = afterRepeat.filter((c) => c.kind === 'permanent');
+        assert.equal(repeatPermanents.length, 1, 'повторный импорт не плодит постоянник связи');
+        assert.equal(repeatPermanents[0]?.body_md, body, 'тело постоянника не задваивается');
       } finally {
         if (netB !== null) closeNetworkDb(netB);
         await closeRestContext(ctx);
@@ -1326,7 +1325,7 @@ describe(
             "SELECT body_md FROM comments_v WHERE owner_type = 'link' AND owner_id = ?",
           )
           .get(l.id) as { body_md: string } | undefined;
-        assert.equal(layerRow?.body_md, 'imported', 'слой получил тело импорта');
+        assert.equal(layerRow?.body_md, 'base\n\nimported', 'слой получил тело импорта дописанным в конец');
         ndb.useLayer(BASE_LAYER_ID);
         const row = ndb
           .prepare(
