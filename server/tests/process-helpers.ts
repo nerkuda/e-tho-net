@@ -8,7 +8,8 @@
  * - {@link watchTransportClose} — ожидание `close` stdio-транспорта SDK с
  *   тайм-аутом и диагностикой (pid, stderr-хвост): в ветке SIGKILL
  *   `StdioClientTransport.close()` возвращается до фактического `close`
- *   дочернего процесса.
+ *   дочернего процесса. Хук ставится до `connect`, поэтому тайм-аут
+ *   отсчитывается от установки хука и включает старт tsx (ошибка 507c9549).
  * - {@link waitProcessClose} — ожидание именно `close` (exit + закрытые
  *   stdio-потоки), а не `exit`, с тайм-аутом и диагностикой.
  */
@@ -38,8 +39,15 @@ export function removeTempDir(dir: string): void {
   });
 }
 
-/** Сколько ждать `close` stdio-транспорта после запроса закрытия. */
-export const TRANSPORT_CLOSE_TIMEOUT_MS = 10_000;
+/**
+ * Сколько ждать `close` stdio-транспорта с момента установки хука.
+ * Таймер стартует до `connect` (хук обязан обернуть `onclose` до
+ * `Protocol.connect`) и потому включает запуск дочернего `etn mcp` через
+ * `node --import tsx`, обмен и закрытие: под полным параллельным прогоном
+ * на Windows старт tsx и работа занимали >10 с (ошибка 507c9549), поэтому
+ * запас 30 с — как HANDSHAKE_TIMEOUT_MS в mcp-stdio.test.ts.
+ */
+export const TRANSPORT_CLOSE_TIMEOUT_MS = 30_000;
 
 /** Длина stderr-хвоста в диагностике тайм-аута. */
 const STDERR_TAIL_CHARS = 500;
@@ -53,7 +61,9 @@ export interface WatchTransportCloseOptions {
  * Дождаться фактического `close` дочернего процесса SDK-транспорта с
  * тайм-аутом. Хук ставится ДО `connect`: `Protocol.connect` оборачивает
  * существующий `onclose`, а транспорт вызывает его по событию `close`
- * дочернего процесса. По тайм-ауту — reject с pid и stderr-хвостом, чтобы
+ * дочернего процесса. Тайм-аут по умолчанию — TRANSPORT_CLOSE_TIMEOUT_MS
+ * (30 с): отсчёт идёт от вызова до `close` и покрывает запуск tsx-подпроцесса
+ * (507c9549). По тайм-ауту — reject с pid и stderr-хвостом, чтобы
  * зависание давало доменную диагностику, а не общий тайм-аут теста.
  */
 export function watchTransportClose(
