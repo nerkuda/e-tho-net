@@ -28,6 +28,7 @@
 
 import type {
   BacklinkHit,
+  Link,
   MentionHit,
   PublicationUsageItem,
   RecordHit,
@@ -67,6 +68,7 @@ import {
   openRecordInEditor,
   openThoughtInEditor,
   registerTabContent,
+  registerTabRetarget,
   type EditorContext,
   type TabPaneLifecycle,
 } from './editor.js';
@@ -142,9 +144,20 @@ interface LinkEndpointSlot {
   block: HTMLElement | null;
   /** Облачко мысли внутри блока; `null` пока блока нет. */
   cloud: HTMLElement | null;
+  /** id мысли в облачке: репойнт на другую мысль с той же подписью пересобирает облачко. */
+  thoughtId: string | null;
   /** Визуальная подпись облачка — пересборка только при её смене. */
   signature: string | null;
 }
+
+/**
+ * Перецеливание построенной вкладки «Мысли» редактора связи на новые концы
+ * (ошибка 2ad817d8): редактор зовёт его из хука `registerTabRetarget('links')`
+ * при `link.updated` с `source_id`/`target_id` и при смене открытой связи.
+ * Ключ — корень `.link-thoughts-tab`: состояние слотов и подписки живёт в
+ * замыкании сборки вкладки.
+ */
+const linkThoughtsRetargets = new WeakMap<HTMLElement, (nextLink: Link) => void>();
 
 /**
  * Realtime-свежесть вкладки «Упоминания» (ошибка 91b8afbb; 08-ui-spec.md §6.7,
@@ -249,6 +262,28 @@ function createMentionsRefresher(
 /** Registers the «Упоминания» tab content (thoughts and links). */
 export function registerLinksTab(): void {
   registerTabContent('links', buildLinksTab);
+  // Хук общий для владельцев мысли и связи (id вкладки — `links`): связь
+  // перецеливает концы «Мыслей» на месте (ошибка 2ad817d8), владелец-мысль
+  // возвращает `false` — редактор сохраняет для «Упоминаний» прежний путь
+  // пересборки/отложенной сборки скрытой вкладки.
+  registerTabRetarget('links', retargetLinksTab);
+}
+
+/**
+ * Хук `registerTabRetarget('links')`. Для открытой связи перецеливает
+ * построенную вкладку «Мысли» на концы нового `ctx.link` (корень и блоки
+ * концов сохраняют узлы, облачка пересобираются внутри блоков; скрытая
+ * вкладка копит dirty и читает на показе). Для владельца-мысли возвращает
+ * `false`: «Упоминания» хук не меняет.
+ */
+function retargetLinksTab(pane: HTMLElement, ctx: EditorContext): boolean {
+  if (ctx.ownerType !== 'link' || ctx.link === null) return false;
+  const root = pane.querySelector<HTMLElement>('.link-thoughts-tab');
+  if (root === null) return false;
+  const retarget = linkThoughtsRetargets.get(root);
+  if (retarget === undefined) return false;
+  retarget(ctx.link);
+  return true;
 }
 
 /**
@@ -473,7 +508,7 @@ function buildLinkThoughtsTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): 
   const networkId = requireNetworkId();
   const root = div('link-thoughts-tab');
   if (ctx.link === null) return root;
-  const link = ctx.link;
+  let link = ctx.link;
   /** Retry watch armed while a connection-lost error is on screen (de34b35b). */
   let retryStop: (() => void) | null = null;
   let disposed = false;
@@ -484,12 +519,14 @@ function buildLinkThoughtsTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): 
     build: (ref) => endpointBlock(t('linksTab.istochnik'), ref),
     block: null,
     cloud: null,
+    thoughtId: null,
     signature: null,
   };
   const targetSlot: LinkEndpointSlot = {
     build: (ref) => endpointBlock(t('linksTab.naznachenie'), ref),
     block: null,
     cloud: null,
+    thoughtId: null,
     signature: null,
   };
   const slots: readonly LinkEndpointSlot[] = [sourceSlot, targetSlot];
@@ -559,7 +596,25 @@ function buildLinkThoughtsTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): 
     unsubscribe();
     retryStop?.();
     retryStop = null;
+    linkThoughtsRetargets.delete(root);
   });
+
+  /**
+   * Перецелить вкладку на новые концы связи (внешний `link.updated` с
+   * `source_id`/`target_id` — ошибка 2ad817d8): подписка и чтение начинают
+   * смотреть на `link` замыкания, поэтому меняем его и перечитываем концы
+   * через `flush` — скрытая вкладка копит dirty (`isConnected` проверит сам
+   * `flush`), показанная читает сразу, блоки обновляются на месте.
+   */
+  function retarget(nextLink: Link): void {
+    if (disposed) return;
+    const endsChanged =
+      nextLink.source_id !== link.source_id || nextLink.target_id !== link.target_id;
+    link = nextLink;
+    if (!endsChanged) return;
+    flush();
+  }
+  linkThoughtsRetargets.set(root, retarget);
   void reload(true);
 
   function setPlaceholder(node: HTMLElement): void {
@@ -577,10 +632,11 @@ function buildLinkThoughtsTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): 
     slot.block?.remove();
     slot.block = null;
     slot.cloud = null;
+    slot.thoughtId = null;
     slot.signature = null;
   }
 
-  /** Обновить блок конца на месте: без смены подписи узел облачка не трогаем. */
+  /** Обновить блок конца на месте: без смены мысли/подписи узел облачка не трогаем. */
   function updateSlot(slot: LinkEndpointSlot, ref: ThoughtRef | undefined): void {
     if (ref === undefined) {
       dropEndpointSlot(slot);
@@ -591,11 +647,12 @@ function buildLinkThoughtsTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): 
       const block = slot.build(ref);
       slot.block = block;
       slot.cloud = block.querySelector<HTMLElement>('.cloud');
+      slot.thoughtId = ref.id;
       slot.signature = signature;
       root.append(block);
       return;
     }
-    if (slot.cloud !== null && slot.signature === signature) return;
+    if (slot.cloud !== null && slot.thoughtId === ref.id && slot.signature === signature) return;
     const next = buildThoughtCloud(ref);
     // Фокус внутри пересобираемого облачка (решение предполёта 688130a6:
     // фокус сохраняется; ошибка 907a2150): замена узла уводит фокус в BODY —
@@ -612,6 +669,7 @@ function buildLinkThoughtsTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): 
     }
     if (hadFocus) next.focus();
     slot.cloud = next;
+    slot.thoughtId = ref.id;
     slot.signature = signature;
   }
 

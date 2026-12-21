@@ -1085,14 +1085,21 @@ let renderEpoch = 0;
  * вида БЕЗ пересборки узла вкладки. Регистрирует модуль вкладки, если умеет
  * обновлять содержимое на месте (пример — «Свойства»: keyed-сверка строк по
  * ключам привязок). Для вкладок без хука `renderRetarget` пересобирает
- * содержимое в том же узле вкладки.
+ * содержимое в том же узле вкладки. Хук может вернуть `false` — «этот
+ * владелец/случай не мой»: тогда редактор применяет к панели прежний путь без
+ * хука (пересборка показанной/отложенная сборка скрытой) — так общий id `links`
+ * обслуживает и связь («Мысли» перецеливает концы), и мысль («Упоминания»
+ * хук не меняет).
  */
-const tabRetargets = new Map<EditorTabId, (pane: HTMLElement, ctx: EditorContext) => void>();
+const tabRetargets = new Map<
+  EditorTabId,
+  (pane: HTMLElement, ctx: EditorContext) => boolean | void
+>();
 
 /** Registers an in-place content retarget hook for a tab (task 90b2256e). */
 export function registerTabRetarget(
   id: EditorTabId,
-  retarget: (pane: HTMLElement, ctx: EditorContext) => void,
+  retarget: (pane: HTMLElement, ctx: EditorContext) => boolean | void,
 ): void {
   tabRetargets.set(id, retarget);
 }
@@ -2611,6 +2618,7 @@ async function render(): Promise<void> {
   if (sameOwner && ctxLoaded(prevCtx) && ctxLoaded(ctx)) {
     if (!retargetHeader(ctx)) patchHeader(ctx);
     refreshMetadataPane(ctx);
+    refreshLinksPane(ctx);
     applyPendingEditorReveal(ctx);
     applyPendingAttachmentAdd(ctx);
     return;
@@ -2695,8 +2703,9 @@ function renderRetarget(ctx: EditorContext): void {
 function retargetBuiltPanes(ctx: EditorContext): void {
   for (const [id, pane] of [...builtPanes]) {
     const hook = tabRetargets.get(id);
-    if (hook !== undefined) {
-      hook(pane, ctx);
+    // `false` — хук отказался (например, `links` для владельца-мысли):
+    // применяем прежний путь вкладки без хука.
+    if (hook !== undefined && hook(pane, ctx) !== false) {
       continue;
     }
     // The shown tab must update now; a hidden one is only marked stale and
@@ -2722,6 +2731,21 @@ function refreshMetadataPane(ctx: EditorContext): void {
   const pane = builtPanes.get('metadata');
   if (pane === undefined) return;
   tabRetargets.get('metadata')?.(pane, ctx);
+}
+
+/**
+ * Обновляет построенную вкладку «Мысли» редактора связи при изменении ТОЙ ЖЕ
+ * открытой связи (ошибка 2ad817d8): внешний `link.updated` с
+ * `source_id`/`target_id` патчит снимок `editorTarget.link` и поднимает версию,
+ * но вкладка держит концы в слотах сборки. Хук `links` перецеливает концы на
+ * месте (скрытая вкладка копит dirty до показа); владелец-мысль сюда не
+ * попадает — «Упоминания» живут своей realtime-подпиской.
+ */
+function refreshLinksPane(ctx: EditorContext): void {
+  if (ctx.ownerType !== 'link' || ctx.link === null) return;
+  const pane = builtPanes.get('links');
+  if (pane === undefined) return;
+  tabRetargets.get('links')?.(pane, ctx);
 }
 
 /**
