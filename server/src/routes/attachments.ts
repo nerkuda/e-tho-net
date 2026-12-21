@@ -650,9 +650,16 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
             input.confirm === true,
             req.auth!.user.id,
           );
+          // В слое `attachment_deleted` остаётся false (файл общий, не
+          // удаляется — ADR 9f90b010), но надгробие строки вложения прячет
+          // его из `attachments_v`: факт удаления определяем по видимости
+          // (ошибка 82ca4d12).
+          const attachmentRemoved =
+            removed.attachment_deleted || getAttachment(ndb, input.attachment_id) === null;
           // Снятие владения — `attachment.owner.removed` (операция 4924d61e);
-          // уход последнего владельца дополнительно удаляет вложение —
-          // `attachment.deleted`, чтобы подписчики сбросили запись из кэша.
+          // уход последнего владельца (в том числе надгробие в слое)
+          // дополнительно удаляет вложение — `attachment.deleted`, чтобы
+          // подписчики сбросили запись из кэша.
           const events: AnyWriteEvent[] = [
             {
               type: 'attachment.owner.removed',
@@ -662,7 +669,7 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
                 owner_id: input.owner_id as string,
               },
             },
-            ...(removed.attachment_deleted
+            ...(attachmentRemoved
               ? ([{ type: 'attachment.deleted', data: { id: input.attachment_id } }] as const)
               : []),
           ];
@@ -675,9 +682,7 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
                   activity: [
                     {
                       kind: 'attachment' as const,
-                      action: removed.attachment_deleted
-                        ? ('deleted' as const)
-                        : ('updated' as const),
+                      action: attachmentRemoved ? ('deleted' as const) : ('updated' as const),
                       attachment: before,
                     },
                   ],

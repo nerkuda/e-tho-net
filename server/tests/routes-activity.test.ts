@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 
-import { BASE_LAYER_ID, type ActivityRow } from '@etn/shared';
+import { BASE_LAYER_ID, type ActivityRow, type AnyRealtimeEvent } from '@etn/shared';
 
 import {
   authHeaders,
@@ -928,6 +928,133 @@ describe(
         ]);
         assert.equal(list.data[0]!.entity_title, 'attachment "Картинка-журнал"');
       } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('REST: слоёный removeOwner при надгробии вложения пишет deleted и эмитит attachment.deleted (82ca4d12)', async () => {
+      const ctx = await buildRestContext();
+      const seen: AnyRealtimeEvent[] = [];
+      const unsubscribe = ctx.app.pubsub.subscribe(ctx.networkId, (e) =>
+        seen.push(e as unknown as AnyRealtimeEvent),
+      );
+      try {
+        const layerRes = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/layers`,
+          headers: authHeaders(ctx),
+          payload: { title: 'Слой removeOwner' },
+        });
+        assert.equal(layerRes.statusCode, 201, layerRes.body);
+        const layerId = (layerRes.json().data as { id: string }).id;
+        const selectRes = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/layers/${layerId}/select`,
+          headers: authHeaders(ctx),
+          payload: {},
+        });
+        assert.equal(selectRes.statusCode, 200, selectRes.body);
+
+        const owner = (await apiCreateThought(ctx, { title: 'Владелец в слое' })).data.id as string;
+        const att = await apiUploadPng(ctx, owner, 'Картинка слоя');
+        const rowsFor = async () =>
+          apiListActivity(ctx, ctx.adminKey, `?entity_type=attachment&entity_id=${att}`);
+        let list = await rowsFor();
+        assert.deepEqual(list.data.map((r) => r.action), ['created']);
+        assert.equal(list.data[0]!.layer_id, layerId);
+
+        seen.length = 0;
+        const del = await ctx.app.inject({
+          method: 'DELETE',
+          url: `/api/v1/networks/${ctx.networkId}/attachments/${att}/owners`,
+          headers: authHeaders(ctx),
+          payload: { owner_type: 'thought', owner_id: owner },
+        });
+        assert.equal(del.statusCode, 200, del.body);
+        assert.deepEqual(del.json().data, { removed: true, attachment_deleted: false });
+
+        list = await rowsFor();
+        assert.deepEqual(list.data.map((r) => r.action), ['deleted', 'created']);
+        assert.equal(list.data[0]!.layer_id, layerId);
+        assert.equal(list.data[0]!.user_id, ctx.adminId);
+        assert.equal(list.data[0]!.entity_title, 'attachment "Картинка слоя"');
+
+        const attEvents = seen.filter((e) => e.type.startsWith('attachment.'));
+        assert.deepEqual(
+          attEvents.map((e) => e.type),
+          ['attachment.owner.removed', 'attachment.deleted'],
+        );
+        assert.equal(attEvents[1]!.layer_id, layerId);
+
+        const getRes = await ctx.app.inject({
+          method: 'GET',
+          url: `/api/v1/networks/${ctx.networkId}/attachments/${att}`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(getRes.statusCode, 404, getRes.body);
+      } finally {
+        unsubscribe();
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('REST: слоёный removeOwner при живом владении другого слоя пишет updated (82ca4d12)', async () => {
+      const ctx = await buildRestContext();
+      const seen: AnyRealtimeEvent[] = [];
+      const unsubscribe = ctx.app.pubsub.subscribe(ctx.networkId, (e) =>
+        seen.push(e as unknown as AnyRealtimeEvent),
+      );
+      try {
+        const owner = (await apiCreateThought(ctx, { title: 'Владелец основы' })).data.id as string;
+        const att = await apiUploadPng(ctx, owner, 'Картинка основы');
+        const layerRes = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/layers`,
+          headers: authHeaders(ctx),
+          payload: { title: 'Слой при живом владении' },
+        });
+        assert.equal(layerRes.statusCode, 201, layerRes.body);
+        const layerId = (layerRes.json().data as { id: string }).id;
+        const selectRes = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/layers/${layerId}/select`,
+          headers: authHeaders(ctx),
+          payload: {},
+        });
+        assert.equal(selectRes.statusCode, 200, selectRes.body);
+
+        seen.length = 0;
+        const del = await ctx.app.inject({
+          method: 'DELETE',
+          url: `/api/v1/networks/${ctx.networkId}/attachments/${att}/owners`,
+          headers: authHeaders(ctx),
+          payload: { owner_type: 'thought', owner_id: owner },
+        });
+        assert.equal(del.statusCode, 200, del.body);
+        assert.deepEqual(del.json().data, { removed: true, attachment_deleted: false });
+
+        const list = await apiListActivity(
+          ctx,
+          ctx.adminKey,
+          `?entity_type=attachment&entity_id=${att}`,
+        );
+        assert.deepEqual(list.data.map((r) => r.action), ['updated', 'created']);
+        assert.equal(list.data[0]!.layer_id, layerId);
+        assert.equal(list.data[0]!.user_id, ctx.adminId);
+        assert.equal(list.data[0]!.entity_title, 'attachment "Картинка основы"');
+
+        const attEvents = seen.filter((e) => e.type.startsWith('attachment.'));
+        assert.deepEqual(attEvents.map((e) => e.type), ['attachment.owner.removed']);
+        assert.equal(attEvents[0]!.layer_id, layerId);
+
+        const getRes = await ctx.app.inject({
+          method: 'GET',
+          url: `/api/v1/networks/${ctx.networkId}/attachments/${att}`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(getRes.statusCode, 200, 'вложение остаётся живым (владение основы)');
+      } finally {
+        unsubscribe();
         await closeRestContext(ctx);
       }
     });
