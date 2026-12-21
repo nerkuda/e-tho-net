@@ -524,7 +524,12 @@ const INLINE_MORE: CommentLayoutSubmenu = {
   ],
 };
 
-/** Подменю «Прочие блочные». */
+/**
+ * Подменю «Прочие блочные». Три хвостовых пункта — «Таблица», «Разделитель»,
+ * «HTML-комментарий» — записи области `comment-field` без сочетаний (ошибка
+ * a8ced902, ADR fc1f92c9): пункт несёт `actionId`, палитра исполняет их в том
+ * же контексте правки, что и меню.
+ */
 const BLOCK_MORE: CommentLayoutSubmenu = {
   kind: 'submenu',
   id: 'comment.submenu.block',
@@ -637,7 +642,8 @@ function layoutToMenuItems(
           icon: renderIcon(def.icon),
           disabled: isCommandDisabled(node.id, host),
           // actionId — только у зарегистрированных команд: «разделение»
-          // (ТП3) пока точка расширения без записи реестра, подписи у неё нет.
+          // (ТП3) — единственная точка расширения без записи реестра, подписи
+          // у неё нет.
           ...(getAction(node.id) === undefined ? {} : { actionId: node.id }),
         },
       ),

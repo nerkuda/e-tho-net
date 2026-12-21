@@ -1737,6 +1737,51 @@ describe('command-palette: область комментария по повер
       assert.deepEqual(row.notes, [t('commandPalette.commentEditOnly')], `${id}: причина правки`);
     }
   });
+
+  it('три пункта подменю «Прочие блочные» видны и исполнимы в правке с условиями меню (ошибка a8ced902)', async () => {
+    const { registerCommentActions } = await import('../src/renderer/editor/comment-commands.js');
+    registerCommentActions();
+    const field = (globalThis as any).__commentField as ShimElement & HTMLElement;
+    field.focus();
+    (globalThis as any).__commentFieldMode = 'edit';
+    const three = [
+      ['comment.table', 'comment.cmd.table'],
+      ['comment.hr', 'comment.cmd.hr'],
+      ['comment.htmlComment', 'comment.cmd.htmlComment'],
+    ] as const;
+
+    const entries = buildPaletteEntries('', capturePaletteState('editor'));
+    for (const [id, titleKey] of three) {
+      const row = entries.find((item) => item.id === id);
+      assert.ok(row !== undefined, `${id} видна в правке области комментария`);
+      assert.equal(row.title, t(titleKey), `${id}: подпись пункта из словаря`);
+      assert.equal(row.available, true, `${id} доступна в правке — как пункт меню`);
+      assert.deepEqual(row.notes, [], `${id}: пометок нет`);
+      assert.equal(row.chord, t('shortcutEditor.chord.none'), `${id}: сочетания нет (ADR fc1f92c9)`);
+      assert.deepEqual(row.chordForms, [], `${id}: сочетание не ищется`);
+    }
+
+    // В просмотре меню блочных команд не показывает: палитра видит их, но
+    // недоступными с той же причиной, что и прочие команды области.
+    (globalThis as any).__commentFieldMode = 'view';
+    const view = buildPaletteEntries('', capturePaletteState('editor'));
+    for (const [id] of three) {
+      const row = view.find((item) => item.id === id);
+      assert.ok(row !== undefined, `${id} видна в области и в просмотре`);
+      assert.equal(row.available, false, `${id}: вне правки недоступна`);
+      assert.deepEqual(row.notes, [t('commandPalette.commentEditOnly')], `${id}: причина правки`);
+    }
+
+    // Вне поверхности редактора команд поля комментария нет (в т.ч. этих трёх).
+    const mapIds = buildPaletteEntries('', {
+      ...emptyState('map'),
+      commentArea: true,
+      commentEditing: true,
+    }).map((item) => item.id);
+    for (const [id] of three) {
+      assert.ok(!mapIds.includes(id), `${id}: на карте скрыта`);
+    }
+  });
 });
 
 describe('command-palette: поверхность команд редактора мысли (ревизия 2026-12-03, ошибка 908ab828)', () => {

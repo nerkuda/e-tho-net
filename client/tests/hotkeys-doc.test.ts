@@ -182,13 +182,17 @@ describe('hotkeys-doc: полнота реестра', () => {
     // +2 действия правки скалярного значения свойства `property.value.save`
     // и `property.value.cancel` — Ctrl+Enter/Esc в поле значения (ошибка
     // a34406af, сценарий de1c4f20 шаг 6): 330 действий, 326 строк, 55 областей,
-    // 293 локальных, сочетаний 324, missing по-прежнему 2.
-    assert.equal(model.coverage.actions, 330);
-    assert.equal(model.coverage.rows, 326);
+    // 293 локальных, сочетаний 324, missing = 2.
+    // +3 команды подменю «Прочие блочные» без сочетаний (ошибка a8ced902,
+    // ADR fc1f92c9): comment.table, comment.hr, comment.htmlComment —
+    // 333 действия, 329 строк, 55 областей, 296 локальных, сочетаний
+    // по-прежнему 324, missing = 5.
+    assert.equal(model.coverage.actions, 333);
+    assert.equal(model.coverage.rows, 329);
     assert.equal(model.coverage.merged, 4);
     assert.equal(model.coverage.scopes, 55);
     assert.equal(model.coverage.global, 37);
-    assert.equal(model.coverage.local, 293);
+    assert.equal(model.coverage.local, 296);
     assert.equal(model.coverage.gestures, 4);
     assert.equal(model.coverage.withChords, 324);
 

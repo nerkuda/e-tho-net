@@ -439,25 +439,42 @@ describe('lib/keymap: умолчания команд комментария (р
       'comment.edit': 'F2',
       'comment.save': 'Ctrl+Enter',
       'comment.cancel': 'Escape',
+      // Ошибка a8ced902 (ADR fc1f92c9): три пункта подменю «Прочие блочные» —
+      // записи реестра без сочетаний; карта совместимости хранит ''.
+      'comment.table': '',
+      'comment.hr': '',
+      'comment.htmlComment': '',
     });
   });
 
   it('карта совместимости выведена из записей реестра, а не задана отдельно', () => {
     assert.deepEqual(
       COMMENT_KEYMAP_DEFAULTS,
-      Object.fromEntries(COMMENT_ACTION_DEFS.map((action) => [action.id, action.defaultChords[0]])),
+      Object.fromEntries(
+        COMMENT_ACTION_DEFS.map((action) => [action.id, action.defaultChords[0] ?? '']),
+      ),
       'единственный источник умолчаний — COMMENT_ACTION_DEFS реестра',
     );
     assert.equal(
       COMMENT_ACTION_DEFS.length,
-      38,
-      '25 команд таблицы + правка/сохранение/отмена + пять команд задачи 70d8105d + «Вставить картинку…» + четыре команды меню вставки (d90a5e64)',
+      41,
+      '25 команд таблицы + правка/сохранение/отмена + пять команд задачи 70d8105d + «Вставить картинку…» + четыре команды меню вставки (d90a5e64) + три блочные команды без сочетаний (a8ced902)',
     );
   });
 
-  it('все умолчания разбираются в непустые сочетания', () => {
+  it('непустые умолчания разбираются в сочетания; без сочетания — три блочные команды', () => {
+    const chordless: string[] = [];
     for (const [command, chord] of Object.entries(COMMENT_KEYMAP_DEFAULTS)) {
+      if (chord === '') {
+        chordless.push(command);
+        continue;
+      }
       assert.ok(chordCandidates(chord).length > 0, `сочетание команды ${command} разбирается`);
     }
+    assert.deepEqual(
+      chordless.sort(),
+      ['comment.hr', 'comment.htmlComment', 'comment.table'],
+      'пустое умолчание в карте — только у трёх блочных команд (ошибка a8ced902)',
+    );
   });
 });

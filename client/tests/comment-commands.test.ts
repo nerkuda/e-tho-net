@@ -16,6 +16,7 @@ import { beforeEach, describe, it } from 'node:test';
 
 import { ShimElement } from './dom-shim.js';
 import { ru } from '../src/renderer/lib/locales/ru.js';
+import type { MenuItem } from '../src/renderer/lib/menu.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -218,6 +219,20 @@ describe('команды поля комментария (editor/comment-command
       .find((item) => item.label === menuLabel('comment.moveLineDown'));
     assert.ok(down !== undefined);
     assert.equal(down.disabled, true);
+  });
+
+  it('три пункта подменю «Прочие блочные» несут actionId записей реестра (ошибка a8ced902)', () => {
+    const items = mod.buildCommentMenuItems(host());
+    const submenu: readonly MenuItem[] =
+      items.find((entry) => entry.label === 'Прочие блочные')?.submenu ?? [];
+    assert.ok(submenu.length > 0, 'подменю «Прочие блочные» есть');
+    for (const id of ['comment.table', 'comment.hr', 'comment.htmlComment']) {
+      const label = menuLabel(id);
+      const item: MenuItem | undefined = submenu.find((candidate) => candidate.label === label);
+      assert.ok(item !== undefined, `пункт «${label}» есть в подменю`);
+      assert.equal(item.actionId, id, `пункт «${label}» адресует запись ${id}`);
+      assert.equal(item.disabled, false, `пункт «${label}» доступен в правке`);
+    }
   });
 
   it('пункт меню перемещения строки несёт actionId, сочетание — не в подписи', () => {

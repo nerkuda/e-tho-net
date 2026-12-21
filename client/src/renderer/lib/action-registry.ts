@@ -799,7 +799,9 @@ export const COMMENT_SCOPE_TITLE_KEY = 'comment.scope.field';
  * 70d8105d (создание мыслей из текста и буфер «как текст»). Порядок — порядок
  * показа в прежней таблице; пять новых вставлены после `fold`/`unfold` (перед
  * `indentList`/`find`), а `comment.save`/`comment.cancel` из пакета конвенций —
- * в конце. Ключ названия каждой команды — существующий `comment.cmd.<имя>`.
+ * в конце. Три команды подменю «Прочие блочные» (`COMMENT_CHORDLESS_IDS`)
+ * добавлены после таблицы — записи без сочетаний (ADR `fc1f92c9`, ошибка
+ * a8ced902). Ключ названия каждой команды — существующий `comment.cmd.<имя>`.
  */
 const COMMENT_ACTION_CHORDS: ReadonlyArray<readonly [string, string]> = Object.freeze([
   ['comment.bold', 'Ctrl+B'],
@@ -854,20 +856,37 @@ const COMMENT_ACTION_CHORDS: ReadonlyArray<readonly [string, string]> = Object.f
   ['comment.cancel', 'Escape'],
 ]);
 
+/**
+ * Записи области `comment-field` БЕЗ клавиатурного сочетания (ADR `fc1f92c9`,
+ * ошибка a8ced902): три пункта подменю «Прочие блочные» контекстного меню поля
+ * комментария — «Таблица», «Разделитель», «HTML-комментарий». Штатные записи
+ * реестра: пункт меню несёт их `actionId`, палитра исполняет их в контексте
+ * поля, клавиш они не перехватывают (`defaultChords: []`).
+ */
+const COMMENT_CHORDLESS_IDS: readonly string[] = Object.freeze([
+  'comment.table',
+  'comment.hr',
+  'comment.htmlComment',
+]);
+
+/** Запись команды поля комментария: название и область — по id, сочетания — данные. */
+function commentActionDef(id: string, defaultChords: readonly string[]): ActionDef {
+  return Object.freeze({
+    id,
+    titleKey: `comment.cmd.${id.slice('comment.'.length)}`,
+    scopeTitleKey: COMMENT_SCOPE_TITLE_KEY,
+    scope: COMMENT_ACTION_SCOPE,
+    // Esc — механизм отмены правки, а не команда палитры (ошибка de2d7435).
+    ...(id === 'comment.cancel' ? { palette: false } : {}),
+    defaultChords: Object.freeze([...defaultChords]),
+  });
+}
+
 /** Записи реестра команд поля комментария (порядок — порядок показа). */
-export const COMMENT_ACTION_DEFS: readonly ActionDef[] = Object.freeze(
-  COMMENT_ACTION_CHORDS.map(([id, chord]) =>
-    Object.freeze({
-      id,
-      titleKey: `comment.cmd.${id.slice('comment.'.length)}`,
-      scopeTitleKey: COMMENT_SCOPE_TITLE_KEY,
-      scope: COMMENT_ACTION_SCOPE,
-      // Esc — механизм отмены правки, а не команда палитры (ошибка de2d7435).
-      ...(id === 'comment.cancel' ? { palette: false } : {}),
-      defaultChords: Object.freeze([chord]),
-    }),
-  ),
-);
+export const COMMENT_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
+  ...COMMENT_ACTION_CHORDS.map(([id, chord]) => commentActionDef(id, [chord])),
+  ...COMMENT_CHORDLESS_IDS.map((id) => commentActionDef(id, [])),
+]);
 
 /**
  * Стандартные команды буфера поля комментария (задача 70d8105d): `comment.copy`
