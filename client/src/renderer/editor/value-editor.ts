@@ -159,16 +159,6 @@ export interface ValueEditorOptions {
    */
   placeholder?: string;
   /**
-   * Для `text` + `config.multiple`: отдать в `save` МАССИВ значений, а не
-   * хранимую comma-joined строку (`02-data-model.md` §3.4–3.5). По умолчанию
-   * (`false`) редактор отдаёт хранимую форму свойства — так его читает таблица
-   * значений. Конструктор условий отбора передаёт `true`: там список — это
-   * самостоятельный аргумент операции «в списке»/«не в списке»
-   * (`in`/`not_in`), и склейка значений в одну строку обнуляла отбор (ошибка
-   * b610729c-2fdf-4f18-b526-7e7aeddb860f).
-   */
-  textListAsArray?: boolean;
-  /**
    * Хост может попросить редактор зафиксировать НЕдописанное значение до
    * того, как поле будет снято с экрана: чип-поле (text/url + `config.multiple`)
    * отдаёт здесь функцию «добавить набранный в поле добавления текст как
@@ -1016,10 +1006,11 @@ function asSingleString(value: StoredTextValue): string {
   return typeof value === 'string' ? value : '';
 }
 
-/** Читает сохранённое значение множественного text (comma-joined) как список. */
+/** Читает сохранённое значение множественного text как список. */
 function asTextItems(value: StoredTextValue): string[] {
   if (Array.isArray(value)) return value;
-  if (typeof value === 'string') return splitMultiValue(value);
+  // Легаси-скаляр — одно значение (0.17.3, ошибка 328189e2): по запятой не делим.
+  if (typeof value === 'string') return value === '' ? [] : [value];
   return [];
 }
 
@@ -1082,8 +1073,6 @@ function buildMultiTextChipsEditor(opts: {
   save: (next: unknown | null) => Promise<boolean> | boolean;
   historyPropertyId?: string;
   extraSuggest?: readonly SuggestSource[];
-  /** `true` — в `save` идёт массив значений, а не comma-joined строка (text). */
-  listAsArray?: boolean;
   /** Хук «зафиксировать набранное без Enter» для хостов, читающих значение по
    *  кнопке (массовый диалог, отбор) или пересобирающих строку, — см.
    *  {@link ValueEditorOptions.registerPendingCommit}. */
@@ -1137,11 +1126,10 @@ function buildMultiTextChipsEditor(opts: {
   const commit = (next: string[]): Promise<void> => {
     items = next;
     render();
-    // text хранит набор comma-joined строкой; `listAsArray` сохраняет список
-    // дискретным (конструктор условий: значения — аргумент операции «в списке»).
-    const payload = kind === 'text' && opts.listAsArray !== true ? next.join(', ') : next;
+    // Множественный text/url хранится JSON-массивом (0.17.3, ошибка 328189e2):
+    // в save идёт список целиком, пустой набор — очистка (null).
     return Promise.resolve()
-      .then(() => opts.save(next.length > 0 ? payload : null))
+      .then(() => opts.save(next.length > 0 ? next : null))
       .then((ok) => {
         if (ok === true && opts.historyPropertyId !== undefined && options.length === 0) {
           recordTextItemsHistory(opts.networkId, opts.historyPropertyId, next);
@@ -1575,7 +1563,6 @@ function buildTextEditor(opts: ValueEditorOptions): HTMLElement {
       historyPropertyId: opts.historyPropertyId,
       networkId: opts.networkId,
       extraSuggest: opts.extraSuggest,
-      ...(opts.textListAsArray === true ? { listAsArray: true } : {}),
       ...(opts.registerPendingCommit !== undefined
         ? { registerPendingCommit: opts.registerPendingCommit }
         : {}),
@@ -2488,16 +2475,4 @@ export function buildLinkValueEditor(opts: {
   render();
   refreshAfterRefs();
   return root;
-}
-
-// ---------------------------------------------------------------------------
-// Множественный текст: чистые хелперы (перенесены из editor/properties.ts)
-// ---------------------------------------------------------------------------
-
-/** Splits a stored multi-value string into trimmed non-empty parts. */
-export function splitMultiValue(value: string): string[] {
-  return value
-    .split(',')
-    .map((part) => part.trim())
-    .filter((part) => part !== '');
 }

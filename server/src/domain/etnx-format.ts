@@ -853,8 +853,10 @@ function collectComments(
  * Физические `value_*` строки `property_values` — форма манифеста до
  * исправления ошибки 5b0dba7d (экспорт отдавал строку представления как есть).
  *
- * `value_type` из реестра нужен только экспорту: хранимый JSON-массив (`url`
- * multiple, легаси `thought_ref`) должен вернуться в манифест массивом.
+ * `value_type` и `config.multiple` из реестра нужны только экспорту: хранимый
+ * JSON-массив (`url` multiple, множественный `text` с 0.17.3, легаси
+ * `thought_ref`) должен вернуться в манифест массивом; легаси-скаляр
+ * множественного `text` — одним элементом набора.
  */
 export interface StoredPropertyValueFields {
   value_text?: string | null;
@@ -864,6 +866,8 @@ export interface StoredPropertyValueFields {
   /** Легаси `thought_ref` (миграция 040): одиночный id или JSON-массив id. */
   value_thought_ref?: string | null;
   value_type?: string | null;
+  /** `config.multiple` свойства-реестра (0.17.3, ошибка 328189e2). */
+  property_multiple?: boolean | number | null;
 }
 
 /** Виды значения, у которых `value_text` хранит JSON-массив ссылок. */
@@ -879,9 +883,11 @@ const STORED_ARRAY_VALUE_TYPES: ReadonlySet<string> = new Set([
  *
  * Обратное преобразование к форме `PropertyValue.value`: берётся единственная
  * непустая `value_*`; JSON-массив строк (`url`/`cross_network_ref`/легаси
- * `thought_ref`) восстанавливается массивом, битый JSON остаётся строкой —
- * как у чтения значения. Используется экспортом и импортом архивов прежней
- * формы (ошибка 5b0dba7d).
+ * `thought_ref`, а с 0.17.3 — и множественный `text`, ошибка 328189e2)
+ * восстанавливается массивом, битый JSON остаётся строкой — как у чтения
+ * значения. Легаси-скаляр множественного `text` читается одним элементом
+ * набора (как `readValue`), скалярное `text` — verbatim. Используется
+ * экспортом и импортом архивов прежней формы (ошибка 5b0dba7d).
  */
 export function valueFromStoredColumns(row: StoredPropertyValueFields): PropertyValueValue {
   const ref = row.value_thought_ref;
@@ -891,6 +897,12 @@ export function valueFromStoredColumns(row: StoredPropertyValueFields): Property
   if (typeof row.value_bool === 'number') return row.value_bool === 1;
   if (typeof row.value_date === 'string' && row.value_date !== '') return row.value_date;
   if (typeof row.value_text === 'string') {
+    const multiple = row.property_multiple === true || row.property_multiple === 1;
+    if (row.value_type === 'text') {
+      if (!multiple) return row.value_text;
+      const asArray = storedArrayOrString(row.value_text);
+      return Array.isArray(asArray) ? asArray : [row.value_text];
+    }
     return row.value_type !== undefined &&
       row.value_type !== null &&
       STORED_ARRAY_VALUE_TYPES.has(row.value_type)
@@ -938,14 +950,18 @@ function collectPropertyValues(
   }
   // В манифест едет только `value`: сырые `value_*` и служебные колонки
   // представления (`pk`, `layer_id`, `base_version`, `created_by`,
-  // `updated_by`) — не форма манифеста (ошибка 5b0dba7d). `value_type`
-  // реестра — для восстановления JSON-массивов ссылок.
+  // `updated_by`) — не форма манифеста (ошибка 5b0dba7d). `value_type` и
+  // `config.multiple` реестра — для восстановления JSON-массивов (в т.ч.
+  // множественного `text`, 0.17.3, ошибка 328189e2).
   const rows = ndb
     .prepare(
       `SELECT pv.id, pv.owner_type, pv.owner_id, pv.property_id,
               pv.value_text, pv.value_date, pv.value_number, pv.value_bool,
               pv.value_thought_ref, pv.updated_at, pv.created_at_ms,
-              p.value_type AS value_type
+              p.value_type AS value_type,
+              CASE WHEN p.config IS NOT NULL AND json_valid(p.config)
+                        AND json_extract(p.config, '$.multiple') = 1
+                   THEN 1 ELSE 0 END AS property_multiple
          FROM property_values_v pv
          LEFT JOIN properties_v p ON p.id = pv.property_id
         WHERE ${conditions.join(' OR ')}

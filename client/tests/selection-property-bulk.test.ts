@@ -24,7 +24,6 @@ import {
   isBulkFormDirty,
   planBulkApply,
   skippedBulkRows,
-  splitMultiText,
   type BulkLinkType,
   type BulkPropertyRow,
   type BulkRegistryProperty,
@@ -400,14 +399,19 @@ describe('общее значение и счётчик присутствия',
     assert.deepEqual(row.value, ['https://a', 'https://b'], 'отдаётся хранимая форма первого');
   });
 
-  it('множественный text (comma-joined) сравнивается как множество', () => {
+  it('множественный text (массив) сравнивается как множество; легаси-скаляр — одно значение', () => {
     const snapshot = valueMap({
-      't-a': [scalar('t-a', 'p-tags', 'Теги', 'один, два')],
-      't-b': [scalar('t-b', 'p-tags', 'Теги', 'два, один')],
+      't-a': [scalar('t-a', 'p-tags', 'Теги', ['один', 'два'])],
+      't-b': [scalar('t-b', 'p-tags', 'Теги', ['два', 'один'])],
+      't-c': [scalar('t-c', 'p-tags', 'Теги', 'один, два')],
     });
     const row = rowByKey(rowsOf(snapshot), 'p-tags');
-    assert.equal(row.uniform, true);
-    assert.deepEqual(splitMultiText('один, два'), ['один', 'два']);
+    assert.equal(row.uniform, false, 'легаси-строка не равна набору [один, два]');
+    const pair = valueMap({
+      't-a': [scalar('t-a', 'p-tags', 'Теги', ['один', 'два'])],
+      't-b': [scalar('t-b', 'p-tags', 'Теги', ['два', 'один'])],
+    });
+    assert.equal(rowByKey(rowsOf(pair), 'p-tags').uniform, true, 'порядок не значим');
   });
 
   it('наборы целей связи сравниваются без учёта порядка', () => {
@@ -642,21 +646,24 @@ describe('план применения (галочка × строка)', () =>
     // именно типового multiple-свойства, но причиной была потеря значения
     // чип-редактора, а не фильтр по происхождению.
     const snapshot = valueMap({
-      't-a': [scalar('t-a', 'p-tags', 'Теги', '+7 900, +7 901')],
+      't-a': [scalar('t-a', 'p-tags', 'Теги', ['+7 900', '+7 901'])],
       't-b': [scalar('t-b', 'p-status', 'Статус', 'в работе')],
     });
     const rows = rowsOf(snapshot);
     const ops = planBulkApply(
       rows,
       [
-        mark(rows, 'p-tags', true, '+7 900, +7 901, +7 902'),
+        mark(rows, 'p-tags', true, ['+7 900', '+7 901', '+7 902']),
         mark(rows, 'p-status', true, 'готово'),
       ],
       THOUGHTS.map((thought) => thought.id),
     );
     const tags = ops.filter((op) => op.propertyKey === 'Теги');
     assert.equal(tags.length, 3, 'set — всем выделенным, независимо от наличия значения');
-    assert.ok(tags.every((op) => op.kind === 'set' && op.value === '+7 900, +7 901, +7 902'));
+    for (const op of tags) {
+      assert.equal(op.kind, 'set');
+      assert.deepEqual(op.value, ['+7 900', '+7 901', '+7 902']);
+    }
     assert.equal(tags[0]!.propertyId, 'p-tags');
     assert.equal(tags[0]!.side, null);
 
@@ -682,7 +689,7 @@ describe('план применения (галочка × строка)', () =>
 
   it('multiple text: очистка снимает значение только там, где оно было', () => {
     const snapshot = valueMap({
-      't-a': [scalar('t-a', 'p-tags', 'Теги', '+7 900')],
+      't-a': [scalar('t-a', 'p-tags', 'Теги', ['+7 900'])],
     });
     const rows = rowsOf(snapshot);
     const ops = planBulkApply(rows, [mark(rows, 'p-tags', true, null)], ['t-a', 't-b', 't-c']);

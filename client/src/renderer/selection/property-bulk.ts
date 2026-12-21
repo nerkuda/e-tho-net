@@ -162,14 +162,6 @@ function stringItems(value: unknown): string[] {
   return [];
 }
 
-/** Фрагменты хранимой comma-joined формы множественного text. */
-export function splitMultiText(value: string): string[] {
-  return value
-    .split(',')
-    .map((item) => item.trim())
-    .filter((item) => item !== '');
-}
-
 /** Канонический адрес кросс-сетевой ссылки для сравнения наборов. */
 function canonicalAddress(item: unknown): string {
   if (typeof item === 'string') return item;
@@ -211,8 +203,9 @@ const linkCanonical: Canonicalizer = (_config, value) => setCanonical(stringItem
 
 const textCanonical: Canonicalizer = (config, value) => {
   if (config?.multiple !== true) return scalarCanonical(config, value);
-  const items = typeof value === 'string' ? splitMultiText(value) : stringItems(value);
-  return setCanonical(items);
+  // Записанное множество — JSON-массив (0.17.3, ошибка 328189e2); легаси-
+  // скаляр — один элемент набора, по запятой не делится.
+  return setCanonical(stringItems(value));
 };
 
 const urlCanonical: Canonicalizer = (config, value) =>

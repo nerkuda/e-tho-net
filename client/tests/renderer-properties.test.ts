@@ -1923,10 +1923,37 @@ describe('property value helpers (pure)', () => {
     return loadedValueEditor;
   }
 
-  it('splitMultiValue keeps trimmed non-empty parts only', async () => {
-    const { splitMultiValue } = await loadValueEditorModule();
-    assert.deepEqual(splitMultiValue('a, b ,, в '), ['a', 'b', 'в']);
-    assert.deepEqual(splitMultiValue(''), []);
+  it('множественный text: легаси-скаляр — один чип, save получает массив (328189e2)', async () => {
+    const { buildValueEditor } = await loadValueEditorModule();
+    const saved: unknown[] = [];
+    const root = buildValueEditor({
+      networkId: 'n1',
+      definition: {
+        value_type: 'text',
+        config: { multiple: true },
+        required: false,
+        default_value: null,
+      },
+      value: 'a, b',
+      save: (next: unknown) => {
+        saved.push(next);
+        return true;
+      },
+    }) as unknown as ShimElement;
+    const chipClass = (e: ShimElement): boolean => e.className.split(' ').includes('prop-ref-cloud');
+    const chips = root.findAll(chipClass);
+    assert.equal(chips.length, 1, 'легаси-скаляр — одно значение, по запятой не делится');
+    assert.ok((chips[0]!.textContent ?? '').includes('a, b'));
+    const input = root.findAll((e) => e.className.split(' ').includes('value-chips-input'))[0];
+    assert.ok(input !== undefined, 'поле добавления построено');
+    input!.value = 'c';
+    input!.emit('keydown', {
+      key: 'Enter',
+      defaultPrevented: false,
+      preventDefault: () => undefined,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(saved, [['a, b', 'c']], 'save получает массив значений');
   });
 
   it('propertyHint: the trimmed description or null (no hint rendered without one)', async () => {
@@ -2768,7 +2795,7 @@ describe('editor properties — flush недописанного значени�
 
     assert.deepEqual(
       saves,
-      [['n1', 'thought', 't1', 'Теги', 'срочно', null]],
+      [['n1', 'thought', 't1', 'Теги', ['срочно'], null]],
       'набранное записано до пересборки строки (ключ, значение, сторона null)',
     );
     assert.equal(chipInputOf(box)?.value, '', 'поле очищено — значение стало чипом');
@@ -2789,7 +2816,7 @@ describe('editor properties — flush недописанного значени�
 
     assert.deepEqual(
       saves,
-      [['n1', 'thought', 't1', 'Теги', 'срочно', null]],
+      [['n1', 'thought', 't1', 'Теги', ['срочно'], null]],
       'набранное записано владельцу, у которого оно было набрано',
     );
   });
@@ -2814,7 +2841,7 @@ describe('editor properties — flush недописанного значени�
 
     assert.deepEqual(
       saves,
-      [['n1', 'thought', 't1', 'Теги', 'срочно', null]],
+      [['n1', 'thought', 't1', 'Теги', ['срочно'], null]],
       'набранное записано после пустого перечитывания',
     );
     assert.equal(chipInputOf(box)?.value, '', 'поле очищено — значение стало чипом');
@@ -2863,7 +2890,7 @@ describe('editor properties — flush недописанного значени�
 
     assert.deepEqual(
       saves,
-      [['n1', 'thought', 't1', 'Теги', 'окно', null]],
+      [['n1', 'thought', 't1', 'Теги', ['окно'], null]],
       'набранное сохранено ДО пересборки изменившейся строки',
     );
   });
@@ -2956,7 +2983,7 @@ describe('editor properties — flush недописанного значени�
 
     assert.deepEqual(
       saves,
-      [['n1', 'thought', 't1', 'Теги', 'срочно', null]],
+      [['n1', 'thought', 't1', 'Теги', ['срочно'], null]],
       'набранное ушло прежнему владельцу t1',
     );
   });
@@ -2974,7 +3001,7 @@ describe('editor properties — flush недописанного значени�
 
     assert.deepEqual(
       saves,
-      [['n1', 'thought', 't1', 'Теги', 'срочно', null]],
+      [['n1', 'thought', 't1', 'Теги', ['срочно'], null]],
       'ровно одна запись',
     );
   });

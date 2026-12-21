@@ -63,14 +63,23 @@ function seedTextProperty(ndb: NetworkDb, key: string, config: Record<string, un
   return id;
 }
 
-/** Хранимая форма множественного text — comma-joined строка (§3.4–3.5). */
-function seedTextValue(ndb: NetworkDb, thoughtId: string, propertyId: string, value: string): void {
+/**
+ * Хранимая форма text-значения: для множественного свойства — JSON-массив
+ * строк (0.17.3, ошибка 328189e2), для скалярного — строка как есть.
+ */
+function seedTextValue(
+  ndb: NetworkDb,
+  thoughtId: string,
+  propertyId: string,
+  value: string | string[],
+): void {
+  const raw = Array.isArray(value) ? JSON.stringify(value) : value;
   ndb
     .prepare(
       `INSERT INTO property_values (id, owner_type, owner_id, property_id, value_text, updated_at)
        VALUES (?, 'thought', ?, ?, ?, '2024')`,
     )
-    .run(randomUUID(), thoughtId, propertyId, value);
+    .run(randomUUID(), thoughtId, propertyId, raw);
 }
 
 /** Прогон REST-тела отбора через парсер и движок — как это делает роут §6.10. */
@@ -88,9 +97,9 @@ describe('условия-списки по свойству: in/not_in (ошиб
     const moscow = seedThought(ndb, 'Мысль Москва');
     const piter = seedThought(ndb, 'Мысль Питер');
     const tver = seedThought(ndb, 'Мысль Тверь');
-    seedTextValue(ndb, moscow, propId, 'Москва');
-    seedTextValue(ndb, piter, propId, 'Питер');
-    seedTextValue(ndb, tver, propId, 'Тверь');
+    seedTextValue(ndb, moscow, propId, ['Москва']);
+    seedTextValue(ndb, piter, propId, ['Питер']);
+    seedTextValue(ndb, tver, propId, ['Тверь']);
     return { ndb, propId, moscow, piter, tver };
   }
 
@@ -125,9 +134,9 @@ describe('условия-списки по свойству: in/not_in (ошиб
 /**
  * Регресс ошибки 7489e4d9-4024-4d37-a4f3-c8094265514c: наборные операторы и
  * `in`/`not_in` по МНОЖЕСТВЕННОМУ `text`-свойству (`config.multiple`) должны
- * матчить ПОЭЛЕМЕНТНО. Значение такого свойства хранится одной comma-joined
- * строкой (`"Москва, Питер"`, 02-data-model §3.4–3.5), а движок сравнивал её
- * целиком — мысль со значением `"a, b"` не находилась условием `in ["a"]`.
+ * матчить ПОЭЛЕМЕНТНО. Значение такого свойства хранится JSON-массивом строк
+ * (с 0.17.3, ошибка 328189e2, — как `url`), а движок раньше сравнивал строку
+ * целиком — мысль со значением `["a", "b"]` не находилась условием `in ["a"]`.
  *
  * Пути исполнения покрыты оба: REST (`op`, через `parseStructureFilter` →
  * `structureRequestToQuery` → `queryThoughts`) и канонический (MCP
@@ -149,8 +158,8 @@ describe('наборные операторы по множественному 
   }
 
   /**
-   * Множественное text-свойство: A = "Москва, Питер", B = "Питер",
-   * C = "Тверь", D = "Москва-река" (граничный случай — не элемент "Москва").
+   * Множественное text-свойство: A = ["Москва", "Питер"], B = ["Питер"],
+   * C = ["Тверь"], D = ["Москва-река"] (граничный случай — не элемент "Москва").
    */
   function setup() {
     const ndb = createInMemoryNetworkDb();
@@ -159,14 +168,14 @@ describe('наборные операторы по множественному 
     const b = seedThought(ndb, 'B');
     const c = seedThought(ndb, 'C');
     const d = seedThought(ndb, 'D');
-    seedTextValue(ndb, a, propId, 'Москва, Питер');
-    seedTextValue(ndb, b, propId, 'Питер');
-    seedTextValue(ndb, c, propId, 'Тверь');
-    seedTextValue(ndb, d, propId, 'Москва-река');
+    seedTextValue(ndb, a, propId, ['Москва', 'Питер']);
+    seedTextValue(ndb, b, propId, ['Питер']);
+    seedTextValue(ndb, c, propId, ['Тверь']);
+    seedTextValue(ndb, d, propId, ['Москва-река']);
     return { ndb, propId, a, b, c, d };
   }
 
-  it('in ["Москва"] матчит мысль со значением "Москва, Питер" (MCP-путь)', () => {
+  it('in ["Москва"] матчит мысль со значением ["Москва", "Питер"] (MCP-путь)', () => {
     const { ndb, propId, a, d } = setup();
     const res = queryThoughts(
       ndb,
@@ -175,7 +184,28 @@ describe('наборные операторы по множественному 
       { emptyFilterMode: 'all' },
     );
     assert.deepEqual(res.items.map((i) => i.id), [a]);
-    assert.ok(!res.items.some((i) => i.id === d), 'элемент матчится по границе разделителя');
+    assert.ok(!res.items.some((i) => i.id === d), 'элемент матчится целиком');
+  });
+
+  it('легаси-скаляр множественного text — одно значение, по запятой не делится', () => {
+    const ndb = createInMemoryNetworkDb();
+    const propId = seedTextProperty(ndb, 'города-легаси', { multiple: true });
+    const legacy = seedThought(ndb, 'L');
+    seedTextValue(ndb, legacy, propId, 'Москва, Питер'); // старая comma-joined строка
+    const part = queryThoughts(
+      ndb,
+      'u',
+      canonical([{ property_id: propId, operator: 'in', value: ['Москва'] }]),
+      { emptyFilterMode: 'all' },
+    );
+    assert.deepEqual(part.items, [], 'фрагмент comma-строки не отдельный элемент');
+    const whole = queryThoughts(
+      ndb,
+      'u',
+      canonical([{ property_id: propId, operator: 'in', value: ['Москва, Питер'] }]),
+      { emptyFilterMode: 'all' },
+    );
+    assert.deepEqual(whole.items.map((i) => i.id), [legacy]);
   });
 
   it('in ["Питер"] матчит обе мысли с этим элементом (REST-путь)', () => {
@@ -186,7 +216,7 @@ describe('наборные операторы по множественному 
     assert.deepEqual(res.items.map((i) => i.id).sort(), [a, b].sort());
   });
 
-  it('any_of ["Москва"] матчит мысль со значением "Москва, Питер"', () => {
+  it('any_of ["Москва"] матчит мысль со значением ["Москва", "Питер"]', () => {
     const { ndb, propId, a } = setup();
     const res = queryThoughts(
       ndb,
@@ -301,8 +331,8 @@ describe('наборные операторы по множественному 
 });
 
 /**
- * Множественное text-свойство `города`: A = "Москва, Питер" с постоянным
- * комментарием, B = "Питер" без комментария, C = "Тверь"; для комбинации
+ * Множественное text-свойство `города`: A = ["Москва", "Питер"] с постоянным
+ * комментарием, B = ["Питер"] без комментария, C = ["Тверь"]; для комбинации
  * спискового оператора с другим условием (`has_comment`).
  */
 function setupForCombination(): { ndb: NetworkDb; propId: string; a: string; b: string; c: string } {
@@ -311,9 +341,9 @@ function setupForCombination(): { ndb: NetworkDb; propId: string; a: string; b: 
   const a = seedThought(ndb, 'A');
   const b = seedThought(ndb, 'B');
   const c = seedThought(ndb, 'C');
-  seedTextValue(ndb, a, propId, 'Москва, Питер');
-  seedTextValue(ndb, b, propId, 'Питер');
-  seedTextValue(ndb, c, propId, 'Тверь');
+  seedTextValue(ndb, a, propId, ['Москва', 'Питер']);
+  seedTextValue(ndb, b, propId, ['Питер']);
+  seedTextValue(ndb, c, propId, ['Тверь']);
   seedPermanentComment(ndb, a);
   return { ndb, propId, a, b, c };
 }

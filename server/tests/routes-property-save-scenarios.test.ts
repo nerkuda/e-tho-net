@@ -453,5 +453,47 @@ describe(
         await closeRestContext(ctx);
       }
     });
+
+    it('множественное text: PUT принимает массив, одиночная строка и очистка (ошибка 328189e2)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const h = authHeaders(ctx);
+        await makeProperty(ctx, h, {
+          name: 'phones-multiple-text',
+          value_type: 'text',
+          config: { multiple: true },
+        });
+        const thought = await call(ctx, h, 'POST', '/thoughts', {
+          title: 'Организация с телефонами',
+        });
+        assert.equal(thought.statusCode, 201, thought.body);
+        const thoughtId = (thought.json().data as { id: string }).id;
+        const path = `/thoughts/${thoughtId}/properties/${encodeURIComponent('phones-multiple-text')}`;
+
+        const put = await call(ctx, h, 'PUT', path, {
+          value: ['+7 111', '+7 222', '+7 111'],
+        });
+        assert.equal(put.statusCode, 200, put.body);
+        assert.deepEqual((put.json().data as { value: unknown }).value, ['+7 111', '+7 222']);
+
+        const list = await call(ctx, h, 'GET', `/thoughts/${thoughtId}/properties`);
+        assert.equal(list.statusCode, 200, list.body);
+        const values = list.json().data as Array<{ property_name: string; value: unknown }>;
+        assert.deepEqual(
+          values.find((v) => v.property_name === 'phones-multiple-text')?.value,
+          ['+7 111', '+7 222'],
+        );
+
+        const single = await call(ctx, h, 'PUT', path, { value: 'один телефон' });
+        assert.equal(single.statusCode, 200, single.body);
+        assert.deepEqual((single.json().data as { value: unknown }).value, ['один телефон']);
+
+        const clearedPut = await call(ctx, h, 'PUT', path, { value: [] });
+        assert.equal(clearedPut.statusCode, 200, clearedPut.body);
+        assert.equal((clearedPut.json().data as { value: unknown }).value, null);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
   },
 );

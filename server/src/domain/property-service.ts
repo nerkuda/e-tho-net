@@ -3034,7 +3034,14 @@ export function updateNetworkProperty(
       }
     }
     if (nextType !== undefined && nextType !== current.value_type) {
-      migratePropertyValues(ndb, id, current.value_type, nextType);
+      migratePropertyValues(
+        ndb,
+        id,
+        current.value_type,
+        nextType,
+        current.config?.multiple === true,
+        finalConfig?.multiple === true,
+      );
     }
     // Правка link_type (0.8.1) — до UPDATE свойства, чтобы новое имя
     // свойства (вычисляемое из link_type.name_forward/reverse) уже было
@@ -4242,9 +4249,17 @@ const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}($|T)/;
 function convertStoredValue(
   value: string | number | boolean | string[],
   to: PropertyValueType,
+  multiple = false,
 ): { column: string; raw: string | number | null } | null {
   if (Array.isArray(value)) {
-    if (to === 'text' || to === 'url') return { column: 'value_text', raw: value.join(', ') };
+    if (to === 'text' || to === 'url') {
+      // Оба вида хранят множественный набор JSON-массивом (0.17.3, ошибка
+      // 328189e2); в скалярную форму — прежняя склейка через запятую.
+      return {
+        column: 'value_text',
+        raw: multiple ? JSON.stringify(value) : value.join(', '),
+      };
+    }
     return null;
   }
   switch (to) {
@@ -4314,6 +4329,8 @@ function migratePropertyValues(
   propertyId: string,
   from: PropertyValueType,
   to: PropertyValueType,
+  fromMultiple = false,
+  toMultiple = false,
 ): void {
   const rows = ndb
     .prepare('SELECT * FROM property_values_v WHERE property_id = ?')
@@ -4322,7 +4339,7 @@ function migratePropertyValues(
   for (const row of rows) {
     // No definition here (only the source value type) — the data-driven array
     // parse inside readValue covers stored multiple values without the flag.
-    const value = readValue(row, from);
+    const value = readValue(row, from, fromMultiple);
     // Конверсия при смене value_type между скалярными категориями; форма
     // `CrossNetworkRefValue[]` (задача 7849008a) здесь не появляется —
     // `readValue` для cross_network_ref возвращает сырой адрес-строку или
@@ -4330,7 +4347,7 @@ function migratePropertyValues(
     const converted =
       value === null
         ? null
-        : convertStoredValue(value as string | number | boolean | string[], to);
+        : convertStoredValue(value as string | number | boolean | string[], to, toMultiple);
     if (converted === null) {
       // S4: физически в основе, надгробием в слое (13-layers.md §5.2).
       deleteRowLayered(ndb, 'property_values', row.id);
@@ -4595,8 +4612,10 @@ interface PropertyValueRow {
  * Map a stored row back into the typed {@link PropertyValue.value} according to
  * the property's `value_type`, reading only the matching column.
  *
- * `url` (multiple form): `value_text` stores a JSON array; the stored shape
- * wins over the `multiple` flag (task 0.6.2).
+ * `text`/`url` (multiple form): `value_text` stores a JSON array; the stored
+ * shape wins over the `multiple` flag (task 0.6.2; for `text` — 0.17.3,
+ * error 328189e2). Scalar `text` (without `config.multiple`) is always read
+ * verbatim.
  */
 function readValue(
   row: PropertyValueRow,
@@ -4604,8 +4623,16 @@ function readValue(
   multiple = false,
 ): PropertyValueValue {
   switch (valueType) {
-    case 'text':
-      return row.value_text;
+    case 'text': {
+      const raw = row.value_text;
+      if (raw === null) return null;
+      if (!multiple) return raw;
+      if (raw.startsWith('[')) {
+        const parsed = parseStoredTextList(raw);
+        if (parsed !== null) return parsed;
+      }
+      return [raw];
+    }
     case 'url': {
       const raw = row.value_text;
       if (raw === null) return null;
@@ -4654,7 +4681,7 @@ function readValue(
 
 /**
  * `true` when the property allows several values of its `value_type`
- * (`url` only; `text` keeps its comma-join form).
+ * (`text`, `url`, `cross_network_ref`, `publication`, legacy `thought_ref`).
  */
 function isMultipleProperty(prop: PropertyLike): boolean {
   if (prop.config?.multiple !== true) return false;
@@ -4662,8 +4689,10 @@ function isMultipleProperty(prop: PropertyLike): boolean {
   // но для value-handling (тесты, унаследованные архивы) — multiple
   // распознаётся и для thought_ref. cross_network_ref (0.8.3, задача
   // 7849008a) — массив кросс-сетевых адресов, publication (0.11.1, задача
-  // f37b468d) — массив id публикаций.
+  // f37b468d) — массив id публикаций. text (0.17.3, ошибка 328189e2) —
+  // тот же набор, что и url: JSON-массив строк.
   return (
+    prop.value_type === 'text' ||
     prop.value_type === 'url' ||
     prop.value_type === 'thought_ref' ||
     prop.value_type === 'cross_network_ref' ||
@@ -4691,6 +4720,23 @@ function parseRefIds(raw: string): string[] {
   } catch {
     return [];
   }
+}
+
+/**
+ * Parse a stored multiple `text` payload (`["a","b"]` JSON) into strings.
+ * Returns `null` when the raw string is not a JSON array of strings — it is
+ * then a legacy scalar value and reads as one element.
+ */
+function parseStoredTextList(raw: string): string[] | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.every((v) => typeof v === 'string')) {
+      return parsed as string[];
+    }
+  } catch {
+    // Не JSON — легаси-скаляр, читается одним значением.
+  }
+  return null;
 }
 
 /**
@@ -6442,14 +6488,33 @@ function validateAndCoerce(
     return { column, raw: null };
   }
   switch (prop.value_type) {
-    case 'text':
+    case 'text': {
+      if (Array.isArray(value)) {
+        if (!isMultipleProperty(prop)) {
+          throw new EtnError(
+            'VALIDATION_ERROR',
+            `property "${prop.name}" does not allow multiple values`,
+            { key: prop.name, expected: 'text', multiple: false },
+          );
+        }
+        const texts = [...new Set(value as string[])];
+        if (texts.length === 0) return { column, raw: null };
+        if (texts.some((text) => typeof text !== 'string')) {
+          throw new EtnError('VALIDATION_ERROR', `property "${prop.name}" expects text strings`, {
+            key: prop.name,
+            expected: 'text',
+          });
+        }
+        return { column, raw: JSON.stringify(texts) };
+      }
       if (typeof value !== 'string') {
         throw new EtnError('VALIDATION_ERROR', `property "${prop.name}" expects text`, {
           key: prop.name,
           expected: 'text',
         });
       }
-      return { column, raw: value };
+      return { column, raw: isMultipleProperty(prop) ? JSON.stringify([value]) : value };
+    }
     case 'url': {
       if (Array.isArray(value)) {
         if (!isMultipleProperty(prop)) {
@@ -7358,8 +7423,8 @@ export function computeThoughtCardWarnings(
 
 /**
  * A stored value counts as "filled" when it is not the absence marker
- * (`null`). Empty strings are legitimate values; an empty multiple `url` array
- * is an empty selection and counts as unset.
+ * (`null`). Empty strings are legitimate values; an empty multiple `text`/`url`
+ * array is an empty selection and counts as unset.
  */
 function hasValue(value: PropertyValueValue | undefined): boolean {
   if (value === undefined || value === null) return false;

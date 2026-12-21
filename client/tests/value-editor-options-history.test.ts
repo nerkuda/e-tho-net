@@ -353,7 +353,7 @@ describe('buildValueEditor — свободный ввод вне списка �
     });
     await flush();
 
-    assert.deepEqual(saved, ['Казань'], 'значение вне списка добавлено чипом');
+    assert.deepEqual(saved, [['Казань']], 'значение вне списка добавлено чипом (массив, 328189e2)');
   });
 });
 

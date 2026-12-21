@@ -302,17 +302,16 @@ export interface PropertyConfig {
   options?: string[];
   /** Allow several values.
    *
-   *   * `value_type = 'text'` with `options` — a comma-separated list of
-   *     predefined values may be picked; the stored shape is a single string,
-   *     not an array.
+   *   * `value_type = 'text'` — an array of strings (0.17.3, bug 328189e2):
+   *     the value is stored as a JSON array in `value_text` (like `url`); an
+   *     empty array clears the value, duplicates collapse, a legacy scalar
+   *     stays one value. `options` remain an input aid.
    *   * `value_type = 'link'` — набор целей не ограничен (сколько рёбер типа
    *     существует, столько и значений); флаг сохранён миграцией 040 из
    *     бывшего `thought_ref`.
    *   * `value_type = 'url'` — an array of URL/file-path strings; the value is
-   *     stored as a JSON array in `value_text` (02-data-model.md §3.4–3.5). A
-   *     JSON-array payload is used (not comma-join as for `text`) because URLs
-   *     may contain commas — a comma-joined text would be ambiguous to parse
-   *     back. (task 0.6.2)
+   *     stored as a JSON array in `value_text` (02-data-model.md §3.4–3.5).
+   *     (task 0.6.2)
    */
   multiple?: boolean;
   /** Arbitrary extra configuration keys. */

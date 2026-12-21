@@ -810,10 +810,13 @@ describe('диалог значений свойств выделения: пр�
 
     assert.equal(server.setCalls.length, 3, 'набранное значение записано всем трём мыслям');
     assert.ok(server.setCalls.every((call) => call.key === 'Телефоны'));
-    assert.ok(
-      server.setCalls.every((call) => call.value === '+7 900 000-00-00'),
-      'в save ушла хранимая форма набора (одно значение — та же строка)',
-    );
+    for (const call of server.setCalls) {
+      assert.deepEqual(
+        call.value,
+        ['+7 900 000-00-00'],
+        'в save ушёл массив значений (0.17.3, ошибка 328189e2)',
+      );
+    }
     assert.equal(backdrops().length, 0, 'полный успех закрывает диалог');
   });
 

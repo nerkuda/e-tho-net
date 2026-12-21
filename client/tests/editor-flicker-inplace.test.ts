@@ -1372,7 +1372,11 @@ describe('e75e66c8: updateValueEditor — все апдейтеры и clear-к�
     const input = findClass(root, 'value-chips-input') as ShimElement;
     assert.ok(input !== null, 'поле добавления построено');
     assert.equal(findAllByClass(root, 'prop-ref-cloud').length, 1, 'один чип');
+    // Легаси-скаляр множественного text — одно значение (0.17.3, ошибка 328189e2):
+    // по запятой не делим, хранимый массив — отдельные чипы.
     assert.equal(updateValueEditor(root, 'one, two'), true, 'апдейтер зарегистрирован');
+    assert.equal(findAllByClass(root, 'prop-ref-cloud').length, 1, 'легаси-строка — один чип');
+    assert.equal(updateValueEditor(root, ['one', 'two']), true, 'массив — апдейтер зарегистрирован');
     const chips = findAllByClass(root, 'prop-ref-cloud');
     assert.equal(chips.length, 2, 'два чипа');
     assert.ok(chips.some((chip) => (chip.textContent ?? '').includes('two')), 'новый чип на месте');

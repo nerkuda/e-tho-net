@@ -685,13 +685,15 @@ describe(
       }
     });
 
-    it('converting value_type to text joins the ids with commas', () => {
+    it('converting value_type to text keeps a multiple set as a JSON array', () => {
       const ndb = createInMemoryNetworkDb();
       try {
         const { def, a, b, owner } = seedMulti(ndb);
         setPropertyValue(ndb, 'thought', owner, 'authors', [a, b], USER);
         updateTypeProperty(ndb, def.id, { value_type: 'text' }, USER);
-        assert.equal(getPropertyValues(ndb, 'thought', owner)[0]!.value, `${a}, ${b}`);
+        // 0.17.3 (ошибка 328189e2): множественное text хранит набор так же,
+        // как multiple — массив; конверсия multiple → text набор сохраняет.
+        assert.deepEqual(getPropertyValues(ndb, 'thought', owner)[0]!.value, [a, b]);
       } finally {
         ndb.close();
       }
@@ -876,6 +878,153 @@ describe(
           tricky,
           'https://plain.test',
         ]);
+      } finally {
+        ndb.close();
+      }
+    });
+  },
+);
+
+describe(
+  'property-service (multiple text) — ошибка 328189e2',
+  nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
+  () => {
+    const USER = 'user-1';
+
+    /** Seed a `multiple` text property and return the definition + owner. */
+    function seedMultiText(ndb: NetworkDb): {
+      def: PropertyDefinition;
+      owner: string;
+    } {
+      const tt = createThoughtType(ndb, { name: 'Organization' }, USER);
+      const def = createTypeProperty(ndb, 'thought_type', tt.id, {
+        key: 'phones',
+        value_type: 'text',
+        config: { multiple: true },
+      }, USER);
+      return { def, owner: seedTypedThought(ndb, tt.id) };
+    }
+
+    /** Raw value_text of a property value row. */
+    function rawText(ndb: NetworkDb, ownerId: string, propertyId: string): string | null {
+      const row = ndb
+        .prepare('SELECT value_text FROM property_values WHERE owner_id = ? AND property_id = ?')
+        .get(ownerId, propertyId) as { value_text: string | null };
+      return row.value_text;
+    }
+
+    it('stores an array of strings as JSON and reads it back as string[]', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const { def, owner } = seedMultiText(ndb);
+        setPropertyValue(ndb, 'thought', owner, 'phones', ['+7 900 000-00-01', '+7 900 000-00-02'], USER);
+        assert.deepEqual(JSON.parse(rawText(ndb, owner, def.property_id)!), [
+          '+7 900 000-00-01',
+          '+7 900 000-00-02',
+        ]);
+        assert.deepEqual(getPropertyValues(ndb, 'thought', owner)[0]!.value, [
+          '+7 900 000-00-01',
+          '+7 900 000-00-02',
+        ]);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('dedupes elements of the array', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const { def, owner } = seedMultiText(ndb);
+        setPropertyValue(ndb, 'thought', owner, 'phones', ['a', 'a', 'b'], USER);
+        assert.deepEqual(JSON.parse(rawText(ndb, owner, def.property_id)!), ['a', 'b']);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('rejects arrays on definitions without config.multiple', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const tt = createThoughtType(ndb, { name: 'SingleText' }, USER);
+        createTypeProperty(ndb, 'thought_type', tt.id, {
+          key: 'note',
+          value_type: 'text',
+        }, USER);
+        const owner = seedTypedThought(ndb, tt.id);
+        assert.throws(
+          () => setPropertyValue(ndb, 'thought', owner, 'note', ['a', 'b'], USER),
+          (e: unknown) => e instanceof EtnError && e.code === 'VALIDATION_ERROR',
+        );
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('rejects non-string elements of the array', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const { owner } = seedMultiText(ndb);
+        assert.throws(
+          () => setPropertyValue(ndb, 'thought', owner, 'phones', ['a', 1 as unknown as string], USER),
+          (e: unknown) => e instanceof EtnError && e.code === 'VALIDATION_ERROR',
+        );
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('normalizes a single string to a one-element array on multiple definitions', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const { def, owner } = seedMultiText(ndb);
+        setPropertyValue(ndb, 'thought', owner, 'phones', 'a, b', USER);
+        assert.deepEqual(JSON.parse(rawText(ndb, owner, def.property_id)!), ['a, b']);
+        assert.deepEqual(getPropertyValues(ndb, 'thought', owner)[0]!.value, ['a, b']);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('treats an empty array as a clear', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const { def, owner } = seedMultiText(ndb);
+        setPropertyValue(ndb, 'thought', owner, 'phones', ['a'], USER);
+        setPropertyValue(ndb, 'thought', owner, 'phones', [], USER);
+        assert.equal(rawText(ndb, owner, def.property_id), null);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('reads a legacy bare string as a one-element array when multiple is on', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const { def, owner } = seedMultiText(ndb);
+        // A pre-fix row: a bare scalar string in value_text.
+        ndb
+          .prepare(
+            `INSERT INTO property_values (id, owner_type, owner_id, property_id, value_text, updated_at)
+             VALUES (?, 'thought', ?, ?, ?, '2024')`,
+          )
+          .run(randomUUID(), owner, def.property_id, 'legacy phone');
+        assert.deepEqual(getPropertyValues(ndb, 'thought', owner)[0]!.value, ['legacy phone']);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('keeps a scalar text value (without config.multiple) as a string, including bracket-prefixed', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const tt = createThoughtType(ndb, { name: 'ScalarText' }, USER);
+        createTypeProperty(ndb, 'thought_type', tt.id, {
+          key: 'note',
+          value_type: 'text',
+        }, USER);
+        const owner = seedTypedThought(ndb, tt.id);
+        setPropertyValue(ndb, 'thought', owner, 'note', '["a"]', USER);
+        assert.equal(getPropertyValues(ndb, 'thought', owner)[0]!.value, '["a"]');
       } finally {
         ndb.close();
       }

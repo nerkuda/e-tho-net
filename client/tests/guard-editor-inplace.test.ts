@@ -2011,6 +2011,8 @@ const UPDATER_CASES: ReadonlyArray<{ id: string; run: () => Promise<void> }> = [
       assert.ok(input !== null, 'чипы текста: поле добавления построено');
       assert.equal(corpusFindAll(root, 'prop-ref-cloud').length, 1, 'чипы текста: один чип');
       assert.equal(updateValueEditor(root, 'one, two'), true, 'чипы текста: апдейтер зарегистрирован');
+      assert.equal(corpusFindAll(root, 'prop-ref-cloud').length, 1, 'чипы текста: легаси-скаляр — один чип');
+      assert.equal(updateValueEditor(root, ['one', 'two']), true, 'чипы текста: массив обновлён');
       assert.equal(corpusFindAll(root, 'prop-ref-cloud').length, 2, 'чипы текста: два чипа');
       assert.ok(corpusFind(root, 'value-chips-input') === input, 'чипы текста: input тот же');
       assert.equal(updateValueEditor(root, null), true, 'чипы текста: очистка');
@@ -2458,7 +2460,7 @@ describe('сторож: обновление редактора на месте 
  * `npm run guard:anchors:check -- client`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '0461ae24dda0f03c';
+const SELF_SOURCE_SKELETON_HASH = '8f3efd8a98b31f52';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },

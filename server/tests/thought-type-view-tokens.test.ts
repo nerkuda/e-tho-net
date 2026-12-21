@@ -778,10 +778,10 @@ describe(
     });
 
     /**
-     * Регресс ошибки 7489e4d9: множественное `text`-значение мысли хранится
-     * comma-joined строкой, и токен `$thought.[Теги]` подставлялся в отбор
-     * этой склеенной строкой одним элементом — условие «в списке» по нему не
-     * матчило. Резолвер обязан отдать СПИСОК элементов (требование 12fccde9).
+     * Регресс ошибки 7489e4d9: множественное `text`-значение мысли — JSON-массив
+     * элементов (с 0.17.3, ошибка 328189e2), и токен `$thought.[Теги]` обязан
+     * подставляться в отбор СПИСКОМ элементов (требование 12fccde9), а не
+     * одной склеенной строкой — иначе условие «в списке» по нему не матчит.
      */
     it('run-time: множественное text-значение подставляется списком элементов', async () => {
       const { ndb, typeId } = setup();
@@ -792,9 +792,9 @@ describe(
         const context = createThought(ndb, { title: 'Контекст', type_id: typeId }, USER);
         const hit = createThought(ndb, { title: 'Совпадение', type_id: typeId }, USER);
         const miss = createThought(ndb, { title: 'Мимо', type_id: typeId }, USER);
-        setPropertyValue(ndb, 'thought', context.id, 'Теги', 'tag-a, tag-b', USER);
-        setPropertyValue(ndb, 'thought', hit.id, 'Теги', 'tag-a', USER);
-        setPropertyValue(ndb, 'thought', miss.id, 'Теги', 'tag-c', USER);
+        setPropertyValue(ndb, 'thought', context.id, 'Теги', ['tag-a', 'tag-b'], USER);
+        setPropertyValue(ndb, 'thought', hit.id, 'Теги', ['tag-a'], USER);
+        setPropertyValue(ndb, 'thought', miss.id, 'Теги', ['tag-c'], USER);
 
         const view = createThoughtTypeView(
           ndb,
@@ -815,7 +815,7 @@ describe(
         assert.deepEqual(
           res.items.map((i) => i.id),
           [hit.id],
-          'элемент tag-a из значения "tag-a, tag-b" матчится поэлементно',
+          'элемент tag-a из значения [tag-a, tag-b] матчится поэлементно',
         );
         assert.ok(!res.items.some((i) => i.id === miss.id));
       } finally {

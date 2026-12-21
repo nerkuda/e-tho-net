@@ -43,6 +43,7 @@ import {
   createTypeProperty,
   createNetworkProperty,
   getLinkPropertyValues,
+  getPropertyValues,
 } from '../src/domain/property-service.js';
 
 interface WriteItemResult {
@@ -2451,6 +2452,92 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
       }
     } finally {
       ndb.close();
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('multiple text: массив сохраняется набором и читается набором (ошибка 328189e2)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      try {
+        createNetworkProperty(
+          ndb,
+          { name: 'телефоны 328189e2', value_type: 'text', config: { multiple: true } },
+          ctx.adminId,
+        );
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const created = await handle.client.callTool({
+            name: 'etn.thoughts.write',
+            arguments: {
+              network_id: ctx.networkId,
+              thoughts: [
+                {
+                  ref: 'org',
+                  thought: { title: 'Организация 328189e2' },
+                  properties: {
+                    'телефоны 328189e2': ['+7 900 000-00-01', '+7 900 000-00-02'],
+                  },
+                },
+              ],
+            },
+          });
+          assert.equal(created.isError, undefined, toolText(created));
+          const id = toolJson<WriteResult>(created).items[0]!.id;
+          assert.deepEqual(getPropertyValues(ndb, 'thought', id)[0]!.value, [
+            '+7 900 000-00-01',
+            '+7 900 000-00-02',
+          ]);
+
+          // Дубликаты схлопываются.
+          const dedup = await handle.client.callTool({
+            name: 'etn.thoughts.write',
+            arguments: {
+              network_id: ctx.networkId,
+              thoughts: [
+                {
+                  thought_id: id,
+                  properties: {
+                    'телефоны 328189e2': ['+7 900 000-00-01', '+7 900 000-00-01'],
+                  },
+                },
+              ],
+            },
+          });
+          assert.equal(dedup.isError, undefined, toolText(dedup));
+          assert.deepEqual(getPropertyValues(ndb, 'thought', id)[0]!.value, ['+7 900 000-00-01']);
+
+          // Одиночная строка нормализуется в массив из одного.
+          const single = await handle.client.callTool({
+            name: 'etn.thoughts.write',
+            arguments: {
+              network_id: ctx.networkId,
+              thoughts: [
+                { thought_id: id, properties: { 'телефоны 328189e2': 'только один' } },
+              ],
+            },
+          });
+          assert.equal(single.isError, undefined, toolText(single));
+          assert.deepEqual(getPropertyValues(ndb, 'thought', id)[0]!.value, ['только один']);
+
+          // Пустой массив очищает значение.
+          const cleared = await handle.client.callTool({
+            name: 'etn.thoughts.write',
+            arguments: {
+              network_id: ctx.networkId,
+              thoughts: [{ thought_id: id, properties: { 'телефоны 328189e2': [] } }],
+            },
+          });
+          assert.equal(cleared.isError, undefined, toolText(cleared));
+          assert.equal(getPropertyValues(ndb, 'thought', id)[0]!.value, null);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        ndb.close();
+      }
+    } finally {
       await closeMcpContext(ctx);
     }
   });

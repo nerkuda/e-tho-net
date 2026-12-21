@@ -475,8 +475,18 @@ function decodePropertyValue(
   multiple: boolean,
 ): PropertyValueValue {
   switch (valueType) {
-    case 'text':
-      return text;
+    case 'text': {
+      // Множественное `text` (0.17.3, ошибка 328189e2): как и в `readValue`
+      // property-service, набор — JSON-массив строк; легаси-скаляр — один
+      // элемент. Скалярное свойство читается verbatim (в т.ч. начинающееся с '[').
+      if (text === null) return null;
+      if (!multiple) return text;
+      if (text.startsWith('[')) {
+        const list = parseStoredTextArray(text);
+        if (list !== null) return list;
+      }
+      return [text];
+    }
     case 'url': {
       // Многозначный url (ошибка e1b5daa0): как и в `readValue` property-service,
       // JSON-массив хранится в `value_text`; одиночное значение — строкой.
@@ -538,6 +548,19 @@ function isPropertyMultiple(configJson: string | null): boolean {
   } catch {
     return false;
   }
+}
+
+/** JSON-массив строк из `value_text` множественного `text`; иначе null (легаси-скаляр). */
+function parseStoredTextArray(raw: string): string[] | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.every((v) => typeof v === 'string')) {
+      return parsed as string[];
+    }
+  } catch {
+    // Не JSON — легаси-скаляр, не массив.
+  }
+  return null;
 }
 
 /** Разобрать JSON-массив строковых id/адресов из `value_text` (как `readValue`). */

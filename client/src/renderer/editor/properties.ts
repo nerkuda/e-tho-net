@@ -104,7 +104,6 @@ import { registryAllowedOppositeTypeIds } from '../lib/link-binding-types.js';
 import {
   buildOutsideReadonlyEdgeChip,
   buildValueEditor,
-  splitMultiValue,
   updateValueEditor,
 } from './value-editor.js';
 
@@ -3650,7 +3649,8 @@ function linkTargetCount(written: unknown | null): number {
  * пользователя 0.8.1: «Работы версии (4)»): свойства-связи множественны по
  * природе (число целей не ограничено) — счётчик берётся из формы
  * `LinkPropertyValues`; `url`/`text` с `config.multiple` считают элементы
- * массива / фрагменты запятой. `null` — свойство одиночное, счётчик не нужен.
+ * массива (0.17.3, ошибка 328189e2 — и text хранится JSON-массивом; легаси
+ * скаляр — одно значение). `null` — свойство одиночное, счётчик не нужен.
  */
 function valueCountOf(
   definition: EffectiveTypeProperty,
@@ -3662,9 +3662,6 @@ function valueCountOf(
   if (definition.config?.multiple === true) {
     const stored = value !== undefined && !isLinkPropertyValues(value) ? value.value : null;
     if (Array.isArray(stored)) return stored.length;
-    if (definition.value_type === 'text' && typeof stored === 'string') {
-      return splitMultiValue(stored).length;
-    }
     return stored === null || stored === undefined ? 0 : 1;
   }
   return null;

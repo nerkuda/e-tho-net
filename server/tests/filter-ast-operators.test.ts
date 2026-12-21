@@ -357,7 +357,7 @@ describe('AST operator vocabulary (aee021c8)', { skip: !nativeAvailable() }, () 
     );
   });
 
-  it('count on multiple scalar property (url JSON array and text comma-joined)', () => {
+  it('count on multiple scalar property (url and text JSON arrays; legacy scalar = 1)', () => {
     const ndb = createInMemoryNetworkDb();
     const urlProp = seedProperty(ndb, 'сайты', 'url', { multiple: true });
     const textProp = seedProperty(ndb, 'города', 'text', { multiple: true });
@@ -369,8 +369,12 @@ describe('AST operator vocabulary (aee021c8)', { skip: !nativeAvailable() }, () 
     assert.deepEqual(runAst(ndb, ast(leaf({ kind: 'property', property_id: urlProp }, 'gt', 1))), ['U1']);
 
     const t1 = seedThought(ndb, 'T1');
-    seedValue(ndb, t1, textProp, 'text', 'Москва, Питер, Тверь');
+    seedValue(ndb, t1, textProp, 'text', '["Москва","Питер","Тверь"]');
     assert.deepEqual(runAst(ndb, ast(leaf({ kind: 'property', property_id: textProp }, 'eq', 3))), ['T1']);
+    // Легаси-скаляр множественного text (старая comma-joined строка) — одно значение.
+    const t0 = seedThought(ndb, 'T0');
+    seedValue(ndb, t0, textProp, 'text', 'Москва, Питер, Тверь');
+    assert.deepEqual(runAst(ndb, ast(leaf({ kind: 'property', property_id: textProp }, 'eq', 1))), ['T0']);
   });
 
   it('scalar comparisons: numbers, dates, strings (lexicographic), «между» inclusive', () => {
