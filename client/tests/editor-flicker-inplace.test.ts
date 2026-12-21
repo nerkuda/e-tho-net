@@ -353,6 +353,10 @@ interface HarnessState {
   /** Вызовы `etn.tasks.patch` и подменённый ответ (90d40f50). */
   taskPatchCalls: any[];
   taskPatchResult: any;
+  /** Строки `etn.tasks.list` для реальной панели задач (90d40f50). */
+  taskItems: any[];
+  /** Вызовы `etn.comments.createMulti` (90d40f50). */
+  commentCreateMultiCalls: Array<{ targets: any[]; input: any }>;
   /** Ключи, снятые `etn.properties.remove` (меню строки «Очистить»/«Удалить»). */
   removeCalls: Array<{ key: string }>;
   /** Ростер для `etn.networks.listMembers` (кэш имён `lib/users.ts`). */
@@ -381,6 +385,8 @@ function freshState(activeTab = TAB, textValue: unknown = 'baseline'): HarnessSt
     linksGetImpl: null,
     taskPatchCalls: [],
     taskPatchResult: null,
+    taskItems: [],
+    commentCreateMultiCalls: [],
     removeCalls: [],
     members: [],
     values: [
@@ -454,6 +460,7 @@ function installEtn(): void {
         return { ...created };
       },
       createMulti: async (_n: string, targets: any[], input: any) => {
+        state.commentCreateMultiCalls.push({ targets, input });
         const created = makeComment({
           id: `cm${state.comments.length + 1}`,
           owner_type: targets[0]?.owner_type ?? 'thought',
@@ -562,7 +569,7 @@ function installEtn(): void {
     },
     system: { openExternal: async () => ({ status: 'ok' }) },
     tasks: {
-      list: async () => ({ items: [], cursor: null, max_revision: 1 }),
+      list: async () => ({ items: state.taskItems, cursor: null, max_revision: 1 }),
       patch: async (_n: string, input: any) => {
         state.taskPatchCalls.push(input);
         return state.taskPatchResult ?? { results: [], revisions: [] };
@@ -3490,17 +3497,303 @@ describe('90d40f50: локальные сохранения вне вкладо�
     assertFreshMeta(p);
   });
 
-  it('chronicle.ts: removeRecord (comments.remove void) шлёт явный сигнал активности по fresh.targets', async () => {
-    const fs = await import('node:fs');
-    const path = await import('node:path');
-    const src = fs.readFileSync(
-      path.resolve(import.meta.dirname, '..', 'src', 'renderer', 'screens', 'chronicle', 'chronicle.ts'),
-      'utf8',
+  it('P1: запись во время полёта GET не теряется — устаревший ответ отброшен, запущен второй GET', async () => {
+    const p = await prepare();
+    state.comments = [multiRecord()];
+    const resolvers: Array<(v: any) => void> = [];
+    state.thoughtsGetImpl = () =>
+      new Promise<any>((resolve) => {
+        resolvers.push(resolve);
+      });
+    const { etn } = await import('../src/renderer/lib/etn.js');
+
+    await etn.comments.update(NET, 'multi1', { body_md: 'a' }, 1);
+    await waitFor(() => state.thoughtsGets.length === 1, 1500, 'GET1 в полёте');
+    // Вторая запись — следующее сохранение: пересекаем границу макрозадачи.
+    await flush(20);
+    await etn.comments.update(NET, 'multi1', { body_md: 'b' }, 2);
+    await flush(20);
+    assert.equal(resolvers.length, 1, 'пока первый GET в полёте, второй не запущен');
+    assert.equal(state.commentUpdateCalls.length, 2, 'обе записи сохранены');
+
+    // Первый GET отдаёт снимок на момент отправки — устаревший (u2, время до T2).
+    const staleMs = NEW_MS - 60_000;
+    resolvers[0]!(
+      makeTargetThought({
+        updated_at: new Date(staleMs).toISOString(),
+        updated_at_ms: staleMs,
+        updated_by: 'u2',
+      }),
     );
-    const start = src.indexOf('async function removeRecord(');
-    assert.ok(start >= 0, 'removeRecord найден в исходнике экрана');
-    const body = src.slice(start, src.indexOf('\n}\n', start));
-    assert.match(body, /signalOwnerActivityChanged\s*\(/, 'явный сигнал активности владельца');
-    assert.match(body, /fresh\.targets/, 'цели берутся из прочитанного комментария');
+    await waitFor(() => resolvers.length === 2, 1500, 'отложенный GET2 после снятия ключа');
+    assert.equal(state.thoughtsGets.length, 2, 'после завершения первого запущен второй GET');
+    const between = readMetadata(p.scrollBox);
+    assert.equal(between.values[2]!.textContent, '(u1)', 'устаревший ответ не применён (автор)');
+    assert.equal(
+      between.values[3]!.textContent,
+      p.formatDateTime(OLD_MS),
+      'устаревший ответ не применён (время)',
+    );
+
+    resolvers[1]!(
+      makeTargetThought({ updated_at: NEW_ISO, updated_at_ms: NEW_MS, updated_by: 'u3' }),
+    );
+    await flush(80);
+    await flush(80);
+    assert.deepEqual(state.thoughtsGets, [TARGET, TARGET], 'GET владельца — по одному на снимок');
+    assertFreshMeta(p, 'u3', NEW_MS);
+  });
+
+  it('chronicle.ts removeRecord: явный сигнал активности владельцев с реальными owner_type/owner_id', async () => {
+    await prepare();
+    state.comments = [
+      makeComment({
+        id: 'rec-del',
+        owner_type: 'thought',
+        owner_id: OTHER,
+        targets: [
+          { owner_type: 'thought', owner_id: TARGET },
+          { owner_type: 'link', owner_id: 'l1' },
+        ],
+      }),
+    ];
+    const { onQueryInvalidated } = await import('../src/renderer/lib/live/query-registry.js');
+    const got: Array<{ ownerType: unknown; ownerId: unknown }> = [];
+    const off = onQueryInvalidated((prefix, _keys, cause) => {
+      if (prefix !== 'owner-activity') return;
+      const signal = cause as { local?: string; data?: Record<string, unknown> } | undefined;
+      if (signal?.local !== 'owner-activity') return;
+      got.push({
+        ownerType: signal.data?.['owner_type'],
+        ownerId: signal.data?.['owner_id'],
+      });
+    });
+    const { removeRecord } = await import(
+      '../src/renderer/screens/chronicle/chronicle.js'
+    );
+    const pending = removeRecord('rec-del');
+    await flush(20);
+    const body = (globalThis as any).document.body as ShimElement;
+    const footer = body.findAll((el) => el.classList.contains('dialog-footer'))[0];
+    assert.ok(footer !== undefined, 'подтверждение удаления открыто');
+    const buttons = footer!.findAll((el) => el.tagName.toLowerCase() === 'button');
+    buttons[buttons.length - 1]!.emit('click');
+    await pending;
+    await flush(20);
+    off();
+
+    assert.equal(state.commentRemoveCalls.length, 1, 'запись удалена');
+    assert.deepEqual(
+      got,
+      [
+        { ownerType: 'thought', ownerId: TARGET },
+        { ownerType: 'link', ownerId: 'l1' },
+      ],
+      'сигналы несут реальные тип и id каждой цели fresh.targets',
+    );
+  });
+
+  it('lib/ui/task-list.ts: галочка в панели задач обновляет метаданные вторичного владельца', async () => {
+    const p = await prepare();
+    state.comments = [multiRecord({ body_md: '- [ ] задача', version: 1 })];
+    state.taskItems = [
+      {
+        comment_id: 'multi1',
+        line_no: 0,
+        text: 'задача',
+        period_from: null,
+        period_to: null,
+        due: '2026-11-20',
+        auto_period: false,
+        done: false,
+        subject_thoughts: [],
+        subject_state: 'active',
+        parent_task: null,
+        subtask: false,
+        revision: 1,
+        parsed_revision: 1,
+        owner_type: 'thought',
+        owner_id: OTHER,
+        kind: 'permanent',
+      },
+    ];
+    state.taskPatchResult = {
+      results: [{ comment_id: 'multi1', line_no: 0, ok: true }],
+      revisions: [multiRecord({ version: 2 })],
+    };
+    const { mountTaskList } = await import('../src/renderer/lib/ui/task-list.js');
+    const host = new ShimElement('div');
+    const handle = mountTaskList(host as unknown as HTMLElement, {
+      source: { kind: 'thought', ownerId: TARGET },
+      view: {
+        headless: true,
+        doneSection: 'collapsed',
+        inactiveRows: 'filter',
+        rowSubjectClouds: false,
+        renderText: (node, item) => {
+          node.textContent = item.text;
+        },
+      },
+    });
+    await flush(30);
+    await flush(30);
+    const check = host.querySelector('.ui-task-row-check') as unknown as ShimElement | null;
+    assert.ok(check !== null, 'панель построила строку задачи');
+    (check as any).checked = true;
+    check!.emit('change', { target: check });
+    await waitFor(() => state.thoughtsGets.length === 1, 1500, 'GET после галочки панели задач');
+    await flush(80);
+    await flush(80);
+    handle.destroy();
+
+    assert.equal(state.taskPatchCalls.length, 1, 'tasks.patch вызван панелью задач');
+    assert.deepEqual(state.thoughtsGets, [TARGET], 'перечитан вторичный владелец TARGET');
+    assertFreshMeta(p);
+  });
+
+  it('editor/date-chip-menu.ts: смена даты в записи обновляет метаданные вторичного владельца', async () => {
+    const p = await prepare();
+    const body = 'см. [[2026-11-02]] и [[2026-11-05]]';
+    state.comments = [multiRecord({ body_md: body, body_html: `<p>${body}</p>`, version: 4 })];
+    const { __testing } = await import('../src/renderer/editor/date-chip-menu.js');
+    await __testing.applyDateChange(
+      {
+        kind: 'view',
+        commentId: 'multi1',
+        offset: body.indexOf('2026-11-02'),
+        ordinal: null,
+        lineNo: null,
+      } as never,
+      '2026-11-02',
+      '2026-11-10',
+    );
+    await waitFor(() => state.thoughtsGets.length === 1, 1500, 'GET после смены даты');
+    await flush(80);
+    await flush(80);
+
+    assert.equal(state.commentUpdateCalls.length, 1, 'comments.update записал дату');
+    assert.deepEqual(state.thoughtsGets, [TARGET], 'перечитан вторичный владелец TARGET');
+    assertFreshMeta(p);
+  });
+
+  it('editor/transclusion.ts: единая запись источника обновляет метаданные вторичного владельца', async () => {
+    const p = await prepare();
+    state.comments = [
+      multiRecord({ kind: 'permanent', body_md: 'Старое', body_html: '<p>Старое</p>', version: 5 }),
+    ];
+    const { commitTransclusionEdit } = await import('../src/renderer/editor/transclusion.js');
+    const result = await commitTransclusionEdit({
+      networkId: NET,
+      saves: [{ key: TARGET, sourceId: TARGET, section: null, text: 'Новое' }],
+      writeEnv: null,
+    });
+    await waitFor(() => state.thoughtsGets.length === 1, 1500, 'GET после записи источника');
+    await flush(80);
+    await flush(80);
+
+    assert.deepEqual(result.savedKeys, [TARGET], 'источник записан');
+    assert.equal(state.commentUpdateCalls.length, 1, 'comments.update записал источник');
+    assert.deepEqual(state.thoughtsGets, [TARGET], 'перечитан вторичный владелец TARGET');
+    assertFreshMeta(p);
+  });
+
+  it('renderer/drafts.ts: отправка черновика комментария обновляет метаданные вторичного владельца', async () => {
+    const p = await prepare();
+    state.comments = [multiRecord({ version: 1 })];
+    const { draftsInternals } = await import('../src/renderer/drafts.js');
+    const outcome = await draftsInternals.sendDraft({
+      id: 'd1',
+      networkId: NET,
+      entityType: 'comment',
+      entityId: 'multi1',
+      field: 'body_md',
+      value: 'Из черновика',
+      baseVersion: 1,
+      status: 'pending',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    });
+    await waitFor(() => state.thoughtsGets.length === 1, 1500, 'GET после черновика');
+    await flush(80);
+    await flush(80);
+
+    assert.equal(outcome, 'sent', 'черновик отправлен');
+    assert.equal(state.commentUpdateCalls.length, 1, 'comments.update вызван отправкой черновика');
+    assert.deepEqual(state.thoughtsGets, [TARGET], 'перечитан вторичный владелец TARGET');
+    assertFreshMeta(p);
+  });
+
+  it('etn.comments.createMulti: многоцелевое создание обновляет метаданные вторичного владельца', async () => {
+    const p = await prepare();
+    state.comments = [];
+    const { etn } = await import('../src/renderer/lib/etn.js');
+    await etn.comments.createMulti(
+      NET,
+      [
+        { owner_type: 'thought', owner_id: OTHER },
+        { owner_type: 'thought', owner_id: TARGET },
+      ],
+      {
+        kind: 'chronological',
+        body_md: 'Новая запись',
+        valid_from: '2026-02-01T00:00:00.000Z',
+        valid_to: '2026-02-01T00:00:00.000Z',
+      },
+    );
+    await waitFor(() => state.thoughtsGets.length === 1, 1500, 'GET после createMulti');
+    await flush(80);
+    await flush(80);
+
+    assert.equal(state.commentCreateMultiCalls.length, 1, 'запись создана многоцелевой');
+    assert.deepEqual(state.thoughtsGets, [TARGET], 'перечитан вторичный владелец TARGET');
+    assertFreshMeta(p);
+  });
+
+  it('etn.properties.set на связи: обновляет метаданные открытой связи на месте', async () => {
+    const link = makeLink('l1', {
+      type_id: 'la',
+      active: true,
+      version: 1,
+      updated_at: new Date(OLD_MS).toISOString(),
+      updated_at_ms: OLD_MS,
+      updated_by: 'u1',
+    });
+    const { scrollBox, editorInternals } = await mountLinkEditorHarness('metadata', link);
+    const { formatDateTime } = await import('../src/renderer/lib/metadata.js');
+    const before = readMetadata(scrollBox);
+    const header0 = scrollBox.querySelector('.editor-fields');
+    const buildsBefore = editorInternals.paneBuildCount('metadata');
+    state.linksGetImpl = async () =>
+      makeLink('l1', {
+        type_id: 'la',
+        active: true,
+        version: 2,
+        updated_at: NEW_ISO,
+        updated_at_ms: NEW_MS,
+        updated_by: 'u2',
+      });
+
+    const { etn } = await import('../src/renderer/lib/etn.js');
+    await etn.properties.set(NET, 'link', 'l1', 'textProp', 'Новое значение');
+    await waitFor(() => state.linksGets.length === 1, 1500, 'GET связи после properties.set');
+    await flush(80);
+    await flush(80);
+
+    assert.deepEqual(state.setCalls, [{ key: 'textProp', value: 'Новое значение' }]);
+    assert.deepEqual(state.linksGets, ['l1'], 'перечитана открытая связь l1');
+    const after = readMetadata(scrollBox);
+    assert.equal(after.values[2]!.textContent, '(u2)', 'автор изменения связи обновлён');
+    assert.equal(
+      after.values[3]!.textContent,
+      formatDateTime(NEW_MS),
+      'время изменения связи обновлено',
+    );
+    assert.equal(after.block, before.block, 'блок метаданных — тот же узел');
+    assert.deepEqual(after.values, before.values, 'строки значений — те же узлы');
+    assert.equal(scrollBox.querySelector('.editor-fields'), header0, 'шапка связи не пересоздана');
+    assert.equal(
+      editorInternals.paneBuildCount('metadata'),
+      buildsBefore,
+      'панель «Метаданные» не пересобиралась',
+    );
   });
 });
