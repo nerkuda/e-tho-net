@@ -700,47 +700,49 @@ describe(
       }
     });
 
-    it('прочие сбои остаются INTERNAL без cause (конфликт уникального индекса)', async () => {
+    it('конфликт имени полки — доменная VALIDATION_ERROR с адресом сущности (не INTERNAL)', async () => {
       const ctx = await buildRestContext();
       try {
         // Схема валидна, но две полки с одинаковым названием нарушают
-        // частичный UNIQUE-индекс `shelves` — это сбой применения, не схема.
+        // частичный UNIQUE-индекс `shelves` — доменный конфликт с адресом
+        // сущности (b84c7351), а не сырой SQLITE_CONSTRAINT и не 500.
         const now = new Date().toISOString();
+        const shelfIds: string[] = [randomUUID(), randomUUID()];
         const manifest = baseManifest();
-        manifest.shelves = [
-          {
-            id: randomUUID(),
-            title: 'Дубликат',
-            position: 0,
-            version: 1,
-            created_at: now,
-            created_by: 'test',
-            updated_at: now,
-            updated_by: 'test',
-          },
-          {
-            id: randomUUID(),
-            title: 'Дубликат',
-            position: 1,
-            version: 1,
-            created_at: now,
-            created_by: 'test',
-            updated_at: now,
-            updated_by: 'test',
-          },
-        ];
+        manifest.shelves = shelfIds.map((id, position) => ({
+          id,
+          title: 'Дубликат',
+          position,
+          version: 1,
+          created_at: now,
+          created_by: 'test',
+          updated_at: now,
+          updated_by: 'test',
+        }));
         const archive = await archiveOf(manifest);
         assert.equal((await preview(ctx, archive)).statusCode, 200);
         const res = await commit(ctx, archive);
-        assert.equal(res.statusCode, 500, res.body.slice(0, 300));
+        assert.equal(res.statusCode, 422, res.body.slice(0, 300));
         const error = (JSON.parse(res.body) as ErrorBody).error;
-        assert.equal(error?.code, 'INTERNAL');
+        assert.equal(error?.code, 'VALIDATION_ERROR');
+        const details = (error?.details ?? {}) as {
+          entity_type?: unknown;
+          entity_id?: unknown;
+          field?: unknown;
+          code?: unknown;
+        };
+        assert.equal(details.entity_type, 'shelf');
+        assert.equal(typeof details.entity_id, 'string');
         assert.ok(
-          typeof error?.message === 'string' &&
-            error.message.includes('Failed to apply the .etnx archive'),
-          String(error?.message),
+          shelfIds.includes(details.entity_id as string),
+          'entity_id — id конфликтующей полки манифеста',
         );
-        assert.equal(error?.details, undefined, 'details.cause не уходит на провод');
+        assert.equal(details.field, 'title');
+        assert.equal(details.code, 'shelf_title_taken');
+        assert.ok(
+          typeof error?.message === 'string' && !error.message.includes('SQLITE'),
+          'сырой SQLITE_CONSTRAINT не уходит на провод',
+        );
       } finally {
         await closeRestContext(ctx);
       }

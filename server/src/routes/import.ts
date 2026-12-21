@@ -41,6 +41,7 @@ import { importFromEtnx, previewFromEtnx } from '../domain/import-service.js';
 import { getThought } from '../domain/thought-service.js';
 import { getLink } from '../domain/link-service.js';
 import { getComment } from '../domain/comment-service.js';
+import { thoughtUpdatedData } from '../realtime/updated-event.js';
 
 /** `/api/v1/networks*` import routes plugin factory. */
 export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
@@ -135,6 +136,12 @@ export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
             events.push({ type: 'link.created', data: { link } });
             activity.push({ kind: 'link', action: 'created', link });
           }
+          for (const id of result.updatedThoughtIds) {
+            const thought = getThought(ndb, id);
+            if (thought === null) continue;
+            events.push({ type: 'thought.updated', data: thoughtUpdatedData(thought, {}) });
+            activity.push({ kind: 'thought', action: 'updated', thought });
+          }
           for (const id of result.updatedCommentIds) {
             const comment = getComment(ndb, id);
             if (comment === null) continue;
@@ -162,12 +169,14 @@ export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
           thoughtIdRemap: _remap,
           createdThoughtIds: _t,
           createdLinkIds: _l,
+          updatedThoughtIds: _u,
           updatedCommentIds: _c,
           ...summary
         } = result;
         void _remap;
         void _t;
         void _l;
+        void _u;
         void _c;
         const responseSummary: ImportSummary = summary;
         return sendSuccess(reply, responseSummary);

@@ -1427,7 +1427,7 @@ describe(
       }
     });
 
-    it('legacy thought_ref: цель видна в основе под надгробием слоя — ребро материализовано', () => {
+    it('legacy thought_ref: цель скрыта надгробием слоя — ребро не материализуется, основа не меняется', () => {
       const ndb = createInMemoryNetworkDb();
       try {
         insertLayerA(ndb);
@@ -1439,9 +1439,9 @@ describe(
         ndb.useLayer(LAYER_A);
 
         // Архив до 0.8.1: значение свойства `thought_ref` материализуется
-        // ребром (фаза 8). Проверка существования цели — чтение того же слоя,
-        // куда пишет импорт (основа): надгробие слоя не должно скрывать
-        // существующую цель и терять ребро.
+        // ребром (фаза 8) в контексте слоя сессии (b84c7351). Цель скрыта
+        // надгробием слоя в `thoughts_v`, поэтому ребро не создаётся ни в слое,
+        // ни в основе — основа из сессии слоя не меняется.
         const now = new Date().toISOString();
         const propId = randomUUID();
         const manifest = {
@@ -1493,15 +1493,15 @@ describe(
           logger,
         );
 
-        const edge = ndb
+        const edges = ndb
           .prepare(
-            `SELECT type_id FROM links -- layers:physical-read
-              WHERE source_id = ? AND target_id = ? AND layer_id = ? AND deleted = 0
-              LIMIT 1`,
+            `SELECT layer_id FROM links -- layers:physical-read
+              WHERE source_id = ? AND target_id = ? AND deleted = 0`,
           )
-          .get(t1.id, t2.id, BASE_LAYER_ID) as { type_id: string } | undefined;
-        assert.ok(edge !== undefined, 'ребро из legacy-значения материализовано в основу');
-        assert.equal(typeof edge.type_id, 'string');
+          .all(t1.id, t2.id) as Array<{ layer_id: string }>;
+        assert.equal(edges.length, 0, 'ребро из legacy-значения не создано: цель скрыта в слое');
+        const baseEdge = edges.find((e) => e.layer_id === BASE_LAYER_ID);
+        assert.equal(baseEdge, undefined, 'основа из сессии слоя не изменилась');
       } finally {
         ndb.close();
       }

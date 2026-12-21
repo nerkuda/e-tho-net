@@ -240,10 +240,28 @@ describe(
         );
 
         assert.equal(result.thoughts_created, 1);
-        assert.equal(result.links_created, 0, 'прикрепление корня (связь) в слое не пишется');
+        assert.equal(result.links_created, 1, 'прикрепление корня пишется связью в слой');
         const createdId = result.thoughtIdRemap.get(manifestId);
         assert.ok(createdId !== undefined);
         assert.notEqual(createdId, manifestId, 'новой мысли импорт выдаёт новый id (политика не меняется)');
+        const rootLinkId = result.createdLinkIds[0];
+        assert.ok(rootLinkId !== undefined, 'id связи прикрепления корня');
+        const rootLink = ndb
+          .prepare('SELECT layer_id, source_id, target_id, deleted FROM links WHERE id = ?')
+          .get(rootLinkId) as
+          | { layer_id: string; source_id: string; target_id: string; deleted: number }
+          | undefined;
+        assert.ok(rootLink !== undefined, 'связь прикрепления лежит в слое A');
+        assert.equal(rootLink.layer_id, LAYER_A);
+        assert.equal(rootLink.source_id, anchor.id);
+        assert.equal(rootLink.target_id, createdId);
+        assert.equal(rootLink.deleted, 0);
+        const baseRootLinkCount = (
+          ndb
+            .prepare('SELECT COUNT(*) AS c FROM links WHERE id = ? AND layer_id = ?')
+            .get(rootLinkId, BASE_LAYER_ID) as { c: number }
+        ).c;
+        assert.equal(baseRootLinkCount, 0, 'в основе связи нет');
 
         // Строки созданы в слое сессии.
         const tRow = physicalThought(ndb, createdId, LAYER_A);
@@ -394,6 +412,11 @@ describe(
         );
 
         assert.equal(result.thoughts_updated, 2, 'обновление по id и по заголовку');
+        assert.deepEqual(
+          [...result.updatedThoughtIds].sort(),
+          [baseT1.id, baseT2.id].sort(),
+          'обновлённые мысли — в updatedThoughtIds',
+        );
         assert.equal(result.thoughts_created, 0);
         assert.equal(result.thoughtIdRemap.get(baseT1.id), baseT1.id);
         assert.equal(
@@ -547,6 +570,7 @@ describe(
         );
 
         assert.equal(result.thoughts_updated, 1, 'восстановление — обновление строки слоя');
+        assert.deepEqual(result.updatedThoughtIds, [thought.id], 'восстановленная мысль — в updatedThoughtIds');
         assert.equal(result.thoughts_created, 0, 'дубль не создан');
         assert.equal(result.thoughtIdRemap.get(thought.id), thought.id);
         assert.equal(result.permanent_comments_updated, 1);
@@ -716,6 +740,10 @@ describe(
         );
 
         assert.equal(result.thoughts_updated, 2);
+        assert.deepEqual(
+          [...result.updatedThoughtIds].sort(),
+          [baseT1.id, baseT2.id].sort(),
+        );
         assert.equal(result.thoughts_created, 0);
         assert.equal(result.thoughtIdRemap.get(manifestIdT3), baseT2.id);
 
