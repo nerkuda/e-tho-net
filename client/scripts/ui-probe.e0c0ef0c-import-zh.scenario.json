@@ -1,6 +1,6 @@
 {
   "name": "e0c0ef0c-import-zh",
-  "description": "GUI-гейт ошибки e0c0ef0c (zh): импорт .etnx в небазовом слое. Стенд сеет слой «E2E Layer» и .etnx-архив (stand.scenarioSeed — фикстура ui-probe.e0c0ef0c-seed.mjs); язык интерфейса переключается на zh в диалоге настроек. Нативный диалог ОС подменён штатным стабом main (stand.stubMain, stand.dialogQueue с путём {{etnxPath}}): шаг fileLog сверяет журнал диалогов {{dialogLog}} ПО ПОРЯДКУ — вид, локализованный заголовок, имя фильтра ETN 导出（.etnx、.zip） и свойства openFile; в сценарии проверяются локализованный тост с именем слоя и отсутствие смешанного текста. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-import-zh.scenario.json (режим стенда объявлен в stand сценария).",
+  "description": "GUI-гейт ошибки e0c0ef0c (zh): импорт .etnx в небазовом слое после снятия временной меры (задача f74a9e57) — импорт в слой проходит. Стенд сеет слой «E2E Layer» и .etnx-архив (stand.scenarioSeed — фикстура ui-probe.e0c0ef0c-seed.mjs); язык интерфейса переключается на zh в диалоге настроек. Нативный диалог ОС подменён штатным стабом main (stand.stubMain, stand.dialogQueue с путём {{etnxPath}}): шаг fileLog сверяет журнал диалогов {{dialogLog}} ПО ПОРЯДКУ — вид, локализованный заголовок, имя фильтра ETN 导出（.etnx、.zip） и свойства openFile. В сценарии проверяются: блокирующий диалог прогресса с целевым слоем «E2E Layer» и файлом (полоса неопределённая, кнопок нет), завершение с «导入完成。» и «没有警告。», закрытие и локализованный результат в статусной строке (zh, без английского текста и кириллицы), отсутствие ошибок и тостов. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-import-zh.scenario.json --delay-seed-ms 2000 --delay-seed-path import/commit (задержка оставляет видимым состояние «正在导入…»; режим стенда объявлен в stand сценария).",
   "stand": {
     "stubMain": true,
     "scenarioSeed": "ui-probe.e0c0ef0c-seed.mjs",
@@ -67,47 +67,84 @@
       "eval": "(() => { const b = document.querySelector('.dialog-footer button.ui-btn--primary'); if (!b) throw new Error('нет кнопки 导入 в диалоге'); b.click(); return true; })()"
     },
     {
-      "name": "import-error-dialog",
-      "timeout": 20000,
-      "waitFor": "document.querySelector('.dialog-backdrop .dialog-title')?.textContent?.trim() === '导入 .etnx' && document.querySelector('.dialog-backdrop .dialog-footer button.ui-btn--primary')?.textContent?.trim() === '关闭'"
+      "name": "progress-dialog-visible",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .dialog-title')?.textContent?.trim() === '导入 .etnx' && document.querySelector('.dialog-backdrop [role=\"status\"]')?.textContent?.trim() === '正在导入…'"
     },
     {
-      "name": "import-error-state",
-      "probe": "document.querySelector('.dialog-backdrop [role=\"status\"]')?.textContent?.trim() ?? null",
-      "expect": "导入失败。"
+      "name": "progress-dialog-texts",
+      "probe": "[...document.querySelectorAll('.dialog-backdrop .dialog-text')].filter((e) => e.getAttribute('role') !== 'status').map((e) => (e.textContent || '').trim())",
+      "expect": [
+        "目标层：E2E Layer。",
+        "文件：e0c0ef0c-export.etnx"
+      ]
     },
     {
-      "name": "import-error-text",
-      "probe": "document.querySelector('.dialog-backdrop .dialog-footer-error')?.textContent?.trim() ?? null",
-      "expect": "无法在层「{{layerTitle}}」中导入。请切换到基础层后重试。"
+      "name": "progress-bar-running",
+      "probe": "(() => { const bar = document.querySelector('.dialog-backdrop .ui-progress'); if (!bar) return null; return { hidden: bar.hidden, indeterminate: bar.classList.contains('ui-progress--indeterminate'), valuenow: bar.getAttribute('aria-valuenow') }; })()",
+      "expect": {
+        "hidden": false,
+        "indeterminate": true,
+        "valuenow": null
+      }
     },
     {
-      "name": "import-error-progress-hidden",
-      "probe": "(() => { const bar = document.querySelector('.dialog-backdrop .ui-progress'); return bar === null ? null : bar.hidden; })()",
-      "expect": true
-    },
-    {
-      "name": "import-error-no-toast-yet",
-      "probe": "document.querySelectorAll('.notice').length",
+      "name": "progress-dialog-no-buttons",
+      "probe": "document.querySelectorAll('.dialog-backdrop .dialog-footer button').length",
       "expect": 0
     },
     {
-      "name": "click-close-import-error",
-      "eval": "(() => { const b = document.querySelector('.dialog-backdrop .dialog-footer button.ui-btn--primary'); if (!b) throw new Error('нет кнопки 关闭 в диалоге ошибки'); b.click(); return true; })()"
+      "name": "import-completed-state",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop [role=\"status\"]')?.textContent?.trim() === '导入完成。' && document.querySelector('.dialog-backdrop .dialog-footer button.ui-btn--primary')?.textContent?.trim() === '关闭'"
     },
     {
-      "name": "import-error-dialog-closed",
+      "name": "import-completed-progress",
+      "probe": "(() => { const bar = document.querySelector('.dialog-backdrop .ui-progress'); if (!bar) return null; return { hidden: bar.hidden, indeterminate: bar.classList.contains('ui-progress--indeterminate'), valuenow: bar.getAttribute('aria-valuenow') }; })()",
+      "expect": {
+        "hidden": false,
+        "indeterminate": false,
+        "valuenow": "100"
+      }
+    },
+    {
+      "name": "import-completed-warnings",
+      "probe": "(() => { const head = document.querySelector('.dialog-backdrop .dialog-subhead'); return { subhead: head?.textContent?.trim() ?? null, items: document.querySelectorAll('.dialog-backdrop .prop-bulk-report-list li').length, errorLine: (document.querySelector('.dialog-backdrop .dialog-footer-error')?.textContent ?? '').trim() }; })()",
+      "expect": {
+        "subhead": "没有警告。",
+        "items": 0,
+        "errorLine": ""
+      }
+    },
+    {
+      "name": "click-close-import-result",
+      "eval": "(() => { const b = document.querySelector('.dialog-backdrop .dialog-footer button.ui-btn--primary'); if (!b) throw new Error('нет кнопки 关闭 в диалоге результата'); b.click(); return true; })()"
+    },
+    {
+      "name": "import-dialog-closed",
       "timeout": 15000,
       "waitFor": "document.querySelector('.dialog-backdrop') === null"
     },
     {
-      "name": "toast-localized",
+      "name": "result-localized",
       "timeout": 20000,
-      "waitFor": "[...document.querySelectorAll('.notice-text')].some((e) => (e.textContent || '').trim() === '导入失败：无法在层「{{layerTitle}}」中导入。请切换到基础层后重试。')"
+      "waitFor": "document.querySelector('.sb-message')?.textContent?.trim().startsWith('导入 e0c0ef0c-export.etnx 已完成；目标层为「E2E Layer」。') === true"
     },
-    { "name": "toast-text", "probe": "[...document.querySelectorAll('.notice-text')].map((e) => (e.textContent || '').trim()).filter((s) => s.startsWith('导入失败：'))", "expect": ["导入失败：无法在层「{{layerTitle}}」中导入。请切换到基础层后重试。"] },
-    { "name": "toast-no-cyrillic", "probe": "/[А-Яа-яЁё]/.test([...document.querySelectorAll('.notice-text')].map((e) => e.textContent || '').join(' '))", "expect": false },
-    { "name": "toast-no-english", "probe": "/(Import|failed|layer|Switch|base)/.test([...document.querySelectorAll('.notice-text')].map((e) => e.textContent || '').join(' '))", "expect": false },
+    {
+      "name": "result-text",
+      "probe": "document.querySelector('.sb-message')?.textContent?.trim() ?? null",
+      "expect": "导入 e0c0ef0c-export.etnx 已完成；目标层为「E2E Layer」。 想法：创建 0，更新 1，复用 0；链接：创建 0；附件：导入 0；时间线记录：新增 0；评论：更新 0；属性值：设置 0。 想法类型：创建 0，复用 1；链接类型：创建 0，复用 1；属性：创建 0，绑定：0；发布：创建 0，更新 0；书架：创建 0，更新 1。 跳过：想法 0，重复链接 0，时间线记录 0，时间线链接目标 0，附件 0，发布顺序项 0。详情见注释文本和警告。"
+    },
+    {
+      "name": "result-surfaces-clean",
+      "probe": "(() => { const nodes = [...document.querySelectorAll('.notice, .dialog-backdrop, .sb-message')]; const joined = nodes.map((e) => e.innerText || e.textContent || '').join(' '); return { cyrillic: /[А-Яа-яЁё]/.test(joined), notices: document.querySelectorAll('.notice').length, english: /(Import\\b|completed|Thoughts|Thought types|created:|updated:|reused|links created|attachments imported|Skipped|See note|Warnings)/.test(joined), failed: /导入失败|Import failed|not available|Import is not/i.test(joined) }; })()",
+      "expect": {
+        "cyrillic": false,
+        "notices": 0,
+        "english": false,
+        "failed": false
+      }
+    },
     {
       "name": "dialog-log",
       "fileLog": {
