@@ -957,7 +957,7 @@ function fillReusedThoughts(
     const existingAttachments = listAttachments(target, 'thought', plan.target_id);
     for (let attachmentIndex = 0; attachmentIndex < plan.attachments.length; attachmentIndex += 1) {
       const a = plan.attachments[attachmentIndex]!;
-      if (existingAttachments.some((e) => sameVisibleAttachment(e, a))) continue;
+      if (existingAttachments.some((e) => sameVisibleAttachment(e, a, fileCopier))) continue;
       // Межсетевое копирование: файл вложения переносится в сеть-получатель
       // (общий планировщик с `copyThoughtsBatch`, ошибка b83a7d89).
       const filePath =
@@ -1148,7 +1148,7 @@ function fillLinkAttachments(
   };
   for (let attachmentIndex = 0; attachmentIndex < attachments.length; attachmentIndex += 1) {
     const a = attachments[attachmentIndex]!;
-    if (existingAttachments.some((e) => sameVisibleAttachment(e, a))) continue;
+    if (existingAttachments.some((e) => sameVisibleAttachment(e, a, fileCopier))) continue;
     const filePath =
       a.kind === 'file' && a.file_path !== null && a.file_path !== undefined && fileCopier !== null
         ? fileCopier.resolveFilePath(a.file_path)
@@ -1187,12 +1187,29 @@ function fillLinkAttachments(
   }
 }
 
-/** Совпадают ли видимые поля вложения снапшота и уже существующего. */
-function sameVisibleAttachment(existing: Attachment, wanted: ThoughtCopyAttachment): boolean {
+/**
+ * Совпадают ли видимые поля вложения снапшота и уже существующего. При
+ * межсетевом копировании путь существующей копии лежит в каталоге вложений
+ * получателя и отличается от исходного (`<stem>-<n><ext>`) — сравнение идёт
+ * через `AttachmentFileCopier.isCopyOf` (ошибка 30a27728).
+ */
+function sameVisibleAttachment(
+  existing: Attachment,
+  wanted: ThoughtCopyAttachment,
+  fileCopier: AttachmentFileCopier | null,
+): boolean {
+  const existingPath = existing.file_path ?? null;
+  const wantedPath = wanted.file_path ?? null;
+  const sameFilePath =
+    existingPath === wantedPath ||
+    (existingPath !== null &&
+      wantedPath !== null &&
+      fileCopier !== null &&
+      fileCopier.isCopyOf(existingPath, wantedPath));
   return (
     existing.kind === wanted.kind &&
     (existing.url ?? null) === (wanted.url ?? null) &&
-    (existing.file_path ?? null) === (wanted.file_path ?? null) &&
+    sameFilePath &&
     (existing.title ?? null) === (wanted.title ?? null) &&
     (existing.description ?? null) === (wanted.description ?? null)
   );

@@ -1614,6 +1614,32 @@ export class AttachmentFileCopier {
   }
 
   /**
+   * Является ли `existingPath` копией файла `sourcePath` в каталоге вложений
+   * целевой сети по схеме имён {@link reserveName} (`<stem>-<n><ext>`, n ≥ 2)?
+   * Нужна идемпотентности `reuse` при повторном межсетевом копировании
+   * (ошибка 30a27728): после первого прогона `file_path` вложения указывает
+   * на копию у получателя, а снапшот источника по-прежнему несёт исходный
+   * путь. Исходный путь обязан быть вне каталога получателя — иначе это не
+   * межсетевая копия, а разные файлы одной сети.
+   */
+  isCopyOf(existingPath: string, sourcePath: string): boolean {
+    const existing = path.resolve(existingPath);
+    if (!samePathOnPlatform(path.dirname(existing), this.targetDir())) return false;
+    const source = path.resolve(sourcePath);
+    if (samePathOnPlatform(path.dirname(source), this.targetDir())) return false;
+    const sourceBase = path.basename(source);
+    const ext = path.extname(sourceBase);
+    const stem = safeNameBase(sourceBase.slice(0, sourceBase.length - ext.length)) || 'file';
+    const safeExt = ext.replace(/[^a-zA-Z0-9.]/g, '');
+    const existingBase = path.basename(existing);
+    const prefix = `${stem}-`;
+    if (!existingBase.startsWith(prefix) || !existingBase.endsWith(safeExt)) return false;
+    const middle = existingBase.slice(prefix.length, existingBase.length - safeExt.length);
+    if (!/^\d+$/.test(middle)) return false;
+    return Number(middle) >= 2;
+  }
+
+  /**
    * Отложенные копии «источник → назначение» БЕЗ исполнения. Нужны там, где
    * планирование пути происходит в воркере, а физическая запись — на главном
    * потоке после коммита (write-пул, задача b9c70dd8): копия файла — эффект
