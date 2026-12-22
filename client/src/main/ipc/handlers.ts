@@ -2505,9 +2505,9 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
           };
         }
         const filename = filePath.split(/[\\/]/).pop() ?? 'archive.etnx';
-        // Серверный `EtnError` (в т.ч. `VALIDATION_ERROR` с
-        // `details.code = import_layer_unsupported`) пробрасывается целым:
-        // рендерер восстанавливает `EtnError` из конверта и локализует `errText`.
+        // Серверный `EtnError` (в т.ч. `VALIDATION_ERROR` с `details.reason`)
+        // пробрасывается целым: рендерер восстанавливает `EtnError` из конверта
+        // и локализует `errText`.
         const { summary, layer } = await rest.importEtnx(
           networkId,
           parentThoughtId,

@@ -422,10 +422,11 @@ export type PickArchiveResult =
 
 /**
  * Результат импорта `.etnx` (`system.importEtnx`). Серверные отказы
- * (`EtnError` с `code`/`details`, например `import_layer_unsupported`)
- * пробрасываются целыми через конверт IPC — рендерер локализует их `errText`
- * (ошибка e0c0ef0c, DoD «б»). `layer` — эхо слоя `meta.layer` из ответа REST
- * commit (контракт D; задача 423a4288), `null` — сервер его не прислал.
+ * (`EtnError` с `code`/`details`, например `VALIDATION_ERROR` с
+ * `details.reason`) пробрасываются целыми через конверт IPC — рендерер
+ * локализует их `errText` (ошибка e0c0ef0c, DoD «б»). `layer` — эхо слоя
+ * `meta.layer` из ответа REST commit (контракт D; задача 423a4288), `null` —
+ * сервер его не прислал.
  */
 export type ImportEtnxResult =
   | {

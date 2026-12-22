@@ -237,7 +237,7 @@ describe('openImportProgressDialog: блокирующий прогресс им
     installShim();
     const handle = openImportProgressDialog({ filename: 'a.etnx', layerTitle: 'Слой X' });
     const backdrop = openBackdrop();
-    const errorText = t('import.layerUnsupported', 'Слой X');
+    const errorText = t('errors.code.VALIDATION_ERROR');
     handle.fail(errorText);
 
     const progress = backdrop.querySelector('.ui-progress')!;

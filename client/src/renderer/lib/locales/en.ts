@@ -3702,8 +3702,6 @@ export const en = {
     'Import merges data with existing thoughts: by id, then by title, synonyms and structural parents; if several matches are found, a new thought is created. Divergences and skipped items are reported as warnings. Once started, the import cannot be cancelled; on error, changes are rolled back.',
   'importExport.title.importEtnx': 'Import from .etnx',
   'importExport.label.importirovat': 'Import',
-  'import.layerUnsupported':
-    'Import is not available in layer “%1”. Switch to the base layer and try again.',
 
   /**
    * Import progress and result (task 423a4288, Q17/Q11 of tech design

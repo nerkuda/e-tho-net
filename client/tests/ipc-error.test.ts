@@ -49,7 +49,7 @@ describe('cleanIpcError', () => {
       new Error(`Error invoking remote method 'etn:invoke': EtnError: diagnostic message`),
       {
         code: 'VALIDATION_ERROR',
-        details: { code: 'import_layer_unsupported', layer_title: 'Layer 1' },
+        details: { reason: 'invalid_zip' },
         requestId: 'req-42',
       },
     );
@@ -60,10 +60,7 @@ describe('cleanIpcError', () => {
     };
     assert.equal(clean.message, 'diagnostic message');
     assert.equal(clean.code, 'VALIDATION_ERROR');
-    assert.deepEqual(clean.details, {
-      code: 'import_layer_unsupported',
-      layer_title: 'Layer 1',
-    });
+    assert.deepEqual(clean.details, { reason: 'invalid_zip' });
     assert.equal(clean.requestId, 'req-42');
   });
 });

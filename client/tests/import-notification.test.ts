@@ -747,14 +747,13 @@ describe('runImportFlow: блокирующий прогресс и уведом
     ]);
   });
 
-  it('исключение импорта: fail с errText (подсказка слоя), затем тост ошибки', async () => {
+  it('исключение импорта: fail с errText, затем тост ошибки', async () => {
     setLang('ru');
-    const layerTitle = 'Слой X';
-    const err = new EtnError('VALIDATION_ERROR', 'Importing into layer is not supported', {
-      code: 'import_layer_unsupported',
-      layer_id: '8f0c7f2e-9a51-4a6d-9c1e-2b3d4e5f6a7b',
-      layer_title: layerTitle,
-    });
+    const err = new EtnError(
+      'VALIDATION_ERROR',
+      'The archive is not a valid .etnx (zip) file or it is corrupted.',
+      { reason: 'invalid_zip' },
+    );
     const harness = makeHarness({
       importEtnx: async () => {
         throw err;
@@ -762,7 +761,7 @@ describe('runImportFlow: блокирующий прогресс и уведом
     });
     const run = runImportFlow('net-1', 'parent-1', harness.deps);
     await tick();
-    assert.deepEqual(harness.progress.fail, [t('import.layerUnsupported', layerTitle)]);
+    assert.deepEqual(harness.progress.fail, [t('errors.code.VALIDATION_ERROR')]);
     assert.equal(harness.calls.notices.length, 0);
     harness.progress.close();
     await run;
@@ -771,7 +770,7 @@ describe('runImportFlow: блокирующий прогресс и уведом
     assert.equal(harness.calls.notices[0]!.kind, 'error');
     assert.equal(
       harness.calls.notices[0]!.text,
-      t('contextMenu.importNotSucceeded', t('import.layerUnsupported', layerTitle)),
+      t('contextMenu.importNotSucceeded', t('errors.code.VALIDATION_ERROR')),
     );
   });
 

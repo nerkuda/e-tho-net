@@ -2323,7 +2323,6 @@ export const zh = {
     '导入会将数据与已有想法合并：先按 id，再按名称、同义词和结构父级；若有多个匹配，则创建新想法。差异与跳过项会显示为警告。启动后无法取消导入；出错时更改会回滚。',
   'importExport.title.importEtnx': '从 .etnx 导入',
   'importExport.label.importirovat': '导入',
-  'import.layerUnsupported': '无法在层「%1」中导入。请切换到基础层后重试。',
   /**
    * 导入进度与结果（任务 423a4288，技术设计 6d4161de-1751-4a9a-992d-4042c55c07e1
    * 的 Q17/Q11）。警告文本按 `ImportSummary.warnings` 的机器 `code` 与
