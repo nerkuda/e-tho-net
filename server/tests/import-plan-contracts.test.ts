@@ -914,4 +914,45 @@ describe('import plan contracts (REST preview/commit)', { skip: !nativeAvailable
       await closeMcpContext(ctx);
     }
   });
+
+  it('вложение нерезолвнутого владельца: plan.attachments.skip равен summary.attachments_skipped (8206ba89)', async () => {
+    const ctx = await buildRestContext();
+    try {
+      const thoughtAttId = randomUUID();
+      const publicationAttId = randomUUID();
+      const manifest = minimalManifest({
+        attachments: [
+          // Владелец-мысль отсутствует в манифесте — thoughtIdRemap его не знает.
+          makeAttachment('thought', randomUUID(), thoughtAttId, 'url', {
+            url: 'https://example.com/orphan-thought-att',
+          }),
+          // Владелец-публикация отсутствует в манифесте — publicationIdRemap его не знает.
+          makeAttachment('publication', randomUUID(), publicationAttId, 'url', {
+            url: 'https://example.com/orphan-publication-att',
+          }),
+        ],
+      });
+      const archive = await zipManifest(manifest);
+
+      const previewRes = await previewRest(ctx, archive);
+      assert.equal(previewRes.status, 200, previewRes.body);
+      const previewData = previewRes.json.data ?? {};
+      const plan = previewData.plan as typeof EMPTY_PLAN;
+      assert.deepEqual(plan.attachments, { create: 0, skip: 2 });
+
+      const commitRes = await commitRest(ctx, archive);
+      assert.equal(commitRes.status, 200, commitRes.body);
+      const summary = commitRes.json.data ?? {};
+      assert.equal(summary.attachments_imported, 0);
+      assert.equal(
+        summary.attachments_skipped,
+        plan.attachments.skip,
+        'нерезолвнутый владелец входит в summary.attachments_skipped (мутация M6)',
+      );
+      assert.equal(summary.attachments_skipped, 2);
+      assert.deepEqual(summary.warnings, previewData.warnings);
+    } finally {
+      await closeRestContext(ctx);
+    }
+  });
 });
