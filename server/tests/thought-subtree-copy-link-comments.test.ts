@@ -197,6 +197,64 @@ describe(
       }
     });
 
+    it('reuse: существующий постоянный комментарий связи не перезаписывается', () => {
+      const { src, rootId, linkId } = makeLinkSource('7b610381-existing-comment-src');
+      const dst = createInMemoryNetworkDb(undefined, '7b610381-existing-comment-dst');
+      try {
+        createComment(
+          src,
+          'link',
+          linkId,
+          { kind: 'permanent', title: 'Архив', body_md: 'Комментарий из архива' },
+          ACTOR,
+        );
+        const dstRoot = createThought(dst, { title: 'Корень связи с комментарием' }, ACTOR);
+        const dstChild = createThought(dst, { title: 'Потомок связи с комментарием' }, ACTOR);
+        const dstLink = createLink(
+          dst,
+          { source_id: dstRoot.id, target_id: dstChild.id },
+          ACTOR,
+        );
+        createComment(
+          dst,
+          'link',
+          dstLink.id,
+          { kind: 'permanent', title: 'Свой', body_md: 'Свой постоянный комментарий связи' },
+          ACTOR,
+        );
+
+        const first = dst.transaction(() =>
+          copySubtree(params(src, dst, rootId, { duplicate_policy: 'reuse' })),
+        );
+        assert.equal(first.thoughts_reused, 2);
+        assert.equal(first.links_created, 0);
+        assert.deepEqual(first.warnings, []);
+        const preserved = permanentOf(dst, 'link', dstLink.id);
+        assert.ok(preserved !== undefined, 'постоянный комментарий приёмника на месте');
+        assert.equal(preserved.title, 'Свой');
+        assert.equal(preserved.body_md, 'Свой постоянный комментарий связи');
+        assert.equal(
+          listComments(dst, 'link', dstLink.id).filter((c) => c.kind === 'permanent').length,
+          1,
+          'второй постоянный комментарий не создан',
+        );
+
+        const second = dst.transaction(() =>
+          copySubtree(params(src, dst, rootId, { duplicate_policy: 'reuse' })),
+        );
+        assert.deepEqual(second.warnings, []);
+        assert.equal(
+          listComments(dst, 'link', dstLink.id).filter((c) => c.kind === 'permanent').length,
+          1,
+          'повтор не создаёт второй постоянный комментарий',
+        );
+        assert.equal(permanentOf(dst, 'link', dstLink.id)?.body_md, 'Свой постоянный комментарий связи');
+      } finally {
+        src.close();
+        dst.close();
+      }
+    });
+
     it('reuse: отсутствующая связь создаётся с постоянным комментарием', () => {
       const { src, rootId, childId, linkId } = makeLinkSource('68897db3-reuse-new-src');
       const dst = createInMemoryNetworkDb(undefined, '68897db3-reuse-new-dst');
