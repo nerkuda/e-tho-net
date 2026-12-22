@@ -16,7 +16,7 @@
  * диалоге прогресса и в уведомлении.
  */
 
-import type { ImportEtnxOptions, LayerEcho } from '@etn/shared';
+import { BASE_LAYER_ID, type ImportEtnxOptions, type LayerEcho } from '@etn/shared';
 
 import type {
   DialogLabels,
@@ -28,7 +28,6 @@ import { etn } from '../lib/etn.js';
 import { t } from '../lib/i18n.js';
 import { archiveDialogLabels, archiveErrorText } from '../lib/main-failure.js';
 import { notice, noticePartial, type NoticeKind } from '../lib/notice.js';
-import { layerMenuTooltip } from '../lib/pure.js';
 import { store } from '../state.js';
 import { showImportEtnxDialog, type ImportDialogResult } from './import-dialog.js';
 import { buildImportNotification } from './import-notification.js';
@@ -69,10 +68,10 @@ export function defaultImportFlowDeps(): ImportFlowDeps {
   };
 }
 
-/** Имя слоя для показа: непустое имя слоя, иначе «Основа». */
+/** Имя слоя для показа: базовый слой — локализованная «Основа», иначе имя. */
 function resolveLayerTitle(layer: LayerEcho | null): string {
-  const raw = layer?.title;
-  return layerMenuTooltip(raw !== undefined && raw.trim() !== '' ? raw : null);
+  if (layer === null || layer.id === BASE_LAYER_ID) return t('layers.menu.base');
+  return layer.title.trim() !== '' ? layer.title : t('layers.menu.base');
 }
 
 /** Имя файла архива из пути (последний сегмент). */
@@ -140,7 +139,13 @@ export async function runImportFlow(
   }
 
   const echoTitle =
-    result.layer !== null && result.layer.title.trim() !== '' ? result.layer.title : null;
+    result.layer === null
+      ? null
+      : result.layer.id === BASE_LAYER_ID
+        ? t('layers.menu.base')
+        : result.layer.title.trim() !== ''
+          ? result.layer.title
+          : null;
   progress.complete(result.summary, echoTitle);
   await progress.closed;
   const notification = buildImportNotification(

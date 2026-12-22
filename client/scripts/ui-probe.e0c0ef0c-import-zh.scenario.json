@@ -67,6 +67,40 @@
       "eval": "(() => { const b = document.querySelector('.dialog-footer button.ui-btn--primary'); if (!b) throw new Error('нет кнопки 导入 в диалоге'); b.click(); return true; })()"
     },
     {
+      "name": "import-error-dialog",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .dialog-title')?.textContent?.trim() === '导入 .etnx' && document.querySelector('.dialog-backdrop .dialog-footer button.ui-btn--primary')?.textContent?.trim() === '关闭'"
+    },
+    {
+      "name": "import-error-state",
+      "probe": "document.querySelector('.dialog-backdrop [role=\"status\"]')?.textContent?.trim() ?? null",
+      "expect": "导入失败。"
+    },
+    {
+      "name": "import-error-text",
+      "probe": "document.querySelector('.dialog-backdrop .dialog-footer-error')?.textContent?.trim() ?? null",
+      "expect": "无法在层「{{layerTitle}}」中导入。请切换到基础层后重试。"
+    },
+    {
+      "name": "import-error-progress-hidden",
+      "probe": "(() => { const bar = document.querySelector('.dialog-backdrop .ui-progress'); return bar === null ? null : bar.hidden; })()",
+      "expect": true
+    },
+    {
+      "name": "import-error-no-toast-yet",
+      "probe": "document.querySelectorAll('.notice').length",
+      "expect": 0
+    },
+    {
+      "name": "click-close-import-error",
+      "eval": "(() => { const b = document.querySelector('.dialog-backdrop .dialog-footer button.ui-btn--primary'); if (!b) throw new Error('нет кнопки 关闭 в диалоге ошибки'); b.click(); return true; })()"
+    },
+    {
+      "name": "import-error-dialog-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
       "name": "toast-localized",
       "timeout": 20000,
       "waitFor": "[...document.querySelectorAll('.notice-text')].some((e) => (e.textContent || '').trim() === '导入失败：无法在层「{{layerTitle}}」中导入。请切换到基础层后重试。')"

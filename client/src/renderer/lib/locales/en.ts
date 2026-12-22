@@ -3722,13 +3722,13 @@ export const en = {
   'import.progress.barLabel': 'Import progress',
   'import.result.head': 'Import %1 completed; target layer — “%2”.',
   'import.result.counters':
-    'Thoughts created: %1, updated: %2, reused: %3; links created: %4; attachments imported: %5; chronology entries added: %6; comments updated: %7.',
+    'Thoughts created: %1, updated: %2, reused: %3; links created: %4; attachments imported: %5; chronology entries added: %6; comments updated: %7; property values set: %8.',
   'import.result.extra':
-    'Thought types created: %1, link types: %2, properties: %3, bindings: %4, publications: %5, shelves: %6.',
+    'Thought types created: %1, reused: %2; link types created: %3, reused: %4; properties created: %5, bindings: %6; publications created: %7, updated: %8; shelves created: %9, updated: %10.',
   'import.result.skipped':
     'Skipped: thoughts %1, duplicate links %2, chronology entries %3, chronology link targets %4, attachments %5, publication order items %6. See note texts and warnings for details.',
-  'import.result.warnings': 'Warnings: %1.',
-  'import.result.moreWarnings': '… and %1 more',
+  'import.result.warnings': 'Warnings: %1',
+  'import.result.moreWarnings': '… and %1 more.',
   'import.warning.propertyValueConflict':
     'Property value was not overwritten: in the network “%1”, in the archive “%2”.',
   'import.warning.activeConflict':

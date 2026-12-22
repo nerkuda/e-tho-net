@@ -22,7 +22,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 
-import { EtnError, type ImportSummary, type ImportWarning } from '@etn/shared';
+import { BASE_LAYER_ID, EtnError, type ImportSummary, type ImportWarning } from '@etn/shared';
 
 import type { ImportEtnxResult } from '../src/main/ipc/contract.js';
 import type { ImportProgressDialogHandle } from '../src/renderer/import-export/import-progress-dialog.js';
@@ -283,12 +283,12 @@ describe('buildImportNotification: уведомление о результат�
       'имя файла и целевой слой',
     );
     assert.ok(
-      notification.text.includes(t('import.result.counters', [3, 2, 1, 4, 8, 6, 5])),
-      'счётчики мыслей, связей, вложений, хронологии и комментариев',
+      notification.text.includes(t('import.result.counters', [3, 2, 1, 4, 8, 6, 5, 7])),
+      'счётчики мыслей, связей, вложений, хронологии, комментариев и значений свойств',
     );
     assert.ok(
-      notification.text.includes(t('import.result.extra', [1, 2, 3, 4, 1, 2])),
-      'типы, свойства, привязки, публикации и полки',
+      notification.text.includes(t('import.result.extra', [1, 11, 2, 12, 3, 4, 1, 13, 2, 14])),
+      'типы (создано/переиспользовано), свойства, привязки, публикации и полки (создано/обновлено)',
     );
     assert.ok(
       notification.text.includes(t('import.result.skipped', [0, 1, 2, 3, 1, 2])),
@@ -310,8 +310,8 @@ describe('buildImportNotification: уведомление о результат�
     assert.deepEqual(notification.warnings, []);
     const expected = [
       t('import.result.head', ['a.etnx', 'Основа']),
-      t('import.result.counters', [3, 2, 1, 4, 8, 6, 5]),
-      t('import.result.extra', [1, 2, 3, 4, 1, 2]),
+      t('import.result.counters', [3, 2, 1, 4, 8, 6, 5, 7]),
+      t('import.result.extra', [1, 11, 2, 12, 3, 4, 1, 13, 2, 14]),
       t('import.result.skipped', [0, 1, 2, 3, 1, 2]),
     ].join(' ');
     assert.equal(notification.text, expected);
@@ -341,6 +341,7 @@ describe('buildImportNotification: уведомление о результат�
       IMPORT_NOTIFICATION_MAX_WARNINGS,
       'в тексте ровно 5 одинаковых предупреждений',
     );
+    assert.equal(notification.text.includes('..'), false, 'нет двойной точки при обрезке');
   });
 
   it('все три локали: уведомление собирается без остатка %N', () => {
@@ -352,6 +353,43 @@ describe('buildImportNotification: уведомление о результат�
       assert.ok(notification.text.includes('a.etnx'), `язык ${lang}: имя файла`);
       assert.ok(notification.text.includes('Layer X'), `язык ${lang}: имя слоя`);
     }
+  });
+
+  it('выводит переиспользованные типы, значения свойств и обновлённые публикации/полки', () => {
+    setLang('ru');
+    const notification = buildImportNotification('a.etnx', summaryFixture(), 'Слой X');
+    // В фикстуре все значения различны: 11 — thought_types_reused,
+    // 12 — link_types_reused, 7 — property_values_set,
+    // 13 — publications_updated, 14 — shelves_updated.
+    for (const value of ['11', '12', '7', '13', '14']) {
+      assert.ok(notification.text.includes(value), `счётчик ${value} есть в уведомлении`);
+    }
+  });
+
+  it('предупреждения не дают двойной точки в конце уведомления (все три локали)', () => {
+    const summary = summaryFixture();
+    for (const lang of ['ru', 'en', 'zh'] as const) {
+      setLang(lang);
+      const notification = buildImportNotification('a.etnx', summary, 'Layer X');
+      assert.equal(
+        notification.text.includes('..') || notification.text.includes('。。'),
+        false,
+        `язык ${lang}: нет двойной точки в конце`,
+      );
+      assert.ok(
+        notification.text.endsWith('.') || notification.text.endsWith('。'),
+        `язык ${lang}: уведомление заканчивается точкой`,
+      );
+    }
+  });
+
+  it('одно предупреждение: раздел «Предупреждения» заканчивается ровно одной точкой', () => {
+    setLang('ru');
+    const summary = summaryFixture({ warnings: [WARNINGS[0]!] });
+    const notification = buildImportNotification('a.etnx', summary, 'Слой X');
+    const warning = importWarningText(WARNINGS[0]!);
+    assert.ok(notification.text.endsWith(warning), 'текст заканчивается предупреждением');
+    assert.equal(notification.text.includes('..'), false, 'двойной точки нет');
   });
 });
 
@@ -535,6 +573,31 @@ describe('runImportFlow: блокирующий прогресс и уведом
     assert.ok(
       harness.calls.partials[0]!.text.includes(t('import.result.head', ['a.etnx', t('layers.menu.base')])),
     );
+  });
+
+  it('базовый слой из стора и эха показывается локализованно (en/zh)', async () => {
+    for (const lang of ['en', 'zh'] as const) {
+      setLang(lang);
+      const harness = makeHarness({
+        currentLayer: () => ({ id: BASE_LAYER_ID, title: 'Основа' }),
+        importEtnx: async () => okResult({ layer: { id: BASE_LAYER_ID, title: 'Основа' } }),
+      });
+      harness.progress.close();
+      await runImportFlow('net-1', 'parent-1', harness.deps);
+      const base = t('layers.menu.base');
+      assert.equal(harness.calls.dialogs[0]!.layerTitle, base, `${lang}: диалог срезов`);
+      assert.equal(harness.calls.progressOpened[0]!.layerTitle, base, `${lang}: диалог прогресса`);
+      assert.equal(harness.progress.complete[0]!.layerTitle, base, `${lang}: эхо в диалоге`);
+      assert.ok(
+        harness.calls.partials[0]!.text.includes(t('import.result.head', ['a.etnx', base])),
+        `${lang}: уведомление с локализованной основой`,
+      );
+      assert.equal(
+        harness.calls.partials[0]!.text.includes('Основа'),
+        false,
+        `${lang}: сырое серверное имя основы не показывается`,
+      );
+    }
   });
 
   it('отмена выбора файла — без диалогов, прогресса и уведомлений', async () => {

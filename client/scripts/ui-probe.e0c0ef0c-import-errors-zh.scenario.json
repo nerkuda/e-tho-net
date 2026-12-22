@@ -39,6 +39,26 @@
       "ru": "Импорт не удался: проверьте введённые данные",
       "en": "Import failed: check the entered data",
       "zh": "导入失败：请检查输入的数据"
+    },
+    "dialogTitle": {
+      "ru": "Импорт .etnx",
+      "en": "Import .etnx",
+      "zh": "导入 .etnx"
+    },
+    "dialogFailed": {
+      "ru": "Импорт не удался.",
+      "en": "Import failed.",
+      "zh": "导入失败。"
+    },
+    "dialogValidation": {
+      "ru": "проверьте введённые данные",
+      "en": "check the entered data",
+      "zh": "请检查输入的数据"
+    },
+    "closeButton": {
+      "ru": "Закрыть",
+      "en": "Close",
+      "zh": "关闭"
     }
   },
   "steps": [
@@ -244,6 +264,36 @@
       "expect": "ok"
     },
     {
+      "name": "garbage-etnx-error-dialog",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .dialog-title')?.textContent?.trim() === '{{text:dialogTitle}}' && document.querySelector('.dialog-backdrop .dialog-footer button.ui-btn--primary')?.textContent?.trim() === '{{text:closeButton}}'"
+    },
+    {
+      "name": "garbage-etnx-error-state",
+      "probe": "document.querySelector('.dialog-backdrop [role=\"status\"]')?.textContent?.trim() ?? null",
+      "expect": "{{text:dialogFailed}}"
+    },
+    {
+      "name": "garbage-etnx-error-text",
+      "probe": "document.querySelector('.dialog-backdrop .dialog-footer-error')?.textContent?.trim() ?? null",
+      "expect": "{{text:dialogValidation}}"
+    },
+    {
+      "name": "garbage-etnx-error-progress-hidden",
+      "probe": "(() => { const bar = document.querySelector('.dialog-backdrop .ui-progress'); return bar === null ? null : bar.hidden; })()",
+      "expect": true
+    },
+    {
+      "name": "garbage-etnx-error-no-toast-yet",
+      "probe": "document.querySelectorAll('.notice').length",
+      "expect": 0
+    },
+    {
+      "name": "garbage-etnx-close-error",
+      "probe": "window.__e0i.clickDialogPrimary()",
+      "expect": "ok"
+    },
+    {
       "name": "garbage-etnx-dialog-closed",
       "timeout": 15000,
       "waitFor": "document.querySelector('.dialog-backdrop') === null"
@@ -304,6 +354,36 @@
     },
     {
       "name": "garbage-zip-confirm",
+      "probe": "window.__e0i.clickDialogPrimary()",
+      "expect": "ok"
+    },
+    {
+      "name": "garbage-zip-error-dialog",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .dialog-title')?.textContent?.trim() === '{{text:dialogTitle}}' && document.querySelector('.dialog-backdrop .dialog-footer button.ui-btn--primary')?.textContent?.trim() === '{{text:closeButton}}'"
+    },
+    {
+      "name": "garbage-zip-error-state",
+      "probe": "document.querySelector('.dialog-backdrop [role=\"status\"]')?.textContent?.trim() ?? null",
+      "expect": "{{text:dialogFailed}}"
+    },
+    {
+      "name": "garbage-zip-error-text",
+      "probe": "document.querySelector('.dialog-backdrop .dialog-footer-error')?.textContent?.trim() ?? null",
+      "expect": "{{text:dialogValidation}}"
+    },
+    {
+      "name": "garbage-zip-error-progress-hidden",
+      "probe": "(() => { const bar = document.querySelector('.dialog-backdrop .ui-progress'); return bar === null ? null : bar.hidden; })()",
+      "expect": true
+    },
+    {
+      "name": "garbage-zip-error-no-toast-yet",
+      "probe": "document.querySelectorAll('.notice').length",
+      "expect": 0
+    },
+    {
+      "name": "garbage-zip-close-error",
       "probe": "window.__e0i.clickDialogPrimary()",
       "expect": "ok"
     },

@@ -2340,13 +2340,13 @@ export const zh = {
   'import.progress.barLabel': '导入进度',
   'import.result.head': '导入 %1 已完成；目标层为「%2」。',
   'import.result.counters':
-    '想法：创建 %1，更新 %2，复用 %3；链接：创建 %4；附件：导入 %5；时间线记录：新增 %6；评论：更新 %7。',
+    '想法：创建 %1，更新 %2，复用 %3；链接：创建 %4；附件：导入 %5；时间线记录：新增 %6；评论：更新 %7；属性值：设置 %8。',
   'import.result.extra':
-    '想法类型：创建 %1，链接类型：%2，属性：%3，绑定：%4，发布：%5，书架：%6。',
+    '想法类型：创建 %1，复用 %2；链接类型：创建 %3，复用 %4；属性：创建 %5，绑定：%6；发布：创建 %7，更新 %8；书架：创建 %9，更新 %10。',
   'import.result.skipped':
     '跳过：想法 %1，重复链接 %2，时间线记录 %3，时间线链接目标 %4，附件 %5，发布顺序项 %6。详情见注释文本和警告。',
-  'import.result.warnings': '警告：%1。',
-  'import.result.moreWarnings': '…另有 %1 条',
+  'import.result.warnings': '警告：%1',
+  'import.result.moreWarnings': '…另有 %1 条。',
   'import.warning.propertyValueConflict': '属性值未覆盖：网络为「%1」，归档为「%2」。',
   'import.warning.activeConflict': '有效性未更改：网络为「%1」，归档为「%2」。',
   'import.warning.markedConflict': '回收站标记未更改：网络为「%1」，归档为「%2」。',
