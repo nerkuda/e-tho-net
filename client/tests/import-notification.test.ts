@@ -360,7 +360,7 @@ describe('buildImportNotification: уведомление о результат�
     assert.equal(notification.problems, many.length);
     assert.equal(notification.warnings.length, many.length);
     const shown = notification.warnings.slice(0, IMPORT_NOTIFICATION_MAX_WARNINGS);
-    const list = `${shown.join('; ')} ${t('import.result.moreWarnings', 3)}`;
+    const list = `${shown.join(' ')} ${t('import.result.moreWarnings', 3)}`;
     assert.ok(notification.text.includes(t('import.result.warnings', list)));
     assert.equal(
       notification.text.includes(t('import.result.moreWarnings', 4)),
@@ -373,6 +373,45 @@ describe('buildImportNotification: уведомление о результат�
       'в тексте ровно 5 одинаковых предупреждений',
     );
     assert.equal(notification.text.includes('..'), false, 'нет двойной точки при обрезке');
+    assert.equal(notification.text.includes('.;'), false, 'нет «.;» при обрезке');
+  });
+
+  it('два и более предупреждений: без «.;» — тексты разделены пробелом (ru/en/zh)', () => {
+    for (const lang of ['ru', 'en', 'zh'] as const) {
+      setLang(lang);
+      const summary = summaryFixture({ warnings: [WARNINGS[0]!, WARNINGS[1]!] });
+      const notification = buildImportNotification('a.etnx', summary, 'Layer X');
+      const [first, second] = notification.warnings as [string, string];
+      assert.ok(first.length > 0 && second.length > 0, `${lang}: оба текста непустые`);
+      assert.equal(
+        notification.text.includes('.;'),
+        false,
+        `${lang}: нет «.;» между предупреждениями`,
+      );
+      assert.equal(
+        notification.text.includes('。;'),
+        false,
+        `${lang}: нет «。;» между предупреждениями`,
+      );
+      assert.ok(
+        notification.text.includes(`${first} ${second}`),
+        `${lang}: тексты разделены пробелом`,
+      );
+      assert.equal(
+        notification.text.includes(`${first}; ${second}`),
+        false,
+        `${lang}: нет «; » после конечной точки`,
+      );
+      assert.ok(
+        notification.text.endsWith('.') || notification.text.endsWith('。'),
+        `${lang}: уведомление заканчивается точкой`,
+      );
+      assert.equal(
+        notification.text.includes('..') || notification.text.includes('。。'),
+        false,
+        `${lang}: нет двойной точки`,
+      );
+    }
   });
 
   it('все три локали: уведомление собирается без остатка %N', () => {

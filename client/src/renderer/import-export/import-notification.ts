@@ -74,8 +74,10 @@ export function buildImportNotification(
   if (warnings.length > 0) {
     const shown = warnings.slice(0, IMPORT_NOTIFICATION_MAX_WARNINGS);
     const hidden = warnings.length - shown.length;
+    // Тексты предупреждений уже оканчиваются точкой/«。» — разделитель
+    // только пробел: `; ` после конечной пунктуации давал «.;» (ошибка f24033f3).
     const list =
-      hidden > 0 ? `${shown.join('; ')} ${t('import.result.moreWarnings', hidden)}` : shown.join('; ');
+      hidden > 0 ? `${shown.join(' ')} ${t('import.result.moreWarnings', hidden)}` : shown.join(' ');
     parts.push(t('import.result.warnings', list));
   }
   return { text: parts.join(' '), problems: summary.warnings.length, warnings };
