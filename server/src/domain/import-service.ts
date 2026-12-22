@@ -4930,7 +4930,10 @@ export function applyManifest(
           summary.warnings.push({
             code: 'link_id_collision',
             entity_type: 'link',
-            entity_id: outcome.id,
+            // Адрес ребра — стабильный манифестный id: случайный UUID нового
+            // ребра в dry-run не совпадает с UUID commit (паритет плана и
+            // факта, 63b9f890).
+            entity_id: l.id,
             details: { manifest_id: l.id },
           });
           logger.warn(
@@ -4973,7 +4976,8 @@ export function applyManifest(
         summary.warnings.push({
           code: 'link_id_collision',
           entity_type: 'link',
-          entity_id: outcome.existingId,
+          // Тот же адрес, что и в ветке создания: ребро манифеста (63b9f890).
+          entity_id: l.id,
           details: { manifest_id: l.id },
         });
       }
@@ -5089,7 +5093,9 @@ export function applyManifest(
           code: 'chronology_link_target_skipped',
           entity_type: 'comment',
           entity_id: c.id,
-          details: { link_id: linkIdRemap.get(c.owner_id) ?? c.owner_id },
+          // Манифестный id владельца-связи: стабилен между dry-run и commit
+          // (фактический UUID нового ребра в dry-run случаен, 63b9f890).
+          details: { link_id: c.owner_id },
         });
         continue;
       }
@@ -5110,10 +5116,7 @@ export function applyManifest(
           entity_type: 'comment',
           entity_id: c.id,
           details: {
-            link_id:
-              firstSkippedLinkId === undefined
-                ? null
-                : (linkIdRemap.get(firstSkippedLinkId) ?? firstSkippedLinkId),
+            link_id: firstSkippedLinkId === undefined ? null : firstSkippedLinkId,
             reason: 'no_thought_target',
           },
         });
@@ -5472,7 +5475,9 @@ export function applyManifest(
             code: 'link_attachment_skipped',
             entity_type: 'attachment',
             entity_id: a.id,
-            details: { link_id: linkIdRemap.get(a.owner_id) ?? a.owner_id },
+            // Манифестный id ребра-владельца: стабилен между dry-run и commit
+            // (фактический UUID нового ребра в dry-run случаен, 63b9f890).
+            details: { link_id: a.owner_id },
           });
           summary.attachments_skipped = (summary.attachments_skipped ?? 0) + 1;
           plan.attachments.skip += 1;
@@ -5491,6 +5496,9 @@ export function applyManifest(
               ? thoughtIdRemap.get(a.owner_id)
               : undefined;
         if (resolvedOwnerId === undefined) {
+          // Единая семантика пропуска: summary.attachments_skipped равен
+          // plan.attachments.skip во всех ветках (63b9f890).
+          summary.attachments_skipped = (summary.attachments_skipped ?? 0) + 1;
           plan.attachments.skip += 1;
           continue;
         }
@@ -5498,6 +5506,7 @@ export function applyManifest(
         if (a.kind === 'file') {
           fileBuf = a.file_path !== null ? attachments.get(a.file_path) : undefined;
           if (fileBuf === undefined) {
+            summary.attachments_skipped = (summary.attachments_skipped ?? 0) + 1;
             plan.attachments.skip += 1;
             summary.warnings.push({
               code: 'attachment_without_binary_skipped',

@@ -947,8 +947,8 @@ describe(
         } finally {
           closeNetworkDb(receiver.netId);
         }
-        const collisionWarning = findWarning(summary, 'link_id_collision', newLinkId);
-        assert.ok(collisionWarning !== undefined, 'предупреждение link_id_collision с адресом нового ребра');
+        const collisionWarning = findWarning(summary, 'link_id_collision', l);
+        assert.ok(collisionWarning !== undefined, 'предупреждение link_id_collision с адресом ребра манифеста');
         assert.deepEqual(collisionWarning.details, { manifest_id: l });
         const linkedComments = await commentsOf(ctx, receiver.netId, 'links', newLinkId);
         assert.equal(linkedComments.length, 1, 'постоянник перепривязан к новому ребру');
@@ -989,7 +989,7 @@ describe(
         const linkedValues = await linkPropertyValues(ctx, receiver.netId, newLinkId);
         assert.equal(linkedValues.length, 1, 'значение свойства привязано к новому ребру');
         assert.ok(linkedValues[0]?.value !== undefined, 'значение свойства сохранено');
-        assert.ok(findWarning(summary, 'link_id_collision', newLinkId) !== undefined);
+        assert.ok(findWarning(summary, 'link_id_collision', l) !== undefined);
       } finally {
         if (netB !== null) closeNetworkDb(netB);
         await closeRestContext(ctx);
@@ -1018,6 +1018,7 @@ describe(
         const check = openNetworkDb(ctx.dataDir, receiver.netId);
         try {
           const newLinkId = linkIdByTitles(check, `${stamp} A`, `${stamp} B`);
+          assert.notEqual(newLinkId, l, 'создано новое ребро с новым UUID');
           assert.equal(
             (check.prepare('SELECT COUNT(*) AS n FROM attachments_v').get() as { n: number }).n,
             0,
@@ -1026,7 +1027,7 @@ describe(
           const skipped = findWarning(summary, 'link_attachment_skipped');
           assert.ok(skipped !== undefined, 'предупреждение link_attachment_skipped');
           assert.equal(skipped.entity_type, 'attachment');
-          assert.deepEqual(skipped.details, { link_id: newLinkId });
+          assert.deepEqual(skipped.details, { link_id: l });
         } finally {
           closeNetworkDb(receiver.netId);
         }
@@ -1070,7 +1071,7 @@ describe(
             .get(publicationId, newLinkId) as { position: number } | undefined;
           assert.ok(remapped !== undefined, 'порядок адресует новое ребро UUID');
           assert.equal(remapped.position, 7);
-          assert.ok(findWarning(summary, 'link_id_collision', newLinkId) !== undefined);
+          assert.ok(findWarning(summary, 'link_id_collision', l) !== undefined);
         } finally {
           closeNetworkDb(receiver.netId);
         }
@@ -1085,7 +1086,7 @@ describe(
       const stamp = `DUP ${randomUUID().slice(0, 6)}`;
       let netB: string | null = null;
       try {
-        const { archive } = await buildCollisionSource(ctx, stamp);
+        const { archive, l } = await buildCollisionSource(ctx, stamp);
         const receiver = await receiverWithDuplicateTriple(ctx, stamp);
         netB = receiver.netId;
 
@@ -1109,7 +1110,7 @@ describe(
         assert.equal(summary.attachments_skipped, 1, 'пропуск вложения связи посчитан');
         const skipped = findWarning(summary, 'link_attachment_skipped');
         assert.ok(skipped !== undefined, 'предупреждение link_attachment_skipped');
-        assert.deepEqual(skipped.details, { link_id: receiver.existingLink });
+        assert.deepEqual(skipped.details, { link_id: l });
       } finally {
         if (netB !== null) closeNetworkDb(netB);
         await closeRestContext(ctx);

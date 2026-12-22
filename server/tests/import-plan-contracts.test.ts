@@ -6,7 +6,11 @@
  *     `meta.layer`; `plan` совпадает с фактом `POST /import/commit`;
  *   * повторный импорт показывает `update`/`reuse`/`skip`/`restore` ветки;
  *   * коллизия заголовка — запись `conflicts` формы
- *     `{ kind: "duplicate_id" | "duplicate_title", id, title, existing_id, reason }`.
+ *     `{ kind: "duplicate_id" | "duplicate_title", id, title, existing_id, reason }`;
+ *   * предупреждения плана и факта совпадают по `code`/`entity_type`/`entity_id`/
+ *     `details` (REST `preview` vs `commit`, MCP `import.dry_run` vs
+ *     `import.subgraph`) и адресуют манифестные id ребра; `plan.attachments.skip`
+ *     равен `ImportSummary.attachments_skipped` (включая пропуск без бинарника).
  *
  * Красная фаза на HEAD `acef26b3`: `plan`, `conflicts`, `warnings` в `preview`
  * отсутствуют (только `manifest_version`/`source_network_name`/`counts`) и
@@ -34,6 +38,8 @@ import { ETNX_VERSION } from '@etn/shared';
 import { renderMarkdown } from '@etn/markdown';
 import archiver from 'archiver';
 
+import { openNetworkDb } from '../src/db/network-db.js';
+import { createLink } from '../src/domain/link-service.js';
 import { createThought } from '../src/domain/thought-service.js';
 import {
   authHeaders,
@@ -42,6 +48,14 @@ import {
   nativeAvailable,
   type RestTestContext,
 } from './rest-helpers.js';
+import {
+  buildMcpContext,
+  callOp,
+  closeMcpContext,
+  connectMcpClient,
+  toolJson,
+  toolText,
+} from './mcp-helpers.js';
 
 type Json = Record<string, unknown>;
 
@@ -285,6 +299,32 @@ function makeShelf(id: string, title: string): EtnxShelf {
     created_by: USER,
     updated_at: NOW,
     updated_by: USER,
+  };
+}
+
+function makeAttachment(
+  ownerType: 'thought' | 'link' | 'publication',
+  ownerId: string,
+  id: string,
+  kind: 'url' | 'file',
+  fields: Partial<EtnxManifest['attachments'][number]> = {},
+): EtnxManifest['attachments'][number] {
+  return {
+    id,
+    owner_type: ownerType,
+    owner_id: ownerId,
+    kind,
+    url: null,
+    file_path: null,
+    file_size: null,
+    mime_type: null,
+    title: null,
+    description: null,
+    icon: null,
+    position: 0,
+    created_at: NOW,
+    created_by: USER,
+    ...fields,
   };
 }
 
@@ -601,6 +641,277 @@ describe('import plan contracts (REST preview/commit)', { skip: !nativeAvailable
       assert.deepEqual(summary.warnings, data.warnings);
     } finally {
       await closeRestContext(ctx);
+    }
+  });
+
+  it('коллизия id ребра: warnings preview и commit адресуют манифестные id и совпадают; счётчики вложений сходятся (63b9f890)', async () => {
+    const ctx = await buildRestContext();
+    try {
+      // Занятое локальное ребро c → a: id манифестного ребра занят другой тройкой.
+      const localC = createThought(
+        ctx.ndb,
+        { title: `Занято C ${randomUUID().slice(0, 6)}` },
+        ctx.adminId,
+      );
+      const localA = createThought(
+        ctx.ndb,
+        { title: `Занято A ${randomUUID().slice(0, 6)}` },
+        ctx.adminId,
+      );
+      const occupied = createLink(
+        ctx.ndb,
+        { source_id: localC.id, target_id: localA.id },
+        ctx.adminId,
+      );
+
+      const thoughtA = randomUUID();
+      const thoughtB = randomUUID();
+      const linkAttId = randomUUID();
+      const missingAttId = randomUUID();
+      const urlAttId = randomUUID();
+      const primaryChronoId = randomUUID();
+      const noThoughtChronoId = randomUUID();
+      const manifest = minimalManifest({
+        thoughts: [
+          makeThought(thoughtA, `Коллизия A ${randomUUID().slice(0, 6)}`),
+          makeThought(thoughtB, `Коллизия B ${randomUUID().slice(0, 6)}`),
+        ],
+        links: [makeLink(occupied.id, thoughtA, thoughtB)],
+        comments: [
+          makeComment('link', occupied.id, primaryChronoId, 'chronological', 'хроно при связи'),
+          {
+            ...makeComment(
+              'thought',
+              randomUUID(),
+              noThoughtChronoId,
+              'chronological',
+              'хроно без мысли',
+            ),
+            targets: [{ owner_type: 'link', owner_id: occupied.id }],
+          },
+        ],
+        attachments: [
+          makeAttachment('link', occupied.id, linkAttId, 'url', {
+            url: 'https://example.com/link-att',
+          }),
+          makeAttachment('thought', thoughtA, missingAttId, 'file', {
+            file_path: 'missing.bin',
+            file_size: 3,
+          }),
+          makeAttachment('thought', thoughtA, urlAttId, 'url', {
+            url: 'https://example.com/thought-att',
+          }),
+        ],
+      });
+      const archive = await zipManifest(manifest);
+      const expectedWarnings = [
+        {
+          code: 'link_id_collision',
+          entity_type: 'link',
+          entity_id: occupied.id,
+          details: { manifest_id: occupied.id },
+        },
+        {
+          code: 'chronology_link_target_skipped',
+          entity_type: 'comment',
+          entity_id: primaryChronoId,
+          details: { link_id: occupied.id },
+        },
+        {
+          code: 'chronology_link_target_skipped',
+          entity_type: 'comment',
+          entity_id: noThoughtChronoId,
+          details: { link_id: occupied.id, reason: 'no_thought_target' },
+        },
+        {
+          code: 'link_attachment_skipped',
+          entity_type: 'attachment',
+          entity_id: linkAttId,
+          details: { link_id: occupied.id },
+        },
+        {
+          code: 'attachment_without_binary_skipped',
+          entity_type: 'attachment',
+          entity_id: missingAttId,
+        },
+      ];
+
+      const previewRes = await previewRest(ctx, archive);
+      assert.equal(previewRes.status, 200, previewRes.body);
+      const previewData = previewRes.json.data ?? {};
+      const plan = previewData.plan as typeof EMPTY_PLAN;
+      assert.deepEqual(
+        previewData.warnings,
+        expectedWarnings,
+        'preview: предупреждения адресуют ребро манифеста, а не случайный UUID dry-run',
+      );
+      assert.deepEqual(plan.attachments, { create: 1, skip: 2 });
+      assert.equal(
+        plan.links.create,
+        2,
+        'коллизия id ребра — новое ребро с новым UUID + привязка корня A к родителю',
+      );
+
+      const commitRes = await commitRest(ctx, archive);
+      assert.equal(commitRes.status, 200, commitRes.body);
+      const summary = commitRes.json.data ?? {};
+      assert.deepEqual(
+        summary.warnings,
+        expectedWarnings,
+        'commit: те же предупреждения и те же манифестные адреса',
+      );
+      assert.deepEqual(summary.warnings, previewData.warnings, 'warnings commit = warnings preview');
+      assert.equal(summary.links_created, plan.links.create);
+      assert.equal(summary.attachments_imported, plan.attachments.create);
+      assert.equal(
+        summary.attachments_skipped,
+        plan.attachments.skip,
+        'attachments_skipped = plan.attachments.skip',
+      );
+      assert.equal(summary.attachments_skipped, 2, 'вложение связи + вложение без бинарника');
+
+      // Повтор: ребро совпадает по тройке (дубль), коллизия id остаётся, а
+      // пропуск уже существующего вложения входит в тот же единый счётчик.
+      const preview2Res = await previewRest(ctx, archive);
+      assert.equal(preview2Res.status, 200, preview2Res.body);
+      const preview2Data = preview2Res.json.data ?? {};
+      const plan2 = preview2Data.plan as typeof EMPTY_PLAN;
+      assert.deepEqual(
+        preview2Data.warnings,
+        expectedWarnings,
+        'повтор: прежние манифестные адреса предупреждений',
+      );
+      assert.deepEqual(plan2.attachments, { create: 0, skip: 3 });
+
+      const commit2Res = await commitRest(ctx, archive);
+      assert.equal(commit2Res.status, 200, commit2Res.body);
+      const summary2 = commit2Res.json.data ?? {};
+      assert.deepEqual(summary2.warnings, expectedWarnings);
+      assert.deepEqual(summary2.warnings, preview2Data.warnings);
+      assert.equal(summary2.attachments_imported, plan2.attachments.create);
+      assert.equal(summary2.attachments_skipped, plan2.attachments.skip);
+      assert.equal(summary2.attachments_skipped, 3);
+      assert.equal(summary2.link_duplicates, 1, 'повтор — дубль тройки, новое ребро не создано');
+    } finally {
+      await closeRestContext(ctx);
+    }
+  });
+
+  it('MCP: коллизия id ребра — warnings dry_run и import.subgraph совпадают, счётчики вложений сходятся (63b9f890)', async () => {
+    const ctx = await buildMcpContext();
+    const handle = await connectMcpClient(ctx, ctx.adminKey);
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const localC = createThought(
+        ndb,
+        { title: `MCP C ${randomUUID().slice(0, 6)}` },
+        ctx.adminId,
+      );
+      const localA = createThought(
+        ndb,
+        { title: `MCP A ${randomUUID().slice(0, 6)}` },
+        ctx.adminId,
+      );
+      const occupied = createLink(
+        ndb,
+        { source_id: localC.id, target_id: localA.id },
+        ctx.adminId,
+      );
+
+      const thoughtA = randomUUID();
+      const thoughtB = randomUUID();
+      const linkAttId = randomUUID();
+      const missingAttId = randomUUID();
+      const manifest = minimalManifest({
+        thoughts: [
+          makeThought(thoughtA, `MCP коллизия A ${randomUUID().slice(0, 6)}`),
+          makeThought(thoughtB, `MCP коллизия B ${randomUUID().slice(0, 6)}`),
+        ],
+        links: [makeLink(occupied.id, thoughtA, thoughtB)],
+        attachments: [
+          makeAttachment('link', occupied.id, linkAttId, 'url', {
+            url: 'https://example.com/mcp-link-att',
+          }),
+          makeAttachment('thought', thoughtA, missingAttId, 'file', {
+            file_path: 'missing.bin',
+            file_size: 3,
+          }),
+        ],
+      });
+      const zip = await zipManifest(manifest);
+      const source = { kind: 'etnx_base64', content_base64: zip.toString('base64') };
+      const expectedWarnings = [
+        {
+          code: 'link_id_collision',
+          entity_type: 'link',
+          entity_id: occupied.id,
+          details: { manifest_id: occupied.id },
+        },
+        {
+          code: 'link_attachment_skipped',
+          entity_type: 'attachment',
+          entity_id: linkAttId,
+          details: { link_id: occupied.id },
+        },
+        {
+          code: 'attachment_without_binary_skipped',
+          entity_type: 'attachment',
+          entity_id: missingAttId,
+        },
+      ];
+
+      const dry = await callOp(handle.client, 'import.dry_run', {
+        network_id: ctx.networkId,
+        source,
+      });
+      assert.equal(dry.isError, undefined, toolText(dry));
+      const dryData = toolJson<{
+        ok: boolean;
+        warnings: unknown[];
+        plan: typeof EMPTY_PLAN;
+      }>(dry);
+      assert.equal(dryData.ok, true);
+      assert.deepEqual(
+        dryData.warnings,
+        expectedWarnings,
+        'dry_run: манифестные адреса предупреждений',
+      );
+      assert.deepEqual(dryData.plan.attachments, { create: 0, skip: 2 });
+
+      const applied = await callOp(
+        handle.client,
+        'import.subgraph',
+        { network_id: ctx.networkId, source },
+        true,
+      );
+      assert.equal(applied.isError, undefined, toolText(applied));
+      const appliedData = toolJson<{
+        imported: {
+          warnings: unknown[];
+          attachments_imported: number;
+          attachments_skipped: number;
+        };
+      }>(applied);
+      assert.deepEqual(
+        appliedData.imported.warnings,
+        expectedWarnings,
+        'import.subgraph: те же предупреждения и адреса',
+      );
+      assert.deepEqual(
+        appliedData.imported.warnings,
+        dryData.warnings,
+        'warnings import.subgraph = warnings dry_run',
+      );
+      assert.equal(appliedData.imported.attachments_imported, dryData.plan.attachments.create);
+      assert.equal(
+        appliedData.imported.attachments_skipped,
+        dryData.plan.attachments.skip,
+        'attachments_skipped = plan.attachments.skip',
+      );
+      assert.equal(appliedData.imported.attachments_skipped, 2);
+    } finally {
+      await handle.close();
+      await closeMcpContext(ctx);
     }
   });
 });

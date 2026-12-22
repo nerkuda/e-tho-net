@@ -1739,7 +1739,7 @@ describe(
       }
     });
 
-    it('Q11/Q8: при коллизии ID ребра details.link_id в chronology_link_target_skipped — фактический UUID', () => {
+    it('Q11/Q8: при коллизии ID ребра warnings адресуют манифестный id, Q11-пометка — фактический UUID', () => {
       const ndb = createInMemoryNetworkDb();
       try {
         const anchor = createThought(ndb, { title: 'Q11 коллизия якорь' }, USER);
@@ -1795,7 +1795,7 @@ describe(
         assert.equal(result.createdLinkIds.length, 1);
         const newLinkId = result.createdLinkIds[0]!;
         assert.notEqual(newLinkId, occupied.id, 'создано новое ребро с новым UUID');
-        const collisionWarning = findWarning(result.warnings, 'link_id_collision', newLinkId);
+        const collisionWarning = findWarning(result.warnings, 'link_id_collision', occupied.id);
         assert.ok(collisionWarning !== undefined);
         assert.deepEqual(collisionWarning?.details, { manifest_id: occupied.id });
 
@@ -1808,8 +1808,8 @@ describe(
         assert.equal(primaryWarning.entity_type, 'comment');
         assert.deepEqual(
           primaryWarning.details,
-          { link_id: newLinkId },
-          'первичный владелец-связь: фактический UUID нового ребра',
+          { link_id: occupied.id },
+          'первичный владелец-связь: манифестный id ребра (стабилен dry-run/commit)',
         );
 
         const noThoughtWarning = findWarning(
@@ -1820,7 +1820,7 @@ describe(
         assert.ok(noThoughtWarning !== undefined);
         assert.equal(noThoughtWarning.entity_type, 'comment');
         assert.deepEqual(noThoughtWarning.details, {
-          link_id: newLinkId,
+          link_id: occupied.id,
           reason: 'no_thought_target',
         });
 
@@ -1847,7 +1847,7 @@ describe(
 
         const attachmentWarning = findWarning(result.warnings, 'link_attachment_skipped', attId);
         assert.ok(attachmentWarning !== undefined);
-        assert.deepEqual(attachmentWarning.details, { link_id: newLinkId });
+        assert.deepEqual(attachmentWarning.details, { link_id: occupied.id });
         assert.equal(result.attachments_imported, 0);
         assert.equal(result.attachments_skipped, 1);
       } finally {

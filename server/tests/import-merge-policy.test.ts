@@ -1081,7 +1081,11 @@ describe(
           'файловое вложение без пути — пропуск с предупреждением',
         );
         assert.equal(second.attachments_imported, 2);
-        assert.equal(second.attachments_skipped, 2);
+        // Единая семантика пропуска (задача 63b9f890): счётчик равен
+        // plan.attachments.skip и включает пропуск без бинарника
+        // (`attachment_without_binary_skipped`), а не только совпавшие вложения:
+        // urlA2 + fileA2 (совпали) + fileMissing + fileMissingNull = 4.
+        assert.equal(second.attachments_skipped, 4);
 
         const rows = ctx.ndb
           .prepare(
