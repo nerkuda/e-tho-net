@@ -15,9 +15,10 @@
  *   * в сессии основы `UPDATE` адресован только основе: строки дочернего слоя
  *     не меняются.
  *
- * Маршрут импорта в слое закрыт временной мерой (assertEtnxImportInBaseLayer),
- * поэтому тест зовёт доменную `applyManifest` напрямую в контексте слоя —
- * образец: layers-s3/s4 и import-comment-permanent-layers.
+ * Проводной маршрут импорта в слое (REST/MCP) покрыт приёмочными тестами
+ * `import-acceptance.test.ts`; этот тест зовёт доменную `applyManifest`
+ * напрямую в контексте слоя — образец: layers-s3/s4 и
+ * import-comment-permanent-layers.
  *
  * Skipped when the `better-sqlite3` native binding is unavailable.
  */

@@ -4269,42 +4269,6 @@ function upsertShelfItem(ndb: NetworkDb, row: EtnxShelfItem): void {
 // ---------------------------------------------------------------------------
 
 /**
- * Временная мера до техпроекта `6d4161de-1751-4a9a-992d-4042c55c07e1`
- * (задача 8d7ba446): импорт `.etnx` в сессии небазового слоя отклоняется
- * доменной ошибкой ДО записи.
- *
- * Писатели `applyManifest` кладут строки в физические таблицы основы, не
- * глядя на слой соединения (ошибка 49450704): в сессии слоя это меняло бы
- * основу, а на надгробиях слоя дало бы дубль мысли, молчаливый пропуск
- * комментария или сырую `SQLITE_CONSTRAINT_UNIQUE`. Пока архитектурной
- * правки нет, весь класс закрыт отказом на входе: REST `preview`/`commit` и
- * MCP-импорт (`dry_run`, `subgraph`) зовут эти же доменные функции.
- *
- * Признак слоя — слой соединения (`ndb.layerId`), а не параметр запроса.
- * Сообщение английское (ADR daab6ac4), но адресовано пользователю: называет
- * текущий слой и подсказывает переключиться на основу; машинные поля —
- * `details.code`/`layer_id`/`layer_title`. Мера снимается вместе с
- * техпроектом.
- */
-export function assertEtnxImportInBaseLayer(ndb: NetworkDb): void {
-  if (isBaseContext(ndb)) return;
-  const layer = ndb
-    .prepare('SELECT title FROM layers WHERE id = ? LIMIT 1')
-    .get(ndb.layerId) as { title: string } | undefined;
-  const layerTitle = layer?.title ?? ndb.layerId;
-  throw new EtnError(
-    'VALIDATION_ERROR',
-    `Importing into the layer "${layerTitle}" is not supported yet. ` +
-      'Switch to the base layer and try again.',
-    {
-      code: 'import_layer_unsupported',
-      layer_id: ndb.layerId,
-      layer_title: layer?.title ?? null,
-    },
-  );
-}
-
-/**
  * Apply a `.etnx` archive to the target network in one transaction.
  */
 export async function importFromEtnx(
@@ -4313,7 +4277,6 @@ export async function importFromEtnx(
   opts: ImportOptions,
   logger: Logger,
 ): Promise<ImportResult> {
-  assertEtnxImportInBaseLayer(ndb);
   try {
     const { manifest, attachments } = await readArchive(zipBuffer, logger);
     return applyManifest(ndb, manifest, attachments, opts, logger);
@@ -4357,7 +4320,6 @@ export function planImportManifest(
   logger: Logger,
   actorUserId = '',
 ): { plan: ImportPlan; conflicts: ImportConflict[]; warnings: ImportWarning[] } {
-  assertEtnxImportInBaseLayer(ndb);
   const parentThoughtId = getHomeThoughtId(ndb) ?? randomUUID();
   const { result, plan } = applyManifest(
     ndb,
@@ -5819,11 +5781,6 @@ export function applyManifest(
  * Open a `.etnx` archive and return its manifest summary without touching the
  * database. Used by `POST /import/preview` to show the user what is about to
  * be imported.
- *
- * Слой соединения проверяется и здесь: временная мера (задача 8d7ba446)
- * отклоняет превью импорта в сессии небазового слоя так же, как `commit`, —
- * иначе интерфейс показывал бы план импорта, который `commit` всё равно
- * отклонит.
  */
 export async function previewFromEtnx(
   ndb: NetworkDb,
@@ -5831,7 +5788,6 @@ export async function previewFromEtnx(
   logger: Logger,
   actorUserId = '',
 ): Promise<ImportPreview> {
-  assertEtnxImportInBaseLayer(ndb);
   const { manifest, attachments } = await readArchive(zipBuffer, logger);
   const planned = planImportManifest(ndb, manifest, attachments, logger, actorUserId);
   return {

@@ -4,9 +4,8 @@
  *
  * Покрытие девяти сценариев версии через провод (REST `app.inject` и MCP
  * Streamable HTTP `/mcp`: initialize → tools/list / etn.guide → tools/call
- * `etn.ops`), а слой-осознанные ветки — доменно до снятия временной меры G
- * (`assertEtnxImportInBaseLayer` ещё отклоняет импорт в небазовом слое на
- * проводе):
+ * `etn.ops`), включая импорт в небазовый слой через провод (REST-сессия
+ * слоя по `Client-Id`; MCP-сессия через `etn.layers.select`):
  *
  *   * `26b2a09b` — агент импортирует .etnx через MCP: dry_run и subgraph;
  *     агентская поверхность через провод (tools/list, etn.guide, формы
@@ -30,11 +29,12 @@
  *     `POST /mcp` 10 МиБ на `etnx_base64`, тот же архив через `etnx_file` и
  *     одинаковый лимит `dry_run`/`subgraph`, замер времени и памяти, повтор
  *     идемпотентен;
- *   * `a9b314b2` / `adbb198b` — слой и основа: доменный импорт в слой пишет
- *     только в слой, основа и HOME не меняются (`home_thought_skipped`),
- *     импорт в основе восстанавливает HOME (признаки HOME физически пишутся
- *     во все слои — `restoreHomeThought`; прочие строки слоя не меняются);
- *     GUI-поток импорта — в `client/tests/import-acceptance.test.ts`.
+ *   * `a9b314b2` / `adbb198b` — слой и основа: импорт в слой через REST и
+ *     MCP пишет только в слой, основа и HOME не меняются
+ *     (`home_thought_skipped`), откат при сбое в слое прежний, импорт в
+ *     основе восстанавливает HOME (признаки HOME физически пишутся во все
+ *     слои — `restoreHomeThought`; прочие строки слоя не меняются); GUI-поток
+ *     импорта — в `client/tests/import-acceptance.test.ts`.
  *
  * Skipped when the `better-sqlite3` native binding is unavailable.
  */
@@ -63,15 +63,14 @@ import { renderMarkdown } from '@etn/markdown';
 import archiver from 'archiver';
 
 import { DEFAULT_MCP_SESSION_IDLE_TTL_MS } from '../src/config.js';
-import { openNetworkDb, type NetworkDb } from '../src/db/network-db.js';
-import { applyManifest } from '../src/domain/import-service.js';
+import type { NetworkDb } from '../src/db/network-db.js';
 import { createLayer } from '../src/domain/layer-service.js';
 import { createLink } from '../src/domain/link-service.js';
 import { createThought, getThought, normalizeTitle, updateThought } from '../src/domain/thought-service.js';
-import { createLogger } from '../src/logger.js';
 import {
   authHeaders,
   buildRestContext,
+  clientHeaders,
   closeRestContext,
   createPlainUser,
   nativeAvailable,
@@ -82,7 +81,6 @@ type Json = Record<string, unknown>;
 
 const USER = 'user-import-acceptance';
 const NOW = '2026-04-05T06:07:08.000Z';
-const log = createLogger('silent');
 const MCP_ENABLED = {
   mcp: { enabled: true, port: null, sessionIdleTtlMs: DEFAULT_MCP_SESSION_IDLE_TTL_MS },
 } as const;
@@ -477,7 +475,14 @@ function assertWarningsShape(warnings: unknown[]): void {
 // Снимки состояния (основа/слой) и журнал событий
 // ---------------------------------------------------------------------------
 
-/** Снимок основы: SHA-256 всех логических таблиц сети (строки layer_id = основа). */
+/**
+ * Снимок основы: SHA-256 всех логических таблиц сети (строки layer_id = основа).
+ *
+ * `task_projection_state` — глобальный не-ветвимый маркер проекции задач: его
+ * `max_revision` = максимум версий комментариев ВСЕХ слоёв и сдвигается
+ * `flushTaskProjection` при любой записи комментария через обёртку записи
+ * (в т.ч. в слое сессии). К содержимому основы он не относится — исключён.
+ */
 function baseSnapshot(ndb: NetworkDb): string {
   const tables = ndb
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
@@ -485,6 +490,7 @@ function baseSnapshot(ndb: NetworkDb): string {
   const hash = createHash('sha256');
   for (const { name } of tables) {
     if (/^fts_.+_(?:config|content|data|docsize|idx)$/.test(name)) continue;
+    if (name === 'task_projection_state') continue;
     const cols = (ndb.pragma(`table_info("${name}")`) as Array<{ name: string }>).map((c) => c.name);
     let rows: unknown[];
     if (cols.includes('layer_id')) {
@@ -586,6 +592,26 @@ function parseEnvelope(body: string): RestResult['json'] {
   } catch {
     return {};
   }
+}
+
+/**
+ * Выбрать слой REST-сессии (13-layers.md §7.1): сессия ключуется по
+ * `(user_id, Client-Id)`; последующие REST-запросы с теми же заголовками
+ * `clientHeaders(clientId)` идут в выбранном слое.
+ */
+async function selectLayerRest(
+  ctx: RestTestContext,
+  layerId: string,
+  clientId: string,
+): Promise<void> {
+  const res = await ctx.app.inject({
+    method: 'POST',
+    url: `/api/v1/networks/${ctx.networkId}/layers/${layerId}/select`,
+    headers: { ...authHeaders(ctx), 'content-type': 'application/json', ...clientHeaders(clientId) },
+    payload: {},
+  });
+  assert.equal(res.statusCode, 200, `select layer ${layerId}: ${res.body.slice(0, 300)}`);
+  assert.equal((res.json().data as Json)['id'], layerId, 'эхо выбранного слоя');
 }
 
 // ---------------------------------------------------------------------------
@@ -1097,19 +1123,27 @@ describe(
         });
         const countsAfterFirst = countSnapshot();
 
-        // Дочерний слой: тень-правка мысли A; импорт в основу её не трогает.
+        // Дочерний слой: тень-правка мысли A через REST в сессии слоя; импорт
+        // в основу её не трогает.
         const layer = createLayer(ctx.ndb, {
           parentId: BASE_LAYER_ID,
           title: `Слой приёмки ${randomUUID().slice(0, 6)}`,
           createdBy: ctx.adminId,
         });
-        const layerNdb = openNetworkDb(ctx.dataDir, ctx.networkId, log, layer.id);
-        updateThought(
-          layerNdb,
-          ids.thoughtA,
-          { title: 'Правка мысли A в дочернем слое' },
-          undefined,
-          ctx.adminId,
+        const layerClient = `client-import-acceptance-c49bb874-${randomUUID().slice(0, 6)}`;
+        await selectLayerRest(ctx, layer.id, layerClient);
+        const layerHeaders = clientHeaders(layerClient);
+        const layerEdit = await ctx.app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${ids.thoughtA}`,
+          headers: { ...authHeaders(ctx), 'content-type': 'application/json', ...layerHeaders },
+          payload: { title: 'Правка мысли A в дочернем слое' },
+        });
+        assert.equal(layerEdit.statusCode, 200, layerEdit.body.slice(0, 300));
+        assert.equal(
+          (layerEdit.json().meta?.['layer'] as Json | undefined)?.['id'],
+          layer.id,
+          'правка мысли в слое сессии: meta.layer = слой',
         );
         const layerSnap = layerSnapshot(ctx.ndb, layer.id);
 
@@ -1154,27 +1188,44 @@ describe(
 
         // Основа не тронула строки дочернего слоя; тень слоя осталась.
         assert.equal(layerSnapshot(ctx.ndb, layer.id), layerSnap, 'импорт в основу не меняет строки дочернего слоя');
-        const layerThought = layerNdb
-          .prepare('SELECT title FROM thoughts_v WHERE id = ?')
-          .get(ids.thoughtA) as { title: string } | undefined;
+        const layerThought = ctx.ndb
+          .prepare('SELECT title FROM thoughts WHERE id = ? AND layer_id = ?')
+          .get(ids.thoughtA, layer.id) as { title: string } | undefined;
         assert.ok(layerThought !== undefined);
         assert.equal(layerThought.title, 'Правка мысли A в дочернем слое', 'тень слоя цела');
 
-        // Повтор в слой после импорта в основу: обновление в слое, основа не меняется.
+        // Повтор в слой после импорта в основу (через провод, REST в сессии
+        // слоя): обновление в слое, основа не меняется.
         const baseBeforeLayerApply = baseSnapshot(ctx.ndb);
-        const inLayer = applyManifest(
-          layerNdb,
-          manifest,
-          new Map(),
-          { actorUserId: ctx.adminId, parentThoughtId: ctx.homeId },
-          log,
+        const previewLayer = await previewRest(ctx, archive, layerHeaders);
+        assert.equal(previewLayer.status, 200, previewLayer.body.slice(0, 300));
+        assert.equal(
+          (previewLayer.json.meta?.['layer'] as Json | undefined)?.['id'],
+          layer.id,
+          'превью в слое сессии: meta.layer = слой',
         );
-        assert.equal(inLayer.thoughts_created, 0, 'повтор в слой не создаёт новых мыслей');
-        assert.equal(inLayer.thoughts_updated, 2, 'мысли обновляются в слое');
+        const planLayer = previewLayer.json.data?.['plan'] as Json;
+        for (const section of ['thoughts', 'links', 'comments', 'attachments', 'publications', 'shelves', 'thought_types', 'link_types', 'properties', 'type_properties']) {
+          assert.equal((planLayer[section] as Json)['create'], 0, `план в слое: ${section}.create = 0`);
+        }
+        assert.equal(baseSnapshot(ctx.ndb), baseBeforeLayerApply, 'превью в слое не меняет основу');
+        const inLayer = await commitRest(ctx, archive, ctx.homeId, {
+          ...layerHeaders,
+          'client-request-id': randomUUID(),
+        });
+        assert.equal(inLayer.status, 200, inLayer.body.slice(0, 300));
+        assert.equal(
+          (inLayer.json.meta?.['layer'] as Json | undefined)?.['id'],
+          layer.id,
+          'commit в слое сессии: meta.layer = слой',
+        );
+        const layerSummary = inLayer.json.data as Json;
+        assert.equal(layerSummary['thoughts_created'], 0, 'повтор в слой не создаёт новых мыслей');
+        assert.equal(layerSummary['thoughts_updated'], 2, 'мысли обновляются в слое');
         assert.equal(baseSnapshot(ctx.ndb), baseBeforeLayerApply, 'импорт в слой не меняет основу');
-        const layerThoughtAfter = layerNdb
-          .prepare('SELECT title FROM thoughts_v WHERE id = ?')
-          .get(ids.thoughtA) as { title: string };
+        const layerThoughtAfter = ctx.ndb
+          .prepare('SELECT title FROM thoughts WHERE id = ? AND layer_id = ?')
+          .get(ids.thoughtA, layer.id) as { title: string };
         assert.equal(layerThoughtAfter.title, thoughtBefore.title, 'слой получил заголовок архива');
         const baseThoughtAfter = getThought(ctx.ndb, ids.thoughtA);
         assert.equal(baseThoughtAfter?.title, thoughtBefore.title, 'основа не изменилась при импорте в слой');
@@ -2008,7 +2059,7 @@ describe(
       }
     });
 
-    it('a9b314b2: слой и основа — импорт в слой пишет только в слой (home_thought_skipped), импорт в основе восстанавливает HOME (признаки HOME — физически во все слои)', async () => {
+    it('a9b314b2: слой и основа — импорт в слой через REST пишет только в слой (home_thought_skipped), откат в слое, импорт в основе восстанавливает HOME (признаки HOME — физически во все слои)', async () => {
       const ctx = await buildRestContext();
       try {
         const layer = createLayer(ctx.ndb, {
@@ -2016,7 +2067,11 @@ describe(
           title: `Слой HOME приёмки ${randomUUID().slice(0, 6)}`,
           createdBy: ctx.adminId,
         });
-        const layerNdb = openNetworkDb(ctx.dataDir, ctx.networkId, log, layer.id);
+        // Сессия слоя — свой `Client-Id`; выбор делаем до снимков основы:
+        // строка `session_layers` входит в снимок основы (не ветвится).
+        const layerClient = `client-import-acceptance-a9b314b2-${randomUUID().slice(0, 6)}`;
+        await selectLayerRest(ctx, layer.id, layerClient);
+        const layerHeaders = clientHeaders(layerClient);
         const homeCandidate = randomUUID();
         const commentId = randomUUID();
         const manifest = minimalManifest({
@@ -2036,35 +2091,60 @@ describe(
         const homeBefore = homeFlags();
         assert.equal(homeBefore.is_root, true);
 
-        // Сессия слоя (доменно, до снятия временной меры G): всё в слой,
-        // основа и HOME приёмника не меняются, home_thought_skipped в warnings.
-        const inLayer = applyManifest(
-          layerNdb,
-          manifest,
-          new Map(),
-          { actorUserId: ctx.adminId, parentThoughtId: ctx.homeId },
-          log,
+        // Превью в сессии слоя через провод: план и предупреждения — в слое,
+        // ничего не записано.
+        const previewLayer = await previewRest(ctx, archive, layerHeaders);
+        assert.equal(previewLayer.status, 200, previewLayer.body.slice(0, 300));
+        assert.equal(
+          (previewLayer.json.meta?.['layer'] as Json | undefined)?.['id'],
+          layer.id,
+          'превью в сессии слоя: meta.layer = слой',
         );
-        assert.equal(inLayer.thoughts_created, 1);
-        assert.deepEqual(inLayer.warnings, [
+        const previewData = previewLayer.json.data as Json;
+        assert.equal(
+          ((previewData['plan'] as Json)['thoughts'] as Json)['create'],
+          1,
+          'план в слое: мысль создаётся',
+        );
+        assert.deepEqual(previewData['warnings'], [
+          { code: 'home_thought_skipped', entity_type: 'thought', entity_id: homeCandidate },
+        ]);
+        assert.equal(baseSnapshot(ctx.ndb), baseBefore, 'превью в слое не меняет основу');
+        assert.equal(layerSnapshot(ctx.ndb, layer.id), layerSnapBefore, 'превью в слое не пишет строк слоя');
+
+        // Импорт в слой через REST commit: всё в слой, основа и HOME приёмника
+        // не меняются, home_thought_skipped в warnings.
+        const inLayer = await commitRest(ctx, archive, ctx.homeId, {
+          ...layerHeaders,
+          'client-request-id': randomUUID(),
+        });
+        assert.equal(inLayer.status, 200, inLayer.body.slice(0, 300));
+        assert.equal(
+          (inLayer.json.meta?.['layer'] as Json | undefined)?.['id'],
+          layer.id,
+          'commit в сессии слоя: meta.layer = слой',
+        );
+        const layerSummary = inLayer.json.data as Json;
+        assert.equal(layerSummary['thoughts_created'], 1);
+        assert.deepEqual(layerSummary['warnings'], [
           { code: 'home_thought_skipped', entity_type: 'thought', entity_id: homeCandidate },
         ]);
         assert.equal(baseSnapshot(ctx.ndb), baseBefore, 'импорт в слой не меняет основу');
         assert.deepEqual(homeFlags(), homeBefore, 'импорт в слой не меняет признаки HOME основы');
         assert.equal(layerSnapshot(ctx.ndb, layer.id) !== layerSnapBefore, true, 'строки слоя созданы');
-        const layerThought = layerNdb
+        const layerThought = ctx.ndb
           .prepare('SELECT layer_id, title FROM thoughts WHERE id = ? AND layer_id = ?')
           .get(homeCandidate, layer.id) as { layer_id: string; title: string } | undefined;
         assert.ok(layerThought !== undefined, 'мысль лежит в слое');
         assert.equal(layerThought.layer_id, layer.id);
-        const layerComment = layerNdb
-          .prepare("SELECT layer_id FROM comments WHERE id = ? AND layer_id = ?")
+        const layerComment = ctx.ndb
+          .prepare('SELECT layer_id FROM comments WHERE id = ? AND layer_id = ?')
           .get(commentId, layer.id) as { layer_id: string } | undefined;
         assert.ok(layerComment !== undefined, 'постоянник лежит в слое');
 
-        // Повтор в слое: дублей нет, основа не меняется. Строка мысли слоя
-        // получает штатный аудит-сдвиг updated_at (ID-совпадение обновляет),
-        // поэтому считаем физические строки слоя, а не хеш.
+        // Повтор в слое через провод: дублей нет, основа не меняется. Строка
+        // мысли слоя получает штатный аудит-сдвиг updated_at (ID-совпадение
+        // обновляет), поэтому считаем физические строки слоя, а не хеш.
         const layerRowCount = (table: string): number =>
           (
             ctx.ndb
@@ -2076,14 +2156,16 @@ describe(
           layerRowCount('comments'),
           layerRowCount('links'),
         ];
-        const againInLayer = applyManifest(
-          layerNdb,
-          manifest,
-          new Map(),
-          { actorUserId: ctx.adminId, parentThoughtId: ctx.homeId },
-          log,
+        const againInLayer = await commitRest(ctx, archive, ctx.homeId, {
+          ...layerHeaders,
+          'client-request-id': randomUUID(),
+        });
+        assert.equal(againInLayer.status, 200, againInLayer.body.slice(0, 300));
+        assert.equal(
+          ((againInLayer.json.data as Json)['thoughts_created']),
+          0,
+          'повтор в слое не создаёт дублей',
         );
-        assert.equal(againInLayer.thoughts_created, 0, 'повтор в слое не создаёт дублей');
         assert.deepEqual(
           [layerRowCount('thoughts'), layerRowCount('comments'), layerRowCount('links')],
           layerCountsAfterFirst,
@@ -2091,10 +2173,60 @@ describe(
         );
         assert.equal(baseSnapshot(ctx.ndb), baseBefore, 'повтор в слое не меняет основу');
 
+        // Сбой в середине транзакции в сессии слоя: откат прежний — ни строк
+        // слоя, ни изменений основы, ни событий/журнала.
+        const failedId = randomUUID();
+        const failedCommentId = randomUUID();
+        const failedArchive = await zipManifest(
+          minimalManifest({
+            thoughts: [makeThought(failedId, 'Сбой слоя приёмки')],
+            comments: [
+              makeComment('thought', failedId, failedCommentId, 'permanent', 'постоянник сбоя'),
+            ],
+          }),
+        );
+        ctx.ndb.exec(
+          `CREATE TRIGGER inject_layer_import_failure
+             BEFORE INSERT ON links
+             WHEN NEW.source_id = '${ctx.homeId}'
+             BEGIN SELECT RAISE(ABORT, 'injected-layer-import-failure'); END`,
+        );
+        try {
+          const layerSnapBeforeFail = layerSnapshot(ctx.ndb, layer.id);
+          const seqBeforeFail = eventSeq(ctx);
+          const actBeforeFail = activityCount(ctx.ndb);
+          const failedCommit = await commitRest(ctx, failedArchive, ctx.homeId, {
+            ...layerHeaders,
+            'client-request-id': randomUUID(),
+          });
+          assert.equal(failedCommit.status, 500, failedCommit.body.slice(0, 400));
+          assert.equal(failedCommit.json.error?.['code'], 'INTERNAL');
+          assert.equal(failedCommit.json.error?.['message'], 'Failed to apply the .etnx archive.');
+          assert.equal(
+            failedCommit.body.includes('injected-layer-import-failure'),
+            false,
+            'внутренний текст только в журнале',
+          );
+          assert.equal(baseSnapshot(ctx.ndb), baseBefore, 'откат в слое: основа не тронута');
+          assert.equal(
+            layerSnapshot(ctx.ndb, layer.id),
+            layerSnapBeforeFail,
+            'откат в слое: строки слоя не тронуты',
+          );
+          assert.equal(eventSeq(ctx), seqBeforeFail, 'откат в слое: событий нет');
+          assert.equal(activityCount(ctx.ndb), actBeforeFail, 'откат в слое: журнал не тронут');
+          const failedRow = ctx.ndb
+            .prepare('SELECT id FROM thoughts WHERE id = ? AND layer_id = ?')
+            .get(failedId, layer.id);
+          assert.equal(failedRow, undefined, 'откат в слое: мысли-сироты нет');
+        } finally {
+          ctx.ndb.exec('DROP TRIGGER inject_layer_import_failure');
+        }
+
         // Импорт того же архива в основе (REST): запись в основу, HOME
-        // восстанавливается (home_thought_skipped нет). Временная мера HOME
-        // пишет признаки физически во все слои (`restoreHomeThought`), поэтому
-        // в слое допустимо единственное изменение — признаки HOME у тени мысли
+        // восстанавливается (home_thought_skipped нет). Признаки HOME пишутся
+        // физически во все слои (`restoreHomeThought`), поэтому в слое
+        // допустимо единственное изменение — признаки HOME у тени мысли
         // архива; прочие строки слоя и их число не меняются.
         const layerRowOf = (table: string, where: string, ...args: unknown[]): unknown =>
           ctx.ndb
@@ -2113,6 +2245,11 @@ describe(
         ];
         const inBase = await commitRest(ctx, archive);
         assert.equal(inBase.status, 200, inBase.body.slice(0, 300));
+        assert.equal(
+          (inBase.json.meta?.['layer'] as Json | undefined)?.['id'],
+          BASE_LAYER_ID,
+          'commit без сессии слоя: meta.layer = основа',
+        );
         const baseWarnings = (inBase.json.data as Json)['warnings'] as Json[];
         assert.equal(
           baseWarnings.some((w) => w['code'] === 'home_thought_skipped'),
@@ -2153,6 +2290,112 @@ describe(
           layerCountsBeforeBaseRestore,
           'число строк слоя не изменилось',
         );
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('a9b314b2 / f74a9e57: MCP-сессия небазового слоя — etn.layers.select, dry_run и import.subgraph пишут в слой, основа не меняется', async () => {
+      const ctx = await buildRestContext({ config: MCP_ENABLED });
+      try {
+        const layer = createLayer(ctx.ndb, {
+          parentId: BASE_LAYER_ID,
+          title: `Слой MCP приёмки ${randomUUID().slice(0, 6)}`,
+          createdBy: ctx.adminId,
+        });
+        const wire = await mcpInit(ctx);
+        const thoughtId = randomUUID();
+        const commentId = randomUUID();
+        const manifest = minimalManifest({
+          thoughts: [makeThought(thoughtId, 'Мысль MCP в слое')],
+          comments: [
+            makeComment('thought', thoughtId, commentId, 'permanent', 'постоянник MCP в слое'),
+          ],
+        });
+        const archive = await zipManifest(manifest);
+        const source = { kind: 'etnx_base64', content_base64: archive.toString('base64') };
+
+        // Выбор слоя ключа MCP (сессия `mcp:<keyId>`) — постоянным инструментом.
+        const selected = parseToolJson(
+          await mcpCallTool(ctx, wire, ctx.adminKey, 'etn.layers.select', {
+            network_id: ctx.networkId,
+            layer_id: layer.id,
+          }),
+        );
+        assert.equal(selected['id'], layer.id, 'etn.layers.select: выбран слой');
+
+        const baseBefore = baseSnapshot(ctx.ndb);
+        const layerSnapBefore = layerSnapshot(ctx.ndb, layer.id);
+
+        // dry_run в сессии слоя: план строится в слое, ничего не записано.
+        const dry = parseToolJson(
+          await opsAction(ctx, wire, ctx.adminKey, 'import.dry_run', {
+            network_id: ctx.networkId,
+            source,
+          }),
+        );
+        assert.equal(
+          ((dry['plan'] as Json)['thoughts'] as Json)['create'],
+          1,
+          'dry_run в слое: мысль создаётся',
+        );
+        assert.equal(baseSnapshot(ctx.ndb), baseBefore, 'dry_run в слое не меняет основу');
+        assert.equal(
+          layerSnapshot(ctx.ndb, layer.id),
+          layerSnapBefore,
+          'dry_run в слое не пишет строк слоя',
+        );
+
+        // import.subgraph в сессии слоя: запись только в слой, эхо слоя.
+        const applied = parseToolJson(
+          await opsAction(
+            ctx,
+            wire,
+            ctx.adminKey,
+            'import.subgraph',
+            { network_id: ctx.networkId, source },
+            true,
+          ),
+        );
+        assert.equal((applied['layer'] as Json)['id'], layer.id, 'эхо слоя MCP = выбранный слой');
+        const imported = applied['imported'] as Json;
+        assert.equal(imported['thoughts_created'], 1, 'мысль создана в слое');
+        assert.equal(imported['links_created'], 1, 'корневая привязка создана в слое');
+        assert.deepEqual(imported['warnings'], [], 'предупреждений нет');
+        assert.equal(baseSnapshot(ctx.ndb), baseBefore, 'импорт в слой через MCP не меняет основу');
+        const layerRow = ctx.ndb
+          .prepare('SELECT layer_id, title FROM thoughts WHERE id = ? AND layer_id = ?')
+          .get(thoughtId, layer.id) as { layer_id: string; title: string } | undefined;
+        assert.ok(layerRow !== undefined, 'мысль MCP лежит в слое');
+        assert.equal(layerRow.layer_id, layer.id);
+        const layerCommentRow = ctx.ndb
+          .prepare('SELECT layer_id FROM comments WHERE id = ? AND layer_id = ?')
+          .get(commentId, layer.id) as { layer_id: string } | undefined;
+        assert.ok(layerCommentRow !== undefined, 'постоянник MCP лежит в слое');
+        const layerRootLink = ctx.ndb
+          .prepare(
+            'SELECT layer_id FROM links WHERE source_id = ? AND target_id = ? AND layer_id = ?',
+          )
+          .get(ctx.homeId, thoughtId, layer.id) as { layer_id: string } | undefined;
+        assert.ok(layerRootLink !== undefined, 'корневая привязка MCP лежит в слое');
+        const baseThoughtRow = ctx.ndb
+          .prepare('SELECT 1 AS present FROM thoughts WHERE id = ? AND layer_id = ?')
+          .get(thoughtId, BASE_LAYER_ID);
+        assert.equal(baseThoughtRow, undefined, 'в основе мысли нет');
+
+        // Повторный dry_run в той же сессии слоя: новых сущностей нет.
+        const dry2 = parseToolJson(
+          await opsAction(ctx, wire, ctx.adminKey, 'import.dry_run', {
+            network_id: ctx.networkId,
+            source,
+          }),
+        );
+        assert.equal(
+          ((dry2['plan'] as Json)['thoughts'] as Json)['create'],
+          0,
+          'повтор dry_run в слое: новых мыслей нет',
+        );
+        assert.equal(baseSnapshot(ctx.ndb), baseBefore, 'повтор dry_run в слое не меняет основу');
       } finally {
         await closeRestContext(ctx);
       }

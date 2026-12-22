@@ -80,8 +80,8 @@ export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
       async (request: FastifyRequest, reply) => {
         const input = parseRest(RestImportPreview, request);
         const networkId = input.network_id;
-        // Слой соединения резолвится и для превью: временная мера (задача
-        // 8d7ba446) отклоняет импорт в сессии небазового слоя до записи.
+        // Слой соединения резолвится и для превью: план строится в контексте
+        // слоя сессии (слой-осознанный импорт, техпроект 6d4161de).
         const ndb = openRouteNetworkDb(deps, request, networkId, app.appLogger);
         const archiveB64 = input.archive_b64 as string;
         const buf = decodeArchive(archiveB64, request.id);
