@@ -682,7 +682,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
       'physically deletes the rows of the thought from the layer (the thought itself, synonyms, property values, comments with targets, ' +
       'attachments and its edges); the base is not touched. The thought returns to the base state; one created only ' +
       'in the layer — disappears. Journal row `layer.updated`, `thought`/`link`/`comment`/`attachment` `deleted` rows for entities the discard removed ' +
-      '(no live row left), an audit entry.',
+      '(no live row left; for an attachment — also no live ownership left), an audit entry.',
     errors: '`VALIDATION_ERROR` (base/service layer, no thought changes), `NOT_FOUND`.',
     paramsContract: LayersDiscard,
   },

@@ -196,6 +196,32 @@ describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
     }
   });
 
+  it('layers.discard: effects оговаривает живое владение вложения (2d9cb755)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const res = await handle.client.callTool({
+          name: 'etn.guide',
+          arguments: { topic: 'layers.discard' },
+        });
+        assert.equal(res.isError, undefined, toolText(res));
+        const topic = toolText(res);
+        // Текст effects — контракт для агентов: `attachmentSurvivesDiscard`
+        // считает вложение удалённым только без живой строки И без живого
+        // владения (спека f518c849); оговорка обязана быть в тексте темы.
+        assert.match(
+          topic,
+          /\(no live row left; for an attachment — also no live ownership left\)/,
+        );
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
   it('etn.guide { topic } отдаёт инструкцию, неизвестный topic → VALIDATION_ERROR', async () => {
     const ctx = await buildMcpContext();
     try {
@@ -808,12 +834,13 @@ describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
  * `npm run guard:anchors -- <путь файла>`, свежесть — `guard-anchors-fresh.test.ts`,
  * два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '90f6b231e5eee095';
+const SELF_SOURCE_SKELETON_HASH = 'ed8851e590504da7';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'etn.guide без topic отдаёт реестр ≤ 20 КБ и перечисляет все действия', hash: '4c33d1f597ec266a' },
   { name: 'networks.list: постоянный инструмент назван в реестре, строк снятия нет (20c704a7)', hash: '16e93ed9f7cf40f7' },
   { name: 'export.subgraph: пометка read-only условная — с destination изменяющее (7fe66e8e)', hash: '3e508b64b0040cff' },
   { name: 'thoughts.copy_subtree: тема гайда называет все коды предупреждений (e1b5daa0)', hash: '93d72a8d44370a2a' },
+  { name: 'layers.discard: effects оговаривает живое владение вложения (2d9cb755)', hash: '708a61ef18e210b9' },
   { name: 'etn.guide { topic } отдаёт инструкцию, неизвестный topic → VALIDATION_ERROR', hash: '8057cd3953d3a0e2' },
   { name: 'etn.ops: неизвестное действие → VALIDATION_ERROR со списком допустимых', hash: 'b7035bb41fff2078' },
   { name: 'etn.ops: деструктивное без confirm → VALIDATION_ERROR, с confirm проходит', hash: '43e246cd66f1e5d5' },
