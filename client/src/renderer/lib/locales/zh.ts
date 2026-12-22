@@ -2365,6 +2365,8 @@ export const zh = {
   'import.warning.typePropertyOverridesSkipped': '归档中的类型属性覆盖未导入。',
   'import.warning.attachmentWithoutBinarySkipped': '跳过附件：归档中缺少其文件。',
   'import.warning.linkAttachmentSkipped': '跳过链接 %1 的附件：链接附件不导入。',
+  'import.warning.attachmentOwnerUnresolvedSkipped':
+    '已跳过附件：未找到所有者（类型 %1，ID %2）。',
   'import.warning.homeThoughtSkipped': '归档的主页想法未应用：网络的主页不改变。',
   'import.warning.commentTargetsLimitExceeded':
     '时间线记录已完整导入，尽管目标想法有 %1 个（上限 %2）。',

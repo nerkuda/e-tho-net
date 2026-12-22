@@ -3832,6 +3832,8 @@ export const ru = {
     'Вложение пропущено: в архиве нет его файла.',
   'import.warning.linkAttachmentSkipped':
     'Вложение при связи %1 пропущено: вложения у связей не переносятся.',
+  'import.warning.attachmentOwnerUnresolvedSkipped':
+    'Вложение пропущено: владелец не найден (тип %1, id %2).',
   'import.warning.homeThoughtSkipped':
     'Домашняя мысль архива не применена: HOME сети не меняется.',
   'import.warning.commentTargetsLimitExceeded':

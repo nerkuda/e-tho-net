@@ -156,6 +156,12 @@ const WARNINGS: ImportWarning[] = [
     entity_type: 'thought',
     entity_id: 't4',
   },
+  {
+    code: 'attachment_owner_unresolved_skipped',
+    entity_type: 'attachment',
+    entity_id: 'a3',
+    details: { owner_type: 'thought', owner_id: 't5' },
+  },
 ];
 
 /** Итог импорта со всеми различимыми счётчиками. */
@@ -241,6 +247,31 @@ describe('import.warning: тексты предупреждений по code и
     const linkAttachment = importWarningText(WARNINGS[13]!);
     assert.equal(linkAttachment, t('import.warning.linkAttachmentSkipped', 'l4'));
     assert.ok(linkAttachment.includes('l4'));
+  });
+
+  it('ru: attachment_owner_unresolved_skipped подставляет тип и id владельца (оба типа)', () => {
+    setLang('ru');
+    const thoughtText = importWarningText(WARNINGS[17]!);
+    assert.equal(
+      thoughtText,
+      t('import.warning.attachmentOwnerUnresolvedSkipped', ['thought', 't5']),
+    );
+    assert.ok(thoughtText.includes('t5'));
+    const publicationText = importWarningText({
+      ...WARNINGS[17]!,
+      details: { owner_type: 'publication', owner_id: 'p9' },
+    });
+    assert.equal(
+      publicationText,
+      t('import.warning.attachmentOwnerUnresolvedSkipped', ['publication', 'p9']),
+    );
+    assert.ok(publicationText.includes('p9'));
+    const missing = importWarningText({ code: 'attachment_owner_unresolved_skipped' });
+    assert.equal(
+      missing,
+      t('import.warning.attachmentOwnerUnresolvedSkipped', ['—', '—']),
+    );
+    assert.equal(missing.includes('undefined'), false);
   });
 
   it('property_value_conflict без details не падает и не печатает undefined', () => {

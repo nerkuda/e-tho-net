@@ -3757,6 +3757,8 @@ export const en = {
     'Attachment skipped: its file is missing from the archive.',
   'import.warning.linkAttachmentSkipped':
     'Attachment on link %1 skipped: link attachments are not imported.',
+  'import.warning.attachmentOwnerUnresolvedSkipped':
+    'Attachment skipped: owner not found (type %1, id %2).',
   'import.warning.homeThoughtSkipped':
     'The archive home thought was not applied: the network HOME does not change.',
   'import.warning.commentTargetsLimitExceeded':

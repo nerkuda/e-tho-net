@@ -66,6 +66,11 @@ export function importWarningText(warning: ImportWarning): string {
       return t('import.warning.attachmentWithoutBinarySkipped');
     case 'link_attachment_skipped':
       return t('import.warning.linkAttachmentSkipped', formatImportDetailValue(details['link_id']));
+    case 'attachment_owner_unresolved_skipped':
+      return t('import.warning.attachmentOwnerUnresolvedSkipped', [
+        formatImportDetailValue(details['owner_type']),
+        formatImportDetailValue(details['owner_id']),
+      ]);
     case 'home_thought_skipped':
       return t('import.warning.homeThoughtSkipped');
     case 'comment_targets_limit_exceeded':
