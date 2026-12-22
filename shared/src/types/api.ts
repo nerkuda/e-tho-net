@@ -432,7 +432,8 @@ export interface ImportSummary {
    * Вложения, пропущенные при импорте: уже существующие в целевой сети
    * (0.11.1, ошибка 626f4ff9), без бинарника в архиве
    * (`attachment_without_binary_skipped`), при ребре манифеста
-   * (`link_attachment_skipped`, Q18) и с нерезолвнутым владельцем. Равно
+   * (`link_attachment_skipped`, Q18) и с нерезолвнутым владельцем
+   * (`attachment_owner_unresolved_skipped`, d1203c90). Равно
    * `plan.attachments.skip`. Физический файл при этом повторно не
    * распаковывается.
    */

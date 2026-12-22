@@ -10,7 +10,10 @@
  *   * предупреждения плана и факта совпадают по `code`/`entity_type`/`entity_id`/
  *     `details` (REST `preview` vs `commit`, MCP `import.dry_run` vs
  *     `import.subgraph`) и адресуют манифестные id ребра; `plan.attachments.skip`
- *     равен `ImportSummary.attachments_skipped` (включая пропуск без бинарника).
+ *     равен `ImportSummary.attachments_skipped` (включая пропуск без бинарника);
+ *   * вложение с нерезолвнутым владельцем (`thought`/`publication`) — предупреждение
+ *     `attachment_owner_unresolved_skipped` с `entity_id` вложения и
+ *     `details: { owner_type, owner_id }`, без дублей при повторе (ошибка d1203c90).
  *
  * Красная фаза на HEAD `acef26b3`: `plan`, `conflicts`, `warnings` в `preview`
  * отсутствуют (только `manifest_version`/`source_network_name`/`counts`) и
@@ -915,30 +918,51 @@ describe('import plan contracts (REST preview/commit)', { skip: !nativeAvailable
     }
   });
 
-  it('вложение нерезолвнутого владельца: plan.attachments.skip равен summary.attachments_skipped (8206ba89)', async () => {
+  it('вложение нерезолвнутого владельца: warning attachment_owner_unresolved_skipped в preview/commit, счётчики и повтор (d1203c90)', async () => {
     const ctx = await buildRestContext();
     try {
+      const thoughtOwnerId = randomUUID();
+      const publicationOwnerId = randomUUID();
       const thoughtAttId = randomUUID();
       const publicationAttId = randomUUID();
       const manifest = minimalManifest({
         attachments: [
           // Владелец-мысль отсутствует в манифесте — thoughtIdRemap его не знает.
-          makeAttachment('thought', randomUUID(), thoughtAttId, 'url', {
+          makeAttachment('thought', thoughtOwnerId, thoughtAttId, 'url', {
             url: 'https://example.com/orphan-thought-att',
           }),
           // Владелец-публикация отсутствует в манифесте — publicationIdRemap его не знает.
-          makeAttachment('publication', randomUUID(), publicationAttId, 'url', {
+          makeAttachment('publication', publicationOwnerId, publicationAttId, 'url', {
             url: 'https://example.com/orphan-publication-att',
           }),
         ],
       });
       const archive = await zipManifest(manifest);
+      const expectedWarnings = [
+        {
+          code: 'attachment_owner_unresolved_skipped',
+          entity_type: 'attachment',
+          entity_id: thoughtAttId,
+          details: { owner_type: 'thought', owner_id: thoughtOwnerId },
+        },
+        {
+          code: 'attachment_owner_unresolved_skipped',
+          entity_type: 'attachment',
+          entity_id: publicationAttId,
+          details: { owner_type: 'publication', owner_id: publicationOwnerId },
+        },
+      ];
 
       const previewRes = await previewRest(ctx, archive);
       assert.equal(previewRes.status, 200, previewRes.body);
       const previewData = previewRes.json.data ?? {};
       const plan = previewData.plan as typeof EMPTY_PLAN;
       assert.deepEqual(plan.attachments, { create: 0, skip: 2 });
+      assert.deepEqual(
+        previewData.warnings,
+        expectedWarnings,
+        'preview: предупреждение на каждое вложение нерезолвнутого владельца (thought и publication)',
+      );
 
       const commitRes = await commitRest(ctx, archive);
       assert.equal(commitRes.status, 200, commitRes.body);
@@ -950,9 +974,112 @@ describe('import plan contracts (REST preview/commit)', { skip: !nativeAvailable
         'нерезолвнутый владелец входит в summary.attachments_skipped (мутация M6)',
       );
       assert.equal(summary.attachments_skipped, 2);
+      assert.deepEqual(
+        summary.warnings,
+        expectedWarnings,
+        'commit: те же предупреждения и машинные адреса, что в preview',
+      );
       assert.deepEqual(summary.warnings, previewData.warnings);
+
+      const repeatRes = await commitRest(ctx, archive);
+      assert.equal(repeatRes.status, 200, repeatRes.body);
+      const repeat = repeatRes.json.data ?? {};
+      assert.deepEqual(
+        repeat.warnings,
+        expectedWarnings,
+        'повтор без дублей: ровно два предупреждения, без накопления',
+      );
+      assert.equal(repeat.attachments_skipped, 2);
     } finally {
       await closeRestContext(ctx);
+    }
+  });
+
+  it('MCP: вложение нерезолвнутого владельца — warning в dry_run и import.subgraph, паритет и повтор (d1203c90)', async () => {
+    const ctx = await buildMcpContext();
+    const handle = await connectMcpClient(ctx, ctx.adminKey);
+    try {
+      const thoughtOwnerId = randomUUID();
+      const publicationOwnerId = randomUUID();
+      const thoughtAttId = randomUUID();
+      const publicationAttId = randomUUID();
+      const manifest = minimalManifest({
+        attachments: [
+          makeAttachment('thought', thoughtOwnerId, thoughtAttId, 'url', {
+            url: 'https://example.com/mcp-orphan-thought-att',
+          }),
+          makeAttachment('publication', publicationOwnerId, publicationAttId, 'url', {
+            url: 'https://example.com/mcp-orphan-publication-att',
+          }),
+        ],
+      });
+      const zip = await zipManifest(manifest);
+      const source = { kind: 'etnx_base64', content_base64: zip.toString('base64') };
+      const expectedWarnings = [
+        {
+          code: 'attachment_owner_unresolved_skipped',
+          entity_type: 'attachment',
+          entity_id: thoughtAttId,
+          details: { owner_type: 'thought', owner_id: thoughtOwnerId },
+        },
+        {
+          code: 'attachment_owner_unresolved_skipped',
+          entity_type: 'attachment',
+          entity_id: publicationAttId,
+          details: { owner_type: 'publication', owner_id: publicationOwnerId },
+        },
+      ];
+
+      const dry = await callOp(handle.client, 'import.dry_run', {
+        network_id: ctx.networkId,
+        source,
+      });
+      assert.equal(dry.isError, undefined, toolText(dry));
+      const dryData = toolJson<{
+        ok: boolean;
+        warnings: unknown[];
+        plan: typeof EMPTY_PLAN;
+      }>(dry);
+      assert.equal(dryData.ok, true);
+      assert.deepEqual(
+        dryData.warnings,
+        expectedWarnings,
+        'dry_run: предупреждения нерезолвнутого владельца для обоих типов',
+      );
+      assert.deepEqual(dryData.plan.attachments, { create: 0, skip: 2 });
+
+      for (const round of [1, 2]) {
+        const applied = await callOp(
+          handle.client,
+          'import.subgraph',
+          { network_id: ctx.networkId, source },
+          true,
+        );
+        assert.equal(applied.isError, undefined, toolText(applied));
+        const appliedData = toolJson<{
+          imported: {
+            warnings: unknown[];
+            attachments_imported: number;
+            attachments_skipped: number;
+          };
+        }>(applied);
+        assert.deepEqual(
+          appliedData.imported.warnings,
+          expectedWarnings,
+          `import.subgraph (раунд ${round}): те же предупреждения без дублей`,
+        );
+        assert.equal(appliedData.imported.warnings.length, 2);
+        assert.equal(appliedData.imported.attachments_imported, dryData.plan.attachments.create);
+        assert.equal(
+          appliedData.imported.attachments_skipped,
+          dryData.plan.attachments.skip,
+          `attachments_skipped = plan.attachments.skip (раунд ${round})`,
+        );
+        assert.equal(appliedData.imported.attachments_skipped, 2);
+      }
+    } finally {
+      await handle.close();
+      await closeMcpContext(ctx);
     }
   });
 });

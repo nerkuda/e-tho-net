@@ -66,7 +66,7 @@ const USER = 'user-import-merge-policy';
 const log = createLogger('silent');
 const LAYER_A = '33333333-3333-4333-8333-333333333333';
 
-/** Все обязательные коды предупреждений из требования `6679e3d3` v5. */
+/** Все обязательные коды предупреждений из требования `6679e3d3` v7. */
 const REQUIREMENT_WARNING_CODES = new Set([
   'property_value_conflict',
   'type_name_mismatch',
@@ -79,6 +79,7 @@ const REQUIREMENT_WARNING_CODES = new Set([
   'type_property_overrides_skipped',
   'attachment_without_binary_skipped',
   'link_attachment_skipped',
+  'attachment_owner_unresolved_skipped',
   'home_thought_skipped',
   'comment_targets_limit_exceeded',
   'id_tombstone_restored',

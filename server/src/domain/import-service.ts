@@ -5496,10 +5496,23 @@ export function applyManifest(
               ? thoughtIdRemap.get(a.owner_id)
               : undefined;
         if (resolvedOwnerId === undefined) {
+          // Молчаливый пропуск недопустим (требование 6679e3d3, d1203c90):
+          // владелец (мысль или публикация) не найден среди импортируемых и
+          // существующих сущностей — предупреждение с машинными полями владельца.
+          summary.warnings.push({
+            code: 'attachment_owner_unresolved_skipped',
+            entity_type: 'attachment',
+            entity_id: a.id,
+            details: { owner_type: a.owner_type, owner_id: a.owner_id },
+          });
           // Единая семантика пропуска: summary.attachments_skipped равен
           // plan.attachments.skip во всех ветках (63b9f890).
           summary.attachments_skipped = (summary.attachments_skipped ?? 0) + 1;
           plan.attachments.skip += 1;
+          logger.warn(
+            { att: a.id, owner_type: a.owner_type, owner_id: a.owner_id },
+            'import: attachment owner unresolved — skipping',
+          );
           continue;
         }
         let fileBuf: Buffer | undefined;
