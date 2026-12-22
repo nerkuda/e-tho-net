@@ -61,7 +61,7 @@ import {
   createAttachmentResult,
   listAttachments,
 } from './attachment-service.js';
-import { listComments } from './comment-service.js';
+import { createComment, listComments } from './comment-service.js';
 import type { CrossNetworkAccessContext } from './cross-network-ref-service.js';
 import { traverse } from './graph-traversal.js';
 import { createLink, findLinksBetween } from './link-service.js';
@@ -78,6 +78,7 @@ import {
   linkIdentity,
   linkNotCopiedWarning,
   normaliseCopyPropertyValue,
+  permanentCommentNotCopiedWarning,
   propertyNotCopiedWarning,
   resolveCopyLinkTypeId,
 } from './thought-copy-service.js';
@@ -316,6 +317,8 @@ interface CollectedSnapshot {
     style: Link['style'];
     width: number | null;
     active: boolean;
+    /** Постоянный комментарий ребра при `include: 'comments'` (ошибка 68897db3). */
+    permanent_comment: { title?: string | null; body_md: string } | null;
     /** Вложения ребра при `include: 'attachments'` (ошибка f794aae9). */
     attachments?: ThoughtCopyAttachment[];
   }>;
@@ -464,31 +467,46 @@ function collectSnapshot(
       width: number | null;
       active: number;
     }>;
-    links = rows.map((r) => ({
-      id: r.id,
-      source_id: r.source_id,
-      target_id: r.target_id,
-      type_id: r.type_id,
-      color: r.color,
-      style: r.style as Link['style'],
-      width: r.width,
-      active: r.active === 1,
-      // Вложения связей — часть `include: 'attachments'` наравне с вложениями
-      // мыслей (ошибка f794aae9, паритет с REST copy-batch).
-      ...(includeAttachments
-        ? {
-            attachments: listAttachments(src, 'link', r.id).map((a) => ({
-              kind: a.kind,
-              url: a.url,
-              file_path: a.file_path,
-              file_size: a.file_size,
-              mime_type: a.mime_type,
-              title: a.title,
-              description: a.description,
-            })),
-          }
-        : {}),
-    }));
+    links = rows.map((r) => {
+      let permanentComment: { title?: string | null; body_md: string } | null = null;
+      if (includeComments) {
+        const permanent = listComments(src, 'link', r.id).find((c) => c.kind === 'permanent');
+        if (permanent !== undefined) {
+          permanentComment = {
+            title: permanent.title,
+            body_md: permanent.body_md,
+          };
+        }
+      }
+      return {
+        id: r.id,
+        source_id: r.source_id,
+        target_id: r.target_id,
+        type_id: r.type_id,
+        color: r.color,
+        style: r.style as Link['style'],
+        width: r.width,
+        active: r.active === 1,
+        // Постоянный комментарий связи — часть `include: 'comments'` наравне с
+        // комментариями мыслей (ошибка 68897db3, паритет с REST copy-batch).
+        permanent_comment: permanentComment,
+        // Вложения связей — часть `include: 'attachments'` наравне с вложениями
+        // мыслей (ошибка f794aae9, паритет с REST copy-batch).
+        ...(includeAttachments
+          ? {
+              attachments: listAttachments(src, 'link', r.id).map((a) => ({
+                kind: a.kind,
+                url: a.url,
+                file_path: a.file_path,
+                file_size: a.file_size,
+                mime_type: a.mime_type,
+                title: a.title,
+                description: a.description,
+              })),
+            }
+          : {}),
+      };
+    });
   }
 
   return { thoughts, links };
@@ -802,6 +820,7 @@ function buildCopyInput(
       style: link.style,
       width: link.width,
       active: link.active,
+      permanent_comment: link.permanent_comment,
       ...(link.attachments !== undefined ? { attachments: link.attachments } : {}),
     };
     if (createdSourceIds.has(link.source_id) && createdSourceIds.has(link.target_id)) {
@@ -991,8 +1010,10 @@ function fillReusedThoughts(
     const existing = findLinksBetween(target, sourceId, targetId, typeId).find((l) => l.active);
     if (existing !== undefined) {
       linkIdMap[linkIdentity(link)] = existing.id;
-      // Переиспользованная связь тоже докопирует недостающие вложения
-      // (ошибка f794aae9, паритет с докопированием вложений мысли выше).
+      // Переиспользованная связь тоже докопирует недостающий постоянный
+      // комментарий и вложения (ошибки 68897db3, f794aae9 — паритет с
+      // докопированием мысли выше).
+      ensureLinkPermanentComment(target, existing, link, actorUserId, warnings);
       fillLinkAttachments(
         target,
         existing,
@@ -1020,6 +1041,7 @@ function fillReusedThoughts(
       );
       linkIdMap[linkIdentity(link)] = created.id;
       createdLinkIds.push(created.id);
+      ensureLinkPermanentComment(target, created, link, actorUserId, warnings);
       fillLinkAttachments(
         target,
         created,
@@ -1048,6 +1070,53 @@ function fillReusedThoughts(
     created_attachment_ids: createdAttachmentIds,
     warnings,
   };
+}
+
+/**
+ * Докопировать постоянный комментарий связи из снапшота в целевую сеть
+ * (существующей при `reuse` или только что созданной `fillReusedThoughts`;
+ * ошибка 68897db3). У существующей связи комментарий не перезаписывается:
+ * политика `reuse` докопирует только отсутствующее. Сбой `createComment` не
+ * роняет копию и уходит в `warnings` с адресом связи (остаток класса
+ * e1b5daa0).
+ */
+function ensureLinkPermanentComment(
+  target: NetworkDb,
+  targetLink: Link,
+  sourceLink: ThoughtCopyLink,
+  actorUserId: string,
+  warnings: ThoughtCopyWarning[],
+): void {
+  const permanent = sourceLink.permanent_comment;
+  if (permanent === undefined || permanent === null) return;
+  const exists = listComments(target, 'link', targetLink.id).some((c) => c.kind === 'permanent');
+  if (exists) return;
+  try {
+    createComment(
+      target,
+      'link',
+      targetLink.id,
+      {
+        kind: 'permanent',
+        title: permanent.title ?? null,
+        body_md: permanent.body_md,
+      },
+      actorUserId,
+    );
+  } catch (err) {
+    if (!(err instanceof EtnError)) throw err;
+    const sourceRef = sourceLink.source_id === '' ? null : sourceLink.source_id;
+    warnings.push(
+      permanentCommentNotCopiedWarning('link', targetLink.source_id, sourceRef, {
+        link_id: targetLink.id,
+        link: {
+          source_id: targetLink.source_id,
+          target_id: targetLink.target_id,
+          type_id: targetLink.type_id,
+        },
+      }),
+    );
+  }
 }
 
 /**
