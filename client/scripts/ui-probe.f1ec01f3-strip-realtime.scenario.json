@@ -1,6 +1,6 @@
 {
   "name": "f1ec01f3-strip-realtime",
-  "description": "GUI-сценарий ошибки f1ec01f3: полоса отборов под фокусом после realtime-изменения свойств мыслей отбора сворачивается в меню «⋯». Фикстура `ui-probe.f1ec01f3-strip-realtime-seed.mjs` даёт фокусу тип с девятью длинными типовыми отборами (первый — по умолчанию, по свойству работы) и работу-ребёнка со свойством StatusF1ec01f3=v1. Сценарий фокусирует мысль, ждёт полосу из девяти кнопок (часть помещается, часть — в «⋯») и запоминает видимые id. Затем перемонтаж workspace через пикер сети (новая сеть B и возврат на вкладку стенда: полоса создаётся заново — ResizeObserver должен перепривязаться), переход на вкладку вида «Структуры» (холст скрыт, ширина полосы 0) и внешний PUT свойства работы на v2 (событие property-value.set перестраивает полосу без смены фокуса). После возврата на карту гейт `strip-after-map-restored` ждёт, что видимые кнопки отборов те же, что до события (помещавшиеся не уехали в «⋯»). Без фикса после события в скрытом холсте все кнопки отборов скрыты, а ResizeObserver не слушает новый stripEl — после возврата на карту visibleViews = 0 и гейт падает по таймауту.",
+  "description": "GUI-сценарий ошибки f1ec01f3: полоса отборов под фокусом после realtime-изменения свойств мыслей отбора сворачивается в меню «⋯». Фикстура `ui-probe.f1ec01f3-strip-realtime-seed.mjs` даёт фокусу тип с девятью длинными типовыми отборами (первый — по умолчанию, по свойству работы) и работу-ребёнка со свойством StatusF1ec01f3=v1. Сценарий фокусирует мысль, ждёт полосу из девяти кнопок (часть помещается, часть — в «⋯») и запоминает видимые id. Затем перемонтаж workspace через пикер сети (новая сеть B и возврат на вкладку стенда: полоса создаётся заново — ResizeObserver должен перепривязаться), переход на вкладку вида «Структуры» (холст скрыт, ширина полосы 0), внешний PUT свойства работы на v2 (событие property-value.set перестраивает полосу без смены фокуса; шаг `strip-rebuilt-while-hidden` ждёт появления новой кнопки полосы) и гейт `strip-while-hidden-keeps-buttons`: при нулевой ширине все 9 view-кнопок не `.hidden` (гард нулевой ширины). После возврата на карту гейт `strip-after-map-restored` ждёт, что видимые кнопки отборов те же, что до события (помещавшиеся не уехали в «⋯»). 47 шагов; красная фаза на дофиксовой сборке — 37/38 ok (FAIL `strip-while-hidden-keeps-buttons`, таймаут 15 с, `strip-while-hidden.visibleViews = 0`), мутация «снят только гард `available <= 0`» — тот же FAIL на шаге 38 (`visibleViews = 0`), зелёная — 47/47 ok (~1.7 с; `strip-while-hidden.visibleViews = 9`). Фиксированные паузы убраны: ожидания по условию (`strip-rebuilt-while-hidden`, `strip-after-map-restored`), кадры только после скрытия холста (`canvas-hidden-settled`).",
   "timeout": 300000,
   "steps": [
     {
@@ -12,17 +12,35 @@
       "timeout": 40000,
       "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
     },
-    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
-    { "name": "server-url-typed", "text": "{{serverUrl}}" },
-    { "name": "fill-api-key", "click": "input[type=password]" },
-    { "name": "api-key-typed", "text": "{{apiKey}}" },
-    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
     {
       "name": "networks-visible",
       "timeout": 40000,
       "waitFor": "document.querySelectorAll('.network-item').length > 0"
     },
-    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
     {
       "name": "workspace-visible",
       "timeout": 60000,
@@ -89,11 +107,6 @@
       "waitFor": "[...document.querySelectorAll('.tab.tab-active')].some((e) => (e.textContent || '').includes('Сеть B f1ec01f3'))"
     },
     {
-      "name": "settle-b",
-      "timeout": 10000,
-      "waitFor": "(async () => { await new Promise((r) => setTimeout(r, 1500)); return true; })()"
-    },
-    {
       "name": "click-tab-a",
       "eval": "(() => { const tab = [...document.querySelectorAll('.tab')].find((e) => !e.classList.contains('tab-plus') && (e.textContent || '').includes('{{networkName}}')); if (tab === undefined) return 'no-tab'; tab.click(); return 'ok'; })()"
     },
@@ -126,6 +139,17 @@
       "waitFor": "document.querySelector('.canvas').classList.contains('hidden')"
     },
     {
+      "name": "canvas-hidden-settled",
+      "timeout": 5000,
+      "waitFor": {
+        "frames": 2
+      }
+    },
+    {
+      "name": "remember-strip-button",
+      "eval": "(() => { window.__stripButtonBeforeEvent = document.querySelector('.canvas-filter-strip-btn[data-view-id]'); return window.__stripButtonBeforeEvent !== null; })()"
+    },
+    {
       "name": "install-realtime-listener",
       "eval": "(() => { window.__rt = []; window.etn.realtime.onEvent((e) => { if (e && e.type) window.__rt.push(e.type); }); return true; })()"
     },
@@ -135,7 +159,9 @@
         "name": "externalPropertySet",
         "method": "PUT",
         "path": "/networks/{{networkId}}/thoughts/{{workId}}/properties/{{propertyName}}",
-        "body": { "value": "{{valueDone}}" },
+        "body": {
+          "value": "{{valueDone}}"
+        },
         "expression": "data.value"
       },
       "expect": "{{valueDone}}"
@@ -146,13 +172,18 @@
       "waitFor": "window.__rt.includes('property-value.set')"
     },
     {
-      "name": "settle-after-event",
+      "name": "strip-rebuilt-while-hidden",
       "timeout": 15000,
-      "waitFor": "(async () => { await new Promise((r) => setTimeout(r, 2500)); return true; })()"
+      "waitFor": "window.__rt.includes('property-value.set') && window.__stripButtonBeforeEvent !== undefined && window.__stripButtonBeforeEvent !== document.querySelector('.canvas-filter-strip-btn[data-view-id]')"
     },
     {
       "name": "strip-while-hidden",
       "probe": "(() => { const s = document.querySelector('.canvas-filter-strip'); const btns = [...s.querySelectorAll('.canvas-filter-strip-btn[data-view-id]')]; return { stripWidth: s.clientWidth, totalViews: btns.length, visibleViews: btns.filter((b) => !b.classList.contains('hidden')).length }; })()"
+    },
+    {
+      "name": "strip-while-hidden-keeps-buttons",
+      "timeout": 15000,
+      "waitFor": "(() => { const s = document.querySelector('.canvas-filter-strip'); if (s === null) return false; const btns = [...s.querySelectorAll('.canvas-filter-strip-btn[data-view-id]')]; return btns.length === 9 && btns.every((b) => !b.classList.contains('hidden')); })()"
     },
     {
       "name": "go-map",
@@ -162,11 +193,6 @@
       "name": "canvas-visible",
       "timeout": 15000,
       "waitFor": "!document.querySelector('.canvas').classList.contains('hidden')"
-    },
-    {
-      "name": "settle-after-map",
-      "timeout": 15000,
-      "waitFor": "(async () => { await new Promise((r) => setTimeout(r, 1500)); return true; })()"
     },
     {
       "name": "strip-after-map-restored",

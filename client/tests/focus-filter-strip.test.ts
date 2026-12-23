@@ -585,8 +585,10 @@ beforeEach(async () => {
 async function mountWith(
   rows: Record<string, unknown>[],
   focus = thought(FOCUS_ID, 'МЛИ-инструменты'),
+  widths?: StripWidths,
 ): Promise<Harness> {
   const harness = installShim();
+  if (widths !== undefined) installStripWidths(widths);
   setNetwork();
   strip.mountFilterStrip(harness.host as any);
   state.effectiveList.effective = rows;
@@ -2046,12 +2048,23 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
       Array.from({ length: 6 }, (_, i) => row(`v-${i}`, `Имя ${i}`, { position: i })).concat([
         row('c-1', 'Кому одолжил', { scope: 'thought', definedOn: FOCUS_ID, position: 6 }),
       ]),
+      undefined,
+      { strip: 854, button: 100 },
     );
     const stripEl = harness.findStrip();
     assert.ok(stripEl !== null);
     const all = (stripEl as ShimElement).querySelectorAll('.canvas-filter-strip-btn');
     const overflow = all.find((b) => b.classList.contains('canvas-filter-strip-overflow'));
     assert.ok(overflow !== null);
+    const viewButtons = (stripEl as ShimElement).querySelectorAll(
+      '.canvas-filter-strip-btn[data-view-id]',
+    );
+    assert.equal(
+      viewButtons.filter((btn) => !btn.classList.contains('hidden')).length,
+      6,
+      'при ширине 854 видимы 6 отборов, внетиповой скрыт в «⋯» (не вакуумный прогон)',
+    );
+    assert.equal(overflow!.classList.contains('hidden'), false, 'кнопка «⋯» показана');
     overflow!.click();
     const menu = lastMenu();
     assert.ok(menu !== undefined);
@@ -2101,6 +2114,11 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
     // Realtime-перестройка без смены фокуса (property-value.set → renderStrip):
     // полоса перерисована при нулевой ширине.
     await strip.renderStrip(focus);
+    assert.equal(
+      visibleViewIds(second).length,
+      views.length,
+      'при нулевой ширине кнопки отборов не сворачиваются в «⋯» (гард layoutStrip)',
+    );
     // Возврат на карту: ширина появилась — наблюдатель пересчитывает полосу.
     widths.strip = 700;
     notifyResize(secondStrip);
