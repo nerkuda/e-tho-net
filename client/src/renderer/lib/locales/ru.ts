@@ -3194,11 +3194,38 @@ export const ru = {
   'panel.publicationsReader': 'Чтение публикации',
   'panel.activity': 'Активность',
   'panel.filters': 'Отборы',
-  // Вид «Таймлапс» (задача f94af44b, волна 1 ТП aa432b2b): заглушка холста под
-  // движок и команда «Старт»/«Стоп» (требование 44ab45ce).
+  // Вид «Таймлапс» (задача f94af44b, волна 1 ТП aa432b2b; волна 3 — задача
+  // 17938f0d: полоса времени, настройки, поиск, «Старт»/«Стоп»).
   'timelapse.stub.title': 'Таймлапс сети',
   'timelapse.stub.hint':
-    'Здесь появится силовой граф истории сети после подключения движка воспроизведения.',
+    'Здесь появится граф истории сети. Нажмите «Старт», чтобы запустить перемотку с начала диапазона.',
+  'timelapse.empty.title': 'История сети пуста',
+  'timelapse.empty.hint': 'В сети ещё нет мыслей — таймлапсу нечего показывать.',
+  'timelapse.retry': 'Повторить',
+  'timelapse.strip.slider': 'Позиция на полосе времени',
+  'timelapse.strip.date': 'Дата на полосе времени',
+  'timelapse.strip.skipping': 'Перемотка…',
+  'timelapse.search.placeholder': 'Найти мысль…',
+  'timelapse.search.ariaLabel': 'Поиск мысли на таймлапсе',
+  'timelapse.search.header': 'Мысли',
+  'timelapse.settings.button': 'Настройки таймлапса',
+  'timelapse.settings.title': 'Настройки таймлапса',
+  'timelapse.settings.scale': 'Масштаб',
+  'timelapse.settings.speed': 'Скорость',
+  'timelapse.settings.speedValue': '%1 дн/с',
+  'timelapse.settings.quality': 'Качество ролика',
+  'timelapse.settings.filter': 'Отбор мыслей',
+  'timelapse.settings.filterHint':
+    'Показывать на таймлапсе только мысли, подходящие под условия отбора.',
+  'timelapse.scale.day': 'День',
+  'timelapse.scale.week': 'Неделя',
+  'timelapse.scale.month': 'Месяц',
+  'timelapse.quality.720p': '720p — экономное',
+  'timelapse.quality.1080p': 'Full HD — стандартное',
+  'timelapse.quality.4k': '4K — максимальное',
+  'timelapse.action.start': 'Старт',
+  'timelapse.action.stop': 'Стоп',
+  'timelapse.filter.failed': 'Не удалось получить отбор мыслей: %1',
   'action.timelapse.play': 'Старт/Стоп таймлапса',
 
   // ------------------------------------------------------------------------

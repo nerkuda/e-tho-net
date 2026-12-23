@@ -1,0 +1,469 @@
+/**
+ * Юнит-тесты полосы времени таймлапса (`lib/timelapse/time-strip.ts`, волна 3
+ * ТП aa432b2b, задача 17938f0d).
+ *
+ * Чистая модель проверяется без DOM: периоды по календарю (локальный пояс,
+ * `first_day_of_week`), дата появления (ad53b39c), диапазон (61c6cce2),
+ * масштаб по возрасту (2de6d77d), прижатие позиции (03b5f7fc), зум оси и тики
+ * (2c7b1209), паузы и плашка «Перемотка…» (d5e7d388), поиск мысли (094c58ee),
+ * кодек состояния в `ui_state`, пересечение с серверным id-набором отбора
+ * (0a0e323e). DOM-часть (createTimeStrip) проверяется на общем DOM-шиме.
+ */
+
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import type { TimelapseHistory } from '@etn/shared';
+
+import {
+  appearanceByThoughtId,
+  AXIS_ZOOM_FACTOR,
+  buildAxisTicks,
+  clampAxisWindow,
+  clampPosition,
+  clampSpeed,
+  computeTimeRange,
+  createTimeStrip,
+  DAY_MS,
+  defaultScaleForAge,
+  defaultTimelapseSavedState,
+  earliestAppearanceMs,
+  ensurePositionVisible,
+  filterTimelapseHistory,
+  findPeriodIndex,
+  fullAxisWindow,
+  gapPlaybackSeconds,
+  isAtToday,
+  listPeriods,
+  localDayOfMs,
+  msOfLocalDay,
+  networkAgeDays,
+  nextPeriodStart,
+  parseTimelapseSavedState,
+  periodEnd,
+  periodStart,
+  searchTargetForThought,
+  serializeTimelapseSavedState,
+  shouldSkipGap,
+  thoughtExistsAt,
+  TIMELAPSE_QUALITY_DEFAULT,
+  TIMELAPSE_SPEED_DEFAULT,
+  TIMELAPSE_SPEED_MAX,
+  TIMELAPSE_SPEED_MIN,
+  visiblePeriods,
+  zoomAxisWindow,
+} from '../src/renderer/lib/timelapse/time-strip.js';
+import { ShimElement } from './dom-shim.js';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+/** Локальная дата/время в поясе машины (границы периодов — локальные). */
+function at(year: number, month: number, day: number, hour = 0, minute = 0): number {
+  return new Date(year, month - 1, day, hour, minute, 0, 0).getTime();
+}
+
+/** Снимок истории для тестов. */
+function historyOf(parts: Partial<TimelapseHistory> = {}): TimelapseHistory {
+  return {
+    thoughts: parts.thoughts ?? [],
+    links: parts.links ?? [],
+    diary: parts.diary ?? [],
+  };
+}
+
+/** Минимальный снимок DOM для createTimeStrip (dateField + uiSlider). */
+function installShim(): void {
+  (globalThis as any).HTMLElement = ShimElement;
+  (globalThis as any).document = {
+    createElement: (tag: string) => new ShimElement(tag),
+    createElementNS: (_ns: string, tag: string) => new ShimElement(tag),
+    documentElement: { style: {} },
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    dispatchEvent: () => undefined,
+    querySelector: () => null,
+    activeElement: null,
+    body: new ShimElement('body'),
+  };
+}
+
+describe('timelapse time-strip: периоды и диапазон', () => {
+  it('границы периода — локальный пояс и календарь: день, неделя, месяц', () => {
+    const day = at(2024, 3, 15, 13, 45);
+    assert.equal(periodStart(day, 'day'), at(2024, 3, 15));
+    assert.equal(nextPeriodStart(day, 'day'), at(2024, 3, 16));
+    assert.equal(periodStart(day, 'month'), at(2024, 3, 1));
+    assert.equal(nextPeriodStart(day, 'month'), at(2024, 4, 1));
+    // 15.03.2024 — пятница; неделя с понедельника начинается 11.03, с воскресенья — 10.03.
+    assert.equal(periodStart(day, 'week', 1), at(2024, 3, 11));
+    assert.equal(periodStart(day, 'week', 7), at(2024, 3, 10));
+    assert.equal(periodEnd(day, 'week', 1), at(2024, 3, 18));
+  });
+
+  it('дата появления — min(created_at, начало самой ранней дневниковой записи) (ad53b39c)', () => {
+    const history = historyOf({
+      thoughts: [
+        ['a', at(2024, 2, 10, 12), at(2024, 2, 11), at(2024, 2, 11), true, false],
+        ['home', at(2024, 2, 12), at(2024, 2, 12), at(2024, 2, 12), true, false],
+      ],
+      links: [['l1', 'a', 'home', at(2024, 2, 12), at(2024, 2, 12), true, false]],
+      diary: [
+        ['d1', 'a', at(2024, 2, 5), at(2024, 2, 6)],
+        ['d2', 'a', at(2024, 2, 9), at(2024, 2, 10)],
+        ['d3', 'home', at(2024, 2, 7), at(2024, 2, 7)],
+        // Legacy-цель на связи: мыслей не порождает.
+        ['d4', 'l1', at(2024, 1, 1), at(2024, 1, 2)],
+      ],
+    });
+    const appearance = appearanceByThoughtId(history);
+    assert.equal(appearance.get('a'), at(2024, 2, 5));
+    assert.equal(appearance.get('home'), at(2024, 2, 7), 'запись HOME привязана к HOME как к мысли');
+    assert.equal(appearance.has('l1'), false, 'legacy-запись на связи не создаёт мысль');
+    assert.equal(earliestAppearanceMs(history), at(2024, 2, 5));
+  });
+
+  it('диапазон — от начала периода самой ранней даты до «сегодня» (61c6cce2)', () => {
+    const now = at(2024, 6, 15, 12);
+    const history = historyOf({
+      thoughts: [['a', at(2024, 1, 20, 12), at(2024, 1, 20), at(2024, 1, 20), true, false]],
+    });
+    const dayRange = computeTimeRange(history, 'day', 1, now);
+    assert.deepEqual(dayRange, { startMs: at(2024, 1, 20), endMs: at(2024, 6, 15) });
+    const weekRange = computeTimeRange(history, 'week', 1, now);
+    assert.deepEqual(weekRange, { startMs: at(2024, 1, 15), endMs: at(2024, 6, 10) });
+    const monthRange = computeTimeRange(history, 'month', 1, now);
+    assert.deepEqual(monthRange, { startMs: at(2024, 1, 1), endMs: at(2024, 6, 1) });
+    assert.equal(computeTimeRange(historyOf(), 'day', 1, now), null, 'пустая сеть — без диапазона');
+  });
+
+  it('будущая дата шкалу не двигает: конец — всегда «сегодня» (61c6cce2)', () => {
+    const now = at(2024, 6, 15, 12);
+    const history = historyOf({
+      thoughts: [['future', at(2030, 1, 1), at(2030, 1, 1), at(2030, 1, 1), true, false]],
+    });
+    const range = computeTimeRange(history, 'day', 1, now);
+    assert.deepEqual(range, { startMs: at(2024, 6, 15), endMs: at(2024, 6, 15) });
+  });
+
+  it('вся сеть создана сегодня — диапазон один день, подсветка работает (5425158f)', () => {
+    const now = at(2024, 6, 15, 18);
+    const history = historyOf({
+      thoughts: [
+        ['a', at(2024, 6, 15, 9), at(2024, 6, 15, 9), at(2024, 6, 15, 9), true, false],
+        ['b', at(2024, 6, 15, 11), at(2024, 6, 15, 11), at(2024, 6, 15, 11), true, false],
+      ],
+    });
+    const range = computeTimeRange(history, 'day', 1, now);
+    assert.deepEqual(range, { startMs: at(2024, 6, 15), endMs: at(2024, 6, 15) });
+    assert.ok(range);
+    const periods = listPeriods(range, 'day', 1);
+    assert.deepEqual(periods, [at(2024, 6, 15)]);
+    const bounds = fullAxisWindow(range, 'day', 1);
+    assert.deepEqual(bounds, { startMs: at(2024, 6, 15), endMs: at(2024, 6, 16) });
+    assert.deepEqual(visiblePeriods(range, 'day', 1, bounds), [at(2024, 6, 15)]);
+  });
+
+  it('перенесённая сеть с глубокой историей: месяцы и годы в диапазоне (3aee5289)', () => {
+    const now = at(2024, 6, 15, 12);
+    const history = historyOf({
+      thoughts: [['old', at(2015, 2, 3), at(2015, 2, 3), at(2015, 2, 3), true, false]],
+    });
+    const range = computeTimeRange(history, 'month', 1, now);
+    assert.deepEqual(range, { startMs: at(2015, 2, 1), endMs: at(2024, 6, 1) });
+    const periods = listPeriods(range, 'month', 1);
+    assert.equal(periods.length, (2024 - 2015) * 12 + 5);
+    assert.equal(periods[0], at(2015, 2, 1));
+    assert.equal(periods.at(-1), at(2024, 6, 1));
+  });
+
+  it('масштаб по умолчанию — по возрасту сети (2de6d77d)', () => {
+    assert.equal(defaultScaleForAge(null), 'day');
+    assert.equal(defaultScaleForAge(0), 'day');
+    assert.equal(defaultScaleForAge(29.99), 'day');
+    assert.equal(defaultScaleForAge(30), 'week');
+    assert.equal(defaultScaleForAge(364.99), 'week');
+    assert.equal(defaultScaleForAge(365), 'month');
+    const now = at(2024, 6, 15);
+    assert.equal(
+      networkAgeDays(historyOf({ thoughts: [['a', now - 10 * DAY_MS, now, now, true, false]] }), now),
+      10,
+    );
+    assert.equal(networkAgeDays(historyOf(), now), null);
+  });
+
+  it('позиция вне диапазона прижимается к ближайшей границе, внутри — к периоду (03b5f7fc)', () => {
+    const range = { startMs: at(2024, 3, 11), endMs: at(2024, 3, 18) }; // неделя с пн по пн
+    assert.equal(clampPosition(at(2024, 1, 1), range, 'day'), range.startMs);
+    assert.equal(clampPosition(at(2024, 9, 1), range, 'day'), range.endMs);
+    assert.equal(clampPosition(at(2024, 3, 14, 10), range, 'day'), at(2024, 3, 14));
+    assert.equal(clampPosition(at(2024, 3, 14, 10), range, 'week', 1), at(2024, 3, 11));
+    assert.equal(isAtToday(range.endMs, range), true);
+    assert.equal(isAtToday(range.startMs, range), false);
+  });
+});
+
+describe('timelapse time-strip: ось, зум, тики, паузы, поиск', () => {
+  it('зум оси: Ctrl+колесо меняет отрезок вокруг якоря, границы не выходят за диапазон', () => {
+    const range = { startMs: at(2024, 1, 1), endMs: at(2024, 6, 1) };
+    const bounds = fullAxisWindow(range, 'day', 1);
+    const win = { startMs: at(2024, 3, 1), endMs: at(2024, 4, 1) };
+    const zoomed = zoomAxisWindow(win, 1 / AXIS_ZOOM_FACTOR, 0.5, bounds);
+    assert.ok(zoomed.endMs - zoomed.startMs < win.endMs - win.startMs, 'приближение сужает отрезок');
+    const center = (zoomed.startMs + zoomed.endMs) / 2;
+    assert.ok(Math.abs(center - (win.startMs + win.endMs) / 2) < 2 * DAY_MS, 'якорь остаётся на месте');
+    const minSpan = clampAxisWindow(win, bounds, 2 * DAY_MS);
+    assert.ok(minSpan.endMs - minSpan.startMs >= 2 * DAY_MS);
+    const extended = zoomAxisWindow(win, 100, 0, bounds);
+    assert.equal(extended.startMs, bounds.startMs);
+    assert.equal(extended.endMs, bounds.endMs);
+    const visible = ensurePositionVisible(
+      { startMs: at(2024, 1, 1), endMs: at(2024, 2, 1) },
+      at(2024, 5, 15),
+      bounds,
+      'day',
+      1,
+    );
+    assert.ok(visible.startMs <= at(2024, 5, 15) && visible.endMs > at(2024, 5, 15));
+  });
+
+  it('тики оси — от годов до дней, не больше 8 подписей (2c7b1209)', () => {
+    const yearWin = { startMs: at(2015, 1, 1), endMs: at(2024, 1, 1) };
+    const yearTicks = buildAxisTicks(yearWin, 1);
+    assert.equal(yearTicks[0]?.unit, 'year');
+    assert.ok(yearTicks.length <= 8 && yearTicks.length >= 2);
+    assert.match(yearTicks[0]?.label ?? '', /^\d{4}$/);
+    const monthWin = { startMs: at(2024, 1, 1), endMs: at(2024, 6, 1) };
+    const monthTicks = buildAxisTicks(monthWin, 1);
+    assert.equal(monthTicks[0]?.unit, 'month');
+    assert.ok(monthTicks.length <= 8);
+    const dayWin = { startMs: at(2024, 3, 1), endMs: at(2024, 3, 8) };
+    const dayTicks = buildAxisTicks(dayWin, 1);
+    assert.equal(dayTicks[0]?.unit, 'day');
+    assert.equal(dayTicks[0]?.label, '01.03');
+    const weekWin = { startMs: at(2024, 3, 1), endMs: at(2024, 3, 25) };
+    assert.equal(buildAxisTicks(weekWin, 1)[0]?.unit, 'week');
+    assert.deepEqual(buildAxisTicks({ startMs: 10, endMs: 10 }, 1), []);
+  });
+
+  it('пустой промежуток проматывается, если дольше 5 секунд на скорости (d5e7d388)', () => {
+    assert.equal(gapPlaybackSeconds(10 * DAY_MS, 1), 10);
+    assert.equal(gapPlaybackSeconds(10 * DAY_MS, 2), 5);
+    assert.equal(shouldSkipGap(10 * DAY_MS, 1), true);
+    assert.equal(shouldSkipGap(10 * DAY_MS, 2), false, 'ровно 5 секунд — не «дольше»');
+    assert.equal(shouldSkipGap(6 * DAY_MS, 1), true);
+    assert.equal(shouldSkipGap(5 * DAY_MS, 0.5), true);
+    assert.equal(gapPlaybackSeconds(0, 1), 0);
+    assert.equal(shouldSkipGap(10 * DAY_MS, 0), true, 'нулевая скорость — как бесконечно долго');
+  });
+
+  it('мысль видна весь период появления и гаснет на его границе (74713726)', () => {
+    const appearance = at(2024, 3, 14, 15);
+    assert.equal(thoughtExistsAt(at(2024, 3, 13, 23), appearance, 'day'), false);
+    assert.equal(thoughtExistsAt(at(2024, 3, 14), appearance, 'day'), true, 'весь день появления');
+    assert.equal(thoughtExistsAt(at(2024, 3, 15), appearance, 'day'), true);
+    assert.equal(thoughtExistsAt(at(2024, 3, 11), appearance, 'week', 1), true, 'неделя появления');
+    assert.equal(thoughtExistsAt(at(2024, 3, 10), appearance, 'week', 1), false, 'прошлая неделя');
+    assert.equal(thoughtExistsAt(at(2024, 3, 4), appearance, 'week', 1), false);
+  });
+
+  it('поиск мысли: есть на момент — камера, нет — ползунок к появлению (094c58ee)', () => {
+    const appearance = new Map([['a', at(2024, 3, 14, 15)]]);
+    const range = { startMs: at(2024, 3, 10), endMs: at(2024, 3, 20) };
+    const present = searchTargetForThought(
+      'a',
+      appearance,
+      at(2024, 3, 15),
+      range,
+      'day',
+      1,
+    );
+    assert.deepEqual(present, { kind: 'camera', thoughtId: 'a', positionMs: at(2024, 3, 15) });
+    const absent = searchTargetForThought('a', appearance, at(2024, 3, 12), range, 'day', 1);
+    assert.deepEqual(absent, { kind: 'move', thoughtId: 'a', positionMs: at(2024, 3, 14) });
+    assert.deepEqual(
+      searchTargetForThought('zzz', appearance, at(2024, 3, 12), range, 'day', 1),
+      { kind: 'unknown', thoughtId: 'zzz' },
+    );
+  });
+
+  it('видимые периоды и индекс позиции согласованы', () => {
+    const range = { startMs: at(2024, 3, 11), endMs: at(2024, 3, 18) };
+    const periods = listPeriods(range, 'day', 1);
+    assert.deepEqual(periods, [
+      at(2024, 3, 11),
+      at(2024, 3, 12),
+      at(2024, 3, 13),
+      at(2024, 3, 14),
+      at(2024, 3, 15),
+      at(2024, 3, 16),
+      at(2024, 3, 17),
+      at(2024, 3, 18),
+    ]);
+    assert.equal(findPeriodIndex(periods, at(2024, 3, 14)), 3);
+    assert.equal(findPeriodIndex(periods, at(2024, 3, 14, 12)), -1);
+    const visible = visiblePeriods(range, 'day', 1, {
+      startMs: at(2024, 3, 13),
+      endMs: at(2024, 3, 16),
+    });
+    assert.deepEqual(visible, [at(2024, 3, 13), at(2024, 3, 14), at(2024, 3, 15)]);
+  });
+});
+
+describe('timelapse time-strip: состояние, отбор, DOM', () => {
+  it('кодек состояния ui_state: скорость 0,1–30, битые поля — по умолчанию (d32c34cd, 65e4d452)', () => {
+    const defaults = defaultTimelapseSavedState();
+    assert.deepEqual(defaults, {
+      positionMs: null,
+      scale: null,
+      speedDaysPerSec: TIMELAPSE_SPEED_DEFAULT,
+      quality: TIMELAPSE_QUALITY_DEFAULT,
+      filter: null,
+    });
+    assert.equal(defaults.quality, '1080p');
+    assert.equal(clampSpeed(0), TIMELAPSE_SPEED_MIN);
+    assert.equal(clampSpeed(100), TIMELAPSE_SPEED_MAX);
+    assert.equal(clampSpeed('x'), TIMELAPSE_SPEED_DEFAULT);
+    const parsed = parseTimelapseSavedState(
+      JSON.stringify({
+        positionMs: at(2024, 3, 1),
+        scale: 'week',
+        speedDaysPerSec: 30,
+        quality: '4k',
+        filter: { version: 1, filter: { op: 'and', items: [] } },
+      }),
+    );
+    assert.equal(parsed.positionMs, at(2024, 3, 1));
+    assert.equal(parsed.scale, 'week');
+    assert.equal(parsed.speedDaysPerSec, 30);
+    assert.equal(parsed.quality, '4k');
+    assert.notEqual(parsed.filter, null);
+    assert.deepEqual(parseTimelapseSavedState('not json'), defaults);
+    assert.deepEqual(parseTimelapseSavedState(''), defaults);
+    assert.deepEqual(
+      parseTimelapseSavedState({ scale: 'century', quality: '8k', speedDaysPerSec: 1000 }),
+      { ...defaults, speedDaysPerSec: TIMELAPSE_SPEED_MAX },
+    );
+    const round = parseTimelapseSavedState(
+      serializeTimelapseSavedState({
+        positionMs: null,
+        scale: null,
+        speedDaysPerSec: 0.1,
+        quality: '720p',
+        filter: null,
+      }),
+    );
+    assert.equal(round.speedDaysPerSec, 0.1);
+    assert.equal(round.quality, '720p');
+  });
+
+  it('пересечение с id-набором отбора: только мысли набора и связи между ними (0a0e323e)', () => {
+    const history = historyOf({
+      thoughts: [
+        ['a', at(2024, 1, 1), at(2024, 1, 1), at(2024, 1, 1), true, false],
+        ['b', at(2024, 1, 2), at(2024, 1, 2), at(2024, 1, 2), true, false],
+        ['c', at(2024, 1, 3), at(2024, 1, 3), at(2024, 1, 3), true, false],
+      ],
+      links: [
+        ['ab', 'a', 'b', at(2024, 1, 4), at(2024, 1, 4), true, false],
+        ['ac', 'a', 'c', at(2024, 1, 5), at(2024, 1, 5), true, false],
+        ['bc', 'b', 'c', at(2024, 1, 6), at(2024, 1, 6), true, false],
+      ],
+      diary: [
+        ['d1', 'a', at(2024, 1, 7), at(2024, 1, 8)],
+        ['d2', 'c', at(2024, 1, 8), at(2024, 1, 9)],
+        ['d3', 'ab', at(2024, 1, 9), at(2024, 1, 10)],
+        ['d4', 'ac', at(2024, 1, 10), at(2024, 1, 11)],
+      ],
+    });
+    assert.equal(filterTimelapseHistory(history, null), history, 'без отбора — та же история');
+    const filtered = filterTimelapseHistory(history, new Set(['a', 'b']));
+    assert.deepEqual(
+      filtered.thoughts.map((row) => row[0]),
+      ['a', 'b'],
+    );
+    assert.deepEqual(
+      filtered.links.map((row) => row[0]),
+      ['ab'],
+      'связь остаётся только когда оба конца в наборе',
+    );
+    assert.deepEqual(
+      filtered.diary.map((row) => row[0]),
+      ['d1', 'd3'],
+      'дневник — записи отобранных мыслей и связей',
+    );
+    assert.deepEqual(filterTimelapseHistory(history, new Set()).thoughts, []);
+  });
+
+  installShim();
+
+  it('createTimeStrip: полоса, подсветка периода, поле даты, плашка «Перемотка…»', () => {
+    const changes: number[] = [];
+    const strip = createTimeStrip({ firstDayOfWeek: 1, onPositionChange: (ms) => changes.push(ms) });
+    const range = { startMs: at(2024, 3, 11), endMs: at(2024, 3, 14) };
+    strip.setState({ range, scale: 'day', positionMs: range.startMs });
+    assert.equal(strip.root.getAttribute('data-timelapse-range-start'), String(range.startMs));
+    assert.equal(strip.root.getAttribute('data-timelapse-range-end'), String(range.endMs));
+    assert.equal(strip.root.getAttribute('data-timelapse-scale'), 'day');
+    assert.equal(strip.root.getAttribute('data-timelapse-disabled'), 'false');
+    assert.equal(strip.slider.min, '0');
+    assert.equal(strip.slider.max, '3');
+    assert.equal(strip.slider.value, '0');
+    const highlight = strip.axis.children[1] as unknown as ShimElement;
+    assert.equal(highlight.hidden, false);
+    assert.equal(highlight.getAttribute('data-period-start'), String(at(2024, 3, 11)));
+    assert.equal(highlight.getAttribute('data-period-end'), String(at(2024, 3, 12)));
+    assert.ok(highlight.style.width !== '0%' && highlight.style.width !== '');
+    const dateInput = strip.dateRoot.children[0] as unknown as ShimElement;
+    assert.equal(dateInput.value, localDayOfMs(range.startMs));
+
+    // Ползунок: шаг 1 период, подсветка и позиция переезжают.
+    strip.slider.value = '2';
+    (strip.slider as unknown as ShimElement).fire('input');
+    assert.equal(strip.root.getAttribute('data-timelapse-position'), String(at(2024, 3, 13)));
+    assert.equal(highlight.getAttribute('data-period-start'), String(at(2024, 3, 13)));
+    assert.equal(highlight.getAttribute('data-period-end'), String(at(2024, 3, 14)));
+    assert.deepEqual(changes, [at(2024, 3, 13)]);
+
+    // Поле точной даты: дата вне диапазона прижимается к границе.
+    dateInput.value = localDayOfMs(at(2025, 1, 1));
+    dateInput.fire('change');
+    assert.equal(strip.root.getAttribute('data-timelapse-position'), String(range.endMs));
+    assert.equal(dateInput.value, localDayOfMs(range.endMs));
+    assert.equal(changes.at(-1), range.endMs);
+    dateInput.value = '2020-01-01';
+    dateInput.fire('change');
+    assert.equal(strip.root.getAttribute('data-timelapse-position'), String(range.startMs));
+    assert.equal(msOfLocalDay('2020-01-01'), at(2020, 1, 1));
+
+    // Плашка «Перемотка…»: hidden и attr.
+    const skip = strip.axis.children[2] as unknown as ShimElement;
+    assert.equal(skip.hidden, true);
+    strip.setSkipping(true);
+    assert.equal(skip.hidden, false);
+    assert.equal(strip.root.getAttribute('data-timelapse-skipping'), 'true');
+    strip.setSkipping(false);
+    assert.equal(skip.hidden, true);
+
+    // Зум оси: Ctrl+колесо, без Ctrl — не реагируем.
+    const axis = strip.axis as unknown as ShimElement;
+    axis.rect = { left: 0, top: 0, right: 200, bottom: 36, width: 200, height: 36 };
+    const before = Number(strip.root.getAttribute('data-timelapse-view-start'));
+    const beforeEnd = Number(strip.root.getAttribute('data-timelapse-view-end'));
+    let prevented = 0;
+    axis.fire('wheel', { ctrlKey: true, deltaY: -100, clientX: 100, preventDefault: () => prevented++ });
+    assert.equal(prevented, 1);
+    const afterStart = Number(strip.root.getAttribute('data-timelapse-view-start'));
+    const afterEnd = Number(strip.root.getAttribute('data-timelapse-view-end'));
+    assert.ok(afterEnd - afterStart < beforeEnd - before, 'Ctrl+колесо вверх приближает ось');
+    axis.fire('wheel', { ctrlKey: false, deltaY: -100, clientX: 100, preventDefault: () => prevented++ });
+    assert.equal(prevented, 1, 'без Ctrl колесо не перехватывается');
+
+    // Пустая сеть/выключенная полоса: disabled, позиция не двигается.
+    strip.setState({ range: null, scale: 'day', positionMs: null, disabled: true });
+    assert.equal(strip.root.getAttribute('data-timelapse-disabled'), 'true');
+    assert.equal(strip.slider.disabled, true);
+    assert.equal(dateInput.disabled, true);
+    assert.equal(highlight.hidden, true);
+    strip.destroy();
+  });
+});

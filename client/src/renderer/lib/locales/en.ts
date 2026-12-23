@@ -3135,11 +3135,38 @@ export const en = {
   'panel.publicationsReader': 'Publication reading',
   'panel.activity': 'Activity',
   'panel.filters': 'Filters',
-  // «Timelapse» view (task f94af44b, wave 1 of techn. project aa432b2b): canvas
-  // stub under the engine and the Start/Stop command (requirement 44ab45ce).
+  // «Timelapse» view (task f94af44b, wave 1 of techn. project aa432b2b; wave 3 —
+  // task 17938f0d: time strip, settings, search, Start/Stop).
   'timelapse.stub.title': 'Network timelapse',
   'timelapse.stub.hint':
-    'The force graph of the network history will appear here once the playback engine is connected.',
+    'The network history graph will appear here. Press "Start" to begin playback from the start of the range.',
+  'timelapse.empty.title': 'Network history is empty',
+  'timelapse.empty.hint': 'There are no thoughts in the network yet — there is nothing to show in the timelapse.',
+  'timelapse.retry': 'Retry',
+  'timelapse.strip.slider': 'Position on the time strip',
+  'timelapse.strip.date': 'Date on the time strip',
+  'timelapse.strip.skipping': 'Skipping…',
+  'timelapse.search.placeholder': 'Find a thought…',
+  'timelapse.search.ariaLabel': 'Search for a thought in the timelapse',
+  'timelapse.search.header': 'Thoughts',
+  'timelapse.settings.button': 'Timelapse settings',
+  'timelapse.settings.title': 'Timelapse settings',
+  'timelapse.settings.scale': 'Scale',
+  'timelapse.settings.speed': 'Speed',
+  'timelapse.settings.speedValue': '%1 days/s',
+  'timelapse.settings.quality': 'Video quality',
+  'timelapse.settings.filter': 'Thought filter',
+  'timelapse.settings.filterHint':
+    'Show only thoughts matching the filter conditions in the timelapse.',
+  'timelapse.scale.day': 'Day',
+  'timelapse.scale.week': 'Week',
+  'timelapse.scale.month': 'Month',
+  'timelapse.quality.720p': '720p',
+  'timelapse.quality.1080p': 'Full HD',
+  'timelapse.quality.4k': '4K',
+  'timelapse.action.start': 'Start',
+  'timelapse.action.stop': 'Stop',
+  'timelapse.filter.failed': 'Failed to load the thought filter: %1',
   'action.timelapse.play': 'Timelapse start/stop',
 
   // ------------------------------------------------------------------------

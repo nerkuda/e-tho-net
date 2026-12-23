@@ -1491,6 +1491,16 @@ export class RestClient {
     return this.request('GET', `/networks/${encodeURIComponent(id)}/statistics`);
   }
 
+  /**
+   * `GET /networks/{id}/timelapse-history` — снимок метаданных истории
+   * таймлапса (0.18.1, задача 3ebe4827; контракт 31f2bcdc, ADR b1a6fe13).
+   * Ответ — компактные кортежи мыслей, связей и дневниковых записей; сжатие
+   * gzip/br `fetch` декодирует прозрачно.
+   */
+  public async timelapseHistory(id: string): Promise<import('@etn/shared').TimelapseHistory> {
+    return this.request('GET', `/networks/${encodeURIComponent(id)}/timelapse-history`);
+  }
+
   // -------------------------------------------------------------------------
   // §6 Thoughts
   // -------------------------------------------------------------------------

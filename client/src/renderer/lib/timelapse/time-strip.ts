@@ -1,0 +1,944 @@
+/**
+ * Полоса времени таймлапса — новый модуль дизайн-системы (волна 3 ТП
+ * «Таймлапс сети» aa432b2b, задача 17938f0d; требования 2c7b1209, a9deae08,
+ * 61c6cce2, 5e?; ADR — «Полоса времени таймлапса — отдельный модуль lib/timelapse»).
+ *
+ * **Зачем свой модуль.** Шкал времени в коллекции «Эталонные компоненты GUI»
+ * нет: ползунок (`lib/ui/slider.ts`) умеет только линейное значение, а полосе
+ * нужны периоды по календарю (локальный пояс, `first_day_of_week`), зум оси
+ * Ctrl+колесом, подсветка периода, поле точной даты и плашка «Перемотка…».
+ * Поэтому чистые правила полосы (периоды, диапазон, позиция, зум, тики,
+ * паузы) и её DOM-сборка живут здесь, а контролы внутри собраны фасадами
+ * `lib/ui` (`uiSlider`, `dateField`) — собственных `<input type="range">` нет.
+ *
+ * **Границы.** Модуль не знает о сети, REST, экране и движке: на вход —
+ * `TimelapseHistory` (DTO из `@etn/shared`), масштаб, первый день недели и
+ * текущее время; наружу — состояние полосы и колбэк `onPositionChange`.
+ * Движок воспроизведения (волна 4) использует чистые функции периода/паузы
+ * и `setSkipping` для плашки «Перемотка…».
+ *
+ * Правила проекции (ТП, ключевое решение 4): границы периодов и «сегодня» —
+ * локальный пояс клиента, начало недели — `first_day_of_week` сети (c74099b3);
+ * мысль появляется в `min(created_at, начало самой ранней дневниковой записи)`
+ * (ad53b39c); диапазон — от самой ранней даты появления до «сегодня» (61c6cce2);
+ * масштаб по умолчанию — по возрасту сети (2de6d77d); позиция вне диапазона
+ * прижимается к ближайшей границе (03b5f7fc).
+ *
+ * Сторож: `client/tests/guard-timelapse-time-strip.test.ts` (стандарт
+ * f36a5207); юнит-тесты — `client/tests/lib-timelapse-time-strip.test.ts`.
+ */
+
+import type { FilterAst, TimelapseHistory } from '@etn/shared';
+
+import { dateField } from '../date-field.js';
+import {
+  isValidLocalDay,
+  pad2,
+  resolveFirstDayOfWeek,
+  weekStartOffset,
+  type FirstDayOfWeekSource,
+} from '../dates.js';
+import { div } from '../dom.js';
+import { t } from '../i18n.js';
+import { uiSlider } from '../ui/slider.js';
+
+/** Длительность суток в миллисекундах (для масштаба скорости и возраста сети). */
+export const DAY_MS = 86_400_000;
+
+/**
+ * Ключ локального состояния таймлапса в `ui_state` (пара «пользователь ×
+ * клиент», требование 03b5f7fc). Живёт здесь, а не в `UI_STATE_KEY`
+ * (`shared/src/constants.ts`): `shared` в волне 3 заморожен (DTO готов),
+ * ключ клиентский и наружу контракта не выходит.
+ */
+export const TIMELAPSE_STATE_KEY = 'timelapse_state';
+
+/** Масштаб таймлапса: единица шага ползунка и окно подсветки (a9deae08). */
+export type TimelapseScale = 'day' | 'week' | 'month';
+
+/** Допустимые масштабы в порядке переключателя настроек. */
+export const TIMELAPSE_SCALES: readonly TimelapseScale[] = ['day', 'week', 'month'];
+
+/** Границы скорости воспроизведения, дней в секунду (d32c34cd). */
+export const TIMELAPSE_SPEED_MIN = 0.1;
+export const TIMELAPSE_SPEED_MAX = 30;
+export const TIMELAPSE_SPEED_DEFAULT = 1;
+
+/** Качество ролика (65e4d452): три ступени, по умолчанию Full HD. */
+export type TimelapseQuality = '720p' | '1080p' | '4k';
+export const TIMELAPSE_QUALITIES: readonly TimelapseQuality[] = ['720p', '1080p', '4k'];
+export const TIMELAPSE_QUALITY_DEFAULT: TimelapseQuality = '1080p';
+
+/** Порог «пустого промежутка», который проматывается (d5e7d388): 5 секунд. */
+export const GAP_SKIP_SECONDS = 5;
+
+/** Сколько показывается плашка «Перемотка…» (d5e7d388): 1 секунда. */
+export const SKIP_PLATE_MS = 1000;
+
+/** Во сколько раз одно деление колеса с Ctrl меняет видимый отрезок оси. */
+export const AXIS_ZOOM_FACTOR = 1.25;
+
+/** Минимальный видимый отрезок оси: 2 суток (максимум зума — «до дней»). */
+export const AXIS_MIN_SPAN_MS = 2 * DAY_MS;
+
+/** Потолок числа подписей оси. */
+export const AXIS_MAX_TICKS = 8;
+
+/** Защитный потолок перечисления периодов (≈ 547 лет дней). */
+const MAX_PERIODS = 200_000;
+
+/** Диапазон полосы времени: начало и конец (начало периода «сегодня»). */
+export interface TimeRange {
+  startMs: number;
+  endMs: number;
+}
+
+/** Видимый отрезок оси (зум Ctrl+колесом); границы — миллисекундные инстансы. */
+export interface AxisWindow {
+  startMs: number;
+  endMs: number;
+}
+
+/** Единица подписи оси. */
+export type TickUnit = 'year' | 'month' | 'week' | 'day';
+
+/** Одна подпись оси. */
+export interface AxisTick {
+  ms: number;
+  label: string;
+  unit: TickUnit;
+}
+
+/** Настройки таймлапса (d32c34cd, 65e4d452): масштаб, скорость, качество, отбор. */
+export interface TimelapseSettings {
+  scale: TimelapseScale;
+  speedDaysPerSec: number;
+  quality: TimelapseQuality;
+  /** Отбор мыслей в форме AST-определения (`null` — без отбора). */
+  filter: FilterAst | null;
+}
+
+/**
+ * Локально сохранённое состояние таймлапса (`ui_state`, 03b5f7fc).
+ * `positionMs: null` — позиция ещё не запоминалась (первый вход, a6f53d18);
+ * `scale: null` — масштаб не выбирался, его считают по возрасту сети (2de6d77d).
+ */
+export interface TimelapseSavedState {
+  positionMs: number | null;
+  /** Явно выбранный масштаб; `null` — масштаб считается по возрасту сети. */
+  scale: TimelapseScale | null;
+  speedDaysPerSec: number;
+  quality: TimelapseQuality;
+  filter: FilterAst | null;
+}
+
+/** Проверка значения масштаба. */
+export function isTimelapseScale(value: unknown): value is TimelapseScale {
+  return value === 'day' || value === 'week' || value === 'month';
+}
+
+/** Проверка значения качества ролика. */
+export function isTimelapseQuality(value: unknown): value is TimelapseQuality {
+  return value === '720p' || value === '1080p' || value === '4k';
+}
+
+/** Скорость в допустимых границах (0,1–30 дней/с); нечисло — значение по умолчанию. */
+export function clampSpeed(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return TIMELAPSE_SPEED_DEFAULT;
+  return Math.min(TIMELAPSE_SPEED_MAX, Math.max(TIMELAPSE_SPEED_MIN, value));
+}
+
+/** Локальная «голая дата» `YYYY-MM-DD` момента `ms` в поясе наблюдателя. */
+export function localDayOfMs(ms: number): string {
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+/** Локальная полночь дня `YYYY-MM-DD` в миллисекундах; невалидная дата — `null`. */
+export function msOfLocalDay(day: string): number | null {
+  if (!isValidLocalDay(day)) return null;
+  const year = Number(day.slice(0, 4));
+  const month = Number(day.slice(5, 7));
+  const date = Number(day.slice(8, 10));
+  const value = new Date(year, month - 1, date, 0, 0, 0, 0).getTime();
+  return Number.isNaN(value) ? null : value;
+}
+
+/**
+ * Начало периода масштаба, содержащего момент `ms` (локальный пояс).
+ * День — локальная полночь; неделя — с учётом `firstDayOfWeek` (ISO 1 = пн…7 =
+ * вс, c74099b3); месяц — первое число локального месяца.
+ */
+export function periodStart(ms: number, scale: TimelapseScale, firstDayOfWeek = 1): number {
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return ms;
+  if (scale === 'week') {
+    const offset = weekStartOffset(localDayOfMs(ms), firstDayOfWeek);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() - offset, 0, 0, 0, 0).getTime();
+  }
+  if (scale === 'month') {
+    return new Date(d.getFullYear(), d.getMonth(), 1, 0, 0, 0, 0).getTime();
+  }
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
+}
+
+/** Начало следующего периода масштаба после периода, содержащего `ms`. */
+export function nextPeriodStart(ms: number, scale: TimelapseScale, firstDayOfWeek = 1): number {
+  const start = periodStart(ms, scale, firstDayOfWeek);
+  const d = new Date(start);
+  if (Number.isNaN(d.getTime())) return start;
+  if (scale === 'week') {
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7, 0, 0, 0, 0).getTime();
+  }
+  if (scale === 'month') {
+    return new Date(d.getFullYear(), d.getMonth() + 1, 1, 0, 0, 0, 0).getTime();
+  }
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0, 0).getTime();
+}
+
+/** Конец периода (начало следующего), содержащего `ms`. */
+export function periodEnd(ms: number, scale: TimelapseScale, firstDayOfWeek = 1): number {
+  return nextPeriodStart(periodStart(ms, scale, firstDayOfWeek), scale, firstDayOfWeek);
+}
+
+/**
+ * Дата появления каждой мысли: `min(created_at, начало самой ранней её
+ * дневниковой записи)` (ad53b39c). Записи на связи (legacy `owner_link_id`)
+ * мыслей не порождают — их id нет в карте мыслей. Для HOME правило то же —
+ * её дневниковые записи привязаны к ней как к мысли.
+ */
+export function appearanceByThoughtId(history: TimelapseHistory): Map<string, number> {
+  const appearance = new Map<string, number>();
+  for (const row of history.thoughts) {
+    appearance.set(row[0], row[1]);
+  }
+  for (const row of history.diary) {
+    const existing = appearance.get(row[1]);
+    if (existing === undefined) continue;
+    if (row[2] < existing) appearance.set(row[1], row[2]);
+  }
+  return appearance;
+}
+
+/**
+ * Пересечение истории с серверным id-набором отбора (требование 0a0e323e):
+ * остаются только отобранные мысли, связи между ними (оба конца в наборе) и
+ * дневниковые записи, привязанные к этим мыслям или связям. `selectedIds ===
+ * null` — отбора нет, история возвращается как есть (тот же объект).
+ */
+export function filterTimelapseHistory(
+  history: TimelapseHistory,
+  selectedIds: ReadonlySet<string> | null,
+): TimelapseHistory {
+  if (selectedIds === null) return history;
+  const thoughts = history.thoughts.filter((row) => selectedIds.has(row[0]));
+  const thoughtIds = new Set(thoughts.map((row) => row[0]));
+  const links = history.links.filter((row) => thoughtIds.has(row[1]) && thoughtIds.has(row[2]));
+  const linkIds = new Set(links.map((row) => row[0]));
+  const diary = history.diary.filter((row) => thoughtIds.has(row[1]) || linkIds.has(row[1]));
+  return { thoughts, links, diary };
+}
+
+/** Самая ранняя дата появления мысли; `null` — мыслей в истории нет. */
+export function earliestAppearanceMs(history: TimelapseHistory): number | null {
+  let earliest: number | null = null;
+  for (const value of appearanceByThoughtId(history).values()) {
+    if (earliest === null || value < earliest) earliest = value;
+  }
+  return earliest;
+}
+
+/**
+ * Диапазон полосы времени (61c6cce2): от начала периода самой ранней даты
+ * появления до начала периода «сегодня». Пустая сеть (мыслей нет) — `null`.
+ * Будущая дата шкалу не продвигает: конец — всегда «сегодня», а начало выше
+ * конца прижимается к нему (защита от даты создания в будущем).
+ */
+export function computeTimeRange(
+  history: TimelapseHistory,
+  scale: TimelapseScale,
+  firstDayOfWeek: number,
+  nowMs: number,
+): TimeRange | null {
+  const earliest = earliestAppearanceMs(history);
+  if (earliest === null) return null;
+  const endMs = periodStart(nowMs, scale, firstDayOfWeek);
+  const startMs = Math.min(periodStart(earliest, scale, firstDayOfWeek), endMs);
+  return { startMs, endMs };
+}
+
+/** Возраст сети в днях: от самой ранней даты появления до `nowMs`; пустая — `null`. */
+export function networkAgeDays(history: TimelapseHistory, nowMs: number): number | null {
+  const earliest = earliestAppearanceMs(history);
+  if (earliest === null) return null;
+  return Math.max(0, (nowMs - earliest) / DAY_MS);
+}
+
+/**
+ * Масштаб по умолчанию по возрасту сети (2de6d77d): моложе 30 дней — день,
+ * моложе 365 дней — неделя, старше — месяц. Нет истории (`null`) — день.
+ */
+export function defaultScaleForAge(ageDays: number | null): TimelapseScale {
+  if (ageDays === null) return 'day';
+  if (ageDays < 30) return 'day';
+  if (ageDays < 365) return 'week';
+  return 'month';
+}
+
+/**
+ * Прижатие позиции к диапазону и сетке периодов (03b5f7fc): вне диапазона —
+ * к ближайшей границе (`startMs`/`endMs`), внутри — к началу периода масштаба.
+ */
+export function clampPosition(
+  rawMs: number,
+  range: TimeRange,
+  scale: TimelapseScale,
+  firstDayOfWeek = 1,
+): number {
+  if (!Number.isFinite(rawMs) || rawMs <= range.startMs) return range.startMs;
+  if (rawMs >= range.endMs) return range.endMs;
+  const snapped = periodStart(rawMs, scale, firstDayOfWeek);
+  if (snapped < range.startMs) return range.startMs;
+  if (snapped > range.endMs) return range.endMs;
+  return snapped;
+}
+
+/** Позиция «сегодня» — последний период диапазона (a1f8ad49). */
+export function isAtToday(positionMs: number, range: TimeRange): boolean {
+  return positionMs >= range.endMs;
+}
+
+/** Полный видимый отрезок оси для диапазона: от начала до конца периода «сегодня». */
+export function fullAxisWindow(
+  range: TimeRange,
+  scale: TimelapseScale,
+  firstDayOfWeek = 1,
+): AxisWindow {
+  return {
+    startMs: range.startMs,
+    endMs: periodEnd(range.endMs, scale, firstDayOfWeek),
+  };
+}
+
+/**
+ * Прижатие окна оси к полному отрезку с сохранением длины (не меньше
+ * `minSpanMs`). Пустое/битое окно — полный отрезок.
+ */
+export function clampAxisWindow(
+  win: AxisWindow,
+  bounds: AxisWindow,
+  minSpanMs = AXIS_MIN_SPAN_MS,
+): AxisWindow {
+  const total = bounds.endMs - bounds.startMs;
+  if (!(total > 0)) return { startMs: bounds.startMs, endMs: bounds.startMs };
+  const minSpan = Math.min(Math.max(minSpanMs, 1), total);
+  let span = win.endMs - win.startMs;
+  if (!(span > 0)) return { startMs: bounds.startMs, endMs: bounds.endMs };
+  span = Math.min(total, Math.max(minSpan, span));
+  let start = win.startMs;
+  if (start < bounds.startMs) start = bounds.startMs;
+  if (start + span > bounds.endMs) start = bounds.endMs - span;
+  start = Math.round(start);
+  const end = Math.min(bounds.endMs, Math.round(start + span));
+  if (end - start < span) start = Math.max(bounds.startMs, Math.round(end - span));
+  return { startMs: start, endMs: end };
+}
+
+/**
+ * Зум окна оси (2c7b1209): `factor` > 1 — отдалить (окно шире), < 1 —
+ * приблизить; `anchorFraction` (0…1) — доля под курсором, остающаяся на месте.
+ */
+export function zoomAxisWindow(
+  win: AxisWindow,
+  factor: number,
+  anchorFraction: number,
+  bounds: AxisWindow,
+  minSpanMs = AXIS_MIN_SPAN_MS,
+): AxisWindow {
+  const safeFactor = Number.isFinite(factor) && factor > 0 ? factor : 1;
+  const anchor = Math.min(1, Math.max(0, Number.isFinite(anchorFraction) ? anchorFraction : 0.5));
+  const total = bounds.endMs - bounds.startMs;
+  const minSpan = Math.min(Math.max(minSpanMs, 1), total);
+  const currentSpan = Math.min(total, Math.max(minSpan, win.endMs - win.startMs));
+  const targetSpan = Math.min(total, Math.max(minSpan, currentSpan * safeFactor));
+  const anchorMs = win.startMs + anchor * currentSpan;
+  const start = anchorMs - anchor * targetSpan;
+  return clampAxisWindow({ startMs: start, endMs: start + targetSpan }, bounds, minSpan);
+}
+
+/**
+ * Сдвинуть окно так, чтобы период выбранной позиции оставался в видимом
+ * отрезке (после зума якорь может увести от ползунка).
+ */
+export function ensurePositionVisible(
+  win: AxisWindow,
+  positionMs: number,
+  bounds: AxisWindow,
+  scale: TimelapseScale,
+  firstDayOfWeek = 1,
+  minSpanMs = AXIS_MIN_SPAN_MS,
+): AxisWindow {
+  const clamped = clampAxisWindow(win, bounds, minSpanMs);
+  const span = clamped.endMs - clamped.startMs;
+  const pStart = periodStart(positionMs, scale, firstDayOfWeek);
+  const pEnd = nextPeriodStart(pStart, scale, firstDayOfWeek);
+  if (pStart < clamped.endMs && pEnd > clamped.startMs) return clamped;
+  let start: number;
+  if (pEnd <= clamped.startMs) start = pStart;
+  else start = pEnd - span;
+  return clampAxisWindow({ startMs: start, endMs: start + span }, bounds, minSpanMs);
+}
+
+/** Все начала периодов диапазона включительно (с защитным потолком). */
+export function listPeriods(
+  range: TimeRange,
+  scale: TimelapseScale,
+  firstDayOfWeek = 1,
+): number[] {
+  const out: number[] = [];
+  let cursor = range.startMs;
+  while (out.length < MAX_PERIODS) {
+    out.push(cursor);
+    if (cursor >= range.endMs) break;
+    const next = nextPeriodStart(cursor, scale, firstDayOfWeek);
+    if (!(next > cursor)) break;
+    cursor = next;
+  }
+  return out;
+}
+
+/**
+ * Начала периодов, пересекающих видимый отрезок оси: от периода начала окна
+ * до периода, содержащего момент перед `win.endMs`. Не меньше одного элемента.
+ */
+export function visiblePeriods(
+  range: TimeRange,
+  scale: TimelapseScale,
+  firstDayOfWeek: number,
+  win: AxisWindow,
+): number[] {
+  const out: number[] = [];
+  const first = clampPosition(periodStart(win.startMs, scale, firstDayOfWeek), range, scale, firstDayOfWeek);
+  let cursor = first;
+  while (out.length < MAX_PERIODS) {
+    if (cursor >= win.endMs) break;
+    out.push(cursor);
+    if (cursor >= range.endMs) break;
+    const next = nextPeriodStart(cursor, scale, firstDayOfWeek);
+    if (!(next > cursor)) break;
+    cursor = next;
+  }
+  if (out.length === 0) out.push(first);
+  return out;
+}
+
+/** Индекс позиции в отсортированном списке начал периодов; `-1` — нет. */
+export function findPeriodIndex(periods: readonly number[], positionMs: number): number {
+  let lo = 0;
+  let hi = periods.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const value = periods[mid] as number;
+    if (value === positionMs) return mid;
+    if (value < positionMs) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return -1;
+}
+
+/** Начало единицы подписи, содержащей `ms` (локальный пояс). */
+function tickFloor(ms: number, unit: TickUnit, firstDayOfWeek: number): number {
+  if (unit === 'week') return periodStart(ms, 'week', firstDayOfWeek);
+  const d = new Date(ms);
+  if (unit === 'year') return new Date(d.getFullYear(), 0, 1, 0, 0, 0, 0).getTime();
+  if (unit === 'month') return new Date(d.getFullYear(), d.getMonth(), 1, 0, 0, 0, 0).getTime();
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
+}
+
+/** Следующая единица подписи. */
+function tickNext(ms: number, unit: TickUnit): number {
+  const d = new Date(ms);
+  if (unit === 'year') return new Date(d.getFullYear() + 1, 0, 1, 0, 0, 0, 0).getTime();
+  if (unit === 'month') return new Date(d.getFullYear(), d.getMonth() + 1, 1, 0, 0, 0, 0).getTime();
+  if (unit === 'week') {
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7, 0, 0, 0, 0).getTime();
+  }
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0, 0).getTime();
+}
+
+/** Подпись тика: год `YYYY`, месяц `YYYY-MM`, день/неделя `DD.MM`. */
+function tickLabel(ms: number, unit: TickUnit): string {
+  const d = new Date(ms);
+  if (unit === 'year') return String(d.getFullYear());
+  const month = pad2(d.getMonth() + 1);
+  if (unit === 'month') return `${d.getFullYear()}-${month}`;
+  return `${pad2(d.getDate())}.${month}`;
+}
+
+/** Генерация тиков одной единицы в пределах видимого окна `[start, end)`. */
+function generateTicks(win: AxisWindow, unit: TickUnit, firstDayOfWeek: number): number[] {
+  const ticks: number[] = [];
+  let cursor = tickFloor(win.startMs, unit, firstDayOfWeek);
+  if (cursor < win.startMs) cursor = tickNext(cursor, unit);
+  while (cursor < win.endMs && ticks.length < MAX_PERIODS) {
+    ticks.push(cursor);
+    const next = tickNext(cursor, unit);
+    if (!(next > cursor)) break;
+    cursor = next;
+  }
+  return ticks;
+}
+
+/** Единица подписи по длине видимого отрезка: годы → месяцы → недели → дни. */
+function pickTickUnit(spanMs: number): TickUnit {
+  if (spanMs > 3 * 365 * DAY_MS) return 'year';
+  if (spanMs > 90 * DAY_MS) return 'month';
+  if (spanMs > 14 * DAY_MS) return 'week';
+  return 'day';
+}
+
+/**
+ * Подписи оси для видимого окна (2c7b1209: от годов до дней). Единица
+ * выбирается по длине отрезка и дробится до `maxTicks` (не более 8): сначала
+ * укрупнением (день → неделя → месяц → год), у годов — шагом.
+ */
+export function buildAxisTicks(
+  win: AxisWindow,
+  firstDayOfWeek = 1,
+  maxTicks = AXIS_MAX_TICKS,
+): AxisTick[] {
+  if (!(win.endMs > win.startMs)) return [];
+  const limit = Math.max(1, maxTicks);
+  const order: readonly TickUnit[] = ['day', 'week', 'month', 'year'];
+  let unit = pickTickUnit(win.endMs - win.startMs);
+  let ticks = generateTicks(win, unit, firstDayOfWeek);
+  while (ticks.length > limit && unit !== 'year') {
+    unit = order[Math.min(order.length - 1, order.indexOf(unit) + 1)] as TickUnit;
+    ticks = generateTicks(win, unit, firstDayOfWeek);
+  }
+  if (ticks.length > limit) {
+    const stride = Math.ceil(ticks.length / limit);
+    ticks = ticks.filter((_ms, index) => index % stride === 0).slice(0, limit);
+  }
+  return ticks.map((ms) => ({ ms, label: tickLabel(ms, unit), unit }));
+}
+
+/** Длительность пустого промежутка в секундах на скорости `speedDaysPerSec`. */
+export function gapPlaybackSeconds(gapMs: number, speedDaysPerSec: number): number {
+  if (!(speedDaysPerSec > 0)) return Number.POSITIVE_INFINITY;
+  return Math.max(0, gapMs) / DAY_MS / speedDaysPerSec;
+}
+
+/**
+ * Проматывается ли пустой промежуток (d5e7d388): дольше 5 секунд на выбранной
+ * скорости. Волна 4 зовёт это при выборе следующей остановки воспроизведения
+ * и показывает плашку `setSkipping(true)`.
+ */
+export function shouldSkipGap(gapMs: number, speedDaysPerSec: number): boolean {
+  return gapPlaybackSeconds(gapMs, speedDaysPerSec) > GAP_SKIP_SECONDS;
+}
+
+/** Есть ли мысль на выбранный момент: период появления не позже выбранного (74713726). */
+export function thoughtExistsAt(
+  positionMs: number,
+  appearanceMs: number,
+  scale: TimelapseScale,
+  firstDayOfWeek = 1,
+): boolean {
+  return periodStart(appearanceMs, scale, firstDayOfWeek) <= positionMs;
+}
+
+/** Что делать при выборе мысли в строке поиска (094c58ee). */
+export type SearchTarget =
+  | { kind: 'camera'; thoughtId: string; positionMs: number }
+  | { kind: 'move'; thoughtId: string; positionMs: number }
+  | { kind: 'unknown'; thoughtId: string };
+
+/**
+ * Выбор мысли в строке поиска (094c58ee): мысль есть на момент — камера к
+ * ней (`camera`); её ещё нет — ползунок к моменту появления (`move`, прижата
+ * к диапазону). Мысли нет в истории — `unknown`.
+ */
+export function searchTargetForThought(
+  thoughtId: string,
+  appearance: ReadonlyMap<string, number>,
+  positionMs: number,
+  range: TimeRange,
+  scale: TimelapseScale,
+  firstDayOfWeek = 1,
+): SearchTarget {
+  const appearanceMs = appearance.get(thoughtId);
+  if (appearanceMs === undefined) return { kind: 'unknown', thoughtId };
+  if (thoughtExistsAt(positionMs, appearanceMs, scale, firstDayOfWeek)) {
+    return { kind: 'camera', thoughtId, positionMs };
+  }
+  return {
+    kind: 'move',
+    thoughtId,
+    positionMs: clampPosition(appearanceMs, range, scale, firstDayOfWeek),
+  };
+}
+
+/** Состояние по умолчанию: позиция и масштаб не запомнены, скорость 1 дн/с, Full HD. */
+export function defaultTimelapseSavedState(): TimelapseSavedState {
+  return {
+    positionMs: null,
+    scale: null,
+    speedDaysPerSec: TIMELAPSE_SPEED_DEFAULT,
+    quality: TIMELAPSE_QUALITY_DEFAULT,
+    filter: null,
+  };
+}
+
+/** Является ли значение AST-определением отбора (структурная проверка). */
+function isFilterAstValue(value: unknown): value is FilterAst {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { filter?: unknown }).filter === 'object' &&
+    (value as { filter?: unknown }).filter !== null
+  );
+}
+
+/**
+ * Разбор сохранённого состояния из `ui_state` (`string | object | null`):
+ * битые поля заменяются значениями по умолчанию, скорость прижимается к
+ * 0,1–30, неизвестный масштаб/качество/фильтр — «не задано».
+ */
+export function parseTimelapseSavedState(raw: unknown): TimelapseSavedState {
+  const base = defaultTimelapseSavedState();
+  let value: unknown = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed === '') return base;
+    try {
+      value = JSON.parse(trimmed);
+    } catch {
+      return base;
+    }
+  }
+  if (typeof value !== 'object' || value === null) return base;
+  const record = value as Record<string, unknown>;
+  const positionMs =
+    typeof record.positionMs === 'number' && Number.isFinite(record.positionMs)
+      ? record.positionMs
+      : null;
+  return {
+    positionMs,
+    scale: isTimelapseScale(record.scale) ? record.scale : null,
+    speedDaysPerSec: clampSpeed(record.speedDaysPerSec),
+    quality: isTimelapseQuality(record.quality) ? record.quality : base.quality,
+    filter: isFilterAstValue(record.filter) ? record.filter : null,
+  };
+}
+
+/** Сериализация состояния для `ui_state` (строка JSON). */
+export function serializeTimelapseSavedState(state: TimelapseSavedState): string {
+  return JSON.stringify({
+    positionMs: state.positionMs,
+    scale: state.scale,
+    speedDaysPerSec: clampSpeed(state.speedDaysPerSec),
+    quality: state.quality,
+    filter: state.filter,
+  });
+}
+
+/** Опции {@link createTimeStrip}. */
+export interface TimeStripOptions {
+  /** Источник первого дня недели сети (число или резолвер, читается в момент вызова). */
+  firstDayOfWeek?: FirstDayOfWeekSource;
+  /** Пользователь сдвинул ползунок или ввёл дату — новая позиция (начало периода). */
+  onPositionChange?: (positionMs: number) => void;
+}
+
+/** Состояние, которое экран передаёт в полосу. */
+export interface TimeStripViewState {
+  range: TimeRange | null;
+  scale: TimelapseScale;
+  positionMs: number | null;
+  /** Полоса недоступна (загрузка/ошибка/пустая сеть). */
+  disabled?: boolean;
+}
+
+/** Дескриптор построенной полосы времени. */
+export interface TimeStripHandle {
+  root: HTMLElement;
+  /** Ось с тиками, подсветкой периода и плашкой «Перемотка…». */
+  axis: HTMLElement;
+  /** Ползунок (нативный range фасада `lib/ui/slider`). */
+  slider: HTMLInputElement;
+  /** Корень поля точной даты (`lib/date-field`). */
+  dateRoot: HTMLElement;
+  /** Обновить состояние полосы (диапазон, масштаб, позиция). */
+  setState(state: TimeStripViewState): void;
+  /** Текущее состояние и видимый отрезок оси. */
+  state(): TimeStripViewState & { window: AxisWindow | null };
+  /** Показать/скрыть плашку «Перемотка…» (d5e7d388). */
+  setSkipping(skipping: boolean): void;
+  /** Снять слушатели (teardown вида). */
+  destroy(): void;
+}
+
+/**
+ * Строит полосу времени таймлапса: ось с тиками и подсветкой периода, ползунок
+ * (фасад `uiSlider`), поле точной даты (`dateField`) и плашку «Перемотка…».
+ *
+ * Зум оси — Ctrl+колесо над осью (2c7b1209); якорь — доля под курсором.
+ * Ползунок идёт по периодам видимого отрезка, шаг — 1 период масштаба
+ * (a9deae08). Позиция вне диапазона прижимается (03b5f7fc).
+ */
+export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
+  const fdw = (): number => resolveFirstDayOfWeek(opts.firstDayOfWeek);
+
+  let range: TimeRange | null = null;
+  let scale: TimelapseScale = 'day';
+  let positionMs: number | null = null;
+  let windowMs: AxisWindow | null = null;
+  let bounds: AxisWindow | null = null;
+  let periods: number[] = [];
+  let disabled = false;
+
+  const root = div('timestrip');
+  const axis = div('timestrip-axis');
+  const ticksBox = div('timestrip-ticks');
+  const highlight = div('timestrip-highlight');
+  const skipPlate = div('timestrip-skip');
+  skipPlate.setAttribute('role', 'status');
+  skipPlate.setAttribute('aria-live', 'polite');
+  skipPlate.textContent = t('timelapse.strip.skipping');
+  skipPlate.hidden = true;
+  axis.append(ticksBox, highlight, skipPlate);
+
+  const controls = div('timestrip-controls');
+  const date = dateField({
+    ariaLabel: t('timelapse.strip.date'),
+    hideClear: true,
+    onChange: (value) => {
+      onDateTyped(value);
+    },
+  });
+  const dateRoot = date.root;
+  const slider = uiSlider({
+    min: 0,
+    max: 0,
+    step: 1,
+    value: 0,
+    ariaLabel: t('timelapse.strip.slider'),
+    formatValue: (value) => {
+      const period = periods[Math.round(value)];
+      return period === undefined ? '' : localDayOfMs(period);
+    },
+    onInput: (value) => {
+      const period = periods[Math.round(value)];
+      if (period === undefined) return;
+      commitPosition(period);
+    },
+  });
+  const sliderEl = slider.root as HTMLInputElement;
+  sliderEl.classList.add('timestrip-slider');
+  controls.append(sliderEl, dateRoot);
+  root.append(axis, controls);
+
+  /** Позиция из пользовательского ввода: прижать к диапазону и запомнить. */
+  function commitPosition(next: number): void {
+    if (range === null) return;
+    const clamped = clampPosition(next, range, scale, fdw());
+    positionMs = clamped;
+    syncPosition();
+    opts.onPositionChange?.(clamped);
+  }
+
+  /** Ввод даты в поле точной даты (2c7b1209). */
+  function onDateTyped(value: string): void {
+    if (range === null) return;
+    const ms = msOfLocalDay(value);
+    if (ms === null) return;
+    commitPosition(ms);
+  }
+
+  /** Пересчитать видимые периоды по текущему окну. */
+  function refreshPeriods(): void {
+    if (range === null || windowMs === null) {
+      periods = [];
+      return;
+    }
+    periods = visiblePeriods(range, scale, fdw(), windowMs);
+  }
+
+  /** Перерисовать тики оси. */
+  function syncTicks(): void {
+    ticksBox.replaceChildren();
+    if (windowMs === null) return;
+    const span = windowMs.endMs - windowMs.startMs;
+    if (!(span > 0)) return;
+    for (const tick of buildAxisTicks(windowMs, fdw())) {
+      const node = div('timestrip-tick');
+      node.textContent = tick.label;
+      node.style.left = `${((tick.ms - windowMs.startMs) / span) * 100}%`;
+      ticksBox.append(node);
+    }
+  }
+
+  /** Подсветка периода под ползунком (a9deae08). */
+  function syncHighlight(): void {
+    if (windowMs === null || positionMs === null || range === null) {
+      highlight.style.left = '0%';
+      highlight.style.width = '0%';
+      highlight.hidden = true;
+      return;
+    }
+    const span = windowMs.endMs - windowMs.startMs;
+    if (!(span > 0)) {
+      highlight.style.left = '0%';
+      highlight.style.width = '0%';
+      highlight.hidden = true;
+      return;
+    }
+    const pStart = periodStart(positionMs, scale, fdw());
+    const pEnd = nextPeriodStart(pStart, scale, fdw());
+    const left = Math.min(1, Math.max(0, (pStart - windowMs.startMs) / span));
+    const right = Math.min(1, Math.max(0, (pEnd - windowMs.startMs) / span));
+    highlight.hidden = false;
+    highlight.style.left = `${left * 100}%`;
+    highlight.style.width = `${Math.max(0, right - left) * 100}%`;
+    highlight.setAttribute('data-period-start', String(pStart));
+    highlight.setAttribute('data-period-end', String(pEnd));
+  }
+
+  /** Синхронизировать ползунок, поле даты, подсветку и data-атрибуты. */
+  function syncPosition(): void {
+    if (range === null || windowMs === null) {
+      sliderEl.disabled = true;
+      sliderEl.min = '0';
+      sliderEl.max = '0';
+      sliderEl.value = '0';
+      date.input.disabled = true;
+      date.setValue('');
+      syncHighlight();
+      syncAttributes();
+      return;
+    }
+    const index = positionMs === null ? -1 : findPeriodIndex(periods, positionMs);
+    const maxIndex = Math.max(0, periods.length - 1);
+    sliderEl.disabled = disabled;
+    sliderEl.min = '0';
+    sliderEl.max = String(maxIndex);
+    sliderEl.value = String(index < 0 ? 0 : index);
+    slider.setValue(index < 0 ? 0 : index);
+    date.input.disabled = disabled;
+    date.setValue(positionMs === null ? '' : localDayOfMs(positionMs));
+    syncHighlight();
+    syncAttributes();
+  }
+
+  /** Программные атрибуты состояния для стенда и тестов. */
+  function syncAttributes(): void {
+    root.setAttribute('data-timelapse-scale', scale);
+    root.setAttribute('data-timelapse-range-start', range === null ? '' : String(range.startMs));
+    root.setAttribute('data-timelapse-range-end', range === null ? '' : String(range.endMs));
+    root.setAttribute('data-timelapse-position', positionMs === null ? '' : String(positionMs));
+    root.setAttribute('data-timelapse-view-start', windowMs === null ? '' : String(windowMs.startMs));
+    root.setAttribute('data-timelapse-view-end', windowMs === null ? '' : String(windowMs.endMs));
+    root.setAttribute('data-timelapse-periods', String(periods.length));
+    root.setAttribute('data-timelapse-disabled', disabled || range === null ? 'true' : 'false');
+  }
+
+  /** Полная перестройка окна/тиков/периодов и позиции. */
+  function refreshAll(): void {
+    if (range === null) {
+      bounds = null;
+      windowMs = null;
+      periods = [];
+      syncTicks();
+      syncHighlight();
+      syncPosition();
+      return;
+    }
+    if (bounds === null) bounds = fullAxisWindow(range, scale, fdw());
+    windowMs = clampAxisWindow(
+      windowMs ?? bounds,
+      bounds,
+      AXIS_MIN_SPAN_MS,
+    );
+    if (positionMs !== null) {
+      windowMs = ensurePositionVisible(windowMs, positionMs, bounds, scale, fdw());
+    }
+    refreshPeriods();
+    syncTicks();
+    syncHighlight();
+    syncPosition();
+  }
+
+  /** Ctrl+колесо над осью — зум оси (2c7b1209). */
+  const onWheel = (event: WheelEvent): void => {
+    if (!event.ctrlKey || range === null || bounds === null || windowMs === null) return;
+    if (!(event.deltaY !== 0)) return;
+    event.preventDefault();
+    const rect = axis.getBoundingClientRect();
+    const width = rect.width > 0 ? rect.width : 0;
+    const anchor = width > 0 ? Math.min(1, Math.max(0, (event.clientX - rect.left) / width)) : 0.5;
+    const factor = event.deltaY < 0 ? 1 / AXIS_ZOOM_FACTOR : AXIS_ZOOM_FACTOR;
+    windowMs = zoomAxisWindow(windowMs, factor, anchor, bounds, AXIS_MIN_SPAN_MS);
+    if (positionMs !== null) {
+      windowMs = ensurePositionVisible(windowMs, positionMs, bounds, scale, fdw());
+    }
+    refreshPeriods();
+    syncTicks();
+    syncHighlight();
+    syncPosition();
+  };
+  axis.addEventListener('wheel', onWheel, { passive: false });
+
+  function setState(state: TimeStripViewState): void {
+    const nextScale = isTimelapseScale(state.scale) ? state.scale : 'day';
+    const nextRange = state.range === null ? null : { startMs: state.range.startMs, endMs: state.range.endMs };
+    const rangeChanged =
+      (range === null) !== (nextRange === null) ||
+      (range !== null &&
+        nextRange !== null &&
+        (range.startMs !== nextRange.startMs || range.endMs !== nextRange.endMs));
+    const scaleChanged = nextScale !== scale;
+    scale = nextScale;
+    range = nextRange;
+    disabled = state.disabled === true;
+    if (range === null) {
+      positionMs = null;
+      bounds = null;
+      windowMs = null;
+      refreshAll();
+      return;
+    }
+    if (rangeChanged || scaleChanged) {
+      bounds = fullAxisWindow(range, scale, fdw());
+      windowMs = bounds;
+    } else if (bounds === null) {
+      bounds = fullAxisWindow(range, scale, fdw());
+    }
+    positionMs = clampPosition(state.positionMs ?? range.startMs, range, scale, fdw());
+    refreshAll();
+  }
+
+  function setSkipping(skipping: boolean): void {
+    skipPlate.hidden = !skipping;
+    root.setAttribute('data-timelapse-skipping', skipping ? 'true' : 'false');
+  }
+
+  function destroy(): void {
+    axis.removeEventListener('wheel', onWheel);
+  }
+
+  setSkipping(false);
+  setState({ range: null, scale: 'day', positionMs: null });
+
+  return {
+    root,
+    axis,
+    slider: sliderEl,
+    dateRoot,
+    setState,
+    state: () => ({ range, scale, positionMs, disabled, window: windowMs }),
+    setSkipping,
+    destroy,
+  };
+}

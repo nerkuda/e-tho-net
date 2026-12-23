@@ -1,0 +1,1110 @@
+/**
+ * Сторож полосы времени таймлапса (волна 3 ТП aa432b2b, задача 17938f0d;
+ * требования 2c7b1209, a9deae08, d32c34cd, 65e4d452, 03b5f7fc, 0a0e323e,
+ * 094c58ee, a1f8ad49).
+ *
+ * Правила (каждое — извлечённый чистый детектор, реальные источники читаются
+ * напрямую):
+ *  1. Полоса времени — отдельный модуль `lib/timelapse/time-strip.ts`,
+ *     который собирает контролы фасадами `lib/ui`: ползунок — `uiSlider`,
+ *     поле точной даты — `dateField`; собственный `<input type="range">` /
+ *     `createElement('input')` в модуле запрещён (стандарт a2488f05).
+ *     Модуль знает о фасадах слайдера и поля даты (импорт), а не только
+ *     упоминает их в комментариях: детектор смотрит вызовы с `(`.
+ *  2. Классы `.timestrip*` из разметки модуля и правила CSS
+ *     `styles/screens/timelapse.css` совпадают с линией
+ *     `EXPECTED_STRIP_CLASSES`: ни использованный класс без правила, ни
+ *     мёртвое правило без разметки, ни пропуск строки линии не проходят.
+ *  3. Скрываемые атрибутом `hidden` элементы плашки «Перемотка…» и подсветки
+ *     периода имеют правило `.класс[hidden] { display: none }` (грабля
+ *     d61b0cb9, сторож `guard-hidden-attribute` — здесь адресно для полосы).
+ *  4. Константы требований в модуле: ключ ui_state `timelapse_state`,
+ *     скорость 0,1–30 дней/с, качество по умолчанию `1080p` и набор
+ *     720p/1080p/4k, порог пустого промежутка 5 с, плашка 1000 мс, не больше
+ *     8 тиков оси.
+ *  5. Ключи `timelapse.*` полосы, поиска, настроек и состояний есть во всех
+ *     трёх словарях (`ru`, `en`, `zh`) — адресно к новым ключам волны 3
+ *     (общий паритет держит `guard-i18n-parity`, здесь — ключи таймлапса).
+ *  6. Экран `screens/timelapse/timelapse.ts` связан с новым модулем
+ *     (`createTimeStrip`), историей (`etn.networks.timelapseHistory`),
+ *     хранением позиции в `ui_state` (`etn.ui.setState` + ключ), настройками
+ *     (`openTimelapseSettingsDialog`), отбором (серверный id-набор
+ *     `etn.structures.queryIds` + клиентское пересечение
+ *     `filterTimelapseHistory`), поиском (`searchTargetForThought`) и
+ *     недоступностью «Старта» на «сегодня» (`isAtToday`).
+ *  7. Диалог настроек `screens/timelapse/settings-dialog.ts` собран фасадами:
+ *     сегментный переключатель (`segmentedControl`), ползунок (`uiSlider`),
+ *     единый редактор отбора (`buildFilterEditor`).
+ *
+ * **Самопроверка (стандарт f36a5207, раздел «Самопроверка сторожа»).** Логика
+ * сторожа — извлечённые чистые функции (`facadeViolations`,
+ * `stripClassViolations`, `hiddenToggleClassViolations`,
+ * `requirementCheckViolations`, `localeKeyViolations`,
+ * `assertionCountViolations`, `caseLineViolations`, `positiveCheckViolations`).
+ * Таблица `SELF_CHECK_CASES` содержит кейсы «должно краснить» и «должно быть
+ * чисто» на каждую ветку каждой функции — по одному ассерту на кейс; кейсы и
+ * линия имён `SELF_CHECK_BASELINE` сверяются двусторонне
+ * (`caseLineViolations`), три стороны сверки разведены по отдельным кейсам.
+ * `assert` обёрнут Proxy-счётчиком `selfCheckAssertions`, и на каждый кейс
+ * требуется ровно одна проверка (`assertionCountViolations`, фикстурные якоря
+ * «нулевое число — красный» и «две проверки — красный»). У каждой линии
+ * включения по данным (`EXPECTED_STRIP_CLASSES`, `HIDDEN_TOGGLE_CLASSES`,
+ * `TIMELAPSE_REQUIREMENT_CONSTANTS`, `TIMELAPSE_LOCALE_FILES`,
+ * `TIMELAPSE_REQUIRED_LOCALE_KEYS`, `SCREEN_WIRING_CHECKS`,
+ * `SETTINGS_FACADE_CHECKS`, `SELF_CHECK_BASELINE`) есть кейс «линия пуста —
+ * красный»; `assertNonEmptyLines` проверяет непустоту всех линий отдельно.
+ * Позитивы-мета `GUARD_POSITIVE_CHECKS` (таблица `GUARD_POSITIVE_BASELINE`)
+ * удерживают счётчик, цикл самопроверки, каждый логический `it` и якорную
+ * сверку в первом и последнем `it`; снятие любого из них краснит прогон.
+ * Реальные проверки читают файлы рендерера напрямую (`directRead`) и
+ * сверяют с общим чтением (`source`) на равенство. Якорный блок
+ * `self-source-anchors` (`selfSourceAnchorSuite`) держит полный текст каждого
+ * `it(...)` и скелет файла вне `it`; пара взаимных якорных `it` — из
+ * помощника `selfSourceAnchorSuite`.
+ *
+ * Границы самопроверки (записаны точно):
+ *  1. Одновременное удаление строки линии и строки данных/кейса одной пары
+ *     неотличимо от «так и было» — граница только для пары «кейс + строка
+ *     линии» (для остальных линий по данным строка и проверка пустоты
+ *     удерживаются ещё и якорем скелета/позитивами).
+ *  2. Снятие якорного блока целиком или обоих якорных `it` при целых
+ *     константах ловится проверкой свежести якорей
+ *     (`npm run guard:anchors:check -- client`, `guard-anchors-fresh.test.ts`),
+ *     а не самим сторожем.
+ *  3. Правка теста с полным пересчётом обоих хешей штатным генератором
+ *     (включая подмену источника/чтения с пересчётом) — открытая граница,
+ *     вынесена заказчику (решение по стандарту `f36a5207`).
+ *  4. `fs.statSync`-сверка в `selfSourceAnchorSuite` сравнивает длину, а не
+ *     содержимое: подмена чтения собственного файла копией-фикстурой той же
+ *     длины ею не ловится.
+ *  5. Сторож статический: семантику чисел (границы периодов, зум, паузы) он
+ *     не проверяет — это делают `lib-timelapse-time-strip.test.ts` и
+ *     сценарии стенда; здесь — структура модуля, фасады, классы, константы,
+ *     ключи словарей и связи экрана.
+ *
+ * Сторож входит в обычный прогон `npm -w @etn/client test`.
+ */
+
+import nodeAssert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { selfSourceAnchorSuite } from './guard-helpers.js';
+
+/**
+ * Счётчик проверок: кейс самопроверки обязан выполнить ровно одну проверку.
+ * Пустой `run()` (снятый ассерт при живом имени кейса) — красный.
+ */
+let selfCheckAssertions = 0;
+const assert: typeof nodeAssert = new Proxy(nodeAssert, {
+  get(target, prop, receiver) {
+    const value = Reflect.get(target, prop, receiver) as unknown;
+    if (typeof value !== 'function') return value;
+    return (...args: unknown[]): unknown => {
+      selfCheckAssertions += 1;
+      return Reflect.apply(value, target, args);
+    };
+  },
+});
+
+const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
+/** Сам файл сторожа: позитивы-мета проверяют его собственный текст. */
+const SELF_FILE = fileURLToPath(import.meta.url);
+
+/** Общее чтение исходника рендерера (относительный путь от `src/renderer`). */
+function source(rel: string): string {
+  return fs.readFileSync(path.join(RENDERER_ROOT, ...rel.split('/')), 'utf8');
+}
+
+/** Независимое прямое чтение реального файла — сверяется с {@link source}. */
+function directRead(rel: string): string {
+  return fs.readFileSync(path.join(RENDERER_ROOT, ...rel.split('/')), 'utf8');
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// ---------------------------------------------------------------------------
+// Линии включения по данным
+// ---------------------------------------------------------------------------
+
+/** Классы полосы времени: разметка модуля ↔ правила CSS ↔ эта линия. */
+const EXPECTED_STRIP_CLASSES: readonly string[] = [
+  'timestrip',
+  'timestrip-axis',
+  'timestrip-controls',
+  'timestrip-highlight',
+  'timestrip-skip',
+  'timestrip-slider',
+  'timestrip-tick',
+  'timestrip-ticks',
+];
+
+/** Классы, скрываемые атрибутом `hidden`: требуют правила `[hidden]`. */
+const HIDDEN_TOGGLE_CLASSES: readonly string[] = ['timestrip-highlight', 'timestrip-skip'];
+
+interface RequirementCheck {
+  /** Имя проверяемой конструкции (для сообщения нарушения). */
+  name: string;
+  /** Обязательный шаблон в исходнике. */
+  pattern: RegExp;
+  /** Причина нарушения, если шаблон не найден. */
+  reason: string;
+}
+
+/** Константы требований волны 3 — значения закреплены в модуле полосы. */
+const TIMELAPSE_REQUIREMENT_CONSTANTS: readonly RequirementCheck[] = [
+  {
+    name: 'TIMELAPSE_STATE_KEY',
+    pattern: /export const TIMELAPSE_STATE_KEY = 'timelapse_state';/,
+    reason: 'ключ ui_state полосы обязан быть timelapse_state (03b5f7fc)',
+  },
+  {
+    name: 'TIMELAPSE_SPEED_MIN',
+    pattern: /export const TIMELAPSE_SPEED_MIN = 0\.1;/,
+    reason: 'нижняя граница скорости — 0,1 дня/с (d32c34cd)',
+  },
+  {
+    name: 'TIMELAPSE_SPEED_MAX',
+    pattern: /export const TIMELAPSE_SPEED_MAX = 30;/,
+    reason: 'верхняя граница скорости — 30 дней/с (d32c34cd)',
+  },
+  {
+    name: 'TIMELAPSE_QUALITY_DEFAULT',
+    pattern: /export const TIMELAPSE_QUALITY_DEFAULT[^=\n]*=\s*'1080p';/,
+    reason: 'качество ролика по умолчанию — Full HD (65e4d452)',
+  },
+  {
+    name: 'TIMELAPSE_QUALITIES',
+    pattern: /export const TIMELAPSE_QUALITIES[^=\n]*=\s*\['720p', '1080p', '4k'\];/,
+    reason: 'набор качеств ролика — 720p / Full HD / 4K (65e4d452)',
+  },
+  {
+    name: 'GAP_SKIP_SECONDS',
+    pattern: /export const GAP_SKIP_SECONDS = 5;/,
+    reason: 'пустой промежуток проматывается дольше 5 секунд (d5e7d388)',
+  },
+  {
+    name: 'SKIP_PLATE_MS',
+    pattern: /export const SKIP_PLATE_MS = 1000;/,
+    reason: 'плашка «Перемотка…» показывается 1 секунду (d5e7d388)',
+  },
+  {
+    name: 'AXIS_MAX_TICKS',
+    pattern: /export const AXIS_MAX_TICKS = 8;/,
+    reason: 'на оси не больше 8 подписей (2c7b1209)',
+  },
+];
+
+/** Словари, в которых обязаны быть ключи таймлапса. */
+const TIMELAPSE_LOCALE_FILES: readonly string[] = ['ru.ts', 'en.ts', 'zh.ts'];
+
+/** Ключи волны 3 (полоса, поиск, настройки, состояния, плашка). */
+const TIMELAPSE_REQUIRED_LOCALE_KEYS: readonly string[] = [
+  'timelapse.strip.slider',
+  'timelapse.strip.date',
+  'timelapse.strip.skipping',
+  'timelapse.search.placeholder',
+  'timelapse.search.ariaLabel',
+  'timelapse.settings.button',
+  'timelapse.settings.title',
+  'timelapse.settings.scale',
+  'timelapse.settings.speed',
+  'timelapse.settings.speedValue',
+  'timelapse.settings.quality',
+  'timelapse.settings.filter',
+  'timelapse.scale.day',
+  'timelapse.scale.week',
+  'timelapse.scale.month',
+  'timelapse.quality.720p',
+  'timelapse.quality.1080p',
+  'timelapse.quality.4k',
+  'timelapse.action.start',
+  'timelapse.action.stop',
+  'timelapse.stub.hint',
+  'timelapse.empty.title',
+  'timelapse.empty.hint',
+  'timelapse.retry',
+  'timelapse.filter.failed',
+];
+
+/** Связи экрана с модулем полосы, историей, отбором, поиском и «Старт». */
+const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
+  {
+    name: 'createTimeStrip',
+    pattern: /createTimeStrip\s*\(/,
+    reason: 'экран обязан строить полосу модулем lib/timelapse/time-strip.ts',
+  },
+  {
+    name: 'etn.networks.timelapseHistory',
+    pattern: /etn\.networks\.timelapseHistory\(/,
+    reason: 'история сети читается из выдачи GET /networks/{id}/timelapse-history',
+  },
+  {
+    name: 'ui_state (TIMELAPSE_STATE_KEY)',
+    pattern: /etn\.ui\.setState\([^)]*TIMELAPSE_STATE_KEY/,
+    reason: 'позиция и настройки сохраняются в ui_state под ключом полосы (03b5f7fc)',
+  },
+  {
+    name: 'openTimelapseSettingsDialog',
+    pattern: /openTimelapseSettingsDialog\s*\(/,
+    reason: 'настройки открываются диалогом волны 3 (d32c34cd)',
+  },
+  {
+    name: 'etn.structures.queryIds',
+    pattern: /etn\.structures\.queryIds\(/,
+    reason: 'id-набор отбора запрашивается на сервере по AST (d32c34cd)',
+  },
+  {
+    name: 'filterTimelapseHistory',
+    pattern: /filterTimelapseHistory\s*\(/,
+    reason: 'отбор пересекается с историей на клиенте (0a0e323e)',
+  },
+  {
+    name: 'searchTargetForThought',
+    pattern: /searchTargetForThought\s*\(/,
+    reason: 'поиск мысли решает «камера или ползунок» (094c58ee)',
+  },
+  {
+    name: 'isAtToday',
+    pattern: /isAtToday\s*\(/,
+    reason: '«Старт» недоступен на позиции «сегодня» (a1f8ad49)',
+  },
+];
+
+/** Фасады диалога настроек: сегменты, ползунок, единый редактор отбора. */
+const SETTINGS_FACADE_CHECKS: readonly RequirementCheck[] = [
+  {
+    name: 'segmentedControl',
+    pattern: /segmentedControl\s*\(/,
+    reason: 'масштаб и качество ролика — сегментным переключателем lib/ui',
+  },
+  {
+    name: 'uiSlider',
+    pattern: /uiSlider\s*\(/,
+    reason: 'скорость 0,1–30 дней/с — ползунком фасада lib/ui/slider',
+  },
+  {
+    name: 'buildFilterEditor',
+    pattern: /buildFilterEditor\s*\(/,
+    reason: 'отбор мыслей — единым редактором отбора (d32c34cd)',
+  },
+];
+
+// ---------------------------------------------------------------------------
+// Чистые детекторы
+// ---------------------------------------------------------------------------
+
+/** Код без комментариев: запреты проверяются по коду, а не по пояснениям. */
+function stripCodeComments(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+}
+
+/** Нарушения фасадов полосы: ползунок и поле даты — только `lib/ui`/даты. */
+function facadeViolations(sourceText: string): string[] {
+  const code = stripCodeComments(sourceText);
+  const violations: string[] = [];
+  if (!code.includes('uiSlider(')) {
+    violations.push('нет uiSlider — ползунок собирается только фасадом lib/ui/slider');
+  }
+  if (!code.includes('dateField(')) {
+    violations.push('нет dateField — поле точной даты собирается только lib/date-field');
+  }
+  if (
+    /type\s*=\s*['"]range['"]/.test(code) ||
+    /createElement\(\s*['"]input['"]/.test(code)
+  ) {
+    violations.push('собственный input/range в модуле полосы запрещён');
+  }
+  return violations;
+}
+
+/** Классы `.timestrip*`, строковые литералы разметки модуля. */
+function usedStripClasses(sourceText: string): string[] {
+  const set = new Set<string>();
+  for (const match of sourceText.matchAll(/['"](timestrip(?:-[a-z]+)?)['"]/g)) {
+    const value = match[1];
+    if (value !== undefined) set.add(value);
+  }
+  return [...set].sort();
+}
+
+/** Классы `.timestrip*`, объявленные правилами CSS. */
+function declaredStripClasses(cssText: string): string[] {
+  const set = new Set<string>();
+  for (const match of cssText.matchAll(/\.(timestrip(?:-[a-z]+)?)\b/g)) {
+    const value = match[1];
+    if (value !== undefined) set.add(value);
+  }
+  return [...set].sort();
+}
+
+/**
+ * Нарушения состава классов полосы: разметка модуля, CSS и линия
+ * `EXPECTED_STRIP_CLASSES` обязаны совпадать. Ветки: пустая линия, класс линии
+ * не используется в модуле, класс линии не объявлен в CSS, лишний класс в
+ * модуле, лишний класс в CSS.
+ */
+function stripClassViolations(
+  tsText: string,
+  cssText: string,
+  expected: readonly string[],
+): string[] {
+  if (expected.length === 0) {
+    return ['линия EXPECTED_STRIP_CLASSES пуста — состав классов полосы не проверяется'];
+  }
+  const used = new Set(usedStripClasses(tsText));
+  const declared = new Set(declaredStripClasses(cssText));
+  const problems: string[] = [];
+  for (const cls of expected) {
+    if (!used.has(cls)) problems.push(`time-strip.ts не использует класс ${cls}`);
+    if (!declared.has(cls)) problems.push(`styles/screens/timelapse.css не объявляет класс ${cls}`);
+  }
+  for (const cls of [...used].sort()) {
+    if (!expected.includes(cls)) problems.push(`time-strip.ts использует незаявленный класс ${cls}`);
+  }
+  for (const cls of [...declared].sort()) {
+    if (!expected.includes(cls)) problems.push(`styles/screens/timelapse.css объявляет лишний класс ${cls}`);
+  }
+  return problems;
+}
+
+/**
+ * Нарушения скрытия атрибутом `hidden`: у каждого класса линии
+ * `HIDDEN_TOGGLE_CLASSES` есть правило `[hidden]` с `display: none`. Ветки:
+ * пустая линия, правила нет, правило без `display: none`.
+ */
+function hiddenToggleClassViolations(cssText: string, classes: readonly string[]): string[] {
+  if (classes.length === 0) {
+    return ['линия HIDDEN_TOGGLE_CLASSES пуста — скрываемые атрибутом классы не проверяются'];
+  }
+  const problems: string[] = [];
+  for (const cls of classes) {
+    const match = new RegExp(`\\.${escapeRegExp(cls)}\\[hidden\\]\\s*\\{([^}]*)\\}`, 's').exec(
+      cssText,
+    );
+    if (match === null) {
+      problems.push(`styles/screens/timelapse.css: нет правила .${cls}[hidden]`);
+      continue;
+    }
+    if (!/display\s*:\s*none/.test(match[1] ?? '')) {
+      problems.push(`styles/screens/timelapse.css: .${cls}[hidden] без display: none`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * Нарушения обязательных шаблонов исходника по линии `checks`: пустая линия,
+ * отсутствие каждого шаблона. Сообщение — имя и причина из линии.
+ */
+function requirementCheckViolations(
+  sourceText: string,
+  checks: readonly RequirementCheck[],
+  lineName: string,
+): string[] {
+  if (checks.length === 0) {
+    return [`линия ${lineName} пуста — проверки не сокращаются до нуля`];
+  }
+  return checks
+    .filter((check) => !check.pattern.test(sourceText))
+    .map((check) => `${check.name}: ${check.reason}`);
+}
+
+/**
+ * Нарушения ключей таймлапса в словарях: пустые линии файлов/ключей,
+ * нечитаемый словарь, отсутствие ключа. Ветки разведены по порядку.
+ */
+function localeKeyViolations(
+  catalogs: ReadonlyMap<string, string>,
+  files: readonly string[],
+  keys: readonly string[],
+): string[] {
+  if (files.length === 0) {
+    return ['линия TIMELAPSE_LOCALE_FILES пуста — словари не проверяются'];
+  }
+  if (keys.length === 0) {
+    return ['линия TIMELAPSE_REQUIRED_LOCALE_KEYS пуста — ключи не проверяются'];
+  }
+  const problems: string[] = [];
+  for (const file of files) {
+    const text = catalogs.get(file) ?? '';
+    if (text === '') {
+      problems.push(`словарь ${file} не прочитан`);
+      continue;
+    }
+    for (const key of keys) {
+      if (!text.includes(`'${key}':`)) problems.push(`locales/${file}: нет ключа '${key}'`);
+    }
+  }
+  return problems;
+}
+
+/** Нарушения счётчика: кейс самопроверки обязан выполнить ровно одну проверку. */
+function assertionCountViolations(caseName: string, before: number, after: number): string[] {
+  const count = after - before;
+  if (count === 1) return [];
+  if (count === 0) return [`кейс самопроверки «${caseName}» не выполнил ни одной проверки`];
+  return [`кейс самопроверки «${caseName}» выполнил ${count} проверок вместо одной`];
+}
+
+/**
+ * Двусторонняя сверка линии имён с таблицей: пустая линия, строка линии без
+ * кейса, кейс вне линии. Стороны разведены фикстурными кейсами.
+ */
+function caseLineViolations(
+  lineName: string,
+  baseline: readonly string[],
+  cases: readonly { name: string }[],
+): string[] {
+  if (baseline.length === 0) {
+    return [`линия ${lineName} пуста — перечень кейсов не сокращается до нуля`];
+  }
+  const names = new Set(cases.map((testCase) => testCase.name));
+  return [
+    ...baseline
+      .filter((name) => !names.has(name))
+      .map((name) => `${name}: кейс линии ${lineName} снят`),
+    ...[...names]
+      .filter((name) => !baseline.includes(name))
+      .map((name) => `${name}: кейса нет в линии ${lineName}`),
+  ];
+}
+
+interface PositiveCheck {
+  name: string;
+  pattern: RegExp;
+  reason: string;
+}
+
+/** Нарушения позитивов-мета по переданному тексту файла сторожа. */
+function positiveCheckViolations(checks: readonly PositiveCheck[], sourceText: string): string[] {
+  return checks
+    .filter((check) => !check.pattern.test(sourceText))
+    .map((check) => `${check.name}: ${check.reason}`);
+}
+
+/** Линии включения по данным и таблица самопроверки не пусты. */
+function assertNonEmptyLines(): void {
+  assert.ok(EXPECTED_STRIP_CLASSES.length > 0, 'линия EXPECTED_STRIP_CLASSES пуста');
+  assert.ok(HIDDEN_TOGGLE_CLASSES.length > 0, 'линия HIDDEN_TOGGLE_CLASSES пуста');
+  assert.ok(
+    TIMELAPSE_REQUIREMENT_CONSTANTS.length > 0,
+    'линия TIMELAPSE_REQUIREMENT_CONSTANTS пуста',
+  );
+  assert.ok(TIMELAPSE_LOCALE_FILES.length > 0, 'линия TIMELAPSE_LOCALE_FILES пуста');
+  assert.ok(
+    TIMELAPSE_REQUIRED_LOCALE_KEYS.length > 0,
+    'линия TIMELAPSE_REQUIRED_LOCALE_KEYS пуста',
+  );
+  assert.ok(SCREEN_WIRING_CHECKS.length > 0, 'линия SCREEN_WIRING_CHECKS пуста');
+  assert.ok(SETTINGS_FACADE_CHECKS.length > 0, 'линия SETTINGS_FACADE_CHECKS пуста');
+  assert.ok(SELF_CHECK_CASES.length > 0, 'таблица SELF_CHECK_CASES пуста');
+  assert.ok(SELF_CHECK_BASELINE.length > 0, 'линия SELF_CHECK_BASELINE пуста');
+  assert.ok(GUARD_POSITIVE_CHECKS.length > 0, 'таблица GUARD_POSITIVE_CHECKS пуста');
+  assert.ok(GUARD_POSITIVE_BASELINE.length > 0, 'линия GUARD_POSITIVE_BASELINE пуста');
+}
+
+// ---------------------------------------------------------------------------
+// Фикстуры и таблица самопроверки
+// ---------------------------------------------------------------------------
+
+/** Чистые фикстуры для кейсов детекторов. */
+const FIXTURE_TS_CLEAN = "const s = uiSlider({}); const d = dateField({});\nconst a = div('timestrip');";
+const FIXTURE_CSS_CLEAN = '.timestrip { color: red; }\n.timestrip-slider[hidden] { display: none; }';
+const FIXTURE_CHECKS: readonly RequirementCheck[] = [
+  { name: 'ключ', pattern: /const KEY = 'ok';/, reason: 'ключ пропал' },
+];
+const FIXTURE_LOCALE_CLEAN = "'timelapse.strip.slider': 'x',";
+
+/**
+ * Таблица самопроверки: кейсы «должно краснить» и «должно быть чисто» на
+ * каждую ветку каждого детектора, счётчик и линию имён. Один ассерт на кейс;
+ * имя кейса — в линии `SELF_CHECK_BASELINE`.
+ */
+const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
+  {
+    name: 'facadeViolations: нет uiSlider — красный',
+    run: () =>
+      assert.deepEqual(facadeViolations('const d = dateField({});'), [
+        'нет uiSlider — ползунок собирается только фасадом lib/ui/slider',
+      ]),
+  },
+  {
+    name: 'facadeViolations: нет dateField — красный',
+    run: () =>
+      assert.deepEqual(facadeViolations('const s = uiSlider({});'), [
+        'нет dateField — поле точной даты собирается только lib/date-field',
+      ]),
+  },
+  {
+    name: 'facadeViolations: собственный range — красный',
+    run: () =>
+      assert.deepEqual(
+        facadeViolations("const s = uiSlider({}); const d = dateField({}); input.type = 'range';"),
+        ['собственный input/range в модуле полосы запрещён'],
+      ),
+  },
+  {
+    name: 'facadeViolations: фасады на месте — чисто',
+    run: () => assert.deepEqual(facadeViolations(FIXTURE_TS_CLEAN), []),
+  },
+  {
+    name: 'stripClassViolations: пустая линия — красный',
+    run: () =>
+      assert.deepEqual(stripClassViolations(FIXTURE_TS_CLEAN, FIXTURE_CSS_CLEAN, []), [
+        'линия EXPECTED_STRIP_CLASSES пуста — состав классов полосы не проверяется',
+      ]),
+  },
+  {
+    name: 'stripClassViolations: класс линии не используется в модуле — красный',
+    run: () =>
+      assert.deepEqual(
+        stripClassViolations("div('timestrip');", '.timestrip {}\n.timestrip-x {}', [
+          'timestrip',
+          'timestrip-x',
+        ]),
+        ['time-strip.ts не использует класс timestrip-x'],
+      ),
+  },
+  {
+    name: 'stripClassViolations: класс линии не объявлен в CSS — красный',
+    run: () =>
+      assert.deepEqual(
+        stripClassViolations("div('timestrip'); div('timestrip-x');", '.timestrip {}', [
+          'timestrip',
+          'timestrip-x',
+        ]),
+        ['styles/screens/timelapse.css не объявляет класс timestrip-x'],
+      ),
+  },
+  {
+    name: 'stripClassViolations: лишний класс в модуле — красный',
+    run: () =>
+      assert.deepEqual(
+        stripClassViolations("div('timestrip'); div('timestrip-y');", '.timestrip {}', ['timestrip']),
+        ['time-strip.ts использует незаявленный класс timestrip-y'],
+      ),
+  },
+  {
+    name: 'stripClassViolations: лишний класс в CSS — красный',
+    run: () =>
+      assert.deepEqual(
+        stripClassViolations("div('timestrip');", '.timestrip {}\n.timestrip-z {}', ['timestrip']),
+        ['styles/screens/timelapse.css объявляет лишний класс timestrip-z'],
+      ),
+  },
+  {
+    name: 'stripClassViolations: классы согласованы — чисто',
+    run: () =>
+      assert.deepEqual(
+        stripClassViolations("div('timestrip');", '.timestrip { color: red; }', ['timestrip']),
+        [],
+      ),
+  },
+  {
+    name: 'hiddenToggleClassViolations: пустая линия — красный',
+    run: () =>
+      assert.deepEqual(hiddenToggleClassViolations(FIXTURE_CSS_CLEAN, []), [
+        'линия HIDDEN_TOGGLE_CLASSES пуста — скрываемые атрибутом классы не проверяются',
+      ]),
+  },
+  {
+    name: 'hiddenToggleClassViolations: правила нет — красный',
+    run: () =>
+      assert.deepEqual(hiddenToggleClassViolations('.timestrip {}', ['timestrip-skip']), [
+        'styles/screens/timelapse.css: нет правила .timestrip-skip[hidden]',
+      ]),
+  },
+  {
+    name: 'hiddenToggleClassViolations: правило без display none — красный',
+    run: () =>
+      assert.deepEqual(
+        hiddenToggleClassViolations('.timestrip-skip[hidden] { visibility: hidden; }', [
+          'timestrip-skip',
+        ]),
+        ['styles/screens/timelapse.css: .timestrip-skip[hidden] без display: none'],
+      ),
+  },
+  {
+    name: 'hiddenToggleClassViolations: правила согласованы — чисто',
+    run: () =>
+      assert.deepEqual(
+        hiddenToggleClassViolations('.timestrip-skip[hidden] { display: none; }', [
+          'timestrip-skip',
+        ]),
+        [],
+      ),
+  },
+  {
+    name: 'requirementCheckViolations: пустая линия — красный',
+    run: () =>
+      assert.deepEqual(requirementCheckViolations('const x = 1;', [], 'LINE'), [
+        'линия LINE пуста — проверки не сокращаются до нуля',
+      ]),
+  },
+  {
+    name: 'requirementCheckViolations: шаблон не найден — красный',
+    run: () =>
+      assert.deepEqual(requirementCheckViolations('const x = 1;', FIXTURE_CHECKS, 'LINE'), [
+        'ключ: ключ пропал',
+      ]),
+  },
+  {
+    name: 'requirementCheckViolations: шаблон найден — чисто',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations("const KEY = 'ok';", FIXTURE_CHECKS, 'LINE'),
+        [],
+      ),
+  },
+  {
+    name: 'localeKeyViolations: пустая линия файлов — красный',
+    run: () =>
+      assert.deepEqual(localeKeyViolations(new Map(), [], ['k']), [
+        'линия TIMELAPSE_LOCALE_FILES пуста — словари не проверяются',
+      ]),
+  },
+  {
+    name: 'localeKeyViolations: пустая линия ключей — красный',
+    run: () =>
+      assert.deepEqual(
+        localeKeyViolations(new Map([['ru.ts', FIXTURE_LOCALE_CLEAN]]), ['ru.ts'], []),
+        ['линия TIMELAPSE_REQUIRED_LOCALE_KEYS пуста — ключи не проверяются'],
+      ),
+  },
+  {
+    name: 'localeKeyViolations: словарь не прочитан — красный',
+    run: () =>
+      assert.deepEqual(localeKeyViolations(new Map(), ['ru.ts'], ['timelapse.strip.slider']), [
+        'словарь ru.ts не прочитан',
+      ]),
+  },
+  {
+    name: 'localeKeyViolations: ключа нет в словаре — красный',
+    run: () =>
+      assert.deepEqual(
+        localeKeyViolations(
+          new Map([
+            ['ru.ts', FIXTURE_LOCALE_CLEAN],
+            ['en.ts', "'other': 'x',"],
+          ]),
+          ['ru.ts', 'en.ts'],
+          ['timelapse.strip.slider'],
+        ),
+        ["locales/en.ts: нет ключа 'timelapse.strip.slider'"],
+      ),
+  },
+  {
+    name: 'localeKeyViolations: ключи на месте — чисто',
+    run: () =>
+      assert.deepEqual(
+        localeKeyViolations(
+          new Map([
+            ['ru.ts', FIXTURE_LOCALE_CLEAN],
+            ['en.ts', FIXTURE_LOCALE_CLEAN],
+          ]),
+          ['ru.ts', 'en.ts'],
+          ['timelapse.strip.slider'],
+        ),
+        [],
+      ),
+  },
+  {
+    name: 'assertionCountViolations: одна проверка — чисто',
+    run: () => assert.deepEqual(assertionCountViolations('проба', 0, 1), []),
+  },
+  {
+    name: 'assertionCountViolations: нулевое число — красный',
+    run: () =>
+      assert.deepEqual(assertionCountViolations('проба', 0, 0), [
+        'кейс самопроверки «проба» не выполнил ни одной проверки',
+      ]),
+  },
+  {
+    name: 'assertionCountViolations: две проверки — красный',
+    run: () =>
+      assert.deepEqual(assertionCountViolations('проба', 0, 2), [
+        'кейс самопроверки «проба» выполнил 2 проверок вместо одной',
+      ]),
+  },
+  {
+    name: 'caseLineViolations: пустая линия — красный',
+    run: () =>
+      assert.deepEqual(caseLineViolations('проба', [], [{ name: 'кейс' }]), [
+        'линия проба пуста — перечень кейсов не сокращается до нуля',
+      ]),
+  },
+  {
+    name: 'caseLineViolations: строка линии без кейса — красный',
+    run: () =>
+      assert.deepEqual(caseLineViolations('проба', ['снятый', 'живой'], [{ name: 'живой' }]), [
+        'снятый: кейс линии проба снят',
+      ]),
+  },
+  {
+    name: 'caseLineViolations: кейс вне линии — красный',
+    run: () =>
+      assert.deepEqual(
+        caseLineViolations('проба', ['известный'], [{ name: 'известный' }, { name: 'лишний' }]),
+        ['лишний: кейса нет в линии проба'],
+      ),
+  },
+  {
+    name: 'caseLineViolations: линия согласована — чисто',
+    run: () =>
+      assert.deepEqual(caseLineViolations('проба', ['кейс'], [{ name: 'кейс' }]), []),
+  },
+  {
+    name: 'positiveCheckViolations: шаблон найден — чисто',
+    run: () =>
+      assert.deepEqual(
+        positiveCheckViolations(
+          [{ name: 'позитив', pattern: /it\('x'/, reason: 'it снят' }],
+          "it('x', () => {});",
+        ),
+        [],
+      ),
+  },
+  {
+    name: 'positiveCheckViolations: шаблон не найден — красный',
+    run: () =>
+      assert.deepEqual(
+        positiveCheckViolations(
+          [{ name: 'позитив', pattern: /it\('x'/, reason: 'it снят' }],
+          '// пусто',
+        ),
+        ['позитив: it снят'],
+      ),
+  },
+];
+
+/**
+ * Базовая линия имён кейсов самопроверки: снимок таблицы `SELF_CHECK_CASES`.
+ * Строка сокращается только вместе с кейсом; новый кейс заводится вместе со
+ * строкой линии (граница пары записана в шапке файла).
+ */
+const SELF_CHECK_BASELINE: readonly string[] = [
+  'facadeViolations: нет uiSlider — красный',
+  'facadeViolations: нет dateField — красный',
+  'facadeViolations: собственный range — красный',
+  'facadeViolations: фасады на месте — чисто',
+  'stripClassViolations: пустая линия — красный',
+  'stripClassViolations: класс линии не используется в модуле — красный',
+  'stripClassViolations: класс линии не объявлен в CSS — красный',
+  'stripClassViolations: лишний класс в модуле — красный',
+  'stripClassViolations: лишний класс в CSS — красный',
+  'stripClassViolations: классы согласованы — чисто',
+  'hiddenToggleClassViolations: пустая линия — красный',
+  'hiddenToggleClassViolations: правила нет — красный',
+  'hiddenToggleClassViolations: правило без display none — красный',
+  'hiddenToggleClassViolations: правила согласованы — чисто',
+  'requirementCheckViolations: пустая линия — красный',
+  'requirementCheckViolations: шаблон не найден — красный',
+  'requirementCheckViolations: шаблон найден — чисто',
+  'localeKeyViolations: пустая линия файлов — красный',
+  'localeKeyViolations: пустая линия ключей — красный',
+  'localeKeyViolations: словарь не прочитан — красный',
+  'localeKeyViolations: ключа нет в словаре — красный',
+  'localeKeyViolations: ключи на месте — чисто',
+  'assertionCountViolations: одна проверка — чисто',
+  'assertionCountViolations: нулевое число — красный',
+  'assertionCountViolations: две проверки — красный',
+  'caseLineViolations: пустая линия — красный',
+  'caseLineViolations: строка линии без кейса — красный',
+  'caseLineViolations: кейс вне линии — красный',
+  'caseLineViolations: линия согласована — чисто',
+  'positiveCheckViolations: шаблон найден — чисто',
+  'positiveCheckViolations: шаблон не найден — красный',
+];
+
+/**
+ * Позитивы-мета сторожа: их исполнение в самом файле ловится шаблоном по
+ * тексту `SELF_FILE`. Снятие счётчика, проверок в цикле самопроверки,
+ * любого логического `it` или якорной сверки краснит прогон.
+ */
+const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
+  {
+    name: 'счётчик проверок: объявлен',
+    pattern: /let selfCheckAssertions\s*=\s*0;/,
+    reason: 'счётчик проверок снят',
+  },
+  {
+    name: 'счётчик проверок: Proxy считает вызовы',
+    pattern: /const assert: typeof nodeAssert = new Proxy\(nodeAssert,\s*\{/,
+    reason: 'Proxy-счётчик проверок заменён обычным assert',
+  },
+  {
+    name: 'счётчик проверок: инкремент на каждом вызове',
+    pattern: /selfCheckAssertions \+= 1;/,
+    reason: 'счётчик проверок не увеличивается',
+  },
+  {
+    name: 'проверка счётчика: before до run в цикле',
+    pattern:
+      /for \(const probe of SELF_CHECK_CASES\) \{\s*const before = selfCheckAssertions;\s*try \{\s*probe\.run\(\);/,
+    reason: 'снимок счётчика до run() в цикле самопроверки снят',
+  },
+  {
+    name: 'проверка счётчика: вызов и проверка в цикле',
+    pattern:
+      /const assertionViolations = assertionCountViolations\(\s*probe\.name,\s*before,\s*selfCheckAssertions,?\s*\);\s*assert\.deepEqual\(assertionViolations, \[\], assertionViolations\.join\('\\n'\)\);/,
+    reason: 'проверка числа проверок в цикле самопроверки снята или изменена',
+  },
+  {
+    name: 'самопроверка: ошибка кейса не глотается',
+    pattern: /catch \(error\) \{\s*assert\.fail\(/,
+    reason: 'ошибка кейса самопроверки не превращается в красный через assert.fail',
+  },
+  {
+    name: 'линии включения: assertNonEmptyLines проверяет все линии',
+    pattern:
+      /function assertNonEmptyLines\(\): void \{[\s\S]*?EXPECTED_STRIP_CLASSES\.length > 0[\s\S]*?HIDDEN_TOGGLE_CLASSES\.length > 0[\s\S]*?TIMELAPSE_REQUIREMENT_CONSTANTS\.length > 0[\s\S]*?TIMELAPSE_LOCALE_FILES\.length > 0[\s\S]*?TIMELAPSE_REQUIRED_LOCALE_KEYS\.length > 0[\s\S]*?SCREEN_WIRING_CHECKS\.length > 0[\s\S]*?SETTINGS_FACADE_CHECKS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
+    reason: 'проверка непустоты линий включения ослаблена или снята',
+  },
+  {
+    name: 'позитивы сторожа: it удерживается',
+    pattern:
+      /it\(\s*'позитивы сторожа: проверки реально исполняются в файле',\s*\(\)\s*=>\s*\{[\s\S]*?positiveCheckViolations\(GUARD_POSITIVE_CHECKS, fs\.readFileSync\(SELF_FILE, 'utf8'\)\)/,
+    reason: 'it проверки позитивов-мета снят или его вызовы изменены',
+  },
+  {
+    name: 'позитивы сторожа: якорь в первом it на месте',
+    pattern:
+      /it\(\s*'линии включения по данным и самопроверка не пусты',\s*\(\)\s*=>\s*\{[\s\S]*?positiveCheckViolations\(GUARD_POSITIVE_CHECKS, fs\.readFileSync\(SELF_FILE, 'utf8'\)\)[\s\S]*?assertNonEmptyLines\(\);/,
+    reason: 'первый it с якорной сверкой позитивов-мета снят или изменён',
+  },
+  {
+    name: 'якорь: полоса собирается фасадами и классами',
+    pattern:
+      /it\(\s*'полоса собирается фасадами lib\/ui, классы объявлены в CSS',\s*\(\)\s*=>\s*\{[\s\S]*?facadeViolations\([\s\S]*?stripClassViolations\([\s\S]*?hiddenToggleClassViolations\(/,
+    reason: 'it проверки фасадов и классов полосы снят или его вызовы изменены',
+  },
+  {
+    name: 'якорь: константы требований',
+    pattern:
+      /it\(\s*'константы требований полосы и настроек на месте',\s*\(\)\s*=>\s*\{[\s\S]*?TIMELAPSE_REQUIREMENT_CONSTANTS[\s\S]*?requirementCheckViolations\(/,
+    reason: 'it проверки констант требований снят или его вызовы изменены',
+  },
+  {
+    name: 'якорь: ключи словарей',
+    pattern:
+      /it\(\s*'ключи таймлапса есть во всех трёх словарях',\s*\(\)\s*=>\s*\{[\s\S]*?localeKeyViolations\(/,
+    reason: 'it проверки ключей словарей снят или его вызовы изменены',
+  },
+  {
+    name: 'якорь: экран и настройки связаны',
+    pattern:
+      /it\(\s*'экран и настройки связаны с модулем полосы, историей, отбором и поиском',\s*\(\)\s*=>\s*\{[\s\S]*?SCREEN_WIRING_CHECKS[\s\S]*?SETTINGS_FACADE_CHECKS[\s\S]*?\}\);/,
+    reason: 'it проверки связей экрана и настроек снят или его вызовы изменены',
+  },
+  {
+    name: 'якорь: линия имён кейсов самопроверки удерживается',
+    pattern:
+      /it\(\s*'линия имён кейсов самопроверки совпадает с таблицей \(двусторонняя\)',\s*\(\)\s*=>\s*\{[\s\S]*?caseLineViolations\('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES\)/,
+    reason: 'it двусторонней сверки линии имён кейсов снят или его ассерты изменены',
+  },
+];
+
+const GUARD_POSITIVE_BASELINE: readonly string[] = [
+  'счётчик проверок: объявлен',
+  'счётчик проверок: Proxy считает вызовы',
+  'счётчик проверок: инкремент на каждом вызове',
+  'проверка счётчика: before до run в цикле',
+  'проверка счётчика: вызов и проверка в цикле',
+  'самопроверка: ошибка кейса не глотается',
+  'линии включения: assertNonEmptyLines проверяет все линии',
+  'позитивы сторожа: it удерживается',
+  'позитивы сторожа: якорь в первом it на месте',
+  'якорь: полоса собирается фасадами и классами',
+  'якорь: константы требований',
+  'якорь: ключи словарей',
+  'якорь: экран и настройки связаны',
+  'якорь: линия имён кейсов самопроверки удерживается',
+];
+
+describe('guard: полоса времени таймлапса (17938f0d, волна 3 ТП aa432b2b)', () => {
+  it('линии включения по данным и самопроверка не пусты', () => {
+    assert.equal(
+      path.resolve(SELF_FILE),
+      path.resolve(fileURLToPath(import.meta.url)),
+      'SELF_FILE указывает не на сам файл сторожа',
+    );
+    assert.deepEqual(
+      caseLineViolations('GUARD_POSITIVE_BASELINE', GUARD_POSITIVE_BASELINE, GUARD_POSITIVE_CHECKS),
+      [],
+      'якорь: линия позитивов сторожа разошлась с таблицей',
+    );
+    assert.deepEqual(
+      positiveCheckViolations(GUARD_POSITIVE_CHECKS, fs.readFileSync(SELF_FILE, 'utf8')),
+      [],
+      'якорь: позитив сторожа не исполняется в его файле',
+    );
+    assertNonEmptyLines();
+  });
+
+  it('полоса собирается фасадами lib/ui, классы объявлены в CSS', () => {
+    const timeStrip = source('lib/timelapse/time-strip.ts');
+    const css = source('styles/screens/timelapse.css');
+    assert.equal(
+      timeStrip,
+      directRead('lib/timelapse/time-strip.ts'),
+      'общее чтение time-strip.ts разошлось с прямым',
+    );
+    assert.equal(
+      css,
+      directRead('styles/screens/timelapse.css'),
+      'общее чтение timelapse.css разошлось с прямым',
+    );
+    assert.deepEqual(facadeViolations(directRead('lib/timelapse/time-strip.ts')), []);
+    assert.deepEqual(
+      stripClassViolations(
+        directRead('lib/timelapse/time-strip.ts'),
+        directRead('styles/screens/timelapse.css'),
+        EXPECTED_STRIP_CLASSES,
+      ),
+      [],
+    );
+    assert.deepEqual(
+      hiddenToggleClassViolations(
+        directRead('styles/screens/timelapse.css'),
+        HIDDEN_TOGGLE_CLASSES,
+      ),
+      [],
+    );
+  });
+
+  it('константы требований полосы и настроек на месте', () => {
+    const timeStrip = directRead('lib/timelapse/time-strip.ts');
+    assert.equal(
+      source('lib/timelapse/time-strip.ts'),
+      timeStrip,
+      'общее чтение time-strip.ts разошлось с прямым',
+    );
+    assert.deepEqual(
+      requirementCheckViolations(
+        timeStrip,
+        TIMELAPSE_REQUIREMENT_CONSTANTS,
+        'TIMELAPSE_REQUIREMENT_CONSTANTS',
+      ),
+      [],
+    );
+  });
+
+  it('ключи таймлапса есть во всех трёх словарях', () => {
+    const catalogs = new Map<string, string>();
+    for (const file of TIMELAPSE_LOCALE_FILES) {
+      catalogs.set(file, directRead(`lib/locales/${file}`));
+    }
+    assert.deepEqual(
+      localeKeyViolations(catalogs, TIMELAPSE_LOCALE_FILES, TIMELAPSE_REQUIRED_LOCALE_KEYS),
+      [],
+    );
+  });
+
+  it('экран и настройки связаны с модулем полосы, историей, отбором и поиском', () => {
+    const screen = source('screens/timelapse/timelapse.ts');
+    const settings = source('screens/timelapse/settings-dialog.ts');
+    assert.equal(
+      screen,
+      directRead('screens/timelapse/timelapse.ts'),
+      'общее чтение timelapse.ts разошлось с прямым',
+    );
+    assert.equal(
+      settings,
+      directRead('screens/timelapse/settings-dialog.ts'),
+      'общее чтение settings-dialog.ts разошлось с прямым',
+    );
+    assert.deepEqual(
+      requirementCheckViolations(
+        directRead('screens/timelapse/timelapse.ts'),
+        SCREEN_WIRING_CHECKS,
+        'SCREEN_WIRING_CHECKS',
+      ),
+      [],
+    );
+    assert.deepEqual(
+      requirementCheckViolations(
+        directRead('screens/timelapse/settings-dialog.ts'),
+        SETTINGS_FACADE_CHECKS,
+        'SETTINGS_FACADE_CHECKS',
+      ),
+      [],
+    );
+  });
+
+  it('самопроверка логики сторожа', () => {
+    for (const probe of SELF_CHECK_CASES) {
+      const before = selfCheckAssertions;
+      try {
+        probe.run();
+      } catch (error) {
+        assert.fail(`кейс самопроверки «${probe.name}»: ${(error as Error).message}`);
+      }
+      const assertionViolations = assertionCountViolations(
+        probe.name,
+        before,
+        selfCheckAssertions,
+      );
+      assert.deepEqual(assertionViolations, [], assertionViolations.join('\n'));
+    }
+  });
+
+  it('линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', () => {
+    assert.equal(
+      SELF_CHECK_BASELINE.length,
+      SELF_CHECK_CASES.length,
+      'линия SELF_CHECK_BASELINE покрывает таблицу кейсов один к одному',
+    );
+    const found = caseLineViolations('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES);
+    assert.deepEqual(found, [], `линия кейсов самопроверки нарушена:\n${found.join('\n')}`);
+  });
+
+  it('позитивы сторожа: проверки реально исполняются в файле', () => {
+    assert.equal(
+      path.resolve(SELF_FILE),
+      path.resolve(fileURLToPath(import.meta.url)),
+      'SELF_FILE указывает не на сам файл сторожа',
+    );
+    assert.deepEqual(
+      caseLineViolations('GUARD_POSITIVE_BASELINE', GUARD_POSITIVE_BASELINE, GUARD_POSITIVE_CHECKS),
+      [],
+      'линия позитивов сторожа разошлась с таблицей',
+    );
+    assert.deepEqual(
+      positiveCheckViolations(GUARD_POSITIVE_CHECKS, fs.readFileSync(SELF_FILE, 'utf8')),
+      [],
+      'позитив сторожа не исполняется в его файле',
+    );
+  });
+});
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '7bbd2f942ee718a0';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
+  { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: 'ce6d4ecaa49e4fa3' },
+  { name: 'константы требований полосы и настроек на месте', hash: 'cac4355f0df3c7c8' },
+  { name: 'ключи таймлапса есть во всех трёх словарях', hash: 'b10ad58add0c5920' },
+  { name: 'экран и настройки связаны с модулем полосы, историей, отбором и поиском', hash: '6e30dfff46cce902' },
+  { name: 'самопроверка логики сторожа', hash: '291cbbfa1b97f813' },
+  { name: 'линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', hash: 'e2bd1ca42f46e233' },
+  { name: 'позитивы сторожа: проверки реально исполняются в файле', hash: '50e1cfe0c5dcb594' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(
+  import.meta.url,
+  'guard-timelapse-time-strip.test.ts',
+  SELF_SOURCE_SKELETON_HASH,
+  SELF_SOURCE_ANCHORS,
+);

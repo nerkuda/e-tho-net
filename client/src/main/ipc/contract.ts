@@ -198,6 +198,7 @@ import type {
   NetworkPropertyWithCounters,
   RunThoughtTypeViewResult,
   ThoughtTypeViewsResult,
+  TimelapseHistory,
 } from '@etn/shared';
 
 /** Payload of the single `etn:invoke` channel used by the preload bridge. */
@@ -796,6 +797,11 @@ export interface EtnApi {
     deletePreference(id: string, key: string): Promise<void>;
     /** `GET /networks/{id}/statistics` — сводка по мыслесети (сумма по слоям). */
     statistics(id: string): Promise<NetworkStats>;
+    /**
+     * `GET /networks/{id}/timelapse-history` — метаданные истории таймлапса
+     * (0.18.1, задача 3ebe4827; контракт 31f2bcdc).
+     */
+    timelapseHistory(id: string): Promise<TimelapseHistory>;
   };
   thoughts: {
     /** `atLayerId` (опционально) — открыть мысль в конкретном слое, не переключая сессию. */

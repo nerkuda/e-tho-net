@@ -1,0 +1,193 @@
+/* ---------------------------------------------------------------------------
+ * «Таймлапс» view (волна 3 ТП aa432b2b, задача 17938f0d): полоса времени
+ * (`.timestrip*`), строка над холстом и диалог настроек.
+ *
+ * Цвета и размеры — токенами темы (`styles/tokens.css`); своих hex нет.
+ * Классы `.timestrip-*` объявлены только здесь (сторож
+ * `guard-timelapse-time-strip.test.ts`). Скрытие плашки «Перемотка…» и
+ * подсветки — атрибутом `hidden`, поэтому у каждого класса есть правило
+ * `[hidden]` (иначе авторский `display` перебил бы user-agent, грабля
+ * d61b0cb9 / сторож `guard-hidden-attribute`).
+ * ------------------------------------------------------------------------- */
+
+.timelapse-view {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.timelapse-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.timelapse-search {
+  flex: 0 1 320px;
+  min-width: 0;
+  display: flex;
+}
+
+.timelapse-search-input {
+  width: 100%;
+}
+
+.timelapse-toolbar-spacer {
+  flex: 1;
+  min-width: 0;
+}
+
+.timelapse-canvas-area {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  position: relative;
+}
+
+.timelapse-strip-host {
+  flex: 0 0 auto;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+
+/* --- Полоса времени ------------------------------------------------------ */
+
+.timestrip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.timestrip-axis {
+  position: relative;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  user-select: none;
+}
+
+.timestrip-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.timestrip-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  padding-top: 6px;
+  font-size: var(--font-size-2xs);
+  color: var(--text-dim);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.timestrip-highlight {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  background: var(--accent-soft);
+  border-left: 2px solid var(--accent);
+  border-right: 2px solid var(--accent);
+  pointer-events: none;
+}
+
+.timestrip-highlight[hidden] {
+  display: none;
+}
+
+.timestrip-skip {
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  transform: translateX(-50%);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: var(--font-size-s);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+}
+
+.timestrip-skip[hidden] {
+  display: none;
+}
+
+.timestrip-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.timestrip-slider {
+  flex: 1;
+  min-width: 0;
+}
+
+.timestrip-controls .date-field {
+  flex: 0 0 auto;
+  width: 132px;
+}
+
+/* --- Диалог настроек ----------------------------------------------------- */
+
+.timelapse-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+}
+
+.timelapse-settings-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.timelapse-settings-label {
+  font-size: var(--font-size-xs);
+  color: var(--text-dim);
+}
+
+.timelapse-settings-speed {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.timelapse-settings-speed .ui-slider {
+  flex: 1;
+  min-width: 0;
+}
+
+.timelapse-settings-speed-value {
+  min-width: 72px;
+  text-align: right;
+  font-size: var(--font-size-s);
+  color: var(--text-dim);
+}
+
+.timelapse-settings-filter {
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+}
