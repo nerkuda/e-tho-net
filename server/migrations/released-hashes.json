@@ -1,9 +1,9 @@
 {
-  "version": "0.17.2",
+  "version": "0.17.3",
   "algorithm": "sha256",
   "normalize": "lf",
   "regenerate": "node server/scripts/release-migrations-hash.mjs --version <X.Y.Z>",
-  "note": "Манифест хешей миграций, выпущенных в релизе v0.17.2: по одному sha256 на каждый файл каталогов network/ и system/ (содержимое нормализовано: CRLF → LF, как задаёт .gitattributes). Файл лежит РЯДОМ с каталогами миграций намеренно и не должен внутрь них переезжать: мигратор (server/src/db/migrator.ts) применяет только *.sql из переданного ему каталога (paths.ts: migrations/network, migrations/system), поэтому лежащий на уровень выше JSON не может быть прочитан как миграция. Источник истины сторожа server/tests/guard-migrations-immutable.test.ts: правка любого перечисленного здесь файла или новая миграция с номером не больше максимального — красный тест. Обновляется при выпуске версии: после фиксации состава релиза пересобери манифест (поле regenerate) и закоммить его вместе с релизным коммитом — до тега v0.17.2.",
+  "note": "Манифест хешей миграций, выпущенных в релизе v0.17.3: по одному sha256 на каждый файл каталогов network/ и system/ (содержимое нормализовано: CRLF → LF, как задаёт .gitattributes). Файл лежит РЯДОМ с каталогами миграций намеренно и не должен внутрь них переезжать: мигратор (server/src/db/migrator.ts) применяет только *.sql из переданного ему каталога (paths.ts: migrations/network, migrations/system), поэтому лежащий на уровень выше JSON не может быть прочитан как миграция. Источник истины сторожа server/tests/guard-migrations-immutable.test.ts: правка любого перечисленного здесь файла или новая миграция с номером не больше максимального — красный тест. Обновляется при выпуске версии: после фиксации состава релиза пересобери манифест (поле regenerate) и закоммить его вместе с релизным коммитом — до тега v0.17.3.",
   "network": {
     "001_thoughts.sql": "bd9babc14ff47c1364eefb743f8bfced3694076953cadf8ea8d43f900c0d6ace",
     "002_thought_synonyms.sql": "368b944506a3dee116fcfbf02709e1e81bc648ec08c421e727354ba26db80000",
@@ -63,7 +63,8 @@
     "055_task_projection.sql": "19c74e14b855530eebe76d4de262f840007b79c3ee027a79d042434f0f2be146",
     "056_task_rows_auto_period.sql": "60adb3b741f52d6ea710dbc80c8b4f6c05fe8ba4e9874defe8734c91ca82d832",
     "057_attachment_owners_backfill.sql": "f7df00f75f4c4ffb5f831be9c512271f0f960bdc5a031c3ca233092ccbbc0a30",
-    "058_publication_section_hierarchy.sql": "2da530465429e4f843d2f448c92fb341104c4ab87811b6aaad85fa4930f378be"
+    "058_publication_section_hierarchy.sql": "2da530465429e4f843d2f448c92fb341104c4ab87811b6aaad85fa4930f378be",
+    "059_attachment_content_hash_boundary_repair.sql": "4ef2ed3e1b52f2d683e28a48da570f6ca6bcf4f67549940c97780783c119e035"
   },
   "system": {
     "001_users.sql": "f03ac5d3f08430776c2f9190a0da3f533da6c60a0c81f578050bd8353cf61a14",

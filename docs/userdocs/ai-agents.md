@@ -90,7 +90,7 @@ docker run --rm -i -v etn_mcp_data:/data docker.io/nerkuda/etn-mcp:vX.Y.Z
 
 ## Подключение ZCode (Windows) к удалённому MCP-серверу
 
-**Актуализация 0.8.4.** В шаге 4 проверка подключения — `etn.networks.list` снят с постоянного набора MCP: проси агента вызвать действие `networks.list` исполнителя `etn.ops` (`etn.ops { action: "networks.list" }`) либо инструмент `etn.networks.structure`. Детали — `etn.guide { topic: "networks.list" }`.
+**Актуализация 0.17.2.** `etn.networks.list` возвращён в постоянный набор MCP и используется в шаге 4 напрямую; запасной путь — `etn.networks.structure { network_id }` (самоописание сети, в т.ч. `home`). Детали — `etn.guide { topic: "networks.list" }`.
 
 Пошаговая процедура подключения AI-агента ZCode на Windows к удалённому MCP-серверу ETN (протестирована 2026-08-25 на рабочем сервере). Общие режимы подключения (stdio/HTTP, авторизация) — на странице «Подключение AI-агентов (MCP): обзор»; здесь — конкретная рабочая схема для ZCode.
 
@@ -143,7 +143,7 @@ npx -y mcp-remote --help
 
 ### Шаг 4. Перезапуск и проверка
 
-Перезапустить ZCode → `etn-remote` зазеленел → попросить агента вызвать `etn.networks.list` (или действие `networks.list`): должен вернуться список сетей пользователя.
+Перезапустить ZCode → `etn-remote` зазеленел → попросить агента вызвать `etn.networks.list`: должен вернуться список сетей пользователя.
 
 ### Не заводится
 

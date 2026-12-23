@@ -65,6 +65,8 @@ POST /api/v1/networks/{nid}/activity/truncate  { until_ms }  → 200 { removed }
 
 **По-мысленный текстовый дифф (0.10.3, задача `52c776f1`).** REST-аналог в MCP отсутствует (клиентская потребность): `GET /layers/{id}/diff/thought/{thoughtId}` — точечное сопоставление полей мысли (элемент спеки `622d246d`). Диалог отличий клиента строится на постраничном структурном диффе и по-мысленном диффе; `diff_doc` клиентом больше не вызывается.
 
+**Журнал активности (ревизия 22.12.2026, ошибки `c997ddc7`, `0f3600f7`, `ef36e23a`).** `layers.create` пишет `layer`/`created`, `layers.update` — `layer`/`updated` (в текущий слой сессии ключа); `layers.list`, `layers.select`, `layers.diff`, `layers.diff_doc`, `layers.conflicts` журнал не пишут. `layers.delete` (confirm) — как REST `DELETE /layers/{id}`: `layer`/`deleted` целевого слоя в слой перепривязки сессий (рабочий родитель слоя; для вложенного L2 — L1) плюс `purge_activity` авто-очистки корзины (`thought`/`link`/`attachment` `deleted`) в основу (`layer_id = base`) — записи основы переживают удаление рабочего родителя. `layers.merge` (confirm) — штатная авто-свёртка `activity_rollup` (`layer_id = NULL`) плюс `purge_activity` авто-очистки (Phase F: `thought`/`link`/`attachment` `deleted`) с `layer_id = base`. `layers.reset_override` — `layer`/`updated`. `layers.discard` — по отдельной карточке `f518c849`: `layer`/`updated` плюс `thought`/`link`/`comment`/`attachment` `deleted` со снимками до удаления, `layer_id` = слой отказа. Автор — исполнитель операции (требование `b0c7a57c`).
+
 **Дополнительные материалы**
 - относится к подсистемам: MCP-сервер, Слои изменений (подсистема)
 - зависит от: Слои изменений (подсистема)
@@ -718,6 +720,14 @@ MCP `etn.layers.create`/`etn.layers.update` цвета **не принимают
 
 Важно перед правкой: основу нельзя удалить, переименовать или перевести в служебные — все эти попытки дают 422 `VALIDATION_ERROR`; правка метаданных участвует в оптимистической блокировке `version`; удаление слоя физически сносит всё поддерево (не переносит правки предку).
 
+### Ревизия 21.12.2026 (ошибка c997ddc7, коммит b644aff9)
+
+Тело `deleteLayer` вынесено в `runDeleteLayer`, возвращающий `{ result, purge_activity }` — все `deleted`-записи авто-очистки корзины (`purgeTrash`); `deleteLayerWithEvents` передаёт `purge_activity` в `LayerDeleteOutcome`, фасады пишут его в журнал.
+
+### Ревизия 21.12.2026 (ошибка c997ddc7, круг 2)
+
+`deleteLayerWithEvents`: `markedBefore` читает помеченные строки сырой `thoughts`/`links` через `SELECT DISTINCT id` — у строки основы и её тени в слое может быть по строке с `marked_for_deletion = 1`, и без DISTINCT id жертвы попадал в `deleted_*_ids` дважды (дубль события `*.deleted`). Тест — `server/tests/layers-s4.test.ts` (autopurge вложенного слоя).
+
 **Дополнительные материалы**
 - относится к подсистемам: Слои изменений (подсистема)
 - применяется к: Цветовая индикация слоя: поле colors и контракт его правки
@@ -980,4 +990,4 @@ MCP `etn.layers.create`/`etn.layers.update` цвета **не принимают
 
 **Дополнительные материалы**
 - относится к подсистемам: Слои изменений (подсистема), Экспорт и импорт
-- применяется к: server/src/routes — REST-роуты (реализация), POST /export и GET /jobs/{id} — экспорт подграфа в файл, /import/preview и /import/commit — импорт архива .etnx, etn.export.subgraph — подграф как документ
+- применяется к: server/src/routes — REST-роуты (реализация), Повторный импорт того же .etnx, REST-импорт .etnx: preview/commit и паритет с MCP, Большой .etnx: лимиты, производительность и отмена, POST /export и GET /jobs/{id} — экспорт подграфа в файл, Агент импортирует .etnx через MCP: dry_run и commit, Отказ и откат импорта .etnx, Импорт .etnx в слой сессии через GUI (и отдельно — в основу), /import/preview и /import/commit — импорт архива .etnx, Конфликты импорта .etnx: тот же ID, тот же заголовок, надгробия, неактуальные и корзина, Права и границы импорта .etnx, etn.export.subgraph — подграф как документ
