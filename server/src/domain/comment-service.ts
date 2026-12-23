@@ -296,6 +296,10 @@ function ensureOwnerExists(ndb: NetworkDb, ownerType: CommentOwnerType, ownerId:
  *
  * Открывает теневую копию владельца в текущем слое (S4) и обновляет только
  * строку этого слоя — как остальные доменные записи.
+ *
+ * Поля истории таймлапса (`content_changed_at`/`actuality_changed_at`, ADR
+ * b1a6fe13) НЕ трогает: активность от хронологической записи — не правка
+ * содержимого и не смена актуальности.
  */
 function touchOwnerActivity(
   ndb: NetworkDb,
@@ -312,6 +316,29 @@ function touchOwnerActivity(
       `UPDATE ${table} SET updated_at = ?, updated_by = ?, updated_at_ms = ? WHERE id = ? AND layer_id = ?`,
     )
     .run(now, actorUserId, nowMs, ownerId, ndb.layerId);
+}
+
+/**
+ * Постоянный комментарий — содержимое владельца: создание/правка/удаление
+ * сдвигает `content_changed_at` вместе с активностью (ADR b1a6fe13, задача
+ * db54196a). Хронологические записи идут мимо — через `touchOwnerActivity`.
+ */
+function touchOwnerContent(
+  ndb: NetworkDb,
+  ownerType: CommentOwnerType,
+  ownerId: string,
+  actorUserId: string,
+): void {
+  const table = ownerType === 'thought' ? 'thoughts' : 'links';
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+  materializeShadow(ndb, table, ownerId);
+  ndb
+    .prepare(
+      `UPDATE ${table} SET updated_at = ?, updated_by = ?, updated_at_ms = ?, content_changed_at = ?
+       WHERE id = ? AND layer_id = ?`,
+    )
+    .run(now, actorUserId, nowMs, now, ownerId, ndb.layerId);
 }
 
 /** Return a comment by id, or `null` when absent. */
@@ -914,9 +941,11 @@ export function createCommentWithTargets(
       insertTarget.run(id, t.owner_type, t.owner_id, ndb.layerId);
     }
     // Комментарий появился у владельца — двигаем его «последнюю активность»
-    // (ошибка 228df7a4).
+    // (ошибка 228df7a4); постоянный комментарий — ещё и содержимое владельца
+    // (ADR b1a6fe13).
     for (const t of targets) {
-      touchOwnerActivity(ndb, t.owner_type, t.owner_id, actorUserId);
+      if (kind === 'permanent') touchOwnerContent(ndb, t.owner_type, t.owner_id, actorUserId);
+      else touchOwnerActivity(ndb, t.owner_type, t.owner_id, actorUserId);
     }
     // Проекция задач (0.16.1): тело нового комментария могло принести строки
     // `- [ ]`; пере-парс — после коммита обёртки записи.
@@ -1300,7 +1329,8 @@ export function updateComment(
       for (const t of targetReplace) markTouchedOwner(t);
     }
     for (const t of touchedOwners.values()) {
-      touchOwnerActivity(ndb, t.owner_type, t.owner_id, actorUserId);
+      if (current.kind === 'permanent') touchOwnerContent(ndb, t.owner_type, t.owner_id, actorUserId);
+      else touchOwnerActivity(ndb, t.owner_type, t.owner_id, actorUserId);
     }
     // Проекция задач (0.16.1): строки `- [ ]` могли появиться, исчезнуть или
     // сменить состояние чекбокса.
@@ -1441,9 +1471,11 @@ export function deleteComment(
       ndb.prepare('DELETE FROM comment_targets WHERE comment_id = ?').run(id); // layers:physical-write — базовая ветка слоёного удаления
       ndb.prepare('DELETE FROM comments WHERE id = ?').run(id); // layers:physical-write — базовая ветка слоёного удаления
     }
-    // Удаление комментария — тоже активность владельцев (ошибка 228df7a4).
+    // Удаление комментария — тоже активность владельцев (ошибка 228df7a4);
+    // удаление постоянного комментария — ещё и правка содержимого (ADR b1a6fe13).
     for (const t of current.targets) {
-      touchOwnerActivity(ndb, t.owner_type, t.owner_id, actorUserId);
+      if (current.kind === 'permanent') touchOwnerContent(ndb, t.owner_type, t.owner_id, actorUserId);
+      else touchOwnerActivity(ndb, t.owner_type, t.owner_id, actorUserId);
     }
     // Проекция задач (0.16.1): удалённый комментарий в текущем слое невидим —
     // строки слоя убираются пере-парсом.

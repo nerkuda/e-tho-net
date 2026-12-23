@@ -1741,6 +1741,10 @@ function insertThoughtRow(
   // архива; `updated_at` — момент импорта. `*_ms` следуют своим ISO-меткам.
   const nowMs = Date.parse(now);
   const created = archiveThoughtCreated(t, now);
+  // Поля истории таймлапса (ADR b1a6fe13, задача db54196a): история до импорта
+  // неизвестна — содержимое датируется созданием из архива, актуальность —
+  // меткой корзины (если мысль пришла в корзине), иначе созданием.
+  const actualityAt = marked.flag ? (marked.at !== null && marked.at !== '' ? marked.at : created.iso) : created.iso;
   ndb
     .prepare(
       `INSERT INTO thoughts (
@@ -1748,8 +1752,9 @@ function insertThoughtRow(
          is_protected, is_root, fg_color, bg_color, font_bold, font_italic,
          font_underline, font_strike, font_manual, version, created_at, created_by,
          updated_at, updated_by, marked_for_deletion, marked_for_deletion_at,
-         marked_for_deletion_by, created_at_ms, updated_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         marked_for_deletion_by, created_at_ms, updated_at_ms,
+         content_changed_at, actuality_changed_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       id,
@@ -1781,6 +1786,8 @@ function insertThoughtRow(
       marked.by,
       created.ms,
       nowMs,
+      created.iso,
+      actualityAt,
     );
 }
 
@@ -1815,7 +1822,8 @@ function updateThoughtRow(
          icon_attachment_id = ?,
          fg_color = ?, bg_color = ?, font_bold = ?, font_italic = ?,
          font_underline = ?, font_strike = ?, font_manual = ?,
-         version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
+         version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?,
+         content_changed_at = ?
        WHERE id = ? AND layer_id = ?`,
     )
     .run(
@@ -1834,6 +1842,7 @@ function updateThoughtRow(
       now,
       actorUserId,
       nowMs,
+      now,
       t.id,
       ndb.layerId,
     );
@@ -2154,14 +2163,22 @@ function insertNewLinkRow(
   try {
     // Метка корзины — такая же часть ребра, как у мыслей/публикаций/полок
     // (класс ошибки 5b0dba7d: экспорт несёт её в `links`, импорт не читал).
+    // Поля истории таймлапса (ADR b1a6fe13, задача db54196a): история архива
+    // неизвестна — содержимое датируется созданием ребра, актуальность —
+    // меткой корзины, если ребро пришло в корзине, иначе созданием.
+    const actualityAt =
+      row.marked_for_deletion && row.marked_for_deletion_at
+        ? row.marked_for_deletion_at
+        : row.created_at;
     ndb
       .prepare(
         `INSERT INTO links (
            id, layer_id, deleted, base_version,
            source_id, target_id, type_id, color, style, width, active, version,
            marked_for_deletion, marked_for_deletion_at, marked_for_deletion_by,
-           created_at, updated_at, created_by, updated_by, created_at_ms, updated_at_ms
-         ) VALUES (?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           created_at, updated_at, created_by, updated_by, created_at_ms, updated_at_ms,
+           content_changed_at, actuality_changed_at
+         ) VALUES (?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -2183,6 +2200,8 @@ function insertNewLinkRow(
         actorUserId,
         manifestMomentMs(row.created_at_ms, row.created_at),
         manifestMomentMs(row.updated_at_ms, row.updated_at),
+        row.created_at,
+        actualityAt,
       );
   } catch (err) {
     rethrowImportConflict(
@@ -2316,7 +2335,8 @@ function insertLink(
           `UPDATE links SET deleted = 0, source_id = ?, target_id = ?, type_id = ?,
              color = ?, style = ?, width = ?, active = ?,
              marked_for_deletion = ?, marked_for_deletion_at = ?, marked_for_deletion_by = ?,
-             version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
+             version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?,
+             content_changed_at = ?, actuality_changed_at = ?
            WHERE id = ? AND layer_id = ?`,
         )
         .run(
@@ -2333,6 +2353,8 @@ function insertLink(
           now,
           actorUserId,
           nowMs,
+          now,
+          now,
           row.id,
           ndb.layerId,
         );
@@ -2428,6 +2450,25 @@ function findChronologicalMatch(
   return undefined;
 }
 
+/**
+ * Постоянный комментарий — содержимое владельца: импорт, фактически
+ * изменивший постоянный комментарий (создание, правка, оживление надгробия),
+ * сдвигает `content_changed_at` владельца в текущем слое (ADR b1a6fe13,
+ * задача db54196a). Хронологические записи поля истории не трогают.
+ */
+function touchImportCommentOwnerContent(
+  ndb: NetworkDb,
+  ownerType: CommentTarget['owner_type'],
+  ownerId: string,
+  now: string,
+): void {
+  const table = ownerType === 'thought' ? 'thoughts' : 'links';
+  materializeShadow(ndb, table, ownerId);
+  ndb
+    .prepare(`UPDATE ${table} SET content_changed_at = ? WHERE id = ? AND layer_id = ?`)
+    .run(now, ownerId, ndb.layerId);
+}
+
 function insertComment(
   ndb: NetworkDb,
   c: Comment,
@@ -2487,6 +2528,7 @@ function insertComment(
           existing.id,
           ndb.layerId,
         );
+      touchImportCommentOwnerContent(ndb, primary.owner_type, primary.owner_id, now);
       // Проекция задач (0.16.1): импорт мог изменить строки `- [ ]`.
       queueTaskReparse(ndb, existing.id);
       return { action: 'updated', id: existing.id };
@@ -2526,6 +2568,7 @@ function insertComment(
           ownTombstone.id,
           ndb.layerId,
         );
+      touchImportCommentOwnerContent(ndb, primary.owner_type, primary.owner_id, now);
       queueTaskReparse(ndb, ownTombstone.id);
       return { action: 'updated', id: ownTombstone.id, restored: true };
     }
@@ -2579,6 +2622,7 @@ function insertComment(
     }
     // Проекция задач (0.16.1): тело импортированного комментария разбирается
     // хуком записи после коммита.
+    touchImportCommentOwnerContent(ndb, primary.owner_type, primary.owner_id, now);
     queueTaskReparse(ndb, c.id);
     return { action: 'created', id: c.id };
   }
@@ -5245,8 +5289,8 @@ export function applyManifest(
                  id, layer_id, deleted, base_version,
                  source_id, target_id, type_id, position, active, version,
                  created_at, updated_at, created_by, updated_by,
-                 created_at_ms, updated_at_ms
-               ) VALUES (?, ?, 0, 0, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?)`,
+                 created_at_ms, updated_at_ms, content_changed_at, actuality_changed_at
+               ) VALUES (?, ?, 0, 0, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
               randomUUID(),
@@ -5261,6 +5305,8 @@ export function applyManifest(
               opts.actorUserId,
               Date.parse(now),
               Date.parse(now),
+              now,
+              now,
             );
           if (result.changes > 0) {
             summary.links_created += 1;
@@ -5700,8 +5746,8 @@ export function applyManifest(
                  id, layer_id, deleted, base_version,
                  source_id, target_id, type_id, active, version,
                  created_at, updated_at, created_by, updated_by,
-                 created_at_ms, updated_at_ms
-               ) VALUES (?, ?, 0, 0, ?, ?, NULL, 1, 1, ?, ?, ?, ?, ?, ?)`,
+                 created_at_ms, updated_at_ms, content_changed_at, actuality_changed_at
+               ) VALUES (?, ?, 0, 0, ?, ?, NULL, 1, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
               linkId,
@@ -5714,6 +5760,8 @@ export function applyManifest(
               opts.actorUserId,
               Date.parse(now),
               Date.parse(now),
+              now,
+              now,
             );
           if (inserted.changes > 0) {
             markLinkCreated(linkId);

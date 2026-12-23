@@ -313,11 +313,12 @@ export function removeLinkTargets(
     ndb
       .prepare(
         `UPDATE links SET marked_for_deletion = 1, marked_for_deletion_at = ?,
-                          marked_for_deletion_by = ?, updated_at = ?, updated_by = ?,
+                          marked_for_deletion_by = ?, actuality_changed_at = ?,
+                          updated_at = ?, updated_by = ?,
                           updated_at_ms = ?, version = version + 1
           WHERE id = ? AND layer_id = ?`,
       )
-      .run(now, attribution, now, attribution, nowMs, anc.id, ndb.layerId);
+      .run(now, attribution, now, now, attribution, nowMs, anc.id, ndb.layerId);
     removals.push({
       link_id: anc.id,
       action: 'trashed',

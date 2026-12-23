@@ -285,12 +285,14 @@ function touchOwner(
   const nowMs = Date.now();
   const now = new Date(nowMs).toISOString();
   materializeShadow(ndb, table, ownerId);
+  // Запись значения свойства — правка содержимого владельца: сдвигает
+  // `content_changed_at` (ADR b1a6fe13, задача db54196a).
   ndb
     .prepare(
-      `UPDATE ${table} SET updated_at = ?, updated_by = ?, updated_at_ms = ?
+      `UPDATE ${table} SET updated_at = ?, updated_by = ?, updated_at_ms = ?, content_changed_at = ?
        WHERE id = ? AND layer_id = ?`,
     )
-    .run(now, actorUserId, nowMs, ownerId, ndb.layerId);
+    .run(now, actorUserId, nowMs, now, ownerId, ndb.layerId);
 }
 
 /** Display name of a type from its owner table (link types: «fwd / rev»). */
@@ -1225,10 +1227,26 @@ function insertLinkRow(
   ndb
     .prepare(
       `INSERT INTO links (id, layer_id, source_id, target_id, type_id, position, active, version,
-                          created_at, updated_at, created_by, updated_by, created_at_ms, updated_at_ms)
-       VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?)`,
+                          created_at, updated_at, created_by, updated_by, created_at_ms, updated_at_ms,
+                          content_changed_at, actuality_changed_at)
+       VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(id, ndb.layerId, sourceId, targetId, linkTypeId, position, now, now, actorUserId, actorUserId, nowMs, nowMs);
+    .run(
+      id,
+      ndb.layerId,
+      sourceId,
+      targetId,
+      linkTypeId,
+      position,
+      now,
+      now,
+      actorUserId,
+      actorUserId,
+      nowMs,
+      nowMs,
+      now,
+      now,
+    );
   return { id, created: true, restored: false };
 }
 

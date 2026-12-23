@@ -850,8 +850,9 @@ function createLinkForNewThought(
     .prepare(
       `INSERT INTO links (id, layer_id, source_id, target_id, type_id, active, version,
                           created_at, updated_at, created_by, updated_by,
-                          created_at_ms, updated_at_ms)
-       VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?)`,
+                          created_at_ms, updated_at_ms,
+                          content_changed_at, actuality_changed_at)
+       VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       randomUUID(),
@@ -865,6 +866,8 @@ function createLinkForNewThought(
       actorUserId,
       nowMs,
       nowMs,
+      now,
+      now,
     );
 }
 
@@ -975,8 +978,9 @@ export function createThought(
                              is_protected, is_root, fg_color, bg_color, icon_color,
                              font_bold, font_italic, font_underline, font_strike, font_manual,
                              version, created_at, created_by, updated_at, updated_by,
-                             created_at_ms, updated_at_ms)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
+                             created_at_ms, updated_at_ms,
+                             content_changed_at, actuality_changed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -1001,6 +1005,8 @@ export function createThought(
         actorUserId,
         nowMs,
         nowMs,
+        now,
+        now,
       );
     setSynonyms(ndb, id, synonyms);
     if (input.create_link) {
@@ -1166,10 +1172,17 @@ export function updateThought(
 
     const sets: string[] = [];
     const args: unknown[] = [];
+    // Поля дат истории (0.18.1, ADR b1a6fe13): содержимое — тип, название,
+    // синонимы (список ниже); актуальность — смена `active`/
+    // `marked_for_deletion`. Визуальные поля (иконка, цвета, шрифт) — не
+    // содержимое и дату правки содержимого не двигают.
+    let contentChanged = false;
+    let actualityChanged = false;
     if (changes.title !== undefined) {
       const title = validateTitle(changes.title);
       sets.push('title = ?', 'title_norm = ?');
       args.push(title, normalizeTitle(title));
+      if (title !== current.title) contentChanged = true;
     }
     if (changes.type_id !== undefined) {
       // The root type is never assignable — its settings apply to untyped
@@ -1179,7 +1192,9 @@ export function updateThought(
       }
       sets.push('type_id = ?');
       args.push(changes.type_id);
+      if (changes.type_id !== current.type_id) contentChanged = true;
     }
+    if (changes.synonyms !== undefined) contentChanged = true;
     if (changes.icon !== undefined) {
       sets.push('icon = ?');
       args.push(changes.icon);
@@ -1226,6 +1241,7 @@ export function updateThought(
     if (changes.active !== undefined) {
       sets.push('active = ?');
       args.push(changes.active ? 1 : 0);
+      if (changes.active !== current.active) actualityChanged = true;
     }
     // Mark-for-deletion (S13, 02-data-model.md §3.1.2): `true` sets the flag and
     // records when/by whom; `false` clears the flag and its audit columns. No
@@ -1233,6 +1249,9 @@ export function updateThought(
     if (changes.marked_for_deletion !== undefined) {
       const nowMs = Date.now();
       const now = new Date(nowMs).toISOString();
+      if (changes.marked_for_deletion !== current.marked_for_deletion) {
+        actualityChanged = true;
+      }
       if (changes.marked_for_deletion) {
         sets.push('marked_for_deletion = ?', 'marked_for_deletion_at = ?', 'marked_for_deletion_by = ?');
         args.push(1, now, actorUserId);
@@ -1288,6 +1307,14 @@ export function updateThought(
 
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
+    if (contentChanged) {
+      sets.push('content_changed_at = ?');
+      args.push(now);
+    }
+    if (actualityChanged) {
+      sets.push('actuality_changed_at = ?');
+      args.push(now);
+    }
     sets.push('version = ?', 'updated_at = ?', 'updated_by = ?', 'updated_at_ms = ?');
     args.push(current.version + 1, now, actorUserId, nowMs);
 
@@ -1493,6 +1520,10 @@ export function addSynonyms(ndb: NetworkDb, thoughtId: string, input: SynonymInp
     for (const synonym of additions) {
       stmt.run(thoughtId, synonym, normalizeTitle(synonym), ndb.layerId);
     }
+    // Синонимы — содержимое мысли (ADR b1a6fe13): дата правки содержимого.
+    ndb
+      .prepare('UPDATE thoughts SET content_changed_at = ? WHERE id = ? AND layer_id = ?')
+      .run(new Date().toISOString(), thoughtId, ndb.layerId);
     return readSynonyms(ndb, thoughtId);
   });
 }
@@ -1513,6 +1544,12 @@ export function removeSynonym(ndb: NetworkDb, thoughtId: string, synonym: string
       // S4: physical delete in the base, tombstone in a working layer (§5.2).
       deleteRowLayered(ndb, 'thought_synonyms', row.id);
     }
+    if (rows.length > 0) {
+      // Синонимы — содержимое мысли (ADR b1a6fe13): дата правки содержимого.
+      ndb
+        .prepare('UPDATE thoughts SET content_changed_at = ? WHERE id = ? AND layer_id = ?')
+        .run(new Date().toISOString(), thoughtId, ndb.layerId);
+    }
     return readSynonyms(ndb, thoughtId);
   });
 }
@@ -1522,6 +1559,10 @@ export function replaceSynonyms(ndb: NetworkDb, thoughtId: string, input: Synony
   return ndb.transaction(() => {
     getThoughtOrThrow(ndb, thoughtId);
     setSynonyms(ndb, thoughtId, parseSynonyms(input));
+    // Синонимы — содержимое мысли (ADR b1a6fe13): дата правки содержимого.
+    ndb
+      .prepare('UPDATE thoughts SET content_changed_at = ? WHERE id = ? AND layer_id = ?')
+      .run(new Date().toISOString(), thoughtId, ndb.layerId);
     return readSynonyms(ndb, thoughtId);
   });
 }

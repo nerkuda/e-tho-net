@@ -1073,9 +1073,11 @@ function mergeLayerInner(
         ndb
           .prepare(
             `UPDATE links SET (position, color, style, width, active, marked_for_deletion,
-                               marked_for_deletion_at, marked_for_deletion_by, version, updated_at, updated_by) =
+                               marked_for_deletion_at, marked_for_deletion_by, version, updated_at, updated_by,
+                               content_changed_at, actuality_changed_at) =
                (SELECT position, color, style, width, active, marked_for_deletion,
-                       marked_for_deletion_at, marked_for_deletion_by, version + 1, updated_at, updated_by
+                       marked_for_deletion_at, marked_for_deletion_by, version + 1, updated_at, updated_by,
+                       content_changed_at, actuality_changed_at
                 FROM links WHERE rowid = ?) -- layers:physical-read (реплей слияния: строка слоя)
              WHERE rowid = ?`,
           )
@@ -1674,6 +1676,14 @@ export function mergeLayerThought(
           : { thought_id: thoughtId, mode, comment_merged: false, comment_conflicts: 0 };
       resetLayerOverride(ndb, layerId, selection);
       const outcome = mergeLayerInner(ndb, layerId, selection, actorUserId);
+      // Объединённый постоянный комментарий — свежая правка содержимого
+      // мысли: реплей уже перенёс строку слоя, поэтому сдвигаем дату истории
+      // в целевой строке мысли (ADR b1a6fe13, задача db54196a).
+      if (thoughtMerge.comment_merged) {
+        ndb
+          .prepare('UPDATE thoughts SET content_changed_at = ? WHERE id = ? AND layer_id = ?')
+          .run(new Date().toISOString(), thoughtId, target.id);
+      }
       return { ...outcome, thought_merge: thoughtMerge };
     });
   } catch (err) {

@@ -134,8 +134,17 @@ export function restoreLinkRow(
     sets.push('active = ?');
     args.push(attributes.active ? 1 : 0);
   }
-  sets.push('updated_at = ?', 'updated_by = ?', 'updated_at_ms = ?', 'version = version + 1');
-  args.push(now, actorUserId, nowMs, linkId, ndb.layerId);
+  // Восстановление из корзины — смена `marked_for_deletion` (ADR b1a6fe13,
+  // поле истории таймлапса `actuality_changed_at`); `active` из атрибутов
+  // относится туда же и входит в тот же момент.
+  sets.push(
+    'actuality_changed_at = ?',
+    'updated_at = ?',
+    'updated_by = ?',
+    'updated_at_ms = ?',
+    'version = version + 1',
+  );
+  args.push(now, now, actorUserId, nowMs, linkId, ndb.layerId);
   ndb
     .prepare(`UPDATE links SET ${sets.join(', ')} WHERE id = ? AND layer_id = ?`)
     .run(...args);

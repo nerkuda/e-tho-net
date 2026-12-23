@@ -443,10 +443,11 @@ export function deleteOntologyEntity(
       if (homeRow !== undefined && homeRow.type_id !== null && homeRow.type_id !== rootId) {
         // Должно быть невозможно (HOME имеет только `is_root = 1`, но
         // защита от regression).
+        const now = new Date().toISOString();
         // layers:physical-write — защитный инвариант HOME: собственная строка основы
         ndb
-          .prepare('UPDATE thoughts SET type_id = NULL WHERE id = ?')
-          .run(homeRow.id);
+          .prepare('UPDATE thoughts SET type_id = NULL, content_changed_at = ? WHERE id = ?')
+          .run(now, homeRow.id);
       }
     }
   }

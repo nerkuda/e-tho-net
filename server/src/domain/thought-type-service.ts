@@ -610,7 +610,7 @@ export function deleteThoughtType(
     // Scoped to the base layer row: a live shadow of a thought in another
     // layer keeps its `type_id` (the layer has not agreed to the detach).
     const detachThoughts = ndb.prepare(
-      'UPDATE thoughts SET type_id = NULL, updated_at = ?, updated_by = ?, updated_at_ms = ? WHERE type_id = ? AND layer_id = ?',
+      'UPDATE thoughts SET type_id = NULL, updated_at = ?, updated_by = ?, updated_at_ms = ?, content_changed_at = ? WHERE type_id = ? AND layer_id = ?',
     );
     // A type's property BINDINGS go with it (0.6.5: a binding is the
     // property's role in this type). Stored values are deliberately NOT
@@ -627,7 +627,7 @@ export function deleteThoughtType(
     // layers:physical-write — базовая ветка слоёного удаления типа мысли
     const deleteType = ndb.prepare('DELETE FROM thought_types WHERE id = ?');
     for (const typeId of bottomUp) {
-      detachThoughts.run(now, actorUserId, nowMs, typeId, ndb.layerId);
+      detachThoughts.run(now, actorUserId, nowMs, now, typeId, ndb.layerId);
       deleteBindings.run(typeId);
       deleteOverrides.run(typeId);
       deleteType.run(typeId);
@@ -674,9 +674,9 @@ function tombstoneThoughtTypeSubtree(ndb: NetworkDb, typeId: string, actorUserId
     materializeShadow(ndb, 'thoughts', thoughtId);
     ndb
       .prepare(
-        'UPDATE thoughts SET type_id = NULL, version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ? WHERE id = ? AND layer_id = ?',
+        'UPDATE thoughts SET type_id = NULL, version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?, content_changed_at = ? WHERE id = ? AND layer_id = ?',
       )
-      .run(now, actorUserId, nowMs, thoughtId, ndb.layerId);
+      .run(now, actorUserId, nowMs, now, thoughtId, ndb.layerId);
   }
   materializeTombstone(ndb, 'thought_types', typeId);
 }

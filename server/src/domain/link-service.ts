@@ -466,8 +466,9 @@ export function createLink(
         .prepare(
           `INSERT INTO links (id, layer_id, source_id, target_id, type_id, position, color, style, width, active, version,
                             created_at, updated_at, created_by, updated_by,
-                            created_at_ms, updated_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
+                            created_at_ms, updated_at_ms,
+                            content_changed_at, actuality_changed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -486,6 +487,8 @@ export function createLink(
           actorUserId,
           nowMs,
           nowMs,
+          now,
+          now,
         );
     }
     // Task 053751b5 (0.7.2) — extend createLink to take `properties`/`comment`
@@ -701,6 +704,12 @@ export function updateLink(
 
     const sets: string[] = [];
     const args: unknown[] = [];
+    // Поля дат истории (0.18.1, ADR b1a6fe13): содержимое связи — тип и концы
+    // (плюс свойства и постоянный комментарий — их пишут property-service и
+    // comment-service); актуальность — смена `active`/`marked_for_deletion`.
+    // Оформление (color/style/width) содержимым не считается.
+    let contentChanged = false;
+    let actualityChanged = false;
     if (changes.source_id !== undefined) {
       sets.push('source_id = ?');
       args.push(changes.source_id);
@@ -713,6 +722,7 @@ export function updateLink(
       sets.push('type_id = ?');
       args.push(changes.type_id);
     }
+    if (endpointsRepointed || newTypeId !== current.type_id) contentChanged = true;
     if (changes.color !== undefined) {
       sets.push('color = ?');
       args.push(changes.color);
@@ -728,11 +738,15 @@ export function updateLink(
     if (changes.active !== undefined) {
       sets.push('active = ?');
       args.push(changes.active ? 1 : 0);
+      if (changes.active !== current.active) actualityChanged = true;
     }
     // Mark-for-deletion (S13, 02-data-model.md §3.1.2): reversible flag + audit.
     if (changes.marked_for_deletion !== undefined) {
       const nowMs = Date.now();
       const now = new Date(nowMs).toISOString();
+      if (changes.marked_for_deletion !== current.marked_for_deletion) {
+        actualityChanged = true;
+      }
       if (changes.marked_for_deletion) {
         sets.push('marked_for_deletion = ?', 'marked_for_deletion_at = ?', 'marked_for_deletion_by = ?');
         args.push(1, now, actorUserId);
@@ -744,6 +758,14 @@ export function updateLink(
 
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
+    if (contentChanged) {
+      sets.push('content_changed_at = ?');
+      args.push(now);
+    }
+    if (actualityChanged) {
+      sets.push('actuality_changed_at = ?');
+      args.push(now);
+    }
     sets.push('version = ?', 'updated_at = ?', 'updated_by = ?', 'updated_at_ms = ?');
     args.push(current.version + 1, now, actorUserId, nowMs);
     // S4 (13-layers.md §5.1): first edit in a working layer materialises a
@@ -829,8 +851,9 @@ function repointLinkInLayer(
       `INSERT INTO links (id, layer_id, source_id, target_id, type_id, position, color, style, width,
                           active, marked_for_deletion, marked_for_deletion_at, marked_for_deletion_by,
                           version, created_at, updated_at, created_by, updated_by,
-                          created_at_ms, updated_at_ms)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
+                          created_at_ms, updated_at_ms,
+                          content_changed_at, actuality_changed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       newId,
@@ -852,6 +875,8 @@ function repointLinkInLayer(
       actorUserId,
       nowMs,
       nowMs,
+      now,
+      now,
     );
   // Dependants move with the knowledge, not with the dead identity: the same
   // rows (ids/`comment_id` preserved) change only their `owner_id`. Ancestor
