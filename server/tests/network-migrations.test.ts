@@ -307,6 +307,12 @@ describe(
         ).map((r) => r.name);
         assert.ok(synCols.includes('id'), 'missing thought_synonyms.id');
         assert.ok(linkCols.includes('position'), 'missing links.position');
+        // 060 history dates (0.18.1, ADR b1a6fe13): both tables carry both
+        // columns; they branch with the rows (plain content columns).
+        for (const cols of [thoughtCols, linkCols]) {
+          assert.ok(cols.includes('content_changed_at'), 'missing content_changed_at');
+          assert.ok(cols.includes('actuality_changed_at'), 'missing actuality_changed_at');
+        }
         // FTS carries layer_id (S6 preparation).
         for (const fts of ['fts_thought_names', 'fts_thought_texts', 'fts_link_texts']) {
           const ftsCols = db.prepare(`PRAGMA table_info(${fts})`).all() as { name: string }[];
@@ -2146,6 +2152,95 @@ describe(
         assert.equal(
           (db.prepare('SELECT COUNT(*) AS c FROM _mig053_report').get() as { c: number }).c,
           0,
+        );
+      } finally {
+        db.close();
+      }
+    });
+
+    // ------------------------------------------------------------------
+    // 060: поля дат истории таймлапса (0.18.1, задача db54196a; ADR
+    // b1a6fe13). Backfill существующих строк — обе даты равны created_at,
+    // а не updated_at (запрет ADR).
+    // ------------------------------------------------------------------
+
+    const MIGRATION_060 = '060_thought_link_history_dates.sql';
+
+    /** Apply migrations up to (excluding) 060 and return the prepared db. */
+    function pre060Db(): Database.Database {
+      const dir = mkdtempSync(path.join(tmpdir(), 'etn-mig-060-'));
+      for (const f of readdirSync(networkMigrationsDir()).filter(
+        (f) => f.endsWith('.sql') && f < MIGRATION_060,
+      )) {
+        cpSync(path.join(networkMigrationsDir(), f), path.join(dir, f));
+      }
+      const db = new Database(':memory:');
+      db.pragma('foreign_keys = ON');
+      registerMigrationHelpers(db);
+      runMigrations(db, dir);
+      rmSync(dir, { recursive: true, force: true });
+      return db;
+    }
+
+    it('060 добавляет поля истории и backfill-ит их из created_at (не из updated_at)', () => {
+      const db = pre060Db();
+      try {
+        const createdThought = '2024-03-01T10:00:00.000Z';
+        const updatedThought = '2025-01-01T00:00:00.000Z';
+        const createdLink = '2024-04-02T11:30:00.000Z';
+        const updatedLink = '2025-02-02T00:00:00.000Z';
+        db.prepare(
+          `INSERT INTO thoughts (id, title, title_norm, active, version,
+                                 created_at, created_by, updated_at, updated_by)
+           VALUES (?, ?, ?, 1, 1, ?, 'u', ?, 'u')`,
+        ).run('t-060', 'Мысль 060', 'мысль 060', createdThought, updatedThought);
+        db.prepare(
+          `INSERT INTO links (id, source_id, target_id, type_id, active, version,
+                              created_at, updated_at, created_by, updated_by)
+           VALUES (?, ?, ?, NULL, 1, 1, ?, ?, 'u', 'u')`,
+        ).run('l-060', 't-060', 't-060-b', createdLink, updatedLink);
+
+        const res = runMigrations(db, networkMigrationsDir());
+        assert.deepEqual(res.applied, networkMigrationFilesFrom(MIGRATION_060));
+
+        const thought = db
+          .prepare(
+            'SELECT content_changed_at, actuality_changed_at, created_at, updated_at FROM thoughts WHERE id = ?',
+          )
+          .get('t-060') as {
+          content_changed_at: string;
+          actuality_changed_at: string;
+          created_at: string;
+          updated_at: string;
+        };
+        assert.equal(thought.content_changed_at, createdThought, 'content_changed_at = created_at');
+        assert.equal(thought.actuality_changed_at, createdThought, 'actuality_changed_at = created_at');
+        assert.notEqual(thought.content_changed_at, thought.updated_at, 'updated_at не используется');
+
+        const link = db
+          .prepare(
+            'SELECT content_changed_at, actuality_changed_at, created_at, updated_at FROM links WHERE id = ?',
+          )
+          .get('l-060') as {
+          content_changed_at: string;
+          actuality_changed_at: string;
+          created_at: string;
+          updated_at: string;
+        };
+        assert.equal(link.content_changed_at, createdLink, 'content_changed_at = created_at');
+        assert.equal(link.actuality_changed_at, createdLink, 'actuality_changed_at = created_at');
+        assert.notEqual(link.content_changed_at, link.updated_at, 'updated_at не используется');
+
+        // Повторный прогон мигратора — файл уже применён, значения не меняются.
+        const res2 = runMigrations(db, networkMigrationsDir());
+        assert.equal(res2.applied.length, 0);
+        assert.equal(
+          (
+            db.prepare('SELECT content_changed_at FROM thoughts WHERE id = ?').get('t-060') as {
+              content_changed_at: string;
+            }
+          ).content_changed_at,
+          createdThought,
         );
       } finally {
         db.close();
