@@ -6,7 +6,8 @@
  *  1) центральная область каждого экрана объявлена панелью `declarePanel` с
  *     id `screen.<вид>` и подписью `panel.<вид>`, корень — контейнер именно
  *     этой области (дерево, лента, библиотека, таблица событий), а не весь
- *     экран вместе с панелью отбора;
+ *     экран вместе с панелью отбора; вид «Таймлапс» (задача f94af44b) —
+ *     `screen.timelapse` с корнем-холстом `canvasRoot`;
  *  2) панель снимается в teardown своего экрана (`screenPanel.remove()`), иначе
  *     после размонтирования регион остаётся в обходе F6;
  *  3) подпись есть во всех трёх словарях (ru/en/zh) — регион не остаётся без
@@ -21,16 +22,62 @@
  *     (`registerFilterPanelsControl`: доступность/показ/panelId) и снимает её
  *     в teardown — иначе действие `panel.jump.filters` навсегда недоступно.
  *
- * Детекторы проверяются синтетическими пробами: сторож обязан краснеть на
- * удалении объявления, снятия панели или подписи (мутационная проверка
- * задания). Входит в обычный прогон `npm -w @etn/client test`.
+ * Входит в обычный прогон `npm -w @etn/client test`.
+ *
+ * **Самопроверка (стандарт f36a5207, раздел «Самопроверка сторожа»).** Логика
+ * сторожа — извлечённые чистые функции-детекторы (`declarationProblems`,
+ * `localeLabelViolations`, `idViolations`, `panelIdFormatViolations`,
+ * `filterPanelProblems`, `splitPanelProblems`, `filterHandleProblems`);
+ * фикстурная таблица `SELF_CHECK_CASES` содержит кейсы «должно краснить» и
+ * «должно быть чисто» на КАЖДУЮ ветку каждого детектора — один ассерт на кейс;
+ * таблица кейсов и линия имён `SELF_CHECK_BASELINE` сверяются двусторонне
+ * (`caseLineViolations`); `assert` обёрнут Proxy-счётчиком
+ * `selfCheckAssertions`, и на каждый кейс требуется «число проверок > 0»
+ * (`assertionCountViolations`, его фикстурные якоря — в таблице). Реальные
+ * проверки читают файлы рендерера и словари напрямую (`fs.readFileSync`) и
+ * передают текст в те же чистые детекторы, что и фикстуры. Якорный блок
+ * `self-source-anchors` (`selfSourceAnchorSuite`) держит полный текст каждого
+ * `it(...)` и скелет файла вне `it`; пара взаимных якорных `it` ловит снятие
+ * каждого из них.
+ *
+ * Границы самопроверки (записаны точно):
+ *  1. Одновременное удаление строки линии `SELF_CHECK_BASELINE` и кейса
+ *     `SELF_CHECK_CASES` одной пары неотличимо от «так и было» — граница
+ *     только для пары «кейс + строка линии».
+ *  2. Снятие якорного блока целиком или обоих якорных `it` при целых
+ *     константах ловится проверкой свежести якорей
+ *     (`npm run guard:anchors:check -- client/tests/guard-screen-panels.test.ts`,
+ *     `guard-anchors-fresh.test.ts`), а не самим сторожем: позитивов-мета с
+ *     шаблоном по собственному файлу в нём нет.
+ *  3. Правка теста с полным пересчётом обоих хешей штатным генератором
+ *     (включая подмену источника/чтения с пересчётом) — открытая граница,
+ *     вынесена заказчику (решение по стандарту `f36a5207`).
+ *  4. `fs.statSync`-сверка в `selfSourceAnchorSuite` сравнивает длину, а не
+ *     содержимое: подмена чтения собственного файла копией-фикстурой той же
+ *     длины ею не ловится.
  */
 
-import assert from 'node:assert/strict';
+import nodeAssert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { selfSourceAnchorSuite } from './guard-helpers.js';
+
+/**
+ * Счётчик проверок: кейс самопроверки обязан выполнить хотя бы одну проверку.
+ * Пустой `run()` (снятый ассерт при живом имени кейса) — красный.
+ */
+let selfCheckAssertions = 0;
+const assert: typeof nodeAssert = new Proxy(nodeAssert, {
+  get(target, prop, receiver) {
+    const value = Reflect.get(target, prop, receiver) as unknown;
+    if (typeof value !== 'function') return value;
+    return (...args: unknown[]): unknown => {
+      selfCheckAssertions += 1;
+      return Reflect.apply(value, target, args);
+    };
+  },
+});
 
 const RENDERER = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 const LOCALES = path.join(RENDERER, 'lib', 'locales');
@@ -90,7 +137,14 @@ const LOCALE_FILES = ['ru.ts', 'en.ts', 'zh.ts'] as const;
  * подписью `panel.filters`. Скрытие каркасом (`fp-hidden`) убирает панель с
  * экрана, поэтому `isHidden` обязан читать состояние каркаса.
  */
-const FILTER_PANELS = [
+interface FilterPanelExpectation {
+  readonly file: string;
+  readonly id: string;
+  readonly root: string;
+  readonly hiddenOf: string;
+}
+
+const FILTER_PANELS: readonly FilterPanelExpectation[] = [
   {
     file: 'screens/structures/structures.ts',
     id: 'screen.structures.filters',
@@ -109,7 +163,7 @@ const FILTER_PANELS = [
     root: 'panel',
     hiddenOf: 'hostEl',
   },
-] as const;
+];
 
 const FILTER_LABEL_KEY = 'panel.filters';
 
@@ -120,7 +174,16 @@ const FILTER_LABEL_KEY = 'panel.filters';
  * задач объявляет заголовок-кнопку, тело и состояние (`getCollapsed`/
  * `setCollapsed`); скрывается из обхода она сама — по `.hidden` предка.
  */
-const SPLIT_PANELS = [
+interface SplitPanelExpectation {
+  readonly file: string;
+  readonly id: string;
+  readonly labelKey: string;
+  readonly root: string;
+  readonly collapsible: boolean;
+  readonly removeCall: string;
+}
+
+const SPLIT_PANELS: readonly SplitPanelExpectation[] = [
   {
     file: 'screens/chronicle/chronicle.ts',
     id: 'chronicle.tasks',
@@ -137,7 +200,44 @@ const SPLIT_PANELS = [
     collapsible: false,
     removeCall: 'readerPanel?.remove()',
   },
-] as const;
+];
+
+/**
+ * Рукоятки прыжка в панель отборов (требование `0c1e12f6`, задача `b2238b7c`):
+ * Ctrl+Shift+O исполняет `jumpToFilterPanels` — он находит рукоятку активного
+ * экрана, показывает скрытую панель (`show`) и входит в неё (`panelId`).
+ * Экран, не зарегистрировавший рукоятку, оставляет действие `enabled: false` —
+ * клавиша молчит; живой сценарий покрывает не все экраны, поэтому регистрацию
+ * и снятие стережёт этот тест (мутация верификатора: заглушка регистрации в
+ * `activity.ts` оставляла 7065/7065 зелёными).
+ */
+interface FilterHandleExpectation {
+  readonly file: string;
+  readonly view: string;
+  readonly frame: string;
+  readonly panelId: string;
+}
+
+const FILTER_HANDLES: readonly FilterHandleExpectation[] = [
+  {
+    file: 'screens/structures/structures.ts',
+    view: 'structures',
+    frame: 'structuresFrame',
+    panelId: 'screen.structures.filters',
+  },
+  {
+    file: 'screens/chronicle/chronicle.ts',
+    view: 'chronicle',
+    frame: 'filterFrame',
+    panelId: 'screen.chronicle.filters',
+  },
+  {
+    file: 'screens/activity/activity.ts',
+    view: 'activity',
+    frame: 'activityFrame',
+    panelId: 'screen.activity.filters',
+  },
+];
 
 /** Экранирование строки для регулярного выражения. */
 function escapeRegExp(value: string): string {
@@ -145,12 +245,17 @@ function escapeRegExp(value: string): string {
 }
 
 /**
- * Нарушения объявлений: нет `declarePanel` с ожидаемыми id/подписью/корнем или
- * панель не снимается в teardown экрана.
+ * Нарушения объявлений экранных панелей: пустая линия, нет `declarePanel` с
+ * ожидаемыми id/подписью/корнем или панель не снимается в teardown экрана.
+ * Ветки: пустая линия SCREEN_PANELS, файл не найден, нет объявления, чужой
+ * корень, нет снятия.
  */
 function declarationProblems(
   screens: ReadonlyArray<ScreenPanelExpectation & { text: string }>,
 ): string[] {
+  if (screens.length === 0) {
+    return ['линия SCREEN_PANELS пуста — перечень экранов не сокращается до нуля'];
+  }
   const problems: string[] = [];
   for (const screen of screens) {
     if (screen.text === '') {
@@ -178,353 +283,153 @@ function declarationProblems(
   return problems;
 }
 
-/** Нарушения подписей: ключ панели отсутствует в одном из трёх словарей. */
-function labelProblems(
-  screens: ReadonlyArray<ScreenPanelExpectation>,
+/**
+ * Нарушения подписей: ключ панели отсутствует в одном из трёх словарей.
+ * Ветки: пустая линия ключей, не прочитаны словари, нет подписи в словаре.
+ */
+function localeLabelViolations(
+  labelKeys: readonly string[],
   locales: ReadonlyMap<string, string>,
 ): string[] {
+  if (labelKeys.length === 0) {
+    return ['линия подписей пуста — перечень подписей не сокращается до нуля'];
+  }
+  if (locales.size === 0) {
+    return ['словари локалей не прочитаны — подписи не проверить'];
+  }
   const problems: string[] = [];
-  for (const screen of screens) {
+  for (const labelKey of labelKeys) {
     for (const file of LOCALE_FILES) {
       const text = locales.get(file) ?? '';
-      if (!text.includes(`'${screen.labelKey}':`)) {
-        problems.push(`locales/${file}: нет подписи '${screen.labelKey}'`);
+      if (!text.includes(`'${labelKey}':`)) {
+        problems.push(`locales/${file}: нет подписи '${labelKey}'`);
       }
     }
   }
   return problems;
 }
 
-function readScreens(): Array<ScreenPanelExpectation & { text: string }> {
-  return SCREEN_PANELS.map((screen) => ({
-    ...screen,
-    text: fs.readFileSync(path.join(RENDERER, screen.file), 'utf8'),
-  }));
-}
-
-function readLocales(): Map<string, string> {
-  const locales = new Map<string, string>();
-  for (const file of LOCALE_FILES) {
-    locales.set(file, fs.readFileSync(path.join(LOCALES, file), 'utf8'));
+/** Уникальность id панелей (ветки: пустой список id, повтор id). */
+function idViolations(ids: readonly string[]): string[] {
+  if (ids.length === 0) {
+    return ['список id панелей пуст — проверка уникальности не сокращается до нуля'];
   }
-  return locales;
+  const duplicates = [...new Set(ids.filter((id, index) => ids.indexOf(id) !== index))];
+  return duplicates.map((id) => `id панели повторяется: '${id}'`);
 }
 
-describe('guard-screen-panels: центральные области экранов объявлены панелями', () => {
-  it('каждый экран объявляет свою панель с подписью и снимает её в teardown', () => {
-    const problems = declarationProblems(readScreens());
-    assert.deepEqual(problems, [], problems.join('\n'));
-  });
-
-  it('подписи панелей есть во всех трёх словарях (ru/en/zh)', () => {
-    const problems = labelProblems(SCREEN_PANELS, readLocales());
-    assert.deepEqual(problems, [], problems.join('\n'));
-  });
-
-  it('id экранных панелей не повторяются и не совпадают с панелями хрома', () => {
-    const ids = SCREEN_PANELS.map((screen) => screen.id);
-    assert.equal(new Set(ids).size, ids.length, 'id экранных панелей должны быть уникальны');
-    for (const id of ids) {
-      assert.match(id, /^screen\.[a-z]+$/, `id '${id}' — вид screen.<экран>`);
+/** Формат id экранной панели `screen.<экран>` (ветки: пустой список id, чужой формат). */
+function panelIdFormatViolations(ids: readonly string[]): string[] {
+  if (ids.length === 0) {
+    return ['список id панелей пуст — проверка формата не сокращается до нуля'];
+  }
+  const problems: string[] = [];
+  for (const id of ids) {
+    if (!/^screen\.[a-z]+$/.test(id)) {
+      problems.push(`id '${id}' — вид screen.<экран>`);
     }
-  });
+  }
+  return problems;
+}
 
-  it('детектор краснеет на удалении объявления, снятия панели, корня и подписи', () => {
-    const good = readScreens();
-    assert.deepEqual(declarationProblems(good), []);
-
-    const withoutDeclaration = good.map((screen) =>
-      screen.file === 'screens/structures/structures.ts'
-        ? {
-            ...screen,
-            text: screen.text.replace(
-              /const screenPanel = declarePanel\(\{[\s\S]*?\n {2}\}\);\n/,
-              '',
-            ),
-          }
-        : screen,
+/**
+ * Нарушения панелей отборов: пустая линия, нет `declarePanel` с подписью и
+ * корнем, `isHidden` не читает `fp-hidden` каркаса, панель не снимается в
+ * teardown. Ветки: пустая линия FILTER_PANELS, нет объявления, нет isHidden,
+ * нет снятия.
+ */
+function filterPanelProblems(
+  panels: ReadonlyArray<FilterPanelExpectation & { text: string }>,
+): string[] {
+  if (panels.length === 0) {
+    return ['линия FILTER_PANELS пуста — перечень панелей отборов не сокращается до нуля'];
+  }
+  const problems: string[] = [];
+  for (const panel of panels) {
+    const declaration = new RegExp(
+      `declarePanel\\(\\{[\\s\\S]{0,700}?id:\\s*'${escapeRegExp(panel.id)}'` +
+        `[\\s\\S]{0,700}?labelKey:\\s*'${escapeRegExp(FILTER_LABEL_KEY)}'` +
+        `[\\s\\S]{0,700}?root:\\s*${escapeRegExp(panel.root)}\\b`,
     );
-    assert.ok(
-      declarationProblems(withoutDeclaration).some((problem) =>
-        problem.includes('screen.structures'),
-      ),
-      'удалённое объявление обязано краснить',
+    if (!declaration.test(panel.text)) {
+      problems.push(`${panel.file}: нет declarePanel '${panel.id}' с подписью и корнем`);
+    }
+    const hidden = new RegExp(
+      `isHidden:\\s*\\(\\)\\s*=>\\s*${escapeRegExp(panel.hiddenOf)}` +
+        `\\.classList\\.contains\\('fp-hidden'\\)`,
     );
-
-    const withoutRemove = good.map((screen) =>
-      screen.file === 'screens/activity/activity.ts'
-        ? { ...screen, text: screen.text.replace('screenPanel.remove();\n', '') }
-        : screen,
-    );
-    assert.ok(
-      declarationProblems(withoutRemove).some((problem) => problem.includes('не снимается')),
-      'отсутствующее снятие панели обязано краснить',
-    );
-
-    const wrongRoot = good.map((screen) =>
-      screen.file === 'screens/chronicle/chronicle.ts'
-        ? { ...screen, text: screen.text.replace('root: feedWrap', 'root: hostEl') }
-        : screen,
-    );
-    assert.ok(
-      declarationProblems(wrongRoot).some((problem) => problem.includes('корень панели')),
-      'чужой корень (весь экран вместо ленты) обязан краснить',
-    );
-
-    const locales = readLocales();
-    const withoutLabel = new Map(locales);
-    withoutLabel.set(
-      'en.ts',
-      (locales.get('en.ts') ?? '').replace("  'panel.activity': 'Activity',\n", ''),
-    );
-    assert.ok(
-      labelProblems(SCREEN_PANELS, withoutLabel).some((problem) =>
-        problem.includes("'panel.activity'"),
-      ),
-      'пропавшая подпись в словаре обязана краснить',
-    );
-  });
-});
-
-describe('guard-screen-panels: панели отборов объявлены экранными панелями', () => {
-  function filterPanelProblems(
-    panels: ReadonlyArray<(typeof FILTER_PANELS)[number] & { text: string }>,
-  ): string[] {
-    const problems: string[] = [];
-    for (const panel of panels) {
-      const declaration = new RegExp(
-        `declarePanel\\(\\{[\\s\\S]{0,700}?id:\\s*'${escapeRegExp(panel.id)}'` +
-          `[\\s\\S]{0,700}?labelKey:\\s*'${escapeRegExp(FILTER_LABEL_KEY)}'` +
-          `[\\s\\S]{0,700}?root:\\s*${escapeRegExp(panel.root)}\\b`,
+    if (!hidden.test(panel.text)) {
+      problems.push(
+        `${panel.file}: isHidden панели '${panel.id}' должен читать 'fp-hidden' у ${panel.hiddenOf}`,
       );
-      if (!declaration.test(panel.text)) {
-        problems.push(`${panel.file}: нет declarePanel '${panel.id}' с подписью и корнем`);
+    }
+    if (!/filtersPanel\.remove\(\)/.test(panel.text)) {
+      problems.push(`${panel.file}: панель '${panel.id}' не снимается в teardown`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * Нарушения отдельных панелей экрана: пустая линия, нет объявления, нет
+ * подписи, чужой корень, панель не сворачиваемая / без состояния свёртки /
+ * без входа Enter в строку, нет снятия в teardown.
+ */
+function splitPanelProblems(
+  panels: ReadonlyArray<SplitPanelExpectation & { text: string }>,
+): string[] {
+  if (panels.length === 0) {
+    return ['линия SPLIT_PANELS пуста — перечень отдельных панелей не сокращается до нуля'];
+  }
+  const problems: string[] = [];
+  for (const panel of panels) {
+    const index = panel.text.indexOf(`id: '${panel.id}'`);
+    if (index < 0) {
+      problems.push(`${panel.file}: нет declarePanel '${panel.id}'`);
+      continue;
+    }
+    const block = panel.text.slice(index, index + 1800);
+    if (!block.includes(`labelKey: '${panel.labelKey}'`)) {
+      problems.push(`${panel.file}: у панели '${panel.id}' нет подписи '${panel.labelKey}'`);
+    }
+    if (!new RegExp(`root:\\s*${escapeRegExp(panel.root)}`).test(block)) {
+      problems.push(`${panel.file}: корень панели '${panel.id}' должен быть ${panel.root}`);
+    }
+    if (panel.collapsible) {
+      if (!/collapsible:\s*true/.test(block)) {
+        problems.push(`${panel.file}: панель '${panel.id}' не объявлена сворачиваемой`);
       }
-      const hidden = new RegExp(
-        `isHidden:\\s*\\(\\)\\s*=>\\s*${escapeRegExp(panel.hiddenOf)}` +
-          `\\.classList\\.contains\\('fp-hidden'\\)`,
-      );
-      if (!hidden.test(panel.text)) {
+      if (!/getCollapsed:\s*\(\)\s*=>/.test(block) || !/setCollapsed:\s*\(/.test(block)) {
         problems.push(
-          `${panel.file}: isHidden панели '${panel.id}' должен читать 'fp-hidden' у ${panel.hiddenOf}`,
+          `${panel.file}: у панели '${panel.id}' нет состояния свёрнутости (getCollapsed/setCollapsed)`,
         );
       }
-      if (!/filtersPanel\.remove\(\)/.test(panel.text)) {
-        problems.push(`${panel.file}: панель '${panel.id}' не снимается в teardown`);
+      if (!/headerInteractive:\s*false/.test(block)) {
+        problems.push(
+          `${panel.file}: у панели '${panel.id}' вход Enter должен идти в строку, а не в кнопку сворачивания`,
+        );
       }
     }
-    return problems;
-  }
-
-  function readFilterPanels(): Array<(typeof FILTER_PANELS)[number] & { text: string }> {
-    return FILTER_PANELS.map((panel) => ({
-      ...panel,
-      text: fs.readFileSync(path.join(RENDERER, panel.file), 'utf8'),
-    }));
-  }
-
-  it('на каждом экране с каркасом: объявление, корень, isHidden и снятие', () => {
-    const problems = filterPanelProblems(readFilterPanels());
-    assert.deepEqual(problems, [], problems.join('\n'));
-  });
-
-  it('подпись «Отборы» есть во всех трёх словарях', () => {
-    const locales = readLocales();
-    const problems = LOCALE_FILES.filter(
-      (file) => !(locales.get(file) ?? '').includes(`'${FILTER_LABEL_KEY}':`),
-    ).map((file) => `locales/${file}: нет подписи '${FILTER_LABEL_KEY}'`);
-    assert.deepEqual(problems, [], problems.join('\n'));
-  });
-
-  it('детектор краснеет без isHidden по каркасу и без снятия панели', () => {
-    const good = readFilterPanels();
-    assert.deepEqual(filterPanelProblems(good), []);
-
-    const withoutHidden = good.map((panel) =>
-      panel.file === 'screens/structures/structures.ts'
-        ? {
-            ...panel,
-            text: panel.text.replace(
-              "    isHidden: () => hostEl.classList.contains('fp-hidden'),\n",
-              '',
-            ),
-          }
-        : panel,
-    );
-    assert.ok(
-      filterPanelProblems(withoutHidden).some((problem) => problem.includes("'fp-hidden'")),
-      'isHidden без состояния каркаса обязан краснить',
-    );
-
-    const withoutRemove = good.map((panel) =>
-      panel.file === 'screens/chronicle/chronicle.ts'
-        ? { ...panel, text: panel.text.replace('filtersPanel.remove();\n', '') }
-        : panel,
-    );
-    assert.ok(
-      filterPanelProblems(withoutRemove).some((problem) => problem.includes('не снимается')),
-      'отсутствующее снятие панели отборов обязано краснить',
-    );
-  });
-});
-
-describe('guard-screen-panels: отдельные центральные панели (задачи, чтение публикации)', () => {
-  function splitPanelProblems(
-    panels: ReadonlyArray<(typeof SPLIT_PANELS)[number] & { text: string }>,
-  ): string[] {
-    const problems: string[] = [];
-    for (const panel of panels) {
-      const index = panel.text.indexOf(`id: '${panel.id}'`);
-      if (index < 0) {
-        problems.push(`${panel.file}: нет declarePanel '${panel.id}'`);
-        continue;
-      }
-      const block = panel.text.slice(index, index + 1800);
-      if (!block.includes(`labelKey: '${panel.labelKey}'`)) {
-        problems.push(`${panel.file}: у панели '${panel.id}' нет подписи '${panel.labelKey}'`);
-      }
-      if (!new RegExp(`root:\\s*${escapeRegExp(panel.root)}`).test(block)) {
-        problems.push(`${panel.file}: корень панели '${panel.id}' должен быть ${panel.root}`);
-      }
-      if (panel.collapsible) {
-        if (!/collapsible:\s*true/.test(block)) {
-          problems.push(`${panel.file}: панель '${panel.id}' не объявлена сворачиваемой`);
-        }
-        if (!/getCollapsed:\s*\(\)\s*=>/.test(block) || !/setCollapsed:\s*\(/.test(block)) {
-          problems.push(
-            `${panel.file}: у панели '${panel.id}' нет состояния свёрнутости (getCollapsed/setCollapsed)`,
-          );
-        }
-        if (!/headerInteractive:\s*false/.test(block)) {
-          problems.push(
-            `${panel.file}: у панели '${panel.id}' вход Enter должен идти в строку, а не в кнопку сворачивания`,
-          );
-        }
-      }
-      if (!panel.text.includes(panel.removeCall)) {
-        problems.push(`${panel.file}: панель '${panel.id}' не снимается в teardown`);
-      }
+    if (!panel.text.includes(panel.removeCall)) {
+      problems.push(`${panel.file}: панель '${panel.id}' не снимается в teardown`);
     }
-    return problems;
   }
-
-  function readSplitPanels(): Array<(typeof SPLIT_PANELS)[number] & { text: string }> {
-    return SPLIT_PANELS.map((panel) => ({
-      ...panel,
-      text: fs.readFileSync(path.join(RENDERER, panel.file), 'utf8'),
-    }));
-  }
-
-  it('панели объявлены с подписью, корнем, состоянием свёртки и снятием', () => {
-    const problems = splitPanelProblems(readSplitPanels());
-    assert.deepEqual(problems, [], problems.join('\n'));
-  });
-
-  it('подписи отдельных панелей есть во всех трёх словарях', () => {
-    const problems = labelProblems(SPLIT_PANELS, readLocales());
-    assert.deepEqual(problems, [], problems.join('\n'));
-  });
-
-  it('id панелей уникальны во всех списках', () => {
-    const ids = [...SCREEN_PANELS, ...FILTER_PANELS, ...SPLIT_PANELS].map((panel) => panel.id);
-    assert.equal(new Set(ids).size, ids.length, 'id панелей должны быть уникальны');
-  });
-
-  it('детектор краснеет без объявления, состояния свёртки, снятия и подписи', () => {
-    const good = readSplitPanels();
-    assert.deepEqual(splitPanelProblems(good), []);
-
-    const withoutDeclaration = good.map((panel) =>
-      panel.file === 'screens/chronicle/chronicle.ts'
-        ? { ...panel, text: panel.text.replace("id: 'chronicle.tasks',", '') }
-        : panel,
-    );
-    assert.ok(
-      splitPanelProblems(withoutDeclaration).some((problem) => problem.includes('chronicle.tasks')),
-      'удалённое объявление панели задач обязано краснить',
-    );
-
-    const withoutCollapse = good.map((panel) =>
-      panel.file === 'screens/chronicle/chronicle.ts'
-        ? {
-            ...panel,
-            text: panel.text.replace(
-              'getCollapsed: () => tasksPanel?.panelCollapsed() ?? false,',
-              '',
-            ),
-          }
-        : panel,
-    );
-    assert.ok(
-      splitPanelProblems(withoutCollapse).some((problem) => problem.includes('getCollapsed')),
-      'пропавшее состояние свёрнутости обязано краснить',
-    );
-
-    const withoutRemove = good.map((panel) =>
-      panel.file === 'screens/publications/publications.ts'
-        ? { ...panel, text: panel.text.replace('readerPanel?.remove();', '') }
-        : panel,
-    );
-    assert.ok(
-      splitPanelProblems(withoutRemove).some((problem) => problem.includes('не снимается')),
-      'отсутствующее снятие панели чтения обязано краснить',
-    );
-
-    const locales = new Map(readLocales());
-    locales.set(
-      'en.ts',
-      (locales.get('en.ts') ?? '').replace(
-        "  'panel.publicationsReader': 'Publication reading',\n",
-        '',
-      ),
-    );
-    assert.ok(
-      labelProblems(SPLIT_PANELS, locales).some((problem) =>
-        problem.includes("'panel.publicationsReader'"),
-      ),
-      'пропавшая подпись панели чтения обязана краснить',
-    );
-  });
-});
+  return problems;
+}
 
 /**
- * Рукоятки прыжка в панель отборов (требование `0c1e12f6`, задача `b2238b7c`):
- * Ctrl+Shift+O исполняет `jumpToFilterPanels` — он находит рукоятку активного
- * экрана, показывает скрытую панель (`show`) и входит в неё (`panelId`).
- * Экран, не зарегистрировавший рукоятку, оставляет действие `enabled: false` —
- * клавиша молчит; живой сценарий покрывает не все экраны, поэтому регистрацию
- * и снятие стережёт этот тест (мутация верификатора: заглушка регистрации в
- * `activity.ts` оставляла 7065/7065 зелёными).
- */
-const FILTER_HANDLES = [
-  {
-    file: 'screens/structures/structures.ts',
-    view: 'structures',
-    frame: 'structuresFrame',
-    panelId: 'screen.structures.filters',
-  },
-  {
-    file: 'screens/chronicle/chronicle.ts',
-    view: 'chronicle',
-    frame: 'filterFrame',
-    panelId: 'screen.chronicle.filters',
-  },
-  {
-    file: 'screens/activity/activity.ts',
-    view: 'activity',
-    frame: 'activityFrame',
-    panelId: 'screen.activity.filters',
-  },
-] as const;
-
-/**
- * Нарушения рукоятки: нет регистрации, доступность не привязана к экрану,
- * `show` не снимает скрытие каркаса, чужой `panelId`, рукоятка не снимается
- * в teardown.
+ * Нарушения рукоятки отборов: пустая линия, нет регистрации, доступность не
+ * привязана к экрану, `show` не снимает скрытие каркаса, чужой `panelId`,
+ * рукоятка не снимается в teardown. Ветки: пустая линия FILTER_HANDLES,
+ * файл не найден, нет регистрации, чужая доступность, чужой show, чужой
+ * panelId, нет снятия.
  */
 function filterHandleProblems(
-  handles: ReadonlyArray<(typeof FILTER_HANDLES)[number] & { text: string }>,
+  handles: ReadonlyArray<FilterHandleExpectation & { text: string }>,
 ): string[] {
+  if (handles.length === 0) {
+    return ['линия FILTER_HANDLES пуста — перечень рукояток не сокращается до нуля'];
+  }
   const problems: string[] = [];
   for (const handle of handles) {
     if (handle.text === '') {
@@ -563,69 +468,643 @@ function filterHandleProblems(
   return problems;
 }
 
-describe('guard-screen-panels: рукоятки прыжка в отборы (Ctrl+Shift+O)', () => {
-  function readFilterHandles(): Array<(typeof FILTER_HANDLES)[number] & { text: string }> {
-    return FILTER_HANDLES.map((handle) => ({
-      ...handle,
-      text: fs.readFileSync(path.join(RENDERER, handle.file), 'utf8'),
-    }));
+function readScreens(): Array<ScreenPanelExpectation & { text: string }> {
+  return SCREEN_PANELS.map((screen) => ({
+    ...screen,
+    text: fs.readFileSync(path.join(RENDERER, screen.file), 'utf8'),
+  }));
+}
+
+function readLocales(): Map<string, string> {
+  const locales = new Map<string, string>();
+  for (const file of LOCALE_FILES) {
+    locales.set(file, fs.readFileSync(path.join(LOCALES, file), 'utf8'));
   }
+  return locales;
+}
+
+function readFilterPanels(): Array<FilterPanelExpectation & { text: string }> {
+  return FILTER_PANELS.map((panel) => ({
+    ...panel,
+    text: fs.readFileSync(path.join(RENDERER, panel.file), 'utf8'),
+  }));
+}
+
+function readSplitPanels(): Array<SplitPanelExpectation & { text: string }> {
+  return SPLIT_PANELS.map((panel) => ({
+    ...panel,
+    text: fs.readFileSync(path.join(RENDERER, panel.file), 'utf8'),
+  }));
+}
+
+function readFilterHandles(): Array<FilterHandleExpectation & { text: string }> {
+  return FILTER_HANDLES.map((handle) => ({
+    ...handle,
+    text: fs.readFileSync(path.join(RENDERER, handle.file), 'utf8'),
+  }));
+}
+
+/** Нарушения счётчика проверок: кейс обязан выполнить хотя бы одну проверку. */
+function assertionCountViolations(caseName: string, before: number, after: number): string[] {
+  if (after > before) return [];
+  return [`кейс самопроверки «${caseName}» не выполнил ни одной проверки`];
+}
+
+/**
+ * Двусторонняя сверка линии имён кейсов с таблицей кейсов: пустая линия,
+ * строка линии без кейса и кейс вне линии — красный.
+ */
+function caseLineViolations(
+  lineName: string,
+  baseline: readonly string[],
+  cases: readonly { name: string }[],
+): string[] {
+  if (baseline.length === 0) {
+    return [`линия ${lineName} пуста — перечень кейсов не сокращается до нуля`];
+  }
+  const names = new Set(cases.map((testCase) => testCase.name));
+  return [
+    ...baseline
+      .filter((name) => !names.has(name))
+      .map((name) => `${name}: кейс линии ${lineName} снят`),
+    ...[...names]
+      .filter((name) => !baseline.includes(name))
+      .map((name) => `${name}: кейса нет в линии ${lineName}`),
+  ];
+}
+
+/* ---------------------------------------------------------------- фикстуры */
+
+const GOOD_SCREEN: ScreenPanelExpectation = {
+  file: 'screens/x.ts',
+  id: 'screen.x',
+  labelKey: 'panel.x',
+  root: 'rootEl',
+};
+const GOOD_SCREEN_TEXT =
+  "const screenPanel = declarePanel({ id: 'screen.x', labelKey: 'panel.x', root: rootEl, caretContainerId: null });\nscreenPanel.remove();";
+const GOOD_LOCALES = new Map<string, string>([
+  ['ru.ts', "  'panel.x': 'X',\n"],
+  ['en.ts', "  'panel.x': 'X',\n"],
+  ['zh.ts', "  'panel.x': 'X',\n"],
+]);
+
+const GOOD_FILTER: FilterPanelExpectation = {
+  file: 'screens/x.ts',
+  id: 'screen.x.filters',
+  root: 'panel',
+  hiddenOf: 'hostEl',
+};
+const GOOD_FILTER_TEXT =
+  "const filtersPanel = declarePanel({ id: 'screen.x.filters', labelKey: 'panel.filters', root: panel, isHidden: () => hostEl.classList.contains('fp-hidden'), caretContainerId: null });\nfiltersPanel.remove();";
+
+const GOOD_SPLIT: SplitPanelExpectation = {
+  file: 'screens/x.ts',
+  id: 'chronicle.tasks',
+  labelKey: 'tasks.panelTitle',
+  root: 'tasksHandle.panelRoot()',
+  collapsible: true,
+  removeCall: 'tasksScreenPanel.remove()',
+};
+const GOOD_SPLIT_TEXT =
+  "const tasksScreenPanel = declarePanel({ id: 'chronicle.tasks', labelKey: 'tasks.panelTitle', root: tasksHandle.panelRoot(), collapsible: true, getCollapsed: () => tasksPanel?.panelCollapsed() ?? false, setCollapsed: (value) => tasksPanel?.setCollapsed(value), headerInteractive: false, caretContainerId: null });\ntasksScreenPanel.remove();";
+
+const GOOD_HANDLE: FilterHandleExpectation = {
+  file: 'screens/x.ts',
+  view: 'structures',
+  frame: 'structuresFrame',
+  panelId: 'screen.structures.filters',
+};
+const GOOD_HANDLE_TEXT =
+  "const releaseFiltersControl = registerFilterPanelsControl({\n  isAvailable: () => store.state.activeView === 'structures',\n  show: () => { structuresFrame?.setHidden(false); },\n  panelId: () => 'screen.structures.filters',\n});\nreleaseFiltersControl();";
+
+/**
+ * Таблица самопроверки: кейсы «должно краснить» и «должно быть чисто» на каждую
+ * ветку детекторов сторожа, счётчик проверок и линию имён кейсов. Один ассерт
+ * на кейс; имя кейса — в линии `SELF_CHECK_BASELINE`.
+ */
+const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
+  {
+    name: 'declarationProblems: пустая линия SCREEN_PANELS — красный',
+    run: () =>
+      assert.deepEqual(declarationProblems([]), [
+        'линия SCREEN_PANELS пуста — перечень экранов не сокращается до нуля',
+      ]),
+  },
+  {
+    name: 'declarationProblems: файл не найден — красный',
+    run: () =>
+      assert.deepEqual(declarationProblems([{ ...GOOD_SCREEN, text: '' }]), [
+        'screens/x.ts: файл не найден',
+      ]),
+  },
+  {
+    name: 'declarationProblems: нет declarePanel с id и подписью — красный',
+    run: () =>
+      assert.deepEqual(
+        declarationProblems([
+          {
+            ...GOOD_SCREEN,
+            text: "const screenPanel = declarePanel({ id: 'screen.x', root: rootEl });\nscreenPanel.remove();",
+          },
+        ]),
+        ["screens/x.ts: нет declarePanel с id 'screen.x' и 'panel.x'"],
+      ),
+  },
+  {
+    name: 'declarationProblems: чужой корень панели — красный',
+    run: () =>
+      assert.deepEqual(
+        declarationProblems([
+          {
+            ...GOOD_SCREEN,
+            text: "const screenPanel = declarePanel({ id: 'screen.x', labelKey: 'panel.x', root: other });\nscreenPanel.remove();",
+          },
+        ]),
+        ["screens/x.ts: корень панели 'screen.x' должен быть rootEl"],
+      ),
+  },
+  {
+    name: 'declarationProblems: нет снятия панели — красный',
+    run: () =>
+      assert.deepEqual(
+        declarationProblems([
+          {
+            ...GOOD_SCREEN,
+            text: "const screenPanel = declarePanel({ id: 'screen.x', labelKey: 'panel.x', root: rootEl });",
+          },
+        ]),
+        ["screens/x.ts: панель 'screen.x' не снимается в teardown"],
+      ),
+  },
+  {
+    name: 'declarationProblems: согласованная панель — чисто',
+    run: () => assert.deepEqual(declarationProblems([{ ...GOOD_SCREEN, text: GOOD_SCREEN_TEXT }]), []),
+  },
+  {
+    name: 'localeLabelViolations: пустая линия ключей — красный',
+    run: () =>
+      assert.deepEqual(localeLabelViolations([], GOOD_LOCALES), [
+        'линия подписей пуста — перечень подписей не сокращается до нуля',
+      ]),
+  },
+  {
+    name: 'localeLabelViolations: словари не прочитаны — красный',
+    run: () =>
+      assert.deepEqual(localeLabelViolations(['panel.x'], new Map()), [
+        'словари локалей не прочитаны — подписи не проверить',
+      ]),
+  },
+  {
+    name: 'localeLabelViolations: нет подписи в словаре — красный',
+    run: () => {
+      const locales = new Map(GOOD_LOCALES);
+      locales.set('en.ts', "  'panel.other': 'Other',\n");
+      assert.deepEqual(localeLabelViolations(['panel.x'], locales), [
+        "locales/en.ts: нет подписи 'panel.x'",
+      ]);
+    },
+  },
+  {
+    name: 'localeLabelViolations: подписи во всех словарях — чисто',
+    run: () => assert.deepEqual(localeLabelViolations(['panel.x'], GOOD_LOCALES), []),
+  },
+  {
+    name: 'idViolations: пустой список id — красный',
+    run: () =>
+      assert.deepEqual(idViolations([]), [
+        'список id панелей пуст — проверка уникальности не сокращается до нуля',
+      ]),
+  },
+  {
+    name: 'idViolations: повтор id — красный',
+    run: () =>
+      assert.deepEqual(idViolations(['screen.x', 'screen.x']), [
+        "id панели повторяется: 'screen.x'",
+      ]),
+  },
+  {
+    name: 'idViolations: уникальные id — чисто',
+    run: () => assert.deepEqual(idViolations(['screen.x', 'screen.y']), []),
+  },
+  {
+    name: 'panelIdFormatViolations: пустой список id — красный',
+    run: () =>
+      assert.deepEqual(panelIdFormatViolations([]), [
+        'список id панелей пуст — проверка формата не сокращается до нуля',
+      ]),
+  },
+  {
+    name: 'panelIdFormatViolations: чужой формат id — красный',
+    run: () =>
+      assert.deepEqual(panelIdFormatViolations(['screen.X1']), [
+        "id 'screen.X1' — вид screen.<экран>",
+      ]),
+  },
+  {
+    name: 'panelIdFormatViolations: формат screen.<экран> — чисто',
+    run: () => assert.deepEqual(panelIdFormatViolations(['screen.x', 'screen.y']), []),
+  },
+  {
+    name: 'filterPanelProblems: пустая линия FILTER_PANELS — красный',
+    run: () =>
+      assert.deepEqual(filterPanelProblems([]), [
+        'линия FILTER_PANELS пуста — перечень панелей отборов не сокращается до нуля',
+      ]),
+  },
+  {
+    name: 'filterPanelProblems: нет объявления панели отборов — красный',
+    run: () =>
+      assert.deepEqual(
+        filterPanelProblems([
+          {
+            ...GOOD_FILTER,
+            text: "const filtersPanel = { isHidden: () => hostEl.classList.contains('fp-hidden') };\nfiltersPanel.remove();",
+          },
+        ]),
+        ["screens/x.ts: нет declarePanel 'screen.x.filters' с подписью и корнем"],
+      ),
+  },
+  {
+    name: 'filterPanelProblems: isHidden не читает fp-hidden — красный',
+    run: () =>
+      assert.deepEqual(
+        filterPanelProblems([
+          {
+            ...GOOD_FILTER,
+            text: "const filtersPanel = declarePanel({ id: 'screen.x.filters', labelKey: 'panel.filters', root: panel });\nfiltersPanel.remove();",
+          },
+        ]),
+        ["screens/x.ts: isHidden панели 'screen.x.filters' должен читать 'fp-hidden' у hostEl"],
+      ),
+  },
+  {
+    name: 'filterPanelProblems: нет снятия панели отборов — красный',
+    run: () =>
+      assert.deepEqual(
+        filterPanelProblems([
+          {
+            ...GOOD_FILTER,
+            text: "const filtersPanel = declarePanel({ id: 'screen.x.filters', labelKey: 'panel.filters', root: panel, isHidden: () => hostEl.classList.contains('fp-hidden') });",
+          },
+        ]),
+        ["screens/x.ts: панель 'screen.x.filters' не снимается в teardown"],
+      ),
+  },
+  {
+    name: 'filterPanelProblems: согласованная панель отборов — чисто',
+    run: () => assert.deepEqual(filterPanelProblems([{ ...GOOD_FILTER, text: GOOD_FILTER_TEXT }]), []),
+  },
+  {
+    name: 'splitPanelProblems: пустая линия SPLIT_PANELS — красный',
+    run: () =>
+      assert.deepEqual(splitPanelProblems([]), [
+        'линия SPLIT_PANELS пуста — перечень отдельных панелей не сокращается до нуля',
+      ]),
+  },
+  {
+    name: 'splitPanelProblems: нет объявления панели — красный',
+    run: () =>
+      assert.deepEqual(
+        splitPanelProblems([{ ...GOOD_SPLIT, text: 'const tasksScreenPanel = null;' }]),
+        ["screens/x.ts: нет declarePanel 'chronicle.tasks'"],
+      ),
+  },
+  {
+    name: 'splitPanelProblems: нет подписи панели — красный',
+    run: () =>
+      assert.deepEqual(
+        splitPanelProblems([
+          { ...GOOD_SPLIT, text: GOOD_SPLIT_TEXT.replace("labelKey: 'tasks.panelTitle', ", '') },
+        ]),
+        ["screens/x.ts: у панели 'chronicle.tasks' нет подписи 'tasks.panelTitle'"],
+      ),
+  },
+  {
+    name: 'splitPanelProblems: чужой корень панели — красный',
+    run: () =>
+      assert.deepEqual(
+        splitPanelProblems([
+          {
+            ...GOOD_SPLIT,
+            text: GOOD_SPLIT_TEXT.replace('root: tasksHandle.panelRoot()', 'root: other'),
+          },
+        ]),
+        ["screens/x.ts: корень панели 'chronicle.tasks' должен быть tasksHandle.panelRoot()"],
+      ),
+  },
+  {
+    name: 'splitPanelProblems: панель не объявлена сворачиваемой — красный',
+    run: () =>
+      assert.deepEqual(
+        splitPanelProblems([
+          { ...GOOD_SPLIT, text: GOOD_SPLIT_TEXT.replace('collapsible: true, ', '') },
+        ]),
+        ["screens/x.ts: панель 'chronicle.tasks' не объявлена сворачиваемой"],
+      ),
+  },
+  {
+    name: 'splitPanelProblems: нет getCollapsed — красный',
+    run: () =>
+      assert.deepEqual(
+        splitPanelProblems([
+          {
+            ...GOOD_SPLIT,
+            text: GOOD_SPLIT_TEXT.replace('getCollapsed: () => tasksPanel?.panelCollapsed() ?? false, ', ''),
+          },
+        ]),
+        ["screens/x.ts: у панели 'chronicle.tasks' нет состояния свёрнутости (getCollapsed/setCollapsed)"],
+      ),
+  },
+  {
+    name: 'splitPanelProblems: нет setCollapsed — красный',
+    run: () =>
+      assert.deepEqual(
+        splitPanelProblems([
+          {
+            ...GOOD_SPLIT,
+            text: GOOD_SPLIT_TEXT.replace('setCollapsed: (value) => tasksPanel?.setCollapsed(value), ', ''),
+          },
+        ]),
+        ["screens/x.ts: у панели 'chronicle.tasks' нет состояния свёрнутости (getCollapsed/setCollapsed)"],
+      ),
+  },
+  {
+    name: 'splitPanelProblems: вход Enter не в строку — красный',
+    run: () =>
+      assert.deepEqual(
+        splitPanelProblems([
+          { ...GOOD_SPLIT, text: GOOD_SPLIT_TEXT.replace('headerInteractive: false', 'headerInteractive: true') },
+        ]),
+        ["screens/x.ts: у панели 'chronicle.tasks' вход Enter должен идти в строку, а не в кнопку сворачивания"],
+      ),
+  },
+  {
+    name: 'splitPanelProblems: нет снятия панели — красный',
+    run: () =>
+      assert.deepEqual(
+        splitPanelProblems([{ ...GOOD_SPLIT, text: GOOD_SPLIT_TEXT.replace('tasksScreenPanel.remove();', '') }]),
+        ["screens/x.ts: панель 'chronicle.tasks' не снимается в teardown"],
+      ),
+  },
+  {
+    name: 'splitPanelProblems: согласованная панель — чисто',
+    run: () => assert.deepEqual(splitPanelProblems([{ ...GOOD_SPLIT, text: GOOD_SPLIT_TEXT }]), []),
+  },
+  {
+    name: 'filterHandleProblems: пустая линия FILTER_HANDLES — красный',
+    run: () =>
+      assert.deepEqual(filterHandleProblems([]), [
+        'линия FILTER_HANDLES пуста — перечень рукояток не сокращается до нуля',
+      ]),
+  },
+  {
+    name: 'filterHandleProblems: файл не найден — красный',
+    run: () =>
+      assert.deepEqual(filterHandleProblems([{ ...GOOD_HANDLE, text: '' }]), [
+        'screens/x.ts: файл не найден',
+      ]),
+  },
+  {
+    name: 'filterHandleProblems: нет регистрации рукоятки — красный',
+    run: () =>
+      assert.deepEqual(
+        filterHandleProblems([
+          {
+            ...GOOD_HANDLE,
+            text: GOOD_HANDLE_TEXT.replace('registerFilterPanelsControl({', 'otherControl({'),
+          },
+        ]),
+        ['screens/x.ts: не регистрирует рукоятку registerFilterPanelsControl'],
+      ),
+  },
+  {
+    name: 'filterHandleProblems: чужая доступность рукоятки — красный',
+    run: () =>
+      assert.deepEqual(
+        filterHandleProblems([
+          {
+            ...GOOD_HANDLE,
+            text: GOOD_HANDLE_TEXT.replace("activeView === 'structures'", "activeView === 'activity'"),
+          },
+        ]),
+        ["screens/x.ts: рукоятка отборов должна быть доступна только на экране 'structures'"],
+      ),
+  },
+  {
+    name: 'filterHandleProblems: show не снимает скрытие каркаса — красный',
+    run: () =>
+      assert.deepEqual(
+        filterHandleProblems([
+          { ...GOOD_HANDLE, text: GOOD_HANDLE_TEXT.replace('structuresFrame?.setHidden(false);', 'void 0;') },
+        ]),
+        [
+          'screens/x.ts: show рукоятки не снимает скрытие каркаса (structuresFrame.setHidden(false))',
+        ],
+      ),
+  },
+  {
+    name: 'filterHandleProblems: чужой panelId рукоятки — красный',
+    run: () =>
+      assert.deepEqual(
+        filterHandleProblems([
+          {
+            ...GOOD_HANDLE,
+            text: GOOD_HANDLE_TEXT.replace(
+              "panelId: () => 'screen.structures.filters'",
+              "panelId: () => 'screen.structures'",
+            ),
+          },
+        ]),
+        ["screens/x.ts: panelId рукоятки должен быть 'screen.structures.filters'"],
+      ),
+  },
+  {
+    name: 'filterHandleProblems: рукоятка не снимается — красный',
+    run: () =>
+      assert.deepEqual(
+        filterHandleProblems([
+          { ...GOOD_HANDLE, text: GOOD_HANDLE_TEXT.replace('releaseFiltersControl();', '') },
+        ]),
+        ['screens/x.ts: рукоятка отборов не снимается в teardown'],
+      ),
+  },
+  {
+    name: 'filterHandleProblems: согласованная рукоятка — чисто',
+    run: () =>
+      assert.deepEqual(filterHandleProblems([{ ...GOOD_HANDLE, text: GOOD_HANDLE_TEXT }]), []),
+  },
+  {
+    name: 'счётчик проверок: проверка выполнена — чисто',
+    run: () => assert.deepEqual(assertionCountViolations('проба', 0, 1), []),
+  },
+  {
+    name: 'счётчик проверок: нулевое число проверок — красный',
+    run: () =>
+      assert.deepEqual(assertionCountViolations('проба', 0, 0), [
+        'кейс самопроверки «проба» не выполнил ни одной проверки',
+      ]),
+  },
+  {
+    name: 'линия кейсов: пустая линия',
+    run: () =>
+      assert.deepEqual(caseLineViolations('проба', [], [{ name: 'кейс' }]), [
+        'линия проба пуста — перечень кейсов не сокращается до нуля',
+      ]),
+  },
+  {
+    name: 'линия кейсов: строка линии без кейса',
+    run: () =>
+      assert.deepEqual(caseLineViolations('проба', ['снятый', 'живой'], [{ name: 'живой' }]), [
+        'снятый: кейс линии проба снят',
+      ]),
+  },
+  {
+    name: 'линия кейсов: кейс вне линии',
+    run: () =>
+      assert.deepEqual(
+        caseLineViolations('проба', ['известный'], [{ name: 'известный' }, { name: 'лишний' }]),
+        ['лишний: кейса нет в линии проба'],
+      ),
+  },
+  {
+    name: 'линия кейсов: согласована',
+    run: () =>
+      assert.deepEqual(caseLineViolations('проба', ['кейс'], [{ name: 'кейс' }]), []),
+  },
+];
+
+/**
+ * Базовая линия имён кейсов самопроверки: снимок таблицы `SELF_CHECK_CASES`.
+ * Строка сокращается только вместе с кейсом; новый кейс заводится вместе со
+ * строкой линии. Снятие строки линии вместе с кейсом краснит якорь скелета и
+ * тексты `it` (граница записана в шапке файла).
+ */
+const SELF_CHECK_BASELINE: readonly string[] = [
+  'declarationProblems: пустая линия SCREEN_PANELS — красный',
+  'declarationProblems: файл не найден — красный',
+  'declarationProblems: нет declarePanel с id и подписью — красный',
+  'declarationProblems: чужой корень панели — красный',
+  'declarationProblems: нет снятия панели — красный',
+  'declarationProblems: согласованная панель — чисто',
+  'localeLabelViolations: пустая линия ключей — красный',
+  'localeLabelViolations: словари не прочитаны — красный',
+  'localeLabelViolations: нет подписи в словаре — красный',
+  'localeLabelViolations: подписи во всех словарях — чисто',
+  'idViolations: пустой список id — красный',
+  'idViolations: повтор id — красный',
+  'idViolations: уникальные id — чисто',
+  'panelIdFormatViolations: пустой список id — красный',
+  'panelIdFormatViolations: чужой формат id — красный',
+  'panelIdFormatViolations: формат screen.<экран> — чисто',
+  'filterPanelProblems: пустая линия FILTER_PANELS — красный',
+  'filterPanelProblems: нет объявления панели отборов — красный',
+  'filterPanelProblems: isHidden не читает fp-hidden — красный',
+  'filterPanelProblems: нет снятия панели отборов — красный',
+  'filterPanelProblems: согласованная панель отборов — чисто',
+  'splitPanelProblems: пустая линия SPLIT_PANELS — красный',
+  'splitPanelProblems: нет объявления панели — красный',
+  'splitPanelProblems: нет подписи панели — красный',
+  'splitPanelProblems: чужой корень панели — красный',
+  'splitPanelProblems: панель не объявлена сворачиваемой — красный',
+  'splitPanelProblems: нет getCollapsed — красный',
+  'splitPanelProblems: нет setCollapsed — красный',
+  'splitPanelProblems: вход Enter не в строку — красный',
+  'splitPanelProblems: нет снятия панели — красный',
+  'splitPanelProblems: согласованная панель — чисто',
+  'filterHandleProblems: пустая линия FILTER_HANDLES — красный',
+  'filterHandleProblems: файл не найден — красный',
+  'filterHandleProblems: нет регистрации рукоятки — красный',
+  'filterHandleProblems: чужая доступность рукоятки — красный',
+  'filterHandleProblems: show не снимает скрытие каркаса — красный',
+  'filterHandleProblems: чужой panelId рукоятки — красный',
+  'filterHandleProblems: рукоятка не снимается — красный',
+  'filterHandleProblems: согласованная рукоятка — чисто',
+  'счётчик проверок: проверка выполнена — чисто',
+  'счётчик проверок: нулевое число проверок — красный',
+  'линия кейсов: пустая линия',
+  'линия кейсов: строка линии без кейса',
+  'линия кейсов: кейс вне линии',
+  'линия кейсов: согласована',
+];
+
+describe('guard-screen-panels: центральные области экранов объявлены панелями', () => {
+  it('линии включения по данным и таблица самопроверки не пусты', () => {
+    assert.ok(SCREEN_PANELS.length > 0, 'линия SCREEN_PANELS пуста');
+    assert.ok(FILTER_PANELS.length > 0, 'линия FILTER_PANELS пуста');
+    assert.ok(SPLIT_PANELS.length > 0, 'линия SPLIT_PANELS пуста');
+    assert.ok(FILTER_HANDLES.length > 0, 'линия FILTER_HANDLES пуста');
+    assert.ok(SELF_CHECK_CASES.length > 0, 'таблица SELF_CHECK_CASES пуста');
+    assert.ok(SELF_CHECK_BASELINE.length > 0, 'линия SELF_CHECK_BASELINE пуста');
+  });
+
+  it('каждый экран объявляет свою панель с подписью и снимает её в teardown', () => {
+    const problems = declarationProblems(readScreens());
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('подписи панелей есть во всех трёх словарях (ru/en/zh)', () => {
+    const problems = localeLabelViolations(
+      SCREEN_PANELS.map((screen) => screen.labelKey),
+      readLocales(),
+    );
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('id экранных панелей не повторяются и не совпадают с панелями хрома', () => {
+    const ids = SCREEN_PANELS.map((screen) => screen.id);
+    assert.deepEqual(idViolations(ids), [], 'id экранных панелей должны быть уникальны');
+    assert.deepEqual(panelIdFormatViolations(ids), [], 'id — вида screen.<экран>');
+  });
+
+  it('на каждом экране с каркасом: объявление, корень, isHidden и снятие', () => {
+    const problems = filterPanelProblems(readFilterPanels());
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('подпись «Отборы» есть во всех трёх словарях', () => {
+    const problems = localeLabelViolations([FILTER_LABEL_KEY], readLocales());
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('панели объявлены с подписью, корнем, состоянием свёртки и снятием', () => {
+    const problems = splitPanelProblems(readSplitPanels());
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('подписи отдельных панелей есть во всех трёх словарях', () => {
+    const problems = localeLabelViolations(
+      SPLIT_PANELS.map((panel) => panel.labelKey),
+      readLocales(),
+    );
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('id панелей уникальны во всех списках', () => {
+    const ids = [...SCREEN_PANELS, ...FILTER_PANELS, ...SPLIT_PANELS].map((panel) => panel.id);
+    assert.deepEqual(idViolations(ids), [], 'id панелей должны быть уникальны');
+  });
 
   it('каждый экран регистрирует рукоятку отборов и снимает её в teardown', () => {
     const problems = filterHandleProblems(readFilterHandles());
     assert.deepEqual(problems, [], problems.join('\n'));
   });
 
-  it('детектор краснеет на заглушке регистрации, чужом panelId и без снятия', () => {
-    const good = readFilterHandles();
-    assert.deepEqual(filterHandleProblems(good), []);
+  it('самопроверка логики сторожа', () => {
+    for (const testCase of SELF_CHECK_CASES) {
+      const before = selfCheckAssertions;
+      testCase.run();
+      const after = selfCheckAssertions;
+      assert.deepEqual(
+        assertionCountViolations(testCase.name, before, after),
+        [],
+        `кейс самопроверки «${testCase.name}» обязан выполнить проверку`,
+      );
+    }
+  });
 
-    // Мутация приёмки: регистрация в activity заменена заглушкой с той же формой.
-    const stubbed = good.map((handle) =>
-      handle.file === 'screens/activity/activity.ts'
-        ? {
-            ...handle,
-            text: handle.text.replace(
-              'const releaseFiltersControl = registerFilterPanelsControl({',
-              'const releaseFiltersControl = ((_control: unknown) => () => undefined)({',
-            ),
-          }
-        : handle,
-    );
-    assert.ok(
-      filterHandleProblems(stubbed).some((problem) =>
-        problem.includes('registerFilterPanelsControl'),
-      ),
-      'заглушка регистрации обязана краснить',
-    );
-
-    const wrongPanel = good.map((handle) =>
-      handle.file === 'screens/chronicle/chronicle.ts'
-        ? {
-            ...handle,
-            text: handle.text.replace(
-              "panelId: () => 'screen.chronicle.filters'",
-              "panelId: () => 'screen.chronicle'",
-            ),
-          }
-        : handle,
-    );
-    assert.ok(
-      filterHandleProblems(wrongPanel).some((problem) =>
-        problem.includes("'screen.chronicle.filters'"),
-      ),
-      'чужой panelId рукоятки обязан краснить',
-    );
-
-    const withoutRelease = good.map((handle) =>
-      handle.file === 'screens/structures/structures.ts'
-        ? { ...handle, text: handle.text.replace(/ {4}releaseFiltersControl\(\);\r?\n/, '') }
-        : handle,
-    );
-    assert.ok(
-      filterHandleProblems(withoutRelease).some((problem) => problem.includes('не снимается')),
-      'отсутствующее снятие рукоятки обязано краснить',
-    );
+  it('линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', () => {
+    assert.deepEqual(caseLineViolations('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES), []);
   });
 });
 
@@ -636,21 +1115,20 @@ describe('guard-screen-panels: рукоятки прыжка в отборы (Ct
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'eaf67e22d5d82b0e';
+const SELF_SOURCE_SKELETON_HASH = '7442e027ef43fedf';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'линии включения по данным и таблица самопроверки не пусты', hash: '6cffd183cce29230' },
   { name: 'каждый экран объявляет свою панель с подписью и снимает её в teardown', hash: '632a75b816c39ed8' },
-  { name: 'подписи панелей есть во всех трёх словарях (ru/en/zh)', hash: '3d208a3c7466a277' },
-  { name: 'id экранных панелей не повторяются и не совпадают с панелями хрома', hash: '1b2697a07f6d1ef4' },
-  { name: 'детектор краснеет на удалении объявления, снятия панели, корня и подписи', hash: 'f12a4211e667d60a' },
+  { name: 'подписи панелей есть во всех трёх словарях (ru/en/zh)', hash: 'b3ba281b2f778033' },
+  { name: 'id экранных панелей не повторяются и не совпадают с панелями хрома', hash: '81093eb2ccdca3c6' },
   { name: 'на каждом экране с каркасом: объявление, корень, isHidden и снятие', hash: 'b72682f15f4a4588' },
-  { name: 'подпись «Отборы» есть во всех трёх словарях', hash: '444d1575641fd816' },
-  { name: 'детектор краснеет без isHidden по каркасу и без снятия панели', hash: '53054c4b1f1f6fa7' },
+  { name: 'подпись «Отборы» есть во всех трёх словарях', hash: '4c3f32b1d3d07b00' },
   { name: 'панели объявлены с подписью, корнем, состоянием свёртки и снятием', hash: '3c05f90a17f34b0c' },
-  { name: 'подписи отдельных панелей есть во всех трёх словарях', hash: '64e3ff05165c9963' },
-  { name: 'id панелей уникальны во всех списках', hash: '9259670f77635ea6' },
-  { name: 'детектор краснеет без объявления, состояния свёртки, снятия и подписи', hash: 'f71f0802af39c262' },
+  { name: 'подписи отдельных панелей есть во всех трёх словарях', hash: 'aab0b1919632844a' },
+  { name: 'id панелей уникальны во всех списках', hash: 'ec9e636185de6b7a' },
   { name: 'каждый экран регистрирует рукоятку отборов и снимает её в teardown', hash: '9a7d4dfaeded2012' },
-  { name: 'детектор краснеет на заглушке регистрации, чужом panelId и без снятия', hash: 'd327b9104b2cc382' },
+  { name: 'самопроверка логики сторожа', hash: 'dc51b468d551ea3e' },
+  { name: 'линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', hash: 'b353f40fd5f81368' },
 ];
 /* self-source-anchors:end */
 selfSourceAnchorSuite(import.meta.url, 'guard-screen-panels.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);
