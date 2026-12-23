@@ -1,0 +1,1251 @@
+{
+  "name": "ad682693-canvas-background",
+  "description": "Задача ad682693 «Фоновый цвет карты мыслей как вариант оформления фона» (версия 0.17.3; требование на фоновый цвет карты, элемент edc921ab, сценарий ad682693-canvas-background). Стенд: язык сервера ru, сеть A — пробная сеть стенда, сеть B и второй пользователь — из --scenario-seed (ui-probe.ad682693-canvas-background-seed.mjs). Проверяется: по умолчанию фон без картинки и без цвета (сетка, атрибутов фона нет); в разделе «Оформление» сегмент из трёх вариантов, контролы выбранного варианта, цвета верхнего/среднего/нижнего сектора (HEX) и угол −90…+90 (aria-valuetext); сохранение на change (три цвета #ff0000/#00ff00/#0000ff и 45°) уходит в user_preferences ключа canvas_background, мини-превью 16:9 обновляется; на холсте атрибут data-canvas-color='on', градиент linear-gradient в --canvas-color-backdrop, сетка скрыта, background-origin border-box без fixed; растровый ассерт центра плекса даёт средний цвет #00ff00 (центр градиента = центр border-box .canvas) и ≥3 оттенков; зум (Ctrl+Alt+=) и прокрутка зоны детей фон не сдвигают; док редактора «Слева» меняет коробку холста, фон остаётся тем же, центр плекса по-прежнему средний цвет; перезагрузка страницы восстанавливает цвет из серверной настройки; загрузка картинки при активном цвете не переключает холст на картинку; цвет → картинка → цвет → без фона (сетка, файл картинки сохраняется) → цвет (цвета и угол сохраняются) → картинка → «Убрать картинку» (файл удалён, холст без фона, сетка) → цвет; «Отмена» откатывает изменённый цвет к снимку и на сервере; у второго пользователя сети A настройки фона нет: при загруженной картинке действует legacy-вариант image; выбор «Без фона» пишет явный none, а «Отмена» к снимку absent удаляет ключ (DELETE) — на сервере настройки снова нет, холст возвращается к legacy-картинке; в сети B фон без цвета и у пары нет настройки; возврат в сеть A восстанавливает цвет; второй пользователь в сети A видит фон без цвета (настройка своя у каждого пользователя), возврат к первому пользователю восстанавливает его цвет; при недоступном сервере ошибка записи показывается в закреплённом футере без потери введённых значений, а серверное значение остаётся прежним; «Применить и закрыть» после такой ошибки не фиксирует снимок, не закрывает диалог и оставляет ошибку видимой; при отключённом сервере «Отмена» (отказ отката фона) оставляет диалог открытым с непустой строкой ошибки в закреплённом футере, а после восстановления соединения повторная «Отмена» закрывает диалог и возвращает снимок; отказ записи темы (сервер отключён) применяет её локально и показывает в футере отложенную синхронизацию, «Применить и закрыть» тогда оставляет диалог открытым с ошибкой и не меняет серверную тему; отказ смены языка приложения (сервер отключён до применения выбора) применяет язык локально, показывает ошибку языка в футере, не меняет профиль на сервере и не закрывает диалог по «Применить и закрыть», после восстановления соединения повторное «Применить и закрыть» сохраняет язык в профиль и закрывает диалог. Запуск: npm -w @etn/server run build && npm -w @etn/client run build && node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ad682693-canvas-background.scenario.json --scenario-seed client/scripts/ui-probe.ad682693-canvas-background-seed.mjs --server-language ru --out .tmp/ad682693/out",
+  "timeout": 300000,
+  "texts": {
+    "userMenuTitle": { "ru": "Меню пользователя", "en": "User menu" },
+    "userMenuSettings": { "ru": "Настройки", "en": "Settings" },
+    "userMenuDisconnect": { "ru": "Отключиться", "en": "Disconnect" },
+    "sectionAppearance": { "ru": "Оформление", "en": "Appearance" },
+    "variantNone": { "ru": "Без фона", "en": "No background" },
+    "variantImage": { "ru": "Фоновая картинка", "en": "Background image" },
+    "variantColor": { "ru": "Фоновый цвет", "en": "Background color" },
+    "topSector": { "ru": "Верхний сектор", "en": "Top sector" },
+    "middleSector": { "ru": "Средний сектор", "en": "Middle sector" },
+    "bottomSector": { "ru": "Нижний сектор", "en": "Bottom sector" },
+    "angleLabel": { "ru": "Угол наклона секторов", "en": "Sector tilt angle" },
+    "angleReset": { "ru": "Сбросить", "en": "Reset" },
+    "angleResetTitle": { "ru": "Сбросить угол наклона секторов", "en": "Reset sector tilt angle" },
+    "previewAlt": { "ru": "Предпросмотр фона карты", "en": "Map background preview" },
+    "editorPosButton": { "ru": "Положение редактора", "en": "Editor position" },
+    "editorPosLeft": { "ru": "Слева", "en": "Left" },
+    "applyClose": { "ru": "Применить и закрыть", "en": "Apply and close" },
+    "cancel": { "ru": "Отмена", "en": "Cancel" },
+    "syncDeferred": {
+      "ru": "Не удалось сохранить выбор на сервере. Он применён на этом клиенте; синхронизация повторится при подключении.",
+      "en": "Could not save the choice on the server. It is applied on this client; synchronization will retry on the next connection."
+    },
+    "wallpaperRemove": { "ru": "Убрать картинку", "en": "Remove image" },
+    "apply": { "ru": "Применить", "en": "Apply" },
+    "sectionClient": { "ru": "Клиент", "en": "Client" },
+    "languageSyncDeferred": {
+      "ru": "Не удалось сохранить язык в профиле. Выбор применён на этом клиенте; синхронизация повторится при подключении.",
+      "en": "Could not save the language to the profile. The choice was applied on this client; synchronization will retry on connect."
+    }
+  },
+  "steps": [
+    {
+      "name": "server-language-ru",
+      "api": {
+        "name": "server-language-ru",
+        "method": "PUT",
+        "path": "/admin/settings/language",
+        "body": { "language": "ru" },
+        "expression": "data.language"
+      },
+      "expect": "ru"
+    },
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network-a",
+      "probe": "(() => { const item = [...document.querySelectorAll('.network-item')].find((e) => (e.textContent || '').includes('{{networkName}}')); if (item === undefined) return 'no-item'; item.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "workspace-a-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.view-switch') !== null && document.querySelector('.canvas') !== null && document.querySelectorAll('.cloud[data-id]').length > 0"
+    },
+    {
+      "name": "install-probe-helpers",
+      "eval": "(() => { window.__cb = { state() { const root = document.documentElement; const canvas = document.querySelector('.canvas'); if (canvas === null) return null; const cs = getComputedStyle(canvas); const rs = getComputedStyle(root); const cv = rs.getPropertyValue('--canvas-color-backdrop').trim(); const iv = rs.getPropertyValue('--canvas-wallpaper-image').trim(); const bg = cs.backgroundImage; const rgbOf = (hex) => 'rgb(' + parseInt(hex.slice(1, 3), 16) + ', ' + parseInt(hex.slice(3, 5), 16) + ', ' + parseInt(hex.slice(5, 7), 16) + ')'; const has = (hex) => cv.includes(hex) || bg.includes(hex) || cv.includes(rgbOf(hex)) || bg.includes(rgbOf(hex)); return { colorAttr: root.getAttribute('data-canvas-color'), wallpaperAttr: root.getAttribute('data-canvas-wallpaper'), hasGrid: bg.includes('radial-gradient'), hasGradient: bg.includes('linear-gradient'), hasImage: iv.length > 0, origin: cs.backgroundOrigin.split(',').every((part) => part.trim() === 'border-box') ? 'border-box' : cs.backgroundOrigin, fixed: cs.backgroundAttachment.includes('fixed'), colors: has('#ff0000') && has('#00ff00') && has('#0000ff'), angle45: (cv + ' ' + bg).includes('45deg') || (cv + ' ' + bg).includes('225deg'), screenTint: rs.getPropertyValue('--wallpaper-screen-tint').trim().length > 0 }; }, markCenter() { const canvas = document.querySelector('.canvas'); const b = canvas.getBoundingClientRect(); for (const child of Array.from(canvas.children)) { if (!child.classList.contains('probe-canvas-center')) { child.dataset.probeVis = child.style.visibility; child.style.visibility = 'hidden'; } } const old = canvas.querySelector('.probe-canvas-center'); if (old !== null) old.remove(); const oldStyle = document.getElementById('probe-focus-band-off'); if (oldStyle !== null) oldStyle.remove(); const st = document.createElement('style'); st.id = 'probe-focus-band-off'; st.textContent = '.canvas::before { display: none !important; }'; document.head.append(st); const m = document.createElement('div'); m.className = 'probe-canvas-center'; m.style.cssText = 'position:absolute;width:80px;height:80px;left:' + (b.width / 2 - 40) + 'px;top:' + (b.height / 2 - 40) + 'px;z-index:9999;pointer-events:none;background:transparent'; canvas.append(m); return true; }, cleanup() { const canvas = document.querySelector('.canvas'); const m = canvas.querySelector('.probe-canvas-center'); if (m !== null) m.remove(); for (const child of Array.from(canvas.children)) { if ('probeVis' in child.dataset) { child.style.visibility = child.dataset.probeVis; delete child.dataset.probeVis; } } const st = document.getElementById('probe-focus-band-off'); if (st !== null) st.remove(); return true; } }; return true; })()"
+    },
+    {
+      "name": "default-background-state",
+      "probe": "window.__cb.state()",
+      "expect": {
+        "colorAttr": null,
+        "wallpaperAttr": null,
+        "hasGrid": true,
+        "hasGradient": false,
+        "hasImage": false,
+        "origin": "border-box",
+        "fixed": true,
+        "colors": false,
+        "angle45": false,
+        "screenTint": false
+      }
+    },
+    { "name": "open-user-menu", "click": "button[title^='{{text:userMenuTitle}}'], .top-right button" },
+    { "name": "user-menu-visible", "waitFor": "document.querySelector('.menu-item') !== null" },
+    {
+      "name": "open-settings",
+      "eval": "(() => { const row = [...document.querySelectorAll('.menu-item')].find((e) => (e.textContent || '').trim() === '{{text:userMenuSettings}}'); if (row === undefined) throw new Error('settings menu item not found'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "settings-dialog",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .settings-nav-item') !== null"
+    },
+    {
+      "name": "open-appearance-section",
+      "eval": "(() => { const nav = [...document.querySelectorAll('.settings-nav-item')].find((e) => (e.textContent || '').trim() === '{{text:sectionAppearance}}'); if (nav === undefined) throw new Error('appearance section not found'); nav.click(); return true; })()"
+    },
+    {
+      "name": "canvas-variant-field",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.settings-canvas-variant-field .ui-segmented .ui-btn') !== null"
+    },
+    {
+      "name": "initial-canvas-controls",
+      "probe": "(() => { const buttons = [...document.querySelectorAll('.settings-canvas-variant-field .ui-segmented .ui-btn')]; const preview = document.querySelector('.settings-canvas-color-preview'); return { labels: buttons.map((b) => (b.textContent || '').trim()), active: buttons.find((b) => b.getAttribute('aria-pressed') === 'true')?.textContent.trim() ?? null, colorHidden: document.querySelector('.settings-canvas-color').hidden, imageHidden: document.querySelector('.settings-canvas-image-field').hidden, hintHidden: document.querySelector('.settings-canvas-image-hint').hidden, previewLabel: preview === null ? null : preview.getAttribute('aria-label') }; })()",
+      "expect": {
+        "labels": ["{{text:variantNone}}", "{{text:variantImage}}", "{{text:variantColor}}"],
+        "active": "{{text:variantNone}}",
+        "colorHidden": true,
+        "imageHidden": true,
+        "hintHidden": true,
+        "previewLabel": "{{text:previewAlt}}"
+      }
+    },
+    {
+      "name": "choose-color-variant",
+      "eval": "(() => { const btn = [...document.querySelectorAll('.settings-canvas-variant-field .ui-segmented .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:variantColor}}'); if (btn === undefined) throw new Error('color variant button not found'); btn.click(); return true; })()"
+    },
+    {
+      "name": "color-variant-on",
+      "timeout": 15000,
+      "waitFor": "document.documentElement.getAttribute('data-canvas-color') === 'on'"
+    },
+    {
+      "name": "color-controls-shown",
+      "probe": "(() => { const block = document.querySelector('.settings-canvas-color'); const hexes = [...block.querySelectorAll('.ui-color-hex')]; const labels = [...block.querySelectorAll('.ui-field-label')].map((e) => (e.textContent || '').trim()); const preview = block.querySelector('.settings-canvas-color-preview'); return { colorHidden: block.hidden, imageHidden: document.querySelector('.settings-canvas-image-field').hidden, hexCount: hexes.length, allHexValid: hexes.every((h) => /^#[0-9a-f]{6}$/.test(h.value)), hasLabels: ['{{text:topSector}}', '{{text:middleSector}}', '{{text:bottomSector}}', '{{text:angleLabel}}'].every((label) => labels.includes(label)), previewHasGradient: (preview.style.background || '').includes('linear-gradient') || getComputedStyle(preview).backgroundImage.includes('linear-gradient') }; })()",
+      "expect": {
+        "colorHidden": false,
+        "imageHidden": true,
+        "hexCount": 3,
+        "allHexValid": true,
+        "hasLabels": true,
+        "previewHasGradient": true
+      }
+    },
+    {
+      "name": "set-three-colors-and-angle",
+      "probe": "(() => { const hexes = [...document.querySelectorAll('.settings-canvas-color .ui-color-hex')]; if (hexes.length !== 3) throw new Error('three hex inputs expected'); const values = ['#ff0000', '#00ff00', '#0000ff']; values.forEach((value, index) => { hexes[index].value = value; hexes[index].dispatchEvent(new Event('change', { bubbles: true })); }); const slider = document.querySelector('.settings-canvas-color .ui-slider'); if (slider === null) throw new Error('angle slider expected'); slider.value = '45'; slider.dispatchEvent(new Event('change', { bubbles: true })); return { values: hexes.map((h) => h.value), angle: slider.value, aria: slider.getAttribute('aria-valuetext') }; })()",
+      "expect": {
+        "values": ["#ff0000", "#00ff00", "#0000ff"],
+        "angle": "45",
+        "aria": "45°"
+      }
+    },
+    {
+      "name": "server-pref-colored",
+      "timeout": 15000,
+      "waitFor": "(async () => { const prefs = await window.etn.networks.getPreferences('{{networkId}}'); const v = prefs.find((p) => p.key === 'canvas_background')?.value; return v !== undefined && v.variant === 'color' && v.top === '#ff0000' && v.middle === '#00ff00' && v.bottom === '#0000ff' && v.angle === 45; })()"
+    },
+    {
+      "name": "api-pref-colored",
+      "api": {
+        "name": "api-pref-colored",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/preferences",
+        "expression": "data.find((p) => p.key === 'canvas_background')?.value ?? null"
+      },
+      "expect": {
+        "variant": "color",
+        "top": "#ff0000",
+        "middle": "#00ff00",
+        "bottom": "#0000ff",
+        "angle": 45
+      }
+    },
+    {
+      "name": "preview-colored",
+      "probe": "(() => { const block = document.querySelector('.settings-canvas-color'); const preview = block.querySelector('.settings-canvas-color-preview'); const background = preview.style.background || getComputedStyle(preview).backgroundImage; return { hasGradient: background.includes('linear-gradient'), hasColors: background.includes('255, 0, 0') || background.includes('#ff0000') }; })()",
+      "expect": { "hasGradient": true, "hasColors": true }
+    },
+    {
+      "name": "angle-reset-row-ready",
+      "probe": "(() => { const row = document.querySelector('.settings-canvas-color .input-with-btn'); if (row === null) return { missingRow: true }; const slider = row.querySelector('.ui-slider'); const btn = row.querySelector('button'); if (slider === null || btn === null) return { missingControls: true }; return { order: row.children[0] === slider && row.children[1] === btn, slider: slider.value, aria: slider.getAttribute('aria-valuetext'), label: (btn.textContent || '').trim(), title: btn.title, ariaLabel: btn.getAttribute('aria-label'), disabled: btn.disabled, classes: ['ui-btn', 'ui-btn--secondary', 'ui-btn--s'].every((c) => btn.classList.contains(c)) }; })()",
+      "expect": {
+        "order": true,
+        "slider": "45",
+        "aria": "45°",
+        "label": "{{text:angleReset}}",
+        "title": "{{text:angleResetTitle}}",
+        "ariaLabel": "{{text:angleResetTitle}}",
+        "disabled": false,
+        "classes": true
+      }
+    },
+    {
+      "name": "angle-reset-click",
+      "probe": "(() => { const row = document.querySelector('.settings-canvas-color .input-with-btn'); if (row === null) throw new Error('angle row .input-with-btn not found'); const slider = row.querySelector('.ui-slider'); if (slider === null) throw new Error('angle slider not found'); const btn = [...row.querySelectorAll('button')].find((b) => (b.textContent || '').trim() === '{{text:angleReset}}'); if (btn === undefined) throw new Error('angle reset button not found'); if (btn.disabled) return { click: 'disabled' }; btn.focus(); const focusedBefore = document.activeElement === btn; btn.click(); const focusedAfter = document.activeElement === slider; const preview = document.querySelector('.settings-canvas-color .settings-canvas-color-preview'); const bg = preview === null ? '' : ((preview.style.background || '') + ' ' + (getComputedStyle(preview).backgroundImage || '')); const has = (hex, rgb) => bg.includes(hex) || bg.includes(rgb); return { click: 'ok', focusedBefore, focusedAfter, slider: slider.value, aria: slider.getAttribute('aria-valuetext'), disabled: btn.disabled, previewAngle0: bg.includes('linear-gradient') && bg.includes('180deg') && !bg.includes('225deg') && !bg.includes('+ 45deg'), previewColors: has('#ff0000', 'rgb(255, 0, 0)') && has('#00ff00', 'rgb(0, 255, 0)') && has('#0000ff', 'rgb(0, 0, 255)') }; })()",
+      "expect": {
+        "click": "ok",
+        "focusedBefore": true,
+        "focusedAfter": true,
+        "slider": "0",
+        "aria": "0°",
+        "disabled": true,
+        "previewAngle0": true,
+        "previewColors": true
+      }
+    },
+    {
+      "name": "server-pref-angle-reset",
+      "timeout": 15000,
+      "waitFor": "(async () => { const prefs = await window.etn.networks.getPreferences('{{networkId}}'); const v = prefs.find((p) => p.key === 'canvas_background')?.value; return v !== undefined && v.variant === 'color' && v.top === '#ff0000' && v.middle === '#00ff00' && v.bottom === '#0000ff' && v.angle === 0; })()"
+    },
+    {
+      "name": "api-pref-angle-reset",
+      "api": {
+        "name": "api-pref-angle-reset",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/preferences",
+        "expression": "data.find((p) => p.key === 'canvas_background')?.value ?? null"
+      },
+      "expect": {
+        "variant": "color",
+        "top": "#ff0000",
+        "middle": "#00ff00",
+        "bottom": "#0000ff",
+        "angle": 0
+      }
+    },
+    {
+      "name": "angle-reset-restore-45",
+      "probe": "(() => { const row = document.querySelector('.settings-canvas-color .input-with-btn'); if (row === null) throw new Error('angle row .input-with-btn not found'); const slider = row.querySelector('.ui-slider'); const btn = row.querySelector('button'); const preview = document.querySelector('.settings-canvas-color .settings-canvas-color-preview'); slider.value = '45'; slider.dispatchEvent(new Event('input', { bubbles: true })); const bg = (preview.style.background || '') + ' ' + (getComputedStyle(preview).backgroundImage || ''); const afterInput = { disabled: btn.disabled, preview45: bg.includes('225deg') || bg.includes('+ 45deg') }; slider.dispatchEvent(new Event('change', { bubbles: true })); return { value: slider.value, aria: slider.getAttribute('aria-valuetext'), disabledAfterInput: afterInput.disabled, preview45: afterInput.preview45, disabledAfterChange: btn.disabled }; })()",
+      "expect": {
+        "value": "45",
+        "aria": "45°",
+        "disabledAfterInput": false,
+        "preview45": true,
+        "disabledAfterChange": false
+      }
+    },
+    {
+      "name": "server-pref-angle-restored",
+      "timeout": 15000,
+      "waitFor": "(async () => { const prefs = await window.etn.networks.getPreferences('{{networkId}}'); const v = prefs.find((p) => p.key === 'canvas_background')?.value; return v !== undefined && v.variant === 'color' && v.top === '#ff0000' && v.middle === '#00ff00' && v.bottom === '#0000ff' && v.angle === 45; })()"
+    },
+    {
+      "name": "api-pref-angle-restored",
+      "api": {
+        "name": "api-pref-angle-restored",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/preferences",
+        "expression": "data.find((p) => p.key === 'canvas_background')?.value ?? null"
+      },
+      "expect": {
+        "variant": "color",
+        "top": "#ff0000",
+        "middle": "#00ff00",
+        "bottom": "#0000ff",
+        "angle": 45
+      }
+    },
+    {
+      "name": "close-settings-applied",
+      "eval": "(() => { const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:applyClose}}'); if (btn === undefined) throw new Error('apply-close button not found'); btn.click(); return true; })()"
+    },
+    {
+      "name": "settings-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "canvas-colored-css",
+      "probe": "window.__cb.state()",
+      "expect": {
+        "colorAttr": "on",
+        "wallpaperAttr": null,
+        "hasGrid": false,
+        "hasGradient": true,
+        "hasImage": false,
+        "origin": "border-box",
+        "fixed": false,
+        "colors": true,
+        "angle45": true,
+        "screenTint": false
+      }
+    },
+    {
+      "name": "mark-center-initial",
+      "eval": "window.__cb.markCenter()"
+    },
+    {
+      "name": "canvas-center-color",
+      "assert": {
+        "name": "canvas-center-color",
+        "region": ".probe-canvas-center",
+        "checks": [
+          { "kind": "colorAt", "at": [40, 40], "color": "#00ff00", "tolerance": 12 },
+          { "kind": "distinct", "minColors": 3 }
+        ],
+        "evidence": false
+      }
+    },
+    {
+      "name": "cleanup-center-initial",
+      "eval": "window.__cb.cleanup()"
+    },
+    {
+      "name": "save-baseline-before-navigation",
+      "eval": "(() => { const canvas = document.querySelector('.canvas'); const cs = getComputedStyle(canvas); const root = getComputedStyle(document.documentElement); const r = canvas.getBoundingClientRect(); window.__cbBaseline = { bg: cs.backgroundImage, colorVar: root.getPropertyValue('--canvas-color-backdrop').trim(), zoom: (document.querySelector('.search-row-zoom')?.textContent || '').trim(), rect: { w: Math.round(r.width), h: Math.round(r.height), l: Math.round(r.left), t: Math.round(r.top) } }; return true; })()"
+    },
+    {
+      "name": "zoom-in-step-1",
+      "key": { "key": "=", "code": "Equal", "keyCode": 187, "modifiers": ["ctrl", "alt"] }
+    },
+    {
+      "name": "zoom-in-step-2",
+      "key": { "key": "=", "code": "Equal", "keyCode": 187, "modifiers": ["ctrl", "alt"] }
+    },
+    {
+      "name": "zoom-changed",
+      "timeout": 10000,
+      "waitFor": "((document.querySelector('.search-row-zoom')?.textContent || '').trim()) !== window.__cbBaseline.zoom"
+    },
+    {
+      "name": "pan-zoom-keeps-background",
+      "probe": "(() => { const z = document.querySelector('.zone-children'); if (z === null) return { missingZone: true }; z.scrollTop = Math.min(120, Math.max(0, z.scrollHeight - z.clientHeight)); z.dispatchEvent(new Event('scroll', { bubbles: true })); const canvas = document.querySelector('.canvas'); const cs = getComputedStyle(canvas); const root = getComputedStyle(document.documentElement); const zoom = (document.querySelector('.search-row-zoom')?.textContent || '').trim(); return { scrolled: z.scrollTop > 0, zoomChanged: zoom !== window.__cbBaseline.zoom, sameBg: cs.backgroundImage === window.__cbBaseline.bg, sameVar: root.getPropertyValue('--canvas-color-backdrop').trim() === window.__cbBaseline.colorVar, colorAttr: document.documentElement.getAttribute('data-canvas-color') }; })()",
+      "expect": {
+        "scrolled": true,
+        "zoomChanged": true,
+        "sameBg": true,
+        "sameVar": true,
+        "colorAttr": "on"
+      }
+    },
+    {
+      "name": "save-dock-baseline",
+      "eval": "(() => { const r = document.querySelector('.canvas').getBoundingClientRect(); window.__cbDockBase = { w: Math.round(r.width), h: Math.round(r.height), l: Math.round(r.left), t: Math.round(r.top) }; return true; })()"
+    },
+    { "name": "open-editor-position-menu", "click": "button[aria-label='{{text:editorPosButton}}']" },
+    {
+      "name": "editor-position-menu-visible",
+      "waitFor": "document.querySelector('.menu-item') !== null"
+    },
+    {
+      "name": "dock-editor-left",
+      "eval": "(() => { const row = [...document.querySelectorAll('.menu-item')].find((e) => (e.textContent || '').trim() === '{{text:editorPosLeft}}'); if (row === undefined) throw new Error('editor left item not found'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "editor-docked-left",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.workspace-body').dataset.editorPos === 'left'"
+    },
+    {
+      "name": "dock-keeps-background",
+      "probe": "(() => { const canvas = document.querySelector('.canvas'); const r = canvas.getBoundingClientRect(); const cs = getComputedStyle(canvas); const root = getComputedStyle(document.documentElement); const cur = { w: Math.round(r.width), h: Math.round(r.height), l: Math.round(r.left), t: Math.round(r.top) }; return { pos: document.querySelector('.workspace-body').dataset.editorPos, rectChanged: cur.w !== window.__cbDockBase.w || cur.l !== window.__cbDockBase.l || cur.h !== window.__cbDockBase.h || cur.t !== window.__cbDockBase.t, colorAttr: document.documentElement.getAttribute('data-canvas-color'), sameVar: root.getPropertyValue('--canvas-color-backdrop').trim() === window.__cbBaseline.colorVar, origin: cs.backgroundOrigin.split(',').every((part) => part.trim() === 'border-box') ? 'border-box' : cs.backgroundOrigin, fixed: cs.backgroundAttachment.includes('fixed') }; })()",
+      "expect": {
+        "pos": "left",
+        "rectChanged": true,
+        "colorAttr": "on",
+        "sameVar": true,
+        "origin": "border-box",
+        "fixed": false
+      }
+    },
+    {
+      "name": "mark-center-docked",
+      "eval": "window.__cb.markCenter()"
+    },
+    {
+      "name": "canvas-center-color-docked",
+      "assert": {
+        "name": "canvas-center-color-docked",
+        "region": ".probe-canvas-center",
+        "checks": [
+          { "kind": "colorAt", "at": [40, 40], "color": "#00ff00", "tolerance": 12 },
+          { "kind": "distinct", "minColors": 3 }
+        ],
+        "evidence": false
+      }
+    },
+    {
+      "name": "cleanup-center-docked",
+      "eval": "window.__cb.cleanup()"
+    },
+    {
+      "name": "schedule-reload",
+      "eval": "(() => { window.__cbReloadPending = true; setTimeout(() => location.reload(), 120); return true; })()"
+    },
+    {
+      "name": "reload-restores-color",
+      "timeout": 30000,
+      "waitFor": "window.__cbReloadPending === undefined && document.querySelector('.canvas') !== null && document.documentElement.getAttribute('data-canvas-color') === 'on' && (getComputedStyle(document.documentElement).getPropertyValue('--canvas-color-backdrop') || '').includes('#ff0000') && document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "reloaded-color-state",
+      "probe": "(() => { window.__cbInstalled = false; return true; })()"
+    },
+    {
+      "name": "install-probe-helpers-after-reload",
+      "eval": "(() => { window.__cb = { state() { const root = document.documentElement; const canvas = document.querySelector('.canvas'); if (canvas === null) return null; const cs = getComputedStyle(canvas); const rs = getComputedStyle(root); const cv = rs.getPropertyValue('--canvas-color-backdrop').trim(); const iv = rs.getPropertyValue('--canvas-wallpaper-image').trim(); const bg = cs.backgroundImage; const rgbOf = (hex) => 'rgb(' + parseInt(hex.slice(1, 3), 16) + ', ' + parseInt(hex.slice(3, 5), 16) + ', ' + parseInt(hex.slice(5, 7), 16) + ')'; const has = (hex) => cv.includes(hex) || bg.includes(hex) || cv.includes(rgbOf(hex)) || bg.includes(rgbOf(hex)); return { colorAttr: root.getAttribute('data-canvas-color'), wallpaperAttr: root.getAttribute('data-canvas-wallpaper'), hasGrid: bg.includes('radial-gradient'), hasGradient: bg.includes('linear-gradient'), hasImage: iv.length > 0, origin: cs.backgroundOrigin.split(',').every((part) => part.trim() === 'border-box') ? 'border-box' : cs.backgroundOrigin, fixed: cs.backgroundAttachment.includes('fixed'), colors: has('#ff0000') && has('#00ff00') && has('#0000ff'), angle45: (cv + ' ' + bg).includes('45deg') || (cv + ' ' + bg).includes('225deg'), screenTint: rs.getPropertyValue('--wallpaper-screen-tint').trim().length > 0 }; }, markCenter() { const canvas = document.querySelector('.canvas'); const b = canvas.getBoundingClientRect(); for (const child of Array.from(canvas.children)) { if (!child.classList.contains('probe-canvas-center')) { child.dataset.probeVis = child.style.visibility; child.style.visibility = 'hidden'; } } const old = canvas.querySelector('.probe-canvas-center'); if (old !== null) old.remove(); const oldStyle = document.getElementById('probe-focus-band-off'); if (oldStyle !== null) oldStyle.remove(); const st = document.createElement('style'); st.id = 'probe-focus-band-off'; st.textContent = '.canvas::before { display: none !important; }'; document.head.append(st); const m = document.createElement('div'); m.className = 'probe-canvas-center'; m.style.cssText = 'position:absolute;width:80px;height:80px;left:' + (b.width / 2 - 40) + 'px;top:' + (b.height / 2 - 40) + 'px;z-index:9999;pointer-events:none;background:transparent'; canvas.append(m); return true; }, cleanup() { const canvas = document.querySelector('.canvas'); const m = canvas.querySelector('.probe-canvas-center'); if (m !== null) m.remove(); for (const child of Array.from(canvas.children)) { if ('probeVis' in child.dataset) { child.style.visibility = child.dataset.probeVis; delete child.dataset.probeVis; } } const st = document.getElementById('probe-focus-band-off'); if (st !== null) st.remove(); return true; } }; return true; })()"
+    },
+    {
+      "name": "reloaded-color-probe",
+      "probe": "window.__cb.state()",
+      "expect": {
+        "colorAttr": "on",
+        "wallpaperAttr": null,
+        "hasGrid": false,
+        "hasGradient": true,
+        "hasImage": false,
+        "origin": "border-box",
+        "fixed": false,
+        "colors": true,
+        "angle45": true,
+        "screenTint": false
+      }
+    },
+    {
+      "name": "upload-wallpaper-while-color",
+      "probe": "(async () => { const c = document.createElement('canvas'); c.width = 64; c.height = 36; const ctx = c.getContext('2d'); ctx.fillStyle = '#2060c0'; ctx.fillRect(0, 0, 64, 36); const dataUrl = c.toDataURL('image/png'); const state = await window.etn.me.uploadWallpaper({ networkId: '{{networkId}}', data_base64: dataUrl.slice(dataUrl.indexOf(',') + 1), mime_type: 'image/png', meta: { width: 64, height: 36, avg_luminance: 0.35 } }); return { status: state.status, network_id: state.network_id }; })()",
+      "expect": { "status": "ok", "network_id": "{{networkId}}" }
+    },
+    {
+      "name": "color-kept-after-upload",
+      "timeout": 10000,
+      "waitFor": "(async () => { const wp = await window.etn.me.getWallpaper('{{networkId}}'); const st = window.__cb.state(); return wp.status === 'ok' && st.colorAttr === 'on' && st.wallpaperAttr === null && st.colors === true && st.hasGrid === false; })()"
+    },
+    { "name": "open-user-menu-2", "click": "button[title^='{{text:userMenuTitle}}'], .top-right button" },
+    { "name": "user-menu-visible-2", "waitFor": "document.querySelector('.menu-item') !== null" },
+    {
+      "name": "open-settings-2",
+      "eval": "(() => { const row = [...document.querySelectorAll('.menu-item')].find((e) => (e.textContent || '').trim() === '{{text:userMenuSettings}}'); if (row === undefined) throw new Error('settings menu item not found'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "settings-dialog-2",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .settings-nav-item') !== null"
+    },
+    {
+      "name": "open-appearance-section-2",
+      "eval": "(() => { const nav = [...document.querySelectorAll('.settings-nav-item')].find((e) => (e.textContent || '').trim() === '{{text:sectionAppearance}}'); if (nav === undefined) throw new Error('appearance section not found'); nav.click(); return true; })()"
+    },
+    {
+      "name": "canvas-controls-ready-2",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.settings-canvas-color .ui-slider') !== null"
+    },
+    {
+      "name": "choose-image-variant",
+      "eval": "(() => { const btn = [...document.querySelectorAll('.settings-canvas-variant-field .ui-segmented .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:variantImage}}'); if (btn === undefined) throw new Error('image variant button not found'); btn.click(); return true; })()"
+    },
+    {
+      "name": "image-variant-on",
+      "timeout": 15000,
+      "waitFor": "document.documentElement.getAttribute('data-canvas-wallpaper') === 'on' && document.documentElement.getAttribute('data-canvas-color') === null"
+    },
+    {
+      "name": "image-variant-state",
+      "probe": "(() => { const block = document.querySelector('.settings-canvas-image-field'); const img = document.querySelector('.settings-wallpaper-preview'); return { imageHidden: block.hidden, colorHidden: document.querySelector('.settings-canvas-color').hidden, previewShown: img.hidden === false, previewSrc: (img.getAttribute('src') || '').startsWith('data:image/'), hasImageVar: window.__cb.state().hasImage, colorAttr: document.documentElement.getAttribute('data-canvas-color'), wallpaperAttr: document.documentElement.getAttribute('data-canvas-wallpaper') }; })()",
+      "expect": {
+        "imageHidden": false,
+        "colorHidden": true,
+        "previewShown": true,
+        "previewSrc": true,
+        "hasImageVar": true,
+        "colorAttr": null,
+        "wallpaperAttr": "on"
+      }
+    },
+    {
+      "name": "choose-color-back",
+      "eval": "(() => { const btn = [...document.querySelectorAll('.settings-canvas-variant-field .ui-segmented .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:variantColor}}'); if (btn === undefined) throw new Error('color variant button not found'); btn.click(); return true; })()"
+    },
+    {
+      "name": "color-back-on",
+      "timeout": 15000,
+      "waitFor": "document.documentElement.getAttribute('data-canvas-color') === 'on' && document.documentElement.getAttribute('data-canvas-wallpaper') === null"
+    },
+    {
+      "name": "color-controls-preserved",
+      "probe": "(() => { const hexes = [...document.querySelectorAll('.settings-canvas-color .ui-color-hex')]; const slider = document.querySelector('.settings-canvas-color .ui-slider'); return { values: hexes.map((h) => h.value), angle: slider.value, state: window.__cb.state() }; })()",
+      "expect": {
+        "values": ["#ff0000", "#00ff00", "#0000ff"],
+        "angle": "45",
+        "state": {
+          "colorAttr": "on",
+          "wallpaperAttr": null,
+          "hasGrid": false,
+          "hasGradient": true,
+          "hasImage": false,
+          "origin": "border-box",
+          "fixed": false,
+          "colors": true,
+          "angle45": true,
+          "screenTint": false
+        }
+      }
+    },
+    {
+      "name": "choose-none-variant",
+      "eval": "(() => { const btn = [...document.querySelectorAll('.settings-canvas-variant-field .ui-segmented .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:variantNone}}'); if (btn === undefined) throw new Error('none variant button not found'); btn.click(); return true; })()"
+    },
+    {
+      "name": "none-variant-on",
+      "timeout": 15000,
+      "waitFor": "document.documentElement.getAttribute('data-canvas-color') === null && document.documentElement.getAttribute('data-canvas-wallpaper') === null"
+    },
+    {
+      "name": "none-variant-keeps-file",
+      "probe": "(async () => { const wp = await window.etn.me.getWallpaper('{{networkId}}'); const st = window.__cb.state(); return { wp: wp.status, colorAttr: st.colorAttr, wallpaperAttr: st.wallpaperAttr, hasGrid: st.hasGrid, hasGradient: st.hasGradient, hasImage: st.hasImage, colorsHidden: document.querySelector('.settings-canvas-color').hidden, valuesStillThere: [...document.querySelectorAll('.settings-canvas-color .ui-color-hex')].map((h) => h.value) }; })()",
+      "expect": {
+        "wp": "ok",
+        "colorAttr": null,
+        "wallpaperAttr": null,
+        "hasGrid": true,
+        "hasGradient": false,
+        "hasImage": false,
+        "colorsHidden": true,
+        "valuesStillThere": ["#ff0000", "#00ff00", "#0000ff"]
+      }
+    },
+    {
+      "name": "choose-color-after-none",
+      "eval": "(() => { const btn = [...document.querySelectorAll('.settings-canvas-variant-field .ui-segmented .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:variantColor}}'); if (btn === undefined) throw new Error('color variant button not found'); btn.click(); return true; })()"
+    },
+    {
+      "name": "color-after-none-on",
+      "timeout": 15000,
+      "waitFor": "document.documentElement.getAttribute('data-canvas-color') === 'on' && document.documentElement.getAttribute('data-canvas-wallpaper') === null"
+    },
+    {
+      "name": "color-after-none-values",
+      "probe": "(() => ({ values: [...document.querySelectorAll('.settings-canvas-color .ui-color-hex')].map((h) => h.value), angle: document.querySelector('.settings-canvas-color .ui-slider').value, state: window.__cb.state() }))()",
+      "expect": {
+        "values": ["#ff0000", "#00ff00", "#0000ff"],
+        "angle": "45",
+        "state": {
+          "colorAttr": "on",
+          "wallpaperAttr": null,
+          "hasGrid": false,
+          "hasGradient": true,
+          "hasImage": false,
+          "origin": "border-box",
+          "fixed": false,
+          "colors": true,
+          "angle45": true,
+          "screenTint": false
+        }
+      }
+    },
+    {
+      "name": "choose-image-to-remove",
+      "eval": "(() => { const btn = [...document.querySelectorAll('.settings-canvas-variant-field .ui-segmented .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:variantImage}}'); if (btn === undefined) throw new Error('image variant button not found'); btn.click(); return true; })()"
+    },
+    {
+      "name": "image-before-remove-on",
+      "timeout": 15000,
+      "waitFor": "document.documentElement.getAttribute('data-canvas-wallpaper') === 'on' && document.documentElement.getAttribute('data-canvas-color') === null"
+    },
+    {
+      "name": "remove-wallpaper",
+      "eval": "(() => { const btn = [...document.querySelectorAll('.settings-wallpaper .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:wallpaperRemove}}'); if (btn === undefined) throw new Error('wallpaper remove button not found'); btn.click(); return true; })()"
+    },
+    {
+      "name": "wallpaper-removed",
+      "timeout": 15000,
+      "waitFor": "(async () => { const wp = await window.etn.me.getWallpaper('{{networkId}}'); return wp.status === 'none' && document.documentElement.getAttribute('data-canvas-wallpaper') === null && document.documentElement.getAttribute('data-canvas-color') === null; })()"
+    },
+    {
+      "name": "after-remove-grid",
+      "probe": "window.__cb.state()",
+      "expect": {
+        "colorAttr": null,
+        "wallpaperAttr": null,
+        "hasGrid": true,
+        "hasGradient": false,
+        "hasImage": false,
+        "origin": "border-box",
+        "fixed": true,
+        "colors": false,
+        "angle45": false,
+        "screenTint": false
+      }
+    },
+    {
+      "name": "choose-color-after-remove",
+      "eval": "(() => { const btn = [...document.querySelectorAll('.settings-canvas-variant-field .ui-segmented .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:variantColor}}'); if (btn === undefined) throw new Error('color variant button not found'); btn.click(); return true; })()"
+    },
+    {
+      "name": "color-after-remove-on",
+      "timeout": 15000,
+      "waitFor": "document.documentElement.getAttribute('data-canvas-color') === 'on' && document.documentElement.getAttribute('data-canvas-wallpaper') === null"
+    },
+    {
+      "name": "close-settings-applied-2",
+      "eval": "(() => { const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:applyClose}}'); if (btn === undefined) throw new Error('apply-close button not found'); btn.click(); return true; })()"
+    },
+    {
+      "name": "settings-closed-2",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "api-pref-after-remove",
+      "api": {
+        "name": "api-pref-after-remove",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/preferences",
+        "expression": "data.find((p) => p.key === 'canvas_background')?.value ?? null"
+      },
+      "expect": {
+        "variant": "color",
+        "top": "#ff0000",
+        "middle": "#00ff00",
+        "bottom": "#0000ff",
+        "angle": 45
+      }
+    },
+    { "name": "open-user-menu-cancel", "click": "button[title^='{{text:userMenuTitle}}'], .top-right button" },
+    { "name": "user-menu-visible-cancel", "waitFor": "document.querySelector('.menu-item') !== null" },
+    {
+      "name": "open-settings-cancel",
+      "eval": "(() => { const row = [...document.querySelectorAll('.menu-item')].find((e) => (e.textContent || '').trim() === '{{text:userMenuSettings}}'); if (row === undefined) throw new Error('settings menu item not found'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "settings-dialog-cancel",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .settings-nav-item') !== null"
+    },
+    {
+      "name": "open-appearance-section-cancel",
+      "eval": "(() => { const nav = [...document.querySelectorAll('.settings-nav-item')].find((e) => (e.textContent || '').trim() === '{{text:sectionAppearance}}'); if (nav === undefined) throw new Error('appearance section not found'); nav.click(); return true; })()"
+    },
+    {
+      "name": "canvas-controls-ready-cancel",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.settings-canvas-color .ui-slider') !== null"
+    },
+    {
+      "name": "change-top-for-cancel",
+      "probe": "(() => { const hexes = [...document.querySelectorAll('.settings-canvas-color .ui-color-hex')]; hexes[0].value = '#111111'; hexes[0].dispatchEvent(new Event('change', { bubbles: true })); return hexes[0].value; })()",
+      "expect": "#111111"
+    },
+    {
+      "name": "server-changed-before-cancel",
+      "timeout": 15000,
+      "waitFor": "(async () => { const prefs = await window.etn.networks.getPreferences('{{networkId}}'); const v = prefs.find((p) => p.key === 'canvas_background')?.value; return v !== undefined && v.top === '#111111'; })()"
+    },
+    {
+      "name": "cancel-settings",
+      "eval": "(() => { const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:cancel}}'); if (btn === undefined) throw new Error('cancel button not found'); btn.click(); return true; })()"
+    },
+    {
+      "name": "cancel-rolls-back",
+      "timeout": 15000,
+      "waitFor": "(async () => { if (document.querySelector('.dialog-backdrop') !== null) return false; const prefs = await window.etn.networks.getPreferences('{{networkId}}'); const v = prefs.find((p) => p.key === 'canvas_background')?.value; const st = window.__cb.state(); return v !== undefined && v.top === '#ff0000' && v.middle === '#00ff00' && v.bottom === '#0000ff' && v.angle === 45 && st.colorAttr === 'on' && st.colors === true; })()"
+    },
+    {
+      "name": "api-pref-after-cancel",
+      "api": {
+        "name": "api-pref-after-cancel",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/preferences",
+        "expression": "data.find((p) => p.key === 'canvas_background')?.value ?? null"
+      },
+      "expect": {
+        "variant": "color",
+        "top": "#ff0000",
+        "middle": "#00ff00",
+        "bottom": "#0000ff",
+        "angle": 45
+      }
+    },
+    {
+      "name": "open-network-picker",
+      "eval": "(() => { const plus = document.querySelector('.tab-plus'); if (plus === null) throw new Error('tab plus not found'); plus.click(); return true; })()"
+    },
+    {
+      "name": "picker-has-network-b",
+      "timeout": 30000,
+      "waitFor": "[...document.querySelectorAll('.network-item')].some((e) => (e.textContent || '').includes('{{networkBName}}'))"
+    },
+    {
+      "name": "switch-to-network-b",
+      "probe": "(() => { const item = [...document.querySelectorAll('.network-item')].find((e) => (e.textContent || '').includes('{{networkBName}}')); if (item === undefined) return 'no-item'; item.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "tab-b-active",
+      "timeout": 40000,
+      "waitFor": "[...document.querySelectorAll('.tab.tab-active')].some((e) => (e.textContent || '').includes('{{networkBName}}'))"
+    },
+    {
+      "name": "network-b-default",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.canvas') !== null && document.documentElement.getAttribute('data-canvas-color') === null && document.documentElement.getAttribute('data-canvas-wallpaper') === null"
+    },
+    {
+      "name": "network-b-state",
+      "timeout": 10000,
+      "waitFor": "window.__cb.state().hasGrid === true"
+    },
+    {
+      "name": "network-b-probe",
+      "probe": "window.__cb.state()",
+      "expect": {
+        "colorAttr": null,
+        "wallpaperAttr": null,
+        "hasGrid": true,
+        "hasGradient": false,
+        "hasImage": false,
+        "origin": "border-box",
+        "fixed": true,
+        "colors": false,
+        "angle45": false,
+        "screenTint": false
+      }
+    },
+    {
+      "name": "api-pref-network-b",
+      "api": {
+        "name": "api-pref-network-b",
+        "method": "GET",
+        "path": "/networks/{{networkB}}/preferences",
+        "expression": "data.find((p) => p.key === 'canvas_background')?.value ?? null"
+      },
+      "expect": null
+    },
+    {
+      "name": "back-to-network-a",
+      "probe": "(() => { const tab = [...document.querySelectorAll('.tab')].find((e) => !e.classList.contains('tab-plus') && (e.textContent || '').includes('{{networkName}}')); if (tab === undefined) return 'no-tab'; tab.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "tab-a-active",
+      "timeout": 40000,
+      "waitFor": "[...document.querySelectorAll('.tab.tab-active')].some((e) => (e.textContent || '').includes('{{networkName}}'))"
+    },
+    {
+      "name": "network-a-color-restored",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.canvas') !== null && document.documentElement.getAttribute('data-canvas-color') === 'on' && (getComputedStyle(document.documentElement).getPropertyValue('--canvas-color-backdrop') || '').includes('#ff0000')"
+    },
+    {
+      "name": "network-a-restored-probe",
+      "probe": "window.__cb.state()",
+      "expect": {
+        "colorAttr": "on",
+        "wallpaperAttr": null,
+        "hasGrid": false,
+        "hasGradient": true,
+        "hasImage": false,
+        "origin": "border-box",
+        "fixed": false,
+        "colors": true,
+        "angle45": true,
+        "screenTint": false
+      }
+    },
+    {
+      "name": "remember-profile-a",
+      "eval": "(async () => { const p = (await window.etn.server.listProfiles()).find((x) => x.isActive); if (p === undefined) return false; window.__profileAId = p.id; return true; })()"
+    },
+    { "name": "open-user-menu-logout-a", "click": "button[title^='{{text:userMenuTitle}}'], .top-right button" },
+    { "name": "user-menu-visible-logout-a", "waitFor": "document.querySelector('.menu-item') !== null" },
+    {
+      "name": "logout-user-a",
+      "eval": "(() => { const row = [...document.querySelectorAll('.menu-item')].find((e) => (e.textContent || '').trim() === '{{text:userMenuDisconnect}}'); if (row === undefined) throw new Error('disconnect menu item not found'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "onboarding-after-logout-a",
+      "timeout": 15000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url-b", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed-b", "text": "{{serverUrl}}" },
+    { "name": "fill-second-api-key", "click": "input[type=password]" },
+    { "name": "second-api-key-typed", "text": "{{secondApiKey}}" },
+    { "name": "connect-second-user", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible-second-user",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network-a-second-user",
+      "probe": "(() => { const item = [...document.querySelectorAll('.network-item')].find((e) => (e.textContent || '').includes('{{networkName}}')); if (item === undefined) return 'no-item'; item.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "workspace-second-user-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.canvas') !== null && document.querySelectorAll('.cloud[data-id]').length > 0"
+    },
+    {
+      "name": "second-user-default-color",
+      "timeout": 10000,
+      "waitFor": "document.documentElement.getAttribute('data-canvas-color') === null && document.documentElement.getAttribute('data-canvas-wallpaper') === null && window.__cb.state().hasGrid === true"
+    },
+    {
+      "name": "second-user-color-probe",
+      "probe": "window.__cb.state()",
+      "expect": {
+        "colorAttr": null,
+        "wallpaperAttr": null,
+        "hasGrid": true,
+        "hasGradient": false,
+        "hasImage": false,
+        "origin": "border-box",
+        "fixed": true,
+        "colors": false,
+        "angle45": false,
+        "screenTint": false
+      }
+    },
+    {
+      "name": "second-user-pref-absent",
+      "timeout": 10000,
+      "waitFor": "(async () => { const prefs = await window.etn.networks.getPreferences('{{networkId}}'); return !prefs.some((p) => p.key === 'canvas_background'); })()"
+    },
+    {
+      "name": "upload-wallpaper-second-user",
+      "probe": "(async () => { const c = document.createElement('canvas'); c.width = 64; c.height = 36; const ctx = c.getContext('2d'); ctx.fillStyle = '#2060c0'; ctx.fillRect(0, 0, 64, 36); const dataUrl = c.toDataURL('image/png'); const state = await window.etn.me.uploadWallpaper({ networkId: '{{networkId}}', data_base64: dataUrl.slice(dataUrl.indexOf(',') + 1), mime_type: 'image/png', meta: { width: 64, height: 36, avg_luminance: 0.35 } }); return { status: state.status, network_id: state.network_id }; })()",
+      "expect": {
+        "status": "ok",
+        "network_id": "{{networkId}}"
+      }
+    },
+    { "name": "open-user-menu-second-cancel", "click": "button[title^='{{text:userMenuTitle}}'], .top-right button" },
+    { "name": "user-menu-visible-second-cancel", "waitFor": "document.querySelector('.menu-item') !== null" },
+    {
+      "name": "open-settings-second-cancel",
+      "eval": "(() => { const row = [...document.querySelectorAll('.menu-item')].find((e) => (e.textContent || '').trim() === '{{text:userMenuSettings}}'); if (row === undefined) throw new Error('settings menu item not found'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "settings-dialog-second-cancel",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .settings-nav-item') !== null"
+    },
+    {
+      "name": "open-appearance-section-second-cancel",
+      "eval": "(() => { const nav = [...document.querySelectorAll('.settings-nav-item')].find((e) => (e.textContent || '').trim() === '{{text:sectionAppearance}}'); if (nav === undefined) throw new Error('appearance section not found'); nav.click(); return true; })()"
+    },
+    {
+      "name": "canvas-controls-ready-second-cancel",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.settings-canvas-color .ui-slider') !== null"
+    },
+    {
+      "name": "second-user-legacy-wallpaper-on",
+      "timeout": 15000,
+      "waitFor": "document.documentElement.getAttribute('data-canvas-wallpaper') === 'on' && document.documentElement.getAttribute('data-canvas-color') === null"
+    },
+    {
+      "name": "legacy-image-active-second-user",
+      "probe": "(() => { const buttons = [...document.querySelectorAll('.settings-canvas-variant-field .ui-segmented .ui-btn')]; const active = buttons.find((b) => b.getAttribute('aria-pressed') === 'true'); const block = document.querySelector('.settings-canvas-image-field'); return { active: active?.textContent.trim() ?? null, imageHidden: block.hidden, colorHidden: document.querySelector('.settings-canvas-color').hidden }; })()",
+      "expect": {
+        "active": "{{text:variantImage}}",
+        "imageHidden": false,
+        "colorHidden": true
+      }
+    },
+    {
+      "name": "choose-none-second-user",
+      "eval": "(() => { const btn = [...document.querySelectorAll('.settings-canvas-variant-field .ui-segmented .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:variantNone}}'); if (btn === undefined) throw new Error('none variant button not found'); btn.click(); return true; })()"
+    },
+    {
+      "name": "second-user-server-none-written",
+      "timeout": 15000,
+      "waitFor": "(async () => { const prefs = await window.etn.networks.getPreferences('{{networkId}}'); const v = prefs.find((p) => p.key === 'canvas_background')?.value; return v !== undefined && v.variant === 'none'; })()"
+    },
+    {
+      "name": "second-user-none-on-canvas",
+      "timeout": 15000,
+      "waitFor": "document.documentElement.getAttribute('data-canvas-wallpaper') === null && document.documentElement.getAttribute('data-canvas-color') === null && window.__cb.state().hasGrid === true"
+    },
+    {
+      "name": "cancel-settings-second-user",
+      "eval": "(() => { const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:cancel}}'); if (btn === undefined) throw new Error('cancel button not found'); btn.click(); return true; })()"
+    },
+    {
+      "name": "second-user-cancel-deletes-pref",
+      "timeout": 15000,
+      "waitFor": "(async () => { if (document.querySelector('.dialog-backdrop') !== null) return false; const prefs = await window.etn.networks.getPreferences('{{networkId}}'); const st = window.__cb.state(); return !prefs.some((p) => p.key === 'canvas_background') && st.wallpaperAttr === 'on' && st.colorAttr === null && st.hasImage === true; })()"
+    },
+    { "name": "open-user-menu-logout-b", "click": "button[title^='{{text:userMenuTitle}}'], .top-right button" },
+    { "name": "user-menu-visible-logout-b", "waitFor": "document.querySelector('.menu-item') !== null" },
+    {
+      "name": "logout-user-b",
+      "eval": "(() => { const row = [...document.querySelectorAll('.menu-item')].find((e) => (e.textContent || '').trim() === '{{text:userMenuDisconnect}}'); if (row === undefined) throw new Error('disconnect menu item not found'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "onboarding-after-logout-b",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.profile-item').length >= 2"
+    },
+    {
+      "name": "reconnect-profile-a",
+      "probe": "(async () => { const profiles = await window.etn.server.listProfiles(); const index = profiles.findIndex((p) => p.id === window.__profileAId); const rows = [...document.querySelectorAll('.profile-item')]; if (index < 0 || rows[index] === undefined) return 'no-row'; rows[index].click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "profile-a-workspace-restored",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.canvas') !== null && document.documentElement.getAttribute('data-canvas-color') === 'on' && (getComputedStyle(document.documentElement).getPropertyValue('--canvas-color-backdrop') || '').includes('#ff0000')"
+    },
+    {
+      "name": "profile-a-color-probe",
+      "probe": "window.__cb.state()",
+      "expect": {
+        "colorAttr": "on",
+        "wallpaperAttr": null,
+        "hasGrid": false,
+        "hasGradient": true,
+        "hasImage": false,
+        "origin": "border-box",
+        "fixed": false,
+        "colors": true,
+        "angle45": true,
+        "screenTint": false
+      }
+    },
+    { "name": "open-user-menu-error", "click": "button[title^='{{text:userMenuTitle}}'], .top-right button" },
+    { "name": "user-menu-visible-error", "waitFor": "document.querySelector('.menu-item') !== null" },
+    {
+      "name": "open-settings-error",
+      "eval": "(() => { const row = [...document.querySelectorAll('.menu-item')].find((e) => (e.textContent || '').trim() === '{{text:userMenuSettings}}'); if (row === undefined) throw new Error('settings menu item not found'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "settings-dialog-error",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .settings-nav-item') !== null"
+    },
+    {
+      "name": "open-appearance-section-error",
+      "eval": "(() => { const nav = [...document.querySelectorAll('.settings-nav-item')].find((e) => (e.textContent || '').trim() === '{{text:sectionAppearance}}'); if (nav === undefined) throw new Error('appearance section not found'); nav.click(); return true; })()"
+    },
+    {
+      "name": "canvas-controls-ready-error",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.settings-canvas-color .ui-slider') !== null"
+    },
+    {
+      "name": "disconnect-server-for-error",
+      "probe": "(async () => { const p = (await window.etn.server.listProfiles()).find((x) => x.isActive); if (p === undefined) return 'no-profile'; await window.etn.server.disconnect(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "change-bottom-without-server",
+      "probe": "(() => { const hexes = [...document.querySelectorAll('.settings-canvas-color .ui-color-hex')]; hexes[2].value = '#222222'; hexes[2].dispatchEvent(new Event('change', { bubbles: true })); return hexes[2].value; })()",
+      "expect": "#222222"
+    },
+    {
+      "name": "footer-error-shown",
+      "timeout": 15000,
+      "waitFor": "((document.querySelector('.settings-error')?.textContent || '').trim().length > 0)"
+    },
+    {
+      "name": "error-keeps-values",
+      "probe": "(() => { const hexes = [...document.querySelectorAll('.settings-canvas-color .ui-color-hex')]; const slider = document.querySelector('.settings-canvas-color .ui-slider'); const preview = document.querySelector('.settings-canvas-color-preview'); const background = preview.style.background || getComputedStyle(preview).backgroundImage; return { errorText: (document.querySelector('.settings-error')?.textContent || '').trim().length > 0, values: hexes.map((h) => h.value), angle: slider.getAttribute('aria-valuetext'), previewUpdated: background.includes('linear-gradient') && (background.includes('34, 34, 34') || background.includes('#222222')), stillColorAttr: document.documentElement.getAttribute('data-canvas-color') }; })()",
+      "expect": {
+        "errorText": true,
+        "values": ["#ff0000", "#00ff00", "#222222"],
+        "angle": "45°",
+        "previewUpdated": true,
+        "stillColorAttr": "on"
+      }
+    },
+    {
+      "name": "apply-close-after-error-click",
+      "probe": "(() => { const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:applyClose}}'); if (btn === undefined) throw new Error('apply-close button not found'); if (btn.disabled) return 'disabled'; btn.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "apply-close-after-error-keeps-dialog-and-error",
+      "timeout": 10000,
+      "waitFor": "(() => { const dialog = document.querySelector('.dialog-backdrop'); const err = (document.querySelector('.settings-error')?.textContent || '').trim(); const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:applyClose}}'); return dialog !== null && err.length > 0 && btn !== undefined && !btn.disabled; })()"
+    },
+    {
+      "name": "apply-close-after-error-probe",
+      "probe": "(() => { const err = (document.querySelector('.settings-error')?.textContent || '').trim(); const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:applyClose}}'); const hexes = [...document.querySelectorAll('.settings-canvas-color .ui-color-hex')]; return { dialogOpen: document.querySelector('.dialog-backdrop') !== null, errorShown: err.length > 0, applyCloseEnabled: btn !== undefined && !btn.disabled, values: hexes.map((h) => h.value) }; })()",
+      "expect": {
+        "dialogOpen": true,
+        "errorShown": true,
+        "applyCloseEnabled": true,
+        "values": ["#ff0000", "#00ff00", "#222222"]
+      }
+    },
+    {
+      "name": "api-pref-unchanged-after-error",
+      "api": {
+        "name": "api-pref-unchanged-after-error",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/preferences",
+        "expression": "data.find((p) => p.key === 'canvas_background')?.value ?? null"
+      },
+      "expect": {
+        "variant": "color",
+        "top": "#ff0000",
+        "middle": "#00ff00",
+        "bottom": "#0000ff",
+        "angle": 45
+      }
+    },
+    {
+      "name": "cancel-after-error-click",
+      "probe": "(() => { const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:cancel}}'); if (btn === undefined) throw new Error('cancel button not found'); if (btn.disabled) return 'disabled'; btn.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cancel-after-error-shows-footer-error",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') !== null && ((document.querySelector('.settings-error')?.textContent || '').trim().length > 0)"
+    },
+    {
+      "name": "cancel-after-error-probe",
+      "probe": "(() => ({ dialogOpen: document.querySelector('.dialog-backdrop') !== null, errorShown: (document.querySelector('.settings-error')?.textContent || '').trim().length > 0, colorAttr: document.documentElement.getAttribute('data-canvas-color') }))()",
+      "expect": { "dialogOpen": true, "errorShown": true, "colorAttr": "on" }
+    },
+    {
+      "name": "reconnect-server-after-error",
+      "probe": "(async () => { const profiles = await window.etn.server.listProfiles(); const p = profiles.find((x) => x.isActive) ?? profiles[0]; if (p === undefined) return 'no-profile'; await window.etn.server.connect(p.id); await window.etn.networks.open('{{networkId}}'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "connection-restored-after-error",
+      "timeout": 30000,
+      "waitFor": "window.etn.server.getStatus().then((s) => s === 'connected')"
+    },
+    {
+      "name": "cancel-after-reconnect-click",
+      "probe": "(() => { const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:cancel}}'); if (btn === undefined) throw new Error('cancel button not found'); if (btn.disabled) return 'disabled'; btn.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cancel-after-reconnect-closes",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "cancel-after-reconnect-probe",
+      "probe": "window.__cb.state()",
+      "expect": {
+        "colorAttr": "on",
+        "wallpaperAttr": null,
+        "hasGrid": false,
+        "hasGradient": true,
+        "hasImage": false,
+        "origin": "border-box",
+        "fixed": false,
+        "colors": true,
+        "angle45": true,
+        "screenTint": false
+      }
+    },
+    { "name": "open-user-menu-theme-error", "click": "button[title^='{{text:userMenuTitle}}'], .top-right button" },
+    { "name": "user-menu-visible-theme-error", "waitFor": "document.querySelector('.menu-item') !== null" },
+    {
+      "name": "open-settings-theme-error",
+      "eval": "(() => { const row = [...document.querySelectorAll('.menu-item')].find((e) => (e.textContent || '').trim() === '{{text:userMenuSettings}}'); if (row === undefined) throw new Error('settings menu item not found'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "settings-dialog-theme-error",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .settings-nav-item') !== null"
+    },
+    {
+      "name": "open-appearance-section-theme-error",
+      "eval": "(() => { const nav = [...document.querySelectorAll('.settings-nav-item')].find((e) => (e.textContent || '').trim() === '{{text:sectionAppearance}}'); if (nav === undefined) throw new Error('appearance section not found'); nav.click(); return true; })()"
+    },
+    {
+      "name": "theme-select-ready",
+      "timeout": 10000,
+      "waitFor": "Array.from(document.querySelectorAll('.settings-section select')).some((s) => Array.from(s.options).some((o) => o.value === 'blue-topaz'))"
+    },
+    {
+      "name": "disconnect-server-for-theme",
+      "probe": "(async () => { const p = (await window.etn.server.listProfiles()).find((x) => x.isActive); if (p === undefined) return 'no-profile'; await window.etn.server.disconnect(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "pick-blue-topaz-without-server",
+      "probe": "(() => { const s = Array.from(document.querySelectorAll('.settings-section select')).find((x) => Array.from(x.options).some((o) => o.value === 'blue-topaz')); if (!s) throw new Error('theme select not found'); s.value = 'blue-topaz'; s.dispatchEvent(new Event('change', { bubbles: true })); return s.value; })()",
+      "expect": "blue-topaz"
+    },
+    {
+      "name": "theme-applied-locally",
+      "timeout": 10000,
+      "waitFor": "document.documentElement.dataset.theme === 'blue-topaz'"
+    },
+    {
+      "name": "theme-sync-deferred-footer",
+      "timeout": 10000,
+      "waitFor": "(() => { const el = document.querySelector('.settings-error'); return el !== null && (el.textContent || '').includes('{{text:syncDeferred}}'); })()"
+    },
+    {
+      "name": "apply-close-theme-failed-click",
+      "probe": "(() => { const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:applyClose}}'); if (btn === undefined) throw new Error('apply-close button not found'); if (btn.disabled) return 'disabled'; btn.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "apply-close-theme-failed-keeps-dialog",
+      "timeout": 10000,
+      "waitFor": "(() => { const dialog = document.querySelector('.dialog-backdrop'); const err = (document.querySelector('.settings-error')?.textContent || '').trim(); return dialog !== null && err.length > 0 && document.documentElement.dataset.theme === 'blue-topaz'; })()"
+    },
+    {
+      "name": "apply-close-theme-failed-probe",
+      "probe": "(() => { const err = (document.querySelector('.settings-error')?.textContent || '').trim(); const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:applyClose}}'); return { dialogOpen: document.querySelector('.dialog-backdrop') !== null, errorShown: err.includes('{{text:syncDeferred}}'), theme: document.documentElement.dataset.theme, applyCloseEnabled: btn !== undefined && !btn.disabled }; })()",
+      "expect": { "dialogOpen": true, "errorShown": true, "theme": "blue-topaz", "applyCloseEnabled": true }
+    },
+    {
+      "name": "api-theme-unchanged-while-offline",
+      "api": {
+        "name": "api-theme-unchanged-while-offline",
+        "method": "GET",
+        "path": "/users/me/settings",
+        "expression": "data.ui_theme ?? null"
+      },
+      "expect": null
+    },
+    {
+      "name": "reconnect-after-theme-error",
+      "probe": "(async () => { const profiles = await window.etn.server.listProfiles(); const p = profiles.find((x) => x.isActive) ?? profiles[0]; if (p === undefined) return 'no-profile'; await window.etn.server.connect(p.id); await window.etn.networks.open('{{networkId}}'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "connected-after-theme-error",
+      "timeout": 30000,
+      "waitFor": "window.etn.server.getStatus().then((s) => s === 'connected')"
+    },
+    {
+      "name": "cancel-theme-error-click",
+      "probe": "(() => { const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:cancel}}'); if (btn === undefined) throw new Error('cancel button not found'); if (btn.disabled) return 'disabled'; btn.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cancel-theme-error-closes",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    { "name": "open-user-menu-lang", "click": "button[title^='{{text:userMenuTitle}}'], .top-right button" },
+    { "name": "user-menu-visible-lang", "waitFor": "document.querySelector('.menu-item') !== null" },
+    {
+      "name": "open-settings-lang",
+      "eval": "(() => { const row = [...document.querySelectorAll('.menu-item')].find((e) => (e.textContent || '').trim() === '{{text:userMenuSettings}}'); if (row === undefined) throw new Error('settings menu item not found'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "settings-dialog-lang",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .settings-nav-item') !== null"
+    },
+    {
+      "name": "open-client-section-lang",
+      "eval": "(() => { const nav = [...document.querySelectorAll('.settings-nav-item')].find((e) => (e.textContent || '').trim() === '{{text:sectionClient}}'); if (nav === undefined) throw new Error('client section not found'); nav.click(); return true; })()"
+    },
+    {
+      "name": "app-language-radio-ready",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('input[name=settings-app-lang][value=en]') !== null"
+    },
+    {
+      "name": "pick-app-language-en",
+      "probe": "(() => { const radio = document.querySelector('input[name=settings-app-lang][value=en]'); if (radio === null) throw new Error('app language en radio not found'); radio.checked = true; radio.dispatchEvent(new Event('change', { bubbles: true })); return radio.checked; })()",
+      "expect": true
+    },
+    {
+      "name": "app-language-apply-close-ready",
+      "timeout": 10000,
+      "waitFor": "(() => { const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:applyClose}}'); return btn !== undefined && !btn.disabled; })()"
+    },
+    {
+      "name": "disconnect-for-app-language",
+      "probe": "(async () => { const p = (await window.etn.server.listProfiles()).find((x) => x.isActive); if (p === undefined) return 'no-profile'; await window.etn.server.disconnect(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "app-language-apply-close-offline-click",
+      "probe": "(() => { const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:applyClose}}'); if (btn === undefined) throw new Error('apply-close button not found'); if (btn.disabled) return 'disabled'; btn.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "app-language-failed-local-en",
+      "timeout": 15000,
+      "waitFor": "document.documentElement.lang === 'en' && document.querySelector('.dialog-backdrop') !== null"
+    },
+    {
+      "name": "app-language-failed-footer-error",
+      "timeout": 10000,
+      "waitFor": "(() => { const el = document.querySelector('.settings-error'); return el !== null && (el.textContent || '').includes('{{text:languageSyncDeferred}}'); })()"
+    },
+    {
+      "name": "app-language-failed-probe",
+      "probe": "(() => { const err = (document.querySelector('.settings-error')?.textContent || '').trim(); const fs = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')]; const find = (label) => fs.find((b) => (b.textContent || '').trim() === label); const apply = find('{{text:apply}}'); const applyClose = find('{{text:applyClose}}'); return { dialogOpen: document.querySelector('.dialog-backdrop') !== null, errorShown: err.includes('{{text:languageSyncDeferred}}'), applyEnabled: apply !== undefined && !apply.disabled, applyCloseEnabled: applyClose !== undefined && !applyClose.disabled, uiLang: document.documentElement.lang }; })()",
+      "expect": { "dialogOpen": true, "errorShown": true, "applyEnabled": true, "applyCloseEnabled": true, "uiLang": "en" }
+    },
+    {
+      "name": "api-app-language-unchanged-after-failure",
+      "api": {
+        "name": "api-app-language-unchanged-after-failure",
+        "method": "GET",
+        "path": "/users/me/language-settings",
+        "expression": "data.language ?? null"
+      },
+      "expect": null
+    },
+    {
+      "name": "app-language-apply-close-offline-again-click",
+      "probe": "(() => { const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:applyClose}}'); if (btn === undefined) throw new Error('apply-close button not found'); if (btn.disabled) return 'disabled'; btn.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "app-language-apply-close-offline-keeps-dialog",
+      "timeout": 10000,
+      "waitFor": "(() => { const dialog = document.querySelector('.dialog-backdrop'); const err = (document.querySelector('.settings-error')?.textContent || '').trim(); const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:applyClose}}'); return dialog !== null && err.includes('{{text:languageSyncDeferred}}') && btn !== undefined && !btn.disabled; })()"
+    },
+    {
+      "name": "reconnect-for-app-language",
+      "probe": "(async () => { const p = (await window.etn.server.listProfiles()).find((x) => x.isActive); if (p === undefined) return 'no-profile'; await window.etn.server.connect(p.id); await window.etn.networks.open('{{networkId}}'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "connected-for-app-language",
+      "timeout": 30000,
+      "waitFor": "window.etn.server.getStatus().then((s) => s === 'connected')"
+    },
+    {
+      "name": "app-language-restored-ru-after-reconnect",
+      "timeout": 30000,
+      "waitFor": "document.documentElement.lang === 'ru' && document.querySelector('.dialog-backdrop') !== null"
+    },
+    {
+      "name": "app-language-retry-apply-close-click",
+      "probe": "(() => { const btn = [...document.querySelectorAll('.settings-footer-buttons .ui-btn')].find((e) => (e.textContent || '').trim() === '{{text:applyClose}}'); if (btn === undefined) throw new Error('apply-close button not found'); if (btn.disabled) return 'disabled'; btn.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "app-language-retry-apply-close-closes",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null && document.documentElement.lang === 'en'"
+    },
+    {
+      "name": "api-app-language-saved-after-retry",
+      "api": {
+        "name": "api-app-language-saved-after-retry",
+        "method": "GET",
+        "path": "/users/me/language-settings",
+        "expression": "data.language ?? null"
+      },
+      "expect": "en"
+    }
+  ]
+}

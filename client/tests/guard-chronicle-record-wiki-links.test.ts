@@ -21,6 +21,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it } from 'node:test';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER = resolve(import.meta.dirname, '..', 'src', 'renderer');
 
@@ -66,3 +67,19 @@ describe('сторож: резолв ID-ссылок в просмотре за�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '25bcfeedda4c9f2e';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'fillRecordCard резолвит ID-формы wiki-ссылок в просмотре записи', hash: 'bf24c39f647771d8' },
+  { name: 'chronicle.ts импортирует резолвер wiki-ссылок', hash: '380b371bc3551081' },
+  { name: 'record-body остаётся чистым: сеть и декорации — забота вызывающего', hash: '01cbb44a705e314e' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-chronicle-record-wiki-links.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

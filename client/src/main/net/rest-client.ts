@@ -698,7 +698,7 @@ export class RestClient {
       if (mutating && linkDown) {
         throw connectionLostError(
           networkId,
-          'Нет соединения с сервером. Действие не выполнено — повторите после восстановления.',
+          'Нет соединения с сервером. Действие не выполнено — повторите после восстановления.', // i18n: technical — диагностика EtnError, пользовательский текст по details.kind connection-lost
         );
       }
       // Compose headers per attempt: the API-key is resolved lazily so a key
@@ -723,7 +723,7 @@ export class RestClient {
       const controller = new AbortController();
       if (networkId !== null) this.trackController(networkId, controller);
       const timeout = setTimeout(
-        () => controller.abort(new Error('ETN response timeout')),
+        () => controller.abort(new Error('ETN response timeout')), // i18n: technical — причина отмены fetch во внутреннем AbortController (тайм-аут)
         // Долгий по контракту вызов (apply обновления сервера) задаёт свой
         // тайм-аут; остальные живут общим 30 с.
         ro.timeoutMs ?? this.responseTimeoutMs,
@@ -777,7 +777,7 @@ export class RestClient {
           });
           throw connectionLostError(
             networkId,
-            'Нет соединения с сервером. Действие не выполнено — повторите после восстановления.',
+            'Нет соединения с сервером. Действие не выполнено — повторите после восстановления.', // i18n: technical — диагностика EtnError, пользовательский текст по details.kind connection-lost
           );
         }
         // Network-level failure (DNS, connection refused, timeout abort, etc.).
@@ -789,7 +789,7 @@ export class RestClient {
           await this.backoff(method, path, attempt, classifyRetryReason(lastError));
           continue;
         }
-        const message = `Сетевая ошибка: ${lastError.message}`;
+        const message = `Сетевая ошибка: ${lastError.message}`; // i18n: technical — диагностика EtnError, пользовательский текст по details.kind reason
         const reason = classifyConnectFailure(lastError);
         getClientLog()?.error('rest', 'request failed', {
           method,
@@ -842,7 +842,7 @@ export class RestClient {
         !maintenanceRejection &&
         attempt < MAX_ATTEMPTS
       ) {
-        lastError = new Error(`HTTP ${res.status}`);
+        lastError = new Error(`HTTP ${res.status}`); // i18n: technical — диагностика повторной попытки запроса (журнал/последняя ошибка)
         await this.backoff(method, path, attempt, `http_${res.status}`);
         continue;
       }
@@ -868,8 +868,8 @@ export class RestClient {
 
     // Loop exited without returning — exhausted retries.
     const message = lastError
-      ? `Превышен лимит повторов: ${lastError.message}`
-      : 'Неизвестная ошибка запроса';
+      ? `Превышен лимит повторов: ${lastError.message}` // i18n: technical — диагностика EtnError, пользовательский текст по details.kind/reason
+      : 'Неизвестная ошибка запроса'; // i18n: technical — диагностика EtnError, пользовательский текст по details.kind/reason
     getClientLog()?.error('rest', 'request failed', {
       method,
       path,
@@ -1474,6 +1474,15 @@ export class RestClient {
     );
   }
 
+  /** `DELETE /networks/{id}/preferences/{key}` — удалить ключ предпочтения (идемпотентно). */
+  public async deletePreference(id: string, key: string, opts?: RequestOptions): Promise<void> {
+    await this.request(
+      'DELETE',
+      `/networks/${encodeURIComponent(id)}/preferences/${encodeURIComponent(key)}`,
+      { requestOptions: opts },
+    );
+  }
+
   /**
    * `GET /networks/{id}/statistics` — сводка по мыслесети (задача c69b078d,
    * 0.9.1): числа суммируются по всем слоям сети.
@@ -1863,18 +1872,6 @@ export class RestClient {
     );
   }
 
-  /** `POST /networks/{nid}/link-types`. */
-  public async createLinkType(
-    networkId: string,
-    input: import('@etn/shared').LinkTypeInput,
-    opts?: RequestOptions,
-  ): Promise<import('@etn/shared').LinkType> {
-    return this.request('POST', `/networks/${encodeURIComponent(networkId)}/link-types`, {
-      body: input,
-      requestOptions: opts,
-    });
-  }
-
   /** `PATCH /networks/{nid}/link-types/{id}` — `If-Match` required. */
   public async updateLinkType(
     networkId: string,
@@ -1887,20 +1884,6 @@ export class RestClient {
       'PATCH',
       `/networks/${encodeURIComponent(networkId)}/link-types/${encodeURIComponent(id)}`,
       { body: input, requestOptions: { ...opts, expectedVersion } },
-    );
-  }
-
-  /** `DELETE /networks/{nid}/link-types/{id}` — `If-Match` required, `?force=1`. */
-  public async deleteLinkType(
-    networkId: string,
-    id: string,
-    expectedVersion: number,
-    opts?: { force?: boolean } & RequestOptions,
-  ): Promise<void> {
-    await this.request(
-      'DELETE',
-      `/networks/${encodeURIComponent(networkId)}/link-types/${encodeURIComponent(id)}`,
-      { query: opts?.force ? { force: '1' } : undefined, requestOptions: opts },
     );
   }
 
@@ -2929,19 +2912,6 @@ export class RestClient {
         body: input,
         requestOptions: opts,
       },
-    );
-  }
-
-  /** `DELETE /networks/{nid}/attachments/{id}`. */
-  public async deleteAttachment(
-    networkId: string,
-    id: string,
-    opts?: RequestOptions,
-  ): Promise<void> {
-    await this.request(
-      'DELETE',
-      `/networks/${encodeURIComponent(networkId)}/attachments/${encodeURIComponent(id)}`,
-      { requestOptions: opts },
     );
   }
 
@@ -4006,7 +3976,12 @@ export class RestClient {
     });
   }
 
-  /** `POST /networks/{nid}/import/commit` — apply a `.etnx` archive (phase P). */
+  /**
+   * `POST /networks/{nid}/import/commit` — apply a `.etnx` archive (phase P).
+   * Возвращает итог импорта вместе с эхом слоя `meta.layer` (контракт D:
+   * onSend-хук сервера добавляет его в мутирующие ответы `/api/v1/networks…`;
+   * задача 423a4288 — диалог прогресса показывает фактический целевой слой).
+   */
   public async importEtnx(
     networkId: string,
     parentThoughtId: string,
@@ -4017,16 +3992,21 @@ export class RestClient {
       include_chronology?: boolean;
     },
     opts?: RequestOptions,
-  ): Promise<import('@etn/shared').ImportSummary> {
+  ): Promise<import('@etn/shared').ImportCommitResult> {
     const body: Record<string, unknown> = {
       archive_b64: archiveB64,
       parent_thought_id: parentThoughtId,
     };
     if (slices !== undefined) body['etnx'] = slices;
-    return this.request('POST', `/networks/${encodeURIComponent(networkId)}/import/commit`, {
-      body,
-      requestOptions: opts,
-    });
+    const { data, meta } = await this.requestEnvelope<import('@etn/shared').ImportSummary>(
+      'POST',
+      `/networks/${encodeURIComponent(networkId)}/import/commit`,
+      {
+        body,
+        requestOptions: opts,
+      },
+    );
+    return { summary: data, layer: meta?.layer ?? null };
   }
 
   /** `GET /jobs/{jobId}` — poll an export job. */
@@ -4055,7 +4035,13 @@ export class RestClient {
     const res = await this.fetchImpl(url, { method: 'GET', headers });
     if (!res.ok) {
       const text = await res.text().catch(() => '');
-      throw new Error(`download failed: HTTP ${res.status} ${text.slice(0, 200)}`);
+      const code = mapHttpStatus(res.status);
+      this.notifyVersionRejection(code, undefined);
+      throw new EtnError(
+        code,
+        `download failed: HTTP ${res.status}${text ? `: ${text.slice(0, 200)}` : ''}`,
+        { status: res.status },
+      );
     }
     const arrayBuffer = await readResponseBody(() => res.arrayBuffer());
     const contentType = res.headers.get('content-type') ?? 'application/octet-stream';
@@ -4793,7 +4779,7 @@ export class RestClient {
     const url = `${this.baseUrl}/api/v1${path.startsWith('/') ? path : `/${path}`}`;
     const controller = new AbortController();
     const timeout = setTimeout(
-      () => controller.abort(new Error('ETN response timeout')),
+      () => controller.abort(new Error('ETN response timeout')), // i18n: technical — причина отмены fetch во внутреннем AbortController (тайм-аут)
       this.responseTimeoutMs,
     );
     try {
@@ -4979,12 +4965,12 @@ export function classifyConnectFailure(err: unknown): ConnectFailureReason {
  * `other side closed`) сюда попадать не должны (ошибка 69790006).
  */
 const CONNECT_FAILURE_REASON_TEXT: Readonly<Record<ConnectFailureReason, string>> = {
-  refused: 'соединение отклонено — сервер не запущен или порт закрыт',
-  timeout: 'сервер не ответил за отведённое время',
-  dns: 'адрес не найден — проверьте имя хоста',
-  unreachable: 'сервер недоступен по сети — проверьте подключение',
-  reset: 'соединение сброшено сервером',
-  other: 'не удалось определить причину отказа',
+  refused: 'соединение отклонено — сервер не запущен или порт закрыт', // i18n: technical — диагностика EtnError, диалог берёт текст из словаря по details.reason
+  timeout: 'сервер не ответил за отведённое время', // i18n: technical — диагностика EtnError, диалог берёт текст из словаря по details.reason
+  dns: 'адрес не найден — проверьте имя хоста', // i18n: technical — диагностика EtnError, диалог берёт текст из словаря по details.reason
+  unreachable: 'сервер недоступен по сети — проверьте подключение', // i18n: technical — диагностика EtnError, диалог берёт текст из словаря по details.reason
+  reset: 'соединение сброшено сервером', // i18n: technical — диагностика EtnError, диалог берёт текст из словаря по details.reason
+  other: 'не удалось определить причину отказа', // i18n: technical — диагностика EtnError, диалог берёт текст из словаря по details.reason
 };
 
 /**
@@ -5006,7 +4992,7 @@ const CONNECT_FAILURE_REASON_TEXT: Readonly<Record<ConnectFailureReason, string>
  */
 function transportFailure(err: unknown): EtnError {
   const reason = classifyConnectFailure(err);
-  return new EtnError('INTERNAL', `Сетевая ошибка: ${CONNECT_FAILURE_REASON_TEXT[reason]}`, {
+  return new EtnError('INTERNAL', `Сетевая ошибка: ${CONNECT_FAILURE_REASON_TEXT[reason]}`, { // i18n: technical — диагностика EtnError, пользовательский текст по details.reason
     kind: 'connect-failed',
     reason,
   } satisfies ConnectFailureDetails);

@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -81,3 +82,18 @@ describe('guard: сохранение заголовка держит in-flight 
     assert.match(body, /finally \{/, 'release в finally — снимается и при исключении');
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '0ff523ace40d5fb4';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'commitTitle идёт через withDraftFieldWrite и ждёт очистку черновиков', hash: '5159bb2f6eb98f8d' },
+  { name: 'хелпер withDraftFieldWrite снимает ключ только после run (включая очистку)', hash: '14545904b6d684be' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-draft-title-write.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

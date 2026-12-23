@@ -10,6 +10,30 @@
  * поиска карты сразу справа от кнопки фильтра типов связей и отсутствует в
  * статус-баре и его правой event-area. Прежний контракт
  * `statusbar.append(zoomLabel, …)` отменён — проверка переведена на новый.
+ * Якорь самопроверки: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations` держат
+ * полный текст каждого `it(...)`, `SELF_SOURCE_SKELETON_HASH` + `selfSourceSkeletonViolations` —
+ * весь код, фикстуры и чтения источников вне `it`; подмена чтения/источника, no-op
+ * помощника, снятие `it`/ассерта — красный (скелет помнит и число `it`); пара
+ * взаимных якорных `it` ловит снятие каждого из них, identity `SELF_FILE` (где есть) и
+ * `fs.statSync`-сверка — подмену собственного файла копией-фикстурой.
+ * Границы самопроверки (точный список; пересчёт — `npm run guard:anchors -- <пакет>`,
+ * проверка без записи — `npm run guard:anchors:check -- <пакет>`; свежесть якорей
+ * стережёт `guard-anchors-fresh.test.ts`):
+ *  1. Снятие якорного блока целиком (`self-source-anchors:start`…`end`) или обоих
+ *     якорных `it` при целых константах ловится проверкой свежести якорей
+ *     (`npm run guard:anchors:check -- <путь>`; для `guard-*.test.ts` — также
+ *     `guard-anchors-fresh.test.ts` и `npm run guard:anchors:check -- <пакет>`),
+ *     а в сторожах с позитивами-мета «якорь: … удерживается» — ещё и самим
+ *     сторожем (красный логический `it`).
+ *  2. Правка теста с полным пересчётом обоих хешей штатным генератором (включая
+ *     подмену источника/чтения с пересчётом) — открытая граница, вынесена заказчику
+ *     (решение по стандарту `f36a5207`).
+ *  3. `fs.statSync`-сверка сравнивает длину, а не содержимое: подмена чтения
+ *     собственного файла копией-фикстурой той же длины ею не ловится.
+ *  4. Только `guard-attachment-path-boundary`: правило проверяет присутствие вызова
+ *     `resolveStoredAttachmentPathInside` в теле функции, а не в каждой ветке —
+ *     снятие одного из двух вызовов в `resolveBoundedEtnxTargetPath`
+ *     (`export-service.ts`) остаётся зелёным.
  */
 
 import assert from 'node:assert/strict';
@@ -17,7 +41,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { listSourceFiles } from './guard-helpers.js';
+import { listSourceFiles, selfSourceAnchorHash, selfSourceAnchorsViolations, selfSourceSkeletonHash, selfSourceSkeletonViolations } from './guard-helpers.js';
 import { RENDERER_ROOT } from './renderer-css.js';
 import { statusGlyph } from '../src/renderer/screens/workspace.js';
 import type { RtStatus } from '../src/renderer/state.js';
@@ -47,7 +71,7 @@ const ALL_STATUSES: RtStatus[] = [
  */
 function zoomPlacementViolations(source: string): string[] {
   const out: string[] = [];
-  if (!/const zoomLabel = span\('', 'search-row-zoom'\);/.test(source)) {
+  if (!/const zoomLabel = zoomIndicator\(store\.state\.canvasZoom, 'search-row-zoom'\);/.test(source)) {
     out.push('индикатор масштаба не создан в строке поиска (класс search-row-zoom)');
   }
   const rows = [...source.matchAll(/searchRow\.append\(([^;]*)\);/g)];
@@ -207,7 +231,7 @@ describe('guard: статусы realtime-соединения', () => {
     // Самопроверка сторожа (стандарт мутаций): каждый возврат к прежнему
     // размещению обязан краснеть, чтобы кейс не был «вакуумно зелёным».
     const clean = [
-      "const zoomLabel = span('', 'search-row-zoom');",
+      "const zoomLabel = zoomIndicator(store.state.canvasZoom, 'search-row-zoom');",
       'const searchRow = div(\'search-row\');',
       'searchRow.append(searchInput, bindSearchRowLinkFilter(), zoomLabel);',
     ].join('\n');
@@ -221,7 +245,7 @@ describe('guard: статусы realtime-соединения', () => {
       {
         name: 'индикатор переставлен перед кнопкой фильтра',
         source: [
-          "const zoomLabel = span('', 'search-row-zoom');",
+          "const zoomLabel = zoomIndicator(store.state.canvasZoom, 'search-row-zoom');",
           "const searchRow = div('search-row');",
           'searchRow.append(searchInput, zoomLabel, bindSearchRowLinkFilter());',
         ].join('\n'),
@@ -233,7 +257,7 @@ describe('guard: статусы realtime-соединения', () => {
       {
         name: 'индикатор выпал из строки поиска',
         source: [
-          "const zoomLabel = span('', 'search-row-zoom');",
+          "const zoomLabel = zoomIndicator(store.state.canvasZoom, 'search-row-zoom');",
           "const searchRow = div('search-row');",
           'searchRow.append(searchInput, bindSearchRowLinkFilter());',
         ].join('\n'),
@@ -262,7 +286,7 @@ describe('guard: статусы realtime-соединения', () => {
       {
         name: 'вызова searchRow.append нет вовсе',
         source: [
-          "const zoomLabel = span('', 'search-row-zoom');",
+          "const zoomLabel = zoomIndicator(store.state.canvasZoom, 'search-row-zoom');",
           "const searchRow = div('search-row');",
         ].join('\n'),
         violations: ['нет вызова searchRow.append(...)'],
@@ -270,7 +294,7 @@ describe('guard: статусы realtime-соединения', () => {
       {
         name: 'первым в строке поиска идёт не поле поиска',
         source: [
-          "const zoomLabel = span('', 'search-row-zoom');",
+          "const zoomLabel = zoomIndicator(store.state.canvasZoom, 'search-row-zoom');",
           "const searchRow = div('search-row');",
           'searchRow.append(searchField, bindSearchRowLinkFilter(), zoomLabel);',
         ].join('\n'),
@@ -279,7 +303,7 @@ describe('guard: статусы realtime-соединения', () => {
       {
         name: 'второй аргумент — не кнопка фильтра типов связей',
         source: [
-          "const zoomLabel = span('', 'search-row-zoom');",
+          "const zoomLabel = zoomIndicator(store.state.canvasZoom, 'search-row-zoom');",
           "const searchRow = div('search-row');",
           'searchRow.append(searchInput, someButton, zoomLabel);',
         ].join('\n'),
@@ -320,3 +344,76 @@ describe('guard: статусы realtime-соединения', () => {
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` этого
+ * файла удержан по хешу, а весь остальной код, фикстуры и чтения источников —
+ * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
+ * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
+ * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
+ * чтения; границы самопроверки — точный список 1–4 в шапке файла, пересчёт —
+ * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
+ * `guard-anchors-fresh.test.ts`.
+ */
+const SELF_SOURCE_SKELETON_HASH = '8fcd18d5311e430d';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'каждому RtStatus соответствует цвет, непустая подпись и тултип', hash: '1f6e163c97e7bee3' },
+  { name: 'подписи и тултипы совпадают с таблицей заказчика', hash: 'b4fa01dc244e4876' },
+  { name: 'индикатор живёт в правой event-area, бейджа «Только чтение» нет', hash: '6467d9875557591c' },
+  { name: 'индикатор масштаба — в строке поиска после воронки, не в статус-баре (b56fe330)', hash: 'bb20743afda8576b' },
+  { name: 'эффективный статус читается только через getRtStatus', hash: 'eb27194119a35326' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: '20a7fb8741d0850c' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
+];
+
+describe('якорь самопроверки: тексты it не сокращены', () => {
+  it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+      1,
+      'фикстура скелета: несовпавший якорь — красный',
+    );
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+      0,
+      'фикстура скелета: совпавший якорь — чисто',
+    );
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+    const probe = 'it("x", () => { assert.ok(true); })';
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }]).length,
+      0,
+      'фикстура якоря: совпадающий текст — чисто',
+    );
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+      1,
+      'фикстура якоря: изменённый текст — красный',
+    );
+  });
+
+  it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+  });
+});
+/* self-source-anchors:end */

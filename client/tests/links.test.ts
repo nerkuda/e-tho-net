@@ -376,11 +376,11 @@ describe('initLinksOverlay: вьюпорт и структура слоёв (DOM
       const layers = host.children.filter((c) => c.tagName === 'svg');
       assert.equal(layers.length, 4);
       for (const layer of layers) {
-        assert.equal(layer.parent, host, 'слой висит прямо на холсте');
-        assert.equal(layer.closest('.zone'), null, 'слой не внутри зоны');
+        assert.ok(layer.parent === host, 'слой висит прямо на холсте');
+        assert.ok(layer.closest('.zone') === null, 'слой не внутри зоны');
       }
       // Визуальный слой — до зоны, hit/top/drag — после: облачка выше линий.
-      assert.equal(host.children[0], layers.find((l) => l.classList.contains('links-overlay')));
+      assert.ok(host.children[0] === layers.find((l) => l.classList.contains('links-overlay')));
     });
   });
 });

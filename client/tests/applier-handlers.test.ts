@@ -143,6 +143,64 @@ describe('Realtime applier (G8)', () => {
     assert.equal(state.getThought('t1')?.version, 6);
   });
 
+  it('thought.updated несёт updated_at/updated_at_ms/updated_by в кэш (046cd76a)', () => {
+    const state = new RealtimeState();
+    state.setThought(thought('t1', 'Old', 5));
+    applyRealtimeEvent(
+      state,
+      makeHooks(),
+      envelope('thought.updated', {
+        id: 't1',
+        changes: { title: 'New' },
+        version: 6,
+        updated_at: '2026-12-20T06:00:00.000Z',
+        updated_at_ms: 1797746400000,
+        updated_by: 'u2',
+      }),
+    );
+    const cached = state.getThought('t1');
+    assert.equal(cached?.title, 'New');
+    assert.equal(cached?.updated_at, '2026-12-20T06:00:00.000Z', 'updated_at в кэш main');
+    assert.equal(cached?.updated_at_ms, 1797746400000, 'updated_at_ms в кэш main');
+    assert.equal(cached?.updated_by, 'u2', 'updated_by в кэш main');
+  });
+
+  it('link.updated несёт updated_at/updated_at_ms/updated_by в кэш (046cd76a)', () => {
+    const state = new RealtimeState();
+    state.setLink(link('l1', 'a', 'b'));
+    applyRealtimeEvent(
+      state,
+      makeHooks(),
+      envelope('link.updated', {
+        id: 'l1',
+        changes: { active: false },
+        version: 2,
+        updated_at: '2026-12-20T06:00:01.000Z',
+        updated_at_ms: 1797746401000,
+        updated_by: 'u2',
+      }),
+    );
+    const cached = state.getLink('l1');
+    assert.equal(cached?.active, false);
+    assert.equal(cached?.updated_at, '2026-12-20T06:00:01.000Z', 'updated_at связи в кэш main');
+    assert.equal(cached?.updated_at_ms, 1797746401000, 'updated_at_ms связи в кэш main');
+    assert.equal(cached?.updated_by, 'u2', 'updated_by связи в кэш main');
+  });
+
+  it('thought.updated без полей авторства сохраняет прежние значения в кэше (старый сервер)', () => {
+    const state = new RealtimeState();
+    state.setThought(thought('t1', 'Old', 5));
+    applyRealtimeEvent(
+      state,
+      makeHooks(),
+      envelope('thought.updated', { id: 't1', changes: { title: 'Legacy' }, version: 6 }),
+    );
+    const cached = state.getThought('t1');
+    assert.equal(cached?.title, 'Legacy');
+    assert.equal(cached?.updated_at, '2026-08-13T00:00:00.000Z');
+    assert.equal(cached?.updated_by, 'u1');
+  });
+
   it('reports focus-lost when the deleted thought was focused', () => {
     const state = new RealtimeState();
     state.setThought(thought('t1', 'Focused'));

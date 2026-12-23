@@ -313,7 +313,7 @@ describe('каретка в панели отборов при поздней п
     root.replaceChildren(make('div') as any);
     restore();
 
-    assert.equal(activeElement(), root as unknown as HTMLElement, 'каретка встала в панель');
+    assert.ok(activeElement() === root as unknown as HTMLElement, 'каретка встала в панель');
     assert.equal(root.tabIndex, -1, 'панель фокусируема программно');
   });
 
@@ -340,9 +340,8 @@ describe('каретка в панели отборов при поздней п
     const control = host.findAll((node) => node.tagName.toLowerCase() === 'button')[0];
     assert.ok(control, 'в панели «Дневника» есть кнопка для каретки');
     (control as unknown as HTMLElement).focus();
-    assert.equal(
-      activeElement(),
-      control as unknown as HTMLElement,
+    assert.ok(
+      activeElement() === control as unknown as HTMLElement,
       'каретка стоит в панели «Дневника»',
     );
 
@@ -497,33 +496,33 @@ describe('realtime-диагностика не обрывает ввод в жи
 
     // Ответ realtime-запроса без диагностики: пусто → пусто, пересборки нет.
     panelMod.setFilterServerIssues([]);
-    assert.equal(comboInputs(host)[0], input, 'поле ввода — тот же узел DOM');
-    assert.equal(activeElement(), input as unknown as HTMLElement, 'фокус остался в поле');
-    assert.equal(bodyDropdown(), dropdown, 'выпадашка не пересоздана');
+    assert.ok(comboInputs(host)[0] === input, 'поле ввода — тот же узел DOM');
+    assert.ok(activeElement() === input as unknown as HTMLElement, 'фокус остался в поле');
+    assert.ok(bodyDropdown() === dropdown, 'выпадашка не пересоздана');
     assert.equal(dropdown!.isConnected, true, 'выпадашка осталась в документе');
 
     // Диагностика появилась: правится только запись, поле и выпадашка живы.
     panelMod.setFilterServerIssues([entityIssue]);
     const row = host.findAll((node) => node.classList.contains('ft-row'))[0]!;
-    assert.equal(comboInputs(host)[0], input, 'поле не заменено при появлении диагностики');
-    assert.equal(activeElement(), input as unknown as HTMLElement, 'фокус не отобран');
-    assert.equal(bodyDropdown(), dropdown, 'выпадашка пережила появление диагностики');
+    assert.ok(comboInputs(host)[0] === input, 'поле не заменено при появлении диагностики');
+    assert.ok(activeElement() === input as unknown as HTMLElement, 'фокус не отобран');
+    assert.ok(bodyDropdown() === dropdown, 'выпадашка пережила появление диагностики');
     assert.equal(row.dataset['severity'], 'error', 'строка подсвечена');
     const line = ownIssue(row);
     assert.ok(line !== null, 'у строки появилась запись диагностики');
 
     // Тот же набор другим массивом — DOM записи не пересобирается.
     panelMod.setFilterServerIssues([{ ...entityIssue }]);
-    assert.equal(ownIssue(row), line, 'неизменная запись не пересобрана');
-    assert.equal(comboInputs(host)[0], input, 'поле — тот же узел');
-    assert.equal(activeElement(), input as unknown as HTMLElement, 'фокус в поле');
-    assert.equal(bodyDropdown(), dropdown, 'выпадашка та же');
+    assert.ok(ownIssue(row) === line, 'неизменная запись не пересобрана');
+    assert.ok(comboInputs(host)[0] === input, 'поле — тот же узел');
+    assert.ok(activeElement() === input as unknown as HTMLElement, 'фокус в поле');
+    assert.ok(bodyDropdown() === dropdown, 'выпадашка та же');
 
     // Запись изменилась — подпись обновляется, ввод не рвётся.
     panelMod.setFilterServerIssues([{ ...entityIssue, message: 'Другая причина отказа.' }]);
-    assert.equal(comboInputs(host)[0], input, 'поле не заменено при смене текста записи');
-    assert.equal(activeElement(), input as unknown as HTMLElement, 'фокус не отобран');
-    assert.equal(bodyDropdown(), dropdown, 'выпадашка жива');
+    assert.ok(comboInputs(host)[0] === input, 'поле не заменено при смене текста записи');
+    assert.ok(activeElement() === input as unknown as HTMLElement, 'фокус не отобран');
+    assert.ok(bodyDropdown() === dropdown, 'выпадашка жива');
     assert.match(ownIssue(row)!.flatText(), /Другая причина отказа/);
 
     // Диагностика снята — серверная запись уходит, ввод продолжается. У пустого
@@ -532,9 +531,9 @@ describe('realtime-диагностика не обрывает ввод в жи
     panelMod.setFilterServerIssues([]);
     assert.equal(ownIssue(row)!.dataset['path'], 'filter.children[0]', 'серверная запись снята, вернулась конструкторская');
     assert.equal(row.dataset['severity'], 'error', 'конструкторская запись по-прежнему красит строку');
-    assert.equal(comboInputs(host)[0], input, 'поле — тот же узел DOM');
-    assert.equal(activeElement(), input as unknown as HTMLElement, 'фокус не отобран');
-    assert.equal(bodyDropdown(), dropdown, 'выпадашка осталась открытой');
+    assert.ok(comboInputs(host)[0] === input, 'поле — тот же узел DOM');
+    assert.ok(activeElement() === input as unknown as HTMLElement, 'фокус не отобран');
+    assert.ok(bodyDropdown() === dropdown, 'выпадашка осталась открытой');
   });
 
   it('8. «Дневник»: та же/пустая диагностика не пересобирает редактор', async () => {
@@ -569,19 +568,19 @@ describe('realtime-диагностика не обрывает ввод в жи
     input!.focus();
 
     chroniclePanelMod.setFilterServerIssues([]);
-    assert.equal(comboInputs(host)[0], input, 'пусто → пусто: поле — тот же узел');
-    assert.equal(activeElement(), input as unknown as HTMLElement, 'фокус в поле');
+    assert.ok(comboInputs(host)[0] === input, 'пусто → пусто: поле — тот же узел');
+    assert.ok(activeElement() === input as unknown as HTMLElement, 'фокус в поле');
 
     chroniclePanelMod.setFilterServerIssues([entityIssue]);
     const row = host.findAll((node) => node.classList.contains('ft-row'))[0]!;
-    assert.equal(comboInputs(host)[0], input, 'поле не пересобрано при появлении диагностики');
-    assert.equal(activeElement(), input as unknown as HTMLElement, 'фокус не отобран');
+    assert.ok(comboInputs(host)[0] === input, 'поле не пересобрано при появлении диагностики');
+    assert.ok(activeElement() === input as unknown as HTMLElement, 'фокус не отобран');
     assert.equal(row.dataset['severity'], 'error');
     const line = ownIssue(row);
     assert.ok(line !== null, 'запись диагностики появилась');
 
     chroniclePanelMod.setFilterServerIssues([{ ...entityIssue }]);
-    assert.equal(ownIssue(row), line, 'неизменный набор не пересобирает запись');
-    assert.equal(comboInputs(host)[0], input, 'поле — тот же узел');
+    assert.ok(ownIssue(row) === line, 'неизменный набор не пересобирает запись');
+    assert.ok(comboInputs(host)[0] === input, 'поле — тот же узел');
   });
 });

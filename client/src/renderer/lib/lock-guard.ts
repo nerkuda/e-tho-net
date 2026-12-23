@@ -22,7 +22,7 @@
  * store's `resetNetwork`).
  */
 
-import type { LockEntityType, LockRow } from '@etn/shared';
+import type { CommentOwnerType, LockEntityType, LockRow } from '@etn/shared';
 
 import { EtnError } from '@etn/shared';
 
@@ -60,7 +60,7 @@ export type AcquireOutcome =
 
 /** Token returned to the editor so it can release the held lock on close. */
 export interface LockHandle {
-  entityType: LockEntityType | string;
+  entityType: LockEntityType;
   entityId: string;
   /** Lock id; `null` when we never acquired one (blocked or failed). */
   lockId: string | null;
@@ -85,7 +85,7 @@ const heldLocks = new Set<LockHandle>();
  * the editor renders the warning state immediately.
  */
 export async function acquireOrShowBlocked(
-  entityType: LockEntityType | string,
+  entityType: LockEntityType,
   entityId: string,
 ): Promise<AcquireOutcome> {
   const existing = getLock(entityType, entityId);
@@ -151,7 +151,7 @@ export async function acquireOrShowBlocked(
  * Кэш захватов может быть ещё холодным (тогда `false` — вход разрешён, а
  * `acquireOrShowBlocked` добьёт проверку запросом и отменит правку на 409).
  */
-export function foreignLockBlocksEdit(entityType: LockEntityType | string, entityId: string): boolean {
+export function foreignLockBlocksEdit(entityType: LockEntityType, entityId: string): boolean {
   const existing = otherHolder(entityType, entityId);
   if (existing === null) return false;
   notice(blockedByLockMessage(entityType, existing), 'warning');
@@ -160,7 +160,7 @@ export function foreignLockBlocksEdit(entityType: LockEntityType | string, entit
 
 /** Цель комментария в объёме проверки блокировки (owner_type/owner_id). */
 export interface CommentLockTarget {
-  owner_type: string;
+  owner_type: CommentOwnerType;
   owner_id: string;
 }
 
@@ -186,12 +186,12 @@ export function foreignCommentLockBlocks(
  * (ошибка 4f18d9f5): заголовок мысли и прочие поверхности должны выглядеть
  * заблокированными ровно так же, как ведёт себя запись.
  */
-export function foreignLockHeld(entityType: LockEntityType | string, entityId: string): boolean {
+export function foreignLockHeld(entityType: LockEntityType, entityId: string): boolean {
   return otherHolder(entityType, entityId) !== null;
 }
 
 /** Единый текст «объект редактирует <имя> — поля заблокированы». */
-export function blockedByLockMessage(entityType: LockEntityType | string, holder: LockRow): string {
+export function blockedByLockMessage(entityType: LockEntityType, holder: LockRow): string {
   return t('lockGuard.redaktiruetFieldsZablokirovany', [entityLabel(entityType), holderName(holder)]);
 }
 
@@ -206,7 +206,7 @@ export function blockedByLockMessage(entityType: LockEntityType | string, holder
  * them.
  */
 export function lockHandleFromOutcome(
-  entityType: LockEntityType | string,
+  entityType: LockEntityType,
   entityId: string,
   outcome: AcquireOutcome,
 ): LockHandle {
@@ -389,7 +389,7 @@ export function foreignHolderName(handle: LockHandle | null | undefined): string
  * закрытии/демонтаже поверхности.
  */
 export function subscribeForeignLockState(
-  entityType: LockEntityType | string,
+  entityType: LockEntityType,
   entityId: string,
   onChange: (holder: LockRow | null) => void,
 ): () => void {
@@ -408,8 +408,12 @@ export function subscribeForeignLockState(
  */
 export { subscribeLockCache };
 
-/** Human label for the entity type, used in the warning toast. */
-function entityLabel(entityType: string): string {
+/**
+ * Human label for the entity type, used in the warning toast. Исчерпывающий
+ * `switch` с проверкой `never`: новый вид сущности в `LockEntityType` без
+ * подписи не скомпилируется.
+ */
+function entityLabel(entityType: LockEntityType): string {
   switch (entityType) {
     case 'thought':
       return t('lockGuard.etuThought');
@@ -421,8 +425,15 @@ function entityLabel(entityType: string): string {
       return t('lockGuard.etotTypeLink');
     case 'property':
       return t('lockGuard.thisProperty');
-    default:
+    case 'attachment':
+      return t('lockGuard.etoVlozhenie');
+    case 'comment':
+      return t('lockGuard.etotKommentariy');
+    default: {
+      const unreachable: never = entityType;
+      void unreachable;
       return t('lockGuard.obekt');
+    }
   }
 }
 

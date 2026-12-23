@@ -28,6 +28,7 @@ import { describe, it } from 'node:test';
 
 import { parseCssColor, wallpaperTintColor } from '../src/renderer/lib/wallpaper-image.js';
 import { THEMES_DIR, THEME_MODES, declaredTokens, readTheme, themeBlockBody } from './theme-css.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /** Значение `--bg` одной темы в одном режиме. */
 interface ThemeBackground {
@@ -129,3 +130,20 @@ describe('сторож: --bg темы пригоден как основа ти�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '14766a8041e6857f';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'все 6 тем объявляют --bg в обоих режимах', hash: '2baa7129e16917fd' },
+  { name: 'каждый --bg разбирается в sRGB и даёт rgba-тинт', hash: '86d0f352a297269b' },
+  { name: 'случай, из-за которого заведён сторож: hsla в blue-topaz (светлый режим)', hash: '503797c4d00098ab' },
+  { name: 'негативная проба: сторож замечает непригодное значение', hash: 'd0f5b4787a23e085' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-theme-bg-color.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

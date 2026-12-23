@@ -26,10 +26,14 @@ import { Writable } from 'node:stream';
 import { describe, it } from 'node:test';
 
 import type { Attachment, Comment, EtnxManifest, PropertyValue } from '@etn/shared';
-import { BASE_LAYER_ID, ETNX_VERSION, EtnError } from '@etn/shared';
+import { BASE_LAYER_ID, ETNX_VERSION } from '@etn/shared';
 import pino from 'pino';
 
-import { applyManifest, importFromEtnx, readManifestFromBuffer } from '../src/domain/import-service.js';
+import {
+  applyManifest,
+  importFromEtnx,
+  readManifestFromBuffer,
+} from '../src/domain/import-service.js';
 import { createComment } from '../src/domain/comment-service.js';
 import { createLink } from '../src/domain/link-service.js';
 import { createPublication, setPublicationOrder } from '../src/domain/publication-service.js';
@@ -222,18 +226,27 @@ async function importIntoFreshNetwork(
 }
 
 /** Повторный импорт того же архива в уже существующую сеть. */
+type ImportCommitSummary = Json & {
+  warnings: Array<{
+    code: string;
+    entity_type?: string;
+    entity_id?: string;
+    details?: Record<string, unknown>;
+  }>;
+};
+
 async function importIntoNetwork(
   ctx: RestTestContext,
   netId: string,
   homeId: string,
   archive: Buffer,
-): Promise<Json> {
+): Promise<ImportCommitSummary> {
   const commit = await call(ctx, 'POST', `/networks/${netId}/import/commit`, {
     archive_b64: archive.toString('base64'),
     parent_thought_id: homeId,
   });
   assert.equal(commit.status, 200, commit.body);
-  return dataOf(commit);
+  return dataOf(commit) as ImportCommitSummary;
 }
 
 /** Комментарии владельца через REST (мысль или связь). */
@@ -280,6 +293,37 @@ async function attachmentsOf(
   const res = await call(ctx, 'GET', `/networks/${netId}/links/${linkId}/attachments`);
   assert.equal(res.status, 200, res.body);
   return (res.json.data as Attachment[] | undefined) ?? [];
+}
+
+/** Предупреждение итога импорта по коду (и адресу, если задан). */
+function findWarning(
+  summary: Json,
+  code: string,
+  entityId?: string,
+): Record<string, unknown> | undefined {
+  const warnings = (summary.warnings as Array<Record<string, unknown>> | undefined) ?? [];
+  return warnings.find(
+    (w) => w.code === code && (entityId === undefined || w.entity_id === entityId),
+  );
+}
+
+/** Фактический id ребра между мыслями с заголовками (для remap по тройке). */
+function linkIdByTitles(
+  ndb: NetworkDb,
+  sourceTitle: string,
+  targetTitle: string,
+): string {
+  const row = ndb
+    .prepare(
+      `SELECT l.id FROM links_v l
+         JOIN thoughts_v s ON s.id = l.source_id
+         JOIN thoughts_v t ON t.id = l.target_id
+        WHERE (s.title = ? AND t.title = ?) OR (s.title = ? AND t.title = ?)
+        LIMIT 1`,
+    )
+    .get(sourceTitle, targetTitle, targetTitle, sourceTitle) as { id: string } | undefined;
+  assert.ok(row !== undefined, `ребро ${sourceTitle} → ${targetTitle} существует`);
+  return row.id;
 }
 
 /**
@@ -682,15 +726,14 @@ describe(
         assert.equal(permanent.body_md, body);
         assert.deepEqual(targetKeys(permanent), [`link:${l}`]);
 
-        // Повторный импорт: запись не плодится, тело обновляется на месте.
+        // Повторный импорт: запись не плодится, совпавший текст не переписывается
+        // (слияние 2.3 — тело дописывается только при различии).
         const summary = await importIntoNetwork(ctx, imported.netId, imported.homeId, archive);
-        assert.equal(summary.permanent_comments_updated, 1);
+        assert.equal(summary.permanent_comments_updated, 0);
         const afterRepeat = await commentsOf(ctx, imported.netId, 'links', l);
-        assert.equal(
-          afterRepeat.filter((c) => c.kind === 'permanent').length,
-          1,
-          'повторный импорт не плодит постоянник связи',
-        );
+        const repeatPermanents = afterRepeat.filter((c) => c.kind === 'permanent');
+        assert.equal(repeatPermanents.length, 1, 'повторный импорт не плодит постоянник связи');
+        assert.equal(repeatPermanents[0]?.body_md, body, 'тело постоянника не задваивается');
       } finally {
         if (netB !== null) closeNetworkDb(netB);
         await closeRestContext(ctx);
@@ -733,7 +776,7 @@ describe(
         const title = `${stamp} событие связи`;
         // Легаси-запись с целью-связью (ADR 45f3d9a4, ошибка 4fecb0c6):
         // предмет теста — пропуск такой записи при импорте.
-        seedLegacyLinkChronology(
+        const legacyId = seedLegacyLinkChronology(
           openNetworkDb(ctx.dataDir, ctx.networkId),
           [
             { owner_type: 'thought', owner_id: c },
@@ -773,6 +816,18 @@ describe(
           );
           assert.equal(result.chronological_comments_added, 0, 'строка не создана');
           assert.equal(result.chronological_comments_skipped, 1, 'пропуск посчитан');
+          assert.equal(
+            result.chronological_link_targets_skipped ?? 0,
+            0,
+            'пропуск записи целиком не учитывается в счётчике целей-связей',
+          );
+          const noThoughtWarning = result.warnings.find(
+            (w) => w.code === 'chronology_link_target_skipped' && w.entity_id === legacyId,
+          );
+          assert.ok(noThoughtWarning !== undefined, 'Q11: warning для записи, пропущенной целиком');
+          assert.equal(noThoughtWarning.entity_type, 'comment');
+          assert.equal(noThoughtWarning.details?.link_id, l);
+          assert.equal(noThoughtWarning.details?.reason, 'no_thought_target');
           const rows = ndbB
             .prepare(
               `SELECT COUNT(*) AS n FROM comments_v
@@ -802,7 +857,7 @@ describe(
         const l = linkBetween(ctx, a, b);
         // Легаси-запись с первичным владельцем-связью (ADR 45f3d9a4,
         // ошибка 4fecb0c6): предмет теста — её пропуск при импорте.
-        seedLegacyLinkChronology(
+        const legacyId = seedLegacyLinkChronology(
           openNetworkDb(ctx.dataDir, ctx.networkId),
           [{ owner_type: 'link', owner_id: l }],
           {
@@ -834,6 +889,12 @@ describe(
           );
           assert.equal(result.chronological_comments_added, 0);
           assert.equal(result.chronological_comments_skipped, 1, 'пропуск посчитан');
+          const primaryLinkWarning = result.warnings.find(
+            (w) => w.code === 'chronology_link_target_skipped' && w.entity_id === legacyId,
+          );
+          assert.ok(primaryLinkWarning !== undefined, 'Q11: warning с адресом записи');
+          assert.equal(primaryLinkWarning.entity_type, 'comment');
+          assert.deepEqual(primaryLinkWarning.details, { link_id: l });
           const row = ndbB
             .prepare(
               "SELECT COUNT(*) AS n FROM comments_v WHERE owner_type = 'link' AND owner_id = ?",
@@ -852,7 +913,7 @@ describe(
       }
     });
 
-    it('коллизия id ребра: постоянный комментарий не привязывается к чужому ребру', async () => {
+    it('Q8: коллизия id ребра — новое ребро с новым UUID, постоянник перепривязан, чужое ребро не тронуто', async () => {
       const ctx = await buildRestContext();
       const stamp = `COL ${randomUUID().slice(0, 6)}`;
       let netB: string | null = null;
@@ -862,10 +923,16 @@ describe(
         netB = receiver.netId;
 
         const summary = await importIntoNetwork(ctx, receiver.netId, receiver.homeId, archive);
+        assert.equal(
+          summary.warnings.filter((w) => w.code === 'link_id_collision').length,
+          1,
+          'коллизия id ребра отражена предупреждением',
+        );
         const comments = await commentsOf(ctx, receiver.netId, 'links', l);
         assert.equal(comments.length, 0, 'постоянник не привязан к чужому ребру');
 
         const check = openNetworkDb(ctx.dataDir, receiver.netId);
+        let newLinkId = '';
         try {
           const live = check
             .prepare('SELECT source_id, target_id FROM links_v WHERE id = ?')
@@ -875,17 +942,27 @@ describe(
             { source_id: receiver.foreignSource, target_id: receiver.foreignTarget },
             'чужое ребро не переписано',
           );
+          newLinkId = linkIdByTitles(check, `${stamp} A`, `${stamp} B`);
+          assert.notEqual(newLinkId, l, 'создано ребро с новым UUID');
         } finally {
           closeNetworkDb(receiver.netId);
         }
-        assert.equal(summary.link_collisions, 1, 'коллизия посчитана в итоге импорта');
+        const collisionWarning = findWarning(summary, 'link_id_collision', l);
+        assert.ok(collisionWarning !== undefined, 'предупреждение link_id_collision с адресом ребра манифеста');
+        assert.deepEqual(collisionWarning.details, { manifest_id: l });
+        const linkedComments = await commentsOf(ctx, receiver.netId, 'links', newLinkId);
+        assert.equal(linkedComments.length, 1, 'постоянник перепривязан к новому ребру');
+        assert.ok(
+          linkedComments[0]?.body_md.includes(`${stamp} постоянный связи`),
+          'текст постоянника сохранён',
+        );
       } finally {
         if (netB !== null) closeNetworkDb(netB);
         await closeRestContext(ctx);
       }
     });
 
-    it('коллизия id ребра: значение свойства не привязывается к чужому ребру', async () => {
+    it('Q8: коллизия id ребра — значение свойства перепривязано к новому ребру, не к чужому', async () => {
       const ctx = await buildRestContext();
       const stamp = `COL ${randomUUID().slice(0, 6)}`;
       let netB: string | null = null;
@@ -895,16 +972,31 @@ describe(
         netB = receiver.netId;
 
         const summary = await importIntoNetwork(ctx, receiver.netId, receiver.homeId, archive);
+        assert.equal(
+          summary.warnings.filter((w) => w.code === 'link_id_collision').length,
+          1,
+          'коллизия id ребра отражена предупреждением',
+        );
         const values = await linkPropertyValues(ctx, receiver.netId, l);
         assert.equal(values.length, 0, 'значение не привязано к чужому ребру');
-        assert.equal(summary.link_collisions, 1, 'коллизия посчитана в итоге импорта');
+        const check = openNetworkDb(ctx.dataDir, receiver.netId);
+        let newLinkId = '';
+        try {
+          newLinkId = linkIdByTitles(check, `${stamp} A`, `${stamp} B`);
+        } finally {
+          closeNetworkDb(receiver.netId);
+        }
+        const linkedValues = await linkPropertyValues(ctx, receiver.netId, newLinkId);
+        assert.equal(linkedValues.length, 1, 'значение свойства привязано к новому ребру');
+        assert.ok(linkedValues[0]?.value !== undefined, 'значение свойства сохранено');
+        assert.ok(findWarning(summary, 'link_id_collision', l) !== undefined);
       } finally {
         if (netB !== null) closeNetworkDb(netB);
         await closeRestContext(ctx);
       }
     });
 
-    it('коллизия id ребра: вложение не привязывается к чужому ребру', async () => {
+    it('Q8/Q18: коллизия id ребра — вложение связи пропущено (link_attachment_skipped), чужое ребро не тронуто', async () => {
       const ctx = await buildRestContext();
       const stamp = `COL ${randomUUID().slice(0, 6)}`;
       let netB: string | null = null;
@@ -914,54 +1006,28 @@ describe(
         netB = receiver.netId;
 
         const summary = await importIntoNetwork(ctx, receiver.netId, receiver.homeId, archive);
+        assert.equal(
+          summary.warnings.filter((w) => w.code === 'link_id_collision').length,
+          1,
+          'коллизия id ребра отражена предупреждением',
+        );
+        assert.equal(summary.attachments_imported, 0, 'вложение связи не импортировано (Q18)');
+        assert.equal(summary.attachments_skipped, 1, 'пропуск вложения связи посчитан');
         const attachments = await attachmentsOf(ctx, receiver.netId, l);
         assert.equal(attachments.length, 0, 'вложение не привязано к чужому ребру');
-        assert.equal(summary.link_collisions, 1, 'коллизия посчитана в итоге импорта');
-      } finally {
-        if (netB !== null) closeNetworkDb(netB);
-        await closeRestContext(ctx);
-      }
-    });
-
-    it('коллизия id ребра: collision_policy=fail отвергает импорт целиком', async () => {
-      const ctx = await buildRestContext();
-      const stamp = `COL ${randomUUID().slice(0, 6)}`;
-      let netB: string | null = null;
-      try {
-        const { archive, l } = await buildCollisionSource(ctx, stamp);
-        const receiver = await receiverWithForeignLink(ctx, stamp, l);
-        netB = receiver.netId;
-
-        const ndb = openNetworkDb(ctx.dataDir, receiver.netId);
+        const check = openNetworkDb(ctx.dataDir, receiver.netId);
         try {
-          await assert.rejects(
-            importFromEtnx(
-              ndb,
-              archive,
-              {
-                actorUserId: ctx.adminId,
-                parentThoughtId: receiver.homeId,
-                collisionPolicy: 'fail',
-              },
-              logger,
-            ),
-            (err: unknown) => {
-              assert.ok(err instanceof EtnError, 'доменная ошибка импорта');
-              assert.equal(err.code, 'VALIDATION_ERROR');
-              const details = (err.details ?? {}) as Json;
-              const conflicts = details.link_conflicts as Json[] | undefined;
-              assert.equal(conflicts?.length, 1, 'коллизия ребра в деталях отказа');
-              assert.equal(conflicts?.[0]?.id, l);
-              return true;
-            },
+          const newLinkId = linkIdByTitles(check, `${stamp} A`, `${stamp} B`);
+          assert.notEqual(newLinkId, l, 'создано новое ребро с новым UUID');
+          assert.equal(
+            (check.prepare('SELECT COUNT(*) AS n FROM attachments_v').get() as { n: number }).n,
+            0,
+            'строка вложения связи не создана',
           );
-          // Транзакция откатилась: данные владельца-связи не появились.
-          const comments = ndb
-            .prepare(
-              "SELECT COUNT(*) AS n FROM comments_v WHERE owner_type = 'link' AND owner_id = ?",
-            )
-            .get(l) as { n: number };
-          assert.equal(comments.n, 0, 'отказ не оставил привязок');
+          const skipped = findWarning(summary, 'link_attachment_skipped');
+          assert.ok(skipped !== undefined, 'предупреждение link_attachment_skipped');
+          assert.equal(skipped.entity_type, 'attachment');
+          assert.deepEqual(skipped.details, { link_id: l });
         } finally {
           closeNetworkDb(receiver.netId);
         }
@@ -971,7 +1037,7 @@ describe(
       }
     });
 
-    it('коллизия id ребра: элемент порядка публикации не ложится на чужое ребро', async () => {
+    it('Q8: коллизия id ребра — элемент порядка публикации перепривязан к новому ребру', async () => {
       const ctx = await buildRestContext();
       const stamp = `ORD ${randomUUID().slice(0, 6)}`;
       let netB: string | null = null;
@@ -981,52 +1047,77 @@ describe(
         netB = receiver.netId;
 
         const summary = await importIntoNetwork(ctx, receiver.netId, receiver.homeId, archive);
+        assert.equal(summary.publication_order_skipped, 0, 'порядок не пропущен — адресует новое ребро');
+        assert.equal(
+          summary.warnings.filter((w) => w.code === 'link_id_collision').length,
+          1,
+          'коллизия id ребра отражена предупреждением',
+        );
         const ndb = openNetworkDb(ctx.dataDir, receiver.netId);
         try {
-          const order = ndb
+          const newLinkId = linkIdByTitles(ndb, `${stamp} A`, `${stamp} B`);
+          const foreignOrder = ndb
             .prepare(
               `SELECT COUNT(*) AS n FROM publication_order_v
                 WHERE publication_id = ? AND node_key = ?`,
             )
             .get(publicationId, l) as { n: number };
-          assert.equal(order.n, 0, 'порядок не адресует чужое ребро');
+          assert.equal(foreignOrder.n, 0, 'порядок не адресует чужое ребро');
+          const remapped = ndb
+            .prepare(
+              `SELECT position FROM publication_order_v
+                WHERE publication_id = ? AND node_key = ?`,
+            )
+            .get(publicationId, newLinkId) as { position: number } | undefined;
+          assert.ok(remapped !== undefined, 'порядок адресует новое ребро UUID');
+          assert.equal(remapped.position, 7);
+          assert.ok(findWarning(summary, 'link_id_collision', l) !== undefined);
         } finally {
           closeNetworkDb(receiver.netId);
         }
-        assert.equal(summary.publication_order_skipped, 1, 'пропуск порядка посчитан');
       } finally {
         if (netB !== null) closeNetworkDb(netB);
         await closeRestContext(ctx);
       }
     });
 
-    it('дубль тройки ребра: потеря данных владельца-связи не тихая — счётчик', async () => {
+    it('Q8/Q9: дубль тройки ребра — данные владельца-связи слиты в существующее ребро, вложение пропущено', async () => {
       const ctx = await buildRestContext();
       const stamp = `DUP ${randomUUID().slice(0, 6)}`;
       let netB: string | null = null;
       try {
-        const { archive } = await buildCollisionSource(ctx, stamp);
+        const { archive, l } = await buildCollisionSource(ctx, stamp);
         const receiver = await receiverWithDuplicateTriple(ctx, stamp);
         netB = receiver.netId;
 
         const summary = await importIntoNetwork(ctx, receiver.netId, receiver.homeId, archive);
         assert.equal(summary.link_duplicates, 1, 'дубль тройки посчитан');
+        assert.equal(summary.links_created, 0, 'второе ребро не создано');
 
-        // Привязки к существующему ребру не делаются (политика импорта —
-        // вопрос заказчику), но потеря видна по счётчику и журналу.
+        // Q9: совпавшее ребро получает постоянник и значения свойств архива;
+        // Q18: вложение связи не переносится, предупреждение с адресом ребра.
         const comments = await commentsOf(ctx, receiver.netId, 'links', receiver.existingLink);
-        assert.equal(comments.length, 0);
+        const permanents = comments.filter((c) => c.kind === 'permanent');
+        assert.equal(permanents.length, 1, 'постоянник привязан к существующему ребру');
+        assert.ok(
+          permanents[0]?.body_md.includes(`${stamp} постоянный связи`),
+          'текст постоянника сохранён',
+        );
         const values = await linkPropertyValues(ctx, receiver.netId, receiver.existingLink);
-        assert.equal(values.length, 0);
+        assert.equal(values.length, 1, 'значение свойства привязано к существующему ребру');
         const attachments = await attachmentsOf(ctx, receiver.netId, receiver.existingLink);
-        assert.equal(attachments.length, 0);
+        assert.equal(attachments.length, 0, 'вложение связи не перенесено');
+        assert.equal(summary.attachments_skipped, 1, 'пропуск вложения связи посчитан');
+        const skipped = findWarning(summary, 'link_attachment_skipped');
+        assert.ok(skipped !== undefined, 'предупреждение link_attachment_skipped');
+        assert.deepEqual(skipped.details, { link_id: l });
       } finally {
         if (netB !== null) closeNetworkDb(netB);
         await closeRestContext(ctx);
       }
     });
 
-    it('порядок публикации: collision_policy=fail отвергает импорт при неподтверждённом ребре', async () => {
+    it('порядок публикации: неподтверждённое ребро пропускается с publication_order_skipped (Q16)', async () => {
       const ctx = await buildRestContext();
       const stamp = `ORD ${randomUUID().slice(0, 6)}`;
       let netB: string | null = null;
@@ -1043,29 +1134,23 @@ describe(
         netB = receiver.netId;
         const ndb = openNetworkDb(ctx.dataDir, receiver.netId);
         try {
-          assert.throws(
-            () =>
-              applyManifest(
-                ndb,
-                broken,
-                new Map(),
-                {
-                  actorUserId: ctx.adminId,
-                  parentThoughtId: receiver.homeId,
-                  collisionPolicy: 'fail',
-                },
-                logger,
-              ),
-            (err: unknown) => {
-              assert.ok(err instanceof EtnError, 'доменная ошибка импорта');
-              assert.equal(err.code, 'VALIDATION_ERROR');
-              const details = (err.details ?? {}) as Json;
-              const order = details.publication_order as Json[] | undefined;
-              assert.equal(order?.length, 1, 'неподтверждённый порядок в деталях отказа');
-              assert.equal(order?.[0]?.node_key, l);
-              return true;
-            },
+          const summary = applyManifest(
+            ndb,
+            broken,
+            new Map(),
+            { actorUserId: ctx.adminId, parentThoughtId: receiver.homeId },
+            logger,
           );
+          assert.equal(summary.publication_order_skipped, 1, 'порядок пропущен');
+          assert.equal(
+            summary.warnings.some((w) => w.code === 'publication_order_skipped'),
+            false,
+            'пропуск виден счётчиком',
+          );
+          const row = ndb
+            .prepare('SELECT COUNT(*) AS n FROM publication_order_v WHERE node_key = ?')
+            .get(l) as { n: number };
+          assert.equal(row.n, 0, 'элемент порядка не лёг на живое ребро');
         } finally {
           closeNetworkDb(receiver.netId);
         }
@@ -1075,7 +1160,7 @@ describe(
       }
     });
 
-    it('надгробие ребра с id манифеста: пропуск данных владельца-связи посчитан', async () => {
+    it('Q6/Q8: надгробие ребра с id манифеста — ребро восстановлено с данными владельца-связи', async () => {
       const ctx = await buildRestContext();
       const stamp = `TOMB ${randomUUID().slice(0, 6)}`;
       let netB: string | null = null;
@@ -1085,37 +1170,38 @@ describe(
         netB = receiver.netId;
 
         const summary = await importIntoNetwork(ctx, receiver.netId, receiver.homeId, archive);
-        assert.equal(summary.link_tombstones, 1, 'надгробие посчитано');
+        assert.equal(
+          summary.links_created,
+          1,
+          'ребро восстановлено из надгробия, а не создано; links_created — только привязка корня к HOME',
+        );
+        const restored = findWarning(summary, 'id_tombstone_restored', l);
+        assert.ok(restored !== undefined, 'информационное id_tombstone_restored');
+        assert.equal(restored.entity_type, 'link');
+        assert.ok(findWarning(summary, 'link_attachment_skipped') !== undefined, 'Q18: вложение связи пропущено');
 
-        // Восстановления из надгробия нет и к другому ребру данные не легли:
-        // у ребра с манифестным id нет ни живой строки, ни данных.
         const ndb = openNetworkDb(ctx.dataDir, receiver.netId);
         try {
           const live = ndb
             .prepare('SELECT COUNT(*) AS n FROM links_v WHERE id = ?')
             .get(l) as { n: number };
-          assert.equal(live.n, 0, 'ребро не восстановлено из надгробия');
-          const comments = ndb
+          assert.equal(live.n, 1, 'ребро восстановлено из надгробия');
+          const comments = await commentsOf(ctx, receiver.netId, 'links', l);
+          assert.equal(comments.length, 1, 'постоянник привязан к восстановленному ребру');
+          const values = ndb
             .prepare(
-              `SELECT COUNT(*) AS n FROM comments_v
+              `SELECT COUNT(*) AS n FROM property_values_v
                 WHERE owner_type = 'link' AND owner_id = ?`,
             )
             .get(l) as { n: number };
-          assert.equal(comments.n, 0, 'постоянник не привязан');
-          const values = ndb
-            .prepare(
-              `SELECT COUNT(*) AS n FROM property_values
-                WHERE owner_type = 'link' AND owner_id = ? AND deleted = 0`,
-            )
-            .get(l) as { n: number };
-          assert.equal(values.n, 0, 'значение свойства не привязано');
+          assert.equal(values.n, 1, 'значение свойства привязано к восстановленному ребру');
           const ownership = ndb
             .prepare(
               `SELECT COUNT(*) AS n FROM attachment_owners
                 WHERE owner_type = 'link' AND owner_id = ? AND deleted = 0`,
             )
             .get(l) as { n: number };
-          assert.equal(ownership.n, 0, 'вложение не привязано');
+          assert.equal(ownership.n, 0, 'Q18: вложение связи не привязано');
         } finally {
           closeNetworkDb(receiver.netId);
         }
@@ -1125,47 +1211,6 @@ describe(
       }
     });
 
-    it('надгробие ребра: collision_policy=fail отвергает импорт', async () => {
-      const ctx = await buildRestContext();
-      const stamp = `TOMB ${randomUUID().slice(0, 6)}`;
-      let netB: string | null = null;
-      try {
-        const { archive, l } = await buildCollisionSource(ctx, stamp);
-        const manifest = await readManifestFromBuffer(archive, logger);
-        const receiver = await receiverWithTombstoneLink(ctx, stamp, l);
-        netB = receiver.netId;
-        const ndb = openNetworkDb(ctx.dataDir, receiver.netId);
-        try {
-          assert.throws(
-            () =>
-              applyManifest(
-                ndb,
-                manifest,
-                new Map(),
-                {
-                  actorUserId: ctx.adminId,
-                  parentThoughtId: receiver.homeId,
-                  collisionPolicy: 'fail',
-                },
-                logger,
-              ),
-            (err: unknown) => {
-              assert.ok(err instanceof EtnError, 'доменная ошибка импорта');
-              assert.equal(err.code, 'VALIDATION_ERROR');
-              const details = (err.details ?? {}) as Json;
-              const tombstones = details.link_tombstones as string[] | undefined;
-              assert.deepEqual(tombstones, [l], 'надгробие в деталях отказа');
-              return true;
-            },
-          );
-        } finally {
-          closeNetworkDb(receiver.netId);
-        }
-      } finally {
-        if (netB !== null) closeNetworkDb(netB);
-        await closeRestContext(ctx);
-      }
-    });
   },
 );
 
@@ -1317,21 +1362,27 @@ describe(
           logger,
         );
         assert.equal(res.permanent_comments_updated, 1, 'постоянник связи обновлён, а не пропущен');
-        assert.equal(res.link_collisions ?? 0, 0, 'коллизии нет — ребро совпало по тройке');
-        assert.equal(res.link_tombstones ?? 0, 0, 'надгробие основы не выдумано');
+        // Слой-осознанность импорта (d9db372a): постоянник в сессии слоя
+        // пишется в строку слоя, основа сохраняет свою редакцию.
+        const layerRow = ndb
+          .prepare(
+            "SELECT body_md FROM comments_v WHERE owner_type = 'link' AND owner_id = ?",
+          )
+          .get(l.id) as { body_md: string } | undefined;
+        assert.equal(layerRow?.body_md, 'base\n\nimported', 'слой получил тело импорта дописанным в конец');
         ndb.useLayer(BASE_LAYER_ID);
         const row = ndb
           .prepare(
             "SELECT body_md FROM comments_v WHERE owner_type = 'link' AND owner_id = ?",
           )
           .get(l.id) as { body_md: string } | undefined;
-        assert.equal(row?.body_md, 'imported', 'основа получила тело импорта');
+        assert.equal(row?.body_md, 'base', 'основа сохранила своё тело');
       } finally {
         ndb.close();
       }
     });
 
-    it('чужое живое ребро основы под надгробием слоя: коллизия посчитана', () => {
+    it('надгробие слоя над живым ребром основы: надгробие оживает данными архива, основа не тронута', () => {
       const ndb = createInMemoryNetworkDb();
       try {
         insertLayerA(ndb);
@@ -1357,24 +1408,45 @@ describe(
           { actorUserId: USER, parentThoughtId: a.id },
           captured.log,
         );
-        assert.equal(res.link_collisions, 1, 'коллизия с живым ребром основы посчитана');
-        assert.equal(res.permanent_comments_updated, 0, 'данные владельца-связи не привязаны');
+        // Q6/Q8: в сессии слоя видимой строки нет (надгробие слоя скрывает
+        // основу), совпавшее по ID надгробие собственной строки слоя оживает
+        // данными архива — коллизии нет, основа не меняется.
         assert.ok(
-          captured.lines.join('').includes('link id collision'),
-          'коллизия отмечена предупреждением в журнале',
+          (res.warnings ?? []).some(
+            (w) => w.code === 'id_tombstone_restored' && w.entity_id === foreign.id && w.entity_type === 'link',
+          ),
+          'id_tombstone_restored с адресом ребра',
+        );
+        assert.ok(
+          captured.lines.join('').includes('link restored from layer tombstone'),
+          'восстановление надгробия отмечено в журнале',
         );
         const row = ndb
           .prepare(
             "SELECT COUNT(*) AS n FROM comments_v WHERE owner_type = 'link' AND owner_id = ?",
           )
           .get(foreign.id) as { n: number };
-        assert.equal(row.n, 0, 'постоянник к чужому ребру не привязан');
+        assert.equal(row.n, 1, 'постоянник привязан к ребру слоя');
+        const layerLink = ndb
+          .prepare('SELECT source_id, target_id, deleted FROM links WHERE id = ? AND layer_id = ?')
+          .get(foreign.id, LAYER_A) as { source_id: string; target_id: string; deleted: number };
+        assert.equal(layerLink.deleted, 0, 'строка слоя оживлена');
+        assert.equal(layerLink.target_id, b.id, 'тройка из архива');
+        ndb.useLayer(BASE_LAYER_ID);
+        const baseLink = ndb
+          .prepare('SELECT source_id, target_id, deleted FROM links WHERE id = ? AND layer_id = ?')
+          .get(foreign.id, BASE_LAYER_ID) as { source_id: string; target_id: string; deleted: number };
+        assert.deepEqual(
+          baseLink,
+          { source_id: a.id, target_id: c.id, deleted: 0 },
+          'ребро основы не тронуто',
+        );
       } finally {
         ndb.close();
       }
     });
 
-    it('чужое живое ребро основы: collision_policy=fail отвергает импорт', () => {
+    it('чужое живое ребро основы в сессии слоя: единая политика восстанавливает надгробие слоя, основа не тронута', () => {
       const ndb = createInMemoryNetworkDb();
       try {
         insertLayerA(ndb);
@@ -1383,43 +1455,53 @@ describe(
         const foreign = createLink(ndb, { source_id: a.id, target_id: c.id }, USER);
         const aT = getThought(ndb, a.id);
         assert.ok(aT !== null);
-        // Мысли манифеста — НОВЫЕ (без конфликта по id/title): иначе политика
-        // `fail` отвергнет импорт раньше, на коллизии мыслей, и до ветки
-        // рёбер дело не дойдёт.
+        // Мысли манифеста — НОВЫЕ (без конфликта по id/title): до ветки рёбер
+        // дело доходит без коллизии мыслей.
         const mA = { ...aT, id: randomUUID(), title: 'MA' };
         const mB = { ...aT, id: randomUUID(), title: 'MB' };
         insertLayerTombstone(ndb, foreign.id, a.id, c.id);
         ndb.useLayer(LAYER_A);
 
-        assert.throws(
-          () =>
-            applyManifest(
-              ndb,
-              layerManifest(
-                [mA, mB],
-                { ...foreign, source_id: mA.id, target_id: mB.id } as unknown as EtnxManifest['links'][number],
-                [permanentForLink(foreign.id, randomUUID(), 'imported')],
-              ),
-              new Map(),
-              { actorUserId: USER, parentThoughtId: a.id, collisionPolicy: 'fail' },
-              logger,
-            ),
-          (err: unknown) => {
-            assert.ok(err instanceof EtnError, 'доменная ошибка импорта');
-            assert.equal(err.code, 'VALIDATION_ERROR');
-            const details = (err.details ?? {}) as Json;
-            const conflicts = details.link_conflicts as Json[] | undefined;
-            assert.equal(conflicts?.length, 1, 'коллизия в деталях отказа');
-            assert.equal(conflicts?.[0]?.id, foreign.id);
-            return true;
-          },
+        const res = applyManifest(
+          ndb,
+          layerManifest(
+            [mA, mB],
+            { ...foreign, source_id: mA.id, target_id: mB.id } as unknown as EtnxManifest['links'][number],
+            [permanentForLink(foreign.id, randomUUID(), 'imported')],
+          ),
+          new Map(),
+          { actorUserId: USER, parentThoughtId: a.id },
+          logger,
+        );
+        assert.ok(
+          res.warnings.some(
+            (w) => w.code === 'id_tombstone_restored' && w.entity_type === 'link' && w.entity_id === foreign.id,
+          ),
+          'Q16: надгробие слоя оживает данными архива',
+        );
+        const layerRow = ndb
+          .prepare('SELECT source_id, target_id, deleted FROM links WHERE id = ? AND layer_id = ?')
+          .get(foreign.id, LAYER_A) as { source_id: string; target_id: string; deleted: number };
+        assert.deepEqual(
+          layerRow,
+          { source_id: mA.id, target_id: mB.id, deleted: 0 },
+          'строка слоя получила тройку архива',
+        );
+        ndb.useLayer(BASE_LAYER_ID);
+        const baseRow = ndb
+          .prepare('SELECT source_id, target_id, deleted FROM links WHERE id = ? AND layer_id = ?')
+          .get(foreign.id, BASE_LAYER_ID) as { source_id: string; target_id: string; deleted: number };
+        assert.deepEqual(
+          baseRow,
+          { source_id: a.id, target_id: c.id, deleted: 0 },
+          'ребро основы не тронуто',
         );
       } finally {
         ndb.close();
       }
     });
 
-    it('legacy thought_ref: цель видна в основе под надгробием слоя — ребро материализовано', () => {
+    it('legacy thought_ref: цель скрыта надгробием слоя — ребро не материализуется, основа не меняется', () => {
       const ndb = createInMemoryNetworkDb();
       try {
         insertLayerA(ndb);
@@ -1431,9 +1513,9 @@ describe(
         ndb.useLayer(LAYER_A);
 
         // Архив до 0.8.1: значение свойства `thought_ref` материализуется
-        // ребром (фаза 8). Проверка существования цели — чтение того же слоя,
-        // куда пишет импорт (основа): надгробие слоя не должно скрывать
-        // существующую цель и терять ребро.
+        // ребром (фаза 8) в контексте слоя сессии (b84c7351). Цель скрыта
+        // надгробием слоя в `thoughts_v`, поэтому ребро не создаётся ни в слое,
+        // ни в основе — основа из сессии слоя не меняется.
         const now = new Date().toISOString();
         const propId = randomUUID();
         const manifest = {
@@ -1485,15 +1567,17 @@ describe(
           logger,
         );
 
-        const edge = ndb
+        const edges = ndb
           .prepare(
-            `SELECT type_id FROM links -- layers:physical-read
-              WHERE source_id = ? AND target_id = ? AND layer_id = ? AND deleted = 0
-              LIMIT 1`,
+            `SELECT layer_id FROM links -- layers:physical-read
+              WHERE source_id = ? AND target_id = ? AND deleted = 0`,
           )
-          .get(t1.id, t2.id, BASE_LAYER_ID) as { type_id: string } | undefined;
-        assert.ok(edge !== undefined, 'ребро из legacy-значения материализовано в основу');
-        assert.equal(typeof edge.type_id, 'string');
+          .all(t1.id, t2.id) as Array<{ layer_id: string }>;
+        assert.equal(
+          edges.length,
+          0,
+          'ребро из legacy-значения не создано: цель скрыта в слое; основа из сессии слоя не изменилась',
+        );
       } finally {
         ndb.close();
       }

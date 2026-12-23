@@ -42,7 +42,7 @@ function installShim(): void {
       ids.map((id) => ({ id, title: `Title of ${id}`, type_id: null, active: true, marked_for_deletion: false })),
   };
   (etnApi['system'] ??= {}) as Record<string, unknown>;
-  (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => '';
+  (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => ({ status: 'ok' });
   win['innerWidth'] = 1024;
   win['innerHeight'] = 768;
   win['addEventListener'] = () => undefined;

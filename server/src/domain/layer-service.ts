@@ -25,6 +25,7 @@ import {
 import type { NetworkDb } from '../db/network-db.js';
 import { deleteLayerActivity } from './activity-service.js';
 import { purgeTrash } from './trash-service.js';
+import type { WriteActivityEntry } from './write-wrapper.js';
 
 /** Maximum depth of ordinary layers above the base (§2.1: base→L1→…→L4). */
 export const MAX_LAYER_DEPTH = 4;
@@ -458,66 +459,79 @@ export function deleteLayer(
   cascade: number | undefined,
   switchedAtSeq: number,
 ): LayerDeleteResult {
-  return ndb.transaction(() => {
-    const row = requireLayer(ndb, id);
-    if (row.is_base === 1) {
-      throw new EtnError('VALIDATION_ERROR', "the base layer cannot be deleted.", {
-        field: 'layer_id',
-        layer_id: id,
-      });
-    }
-    const subtree = layerSubtreeIds(ndb, id);
-    const childrenCount = subtree.length - 1;
-    if (cascade === undefined) {
-      if (childrenCount > 0) {
-        throw new EtnError(
-          'VALIDATION_ERROR',
-          "the layer has children: pass cascade=<children_count> to confirm.",
-          { field: 'cascade', children_count: childrenCount },
-        );
-      }
-    } else if (cascade !== childrenCount) {
+  return ndb.transaction(() => runDeleteLayer(ndb, id, cascade, switchedAtSeq).result);
+}
+
+/** Ядро удаления слоя: результат + записи журнала авто-очистки корзины. */
+function runDeleteLayer(
+  ndb: NetworkDb,
+  id: string,
+  cascade: number | undefined,
+  switchedAtSeq: number,
+): { result: LayerDeleteResult; purge_activity: readonly WriteActivityEntry[] } {
+  const row = requireLayer(ndb, id);
+  if (row.is_base === 1) {
+    throw new EtnError('VALIDATION_ERROR', "the base layer cannot be deleted.", {
+      field: 'layer_id',
+      layer_id: id,
+    });
+  }
+  const subtree = layerSubtreeIds(ndb, id);
+  const childrenCount = subtree.length - 1;
+  if (cascade === undefined) {
+    if (childrenCount > 0) {
       throw new EtnError(
-        'VERSION_CONFLICT',
-        "the layer's child count changed: refresh the layer list and retry.",
-        { field: 'cascade', children_count: childrenCount, cascade },
+        'VALIDATION_ERROR',
+        "the layer has children: pass cascade=<children_count> to confirm.",
+        { field: 'cascade', children_count: childrenCount },
       );
     }
+  } else if (cascade !== childrenCount) {
+    throw new EtnError(
+      'VERSION_CONFLICT',
+      "the layer's child count changed: refresh the layer list and retry.",
+      { field: 'cascade', children_count: childrenCount, cascade },
+    );
+  }
 
-    // Sessions on the deleted subtree move to the deleted layer's parent
-    // (§2.4) — never to a dangling layer id. The parent always exists: the
-    // base is not deletable, so a non-base layer always has one. This is a
-    // forced layer switch (task S9, 13-layers.md §12): `switched_at_seq`
-    // (migration 028) is bumped too, so those sessions' next `resume`/
-    // `etn.changes.list` forces a full resync instead of a stale delta.
-    const placeholders = subtree.map(() => '?').join(', ');
-    ndb
-      .prepare(
-        `UPDATE session_layers SET layer_id = ?, updated_at = ?, switched_at_seq = ?
+  // Sessions on the deleted subtree move to the deleted layer's parent
+  // (§2.4) — never to a dangling layer id. The parent always exists: the
+  // base is not deletable, so a non-base layer always has one. This is a
+  // forced layer switch (task S9, 13-layers.md §12): `switched_at_seq`
+  // (migration 028) is bumped too, so those sessions' next `resume`/
+  // `etn.changes.list` forces a full resync instead of a stale delta.
+  const placeholders = subtree.map(() => '?').join(', ');
+  ndb
+    .prepare(
+      `UPDATE session_layers SET layer_id = ?, updated_at = ?, switched_at_seq = ?
        WHERE layer_id IN (${placeholders})`,
-      )
-      .run(row.parent_id, nowSeconds(), switchedAtSeq, ...subtree);
+    )
+    .run(row.parent_id, nowSeconds(), switchedAtSeq, ...subtree);
 
-    // Журнал активности (задача 6bcccd2b, требование 1f7f789b): при удалении
-    // слоя без слияния все его события должны исчезнуть без следа. Чистим
-    // по всему поддереву, чтобы и вложенные слои не оставили «висящих»
-    // ссылок на удалённый слой. До физического DELETE FROM layers: слой
-    // должен ещё существовать, чтобы пройти возможные проверки внешних ключей
-    // (на текущий момент FK на `activity_log.layer_id` нет — зачищаем явно).
-    for (const layerId of subtree) {
-      deleteLayerActivity(ndb, ndb.networkId, layerId);
-    }
+  // Журнал активности (задача 6bcccd2b, требование 1f7f789b): при удалении
+  // слоя без слияния все его события должны исчезнуть без следа. Чистим
+  // по всему поддереву, чтобы и вложенные слои не оставили «висящих»
+  // ссылок на удалённый слой. До физического DELETE FROM layers: слой
+  // должен ещё существовать, чтобы пройти возможные проверки внешних ключей
+  // (на текущий момент FK на `activity_log.layer_id` нет — зачищаем явно).
+  for (const layerId of subtree) {
+    deleteLayerActivity(ndb, ndb.networkId, layerId);
+  }
 
-    // Physical delete: FK cascades remove the subtree (parent_id) and every
-    // shadow row / tombstone of the branchable tables (layer_id).
-    ndb.prepare('DELETE FROM layers WHERE id = ?').run(id);
+  // Physical delete: FK cascades remove the subtree (parent_id) and every
+  // shadow row / tombstone of the branchable tables (layer_id).
+  ndb.prepare('DELETE FROM layers WHERE id = ?').run(id);
 
-    // Auto-purge (§2.4, S13): removed shadow rows may unblock marked thoughts.
-    // Исход очистки (события/журнал) здесь не раздаётся — события раздаёт
-    // фасад через `deleteLayerWithEvents`.
-    const { purged, skipped } = purgeTrash(ndb).result;
-    return { deleted: subtree.length, purged, skipped };
-  });
+  // Auto-purge (§2.4, S13): removed shadow rows may unblock marked thoughts.
+  // События раздаёт фасад через `deleteLayerWithEvents`, журнал (deleted-
+  // строки purge-жертв, включая attachment/deleted — ошибка c997ddc7)
+  // передаётся наверх в `purge_activity`.
+  const purge = purgeTrash(ndb);
+  const { purged, skipped } = purge.result;
+  return {
+    result: { deleted: subtree.length, purged, skipped },
+    purge_activity: purge.activity ?? [],
+  };
 }
 
 /** Ids of rows physically deleted by {@link deleteLayer}'s auto-purge — the
@@ -526,6 +540,10 @@ export function deleteLayer(
 export interface LayerDeleteOutcome extends LayerDeleteResult {
   deleted_thought_ids: string[];
   deleted_link_ids: string[];
+  /** Записи журнала авто-очистки корзины (thought/link/publication/shelf/
+   * attachment `deleted` со снимками до удаления) — фасад пишет их в
+   * `runWrite` того же вызова (ошибка c997ddc7). */
+  purge_activity: readonly WriteActivityEntry[];
 }
 
 /**
@@ -544,18 +562,21 @@ export function deleteLayerWithEvents(
 ): LayerDeleteOutcome {
   const markedBefore = {
     // layers:physical-read — дифф помеченных строк всех слоёв для событий автоочистки.
+    // DISTINCT: у строки основы и её тени в слое может быть по строке с
+    // пометкой — id мысли/связи обязан попасть в deleted_*_ids один раз,
+    // иначе фасад эмитит дубль `*.deleted` (ошибка c997ddc7, раунд 2).
     thoughts: (
       ndb
-        .prepare('SELECT id FROM thoughts WHERE marked_for_deletion = 1 -- layers:physical-read')
+        .prepare('SELECT DISTINCT id FROM thoughts WHERE marked_for_deletion = 1 -- layers:physical-read')
         .all() as { id: string }[]
     ).map((r) => r.id),
     links: (
       ndb
-        .prepare('SELECT id FROM links WHERE marked_for_deletion = 1 -- layers:physical-read')
+        .prepare('SELECT DISTINCT id FROM links WHERE marked_for_deletion = 1 -- layers:physical-read')
         .all() as { id: string }[]
     ).map((r) => r.id),
   };
-  const result = deleteLayer(ndb, id, cascade, switchedAtSeq);
+  const core = ndb.transaction(() => runDeleteLayer(ndb, id, cascade, switchedAtSeq));
   const survivedThoughts = new Set(
     (
       ndb
@@ -571,9 +592,10 @@ export function deleteLayerWithEvents(
     ).map((r) => r.id),
   );
   return {
-    ...result,
+    ...core.result,
     deleted_thought_ids: markedBefore.thoughts.filter((tid) => !survivedThoughts.has(tid)),
     deleted_link_ids: markedBefore.links.filter((lid) => !survivedLinks.has(lid)),
+    purge_activity: core.purge_activity,
   };
 }
 

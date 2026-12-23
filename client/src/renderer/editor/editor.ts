@@ -45,6 +45,7 @@
 import {
   EtnError,
   UI_STATE_KEY,
+  type AnyRealtimeEvent,
   type Link,
   type LinkUpdateInput,
   type Thought,
@@ -95,11 +96,15 @@ import {
 // `etn:attachments-changed` и индекс показанных вложений снесены (G4).
 import {
   asRealtimeCause,
+  commitEntity,
+  commitEntityRemoval,
   invalidateQueries,
   onQueryInvalidated,
+  onRoutedRealtimeEvent,
   queryKeys,
   signalThoughtSaved,
   signalThoughtUpdated,
+  type LocalMutationSignal,
 } from '../lib/live/index.js';
 // Набор свойств показанной сущности зависит от определений свойств её типа
 // (ошибка 74b94c26): realtime-события `property-definition.*` и локальные
@@ -120,7 +125,13 @@ import {
   type ShownTypeChain,
   type TypeChangeFacts,
 } from '../lib/type-definitions.js';
-import { applyFocusPatch, patchFocusEdge, store } from '../state.js';
+import {
+  applyFocusPatch,
+  beginLinkRepoint,
+  endLinkRepoint,
+  patchFocusEdge,
+  store,
+} from '../state.js';
 import {
   groupSection,
   getGroupHandle,
@@ -1074,14 +1085,21 @@ let renderEpoch = 0;
  * вида БЕЗ пересборки узла вкладки. Регистрирует модуль вкладки, если умеет
  * обновлять содержимое на месте (пример — «Свойства»: keyed-сверка строк по
  * ключам привязок). Для вкладок без хука `renderRetarget` пересобирает
- * содержимое в том же узле вкладки.
+ * содержимое в том же узле вкладки. Хук может вернуть `false` — «этот
+ * владелец/случай не мой»: тогда редактор применяет к панели прежний путь без
+ * хука (пересборка показанной/отложенная сборка скрытой) — так общий id `links`
+ * обслуживает и связь («Мысли» перецеливает концы), и мысль («Упоминания»
+ * хук не меняет).
  */
-const tabRetargets = new Map<EditorTabId, (pane: HTMLElement, ctx: EditorContext) => void>();
+const tabRetargets = new Map<
+  EditorTabId,
+  (pane: HTMLElement, ctx: EditorContext) => boolean | void
+>();
 
 /** Registers an in-place content retarget hook for a tab (task 90b2256e). */
 export function registerTabRetarget(
   id: EditorTabId,
-  retarget: (pane: HTMLElement, ctx: EditorContext) => void,
+  retarget: (pane: HTMLElement, ctx: EditorContext) => boolean | void,
 ): void {
   tabRetargets.set(id, retarget);
 }
@@ -1117,13 +1135,17 @@ let storeUnsubscribe: (() => void) | null = null;
  * authoritative filter for an actual rebuild. The `typeId` leg (ETN error
  * 94b28014) covers a type detached server-side (its type was deleted): the
  * thought's version does not change, but its type — and with it the header
- * and the «Свойства» table — does.
+ * and the «Свойства» table — does. The `authorship` leg (ошибка 46867a36)
+ * covers a same-version update of the authorship fields: a property-value write
+ * touches `updated_at`/`updated_by` without bumping the version, and the
+ * «Метаданные» tab must refresh from that change.
  */
 let liveRenderedKey: {
   ownerId: string;
   layerId: string | null;
   version: string | number;
   typeId: string | null;
+  authorship: string;
 } | null = null;
 
 /** Badge spans of the current render, per counted tab (for refreshTabCount). */
@@ -1251,6 +1273,38 @@ export function mountEditor(editorHost: HTMLElement): void {
     registerGraphTab();
     registerMetadataTab();
 
+    // Внешнее realtime-обновление ОТКРЫТОЙ сущности доходит до снимка
+    // `editorTarget` (ошибка 5e2ea541). Снимок — единственный источник шапки,
+    // когда редактор открыт по явной цели: локальные правки обновляют его
+    // через `reflectThoughtUpdate`/`reflectLinkUpdate`, а событие слоя лишь
+    // патчит кэш и гасит ключи — снимок оставался прежним, гейт подписки
+    // стора сравнивал его версию и пропускал `render()`. Дальше срабатывает
+    // штатный путь той же сущности: `retargetHeader` (форма та же) или
+    // `patchHeader` (смена типа — с перечитыванием типозависимых вкладок).
+    // Подписка живёт всё время жизни приложения (регистрация один раз).
+    onRoutedRealtimeEvent(applyRealtimeToEditorTarget);
+
+    // Локальная активность владельца (ошибка 90d40f50): после локального
+    // сохранения комментария/хроно-записи/задачи/свойства фасад `lib/etn.ts`
+    // эмитит сигнал `ownerActivity`; показанный в редакторе владелец
+    // перечитывает поля авторства тем же путём, что после внешнего события
+    // (refreshEditorOwnerMeta). Чужих владельцев отсекает проверка контекста
+    // внутри refreshEditorOwnerMeta, поэтому лишних GET нет.
+    onQueryInvalidated((prefix, _keys, cause) => {
+      if (prefix !== queryKeys.ownerActivity()) return;
+      const signal = cause as LocalMutationSignal | undefined;
+      if (signal?.local !== 'owner-activity') return;
+      const ownerType = signal.data?.['owner_type'];
+      const ownerId = signal.data?.['owner_id'];
+      if (
+        (ownerType === 'thought' || ownerType === 'link') &&
+        typeof ownerId === 'string' &&
+        ownerId !== ''
+      ) {
+        void refreshEditorOwnerMeta(ownerType, ownerId);
+      }
+    });
+
     // Изменение НАБОРА ВЛОЖЕНИЙ владельца обновляет и счётчик, и список вкладки
     // «Вложения». Оба источника (локальные правки и чужие realtime-события)
     // сходятся в одном ключе слоя `attachments:@ownerType:@ownerId`: роутер гасит
@@ -1352,7 +1406,8 @@ export function mountEditor(editorHost: HTMLElement): void {
       liveRenderedKey.ownerId === ctx.ownerId &&
       liveRenderedKey.layerId === liveLayerId &&
       liveRenderedKey.version === (liveVersion ?? '') &&
-      liveRenderedKey.typeId === ctxTypeId(ctx)
+      liveRenderedKey.typeId === ctxTypeId(ctx) &&
+      liveRenderedKey.authorship === ctxAuthorshipStamp(ctx)
     ) {
       return;
     }
@@ -2356,6 +2411,21 @@ function ctxLoaded(ctx: EditorContext | null): boolean {
 }
 
 /**
+ * Authorship stamp of the context's loaded entity (`updated_at_ms`/`updated_at`
+ * and `updated_by`). Part of both the render signature and the store-subscribe
+ * gate (ошибка 46867a36): a property-value write updates the owner's authorship
+ * WITHOUT bumping its version, so the version legs alone would swallow the
+ * fresh metadata.
+ */
+function ctxAuthorshipStamp(ctx: EditorContext): string {
+  const entity = ctx.ownerType === 'thought' ? ctx.thought : ctx.link;
+  if (entity === null || entity === undefined) return '';
+  const updatedAt = entity.updated_at_ms ?? entity.updated_at ?? '';
+  const updatedBy = entity.updated_by ?? '';
+  return `${updatedAt}|${updatedBy}`;
+}
+
+/**
  * Shape key of the header for a context: same owner kind + same type (or both a
  * loading placeholder) means the field set is identical, so the header can be
  * retargeted in place instead of rebuilt (task 90b2256e). A loaded entity and a
@@ -2392,7 +2462,11 @@ function retargetHeader(ctx: EditorContext): boolean {
  * position button, tab bar with its buttons, pane host and the overflow
  * machinery — is built once by {@link renderFull} and then reused:
  *
- *  • same open entity, new version/type → {@link patchHeader} (header only);
+ *  • same open entity, new version → {@link retargetHeader} in place (header
+ *    nodes survive, values only; ошибка e75e66c8); the same-entity path falls
+ *    back to {@link patchHeader} (header rebuilt, tab cache kept) only when the
+ *    header shape changed — a type change (spot-обновление шапки, not a full
+ *    rebuild);
  *  • another entity of the SAME kind/dock, or the loading→loaded transition →
  *    {@link renderRetarget} (header + tab CONTENT rebuilt, skeleton kept);
  *  • another entity of the same kind whose full payload has not arrived yet
@@ -2406,8 +2480,11 @@ function retargetHeader(ctx: EditorContext): boolean {
  * re-read shadowed properties. The entity's TYPE belongs to `fullSignature`
  * only (94b28014): a server-side detach changes `type_id` without bumping the
  * version, and the header plus the «Свойства» set must follow it — but a type
- * change on the SAME entity must stay the cheap `patchHeader` (206e33a1), so
- * the type must NOT enter `identitySignature`. The entity ID is likewise out
+ * change on the SAME entity must not tear the panel down: the same-owner branch
+ * of {@link render} sees the shape mismatch in {@link retargetHeader} and
+ * rebuilds only the header via {@link patchHeader} with type-dependent pane
+ * invalidation (206e33a1), so the type must NOT enter `identitySignature`. The
+ * entity ID is likewise out
  * of `identitySignature` (90b2256e): switching to another thought of the same
  * kind must reuse the skeleton, not tear the panel down.
  */
@@ -2464,7 +2541,7 @@ async function render(): Promise<void> {
   const fullSignature =
     ctx === null
       ? 'null'
-      : `${identitySignature}|${ctx.ownerId}|${ctx.thought?.version ?? ''}|${ctx.link?.version ?? ''}|${ctxTypeId(ctx) ?? ''}`;
+      : `${identitySignature}|${ctx.ownerId}|${ctx.thought?.version ?? ''}|${ctx.link?.version ?? ''}|${ctxTypeId(ctx) ?? ''}|${ctxAuthorshipStamp(ctx)}`;
   if (fullSignature === lastSignature) {
     // Цель та же: дешёвый путь. Отложенный переход (задача 3054fe86) обязан
     // примениться и здесь — например, повторный клик по тому же свойству.
@@ -2522,6 +2599,7 @@ async function render(): Promise<void> {
           version:
             ctx.ownerType === 'thought' ? (ctx.thought?.version ?? '') : (ctx.link?.version ?? ''),
           typeId: ctxTypeId(ctx),
+          authorship: ctxAuthorshipStamp(ctx),
         };
 
   if (ctx === null || !identitySame || !skeletonLive) {
@@ -2529,13 +2607,18 @@ async function render(): Promise<void> {
     return;
   }
   // A change of the SAME open entity (version bump, server-side type detach):
-  // patch only the header and, on a type change, the type-dependent panes. The
-  // tab cache — and with it the comment's CodeMirror — survives (bug 6b757336 /
+  // retarget the LIVE header in place when its shape (owner kind + type) is
+  // unchanged — nodes/inputs survive the update (ошибка e75e66c8: «поля
+  // редактора мысли мигают при обновлении»). A type change (shape mismatch)
+  // rebuilds the header and drops the type-dependent panes. The tab cache — and
+  // with it the comment's CodeMirror — survives either way (bug 6b757336 /
   // 206e33a1). `headerEl`/`tabBarEl`/`paneHostEl` are non-null here by
   // `skeletonLive`, and `mountEditor` resets them on every (re)mount, so they
   // can only belong to the CURRENT `scrollBox` — no DOM containment check.
   if (sameOwner && ctxLoaded(prevCtx) && ctxLoaded(ctx)) {
-    patchHeader(ctx);
+    if (!retargetHeader(ctx)) patchHeader(ctx);
+    refreshMetadataPane(ctx);
+    refreshLinksPane(ctx);
     applyPendingEditorReveal(ctx);
     applyPendingAttachmentAdd(ctx);
     return;
@@ -2620,8 +2703,9 @@ function renderRetarget(ctx: EditorContext): void {
 function retargetBuiltPanes(ctx: EditorContext): void {
   for (const [id, pane] of [...builtPanes]) {
     const hook = tabRetargets.get(id);
-    if (hook !== undefined) {
-      hook(pane, ctx);
+    // `false` — хук отказался (например, `links` для владельца-мысли):
+    // применяем прежний путь вкладки без хука.
+    if (hook !== undefined && hook(pane, ctx) !== false) {
       continue;
     }
     // The shown tab must update now; a hidden one is only marked stale and
@@ -2633,6 +2717,35 @@ function retargetBuiltPanes(ctx: EditorContext): void {
       stalePanes.add(id);
     }
   }
+}
+
+/**
+ * Обновляет построенную вкладку «Метаданные» на месте при изменении ТОЙ ЖЕ
+ * открытой сущности (ошибка 46867a36). Локальное сохранение заголовка/типа/
+ * полей связи поднимает версию, а запись значения свойства и свежее авторство
+ * из ответа/фокуса — подпись авторства; обе дороги приходят в ветку той же
+ * сущности `render()`. Остальные панели не трогаются: строки свойств, поле
+ * комментария и прочие вкладки живут в своём кэше без пересборки.
+ */
+function refreshMetadataPane(ctx: EditorContext): void {
+  const pane = builtPanes.get('metadata');
+  if (pane === undefined) return;
+  tabRetargets.get('metadata')?.(pane, ctx);
+}
+
+/**
+ * Обновляет построенную вкладку «Мысли» редактора связи при изменении ТОЙ ЖЕ
+ * открытой связи (ошибка 2ad817d8): внешний `link.updated` с
+ * `source_id`/`target_id` патчит снимок `editorTarget.link` и поднимает версию,
+ * но вкладка держит концы в слотах сборки. Хук `links` перецеливает концы на
+ * месте (скрытая вкладка копит dirty до показа); владелец-мысль сюда не
+ * попадает — «Упоминания» живут своей realtime-подпиской.
+ */
+function refreshLinksPane(ctx: EditorContext): void {
+  if (ctx.ownerType !== 'link' || ctx.link === null) return;
+  const pane = builtPanes.get('links');
+  if (pane === undefined) return;
+  tabRetargets.get('links')?.(pane, ctx);
 }
 
 /**
@@ -3491,6 +3604,32 @@ export function reflectThoughtUpdate(
 }
 
 /**
+ * Переносит локальные ссылки на связь после смены её концов в рабочем слое
+ * (ошибка 92618488): сервер отвечает новой связью с новым `id` (`version: 1`),
+ * прежний id мёртв. Мигрируем цель открытого редактора (если открыта именно
+ * эта связь), выделение, ребро фокуса (замена на месте, без дубля id) и
+ * нормализованный кэш с его проекцией: старую запись убираем, новую кладём.
+ * В базовом слое `id` не меняется — помощник не вызывается/не делает ничего.
+ */
+export function migrateRepointedLink(previousId: string, updated: Link): void {
+  if (previousId === updated.id) return;
+  commitEntityRemoval('link', previousId);
+  commitEntity('link', updated.id, updated);
+  patchFocusEdge(updated, previousId);
+  const st = store.state;
+  const target = st.editorTarget;
+  const patch: Record<string, unknown> = {};
+  if (target !== null && target.kind === 'link' && target.id === previousId) {
+    patch.editorTarget = { kind: 'link' as const, id: updated.id, link: updated };
+  }
+  if (st.selectedLinkId === previousId) patch.selectedLinkId = updated.id;
+  if (Object.keys(patch).length > 0) store.update(patch);
+  // Смена концов видна на вкладке «Граф» всегда — даже если link.created уже
+  // успел положить новую связь в кэш и `reflectLinkUpdate` не увидел разницы.
+  invalidateGraphTab();
+}
+
+/**
  * Отражение обновлённой связи во всех местах, где она может быть видна —
  * зеркало {@link reflectThoughtUpdate} для ссылок (задача d23279f6: restore
  * связи из панели использования/корзины). Своё realtime-эхо приходит
@@ -3520,6 +3659,317 @@ export function reflectLinkUpdate(updated: Link): void {
   // `saveLink`.
   scheduleStructuresRefresh();
   if (linkChangeAffectsGraph(before, updated)) invalidateGraphTab();
+}
+
+/** Поля авторства последней правки сущности (часть DTO мысли/связи). */
+type OwnerAuthorship = Partial<Pick<Thought, 'updated_at' | 'updated_at_ms' | 'updated_by'>>;
+
+/**
+ * Отбирает присутствующие поля авторства из DTO или события: отсутствующие
+ * ключи не попадают в патч (сервер прежней версии/фикстура без полей — поведение
+ * прежнее).
+ */
+function authorshipPatchOf(source: {
+  updated_at?: string;
+  updated_at_ms?: number;
+  updated_by?: string;
+}): OwnerAuthorship {
+  const patch: OwnerAuthorship = {};
+  if (source.updated_at !== undefined) patch.updated_at = source.updated_at;
+  if (source.updated_at_ms !== undefined) patch.updated_at_ms = source.updated_at_ms;
+  if (source.updated_by !== undefined) patch.updated_by = source.updated_by;
+  return patch;
+}
+
+/** Есть ли в патче хотя бы одно поле авторства. */
+function hasAuthorship(patch: OwnerAuthorship): boolean {
+  return (
+    patch.updated_at !== undefined ||
+    patch.updated_at_ms !== undefined ||
+    patch.updated_by !== undefined
+  );
+}
+
+/** Копия сущности со свежими полями авторства (та же ссылка, если нечего менять). */
+function withAuthorship<T extends Thought | Link>(entity: T, patch: OwnerAuthorship): T {
+  if (!hasAuthorship(patch)) return entity;
+  const next = { ...entity, ...patch };
+  if (
+    next.updated_at === entity.updated_at &&
+    next.updated_at_ms === entity.updated_at_ms &&
+    next.updated_by === entity.updated_by
+  ) {
+    return entity;
+  }
+  return next;
+}
+
+/**
+ * Разносит свежие поля авторства по всем снимкам открытой сущности в store
+ * (фокус, цель-снимок `editorTarget`, пассажир «Структур»). Версия сущности
+ * при этом не меняется — редактор перерисует метаданные по подписи авторства
+ * (`ctxAuthorshipStamp`), не пересоздавая шапку и панели.
+ */
+function applyOwnerAuthorship(
+  ownerType: 'thought' | 'link',
+  ownerId: string,
+  patch: OwnerAuthorship,
+): void {
+  if (!hasAuthorship(patch)) return;
+  const st = store.state;
+  if (ownerType === 'thought') {
+    const focus = st.focus;
+    if (focus !== null && focus.focused.id === ownerId) {
+      const updated = withAuthorship(focus.focused, patch);
+      if (updated !== focus.focused) applyFocusPatch({ ...focus, focused: updated });
+    }
+  }
+  const storePatch: Record<string, unknown> = {};
+  const target = st.editorTarget;
+  if (ownerType === 'thought') {
+    if (target !== null && target.kind === 'thought' && target.id === ownerId) {
+      if (target.thought !== undefined) {
+        const updated = withAuthorship(target.thought, patch);
+        if (updated !== target.thought) {
+          storePatch.editorTarget = { kind: 'thought' as const, id: ownerId, thought: updated };
+        }
+      }
+      const active = st.structuresActiveThought;
+      if (active !== null && active.id === ownerId) {
+        const updated = withAuthorship(active, patch);
+        if (updated !== active) {
+          storePatch.structuresActiveThought = updated;
+          storePatch.structuresActiveThoughtId = ownerId;
+        }
+      }
+    }
+  } else if (target !== null && target.kind === 'link' && target.id === ownerId) {
+    const updated = withAuthorship(target.link, patch);
+    if (updated !== target.link) {
+      storePatch.editorTarget = { kind: 'link' as const, id: ownerId, link: updated };
+    }
+  }
+  if (Object.keys(storePatch).length > 0) store.update(storePatch);
+}
+
+/**
+ * Токен текущей макрозадачи (ошибка 90d40f50, круг 1; e8a8ca12): сигнал фасада
+ * одного сохранения и явный вызов 7064b22b, стоящий сразу после `await` записи
+ * (comments.ts до `clearDraft`, chrono-tab.ts, properties.ts), идут через
+ * микрозадачи одного тика и должны дать один GET. Вызов после макрозадачного
+ * await (например, IPC черновиков) — уже следующая макрозадача: он ставит
+ * отложенный повтор. Сигнал следующего сохранения также приходит в следующей
+ * макрозадаче и ставит отложенный повтор.
+ */
+let ownerMetaRefreshTick = 0;
+let ownerMetaRefreshTickTimer: ReturnType<typeof setTimeout> | null = null;
+
+function currentOwnerMetaRefreshTick(): number {
+  if (ownerMetaRefreshTickTimer === null) {
+    ownerMetaRefreshTickTimer = setTimeout(() => {
+      ownerMetaRefreshTickTimer = null;
+      ownerMetaRefreshTick += 1;
+    }, 0);
+  }
+  return ownerMetaRefreshTick;
+}
+
+/** Состояние GET-перечитывания авторства одного владельца в полёте. */
+interface OwnerMetaRefreshState {
+  promise: Promise<void>;
+  /** Токен макрозадачи, в которой начат текущий GET. */
+  tick: number;
+  /** Пришёл сигнал следующей макрозадачи, пока GET в полёте. */
+  pending: boolean;
+}
+
+/**
+ * GET-перечитывания авторства в полёте по ключу `ownerType:ownerId` (ошибка
+ * 90d40f50): сигналы одного тика (включая явный вызов 7064b22b и фасадный
+ * сигнал одного сохранения) схлопываются в один запрос. Сигнал следующего
+ * сохранения, пришедший во время полёта, ставит `pending`: устаревший ответ не
+ * применяется, а после завершения полёта запускается свежий GET владельца.
+ */
+const ownerMetaRefreshInFlight = new Map<string, OwnerMetaRefreshState>();
+
+/**
+ * Обновляет поля авторства ОТКРЫТОЙ в редакторе сущности после локальной
+ * записи, которая не возвращает DTO владельца (значение свойства: сервер
+ * поднимает `updated_at`/`updated_by` без инкремента версии, а REST отвечает
+ * значением, не сущностью — ошибка 46867a36). Один GET владельца, если редактор
+ * показывает именно его; патчим ТОЛЬКО поля авторства, чтобы не затереть более
+ * свежие локальные правки полей. Best-effort: ошибка чтения не всплывает.
+ * In-flight коалессинг: пока GET по ключу не завершён, повторный вызов из того
+ * же тика возвращает тот же промис; вызов следующей макрозадачи ставит
+ * `pending` — устаревший ответ не применяется, после завершения запускается
+ * свежий GET (ошибка 90d40f50).
+ */
+export function refreshEditorOwnerMeta(
+  ownerType: 'thought' | 'link',
+  ownerId: string,
+): Promise<void> {
+  const networkId = store.state.networkId;
+  if (networkId === null) return Promise.resolve();
+  const ctx = currentEditorContext();
+  if (
+    ctx === null ||
+    ctx.ownerType !== ownerType ||
+    ctx.ownerId !== ownerId ||
+    !ctxLoaded(ctx)
+  ) {
+    return Promise.resolve();
+  }
+  const key = `${ownerType}:${ownerId}`;
+  const tick = currentOwnerMetaRefreshTick();
+  const inFlight = ownerMetaRefreshInFlight.get(key);
+  if (inFlight !== undefined) {
+    if (tick !== inFlight.tick) inFlight.pending = true;
+    return inFlight.promise;
+  }
+  const state: OwnerMetaRefreshState = {
+    promise: Promise.resolve(),
+    tick,
+    pending: false,
+  };
+  const task = (async (): Promise<void> => {
+    try {
+      const fresh: Thought | Link =
+        ownerType === 'thought'
+          ? await etn.thoughts.get(networkId, ownerId)
+          : await etn.links.get(networkId, ownerId);
+      // Пока GET летел, пришёл сигнал следующей записи: этот снимок уже
+      // устарел — не применяем его, свежий GET запустит `finally`.
+      if (state.pending) return;
+      if (fresh.id !== ownerId) return;
+      const ctxAfter = currentEditorContext();
+      if (
+        ctxAfter === null ||
+        ctxAfter.ownerType !== ownerType ||
+        ctxAfter.ownerId !== ownerId ||
+        !ctxLoaded(ctxAfter)
+      ) {
+        return;
+      }
+      applyOwnerAuthorship(ownerType, ownerId, authorshipPatchOf(fresh));
+    } catch {
+      // Перечитать не удалось — метаданные обновятся следующим сохранением или
+      // realtime-событием; сама запись значения уже прошла.
+    }
+  })();
+  const tracked = task.finally(() => {
+    // Пока полёт в карте, новый вызов получает этот же промис; удаление
+    // открывает путь следующему запросу только после завершения.
+    if (ownerMetaRefreshInFlight.get(key) === state) {
+      ownerMetaRefreshInFlight.delete(key);
+    }
+    if (state.pending) {
+      state.pending = false;
+      void refreshEditorOwnerMeta(ownerType, ownerId);
+    }
+  });
+  state.promise = tracked;
+  ownerMetaRefreshInFlight.set(key, state);
+  return tracked;
+}
+
+/**
+ * Владельцы, у которых активность двигает `updated_at`/`updated_by` БЕЗ
+ * отдельного `thought.updated`/`link.updated`: значение свойства (`touchOwner`)
+ * и комментарий (`touchOwnerActivity`). Событие несёт только факт изменения,
+ * полей авторства в нём нет — свежий штамп берётся однократным GET владельца
+ * тем же путём `refreshEditorOwnerMeta`, что у локальной записи (ошибка
+ * 46867a36). Вызывается только для показанного в редакторе владельца — чужие
+ * события GET не запускают (проверка внутри `refreshEditorOwnerMeta`).
+ */
+function refreshEditorOwnerForActivityEvent(evt: AnyRealtimeEvent): void {
+  const refs: Array<{ ownerType: 'thought' | 'link'; ownerId: string }> = [];
+  const push = (ownerType: unknown, ownerId: unknown): void => {
+    if (
+      (ownerType === 'thought' || ownerType === 'link') &&
+      typeof ownerId === 'string' &&
+      ownerId !== ''
+    ) {
+      refs.push({ ownerType, ownerId });
+    }
+  };
+  if (evt.type === 'property-value.set' || evt.type === 'property-value.deleted') {
+    push(evt.data.owner_type, evt.data.owner_id);
+  } else if (evt.type === 'comment.created') {
+    const comment = evt.data.comment;
+    if (Array.isArray(comment.targets) && comment.targets.length > 0) {
+      for (const target of comment.targets) push(target.owner_type, target.owner_id);
+    } else {
+      push(comment.owner_type, comment.owner_id);
+    }
+  } else if (evt.type === 'comment.updated' || evt.type === 'comment.deleted') {
+    push(evt.data.owner_type, evt.data.owner_id);
+  }
+  for (const ref of refs) void refreshEditorOwnerMeta(ref.ownerType, ref.ownerId);
+}
+
+/**
+ * Внешнее realtime-обновление открытой сущности применяется к снимку
+ * `editorTarget` (ошибка 5e2ea541). Событие слоя несёт только изменившиеся
+ * поля (`changes`) и новую версию; кэш и окрестность роутер уже обновил, а
+ * снимок цели живёт в store сам по себе — его обновляют лишь локальные
+ * ответы REST (`reflectThoughtUpdate`/`reflectLinkUpdate`). Патчим снимок тем
+ * же `changes` (входной `parent_id` — не поле мысли, а команда перемещения:
+ * его отбрасываем). Версия снимка продвигается, поэтому гейт подписки стора
+ * пускает `render()`, и шапка обновляется существующим путём той же
+ * сущности: `retargetHeader` (узлы живы, черновики защищены `applyThought`)
+ * либо `patchHeader` при смене типа. Устаревшее событие (версия не выше
+ * снимка) и событие чужой сети игнорируются.
+ */
+function applyRealtimeToEditorTarget(evt: AnyRealtimeEvent): void {
+  if (evt.network_id !== store.state.networkId) return;
+  if (
+    evt.type === 'property-value.set' ||
+    evt.type === 'property-value.deleted' ||
+    evt.type === 'comment.created' ||
+    evt.type === 'comment.updated' ||
+    evt.type === 'comment.deleted'
+  ) {
+    // События без полей авторства, но меняющие авторство владельца: штамп
+    // перечитывается однократным GET (см. `refreshEditorOwnerForActivityEvent`).
+    refreshEditorOwnerForActivityEvent(evt);
+    return;
+  }
+  const target = store.state.editorTarget;
+  if (target === null) return;
+  if (evt.type === 'thought.updated') {
+    if (target.kind !== 'thought' || target.id !== evt.data.id) return;
+    // Снимок открытой мысли живёт в `editorTarget.thought`: все пути открытия
+    // кладут мысль туда (на время загрузки `thought` ещё нет — событие
+    // пропускаем, свежий ответ `etn.thoughts.get` придёт сам). Цели без
+    // payload не бывает; `structuresActiveThought` — дублирующий пассажир той
+    // же мысли для экранов «Структур», обновляем его вместе со снимком цели.
+    const snapshot = target.thought;
+    if (snapshot === undefined) return;
+    if (snapshot.version >= evt.data.version) return;
+    const { parent_id: _parentId, ...fields } = evt.data.changes;
+    // Поля авторства приходят в событии рядом с `changes` (сервер 0.17.3+,
+    // ошибка 046cd76a); у старого сервера их нет — прежнее поведение.
+    const updated: Thought = withAuthorship(
+      { ...snapshot, ...fields, version: evt.data.version },
+      authorshipPatchOf(evt.data),
+    );
+    store.update({
+      editorTarget: { kind: 'thought' as const, id: target.id, thought: updated },
+      ...(store.state.structuresActiveThought?.id === target.id
+        ? { structuresActiveThought: updated, structuresActiveThoughtId: target.id }
+        : {}),
+    });
+    return;
+  }
+  if (evt.type === 'link.updated') {
+    if (target.kind !== 'link' || target.id !== evt.data.id) return;
+    if (target.link.version >= evt.data.version) return;
+    const updated: Link = withAuthorship(
+      { ...target.link, ...evt.data.changes, version: evt.data.version },
+      authorshipPatchOf(evt.data),
+    );
+    store.update({ editorTarget: { kind: 'link', id: target.id, link: updated } });
+  }
 }
 
 /**
@@ -3577,12 +4027,18 @@ async function saveThought(patch: ThoughtUpdateInput): Promise<boolean> {
  */
 async function saveLink(link: Link, patch: LinkUpdateInput): Promise<boolean> {
   const networkId = requireNetworkId();
+  const endpointsChanging =
+    patch.source_id !== undefined || patch.target_id !== undefined;
+  if (endpointsChanging) beginLinkRepoint(link.id);
+  let ok = false;
   try {
     const updated = await etn.links.update(networkId, link.id, patch, link.version);
+    if (updated.id !== link.id) migrateRepointedLink(link.id, updated);
+    ok = true;
     // Repaint the line at once — the actor's own event arrives asynchronously
     // (04-realtime.md §5), so the focus edges are patched from the response.
     patchFocusEdge(updated);
-    if (patch.active !== undefined) {
+    if (patch.active !== undefined || updated.id !== link.id) {
       // Activity changes the neighbour zones too — reconcile from server truth.
       scheduleRefresh();
     }
@@ -3606,6 +4062,8 @@ async function saveLink(link: Link, patch: LinkUpdateInput): Promise<boolean> {
       notice(t('chronoTab.notSucceededSave', errText(err)), 'error');
     }
     return false;
+  } finally {
+    if (endpointsChanging) endLinkRepoint(link.id, ok);
   }
 }
 
@@ -3936,25 +4394,54 @@ function buildThoughtHeader(initial: Thought): HTMLElement {
    * icon and the field values in place, without recreating a single node (task
    * 90b2256e, круг 1). Drops the previous entity's pending title draft so it
    * cannot resurface on the reused field.
+   *
+   * Обновление версии ТОЙ ЖЕ мысли (ошибка e75e66c8) не затирает недописанный
+   * черновик: поле меняется только если в нём показано прежнее серверное
+   * значение; набранный пользователем текст остаётся, а `thought` уже несёт
+   * новую версию для сравнения при blur-коммите.
    */
   const applyThought = (next: Thought): void => {
+    const sameEntity = next.id === thought.id;
+    const previousTitle = thought.title;
+    const previousSynonymsText = thought.synonyms.join(', ');
     thought = next;
-    // The previous entity's pending title mirror is settled (its debounce is
-    // cancelled): the text belongs to another thought and must not be written
-    // under the new target's key. A late in-flight write deletes its own row.
-    titleDraftMirror.settle();
-    titleDraftId = null;
+    if (!sameEntity) {
+      // The previous entity's pending title mirror is settled (its debounce is
+      // cancelled): the text belongs to another thought and must not be written
+      // under the new target's key. A late in-flight write deletes its own row.
+      titleDraftMirror.settle();
+      titleDraftId = null;
+    }
     applyThoughtIcon(iconBox, next);
-    titleArea.value = next.title;
+    if (titleArea.value !== next.title) {
+      const titleDirty =
+        sameEntity &&
+        titleArea.value !== previousTitle &&
+        titleArea.value.trim() !== next.title;
+      if (!titleDirty) {
+        titleArea.value = next.title;
+        resizeTitle();
+      }
+    }
     titleArea.classList.toggle('title-strike', next.marked_for_deletion === true);
-    resizeTitle();
-    synonymsInput.value = next.synonyms.join(', ');
+    const nextSynonymsText = next.synonyms.join(', ');
+    if (synonymsInput.value !== nextSynonymsText) {
+      const synonymsDirty =
+        sameEntity &&
+        synonymsInput.value !== previousSynonymsText &&
+        !synonymsEqual(parseSynonymsField(synonymsInput.value), next.synonyms);
+      if (!synonymsDirty) {
+        synonymsInput.value = nextSynonymsText;
+      }
+    }
     typeCombo.setValue(next.type_id);
     activeCheck.checked = next.active;
     activeCheck.disabled = next.is_protected && next.is_root;
     syncThoughtHeaderLock();
     // Живая шапка переживает смену мысли — флаг переходит на новую цель.
-    reminderFlag.setTarget(next.id, next.title);
+    if (!sameEntity || next.title !== previousTitle) {
+      reminderFlag.setTarget(next.id, next.title);
+    }
   };
   headerRetarget = (ctx): void => {
     if (ctx.ownerType === 'thought' && ctx.thought !== null) applyThought(ctx.thought);
@@ -4352,6 +4839,11 @@ export const editorInternals = {
    * что шаблонный комментарий создаётся ДО отражения апдейта в store.
    */
   saveThought,
+  /**
+   * `saveLink` (ошибка 92618488): тест проверяет перенос цели/выделения/ребра
+   * фокуса на новый id, когда ответ PATCH вернул новую связь (рабочий слой).
+   */
+  saveLink,
   /**
    * Сколько раз строилась вкладка за время жизни модуля (ошибка 786bcd69:
    * смена типа обязана перечитать набор свойств — вкладка «Свойства» должна

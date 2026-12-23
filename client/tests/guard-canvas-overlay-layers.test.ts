@@ -68,6 +68,7 @@ import {
   stripCssComments,
   themeBlockBody,
 } from './theme-css.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CANVAS_CSS = path.join(RENDERER_ROOT, 'styles', 'canvas.css');
 const TOKENS_CSS = path.join(RENDERER_ROOT, 'styles', 'tokens.css');
@@ -273,6 +274,67 @@ function overlayProblems(css: string): string[] {
   if (!css.includes(":root[data-canvas-wallpaper='on'] .canvas-empty")) {
     problems.push('пустое состояние холста не покрыто правилом плашки');
   }
+  problems.push(...canvasColorOverlayProblems(css));
+  return problems;
+}
+
+/**
+ * Нарушения слоёв наложения в состоянии «фоновый цвет карты» (задача
+ * ad682693, 0.17.3): цветовой градиент/сплошной цвет — такая же пёстрая
+ * подложка, как картинка, поэтому счётчик зоны получает непрозрачную
+ * тематическую плашку, а подписи канвы — тот же «тихий информер» 85 %/92 %.
+ */
+function canvasColorOverlayProblems(css: string): string[] {
+  const problems: string[] = [];
+  const count = ruleBody(css, ":root[data-canvas-color='on'] .zone-count");
+  if (count === null) {
+    problems.push('нет правила счётчика при фоновом цвете');
+  } else {
+    const background = declaration(count, 'background');
+    if (background !== 'var(--surface)') {
+      problems.push(`плашка счётчика при фоновом цвете: ${background ?? '(нет)'}`);
+    }
+  }
+  const label = ruleBody(css, ":root[data-canvas-color='on'] .zone-empty");
+  if (label === null) {
+    problems.push('нет правила плашки подписи при фоновом цвете');
+  } else {
+    const background = declaration(label, 'background');
+    if (background !== LABEL_PLATE_BACKGROUND) {
+      problems.push(`плашка подписи при фоновом цвете: ${background ?? '(нет)'}`);
+    }
+    const color = declaration(label, 'color');
+    if (color !== LABEL_TEXT_COLOR) {
+      problems.push(`цвет текста подписи при фоновом цвете: ${color ?? '(нет)'}`);
+    }
+    if (declaration(label, 'position') !== 'absolute') {
+      problems.push(
+        `подпись на фоновом цвете не сжата до содержимого: ${declaration(label, 'position')}`,
+      );
+    }
+    if (declaration(label, 'text-shadow') !== null) {
+      problems.push('у плашки подписи на фоновом цвете остался text-shadow');
+    }
+  }
+  const inherit = ruleBody(
+    css,
+    ":root[data-canvas-color='on'] .zone-empty *:not(.ui-btn):not(.ui-btn *)",
+  );
+  if (inherit === null) {
+    problems.push('вложенные состояния подписи не наследуют цвет плашки при фоновом цвете');
+  } else {
+    if (declaration(inherit, 'color') !== 'inherit') {
+      problems.push(
+        `цвет вложенного состояния подписи при фоновом цвете: ${declaration(inherit, 'color')}`,
+      );
+    }
+    if (declaration(inherit, 'text-shadow') !== 'none') {
+      problems.push('у вложенного состояния подписи при фоновом цвете остался text-shadow');
+    }
+  }
+  if (!/:root\[data-canvas-color='on'\] \.canvas-empty\s*\{/.test(css)) {
+    problems.push('пустое состояние холста не покрыто правилом плашки при фоновом цвете');
+  }
   return problems;
 }
 
@@ -344,6 +406,38 @@ describe('сторож: счётчики и подписи канвы повер
     assert.ok(
       canvasCss.includes(":root[data-canvas-wallpaper='on'] .canvas-empty"),
       'пустое состояние холста обязано читаться на картинке так же',
+    );
+  });
+
+  it('фоновый цвет карты: счётчик и подписи защищены теми же правилами (ad682693)', () => {
+    assert.deepEqual(canvasColorOverlayProblems(canvasCss), [], 'рабочий файл обязан быть чистым');
+    // Подпись потеряла селектор фонового цвета — правило плашки не действует.
+    const missingLabel = canvasCss.replace(":root[data-canvas-color='on'] .zone-empty,\n", '');
+    assert.notEqual(missingLabel, canvasCss, 'мутация «селектор подписи цвета снят» не применилась');
+    assert.ok(
+      canvasColorOverlayProblems(missingLabel).some((p) => p.includes('нет правила плашки подписи')),
+      'потеря селектора плашки при фоновом цвете обязана краснить',
+    );
+    // Пустое состояние холста потеряло селектор фонового цвета.
+    const missingEmpty = canvasCss.replace(
+      ",\n:root[data-canvas-color='on'] .canvas-empty",
+      '',
+    );
+    assert.notEqual(missingEmpty, canvasCss, 'мутация «селектор .canvas-empty снят» не применилась');
+    assert.ok(
+      canvasColorOverlayProblems(missingEmpty).some((p) => p.includes('пустое состояние холста')),
+      'потеря .canvas-empty при фоновом цвете обязана краснить',
+    );
+    // Полупрозрачная плашка счётчика над цветовым фоном.
+    const staleCount = mutateFirstDeclaration(
+      canvasCss,
+      ":root[data-canvas-color='on'] .zone-count {",
+      'background',
+      'color-mix(in srgb, var(--surface) 78%, transparent)',
+    );
+    assert.ok(
+      canvasColorOverlayProblems(staleCount).some((p) => p.includes('плашка счётчика')),
+      'полупрозрачная плашка счётчика при фоновом цвете обязана краснить',
     );
   });
 
@@ -888,7 +982,9 @@ describe('сторож: смена режима перекрашивает те�
     const surfaceText = String(rootStyle.getPropertyValue('--surface') ?? '');
     const layerBg = String(rootStyle.getPropertyValue('--layer-bg') ?? '').trim();
     const bgText = layerBg !== '' ? layerBg : String(rootStyle.getPropertyValue('--bg') ?? '');
-    const wallpaper = doc.documentElement.getAttribute('data-canvas-wallpaper') === 'on';
+    const wallpaper =
+      doc.documentElement.getAttribute('data-canvas-wallpaper') === 'on' ||
+      doc.documentElement.getAttribute('data-canvas-color') === 'on';
     const surface = parseCssColor(surfaceText);
     const background = parseCssColor(bgText);
     if (surface === null || background === null) {
@@ -985,6 +1081,41 @@ describe('сторож: смена режима перекрашивает те�
       'возврат в светлую тему — прежний цвет цифр',
     );
     assert.deepEqual(counterColorProblems(), []);
+    dispose();
+    mountHost = null;
+  });
+
+  it('фоновый цвет карты считается той же непрозрачной плашкой, что и картинка (ad682693)', async () => {
+    const dispose = await mount('current', 'light');
+    const doc = (globalThis as any).document;
+    doc.documentElement.setAttribute('data-canvas-color', 'on');
+    store.update({
+      canvasBackground: {
+        status: 'ok',
+        value: {
+          variant: 'color',
+          top: '#112233',
+          middle: '#445566',
+          bottom: '#778899',
+          angle: 0,
+        },
+      },
+    });
+    await settle(2);
+    assert.deepEqual(
+      counterColorProblems(),
+      [],
+      'при фоновом цвете цифры счётчика считаются от непрозрачной --surface',
+    );
+
+    doc.documentElement.removeAttribute('data-canvas-color');
+    doc.documentElement.setAttribute('data-canvas-wallpaper', 'on');
+    store.update({});
+    await settle(2);
+    assert.deepEqual(counterColorProblems(), [], 'переключение на картинку сохраняет плашку');
+    doc.documentElement.removeAttribute('data-canvas-wallpaper');
+    doc.documentElement.removeAttribute('data-canvas-color');
+    store.update({ canvasBackground: { status: 'absent' } });
     dispose();
     mountHost = null;
   });
@@ -1096,3 +1227,39 @@ describe('сторож: смена режима перекрашивает те�
     mountHost = null;
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '116cf3801d96bfa8';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'реальный canvas.css удовлетворяет всем правилам слоёв счётчика и подписей', hash: '7a199e3f83c42288' },
+  { name: 'счётчик зоны — верхний слой канвы (z=12), выше анимационных копий (8)', hash: '17ed50eeb6378a0a' },
+  { name: 'при активной картинке счётчик получает непрозрачную тематическую плашку', hash: 'd21a1aed03ac1ff9' },
+  { name: 'подписи канвы выше сетки зоны и читаемы на картинке «тихой» плашкой', hash: '1819e670a4acf833' },
+  { name: 'фоновый цвет карты: счётчик и подписи защищены теми же правилами (ad682693)', hash: '0c776585871f2da5' },
+  { name: 'вложенные состояния подписи (загрузка/ошибка) наследуют цвет плашки', hash: '971710071ee2fca9' },
+  { name: 'доля плашки в CSS совпадает с константой цвета счётчика', hash: '2d5f8cc8ccabda8d' },
+  { name: 'негативная проба: откат правки в РЕАЛЬНОМ canvas.css ловится', hash: 'aa9996d00ad219a7' },
+  { name: 'все 12 блоков (6 тем × 2 режима): с картинкой и без неё ≥ 7 : 1', hash: '101158a3574a0027' },
+  { name: 'мутационная проба: цвет от --bg вместо плашки ловится', hash: '9ded4c6c18d04efa' },
+  { name: 'доли подложки и текста — 85 % / 92 %, как в инварианте', hash: 'f6b4c89d238d5cec' },
+  { name: 'все 12 блоков: текст на композите подложки ≥ 4.5 : 1 при любой светлоте картинки', hash: '24e3ade211f4fbf0' },
+  { name: 'мутации: непрозрачная плашка, полный текст и отклонённые 80 %/88 % ловятся', hash: 'ebf2a804390d606e' },
+  { name: 'контур круга 1 в canvas.css не остался нигде', hash: 'b37ca1fa65d7e5b9' },
+  { name: 'токены: fade 73px (честный ÷2 от 427px) и плотность 0.7', hash: '1e295c4ebd8b87b0' },
+  { name: 'протяжённость полосы = ядро + 2 × fade ≈ ½ прежней (мутационно)', hash: 'c38353081f6e337c' },
+  { name: 'полоса красится этими токенами, затухание сохранено', hash: 'c3150d22fd41f216' },
+  { name: 'полоса остаётся заметной при максимальном тинте картинки', hash: '00a840947be30b8a' },
+  { name: 'светлый → тёмный → светлый: цифры перекрашены и читаемы без рендера', hash: '5b72661c5526bf06' },
+  { name: 'фоновый цвет карты считается той же непрозрачной плашкой, что и картинка (ad682693)', hash: '01b61907adf3f5b2' },
+  { name: 'негативная проба: плашка перекрасилась, текст остался — краснеет', hash: '6aa5e530f8858822' },
+  { name: 'смена слоя с собственными цветами перекрашивает цифры от --layer-bg', hash: 'bd2da229bb45e668' },
+  { name: 'правка цвета фона активного слоя (id тот же) перекрашивает каждый счётчик', hash: '439136617e935efe' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-canvas-overlay-layers.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

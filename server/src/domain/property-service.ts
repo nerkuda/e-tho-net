@@ -115,6 +115,34 @@ import {
 } from './type-hierarchy.js';
 import { resolveThoughtId } from './thought-id.js';
 import { firstSentence } from './response-projection.js';
+import { enforceLinkLock, enforceLock } from './lock-service.js';
+
+/**
+ * Захват владельца значения свойства: мысль — `thought`, связь — сама связь
+ * и её концы (f8d55c19: связь с захваченной мыслью недоступна для записи).
+ */
+function enforcePropertyOwnerLock(
+  ndb: NetworkDb,
+  ownerType: PropertyOwnerType,
+  ownerId: string,
+  actorUserId: string | null,
+): void {
+  if (ownerType === 'thought') {
+    enforceLock(ndb, 'thought', ownerId, actorUserId);
+  } else {
+    enforceLinkLock(ndb, ownerId, actorUserId);
+  }
+}
+
+/** Захват типа-владельца привязки/переопределения свойства. */
+function enforceTypeOwnerLock(
+  ndb: NetworkDb,
+  ownerType: TypeOwnerType,
+  ownerId: string,
+  actorUserId: string | null,
+): void {
+  enforceLock(ndb, ownerType, ownerId, actorUserId);
+}
 
 // ===========================================================================
 // Shared helpers
@@ -1181,8 +1209,10 @@ function insertLinkRow(
   position: number,
   actorUserId: string,
 ): { id: string; created: boolean; restored: boolean } {
+  enforceLinkLock(ndb, null, actorUserId, [sourceId, targetId]);
   const twin = findLinkTripleRow(ndb, sourceId, targetId, linkTypeId);
   if (twin !== null) {
+    enforceLinkLock(ndb, twin.id, actorUserId);
     if (twin.marked_for_deletion) {
       restoreLinkRow(ndb, twin.id, actorUserId, { position });
       return { id: twin.id, created: false, restored: true };
@@ -1351,6 +1381,7 @@ export function writePropertySet(
   options: PropertyWriteSetOptions = {},
 ): PropertyWriteSetResult {
   return ndb.transaction(() => {
+    enforceLock(ndb, 'thought', ownerId, actorUserId);
     const addMap = blocks.properties ?? {};
     const removeMap = blocks.properties_remove ?? {};
     const replaceMap = blocks.properties_replace ?? {};
@@ -1713,6 +1744,9 @@ function setLinkPropertyTargets(
       );
     }
   }
+  // Захват владельца или любой цели блокирует запись набора связей (f8d55c19).
+  enforceLock(ndb, 'thought', ownerId, actorUserId);
+  enforceLinkLock(ndb, null, actorUserId, targetIds);
 
   const existing = listLiveLinkTargets(ndb, ownerId, linkTypeId, direction);
   const wanted = new Set(targetIds);
@@ -1788,6 +1822,7 @@ export function setLinkPropertySourcesForTarget(
     const resolvedSourceIds = [
       ...new Set(sourceIds.map((id) => resolveTargetThoughtId(ndb, id))),
     ];
+    enforceLinkLock(ndb, null, actorUserId, [ownerId, ...resolvedSourceIds]);
     // owner — цель: рёбра ищем направлением `in`, противоположный конец — источник.
     const existing = listLiveLinkTargets(ndb, ownerId, linkTypeId, 'in');
     const wanted = new Set(resolvedSourceIds);
@@ -1819,6 +1854,7 @@ function setLinkPosition(
   position: number,
   actorUserId: string,
 ): void {
+  enforceLinkLock(ndb, linkId, actorUserId);
   // Живой дубль тройки в слое делает вставку тени невозможной — внятная 422
   // `duplicate edges` вместо сырого сбоя SQLite (ошибка a9615f9b).
   materializeLiveLinkShadow(ndb, linkId);
@@ -1957,12 +1993,14 @@ function addLinkPropertyTarget(
       },
     );
   }
+  enforceLinkLock(ndb, null, actorUserId, [ownerId, targetId]);
   const existing = listLiveTargetEdges(ndb, ownerId, prop, directions).get(targetId);
   if (existing !== undefined) {
     return { linkId: existing.link_id, created: false, restored: false };
   }
   const trashed = findTrashedTwin(ndb, ownerId, prop, targetId, directions);
   if (trashed !== null) {
+    enforceLinkLock(ndb, trashed, actorUserId);
     // Restore keeps the edge's permanent comment, attachments and properties.
     restoreLinkRow(
       ndb,
@@ -2878,6 +2916,7 @@ export function updateNetworkProperty(
   actorUserId: string,
   opts: PropertyWriteOptions = {},
 ): NetworkProperty {
+  enforceLock(ndb, 'property', id, actorUserId);
   const current = getNetworkProperty(ndb, id);
   if (!current) {
     throw new EtnError('NOT_FOUND', `property ${id} not found`, { entity: 'property', id });
@@ -2995,7 +3034,14 @@ export function updateNetworkProperty(
       }
     }
     if (nextType !== undefined && nextType !== current.value_type) {
-      migratePropertyValues(ndb, id, current.value_type, nextType);
+      migratePropertyValues(
+        ndb,
+        id,
+        current.value_type,
+        nextType,
+        current.config?.multiple === true,
+        finalConfig?.multiple === true,
+      );
     }
     // Правка link_type (0.8.1) — до UPDATE свойства, чтобы новое имя
     // свойства (вычисляемое из link_type.name_forward/reverse) уже было
@@ -3133,6 +3179,7 @@ export function deleteNetworkProperty(
   id: string,
   opts: DeleteNetworkPropertyOptions = {},
 ): DeletePropertyResult {
+  enforceLock(ndb, 'property', id, opts.actorUserId ?? null);
   const current = getNetworkProperty(ndb, id);
   if (!current) {
     throw new EtnError('NOT_FOUND', `property ${id} not found`, { entity: 'property', id });
@@ -3789,6 +3836,7 @@ export function setTypePropertyDefaultOverride(
   actorUserId: string,
 ): boolean {
   return ndb.transaction(() => {
+    enforceTypeOwnerLock(ndb, ownerType, ownerId, actorUserId);
     const { prop, side } = assertOverridableProperty(ndb, ownerType, ownerId, propertyId, {
       requireInherited: false,
     });
@@ -3875,6 +3923,7 @@ export function setTypePropertyDescriptionOverride(
 ): void {
   const normalized = normalizeDescription(description);
   ndb.transaction(() => {
+    enforceTypeOwnerLock(ndb, ownerType, ownerId, actorUserId);
     const { prop } = assertOverridableProperty(ndb, ownerType, ownerId, propertyId, {
       requireInherited: true,
     });
@@ -4048,6 +4097,7 @@ export function createTypeProperty(
   validateTypeOwnerType(ownerType);
   const key = validateKey(input.key);
   return ndb.transaction(() => {
+    enforceTypeOwnerLock(ndb, ownerType, ownerId, actorUserId);
     // S5 (13-layers.md §13): the owner must resolve in the connection's layer
     // context — a base write cannot attach a binding to a layer-only type,
     // and a layer write cannot attach one to a type tombstoned in its chain.
@@ -4199,9 +4249,17 @@ const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}($|T)/;
 function convertStoredValue(
   value: string | number | boolean | string[],
   to: PropertyValueType,
+  multiple = false,
 ): { column: string; raw: string | number | null } | null {
   if (Array.isArray(value)) {
-    if (to === 'text' || to === 'url') return { column: 'value_text', raw: value.join(', ') };
+    if (to === 'text' || to === 'url') {
+      // Оба вида хранят множественный набор JSON-массивом (0.17.3, ошибка
+      // 328189e2); в скалярную форму — прежняя склейка через запятую.
+      return {
+        column: 'value_text',
+        raw: multiple ? JSON.stringify(value) : value.join(', '),
+      };
+    }
     return null;
   }
   switch (to) {
@@ -4271,6 +4329,8 @@ function migratePropertyValues(
   propertyId: string,
   from: PropertyValueType,
   to: PropertyValueType,
+  fromMultiple = false,
+  toMultiple = false,
 ): void {
   const rows = ndb
     .prepare('SELECT * FROM property_values_v WHERE property_id = ?')
@@ -4279,7 +4339,7 @@ function migratePropertyValues(
   for (const row of rows) {
     // No definition here (only the source value type) — the data-driven array
     // parse inside readValue covers stored multiple values without the flag.
-    const value = readValue(row, from);
+    const value = readValue(row, from, fromMultiple);
     // Конверсия при смене value_type между скалярными категориями; форма
     // `CrossNetworkRefValue[]` (задача 7849008a) здесь не появляется —
     // `readValue` для cross_network_ref возвращает сырой адрес-строку или
@@ -4287,7 +4347,7 @@ function migratePropertyValues(
     const converted =
       value === null
         ? null
-        : convertStoredValue(value as string | number | boolean | string[], to);
+        : convertStoredValue(value as string | number | boolean | string[], to, toMultiple);
     if (converted === null) {
       // S4: физически в основе, надгробием в слое (13-layers.md §5.2).
       deleteRowLayered(ndb, 'property_values', row.id);
@@ -4335,6 +4395,7 @@ export function updateTypeProperty(
   const nextType = changes.value_type !== undefined ? validateValueType(changes.value_type) : undefined;
 
   return ndb.transaction(() => {
+    enforceTypeOwnerLock(ndb, current.owner_type, current.owner_id, actorUserId);
     // Registry-level edits (nature): one property, every attaching type.
     const registryChanges: NetworkPropertyUpdateInput = {};
     if (nextKey !== undefined && nextKey !== current.key) registryChanges.name = nextKey;
@@ -4420,6 +4481,7 @@ export function deleteTypeProperty(ndb: NetworkDb, id: string, actorUserId: stri
     throw new EtnError('NOT_FOUND', `property ${id} not found`, { entity: 'type_property', id });
   }
   ndb.transaction(() => {
+    enforceTypeOwnerLock(ndb, current.owner_type, current.owner_id, actorUserId);
     // S4 (13-layers.md §5.2): in a working layer the detach materialises a
     // tombstone over the binding; the base rows stay intact.
     deleteRowLayered(ndb, 'type_properties', id);
@@ -4470,6 +4532,7 @@ function stripLegacyAllowedTargetType(
   const cfg = prop.config ?? {};
   const allowed = cfg.allowed_target_type_ids;
   if (!Array.isArray(allowed) || !allowed.includes(typeId)) return;
+  enforceLock(ndb, 'property', propertyId, actorUserId);
   const nextConfig: PropertyConfig = { ...cfg };
   const remaining = allowed.filter((entry) => entry !== typeId);
   if (remaining.length > 0) nextConfig.allowed_target_type_ids = remaining;
@@ -4505,6 +4568,7 @@ export function reorderTypeProperties(
   actorUserId: string,
 ): PropertyDefinition[] {
   return ndb.transaction(() => {
+    enforceTypeOwnerLock(ndb, ownerType, ownerId, actorUserId);
     // S4: в слое порядок — правка теневых копий привязок (13-layers.md §5.1).
     const stmt = ndb.prepare(
       'UPDATE type_properties SET position = ? WHERE id = ? AND owner_type = ? AND owner_id = ? AND layer_id = ?',
@@ -4544,21 +4608,37 @@ interface PropertyValueRow {
   updated_at_ms: number;
 }
 
+/** Колонки значения, необходимые {@link readValue} (в т.ч. классификаторам). */
+export type StoredValueRow = Pick<
+  PropertyValueRow,
+  'value_text' | 'value_date' | 'value_number' | 'value_bool' | 'value_thought_ref'
+>;
+
 /**
  * Map a stored row back into the typed {@link PropertyValue.value} according to
  * the property's `value_type`, reading only the matching column.
  *
- * `url` (multiple form): `value_text` stores a JSON array; the stored shape
- * wins over the `multiple` flag (task 0.6.2).
+ * `text`/`url` (multiple form): `value_text` stores a JSON array; the stored
+ * shape wins over the `multiple` flag (task 0.6.2; for `text` — 0.17.3,
+ * error 328189e2). Scalar `text` (without `config.multiple`) is always read
+ * verbatim.
  */
-function readValue(
-  row: PropertyValueRow,
+export function readValue(
+  row: StoredValueRow,
   valueType: PropertyValueType,
   multiple = false,
 ): PropertyValueValue {
   switch (valueType) {
-    case 'text':
-      return row.value_text;
+    case 'text': {
+      const raw = row.value_text;
+      if (raw === null) return null;
+      if (!multiple) return raw;
+      if (raw.startsWith('[')) {
+        const parsed = parseStoredTextList(raw);
+        if (parsed !== null) return parsed;
+      }
+      return [raw];
+    }
     case 'url': {
       const raw = row.value_text;
       if (raw === null) return null;
@@ -4607,7 +4687,7 @@ function readValue(
 
 /**
  * `true` when the property allows several values of its `value_type`
- * (`url` only; `text` keeps its comma-join form).
+ * (`text`, `url`, `cross_network_ref`, `publication`, legacy `thought_ref`).
  */
 function isMultipleProperty(prop: PropertyLike): boolean {
   if (prop.config?.multiple !== true) return false;
@@ -4615,8 +4695,10 @@ function isMultipleProperty(prop: PropertyLike): boolean {
   // но для value-handling (тесты, унаследованные архивы) — multiple
   // распознаётся и для thought_ref. cross_network_ref (0.8.3, задача
   // 7849008a) — массив кросс-сетевых адресов, publication (0.11.1, задача
-  // f37b468d) — массив id публикаций.
+  // f37b468d) — массив id публикаций. text (0.17.3, ошибка 328189e2) —
+  // тот же набор, что и url: JSON-массив строк.
   return (
+    prop.value_type === 'text' ||
     prop.value_type === 'url' ||
     prop.value_type === 'thought_ref' ||
     prop.value_type === 'cross_network_ref' ||
@@ -4644,6 +4726,23 @@ function parseRefIds(raw: string): string[] {
   } catch {
     return [];
   }
+}
+
+/**
+ * Parse a stored multiple `text` payload (`["a","b"]` JSON) into strings.
+ * Returns `null` when the raw string is not a JSON array of strings — it is
+ * then a legacy scalar value and reads as one element.
+ */
+function parseStoredTextList(raw: string): string[] | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.every((v) => typeof v === 'string')) {
+      return parsed as string[];
+    }
+  } catch {
+    // Не JSON — легаси-скаляр, читается одним значением.
+  }
+  return null;
 }
 
 /**
@@ -6327,7 +6426,12 @@ export function countThoughtRefUsages(ndb: NetworkDb, thoughtId: string): number
  * двумя строками. Плечо `thought_ref`-значений исчезло вместе с видом значения
  * (миграция 040) — все ссылки рёбра.
  */
-export function clearThoughtRefUsages(ndb: NetworkDb, thoughtId: string): number {
+export function clearThoughtRefUsages(
+  ndb: NetworkDb,
+  thoughtId: string,
+  actorUserId: string | null = null,
+): number {
+  enforceLock(ndb, 'thought', thoughtId, actorUserId);
   let cleared = 0;
   // Legacy (миграция 040): удаляем оставшиеся строки property_values с
   // thought_ref-ссылкой на цель (тестовые фикстуры, унаследованные архивы).
@@ -6365,7 +6469,7 @@ export function clearThoughtRefUsages(ndb: NetworkDb, thoughtId: string): number
       // корзина для ребра из основы/предков. Живой дубль тройки снимается
       // целиком (ошибка 374c9776), но счёт — по логическим ссылкам: вторая
       // строка того же ребра ничего не добавляет, это одна снятая ссылка.
-      if (removeLinkTargets(ndb, link.id, 'system').length > 0) cleared += 1;
+      if (removeLinkTargets(ndb, link.id, actorUserId).length > 0) cleared += 1;
     }
   }
   return cleared;
@@ -6390,14 +6494,33 @@ function validateAndCoerce(
     return { column, raw: null };
   }
   switch (prop.value_type) {
-    case 'text':
+    case 'text': {
+      if (Array.isArray(value)) {
+        if (!isMultipleProperty(prop)) {
+          throw new EtnError(
+            'VALIDATION_ERROR',
+            `property "${prop.name}" does not allow multiple values`,
+            { key: prop.name, expected: 'text', multiple: false },
+          );
+        }
+        const texts = [...new Set(value as string[])];
+        if (texts.length === 0) return { column, raw: null };
+        if (texts.some((text) => typeof text !== 'string')) {
+          throw new EtnError('VALIDATION_ERROR', `property "${prop.name}" expects text strings`, {
+            key: prop.name,
+            expected: 'text',
+          });
+        }
+        return { column, raw: JSON.stringify(texts) };
+      }
       if (typeof value !== 'string') {
         throw new EtnError('VALIDATION_ERROR', `property "${prop.name}" expects text`, {
           key: prop.name,
           expected: 'text',
         });
       }
-      return { column, raw: value };
+      return { column, raw: isMultipleProperty(prop) ? JSON.stringify([value]) : value };
+    }
     case 'url': {
       if (Array.isArray(value)) {
         if (!isMultipleProperty(prop)) {
@@ -6685,6 +6808,7 @@ export function setPropertyValue(
     });
   }
   return ndb.transaction(() => {
+    enforcePropertyOwnerLock(ndb, ownerType, ownerId, actorUserId);
     // Порядок фиксирован контрактом, а не тестами (аудит 12.12.2026): сначала
     // резолв свойства. Владельца проверяет единственное место —
     // `attachedPropertyIds` в общей ветке записи (для владельца-ребра — та же
@@ -6988,6 +7112,7 @@ export function setPropertyValueById(
     });
   }
   return ndb.transaction(() => {
+    enforcePropertyOwnerLock(ndb, ownerType, ownerId, actorUserId);
     const owner = ndb.prepare(`SELECT 1 FROM ${ownerTable(ownerType)} WHERE id = ?`).get(ownerId);
     if (!owner) {
       throw new EtnError('NOT_FOUND', `${ownerType} ${ownerId} not found`, {
@@ -7036,6 +7161,7 @@ export function setPropertyValues(
   crossNetworkAccess?: CrossNetworkAccessContext,
 ): Record<string, PropertyValue> {
   return ndb.transaction(() => {
+    enforcePropertyOwnerLock(ndb, ownerType, ownerId, actorUserId);
     const stored: Record<string, PropertyValue> = {};
     for (const [key, value] of Object.entries(values)) {
       stored[key] = setPropertyValue(
@@ -7101,6 +7227,7 @@ export function addLinkPropertyValue(
     });
   }
   return ndb.transaction(() => {
+    enforceLock(ndb, 'thought', ownerId, actorUserId);
     // Владелец — мысль (выше): без него ребро было бы сиротским, а событие и
     // аудит описывали бы несуществующую карточку (ошибка 4d522a2e). Проверка —
     // ДО резолва определения: иначе ненайденный владелец молча получает
@@ -7195,6 +7322,7 @@ export function removeLinkPropertyValue(
     });
   }
   return ndb.transaction(() => {
+    enforceLock(ndb, 'thought', ownerId, actorUserId);
     // Симметричное имя при обеих живых сторонах не должно отказывать `remove`:
     // стороны у значения нет, снимаются оба встречных ребра (876a59ac).
     const prop = resolveDefinition(ndb, ownerType, ownerId, key, side, {
@@ -7301,8 +7429,8 @@ export function computeThoughtCardWarnings(
 
 /**
  * A stored value counts as "filled" when it is not the absence marker
- * (`null`). Empty strings are legitimate values; an empty multiple `url` array
- * is an empty selection and counts as unset.
+ * (`null`). Empty strings are legitimate values; an empty multiple `text`/`url`
+ * array is an empty selection and counts as unset.
  */
 function hasValue(value: PropertyValueValue | undefined): boolean {
   if (value === undefined || value === null) return false;
@@ -7352,6 +7480,7 @@ export function deletePropertyValue(
     });
   }
   return ndb.transaction(() => {
+    enforcePropertyOwnerLock(ndb, ownerType, ownerId, actorUserId);
     // MCP-путь `properties.remove` (sideAddressOnly): `side` — только адрес
     // коллизии display-имён РАЗНЫХ свойств (ce82641f), направление им не
     // выбирается. Поэтому неоднозначность симметричного имени здесь
@@ -7719,49 +7848,29 @@ export function getPropertyCounterMaps(ndb: NetworkDb): {
  * Walk every stored value of a property and classify it as convertible or
  * droppable for the requested `value_type`. Used to surface `converted`/
  * `dropped` counters from the PATCH endpoint without changing the service's
- * signature. Rules mirror {@link convertStoredValue}; NULL always stays NULL.
+ * signature. Rules mirror {@link convertStoredValue}; NULL-строка удаляется
+ * миграцией и считается dropped.
  */
 export function classifyStoredValues(
   ndb: NetworkDb,
   propertyId: string,
   from: PropertyValueType,
   to: PropertyValueType,
+  fromMultiple = false,
 ): { converted: number; dropped: number } {
   const rows = ndb
     .prepare(
-      `SELECT value_text, value_date, value_number, value_bool
+      `SELECT value_text, value_date, value_number, value_bool, value_thought_ref
        FROM property_values_v WHERE property_id = ?`,
     )
-    .all(propertyId) as Array<{
-    value_text: string | null;
-    value_date: string | null;
-    value_number: number | null;
-    value_bool: number | null;
-  }>;
+    .all(propertyId) as StoredValueRow[];
 
   let converted = 0;
   let dropped = 0;
   for (const row of rows) {
-    // Read the stored value as its declared type, then try to convert.
-    let value: string | number | boolean | string[] | null = null;
-    switch (from) {
-      case 'text':
-      case 'url':
-        value = row.value_text;
-        break;
-      case 'date':
-        value = row.value_date;
-        break;
-      case 'number':
-        value = row.value_number;
-        break;
-      case 'bool':
-        value = row.value_bool === null ? null : row.value_bool === 1;
-        break;
-      case 'link':
-        value = null;
-        break;
-    }
+    // Читаем значение так же, как миграция (readValue): легаси-скаляр
+    // множественного text — массив из одного и при конверсии удаляется.
+    const value = readValue(row, from, fromMultiple);
     // Same conversion rules as {@link convertStoredValue}.
     if (canStoredValueConvert(value, to)) converted += 1;
     else dropped += 1;
@@ -7771,10 +7880,10 @@ export function classifyStoredValues(
 
 /** Классификатор одного значения для {@link classifyStoredValues}. */
 function canStoredValueConvert(
-  value: string | number | boolean | string[] | null,
+  value: PropertyValueValue,
   to: PropertyValueType,
 ): boolean {
-  if (value === null) return true; // NULL always stays NULL
+  if (value === null) return false; // NULL-строка удаляется миграцией (ошибка 396400ad)
   if (Array.isArray(value)) {
     return to === 'text' || to === 'url';
   }

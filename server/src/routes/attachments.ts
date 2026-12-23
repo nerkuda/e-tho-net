@@ -286,7 +286,14 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
                     ? ownerAddedEvents(attachment.id, [{ owner_type: ownerType, owner_id }])
                     : []
                   : [{ type: 'attachment.created', data: { attachment } }],
-                activity: [{ kind: 'attachment', action: 'created', attachment }],
+                // Журнал по факту (ошибка 75db9781): создание — `created`;
+                // reuse с новым владением или правкой описания — `updated`;
+                // полный no-op (reuse без нового владения и без правки) — без записи.
+                activity: !stored.reused
+                  ? [{ kind: 'attachment', action: 'created', attachment }]
+                  : stored.ownership_added || upload.description !== null
+                    ? [{ kind: 'attachment', action: 'updated', attachment }]
+                    : [],
               };
             });
             sendCreated(reply, created, { request_id: req.id });
@@ -336,7 +343,13 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
                   ])
                 : []
               : [{ type: 'attachment.created', data: { attachment } }],
-            activity: [{ kind: 'attachment', action: 'created', attachment }],
+            // Журнал по факту (ошибка 75db9781): создание — `created`, reuse с
+            // новым владением — `updated`, полный no-op — без записи.
+            activity: !created.reused
+              ? [{ kind: 'attachment', action: 'created', attachment }]
+              : created.ownership_added
+                ? [{ kind: 'attachment', action: 'updated', attachment }]
+                : [],
           }));
           sendCreated(reply, attachment, { request_id: req.id });
         },
@@ -385,7 +398,13 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
                     ])
                   : []
                 : [{ type: 'attachment.created', data: { attachment: created } }],
-              activity: [{ kind: 'attachment', action: 'created', attachment: created }],
+              // Журнал по факту (ошибка 75db9781): создание — `created`, reuse с
+              // новым владением — `updated`, полный no-op — без записи.
+              activity: !reused
+                ? [{ kind: 'attachment', action: 'created', attachment: created }]
+                : ownership_added
+                  ? [{ kind: 'attachment', action: 'updated', attachment: created }]
+                  : [],
             };
           });
           sendCreated(reply, outcome.created, { request_id: req.id, reused: outcome.reused });
@@ -513,10 +532,22 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
         const ndb = openRouteNetworkDb(deps, req, input.network_id, app.appLogger);
         const result = runWrite(ndb, restWriteFx(deps, req, input.network_id), () => {
           const copied = copyAttachment(ndb, input.attachment_id, parsed, req.auth!.user.id);
-          // С муль-владением (0.12.1) копия = добавление владельцев той же
-          // строке; на каждое новое владение — `attachment.owner.added`
-          // (задача f77382ba, операция 45903e1d).
-          return { result: copied, events: ownerAddedEvents(input.attachment_id, copied.added) };
+          // Муль-владение: копия = добавление владельцев той же строке; новое
+          // владение меняет вложение — строка журнала обновления (51a1f579,
+          // требование b0c7a57c). Без новых владельцев изменения нет, журнал молчит.
+          const snapshot =
+            copied.added.length > 0 ? getAttachment(ndb, input.attachment_id) : null;
+          return {
+            result: copied,
+            events: ownerAddedEvents(input.attachment_id, copied.added),
+            ...(snapshot === null
+              ? {}
+              : {
+                  activity: [
+                    { kind: 'attachment' as const, action: 'updated' as const, attachment: snapshot },
+                  ],
+                }),
+          };
         });
         sendSuccess(reply, result);
       },
@@ -580,8 +611,21 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
             input.owner_ids as string[],
             req.auth!.user.id,
           );
-          // На каждое новое владение — `attachment.owner.added` (операция 6ba247cc).
-          return { result: added, events: ownerAddedEvents(input.attachment_id, added.added) };
+          // Новое владение меняет вложение — строка журнала обновления
+          // (51a1f579, требование b0c7a57c); идемпотентный повтор без
+          // добавленных владений изменения не несёт и журнал не пишет.
+          const snapshot = added.added.length > 0 ? getAttachment(ndb, input.attachment_id) : null;
+          return {
+            result: added,
+            events: ownerAddedEvents(input.attachment_id, added.added),
+            ...(snapshot === null
+              ? {}
+              : {
+                  activity: [
+                    { kind: 'attachment' as const, action: 'updated' as const, attachment: snapshot },
+                  ],
+                }),
+          };
         });
         sendSuccess(reply, result);
       },
@@ -595,16 +639,27 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
         const ownerType = input.owner_type as AttachmentOwnerType;
         const ndb = openRouteNetworkDb(deps, req, input.network_id, app.appLogger);
         const result = runWrite(ndb, restWriteFx(deps, req, input.network_id), () => {
+          // Снимок до снятия: при уходе последнего владельца вложение
+          // удаляется, и строка журнала обязана сохранить его заголовок (51a1f579).
+          const before = getAttachment(ndb, input.attachment_id);
           const removed = removeOwner(
             ndb,
             input.attachment_id,
             ownerType,
             input.owner_id as string,
             input.confirm === true,
+            req.auth!.user.id,
           );
+          // В слое `attachment_deleted` остаётся false (файл общий, не
+          // удаляется — ADR 9f90b010), но надгробие строки вложения прячет
+          // его из `attachments_v`: факт удаления определяем по видимости
+          // (ошибка 82ca4d12).
+          const attachmentRemoved =
+            removed.attachment_deleted || getAttachment(ndb, input.attachment_id) === null;
           // Снятие владения — `attachment.owner.removed` (операция 4924d61e);
-          // уход последнего владельца дополнительно удаляет вложение —
-          // `attachment.deleted`, чтобы подписчики сбросили запись из кэша.
+          // уход последнего владельца (в том числе надгробие в слое)
+          // дополнительно удаляет вложение — `attachment.deleted`, чтобы
+          // подписчики сбросили запись из кэша.
           const events: AnyWriteEvent[] = [
             {
               type: 'attachment.owner.removed',
@@ -614,11 +669,25 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
                 owner_id: input.owner_id as string,
               },
             },
-            ...(removed.attachment_deleted
+            ...(attachmentRemoved
               ? ([{ type: 'attachment.deleted', data: { id: input.attachment_id } }] as const)
               : []),
           ];
-          return { result: removed, events };
+          return {
+            result: removed,
+            events,
+            ...(before === null
+              ? {}
+              : {
+                  activity: [
+                    {
+                      kind: 'attachment' as const,
+                      action: attachmentRemoved ? ('deleted' as const) : ('updated' as const),
+                      attachment: before,
+                    },
+                  ],
+                }),
+          };
         });
         sendSuccess(reply, result);
       },
@@ -682,7 +751,7 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
         };
         const ndb = openRouteNetworkDb(deps, req, input.network_id, app.appLogger);
         const result = runWrite(ndb, restWriteFx(deps, req, input.network_id), () => {
-          const written = updateAttachmentContent(ndb, input.attachment_id, parsed);
+          const written = updateAttachmentContent(ndb, input.attachment_id, parsed, req.auth!.user.id);
           const updated = getAttachment(ndb, input.attachment_id);
           return {
             result: written,

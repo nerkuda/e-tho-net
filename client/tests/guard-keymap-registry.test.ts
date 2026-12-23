@@ -38,16 +38,39 @@
  * базовая линия `MODEL_CASE_LINE`): сторож обязан уметь краснеть, а не только
  * быть зелёным на текущем коде. Линия сверяется двусторонне: снятый кейс,
  * кейс вне линии и пустая линия — красный; удаление строки линии вместе с
- * кейсом неотличимо от «так и было» (граница записана у функции).
+ * кейсом краснит якорь скелета и тексты `it`.
  *
  * **Граница.** Сторож видит только записи, объявленные в модулях, и группы из
- * `ACTION_GROUPS`; одновременное удаление объявления группы и её строки в
- * `ACTION_GROUPS` неотличимо от «так и было» — это ловит проверка, а не тест.
- * Детектор модели проверяет форму набора и на синтетической фикстуре не-массива:
+ * `ACTION_GROUPS`. Детектор модели проверяет форму набора и на синтетической
+ * фикстуре не-массива:
  * модель реестра такую запись не пропускает регистрацией, поэтому честная
  * red-фикстура подаётся прямо в `chordModelProblems`.
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
+ * Якорь самопроверки: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations` держат
+ * полный текст каждого `it(...)`, `SELF_SOURCE_SKELETON_HASH` + `selfSourceSkeletonViolations` —
+ * весь код, фикстуры и чтения источников вне `it`; подмена чтения/источника, no-op
+ * помощника, снятие `it`/ассерта — красный (скелет помнит и число `it`); пара
+ * взаимных якорных `it` ловит снятие каждого из них, identity `SELF_FILE` (где есть) и
+ * `fs.statSync`-сверка — подмену собственного файла копией-фикстурой.
+ * Границы самопроверки (точный список; пересчёт — `npm run guard:anchors -- <пакет>`,
+ * проверка без записи — `npm run guard:anchors:check -- <пакет>`; свежесть якорей
+ * стережёт `guard-anchors-fresh.test.ts`):
+ *  1. Снятие якорного блока целиком (`self-source-anchors:start`…`end`) или обоих
+ *     якорных `it` при целых константах ловится проверкой свежести якорей
+ *     (`npm run guard:anchors:check -- <путь>`; для `guard-*.test.ts` — также
+ *     `guard-anchors-fresh.test.ts` и `npm run guard:anchors:check -- <пакет>`),
+ *     а в сторожах с позитивами-мета «якорь: … удерживается» — ещё и самим
+ *     сторожем (красный логический `it`).
+ *  2. Правка теста с полным пересчётом обоих хешей штатным генератором (включая
+ *     подмену источника/чтения с пересчётом) — открытая граница, вынесена заказчику
+ *     (решение по стандарту `f36a5207`).
+ *  3. `fs.statSync`-сверка сравнивает длину, а не содержимое: подмена чтения
+ *     собственного файла копией-фикстурой той же длины ею не ловится.
+ *  4. Только `guard-attachment-path-boundary`: правило проверяет присутствие вызова
+ *     `resolveStoredAttachmentPathInside` в теле функции, а не в каждой ветке —
+ *     снятие одного из двух вызовов в `resolveBoundedEtnxTargetPath`
+ *     (`export-service.ts`) остаётся зелёным.
  */
 
 import assert from 'node:assert/strict';
@@ -85,6 +108,12 @@ import { ru } from '../src/renderer/lib/locales/ru.js';
 import { zh } from '../src/renderer/lib/locales/zh.js';
 import { appInternals } from '../src/renderer/app.js';
 import { PANEL_COMMAND_DEFS } from '../src/renderer/lib/panel-commands.js';
+import {
+  selfSourceAnchorHash,
+  selfSourceAnchorsViolations,
+  selfSourceSkeletonHash,
+  selfSourceSkeletonViolations,
+} from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(import.meta.dirname, '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -458,8 +487,7 @@ const MODEL_CASE_LINE: readonly string[] = [
  * Линия кейсов самопроверки: пустая линия, снятый кейс и кейс вне линии —
  * красный. Проверка двусторонняя: линия — снимок таблицы кейсов, поэтому её
  * строка не сокращается молча, а новый кейс заводится вместе со строкой линии.
- * Граница: удаление строки линии вместе с кейсом неотличимо от «так и было» —
- * обе стороны данные одного файла (образец — guard-scenario-language-lookup).
+ * Снятие строки линии вместе с кейсом краснит якорь скелета и тексты `it`.
  */
 function caseLineViolations(
   lineName: string,
@@ -493,9 +521,8 @@ function keyFormSignature(form: {
  * Базовая линия таблицы code↔key: снимок фактических строк. Удаление ЛЮБОЙ
  * строки таблицы (и добавление новой без строки линии) — красный, поэтому
  * таблица не может сократиться молча (блокер 2 пятого круга: строка Digit4/$
- * удалялась при зелёном полном прогоне). Граница та же, что у
- * {@link caseLineViolations}: строку линии вместе со строкой таблицы удалить
- * неотличимо — обе стороны данные этого файла.
+ * удалялась при зелёном полном прогоне). Снятие строки линии вместе со строкой
+ * таблицы краснит якорь скелета и тексты `it` (как и у {@link caseLineViolations}).
  */
 const CODE_KEY_FORM_LINE: readonly string[] = [
   'Space| |any',
@@ -1271,3 +1298,91 @@ describe('guard: сочетания только из белого списка 
     ]);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` этого
+ * файла удержан по хешу, а весь остальной код, фикстуры и чтения источников —
+ * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
+ * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
+ * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
+ * чтения; границы самопроверки — точный список 1–4 в шапке файла, пересчёт —
+ * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
+ * `guard-anchors-fresh.test.ts`.
+ */
+const SELF_SOURCE_SKELETON_HASH = '32d4b5b9313d0a4b';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'каждая объявленная группа записей зарегистрирована продакшн-кодом', hash: '12a224c7d3346640' },
+  { name: 'все группы записей проходят модель реестра и дают уникальные id', hash: 'd64313b5c615f67f' },
+  { name: 'пустой набор — только явное «без сочетания», непустой канонический, жест — модификаторы', hash: 'ecc5df390c9654ca' },
+  { name: 'детектор модели краснеет на каждом классе нарушения и чист на законных формах', hash: '35a4c7e214e6c89d' },
+  { name: 'линия таблицы code↔key держит каждую строку: удаление любой — красный', hash: '95364f496f88e2b2' },
+  { name: 'детектор модели и модель реестра согласны: реальные клавиши законны, маркеры отвергнуты', hash: '7903ec3a31de1bfb' },
+  { name: 'линии включения не пусты: каждая группа записей и таблица кейсов содержат данные', hash: 'e16da2173ef24aa1' },
+  { name: 'класс — только у глобального действия, id — в форме «пространство.имя»', hash: 'fcdbfc7f3accba8a' },
+  { name: 'жестовые записи помечены и не занимают сочетания контекста', hash: '435a9ccb23a1976d' },
+  { name: 'id записи объявлен ровно в одной группе', hash: '442f90c523284430' },
+  { name: 'детектор объявлений видит группы записей и не путает прочие константы', hash: '6694d01f605a4fcc' },
+  { name: 'детектор регистрации читает вызовы по AST и не считает комментарий', hash: 'dc4f097dc8d49fb4' },
+  { name: 'titleKey и scopeTitleKey каждой записи есть в ru, en, zh', hash: '7a8d6989423fafd9' },
+  { name: 'детектор ключей видит отсутствующий и пустой перевод', hash: 'f0fdf21d98533e3b' },
+  { name: 'вне белого списка нет ни одного сочетания мимо реестра', hash: '195e99218064df32' },
+  { name: 'в белом списке нет устаревших записей', hash: 'ad28a152e25c8281' },
+  { name: 'каждая запись белого списка обоснована', hash: '0791074e6eb44099' },
+  { name: 'детектор сочетаний: литерал, вычисляемое и комментарий', hash: 'fda9358b350aa0f6' },
+  { name: 'детектор сочетаний видит привязку со спредом и не считает объект занятости', hash: 'cb28c49bed5336a9' },
+  { name: 'детектор сочетаний называет подменённый генератор', hash: 'bbc4247bcdc0f963' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: '20a7fb8741d0850c' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
+];
+
+describe('якорь самопроверки: тексты it не сокращены', () => {
+  it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+      1,
+      'фикстура скелета: несовпавший якорь — красный',
+    );
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+      0,
+      'фикстура скелета: совпавший якорь — чисто',
+    );
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+    const probe = 'it("x", () => { assert.ok(true); })';
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }]).length,
+      0,
+      'фикстура якоря: совпадающий текст — чисто',
+    );
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+      1,
+      'фикстура якоря: изменённый текст — красный',
+    );
+  });
+
+  it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+  });
+});
+/* self-source-anchors:end */

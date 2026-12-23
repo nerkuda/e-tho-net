@@ -243,7 +243,7 @@ describe('компонент заголовка записи: просмотр �
     });
     // Стрелки-индикатора нет. Проверяем ЭЛЕМЕНТ-ребёнка: `firstChild` в браузере
     // — текстовый узел надписи, он есть и без стрелки (шим честен, cca54310).
-    assert.equal(handle.node().firstElementChild, null, 'индикатора-стрелки нет');
+    assert.ok(handle.node().firstElementChild === null, 'индикатора-стрелки нет');
   });
 
   it('`setContent` заменяет надпись у несворачиваемого заголовка, а не дописывает', async () => {
@@ -262,7 +262,7 @@ describe('компонент заголовка записи: просмотр �
     handle.setContent('B', 'B');
 
     assert.equal(handle.node().textContent, 'B', 'старый текст не остался впереди');
-    assert.equal(handle.node().firstElementChild, null, 'иконка не появилась из текста');
+    assert.ok(handle.node().firstElementChild === null, 'иконка не появилась из текста');
   });
 
   it('выход из правки у несворачиваемого заголовка не задваивает надпись', async () => {
@@ -283,9 +283,9 @@ describe('компонент заголовка записи: просмотр �
     assert.equal(handle.node().tagName, 'input', 'правка открыта');
     handle.endEdit(false, false);
 
-    assert.equal(handle.node(), view, 'вернулась та же кнопка-заголовок');
+    assert.ok(handle.node() === view, 'вернулась та же кнопка-заголовок');
     assert.equal(handle.node().textContent, 'A', 'надпись не задвоилась');
-    assert.equal(handle.node().firstElementChild, null, 'стрелки по-прежнему нет');
+    assert.ok(handle.node().firstElementChild === null, 'стрелки по-прежнему нет');
   });
 
   it('повторный `setContent` оставляет только последнюю надпись', async () => {
@@ -318,7 +318,7 @@ describe('компонент заголовка записи: просмотр �
 
     handle.setContent('B', 'B');
 
-    assert.equal(view.firstChild, icon, 'иконка сохранена (та же нода)');
+    assert.ok(view.firstChild === icon, 'иконка сохранена (та же нода)');
     assert.equal(view.firstChild!.tagName, 'svg', 'первый узел — по-прежнему svg');
     assert.equal(view.textContent, 'B', 'надпись заменена');
   });

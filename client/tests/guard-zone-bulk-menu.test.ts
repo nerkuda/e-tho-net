@@ -41,21 +41,51 @@
  * Удаление кейса из таблицы краснит линию кейсов и кейс «согласована»;
  * отключение любой ветки линий краснит `LINE_SELF_CHECK_CASES`.
  *
- * Граница. Одновременное удаление кейса и его строки линии неотличимо от
- * «так и было» (сверка строгая ловит одну сторону); по той же причине новое
- * направление зоны добавляется в `ZONE_DIRS` и линию вместе, а новая
- * фикстурная таблица — в `LINE_SELF_CHECK_BASELINE` отдельной строкой.
+ * Одновременное удаление кейса и его строки линии краснит якорь скелета и
+ * тексты `it`; новое направление зоны добавляется в `ZONE_DIRS` и линию вместе,
+ * а новая фикстурная таблица — в `LINE_SELF_CHECK_BASELINE` отдельной строкой.
  * Набор зон продукта ограничен типом `parents | siblings | children`. Сторож
  * проверяет состав и доступность собранного меню, а не фактическую догрузку
  * зоны — её держат юнит-тесты `zone-bulk.test.ts` и GUI-стенды задачи.
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
+ * Якорь самопроверки: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations` держат
+ * полный текст каждого `it(...)`, `SELF_SOURCE_SKELETON_HASH` + `selfSourceSkeletonViolations` —
+ * весь код, фикстуры и чтения источников вне `it`; подмена чтения/источника, no-op
+ * помощника, снятие `it`/ассерта — красный (скелет помнит и число `it`); пара
+ * взаимных якорных `it` ловит снятие каждого из них, identity `SELF_FILE` (где есть) и
+ * `fs.statSync`-сверка — подмену собственного файла копией-фикстурой.
+ * Границы самопроверки (точный список; пересчёт — `npm run guard:anchors -- <пакет>`,
+ * проверка без записи — `npm run guard:anchors:check -- <пакет>`; свежесть якорей
+ * стережёт `guard-anchors-fresh.test.ts`):
+ *  1. Снятие якорного блока целиком (`self-source-anchors:start`…`end`) или обоих
+ *     якорных `it` при целых константах ловится проверкой свежести якорей
+ *     (`npm run guard:anchors:check -- <путь>`; для `guard-*.test.ts` — также
+ *     `guard-anchors-fresh.test.ts` и `npm run guard:anchors:check -- <пакет>`),
+ *     а в сторожах с позитивами-мета «якорь: … удерживается» — ещё и самим
+ *     сторожем (красный логический `it`).
+ *  2. Правка теста с полным пересчётом обоих хешей штатным генератором (включая
+ *     подмену источника/чтения с пересчётом) — открытая граница, вынесена заказчику
+ *     (решение по стандарту `f36a5207`).
+ *  3. `fs.statSync`-сверка сравнивает длину, а не содержимое: подмена чтения
+ *     собственного файла копией-фикстурой той же длины ею не ловится.
+ *  4. Только `guard-attachment-path-boundary`: правило проверяет присутствие вызова
+ *     `resolveStoredAttachmentPathInside` в теле функции, а не в каждой ветке —
+ *     снятие одного из двух вызовов в `resolveBoundedEtnxTargetPath`
+ *     (`export-service.ts`) остаётся зелёным.
  */
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import fs from 'node:fs';
 
 import { ShimElement } from './dom-shim.js';
+import {
+  selfSourceAnchorHash,
+  selfSourceAnchorsViolations,
+  selfSourceSkeletonHash,
+  selfSourceSkeletonViolations,
+} from './guard-helpers.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -230,7 +260,7 @@ function existingItemsViolations(
 /**
  * Линия кейсов: пустая линия, снятый кейс и кейс вне линии — красный.
  * Сверка строгая (кейс и линия в одном файле): снятие строки линии вместе с
- * кейсом неотличимо от «так и было» — граница описана в шапке файла.
+ * кейсом краснит якорь скелета и тексты `it` (точный список — в шапке файла).
  */
 function caseLineViolations(
   lineName: string,
@@ -440,8 +470,8 @@ const EXISTING_CASES: SelfCheckCase[] = [
 /**
  * Снимки линий кейсов — ЛИТЕРАЛЬНЫЕ перечни, не `map` из таблиц: снятие кейса
  * из таблицы обязано краснить сторож, а не пересчитывать линию. Перечень
- * только растёт; одновременное удаление кейса и строки линии неотличимо —
- * граница описана в шапке файла.
+ * только растёт; снятие кейса и строки линии краснит якорь скелета и тексты
+ * `it` (точный список границ — в шапке файла).
  */
 const PRESENCE_BASELINE: readonly string[] = [
   'наличие: нет «Добавить все»',
@@ -932,3 +962,81 @@ function selfCheck(cases: readonly SelfCheckCase[]): string[] {
   }
   return failures;
 }
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` этого
+ * файла удержан по хешу, а весь остальной код, фикстуры и чтения источников —
+ * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
+ * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
+ * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
+ * чтения; границы самопроверки — точный список 1–4 в шапке файла, пересчёт —
+ * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
+ * `guard-anchors-fresh.test.ts`.
+ */
+const SELF_SOURCE_SKELETON_HASH = '6b041dfb7b76f1ff';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'все три направления: оба пункта на месте, подписи из словаря, без actionId', hash: '2ae2535caec6aabd' },
+  { name: 'доступность меню совпадает с zoneBulkAvailability', hash: '7142c2ed52b4dd35' },
+  { name: 'существующие пункты зоны не изменились', hash: '90a9f0f5f51f8d9f' },
+  { name: 'самопроверка: кейсы наличия краснят и остаются чистыми', hash: '14acb616a7ff2529' },
+  { name: 'самопроверка: кейсы доступности краснят и остаются чистыми', hash: '53e72349fb18e883' },
+  { name: 'самопроверка: кейсы существующих пунктов краснят и остаются чистыми', hash: 'e3dc1928bc9f8a04' },
+  { name: 'линии кейсов самопроверки только растут (пустая линия — красный)', hash: 'a6bdc6e3c782910b' },
+  { name: 'линии направлений зоны и реестра подписей согласованы (пустая линия — красный)', hash: '5cd599a3316febe6' },
+  { name: 'самопроверка: линии включения краснят на пустой линии, снятой строке и лишней записи', hash: '279d23c772b4b1e8' },
+  { name: 'линия кейсов самопроверки линий только растёт (пустая линия — красный)', hash: 'bd775465f4a3151f' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: '20a7fb8741d0850c' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
+];
+
+describe('якорь самопроверки: тексты it не сокращены', () => {
+  it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+      1,
+      'фикстура скелета: несовпавший якорь — красный',
+    );
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+      0,
+      'фикстура скелета: совпавший якорь — чисто',
+    );
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+    const probe = 'it("x", () => { assert.ok(true); })';
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }]).length,
+      0,
+      'фикстура якоря: совпадающий текст — чисто',
+    );
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+      1,
+      'фикстура якоря: изменённый текст — красный',
+    );
+  });
+
+  it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+  });
+});
+/* self-source-anchors:end */

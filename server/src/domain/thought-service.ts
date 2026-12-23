@@ -46,8 +46,10 @@ import { createComment, getPermanentFull } from './comment-service.js';
 import { createBodyExpander } from './transclusion-service.js';
 import { listThoughtHoldingLayers } from './holding-layers.js';
 import {
+  enforceThoughtDeletionCascadeLocks,
   purgeThoughtDeletionDependants,
   tombstoneThoughtDeletionDependants,
+  type DeletedAttachmentSnapshot,
 } from './owner-cleanup.js';
 import {
   countThoughtRefUsages,
@@ -74,7 +76,7 @@ import {
   incomingLinksOf,
   toFocusEdge,
 } from './link-service.js';
-import { enforceLock } from './lock-service.js';
+import { enforceLinkLock, enforceLock } from './lock-service.js';
 import { getThoughtMeta } from './thought-meta.js';
 import {
   FONT_BOLD_BIT,
@@ -827,6 +829,9 @@ function createLinkForNewThought(
   // semantics (docs/03-server-api.md §6.3, docs/05-mcp-server.md §5.2).
   const [sourceId, linkTargetId] =
     createLink.direction === 'parent' ? [targetId, newThoughtId] : [newThoughtId, targetId];
+  // Захват любого конца (в т.ч. существующей цели-родителя) запрещает
+  // создание ребра к ней (f8d55c19: «и связей с захваченной мыслью»).
+  enforceLinkLock(ndb, null, actorUserId, [sourceId, linkTargetId]);
   const typeId = createLink.type_id ?? null;
   // Duplicate guard, NULL-safe on both sides (UNIQUE treats NULL as distinct).
   const dup = ndb
@@ -880,7 +885,7 @@ function replaceStructuralParent(
   thoughtId: string,
   parentId: string,
   actorUserId: string,
-): { removed: Link[]; created: Link | null } {
+): { removed: Link[]; created: Link | null; deletedAttachments: DeletedAttachmentSnapshot[] } {
   if (parentId === thoughtId) {
     throw new EtnError('VALIDATION_ERROR', 'a thought cannot be its own parent', {
       field: 'parent_id',
@@ -895,6 +900,7 @@ function replaceStructuralParent(
     });
   }
   const removed: Link[] = [];
+  const deletedAttachments: DeletedAttachmentSnapshot[] = [];
   let kept = false;
   for (const link of incomingLinksOf(ndb, thoughtId)) {
     if (link.type_id !== null || link.marked_for_deletion) continue;
@@ -902,13 +908,13 @@ function replaceStructuralParent(
       kept = true;
       continue;
     }
-    deleteLink(ndb, link.id, undefined);
+    deletedAttachments.push(...deleteLink(ndb, link.id, undefined, actorUserId));
     removed.push(link);
   }
   const created = kept
     ? null
     : createLink(ndb, { source_id: parentId, target_id: thoughtId, type_id: null }, actorUserId);
-  return { removed, created };
+  return { removed, created, deletedAttachments };
 }
 
 /**
@@ -1130,7 +1136,11 @@ export function updateThought(
    * пишет журнал активности. Форма «массив-коллектор» — та же, что у
    * `createThought` для рёбер link-дефолтов.
    */
-  linkChanges?: { removed: Link[]; created: Link | null },
+  linkChanges?: {
+    removed: Link[];
+    created: Link | null;
+    deletedAttachments?: DeletedAttachmentSnapshot[];
+  },
 ): Thought {
   return ndb.transaction(() => {
     // Object-lock enforcement (task 2031df5e, requirement f8d55c19): чужой
@@ -1302,6 +1312,7 @@ export function updateThought(
       if (linkChanges !== undefined) {
         linkChanges.removed.push(...reparent.removed);
         linkChanges.created = reparent.created;
+        linkChanges.deletedAttachments?.push(...reparent.deletedAttachments);
       }
     }
     return getThoughtOrThrow(ndb, id);
@@ -1373,6 +1384,12 @@ export function checkThoughtDeletion(ndb: NetworkDb, id: string): ThoughtDeletio
  * (views, focus, pins, read metrics) — runs explicitly in the same transaction
  * (see {@link purgeThoughtDeletionDependants}).
  *
+ * Возвращает снимки вложений, которые каскад скрыл в рабочем слое (надгробие
+ * строки) или физически удалил в основе: фасады (REST/MCP) пишут по ним
+ * отдельные записи `attachment`/`deleted` в журнал активности (требование
+ * `b0c7a57c`, ошибка `fb9639ab`). Живые вложения, оставшиеся у других
+ * владельцев, в список не попадают.
+ *
  * S4 (13-layers.md §5.2): in a working layer the deletion is **not** physical
  * — it materialises tombstones over the thought's whole dependent subtree
  * ({@link tombstoneThoughtDeletionDependants}): the thought itself, its
@@ -1395,14 +1412,19 @@ export function deleteThought(
   id: string,
   expectedVersion: number | undefined,
   actorUserId: string | null,
-): void {
-  ndb.transaction(() => {
+): DeletedAttachmentSnapshot[] {
+  return ndb.transaction(() => {
     // Object-lock enforcement (task 2031df5e): чужой захват мысли запрещает
-    // её удаление — 409 LOCKED. Аналогично updateThought. `actorUserId = null`
-    // — для системных операций (trash purge, layer merge cascade): блокировка
-    // чужого держателя не должна мешать системной очистке.
+    // её удаление — 409 LOCKED. Аналогично updateThought. Пользовательская
+    // чистка корзины передаёт реального актора (`routes/trash.ts`, `ops.ts`);
+    // `actorUserId = null` — только авто-purge слоя/merge: блокировка чужого
+    // держателя не должна мешать системной очистке.
     enforceLock(ndb, 'thought', id, actorUserId);
     const current = getThoughtOrThrow(ndb, id);
+    // Захват дочерних объектов каскада (инцидентные связи, их концы,
+    // комментарии и вложения) — до сверки версии и до каскада (f8d55c19,
+    // остаток 4ba7e788, п.7): чужой захват — LOCKED, ничего не удалено.
+    enforceThoughtDeletionCascadeLocks(ndb, id, actorUserId);
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'thought version mismatch', {
         entity: 'thought',
@@ -1420,8 +1442,7 @@ export function deleteThought(
     // S4: a working layer deletes by tombstone — the base row stays intact,
     // the entity just disappears from this layer's chain (§5.2).
     if (!isBaseContext(ndb)) {
-      tombstoneThoughtDeletionDependants(ndb, id);
-      return;
+      return tombstoneThoughtDeletionDependants(ndb, id);
     }
     // S13: refuse physical deletion while other thoughts reference this one
     // through a blocking link-property edge, or while a non-base layer holds a live
@@ -1445,8 +1466,9 @@ export function deleteThought(
     // Everything that used to ride on SQL FKs (links, synonyms, per-user
     // state) or has none (comments, attachments, property values) is cleaned
     // up explicitly, in this transaction — see purgeThoughtDeletionDependants.
-    purgeThoughtDeletionDependants(ndb, id);
+    const deletedAttachments = purgeThoughtDeletionDependants(ndb, id);
     ndb.prepare('DELETE FROM thoughts WHERE id = ?').run(id); // layers:physical-write — физический purge мысли в основе
+    return deletedAttachments;
   });
 }
 

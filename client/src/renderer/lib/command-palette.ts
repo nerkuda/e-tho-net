@@ -28,7 +28,8 @@
  * (`lib/keymap-chords.ts`, ADR `1711a783`), а не в палитре.
  *
  * **Порядок** (требование `308a6fc2`): доступные в текущем контексте первыми,
- * внутри — совпадение с начала названия, затем название на языке интерфейса.
+ * внутри — точное совпадение сочетания выше частичного (ошибка `4e0ba723`),
+ * затем совпадение с начала названия, затем название на языке интерфейса.
  * Состояние (стек контекстов, затенения, редактируемый фокус) снимается ОДИН
  * раз при открытии: пока диалог модален, контексты не меняются, а фокус живёт в
  * поле поиска. Снимок — вход чистой модели {@link buildPaletteEntries}, поэтому
@@ -635,9 +636,35 @@ function wordMatches(entry: PaletteEntry, word: string): boolean {
   return wordMatchesChord(entry, word);
 }
 
-/** Порядок результатов: доступные первыми, затем совпадение с начала названия. */
-function orderOf(a: PaletteEntry, b: PaletteEntry, words: readonly string[]): number {
+/**
+ * Точное совпадение слова запроса с сочетанием записи (ошибка `4e0ba723`):
+ * нормализованные формы сравниваются на равенство, а не подстрокой. Полное
+ * `Ctrl+Alt+Shift+T` не должно проигрывать частичному совпадению вроде
+ * `Ctrl+Alt+Shift+K` (часть `t` находится в `ctrl`). Отбор по-прежнему
+ * подстрочный — точность решает только порядок.
+ */
+function wordMatchesChordExactly(entry: PaletteEntry, word: string): boolean {
+  const canonical = normalizeChord(word)?.toLowerCase() ?? word;
+  return entry.chordForms.some(
+    (form) => (normalizeChord(form)?.toLowerCase() ?? form) === canonical,
+  );
+}
+
+/**
+ * Порядок результатов: доступные первыми, внутри — точное совпадение сочетания
+ * выше частичного, затем совпадение с начала названия и название на языке
+ * интерфейса. При равенстве сохраняется текущий порядок (стабильная сортировка).
+ */
+function orderOf(
+  a: PaletteEntry,
+  b: PaletteEntry,
+  words: readonly string[],
+  exactChord: ReadonlySet<PaletteEntry>,
+): number {
   if (a.available !== b.available) return a.available ? -1 : 1;
+  const exactA = exactChord.has(a);
+  const exactB = exactChord.has(b);
+  if (exactA !== exactB) return exactA ? -1 : 1;
   const needle = words[0] ?? '';
   const startsA = needle !== '' && a.title.toLowerCase().startsWith(needle);
   const startsB = needle !== '' && b.title.toLowerCase().startsWith(needle);
@@ -658,7 +685,13 @@ export function filterPaletteEntries(
     words.length === 0
       ? [...entries]
       : entries.filter((entry) => words.every((word) => wordMatches(entry, word)));
-  return matched.sort((a, b) => orderOf(a, b, words));
+  const exactChord = new Set<PaletteEntry>();
+  if (words.length > 0) {
+    for (const entry of matched) {
+      if (words.some((word) => wordMatchesChordExactly(entry, word))) exactChord.add(entry);
+    }
+  }
+  return matched.sort((a, b) => orderOf(a, b, words, exactChord));
 }
 
 /* ------------------------------------------------------------------ *
@@ -771,7 +804,11 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
     extraClass: 'command-palette-search',
     onInput: (value) => {
       query = value;
-      render();
+      // Смена запроса меняет порядок строк: текущей становится лучшая строка
+      // нового порядка (первая), а не прежняя, случайно оставшаяся в выборке
+      // (ошибка 4e0ba723). Перерисовки без смены запроса (F2, раскладка)
+      // по-прежнему сохраняют текущую строку.
+      render(true);
     },
   });
   searchInput.setAttribute('role', 'combobox');
@@ -1020,9 +1057,9 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
   const onSearchFocus = (): void => refreshAfterCapture();
   searchInput.addEventListener('focus', onSearchFocus);
 
-  function render(): void {
+  function render(resetSelection = false): void {
     visible = filterPaletteEntries(entries, query);
-    const before = nav.current();
+    const before = resetSelection ? null : nav.current();
     reconcileKeyed<PaletteEntry>(list, visible, {
       key: (entry) => `action:${entry.id}`,
       build: (entry) => renderRow(entry),
@@ -1046,7 +1083,7 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
     }
 
     nav.refresh();
-    if (visible.length > 0 && nav.current() === null) {
+    if (visible.length > 0 && (resetSelection || nav.current() === null)) {
       // Первичное построение на открытии (задача fd7a27f7): если последняя
       // ДЕЙСТВИТЕЛЬНО исполненная команда сеанса есть в списке — выделяем её
       // (даже недоступной: Enter покажет причину) и подводим строку в видимую

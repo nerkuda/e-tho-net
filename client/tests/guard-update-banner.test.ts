@@ -43,7 +43,7 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean, collectViolations, type GuardRule } from './guard-helpers.js';
+import { assertGuardClean, collectViolations, type GuardRule, selfSourceAnchorSuite } from './guard-helpers.js';
 
 /** Одноразовые фикстуры прогона: удаляются после файла (ошибка ffe6edd2). */
 const TEMP_DIRS: string[] = [];
@@ -232,3 +232,21 @@ describe('guard: единственная точка баннера рекоме
     ]);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '14065ae0f9894819';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'классы баннера объявлены только в lib/update-banner.ts', hash: '7db067398ba552ed' },
+  { name: 'поле banner вердикта читает только модуль баннера', hash: 'd116db705c377ef6' },
+  { name: 'сторож ловит деструктуризацию и скобочный доступ (fixture)', hash: '362d2f131c26c212' },
+  { name: 'баннер не использует тосты', hash: 'bdbe93b37e893867' },
+  { name: 'страницу релиза клиента открывают только баннер и блокирующий диалог', hash: 'f5d687c1f4f194dc' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-update-banner.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

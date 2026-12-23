@@ -226,7 +226,7 @@ describe('прямая очистка при закрытии диалога (0c
     buttonByLabel(confirm, t('dialog.unsaved.stay')).click();
 
     assert.equal(backdrops().length, 1, 'редактор остался открыт');
-    assert.equal(active(), editor.input, 'фокус вернулся в поле редактора, а не на body');
+    assert.ok(active() === editor.input, 'фокус вернулся в поле редактора, а не на body');
   });
 });
 
@@ -235,7 +235,7 @@ describe('фокус верхнего диалога и ловушка Tab (0c45
     installShim();
     drainDialogs();
     const editor = openEditor();
-    assert.equal(active(), editor.input, 'при открытии редактора курсор — в его поле');
+    assert.ok(active() === editor.input, 'при открытии редактора курсор — в его поле');
 
     editor.input.value = 'правка';
     pressKey('Escape');
@@ -248,7 +248,7 @@ describe('фокус верхнего диалога и ловушка Tab (0c45
       confirm.contains(current!),
       'фокус — в подтверждении, а не в нижележащем диалоге',
     );
-    assert.notEqual(current, editor.input, 'фокус ушёл из редактора');
+    assert.ok(current !== editor.input, 'фокус ушёл из редактора');
   });
 
   it('Tab из чужого места возвращает фокус в верхний диалог', () => {
@@ -292,13 +292,13 @@ describe('фокус верхнего диалога и ловушка Tab (0c45
     last.focused = false;
     pressKey('Tab');
     const afterWrap = active();
-    assert.equal(afterWrap, first, 'Tab с последнего элемента завернулся на первый');
+    assert.ok(afterWrap === first, 'Tab с последнего элемента завернулся на первый');
     assert.equal(confirm.contains(first), true, 'фокус не покинул подтверждение');
 
     // Фокус на первом — Shift+Tab заворачивает на последний.
     doc().activeElement = first;
     pressKey('Tab', { shiftKey: true });
-    assert.equal(active(), last, 'Shift+Tab с первого элемента завернулся на последний');
+    assert.ok(active() === last, 'Shift+Tab с первого элемента завернулся на последний');
   });
 
   it('стрелки ходят по кнопкам панели кнопок подтверждения', () => {
@@ -315,13 +315,13 @@ describe('фокус верхнего диалога и ловушка Tab (0c45
 
     doc().activeElement = stay;
     pressKey('ArrowRight');
-    assert.equal(active(), discard, '→ перевела фокус на следующую кнопку');
+    assert.ok(active() === discard, '→ перевела фокус на следующую кнопку');
     pressKey('ArrowRight');
-    assert.equal(active(), save, '→ перевела фокус на последнюю кнопку');
+    assert.ok(active() === save, '→ перевела фокус на последнюю кнопку');
     pressKey('ArrowRight');
-    assert.equal(active(), stay, '→ с последней кнопки завернула на первую');
+    assert.ok(active() === stay, '→ с последней кнопки завернула на первую');
     pressKey('ArrowLeft');
-    assert.equal(active(), save, '← с первой кнопки завернула на последнюю');
+    assert.ok(active() === save, '← с первой кнопки завернула на последнюю');
   });
 
   it('после «Отменить закрытие» фокус возвращается в редактор', () => {
@@ -363,9 +363,9 @@ describe('порядок ловушки Tab учитывает tabindex (оши�
     root.append(first, positive2, excluded, positive1, wrapper);
 
     const order = collectFocusables(root as unknown as Element);
-    assert.deepEqual(
-      order,
-      [positive1, positive2, first, wrapper],
+    assert.ok(
+      order.length === [positive1, positive2, first, wrapper].length &&
+        order.every((node, i) => (node as unknown) === [positive1, positive2, first, wrapper][i]),
       'порядок: tabindex 1 → 2 → нулевые в порядке DOM; tabindex=-1 пропущен',
     );
   });
@@ -379,7 +379,11 @@ describe('порядок ловушки Tab учитывает tabindex (оши�
     root.append(wrapper, skipped, visible);
 
     const order = collectFocusables(root as unknown as Element);
-    assert.deepEqual(order, [wrapper, visible], 'обёртка включена, кнопка с -1 исключена');
+    assert.ok(
+      order.length === [wrapper, visible].length &&
+        order.every((node, i) => (node as unknown) === [wrapper, visible][i]),
+      'обёртка включена, кнопка с -1 исключена',
+    );
   });
 
   it('кнопки неактивных вкладок (tabIndex=-1) не встают в порядок табуляции', () => {
@@ -426,9 +430,9 @@ describe('модификаторные варианты прежних жест�
 
     doc().activeElement = cancel;
     pressKey('ArrowRight', { shiftKey: true });
-    assert.equal(active(), apply, 'Shift+→ перевела фокус на следующую кнопку');
+    assert.ok(active() === apply, 'Shift+→ перевела фокус на следующую кнопку');
     pressKey('ArrowLeft', { shiftKey: true });
-    assert.equal(active(), cancel, 'Shift+← вернула фокус на предыдущую кнопку');
+    assert.ok(active() === cancel, 'Shift+← вернула фокус на предыдущую кнопку');
   });
 
   it('Ctrl+Shift+Alt+Enter срабатывает как «применить и перейти»', () => {

@@ -2,7 +2,8 @@
  * Диалог «Статистика мыслесети» (задача c69b078d, 0.9.1).
  *
  * Проверяются: модель строк таблицы (порядок, подписи, пустые разбивки у
- * онтологии и слоёв), итоговая строка по вложениям и сборка диалога на
+ * онтологии, дневниковых записей и слоёв), нулевой кейс дневниковых записей,
+ * итоговая строка по вложениям и сборка диалога на
  * DOM-шиме — заголовок из словаря, таблица фасада `lib/ui/table` и футер
  * «Закрыть». Числа приходят из подменённого `window.etn.networks.statistics`.
  */
@@ -34,6 +35,7 @@ const FIXTURE: NetworkStats = {
   thoughts: { total: 12, active: 9, inactive: 2, trashed: 1 },
   links: { total: 20, active: 18, inactive: 1, trashed: 1 },
   publications: { total: 6, active: 4, inactive: 1, trashed: 1 },
+  diary_entries: 7,
   shelves: 3,
   tasks: { total: 4, open: 3, done: 1, subjects_active: 3, subjects_inactive: 1 },
   reminders: 2,
@@ -111,6 +113,7 @@ describe('модель строк статистики (c69b078d)', () => {
         'Мысли',
         'Связи',
         'Публикации',
+        'Дневниковые записи',
         'Задачи',
         'Напоминания',
         'Полки',
@@ -126,6 +129,7 @@ describe('модель строк статистики (c69b078d)', () => {
         'thoughts',
         'links',
         'publications',
+        'diary_entries',
         'tasks',
         'reminders',
         'shelves',
@@ -134,9 +138,9 @@ describe('модель строк статистики (c69b078d)', () => {
     );
   });
 
-  it('разбивка заполнена только у мыслей, связей, публикаций и задач; у напоминаний, онтологии, полок и слоёв — пусто', () => {
+  it('разбивка заполнена только у мыслей, связей, публикаций и задач; у дневниковых записей, напоминаний, онтологии, полок и слоёв — пусто', () => {
     const byKey = new Map(buildStatisticsRows(FIXTURE).map((r) => [r.key, r]));
-    for (const key of ['thought_types', 'properties', 'reminders', 'shelves', 'layers']) {
+    for (const key of ['thought_types', 'properties', 'diary_entries', 'reminders', 'shelves', 'layers']) {
       const row = byKey.get(key)!;
       assert.equal(row.active, null, `${key}: нет разбивки`);
       assert.equal(row.inactive, null);
@@ -166,10 +170,31 @@ describe('модель строк статистики (c69b078d)', () => {
       inactive: 1,
       trashed: 1,
     });
+    assert.deepEqual(byKey.get('diary_entries'), {
+      key: 'diary_entries',
+      label: 'Дневниковые записи',
+      total: 7,
+      active: null,
+      inactive: null,
+      trashed: null,
+    });
     assert.deepEqual(byKey.get('shelves'), {
       key: 'shelves',
       label: 'Полки',
       total: 3,
+      active: null,
+      inactive: null,
+      trashed: null,
+    });
+  });
+
+  it('дневниковые записи: нулевое значение — строка видна, итог 0, разбивка пуста (0.17.3)', () => {
+    const stats: NetworkStats = { ...FIXTURE, diary_entries: 0 };
+    const row = new Map(buildStatisticsRows(stats).map((r) => [r.key, r])).get('diary_entries');
+    assert.deepEqual(row, {
+      key: 'diary_entries',
+      label: 'Дневниковые записи',
+      total: 0,
       active: null,
       inactive: null,
       trashed: null,
@@ -242,6 +267,38 @@ describe('сборка диалога «Статистика мыслесети�
       dialog.findAll('ui-table').length > 0 || dialog.findAll((n) => n.tagName === 'vaadin-grid').length > 0,
       'таблица фасада смонтирована в теле диалога',
     );
+    // Состав под flex-правило ошибки 3ebd988f: диалог строит обёртку
+    // `.admin-table-wrap` с таблицей фасада (`.ui-table`) прямым потомком —
+    // иначе `:has(> .ui-table)` не сработает и таблица снова получит
+    // неопределённую высоту.
+    const statsWrap = dialog.querySelector('.admin-table-wrap');
+    assert.ok(
+      statsWrap !== null &&
+        statsWrap.children.some((child) => child.classList.contains('ui-table')),
+      'диалог кладёт таблицу фасада (`.ui-table`) прямым потомком `.admin-table-wrap`',
+    );
+    // Строка дневниковых записей доехала до таблицы диалога: строго между
+    // «Публикации» и «Задачи», с итогом из DTO и пустой разбивкой (0.17.3).
+    const grid = dialog.findAll((n) => n.tagName === 'vaadin-grid')[0] as
+      | (ShimElement & { items?: unknown[] })
+      | undefined;
+    const rows = (grid?.items ?? []) as Array<{
+      key: string;
+      label: string;
+      total: number;
+      active: number | null;
+      inactive: number | null;
+      trashed: number | null;
+    }>;
+    const diaryIndex = rows.findIndex((r) => r.key === 'diary_entries');
+    assert.ok(diaryIndex > 0, 'строка diary_entries есть в таблице диалога');
+    assert.equal(rows[diaryIndex - 1]?.key, 'publications');
+    assert.equal(rows[diaryIndex + 1]?.key, 'tasks');
+    assert.equal(rows[diaryIndex]?.label, 'Дневниковые записи');
+    assert.equal(rows[diaryIndex]?.total, 7);
+    assert.equal(rows[diaryIndex]?.active, null);
+    assert.equal(rows[diaryIndex]?.inactive, null);
+    assert.equal(rows[diaryIndex]?.trashed, null);
     const labels = dialog
       .findAll((n) => n.classList.contains('ui-btn'))
       .map((n) => n.textContent);
@@ -267,6 +324,28 @@ describe('сборка диалога «Статистика мыслесети�
       readFileSync(path.join(RENDERER_ROOT, 'lib', 'ui', 'table.css'), 'utf8'),
       /\.dialog-stats \.ui-table \.ui-table-grid::part\(header-cell\)\s*\{[^}]*white-space:\s*normal/s,
       'шапке таблицы статистики не разрешён перенос строк',
+    );
+  });
+
+  it('CSS-правило .admin-table-wrap:has(> .ui-table) — flex-колонка (ограниченная высота таблицы, ошибка 3ebd988f)', () => {
+    // Корень ошибки 3ebd988f: `.admin-table-wrap` ограничивает высоту только
+    // `max-height` (неопределённая высота), поэтому `.ui-table { height: 100% }`
+    // не разрешается, и вендорская сетка держит свою `:host { height: 400px }`
+    // поверх потолка 380px: у обёртки полоса прокрутки, у `#table` вторая, а
+    // Vaadin снимает/возвращает рамку последней строки по `overflow~='bottom'`
+    // — бесконечная перераскладка. Flex-колонка на обёртке даёт `.ui-table`
+    // определённую высоту и единственную полосу прокрутки — внутри сетки, как
+    // в остальных списках фасада. Здесь проверяется само CSS-правило; то, что
+    // диалог действительно собирает `.admin-table-wrap` с `.ui-table` внутри,
+    // проверяет тест сборки выше.
+    const dialogsCss = readFileSync(
+      path.join(RENDERER_ROOT, 'styles', 'dialogs.css'),
+      'utf8',
+    ).replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.match(
+      dialogsCss,
+      /\.admin-table-wrap:has\(\s*>\s*\.ui-table\s*\)\s*\{(?=[^}]*\bdisplay:\s*flex\b)(?=[^}]*\bflex-direction:\s*column\b)/s,
+      'обёртка `.admin-table-wrap` с таблицей фасада обязана быть flex-колонкой',
     );
   });
 

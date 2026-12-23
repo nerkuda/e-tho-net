@@ -23,7 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { assertGuardClean, collectViolations, type GuardRule } from './guard-helpers.js';
+import { assertGuardClean, collectViolations, type GuardRule, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(import.meta.dirname, '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -257,3 +257,20 @@ describe('guard: единственный канал row-reorder (223f7d50)', ()
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'fe4dea39cce04add';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'компонента объявлена и переиспользует общий drag-фасад, а не свой жест', hash: '4f49ae74506dae9c' },
+  { name: 'демо-стенд поставлен вместе с задачей (список-прототип, не потребители)', hash: 'f0b88ff92ea0a47c' },
+  { name: 'в рендерере нет локальных DnD и Alt-перестановки вне общего канала', hash: '638c338616ba4016' },
+  { name: 'правила краснеют на умышленном нарушении', hash: '04ae8bf3dc251f19' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-row-reorder.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

@@ -15,7 +15,8 @@ export type StepKind =
   | 'shot'
   | 'assert'
   | 'api'
-  | 'eval';
+  | 'eval'
+  | 'fileLog';
 
 export type RegionCheckKind = 'notBlank' | 'colorAt' | 'hasColor' | 'distinct';
 
@@ -142,6 +143,25 @@ export interface ScenarioStep {
   assert?: NormalizedAssert;
   api?: NormalizedApi;
   eval?: NormalizedExpression;
+  fileLog?: NormalizedFileLog;
+}
+
+/** Ожидаемая запись JSON-lines журнала шага `fileLog`. */
+export type FileLogRecord = Record<string, unknown>;
+
+/** Нормализованное действие `fileLog`: файл журнала и ожидаемые записи. */
+export interface NormalizedFileLog {
+  file: string;
+  expect: FileLogRecord[];
+}
+
+/** Нарушение сверки журнала (`fileLog`). */
+export interface FileLogViolation {
+  index: number | null;
+  field: string | null;
+  actual?: unknown;
+  expected?: unknown;
+  message: string;
 }
 
 /** Словарь ожиданий сценария: ключ → тексты по языкам интерфейса. */
@@ -177,3 +197,19 @@ export declare function resolveStepTexts(
   lang: string,
 ): ScenarioStep;
 export declare function stepHasTexts(step: ScenarioStep): boolean;
+export declare function sameLogValue(actual: unknown, expected: unknown): boolean;
+export declare function parseLogLines(text: string, label?: string): FileLogRecord[];
+export declare function fileLogViolations(
+  logText: string,
+  expected: FileLogRecord[],
+): FileLogViolation[];
+export declare function formatFileLogViolations(violations: FileLogViolation[]): string;
+/**
+ * Подстановка переменных `{{имя}}` в строку (без `{{text:<ключ>}}`); неизвестное
+ * имя (`resolveVar` вернул `undefined`) остаётся как есть. Общая для раннера и
+ * стенда (задача 5eea6e62).
+ */
+export declare function substituteVarsInString(
+  text: string,
+  resolveVar: (key: string) => string | undefined,
+): string;

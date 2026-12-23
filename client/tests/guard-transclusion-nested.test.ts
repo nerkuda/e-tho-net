@@ -25,6 +25,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 const EDITOR = path.join(RENDERER_ROOT, 'editor');
@@ -127,3 +128,23 @@ describe('guard: вложенный редактор блока вместо р�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'a2872bf5ef25aaf5';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'механизм «растворения» удалён из transclusion.ts', hash: '404854d94f6048e3' },
+  { name: 'фасет диапазона правки блока удалён из comment-collapse.ts', hash: '743965de28194e85' },
+  { name: 'режимные CSS-селекторы блока («растворение», ховер-кнопки) не возвращаются', hash: '984f80641014d8e0' },
+  { name: 'кнопки «Отменить/Сохранить трансклюзию» и setBlockEditing удалены', hash: '70da734fb0002f76' },
+  { name: 'вход в блок идёт кареткой: жесты зовут enterBlock', hash: '2fefd2d254feace1' },
+  { name: 'вложенный редактор использует тот же стек расширений и ограничен по глубине', hash: '19a1943e382a2841' },
+  { name: 'гейты порчи данных в md-editor.ts удалены как мёртвые', hash: '498d1dfe1d1b0366' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-transclusion-nested.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

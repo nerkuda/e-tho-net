@@ -40,6 +40,7 @@ import {
   toolJson,
   toolText,
 } from './mcp-helpers.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /** Raw telemetry row of `_system.db`. */
 interface MetricRow {
@@ -684,9 +685,17 @@ describe('Progressive disclosure (940a499d, ADR b2eebf8b)', { skip: !nativeAvail
         // реестр `etn.guide` 15 096 → 15 362 Б из 16 384 Б. Планки подняты
         // 52 400 → 54 500 и 47 200 → 50 000 (осознанный пересмотр ADR
         // b2eebf8b, дата 2026-12-15; факт + малый запас 1 042 / 1 154).
+        // 0.17.3 (задача 37ef3206, «Запас бюджетов MCP критически мал»;
+        // решение заказчика 20.12.2026, пересмотр ADR b2eebf8b, дата
+        // 2026-12-20): планка поднята 54 500 → 59 500 одновременно со
+        // сжатием формулировок. Замер до правки: `tools/list` 54 431 Б
+        // (запас 69), D+I 49 660 Б (запас 340), реестр `etn.guide` 16 367 Б
+        // (запас 17). После сжатия двух фраз `etn.comments.update` (−47 Б) и
+        // вводных строк реестра (−21 Б): `tools/list` 54 384 Б (запас 5 116),
+        // D+I 49 613 Б (запас 5 387), реестр 16 346 Б (запас 4 134).
         assert.ok(
-          bytes <= 54_500,
-          `tools/list JSON is ${bytes} bytes — over the 0.17.2 budget of 54500`,
+          bytes <= 59_500,
+          `tools/list JSON is ${bytes} bytes — over the 0.17.3 budget of 59500`,
         );
         // Потолок числа инструментов: фактическое 27 + запас 3 = 30 (нижняя
         // граница ориентира техпроекта 22e34ba5). Превышение — только
@@ -860,9 +869,15 @@ describe('Progressive disclosure (940a499d, ADR b2eebf8b)', { skip: !nativeAvail
         // сжатием соседних фраз — факт `tools/list` 54 222 Б, D+I 49 451 Б
         // (запас 278 / 549 Б; бюджет не вырос). Планки НЕ менялись
         // (54 500 / 50 000).
+        // 0.17.3 (задача 37ef3206, решение заказчика 20.12.2026): планка
+        // поднята 50 000 → 55 000 (пересмотр ADR b2eebf8b, дата 2026-12-20);
+        // замер до правки — D+I 49 660 Б (запас 340), реестр `etn.guide`
+        // 16 367 Б из 16 384 Б (запас 17). После сжатия — D+I 49 613 Б (запас
+        // 5 387), реестр 16 346 Б из 20 480 Б (запас 4 134); см. блок
+        // `tools/list` выше.
         assert.ok(
-          descriptionsPlusInputSchema <= 50_000,
-          `descriptions+inputSchema is ${descriptionsPlusInputSchema} bytes — over the ADR b2eebf8b budget of 50000`,
+          descriptionsPlusInputSchema <= 55_000,
+          `descriptions+inputSchema is ${descriptionsPlusInputSchema} bytes — over the ADR b2eebf8b budget of 55000`,
         );
       } finally {
         await handle.close();
@@ -872,3 +887,26 @@ describe('Progressive disclosure (940a499d, ADR b2eebf8b)', { skip: !nativeAvail
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого `it(...)` удержан `SELF_SOURCE_ANCHORS`,
+ * остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH` (пересчёт —
+ * `npm run guard:anchors -- <путь файла>`, свежесть — `guard-anchors-fresh.test.ts`,
+ * два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'b56d71164ff1e2fa';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'increments calls_count on success and errors_count on error', hash: 'bf09c505d2e81e77' },
+  { name: 'counts read-only keys (success and rejected mutation)', hash: '4d441dec53459e54' },
+  { name: 'separates rows per network and per key', hash: '3c578289ef1c72d5' },
+  { name: 'a broken telemetry table never fails the tool call', hash: 'da7571e8a3068914' },
+  { name: 'aggregates by tool and cuts permissions for a regular member', hash: '12b40f239f9f63c3' },
+  { name: 'supports tool+key grouping and the from_ms window', hash: 'b303b0ebfbe423eb' },
+  { name: 'how_to prompts return procedural instructions', hash: '97fdf51ff7426598' },
+  { name: 'an unclosed partial merge points to etn.how_to_merge_partial (level 2)', hash: '69110249e8ee8640' },
+  { name: 'a blocked physical deletion points to etn.how_to_purge (level 2)', hash: '580b7dff72c8c771' },
+  { name: 'tools/list stays within the 0.7.3 size budget', hash: '9c8f3ae1cec8ef86' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'mcp-telemetry.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

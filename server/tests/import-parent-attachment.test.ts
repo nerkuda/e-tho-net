@@ -114,7 +114,7 @@ describe(
         const importedChild = result.thoughtIdRemap.get(childId);
         assert.ok(importedRoot !== undefined, 'корень импортирован (remap есть)');
         assert.ok(importedChild !== undefined, 'потомок импортирован (remap есть)');
-        assert.notEqual(importedRoot, rootId, 'корень создан с новым id');
+        assert.equal(importedRoot, rootId, 'корень создан с UUID архива (Q4)');
 
         // Главное утверждение ошибки: связь родитель → корень архива есть.
         assert.equal(

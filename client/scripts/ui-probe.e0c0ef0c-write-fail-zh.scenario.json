@@ -1,0 +1,295 @@
+{
+  "name": "e0c0ef0c-write-fail-zh",
+  "description": "GUI-гейт ошибки e0c0ef0c (zh): ошибки записи файла в main — экспорт публикации (HTML и PDF) и журнал сервера. Стенд сеет публикацию «E0C0-PUB» и включает журнал сервера (stand.scenarioSeed — фикстура ui-probe.e0c0ef0c-dod-e-seed.mjs); serverLanguage zh задаёт язык интерфейса. Штатный стаб main (stand.stubMain, stand.dialogQueue mode write-fail) трижды возвращает путь в несуществующем каталоге no-such-dir-e0c0 рабочего каталога стенда, поэтому запись падает с write_failed: для HTML-экспорта и PDF — тост об ошибке записи файла, для журнала сервера — строка состояния блока сервера; шаг fileLog сверяет журнал {{dialogLog}} ПО ПОРЯДКУ (локализованные заголовки и фильтр PDF); проверяются локализованные тексты без кириллицы и коды границы пустого пути openAttachmentFile/openPath. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-write-fail-zh.scenario.json (режим стенда объявлен в stand сценария).",
+  "stand": {
+    "stubMain": true,
+    "serverLanguage": "zh",
+    "scenarioSeed": "ui-probe.e0c0ef0c-dod-e-seed.mjs",
+    "dialogQueue": {
+      "mode": "write-fail"
+    }
+  },
+  "timeout": 240000,
+  "texts": {
+    "settings": {
+      "ru": "Настройки",
+      "en": "Settings",
+      "zh": "设置"
+    },
+    "logs": {
+      "ru": "Логирование",
+      "en": "Logging",
+      "zh": "日志记录"
+    },
+    "exportParent": {
+      "ru": "Экспортировать",
+      "en": "Export",
+      "zh": "导出"
+    },
+    "exportHtml": {
+      "ru": "Экспорт в HTML",
+      "en": "Export to HTML",
+      "zh": "导出为 HTML"
+    },
+    "exportPdf": {
+      "ru": "Экспорт в PDF",
+      "en": "Export to PDF",
+      "zh": "导出为 PDF"
+    },
+    "saveFailedWrite": {
+      "ru": "Не удалось сохранить файл: ошибка записи файла",
+      "en": "Failed to save the file: file write error",
+      "zh": "无法保存文件：文件写入错误"
+    },
+    "writeFailed": {
+      "ru": "ошибка записи файла",
+      "en": "file write error",
+      "zh": "文件写入错误"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas-focus-row .focus-cloud') !== null"
+    },
+    {
+      "name": "workspace-lang",
+      "timeout": 20000,
+      "waitFor": "document.documentElement.lang === 'zh'"
+    },
+    {
+      "name": "install-helper",
+      "probe": "(() => {\n  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\n  const text = (el) => (el?.textContent || '').trim();\n  const footerError = () => (document.querySelector('.settings-error')?.textContent || '').trim();\n  const notices = () => [...document.querySelectorAll('.notice')].map((n) => (n.querySelector('.notice-text')?.textContent || '').trim());\n  window.__e0f = {\n    sleep,\n    text,\n    footerError,\n    notices,\n    closeNotices: () => { for (const b of [...document.querySelectorAll('.notice-close')]) b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); return document.querySelectorAll('.notice').length; },\n    clickUserMenu: () => { const b = document.querySelector('.top-right button'); if (!b) return 'no-button'; b.click(); return 'ok'; },\n    openSettings: () => { const row = [...document.querySelectorAll('.menu-item')].find((e) => text(e) === '{{text:settings}}'); if (!row) return 'no-item'; row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return 'ok'; },\n    nav: (label) => { const item = [...document.querySelectorAll('.settings-nav-item')].find((e) => text(e) === label); if (!item) return 'no-nav'; item.click(); return 'ok'; },\n    cancelSettings: () => { const b = document.querySelector('.settings-footer-buttons button:nth-child(2)'); if (!b) return 'no-cancel'; if (b.disabled) return 'disabled'; b.click(); return 'ok'; },\n    switchPublications: () => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const b = tabs[3]; if (!b) return 'no-tab'; b.click(); return 'ok'; },\n    openPubMenu: () => { const card = [...document.querySelectorAll('.pub-card')].find((c) => text(c.querySelector('.pub-card-title')) === '{{pubTitle}}'); if (!card) return 'no-card'; const r = card.getBoundingClientRect(); card.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 12, clientY: r.top + 12, button: 2 })); return document.querySelector('.menu') ? 'ok' : 'no-menu'; },\n    clickExportSub: (label) => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const parent = rows.find((r) => text(r.querySelector('.menu-item-label')) === '{{text:exportParent}}'); if (!parent) return 'no-parent'; parent.dispatchEvent(new MouseEvent('mouseenter')); const item = [...document.querySelectorAll('.menu-sub .menu-item')].find((r) => text(r.querySelector('.menu-item-label')) === label); if (!item) return 'no-item'; item.click(); return 'ok'; },\n    serverBox: () => document.querySelectorAll('.settings-logs-block')[1] ?? null,\n    serverMsg: () => { const box = window.__e0f.serverBox(); if (!box) return 'no-box'; const spans = [...box.querySelectorAll(':scope > span')]; const s = spans[spans.length - 1]; return (s?.textContent || '').trim(); },\n    clickDownloadLog: () => { const box = window.__e0f.serverBox(); if (!box) return 'no-box'; const buttons = [...box.querySelectorAll('button')]; const b = buttons[0]; if (!b) return 'no-button'; if (b.disabled) return 'disabled'; b.click(); return 'ok'; }\n  };\n  return 'ok';\n})()",
+      "expect": "ok"
+    },
+    {
+      "name": "html-switch-view",
+      "probe": "window.__e0f.switchPublications()",
+      "expect": "ok"
+    },
+    {
+      "name": "html-publications-visible",
+      "timeout": 20000,
+      "waitFor": "(() => { const host = document.querySelector('.publications-host'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "html-card-visible",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.pub-card .pub-card-title')].some((t) => (t.textContent || '').trim() === '{{pubTitle}}')"
+    },
+    {
+      "name": "html-open-menu",
+      "probe": "window.__e0f.openPubMenu()",
+      "expect": "ok"
+    },
+    {
+      "name": "html-submenu-visible",
+      "timeout": 10000,
+      "waitFor": "[...document.querySelectorAll('.menu > .menu-item')].some((r) => (r.querySelector('.menu-item-label')?.textContent || '').trim() === '{{text:exportParent}}')"
+    },
+    {
+      "name": "html-click-export",
+      "probe": "window.__e0f.clickExportSub('{{text:exportHtml}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "html-toast",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.notice-text')].some((e) => (e.textContent || '').trim() === '{{text:saveFailedWrite}}')"
+    },
+    {
+      "name": "html-toast-clean",
+      "probe": "(() => { const list = window.__e0f.notices(); const joined = list.join(' '); return { list, cyrillic: /[А-Яа-яЁё]/.test(joined) }; })()",
+      "expect": {
+        "list": [
+          "{{text:saveFailedWrite}}"
+        ],
+        "cyrillic": false
+      }
+    },
+    {
+      "name": "html-close-notice",
+      "probe": "window.__e0f.closeNotices()",
+      "expect": 0
+    },
+    {
+      "name": "html-notices-clear",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.notice').length === 0"
+    },
+    {
+      "name": "pdf-open-menu",
+      "probe": "window.__e0f.openPubMenu()",
+      "expect": "ok"
+    },
+    {
+      "name": "pdf-submenu-visible",
+      "timeout": 10000,
+      "waitFor": "[...document.querySelectorAll('.menu > .menu-item')].some((r) => (r.querySelector('.menu-item-label')?.textContent || '').trim() === '{{text:exportParent}}')"
+    },
+    {
+      "name": "pdf-click-export",
+      "probe": "window.__e0f.clickExportSub('{{text:exportPdf}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "pdf-toast",
+      "timeout": 30000,
+      "waitFor": "[...document.querySelectorAll('.notice-text')].some((e) => (e.textContent || '').trim() === '{{text:saveFailedWrite}}')"
+    },
+    {
+      "name": "pdf-toast-clean",
+      "probe": "(() => { const list = window.__e0f.notices(); const joined = list.join(' '); return { list, cyrillic: /[А-Яа-яЁё]/.test(joined) }; })()",
+      "expect": {
+        "list": [
+          "{{text:saveFailedWrite}}"
+        ],
+        "cyrillic": false
+      }
+    },
+    {
+      "name": "pdf-close-notice",
+      "probe": "window.__e0f.closeNotices()",
+      "expect": 0
+    },
+    {
+      "name": "pdf-notices-clear",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.notice').length === 0"
+    },
+    {
+      "name": "log-open-menu",
+      "probe": "window.__e0f.clickUserMenu()",
+      "expect": "ok"
+    },
+    {
+      "name": "log-open-settings",
+      "probe": "window.__e0f.openSettings()",
+      "expect": "ok"
+    },
+    {
+      "name": "log-settings-dialog",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop .settings-nav-item').length >= 5"
+    },
+    {
+      "name": "log-nav",
+      "probe": "window.__e0f.nav('{{text:logs}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "log-download-enabled",
+      "timeout": 20000,
+      "waitFor": "(() => { const box = window.__e0f.serverBox(); if (box === null) return false; const buttons = [...box.querySelectorAll('button')]; return buttons.length >= 2 && buttons[0].disabled === false; })()"
+    },
+    {
+      "name": "log-click-download",
+      "probe": "window.__e0f.clickDownloadLog()",
+      "expect": "ok"
+    },
+    {
+      "name": "log-write-error",
+      "timeout": 20000,
+      "waitFor": "window.__e0f.serverMsg() === '{{text:writeFailed}}'"
+    },
+    {
+      "name": "log-write-error-clean",
+      "probe": "(() => { const msg = window.__e0f.serverMsg(); return { msg, cyrillic: /[А-Яа-яЁё]/.test(msg), footer: window.__e0f.footerError(), notices: window.__e0f.notices() }; })()",
+      "expect": {
+        "msg": "{{text:writeFailed}}",
+        "cyrillic": false,
+        "footer": "",
+        "notices": []
+      }
+    },
+    {
+      "name": "log-close-settings",
+      "probe": "window.__e0f.cancelSettings()",
+      "expect": "ok"
+    },
+    {
+      "name": "log-settings-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "boundary-empty-paths",
+      "probe": "(async () => { const wipe = (r) => ({ status: r?.status ?? null, code: r?.code ?? null }); return { emptyAttachment: wipe(await window.etn.system.openAttachmentFile('')), emptyOpenPath: wipe(await window.etn.system.openPath('')) }; })()",
+      "expect": {
+        "emptyAttachment": {
+          "status": "error",
+          "code": "empty_path"
+        },
+        "emptyOpenPath": {
+          "status": "error",
+          "code": "empty_path"
+        }
+      }
+    },
+    {
+      "name": "dialog-log",
+      "fileLog": {
+        "file": "{{dialogLog}}",
+        "expect": [
+          {
+            "kind": "showSaveDialog",
+            "title": "保存导出"
+          },
+          {
+            "kind": "showSaveDialog",
+            "title": "保存 PDF",
+            "filterNames": [
+              "PDF"
+            ]
+          },
+          {
+            "kind": "showSaveDialog",
+            "title": "保存服务器日志"
+          }
+        ]
+      }
+    },
+    {
+      "name": "final-surfaces-clean",
+      "probe": "(() => { const nodes = [...document.querySelectorAll('.notice, .dialog-backdrop, .settings-footer, .update-banner')]; const joined = nodes.map((e) => e.innerText || '').join(' '); return { cyrillic: /[А-Яа-яЁё]/.test(joined), notices: document.querySelectorAll('.notice').length }; })()",
+      "expect": {
+        "cyrillic": false,
+        "notices": 0
+      }
+    }
+  ]
+}

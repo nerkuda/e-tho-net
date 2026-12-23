@@ -102,10 +102,49 @@ function patch(
   changes: unknown,
   evt: AnyRealtimeEvent,
   version?: number,
+  extra?: Record<string, unknown>,
 ): string[] {
-  const record = patchEntity(kind, id, asPatch(changes), { seq: evt.seq, version });
+  const base = asPatch(changes);
+  const merged =
+    extra === undefined || Object.keys(extra).length === 0 ? base : { ...base, ...extra };
+  const record = patchEntity(kind, id, merged, { seq: evt.seq, version });
   syncProjection(kind, id, record?.entity);
   return [`${kind}:${id}`];
+}
+
+/**
+ * Поля авторства из события обновления сущности (ошибка 046cd76a): сервер
+ * 0.17.3+ кладёт `updated_at`/`updated_at_ms`/`updated_by` в `data` рядом с
+ * `changes`. Берём только присутствующие ключи, чтобы событие старого сервера
+ * или фикстуры без полей не затирало кэшированное значение.
+ */
+function updatedAuthorshipOf(data: {
+  updated_at?: string;
+  updated_at_ms?: number;
+  updated_by?: string;
+}): Record<string, unknown> {
+  const extra: Record<string, unknown> = {};
+  if (data.updated_at !== undefined) extra['updated_at'] = data.updated_at;
+  if (data.updated_at_ms !== undefined) extra['updated_at_ms'] = data.updated_at_ms;
+  if (data.updated_by !== undefined) extra['updated_by'] = data.updated_by;
+  return extra;
+}
+
+/**
+ * Владелец комментария из события обновления (ошибка b51c23db): при смене
+ * первичного владельца `changes` несёт только `targets`, а новые
+ * `owner_type`/`owner_id` приходят полями `data`. Берём только присутствующие
+ * ключи, чтобы событие старого сервера или фикстуры без них не затирало
+ * кэшированного владельца.
+ */
+function commentOwnerOf(data: {
+  owner_type?: string;
+  owner_id?: string;
+}): Record<string, unknown> {
+  const extra: Record<string, unknown> = {};
+  if (data.owner_type !== undefined) extra['owner_type'] = data.owner_type;
+  if (data.owner_id !== undefined) extra['owner_id'] = data.owner_id;
+  return extra;
 }
 
 function drop(kind: EntityKind, id: string): string[] {
@@ -302,7 +341,15 @@ export const realtimeRoutes: RouteTable = {
   ],
   'thought.updated': [
     ruleFor<'thought.updated'>({
-      patch: (evt) => patch('thought', evt.data.id, evt.data.changes, evt, evt.data.version),
+      patch: (evt) =>
+        patch(
+          'thought',
+          evt.data.id,
+          evt.data.changes,
+          evt,
+          evt.data.version,
+          updatedAuthorshipOf(evt.data),
+        ),
       invalidate: (evt) => [
         ...thoughtUpdateKeys(evt.data.id, evt.data.changes as Record<string, unknown>),
         queryKeys.publicationAssemblyAll(),
@@ -369,7 +416,15 @@ export const realtimeRoutes: RouteTable = {
       ],
     }),
     ruleFor<'link.updated'>({
-      patch: (evt) => patch('link', evt.data.id, evt.data.changes, evt, evt.data.version),
+      patch: (evt) =>
+        patch(
+          'link',
+          evt.data.id,
+          evt.data.changes,
+          evt,
+          evt.data.version,
+          updatedAuthorshipOf(evt.data),
+        ),
     }),
   ],
   'link.deleted': [
@@ -405,7 +460,17 @@ export const realtimeRoutes: RouteTable = {
   ],
   'comment.updated': [
     ruleFor<'comment.updated'>({
-      patch: (evt) => patch('comment', evt.data.id, evt.data.changes, evt, evt.data.version),
+      // Владелец — из `data` рядом с `changes` (ошибка b51c23db): при смене
+      // первичного владельца `changes` несёт только полный `targets`.
+      patch: (evt) =>
+        patch(
+          'comment',
+          evt.data.id,
+          evt.data.changes,
+          evt,
+          evt.data.version,
+          commentOwnerOf(evt.data),
+        ),
       invalidate: (evt) => [
         queryKeys.indicatorsAll(),
         queryKeys.chronicleFeedAll(),

@@ -119,7 +119,7 @@ describe('облачка привязок несохранённой запис�
 
     // «+ мысль» к несохранённой записи: строка модели пришла со свежими targets.
     handle.sync(row('rec-1', ['home', 't1']));
-    assert.equal(handle.box as unknown as ShimElement, box, 'узел контейнера сохранён');
+    assert.ok(handle.box as unknown as ShimElement === box, 'узел контейнера сохранён');
     assert.deepEqual(chipTexts(box), ['Мысль t1'], 'мысль видна сразу, без сохранения записи');
 
     handle.sync(row('rec-1', ['home', 't1', 't2']));

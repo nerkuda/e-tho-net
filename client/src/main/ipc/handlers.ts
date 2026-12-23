@@ -37,9 +37,15 @@ import type {
   ClientLanguage,
   ClipboardReadResult,
   ClientLogState,
+  DialogLabels,
+  ExportPdfResult,
+  ImportEtnxResult,
   IpcCallContext,
+  OpenResult,
+  PickArchiveResult,
   PickFileResult,
   PickImageResult,
+  SaveFileResult,
   ServerMaintenanceDto,
   TabViewMode,
 } from './contract.js';
@@ -50,7 +56,6 @@ import { openClientUpdatePage } from '../client-update.js';
 import { readClipboard } from './clipboard.js';
 import { classifyOpenTarget } from './open-target.js';
 import { printHtmlToPdf, type PdfPrintWindow } from '../print-pdf.js';
-import { errText } from '../../renderer/lib/dom.js';
 import { wallpaperCacheDir } from '../wallpaper/wallpaper-cache.js';
 import {
   loadWallpaper,
@@ -310,6 +315,10 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
     ),
   );
   handlers.set(
+    'networks.deletePreference',
+    bind((id: string, key: string) => requireRest(deps).deletePreference(id, key)),
+  );
+  handlers.set(
     'networks.statistics',
     bind((id: string) => requireRest(deps).networkStatistics(id)),
   );
@@ -343,7 +352,7 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
       deps.getRealtimePool()?.acquire(networkId);
       const created = deps.localDb.getTab(profile.id, tabId);
       if (created === null) {
-        throw new Error(`Tab not found immediately after upsert: ${tabId}`);
+        throw new Error(`Tab not found immediately after upsert: ${tabId}`); // i18n: technical — диагностика программиста (вкладка только что записана в локальную БД)
       }
       return rowToTabDto(created);
     }),
@@ -983,14 +992,10 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
    */
   handlers.set(
     'publications.exportPdf',
-    bind(async (networkId: string, id: string) => {
-      let html: string;
-      let slug: string;
-      try {
-        ({ html, slug } = await requireRest(deps).getPublicationPrintHtml(networkId, id));
-      } catch (err) {
-        return { saved_path: null, cancelled: false, error: errText(err) };
-      }
+    bind(async (networkId: string, id: string, labels: DialogLabels): Promise<ExportPdfResult> => {
+      // Серверный отказ (`EtnError` с code/details) пробрасывается целым:
+      // текст собирает рендерер по словарю (ошибка e0c0ef0c).
+      const { html, slug } = await requireRest(deps).getPublicationPrintHtml(networkId, id);
 
       let pdf: Buffer;
       try {
@@ -1026,32 +1031,33 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
           },
         });
       } catch (err) {
-        return { saved_path: null, cancelled: false, error: errText(err) };
+        logLocalFailure('publications.exportPdf: print failed', err);
+        return { status: 'error', code: 'print_failed' };
       }
 
       const { dialog, BrowserWindow } = await import('electron');
       const defaultName = `${slug !== '' ? slug : 'publication'}.pdf`;
       const win = BrowserWindow.getFocusedWindow();
+      const opts = {
+        title: labels.title,
+        defaultPath: defaultName,
+        ...(labels.filterName === undefined
+          ? {}
+          : { filters: [{ name: labels.filterName, extensions: ['pdf'] }] }),
+      };
       const save = win
-        ? await dialog.showSaveDialog(win, {
-            title: 'Сохранить PDF',
-            defaultPath: defaultName,
-            filters: [{ name: 'PDF', extensions: ['pdf'] }],
-          })
-        : await dialog.showSaveDialog({
-            title: 'Сохранить PDF',
-            defaultPath: defaultName,
-            filters: [{ name: 'PDF', extensions: ['pdf'] }],
-          });
+        ? await dialog.showSaveDialog(win, opts)
+        : await dialog.showSaveDialog(opts);
       if (save.canceled || save.filePath === undefined || save.filePath === '') {
-        return { saved_path: null, cancelled: true };
+        return { status: 'cancelled' };
       }
       try {
         writeFileSync(save.filePath, pdf);
       } catch (err) {
-        return { saved_path: null, cancelled: false, error: errText(err) };
+        logLocalFailure('publications.exportPdf: write failed', err);
+        return { status: 'error', code: 'write_failed' };
       }
-      return { saved_path: save.filePath, cancelled: false };
+      return { status: 'saved', saved_path: save.filePath };
     }),
   );
   handlers.set(
@@ -1245,12 +1251,6 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
     bind((networkId: string, id: string) => requireRest(deps).getLinkType(networkId, id)),
   );
   handlers.set(
-    'types.createLinkType',
-    bind((networkId: string, input: Parameters<RestClient['createLinkType']>[1]) =>
-      requireRest(deps).createLinkType(networkId, input),
-    ),
-  );
-  handlers.set(
     'types.updateLinkType',
     bind(
       (
@@ -1259,17 +1259,6 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
         input: Parameters<RestClient['updateLinkType']>[2],
         expectedVersion: number,
       ) => requireRest(deps).updateLinkType(networkId, id, input, expectedVersion),
-    ),
-  );
-  handlers.set(
-    'types.removeLinkType',
-    bind((networkId: string, id: string, expectedVersion: number, force?: boolean) =>
-      requireRest(deps).deleteLinkType(
-        networkId,
-        id,
-        expectedVersion,
-        force ? { force } : undefined,
-      ),
     ),
   );
   handlers.set(
@@ -1797,10 +1786,6 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
     ),
   );
   handlers.set(
-    'attachments.remove',
-    bind((networkId: string, id: string) => requireRest(deps).deleteAttachment(networkId, id)),
-  );
-  handlers.set(
     'attachments.getContent',
     bind((networkId: string, id: string) => requireRest(deps).getAttachmentContent(networkId, id)),
   );
@@ -2016,7 +2001,10 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
           ? requestedNetworkId
           : null;
       const wpDeps = networkId === null ? null : wallpaperServiceDeps(networkId);
-      if (wpDeps === null) return { status: 'none' as const };
+      // Без профиля/сети (подсистема картинки недоступна) удаление не
+      // подтверждается: отказ как у me.uploadWallpaper, а не {status:'none'}
+      // (ошибка 1ad01102).
+      if (wpDeps === null) throw new Error(NOT_CONNECTED_NETWORK_ERROR_TEXT);
       await removeWallpaper(wpDeps);
       return { status: 'none' as const };
     }),
@@ -2279,11 +2267,13 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
   );
   handlers.set(
     'system.pickImage',
-    bind((maxBytes?: number) => pickImageFile({ maxBytes })),
+    bind((options?: { maxBytes?: number }, labels?: DialogLabels) =>
+      pickImageFile(options, labels),
+    ),
   );
   handlers.set(
     'system.pickFile',
-    bind(() => pickAnyFile()),
+    bind((labels?: DialogLabels) => pickAnyFile(labels)),
   );
   handlers.set(
     'system.readClipboard',
@@ -2323,7 +2313,7 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
   );
   handlers.set(
     'system.openClientLog',
-    bind(async (): Promise<string> => {
+    bind(async (): Promise<OpenResult> => {
       const file = requireClientLog().ensureCurrentFile();
       return openPathShell(file);
     }),
@@ -2348,7 +2338,8 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
       async (
         filename?: string,
         savePath?: string,
-      ): Promise<{ saved_path: string | null; cancelled: boolean; error?: string }> => {
+        labels?: DialogLabels,
+      ): Promise<SaveFileResult> => {
         const rest = requireRest(deps);
         // Without an explicit name take the newest server journal file.
         let name = filename !== undefined && filename !== '' ? filename : null;
@@ -2356,11 +2347,7 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
           const status = await rest.getServerLogging();
           name = newestServerLogName(status);
           if (name === null) {
-            return {
-              saved_path: null,
-              cancelled: false,
-              error: 'Файлы журнала сервера не найдены.',
-            };
+            return { status: 'error', code: 'server_log_missing' };
           }
         }
         const { body } = await rest.downloadServerLogFile(name);
@@ -2370,27 +2357,30 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
           try {
             writeFileSync(savePath, body);
           } catch (err) {
-            return { saved_path: null, cancelled: false, error: errText(err) };
+            logLocalFailure('system.downloadServerLog: write failed', err);
+            return { status: 'error', code: 'write_failed' };
           }
-          return { saved_path: savePath, cancelled: false };
+          return { status: 'saved', saved_path: savePath };
         }
         const { dialog, BrowserWindow } = await import('electron');
         const win = BrowserWindow.getFocusedWindow();
+        const opts = {
+          ...(labels?.title === undefined ? {} : { title: labels.title }),
+          defaultPath: name,
+        };
         const save = win
-          ? await dialog.showSaveDialog(win, {
-              title: 'Сохранить журнал сервера',
-              defaultPath: name,
-            })
-          : await dialog.showSaveDialog({ title: 'Сохранить журнал сервера', defaultPath: name });
+          ? await dialog.showSaveDialog(win, opts)
+          : await dialog.showSaveDialog(opts);
         if (save.canceled || save.filePath === undefined || save.filePath === '') {
-          return { saved_path: null, cancelled: true };
+          return { status: 'cancelled' };
         }
         try {
           writeFileSync(save.filePath, body);
         } catch (err) {
-          return { saved_path: null, cancelled: false, error: errText(err) };
+          logLocalFailure('system.downloadServerLog: write failed', err);
+          return { status: 'error', code: 'write_failed' };
         }
-        return { saved_path: save.filePath, cancelled: false };
+        return { status: 'saved', saved_path: save.filePath };
       },
     ),
   );
@@ -2404,38 +2394,48 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
   );
   handlers.set(
     'system.downloadExport',
-    bind(async (jobId: string, suggestedFilename: string, targetPath?: string) => {
-      const rest = requireRest(deps);
-      const { contentType, body } = await rest.downloadJob(jobId);
-      const filename = resolveExportFilename(suggestedFilename, contentType);
-      // When the caller already has a path (the export dialog picked one),
-      // skip the picker entirely and write directly.
-      if (targetPath !== undefined && targetPath !== '') {
-        try {
-          writeFileSync(targetPath, body);
-        } catch (err) {
-          return { saved_path: null, cancelled: false, error: errText(err) };
+    bind(
+      async (
+        jobId: string,
+        suggestedFilename: string,
+        targetPath?: string,
+        labels?: DialogLabels,
+      ): Promise<SaveFileResult> => {
+        const rest = requireRest(deps);
+        const { contentType, body } = await rest.downloadJob(jobId);
+        const filename = resolveExportFilename(suggestedFilename, contentType);
+        // When the caller already has a path (the export dialog picked one),
+        // skip the picker entirely and write directly.
+        if (targetPath !== undefined && targetPath !== '') {
+          try {
+            writeFileSync(targetPath, body);
+          } catch (err) {
+            logLocalFailure('system.downloadExport: write failed', err);
+            return { status: 'error', code: 'write_failed' };
+          }
+          return { status: 'saved', saved_path: targetPath };
         }
-        return { saved_path: targetPath, cancelled: false };
-      }
-      const { dialog, BrowserWindow } = await import('electron');
-      const win = BrowserWindow.getFocusedWindow();
-      const save = win
-        ? await dialog.showSaveDialog(win, {
-            title: 'Сохранить экспорт',
-            defaultPath: filename,
-          })
-        : await dialog.showSaveDialog({ title: 'Сохранить экспорт', defaultPath: filename });
-      if (save.canceled || save.filePath === undefined || save.filePath === '') {
-        return { saved_path: null, cancelled: true };
-      }
-      try {
-        writeFileSync(save.filePath, body);
-      } catch (err) {
-        return { saved_path: null, cancelled: false, error: errText(err) };
-      }
-      return { saved_path: save.filePath, cancelled: false };
-    }),
+        const { dialog, BrowserWindow } = await import('electron');
+        const win = BrowserWindow.getFocusedWindow();
+        const opts = {
+          ...(labels?.title === undefined ? {} : { title: labels.title }),
+          defaultPath: filename,
+        };
+        const save = win
+          ? await dialog.showSaveDialog(win, opts)
+          : await dialog.showSaveDialog(opts);
+        if (save.canceled || save.filePath === undefined || save.filePath === '') {
+          return { status: 'cancelled' };
+        }
+        try {
+          writeFileSync(save.filePath, body);
+        } catch (err) {
+          logLocalFailure('system.downloadExport: write failed', err);
+          return { status: 'error', code: 'write_failed' };
+        }
+        return { status: 'saved', saved_path: save.filePath };
+      },
+    ),
   );
   handlers.set(
     'system.pickSavePath',
@@ -2443,6 +2443,7 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
       async (
         suggestedFilename: string,
         defaultExt: string,
+        labels: DialogLabels,
       ): Promise<{ filePath: string | null; cancelled: boolean }> => {
         const { BrowserWindow, dialog } = await import('electron');
         const win = BrowserWindow.getFocusedWindow();
@@ -2450,7 +2451,7 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
           ? suggestedFilename
           : `${suggestedFilename}.${defaultExt}`;
         const opts = {
-          title: 'Сохранить экспорт',
+          title: labels.title,
           defaultPath: filename,
         };
         const result =
@@ -2464,11 +2465,15 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
   );
   handlers.set(
     'system.pickArchiveFile',
-    bind(async (): Promise<{ filePath: string | null; cancelled: boolean; error?: string }> => {
-      const picked = await pickEtnxArchive();
-      if (picked.kind === 'cancelled') return { filePath: null, cancelled: true };
-      if (picked.kind === 'error') return { filePath: null, cancelled: false, error: picked.error };
-      return { filePath: picked.filePath, cancelled: false };
+    bind(async (labels: DialogLabels): Promise<PickArchiveResult> => {
+      const picked = await pickEtnxArchive(labels);
+      if (picked.kind === 'cancel') return { status: 'cancel' };
+      if (picked.kind === 'error') {
+        return picked.code === 'archive_too_large'
+          ? { status: 'error', code: 'archive_too_large', max_bytes: picked.max_bytes }
+          : { status: 'error', code: 'archive_unreadable' };
+      }
+      return { status: 'ok', filePath: picked.filePath };
     }),
   );
   handlers.set(
@@ -2483,32 +2488,33 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
           include_attachments?: boolean;
           include_chronology?: boolean;
         },
-      ) => {
+      ): Promise<ImportEtnxResult> => {
         const rest = requireRest(deps);
         let buf: Buffer;
         try {
           buf = readFileSync(filePath);
         } catch (err) {
-          return { cancelled: false, error: errText(err) };
+          logLocalFailure('system.importEtnx: read failed', err);
+          return { status: 'error', code: 'archive_unreadable' };
         }
         if (buf.length > PICK_ETNX_MAX_BYTES) {
           return {
-            cancelled: false,
-            error: `Файл больше ${PICK_ETNX_MAX_BYTES} байт.`,
+            status: 'error',
+            code: 'archive_too_large',
+            max_bytes: PICK_ETNX_MAX_BYTES,
           };
         }
         const filename = filePath.split(/[\\/]/).pop() ?? 'archive.etnx';
-        try {
-          const summary = await rest.importEtnx(
-            networkId,
-            parentThoughtId,
-            buf.toString('base64'),
-            slices,
-          );
-          return { cancelled: false, summary, filename };
-        } catch (err) {
-          return { cancelled: false, error: errText(err) };
-        }
+        // Серверный `EtnError` (в т.ч. `VALIDATION_ERROR` с `details.reason`)
+        // пробрасывается целым: рендерер восстанавливает `EtnError` из конверта
+        // и локализует `errText`.
+        const { summary, layer } = await rest.importEtnx(
+          networkId,
+          parentThoughtId,
+          buf.toString('base64'),
+          slices,
+        );
+        return { status: 'ok', filename, summary, layer };
       },
     ),
   );
@@ -2520,45 +2526,48 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
 const PICK_ETNX_MAX_BYTES = 50 * 1024 * 1024;
 
 type PickedArchive =
-  | { kind: 'cancelled' }
-  | { kind: 'error'; error: string }
-  | { kind: 'ok'; archive_b64: string; filePath: string; filename: string };
+  | { kind: 'cancel' }
+  | { kind: 'error'; code: 'archive_too_large'; max_bytes: number }
+  | { kind: 'error'; code: 'archive_unreadable' }
+  | { kind: 'ok'; filePath: string };
 
 /**
  * Open the OS file picker for a `.etnx` archive and read it back as base64
  * (the REST contract requires base64 inside the JSON envelope). Filters the
  * dialog by `.etnx` / `.zip` extension so the user is nudged towards the
  * right format.
+ *
+ * Заголовок и подпись фильтра приходят от рендерера (`DialogLabels`); отказ
+ * чтения/размера — кодом, текст собирает рендерер (ошибка e0c0ef0c).
  */
-async function pickEtnxArchive(): Promise<PickedArchive> {
+async function pickEtnxArchive(labels: DialogLabels): Promise<PickedArchive> {
   const { BrowserWindow, dialog } = await import('electron');
   const win = BrowserWindow.getFocusedWindow();
   const opts = {
-    title: 'Выбрать .etnx архив',
+    title: labels.title,
     properties: ['openFile'] as Array<'openFile'>,
-    filters: [{ name: 'Экспорт ETN (.etnx, .zip)', extensions: ['etnx', 'zip'] }],
+    ...(labels.filterName === undefined
+      ? {}
+      : { filters: [{ name: labels.filterName, extensions: ['etnx', 'zip'] }] }),
   };
   const result =
     win !== null ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
   if (result.canceled || result.filePaths.length === 0) {
-    return { kind: 'cancelled' };
+    return { kind: 'cancel' };
   }
   const filePath = result.filePaths[0];
-  if (filePath === undefined) return { kind: 'cancelled' };
+  if (filePath === undefined) return { kind: 'cancel' };
   let buf: Buffer;
   try {
     buf = readFileSync(filePath);
   } catch (err) {
-    return { kind: 'error', error: errText(err) };
+    logLocalFailure('system.pickArchiveFile: read failed', err);
+    return { kind: 'error', code: 'archive_unreadable' };
   }
   if (buf.length > PICK_ETNX_MAX_BYTES) {
-    return {
-      kind: 'error',
-      error: `Файл больше ${PICK_ETNX_MAX_BYTES} байт.`,
-    };
+    return { kind: 'error', code: 'archive_too_large', max_bytes: PICK_ETNX_MAX_BYTES };
   }
-  const filename = filePath.split(/[\\/]/).pop() ?? 'archive.etnx';
-  return { kind: 'ok', archive_b64: buf.toString('base64'), filePath, filename };
+  return { kind: 'ok', filePath };
 }
 
 /** Maximum picked image size — mirrors the server's attachment upload limit. */
@@ -2624,24 +2633,23 @@ async function readSystemClipboard(): Promise<ClipboardReadResult> {
  * потолок, `image_unreadable`): текст подбирает рендерер по языку интерфейса,
  * главный процесс пользовательских строк не порождает (вердикт 80324150).
  */
-async function pickImageFile(options?: { maxBytes?: number }): Promise<PickImageResult> {
+async function pickImageFile(
+  options?: { maxBytes?: number },
+  labels?: DialogLabels,
+): Promise<PickImageResult> {
   // electron is imported lazily so this module stays loadable in the Node test
   // runner (which resolves `electron` to a stub without the named exports).
   const { BrowserWindow, dialog } = await import('electron');
   const win = BrowserWindow.getFocusedWindow();
-  // Inline options in each branch so the showOpenDialog overload resolves.
+  const opts = {
+    ...(labels?.title === undefined ? {} : { title: labels.title }),
+    properties: ['openFile'] as Array<'openFile'>,
+    ...(labels?.filterName === undefined
+      ? {}
+      : { filters: [{ name: labels.filterName, extensions: Object.keys(IMAGE_MIME) }] }),
+  };
   const result =
-    win !== null
-      ? await dialog.showOpenDialog(win, {
-          title: 'Выбрать изображение',
-          properties: ['openFile'],
-          filters: [{ name: 'Изображения', extensions: Object.keys(IMAGE_MIME) }],
-        })
-      : await dialog.showOpenDialog({
-          title: 'Выбрать изображение',
-          properties: ['openFile'],
-          filters: [{ name: 'Изображения', extensions: Object.keys(IMAGE_MIME) }],
-        });
+    win !== null ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
   if (result.canceled || result.filePaths.length === 0) return { status: 'cancel' };
   const filePath = result.filePaths[0];
   if (filePath === undefined) return { status: 'cancel' };
@@ -2673,14 +2681,15 @@ async function pickImageFile(options?: { maxBytes?: number }): Promise<PickImage
  * path (08-ui-spec.md §6.5). No bytes are read here — the caller only fills
  * its path field; the file reaches the server when «Добавить» is pressed.
  */
-async function pickAnyFile(): Promise<PickFileResult> {
+async function pickAnyFile(labels?: DialogLabels): Promise<PickFileResult> {
   const { BrowserWindow, dialog } = await import('electron');
   const win = BrowserWindow.getFocusedWindow();
-  // Inline options in each branch so the showOpenDialog overload resolves.
+  const opts = {
+    ...(labels?.title === undefined ? {} : { title: labels.title }),
+    properties: ['openFile'] as Array<'openFile'>,
+  };
   const result =
-    win !== null
-      ? await dialog.showOpenDialog(win, { title: 'Выбрать файл', properties: ['openFile'] })
-      : await dialog.showOpenDialog({ title: 'Выбрать файл', properties: ['openFile'] });
+    win !== null ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
   if (result.canceled || result.filePaths.length === 0) return { status: 'cancel' };
   const filePath = result.filePaths[0];
   if (filePath === undefined) return { status: 'cancel' };
@@ -2690,20 +2699,37 @@ async function pickAnyFile(): Promise<PickFileResult> {
 // Re-export for the registration module's convenience.
 export type { HandlerDeps as IpcHandlerDeps };
 
-/** Opens a local file with the OS default application; returns the OS error. */
-async function openPathShell(filePath: string): Promise<string> {
-  const { shell } = await import('electron');
-  if (typeof filePath !== 'string' || filePath.trim() === '') {
-    return 'Пустой путь к файлу.';
-  }
-  return shell.openPath(filePath);
+/** Записать сырую причину локального сбоя в журнал клиента (не в UI-текст). */
+function logLocalFailure(where: string, err: unknown): void {
+  getClientLog()?.warn('ipc', where, {
+    error: err instanceof Error ? err.message : String(err),
+  });
 }
 
-/** Throws a canonical error when the client journal has not been initialised. */
+/** Opens a local file with the OS default application; отказ — кодом. */
+async function openPathShell(filePath: string): Promise<OpenResult> {
+  const { shell } = await import('electron');
+  if (typeof filePath !== 'string' || filePath.trim() === '') {
+    return { status: 'error', code: 'empty_path' };
+  }
+  const err = await shell.openPath(filePath);
+  if (err !== '') {
+    logLocalFailure('system.openPath failed', err);
+    return { status: 'error', code: 'open_failed' };
+  }
+  return { status: 'ok' };
+}
+
+/**
+ * Возвращает клиентский журнал; не инициализирован — кодовый отказ
+ * `client-log-unavailable` (текст собирает рендерер, сообщение — диагностика).
+ */
 function requireClientLog(): import('../log/client-log.js').ClientLog {
   const log = getClientLog();
   if (log === null) {
-    throw new Error('Клиентский журнал не инициализирован.');
+    throw new EtnError('INTERNAL', 'client log is not initialised', {
+      kind: 'client-log-unavailable',
+    });
   }
   return log;
 }
@@ -2721,15 +2747,16 @@ function newestServerLogName(status: SystemLoggingStatus): string | null {
  * Opens the current server journal file in the OS default application
  * (task f051bf95 §4). Same-machine setup — the file lives under the server's
  * `logDir` on this machine too — opens directly; a remote server's file is
- * downloaded into a temp file and the copy opened. Returns '' on success or
- * a human-readable error (mirrors {@link openPathShell}).
+ * downloaded into a temp file and the copy opened. Returns an `OpenResult`:
+ * `{ status: 'ok' }` or `{ status: 'error', code }` — the renderer builds the
+ * localized text (mirrors {@link openPathShell}).
  */
-async function openServerLogFile(deps: HandlerDeps): Promise<string> {
+async function openServerLogFile(deps: HandlerDeps): Promise<OpenResult> {
   const rest = requireRest(deps);
   const status = await rest.getServerLogging();
   const name = newestServerLogName(status);
   if (name === null) {
-    return 'Файлы журнала сервера не найдены.';
+    return { status: 'error', code: 'server_log_missing' };
   }
   const localPath = path.join(status.logDir, name);
   if (existsSync(localPath)) {
@@ -2741,7 +2768,8 @@ async function openServerLogFile(deps: HandlerDeps): Promise<string> {
   try {
     writeFileSync(tmpPath, body);
   } catch (err) {
-    return errText(err);
+    logLocalFailure('system.openServerLog: write failed', err);
+    return { status: 'error', code: 'write_failed' };
   }
   return openPathShell(tmpPath);
 }
@@ -2786,32 +2814,35 @@ async function preferredLanguage(): Promise<ClientLanguage> {
  * not exist on this machine (the attachment was stored by a **remote**
  * server, so its `file_path` only resolves there), the stored copy is
  * downloaded into `<temp>/etn-attachments/` under its original name and that
- * copy is opened — editing it does not touch the server file. Returns '' on
- * success or a human-readable error (mirrors {@link openPathShell}).
+ * copy is opened — editing it does not touch the server file. Returns an
+ * `OpenResult`: `{ status: 'ok' }` or `{ status: 'error', code }` — the
+ * renderer builds the localized text (mirrors {@link openPathShell}).
  */
-async function openAttachmentFile(deps: HandlerDeps, filePath: string): Promise<string> {
+async function openAttachmentFile(deps: HandlerDeps, filePath: string): Promise<OpenResult> {
   if (typeof filePath !== 'string' || filePath.trim() === '') {
-    return 'Пустой путь к файлу.';
+    return { status: 'error', code: 'empty_path' };
   }
   let localPath = filePath;
   try {
-    if (!statSync(filePath).isFile()) throw new Error('not a file');
+    if (!statSync(filePath).isFile()) throw new Error('not a file'); // i18n: technical — внутренний признак «это не файл» для перехода к серверной копии
   } catch {
     // Missing on this machine — fetch the stored copy from the active server.
     const rest = deps.getRest();
     const networkId = deps.getCurrentNetworkId();
     if (rest === null || networkId === null) {
-      return 'Файл не найден на этом компьютере, а сервер не подключён.';
+      return { status: 'error', code: 'attachment_not_found' };
     }
+    // Серверный `EtnError` пробрасывается целым — рендерер локализует `errText`.
+    const { body } = await rest.getAttachmentRaw(networkId, filePath);
     try {
-      const { body } = await rest.getAttachmentRaw(networkId, filePath);
       const { app } = await import('electron');
       const dir = path.join(app.getPath('temp'), 'etn-attachments');
       mkdirSync(dir, { recursive: true });
       localPath = path.join(dir, path.basename(filePath) || 'attachment.bin');
       writeFileSync(localPath, body);
     } catch (err) {
-      return `Не удалось получить файл вложения с сервера: ${errText(err)}`;
+      logLocalFailure('system.openAttachment: write temp failed', err);
+      return { status: 'error', code: 'write_failed' };
     }
   }
   return openPathShell(localPath);
@@ -2820,41 +2851,43 @@ async function openAttachmentFile(deps: HandlerDeps, filePath: string): Promise<
 /**
  * Opens an external target with the OS default application: local paths and
  * `file://` URLs via `shell.openPath`, http/https and any other registered
- * protocol (e.g. `obsidian://`) via `shell.openExternal`. Returns '' on
- * success or a human-readable error (mirrors {@link openPathShell}), so the
- * renderer can surface «cannot open» feedback instead of failing silently.
+ * protocol (e.g. `obsidian://`) via `shell.openExternal`. Returns an
+ * `OpenResult`: `{ status: 'ok' }` or `{ status: 'error', code, scheme? }` —
+ * the renderer builds the localized «cannot open» feedback from the code
+ * instead of failing silently (mirrors {@link openPathShell}).
  */
-async function openExternalShell(target: string): Promise<string> {
+async function openExternalShell(target: string): Promise<OpenResult> {
   const { shell } = await import('electron');
-  if (typeof target !== 'string') return 'Некорректный адрес.';
+  if (typeof target !== 'string') return { status: 'error', code: 'invalid_target' };
   const classified = classifyOpenTarget(target);
-  if (classified.kind === 'refused') return classified.reason;
-  if (classified.kind === 'path') return shell.openPath(classified.path);
+  if (classified.kind === 'refused') {
+    return {
+      status: 'error',
+      code: classified.code,
+      ...(classified.scheme === undefined ? {} : { scheme: classified.scheme }),
+    };
+  }
+  if (classified.kind === 'path') return openPathShell(classified.path);
   try {
     await shell.openExternal(classified.url);
-    return '';
+    return { status: 'ok' };
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    // For non-web schemes an unregistered protocol handler is the common cause.
-    const hint = /^https?:/i.test(classified.url)
-      ? ''
-      : ' (возможно, протокол не зарегистрирован в системе)';
-    return `Не удалось открыть «${classified.url}»${hint}: ${detail}`;
+    logLocalFailure('system.openExternal failed', err);
+    return { status: 'error', code: 'open_failed' };
   }
 }
 
 /**
  * Открывает страницу релиза клиента в системном браузере (задача 61cec451,
  * требование d654473a): только абсолютный http(s)-адрес, без скачивания файла
- * и запуска установщика. Возвращает '' при успехе или причину отказа — тот же
- * формат, что у {@link openExternalShell}.
+ * и запуска установщика. Возвращает `OpenResult` (код отказа — без текста).
  */
-async function openClientUpdatePageShell(url: string): Promise<string> {
+async function openClientUpdatePageShell(url: string): Promise<OpenResult> {
   const { shell } = await import('electron');
   const result = await openClientUpdatePage(url, {
     openExternal: (target) => shell.openExternal(target),
   });
-  return result.ok ? '' : result.reason;
+  return result.ok ? { status: 'ok' } : { status: 'error', code: result.code };
 }
 
 /**
@@ -2891,7 +2924,6 @@ const SELF_MUTATING_IPC_METHODS: ReadonlySet<string> = new Set([
   'reminders.remove',
   'attachments.add',
   'attachments.update',
-  'attachments.remove',
   'attachments.uploadFile',
   'attachments.updateContent',
   'attachments.copy',
@@ -2923,7 +2955,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export function connectionLostIpcError(networkId: string): EtnError {
   return new EtnError(
     'INTERNAL',
-    'Нет соединения с сервером. Действие не выполнено — повторите после восстановления.',
+    'Нет соединения с сервером. Действие не выполнено — повторите после восстановления.', // i18n: technical — диагностическое сообщение EtnError; рендерер локализует отказ по details.kind === 'connection-lost'
     { kind: 'connection-lost', networkId },
   );
 }

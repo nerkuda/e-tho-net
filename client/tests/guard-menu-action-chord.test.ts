@@ -20,6 +20,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { ShimElement } from './dom-shim.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -154,3 +155,19 @@ describe('сторож: сочетание в пункте меню — общи
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '3d9193be1b0c6ae4';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'колонку `.menu-item-chord` рисует только lib/menu.ts', hash: 'd8d5918a28d8941f' },
+  { name: 'каждый actionId меню мысли — зарегистрированное действие', hash: '3d961b2f45040674' },
+  { name: 'все зарегистрированные команды меню комментария несут actionId, сочетание — не в подписи', hash: '72c52978a2e9a0d4' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-menu-action-chord.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

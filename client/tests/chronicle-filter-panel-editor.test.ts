@@ -25,7 +25,7 @@ import { buildChronicleKeywordGroup, type StructureKeywordScope } from '@etn/sha
 
 import { filterTreeToAst, type FilterTreeNode } from '../src/renderer/lib/filter-builder.js';
 
-const RENDERER = 'src/renderer';
+const RENDERER = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 
 type Leaf = {
   kind: 'leaf';
@@ -69,7 +69,7 @@ describe('панель «Дневника» — единый редактор о
     const panel = await panelModule();
     assert.equal(panel.FILTER_PROFILE, 'chronicle');
     const fs = await import('node:fs');
-    const src = fs.readFileSync(`${RENDERER}/screens/chronicle/filter-panel.ts`, 'utf8');
+    const src = fs.readFileSync(path.join(RENDERER, 'screens', 'chronicle', 'filter-panel.ts'), 'utf8');
     assert.match(src, /buildFilterEditor\(\{/, 'панель собирается фабрикой');
     for (const gone of ['periodSection', 'targetsParentsSection', 'buildPeriodEditor', "mode: 'presets'"]) {
       assert.ok(!src.includes(gone), `спец-поле «${gone}» из экрана убрано`);

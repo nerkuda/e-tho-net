@@ -32,6 +32,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { readRendererCss } from './renderer-css.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -286,3 +287,22 @@ describe('guard: тач-зоны lib/ui (e45ca252, требование 5677bc3d
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'e7e689b6024746fe';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'токен тач-таргета объявлен и не меньше токена геометрии строки', hash: 'f78d74957ab23bc4' },
+  { name: 'компактные контролы расширяют зону нажатия псевдоэлементом', hash: '6d32317637cad937' },
+  { name: 'тонкие швы разделителей расширяют зону нажатия псевдоэлементом (4417a2bb)', hash: 'b386ebaa86cd64e4' },
+  { name: 'швы каркаса панели отбора подняты над соседними панелями (ec02c553)', hash: '49f7c7974965cea0' },
+  { name: 'швы у полосы прокрутки расширяются асимметрично (eec19dfe)', hash: 'f348ea07044bbd3b' },
+  { name: 'проверка краснеет на контроле без расширения', hash: '921215406b252313' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-ui-hit-area.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

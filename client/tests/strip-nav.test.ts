@@ -115,22 +115,22 @@ function makeStrip(menuButtonIndex = 1): {
 describe('полоса кнопок: ←/→ и ↓ (задача 02a99e32)', () => {
   it('→ переводит фокус на соседнюю кнопку вправо, ← — влево', () => {
     const { buttons } = makeStrip();
-    assert.equal(active, buttons[0], 'старт — первая кнопка');
+    assert.ok(active === buttons[0], 'старт — первая кнопка');
 
     const right = keydown('ArrowRight');
-    assert.equal(active, buttons[1], '→ переводит фокус вправо');
+    assert.ok(active === buttons[1], '→ переводит фокус вправо');
     assert.equal(right.handled, true, '→ обработана контекстом полосы');
     assert.equal(right.prevented, 1, '→ погашена: не уходит слоям ниже');
 
     const left = keydown('ArrowLeft');
-    assert.equal(active, buttons[0], '← возвращает фокус влево');
+    assert.ok(active === buttons[0], '← возвращает фокус влево');
     assert.equal(left.handled, true, '← обработана контекстом полосы');
   });
 
   it('на краях полосы стрелка не перехватывается (без заворота)', () => {
     const { buttons } = makeStrip();
     keydown('ArrowLeft');
-    assert.equal(active, buttons[0], 'левее первой — двигаться некуда');
+    assert.ok(active === buttons[0], 'левее первой — двигаться некуда');
 
     const edge = keydown('ArrowLeft');
     assert.equal(edge.handled, false, 'на левом краю клавиша свободна');
@@ -139,14 +139,14 @@ describe('полоса кнопок: ←/→ и ↓ (задача 02a99e32)', ()
     active = buttons[2]!;
     keydown('ArrowRight');
     const rightEdge = keydown('ArrowRight');
-    assert.equal(active, buttons[2], 'правее последней — двигаться некуда');
+    assert.ok(active === buttons[2], 'правее последней — двигаться некуда');
     assert.equal(rightEdge.handled, false, 'на правом краю клавиша свободна');
   });
 
   it('↓ на кнопке-меню раскрывает меню её штатным кликом', () => {
     const { buttons, opened } = makeStrip();
     keydown('ArrowRight');
-    assert.equal(active, buttons[1], 'фокус на кнопке-меню');
+    assert.ok(active === buttons[1], 'фокус на кнопке-меню');
 
     const down = keydown('ArrowDown');
     assert.deepEqual(opened, ['menu'], '↓ кликнула кнопку-меню');
@@ -165,7 +165,7 @@ describe('полоса кнопок: ←/→ и ↓ (задача 02a99e32)', ()
   it('стрелки с Ctrl/Alt/Meta не перехватываются (роли других действий)', () => {
     const { buttons } = makeStrip();
     const ctrl = keydown('ArrowRight', { ctrlKey: true });
-    assert.equal(active, buttons[0], 'Ctrl+→ не двигает фокус по полосе');
+    assert.ok(active === buttons[0], 'Ctrl+→ не двигает фокус по полосе');
     assert.equal(ctrl.handled, false, 'сочетание остаётся своему действию');
 
     const alt = keydown('ArrowDown', { altKey: true });
@@ -176,7 +176,7 @@ describe('полоса кнопок: ←/→ и ↓ (задача 02a99e32)', ()
     const { buttons, dispose } = makeStrip();
     dispose();
     const right = keydown('ArrowRight');
-    assert.equal(active, buttons[0], 'фокус не двигается');
+    assert.ok(active === buttons[0], 'фокус не двигается');
     assert.equal(right.handled, false, 'контекст полосы снят');
   });
 });
@@ -224,7 +224,7 @@ describe('полоса: Enter/Space на текущем элементе (зад
     const { chip, opened } = makeChipStrip();
     const enter = keydown('Enter');
     assert.deepEqual(opened, ['Мысль'], 'Enter открыл текущую закреплённую мысль');
-    assert.equal(active, chip, 'фокус остался на чипе');
+    assert.ok(active === chip, 'фокус остался на чипе');
     assert.equal(enter.handled, true, 'Enter обработан полосой');
     assert.equal(enter.prevented, 1, 'Enter погашен — не активирует элемент под полосой');
   });
@@ -242,6 +242,6 @@ describe('полоса: Enter/Space на текущем элементе (зад
     const enter = keydown('Enter');
     assert.equal(enter.handled, false, 'кнопке Enter принадлежит браузеру');
     assert.equal(enter.prevented, 0, 'клавиша не гасится');
-    assert.equal(active, buttons[0], 'фокус не тронут');
+    assert.ok(active === buttons[0], 'фокус не тронут');
   });
 });

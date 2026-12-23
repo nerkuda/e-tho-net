@@ -2049,7 +2049,14 @@ const CommentChangesFields = z
     valid_from: z.string().min(1).optional(),
     valid_to: z.string().nullable().optional(),
     use_time: z.boolean().optional(),
+    // 0.17.3 (ошибка 8e34b02f): полный новый набор владельцев хронологической
+    // записи — id мыслей; первый элемент становится первичным, `[]` возвращает
+    // запись в HOME. `targets` — поле `changes`: одна цель тоже допустима.
+    targets: z.array(z.string().min(1)).optional(),
   })
+  // `.strict()` (ошибка c245e7de): неизвестный ключ внутри `changes` —
+  // ошибка валидации, а не молчаливое отбрасывание; до `.refine()`.
+  .strict()
   .refine((c) => Object.keys(c).length > 0, { message: 'changes must not be empty' });
 export const CommentsUpdate = defineContract(
   'etn.comments.update',
@@ -2534,7 +2541,6 @@ export const ImportDryRun = defineContract(
   z.object({
     network_id: NetworkId,
     source: ImportSourceSchema,
-    collision_policy: z.enum(['fail', 'rename', 'skip', 'overwrite']).optional(),
   }),
   {},
 );
@@ -2544,7 +2550,6 @@ export const ImportSubgraph = defineContract(
   z.object({
     network_id: NetworkId,
     source: ImportSourceSchema,
-    collision_policy: z.enum(['fail', 'rename', 'skip', 'overwrite']).optional(),
     confirm: z.literal(true),
     parent_thought_id: ThoughtId.optional(),
   }),
@@ -5658,6 +5663,13 @@ export const RestPropertyUpdateBody = defineContract(
 export interface ReaderTaskContext {
   /** Абсолютный путь к `data.db` сети (воркер открывает своё read-only соединение). */
   dbPath: string;
+  /**
+   * Каталог данных сервера (`<dataDir>`) — тот же контракт контекста, что у
+   * write-воркера (ошибка 75d37f9b): от него `NetworkDb` воркера строит
+   * границы вложений/импорта/экспорта. Без него `NetworkDb` молча берёт
+   * каталог `dbPath` и сужает границы до каталога сети.
+   */
+  dataDir: string;
   /** Логический id сети — диагностика/лог. */
   networkId: string;
   /** Контекст слоя: `*_v` резолвятся по цепочке предков этого слоя. */
@@ -5940,6 +5952,13 @@ export type ReaderTaskResponse = ReaderTaskOk | ReaderTaskFail;
 export interface WriteTaskContext {
   /** Абсолютный путь к `data.db` сети (воркер открывает своё writer-соединение). */
   dbPath: string;
+  /**
+   * Каталог данных сервера (`<dataDir>`): от него воркер строит границы
+   * вложений/импорта/экспорта (`NetworkDb.dataDir`, ошибка 75d37f9b). Без этого
+   * поля `NetworkDb` молча берёт каталог `dbPath`, и межсетевое копирование
+   * считает каталог вложений сети-источника внешним (регресс write-пула).
+   */
+  dataDir: string;
   /** Логический id сети — ключ sticky-привязки в диспетчере пула. */
   networkId: string;
   /** Контекст слоя: `*_v` резолвятся по цепочке предков этого слоя. */

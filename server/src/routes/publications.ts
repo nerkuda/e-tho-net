@@ -53,6 +53,7 @@ import {
 } from '@etn/shared';
 
 import { sendCreated, sendList, sendSuccess } from '../http/responses.js';
+import { deletedAttachmentActivityEntries } from '../domain/write-wrapper.js';
 import {
   openRouteNetworkDb,
   restTokenContext,
@@ -388,7 +389,11 @@ export function createPublicationsRoutes(deps: RouteDeps): FastifyPluginAsync {
         runWrite(ndb, restWriteFx(deps, req, input.network_id), () => {
           // Снимок для журнала берём до физического удаления строки.
           const snapshot = publicationRef(ndb, input.publication_id);
-          purgePublication(ndb, input.publication_id);
+          const deletedAttachments = purgePublication(
+            ndb,
+            input.publication_id,
+            req.auth!.user.id,
+          );
           return {
             result: undefined,
             events: [
@@ -396,6 +401,7 @@ export function createPublicationsRoutes(deps: RouteDeps): FastifyPluginAsync {
             ],
             activity: [
               { kind: 'publication' as const, action: 'deleted' as const, publication: snapshot },
+              ...deletedAttachmentActivityEntries(deletedAttachments),
             ],
           };
         });

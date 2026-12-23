@@ -1,0 +1,477 @@
+{
+  "name": "e0c0ef0c-dialogs-en",
+  "description": "GUI-гейт ошибки e0c0ef0c (en): заголовки и фильтры нативных диалогов main и тихая отмена. Стенд сеет слой, архив, публикацию «E0C0-PUB» и включает журнал сервера (stand.scenarioSeed — фикстура ui-probe.e0c0ef0c-dod-e-seed.mjs). Нативные диалоги ОС подменены штатным стабом main (stand.stubMain; журнал {{dialogLog}}, по умолчанию отмена): сценарий по очереди открывает выбор изображения (обои), сохранение пути экспорта мысли (pickSavePath), выбор файла вложения (pickFile), сохранение экспорта публикации HTML (downloadExport), сохранение PDF публикации (exportPdf), сохранение журнала сервера (downloadServerLog) и отменяет каждый диалог. Шаг fileLog сверяет журнал диалогов ПО ПОРЯДКУ: вид, заголовок, имена фильтров и свойства; пробы проверяют, что отмена не даёт ошибок и тостов. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-dialogs-en.scenario.json (режим стенда объявлен в stand сценария).",
+  "stand": {
+    "stubMain": true,
+    "scenarioSeed": "ui-probe.e0c0ef0c-dod-e-seed.mjs"
+  },
+  "timeout": 240000,
+  "texts": {
+    "settings": {
+      "ru": "Настройки",
+      "en": "Settings",
+      "zh": "设置"
+    },
+    "appearance": {
+      "ru": "Оформление",
+      "en": "Appearance",
+      "zh": "外观"
+    },
+    "logs": {
+      "ru": "Логирование",
+      "en": "Logging",
+      "zh": "日志记录"
+    },
+    "cancel": {
+      "ru": "Отмена",
+      "en": "Cancel",
+      "zh": "取消"
+    },
+    "exportMenu": {
+      "ru": "Экспорт…",
+      "en": "Export…",
+      "zh": "导出…"
+    },
+    "exportParent": {
+      "ru": "Экспортировать",
+      "en": "Export",
+      "zh": "导出"
+    },
+    "exportHtml": {
+      "ru": "Экспорт в HTML",
+      "en": "Export to HTML",
+      "zh": "导出为 HTML"
+    },
+    "exportPdf": {
+      "ru": "Экспорт в PDF",
+      "en": "Export to PDF",
+      "zh": "导出为 PDF"
+    },
+    "addAttachment": {
+      "ru": "Добавить вложение",
+      "en": "Add attachment",
+      "zh": "添加附件"
+    },
+    "bgImage": {
+      "ru": "Фоновая картинка",
+      "en": "Background image",
+      "zh": "背景图片"
+    },
+    "wallpaperUpload": {
+      "ru": "Загрузить…",
+      "en": "Upload…",
+      "zh": "上传…"
+    },
+    "exportDialogTitle": {
+      "ru": "Экспорт в .etnx",
+      "en": "Export to .etnx",
+      "zh": "导出为 .etnx"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas-focus-row .focus-cloud') !== null"
+    },
+    {
+      "name": "open-user-menu",
+      "eval": "(() => { const b = document.querySelector('.top-right button'); if (!b) throw new Error('нет кнопки меню пользователя'); b.click(); return true; })()"
+    },
+    {
+      "name": "open-settings",
+      "eval": "(() => { const row = [...document.querySelectorAll('.menu-item')].find((e) => ['Настройки', 'Settings', '设置'].includes((e.textContent || '').trim())); if (!row) throw new Error('нет пункта настроек'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "settings-dialog",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop .settings-nav-item').length >= 5"
+    },
+    {
+      "name": "nav-client",
+      "eval": "(() => { const item = [...document.querySelectorAll('.settings-nav-item')].find((e) => ['Клиент', 'Client', '客户端'].includes((e.textContent || '').trim())); if (!item) throw new Error('нет раздела клиента'); item.click(); return true; })()"
+    },
+    {
+      "name": "lang-radio",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('input[name=\"settings-app-lang\"][value=\"en\"]') !== null"
+    },
+    {
+      "name": "pick-lang",
+      "eval": "(() => { const r = document.querySelector('input[name=\"settings-app-lang\"][value=\"en\"]'); if (!r) throw new Error('нет локали en'); r.click(); if (!r.checked) throw new Error('локаль en не выбрана'); return true; })()"
+    },
+    {
+      "name": "apply-enabled",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.settings-footer-buttons button:last-child')?.disabled === false"
+    },
+    {
+      "name": "apply-close",
+      "eval": "(() => { const b = document.querySelector('.settings-footer-buttons button:last-child'); if (!b) throw new Error('нет кнопки Apply and close'); b.click(); return true; })()"
+    },
+    {
+      "name": "lang-applied",
+      "timeout": 20000,
+      "waitFor": "document.documentElement.lang === 'en' && document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "install-helper",
+      "probe": "(() => {\n  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\n  const text = (el) => (el?.textContent || '').trim();\n  const footerError = () => (document.querySelector('.settings-error')?.textContent || '').trim();\n  const notices = () => [...document.querySelectorAll('.notice')].map((n) => (n.querySelector('.notice-text')?.textContent || '').trim());\n  window.__e0d = {\n    sleep,\n    text,\n    footerError,\n    notices,\n    clickUserMenu: () => { const b = document.querySelector('.top-right button'); if (!b) return 'no-button'; b.click(); return 'ok'; },\n    openSettings: () => { const row = [...document.querySelectorAll('.menu-item')].find((e) => text(e) === '{{text:settings}}'); if (!row) return 'no-item'; row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return 'ok'; },\n    nav: (label) => { const item = [...document.querySelectorAll('.settings-nav-item')].find((e) => text(e) === label); if (!item) return 'no-nav'; item.click(); return 'ok'; },\n    pickLang: (code) => { const r = document.querySelector('input[name=\"settings-app-lang\"][value=\"' + code + '\"]'); if (!r) return 'no-radio'; r.click(); return r.checked ? 'ok' : 'not-checked'; },\n    applyClose: () => { const b = document.querySelector('.settings-footer-buttons button:last-child'); if (!b) return 'no-apply'; if (b.disabled) return 'disabled'; b.click(); return 'ok'; },\n    cancelSettings: () => { const b = document.querySelector('.settings-footer-buttons button:nth-child(2)'); if (!b) return 'no-cancel'; if (b.disabled) return 'disabled'; b.click(); return 'ok'; },\n    openThoughtMenu: () => { const c = document.querySelector('.canvas-focus-row .focus-cloud'); if (!c) return 'no-cloud'; const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + Math.max(1, r.width / 2), clientY: r.top + Math.max(1, r.height / 2) })); return 'ok'; },\n    clickMenuItem: (label) => { const item = [...document.querySelectorAll('.menu .menu-item')].find((e) => { const l = e.querySelector('.menu-item-label'); return text(l || e) === label; }); if (!item) return 'no-item'; item.click(); return 'ok'; },\n    clickDialogButton: (label) => { const b = [...document.querySelectorAll('.dialog-footer button')].find((e) => text(e) === label); if (!b) return 'no-button'; b.click(); return 'ok'; },\n    clickWallpaperUpload: () => { const b = document.querySelector('.settings-canvas-image-field .settings-wallpaper button'); if (!b) return 'no-button'; if (b.disabled) return 'disabled'; if (text(b) !== '{{text:wallpaperUpload}}') return 'label:' + text(b); b.click(); return 'ok'; },\n    clickBrowse: () => { const b = document.querySelector('.dialog-backdrop .input-with-btn button'); if (!b) return 'no-button'; if (b.disabled) return 'disabled'; b.click(); return 'ok'; },\n    clickAddAttachment: () => { const b = document.querySelector('.attachments-tab .attachments-actions button'); if (!b) return 'no-button'; if (text(b) !== '{{text:addAttachment}}') return 'label:' + text(b); b.click(); return 'ok'; },\n    pickFileKind: () => { const radios = document.querySelectorAll('.dialog-backdrop input[name=\"att-kind\"]'); const r = radios[1]; if (!r) return 'no-radio'; r.click(); return r.checked ? 'ok' : 'not-checked'; },\n    switchPublications: () => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const b = tabs[3]; if (!b) return 'no-tab'; b.click(); return 'ok'; },\n    openPubMenu: () => { const card = [...document.querySelectorAll('.pub-card')].find((c) => text(c.querySelector('.pub-card-title')) === '{{pubTitle}}'); if (!card) return 'no-card'; const r = card.getBoundingClientRect(); card.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 12, clientY: r.top + 12, button: 2 })); return document.querySelector('.menu') ? 'ok' : 'no-menu'; },\n    clickExportSub: (label) => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const parent = rows.find((r) => text(r.querySelector('.menu-item-label')) === '{{text:exportParent}}'); if (!parent) return 'no-parent'; parent.dispatchEvent(new MouseEvent('mouseenter')); const item = [...document.querySelectorAll('.menu-sub .menu-item')].find((r) => text(r.querySelector('.menu-item-label')) === label); if (!item) return 'no-item'; item.click(); return 'ok'; },\n    serverBox: () => document.querySelectorAll('.settings-logs-block')[1] ?? null,\n    serverMsg: () => { const box = window.__e0d.serverBox(); if (!box) return 'no-box'; const spans = [...box.querySelectorAll(':scope > span')]; const s = spans[spans.length - 1]; return (s?.textContent || '').trim(); },\n    clickDownloadLog: () => { const box = window.__e0d.serverBox(); if (!box) return 'no-box'; const buttons = [...box.querySelectorAll('button')]; const b = buttons[0]; if (!b) return 'no-button'; if (b.disabled) return 'disabled'; b.click(); return 'ok'; },\n    clickAttachTab: () => { const tabs = document.querySelectorAll('.editor-tab'); const b = tabs[2]; if (!b) return 'no-tab'; b.click(); return 'ok'; }\n  };\n  return 'ok';\n})()",
+      "expect": "ok"
+    },
+    {
+      "name": "pick-image-open-menu",
+      "probe": "window.__e0d.clickUserMenu()",
+      "expect": "ok"
+    },
+    {
+      "name": "pick-image-open-settings",
+      "probe": "window.__e0d.openSettings()",
+      "expect": "ok"
+    },
+    {
+      "name": "pick-image-settings-dialog",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop .settings-nav-item').length >= 5"
+    },
+    {
+      "name": "pick-image-nav",
+      "probe": "window.__e0d.nav('{{text:appearance}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "pick-image-variant",
+      "timeout": 10000,
+      "waitFor": "[...document.querySelectorAll('.ui-segmented button')].some((b) => (b.textContent || '').trim() === '{{text:bgImage}}')"
+    },
+    {
+      "name": "pick-image-click-variant",
+      "eval": "(() => { const b = [...document.querySelectorAll('.ui-segmented button')].find((e) => (e.textContent || '').trim() === '{{text:bgImage}}'); if (!b) throw new Error('нет кнопки варианта «фоновая картинка»'); b.click(); return true; })()"
+    },
+    {
+      "name": "pick-image-upload-enabled",
+      "timeout": 10000,
+      "waitFor": "(() => { const b = document.querySelector('.settings-canvas-image-field .settings-wallpaper button'); return b !== null && b.disabled === false; })()"
+    },
+    {
+      "name": "pick-image-click-upload",
+      "probe": "window.__e0d.clickWallpaperUpload()",
+      "expect": "ok"
+    },
+    {
+      "name": "pick-image-cancelled-quiet",
+      "probe": "(async () => { await window.__e0d.sleep(700); return { error: window.__e0d.footerError(), notices: window.__e0d.notices(), dialog: document.querySelector('.dialog-backdrop') !== null }; })()",
+      "expect": {
+        "error": "",
+        "notices": [],
+        "dialog": true
+      }
+    },
+    {
+      "name": "pick-image-close-settings",
+      "probe": "window.__e0d.cancelSettings()",
+      "expect": "ok"
+    },
+    {
+      "name": "pick-image-settings-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "pick-save-open-menu",
+      "probe": "window.__e0d.openThoughtMenu()",
+      "expect": "ok"
+    },
+    {
+      "name": "pick-save-menu-item",
+      "timeout": 10000,
+      "waitFor": "[...document.querySelectorAll('.menu .menu-item')].some((e) => { const l = e.querySelector('.menu-item-label'); return ((l ? l.textContent : e.textContent) || '').trim() === '{{text:exportMenu}}'; })"
+    },
+    {
+      "name": "pick-save-click-export",
+      "probe": "window.__e0d.clickMenuItem('{{text:exportMenu}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "pick-save-dialog-open",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('#etnx-export-filename') !== null && (document.querySelector('.dialog-backdrop .dialog-title')?.textContent || '').trim() === '{{text:exportDialogTitle}}'"
+    },
+    {
+      "name": "pick-save-remember-default",
+      "probe": "(() => { const el = document.querySelector('#etnx-export-filename'); window.__e0d.__exportDefault = el?.value ?? null; return window.__e0d.__exportDefault !== null && window.__e0d.__exportDefault !== ''; })()",
+      "expect": true
+    },
+    {
+      "name": "pick-save-click-browse",
+      "probe": "window.__e0d.clickBrowse()",
+      "expect": "ok"
+    },
+    {
+      "name": "pick-save-cancelled-quiet",
+      "probe": "(async () => { await window.__e0d.sleep(700); const el = document.querySelector('#etnx-export-filename'); return { unchanged: (el?.value ?? null) === window.__e0d.__exportDefault, notices: window.__e0d.notices(), dialog: document.querySelector('.dialog-backdrop') !== null }; })()",
+      "expect": {
+        "unchanged": true,
+        "notices": [],
+        "dialog": true
+      }
+    },
+    {
+      "name": "pick-save-cancel-dialog",
+      "probe": "window.__e0d.clickDialogButton('{{text:cancel}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "pick-save-dialog-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "pick-file-open-tab",
+      "probe": "window.__e0d.clickAttachTab()",
+      "expect": "ok"
+    },
+    {
+      "name": "pick-file-add-enabled",
+      "timeout": 20000,
+      "waitFor": "(() => { const b = document.querySelector('.attachments-tab .attachments-actions button'); return b !== null && (b.textContent || '').trim() === '{{text:addAttachment}}'; })()"
+    },
+    {
+      "name": "pick-file-open-add-dialog",
+      "probe": "window.__e0d.clickAddAttachment()",
+      "expect": "ok"
+    },
+    {
+      "name": "pick-file-dialog-open",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop input[name=\"att-kind\"]').length === 2 && (document.querySelector('.dialog-backdrop .dialog-title')?.textContent || '').trim() === '{{text:addAttachment}}'"
+    },
+    {
+      "name": "pick-file-kind",
+      "probe": "window.__e0d.pickFileKind()",
+      "expect": "ok"
+    },
+    {
+      "name": "pick-file-browse-visible",
+      "timeout": 10000,
+      "waitFor": "(() => { const b = document.querySelector('.dialog-backdrop .input-with-btn button'); return b !== null && b.style.display !== 'none'; })()"
+    },
+    {
+      "name": "pick-file-click-browse",
+      "probe": "window.__e0d.clickBrowse()",
+      "expect": "ok"
+    },
+    {
+      "name": "pick-file-cancelled-quiet",
+      "probe": "(async () => { await window.__e0d.sleep(700); const input = document.querySelector('.dialog-backdrop .input-with-btn input'); return { value: input?.value ?? null, notices: window.__e0d.notices(), dialog: document.querySelector('.dialog-backdrop') !== null }; })()",
+      "expect": {
+        "value": "",
+        "notices": [],
+        "dialog": true
+      }
+    },
+    {
+      "name": "pick-file-cancel-dialog",
+      "probe": "window.__e0d.clickDialogButton('{{text:cancel}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "pick-file-dialog-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "save-export-switch-view",
+      "probe": "window.__e0d.switchPublications()",
+      "expect": "ok"
+    },
+    {
+      "name": "save-export-publications-visible",
+      "timeout": 20000,
+      "waitFor": "(() => { const host = document.querySelector('.publications-host'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "save-export-card-visible",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.pub-card .pub-card-title')].some((t) => (t.textContent || '').trim() === '{{pubTitle}}')"
+    },
+    {
+      "name": "save-export-open-menu",
+      "probe": "window.__e0d.openPubMenu()",
+      "expect": "ok"
+    },
+    {
+      "name": "save-export-submenu-visible",
+      "timeout": 10000,
+      "waitFor": "[...document.querySelectorAll('.menu > .menu-item')].some((r) => (r.querySelector('.menu-item-label')?.textContent || '').trim() === '{{text:exportParent}}')"
+    },
+    {
+      "name": "save-export-click-html",
+      "probe": "window.__e0d.clickExportSub('{{text:exportHtml}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "save-export-cancelled-quiet",
+      "probe": "(async () => { await window.__e0d.sleep(2500); return { notices: window.__e0d.notices() }; })()",
+      "expect": {
+        "notices": []
+      }
+    },
+    {
+      "name": "save-pdf-open-menu",
+      "probe": "window.__e0d.openPubMenu()",
+      "expect": "ok"
+    },
+    {
+      "name": "save-pdf-submenu-visible",
+      "timeout": 10000,
+      "waitFor": "[...document.querySelectorAll('.menu > .menu-item')].some((r) => (r.querySelector('.menu-item-label')?.textContent || '').trim() === '{{text:exportParent}}')"
+    },
+    {
+      "name": "save-pdf-click-pdf",
+      "probe": "window.__e0d.clickExportSub('{{text:exportPdf}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "save-pdf-cancelled-quiet",
+      "probe": "(async () => { await window.__e0d.sleep(4500); return { notices: window.__e0d.notices() }; })()",
+      "expect": {
+        "notices": []
+      }
+    },
+    {
+      "name": "save-log-open-menu",
+      "probe": "window.__e0d.clickUserMenu()",
+      "expect": "ok"
+    },
+    {
+      "name": "save-log-open-settings",
+      "probe": "window.__e0d.openSettings()",
+      "expect": "ok"
+    },
+    {
+      "name": "save-log-settings-dialog",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop .settings-nav-item').length >= 5"
+    },
+    {
+      "name": "save-log-nav",
+      "probe": "window.__e0d.nav('{{text:logs}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "save-log-download-enabled",
+      "timeout": 20000,
+      "waitFor": "(() => { const box = window.__e0d.serverBox(); if (box === null) return false; const buttons = [...box.querySelectorAll('button')]; return buttons.length >= 2 && buttons[0].disabled === false; })()"
+    },
+    {
+      "name": "save-log-click-download",
+      "probe": "window.__e0d.clickDownloadLog()",
+      "expect": "ok"
+    },
+    {
+      "name": "save-log-cancelled-quiet",
+      "probe": "(async () => { await window.__e0d.sleep(1000); return { msg: window.__e0d.serverMsg(), error: window.__e0d.footerError(), notices: window.__e0d.notices() }; })()",
+      "expect": {
+        "msg": "",
+        "error": "",
+        "notices": []
+      }
+    },
+    {
+      "name": "save-log-close-settings",
+      "probe": "window.__e0d.cancelSettings()",
+      "expect": "ok"
+    },
+    {
+      "name": "save-log-settings-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null && document.querySelectorAll('.notice').length === 0"
+    },
+    {
+      "name": "dialog-log",
+      "fileLog": {
+        "file": "{{dialogLog}}",
+        "expect": [
+          {
+            "kind": "showOpenDialog",
+            "title": "Select image",
+            "filterNames": [
+              "Images"
+            ],
+            "properties": [
+              "openFile"
+            ]
+          },
+          {
+            "kind": "showSaveDialog",
+            "title": "Save export"
+          },
+          {
+            "kind": "showOpenDialog",
+            "title": "Select file",
+            "properties": [
+              "openFile"
+            ]
+          },
+          {
+            "kind": "showSaveDialog",
+            "title": "Save export"
+          },
+          {
+            "kind": "showSaveDialog",
+            "title": "Save PDF",
+            "filterNames": [
+              "PDF"
+            ]
+          },
+          {
+            "kind": "showSaveDialog",
+            "title": "Save server log"
+          }
+        ]
+      }
+    },
+    {
+      "name": "final-surfaces-clean",
+      "probe": "(() => { const nodes = [...document.querySelectorAll('.notice, .dialog-backdrop, .settings-footer, .update-banner')]; const joined = nodes.map((e) => e.innerText || '').join(' '); return { cyrillic: /[А-Яа-яЁё]/.test(joined), notices: document.querySelectorAll('.notice').length }; })()",
+      "expect": {
+        "cyrillic": false,
+        "notices": 0
+      }
+    }
+  ]
+}

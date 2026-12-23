@@ -212,11 +212,10 @@ describe('инкрементальная смена сущности в реда
     } as any);
     await flush();
 
-    assert.equal(host.children[1], scrollBox, 'scrollBox переиспользован');
-    assert.equal(scrollBox.querySelector('.editor-tabs'), tabBar, 'полоса вкладок — тот же узел');
-    assert.equal(
-      tabBar.querySelectorAll('.editor-tab')[0],
-      firstTab,
+    assert.ok(host.children[1] === scrollBox, 'scrollBox переиспользован');
+    assert.ok(scrollBox.querySelector('.editor-tabs') === tabBar, 'полоса вкладок — тот же узел');
+    assert.ok(
+      tabBar.querySelectorAll('.editor-tab')[0] === firstTab,
       'кнопки вкладок — те же узлы (каркас не пересобран)',
     );
     assert.equal(
@@ -272,10 +271,9 @@ describe('инкрементальная смена сущности в реда
       before + 1,
       'приход сущности НЕ пересобирает каркас',
     );
-    assert.equal(scrollBox.querySelector('.editor-tabs'), tabBar, 'полоса вкладок сохранена');
-    assert.equal(
-      scrollBox.querySelector('.editor-icon-loading'),
-      null,
+    assert.ok(scrollBox.querySelector('.editor-tabs') === tabBar, 'полоса вкладок сохранена');
+    assert.ok(
+      scrollBox.querySelector('.editor-icon-loading') === null,
       'прелоадер заменён реальной шапкой',
     );
     assert.equal(scrollBox.querySelector('.editor-title-input')!.value, 'T9');
@@ -308,7 +306,7 @@ describe('инкрементальная смена сущности в реда
     await flush();
 
     const titleB = scrollBox.querySelector('.editor-title-input')!;
-    assert.equal(titleB, titleA, 'поле заголовка переиспользовано — тот же узел');
+    assert.ok(titleB === titleA, 'поле заголовка переиспользовано — тот же узел');
     assert.equal(titleB.value, 'B', 'значение обновлено на новую мысль');
     assert.equal(titleB.focused, true, 'фокус остался на поле заголовка');
   });
@@ -350,14 +348,16 @@ describe('инкрементальная смена сущности в реда
     } as any);
     await flush();
 
-    assert.equal(scrollBox.querySelector('.editor-title-input'), titleA, 'поле заголовка — тот же узел');
-    assert.equal(scrollBox.querySelector('.synonyms-input'), synA, 'поле синонимов — тот же узел');
+    assert.ok(
+      scrollBox.querySelector('.editor-title-input') === titleA,
+      'поле заголовка — тот же узел',
+    );
+    assert.ok(scrollBox.querySelector('.synonyms-input') === synA, 'поле синонимов — тот же узел');
     assert.equal(titleA.value, 'B', 'заголовок обновлён на новую мысль');
     assert.equal(synA.value, 'синоним', 'синонимы обновлены на новой мысли');
-    assert.equal(paneHost.children[0], paneA, 'панель вкладки переиспользована — тот же узел');
-    assert.equal(
-      scrollBox.querySelector('.prop-table'),
-      tableA,
+    assert.ok(paneHost.children[0] === paneA, 'панель вкладки переиспользована — тот же узел');
+    assert.ok(
+      scrollBox.querySelector('.prop-table') === tableA,
       'таблица «Свойства» не пересобрана — живы строки по ключам',
     );
   });
@@ -399,9 +399,8 @@ describe('инкрементальная смена сущности в реда
 
     editorInternals.activateTab('main');
     await flush();
-    assert.equal(
-      paneHost.children[0],
-      mainPane,
+    assert.ok(
+      paneHost.children[0] === mainPane,
       'скрытая вкладка перечитана в своём узле — identity сохранена',
     );
     assert.equal(scrollBox.querySelector('.editor-title-input')!.value, 'B');
@@ -716,18 +715,16 @@ describe('инкрементальная смена сущности в реда
     openThoughtInEditor('t2');
     await flush();
 
-    assert.equal(scrollBox.querySelector('.editor-empty'), null, 'пустого редактора нет');
-    assert.equal(host.children[1], scrollBox, 'scrollBox удержан во время загрузки');
-    assert.equal(scrollBox.querySelector('.editor-tabs'), tabBar, 'полоса вкладок удержана');
-    assert.equal(
-      scrollBox.querySelector('.editor-title-input'),
-      titleA,
+    assert.ok(scrollBox.querySelector('.editor-empty') === null, 'пустого редактора нет');
+    assert.ok(host.children[1] === scrollBox, 'scrollBox удержан во время загрузки');
+    assert.ok(scrollBox.querySelector('.editor-tabs') === tabBar, 'полоса вкладок удержана');
+    assert.ok(
+      scrollBox.querySelector('.editor-title-input') === titleA,
       'прежняя шапка удержана, а не заменена loading-заглушкой',
     );
     assert.equal(titleA.value, 'A', 'до прихода сущности показано прежнее значение');
-    assert.equal(
-      scrollBox.querySelector('.editor-icon-loading'),
-      null,
+    assert.ok(
+      scrollBox.querySelector('.editor-icon-loading') === null,
       'loading-заглушка не строится на смене мысли того же вида',
     );
     assert.equal(editorInternals.skeletonBuildCount(), skeletons, 'каркас не пересобирается');
@@ -736,11 +733,13 @@ describe('инкрементальная смена сущности в реда
     pending.get('t2')!(makeThought({ id: 't2', title: 'B', type_id: 'ta' }));
     await flush();
 
-    assert.equal(host.children[1], scrollBox, 'scrollBox тот же после загрузки');
-    assert.equal(scrollBox.querySelector('.editor-tabs'), tabBar, 'полоса вкладок та же после загрузки');
-    assert.equal(
-      scrollBox.querySelector('.editor-title-input'),
-      titleA,
+    assert.ok(host.children[1] === scrollBox, 'scrollBox тот же после загрузки');
+    assert.ok(
+      scrollBox.querySelector('.editor-tabs') === tabBar,
+      'полоса вкладок та же после загрузки',
+    );
+    assert.ok(
+      scrollBox.querySelector('.editor-title-input') === titleA,
       'шапка переопределена на месте — тот же узел',
     );
     assert.equal(titleA.value, 'B', 'значение обновлено на новую мысль');

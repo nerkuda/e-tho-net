@@ -86,7 +86,7 @@ function installShim(): void {
       })),
   };
   if (etnApi['system'] === undefined) etnApi['system'] = {};
-  (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => '';
+  (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => ({ status: 'ok' });
   sharedWindow['innerWidth'] = 1024;
   sharedWindow['innerHeight'] = 768;
   sharedWindow['setTimeout'] = setTimeout;

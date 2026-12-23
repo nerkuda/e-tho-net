@@ -240,7 +240,7 @@ describe('редактор свойства-связи: roving таблиц пр
       const cells = table.rows.map((row) => row.children[0] as ShimEl);
       const stops = cells.filter((cell) => cell.tabIndex === 0);
       assert.equal(stops.length, 1, 'ровно одна ячейка имени — остановка Tab');
-      assert.equal(stops[0], cells[0], 'без каретки остановка — первая строка');
+      assert.ok(stops[0] === cells[0], 'без каретки остановка — первая строка');
       for (const row of table.rows) {
         for (const control of row.findAll(
           (node) =>
@@ -259,14 +259,14 @@ describe('редактор свойства-связи: roving таблиц пр
     cells[0]!.focus();
     source.wrap.emit('focusin', { target: cells[0] });
     assert.equal(await press(cells[0]!, 'ArrowDown'), true, 'ArrowDown обработан списком');
-    assert.equal(active(), cells[1], 'DOM-фокус перешёл на ячейку второй строки');
+    assert.ok(active() === cells[1], 'DOM-фокус перешёл на ячейку второй строки');
     assert.equal(cells[1]!.tabIndex, 0, 'Tab-стоп переехал вместе с кареткой');
     assert.equal(cells[0]!.tabIndex, -1, 'прежняя ячейка выведена из Tab-обхода');
     assert.equal(source.rows[1]!.classList.contains('current'), true, 'каретка видна на строке');
     assert.equal(source.rows[0]!.classList.contains('current'), false, 'прошлая подсветка снята');
 
     assert.equal(await press(cells[1]!, 'ArrowUp'), true, 'ArrowUp обработан');
-    assert.equal(active(), cells[0], 'фокус вернулся на первую строку');
+    assert.ok(active() === cells[0], 'фокус вернулся на первую строку');
   });
 
   it('Enter на строке входит в первый фокусируемый контрол строки', async () => {
@@ -311,7 +311,7 @@ describe('редактор свойства-связи: roving таблиц пр
       const cells = table.rows.map((row) => row.children[0] as ShimEl);
       const stops = cells.filter((cell) => cell.tabIndex === 0);
       assert.equal(stops.length, 1, 'ровно одна ячейка имени — остановка Tab');
-      assert.equal(stops[0], cells[0], 'каретка стоит на первой строке');
+      assert.ok(stops[0] === cells[0], 'каретка стоит на первой строке');
       for (const row of table.rows) {
         const controls = row.findAll((node) => {
           const tag = String(node.tagName).toLowerCase();

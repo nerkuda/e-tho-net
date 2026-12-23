@@ -345,7 +345,7 @@ describe('приёмка №11, п.3: группа переключается н
       findDaySection(feed.root as unknown as HTMLElement, '2026-09-10') ===
         (feed.section('2026-09-10') as unknown as HTMLElement),
     );
-    assert.equal(findDaySection(feed.root as unknown as HTMLElement, '2026-09-01'), null);
+    assert.ok(findDaySection(feed.root as unknown as HTMLElement, '2026-09-01') === null);
   });
 
   it('preserveScroll: перерисовка не сбрасывает позицию прокрутки', () => {

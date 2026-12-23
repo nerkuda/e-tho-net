@@ -170,7 +170,7 @@ describe('applyRecordCollapsed: тело скрывается на месте (�
     const found = findRecordCard(feed.root as unknown as HTMLElement, '2026-09-10', 'r1');
     assert.ok(found === (feed.card('2026-09-10', 'r1') as unknown as HTMLElement));
     assert.equal(dayOfCard(feed.card('2026-09-10', 'r1') as unknown as HTMLElement), '2026-09-10');
-    assert.equal(findRecordCard(feed.root as unknown as HTMLElement, '2026-09-01', 'r1'), null);
+    assert.ok(findRecordCard(feed.root as unknown as HTMLElement, '2026-09-01', 'r1') === null);
   });
 
   it('восстановление свёрнутости не зависит от DOM-предка карточки (регресс блокера 1)', () => {

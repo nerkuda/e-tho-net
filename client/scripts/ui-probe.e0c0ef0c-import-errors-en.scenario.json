@@ -1,0 +1,523 @@
+{
+  "name": "e0c0ef0c-import-errors-en",
+  "description": "GUI-гейт ошибки e0c0ef0c (en): ошибки выбора и импорта .etnx вне базового слоя — нет доступа/файл исчез, размер больше 52428800 байт, не архив ETN (.etnx и .zip), отмена выбора. Стенд сеет файлы и публикацию фикстурой stand.scenarioSeed (ui-probe.e0c0ef0c-dod-e-seed.mjs); нативный диалог выбора подменён штатным стабом main (stand.stubMain, stand.dialogQueue mode import-errors — пять ответов: missing, too-large, garbage .etnx, garbage .zip, cancel). Шаг fileLog сверяет журнал {{dialogLog}} ПО ПОРЯДКУ — пять вызовов (вид, заголовок, имя фильтра, свойства openFile); проверяются локализованные тосты, заголовок диалога импорта, тихая отмена и сохранность details.reason=invalid_zip в конверте ошибки IPC. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-import-errors-en.scenario.json (режим стенда объявлен в stand сценария).",
+  "stand": {
+    "stubMain": true,
+    "scenarioSeed": "ui-probe.e0c0ef0c-dod-e-seed.mjs",
+    "dialogQueue": {
+      "mode": "import-errors"
+    }
+  },
+  "timeout": 240000,
+  "texts": {
+    "settings": {
+      "ru": "Настройки",
+      "en": "Settings",
+      "zh": "设置"
+    },
+    "importMenu": {
+      "ru": "Импорт…",
+      "en": "Import…",
+      "zh": "导入…"
+    },
+    "importDialogTitle": {
+      "ru": "Импорт из .etnx",
+      "en": "Import from .etnx",
+      "zh": "从 .etnx 导入"
+    },
+    "toastUnreadable": {
+      "ru": "Импорт не удался: не удалось прочитать файл архива",
+      "en": "Import failed: could not read the archive file",
+      "zh": "导入失败：无法读取归档文件"
+    },
+    "toastTooLarge": {
+      "ru": "Импорт не удался: файл больше 52428800 байт",
+      "en": "Import failed: the file is larger than 52428800 bytes",
+      "zh": "导入失败：文件大于 52428800 字节"
+    },
+    "toastValidation": {
+      "ru": "Импорт не удался: проверьте введённые данные",
+      "en": "Import failed: check the entered data",
+      "zh": "导入失败：请检查输入的数据"
+    },
+    "dialogTitle": {
+      "ru": "Импорт .etnx",
+      "en": "Import .etnx",
+      "zh": "导入 .etnx"
+    },
+    "dialogFailed": {
+      "ru": "Импорт не удался.",
+      "en": "Import failed.",
+      "zh": "导入失败。"
+    },
+    "dialogValidation": {
+      "ru": "проверьте введённые данные",
+      "en": "check the entered data",
+      "zh": "请检查输入的数据"
+    },
+    "closeButton": {
+      "ru": "Закрыть",
+      "en": "Close",
+      "zh": "关闭"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas-focus-row .focus-cloud') !== null"
+    },
+    {
+      "name": "open-user-menu",
+      "eval": "(() => { const b = document.querySelector('.top-right button'); if (!b) throw new Error('нет кнопки меню пользователя'); b.click(); return true; })()"
+    },
+    {
+      "name": "open-settings",
+      "eval": "(() => { const row = [...document.querySelectorAll('.menu-item')].find((e) => ['Настройки', 'Settings', '设置'].includes((e.textContent || '').trim())); if (!row) throw new Error('нет пункта настроек'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "settings-dialog",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop .settings-nav-item').length >= 5"
+    },
+    {
+      "name": "nav-client",
+      "eval": "(() => { const item = [...document.querySelectorAll('.settings-nav-item')].find((e) => ['Клиент', 'Client', '客户端'].includes((e.textContent || '').trim())); if (!item) throw new Error('нет раздела клиента'); item.click(); return true; })()"
+    },
+    {
+      "name": "lang-radio",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('input[name=\"settings-app-lang\"][value=\"en\"]') !== null"
+    },
+    {
+      "name": "pick-lang",
+      "eval": "(() => { const r = document.querySelector('input[name=\"settings-app-lang\"][value=\"en\"]'); if (!r) throw new Error('нет локали en'); r.click(); if (!r.checked) throw new Error('локаль en не выбрана'); return true; })()"
+    },
+    {
+      "name": "apply-enabled",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.settings-footer-buttons button:last-child')?.disabled === false"
+    },
+    {
+      "name": "apply-close",
+      "eval": "(() => { const b = document.querySelector('.settings-footer-buttons button:last-child'); if (!b) throw new Error('нет кнопки Apply and close'); b.click(); return true; })()"
+    },
+    {
+      "name": "lang-applied",
+      "timeout": 20000,
+      "waitFor": "document.documentElement.lang === 'en' && document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "install-helper",
+      "probe": "(() => {\n  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\n  const text = (el) => (el?.textContent || '').trim();\n  const notices = () => [...document.querySelectorAll('.notice')].map((n) => (n.querySelector('.notice-text')?.textContent || '').trim());\n  window.__e0i = {\n    sleep,\n    text,\n    notices,\n    lastPath: '',\n    clickUserMenu: () => { const b = document.querySelector('.top-right button'); if (!b) return 'no-button'; b.click(); return 'ok'; },\n    nav: (label) => { const item = [...document.querySelectorAll('.settings-nav-item')].find((e) => text(e) === label); if (!item) return 'no-nav'; item.click(); return 'ok'; },\n    openSettings: () => { const row = [...document.querySelectorAll('.menu-item')].find((e) => text(e) === '{{text:settings}}'); if (!row) return 'no-item'; row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return 'ok'; },\n    applyClose: () => { const b = document.querySelector('.settings-footer-buttons button:last-child'); if (!b) return 'no-apply'; if (b.disabled) return 'disabled'; b.click(); return 'ok'; },\n    openThoughtMenu: () => { const c = document.querySelector('.canvas-focus-row .focus-cloud'); if (!c) return 'no-cloud'; const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + Math.max(1, r.width / 2), clientY: r.top + Math.max(1, r.height / 2) })); return 'ok'; },\n    clickMenuItem: (label) => { const item = [...document.querySelectorAll('.menu .menu-item')].find((e) => { const l = e.querySelector('.menu-item-label'); return text(l || e) === label; }); if (!item) return 'no-item'; item.click(); return 'ok'; },\n    clickDialogPrimary: () => { const b = document.querySelector('.dialog-backdrop .dialog-footer button.ui-btn--primary'); if (!b) return 'no-button'; b.click(); return 'ok'; },\n    rememberImportPath: () => { const input = document.querySelector('#etnx-import-filepath'); if (!input) return 'no-input'; window.__e0i.lastPath = input.value; return window.__e0i.lastPath; },\n    closeNotices: () => { for (const b of [...document.querySelectorAll('.notice-close')]) b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); return document.querySelectorAll('.notice').length; }\n  };\n  return 'ok';\n})()",
+      "expect": "ok"
+    },
+    {
+      "name": "unreadable-open-menu",
+      "probe": "window.__e0i.openThoughtMenu()",
+      "expect": "ok"
+    },
+    {
+      "name": "unreadable-item-visible",
+      "timeout": 10000,
+      "waitFor": "[...document.querySelectorAll('.menu .menu-item')].some((e) => { const l = e.querySelector('.menu-item-label'); return ((l ? l.textContent : e.textContent) || '').trim() === '{{text:importMenu}}'; })"
+    },
+    {
+      "name": "unreadable-click-import",
+      "probe": "window.__e0i.clickMenuItem('{{text:importMenu}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "unreadable-toast",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.notice-text')].some((e) => (e.textContent || '').trim() === '{{text:toastUnreadable}}')"
+    },
+    {
+      "name": "unreadable-toast-text",
+      "probe": "window.__e0i.notices()",
+      "expect": [
+        "{{text:toastUnreadable}}"
+      ]
+    },
+    {
+      "name": "unreadable-toast-clean",
+      "probe": "(() => { const joined = [...document.querySelectorAll('.notice')].map((n) => n.innerText || '').join(' '); return { cyrillic: /[А-Яа-яЁё]/.test(joined) }; })()",
+      "expect": {
+        "cyrillic": false
+      }
+    },
+    {
+      "name": "unreadable-close-notice",
+      "probe": "window.__e0i.closeNotices()",
+      "expect": 0
+    },
+    {
+      "name": "unreadable-notices-clear",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.notice').length === 0"
+    },
+    {
+      "name": "too-large-open-menu",
+      "probe": "window.__e0i.openThoughtMenu()",
+      "expect": "ok"
+    },
+    {
+      "name": "too-large-item-visible",
+      "timeout": 10000,
+      "waitFor": "[...document.querySelectorAll('.menu .menu-item')].some((e) => { const l = e.querySelector('.menu-item-label'); return ((l ? l.textContent : e.textContent) || '').trim() === '{{text:importMenu}}'; })"
+    },
+    {
+      "name": "too-large-click-import",
+      "probe": "window.__e0i.clickMenuItem('{{text:importMenu}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "too-large-toast",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.notice-text')].some((e) => (e.textContent || '').trim() === '{{text:toastTooLarge}}')"
+    },
+    {
+      "name": "too-large-toast-text",
+      "probe": "window.__e0i.notices()",
+      "expect": [
+        "{{text:toastTooLarge}}"
+      ]
+    },
+    {
+      "name": "too-large-toast-clean",
+      "probe": "(() => { const joined = [...document.querySelectorAll('.notice')].map((n) => n.innerText || '').join(' '); return { cyrillic: /[А-Яа-яЁё]/.test(joined) }; })()",
+      "expect": {
+        "cyrillic": false
+      }
+    },
+    {
+      "name": "too-large-close-notice",
+      "probe": "window.__e0i.closeNotices()",
+      "expect": 0
+    },
+    {
+      "name": "too-large-notices-clear",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.notice').length === 0"
+    },
+    {
+      "name": "garbage-etnx-open-menu",
+      "probe": "window.__e0i.openThoughtMenu()",
+      "expect": "ok"
+    },
+    {
+      "name": "garbage-etnx-item-visible",
+      "timeout": 10000,
+      "waitFor": "[...document.querySelectorAll('.menu .menu-item')].some((e) => { const l = e.querySelector('.menu-item-label'); return ((l ? l.textContent : e.textContent) || '').trim() === '{{text:importMenu}}'; })"
+    },
+    {
+      "name": "garbage-etnx-click-import",
+      "probe": "window.__e0i.clickMenuItem('{{text:importMenu}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "garbage-etnx-dialog-title",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .dialog-title')?.textContent?.trim() === '{{text:importDialogTitle}}'"
+    },
+    {
+      "name": "garbage-etnx-dialog-path",
+      "probe": "(() => { const el = document.querySelector('#etnx-import-filepath'); window.__e0i.lastPath = el?.value ?? ''; return el?.value ?? null; })()",
+      "expect": "{{etnxGarbageEtnxPath}}"
+    },
+    {
+      "name": "garbage-etnx-confirm",
+      "probe": "window.__e0i.clickDialogPrimary()",
+      "expect": "ok"
+    },
+    {
+      "name": "garbage-etnx-error-dialog",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .dialog-title')?.textContent?.trim() === '{{text:dialogTitle}}' && document.querySelector('.dialog-backdrop .dialog-footer button.ui-btn--primary')?.textContent?.trim() === '{{text:closeButton}}'"
+    },
+    {
+      "name": "garbage-etnx-error-state",
+      "probe": "document.querySelector('.dialog-backdrop [role=\"status\"]')?.textContent?.trim() ?? null",
+      "expect": "{{text:dialogFailed}}"
+    },
+    {
+      "name": "garbage-etnx-error-text",
+      "probe": "document.querySelector('.dialog-backdrop .dialog-footer-error')?.textContent?.trim() ?? null",
+      "expect": "{{text:dialogValidation}}"
+    },
+    {
+      "name": "garbage-etnx-error-progress-hidden",
+      "probe": "(() => { const bar = document.querySelector('.dialog-backdrop .ui-progress'); return bar === null ? null : bar.hidden; })()",
+      "expect": true
+    },
+    {
+      "name": "garbage-etnx-error-no-toast-yet",
+      "probe": "document.querySelectorAll('.notice').length",
+      "expect": 0
+    },
+    {
+      "name": "garbage-etnx-close-error",
+      "probe": "window.__e0i.clickDialogPrimary()",
+      "expect": "ok"
+    },
+    {
+      "name": "garbage-etnx-dialog-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "garbage-etnx-toast",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.notice-text')].some((e) => (e.textContent || '').trim() === '{{text:toastValidation}}')"
+    },
+    {
+      "name": "garbage-etnx-toast-text",
+      "probe": "window.__e0i.notices()",
+      "expect": [
+        "{{text:toastValidation}}"
+      ]
+    },
+    {
+      "name": "garbage-etnx-toast-clean",
+      "probe": "(() => { const joined = [...document.querySelectorAll('.notice')].map((n) => n.innerText || '').join(' '); return { cyrillic: /[А-Яа-яЁё]/.test(joined) }; })()",
+      "expect": {
+        "cyrillic": false
+      }
+    },
+    {
+      "name": "garbage-etnx-close-notice",
+      "probe": "window.__e0i.closeNotices()",
+      "expect": 0
+    },
+    {
+      "name": "garbage-etnx-notices-clear",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.notice').length === 0"
+    },
+    {
+      "name": "garbage-zip-open-menu",
+      "probe": "window.__e0i.openThoughtMenu()",
+      "expect": "ok"
+    },
+    {
+      "name": "garbage-zip-item-visible",
+      "timeout": 10000,
+      "waitFor": "[...document.querySelectorAll('.menu .menu-item')].some((e) => { const l = e.querySelector('.menu-item-label'); return ((l ? l.textContent : e.textContent) || '').trim() === '{{text:importMenu}}'; })"
+    },
+    {
+      "name": "garbage-zip-click-import",
+      "probe": "window.__e0i.clickMenuItem('{{text:importMenu}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "garbage-zip-dialog-title",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .dialog-title')?.textContent?.trim() === '{{text:importDialogTitle}}'"
+    },
+    {
+      "name": "garbage-zip-dialog-path",
+      "probe": "(() => { const el = document.querySelector('#etnx-import-filepath'); window.__e0i.lastPath = el?.value ?? ''; return el?.value ?? null; })()",
+      "expect": "{{etnxGarbageZipPath}}"
+    },
+    {
+      "name": "garbage-zip-confirm",
+      "probe": "window.__e0i.clickDialogPrimary()",
+      "expect": "ok"
+    },
+    {
+      "name": "garbage-zip-error-dialog",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .dialog-title')?.textContent?.trim() === '{{text:dialogTitle}}' && document.querySelector('.dialog-backdrop .dialog-footer button.ui-btn--primary')?.textContent?.trim() === '{{text:closeButton}}'"
+    },
+    {
+      "name": "garbage-zip-error-state",
+      "probe": "document.querySelector('.dialog-backdrop [role=\"status\"]')?.textContent?.trim() ?? null",
+      "expect": "{{text:dialogFailed}}"
+    },
+    {
+      "name": "garbage-zip-error-text",
+      "probe": "document.querySelector('.dialog-backdrop .dialog-footer-error')?.textContent?.trim() ?? null",
+      "expect": "{{text:dialogValidation}}"
+    },
+    {
+      "name": "garbage-zip-error-progress-hidden",
+      "probe": "(() => { const bar = document.querySelector('.dialog-backdrop .ui-progress'); return bar === null ? null : bar.hidden; })()",
+      "expect": true
+    },
+    {
+      "name": "garbage-zip-error-no-toast-yet",
+      "probe": "document.querySelectorAll('.notice').length",
+      "expect": 0
+    },
+    {
+      "name": "garbage-zip-close-error",
+      "probe": "window.__e0i.clickDialogPrimary()",
+      "expect": "ok"
+    },
+    {
+      "name": "garbage-zip-dialog-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "garbage-zip-toast",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.notice-text')].some((e) => (e.textContent || '').trim() === '{{text:toastValidation}}')"
+    },
+    {
+      "name": "garbage-zip-toast-text",
+      "probe": "window.__e0i.notices()",
+      "expect": [
+        "{{text:toastValidation}}"
+      ]
+    },
+    {
+      "name": "garbage-zip-toast-clean",
+      "probe": "(() => { const joined = [...document.querySelectorAll('.notice')].map((n) => n.innerText || '').join(' '); return { cyrillic: /[А-Яа-яЁё]/.test(joined) }; })()",
+      "expect": {
+        "cyrillic": false
+      }
+    },
+    {
+      "name": "garbage-zip-close-notice",
+      "probe": "window.__e0i.closeNotices()",
+      "expect": 0
+    },
+    {
+      "name": "garbage-zip-notices-clear",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.notice').length === 0"
+    },
+    {
+      "name": "cancel-open-menu",
+      "probe": "window.__e0i.openThoughtMenu()",
+      "expect": "ok"
+    },
+    {
+      "name": "cancel-item-visible",
+      "timeout": 10000,
+      "waitFor": "[...document.querySelectorAll('.menu .menu-item')].some((e) => { const l = e.querySelector('.menu-item-label'); return ((l ? l.textContent : e.textContent) || '').trim() === '{{text:importMenu}}'; })"
+    },
+    {
+      "name": "cancel-click-import",
+      "probe": "window.__e0i.clickMenuItem('{{text:importMenu}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "cancel-quiet",
+      "probe": "(async () => { await window.__e0i.sleep(900); return { dialog: document.querySelector('.dialog-backdrop') !== null, notices: window.__e0i.notices() }; })()",
+      "expect": {
+        "dialog": false,
+        "notices": []
+      }
+    },
+    {
+      "name": "envelope-invalid-zip",
+      "probe": "(async () => { const res = await window.etn.system.importEtnx('{{networkId}}', '{{centerId}}', window.__e0i.lastPath); if (res && res.__etnError) return { envelope: true, code: res.error.code, reason: res.error.details?.reason ?? null }; return { envelope: false, status: res?.status ?? null, code: res?.code ?? null }; })()",
+      "expect": {
+        "envelope": true,
+        "code": "VALIDATION_ERROR",
+        "reason": "invalid_zip"
+      }
+    },
+    {
+      "name": "dialog-log",
+      "fileLog": {
+        "file": "{{dialogLog}}",
+        "expect": [
+          {
+            "kind": "showOpenDialog",
+            "title": "Select .etnx archive",
+            "filterNames": [
+              "ETN export (.etnx, .zip)"
+            ],
+            "properties": [
+              "openFile"
+            ]
+          },
+          {
+            "kind": "showOpenDialog",
+            "title": "Select .etnx archive",
+            "filterNames": [
+              "ETN export (.etnx, .zip)"
+            ],
+            "properties": [
+              "openFile"
+            ]
+          },
+          {
+            "kind": "showOpenDialog",
+            "title": "Select .etnx archive",
+            "filterNames": [
+              "ETN export (.etnx, .zip)"
+            ],
+            "properties": [
+              "openFile"
+            ]
+          },
+          {
+            "kind": "showOpenDialog",
+            "title": "Select .etnx archive",
+            "filterNames": [
+              "ETN export (.etnx, .zip)"
+            ],
+            "properties": [
+              "openFile"
+            ]
+          },
+          {
+            "kind": "showOpenDialog",
+            "title": "Select .etnx archive",
+            "filterNames": [
+              "ETN export (.etnx, .zip)"
+            ],
+            "properties": [
+              "openFile"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "final-surfaces-clean",
+      "probe": "(() => { const nodes = [...document.querySelectorAll('.notice, .dialog-backdrop, .settings-footer, .update-banner')]; const joined = nodes.map((e) => e.innerText || '').join(' '); return { cyrillic: /[А-Яа-яЁё]/.test(joined), notices: document.querySelectorAll('.notice').length }; })()",
+      "expect": {
+        "cyrillic": false,
+        "notices": 0
+      }
+    }
+  ]
+}

@@ -36,12 +36,14 @@
 import { EtnError, compareSemver, type ServerUpdatingErrorDetails } from '@etn/shared';
 
 /**
- * Текст отказа периода обслуживания — тот же, что у сервера
- * (`SERVER_UPDATING_MESSAGE` в `server/src/maintenance.ts`): пользователь не
- * должен различать, кто именно остановил изменяющий запрос — REST-гейт main,
- * центральный IPC-гейт или сам сервер.
+ * Диагностический текст отказа периода обслуживания в `EtnError.message`.
+ * Пользователю показывается не он: рендерер строит формулировку по коду
+ * `SERVER_UPDATING` и `details.retry_after` (`lib/dom.ts::errText`). Текст НЕ
+ * совпадает с серверным `SERVER_UPDATING_MESSAGE` (тот английский) — это
+ * осознанно: у клиента своя диагностика для журнала, общий контракт — код и
+ * `details` (ошибка e0c0ef0c).
  */
-export const SERVER_UPDATING_CLIENT_MESSAGE = 'Сервер обновляется, повторите позже.';
+export const SERVER_UPDATING_CLIENT_MESSAGE = 'Сервер обновляется, повторите позже.'; // i18n: technical — диагностическое сообщение EtnError, пользователю показывает словарь по коду SERVER_UPDATING
 
 /** Канонический `SERVER_UPDATING` с конвертом `details` — для IPC и REST. */
 export function serverUpdatingError(details: ServerUpdatingErrorDetails): EtnError {

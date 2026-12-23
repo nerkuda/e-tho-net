@@ -36,6 +36,7 @@ import {
 } from '@etn/shared';
 
 import type { NetworkDb } from '../db/network-db.js';
+import type { WriteActivityEntry } from '../domain/write-wrapper.js';
 
 import { sendCreated, sendList, sendSuccess } from '../http/responses.js';
 import {
@@ -166,6 +167,10 @@ export function createThoughtCustomViewsRoutes(deps: RouteDeps): FastifyPluginAs
         const ndb = openRouteNetworkDb(deps, req, networkId, app.appLogger);
         const view = runWrite(ndb, restWriteFx(deps, req, networkId), () => {
           const created = createThoughtCustomView(ndb, id, input, req.auth!.user.id, req.id);
+          // Отбор мысли — её настройка отображения: изменение журналируется
+          // строкой обновления мысли-владельца (51a1f579, b0c7a57c), по образцу
+          // отборов типа (`thought-type updated`, f0e194a3/b0aa157f).
+          const ownerThought = getThought(ndb, created.thought_id);
           return {
             result: created,
             events: [
@@ -174,6 +179,17 @@ export function createThoughtCustomViewsRoutes(deps: RouteDeps): FastifyPluginAs
                 data: { thought_id: created.thought_id, view: toEffectiveCustomView(created) },
               },
             ],
+            ...(ownerThought === null
+              ? {}
+              : {
+                  activity: [
+                    {
+                      kind: 'thought' as const,
+                      action: 'updated' as const,
+                      thought: ownerThought,
+                    },
+                  ],
+                }),
           };
         });
         sendCreated(reply, view, {
@@ -220,6 +236,7 @@ export function createThoughtCustomViewsRoutes(deps: RouteDeps): FastifyPluginAs
             expectedVersion,
             req.id,
           );
+          const ownerThought = getThought(ndb, updated.thought_id);
           return {
             result: updated,
             events: [
@@ -234,6 +251,18 @@ export function createThoughtCustomViewsRoutes(deps: RouteDeps): FastifyPluginAs
                 },
               },
             ],
+            // Правка отбора — строка обновления мысли-владельца (51a1f579).
+            ...(ownerThought === null
+              ? {}
+              : {
+                  activity: [
+                    {
+                      kind: 'thought' as const,
+                      action: 'updated' as const,
+                      thought: ownerThought,
+                    },
+                  ],
+                }),
           };
         });
         sendSuccess(reply, view, {
@@ -271,6 +300,8 @@ export function createThoughtCustomViewsRoutes(deps: RouteDeps): FastifyPluginAs
         }
         runWrite(ndb, restWriteFx(deps, req, networkId), () => {
           deleteThoughtCustomView(ndb, viewId, req.id);
+          // Удаление отбора — строка обновления мысли-владельца (51a1f579).
+          const ownerThought = getThought(ndb, before.thought_id);
           return {
             result: undefined,
             events: [
@@ -285,6 +316,17 @@ export function createThoughtCustomViewsRoutes(deps: RouteDeps): FastifyPluginAs
                 },
               },
             ],
+            ...(ownerThought === null
+              ? {}
+              : {
+                  activity: [
+                    {
+                      kind: 'thought' as const,
+                      action: 'updated' as const,
+                      thought: ownerThought,
+                    },
+                  ],
+                }),
           };
         });
         reply.code(204).send();
@@ -320,6 +362,17 @@ export function createThoughtCustomViewsRoutes(deps: RouteDeps): FastifyPluginAs
             own_default: result.view.is_default,
           };
           const ownerTypeCard = getThoughtType(ndb, result.type_id);
+          // Перенос меняет обоих владельцев (51a1f579): тип получает отбор
+          // (f0e194a3 — строка обновления типа), у мысли-источника отбор
+          // исчезает — строка обновления мысли.
+          const activity: WriteActivityEntry[] = [];
+          const sourceThought = getThought(ndb, result.source.thought_id);
+          if (sourceThought !== null) {
+            activity.push({ kind: 'thought', action: 'updated', thought: sourceThought });
+          }
+          if (ownerTypeCard !== null) {
+            activity.push({ kind: 'thought-type', action: 'updated', type: ownerTypeCard });
+          }
           return {
             result: result.view,
             events: [
@@ -338,19 +391,7 @@ export function createThoughtCustomViewsRoutes(deps: RouteDeps): FastifyPluginAs
                 data: { thought_type_id: result.type_id, view: created },
               },
             ],
-            // Ошибка f0e194a3: перенос создаёт отбор у типа — строка обновления
-            // типа-владельца (внетиповой источник не журналируется).
-            ...(ownerTypeCard === null
-              ? {}
-              : {
-                  activity: [
-                    {
-                      kind: 'thought-type' as const,
-                      action: 'updated' as const,
-                      type: ownerTypeCard,
-                    },
-                  ],
-                }),
+            ...(activity.length === 0 ? {} : { activity }),
           };
         });
         sendSuccess(reply, moved satisfies CustomViewMoveToTypeResult, {

@@ -52,7 +52,7 @@ describe('диалог даты/периода: двойной клик по д�
 
     const body = (globalThis as any).document.body as ShimElement;
     const day = body.findAll((node) => node.classList.contains('cal-day'))[0];
-    assert.notEqual(day, undefined, 'в сетке календаря есть дни');
+    assert.ok(day !== undefined, 'в сетке календаря есть дни');
     const dayNode = day!;
     const picked = String(dayNode.title ?? dayNode.getAttribute('title') ?? '');
     assert.match(picked, /^\d{4}-\d{2}-\d{2}$/, 'у дня есть локальная дата в title');

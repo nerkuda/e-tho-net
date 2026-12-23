@@ -56,9 +56,8 @@ export type ActivityAction =
 
 /**
  * Виды сущностей, изменение которых оставляет запись в `activity_log`.
- * Состав совпадает с LockEntityType и расширен «comment»/«attachment»/
- * «layer», которые захватываются, но не пишутся в журнал под `edit.*`;
- * «publication»/«shelf» добавлены подсистемой «Публикации» (0.11.1,
+ * Состав включает все виды LockEntityType (в том числе «comment») и расширен
+ * «layer»; «publication»/«shelf» добавлены подсистемой «Публикации» (0.11.1,
  * задача c59ce742; требование d4452908).
  */
 export type ActivityEntityType =

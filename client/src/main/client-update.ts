@@ -14,8 +14,14 @@
  * (`ipc/handlers.ts`, канал `system.openClientUpdatePage`).
  */
 
-/** Результат открытия страницы релиза. */
-export type ClientUpdateOpenResult = { ok: true } | { ok: false; reason: string };
+/**
+ * Результат открытия страницы релиза: отказ — кодом, текст сборки причины
+ * выбирает рендерер по словарю (ошибка e0c0ef0c, вариант «в1»; main
+ * пользовательских строк не производит).
+ */
+export type ClientUpdateOpenResult =
+  | { ok: true }
+  | { ok: false; code: 'invalid_url' | 'open_failed' };
 
 /** Зависимости открытия страницы релиза — подменяются в тестах. */
 export interface ClientUpdateDeps {
@@ -49,8 +55,8 @@ export function parseReleasePageUrl(raw: unknown): string | null {
 
 /**
  * Открывает страницу релиза в системном браузере. Возвращает `{ ok: true }`
- * либо причину отказа человеческим текстом (её показывает баннер/диалог
- * строкой ошибки). Файл не скачивается, хеш не проверяется, установщик не
+ * либо код отказа; текст по коду показывает баннер/диалог (словарь
+ * рендерера). Файл не скачивается, хеш не проверяется, установщик не
  * запускается.
  */
 export async function openClientUpdatePage(
@@ -59,16 +65,12 @@ export async function openClientUpdatePage(
 ): Promise<ClientUpdateOpenResult> {
   const url = parseReleasePageUrl(rawUrl);
   if (url === null) {
-    return {
-      ok: false,
-      reason: 'Адрес страницы релиза должен быть абсолютным http:// или https://.',
-    };
+    return { ok: false, code: 'invalid_url' };
   }
   try {
     await deps.openExternal(url);
     return { ok: true };
-  } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    return { ok: false, reason: `Не удалось открыть «${url}»: ${detail}` };
+  } catch {
+    return { ok: false, code: 'open_failed' };
   }
 }

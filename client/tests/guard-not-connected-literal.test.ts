@@ -60,16 +60,40 @@
  * убрать сброс `prev` на переводе строки; убрать сброс `prev` при закрытии
  * `//`-комментария или многострочного `/* *\/`; сбрасывать `prev` после любого
  * `*\/`, включая однострочный.
+ * Якорь самопроверки: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations` держат
+ * полный текст каждого `it(...)`, `SELF_SOURCE_SKELETON_HASH` + `selfSourceSkeletonViolations` —
+ * весь код, фикстуры и чтения источников вне `it`; подмена чтения/источника, no-op
+ * помощника, снятие `it`/ассерта — красный (скелет помнит и число `it`); пара
+ * взаимных якорных `it` ловит снятие каждого из них, identity `SELF_FILE` (где есть) и
+ * `fs.statSync`-сверка — подмену собственного файла копией-фикстурой.
+ * Границы самопроверки (точный список; пересчёт — `npm run guard:anchors -- <пакет>`,
+ * проверка без записи — `npm run guard:anchors:check -- <пакет>`; свежесть якорей
+ * стережёт `guard-anchors-fresh.test.ts`):
+ *  1. Снятие якорного блока целиком (`self-source-anchors:start`…`end`) или обоих
+ *     якорных `it` при целых константах ловится проверкой свежести якорей
+ *     (`npm run guard:anchors:check -- <путь>`; для `guard-*.test.ts` — также
+ *     `guard-anchors-fresh.test.ts` и `npm run guard:anchors:check -- <пакет>`),
+ *     а в сторожах с позитивами-мета «якорь: … удерживается» — ещё и самим
+ *     сторожем (красный логический `it`).
+ *  2. Правка теста с полным пересчётом обоих хешей штатным генератором (включая
+ *     подмену источника/чтения с пересчётом) — открытая граница, вынесена заказчику
+ *     (решение по стандарту `f36a5207`).
+ *  3. `fs.statSync`-сверка сравнивает длину, а не содержимое: подмена чтения
+ *     собственного файла копией-фикстурой той же длины ею не ловится.
+ *  4. Только `guard-attachment-path-boundary`: правило проверяет присутствие вызова
+ *     `resolveStoredAttachmentPathInside` в теле функции, а не в каждой ветке —
+ *     снятие одного из двух вызовов в `resolveBoundedEtnxTargetPath`
+ *     (`export-service.ts`) остаётся зелёным.
  */
 
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean, collectViolations, type GuardRule } from './guard-helpers.js';
+import { assertGuardClean, collectViolations, type GuardRule, selfSourceAnchorHash, selfSourceAnchorsViolations, selfSourceSkeletonHash, selfSourceSkeletonViolations } from './guard-helpers.js';
 
 /** Одноразовые фикстуры прогона: удаляются после файла (ошибка ffe6edd2). */
 const TEMP_DIRS: string[] = [];
@@ -801,3 +825,94 @@ describe('guard: строка «Not connected…» — один источник
     assert.deepEqual(collectViolations(sharedRoot, rulesFor(sharedRoot, source)), []);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` этого
+ * файла удержан по хешу, а весь остальной код, фикстуры и чтения источников —
+ * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
+ * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
+ * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
+ * чтения; границы самопроверки — точный список 1–4 в шапке файла, пересчёт —
+ * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
+ * `guard-anchors-fresh.test.ts`.
+ */
+const SELF_SOURCE_SKELETON_HASH = '4c9b3b2b9a539ccd';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'в client и shared нет дубля литерала', hash: 'c7bae0efe4906fea' },
+  { name: 'ловит дубль, но пропускает источник и комментарий', hash: '7bc13523ec407a0f' },
+  { name: 'ловит литерал на строке продолжения шаблона, начинающейся с *', hash: 'c7cb496b0d10d066' },
+  { name: 'регулярка /^https?:\\/\\// не превращает остаток строки в комментарий', hash: '45d28f3ef730f29c' },
+  { name: 'регулярка с классом [/*] не открывает блочный комментарий', hash: 'e3d6b8d6cbc66dc5' },
+  { name: 'класс [...] закрывается только вне класса: дубль на той же строке ловится', hash: '6c54e242d92c3b8f' },
+  { name: 'регулярка с кавычками не оставляет лексер в строке: // после неё — комментарий', hash: '9abbfbb1a5494245' },
+  { name: 'деление не принимается за регулярку: // после него распознан', hash: '176da5b652ccca66' },
+  { name: 'постфиксный ++: деление не принимается за регулярку', hash: '1f9014b77f2d277c' },
+  { name: 'постфиксный --: деление не принимается за регулярку', hash: '50aa47a891944a38' },
+  { name: 'TS non-null assertion: деление не принимается за регулярку', hash: '975f509af47527b6' },
+  { name: 'регулярка в начале строки после } распознаётся: дубль пойман', hash: '88681c6fc2846710' },
+  { name: '//-комментарий не съедает начало следующей строки: регулярка после него распознаётся', hash: '6e4dcc90bfec3e17' },
+  { name: 'многострочный /* */ закрывается в середине новой строки: регулярка после него распознаётся', hash: '6b83711b8a7fad59' },
+  { name: 'многострочный /* */ закрывается в начале новой строки: регулярка после него распознаётся', hash: 'b16d3be24ad9e5f9' },
+  { name: 'однострочный /* */ в середине строки: деление после него не принимается за регулярку', hash: '5c3f1282e6dbc79e' },
+  { name: 'не зависит от регистра расширения: литерал в dup-upper.TS ловится', hash: 'b1d5a8f1d76f1aa8' },
+  { name: 'одноимённый client/src/errors.ts — нарушение: источник только в shared', hash: '8b00b1b3861509ce' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: '6dc8f0da77238bab' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
+];
+
+describe('якорь самопроверки: тексты it не сокращены', () => {
+  it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    assert.equal(
+      path.resolve(GUARD_FILE),
+      path.resolve(fileURLToPath(import.meta.url)),
+      'GUARD_FILE указывает не на сам файл сторожа',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+      1,
+      'фикстура скелета: несовпавший якорь — красный',
+    );
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+      0,
+      'фикстура скелета: совпавший якорь — чисто',
+    );
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+    const probe = 'it("x", () => { assert.ok(true); })';
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }]).length,
+      0,
+      'фикстура якоря: совпадающий текст — чисто',
+    );
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+      1,
+      'фикстура якоря: изменённый текст — красный',
+    );
+  });
+
+  it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+  });
+});
+/* self-source-anchors:end */

@@ -3,14 +3,16 @@
  * версия 0.17.1, требования f806ea75, 6b5ba293, 9fbc6041, 9564a82a).
  *
  * Контракт:
- *  - 38 записей области `comment-field`: 25 команд прежней таблицы
+ *  - 41 запись области `comment-field`: 25 команд прежней таблицы
  *    `COMMENT_KEYMAP_DEFAULTS`, `comment.edit` (`F2`), `comment.save`
  *    (`Ctrl+Enter`), `comment.cancel` (`Esc`), пять команд задачи 70d8105d
  *    (создание мыслей из текста и буфер «как текст»), `comment.insertImage`
- *    (`Ctrl+Shift+B`, ошибка eb49417c) и четыре команды вставки остатка меню
+ *    (`Ctrl+Shift+B`, ошибка eb49417c), четыре команды вставки остатка меню
  *    поля (`comment.insertPublication`/`insertThoughtLink`/
- *    `insertThoughtTransclusion`/`insertTemplate`, ошибка d90a5e64);
- *    сочетания канонические, занятость в области без дублей;
+ *    `insertThoughtTransclusion`/`insertTemplate`, ошибка d90a5e64) и три
+ *    команды подменю «Прочие блочные» (`comment.table`/`comment.hr`/
+ *    `comment.htmlComment`, ошибка a8ced902, ADR fc1f92c9) — без сочетаний;
+ *    сочетания остальных канонические, занятость в области без дублей;
  *  - стандартные команды буфера (`comment.copy`/`cut`/`paste`) — тоже записи
  *    реестра (`COMMENT_CLIPBOARD_ACTION_DEFS`), но в диалог не выводятся, а по
  *    умолчанию отдают нажатие нативному пути (решение заказчика 2026-11-28);
@@ -42,6 +44,7 @@ import {
   keymapInternals,
   normalizeChord,
   pushKeyContext,
+  runAction,
   setKeymapOverrides,
 } from '../src/renderer/lib/keymap.js';
 import {
@@ -111,8 +114,15 @@ function enterFieldContext(): () => void {
   return pushKeyContext(COMMENT_KEY_CONTEXT_ID);
 }
 
+/** Три пункта подменю «Прочие блочные» — записи без сочетаний (ошибка a8ced902). */
+const CHORDLESS_IDS: ReadonlySet<string> = new Set([
+  'comment.table',
+  'comment.hr',
+  'comment.htmlComment',
+]);
+
 describe('записи реестра команд поля комментария', () => {
-  it('38 записей области comment-field с каноническими сочетаниями без дублей', async () => {
+  it('41 запись области comment-field: сочетания канонические, три — без сочетаний', async () => {
     defineCommentKeyContext();
     const { ru } = await import('../src/renderer/lib/locales/ru.js');
     const { en } = await import('../src/renderer/lib/locales/en.js');
@@ -120,8 +130,8 @@ describe('записи реестра команд поля комментари
     const locales = [ru, en, zh] as unknown as Array<Record<string, string>>;
     assert.equal(
       COMMENT_ACTION_DEFS.length,
-      38,
-      '25 команд таблицы + правка/сохранение/отмена + пять команд задачи 70d8105d + «Вставить картинку…» + четыре команды меню вставки (d90a5e64)',
+      41,
+      '25 команд таблицы + правка/сохранение/отмена + пять команд задачи 70d8105d + «Вставить картинку…» + четыре команды меню вставки (d90a5e64) + три блочные команды без сочетаний (a8ced902)',
     );
     const ids = COMMENT_ACTION_DEFS.map((action) => action.id);
     assert.equal(new Set(ids).size, ids.length, 'id не повторяются');
@@ -142,9 +152,17 @@ describe('записи реестра команд поля комментари
           'ключ контекста есть во всех локалях',
         );
       }
-      assert.equal(registered?.defaultChords.length, 1, `${action.id}: одно умолчание`);
-      const chord = registered?.defaultChords[0] ?? '';
-      assert.equal(normalizeChord(chord), chord, `${action.id}: сочетание каноническое`);
+      if (CHORDLESS_IDS.has(action.id)) {
+        assert.deepEqual(
+          registered?.defaultChords,
+          [],
+          `${action.id}: без сочетания (ADR fc1f92c9, ошибка a8ced902)`,
+        );
+      } else {
+        assert.equal(registered?.defaultChords.length, 1, `${action.id}: одно умолчание`);
+        const chord = registered?.defaultChords[0] ?? '';
+        assert.equal(normalizeChord(chord), chord, `${action.id}: сочетание каноническое`);
+      }
     }
     assert.deepEqual(chordConflicts(COMMENT_ACTION_SCOPE), [], 'занятость в области без дублей');
     assert.equal(getAction('comment.edit')?.defaultChords[0], 'F2');
@@ -185,7 +203,7 @@ describe('записи реестра команд поля комментари
     for (const action of COMMENT_ACTION_DEFS) {
       assert.equal(
         COMMENT_KEYMAP_DEFAULTS[action.id],
-        action.defaultChords[0],
+        action.defaultChords[0] ?? '',
         `${action.id}: значение выведено из реестра`,
       );
     }
@@ -302,7 +320,7 @@ describe('контекст comment-field строится из реестра', 
     const release = enterFieldContext();
     try {
       const snapshot = keymapInternals.bindingsOf(COMMENT_KEY_CONTEXT_ID);
-      assert.equal(snapshot.length, 41, '38 привязок команд + 3 стандартные команды буфера');
+      assert.equal(snapshot.length, 44, '41 привязка команд + 3 стандартные команды буфера');
       for (const binding of snapshot) {
         assert.equal(binding.registry, true, `${binding.command}: из реестра`);
         assert.equal(binding.chord, undefined, `${binding.command}: без литерального сочетания`);
@@ -344,6 +362,35 @@ describe('контекст comment-field строится из реестра', 
     } finally {
       release();
     }
+  });
+
+  it('три пункта подменю «Прочие блочные» — записи comment-field без сочетаний (ошибка a8ced902)', () => {
+    defineCommentKeyContext();
+    const blockMore = ['comment.table', 'comment.hr', 'comment.htmlComment'] as const;
+    for (const id of blockMore) {
+      const action = getAction(id);
+      assert.ok(action !== undefined, `${id} зарегистрировано`);
+      assert.equal(action?.scope, COMMENT_ACTION_SCOPE, `${id}: область comment-field`);
+      assert.equal(action?.titleKey, `comment.cmd.${id.slice('comment.'.length)}`);
+      assert.deepEqual(action?.defaultChords, [], `${id}: без клавиатурного сочетания`);
+      assert.notEqual(action?.palette, false, `${id}: команда палитры, а не механизм`);
+    }
+  });
+
+  it('runAction исполняет три блочные команды в контексте поля и молчит вне него', () => {
+    const blockMore = ['comment.table', 'comment.hr', 'comment.htmlComment'] as const;
+    const { commands, host } = recordingHost();
+    pushCommentCommandHost(host);
+    const release = enterFieldContext();
+    try {
+      for (const id of blockMore) {
+        assert.equal(runAction(id), true, `${id} исполняется из контекста comment-field`);
+      }
+      assert.deepEqual([...commands], [...blockMore], 'вызваны ровно три команды поля');
+    } finally {
+      release();
+    }
+    assert.equal(runAction('comment.table'), false, 'вне контекста поля запись не адресуется');
   });
 
   it('переопределение comment.cancel меняет жест отмены', () => {

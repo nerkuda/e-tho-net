@@ -42,6 +42,7 @@ import { etn } from '../lib/etn.js';
 import { t } from '../lib/i18n.js';
 import { MENU_SEPARATOR, menuAction, showMenuAt } from '../lib/menu.js';
 import { notice } from '../lib/notice.js';
+import { beginTaskOwnWrite, endTaskOwnWrite } from '../lib/task-own-write.js';
 import { TABLE_ROW_KEY_ATTR } from '../lib/ui/table.js';
 import { staleTaskRowOf } from '../lib/ui/task-panel.js';
 import { openChronicleDay } from '../lib/chronicle-nav.js';
@@ -383,6 +384,8 @@ function applyLocalShift(
 interface ResolvedView {
   comment: Comment;
   location: DateSpanLocation;
+  /** Чип принадлежит строке панели задач (`comment_id:line_no`), а не ленте. */
+  fromPanelRow: boolean;
 }
 
 /** Дочитать комментарий и найти в нём кликнутую date-ссылку. */
@@ -411,7 +414,7 @@ async function resolveViewChip(ctx: ViewChip): Promise<ResolvedView | null> {
     notice(t('wikiLink.dateMenu.noSource'), 'error');
     return null;
   }
-  return { comment, location };
+  return { comment, location, fromPanelRow: ctx.lineNo !== null };
 }
 
 /** Ошибка записи: конфликт ревизии — честная подсказка «обновите». */
@@ -449,9 +452,17 @@ async function applyViewShift(
   shift: DateShift,
   setTo?: string,
 ): Promise<void> {
-  const { comment, location } = resolved;
+  const { comment, location, fromPanelRow } = resolved;
   const networkId = requireNetworkId();
   const task = mode === 'all' ? taskLineAt(comment.body_md, location.lineNo) : null;
+  // Чип строки панели задач — своя команда панели (ошибка 2faeff9d): панель
+  // обязана узнать о записи до эха `comment.updated`, иначе строка сереет и
+  // держит прежний текст до «Обновить». Чип в ленте/просмотре — внешнее
+  // изменение записи: панель красит строку серым по правилу 0e85b66e.
+  const own = fromPanelRow;
+  let ownOk = false;
+  let ownVersion: number | null = null;
+  if (own) beginTaskOwnWrite(comment.id);
 
   try {
     if (task !== null) {
@@ -472,7 +483,12 @@ async function applyViewShift(
       const first = result.results[0];
       if (first !== undefined && !first.ok) {
         notice(taskErrorText(first.error), 'error');
+        return;
       }
+      ownOk = true;
+      // Старые тесты-заглушки могут не отдавать `revisions` — читаем мягко.
+      const revisions = result.revisions ?? [];
+      ownVersion = revisions.find((item) => item.id === comment.id)?.version ?? null;
       return;
     }
 
@@ -497,14 +513,18 @@ async function applyViewShift(
       notice(t('wikiLink.dateMenu.undated'), 'error');
       return;
     }
-    await etn.comments.update(
+    const updated = await etn.comments.update(
       networkId,
       comment.id,
       { body_md: replaceBodyLine(comment.body_md, location.lineNo, nextLine) },
       comment.version,
     );
+    ownOk = true;
+    ownVersion = updated?.version ?? null;
   } catch (err) {
     reportWriteError(err);
+  } finally {
+    if (own) endTaskOwnWrite(comment.id, { ok: ownOk, version: ownVersion });
   }
 }
 

@@ -19,6 +19,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 
@@ -179,3 +180,20 @@ describe('сторож: Shift+F10 открывает контекст-меню �
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'ad7869dbb9e2774f';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'у каждой поверхности перечня есть путь клавиши к своему меню', hash: '2cee0a5c71c5b9a1' },
+  { name: 'карта и «Структуры» открывают меню тем же путём, что правый клик', hash: '7d7e3a82738efd8b' },
+  { name: 'экраны не заводят собственных keydown-обработчиков F10/ContextMenu', hash: '3b5e7badbcaa5fd5' },
+  { name: 'реестр знает действия контекст-меню и сочетание Shift+F10/ContextMenu', hash: '2e17f8d5cc591b59' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-context-menu-key.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

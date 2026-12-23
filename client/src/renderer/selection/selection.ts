@@ -36,9 +36,13 @@ import { registerDropActions, wireExternalDragSource } from '../canvas/drag-clou
 import { pickThoughtsDialog, pickedThoughtIds } from '../canvas/add-dialog.js';
 import { showThoughtStyleDialog, type ThoughtStylePatch } from '../editor/style-dialog.js';
 import { showExportEtnxDialog } from '../import-export/export-dialog.js';
-import { showImportEtnxDialog } from '../import-export/import-dialog.js';
+import { runImportFlow } from '../import-export/import-flow.js';
 import { confirmDialog, errorDialog } from '../lib/dialog.js';
 import { button, div, errText, span } from '../lib/dom.js';
+import {
+  exportDialogLabels,
+  saveResultFailure,
+} from '../lib/main-failure.js';
 import { etn } from '../lib/etn.js';
 import { markThoughtCommentPreview } from '../lib/hover-preview.js';
 import { MENU_SEPARATOR, showMenuAt, type MenuItem } from '../lib/menu.js';
@@ -888,12 +892,26 @@ export function makeSelectionSnapshotDeps(networkId: string): SnapshotDeps {
 
   // Same property-key cache the context menu uses — the PropertyValue DTO
   // carries only the id, so we resolve the key through the type's effective
-  // property list (cached per type_id).
+  // property list (cached per type_id). Для мысли без типа берём весь реестр
+  // свойств сети (ошибка e1b5daa0): иначе её свойства терялись в снапшоте.
   const propertyKeyCache = new Map<string, string>();
+  const registryPropertyKeys = new Map<string, string>();
+  let registryKeysLoaded = false;
+  async function resolveRegistryPropertyKeys(): Promise<Map<string, string>> {
+    if (registryKeysLoaded) return registryPropertyKeys;
+    try {
+      const props = await etn.propertyRegistry.list(networkId);
+      for (const prop of props) registryPropertyKeys.set(prop.id, prop.name);
+      registryKeysLoaded = true;
+    } catch {
+      // Пустая карта; getProperties подстрахует name из DTO значения.
+    }
+    return registryPropertyKeys;
+  }
   async function resolvePropertyKeys(thought: {
     type_id: string | null;
   }): Promise<Map<string, string>> {
-    if (thought.type_id === null) return new Map();
+    if (thought.type_id === null) return resolveRegistryPropertyKeys();
     const cached = propertyKeyCache.get(thought.type_id);
     if (cached !== undefined)
       return new Map(Object.entries(JSON.parse(cached) as Record<string, string>));
@@ -907,7 +925,7 @@ export function makeSelectionSnapshotDeps(networkId: string): SnapshotDeps {
       propertyKeyCache.set(thought.type_id, JSON.stringify(Object.fromEntries(map)));
       return map;
     } catch {
-      return new Map();
+      return resolveRegistryPropertyKeys();
     }
   }
 
@@ -933,7 +951,11 @@ export function makeSelectionSnapshotDeps(networkId: string): SnapshotDeps {
         // Свойства-связи приходят формой LinkPropertyValues (без .value) —
         // в подстановки идут только скаляры.
         if ('values' in v) continue;
-        const key = keys.get(v.property_id);
+        const key =
+          keys.get(v.property_id) ??
+          (typeof v.property_name === 'string' && v.property_name !== ''
+            ? v.property_name
+            : undefined);
         if (key === undefined) continue;
         out[key] = v.value;
       }
@@ -1232,12 +1254,19 @@ async function runExport(format: ExportFormat, etnxOptions?: ExportEtnxOptions):
       return;
     }
     const suggested = format === 'etnx' ? `etnx-${job_id}` : `etnx-${job_id}.${format}`;
-    const result = await etn.system.downloadExport(job_id, suggested, targetPath);
-    if (result.error !== undefined) {
-      notice(t('contextMenu.notSucceededSaveFile', result.error), 'error');
+    const result = await etn.system.downloadExport(
+      job_id,
+      suggested,
+      targetPath,
+      exportDialogLabels(),
+    );
+    if (result.status === 'cancelled') return;
+    const failure = saveResultFailure(result);
+    if (failure !== null) {
+      notice(t('contextMenu.notSucceededSaveFile', failure), 'error');
       return;
     }
-    notice(t('contextMenu.exportSaved', String(result.saved_path)));
+    notice(t('contextMenu.exportSaved', result.status === 'saved' ? result.saved_path : ''));
   } catch (err) {
     notice(t('contextMenu.exportNotSucceeded', errText(err)), 'error');
   }
@@ -1270,48 +1299,7 @@ async function runImport(): Promise<void> {
     notice(t('selection.firstSfokusiruyteThoughtOnaStanetParent'));
     return;
   }
-  let picked: Awaited<ReturnType<typeof etn.system.pickArchiveFile>>;
-  try {
-    picked = await etn.system.pickArchiveFile();
-  } catch (err) {
-    notice(t('contextMenu.importNotSucceeded', errText(err)), 'error');
-    return;
-  }
-  if (picked.cancelled) return;
-  if (picked.error !== undefined || picked.filePath === null) {
-    notice(
-      t('contextMenu.importNotSucceeded', picked.error ?? t('contextMenu.fileNotSelected')),
-      'error',
-    );
-    return;
-  }
-  const dialog = await showImportEtnxDialog(picked.filePath);
-  if (dialog.filePath === undefined || dialog.options === undefined) return;
-  try {
-    const result = await etn.system.importEtnx(
-      networkId,
-      parentId,
-      dialog.filePath,
-      dialog.options,
-    );
-    if (result.cancelled) return;
-    if (result.error !== undefined) {
-      notice(t('contextMenu.importNotSucceeded', result.error), 'error');
-      return;
-    }
-    const s = result.summary;
-    notice(
-      t('contextMenu.importCreatedObnovlenoNovyhLinksAttachments', [
-        result.filename,
-        s.thoughts_created,
-        s.thoughts_updated,
-        s.links_created,
-        s.attachments_imported,
-      ]),
-    );
-  } catch (err) {
-    notice(t('contextMenu.importNotSucceeded', errText(err)), 'error');
-  }
+  await runImportFlow(networkId, parentId);
 }
 
 /** Internals for unit tests: the «Действия» item list. */

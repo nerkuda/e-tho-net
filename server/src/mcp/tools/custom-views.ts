@@ -20,9 +20,10 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 import type { McpRuntime } from '../context.js';
-import type { AnyWriteEvent } from '../../domain/write-wrapper.js';
+import type { AnyWriteEvent, WriteActivityEntry } from '../../domain/write-wrapper.js';
 import { MCP_TOOL_ANNOTATIONS } from '@etn/shared';
 import { CustomViewsWrite } from '../../contracts.js';
+import { getThought } from '../../domain/thought-service.js';
 import {
   toEffectiveCustomView,
   writeThoughtCustomViews,
@@ -107,9 +108,26 @@ export function registerCustomViewsWriteTool(mcp: McpServer, rt: McpRuntime): vo
             }
           }
 
+          // Журнал активности (51a1f579, требование b0c7a57c): изменение
+          // внетипового отбора — строка обновления мысли-владельца; по строке
+          // на каждое фактически изменённое изменение, как у отборов типа в
+          // `etn.ontology.write` (f0e194a3/b0aa157f — вид `type_view` не
+          // вводится, здесь владелец — мысль). `reuse` изменением не считается.
+          const ownerThought =
+            outcome.changed.length > 0 ? getThought(ndb, args.thought_id) : null;
+          const activity: WriteActivityEntry[] =
+            ownerThought === null
+              ? []
+              : outcome.changed.map(() => ({
+                  kind: 'thought' as const,
+                  action: 'updated' as const,
+                  thought: ownerThought,
+                }));
+
           return {
             result: outcome,
             events,
+            ...(activity.length === 0 ? {} : { activity }),
             // ОДНА строка аудита на весь батч (контракт спеки операции).
             audit: {
               action: 'etn.custom_views.write',

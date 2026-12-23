@@ -48,6 +48,7 @@ import {
   closeRestContext,
   type RestTestContext,
 } from './rest-helpers.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const SERVER_SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 
@@ -262,3 +263,22 @@ describe('warnings ядра отбора: паритет REST ↔ MCP (ошиб�
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'b478da168b664be9';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'домен журнала активности не теряет warnings и отдаёт конверт', hash: '7aaefd2b1c9941d9' },
+  { name: 'MCP etn.activity.list кладёт warnings в meta', hash: '76eb54c5bebb4fdf' },
+  { name: 'REST GET /activity кладёт warnings в конверт', hash: '415a05b99dd9837e' },
+  { name: 'домен вложений не теряет warnings, а оба фасада кладут их в meta', hash: 'ff46412809514e08' },
+  { name: 'etn.activity.list и GET /activity отдают одну диагностику', hash: '8f634ea9a25fafab' },
+  { name: 'attachments.search и GET /attachments отдают одну диагностику', hash: '7e25aca0f8bba2c5' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-warnings-parity.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

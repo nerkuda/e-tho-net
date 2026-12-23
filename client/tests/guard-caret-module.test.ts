@@ -24,7 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { listSourceFiles, stripSourceComments } from './guard-helpers.js';
+import { listSourceFiles, stripSourceComments, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 const MODULE_REL = 'lib/ui/current-element.ts';
@@ -268,3 +268,26 @@ describe('guard-caret-module: детекторы краснеют на нару�
     assert.deepEqual(hits, ['screens/chronicle/feed.ts']);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '7cdbb9d686f1a800';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'модуль каретки зависит только от nav-core.ts', hash: '0eca84355da8fd29' },
+  { name: 'модуль не перехватывает клавиши и не вешает слушателей', hash: '8bf7d35b0a12ee2e' },
+  { name: 'правило .ui-caret-frame объявлено ровно один раз и только в current-element.css', hash: 'f1fb698601404193' },
+  { name: 'рамка берёт цвет цепочкой фокуса слоя, без литералов', hash: 'a7ed66ed5d0edcd8' },
+  { name: 'класс каретки упоминается только внутри lib/ui', hash: 'f517882f84ca188c' },
+  { name: 'чужой импорт в модуле каретки считается нарушением', hash: '31d62aef32655428' },
+  { name: 'слушатель клавиатуры в модуле каретки считается нарушением', hash: '942c94c9c107f430' },
+  { name: 'псевдоклассы, группировки и вложенность класса каретки — нарушения', hash: '58941d7c478bee1a' },
+  { name: 'второе каноническое правило и его потеря считаются нарушением', hash: '78896917b3619816' },
+  { name: 'класс каретки в экранном модуле считается нарушением', hash: 'e91efa0291d41c2d' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-caret-module.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

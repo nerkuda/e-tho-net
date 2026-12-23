@@ -15,7 +15,7 @@
  * control commits its change immediately through the caller-provided `onApply`.
  */
 
-import { LINK_STYLES, type LinkStyle } from '@etn/shared';
+import { LINK_STYLES, type LinkStyle, type LockEntityType } from '@etn/shared';
 import { t } from '../lib/i18n.js';
 
 import { showDialog } from '../lib/dialog.js';
@@ -69,7 +69,7 @@ function colorCaption(caption: string, input: HTMLElement): HTMLElement {
 /** Дескриптор открытого диалога оформления: позволяет перевести его в чтение. */
 export interface StyleDialogLock {
   /** Тип объекта, чей захват определяет режим формы (`thought`, `thought_type`, …). */
-  entityType: string;
+  entityType: LockEntityType;
   entityId: string;
 }
 

@@ -92,7 +92,6 @@ import type {
   LinkDeletionCheckResult,
   LinkType,
   LinkTypeFilterInput,
-  LinkTypeInput,
   LinkTypeUpdateInput,
   LinkUpdateInput,
   LockRow,
@@ -352,6 +351,92 @@ export type PickImageResult =
   | { status: 'error'; code: 'image_too_large'; max_bytes: number }
   /** Файл не читается с диска. */
   | { status: 'error'; code: 'image_unreadable' };
+
+/**
+ * Подписи нативного диалога ОС, собранные рендерером через `t()` (ошибка
+ * e0c0ef0c, вариант «в1»). Главный процесс языка интерфейса не знает и
+ * пользовательский текст не собирает: заголовок и подпись фильтра приходят
+ * параметрами.
+ */
+export interface DialogLabels {
+  /** Заголовок диалога. */
+  title: string;
+  /** Подпись фильтра файлов (если у диалога есть фильтр). */
+  filterName?: string;
+}
+
+/**
+ * Код отказа действия main, результат которого показывается в интерфейсе.
+ * Текст для каждого кода — только в словаре рендерера (`lib/main-failure.ts`);
+ * сырые строки Node/ОС в результат не попадают (решение Q2/Q4, ошибка
+ * e0c0ef0c).
+ */
+export type OpenErrorCode =
+  | 'empty_path'
+  | 'empty_target'
+  | 'invalid_target'
+  | 'invalid_file_url'
+  | 'invalid_url'
+  | 'protocol_unsupported'
+  | 'open_failed'
+  | 'write_failed'
+  | 'server_log_missing'
+  | 'attachment_not_found'
+  | 'client_log_unavailable';
+
+/**
+ * Результат действия «открыть» в ОС (`system.openPath`, `openAttachmentFile`,
+ * `openExternal`, `openClientUpdatePage`, `openClientLog`, `openServerLog`).
+ * Успех — `status: 'ok'`, отказ — код причины (текст собирает рендерер).
+ */
+export type OpenResult =
+  | { status: 'ok' }
+  | { status: 'error'; code: OpenErrorCode; scheme?: string };
+
+/** Код результата сохранения файла (экспорт, PDF, журнал). */
+export type SaveFileErrorCode = 'write_failed' | 'print_failed' | 'server_log_missing';
+
+/**
+ * Результат сохранения файла диалогом `system.downloadExport` /
+ * `system.downloadServerLog`. Ошибка — кодом, текст — в словаре рендерера.
+ */
+export type SaveFileResult =
+  | { status: 'saved'; saved_path: string }
+  | { status: 'cancelled' }
+  | { status: 'error'; code: SaveFileErrorCode };
+
+/** Результат экспорта публикации в PDF (`publications.exportPdf`). */
+export type ExportPdfResult =
+  | { status: 'saved'; saved_path: string }
+  | { status: 'cancelled' }
+  | { status: 'error'; code: 'print_failed' | 'write_failed' };
+
+/** Результат выбора архива `.etnx` (`system.pickArchiveFile`). */
+export type PickArchiveResult =
+  | { status: 'ok'; filePath: string }
+  | { status: 'cancel' }
+  /** Файл больше потолка `max_bytes` (байты). */
+  | { status: 'error'; code: 'archive_too_large'; max_bytes: number }
+  /** Файл не читается с диска. */
+  | { status: 'error'; code: 'archive_unreadable' };
+
+/**
+ * Результат импорта `.etnx` (`system.importEtnx`). Серверные отказы
+ * (`EtnError` с `code`/`details`, например `VALIDATION_ERROR` с
+ * `details.reason`) пробрасываются целыми через конверт IPC — рендерер
+ * локализует их `errText` (ошибка e0c0ef0c, DoD «б»). `layer` — эхо слоя
+ * `meta.layer` из ответа REST commit (контракт D; задача 423a4288), `null` —
+ * сервер его не прислал.
+ */
+export type ImportEtnxResult =
+  | {
+      status: 'ok';
+      filename: string;
+      summary: import('@etn/shared').ImportSummary;
+      layer: import('@etn/shared').LayerEcho | null;
+    }
+  | { status: 'error'; code: 'archive_too_large'; max_bytes: number }
+  | { status: 'error'; code: 'archive_unreadable' };
 
 /**
  * Состояние фоновой картинки карты для рендерера (0.16.1, задача 80324150;
@@ -708,6 +793,7 @@ export interface EtnApi {
     transferOwnership(id: string, userId: string): Promise<void>;
     getPreferences(id: string): Promise<UserPreferenceEntry[]>;
     setPreference(id: string, key: string, value: unknown): Promise<void>;
+    deletePreference(id: string, key: string): Promise<void>;
     /** `GET /networks/{id}/statistics` — сводка по мыслесети (сумма по слоям). */
     statistics(id: string): Promise<NetworkStats>;
   };
@@ -1098,7 +1184,8 @@ export interface EtnApi {
     exportPdf(
       networkId: string,
       id: string,
-    ): Promise<{ saved_path: string | null; cancelled: boolean; error?: string }>;
+      labels: DialogLabels,
+    ): Promise<ExportPdfResult>;
     /** `GET /networks/{nid}/shelves` — полки библиотеки с составом. */
     listShelves(networkId: string): Promise<Shelf[]>;
     createShelf(networkId: string, input: ShelfInput): Promise<Shelf>;
@@ -1146,19 +1233,12 @@ export interface EtnApi {
     getLinkTypeCounts(networkId: string): Promise<Record<string, number>>;
     /** `GET /link-types/{id}` — один тип связи (для резолва кликов по activity). */
     getLinkType(networkId: string, id: string): Promise<LinkType>;
-    createLinkType(networkId: string, input: LinkTypeInput): Promise<LinkType>;
     updateLinkType(
       networkId: string,
       id: string,
       input: LinkTypeUpdateInput,
       expectedVersion: number,
     ): Promise<LinkType>;
-    removeLinkType(
-      networkId: string,
-      id: string,
-      expectedVersion: number,
-      force?: boolean,
-    ): Promise<void>;
     /**
      * Property definitions of a type (L6/L21); `ownerType` picks the type
      * kind. Since L21 the list is effective: the type's own definitions plus
@@ -1529,7 +1609,6 @@ export interface EtnApi {
       input: AttachmentFileInput,
     ): Promise<Attachment>;
     update(networkId: string, id: string, input: AttachmentUpdateInput): Promise<Attachment>;
-    remove(networkId: string, id: string): Promise<void>;
     /**
      * `GET /attachments/{id}/usage` — владельцы (мысли, публикации, связи),
      * держащие тот же физический носитель; «облачка» в диалоге выбора обложки
@@ -2039,7 +2118,8 @@ export interface EtnApi {
       jobId: string,
       suggestedFilename: string,
       targetPath?: string,
-    ): Promise<{ saved_path: string | null; cancelled: boolean; error?: string }>;
+      labels?: DialogLabels,
+    ): Promise<SaveFileResult>;
     /**
      * Open the OS save dialog and return the chosen file path. Used by the
      * export dialog so the user can pick a destination up-front — when
@@ -2049,17 +2129,14 @@ export interface EtnApi {
     pickSavePath(
       suggestedFilename: string,
       defaultExt: string,
+      labels: DialogLabels,
     ): Promise<{ filePath: string | null; cancelled: boolean }>;
     /**
      * Open the OS file picker for a `.etnx` archive and return the chosen
      * path. Used by the import dialog (P6) to fill the «Файл архива» field —
      * the user picks a file once, then the dialog shows the slice toggles.
      */
-    pickArchiveFile(): Promise<{
-      filePath: string | null;
-      cancelled: boolean;
-      error?: string;
-    }>;
+    pickArchiveFile(labels: DialogLabels): Promise<PickArchiveResult>;
     /**
      * Apply a `.etnx` archive to the network under `parentThoughtId`. The
      * main process reads the file (size-capped at `ETNX_MAX_BYTES`), base64-
@@ -2076,16 +2153,7 @@ export interface EtnApi {
         include_attachments?: boolean;
         include_chronology?: boolean;
       },
-    ): Promise<
-      | { cancelled: true }
-      | { cancelled: false; error: string; summary?: undefined; filename?: undefined }
-      | {
-          cancelled: false;
-          error?: undefined;
-          filename: string;
-          summary: import('@etn/shared').ImportSummary;
-        }
-    >;
+    ): Promise<ImportEtnxResult>;
     /**
      * Opens the OS file picker for an image and returns the original file as a
      * `data:` URL with its name/mime/size (≤ the attachment upload limit). The
@@ -2096,41 +2164,40 @@ export interface EtnApi {
      * может быть крупнее, клиент всё равно даунскейлит его перед отправкой
      * (задача 80324150).
      */
-    pickImage(options?: { maxBytes?: number }): Promise<PickImageResult>;
+    pickImage(options?: { maxBytes?: number }, labels?: DialogLabels): Promise<PickImageResult>;
     /**
      * Opens the OS file picker for a file of ANY type and returns its absolute
      * path (no content is read). The add-attachment dialog's «Открыть с диска»
      * button fills its path field with the result.
      */
-    pickFile(): Promise<PickFileResult>;
+    pickFile(labels?: DialogLabels): Promise<PickFileResult>;
     /**
      * Opens a local file with the OS default application (`shell.openPath`).
-     * Resolves an error message string when the OS refuses (empty on success).
+     * Отказ — кодом (`OpenResult`), текст собирает рендерер.
      */
-    openPath(path: string): Promise<string>;
+    openPath(path: string): Promise<OpenResult>;
     /**
      * Opens an attachment file in the OS default application. When the file is
      * missing locally (its `file_path` lives on a remote server), the stored
      * copy is downloaded to a temp file first and that copy is opened.
-     * Resolves an error message string (empty on success).
+     * Отказ — кодом (`OpenResult`); серверный `EtnError` пробрасывается целым.
      */
-    openAttachmentFile(filePath: string): Promise<string>;
+    openAttachmentFile(filePath: string): Promise<OpenResult>;
     /**
      * Opens an external target with the OS default application: http/https and
      * other registered protocols (e.g. `obsidian://`) via `shell.openExternal`,
-     * `file://` URLs and bare local paths via `shell.openPath`. Resolves an
-     * error message string when the target cannot be opened (empty on success)
-     * so the renderer can show feedback.
+     * `file://` URLs and bare local paths via `shell.openPath`. Отказ — кодом
+     * (`OpenResult`), текст собирает рендерер.
      */
-    openExternal(url: string): Promise<string>;
+    openExternal(url: string): Promise<OpenResult>;
     /**
      * Открыть страницу релиза клиента (`client_download_url` из
      * `/api/v1/version`) в системном браузере (задача 61cec451, требование
      * d654473a). Принимается только абсолютный http(s)-адрес; файл не
-     * скачивается, хеш не проверяется, установщик не запускается. Возвращает
-     * пустую строку при успехе или причину отказа для строки ошибки.
+     * скачивается, хеш не проверяется, установщик не запускается. Отказ —
+     * кодом (`OpenResult`), текст собирает рендерер.
      */
-    openClientUpdatePage(url: string): Promise<string>;
+    openClientUpdatePage(url: string): Promise<OpenResult>;
     // --- client/server file journals (task f051bf95, 07-client-electron.md §7) ---
     /**
      * State of the CLIENT file journal: the `log_enabled` flag, the current
@@ -2145,10 +2212,10 @@ export interface EtnApi {
     setClientLogging(enabled: boolean): Promise<ClientLogState>;
     /**
      * Open the current client journal file in the OS default application
-     * (creating an empty file first when none exists). Resolves an error
-     * message string (empty on success).
+     * (creating an empty file first when none exists). Отказ — кодом
+     * (`OpenResult`).
      */
-    openClientLog(): Promise<string>;
+    openClientLog(): Promise<OpenResult>;
     /**
      * Delete every client journal file; the current daily file is truncated in
      * place (the writer keeps appending to it).
@@ -2167,14 +2234,15 @@ export interface EtnApi {
     downloadServerLog(
       filename?: string,
       savePath?: string,
-    ): Promise<{ saved_path: string | null; cancelled: boolean; error?: string }>;
+      labels?: DialogLabels,
+    ): Promise<SaveFileResult>;
     /**
      * Open the current server journal file: when its `logDir` path exists
      * locally (client and server on one machine) — directly; otherwise the
-     * file is downloaded to a temp file and that copy is opened. Resolves an
-     * error message string (empty on success).
+     * file is downloaded to a temp file and that copy is opened. Отказ — кодом
+     * (`OpenResult`).
      */
-    openServerLog(): Promise<string>;
+    openServerLog(): Promise<OpenResult>;
     /** `DELETE /system/logs` — remove every server journal file (admin, 204). */
     deleteServerLogs(): Promise<void>;
   };

@@ -22,6 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REST_CLIENT = path.join(CLIENT_ROOT, 'src', 'main', 'net', 'rest-client.ts');
@@ -64,3 +65,18 @@ describe('guard: Client-Id/Client-Version во всех запросах rest-cl
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'c765afb81a384de2';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'литералы заголовков объявлены только в clientHeaders()', hash: '2f0e3249e79b6538' },
+  { name: 'каждый fetch собирает заголовки через clientHeaders()', hash: 'f472a6df2589d0e8' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-rest-client-version-header.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

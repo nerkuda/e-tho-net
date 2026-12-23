@@ -1,0 +1,180 @@
+{
+  "name": "92618488-link-repoint-migration",
+  "description": "GUI-проба ошибки 92618488: локальная смена концов связи в рабочем слое (контекстное меню линии → «Инвертировать») возвращает от сервера НОВУЮ связь с новым id. Сценарий переключает слой через меню слоя на рабочий слой фикстуры ui-probe.92618488-seed.mjs, открывает связь HOME↔владелец хитом поиска (editorTarget — связь), фиксирует узлы шапки и инвертирует связь из контекстного меню линии. Проверяет: цель редактора, выделение (активная линия) и кэш перешли на новый id без пересборки шапки; сохранение из редактора после смены концов (чекбокс «актуально») уходит по новому id и меняет активность новой связи на сервере. До исправления редактор терял открытую связь, новое сохранение по старому id не проходило. Без скриншотов: доказательства — пробы узлов/значений, window.etn и контроль по REST. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.92618488-link-repoint-migration.scenario.json --scenario-seed client/scripts/ui-probe.92618488-seed.mjs --server-language ru --stub-main --client-out C:/R/ETN/.tmp/92618488/build --out .tmp/92618488/run-after.",
+  "texts": {
+    "invert": { "ru": "Инвертировать", "en": "Invert" }
+  },
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "canvas-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.canvas-focus-row .focus-cloud') !== null"
+    },
+    {
+      "name": "layer-label-before",
+      "probe": "(() => { const labels=[...document.querySelectorAll('.toolbar .tb-label')].map((x)=>(x.textContent||'').trim()); return labels.find((t)=>t==='{{baseLayerTitle}}' || t==='{{layerTitle}}') ?? null; })()",
+      "expect": "{{baseLayerTitle}}"
+    },
+    {
+      "name": "open-layer-menu",
+      "probe": "(() => { const s=[...document.querySelectorAll('.toolbar .tb-label')].find((x)=>{ const t=(x.textContent||'').trim(); return t==='{{baseLayerTitle}}' || t==='{{layerTitle}}'; }); if(s===undefined) return 'no-button'; s.closest('button').click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "layer-menu-open",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.menu') !== null"
+    },
+    {
+      "name": "layer-item-present",
+      "timeout": 15000,
+      "waitFor": "[...document.querySelectorAll('.menu .menu-item')].some((e)=>{ const l=e.querySelector('.menu-item-label'); return ((l ? l.textContent : e.textContent) || '').trim() === '{{layerTitle}}'; })"
+    },
+    {
+      "name": "pick-layer",
+      "probe": "(() => { const item=[...document.querySelectorAll('.menu .menu-item')].find((e)=>{ const l=e.querySelector('.menu-item-label'); return ((l ? l.textContent : e.textContent) || '').trim() === '{{layerTitle}}'; }); if(item===undefined) return 'no-item'; item.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "layer-switched",
+      "timeout": 60000,
+      "waitFor": "[...document.querySelectorAll('.toolbar .tb-label')].some((x)=>(x.textContent||'').trim() === '{{layerTitle}}')"
+    },
+    {
+      "name": "layer-resync-settle",
+      "timeout": 60000,
+      "waitFor": "(async () => { await new Promise((res)=>setTimeout(res, 1200)); return true; })()"
+    },
+    {
+      "name": "link-line-on-canvas",
+      "timeout": 30000,
+      "waitFor": "(() => { const linkId='{{linkId}}'; return [...document.querySelectorAll('.link-line')].some((l)=>(l.dataset.links||'').split(',').includes(linkId)); })()"
+    },
+    {
+      "name": "open-search",
+      "probe": "(() => { const i=document.querySelector('.search-input'); if(!i) return 'no-input'; i.focus(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "search-panel-open",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('.search-panel'); return p !== null && !p.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "query-typed",
+      "probe": "(() => { const i=document.querySelector('.search-input'); if(!i) return 'no-input'; i.value='Marker92618488'; i.dispatchEvent(new Event('input',{bubbles:true})); return i.value; })()",
+      "expect": "Marker92618488"
+    },
+    {
+      "name": "link-hit-visible",
+      "timeout": 25000,
+      "waitFor": "document.querySelector('.search-results .search-hit[data-key^=\"link:\"]') !== null"
+    },
+    {
+      "name": "click-link-hit",
+      "probe": "(() => { const r=document.querySelector('.search-results .search-hit[data-key^=\"link:\"]'); if(!r) return 'no-row'; r.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "link-editor-visible",
+      "timeout": 25000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); return p !== null && p.querySelector('.editor-header-row') !== null && p.querySelector('.editor-title-input') === null; })()"
+    },
+    {
+      "name": "select-link-on-canvas",
+      "probe": "(() => { const linkId='{{linkId}}'; const line=[...document.querySelectorAll('.link-line')].find((l)=>(l.dataset.links||'').split(',').includes(linkId)); if(!line) return 'no-line'; const key=line.dataset.key; const hit=[...document.querySelectorAll('.link-hit')].find((h)=>h.dataset.key===key); if(!hit) return 'no-hit'; const r=hit.getBoundingClientRect(); hit.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,clientX:Math.round(r.left+r.width/2),clientY:Math.round(r.top+r.height/2)})); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "selected-line-visible",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.link-line-active').length === 1"
+    },
+    {
+      "name": "capture-editor-nodes",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const header=p?.querySelector('.editor-fields'); const combo=p?.querySelector('.editor-header-row .entity-combo'); const check=p?.querySelector('.editor-header-row input[type=\"checkbox\"]'); if(header===null||header===undefined||combo===null||combo===undefined||check===null||check===undefined) return 'missing-nodes'; window.__m={ header, combo, check, oldId:'{{linkId}}', newId:null }; return { headerPresent:true, comboPresent:true, checkPresent:true, checked:check.checked }; })()",
+      "expect": { "headerPresent": true, "comboPresent": true, "checkPresent": true, "checked": true }
+    },
+    {
+      "name": "open-link-context-menu",
+      "probe": "(() => { const linkId=window.__m.oldId; const line=[...document.querySelectorAll('.link-line')].find((l)=>(l.dataset.links||'').split(',').includes(linkId)); if(!line) return 'no-line'; const key=line.dataset.key; const hit=[...document.querySelectorAll('.link-hit')].find((h)=>h.dataset.key===key); if(!hit) return 'no-hit'; const r=hit.getBoundingClientRect(); hit.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:Math.round(r.left+r.width/2),clientY:Math.round(r.top+r.height/2)})); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "link-menu-visible",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.menu .menu-item').length >= 2"
+    },
+    {
+      "name": "click-invert",
+      "probe": "(() => { const want='{{text:invert}}'; const item=[...document.querySelectorAll('.menu .menu-item')].find((e)=>{ const l=e.querySelector('.menu-item-label'); return ((l ? l.textContent : e.textContent) || '').trim() === want; }); if(item===undefined) return 'no-item'; item.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "new-link-on-server",
+      "timeout": 20000,
+      "waitFor": "(async () => { const grouped=await window.etn.links.listByThought('{{networkId}}','{{homeId}}',false); const items=[...(grouped.by_type ?? []).flatMap((g)=>g.items ?? []), ...(grouped.untyped_parents ?? []), ...(grouped.untyped_children ?? [])]; const hit=items.find((it)=>{ const o=it.target_thought ?? it.source_thought; return o && o.id==='{{ownerId}}' && it.link && it.link.id !== window.__m.oldId; }); return hit !== undefined; })()"
+    },
+    {
+      "name": "settle-after-invert",
+      "timeout": 15000,
+      "waitFor": "(async () => { await new Promise((res)=>setTimeout(res, 1200)); return true; })()"
+    },
+    {
+      "name": "editor-migrated",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const title=p?.querySelector('.editor-title-input'); const header=p?.querySelector('.editor-fields'); const combo=p?.querySelector('.editor-header-row .entity-combo'); const check=p?.querySelector('.editor-header-row input[type=\"checkbox\"]'); return { linkHeaderPresent: p?.querySelector('.editor-header-row') !== null && p?.querySelector('.editor-header-row') !== undefined, titleInputAbsent: title === null || title === undefined, headerSame: header !== null && header !== undefined && header === window.__m.header, comboSame: combo !== null && combo !== undefined && combo === window.__m.combo, checkSame: check !== null && check !== undefined && check === window.__m.check, checked: check?.checked ?? null }; })()",
+      "expect": { "linkHeaderPresent": true, "titleInputAbsent": true, "headerSame": true, "comboSame": true, "checkSame": true, "checked": true }
+    },
+    {
+      "name": "new-link-migrated",
+      "probe": "(async () => { const oldId=window.__m.oldId; const grouped=await window.etn.links.listByThought('{{networkId}}','{{homeId}}',false); const items=[...(grouped.by_type ?? []).flatMap((g)=>g.items ?? []), ...(grouped.untyped_parents ?? []), ...(grouped.untyped_children ?? [])]; const hit=items.find((it)=>{ const o=it.target_thought ?? it.source_thought; return o && o.id==='{{ownerId}}' && it.link && it.link.id !== oldId; }); if(!hit) return { found:false }; window.__m.newId=hit.link.id; await new Promise((res)=>setTimeout(res, 500)); const lines=[...document.querySelectorAll('.link-line')]; const lineWithNew=lines.find((l)=>(l.dataset.links||'').split(',').includes(hit.link.id)); const oldLineStillVisible=lines.some((l)=>(l.dataset.links||'').split(',').includes(oldId)); const activeLineCount=document.querySelectorAll('.link-line-active').length; return { found:true, idChanged:hit.link.id !== oldId, endpointsSwapped:hit.link.source_id === '{{initialTarget}}' && hit.link.target_id === '{{initialSource}}', lineWithNewVisible:lineWithNew !== undefined, oldLineGone:!oldLineStillVisible, activeLineCount }; })()",
+      "expect": { "found": true, "idChanged": true, "endpointsSwapped": true, "lineWithNewVisible": true, "oldLineGone": true, "activeLineCount": 1 }
+    },
+    {
+      "name": "click-checkbox-save",
+      "probe": "(() => { const check=window.__m.check; if(!check || check.isConnected === false) return 'no-check'; check.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "save-applied",
+      "timeout": 15000,
+      "waitFor": "(async () => { try { const l=await window.etn.links.get('{{networkId}}', window.__m.newId); return l.active === false; } catch { return false; } })()"
+    },
+    {
+      "name": "save-probe",
+      "probe": "(async () => { const l=await window.etn.links.get('{{networkId}}', window.__m.newId); const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const header=p?.querySelector('.editor-fields'); const check=p?.querySelector('.editor-header-row input[type=\"checkbox\"]'); return { active:l.active, savedById:l.id === window.__m.newId, sourceSwapped:l.source_id === '{{initialTarget}}', targetSwapped:l.target_id === '{{initialSource}}', headerSame:header !== null && header !== undefined && header === window.__m.header, checkSame:check !== null && check !== undefined && check === window.__m.check, checked:check?.checked ?? null }; })()",
+      "expect": { "active": false, "savedById": true, "sourceSwapped": true, "targetSwapped": true, "headerSame": true, "checkSame": true, "checked": false }
+    },
+    {
+      "name": "api-base-layer-unchanged",
+      "api": {
+        "name": "verifyBaseUnchanged",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/thoughts/{{ownerId}}/links?group=type&show_inactive=true&show_trash=true",
+        "expression": "(() => { const g=data; const items=[...(g.by_type ?? []).flatMap((x)=>x.items ?? []), ...(g.untyped_parents ?? []), ...(g.untyped_children ?? [])]; const hits=items.filter((it)=>{ const o=it.target_thought ?? it.source_thought; return it.link && o && o.id==='{{homeId}}'; }); const hit=hits[0]; return { count:hits.length, idUnchanged:hit !== undefined && hit.link.id === '{{linkId}}', sourceOriginal:hit !== undefined && hit.link.source_id === '{{initialSource}}', targetOriginal:hit !== undefined && hit.link.target_id === '{{initialTarget}}', active:hit !== undefined ? hit.link.active : null }; })()"
+      },
+      "expect": { "count": 1, "idUnchanged": true, "sourceOriginal": true, "targetOriginal": true, "active": true }
+    }
+  ]
+}

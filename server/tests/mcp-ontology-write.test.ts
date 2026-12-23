@@ -57,6 +57,7 @@ import {
   createTypeProperty,
   ensureLinkPropertyForLinkType,
   listEffectiveTypeProperties,
+  setPropertyValue,
 } from '../src/domain/property-service.js';
 import { authHeaders, buildRestContext, closeRestContext } from './rest-helpers.js';
 
@@ -680,6 +681,124 @@ describe('etn.ontology.write / delete (0.7.2)', { skip: !nativeAvailable() }, ()
         assert.equal(updateData.properties[0]?.dropped_values, 1);
       } finally {
         await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('counts legacy scalar values of multiple text as dropped on text→number/date/bool', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const created = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            properties: [
+              {
+                ref: 'num',
+                name: 'legacy multi number',
+                value_type: 'text',
+                config: { multiple: true },
+              },
+              {
+                ref: 'date',
+                name: 'legacy multi date',
+                value_type: 'text',
+                config: { multiple: true },
+              },
+              {
+                ref: 'bool',
+                name: 'legacy multi bool',
+                value_type: 'text',
+                config: { multiple: true },
+              },
+            ],
+          },
+        });
+        assert.equal(created.isError, undefined, toolText(created));
+        const createdData = toolJson<OntologyWriteResult>(created);
+        const propIds = createdData.properties.map((p) => p.id);
+        assert.equal(propIds.length, 3);
+        const thought = createThought(ndb, { title: 'Legacy multi values' }, ctx.adminId);
+        const insert = ndb.prepare(
+          `INSERT INTO property_values (id, layer_id, owner_type, owner_id, property_id, value_text, updated_at)
+           VALUES (?, ?, 'thought', ?, ?, ?, ?)`,
+        );
+        const now = new Date().toISOString();
+        insert.run(randomUUID(), ndb.layerId, thought.id, propIds[0]!, '123', now);
+        insert.run(randomUUID(), ndb.layerId, thought.id, propIds[1]!, '2024-01-01', now);
+        insert.run(randomUUID(), ndb.layerId, thought.id, propIds[2]!, 'true', now);
+
+        const updated = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            properties: [
+              { id: propIds[0], value_type: 'number' },
+              { id: propIds[1], value_type: 'date' },
+              { id: propIds[2], value_type: 'bool' },
+            ],
+          },
+        });
+        assert.equal(updated.isError, undefined, toolText(updated));
+        const updatedData = toolJson<OntologyWriteResult>(updated);
+        assert.equal(updatedData.properties.length, 3);
+        for (const prop of updatedData.properties) {
+          assert.equal(prop.converted_values, 0, `${prop.id}: converted_values`);
+          assert.equal(prop.dropped_values, 1, `${prop.id}: dropped_values`);
+        }
+        const remaining = ndb
+          .prepare('SELECT COUNT(*) AS c FROM property_values_v WHERE owner_id = ?')
+          .get(thought.id) as { c: number };
+        assert.equal(remaining.c, 0, 'легаси-скаляры удалены миграцией');
+      } finally {
+        await handle.close();
+        ndb.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('counts NULL value row as dropped on value_type change', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const prop = createNetworkProperty(
+          ndb,
+          { name: 'null row text', value_type: 'text' },
+          ctx.adminId,
+        );
+        const thought = createThought(ndb, { title: 'NULL row' }, ctx.adminId);
+        setPropertyValue(ndb, 'thought', thought.id, prop.name, null, ctx.adminId);
+        const before = ndb
+          .prepare('SELECT COUNT(*) AS c FROM property_values_v WHERE property_id = ?')
+          .get(prop.id) as { c: number };
+        assert.equal(before.c, 1, 'NULL-строка создана');
+        const updated = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            properties: [{ id: prop.id, value_type: 'number' }],
+          },
+        });
+        assert.equal(updated.isError, undefined, toolText(updated));
+        const data = toolJson<OntologyWriteResult>(updated);
+        assert.equal(data.properties[0]?.converted_values, 0);
+        assert.equal(data.properties[0]?.dropped_values, 1);
+        const after = ndb
+          .prepare('SELECT COUNT(*) AS c FROM property_values_v WHERE property_id = ?')
+          .get(prop.id) as { c: number };
+        assert.equal(after.c, 0, 'NULL-строка удалена миграцией');
+      } finally {
+        await handle.close();
+        ndb.close();
       }
     } finally {
       await closeMcpContext(ctx);

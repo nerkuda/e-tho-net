@@ -24,6 +24,7 @@ import {
   assertGuardClean,
   collectViolations,
   type GuardRule,
+  selfSourceAnchorSuite,
 } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'renderer');
@@ -121,3 +122,20 @@ describe('guard: канал перетаскивания в lib/ui (31b228f0)', 
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '39fd928e426c4dca';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'фасад drag-tree объявлен, использует pointer-канал и экспортируется из barrel', hash: '1541ffbacafa7e97' },
+  { name: 'createDragTree определён ровно в одном модуле lib/ui', hash: 'cafbdcf97a57aeb7' },
+  { name: 'модули фильтров не заводят собственного drag-канала', hash: 'e1efa338aa81f422' },
+  { name: 'правило краснеет на умышленном нарушении', hash: 'ce2c967a82fd22ad' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-drag-channel.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

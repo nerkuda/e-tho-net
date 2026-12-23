@@ -17,7 +17,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean } from './guard-helpers.js';
+import { assertGuardClean, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const SERVER_SRC_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -67,3 +67,18 @@ describe('guard: db-backup самодостаточен для payload', () => {
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'a05b54e83daa723c';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'вне server/src/db нет значений-импортов better-sqlite3', hash: '3ac74105c4274b79' },
+  { name: 'статические импорты — только node:, пакеты — через createRequire', hash: 'b7224212b0d4043f' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-db-layer.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

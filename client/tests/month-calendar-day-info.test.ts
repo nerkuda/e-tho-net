@@ -110,7 +110,7 @@ function dayButton(root: ShimElement, day: string): ShimElement {
     const title = (candidate as unknown as { title?: string }).title;
     return (title ?? candidate.getAttribute('title')) === day;
   })[0];
-  assert.notEqual(node, undefined, `в сетке есть день ${day}`);
+  assert.ok(node !== undefined, `в сетке есть день ${day}`);
   return node!;
 }
 

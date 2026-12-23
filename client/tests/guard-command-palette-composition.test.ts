@@ -74,6 +74,7 @@ const { buildPaletteEntries, capturePaletteState } =
 const { paletteSurfaceFor } = await import('../src/renderer/lib/palette-surface.js');
 
 import type { ActionPanel } from '../src/renderer/lib/action-registry.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const SCREEN_PANELS: readonly ActionPanel[] = [
   'map',
@@ -378,3 +379,27 @@ describe('сторож состава палитры: внутренние об�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '61538b81362ca9de';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'плекс: смонтированный редактор мысли не даёт ни editor.*, ни comment.*, ни раскладки', hash: 'dfb02f146ec60e40' },
+  { name: 'поверхность редактора: команды редактора и комментария видны, команда карты — нет', hash: 'f9c3b39c1b9978bf' },
+  { name: 'на остальных экранных панелях команд редактора, комментария и раскладки нет', hash: 'd78cf9bea5215075' },
+  { name: 'вне рабочего стола — только глобальные команды', hash: '2f8210247a9f0734' },
+  { name: 'раскладка панелей скрыта везде, сочетания сохранены', hash: '678ae53e00baa554' },
+  { name: 'панельный уровень и Escape-отмены не попадают в список ни на одной поверхности', hash: '45c88dd32edbd8d0' },
+  { name: 'панельные команды остаются в реестре с сочетаниями и признаком «не для палитры»', hash: '860fc8934b627026' },
+  { name: 'Escape-отмены остаются в реестре с Escape и признаком «не для палитры»', hash: 'c45028feac9a7fa0' },
+  { name: 'команды внутренних областей без каретки в области скрыты на всех поверхностях', hash: 'bb31a8cb43201671' },
+  { name: 'каретка в области показывает её команду, чужие области остаются скрыты', hash: 'eb7bcdb62fc517f2' },
+  { name: 'глобальный переход виден только на экранах со своей панелью', hash: '46782d19fd229fc3' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-command-palette-composition.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

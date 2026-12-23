@@ -87,11 +87,13 @@ import {
   getNetworkProperty,
   getNetworkPropertyByName,
   getTypePropertyByKey,
+  readValue,
   resolvePropertyIdByName,
   setTypePropertyDefaultOverride,
   syncLinkPropertyName,
   updateNetworkProperty,
   updateTypeProperty,
+  type StoredValueRow,
 } from './property-service.js';
 import { assertParentValid, getRootTypeId } from './type-hierarchy.js';
 import {
@@ -887,42 +889,21 @@ function classifyStoredValues(
   propertyId: string,
   from: PropertyValueType,
   to: PropertyValueType,
+  fromMultiple = false,
 ): { converted: number; dropped: number } {
   const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}($|T)/;
   const rows = ndb
     .prepare(
-      `SELECT value_text, value_date, value_number, value_bool
+      `SELECT value_text, value_date, value_number, value_bool, value_thought_ref
        FROM property_values_v WHERE property_id = ?`,
     )
-    .all(propertyId) as Array<{
-    value_text: string | null;
-    value_date: string | null;
-    value_number: number | null;
-    value_bool: number | null;
-  }>;
+    .all(propertyId) as StoredValueRow[];
   let converted = 0;
   let dropped = 0;
   for (const row of rows) {
-    let value: string | number | boolean | string[] | null = null;
-    switch (from) {
-      case 'text':
-      case 'url':
-        value = row.value_text;
-        break;
-      case 'date':
-        value = row.value_date;
-        break;
-      case 'number':
-        value = row.value_number;
-        break;
-      case 'bool':
-        value = row.value_bool === null ? null : row.value_bool === 1;
-        break;
-      case 'link':
-        // Значение свойства-связи не хранится в property_values.
-        value = null;
-        break;
-    }
+    // Читаем значение так же, как миграция (readValue): легаси-скаляр
+    // множественного text — массив из одного и при конверсии удаляется.
+    const value = readValue(row, from, fromMultiple);
     if (canConvert(value, to, ISO_DATE_RE)) converted += 1;
     else dropped += 1;
   }
@@ -930,11 +911,11 @@ function classifyStoredValues(
 }
 
 function canConvert(
-  value: string | number | boolean | string[] | null,
+  value: PropertyValueValue,
   to: PropertyValueType,
   ISO_DATE_RE: RegExp,
 ): boolean {
-  if (value === null) return true;
+  if (value === null) return false; // NULL-строка удаляется миграцией (ошибка 396400ad)
   if (Array.isArray(value)) {
     return to === 'text' || to === 'url';
   }
@@ -1423,7 +1404,13 @@ export function writeOntology(
         if (item.name !== '' && item.name !== existing.name) updateInput.name = item.name;
         if (item.value_type !== undefined && item.value_type !== existing.value_type) {
           updateInput.value_type = item.value_type;
-          const counts = classifyStoredValues(ndb, id, existing.value_type, item.value_type);
+          const counts = classifyStoredValues(
+            ndb,
+            id,
+            existing.value_type,
+            item.value_type,
+            existing.config?.multiple === true,
+          );
           converted = counts.converted;
           dropped = counts.dropped;
         }

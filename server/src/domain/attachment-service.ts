@@ -23,7 +23,6 @@ import {
   openSync,
   readFileSync,
   readSync,
-  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -71,12 +70,61 @@ import { DEFAULT_MAX_LENGTH, renderMarkdown } from '@etn/markdown';
 
 import type { NetworkDb } from '../db/network-db.js';
 import { isBaseContext, materializeShadow, materializeShadowFromAnyLayer, materializeTombstone } from '../db/layer-write.js';
+// Граница каталога вложений — в листовом модуле (без импортов домена и БД):
+// та же функция нужна миграционному хешу `etn_file_sha256` в `db/network-db.ts`,
+// а этот сервис импортирует базу — импорт из сервиса дал бы цикл. Реэкспорт
+// сохраняет прежнюю точку импорта для экспорта/публикаций и вызывающих.
+import {
+  isBoundaryDirInsideDataDir,
+  isPathParentInsideDir,
+  resolveStoredAttachmentPathInside,
+} from './attachment-path.js';
 import { collectHierarchySubtree, resolveHierarchyEdgeFilter } from './graph-traversal.js';
 import { parseFilterAst } from './filter-ast.js';
 import { assertFilterAstInProfile } from './filter-profile-validation.js';
 import { diagnoseFilterAst, filterDiagnosticsError } from './filter-diagnostics.js';
 import { buildThoughtIdSelect } from './query-service.js';
+import { enforceLinkLock, enforceLock } from './lock-service.js';
 import { registerWriteRollback } from './write-wrapper.js';
+
+export { isBoundaryDirInsideDataDir, isPathParentInsideDir, resolveStoredAttachmentPathInside };
+
+/**
+ * Захват владельца вложения: мысль — `thought`, связь — сама связь и её концы
+ * (f8d55c19). Публикация не имеет записи в `LockEntityType` — пропускаем.
+ */
+function enforceAttachmentOwnerLock(
+  ndb: NetworkDb,
+  ownerType: AttachmentOwnerType,
+  ownerId: string,
+  actorUserId: string | null,
+): void {
+  if (ownerType === 'publication') return;
+  if (ownerType === 'link') {
+    enforceLinkLock(ndb, ownerId, actorUserId);
+    return;
+  }
+  enforceLock(ndb, 'thought', ownerId, actorUserId);
+}
+
+/**
+ * Захват самого вложения и всех его живых владельцев. `extraOwners` — новые
+ * владельцы операции (перенос/добавление), которых ещё нет в `attachment_owners_v`.
+ */
+function enforceAttachmentLocks(
+  ndb: NetworkDb,
+  attachmentId: string,
+  actorUserId: string | null,
+  extraOwners: readonly { owner_type: AttachmentOwnerType; owner_id: string }[] = [],
+): void {
+  enforceLock(ndb, 'attachment', attachmentId, actorUserId);
+  for (const owner of listLiveOwners(ndb, attachmentId)) {
+    enforceAttachmentOwnerLock(ndb, owner.owner_type as AttachmentOwnerType, owner.owner_id, actorUserId);
+  }
+  for (const owner of extraOwners) {
+    enforceAttachmentOwnerLock(ndb, owner.owner_type, owner.owner_id, actorUserId);
+  }
+}
 
 /** Raw `attachments` row shape. */
 interface AttachmentRow {
@@ -261,18 +309,6 @@ export function configureAttachmentPaths(options: AttachmentPathOptions = {}): v
 }
 
 /**
- * Реальный путь `realTarget` лежит внутри реального каталога `realDir` (или
- * совпадает с ним). На Windows сравнение регистронезависимо, на остальных
- * платформах — регистрозависимо.
- */
-function realPathWithinDir(realDir: string, realTarget: string): boolean {
-  const fold = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p);
-  const dirPrefix = fold(path.normalize(realDir)).replace(/[\\/]+$/, '');
-  const target = fold(path.normalize(realTarget));
-  return target === dirPrefix || target.startsWith(dirPrefix + path.sep);
-}
-
-/**
  * Один и тот же путь на текущей платформе: на Windows регистр букв не важен
  * (`C:\Data\x.bin` ≡ `c:\data\X.BIN`), на остальных — важен. Сравнение
  * ЛЕКСИЧЕСКОЕ (`path.resolve`, хвостовые разделители сняты): границу реального
@@ -292,35 +328,6 @@ function samePathOnPlatform(a: string, b: string): boolean {
 }
 
 /**
- * РЕАЛЬНЫЙ путь файла внутри реального каталога `dir` либо `null`.
- *
- * ЕДИНСТВЕННАЯ реализация правила границы серверного каталога (ошибки
- * 079163d8 и 378341fd): каталог и цель раскрываются `realpathSync.native`,
- * поэтому символьные ссылки и junction раскрываются — ссылка из каталога
- * наружу даёт `null`. `null` также для относительного пути, несуществующего
- * каталога/файла и пути вне каталога. Сравнение — {@link realPathWithinDir}
- * (на Windows без учёта регистра).
- *
- * Экспортируется для вызывающих, которым нужен сам путь для чтения, записи,
- * удаления или копирования: raw-поток, raw/удаление по `ndb`
- * ({@link resolveServerStoredAttachmentPath}), межсетевое копирование и
- * экспорт (`joinWithinDir`, `storedAttachmentPath`). Не дублировать сравнение
- * реальных путей в других местах — все границы идут через этот помощник.
- */
-export function resolveStoredAttachmentPathInside(dir: string, filePath: string): string | null {
-  if (!path.isAbsolute(filePath)) return null;
-  let realDir: string;
-  let realFile: string;
-  try {
-    realDir = realpathSync.native(dir);
-    realFile = realpathSync.native(filePath);
-  } catch {
-    return null;
-  }
-  return realPathWithinDir(realDir, realFile) ? realFile : null;
-}
-
-/**
  * РЕАЛЬНЫЙ путь серверного файла вложения либо `null`: путь целиком внутри
  * каталога вложений сети (`<dirname(ndb.dbPath)>/attachments`). Каталожный
  * вариант единого правила — {@link resolveStoredAttachmentPathInside}.
@@ -329,10 +336,9 @@ export function resolveServerStoredAttachmentPath(
   ndb: NetworkDb,
   filePath: string,
 ): string | null {
-  return resolveStoredAttachmentPathInside(
-    path.join(path.dirname(ndb.dbPath), 'attachments'),
-    filePath,
-  );
+  const dir = path.join(path.dirname(ndb.dbPath), 'attachments');
+  if (!isBoundaryDirInsideDataDir(dir, ndb.dataDir)) return null;
+  return resolveStoredAttachmentPathInside(dir, filePath);
 }
 
 /**
@@ -351,33 +357,12 @@ export function isServerStoredAttachmentPath(ndb: NetworkDb, filePath: string): 
 }
 
 /**
- * Реальный родительский каталог `filePath` лежит внутри реального `dir`.
- * Ответ на вопрос для ОТСУТСТВУЮЩЕГО файла: сам файл разрешить через
- * `realpath` нельзя, но место серверное — прежний `422` («файл не читается»)
- * или предупреждение `file_missing`, а не «путь не серверный». Родитель
- * раскрывается через `realpath`, поэтому ссылка (junction/симлинк) из каталога
- * наружу сюда не проходит. Экспортируется для экспорта публикации (там нет
- * `ndb`-контекста в помощнике `storedAttachmentPath`).
- */
-export function isPathParentInsideDir(dir: string, filePath: string): boolean {
-  if (!path.isAbsolute(filePath)) return false;
-  let realDir: string;
-  let realParent: string;
-  try {
-    realDir = realpathSync.native(dir);
-    realParent = realpathSync.native(path.dirname(filePath));
-  } catch {
-    return false;
-  }
-  return realPathWithinDir(realDir, realParent);
-}
-
-/**
  * Реальный родительский каталог пути лежит внутри каталога вложений сети.
  * Каталожный вариант — {@link isPathParentInsideDir}.
  */
 function isPathParentInsideStoredDir(ndb: NetworkDb, filePath: string): boolean {
-  return isPathParentInsideDir(path.join(path.dirname(ndb.dbPath), 'attachments'), filePath);
+  const dir = path.join(path.dirname(ndb.dbPath), 'attachments');
+  return isBoundaryDirInsideDataDir(dir, ndb.dataDir) && isPathParentInsideDir(dir, filePath);
 }
 
 /**
@@ -718,6 +703,7 @@ export function addOwners(
   const ids = Array.from(new Set(ownerIds));
   if (ids.length === 0) return { added: [], skipped: [] };
   return ndb.transaction(() => {
+    enforceAttachmentLocks(ndb, attachmentId, actorUserId, ids.map((owner_id) => ({ owner_type: ot, owner_id })));
     getAttachmentOrThrow(ndb, attachmentId);
     ensureOwnersExist(ndb, ot, ids);
     const added: { owner_type: AttachmentOwnerType; owner_id: string }[] = [];
@@ -763,9 +749,11 @@ export function removeOwner(
   ownerId: string,
   // Точка подтверждения предупреждения о текстах (87c455db) — пока не используется.
   _confirm = false,
+  actorUserId: string | null = null,
 ): AttachmentOwnerRemoveResult {
   const ot = validateOwnerType(ownerType);
   return ndb.transaction(() => {
+    enforceAttachmentLocks(ndb, attachmentId, actorUserId, [{ owner_type: ot, owner_id: ownerId }]);
     const current = getAttachmentOrThrow(ndb, attachmentId);
     const ownership = liveOwnership(ndb, attachmentId, ot, ownerId);
     if (ownership === undefined) {
@@ -1073,6 +1061,7 @@ export function createAttachmentResult(
   }
 
   return ndb.transaction(() => {
+    enforceAttachmentOwnerLock(ndb, ot, ownerId, actorUserId);
     ensureOwnerExists(ndb, ot, ownerId);
     // Хэш — только для файла, реально читаемого сервером (загрузка/серверный
     // путь); клиентские локальные пути и URL дедупликации не подлежат.
@@ -1083,6 +1072,7 @@ export function createAttachmentResult(
     if (hash !== null) {
       const reusedId = findReusableByHash(ndb, hash);
       if (reusedId !== null) {
+        enforceLock(ndb, 'attachment', reusedId, actorUserId);
         // Переиспользование строки из ЛЮБОГО слоя (ADR e3a35864): строку и файл
         // не создаём; если строка вне цепочки текущего контекста — материализуем
         // её в текущий слой, затем пишем владение.
@@ -1142,15 +1132,26 @@ export function createAttachmentResult(
  * строки (`deleted = 0`): надгробие в слое — «слой тоже удалил это вложение»,
  * воскрешать его нельзя (иначе повторная загрузка тех же байт дала бы
  * невидимое reused-вложение).
+ *
+ * Защитная проверка границы (ошибка fb21b6ba): кандидат переиспользуется,
+ * только если его `file_path` — реальный файл внутри каталога вложений сети.
+ * Внешний путь не участвует в дедупликации даже с оставшимся `content_hash`
+ * (старая 050 на уже смигрированной БД, ручная/битая строка): иначе загрузка
+ * тех же байт вернула бы `reused` со строкой, чей файл сервер не хранит.
  */
 function findReusableByHash(ndb: NetworkDb, hash: string): string | null {
   // layers:physical-read — дедупликация ищет по всем слоям: байты не дублируются.
-  const row = ndb
+  const rows = ndb
     .prepare(
-      "SELECT id FROM attachments WHERE kind = 'file' AND content_hash = ? AND deleted = 0 LIMIT 1", // layers:physical-read
+      "SELECT id, file_path FROM attachments WHERE kind = 'file' AND content_hash = ? AND deleted = 0 ORDER BY pk", // layers:physical-read
     )
-    .get(hash) as { id: string } | undefined;
-  return row?.id ?? null;
+    .all(hash) as Array<{ id: string; file_path: string | null }>;
+  for (const row of rows) {
+    if (row.file_path !== null && isServerStoredAttachmentPath(ndb, row.file_path)) {
+      return row.id;
+    }
+  }
+  return null;
 }
 
 /**
@@ -1279,6 +1280,15 @@ export function createAttachmentFileResult(
 
   // Ensure the owner exists before touching the filesystem.
   ensureOwnerExists(ndb, ot, ownerId);
+  enforceAttachmentOwnerLock(ndb, ot, ownerId, actorUserId);
+
+  const dir = path.join(path.dirname(ndb.dbPath), 'attachments');
+  if (!isBoundaryDirInsideDataDir(dir, ndb.dataDir)) {
+    throw new EtnError('FORBIDDEN', 'The attachment file must be inside the server attachments directory.', {
+      field: 'file_path',
+      reason: 'not_server_stored',
+    });
+  }
 
   // Дедупликация по хэшу содержимого (ADR e3a35864): совпало — не пишем файл и
   // не создаём строку, лишь добавляем владение существующему вложению. Строка
@@ -1287,6 +1297,7 @@ export function createAttachmentFileResult(
   const hash = sha256Hex(buffer);
   const reusedId = findReusableByHash(ndb, hash);
   if (reusedId !== null) {
+    enforceLock(ndb, 'attachment', reusedId, actorUserId);
     const reused = ndb.transaction(() =>
       reuseAttachmentRow(ndb, reusedId, ot, ownerId, nextOwnerPosition(ndb, ot, ownerId), actorUserId),
     );
@@ -1299,7 +1310,6 @@ export function createAttachmentFileResult(
     }
   }
 
-  const dir = path.join(path.dirname(ndb.dbPath), 'attachments');
   mkdirSync(dir, { recursive: true });
   const ext = UPLOAD_MIME_EXT[mime] ?? (mime.split('/')[1] ?? 'bin').replace(/[^a-z0-9]/g, '');
   const stamp = new Date();
@@ -1555,6 +1565,16 @@ export class AttachmentFileCopier {
    * наружу) возвращается как есть.
    */
   resolveFilePath(filePath: string): string {
+    if (
+      !isBoundaryDirInsideDataDir(this.sourceDir, this.ndb.dataDir) ||
+      !isBoundaryDirInsideDataDir(this.targetDir(), this.ndb.dataDir)
+    ) {
+      this.warn?.(
+        'attachment: boundary directory is outside the data directory, the copy was not created',
+        { file_path: filePath },
+      );
+      return filePath;
+    }
     const resolvedSource = path.resolve(filePath);
     const resolvedSourceDir = path.resolve(this.sourceDir);
     const cached = this.copied.get(resolvedSource);
@@ -1591,6 +1611,32 @@ export class AttachmentFileCopier {
     this.copied.set(resolvedSource, dest);
     this.pending.push({ source: realSource, dest });
     return dest;
+  }
+
+  /**
+   * Является ли `existingPath` копией файла `sourcePath` в каталоге вложений
+   * целевой сети по схеме имён {@link reserveName} (`<stem>-<n><ext>`, n ≥ 2)?
+   * Нужна идемпотентности `reuse` при повторном межсетевом копировании
+   * (ошибка 30a27728): после первого прогона `file_path` вложения указывает
+   * на копию у получателя, а снапшот источника по-прежнему несёт исходный
+   * путь. Исходный путь обязан быть вне каталога получателя — иначе это не
+   * межсетевая копия, а разные файлы одной сети.
+   */
+  isCopyOf(existingPath: string, sourcePath: string): boolean {
+    const existing = path.resolve(existingPath);
+    if (!samePathOnPlatform(path.dirname(existing), this.targetDir())) return false;
+    const source = path.resolve(sourcePath);
+    if (samePathOnPlatform(path.dirname(source), this.targetDir())) return false;
+    const sourceBase = path.basename(source);
+    const ext = path.extname(sourceBase);
+    const stem = safeNameBase(sourceBase.slice(0, sourceBase.length - ext.length)) || 'file';
+    const safeExt = ext.replace(/[^a-zA-Z0-9.]/g, '');
+    const existingBase = path.basename(existing);
+    const prefix = `${stem}-`;
+    if (!existingBase.startsWith(prefix) || !existingBase.endsWith(safeExt)) return false;
+    const middle = existingBase.slice(prefix.length, existingBase.length - safeExt.length);
+    if (!/^\d+$/.test(middle)) return false;
+    return Number(middle) >= 2;
   }
 
   /**
@@ -2269,6 +2315,7 @@ export function updateAttachment(
   actorUserId: string,
 ): Attachment {
   return ndb.transaction(() => {
+    enforceAttachmentLocks(ndb, id, actorUserId);
     const current = getAttachmentOrThrow(ndb, id);
 
     const sets: string[] = [];
@@ -2341,6 +2388,9 @@ export function updateAttachment(
         movedId = nextId;
       }
     }
+    if (moved) {
+      enforceAttachmentOwnerLock(ndb, movedType, movedId, actorUserId);
+    }
     if (changes.description !== undefined) {
       sets.push('description = ?');
       args.push(nullable(changes.description));
@@ -2391,6 +2441,7 @@ export function updateAttachment(
         }[]
       ).map((r) => r.id);
       for (const ownerId of iconOwners) {
+        enforceLock(ndb, 'thought', ownerId, actorUserId);
         materializeShadow(ndb, 'thoughts', ownerId);
         ndb
           .prepare(
@@ -2459,8 +2510,13 @@ export function storedFileInUse(ndb: NetworkDb, resolvedPath: string): boolean {
  * full picture from the file). Otherwise only the row is deleted and the file
  * stays.
  */
-export function deleteAttachment(ndb: NetworkDb, id: string): void {
+export function deleteAttachment(
+  ndb: NetworkDb,
+  id: string,
+  actorUserId: string | null = null,
+): void {
   ndb.transaction(() => {
+    enforceAttachmentLocks(ndb, id, actorUserId);
     const current = getAttachmentOrThrow(ndb, id);
     if (!isBaseContext(ndb)) {
       // A layer never deletes the shared file — tombstone the binding (§5.3).
@@ -2870,12 +2926,14 @@ export function updateAttachmentContent(
   ndb: NetworkDb,
   id: string,
   input: AttachmentContentUpdateInput,
+  actorUserId: string | null = null,
 ): AttachmentContentUpdateResult {
   // Стадия замены видна внешнему catch: коммит транзакции выполняется ПОСЛЕ
   // возврата колбэка, и его сбой должен вернуть прежние байты.
   let staging: StagedFileReplacement | undefined;
   try {
     const result = ndb.transaction(() => {
+      enforceAttachmentLocks(ndb, id, actorUserId);
       const current = getAttachmentOrThrow(ndb, id);
       if (!isTextLikeFile(current)) {
         throw new EtnError(

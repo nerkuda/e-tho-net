@@ -20,7 +20,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean } from './guard-helpers.js';
+import { assertGuardClean, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const SERVER_SRC_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 
@@ -244,3 +244,21 @@ describe('guard: SQL_FRAGMENT — самотест детектора', () => {
     });
   }
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '150ca5f4e90782da';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'в routes/* и mcp/* нет ndb.prepare и сырого SQL', hash: '4de7b9a23f8e2067' },
+  { name: 'mcp/* не импортирует routes/* и наоборот', hash: 'f4dcb1dffe1942a4' },
+  { name: 'в routes/* и mcp/* нет ручной оркестрации записи: события, журнал и аудит — только через обёртку runWrite', hash: '2d83632f0f0c4266' },
+  { name: '`ловит SQL: ${line}`', hash: '442397315327490a' },
+  { name: '`не ловит прозу: ${line}`', hash: '32bd5dbf45a6b648' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-server-layers.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

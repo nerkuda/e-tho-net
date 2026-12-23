@@ -46,7 +46,7 @@ import { describe, it } from 'node:test';
 
 import { UI_THEME_NAMES } from '@etn/shared';
 
-import { listSourceFiles } from './guard-helpers.js';
+import { listSourceFiles, selfSourceAnchorSuite } from './guard-helpers.js';
 import { RENDERER_ROOT } from './renderer-css.js';
 import {
   THEME_MODES,
@@ -475,3 +475,24 @@ describe('guard: фокус-цвет — только цепочка токен�
     assert.match(problems[1]!, /файла нет/);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '849285d40846509c';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'все зарегистрированные потребители берут цвет цепочкой фокуса', hash: '729f3120f7fd538e' },
+  { name: 'роли токена: полоса карты, гало открытого и публикации — цепочка, холст — --layer-bg', hash: '7b53e5d021ad610c' },
+  { name: 'дублирующего дефолта --focus-band-color в рендерере нет', hash: '79a9c7c634af337d' },
+  { name: 'каждая тема и режим объявляет --focus-accent', hash: 'b98f2f4075737104' },
+  { name: 'сторож краснеет на голом акценте, литерале и цепочке с примесью', hash: '8864ee3d26f3a249' },
+  { name: 'контрастный кант читаем как текст во всех темах и режимах (≥ 4.5:1)', hash: '28e3c6ea59f7ed27' },
+  { name: 'сторож краснеет на фокус-цвете и литерале в текстовой роли', hash: '5aa1267caca64b57' },
+  { name: 'сторож краснеет на пропавшем правиле потребителя', hash: '3a8489004bf6371c' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-focus-color-consumers.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

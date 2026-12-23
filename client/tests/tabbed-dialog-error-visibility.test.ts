@@ -82,7 +82,7 @@ describe('каркас диалога: ошибка в панели кнопок
     const footers = backdrop.findAll('dialog-footer');
     assert.equal(footers.length, 1, 'в диалоге ровно один футер');
 
-    assert.equal(errorLine?.parent, footers[0], 'строка ошибки лежит прямо в футере');
+    assert.ok(errorLine?.parent === footers[0], 'строка ошибки лежит прямо в футере');
 
     const bodies = backdrop.findAll('dialog-body');
     assert.equal(bodies.length, 1, 'в диалоге ровно одно тело');

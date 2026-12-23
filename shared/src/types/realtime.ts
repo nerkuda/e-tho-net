@@ -180,6 +180,16 @@ export interface ThoughtUpdatedData {
   id: string;
   changes: ThoughtUpdateInput;
   version: number;
+  /**
+   * Момент последней правки (ISO-8601 UTC) из записанной строки — те же
+   * значения, что в DTO мысли. сервер 0.17.3+ заполняет всегда; отсутствие —
+   * сервер прежней версии или фикстура.
+   */
+  updated_at?: string;
+  /** Unix-миллисекунды `updated_at`. сервер 0.17.3+ заполняет всегда; отсутствие — сервер прежней версии или фикстура. */
+  updated_at_ms?: number;
+  /** Автор последней правки (id пользователя). сервер 0.17.3+ заполняет всегда; отсутствие — сервер прежней версии или фикстура. */
+  updated_by?: string;
 }
 export interface ThoughtDeletedData {
   id: string;
@@ -198,6 +208,16 @@ export interface LinkUpdatedData {
   id: string;
   changes: LinkUpdateInput;
   version: number;
+  /**
+   * Момент последней правки (ISO-8601 UTC) из записанной строки — те же
+   * значения, что в DTO связи. сервер 0.17.3+ заполняет всегда; отсутствие —
+   * сервер прежней версии или фикстура.
+   */
+  updated_at?: string;
+  /** Unix-миллисекунды `updated_at`. сервер 0.17.3+ заполняет всегда; отсутствие — сервер прежней версии или фикстура. */
+  updated_at_ms?: number;
+  /** Автор последней правки (id пользователя). сервер 0.17.3+ заполняет всегда; отсутствие — сервер прежней версии или фикстура. */
+  updated_by?: string;
 }
 export interface LinkDeletedData {
   id: string;

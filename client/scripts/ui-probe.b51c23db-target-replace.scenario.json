@@ -1,0 +1,186 @@
+{
+  "name": "b51c23db-target-replace",
+  "description": "GUI-проба ошибки b51c23db (версия 0.17.3): панель задач мысли замечает смену привязок хроно-записи (changes.targets). Мысль C открыта в редакторе, её зона «Задачи» показывает строку хроно-записи R (владелец A, текст со ссылкой [[#C]]). До замены «Открыть источник» (клик по чипу даты) открывает редактор A с записью R. Внешний REST заменяет привязки R: A→B (POST target B, DELETE target A) — приходит comment.updated с changes.targets и owner_id=B. До фикса зона событие игнорировала, после фикса сама перечитывается и «Открыть источник» ведёт к B с записью R. Запуск: node .tmp/b51c23db/fake-repo/client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.b51c23db-target-replace.scenario.json --scenario-seed client/scripts/ui-probe.b51c23db-seed.mjs --client-out C:/R/ETN/.tmp/b51c23db/build --stub-main --out .tmp/b51c23db/gui-green-out",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "install-realtime-capture",
+      "eval": {
+        "name": "installCapture",
+        "expression": "(() => { window.__b51rt = []; window.etn.realtime.onEvent((e) => { if (e && e.type === 'comment.updated') { const d = e.data || {}; window.__b51rt.push({ id: d.id, owner_id: d.owner_id, owner_type: d.owner_type, kind: d.kind, version: d.version, targets: d.changes && d.changes.targets }); } }); return true; })()"
+      }
+    },
+    {
+      "name": "panel-thought-cloud-visible",
+      "timeout": 30000,
+      "waitFor": "(() => { const el = document.querySelector('[data-id=\"{{panelThoughtId}}\"].cloud'); return el !== null && el.getBoundingClientRect().width > 0; })()"
+    },
+    { "name": "open-panel-thought", "click": "[data-id=\"{{panelThoughtId}}\"].cloud" },
+    {
+      "name": "editor-title-panel",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input')?.value === 'Panel thought b51c23db'"
+    },
+    {
+      "name": "open-main-tab",
+      "eval": {
+        "name": "openMainTab",
+        "expression": "(() => { const p = document.querySelector('[data-panel-id=\"workspace.editor\"]'); const tabs = [...p.querySelectorAll('.editor-tab')]; if (!tabs[0]) throw new Error('нет вкладки «Основное»'); if (!tabs[0].classList.contains('active')) tabs[0].click(); return true; })()"
+      }
+    },
+    {
+      "name": "task-row-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const row = document.querySelector('[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key=\"{{recordId}}:0\"]'); return row !== null && row.querySelector('.ui-task-row-date') !== null; })()"
+    },
+    {
+      "name": "row-before-probe",
+      "probe": "(() => { const row = document.querySelector('[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key=\"{{recordId}}:0\"]'); return { rowPresent: row !== null, dateChipPresent: row !== null && row.querySelector('.ui-task-row-date') !== null, textHasMarker: row !== null && (row.querySelector('.ui-task-row-text')?.textContent || '').includes('Задача переезда b51c23db') }; })()",
+      "expect": {
+        "rowPresent": true,
+        "dateChipPresent": true,
+        "textHasMarker": true
+      }
+    },
+    {
+      "name": "open-source-before",
+      "click": "[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key=\"{{recordId}}:0\"] .ui-task-row-date"
+    },
+    {
+      "name": "before-opens-owner-a",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input')?.value === 'Owner A b51c23db'"
+    },
+    {
+      "name": "before-record-open",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.chrono-title-view')?.textContent === 'Запись переезда b51c23db'"
+    },
+    {
+      "name": "before-source-probe",
+      "probe": "(() => { const p = document.querySelector('[data-panel-id=\"workspace.editor\"]'); const title = p?.querySelector('.editor-title-input')?.value ?? null; const chrono = p?.querySelector('.chrono-title-view')?.textContent ?? null; return { title, chronoTitle: chrono }; })()",
+      "expect": {
+        "title": "Owner A b51c23db",
+        "chronoTitle": "Запись переезда b51c23db"
+      }
+    },
+    { "name": "reopen-panel-thought", "click": "[data-id=\"{{panelThoughtId}}\"].cloud" },
+    {
+      "name": "editor-title-panel-again",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input')?.value === 'Panel thought b51c23db'"
+    },
+    {
+      "name": "open-main-tab-again",
+      "eval": {
+        "name": "openMainTabAgain",
+        "expression": "(() => { const p = document.querySelector('[data-panel-id=\"workspace.editor\"]'); const tabs = [...p.querySelectorAll('.editor-tab')]; if (!tabs[0]) throw new Error('нет вкладки «Основное»'); if (!tabs[0].classList.contains('active')) tabs[0].click(); return true; })()"
+      }
+    },
+    {
+      "name": "task-row-visible-again",
+      "timeout": 40000,
+      "waitFor": "(() => { const row = document.querySelector('[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key=\"{{recordId}}:0\"]'); return row !== null && row.querySelector('.ui-task-row-date') !== null; })()"
+    },
+    {
+      "name": "add-target-b",
+      "api": {
+        "name": "addTargetB",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/comments/{{recordId}}/targets",
+        "body": { "owner_type": "thought", "owner_id": "{{ownerBId}}" },
+        "expression": "Array.isArray(data.targets) ? data.targets.length : -1"
+      },
+      "expect": 2
+    },
+    {
+      "name": "event-targets-two",
+      "timeout": 15000,
+      "waitFor": "window.__b51rt.some((e) => e.id === '{{recordId}}' && Array.isArray(e.targets) && e.targets.length === 2)"
+    },
+    {
+      "name": "remove-target-a",
+      "api": {
+        "name": "removeTargetA",
+        "method": "DELETE",
+        "path": "/networks/{{networkId}}/comments/{{recordId}}/targets/thought/{{ownerAId}}",
+        "expression": "data.owner_id"
+      },
+      "expect": "{{ownerBId}}"
+    },
+    {
+      "name": "event-owner-b",
+      "timeout": 15000,
+      "waitFor": "window.__b51rt.some((e) => e.id === '{{recordId}}' && e.owner_id === '{{ownerBId}}' && Array.isArray(e.targets) && e.targets.length === 1 && e.targets[0] && e.targets[0].owner_id === '{{ownerBId}}')"
+    },
+    {
+      "name": "event-shape-probe",
+      "probe": "(() => { const last = window.__b51rt.filter((e) => e.id === '{{recordId}}').slice(-1)[0] || null; return { owner_type: last ? last.owner_type : null, ownerIsB: !!last && last.owner_id === '{{ownerBId}}', targetsCount: last && Array.isArray(last.targets) ? last.targets.length : -1, kind: last ? last.kind : null }; })()",
+      "expect": {
+        "owner_type": "thought",
+        "ownerIsB": true,
+        "targetsCount": 1,
+        "kind": "chronological"
+      }
+    },
+    {
+      "name": "remember-row-chip",
+      "probe": "(() => { window.__b51chipBefore = document.querySelector('[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key=\"{{recordId}}:0\"] .ui-task-row-date'); return window.__b51chipBefore !== null; })()",
+      "expect": true
+    },
+    {
+      "name": "wait-autorefresh",
+      "timeout": 15000,
+      "waitFor": "(() => { const chip = document.querySelector('[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key=\"{{recordId}}:0\"] .ui-task-row-date'); return window.__b51chipBefore != null && chip !== null && chip !== window.__b51chipBefore; })()"
+    },
+    {
+      "name": "row-after-reload-probe",
+      "probe": "(() => { const row = document.querySelector('[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key=\"{{recordId}}:0\"]'); return { rowPresent: row !== null, dateChipPresent: row !== null && row.querySelector('.ui-task-row-date') !== null }; })()",
+      "expect": {
+        "rowPresent": true,
+        "dateChipPresent": true
+      }
+    },
+    {
+      "name": "open-source-after",
+      "click": "[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key=\"{{recordId}}:0\"] .ui-task-row-date"
+    },
+    {
+      "name": "after-opens-owner-b",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input')?.value === 'Owner B b51c23db'"
+    },
+    {
+      "name": "after-record-open",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.chrono-title-view')?.textContent === 'Запись переезда b51c23db'"
+    },
+    {
+      "name": "after-source-probe",
+      "probe": "(() => { const p = document.querySelector('[data-panel-id=\"workspace.editor\"]'); const title = p?.querySelector('.editor-title-input')?.value ?? null; const chrono = p?.querySelector('.chrono-title-view')?.textContent ?? null; return { title, chronoTitle: chrono }; })()",
+      "expect": {
+        "title": "Owner B b51c23db",
+        "chronoTitle": "Запись переезда b51c23db"
+      }
+    }
+  ]
+}

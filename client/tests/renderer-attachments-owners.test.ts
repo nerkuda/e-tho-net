@@ -219,8 +219,8 @@ async function mountPane(
     properties: { get: async () => [] },
     admin: { listUsers: async () => [] },
     system: {
-      openAttachmentFile: async () => '',
-      openExternal: async () => '',
+      openAttachmentFile: async () => ({ status: 'ok' }),
+      openExternal: async () => ({ status: 'ok' }),
       pickFile: async () => ({ status: 'cancelled' }),
     },
     realtime: {
@@ -291,7 +291,7 @@ describe('вкладка «Вложения»: владельцы, переим�
     pressEscape(input);
     await flush();
     assert.equal(calls.rename.length, 0, 'Esc не пишет заголовок');
-    assert.equal(pane.querySelector('.att-title-input'), null, 'поле ввода убрано');
+    assert.ok(pane.querySelector('.att-title-input') === null, 'поле ввода убрано');
   });
 
   it('снятие владения из строки зовёт removeOwner, а не удаление вложения', async () => {

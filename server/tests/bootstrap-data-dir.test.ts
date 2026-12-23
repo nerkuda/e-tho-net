@@ -19,6 +19,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -45,6 +46,11 @@ import { createApiKeyAuthProvider } from '../src/mcp/auth.js';
 import { MCP_REGISTRY_NAME } from '../src/mcp/server.js';
 import { SYSTEM_DB_FILENAME } from '../src/paths.js';
 import { nativeAvailable } from './mcp-helpers.js';
+import {
+  removeTempDir,
+  waitProcessClose,
+  watchTransportClose,
+} from './process-helpers.js';
 
 const SERVER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR_MODULE = pathToFileURL(
@@ -135,7 +141,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
         .filter((name) => name.startsWith(MCP_TEMP_PREFIX) && name.endsWith(MCP_TEMP_SUFFIX));
       assert.deepEqual(leftovers, [], 'temp-файлы после успешной записи не остаются');
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -147,7 +153,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       assert.equal(second.source, 'file');
       assert.equal(second.apiKey, first.apiKey);
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -162,7 +168,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       assert.equal(authWorks(dataDir, second.apiKey), true);
       assert.equal(authWorks(dataDir, first.apiKey), true, 'старый ключ не отзывается');
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -173,7 +179,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       assert.throws(() => bootstrapDataDir({ dataDir, env: {} }), /not owned by etn-mcp/);
       assert.equal(fs.existsSync(path.join(dataDir, MCP_DIRNAME)), false);
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -186,7 +192,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       assert.equal(result.apiKey, key);
       assert.equal(fs.existsSync(path.join(dataDir, MCP_DIRNAME)), false);
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -203,7 +209,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       );
       assert.equal(fs.existsSync(path.join(dataDir, SYSTEM_DB_FILENAME)), false);
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -215,7 +221,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       assert.equal(fs.readFileSync(path.join(dataDir, 'notes.txt'), 'utf8'), 'keep me');
       assert.equal(fs.existsSync(path.join(dataDir, MCP_DIRNAME)), false);
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -232,7 +238,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       assert.equal(result.source, 'created');
       assert.deepEqual(SystemDb.checkFirstUser(dataDir), { state: 'initialized' });
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -248,7 +254,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       assert.equal(result.source, 'created');
       assert.equal(fs.existsSync(leftover), false, 'остаток удалён');
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -278,7 +284,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       assert.equal(authWorks(dataDir, second.apiKey), true);
       assert.equal(readOwnership(dataDir).state, 'own');
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -300,9 +306,144 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       assert.deepEqual(SystemDb.checkFirstUser(dataDir), { state: 'initialized' });
       assert.equal(authWorks(dataDir, second.apiKey), true);
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
+
+  it('свой маркер и _system.db-journal: горячий журнал SQLite не считается чужим', () => {
+    const dataDir = tempDir('etn-mcp-boot-');
+    try {
+      bootstrapDataDir({ dataDir, env: {} });
+      for (const name of [SYSTEM_DB_FILENAME, `${SYSTEM_DB_FILENAME}-wal`, `${SYSTEM_DB_FILENAME}-shm`]) {
+        fs.rmSync(path.join(dataDir, name), { force: true });
+      }
+      // Журнал отката остаётся непустым (горячим) при прерванной записи или
+      // параллельном запуске — это служебный файл нашей `_system.db`, а не
+      // чужое содержимое.
+      const journalPath = path.join(dataDir, `${SYSTEM_DB_FILENAME}-journal`);
+      fs.writeFileSync(
+        journalPath,
+        Buffer.from('hot rollback journal: interrupted write leaves non-empty journal'),
+      );
+      assert.ok(fs.statSync(journalPath).size > 0, 'журнал цели непустой');
+      const result = bootstrapDataDir({ dataDir, env: {} });
+      assert.equal(result.source, 'created');
+      assert.equal(authWorks(dataDir, result.apiKey), true);
+    } finally {
+      removeTempDir(dataDir);
+    }
+  });
+
+  it('EPERM при rename mcp/key (гонка параллельных запусков): запись повторяется', () => {
+    const dataDir = tempDir('etn-mcp-key-race-');
+    const keyFile = path.join(dataDir, MCP_DIRNAME, MCP_KEY_FILENAME);
+    const originalRename = fs.renameSync;
+    let failedOnce = false;
+    let keyRenames = 0;
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((
+      oldPath: fs.PathLike,
+      newPath: fs.PathLike,
+    ): void => {
+      if (String(newPath) === keyFile) {
+        keyRenames += 1;
+        if (!failedOnce) {
+          failedOnce = true;
+          throw Object.assign(
+            new Error(
+              `EPERM: operation not permitted, rename '${String(oldPath)}' -> '${String(newPath)}'`,
+            ),
+            { code: 'EPERM' },
+          );
+        }
+      }
+      originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    syncBuiltinESMExports();
+    try {
+      const result = bootstrapDataDir({ dataDir, env: {} });
+      assert.equal(result.source, 'created');
+      assert.equal(failedOnce, true, 'проба обязана дать один EPERM на rename mcp/key');
+      assert.ok(keyRenames >= 2, `ожидали повтор rename mcp/key, вызовов: ${keyRenames}`);
+      assert.equal(fs.readFileSync(keyFile, 'utf8').trim(), result.apiKey);
+      assert.equal(authWorks(dataDir, result.apiKey), true);
+    } finally {
+      (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+      syncBuiltinESMExports();
+      removeTempDir(dataDir);
+    }
+  });
+
+  it(
+    'removeTempDir: занятый файл — падение после повторов, после освобождения — успех',
+    { timeout: 30_000 },
+    async (t) => {
+      if (process.platform !== 'win32') {
+        t.skip('на POSIX открытый файл не мешает unlink — проба относится к Windows');
+        return;
+      }
+      const root = tempDir('etn-mcp-rm-retry-');
+      const dbPath = path.join(root, '_system.db');
+      const fixture = [
+        "const Database = require('better-sqlite3');",
+        'const db = new Database(process.argv[1]);',
+        "db.pragma('journal_mode = WAL');",
+        "db.exec('CREATE TABLE IF NOT EXISTS hold (id INTEGER PRIMARY KEY)');",
+        "process.stderr.write('db-ready\\n');",
+        'setInterval(() => {}, 1000);',
+      ].join('\n');
+      const holder = spawn(process.execPath, ['-e', fixture, dbPath], {
+        cwd: SERVER_ROOT,
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      let stderrText = '';
+      holder.stderr.setEncoding('utf8');
+      const holderReady = new Promise<void>((resolve) => {
+        holder.stderr.on('data', (chunk: string) => {
+          stderrText += chunk;
+          if (stderrText.includes('db-ready')) resolve();
+        });
+      });
+      try {
+        await holderReady;
+        const started = Date.now();
+        assert.throws(
+          () => removeTempDir(root),
+          (error: unknown) => {
+            assert.ok(error instanceof Error);
+            const code = (error as NodeJS.ErrnoException).code;
+            assert.ok(
+              code === 'EBUSY' || code === 'EPERM',
+              `ожидали EBUSY/EPERM, получили ${String(code)}: ${error.message}`,
+            );
+            return true;
+          },
+        );
+        const elapsed = Date.now() - started;
+        assert.ok(
+          elapsed >= 1000,
+          `повторы обязаны дать паузу (~2.75 с), падение за ${elapsed} мс — повторов нет`,
+        );
+        holder.kill();
+        await waitProcessClose(holder, {
+          label: 'removeTempDir holder',
+          timeoutMs: 5_000,
+          stderr: () => stderrText,
+        });
+        removeTempDir(root);
+        assert.equal(fs.existsSync(root), false, 'после освобождения каталог обязан удалиться');
+      } finally {
+        if (holder.exitCode === null && holder.signalCode === null) {
+          holder.kill();
+          await waitProcessClose(holder, {
+            label: 'removeTempDir holder cleanup',
+            timeoutMs: 5_000,
+            stderr: () => stderrText,
+          }).catch(() => undefined);
+        }
+        if (fs.existsSync(root)) removeTempDir(root);
+      }
+    },
+  );
 
   it('маркер пишется до открытия системной БД (прерывание после маркера)', (t) => {
     if (process.platform !== 'win32' && process.getuid?.() === 0) {
@@ -335,7 +476,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       assert.equal(state.marker, true, 'маркер владения записан ДО открытия БД');
     } finally {
       fs.chmodSync(dbFile, 0o666);
-      fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      removeTempDir(dataDir);
     }
   });
 
@@ -355,7 +496,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       assert.equal(fs.readFileSync(markerFile(dataDir), 'utf8'), foreignMarker);
       assert.equal(fs.existsSync(path.join(dataDir, MCP_DIRNAME, MCP_KEY_FILENAME)), false);
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -373,7 +514,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       assert.equal(fs.readFileSync(markerFile(dataDir), 'utf8'), foreignMarker);
       assert.equal(fs.existsSync(path.join(dataDir, SYSTEM_DB_FILENAME)), false);
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -395,7 +536,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
         /owned by another server/,
       );
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -409,7 +550,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       assert.equal(result.source, 'created');
       assert.equal(readOwnership(dataDir).state, 'own');
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -422,7 +563,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       assert.throws(() => bootstrapDataDir({ dataDir, env: {} }), /ownership marker is invalid/);
       assert.equal(fs.readFileSync(markerFile(dataDir), 'utf8'), JSON.stringify({ kind: 'other' }));
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -439,7 +580,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       assert.equal(fs.existsSync(markerFile(dataDir)), false);
       assert.equal(fs.existsSync(path.join(dataDir, SYSTEM_DB_FILENAME)), false);
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -453,7 +594,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       assert.equal(result.source, 'created');
       assert.equal(readOwnership(dataDir).state, 'own');
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -473,7 +614,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       );
       assert.equal(fs.readFileSync(markerFile(dataDir), 'utf8'), original);
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -502,7 +643,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       assert.deepEqual(checksums(), before, 'файлы установщика и конфиг службы не должны меняться');
       assert.equal(fs.existsSync(path.join(dataDir, MCP_DIRNAME)), false);
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -520,7 +661,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       // Только после снятия запрета можно убедиться, что каталог остался пустым:
       // deny-write закрывает и чтение списка на Windows.
       assert.deepEqual(fs.readdirSync(dataDir), [], 'в каталоге не должно появиться файлов');
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -532,7 +673,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       const dataDir = path.join(blocker, 'data');
       assert.throws(() => bootstrapDataDir({ dataDir, env: {} }), /not available/);
     } finally {
-      fs.rmSync(root, { recursive: true, force: true });
+      removeTempDir(root);
     }
   });
 
@@ -568,7 +709,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       assert.equal(readOwnership(dataDir).state, 'own');
     } finally {
       SystemDb.checkFirstUser = original;
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -602,7 +743,7 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       assert.equal(authWorks(dataDir, loser.apiKey), true);
     } finally {
       SystemDb.checkFirstUser = original;
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 
@@ -614,18 +755,21 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
         `const r = m.bootstrapDataDir({ dataDir: ${JSON.stringify(dataDir)}, env: {} });` +
         `process.stdout.write(r.apiKey);` +
         `}).catch((e) => { console.error(e && e.message ? e.message : String(e)); process.exit(1); });`;
-      const runChild = () =>
-        new Promise<{ code: number | null; out: string; err: string }>((resolve) => {
-          const child = spawn(process.execPath, ['--import', 'tsx', '--eval', script], {
-            cwd: SERVER_ROOT,
-            env: { ...process.env, ETN_DATA_DIR: '', ETN_API_KEY: '' },
-          });
-          let out = '';
-          let err = '';
-          child.stdout.on('data', (chunk: Buffer) => (out += chunk.toString()));
-          child.stderr.on('data', (chunk: Buffer) => (err += chunk.toString()));
-          child.on('exit', (code) => resolve({ code, out, err }));
+      const runChild = (): Promise<{ code: number | null; out: string; err: string }> => {
+        const child = spawn(process.execPath, ['--import', 'tsx', '--eval', script], {
+          cwd: SERVER_ROOT,
+          env: { ...process.env, ETN_DATA_DIR: '', ETN_API_KEY: '' },
         });
+        let out = '';
+        let err = '';
+        child.stdout.on('data', (chunk: Buffer) => (out += chunk.toString()));
+        child.stderr.on('data', (chunk: Buffer) => (err += chunk.toString()));
+        return waitProcessClose(child, {
+          label: 'bootstrap parallel child',
+          timeoutMs: 30_000,
+          stderr: () => err,
+        }).then(({ code }) => ({ code, out, err }));
+      };
 
       const [a, b] = await Promise.all([runChild(), runChild()]);
       assert.equal(a.code, 0, a.err);
@@ -654,23 +798,24 @@ describe('bootstrapDataDir (пакет etn-mcp)', { skip: !nativeAvailable() }, 
       })) {
         if (value !== undefined) env[name] = value;
       }
-      await client.connect(
-        new StdioClientTransport({
-          command: process.execPath,
-          args: ['--import', 'tsx', path.join(SERVER_ROOT, 'src', 'bin', 'etn-mcp.ts')],
-          cwd: SERVER_ROOT,
-          env,
-          stderr: 'pipe',
-        }),
-      );
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: ['--import', 'tsx', path.join(SERVER_ROOT, 'src', 'bin', 'etn-mcp.ts')],
+        cwd: SERVER_ROOT,
+        env,
+        stderr: 'pipe',
+      });
+      const transportClosed = watchTransportClose(transport);
+      await client.connect(transport);
       try {
         const tools = await client.listTools();
         assert.ok(tools.tools.length > 0, 'после гонки сервер обязан отдать tools/list');
       } finally {
         await client.close();
+        await transportClosed;
       }
     } finally {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      removeTempDir(dataDir);
     }
   });
 });

@@ -203,7 +203,7 @@ describe('lock-guard: восстановление захватов после �
     // Строка кэша — фантом прошлой сессии с другим id, сервер пуст.
     lockCache.__setForTests([row({ id: 'lock-phantom', entity_id: 'th-p', user_id: 'me' })]);
     const handle = {
-      entityType: 'thought',
+      entityType: 'thought' as const,
       entityId: 'th-p',
       lockId: 'lock-dead',
       ownerUserId: 'me',
@@ -225,7 +225,7 @@ describe('lock-guard: восстановление захватов после �
     openNetwork();
     lockCache.__setForTests([row({ id: 'lock-phantom', entity_id: 'th-l', user_id: 'me' })]);
     const handle = {
-      entityType: 'thought',
+      entityType: 'thought' as const,
       entityId: 'th-l',
       lockId: 'lock-dead',
       ownerUserId: 'me',

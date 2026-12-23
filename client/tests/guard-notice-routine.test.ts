@@ -14,7 +14,9 @@
  * Мутации, которые краснят: вернуть `'error'` любому из семи рутинных
  * вызовов; убрать `'error'` у отказа `ATTACHMENT_OWNER_IS_ICON` в карточке
  * публикации; вернуть `'warning'` отклонению несовместимого drop фильтра;
- * убрать `'error'` у сбоя дублирования записи в хронике.
+ * убрать `'error'` у сбоя дублирования записи в хронике; снять тост
+ * предупреждения о неперенесённых свойствах при вставке
+ * (`canvas/clipboard.ts`, ошибка 24d1293a).
  */
 
 import assert from 'node:assert/strict';
@@ -22,6 +24,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -105,4 +108,46 @@ describe('сторож: рутина — в статусбар, сбой и от
       'рутинная валидация не должна идти предупреждающим тостом',
     );
   });
+
+  it('неперенесённые свойства при вставке — warning-тост', () => {
+    const source = read('canvas/clipboard.ts');
+    // Пробелы/переносы строк внутри связки не меняют семантику: шаблон
+    // сверяет существо связки (сбор ключей → непустой список → notice с
+    // уровнем 'warning'), а не форматирование.
+    assert.match(
+      source,
+      /const\s+notCopied\s*=\s*copyWarningPropertyKeys\(\s*result\.warnings\s*\)\s*;[\s\S]*?if\s*\(\s*notCopied\.length\s*>\s*0\s*\)\s*\{[^}]*?notice\(\s*t\(\s*'clipboard\.propertiesNotCopied'\s*,\s*\[\s*notCopied\.join\(\s*', '\s*\)\s*\]\s*\)\s*,\s*'warning'\s*,?\s*\)/,
+      'потеря значений свойств не должна быть молчаливой — тост с перечнем свойств',
+    );
+  });
+
+  it('неперенесённые части мысли/связи при вставке — warning-тост (e1b5daa0)', () => {
+    const source = read('canvas/clipboard.ts');
+    assert.match(
+      source,
+      /const\s+notCopiedParts\s*=\s*copyWarningPartKeys\(\s*result\.warnings\s*\)\s*;[\s\S]*?if\s*\(\s*notCopiedParts\.length\s*>\s*0\s*\)\s*\{[^}]*?notice\([\s\S]*?'clipboard\.partsNotCopied'[\s\S]*?'warning'\s*,?\s*\)/,
+      'потеря комментария/вложения/связи не должна быть молчаливой — warning-тост',
+    );
+  });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '9d069ad058349ecf';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'копирование в буфер в карточке публикации — без вида (два места)', hash: 'dcd7150277c27231' },
+  { name: 'отказ сервера 409 по обложке публикации — error-тост', hash: '6f97bdab092b7136' },
+  { name: 'дублирование записи в хронике — error-тост (серверная операция)', hash: '5b3a2be4ec2306e2' },
+  { name: 'копирование блока в буфер трансклюзии — без вида', hash: '27e928331ae4d9d3' },
+  { name: 'подсказки etnimg-ссылки — в статусбар, сбой открытия — error-тостом', hash: 'e70db6469a78c0e8' },
+  { name: 'отклонение несовместимого drop фильтра — в статусбар (два места)', hash: '4d3724904ca867e7' },
+  { name: 'неперенесённые свойства при вставке — warning-тост', hash: '6e30b5142cd5ac26' },
+  { name: 'неперенесённые части мысли/связи при вставке — warning-тост (e1b5daa0)', hash: 'bea589548076795f' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-notice-routine.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

@@ -36,6 +36,17 @@ export interface StdioMcpOptions {
    * (сценарий `d5993dac`).
    */
   publicBaseUrl?: string;
+  /**
+   * Разрешение внешних путей `etnx_file` (`ETN_ALLOW_EXTERNAL_IMPORT_PATHS`,
+   * ошибка f4895fc1, 0.17.3): то же значение `config.allowExternalImportPaths`.
+   */
+  allowExternalImportPaths?: boolean;
+  /**
+   * Разрешение внешних путей `destination.etnx_file`
+   * (`ETN_ALLOW_EXTERNAL_EXPORT_PATHS`, ошибка 7fe66e8e, 0.17.3): то же
+   * значение `config.allowExternalExportPaths`.
+   */
+  allowExternalExportPaths?: boolean;
   /** Optional logger (defaults to a pino instance writing to **stderr**). */
   logger?: Logger;
 }
@@ -78,6 +89,8 @@ export async function runStdioMcp(opts: StdioMcpOptions): Promise<void> {
       logger: log,
       networkService: new NetworkServiceImpl(systemDb, opts.dataDir, log),
       ...(opts.publicBaseUrl === undefined ? {} : { publicBaseUrl: opts.publicBaseUrl }),
+      allowExternalImportPaths: opts.allowExternalImportPaths === true,
+      allowExternalExportPaths: opts.allowExternalExportPaths === true,
     };
     const mcp = createMcpServer(deps);
     const transport = new StdioServerTransport();

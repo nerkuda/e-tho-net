@@ -38,6 +38,7 @@ import {
   createThoughtViaWrite,
   toolJson,
 } from './mcp-helpers.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const USER = 'guard-chrono-content-user';
 
@@ -339,3 +340,21 @@ describe(
     });
   },
 );
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '7d6f1f20c00c611b';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'домен: пустая запись при единственной привязке HOME создаётся; без целей — отказ', hash: '28acb341ef813dd2' },
+  { name: 'домен: постоянный комментарий без текста создаётся и опустошается', hash: '02d03c16c186e895' },
+  { name: 'домен: опустошение существующей хроно-записи разрешено', hash: '1c141707def9b0f2' },
+  { name: 'REST: пустая хроно-запись с HOME — 201; опустошение PATCH — 200; постоянная без тела — 201; хроно без целей — 422', hash: '0c22a2b0f320bec9' },
+  { name: 'MCP: chronicle с пустыми title/body создаётся; update опустошает запись', hash: '652618523aee37df' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-chrono-content.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

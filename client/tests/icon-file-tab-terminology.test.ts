@@ -89,9 +89,8 @@ describe('вкладка «Вложения» диалога иконки (e748e
       upload!.className.includes('ui-btn'),
       'кнопка собрана фасадом lib/ui/button, а не самодельным контролом',
     );
-    assert.equal(
-      buttons.find((b) => b.textContent === 'Обзор…'),
-      undefined,
+    assert.ok(
+      buttons.find((b) => b.textContent === 'Обзор…') === undefined,
       'старой подписи «Обзор…» нет',
     );
   });

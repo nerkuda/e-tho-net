@@ -24,6 +24,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it } from 'node:test';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER = resolve(import.meta.dirname, '..', 'src', 'renderer');
 
@@ -274,3 +275,28 @@ describe('сторож: сворачиваемая запись «Дневник
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'b6605e3aea3d8e0a';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'переключение записи меняет карточку на месте, без пересборки ленты', hash: '23d5c5a8bebdc2df' },
+  { name: 'свёрнутость переприменяется при keyed-обновлении карточки', hash: '2847960b5fcff6d7' },
+  { name: 'поле «комментарий» доступно только у развёрнутой записи', hash: 'fd30a26557e6a5d4' },
+  { name: 'CSS: свёрнутая запись прячет тело, тело не участвует в display', hash: '6a0520504de29168' },
+  { name: 'календарь: маркеры дня вместо числа-счётчика и точек-порогов', hash: '591560bd87a33a72' },
+  { name: 'одиночный клик заголовка отложен — двойной клик не сворачивает тело', hash: '2e0c5e3864e4b873' },
+  { name: 'токен выходного дня определён в светлой и тёмной темах', hash: '1bed966401f4e264' },
+  { name: 'свёрнутость восстанавливается без опоры на DOM-предка карточки', hash: '0cd0a142583f2ae4' },
+  { name: '«Свернуть все» собирает ключи и с фактических карточек DOM', hash: 'd8e3166aa919bc76' },
+  { name: 'будний заголовок дня использует реальный серый токен', hash: '9498e36478baaa00' },
+  { name: 'у заголовка записи есть индикатор сворачивания (стрелка, как у группы дня)', hash: 'a97dd857730e6853' },
+  { name: 'надпись заголовка ставится с явной иконкой, а не угадывается по firstChild', hash: '90f4257dd2ada0a3' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-chronicle-record-collapse.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

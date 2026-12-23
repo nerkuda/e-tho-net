@@ -28,6 +28,7 @@
 import { BASE_LAYER_ID, EtnError } from '@etn/shared';
 
 import type { NetworkDb } from '../db/network-db.js';
+import { enforceLocks } from './lock-service.js';
 import { getHomeThoughtId } from './network-structure-service.js';
 
 /** Итог назначения HOME: прежняя мысль-вход и новая. */
@@ -113,14 +114,22 @@ function hasOtherHomes(ndb: NetworkDb, keepThoughtId: string): boolean {
  *
  * Проверки: мысль существует в основе этой сети (`NOT_FOUND`), активна и не
  * помечена на удаление (`VALIDATION_ERROR`, `details.reason` — `inactive` /
- * `trashed`). Повторное назначение той же мысли — no-op (`unchanged: true`,
- * ни одной записи), но инвариант «ровно одна HOME» проверяется и здесь:
- * лишний корень (аномалия) вычищается даже при повторе.
+ * `trashed`). Захват мыслей, чьи признаки HOME изменятся (прежняя, новая и
+ * лишние корни аномалии), проверяется до записи (требование f8d55c19):
+ * изменение признаков HOME — изменение мысли, чужой захват — `LOCKED` с
+ * держателем и ничего не изменено; свой захват не блокирует. Повторное
+ * назначение той же мысли — no-op (`unchanged: true`, ни одной записи), но
+ * инвариант «ровно одна HOME» проверяется и здесь: лишний корень (аномалия)
+ * вычищается даже при повторе.
  *
  * Вызывающий передаёт соединение в контексте ОСНОВЫ: транзакция должна видеть
  * строку основы, а не тень слоя.
  */
-export function assignHomeThought(ndb: NetworkDb, thoughtId: string): AssignHomeThoughtResult {
+export function assignHomeThought(
+  ndb: NetworkDb,
+  thoughtId: string,
+  actorUserId: string | null = null,
+): AssignHomeThoughtResult {
   if (typeof thoughtId !== 'string' || thoughtId.trim() === '') {
     throw new EtnError(
       'VALIDATION_ERROR',
@@ -153,6 +162,19 @@ export function assignHomeThought(ndb: NetworkDb, thoughtId: string): AssignHome
 
   return ndb.transaction((): AssignHomeThoughtResult => {
     const previous = getHomeThoughtId(ndb);
+    // Захват мыслей, чьи признаки HOME изменятся (прежняя, новая и лишние
+    // корни аномалии), — до любой записи (f8d55c19): смена HOME — изменение
+    // мысли, чужой захват — LOCKED с держателем.
+    const touched = new Set<string>([thoughtId]);
+    if (previous !== null) touched.add(previous);
+    const roots = ndb
+      .prepare(
+        `SELECT DISTINCT id FROM thoughts -- layers:physical-read — признаки HOME пишутся физически во всех слоях
+          WHERE is_root = 1`,
+      )
+      .all() as { id: string }[];
+    for (const row of roots) touched.add(row.id);
+    enforceLocks(ndb, 'thought', [...touched], actorUserId);
     const unchanged = previous === thoughtId && target.is_root === 1 && target.is_protected === 1;
     if (unchanged) {
       // Повтор сам по себе — no-op (ни записи, ни события), но заявленный

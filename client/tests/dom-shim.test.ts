@@ -87,7 +87,7 @@ describe('DOM-шим: textContent и дети — как в браузере (cc
     host.removeChild(child);
     assert.equal(host.textContent, 'a');
     assert.equal(host.childElementCount, 0);
-    assert.equal(child.parent, null, 'узел отвязан от родителя');
+    assert.ok(child.parent === null, 'узел отвязан от родителя');
   });
 
   it('flatText() — ровно текст браузера, включая пробелы и переносы', () => {
@@ -255,7 +255,7 @@ describe('DOM-шим: методы вставки/удаления и возвр
   it('appendChild возвращает узел, строковый аргумент — TypeError', () => {
     const host = new ShimElement('div');
     const child = make('span', 'B');
-    assert.equal(host.appendChild(child), child);
+    assert.ok(host.appendChild(child) === child);
     assert.equal(host.textContent, 'B');
     assert.throws(
       () => host.appendChild('x' as unknown as ShimElement),
@@ -269,12 +269,12 @@ describe('DOM-шим: методы вставки/удаления и возвр
     const c = make('span', 'C');
     const host = hostWith(a, c);
     const b = make('span', 'B');
-    assert.equal(host.insertBefore(b, c), b);
+    assert.ok(host.insertBefore(b, c) === b);
     const tail = make('span', 'D');
-    assert.equal(host.insertBefore(tail, null), tail, 'before=null — вставка в конец');
+    assert.ok(host.insertBefore(tail, null) === tail, 'before=null — вставка в конец');
     const self = make('span', 'S');
     host.append(self);
-    assert.equal(host.insertBefore(self, self), self, 'вставка перед собой — no-op');
+    assert.ok(host.insertBefore(self, self) === self, 'вставка перед собой — no-op');
     assert.deepEqual(nodeKinds(host), ['span', 'span', 'span', 'span', 'span']);
     assert.equal(host.textContent, 'ABCDS');
   });
@@ -284,7 +284,7 @@ describe('DOM-шим: методы вставки/удаления и возвр
     const b = make('span', 'B');
     const c = make('span', 'C');
     const host = hostWith(a, b, c);
-    assert.equal(host.insertBefore(c, a), c);
+    assert.ok(host.insertBefore(c, a) === c);
     assert.deepEqual(nodeKinds(host), ['span', 'span', 'span']);
     assert.equal(host.textContent, 'CAB');
   });
@@ -296,16 +296,16 @@ describe('DOM-шим: методы вставки/удаления и возвр
     const node = make('span', 'N');
     assert.throws(() => host.insertBefore(node, stranger), { name: 'NotFoundError' });
     assert.deepEqual(nodeKinds(host), ['span'], 'дерево хоста не изменилось');
-    assert.equal(node.parent, null, 'узел не подключён');
+    assert.ok(node.parent === null, 'узел не подключён');
   });
 
   it('removeChild возвращает узел; чужой узел — NotFoundError; строка — TypeError', () => {
     const a = make('span', 'A');
     const b = make('span', 'B');
     const host = hostWith(a, b);
-    assert.equal(host.removeChild(b), b);
+    assert.ok(host.removeChild(b) === b);
     assert.equal(host.textContent, 'A');
-    assert.equal(b.parent, null);
+    assert.ok(b.parent === null);
     assert.throws(() => host.removeChild(make('span', 'S')), { name: 'NotFoundError' });
     assert.throws(
       () => host.removeChild('x' as unknown as ShimElement),
@@ -319,8 +319,8 @@ describe('DOM-шим: методы вставки/удаления и возвр
     const b = make('span', 'B');
     const host = hostWith(a, b);
     const c = make('span', 'C');
-    assert.equal(host.replaceChild(c, b), b, 'возвращается ЗАМЕНЁННЫЙ узел');
-    assert.equal(b.parent, null);
+    assert.ok(host.replaceChild(c, b) === b, 'возвращается ЗАМЕНЁННЫЙ узел');
+    assert.ok(b.parent === null);
     assert.deepEqual(nodeKinds(host), ['span', 'span']);
     assert.equal(host.textContent, 'AC');
 
@@ -328,7 +328,7 @@ describe('DOM-шим: методы вставки/удаления и возвр
       name: 'NotFoundError',
     });
     const old = host.firstChild!;
-    assert.equal(host.replaceChild(old, old), old, 'замена узла им же — no-op');
+    assert.ok(host.replaceChild(old, old) === old, 'замена узла им же — no-op');
     assert.equal(host.textContent, 'AC');
   });
 
@@ -337,7 +337,7 @@ describe('DOM-шим: методы вставки/удаления и возвр
     const b = make('span', 'B');
     const c = make('span', 'C');
     const host = hostWith(a, b, c);
-    assert.equal(host.replaceChild(a, c), c);
+    assert.ok(host.replaceChild(a, c) === c);
     assert.deepEqual(nodeKinds(host), ['span', 'span']);
     assert.equal(host.textContent, 'BA', 'a занял место c, c снят');
   });
@@ -393,7 +393,7 @@ describe('DOM-шим: методы вставки/удаления и возвр
     assert.equal(b.remove(), undefined, 'повторное снятие — no-op');
     assert.deepEqual(nodeKinds(host), ['span']);
     assert.equal(host.textContent, 'A');
-    assert.equal(b.parent, null);
+    assert.ok(b.parent === null);
   });
 
   it('replaceChildren принимает строки и узлы, возврата нет, переносит подключённый узел', () => {
@@ -420,18 +420,18 @@ describe('DOM-шим: методы вставки/удаления и возвр
     assert.deepEqual(nodeKinds(shallowFalse), []);
     assert.deepEqual(nodeKinds(deep), ['#text:root', 'span']);
     assert.equal(deep.textContent, 'rootB');
-    assert.notEqual(deep, host);
+    assert.ok(deep !== host);
   });
 
   it('insertAdjacentElement: возврат узла, четыре позиции, null без родителя, SyntaxError на неизвестной позиции', () => {
     const host = hostWith(make('span', 'A'), make('span', 'B'));
     const anchor = host.children[1]!;
     const afterEnd = make('span', 'E');
-    assert.equal(anchor.insertAdjacentElement('afterend', afterEnd), afterEnd);
+    assert.ok(anchor.insertAdjacentElement('afterend', afterEnd) === afterEnd);
     const beforeBegin = make('span', 'P');
-    assert.equal(anchor.insertAdjacentElement('beforebegin', beforeBegin), beforeBegin);
+    assert.ok(anchor.insertAdjacentElement('beforebegin', beforeBegin) === beforeBegin);
     const beforeEnd = make('span', 'Q');
-    assert.equal(anchor.insertAdjacentElement('beforeend', beforeEnd), beforeEnd);
+    assert.ok(anchor.insertAdjacentElement('beforeend', beforeEnd) === beforeEnd);
     assert.deepEqual(nodeKinds(host), ['span', 'span', 'span', 'span']);
     assert.equal(host.textContent, 'APBQE');
     assert.deepEqual(nodeKinds(anchor), ['#text:B', 'span']);
@@ -442,7 +442,7 @@ describe('DOM-шим: методы вставки/удаления и возвр
       TypeError,
       'insertAdjacentElement принимает только Element, строки в браузере — TypeError',
     );
-    assert.equal(make('span', 'D').insertAdjacentElement('afterend', make('span', 'R')), null);
+    assert.ok(make('span', 'D').insertAdjacentElement('afterend', make('span', 'R')) === null);
     assert.throws(() => host.insertAdjacentElement('nonsense', make('span', 'Z')), {
       name: 'SyntaxError',
     });
@@ -473,7 +473,7 @@ describe('DOM-шим: children/childNodes — живые коллекции (cca
     assert.equal(host.childNodes.length, 2);
     host.replaceChildren();
     assert.equal(live.length, 0, 'ссылка видит очистку');
-    assert.equal(live[0], undefined);
+    assert.ok(live[0] === undefined);
   });
 
   it('childNodes, взятая до replaceChildren(), видит новый состав', () => {
@@ -505,9 +505,9 @@ describe('DOM-шим: children/childNodes — живые коллекции (cca
     const nodes = host.childNodes;
 
     assert.equal(children.item(0)!.textContent, 'A');
-    assert.equal(children.item(-1), null);
+    assert.ok(children.item(-1) === null);
     assert.equal(children[1]!.textContent, 'B');
-    assert.equal(children[2], undefined);
+    assert.ok(children[2] === undefined);
     assert.deepEqual(
       Array.from(children).map((child) => child.textContent),
       ['A', 'B'],
@@ -528,16 +528,16 @@ describe('DOM-шим: children/childNodes — живые коллекции (cca
     host.replaceChildren();
     assert.equal(children.length, 0);
     assert.equal(nodes.length, 0);
-    assert.equal(host.firstChild, null);
-    assert.equal(host.firstElementChild, null);
+    assert.ok(host.firstChild === null);
+    assert.ok(host.firstElementChild === null);
   });
 
   it('ссылка на коллекцию стабильна, мутаторов массива нет — как у HTMLCollection/NodeList', () => {
     const host = new ShimElement('div');
     const children = host.children;
     const nodes = host.childNodes;
-    assert.equal(children, host.children, 'children — та же живая коллекция');
-    assert.equal(nodes, host.childNodes, 'childNodes — та же живая коллекция');
+    assert.ok(children === host.children, 'children — та же живая коллекция');
+    assert.ok(nodes === host.childNodes, 'childNodes — та же живая коллекция');
 
     // Мутаторы браузерных коллекций не имеют; шим их тоже не даёт, иначе тест
     // мог бы «починить» состав в обход методов узла (прецедент children.pop()).
@@ -694,7 +694,7 @@ describe('DOM-шим: живые итераторы и регистр insertAdja
     const host = new ShimElement('div', undefined, 'A');
     const iterator = host.childNodes[Symbol.iterator]();
     host.replaceChildren();
-    assert.deepEqual(Array.from(iterator), [], 'снимок вернул бы старый состав');
+    assert.ok(Array.from(iterator).length === 0, 'снимок вернул бы старый состав');
   });
 
   it('insertAdjacentElement принимает camelCase и произвольный регистр', () => {

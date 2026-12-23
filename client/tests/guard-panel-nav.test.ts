@@ -26,7 +26,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { listSourceFiles, stripSourceComments } from './guard-helpers.js';
+import { listSourceFiles, stripSourceComments, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 const PANEL_NAV_REL = 'lib/ui/panel-nav.ts';
@@ -660,3 +660,36 @@ describe('guard-panel-nav: F6 и прыжки — единственная то�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '16436e0aab342e75';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'класс рамки ставит только panel-nav.ts, правило — одно в panel-nav.css', hash: '0903d0fb2e828a20' },
+  { name: 'рамка — inset-кольцо экранного токена без литеральных цветов', hash: '3c82385b7c0cf19d' },
+  { name: 'детекторы краснеют на чужом правиле и на потере класса', hash: '3c227736b438c68e' },
+  { name: 'детектор вида краснеет на литеральном цвете и внешнем кольце', hash: '62a3926085c8e9c1' },
+  { name: 'все клавиши — записи реестра и привязки binding(...) контекста panel-level', hash: '5ee20a1c271fc405' },
+  { name: 'все объявленные действия панельного уровня доступны по предикату режима', hash: 'bcc2bdfc54d66911' },
+  { name: 'детектор клавиатурной модели краснеет на собственном keydown и литеральном chord', hash: '2be4caab26da276e' },
+  { name: 'role="region" ставит только declarePanel в panel-nav.ts', hash: 'f86f5a8c122962e8' },
+  { name: 'каждый declarePanel передаёт labelKey, подпись ставится фасадом', hash: 'e8a62f1b534122b6' },
+  { name: 'заголовок группы — кнопка disclosure, не регион', hash: 'f5546977d8f8e2f0' },
+  { name: 'детекторы региона краснеют на декоративном регионе и на панели без подписи', hash: '1ad96f68607b6bcb' },
+  { name: 'production-объявления не задают parentId', hash: '2a971710cf0dba9d' },
+  { name: 'секции редактора и группы задач панелями не объявляются', hash: '1b4b402788293a12' },
+  { name: 'детекторы краснеют на вложенной панели и панели-группе', hash: '8525a7da3bdd22d7' },
+  { name: 'литерал F6 живёт только в записях реестра и словарях', hash: 'fd21e576a77ebe26' },
+  { name: 'действия panel.* объявлены и привязаны только в реестре', hash: 'f4dc88165527277b' },
+  { name: 'каждый прыжок panel.jump.* — запись реестра с привязкой', hash: '89b99830539b8bca' },
+  { name: 'panel.jump.* вне реестра не упоминается', hash: 'f0d3c592056241ad' },
+  { name: 'редактор сочетаний перечисляет ровно те прыжки, что есть в реестре', hash: '02f892e0988b602a' },
+  { name: 'детекторы F6 и прыжков краснеют на экранном обработчике и забытой привязке', hash: 'd6ac4a7e4c370693' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-panel-nav.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

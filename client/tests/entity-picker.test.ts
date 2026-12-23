@@ -698,7 +698,7 @@ describe('entity-picker: поле одиночного выбора — запо
     const { input, caret } = parts(combo);
     assert.equal(input.classList.contains('hidden'), false, 'пусто — строка ввода доступна');
     assert.equal(caret.classList.contains('hidden'), false, 'пусто — каретка доступна');
-    assert.equal(valueCloud(combo), undefined, 'пусто — облачка значения нет');
+    assert.ok(valueCloud(combo) === undefined, 'пусто — облачка значения нет');
   });
 
   it('заполненное значение: облачко прямо в поле, ввод и каретка недоступны', () => {
@@ -738,7 +738,7 @@ describe('entity-picker: поле одиночного выбора — запо
     assert.ok(remove !== undefined, 'у облачка значения есть крестик очистки');
     remove!.emit('click', { stopPropagation: () => undefined });
     assert.deepEqual(changes, [null], 'крестик очистил значение');
-    assert.equal(valueCloud(combo), undefined, 'облачко убрано');
+    assert.ok(valueCloud(combo) === undefined, 'облачко убрано');
     assert.equal(input.classList.contains('hidden'), false, 'поле снова принимает ввод');
     assert.equal(caret.classList.contains('hidden'), false, 'каретка вернулась');
     assert.equal(combo.value(), null);
@@ -785,9 +785,8 @@ describe('entity-picker: поле одиночного выбора — запо
     const { pick, input } = parts(combo);
     assert.equal(pick.disabled, true, 'кнопка «…» выключена');
     assert.equal(input.disabled, true, 'строка ввода выключена');
-    assert.equal(
-      findByClass(combo.root as unknown as ShimElement, 'st-f-clear-inline'),
-      undefined,
+    assert.ok(
+      findByClass(combo.root as unknown as ShimElement, 'st-f-clear-inline') === undefined,
       'у выключенного поля крестика очистки нет',
     );
   });
@@ -972,7 +971,7 @@ describe('entity-picker: выбор из списка не роняет клав
     assert.equal((checkA as unknown as { type: string }).type, 'checkbox');
     assert.equal((checkA as unknown as { checked: boolean }).checked, true, 'выбранное отмечено');
     assert.equal((checkB as unknown as { checked: boolean }).checked, false, 'невыбранное — нет');
-    assert.equal(findByClass(root, 'type-combo-check'), undefined, 'в поле чекбоксов нет');
+    assert.ok(findByClass(root, 'type-combo-check') === undefined, 'в поле чекбоксов нет');
 
     // Повторный выбор отмеченной строки снимает значение; список не закрывается.
     setActive(input!);
@@ -1682,7 +1681,7 @@ describe('entity-picker: контекстное меню чипа-мысли п�
     chip!.emit('contextmenu', event);
     assert.equal(calls.length, 1, 'правый клик открывает меню мысли без фокуса');
     assert.equal(calls[0]!.value, 'uuid-1', 'обработчик получает значение чипа');
-    assert.equal(calls[0]!.anchor, chip, 'якорь меню — сам чип');
+    assert.ok(calls[0]!.anchor === chip, 'якорь меню — сам чип');
     assert.equal(calls[0]!.event, event, 'событие передаётся вызывающему');
   });
 
@@ -1881,9 +1880,8 @@ describe('entity-picker: контекстное меню чипа-мысли п�
       assert.ok(chip !== undefined, 'значение выключенного поля показано чипом');
       chip!.emit('contextmenu', { preventDefault: () => undefined });
       assert.deepEqual(calls, ['uuid-1'], 'меню — навигация, а не правка: работает и у выключенного поля');
-      assert.equal(
-        findByClass(combo.root as unknown as ShimElement, 'st-f-clear-inline'),
-        undefined,
+      assert.ok(
+        findByClass(combo.root as unknown as ShimElement, 'st-f-clear-inline') === undefined,
         'очистка значения у выключенного поля не рисуется',
       );
     } finally {

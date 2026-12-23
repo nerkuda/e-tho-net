@@ -242,14 +242,23 @@ export interface CreateCommentOptions {
  *
  * Проверяются все цели комментария (`comment_targets`, L20): блокировка любой
  * из них запрещает запись. Ребро-владелец (инлайн-комментарий связи) тоже
- * проверяется — тип сущности берётся из цели. `actorUserId = null` пропускает
- * проверку (системные операции), как и в {@link enforceLock}.
+ * проверяется — тип сущности берётся из цели. Если передан `commentId`,
+ * проверяется и захват самого комментария (`entity_type = 'comment'`):
+ * требование f8d55c19 называет постоянный/хроно-комментарий объектом захвата
+ * (остаток 4ba7e788, п.6) — захват комментария другим участником обязан
+ * возвращать `LOCKED` до сверки версии, как и захват его владельца.
+ * `actorUserId = null` пропускает проверку (системные операции), как и в
+ * {@link enforceLock}.
  */
-function enforceCommentLocks(
+export function enforceCommentLocks(
   ndb: NetworkDb,
   targets: readonly CommentTarget[],
   actorUserId: string | null,
+  commentId?: string,
 ): void {
+  if (commentId !== undefined) {
+    enforceLock(ndb, 'comment', commentId, actorUserId);
+  }
   for (const t of targets) {
     enforceLock(ndb, t.owner_type, t.owner_id, actorUserId);
   }
@@ -783,12 +792,6 @@ export function createCommentWithTargets(
       field: 'targets',
     });
   }
-  if (targets.length > COMMENT_TARGETS_MAX) {
-    throw new EtnError('VALIDATION_ERROR', `at most ${COMMENT_TARGETS_MAX} targets are allowed`, {
-      field: 'targets',
-      max: COMMENT_TARGETS_MAX,
-    });
-  }
   // Хроника — только у мыслей (ADR 45f3d9a4): любая цель-связь в
   // хронологической записи даёт ребру запись в его комментариях.
   assertChronologyHasNoLinkOwners(kind, targets);
@@ -813,6 +816,14 @@ export function createCommentWithTargets(
   return ndb.transaction(() => {
     for (const t of targets) {
       ensureOwnerExists(ndb, t.owner_type, t.owner_id);
+    }
+    // Лимит целей — ПОСЛЕ существования (ошибка 1035abe7, единый порядок
+    // 51a1f579): несуществующая цель важнее превышения лимита — NOT_FOUND.
+    if (targets.length > COMMENT_TARGETS_MAX) {
+      throw new EtnError('VALIDATION_ERROR', `at most ${COMMENT_TARGETS_MAX} targets are allowed`, {
+        field: 'targets',
+        max: COMMENT_TARGETS_MAX,
+      });
     }
     // Захват владельца запрещает запись комментария (ошибка 68be6829).
     enforceCommentLocks(ndb, targets, actorUserId);
@@ -988,7 +999,12 @@ export function upsertPermanentComment(
   // Путь создания (`createComment`) и путь правки (`updateComment`) сверяют
   // захват повторно внутри своих транзакций — здесь проверка нужна ровно ради
   // порядка относительно версии.
-  enforceCommentLocks(ndb, [{ owner_type: ownerType, owner_id: ownerId }], actorUserId);
+  enforceCommentLocks(
+    ndb,
+    [{ owner_type: ownerType, owner_id: ownerId }],
+    actorUserId,
+    existing?.id,
+  );
   if (options.expectedVersion !== undefined) {
     const current = existing === null ? null : existing.version;
     if (current !== options.expectedVersion) {
@@ -1053,6 +1069,57 @@ export interface UpdateCommentOptions {
 }
 
 /**
+ * Вход правки комментария с заменой набора целей (0.17.3, ошибка 8e34b02f).
+ * `targets` — полный новый набор владельцев-мыслей (id мыслей): первый элемент
+ * становится первичным, дубли схлопываются, `[]` возвращает запись в HOME.
+ * Расширение живёт в домене, а не в общем `CommentUpdateInput`: REST
+ * `PATCH /comments/:id` цели не принимает, поле есть только у MCP-контракта
+ * `etn.comments.update`.
+ */
+export interface CommentUpdateInputWithTargets extends CommentUpdateInput {
+  targets?: string[];
+}
+
+/**
+ * Нормализовать новый набор целей хронологической записи (ошибка 8e34b02f):
+ * только мысли, дубли схлопываются с сохранением первого вхождения, пустой
+ * набор — возврат в HOME. Лимит {@link COMMENT_TARGETS_MAX} проверяется
+ * вызывающим ПОСЛЕ существования целей (51a1f579, единый порядок с
+ * `addCommentTarget`/REST-маршрутом целей).
+ */
+function normaliseTargetReplace(
+  ndb: NetworkDb,
+  kind: CommentKind,
+  raw: readonly string[],
+): CommentTarget[] {
+  if (kind !== 'chronological') {
+    throw new EtnError('VALIDATION_ERROR', 'a permanent comment has exactly one owner', {
+      field: 'targets',
+    });
+  }
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const id of raw) {
+    if (typeof id !== 'string' || id === '') {
+      throw new EtnError('VALIDATION_ERROR', 'targets must be non-empty thought ids', {
+        field: 'targets',
+      });
+    }
+    if (seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+  }
+  if (ids.length === 0) {
+    const homeId = getHomeThoughtId(ndb);
+    if (homeId === null) {
+      throw new EtnError('INTERNAL', 'network has no HOME thought', {});
+    }
+    return [{ owner_type: 'thought', owner_id: homeId }];
+  }
+  return ids.map((id) => ({ owner_type: 'thought' as const, owner_id: id }));
+}
+
+/**
  * Patch a comment (docs/03-server-api.md §10). Last-write-wins per field;
  * `body_html` is re-rendered whenever `body_md` changes. `version` is bumped
  * on every successful update.
@@ -1067,12 +1134,21 @@ export interface UpdateCommentOptions {
  * Прежняя защита «постоянный комментарий не пуст» (граница 154df95d) снята
  * ожиданием заказчика 2026-10-13: пустой комментарий допустим везде.
  *
+ * `changes.targets` (0.17.3, ошибка 8e34b02f) заменяет набор владельцев
+ * хронологической записи в той же транзакции и с тем же ростом версии +1, что
+ * и текстовые поля: дубли схлопываются, первый элемент — первичный, `[]` —
+ * возврат в HOME, цели — только существующие мысли (не больше
+ * {@link COMMENT_TARGETS_MAX}); прежние легаси-привязки к связям снимаются.
+ * Захваты проверяются на комментарий, все текущие и новые цели и HOME — до
+ * сверки версии. Постоянный комментарий `targets` отвергает
+ * (`VALIDATION_ERROR`, `field: targets`).
+ *
  * Throws `NOT_FOUND` (404) или `VERSION_CONFLICT` (409).
  */
 export function updateComment(
   ndb: NetworkDb,
   id: string,
-  changes: CommentUpdateInput,
+  changes: CommentUpdateInputWithTargets,
   expectedVersion: number | undefined,
   actorUserId: string,
   options: UpdateCommentOptions = {},
@@ -1081,7 +1157,32 @@ export function updateComment(
     const current = getCommentOrThrow(ndb, id);
     // Захват владельца запрещает правку его комментария (ошибка 68be6829;
     // требование 647fa34a/ADR fdb1a271 для записи блока трансклюзии в источник).
-    enforceCommentLocks(ndb, current.targets, actorUserId);
+    // Захват самого комментария (`entity_type = 'comment'`) — тоже (f8d55c19).
+    enforceCommentLocks(ndb, current.targets, actorUserId, id);
+    // Замена набора целей: форма (вид, дубли, HOME) → существование новых
+    // целей → лимит → захват новых целей и HOME → и только потом сверка версии
+    // (канон «валидация формы → захват → версия», addCommentTarget, 4ba7e788).
+    // Существование — раньше лимита (51a1f579): при полном наборе и
+    // несуществующем владельце REST-маршрут добавления цели отвечает
+    // NOT_FOUND; MCP `changes.targets` приведён к тому же коду (спека
+    // cb6718dd порядок проверок не задаёт — NOT_FOUND как отсутствующая сущность).
+    let targetReplace: CommentTarget[] | null = null;
+    if (changes.targets !== undefined) {
+      targetReplace = normaliseTargetReplace(ndb, current.kind, changes.targets);
+      for (const t of targetReplace) {
+        ensureOwnerExists(ndb, t.owner_type, t.owner_id);
+      }
+      if (targetReplace.length > COMMENT_TARGETS_MAX) {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          `at most ${COMMENT_TARGETS_MAX} targets are allowed`,
+          { field: 'targets', max: COMMENT_TARGETS_MAX },
+        );
+      }
+      for (const t of targetReplace) {
+        enforceLock(ndb, t.owner_type, t.owner_id, actorUserId);
+      }
+    }
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'comment version mismatch', {
         entity: 'comment',
@@ -1143,6 +1244,39 @@ export function updateComment(
       args.push(changes.use_time ? 1 : 0);
     }
 
+    // Замена набора целей (0.17.3, ошибка 8e34b02f): снятие отсутствующих
+    // целей — слой-осознанно (tombstone в слое), добавление — в слой соединения
+    // с оживлением надгробия своей строки слоя; первичный владелец — первый
+    // элемент нового набора (переезжает вместе с `comments.owner_*`).
+    if (targetReplace !== null) {
+      const oldRows = ndb
+        .prepare('SELECT id, owner_type, owner_id FROM comment_targets_v WHERE comment_id = ?')
+        .all(id) as Array<{ id: string; owner_type: string; owner_id: string }>;
+      const oldKeys = new Set(oldRows.map((row) => `${row.owner_type}|${row.owner_id}`));
+      const nextKeys = new Set(targetReplace.map((t) => `${t.owner_type}|${t.owner_id}`));
+      for (const row of oldRows) {
+        if (!nextKeys.has(`${row.owner_type}|${row.owner_id}`)) {
+          deleteRowLayered(ndb, 'comment_targets', row.id);
+        }
+      }
+      for (const t of targetReplace) {
+        if (oldKeys.has(`${t.owner_type}|${t.owner_id}`)) continue;
+        ndb
+          .prepare(
+            `INSERT INTO comment_targets (comment_id, owner_type, owner_id, layer_id)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT (comment_id, owner_type, owner_id, layer_id) DO UPDATE SET deleted = 0`,
+          )
+          .run(id, t.owner_type, t.owner_id, ndb.layerId);
+      }
+      const primary = targetReplace[0];
+      if (primary === undefined) {
+        throw new EtnError('INTERNAL', 'comment has no replacement targets', {});
+      }
+      sets.push('owner_type = ?', 'owner_id = ?');
+      args.push(primary.owner_type, primary.owner_id);
+    }
+
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
     sets.push('version = ?', 'updated_at = ?', 'updated_by = ?', 'updated_at_ms = ?');
@@ -1155,7 +1289,17 @@ export function updateComment(
       .prepare(`UPDATE comments SET ${sets.join(', ')} WHERE id = ? AND layer_id = ?`)
       .run(...args);
     // Правка комментария — активность и у его владельцев (ошибка 228df7a4).
-    for (const t of current.targets) {
+    // При замене набора целей — все прежние и все новые владельцы (включая
+    // HOME при возврате пустым набором), без дублей.
+    const touchedOwners = new Map<string, CommentTarget>();
+    const markTouchedOwner = (t: CommentTarget): void => {
+      touchedOwners.set(`${t.owner_type}|${t.owner_id}`, t);
+    };
+    for (const t of current.targets) markTouchedOwner(t);
+    if (targetReplace !== null) {
+      for (const t of targetReplace) markTouchedOwner(t);
+    }
+    for (const t of touchedOwners.values()) {
       touchOwnerActivity(ndb, t.owner_type, t.owner_id, actorUserId);
     }
     // Проекция задач (0.16.1): строки `- [ ]` могли появиться, исчезнуть или
@@ -1224,7 +1368,7 @@ export function editComment(
     // устаревшей версией отвечал бы `VERSION_CONFLICT`, тогда как
     // `etn.comments.update` в тех же условиях — `LOCKED` (решение проверки
     // 14.12.2026). `updateComment` ниже сверит захват повторно.
-    enforceCommentLocks(ndb, current.targets, actorUserId);
+    enforceCommentLocks(ndb, current.targets, actorUserId, id);
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'comment version mismatch', {
         entity: 'comment',
@@ -1274,8 +1418,9 @@ export function deleteComment(
 ): void {
   ndb.transaction(() => {
     const current = getCommentOrThrow(ndb, id);
-    // Захват владельца запрещает удаление его комментария (ошибка 68be6829).
-    enforceCommentLocks(ndb, current.targets, actorUserId);
+    // Захват владельца запрещает удаление его комментария (ошибка 68be6829);
+    // захват самого комментария — тоже (f8d55c19).
+    enforceCommentLocks(ndb, current.targets, actorUserId, id);
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'comment version mismatch', {
         entity: 'comment',
@@ -1311,8 +1456,9 @@ export function deleteComment(
  * docs/03-server-api.md §10). The primary owner does not change.
  *
  * Throws `NOT_FOUND` (404, comment or owner), `VERSION_CONFLICT` (409),
- * `VALIDATION_ERROR` (422, permanent comment or invalid owner type) or
- * `DUPLICATE` (409, already attached).
+ * `VALIDATION_ERROR` (422, permanent comment, invalid owner type или живой
+ * набор уже достиг {@link COMMENT_TARGETS_MAX}) или `DUPLICATE` (409, already
+ * attached).
  */
 export function addCommentTarget(
   ndb: NetworkDb,
@@ -1327,15 +1473,13 @@ export function addCommentTarget(
     const current = getCommentOrThrow(ndb, commentId);
     // Смена привязок комментария — тоже запись в захваченного владельца
     // (ошибка 68be6829, требование 647fa34a).
-    enforceCommentLocks(ndb, current.targets, actorUserId);
-    if (expectedVersion !== undefined && current.version !== expectedVersion) {
-      throw new EtnError('VERSION_CONFLICT', 'comment version mismatch', {
-        entity: 'comment',
-        id: commentId,
-        expected: expectedVersion,
-        current: current.version,
-      });
-    }
+    enforceCommentLocks(ndb, current.targets, actorUserId, commentId);
+    // Порядок «валидация формы → захват → версия» (остаток 4ba7e788, блокер А):
+    // вид комментария, запрет хроники на связи (ADR 45f3d9a4) и существование
+    // цели — до захвата. Хроника на захваченной связи по-прежнему отвергается
+    // 422 `link_chronology_not_supported`, а не 409 LOCKED: форма операции
+    // важнее захвата (как в `createCommentWithTargets`, где запрет ADR стоит
+    // до транзакции и проверок владельцев).
     if (current.kind !== 'chronological') {
       throw new EtnError('VALIDATION_ERROR', 'a permanent comment has exactly one owner', {
         field: 'targets',
@@ -1345,12 +1489,39 @@ export function addCommentTarget(
     // запись мысли не должна появляться в комментариях ребра.
     assertChronologyHasNoLinkOwners(current.kind, [{ owner_type: ot, owner_id: ownerId }]);
     ensureOwnerExists(ndb, ot, ownerId);
+    // Дубль проверяется полем раньше лимита (ошибка 54791704): повторное
+    // добавление уже привязанной цели при полном наборе — 409 DUPLICATE, а не
+    // 422. Само отклонение дубля остаётся на прежнем месте — после захвата и
+    // версии (порядок 4ba7e788 не меняется).
     const duplicate = ndb
       .prepare(
         'SELECT 1 FROM comment_targets_v WHERE comment_id = ? AND owner_type = ? AND owner_id = ? LIMIT 1',
       )
       .get(commentId, ot, ownerId);
-    if (duplicate) {
+    // Лимит целей хронологической записи (операция 80acb4cf: 1..100; ошибка
+    // 54791704): живой набор считается в слое через `current.targets`
+    // (`comment_targets_v`), снятые в рабочем слое цели не учитываются.
+    // Проверка формы — до захвата новой цели и версии; только для новой цели.
+    if (duplicate === undefined && current.targets.length >= COMMENT_TARGETS_MAX) {
+      throw new EtnError('VALIDATION_ERROR', `at most ${COMMENT_TARGETS_MAX} targets are allowed`, {
+        field: 'targets',
+        max: COMMENT_TARGETS_MAX,
+      });
+    }
+    // Захват новой цели-владельца запрещает привязку (f8d55c19 «…и связей с
+    // захваченной мыслью»): владелец — часть изменения комментария; проверка
+    // до сверки версии, до INSERT и до `touchOwnerActivity` (остаток 4ba7e788,
+    // блокер А — при чужом захвате и устаревшем If-Match отвечает LOCKED).
+    enforceLock(ndb, ot, ownerId, actorUserId);
+    if (expectedVersion !== undefined && current.version !== expectedVersion) {
+      throw new EtnError('VERSION_CONFLICT', 'comment version mismatch', {
+        entity: 'comment',
+        id: commentId,
+        expected: expectedVersion,
+        current: current.version,
+      });
+    }
+    if (duplicate !== undefined) {
       throw new EtnError('DUPLICATE', 'the comment is already attached to this owner', {
         owner_type: ot,
         owner_id: ownerId,
@@ -1391,15 +1562,7 @@ export function removeCommentTarget(
     const current = getCommentOrThrow(ndb, commentId);
     // Смена привязок комментария — тоже запись в захваченного владельца
     // (ошибка 68be6829, требование 647fa34a).
-    enforceCommentLocks(ndb, current.targets, actorUserId);
-    if (expectedVersion !== undefined && current.version !== expectedVersion) {
-      throw new EtnError('VERSION_CONFLICT', 'comment version mismatch', {
-        entity: 'comment',
-        id: commentId,
-        expected: expectedVersion,
-        current: current.version,
-      });
-    }
+    enforceCommentLocks(ndb, current.targets, actorUserId, commentId);
     if (current.kind !== 'chronological') {
       throw new EtnError('VALIDATION_ERROR', 'a permanent comment has exactly one owner', {
         field: 'targets',
@@ -1412,8 +1575,40 @@ export function removeCommentTarget(
         'SELECT id FROM comment_targets_v WHERE comment_id = ? AND owner_type = ? AND owner_id = ?',
       )
       .all(commentId, ot, ownerId) as { id: string }[];
-    for (const row of targetRows) {
-      deleteRowLayered(ndb, 'comment_targets', row.id);
+    // Остаток целей считаем ДО удаления строк (после отвязки строки цели в
+    // представлении слоя уже не видно): пустой остаток — переезд на HOME.
+    const restRows = ndb
+      .prepare(
+        `SELECT owner_type, owner_id FROM comment_targets_v WHERE comment_id = ?
+         ORDER BY owner_type ASC, owner_id ASC`,
+      )
+      .all(commentId) as Array<{ owner_type: string; owner_id: string }>;
+    let rest: CommentTarget[] = restRows
+      .filter((r) => !(r.owner_type === ot && r.owner_id === ownerId))
+      .map((r) => ({
+        owner_type: r.owner_type as CommentOwnerType,
+        owner_id: r.owner_id,
+      }));
+    // Последняя цель переезжает на HOME — запись в HOME-мысль (двигается её
+    // активность): HOME вычисляется и его захват проверяется до сверки версии
+    // и до первой записи (остаток 4ba7e788, блокер В — порядок «захват →
+    // версия»); ниже `homeId` переиспользуется для INSERT `comment_targets`.
+    let homeId: string | null = null;
+    if (targetRows.length > 0 && rest.length === 0) {
+      const resolvedHomeId = getHomeThoughtId(ndb);
+      if (resolvedHomeId === null) {
+        throw new EtnError('INTERNAL', 'network has no HOME thought', {});
+      }
+      enforceLock(ndb, 'thought', resolvedHomeId, actorUserId);
+      homeId = resolvedHomeId;
+    }
+    if (expectedVersion !== undefined && current.version !== expectedVersion) {
+      throw new EtnError('VERSION_CONFLICT', 'comment version mismatch', {
+        entity: 'comment',
+        id: commentId,
+        expected: expectedVersion,
+        current: current.version,
+      });
     }
     if (targetRows.length === 0) {
       throw new EtnError('NOT_FOUND', 'the comment is not attached to this owner', {
@@ -1421,17 +1616,10 @@ export function removeCommentTarget(
         owner_id: ownerId,
       });
     }
+    for (const row of targetRows) {
+      deleteRowLayered(ndb, 'comment_targets', row.id);
+    }
 
-    const restRows = ndb
-      .prepare(
-        `SELECT owner_type, owner_id FROM comment_targets_v WHERE comment_id = ?
-         ORDER BY owner_type ASC, owner_id ASC`,
-      )
-      .all(commentId) as Array<{ owner_type: string; owner_id: string }>;
-    let rest: CommentTarget[] = restRows.map((r) => ({
-      owner_type: r.owner_type as CommentOwnerType,
-      owner_id: r.owner_id,
-    }));
     // Запоминаем, что комментарий при откреплении последней цели переехал на
     // HOME: у HOME хроно-запись появилась, её активность тоже надо сдвинуть.
     let reattachedToHome: CommentTarget | null = null;
@@ -1439,7 +1627,6 @@ export function removeCommentTarget(
       // Last target detached — fall back to the protected HOME thought
       // (задача 31d66cd6: переиспользуем помощник, а не повторяем запрос —
       // «в норме один `is_root`, при аномалии — детерминированный по id»).
-      const homeId = getHomeThoughtId(ndb);
       if (homeId === null) {
         throw new EtnError('INTERNAL', 'network has no HOME thought', {});
       }
@@ -1530,6 +1717,12 @@ function bumpVersion(ndb: NetworkDb, commentId: string, currentVersion: number, 
  * Проекция задач ставится в очередь пере-парса: строки адресуют владельца
  * (оба конца ребра), и их надо пересобрать по новому адресу.
  *
+ * Захват переносимых комментариев проверяет вызывающий до первой записи
+ * (`enforceOwnerRepointLocks` в `owner-cleanup.ts`, f8d55c19): перенос меняет
+ * владельца комментария и его привязок, чужой захват любого из них — `LOCKED`
+ * с держателем (остаток 4ba7e788, блокер Б). Функция сама захват не проверяет —
+ * выборки ниже нужны только для переноса.
+ *
  * Возвращает id перенесённых комментариев (для пере-парса/диагностики).
  */
 export function repointOwnerCommentsInLayer(
@@ -1545,6 +1738,9 @@ export function repointOwnerCommentsInLayer(
   const comments = ndb
     .prepare('SELECT id FROM comments_v WHERE owner_type = ? AND owner_id = ?')
     .all(ownerType, fromOwnerId) as { id: string }[];
+  const targets = ndb
+    .prepare('SELECT id FROM comment_targets_v WHERE owner_type = ? AND owner_id = ?')
+    .all(ownerType, fromOwnerId) as { id: string }[];
   for (const comment of comments) {
     materializeShadow(ndb, 'comments', comment.id);
     ndb
@@ -1557,9 +1753,6 @@ export function repointOwnerCommentsInLayer(
     moved.push(comment.id);
   }
   // Вторичные привязки чужих комментариев (L20) — тот же владелец в m2m.
-  const targets = ndb
-    .prepare('SELECT id FROM comment_targets_v WHERE owner_type = ? AND owner_id = ?')
-    .all(ownerType, fromOwnerId) as { id: string }[];
   for (const target of targets) {
     materializeShadow(ndb, 'comment_targets', target.id);
     ndb

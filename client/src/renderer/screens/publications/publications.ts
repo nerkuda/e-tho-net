@@ -36,6 +36,11 @@ import {
   setTooltip,
 } from '../../lib/dom.js';
 import { t, type MessageKey } from '../../lib/i18n.js';
+import {
+  exportDialogLabels,
+  pdfDialogLabels,
+  saveResultFailure,
+} from '../../lib/main-failure.js';
 import { etn } from '../../lib/etn.js';
 import { notice } from '../../lib/notice.js';
 import { svgIcon } from '../../lib/ui/icon.js';
@@ -1855,13 +1860,14 @@ async function runPdfExport(publicationId: string): Promise<void> {
   const networkId = store.state.networkId;
   if (networkId === null) return;
   try {
-    const result = await etn.publications.exportPdf(networkId, publicationId);
-    if (result.cancelled) return;
-    if (result.error !== undefined && result.error !== '') {
-      notice(t('publications.export.saveFailed', result.error), 'error');
+    const result = await etn.publications.exportPdf(networkId, publicationId, pdfDialogLabels());
+    if (result.status === 'cancelled') return;
+    if (result.status === 'error') {
+      const failure = saveResultFailure(result);
+      notice(t('publications.export.saveFailed', failure ?? ''), 'error');
       return;
     }
-    notice(t('publications.export.saved', result.saved_path ?? 'publication.pdf'), 'success');
+    notice(t('publications.export.saved', result.saved_path), 'success');
   } catch (err) {
     notice(t('publications.export.failedReason', errText(err)), 'error');
   }
@@ -1896,13 +1902,17 @@ async function runExport(
     // Тишина после выбора места (задача 77cce0ba, п.4): сообщаем о результате —
     // успех с путём сохранения либо причина сбоя. Отмена диалога — не событие.
     const name = job.filename ?? (archive ? `publication.${format}.zip` : 'publication');
-    const result = await etn.system.downloadExport(job_id, name);
-    if (result.cancelled) return;
-    if (result.error !== undefined && result.error !== '') {
-      notice(t('publications.export.saveFailed', result.error), 'error');
+    const result = await etn.system.downloadExport(job_id, name, undefined, exportDialogLabels());
+    if (result.status === 'cancelled') return;
+    const failure = saveResultFailure(result);
+    if (failure !== null) {
+      notice(t('publications.export.saveFailed', failure), 'error');
       return;
     }
-    notice(t('publications.export.saved', result.saved_path ?? name), 'success');
+    notice(
+      t('publications.export.saved', result.status === 'saved' ? result.saved_path : name),
+      'success',
+    );
   } catch (err) {
     notice(t('publications.export.failedReason', errText(err)), 'error');
   }

@@ -31,7 +31,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean } from './guard-helpers.js';
+import { assertGuardClean, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -183,3 +183,19 @@ describe('guard: меню оставшихся экранов — на обще�
     });
   }
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'c5aab8983a0f4200';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'canvas/context-menu.ts не собирает пункты локально', hash: 'e63de45144112cc8' },
+  { name: 'canvas/context-menu.ts строит пункты через конструкторы словаря', hash: 'fef37a75a9f96305' },
+  { name: '`${file}: сборка меню — только через конструкторы словаря`', hash: '2013948ed9a99acb' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-canvas-menu-dictionary.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

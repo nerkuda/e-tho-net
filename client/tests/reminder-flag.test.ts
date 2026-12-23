@@ -702,19 +702,18 @@ describe('флаг напоминаний — перенацеливание ш�
 
     flag.setTarget('t2', 'Другая мысль');
     await flush();
-    assert.equal(
-      body.querySelector('.menu'),
-      foreign,
+    assert.ok(
+      body.querySelector('.menu') === foreign,
       'перенацеливание шапки редактора не закрывает меню другого источника',
     );
 
     // Своё меню флага перенацеливание закрывает: оно относится к прежней цели
     // и после смены мысли показывает чужие напоминания.
     const own = openFlagMenu(flag);
-    assert.equal(body.querySelector('.menu'), own, 'меню флага открылось поверх');
+    assert.ok(body.querySelector('.menu') === own, 'меню флага открылось поверх');
     flag.setTarget('t3', 'Третья мысль');
     await flush();
-    assert.equal(body.querySelector('.menu'), null, 'своё меню флага закрыто перенацеливанием');
+    assert.ok(body.querySelector('.menu') === null, 'своё меню флага закрыто перенацеливанием');
   });
 
   it('closeMenuOwnedBy закрывает меню только своему владельцу', () => {
@@ -725,9 +724,9 @@ describe('флаг напоминаний — перенацеливание ш�
     assert.ok(menu !== null, 'меню флага открыто');
 
     closeMenuOwnedBy('user-menu');
-    assert.equal(body.querySelector('.menu'), menu, 'чужая метка меню флага не закрывает');
+    assert.ok(body.querySelector('.menu') === menu, 'чужая метка меню флага не закрывает');
 
     closeMenuOwnedBy(REMINDER_FLAG_MENU_OWNER);
-    assert.equal(body.querySelector('.menu'), null, 'своя метка закрывает меню');
+    assert.ok(body.querySelector('.menu') === null, 'своя метка закрывает меню');
   });
 });

@@ -334,7 +334,7 @@ describe('панельный уровень: рамка, фокус в body, с�
     assert.equal(activePanel(), 'a');
     assert.equal(hasLevelFrame(a.root), true);
     assert.equal(hasLevelFrame(b.root), false);
-    assert.equal(activeElement(), body, 'печать никуда не попадает');
+    assert.ok(activeElement() === body, 'печать никуда не попадает');
     assert.equal(isFocused(button), false, 'каретка/фокус изнутри сняты');
   });
 
@@ -397,7 +397,7 @@ describe('панельный уровень: рамка, фокус в body, с�
       [false, 'a'],
     ]);
     assert.equal(hasLevelFrame(a.root), false);
-    assert.equal(activeElement(), button, 'Enter вернул фокус внутрь панели');
+    assert.ok(activeElement() === button, 'Enter вернул фокус внутрь панели');
   });
 
   it('клик мимо панелей снимает активную панель (следующий F6 — от первой)', () => {
@@ -668,7 +668,7 @@ describe('панельный уровень: Space и Ctrl+↑/↓', () => {
     assert.equal(collapsed, true);
     assert.equal(panel.header.getAttribute('aria-expanded'), 'false');
     assert.equal(hasLevelFrame(panel.root), true, 'рамка остаётся');
-    assert.equal(activeElement(), body, 'фокус не уходит в панель');
+    assert.ok(activeElement() === body, 'фокус не уходит в панель');
     assert.equal(hasFrame(panel.body), false);
 
     runAction('panel.toggle');
@@ -833,7 +833,7 @@ describe('панельный уровень: клавиатурный конте
     assert.equal(dispatchKeyEvent(keyEvent('Escape')), true);
     assert.equal(localEscaped, false, 'панельный уровень на вершине стека');
     assert.equal(isPanelLevelActive(), false, 'Escape вернул фокус внутрь панели');
-    assert.equal(activeElement(), button);
+    assert.ok(activeElement() === button);
   });
 
   it('при открытом модальном диалоге клавиши панельного уровня молчат', () => {
@@ -1109,13 +1109,13 @@ describe('панельное дерево: предикат и эквивале�
     assert.equal(nextPanel(), true);
     runAction('panel.enter');
     const afterF6Enter = activeElement();
-    assert.equal(afterF6Enter, panel.header, 'F6+Enter: первая цель входа');
+    assert.ok(afterF6Enter === panel.header, 'F6+Enter: первая цель входа');
 
     // Тот же вход программно: цель каретки совпадает, панельный уровень снят.
     panel.handle.setCollapsed(true);
     setDocument(makeElement('body'));
     assert.equal(jumpToPanel('editor'), true);
-    assert.equal(activeElement(), afterF6Enter, 'прыжок эквивалентен F6+Enter');
+    assert.ok(activeElement() === afterF6Enter, 'прыжок эквивалентен F6+Enter');
     assert.equal(isPanelLevelActive(), false, 'промежуточная рамка не включается');
     assert.equal(hasLevelFrame(panel.root), false, 'рамка панельного уровня не рисуется');
   });
@@ -1228,11 +1228,11 @@ describe('вход в свёрнутую панель: асинхронно пе
     assert.equal(hasLevelFrame(root), true, 'первый F6 ставит рамку');
     runAction('panel.enter');
     assert.equal(isPanelLevelActive(), false, 'уровень снят сразу');
-    assert.equal(activeElement(), root, 'синхронный вход попал в пустое тело');
+    assert.ok(activeElement() === root, 'синхронный вход попал в пустое тело');
 
     await Promise.resolve();
     await Promise.resolve();
-    assert.equal(activeElement(), rowButton, 'повтор входа — на строку вставленного тела');
+    assert.ok(activeElement() === rowButton, 'повтор входа — на строку вставленного тела');
     assert.equal(isFocused(rowButton!), true);
   });
 });

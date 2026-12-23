@@ -1,0 +1,302 @@
+{
+  "name": "62ad518e-structures-summary",
+  "description": "GUI-сценарий задачи 62ad518e (версия 0.17.3): приклеенная строка итогов и кнопка «Вниз» на экране «Структуры мыслей». Стенд засевает 105 сирот (плюс HOME — 106 корней пустого отбора, первая страница 100 строк). Проверяется: строка итогов .st-summary — сиблинг .st-results внутри .st-results-wrap (flex-колонка), вне прокрутки, не sticky; счётчик «Показано 100 из 106», кнопка «Вниз» с фасадом iconButton и подсказкой/именем из локали, индикатор масштаба 100%; прокрутка дерева не сдвигает строку итогов и не накладывает её на строки результата (геометрия и elementFromPoint); кнопка «Вниз» прокручивает к последней строке, ставит клавиатурный курсор на её data-key, фокус — на хост дерева .st-results, мысль не открывается; «Показать ещё» остаётся внизу .st-results, догружает 6 строк и поднимает счётчик до «Показано 106 из 106»; отбор без совпадений даёт «Показано 0 из 0», .st-empty и недоступную кнопку; Ctrl+Alt+=/-/0 меняют индикатор 105/95/100%. Словарь текстов ru/en/zh; запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.62ad518e-structures-summary.scenario.json --scenario-seed client/scripts/ui-probe.62ad518e-summary-seed.mjs --server-language ru (и en, zh).",
+  "timeout": 300000,
+  "texts": {
+    "countFirst": {
+      "ru": "Показано 100 из 106",
+      "en": "100 of 106 shown",
+      "zh": "已显示 100 / 106"
+    },
+    "countAll": {
+      "ru": "Показано 106 из 106",
+      "en": "106 of 106 shown",
+      "zh": "已显示 106 / 106"
+    },
+    "countZero": {
+      "ru": "Показано 0 из 0",
+      "en": "0 of 0 shown",
+      "zh": "已显示 0 / 0"
+    },
+    "toBottom": {
+      "ru": "Вниз",
+      "en": "Down",
+      "zh": "到底部"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.tab-strip [role=\"tablist\"], [role=\"tablist\"].tab-strip') !== null"
+    },
+    {
+      "name": "switch-structures",
+      "probe": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[1]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "structures-visible",
+      "timeout": 60000,
+      "waitFor": "(() => { const host = document.querySelector('.structures'); return host !== null && !host.classList.contains('hidden') && host.querySelector('.st-summary') !== null; })()"
+    },
+    {
+      "name": "structures-loaded",
+      "timeout": 60000,
+      "waitFor": "(() => { const results = document.querySelector('.st-results'); if (results === null) return false; const rows = results.querySelectorAll('.st-row'); return rows.length === Number('{{firstPageCount}}') && results.querySelector('.st-more') !== null; })()"
+    },
+    {
+      "name": "summary-initial",
+      "probe": {
+        "name": "summaryInitial",
+        "expression": "(() => { const host = document.querySelector('.structures'); const wrap = host?.querySelector('.st-results-wrap'); const summary = wrap?.querySelector('.st-summary'); const results = wrap?.querySelector('.st-results'); if (!host || !wrap || !summary || !results) return { missing: true }; const count = summary.querySelector('.st-summary-count'); const down = summary.querySelector('.st-summary-down'); const zoom = summary.querySelector('.st-summary-zoom .ui-zoom-value'); const rows = [...results.querySelectorAll('.st-row')]; const wrapStyle = getComputedStyle(wrap); const summaryStyle = getComputedStyle(summary); const resultsStyle = getComputedStyle(results); return { count: (count?.textContent ?? '').trim(), downTitle: down?.getAttribute('title') ?? null, downAria: down?.getAttribute('aria-label') ?? null, downDisabled: down?.disabled === true, downIcon: down?.classList.contains('ui-btn--icon') === true, zoom: (zoom?.textContent ?? '').trim(), rowsMatch: rows.length === Number('{{firstPageCount}}'), summaryOutside: !results.contains(summary), siblingOrder: wrap.children[0] === summary && wrap.children[1] === results, wrapFlexColumn: wrapStyle.display === 'flex' && wrapStyle.flexDirection === 'column', summarySticky: summaryStyle.position === 'sticky', resultsOverflow: resultsStyle.overflowY === 'auto' || resultsStyle.overflowY === 'scroll', moreInResults: results.querySelector('.st-more') !== null && summary.querySelector('.st-more') === null, moreLast: results.lastElementChild?.classList.contains('st-more') === true }; })()"
+      },
+      "expect": {
+        "count": "{{text:countFirst}}",
+        "downTitle": "{{text:toBottom}}",
+        "downAria": "{{text:toBottom}}",
+        "downDisabled": false,
+        "downIcon": true,
+        "zoom": "100%",
+        "rowsMatch": true,
+        "summaryOutside": true,
+        "siblingOrder": true,
+        "wrapFlexColumn": true,
+        "summarySticky": false,
+        "resultsOverflow": true,
+        "moreInResults": true,
+        "moreLast": true
+      }
+    },
+    {
+      "name": "scroll-results-bottom",
+      "probe": "(() => { const summary = document.querySelector('.st-summary'); const results = document.querySelector('.st-results'); if (!summary || !results) return false; const sr = summary.getBoundingClientRect(); const rr = results.getBoundingClientRect(); window.__summary62ad = { top: sr.top, bottom: sr.bottom, left: sr.left, right: sr.right }; window.__results62ad = { top: rr.top, bottom: rr.bottom, left: rr.left, right: rr.right }; results.scrollTop = results.scrollHeight; return true; })()",
+      "expect": true
+    },
+    {
+      "name": "results-scrolled",
+      "timeout": 20000,
+      "waitFor": "(() => { const results = document.querySelector('.st-results'); return results !== null && results.scrollTop > 0 && Math.abs((results.scrollTop + results.clientHeight) - results.scrollHeight) < 2; })()"
+    },
+    {
+      "name": "summary-while-scrolled",
+      "probe": {
+        "name": "summaryWhileScrolled",
+        "expression": "(() => { const summary = document.querySelector('.st-summary'); const results = document.querySelector('.st-results'); if (!summary || !results) return { missing: true }; const sr = summary.getBoundingClientRect(); const rr = results.getBoundingClientRect(); const before = window.__summary62ad; const pointX = Math.min(window.innerWidth - 1, Math.max(1, rr.left + rr.width / 2)); const inResultsY = rr.top + Math.min(12, Math.max(1, rr.height / 2)); const hitResults = document.elementFromPoint(pointX, inResultsY); const sx = Math.min(window.innerWidth - 1, Math.max(1, sr.left + Math.min(80, sr.width / 2))); const sy = sr.top + sr.height / 2; const hitSummary = document.elementFromPoint(sx, sy); return { summaryFixed: Math.abs(sr.top - before.top) < 1 && Math.abs(sr.bottom - before.bottom) < 1, noOverlap: sr.bottom <= rr.top + 1, resultsBelowSummary: rr.top >= sr.bottom - 1, noRowUnderSummary: hitSummary !== null && hitSummary.closest('.st-row') === null, summaryPointHit: hitSummary !== null && summary.contains(hitSummary), resultsPointHit: hitResults !== null && hitResults.closest('.st-summary') === null && results.contains(hitResults), scrolled: results.scrollTop > 0 }; })()"
+      },
+      "expect": {
+        "summaryFixed": true,
+        "noOverlap": true,
+        "resultsBelowSummary": true,
+        "noRowUnderSummary": true,
+        "summaryPointHit": true,
+        "resultsPointHit": true,
+        "scrolled": true
+      }
+    },
+    {
+      "name": "scroll-results-top",
+      "probe": "(() => { const results = document.querySelector('.st-results'); const titleInput = document.querySelector('.editor-title-input'); window.__beforeDown62ad = { title: titleInput?.value ?? null }; if (!results) return false; results.scrollTop = 0; return true; })()",
+      "expect": true
+    },
+    {
+      "name": "results-at-top",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.st-results')?.scrollTop === 0"
+    },
+    {
+      "name": "click-down",
+      "click": ".st-summary-down"
+    },
+    {
+      "name": "cursor-on-last-row",
+      "timeout": 20000,
+      "waitFor": "(() => { const results = document.querySelector('.st-results'); if (results === null) return false; const rows = [...results.querySelectorAll('.st-row')]; const last = rows[rows.length - 1]; const cursor = results.querySelector('.kbd-cursor'); return last !== undefined && cursor !== null && cursor.closest('.st-row') === last; })()"
+    },
+    {
+      "name": "down-result",
+      "probe": {
+        "name": "downResult",
+        "expression": "(() => { const results = document.querySelector('.st-results'); const rows = [...(results?.querySelectorAll('.st-row') ?? [])]; const last = rows[rows.length - 1]; const cloud = last?.querySelector('.st-cloud.cloud'); const cursor = results?.querySelector('.kbd-cursor') ?? null; const cursorRow = cursor?.closest('.st-row') ?? null; const cr = cloud?.getBoundingClientRect() ?? null; const rr = results?.getBoundingClientRect() ?? null; const titleInput = document.querySelector('.editor-title-input'); return { rowsMatch: rows.length === Number('{{firstPageCount}}'), lastRowVisible: cr !== null && rr !== null && cr.bottom <= rr.bottom + 1 && cr.top >= rr.top - 1, lastIsOrphan: (last?.textContent ?? '').includes('Orphan 62ad518e'), cursorOnLast: cursorRow === last, cursorKeyMatch: cursorRow?.dataset.key === last?.dataset.key, cursorKeyPresent: typeof last?.dataset.key === 'string' && last.dataset.key.length > 0, focusInTree: document.activeElement === results, thoughtNotOpened: (titleInput?.value ?? null) === window.__beforeDown62ad.title }; })()"
+      },
+      "expect": {
+        "rowsMatch": true,
+        "lastRowVisible": true,
+        "lastIsOrphan": true,
+        "cursorOnLast": true,
+        "cursorKeyMatch": true,
+        "cursorKeyPresent": true,
+        "focusInTree": true,
+        "thoughtNotOpened": true
+      }
+    },
+    {
+      "name": "scroll-results-bottom-again",
+      "probe": "(() => { const results = document.querySelector('.st-results'); const more = results?.querySelector('.st-more'); if (!results || !more) return false; results.scrollTop = results.scrollHeight; return true; })()",
+      "expect": true
+    },
+    {
+      "name": "more-visible",
+      "timeout": 20000,
+      "waitFor": "(() => { const more = document.querySelector('.st-results .st-more'); if (more === null) return false; const r = more.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight; })()"
+    },
+    {
+      "name": "click-more",
+      "click": ".st-results .st-more"
+    },
+    {
+      "name": "all-rows-loaded",
+      "timeout": 30000,
+      "waitFor": "(() => { const results = document.querySelector('.st-results'); if (results === null) return false; const rows = results.querySelectorAll('.st-row'); return rows.length === Number('{{totalRoots}}') && (document.querySelector('.st-summary-count')?.textContent ?? '').trim() === '{{text:countAll}}'; })()"
+    },
+    {
+      "name": "more-result",
+      "probe": {
+        "name": "moreResult",
+        "expression": "(() => { const wrap = document.querySelector('.st-results-wrap'); const summary = wrap?.querySelector('.st-summary'); const results = wrap?.querySelector('.st-results'); if (!wrap || !summary || !results) return { missing: true }; const rows = [...results.querySelectorAll('.st-row')]; const last = rows[rows.length - 1]; return { rowsMatch: rows.length === Number('{{totalRoots}}'), count: (summary.querySelector('.st-summary-count')?.textContent ?? '').trim(), moreGone: results.querySelector('.st-more') === null, summaryOutside: !results.contains(summary), siblingOrder: wrap.children[0] === summary && wrap.children[1] === results, lastIsOrphan: (last?.textContent ?? '').includes('Orphan 62ad518e') }; })()"
+      },
+      "expect": {
+        "rowsMatch": true,
+        "count": "{{text:countAll}}",
+        "moreGone": true,
+        "summaryOutside": true,
+        "siblingOrder": true,
+        "lastIsOrphan": true
+      }
+    },
+    {
+      "name": "filter-ready",
+      "timeout": 30000,
+      "waitFor": "(() => { const b = document.querySelector('.st-filter .ft-add-condition'); return b !== null && b.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "add-condition",
+      "probe": "(() => { const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; const buttons = [...document.querySelectorAll('.st-filter .ft-add-condition')].filter(vis); const b = buttons.pop(); if (b === undefined) return 'no-button'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "condition-row",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.st-filter .ft-row').length === 1"
+    },
+    {
+      "name": "open-what",
+      "probe": "(() => { const b = document.querySelectorAll('.st-filter .ft-row')[0]?.querySelector('.ft-row__what'); if (!b) return 'no-what'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "keywords-choice",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.ft-choice__item[data-key=\"keywords\"]')].some((e) => e.getBoundingClientRect().width > 0)"
+    },
+    {
+      "name": "pick-keywords",
+      "probe": "(() => { const item = [...document.querySelectorAll('.ft-choice__item[data-key=\"keywords\"]')].find((e) => e.getBoundingClientRect().width > 0); if (!item) return 'no-item'; item.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "keywords-input-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const i = document.querySelector('.st-filter .ft-row input[data-input=\"keywords\"]'); return i !== null && i.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "set-no-match",
+      "probe": "(() => { const i = document.querySelector('.st-filter .ft-row input[data-input=\"keywords\"]'); if (!i) return 'no-input'; i.focus(); i.value = '{{noMatchKeyword}}'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "apply-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const b = document.querySelector('.st-filter .ff-apply'); return b !== null && !b.disabled && b.getBoundingClientRect().width > 0; })()"
+    },
+    { "name": "click-apply-zero", "click": ".st-filter .ff-apply" },
+    {
+      "name": "zero-result",
+      "timeout": 30000,
+      "waitFor": "(() => { const results = document.querySelector('.st-results'); if (results === null) return false; const rows = results.querySelectorAll('.st-row').length; const counter = (document.querySelector('.st-summary-count')?.textContent ?? '').trim(); const down = document.querySelector('.st-summary-down'); return rows === 0 && results.querySelector('.st-empty') !== null && counter === '{{text:countZero}}' && down?.disabled === true; })()"
+    },
+    {
+      "name": "zero-probe",
+      "probe": {
+        "name": "zeroProbe",
+        "expression": "(() => { const wrap = document.querySelector('.st-results-wrap'); const summary = wrap?.querySelector('.st-summary'); const results = wrap?.querySelector('.st-results'); if (!wrap || !summary || !results) return { missing: true }; const down = summary.querySelector('.st-summary-down'); return { count: (summary.querySelector('.st-summary-count')?.textContent ?? '').trim(), rows: results.querySelectorAll('.st-row').length, emptyShown: results.querySelector('.st-empty') !== null, downDisabled: down?.disabled === true, moreGone: results.querySelector('.st-more') === null, summaryOutside: !results.contains(summary), siblingOrder: wrap.children[0] === summary && wrap.children[1] === results, zoom: (summary.querySelector('.st-summary-zoom .ui-zoom-value')?.textContent ?? '').trim() }; })()"
+      },
+      "expect": {
+        "count": "{{text:countZero}}",
+        "rows": 0,
+        "emptyShown": true,
+        "downDisabled": true,
+        "moreGone": true,
+        "summaryOutside": true,
+        "siblingOrder": true,
+        "zoom": "100%"
+      }
+    },
+    {
+      "name": "clear-filter",
+      "probe": "(() => { const b = document.querySelector('.st-filter .ff-clear'); if (!b) return 'no-clear'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "filter-cleared",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.st-filter .ft-row').length === 0"
+    },
+    {
+      "name": "apply-ready-restore",
+      "timeout": 20000,
+      "waitFor": "(() => { const b = document.querySelector('.st-filter .ff-apply'); return b !== null && !b.disabled && b.getBoundingClientRect().width > 0; })()"
+    },
+    { "name": "click-apply-restore", "click": ".st-filter .ff-apply" },
+    {
+      "name": "restored",
+      "timeout": 30000,
+      "waitFor": "(() => { const results = document.querySelector('.st-results'); if (results === null) return false; const rows = results.querySelectorAll('.st-row'); const counter = (document.querySelector('.st-summary-count')?.textContent ?? '').trim(); return rows.length === Number('{{firstPageCount}}') && results.querySelector('.st-empty') === null && counter === '{{text:countFirst}}'; })()"
+    },
+    {
+      "name": "focus-tree-for-zoom",
+      "probe": "(() => { const results = document.querySelector('.st-results'); if (results === null) return false; results.focus({ preventScroll: true }); return document.activeElement === results; })()",
+      "expect": true
+    },
+    { "name": "zoom-in-105", "key": "=", "modifiers": ["ctrl", "alt"] },
+    {
+      "name": "zoom-105-visible",
+      "timeout": 20000,
+      "waitFor": "(document.querySelector('.st-summary-zoom .ui-zoom-value')?.textContent ?? '').trim() === '105%'"
+    },
+    { "name": "zoom-out-100", "key": "-", "modifiers": ["ctrl", "alt"] },
+    {
+      "name": "zoom-100-visible",
+      "timeout": 20000,
+      "waitFor": "(document.querySelector('.st-summary-zoom .ui-zoom-value')?.textContent ?? '').trim() === '100%'"
+    },
+    { "name": "zoom-out-95", "key": "-", "modifiers": ["ctrl", "alt"] },
+    {
+      "name": "zoom-95-visible",
+      "timeout": 20000,
+      "waitFor": "(document.querySelector('.st-summary-zoom .ui-zoom-value')?.textContent ?? '').trim() === '95%'"
+    },
+    { "name": "zoom-reset-100", "key": "0", "modifiers": ["ctrl", "alt"] },
+    {
+      "name": "zoom-reset-visible",
+      "timeout": 20000,
+      "waitFor": "(document.querySelector('.st-summary-zoom .ui-zoom-value')?.textContent ?? '').trim() === '100%'"
+    }
+  ]
+}

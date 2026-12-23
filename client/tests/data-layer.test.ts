@@ -447,6 +447,81 @@ describe('роутер событий', () => {
   });
 });
 
+describe('046cd76a: поля авторства события в нормализованном кэше', () => {
+  it('thought.updated и link.updated переносят updated_at/updated_at_ms/updated_by в кэш и проекцию', () => {
+    putEntity('thought', 't-auth', {
+      id: 't-auth',
+      title: 'Old',
+      version: 1,
+      updated_at: '2026-01-01T00:00:00.000Z',
+      updated_at_ms: 1,
+      updated_by: 'u1',
+    });
+    routeRealtimeEvent(
+      mkEvent('thought.updated', {
+        id: 't-auth',
+        changes: { title: 'New' },
+        version: 2,
+        updated_at: '2026-12-20T06:00:00.000Z',
+        updated_at_ms: 1797746400000,
+        updated_by: 'u2',
+      }, 30),
+      { networkId: NET },
+    );
+    const thought = asRecord(getEntity('thought', 't-auth'));
+    assert.equal(thought['title'], 'New');
+    assert.equal(thought['updated_at'], '2026-12-20T06:00:00.000Z', 'updated_at в кэш мысли');
+    assert.equal(thought['updated_at_ms'], 1797746400000, 'updated_at_ms в кэш мысли');
+    assert.equal(thought['updated_by'], 'u2', 'updated_by в кэш мысли');
+
+    putEntity('link', 'l-auth', {
+      id: 'l-auth',
+      source_id: 'a',
+      target_id: 'b',
+      version: 1,
+      updated_at: '2026-01-01T00:00:00.000Z',
+      updated_at_ms: 1,
+      updated_by: 'u1',
+    });
+    routeRealtimeEvent(
+      mkEvent('link.updated', {
+        id: 'l-auth',
+        changes: { active: false },
+        version: 2,
+        updated_at: '2026-12-20T06:00:01.000Z',
+        updated_at_ms: 1797746401000,
+        updated_by: 'u2',
+      }, 31),
+      { networkId: NET },
+    );
+    const link = asRecord(getEntity('link', 'l-auth'));
+    assert.equal(link['active'], false);
+    assert.equal(link['updated_at'], '2026-12-20T06:00:01.000Z', 'updated_at в кэш связи');
+    assert.equal(link['updated_at_ms'], 1797746401000, 'updated_at_ms в кэш связи');
+    assert.equal(link['updated_by'], 'u2', 'updated_by в кэш связи');
+  });
+
+  it('событие без полей авторства не затирает прежнее значение в кэше', () => {
+    putEntity('thought', 't-legacy', {
+      id: 't-legacy',
+      title: 'Old',
+      version: 1,
+      updated_at: '2026-01-01T00:00:00.000Z',
+      updated_at_ms: 1,
+      updated_by: 'u1',
+    });
+    routeRealtimeEvent(
+      mkEvent('thought.updated', { id: 't-legacy', changes: { title: 'Legacy' }, version: 2 }, 32),
+      { networkId: NET },
+    );
+    const thought = asRecord(getEntity('thought', 't-legacy'));
+    assert.equal(thought['title'], 'Legacy');
+    assert.equal(thought['updated_at'], '2026-01-01T00:00:00.000Z');
+    assert.equal(thought['updated_at_ms'], 1);
+    assert.equal(thought['updated_by'], 'u1');
+  });
+});
+
 describe('mutator-слой', () => {
   it('commitEntity кладёт сущность и её запись-проекцию', () => {
     commitEntity('thought', 't1', { id: 't1', title: 'A', version: 1 });
@@ -679,5 +754,71 @@ describe('паритет: поток событий сети гасит ровн
         'thought-views:@t1',
       ].sort(),
     );
+  });
+});
+
+describe('b51c23db: comment.updated накладывает первичного владельца из data', () => {
+  it('смена первичного владельца: owner_id/owner_type из data вместе с changes.targets', () => {
+    // Легаси-запись с целью-связью: тип владельца в кэше отличен от типа из
+    // события, поэтому перенос owner_type из data отличим от его отсутствия.
+    putEntity('comment', 'c1', {
+      id: 'c1',
+      kind: 'chronological',
+      owner_type: 'link',
+      owner_id: 'l1',
+      targets: [{ owner_type: 'link', owner_id: 'l1' }],
+      version: 1,
+    });
+    const res = routeRealtimeEvent(
+      mkEvent(
+        'comment.updated',
+        {
+          id: 'c1',
+          owner_type: 'thought',
+          owner_id: 't2',
+          kind: 'chronological',
+          changes: { targets: [{ owner_type: 'thought', owner_id: 't2' }] },
+          version: 2,
+        },
+        1,
+      ),
+      { networkId: NET },
+    );
+    assert.deepEqual(res.patched, ['comment:c1']);
+    const entity = asRecord(getEntity('comment', 'c1'));
+    assert.equal(entity['owner_id'], 't2', 'новый первичный владелец — из полей data события');
+    assert.equal(
+      entity['owner_type'],
+      'thought',
+      'вид владельца — из полей data события (в кэше был link)',
+    );
+    assert.deepEqual(
+      entity['targets'],
+      [{ owner_type: 'thought', owner_id: 't2' }],
+      'полный список привязок — из changes.targets',
+    );
+  });
+
+  it('событие без owner-полей в data не затирает прежнего владельца кэша', () => {
+    putEntity('comment', 'c2', {
+      id: 'c2',
+      kind: 'chronological',
+      owner_type: 'thought',
+      owner_id: 't1',
+      targets: [{ owner_type: 'thought', owner_id: 't1' }],
+      version: 1,
+    });
+    routeRealtimeEvent(
+      mkEvent(
+        'comment.updated',
+        { id: 'c2', kind: 'chronological', changes: { body_md: 'новый текст' }, version: 2 },
+        1,
+      ),
+      { networkId: NET },
+    );
+    const entity = asRecord(getEntity('comment', 'c2'));
+    assert.equal(entity['owner_id'], 't1', 'прежний владелец сохранён');
+    assert.equal(entity['owner_type'], 'thought', 'прежний вид владельца сохранён');
+    assert.equal(entity['body_md'], 'новый текст', 'изменения из changes применены');
   });
 });

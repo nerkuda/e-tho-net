@@ -56,7 +56,8 @@ import { hasOwnership } from './attachment-service.js';
 import { parseFilterAst, parseHierarchySetting } from './filter-ast.js';
 import { diagnoseFilterAst, filterDiagnosticsError } from './filter-diagnostics.js';
 import { assertFilterDefinitionInProfile } from './filter-profile-validation.js';
-import { purgeOwnerAttachments } from './owner-cleanup.js';
+import { enforceLocks } from './lock-service.js';
+import { purgeOwnerAttachments, type DeletedAttachmentSnapshot } from './owner-cleanup.js';
 import { invalidatePublicationMembershipCache } from './publication-membership-cache.js';
 import { selectRecipeIds } from './publication-recipe.js';
 import { linkPropertyLinkTypeId } from './property-service.js';
@@ -883,6 +884,41 @@ export function checkPublicationDeletion(
 }
 
 /**
+ * Захват вложений, владения которых снимает каскад физического удаления
+ * публикации (требование f8d55c19, ошибка 42f46f27): до удаления собираем id
+ * вложений публикации и проверяем захват массово (`enforceLocks`, порциями);
+ * чужой захват — `LOCKED` с держателем до каскада. `actorUserId = null`
+ * пропускает проверку (системные операции).
+ *
+ * Сбор слой-осознанный (доработка круга 2, замечание верификатора):
+ * - в основе — СЫРАЯ `attachment_owners` всех слоёв: физический каскад выметает
+ *   строки всех слоёв, и владение, записанное в сеансе слоя, обязано
+ *   защищаться и при удалении публикации из основы;
+ * - в сеансе слоя — слойное представление `attachment_owners_v`: видима только
+ *   цепочка текущего слоя (собственный слой и предки). Владение из чужой ветки
+ *   в этом сеансе не видно и ложного `LOCKED` до `purge_base_only` не даёт.
+ *   Порядок «захват → purge_base_only» осознанный: захват видимого в слое
+ *   вложения — конкретный барьер с держателем (тот же, что остановит удаление
+ *   из основы), а оба отказа ничего не меняют.
+ */
+function enforcePublicationAttachmentLocks(
+  ndb: NetworkDb,
+  publicationId: string,
+  actorUserId: string | null,
+): void {
+  if (actorUserId === null) return;
+  const sql = isBaseContext(ndb)
+    ? `SELECT DISTINCT attachment_id FROM attachment_owners -- layers:physical-read
+        WHERE owner_type = 'publication' AND owner_id = ?`
+    : `SELECT DISTINCT attachment_id FROM attachment_owners_v
+        WHERE owner_type = 'publication' AND owner_id = ?`;
+  const attachmentIds = (ndb.prepare(sql).all(publicationId) as { attachment_id: string }[]).map(
+    (row) => row.attachment_id,
+  );
+  enforceLocks(ndb, 'attachment', attachmentIds, actorUserId);
+}
+
+/**
  * Физическое удаление публикации — только в основе (в слое
  * `VALIDATION_ERROR purge_base_only`). Каскад: строки `publication_order`,
  * `publication_exclusions`, `shelf_items` и владения вложениями-обложками
@@ -891,9 +927,19 @@ export function checkPublicationDeletion(
  * объектов (ADR 9f90b010, задача da59a4cf) — общее вложение не разрушается.
  * Блокировки (`deletion_blocked`): живые значения свойств типа «Публикация» и
  * живая теневая строка в ином слое.
+ *
+ * Захват вложений публикации — до каскада: чужой захват любого из них даёт
+ * `LOCKED` с держателем и ничего не удаляет (f8d55c19, ошибка 42f46f27).
+ * Пользовательские каналы передают реального актора; `actorUserId = null` —
+ * только системный авто-purge слоя/merge.
  */
-export function purgePublication(ndb: NetworkDb, id: string): void {
-  ndb.transaction(() => {
+export function purgePublication(
+  ndb: NetworkDb,
+  id: string,
+  actorUserId: string | null = null,
+): DeletedAttachmentSnapshot[] {
+  return ndb.transaction(() => {
+    enforcePublicationAttachmentLocks(ndb, id, actorUserId);
     if (!isBaseContext(ndb)) {
       throw new EtnError(
         'VALIDATION_ERROR',
@@ -914,7 +960,9 @@ export function purgePublication(ndb: NetworkDb, id: string): void {
     // Вложения обложки: снимаются ТОЛЬКО владения публикации; вложение и файл
     // уходят, лишь если не осталось живых владельцев у других объектов
     // (ADR 9f90b010, задача da59a4cf) — общее вложение не разрушается.
-    purgeOwnerAttachments(ndb, 'publication', [id]);
+    // Снимки удалённых вложений — фасаду для журнала `attachment/deleted`
+    // (ошибка c997ddc7).
+    const deletedAttachments = purgeOwnerAttachments(ndb, 'publication', [id]);
 
     ndb.prepare('DELETE FROM publication_order WHERE publication_id = ?').run(id); // layers:physical-write — физическое удаление публикации только в основе
     ndb.prepare('DELETE FROM publication_exclusions WHERE publication_id = ?').run(id); // layers:physical-write — физическое удаление публикации только в основе
@@ -923,6 +971,7 @@ export function purgePublication(ndb: NetworkDb, id: string): void {
     invalidatePublicationMembershipCache(id);
 
     // Строки состава полок удалены каскадом — «полки не блокируют удаление».
+    return deletedAttachments;
   });
 }
 

@@ -364,17 +364,25 @@ function isAdminOf(me: unknown): boolean {
 }
 
 function refusalMessage(result: CompatibilityResult): string {
+  // i18n: technical — диагностический текст EtnError для журнала; пользовательскую формулировку рендерер собирает по details.result
   const client = `Клиент ${result.clientVersion}`;
+  // i18n: technical — диагностический текст EtnError для журнала; пользовательскую формулировку рендерер собирает по details.result
   const server = result.serverVersion === null ? 'сервер неизвестной версии' : `сервер ${result.serverVersion}`;
   if (result.status === 'server-outdated') {
+    // i18n: technical — диагностический текст EtnError для журнала; пользовательскую формулировку рендерер собирает по details.result
     const range = result.clientCompatibility ?? 'встроенный диапазон клиента';
+    // i18n: technical — диагностический текст EtnError для журнала; пользовательскую формулировку рендерер собирает по details.result
     return `${server} старше клиента: ${client} поддерживает серверы ${range}. Обновите сервер.`;
   }
   if (result.status === 'client-outdated') {
+    // i18n: technical — диагностический текст EtnError для журнала; пользовательскую формулировку рендерер собирает по details.result
     const range = result.serverCompatibility ?? 'диапазон сервера';
+    // i18n: technical — диагностический текст EtnError для журнала; пользовательскую формулировку рендерер собирает по details.result
     const link = result.downloadUrl === null ? '' : ` Страница релиза: ${result.downloadUrl}`;
+    // i18n: technical — диагностический текст EtnError для журнала; пользовательскую формулировку рендерер собирает по details.result
     return `${client} несовместим с сервером: сервер допускает клиенты ${range}.${link}`;
   }
+  // i18n: technical — диагностический текст EtnError для журнала; пользовательскую формулировку рендерер собирает по details.result
   return `${client}: проверка совместимости не пройдена (${result.status}).`;
 }
 

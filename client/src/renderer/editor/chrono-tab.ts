@@ -33,12 +33,19 @@
  * tab title is refreshed after every change.
  */
 
-import type { Comment } from '@etn/shared';
+import type { AnyRealtimeEvent, Comment } from '@etn/shared';
 import { t } from '../lib/i18n.js';
 import { localDayOfInstant } from '../lib/dates.js';
 
 import { requireNetworkId } from '../app.js';
-import { invalidateQueries, queryKeys, signalOwnerActivity } from '../lib/live/index.js';
+import {
+  invalidateQueries,
+  onRoutedRealtimeEvent,
+  queryKeys,
+  REALTIME_REFETCH_MAX_WAIT_MS,
+  REALTIME_REFETCH_WINDOW_MS,
+  signalOwnerActivity,
+} from '../lib/live/index.js';
 import { onReconnected, store } from '../state.js';
 import { confirmDialog } from '../lib/dialog.js';
 import { div, el, errText, isConnectionLostError } from '../lib/dom.js';
@@ -52,6 +59,7 @@ import { foreignCommentLockBlocks } from '../lib/lock-guard.js';
 import { attachThoughtsToRecord } from '../lib/record-attach.js';
 import { openChronicleRecord } from '../lib/chronicle-nav.js';
 import {
+  refreshEditorOwnerMeta,
   refreshTabCount,
   registerTabContent,
   registerTabCount,
@@ -65,6 +73,7 @@ import {
   createMarkdownField,
   editMarkdownField,
   focusMarkdownFieldStart,
+  setMarkdownField,
 } from './markdown-field.js';
 import { rowSplitter } from './splitter.js';
 import { commentShell } from '../lib/ui/comment.js';
@@ -185,6 +194,33 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
   });
   tableWrap.append(table.element);
 
+  // --- realtime-свежесть (ошибка 219e1301; ревизия 0.17.3) -------------------
+  /** Поколение чтения: ответ устаревшего reload не применяется. */
+  let reloadSeq = 0;
+  /** Версии своих записей (id → version): эхо своего сохранения гасится. */
+  const ownVersions = new Map<string, number>();
+  /** Свои записи в полёте (id → счётчик): их эхо comment.updated/deleted не внешнее. */
+  const localWrites = new Map<string, number>();
+  /** Свои удаления, чьё эхо comment.deleted ещё не пришло (гасится один раз). */
+  const ownDeletes = new Set<string>();
+  /** Число своих create в полёте: эхо comment.created гасится по автору. */
+  let ownCreates = 0;
+  /** Склейка волны реального времени (окно/потолок — как у соседних вкладок). */
+  let pendingReload = false;
+  let dirty = false;
+  let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+  let maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * Открытый нижний редактор: свежий снимок для `applyExternal` и признак
+   * «в правке»; внешнее обновление в правку не пишет (ревизия 0.17.3).
+   */
+  let activeEditor: {
+    id: string;
+    isEditing: () => boolean;
+    applyExternal: (next: Comment) => void;
+  } | null = null;
+  const stopRealtime = onRoutedRealtimeEvent(onRealtime);
+
   void reload();
   // The tab opens with an empty editor area — a comment is picked by a click
   // on a table row, a new one starts via «Добавить» (08-ui-spec.md §6.6).
@@ -197,15 +233,27 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
     disposed = true;
     retryStop?.();
     retryStop = null;
+    clearRealtimeTimers();
+    pendingReload = false;
+    dirty = false;
+    stopRealtime();
+    activeEditor = null;
+    ownVersions.clear();
+    localWrites.clear();
+    ownDeletes.clear();
+  });
+  lifecycle.onShow(() => {
+    if (pendingReload || dirty) flushRealtime();
   });
 
   /** Loads and renders the chronological table. */
   async function reload(keepSelection = true): Promise<void> {
+    const seq = (reloadSeq += 1);
     let comments: Comment[];
     try {
       comments = await etn.comments.list(networkId, ctx.ownerType, ctx.ownerId);
     } catch (err) {
-      if (disposed) return;
+      if (disposed || seq !== reloadSeq) return;
       table.element.hidden = true;
       tableWrap.replaceChildren(operationError(err));
       // «Нет соединения» — временная причина: перечитать, как только сеть
@@ -217,18 +265,38 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
       }
       return;
     }
+    if (disposed || seq !== reloadSeq) return;
     retryStop?.();
     retryStop = null;
-    if (disposed) return;
     const chrono = comments.filter((c) => c.kind === 'chronological');
-    if (!keepSelection || !chrono.some((c) => c.id === selectedId)) {
-      selectedId = null;
-    }
+    const prevSelected = selectedId;
+    const selectedRow =
+      keepSelection && prevSelected !== null
+        ? chrono.find((c) => c.id === prevSelected)
+        : undefined;
+    if (!keepSelection || selectedRow === undefined) selectedId = null;
     refreshTabCount('chrono');
     tableWrap.replaceChildren(table.element);
     table.element.hidden = false;
     table.setRows(chrono);
     if (selectedId !== null) table.setCurrent(selectedId);
+    else table.setCurrent(null);
+    // Открытый нижний редактор обновляется на месте по свежему снимку той же
+    // записи; исчезновение выбранной (удаление/отвязка) вне правки даёт пустое
+    // состояние с уведомлением, а в правке редактор остаётся жив (ревизия 0.17.3).
+    if (activeEditor !== null) {
+      const next = chrono.find((c) => c.id === activeEditor!.id);
+      if (next !== undefined) {
+        activeEditor.applyExternal(next);
+      } else if (prevSelected === activeEditor.id) {
+        if (activeEditor.isEditing()) {
+          notice(t('events.deletedKommentariy'), 'warning');
+        } else {
+          showEmptyEditor();
+          notice(t('events.deletedKommentariy'), 'warning');
+        }
+      }
+    }
     // Программный вход «открыть привязку с записью» (0.15.4, задача 666d1d00):
     // отложенный выбор применяется ПОСЛЕ загрузки данных — здесь. Панель,
     // собранная до загрузки сущности (плейсхолдер `etn.thoughts.get`), при
@@ -324,6 +392,7 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
    */
   async function startNew(): Promise<void> {
     const now = new Date().toISOString();
+    ownCreates += 1;
     try {
       const created = await etn.comments.create(networkId, ctx.ownerType, ctx.ownerId, {
         kind: 'chronological',
@@ -333,16 +402,22 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
         valid_to: now,
         use_time: false,
       });
+      rememberOwnVersion(created.id, created.version);
       invalidateQueries(queryKeys.indicators(ctx.ownerId));
       // Активность записи двигает updated_at владельца (ошибка 228df7a4): гасим
       // ключи владельца тем же набором, что роутер на событиях comment.* (04344707).
       signalOwnerActivity(ctx.ownerId);
+      // Открытая вкладка «Метаданные» показывает свежие время и автора без
+      // переоткрытия (ошибка 7064b22b).
+      void refreshEditorOwnerMeta(ctx.ownerType, ctx.ownerId);
       selectedId = created.id;
       await reload();
       table.setCurrent(created.id);
       buildEditor(created, true);
     } catch (err) {
       notice(t('chronoTab.notSucceededCreateRecord', errText(err)), 'error');
+    } finally {
+      ownCreates = Math.max(0, ownCreates - 1);
     }
   }
 
@@ -351,11 +426,135 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
     selectedId = null;
     activeRowId = null;
     activeOpen = null;
+    activeEditor = null;
     const shell = commentShell({
       variant: 'fill',
       state: { kind: 'empty', text: t('chrono.emptyEditor') },
     });
     bottom.replaceChildren(shell.root);
+  }
+
+  /** Версия своей записи запоминается по максимуму (эхо гасится по id/версии). */
+  function rememberOwnVersion(id: string, version: number): void {
+    const prev = ownVersions.get(id);
+    if (prev === undefined || version > prev) ownVersions.set(id, version);
+  }
+
+  /** Пометить свою запись «в полёте»; возвращает освобождение метки. */
+  function beginOwnWrite(id: string): () => void {
+    localWrites.set(id, (localWrites.get(id) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const left = (localWrites.get(id) ?? 1) - 1;
+      if (left > 0) localWrites.set(id, left);
+      else localWrites.delete(id);
+    };
+  }
+
+  /** Цель комментария — открытый владелец вкладки (первичная или вторичная). */
+  function isOwnerTarget(targets: Comment['targets']): boolean {
+    return targets.some(
+      (target) => target.owner_type === ctx.ownerType && target.owner_id === ctx.ownerId,
+    );
+  }
+
+  /**
+   * Realtime-событие слоя (своя сеть, после правил роутера): релевантное
+   * изменение записей владельца помечает вкладку к перечитыванию; сам запрос
+   * склеивается окном волны и откладывается у скрытой вкладки.
+   */
+  function onRealtime(evt: AnyRealtimeEvent): void {
+    if (disposed) return;
+    if (evt.network_id !== networkId) return;
+    if (store.state.networkId !== networkId) return;
+    switch (evt.type) {
+      case 'comment.created': {
+        const comment = evt.data.comment;
+        if (comment.kind !== 'chronological') return;
+        if (!isOwnerTarget(comment.targets)) return;
+        const own = ownVersions.get(comment.id);
+        if (own !== undefined && comment.version <= own) return;
+        // Эхо собственного создания сервер публикует ДО ответа POST: id ещё
+        // неизвестен, отличаем по автору и счётчику create в полёте.
+        const meId = store.state.me?.id ?? null;
+        if (ownCreates > 0 && meId !== null && comment.created_by === meId) {
+          rememberOwnVersion(comment.id, comment.version);
+          return;
+        }
+        requestReload();
+        return;
+      }
+      case 'comment.updated': {
+        const data = evt.data;
+        if (data.kind !== 'chronological') return;
+        if (localWrites.has(data.id)) return;
+        const own = ownVersions.get(data.id);
+        if (own !== undefined) {
+          if (data.version <= own) return;
+          // Внешняя правка новее своей — прежняя своя версия не актуальна.
+          ownVersions.delete(data.id);
+        }
+        const changedTargets = data.changes.targets;
+        const touchesTargets =
+          Array.isArray(changedTargets) && isOwnerTarget(changedTargets as Comment['targets']);
+        const inTable = table.getRows().some((c) => c.id === data.id);
+        if (!touchesTargets && !inTable) return;
+        requestReload();
+        return;
+      }
+      case 'comment.deleted': {
+        const data = evt.data;
+        // Своё удаление: эхо гасится один раз (в т.ч. если пришло до ответа).
+        if (ownDeletes.delete(data.id)) return;
+        if (localWrites.has(data.id)) return;
+        if (!table.getRows().some((c) => c.id === data.id)) return;
+        ownVersions.delete(data.id);
+        requestReload();
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  /** Поставить перечитывание в очередь (скрытая вкладка — только флаг dirty). */
+  function requestReload(): void {
+    if (!root.isConnected) {
+      dirty = true;
+      return;
+    }
+    pendingReload = true;
+    if (reloadTimer !== null) clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(flushRealtime, REALTIME_REFETCH_WINDOW_MS);
+    if (maxWaitTimer === null) {
+      maxWaitTimer = setTimeout(flushRealtime, REALTIME_REFETCH_MAX_WAIT_MS);
+    }
+  }
+
+  function clearRealtimeTimers(): void {
+    if (reloadTimer !== null) {
+      clearTimeout(reloadTimer);
+      reloadTimer = null;
+    }
+    if (maxWaitTimer !== null) {
+      clearTimeout(maxWaitTimer);
+      maxWaitTimer = null;
+    }
+  }
+
+  /** Исполнить накопленную волну: один reload, если вкладка на экране. */
+  function flushRealtime(): void {
+    clearRealtimeTimers();
+    pendingReload = false;
+    if (disposed) return;
+    if (!root.isConnected) {
+      dirty = true;
+      return;
+    }
+    dirty = false;
+    void reload();
   }
 
   /**
@@ -539,13 +738,16 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
             attachThoughtsToRecord(networkId, commentId, [thoughtId]),
           // Запись тела из действий ПРОСМОТРА (0.17.2, задача `c410ab3c`):
           // только `body_md`, без заголовка/дат и без пересборки таблицы —
-          // просмотр перерисует поле по возвращённому HTML.
+          // просмотр перерисует поле по возвращённому HTML; список и счётчик
+          // владельца обновляются одним перечитыванием (ревизия 0.17.3).
           saveBodyMd: (md) => saveRecordBody(md),
           // Чекбокс задачи В ПРОСМОТРЕ — ещё один путь коммита `body_md`
-          // (остаток ошибки `1d696c75`): снапшот поля обновляется само, а
-          // черновик владельца обязан догнать сохранённый текст — иначе
-          // производный заголовок записи без `title` и `md:` при пересборке
-          // поля покажут состояние «до» переключения.
+          // (остаток ошибки `1d696c75`): метка своей записи гасит её realtime-эхо
+          // (сервер публикует `comment.updated` ДО ответа PATCH), снапшот поля
+          // обновляется само, черновик владельца догоняет сохранённый текст —
+          // иначе производный заголовок записи без `title` показывал состояние
+          // «до» переключения.
+          beginTaskSave: (id) => beginOwnWrite(id),
           onTaskSaved: (updated) => {
             bodyDraft = updated.body_md;
             committedMd = updated.body_md;
@@ -553,6 +755,8 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
             // обновляем её тем же путём, что выход из правки (в правке надписи
             // нет — там поле ввода).
             if (!editing) showTitleView();
+            rememberOwnVersion(updated.id, updated.version);
+            void reload();
           },
         },
         // Чужой захват цели записи — правка не начинается и пункт «Создать
@@ -584,18 +788,27 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
     const saveBoth = async (md: string): Promise<string> => {
       const nextTitle = currentTitle().trim();
       const fresh = await etn.comments.get(networkId, commentId);
-      const updated = await etn.comments.update(
-        networkId,
-        commentId,
-        {
-          title: nextTitle === '' ? null : nextTitle,
-          body_md: md,
-          valid_from: fromInstant,
-          valid_to: toInstant,
-          use_time: useTime,
-        },
-        fresh.version,
-      );
+      // Метка своей записи до PATCH: эхо comment.updated публикуется сервером
+      // раньше ответа и не должно считаться внешней правкой (ревизия 0.17.3).
+      const releaseOwn = beginOwnWrite(commentId);
+      let updated: Comment;
+      try {
+        updated = await etn.comments.update(
+          networkId,
+          commentId,
+          {
+            title: nextTitle === '' ? null : nextTitle,
+            body_md: md,
+            valid_from: fromInstant,
+            valid_to: toInstant,
+            use_time: useTime,
+          },
+          fresh.version,
+        );
+        rememberOwnVersion(updated.id, updated.version);
+      } finally {
+        releaseOwn();
+      }
       titleValue = updated.title ?? '';
       bodyDraft = updated.body_md;
       // Коммит фиксирует текст и для отката следующей правки (`Esc`).
@@ -605,6 +818,9 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
       // Активность записи двигает updated_at владельца (ошибка 228df7a4): гасим
       // ключи владельца тем же набором, что роутер на событиях comment.* (04344707).
       signalOwnerActivity(ctx.ownerId);
+      // Открытая вкладка «Метаданные» показывает свежие время и автора без
+      // переоткрытия (ошибка 7064b22b).
+      void refreshEditorOwnerMeta(ctx.ownerType, ctx.ownerId);
       await reload();
       return updated.body_html;
     };
@@ -612,18 +828,26 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
     /**
      * Запись ТОЛЬКО тела записи из действий ПРОСМОТРА (0.17.2, задача
      * `c410ab3c`): свежая версия записи, один PATCH `body_md`; заголовок и
-     * даты не трогаются. Возвращает новое тело и HTML для перерисовки поля.
+     * даты не трогаются. Возвращает новое тело и HTML для перерисовки поля;
+     * список и счётчик перечитываются одним reload (ревизия 0.17.3).
      */
     const saveRecordBody = async (
       md: string,
     ): Promise<{ body_md: string; body_html: string }> => {
       const fresh = await etn.comments.get(networkId, commentId);
-      const updated = await etn.comments.update(
-        networkId,
-        commentId,
-        { body_md: md },
-        fresh.version,
-      );
+      const releaseOwn = beginOwnWrite(commentId);
+      let updated: Comment;
+      try {
+        updated = await etn.comments.update(
+          networkId,
+          commentId,
+          { body_md: md },
+          fresh.version,
+        );
+        rememberOwnVersion(updated.id, updated.version);
+      } finally {
+        releaseOwn();
+      }
       bodyDraft = updated.body_md;
       // Запись из действий ПРОСМОТРА — тоже коммит: `Esc` следующей правки
       // возвращает к нему, а не к построенному тексту.
@@ -632,6 +856,10 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
       // Активность записи двигает updated_at владельца (ошибка 228df7a4): гасим
       // ключи владельца тем же набором, что роутер на событиях comment.* (04344707).
       signalOwnerActivity(ctx.ownerId);
+      // Открытая вкладка «Метаданные» показывает свежие время и автора без
+      // переоткрытия (ошибка 7064b22b).
+      void refreshEditorOwnerMeta(ctx.ownerType, ctx.ownerId);
+      await reload();
       return { body_md: updated.body_md, body_html: updated.body_html };
     };
 
@@ -639,16 +867,25 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
     const saveDates = async (): Promise<void> => {
       try {
         const fresh = await etn.comments.get(networkId, commentId);
-        await etn.comments.update(
-          networkId,
-          commentId,
-          { valid_from: fromInstant, valid_to: toInstant, use_time: useTime },
-          fresh.version,
-        );
+        const releaseOwn = beginOwnWrite(commentId);
+        try {
+          const updated = await etn.comments.update(
+            networkId,
+            commentId,
+            { valid_from: fromInstant, valid_to: toInstant, use_time: useTime },
+            fresh.version,
+          );
+          rememberOwnVersion(updated.id, updated.version);
+        } finally {
+          releaseOwn();
+        }
         invalidateQueries(queryKeys.indicators(ctx.ownerId));
         // Активность записи двигает updated_at владельца (ошибка 228df7a4): гасим
         // ключи владельца тем же набором, что роутер на событиях comment.* (04344707).
         signalOwnerActivity(ctx.ownerId);
+        // Открытая вкладка «Метаданные» показывает свежие время и автора без
+        // переоткрытия (ошибка 7064b22b).
+        void refreshEditorOwnerMeta(ctx.ownerType, ctx.ownerId);
         await reload();
       } catch (err) {
         notice(t('chronoTab.notSucceededSave', errText(err)), 'error');
@@ -684,6 +921,26 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
       if (focus === 'title' && editing) showTitleEdit(true);
     };
 
+    /**
+     * Свежий снимок той же записи из перечитанного списка (ревизия 0.17.3):
+     * цели обновляются ВСЕГДА (по ним `canEditRecord` и родители новой мысли);
+     * снимок просмотра — только вне правки: черновик, каретка и фокус активной
+     * правки внешним обновлением не перезаписываются.
+     */
+    const applyExternal = (next: Comment): void => {
+      existing.targets = next.targets;
+      if (editing) return;
+      fromInstant = next.valid_from;
+      toInstant = next.valid_to ?? fromInstant;
+      useTime = next.use_time === true;
+      titleValue = next.title ?? '';
+      bodyDraft = next.body_md;
+      committedMd = next.body_md;
+      refreshDateLabel();
+      showTitleView();
+      if (widget !== null) setMarkdownField(widget, next.body_md, next.body_html);
+    };
+
     // Шапка записи — одна строка: период (клик — диалог) и заголовок во всю
     // оставшуюся ширину. Удаление — в контекстном меню строки таблицы.
     const metaRow = div('chrono-meta-row');
@@ -703,6 +960,11 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
     ensureWidget();
     activeRowId = commentId;
     activeOpen = () => enterBodyEdit('body');
+    activeEditor = {
+      id: commentId,
+      isEditing: () => editing,
+      applyExternal,
+    };
     if (startEdit) enterBodyEdit('title');
   }
 
@@ -715,11 +977,22 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
       const comments = await etn.comments.list(networkId, ctx.ownerType, ctx.ownerId);
       const current = comments.find((c) => c.id === comment.id);
       if (current === undefined) return;
-      await etn.comments.remove(networkId, current.id, current.version);
+      // Своё удаление: эхо comment.deleted гасится один раз (ревизия 0.17.3).
+      ownDeletes.add(current.id);
+      try {
+        await etn.comments.remove(networkId, current.id, current.version);
+      } catch (err) {
+        ownDeletes.delete(current.id);
+        throw err;
+      }
+      ownVersions.delete(current.id);
       invalidateQueries(queryKeys.indicators(ctx.ownerId));
       // Активность записи двигает updated_at владельца (ошибка 228df7a4): гасим
       // ключи владельца тем же набором, что роутер на событиях comment.* (04344707).
       signalOwnerActivity(ctx.ownerId);
+      // Открытая вкладка «Метаданные» показывает свежие время и автора без
+      // переоткрытия (ошибка 7064b22b).
+      void refreshEditorOwnerMeta(ctx.ownerType, ctx.ownerId);
       if (selectedId === comment.id) showEmptyEditor();
       await reload();
     } catch (err) {

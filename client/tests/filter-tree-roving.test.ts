@@ -168,7 +168,7 @@ describe('дерево условий: roving-каретка (6136196f, зада
       assert.equal(items.length, 2, 'две строки условий');
       const stops = items.filter((item) => item.tabIndex === 0);
       assert.equal(stops.length, 1, 'ровно одна строка — остановка Tab');
-      assert.equal(stops[0], items[0], 'без каретки остановка — первая строка');
+      assert.ok(stops[0] === items[0], 'без каретки остановка — первая строка');
       assert.equal(items[1]!.tabIndex, -1, 'вторая строка вне Tab-обхода');
       for (const item of items) {
         for (const control of item.findAll(
@@ -202,13 +202,13 @@ describe('дерево условий: roving-каретка (6136196f, зада
       assert.equal(first.classList.contains('is-current'), true, 'каретка встала на первую строку');
 
       assert.equal(press(first, 'ArrowDown'), true, 'ArrowDown обработан навигацией списка');
-      assert.equal(active(), second, 'DOM-фокус перешёл на вторую строку');
+      assert.ok(active() === second, 'DOM-фокус перешёл на вторую строку');
       assert.equal(second.tabIndex, 0, 'Tab-стоп переехал вместе с кареткой');
       assert.equal(first.tabIndex, -1, 'прежняя строка выведена из Tab-обхода');
       assert.equal(second.classList.contains('is-current'), true, 'каретка и фокус согласованы');
 
       assert.equal(press(second, 'ArrowUp'), true, 'ArrowUp обработан');
-      assert.equal(active(), first, 'фокус вернулся на первую строку');
+      assert.ok(active() === first, 'фокус вернулся на первую строку');
 
       // Перенос — только с Alt: обычная стрелка модель не меняет.
       assert.deepEqual(
@@ -259,7 +259,7 @@ describe('дерево условий: roving-каретка (6136196f, зада
       assert.equal(press(item, 'Enter'), true, 'Enter на строке обработан списком');
       const what = item.findAll((node) => node.classList.contains('ft-row__what'))[0];
       assert.ok(what !== undefined, 'кнопка «Что» есть в строке');
-      assert.equal(active(), what, 'Enter перевёл фокус в первый контрол строки');
+      assert.ok(active() === what, 'Enter перевёл фокус в первый контрол строки');
       assert.equal(item.classList.contains('is-current'), true, 'каретка осталась на строке');
 
       // Tab из контрола идёт по контролам этой же строки: опа → удаление →
@@ -279,7 +279,10 @@ describe('дерево условий: roving-каретка (6136196f, зада
         ['ft-row__op', 'ft-row__remove', 'ft-issue__text'],
         'Tab обходит контролы строки, включая фразу диагностики',
       );
-      assert.equal(active(), current, 'с последнего контрола Tab покидает дерево, а не ходит по кругу');
+      assert.ok(
+        active() === current,
+        'с последнего контрола Tab покидает дерево, а не ходит по кругу',
+      );
       const issueText = active();
       assert.equal(issueText!.tabIndex, -1, 'фраза диагностики — не отдельная остановка Tab');
 

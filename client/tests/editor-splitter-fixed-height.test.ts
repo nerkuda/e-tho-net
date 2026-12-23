@@ -114,23 +114,31 @@ describe('always-fixed политика сплиттера (bug 4cc6248c, тре
     }
   });
 
-  it('вкладка «Упоминания» использует общую раскладку клампов для всех групп', () => {
+  it('вкладка «Упоминания» использует пропорциональную раскладку групп (исключение 0.17.3)', () => {
     const src = readText(SRC.links);
     assert.ok(
       src.includes("'links.backlinks', 'links.text-mentions', 'links.publications'"),
-      'all three flat groups share the relayout',
+      'all three flat groups share the proportional layout and storage keys',
     );
     assert.ok(
-      src.includes('applyTabGroupClamp(group, groupKeys[i]!'),
-      'each group uses applyTabGroupClamp with its own persist key',
+      src.includes('distributeGroupHeights('),
+      'the links tab computes group heights with the pure proportional layout',
     );
     assert.ok(
-      /persistKey:\s*'links\.mentions'/.test(src),
-      'splitter carries the persistKey for the mentions height',
+      src.includes('groupWeightSplitter('),
+      'the links tab uses the weighted pair splitter (drag 1:1, pair sum constant)',
     );
     assert.ok(
-      /persistKey:\s*'links\.publications'/.test(src),
-      'publications splitter carries its own persist key',
+      src.includes('saveGroupWeights('),
+      'dragged weights are persisted under the group keys',
+    );
+    assert.ok(
+      !src.includes("persistKey: 'links.mentions'") && !src.includes("'links.mentions'"),
+      'legacy links.mentions key is neither read nor written',
+    );
+    assert.ok(
+      !src.includes('applyTabGroupClamp('),
+      'the links tab no longer uses the paired fixed-clamp layout',
     );
   });
 

@@ -1,0 +1,107 @@
+{
+  "name": "e0c0ef0c-compat-outdated-en",
+  "description": "GUI-гейт ошибки e0c0ef0c (en): отказ подключения из-за несовместимых версий до аутентификации. Режим стенда объявлен в stand: serverEnv задаёт серверу ETN_CLIENT_COMPATIBILITY='>=0.16.0 <0.17.0' и ETN_RECOMMENDED_CLIENT_VERSION=0.16.5 (клиент 0.17.3 вне диапазона сервера), clientEnv — локаль ОС ETN_FAKE_SYSTEM_LANGS=en-US, stubMain включает стаб main. Проверяются локализованная строка отказа на экране подключения (connect.failed.address + connect.reason.compatibility + reason/facts из вердикта, без технического текста main и без кириллицы на en/zh), блокирующий вердикт getCompatibility, что блокирующий диалог до входа не показывается, форма возвращается в рабочее состояние и коды границы addProfile (server_address_invalid, api_key_empty) в конверте ошибки IPC. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-compat-outdated-en.scenario.json (режим стенда объявлен в stand сценария).",
+  "stand": {
+    "stubMain": true,
+    "clientEnv": {
+      "ETN_FAKE_SYSTEM_LANGS": "en-US"
+    },
+    "serverEnv": {
+      "ETN_CLIENT_COMPATIBILITY": ">=0.16.0 <0.17.0",
+      "ETN_RECOMMENDED_CLIENT_VERSION": "0.16.5"
+    }
+  },
+  "timeout": 240000,
+  "texts": {
+    "expectedError": {
+      "ru": "Не удалось подключиться к серверу {{serverUrl}}: версии несовместимы — Клиент не подходит серверу — работа с этим сервером невозможна. Клиент 0.17.3, сервер 0.17.3, требуется >=0.16.0 <0.17.0",
+      "en": "Failed to connect to server {{serverUrl}}: versions are incompatible — The client does not match the server — this server cannot be used. Client 0.17.3, server 0.17.3, required >=0.16.0 <0.17.0",
+      "zh": "无法连接到服务器 {{serverUrl}}：版本不兼容——客户端版本不符合服务器要求——无法使用此服务器。 客户端 0.17.3，服务器 0.17.3，需要 >=0.16.0 <0.17.0"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "onboarding-lang",
+      "timeout": 20000,
+      "waitFor": "document.documentElement.lang === 'en'"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "refusal-line",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.onboarding-card .error-text')?.textContent?.trim() === '{{text:expectedError}}'"
+    },
+    {
+      "name": "refusal-clean",
+      "probe": "(() => { const err = document.querySelector('.onboarding-card .error-text')?.textContent?.trim() ?? ''; return { cyrillic: /[А-Яа-яЁё]/.test(err), dialogs: document.querySelectorAll('.dialog-backdrop').length, submitDisabled: document.querySelector('.onboarding-card .ui-btn--primary')?.disabled ?? null }; })()",
+      "expect": {
+        "cyrillic": false,
+        "dialogs": 0,
+        "submitDisabled": false
+      }
+    },
+    {
+      "name": "compat-blocked-verdict",
+      "probe": "(async () => { const r = await window.etn.server.getCompatibility(); if (!r) return null; return { status: r.status, banner: r.banner, blocking: r.blocking, reason: r.reason, clientVersion: r.clientVersion, serverVersion: r.serverVersion, serverCompatibility: r.serverCompatibility, recommendedClientVersion: r.recommendedClientVersion }; })()",
+      "expect": {
+        "status": "client-outdated",
+        "banner": "hidden",
+        "blocking": true,
+        "reason": "client-outdated",
+        "clientVersion": "0.17.3",
+        "serverVersion": "0.17.3",
+        "serverCompatibility": ">=0.16.0 <0.17.0",
+        "recommendedClientVersion": null
+      }
+    },
+    {
+      "name": "boundary-profile-codes",
+      "probe": "(async () => { const wipe = (res) => res && res.__etnError ? { envelope: true, code: res.error.code, detailsCode: res.error.details?.code ?? null, field: res.error.details?.field ?? null } : { envelope: false, issue: res ? 'result' : 'null' }; const badUrl = wipe(await window.etn.server.addProfile({ label: 'E0C0', baseUrl: 'ftp://e0c0', apiKey: 'k' })); const emptyKey = wipe(await window.etn.server.addProfile({ label: 'E0C0', baseUrl: 'http://e0c0.invalid', apiKey: '' })); return { badUrl, emptyKey }; })()",
+      "expect": {
+        "badUrl": {
+          "envelope": true,
+          "code": "VALIDATION_ERROR",
+          "detailsCode": "server_address_invalid",
+          "field": "base_url"
+        },
+        "emptyKey": {
+          "envelope": true,
+          "code": "VALIDATION_ERROR",
+          "detailsCode": "api_key_empty",
+          "field": "api_key"
+        }
+      }
+    },
+    {
+      "name": "final-surfaces-clean",
+      "probe": "(() => { const nodes = [...document.querySelectorAll('.onboarding-card .error-text, .dialog-backdrop, .notice')]; const joined = nodes.map((e) => e.innerText || '').join(' '); return { cyrillic: /[А-Яа-яЁё]/.test(joined), notices: document.querySelectorAll('.notice').length }; })()",
+      "expect": {
+        "cyrillic": false,
+        "notices": 0
+      }
+    }
+  ]
+}

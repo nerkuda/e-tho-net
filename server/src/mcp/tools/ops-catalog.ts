@@ -129,17 +129,28 @@ export interface OpParamDoc {
 
 /**
  * Аргумент, при котором действие, помеченное `readOnly`, фактически пишет в БД
- * (ошибка df2d971f). Пример — `thoughts.mentions_scan` с `create_links: true`:
- * базовый режим читает, режим создания связей изменяет. Диспетчер `etn.ops`
- * считает такой вызов изменяющим и применяет к нему гейт обслуживания, как к
+ * или на диск (ошибка df2d971f; наличие параметра — ошибка 7fe66e8e). Примеры:
+ * `thoughts.mentions_scan` с `create_links: true` (базовый режим читает, режим
+ * создания связей изменяет) и `export.subgraph` с `destination` (без него —
+ * архив в ответе, с ним — запись `.etnx` на ФС). Диспетчер `etn.ops` считает
+ * такой вызов изменяющим и применяет к нему гейт обслуживания, как к
  * действиям с `readOnly: false`.
  */
-export interface MutatingParamRule {
-  /** Имя параметра в `params` действия. */
-  param: string;
-  /** Значение параметра, включающее мутацию (строгое равенство). */
-  equals: string | number | boolean;
-}
+export type MutatingParamRule =
+  | {
+      /** Имя параметра в `params` действия. */
+      param: string;
+      /** Значение параметра, включающее мутацию (строгое равенство). */
+      equals: string | number | boolean;
+      present?: undefined;
+    }
+  | {
+      /** Имя параметра в `params` действия. */
+      param: string;
+      /** Параметр присутствует в `params` (значение не `undefined`) — мутация. */
+      present: true;
+      equals?: undefined;
+    };
 
 /**
  * Запись реестра редких операций. `tool` — имя снятого инструмента (совпадает
@@ -670,7 +681,8 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     effects:
       'physically deletes the rows of the thought from the layer (the thought itself, synonyms, property values, comments with targets, ' +
       'attachments and its edges); the base is not touched. The thought returns to the base state; one created only ' +
-      'in the layer — disappears. Journal row `layer.updated`, an audit entry.',
+      'in the layer — disappears. Journal row `layer.updated`, `thought`/`link`/`comment`/`attachment` `deleted` rows for entities the discard removed ' +
+      '(no live row left; for an attachment — also no live ownership left), an audit entry.',
     errors: '`VALIDATION_ERROR` (base/service layer, no thought changes), `NOT_FOUND`.',
     paramsContract: LayersDiscard,
   },
@@ -775,7 +787,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     action: 'thoughts.mentions_scan',
     tool: 'etn.thoughts.mentions_scan',
     group: 'thoughts',
-    when: 'scan a text/comment for thought mentions; with `create_links: true` also creates links',
+    when: 'scan text for mentions; with `create_links: true` creates links',
     params: [
       { name: 'network_id', required: true, desc: 'network' },
       { name: 'text', desc: 'text to scan (XOR with `source`)' },
@@ -814,7 +826,12 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     ],
     destructive: false,
     readOnly: false,
-    effects: 'materializes the subgraph in the target network in one transaction; events of the created thoughts/links.',
+    effects:
+      'materializes the subgraph in the target network in one transaction; events of the created thoughts/links; ' +
+      'parts that could not be carried over are returned in `warnings` instead of being lost silently: ' +
+      '`PROPERTY_NOT_COPIED` (property values, e.g. a `cross_network_ref` whose target is unavailable or points ' +
+      'to the target network itself), `PERMANENT_COMMENT_NOT_COPIED` (a thought/link permanent comment), ' +
+      '`ATTACHMENT_NOT_COPIED` (a thought/link attachment), `LINK_NOT_COPIED` (a link not created on `reuse`).',
     errors: '`VALIDATION_ERROR` (duplicates/missing ontology/HOME as a root).',
     paramsContract: ThoughtsCopySubtree,
   },
@@ -1044,55 +1061,60 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     action: 'export.subgraph',
     tool: 'etn.export.subgraph',
     group: 'export',
-    when: 'export a subgraph as Markdown/HTML/`.etnx` archive (in the response or as a file by path)',
+    when: 'export a subgraph as Markdown/HTML/`.etnx` (response or file)',
     params: [
       { name: 'network_id', required: true, desc: 'network' },
       { name: 'seed_ids', required: true, desc: 'traversal seeds (≤ 50)' },
       { name: 'radius', required: true, desc: 'subgraph traversal radius from the seeds (0 — seeds only)' },
       { name: 'format', desc: '`markdown` (default) | `html` | `etnx`' },
       { name: 'etnx_options', desc: 'for `etnx`: `{ include_types?, include_attachments?, include_chronology?, include_subtree?, subtree_depth? (1..20) }`' },
-      { name: 'destination', desc: 'only for `format: "etnx"`: `{ kind: "etnx_file", path, overwrite? }` — the server writes the archive at an ABSOLUTE path on its FS (like `import.subgraph.source`) and returns `{ path, size, counts }` instead of `content_b64`; an existing file — only with `overwrite: true`' },
+      { name: 'destination', desc: 'only for `format: "etnx"`: `{ kind: "etnx_file", path, overwrite? }` — the server writes the archive to a real path inside the server export directory `<dataDir>/exports` (symlinks and `..` cannot escape it; an external path needs `ETN_ALLOW_EXTERNAL_EXPORT_PATHS`, off by default) and returns `{ path, size, counts }` instead of `content_b64`; an existing file — only with `overwrite: true`' },
     ],
     destructive: false,
     readOnly: true,
+    // Круг 1 (2026-12-19, решение оркестратора, вариант B): без `destination` —
+    // чтение (архив в `content_b64`), с `destination` — запись `.etnx` на ФС,
+    // поэтому вызов с `destination` изменяющий для гейта обслуживания.
+    mutatingParams: [{ param: 'destination', present: true }],
     effects:
-      'read-only; `format: etnx` without `destination` returns a base64 archive in `content_b64`; with `destination` — writes a file by path (the server FS) and returns `{ path, size, counts }` (thoughts/links/attachments/types). The subgraph is exported from the seeds: "the whole network" is emulated by the HOME seed with `include_subtree: true` and `subtree_depth` (up to 20) — `radius` is then secondary.',
-    errors: '`VALIDATION_ERROR`, `INTERNAL`.',
+      'read-only without `destination`: `format: etnx` returns a base64 archive in `content_b64` — the diskless alternative for agents (`markdown`/`html` return text in the response); mutating with `destination`: writes the `.etnx` archive only inside `<dataDir>/exports` (symlinks and `..` cannot escape it; an outside path is `FORBIDDEN` unless `ETN_ALLOW_EXTERNAL_EXPORT_PATHS` is enabled), returns `{ path, size, counts }` (thoughts/links/attachments/types), and is blocked during server maintenance (SERVER_UPDATING) as any mutating call. The subgraph is exported from the seeds: "the whole network" is emulated by the HOME seed with `include_subtree: true` and `subtree_depth` (up to 20) — `radius` is then secondary.',
+    errors:
+      '`VALIDATION_ERROR`, `FORBIDDEN` (`destination.path` outside the export directory, `details.field = "destination.path"`, `details.reason = "outside_export_dir"`), `INTERNAL`.',
     paramsContract: ExportSubgraph,
   },
   {
     action: 'import.dry_run',
     tool: 'etn.import.dry_run',
     group: 'import',
-    when: 'preview of an `.etnx` import: the plan and conflicts without side effects',
+    when: 'preview of an `.etnx` import: the plan, conflicts and warnings without side effects',
     params: [
       { name: 'network_id', required: true, desc: 'target network' },
-      { name: 'source', required: true, desc: '`{ kind: "etnx_file", path }` or `{ kind: "etnx_base64", content_base64 }`' },
-      { name: 'collision_policy', desc: '`fail` | `rename` | `skip` | `overwrite`' },
+      { name: 'source', required: true, desc: '`{ kind: "etnx_file", path }` (the path must be inside the server import directory `<dataDir>/imports`; an external path needs `ETN_ALLOW_EXTERNAL_IMPORT_PATHS`, off by default) or `{ kind: "etnx_base64", content_base64 }`' },
     ],
     destructive: false,
     readOnly: true,
     effects:
-      'read-only (manifest validation + plan); no writes. `plan.rejected: true` with `collision_policy: fail` and conflicts — the import will be rejected entirely. Each conflict: `{ kind: "duplicate_id" | "duplicate_title", id, title, existing_id, reason }`.',
-    errors: '`VALIDATION_ERROR`.',
+      'read-only (manifest validation + the same dry-run plan as REST preview, rolled back); no writes. `etnx_file` reads only a real file inside `<dataDir>/imports` (symlinks and `..` cannot escape it); an outside path is `FORBIDDEN` with `details.reason = "outside_import_dir"` unless `ETN_ALLOW_EXTERNAL_IMPORT_PATHS` is enabled. Returns `{ ok: true, manifest_version, source_network_name, plan, conflicts, warnings }`. Single merge policy: `plan.rejected` is always `false`; `plan` has `{ rejected, thoughts, links, comments, attachments, thought_types, link_types, properties, type_properties, publications, shelves }` with counts matching the actual import. Each conflict: `{ kind: "duplicate_id" | "duplicate_title", id, title, existing_id, reason }`; `warnings` is always an array of `{ code, entity_type?, entity_id?, details? }` (no free text).',
+    errors:
+      '`VALIDATION_ERROR`, `NOT_FOUND` (`etnx_file` missing inside the import directory, `details.path`), `FORBIDDEN` (`etnx_file` outside the import directory, `details.field = "source.path"`, `details.reason = "outside_import_dir"`).',
     paramsContract: ImportDryRun,
   },
   {
     action: 'import.subgraph',
     tool: 'etn.import.subgraph',
     group: 'import',
-    when: 'apply `.etnx` to a network in one transaction',
+    when: 'apply `.etnx` to a network in one transaction under the single merge policy',
     params: [
       { name: 'network_id', required: true, desc: 'target network' },
-      { name: 'source', required: true, desc: '`{ kind: "etnx_file", path }` or `{ kind: "etnx_base64", content_base64 }`' },
-      { name: 'collision_policy', desc: '`fail` | `rename` | `skip` | `overwrite` (default overwrite)' },
+      { name: 'source', required: true, desc: '`{ kind: "etnx_file", path }` (the path must be inside the server import directory `<dataDir>/imports`; an external path needs `ETN_ALLOW_EXTERNAL_IMPORT_PATHS`, off by default) or `{ kind: "etnx_base64", content_base64 }`' },
       { name: 'parent_thought_id', desc: 'where to hang the roots (by default — HOME)' },
     ],
     destructive: true,
     readOnly: false,
-    effects: 'materializes thoughts/links/comments/attachments; returns counters and `layer`.',
+    effects:
+      'materializes thoughts/links/comments/attachments under the single merge policy (Q16; `duplicate_id`/`duplicate_title` conflicts are merged, not rejected). `imported` repeats the full `ImportSummary` (including `warnings` and `manifest_version`) plus `updated_thought_ids`, `updated_link_ids`, `created_attachment_ids`, `updated_attachment_ids`; top level is `{ imported, conflicts, manifest_version, layer, request_id }` (`conflicts` is empty on success). `etnx_file` reads only a real file inside `<dataDir>/imports` (symlinks and `..` cannot escape it); an outside path is `FORBIDDEN` with `details.reason = "outside_import_dir"` unless `ETN_ALLOW_EXTERNAL_IMPORT_PATHS` is enabled.',
     errors:
-      '`VALIDATION_ERROR` (collisions with `fail`); `details.conflicts` — the same record shape as in `import.dry_run`: `{ kind: "duplicate_id" | "duplicate_title", id, title, existing_id, reason }`.',
+      '`VALIDATION_ERROR`, `NOT_FOUND` (`etnx_file` missing inside the import directory, `details.path`), `FORBIDDEN` (`etnx_file` outside the import directory, `details.field = "source.path"`, `details.reason = "outside_import_dir"`).',
     paramsContract: IMPORT_SUBGRAPH,
   },
 
@@ -1237,7 +1259,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     action: 'comments.delete',
     tool: 'etn.comments.delete',
     group: 'comments',
-    when: 'delete a comment (permanent or chronological) together with attachments',
+    when: 'delete a comment (permanent or chronological) with its targets',
     params: [
       { name: 'network_id', required: true, desc: 'network' },
       { name: 'comment_id', required: true, desc: 'comment id' },
@@ -1245,7 +1267,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     ],
     destructive: true,
     readOnly: false,
-    effects: 'deletes the comment, event `comment.deleted`.',
+    effects: 'deletes the comment and its targets, event `comment.deleted`.',
     errors: '`NOT_FOUND`, `VERSION_CONFLICT`.',
     paramsContract: CommentsDelete,
   },
@@ -2082,21 +2104,25 @@ export const OPS_ACTIONS_BY_TOOL: ReadonlyMap<string, OpEntry> = new Map(
 export const OPS_ACTION_NAMES: readonly string[] = OPS_ACTIONS.map((e) => e.action);
 
 /**
- * Пишет ли вызов действия при данных аргументах (ошибка df2d971f).
+ * Пишет ли вызов действия при данных аргументах (ошибка df2d971f; наличие
+ * параметра — 7fe66e8e).
  *
  * Единственный источник решения «изменяющее/читающее» для диспетчера
  * `etn.ops`: действие с `readOnly: false` изменяет всегда; действие с
  * `readOnly: true` — только когда аргументы совпали с `mutatingParams`
- * (например, `thoughts.mentions_scan` с `create_links: true`). Сравнение
- * строгое — до валидации `params` значения имеют исходный JSON-тип, а
- * неверный тип отклонит контракт.
+ * (например, `thoughts.mentions_scan` с `create_links: true` или
+ * `export.subgraph` с `destination`). Сравнение равенства строгое — до
+ * валидации `params` значения имеют исходный JSON-тип, а неверный тип
+ * отклонит контракт; правило `present` срабатывает на само наличие параметра.
  */
 export function isMutatingOpCall(
   entry: OpEntry,
   params: Readonly<Record<string, unknown>>,
 ): boolean {
   if (!entry.readOnly) return true;
-  return (entry.mutatingParams ?? []).some((rule) => params[rule.param] === rule.equals);
+  return (entry.mutatingParams ?? []).some((rule) =>
+    rule.present === true ? params[rule.param] !== undefined : params[rule.param] === rule.equals,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -2109,8 +2135,9 @@ export function isMutatingOpCall(
  * примеры, исторические экскурсы), либо устройство системы целиком — тема
  * `model`: витрина `tools/list` остаётся короткой, а деталь читается по
  * `topic` без бюджета префилла. В реестре гайда каждая тема — одна строка,
- * поэтому реестр обязан оставаться ≤ 16 КБ (0.11.1, задача 094653b6: кап поднят
- * с 10 КБ под перенос 25 публикационных/полочных действий).
+ * поэтому реестр обязан оставаться ≤ 20 КБ (0.11.1, задача 094653b6: кап поднят
+ * с 10 КБ под перенос 25 публикационных/полочных действий; 0.17.3, задача
+ * 37ef3206: 16 384 → 20 480 Б, пересмотр ADR b2eebf8b от 2026-12-20).
  */
 export interface GuideTopic {
   /**
@@ -2415,9 +2442,9 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
       '`any_of`/`all_of`/`none_of` — for sets (a link property and multiple scalar',
       'properties `config.multiple` — `text` and `url`): `value` — a non-empty array of ids/strings;',
       'the intersection is non-empty / the set contains all listed / there is no intersection. For a',
-      'multiple `text` (the value is a comma-joined string) and a multiple `url`',
-      '(a JSON array) `in`/`not_in`/`any_of`/`all_of`/`none_of` match ELEMENT BY ELEMENT; a single',
-      'property — an exact comparison by the stored string.',
+      'multiple `text` and a multiple `url` (both stored as a JSON array of strings since 0.17.3,',
+      'bug 328189e2) `in`/`not_in`/`any_of`/`all_of`/`none_of` match ELEMENT BY ELEMENT; a legacy',
+      'scalar of a multiple `text` is ONE value, a single property — an exact comparison by the stored string.',
       '',
       '## Response',
       'Carries the `thought_types` reference plus optional `resolved_types`/`resolved_properties` echoes',

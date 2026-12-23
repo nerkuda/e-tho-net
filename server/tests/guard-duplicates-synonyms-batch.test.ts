@@ -17,6 +17,7 @@ import DatabaseConstructor from 'better-sqlite3';
 
 import { createInMemoryNetworkDb, type NetworkDb } from '../src/db/network-db.js';
 import { findDuplicates } from '../src/domain/search-service.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /** True when the `better-sqlite3` native binding loads. */
 function nativeAvailable(): boolean {
@@ -185,3 +186,19 @@ describe(
     });
   },
 );
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '94cfcba284ebc26b';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: '0 поштучных SELECT … WHERE thought_id = ? при нескольких тирах', hash: '64b95391154a03f5' },
+  { name: 'синонимы каждого hit — свои, в порядке ORDER BY synonym, без загрязнения', hash: 'dc67059d2b8b05ee' },
+  { name: 'мутация: прежний SQL поштучного чтения распознаётся сторожем', hash: '119f8a2fe71ef0e9' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-duplicates-synonyms-batch.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

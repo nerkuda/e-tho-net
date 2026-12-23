@@ -49,6 +49,7 @@ import { describe, it } from 'node:test';
 import ts from 'typescript';
 
 import { readRendererCss } from './renderer-css.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MARKDOWN_FIELD = fs.readFileSync(
@@ -293,3 +294,25 @@ describe('guard: панель кнопок поля комментария — �
     assert.match(body, /min-height:\s*0/, 'область текста просмотра должна ужиматься (min-height: 0)');
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'e47e694b52f74b08';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'структура сборки поля распознана (корень, область правки, контейнер прокрутки)', hash: 'ae088fbe28e5b8a9' },
+  { name: 'документ редактора обёрнут в контейнер прокрутки (editor.dom внутри .md-field-scroll)', hash: '903d1547133ed0e2' },
+  { name: 'узел панели modeActions.root прикрепляется ТОЛЬКО к корню поля (не внутрь .md-field-scroll/.md-field-area)', hash: '274e71ffe002e43d' },
+  { name: 'в просмотре (view-путь) панель присутствует как прямой ребёнок корня поля', hash: '72e2135bf9c9bfd0' },
+  { name: 'контейнер прокрутки действительно прокручивается', hash: '19206162a63a3001' },
+  { name: 'в ограниченном поле редактор прокручивается внутри области, не переполняя её', hash: '1f9216f4b24fbcd4' },
+  { name: 'в правке панель кнопок — в потоке под полем и не ужимается', hash: '783635c1ccc7c21f' },
+  { name: 'в просмотре панель кнопок приклеена к ВЕРХНЕМУ правому углу поля (top: 0, не bottom)', hash: '57c6ab122cd8e428' },
+  { name: 'в ограниченном поле текст просмотра прокручивается внутри .md-field-view (поле и кнопка не сдвигаются)', hash: '17cad4b5a3668646' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-comment-actions-placement.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

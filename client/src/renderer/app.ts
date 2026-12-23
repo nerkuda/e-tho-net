@@ -25,6 +25,7 @@ import { errorDialog, hasOpenDialog } from './lib/dialog.js';
 import { flushLiveEdits } from './lib/field-exit.js';
 import { openShortcutEditor } from './lib/shortcut-editor.js';
 import { errText, hasTextSelection } from './lib/dom.js';
+import { openResultFailure } from './lib/main-failure.js';
 import { describeConnectFailure } from './lib/connect-failure.js';
 import { etn } from './lib/etn.js';
 import {
@@ -85,7 +86,12 @@ import {
 import { notice } from './lib/notice.js';
 import { logUiEvent } from './lib/ui-log.js';
 import { measureSegment, segmentStart } from './lib/slow-segment.js';
-import { UI_STATE_KEY, PREF_KEY, parseStoredCanvasLinkFilter } from '@etn/shared';
+import {
+  UI_STATE_KEY,
+  PREF_KEY,
+  parseStoredCanvasBackground,
+  parseStoredCanvasLinkFilter,
+} from '@etn/shared';
 import { applyCanvasZoom } from './canvas/canvas-zoom.js';
 import { getCanvasCursor, resetCanvasCursor } from './canvas/kbd-nav.js';
 import { resolveThoughtCopyTarget, screenThoughtSource } from './lib/screen-thought-source.js';
@@ -156,7 +162,7 @@ import {
   findOpenTargetTab,
   isCurrentScreenPair,
 } from './screens/tabs/tab-state.js';
-import { serverLabelOf, resolveWorkspaceView, store, type WorkspaceView } from './state.js';
+import { dropDeletedEditorTarget, serverLabelOf, resolveWorkspaceView, store, type WorkspaceView } from './state.js';
 import { syncLayersForTab } from './screens/layers.js';
 import { t } from './lib/i18n.js';
 
@@ -279,6 +285,10 @@ async function openNetworkBody(
   // fall back to the live `show_on_map` default.
   const canvasLinkFilterPref = prefs.find((p) => p.key === PREF_KEY.CANVAS_LINK_FILTER);
   const canvasLinkFilter = parseStoredCanvasLinkFilter(canvasLinkFilterPref?.value);
+  // Фон карты (задача ad682693, 0.17.3): отсутствие настройки — `absent`,
+  // действует legacy-совместимость (картинка, если она есть, иначе `none`).
+  const canvasBackgroundPref = prefs.find((p) => p.key === PREF_KEY.CANVAS_BACKGROUND);
+  const canvasBackground = parseStoredCanvasBackground(canvasBackgroundPref?.value);
 
   const [
     cloudWidthRaw,
@@ -392,6 +402,7 @@ async function openNetworkBody(
     showInactive,
     showTrash,
     canvasLinkFilter,
+    canvasBackground,
     cloudWidth: parseCloudWidth(cloudWidthRaw),
     cloudGap: parseCloudGap(cloudGapRaw),
     canvasZoom: parseCanvasZoom(canvasZoomRaw),
@@ -942,6 +953,10 @@ export { requireNetworkId };
 export async function onThoughtDeleted(deletedId: string, realtime = false): Promise<void> {
   const networkId = store.state.networkId;
   if (networkId === null) return;
+  // Открытая в редакторе мысль, если удалена именно она, сбрасывается тем же
+  // помощником, что и внешнее событие (ошибка 095cbb6b); повторный вызов из
+  // `invalidateStructuresThought`/эха идемпотентен.
+  dropDeletedEditorTarget('thought', deletedId);
   // Причина дальнейших инвалидаций: realtime-канал (focus-lost от сервера)
   // или локальное действие (удаление из корзины/контекстного меню).
   const cause = realtime ? REALTIME_CONTROL_CAUSE : LOCAL_CAUSE;
@@ -1120,7 +1135,10 @@ export async function boot(): Promise<void> {
     }),
     subscribe: (listener) => store.subscribe(listener),
     // Страница релиза клиента — только через `client-update.ts` (задача 61cec451).
-    openExternal: (url) => etn.system.openClientUpdatePage(url),
+    openExternal: async (url) => {
+      const failure = openResultFailure(await etn.system.openClientUpdatePage(url));
+      return failure ?? '';
+    },
     // «Обновить сервер» из блокирующего диалога — реальный диалог обновления
     // (элемент c9c96e5c, задача ca26c59d); роль администратора проверяет сам.
     openServerUpdate: () => openServerUpdateDialog(),

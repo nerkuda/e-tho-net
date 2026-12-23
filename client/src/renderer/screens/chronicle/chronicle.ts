@@ -129,6 +129,7 @@ import { onRoutedRealtimeEvent } from '../../lib/live/event-router.js';
 import { isThoughtVisualEvent } from '../../lib/live/thought-visual-events.js';
 import { isTrashVisibilityEvent } from '../../lib/live/trash-events.js';
 import { matchesKeyPrefix, queryKeys } from '../../lib/live/query-keys.js';
+import { signalOwnerActivityChanged } from '../../lib/live/mutator.js';
 import {
   asRealtimeCause,
   invalidateQueries,
@@ -1075,6 +1076,11 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
     onPanelCollapsed: (collapsed) => {
       tasksSplitter.hidden = collapsed;
     },
+    // Экран смонтирован заранее (скрытый вид рабочего пространства):
+    // стартовую загрузку панели делает `refresh()` входа в вид, иначе на
+    // входе она шла поверх уже сделанной — два запроса на каждый срез
+    // (ошибка 5616a8d9).
+    deferInitialLoad: true,
   });
   tasksPanel = tasksHandle;
   // «Задачи и напоминания» — отдельная экранная панель «Дневника» (af1b8485
@@ -2810,13 +2816,24 @@ async function saveRecordDates(
   }
 }
 
-async function removeRecord(id: string): Promise<void> {
+/**
+ * Удалить запись ленты. Экспортируется ради поведенческого теста (ошибка
+ * 90d40f50): `etn.comments.remove` возвращает void, поэтому сигнал активности
+ * владельцев шлётся здесь явно по `fresh.targets`.
+ */
+export async function removeRecord(id: string): Promise<void> {
   const ok = await confirmDialog(t('diary.deleteTitle'), t('diary.deleteQuestion'), true);
   if (!ok) return;
   const networkId = requireNetworkId();
   try {
     const fresh = await etn.comments.get(networkId, id);
     await etn.comments.remove(networkId, id, fresh.version);
+    // `comments.remove` возвращает void (ответа с targets нет) — явный сигнал
+    // активности владельцев по прочитанным целям (ошибка 90d40f50): открытый
+    // редактор любого из них перечитает строки «кем и когда изменено».
+    for (const target of fresh.targets) {
+      signalOwnerActivityChanged(target.owner_type, target.owner_id);
+    }
     // Локальная мутация — тем же путём, что чужая: гасим ключ слоя, лента
     // перечитается отложенно до уже загруженной глубины (дозагруженные «+50»
     // не теряем, прокрутка не прыгает — f5809943).

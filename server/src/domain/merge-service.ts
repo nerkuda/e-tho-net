@@ -48,6 +48,7 @@ import { randomUUID } from 'node:crypto';
 import {
   BASE_LAYER_ID,
   EtnError,
+  type Comment,
   type LayerDiscardReport,
   type LayerMergeConflict,
   type LayerMergeMissingClosure,
@@ -61,6 +62,8 @@ import {
   type LayerResetOverrideReport,
   type LayerThoughtMergeMode,
   type LayerThoughtMergeResult,
+  type Link,
+  type Thought,
 } from '@etn/shared';
 
 import { renderMarkdown } from '@etn/markdown';
@@ -77,6 +80,8 @@ import {
   queueTaskReparseAtLayer,
 } from './task-projection.js';
 import { purgeTrash } from './trash-service.js';
+import type { DeletedAttachmentSnapshot } from './owner-cleanup.js';
+import type { WriteActivityEntry } from './write-wrapper.js';
 
 /** Subset selection of a partial merge: logical row ids per branchable table. */
 export type MergeSelection = Partial<Record<BranchableTable, string[]>>;
@@ -93,6 +98,10 @@ export interface LayerMergeOutcome extends LayerMergeReport {
    * 1f7f789b «авто-свёртка при слиянии слоя»): сколько ключевых сущностей
    * получили итоговую запись и сколько детальных строк удалено из журнала. */
   activity_rollup: { groups: number; removed: number };
+  /** Записи журнала авто-очистки корзины (Phase F): deleted-строки фактически
+   * удалённых purge-жертв, включая attachment/deleted (ошибка c997ddc7).
+   * Фасад пишет их в `runWrite` того же вызова — в слой основы. */
+  purge_activity: readonly WriteActivityEntry[];
 }
 
 /** A physical row of a branchable table, keyed by rowid. */
@@ -1200,9 +1209,9 @@ function mergeLayerInner(
   ].map(([publication_id, count]) => ({ publication_id, count }));
 
   // --- Phase F: trash auto-purge (§8.4, same call as layer deletion) ------
-  // Исход очистки (события/журнал) здесь не раздаётся — события раздаёт
-  // фасад по `deleted_*_ids` отчёта.
-  const purge = purgeTrash(ndb).result;
+  // События раздаёт фасад по `deleted_*_ids` отчёта, записи журнала
+  // (включая attachment/deleted — ошибка c997ddc7) — через `purge_activity`.
+  const purge = purgeTrash(ndb);
 
   // --- Phase G: авто-свёртка событий журнала для слоя (задача 6bcccd2b,
   // требование 1f7f789b «авто-свёртка при слиянии слоя»). Детальные
@@ -1217,12 +1226,13 @@ function mergeLayerInner(
     reorder_collapsed,
     publication_reorder_collapsed,
     reserve_layer_id: reserveLayerId,
-    purged: purge.purged,
-    deleted_thought_ids: purge.deleted_thought_ids,
-    deleted_link_ids: purge.deleted_link_ids,
+    purged: purge.result.purged,
+    deleted_thought_ids: purge.result.deleted_thought_ids,
+    deleted_link_ids: purge.result.deleted_link_ids,
     merged_layer: { id: layer.id, title: layer.title },
     target_layer: { id: target.id, title: target.title },
     activity_rollup: activityRollup,
+    purge_activity: purge.activity ?? [],
   };
 }
 
@@ -1680,21 +1690,134 @@ export function mergeLayerThought(
   }
 }
 
+/** Снимок мысли, физически удалённой отказом слоя (ошибка ef36e23a). */
+export type DiscardThoughtSnapshot = Pick<Thought, 'id' | 'title' | 'type_id'>;
+
+/** Снимок связи, физически удалённой отказом слоя (ошибка ef36e23a). */
+export type DiscardLinkSnapshot = Pick<Link, 'id' | 'source_id' | 'target_id' | 'type_id'>;
+
+/** Снимок комментария, физически удалённого отказом слоя (ошибка ef36e23a). */
+export type DiscardCommentSnapshot = Pick<Comment, 'id' | 'owner_type' | 'body_md'>;
+
+/**
+ * Итог отказа слоя: отчёт операции плюс снимки сущностей, которые отказ убрал
+ * физически: вложения (ошибка 0f3600f7), мысль, связи и комментарии слоя
+ * (ошибка ef36e23a). Фасад пишет по ним `deleted` в журнал активности
+ * (требование b0c7a57c); в ответ операции снимки не входят.
+ */
+export interface LayerDiscardOutcome extends LayerDiscardReport {
+  deleted_attachments: DeletedAttachmentSnapshot[];
+  deleted_thoughts: DiscardThoughtSnapshot[];
+  deleted_links: DiscardLinkSnapshot[];
+  deleted_comments: DiscardCommentSnapshot[];
+}
+
+/**
+ * Снимки живых строк слоя (`deleted = 0`), которые отказ физически удалит:
+ * читаются ДО удаления (ошибки 0f3600f7, ef36e23a). Надгробия слоя
+ * (`deleted = 1`) пропускаются — сущность уже скрыта в слое, повторной записи
+ * `deleted` нет.
+ */
+function readDiscardSnapshots<T>(
+  ndb: NetworkDb,
+  table: BranchableTable,
+  columns: string,
+  layerId: string,
+  ids: readonly string[],
+): T[] {
+  const snapshots: T[] = [];
+  for (let i = 0; i < ids.length; i += 500) {
+    const chunk = ids.slice(i, i + 500);
+    const rows = ndb
+      .prepare(
+        `SELECT ${columns} FROM ${table} -- layers:physical-read
+          WHERE layer_id = ? AND deleted = 0 AND id IN (${chunk.map(() => '?').join(', ')})`,
+      )
+      .all(layerId, ...chunk) as T[];
+    snapshots.push(...rows);
+  }
+  return snapshots;
+}
+
+/**
+ * Осталась ли строка сущности живой в рабочих слоях после удаления строк
+ * отказа: живая строка (`deleted = 0`) в слое с `is_service = 0`. Нет — отказ
+ * физически убрал сущность, и в журнал идёт `deleted` (ошибка ef36e23a).
+ */
+function rowSurvivesDiscard(
+  ndb: NetworkDb,
+  table: 'thoughts' | 'links' | 'comments' | 'attachments',
+  id: string,
+): boolean {
+  const row = ndb
+    .prepare(
+      `SELECT 1 FROM ${table} t -- layers:physical-read
+         JOIN layers l ON l.id = t.layer_id AND l.is_service = 0
+        WHERE t.id = ? AND t.deleted = 0
+        LIMIT 1`,
+    )
+    .get(id);
+  return row !== undefined;
+}
+
+/**
+ * Осталось ли у вложения что-то живое в рабочих слоях после удаления строк
+ * отказа: живая строка `attachments` или живое владение (ADR 9f90b010), как в
+ * исчезновении вложения при слиянии (Phase E2 выше). Нет — отказ физически
+ * убрал вложение, и в журнал идёт `attachment`/`deleted` (ошибка 0f3600f7).
+ */
+function attachmentSurvivesDiscard(ndb: NetworkDb, attachmentId: string): boolean {
+  if (rowSurvivesDiscard(ndb, 'attachments', attachmentId)) return true;
+  return hasLiveOwnershipAnywhere(ndb, attachmentId);
+}
+
 /**
  * «Отказаться от изменений»: физически удалить из слоя все строки, принадлежащие
  * мысли (замкнутое подмножество {@link collectThoughtLayerRows}). Основа не
  * затрагивается: мысль возвращается к своему состоянию в основе, а созданная
  * только в слое — исчезает. Деструктивно по смыслу (правки слоя теряются),
- * поэтому GUI спрашивает подтверждение.
+ * поэтому GUI спрашивает подтверждение. Сущности, физически убранные отказом
+ * (не осталось живой строки в рабочих слоях; для вложения — ещё и живого
+ * владения), возвращаются в `deleted_thoughts`/`deleted_links`/
+ * `deleted_comments`/`deleted_attachments` — фасад пишет по ним `deleted` в
+ * журнал активности (ошибки ef36e23a, 0f3600f7, требование b0c7a57c).
  */
 export function discardLayerThought(
   ndb: NetworkDb,
   layerId: string,
   thoughtId: string,
-): LayerDiscardReport {
+): LayerDiscardOutcome {
   return ndb.transaction(() => {
     const { layer, target } = loadMergeTarget(ndb, layerId);
     const selection = collectThoughtLayerRows(ndb, layerId, thoughtId);
+    const thoughtSnapshots = readDiscardSnapshots<DiscardThoughtSnapshot>(
+      ndb,
+      'thoughts',
+      'id, title, type_id',
+      layerId,
+      selection.thoughts ?? [],
+    );
+    const linkSnapshots = readDiscardSnapshots<DiscardLinkSnapshot>(
+      ndb,
+      'links',
+      'id, source_id, target_id, type_id',
+      layerId,
+      selection.links ?? [],
+    );
+    const commentSnapshots = readDiscardSnapshots<DiscardCommentSnapshot>(
+      ndb,
+      'comments',
+      'id, owner_type, body_md',
+      layerId,
+      selection.comments ?? [],
+    );
+    const attachmentSnapshots = readDiscardSnapshots<DeletedAttachmentSnapshot>(
+      ndb,
+      'attachments',
+      'id, title, url, file_path',
+      layerId,
+      selection.attachments ?? [],
+    );
     const discarded: Record<string, number> = {};
     let total = 0;
     for (const table of BRANCHABLE_TABLES) {
@@ -1731,6 +1854,18 @@ export function discardLayerThought(
       thought_id: thoughtId,
       discarded,
       total,
+      deleted_attachments: attachmentSnapshots.filter(
+        (snapshot) => !attachmentSurvivesDiscard(ndb, snapshot.id),
+      ),
+      deleted_thoughts: thoughtSnapshots.filter(
+        (snapshot) => !rowSurvivesDiscard(ndb, 'thoughts', snapshot.id),
+      ),
+      deleted_links: linkSnapshots.filter(
+        (snapshot) => !rowSurvivesDiscard(ndb, 'links', snapshot.id),
+      ),
+      deleted_comments: commentSnapshots.filter(
+        (snapshot) => !rowSurvivesDiscard(ndb, 'comments', snapshot.id),
+      ),
     };
   });
 }

@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const SERVER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WORKFLOWS = path.resolve(SERVER_ROOT, '..', '.github', 'workflows');
@@ -110,3 +111,19 @@ describe('метки macOS-раннеров релизных конвейеро�
     assert.doesNotMatch(text, /arch -x86_64/, 'Rosetta-обход из прежнего плана не возвращается');
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '9b30dfd78c83886f';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'release.yml: mcpb-бандлы собираются на поддерживаемых macOS 15', hash: '6f7a614c77b1337f' },
+  { name: 'npm-package.yml: prebuild darwin-arm64 — на поддерживаемом macOS 15', hash: '06bdd0f14108cc6d' },
+  { name: 'release.yml: комментарий описывает новый план без Rosetta', hash: '6ef0461cc4c5fcc2' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-release-runners.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

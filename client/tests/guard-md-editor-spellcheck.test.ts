@@ -21,6 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MD_EDITOR = path.join(CLIENT_ROOT, 'src', 'renderer', 'editor', 'md-editor.ts');
@@ -72,3 +73,17 @@ test('1e373ac7: главный процесс задаёт языки спелл
     "В списке языков спеллчекера нет 'en-US' (задача 1e373ac7).",
   );
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'a8056ae5917a3793';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-md-editor-spellcheck.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

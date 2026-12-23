@@ -9,7 +9,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import type { ThoughtCopyWarning } from '@etn/shared';
+
 import {
+  copyWarningPartKeys,
+  copyWarningPropertyKeys,
   getClipboard,
   initNativeCopyTracking,
   remapSameNetworkLinks,
@@ -116,6 +120,72 @@ describe('clipboard.thoughtIdLink', () => {
 
   it('returns cross-network id link', () => {
     assert.equal(thoughtIdLink(T1, NET_A, NET_B), `[[n:${NET_A}#${T1}]]`);
+  });
+});
+
+describe('clipboard.copyWarningPropertyKeys (ошибка 24d1293a)', () => {
+  const warning = (properties: string[]): ThoughtCopyWarning => ({
+    code: 'PROPERTY_NOT_COPIED',
+    thought_id: T1,
+    source_thought_id: T2,
+    properties,
+    message: `Не удалось перенести значения свойств: ${properties.join(', ')}.`,
+  });
+
+  it('собирает уникальные свойства из всех предупреждений, сохраняя порядок', () => {
+    const keys = copyWarningPropertyKeys([
+      warning(['кросс-ссылка', 'обычное']),
+      warning(['обычное', 'кросс-ссылка', 'ещё']),
+    ]);
+    assert.deepEqual(keys, ['кросс-ссылка', 'обычное', 'ещё']);
+  });
+
+  it('пустой результат при отсутствии предупреждений', () => {
+    assert.deepEqual(copyWarningPropertyKeys([]), []);
+    assert.deepEqual(copyWarningPropertyKeys(undefined), []);
+  });
+});
+
+describe('clipboard.copyWarningPartKeys (ошибка e1b5daa0)', () => {
+  const warning = (
+    code: ThoughtCopyWarning['code'],
+    part: ThoughtCopyWarning['part'],
+  ): ThoughtCopyWarning => ({
+    code,
+    part,
+    thought_id: T1,
+    source_thought_id: T2,
+    properties: [],
+  });
+
+  it('собирает уникальные части комментария/вложения/связи, сохраняя порядок', () => {
+    const parts = copyWarningPartKeys([
+      warning('PERMANENT_COMMENT_NOT_COPIED', 'permanent_comment'),
+      warning('ATTACHMENT_NOT_COPIED', 'attachment'),
+      warning('PERMANENT_COMMENT_NOT_COPIED', 'permanent_comment'),
+      warning('LINK_NOT_COPIED', 'link'),
+    ]);
+    assert.deepEqual(parts, ['permanent_comment', 'attachment', 'link']);
+  });
+
+  it('свойства в общий тост частей не попадают', () => {
+    assert.deepEqual(
+      copyWarningPartKeys([
+        {
+          code: 'PROPERTY_NOT_COPIED',
+          part: 'property',
+          thought_id: T1,
+          source_thought_id: T2,
+          properties: ['кросс-ссылка'],
+        },
+      ]),
+      [],
+    );
+  });
+
+  it('пустой результат при отсутствии предупреждений', () => {
+    assert.deepEqual(copyWarningPartKeys([]), []);
+    assert.deepEqual(copyWarningPartKeys(undefined), []);
   });
 });
 

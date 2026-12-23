@@ -1,13 +1,19 @@
 /**
  * Editor tab «Упоминания» (задача 8ab775d9, единая модель связей;
- * 08-ui-spec.md §6.7). Для мысли — две плоские сворачиваемые группы,
- * разделённые сплиттером высоты:
- *  - «Ссылки на мысль» (явные `[[#<id>]]` в body_md);
- *  - «Упоминания в тексте» (FTS5 по title/synonyms).
+ * 08-ui-spec.md §6.7). Для мысли — три плоские сворачиваемые группы:
+ *  - «Ссылки на мысль» (`links.backlinks`, явные `[[#<id>]]` в body_md);
+ *  - «Упоминания в тексте» (`links.text-mentions`, FTS5 по title/synonyms);
+ *  - «Публикации» (`links.publications`, использования в публикациях).
  * Строки открывают упоминающую мысль (focus) или связь (link editor);
- * активная вкладка не меняется. Сплиттер и фиксированные высоты действуют
- * только когда ОБЕ группы развёрнуты — свёрнутая схлопывается до заголовка,
- * единственная развёрнутая растягивается на всю вкладку.
+ * активная вкладка не меняется.
+ *
+ * Раскладка (ревизия 0.17.3, ошибка e47ed4f3): развёрнутые группы делят
+ * высоту вкладки пропорционально весам (по умолчанию — поровну); веса
+ * хранятся под ключами групп в L4 `ui_state.editor_list_heights`; разделитель
+ * есть только между двумя соседними развёрнутыми группами, иначе скрыт и
+ * бездействует для мыши и клавиатуры; одна развёрнутая занимает всё место,
+ * все свёрнуты — тел и разделителей нет. Чистая раскладка — `links-layout.ts`,
+ * перетаскивание пары — `groupWeightSplitter` (`splitter.ts`).
  *
  * Прямые типизированные связи и структурные «Родители»/«Потомки» живут
  * на вкладке «Свойства» как свойства-связи (счётчики + чипы). Мини-граф
@@ -22,6 +28,7 @@
 
 import type {
   BacklinkHit,
+  Link,
   MentionHit,
   PublicationUsageItem,
   RecordHit,
@@ -31,7 +38,11 @@ import type {
 import { focusFromUi, requireNetworkId } from '../app.js';
 // Облачка мыслей во вкладке «Связи» (эндпоинты и строки упоминаний) собирает
 // общая фабрика: значок, цвета, начертание, бледность и единые жесты.
-import { createThoughtCloud, type ThoughtCloudActions } from '../lib/thought-cloud.js';
+import {
+  createThoughtCloud,
+  thoughtVisualSignature,
+  type ThoughtCloudActions,
+} from '../lib/thought-cloud.js';
 import { t } from '../lib/i18n.js';
 import { showOutOfCanvasThoughtMenu } from '../canvas/context-menu.js';
 import { div, el, isConnectionLostError, renderHtml, span } from '../lib/dom.js';
@@ -46,6 +57,7 @@ import {
   REALTIME_REFETCH_MAX_WAIT_MS,
   REALTIME_REFETCH_WINDOW_MS,
   asRealtimeCause,
+  matchesKeyPrefix,
   onQueryInvalidated,
   queryKeys,
 } from '../lib/live/index.js';
@@ -57,16 +69,25 @@ import {
   openRecordInEditor,
   openThoughtInEditor,
   registerTabContent,
+  registerTabRetarget,
   type EditorContext,
   type TabPaneLifecycle,
 } from './editor.js';
 import { groupSection } from './group.js';
-import { applyTabGroupClamp } from './list-heights.js';
+import { getListClamp, saveGroupWeights } from './list-heights.js';
+import { distributeGroupHeights, LINKS_MIN_BODY_PX } from './links-layout.js';
 import { paintWikiIdsInSnippet, resolveWikiIdsInSnippet } from './wiki-link-resolver.js';
-import { rowSplitter } from './splitter.js';
+import {
+  groupWeightSplitter,
+  type GroupWeightMap,
+  type WeightedGroupSnapshot,
+} from './splitter.js';
 
 /** Cap on the batched resolve call — server-side limit of `thoughts.resolve`. */
 const RESOLVE_BATCH = 100;
+
+/** Высота полосы `.row-splitter` по CSS — запасной размер, если она скрыта. */
+const SPLITTER_FALLBACK_PX = 14;
 
 /**
  * Слот группы-списка «Упоминаний»: перечитывание, пока её тело построено.
@@ -80,6 +101,12 @@ interface MentionsSlot {
   reload: (() => void) | null;
   /** Волна пришла, пока вкладка была скрыта: перечитать при показе. */
   dirty: boolean;
+  /**
+   * Класс инвалидаций слоя, который перечитывает эту группу: `mentions` —
+   * `comment.*`/`link.*` (ошибка 91b8afbb); `publications` — `pub-assembly`
+   * (ошибка b351a692).
+   */
+  kind: 'mentions' | 'publications';
 }
 
 /** Тело группы снято (свёрнута) — перечитывать нечего, слот очищается. */
@@ -103,10 +130,47 @@ const MENTIONS_LINK_EVENT_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Realtime-свежесть вкладки «Упоминания» (ошибка 91b8afbb; 08-ui-spec.md §6.7,
- * ревизия 2026-11-11). Механизм — как у вкладки «Свойства» (прецедент
- * cb875d0c/343448b6): подписка `onQueryInvalidated` на слой данных и
- * коалесирование волны тем же окном реестра запросов.
+ * События мыслей-концов связи во вкладке «Мысли» редактора связи (ошибка
+ * e77a8aae): изменение мысли (название, тип/визуал, активность, пометка
+ * корзины) и её удаление. События `link.*` вкладку не касаются.
+ */
+const LINK_THOUGHTS_EVENT_TYPES: ReadonlySet<string> = new Set([
+  'thought.updated',
+  'thought.deleted',
+]);
+
+/**
+ * Слот одного конца связи во вкладке «Мысли»: ролевая сборка блока и
+ * построенные узлы. Слоты сопоставляются по РОЛИ (источник/назначение), а не
+ * по id мысли: самопетля `source_id === target_id` даёт два блока одной мысли.
+ */
+interface LinkEndpointSlot {
+  /** Собрать блок конца: подпись роли + облачко мысли. */
+  build: (ref: ThoughtRef) => HTMLElement;
+  /** Построенный блок `.link-endpoint`; `null` — конца нет (удалён/нет в ответе). */
+  block: HTMLElement | null;
+  /** Облачко мысли внутри блока; `null` пока блока нет. */
+  cloud: HTMLElement | null;
+  /** id мысли в облачке: репойнт на другую мысль с той же подписью пересобирает облачко. */
+  thoughtId: string | null;
+  /** Визуальная подпись облачка — пересборка только при её смене. */
+  signature: string | null;
+}
+
+/**
+ * Перецеливание построенной вкладки «Мысли» редактора связи на новые концы
+ * (ошибка 2ad817d8): редактор зовёт его из хука `registerTabRetarget('links')`
+ * при `link.updated` с `source_id`/`target_id` и при смене открытой связи.
+ * Ключ — корень `.link-thoughts-tab`: состояние слотов и подписки живёт в
+ * замыкании сборки вкладки.
+ */
+const linkThoughtsRetargets = new WeakMap<HTMLElement, (nextLink: Link) => void>();
+
+/**
+ * Realtime-свежесть вкладки «Упоминания» (ошибки 91b8afbb и b351a692;
+ * 08-ui-spec.md §6.7, ревизия 2026-11-11). Механизм — как у вкладки
+ * «Свойства» (прецедент cb875d0c/343448b6): подписка `onQueryInvalidated` на
+ * слой данных и коалесирование волны тем же окном реестра запросов.
  *
  * **Адресация.** `comment.*` — глобальный сигнал {@link queryKeys.mentionsAll}:
  * строку «Ссылок на мысль» порождает постоянный комментарий ЛЮБОГО владельца
@@ -117,13 +181,20 @@ const MENTIONS_LINK_EVENT_TYPES: ReadonlySet<string> = new Set([
  * концы ребра: роутер гасит `focus:@<end>`, вкладка реагирует только если конец
  * — показанная мысль (чужая окрестность — не её дело, урок cb875d0c).
  * Окрестность фокуса на `comment.*` не гасится сознательно (ошибка 206e33a1).
+ * «Публикации» слушают инвалидацию `pub-assembly` (все и `pub-assembly:@id`):
+ * её гасят события публикаций (`publication.updated|order.reordered|
+ * exclusions.changed|rebuilt|trashed|restored|purged`) и всё, что меняет
+ * состав/роли мысли в публикациях (свойства-значения, мысли, рёбра,
+ * комментарии, определения типов/свойств). Классы не смешиваются: волна
+ * `thought.updated`/`property-value.*` перечитывает только «Публикации», а не
+ * списки упоминаний.
  *
  * **Поведение.** Повторы событий волны схлопываются окном
  * {@link REALTIME_REFETCH_WINDOW_MS} с жёстким сроком
  * {@link REALTIME_REFETCH_MAX_WAIT_MS} от первого события (как у «Свойств»,
- * ошибка da7bbb53): одна волна — один проход по развёрнутым группам. Скрытая
- * вкладка не читает: копит «грязные» слоты и перечитывает их на
- * `lifecycle.onShow` — та же граница чтения, что у вкладки «Свойства».
+ * ошибка da7bbb53): одна волна — один проход по затронутым развёрнутым
+ * группам. Скрытая вкладка не читает: копит «грязные» слоты и перечитывает их
+ * на `lifecycle.onShow` — та же граница чтения, что у вкладки «Свойства».
  */
 function createMentionsRefresher(
   root: HTMLElement,
@@ -133,7 +204,7 @@ function createMentionsRefresher(
 ): void {
   let windowTimer: ReturnType<typeof setTimeout> | null = null;
   let maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
-  let pending = false;
+  const pending = new Set<MentionsSlot>();
 
   const clearTimers = (): void => {
     if (windowTimer !== null) {
@@ -149,8 +220,10 @@ function createMentionsRefresher(
   /** Закрытие окна: перечитываем ровно построенные тела показанной вкладки. */
   const flush = (): void => {
     clearTimers();
-    pending = false;
-    for (const slot of slots) {
+    const targets = new Set<MentionsSlot>(pending);
+    pending.clear();
+    for (const slot of slots) if (slot.dirty) targets.add(slot);
+    for (const slot of targets) {
       if (slot.reload === null) {
         slot.dirty = false;
         continue;
@@ -164,15 +237,17 @@ function createMentionsRefresher(
     }
   };
 
-  /** Завести/продлить окно волны (жёсткий срок — от первого события). */
-  const request = (): void => {
+  /** Завести/продлить окно волны для слотов указанного класса. */
+  const request = (kind: MentionsSlot['kind']): void => {
+    const targets = slots.filter((slot) => slot.kind === kind && slot.reload !== null);
+    if (targets.length === 0) return;
     // Скрытая вкладка не читает: помечаем построенные тела и выходим — их
     // перечитает `onShow` (иначе фоновая вкладка грузила бы сервер зря).
     if (!root.isConnected) {
-      for (const slot of slots) if (slot.reload !== null) slot.dirty = true;
+      for (const slot of targets) slot.dirty = true;
       return;
     }
-    pending = true;
+    for (const slot of targets) pending.add(slot);
     if (windowTimer !== null) clearTimeout(windowTimer);
     windowTimer = setTimeout(flush, REALTIME_REFETCH_WINDOW_MS);
     if (maxWaitTimer === null) maxWaitTimer = setTimeout(flush, REALTIME_REFETCH_MAX_WAIT_MS);
@@ -181,22 +256,26 @@ function createMentionsRefresher(
   const unsubscribe = onQueryInvalidated((prefix, _keys, cause) => {
     const evt = asRealtimeCause(cause);
     if (evt === null) return;
-    if (MENTIONS_COMMENT_EVENT_TYPES.has(evt.type)) {
+    if (MENTIONS_COMMENT_EVENT_TYPES.has(evt.type) && prefix === queryKeys.mentionsAll()) {
       // Сигнал один: на прочие префиксы события (`structures-page`,
-      // `chronicle-feed`, …) вкладка не реагирует и не плодит перечитываний.
-      if (prefix === queryKeys.mentionsAll()) request();
+      // `chronicle-feed`, …) вкладка не реагирует и не плодит перечитываний;
+      // `pub-assembly` того же события проверяется ниже.
+      request('mentions');
       return;
     }
-    if (!MENTIONS_LINK_EVENT_TYPES.has(evt.type)) return;
-    if (prefix === queryKeys.focus(ownerId)) request();
+    if (MENTIONS_LINK_EVENT_TYPES.has(evt.type) && prefix === queryKeys.focus(ownerId)) {
+      request('mentions');
+      return;
+    }
+    if (matchesKeyPrefix(prefix, queryKeys.publicationAssemblyAll())) request('publications');
   });
 
   lifecycle.onShow(() => {
-    if (pending || slots.some((slot) => slot.dirty)) flush();
+    if (pending.size > 0 || slots.some((slot) => slot.dirty)) flush();
   });
   lifecycle.onDispose(() => {
     clearTimers();
-    pending = false;
+    pending.clear();
     unsubscribe();
     for (const slot of slots) dropMentionsSlot(slot);
   });
@@ -205,6 +284,28 @@ function createMentionsRefresher(
 /** Registers the «Упоминания» tab content (thoughts and links). */
 export function registerLinksTab(): void {
   registerTabContent('links', buildLinksTab);
+  // Хук общий для владельцев мысли и связи (id вкладки — `links`): связь
+  // перецеливает концы «Мыслей» на месте (ошибка 2ad817d8), владелец-мысль
+  // возвращает `false` — редактор сохраняет для «Упоминаний» прежний путь
+  // пересборки/отложенной сборки скрытой вкладки.
+  registerTabRetarget('links', retargetLinksTab);
+}
+
+/**
+ * Хук `registerTabRetarget('links')`. Для открытой связи перецеливает
+ * построенную вкладку «Мысли» на концы нового `ctx.link` (корень и блоки
+ * концов сохраняют узлы, облачка пересобираются внутри блоков; скрытая
+ * вкладка копит dirty и читает на показе). Для владельца-мысли возвращает
+ * `false`: «Упоминания» хук не меняет.
+ */
+function retargetLinksTab(pane: HTMLElement, ctx: EditorContext): boolean {
+  if (ctx.ownerType !== 'link' || ctx.link === null) return false;
+  const root = pane.querySelector<HTMLElement>('.link-thoughts-tab');
+  if (root === null) return false;
+  const retarget = linkThoughtsRetargets.get(root);
+  if (retarget === undefined) return false;
+  retarget(ctx.link);
+  return true;
 }
 
 /**
@@ -219,12 +320,14 @@ export function buildLinksTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): 
 
   const root = div('links-tab');
 
-  // Обе группы-списка получают слот realtime-перечитывания: их строки
-  // порождают комментарии и рёбра (ошибка 91b8afbb), а раскрытие и потолок
-  // строк обязаны пережить волну. «Публикации» живут своим запросом и в
-  // realtime-свежесть вкладки не входят (граница задачи).
-  const backlinksSlot: MentionsSlot = { reload: null, dirty: false };
-  const textMentionsSlot: MentionsSlot = { reload: null, dirty: false };
+  // Все три группы получают слот realtime-перечитывания: строки «Ссылок на
+  // мысль» и «Упоминаний в текстах» порождают комментарии и рёбра (ошибка
+  // 91b8afbb), «Публикаций» — события публикаций и изменения состава/ролей
+  // мысли в них (ошибка b351a692); раскрытие и потолок строк обязаны пережить
+  // волну.
+  const backlinksSlot: MentionsSlot = { reload: null, dirty: false, kind: 'mentions' };
+  const textMentionsSlot: MentionsSlot = { reload: null, dirty: false, kind: 'mentions' };
+  const publicationsSlot: MentionsSlot = { reload: null, dirty: false, kind: 'publications' };
 
   // Три плоские группы на верхнем уровне вкладки — больше нет родительской
   // группы-обёртки и нет отдельной группы «Локальный граф» (мини-граф
@@ -254,35 +357,154 @@ export function buildLinksTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): 
     title: t('publications.mentions.title'),
     lazyCount: true,
     defaultCollapsed: true,
-    buildBody: () => buildPublicationsBody(ctx, lifecycle),
+    onBeforeHide: () => dropMentionsSlot(publicationsSlot),
+    buildBody: () => buildPublicationsBody(ctx, lifecycle, publicationsSlot),
   });
-  // Раскладка групп (приёмка 0.8.1): сплиттеры и фиксированные высоты
-  // действуют, только когда ВСЕ группы развёрнуты; каждая свёрнутая группа
-  // схлопывается до заголовка, а единственная/частично развёрнутые
-  // растягиваются на всю вкладку, сплиттеры над свёрнутыми инертны.
-  const bodyOf = (group: HTMLElement): HTMLElement | null =>
-    group.querySelector(':scope > .group-body') as HTMLElement | null;
+  // Раскладка групп (ревизия 0.17.3, ошибка e47ed4f3): три группы делят
+  // высоту вкладки пропорционально весам; полоса есть только между двумя
+  // соседними развёрнутыми группами, иначе скрыта и бездействует. Веса
+  // хранятся под ключами групп; прежний ключ links.mentions не читается.
   const groups = [backlinks, textMentions, publications];
   const groupKeys = ['links.backlinks', 'links.text-mentions', 'links.publications'];
-  const relayout = (): void => {
-    const all = groups.every((group) => bodyOf(group) !== null);
-    groups.forEach((group, i) => applyTabGroupClamp(group, groupKeys[i]!, all));
+  const bodyOf = (group: HTMLElement): HTMLElement | null =>
+    group.querySelector(':scope > .group-body') as HTMLElement | null;
+  const headerOf = (group: HTMLElement): HTMLElement | null =>
+    group.querySelector(':scope > .group-header') as HTMLElement | null;
+  const storedWeight = (key: string): number | null => {
+    const value = getListClamp(key);
+    return value !== null && Number.isFinite(value) && value > 0 ? value : null;
   };
+  let weights: GroupWeightMap = {
+    [groupKeys[0]!]: storedWeight(groupKeys[0]!),
+    [groupKeys[1]!]: storedWeight(groupKeys[1]!),
+    [groupKeys[2]!]: storedWeight(groupKeys[2]!),
+  };
+
+  function pxOf(value: string): number {
+    const parsed = Number.parseFloat(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+
+  /** Высота заголовка и вертикальных рамок группы — всё, что не тело. */
+  function overheadOf(group: HTMLElement): number {
+    const header = headerOf(group);
+    const headerPx = header !== null ? header.getBoundingClientRect().height : 0;
+    let borderPx = 0;
+    try {
+      const style = typeof getComputedStyle === 'function' ? getComputedStyle(group) : null;
+      borderPx = pxOf(style?.borderTopWidth ?? '') + pxOf(style?.borderBottomWidth ?? '');
+    } catch {
+      borderPx = 0;
+    }
+    return headerPx + borderPx;
+  }
+
+  function snapshotOf(): WeightedGroupSnapshot[] {
+    return groups.map((group, index) => {
+      const key = groupKeys[index]!;
+      const body = bodyOf(group);
+      return {
+        key,
+        expanded: body !== null,
+        body,
+        weight: weights[key] ?? null,
+      };
+    });
+  }
+
+  function splitterPxOf(): number {
+    for (const splitter of splitters) {
+      const height = splitter.getBoundingClientRect().height;
+      if (height > 0) return height;
+    }
+    return SPLITTER_FALLBACK_PX;
+  }
+
+  function relayout(): void {
+    const snapshot = snapshotOf();
+    splitters.forEach((splitter, index) => {
+      const visible = snapshot[index]?.expanded === true && snapshot[index + 1]?.expanded === true;
+      splitter.hidden = !visible;
+    });
+    const containerPx = root.getBoundingClientRect().height;
+    if (!(containerPx > 0)) return;
+    const result = distributeGroupHeights({
+      containerPx,
+      groups: snapshot.map((entry, index) => ({
+        id: entry.key,
+        expanded: entry.expanded,
+        weight: entry.weight,
+        overheadPx: overheadOf(groups[index]!),
+      })),
+      splitterPx: splitterPxOf(),
+      minBodyPx: LINKS_MIN_BODY_PX,
+    });
+    groups.forEach((group, index) => {
+      group.style.flexGrow = '0';
+      group.style.flexShrink = '0';
+      group.style.flexBasis = 'auto';
+      const body = bodyOf(group);
+      if (body === null) return;
+      const height = result.bodies[index];
+      if (height === null || height === undefined) return;
+      body.style.height = `${height}px`;
+      body.style.flexGrow = '0';
+      body.style.flexShrink = '0';
+      body.style.flexBasis = 'auto';
+      body.style.maxHeight = 'none';
+    });
+  }
+
+  function applyWeights(next: GroupWeightMap): void {
+    weights = { ...next };
+    relayout();
+  }
+
+  function commitWeights(next: GroupWeightMap, moved: boolean): void {
+    if (!moved) return;
+    weights = { ...next };
+    const numeric: Record<string, number> = {};
+    for (const key of groupKeys) {
+      const value = weights[key];
+      if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+        numeric[key] = value;
+      }
+    }
+    saveGroupWeights(numeric);
+  }
+
+  const splitters = [
+    groupWeightSplitter({
+      pair: [0, 1],
+      groups: snapshotOf,
+      apply: applyWeights,
+      commit: commitWeights,
+    }),
+    groupWeightSplitter({
+      pair: [1, 2],
+      groups: snapshotOf,
+      apply: applyWeights,
+      commit: commitWeights,
+    }),
+  ];
   for (const group of groups) group.addEventListener('etn:toggled', () => relayout());
   relayout();
-  // persistKey «links.mentions» сохраняем — это та же высота, что была
-  // между группами «Упоминания» и «Локальный граф» раньше, чтобы пользователь
-  // не потерял настройку при миграции вкладки.
-  root.append(
-    backlinks,
-    rowSplitter(() => bodyOf(backlinks), { min: 50, persistKey: 'links.mentions' }),
-    textMentions,
-    rowSplitter(() => bodyOf(textMentions), { min: 50, persistKey: 'links.publications' }),
-    publications,
-  );
+  // Смена размера окна пересчитывает высоты по тем же весам (не пикселям).
+  const resizeObserver =
+    typeof ResizeObserver === 'function' ? new ResizeObserver(() => relayout()) : null;
+  resizeObserver?.observe(root);
+  lifecycle.onDispose(() => {
+    resizeObserver?.disconnect();
+  });
+  root.append(backlinks, splitters[0]!, textMentions, splitters[1]!, publications);
   // Подписка живёт ровно с панелью: снимается на `lifecycle.onDispose` вместе
   // с таймерами волны, а слоты групп очищаются при сворачивании.
-  createMentionsRefresher(root, ctx.ownerId, [backlinksSlot, textMentionsSlot], lifecycle);
+  createMentionsRefresher(
+    root,
+    ctx.ownerId,
+    [backlinksSlot, textMentionsSlot, publicationsSlot],
+    lifecycle,
+  );
   return root;
 }
 
@@ -291,49 +513,251 @@ export function buildLinksTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): 
  * edited link connects, as full thought clouds — «Источник» (`source_id`) and
  * «Назначение» (`target_id`). Both cards come from one `thoughts.resolve`
  * batch; an endpoint that fails to resolve gets no block at all.
+ *
+ * Realtime-свежесть (ошибка e77a8aae; 08-ui-spec.md §6.3, элемент 0115096c,
+ * решения предполёта 688130a6): подписка `onQueryInvalidated` на слой данных
+ * (как у «Упоминаний», прецедент 91b8afbb) слушает волну `thought.updated` /
+ * `thought.deleted` по `queryKeys.focus` своих концов в своей сети. Волна
+ * схлопывается окном {@link REALTIME_REFETCH_WINDOW_MS} с жёстким сроком
+ * {@link REALTIME_REFETCH_MAX_WAIT_MS} в одно перечитывание; скрытая вкладка
+ * копит dirty и читает на `lifecycle.onShow`; `lifecycle.onDispose` снимает
+ * подписку и таймеры; поколение `reloadSeq` отбрасывает поздний ответ.
+ *
+ * **На месте.** Корень `.link-thoughts-tab` и неизменённый блок конца
+ * сохраняют узлы; облачко пересобирается ВНУТРИ своего `.link-endpoint` только
+ * при смене визуальной подписи ({@link thoughtVisualSignature}); заглушка
+ * загрузки/ошибки — отдельный узел-плейсхолдер, снимаемый при показе
+ * содержимого (не `root.replaceChildren()`). Ошибка фонового перечитывания
+ * оставляет прежнее содержимое и повторяет попытку через `onReconnected`/dirty;
+ * текст ошибки — только пока содержимого ещё нет. Пометка корзины остаётся на
+ * месте (бледность + бейдж, `show_trash` не применяется), удалённый конец
+ * убирает свой блок; оба удалены — сообщение о ненайденных концах, редактор
+ * связи не закрывается.
  */
 function buildLinkThoughtsTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLElement {
   const networkId = requireNetworkId();
   const root = div('link-thoughts-tab');
   if (ctx.link === null) return root;
-  const link = ctx.link;
+  let link = ctx.link;
   /** Retry watch armed while a connection-lost error is on screen (de34b35b). */
   let retryStop: (() => void) | null = null;
   let disposed = false;
+  /** Поколение чтения: поздний ответ старого поколения DOM не трогает. */
+  let reloadSeq = 0;
+  /** Слоты концов по ролям: самопетля даёт два блока одной и той же мысли. */
+  const sourceSlot: LinkEndpointSlot = {
+    build: (ref) => endpointBlock(t('linksTab.istochnik'), ref),
+    block: null,
+    cloud: null,
+    thoughtId: null,
+    signature: null,
+  };
+  const targetSlot: LinkEndpointSlot = {
+    build: (ref) => endpointBlock(t('linksTab.naznachenie'), ref),
+    block: null,
+    cloud: null,
+    thoughtId: null,
+    signature: null,
+  };
+  const slots: readonly LinkEndpointSlot[] = [sourceSlot, targetSlot];
+  /** Узел-заглушка вместо блоков: загрузка, ошибка, «концы не найдены». */
+  let placeholder: HTMLElement | null = null;
+  /** На экране уже есть итог чтения (блоки или «концы не найдены»). */
+  let hasContent = false;
+  let windowTimer: ReturnType<typeof setTimeout> | null = null;
+  let maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
+  let pending = false;
+  let dirty = false;
+
+  const clearTimers = (): void => {
+    if (windowTimer !== null) {
+      clearTimeout(windowTimer);
+      windowTimer = null;
+    }
+    if (maxWaitTimer !== null) {
+      clearTimeout(maxWaitTimer);
+      maxWaitTimer = null;
+    }
+  };
+
+  /** Закрытие окна волны: одно перечитывание, если вкладка показана. */
+  const flush = (): void => {
+    clearTimers();
+    pending = false;
+    if (!root.isConnected) {
+      dirty = true;
+      return;
+    }
+    dirty = false;
+    void reload();
+  };
+
+  /** Завести/продлить окно волны (жёсткий срок — от первого события). */
+  const request = (): void => {
+    if (disposed) return;
+    if (!root.isConnected) {
+      dirty = true;
+      return;
+    }
+    pending = true;
+    if (windowTimer !== null) clearTimeout(windowTimer);
+    windowTimer = setTimeout(flush, REALTIME_REFETCH_WINDOW_MS);
+    if (maxWaitTimer === null) maxWaitTimer = setTimeout(flush, REALTIME_REFETCH_MAX_WAIT_MS);
+  };
+
+  const unsubscribe = onQueryInvalidated((prefix, _keys, cause) => {
+    const evt = asRealtimeCause(cause);
+    if (evt === null) return;
+    if (!LINK_THOUGHTS_EVENT_TYPES.has(evt.type)) return;
+    if (evt.network_id !== networkId) return;
+    if (prefix === queryKeys.focus(link.source_id) || prefix === queryKeys.focus(link.target_id)) {
+      request();
+    }
+  });
+
+  lifecycle.onShow(() => {
+    if (pending || dirty) flush();
+  });
   lifecycle.onDispose(() => {
     disposed = true;
+    clearTimers();
+    pending = false;
+    dirty = false;
+    unsubscribe();
     retryStop?.();
     retryStop = null;
+    linkThoughtsRetargets.delete(root);
   });
-  void reload();
 
-  async function reload(): Promise<void> {
-    root.replaceChildren(el('span', 'muted', t('common.loading')));
+  /**
+   * Перецелить вкладку на новые концы связи (внешний `link.updated` с
+   * `source_id`/`target_id` — ошибка 2ad817d8): подписка и чтение начинают
+   * смотреть на `link` замыкания, поэтому меняем его и перечитываем концы
+   * через `flush` — скрытая вкладка копит dirty (`isConnected` проверит сам
+   * `flush`), показанная читает сразу, блоки обновляются на месте.
+   */
+  function retarget(nextLink: Link): void {
+    if (disposed) return;
+    const endsChanged =
+      nextLink.source_id !== link.source_id || nextLink.target_id !== link.target_id;
+    link = nextLink;
+    if (!endsChanged) return;
+    flush();
+  }
+  linkThoughtsRetargets.set(root, retarget);
+  void reload(true);
+
+  function setPlaceholder(node: HTMLElement): void {
+    placeholder?.remove();
+    placeholder = node;
+    root.append(node);
+  }
+
+  function clearPlaceholder(): void {
+    placeholder?.remove();
+    placeholder = null;
+  }
+
+  function dropEndpointSlot(slot: LinkEndpointSlot): void {
+    slot.block?.remove();
+    slot.block = null;
+    slot.cloud = null;
+    slot.thoughtId = null;
+    slot.signature = null;
+  }
+
+  /** Обновить блок конца на месте: без смены мысли/подписи узел облачка не трогаем. */
+  function updateSlot(slot: LinkEndpointSlot, ref: ThoughtRef | undefined): void {
+    if (ref === undefined) {
+      dropEndpointSlot(slot);
+      return;
+    }
+    const signature = thoughtVisualSignature(ref);
+    if (slot.block === null) {
+      const block = slot.build(ref);
+      slot.block = block;
+      slot.cloud = block.querySelector<HTMLElement>('.cloud');
+      slot.thoughtId = ref.id;
+      slot.signature = signature;
+      root.append(block);
+      return;
+    }
+    if (slot.cloud !== null && slot.thoughtId === ref.id && slot.signature === signature) return;
+    const next = buildThoughtCloud(ref);
+    // Фокус внутри пересобираемого облачка (решение предполёта 688130a6:
+    // фокус сохраняется; ошибка 907a2150): замена узла уводит фокус в BODY —
+    // запоминаем до `replaceChild` и возвращаем на новое облачко.
+    const hadFocus =
+      slot.cloud !== null &&
+      typeof document !== 'undefined' &&
+      slot.cloud.contains(document.activeElement);
+    if (slot.cloud !== null && slot.cloud.parentNode === slot.block) {
+      slot.block.replaceChild(next, slot.cloud);
+    } else {
+      slot.block.querySelector('.cloud')?.remove();
+      slot.block.append(next);
+    }
+    if (hadFocus) next.focus();
+    slot.cloud = next;
+    slot.thoughtId = ref.id;
+    slot.signature = signature;
+  }
+
+  /** Держать порядок блоков «Источник» → «Назначение» (append переносит узел). */
+  function orderBlocks(): void {
+    const desired = slots
+      .map((slot) => slot.block)
+      .filter((block): block is HTMLElement => block !== null);
+    const current = [...root.children];
+    if (current.length === desired.length && desired.every((block, i) => current[i] === block)) {
+      return;
+    }
+    for (const block of desired) root.append(block);
+  }
+
+  async function reload(initial = false): Promise<void> {
+    const seq = ++reloadSeq;
+    if (initial) setPlaceholder(el('span', 'muted', t('common.loading')));
     let refs: ThoughtRef[];
     try {
       refs = await etn.thoughts.resolve(networkId, [link.source_id, link.target_id]);
     } catch (err) {
-      if (disposed) return;
-      root.replaceChildren(operationError(err));
+      if (disposed || seq !== reloadSeq) return;
+      if (hasContent) {
+        // Фоновое перечитывание сорвалось — на экране остаётся прежнее
+        // содержимое; повтор — по возврату связи или следующему сигналу.
+        if (isConnectionLostError(err)) {
+          retryStop?.();
+          retryStop = onReconnected(networkId, () => void reload());
+        } else {
+          dirty = true;
+        }
+        return;
+      }
+      setPlaceholder(operationError(err));
       if (isConnectionLostError(err)) {
         retryStop?.();
         retryStop = onReconnected(networkId, () => void reload());
       }
       return;
     }
+    if (disposed || seq !== reloadSeq) return;
     retryStop?.();
     retryStop = null;
-    if (disposed) return;
     const byId = new Map(refs.map((r) => [r.id, r]));
     const source = byId.get(link.source_id);
     const target = byId.get(link.target_id);
     if (source === undefined && target === undefined) {
-      root.replaceChildren(el('p', 'muted', t('linksTab.koncyLinkNotFoundPossibleThought')));
+      for (const slot of slots) dropEndpointSlot(slot);
+      hasContent = true;
+      setPlaceholder(el('p', 'muted', t('linksTab.koncyLinkNotFoundPossibleThought')));
       return;
     }
-    root.replaceChildren();
-    if (source !== undefined) root.append(endpointBlock(t('linksTab.istochnik'), source));
-    if (target !== undefined) root.append(endpointBlock(t('linksTab.naznachenie'), target));
+    hasContent = true;
+    clearPlaceholder();
+    updateSlot(sourceSlot, source);
+    updateSlot(targetSlot, target);
+    orderBlocks();
   }
 
   return root;
@@ -733,8 +1157,17 @@ function publicationRoleLabel(item: PublicationUsageItem): string {
  * входит мысль, с ролью (раздел/текст/прямое свойство). Клик по строке
  * открывает публикацию на странице и якоре, которые посчитал сервер
  * (`usage.page`/`usage.anchor`); у прямой ссылки раздела нет — верх документа.
+ *
+ * Realtime-свежесть (ошибка b351a692): слот `publications` перечитывает
+ * построенное тело на месте по волне `pub-assembly`; при фоновой ошибке
+ * прежнее содержимое остаётся (заглушка ошибки — только пока содержимого нет),
+ * повтор — по возврату связи, следующему сигналу или показу вкладки.
  */
-function buildPublicationsBody(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLElement {
+function buildPublicationsBody(
+  ctx: EditorContext,
+  lifecycle: TabPaneLifecycle,
+  slot: MentionsSlot,
+): HTMLElement {
   const networkId = requireNetworkId();
   const box = div('mentions-body');
   // Список — одна остановка Tab (стандарт 6136196f, задача 9ccc567b): roving
@@ -762,16 +1195,25 @@ function buildPublicationsBody(ctx: EditorContext, lifecycle: TabPaneLifecycle):
   });
   let retryStop: (() => void) | null = null;
   let disposed = false;
+  let loadSeq = 0;
+  /** На экране уже есть итог чтения: фоновая ошибка его не заменяет. */
+  let hasContent = false;
   lifecycle.onDispose(() => {
     disposed = true;
     retryStop?.();
     retryStop = null;
     publicationNav.destroy();
   });
+  // Слот волны: построенное тело перечитывается на месте; свёрнутое —
+  // очищает слот через `onBeforeHide` группы (раскрытие прочитает свежее).
+  slot.dirty = false;
+  slot.reload = () => void reload();
   void reload();
 
   async function reload(): Promise<void> {
-    box.replaceChildren(el('span', 'muted', t('publications.mentions.loading')));
+    const seq = (loadSeq += 1);
+    const stale = (): boolean => disposed || seq !== loadSeq;
+    if (!hasContent) box.replaceChildren(el('span', 'muted', t('publications.mentions.loading')));
     let items: PublicationUsageItem[];
     let total: number;
     let hasMore: boolean;
@@ -781,7 +1223,18 @@ function buildPublicationsBody(ctx: EditorContext, lifecycle: TabPaneLifecycle):
       total = result.total;
       hasMore = result.has_more;
     } catch (err) {
-      if (disposed) return;
+      if (stale()) return;
+      if (hasContent) {
+        // Фоновое перечитывание сорвалось — на экране остаётся прежнее
+        // содержимое; повтор — по возврату связи, следующему сигналу/показу.
+        if (isConnectionLostError(err)) {
+          retryStop?.();
+          retryStop = onReconnected(networkId, () => void reload());
+        } else {
+          slot.dirty = true;
+        }
+        return;
+      }
       box.replaceChildren(operationError(err));
       if (isConnectionLostError(err)) {
         retryStop?.();
@@ -789,9 +1242,10 @@ function buildPublicationsBody(ctx: EditorContext, lifecycle: TabPaneLifecycle):
       }
       return;
     }
+    if (stale()) return;
     retryStop?.();
     retryStop = null;
-    if (disposed) return;
+    hasContent = true;
     box
       .closest('.group')
       ?.dispatchEvent(new CustomEvent('etn:set-count', { detail: `(${total})` }));

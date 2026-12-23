@@ -32,6 +32,7 @@ import {
   listSourceFiles,
   type GuardRule,
   type GuardViolation,
+  selfSourceAnchorSuite,
 } from './guard-helpers.js';
 import { readRendererCss } from './renderer-css.js';
 
@@ -192,3 +193,21 @@ describe('guard: компонент диалога (a57e7998)', () => {
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '4b53c30ac3cebe23';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'каждый showDialog несёт роль размера', hash: '1307efb216cc20bb' },
+  { name: 'нет старых классов-костылей размеров и самодельных вкладок/сворачиваний', hash: 'aa09ec5352f08baf' },
+  { name: 'у .dialog-box нет авто-высоты', hash: '54d408f0682566c9' },
+  { name: 'правило «роль размера» краснеет на умышленном нарушении', hash: '679889f7c52467c7' },
+  { name: 'правило «старые классы» краснеет на умышленном нарушении', hash: 'b6c7179fc16f9238' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-ui-dialog.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

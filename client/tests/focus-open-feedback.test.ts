@@ -178,7 +178,7 @@ describe('хит-связь в результатах поиска (ошибка
     await search.searchInternals.openLinkHit('link-gone');
 
     assert.equal(opened, 0, 'редактор не открыт для устаревшего хита');
-    assert.equal(errorToast(), null, 'stale-хит не шумит тостом');
+    assert.ok(errorToast() === null, 'stale-хит не шумит тостом');
   });
 
   it('сетевой отказ установки фокуса: тост, редактор не открыт', async () => {
@@ -221,7 +221,7 @@ describe('хит-связь в результатах поиска (ошибка
     await search.searchInternals.openLinkHit('link-3');
 
     assert.equal(opened, 0, 'редактор не открыт');
-    assert.equal(errorToast(), null, 'stale-хит не шумит тостом');
+    assert.ok(errorToast() === null, 'stale-хит не шумит тостом');
   });
 
   it('успех: фокус установлен, связь открыта в редакторе', async () => {
@@ -243,7 +243,7 @@ describe('хит-связь в результатах поиска (ошибка
 
     assert.deepEqual(focused, [THOUGHT_ID], 'фокус поставлен на источник связи');
     assert.deepEqual(opened, ['link-4'], 'связь открыта после успешного фокуса');
-    assert.equal(errorToast(), null, 'успешный путь не шумит');
+    assert.ok(errorToast() === null, 'успешный путь не шумит');
   });
 
   it('строка-запись с привязкой-связью: сетевой отказ — тост (тот же класс)', async () => {
@@ -297,7 +297,7 @@ describe('хит-связь в результатах поиска (ошибка
       [`record:${THOUGHT_ID}:comment-7`, `focus:${THOUGHT_ID}`],
       'сначала вход редактора с записью, затем фокус на открываемую привязку',
     );
-    assert.equal(errorToast(), null, 'успешный путь не шумит');
+    assert.ok(errorToast() === null, 'успешный путь не шумит');
   });
 });
 

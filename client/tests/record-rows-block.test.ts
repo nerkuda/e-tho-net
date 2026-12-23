@@ -274,7 +274,7 @@ describe('подблок: вид строки, потолок и подпись 
     });
 
     assert.equal(block.el.querySelectorAll('.record-row').length, hits.length);
-    assert.equal(captionOf(block), null, 'скрывать нечего — подписи нет');
+    assert.ok(captionOf(block) === null, 'скрывать нечего — подписи нет');
     block.destroy();
   });
 
@@ -318,7 +318,7 @@ describe('подблок: вид строки, потолок и подпись 
 
     assert.equal(block.visibleCount, 1, 'счётчик группы — только видимые строки');
     assert.equal(block.total, 1, 'M подписи — видимые строки, а не весь ответ');
-    assert.equal(captionOf(block), null, 'подписи нет: видимая одна');
+    assert.ok(captionOf(block) === null, 'подписи нет: видимая одна');
     block.destroy();
   });
 

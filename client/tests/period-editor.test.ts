@@ -174,7 +174,10 @@ describe('period-editor: режимы и значение', () => {
     const editor = buildPeriodEditor({});
     assert.equal(editor.getMode(), 'date');
     assert.deepEqual(editor.getValue(), { hasTime: false });
-    assert.equal(rootShim(editor.root).querySelector('.pe-time-input'), null, 'в режиме даты времени нет');
+    assert.ok(
+      rootShim(editor.root).querySelector('.pe-time-input') === null,
+      'в режиме даты времени нет',
+    );
   });
 
   it('одна дата заполняет обе границы и не несёт времени', () => {

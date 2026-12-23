@@ -68,6 +68,7 @@ import {
   invalidateGraphTab,
   clearPendingPropertyReveal,
   pendingPropertyRevealFor,
+  refreshEditorOwnerMeta,
   registerTabContent,
   registerTabRetarget,
   type EditorContext,
@@ -103,7 +104,7 @@ import { registryAllowedOppositeTypeIds } from '../lib/link-binding-types.js';
 import {
   buildOutsideReadonlyEdgeChip,
   buildValueEditor,
-  splitMultiValue,
+  updateValueEditor,
 } from './value-editor.js';
 
 /** Reload callback of the currently mounted properties table (or null). */
@@ -577,6 +578,10 @@ async function clearRowValue(ref: RowPropertyRef): Promise<void> {
     const networkId = requireNetworkId();
     if (!ref.isLink) {
       await etn.properties.remove(networkId, ref.ownerType, ref.ownerId, ref.key);
+      // Удаление значения обновляет авторство владельца на сервере (`touchOwner`
+      // без инкремента версии) — освежаем метаданные открытой сущности (ошибка
+      // 46867a36).
+      void refreshEditorOwnerMeta(ref.ownerType, ref.ownerId);
       // Своя мутация значения — граница чтения (спека d9f1dd6f, ошибка
       // da7bbb53, круг 3): чтение, начатое ДО удаления и доехавшее последним,
       // не имеет права вернуть удалённое значение. Сдвигаем поколение
@@ -626,6 +631,9 @@ async function removeOutsideRowValue(ref: RowPropertyRef): Promise<void> {
       ref.key,
       ref.isLink ? ref.side : null,
     );
+    // Удаление значения обновляет авторство владельца на сервере (`touchOwner`)
+    // — освежаем метаданные открытой сущности (ошибка 46867a36).
+    void refreshEditorOwnerMeta(ref.ownerType, ref.ownerId);
     // Своя мутация: поздний ответ чтения, начатого до удаления, не должен
     // вернуть удалённое значение (ошибка da7bbb53, круг 3).
     bumpValueReads({ ownerType: ref.ownerType, ownerId: ref.ownerId });
@@ -1238,25 +1246,31 @@ function buildPropertiesTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HT
     outsideReload?.();
     outsideRefreshCount?.();
   };
-  // Раскладка пары (приёмка 0.8.1): сплиттер и фиксированные высоты действуют
-  // только когда ОБЕ группы развёрнуты; свёрнутая группа схлопывается до
-  // заголовка, единственная развёрнутая растягивается на всю вкладку,
-  // сплиттер над свёрнутой группой инертен (тела нет — bodyOf → null).
+  // Раскладка пары (приёмка 0.8.1, ошибка 763b1eb8): сплиттер и фиксированные
+  // высоты действуют, только когда ОБЕ группы развёрнуты; свёрнутая группа
+  // схлопывается до заголовка, единственная развёрнутая растягивается на всю
+  // вкладку, а полоса скрывается (`hidden` — вне наведения и Tab) и бездействует
+  // для мыши/клавиатуры/программного пути: тело для драга есть только при двух
+  // телах (образец — зоны «Основного», ошибка a869edd7).
   const bodyOf = (group: HTMLElement): HTMLElement | null =>
     group.querySelector(':scope > .group-body') as HTMLElement | null;
+  const splitter = rowSplitter(
+    () => {
+      const typeBody = bodyOf(typeGroup);
+      return typeBody !== null && bodyOf(outsideGroup) !== null ? typeBody : null;
+    },
+    { min: 50, persistKey: 'properties.type' },
+  );
   const relayout = (): void => {
     const both = bodyOf(typeGroup) !== null && bodyOf(outsideGroup) !== null;
     applyTabGroupClamp(typeGroup, 'properties.type', both);
     applyTabGroupClamp(outsideGroup, 'properties.outside', both);
+    splitter.hidden = !both;
   };
   typeGroup.addEventListener('etn:toggled', () => relayout());
   outsideGroup.addEventListener('etn:toggled', () => relayout());
   relayout();
-  box.append(
-    typeGroup,
-    rowSplitter(() => bodyOf(typeGroup), { min: 50, persistKey: 'properties.type' }),
-    outsideGroup,
-  );
+  box.append(typeGroup, splitter, outsideGroup);
   return box;
 }
 
@@ -2321,10 +2335,68 @@ function outsideRowSpec(
    *  (`Ctrl+Enter`/`Escape`, ошибка a34406af) — ключ строки. */
   requestEditExitFocus?: (key: string) => void,
 ): KeyedRenderSpec<OutsideRow> {
+  /** Состояние строки для точечного обновления значения (ошибка e75e66c8). */
+  interface OutsideRowState {
+    ownerId: string;
+    pending: boolean;
+    definition: EffectiveTypeProperty | null;
+    nameCell: HTMLElement | null;
+    valueCell: HTMLElement | null;
+  }
+  const rowStates = new WeakMap<HTMLElement, OutsideRowState>();
+
+  /** Определение строки по значению (сравнение формы и точечный апдейт). */
+  const definitionOf = (current: PropertyValue | LinkPropertyValues): EffectiveTypeProperty => {
+    if (isLinkPropertyValues(current)) {
+      return outsideLinkDefinition(
+        current,
+        target.ownerType,
+        registryLookup?.(current.property_id),
+      );
+    }
+    return outsideDefinitionFromValue(
+      current,
+      target.ownerType,
+      registryLookup?.(current.property_id),
+    );
+  };
+
+  /** Ячейка значения внетиповой строки — общий редактор значения. */
+  const buildValueCell = (
+    current: PropertyValue | LinkPropertyValues,
+    definition: EffectiveTypeProperty,
+  ): HTMLElement => {
+    if (isLinkPropertyValues(current)) {
+      return buildOutsideLinkCell(
+        current,
+        networkId,
+        target.ownerType,
+        target.ownerId,
+        onRemove,
+        linkRefsOf,
+        registryLookup?.(current.property_id),
+        registerPendingCommit,
+      );
+    }
+    return buildEditorCell({
+      networkId,
+      ownerType: target.ownerType,
+      ownerId: target.ownerId,
+      definition,
+      current,
+      onSaved: onRemove,
+      ...(registerPendingCommit !== undefined ? { registerPendingCommit } : {}),
+      ...(requestEditExitFocus !== undefined
+        ? { onEditExit: () => requestEditExitFocus(outsideRowKey(current)) }
+        : {}),
+    });
+  };
+
   const fill = (
     row: HTMLElement,
     value: PropertyValue | LinkPropertyValues | null,
     pending: PendingOutsideProperty | null,
+    ownerId: string,
   ): void => {
     row.replaceChildren();
     row.removeAttribute('data-outside-key');
@@ -2339,11 +2411,20 @@ function outsideRowSpec(
         registerPendingCommit,
         requestEditExitFocus,
       );
+      rowStates.set(row, {
+        ownerId,
+        pending: true,
+        definition: null,
+        nameCell: null,
+        valueCell: null,
+      });
       return;
     }
     const current = value!;
+    const definition = definitionOf(current);
+    let nameCell: HTMLElement;
     if (isLinkPropertyValues(current)) {
-      const { cell: nameCell } = buildPropertyNameCell({
+      const built = buildPropertyNameCell({
         name: current.property_name,
         valueType: 'link',
         linkTypeId: current.link_type_id ?? null,
@@ -2352,6 +2433,7 @@ function outsideRowSpec(
         // (ревизия d9f1dd6f, верификация 9717157f).
         hint: registryLookup?.(current.property_id)?.description ?? current.description ?? null,
       });
+      nameCell = built.cell;
       setTooltip(
         nameCell,
         current.property_id !== ''
@@ -2372,72 +2454,82 @@ function outsideRowSpec(
         },
         () => reorderOf?.(outsideRowKey(current)) ?? null,
       );
-      row.append(nameCell);
-      row.append(
-        buildOutsideLinkCell(
-          current,
-          networkId,
-          target.ownerType,
-          target.ownerId,
-          onRemove,
-          linkRefsOf,
-          registryLookup?.(current.property_id),
-          registerPendingCommit,
-        ),
+    } else {
+      const built = buildPropertyNameCell({
+        name: current.property_name,
+        valueType: current.value_type,
+        hint: registryLookup?.(current.property_id)?.description ?? null,
+      });
+      nameCell = built.cell;
+      setTooltip(
+        nameCell,
+        t('properties.propertyGreaterNotConnectedTipuOwner'),
       );
-      return;
+      wireOutsideRowMenu(
+        nameCell,
+        target,
+        {
+          ownerType: target.ownerType,
+          ownerId: target.ownerId,
+          key: current.property_name,
+          isLink: false,
+          side: null,
+          linkTypeId: null,
+          propertyId: current.property_id,
+        },
+        () => reorderOf?.(outsideRowKey(current)) ?? null,
+      );
     }
-    const { cell: nameCell } = buildPropertyNameCell({
-      name: current.property_name,
-      valueType: current.value_type,
-      hint: registryLookup?.(current.property_id)?.description ?? null,
+    const valueCell = buildValueCell(current, definition);
+    row.append(nameCell, valueCell);
+    rowStates.set(row, {
+      ownerId,
+      pending: false,
+      definition,
+      nameCell,
+      valueCell,
     });
-    setTooltip(
-      nameCell,
-      t('properties.propertyGreaterNotConnectedTipuOwner'),
-    );
-    wireOutsideRowMenu(
-      nameCell,
-      target,
-      {
-        ownerType: target.ownerType,
-        ownerId: target.ownerId,
-        key: current.property_name,
-        isLink: false,
-        side: null,
-        linkTypeId: null,
-        propertyId: current.property_id,
-      },
-      () => reorderOf?.(outsideRowKey(current)) ?? null,
-    );
-    row.append(nameCell);
-    row.append(
-      buildEditorCell({
-        networkId,
-        ownerType: target.ownerType,
-        ownerId: target.ownerId,
-        definition: outsideDefinitionFromValue(
-          current,
-          target.ownerType,
-          registryLookup?.(current.property_id),
-        ),
-        current,
-        onSaved: onRemove,
-        ...(registerPendingCommit !== undefined ? { registerPendingCommit } : {}),
-        ...(requestEditExitFocus !== undefined
-          ? { onEditExit: () => requestEditExitFocus(outsideRowKey(current)) }
-          : {}),
-      }),
-    );
   };
   return {
     key: (row) => (row.pending !== null ? pendingOutsideKey(row.pending) : outsideRowKey(row.value!)),
     build: (row) => {
       const tr = el('tr');
-      fill(tr, row.value, row.pending);
+      fill(tr, row.value, row.pending, row.ownerId);
       return tr;
     },
-    update: (tr, row) => fill(tr, row.value, row.pending),
+    update: (tr, row) => {
+      const state = rowStates.get(tr);
+      if (
+        state === undefined ||
+        state.pending ||
+        row.pending !== null ||
+        state.ownerId !== row.ownerId ||
+        state.definition === null
+      ) {
+        fill(tr, row.value, row.pending, row.ownerId);
+        return;
+      }
+      const current = row.value!;
+      const definition = definitionOf(current);
+      if (!deepEqual(state.definition, definition)) {
+        fill(tr, row.value, row.pending, row.ownerId);
+        return;
+      }
+      const valueCell = state.valueCell;
+      if (valueCell !== null && updateEditorCellValue(valueCell, definition, current)) {
+        return;
+      }
+      // Апдейтера нет (например, read-only чипы ребра без реестрового
+      // свойства) — пересобираем ТОЛЬКО ячейку значения, сохраняя `tr` и
+      // ячейку имени (ошибка e75e66c8).
+      const replacement = buildValueCell(current, definition);
+      if (valueCell !== null && parentNodeOf(valueCell) === tr) {
+        tr.replaceChild(replacement, valueCell);
+      } else {
+        tr.append(replacement);
+      }
+      rowStates.set(tr, { ...state, definition, valueCell: replacement });
+    },
     equals: (a, b) => {
       if (a.ownerId !== b.ownerId) return false;
       if (a.pending !== null || b.pending !== null) {
@@ -2656,6 +2748,9 @@ function buildOutsideLinkCell(
         remaining.length > 0 ? remaining : null,
         side,
       );
+      // Запись значения обновляет авторство владельца (`touchOwner`) — освежаем
+      // метаданные открытой сущности (ошибка 46867a36).
+      void refreshEditorOwnerMeta(ownerType, ownerId);
       repaintAfterLinkValueWrite(ownerType, ownerId);
       // Своё значение свойства-связи меняет состав публикации: сигнал слоя —
       // ускоритель (своё realtime-эхо приходит с B1, но асинхронно); гейт
@@ -2810,6 +2905,48 @@ function buildTypePropertiesBody(
     unreadable: boolean;
   }
 
+  /** Состояние строки для точечного обновления значения (ошибка e75e66c8). */
+  interface TypeRowState {
+    ownerId: string;
+    definition: EffectiveTypeProperty;
+    unreadable: boolean;
+    nameText: HTMLElement;
+    valueCell: HTMLElement | null;
+  }
+  const rowStates = new WeakMap<HTMLElement, TypeRowState>();
+
+  /** Ячейка значения типовой строки — тот же общий редактор значения. */
+  const buildTypeValueCell = (
+    ownerId: string,
+    definition: EffectiveTypeProperty,
+    value: PropertyValue | LinkPropertyValues | undefined,
+    nameText: HTMLElement,
+  ): HTMLElement =>
+    buildEditorCell({
+      networkId,
+      ownerType: target.ownerType,
+      ownerId,
+      definition,
+      current: value,
+      // Сторона адресует запись связи при симметричных именах (аудит цикл 2
+      // требования 87039bc8).
+      side: definition.value_type === 'link' ? linkSideOf(definition) : null,
+      linkRefs: linkRefsByTarget,
+      // Своя запись значения-связи не поднимает версию мысли (гейт полной
+      // пересборки `mountEditor` не срабатывает), а realtime-эхо своего
+      // клиента приходит асинхронно (B1) (G8) — счётчик строки, нарисованный
+      // при `reload()`, перерисовываем здесь же (ошибка 9ee8e608).
+      onLinkCountChange: (next) => {
+        nameText.textContent = propertyNameLabel(definition, next);
+      },
+      registerPendingCommit: pendingCommits.register,
+      // Жест завершения правки (`Ctrl+Enter`/`Escape`) возвращает каретку
+      // этой строке (ошибка a34406af).
+      onEditExit: () => {
+        editExitFocus.request(definition.id !== '' ? definition.id : definition.property_id);
+      },
+    });
+
   /** Собирает строку строки таблицы: имя (+ ⓘ) и ячейку значения. */
   const fillRow = (
     row: HTMLElement,
@@ -2872,47 +3009,32 @@ function buildTypePropertiesBody(
       },
     );
     row.append(nameCell);
+    let valueCell: HTMLElement;
     if (unreadable) {
       // Значение не прочитано и прежнего нет: пустой редактор выглядел бы как
       // «значение стёрто» — показываем явную пометку (ошибка d720265c).
-      row.append(el('td', 'prop-unreadable muted', t('properties.valueUnreadable')));
-      return;
+      valueCell = el('td', 'prop-unreadable muted', t('properties.valueUnreadable'));
+    } else {
+      valueCell = buildTypeValueCell(target.ownerId, definition, value, nameText);
     }
-    row.append(
-      buildEditorCell({
-        networkId,
-        ownerType: target.ownerType,
-        ownerId: target.ownerId,
-        definition,
-        current: value,
-        // Сторона адресует запись связи при симметричных именах (аудит цикл 2
-        // требования 87039bc8).
-        side: definition.value_type === 'link' ? linkSideOf(definition) : null,
-        linkRefs: linkRefsByTarget,
-        // Своя запись значения-связи не поднимает версию мысли (гейт полной
-        // пересборки `mountEditor` не срабатывает), а realtime-эхо своего
-        // клиента приходит асинхронно (B1) (G8) — счётчик строки, нарисованный
-        // при `reload()`, перерисовываем здесь же (ошибка 9ee8e608).
-        onLinkCountChange: (next) => {
-          nameText.textContent = propertyNameLabel(definition, next);
-        },
-        registerPendingCommit: pendingCommits.register,
-        // Жест завершения правки (`Ctrl+Enter`/`Escape`) возвращает каретку
-        // этой строке (ошибка a34406af).
-        onEditExit: () => {
-          editExitFocus.request(definition.id !== '' ? definition.id : definition.property_id);
-        },
-      }),
-    );
+    row.append(valueCell);
+    rowStates.set(row, {
+      ownerId: target.ownerId,
+      definition,
+      unreadable,
+      nameText,
+      valueCell,
+    });
   };
 
   /**
    * Спецификация keyed-сверки строк: ключ — id привязки (уникален в
    * эффективном наборе; `property_id` может повторяться при разных привязках).
    * Неизменившиеся строки (ни определение, ни значение) не трогаются — живы их
-   * открытые редакторы значений, фокус и прокрутка. Изменившуюся строку
-   * пересобираем целиком: значение вводит общий `buildValueEditor`, точечного
-   * апдейта у него нет.
+   * открытые редакторы значений, фокус и прокрутка. При изменении только значения
+   * (тот же владелец и определение) строка обновляется НА МЕСТЕ: `tr`, ячейка
+   * имени и поле значения остаются теми же узлами (ошибка e75e66c8); смена
+   * определения/владельца пересобирает строку целиком.
    */
   const rowSpec: KeyedRenderSpec<PropertyRow> = {
     key: (row) => (row.definition.id !== '' ? row.definition.id : row.definition.property_id),
@@ -2921,7 +3043,48 @@ function buildTypePropertiesBody(
       fillRow(tr, row.definition, row.value, row.unreadable);
       return tr;
     },
-    update: (tr, row) => fillRow(tr, row.definition, row.value, row.unreadable),
+    update: (tr, row) => {
+      const state = rowStates.get(tr);
+      const sameShape =
+        state !== undefined &&
+        state.ownerId === row.ownerId &&
+        state.unreadable === row.unreadable &&
+        deepEqual(state.definition, row.definition);
+      if (!sameShape) {
+        fillRow(tr, row.definition, row.value, row.unreadable);
+        return;
+      }
+      // Пометка «не удалось прочитать» от значения не зависит.
+      if (row.unreadable) return;
+      const nextLabel = propertyNameLabel(
+        row.definition,
+        valueCountOf(row.definition, row.value),
+      );
+      if (state.nameText.textContent !== nextLabel) {
+        state.nameText.textContent = nextLabel;
+      }
+      const valueCell = state.valueCell;
+      if (
+        valueCell !== null &&
+        updateEditorCellValue(valueCell, row.definition, row.value)
+      ) {
+        return;
+      }
+      // У поля нет точечного апдейтера — пересобираем ТОЛЬКО ячейку значения,
+      // сохраняя `tr` и ячейку имени (ошибка e75e66c8).
+      const replacement = buildTypeValueCell(
+        row.ownerId,
+        row.definition,
+        row.value,
+        state.nameText,
+      );
+      if (valueCell !== null && parentNodeOf(valueCell) === tr) {
+        tr.replaceChild(replacement, valueCell);
+      } else {
+        tr.append(replacement);
+      }
+      rowStates.set(tr, { ...state, valueCell: replacement });
+    },
     // A row is reused only within the SAME owner: on a retarget to another
     // entity the value cell must be rebuilt even when the displayed value looks
     // equal (an empty value still writes through the OLD owner closure
@@ -3365,6 +3528,10 @@ function buildEditorCell(opts: {
           definition.value_type === 'link' ? opts.side ?? null : null,
         );
       }
+      // Запись/удаление значения обновляет авторство владельца на сервере
+      // (`touchOwner` без инкремента версии; REST отвечает значением, не
+      // сущностью) — освежаем метаданные открытой сущности (ошибка 46867a36).
+      void refreshEditorOwnerMeta(ownerType, ownerId);
       // Своя запись значения свойства меняет состав публикации: сигнал слоя —
       // ускоритель (своё realtime-эхо приходит с B1, но асинхронно). Скаляр —
       // как в realtime `property-value.set` — тоже помечает живой текст
@@ -3405,31 +3572,56 @@ function buildEditorCell(opts: {
     // чип-режим (число целей не ограничено, модель 0.8.1).
     const edges =
       current !== undefined && isLinkPropertyValues(current) ? current.values : [];
-    cell.append(
-      buildValueEditor({
-        networkId,
-        ownerType,
-        ownerId,
-        definition,
-        value: definition.value_type === 'link' ? edges : stored,
-        ...(opts.linkRefs !== undefined ? { linkRefs: opts.linkRefs } : {}),
-        save,
-        // История последних значений (требование f6399882): у value-editor
-        // она подключается по ключу network+property для text/url/link —
-        // включая свойства-связи (ошибка 880c3add).
-        historyPropertyId: definition.property_id,
-        // «Зафиксировать набранное без Enter» — в реестр таблицы (bfe1bc24):
-        // ключ строки добавляется здесь, контракт общего редактора не меняется.
-        ...(registerPending !== undefined
-          ? {
-              registerPendingCommit: (commit: () => Promise<void>): void =>
-                registerPending(commit, commitKey),
-            }
-          : {}),
-        ...(opts.onEditExit !== undefined ? { onEditExit: opts.onEditExit } : {}),
-      }),
-    );
+    const editorRoot = buildValueEditor({
+      networkId,
+      ownerType,
+      ownerId,
+      definition,
+      value: definition.value_type === 'link' ? edges : stored,
+      ...(opts.linkRefs !== undefined ? { linkRefs: opts.linkRefs } : {}),
+      save,
+      // История последних значений (требование f6399882): у value-editor
+      // она подключается по ключу network+property для text/url/link —
+      // включая свойства-связи (ошибка 880c3add).
+      historyPropertyId: definition.property_id,
+      // «Зафиксировать набранное без Enter» — в реестр таблицы (bfe1bc24):
+      // ключ строки добавляется здесь, контракт общего редактора не меняется.
+      ...(registerPending !== undefined
+        ? {
+            registerPendingCommit: (commit: () => Promise<void>): void =>
+              registerPending(commit, commitKey),
+          }
+        : {}),
+      ...(opts.onEditExit !== undefined ? { onEditExit: opts.onEditExit } : {}),
+    });
+    cell.append(editorRoot);
+    editorCellRoots.set(cell, editorRoot);
   return cell;
+}
+
+/** Корень общего редактора значения в ячейке — для точечного обновления. */
+const editorCellRoots = new WeakMap<HTMLElement, HTMLElement>();
+
+/** Сырое значение для `buildValueEditor`/`updateValueEditor` по определению. */
+function editorValueFor(
+  definition: EffectiveTypeProperty,
+  current: PropertyValue | LinkPropertyValues | undefined,
+): unknown {
+  if (definition.value_type === 'link') {
+    return current !== undefined && isLinkPropertyValues(current) ? current.values : [];
+  }
+  return current !== undefined && current.value_type !== 'link' ? current.value : null;
+}
+
+/** Обновляет значение ячейки на месте; `false` — апдейтера нет. */
+function updateEditorCellValue(
+  cell: HTMLElement,
+  definition: EffectiveTypeProperty,
+  current: PropertyValue | LinkPropertyValues | undefined,
+): boolean {
+  const root = editorCellRoots.get(cell);
+  if (root === undefined) return false;
+  return updateValueEditor(root, editorValueFor(definition, current));
 }
 
 /**
@@ -3457,7 +3649,8 @@ function linkTargetCount(written: unknown | null): number {
  * пользователя 0.8.1: «Работы версии (4)»): свойства-связи множественны по
  * природе (число целей не ограничено) — счётчик берётся из формы
  * `LinkPropertyValues`; `url`/`text` с `config.multiple` считают элементы
- * массива / фрагменты запятой. `null` — свойство одиночное, счётчик не нужен.
+ * массива (0.17.3, ошибка 328189e2 — и text хранится JSON-массивом; легаси
+ * скаляр — одно значение). `null` — свойство одиночное, счётчик не нужен.
  */
 function valueCountOf(
   definition: EffectiveTypeProperty,
@@ -3469,9 +3662,6 @@ function valueCountOf(
   if (definition.config?.multiple === true) {
     const stored = value !== undefined && !isLinkPropertyValues(value) ? value.value : null;
     if (Array.isArray(stored)) return stored.length;
-    if (definition.value_type === 'text' && typeof stored === 'string') {
-      return splitMultiValue(stored).length;
-    }
     return stored === null || stored === undefined ? 0 : 1;
   }
   return null;

@@ -586,16 +586,22 @@
 }
 
 /* Вертикальный сплиттер между таблицами: тонкий шов. В неактивном состоянии
-   (одна из групп свёрнута) он не фокусируется и не перетаскивается. */
+   (одна из групп свёрнута) полосы нет: владелец ставит `hidden`, контракт
+   скрытия — `display: none` (ошибка a232810c, класс e47ed4f3; см.
+   `.ui-splitter[hidden]` в `lib/ui/splitter.css`). `.disabled` дублирует
+   скрытие, чтобы не оставалось видимой неактивной полосы 12 px. */
 .te-splitter {
   flex: 0 0 12px;
   height: 12px;
   cursor: row-resize;
 }
 
+.te-splitter[hidden] {
+  display: none;
+}
+
 .te-splitter.disabled {
-  cursor: default;
-  opacity: 0.4;
+  display: none;
 }
 
 .dialog-body .ui-field-label {
@@ -1172,6 +1178,31 @@ button.ui-btn--icon.trash-act {
   display: none;
 }
 
+/* Фон карты мыслей — фоновый цвет (0.17.3, задача ad682693): три сектора,
+ * угол наклона и мини-превью 16:9 с тем же градиентом. Скрытые строки
+ * контролов не занимают места (`.ui-field` задаёт display:flex). */
+.settings-canvas-color {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-canvas-color-preview {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.settings-canvas-image-field[hidden],
+.settings-canvas-image-hint[hidden],
+.settings-canvas-color[hidden] {
+  display: none;
+}
+
 .settings-error {
   /* Строка ошибки в sticky-футере диалога (ошибка add8d09d): видна на любом
    * разделе/вкладке настроек, даже когда содержимое прокручено. */
@@ -1317,6 +1348,25 @@ button.ui-btn--icon.trash-act {
   max-height: 380px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+}
+
+/* Таблица фасада `lib/ui/table.ts` в обёртке `.admin-table-wrap`: обёртка —
+ * flex-колонка, чтобы `.ui-table` получил её определённую высоту (за вычетом
+ * соседей, как `<p class="faint">` с итогом под таблицей в «Аудите») и сетка
+ * тянулась на неё (`.ui-table-grid` — `flex: 1 1 auto; min-height: 0`).
+ * Без этого `.ui-table { height: 100% }` не разрешается против одного лишь
+ * `max-height`: вендорская сетка держит `:host { height: 400px }` поверх
+ * потолка 380px, у обёртки появляется своя полоса прокрутки, у внутреннего
+ * `#table` — вторая, а снятие/возврат рамки последней строки по атрибуту
+ * `overflow~='bottom'` зацикливает перераскладку (ошибка 3ebd988f, диалог
+ * «Статистика мыслесети»). В «Аудите» правило заодно убирает прокрутку
+ * обёртки из-за соседа: было 22px (scrollHeight 443 при clientHeight 421),
+ * стало 421 = 421 — высоту таблицы задаёт flex-колонка. Там, где таблица в
+ * обёртке одна и высота уже определена (`.list-dialog-body`, `.chrono-table`),
+ * правило раскладку не меняет — `.ui-table` и так занимал её целиком. */
+.admin-table-wrap:has(> .ui-table) {
+  display: flex;
+  flex-direction: column;
 }
 
 .api-key-box {

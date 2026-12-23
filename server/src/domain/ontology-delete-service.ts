@@ -53,6 +53,7 @@ import { deleteThoughtTypeWithViews } from './thought-type-delete-service.js';
 import { deleteLinkType } from './link-type-service.js';
 import { deleteThoughtTypeView } from './thought-type-views-service.js';
 import { assertTypesFreeOfRoles } from './type-roles.js';
+import { enforceLock, enforceLocks } from './lock-service.js';
 
 export {
   EtnError,
@@ -118,6 +119,93 @@ function buildUsageDetails(
 }
 
 /**
+ * Захват объектов, которые изменит каскад удаления реестрового свойства
+ * (требование f8d55c19): привязки свойства снимаются с типов (в основе —
+ * физически, по всем слоям), а с `force` удаляются и значения свойства на
+ * мыслях и связях. Затрагиваемые строки собираются до изменения и
+ * проверяются массово (`enforceLocks`, без N+1); чужой захват любого из
+ * затронутых объектов — `LOCKED` до начала каскада.
+ */
+function enforcePropertyCascadeLocks(
+  ndb: NetworkDb,
+  propertyId: string,
+  force: boolean,
+  actorUserId: string,
+): void {
+  const base = isBaseContext(ndb);
+  const bindings = (
+    base
+      ? ndb
+          // layers:physical-read — основа: физическая чистка снимает привязки всех слоёв
+          .prepare(
+            'SELECT DISTINCT owner_type, owner_id FROM type_properties WHERE property_id = ? AND deleted = 0 -- layers:physical-read',
+          )
+          .all(propertyId)
+      : ndb
+          .prepare('SELECT DISTINCT owner_type, owner_id FROM type_properties_v WHERE property_id = ?')
+          .all(propertyId)
+  ) as { owner_type: string; owner_id: string }[];
+  enforceLocks(
+    ndb,
+    'thought_type',
+    bindings.filter((b) => b.owner_type === 'thought_type').map((b) => b.owner_id),
+    actorUserId,
+  );
+  enforceLocks(
+    ndb,
+    'link_type',
+    bindings.filter((b) => b.owner_type === 'link_type').map((b) => b.owner_id),
+    actorUserId,
+  );
+  if (!force) {
+    return;
+  }
+  const values = (
+    base
+      ? ndb
+          // layers:physical-read — основа: физическая чистка удаляет значения всех слоёв
+          .prepare(
+            'SELECT DISTINCT owner_type, owner_id FROM property_values WHERE property_id = ? AND deleted = 0 -- layers:physical-read',
+          )
+          .all(propertyId)
+      : ndb
+          .prepare('SELECT DISTINCT owner_type, owner_id FROM property_values_v WHERE property_id = ?')
+          .all(propertyId)
+  ) as { owner_type: string; owner_id: string }[];
+  const thoughtIds = values.filter((v) => v.owner_type === 'thought').map((v) => v.owner_id);
+  const linkIds = values.filter((v) => v.owner_type === 'link').map((v) => v.owner_id);
+  enforceLocks(ndb, 'thought', thoughtIds, actorUserId);
+  if (linkIds.length === 0) {
+    return;
+  }
+  enforceLocks(ndb, 'link', linkIds, actorUserId);
+  const endpoints = (
+    base
+      ? ndb
+          // layers:physical-read — концы рёбер всех слоёв, чьи значения уносит каскад
+          .prepare(
+            `SELECT DISTINCT l.source_id, l.target_id FROM property_values pv -- layers:physical-read
+               JOIN links l ON l.id = pv.owner_id -- layers:physical-read
+              WHERE pv.property_id = ? AND pv.deleted = 0 AND pv.owner_type = 'link'`,
+          )
+          .all(propertyId)
+      : ndb
+          .prepare(
+            `SELECT DISTINCT l.source_id, l.target_id FROM property_values_v pv
+               JOIN links_v l ON l.id = pv.owner_id
+              WHERE pv.property_id = ? AND pv.owner_type = 'link'`,
+          )
+          .all(propertyId)
+  ) as { source_id: string; target_id: string }[];
+  enforceLocks(
+    ndb,
+    'thought',
+    endpoints.flatMap((e) => [e.source_id, e.target_id]),
+    actorUserId,
+  );
+}
+
+/**
  * Удалить одну сущность онтологии. Семантика соответствует REST-роутам:
  *   * DELETE /thought-types/:id (`thought-type-service.deleteThoughtType`)
  *   * DELETE /link-types/:id (`link-type-service.deleteLinkType`)
@@ -154,6 +242,20 @@ export function deleteOntologyEntity(
   }
   // Защита `type_view` (задача c1fa71d4): отбор не может быть занят в роли
   // сети (роли — это типы), отдельная проверка не нужна.
+
+  // Захват цели — ДО pre-check использования (f8d55c19, остаток 4ba7e788,
+  // п.8): занятый И захваченный объект отвечает `LOCKED` с держателем, как в
+  // REST `DELETE /properties/:id`, а не `VALIDATION_ERROR` «in use». Без этой
+  // проверки pre-check ниже срабатывал раньше транзакционного `enforceLock`
+  // (`deleteNetworkProperty` / `deleteThoughtType` / `deleteLinkType`).
+  if (params.kind === 'property') {
+    enforceLock(ndb, 'property', params.id, actorUserId);
+  } else if (params.kind === 'thought_type') {
+    // Тип мысли: захват корня и потомков поддерева — как в `deleteThoughtType`.
+    enforceLocks(ndb, 'thought_type', typeIds, actorUserId);
+  } else if (params.kind === 'link_type') {
+    enforceLock(ndb, 'link_type', params.id, actorUserId);
+  }
 
   // Без force — отвергаем на любом использовании. `type_view` не имеет
   // использований (нет мыслей/связей/привязок, ссылающихся на отбор), так
@@ -235,10 +337,14 @@ export function deleteOntologyEntity(
         // Пара удаляется после типа: deleteNetworkProperty не найдёт тип и не
         // станет повторно каскадить рёбра, а сам снесёт строку реестра слоевым
         // удалением. Порядок сохраняет атомарность (одна транзакция).
-        if (pair !== null) deleteNetworkProperty(ndb, pair.id);
+        if (pair !== null) deleteNetworkProperty(ndb, pair.id, { actorUserId });
         break;
       }
       case 'property': {
+        // Чужой захват свойства запрещает его удаление в обеих ветках
+        // (основа и рабочий слой), в т.ч. для скалярного значения без
+        // deleteNetworkProperty (f8d55c19).
+        enforceLock(ndb, 'property', params.id, actorUserId);
         const current = getNetworkProperty(ndb, params.id);
         if (current === null) {
           // Ошибка b49e7690: повторный delete отсутствующей сущности даёт
@@ -250,6 +356,9 @@ export function deleteOntologyEntity(
             id: params.id,
           });
         }
+        // Захват типов с привязками свойства и (при force) мыслей/связей со
+        // значениями — до любых изменений (f8d55c19).
+        enforcePropertyCascadeLocks(ndb, params.id, force, actorUserId);
         if (isBaseContext(ndb)) {
           // Основа: широкая физическая чистка по `property_id` (снимает и
           // слойные строки — сирот не остаётся), затем строка реестра.

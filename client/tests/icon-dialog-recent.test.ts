@@ -157,7 +157,7 @@ describe('диалог иконки: строка последних иконо�
 
   it('пустая история — строки нет', () => {
     open();
-    assert.equal(lastBox().querySelector('.recent-icons'), null);
+    assert.ok(lastBox().querySelector('.recent-icons') === null);
   });
 
   it('успешный выбор записывается в историю; неудачный — нет', async () => {

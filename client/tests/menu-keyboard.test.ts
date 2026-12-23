@@ -416,7 +416,7 @@ describe('меню: подменю с клавиатуры (решение за�
     assert.ok(submenu(root) !== null, 'подменю открыто');
 
     const left = keydown('ArrowLeft');
-    assert.equal(submenu(root), null, '← убирает подменю');
+    assert.ok(submenu(root) === null, '← убирает подменю');
     assert.deepEqual(selected(root), [false, true, false], 'подсветка вернулась на родителя');
     assert.equal(left.prevented, 1, '← принадлежит открытому подменю');
     assert.equal(menu.isMenuOpen(), true, 'меню остаётся открытым');
@@ -428,7 +428,7 @@ describe('меню: подменю с клавиатуры (решение за�
     assert.ok(submenu(root) !== null, 'подменю открыто');
 
     const first = keydown('Escape');
-    assert.equal(submenu(root), null, 'первый Esc убирает только подменю');
+    assert.ok(submenu(root) === null, 'первый Esc убирает только подменю');
     assert.equal(menu.isMenuOpen(), true, 'меню остаётся открытым');
     assert.deepEqual(
       selected(root),
@@ -473,7 +473,7 @@ describe('меню: подменю с клавиатуры (решение за�
     // клавиатуры) снимает слой, а клавиатурная подсветка остаётся в отсоединённой
     // строке. Enter обязан ничего не исполнить (круг 3: PATCH /tasks не уходит).
     rows(root)[2]?.dispatchEvent({ type: 'mouseenter' });
-    assert.equal(submenu(root), null, 'наведение мыши сняло подменю');
+    assert.ok(submenu(root) === null, 'наведение мыши сняло подменю');
 
     const enter = keydown('Enter');
     assert.deepEqual(chosen, [], 'команда снятого пункта не исполнена');
@@ -533,7 +533,7 @@ describe('меню: прокрутка длинного меню (ошибка d
 
       keydown('ArrowDown');
       assert.equal(spy.calls.length, 1, '↓ подводит подсвеченный пункт в видимую область');
-      assert.equal(spy.calls[0]?.row, rows(root)[1], 'прокручена именно новая строка');
+      assert.ok(spy.calls[0]?.row === rows(root)[1], 'прокручена именно новая строка');
       assert.deepEqual(
         spy.calls[0]?.options,
         { block: 'nearest' },
@@ -561,16 +561,15 @@ describe('меню: прокрутка длинного меню (ошибка d
       const sub = submenuOf(root);
       assert.ok(sub !== null, '→ открыло подменю');
       assert.equal(spy.calls.length, 1, '→ подводит первый пункт подменю');
-      assert.equal(
-        spy.calls[0]?.row,
-        sub.querySelector(':scope > .menu-item'),
+      assert.ok(
+        spy.calls[0]?.row === sub.querySelector(':scope > .menu-item'),
         'прокручен первый пункт подменю',
       );
 
       spy.calls.length = 0;
       keydown('ArrowLeft');
       assert.equal(spy.calls.length, 1, '← подводит пункт-родителя');
-      assert.equal(spy.calls[0]?.row, rows(root)[1], 'прокручен пункт-родитель');
+      assert.ok(spy.calls[0]?.row === rows(root)[1], 'прокручен пункт-родитель');
     } finally {
       spy.restore();
     }
@@ -587,14 +586,13 @@ describe('меню: прокрутка длинного меню (ошибка d
     assert.ok(submenuOf(root) !== null, 'наведение мышью открывает подменю');
 
     root.dispatchEvent({ type: 'scroll', target: root });
-    assert.equal(submenuOf(root), null, 'прокрутка корня закрывает подменю');
+    assert.ok(submenuOf(root) === null, 'прокрутка корня закрывает подменю');
 
     // Строка проехала под неподвижным указателем: синтетический mouseenter без
     // движения мыши подменю не открывает.
     parent.dispatchEvent({ type: 'mouseenter' });
-    assert.equal(
-      submenuOf(root),
-      null,
+    assert.ok(
+      submenuOf(root) === null,
       'без движения указателя после прокрутки подменю не открывается',
     );
 

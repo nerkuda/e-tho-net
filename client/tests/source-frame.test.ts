@@ -158,7 +158,7 @@ describe('mountSourceFrame: слой, геометрия и жизненный �
 
     frame.remove();
 
-    assert.equal(element.parent, null, 'слой снят с подложки');
+    assert.ok(element.parent === null, 'слой снят с подложки');
     assert.equal(
       ((globalThis as any).__resizeListeners as unknown[]).length,
       0,

@@ -58,6 +58,7 @@ import { ShimElement } from './dom-shim.js';
 import { MAX_HEADLESS_PARSE_LENGTH, createParsedState } from './editor-parse.js';
 import { livePreview } from '../src/renderer/editor/md-live.js';
 import { wikiLinkLanguage } from '../src/renderer/editor/wiki-link.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -489,3 +490,22 @@ describe('guard: полный разбор CM6 до чтения состоян�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '56520c43e2471616';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'документ длиннее вьюпорта: дерево обрезано всегда, хелпер падает громко', hash: '9cb7d76c5a9f5e97' },
+  { name: 'истёкший бюджет разбора: неполное дерево теряет данные, хелпер пересоздаёт состояние', hash: '0df06a8df3671edd' },
+  { name: 'штатно: класс читателей дерева — ровно ожидаемые файлы, сырых созданий нет', hash: '2d55d8e7cd5bc93f' },
+  { name: 'ложноотрицательный кейс (601a494b): упоминание в комментарии не оправдывает сырое создание', hash: '714f1c01c33691d4' },
+  { name: 'ложноположительный кейс (601a494b): упоминание в комментарии не делает файл классом', hash: 'ebc2da3169bd158f' },
+  { name: 'упоминания хелпера в комментариях не влияют на счётчики и обёртки', hash: '7788cbbf6b41209f' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-editor-parse-complete.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

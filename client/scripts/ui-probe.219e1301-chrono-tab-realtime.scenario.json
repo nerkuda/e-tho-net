@@ -1,0 +1,606 @@
+{
+  "name": "219e1301-chrono-tab-realtime",
+  "description": "GUI-гейт ошибки 219e1301: вкладка «Дневник» редактора обновляется по realtime без переоткрытия. Симптом до фикса: внешние comment.created/updated/deleted (REST/MCP/другой клиент) не меняли список, счётчик, нижний редактор и право правки. Проверяется реальный путь событий своей сети: (1) создание записи с вторичной целью-целью (владелец HOME) добавляет строку и увеличивает счётчик «Дневник (N)» на месте — каркас вкладки, таблица, нижняя область и поле markdown те же узлы; выбор пользователя не перехвачен; (2) внешняя правка выбранной записи обновляет заголовок, период и текст просмотра на месте; (3) внешнее удаление невыбранной строки убирает её из таблицы и уменьшает счётчик; (4) смена целей (attach/detach цели-цели) добавляет и убирает строку, счётчик и выбор следуют за списком; (5) активная правка тела при внешнем изменении сохраняет тот же редактор, черновик и фокус, а список обновляется; (6) внешнее удаление выбранной записи вне правки уводит нижнюю область в пустое состояние и даёт тост «удалён комментарий»; (7) скрытая вкладка (активна «Метаданные») не читает список в фоне, а при показе сразу перечитывает свежее; (8) одновременно открытый экран «Дневник» и вкладка показывают одну и ту же свежесозданную запись после одной волны событий. События доставляются реальным WS стенда (подписка window.etn.realtime.onEvent доказывает доставку). Без скриншотов: доказательства — пробы DOM-узлов, items сетки, счётчика, текста и тостов. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.219e1301-chrono-tab-realtime.scenario.json --client-out <своя сборка> --out .tmp/219e1301/gui-out.",
+  "stand": {
+    "stubMain": true,
+    "scenarioSeed": "ui-probe.219e1301-seed.mjs"
+  },
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "target-cloud-visible",
+      "timeout": 30000,
+      "waitFor": "(() => { const el=document.querySelector('[data-id=\"{{targetId}}\"].cloud'); return el !== null && el.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "open-target",
+      "click": "[data-id=\"{{targetId}}\"].cloud"
+    },
+    {
+      "name": "editor-title-loaded",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input')?.value === 'Chrono realtime 219e1301'"
+    },
+    {
+      "name": "open-chrono-tab",
+      "eval": {
+        "name": "openChronoTab",
+        "expression": "(() => { /* «Дневник» — индекс 4 в фиксированном наборе TABS_THOUGHT (editor.ts). */ const tab = Array.from(document.querySelectorAll('.editor-tab'))[4]; if (!tab) throw new Error('вкладка «Дневник» не найдена'); tab.click(); return true; })()"
+      }
+    },
+    {
+      "name": "base-record-open",
+      "timeout": 20000,
+      "waitFor": "(() => { const editor=document.querySelector('.chrono-tab .chrono-editor'); const badge=document.querySelectorAll('.editor-tab')[4]?.querySelector('.editor-tab-count'); const viewText=editor?.querySelector('.md-field-view')?.textContent ?? ''; return editor?.querySelector('.chrono-title-view')?.textContent === 'Базовая запись 219e1301' && badge?.textContent === '(2)' && viewText.includes('Исходное тело базовой записи 219e1301'); })()"
+    },
+    {
+      "name": "capture-before",
+      "probe": {
+        "name": "beforeState",
+        "expression": "(() => { const tab=document.querySelector('.chrono-tab'); const editor=tab?.querySelector('.chrono-editor'); const field=editor?.querySelector('.md-field'); const view=editor?.querySelector('.md-field-view'); const grid=tab?.querySelector('vaadin-grid'); const badge=document.querySelectorAll('.editor-tab')[4]?.querySelector('.editor-tab-count'); if(!tab||!editor||!field||!view||!grid||!badge) return {error:'missing'}; window.__c219={tab,editor,field,view,grid,badge,title:editor.querySelector('.chrono-title-view'),date:editor.querySelector('.chrono-date-value'),dateText:editor.querySelector('.chrono-date-value')?.textContent ?? ''}; const items=(grid.items ?? []).map(i=>({id:i.id,title:i.title})); return { title: window.__c219.title?.textContent ?? null, badge: badge.textContent ?? '', items }; })()"
+      },
+      "expect": {
+        "title": "Базовая запись 219e1301",
+        "badge": "(2)",
+        "items": [
+          {
+            "id": "{{baseId}}",
+            "title": "Базовая запись 219e1301"
+          },
+          {
+            "id": "{{extraId}}",
+            "title": "Удаляемая запись 219e1301"
+          }
+        ]
+      }
+    },
+    {
+      "name": "install-rt-capture",
+      "probe": {
+        "name": "installRtCapture",
+        "expression": "(() => { window.__rt219=[]; window.__unsub219=window.etn.realtime.onEvent((e)=>{ if(!e || !e.type) return; window.__rt219.push({type:e.type,id:e.data?.id ?? e.data?.comment?.id ?? null,kind:e.data?.kind ?? e.data?.comment?.kind ?? null,title:e.data?.comment?.title ?? e.data?.changes?.title ?? null}); }); return typeof window.__unsub219 === 'function'; })()"
+      },
+      "expect": true
+    },
+    {
+      "name": "external-create-record",
+      "api": {
+        "name": "externalCreate",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/comments",
+        "body": {
+          "kind": "chronological",
+          "title": "Внешняя запись 219e1301",
+          "body_md": "Создана другим участником 219e1301",
+          "valid_from": "2026-12-19T09:00:00.000Z",
+          "valid_to": "2026-12-19T09:00:00.000Z",
+          "use_time": false,
+          "targets": [
+            {
+              "owner_type": "thought",
+              "owner_id": "{{homeId}}"
+            },
+            {
+              "owner_type": "thought",
+              "owner_id": "{{targetId}}"
+            }
+          ]
+        },
+        "expression": "data.title ?? null"
+      },
+      "expect": "Внешняя запись 219e1301"
+    },
+    {
+      "name": "rt-created-delivered",
+      "timeout": 15000,
+      "waitFor": "window.__rt219.some((e)=>e.type==='comment.created' && e.kind==='chronological' && e.title==='Внешняя запись 219e1301')"
+    },
+    {
+      "name": "created-row-visible",
+      "timeout": 15000,
+      "waitFor": "(() => { const badge=document.querySelectorAll('.editor-tab')[4]?.querySelector('.editor-tab-count'); const grid=document.querySelector('.chrono-tab vaadin-grid'); const items=grid?.items ?? []; return badge?.textContent === '(3)' && items.length === 3 && items.some(i=>i.title==='Внешняя запись 219e1301') && grid?.activeItem?.id === '{{baseId}}'; })()"
+    },
+    {
+      "name": "after-create",
+      "probe": {
+        "name": "afterCreate",
+        "expression": "(() => { const c=window.__c219; const tab=document.querySelector('.chrono-tab'); const editor=tab?.querySelector('.chrono-editor'); const field=editor?.querySelector('.md-field'); const view=editor?.querySelector('.md-field-view'); const grid=tab?.querySelector('vaadin-grid'); const badge=document.querySelectorAll('.editor-tab')[4]?.querySelector('.editor-tab-count'); const titleEl=editor?.querySelector('.chrono-title-view'); return { tabSame: tab===c.tab, editorSame: editor===c.editor, fieldSame: field===c.field, viewSame: view===c.view, gridSame: grid===c.grid, badgeSame: badge===c.badge, titleSame: titleEl===c.title, title: titleEl?.textContent ?? null, badge: badge?.textContent ?? '', activeId: grid?.activeItem?.id ?? null, titles: (grid?.items ?? []).map(i=>i.title) }; })()"
+      },
+      "expect": {
+        "tabSame": true,
+        "editorSame": true,
+        "fieldSame": true,
+        "viewSame": true,
+        "gridSame": true,
+        "badgeSame": true,
+        "titleSame": true,
+        "title": "Базовая запись 219e1301",
+        "badge": "(3)",
+        "activeId": "{{baseId}}",
+        "titles": [
+          "Внешняя запись 219e1301",
+          "Базовая запись 219e1301",
+          "Удаляемая запись 219e1301"
+        ]
+      }
+    },
+    {
+      "name": "external-update-base",
+      "api": {
+        "name": "externalUpdate",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/comments/{{baseId}}",
+        "body": {
+          "title": "Базовая запись (изменено извне)",
+          "body_md": "Обновлённое внешнее тело 219e1301",
+          "valid_from": "2026-12-10T11:30:00.000Z",
+          "valid_to": "2026-12-10T11:30:00.000Z",
+          "use_time": true
+        },
+        "expression": "data.title ?? null"
+      },
+      "expect": "Базовая запись (изменено извне)"
+    },
+    {
+      "name": "updated-in-place",
+      "timeout": 15000,
+      "waitFor": "(() => { const editor=document.querySelector('.chrono-tab .chrono-editor'); const grid=document.querySelector('.chrono-tab vaadin-grid'); const items=grid?.items ?? []; const row=items.find(i=>i.id==='{{baseId}}'); const title=editor?.querySelector('.chrono-title-view')?.textContent ?? ''; const viewText=editor?.querySelector('.md-field-view')?.textContent ?? ''; return title === 'Базовая запись (изменено извне)' && viewText.includes('Обновлённое внешнее тело 219e1301') && row?.title === 'Базовая запись (изменено извне)' && items.some(i=>i.id==='{{extraId}}'); })()"
+    },
+    {
+      "name": "after-update",
+      "probe": {
+        "name": "afterUpdate",
+        "expression": "(() => { const c=window.__c219; const tab=document.querySelector('.chrono-tab'); const editor=tab?.querySelector('.chrono-editor'); const field=editor?.querySelector('.md-field'); const view=editor?.querySelector('.md-field-view'); const grid=tab?.querySelector('vaadin-grid'); const badge=document.querySelectorAll('.editor-tab')[4]?.querySelector('.editor-tab-count'); const titleEl=editor?.querySelector('.chrono-title-view'); const dateEl=editor?.querySelector('.chrono-date-value'); return { tabSame: tab===c.tab, editorSame: editor===c.editor, fieldSame: field===c.field, viewSame: view===c.view, gridSame: grid===c.grid, titleSame: titleEl===c.title, dateSame: dateEl===c.date, dateChanged: (dateEl?.textContent ?? '') !== (c.dateText ?? ''), title: titleEl?.textContent ?? null, viewOk: (view?.textContent ?? '').includes('Обновлённое внешнее тело 219e1301'), badge: badge?.textContent ?? '', activeId: grid?.activeItem?.id ?? null }; })()"
+      },
+      "expect": {
+        "tabSame": true,
+        "editorSame": true,
+        "fieldSame": true,
+        "viewSame": true,
+        "gridSame": true,
+        "titleSame": true,
+        "dateSame": true,
+        "dateChanged": true,
+        "title": "Базовая запись (изменено извне)",
+        "viewOk": true,
+        "badge": "(3)",
+        "activeId": "{{baseId}}"
+      }
+    },
+    {
+      "name": "external-delete-extra",
+      "api": {
+        "name": "externalDelete",
+        "method": "DELETE",
+        "path": "/networks/{{networkId}}/comments/{{extraId}}",
+        "expression": "'deleted'"
+      }
+    },
+    {
+      "name": "deleted-row-gone",
+      "timeout": 15000,
+      "waitFor": "(() => { const badge=document.querySelectorAll('.editor-tab')[4]?.querySelector('.editor-tab-count'); const grid=document.querySelector('.chrono-tab vaadin-grid'); const items=grid?.items ?? []; return badge?.textContent === '(2)' && items.length === 2 && !items.some(i=>i.id==='{{extraId}}') && items.some(i=>i.id==='{{baseId}}') && grid?.activeItem?.id === '{{baseId}}'; })()"
+    },
+    {
+      "name": "open-metadata-tab",
+      "eval": {
+        "name": "openMetadataTab",
+        "expression": "(() => { const tab = Array.from(document.querySelectorAll('.editor-tab'))[6]; if (!tab) throw new Error('вкладка «Метаданные» не найдена'); tab.click(); return true; })()"
+      }
+    },
+    {
+      "name": "metadata-active",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.editor-tab')[6]?.classList.contains('active') === true && document.querySelectorAll('.editor-tab')[4]?.classList.contains('active') === false"
+    },
+    {
+      "name": "external-create-hidden",
+      "api": {
+        "name": "externalCreateHidden",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/comments",
+        "body": {
+          "kind": "chronological",
+          "title": "Скрытая запись 219e1301",
+          "body_md": "Создана пока вкладка скрыта 219e1301",
+          "valid_from": "2026-12-18T09:00:00.000Z",
+          "valid_to": "2026-12-18T09:00:00.000Z",
+          "use_time": false,
+          "targets": [
+            {
+              "owner_type": "thought",
+              "owner_id": "{{homeId}}"
+            },
+            {
+              "owner_type": "thought",
+              "owner_id": "{{targetId}}"
+            }
+          ]
+        },
+        "expression": "data.title ?? null"
+      },
+      "expect": "Скрытая запись 219e1301"
+    },
+    {
+      "name": "rt-hidden-created-delivered",
+      "timeout": 15000,
+      "waitFor": "window.__rt219.filter((e)=>e.type==='comment.created' && e.kind==='chronological').length >= 2"
+    },
+    {
+      "name": "hidden-tab-not-read",
+      "probe": {
+        "name": "hiddenState",
+        "expression": "(() => { const badge=document.querySelectorAll('.editor-tab')[4]?.querySelector('.editor-tab-count'); const grid=window.__c219.grid; return { badge: badge?.textContent ?? '', tabInDom: document.querySelector('.chrono-tab') !== null, titles: (grid?.items ?? []).map(i=>i.title) }; })()"
+      },
+      "expect": {
+        "badge": "(2)",
+        "tabInDom": false,
+        "titles": [
+          "Внешняя запись 219e1301",
+          "Базовая запись (изменено извне)"
+        ]
+      }
+    },
+    {
+      "name": "show-chrono-tab",
+      "eval": {
+        "name": "showChronoTab",
+        "expression": "(() => { const tab = Array.from(document.querySelectorAll('.editor-tab'))[4]; if (!tab) throw new Error('вкладка «Дневник» не найдена'); tab.click(); return true; })()"
+      }
+    },
+    {
+      "name": "hidden-refreshed-on-show",
+      "timeout": 15000,
+      "waitFor": "(() => { const badge=document.querySelectorAll('.editor-tab')[4]?.querySelector('.editor-tab-count'); const grid=document.querySelector('.chrono-tab vaadin-grid'); const items=grid?.items ?? []; return badge?.textContent === '(3)' && items.length === 3 && items.some(i=>i.title==='Скрытая запись 219e1301') && grid?.activeItem?.id === '{{baseId}}'; })()"
+    },
+    {
+      "name": "after-show",
+      "probe": {
+        "name": "afterShow",
+        "expression": "(() => { const c=window.__c219; const tab=document.querySelector('.chrono-tab'); const editor=tab?.querySelector('.chrono-editor'); const field=editor?.querySelector('.md-field'); const view=editor?.querySelector('.md-field-view'); const grid=tab?.querySelector('vaadin-grid'); const badge=document.querySelectorAll('.editor-tab')[4]?.querySelector('.editor-tab-count'); return { tabSame: tab===c.tab, editorSame: editor===c.editor, fieldSame: field===c.field, viewSame: view===c.view, gridSame: grid===c.grid, title: editor?.querySelector('.chrono-title-view')?.textContent ?? null, badge: badge?.textContent ?? '', activeId: grid?.activeItem?.id ?? null, titles: (grid?.items ?? []).map(i=>i.title) }; })()"
+      },
+      "expect": {
+        "tabSame": true,
+        "editorSame": true,
+        "fieldSame": true,
+        "viewSame": true,
+        "gridSame": true,
+        "title": "Базовая запись (изменено извне)",
+        "badge": "(3)",
+        "activeId": "{{baseId}}",
+        "titles": [
+          "Внешняя запись 219e1301",
+          "Скрытая запись 219e1301",
+          "Базовая запись (изменено извне)"
+        ]
+      }
+    },
+    {
+      "name": "attach-target",
+      "api": {
+        "name": "attachTarget",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/comments/{{shiftId}}/targets",
+        "body": {
+          "owner_type": "thought",
+          "owner_id": "{{targetId}}"
+        },
+        "expression": "data.title ?? null"
+      },
+      "expect": "Сменная цель 219e1301"
+    },
+    {
+      "name": "target-attached-row-visible",
+      "timeout": 15000,
+      "waitFor": "(() => { const badge=document.querySelectorAll('.editor-tab')[4]?.querySelector('.editor-tab-count'); const grid=document.querySelector('.chrono-tab vaadin-grid'); const items=grid?.items ?? []; return badge?.textContent === '(4)' && items.length === 4 && items.some(i=>i.title==='Сменная цель 219e1301') && grid?.activeItem?.id === '{{baseId}}'; })()"
+    },
+    {
+      "name": "after-target-attach",
+      "probe": {
+        "name": "afterTargetAttach",
+        "expression": "(() => { const c=window.__c219; const tab=document.querySelector('.chrono-tab'); const editor=tab?.querySelector('.chrono-editor'); const field=editor?.querySelector('.md-field'); const view=editor?.querySelector('.md-field-view'); const grid=tab?.querySelector('vaadin-grid'); const badge=document.querySelectorAll('.editor-tab')[4]?.querySelector('.editor-tab-count'); const titleEl=editor?.querySelector('.chrono-title-view'); return { tabSame: tab===c.tab, editorSame: editor===c.editor, fieldSame: field===c.field, viewSame: view===c.view, gridSame: grid===c.grid, badgeSame: badge===c.badge, titleSame: titleEl===c.title, badge: badge?.textContent ?? '', activeId: grid?.activeItem?.id ?? null, titles: (grid?.items ?? []).map(i=>i.title) }; })()"
+      },
+      "expect": {
+        "tabSame": true,
+        "editorSame": true,
+        "fieldSame": true,
+        "viewSame": true,
+        "gridSame": true,
+        "badgeSame": true,
+        "titleSame": true,
+        "badge": "(4)",
+        "activeId": "{{baseId}}",
+        "titles": [
+          "Внешняя запись 219e1301",
+          "Скрытая запись 219e1301",
+          "Сменная цель 219e1301",
+          "Базовая запись (изменено извне)"
+        ]
+      }
+    },
+    {
+      "name": "detach-target",
+      "api": {
+        "name": "detachTarget",
+        "method": "DELETE",
+        "path": "/networks/{{networkId}}/comments/{{shiftId}}/targets/thought/{{targetId}}",
+        "expression": "data.title ?? null"
+      },
+      "expect": "Сменная цель 219e1301"
+    },
+    {
+      "name": "target-detached-row-gone",
+      "timeout": 15000,
+      "waitFor": "(() => { const badge=document.querySelectorAll('.editor-tab')[4]?.querySelector('.editor-tab-count'); const grid=document.querySelector('.chrono-tab vaadin-grid'); const items=grid?.items ?? []; return badge?.textContent === '(3)' && items.length === 3 && !items.some(i=>i.title==='Сменная цель 219e1301') && grid?.activeItem?.id === '{{baseId}}'; })()"
+    },
+    {
+      "name": "after-target-detach",
+      "probe": {
+        "name": "afterTargetDetach",
+        "expression": "(() => { const c=window.__c219; const tab=document.querySelector('.chrono-tab'); const editor=tab?.querySelector('.chrono-editor'); const field=editor?.querySelector('.md-field'); const view=editor?.querySelector('.md-field-view'); const grid=tab?.querySelector('vaadin-grid'); const badge=document.querySelectorAll('.editor-tab')[4]?.querySelector('.editor-tab-count'); const titleEl=editor?.querySelector('.chrono-title-view'); return { tabSame: tab===c.tab, editorSame: editor===c.editor, fieldSame: field===c.field, viewSame: view===c.view, gridSame: grid===c.grid, badgeSame: badge===c.badge, titleSame: titleEl===c.title, badge: badge?.textContent ?? '', activeId: grid?.activeItem?.id ?? null, titles: (grid?.items ?? []).map(i=>i.title) }; })()"
+      },
+      "expect": {
+        "tabSame": true,
+        "editorSame": true,
+        "fieldSame": true,
+        "viewSame": true,
+        "gridSame": true,
+        "badgeSame": true,
+        "titleSame": true,
+        "badge": "(3)",
+        "activeId": "{{baseId}}",
+        "titles": [
+          "Внешняя запись 219e1301",
+          "Скрытая запись 219e1301",
+          "Базовая запись (изменено извне)"
+        ]
+      }
+    },
+    {
+      "name": "enter-body-edit",
+      "click": {
+        "selector": ".chrono-editor .md-field-view",
+        "at": [
+          40,
+          16
+        ],
+        "count": 2
+      }
+    },
+    {
+      "name": "body-editor-mounted",
+      "waitFor": "document.querySelector('.chrono-editor .md-field--editing .cm-content') !== null",
+      "timeout": 20000
+    },
+    {
+      "name": "editor-laid-out",
+      "waitFor": "(() => { const el = document.querySelector('.chrono-editor .cm-content'); if (el === null) return false; const r = el.getBoundingClientRect(); return r.width > 40 && r.height > 20; })()",
+      "timeout": 20000
+    },
+    {
+      "name": "focus-body-editor",
+      "eval": {
+        "name": "focusBodyEditor",
+        "expression": "(() => { const el = document.querySelector('.chrono-editor .cm-content'); if (el === null) return false; el.focus(); return true; })()"
+      }
+    },
+    {
+      "name": "select-all",
+      "key": {
+        "key": "a",
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "type-draft",
+      "text": "Черновик пользователя 219e1301\n\nвторая строка черновика",
+      "timeout": 30000
+    },
+    {
+      "name": "editing-draft-before",
+      "probe": {
+        "name": "editingDraftBefore",
+        "expression": "(() => { const tab=document.querySelector('.chrono-tab'); const editor=tab?.querySelector('.chrono-editor'); const field=editor?.querySelector('.md-field'); const cm=editor?.querySelector('.cm-content'); const titleInput=editor?.querySelector('.chrono-meta-input'); const dateEl=editor?.querySelector('.chrono-date-value'); const grid=tab?.querySelector('vaadin-grid'); const badge=document.querySelectorAll('.editor-tab')[4]?.querySelector('.editor-tab-count'); window.__e219={tab,editor,field,cm,title:titleInput,date:dateEl,grid,badge}; return { draftOk: (cm?.textContent??'').includes('Черновик пользователя 219e1301'), titleInputValue: titleInput?.value??null, badge: badge?.textContent??'', focus: document.activeElement===cm || cm?.contains(document.activeElement)===true }; })()"
+      },
+      "expect": {
+        "draftOk": true,
+        "titleInputValue": "Базовая запись (изменено извне)",
+        "badge": "(3)",
+        "focus": true
+      }
+    },
+    {
+      "name": "external-update-while-editing",
+      "api": {
+        "name": "externalUpdateWhileEditing",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/comments/{{baseId}}",
+        "body": {
+          "title": "Базовая запись (правка во время черновика)",
+          "body_md": "Внешнее тело при активной правке 219e1301",
+          "valid_from": "2026-12-10T12:00:00.000Z",
+          "valid_to": "2026-12-10T12:00:00.000Z",
+          "use_time": true
+        },
+        "expression": "data.title ?? null"
+      },
+      "expect": "Базовая запись (правка во время черновика)"
+    },
+    {
+      "name": "edit-external-applied",
+      "timeout": 15000,
+      "waitFor": "(() => { const e=window.__e219; const grid=document.querySelector('.chrono-tab vaadin-grid'); const row=(grid?.items??[]).find(i=>i.id==='{{baseId}}'); const cm=document.querySelector('.chrono-tab .cm-content'); return row?.title === 'Базовая запись (правка во время черновика)' && cm === e.cm && (cm?.textContent??'').includes('Черновик пользователя 219e1301') && document.querySelector('.chrono-tab .md-field--editing') !== null; })()"
+    },
+    {
+      "name": "during-edit-external",
+      "probe": {
+        "name": "duringEditExternal",
+        "expression": "(() => { const e=window.__e219; const tab=document.querySelector('.chrono-tab'); const editor=tab?.querySelector('.chrono-editor'); const field=editor?.querySelector('.md-field'); const cm=editor?.querySelector('.cm-content'); const titleInput=editor?.querySelector('.chrono-meta-input'); const dateEl=editor?.querySelector('.chrono-date-value'); const grid=tab?.querySelector('vaadin-grid'); const badge=document.querySelectorAll('.editor-tab')[4]?.querySelector('.editor-tab-count'); return { editorSame: editor===e.editor, fieldSame: field===e.field, cmSame: cm===e.cm, titleSame: titleInput===e.title, dateSame: dateEl===e.date, draftOk: (cm?.textContent??'').includes('Черновик пользователя 219e1301'), titleUnchanged: (titleInput?.value??'') === 'Базовая запись (изменено извне)', badge: badge?.textContent??'', activeId: grid?.activeItem?.id??null, rowTitle: (grid?.items??[]).find(i=>i.id==='{{baseId}}')?.title ?? null, focus: document.activeElement===cm || cm?.contains(document.activeElement)===true }; })()"
+      },
+      "expect": {
+        "editorSame": true,
+        "fieldSame": true,
+        "cmSame": true,
+        "titleSame": true,
+        "dateSame": true,
+        "draftOk": true,
+        "titleUnchanged": true,
+        "badge": "(3)",
+        "activeId": "{{baseId}}",
+        "rowTitle": "Базовая запись (правка во время черновика)",
+        "focus": true
+      }
+    },
+    {
+      "name": "escape-cancels",
+      "key": "Escape"
+    },
+    {
+      "name": "escape-cancels-2",
+      "key": "Escape"
+    },
+    {
+      "name": "edit-cancelled",
+      "waitFor": "document.querySelector('.chrono-editor .md-field--editing') === null",
+      "timeout": 20000
+    },
+    {
+      "name": "external-delete-base",
+      "api": {
+        "name": "externalDeleteBase",
+        "method": "DELETE",
+        "path": "/networks/{{networkId}}/comments/{{baseId}}",
+        "expression": "'deleted'"
+      }
+    },
+    {
+      "name": "base-deleted-empty",
+      "timeout": 15000,
+      "waitFor": "(() => { const badge=document.querySelectorAll('.editor-tab')[4]?.querySelector('.editor-tab-count'); const grid=document.querySelector('.chrono-tab vaadin-grid'); const items=grid?.items ?? []; const tab=document.querySelector('.chrono-tab'); const empty=tab?.querySelector('.ui-comment__state') !== null && tab?.querySelector('.ui-comment__state') !== undefined; const cleared=tab?.querySelector('.md-field') === null && tab?.querySelector('.md-field-view') === null; const toasts=[...document.querySelectorAll('.notice-stack .notice-text')].map(e=>e.textContent ?? ''); const hasToast=toasts.some(t=>t==='comment deleted' || t==='удалён комментарий' || t==='已删除评论'); return badge?.textContent === '(2)' && items.length === 2 && !items.some(i=>i.id==='{{baseId}}') && empty && cleared && hasToast; })()"
+    },
+    {
+      "name": "after-base-delete",
+      "probe": {
+        "name": "afterBaseDelete",
+        "expression": "(() => { const c=window.__c219; const tab=document.querySelector('.chrono-tab'); const grid=tab?.querySelector('vaadin-grid'); const badge=document.querySelectorAll('.editor-tab')[4]?.querySelector('.editor-tab-count'); const empty=tab?.querySelector('.ui-comment__state') !== null && tab?.querySelector('.ui-comment__state') !== undefined; const cleared=tab?.querySelector('.md-field') === null && tab?.querySelector('.md-field-view') === null; return { tabSame: tab===c.tab, gridSame: grid===c.grid, badgeSame: badge===c.badge, badge: badge?.textContent??'', activeId: grid?.activeItem?.id ?? null, titles: (grid?.items??[]).map(i=>i.title), emptyShown: empty, cleared: cleared }; })()"
+      },
+      "expect": {
+        "tabSame": true,
+        "gridSame": true,
+        "badgeSame": true,
+        "badge": "(2)",
+        "activeId": null,
+        "titles": [
+          "Внешняя запись 219e1301",
+          "Скрытая запись 219e1301"
+        ],
+        "emptyShown": true,
+        "cleared": true
+      }
+    },
+    {
+      "name": "open-diary-screen",
+      "eval": {
+        "name": "openDiaryScreen",
+        "expression": "(() => { const tab = document.querySelectorAll('.view-switch .view-tab')[2]; if (!tab) throw new Error('вкладка экрана «Дневник» не найдена'); tab.click(); return true; })()"
+      }
+    },
+    {
+      "name": "diary-screen-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.chron-filter') !== null && document.querySelector('.cal-day') !== null"
+    },
+    {
+      "name": "external-create-today",
+      "api": {
+        "name": "externalCreateToday",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/comments",
+        "body": {
+          "kind": "chronological",
+          "title": "Сегодняшняя запись 219e1301",
+          "body_md": "Тело сегодняшней записи 219e1301",
+          "valid_from": "{{todayIso}}",
+          "valid_to": "{{todayIso}}",
+          "use_time": false,
+          "targets": [
+            {
+              "owner_type": "thought",
+              "owner_id": "{{homeId}}"
+            },
+            {
+              "owner_type": "thought",
+              "owner_id": "{{targetId}}"
+            }
+          ]
+        },
+        "expression": "data.title ?? null"
+      },
+      "expect": "Сегодняшняя запись 219e1301"
+    },
+    {
+      "name": "diary-screen-record-appears",
+      "timeout": 20000,
+      "waitFor": "(() => { const cards=[...document.querySelectorAll('.diary-record')]; const card=cards.find(c=>(c.textContent??'').includes('Сегодняшняя запись 219e1301')); const badge=document.querySelectorAll('.editor-tab')[4]?.querySelector('.editor-tab-count'); const grid=document.querySelector('.chrono-tab vaadin-grid'); const items=grid?.items ?? []; return card !== undefined && badge?.textContent === '(3)' && items.length === 3 && items.some(i=>i.title==='Сегодняшняя запись 219e1301') && items[0]?.title === 'Сегодняшняя запись 219e1301'; })()"
+    },
+    {
+      "name": "simultaneous-surfaces",
+      "probe": {
+        "name": "simultaneousSurfaces",
+        "expression": "(() => { const tab=document.querySelector('.chrono-tab'); const grid=tab?.querySelector('vaadin-grid'); const badge=document.querySelectorAll('.editor-tab')[4]?.querySelector('.editor-tab-count'); let card=null; for (const c of document.querySelectorAll('.diary-record')) { if ((c.textContent ?? '').includes('Сегодняшняя запись 219e1301')) { card=c; break; } } const cardText=card?.textContent ?? ''; const items=grid?.items ?? []; return { tabInDom: tab !== null, screenVisible: document.querySelector('.chron-filter') !== null, badge: badge?.textContent ?? '', tabTitle: items[0]?.title ?? null, screenHasTitle: cardText.includes('Сегодняшняя запись 219e1301'), screenHasBody: cardText.includes('Тело сегодняшней записи 219e1301'), titles: items.map(i=>i.title) }; })()"
+      },
+      "expect": {
+        "tabInDom": true,
+        "screenVisible": true,
+        "badge": "(3)",
+        "tabTitle": "Сегодняшняя запись 219e1301",
+        "screenHasTitle": true,
+        "screenHasBody": true,
+        "titles": [
+          "Сегодняшняя запись 219e1301",
+          "Внешняя запись 219e1301",
+          "Скрытая запись 219e1301"
+        ]
+      }
+    }
+  ]
+}

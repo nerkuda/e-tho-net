@@ -38,9 +38,11 @@ import {
 } from './helpers.js';
 import { parseRest, RestImportCommit, RestImportPreview } from '../contracts.js';
 import { importFromEtnx, previewFromEtnx } from '../domain/import-service.js';
-import { getThought, getThoughtOrThrow } from '../domain/thought-service.js';
+import { getThought } from '../domain/thought-service.js';
 import { getLink } from '../domain/link-service.js';
 import { getComment } from '../domain/comment-service.js';
+import { getAttachment } from '../domain/attachment-service.js';
+import { thoughtUpdatedData, linkUpdatedData } from '../realtime/updated-event.js';
 
 /** `/api/v1/networks*` import routes plugin factory. */
 export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
@@ -78,12 +80,17 @@ export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
       async (request: FastifyRequest, reply) => {
         const input = parseRest(RestImportPreview, request);
         const networkId = input.network_id;
-        // Слой соединения резолвится и для превью: временная мера (задача
-        // 8d7ba446) отклоняет импорт в сессии небазового слоя до записи.
+        // Слой соединения резолвится и для превью: план строится в контексте
+        // слоя сессии (слой-осознанный импорт, техпроект 6d4161de).
         const ndb = openRouteNetworkDb(deps, request, networkId, app.appLogger);
         const archiveB64 = input.archive_b64 as string;
         const buf = decodeArchive(archiveB64, request.id);
-        const preview = await previewFromEtnx(ndb, buf, app.appLogger);
+        const preview = await previewFromEtnx(
+          ndb,
+          buf,
+          app.appLogger,
+          request.auth!.user.id,
+        );
         return sendSuccess(reply, preview);
       },
     );
@@ -102,10 +109,8 @@ export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
         const archiveB64 = input.archive_b64 as string;
         const parentThoughtId = input.parent_thought_id as string;
 
-        // Validate parent up-front so the import transaction does not have to
-        // roll back half-way through. Errors here surface as 4xx instead of 5xx.
-        getThoughtOrThrow(ndb, parentThoughtId);
-
+        // Существование родителя проверяет домен (`applyManifest` до
+        // транзакции) — одна проверка для REST и MCP (ошибка ab854c72).
         const buf = decodeArchive(archiveB64, request.id);
         const actorUserId = request.auth!.user.id;
         const slices = input.etnx as Parameters<typeof importFromEtnx>[2]['slices'] | undefined;
@@ -137,6 +142,21 @@ export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
             events.push({ type: 'link.created', data: { link } });
             activity.push({ kind: 'link', action: 'created', link });
           }
+          for (const id of result.updatedThoughtIds) {
+            const thought = getThought(ndb, id);
+            if (thought === null) continue;
+            events.push({ type: 'thought.updated', data: thoughtUpdatedData(thought, {}) });
+            activity.push({ kind: 'thought', action: 'updated', thought });
+          }
+          // Обновлённые при слиянии связи публикуют `link.updated` (норма
+          // 09443c54): совпавшее по ID/тройке или восстановленное ребро,
+          // чьи данные владельца-связи изменились.
+          for (const id of result.updatedLinkIds) {
+            const link = getLink(ndb, id);
+            if (link === null) continue;
+            events.push({ type: 'link.updated', data: linkUpdatedData(link, {}) });
+            activity.push({ kind: 'link', action: 'updated', link });
+          }
           for (const id of result.updatedCommentIds) {
             const comment = getComment(ndb, id);
             if (comment === null) continue;
@@ -157,6 +177,20 @@ export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
             });
             activity.push({ kind: 'comment', action: 'updated', comment });
           }
+          for (const id of result.createdAttachmentIds) {
+            const attachment = getAttachment(ndb, id);
+            if (attachment === null) continue;
+            events.push({ type: 'attachment.created', data: { attachment } });
+            activity.push({ kind: 'attachment', action: 'created', attachment });
+          }
+          // Обновлённые при слиянии вложения публикуют `attachment.created`
+          // (норма 09443c54), журнал — `updated`.
+          for (const id of result.updatedAttachmentIds) {
+            const attachment = getAttachment(ndb, id);
+            if (attachment === null) continue;
+            events.push({ type: 'attachment.created', data: { attachment } });
+            activity.push({ kind: 'attachment', action: 'updated', attachment });
+          }
           return { result: undefined, events, activity };
         });
 
@@ -164,13 +198,21 @@ export function createImportRoutes(deps: RouteDeps): FastifyPluginAsync {
           thoughtIdRemap: _remap,
           createdThoughtIds: _t,
           createdLinkIds: _l,
+          updatedLinkIds: _ul,
+          updatedThoughtIds: _u,
           updatedCommentIds: _c,
+          createdAttachmentIds: _ca,
+          updatedAttachmentIds: _ua,
           ...summary
         } = result;
         void _remap;
         void _t;
         void _l;
+        void _ul;
+        void _u;
         void _c;
+        void _ca;
+        void _ua;
         const responseSummary: ImportSummary = summary;
         return sendSuccess(reply, responseSummary);
       },

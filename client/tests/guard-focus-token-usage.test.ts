@@ -28,7 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { listSourceFiles } from './guard-helpers.js';
+import { listSourceFiles, selfSourceAnchorSuite } from './guard-helpers.js';
 import { RENDERER_ROOT } from './renderer-css.js';
 import { stripCssComments, topLevelBlocks } from './theme-css.js';
 
@@ -380,3 +380,21 @@ describe('guard: роли токена фокуса — карта и экран
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '16932bc0c2bf0798';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'ни одно кольцо экрана не вернулось на полосу карты', hash: '3d2afa7416a8e728' },
+  { name: 'на карте нет экранного кольца — только полоса слоя', hash: '0d7f84fa5603bbbb' },
+  { name: 'снимок жёстких колец экранов совпадает с фактом: потеря одного кольца краснит', hash: 'a2caafa2086ec32d' },
+  { name: 'сторож краснеет на возврате полосы карты в кольцо реального экрана', hash: 'da2a99321fef1bcd' },
+  { name: 'мягкие 18 %-заливки и ореолы полосы не считаются кольцом', hash: 'eb43e571c9976fdb' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-focus-token-usage.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

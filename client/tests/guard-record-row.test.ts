@@ -32,7 +32,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean, collectViolations } from './guard-helpers.js';
+import { assertGuardClean, collectViolations, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -393,3 +393,29 @@ describe('guard: общая строка-запись — одна компон�
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '0b8682024e1ef401';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'строку собирает только lib/record-row.ts и её подблок вкладки', hash: 'ad67d0c65926be77' },
+  { name: 'общая строка подключена в ОБОИХ местах интеграции: поиск и вкладка «Упоминания»', hash: 'd07b213cbf17f91c' },
+  { name: 'правило краснеет на откате вкладки к собственной строке-записи', hash: '1c6fc88d7d522f7f' },
+  { name: 'правило краснеет на ИМПОРТЕ подблока без монтирования (замечание приёмки, круг 1)', hash: '51f5a38dc8a68b67' },
+  { name: 'компонента строки не импортирует экранные модули', hash: '70de1c59ed42db43' },
+  { name: 'сниппет проходит общий конвейер `[[#id]]` → имя мысли', hash: 'b08a9d34b165200c' },
+  { name: 'Ctrl+hover-предпросмотр в строке результата не включается (N5)', hash: '912cce95295d70aa' },
+  { name: 'перетаскивание с чипа не начинается (P3)', hash: 'eb4d3d0f3efa13b9' },
+  { name: 'кнопка «+N» — из словаря кнопок и несёт вид чипа', hash: '8f3064d1d4182228' },
+  { name: 'у строки одно действие: клик по строке и Enter ведут одним путём', hash: 'fcf550351aaaf454' },
+  { name: 'адаптеры обоих форматов записи объявлены (следующий потребитель — ae72e47e)', hash: '622228773f19807e' },
+  { name: 'обвязка строк-записей снимается во ВСЕХ ветках замены результатов', hash: 'f25c74dd661b4846' },
+  { name: 'правило краснеет на втором сборщике строки в экране', hash: '8aac7757d3f05768' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-record-row.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

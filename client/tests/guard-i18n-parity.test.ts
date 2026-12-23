@@ -47,6 +47,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import ts from 'typescript';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LOCALES_DIR = path.join(CLIENT_ROOT, 'src', 'renderer', 'lib', 'locales');
@@ -619,3 +620,23 @@ describe('guard: паритет локалей', () => {
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '1bca17ee55da2b4b';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'в каталогах lib/locales/*.ts нет дублей ключей и форм', hash: 'f92d13358620f8f3' },
+  { name: 'детектор дублей видит повтор в плюральном объекте', hash: 'e056e83f72b710e5' },
+  { name: 'наборы ключей каждого каталога совпадают с ru в обе стороны', hash: '5a29afbfae8a58ac' },
+  { name: 'значения каждого каталога непустые', hash: '30467d04130b2240' },
+  { name: 'наборы подстановок %1…%n в переводах совпадают с ru', hash: '96c513c571df9d82' },
+  { name: 'каталоги зарегистрированы в lib/i18n.ts и соответствуют файлам локалей', hash: '3f70ab29b13e4ce6' },
+  { name: 'плюральные формы каталогов согласованы с ru', hash: '6de7ebdb38662227' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-i18n-parity.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

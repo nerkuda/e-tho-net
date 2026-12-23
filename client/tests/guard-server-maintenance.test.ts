@@ -37,7 +37,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { listSourceFiles } from './guard-helpers.js';
+import { listSourceFiles, selfSourceAnchorSuite } from './guard-helpers.js';
 import { ru } from '../src/renderer/lib/locales/ru.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -320,3 +320,26 @@ describe('guard: обслуживание сервера (479e37ed)', () => {
     assert.match(ru['realtime.status.serverMaintenance'], /обновление/);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'b12aebeb82630f98';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'IPC-гейт изменений отвечает SERVER_UPDATING раньше «обрыва связи»', hash: '57c7f82d3d54c3b4' },
+  { name: 'условие ветки обслуживания живое и проверяет состояние (не `&& false`)', hash: 'fa7328e36db315dd' },
+  { name: 'выход из обслуживания — стабильный сокет или /me со сменой версии, не по connected', hash: 'fd79052d301505fb' },
+  { name: 'выход по /me требует смены версии процесса: /me сам по себе не гасит состояние', hash: '7c567c3a3e643116' },
+  { name: 'действующий выход по /me заставляет realtime переподключиться', hash: '99b5dd4ff87c44b6' },
+  { name: 'потеря связи показывает текст обслуживания раньше таблицы статусов', hash: '907e8c8f71d98759' },
+  { name: 'фраза обслуживания — одна: только server-maintenance-text.ts и словарь', hash: '3e722ed52af97e67' },
+  { name: 'close 1012 — только через REALTIME_CLOSE_CODES.SERVICE_RESTART', hash: '2e2845968a6ce2ed' },
+  { name: 'кадр maintenance уходит раньше статуса reconnecting/server-maintenance', hash: '5b114a4b89202e03' },
+  { name: 'словарные тексты обслуживания не путают его с недоступностью', hash: 'abf3b85e71be0aef' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-server-maintenance.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

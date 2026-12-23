@@ -389,7 +389,10 @@ describe('fd1ed139: «Перейти в комментарий» — текущ�
       () => (globalThis as any).document.activeElement === view,
     );
 
-    assert.equal((globalThis as any).document.activeElement, view, 'текущий элемент — поле просмотра');
+    assert.ok(
+      (globalThis as any).document.activeElement === view,
+      'текущий элемент — поле просмотра',
+    );
     assert.equal(view.getAttribute('aria-label'), t('markdownField.textKommentariya'), 'у просмотра есть доступное имя');
     assert.equal(field.classList.contains('md-field--editing'), false, 'правка не включена');
     assert.equal(shell.getAttribute('data-mode'), 'view', 'оболочка осталась в просмотре');
@@ -454,7 +457,7 @@ describe('fd1ed139: «Перейти в комментарий» — текущ�
       ),
       'позиция записана через setEditorPosition (единственный путь L4)',
     );
-    assert.equal((globalThis as any).document.activeElement, view, 'и переход состоялся');
+    assert.ok((globalThis as any).document.activeElement === view, 'и переход состоялся');
   });
 
   it('уже открытая правка: фокус в редактор без отмены/коммита и без переноса каретки', async () => {
@@ -488,7 +491,10 @@ describe('fd1ed139: «Перейти в комментарий» — текущ�
       'фокус на просмотре постоянного комментария T4',
       () => (globalThis as any).document.activeElement === view,
     );
-    assert.equal((globalThis as any).document.activeElement, view, 'прыжок остановился на просмотре');
+    assert.ok(
+      (globalThis as any).document.activeElement === view,
+      'прыжок остановился на просмотре',
+    );
     assert.equal(field.classList.contains('md-field--editing'), false);
 
     // Фокус пришёл программно: продуктовый путь фокуса в поле — `focusin` корня
@@ -555,7 +561,10 @@ describe('fd1ed139: несохранённая правка не теряетс�
       'фокус на просмотре реальной мысли B',
       () => (globalThis as any).document.activeElement === viewB,
     );
-    assert.equal((globalThis as any).document.activeElement, viewB, 'реальная мысль B показана и в фокусе');
+    assert.ok(
+      (globalThis as any).document.activeElement === viewB,
+      'реальная мысль B показана и в фокусе',
+    );
   });
 });
 
@@ -574,7 +583,10 @@ describe('fd1ed139: «Перейти к дневнику текущей мысл
     revealThoughtDiaryInEditor('D1');
     await waitFor('фокус на таблице дневника D1', () => (globalThis as any).document.activeElement === table);
 
-    assert.equal((globalThis as any).document.activeElement, table, 'текущий элемент — обёртка таблицы');
+    assert.ok(
+      (globalThis as any).document.activeElement === table,
+      'текущий элемент — обёртка таблицы',
+    );
     assert.deepEqual(
       uiWrites.filter((write) => write.key === UI_STATE_KEY.EDITOR_ACTIVE_TAB),
       [],
@@ -600,6 +612,9 @@ describe('fd1ed139: «Перейти к дневнику текущей мысл
     revealThoughtDiaryInEditor('D2');
     await settle();
 
-    assert.equal((globalThis as any).document.activeElement, sentinel, 'фокус остался в правке записи');
+    assert.ok(
+      (globalThis as any).document.activeElement === sentinel,
+      'фокус остался в правке записи',
+    );
   });
 });

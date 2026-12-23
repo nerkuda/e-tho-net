@@ -34,6 +34,7 @@ import { createThought } from '../src/domain/thought-service.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
 import { composeThoughtsWrite } from '../src/domain/write-ops.js';
 import { runWriteCore, type WriteOutcome } from '../src/domain/write-wrapper.js';
+import { assertEventVersionsAscending } from './event-order-helpers.js';
 
 /** True when the `better-sqlite3` native binding loads. */
 function nativeAvailable(): boolean {
@@ -92,7 +93,7 @@ function writeBatch(
   ndb: NetworkDb,
   input: Omit<McpThoughtWriteParams, 'network_id'>,
 ): WriteOutcome<ReturnType<typeof composeThoughtsWrite>['result']> {
-  return runWriteCore(
+  const outcome = runWriteCore(
     ndb,
     { networkId: ndb.networkId, userId: USER, layerId: ndb.layerId },
     () =>
@@ -101,6 +102,8 @@ function writeBatch(
         actorUserId: USER,
       }),
   );
+  assertEventVersionsAscending(outcome.events, 'default_link_events: events[]');
+  return outcome;
 }
 
 /** id рёбер из `link.*`-событий исхода. */

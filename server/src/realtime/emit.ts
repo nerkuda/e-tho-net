@@ -24,11 +24,11 @@
  * | Event                     | Route (D-phase)                                    | data (04-realtime.md)                                   |
  * |---------------------------|----------------------------------------------------|---------------------------------------------------------|
  * | `thought.created`         | POST /thoughts (+ link variant)                    | `{ thought, link? }`                                    |
- * | `thought.updated`         | PATCH /thoughts/:id                                | `{ id, changes, version }`                              |
+ * | `thought.updated`         | PATCH /thoughts/:id                                | `{ id, changes, version, updated_at, updated_at_ms, updated_by }` |
  * | `thought.deleted`         | DELETE /thoughts/:id                               | `{ id }`                                                |
  * | `thought.reordered`       | reorder endpoint (L3)                              | `{ owner_thought_id, dir, ordered_ids }`                |
  * | `link.created`            | POST /links                                        | `{ link }`                                              |
- * | `link.updated`            | PATCH /links/:id                                   | `{ id, changes, version }`                              |
+ * | `link.updated`            | PATCH /links/:id                                   | `{ id, changes, version, updated_at, updated_at_ms, updated_by }` |
  * | `link.deleted`            | DELETE /links/:id                                  | `{ id }`                                                |
  * | `thought-type.*`          | /thought-types CRUD                                | `{ type }` / `{ id, changes, version }` / `{ id }`      |
  * | `link-type.*`             | /link-types CRUD                                   | same shape                                              |
@@ -40,6 +40,11 @@
  * | `network.deleted`         | DELETE /admin/networks/:id (D7) — emit **after**   | `{ id }`                                                |
  * |                           | successful removal (`emitNetworkDeletedEvent`)     |                                                       |
  * | L3 `user-*` / `thought-view.updated` | settings routes (me/preferences)     | 11-settings-and-state.md §4.4 — `audience: 'user'`     |
+ *
+ * С 0.17.3 (ошибка 046cd76a) payload `thought.updated` и `link.updated`
+ * собирается только через `realtime/updated-event.ts`: поля `updated_at`,
+ * `updated_at_ms`, `updated_by` берутся из записанной строки и совпадают с
+ * DTO сущности и REST-ответом той же операции.
  *
  * Events already wired in this branch (see `routes/networks.ts`):
  * `network.updated`, `member.added`, `member.removed`,

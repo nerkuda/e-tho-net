@@ -27,17 +27,39 @@
  * выглядит «чисто». Сама линия кейсов самопроверки удерживается собственной
  * записью `LINE_CHECK_REGISTRY`.
  *
- * Граница линий: одновременное удаление строки линии и соответствующей
- * строки данных (реестра) статически неотличимо от «так и было» — обе
- * структуры лежат в одном файле. Sentinel-кейсы `LINE_CHECK_CASES` на каждый
- * файл `REQUIRED_SCANNED_FILES` и кейс «литерал ETN error в new Error —
- * красный» ловят это для себя, пока живы сам кейс и его строка
- * `LINE_CHECK_REGISTRY`; удаление всех строк сразу — уже нет. Пока реестр
- * цел, литерал `REQUIRED_SCANNED_FILES` неотличим от `map` по реестру;
- * связку «линия выведена из реестра + запись снята из реестра» ловит
- * sentinel-кейс снятого файла.
+ * Линии и реестры (`REQUIRED_SCANNED_FILES`, `LINE_CHECK_REGISTRY`) удержаны
+ * якорем скелета и текстами `it`: одновременное удаление строки линии и
+ * соответствующей строки данных краснит прогон. Sentinel-кейсы
+ * `LINE_CHECK_CASES` на каждый файл `REQUIRED_SCANNED_FILES` и кейс «литерал
+ * ETN error в new Error — красный» держат правило по существу; связку «линия
+ * выведена из реестра + запись снята из реестра» ловит sentinel-кейс снятого
+ * файла.
  *
  * Правило действует вместе со сторожем (AGENTS.md §2 п.5, стандарт f36a5207).
+ * Якорь самопроверки: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations` держат
+ * полный текст каждого `it(...)`, `SELF_SOURCE_SKELETON_HASH` + `selfSourceSkeletonViolations` —
+ * весь код, фикстуры и чтения источников вне `it`; подмена чтения/источника, no-op
+ * помощника, снятие `it`/ассерта — красный (скелет помнит и число `it`); пара
+ * взаимных якорных `it` ловит снятие каждого из них, identity `SELF_FILE` (где есть) и
+ * `fs.statSync`-сверка — подмену собственного файла копией-фикстурой.
+ * Границы самопроверки (точный список; пересчёт — `npm run guard:anchors -- <пакет>`,
+ * проверка без записи — `npm run guard:anchors:check -- <пакет>`; свежесть якорей
+ * стережёт `guard-anchors-fresh.test.ts`):
+ *  1. Снятие якорного блока целиком (`self-source-anchors:start`…`end`) или обоих
+ *     якорных `it` при целых константах ловится проверкой свежести якорей
+ *     (`npm run guard:anchors:check -- <путь>`; для `guard-*.test.ts` — также
+ *     `guard-anchors-fresh.test.ts` и `npm run guard:anchors:check -- <пакет>`),
+ *     а в сторожах с позитивами-мета «якорь: … удерживается» — ещё и самим
+ *     сторожем (красный логический `it`).
+ *  2. Правка теста с полным пересчётом обоих хешей штатным генератором (включая
+ *     подмену источника/чтения с пересчётом) — открытая граница, вынесена заказчику
+ *     (решение по стандарту `f36a5207`).
+ *  3. `fs.statSync`-сверка сравнивает длину, а не содержимое: подмена чтения
+ *     собственного файла копией-фикстурой той же длины ею не ловится.
+ *  4. Только `guard-attachment-path-boundary`: правило проверяет присутствие вызова
+ *     `resolveStoredAttachmentPathInside` в теле функции, а не в каждой ветке —
+ *     снятие одного из двух вызовов в `resolveBoundedEtnxTargetPath`
+ *     (`export-service.ts`) остаётся зелёным.
  */
 
 import assert from 'node:assert/strict';
@@ -47,6 +69,12 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import ts from 'typescript';
+import {
+  selfSourceAnchorHash,
+  selfSourceAnchorsViolations,
+  selfSourceSkeletonHash,
+  selfSourceSkeletonViolations,
+} from './guard-helpers.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 /** Корень агентской поверхности MCP — вся она под правилом. */
@@ -171,8 +199,8 @@ export const REQUIRED_SCANNED_REGISTRY: ReadonlyArray<{ file: string; reason: st
  * Линия включения по данным: эти файлы обязаны попасть в обход. Пустая
  * строка списка или переименованный файл — красный прогон: молча сузившийся
  * обход не должен выглядеть «чисто». Литерал, а не `map` по реестру: вывод
- * линии из реестра сделал бы снятие записи реестра неотличимым от «так и
- * было».
+ * линии из реестра сделал бы снятие записи реестра незаметным для самого
+ * правила.
  */
 export const REQUIRED_SCANNED_FILES: readonly string[] = [
   'server/src/mcp/tools/comments.ts',
@@ -464,3 +492,75 @@ describe('guard: MCP — конверт ошибок только через Etn
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` этого
+ * файла удержан по хешу, а весь остальной код, фикстуры и чтения источников —
+ * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
+ * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
+ * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
+ * чтения; границы самопроверки — точный список 1–4 в шапке файла, пересчёт —
+ * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
+ * `guard-anchors-fresh.test.ts`.
+ */
+const SELF_SOURCE_SKELETON_HASH = '07d96409bf6662fe';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'линии включения по данным не пусты и не сужены', hash: '27315fdf2e290d34' },
+  { name: 'самопроверка: функция линий краснит пустоту и снятые записи', hash: '32cc8f7663950a41' },
+  { name: 'фикстуры: правило краснит самодельный конверт и не трогает чистые формы', hash: '8bc44cd0f7dcd4c7' },
+  { name: 'в server/src/mcp нет самодельных конвертов ETN error', hash: '59eb8d7fe6ab2bbf' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: '20a7fb8741d0850c' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
+];
+
+describe('якорь самопроверки: тексты it не сокращены', () => {
+  it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+      1,
+      'фикстура скелета: несовпавший якорь — красный',
+    );
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+      0,
+      'фикстура скелета: совпавший якорь — чисто',
+    );
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+    const probe = 'it("x", () => { assert.ok(true); })';
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }]).length,
+      0,
+      'фикстура якоря: совпадающий текст — чисто',
+    );
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+      1,
+      'фикстура якоря: изменённый текст — красный',
+    );
+  });
+
+  it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+  });
+});
+/* self-source-anchors:end */

@@ -3,10 +3,12 @@
  * docs/13-layers.md §5.2–§5.3):
  *
  * - deleting a thought in a layer materialises tombstones over its whole
- *   dependent subtree (links both ways, comments, attachments, property
- *   values, synonyms) and hides the entity in that layer and its descendants,
- *   while the base row and every other layer stay intact — "удаление в слое
- *   не видно в основе";
+ *   dependent subtree (links both ways, comments, attachment ownerships,
+ *   property values, synonyms) and hides the entity in that layer and its
+ *   descendants, while the base row and every other layer stay intact —
+ *   "удаление в слое не видно в основе"; the shared attachment row itself
+ *   (ADR 9f90b010) stays visible while a live ownership exists in another
+ *   working layer (hasLiveOwnershipAnywhere, ошибка 0eb0e466);
  * - children are NOT deleted: the cascade hits link rows, the child thought
  *   survives but loses the parent link;
  * - a link whose endpoint is tombstoned in the layer's chain is invisible by
@@ -45,6 +47,7 @@ import {
   deleteAttachment,
   createAttachment,
   getAttachment,
+  hasOwnership,
   updateAttachment,
 } from '../src/domain/attachment-service.js';
 import { getPermanentPreview, listComments } from '../src/domain/comment-service.js';
@@ -57,6 +60,7 @@ import {
   getThought,
   updateThought,
 } from '../src/domain/thought-service.js';
+import { deleteLayerWithEvents } from '../src/domain/layer-service.js';
 import { listTrash, purgeTrash } from '../src/domain/trash-service.js';
 
 /** True when the `better-sqlite3` native binding loads. */
@@ -152,23 +156,29 @@ describe(
         ndb.useLayer(LAYER_A);
         deleteThought(ndb, parent.id, undefined, USER);
 
-        // In A: the thought, its link, comment and attachment are all hidden;
-        // the child survives but loses the parent from its parents zone.
+        // In A: the thought, its link, comment and attachment ownership are hidden;
+        // the attachment row is shared (ADR 9f90b010) and stays visible while its
+        // base ownership is live (hasLiveOwnershipAnywhere). The child survives but
+        // loses the parent from its parents zone.
         assert.equal(getThought(ndb, parent.id), null);
         assert.equal(getLink(ndb, linkId), null);
         assert.equal(getPermanentPreview(ndb, 'thought', parent.id), null);
         assert.deepEqual(listComments(ndb, 'thought', parent.id), []);
-        assert.equal(getAttachment(ndb, 'att-parent'), null);
+        assert.notEqual(getAttachment(ndb, 'att-parent'), null);
+        assert.equal(hasOwnership(ndb, 'att-parent', 'thought', parent.id), false);
         assert.notEqual(getThought(ndb, child.id), null);
         assert.deepEqual(
           getNeighbors(ndb, child.id, 'parents').map((n) => n.id),
           [],
         );
 
-        // In B (descendant of A): the tombstone is inherited — hidden too.
+        // In B (descendant of A): the thought/link tombstones are inherited; the
+        // shared attachment row stays visible, its ownership is hidden by A's tombstone.
         ndb.useLayer(LAYER_B);
         assert.equal(getThought(ndb, parent.id), null);
         assert.equal(getLink(ndb, linkId), null);
+        assert.notEqual(getAttachment(ndb, 'att-parent'), null);
+        assert.equal(hasOwnership(ndb, 'att-parent', 'thought', parent.id), false);
 
         // Physical rows: the base rows are alive, A carries tombstones.
         assert.deepEqual(thoughtRow(ndb, parent.id, BASE_LAYER_ID), {
@@ -191,10 +201,14 @@ describe(
           .prepare('SELECT deleted FROM comments WHERE id = ? AND layer_id = ?')
           .get('cm-parent', LAYER_A) as { deleted: number };
         assert.equal(commentA.deleted, 1);
-        const attA = ndb
-          .prepare('SELECT deleted FROM attachments WHERE id = ? AND layer_id = ?')
-          .get('att-parent', LAYER_A) as { deleted: number };
-        assert.equal(attA.deleted, 1);
+        const attOwnerA = ndb
+          .prepare('SELECT deleted FROM attachment_owners WHERE id = ? AND layer_id = ?')
+          .get('ao-parent', LAYER_A) as { deleted: number };
+        assert.equal(attOwnerA.deleted, 1);
+        const attOwnerBase = ndb
+          .prepare('SELECT deleted FROM attachment_owners WHERE id = ? AND layer_id = ?')
+          .get('ao-parent', BASE_LAYER_ID) as { deleted: number };
+        assert.equal(attOwnerBase.deleted, 0);
         // The synonym row got a tombstone too (FTS of the layer follows suit).
         const synA = ndb
           .prepare('SELECT deleted FROM thought_synonyms WHERE thought_id = ? AND layer_id = ?')
@@ -206,6 +220,8 @@ describe(
         assert.notEqual(getThought(ndb, parent.id), null);
         assert.notEqual(getLink(ndb, linkId), null);
         assert.notEqual(getPermanentPreview(ndb, 'thought', parent.id), null);
+        assert.notEqual(getAttachment(ndb, 'att-parent'), null);
+        assert.equal(hasOwnership(ndb, 'att-parent', 'thought', parent.id), true);
         assert.equal(getNeighbors(ndb, child.id, 'parents').length, 1);
         assert.deepEqual(
           getNeighbors(ndb, child.id, 'parents').map((n) => n.id),
@@ -440,6 +456,51 @@ describe(
         );
         assert.throws(() => deleteThought(ndb, t.id, undefined, USER), /not found/);
         assert.deepEqual(thoughtRow(ndb, t.id, LAYER_B), tomb);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('autopurge of a nested layer reports each deleted thought once (no duplicate *.deleted events)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertHierarchyLayers(ndb);
+        const marked = createThought(ndb, { title: 'Помеченная в основе' }, USER);
+        const attach = createAttachment(
+          ndb,
+          'thought',
+          marked.id,
+          { kind: 'url', url: 'https://example.com/nested-autopurge', title: 'Вложение вложенного слоя' },
+          USER,
+        );
+        updateThought(ndb, marked.id, { marked_for_deletion: true }, undefined, USER);
+
+        // Тень в B (вложенный слой A → B) копирует пометку: в сырой таблице
+        // thoughts две marked_for_deletion=1 строки — основы и B (ошибка c997ddc7).
+        ndb.useLayer(LAYER_B);
+        updateThought(ndb, marked.id, { title: 'Тень в B' }, undefined, USER);
+        const shadow = ndb
+          .prepare('SELECT marked_for_deletion FROM thoughts WHERE id = ? AND layer_id = ?')
+          .get(marked.id, LAYER_B) as { marked_for_deletion: number } | undefined;
+        assert.equal(shadow?.marked_for_deletion, 1, 'тень B несёт пометку основы');
+        ndb.useLayer(BASE_LAYER_ID);
+
+        const outcome = deleteLayerWithEvents(ndb, LAYER_B, undefined, 0);
+
+        assert.deepEqual(
+          outcome.deleted_thought_ids,
+          [marked.id],
+          'id жертвы авто-очистки — один раз, без дубля события thought.deleted',
+        );
+        const deletedThoughts = outcome.purge_activity.filter(
+          (entry) => entry.kind === 'thought' && entry.action === 'deleted',
+        );
+        assert.equal(deletedThoughts.length, 1, 'thought/deleted в журнале — одна запись');
+        const deletedAttachments = outcome.purge_activity.filter(
+          (entry) => entry.kind === 'attachment' && entry.action === 'deleted',
+        );
+        assert.equal(deletedAttachments.length, 1, 'attachment/deleted в журнале — одна запись');
+        assert.equal(getAttachment(ndb, attach.id), null, 'вложение удалено физически');
       } finally {
         ndb.close();
       }

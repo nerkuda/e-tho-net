@@ -44,7 +44,7 @@ import {
   zoneBulkAvailability,
   type ZoneBulkSnapshot,
 } from './zone-bulk.js';
-import { store } from '../state.js';
+import { beginLinkRepoint, endLinkRepoint, store } from '../state.js';
 import { errorDialog, promptDialog } from '../lib/dialog.js';
 import { pickEntitiesModal } from '../lib/entity-picker.js';
 import { etn } from '../lib/etn.js';
@@ -60,14 +60,16 @@ import { setMenuAddressee } from '../lib/menu-addressee.js';
 import { notice, toastAction } from '../lib/notice.js';
 import { isPinned, togglePinned } from '../pinned/pins.js';
 import {
+  migrateRepointedLink,
   openThoughtInEditor,
   reflectLinkUpdate,
   reflectThoughtUpdate,
 } from '../editor/editor.js';
 import { applyCommentTemplateIfEmpty } from '../lib/comment-template.js';
 import { errText } from '../lib/dom.js';
+import { saveResultFailure } from '../lib/main-failure.js';
 import { showExportEtnxDialog } from '../import-export/export-dialog.js';
-import { showImportEtnxDialog } from '../import-export/import-dialog.js';
+import { runImportFlow } from '../import-export/import-flow.js';
 import { openLinkDeleteDialog, openThoughtDeleteDialog } from '../trash.js';
 import { isInBaseLayer } from '../lib/layer-base.js';
 import { setZoneOrderExplicit } from '../lib/layer-resync.js';
@@ -93,11 +95,13 @@ async function exportSingleThought(networkId: string, thoughtId: string): Promis
       return;
     }
     const result = await etn.system.downloadExport(job_id, '', dialog.targetPath);
-    if (result.error !== undefined) {
-      notice(t('contextMenu.notSucceededSaveFile', result.error), 'error');
+    if (result.status === 'cancelled') return;
+    const failure = saveResultFailure(result);
+    if (failure !== null) {
+      notice(t('contextMenu.notSucceededSaveFile', failure), 'error');
       return;
     }
-    notice(t('contextMenu.exportSaved', String(result.saved_path)));
+    notice(t('contextMenu.exportSaved', result.status === 'saved' ? result.saved_path : ''));
   } catch (err) {
     notice(t('contextMenu.exportNotSucceeded', errText(err)), 'error');
   }
@@ -112,39 +116,7 @@ async function exportSingleThought(networkId: string, thoughtId: string): Promis
  *      the route fires realtime events so the canvas/panels refresh.
  */
 async function importToThought(networkId: string, parentThoughtId: string): Promise<void> {
-  let picked: Awaited<ReturnType<typeof etn.system.pickArchiveFile>>;
-  try {
-    picked = await etn.system.pickArchiveFile();
-  } catch (err) {
-    notice(t('contextMenu.importNotSucceeded', errText(err)), 'error');
-    return;
-  }
-  if (picked.cancelled) return;
-  if (picked.error !== undefined || picked.filePath === null) {
-    notice(t('contextMenu.importNotSucceeded', picked.error ?? t('contextMenu.fileNotSelected')), 'error');
-    return;
-  }
-  const dialog = await showImportEtnxDialog(picked.filePath);
-  if (dialog.filePath === undefined || dialog.options === undefined) return;
-  try {
-    const result = await etn.system.importEtnx(
-      networkId,
-      parentThoughtId,
-      dialog.filePath,
-      dialog.options,
-    );
-    if (result.cancelled) return;
-    if (result.error !== undefined) {
-      notice(t('contextMenu.importNotSucceeded', result.error), 'error');
-      return;
-    }
-    const s = result.summary;
-    notice(
-      t('contextMenu.importCreatedObnovlenoNovyhLinksAttachments', [result.filename, s.thoughts_created, s.thoughts_updated, s.links_created, s.attachments_imported]),
-    );
-  } catch (err) {
-    notice(t('contextMenu.importNotSucceeded', errText(err)), 'error');
-  }
+  await runImportFlow(networkId, parentThoughtId);
 }
 
 async function pollJob(jobId: string): Promise<{ status: string }> {
@@ -281,20 +253,31 @@ async function toggleLinkActive(networkId: string, linkId: string): Promise<void
 async function invertLink(networkId: string, linkId: string): Promise<void> {
   try {
     const link = await etn.links.get(networkId, linkId);
-    const updated = await etn.links.update(
-      networkId,
-      linkId,
-      { source_id: link.target_id, target_id: link.source_id },
-      link.version,
-    );
-    // Own event arrives asynchronously (B1) — patch locally for instant feedback. Both
-    // store updates render synchronously BEFORE the animation flag is armed,
-    // so the flag is consumed by the debounced zone-reconciling refresh only.
-    // Общий путь также пересобирает вкладку «Граф»: инверсия меняет концы
-    // рёбер, видимые на графе (ошибка 42a7c0a1, круг 3).
-    reflectLinkUpdate(updated);
-    requestZoneAnimation();
-    notice(t('contextMenu.linkInverted'));
+    // В рабочем слое смена концов вернёт новую связь с новым id, а эхо
+    // link.deleted прежнего id может прийти ДО ответа (ошибка 92618488):
+    // пока запрос в полёте, цель редактора/выделение не сбрасываем.
+    beginLinkRepoint(linkId);
+    let ok = false;
+    try {
+      const updated = await etn.links.update(
+        networkId,
+        linkId,
+        { source_id: link.target_id, target_id: link.source_id },
+        link.version,
+      );
+      if (updated.id !== linkId) migrateRepointedLink(linkId, updated);
+      ok = true;
+      // Own event arrives asynchronously (B1) — patch locally for instant feedback. Both
+      // store updates render synchronously BEFORE the animation flag is armed,
+      // so the flag is consumed by the debounced zone-reconciling refresh only.
+      // Общий путь также пересобирает вкладку «Граф»: инверсия меняет концы
+      // рёбер, видимые на графе (ошибка 42a7c0a1, круг 3).
+      reflectLinkUpdate(updated);
+      requestZoneAnimation();
+      notice(t('contextMenu.linkInverted'));
+    } finally {
+      endLinkRepoint(linkId, ok);
+    }
   } catch (err) {
     if ((err as { code?: string } | null)?.code === 'DUPLICATE') {
       notice(t('contextMenu.inObratnomNapravleniiTakayaLinkAlready'));
@@ -867,7 +850,7 @@ async function pasteThoughtsTo(networkId: string, targetId: string): Promise<voi
 }
 
 /** Build a SnapshotDeps bound to the current renderer / network. */
-function makeSnapshotDeps(networkId: string): SnapshotDeps {
+export function makeSnapshotDeps(networkId: string): SnapshotDeps {
   const typeNames = new Map<string | null, string | null>();
   for (const t of store.state.thoughtTypes) {
     typeNames.set(t.id, t.name);
@@ -880,10 +863,25 @@ function makeSnapshotDeps(networkId: string): SnapshotDeps {
 
   // Cache for `property_id → key` lookups. The PropertyValue DTO carries
   // only the id, so we resolve the key through the type's effective
-  // property list. Each thought type is looked up at most once.
+  // property list. Each thought type is looked up at most once. Для мысли без
+  // типа — весь реестр свойств сети (ошибка e1b5daa0): пустая Map теряла её
+  // свойства в снапшоте.
   const propertyKeyCache = new Map<string, string>();
+  const registryPropertyKeys = new Map<string, string>();
+  let registryKeysLoaded = false;
+  async function resolveRegistryPropertyKeys(): Promise<Map<string, string>> {
+    if (registryKeysLoaded) return registryPropertyKeys;
+    try {
+      const props = await etn.propertyRegistry.list(networkId);
+      for (const prop of props) registryPropertyKeys.set(prop.id, prop.name);
+      registryKeysLoaded = true;
+    } catch {
+      // Пустая карта; getProperties подстрахует name из DTO значения.
+    }
+    return registryPropertyKeys;
+  }
   async function resolvePropertyKeys(thought: { type_id: string | null }): Promise<Map<string, string>> {
-    if (thought.type_id === null) return new Map();
+    if (thought.type_id === null) return resolveRegistryPropertyKeys();
     const cached = propertyKeyCache.get(thought.type_id);
     if (cached !== undefined) return new Map(Object.entries(JSON.parse(cached) as Record<string, string>));
     try {
@@ -895,7 +893,7 @@ function makeSnapshotDeps(networkId: string): SnapshotDeps {
       propertyKeyCache.set(thought.type_id, JSON.stringify(Object.fromEntries(map)));
       return map;
     } catch {
-      return new Map();
+      return resolveRegistryPropertyKeys();
     }
   }
 
@@ -922,7 +920,11 @@ function makeSnapshotDeps(networkId: string): SnapshotDeps {
         // Свойства-связи приходят формой LinkPropertyValues (без .value) —
         // в шаблоны подставляются только скаляры.
         if ('values' in v) continue;
-        const key = keys.get(v.property_id);
+        const key =
+          keys.get(v.property_id) ??
+          (typeof v.property_name === 'string' && v.property_name !== ''
+            ? v.property_name
+            : undefined);
         if (key === undefined) continue;
         out[key] = v.value;
       }

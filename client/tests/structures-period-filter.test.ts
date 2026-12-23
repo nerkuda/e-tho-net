@@ -88,7 +88,7 @@ describe('панели отбора — период через period-editor (1
     assert.ok(shim.querySelector('.pe-dialog-value'), 'кнопка-значение периода');
     assert.ok(shim.querySelector('.pe-dialog-clear'), 'крестик очистки периода');
     assert.ok(shim.querySelector('.pe-dialog-time'), 'индикатор «Учитывать время»');
-    assert.equal(shim.querySelector('.st-f-date-field'), null, 'строк «от/до» больше нет');
+    assert.ok(shim.querySelector('.st-f-date-field') === null, 'строк «от/до» больше нет');
     assert.equal(shim.querySelector('.pe-dialog-value')!.textContent, 'с 2024-02-01 10:30');
   });
 

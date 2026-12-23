@@ -39,6 +39,7 @@ import {
   nativeAvailable,
   toolText,
 } from './mcp-helpers.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /**
  * Ссылка описания инструмента на тему гайда. Именно этот формат используют
@@ -144,3 +145,18 @@ describe('guard: справочник etn.guide покрывает набор и
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '9fcde19b694c822d';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'tools/list совпадает с MCP_TOOL_NAMES, а каждая ссылка на тему гайда резолвится', hash: '4c56b3b7d25d77c3' },
+  { name: 'каждое имя гайда (тема и редкое действие) реально отдаётся etn.guide { topic }', hash: '64360754936f7015' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-mcp-guide-coverage.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

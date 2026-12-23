@@ -43,6 +43,7 @@ import { fileURLToPath } from 'node:url';
 import { FOCUS_DIRS } from '@etn/shared';
 
 import * as contracts from '../src/contracts.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const TESTS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROUTES_DIR = path.resolve(TESTS_DIR, '..', 'src', 'routes');
@@ -64,7 +65,6 @@ const VIEW_FIELDS = new Set([
   'group_by',
   'link_scope',
   'duplicate_policy',
-  'collision_policy',
   'link_direction',
 ]);
 
@@ -459,3 +459,19 @@ describe('guard: каждое значение вида операции зап�
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '1a0f4e4a75408293';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'охват: каждое поле-вид REST-контракта заявлено в реестре', hash: '709fdb79e078e745' },
+  { name: 'каждое значение вида операции записи покрыто тестом или исключением', hash: '2a0acfebbb37801b' },
+  { name: 'заявленные тесты записи существуют и названы точно', hash: '4fbd92eb5f70e9a1' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-view-coverage.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

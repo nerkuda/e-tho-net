@@ -134,7 +134,7 @@ describe('editor properties group body (DOM-shimmed)', () => {
     etnApi['types'] = { listTypeProperties: async () => definitions };
     etnApi['properties'] = { get: async () => values };
     if (etnApi['system'] === undefined) etnApi['system'] = {};
-    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => '';
+    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => ({ status: 'ok' });
 
     const { propertiesInternals } = await import('../src/renderer/editor/properties.js');
     const { store } = await import('../src/renderer/state.js');
@@ -318,7 +318,7 @@ describe('editor properties group body (DOM-shimmed)', () => {
         })),
     };
     if (etnApi['system'] === undefined) etnApi['system'] = {};
-    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => '';
+    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => ({ status: 'ok' });
 
     const { propertiesInternals } = await import('../src/renderer/editor/properties.js');
     const { store } = await import('../src/renderer/state.js');
@@ -521,7 +521,7 @@ describe('editor properties — «Свойства вне типа» group (0.6.
     if (sharedWindow['etn'] === undefined) sharedWindow['etn'] = {};
     const etnApi = sharedWindow['etn'] as Record<string, unknown>;
     if (etnApi['system'] === undefined) etnApi['system'] = {};
-    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => '';
+    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => ({ status: 'ok' });
 
     etnApi['types'] = {
       // Одно свойство «Новое», которое есть в типе — основная таблица
@@ -616,19 +616,16 @@ describe('editor properties — «Свойства вне типа» group (0.6.
     await new Promise((resolve) => setTimeout(resolve, 50));
     // prop-outside-* — маркеры отдельной группы; их быть не должно в
     // buildPropertiesBody (это «Свойства типа», не «Свойства вне типа»).
-    assert.equal(
-      findByClass(box, 'prop-outside'),
-      undefined,
+    assert.ok(
+      findByClass(box, 'prop-outside') === undefined,
       'main table must not contain the outside-type root',
     );
-    assert.equal(
-      findByClass(box, 'prop-outside-table'),
-      undefined,
+    assert.ok(
+      findByClass(box, 'prop-outside-table') === undefined,
       'main table must not contain the outside-type table',
     );
-    assert.equal(
-      findByClass(box, 'prop-outside-wrap'),
-      undefined,
+    assert.ok(
+      findByClass(box, 'prop-outside-wrap') === undefined,
       'main table must not contain the legacy outside-type wrapper',
     );
     // И само название свойства «Отвалившееся» нигде в дереве нет —
@@ -646,9 +643,8 @@ describe('editor properties — «Свойства вне типа» group (0.6.
     // возвращает «Свойства типа» без каких-либо outside-type артефактов.
     const box = await renderWithOutsideType([]);
     await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.equal(
-      findByClass(box, 'prop-outside'),
-      undefined,
+    assert.ok(
+      findByClass(box, 'prop-outside') === undefined,
       'no outside-type root when there are no outside-type values',
     );
   });
@@ -679,7 +675,7 @@ describe('editor properties — внетиповые свойства-связи
     if (sharedWindow['etn'] === undefined) sharedWindow['etn'] = {};
     const etnApi = sharedWindow['etn'] as Record<string, unknown>;
     if (etnApi['system'] === undefined) etnApi['system'] = {};
-    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => '';
+    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => ({ status: 'ok' });
 
     const { propertiesInternals } = await import('../src/renderer/editor/properties.js');
     const table = propertiesInternals.buildOutsideTypeTable(
@@ -759,7 +755,7 @@ describe('editor properties — внетиповые свойства-связи
     ensureWindowShims(sharedWindow);
     if (sharedWindow['etn'] === undefined) sharedWindow['etn'] = {};
     const etnApi = sharedWindow['etn'] as Record<string, unknown>;
-    etnApi['system'] = { openExternal: async () => '' };
+    etnApi['system'] = { openExternal: async () => ({ status: 'ok' }) };
 
     const scalar = (id: string, propertyId: string, name: string, value: string) => ({
       id,
@@ -814,13 +810,13 @@ describe('editor properties — внетиповые свойства-связи
     dispatchDocumentEvent('etn:property-values-refreshed', undefined);
     await new Promise((resolve) => setTimeout(resolve, 10));
 
-    assert.equal(wrap.children[0], table, 'узел таблицы сохранён');
-    assert.equal(table.children[0], tbody, 'узел tbody сохранён');
+    assert.ok(wrap.children[0] === table, 'узел таблицы сохранён');
+    assert.ok(table.children[0] === tbody, 'узел tbody сохранён');
     const row1After = tbody.children.find((r) => r.getAttribute('data-key') === 'po1')!;
     const row2After = tbody.children.find((r) => r.getAttribute('data-key') === 'po2')!;
-    assert.equal(row1After, row1, 'строка изменённого значения сохранена как узел');
-    assert.equal(row2After, row2, 'соседняя неизменившаяся строка — тот же узел');
-    assert.equal(row2After.children[0], row2Name, 'соседняя строка не пересобиралась');
+    assert.ok(row1After === row1, 'строка изменённого значения сохранена как узел');
+    assert.ok(row2After === row2, 'соседняя неизменившаяся строка — тот же узел');
+    assert.ok(row2After.children[0] === row2Name, 'соседняя строка не пересобиралась');
     assert.ok(JSON.stringify(row1After).includes('A2'), 'значение изменённой строки обновлено');
 
     // Перепривязка к другому владельцу: строки с теми же ключами переиспользуются
@@ -830,9 +826,9 @@ describe('editor properties — внетиповые свойства-связи
     dispatchDocumentEvent('etn:property-values-refreshed', undefined);
     await new Promise((resolve) => setTimeout(resolve, 10));
 
-    assert.equal(wrap.children[0], table, 'таблица не пересобрана при перепривязке');
+    assert.ok(wrap.children[0] === table, 'таблица не пересобрана при перепривязке');
     const row1T2 = tbody.children.find((r) => r.getAttribute('data-key') === 'po1')!;
-    assert.equal(row1T2, row1, 'строка того же ключа сохранена как узел при перепривязке');
+    assert.ok(row1T2 === row1, 'строка того же ключа сохранена как узел при перепривязке');
     assert.ok(JSON.stringify(row1T2).includes('C'), 'значение нового владельца отрисовано');
   });
 
@@ -850,7 +846,7 @@ describe('editor properties — внетиповые свойства-связи
     ensureWindowShims(sharedWindow);
     if (sharedWindow['etn'] === undefined) sharedWindow['etn'] = {};
     const etnApi = sharedWindow['etn'] as Record<string, unknown>;
-    etnApi['system'] = { openExternal: async () => '' };
+    etnApi['system'] = { openExternal: async () => ({ status: 'ok' }) };
     etnApi['thoughts'] = { resolve: async () => [] };
 
     const linkRow = (linkTypeId: string, targetId: string) => ({
@@ -1210,7 +1206,7 @@ describe('типовая строка связи и значение чужой 
         })),
     };
     if (etnApi['system'] === undefined) etnApi['system'] = {};
-    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => '';
+    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => ({ status: 'ok' });
 
     const { propertiesInternals } = await import('../src/renderer/editor/properties.js');
     const { store } = await import('../src/renderer/state.js');
@@ -1357,7 +1353,7 @@ describe('типовая строка связи и значение чужой 
     };
     etnApi['thoughts'] = { findDuplicates: async () => [], resolve: async () => [] };
     if (etnApi['system'] === undefined) etnApi['system'] = {};
-    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => '';
+    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => ({ status: 'ok' });
 
     const { propertiesInternals } = await import('../src/renderer/editor/properties.js');
     const { store } = await import('../src/renderer/state.js');
@@ -1522,7 +1518,7 @@ describe('порядок и клавиатурная навигация табл
           font_strike: null,
         })),
     };
-    etnApi['system'] = { openExternal: async () => '' };
+    etnApi['system'] = { openExternal: async () => ({ status: 'ok' }) };
     return { getCount: () => reads };
   }
 
@@ -1927,10 +1923,37 @@ describe('property value helpers (pure)', () => {
     return loadedValueEditor;
   }
 
-  it('splitMultiValue keeps trimmed non-empty parts only', async () => {
-    const { splitMultiValue } = await loadValueEditorModule();
-    assert.deepEqual(splitMultiValue('a, b ,, в '), ['a', 'b', 'в']);
-    assert.deepEqual(splitMultiValue(''), []);
+  it('множественный text: легаси-скаляр — один чип, save получает массив (328189e2)', async () => {
+    const { buildValueEditor } = await loadValueEditorModule();
+    const saved: unknown[] = [];
+    const root = buildValueEditor({
+      networkId: 'n1',
+      definition: {
+        value_type: 'text',
+        config: { multiple: true },
+        required: false,
+        default_value: null,
+      },
+      value: 'a, b',
+      save: (next: unknown) => {
+        saved.push(next);
+        return true;
+      },
+    }) as unknown as ShimElement;
+    const chipClass = (e: ShimElement): boolean => e.className.split(' ').includes('prop-ref-cloud');
+    const chips = root.findAll(chipClass);
+    assert.equal(chips.length, 1, 'легаси-скаляр — одно значение, по запятой не делится');
+    assert.ok((chips[0]!.textContent ?? '').includes('a, b'));
+    const input = root.findAll((e) => e.className.split(' ').includes('value-chips-input'))[0];
+    assert.ok(input !== undefined, 'поле добавления построено');
+    input!.value = 'c';
+    input!.emit('keydown', {
+      key: 'Enter',
+      defaultPrevented: false,
+      preventDefault: () => undefined,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(saved, [['a, b', 'c']], 'save получает массив значений');
   });
 
   it('propertyHint: the trimmed description or null (no hint rendered without one)', async () => {
@@ -2349,7 +2372,7 @@ describe('buildValueEditor — множественный url чипами (ве
     const etnApi = win['etn'] as Record<string, unknown>;
     if (etnApi['system'] === undefined) etnApi['system'] = {};
     const system = etnApi['system'] as Record<string, unknown>;
-    system['openExternal'] = async () => '';
+    system['openExternal'] = async () => ({ status: 'ok' });
     return import('../src/renderer/editor/value-editor.js');
   }
 
@@ -2434,7 +2457,7 @@ describe('buildValueEditor — множественный url чипами (ве
     const system = (etnApi['system'] ?? {}) as Record<string, unknown>;
     system['openExternal'] = async (url: string) => {
       seen.push(url);
-      return '';
+      return { status: 'ok' };
     };
     etnApi['system'] = system;
 
@@ -2737,7 +2760,7 @@ describe('editor properties — flush недописанного значени�
     etnApi['thoughts'] = { resolve: async () => [] };
     etnApi['propertyRegistry'] = { list: async () => [] };
     if (etnApi['system'] === undefined) etnApi['system'] = {};
-    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => '';
+    (etnApi['system'] as Record<string, unknown>)['openExternal'] = async () => ({ status: 'ok' });
 
     const { propertiesInternals } = await import('../src/renderer/editor/properties.js');
     const { store } = await import('../src/renderer/state.js');
@@ -2772,7 +2795,7 @@ describe('editor properties — flush недописанного значени�
 
     assert.deepEqual(
       saves,
-      [['n1', 'thought', 't1', 'Теги', 'срочно', null]],
+      [['n1', 'thought', 't1', 'Теги', ['срочно'], null]],
       'набранное записано до пересборки строки (ключ, значение, сторона null)',
     );
     assert.equal(chipInputOf(box)?.value, '', 'поле очищено — значение стало чипом');
@@ -2793,7 +2816,7 @@ describe('editor properties — flush недописанного значени�
 
     assert.deepEqual(
       saves,
-      [['n1', 'thought', 't1', 'Теги', 'срочно', null]],
+      [['n1', 'thought', 't1', 'Теги', ['срочно'], null]],
       'набранное записано владельцу, у которого оно было набрано',
     );
   });
@@ -2818,7 +2841,7 @@ describe('editor properties — flush недописанного значени�
 
     assert.deepEqual(
       saves,
-      [['n1', 'thought', 't1', 'Теги', 'срочно', null]],
+      [['n1', 'thought', 't1', 'Теги', ['срочно'], null]],
       'набранное записано после пустого перечитывания',
     );
     assert.equal(chipInputOf(box)?.value, '', 'поле очищено — значение стало чипом');
@@ -2867,7 +2890,7 @@ describe('editor properties — flush недописанного значени�
 
     assert.deepEqual(
       saves,
-      [['n1', 'thought', 't1', 'Теги', 'окно', null]],
+      [['n1', 'thought', 't1', 'Теги', ['окно'], null]],
       'набранное сохранено ДО пересборки изменившейся строки',
     );
   });
@@ -2882,7 +2905,7 @@ describe('editor properties — flush недописанного значени�
     ensureWindowShims(sharedWindow);
     if (sharedWindow['etn'] === undefined) sharedWindow['etn'] = {};
     const etnApi = sharedWindow['etn'] as Record<string, unknown>;
-    etnApi['system'] = { openExternal: async () => '' };
+    etnApi['system'] = { openExternal: async () => ({ status: 'ok' }) };
     const saves: unknown[][] = [];
     const scalar = (value: string): Record<string, unknown> => ({
       id: 'v1',
@@ -2960,7 +2983,7 @@ describe('editor properties — flush недописанного значени�
 
     assert.deepEqual(
       saves,
-      [['n1', 'thought', 't1', 'Теги', 'срочно', null]],
+      [['n1', 'thought', 't1', 'Теги', ['срочно'], null]],
       'набранное ушло прежнему владельцу t1',
     );
   });
@@ -2978,7 +3001,7 @@ describe('editor properties — flush недописанного значени�
 
     assert.deepEqual(
       saves,
-      [['n1', 'thought', 't1', 'Теги', 'срочно', null]],
+      [['n1', 'thought', 't1', 'Теги', ['срочно'], null]],
       'ровно одна запись',
     );
   });
@@ -3252,6 +3275,6 @@ describe('editor properties — text/url save failure rolls back baseline (7d094
     const errorText = cell?.children.find((c) =>
       (c as ShimElement).className.split(' ').includes('error-text'),
     );
-    assert.equal(errorText, undefined, 'no inline error-text span left in the cell');
+    assert.ok(errorText === undefined, 'no inline error-text span left in the cell');
   });
 });

@@ -29,7 +29,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean } from './guard-helpers.js';
+import { assertGuardClean, selfSourceAnchorSuite } from './guard-helpers.js';
 import { assembledStylesFile } from './renderer-css.js';
 
 const RENDERER_ROOT = path.resolve(
@@ -146,3 +146,20 @@ describe('сторож кнопки «Добавить тип» таблиц п�
   });
 });
 
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'efce9c4ab0002c82';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'обе двухколоночные таблицы свойств объявляют prop-grid', hash: '0b1f0e07cfc86367' },
+  { name: 'styles.css задаёт колонке значения определённую ширину на уровне таблицы', hash: 'e03d95049563c114' },
+  { name: 'внутри грида снят пол поля значения, а чип внетипового значения сжимается', hash: 'd3f3df7b9f5bc594' },
+  { name: 'кнопка стоит ВВЕРХУ своей таблицы и идёт компактным рядом управления', hash: 'e462f687968b717a' },
+  { name: 'высота кнопок ряда — токен --list-btn-h, общее правило для всех диалогов', hash: '1b413a980f025c14' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-property-grid.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

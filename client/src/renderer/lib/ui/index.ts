@@ -313,6 +313,14 @@ export type {
   SetCurrentOptions,
 } from './current-element.js';
 
+// Индикатор масштаба полотна — общий помощник для карты и «Структур мыслей»
+// (задача 62ad518e): значок лупы и проценты, вид `.ui-zoom`.
+export {
+  ZOOM_INDICATOR_CLASS,
+  zoomIndicator,
+  setZoomIndicator,
+} from './zoom-indicator.js';
+
 // Панельное дерево рабочего стола (ТП 5, ADR 5480424c, элемент af1b8485,
 // задача 59271539): единственный владелец понятия «панель экрана» — регионы с
 // подписью, pre-order обход с циклом в пределах объявленного экрана, цель входа
@@ -364,6 +372,19 @@ export type { StripNavSpec } from './strip-nav.js';
 // за этим следит сторож `guard-ui-slider`.
 export { SLIDER_CLASS, uiSlider } from './slider.js';
 export type { SliderOptions, SliderHandle } from './slider.js';
+
+// Полоса прогресса — единый фасад (задача 423a4288, Q17 техпроекта
+// 6d4161de-1751-4a9a-992d-4042c55c07e1): владелец задаёт доступное имя,
+// границы и значение; разметка, ARIA (progressbar/aria-valuenow) и движение
+// неопределённого хода живут здесь. Своих `role="progressbar"` в экранах нет —
+// за этим следит сторож `guard-ui-progress-bar`.
+export {
+  PROGRESS_BAR_CLASS,
+  PROGRESS_BAR_FILL_CLASS,
+  PROGRESS_BAR_INDETERMINATE_CLASS,
+  progressBar,
+} from './progress-bar.js';
+export type { ProgressBarOptions, ProgressBarHandle } from './progress-bar.js';
 
 // Общий КОМПОНЕНТ СПИСКА (ADR fadf99e0, требование 93115633, задача 7893e429):
 // навигация списков (лента «Дневника», библиотека «Публикаций») через общее

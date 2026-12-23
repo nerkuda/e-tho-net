@@ -64,6 +64,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import ts from 'typescript';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 /** Единственный владелец цепочки: фасад, резолвер и конструктор меню. */
@@ -411,3 +412,25 @@ describe('сторож: меню мысли вне холста — один ф�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '2589a03c4c4dc7ff';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'резолвер родителя «налево» вызывается только в фасаде', hash: '8b38940a716239dc' },
+  { name: 'ни один модуль вне фасада не собирает копию цепочки «резолв → меню»', hash: '7f5f9d9a0fd90042' },
+  { name: 'родителя «налево» в меню вне фасада передаёт только фасад', hash: 'b58cfb8466503826' },
+  { name: 'обходного входа панели выделения нет ни в одном модуле', hash: '0f18f44d981473f9' },
+  { name: 'меню мысли напрямую открывает только холст', hash: '6ec8c1457d24b3fc' },
+  { name: 'buildThoughtMenuItems вне фасада — только экран публикации и только с hideAddCommand: true', hash: 'b4c17669dd3d86dd' },
+  { name: 'ориентиры сторожа на месте (новые запреты не вакуумные)', hash: 'f9912068fd4b9364' },
+  { name: 'вне-холстовые потребители ходят через единый фасад (панель выделения — 10-й)', hash: '04c4b41dd58e456d' },
+  { name: 'фасад действительно держит цепочку целиком', hash: '381b8d29e348f125' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-out-of-canvas-menu.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

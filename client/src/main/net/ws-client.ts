@@ -390,7 +390,7 @@ export class RealtimeClient extends TypedEmitter<RealtimeClientEvents> {
   public connect(): void {
     const networkId = this.getNetworkId();
     if (networkId === null) {
-      throw new Error('RealtimeClient.connect: сеть не выбрана (networkId is null).');
+      throw new Error('RealtimeClient.connect: сеть не выбрана (networkId is null).'); // i18n: technical — контрактная ошибка программиста (диагностика)
     }
     if (this.socket !== null) {
       return; // already connected or connecting
@@ -1079,7 +1079,7 @@ export class RealtimeClient extends TypedEmitter<RealtimeClientEvents> {
     this.guardedEmitError(
       new Error(
         `Realtime: нет данных от сервера ${Math.round(this.idleTimeoutMs / 1000)} с ` +
-          '(half-open после сна/смены сети?) — соединение переустанавливается.',
+          '(half-open после сна/смены сети?) — соединение переустанавливается.', // i18n: technical — диагностика watchdog realtime (журнал)
       ),
     );
     try {

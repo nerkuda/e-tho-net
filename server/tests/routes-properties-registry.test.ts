@@ -10,6 +10,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 
 import {
@@ -276,6 +277,177 @@ describe(
         });
         const values2 = readRes2.json().data as Array<{ property_id: string }>;
         assert.equal(values2.find((v) => v.property_id === prop.id), undefined);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('PATCH value_type: легаси-скаляр множественного text даёт converted 0 / dropped 1 (text→number/date/bool)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const h = authHeaders(ctx);
+        const thoughtType = (
+          await ctx.app.inject({
+            method: 'POST',
+            url: `/api/v1/networks/${ctx.networkId}/thought-types`,
+            headers: h,
+            payload: { name: 'Legacy multi' },
+          })
+        ).json().data as { id: string };
+        const cases: Array<{ key: string; raw: string; to: 'number' | 'date' | 'bool' }> = [
+          { key: 'legacy-multi-number', raw: '123', to: 'number' },
+          { key: 'legacy-multi-date', raw: '2024-01-01', to: 'date' },
+          { key: 'legacy-multi-bool', raw: 'true', to: 'bool' },
+        ];
+        for (const item of cases) {
+          const prop = await createRegistryProperty(ctx, {
+            name: item.key,
+            value_type: 'text',
+            config: { multiple: true },
+          });
+          const attach = await ctx.app.inject({
+            method: 'POST',
+            url: `/api/v1/networks/${ctx.networkId}/thought-types/${thoughtType.id}/properties`,
+            headers: h,
+            payload: { property_id: prop.id, required: false },
+          });
+          assert.equal(attach.statusCode, 201);
+          const thoughtId = await createChild(ctx, `Мысль ${item.key}`);
+          await ctx.app.inject({
+            method: 'PATCH',
+            url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}`,
+            headers: h,
+            payload: { type_id: thoughtType.id },
+          });
+          // Легаси-скаляр (форма до 0.17.3) вставляем сырым value_text.
+          ctx.ndb
+            .prepare(
+              `INSERT INTO property_values (id, layer_id, owner_type, owner_id, property_id, value_text, updated_at)
+               VALUES (?, ?, 'thought', ?, ?, ?, '2024')`,
+            )
+            .run(randomUUID(), ctx.ndb.layerId, thoughtId, prop.id, item.raw);
+          const patch = await ctx.app.inject({
+            method: 'PATCH',
+            url: `/api/v1/networks/${ctx.networkId}/properties/${prop.id}`,
+            headers: h,
+            payload: { value_type: item.to },
+          });
+          assert.equal(patch.statusCode, 200, patch.body?.toString());
+          const data = patch.json().data as {
+            value_type: string;
+            converted: number;
+            dropped: number;
+          };
+          assert.equal(data.value_type, item.to);
+          assert.equal(data.converted, 0, `${item.key}: converted`);
+          assert.equal(data.dropped, 1, `${item.key}: dropped`);
+          const read = await ctx.app.inject({
+            method: 'GET',
+            url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}/properties`,
+            headers: h,
+          });
+          const values = read.json().data as Array<{ property_id: string }>;
+          assert.equal(
+            values.find((v) => v.property_id === prop.id),
+            undefined,
+            `${item.key}: значение удалено миграцией`,
+          );
+        }
+        // Контроль: настоящий JSON-массив строк по-прежнему конвертируется в url.
+        const arrayProp = await createRegistryProperty(ctx, {
+          name: 'multi-array-url',
+          value_type: 'text',
+          config: { multiple: true },
+        });
+        const arrayThought = await createChild(ctx, 'Мысль multi-array-url');
+        ctx.ndb
+          .prepare(
+            `INSERT INTO property_values (id, layer_id, owner_type, owner_id, property_id, value_text, updated_at)
+             VALUES (?, ?, 'thought', ?, ?, '["a","b"]', '2024')`,
+          )
+          .run(randomUUID(), ctx.ndb.layerId, arrayThought, arrayProp.id);
+        const arrayPatch = await ctx.app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${ctx.networkId}/properties/${arrayProp.id}`,
+          headers: h,
+          payload: { value_type: 'url' },
+        });
+        assert.equal(arrayPatch.statusCode, 200, arrayPatch.body?.toString());
+        const arrayData = arrayPatch.json().data as { converted: number; dropped: number };
+        assert.equal(arrayData.converted, 1, 'настоящий массив: converted');
+        assert.equal(arrayData.dropped, 0, 'настоящий массив: dropped');
+        const arrayRead = await ctx.app.inject({
+          method: 'GET',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${arrayThought}/properties`,
+          headers: h,
+        });
+        const arrayValues = arrayRead.json().data as Array<{ property_id: string; value: unknown }>;
+        assert.deepEqual(
+          arrayValues.find((v) => v.property_id === arrayProp.id)?.value,
+          ['a', 'b'],
+        );
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('PATCH value_type: NULL-строка значения даёт converted 0 / dropped 1', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const h = authHeaders(ctx);
+        const cases: Array<{
+          key: string;
+          to: 'number' | 'date';
+          config: Record<string, unknown> | null;
+        }> = [
+          { key: 'null-scalar-text', to: 'number', config: null },
+          { key: 'null-multi-text', to: 'date', config: { multiple: true } },
+        ];
+        for (const item of cases) {
+          const prop = await createRegistryProperty(ctx, {
+            name: item.key,
+            value_type: 'text',
+            ...(item.config === null ? {} : { config: item.config }),
+          });
+          const thoughtId = await createChild(ctx, `Мысль ${item.key}`);
+          const put = await ctx.app.inject({
+            method: 'PUT',
+            url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}/properties/${item.key}`,
+            headers: h,
+            payload: { value: null },
+          });
+          assert.equal(put.statusCode, 200, put.body?.toString());
+          assert.equal((put.json().data as { value: unknown }).value, null);
+          const before = ctx.ndb
+            .prepare('SELECT COUNT(*) AS c FROM property_values_v WHERE property_id = ?')
+            .get(prop.id) as { c: number };
+          assert.equal(before.c, 1, `${item.key}: NULL-строка создана`);
+          const patch = await ctx.app.inject({
+            method: 'PATCH',
+            url: `/api/v1/networks/${ctx.networkId}/properties/${prop.id}`,
+            headers: h,
+            payload: { value_type: item.to },
+          });
+          assert.equal(patch.statusCode, 200, patch.body?.toString());
+          const data = patch.json().data as { converted: number; dropped: number };
+          assert.equal(data.converted, 0, `${item.key}: converted`);
+          assert.equal(data.dropped, 1, `${item.key}: dropped`);
+          const after = ctx.ndb
+            .prepare('SELECT COUNT(*) AS c FROM property_values_v WHERE property_id = ?')
+            .get(prop.id) as { c: number };
+          assert.equal(after.c, 0, `${item.key}: строка удалена миграцией`);
+          const read = await ctx.app.inject({
+            method: 'GET',
+            url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}/properties`,
+            headers: h,
+          });
+          assert.equal(
+            (read.json().data as Array<{ property_id: string }>).find(
+              (v) => v.property_id === prop.id,
+            ),
+            undefined,
+          );
+        }
       } finally {
         await closeRestContext(ctx);
       }

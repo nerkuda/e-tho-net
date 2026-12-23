@@ -23,6 +23,7 @@ import { beforeEach, describe, it } from 'node:test';
 
 import * as keymap from '../src/renderer/lib/keymap.js';
 import { ShimElement } from './dom-shim.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 // Клавиатура правки идёт через диспетчер контекстов: стек между тестами чист.
 beforeEach(() => keymap.keymapInternals.reset());
@@ -244,3 +245,22 @@ describe('сторож: единая шапка и единая правка з�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '9486e1647a3e8432';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'карточка собирает шапку одним `buildRecordHead`, заголовок — одним `createRecordTitle`', hash: '87cf3d03ee10a66a' },
+  { name: 'раскладка: строка полей (дата, привязки, «+ мысль», завершение), затем заголовок', hash: '25d3e5122d532f12' },
+  { name: 'единая правка: Enter зовёт хозяина (без завершения), Escape — откат, blur не завершает', hash: 'c8993255fa840753' },
+  { name: '`setContent` задаёт показанное значение и надпись просмотра', hash: 'd56a798e7b9af50e' },
+  { name: 'карточка объявляет единую модель правки: editGroup, commitOnBlur, onEnter/onEscape', hash: 'ab08ba610decd46c' },
+  { name: 'компонент строит и просмотр-группу, и поле правки из фасадов `lib/ui`', hash: '1c5e82d3fc49d02d' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-chronicle-record-title.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

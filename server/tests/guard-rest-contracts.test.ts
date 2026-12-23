@@ -29,6 +29,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { contractsByName } from '../src/contracts.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const SERVER_SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 const CONTRACTS_TS = path.join(SERVER_SRC, 'contracts.ts');
@@ -183,3 +184,20 @@ describe('guard: REST-карта объявляет поля zod-схемы (0.1
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'b84eb4e937ba698d';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'поля результата parseRest объявлены в контракте', hash: '6032d09d359d6edd' },
+  { name: 'нет схемных полей, которые parseRest молча не читает (кроме исключений)', hash: '20e4a0d9ae7c843f' },
+  { name: 'исключения актуальны: контракт существует и всё ещё асимметричен', hash: 'd9fee474819c9e60' },
+  { name: 'rest:comments.update читает use_time (ошибка f45fac74)', hash: '606b4d540b5917a3' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-rest-contracts.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

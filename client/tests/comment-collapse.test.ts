@@ -253,8 +253,8 @@ describe('сворачивание разделов комментария (edit
       false,
       'маркер не лежит в строке заголовка (текст вправо не сдвигается)',
     );
-    assert.equal(markerById(view, 'h2#1')?.parent, hostRail);
-    assert.equal(markerById(view, 'n#1')?.parent, hostRail);
+    assert.ok(markerById(view, 'h2#1')?.parent === hostRail);
+    assert.ok(markerById(view, 'n#1')?.parent === hostRail);
     // Отступ индикатора — половина кегля якоря (ошибка bc213135): уровень
     // заголовка задаёт класс, списки/цитаты остаются на базовом кегле.
     assert.equal(
@@ -368,7 +368,7 @@ describe('сворачивание разделов комментария (edit
     assert.equal(countByClass(view, mod.COLLAPSE_TOGGLE_CLASS), 1);
     const marker = markerById(view, 'n#1');
     assert.ok(marker, 'маркер n#1 существует');
-    assert.equal(marker?.parent, rail(view), 'маркер в полосе-гаттере');
+    assert.ok(marker?.parent === rail(view), 'маркер в полосе-гаттере');
 
     // Единственный маркер сворачивает ОБА вложенных блока, пункт виден.
     state.setCollapsed('n#1', true);
@@ -684,7 +684,7 @@ describe('сворачивание разделов комментария (edit
       [':h2#1', 'B#C:h2#1', 'B:h2#1'],
       'нумерация начинается заново в каждой области; маркеры — в полосе хоста',
     );
-    for (const m of markers) assert.equal(m.parent, rail(view), 'маркер лежит в полосе');
+    for (const m of markers) assert.ok(m.parent === rail(view), 'маркер лежит в полосе');
 
     // Свёртка раздела в C прячет тело C, не трогая тело B.
     stateC.setCollapsed('h2#1', true);

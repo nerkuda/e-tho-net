@@ -164,7 +164,7 @@ describe('transition: плавная смена фокуса (задача e9f0a
       drawn += 1;
     });
 
-    assert.equal(layer(host), null, 'слой анимации не создаётся');
+    assert.ok(layer(host) === null, 'слой анимации не создаётся');
     assert.equal(created.length, 0, 'анимации не запускаются');
     assert.equal(drawn, 1, 'линии перерисовываются сразу');
   });
@@ -227,7 +227,7 @@ describe('transition: плавная смена фокуса (задача e9f0a
 
     // Достройка завершена: слой убран, линии возвращены.
     advance(260);
-    assert.equal(layer(host), null, 'слой анимации удалён по завершении');
+    assert.ok(layer(host) === null, 'слой анимации удалён по завершении');
     assert.equal(drawn, 1, 'линии перерисованы по завершении');
     const restored = host.querySelectorAll('.links-layer')[0];
     assert.notEqual(restored?.style.getPropertyValue('transition'), 'none');
@@ -245,7 +245,7 @@ describe('transition: плавная смена фокуса (задача e9f0a
     assert.ok(fade !== undefined, 'удержанный фокус гаснет');
     assert.equal(fade.options.duration, 300, 'затухание — по токену fade');
     advance(300); // 700 > flight + settle — слой уже снят завершением
-    assert.equal(layer(host), null);
+    assert.ok(layer(host) === null);
   });
 
   it('фаза 1: полёт, уезжающий бывший фокус и переезд выжившего одновременны', async () => {
@@ -421,11 +421,10 @@ describe('transition: плавная смена фокуса (задача e9f0a
       '1',
       'по приземлении реальное облачко показано',
     );
-    assert.equal(
-      layer(host)
+    assert.ok(
+      (layer(host)
         ?.querySelectorAll('.cloud')
-        .find((c) => c.dataset['id'] === 'b') ?? null,
-      null,
+        .find((c) => c.dataset['id'] === 'b') ?? null) === null,
       'клон снят на свопе',
     );
     T.finishFocusTransition();
@@ -555,7 +554,7 @@ describe('transition: плавная смена фокуса (задача e9f0a
     assert.ok(layer(host) !== null);
     T.finishFocusTransition();
 
-    assert.equal(layer(host), null, 'слой анимации снят');
+    assert.ok(layer(host) === null, 'слой анимации снят');
     assert.equal(
       host.querySelectorAll('.cloud').find((c) => c.classList.contains('focus-cloud'))?.style.getPropertyValue('opacity'),
       '',
@@ -667,7 +666,7 @@ describe('transition: плавная смена фокуса (задача e9f0a
     assert.notEqual(entering.style.getPropertyValue('opacity'), '0', 'облачко отбора видимо');
     const focusAfter = host.querySelectorAll('.cloud').find((c) => c.classList.contains('focus-cloud'));
     assert.notEqual(focusAfter?.style.getPropertyValue('opacity'), '0', 'новый фокус видим');
-    assert.equal(layer(host), null, 'слой анимации снят откатом');
+    assert.ok(layer(host) === null, 'слой анимации снят откатом');
     assert.equal(T.captureClouds(host as unknown as HTMLElement).length, 2, 'оба облачка на карте');
   });
 
@@ -690,7 +689,7 @@ describe('transition: плавная смена фокуса (задача e9f0a
     // `finishFocusTransition` обязан снять владение мутациями даже при сбое
     // `swap` — иначе облачка остаются невидимыми навсегда.
     assert.throws(() => T.finishFocusTransition());
-    assert.equal(layer(host), null, 'слой снят, несмотря на сбой свопа');
+    assert.ok(layer(host) === null, 'слой снят, несмотря на сбой свопа');
     assert.notEqual(released.style.getPropertyValue('opacity'), '0', 'бывший фокус снова видим');
   });
 
@@ -741,7 +740,7 @@ describe('network-reveal: одно общее проявление раскла�
       0,
       'никаких transform-анимаций (нет перелётов и клонов)',
     );
-    assert.equal(layer(host), null, 'слой анимации фокуса не создаётся');
+    assert.ok(layer(host) === null, 'слой анимации фокуса не создаётся');
     assert.equal(drawn, 1, 'линии перерисовываются один раз');
     // Мутации принадлежат владельцу: до завершения облачка скрыты и проявить их
     // может только завершение/досрочная остановка.
@@ -788,7 +787,7 @@ describe('network-reveal: одно общее проявление раскла�
     // Смена сети приходит поверх: переход обязан быть доведён до финала, а
     // затем проявлен новый расклад — слой-клонов не остаётся.
     T.playNetworkReveal(host as unknown as HTMLElement);
-    assert.equal(layer(host), null, 'слой фокус-перехода снят до проявления');
+    assert.ok(layer(host) === null, 'слой фокус-перехода снят до проявления');
     assert.equal(
       created.filter((a) => a.keyframes[0]?.opacity === '0' && a.keyframes[1]?.opacity === '1').length,
       2,

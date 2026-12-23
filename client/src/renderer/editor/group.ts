@@ -65,6 +65,13 @@ export interface GroupSpec {
    * сфокусированный узел blur не получает (ошибка bfe1bc24).
    */
   onBeforeHide?(): void;
+  /**
+   * Корень построенной группы (вызывается после `collapsibleSection`, а также
+   * при перепривязке `rebindGroupBody`): нужен, чтобы публиковать значения в
+   * шапку напрямую — в том числе когда тело снято с экрана (группа свёрнута) и
+   * событие из тела до корня не всплывает (ошибка f01455ee).
+   */
+  onRoot?(root: HTMLElement): void;
   /** Builds the body content; may be async (loading placeholders inside). */
   buildBody(): HTMLElement | Promise<HTMLElement>;
 }
@@ -111,6 +118,9 @@ export function groupSection(spec: GroupSpec): HTMLElement {
   // `collapsible`). Заголовки секций других экранов строятся вне этой фабрики
   // и в Tab не добавляются.
   handle.header.tabIndex = 0;
+  // Корень отдан потребителю после сборки: он может публиковать в шапку
+  // значения, не завися от того, построено ли тело группы (f01455ee).
+  spec.onRoot?.(handle.root);
   return handle.root;
 }
 
@@ -130,12 +140,48 @@ const groupSpecs = new WeakMap<HTMLElement, GroupSpec>();
  */
 export function rebindGroupBody(
   root: HTMLElement,
-  patch: Pick<GroupSpec, 'buildBody' | 'onBeforeHide'>,
+  patch: Pick<GroupSpec, 'buildBody' | 'onBeforeHide'> & Pick<GroupSpec, 'onRoot'>,
 ): void {
   const spec = groupSpecs.get(root);
   if (spec === undefined) return;
   spec.buildBody = patch.buildBody;
   if (patch.onBeforeHide !== undefined) spec.onBeforeHide = patch.onBeforeHide;
+  // Перепривязка — новый экземпляр экрана со своим состоянием счётчиков:
+  // отдаём ему тот же корень группы и сразу повторяем его последнее значение.
+  spec.onRoot = patch.onRoot;
+  patch.onRoot?.(root);
+}
+
+/**
+ * Публикатор счётчиков в бейдж группы: шлёт `etn:set-count` ПРЯМО на корень
+ * группы, поэтому бейдж обновляется и в свёрнутой зоне, когда тело снято с
+ * экрана и событие из тела до корня не всплывает (ошибка f01455ee). Корень
+ * отдаёт `bind` (из `onRoot` и при перепривязке `rebindGroupBody`); последнее
+ * опубликованное значение повторяется сразу. Сырой текст ошибки загрузки —
+ * в подсказке (`title`) бейджа.
+ */
+export function createGroupCount(): {
+  bind(root: HTMLElement | null): void;
+  publish(text: string, error?: string | null): void;
+} {
+  let root: HTMLElement | null = null;
+  let last: { text: string; error: string | null } | null = null;
+  const apply = (): void => {
+    if (root === null || last === null) return;
+    const badge = root.querySelector<HTMLElement>('.ui-badge');
+    if (badge !== null) badge.title = last.error ?? '';
+    root.dispatchEvent(new CustomEvent('etn:set-count', { detail: last.text }));
+  };
+  return {
+    bind(next): void {
+      root = next;
+      apply();
+    },
+    publish(text, error = null): void {
+      last = { text, error };
+      apply();
+    },
+  };
 }
 
 /**

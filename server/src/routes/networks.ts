@@ -12,6 +12,7 @@
  *   PATCH  /networks/:networkId/members/:uid          — transfer ownership (owner|admin)
  *   GET    /networks/:networkId/preferences           — list preferences
  *   PUT    /networks/:networkId/preferences/:key      — set a preference (show_inactive)
+ *   DELETE /networks/:networkId/preferences/:key      — delete a preference (idempotent)
  *
  * Membership management is gated by "owner OR admin"; reading network data and
  * setting one's own preferences requires any membership — except a global
@@ -30,7 +31,7 @@ import type {
   UserPreferenceEntry,
 } from '@etn/shared';
 
-import { EtnError, PREF_KEY, validateTypeRoles } from '@etn/shared';
+import { EtnError, PREF_KEY, parseCanvasBackgroundValue, validateTypeRoles } from '@etn/shared';
 
 import type { NetworkService } from '../domain/network-service.js';
 import {
@@ -52,6 +53,7 @@ const SUPPORTED_PREFERENCE_KEYS = new Set<string>([
   PREF_KEY.SHOW_INACTIVE,
   PREF_KEY.SHOW_TRASH,
   PREF_KEY.CANVAS_LINK_FILTER,
+  PREF_KEY.CANVAS_BACKGROUND,
 ]);
 
 /** Build the public member DTO from a joined row. */
@@ -434,18 +436,56 @@ export function createNetworksRoutes(networkService: NetworkService): FastifyPlu
           );
         }
         const body = (req.body ?? {}) as { value?: unknown };
-        app.systemDb.setNetworkPreference(req.auth!.user.id, networkId, key, body.value);
+        // Фон карты (0.17.3, задача ad682693): значение валидируется до записи
+        // (422), в БД, событие и ответ уходит нормализованный объект.
+        const value =
+          key === PREF_KEY.CANVAS_BACKGROUND
+            ? parseCanvasBackgroundValue(body.value, req.id)
+            : body.value;
+        app.systemDb.setNetworkPreference(req.auth!.user.id, networkId, key, value);
         // Real-time (E3, 11-settings-and-state.md §4.4): private per-user
         // settings — audience is derived as 'user' from the event catalogue.
         emitDomainEvent(
           { systemDb: app.systemDb, pubsub: app.pubsub },
           networkId,
           'user-preference.updated',
-          { key, value: body.value },
+          { key, value },
           { user_id: req.auth!.user.id, client_id: req.auth!.clientId },
           { meta: { request_id: req.id } },
         );
-        sendSuccess(reply, { key, value: body.value });
+        sendSuccess(reply, { key, value });
+      },
+    );
+
+    app.delete(
+      '/networks/:networkId/preferences/:key',
+      { preHandler: [app.authPreHandler, requireNetworkMember()] },
+      async (req: FastifyRequest, reply) => {
+        const input = parseRest(RestNetworkPreferenceKey, req);
+        const { network_id: networkId, key } = input;
+        if (!SUPPORTED_PREFERENCE_KEYS.has(key)) {
+          throw new EtnError(
+            'VALIDATION_ERROR',
+            `Unsupported preference key: ${key}`,
+            { field: 'key' },
+            req.id,
+          );
+        }
+        const removed = app.systemDb.deleteNetworkPreference(req.auth!.user.id, networkId, key);
+        // Удаление отсутствующего ключа — идемпотентный no-op: 204 без события.
+        // Фактическое удаление уведомляет устройства пользователя `value: null`
+        // (клиент разбирает null как `absent` — legacy-поведение пары).
+        if (removed) {
+          emitDomainEvent(
+            { systemDb: app.systemDb, pubsub: app.pubsub },
+            networkId,
+            'user-preference.updated',
+            { key, value: null },
+            { user_id: req.auth!.user.id, client_id: req.auth!.clientId },
+            { meta: { request_id: req.id } },
+          );
+        }
+        reply.code(204).send();
       },
     );
   };

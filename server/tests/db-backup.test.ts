@@ -28,6 +28,7 @@ import {
   runRestoreCli,
   writeDbToolReport,
 } from '../src/db/db-backup.js';
+import { removeTempDir } from './process-helpers.js';
 
 const SOURCE_FILE = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -50,7 +51,10 @@ function makeRoot(name: string): string {
 afterEach(() => {
   while (tmpRoots.length > 0) {
     const root = tmpRoots.pop()!;
-    fs.rmSync(root, { recursive: true, force: true });
+    // После дочернего CLI бэкапа `_system.db` на Windows может ещё мгновение
+    // удерживаться антивирусом/индексатором (EBUSY/ENOTEMPTY) — повторы
+    // `rmSync` с паузой (ошибка ebe37163, класс 4902596a).
+    removeTempDir(root);
   }
 });
 
@@ -152,7 +156,7 @@ function copyLiveDatabase(source: string, destination: string): void {
 }
 
 /** Подменить функцию `node:fs` на время теста; возвращает восстановление. */
-function patchFs(name: 'rmSync' | 'copyFileSync', replacement: unknown): () => void {
+function patchFs(name: 'rmSync' | 'copyFileSync' | 'renameSync', replacement: unknown): () => void {
   const target = fs as unknown as Record<string, unknown>;
   const original = target[name];
   target[name] = replacement;
@@ -564,6 +568,81 @@ describe('db-backup: восстановление', () => {
     assert.equal(fs.existsSync(`${target}-shm`), false, 'SHM прежней цели удалён');
     assert.equal(fs.existsSync(`${target}.restore-tmp`), false);
     assert.equal(fs.existsSync(`${target}.restore-old`), false);
+  });
+
+  it('restore удаляет прежний -journal цели: горячий журнал не применяется к восстановленной базе', async () => {
+    const root = makeRoot('restore-live-journal');
+    const archiveData = makeDataDir(root, { system: ['archived'] });
+    const archive = await createBackup({
+      dataDir: archiveData,
+      toDir: path.join(root, 'backups'),
+      version: '0.15.3',
+    });
+    assert.equal(archive.code, 0, archive.error ?? '');
+
+    // Горячий журнал отката: прерванная запись оставила непустой -journal
+    // рядом с прежней базой. Если restore не удалит его до подмены файла,
+    // SQLite применит старый журнал к восстановленной базе.
+    const dataDir = path.join(root, 'target');
+    const target = path.join(dataDir, '_system.db');
+    createDatabase(target, ['stale']);
+    const journal = `${target}-journal`;
+    fs.writeFileSync(journal, 'hot journal from interrupted write');
+    assert.ok(fs.statSync(journal).size > 0, 'журнал цели непустой');
+
+    const report = await restoreBackup({
+      dataDir,
+      from: archive.archive!,
+      force: true,
+      currentVersion: '0.15.3',
+    });
+    assert.equal(report.code, 0, report.error ?? '');
+    assert.equal(fs.existsSync(journal), false, 'журнал прежней цели удалён');
+    assert.deepEqual(readValues(target), ['archived']);
+  });
+
+  it('restore без --force проверяет занятость -journal цели (rename-проба)', async () => {
+    const root = makeRoot('restore-busy-journal');
+    const archiveData = makeDataDir(root, { system: ['archived'] });
+    const archive = await createBackup({
+      dataDir: archiveData,
+      toDir: path.join(root, 'backups'),
+      version: '0.15.3',
+    });
+    assert.equal(archive.code, 0, archive.error ?? '');
+
+    const dataDir = path.join(root, 'target');
+    const target = path.join(dataDir, '_system.db');
+    createDatabase(target, ['stale']);
+    const journal = `${target}-journal`;
+    fs.writeFileSync(journal, 'hot journal from interrupted write');
+    const before = fs.readFileSync(target);
+    const originalRename = (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync;
+    const restoreRename = patchFs('renameSync', ((
+      oldPath: fs.PathLike,
+      newPath: fs.PathLike,
+    ): void => {
+      if (String(oldPath) === journal) {
+        throw Object.assign(
+          new Error(`EPERM: operation not permitted, rename '${String(oldPath)}'`),
+          { code: 'EPERM' },
+        );
+      }
+      originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync);
+    try {
+      await assert.rejects(
+        () => restoreBackup({ dataDir, from: archive.archive!, currentVersion: '0.15.3' }),
+        (error: unknown) =>
+          error instanceof DbToolError &&
+          error.code === 1 &&
+          /database is in use/.test(error.message),
+      );
+    } finally {
+      restoreRename();
+    }
+    assert.deepEqual(fs.readFileSync(target), before, 'прежняя база не тронута');
+    assert.equal(fs.existsSync(journal), true, 'журнал цели не тронут при отказе');
   });
 
   it('сбой staged-копии не удаляет WAL цели (порядок restore)', async () => {

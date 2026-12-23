@@ -30,7 +30,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import { ShimElement } from './dom-shim.js';
-import { assertGuardClean } from './guard-helpers.js';
+import { assertGuardClean, selfSourceAnchorSuite } from './guard-helpers.js';
 import { reconcileKeyed, type KeyedRenderSpec } from '../src/renderer/lib/ui/keyed-list.js';
 
 const RENDERER_ROOT = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
@@ -247,7 +247,7 @@ describe('guard: инкрементальный рендер списков (695
       spec,
     );
     assert.deepEqual(same, { added: [], removed: [], moved: false, updated: [] });
-    assert.equal((host.children as unknown as ShimElement[])[0], a, 'identity узла «a»');
+    assert.ok((host.children as unknown as ShimElement[])[0] === a, 'identity узла «a»');
 
     const inserted = reconcileKeyed(
       host,
@@ -259,8 +259,8 @@ describe('guard: инкрементальный рендер списков (695
       spec,
     );
     assert.deepEqual(inserted.added, ['x']);
-    assert.equal((host.children as unknown as ShimElement[])[0], a);
-    assert.equal((host.children as unknown as ShimElement[])[2], b);
+    assert.ok((host.children as unknown as ShimElement[])[0] === a);
+    assert.ok((host.children as unknown as ShimElement[])[2] === b);
 
     const removed = reconcileKeyed(
       host,
@@ -281,7 +281,7 @@ describe('guard: инкрементальный рендер списков (695
       spec,
     );
     assert.equal(moved.moved, true);
-    assert.equal((host.children as unknown as ShimElement[])[0], b);
+    assert.ok((host.children as unknown as ShimElement[])[0] === b);
 
     const changed = reconcileKeyed(
       host,
@@ -413,3 +413,22 @@ describe('guard: инкрементальный рендер списков (695
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '3c1213441dabdd8e';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: '(а) reconcileKeyed держит identity неизменённых узлов и меняет только нужное', hash: 'cc87cc823171bdb0' },
+  { name: '(б) полная пересборка списка — только из белого списка файлов', hash: '34cb97f900ddc994' },
+  { name: '(б) сторож краснеет на файле вне белого списка', hash: '9aa77f8179ec6ae1' },
+  { name: '(в) экраны «Дневник» и «Структуры» используют reconcileKeyed', hash: 'f67e0e879fb3a878' },
+  { name: '(г) таблица «Свойства» редактора обновляется через reconcileKeyed (90b2256e)', hash: '4c154908d011debe' },
+  { name: '(д) дерево lib/ui сверяет коллекцию строк через reconcileKeyed (d59fdfb9)', hash: 'ef43cfe38e28e6c6' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-keyed-lists.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

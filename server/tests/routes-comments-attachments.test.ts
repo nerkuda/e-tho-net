@@ -215,6 +215,127 @@ describe(
       }
     });
 
+    it('comments: привязка 100-й цели проходит, 101-я — 422 VALIDATION_ERROR targets max 100 (54791704)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const thoughtIds: string[] = [];
+        for (let i = 0; i < 101; i += 1) thoughtIds.push(await createThought(ctx, `Цель ${i}`));
+        const created = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/comments`,
+          headers: authHeaders(ctx),
+          payload: {
+            kind: 'chronological',
+            body_md: 'Многоцелевая запись',
+            targets: thoughtIds.slice(0, 99).map((id) => ({ owner_type: 'thought', owner_id: id })),
+          },
+        });
+        assert.equal(created.statusCode, 201, created.body);
+        const comment = created.json().data as { id: string; version: number; targets: unknown[] };
+        assert.equal(comment.targets.length, 99);
+
+        // 100-я цель — успех, ответ и версия прежней формы.
+        const attached = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${comment.id}/targets`,
+          headers: authHeaders(ctx),
+          payload: { owner_type: 'thought', owner_id: thoughtIds[99] },
+        });
+        assert.equal(attached.statusCode, 200, attached.body);
+        const attachedData = attached.json().data as { version: number; targets: unknown[] };
+        assert.equal(attachedData.targets.length, 100);
+        assert.equal(attachedData.version, comment.version + 1);
+
+        // 101-я цель — 422 VALIDATION_ERROR с details field/max.
+        const overflow = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${comment.id}/targets`,
+          headers: authHeaders(ctx),
+          payload: { owner_type: 'thought', owner_id: thoughtIds[100] },
+        });
+        assert.equal(overflow.statusCode, 422, overflow.body);
+        const error = overflow.json().error as {
+          code: string;
+          details?: { field?: string; max?: number };
+        };
+        assert.equal(error.code, 'VALIDATION_ERROR');
+        assert.equal(error.details?.field, 'targets');
+        assert.equal(error.details?.max, 100);
+
+        // 51a1f579: несуществующая цель при полном наборе — 404 NOT_FOUND
+        // (существование раньше лимита; тот же порядок, что у MCP targets).
+        const missingAtFull = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${comment.id}/targets`,
+          headers: authHeaders(ctx),
+          payload: { owner_type: 'thought', owner_id: '00000000-0000-0000-0000-000000000000' },
+        });
+        assert.equal(missingAtFull.statusCode, 404, missingAtFull.body);
+        assert.equal(missingAtFull.json().error.code, 'NOT_FOUND');
+
+        // Набор и версия не изменились.
+        const read = await ctx.app.inject({
+          method: 'GET',
+          url: `/api/v1/networks/${ctx.networkId}/comments/${comment.id}`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(read.statusCode, 200, read.body);
+        const after = read.json().data as { version: number; targets: Array<{ owner_id: string }> };
+        assert.equal(after.version, attachedData.version, 'версия не выросла');
+        assert.equal(after.targets.length, 100);
+        assert.ok(!after.targets.some((t) => t.owner_id === thoughtIds[100]));
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('comments: POST /comments — существование целей проверяется до лимита (1035abe7)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const thoughtIds: string[] = [];
+        for (let i = 0; i < 101; i += 1) thoughtIds.push(await createThought(ctx, `Цель ${i}`));
+        const missing = '00000000-0000-0000-0000-000000000000';
+        const post = (ids: readonly string[]) =>
+          ctx.app.inject({
+            method: 'POST',
+            url: `/api/v1/networks/${ctx.networkId}/comments`,
+            headers: authHeaders(ctx),
+            payload: {
+              kind: 'chronological',
+              body_md: 'Многоцелевая запись',
+              targets: ids.map((id) => ({ owner_type: 'thought', owner_id: id })),
+            },
+          });
+
+        // 101 существующая цель — 422 VALIDATION_ERROR (лимит 100).
+        const overflow = await post(thoughtIds);
+        assert.equal(overflow.statusCode, 422, overflow.body);
+        const error = overflow.json().error as {
+          code: string;
+          details?: { field?: string; max?: number };
+        };
+        assert.equal(error.code, 'VALIDATION_ERROR');
+        assert.equal(error.details?.field, 'targets');
+        assert.equal(error.details?.max, 100);
+
+        // 101 цель, среди которых несуществующая, — 404 NOT_FOUND раньше лимита.
+        const withMissing = await post([...thoughtIds.slice(0, 100), missing]);
+        assert.equal(withMissing.statusCode, 404, withMissing.body);
+        assert.equal(withMissing.json().error.code, 'NOT_FOUND');
+
+        // Ни одна отклонённая попытка не создала комментарий.
+        const list = await ctx.app.inject({
+          method: 'GET',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtIds[0]}/comments`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(list.statusCode, 200, list.body);
+        assert.deepEqual(list.json().data, []);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
     it('attachments: url/file validation, list, patch metadata', async () => {
       const ctx = await buildRestContext();
       try {

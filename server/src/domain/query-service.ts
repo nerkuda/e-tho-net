@@ -573,9 +573,9 @@ type ThoughtRefRow = Parameters<typeof rowToThoughtRef>[0];
  * формы — подмножество AST-набора (тест `filter-profiles.test.ts`).
  */
 export const OPS_BY_VALUE_TYPE: Record<PropertyValueType, readonly ThoughtQueryPropertyOperator[]> = {
-  // `text` с `config.multiple` — множественное скалярное свойство (02-data-model
-  // §3.4–3.5); наборные операторы для него предусмотрены требованием 92b9c55b,
-  // матчинг поэлементный (ошибка 7489e4d9).
+  // `text` с `config.multiple` — множественное скалярное свойство (JSON-массив
+  // строк, как `url`, 0.17.3, ошибка 328189e2); наборные операторы для него
+  // предусмотрены требованием 92b9c55b, матчинг поэлементный (ошибка 7489e4d9).
   text: [
     'contains',
     'eq',
@@ -1155,17 +1155,30 @@ function coerceValueList(
   return [...new Set(value as string[])];
 }
 
-/** Раскрыть значение множественного свойства в набор элементов JSON-массива. */
-function multipleValueElementsSql(column: string): string {
-  return `json_each(CASE WHEN pv.${column} LIKE '[%' THEN pv.${column} ELSE '[' || json_quote(pv.${column}) || ']' END)`;
+/** SQL-условие: значение — JSON-массив, все элементы которого строки. */
+function stringArraySql(column: string): string {
+  return `pv.${column} LIKE '[%' AND json_valid(pv.${column}) AND json_type(pv.${column}) = 'array'
+    AND NOT EXISTS (SELECT 1 FROM json_each(pv.${column}) je WHERE je.type <> 'text')`;
+}
+
+/**
+ * Раскрыть значение множественного свойства в набор элементов JSON-массива.
+ * `stringsOnly` — строгая форма для множественного `text`: JSON-массив не-строк
+ * (`'["a", 1]'`, `'[1,2]'`) — легаси-скаляр и читается одним элементом, как в
+ * `property-service` (`parseStoredTextList`).
+ */
+function multipleValueElementsSql(column: string, stringsOnly = false): string {
+  const isArray = stringsOnly
+    ? stringArraySql(column)
+    : `pv.${column} LIKE '[%' AND json_valid(pv.${column})`;
+  return `json_each(CASE WHEN ${isArray} THEN pv.${column} ELSE '[' || json_quote(pv.${column}) || ']' END)`;
 }
 
 /**
  * `true`, когда свойство указанного типа множественное (`config.multiple = true`).
- * Формат хранения множественного значения зависит от типа: `text` — одна
- * comma-joined строка (напр. `"Москва, Питер"`, 02-data-model §3.4–3.5), `url`
- * — JSON-массив строк. Поэтому `text` раскрывается собственным элементом (см.
- * {@link textListClause}), а `url` — через {@link multipleValueElementsSql}.
+ * Множественное значение (`text`, `url`) хранится JSON-массивом строк в
+ * `value_text`; легаси-скаляр у множественного свойства — один элемент
+ * (оборачивается {@link multipleValueElementsSql}).
  */
 function isMultipleProperty(def: RegistryPropertyRow, valueType: PropertyValueType): boolean {
   if (def.value_type !== valueType || def.config === null) return false;
@@ -1180,8 +1193,9 @@ function isMultipleProperty(def: RegistryPropertyRow, valueType: PropertyValueTy
  * Клауза оператора со списком значений (`in`/`not_in`/`any_of`/`all_of`/
  * `none_of`) по `text`-свойству с ПОЭЛЕМЕНТНЫМ совпадением (ошибка 7489e4d9).
  *
- * Множественное `text` хранится comma-joined строкой: элемент сравнивается с
- * границами разделителя `", "` (`"a, b"` матчит `a` и `b`, но не `ab`).
+ * Множественное `text` хранит набор JSON-массивом строк (как `url`, 0.17.3,
+ * ошибка 328189e2): элементы раскрываются через `json_each`; легаси-скаляр
+ * (старая comma-joined строка) читается ОДНИМ элементом — набором не делится.
  * Одиночное `text` — точное сравнение строки (элемент один; поведение
  * скалярных операций не меняется, требование 92b9c55b). Семантика операторов:
  * `in`/`any_of` — совпал хотя бы один элемент; `all_of` — совпали все
@@ -1198,14 +1212,15 @@ function textListClause(
   const values = coerceValueList(value, operator, requestId);
   // `text`-сравнение регистронезависимо (ADR 9779dd21): регистр сворачивается
   // `unicode_lower` с обеих сторон — `COLLATE NOCASE` кириллицу не покрывает.
-  const elementSql = `EXISTS (
+  const elementSql = multiple
+    ? `EXISTS (
+    SELECT 1 FROM property_values_v pv, ${multipleValueElementsSql(column, true)} je
+    WHERE pv.owner_type = 'thought' AND pv.owner_id = t.id AND pv.property_id = ?
+      AND pv.${column} IS NOT NULL AND unicode_lower(je.value) = unicode_lower(?))`
+    : `EXISTS (
     SELECT 1 FROM property_values_v pv
     WHERE pv.owner_type = 'thought' AND pv.owner_id = t.id AND pv.property_id = ?
-      AND pv.${column} IS NOT NULL AND ${
-        multiple
-          ? `instr(', ' || unicode_lower(pv.${column}) || ', ', ', ' || unicode_lower(?) || ', ') > 0`
-          : `unicode_lower(pv.${column}) = unicode_lower(?)`
-      })`;
+      AND pv.${column} IS NOT NULL AND unicode_lower(pv.${column}) = unicode_lower(?))`;
   const one = (v: string): Clause => ({ sql: elementSql, params: [propertyId, v] });
   if (operator === 'all_of') {
     const parts: string[] = [];
@@ -2084,7 +2099,11 @@ function collectionCountSql(kind: 'parents' | 'children' | 'attachments' | 'chro
     case 'children':
       return `SELECT COUNT(*) FROM links_v l WHERE l.source_id = t.id AND l.active = 1 AND l.marked_for_deletion = 0 AND l.type_id IS NULL`;
     case 'attachments':
-      return `SELECT COUNT(*) FROM attachments_v a WHERE a.owner_type = 'thought' AND a.owner_id = t.id`;
+      // Владение — в `attachment_owners` (источник истины, ADR 9f90b010):
+      // legacy-колонки `attachments_v.owner_type/owner_id` хранят только
+      // первичного владельца и теряют совладельцев дедуплицированного файла
+      // (ошибка 6ff63265, остаток класса 193130e5).
+      return `SELECT COUNT(*) FROM attachment_owners_v o JOIN attachments_v a ON a.id = o.attachment_id WHERE o.owner_type = 'thought' AND o.owner_id = t.id`;
     case 'chronology':
       return `SELECT COUNT(*) FROM comments_v c WHERE c.owner_type = 'thought' AND c.owner_id = t.id AND c.kind = 'chronological'`;
   }
@@ -2183,8 +2202,9 @@ function linkPropertyCountClause(
 
 /**
  * Предикат «количество» по множественному скалярному свойству: число элементов
- * значения (JSON-массив `["a","b"]` — `json_array_length`; comma-joined
- * `"a, b"` — по разделителю `", "`). Требование bd0348b3.
+ * значения (`text`/`url` — JSON-массив `["a","b"]` — `json_array_length`;
+ * легаси-скаляр — одно значение). Для множественного `text` массивом считается
+ * только JSON-массив строк — как при чтении (ошибка 328189e2). Требование bd0348b3.
  */
 function multiplePropertyCountClause(
   def: RegistryPropertyRow,
@@ -2193,14 +2213,20 @@ function multiplePropertyCountClause(
   path: string,
   requestId?: string,
 ): Clause {
+  const stringsOnlySql =
+    def.value_type === 'text'
+      ? ` AND NOT EXISTS (SELECT 1 FROM json_each(pv.${column}) je WHERE je.type <> 'text')`
+      : '';
   // COALESCE → 0: отсутствие значения = пустой набор (требование bd0348b3),
   // иначе скалярный подзапрос без строк давал NULL, и «количество = 0» /
   // «не заполнено» не срабатывали для мысли без значения.
   const countSql = `SELECT COALESCE((
       SELECT CASE
         WHEN pv.${column} IS NULL OR pv.${column} = '' THEN 0
-        WHEN pv.${column} LIKE '[%' THEN json_array_length(pv.${column})
-        ELSE (length(pv.${column}) - length(replace(pv.${column}, ', ', ''))) / 2 + 1
+        WHEN pv.${column} LIKE '[%' AND json_valid(pv.${column})
+             AND json_type(pv.${column}) = 'array'${stringsOnlySql}
+          THEN json_array_length(pv.${column})
+        ELSE 1
       END
       FROM property_values_v pv
       WHERE pv.owner_type = 'thought' AND pv.owner_id = t.id AND pv.property_id = ?
@@ -2535,7 +2561,9 @@ function filterAstLeafClause(
     case 'attachments':
       return collectionLeafClause(
         'attachments',
-        'EXISTS (SELECT 1 FROM attachments_v a WHERE a.owner_type = \'thought\' AND a.owner_id = t.id)',
+        // Наличие — по владениям `attachment_owners_v`, а не по legacy-зеркалу
+        // первичного владельца (ошибка 6ff63265, класс 193130e5).
+        "EXISTS (SELECT 1 FROM attachment_owners_v o JOIN attachments_v a ON a.id = o.attachment_id WHERE o.owner_type = 'thought' AND o.owner_id = t.id)",
         leaf,
         path,
         requestId,
@@ -3498,9 +3526,10 @@ function propertyClauses(
 
     const column = VALUE_COLUMN[def.value_type];
 
-    // Множественное `text` (`config.multiple`) хранится comma-joined строкой:
-    // операторы-списки и наборы матчат ПОЭЛЕМЕНТНО (ошибка 7489e4d9). Одиночное
-    // `text` — точное сравнение (элемент один), поведение не меняется.
+    // Множественное `text` (`config.multiple`) хранит набор JSON-массивом строк
+    // (как `url`, 0.17.3, ошибка 328189e2): операторы-списки и наборы матчат
+    // ПОЭЛЕМЕНТНО (ошибка 7489e4d9). Одиночное `text` — точное сравнение
+    // (элемент один), поведение не меняется.
     if (
       def.value_type === 'text' &&
       (cond.operator === 'in' ||

@@ -61,6 +61,7 @@ import {
   RestViewRunBody,
   RestViewUpdateBody,
 } from '../contracts.js';
+import type { WriteActivityEntry } from '../domain/write-wrapper.js';
 import {
   createThoughtTypeView,
   deleteThoughtTypeView,
@@ -500,6 +501,17 @@ export function createThoughtTypeViewsRoutes(deps: RouteDeps): FastifyPluginAsyn
           );
           const card = toEffectiveCustomView(result.view);
           const ownerTypeCard = getThoughtType(ndb, result.source.thought_type_id);
+          // Перенос меняет обоих владельцев (51a1f579): у типа отбор исчезает
+          // (f0e194a3 — строка обновления типа), у мысли-получателя появляется
+          // внетиповой отбор — строка обновления мысли.
+          const activity: WriteActivityEntry[] = [];
+          if (ownerTypeCard !== null) {
+            activity.push({ kind: 'thought-type', action: 'updated', type: ownerTypeCard });
+          }
+          const targetThought = getThought(ndb, result.thought_id);
+          if (targetThought !== null) {
+            activity.push({ kind: 'thought', action: 'updated', thought: targetThought });
+          }
           return {
             result: card,
             events: [
@@ -522,19 +534,7 @@ export function createThoughtTypeViewsRoutes(deps: RouteDeps): FastifyPluginAsyn
                 data: { thought_id: result.thought_id, view: card },
               },
             ],
-            // Ошибка f0e194a3: перенос убирает отбор у типа — строка обновления
-            // типа-владельца (внетиповые отборы не журналируются).
-            ...(ownerTypeCard === null
-              ? {}
-              : {
-                  activity: [
-                    {
-                      kind: 'thought-type' as const,
-                      action: 'updated' as const,
-                      type: ownerTypeCard,
-                    },
-                  ],
-                }),
+            ...(activity.length === 0 ? {} : { activity }),
           };
         });
         sendSuccess(reply, moved satisfies TypeViewMoveToThoughtResult, {

@@ -27,6 +27,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { contractsByName } from '../src/contracts.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /** Проверочный ключ, который не должен совпасть ни с одним реальным полем. */
 const PROBE_KEY = '__bogus_strict_probe_key__';
@@ -95,3 +96,18 @@ describe('guard: контракты MCP верхнего уровня — .stric
     assert.ok(mcpCount > 50, `ожидалось много MCP-контрактов, найдено ${mcpCount}`);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '0e1fd934072bd4b8';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'все MCP-схемы (etn.*), зарегистрированные через defineContract, отвергают неизвестный ключ', hash: 'f1c3ade86e417d58' },
+  { name: 'реестр MCP-контрактов не пуст (защита от случайного обнуления)', hash: '9c134c15d7cab0fa' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-mcp-contracts-strict.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

@@ -41,6 +41,7 @@ import {
 } from '../src/bootstrap/data-dir.js';
 import { defaultDataDir } from '../src/bootstrap/personal-dir.js';
 import { nativeAvailable } from './mcp-helpers.js';
+import { removeTempDir, watchTransportClose } from './process-helpers.js';
 
 const SERVER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WRAPPER_SOURCE = path.join(SERVER_ROOT, 'src', 'bin', 'etn-mcp.ts');
@@ -61,10 +62,6 @@ function cleanEnv(home: string): NodeJS.ProcessEnv {
 
 function tempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-}
-
-function removeDir(dir: string): void {
-  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
 
 describe('стражи платформы etn-mcp', () => {
@@ -187,7 +184,7 @@ describe('стражи платформы etn-mcp', () => {
       assert.match(messages.join('\n'), /built for .* but the current host is/);
       assert.equal(fs.existsSync(path.join(dir, 'mcp')), false, 'до сервера дело не дошло');
     } finally {
-      removeDir(dir);
+      removeTempDir(dir);
     }
   });
 
@@ -208,7 +205,7 @@ describe('стражи платформы etn-mcp', () => {
       fs.writeFileSync(path.join(dir, BUNDLE_TARGET_FILENAME), '{ broken');
       assert.equal(readBundleTarget(dir), null, 'битый маркер = нет маркера');
     } finally {
-      removeDir(dir);
+      removeTempDir(dir);
     }
   });
 
@@ -319,7 +316,7 @@ describe('стражи платформы etn-mcp', () => {
         'bootstrap каталога данных не должен начаться при битом аддоне',
       );
     } finally {
-      removeDir(root);
+      removeTempDir(root);
     }
   });
 });
@@ -332,6 +329,8 @@ describe(
       const root = tempDir('etn-bin-');
       const env = cleanEnv(path.join(root, 'home'));
       let client: Client | null = null;
+      let transportClosed: Promise<void> | null = null;
+      let connected = false;
       try {
         const spawnEnv: Record<string, string> = {};
         for (const [name, value] of Object.entries(env)) {
@@ -346,8 +345,10 @@ describe(
           env: spawnEnv,
           stderr: 'pipe',
         });
+        transportClosed = watchTransportClose(transport);
         client = new Client({ name: 'etn-bin-test', version: '1.0.0' }, { capabilities: {} });
         await client.connect(transport);
+        connected = true;
 
         const tools = await client.listTools();
         const names = tools.tools.map((tool) => tool.name);
@@ -377,7 +378,8 @@ describe(
         assert.match(key, /^etn_[0-9a-f]{32}$/);
       } finally {
         if (client !== null) await client.close();
-        removeDir(root);
+        if (connected && transportClosed !== null) await transportClosed;
+        removeTempDir(root);
       }
     });
 
@@ -386,6 +388,8 @@ describe(
       const dataDir = path.join(root, 'data');
       const env = { ...cleanEnv(path.join(root, 'home')), ETN_DATA_DIR: dataDir };
       let client: Client | null = null;
+      let transportClosed: Promise<void> | null = null;
+      let connected = false;
       try {
         const init = spawnSync(
           process.execPath,
@@ -408,8 +412,10 @@ describe(
           env: spawnEnv,
           stderr: 'pipe',
         });
+        transportClosed = watchTransportClose(transport);
         client = new Client({ name: 'etn-bin-join', version: '1.0.0' }, { capabilities: {} });
         await client.connect(transport);
+        connected = true;
         const tools = await client.listTools();
         assert.ok(tools.tools.some((tool) => tool.name === 'etn.guide'));
         assert.equal(
@@ -419,7 +425,8 @@ describe(
         );
       } finally {
         if (client !== null) await client.close();
-        removeDir(root);
+        if (connected && transportClosed !== null) await transportClosed;
+        removeTempDir(root);
       }
     });
 
@@ -441,7 +448,7 @@ describe(
           'etn init не создаёт зону mcp/',
         );
       } finally {
-        removeDir(root);
+        removeTempDir(root);
       }
     });
 
@@ -463,7 +470,7 @@ describe(
         assert.match(run.stderr, /is not initialized/);
         assert.equal(fs.existsSync(path.join(dataDir, '_system.db')), false);
       } finally {
-        removeDir(root);
+        removeTempDir(root);
       }
     });
   },
@@ -513,7 +520,7 @@ describe('точка входа: распознавание через симв�
         'на POSIX регистр значим',
       );
     } finally {
-      removeDir(root);
+      removeTempDir(root);
     }
   });
 
@@ -537,7 +544,7 @@ describe('точка входа: распознавание через симв�
           'обёртка обязана отработать: пустой вывод = точка входа не распознана',
         );
       } finally {
-        removeDir(root);
+        removeTempDir(root);
       }
     },
   );

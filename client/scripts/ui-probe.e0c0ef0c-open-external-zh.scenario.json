@@ -1,0 +1,428 @@
+{
+  "name": "e0c0ef0c-open-external-zh",
+  "description": "GUI-гейт ошибки e0c0ef0c (zh): открытие внешних ссылок из значения свойства url и URL-вложений. Стенд засеивает свойство e0c0-url (javascript:, некорректный file://, obsidian://, http://127.0.0.1:9/…) и три URL-вложения (stand.scenarioSeed — фикстура ui-probe.e0c0ef0c-dod-e-seed.mjs); язык интерфейса переключается на zh в диалоге настроек. Нативный shell.openExternal подменён штатным стабом main (stand.stubMain, stand.shellQueue [отказ ОС, успех, отказ ОС, успех]): шаг fileLog сверяет журнал {{shellLog}} ПО ПОРЯДКУ — четыре вызова openExternal (obsidian://open?vault=E0C0 — stub: no handler, http://127.0.0.1:9/e0c0 — ok, повтор); запрещённые схемы и некорректный file:// в ОС не уходят, отказ ОС даёт локализованный тост, успешный http — без тоста; проверяются тосты из свойства и вложения, коды границы (пустой адрес/путь, invalid_url страницы релиза). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-open-external-zh.scenario.json (режим стенда объявлен в stand сценария).",
+  "stand": {
+    "stubMain": true,
+    "scenarioSeed": "ui-probe.e0c0ef0c-dod-e-seed.mjs",
+    "shellQueue": [
+      {
+        "ok": false,
+        "message": "stub: no handler"
+      },
+      {
+        "ok": true
+      },
+      {
+        "ok": false,
+        "message": "stub: no handler"
+      },
+      {
+        "ok": true
+      }
+    ]
+  },
+  "timeout": 240000,
+  "texts": {
+    "settings": {
+      "ru": "Настройки",
+      "en": "Settings",
+      "zh": "设置"
+    },
+    "toastJs": {
+      "ru": "Не удалось открыть: протокол «javascript:» не поддерживается",
+      "en": "Failed to open: unsupported protocol “javascript:”",
+      "zh": "无法打开：不支持的协议「javascript:」"
+    },
+    "toastBadFile": {
+      "ru": "Не удалось открыть: некорректный адрес file://",
+      "en": "Failed to open: invalid file:// URL",
+      "zh": "无法打开：file:// URL 无效"
+    },
+    "toastOpenFailed": {
+      "ru": "Не удалось открыть: система не смогла открыть объект",
+      "en": "Failed to open: the system could not open the item",
+      "zh": "无法打开：系统无法打开该项目"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas-focus-row .focus-cloud') !== null"
+    },
+    {
+      "name": "open-user-menu",
+      "eval": "(() => { const b = document.querySelector('.top-right button'); if (!b) throw new Error('нет кнопки меню пользователя'); b.click(); return true; })()"
+    },
+    {
+      "name": "open-settings",
+      "eval": "(() => { const row = [...document.querySelectorAll('.menu-item')].find((e) => ['Настройки', 'Settings', '设置'].includes((e.textContent || '').trim())); if (!row) throw new Error('нет пункта настроек'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "settings-dialog",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop .settings-nav-item').length >= 5"
+    },
+    {
+      "name": "nav-client",
+      "eval": "(() => { const item = [...document.querySelectorAll('.settings-nav-item')].find((e) => ['Клиент', 'Client', '客户端'].includes((e.textContent || '').trim())); if (!item) throw new Error('нет раздела клиента'); item.click(); return true; })()"
+    },
+    {
+      "name": "lang-radio",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('input[name=\"settings-app-lang\"][value=\"zh\"]') !== null"
+    },
+    {
+      "name": "pick-lang",
+      "eval": "(() => { const r = document.querySelector('input[name=\"settings-app-lang\"][value=\"zh\"]'); if (!r) throw new Error('нет локали zh'); r.click(); if (!r.checked) throw new Error('локаль zh не выбрана'); return true; })()"
+    },
+    {
+      "name": "apply-enabled",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.settings-footer-buttons button:last-child')?.disabled === false"
+    },
+    {
+      "name": "apply-close",
+      "eval": "(() => { const b = document.querySelector('.settings-footer-buttons button:last-child'); if (!b) throw new Error('нет кнопки Apply and close'); b.click(); return true; })()"
+    },
+    {
+      "name": "lang-applied",
+      "timeout": 20000,
+      "waitFor": "document.documentElement.lang === 'zh' && document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "install-helper",
+      "probe": "(() => {\n  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\n  const text = (el) => (el?.textContent || '').trim();\n  const notices = () => [...document.querySelectorAll('.notice')].map((n) => (n.querySelector('.notice-text')?.textContent || '').trim());\n  window.__e0o = {\n    sleep,\n    text,\n    notices,\n    clickUserMenu: () => { const b = document.querySelector('.top-right button'); if (!b) return 'no-button'; b.click(); return 'ok'; },\n    openSettings: () => { const row = [...document.querySelectorAll('.menu-item')].find((e) => text(e) === '{{text:settings}}'); if (!row) return 'no-item'; row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return 'ok'; },\n    nav: (label) => { const item = [...document.querySelectorAll('.settings-nav-item')].find((e) => text(e) === label); if (!item) return 'no-nav'; item.click(); return 'ok'; },\n    openSettingsDialog: () => ({ dialog: document.querySelector('.dialog-backdrop') !== null }),\n    applyClose: () => { const b = document.querySelector('.settings-footer-buttons button:last-child'); if (!b) return 'no-apply'; if (b.disabled) return 'disabled'; b.click(); return 'ok'; },\n    openTab: (index) => { const tabs = document.querySelectorAll('.editor-tab'); const b = tabs[index]; if (!b) return 'no-tab'; b.click(); return 'ok'; },\n    openCenterThought: () => { const c = document.querySelector('.cloud[data-id=\"{{centerId}}\"]'); if (!c) return 'no-cloud'; c.click(); return 'ok'; },\n    clickUrlChip: (value) => { const chip = [...document.querySelectorAll('.prop-ref-cloud')].find((c) => text(c.querySelector('.prc-title')) === value); if (!chip) return 'no-chip'; chip.click(); return 'ok'; },\n    dblclickAttachment: (title) => { const item = [...document.querySelectorAll('.attachment-item')].find((r) => text(r.querySelector('.att-title')) === title); if (!item) return 'no-item'; item.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); return 'ok'; },\n    closeNotices: () => { for (const b of [...document.querySelectorAll('.notice-close')]) b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); return document.querySelectorAll('.notice').length; }\n  };\n  return 'ok';\n})()",
+      "expect": "ok"
+    },
+    {
+      "name": "open-center-thought",
+      "probe": "window.__e0o.openCenterThought()",
+      "expect": "ok"
+    },
+    {
+      "name": "editor-center-thought",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    {
+      "name": "open-properties-tab",
+      "probe": "window.__e0o.openTab(1)",
+      "expect": "ok"
+    },
+    {
+      "name": "url-chips-visible",
+      "timeout": 20000,
+      "waitFor": "['{{urlJs}}','{{urlBadFile}}','{{urlObsidian}}','{{urlHttp}}'].every((v) => [...document.querySelectorAll('.prop-ref-cloud .prc-title')].some((e) => (e.textContent || '').trim() === v))"
+    },
+    {
+      "name": "prop-js-click",
+      "probe": "window.__e0o.clickUrlChip('{{urlJs}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "prop-js-toast",
+      "timeout": 15000,
+      "waitFor": "[...document.querySelectorAll('.notice-text')].some((e) => (e.textContent || '').trim() === '{{text:toastJs}}')"
+    },
+    {
+      "name": "prop-js-toast-text",
+      "probe": "window.__e0o.notices()",
+      "expect": [
+        "{{text:toastJs}}"
+      ]
+    },
+    {
+      "name": "prop-js-toast-clean",
+      "probe": "(() => { const joined = [...document.querySelectorAll('.notice')].map((n) => n.innerText || '').join(' '); return { cyrillic: /[А-Яа-яЁё]/.test(joined) }; })()",
+      "expect": {
+        "cyrillic": false
+      }
+    },
+    {
+      "name": "prop-js-close-notice",
+      "probe": "window.__e0o.closeNotices()",
+      "expect": 0
+    },
+    {
+      "name": "prop-js-notices-clear",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.notice').length === 0"
+    },
+    {
+      "name": "prop-bad-file-click",
+      "probe": "window.__e0o.clickUrlChip('{{urlBadFile}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "prop-bad-file-toast",
+      "timeout": 15000,
+      "waitFor": "[...document.querySelectorAll('.notice-text')].some((e) => (e.textContent || '').trim() === '{{text:toastBadFile}}')"
+    },
+    {
+      "name": "prop-bad-file-toast-text",
+      "probe": "window.__e0o.notices()",
+      "expect": [
+        "{{text:toastBadFile}}"
+      ]
+    },
+    {
+      "name": "prop-bad-file-toast-clean",
+      "probe": "(() => { const joined = [...document.querySelectorAll('.notice')].map((n) => n.innerText || '').join(' '); return { cyrillic: /[А-Яа-яЁё]/.test(joined) }; })()",
+      "expect": {
+        "cyrillic": false
+      }
+    },
+    {
+      "name": "prop-bad-file-close-notice",
+      "probe": "window.__e0o.closeNotices()",
+      "expect": 0
+    },
+    {
+      "name": "prop-bad-file-notices-clear",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.notice').length === 0"
+    },
+    {
+      "name": "prop-obsidian-click",
+      "probe": "window.__e0o.clickUrlChip('{{urlObsidian}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "prop-obsidian-toast",
+      "timeout": 15000,
+      "waitFor": "[...document.querySelectorAll('.notice-text')].some((e) => (e.textContent || '').trim() === '{{text:toastOpenFailed}}')"
+    },
+    {
+      "name": "prop-obsidian-toast-text",
+      "probe": "window.__e0o.notices()",
+      "expect": [
+        "{{text:toastOpenFailed}}"
+      ]
+    },
+    {
+      "name": "prop-obsidian-toast-clean",
+      "probe": "(() => { const joined = [...document.querySelectorAll('.notice')].map((n) => n.innerText || '').join(' '); return { cyrillic: /[А-Яа-яЁё]/.test(joined) }; })()",
+      "expect": {
+        "cyrillic": false
+      }
+    },
+    {
+      "name": "prop-obsidian-close-notice",
+      "probe": "window.__e0o.closeNotices()",
+      "expect": 0
+    },
+    {
+      "name": "prop-obsidian-notices-clear",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.notice').length === 0"
+    },
+    {
+      "name": "prop-http-click",
+      "probe": "window.__e0o.clickUrlChip('{{urlHttp}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "prop-http-quiet",
+      "probe": "(async () => { await window.__e0o.sleep(900); return { notices: window.__e0o.notices() }; })()",
+      "expect": {
+        "notices": []
+      }
+    },
+    {
+      "name": "open-attachments-tab",
+      "probe": "window.__e0o.openTab(2)",
+      "expect": "ok"
+    },
+    {
+      "name": "attachments-visible",
+      "timeout": 20000,
+      "waitFor": "['E0C0 js link','E0C0 obsidian link','E0C0 http link'].every((v) => [...document.querySelectorAll('.attachment-item .att-title')].some((e) => (e.textContent || '').trim() === v))"
+    },
+    {
+      "name": "att-js-open",
+      "probe": "window.__e0o.dblclickAttachment('E0C0 js link')",
+      "expect": "ok"
+    },
+    {
+      "name": "att-js-toast",
+      "timeout": 15000,
+      "waitFor": "[...document.querySelectorAll('.notice-text')].some((e) => (e.textContent || '').trim() === '{{text:toastJs}}')"
+    },
+    {
+      "name": "att-js-toast-text",
+      "probe": "window.__e0o.notices()",
+      "expect": [
+        "{{text:toastJs}}"
+      ]
+    },
+    {
+      "name": "att-js-toast-clean",
+      "probe": "(() => { const joined = [...document.querySelectorAll('.notice')].map((n) => n.innerText || '').join(' '); return { cyrillic: /[А-Яа-яЁё]/.test(joined) }; })()",
+      "expect": {
+        "cyrillic": false
+      }
+    },
+    {
+      "name": "att-js-close-notice",
+      "probe": "window.__e0o.closeNotices()",
+      "expect": 0
+    },
+    {
+      "name": "att-js-notices-clear",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.notice').length === 0"
+    },
+    {
+      "name": "att-obsidian-open",
+      "probe": "window.__e0o.dblclickAttachment('E0C0 obsidian link')",
+      "expect": "ok"
+    },
+    {
+      "name": "att-obsidian-toast",
+      "timeout": 15000,
+      "waitFor": "[...document.querySelectorAll('.notice-text')].some((e) => (e.textContent || '').trim() === '{{text:toastOpenFailed}}')"
+    },
+    {
+      "name": "att-obsidian-toast-text",
+      "probe": "window.__e0o.notices()",
+      "expect": [
+        "{{text:toastOpenFailed}}"
+      ]
+    },
+    {
+      "name": "att-obsidian-toast-clean",
+      "probe": "(() => { const joined = [...document.querySelectorAll('.notice')].map((n) => n.innerText || '').join(' '); return { cyrillic: /[А-Яа-яЁё]/.test(joined) }; })()",
+      "expect": {
+        "cyrillic": false
+      }
+    },
+    {
+      "name": "att-obsidian-close-notice",
+      "probe": "window.__e0o.closeNotices()",
+      "expect": 0
+    },
+    {
+      "name": "att-obsidian-notices-clear",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.notice').length === 0"
+    },
+    {
+      "name": "att-http-open",
+      "probe": "window.__e0o.dblclickAttachment('E0C0 http link')",
+      "expect": "ok"
+    },
+    {
+      "name": "att-http-quiet",
+      "probe": "(async () => { await window.__e0o.sleep(900); return { notices: window.__e0o.notices() }; })()",
+      "expect": {
+        "notices": []
+      }
+    },
+    {
+      "name": "boundary-open-codes",
+      "probe": "(async () => { const wipe = (r) => ({ status: r?.status ?? null, code: r?.code ?? null, scheme: r?.scheme ?? null }); return { empty: wipe(await window.etn.system.openExternal('')), js: wipe(await window.etn.system.openExternal('javascript:alert(1)')), file: wipe(await window.etn.system.openExternal('file://bad host')), emptyAttachment: wipe(await window.etn.system.openAttachmentFile('')), emptyOpenPath: wipe(await window.etn.system.openPath('')), updatePageInvalid: wipe(await window.etn.system.openClientUpdatePage('javascript:alert(1)')) }; })()",
+      "expect": {
+        "empty": {
+          "status": "error",
+          "code": "empty_target",
+          "scheme": null
+        },
+        "js": {
+          "status": "error",
+          "code": "protocol_unsupported",
+          "scheme": "javascript"
+        },
+        "file": {
+          "status": "error",
+          "code": "invalid_file_url",
+          "scheme": null
+        },
+        "emptyAttachment": {
+          "status": "error",
+          "code": "empty_path",
+          "scheme": null
+        },
+        "emptyOpenPath": {
+          "status": "error",
+          "code": "empty_path",
+          "scheme": null
+        },
+        "updatePageInvalid": {
+          "status": "error",
+          "code": "invalid_url",
+          "scheme": null
+        }
+      }
+    },
+    {
+      "name": "shell-log",
+      "fileLog": {
+        "file": "{{shellLog}}",
+        "expect": [
+          {
+            "kind": "openExternal",
+            "target": "{{urlObsidian}}",
+            "result": "stub: no handler"
+          },
+          {
+            "kind": "openExternal",
+            "target": "{{urlHttp}}",
+            "result": "ok"
+          },
+          {
+            "kind": "openExternal",
+            "target": "{{urlObsidian}}",
+            "result": "stub: no handler"
+          },
+          {
+            "kind": "openExternal",
+            "target": "{{urlHttp}}",
+            "result": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "name": "final-surfaces-clean",
+      "probe": "(() => { const nodes = [...document.querySelectorAll('.notice, .dialog-backdrop, .settings-footer, .update-banner')]; const joined = nodes.map((e) => e.innerText || '').join(' '); return { cyrillic: /[А-Яа-яЁё]/.test(joined), notices: document.querySelectorAll('.notice').length }; })()",
+      "expect": {
+        "cyrillic": false,
+        "notices": 0
+      }
+    }
+  ]
+}

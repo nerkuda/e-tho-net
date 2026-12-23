@@ -54,6 +54,8 @@ import {
 } from '../domain/layer-diff-service.js';
 import { BRANCHABLE_TABLES } from '../db/layer-chain.js';
 import type { BranchableTable } from '../db/layer-write.js';
+import type { WriteActivityEntry } from '../domain/write-wrapper.js';
+import { deletedAttachmentActivityEntries } from '../domain/write-wrapper.js';
 import { closeNetworkDb, openNetworkDb } from '../db/network-db.js';
 import {
   LayersConflicts,
@@ -217,6 +219,27 @@ export function createLayersRoutes(deps: RouteDeps): FastifyPluginAsync {
           { ...restWriteFx(deps, req, input.network_id), layerId: newLayerId },
           () => {
             const res = deleteLayerWithEvents(ndb, input.layer_id, input.cascade, switchedAtSeq);
+            const activity: WriteActivityEntry[] = [
+              ...(parentRow === null
+                ? []
+                : [
+                    // Сохраняем снимок названия до того, как
+                    // `deleteLayerWithEvents` физически удалил строку. Слой
+                    // на момент записи — сессионный после пере-указания;
+                    // `newLayerId` проставлен в fx.layerId.
+                    {
+                      kind: 'layer' as const,
+                      action: 'deleted' as const,
+                      layer: { id: input.layer_id, title: parentRow.title },
+                    },
+                  ]),
+              // Авто-очистка корзины (deleted-строки жертв, включая
+              // attachment/deleted — ошибка c997ddc7). Жертвы удалены
+              // физически из основы, поэтому записи идут в основу, а не в
+              // `newLayerId` (иначе DELETE родителя вычищает их из журнала
+              // по layer_id ∈ subtree(родителя)).
+              ...res.purge_activity.map((entry) => ({ ...entry, layerId: BASE_LAYER_ID })),
+            ];
             return {
               result: res,
               events: [
@@ -229,21 +252,7 @@ export function createLayersRoutes(deps: RouteDeps): FastifyPluginAsync {
                   data: { id },
                 })),
               ],
-              ...(parentRow === null
-                ? {}
-                : {
-                    // Сохраняем снимок названия до того, как
-                    // `deleteLayerWithEvents` физически удалил строку. Слой
-                    // на момент записи — сессионный после пере-указания;
-                    // `newLayerId` проставлен в fx.layerId.
-                    activity: [
-                      {
-                        kind: 'layer' as const,
-                        action: 'deleted' as const,
-                        layer: { id: input.layer_id, title: parentRow.title },
-                      },
-                    ],
-                  }),
+              ...(activity.length === 0 ? {} : { activity }),
             };
           },
         );
@@ -316,42 +325,49 @@ export function createLayersRoutes(deps: RouteDeps): FastifyPluginAsync {
         // подмножество её строк; `tables` здесь не участвует.
         if (input.thought_id !== undefined) {
           const ndb = openRouteNetworkDbBase(deps, input.network_id, app.appLogger);
-          const result = runWrite(ndb, restWriteFx(deps, req, input.network_id), () => {
-            const merged = mergeLayerThought(
-              ndb,
-              input.layer_id,
-              input.thought_id as string,
-              input.mode ?? 'overwrite',
-              req.auth!.user.id,
-            );
-            const report: LayerMergeReport = {
-              applied: merged.applied,
-              skipped: merged.skipped,
-              reorder_collapsed: merged.reorder_collapsed,
-              reserve_layer_id: merged.reserve_layer_id,
-              purged: merged.purged,
-              activity_rollup: merged.activity_rollup,
-              thought_merge: merged.thought_merge,
-            };
-            return {
-              result: merged,
-              events: [
-                {
-                  type: 'layer.merged',
-                  data: { ...report, layer: merged.merged_layer, target_layer: merged.target_layer },
-                  options: { layerId: merged.target_layer.id },
-                },
-                ...merged.deleted_thought_ids.map((id) => ({
-                  type: 'thought.deleted' as const,
-                  data: { id },
-                })),
-                ...merged.deleted_link_ids.map((id) => ({
-                  type: 'link.deleted' as const,
-                  data: { id },
-                })),
-              ],
-            };
-          });
+          const result = runWrite(
+            ndb,
+            { ...restWriteFx(deps, req, input.network_id), layerId: BASE_LAYER_ID },
+            () => {
+              const merged = mergeLayerThought(
+                ndb,
+                input.layer_id,
+                input.thought_id as string,
+                input.mode ?? 'overwrite',
+                req.auth!.user.id,
+              );
+              const report: LayerMergeReport = {
+                applied: merged.applied,
+                skipped: merged.skipped,
+                reorder_collapsed: merged.reorder_collapsed,
+                reserve_layer_id: merged.reserve_layer_id,
+                purged: merged.purged,
+                activity_rollup: merged.activity_rollup,
+                thought_merge: merged.thought_merge,
+              };
+              return {
+                result: merged,
+                events: [
+                  {
+                    type: 'layer.merged',
+                    data: { ...report, layer: merged.merged_layer, target_layer: merged.target_layer },
+                    options: { layerId: merged.target_layer.id },
+                  },
+                  ...merged.deleted_thought_ids.map((id) => ({
+                    type: 'thought.deleted' as const,
+                    data: { id },
+                  })),
+                  ...merged.deleted_link_ids.map((id) => ({
+                    type: 'link.deleted' as const,
+                    data: { id },
+                  })),
+                ],
+                ...(merged.purge_activity.length === 0
+                  ? {}
+                  : { activity: merged.purge_activity }),
+              };
+            },
+          );
           sendSuccess(reply, {
             applied: result.applied,
             skipped: result.skipped,
@@ -381,42 +397,51 @@ export function createLayersRoutes(deps: RouteDeps): FastifyPluginAsync {
         }
 
         const ndb = openRouteNetworkDbBase(deps, input.network_id, app.appLogger);
-        const result = runWrite(ndb, restWriteFx(deps, req, input.network_id), () => {
-          const merged = mergeLayer(ndb, input.layer_id, selection, req.auth!.user.id);
+        const result = runWrite(
+          ndb,
+          { ...restWriteFx(deps, req, input.network_id), layerId: BASE_LAYER_ID },
+          () => {
+            const merged = mergeLayer(ndb, input.layer_id, selection, req.auth!.user.id);
 
-          // Exactly one `layer.merged` event per merge (04-realtime.md §11.4):
-          // no per-row fan-out of the replayed rows — recipients resync fully.
-          // The event's layer attribution is the merge target, not the session.
-          const report: LayerMergeReport = {
-            applied: merged.applied,
-            skipped: merged.skipped,
-            reorder_collapsed: merged.reorder_collapsed,
-            reserve_layer_id: merged.reserve_layer_id,
-            purged: merged.purged,
-            activity_rollup: merged.activity_rollup,
-          };
-          return {
-            result: merged,
-            events: [
-              {
-                type: 'layer.merged',
-                data: { ...report, layer: merged.merged_layer, target_layer: merged.target_layer },
-                options: { layerId: merged.target_layer.id },
-              },
-              // The trash auto-purge victims are ordinary deletions outside the
-              // merge row set — fan out the standard events for them (as the
-              // layer delete route does).
-              ...merged.deleted_thought_ids.map((id) => ({
-                type: 'thought.deleted' as const,
-                data: { id },
-              })),
-              ...merged.deleted_link_ids.map((id) => ({
-                type: 'link.deleted' as const,
-                data: { id },
-              })),
-            ],
-          };
-        });
+            // Exactly one `layer.merged` event per merge (04-realtime.md §11.4):
+            // no per-row fan-out of the replayed rows — recipients resync fully.
+            // The event's layer attribution is the merge target, not the session.
+            const report: LayerMergeReport = {
+              applied: merged.applied,
+              skipped: merged.skipped,
+              reorder_collapsed: merged.reorder_collapsed,
+              reserve_layer_id: merged.reserve_layer_id,
+              purged: merged.purged,
+              activity_rollup: merged.activity_rollup,
+            };
+            return {
+              result: merged,
+              events: [
+                {
+                  type: 'layer.merged',
+                  data: { ...report, layer: merged.merged_layer, target_layer: merged.target_layer },
+                  options: { layerId: merged.target_layer.id },
+                },
+                // The trash auto-purge victims are ordinary deletions outside the
+                // merge row set — fan out the standard events for them (as the
+                // layer delete route does).
+                ...merged.deleted_thought_ids.map((id) => ({
+                  type: 'thought.deleted' as const,
+                  data: { id },
+                })),
+                ...merged.deleted_link_ids.map((id) => ({
+                  type: 'link.deleted' as const,
+                  data: { id },
+                })),
+              ],
+              // Журнал авто-очистки корзины — в основу (снимки до удаления,
+              // включая attachment/deleted — ошибка c997ddc7).
+              ...(merged.purge_activity.length === 0
+                ? {}
+                : { activity: merged.purge_activity }),
+            };
+          },
+        );
         sendSuccess(reply, {
           applied: result.applied,
           skipped: result.skipped,
@@ -461,7 +486,28 @@ export function createLayersRoutes(deps: RouteDeps): FastifyPluginAsync {
                   options: { layerId: report.layer.id },
                 },
               ],
-              activity: [{ kind: 'layer' as const, action: 'updated' as const, layer: report.layer }],
+              // Журнал: слой обновлён + deleted для сущностей, физически
+              // убранных отказом: мысль, её связи, комментарии и вложения
+              // (ошибки ef36e23a, 0f3600f7; требование b0c7a57c).
+              activity: [
+                { kind: 'layer' as const, action: 'updated' as const, layer: report.layer },
+                ...report.deleted_thoughts.map((thought) => ({
+                  kind: 'thought' as const,
+                  action: 'deleted' as const,
+                  thought,
+                })),
+                ...report.deleted_links.map((link) => ({
+                  kind: 'link' as const,
+                  action: 'deleted' as const,
+                  link,
+                })),
+                ...report.deleted_comments.map((comment) => ({
+                  kind: 'comment' as const,
+                  action: 'deleted' as const,
+                  comment,
+                })),
+                ...deletedAttachmentActivityEntries(report.deleted_attachments),
+              ],
               audit: {
                 action: 'etn.layers.discard',
                 targetType: 'layer',
@@ -471,7 +517,14 @@ export function createLayersRoutes(deps: RouteDeps): FastifyPluginAsync {
             };
           },
         );
-        sendSuccess(reply, result);
+        // Служебный список снимков (`deleted_attachments`) в ответ не входит.
+        sendSuccess(reply, {
+          layer: result.layer,
+          target_layer: result.target_layer,
+          thought_id: result.thought_id,
+          discarded: result.discarded,
+          total: result.total,
+        });
       },
     );
 

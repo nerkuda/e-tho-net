@@ -52,6 +52,7 @@ import {
 } from '@etn/shared';
 
 import { ShimElement } from './dom-shim.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -273,3 +274,26 @@ describe('guard: ключи сортировки конструктора сов
     assert.equal(keys.length, expected.size, 'словарь сортировки содержит не все ключи единого набора');
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '1f4adc2807fbd7af';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'операнды каждого профиля — ровно реестр', hash: '9f08e5e5d1b7ae5e' },
+  { name: 'операторы каждого операнда — ровно реестр (все профили)', hash: '6c36a5d1bdffe77a' },
+  { name: 'свойство по природе: конструктор отдаёт набор реестра (9bdddad6)', hash: '330a8b230ff53a74' },
+  { name: 'датовые операнды и свойство-дата несут «равно»/«не равно» (03db4cb0)', hash: '34fa23cd627ea6cb' },
+  { name: 'покрывает ровно все виды значения', hash: '01d5897fe2ed42e3' },
+  { name: 'оператор каждого вида значения входит в набор реестра этой природы', hash: 'a4c24125fe5853cd' },
+  { name: 'FILTER_SORTS — ровно серверный STRUCTURE_SORTS', hash: '317573d945d075c6' },
+  { name: 'FILTER_ORDERS — ровно SORT_ORDERS', hash: '42589952c0a217fc' },
+  { name: 'движковые ключи AST — title/created_at/updated_at, «по просмотру» невыразим', hash: 'f7432ed7f82a0989' },
+  { name: 'словарь секции сортировки = движковые ключи + реестр + обе стороны свойств-связей', hash: '997fab79fd3f728c' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-filter-operators-parity.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

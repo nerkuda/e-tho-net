@@ -33,7 +33,7 @@ import { MENU_SEPARATOR, menuAction, showMenuAt, type MenuItem } from '../../lib
 import { notice } from '../../lib/notice.js';
 import { pickThoughtType } from '../../selection/dialogs.js';
 import { addToSelection, removeFromSelection } from '../../selection/selection.js';
-import { store } from '../../state.js';
+import { dropDeletedEditorTarget, store } from '../../state.js';
 
 /** The applied filter the commands run against (owned by structures.ts). */
 export interface FilterCommandsContext {
@@ -309,6 +309,15 @@ async function cmdBatch(
   }
   try {
     const result = await etn.thoughts.batch(networkId, { ids, op, args });
+    // Физическое удаление (команда «Удалить» — `delete`/`purge`): открытая цель
+    // редактора сбрасывается тем же помощником, что и при внешнем событии
+    // (ошибка 095cbb6b), не дожидаясь realtime-эха.
+    if (op === 'delete' || op === 'purge') {
+      const failed = new Set(result.failures.map((f) => f.id));
+      for (const id of ids) {
+        if (!failed.has(id)) dropDeletedEditorTarget('thought', id);
+      }
+    }
     if (result.failures.length > 0) {
       // Причина — по машиночитаемому коду и `details` отказа (ADR
       // daab6ac4 §4): серверный `message` английский и в UI не показывается,

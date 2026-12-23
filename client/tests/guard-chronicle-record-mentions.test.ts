@@ -23,6 +23,7 @@ import { resolve } from 'node:path';
 import { describe, it } from 'node:test';
 
 import { ShimElement } from './dom-shim.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -177,3 +178,23 @@ describe('сторож: подсветка упоминаний в теле за
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '2eb971122a3418a1';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'renderRecordView возвращает контейнер тела — его можно декорировать', hash: '1f3534d9de0dda04' },
+  { name: 'fillRecordCard декорирует статичный просмотр авто-подсветкой упоминаний', hash: 'f0cf0ce26c5d840a' },
+  { name: 'поле markdown отдаёт вставку ссылки-упоминания наружу (единственная реализация)', hash: 'fe28068ef63b3bc9' },
+  { name: 'владелец записи НЕ исключается из подсветки (ошибка 3ebb6512)', hash: '01f0e39a47bfadcd' },
+  { name: 'решение об исключении владельца — единая точка записи', hash: '949ad42edfd39fbe' },
+  { name: 'отказ скана упоминаний не глотается молча (класс 8ca4841b)', hash: 'c11cc74b5a5dade8' },
+  { name: 'record-body остаётся чистым: сеть и декорации — забота вызывающего', hash: '02811c76811cdc88' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-chronicle-record-mentions.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

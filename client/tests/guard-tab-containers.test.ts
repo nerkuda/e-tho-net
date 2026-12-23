@@ -27,6 +27,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 const REGISTRY_REL = 'lib/tab-containers.ts';
@@ -207,3 +208,20 @@ describe('сторож: контейнеры вкладок зарегистри
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'b59f9cd90703a4b8';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'реестр объявляет контекст и девять слотов без собственного keydown', hash: '3c9831cf69783b8b' },
+  { name: '`${owner.file}: регистрирует контейнер «${owner.container}»`', hash: '714e80019c3b45a3' },
+  { name: 'вне перечисленных владельцев контейнеры не регистрируются', hash: 'd10ef4885dbc04d2' },
+  { name: 'app.ts объявляет девять действий реестра от слотов реестра', hash: '8ed57bc32b502570' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-tab-containers.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

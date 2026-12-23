@@ -46,6 +46,7 @@ import {
 
 import { sendCreated, sendList, sendSuccess } from '../http/responses.js';
 import {
+  getAccessibleNetworkIdsForUser,
   openRouteNetworkDb,
   parseLinkTypeFilter,
   parseLinkTypeFilterQuery,
@@ -80,6 +81,8 @@ import { networkDir } from '../paths.js';
 import { setFocusOrder, setFocusPreferences } from '../domain/focus-service.js';
 import { runThoughtCreate, runThoughtsBatch, runThoughtsCopy } from '../domain/heavy-write.js';
 import { assertLibraryIcon } from '../domain/icon-view.js';
+import { deletedAttachmentActivityEntries } from '../domain/write-wrapper.js';
+import type { DeletedAttachmentSnapshot } from '../domain/owner-cleanup.js';
 import {
   clearThoughtRefUsages,
   findThoughtUsage,
@@ -91,6 +94,7 @@ import {
   fanOutFindDuplicates,
   type CrossNetworkAccess,
 } from '../domain/cross-network-search-service.js';
+import type { CrossNetworkAccessContext } from '../domain/cross-network-ref-service.js';
 import { findDuplicatesAsync, neighborsWithTotalAsync, resolveThoughtRefsAsync } from '../domain/heavy-read.js';
 import {
   annotateNeighborDirections,
@@ -101,6 +105,7 @@ import {
   updateThought,
 } from '../domain/thought-service.js';
 import { BULK_THOUGHT_OPS } from '../domain/thought-bulk-service.js';
+import { thoughtUpdatedData } from '../realtime/updated-event.js';
 
 /** Route params for `:networkId`. */
 interface NetworkIdParams {
@@ -422,9 +427,14 @@ export function createThoughtsRoutes(deps: RouteDeps): FastifyPluginAsync {
         // Коллектор рёбер перемещения `parent_id`: домен кладёт в него снятые
         // и созданное рёбра, фасад публикует события и пишет журнал (ошибка
         // d9ba9e68, 0.15.4).
-        const linkChanges: { removed: Link[]; created: Link | null } = {
+        const linkChanges: {
+          removed: Link[];
+          created: Link | null;
+          deletedAttachments: DeletedAttachmentSnapshot[];
+        } = {
           removed: [],
           created: null,
+          deletedAttachments: [],
         };
         const thought = runWrite(ndb, restWriteFx(deps, req, networkId), () => {
           const updated = updateThought(
@@ -438,7 +448,7 @@ export function createThoughtsRoutes(deps: RouteDeps): FastifyPluginAsync {
           return {
             result: updated,
             events: [
-              { type: 'thought.updated', data: { id, changes, version: updated.version } },
+              { type: 'thought.updated', data: thoughtUpdatedData(updated, changes) },
               ...linkChanges.removed.map((link) => ({
                 type: 'link.deleted' as const,
                 data: { id: link.id },
@@ -457,6 +467,7 @@ export function createThoughtsRoutes(deps: RouteDeps): FastifyPluginAsync {
               ...(linkChanges.created === null
                 ? []
                 : [{ kind: 'link' as const, action: 'created' as const, link: linkChanges.created }]),
+              ...deletedAttachmentActivityEntries(linkChanges.deletedAttachments),
             ],
           };
         });
@@ -481,17 +492,24 @@ export function createThoughtsRoutes(deps: RouteDeps): FastifyPluginAsync {
           // Получаем снимок мысли до удаления — он уйдёт в activity_log.
           const existing = getThought(ndb, id);
           // actorUserId нужен для object-lock enforcement (задача 2031df5e).
-          deleteThought(ndb, id, expectedVersion, req.auth!.user.id);
+          // Каскад возвращает вложения, скрытые в слое или удалённые в основе:
+          // каждому — отдельная запись attachment/deleted (требование b0c7a57c,
+          // ошибка fb9639ab).
+          const deletedAttachments = deleteThought(ndb, id, expectedVersion, req.auth!.user.id);
+          const activity = [
+            ...(existing === null
+              ? []
+              : [{ kind: 'thought' as const, action: 'deleted' as const, thought: existing }]),
+            ...deletedAttachments.map((attachment) => ({
+              kind: 'attachment' as const,
+              action: 'deleted' as const,
+              attachment,
+            })),
+          ];
           return {
             result: undefined,
             events: [{ type: 'thought.deleted', data: { id } }],
-            ...(existing === null
-              ? {}
-              : {
-                  activity: [
-                    { kind: 'thought' as const, action: 'deleted' as const, thought: existing },
-                  ],
-                }),
+            ...(activity.length === 0 ? {} : { activity }),
           };
         });
         reply.code(204).send();
@@ -783,9 +801,27 @@ export function createThoughtsRoutes(deps: RouteDeps): FastifyPluginAsync {
           networkDir(deps.dataDir, path.basename(input.source_network_id)),
           'attachments',
         );
+        // Кросс-сетевой контекст для значений `cross_network_ref` (ошибка
+        // 24d1293a): с ним значение переносится как есть (живой резолв цели в
+        // чужой сети + снапшот имени); без него не записывается и возвращается
+        // предупреждением в результате. Тот же контекст, что у PUT свойства.
+        const accessibleIds = await getAccessibleNetworkIdsForUser(
+          deps.dataDir,
+          req.auth!.user.id,
+          app.appLogger,
+        );
+        const crossCtx: CrossNetworkAccessContext = {
+          dataDir: deps.dataDir,
+          userId: req.auth!.user.id,
+          clientId: req.auth!.clientId ?? '',
+          logger: app.appLogger,
+          accessibleNetworkIds: accessibleIds,
+          currentNetworkId: networkId,
+        };
         const result = await runThoughtsCopy(ndb, restWriteFx(deps, req, networkId), input, {
           sourceAttachmentsDir,
           warn: (message, details) => app.appLogger.warn({ ...details }, message),
+          crossNetworkAccess: crossCtx,
         });
         sendSuccess(reply, result);
       },
@@ -858,7 +894,7 @@ export function createThoughtsRoutes(deps: RouteDeps): FastifyPluginAsync {
         // удалёнными при отказе на одном из следующих. События/журнал — по
         // прежнему не эмитятся (решение оркестратора для usage_clear).
         const cleared = runWrite(ndb, restWriteFx(deps, req, networkId), () => ({
-          result: clearThoughtRefUsages(ndb, id),
+          result: clearThoughtRefUsages(ndb, id, req.auth!.user.id),
         }));
         sendSuccess(reply, { cleared } satisfies UsageClearResult);
       },

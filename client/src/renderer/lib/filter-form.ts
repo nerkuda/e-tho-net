@@ -809,10 +809,9 @@ function buildConditionValueEditor(
       boolTriState: valueType === 'bool',
       extraSuggest,
       // Список значений у условия «в списке»/«не в списке» — самостоятельный
-      // аргумент операции, а не хранимая comma-joined форма text-свойства:
-      // просим редактор вернуть массив, иначе два и более значения склеивались
-      // в одну строку и отбор пустел (ошибка b610729c-2fdf-4f18-b526-7e7aeddb860f).
-      ...(isList ? { textListAsArray: true } : {}),
+      // аргумент операции; чип-поле общего редактора отдаёт массив значений
+      // (ошибка b610729c-2fdf-4f18-b526-7e7aeddb860f; с 0.17.3 массив — и
+      // хранимая форма множественного text, ошибка 328189e2).
       ...(valueType === 'date' ? { placeholder: t('filterForm.placeholder.yyyyMmDdTokenToday7d') } : {}),
       save: (next) => {
         if (Array.isArray(next)) setValues(next.map((v) => String(v)));

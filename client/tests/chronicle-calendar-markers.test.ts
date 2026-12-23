@@ -156,10 +156,10 @@ describe('календарь месяца: маркеры дня (0.16.1, ab9d62
 
     // Столбик стоит ПЕРЕД номером дня, счётчика в клетке нет.
     const cell = dayCell(root, '2026-10-05');
-    assert.equal(cell.children[0], box, 'маркеры — первый узел клетки');
+    assert.ok(cell.children[0] === box, 'маркеры — первый узел клетки');
     assert.equal(cell.children[cell.children.length - 1]!.className, 'cal-day-num');
     assert.equal(cell.querySelector('.cal-day-num')!.textContent, '5');
-    assert.equal(cell.querySelector('.cal-count'), null, 'число-счётчик упразднено');
+    assert.ok(cell.querySelector('.cal-count') === null, 'число-счётчик упразднено');
   });
 
   it('пустой день — столбик из четырёх невидимых мест (места не сдвигаются)', () => {
@@ -195,7 +195,7 @@ describe('календарь месяца: маркеры дня (0.16.1, ab9d62
     byDay.set('2026-10-07', ['plans']);
     calendar.refresh();
 
-    assert.equal(calendar.root, root, 'календарь не пересоздаётся');
+    assert.ok((calendar.root as unknown as ShimElement) === root, 'календарь не пересоздаётся');
     assert.deepEqual(calendar.getMonth(), { year: 2026, month: 10 }, 'месяц не сдвинулся');
     const [records, plans, facts, overdue] = markerBox(root, '2026-10-07')!.children;
     assert.ok(!plans!.classList.contains('is-off'), 'новый маркер задач виден');

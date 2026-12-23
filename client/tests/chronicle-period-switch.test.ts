@@ -222,7 +222,7 @@ function dayCell(day: string): ShimElement {
   const cell = host
     .querySelectorAll('.cal-day')
     .find((node) => ((node as unknown as { title?: string }).title ?? '') === day);
-  assert.notEqual(cell, undefined, `в календаре есть ячейка ${day}`);
+  assert.ok(cell !== undefined, `в календаре есть ячейка ${day}`);
   return cell!;
 }
 
@@ -361,7 +361,7 @@ describe('«Дневник»: смена периода — одна отрис�
     );
     assert.equal(wrap.scrollTop, 0, 'смена периода показывает ленту с начала');
     const tail = host.querySelector('.chron-feed-more');
-    assert.notEqual(tail, null, 'хвост «осталось N» на месте');
+    assert.ok(tail !== null, 'хвост «осталось N» на месте');
     assert.match(tail!.flatText(), /из 2|2/, 'счётчик дозагрузки показывает серверный total');
   });
 });

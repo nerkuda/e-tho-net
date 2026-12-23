@@ -258,9 +258,8 @@ describe('focusThoughtOnMap — «В фокус» с любого экрана (
     assert.equal(called, 1, 'клик по «В фокус» обязан звать обработчик контекста');
 
     const without = buildThoughtMenuItems('n1', { id: 't1', title: 'Мысль', dir: 'siblings' } as any);
-    assert.equal(
-      without.find((i) => i.label === 'В фокус'),
-      undefined,
+    assert.ok(
+      without.find((i) => i.label === 'В фокус') === undefined,
       'без обработчика контекста команды «В фокус» в меню нет',
     );
   });

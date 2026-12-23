@@ -3,7 +3,8 @@
  * Pure TS — no Electron runtime required. Guards the URL-attachment/property
  * open path: local paths and file:// go to shell.openPath, web and custom
  * registered protocols (obsidian://, …) to shell.openExternal, dangerous
- * schemes are refused with a reason surfaced to the user.
+ * schemes are refused with a machine-readable code (пользовательский текст
+ * собирает рендерер по словарю — ошибка e0c0ef0c).
  */
 
 import assert from 'node:assert/strict';
@@ -11,12 +12,12 @@ import { describe, it } from 'node:test';
 
 import { classifyOpenTarget } from '../src/main/ipc/open-target.js';
 
-/** Narrows the union to the `refused` variant and returns its reason. */
-function refuseReason(raw: string): string {
+/** Narrows the union to the `refused` variant and returns it. */
+function refused(raw: string): Extract<ReturnType<typeof classifyOpenTarget>, { kind: 'refused' }> {
   const res = classifyOpenTarget(raw);
   assert.equal(res.kind, 'refused');
   if (res.kind !== 'refused') throw new Error('expected the refused variant');
-  return res.reason;
+  return res;
 }
 
 describe('classifyOpenTarget', () => {
@@ -77,15 +78,29 @@ describe('classifyOpenTarget', () => {
     }
   });
 
-  it('refuses dangerous schemes and empty input with a reason', () => {
-    assert.match(refuseReason('javascript:alert(1)'), /не поддерживается/);
-    assert.match(refuseReason('data:text/html,hi'), /не поддерживается/);
-    assert.match(refuseReason('vbscript:msgbox'), /не поддерживается/);
-    assert.match(refuseReason('blob:https://x'), /не поддерживается/);
-    assert.match(refuseReason('   '), /Пустой адрес/);
+  it('refuses dangerous schemes and empty input with a code', () => {
+    assert.deepEqual(refused('javascript:alert(1)'), {
+      kind: 'refused',
+      code: 'protocol_unsupported',
+      scheme: 'javascript',
+    });
+    assert.deepEqual(refused('data:text/html,hi'), {
+      kind: 'refused',
+      code: 'protocol_unsupported',
+      scheme: 'data',
+    });
+    assert.deepEqual(refused('vbscript:msgbox'), {
+      kind: 'refused',
+      code: 'protocol_unsupported',
+      scheme: 'vbscript',
+    });
+    assert.deepEqual(refused('blob:https://x'), {
+      kind: 'refused',
+      code: 'protocol_unsupported',
+      scheme: 'blob',
+    });
+    assert.deepEqual(refused('   '), { kind: 'refused', code: 'empty_target' });
     // A file URL that cannot decode to a path is refused, not opened.
-    if (process.platform === 'win32') {
-      assert.match(refuseReason('file:'), /file/);
-    }
+    assert.deepEqual(refused('file://bad host'), { kind: 'refused', code: 'invalid_file_url' });
   });
 });

@@ -29,6 +29,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 const WORKSPACE = path.join(RENDERER_ROOT, 'screens', 'workspace.ts');
@@ -74,3 +75,19 @@ describe('guard: глобальное положение панели редак
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '2ab7701dc3fbd0d9';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'каждый хост контента тела несёт маркер view-host', hash: '1979e7232f624a39' },
+  { name: 'порядок контента для дока слева/сверху/снизу задан через .view-host', hash: '4a91485367e183a5' },
+  { name: 'порядок контента не перечисляет конкретные хосты', hash: '9753381062e04e24' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-editor-dock.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

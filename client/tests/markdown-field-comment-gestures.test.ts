@@ -575,7 +575,7 @@ describe('markdown-field: возврат прокрутки и фокуса по
       assert.equal(dispatchKeyEvent(keyEvent(ESCAPE)), true, 'Esc отменил правку');
       assert.equal(isEditing(root), false, 'поле вернулось в просмотр');
       assert.equal(view.scrollTop, 17, 'прокрутка просмотра восстановлена');
-      assert.equal(doc['activeElement'], view, 'фокус в поле просмотра');
+      assert.ok(doc['activeElement'] === view, 'фокус в поле просмотра');
       // Программного выделения не создаём: шим не даёт выделения вовсе.
       assert.equal((doc['getSelection'] as () => unknown).call(doc), null, 'выделения нет');
     } finally {
@@ -752,7 +752,7 @@ describe('markdown-field: шаблон типа мысли и источник �
       enterEdit(root);
       const host = currentCommentCommandHost();
       assert.ok(host !== null);
-      assert.equal(insertTemplateMenuItem(host), null, 'без шаблона пункта меню нет');
+      assert.ok(insertTemplateMenuItem(host) === null, 'без шаблона пункта меню нет');
       assert.equal(
         runCommentCommand('comment.insertTemplate'),
         false,

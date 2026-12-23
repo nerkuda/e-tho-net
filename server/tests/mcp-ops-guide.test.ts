@@ -1,7 +1,7 @@
 /**
  * Сквозные тесты `etn.guide` + `etn.ops` (задача 86ef2ff4, версия 0.8.3).
  *
- * Покрывают: реестр гайда (≤ 16 КБ) и инструкцию по `topic`; диспетчер
+ * Покрывают: реестр гайда (≤ 20 КБ) и инструкцию по `topic`; диспетчер
  * `etn.ops` — неизвестное действие, confirm-отказ для деструктивных, обход по
  * группам действий (locks, attachments, activity, layers, thoughts, trash,
  * export, metrics, networks, members, changes, comments, properties/usage,
@@ -17,12 +17,18 @@
  * 25 публикационных/полочных действий добавил ~4,8 КБ строк «действие — когда
  * нужно». Кап поднят ровно под это с запасом, чтобы описания не расползлись.
  *
+ * Кап реестра (0.17.3, задача 37ef3206, решение заказчика 20.12.2026):
+ * 16 384 → 20 480 Б — пересмотр ADR b2eebf8b (дата 2026-12-20). Замер до
+ * правки: 16 367 Б из 16 384 Б (запас 17); после сжатия вводных строк
+ * реестра — 16 346 Б из 20 480 Б (запас 4 134).
+ *
  * Пропускается, если нативный биндинг `better-sqlite3` недоступен.
  */
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import type { ThoughtCopyWarningCode } from '@etn/shared';
 import { formatCrossNetworkAddress } from '@etn/shared';
 
 import { GUIDE_TOPIC_NAMES, OPS_ACTION_NAMES } from '../src/mcp/tools/ops-catalog.js';
@@ -40,9 +46,10 @@ import {
   toolJson,
   toolText,
 } from './mcp-helpers.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
-  it('etn.guide без topic отдаёт реестр ≤ 16 КБ и перечисляет все действия', async () => {
+  it('etn.guide без topic отдаёт реестр ≤ 20 КБ и перечисляет все действия', async () => {
     const ctx = await buildMcpContext();
     try {
       const handle = await connectMcpClient(ctx, ctx.adminKey);
@@ -51,8 +58,8 @@ describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
         assert.equal(res.isError, undefined, toolText(res));
         const text = toolText(res);
         assert.ok(
-          Buffer.byteLength(text, 'utf8') <= 16_384,
-          `реестр гайда ${Buffer.byteLength(text, 'utf8')} Б — превышает бюджет 16 КБ`,
+          Buffer.byteLength(text, 'utf8') <= 20_480,
+          `реестр гайда ${Buffer.byteLength(text, 'utf8')} Б — превышает бюджет 20 КБ`,
         );
         for (const action of OPS_ACTION_NAMES) {
           assert.ok(text.includes(`**${action}**`), `реестр не упоминает действие ${action}`);
@@ -112,6 +119,109 @@ describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
       await closeMcpContext(ctx);
     }
   });
+  it('export.subgraph: пометка read-only условная — с destination изменяющее (7fe66e8e)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const registry = toolText(
+          await handle.client.callTool({ name: 'etn.guide', arguments: {} }),
+        );
+        const line = registry.split('\n').find((row) => row.includes('**export.subgraph**'));
+        assert.ok(line !== undefined, 'реестр не упоминает действие export.subgraph');
+        assert.match(
+          line!,
+          /\(read-only unless destination\)/,
+          'реестр обязан помечать read-only условно при наличии destination',
+        );
+        assert.doesNotMatch(
+          line!,
+          /\(read-only\)/,
+          'безусловная пометка (read-only) противоречит записи файла с destination',
+        );
+        // То же правило для ранее условно мутирующего mentions_scan.
+        const scanLine = registry
+          .split('\n')
+          .find((row) => row.includes('**thoughts.mentions_scan**'));
+        assert.ok(scanLine !== undefined, 'реестр не упоминает thoughts.mentions_scan');
+        assert.match(scanLine!, /\(read-only unless create_links: true\)/);
+
+        const topic = toolText(
+          await handle.client.callTool({
+            name: 'etn.guide',
+            arguments: { topic: 'export.subgraph' },
+          }),
+        );
+        assert.match(topic, /Read-only: yes without mutating arguments/);
+        assert.doesNotMatch(topic, /^Read-only: yes\.$/m);
+        assert.match(topic, /`destination` present/);
+        assert.match(topic, /blocked during server maintenance \(SERVER_UPDATING\)/);
+        assert.match(topic, /outside_export_dir/);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('thoughts.copy_subtree: тема гайда называет все коды предупреждений (e1b5daa0)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const res = await handle.client.callTool({
+          name: 'etn.guide',
+          arguments: { topic: 'thoughts.copy_subtree' },
+        });
+        assert.equal(res.isError, undefined, toolText(res));
+        const topic = toolText(res);
+        // Текст темы — контракт для агентов: перечень кодов сверяется с
+        // `ThoughtCopyWarningCode` (@etn/shared) типом, удаление кода из
+        // `effects` обязано краснить этот тест (мутация проверки e1b5daa0).
+        const codes: Record<ThoughtCopyWarningCode, true> = {
+          PROPERTY_NOT_COPIED: true,
+          PERMANENT_COMMENT_NOT_COPIED: true,
+          ATTACHMENT_NOT_COPIED: true,
+          LINK_NOT_COPIED: true,
+        };
+        for (const code of Object.keys(codes)) {
+          assert.ok(topic.includes(code), `тема thoughts.copy_subtree не называет код ${code}`);
+        }
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('layers.discard: effects оговаривает живое владение вложения (2d9cb755)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const res = await handle.client.callTool({
+          name: 'etn.guide',
+          arguments: { topic: 'layers.discard' },
+        });
+        assert.equal(res.isError, undefined, toolText(res));
+        const topic = toolText(res);
+        // Текст effects — контракт для агентов: `attachmentSurvivesDiscard`
+        // считает вложение удалённым только без живой строки И без живого
+        // владения (спека f518c849); оговорка обязана быть в тексте темы.
+        assert.match(
+          topic,
+          /\(no live row left; for an attachment — also no live ownership left\)/,
+        );
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
   it('etn.guide { topic } отдаёт инструкцию, неизвестный topic → VALIDATION_ERROR', async () => {
     const ctx = await buildMcpContext();
     try {
@@ -716,3 +826,27 @@ describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого `it(...)` удержан `SELF_SOURCE_ANCHORS`,
+ * остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH` (пересчёт —
+ * `npm run guard:anchors -- <путь файла>`, свежесть — `guard-anchors-fresh.test.ts`,
+ * два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'ed8851e590504da7';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'etn.guide без topic отдаёт реестр ≤ 20 КБ и перечисляет все действия', hash: '4c33d1f597ec266a' },
+  { name: 'networks.list: постоянный инструмент назван в реестре, строк снятия нет (20c704a7)', hash: '16e93ed9f7cf40f7' },
+  { name: 'export.subgraph: пометка read-only условная — с destination изменяющее (7fe66e8e)', hash: '3e508b64b0040cff' },
+  { name: 'thoughts.copy_subtree: тема гайда называет все коды предупреждений (e1b5daa0)', hash: '93d72a8d44370a2a' },
+  { name: 'layers.discard: effects оговаривает живое владение вложения (2d9cb755)', hash: '708a61ef18e210b9' },
+  { name: 'etn.guide { topic } отдаёт инструкцию, неизвестный topic → VALIDATION_ERROR', hash: '8057cd3953d3a0e2' },
+  { name: 'etn.ops: неизвестное действие → VALIDATION_ERROR со списком допустимых', hash: 'b7035bb41fff2078' },
+  { name: 'etn.ops: деструктивное без confirm → VALIDATION_ERROR, с confirm проходит', hash: '43e246cd66f1e5d5' },
+  { name: 'etn.ops: невалидные params дают каноническую VALIDATION_ERROR действия', hash: '8b536de2d891b585' },
+  { name: 'etn.ops: каждая группа действий исполняется через диспетчер', hash: '770398d7b720bb9c' },
+  { name: 'etn.ops: допакованные действия d379e091 (trash / links.restore / properties.resolve / ontology.delete)', hash: '72d23f74c990b23a' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'mcp-ops-guide.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

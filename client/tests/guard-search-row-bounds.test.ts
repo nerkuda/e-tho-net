@@ -60,12 +60,50 @@
  * базовом правиле и `position` не absolute в базе `field.css`) обязаны
  * краснеть — блоки «мутация»; сторож входит в обычный прогон
  * `npm -w @etn/client test`.
+ *
+ * Круг 2 задачи 62ad518e: общий вид `.ui-zoom` и запрет его переопределения
+ * строкой поиска — тоже таблицы фикстур («мутация») с чистыми контролями;
+ * реальные `lib/ui/zoom-indicator.css` и `styles/layout.css` входят в эти же
+ * таблицы отдельными позитивами (`real: true`), сверяются с `read(...)` по
+ * идентичности источника и дополнительно проверяются прямыми вызовами по пути
+ * (`assertRealCssClean`) — подмена позитива/аргумента на чистую фикстуру и
+ * реальное нарушение в файле краснят.
+ * Якорь самопроверки: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations` держат
+ * полный текст каждого `it(...)`, `SELF_SOURCE_SKELETON_HASH` + `selfSourceSkeletonViolations` —
+ * весь код, фикстуры и чтения источников вне `it`; подмена чтения/источника, no-op
+ * помощника, снятие `it`/ассерта — красный (скелет помнит и число `it`); пара
+ * взаимных якорных `it` ловит снятие каждого из них, identity `SELF_FILE` (где есть) и
+ * `fs.statSync`-сверка — подмену собственного файла копией-фикстурой.
+ * Границы самопроверки (точный список; пересчёт — `npm run guard:anchors -- <пакет>`,
+ * проверка без записи — `npm run guard:anchors:check -- <пакет>`; свежесть якорей
+ * стережёт `guard-anchors-fresh.test.ts`):
+ *  1. Снятие якорного блока целиком (`self-source-anchors:start`…`end`) или обоих
+ *     якорных `it` при целых константах ловится проверкой свежести якорей
+ *     (`npm run guard:anchors:check -- <путь>`; для `guard-*.test.ts` — также
+ *     `guard-anchors-fresh.test.ts` и `npm run guard:anchors:check -- <пакет>`),
+ *     а в сторожах с позитивами-мета «якорь: … удерживается» — ещё и самим
+ *     сторожем (красный логический `it`).
+ *  2. Правка теста с полным пересчётом обоих хешей штатным генератором (включая
+ *     подмену источника/чтения с пересчётом) — открытая граница, вынесена заказчику
+ *     (решение по стандарту `f36a5207`).
+ *  3. `fs.statSync`-сверка сравнивает длину, а не содержимое: подмена чтения
+ *     собственного файла копией-фикстурой той же длины ею не ловится.
+ *  4. Только `guard-attachment-path-boundary`: правило проверяет присутствие вызова
+ *     `resolveStoredAttachmentPathInside` в теле функции, а не в каждой ветке —
+ *     снятие одного из двух вызовов в `resolveBoundedEtnxTargetPath`
+ *     (`export-service.ts`) остаётся зелёным.
  */
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import {
+  selfSourceAnchorHash,
+  selfSourceAnchorsViolations,
+  selfSourceSkeletonHash,
+  selfSourceSkeletonViolations,
+} from './guard-helpers.js';
 
 const RENDERER = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 
@@ -77,6 +115,17 @@ function read(rel: string): string {
 /** Схлопывает пробелы и снимает комментарии: сверки CSS не зависят от переносов. */
 function norm(value: string): string {
   return value.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Независимая проверка реального CSS-файла по пути: читает файл и требует
+ * чистоты. Аргумент — путь, а не содержимое фикстуры: подмена на чистую
+ * фикстуру краснит чтением (файла нет), нарушение в реальном файле — проверкой.
+ */
+function assertRealCssClean(rel: string, check: (css: string) => string[]): void {
+  const css = read(rel);
+  const violations = check(css);
+  assert.deepEqual(violations, [], `${rel}: контракт нарушен (${violations.join('; ')})`);
 }
 
 /** Тела ВСЕХ правил CSS по точному селектору — в порядке каскада. */
@@ -435,6 +484,62 @@ function clearButtonBaseViolations(css: string): string[] {
   return [];
 }
 
+/**
+ * Нарушения общего вида индикатора масштаба `.ui-zoom` (задача 62ad518e):
+ * значок и проценты, `display: inline-flex`, выравнивание по центру,
+ * `text-dim`, кегль xs, без переноса и без сжатия, без числовой ширины. Вид
+ * общий для карты и «Структур мыслей»; каскадный дубль правила ниже по файлу
+ * ловится (побеждает последнее объявление свойства).
+ */
+function zoomIndicatorViolations(css: string): string[] {
+  const bodies = ruleBodies(css, '.ui-zoom').map(norm);
+  if (bodies.length === 0) return ['нет правила .ui-zoom'];
+  const out: string[] = [];
+  if (lastDeclaration(bodies, 'display') !== 'inline-flex') out.push('общий индикатор не inline-flex');
+  if (lastDeclaration(bodies, 'align-items') !== 'center') out.push('общий индикатор не выровнен по центру');
+  if (lastDeclaration(bodies, 'flex') !== '0 0 auto') out.push('общий индикатор не сжимается');
+  if (lastDeclaration(bodies, 'white-space') !== 'nowrap') out.push('проценты не переносятся внутри индикатора');
+  if (lastDeclaration(bodies, 'color') !== 'var(--text-dim)') out.push('общий вид индикатора — text-dim');
+  if (lastDeclaration(bodies, 'font-size') !== 'var(--font-size-xs)') out.push('общий вид индикатора — размер xs');
+  if (lastDeclaration(bodies, 'width') !== null) out.push('индикатору не задаётся числовая ширина');
+  return out;
+}
+
+/**
+ * Строка поиска карты не дублирует и не перекрывает общий вид `.ui-zoom`:
+ * своего правила с `flex`/`white-space`/`width` у `.search-row-zoom` нет
+ * (круг 2 задачи 62ad518e: дубли сняты, вид даёт общий `.ui-zoom`).
+ */
+function zoomRowOverrideViolations(css: string): string[] {
+  const bodies = ruleBodies(css, '.search-row .search-row-zoom').map(norm);
+  if (bodies.length === 0) return [];
+  const out: string[] = [];
+  for (const property of ['flex', 'white-space', 'width']) {
+    if (isDeclared(bodies, property)) out.push(`строка поиска дублирует ${property} общего .ui-zoom`);
+  }
+  return out;
+}
+
+/**
+ * Линия кейсов самопроверки: пустая линия, снятый кейс и кейс вне линии —
+ * красный. Проверка строгая (кейс и линия в одном файле): линия — снимок
+ * таблицы кейсов, поэтому её строка не сокращается молча.
+ */
+function caseLineViolations(
+  lineName: string,
+  baseline: readonly string[],
+  cases: readonly { name: string }[],
+): string[] {
+  if (baseline.length === 0) {
+    return [`линия ${lineName} пуста — перечень кейсов не сокращается до нуля`];
+  }
+  const names = new Set(cases.map((testCase) => testCase.name));
+  return [
+    ...baseline.filter((name) => !names.has(name)).map((name) => `${name}: кейс линии ${lineName} снят`),
+    ...[...names].filter((name) => !baseline.includes(name)).map((name) => `${name}: кейса нет в линии ${lineName}`),
+  ];
+}
+
 describe('сторожа раскладки строки поиска карты (4c1d1fa6)', () => {
   it('поле — у левого края холста: ширина max(50ch, 30%), строка переносит воронку', () => {
     const layout = read(path.join('styles', 'layout.css'));
@@ -454,13 +559,16 @@ describe('сторожа раскладки строки поиска карты
       funnel.includes('margin-left: auto'),
       'воронка смещена вправо — справа от неё индикатор масштаба',
     );
-    // Индикатор масштаба карты (задача b56fe330): перенос существующего span
-    // из статус-бара, а не новый контрол. Правило — только устойчивость в
-    // строке: не сжимается и не переносит проценты, числовых ширин нет.
-    const zoom = norm(ruleBody(layout, '.search-row .search-row-zoom') ?? '');
-    assert.ok(zoom.includes('flex: 0 0 auto'), 'индикатор масштаба не сжимается в строке');
-    assert.ok(zoom.includes('white-space: nowrap'), 'проценты не переносятся внутри индикатора');
-    assert.ok(!/(?:^|;)\s*width\s*:/.test(zoom), 'индикатору не задаётся числовая ширина');
+    // Индикатор масштаба карты (задача b56fe330): общий вид вынесен в помощник
+    // `lib/ui/zoom-indicator.ts` (задача 62ad518e) — тот же индикатор теперь и
+    // в строке итогов «Структур». Вид (значок, проценты, `text-dim`, кегль xs,
+    // без переноса и сжатия) задаёт `.ui-zoom`; дубли в строке поиска сняты
+    // (круг 2), строка не переопределяет его `flex`/`white-space`/`width`.
+    // Прямые независимые проверки реальных файлов по пути (плюс отдельные
+    // кейсы `real: true` в таблицах ниже, сверенные с `read(...)`): подмена
+    // аргумента на чистую фикстуру и реальное нарушение в файле краснят.
+    assertRealCssClean(path.join('lib', 'ui', 'zoom-indicator.css'), zoomIndicatorViolations);
+    assertRealCssClean(path.join('styles', 'layout.css'), zoomRowOverrideViolations);
     assert.ok(!layout.includes('.sb-zoom'), 'класс статус-бара sb-zoom убран');
   });
 
@@ -1281,4 +1389,320 @@ describe('сторожа раскладки строки поиска карты
       '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); }';
     assert.deepEqual(clearButtonLookViolations(absolute), [], 'position: absolute — не ломает центрирование');
   });
+
+  // Самопроверка общего вида индикатора масштаба `.ui-zoom` (задача 62ad518e,
+  // круг 2): на каждое правило — красная фикстура и чистый контроль. Снятие
+  // любой проверки (color, white-space, …) краснит свой кейс, снятие кейса —
+  // линию кейсов ниже.
+  const CLEAN_ZOOM_CSS =
+    '.ui-zoom { display: inline-flex; align-items: center; flex: 0 0 auto; ' +
+    'color: var(--text-dim); font-size: var(--font-size-xs); white-space: nowrap; }';
+
+  const zoomCases: Array<{ name: string; css: string; violations: string[]; real?: boolean }> = [
+    { name: 'clean: общий вид индикатора', css: CLEAN_ZOOM_CSS, violations: [] },
+    {
+      name: 'нет правила .ui-zoom',
+      css: '.ui-panel { display: flex; }',
+      violations: ['нет правила .ui-zoom'],
+    },
+    {
+      name: 'не inline-flex',
+      css: CLEAN_ZOOM_CSS.replace('display: inline-flex', 'display: inline'),
+      violations: ['общий индикатор не inline-flex'],
+    },
+    {
+      name: 'не выровнен по центру',
+      css: CLEAN_ZOOM_CSS.replace('align-items: center', 'align-items: flex-start'),
+      violations: ['общий индикатор не выровнен по центру'],
+    },
+    {
+      name: 'сжимается (flex: 1)',
+      css: CLEAN_ZOOM_CSS.replace('flex: 0 0 auto', 'flex: 1'),
+      violations: ['общий индикатор не сжимается'],
+    },
+    {
+      name: 'проценты переносятся',
+      css: CLEAN_ZOOM_CSS.replace('white-space: nowrap', 'white-space: normal'),
+      violations: ['проценты не переносятся внутри индикатора'],
+    },
+    {
+      name: 'цвет не text-dim',
+      css: CLEAN_ZOOM_CSS.replace('color: var(--text-dim)', 'color: var(--text)'),
+      violations: ['общий вид индикатора — text-dim'],
+    },
+    {
+      name: 'кегль не xs',
+      css: CLEAN_ZOOM_CSS.replace('font-size: var(--font-size-xs)', 'font-size: 12px'),
+      violations: ['общий вид индикатора — размер xs'],
+    },
+    {
+      name: 'задана числовая ширина',
+      css: CLEAN_ZOOM_CSS.replace('white-space: nowrap;', 'white-space: nowrap; width: 60px;'),
+      violations: ['индикатору не задаётся числовая ширина'],
+    },
+    {
+      name: 'каскадный дубль ниже перекрыл white-space',
+      css: `${CLEAN_ZOOM_CSS} .ui-zoom { white-space: normal; }`,
+      violations: ['проценты не переносятся внутри индикатора'],
+    },
+    {
+      name: 'реальный zoom-indicator.css',
+      css: read(path.join('lib', 'ui', 'zoom-indicator.css')),
+      violations: [],
+      real: true,
+    },
+  ];
+
+  const ZOOM_CASES_BASELINE = [
+    'clean: общий вид индикатора',
+    'нет правила .ui-zoom',
+    'не inline-flex',
+    'не выровнен по центру',
+    'сжимается (flex: 1)',
+    'проценты переносятся',
+    'цвет не text-dim',
+    'кегль не xs',
+    'задана числовая ширина',
+    'каскадный дубль ниже перекрыл white-space',
+    'реальный zoom-indicator.css',
+  ];
+
+  const zoomRowCases: Array<{ name: string; css: string; violations: string[]; real?: boolean }> = [
+    {
+      name: 'clean: своего правила у индикатора строки нет',
+      css: '.search-row { display: flex; }',
+      violations: [],
+    },
+    {
+      name: 'clean: правило строки не трогает общие свойства',
+      css: '.search-row .search-row-zoom { margin-left: 4px; }',
+      violations: [],
+    },
+    {
+      name: 'строка дублирует flex',
+      css: '.search-row .search-row-zoom { flex: 0 0 auto; }',
+      violations: ['строка поиска дублирует flex общего .ui-zoom'],
+    },
+    {
+      name: 'строка дублирует white-space',
+      css: '.search-row .search-row-zoom { white-space: nowrap; }',
+      violations: ['строка поиска дублирует white-space общего .ui-zoom'],
+    },
+    {
+      name: 'строка задаёт width',
+      css: '.search-row .search-row-zoom { width: 60px; }',
+      violations: ['строка поиска дублирует width общего .ui-zoom'],
+    },
+    {
+      name: 'каскадный дубль правила строки перекрыл flex',
+      css:
+        '.search-row .search-row-zoom { margin-left: 4px; } ' +
+        '.search-row .search-row-zoom { flex: 0 0 auto; }',
+      violations: ['строка поиска дублирует flex общего .ui-zoom'],
+    },
+    {
+      name: 'реальный layout.css: строка не переопределяет .ui-zoom',
+      css: read(path.join('styles', 'layout.css')),
+      violations: [],
+      real: true,
+    },
+  ];
+
+  const ZOOM_ROW_CASES_BASELINE = [
+    'clean: своего правила у индикатора строки нет',
+    'clean: правило строки не трогает общие свойства',
+    'строка дублирует flex',
+    'строка дублирует white-space',
+    'строка задаёт width',
+    'каскадный дубль правила строки перекрыл flex',
+    'реальный layout.css: строка не переопределяет .ui-zoom',
+  ];
+
+  /** Фикстурный кейс самопроверки помощника линий. */
+  const lineFixtureCases: Array<{ name: string; expected: 'red' | 'clean'; violations: string[] }> = [
+    {
+      name: 'линия: пустая линия с кейсами',
+      expected: 'red',
+      violations: caseLineViolations('fixtureLine', [], [{ name: 'a' }]),
+    },
+    {
+      name: 'линия: линия разошлась с кейсами',
+      expected: 'red',
+      violations: caseLineViolations('fixtureLine', ['missing'], [{ name: 'a' }]),
+    },
+    {
+      name: 'линия: пустая линия без кейсов',
+      expected: 'red',
+      violations: caseLineViolations('fixtureLine', [], []),
+    },
+    {
+      name: 'линия: строка линии без кейса',
+      expected: 'red',
+      violations: caseLineViolations('fixtureLine', ['a', 'b'], [{ name: 'a' }]),
+    },
+    {
+      name: 'линия: кейс без строки линии',
+      expected: 'red',
+      violations: caseLineViolations('fixtureLine', ['a'], [{ name: 'a' }, { name: 'b' }]),
+    },
+    {
+      name: 'линия: согласована с кейсами',
+      expected: 'clean',
+      violations: caseLineViolations('fixtureLine', ['a'], [{ name: 'a' }]),
+    },
+  ];
+
+  const LINE_FIXTURE_BASELINE = [
+    'линия: пустая линия с кейсами',
+    'линия: линия разошлась с кейсами',
+    'линия: пустая линия без кейсов',
+    'линия: строка линии без кейса',
+    'линия: кейс без строки линии',
+    'линия: согласована с кейсами',
+  ];
+
+  it('мутации общего вида .ui-zoom: каждое правило и каскадный дубль краснеют', () => {
+    for (const item of zoomCases) {
+      assert.deepEqual(zoomIndicatorViolations(item.css), item.violations, item.name);
+    }
+    assert.deepEqual(
+      caseLineViolations('ZOOM_CASES_BASELINE', ZOOM_CASES_BASELINE, zoomCases),
+      [],
+      'линия кейсов .ui-zoom разошлась с таблицей',
+    );
+    assert.deepEqual(
+      caseLineViolations('ZOOM_ROW_CASES_BASELINE', ZOOM_ROW_CASES_BASELINE, zoomRowCases),
+      [],
+      'линия кейсов переопределения строки разошлась с таблицей',
+    );
+    for (const item of zoomRowCases) {
+      assert.deepEqual(zoomRowOverrideViolations(item.css), item.violations, item.name);
+    }
+    // Позитивы реальных файлов: ровно по одному, источник сверяется с реальным
+    // файлом по идентичности — подмена `css` на чистую фикстуру краснит, а
+    // нарушение в реальном файле ловит прогон кейса выше.
+    const realZoomCases = zoomCases.filter((item) => item.real === true);
+    assert.equal(realZoomCases.length, 1, 'реальный zoom-indicator.css обязан быть ровно одним позитивом');
+    assert.equal(
+      realZoomCases[0]?.css,
+      read(path.join('lib', 'ui', 'zoom-indicator.css')),
+      'позитив обязан читать реальный zoom-indicator.css, а не фикстуру',
+    );
+    assert.deepEqual(realZoomCases[0]?.violations, [], 'позитив реального файла ожидает чистоту');
+    const realRowCases = zoomRowCases.filter((item) => item.real === true);
+    assert.equal(realRowCases.length, 1, 'реальный layout.css обязан быть ровно одним позитивом');
+    assert.equal(
+      realRowCases[0]?.css,
+      read(path.join('styles', 'layout.css')),
+      'позитив обязан читать реальный layout.css, а не фикстуру',
+    );
+    assert.deepEqual(realRowCases[0]?.violations, [], 'позитив реального файла ожидает чистоту');
+  });
+
+  it('самопроверка: помощник линий держит пустоту и обе стороны сверки', () => {
+    const failures: string[] = [];
+    for (const testCase of lineFixtureCases) {
+      const red = testCase.violations.length > 0;
+      if (testCase.expected === 'red' && !red) {
+        failures.push(`кейс «${testCase.name}»: ожидался красный, нарушений нет`);
+      }
+      if (testCase.expected === 'clean' && red) {
+        failures.push(
+          `кейс «${testCase.name}»: ожидалась чистота, получено ${JSON.stringify(testCase.violations)}`,
+        );
+      }
+    }
+    assert.deepEqual(failures, [], `самопроверка помощника линий разошлась:\n${failures.join('\n')}`);
+    assert.deepEqual(
+      caseLineViolations('LINE_FIXTURE_BASELINE', LINE_FIXTURE_BASELINE, lineFixtureCases),
+      [],
+      'линия фикстурных кейсов разошлась с таблицей',
+    );
+  });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` этого
+ * файла удержан по хешу, а весь остальной код, фикстуры и чтения источников —
+ * хешем скелета (файл без блока якорей, комментариев и `it`). Снятие `it`,
+ * изменение ассерта, no-op помощника или подмена чтения/источника — красный;
+ * пара взаимных якорных `it` ловит снятие каждого из них и подмену собственного
+ * чтения; границы самопроверки — точный список 1–4 в шапке файла, пересчёт —
+ * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
+ * `guard-anchors-fresh.test.ts`.
+ */
+const SELF_SOURCE_SKELETON_HASH = '824bc42e8b7dc19f';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'поле — у левого края холста: ширина max(50ch, 30%), строка переносит воронку', hash: 'cb62d2354d7aeab4' },
+  { name: 'панель результатов — по ширине холста (left/right 0), прежнего right: 10% нет', hash: 'e20c8f3b92c6bdd7' },
+  { name: 'positionPanel ставит только top; isSearchPanelVisible экспортирован', hash: 'b2e109483fc5141b' },
+  { name: 'строка и панель монтируются детьми холста после mountCanvas', hash: 'e49d90542c65e9a8' },
+  { name: 'воронка — фасад iconButton, в полосе отборов её нет; закрывающий клик — pointerup', hash: '842c80f7598aebe7' },
+  { name: 'клавиатура холста не перехватывает mousedown/focusin/вход F6 в оснастке поиска', hash: '1d4a25397951794d' },
+  { name: 'мутации правила панели: чистый контроль, right: 10% и каскадный дубль', hash: '3471a6809444c4cc' },
+  { name: 'мутации width-правил поля: каждый кейс краснеет или чист по фикстуре', hash: '06faee8211920b46' },
+  { name: 'мутации вида крестика: рамка, фон, центрирование, hover-акцент и longhand-перекрытия краснеют', hash: '5a149bad69dc0ade' },
+  { name: 'мутации базы field.css: position: absolute — предпосылка центрирования', hash: '21c3facc612adad7' },
+  { name: 'составы списков и наборов значений зафиксированы полно (сужение краснеет)', hash: '0e1776d019954285' },
+  { name: 'каждый longhand-переключатель вида краснеет в базовом правиле', hash: 'f219c9ec97050892' },
+  { name: 'каждый side-longhand рамки (цвет/ширина/стиль) краснеет в базовом и hover-правилах', hash: '63366766a7596e04' },
+  { name: 'каждый shorthand стороны рамки краснеет в базовом и hover-правилах', hash: '674b9a13af690602' },
+  { name: 'каждое объявление центрирования в hover краснеет (значение не важно)', hash: 'bf30ea201e598a30' },
+  { name: 'каждый hover-shorthand рамки краснеет; position: только absolute разрешён', hash: 'f9f6b0a2e15d8f97' },
+  { name: 'мутации общего вида .ui-zoom: каждое правило и каскадный дубль краснеют', hash: 'cd4f3ae05612e6f0' },
+  { name: 'самопроверка: помощник линий держит пустоту и обе стороны сверки', hash: '132adca8942497af' },
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: '20a7fb8741d0850c' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
+];
+
+describe('якорь самопроверки: тексты it не сокращены', () => {
+  it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+      1,
+      'фикстура скелета: несовпавший якорь — красный',
+    );
+    assert.equal(
+      selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+      0,
+      'фикстура скелета: совпавший якорь — чисто',
+    );
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+    const probe = 'it("x", () => { assert.ok(true); })';
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }]).length,
+      0,
+      'фикстура якоря: совпадающий текст — чисто',
+    );
+    assert.equal(
+      selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+      1,
+      'фикстура якоря: изменённый текст — красный',
+    );
+  });
+
+  it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+    const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    assert.equal(
+      fs.statSync(new URL(import.meta.url)).size,
+      Buffer.byteLength(source, 'utf8'),
+      'чтение сторожа не совпадает с реальным размером файла',
+    );
+    const skeletonFound = selfSourceSkeletonViolations(source, SELF_SOURCE_SKELETON_HASH);
+    assert.deepEqual(skeletonFound, [], skeletonFound.join('\n'));
+    const found = selfSourceAnchorsViolations(source, SELF_SOURCE_ANCHORS);
+    assert.deepEqual(found, [], found.join('\n'));
+  });
+});
+/* self-source-anchors:end */

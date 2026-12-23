@@ -37,6 +37,7 @@ import {
   connectMcpClient,
   nativeAvailable,
 } from './mcp-helpers.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /** Канон плоской формы (требование 00eb824b, задача 40c76144). */
 const CANON = [
@@ -267,3 +268,24 @@ describe(
     });
   },
 );
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'e4c46d857be3b617';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'единственный источник FLAT_PROPERTY_OPS = канон', hash: 'ac17dd8957f69582' },
+  { name: 'MCP-схема etn.thoughts.query { properties[].operator } = канон', hash: '7b335e765da6e57b' },
+  { name: 'REST-enum STRUCTURE_PROPERTY_OPS = канон', hash: '926312cfecfe980a' },
+  { name: 'гейт движка OPS_BY_VALUE_TYPE = канон по КАЖДОМУ value_type', hash: '7436ec73f4f487be' },
+  { name: 'справка описывает наличие свойства-связи по живым рёбрам links_v', hash: '1c42708beabf4ecb' },
+  { name: 'справка etn.guide { topic: "thoughts.query" } = канон', hash: '41617130c34226bd' },
+  { name: 'описание etn.thoughts.query в tools/list = канон', hash: '7e63660b5f5ea498' },
+  { name: 'inputSchema etn.thoughts.query: value — читаемый union, presence-формы допустимы', hash: '203c7d056ae72648' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-flat-property-operators.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

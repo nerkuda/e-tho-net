@@ -43,6 +43,7 @@ import {
   createTypeProperty,
   createNetworkProperty,
   getLinkPropertyValues,
+  getPropertyValues,
 } from '../src/domain/property-service.js';
 
 interface WriteItemResult {
@@ -150,6 +151,45 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
           'B must have 1 outgoing link',
         );
         assert.equal(data.items[2]?.properties?.['Потомки'], undefined, 'C must have 0 outgoing links');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('ответ не проецирует внутренний канал thought_snapshots (d2b7bde8)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const result = await handle.client.callTool({
+          name: 'etn.thoughts.write',
+          arguments: {
+            network_id: ctx.networkId,
+            thoughts: [
+              { ref: 'snap', thought: { title: 'Форма ответа d2b7bde8' } },
+            ],
+          },
+        });
+        assert.equal(result.isError, undefined, toolText(result));
+        const data = toolJson<Record<string, unknown>>(result);
+        assert.deepEqual(
+          Object.keys(data).sort(),
+          ['items', 'layer', 'request_id', 'warnings'],
+          'ответ etn.thoughts.write несёт только публичные ключи',
+        );
+        assert.equal(
+          Object.prototype.hasOwnProperty.call(data, 'thought_snapshots'),
+          false,
+          'внутренний канал thought_snapshots не проецируется в MCP-ответ',
+        );
+        assert.equal(
+          toolText(result).includes('thought_snapshots'),
+          false,
+          'сериализованный ответ не содержит thought_snapshots',
+        );
       } finally {
         await handle.close();
       }
@@ -2412,6 +2452,146 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
       }
     } finally {
       ndb.close();
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('multiple text: массив сохраняется набором и читается набором (ошибка 328189e2)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      try {
+        createNetworkProperty(
+          ndb,
+          { name: 'телефоны 328189e2', value_type: 'text', config: { multiple: true } },
+          ctx.adminId,
+        );
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const created = await handle.client.callTool({
+            name: 'etn.thoughts.write',
+            arguments: {
+              network_id: ctx.networkId,
+              thoughts: [
+                {
+                  ref: 'org',
+                  thought: { title: 'Организация 328189e2' },
+                  properties: {
+                    'телефоны 328189e2': ['+7 900 000-00-01', '+7 900 000-00-02'],
+                  },
+                },
+              ],
+            },
+          });
+          assert.equal(created.isError, undefined, toolText(created));
+          const id = toolJson<WriteResult>(created).items[0]!.id;
+          assert.deepEqual(getPropertyValues(ndb, 'thought', id)[0]!.value, [
+            '+7 900 000-00-01',
+            '+7 900 000-00-02',
+          ]);
+
+          // Дубликаты схлопываются.
+          const dedup = await handle.client.callTool({
+            name: 'etn.thoughts.write',
+            arguments: {
+              network_id: ctx.networkId,
+              thoughts: [
+                {
+                  thought_id: id,
+                  properties: {
+                    'телефоны 328189e2': ['+7 900 000-00-01', '+7 900 000-00-01'],
+                  },
+                },
+              ],
+            },
+          });
+          assert.equal(dedup.isError, undefined, toolText(dedup));
+          assert.deepEqual(getPropertyValues(ndb, 'thought', id)[0]!.value, ['+7 900 000-00-01']);
+
+          // Одиночная строка нормализуется в массив из одного.
+          const single = await handle.client.callTool({
+            name: 'etn.thoughts.write',
+            arguments: {
+              network_id: ctx.networkId,
+              thoughts: [
+                { thought_id: id, properties: { 'телефоны 328189e2': 'только один' } },
+              ],
+            },
+          });
+          assert.equal(single.isError, undefined, toolText(single));
+          assert.deepEqual(getPropertyValues(ndb, 'thought', id)[0]!.value, ['только один']);
+
+          // Пустой массив очищает значение.
+          const cleared = await handle.client.callTool({
+            name: 'etn.thoughts.write',
+            arguments: {
+              network_id: ctx.networkId,
+              thoughts: [{ thought_id: id, properties: { 'телефоны 328189e2': [] } }],
+            },
+          });
+          assert.equal(cleared.isError, undefined, toolText(cleared));
+          assert.equal(getPropertyValues(ndb, 'thought', id)[0]!.value, null);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        ndb.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('multiple text: properties_replace принимает массив/строку/[] (ошибка 328189e2)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      try {
+        createNetworkProperty(
+          ndb,
+          { name: 'замены 328189e2', value_type: 'text', config: { multiple: true } },
+          ctx.adminId,
+        );
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const write = async (payload: Record<string, unknown>) =>
+            handle.client.callTool({
+              name: 'etn.thoughts.write',
+              arguments: { network_id: ctx.networkId, ...payload },
+            });
+          const created = await write({
+            thoughts: [{ ref: 't', thought: { title: 'Замены 328189e2' } }],
+          });
+          assert.equal(created.isError, undefined, toolText(created));
+          const id = toolJson<WriteResult>(created).items[0]!.id;
+          const value = () => getPropertyValues(ndb, 'thought', id)[0]!.value;
+
+          const byArray = await write({
+            thoughts: [
+              { thought_id: id, properties_replace: { 'замены 328189e2': ['a', 'a', 'b'] } },
+            ],
+          });
+          assert.equal(byArray.isError, undefined, toolText(byArray));
+          assert.deepEqual(value(), ['a', 'b'], 'properties_replace: массив, дубликаты схлопнуты');
+
+          const byString = await write({
+            thoughts: [{ thought_id: id, properties_replace: { 'замены 328189e2': 'один' } }],
+          });
+          assert.equal(byString.isError, undefined, toolText(byString));
+          assert.deepEqual(value(), ['один'], 'properties_replace: строка нормализуется в массив');
+
+          const byEmpty = await write({
+            thoughts: [{ thought_id: id, properties_replace: { 'замены 328189e2': [] } }],
+          });
+          assert.equal(byEmpty.isError, undefined, toolText(byEmpty));
+          assert.equal(value(), null, 'properties_replace: [] очищает значение');
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        ndb.close();
+      }
+    } finally {
       await closeMcpContext(ctx);
     }
   });

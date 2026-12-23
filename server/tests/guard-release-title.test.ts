@@ -36,6 +36,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const SERVER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = path.resolve(SERVER_ROOT, '..');
@@ -430,3 +431,23 @@ describe('guard: заголовок GitHub-релиза собирается к�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '1fb6198bd1c1bf65';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: '`${RELEASE_WORKFLOW}: не читает subject lightweight-тега`', hash: '348304d6f6adacc0' },
+  { name: '`${RELEASE_WORKFLOW}: Prepare release notes передаёт тег и заголовок в скрипт`', hash: '65d8139dd60587ad' },
+  { name: '`${RELEASE_WORKFLOW}: gh-release берёт заголовок только из выхода шага заметок`', hash: 'c5b9e9db442576fb' },
+  { name: '`${NOTES_SCRIPT}: subject аннотации читается только у аннотированного тега`', hash: '56b4648aa3539d27' },
+  { name: 'lightweight-тег не приносит тему из subject коммита', hash: '49f50cbc0e63675c' },
+  { name: 'аннотированный тег даёт тему, «ETN» не дублируется', hash: 'a49b5d98a4d379b7' },
+  { name: 'без тега и лида тема берётся из --title, разделитель заголовка любой', hash: 'e47b0b58e5d97d57' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-release-title.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

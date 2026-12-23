@@ -19,12 +19,12 @@
  *     продолжают импортироваться»; доработка круга 1);
  *   * невалидный JSON манифеста — 422 без `cause`;
  *   * MCP `import.dry_run`/`import.subgraph` — та же доменная ошибка;
- *   * MCP `etnx_file` — `NOT_FOUND` без `cause`, `path` как машинное поле;
- *   * прочие сбои (нарушение FK) остаются `INTERNAL` без `cause`.
+ *   * MCP `etnx_file` — `NOT_FOUND` без `cause`, `path` как машинное поле.
  */
 
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -604,9 +604,16 @@ describe(
     });
 
     it('MCP etnx_file: NOT_FOUND без cause, path — машинное поле', async () => {
-      const missingPath = path.join(tmpdir(), `etnx-missing-${randomUUID()}.etnx`);
+      const importRoot = mkdtempSync(path.join(tmpdir(), 'etn-etnx-missing-'));
+      const importDir = path.join(importRoot, 'imports');
+      mkdirSync(importDir, { recursive: true });
+      const missingPath = path.join(importDir, `etnx-missing-${randomUUID()}.etnx`);
       assert.throws(
-        () => readImportSource({ kind: 'etnx_file', path: missingPath }),
+        () =>
+          readImportSource(
+            { kind: 'etnx_file', path: missingPath },
+            { importDir, dataDir: importRoot },
+          ),
         (err: unknown) => {
           assert.ok(err instanceof EtnError);
           assert.equal(err.code, 'NOT_FOUND');
@@ -625,6 +632,9 @@ describe(
           mcp: { enabled: true, port: null, sessionIdleTtlMs: DEFAULT_MCP_SESSION_IDLE_TTL_MS },
         },
       });
+      const httpImportDir = path.join(ctx.dataDir, 'imports');
+      mkdirSync(httpImportDir, { recursive: true });
+      const httpMissingPath = path.join(httpImportDir, `etnx-missing-${randomUUID()}.etnx`);
       try {
         const init = await ctx.app.inject({
           method: 'POST',
@@ -666,7 +676,7 @@ describe(
                 action: 'import.dry_run',
                 params: {
                   network_id: ctx.networkId,
-                  source: { kind: 'etnx_file', path: missingPath },
+                  source: { kind: 'etnx_file', path: httpMissingPath },
                 },
               },
             },
@@ -685,50 +695,46 @@ describe(
         assert.ok(!text.includes('"cause"'), 'cause не уходит');
       } finally {
         await closeRestContext(ctx);
+        rmSync(importRoot, { recursive: true, force: true });
       }
     });
 
-    it('прочие сбои остаются INTERNAL без cause (конфликт уникального индекса)', async () => {
+    it('дубликат имени полки в архиве: Q15 — слияние по названию, дубль не создаётся, не ошибка', async () => {
       const ctx = await buildRestContext();
       try {
-        // Схема валидна, но две полки с одинаковым названием нарушают
-        // частичный UNIQUE-индекс `shelves` — это сбой применения, не схема.
+        // Q15 (вариант (в)): две полки архива с одним названием — первая
+        // создаётся, вторая совпадает по нормализованному названию и
+        // обновляет ту же строку; частичный UNIQUE-индекс `shelves` не даёт
+        // сырой ошибки и дубля не появляется.
         const now = new Date().toISOString();
+        const shelfIds: string[] = [randomUUID(), randomUUID()];
         const manifest = baseManifest();
-        manifest.shelves = [
-          {
-            id: randomUUID(),
-            title: 'Дубликат',
-            position: 0,
-            version: 1,
-            created_at: now,
-            created_by: 'test',
-            updated_at: now,
-            updated_by: 'test',
-          },
-          {
-            id: randomUUID(),
-            title: 'Дубликат',
-            position: 1,
-            version: 1,
-            created_at: now,
-            created_by: 'test',
-            updated_at: now,
-            updated_by: 'test',
-          },
-        ];
+        manifest.shelves = shelfIds.map((id, position) => ({
+          id,
+          title: '  Дубликат  ',
+          position,
+          version: 1,
+          created_at: now,
+          created_by: 'test',
+          updated_at: now,
+          updated_by: 'test',
+        }));
         const archive = await archiveOf(manifest);
         assert.equal((await preview(ctx, archive)).statusCode, 200);
         const res = await commit(ctx, archive);
-        assert.equal(res.statusCode, 500, res.body.slice(0, 300));
-        const error = (JSON.parse(res.body) as ErrorBody).error;
-        assert.equal(error?.code, 'INTERNAL');
-        assert.ok(
-          typeof error?.message === 'string' &&
-            error.message.includes('Failed to apply the .etnx archive'),
-          String(error?.message),
-        );
-        assert.equal(error?.details, undefined, 'details.cause не уходит на провод');
+        assert.equal(res.statusCode, 200, res.body.slice(0, 300));
+        const body = JSON.parse(res.body) as {
+          data?: { shelves_created?: number; shelves_updated?: number };
+        };
+        assert.equal(body.data?.shelves_created, 1, 'первая полка создана');
+        assert.equal(body.data?.shelves_updated, 1, 'вторая слита по названию');
+        const rows = ctx.ndb
+          .prepare('SELECT id, title, position FROM shelves_v WHERE title_key = ?')
+          .all('дубликат') as Array<{ id: string; title: string; position: number }>;
+        assert.equal(rows.length, 1, 'дубль полки не создан');
+        assert.equal(rows[0]?.id, shelfIds[0], 'ID первой полки сохранён');
+        assert.equal(rows[0]?.title, '  Дубликат  ', 'поля архива перенесены');
+        assert.equal(rows[0]?.position, 1, 'позиция обновлена архивом');
       } finally {
         await closeRestContext(ctx);
       }

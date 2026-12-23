@@ -50,8 +50,11 @@ import {
 } from '../../lib/hover-preview.js';
 import { showMenuAt, type MenuItem } from '../../lib/menu.js';
 import { notice } from '../../lib/notice.js';
-import { badge } from '../../lib/ui/badge.js';
+import { badge, setBadgeText } from '../../lib/ui/badge.js';
+import { iconButton } from '../../lib/ui/button.js';
+import { svgIcon } from '../../lib/ui/icon.js';
 import { reconcileKeyed } from '../../lib/ui/keyed-list.js';
+import { setZoomIndicator, zoomIndicator } from '../../lib/ui/zoom-indicator.js';
 import { createRealtimeBatch } from '../../lib/realtime-batch.js';
 import { matchesKeyPrefix, queryKeys } from '../../lib/live/query-keys.js';
 import {
@@ -78,6 +81,7 @@ import {
 import {
   getStructuresCaretThought,
   initStructuresKbdNav,
+  jumpStructuresToLastRow,
   resetStructuresCursor,
   setStructuresCaretThought,
   syncStructuresCursor,
@@ -118,6 +122,12 @@ let host: HTMLElement | null = null;
 /** Рукоятка общего каркаса панели отбора (скрытость/положение/размер). */
 let structuresFrame: FilterPanelFrameHandle | null = null;
 let resultsHost: HTMLElement | null = null;
+/** Элементы приклеенной строки итогов над деревом (задача 62ad518e). */
+let summaryCounter: HTMLElement | null = null;
+let summaryDown: HTMLButtonElement | null = null;
+let summaryZoom: HTMLElement | null = null;
+/** Последнее значение масштаба, показанное в строке итогов. */
+let lastZoomShown: number | null = null;
 
 /** Filter-result roots in sort order (the visible page, grows with «Показать ещё»). */
 let resultIds: string[] = [];
@@ -786,9 +796,38 @@ export function mountStructures(hostEl: HTMLElement): () => void {
 
   const panel = div('st-filter');
   const splitter = splitterElement('st-splitter');
-  const results = div('st-results');
-  host.append(panel, splitter, results);
-  resultsHost = results;
+  // Обёртка результатов (задача 62ad518e): приклеенная строка итогов —
+  // сиблинг прокручиваемого дерева, а не sticky поверх строк результата.
+  const resultsArea = div('st-results-wrap');
+  const resultsScroll = div('st-results');
+  const summary = div('st-summary');
+  const counter = badge(t('structures.pokazano', [resultIds.length, total]), {
+    kind: 'quiet',
+    extraClass: 'st-summary-count',
+  });
+  const down = iconButton({
+    icon: svgIcon('arrow-down', 14),
+    title: t('structures.toBottom'),
+    role: 'ghost',
+    size: 's',
+    class: 'st-summary-down',
+    disabled: true,
+    onClick: () => {
+      if (!jumpStructuresToLastRow()) return;
+      // Фокус — на хост дерева (Tab-стоп и владелец курсора), чтобы стрелки и
+      // Enter сразу работали; мысль не открывается.
+      resultsScroll.focus({ preventScroll: true });
+    },
+  });
+  const zoom = zoomIndicator(store.state.canvasZoom, 'st-summary-zoom');
+  summary.append(counter, down, zoom);
+  resultsArea.append(summary, resultsScroll);
+  host.append(panel, splitter, resultsArea);
+  resultsHost = resultsScroll;
+  summaryCounter = counter;
+  summaryDown = down;
+  summaryZoom = zoom;
+  lastZoomShown = store.state.canvasZoom;
   // Панель отборов — экранная панель (af1b8485 п. 6, задача 49c66a95): есть на
   // экранах, где смонтирован каркас. Скрытие каркасом (`fp-hidden`) убирает
   // панель с экрана целиком (display:none), оставляя плавающую кнопку
@@ -803,18 +842,19 @@ export function mountStructures(hostEl: HTMLElement): () => void {
     isHidden: () => hostEl.classList.contains('fp-hidden'),
   });
   // Центральная область экрана — экранная панель (задача d0b7f292, элемент
-  // af1b8485): дерево/вид целиком. Панель отбора (`.st-filter`) объявляется
-  // отдельной задачей 49c66a95 и здесь панелью не является. Цель входа — сам
-  // хост дерева: он же Tab-стоп и владелец клавиатурного курсора
+  // af1b8485): строка итогов + прокручиваемое дерево (обёртка `resultsArea`,
+  // задача 62ad518e). Панель отбора (`.st-filter`) объявляется отдельной
+  // задачей 49c66a95 и здесь панелью не является. Цель входа — хост дерева
+  // (`resultsScroll`): он же Tab-стоп и владелец клавиатурного курсора
   // (`kbd-nav.ts`), поэтому Enter/F6 возвращают пользователя в дерево, а не в
-  // первую кнопку «Показать ещё». На других экранах хост скрыт классом
-  // `.hidden` — панель выпадает из обхода (требование dbd411e1).
+  // первую кнопку «Показать ещё» или «Вниз». На других экранах хост скрыт
+  // классом `.hidden` — панель выпадает из обхода (требование dbd411e1).
   const screenPanel = declarePanel({
     id: 'screen.structures',
     labelKey: 'panel.structures',
-    root: results,
+    root: resultsArea,
     caretContainerId: null,
-    firstFocusable: () => results,
+    firstFocusable: () => resultsScroll,
   });
 
   // Общий каркас панели отбора (задача 2ebe4206): скрываемость плавающей
@@ -839,7 +879,7 @@ export function mountStructures(hostEl: HTMLElement): () => void {
     },
     panelId: () => 'screen.structures.filters',
   });
-  initStructuresKbdNav(results, {
+  initStructuresKbdNav(resultsScroll, {
     openThought: (id) => void openStructuresThought(id),
     toggleExpand: toggleExpandFor,
   });
@@ -851,7 +891,7 @@ export function mountStructures(hostEl: HTMLElement): () => void {
   // Имена загруженных строк — для подписей диалогов команд мысли (4c0204f6).
   setScreenThoughtTitle('structures', structuresThoughtTitle);
 
-  results.addEventListener('click', (event) => {
+  resultsScroll.addEventListener('click', (event) => {
     // A click on the empty area drops the sticky link selection and returns
     // the editor to the focused thought (same as the canvas, §2.5).
     const target = event.target as HTMLElement;
@@ -887,6 +927,13 @@ export function mountStructures(hostEl: HTMLElement): () => void {
   let lastActiveView = store.state.activeView;
   const unsubscribe = store.subscribe(() => {
     if (host === null || !host.isConnected) return;
+    // Индикатор масштаба строки итогов обновляется независимо от дерева и
+    // вида (задача 62ad518e): масштаб меняют Ctrl+Alt+=/-/0 и смена сети, а
+    // `renderTree` на скрытом виде может не пройти.
+    if (summaryZoom !== null && store.state.canvasZoom !== lastZoomShown) {
+      lastZoomShown = store.state.canvasZoom;
+      setZoomIndicator(summaryZoom, lastZoomShown);
+    }
     // Смена вида — событие видимости набора индикаторов (ошибка 1ae1f9b8).
     // Ушли с вида — скрытое дерево подписок не держит; вернулись — набор
     // объявляется заново по уже отрисованным строкам (кэш слоя применяется
@@ -956,6 +1003,10 @@ export function mountStructures(hostEl: HTMLElement): () => void {
     // (подписки холста остаются за своим владельцем, ошибка 46bda0e8).
     releaseCloudIndicatorInterest('structures');
     lastCanvasZoom = null;
+    summaryCounter = null;
+    summaryDown = null;
+    summaryZoom = null;
+    lastZoomShown = null;
     host = null;
   };
 }
@@ -1110,6 +1161,15 @@ function renderTree(keepScroll = false): void {
   finalizeTreeAnimation();
   const before = captureTreeLayout();
   const { rows, moreMarkers } = currentTree();
+  // Строка итогов живёт вне прокрутки (задача 62ad518e): счётчик — число
+  // загруженных результатов отбора (`resultIds`), кнопка «Вниз» недоступна
+  // при нуле строк дерева.
+  if (summaryCounter !== null) {
+    setBadgeText(summaryCounter, t('structures.pokazano', [resultIds.length, total]));
+  }
+  if (summaryDown !== null) {
+    summaryDown.disabled = rows.length === 0;
+  }
 
   // Markers with a fresh «has_more» flag, keyed by the row they trail.
   const markersByAfterKey = new Map<string, MoreMarker>();
@@ -1185,11 +1245,6 @@ function renderTree(keepScroll = false): void {
     more.addEventListener('click', () => void applyQuery(false, true));
     results.append(more);
   }
-  const counter = badge(t('structures.pokazano', [resultIds.length, total]), {
-    kind: 'quiet',
-    extraClass: 'ui-badge--block',
-  });
-  results.append(counter);
 
   syncStructuresCursor();
   const animated = changed && applyTreeFlip(before);

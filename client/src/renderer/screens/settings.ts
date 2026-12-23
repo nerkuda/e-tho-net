@@ -26,10 +26,11 @@
  * - **Клиент** — язык приложения и `cloud_width` / `cloud_gap` (L4 `ui_state`),
  *   ограниченные системными константами.
  * - **Оформление** — тема интерфейса, режим (значения из профиля с
- *   офлайн-кэшем) и фоновая картинка карты. Контролы применяются сразу
- *   (ИСКЛЮЧЕНИЕ из draft-модели), но входят в «есть непринятые изменения»:
- *   «Применить» фиксирует их в снимке, «Отмена» откатывает к снимку (задача
- *   a6ad0143).
+ *   офлайн-кэшем) и фон карты мыслей: вариант оформления (без фона /
+ *   картинка / цвет; задача ad682693), фоновая картинка и цвета с углом
+ *   секторов. Контролы применяются сразу (ИСКЛЮЧЕНИЕ из draft-модели), но
+ *   входят в «есть непринятые изменения»: «Применить» фиксирует их в снимке,
+ *   «Отмена» откатывает к снимку (задача a6ad0143).
  * - **Логирование** — client/server diagnostic journals (task 92b89e6f,
  *   08-ui-spec.md §9.7): immediate-effect toggles and file actions, built in
  *   `settings-logs.ts`; deliberately outside the draft/«Применить» model.
@@ -37,6 +38,8 @@
 
 import { renderMarkdown } from '@etn/markdown';
 import {
+  CANVAS_BACKGROUND_ANGLE_MAX,
+  CANVAS_BACKGROUND_ANGLE_MIN,
   CLIENT_META_KEY,
   CLOUD_GAP_MAX,
   CLOUD_GAP_MIN,
@@ -46,6 +49,9 @@ import {
   EtnError,
   PREF_KEY,
   UI_STATE_KEY,
+  type CanvasBackgroundSetting,
+  type CanvasBackgroundVariant,
+  type StoredCanvasBackground,
 } from '@etn/shared';
 
 import { scheduleRefresh, requireNetworkId } from '../app.js';
@@ -78,6 +84,15 @@ import type { LogsSectionState } from './settings-logs.js';
 import { buildLogsSection } from './settings-logs.js';
 import { scheduleStructuresRefresh } from './structures/structures.js';
 import { uiButton } from '../lib/ui/button.js';
+import { colorField } from '../lib/ui/color-field.js';
+import { segmentedControl } from '../lib/ui/segmented.js';
+import { uiSlider } from '../lib/ui/slider.js';
+import {
+  canvasBackgroundCss,
+  canvasBackgroundSettingView,
+  canvasBackgroundSignature,
+  readThemeCanvasSectorDefaults,
+} from '../lib/canvas-background.js';
 import { fieldInput, fieldRow, fieldSelect, type FieldLengthHintOptions } from '../lib/ui/field.js';
 import { checkboxRow, radioRow, choiceGroup } from '../lib/ui/choice-row.js';
 import {
@@ -330,8 +345,21 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
   // пересобирается при каждом переходе, и слушатель, заведённый в разделе,
   // копился бы на каждый переход. Снимается в `onClose`.
   let refreshWallpaperSection: (() => void) | null = null;
+  /**
+   * Обновить раздел «Оформление», не роняя вызывающего: сбой отрисовки
+   * раздела не должен прерывать откат или запись картинки, оставлять
+   * `wallpaperBusy` залипшим и отвергать отслеживаемую цепочку (замечания
+   * проверки 5b06611e). Причина — в диагностический журнал.
+   */
+  function safeRefreshWallpaperSection(): void {
+    try {
+      refreshWallpaperSection?.();
+    } catch (err) {
+      console.error('[settings] не удалось обновить раздел «Оформление»', err); // i18n: technical — диагностика для разработчика
+    }
+  }
   const unsubscribeWallpaper = subscribeWallpaper(() => {
-    refreshWallpaperSection?.();
+    safeRefreshWallpaperSection();
     refreshApplyButtons();
   });
 
@@ -439,16 +467,267 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       };
 
   /**
-   * Снимок «принятых» мгновенных настроек: тема, режим, картинка активной сети
-   * и тумблеры журналирования. Берётся при открытии диалога и обновляется
-   * каждым «Применить»; «Отмена» и «Не сохранять» возвращают состояние к нему.
+   * Снимок «принятых» мгновенных настроек: тема, режим, картинка активной сети,
+   * фон карты (вариант оформления, цвета и угол; задача ad682693) и тумблеры
+   * журналирования. Берётся при открытии диалога и обновляется каждым
+   * «Применить»; «Отмена» и «Не сохранять» возвращают состояние к нему.
    */
   interface SettingsSnapshot {
     theme: typeof store.state.uiTheme;
     mode: typeof store.state.theme;
     wallpaper: WallpaperSnapshot;
+    canvasBackground: StoredCanvasBackground;
     clientLogging: boolean | null;
     serverLogging: boolean | null;
+  }
+
+  /**
+   * Фон карты — очередь записей на сервер (задача ad682693, 0.17.3): каждое
+   * изменение уходит последовательно, чтобы быстрые правки слайдера/цвета не
+   * переставляли итоговое значение на сервере, а «Отмена» дожидалась хвоста
+   * перед откатом.
+   */
+  let canvasWrites: Promise<void> = Promise.resolve();
+
+  /**
+   * Ошибка последней записи фона карты: успешная запись её сбрасывает, а
+   * «Применить»/«Применить и закрыть» не фиксируют снимок, пока она есть.
+   */
+  let canvasWriteError: unknown = null;
+
+  function trackCanvasWrite(write: Promise<unknown>): void {
+    const settled = write.then(
+      () => undefined,
+      () => undefined,
+    );
+    canvasWrites = Promise.all([canvasWrites, settled]).then(() => undefined);
+  }
+
+  async function waitCanvasWrites(): Promise<void> {
+    for (;;) {
+      const tail = canvasWrites;
+      await tail;
+      if (tail === canvasWrites) return;
+    }
+  }
+
+  /**
+   * Записи выбора темы и режима в полёте (замечание проверки круга 2):
+   * `changeUiTheme`/`changeUiMode` применяют выбор сразу, а сохраняют его на
+   * сервере асинхронно. «Применить» ждёт завершения записи, а при отложенной
+   * синхронизации не фиксирует снимок и не закрывает диалог — тем же
+   * механизмом, что и ошибка записи фона карты.
+   */
+  let appearanceWrites: Promise<void> = Promise.resolve();
+
+  /**
+   * Признаки «выбор темы/режима не сохранён на сервере (отложен)» — по
+   * одному на поле (блокер проверки круга 3): у общего флага успешная запись
+   * другого поля перетирала отказ первого. `changeUiTheme`/`changeUiMode`
+   * не отклоняют промис (`writeSetting` ловит все ошибки), поэтому признак
+   * ставится только по `synced`.
+   */
+  let themePending = false;
+  let modePending = false;
+
+  /**
+   * Язык приложения не подтверждён сервером (ошибка/офлайн, ошибка 5b06611e):
+   * признак отложенной записи — как у темы/режима. Снимок `original` при
+   * отказе не двигается, диалог остаётся открытым с причиной в футере.
+   */
+  let languagePending = false;
+
+  /**
+   * Записи фоновой картинки (загрузка/удаление) в полёте (ошибка 5b06611e,
+   * остаток класса ad682693): как `appearanceWrites`/`canvasWrites`,
+   * «Применить»/«Применить и закрыть» и «Отмена» дожидаются хвоста. Живёт на
+   * уровне диалога — пересборка раздела при переходе не теряет запись.
+   */
+  let wallpaperWrites: Promise<void> = Promise.resolve();
+  /** Идёт выбор/подготовка/запись картинки: кнопки применения ждут. */
+  let wallpaperBusy = false;
+  /**
+   * Картинка не подтверждена сервером (отказ загрузки/удаления или отката):
+   * отложенная запись — непринятое состояние, как `themePending`.
+   */
+  let wallpaperPending = false;
+  /** Текст последней ошибки записи картинки — для закреплённого футера. */
+  let wallpaperWriteError: string | null = null;
+  /**
+   * Идущая выборка картинки (подготовка + загрузка) — токен отмены (блокер
+   * проверки круга 1): «Отмена» во время подготовки помечает выборку
+   * отменённой, и загрузка не начинается. Сама операция отслеживается в
+   * `wallpaperWrites` уже с фазы подготовки, поэтому «Применить»/«Отмена»
+   * ждут её завершения.
+   */
+  let wallpaperOperation: { cancelled: boolean } | null = null;
+
+  function trackWallpaperWrite(write: Promise<unknown>): Promise<unknown> {
+    const settled = write.then(
+      () => undefined,
+      () => undefined,
+    );
+    wallpaperWrites = Promise.all([wallpaperWrites, settled]).then(() => undefined);
+    return write;
+  }
+
+  async function waitWallpaperWrites(): Promise<void> {
+    for (;;) {
+      const tail = wallpaperWrites;
+      await tail;
+      if (tail === wallpaperWrites) return;
+    }
+  }
+
+  type AppearancePart = 'theme' | 'mode';
+
+  function trackAppearanceWrite(
+    part: AppearancePart,
+    write: Promise<boolean>,
+  ): Promise<boolean> {
+    const result = write.then((synced) => {
+      // Старый сервер выбор не хранит: локальное применение — не ошибка
+      // записи (раздел показывает подсказку «только на этом устройстве»).
+      const pending = !synced && getUiThemeState().support !== 'unsupported';
+      if (part === 'theme') themePending = pending;
+      else modePending = pending;
+      return synced;
+    });
+    const settled = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    appearanceWrites = Promise.all([appearanceWrites, settled]).then(() => undefined);
+    return result;
+  }
+
+  async function waitAppearanceWrites(): Promise<void> {
+    for (;;) {
+      const tail = appearanceWrites;
+      await tail;
+      if (tail === appearanceWrites) return;
+    }
+  }
+
+  /**
+   * Откат темы/режима к снимку: несохранённый на сервере откат — ошибка
+   * отката (диалог не закрывается, причина видна в футере). На старом
+   * сервере выбор локальный — откат ошибкой не считается. Цель, уже
+   * совпадающая с серверным значением, записью не считается (сверка —
+   * в `changeUiTheme`/`changeUiMode`).
+   */
+  function restoreUiChoice(part: AppearancePart, write: Promise<boolean>): Promise<void> {
+    return trackAppearanceWrite(part, write).then((synced) => {
+      if (!synced && getUiThemeState().support !== 'unsupported') {
+        throw new Error(t('settings.uiThemeSyncDeferred'));
+      }
+    });
+  }
+
+  /**
+   * Оптимистично применить настройку фона карты (store → холст и превью сразу)
+   * и записать её в `canvas_background` активной сети. Без открытой сети —
+   * только локальное состояние (контролы в этом случае недоступны).
+   */
+  function persistCanvasBackground(setting: CanvasBackgroundSetting): Promise<void> {
+    store.update({ canvasBackground: { status: 'ok', value: { ...setting } } });
+    const networkId = store.state.networkId;
+    if (networkId === null) {
+      canvasWriteError = null;
+      canvasConfirmedBackground = { status: 'ok', value: { ...setting } };
+      return Promise.resolve();
+    }
+    const write = canvasWrites
+      .then(() => etn.networks.setPreference(networkId, PREF_KEY.CANVAS_BACKGROUND, setting))
+      .then(
+        () => {
+          canvasWriteError = null;
+          canvasConfirmedBackground = { status: 'ok', value: { ...setting } };
+        },
+        (err: unknown) => {
+          canvasWriteError = err;
+          throw err;
+        },
+      );
+    trackCanvasWrite(write);
+    return write;
+  }
+
+  /**
+   * Удалить предпочтение фона карты при откате к отсутствующей настройке:
+   * возвращает паре legacy-поведение (картинка при наличии файла, иначе none).
+   */
+  function clearCanvasBackgroundPreference(): Promise<void> {
+    const networkId = store.state.networkId;
+    if (networkId === null) {
+      store.update({ canvasBackground: { status: 'absent' } });
+      canvasWriteError = null;
+      canvasConfirmedBackground = { status: 'absent' };
+      return Promise.resolve();
+    }
+    const write = canvasWrites
+      .then(() => etn.networks.deletePreference(networkId, PREF_KEY.CANVAS_BACKGROUND))
+      .then(
+        () => {
+          store.update({ canvasBackground: { status: 'absent' } });
+          canvasWriteError = null;
+          canvasConfirmedBackground = { status: 'absent' };
+        },
+        (err: unknown) => {
+          canvasWriteError = err;
+          throw err;
+        },
+      );
+    trackCanvasWrite(write);
+    return write;
+  }
+
+  /**
+   * Нормализованные цвета темы на момент открытия диалога: база для
+   * нормализации отсутствия/повреждения настройки фона карты при откате
+   * («снимок» без настройки эквивалентен variant image/none + дефолтные
+   * цвета темы).
+   */
+  const dialogCanvasDefaults = readThemeCanvasSectorDefaults();
+
+  /** Копия разобранного предпочтения фона карты для снимка. */
+  function cloneCanvasBackground(stored: StoredCanvasBackground): StoredCanvasBackground {
+    return stored.status === 'ok'
+      ? { status: 'ok', value: { ...stored.value } }
+      : { ...stored };
+  }
+
+  /** Подпись сохранённого/разобранного значения фона карты для dirty-сравнения. */
+  function canvasBackgroundStoredSignature(stored: StoredCanvasBackground): string {
+    if (stored.status === 'absent') return 'absent';
+    if (stored.status === 'invalid') return 'invalid';
+    return canvasBackgroundSignature(stored.value);
+  }
+
+  /** Текущая настройка фона карты для показа в разделе «Оформление». */
+  function displayCanvasBackgroundSetting(): CanvasBackgroundSetting {
+    const stored = store.state.canvasBackground;
+    if (stored.status === 'ok') return { ...stored.value };
+    const hasWallpaper = getWallpaperState().status === 'ok';
+    const view = canvasBackgroundSettingView(stored, hasWallpaper, dialogCanvasDefaults);
+    // Дефолты первого включения — живые цвета текущей темы; зафиксированные
+    // при открытии — фолбэк, если тема ещё не прочитана.
+    const fresh = readThemeCanvasSectorDefaults();
+    return { ...view, top: fresh.top, middle: fresh.middle, bottom: fresh.bottom };
+  }
+
+  /**
+   * Настройка фона карты для отката к снимку `ok`/`invalid` (отсутствие
+   * удаляется отдельным DELETE — см. {@link clearCanvasBackgroundPreference}).
+   */
+  function snapshotCanvasSetting(): CanvasBackgroundSetting {
+    const stored = snapshot.canvasBackground;
+    if (stored.status === 'ok') return { ...stored.value };
+    return canvasBackgroundSettingView(
+      stored,
+      snapshot.wallpaper.kind === 'ok',
+      dialogCanvasDefaults,
+    );
   }
 
   /** Снимок картинки из состояния главного процесса. */
@@ -480,12 +759,22 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       theme: store.state.uiTheme,
       mode: store.state.theme,
       wallpaper: wallpaperSnapshotOf(getWallpaperState()),
+      canvasBackground: cloneCanvasBackground(store.state.canvasBackground),
       clientLogging: logState.client,
       serverLogging: logState.server,
     };
   }
 
   let snapshot: SettingsSnapshot = takeSnapshot();
+  /**
+   * Значение фона карты, достоверно сохранённое на сервере: последняя
+   * успешная запись/удаление (на момент открытия — снимок). Сравнение с
+   * текущим состоянием отличает залипшую ошибку неудавшегося отката
+   * (желаемое значение уже на сервере) от реальной ошибки записи (круг 4).
+   */
+  let canvasConfirmedBackground: StoredCanvasBackground = cloneCanvasBackground(
+    snapshot.canvasBackground,
+  );
   /**
    * Пользователь уже менял картинку: позднее чтение при открытии не должно
    * записать его свежую картинку в «принятый» снимок.
@@ -498,9 +787,25 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
    * снимка.
    */
   function immediateDirty(): boolean {
+    // Отложенная запись темы/режима/языка/картинки — непринятое состояние,
+    // даже если локальный выбор уже совпал со снимком (неудачный откат):
+    // кнопки применения активны, причина — в закреплённом футере.
+    if (themePending || modePending || languagePending || wallpaperPending || wallpaperBusy) {
+      return true;
+    }
     if (store.state.uiTheme !== snapshot.theme) return true;
     if (store.state.theme !== snapshot.mode) return true;
     if (currentWallpaperSignature() !== wallpaperSignature(snapshot.wallpaper)) return true;
+    if (
+      canvasBackgroundStoredSignature(store.state.canvasBackground) !==
+        canvasBackgroundStoredSignature(snapshot.canvasBackground) ||
+      // Неудачный откат фона: store уже равен снимку, а на сервере осталось
+      // чужое значение — применять есть что, причина видна в футере (п.3).
+      canvasBackgroundStoredSignature(canvasConfirmedBackground) !==
+        canvasBackgroundStoredSignature(snapshot.canvasBackground)
+    ) {
+      return true;
+    }
     if (
       snapshot.clientLogging !== null &&
       logState.client !== null &&
@@ -571,22 +876,86 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
    * уже совпадает со снимком — лишнего запроса не отправляется.
    */
   async function rollbackImmediate(): Promise<void> {
+    // «Отмена» во время подготовки картинки: помечаем идущую выборку
+    // отменённой — после подготовки загрузка не начнётся, а ожидание ниже
+    // дождётся её завершения (блокер проверки круга 1).
+    if (wallpaperOperation !== null) wallpaperOperation.cancelled = true;
+    await waitAppearanceWrites();
     await waitLogsWrites();
+    await waitCanvasWrites();
+    await waitWallpaperWrites();
     const tasks: Array<Promise<unknown>> = [];
-    if (snapshot.theme !== store.state.uiTheme) tasks.push(changeUiTheme(snapshot.theme));
-    if (snapshot.mode !== store.state.theme) tasks.push(changeUiMode(snapshot.mode));
+    // Отложенная запись (в т.ч. после неудачного предыдущего отката, когда
+    // локальный выбор уже совпал со снимком) — откат ещё раз пробует
+    // записать снимок на сервер: иначе диалог закрывался бы с расхождением.
+    if (snapshot.theme !== store.state.uiTheme || themePending) {
+      tasks.push(restoreUiChoice('theme', changeUiTheme(snapshot.theme)));
+    }
+    if (snapshot.mode !== store.state.theme || modePending) {
+      tasks.push(restoreUiChoice('mode', changeUiMode(snapshot.mode)));
+    }
+    if (languagePending) {
+      // Язык применён локально, но сервер его не подтвердил: откат возвращает
+      // подтверждённое (снимковое) значение тем же путём, что тема/режим.
+      tasks.push(
+        changeAppLanguage(original.appLanguage).then((synced) => {
+          if (!synced && getAppLanguageState().support !== 'unsupported') {
+            throw new Error(t('settings.languageSyncDeferred'));
+          }
+          languagePending = false;
+        }),
+      );
+    }
+    if (
+      canvasBackgroundStoredSignature(store.state.canvasBackground) !==
+        canvasBackgroundStoredSignature(snapshot.canvasBackground) ||
+      canvasBackgroundStoredSignature(canvasConfirmedBackground) !==
+        canvasBackgroundStoredSignature(snapshot.canvasBackground)
+    ) {
+      // Условие с `canvasConfirmedBackground` ловит неудачный откат: `persistCanvasBackground`
+      // оптимистично кладёт снимок в store до PUT, при отказе PUT store уже равен
+      // снимку, а на сервере остаётся чужое значение — повторная «Отмена» обязана
+      // повторить запись снимка, иначе диалог закроется с расхождением.
+      // Отсутствие настройки в снимке восстанавливается удалением ключа:
+      // иначе legacy «картинка при отсутствии настройки → image» потерялась бы.
+      tasks.push(
+        snapshot.canvasBackground.status === 'absent'
+          ? clearCanvasBackgroundPreference()
+          : persistCanvasBackground(snapshotCanvasSetting()),
+      );
+    }
     if (currentWallpaperSignature() !== wallpaperSignature(snapshot.wallpaper)) {
-      if (snapshot.wallpaper.kind === 'none') {
-        tasks.push(removeWallpaper());
-      } else {
-        tasks.push(
-          uploadWallpaper({
-            data_base64: dataUrlBase64(snapshot.wallpaper.dataUrl),
-            mime_type: snapshot.wallpaper.mimeType,
-            meta: snapshot.wallpaper.meta,
+      const restore =
+        snapshot.wallpaper.kind === 'none'
+          ? removeWallpaper()
+          : uploadWallpaper({
+              data_base64: dataUrlBase64(snapshot.wallpaper.dataUrl),
+              mime_type: snapshot.wallpaper.mimeType,
+              meta: snapshot.wallpaper.meta,
+            });
+      // Откат картинки — тоже запись в полёте: пока restore не завершён,
+      // контролы раздела «Оформление» заблокированы и новая выборка не
+      // стартует (замечание проверки круга 2, 5b06611e). Сброс — в `finally`,
+      // чтобы отказ restore не залипал на кнопках.
+      wallpaperBusy = true;
+      // Сбой обновления раздела не должен прерывать откат: иначе `wallpaperBusy`
+      // залипнет, а restore не попадёт в отслеживаемые записи.
+      safeRefreshWallpaperSection();
+      tasks.push(
+        trackWallpaperWrite(restore)
+          .catch((err: unknown) => {
+            // Ошибка отката картинки — отложенная запись: диалог не закрывается,
+            // «Применить» показывает причину, повторная «Отмена» повторит запись.
+            wallpaperPending = true;
+            wallpaperWriteError =
+              snapshot.wallpaper.kind === 'none' ? errText(err) : wallpaperUploadError(err);
+            throw err;
+          })
+          .finally(() => {
+            wallpaperBusy = false;
+            safeRefreshWallpaperSection();
           }),
-        );
-      }
+      );
     }
     if (
       snapshot.clientLogging !== null &&
@@ -607,6 +976,8 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
     // повторное «Не сохранять» не переигрывает уже выполненные шаги.
     logState.client = snapshot.clientLogging ?? logState.client;
     logState.server = snapshot.serverLogging ?? logState.server;
+    wallpaperPending = false;
+    wallpaperWriteError = null;
     snapshot = takeSnapshot();
     wallpaperTouched = false;
   }
@@ -621,9 +992,12 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       close();
     } catch (err) {
       // Откат не выполнен — закрывать нельзя: пользователь остался бы с
-      // непринятым состоянием. Показываем причину и оставляем диалог открытым.
-      errorLine.show(errText(err));
+      // непринятым состоянием. Сначала перерисовываем раздел (контролы — по
+      // фактическому состоянию), затем показываем причину в закреплённом
+      // футере: наоборот renderContent() сотрёт только что показанный текст
+      // (блокер проверки круга 2). Диалог остаётся открытым.
       renderContent();
+      errorLine.show(errText(err));
       setBusy(false);
     }
   }
@@ -1110,9 +1484,10 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
 
   /**
    * Раздел «Оформление» (задача a6ad0143; элемент edc921ab, требование
-   * 219d030c, задача 0e4a52cd): тема интерфейса, режим и фоновая картинка
-   * карты. Вынесен из «Клиента» в самостоятельный раздел верхнего уровня,
-   * поэтому собственного заголовка внутри не повторяет.
+   * 219d030c, задача 0e4a52cd): тема интерфейса, режим, фон карты мыслей
+   * (вариант оформления, задача ad682693) и фоновая картинка карты. Вынесен
+   * из «Клиента» в самостоятельный раздел верхнего уровня, поэтому
+   * собственного заголовка внутри не повторяет.
    *
    * Контролы применяются и сохраняются СРАЗУ (исключение из draft-модели), но
    * входят в признак «есть непринятые изменения»: «Применить» фиксирует их в
@@ -1130,7 +1505,11 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       onChange: (value) => {
         if (value === store.state.uiTheme) return;
         errorLine.clear();
-        void changeUiTheme(value as Parameters<typeof changeUiTheme>[0]).then((synced) => {
+        const write = trackAppearanceWrite(
+          'theme',
+          changeUiTheme(value as Parameters<typeof changeUiTheme>[0]),
+        );
+        void write.then((synced) => {
           refreshUiThemeHints();
           refreshApplyButtons();
           if (!synced) errorLine.show(t('settings.uiThemeSyncDeferred'));
@@ -1150,7 +1529,8 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
         onChange: (checked) => {
           if (!checked) return;
           errorLine.clear();
-          void changeUiMode(mode).then((synced) => {
+          const write = trackAppearanceWrite('mode', changeUiMode(mode));
+          void write.then((synced) => {
             refreshUiThemeHints();
             refreshApplyButtons();
             if (!synced) errorLine.show(t('settings.uiThemeSyncDeferred'));
@@ -1186,15 +1566,117 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
     }
     refreshUiThemeHints();
 
+    // Фон карты мыслей (0.17.3, задача ad682693): вариант оформления —
+    // «без фона / фоновая картинка / фоновый цвет». Показываются контролы
+    // выбранного варианта, остальные скрыты (в DOM остаются). Сохранение —
+    // на `change` (не на потоковый `input`): движение палитры или ползунка
+    // обновляет только мини-превью 16:9 с тем же градиентом.
+    const displayedCanvas = displayCanvasBackgroundSetting();
+    const variantControl = segmentedControl({
+      items: [
+        { id: 'none', label: t('settings.canvasBackground.none') },
+        { id: 'image', label: t('settings.canvasBackground.image') },
+        { id: 'color', label: t('settings.canvasBackground.color') },
+      ],
+      activeId: displayedCanvas.variant,
+      ariaLabel: t('settings.canvasBackground'),
+      onChange: (id) => {
+        commitCanvas({ ...controlsCanvasSetting(), variant: id as CanvasBackgroundVariant });
+      },
+    });
+    // Поля цвета — фасад `colorField` (палитра + HEX): фасад сам обновляет
+    // HEX при движении палитры и нормализует HEX на `change`; нам остаётся
+    // живое превью на `input` палитры и сохранение на завершающих событиях.
+    const topColor = colorField({ value: displayedCanvas.top, withHex: true });
+    const middleColor = colorField({ value: displayedCanvas.middle, withHex: true });
+    const bottomColor = colorField({ value: displayedCanvas.bottom, withHex: true });
+    for (const color of [topColor, middleColor, bottomColor]) {
+      color.picker.addEventListener('input', () => syncCanvasPreview());
+      color.picker.addEventListener('change', () => commitCanvas(controlsCanvasSetting()));
+      color.hex?.addEventListener('change', () => commitCanvas(controlsCanvasSetting()));
+    }
+    // Кнопка «Сбросить» угла наклона секторов (задача 683e2468): стоит в одной
+    // строке с ползунком (раскладка `.input-with-btn`, новых CSS-классов нет),
+    // возвращает угол в 0° тем же путём, что и ручное изменение — `commitCanvas`.
+    // Доступное имя совпадает с подсказкой (прецедент — кнопка очистки
+    // `lib/ui/field.ts`); фасад `uiButton` опции ariaLabel не имеет и не
+    // расширяется.
+    const angleResetButton = uiButton({
+      label: t('settings.canvasBackground.angleReset'),
+      title: t('settings.canvasBackground.angleResetTitle'),
+      role: 'secondary',
+      size: 's',
+      onClick: () => resetCanvasAngle(),
+    });
+    angleResetButton.setAttribute('aria-label', t('settings.canvasBackground.angleResetTitle'));
+
+    const angleSlider = uiSlider({
+      min: CANVAS_BACKGROUND_ANGLE_MIN,
+      max: CANVAS_BACKGROUND_ANGLE_MAX,
+      step: 1,
+      value: displayedCanvas.angle,
+      ariaLabel: t('settings.canvasBackground.angle'),
+      formatValue: (value) => `${value}°`,
+      onInput: () => {
+        syncCanvasPreview();
+        syncAngleResetState();
+      },
+      onChange: () => {
+        syncAngleResetState();
+        commitCanvas(controlsCanvasSetting());
+      },
+    });
+    // Доступность «Сбросить» по показанному углу: при 0° сбрасывать нечего.
+    // `uiSlider.setValue` событий не порождает — пересчёт явный.
+    syncAngleResetState();
+    const colorPreview = div('settings-canvas-color-preview');
+    colorPreview.setAttribute('role', 'img');
+    colorPreview.setAttribute('aria-label', t('settings.canvasBackground.previewAlt'));
+
+    function controlsCanvasSetting(): CanvasBackgroundSetting {
+      return {
+        variant: variantControl.activeId() as CanvasBackgroundVariant,
+        top: topColor.value(),
+        middle: middleColor.value(),
+        bottom: bottomColor.value(),
+        angle: angleSlider.value(),
+      };
+    }
+
+    function syncCanvasPreview(): void {
+      colorPreview.style.background = canvasBackgroundCss(controlsCanvasSetting());
+    }
+
+    /** Доступность «Сбросить»: при показанном угле 0° сбрасывать нечего. */
+    function syncAngleResetState(): void {
+      angleResetButton.disabled = angleSlider.value() === 0;
+    }
+
+    /**
+     * Сброс угла наклона секторов в 0°: первой строкой — проверка «угол уже
+     * 0°» (DOM-шим не проверяет `disabled` при программном `click()`, а
+     * реальная кнопка с `disabled` кликов не получает). Дальше — тот же путь,
+     * что у ручного изменения ползунка: `commitCanvas` (оптимистичное
+     * применение, запись PUT, снимок и откат). Фокус с кнопки переносится на
+     * ползунок: кнопка становится `disabled` и иначе потеряла бы фокус.
+     */
+    function resetCanvasAngle(): void {
+      if (angleSlider.value() === 0) return;
+      const hadFocus = document.activeElement === angleResetButton;
+      angleSlider.setValue(0);
+      syncAngleResetState();
+      commitCanvas(controlsCanvasSetting());
+      if (hadFocus) angleSlider.root.focus();
+    }
+
     // «Фоновая картинка карты» (0.16.1, задача 80324150, элемент edc921ab):
     // «Загрузить…» → мини-превью 16:9 → «Убрать картинку». Как тема и
     // «Логирование» — ИСКЛЮЧЕНИЕ из draft-модели: картинка живёт на сервере и
     // применяется сразу. Ошибки — в закреплённом футере диалога (виден на
     // любом разделе).
-    let wallpaperBusy = false;
     const wallpaperPreview = el('img', 'settings-wallpaper-preview');
     wallpaperPreview.alt = t('settings.wallpaperPreviewAlt');
-    const wallpaperHintNote = el('p', 'muted');
+    const wallpaperHintNote = el('p', 'muted settings-canvas-image-hint');
     const wallpaperUploadBtn = uiButton({
       label: t('settings.wallpaperUpload'),
       role: 'secondary',
@@ -1209,6 +1691,65 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
     });
     const wallpaperBlock = div('settings-wallpaper');
     wallpaperBlock.append(wallpaperUploadBtn, wallpaperPreview, wallpaperRemoveBtn);
+    const wallpaperField = fieldRow({
+      label: t('settings.wallpaper'),
+      control: wallpaperBlock,
+      class: 'settings-canvas-image-field',
+    });
+
+    // Строка угла — раскладка «ползунок + кнопка» `.input-with-btn`: ползунок
+    // сохраняет свою ширину (`.ui-slider`), кнопка «Сбросить» стоит справа.
+    const angleRow = div('input-with-btn');
+    angleRow.append(angleSlider.root, angleResetButton);
+
+    const colorBlock = div('settings-canvas-color');
+    colorBlock.append(
+      fieldRow({ label: t('settings.canvasBackground.top'), control: topColor.root }),
+      fieldRow({ label: t('settings.canvasBackground.middle'), control: middleColor.root }),
+      fieldRow({ label: t('settings.canvasBackground.bottom'), control: bottomColor.root }),
+      fieldRow({ label: t('settings.canvasBackground.angle'), control: angleRow }),
+      colorPreview,
+    );
+
+    /** Показать контролы выбранного варианта фона карты; остальные скрыть. */
+    function refreshCanvasVisibility(setting: CanvasBackgroundSetting): void {
+      const variant = setting.variant;
+      wallpaperField.hidden = variant !== 'image';
+      wallpaperHintNote.hidden = variant !== 'image';
+      colorBlock.hidden = variant !== 'color';
+      if (variant === 'color') colorPreview.style.background = canvasBackgroundCss(setting);
+    }
+
+    /**
+     * Сохранить настройку фона карты: применить к контролам/превью сразу
+     * (оптимистично — store обновит и холст), записать на сервер; ошибка
+     * сервера — в закреплённый футер, введённые значения не теряются.
+     */
+    function commitCanvas(next: CanvasBackgroundSetting): void {
+      refreshCanvasVisibility(next);
+      if (
+        canvasBackgroundSignature(next) ===
+        canvasBackgroundSignature(displayCanvasBackgroundSetting())
+      ) {
+        // Значение не изменилось (повторный change контрола на то же
+        // оптимистичное значение): ничего не пишем и не стираем уже
+        // показанную ошибку записи — она ждёт «Применить»/«Отмены».
+        refreshApplyButtons();
+        return;
+      }
+      errorLine.clear();
+      const write = persistCanvasBackground(next);
+      refreshApplyButtons();
+      void write.then(
+        () => {
+          refreshApplyButtons();
+        },
+        (err) => {
+          errorLine.show(errText(err));
+          refreshApplyButtons();
+        },
+      );
+    }
 
     function refreshWallpaperBlock(): void {
       const state = getWallpaperState();
@@ -1227,8 +1768,24 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
         : t('settings.wallpaperHintNoNetwork');
       refreshApplyButtons();
     }
-    refreshWallpaperSection = refreshWallpaperBlock;
-    refreshWallpaperBlock();
+
+    /**
+     * Обновить раздел по живому состоянию картинки: превью/кнопки и, пока
+     * настройка фона не задана или повреждена, эффективный вариант (legacy
+     * `image` при картинке, иначе `none`) — отложенное чтение картинки при
+     * открытии диалога обновляет и сегмент. Введённые цвета/угол не трогаем.
+     */
+    function refreshWallpaperAndCanvas(): void {
+      refreshWallpaperBlock();
+      if (store.state.canvasBackground.status !== 'ok') {
+        const view = displayCanvasBackgroundSetting();
+        variantControl.setActive(view.variant);
+        refreshCanvasVisibility(view);
+      }
+    }
+    refreshCanvasVisibility(displayedCanvas);
+    refreshWallpaperSection = refreshWallpaperAndCanvas;
+    refreshWallpaperAndCanvas();
 
     /** Выбор файла → подготовка (даунскейл/meta) → PUT → немедленное превью. */
     async function pickWallpaper(): Promise<void> {
@@ -1241,31 +1798,49 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
         return;
       }
       wallpaperBusy = true;
-      refreshWallpaperBlock();
-      try {
-        const prepared = await prepareWallpaper({
-          data_url: picked.dataUrl,
-          mime: picked.mime,
-          size: picked.size,
-        });
-        if (prepared.status === 'error') {
-          errorLine.show(wallpaperPrepareError(prepared.message));
-          return;
+      safeRefreshWallpaperSection();
+      const operation = { cancelled: false };
+      wallpaperOperation = operation;
+      // Вся операция — «запись в полёте»: отслеживается с фазы подготовки,
+      // иначе «Применить»/«Отмена» закрывали диалог до её завершения, а
+      // загрузка уходила после закрытия (блокер проверки круга 1).
+      const run = (async (): Promise<void> => {
+        try {
+          const prepared = await prepareWallpaper({
+            data_url: picked.dataUrl,
+            mime: picked.mime,
+            size: picked.size,
+          });
+          // «Отмена» пришла во время подготовки: загрузку не начинаем.
+          if (operation.cancelled) return;
+          if (prepared.status === 'error') {
+            errorLine.show(wallpaperPrepareError(prepared.message));
+            return;
+          }
+          await uploadWallpaper({
+            data_base64: prepared.prepared.data_base64,
+            mime_type: prepared.prepared.mime_type,
+            meta: prepared.prepared.meta,
+          });
+          // Снимок «принятого» состояния не должен подхватить эту картинку:
+          // иначе «Отмена» не вернёт прежнюю.
+          wallpaperTouched = true;
+          wallpaperPending = false;
+          wallpaperWriteError = null;
+        } catch (err) {
+          const text = wallpaperUploadError(err);
+          errorLine.show(text);
+          // Запись не подтверждена сервером — отложенное состояние: снимок не
+          // двигаем, «Применить»/«Применить и закрыть» не закрывают диалог молча.
+          wallpaperPending = true;
+          wallpaperWriteError = text;
+        } finally {
+          if (wallpaperOperation === operation) wallpaperOperation = null;
+          wallpaperBusy = false;
+          safeRefreshWallpaperSection();
         }
-        await uploadWallpaper({
-          data_base64: prepared.prepared.data_base64,
-          mime_type: prepared.prepared.mime_type,
-          meta: prepared.prepared.meta,
-        });
-        // Снимок «принятого» состояния не должен подхватить эту картинку:
-        // иначе «Отмена» не вернёт прежнюю.
-        wallpaperTouched = true;
-      } catch (err) {
-        errorLine.show(wallpaperUploadError(err));
-      } finally {
-        wallpaperBusy = false;
-        refreshWallpaperBlock();
-      }
+      })();
+      await trackWallpaperWrite(run);
     }
 
     /** «Убрать картинку»: без подтверждения — обратимо новой загрузкой. */
@@ -1273,15 +1848,20 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       if (wallpaperBusy) return;
       errorLine.clear();
       wallpaperBusy = true;
-      refreshWallpaperBlock();
+      safeRefreshWallpaperSection();
       try {
-        await removeWallpaper();
+        await trackWallpaperWrite(removeWallpaper());
         wallpaperTouched = true;
+        wallpaperPending = false;
+        wallpaperWriteError = null;
       } catch (err) {
-        errorLine.show(errText(err));
+        const text = errText(err);
+        errorLine.show(text);
+        wallpaperPending = true;
+        wallpaperWriteError = text;
       } finally {
         wallpaperBusy = false;
-        refreshWallpaperBlock();
+        safeRefreshWallpaperSection();
       }
     }
 
@@ -1291,8 +1871,14 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       unknownThemeNote,
       deferredNote,
       fieldRow({ label: t('settings.uiMode'), control: modeGroup }),
-      fieldRow({ label: t('settings.wallpaper'), control: wallpaperBlock }),
+      fieldRow({
+        label: t('settings.canvasBackground'),
+        control: variantControl.root,
+        class: 'settings-canvas-variant-field',
+      }),
+      wallpaperField,
       wallpaperHintNote,
+      colorBlock,
     );
     return root;
   }
@@ -1302,7 +1888,10 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       navButtons[key].setAttribute('aria-current', key === active ? 'page' : 'false');
     }
     content.replaceChildren();
-    errorLine.clear();
+    // Строку ошибки здесь не чистим: она живёт в закреплённом футере и обязана
+    // переживать пересборку раздела — переключение раздела, смену языка и
+    // показ ошибки отката (блокер проверки круга 2). Очистка — в начале
+    // нового действия и успешного «Применить».
     // Превью картинки обслуживает только живой раздел «Оформление»: ссылка на
     // разобранный раздел снимается при каждой пересборке.
     refreshWallpaperSection = null;
@@ -1435,11 +2024,18 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
     // сохранить — выбор применён локально как кэш, синхронизация отложена
     // (сценарий faba9ff4). Старый сервер — локальный выбор, как раньше.
     if (isLanguageApiSupported()) {
-      if (draft.appLanguage !== original.appLanguage) {
+      if (draft.appLanguage !== original.appLanguage || languagePending) {
         tasks.push(
           (async () => {
             const synced = await changeAppLanguage(draft.appLanguage);
-            if (!synced) notice(t('settings.languageSyncDeferred'), 'error');
+            if (!synced && getAppLanguageState().support !== 'unsupported') {
+              // Не подтвердилось сервером: снимок и подтверждённое состояние
+              // не двигаются, диалог не закрывается, причина — в закреплённом
+              // футере; локальный выбор уже применён и закэширован модулем.
+              languagePending = true;
+              throw new Error(t('settings.languageSyncDeferred'));
+            }
+            languagePending = false;
           })(),
         );
       }
@@ -1496,25 +2092,60 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
 
   async function applyDraft(thenClose: boolean): Promise<void> {
     if (busy) return;
-    if (!hasUnappliedChanges()) {
-      if (thenClose) closeDialog();
-      return;
-    }
     setBusy(true);
-    errorLine.clear();
     try {
-      // Записи тумблеров в полёте: снимок фиксирует их фактический итог, а не
-      // «последнее запрошенное» значение (задача a6ad0143).
+      // Записи темы/режима, тумблеров и фона в полёте: снимок фиксирует их
+      // фактический итог, а не «последнее запрошенное» значение (a6ad0143,
+      // ad682693).
+      await waitAppearanceWrites();
       await waitLogsWrites();
+      await waitCanvasWrites();
+      await waitWallpaperWrites();
+      if (themePending || modePending) {
+        // Выбор темы/режима не сохранён на сервере (ошибка записи или офлайн;
+        // признак — на поле, успех другого поля его не сбрасывает): как и
+        // ошибка фона, не становится принятым — снимок не двигаем, диалог не
+        // закрываем, причина остаётся в закреплённом футере. Сюда же попадает
+        // состояние после неудачного отката (локальный выбор уже равен
+        // снимку, а сервер — нет): «Применить» не закрывает диалог молча с
+        // расхождением на сервере.
+        errorLine.show(t('settings.uiThemeSyncDeferred'));
+        return;
+      }
+      if (wallpaperPending) {
+        // Загрузка/удаление картинки не подтверждены сервером (ошибка/офлайн)
+        // или не удался откат к снимку: как и отложенная тема, не становится
+        // принятым — снимок не двигаем, диалог не закрываем, причина остаётся
+        // в закреплённом футере.
+        errorLine.show(wallpaperWriteError ?? t('settings.wallpaperRestoreFailed'));
+        return;
+      }
+      if (canvasWriteError !== null) {
+        // Ошибка записи фона блокирует применение, только пока текущее
+        // значение расходится с достоверно сохранённым на сервере: залипшая
+        // ошибка неудавшегося отката (желаемое уже на сервере) применению не
+        // мешает. Иначе — не становится принятым: снимок не двигаем, диалог
+        // не закрываем, введённые значения и ошибка остаются видимыми.
+        if (
+          canvasBackgroundStoredSignature(store.state.canvasBackground) !==
+          canvasBackgroundStoredSignature(canvasConfirmedBackground)
+        ) {
+          errorLine.show(errText(canvasWriteError));
+          return;
+        }
+        canvasWriteError = null;
+      }
       if (!hasUnappliedChanges()) {
         // Пока ждали запись, она могла не пройти — применять больше нечего.
         if (thenClose) closeDialog();
         return;
       }
+      errorLine.clear();
       // Черновик разделов уходит на сервер только при реальных правках:
       // мгновенные настройки («Оформление», «Логирование») уже применены, и
-      // «Применить» для них — фиксация снимка.
-      if (isDirtyDraft(draft, original)) await applyDiff();
+      // «Применить» для них — фиксация снимка. Отложенная запись языка —
+      // повод повторить запись, даже если черновик уже совпал с original.
+      if (isDirtyDraft(draft, original) || languagePending) await applyDiff();
       // Resync from the store: empty display_name normalises to null, etc.
       draft = readInitialDraft();
       original.displayName = draft.displayName;

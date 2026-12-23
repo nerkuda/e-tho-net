@@ -24,7 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { listSourceFiles, stripSourceComments } from './guard-helpers.js';
+import { listSourceFiles, stripSourceComments, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 
@@ -515,3 +515,31 @@ describe('guard: запреты ADR 53c47ec6 (работа 0d842b67)', () => {
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'd8dcbd870ea20380';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'лента «Дневника» и библиотека «Публикаций» — адаптеры общего компонента списка', hash: 'ceb8590fe034ba8a' },
+  { name: 'у списковых модулей нет собственных обработчиков стрелок (правила — в ядре)', hash: 'd6101a56b821d21f' },
+  { name: 'таблица использует то же ядро навигации', hash: 'b9dc346ffbc8c9ab' },
+  { name: 'во всём рендерере нет рукописных контроллеров навигации списка', hash: 'f559825b76f9bb77' },
+  { name: 'правило краснеет на третьем рукописном контроллере навигации', hash: '0cafec048f984a41' },
+  { name: 'каждый список с поиском подключён к общему мосту `lib/ui/search-nav`', hash: '545b5032a9ecd8d1' },
+  { name: 'новый список с полем поиска без моста — нарушение (долг зафиксирован ошибками)', hash: 'bfe36da361845446' },
+  { name: 'записи известного долга адресуют реальные файлы с полем поиска', hash: '9ef870617c6f2eae' },
+  { name: 'результаты «Найти существующее» — строки общего списка с навигацией (6452ea94)', hash: '6123bcb6e4910695' },
+  { name: 'правило краснеет на новом списке с поиском без моста', hash: '930bb3d7494e53ae' },
+  { name: 'каждая поверхность перечня стоит на общем ядре навигации', hash: '6170620d695cd1dd' },
+  { name: 'ни один список перечня не заводит свой обработчик стрелок', hash: '8b4b92bb08cb692c' },
+  { name: 'пробел не входит в умолчание list.activate — только в list.activate.space', hash: 'a9eb7731f32eb168' },
+  { name: 'режим roving: false в фасад списка не возвращён', hash: '248eff64ec1ac6e8' },
+  { name: 'детекторы краснеют на мутациях запретов', hash: 'd33533167436d1bd' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-list-nav.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

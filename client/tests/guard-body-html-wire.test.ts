@@ -35,6 +35,7 @@ import { WIKI_LINK_CLASS, WIKI_LINK_ID_ATTR } from '@etn/markdown';
 
 import { wireCommentLinksInDom } from '../src/renderer/lib/hover-preview.js';
 import { ShimElement } from './dom-shim.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER = resolve(import.meta.dirname, '..', 'src', 'renderer');
 
@@ -246,3 +247,23 @@ describe('wireCommentLinksInDom: разметка и идемпотентнос�
     assert.equal(anchor.listeners['click']?.length ?? 0, 0, 'wire не вешает обработчиков');
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '396e4c48106677b4';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: '`${place.file}: wire после вставки HTML, один проход на рендер`', hash: 'd92141046f516d42' },
+  { name: 'оба экрана используют ОБЩИЙ проход, а не свою копию разметки', hash: 'c545ee1d6018f021' },
+  { name: 'каждый renderHtml в этих модулях сопровождён wire (инвариант файла)', hash: 'b93ab3021d58e8e2' },
+  { name: 'дневник не размечает один DOM дважды', hash: '01695ff242d52901' },
+  { name: 'wiki-ссылки получают вид триггера, обычный <a href> — link', hash: 'dfa3aa42bc14022a' },
+  { name: '<a> с картинкой не размечается — точкой владеет лупа (d0338c48)', hash: '493e948a3e01871c' },
+  { name: 'повторный wire не дублирует атрибуты и не плодит слушателей', hash: '5926db142a4ee02c' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-body-html-wire.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

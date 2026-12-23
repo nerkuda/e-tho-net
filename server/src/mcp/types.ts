@@ -90,6 +90,19 @@ export interface McpBaseDeps {
    * `details.setting`. Не задан в фикстурах, которым обмен файлами не нужен.
    */
   publicBaseUrl?: string;
+  /**
+   * Разрешение внешних путей `etnx_file` (`ETN_ALLOW_EXTERNAL_IMPORT_PATHS`,
+   * ошибка f4895fc1, 0.17.3): то же значение `config.allowExternalImportPaths`.
+   * По умолчанию `false` — `etnx_file` читает только `<dataDir>/imports`.
+   */
+  allowExternalImportPaths?: boolean;
+  /**
+   * Разрешение внешних путей `destination.etnx_file`
+   * (`ETN_ALLOW_EXTERNAL_EXPORT_PATHS`, ошибка 7fe66e8e, 0.17.3): то же
+   * значение `config.allowExternalExportPaths`. По умолчанию `false` —
+   * `.etnx` пишется только внутри `<dataDir>/exports`.
+   */
+  allowExternalExportPaths?: boolean;
 }
 
 /** Dependencies of one concrete {@link createMcpServer} instance. */

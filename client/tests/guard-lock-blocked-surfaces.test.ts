@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -192,3 +193,23 @@ describe('guard: чужой захват переводит поверхност
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '137281d379a3c3a5';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'заголовок мысли: readOnly по foreignLockHeld + гейт входа', hash: '90568404fd4046ee' },
+  { name: 'заголовок связи: тип и «актуально» выключаются по foreignLockHeld', hash: 'eb5a216171caaafd' },
+  { name: 'подписка шапки отпускается при демонтаже и полной пересборке', hash: 'a18a11c8a0811aee' },
+  { name: 'настройки мысли/связи получают привязку к захвату сущности', hash: 'da283f363e336220' },
+  { name: 'диалог оформления следует за кэшем захватов в обе стороны', hash: 'ad8db1dbe8b83a41' },
+  { name: 'редактор типа: форма следует за захватом и возвращается в редактирование', hash: '689923173e21b2cc' },
+  { name: 'дневниковые поверхности: правка и действия ПРОСМОТРА гейтят ВСЕ цели записи', hash: '4a5a646c2c81d1fd' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-lock-blocked-surfaces.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

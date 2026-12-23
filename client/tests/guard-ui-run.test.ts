@@ -25,6 +25,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TESTS_ROOT = path.join(CLIENT_ROOT, 'tests');
@@ -47,6 +48,7 @@ const EXPECTED_GUARD_UI = [
   'guard-ui-icons.test.ts',
   'guard-ui-licenses.test.ts',
   'guard-ui-popover.test.ts',
+  'guard-ui-progress-bar.test.ts',
   'guard-ui-readme-map.test.ts',
   'guard-ui-run.test.ts',
   'guard-ui-slider.test.ts',
@@ -133,3 +135,20 @@ describe('guard: сторожей дизайн-системы (b1a1a1b7)', () =>
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '52e2cbd576647965';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'состав guard-ui-* совпадает со снимком', hash: 'c620624b7aac631d' },
+  { name: 'каждый сторож — исполняемый тест, а не заглушка', hash: 'de052338e3165f04' },
+  { name: 'скрипт test клиента запускает tests/**/*.test.ts и покрывает каждый сторож', hash: '30d6bd50fd69568c' },
+  { name: 'правило «сторож — исполняемый тест» краснеет на заглушке', hash: '51a33f49b15832b1' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-ui-run.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

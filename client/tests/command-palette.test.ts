@@ -5,11 +5,11 @@
  *
  * Проверяем закрытый контракт модуля на двух уровнях:
  *   • ЧИСТАЯ модель — {@link buildPaletteEntries} и {@link filterPaletteEntries}:
- *     строки берутся только из реестра, порядок — доступные первыми и совпадение
- *     с начала названия, поиск подстрочный по названию и по виду сочетания,
- *     несколько слов — AND, локализованные псевдонимы сочетаний (`шифт+f` =
- *     `Shift+F`, ADR `1711a783`), недоступное локальное действие несёт пометку
- *     контекста;
+ *     строки берутся только из реестра, порядок — доступные первыми, точное
+ *     сочетание выше частичного (ошибка 4e0ba723) и совпадение с начала
+ *     названия, поиск подстрочный по названию и по виду сочетания, несколько
+ *     слов — AND, локализованные псевдонимы сочетаний (`шифт+f` = `Shift+F`,
+ *     ADR `1711a783`), недоступное локальное действие несёт пометку контекста;
  *   • ДИАЛОГ на каркасе `lib/dialog.ts`: поле поиска — `combobox`, строки —
  *     `option` с `aria-activedescendant` у поля, Enter на доступной строке
  *     закрывает палитру ДО исполнения (`runAction`), Enter на недоступной не
@@ -568,8 +568,8 @@ describe('command-palette: модель строк и поиск', () => {
     );
     assert.deepEqual(
       filterPaletteEntries(entries, 'ctrl+f').map((item) => item.id),
-      ['globalSearch', 'fieldFind'],
-      '«ctrl+f» находит и Ctrl+F, и Ctrl+Shift+F (каждая часть слова — в форме)',
+      ['fieldFind', 'globalSearch'],
+      '«ctrl+f» находит и Ctrl+F, и Ctrl+Shift+F; точное Ctrl+F — выше частичного',
     );
     assert.deepEqual(
       filterPaletteEntries(entries, 'SHIFT+CTRL+f').map((item) => item.id),
@@ -582,6 +582,51 @@ describe('command-palette: модель строк и поиск', () => {
       'частям слова обязаны найтись в одном сочетании, а не в разных',
     );
     assert.deepEqual(filterPaletteEntries(entries, 'zzz'), [], 'несовпадение — пустой список');
+  });
+
+  it('точное сочетание ранжируется выше частичного (ошибка 4e0ba723)', () => {
+    const entries = [
+      entry('link', 'Вставить ссылку на мысль…', {
+        chord: 'Ctrl+Alt+Shift+K',
+        chordForms: ['ctrl+alt+shift+k'],
+      }),
+      entry('transclusion', 'Вставить трансклюзию мысли…', {
+        chord: 'Ctrl+Alt+Shift+T',
+        chordForms: ['ctrl+alt+shift+t'],
+      }),
+    ];
+    assert.deepEqual(
+      filterPaletteEntries(entries, 'Ctrl+Alt+Shift+T').map((item) => item.id),
+      ['transclusion', 'link'],
+      'точное сочетание выше частичного, хотя «ссылка» идёт раньше по алфавиту',
+    );
+    assert.deepEqual(
+      filterPaletteEntries(entries, 'shift+ctrl+alt+t').map((item) => item.id),
+      ['transclusion', 'link'],
+      'порядок модификаторов нормализуется при точном совпадении',
+    );
+    assert.deepEqual(
+      filterPaletteEntries(entries, 'ctrl+alt').map((item) => item.id),
+      ['link', 'transclusion'],
+      'частичный поиск находит оба сочетания и сохраняет порядок по названию',
+    );
+    assert.deepEqual(
+      filterPaletteEntries(
+        [
+          entry('partial', 'Альфа', {
+            chord: 'Ctrl+Alt+Shift+K',
+            chordForms: ['ctrl+alt+shift+k'],
+          }),
+          entry('exact', 'Якорь', {
+            chord: 'Ctrl+Alt+Shift+T',
+            chordForms: ['ctrl+alt+shift+t'],
+          }),
+        ],
+        'ctrl+alt+shift+t',
+      ).map((item) => item.id),
+      ['exact', 'partial'],
+      'точное выше частичного, даже когда частичное первое по названию',
+    );
   });
 
   it('нераспознанная строка ищется только по названию', () => {
@@ -774,6 +819,63 @@ describe('command-palette: диалог на каркасе lib/dialog', () => {
     assert.equal(rows[1]?.getAttribute('aria-selected'), 'true', 'текущая — вторая строка');
   });
 
+  it('смена запроса сбрасывает выделение на первую строку нового порядка (ошибка 4e0ba723)', () => {
+    // Точное сочетание — у «Жирного» (идёт раньше по названию), частичное — у
+    // «Настроек»: на частичном запросе обе строки в списке, вторая — текущая;
+    // полный запрос меняет порядок, и прежняя строка остаётся в выборке —
+    // текущей обязана стать первая строка нового порядка, а не прежняя.
+    defineActions([
+      {
+        id: 'probe.exactChord',
+        titleKey: 'comment.cmd.bold',
+        scopeTitleKey: 'action.scope.global',
+        scope: GLOBAL_ACTION_SCOPE,
+        class: 'navigation',
+        defaultChords: ['Ctrl+Alt+Shift+T'],
+      },
+      {
+        id: 'probe.partialChord',
+        titleKey: 'userMenu.settings',
+        scopeTitleKey: 'action.scope.global',
+        scope: GLOBAL_ACTION_SCOPE,
+        class: 'navigation',
+        defaultChords: ['Ctrl+Alt+Shift+K'],
+      },
+    ]);
+    openCommandPalette({ platform: '', execute: () => true });
+    const backdrop = paletteBackdrop();
+    const input = searchOf(backdrop);
+
+    typeQuery(input, 'ctrl+alt');
+    assert.deepEqual(
+      rowsOf(backdrop).map((row) => row.getAttribute('data-key')),
+      ['action:probe.exactChord', 'action:probe.partialChord'],
+      'частичный запрос находит оба сочетания, первым — «Жирный»',
+    );
+
+    pressInSearch(input, 'ArrowDown');
+    const before = rowsOf(backdrop).find((row) => row.getAttribute('aria-selected') === 'true');
+    assert.equal(
+      before?.getAttribute('data-key'),
+      'action:probe.partialChord',
+      'выделение ушло на вторую строку',
+    );
+
+    typeQuery(input, 'Ctrl+Alt+Shift+T');
+    const rows = rowsOf(backdrop);
+    assert.deepEqual(
+      rows.map((row) => row.getAttribute('data-key')),
+      ['action:probe.exactChord', 'action:probe.partialChord'],
+      'точное сочетание ранжируется выше частичного',
+    );
+    const selected = rows.find((row) => row.getAttribute('aria-selected') === 'true');
+    assert.equal(
+      selected?.getAttribute('data-key'),
+      'action:probe.exactChord',
+      'текущая — первая строка нового порядка, прежняя строка не удерживает выделение',
+    );
+  });
+
   it('двойной клик по строке исполняет команду (ошибка 8c7d5990)', () => {
     const executed: string[] = [];
     openCommandPalette({
@@ -846,7 +948,7 @@ describe('command-palette: рамка области-источника (зад�
     const backdrop = paletteBackdrop();
     const frame = frameOf(backdrop);
     assert.ok(frame !== null, 'рамка живёт в подложке палитры');
-    assert.equal(frame!.parent, backdrop, 'рамка — прямой ребёнок подложки');
+    assert.ok(frame!.parent === backdrop, 'рамка — прямой ребёнок подложки');
     const box = backdrop.querySelector('.dialog-box');
     assert.ok(box !== null, 'окно диалога смонтировано');
     assert.ok(
@@ -896,7 +998,7 @@ describe('command-palette: рамка области-источника (зад�
   it('закрытие любой ветвью снимает рамку: Escape, ×, «Закрыть», Enter, execute === false', () => {
     registerSurfaceHost('map', { left: 10, top: 20, width: 300, height: 200 });
     const gone = (): void => {
-      assert.equal(body().querySelector('.ui-source-frame'), null, 'следов рамки нет');
+      assert.ok(body().querySelector('.ui-source-frame') === null, 'следов рамки нет');
     };
 
     // Escape.
@@ -951,7 +1053,7 @@ describe('command-palette: рамка области-источника (зад�
     // Удаление подложки унесло бы слой и без явного снятия; проверяем ровно
     // снятие по ЗАПОМНЕННОМУ элементу: рамка отцеплена от подложки, а её
     // наблюдение за окном отпущено (мутация «убрать sourceFrame.remove()»).
-    assert.equal(frame!.parent, null, 'рамка снята с подложки до её удаления');
+    assert.ok(frame!.parent === null, 'рамка снята с подложки до её удаления');
     assert.equal(resizeListenerCount(), before, 'наблюдение за окном отпущено');
   });
 
@@ -981,7 +1083,7 @@ describe('command-palette: рамка области-источника (зад�
 
     closeByEscape();
     assert.equal(backdrops().length, 0, 'палитра закрыта');
-    assert.equal(body().querySelector('.ui-source-frame'), null, 'рамка снята вместе с палитрой');
+    assert.ok(body().querySelector('.ui-source-frame') === null, 'рамка снята вместе с палитрой');
   });
 
   it('панельный уровень F6 не страдает: его рамка остаётся, рамка источника — своя', () => {
@@ -1037,7 +1139,7 @@ describe('command-palette: рамка области-источника (зад�
     assert.equal(frame!.hidden, true, 'отсоединённый контейнер скрывает кольцо');
 
     closeByEscape();
-    assert.equal(body().querySelector('.ui-source-frame'), null, 'после закрытия следов нет');
+    assert.ok(body().querySelector('.ui-source-frame') === null, 'после закрытия следов нет');
   });
 });
 
@@ -1072,8 +1174,8 @@ describe('command-palette: настройка сочетания из строк
     assert.equal(all.length, 2, 'поверх палитры — диалог записи, а не редактор-список');
     const capture = all[1]!;
     assert.ok(capture.querySelector('[data-capture-chord]') !== null, 'поле нажатых клавиш есть');
-    assert.equal(capture.querySelector('.shortcut-editor-row'), null, 'списка сочетаний нет');
-    assert.equal(capture.querySelector('.list-dialog-body'), null, 'раскладки списка нет');
+    assert.ok(capture.querySelector('.shortcut-editor-row') === null, 'списка сочетаний нет');
+    assert.ok(capture.querySelector('.list-dialog-body') === null, 'раскладки списка нет');
     assert.equal(
       capture.querySelector('.dialog-title')?.textContent,
       t('shortcutEditor.capture.title'),
@@ -1096,7 +1198,7 @@ describe('command-palette: настройка сочетания из строк
       'сочетание в строке — новое',
     );
     assert.equal(input.value, t('userMenu.settings'), 'запрос сохранён');
-    assert.equal(activeElement(), input, 'фокус возвращён в поле поиска');
+    assert.ok(activeElement() === input, 'фокус возвращён в поле поиска');
   });
 
   it('повторный F2 при открытом диалоге записи второго не создаёт', () => {
@@ -1635,6 +1737,51 @@ describe('command-palette: область комментария по повер
       assert.deepEqual(row.notes, [t('commandPalette.commentEditOnly')], `${id}: причина правки`);
     }
   });
+
+  it('три пункта подменю «Прочие блочные» видны и исполнимы в правке с условиями меню (ошибка a8ced902)', async () => {
+    const { registerCommentActions } = await import('../src/renderer/editor/comment-commands.js');
+    registerCommentActions();
+    const field = (globalThis as any).__commentField as ShimElement & HTMLElement;
+    field.focus();
+    (globalThis as any).__commentFieldMode = 'edit';
+    const three = [
+      ['comment.table', 'comment.cmd.table'],
+      ['comment.hr', 'comment.cmd.hr'],
+      ['comment.htmlComment', 'comment.cmd.htmlComment'],
+    ] as const;
+
+    const entries = buildPaletteEntries('', capturePaletteState('editor'));
+    for (const [id, titleKey] of three) {
+      const row = entries.find((item) => item.id === id);
+      assert.ok(row !== undefined, `${id} видна в правке области комментария`);
+      assert.equal(row.title, t(titleKey), `${id}: подпись пункта из словаря`);
+      assert.equal(row.available, true, `${id} доступна в правке — как пункт меню`);
+      assert.deepEqual(row.notes, [], `${id}: пометок нет`);
+      assert.equal(row.chord, t('shortcutEditor.chord.none'), `${id}: сочетания нет (ADR fc1f92c9)`);
+      assert.deepEqual(row.chordForms, [], `${id}: сочетание не ищется`);
+    }
+
+    // В просмотре меню блочных команд не показывает: палитра видит их, но
+    // недоступными с той же причиной, что и прочие команды области.
+    (globalThis as any).__commentFieldMode = 'view';
+    const view = buildPaletteEntries('', capturePaletteState('editor'));
+    for (const [id] of three) {
+      const row = view.find((item) => item.id === id);
+      assert.ok(row !== undefined, `${id} видна в области и в просмотре`);
+      assert.equal(row.available, false, `${id}: вне правки недоступна`);
+      assert.deepEqual(row.notes, [t('commandPalette.commentEditOnly')], `${id}: причина правки`);
+    }
+
+    // Вне поверхности редактора команд поля комментария нет (в т.ч. этих трёх).
+    const mapIds = buildPaletteEntries('', {
+      ...emptyState('map'),
+      commentArea: true,
+      commentEditing: true,
+    }).map((item) => item.id);
+    for (const [id] of three) {
+      assert.ok(!mapIds.includes(id), `${id}: на карте скрыта`);
+    }
+  });
 });
 
 describe('command-palette: поверхность команд редактора мысли (ревизия 2026-12-03, ошибка 908ab828)', () => {
@@ -1886,7 +2033,7 @@ describe('command-palette: память последней выполненно�
     // Другая поверхность: команды области комментария в списке нет вовсе.
     openCommandPalette({ platform: '', execute: () => true });
     const backdrop = paletteBackdrop();
-    assert.equal(rowOf(backdrop, 'comment.bold'), null, 'команды нет в списке');
+    assert.ok(rowOf(backdrop, 'comment.bold') === null, 'команды нет в списке');
     assert.equal(
       currentRow(backdrop)?.getAttribute('data-key'),
       rowsOf(backdrop)[0]?.getAttribute('data-key'),

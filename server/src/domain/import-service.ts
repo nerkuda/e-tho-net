@@ -22,24 +22,31 @@
  * `pinned_thoughts`, `saved_filters`, `thought_read_metrics`). UUIDs are
  * preserved on creation. Признаки HOME (`is_root`/`is_protected`) в строках
  * `thoughts[]` не едут: единственный их источник — поле манифеста
- * `home_thought_id` (задача 1013b281, 0.17.2). Если поле задано и HOME вошла
- * в применённый набор, импорт переносит вход на неё, снимая признаки с прежней
- * HOME целевой сети; манифест без поля (архив до 0.17.2) HOME целевой сети не
- * трогает.
+ * `home_thought_id` (задача 1013b281, 0.17.2). В сеансе ОСНОВЫ, если поле
+ * задано и HOME вошла в применённый набор, импорт переносит вход на неё, снимая
+ * признаки с прежней HOME целевой сети; манифест без поля (архив до 0.17.2)
+ * HOME целевой сети не трогает. В сеансе СЛОЯ признак HOME архива не
+ * применяется (инвариант «основа не меняется» — `restoreHomeThought` пишет
+ * физически во все слои): в `warnings` возвращается `home_thought_skipped` с
+ * адресом мысли HOME архива. Временная мера до ответа заказчика на Q1
+ * техпроекта `6d4161de`; вариант «применять в слое» потребует отдельной
+ * слой-осознанной реализации признаков HOME.
  *
  * The route layer (`routes/import.ts`, P4) wraps this in
  * `POST /import/commit` (idempotent) and `POST /import/preview`.
  */
 
 import { Buffer } from 'node:buffer';
-import { randomUUID } from 'node:crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import yauzl from 'yauzl';
 
+import { renderMarkdown } from '@etn/markdown';
+
 import {
-  BASE_LAYER_ID,
+  COMMENT_TARGETS_MAX,
   EtnError,
   ETNX_MAX_BYTES,
   type Comment,
@@ -50,8 +57,11 @@ import {
   type EtnxPublicationOrder,
   type EtnxShelf,
   type EtnxShelfItem,
+  type ImportConflict,
+  type ImportPlan,
   type ImportPreview,
   type ImportSummary,
+  type ImportWarning,
   type Link,
   type LinkType,
   type NetworkProperty,
@@ -64,7 +74,7 @@ import {
 } from '@etn/shared';
 
 import type { NetworkDb } from '../db/network-db.js';
-import { isBaseContext } from '../db/layer-write.js';
+import { isBaseContext, materializeShadow } from '../db/layer-write.js';
 import { propertyValueId } from '../db/property-value-id.js';
 import {
   publicationExclusionId,
@@ -82,8 +92,11 @@ import {
 } from './font-style.js';
 import { ensureLinkPropertyForLinkType } from './property-service.js';
 import { restoreHomeThought } from './network-home-service.js';
-import { queueTaskReparse } from './task-projection.js';
-import { normalizeTitle } from './thought-service.js';
+import { getHomeThoughtId } from './network-structure-service.js';
+import { discardTaskProjectionQueue, queueTaskReparse } from './task-projection.js';
+import { getThoughtOrThrow, normalizeTitle } from './thought-service.js';
+import { isBoundaryDirInsideDataDir } from './attachment-path.js';
+import { isServerStoredAttachmentPath } from './attachment-service.js';
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -101,19 +114,6 @@ export interface ImportOptions {
     include_attachments?: boolean;
     include_chronology?: boolean;
   };
-  /**
-   * Политика разрешения коллизий мыслей (MCP `collision_policy`, ошибка
-   * ebe93450). Значения:
-   *   * `fail` — любая коллизия (по id или по title) отвергает импорт
-   *     `VALIDATION_ERROR` со списком конфликтов;
-   *   * `overwrite` (по умолчанию) — существующая мысль обновляется
-   *     (историческое поведение импорта);
-   *   * `rename` — для коллизии создаётся новая мысль с уникализированным
-   *     title, существующая не трогается;
-   *   * `skip` — конфликтующая мысль пропускается вместе со своими связями,
-   *     комментариями, значениями свойств и вложениями.
-   */
-  collisionPolicy?: ImportCollisionPolicy;
 }
 
 /**
@@ -128,23 +128,16 @@ export interface ImportResult extends ImportSummary {
   createdThoughtIds: string[];
   /** Link ids that were *newly* created by this import (not duplicates). */
   createdLinkIds: string[];
-  /** Permanent comment ids whose body was overwritten by this import. */
+  /** Link ids whose owned data was merged or which were restored from a tombstone. */
+  updatedLinkIds: string[];
+  /** Thought ids updated (including restored own layer tombstones) by this import. */
+  updatedThoughtIds: string[];
+  /** Comment ids (permanent or chronological) whose merged body actually changed. */
   updatedCommentIds: string[];
-}
-
-/** Политика разрешения коллизий при импорте (MCP `collision_policy`). */
-export type ImportCollisionPolicy = 'fail' | 'rename' | 'skip' | 'overwrite';
-
-/** Одна коллизия манифеста с существующей мыслью целевой сети. */
-export interface ImportConflict {
-  /** Природа коллизии: совпадение id манифеста или нормализованного title. */
-  kind: 'id' | 'title';
-  /** id мысли в манифесте. */
-  id: string;
-  /** title мысли в манифесте. */
-  title: string;
-  /** id существующей мысли целевой сети — только для `kind: 'title'`. */
-  existing_id?: string;
+  /** Attachment ids actually created by this import (not skipped/merged unchanged). */
+  createdAttachmentIds: string[];
+  /** Thought attachment ids whose metadata or file was replaced/restored by merge. */
+  updatedAttachmentIds: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -312,33 +305,57 @@ async function readArchive(
 // Dedup helpers
 // ---------------------------------------------------------------------------
 
-/** `SELECT id, title_norm FROM thoughts_v WHERE id IN (...)` — id existence map. */
-function readExistingThoughtIds(ndb: NetworkDb, ids: string[]): Map<string, string> {
+/** Видимая строка мысли-кандидата каскада Q4 (включая неактивные и корзину). */
+interface ExistingThoughtRow {
+  id: string;
+  title_norm: string;
+  active: number;
+  marked_for_deletion: number;
+}
+
+/** `SELECT id, title_norm, active, marked_for_deletion FROM thoughts_v WHERE id IN (...)` — id existence map. */
+function readExistingThoughtIds(ndb: NetworkDb, ids: string[]): Map<string, ExistingThoughtRow> {
   if (ids.length === 0) return new Map();
   const placeholders = ids.map(() => '?').join(',');
   const rows = ndb
-    .prepare(`SELECT id, title_norm FROM thoughts_v WHERE id IN (${placeholders})`)
-    .all(...ids) as Array<{ id: string; title_norm: string }>;
-  return new Map(rows.map((r) => [r.id, r.title_norm]));
+    .prepare(
+      `SELECT id, title_norm, active, marked_for_deletion FROM thoughts_v WHERE id IN (${placeholders})`,
+    )
+    .all(...ids) as ExistingThoughtRow[];
+  return new Map(rows.map((r) => [r.id, r]));
 }
 
-/** `SELECT id, title_norm FROM thoughts_v WHERE title_norm IN (...)`. */
+/**
+ * `SELECT id, title_norm, active, marked_for_deletion FROM thoughts_v WHERE
+ * title_norm IN (...)` — ВСЕ видимые кандидаты заголовка (включая неактивные и
+ * корзину; каскад Q4 уточняет нескольких кандидатов синонимами и родителями).
+ */
 function readExistingThoughtsByTitle(
   ndb: NetworkDb,
   titleNorms: string[],
-): Map<string, string> {
+): Map<string, ExistingThoughtRow[]> {
   if (titleNorms.length === 0) return new Map();
   const placeholders = titleNorms.map(() => '?').join(',');
   const rows = ndb
-    .prepare(`SELECT id, title_norm FROM thoughts_v WHERE title_norm IN (${placeholders})`)
-    .all(...titleNorms) as Array<{ id: string; title_norm: string }>;
-  return new Map(rows.map((r) => [r.title_norm, r.id]));
+    .prepare(
+      `SELECT id, title_norm, active, marked_for_deletion FROM thoughts_v
+        WHERE title_norm IN (${placeholders}) ORDER BY id`,
+    )
+    .all(...titleNorms) as ExistingThoughtRow[];
+  const out = new Map<string, ExistingThoughtRow[]>();
+  for (const row of rows) {
+    const list = out.get(row.title_norm);
+    if (list === undefined) out.set(row.title_norm, [row]);
+    else list.push(row);
+  }
+  return out;
 }
 
 /**
  * Коллизии мыслей манифеста с существующими мыслями целевой сети (ошибка
- * ebe93450): совпадение по id (та же мысль) или по нормализованному title.
- * Используется политикой `fail` и превью `dry_run`.
+ * ebe93450, требование 6679e3d3): совпадение по id (та же мысль) или по
+ * нормализованному title. Единая политика слияния (Q16) не отвергает импорт —
+ * конфликты остаются диагностикой `preview`/`dry_run`.
  */
 export function findImportConflicts(
   ndb: NetworkDb,
@@ -354,76 +371,448 @@ export function findImportConflicts(
   const conflicts: ImportConflict[] = [];
   for (const t of manifest.thoughts) {
     if (existingById.has(t.id)) {
-      conflicts.push({ kind: 'id', id: t.id, title: t.title });
+      conflicts.push({
+        kind: 'duplicate_id',
+        id: t.id,
+        title: t.title,
+        existing_id: t.id,
+        reason: 'a thought with this id already exists in the target network',
+      });
       continue;
     }
-    const existingId = existingByTitle.get(normalizeTitle(t.title));
+    const existingId = existingByTitle.get(normalizeTitle(t.title))?.[0]?.id;
     if (existingId !== undefined) {
-      conflicts.push({ kind: 'title', id: t.id, title: t.title, existing_id: existingId });
+      conflicts.push({
+        kind: 'duplicate_title',
+        id: t.id,
+        title: t.title,
+        existing_id: existingId,
+        reason: `title matches thought ${existingId}`.trim(),
+      });
     }
   }
   return conflicts;
 }
 
-/**
- * Множество id мыслей манифеста, которые политика `skip` пропускает: сами
- * конфликты (`findImportConflicts`) плюс их потомки по рёбрам манифеста
- * (пропуск дубля и его подграфа).
- */
-export function computeSkippedThoughtIds(
-  ndb: NetworkDb,
-  manifest: EtnxManifest,
-): Set<string> {
-  const skipped = new Set<string>();
-  for (const c of findImportConflicts(ndb, manifest)) skipped.add(c.id);
-  const adj = new Map<string, string[]>();
-  for (const l of manifest.links) {
-    const list = adj.get(l.source_id);
-    if (list === undefined) adj.set(l.source_id, [l.target_id]);
-    else list.push(l.target_id);
-  }
-  const queue = [...skipped];
-  while (queue.length > 0) {
-    const id = queue.pop() as string;
-    for (const child of adj.get(id) ?? []) {
-      if (!skipped.has(child)) {
-        skipped.add(child);
-        queue.push(child);
-      }
+/** Нормализованный набор синонимов мысли архива (Q2/Q4: trim+lower, `*` — литерал). */
+function buildArchiveSynonymSets(manifest: EtnxManifest): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const add = (thoughtId: string, synonym: string): void => {
+    const norm = normalizeTitle(synonym);
+    if (norm === '') return;
+    let set = out.get(thoughtId);
+    if (set === undefined) {
+      set = new Set<string>();
+      out.set(thoughtId, set);
+    }
+    set.add(norm);
+  };
+  for (const t of manifest.thoughts) {
+    if (Array.isArray(t.synonyms)) {
+      for (const s of t.synonyms) if (typeof s === 'string') add(t.id, s);
     }
   }
-  return skipped;
+  for (const s of manifest.thought_synonyms) add(s.thought_id, s.synonym);
+  return out;
+}
+
+/** Нормализованные наборы синонимов видимых мыслей приёмника. */
+function readReceiverSynonymSets(
+  ndb: NetworkDb,
+  thoughtIds: string[],
+): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  if (thoughtIds.length === 0) return out;
+  const placeholders = thoughtIds.map(() => '?').join(',');
+  const rows = ndb
+    .prepare(
+      `SELECT thought_id, synonym FROM thought_synonyms_v WHERE thought_id IN (${placeholders})`,
+    )
+    .all(...thoughtIds) as Array<{ thought_id: string; synonym: string }>;
+  for (const row of rows) {
+    const norm = normalizeTitle(row.synonym);
+    if (norm === '') continue;
+    let set = out.get(row.thought_id);
+    if (set === undefined) {
+      set = new Set<string>();
+      out.set(row.thought_id, set);
+    }
+    set.add(norm);
+  }
+  return out;
+}
+
+/** Наборы структурных родителей архива: target → source по нетипизированным живым рёбрам. */
+function buildArchiveStructuralParents(manifest: EtnxManifest): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const l of manifest.links) {
+    if ((l.type_id ?? null) !== null) continue;
+    if (l.active === false || l.marked_for_deletion === true) continue;
+    let set = out.get(l.target_id);
+    if (set === undefined) {
+      set = new Set<string>();
+      out.set(l.target_id, set);
+    }
+    set.add(l.source_id);
+  }
+  return out;
+}
+
+/** Наборы действующих структурных родителей видимых мыслей приёмника. */
+function readReceiverStructuralParents(
+  ndb: NetworkDb,
+  thoughtIds: string[],
+): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  if (thoughtIds.length === 0) return out;
+  const placeholders = thoughtIds.map(() => '?').join(',');
+  const rows = ndb
+    .prepare(
+      `SELECT target_id, source_id FROM links_v
+        WHERE target_id IN (${placeholders})
+          AND type_id IS NULL AND active = 1 AND marked_for_deletion = 0`,
+    )
+    .all(...thoughtIds) as Array<{ target_id: string; source_id: string }>;
+  for (const row of rows) {
+    let set = out.get(row.target_id);
+    if (set === undefined) {
+      set = new Set<string>();
+      out.set(row.target_id, set);
+    }
+    set.add(row.source_id);
+  }
+  return out;
+}
+
+/** Совместимость наборов синонимов Q4: синонимы приёмника пусты/равны/подмножество импортируемых. */
+function synonymsCompatible(receiver: ReadonlySet<string>, archive: ReadonlySet<string>): boolean {
+  if (receiver.size === 0) return true;
+  for (const s of receiver) if (!archive.has(s)) return false;
+  return true;
 }
 
 /**
- * Уникализировать title при политике `rename`: базовое название, при
- * совпадении `title_norm` с уже существующим (или только что созданным) —
- * суффикс ` (N)`, N = 1, 2, ….
+ * Совместимость наборов структурных родителей Q4: полное совпадение или
+ * родители приёмника входят в родители архива; пустой против непустого —
+ * несовпадение.
  */
-function uniqueImportedTitle(ndb: NetworkDb, base: string): string {
-  const taken = (candidate: string): boolean =>
-    ndb.prepare('SELECT 1 FROM thoughts_v WHERE title_norm = ? LIMIT 1').get(normalizeTitle(candidate)) !==
-    undefined;
-  if (!taken(base)) return base;
-  for (let n = 1; ; n += 1) {
-    const candidate = `${base} (${n})`;
-    if (!taken(candidate)) return candidate;
-  }
+function parentsCompatible(receiver: ReadonlySet<string>, archive: ReadonlySet<string>): boolean {
+  if (receiver.size === 0 && archive.size === 0) return true;
+  if (receiver.size === 0 || archive.size === 0) return false;
+  for (const p of receiver) if (!archive.has(p)) return false;
+  return true;
 }
 
-function readExistingPropertyIds(ndb: NetworkDb, ids: string[]): Set<string> {
-  if (ids.length === 0) return new Set();
-  const placeholders = ids.map(() => '?').join(',');
-  const rows = ndb
-    .prepare(`SELECT id FROM type_properties_v WHERE id IN (${placeholders})`)
-    .all(...ids) as Array<{ id: string }>;
-  return new Set(rows.map((r) => r.id));
+
+/** Нарушение ограничения уникальности SQLite (не триггер/CHECK/NOT NULL). */
+function isUniqueConstraintError(err: unknown): boolean {
+  return err instanceof Error && err.message.includes('UNIQUE constraint failed:');
+}
+
+/**
+ * Превратить сырую ошибку уникальности в доменную `VALIDATION_ERROR` с
+ * адресом сущности импорта. Прочие ошибки (в том числе триггеры `RAISE(ABORT)`)
+ * пробрасываются без изменений.
+ */
+function rethrowImportConflict(
+  err: unknown,
+  entityType: string,
+  entityId: string,
+  message: string,
+  extra: Record<string, unknown> = {},
+): never {
+  if (isUniqueConstraintError(err)) {
+    throw new EtnError('VALIDATION_ERROR', message, {
+      code: 'import_conflict',
+      entity_type: entityType,
+      entity_id: entityId,
+      ...extra,
+    });
+  }
+  throw err;
 }
 
 // ---------------------------------------------------------------------------
 // Writers — one helper per table. All writers expect to be called inside an
 // open `ndb.transaction(...)`.
 // ---------------------------------------------------------------------------
+
+/** Канонический JSON (стабильный порядок ключей) для сравнения config/JSON-полей. */
+function canonicalJson(value: unknown): string {
+  if (value === null || value === undefined) return 'null';
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(',')}]`;
+  if (typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/** Разобрать JSON-текст хранилища (невалидный текст возвращается как строка). */
+function parseStoredJson(raw: string | null): unknown {
+  if (raw === null) return null;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return raw;
+  }
+}
+
+/** SQLite 0/1/NULL → boolean/null (для сравнения полей типов). */
+function triBool(value: unknown): boolean | null {
+  if (value === null || value === undefined) return null;
+  return value === 1 || value === true;
+}
+
+/**
+ * Предупреждение о расхождении поля при сопоставлении сущности по имени
+ * (Q7): локальные атрибуты приёмника не перезаписываются, расхождение
+ * адресуется машинным предупреждением с `entity_id` фактической сущности.
+ */
+function pushNameMismatchWarning(
+  warnings: ImportWarning[],
+  code: 'type_name_mismatch' | 'property_name_mismatch' | 'binding_name_mismatch',
+  entityType: 'thought_type' | 'link_type' | 'property' | 'type_property',
+  entityId: string,
+  field: string,
+  existingValue: unknown,
+  importedValue: unknown,
+): void {
+  warnings.push({
+    code,
+    entity_type: entityType,
+    entity_id: entityId,
+    details: { field, existing_value: existingValue, imported_value: importedValue },
+  });
+}
+
+interface VisibleThoughtTypeRow {
+  id: string;
+  name: string;
+  parent_id: string | null;
+  icon: string | null;
+  icon_kind: string;
+  icon_color: string | null;
+  fg_color: string | null;
+  bg_color: string | null;
+  font_bold: number | null;
+  font_italic: number | null;
+  font_underline: number | null;
+  font_strike: number | null;
+  description: string | null;
+  comment_template_md: string | null;
+}
+
+function readVisibleThoughtTypeRow(
+  ndb: NetworkDb,
+  id: string,
+): VisibleThoughtTypeRow | undefined {
+  return ndb
+    .prepare(
+      `SELECT id, name, parent_id, icon, icon_kind, icon_color, fg_color, bg_color,
+              font_bold, font_italic, font_underline, font_strike, description, comment_template_md
+         FROM thought_types_v WHERE id = ? LIMIT 1`,
+    )
+    .get(id) as VisibleThoughtTypeRow | undefined;
+}
+
+/** Q7: расхождения типа мысли, сопоставленного только по имени. */
+function pushThoughtTypeNameMismatchWarnings(
+  ndb: NetworkDb,
+  row: ThoughtType,
+  actualId: string,
+  resolvedParentId: string | null,
+  warnings: ImportWarning[],
+): void {
+  const local = readVisibleThoughtTypeRow(ndb, actualId);
+  if (local === undefined) return;
+  const pairs: Array<[string, unknown, unknown]> = [
+    ['name', local.name, row.name],
+    ['parent_id', local.parent_id, resolvedParentId],
+    ['icon', local.icon, row.icon],
+    ['icon_kind', local.icon_kind, row.icon_kind],
+    ['icon_color', local.icon_color, row.icon_color ?? null],
+    ['fg_color', local.fg_color, row.fg_color],
+    ['bg_color', local.bg_color, row.bg_color],
+    ['font_bold', triBool(local.font_bold), row.font_bold],
+    ['font_italic', triBool(local.font_italic), row.font_italic],
+    ['font_underline', triBool(local.font_underline), row.font_underline],
+    ['font_strike', triBool(local.font_strike), row.font_strike],
+    ['description', local.description, row.description],
+    ['comment_template_md', local.comment_template_md, row.comment_template_md ?? null],
+  ];
+  for (const [field, existingValue, importedValue] of pairs) {
+    if (canonicalJson(existingValue) !== canonicalJson(importedValue)) {
+      pushNameMismatchWarning(
+        warnings,
+        'type_name_mismatch',
+        'thought_type',
+        actualId,
+        field,
+        existingValue,
+        importedValue,
+      );
+    }
+  }
+}
+
+interface VisibleLinkTypeRow {
+  id: string;
+  name_forward: string;
+  name_reverse: string;
+  parent_id: string | null;
+  color: string | null;
+  style: string | null;
+  width: number | null;
+  style_set: number;
+  width_set: number;
+  description: string | null;
+}
+
+function readVisibleLinkTypeRow(ndb: NetworkDb, id: string): VisibleLinkTypeRow | undefined {
+  return ndb
+    .prepare(
+      `SELECT id, name_forward, name_reverse, parent_id, color, style, width,
+              style_set, width_set, description
+         FROM link_types_v WHERE id = ? LIMIT 1`,
+    )
+    .get(id) as VisibleLinkTypeRow | undefined;
+}
+
+/** Q7: расхождения типа связи, сопоставленного только по имени. */
+function pushLinkTypeNameMismatchWarnings(
+  ndb: NetworkDb,
+  row: LinkType,
+  actualId: string,
+  resolvedParentId: string | null,
+  warnings: ImportWarning[],
+): void {
+  const local = readVisibleLinkTypeRow(ndb, actualId);
+  if (local === undefined) return;
+  const localStyle = local.style_set === 1 ? local.style : null;
+  const localWidth = local.width_set === 1 ? local.width : null;
+  const pairs: Array<[string, unknown, unknown]> = [
+    ['name_forward', local.name_forward, row.name_forward],
+    ['name_reverse', local.name_reverse, row.name_reverse],
+    ['parent_id', local.parent_id, resolvedParentId],
+    ['color', local.color, row.color],
+    ['style', localStyle, row.style],
+    ['width', localWidth, row.width],
+    ['description', local.description, row.description],
+  ];
+  for (const [field, existingValue, importedValue] of pairs) {
+    if (canonicalJson(existingValue) !== canonicalJson(importedValue)) {
+      pushNameMismatchWarning(
+        warnings,
+        'type_name_mismatch',
+        'link_type',
+        actualId,
+        field,
+        existingValue,
+        importedValue,
+      );
+    }
+  }
+}
+
+interface VisiblePropertyRow {
+  id: string;
+  name: string;
+  value_type: string;
+  config: string | null;
+  description: string | null;
+}
+
+function readVisiblePropertyRow(ndb: NetworkDb, id: string): VisiblePropertyRow | undefined {
+  return ndb
+    .prepare('SELECT id, name, value_type, config, description FROM properties_v WHERE id = ? LIMIT 1')
+    .get(id) as VisiblePropertyRow | undefined;
+}
+
+/** Q7: расхождения свойства реестра (локальные атрибуты приёмника не меняются). */
+function pushPropertyNameMismatchWarnings(
+  ndb: NetworkDb,
+  prop: EtnxManifestProperty,
+  actualId: string,
+  warnings: ImportWarning[],
+): void {
+  const local = readVisiblePropertyRow(ndb, actualId);
+  if (local === undefined) return;
+  const localConfig = parseStoredJson(local.config);
+  const importedConfig = prop.config ?? null;
+  const pairs: Array<[string, unknown, unknown]> = [
+    ['name', local.name, prop.name],
+    ['value_type', local.value_type, prop.value_type],
+    ['config', localConfig, importedConfig],
+    ['description', local.description, prop.description],
+  ];
+  for (const [field, existingValue, importedValue] of pairs) {
+    const differs =
+      field === 'config'
+        ? canonicalJson(existingValue) !== canonicalJson(importedValue)
+        : existingValue !== importedValue;
+    if (differs) {
+      pushNameMismatchWarning(
+        warnings,
+        'property_name_mismatch',
+        'property',
+        actualId,
+        field,
+        existingValue,
+        importedValue,
+      );
+    }
+  }
+}
+
+interface VisibleBindingRow {
+  id: string;
+  owner_type: string;
+  owner_id: string;
+  property_id: string;
+  side: string | null;
+  required: number;
+  position: number;
+}
+
+function readVisibleBindingRow(ndb: NetworkDb, id: string): VisibleBindingRow | undefined {
+  return ndb
+    .prepare(
+      `SELECT id, owner_type, owner_id, property_id, side, required, position
+         FROM type_properties_v WHERE id = ? LIMIT 1`,
+    )
+    .get(id) as VisibleBindingRow | undefined;
+}
+
+/** Q7: расхождения существующей привязки, совпавшей по естественному ключу. */
+function pushBindingNameMismatchWarnings(
+  ndb: NetworkDb,
+  row: PropertyDefinition,
+  actualId: string,
+  warnings: ImportWarning[],
+): void {
+  const local = readVisibleBindingRow(ndb, actualId);
+  if (local === undefined) return;
+  const pairs: Array<[string, unknown, unknown]> = [
+    ['side', local.side ?? null, row.side ?? null],
+    ['required', local.required === 1, row.required === true],
+    ['position', local.position, row.position],
+  ];
+  for (const [field, existingValue, importedValue] of pairs) {
+    if (canonicalJson(existingValue) !== canonicalJson(importedValue)) {
+      pushNameMismatchWarning(
+        warnings,
+        'binding_name_mismatch',
+        'type_property',
+        actualId,
+        field,
+        existingValue,
+        importedValue,
+      );
+    }
+  }
+}
 
 /**
  * `INSERT OR IGNORE INTO thought_types ...` — reuses by primary key (and, by
@@ -441,43 +830,176 @@ function insertThoughtType(
   ndb: NetworkDb,
   row: ThoughtType,
   actorUserId: string,
-): { created: boolean } {
-  const result = ndb
+  now: string,
+  warnings: ImportWarning[],
+): { created: boolean; restored: boolean; id: string } {
+  // Q7: сначала по ID — совпавший тип обновляется полями архива (имя тоже
+  // может измениться, если не занято другим типом).
+  const visibleById = ndb
+    .prepare('SELECT id FROM thought_types_v WHERE id = ? LIMIT 1')
+    .get(row.id) as { id: string } | undefined;
+  if (visibleById !== undefined) {
+    materializeShadow(ndb, 'thought_types', visibleById.id);
+    const updatedAt = typeof row.updated_at === 'string' ? row.updated_at : now;
+    try {
+      ndb
+        .prepare(
+          `UPDATE thought_types SET name = ?, name_key = type_name_key(?), parent_id = ?,
+             icon = ?, icon_kind = ?, icon_color = ?, fg_color = ?, bg_color = ?, font_bold = ?, font_italic = ?,
+             font_underline = ?, font_strike = ?, description = ?, comment_template_md = ?,
+             version = ?, updated_at = ?, updated_by = ?, updated_at_ms = ?
+           WHERE id = ? AND layer_id = ?`,
+        )
+        .run(
+          row.name,
+          row.name,
+          row.parent_id,
+          row.icon,
+          row.icon_kind,
+          row.icon_color ?? null,
+          row.fg_color,
+          row.bg_color,
+          row.font_bold === null ? null : row.font_bold ? 1 : 0,
+          row.font_italic === null ? null : row.font_italic ? 1 : 0,
+          row.font_underline === null ? null : row.font_underline ? 1 : 0,
+          row.font_strike === null ? null : row.font_strike ? 1 : 0,
+          row.description,
+          row.comment_template_md ?? null,
+          row.version,
+          updatedAt,
+          actorUserId,
+          manifestMomentMs(row.updated_at_ms, updatedAt),
+          visibleById.id,
+          ndb.layerId,
+        );
+    } catch (err) {
+      rethrowImportConflict(
+        err,
+        'thought_type',
+        visibleById.id,
+        `The import conflicts with an existing thought type (${visibleById.id}).`,
+        { field: 'name' },
+      );
+    }
+    return { created: false, restored: false, id: visibleById.id };
+  }
+  const visibleByName = ndb
+    .prepare('SELECT id FROM thought_types_v WHERE name_key = type_name_key(?) LIMIT 1')
+    .get(row.name) as { id: string } | undefined;
+  if (visibleByName !== undefined) return { created: false, restored: false, id: visibleByName.id };
+
+  // Надгробие собственной строки слоя по id или name_key — оживает данными
+  // архива (без дубля и без сырой ошибки уникальности).
+  const ownById = ndb
     .prepare(
-      `INSERT OR IGNORE INTO thought_types (
-         id, name, name_key, parent_id, icon, icon_kind, icon_color, fg_color, bg_color, font_bold, font_italic,
-         font_underline, font_strike, description, comment_template_md, version,
-         created_at, updated_at, created_by, updated_by, created_at_ms, updated_at_ms
-       ) VALUES (?, ?, type_name_key(?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `SELECT id FROM thought_types -- layers:physical-read — надгробие собственной строки слоя
+        WHERE layer_id = ? AND deleted = 1 AND id = ? LIMIT 1`,
     )
-    .run(
+    .get(ndb.layerId, row.id) as { id: string } | undefined;
+  const ownByName =
+    ownById ??
+    (ndb
+      .prepare(
+        `SELECT id FROM thought_types -- layers:physical-read — надгробие слоя с тем же name_key
+          WHERE layer_id = ? AND deleted = 1 AND name_key = type_name_key(?) LIMIT 1`,
+      )
+      .get(ndb.layerId, row.name) as { id: string } | undefined);
+  if (ownByName !== undefined) {
+    const nowMs = Date.parse(now);
+    try {
+      ndb
+        .prepare(
+          `UPDATE thought_types SET deleted = 0, name = ?, name_key = type_name_key(?), parent_id = ?,
+             icon = ?, icon_kind = ?, icon_color = ?, fg_color = ?, bg_color = ?, font_bold = ?, font_italic = ?,
+             font_underline = ?, font_strike = ?, description = ?, comment_template_md = ?,
+             version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
+           WHERE id = ? AND layer_id = ?`,
+        )
+        .run(
+          row.name,
+          row.name,
+          row.parent_id,
+          row.icon,
+          row.icon_kind,
+          row.icon_color ?? null,
+          row.fg_color,
+          row.bg_color,
+          row.font_bold === null ? null : row.font_bold ? 1 : 0,
+          row.font_italic === null ? null : row.font_italic ? 1 : 0,
+          row.font_underline === null ? null : row.font_underline ? 1 : 0,
+          row.font_strike === null ? null : row.font_strike ? 1 : 0,
+          row.description,
+          row.comment_template_md ?? null,
+          now,
+          actorUserId,
+          nowMs,
+          ownByName.id,
+          ndb.layerId,
+        );
+    } catch (err) {
+      rethrowImportConflict(
+        err,
+        'thought_type',
+        ownByName.id,
+        `The import conflicts with an existing thought type (${ownByName.id}).`,
+        { field: 'name' },
+      );
+    }
+    warnings.push({
+      code: 'id_tombstone_restored',
+      entity_type: 'thought_type',
+      entity_id: ownByName.id,
+    });
+    return { created: false, restored: true, id: ownByName.id };
+  }
+
+  try {
+    const result = ndb
+      .prepare(
+        `INSERT INTO thought_types (
+           id, layer_id, deleted, base_version,
+           name, name_key, parent_id, icon, icon_kind, icon_color, fg_color, bg_color, font_bold, font_italic,
+           font_underline, font_strike, description, comment_template_md, version,
+           created_at, updated_at, created_by, updated_by, created_at_ms, updated_at_ms
+         ) VALUES (?, ?, 0, 0, ?, type_name_key(?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        ndb.layerId,
+        row.name,
+        row.name,
+        row.parent_id,
+        row.icon,
+        row.icon_kind,
+        row.icon_color ?? null,
+        row.fg_color,
+        row.bg_color,
+        row.font_bold === null ? null : row.font_bold ? 1 : 0,
+        row.font_italic === null ? null : row.font_italic ? 1 : 0,
+        row.font_underline === null ? null : row.font_underline ? 1 : 0,
+        row.font_strike === null ? null : row.font_strike ? 1 : 0,
+        row.description,
+        row.comment_template_md ?? null,
+        row.version,
+        row.created_at,
+        row.updated_at,
+        // Авторство — актор импорта (ошибка f6210ab6, требование 55010a4c):
+        // исходный автор остаётся только в манифесте. Время и метки — из
+        // манифеста (ошибка 28be05e9).
+        actorUserId,
+        actorUserId,
+        manifestMomentMs(row.created_at_ms, row.created_at),
+        manifestMomentMs(row.updated_at_ms, row.updated_at),
+      );
+    return { created: result.changes > 0, restored: false, id: row.id };
+  } catch (err) {
+    rethrowImportConflict(
+      err,
+      'thought_type',
       row.id,
-      row.name,
-      row.name,
-      row.parent_id,
-      row.icon,
-      row.icon_kind,
-      row.icon_color ?? null,
-      row.fg_color,
-      row.bg_color,
-      row.font_bold === null ? null : row.font_bold ? 1 : 0,
-      row.font_italic === null ? null : row.font_italic ? 1 : 0,
-      row.font_underline === null ? null : row.font_underline ? 1 : 0,
-      row.font_strike === null ? null : row.font_strike ? 1 : 0,
-      row.description,
-      row.comment_template_md ?? null,
-      row.version,
-      row.created_at,
-      row.updated_at,
-      // Авторство — актор импорта (ошибка f6210ab6, требование 55010a4c):
-      // исходный автор остаётся только в манифесте. Время и метки — из
-      // манифеста (ошибка 28be05e9).
-      actorUserId,
-      actorUserId,
-      manifestMomentMs(row.created_at_ms, row.created_at),
-      manifestMomentMs(row.updated_at_ms, row.updated_at),
+      `The import conflicts with an existing thought type (${row.id}).`,
     );
-  return { created: result.changes > 0 };
+  }
 }
 
 /**
@@ -489,67 +1011,169 @@ function insertLinkType(
   ndb: NetworkDb,
   row: LinkType,
   actorUserId: string,
-): { created: boolean } {
-  const result = ndb
-    .prepare(
-      `INSERT OR IGNORE INTO link_types (
-         id, name_forward, name_forward_key, name_reverse, name_reverse_key,
-         parent_id, color, style, width, style_set, width_set, description,
-         version, created_at, updated_at, created_by, updated_by,
-         created_at_ms, updated_at_ms
-       ) VALUES (?, ?, type_name_key(?), ?, type_name_key(?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      row.id,
-      row.name_forward,
-      row.name_forward,
-      row.name_reverse,
-      row.name_reverse,
-      row.parent_id,
-      row.color,
-      row.style ?? 'solid',
-      row.width ?? 1,
-      row.style === null ? 0 : 1,
-      row.width === null ? 0 : 1,
-      row.description,
-      row.version,
-      row.created_at,
-      row.updated_at,
-      // Авторство — актор импорта (ошибка f6210ab6): в манифесте оно только история.
-      actorUserId,
-      actorUserId,
-      manifestMomentMs(row.created_at_ms, row.created_at),
-      manifestMomentMs(row.updated_at_ms, row.updated_at),
-    );
-  return { created: result.changes > 0 };
-}
-
-/** id существующего типа мысли в целевой сети: по id, иначе по `name_key`
- *  (слияние по имени — тот же приём, что у `insertProperty`). */
-function resolveThoughtTypeId(ndb: NetworkDb, row: ThoughtType): string {
-  const byId = ndb.prepare('SELECT id FROM thought_types_v WHERE id = ?').get(row.id) as
-    | { id: string }
-    | undefined;
-  if (byId !== undefined) return byId.id;
-  const byName = ndb
-    .prepare('SELECT id FROM thought_types_v WHERE name_key = type_name_key(?)')
-    .get(row.name) as { id: string } | undefined;
-  return byName?.id ?? row.id;
-}
-
-/** id существующего типа связи: по id, иначе по паре ключей имён. */
-function resolveLinkTypeId(ndb: NetworkDb, row: LinkType): string {
-  const byId = ndb.prepare('SELECT id FROM link_types_v WHERE id = ?').get(row.id) as
-    | { id: string }
-    | undefined;
-  if (byId !== undefined) return byId.id;
-  const byName = ndb
+  now: string,
+  warnings: ImportWarning[],
+): { created: boolean; restored: boolean; id: string } {
+  const visibleById = ndb
+    .prepare('SELECT id FROM link_types_v WHERE id = ? LIMIT 1')
+    .get(row.id) as { id: string } | undefined;
+  if (visibleById !== undefined) {
+    materializeShadow(ndb, 'link_types', visibleById.id);
+    const updatedAt = typeof row.updated_at === 'string' ? row.updated_at : now;
+    try {
+      ndb
+        .prepare(
+          `UPDATE link_types SET name_forward = ?, name_forward_key = type_name_key(?),
+             name_reverse = ?, name_reverse_key = type_name_key(?), parent_id = ?,
+             color = ?, style = ?, width = ?, style_set = ?, width_set = ?, description = ?,
+             version = ?, updated_at = ?, updated_by = ?, updated_at_ms = ?
+           WHERE id = ? AND layer_id = ?`,
+        )
+        .run(
+          row.name_forward,
+          row.name_forward,
+          row.name_reverse,
+          row.name_reverse,
+          row.parent_id,
+          row.color,
+          row.style ?? 'solid',
+          row.width ?? 1,
+          row.style === null ? 0 : 1,
+          row.width === null ? 0 : 1,
+          row.description,
+          row.version,
+          updatedAt,
+          actorUserId,
+          manifestMomentMs(row.updated_at_ms, updatedAt),
+          visibleById.id,
+          ndb.layerId,
+        );
+    } catch (err) {
+      rethrowImportConflict(
+        err,
+        'link_type',
+        visibleById.id,
+        `The import conflicts with an existing link type (${visibleById.id}).`,
+        { field: 'name_forward' },
+      );
+    }
+    return { created: false, restored: false, id: visibleById.id };
+  }
+  const visibleByName = ndb
     .prepare(
       `SELECT id FROM link_types_v
-        WHERE name_forward_key = type_name_key(?) AND name_reverse_key = type_name_key(?)`,
+        WHERE name_forward_key = type_name_key(?) AND name_reverse_key = type_name_key(?) LIMIT 1`,
     )
     .get(row.name_forward, row.name_reverse) as { id: string } | undefined;
-  return byName?.id ?? row.id;
+  if (visibleByName !== undefined) {
+    return { created: false, restored: false, id: visibleByName.id };
+  }
+
+  const ownById = ndb
+    .prepare(
+      `SELECT id FROM link_types -- layers:physical-read — надгробие собственной строки слоя
+        WHERE layer_id = ? AND deleted = 1 AND id = ? LIMIT 1`,
+    )
+    .get(ndb.layerId, row.id) as { id: string } | undefined;
+  const ownByName =
+    ownById ??
+    (ndb
+      .prepare(
+        `SELECT id FROM link_types -- layers:physical-read — надгробие слоя с той же парой имён
+          WHERE layer_id = ? AND deleted = 1
+            AND name_forward_key = type_name_key(?) AND name_reverse_key = type_name_key(?)
+          LIMIT 1`,
+      )
+      .get(ndb.layerId, row.name_forward, row.name_reverse) as { id: string } | undefined);
+  if (ownByName !== undefined) {
+    const nowMs = Date.parse(now);
+    try {
+      ndb
+        .prepare(
+          `UPDATE link_types SET deleted = 0, name_forward = ?, name_forward_key = type_name_key(?),
+             name_reverse = ?, name_reverse_key = type_name_key(?), parent_id = ?,
+             color = ?, style = ?, width = ?, style_set = ?, width_set = ?, description = ?,
+             version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
+           WHERE id = ? AND layer_id = ?`,
+        )
+        .run(
+          row.name_forward,
+          row.name_forward,
+          row.name_reverse,
+          row.name_reverse,
+          row.parent_id,
+          row.color,
+          row.style ?? 'solid',
+          row.width ?? 1,
+          row.style === null ? 0 : 1,
+          row.width === null ? 0 : 1,
+          row.description,
+          now,
+          actorUserId,
+          nowMs,
+          ownByName.id,
+          ndb.layerId,
+        );
+    } catch (err) {
+      rethrowImportConflict(
+        err,
+        'link_type',
+        ownByName.id,
+        `The import conflicts with an existing link type (${ownByName.id}).`,
+        { field: 'name_forward' },
+      );
+    }
+    warnings.push({
+      code: 'id_tombstone_restored',
+      entity_type: 'link_type',
+      entity_id: ownByName.id,
+    });
+    return { created: false, restored: true, id: ownByName.id };
+  }
+
+  try {
+    const result = ndb
+      .prepare(
+        `INSERT INTO link_types (
+           id, layer_id, deleted, base_version,
+           name_forward, name_forward_key, name_reverse, name_reverse_key,
+           parent_id, color, style, width, style_set, width_set, description,
+           version, created_at, updated_at, created_by, updated_by,
+           created_at_ms, updated_at_ms
+         ) VALUES (?, ?, 0, 0, ?, type_name_key(?), ?, type_name_key(?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        ndb.layerId,
+        row.name_forward,
+        row.name_forward,
+        row.name_reverse,
+        row.name_reverse,
+        row.parent_id,
+        row.color,
+        row.style ?? 'solid',
+        row.width ?? 1,
+        row.style === null ? 0 : 1,
+        row.width === null ? 0 : 1,
+        row.description,
+        row.version,
+        row.created_at,
+        row.updated_at,
+        // Авторство — актор импорта (ошибка f6210ab6): в манифесте оно только история.
+        actorUserId,
+        actorUserId,
+        manifestMomentMs(row.created_at_ms, row.created_at),
+        manifestMomentMs(row.updated_at_ms, row.updated_at),
+      );
+    return { created: result.changes > 0, restored: false, id: row.id };
+  } catch (err) {
+    rethrowImportConflict(
+      err,
+      'link_type',
+      row.id,
+      `The import conflicts with an existing link type (${row.id}).`,
+    );
+  }
 }
 
 /** id корневого типа мысли/связи целевой сети (единственный с `is_root = 1`). */
@@ -579,10 +1203,9 @@ function setThoughtTypeParent(ndb: NetworkDb, typeId: string, parentId: string |
   ndb
     .prepare(
       `UPDATE thought_types SET parent_id = ?
-        WHERE id = ? AND deleted = 0
-          AND layer_id = '00000000-0000-4000-8000-0000000000ba5e' /* импорт пишет в основу */`,
+        WHERE id = ? AND deleted = 0 AND layer_id = ?`,
     )
-    .run(resolved, typeId);
+    .run(resolved, typeId, ndb.layerId);
 }
 
 function setLinkTypeParent(ndb: NetworkDb, typeId: string, parentId: string | null): void {
@@ -597,10 +1220,9 @@ function setLinkTypeParent(ndb: NetworkDb, typeId: string, parentId: string | nu
   ndb
     .prepare(
       `UPDATE link_types SET parent_id = ?
-        WHERE id = ? AND deleted = 0
-          AND layer_id = '00000000-0000-4000-8000-0000000000ba5e' /* импорт пишет в основу */`,
+        WHERE id = ? AND deleted = 0 AND layer_id = ?`,
     )
-    .run(resolved, typeId);
+    .run(resolved, typeId, ndb.layerId);
 }
 
 /**
@@ -615,38 +1237,83 @@ function upsertUpdLinkType(
   now: string,
 ): string {
   const name = `upd: ${propName}`;
-  const nameKey = name.trim().toLowerCase();
-  const existing = ndb
+  const description = `создано импортом из thought_ref-свойства «${propName}» — переименуйте в осмысленное`;
+  const rootLinkType = rootTypeId(ndb, 'link_types_v') ?? '00000000-0000-4000-8000-000000000002';
+  const visible = ndb
     .prepare(
-      `SELECT id FROM link_types WHERE layer_id = '00000000-0000-4000-8000-0000000000ba5e' /* layers:physical-read — ищем существующий «upd:»-вид связи строго в слое основы */
-         AND name_forward_key = ? AND name_reverse_key = ? AND deleted = 0 LIMIT 1`,
+      `SELECT id FROM link_types_v
+        WHERE name_forward_key = type_name_key(?) AND name_reverse_key = type_name_key(?) LIMIT 1`,
     )
-    .get(nameKey, nameKey) as { id: string } | undefined;
-  if (existing !== undefined) return existing.id;
+    .get(name, name) as { id: string } | undefined;
+  if (visible !== undefined) return visible.id;
+  const own = ndb
+    .prepare(
+      `SELECT id FROM link_types -- layers:physical-read — надгробие «upd:»-вида связи в слое сессии
+        WHERE layer_id = ? AND deleted = 1
+          AND name_forward_key = type_name_key(?) AND name_reverse_key = type_name_key(?)
+        LIMIT 1`,
+    )
+    .get(ndb.layerId, name, name) as { id: string } | undefined;
+  if (own !== undefined) {
+    const nowMs = Date.parse(now);
+    try {
+      ndb
+        .prepare(
+          `UPDATE link_types SET deleted = 0, name_forward = ?, name_forward_key = type_name_key(?),
+             name_reverse = ?, name_reverse_key = type_name_key(?), parent_id = ?,
+             color = NULL, style = 'solid', width = 1, style_set = 1, width_set = 1,
+             description = ?, version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
+           WHERE id = ? AND layer_id = ?`,
+        )
+        .run(name, name, name, name, rootLinkType, description, now, actorUserId, nowMs, own.id, ndb.layerId);
+    } catch (err) {
+      rethrowImportConflict(
+        err,
+        'link_type',
+        own.id,
+        `The import conflicts with an existing link type (${own.id}).`,
+        { field: 'name_forward' },
+      );
+    }
+    return own.id;
+  }
   const id = randomUUID();
-  ndb
-    .prepare(
-      `INSERT INTO link_types (
-         id, layer_id, deleted, base_version, name_forward, name_forward_key,
-         name_reverse, name_reverse_key, parent_id, is_root, color, style, width,
-         style_set, width_set, description, version, created_at, updated_at, created_by,
-         updated_by, created_at_ms, updated_at_ms
-       ) VALUES (?, '00000000-0000-4000-8000-0000000000ba5e', 0, 0, ?, ?, ?, ?,
-         '00000000-0000-4000-8000-000000000002', 0, NULL, 'solid', 1, 1, 1,
-         ?, 1, ?, ?, ?, ?, 0, 0)`,
-    )
-    .run(
+  const nowMs = Date.parse(now);
+  try {
+    ndb
+      .prepare(
+        `INSERT INTO link_types (
+           id, layer_id, deleted, base_version, name_forward, name_forward_key,
+           name_reverse, name_reverse_key, parent_id, is_root, color, style, width,
+           style_set, width_set, description, version, created_at, updated_at, created_by,
+           updated_by, created_at_ms, updated_at_ms
+         ) VALUES (?, ?, 0, 0, ?, type_name_key(?), ?, type_name_key(?), ?, 0, NULL, 'solid', 1, 1, 1,
+           ?, 1, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        ndb.layerId,
+        name,
+        name,
+        name,
+        name,
+        rootLinkType,
+        description,
+        now,
+        now,
+        actorUserId,
+        actorUserId,
+        nowMs,
+        nowMs,
+      );
+  } catch (err) {
+    rethrowImportConflict(
+      err,
+      'link_type',
       id,
-      name,
-      nameKey,
-      name,
-      nameKey,
-      `создано импортом из thought_ref-свойства «${propName}» — переименуйте в осмысленное`,
-      now,
-      now,
-      actorUserId,
-      actorUserId,
+      `The import conflicts with an existing link type (${id}).`,
     );
+  }
   return id;
 }
 
@@ -654,7 +1321,7 @@ function upsertUpdLinkType(
  *  строка не свойство-связь (или конфиг бит). */
 function readLinkPropertyTypeId(ndb: NetworkDb, propertyId: string): string | null {
   const row = ndb
-    .prepare("SELECT config FROM properties WHERE id = ? AND deleted = 0 LIMIT 1")
+    .prepare('SELECT config FROM properties_v WHERE id = ? LIMIT 1')
     .get(propertyId) as { config: string | null } | undefined;
   if (row?.config === undefined || row.config === null) return null;
   try {
@@ -724,7 +1391,8 @@ function insertProperty(
   legacyRefProps: Set<string>,
   actorUserId: string,
   now: string,
-): string {
+  warnings: ImportWarning[],
+): { propertyId: string; created: boolean } {
   const effective =
     prop.value_type === 'thought_ref'
       ? convertLegacyThoughtRefProperty(ndb, prop, actorUserId, now)
@@ -739,37 +1407,154 @@ function insertProperty(
   const rawProp = prop as Partial<Pick<EtnxManifestProperty, 'created_at' | 'updated_at'>>;
   const createdAt = rawProp.created_at ?? now;
   const updatedAt = rawProp.updated_at ?? createdAt;
-  // First insert with the manifest id; on `name_key` collision, an existing
-  // row wins and the INSERT is a no-op.
-  ndb
-    .prepare(
-      `INSERT OR IGNORE INTO properties (
-         id, name, name_key, value_type, config, description,
-         created_at, updated_at, created_by, updated_by, created_at_ms, updated_at_ms
-       ) VALUES (?, ?, type_name_key(?), ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      prop.id,
-      prop.name,
-      prop.name,
-      prop.value_type,
-      configJson,
-      prop.description,
-      createdAt,
-      updatedAt,
-      actorUserId,
-      actorUserId,
-      manifestMomentMs(prop.created_at_ms, createdAt),
-      manifestMomentMs(prop.updated_at_ms, updatedAt),
-    );
-  // Resolve the surviving registry id by name — the lookup is what makes the
-  // import resilient to id collisions and to pre-merge duplicates.
-  const row = ndb
-    .prepare('SELECT id FROM properties_v WHERE name_key = type_name_key(?)')
+
+  // Q7: сначала по ID — совпавшее свойство обновляется полями архива (кроме
+  // `value_type`: тип значения сменой не обновляется; расхождение — warning).
+  const visibleById = ndb
+    .prepare('SELECT id FROM properties_v WHERE id = ? LIMIT 1')
+    .get(prop.id) as { id: string } | undefined;
+  if (visibleById !== undefined) {
+    const local = readVisiblePropertyRow(ndb, visibleById.id);
+    if (local !== undefined && local.value_type !== prop.value_type) {
+      pushNameMismatchWarning(
+        warnings,
+        'property_name_mismatch',
+        'property',
+        visibleById.id,
+        'value_type',
+        local.value_type,
+        prop.value_type,
+      );
+    }
+    materializeShadow(ndb, 'properties', visibleById.id);
+    try {
+      ndb
+        .prepare(
+          `UPDATE properties SET name = ?, name_key = type_name_key(?), config = ?, description = ?,
+             updated_at = ?, updated_by = ?, updated_at_ms = ?
+           WHERE id = ? AND layer_id = ?`,
+        )
+        .run(
+          prop.name,
+          prop.name,
+          configJson,
+          prop.description,
+          updatedAt,
+          actorUserId,
+          manifestMomentMs(prop.updated_at_ms, updatedAt),
+          visibleById.id,
+          ndb.layerId,
+        );
+    } catch (err) {
+      rethrowImportConflict(
+        err,
+        'property',
+        visibleById.id,
+        `The import conflicts with an existing property (${visibleById.id}).`,
+        { field: 'name' },
+      );
+    }
+    remap.set(prop.id, visibleById.id);
+    return { propertyId: visibleById.id, created: false };
+  }
+  const visibleByName = ndb
+    .prepare('SELECT id FROM properties_v WHERE name_key = type_name_key(?) LIMIT 1')
     .get(prop.name) as { id: string } | undefined;
-  const propertyId = row?.id ?? prop.id;
-  remap.set(prop.id, propertyId);
-  return propertyId;
+  if (visibleByName !== undefined) {
+    pushPropertyNameMismatchWarnings(ndb, prop, visibleByName.id, warnings);
+    remap.set(prop.id, visibleByName.id);
+    return { propertyId: visibleByName.id, created: false };
+  }
+
+  // Надгробие собственной строки слоя (по id или name_key) — оживает данными
+  // архива без дубля и без сырой ошибки уникальности.
+  const ownById = ndb
+    .prepare(
+      `SELECT id FROM properties -- layers:physical-read — надгробие собственной строки слоя
+        WHERE layer_id = ? AND deleted = 1 AND id = ? LIMIT 1`,
+    )
+    .get(ndb.layerId, prop.id) as { id: string } | undefined;
+  const own =
+    ownById ??
+    (ndb
+      .prepare(
+        `SELECT id FROM properties -- layers:physical-read — надгробие слоя с тем же name_key
+          WHERE layer_id = ? AND deleted = 1 AND name_key = type_name_key(?) LIMIT 1`,
+      )
+      .get(ndb.layerId, prop.name) as { id: string } | undefined);
+  if (own !== undefined) {
+    const nowMs = Date.parse(now);
+    try {
+      ndb
+        .prepare(
+          `UPDATE properties SET deleted = 0, name = ?, name_key = type_name_key(?), value_type = ?,
+             config = ?, description = ?, updated_at = ?, updated_by = ?, updated_at_ms = ?
+           WHERE id = ? AND layer_id = ?`,
+        )
+        .run(
+          prop.name,
+          prop.name,
+          prop.value_type,
+          configJson,
+          prop.description,
+          now,
+          actorUserId,
+          nowMs,
+          own.id,
+          ndb.layerId,
+        );
+    } catch (err) {
+      rethrowImportConflict(
+        err,
+        'property',
+        own.id,
+        `The import conflicts with an existing property (${own.id}).`,
+        { field: 'name' },
+      );
+    }
+    warnings.push({
+      code: 'id_tombstone_restored',
+      entity_type: 'property',
+      entity_id: own.id,
+    });
+    remap.set(prop.id, own.id);
+    return { propertyId: own.id, created: false };
+  }
+
+  try {
+    const result = ndb
+      .prepare(
+        `INSERT INTO properties (
+           id, layer_id, deleted, base_version,
+           name, name_key, value_type, config, description,
+           created_at, updated_at, created_by, updated_by, created_at_ms, updated_at_ms
+         ) VALUES (?, ?, 0, 0, ?, type_name_key(?), ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        prop.id,
+        ndb.layerId,
+        prop.name,
+        prop.name,
+        prop.value_type,
+        configJson,
+        prop.description,
+        createdAt,
+        updatedAt,
+        actorUserId,
+        actorUserId,
+        manifestMomentMs(prop.created_at_ms, createdAt),
+        manifestMomentMs(prop.updated_at_ms, updatedAt),
+      );
+    remap.set(prop.id, prop.id);
+    return { propertyId: prop.id, created: result.changes > 0 };
+  } catch (err) {
+    rethrowImportConflict(
+      err,
+      'property',
+      prop.id,
+      `The import conflicts with an existing property (${prop.id}).`,
+    );
+  }
 }
 
 /**
@@ -781,108 +1566,194 @@ function insertPropertyDefinition(
   ndb: NetworkDb,
   row: PropertyDefinition,
   propertyId: string,
-): void {
-  ndb
+  warnings: ImportWarning[],
+): { created: boolean } {
+  const side = row.side ?? null;
+  // Q7: сначала по ID — совпавшая привязка обновляется полями архива.
+  const visibleById = ndb
+    .prepare('SELECT id FROM type_properties_v WHERE id = ? LIMIT 1')
+    .get(row.id) as { id: string } | undefined;
+  if (visibleById !== undefined) {
+    materializeShadow(ndb, 'type_properties', visibleById.id);
+    try {
+      ndb
+        .prepare(
+          `UPDATE type_properties SET owner_type = ?, owner_id = ?, property_id = ?,
+             side = ?, required = ?, position = ?
+           WHERE id = ? AND layer_id = ?`,
+        )
+        .run(
+          row.owner_type,
+          row.owner_id,
+          propertyId,
+          side,
+          row.required ? 1 : 0,
+          row.position,
+          visibleById.id,
+          ndb.layerId,
+        );
+    } catch (err) {
+      rethrowImportConflict(
+        err,
+        'type_property',
+        visibleById.id,
+        `The import conflicts with an existing type property binding (${visibleById.id}).`,
+        { field: 'property_id' },
+      );
+    }
+    return { created: false };
+  }
+  // Естественный ключ привязки — (owner_type, owner_id, property_id, side).
+  const visibleByKey = ndb
     .prepare(
-      `INSERT OR IGNORE INTO type_properties (
-         id, owner_type, owner_id, property_id, side, required, position
-       ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `SELECT id FROM type_properties_v
+        WHERE owner_type = ? AND owner_id = ? AND property_id = ? AND side IS ? LIMIT 1`,
     )
-    .run(
+    .get(row.owner_type, row.owner_id, propertyId, side) as { id: string } | undefined;
+  if (visibleByKey !== undefined) {
+    pushBindingNameMismatchWarnings(ndb, row, visibleByKey.id, warnings);
+    return { created: false };
+  }
+  // Схема хранит привязку свойства к типу единственной строкой (без стороны):
+  // та же пара с другой стороной уже существует — считается существующей,
+  // расхождение стороны адресуется предупреждением, дубль не создаётся.
+  const visibleSameProperty = ndb
+    .prepare(
+      `SELECT id FROM type_properties_v
+        WHERE owner_type = ? AND owner_id = ? AND property_id = ? LIMIT 1`,
+    )
+    .get(row.owner_type, row.owner_id, propertyId) as { id: string } | undefined;
+  if (visibleSameProperty !== undefined) {
+    pushBindingNameMismatchWarnings(ndb, row, visibleSameProperty.id, warnings);
+    return { created: false };
+  }
+
+  const ownById = ndb
+    .prepare(
+      `SELECT id FROM type_properties -- layers:physical-read — надгробие собственной строки слоя
+        WHERE layer_id = ? AND deleted = 1 AND id = ? LIMIT 1`,
+    )
+    .get(ndb.layerId, row.id) as { id: string } | undefined;
+  const own =
+    ownById ??
+    (ndb
+      .prepare(
+        `SELECT id FROM type_properties -- layers:physical-read — надгробие слоя с тем же ключом привязки
+          WHERE layer_id = ? AND deleted = 1
+            AND owner_type = ? AND owner_id = ? AND property_id = ? AND side IS ? LIMIT 1`,
+      )
+      .get(ndb.layerId, row.owner_type, row.owner_id, propertyId, side) as
+      | { id: string }
+      | undefined);
+  if (own !== undefined) {
+    try {
+      ndb
+        .prepare(
+          `UPDATE type_properties SET deleted = 0, owner_type = ?, owner_id = ?, property_id = ?,
+             side = ?, required = ?, position = ?
+           WHERE id = ? AND layer_id = ?`,
+        )
+        .run(
+          row.owner_type,
+          row.owner_id,
+          propertyId,
+          side,
+          row.required ? 1 : 0,
+          row.position,
+          own.id,
+          ndb.layerId,
+        );
+    } catch (err) {
+      rethrowImportConflict(
+        err,
+        'type_property',
+        own.id,
+        `The import conflicts with an existing type property binding (${own.id}).`,
+        { field: 'property_id' },
+      );
+    }
+    warnings.push({
+      code: 'id_tombstone_restored',
+      entity_type: 'type_property',
+      entity_id: own.id,
+    });
+    return { created: false };
+  }
+
+  try {
+    const result = ndb
+      .prepare(
+        `INSERT INTO type_properties (
+           id, layer_id, deleted, base_version, owner_type, owner_id, property_id, side, required, position
+         ) VALUES (?, ?, 0, 0, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        ndb.layerId,
+        row.owner_type,
+        row.owner_id,
+        propertyId,
+        row.side ?? null,
+        row.required ? 1 : 0,
+        row.position,
+      );
+    return { created: result.changes > 0 };
+  } catch (err) {
+    rethrowImportConflict(
+      err,
+      'type_property',
       row.id,
-      row.owner_type,
-      row.owner_id,
-      propertyId,
-      row.side ?? null,
-      row.required ? 1 : 0,
-      row.position,
+      `The import conflicts with an existing type property binding (${row.id}).`,
     );
+  }
 }
 
 /**
- * Insert (or update if `id` already exists) a thought row.
- * - For new thoughts: insert with the manifest id preserved, `is_root = 0`,
- *   `is_protected = 0`, and `created_by/updated_by = actor`.
- * - For existing thoughts (by id): update mutable fields from the manifest
- *   (title, type_id, active, visual flags), keep `is_root`/`is_protected` as
- *   they were in the target network.
- *
- * Пометка корзины (`marked_for_deletion`/`_at`/`_by`) переносится из манифеста
- * и при создании, и при обновлении — как у публикаций и полок (0.11.1, ошибка
- * b3e0a1ee): без неё помеченная мысль после раунд-трипа приезжала живой.
+ * INSERT новой строки мысли в слой соединения: явный `layer_id` кладёт строку
+ * в слой сессии (в сессии основы — в основу). Общий помощник обеих веток
+ * создания мысли (по id и по заголовку), чтобы слой-осознанность была в одном
+ * месте (задача d9db372a: импорт пишет в текущий выбор сессии).
  */
-function insertOrUpdateThought(
+function archiveThoughtCreated(t: EtnxManifest['thoughts'][number], now: string): { iso: string; ms: number } {
+  const nowMs = Date.parse(now);
+  const raw = typeof t.created_at === 'string' ? t.created_at : '';
+  const parsed = raw === '' ? Number.NaN : Date.parse(raw);
+  const iso = Number.isNaN(parsed) ? now : new Date(parsed).toISOString();
+  const ms =
+    typeof t.created_at_ms === 'number' && Number.isFinite(t.created_at_ms) && t.created_at_ms > 0
+      ? t.created_at_ms
+      : Number.isNaN(parsed)
+        ? nowMs
+        : parsed;
+  return { iso, ms };
+}
+
+function insertThoughtRow(
   ndb: NetworkDb,
+  id: string,
   t: EtnxManifest['thoughts'][number],
   resolvedTypeId: string | null,
   actorUserId: string,
   now: string,
-): { id: string; action: 'created' | 'updated' | 'reused' } {
+): void {
   const marked = markedColumns(t);
-  // `thoughts.created_at` при импорте — политика «время появления в целевой
-  // сети» (задание 28be05e9: не переносить). Парные `*_ms` (миграция 033)
-  // обязаны следовать собственным ISO-меткам: без записи они оставались 0,
-  // и вкладка «Метаданные» показывала 1970 год.
+  // Q6: у создаваемой мысли `created_at` (и парный `created_at_ms`) берётся из
+  // архива; `updated_at` — момент импорта. `*_ms` следуют своим ISO-меткам.
   const nowMs = Date.parse(now);
-  const existing = ndb.prepare('SELECT id FROM thoughts_v WHERE id = ?').get(t.id) as
-    | { id: string }
-    | undefined;
-  if (existing === undefined) {
-    ndb
-      .prepare(
-        `INSERT INTO thoughts (
-           id, title, title_norm, type_id, icon, icon_kind, icon_color, icon_attachment_id, active,
-           is_protected, is_root, fg_color, bg_color, font_bold, font_italic,
-           font_underline, font_strike, font_manual, version, created_at, created_by,
-           updated_at, updated_by, marked_for_deletion, marked_for_deletion_at,
-           marked_for_deletion_by, created_at_ms, updated_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        t.id,
-        t.title,
-        normalizeTitle(t.title),
-        resolvedTypeId,
-        t.icon,
-        t.icon_kind,
-        t.icon_color,
-        t.icon_attachment_id,
-        t.active ? 1 : 0,
-        0, // is_protected — always 0 on import
-        0, // is_root — always 0 on import
-        t.fg_color,
-        t.bg_color,
-        t.font_bold ? 1 : 0,
-        t.font_italic ? 1 : 0,
-        t.font_underline ? 1 : 0,
-        t.font_strike ? 1 : 0,
-        fontManualBits(t), // явные значения манифеста; null — наследование
-        1, // version
-        now,
-        actorUserId,
-        now,
-        actorUserId,
-        marked.flag,
-        marked.at,
-        marked.by,
-        nowMs,
-        nowMs,
-      );
-    return { id: t.id, action: 'created' };
-  }
-  // layers:physical-write — импорт применяет строки снапшота по id во всех слоях
+  const created = archiveThoughtCreated(t, now);
   ndb
     .prepare(
-      `UPDATE thoughts SET
-         title = ?, title_norm = ?, type_id = ?, icon = ?, icon_kind = ?, icon_color = ?,
-         icon_attachment_id = ?,
-         active = ?, fg_color = ?, bg_color = ?, font_bold = ?, font_italic = ?,
-         font_underline = ?, font_strike = ?, font_manual = ?,
-         marked_for_deletion = ?, marked_for_deletion_at = ?, marked_for_deletion_by = ?,
-         version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
-       WHERE id = ?`,
+      `INSERT INTO thoughts (
+         id, layer_id, title, title_norm, type_id, icon, icon_kind, icon_color, icon_attachment_id, active,
+         is_protected, is_root, fg_color, bg_color, font_bold, font_italic,
+         font_underline, font_strike, font_manual, version, created_at, created_by,
+         updated_at, updated_by, marked_for_deletion, marked_for_deletion_at,
+         marked_for_deletion_by, created_at_ms, updated_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
+      id,
+      ndb.layerId,
       t.title,
       normalizeTitle(t.title),
       resolvedTypeId,
@@ -891,6 +1762,8 @@ function insertOrUpdateThought(
       t.icon_color,
       t.icon_attachment_id,
       t.active ? 1 : 0,
+      0, // is_protected — always 0 on import
+      0, // is_root — always 0 on import
       t.fg_color,
       t.bg_color,
       t.font_bold ? 1 : 0,
@@ -898,14 +1771,189 @@ function insertOrUpdateThought(
       t.font_underline ? 1 : 0,
       t.font_strike ? 1 : 0,
       fontManualBits(t), // явные значения манифеста; null — наследование
+      1, // version
+      created.iso,
+      actorUserId,
+      now,
+      actorUserId,
       marked.flag,
       marked.at,
       marked.by,
+      created.ms,
+      nowMs,
+    );
+}
+
+/**
+ * UPDATE полей мысли в СТРОКЕ ТЕКУЩЕГО СЛОЯ (`id + layer_id`). Вызывается после
+ * `materializeShadow` (в слое — теневая строка с `base_version` предка, в
+ * основе — own-строка без изменений): UPDATE в основе больше не задевает тени
+ * дочерних слоёв, а правка в слое не трогает основу и соседей.
+ * `restore = true` снимает надгробие собственной строки слоя (`deleted = 0`).
+ *
+ * Q5/Q14: `preserveIdentity` сохраняет локальные `title`/`type_id` при
+ * совпадении по заголовку; флаги активности/корзины приёмника не
+ * перезаписываются никогда (расхождение озвучивает вызывающий). `created_at`/
+ * `created_by`/`is_root`/`is_protected` не меняются.
+ */
+function updateThoughtRow(
+  ndb: NetworkDb,
+  t: EtnxManifest['thoughts'][number],
+  resolvedTypeId: string | null,
+  actorUserId: string,
+  now: string,
+  restore: boolean,
+  preserveIdentity = false,
+): void {
+  const nowMs = Date.parse(now);
+  const identitySql = preserveIdentity ? '' : 'title = ?, title_norm = ?, type_id = ?, ';
+  const identityArgs = preserveIdentity ? [] : [t.title, normalizeTitle(t.title), resolvedTypeId];
+  ndb
+    .prepare(
+      `UPDATE thoughts SET
+         ${restore ? 'deleted = 0, ' : ''}${identitySql}icon = ?, icon_kind = ?, icon_color = ?,
+         icon_attachment_id = ?,
+         fg_color = ?, bg_color = ?, font_bold = ?, font_italic = ?,
+         font_underline = ?, font_strike = ?, font_manual = ?,
+         version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
+       WHERE id = ? AND layer_id = ?`,
+    )
+    .run(
+      ...identityArgs,
+      t.icon,
+      t.icon_kind,
+      t.icon_color,
+      t.icon_attachment_id,
+      t.fg_color,
+      t.bg_color,
+      t.font_bold ? 1 : 0,
+      t.font_italic ? 1 : 0,
+      t.font_underline ? 1 : 0,
+      t.font_strike ? 1 : 0,
+      fontManualBits(t), // явные значения манифеста; null — наследование
       now,
       actorUserId,
       nowMs,
       t.id,
+      ndb.layerId,
     );
+}
+
+/**
+ * Q14: расхождение флагов активности/корзины архива с приёмником —
+ * предупреждение в машинной форме (флаги приёмника остаются как есть). Код
+ * `property_value_conflict` — из обязательного перечня требования `6679e3d3`
+ * (отдельного кода для флагов требование не задаёт; `property` в `details` —
+ * имя скалярного признака).
+ */
+function pushThoughtFlagWarnings(
+  warnings: ImportWarning[],
+  thoughtId: string,
+  t: EtnxManifest['thoughts'][number],
+  receiverActive: number,
+  receiverMarked: number,
+): void {
+  const archivedActive = t.active === true;
+  const archivedMarked = t.marked_for_deletion === true;
+  const activeNow = receiverActive === 1;
+  const markedNow = receiverMarked === 1;
+  if (activeNow !== archivedActive) {
+    warnings.push({
+      code: 'property_value_conflict',
+      entity_type: 'thought',
+      entity_id: thoughtId,
+      details: { property: 'active', existing_value: activeNow, imported_value: archivedActive },
+    });
+  }
+  if (markedNow !== archivedMarked) {
+    warnings.push({
+      code: 'property_value_conflict',
+      entity_type: 'thought',
+      entity_id: thoughtId,
+      details: {
+        property: 'marked_for_deletion',
+        existing_value: markedNow,
+        imported_value: archivedMarked,
+      },
+    });
+  }
+}
+
+/**
+ * Восстановление надгробия СОБСТВЕННОЙ строки слоя при совпадении id мысли
+ * манифеста (задача d9db372a): в контексте слоя строка слоя скрыта
+ * (`deleted = 1`), поэтому `thoughts_v` её не видит и импорт создавал бы дубль
+ * с новым id. Строка слоя оживает с данными архива (та же ветка полей, что при
+ * обновлении по id), без новой строки и без сырой `SQLITE_CONSTRAINT_UNIQUE`
+ * (`UNIQUE (id, layer_id)`). Флаги приёмника сохраняются (Q14), `created_at` не
+ * меняется, `updated_at` — момент импорта (Q6). Возвращает флаги строки или
+ * `null`, если надгробия своей строки нет.
+ */
+function restoreOwnThoughtTombstone(
+  ndb: NetworkDb,
+  t: EtnxManifest['thoughts'][number],
+  resolvedTypeId: string | null,
+  actorUserId: string,
+  now: string,
+): { active: number; marked_for_deletion: number } | null {
+  const own = ndb
+    .prepare(
+      `SELECT deleted, active, marked_for_deletion FROM thoughts -- layers:physical-read — надгробие собственной строки слоя (id манифеста)
+        WHERE id = ? AND layer_id = ? LIMIT 1`,
+    )
+    .get(t.id, ndb.layerId) as
+    | { deleted: number; active: number; marked_for_deletion: number }
+    | undefined;
+  if (own === undefined || own.deleted === 0) return null;
+  updateThoughtRow(ndb, t, resolvedTypeId, actorUserId, now, true, false);
+  return { active: own.active, marked_for_deletion: own.marked_for_deletion };
+}
+
+/**
+ * Insert (or update if `id` already exists) a thought row.
+ * - For new thoughts: insert with the manifest id preserved, `is_root = 0`,
+ *   `is_protected = 0`, and `created_by/updated_by = actor`.
+ * - For existing thoughts (by id): update mutable fields from the manifest
+ *   (title, type_id, visual flags), keep `is_root`/`is_protected` as
+ *   they were in the target network.
+ *
+ * Слой-осознанность (d9db372a): существующая видимая строка читается из
+ * `thoughts_v` (контекст сессии); в рабочем слое первая правка материализует
+ * теневую строку (`materializeShadow`, `base_version`/`version` для слияния), а
+ * UPDATE адресует строку ТЕКУЩЕГО слоя (`id + layer_id`). В основе UPDATE так
+ * же больше не переписывает тени дочерних слоёв.
+ *
+ * Q14: флаги активности/корзины приёмника не перезаписываются; расхождение —
+ * предупреждение. У новых мыслей флаги из архива (INSERT).
+ */
+function insertOrUpdateThought(
+  ndb: NetworkDb,
+  t: EtnxManifest['thoughts'][number],
+  resolvedTypeId: string | null,
+  actorUserId: string,
+  now: string,
+  warnings: ImportWarning[],
+): { id: string; action: 'created' | 'updated' | 'reused' } {
+  const existing = ndb
+    .prepare(
+      'SELECT id, active, marked_for_deletion FROM thoughts_v WHERE id = ?',
+    )
+    .get(t.id) as { id: string; active: number; marked_for_deletion: number } | undefined;
+  if (existing === undefined) {
+    insertThoughtRow(ndb, t.id, t, resolvedTypeId, actorUserId, now);
+    return { id: t.id, action: 'created' };
+  }
+  // S4 (13-layers.md §5.1): первая правка в рабочем слое материализует тень
+  // строки-победителя; UPDATE адресует только строку соединения.
+  materializeShadow(ndb, 'thoughts', t.id);
+  pushThoughtFlagWarnings(
+    warnings,
+    t.id,
+    t,
+    existing.active,
+    existing.marked_for_deletion,
+  );
+  updateThoughtRow(ndb, t, resolvedTypeId, actorUserId, now, false, false);
   return { id: t.id, action: 'updated' };
 }
 
@@ -942,72 +1990,49 @@ function fontManualBits(t: EtnxManifest['thoughts'][number]): number {
 }
 
 /**
- * Insert a thought that was matched by title only (not by id). The new id is
- * generated; the caller records the remap in `thoughtIdRemap`.
+ * Q4: новая мысль при слиянии сохраняет UUID архива (нет кандидата, дубль
+ * заголовка в архиве, неоднозначность заголовка).
  */
-function createThoughtForTitleMatch(
+function createImportedThought(
   ndb: NetworkDb,
   t: EtnxManifest['thoughts'][number],
   resolvedTypeId: string | null,
   actorUserId: string,
   now: string,
 ): { id: string } {
-  const newId = randomUUID();
-  const marked = markedColumns(t);
-  const nowMs = Date.parse(now);
-  ndb
-    .prepare(
-      `INSERT INTO thoughts (
-         id, title, title_norm, type_id, icon, icon_kind, icon_color, icon_attachment_id, active,
-         is_protected, is_root, fg_color, bg_color, font_bold, font_italic,
-         font_underline, font_strike, font_manual, version, created_at, created_by,
-         updated_at, updated_by, marked_for_deletion, marked_for_deletion_at,
-         marked_for_deletion_by, created_at_ms, updated_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      newId,
-      t.title,
-      normalizeTitle(t.title),
-      resolvedTypeId,
-      t.icon,
-      t.icon_kind,
-      t.icon_color,
-      t.icon_attachment_id,
-      t.active ? 1 : 0,
-      0,
-      0,
-      t.fg_color,
-      t.bg_color,
-      t.font_bold ? 1 : 0,
-      t.font_italic ? 1 : 0,
-      t.font_underline ? 1 : 0,
-      t.font_strike ? 1 : 0,
-      fontManualBits(t), // явные значения манифеста; null — наследование
-      1,
-      now,
-      actorUserId,
-      now,
-      actorUserId,
-      marked.flag,
-      marked.at,
-      marked.by,
-      nowMs,
-      nowMs,
-    );
-  return { id: newId };
+  insertThoughtRow(ndb, t.id, t, resolvedTypeId, actorUserId, now);
+  return { id: t.id };
 }
 
+/**
+ * Добавить синоним мысли по образцу `addSynonyms` (thought-service, S4/S6):
+ * видимая строка читается из `thought_synonyms_v` (контекст сессии) и при
+ * совпадении не пишется (повторный импорт/синоним основы); новая строка
+ * пишется с `layer_id` слоя сессии, а `ON CONFLICT` оживляет надгробие
+ * собственной строки слоя. `materializeShadow` мысли — до вставки: FTS-триггер
+ * имён (`trg_synonyms_ai_names`) пересобирает строку мысли ТОГО ЖЕ слоя, и
+ * без тени мысли в слое триггер не нашёл бы её строку.
+ */
 function insertSynonym(
   ndb: NetworkDb,
   row: { thought_id: string; synonym: string; synonym_norm: string },
 ): void {
+  materializeShadow(ndb, 'thoughts', row.thought_id);
+  const visible = ndb
+    .prepare(
+      `SELECT 1 FROM thought_synonyms_v
+        WHERE thought_id = ? AND synonym_norm = ? LIMIT 1`,
+    )
+    .get(row.thought_id, row.synonym_norm);
+  if (visible !== undefined) return;
   ndb
     .prepare(
-      `INSERT OR IGNORE INTO thought_synonyms (thought_id, synonym, synonym_norm)
-       VALUES (?, ?, ?)`,
+      `INSERT INTO thought_synonyms (thought_id, synonym, synonym_norm, layer_id)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT (thought_id, synonym_norm, layer_id) DO UPDATE SET
+         deleted = 0, synonym = excluded.synonym`,
     )
-    .run(row.thought_id, row.synonym, row.synonym_norm);
+    .run(row.thought_id, row.synonym, row.synonym_norm, ndb.layerId);
 }
 
 /**
@@ -1022,38 +2047,321 @@ function manifestMomentMs(ms: unknown, iso: unknown): number {
   return Number.isNaN(parsed) ? Date.now() : parsed;
 }
 
-function insertLink(ndb: NetworkDb, row: Link, actorUserId: string): string | null {
-  // Метка корзины — такая же часть ребра, как у мыслей/публикаций/полок
-  // (класс ошибки 5b0dba7d: экспорт несёт её в `links`, импорт не читал).
-  const result = ndb
+interface LinkTriple {
+  source_id: string;
+  target_id: string;
+  type_id: string | null;
+}
+
+interface LinkVisualRow extends LinkTriple {
+  id: string;
+  color: string | null;
+  style: string | null;
+  width: number | null;
+  active: number;
+  marked_for_deletion: number;
+}
+
+type LinkInsertOutcome =
+  | { kind: 'created'; id: string; collision?: { actual: LinkTriple } }
+  | { kind: 'existing'; id: string; receiver: LinkVisualRow }
+  | { kind: 'restored'; id: string }
+  | { kind: 'duplicate'; existingId: string; receiver: LinkVisualRow; collision?: { actual: LinkTriple } };
+
+function sameLinkTriple(a: LinkTriple, b: LinkTriple): boolean {
+  return a.source_id === b.source_id && a.target_id === b.target_id && a.type_id === b.type_id;
+}
+
+/**
+ * Писатель ребра в контексте сессии:
+ *   * видимое ребро (`links_v`) с тем же id — сверка тройки (existing/collision);
+ *   * надгробие собственной строки слоя: в основе — прежний пропуск
+ *     (`tombstone`, политика импорта до техпроекта 6d4161de), в слое — оживление
+ *     данными архива при совпадении тройки, иначе коллизия;
+ *   * живая видимая связь с той же тройкой под другим id — дубль;
+ *   * иначе INSERT с явным `layer_id` слоя сессии.
+ *
+ * Нарушение UNIQUE (кроме уже разобранных веток) — доменная `VALIDATION_ERROR`
+ * с адресом ребра; триггеры (RAISE(ABORT)) пробрасываются как есть.
+ */
+function readVisibleLinkVisual(ndb: NetworkDb, id: string): LinkVisualRow | undefined {
+  const row = ndb
     .prepare(
-      `INSERT OR IGNORE INTO links (
-         id, source_id, target_id, type_id, color, style, width, active, version,
-         marked_for_deletion, marked_for_deletion_at, marked_for_deletion_by,
-         created_at, updated_at, created_by, updated_by, created_at_ms, updated_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `SELECT id, source_id, target_id, type_id, color, style, width, active, marked_for_deletion
+         FROM links_v WHERE id = ? LIMIT 1`,
     )
-    .run(
-      row.id,
-      row.source_id,
-      row.target_id,
-      row.type_id,
-      row.color ?? null,
-      row.style ?? null,
-      row.width ?? null,
-      row.active ? 1 : 0,
-      row.version,
-      row.marked_for_deletion ? 1 : 0,
-      row.marked_for_deletion_at,
-      row.marked_for_deletion_by,
-      row.created_at,
-      row.updated_at,
-      actorUserId,
-      actorUserId,
-      manifestMomentMs(row.created_at_ms, row.created_at),
-      manifestMomentMs(row.updated_at_ms, row.updated_at),
+    .get(id) as
+    | {
+        id: string;
+        source_id: string;
+        target_id: string;
+        type_id: string | null;
+        color: string | null;
+        style: string | null;
+        width: number | null;
+        active: number;
+        marked_for_deletion: number;
+      }
+    | undefined;
+  if (row === undefined) return undefined;
+  return { ...row, type_id: row.type_id ?? null };
+}
+
+function visibleLinkRowByTriple(
+  ndb: NetworkDb,
+  triple: LinkTriple,
+  excludeId: string,
+): LinkVisualRow | undefined {
+  const row = ndb
+    .prepare(
+      `SELECT id, source_id, target_id, type_id, color, style, width, active, marked_for_deletion
+         FROM links_v
+        WHERE source_id = ? AND target_id = ? AND type_id IS ? AND id <> ?
+        LIMIT 1`,
+    )
+    .get(triple.source_id, triple.target_id, triple.type_id, excludeId) as
+    | {
+        id: string;
+        source_id: string;
+        target_id: string;
+        type_id: string | null;
+        color: string | null;
+        style: string | null;
+        width: number | null;
+        active: number;
+        marked_for_deletion: number;
+      }
+    | undefined;
+  if (row === undefined) return undefined;
+  return { ...row, type_id: row.type_id ?? null };
+}
+
+function freshLinkId(ndb: NetworkDb): string {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const id = randomUUID();
+    const exists = ndb.prepare('SELECT 1 FROM links_v WHERE id = ? LIMIT 1').get(id);
+    if (exists === undefined) return id;
+  }
+  return randomUUID();
+}
+
+function insertNewLinkRow(
+  ndb: NetworkDb,
+  row: Link,
+  id: string,
+  actorUserId: string,
+): void {
+  try {
+    // Метка корзины — такая же часть ребра, как у мыслей/публикаций/полок
+    // (класс ошибки 5b0dba7d: экспорт несёт её в `links`, импорт не читал).
+    ndb
+      .prepare(
+        `INSERT INTO links (
+           id, layer_id, deleted, base_version,
+           source_id, target_id, type_id, color, style, width, active, version,
+           marked_for_deletion, marked_for_deletion_at, marked_for_deletion_by,
+           created_at, updated_at, created_by, updated_by, created_at_ms, updated_at_ms
+         ) VALUES (?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        ndb.layerId,
+        row.source_id,
+        row.target_id,
+        row.type_id,
+        row.color ?? null,
+        row.style ?? null,
+        row.width ?? null,
+        row.active ? 1 : 0,
+        row.version,
+        row.marked_for_deletion ? 1 : 0,
+        row.marked_for_deletion_at,
+        row.marked_for_deletion_by,
+        row.created_at,
+        row.updated_at,
+        actorUserId,
+        actorUserId,
+        manifestMomentMs(row.created_at_ms, row.created_at),
+        manifestMomentMs(row.updated_at_ms, row.updated_at),
+      );
+  } catch (err) {
+    rethrowImportConflict(
+      err,
+      'link',
+      id,
+      `The import conflicts with an existing link (${id}).`,
+      { source_id: row.source_id, target_id: row.target_id, type_id: row.type_id },
     );
-  return result.changes > 0 ? row.id : null;
+  }
+}
+
+/**
+ * Q9: `active`, корзина и оформление (`color`/`style`/`width`) ребра-приёмника
+ * не перезаписываются при слиянии; расхождение — машинное предупреждение.
+ */
+function pushLinkProtectedWarnings(
+  warnings: ImportWarning[],
+  linkId: string,
+  row: Link,
+  receiver: LinkVisualRow,
+): void {
+  const existingActive = receiver.active === 1;
+  const importedActive = row.active === true;
+  if (existingActive !== importedActive) {
+    warnings.push({
+      code: 'property_value_conflict',
+      entity_type: 'link',
+      entity_id: linkId,
+      details: { property: 'active', existing_value: existingActive, imported_value: importedActive },
+    });
+  }
+  const existingMarked = receiver.marked_for_deletion === 1;
+  const importedMarked = row.marked_for_deletion === true;
+  if (existingMarked !== importedMarked) {
+    warnings.push({
+      code: 'property_value_conflict',
+      entity_type: 'link',
+      entity_id: linkId,
+      details: {
+        property: 'marked_for_deletion',
+        existing_value: existingMarked,
+        imported_value: importedMarked,
+      },
+    });
+  }
+  const fields: Array<[string, string | number | null, string | number | null]> = [
+    ['color', receiver.color, row.color ?? null],
+    ['style', receiver.style, row.style ?? null],
+    ['width', receiver.width, row.width ?? null],
+  ];
+  for (const [property, existingValue, importedValue] of fields) {
+    if (existingValue !== importedValue) {
+      warnings.push({
+        code: 'property_value_conflict',
+        entity_type: 'link',
+        entity_id: linkId,
+        details: { property, existing_value: existingValue, imported_value: importedValue },
+      });
+    }
+  }
+}
+
+/**
+ * Писатель ребра в контексте сессии (Q8/Q9 техпроекта 6d4161de ред. 9):
+ *   * по ID: совпало по тройке — существующее ребро (данные владельца-связи
+ *     лягут на него); другая тройка — коллизия: новое ребро с новым UUID;
+ *   * надгробие собственной строки слоя при совпадении ID — восстановление
+ *     данными архива (с `created_at` без изменений, `updated_at` — момент
+ *     импорта; Q6/А), без дубля и без сырого UNIQUE;
+ *   * живая связь с той же тройкой под другим id — совпадение по тройке
+ *     (`duplicate` → данные идут на существующее ребро, `linkIdRemap`);
+ *   * иначе INSERT с явным `layer_id` слоя сессии.
+ *
+ * Единая политика слияния (Q16): коллизия id или тройки не отвергает импорт.
+ */
+function insertLink(
+  ndb: NetworkDb,
+  row: Link,
+  actorUserId: string,
+  now: string,
+): LinkInsertOutcome {
+  const expected: LinkTriple = {
+    source_id: row.source_id,
+    target_id: row.target_id,
+    type_id: row.type_id ?? null,
+  };
+  const tripleOf = (r: LinkTriple): LinkTriple => ({
+    source_id: r.source_id,
+    target_id: r.target_id,
+    type_id: r.type_id ?? null,
+  });
+
+  const visibleById = readVisibleLinkVisual(ndb, row.id);
+  if (visibleById !== undefined) {
+    if (sameLinkTriple(tripleOf(visibleById), expected)) {
+      return { kind: 'existing', id: visibleById.id, receiver: visibleById };
+    }
+    const duplicate = visibleLinkRowByTriple(ndb, expected, row.id);
+    if (duplicate !== undefined) {
+      return {
+        kind: 'duplicate',
+        existingId: duplicate.id,
+        receiver: duplicate,
+        collision: { actual: tripleOf(visibleById) },
+      };
+    }
+    const newId = freshLinkId(ndb);
+    insertNewLinkRow(ndb, row, newId, actorUserId);
+    return { kind: 'created', id: newId, collision: { actual: tripleOf(visibleById) } };
+  }
+
+  const own = ndb
+    .prepare(
+      `SELECT id, source_id, target_id, type_id, color, style, width, active,
+              marked_for_deletion, deleted
+         FROM links -- layers:physical-read — собственная строка слоя (живая/надгробие)
+        WHERE id = ? AND layer_id = ? LIMIT 1`,
+    )
+    .get(row.id, ndb.layerId) as
+    | (LinkVisualRow & { deleted: number })
+    | undefined;
+  if (own !== undefined) {
+    const actual = tripleOf(own);
+    if (own.deleted === 1) {
+      const duplicate = visibleLinkRowByTriple(ndb, expected, row.id);
+      if (duplicate !== undefined) return { kind: 'duplicate', existingId: duplicate.id, receiver: duplicate };
+      const nowMs = Date.parse(now);
+      ndb
+        .prepare(
+          `UPDATE links SET deleted = 0, source_id = ?, target_id = ?, type_id = ?,
+             color = ?, style = ?, width = ?, active = ?,
+             marked_for_deletion = ?, marked_for_deletion_at = ?, marked_for_deletion_by = ?,
+             version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
+           WHERE id = ? AND layer_id = ?`,
+        )
+        .run(
+          row.source_id,
+          row.target_id,
+          row.type_id,
+          row.color ?? null,
+          row.style ?? null,
+          row.width ?? null,
+          row.active ? 1 : 0,
+          row.marked_for_deletion ? 1 : 0,
+          row.marked_for_deletion_at,
+          row.marked_for_deletion_by,
+          now,
+          actorUserId,
+          nowMs,
+          row.id,
+          ndb.layerId,
+        );
+      return { kind: 'restored', id: row.id };
+    }
+    if (sameLinkTriple(actual, expected)) {
+      return { kind: 'existing', id: own.id, receiver: own };
+    }
+    const duplicate = visibleLinkRowByTriple(ndb, expected, row.id);
+    if (duplicate !== undefined) {
+      return {
+        kind: 'duplicate',
+        existingId: duplicate.id,
+        receiver: duplicate,
+        collision: { actual },
+      };
+    }
+    const newId = freshLinkId(ndb);
+    insertNewLinkRow(ndb, row, newId, actorUserId);
+    return { kind: 'created', id: newId, collision: { actual } };
+  }
+
+  const duplicate = visibleLinkRowByTriple(ndb, expected, row.id);
+  if (duplicate !== undefined) {
+    return { kind: 'duplicate', existingId: duplicate.id, receiver: duplicate };
+  }
+
+  insertNewLinkRow(ndb, row, row.id, actorUserId);
+  return { kind: 'created', id: row.id };
 }
 
 /**
@@ -1065,13 +2373,69 @@ function insertLink(ndb: NetworkDb, row: Link, actorUserId: string): string | nu
  * может отличаться от манифестного, и все привязки обязаны лечь на живой id.
  * `null` — запись не создана (id манифеста занят чужой записью).
  */
+/** Дописать импортируемый markdown в конец текущего без задвоения (2.3). */
+function mergeCommentText(current: string, incoming: string): string {
+  if (incoming === '' || current === incoming) return current;
+  if (current.includes(incoming)) return current;
+  if (current === '') return incoming;
+  return `${current}\n\n${incoming}`;
+}
+
+/** `body_html` импортируемой записи: из архива либо рендер из markdown. */
+function commentBodyHtml(c: Comment, bodyMd: string): string {
+  if (bodyMd === c.body_md && typeof c.body_html === 'string') return c.body_html;
+  return renderMarkdown(bodyMd);
+}
+
+/**
+ * Найти видимую хронологическую запись той же мысли для слияния по периоду и
+ * заголовку (Q10): равенство `valid_from`/`valid_to`, нормализованных к
+ * моменту, и совпадение нормализованного заголовка; пустой равен пустому.
+ */
+function findChronologicalMatch(
+  ndb: NetworkDb,
+  primary: CommentTarget,
+  c: Comment,
+  validFrom: string,
+  validTo: string,
+): { id: string; body_md: string; body_html: string } | undefined {
+  const rows = ndb
+    .prepare(
+      `SELECT id, title, body_md, body_html, valid_from, valid_to
+         FROM comments_v
+        WHERE owner_type = ? AND owner_id = ? AND kind = 'chronological'
+        ORDER BY created_at, id`,
+    )
+    .all(primary.owner_type, primary.owner_id) as Array<{
+    id: string;
+    title: string | null;
+    body_md: string;
+    body_html: string;
+    valid_from: string;
+    valid_to: string | null;
+  }>;
+  const archiveTitle = normalizeTitle(c.title ?? '');
+  const archiveFrom = normaliseInstant(validFrom, 'valid_from', 'start') ?? validFrom;
+  const archiveTo = normaliseInstant(validTo, 'valid_to', 'end') ?? archiveFrom;
+  for (const row of rows) {
+    if (row.id === c.id) continue;
+    if (normalizeTitle(row.title ?? '') !== archiveTitle) continue;
+    const rowFrom = normaliseInstant(row.valid_from, 'valid_from', 'start') ?? row.valid_from;
+    const rowTo = normaliseInstant(row.valid_to, 'valid_to', 'end') ?? rowFrom;
+    if (rowFrom !== archiveFrom || rowTo !== archiveTo) continue;
+    return { id: row.id, body_md: row.body_md, body_html: row.body_html };
+  }
+  return undefined;
+}
+
 function insertComment(
   ndb: NetworkDb,
   c: Comment,
   primary: CommentTarget,
   actorUserId: string,
   now: string,
-): { action: 'created' | 'updated'; id: string } | null {
+  warnings: ImportWarning[],
+): { action: 'created' | 'updated' | 'unchanged'; id: string; restored?: boolean } | null {
   // 0.10.1: архив несёт полные UTC-инстансы, но старые/внешние .etnx могут
   // содержать «голую дату» или пустое окончание хронологической — приводим
   // их к конвенции записи, иначе импорт нарушил бы инвариант хранилища.
@@ -1088,44 +2452,265 @@ function insertComment(
   const updatedMs = manifestMomentMs(c.updated_at_ms, c.updated_at);
   if (c.kind === 'permanent') {
     // Ветка `permanent_comments_updated`. Строка выбирается из `comments_v` —
-    // это редакция, видимая в контексте слоя соединения (обычно основа), — и
-    // UPDATE обязан адресовать ровно ЕЁ: логический `id` общий у одноимённых
-    // строк всех слоёв (тень копирует id предка, у постоянного комментария он
-    // детерминирован от владельца — миграция 048), поэтому `WHERE id = ?`
-    // перезаписывал тело и HTML основы и соседних слоёв (ошибка ab696fb1).
-    // `pk` — суррогатный INTEGER PRIMARY KEY физической строки.
+    // редакция, видимая в контексте слоя соединения. В рабочем слое первая
+    // правка материализует тень (`materializeShadow`: base_version/version),
+    // а UPDATE адресует строку ТЕКУЩЕГО слоя (`id + layer_id`): основа и
+    // соседние слои не меняются (ошибка ab696fb1 + слой-осознанность d9db372a).
     const existing = ndb
       .prepare(
-        "SELECT pk, id FROM comments_v WHERE owner_type = ? AND owner_id = ? AND kind = 'permanent'",
+        "SELECT id, title, body_md, body_html, use_time FROM comments_v WHERE owner_type = ? AND owner_id = ? AND kind = 'permanent'",
       )
-      .get(primary.owner_type, primary.owner_id) as { pk: number; id: string } | undefined;
+      .get(primary.owner_type, primary.owner_id) as
+      | { id: string; title: string | null; body_md: string; body_html: string; use_time: number }
+      | undefined;
     if (existing !== undefined) {
-      // layers:physical-write — импорт применяет строки снапшота по id во всех слоях
+      const merged = mergeCommentText(existing.body_md, c.body_md);
+      if (merged === existing.body_md) {
+        return { action: 'unchanged', id: existing.id };
+      }
+      const mergedHtml = renderMarkdown(merged);
+      materializeShadow(ndb, 'comments', existing.id);
       ndb
         .prepare(
           `UPDATE comments SET title = ?, body_md = ?, body_html = ?, use_time = ?, version = version + 1,
-             updated_at = ?, updated_by = ?, updated_at_ms = ? WHERE pk = ?`,
+             updated_at = ?, updated_by = ?, updated_at_ms = ?
+           WHERE id = ? AND layer_id = ?`,
         )
-        .run(c.title, c.body_md, c.body_html, useTime, now, actorUserId, Date.parse(now), existing.pk);
+        .run(
+          c.title,
+          merged,
+          mergedHtml,
+          useTime,
+          now,
+          actorUserId,
+          Date.parse(now),
+          existing.id,
+          ndb.layerId,
+        );
       // Проекция задач (0.16.1): импорт мог изменить строки `- [ ]`.
       queueTaskReparse(ndb, existing.id);
       return { action: 'updated', id: existing.id };
     }
-    const permanentInsert = ndb
+    // Надгробие СОБСТВЕННОЙ строки слоя по тому же владельцу: `comments_v`
+    // его не показывает, а `UNIQUE (id, layer_id)` и
+    // `idx_comments_permanent_one` не дают вставить строку заново. Строка
+    // слоя оживает данными архива (`deleted = 0`) — без дубля и без
+    // молчаливого пропуска (`INSERT OR IGNORE` возвращал null).
+    const ownTombstone = ndb
       .prepare(
-        `INSERT OR IGNORE INTO comments (
-           id, owner_type, owner_id, kind, title, body_md, body_html,
-           valid_from, valid_to, use_time, version, created_at, created_by,
-           updated_at, updated_by, created_at_ms, updated_at_ms
-         ) VALUES (?, ?, ?, 'permanent', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `SELECT id FROM comments -- layers:physical-read — надгробие постоянника собственной строки слоя
+          WHERE layer_id = ? AND owner_type = ? AND owner_id = ? AND kind = 'permanent'
+            AND deleted = 1 LIMIT 1`,
+      )
+      .get(ndb.layerId, primary.owner_type, primary.owner_id) as { id: string } | undefined;
+    if (ownTombstone !== undefined) {
+      warnings.push({
+        code: 'id_tombstone_restored',
+        entity_type: 'comment',
+        entity_id: ownTombstone.id,
+      });
+      ndb
+        .prepare(
+          `UPDATE comments SET deleted = 0, title = ?, body_md = ?, body_html = ?, use_time = ?,
+             version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
+           WHERE id = ? AND layer_id = ?`,
+        )
+        .run(
+          c.title,
+          c.body_md,
+          commentBodyHtml(c, c.body_md),
+          useTime,
+          now,
+          actorUserId,
+          Date.parse(now),
+          ownTombstone.id,
+          ndb.layerId,
+        );
+      queueTaskReparse(ndb, ownTombstone.id);
+      return { action: 'updated', id: ownTombstone.id, restored: true };
+    }
+    const occupiedPermanent = ndb
+      .prepare('SELECT id FROM comments_v WHERE id = ? LIMIT 1')
+      .get(c.id);
+    if (occupiedPermanent !== undefined) {
+      throw new EtnError(
+        'VALIDATION_ERROR',
+        `The import conflicts with an existing comment (${c.id}).`,
+        { code: 'import_conflict', entity_type: 'comment', entity_id: c.id },
+      );
+    }
+    try {
+      ndb
+        .prepare(
+          `INSERT INTO comments (
+             id, layer_id, deleted, base_version,
+             owner_type, owner_id, kind, title, body_md, body_html,
+             valid_from, valid_to, use_time, version, created_at, created_by,
+             updated_at, updated_by, created_at_ms, updated_at_ms
+           ) VALUES (?, ?, 0, 0, ?, ?, 'permanent', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          c.id,
+          ndb.layerId,
+          primary.owner_type,
+          primary.owner_id,
+          c.title,
+          c.body_md,
+          commentBodyHtml(c, c.body_md),
+          validFrom,
+          validTo,
+          useTime,
+          c.version,
+          c.created_at,
+          // Авторство — актор импорта (f6210ab6, требование 55010a4c).
+          actorUserId,
+          c.updated_at,
+          actorUserId,
+          createdMs,
+          updatedMs,
+        );
+    } catch (err) {
+      rethrowImportConflict(
+        err,
+        'comment',
+        c.id,
+        `The import conflicts with an existing comment (${c.id}).`,
+      );
+    }
+    // Проекция задач (0.16.1): тело импортированного комментария разбирается
+    // хуком записи после коммита.
+    queueTaskReparse(ndb, c.id);
+    return { action: 'created', id: c.id };
+  }
+  // Chronological: видимая строка с тем же id — слияние текста (2.3);
+  // чужая запись с занятым id — доменная ошибка конфликта.
+  const visibleChrono = ndb
+    .prepare(
+      'SELECT id, owner_type, owner_id, kind, body_md FROM comments_v WHERE id = ? LIMIT 1',
+    )
+    .get(c.id) as
+    | { id: string; owner_type: string; owner_id: string; kind: string; body_md: string }
+    | undefined;
+  if (visibleChrono !== undefined) {
+    const same =
+      visibleChrono.kind === 'chronological' &&
+      visibleChrono.owner_type === primary.owner_type &&
+      visibleChrono.owner_id === primary.owner_id;
+    if (!same) {
+      throw new EtnError(
+        'VALIDATION_ERROR',
+        `The import conflicts with an existing comment (${c.id}).`,
+        { code: 'import_conflict', entity_type: 'comment', entity_id: c.id },
+      );
+    }
+    const merged = mergeCommentText(visibleChrono.body_md, c.body_md);
+    if (merged === visibleChrono.body_md) {
+      queueTaskReparse(ndb, c.id);
+      return { action: 'unchanged', id: c.id };
+    }
+    materializeShadow(ndb, 'comments', c.id);
+    ndb
+      .prepare(
+        `UPDATE comments SET body_md = ?, body_html = ?, version = version + 1,
+           updated_at = ?, updated_by = ?, updated_at_ms = ?
+         WHERE id = ? AND layer_id = ?`,
       )
       .run(
+        merged,
+        renderMarkdown(merged),
+        now,
+        actorUserId,
+        Date.parse(now),
         c.id,
+        ndb.layerId,
+      );
+    queueTaskReparse(ndb, c.id);
+    return { action: 'updated', id: c.id };
+  }
+  // Надгробие собственной строки слоя по id — оживает данными архива.
+  const ownTombstone = ndb
+    .prepare(
+      `SELECT id FROM comments -- layers:physical-read — надгробие собственной строки слоя
+        WHERE id = ? AND layer_id = ? AND deleted = 1 LIMIT 1`,
+    )
+    .get(c.id, ndb.layerId) as { id: string } | undefined;
+  if (ownTombstone !== undefined) {
+    warnings.push({
+      code: 'id_tombstone_restored',
+      entity_type: 'comment',
+      entity_id: c.id,
+    });
+    ndb
+      .prepare(
+        `UPDATE comments SET deleted = 0, owner_type = ?, owner_id = ?, kind = 'chronological',
+           title = ?, body_md = ?, body_html = ?, valid_from = ?, valid_to = ?, use_time = ?,
+           version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
+         WHERE id = ? AND layer_id = ?`,
+      )
+      .run(
         primary.owner_type,
         primary.owner_id,
         c.title,
         c.body_md,
-        c.body_html,
+        commentBodyHtml(c, c.body_md),
+        validFrom,
+        validTo,
+        useTime,
+        now,
+        actorUserId,
+        Date.parse(now),
+        c.id,
+        ndb.layerId,
+      );
+    queueTaskReparse(ndb, c.id);
+    return { action: 'updated', id: c.id, restored: true };
+  }
+  // Q10: поиск среди хроники той же мысли по периоду и нормализованному
+  // заголовку; совпавшая запись дополняется импортируемым текстом в конец.
+  const periodMatch = findChronologicalMatch(ndb, primary, c, validFrom, validTo ?? validFrom);
+  if (periodMatch !== undefined) {
+    const merged = mergeCommentText(periodMatch.body_md, c.body_md);
+    if (merged === periodMatch.body_md) {
+      queueTaskReparse(ndb, periodMatch.id);
+      return { action: 'unchanged', id: periodMatch.id };
+    }
+    materializeShadow(ndb, 'comments', periodMatch.id);
+    ndb
+      .prepare(
+        `UPDATE comments SET body_md = ?, body_html = ?, version = version + 1,
+           updated_at = ?, updated_by = ?, updated_at_ms = ?
+         WHERE id = ? AND layer_id = ?`,
+      )
+      .run(
+        merged,
+        renderMarkdown(merged),
+        now,
+        actorUserId,
+        Date.parse(now),
+        periodMatch.id,
+        ndb.layerId,
+      );
+    queueTaskReparse(ndb, periodMatch.id);
+    return { action: 'updated', id: periodMatch.id };
+  }
+  try {
+    const result = ndb
+      .prepare(
+        `INSERT INTO comments (
+           id, layer_id, deleted, base_version,
+           owner_type, owner_id, kind, title, body_md, body_html,
+           valid_from, valid_to, use_time, version, created_at, created_by,
+           updated_at, updated_by, created_at_ms, updated_at_ms
+         ) VALUES (?, ?, 0, 0, ?, ?, 'chronological', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        c.id,
+        ndb.layerId,
+        primary.owner_type,
+        primary.owner_id,
+        c.title,
+        c.body_md,
+        commentBodyHtml(c, c.body_md),
         validFrom,
         validTo,
         useTime,
@@ -1138,55 +2723,16 @@ function insertComment(
         createdMs,
         updatedMs,
       );
-    // `INSERT OR IGNORE` мог не вставить строку (id манифеста занят чужой
-    // записью): привязки обязаны адресовать фактический постоянник владельца
-    // (ошибка 9be614c4), иначе уехали бы к чужой записи.
-    const insertedRow = ndb
-      .prepare(
-        "SELECT id FROM comments_v WHERE owner_type = ? AND owner_id = ? AND kind = 'permanent'",
-      )
-      .get(primary.owner_type, primary.owner_id) as { id: string } | undefined;
-    if (insertedRow === undefined) return null;
-    // Проекция задач (0.16.1): тело импортированного комментария разбирается
-    // хуком записи после коммита.
-    queueTaskReparse(ndb, insertedRow.id);
-    return {
-      action: permanentInsert.changes > 0 ? 'created' : 'updated',
-      id: insertedRow.id,
-    };
-  }
-  // Chronological — INSERT OR IGNORE so re-importing the same archive is a
-  // no-op for chronology rows (the spec says we add without duplicate checks
-  // for fresh imports; a re-import replaying the same id must not crash).
-  const result = ndb
-    .prepare(
-      `INSERT OR IGNORE INTO comments (
-         id, owner_type, owner_id, kind, title, body_md, body_html,
-         valid_from, valid_to, use_time, version, created_at, created_by,
-         updated_at, updated_by, created_at_ms, updated_at_ms
-       ) VALUES (?, ?, ?, 'chronological', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
+    queueTaskReparse(ndb, c.id);
+    return { action: result.changes > 0 ? 'created' : 'updated', id: c.id };
+  } catch (err) {
+    rethrowImportConflict(
+      err,
+      'comment',
       c.id,
-      primary.owner_type,
-      primary.owner_id,
-      c.title,
-      c.body_md,
-      c.body_html,
-      validFrom,
-      validTo,
-      useTime,
-      c.version,
-      c.created_at,
-      // Авторство — актор импорта (f6210ab6, требование 55010a4c).
-      actorUserId,
-      c.updated_at,
-      actorUserId,
-      createdMs,
-      updatedMs,
+      `The import conflicts with an existing comment (${c.id}).`,
     );
-  queueTaskReparse(ndb, c.id);
-  return { action: result.changes > 0 ? 'created' : 'updated', id: c.id };
+  }
 }
 
 /**
@@ -1217,15 +2763,112 @@ function normaliseStoredPropertyValue(row: PropertyValue): PropertyValue {
  * reintroduce the random-id divergence this id scheme exists to prevent.
  * Nothing ever references a `property_values` id, so replacing it is safe.
  */
+interface PropertyMeta {
+  value_type: PropertyValueType | null;
+  multiple: boolean;
+}
+
+/** `value_type` и `config.multiple` свойства реестра. */
+function readPropertyMeta(ndb: NetworkDb, propertyId: string): PropertyMeta {
+  const row = ndb
+    .prepare('SELECT value_type, config FROM properties_v WHERE id = ?')
+    .get(propertyId) as { value_type: PropertyValueType; config: string | null } | undefined;
+  if (row === undefined) return { value_type: null, multiple: false };
+  let multiple = false;
+  if (typeof row.config === 'string') {
+    try {
+      const parsed = JSON.parse(row.config) as { multiple?: unknown };
+      multiple = parsed.multiple === true;
+    } catch {
+      multiple = false;
+    }
+  }
+  return { value_type: row.value_type, multiple };
+}
+
+const MULTIPLE_VALUE_TYPES: ReadonlySet<PropertyValueType> = new Set([
+  'text',
+  'url',
+  'thought_ref',
+  'cross_network_ref',
+  'publication',
+]);
+
+function propertyValueItemKey(item: unknown): string {
+  return typeof item === 'string' ? item : JSON.stringify(item);
+}
+
+function propertyValuesEqual(a: PropertyValueValue, b: PropertyValueValue): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return (
+      a.length === b.length &&
+      a.every((item, i) => propertyValueItemKey(item) === propertyValueItemKey(b[i]))
+    );
+  }
+  return false;
+}
+
+/**
+ * Q12/2.3: объединение значений свойства. Скалярное значение приёмника не
+ * перезаписывается — расхождение адресуется предупреждением
+ * `property_value_conflict`; множественное/массивное — пополняется новыми
+ * элементами без дублей и без перестановки существующих.
+ */
+function mergePropertyValue(
+  meta: PropertyMeta,
+  existingValue: PropertyValueValue,
+  importedValue: PropertyValueValue,
+): { action: 'unchanged' | 'updated' | 'conflict'; value: PropertyValueValue } {
+  const multiple =
+    (meta.multiple &&
+      meta.value_type !== null &&
+      MULTIPLE_VALUE_TYPES.has(meta.value_type)) ||
+    Array.isArray(existingValue) ||
+    Array.isArray(importedValue);
+  if (multiple) {
+    const existingArr: unknown[] = Array.isArray(existingValue)
+      ? existingValue
+      : existingValue === null
+        ? []
+        : [existingValue];
+    const importedArr: unknown[] = Array.isArray(importedValue)
+      ? importedValue
+      : importedValue === null
+        ? []
+        : [importedValue];
+    const next = [...existingArr];
+    const seen = new Set(existingArr.map(propertyValueItemKey));
+    let added = false;
+    for (const item of importedArr) {
+      const key = propertyValueItemKey(item);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      next.push(item);
+      added = true;
+    }
+    if (!added) return { action: 'unchanged', value: existingValue };
+    return { action: 'updated', value: next as PropertyValueValue };
+  }
+  if (propertyValuesEqual(existingValue, importedValue)) {
+    return { action: 'unchanged', value: existingValue };
+  }
+  if (existingValue === null) {
+    return { action: 'updated', value: importedValue };
+  }
+  return { action: 'conflict', value: existingValue };
+}
+
 function insertPropertyValue(
   ndb: NetworkDb,
   pv: PropertyValue,
   resolvedOwnerId: string,
   actorUserId: string,
-): void {
+  now: string,
+  warnings: ImportWarning[],
+): 'created' | 'updated' | 'unchanged' | 'conflict' {
   const value: PropertyValueValue = pv.value;
-  const column = columnFor(readPropertyValueType(ndb, pv.property_id), value);
-  const raw = coerce(value);
+  const meta = readPropertyMeta(ndb, pv.property_id);
   const id = propertyValueId(pv.owner_type, resolvedOwnerId, pv.property_id);
   // 0.14.1 (задача 3948af62): `created_at` — время появления значения.
   // Архив несёт `created_at_ms`, если запись его знала; иначе (старые архивы)
@@ -1234,39 +2877,170 @@ function insertPropertyValue(
     typeof pv.created_at_ms === 'number' && pv.created_at_ms > 0
       ? new Date(pv.created_at_ms).toISOString()
       : pv.updated_at;
-  // Аудит-поля значения (ошибка 28be05e9): метки — из манифеста (ms без него —
-  // из парного ISO), авторство — актор импорта (требование 55010a4c).
-  ndb
+  const createdMs = manifestMomentMs(pv.created_at_ms, createdAt);
+  const updatedMs = manifestMomentMs(pv.updated_at_ms, pv.updated_at);
+
+  // Видимое значение (контекст сессии): в слое — тень + UPDATE строки слоя;
+  // в основе materializeShadow — no-op, UPDATE адресует базу.
+  const visible = ndb
     .prepare(
-      `INSERT INTO property_values (
-         id, owner_type, owner_id, property_id,
-         value_text, value_date, value_number, value_bool,
-         updated_at, created_at,
-         created_by, updated_by, created_at_ms, updated_at_ms
-       ) VALUES (?, ?, ?, ?, ${colInit(column)}, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(owner_type, owner_id, property_id, layer_id) DO UPDATE SET
-         value_text = NULL,
-         value_date = NULL,
-         value_number = NULL,
-         value_bool = NULL,
-         ${colSet(column)},
-         updated_at = excluded.updated_at,
-         updated_by = excluded.updated_by,
-         updated_at_ms = excluded.updated_at_ms`,
+      `SELECT id, value_text, value_date, value_number, value_bool, value_thought_ref
+         FROM property_values_v
+        WHERE owner_type = ? AND owner_id = ? AND property_id = ? LIMIT 1`,
     )
-    .run(
+    .get(pv.owner_type, resolvedOwnerId, pv.property_id) as
+    | {
+        id: string;
+        value_text: string | null;
+        value_date: string | null;
+        value_number: number | null;
+        value_bool: number | null;
+        value_thought_ref: string | null;
+      }
+    | undefined;
+  if (visible !== undefined) {
+    const existingValue = valueFromStoredColumns({
+      ...visible,
+      value_type: meta.value_type,
+      property_multiple: meta.multiple,
+    });
+    const merged = mergePropertyValue(meta, existingValue, value);
+    if (merged.action === 'unchanged') return 'unchanged';
+    if (merged.action === 'conflict') {
+      warnings.push({
+        code: 'property_value_conflict',
+        entity_type: pv.owner_type,
+        entity_id: resolvedOwnerId,
+        details: {
+          property: pv.property_id,
+          existing_value: existingValue,
+          imported_value: value,
+        },
+      });
+      return 'conflict';
+    }
+    const next = merged.value;
+    const column = columnFor(meta.value_type, next);
+    const raw = coerce(next);
+    const assignColumn =
+      column === 'value_text'
+        ? 'value_text = ?'
+        : column === 'value_date'
+          ? 'value_date = ?'
+          : column === 'value_number'
+            ? 'value_number = ?'
+            : 'value_bool = ?';
+    materializeShadow(ndb, 'property_values', visible.id);
+    ndb
+      .prepare(
+        `UPDATE property_values SET deleted = 0,
+           value_text = NULL, value_date = NULL, value_number = NULL, value_bool = NULL,
+           value_thought_ref = NULL,
+           ${assignColumn}, updated_at = ?, updated_by = ?, updated_at_ms = ?
+         WHERE id = ? AND layer_id = ?`,
+      )
+      .run(
+        ...colArgs(column, raw),
+        now,
+        actorUserId,
+        Date.parse(now),
+        visible.id,
+        ndb.layerId,
+      );
+    return 'updated';
+  }
+
+  const incomingColumn = columnFor(meta.value_type, value);
+  const incomingRaw = coerce(value);
+  const incomingAssign =
+    incomingColumn === 'value_text'
+      ? 'value_text = ?'
+      : incomingColumn === 'value_date'
+        ? 'value_date = ?'
+        : incomingColumn === 'value_number'
+          ? 'value_number = ?'
+          : 'value_bool = ?';
+
+  // Надгробие собственной строки слоя по тому же естественному ключу —
+  // оживает данными архива.
+  const own = ndb
+    .prepare(
+      `SELECT id FROM property_values -- layers:physical-read — надгробие собственной строки слоя
+        WHERE layer_id = ? AND deleted = 1
+          AND owner_type = ? AND owner_id = ? AND property_id = ?
+        LIMIT 1`,
+    )
+    .get(ndb.layerId, pv.owner_type, resolvedOwnerId, pv.property_id) as
+    | { id: string }
+    | undefined;
+  if (own !== undefined) {
+    warnings.push({
+      code: 'id_tombstone_restored',
+      entity_type: pv.owner_type,
+      entity_id: resolvedOwnerId,
+      details: { property: pv.property_id },
+    });
+    ndb
+      .prepare(
+        `UPDATE property_values SET deleted = 0, owner_type = ?, owner_id = ?, property_id = ?,
+           value_text = NULL, value_date = NULL, value_number = NULL, value_bool = NULL,
+           value_thought_ref = NULL,
+           ${incomingAssign}, updated_at = ?, updated_by = ?, updated_at_ms = ?
+         WHERE id = ? AND layer_id = ?`,
+      )
+      .run(
+        pv.owner_type,
+        resolvedOwnerId,
+        pv.property_id,
+        ...colArgs(incomingColumn, incomingRaw),
+        now,
+        actorUserId,
+        Date.parse(now),
+        own.id,
+        ndb.layerId,
+      );
+    return 'updated';
+  }
+
+  try {
+    ndb
+      .prepare(
+        `INSERT INTO property_values (
+           id, layer_id, deleted, base_version,
+           owner_type, owner_id, property_id,
+           value_text, value_date, value_number, value_bool,
+           updated_at, created_at,
+           created_by, updated_by, created_at_ms, updated_at_ms
+         ) VALUES (?, ?, 0, 0, ?, ?, ?, ${colInit(incomingColumn)}, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        ndb.layerId,
+        pv.owner_type,
+        resolvedOwnerId,
+        pv.property_id,
+        ...colArgs(incomingColumn, incomingRaw),
+        pv.updated_at,
+        createdAt,
+        actorUserId,
+        actorUserId,
+        createdMs,
+        updatedMs,
+      );
+  } catch (err) {
+    rethrowImportConflict(
+      err,
+      'property_value',
       id,
-      pv.owner_type,
-      resolvedOwnerId,
-      pv.property_id,
-      ...colArgs(column, raw),
-      pv.updated_at,
-      createdAt,
-      actorUserId,
-      actorUserId,
-      manifestMomentMs(pv.created_at_ms, createdAt),
-      manifestMomentMs(pv.updated_at_ms, pv.updated_at),
+      `The import conflicts with an existing property value (${id}).`,
+      {
+        owner_type: pv.owner_type,
+        owner_id: resolvedOwnerId,
+        property_id: pv.property_id,
+      },
     );
+  }
+  return 'created';
 }
 
 /**
@@ -1287,14 +3061,6 @@ function columnFor(
   return 'value_text';
 }
 
-/** `value_type` свойства реестра; `null` — свойства нет (значение не применится). */
-function readPropertyValueType(ndb: NetworkDb, propertyId: string): PropertyValueType | null {
-  const row = ndb.prepare('SELECT value_type FROM properties_v WHERE id = ?').get(propertyId) as
-    | { value_type: PropertyValueType }
-    | undefined;
-  return row?.value_type ?? null;
-}
-
 /** Convert a property value to the SQL-friendly representation for its column. */
 function coerce(value: PropertyValueValue): string | number | null {
   if (value === null) return null;
@@ -1310,14 +3076,6 @@ function colInit(column: string): string {
   if (column === 'value_date') return 'NULL, ?, NULL, NULL';
   if (column === 'value_number') return 'NULL, NULL, ?, NULL';
   return 'NULL, NULL, NULL, ?';
-}
-
-/** SQL fragment for the UPDATE clause (same idea, but written with `excluded.`). */
-function colSet(column: string): string {
-  if (column === 'value_text') return 'value_text = excluded.value_text';
-  if (column === 'value_date') return 'value_date = excluded.value_date';
-  if (column === 'value_number') return 'value_number = excluded.value_number';
-  return 'value_bool = excluded.value_bool';
 }
 
 /** Argument slot for the column (others stay NULL). */
@@ -1372,47 +3130,95 @@ function insertAttachment(
   // af6ebdea).
   const nowMs = Date.parse(now);
   const createdMs = Date.parse(a.created_at);
-  ndb
+  const visible = ndb
+    .prepare('SELECT id FROM attachments_v WHERE id = ? LIMIT 1')
+    .get(a.id);
+  if (visible !== undefined) return;
+  // Надгробие собственной строки слоя — оживает данными архива.
+  const own = ndb
     .prepare(
-      `INSERT OR IGNORE INTO attachments (
-         id, owner_type, owner_id, kind, url, file_path, file_size,
-         mime_type, title, description, icon, position,
-         created_at, created_by, updated_by, created_at_ms, updated_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `SELECT id FROM attachments -- layers:physical-read — надгробие собственной строки слоя
+        WHERE id = ? AND layer_id = ? AND deleted = 1 LIMIT 1`,
     )
-    .run(
+    .get(a.id, ndb.layerId) as { id: string } | undefined;
+  if (own !== undefined) {
+    ndb
+      .prepare(
+        `UPDATE attachments SET deleted = 0, owner_type = ?, owner_id = ?, kind = ?, url = ?,
+           file_path = ?, file_size = ?, mime_type = ?, title = ?, description = ?, icon = ?,
+           position = ?, updated_by = ?, updated_at_ms = ?, content_hash = NULL
+         WHERE id = ? AND layer_id = ?`,
+      )
+      .run(
+        a.owner_type,
+        resolvedOwnerId,
+        a.kind,
+        a.url,
+        a.file_path,
+        a.file_size,
+        a.mime_type,
+        a.title,
+        a.description,
+        a.icon,
+        a.position,
+        actorUserId,
+        nowMs,
+        a.id,
+        ndb.layerId,
+      );
+    return;
+  }
+  try {
+    ndb
+      .prepare(
+        `INSERT INTO attachments (
+           id, layer_id, deleted, base_version,
+           owner_type, owner_id, kind, url, file_path, file_size,
+           mime_type, title, description, icon, position,
+           created_at, created_by, updated_by, created_at_ms, updated_at_ms
+         ) VALUES (?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        a.id,
+        ndb.layerId,
+        a.owner_type,
+        resolvedOwnerId,
+        a.kind,
+        a.url,
+        a.file_path,
+        a.file_size,
+        a.mime_type,
+        a.title,
+        a.description,
+        a.icon,
+        a.position,
+        a.created_at,
+        // Авторство — актор импорта (f6210ab6, требование 55010a4c); время из манифеста.
+        actorUserId,
+        actorUserId,
+        Number.isNaN(createdMs) ? nowMs : createdMs,
+        nowMs,
+      );
+  } catch (err) {
+    rethrowImportConflict(
+      err,
+      'attachment',
       a.id,
-      a.owner_type,
-      resolvedOwnerId,
-      a.kind,
-      a.url,
-      a.file_path,
-      a.file_size,
-      a.mime_type,
-      a.title,
-      a.description,
-      a.icon,
-      a.position,
-      a.created_at,
-      // Авторство — актор импорта (f6210ab6, требование 55010a4c); время из манифеста.
-      actorUserId,
-      actorUserId,
-      Number.isNaN(createdMs) ? nowMs : createdMs,
-      nowMs,
+      `The import conflicts with an existing attachment (${a.id}).`,
     );
+  }
 }
 
 /**
- * Есть ли в целевой сети строка вложения с этим id. `attachments.id` —
- * первичный ключ, поэтому именно он определяет идемпотентность повторного
- * импорта (ошибка 626f4ff9): при существующей строке физический файл заново
- * не распаковывается. Читаем физическую таблицу: строка одна на все слои
- * (13-layers.md §5.3), надгробие слоя её не отменяет.
+ * Есть ли в видимом контексте сессии строка вложения с этим id. Определяет
+ * идемпотентность повторного импорта (ошибка 626f4ff9): при существующей
+ * видимой строке физический файл заново не распаковывается. Надгробие слоя
+ * строку скрывает — импорт обязан оживить её данными архива.
  */
 function attachmentRowExists(ndb: NetworkDb, id: string): boolean {
   return (
     ndb
-      .prepare('SELECT 1 FROM attachments WHERE id = ? LIMIT 1') // layers:physical-read — строка вложения одна на все слои
+      .prepare('SELECT 1 FROM attachments_v WHERE id = ? LIMIT 1')
       .get(id) !== undefined
   );
 }
@@ -1439,77 +3245,6 @@ function discardWrittenAttachmentFiles(paths: readonly string[]): void {
 }
 
 /**
- * Живое ребро приёмника с этим id — для сверки с манифестом (ошибка 9be614c4).
- * Вложения связей (889f43a8) адресуются id ребра: `insertLink` пишет `id`
- * манифеста (`INSERT OR IGNORE`), ремапа нет — но привязка допустима, только
- * если живое ребро совпадает с манифестным по концам и типу после remap.
- * Иначе id занят чужим ребром, и данные владельца-связи трогать нельзя.
- *
- * Контекст чтения совпадает с контекстом записи: `insertLink` пишет физически
- * в основу (SQL DEFAULT `layer_id`), поэтому читается физическая `links`
- * основы, а не `links_v` сессионного слоя — иначе надгробие слоя сессии
- * скрывало живое ребро основы и данные владельца-связи пропускались молча
- * (доработка 12г, блокер проверки).
- */
-function liveLinkRow(
-  ndb: NetworkDb,
-  id: string,
-): { source_id: string; target_id: string; type_id: string | null } | undefined {
-  // layers:physical-read — тот же слой, куда физически пишет insertLink (основа).
-  const row = ndb
-    .prepare(
-      `SELECT source_id, target_id, type_id FROM links -- layers:physical-read
-        WHERE id = ? AND layer_id = ? AND deleted = 0 LIMIT 1`,
-    )
-    .get(id, BASE_LAYER_ID) as
-    | { source_id: string; target_id: string; type_id: string | null }
-    | undefined;
-  return row;
-}
-
-/**
- * id живого ребра приёмника с той же тройкой `(source, target, type)` — но
- * другим id: `INSERT OR IGNORE` не создал ребро манифеста из-за UNIQUE тройки
- * (ошибка 9be614c4). Читается основа — тот же контекст, куда физически пишет
- * `insertLink` (доработка 12г). `type_id IS ?` — null-safe сравнение SQLite.
- */
-function liveLinkIdByTriple(
-  ndb: NetworkDb,
-  sourceId: string,
-  targetId: string,
-  typeId: string | null,
-): string | undefined {
-  // layers:physical-read — тот же слой, куда физически пишет insertLink (основа).
-  const row = ndb
-    .prepare(
-      `SELECT id FROM links -- layers:physical-read
-        WHERE source_id = ? AND target_id = ? AND type_id IS ?
-          AND layer_id = ? AND deleted = 0
-        LIMIT 1`,
-    )
-    .get(sourceId, targetId, typeId, BASE_LAYER_ID) as { id: string } | undefined;
-  return row?.id;
-}
-
-/**
- * Ребро с этим id существует в сети-приёмнике как надгробие (`deleted = 1`)
- * в том слое, куда пишет импорт (`insertLink` — SQL DEFAULT основы): `links_v`
- * строку не показывает, но `UNIQUE (id, layer_id)` (без предиката `deleted`)
- * не даёт вставить ребро манифеста — `INSERT OR IGNORE` молча пропускает
- * (доработка 12в ошибки 9be614c4).
- */
-function tombstoneLinkExists(ndb: NetworkDb, id: string): boolean {
-  // layers:physical-read — надгробие скрыто в links_v; ищем и надгробную строку целевого слоя.
-  const row = ndb
-    .prepare(
-      `SELECT 1 FROM links -- layers:physical-read
-        WHERE id = ? AND layer_id = ? AND deleted = 1 LIMIT 1`,
-    )
-    .get(id, BASE_LAYER_ID);
-  return row !== undefined;
-}
-
-/**
  * Строка владения вложения — второй источник истины о владении после
  * миграции 050 (ADR 9f90b010, сущность 2868dac0). Импорт пишет её напрямую,
  * а не каноническим `insertOwnership` (`attachment-service.ts`): тот пишет в
@@ -1524,48 +3259,461 @@ function tombstoneLinkExists(ndb: NetworkDb, id: string): boolean {
  * с той же позицией не меняется. Ошибка 6da6de72: до правки импорт писал
  * только `attachments`, и `listAttachments`/REST не видели вложений.
  */
+/** Строка вложения, видимая в контексте сессии (сырые колонки для слияния). */
+interface VisibleAttachmentRow {
+  id: string;
+  kind: string;
+  url: string | null;
+  file_path: string | null;
+  file_size: number | null;
+  mime_type: string | null;
+  title: string | null;
+  description: string | null;
+  icon: string | null;
+  position: number;
+  content_hash: string | null;
+  created_at: string;
+}
+
+const VISIBLE_ATTACHMENT_COLUMNS =
+  'id, kind, url, file_path, file_size, mime_type, title, description, icon, position, content_hash, created_at';
+
+function sha256Hex(buf: Buffer): string {
+  return createHash('sha256').update(buf).digest('hex');
+}
+
+function readVisibleAttachment(ndb: NetworkDb, id: string): VisibleAttachmentRow | undefined {
+  return ndb
+    .prepare(`SELECT ${VISIBLE_ATTACHMENT_COLUMNS} FROM attachments_v WHERE id = ? LIMIT 1`)
+    .get(id) as VisibleAttachmentRow | undefined;
+}
+
+/** Имя вложения для сопоставления Q13: `title`, иначе basename `file_path`. */
+function attachmentDisplayName(title: string | null, filePath: string | null): string {
+  const fromTitle = (title ?? '').trim();
+  if (fromTitle !== '') return fromTitle;
+  if (filePath === null || filePath === '') return '';
+  const parts = filePath.replace(/\\/g, '/').split('/');
+  return parts[parts.length - 1] ?? '';
+}
+
+/** Снять префикс UUID, который импорт добавляет к имени серверного файла. */
+function stripImportUuidPrefix(name: string): string {
+  return name.replace(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-/i,
+    '',
+  );
+}
+
+function sameAttachmentName(aName: string, bName: string): boolean {
+  if (aName === bName) return true;
+  const a = stripImportUuidPrefix(aName);
+  const b = stripImportUuidPrefix(bName);
+  return a === b;
+}
+
+function storedAttachmentFileSize(ndb: NetworkDb, row: VisibleAttachmentRow): number | null {
+  if (row.kind !== 'file' || row.file_path === null) return null;
+  if (!isServerStoredAttachmentPath(ndb, row.file_path)) return null;
+  try {
+    return statSync(row.file_path).size;
+  } catch {
+    return null;
+  }
+}
+
+function storedAttachmentContentHash(ndb: NetworkDb, row: VisibleAttachmentRow): string | null {
+  if (row.content_hash !== null && row.content_hash !== '') return row.content_hash;
+  if (row.kind !== 'file' || row.file_path === null) return null;
+  if (!isServerStoredAttachmentPath(ndb, row.file_path)) return null;
+  try {
+    return sha256Hex(readFileSync(row.file_path));
+  } catch {
+    return null;
+  }
+}
+
+/** Живой файл сети с тем же содержимым (Q13 — переиспользование файла по хешу). */
+function findReusableAttachmentFilePath(ndb: NetworkDb, hash: string): string | null {
+  // layers:physical-read — байты не дублируются между слоями (как attachment-service).
+  const rows = ndb
+    .prepare(
+      `SELECT file_path FROM attachments -- layers:physical-read
+        WHERE kind = 'file' AND content_hash = ? AND deleted = 0 ORDER BY pk`,
+    )
+    .all(hash) as Array<{ file_path: string | null }>;
+  for (const row of rows) {
+    if (row.file_path === null) continue;
+    if (isServerStoredAttachmentPath(ndb, row.file_path) && existsSync(row.file_path)) {
+      return row.file_path;
+    }
+  }
+  return null;
+}
+
+/** Видимое вложение мысли приёмника, совпавшее по имени+размеру или адресу (Q13). */
+function findNaturalThoughtAttachment(
+  ndb: NetworkDb,
+  ownerId: string,
+  a: EtnxManifest['attachments'][number],
+  fileSize: number | null,
+): VisibleAttachmentRow | undefined {
+  const rows = ndb
+    .prepare(
+      `SELECT ${VISIBLE_ATTACHMENT_COLUMNS.split(', ')
+        .map((col) => `a.${col}`)
+        .join(', ')}
+         FROM attachments_v a
+         JOIN attachment_owners_v o
+           ON o.attachment_id = a.id AND o.owner_type = 'thought' AND o.owner_id = ?
+        WHERE a.kind = ?
+        ORDER BY a.id`,
+    )
+    .all(ownerId, a.kind) as VisibleAttachmentRow[];
+  const archiveName = attachmentDisplayName(a.title, a.file_path);
+  for (const row of rows) {
+    if (a.kind === 'url') {
+      if (row.url === a.url) return row;
+      continue;
+    }
+    const rowName = attachmentDisplayName(row.title, row.file_path);
+    if (!sameAttachmentName(rowName, archiveName)) continue;
+    const rowSize = row.file_size ?? storedAttachmentFileSize(ndb, row);
+    if (fileSize === null || rowSize === fileSize) return row;
+  }
+  return undefined;
+}
+
+interface AttachmentWriteFields {
+  kind: string;
+  url: string | null;
+  file_path: string | null;
+  file_size: number | null;
+  mime_type: string | null;
+  title: string | null;
+  description: string | null;
+  icon: string | null;
+  position: number;
+  content_hash: string | null;
+}
+
+/** Подготовить метаданные и файл импортируемого вложения с переиспользованием хеша. */
+function prepareAttachmentWriteFields(
+  ndb: NetworkDb,
+  a: EtnxManifest['attachments'][number],
+  buf: Buffer | undefined,
+  existing: VisibleAttachmentRow | undefined,
+  attachDir: string,
+  writtenAttachmentFiles: string[],
+  dryRun: boolean,
+): AttachmentWriteFields {
+  let filePath = a.file_path;
+  let contentHash: string | null = null;
+  let fileSize = a.file_size;
+  if (a.kind === 'file' && buf !== undefined) {
+    contentHash = sha256Hex(buf);
+    fileSize = a.file_size ?? buf.length;
+    const existingHash =
+      existing !== undefined && existing.kind === 'file'
+        ? storedAttachmentContentHash(ndb, existing)
+        : null;
+    if (
+      existing !== undefined &&
+      existing.kind === 'file' &&
+      existing.file_path !== null &&
+      existingHash === contentHash
+    ) {
+      filePath = existing.file_path;
+    } else {
+      const reusable = findReusableAttachmentFilePath(ndb, contentHash);
+      if (reusable !== null) {
+        filePath = reusable;
+      } else {
+        const safeRel = (a.file_path ?? 'file').replace(/[^a-zA-Z0-9._-]/g, '_');
+        const localPath = path.join(attachDir, `${randomUUID()}-${safeRel}`);
+        if (!dryRun) {
+          // Список — до записи: неудавшаяся запись тоже не должна оставлять
+          // файл (ошибка 2371b07d).
+          writtenAttachmentFiles.push(localPath);
+          writeFileSync(localPath, buf);
+        }
+        filePath = localPath;
+      }
+    }
+  }
+  return {
+    kind: a.kind,
+    url: a.url,
+    file_path: filePath,
+    file_size: fileSize,
+    mime_type: a.mime_type,
+    title: a.title,
+    description: a.description,
+    icon: a.icon,
+    position: a.position,
+    content_hash: contentHash,
+  };
+}
+
+function attachmentFieldsDiffer(existing: VisibleAttachmentRow, fields: AttachmentWriteFields): boolean {
+  return (
+    existing.kind !== fields.kind ||
+    existing.url !== fields.url ||
+    existing.file_path !== fields.file_path ||
+    existing.file_size !== fields.file_size ||
+    existing.mime_type !== fields.mime_type ||
+    existing.title !== fields.title ||
+    existing.description !== fields.description ||
+    existing.icon !== fields.icon ||
+    existing.position !== fields.position ||
+    existing.content_hash !== fields.content_hash
+  );
+}
+
+function updateMergedAttachment(
+  ndb: NetworkDb,
+  id: string,
+  fields: AttachmentWriteFields,
+  actorUserId: string,
+  nowMs: number,
+): void {
+  materializeShadow(ndb, 'attachments', id);
+  ndb
+    .prepare(
+      `UPDATE attachments SET kind = ?, url = ?, file_path = ?, file_size = ?, mime_type = ?,
+         title = ?, description = ?, icon = ?, position = ?, content_hash = ?,
+         updated_by = ?, updated_at_ms = ?
+       WHERE id = ? AND layer_id = ?`,
+    )
+    .run(
+      fields.kind,
+      fields.url,
+      fields.file_path,
+      fields.file_size,
+      fields.mime_type,
+      fields.title,
+      fields.description,
+      fields.icon,
+      fields.position,
+      fields.content_hash,
+      actorUserId,
+      nowMs,
+      id,
+      ndb.layerId,
+    );
+}
+
+function insertThoughtAttachmentRow(
+  ndb: NetworkDb,
+  a: EtnxManifest['attachments'][number],
+  resolvedOwnerId: string,
+  fields: AttachmentWriteFields,
+  actorUserId: string,
+  nowMs: number,
+): void {
+  const createdMs = Date.parse(a.created_at);
+  try {
+    ndb
+      .prepare(
+        `INSERT INTO attachments (
+           id, layer_id, deleted, base_version,
+           owner_type, owner_id, kind, url, file_path, file_size,
+           mime_type, title, description, icon, position, content_hash,
+           created_at, created_by, updated_by, created_at_ms, updated_at_ms
+         ) VALUES (?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        a.id,
+        ndb.layerId,
+        a.owner_type,
+        resolvedOwnerId,
+        fields.kind,
+        fields.url,
+        fields.file_path,
+        fields.file_size,
+        fields.mime_type,
+        fields.title,
+        fields.description,
+        fields.icon,
+        fields.position,
+        fields.content_hash,
+        a.created_at,
+        actorUserId,
+        actorUserId,
+        Number.isNaN(createdMs) ? nowMs : createdMs,
+        nowMs,
+      );
+  } catch (err) {
+    rethrowImportConflict(
+      err,
+      'attachment',
+      a.id,
+      `The import conflicts with an existing attachment (${a.id}).`,
+    );
+  }
+}
+
+function restoreOwnAttachmentTombstone(
+  ndb: NetworkDb,
+  a: EtnxManifest['attachments'][number],
+  resolvedOwnerId: string,
+  fields: AttachmentWriteFields,
+  actorUserId: string,
+  nowMs: number,
+): boolean {
+  const own = ndb
+    .prepare(
+      `SELECT id FROM attachments -- layers:physical-read — надгробие собственной строки слоя
+        WHERE id = ? AND layer_id = ? AND deleted = 1 LIMIT 1`,
+    )
+    .get(a.id, ndb.layerId) as { id: string } | undefined;
+  if (own === undefined) return false;
+  ndb
+    .prepare(
+      `UPDATE attachments SET deleted = 0, owner_type = ?, owner_id = ?, kind = ?, url = ?,
+         file_path = ?, file_size = ?, mime_type = ?, title = ?, description = ?, icon = ?,
+         position = ?, content_hash = ?, updated_by = ?, updated_at_ms = ?
+       WHERE id = ? AND layer_id = ?`,
+    )
+    .run(
+      a.owner_type,
+      resolvedOwnerId,
+      fields.kind,
+      fields.url,
+      fields.file_path,
+      fields.file_size,
+      fields.mime_type,
+      fields.title,
+      fields.description,
+      fields.icon,
+      fields.position,
+      fields.content_hash,
+      actorUserId,
+      nowMs,
+      a.id,
+      ndb.layerId,
+    );
+  return true;
+}
+
 function insertAttachmentOwnership(
   ndb: NetworkDb,
   a: EtnxManifest['attachments'][number],
   ownerId: string,
   actorUserId: string,
 ): void {
-  ndb
+  // Живое владение в слое держит и тень владельца (как в каноническом
+  // `insertOwnership`, attachment-service.ts).
+  const ownerTable =
+    a.owner_type === 'thought'
+      ? 'thoughts'
+      : a.owner_type === 'link'
+        ? 'links'
+        : 'publications';
+  materializeShadow(ndb, ownerTable, ownerId);
+  const visible = ndb
     .prepare(
-      `INSERT INTO attachment_owners (
-         id, layer_id, deleted, base_version, attachment_id, owner_type, owner_id,
-         position, created_at, created_by
-       ) VALUES (?, '00000000-0000-4000-8000-0000000000ba5e', 0, 0, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(attachment_id, owner_type, owner_id, layer_id) DO UPDATE SET
-         deleted = 0, position = excluded.position`,
+      `SELECT id FROM attachment_owners_v
+        WHERE attachment_id = ? AND owner_type = ? AND owner_id = ? LIMIT 1`,
     )
-    .run(
-      randomUUID(),
+    .get(a.id, a.owner_type, ownerId) as { id: string } | undefined;
+  if (visible !== undefined) {
+    materializeShadow(ndb, 'attachment_owners', visible.id);
+    ndb
+      .prepare(
+        'UPDATE attachment_owners SET deleted = 0, position = ? WHERE id = ? AND layer_id = ?',
+      )
+      .run(a.position, visible.id, ndb.layerId);
+    return;
+  }
+  try {
+    ndb
+      .prepare(
+        `INSERT INTO attachment_owners (
+           id, layer_id, deleted, base_version, attachment_id, owner_type, owner_id,
+           position, created_at, created_by
+         ) VALUES (?, ?, 0, 0, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(attachment_id, owner_type, owner_id, layer_id) DO UPDATE SET
+           deleted = 0, position = excluded.position`,
+      )
+      .run(
+        randomUUID(),
+        ndb.layerId,
+        a.id,
+        a.owner_type,
+        ownerId,
+        a.position,
+        a.created_at,
+        actorUserId,
+      );
+  } catch (err) {
+    rethrowImportConflict(
+      err,
+      'attachment',
       a.id,
-      a.owner_type,
-      ownerId,
-      a.position,
-      a.created_at,
-      actorUserId,
+      `The import conflicts with an existing attachment ownership (${a.id}).`,
     );
+  }
 }
 
 /**
- * Insert a `comment_targets` row for one owner of a comment (m2m, L20):
- * the primary owner or any additional target of a chronological record.
+ * Привязка комментария к владельцу (m2m, L20) — слой-осознанно для обоих видов:
+ * видимая строка читается из `comment_targets_v` (контекст сессии) и при
+ * совпадении не пишется; новая пишется с `layer_id` слоя сессии, а
+ * `ON CONFLICT` оживляет надгробие собственной строки слоя.
  */
+function upsertCommentTarget(
+  ndb: NetworkDb,
+  commentId: string,
+  ownerType: 'thought' | 'link',
+  ownerId: string,
+): void {
+  const visible = ndb
+    .prepare(
+      `SELECT 1 FROM comment_targets_v
+        WHERE comment_id = ? AND owner_type = ? AND owner_id = ? LIMIT 1`,
+    )
+    .get(commentId, ownerType, ownerId);
+  if (visible !== undefined) return;
+  try {
+    ndb
+      .prepare(
+        `INSERT INTO comment_targets (comment_id, owner_type, owner_id, layer_id)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT (comment_id, owner_type, owner_id, layer_id) DO UPDATE SET deleted = 0`,
+      )
+      .run(commentId, ownerType, ownerId, ndb.layerId);
+  } catch (err) {
+    rethrowImportConflict(
+      err,
+      'comment',
+      commentId,
+      `The import conflicts with an existing comment target (${commentId}).`,
+      { owner_type: ownerType, owner_id: ownerId },
+    );
+  }
+}
+
 function insertCommentTarget(
   ndb: NetworkDb,
   commentId: string,
   ownerType: 'thought' | 'link',
   ownerId: string,
 ): void {
-  ndb
-    .prepare(
-      `INSERT OR IGNORE INTO comment_targets (comment_id, owner_type, owner_id)
-       VALUES (?, ?, ?)`,
-    )
-    .run(commentId, ownerType, ownerId);
+  upsertCommentTarget(ndb, commentId, ownerType, ownerId);
+}
+
+/**
+ * Привязка ПОСТОЯННОГО комментария — тот же слой-осознанный писатель
+ * (часть писателя постоянника в пилоте d9db372a).
+ */
+function upsertPermanentCommentTarget(
+  ndb: NetworkDb,
+  commentId: string,
+  ownerType: 'thought' | 'link',
+  ownerId: string,
+): void {
+  upsertCommentTarget(ndb, commentId, ownerType, ownerId);
 }
 
 /**
@@ -1608,6 +3756,67 @@ function resolveCommentTargets(
   return resolved;
 }
 
+/**
+ * Q11: цели-связи записи манифеста (в порядке первичной и `targets`),
+ * которые не переносятся в хронологию (хронология у рёбер упразднена ADR
+ * 45f3d9a4). Возвращаются манифестные id связей; дубликаты схлопываются.
+ */
+function commentLinkTargetIds(c: Comment): string[] {
+  const sourceTargets = Array.isArray(c.targets) ? c.targets : [];
+  const primary: CommentTarget = { owner_type: c.owner_type, owner_id: c.owner_id };
+  const ordered = [primary, ...sourceTargets];
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const t of ordered) {
+    if (t.owner_type !== 'link') continue;
+    if (seen.has(t.owner_id)) continue;
+    seen.add(t.owner_id);
+    ids.push(t.owner_id);
+  }
+  return ids;
+}
+
+/**
+ * Q11: пометка в начале текста переносимой хронологической записи о
+ * пропущенных целях-связях — с указанием, что пропущено, и ID и именем
+ * каждой (решение заказчика 21.12.2026). `warnings[]` для такой записи не
+ * создаётся: детали фиксируются в тексте, итог — в счётчике
+ * `chronological_link_targets_skipped`.
+ */
+function chronologySkippedLinksPrefix(
+  links: ReadonlyArray<{ id: string; name: string }>,
+): string {
+  if (links.length === 0) return '';
+  const describe = (l: { id: string; name: string }): string =>
+    `цель-связь «${l.name}» (\`${l.id}\`)`;
+  if (links.length === 1) {
+    return `Пропущено при импорте: ${describe(links[0]!)}.`;
+  }
+  return `Пропущено при импорте:\n${links
+    .map((l) => `- ${describe(l)}`)
+    .join('\n')}`;
+}
+
+/**
+ * Предупреждение о превышении лимита целей хроно-записи (решение заказчика
+ * 21.12.2026, ошибка 44d9a5c5, спека 80acb4cf, требование 6679e3d3).
+ *
+ * Импорт не отклоняет и не усекает такую запись: она переносится целиком со
+ * всеми целями-мыслями, а превышение `COMMENT_TARGETS_MAX` адресуется
+ * машинным предупреждением (`entity_type: 'comment'`, `entity_id` — id записи
+ * хроники, `details: { count, limit }`). `count` — число целей-мыслей: цели-
+ * связи отбрасываются по ADR 45f3d9a4 и в лимит не входят.
+ */
+function commentTargetsLimitWarning(commentId: string, count: number): ImportWarning | null {
+  if (count <= COMMENT_TARGETS_MAX) return null;
+  return {
+    code: 'comment_targets_limit_exceeded',
+    entity_type: 'comment',
+    entity_id: commentId,
+    details: { count, limit: COMMENT_TARGETS_MAX },
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Публикации и полки (0.11.1, задача 950e0a59; требование de697045)
 // ---------------------------------------------------------------------------
@@ -1629,7 +3838,9 @@ function upsertPublication(
   ndb: NetworkDb,
   p: Publication,
   actorUserId: string,
-): 'created' | 'updated' {
+  now: string,
+  warnings: ImportWarning[],
+): { action: 'created' | 'updated'; id: string } {
   const titleRecipe = p.title_recipe === null ? null : JSON.stringify(p.title_recipe);
   // Настройка иерархии разделов (0.17.2, задача dea01588): манифест прежних
   // версий поля не несёт — это NULL (структурные связи), версия формата не
@@ -1640,9 +3851,8 @@ function upsertPublication(
       : JSON.stringify(p.section_hierarchy);
   const textSources = JSON.stringify(p.text_sources ?? []);
   const extraProperties = JSON.stringify(p.extra_properties ?? []);
-  const existing = ndb.prepare('SELECT 1 FROM publications_v WHERE id = ? LIMIT 1').get(p.id);
-  if (existing !== undefined) {
-    // layers:physical-write — импорт применяет строки снапшота по id во всех слоях
+  const applyUpdate = (actualId: string): void => {
+    materializeShadow(ndb, 'publications', actualId);
     ndb
       .prepare(
         `UPDATE publications SET
@@ -1652,7 +3862,7 @@ function upsertPublication(
            numbering_from = ?, numbering_to = ?,
            active = ?, marked_for_deletion = ?, marked_for_deletion_at = ?,
            marked_for_deletion_by = ?, version = ?, updated_at = ?, updated_by = ?
-         WHERE id = ?`,
+         WHERE id = ? AND layer_id = ?`,
       )
       .run(
         p.title,
@@ -1676,47 +3886,126 @@ function upsertPublication(
         p.updated_at,
         // Авторство — актор импорта (f6210ab6, требование 55010a4c).
         actorUserId,
-        p.id,
+        actualId,
+        ndb.layerId,
       );
-    return 'updated';
+  };
+  // Q15 (вариант (в)): приоритет ID → нормализованное название; совпавшая
+  // публикация обновляется всеми полями архива, кроме ID, дубль не создаётся.
+  const existing = ndb
+    .prepare('SELECT id FROM publications_v WHERE id = ? LIMIT 1')
+    .get(p.id) as { id: string } | undefined;
+  if (existing !== undefined) {
+    applyUpdate(p.id);
+    return { action: 'updated', id: p.id };
   }
-  ndb
+  // Надгробие собственной строки слоя — оживает данными архива (version + 1,
+  // updated_at — момент импорта; created_at не меняется; Q6).
+  const own = ndb
     .prepare(
-      `INSERT INTO publications (
-         id, title, subtitle, summary_md, authorship, cover_attachment_id, cover_url,
-         assembly_date, title_recipe, section_hierarchy, text_sources, extra_properties,
-         numbering_from, numbering_to, active, marked_for_deletion,
-         marked_for_deletion_at, marked_for_deletion_by, version,
-         created_at, created_by, updated_at, updated_by
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `SELECT id FROM publications -- layers:physical-read — надгробие собственной строки слоя
+        WHERE id = ? AND layer_id = ? AND deleted = 1 LIMIT 1`,
     )
-    .run(
+    .get(p.id, ndb.layerId) as { id: string } | undefined;
+  if (own !== undefined) {
+    ndb
+      .prepare(
+        `UPDATE publications SET deleted = 0,
+           title = ?, subtitle = ?, summary_md = ?, authorship = ?,
+           cover_attachment_id = ?, cover_url = ?, assembly_date = ?, title_recipe = ?,
+           section_hierarchy = ?, text_sources = ?, extra_properties = ?,
+           numbering_from = ?, numbering_to = ?,
+           active = ?, marked_for_deletion = ?, marked_for_deletion_at = ?,
+           marked_for_deletion_by = ?, version = version + 1, updated_at = ?, updated_by = ?
+         WHERE id = ? AND layer_id = ?`,
+      )
+      .run(
+        p.title,
+        p.subtitle,
+        p.summary_md,
+        p.authorship,
+        p.cover_attachment_id,
+        p.cover_url,
+        p.assembly_date,
+        titleRecipe,
+        sectionHierarchy,
+        textSources,
+        extraProperties,
+        p.numbering_from,
+        p.numbering_to,
+        p.active ? 1 : 0,
+        p.marked_for_deletion ? 1 : 0,
+        p.marked_for_deletion_at,
+        p.marked_for_deletion_by,
+        now,
+        actorUserId,
+        p.id,
+        ndb.layerId,
+      );
+    warnings.push({
+      code: 'id_tombstone_restored',
+      entity_type: 'publication',
+      entity_id: p.id,
+    });
+    return { action: 'updated', id: p.id };
+  }
+  const titleKey = normalizeTitle(p.title ?? '');
+  const visibleRows = ndb
+    .prepare('SELECT id, title FROM publications_v ORDER BY created_at, id')
+    .all() as Array<{ id: string; title: string | null }>;
+  const byName = visibleRows.find((row) => normalizeTitle(row.title ?? '') === titleKey);
+  if (byName !== undefined) {
+    applyUpdate(byName.id);
+    return { action: 'updated', id: byName.id };
+  }
+  try {
+    ndb
+      .prepare(
+        `INSERT INTO publications (
+           id, layer_id, deleted, base_version,
+           title, subtitle, summary_md, authorship, cover_attachment_id, cover_url,
+           assembly_date, title_recipe, section_hierarchy, text_sources, extra_properties,
+           numbering_from, numbering_to, active, marked_for_deletion,
+           marked_for_deletion_at, marked_for_deletion_by, version,
+           created_at, created_by, updated_at, updated_by
+         ) VALUES (?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        p.id,
+        ndb.layerId,
+        p.title,
+        p.subtitle,
+        p.summary_md,
+        p.authorship,
+        p.cover_attachment_id,
+        p.cover_url,
+        p.assembly_date,
+        titleRecipe,
+        sectionHierarchy,
+        textSources,
+        extraProperties,
+        p.numbering_from,
+        p.numbering_to,
+        p.active ? 1 : 0,
+        p.marked_for_deletion ? 1 : 0,
+        p.marked_for_deletion_at,
+        p.marked_for_deletion_by,
+        p.version,
+        p.created_at,
+        // Авторство — актор импорта (f6210ab6, требование 55010a4c).
+        actorUserId,
+        p.updated_at,
+        actorUserId,
+      );
+    return { action: 'created', id: p.id };
+  } catch (err) {
+    rethrowImportConflict(
+      err,
+      'publication',
       p.id,
-      p.title,
-      p.subtitle,
-      p.summary_md,
-      p.authorship,
-      p.cover_attachment_id,
-      p.cover_url,
-      p.assembly_date,
-      titleRecipe,
-      sectionHierarchy,
-      textSources,
-      extraProperties,
-      p.numbering_from,
-      p.numbering_to,
-      p.active ? 1 : 0,
-      p.marked_for_deletion ? 1 : 0,
-      p.marked_for_deletion_at,
-      p.marked_for_deletion_by,
-      p.version,
-      p.created_at,
-      // Авторство — актор импорта (f6210ab6, требование 55010a4c).
-      actorUserId,
-      p.updated_at,
-      actorUserId,
+      `The import conflicts with an existing publication (${p.id}).`,
     );
-  return 'created';
+  }
 }
 
 /**
@@ -1731,15 +4020,38 @@ function upsertPublicationOrder(
   now: string,
 ): void {
   const id = publicationOrderId(row.publication_id, row.node_key);
-  ndb
-    .prepare(
-      `INSERT INTO publication_order (id, publication_id, node_key, position, updated_at, updated_by)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id, layer_id) DO UPDATE SET
-         position = excluded.position, deleted = 0,
-         updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-    )
-    .run(id, row.publication_id, row.node_key, row.position, now, actorUserId);
+  const visible = ndb
+    .prepare('SELECT id FROM publication_order_v WHERE id = ? LIMIT 1')
+    .get(id) as { id: string } | undefined;
+  if (visible !== undefined) {
+    materializeShadow(ndb, 'publication_order', visible.id);
+    ndb
+      .prepare(
+        `UPDATE publication_order SET deleted = 0, position = ?, updated_at = ?, updated_by = ?
+         WHERE id = ? AND layer_id = ?`,
+      )
+      .run(row.position, now, actorUserId, visible.id, ndb.layerId);
+    return;
+  }
+  try {
+    ndb
+      .prepare(
+        `INSERT INTO publication_order (
+           id, layer_id, deleted, base_version, publication_id, node_key, position, updated_at, updated_by
+         ) VALUES (?, ?, 0, 0, ?, ?, ?, ?, ?)
+         ON CONFLICT(id, layer_id) DO UPDATE SET
+           deleted = 0, publication_id = excluded.publication_id, node_key = excluded.node_key,
+           position = excluded.position, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      )
+      .run(id, ndb.layerId, row.publication_id, row.node_key, row.position, now, actorUserId);
+  } catch (err) {
+    rethrowImportConflict(
+      err,
+      'publication_order',
+      id,
+      `The import conflicts with an existing publication order row (${id}).`,
+    );
+  }
 }
 
 /** Идемпотентный upsert исключения мысли из публикации (детерминированный id). */
@@ -1750,13 +4062,35 @@ function upsertPublicationExclusion(
   actorUserId: string,
 ): void {
   const id = publicationExclusionId(row.publication_id, thoughtId);
-  ndb
-    .prepare(
-      `INSERT INTO publication_exclusions (id, publication_id, thought_id, created_at, created_by)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(id, layer_id) DO UPDATE SET deleted = 0`,
-    )
-    .run(id, row.publication_id, thoughtId, row.created_at, actorUserId);
+  const visible = ndb
+    .prepare('SELECT id FROM publication_exclusions_v WHERE id = ? LIMIT 1')
+    .get(id) as { id: string } | undefined;
+  if (visible !== undefined) {
+    materializeShadow(ndb, 'publication_exclusions', visible.id);
+    ndb
+      .prepare(
+        'UPDATE publication_exclusions SET deleted = 0 WHERE id = ? AND layer_id = ?',
+      )
+      .run(visible.id, ndb.layerId);
+    return;
+  }
+  try {
+    ndb
+      .prepare(
+        `INSERT INTO publication_exclusions (
+           id, layer_id, deleted, base_version, publication_id, thought_id, created_at, created_by
+         ) VALUES (?, ?, 0, 0, ?, ?, ?, ?)
+         ON CONFLICT(id, layer_id) DO UPDATE SET deleted = 0`,
+      )
+      .run(id, ndb.layerId, row.publication_id, thoughtId, row.created_at, actorUserId);
+  } catch (err) {
+    rethrowImportConflict(
+      err,
+      'publication_exclusion',
+      id,
+      `The import conflicts with an existing publication exclusion (${id}).`,
+    );
+  }
 }
 
 /**
@@ -1770,108 +4104,169 @@ function upsertShelf(
   ndb: NetworkDb,
   row: EtnxShelf,
   actorUserId: string,
-): 'created' | 'updated' {
+  now: string,
+  warnings: ImportWarning[],
+): { action: 'created' | 'updated'; id: string } {
   const marked = row.marked_for_deletion === true ? 1 : 0;
   const markedAt = row.marked_for_deletion_at ?? null;
   const markedBy = row.marked_for_deletion_by ?? null;
-  const existing = ndb.prepare('SELECT 1 FROM shelves_v WHERE id = ? LIMIT 1').get(row.id);
+  const conflictMessage = 'a shelf with this name already exists';
+  const titleKey = normalizeTitle(row.title);
+  const updateExisting = (actualId: string, updateOwnTombstone: boolean): void => {
+    materializeShadow(ndb, 'shelves', actualId);
+    try {
+      if (updateOwnTombstone) {
+        ndb
+          .prepare(
+            `UPDATE shelves SET deleted = 0, title = ?, title_key = ?, position = ?,
+               version = version + 1, marked_for_deletion = ?, marked_for_deletion_at = ?,
+               marked_for_deletion_by = ?, updated_at = ?, updated_by = ?
+             WHERE id = ? AND layer_id = ?`,
+          )
+          .run(
+            row.title,
+            titleKey,
+            row.position,
+            marked,
+            markedAt,
+            markedBy,
+            now,
+            actorUserId,
+            actualId,
+            ndb.layerId,
+          );
+      } else {
+        ndb
+          .prepare(
+            `UPDATE shelves SET title = ?, title_key = ?, position = ?, version = ?,
+               marked_for_deletion = ?, marked_for_deletion_at = ?, marked_for_deletion_by = ?,
+               updated_at = ?, updated_by = ? WHERE id = ? AND layer_id = ?`,
+          )
+          .run(
+            row.title,
+            titleKey,
+            row.position,
+            row.version,
+            marked,
+            markedAt,
+            markedBy,
+            row.updated_at,
+            actorUserId,
+            actualId,
+            ndb.layerId,
+          );
+      }
+    } catch (err) {
+      rethrowImportConflict(err, 'shelf', actualId, conflictMessage, {
+        field: 'title',
+        code: 'shelf_title_taken',
+      });
+    }
+  };
+  // Q15 (вариант (в)): приоритет ID (включая собственное надгробие слоя),
+  // затем нормализованное название; совпавшая полка обновляется всеми
+  // полями архива, кроме ID; дубль не создаётся, конфликт уникальности —
+  // не ошибка (совпадение по названию разрешает его слиянием).
+  const existing = ndb
+    .prepare('SELECT id FROM shelves_v WHERE id = ? LIMIT 1')
+    .get(row.id) as { id: string } | undefined;
   if (existing !== undefined) {
-    // layers:physical-write — импорт применяет строки снапшота по id во всех слоях
+    updateExisting(row.id, false);
+    return { action: 'updated', id: row.id };
+  }
+  const own = ndb
+    .prepare(
+      `SELECT id FROM shelves -- layers:physical-read — надгробие собственной строки слоя
+        WHERE id = ? AND layer_id = ? AND deleted = 1 LIMIT 1`,
+    )
+    .get(row.id, ndb.layerId) as { id: string } | undefined;
+  if (own !== undefined) {
+    updateExisting(row.id, true);
+    warnings.push({
+      code: 'id_tombstone_restored',
+      entity_type: 'shelf',
+      entity_id: row.id,
+    });
+    return { action: 'updated', id: row.id };
+  }
+  const byName = ndb
+    .prepare(
+      `SELECT id FROM shelves_v WHERE title_key = ? ORDER BY created_at, id LIMIT 1`,
+    )
+    .get(titleKey) as { id: string } | undefined;
+  if (byName !== undefined) {
+    updateExisting(byName.id, false);
+    return { action: 'updated', id: byName.id };
+  }
+  try {
     ndb
       .prepare(
-        `UPDATE shelves SET title = ?, title_key = ?, position = ?, version = ?,
-           marked_for_deletion = ?, marked_for_deletion_at = ?, marked_for_deletion_by = ?,
-           updated_at = ?, updated_by = ? WHERE id = ?`,
+        `INSERT INTO shelves (
+           id, layer_id, deleted, base_version, title, title_key, position, version,
+           marked_for_deletion, marked_for_deletion_at, marked_for_deletion_by,
+           created_at, created_by, updated_at, updated_by
+         ) VALUES (?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
+        row.id,
+        ndb.layerId,
         row.title,
-        normalizeTitle(row.title),
+        titleKey,
         row.position,
         row.version,
         marked,
         markedAt,
         markedBy,
+        row.created_at,
+        actorUserId,
         row.updated_at,
         actorUserId,
-        row.id,
       );
-    return 'updated';
+  } catch (err) {
+    rethrowImportConflict(err, 'shelf', row.id, conflictMessage, {
+      field: 'title',
+      code: 'shelf_title_taken',
+    });
   }
-  ndb
-    .prepare(
-      `INSERT INTO shelves (id, title, title_key, position, version,
-         marked_for_deletion, marked_for_deletion_at, marked_for_deletion_by,
-         created_at, created_by, updated_at, updated_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      row.id,
-      row.title,
-      normalizeTitle(row.title),
-      row.position,
-      row.version,
-      marked,
-      markedAt,
-      markedBy,
-      row.created_at,
-      actorUserId,
-      row.updated_at,
-      actorUserId,
-    );
-  return 'created';
+  return { action: 'created', id: row.id };
 }
 
 /** Идемпотентный upsert элемента состава полки (детерминированный id). */
 function upsertShelfItem(ndb: NetworkDb, row: EtnxShelfItem): void {
   const id = shelfItemId(row.shelf_id, row.publication_id);
-  ndb
-    .prepare(
-      `INSERT INTO shelf_items (id, shelf_id, publication_id, position)
-       VALUES (?, ?, ?, ?)
-       ON CONFLICT(id, layer_id) DO UPDATE SET position = excluded.position, deleted = 0`,
-    )
-    .run(id, row.shelf_id, row.publication_id, row.position);
+  const visible = ndb
+    .prepare('SELECT id FROM shelf_items_v WHERE id = ? LIMIT 1')
+    .get(id) as { id: string } | undefined;
+  if (visible !== undefined) {
+    materializeShadow(ndb, 'shelf_items', visible.id);
+    ndb
+      .prepare(
+        'UPDATE shelf_items SET deleted = 0, position = ? WHERE id = ? AND layer_id = ?',
+      )
+      .run(row.position, visible.id, ndb.layerId);
+    return;
+  }
+  try {
+    ndb
+      .prepare(
+        `INSERT INTO shelf_items (id, layer_id, deleted, base_version, shelf_id, publication_id, position)
+         VALUES (?, ?, 0, 0, ?, ?, ?)
+         ON CONFLICT(id, layer_id) DO UPDATE SET position = excluded.position, deleted = 0`,
+      )
+      .run(id, ndb.layerId, row.shelf_id, row.publication_id, row.position);
+  } catch (err) {
+    rethrowImportConflict(
+      err,
+      'shelf_item',
+      id,
+      `The import conflicts with an existing shelf item (${id}).`,
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
 // Main entry point
 // ---------------------------------------------------------------------------
-
-/**
- * Временная мера до техпроекта `6d4161de-1751-4a9a-992d-4042c55c07e1`
- * (задача 8d7ba446): импорт `.etnx` в сессии небазового слоя отклоняется
- * доменной ошибкой ДО записи.
- *
- * Писатели `applyManifest` кладут строки в физические таблицы основы, не
- * глядя на слой соединения (ошибка 49450704): в сессии слоя это меняло бы
- * основу, а на надгробиях слоя дало бы дубль мысли, молчаливый пропуск
- * комментария или сырую `SQLITE_CONSTRAINT_UNIQUE`. Пока архитектурной
- * правки нет, весь класс закрыт отказом на входе: REST `preview`/`commit` и
- * MCP-импорт (`dry_run`, `subgraph`) зовут эти же доменные функции.
- *
- * Признак слоя — слой соединения (`ndb.layerId`), а не параметр запроса.
- * Сообщение английское (ADR daab6ac4), но адресовано пользователю: называет
- * текущий слой и подсказывает переключиться на основу; машинные поля —
- * `details.code`/`layer_id`/`layer_title`. Мера снимается вместе с
- * техпроектом.
- */
-export function assertEtnxImportInBaseLayer(ndb: NetworkDb): void {
-  if (isBaseContext(ndb)) return;
-  const layer = ndb
-    .prepare('SELECT title FROM layers WHERE id = ? LIMIT 1')
-    .get(ndb.layerId) as { title: string } | undefined;
-  const layerTitle = layer?.title ?? ndb.layerId;
-  throw new EtnError(
-    'VALIDATION_ERROR',
-    `Importing into the layer "${layerTitle}" is not supported yet. ` +
-      'Switch to the base layer and try again.',
-    {
-      code: 'import_layer_unsupported',
-      layer_id: ndb.layerId,
-      layer_title: layer?.title ?? null,
-    },
-  );
-}
 
 /**
  * Apply a `.etnx` archive to the target network in one transaction.
@@ -1882,7 +4277,6 @@ export async function importFromEtnx(
   opts: ImportOptions,
   logger: Logger,
 ): Promise<ImportResult> {
-  assertEtnxImportInBaseLayer(ndb);
   try {
     const { manifest, attachments } = await readArchive(zipBuffer, logger);
     return applyManifest(ndb, manifest, attachments, opts, logger);
@@ -1909,79 +4303,41 @@ export async function readManifestFromBuffer(
   return manifest;
 }
 
-/** План импорта мыслей с учётом `collision_policy` — для превью `dry_run`. */
-export interface ImportThoughtPlan {
-  thoughts_to_create: number;
-  thoughts_to_reuse: number;
-  thoughts_to_skip: number;
-  /**
-   * `true`, когда политика `fail` и есть конфликты: импорт будет ОТВЕРГНУТ
-   * целиком (ничего не создастся, не переиспользуется и не пропустится).
-   * Отличает отказ `fail` от реального пропуска `skip` (мелкий дефект
-   * превью, 0.8.3).
-   */
-  rejected: boolean;
-  conflicts: ImportConflict[];
+/** Служебный сигнал отката пробного импорта (dry-run) внутри транзакции. */
+class DryRunRollback {
+  constructor(readonly value: { result: ImportResult; plan: ImportPlan }) {}
 }
 
 /**
- * Отражают ли план `overwrite`/`fail`-без-конфликтов обновление существующей
- * мысли, `fail`-с-конфликтами — полный отказ (`rejected: true`, счётчики
- * нулевые), `skip` — пропуск, `rename` — создание новой. Используется
- * `etn.import.dry_run`, чтобы превью совпадало с фактическим поведением
- * `importFromEtnx` (ошибки ebe93450, 0.8.3).
+ * Общая функция плана импорта `.etnx` (требование 6679e3d3, Q16): выполняет
+ * тот же `applyManifest` в режиме dry-run и откатывает транзакцию, поэтому
+ * план, конфликты и предупреждения совпадают с фактом применения.
  */
-export function planImportThoughts(
+export function planImportManifest(
   ndb: NetworkDb,
   manifest: EtnxManifest,
-  policy: ImportCollisionPolicy,
-): ImportThoughtPlan {
-  const conflicts = findImportConflicts(ndb, manifest);
-  const total = manifest.thoughts.length;
-  if (policy === 'fail' && conflicts.length > 0) {
-    // `fail` отвергает весь импорт — превью не должно показывать это как
-    // «пропуск» (`skip`): счётчики нулевые, отказ — в `rejected` + `conflicts`.
-    return {
-      thoughts_to_create: 0,
-      thoughts_to_reuse: 0,
-      thoughts_to_skip: 0,
-      rejected: true,
-      conflicts,
-    };
-  }
-  if (policy === 'skip') {
-    const skipped = computeSkippedThoughtIds(ndb, manifest);
-    return {
-      thoughts_to_create: total - skipped.size,
-      thoughts_to_reuse: 0,
-      thoughts_to_skip: skipped.size,
-      rejected: false,
-      conflicts,
-    };
-  }
-  if (policy === 'rename') {
-    return {
-      thoughts_to_create: total,
-      thoughts_to_reuse: 0,
-      thoughts_to_skip: 0,
-      rejected: false,
-      conflicts,
-    };
-  }
-  // `overwrite` (по умолчанию) и `fail` без конфликтов: существующая мысль
-  // обновляется/переиспользуется, новые создаются.
-  return {
-    thoughts_to_create: total - conflicts.length,
-    thoughts_to_reuse: conflicts.length,
-    thoughts_to_skip: 0,
-    rejected: false,
-    conflicts,
-  };
+  attachments: Map<string, Buffer>,
+  logger: Logger,
+  actorUserId = '',
+): { plan: ImportPlan; conflicts: ImportConflict[]; warnings: ImportWarning[] } {
+  const parentThoughtId = getHomeThoughtId(ndb) ?? randomUUID();
+  const { result, plan } = applyManifest(
+    ndb,
+    manifest,
+    attachments,
+    { actorUserId, parentThoughtId },
+    logger,
+    true,
+  );
+  return { plan, conflicts: findImportConflicts(ndb, manifest), warnings: result.warnings };
 }
 
 /**
  * Apply a pre-parsed manifest (no zip reading). Public for tests and for the
  * preview route when it already has the manifest in hand.
+ *
+ * `dryRun: true` — служебный режим общей функции плана: транзакция
+ * откатывается, возвращается `{ result, plan }` (требование 6679e3d3).
  */
 export function applyManifest(
   ndb: NetworkDb,
@@ -1989,7 +4345,23 @@ export function applyManifest(
   attachments: Map<string, Buffer>,
   opts: ImportOptions,
   logger: Logger,
-): ImportResult {
+): ImportResult;
+export function applyManifest(
+  ndb: NetworkDb,
+  manifest: EtnxManifest,
+  attachments: Map<string, Buffer>,
+  opts: ImportOptions,
+  logger: Logger,
+  dryRun: true,
+): { result: ImportResult; plan: ImportPlan };
+export function applyManifest(
+  ndb: NetworkDb,
+  manifest: EtnxManifest,
+  attachments: Map<string, Buffer>,
+  opts: ImportOptions,
+  logger: Logger,
+  dryRun = false,
+): ImportResult | { result: ImportResult; plan: ImportPlan } {
   const now = new Date().toISOString();
   const includeTypes = opts.slices?.include_types ?? true;
   const includeAttachments = opts.slices?.include_attachments ?? true;
@@ -2002,7 +4374,7 @@ export function applyManifest(
    * локально и убирается в `catch`.
    */
   const writtenAttachmentFiles: string[] = [];
-  const applyInsideTransaction = (): ImportResult => {
+  const applyInsideTransaction = (): { result: ImportResult; plan: ImportPlan } => {
     const summary: ImportSummary = {
       thought_types_created: 0,
       thought_types_reused: 0,
@@ -2015,12 +4387,11 @@ export function applyManifest(
       thoughts_reused: 0,
       thoughts_skipped: 0,
       links_created: 0,
-      link_collisions: 0,
       link_duplicates: 0,
-      link_tombstones: 0,
       permanent_comments_updated: 0,
       chronological_comments_added: 0,
       chronological_comments_skipped: 0,
+      chronological_link_targets_skipped: 0,
       property_values_set: 0,
       attachments_imported: 0,
       attachments_skipped: 0,
@@ -2029,7 +4400,21 @@ export function applyManifest(
       publication_order_skipped: 0,
       shelves_created: 0,
       shelves_updated: 0,
+      warnings: [],
       manifest_version: manifest.version,
+    };
+    const plan: ImportPlan = {
+      rejected: false,
+      thoughts: { create: 0, update: 0, reuse: 0, skip: 0, restore: 0 },
+      links: { create: 0, update: 0, reuse: 0, skip: 0, restore: 0 },
+      comments: { create: 0, update: 0, skip: 0, restore: 0 },
+      attachments: { create: 0, skip: 0 },
+      thought_types: { create: 0, reuse: 0 },
+      link_types: { create: 0, reuse: 0 },
+      properties: { create: 0, reuse: 0 },
+      type_properties: { create: 0, reuse: 0 },
+      publications: { create: 0, update: 0, reuse: 0 },
+      shelves: { create: 0, update: 0, reuse: 0 },
     };
     const thoughtIdRemap = new Map<string, string>();
     const typeIdRemap = new Map<string, string>();
@@ -2040,31 +4425,88 @@ export function applyManifest(
     const legacyRefProps = new Set<string>();
     const createdThoughtIds: string[] = [];
     const createdLinkIds: string[] = [];
+    const createdLinkIdSet = new Set<string>();
+    const updatedLinkIds: string[] = [];
+    const updatedThoughtIds: string[] = [];
     const updatedCommentIds: string[] = [];
+    const createdAttachmentIds: string[] = [];
+    const updatedAttachmentIds: string[] = [];
+    /** Манифестный id вложения → фактический id строки после слияния по имени/адресу. */
+    const attachmentIdRemap = new Map<string, string>();
+    const markThoughtUpdated = (id: string): void => {
+      if (!updatedThoughtIds.includes(id)) updatedThoughtIds.push(id);
+    };
+    const markLinkCreated = (id: string): void => {
+      if (createdLinkIdSet.has(id)) return;
+      createdLinkIdSet.add(id);
+      createdLinkIds.push(id);
+    };
+    const markLinkUpdated = (id: string): void => {
+      // Новая связь этого импорта — создание, а не слияние: она идёт только
+      // в createdLinkIds (событие link.created, не link.updated).
+      if (createdLinkIdSet.has(id)) return;
+      if (!updatedLinkIds.includes(id)) updatedLinkIds.push(id);
+    };
+    const markCommentUpdated = (id: string): void => {
+      if (!updatedCommentIds.includes(id)) updatedCommentIds.push(id);
+    };
+    const markAttachmentUpdated = (id: string): void => {
+      if (!updatedAttachmentIds.includes(id)) updatedAttachmentIds.push(id);
+    };
+
+    // Переопределения свойств типов `.etnx` не переносятся (спека формата
+    // 2075182d, решение заказчика): секция в манифесте — предупреждение, не ошибка.
+    if (Object.prototype.hasOwnProperty.call(manifest, 'type_property_overrides')) {
+      const overrides = (manifest as unknown as Record<string, unknown>)['type_property_overrides'];
+      summary.warnings.push({ code: 'type_property_overrides_skipped' });
+      logger.warn(
+        {
+          count: Array.isArray(overrides) ? overrides.length : 0,
+        },
+        'import: type_property_overrides section skipped',
+      );
+    }
 
     // 1. Thought types ------------------------------------------------------
     if (includeTypes) {
-      // Проход 1: вставка типов и построение remap (id манифеста → выживший
-      // id целевой сети). Счётчики — по фактической вставке (`changes`),
-      // иначе отчёт врёт (ошибка e7d1b27a). Тип, слитый по имени, попадает в
-      // remap под чужим id — мысли и привязки резолвятся через него.
-      const createdThoughtTypeIds = new Set<string>();
+      // Проход 1: вставка/обновление типов и построение remap (id манифеста →
+      // выживший id целевой сети). Счётчики — по фактической вставке
+      // (`changes`), иначе отчёт врёт (ошибка e7d1b27a). Тип, слитый по имени,
+      // попадает в remap под чужим id — мысли и привязки резолвятся через него.
+      const placedThoughtTypeIds = new Set<string>();
       for (const t of manifest.thought_types) {
-        const { created } = insertThoughtType(ndb, t, opts.actorUserId);
-        const survivingId = created ? t.id : resolveThoughtTypeId(ndb, t);
-        typeIdRemap.set(t.id, survivingId);
-        if (created) {
-          createdThoughtTypeIds.add(t.id);
+        const outcome = insertThoughtType(ndb, t, opts.actorUserId, now, summary.warnings);
+        typeIdRemap.set(t.id, outcome.id);
+        if (outcome.created) {
           summary.thought_types_created += 1;
+          plan.thought_types.create += 1;
         } else {
           summary.thought_types_reused += 1;
+          plan.thought_types.reuse += 1;
+        }
+        if (outcome.created || outcome.restored || outcome.id === t.id) {
+          placedThoughtTypeIds.add(t.id);
         }
       }
-      // Проход 2: иерархия созданных типов — родитель резолвится через remap
-      // (родитель может быть слит по имени) с фолбэком на корень целевой
-      // сети, если родителя нет ни в манифесте, ни в цели.
+      // Q7: расхождения типа, сопоставленного только по имени.
       for (const t of manifest.thought_types) {
-        if (!createdThoughtTypeIds.has(t.id)) continue;
+        const actualId = typeIdRemap.get(t.id);
+        if (actualId === undefined || actualId === t.id) continue;
+        const resolvedParentId =
+          t.parent_id === null ? null : typeIdRemap.get(t.parent_id) ?? t.parent_id;
+        pushThoughtTypeNameMismatchWarnings(
+          ndb,
+          t,
+          actualId,
+          resolvedParentId,
+          summary.warnings,
+        );
+      }
+      // Проход 2: иерархия созданных/восстановленных/обновлённых типов —
+      // родитель резолвится через remap (родитель может быть слит по имени) с
+      // фолбэком на корень целевой сети, если родителя нет ни в манифесте, ни в цели.
+      for (const t of manifest.thought_types) {
+        if (!placedThoughtTypeIds.has(t.id)) continue;
         const survivingId = typeIdRemap.get(t.id) ?? t.id;
         const parentId =
           t.parent_id === null ? null : typeIdRemap.get(t.parent_id) ?? t.parent_id;
@@ -2072,20 +4514,30 @@ export function applyManifest(
       }
 
       // 2. Link types ---------------------------------------------------------
-      const createdLinkTypeIds = new Set<string>();
+      const placedLinkTypeIds = new Set<string>();
       for (const t of manifest.link_types) {
-        const { created } = insertLinkType(ndb, t, opts.actorUserId);
-        const survivingId = created ? t.id : resolveLinkTypeId(ndb, t);
-        linkTypeIdRemap.set(t.id, survivingId);
-        if (created) {
-          createdLinkTypeIds.add(t.id);
+        const outcome = insertLinkType(ndb, t, opts.actorUserId, now, summary.warnings);
+        linkTypeIdRemap.set(t.id, outcome.id);
+        if (outcome.created) {
           summary.link_types_created += 1;
+          plan.link_types.create += 1;
         } else {
           summary.link_types_reused += 1;
+          plan.link_types.reuse += 1;
+        }
+        if (outcome.created || outcome.restored || outcome.id === t.id) {
+          placedLinkTypeIds.add(t.id);
         }
       }
       for (const t of manifest.link_types) {
-        if (!createdLinkTypeIds.has(t.id)) continue;
+        const actualId = linkTypeIdRemap.get(t.id);
+        if (actualId === undefined || actualId === t.id) continue;
+        const resolvedParentId =
+          t.parent_id === null ? null : linkTypeIdRemap.get(t.parent_id) ?? t.parent_id;
+        pushLinkTypeNameMismatchWarnings(ndb, t, actualId, resolvedParentId, summary.warnings);
+      }
+      for (const t of manifest.link_types) {
+        if (!placedLinkTypeIds.has(t.id)) continue;
         const survivingId = linkTypeIdRemap.get(t.id) ?? t.id;
         const parentId =
           t.parent_id === null ? null : linkTypeIdRemap.get(t.parent_id) ?? t.parent_id;
@@ -2100,15 +4552,21 @@ export function applyManifest(
       // до 0.8.1) конвертируются в свойства-связи, их значения фазой 8
       // материализуются рёбрами.
       for (const prop of manifest.properties) {
-        const inserted = insertProperty(
+        const { created } = insertProperty(
           ndb,
           prop,
           propertyIdRemap,
           legacyRefProps,
           opts.actorUserId,
           now,
+          summary.warnings,
         );
-        if (inserted === prop.id) summary.properties_created += 1;
+        if (created) {
+          summary.properties_created += 1;
+          plan.properties.create += 1;
+        } else {
+          plan.properties.reuse += 1;
+        }
       }
 
       // 3a. Парное свойство-связь каждому типу без свойства (ошибка 117a999a).
@@ -2126,10 +4584,6 @@ export function applyManifest(
       }
 
       // 4. Property bindings (type_properties) -------------------------------
-      const existingPD = readExistingPropertyIds(
-        ndb,
-        manifest.type_properties.map((p) => p.id),
-      );
       for (const p of manifest.type_properties) {
         const resolvedOwnerId =
           p.owner_type === 'thought_type'
@@ -2159,9 +4613,18 @@ export function applyManifest(
           owner_id: resolvedOwnerId,
           property_id: resolvedPropertyId,
         };
-        const wasExisting = existingPD.has(p.id);
-        insertPropertyDefinition(ndb, rewritten, resolvedPropertyId);
-        if (!wasExisting) summary.property_definitions_created += 1;
+        const { created } = insertPropertyDefinition(
+          ndb,
+          rewritten,
+          resolvedPropertyId,
+          summary.warnings,
+        );
+        if (created) {
+          summary.property_definitions_created += 1;
+          plan.type_properties.create += 1;
+        } else {
+          plan.type_properties.reuse += 1;
+        }
       }
     } else {
       // Skip types/properties entirely; imported thoughts will get null type_id
@@ -2174,114 +4637,179 @@ export function applyManifest(
     }
 
     // 4. Thoughts (with id/title dedup) -----------------------------------
-    const policy: ImportCollisionPolicy = opts.collisionPolicy ?? 'overwrite';
     const incomingIds = manifest.thoughts.map((t) => t.id);
     const existingById = readExistingThoughtIds(ndb, incomingIds);
     const titleNorms = Array.from(new Set(manifest.thoughts.map((t) => normalizeTitle(t.title))));
     const existingByTitle = readExistingThoughtsByTitle(ndb, titleNorms);
 
-    // `fail` — любая коллизия отвергает импорт целиком; проверяем до записей
-    // (транзакция откатит уже вставленные типы/свойства).
-    if (policy === 'fail') {
-      const conflicts = findImportConflicts(ndb, manifest);
-      if (conflicts.length > 0) {
-        throw new EtnError(
-          'VALIDATION_ERROR',
-          `The import conflicts with existing thoughts of the target network (${conflicts.length}).`,
-          { conflicts },
-        );
+    // Q4: данные каскада заголовка — синонимы и структурные родители обеих
+    // сторон (неактивные и корзина приёмника участвуют в отборе).
+    const archiveSynonymSets = buildArchiveSynonymSets(manifest);
+    const archiveParents = buildArchiveStructuralParents(manifest);
+    const archiveThoughtTitles = new Map(manifest.thoughts.map((t) => [t.id, t.title]));
+    const candidateIdSet = new Set<string>();
+    for (const rows of existingByTitle.values()) for (const row of rows) candidateIdSet.add(row.id);
+    const candidateIds = [...candidateIdSet];
+    const receiverSynonymSets = readReceiverSynonymSets(ndb, candidateIds);
+    const receiverParents = readReceiverStructuralParents(ndb, candidateIds);
+    const mapArchiveParent = (parentId: string): string => {
+      const mapped = thoughtIdRemap.get(parentId);
+      if (mapped !== undefined) return mapped;
+      if (existingById.has(parentId)) return parentId;
+      const parentTitle = archiveThoughtTitles.get(parentId);
+      if (parentTitle !== undefined) {
+        const rows = existingByTitle.get(normalizeTitle(parentTitle)) ?? [];
+        if (rows.length === 1) return rows[0]!.id;
       }
-    }
+      return parentId;
+    };
 
-    // `skip` — конфликтующая мысль и весь её подграф не импортируются
-    // (id не попадает в remap, потомки по рёбрам манифеста — тоже).
-    const skippedIds =
-      policy === 'skip' ? computeSkippedThoughtIds(ndb, manifest) : new Set<string>();
-
-    const titleMatchIds = new Set<string>();
+    const seenArchiveTitleNorms = new Set<string>();
     for (const t of manifest.thoughts) {
       const resolvedTypeId =
         t.type_id === null ? null : typeIdRemap.get(t.type_id) ?? t.type_id;
       const normTitle = normalizeTitle(t.title);
       const idConflict = existingById.has(t.id);
-      const titleConflict =
-        !idConflict && existingByTitle.has(normTitle) && !titleMatchIds.has(normTitle);
 
-      // `skip` — конфликтующая мысль и её подграф не импортируются.
-      if (policy === 'skip' && skippedIds.has(t.id)) {
-        summary.thoughts_skipped = (summary.thoughts_skipped ?? 0) + 1;
-        continue;
-      }
-      // `rename` — создаём новую мысль с уникальным title, существующую не трогаем.
-      if (policy === 'rename' && (idConflict || titleConflict)) {
-        const renamed = uniqueImportedTitle(ndb, t.title);
-        const r = createThoughtForTitleMatch(
+      if (idConflict) {
+        const r = insertOrUpdateThought(
           ndb,
-          { ...t, title: renamed },
+          t,
           resolvedTypeId,
           opts.actorUserId,
           now,
+          summary.warnings,
         );
         thoughtIdRemap.set(t.id, r.id);
-        createdThoughtIds.push(r.id);
-        summary.thoughts_created += 1;
+        if (r.action === 'updated') {
+          summary.thoughts_updated += 1;
+          plan.thoughts.update += 1;
+          markThoughtUpdated(r.id);
+          seenArchiveTitleNorms.add(normTitle);
+        } else {
+          summary.thoughts_reused += 1;
+          plan.thoughts.reuse += 1;
+        }
+        continue;
+      }
+      // Надгробие СОБСТВЕННОЙ строки слоя при совпадении id (задача d9db372a):
+      // `thoughts_v` её не показывает, поэтому без этой ветки импорт создал бы
+      // дубль мысли с новым id. Восстанавливаем строку слоя данными архива и
+      // считаем обновлением (сущность не создаётся заново).
+      const restoredFlags = restoreOwnThoughtTombstone(
+        ndb,
+        t,
+        resolvedTypeId,
+        opts.actorUserId,
+        now,
+      );
+      if (restoredFlags !== null) {
+        thoughtIdRemap.set(t.id, t.id);
+        summary.thoughts_updated += 1;
+        plan.thoughts.restore += 1;
+        markThoughtUpdated(t.id);
+        summary.warnings.push({
+          code: 'id_tombstone_restored',
+          entity_type: 'thought',
+          entity_id: t.id,
+        });
+        pushThoughtFlagWarnings(
+          summary.warnings,
+          t.id,
+          t,
+          restoredFlags.active,
+          restoredFlags.marked_for_deletion,
+        );
+        seenArchiveTitleNorms.add(normTitle);
         continue;
       }
 
-      if (idConflict) {
-        const r = insertOrUpdateThought(ndb, t, resolvedTypeId, opts.actorUserId, now);
+      // Q4: единая политика слияния (Q16) — коллизии не отвергают импорт.
+      // Q4, шаг 5: вторая мысль архива с тем же заголовком не сопоставляется
+      // повторно — создаётся с UUID архива и предупреждением.
+      if (seenArchiveTitleNorms.has(normTitle)) {
+        summary.warnings.push({
+          code: 'duplicate_title_in_archive',
+          entity_type: 'thought',
+          entity_id: t.id,
+        });
+        const r = createImportedThought(ndb, t, resolvedTypeId, opts.actorUserId, now);
         thoughtIdRemap.set(t.id, r.id);
-        if (r.action === 'updated') summary.thoughts_updated += 1;
-        else summary.thoughts_reused += 1;
+        createdThoughtIds.push(r.id);
+        summary.thoughts_created += 1;
+        plan.thoughts.create += 1;
         continue;
       }
-      // (Title-match path below creates new thoughts too — both go into createdThoughtIds)
-      if (existingByTitle.has(normTitle) && !titleMatchIds.has(normTitle)) {
-        const existingId = existingByTitle.get(normTitle);
-        if (existingId !== undefined) {
-          thoughtIdRemap.set(t.id, existingId);
-          titleMatchIds.add(normTitle);
-          const marked = markedColumns(t);
-          // layers:physical-write — импорт применяет строки снапшота по id во всех слоях
-          ndb
-            .prepare(
-              `UPDATE thoughts SET
-                 active = ?, icon = ?, icon_kind = ?, icon_color = ?, icon_attachment_id = ?, fg_color = ?, bg_color = ?,
-                 font_bold = ?, font_italic = ?, font_underline = ?, font_strike = ?,
-                 font_manual = ?, marked_for_deletion = ?, marked_for_deletion_at = ?,
-                 marked_for_deletion_by = ?, version = version + 1, updated_at = ?, updated_by = ?,
-                 updated_at_ms = ?
-               WHERE id = ?`,
-            )
-            .run(
-              t.active ? 1 : 0,
-              t.icon,
-              t.icon_kind,
-              t.icon_color,
-              t.icon_attachment_id,
-              t.fg_color,
-              t.bg_color,
-              t.font_bold ? 1 : 0,
-              t.font_italic ? 1 : 0,
-              t.font_underline ? 1 : 0,
-              t.font_strike ? 1 : 0,
-              fontManualBits(t), // явные значения манифеста; null — наследование
-              marked.flag,
-              marked.at,
-              marked.by,
-              now,
-              opts.actorUserId,
-              Date.parse(now),
-              existingId,
+      seenArchiveTitleNorms.add(normTitle);
+
+      // Q4, шаги 2–4: каскад по заголовку → синонимы → структурные родители.
+      // Мысли архива, уже существующие по id (в том числе созданные
+      // предыдущим прогоном), обрабатываются веткой idConflict и кандидатами
+      // слияния быть не должны — иначе повторный импорт дубля заголовка
+      // архива видит два «существующих» кандидата и создаёт лишнюю мысль.
+      const titleCandidates = (existingByTitle.get(normTitle) ?? []).filter(
+        (row) => !existingById.has(row.id),
+      );
+      if (titleCandidates.length > 0) {
+        let narrowed = titleCandidates;
+        if (narrowed.length > 1) {
+          const archiveSynonyms = archiveSynonymSets.get(t.id) ?? new Set<string>();
+          narrowed = narrowed.filter((row) =>
+            synonymsCompatible(receiverSynonymSets.get(row.id) ?? new Set<string>(), archiveSynonyms),
+          );
+          if (narrowed.length > 1) {
+            const mappedArchiveParents = new Set(
+              Array.from(archiveParents.get(t.id) ?? [], mapArchiveParent),
             );
+            narrowed = narrowed.filter((row) =>
+              parentsCompatible(
+                receiverParents.get(row.id) ?? new Set<string>(),
+                mappedArchiveParents,
+              ),
+            );
+          }
+        }
+        if (narrowed.length === 1) {
+          const target = narrowed[0]!;
+          thoughtIdRemap.set(t.id, target.id);
+          // Q5: при совпадении по заголовку название и тип сохраняются
+          // (preserveIdentity), прочие поля — из архива; флаги приёмника
+          // сохраняются (Q14), расхождение — предупреждение.
+          materializeShadow(ndb, 'thoughts', target.id);
+          pushThoughtFlagWarnings(
+            summary.warnings,
+            target.id,
+            t,
+            target.active,
+            target.marked_for_deletion,
+          );
+          updateThoughtRow(
+            ndb,
+            { ...t, id: target.id },
+            resolvedTypeId,
+            opts.actorUserId,
+            now,
+            false,
+            true,
+          );
           summary.thoughts_updated += 1;
+          plan.thoughts.update += 1;
+          markThoughtUpdated(target.id);
           continue;
         }
+        // Несколько кандидатов было, но каскад не оставил одного (0 или >1):
+        // новая мысль с UUID архива и предупреждением (Q4/требование).
+        summary.warnings.push({
+          code: 'title_match_ambiguous',
+          entity_type: 'thought',
+          entity_id: t.id,
+        });
       }
-      const r = createThoughtForTitleMatch(ndb, t, resolvedTypeId, opts.actorUserId, now);
+      const r = createImportedThought(ndb, t, resolvedTypeId, opts.actorUserId, now);
       thoughtIdRemap.set(t.id, r.id);
       createdThoughtIds.push(r.id);
       summary.thoughts_created += 1;
+      plan.thoughts.create += 1;
     }
 
     // 4a. HOME сети (задача 1013b281, требование 7de2f3e0) ------------------
@@ -2292,17 +4820,35 @@ export function applyManifest(
     // сети не трогает — обратная совместимость.
     const manifestHomeId = manifest.home_thought_id ?? null;
     if (manifestHomeId !== null) {
-      const resolvedHomeId = thoughtIdRemap.get(manifestHomeId);
-      if (resolvedHomeId === undefined) {
+      if (!isBaseContext(ndb)) {
+        // Инвариант слоя (техпроект 6d4161de, ошибка 7dcc1396): в сеансе слоя
+        // признаки HOME не применяются — `restoreHomeThought` пишет их
+        // физически во все слои (включая основу), а основа в слое не меняется.
+        // Временная мера до ответа заказчика на Q1: вариант (а) — пропуск с
+        // предупреждением; вариант (б) «применять в слое» потребует отдельной
+        // слой-осознанной реализации признаков HOME.
+        summary.warnings.push({
+          code: 'home_thought_skipped',
+          entity_type: 'thought',
+          entity_id: manifestHomeId,
+        });
         logger.warn(
-          { home: manifestHomeId },
-          'import: HOME thought is not in the applied set — HOME flags left as is',
+          { home: manifestHomeId, layer: ndb.layerId },
+          'import: HOME thought skipped in layer session — HOME flags left as is',
         );
-      } else if (!restoreHomeThought(ndb, resolvedHomeId)) {
-        logger.warn(
-          { home: manifestHomeId, resolved: resolvedHomeId },
-          'import: HOME thought row is missing — HOME flags left as is',
-        );
+      } else {
+        const resolvedHomeId = thoughtIdRemap.get(manifestHomeId);
+        if (resolvedHomeId === undefined) {
+          logger.warn(
+            { home: manifestHomeId },
+            'import: HOME thought is not in the applied set — HOME flags left as is',
+          );
+        } else if (!restoreHomeThought(ndb, resolvedHomeId)) {
+          logger.warn(
+            { home: manifestHomeId, resolved: resolvedHomeId },
+            'import: HOME thought row is missing — HOME flags left as is',
+          );
+        }
       }
     }
 
@@ -2323,114 +4869,90 @@ export function applyManifest(
     /** Манифестные id рёбер: отличают адрес ребра от прочих адресов
      *  (публикации, узлы вне среза) при проверке owner-полей (9be614c4). */
     const manifestLinkIds = new Set<string>(manifest.links.map((l) => l.id));
-    /** Коллизии id ребра: чужие живые рёбра с тем же id (ошибка 9be614c4). */
-    const linkConflicts: Array<{
-      id: string;
-      expected: { source_id: string; target_id: string; type_id: string | null };
-      actual: { source_id: string; target_id: string; type_id: string | null };
-    }> = [];
-    /** id манифестных рёбер, занятые надгробием (`deleted = 1`, доработка 12в). */
-    const linkTombstones: string[] = [];
+    /** id фактических рёбер, совпавших по id/тройке: в конце делим на update/reuse. */
+    const mergedLinkOutcomes: string[] = [];
     for (const l of manifest.links) {
       const sourceId = thoughtIdRemap.get(l.source_id);
       const targetId = thoughtIdRemap.get(l.target_id);
       const typeId =
         l.type_id === null ? null : linkTypeIdRemap.get(l.type_id) ?? l.type_id;
-      if (sourceId === undefined || targetId === undefined) continue;
+      if (sourceId === undefined || targetId === undefined) {
+        plan.links.skip += 1;
+        continue;
+      }
       const expected = { source_id: sourceId, target_id: targetId, type_id: typeId };
-      const insertedId = insertLink(
-        ndb,
-        { ...l, ...expected },
-        opts.actorUserId,
-      );
-      if (insertedId !== null) {
-        linkIdRemap.set(l.id, insertedId);
-        createdLinkIds.push(insertedId);
+      const linkRow: Link = { ...l, ...expected };
+      const outcome = insertLink(ndb, linkRow, opts.actorUserId, now);
+      if (outcome.kind === 'created') {
+        linkIdRemap.set(l.id, outcome.id);
+        markLinkCreated(outcome.id);
         summary.links_created += 1;
-        continue;
-      }
-      // `INSERT OR IGNORE` не вставил: либо ребро уже есть (повторный импорт),
-      // либо id занят чужим ребром. Данные владельца-связи (комментарии,
-      // значения свойств, вложения) адресуем только ребру, которое после
-      // remap совпало с манифестным по концам и типу (ошибка 9be614c4).
-      const live = liveLinkRow(ndb, l.id);
-      if (live === undefined) {
-        // Ребро не вставилось, а живой строки с этим id нет. Первая причина —
-        // надгробие (`deleted = 1`, `UNIQUE (id, layer_id)` без предиката):
-        // ребро из надгробия не восстанавливаем (политика импорта — вопрос
-        // заказчику), но пропуск считаем и логируем (доработка 12в).
-        if (tombstoneLinkExists(ndb, l.id)) {
-          linkTombstones.push(l.id);
+        plan.links.create += 1;
+        if (outcome.collision !== undefined) {
+          summary.warnings.push({
+            code: 'link_id_collision',
+            entity_type: 'link',
+            // Адрес ребра — стабильный манифестный id: случайный UUID нового
+            // ребра в dry-run не совпадает с UUID commit (паритет плана и
+            // факта, 63b9f890).
+            entity_id: l.id,
+            details: { manifest_id: l.id },
+          });
           logger.warn(
-            { link: l.id },
-            'import: link id occupied by a tombstone — link-owned data skipped',
-          );
-          continue;
-        }
-        // Вторая причина: живая связь с той же тройкой `(source, target, type)`
-        // уже есть под другим id (UNIQUE тройки). Данные владельца-связи к
-        // чужому ребру не привязываем — переиспользовать его или нет, решает
-        // политика импорта (вопрос заказчику), — но потеря не тихая: счётчик и
-        // предупреждение (ошибка 9be614c4).
-        const existingLinkId = liveLinkIdByTriple(
-          ndb,
-          expected.source_id,
-          expected.target_id,
-          expected.type_id,
-        );
-        if (existingLinkId !== undefined) {
-          summary.link_duplicates = (summary.link_duplicates ?? 0) + 1;
-          logger.warn(
-            {
-              link: l.id,
-              source: expected.source_id,
-              target: expected.target_id,
-              type: expected.type_id,
-              existing_link: existingLinkId,
-            },
-            'import: link duplicate — link-owned data skipped',
+            { link: l.id, created: outcome.id, expected, actual: outcome.collision.actual },
+            'import: link id collision — created link with a new UUID',
           );
         }
         continue;
       }
-      const actual = {
-        source_id: live.source_id,
-        target_id: live.target_id,
-        type_id: live.type_id ?? null,
-      };
-      if (
-        actual.source_id === expected.source_id &&
-        actual.target_id === expected.target_id &&
-        actual.type_id === expected.type_id
-      ) {
-        linkIdRemap.set(l.id, l.id);
+      if (outcome.kind === 'existing') {
+        linkIdRemap.set(l.id, outcome.id);
+        mergedLinkOutcomes.push(outcome.id);
+        // Q9: active/корзина/оформление приёмника не перезаписываются;
+        // расхождение с архивом — машинное предупреждение.
+        pushLinkProtectedWarnings(summary.warnings, outcome.id, linkRow, outcome.receiver);
         continue;
       }
-      linkConflicts.push({ id: l.id, expected, actual });
+      if (outcome.kind === 'restored') {
+        // Надгробие собственной строки слоя ожило данными архива; владельцу
+        // (комментарии, значения) адресуем восстановленное ребро.
+        linkIdRemap.set(l.id, outcome.id);
+        plan.links.restore += 1;
+        markLinkUpdated(outcome.id);
+        summary.warnings.push({
+          code: 'id_tombstone_restored',
+          entity_type: 'link',
+          entity_id: outcome.id,
+        });
+        logger.warn({ link: outcome.id }, 'import: link restored from layer tombstone');
+        continue;
+      }
+      // Живая связь с той же тройкой `(source, target, type)` уже есть под
+      // другим id: данные владельца-связи адресуем ей через linkIdRemap
+      // (потеря данных запрещена, Q8/Q9).
+      linkIdRemap.set(l.id, outcome.existingId);
+      mergedLinkOutcomes.push(outcome.existingId);
+      summary.link_duplicates = (summary.link_duplicates ?? 0) + 1;
+      pushLinkProtectedWarnings(summary.warnings, outcome.existingId, linkRow, outcome.receiver);
+      if (outcome.collision !== undefined) {
+        summary.warnings.push({
+          code: 'link_id_collision',
+          entity_type: 'link',
+          // Тот же адрес, что и в ветке создания: ребро манифеста (63b9f890).
+          entity_id: l.id,
+          details: { manifest_id: l.id },
+        });
+      }
       logger.warn(
-        { link: l.id, expected, actual },
-        'import: link id collision — link-owned data skipped',
+        {
+          link: l.id,
+          source: expected.source_id,
+          target: expected.target_id,
+          type: expected.type_id,
+          existing_link: outcome.existingId,
+        },
+        'import: link duplicate triple — link-owned data remapped to existing link',
       );
-    }
-    if (linkConflicts.length > 0) {
-      if (opts.collisionPolicy === 'fail') {
-        throw new EtnError(
-          'VALIDATION_ERROR',
-          `The import conflicts with existing links of the target network (${linkConflicts.length}).`,
-          { link_conflicts: linkConflicts },
-        );
-      }
-      summary.link_collisions = linkConflicts.length;
-    }
-    if (linkTombstones.length > 0) {
-      if (opts.collisionPolicy === 'fail') {
-        throw new EtnError(
-          'VALIDATION_ERROR',
-          `The import cannot recreate links of the target network: ids are occupied by tombstones (${linkTombstones.length}).`,
-          { link_tombstones: linkTombstones },
-        );
-      }
-      summary.link_tombstones = linkTombstones.length;
     }
 
     // 7. Comments -----------------------------------------------------------
@@ -2441,53 +4963,214 @@ export function applyManifest(
     // остаётся у мыслей»): первичной становится первая резолвнувшаяся
     // цель-мысль, а если мыслей среди целей нет — запись не переносится,
     // с предупреждением и счётчиком `chronological_comments_skipped`
-    // (норма 07f44e0b, доработка 12г).
+    // (норма 07f44e0b, доработка 12г). Смешанная запись (мысль + связь)
+    // переносится чистой частью: цели-мысли пишутся в comment_targets,
+    // цели-связи отбрасываются со счётчиком `chronological_link_targets_skipped`
+    // (ошибка 80cb9639: хроника у связей запрещена и при импорте).
+    // Лимит целей хроно-записи (ошибка 44d9a5c5, спека 80acb4cf): запись с
+    // числом целей-мыслей больше `COMMENT_TARGETS_MAX` импортируется целиком,
+    // без ошибки и усечения; превышение адресуется предупреждением
+    // `comment_targets_limit_exceeded` в `warnings` результата.
     let skippedChrono = 0;
+    let skippedLinkTargets = 0;
     const skippedLinkPrimaryIds = new Set<string>();
     const skippedNoThoughtIds = new Set<string>();
     const importedCommentIds = new Set<string>();
+    const manifestThoughtTitleById = new Map(manifest.thoughts.map((t) => [t.id, t.title] as const));
+    const manifestLinkById = new Map(manifest.links.map((l) => [l.id, l] as const));
+    const manifestLinkTypeById = new Map(
+      manifest.link_types.map((t) => [t.id, t] as const),
+    );
+    /**
+     * Q11: имя пропущенной цели-связи для пометки в тексте хроно-записи.
+     * Берём имя стороны типа связи приёмника (после remap), затем типа из
+     * архива; для структурного/безымянного ребра — заголовки концов.
+     */
+    const describeSkippedLink = (manifestLinkId: string): { id: string; name: string } => {
+      const actualId = linkIdRemap.get(manifestLinkId) ?? manifestLinkId;
+      const local = ndb
+        .prepare(
+          `SELECT lt.name_forward, lt.name_reverse,
+                  s.title AS source_title, t.title AS target_title
+             FROM links_v l
+             LEFT JOIN link_types_v lt ON lt.id = l.type_id
+             LEFT JOIN thoughts_v s ON s.id = l.source_id
+             LEFT JOIN thoughts_v t ON t.id = l.target_id
+            WHERE l.id = ? LIMIT 1`,
+        )
+        .get(actualId) as
+        | {
+            name_forward: string | null;
+            name_reverse: string | null;
+            source_title: string | null;
+            target_title: string | null;
+          }
+        | undefined;
+      const manifestLink = manifestLinkById.get(manifestLinkId);
+      const manifestLinkType =
+        manifestLink?.type_id !== null && manifestLink?.type_id !== undefined
+          ? manifestLinkTypeById.get(manifestLink.type_id)
+          : undefined;
+      const nonEmpty = (value: string | null | undefined): string | null =>
+        typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+      const typeName =
+        nonEmpty(local?.name_forward) ??
+        nonEmpty(local?.name_reverse) ??
+        nonEmpty(manifestLinkType?.name_forward) ??
+        nonEmpty(manifestLinkType?.name_reverse);
+      const sourceTitle =
+        nonEmpty(local?.source_title) ??
+        nonEmpty(
+          manifestLink ? manifestThoughtTitleById.get(manifestLink.source_id) : undefined,
+        );
+      const targetTitle =
+        nonEmpty(local?.target_title) ??
+        nonEmpty(
+          manifestLink ? manifestThoughtTitleById.get(manifestLink.target_id) : undefined,
+        );
+      const fallback =
+        sourceTitle !== null && targetTitle !== null
+          ? `${sourceTitle} → ${targetTitle}`
+          : (sourceTitle ?? targetTitle ?? 'связь без имени');
+      return { id: actualId, name: typeName ?? fallback };
+    };
     for (const c of manifest.comments) {
       if (c.kind === 'chronological' && !includeChronology) {
         skippedChrono += 1;
+        plan.comments.skip += 1;
         continue;
       }
-      if (importedCommentIds.has(c.id)) continue;
+      if (importedCommentIds.has(c.id)) {
+        plan.comments.skip += 1;
+        continue;
+      }
       // Хронология с первичным владельцем-связью до решения заказчика не
       // переносится (9be614c4): в спецификации хронология связей упразднена,
       // хотя продукт такие записи ещё создаёт. Экспорт их несёт — импорт
       // пропускает с предупреждением и счётчиком.
       if (c.kind === 'chronological' && c.owner_type === 'link') {
         skippedLinkPrimaryIds.add(c.id);
+        plan.comments.skip += 1;
+        summary.warnings.push({
+          code: 'chronology_link_target_skipped',
+          entity_type: 'comment',
+          entity_id: c.id,
+          // Манифестный id владельца-связи: стабилен между dry-run и commit
+          // (фактический UUID нового ребра в dry-run случаен, 63b9f890).
+          details: { link_id: c.owner_id },
+        });
         continue;
       }
       const targets = resolveCommentTargets(c, thoughtIdRemap, linkIdRemap);
       const thoughtTarget = targets.find((t) => t.owner_type === 'thought');
+      const skippedLinkManifestIds =
+        c.kind === 'chronological' ? commentLinkTargetIds(c) : [];
       // Хронология без резолвнувшейся мысли-владельца не переносится: строка
       // с owner_type='link' нарушила бы норму f009d46e. Постояннику связь-
       // владелец допустима (ошибка 9be614c4) — для него fallback сохраняется.
+      // Q11: запись, пропущенная целиком, фиксируется в warnings[].
       if (c.kind === 'chronological' && thoughtTarget === undefined) {
         skippedNoThoughtIds.add(c.id);
+        plan.comments.skip += 1;
+        const firstSkippedLinkId = skippedLinkManifestIds[0];
+        summary.warnings.push({
+          code: 'chronology_link_target_skipped',
+          entity_type: 'comment',
+          entity_id: c.id,
+          details: {
+            link_id: firstSkippedLinkId === undefined ? null : firstSkippedLinkId,
+            reason: 'no_thought_target',
+          },
+        });
         continue;
       }
       const primary = thoughtTarget ?? targets[0];
-      if (primary === undefined) continue;
-      const inserted = insertComment(ndb, c, primary, opts.actorUserId, now);
-      if (inserted === null) continue;
+      if (primary === undefined) {
+        plan.comments.skip += 1;
+        continue;
+      }
+      // Q11: цель-связь смешанной записи не пишется; пропуск фиксируется
+      // пометкой в начале текста переносимой записи (ID + имя), без
+      // отдельного элемента warnings[]; счётчик считает отброшенные цели.
+      const skippedLinks =
+        c.kind === 'chronological'
+          ? skippedLinkManifestIds.map(describeSkippedLink)
+          : [];
+      const notePrefix = chronologySkippedLinksPrefix(skippedLinks);
+      const commentToInsert: Comment =
+        notePrefix === ''
+          ? c
+          : (() => {
+              const notedBody =
+                c.body_md === '' ? notePrefix : `${notePrefix}\n\n${c.body_md}`;
+              return { ...c, body_md: notedBody, body_html: renderMarkdown(notedBody) };
+            })();
+      const inserted = insertComment(
+        ndb,
+        commentToInsert,
+        primary,
+        opts.actorUserId,
+        now,
+        summary.warnings,
+      );
+      if (inserted === null) {
+        plan.comments.skip += 1;
+        continue;
+      }
+      if (inserted.restored === true) plan.comments.restore += 1;
+      else if (inserted.action === 'created') plan.comments.create += 1;
+      else if (inserted.action === 'updated') plan.comments.update += 1;
+      else plan.comments.skip += 1;
       importedCommentIds.add(c.id);
       // Полный набор привязок — в comment_targets, чтобы запись была видна
       // в списке каждого владельца (L20); адрес — фактический id записи.
-      const owners = c.kind === 'permanent' ? [primary] : targets;
-      for (const t of owners) insertCommentTarget(ndb, inserted.id, t.owner_type, t.owner_id);
+      // Хронология — только у мыслей (ADR 45f3d9a4): цель-связь смешанной
+      // записи в comment_targets не пишется, чистая часть (цели-мысли)
+      // переносится как прежде (ошибка 80cb9639).
+      const owners =
+        c.kind === 'permanent' ? [primary] : targets.filter((t) => t.owner_type === 'thought');
+      if (c.kind === 'chronological') {
+        skippedLinkTargets += skippedLinkManifestIds.length;
+      }
+      for (const t of owners) {
+        if (c.kind === 'permanent') {
+          upsertPermanentCommentTarget(ndb, inserted.id, t.owner_type, t.owner_id);
+        } else {
+          insertCommentTarget(ndb, inserted.id, t.owner_type, t.owner_id);
+        }
+      }
+      // Запись хронологии с целями-мыслями сверх лимита импортирована целиком
+      // (решение заказчика 21.12.2026, ошибка 44d9a5c5): предупреждение о факте
+      // манифеста, адрес — фактический id записи.
+      if (c.kind === 'chronological') {
+        const limitWarning = commentTargetsLimitWarning(inserted.id, owners.length);
+        if (limitWarning !== null) {
+          summary.warnings.push(limitWarning);
+          logger.warn(
+            { comment: inserted.id, count: owners.length, limit: COMMENT_TARGETS_MAX },
+            'import: chronological comment exceeds the target limit — imported all targets',
+          );
+        }
+      }
       if (c.kind === 'permanent') {
         if (inserted.action === 'updated') {
           summary.permanent_comments_updated += 1;
-          updatedCommentIds.push(inserted.id);
+          markCommentUpdated(inserted.id);
+        }
+        // Постоянник — данные владельца-связи: совпавшее/восстановленное
+        // ребро считается обновлённым (новая связь импорта — создание).
+        if (
+          primary.owner_type === 'link' &&
+          (inserted.action === 'created' || inserted.action === 'updated')
+        ) {
+          markLinkUpdated(primary.owner_id);
         }
       } else {
         // Счётчик равен факту (норма 07f44e0b, доработка 12г): на повторном
         // импорте того же архива `INSERT OR IGNORE` строку не вставляет —
         // добавлений ноль, хотя запись обработана и привязки сверены.
         if (inserted.action === 'created') summary.chronological_comments_added += 1;
+        if (inserted.action === 'updated') markCommentUpdated(inserted.id);
       }
     }
     if (skippedChrono > 0) {
@@ -2504,6 +5187,13 @@ export function applyManifest(
         { skipped: skippedNoThoughtIds.size },
         'import: skipped chronological comments without a thought owner (link chronology abolished)',
       );
+    }
+    if (skippedLinkTargets > 0) {
+      logger.warn(
+        { skipped: skippedLinkTargets },
+        'import: skipped link targets of chronological comments (link chronology abolished)',
+      );
+      summary.chronological_link_targets_skipped = skippedLinkTargets;
     }
     const skippedChronoTotal = new Set([...skippedLinkPrimaryIds, ...skippedNoThoughtIds]).size;
     if (skippedChronoTotal > 0) {
@@ -2543,25 +5233,24 @@ export function applyManifest(
         let position = 0;
         for (const targetId of targets) {
           const resolvedTargetId = thoughtIdRemap.get(targetId) ?? targetId;
-          // layers:physical-read — тот же слой, куда пишет ребро (основа):
-          // надгробие слоя сессии не должно скрывать существующую цель.
+          // Цель читается в контексте сессии: надгробие слоя скрывает её, и
+          // ребро не создаётся (основа при этом не меняется).
           const exists = ndb
-            .prepare(
-              `SELECT 1 FROM thoughts -- layers:physical-read
-                WHERE id = ? AND layer_id = ? AND deleted = 0 LIMIT 1`,
-            )
-            .get(resolvedTargetId, BASE_LAYER_ID);
+            .prepare('SELECT 1 FROM thoughts_v WHERE id = ? LIMIT 1')
+            .get(resolvedTargetId);
           if (exists === undefined) continue;
           const result = ndb
             .prepare(
               `INSERT OR IGNORE INTO links (
-                 id, source_id, target_id, type_id, position, active, version,
+                 id, layer_id, deleted, base_version,
+                 source_id, target_id, type_id, position, active, version,
                  created_at, updated_at, created_by, updated_by,
                  created_at_ms, updated_at_ms
-               ) VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?)`,
+               ) VALUES (?, ?, 0, 0, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
               randomUUID(),
+              ndb.layerId,
               resolvedOwnerId,
               resolvedTargetId,
               linkTypeId,
@@ -2575,18 +5264,29 @@ export function applyManifest(
             );
           if (result.changes > 0) {
             summary.links_created += 1;
+            plan.links.create += 1;
             position += 1;
           }
         }
         continue;
       }
-      insertPropertyValue(
+      const pvOutcome = insertPropertyValue(
         ndb,
         { ...pv, property_id: resolvedPropertyId },
         resolvedOwnerId,
         opts.actorUserId,
+        now,
+        summary.warnings,
       );
       summary.property_values_set += 1;
+      // Значение свойства на ребре — данные владельца-связи: фактическое
+      // добавление/изменение делает совпавшее ребро обновлённым (Q9).
+      if (
+        pv.owner_type === 'link' &&
+        (pvOutcome === 'created' || pvOutcome === 'updated')
+      ) {
+        markLinkUpdated(resolvedOwnerId);
+      }
     }
 
     // 8b. Публикации и полки (0.11.1, задача 950e0a59, требование de697045) --
@@ -2595,12 +5295,17 @@ export function applyManifest(
     // секции читаются как пустые (обратная совместимость). Публикации и полки
     // импортируются идемпотентным upsert по `id`; строки-детали получают
     // детерминированный id от естественного ключа и оживляют надгробие.
-    const importedPublicationIds = new Set<string>();
+    const publicationIdRemap = new Map<string, string>();
     for (const p of manifest.publications ?? []) {
-      const action = upsertPublication(ndb, p, opts.actorUserId);
-      importedPublicationIds.add(p.id);
-      if (action === 'created') summary.publications_created = (summary.publications_created ?? 0) + 1;
-      else summary.publications_updated = (summary.publications_updated ?? 0) + 1;
+      const outcome = upsertPublication(ndb, p, opts.actorUserId, now, summary.warnings);
+      publicationIdRemap.set(p.id, outcome.id);
+      if (outcome.action === 'created') {
+        summary.publications_created = (summary.publications_created ?? 0) + 1;
+        plan.publications.create += 1;
+      } else {
+        summary.publications_updated = (summary.publications_updated ?? 0) + 1;
+        plan.publications.update += 1;
+      }
     }
     /** Элементы порядка, чей узел-ребро не подтверждён картой (9be614c4). */
     const unconfirmedOrder: Array<{
@@ -2609,11 +5314,12 @@ export function applyManifest(
       position: number;
     }> = [];
     for (const row of manifest.publication_order ?? []) {
-      if (!importedPublicationIds.has(row.publication_id)) continue;
+      const actualPublicationId = publicationIdRemap.get(row.publication_id);
+      if (actualPublicationId === undefined) continue;
       // `node_key` — либо id ребра вхождения (рёбра сохраняют id), либо id
       // мысли-корня (мысли при импорте получают новый id). Адрес ребра
       // подтверждается только картой подтверждённых рёбер: ребро могло не
-      // создаться (коллизия id или дубль тройки) — класть элемент на живое
+      // создаться (коллизия id при legacy fail) — класть элемент на живое
       // ребро с тем же id нельзя (ошибка 9be614c4). Узел вне среза — прежнее
       // поведение: манифестный id такого ребра в приёмнике не занят.
       const remappedThoughtId = thoughtIdRemap.get(row.node_key);
@@ -2642,38 +5348,53 @@ export function applyManifest(
       } else {
         nodeKey = row.node_key;
       }
-      upsertPublicationOrder(ndb, { ...row, node_key: nodeKey }, opts.actorUserId, now);
+      upsertPublicationOrder(
+        ndb,
+        { ...row, publication_id: actualPublicationId, node_key: nodeKey },
+        opts.actorUserId,
+        now,
+      );
     }
     if (unconfirmedOrder.length > 0) {
-      if (opts.collisionPolicy === 'fail') {
-        throw new EtnError(
-          'VALIDATION_ERROR',
-          `The import cannot confirm links of the publication order (${unconfirmedOrder.length}).`,
-          { publication_order: unconfirmedOrder },
-        );
-      }
       summary.publication_order_skipped = unconfirmedOrder.length;
     }
     for (const row of manifest.publication_exclusions ?? []) {
-      if (!importedPublicationIds.has(row.publication_id)) continue;
-      // Исключение следует за мыслью через remap импорта; мысль, отсутствующая
-      // в срезе, не теряет строку — исключение остаётся с исходным id.
+      const actualPublicationId = publicationIdRemap.get(row.publication_id);
+      if (actualPublicationId === undefined) continue;
+      // Исключение следует за мыслью и публикацией через remap импорта;
+      // мысль, отсутствующая в срезе, не теряет строку — исключение остаётся
+      // с исходным id.
       const thoughtId = thoughtIdRemap.get(row.thought_id) ?? row.thought_id;
-      upsertPublicationExclusion(ndb, row, thoughtId, opts.actorUserId);
+      upsertPublicationExclusion(
+        ndb,
+        { ...row, publication_id: actualPublicationId },
+        thoughtId,
+        opts.actorUserId,
+      );
     }
-    const importedShelfIds = new Set<string>();
+    const shelfIdRemap = new Map<string, string>();
     for (const row of manifest.shelves ?? []) {
-      const action = upsertShelf(ndb, row, opts.actorUserId);
-      importedShelfIds.add(row.id);
-      if (action === 'created') summary.shelves_created = (summary.shelves_created ?? 0) + 1;
-      else summary.shelves_updated = (summary.shelves_updated ?? 0) + 1;
+      const outcome = upsertShelf(ndb, row, opts.actorUserId, now, summary.warnings);
+      shelfIdRemap.set(row.id, outcome.id);
+      if (outcome.action === 'created') {
+        summary.shelves_created = (summary.shelves_created ?? 0) + 1;
+        plan.shelves.create += 1;
+      } else {
+        summary.shelves_updated = (summary.shelves_updated ?? 0) + 1;
+        plan.shelves.update += 1;
+      }
     }
     for (const row of manifest.shelf_items ?? []) {
-      // Состав полки имеет смысл, только когда есть и полка, и публикация.
-      if (!importedShelfIds.has(row.shelf_id) || !importedPublicationIds.has(row.publication_id)) {
-        continue;
-      }
-      upsertShelfItem(ndb, row);
+      // Состав полки имеет смысл, только когда есть и полка, и публикация;
+      // обе адресуются фактическими id приёмника (слияние по названию).
+      const actualShelfId = shelfIdRemap.get(row.shelf_id);
+      const actualPublicationId = publicationIdRemap.get(row.publication_id);
+      if (actualShelfId === undefined || actualPublicationId === undefined) continue;
+      upsertShelfItem(ndb, {
+        ...row,
+        shelf_id: actualShelfId,
+        publication_id: actualPublicationId,
+      });
     }
 
     // 9. Attachments --------------------------------------------------------
@@ -2685,47 +5406,223 @@ export function applyManifest(
     // файл не распаковывает вовсе (дедупликация по id строки), поэтому
     // прежние и чужие файлы уборке недоступны.
     const attachDir = path.join(path.dirname(ndb.dbPath), 'attachments');
-    mkdirSync(attachDir, { recursive: true });
     if (!includeAttachments) {
       logger.info(
         { attachments: manifest.attachments.length },
         'import: skipping attachments slice (user opted out)',
       );
-    } else
+    } else {
+      // Граница каталога вложений проверяется только когда есть что
+      // импортировать: архив без вложений (или отключённый слайс) каталога не
+      // касается и не должен падать из-за ссылки в нём (замечание 75d37f9b).
+      if (manifest.attachments.length > 0) {
+        if (!isBoundaryDirInsideDataDir(attachDir, ndb.dataDir)) {
+          throw new EtnError(
+            'FORBIDDEN',
+            'The attachment file must be inside the server attachments directory.',
+            { field: 'file_path', reason: 'not_server_stored' },
+          );
+        }
+        if (!dryRun) mkdirSync(attachDir, { recursive: true });
+      }
+      const nowMs = Date.parse(now);
       for (const raw of manifest.attachments) {
         const a = normaliseAttachmentDefaults(raw, opts.actorUserId, now);
-        // Владелец вложения: мысль резолвится через remap импорта; публикация
-        // (строка-вложение-обложка, owner_type='publication') сохраняет свой id
-        // и должна быть импортирована этим же архивом; связь адресуется только
-        // ребром, подтверждённым манифестом (`linkIdRemap`), — иначе данные
-        // привязались бы к чужому ребру с тем же id (ошибка 9be614c4).
-        const resolvedOwnerId =
-          a.owner_type === 'publication' && importedPublicationIds.has(a.owner_id)
-            ? a.owner_id
-            : a.owner_type === 'thought'
-              ? thoughtIdRemap.get(a.owner_id)
-              : a.owner_type === 'link'
-                ? linkIdRemap.get(a.owner_id)
-                : undefined;
-        if (resolvedOwnerId === undefined) continue;
-        // Идемпотентность повторного импорта: при уже существующей строке
-        // вложения физический файл НЕ распаковывается заново (иначе остаётся
-        // файл-сирота без владельца), а счётчик честно говорит «пропущено»
-        // (ошибка 626f4ff9). Владение при этом восстанавливается: архив может
-        // нести второго владельца той же строки (мульти-владение, ADR
-        // 9f90b010), а раньше импортированная сеть — не иметь строки владения
-        // вовсе (ошибка 6da6de72).
-        if (attachmentRowExists(ndb, a.id)) {
-          insertAttachmentOwnership(ndb, a, resolvedOwnerId, opts.actorUserId);
+        // Q18: вложения у рёбер упразднены (ADR 45f3d9a4 v2, подтверждение
+        // заказчика) — вложение при ребре манифеста не переносится, пропуск
+        // адресуется машинным предупреждением (файл не пишется, владение не
+        // создаётся).
+        if (a.owner_type === 'link') {
+          summary.warnings.push({
+            code: 'link_attachment_skipped',
+            entity_type: 'attachment',
+            entity_id: a.id,
+            // Манифестный id ребра-владельца: стабилен между dry-run и commit
+            // (фактический UUID нового ребра в dry-run случаен, 63b9f890).
+            details: { link_id: a.owner_id },
+          });
           summary.attachments_skipped = (summary.attachments_skipped ?? 0) + 1;
+          plan.attachments.skip += 1;
+          logger.warn(
+            { att: a.id, link: a.owner_id },
+            'import: link attachment skipped — attachments on links abolished',
+          );
           continue;
         }
-        if (a.kind === 'file' && a.file_path !== null) {
-          const buf = attachments.get(a.file_path);
-          if (buf === undefined) {
+        // Владелец вложения: мысль и публикация резолвятся через remap импорта
+        // (публикация могла совпасть по названию — фактический id приёмника).
+        const resolvedOwnerId =
+          a.owner_type === 'publication'
+            ? publicationIdRemap.get(a.owner_id)
+            : a.owner_type === 'thought'
+              ? thoughtIdRemap.get(a.owner_id)
+              : undefined;
+        if (resolvedOwnerId === undefined) {
+          // Молчаливый пропуск недопустим (требование 6679e3d3, d1203c90):
+          // владелец (мысль или публикация) не найден среди импортируемых и
+          // существующих сущностей — предупреждение с машинными полями владельца.
+          summary.warnings.push({
+            code: 'attachment_owner_unresolved_skipped',
+            entity_type: 'attachment',
+            entity_id: a.id,
+            details: { owner_type: a.owner_type, owner_id: a.owner_id },
+          });
+          // Единая семантика пропуска: summary.attachments_skipped равен
+          // plan.attachments.skip во всех ветках (63b9f890).
+          summary.attachments_skipped = (summary.attachments_skipped ?? 0) + 1;
+          plan.attachments.skip += 1;
+          logger.warn(
+            { att: a.id, owner_type: a.owner_type, owner_id: a.owner_id },
+            'import: attachment owner unresolved — skipping',
+          );
+          continue;
+        }
+        let fileBuf: Buffer | undefined;
+        if (a.kind === 'file') {
+          fileBuf = a.file_path !== null ? attachments.get(a.file_path) : undefined;
+          if (fileBuf === undefined) {
+            summary.attachments_skipped = (summary.attachments_skipped ?? 0) + 1;
+            plan.attachments.skip += 1;
+            summary.warnings.push({
+              code: 'attachment_without_binary_skipped',
+              entity_type: 'attachment',
+              entity_id: a.id,
+            });
             logger.warn({ att: a.id }, 'attachment binary missing in archive — skipping');
             continue;
           }
+        }
+
+        if (a.owner_type === 'thought') {
+          // Q13: вложения мыслей сопоставляются по ID, затем по имени+размеру
+          // (файловые) или адресу (ссылочные); совпавшие заменяются
+          // метаданными и файлом из архива, при совпадении хеша файл
+          // переиспользуется, прочие добавляются.
+          const byId = readVisibleAttachment(ndb, a.id);
+          if (byId !== undefined) {
+            const fields = prepareAttachmentWriteFields(
+              ndb,
+              a,
+              fileBuf,
+              byId,
+              attachDir,
+              writtenAttachmentFiles,
+              dryRun,
+            );
+            if (attachmentFieldsDiffer(byId, fields)) {
+              updateMergedAttachment(ndb, byId.id, fields, opts.actorUserId, nowMs);
+              markAttachmentUpdated(byId.id);
+            }
+            insertAttachmentOwnership(
+              ndb,
+              { ...a, id: byId.id },
+              resolvedOwnerId,
+              opts.actorUserId,
+            );
+            summary.attachments_skipped = (summary.attachments_skipped ?? 0) + 1;
+            plan.attachments.skip += 1;
+            continue;
+          }
+          // Надгробие собственной строки слоя по id — оживает данными архива.
+          const ownRow = ndb
+            .prepare(
+              `SELECT ${VISIBLE_ATTACHMENT_COLUMNS} FROM attachments -- layers:physical-read
+                WHERE id = ? AND layer_id = ? AND deleted = 1 LIMIT 1`,
+            )
+            .get(a.id, ndb.layerId) as VisibleAttachmentRow | undefined;
+          if (ownRow !== undefined) {
+            const fields = prepareAttachmentWriteFields(
+              ndb,
+              a,
+              fileBuf,
+              ownRow,
+              attachDir,
+              writtenAttachmentFiles,
+              dryRun,
+            );
+            if (
+              restoreOwnAttachmentTombstone(
+                ndb,
+                a,
+                resolvedOwnerId,
+                fields,
+                opts.actorUserId,
+                nowMs,
+              )
+            ) {
+              summary.warnings.push({
+                code: 'id_tombstone_restored',
+                entity_type: 'attachment',
+                entity_id: a.id,
+              });
+              attachmentIdRemap.set(a.id, a.id);
+              markAttachmentUpdated(a.id);
+              insertAttachmentOwnership(ndb, a, resolvedOwnerId, opts.actorUserId);
+              summary.attachments_imported += 1;
+              plan.attachments.create += 1;
+              continue;
+            }
+          }
+          const natural = findNaturalThoughtAttachment(
+            ndb,
+            resolvedOwnerId,
+            a,
+            a.kind === 'file' ? (a.file_size ?? fileBuf?.length ?? null) : a.file_size,
+          );
+          if (natural !== undefined) {
+            attachmentIdRemap.set(a.id, natural.id);
+            const fields = prepareAttachmentWriteFields(
+              ndb,
+              a,
+              fileBuf,
+              natural,
+              attachDir,
+              writtenAttachmentFiles,
+              dryRun,
+            );
+            if (attachmentFieldsDiffer(natural, fields)) {
+              updateMergedAttachment(ndb, natural.id, fields, opts.actorUserId, nowMs);
+              markAttachmentUpdated(natural.id);
+            }
+            insertAttachmentOwnership(
+              ndb,
+              { ...a, id: natural.id },
+              resolvedOwnerId,
+              opts.actorUserId,
+            );
+            summary.attachments_skipped = (summary.attachments_skipped ?? 0) + 1;
+            plan.attachments.skip += 1;
+            continue;
+          }
+          const fields = prepareAttachmentWriteFields(
+            ndb,
+            a,
+            fileBuf,
+            undefined,
+            attachDir,
+            writtenAttachmentFiles,
+            dryRun,
+          );
+          insertThoughtAttachmentRow(ndb, a, resolvedOwnerId, fields, opts.actorUserId, nowMs);
+          insertAttachmentOwnership(ndb, a, resolvedOwnerId, opts.actorUserId);
+          attachmentIdRemap.set(a.id, a.id);
+          createdAttachmentIds.push(a.id);
+          summary.attachments_imported += 1;
+          plan.attachments.create += 1;
+          continue;
+        }
+
+        // Вложения публикаций (обложки): прежний путь без слияния по имени;
+        // владелец — фактический id публикации приёмника (Q15).
+        if (attachmentRowExists(ndb, a.id)) {
+          insertAttachmentOwnership(ndb, a, resolvedOwnerId, opts.actorUserId);
+          summary.attachments_skipped = (summary.attachments_skipped ?? 0) + 1;
+          plan.attachments.skip += 1;
+          continue;
+        }
+        if (a.kind === 'file' && a.file_path !== null) {
+          const buf = fileBuf;
+          if (buf === undefined) continue;
           const safeRel = a.file_path.replace(/[^a-zA-Z0-9._-]/g, '_');
           // Имя — полный UUID, а не 8-символьный префикс: уборка отката
           // удаляет файл по этому пути, поэтому коллизия с уже существующим
@@ -2733,8 +5630,10 @@ export function applyManifest(
           const localPath = path.join(attachDir, `${randomUUID()}-${safeRel}`);
           // Список — до записи: неудавшаяся запись тоже не должна оставлять
           // файл (ошибка 2371b07d).
-          writtenAttachmentFiles.push(localPath);
-          writeFileSync(localPath, buf);
+          if (!dryRun) {
+            writtenAttachmentFiles.push(localPath);
+            writeFileSync(localPath, buf);
+          }
           insertAttachment(
             ndb,
             { ...a, owner_id: resolvedOwnerId, file_path: localPath },
@@ -2753,53 +5652,114 @@ export function applyManifest(
         }
         insertAttachmentOwnership(ndb, a, resolvedOwnerId, opts.actorUserId);
         summary.attachments_imported += 1;
+        plan.attachments.create += 1;
       }
+
+      // Вложения, слияние по имени/адресу которых переназначило фактический
+      // id строки, должны вести мысль-иконку на живое вложение.
+      for (const t of manifest.thoughts) {
+        if (t.icon_attachment_id === null || t.icon_attachment_id === undefined) continue;
+        const actualAttachmentId = attachmentIdRemap.get(t.icon_attachment_id);
+        if (
+          actualAttachmentId === undefined ||
+          actualAttachmentId === t.icon_attachment_id
+        ) {
+          continue;
+        }
+        const resolvedThoughtId = thoughtIdRemap.get(t.id);
+        if (resolvedThoughtId === undefined) continue;
+        materializeShadow(ndb, 'thoughts', resolvedThoughtId);
+        ndb
+          .prepare('UPDATE thoughts SET icon_attachment_id = ? WHERE id = ? AND layer_id = ?')
+          .run(actualAttachmentId, resolvedThoughtId, ndb.layerId);
+      }
+    }
 
     // 10. Attach roots to parent_thought_id -------------------------------
     // Прикрепляются ТОЛЬКО мысли, созданные этим импортом (ошибка e1082889):
     // у созданной мысли финальный id новый и `resolvedId !== t.id`, поэтому
     // прежняя проверка по совпадению id пропускала как раз их. Совпадение по
     // id/названию — уже существующие мысли целевой сети, их двигать нельзя.
-    const createdThoughtIdSet = new Set(createdThoughtIds);
-    const incomingTargets = new Set(manifest.links.map((l) => l.target_id));
-    for (const t of manifest.thoughts) {
-      if (incomingTargets.has(t.id)) continue; // not a root
-      const resolvedId = thoughtIdRemap.get(t.id);
-      if (resolvedId === undefined) continue;
-      // Only re-parent thoughts created by this import: existing-by-id/by-title
-      // matches are already part of the target graph and shouldn't be moved.
-      if (!createdThoughtIdSet.has(resolvedId)) continue;
-      const linkId = randomUUID();
-      const inserted = ndb
-        .prepare(
-          `INSERT OR IGNORE INTO links (
-             id, source_id, target_id, type_id, active, version,
-             created_at, updated_at, created_by, updated_by,
-             created_at_ms, updated_at_ms
-           ) VALUES (?, ?, ?, NULL, 1, 1, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          linkId,
-          opts.parentThoughtId,
-          resolvedId,
-          now,
-          now,
-          opts.actorUserId,
-          opts.actorUserId,
-          Date.parse(now),
-          Date.parse(now),
-        );
-      if (inserted.changes > 0) {
-        createdLinkIds.push(linkId);
-        summary.links_created += 1;
+    // Ребро пишется в слой сессии (в основе — в основу), без изменения основы
+    // из сессии слоя.
+    {
+      const createdThoughtIdSet = new Set(createdThoughtIds);
+      const incomingTargets = new Set(manifest.links.map((l) => l.target_id));
+      for (const t of manifest.thoughts) {
+        if (incomingTargets.has(t.id)) continue; // not a root
+        const resolvedId = thoughtIdRemap.get(t.id);
+        if (resolvedId === undefined) continue;
+        // Only re-parent thoughts created by this import: existing-by-id/by-title
+        // matches are already part of the target graph and shouldn't be moved.
+        if (!createdThoughtIdSet.has(resolvedId)) continue;
+        const linkId = randomUUID();
+        try {
+          const inserted = ndb
+            .prepare(
+              `INSERT OR IGNORE INTO links (
+                 id, layer_id, deleted, base_version,
+                 source_id, target_id, type_id, active, version,
+                 created_at, updated_at, created_by, updated_by,
+                 created_at_ms, updated_at_ms
+               ) VALUES (?, ?, 0, 0, ?, ?, NULL, 1, 1, ?, ?, ?, ?, ?, ?)`,
+            )
+            .run(
+              linkId,
+              ndb.layerId,
+              opts.parentThoughtId,
+              resolvedId,
+              now,
+              now,
+              opts.actorUserId,
+              opts.actorUserId,
+              Date.parse(now),
+              Date.parse(now),
+            );
+          if (inserted.changes > 0) {
+            markLinkCreated(linkId);
+            summary.links_created += 1;
+            plan.links.create += 1;
+          }
+        } catch (err) {
+          rethrowImportConflict(
+            err,
+            'link',
+            linkId,
+            `The import conflicts with an existing link (${linkId}).`,
+          );
+        }
       }
     }
 
-    logger.info({ ...summary }, 'etnx import finished');
-    return { ...summary, thoughtIdRemap, createdThoughtIds, createdLinkIds, updatedCommentIds };
+    // Рёбра, совпавшие с приёмником и получившие данные владельца-связи
+    // (комментарии/значения), — update; без изменений — reuse.
+    for (const id of mergedLinkOutcomes) {
+      if (updatedLinkIds.includes(id)) plan.links.update += 1;
+      else plan.links.reuse += 1;
+    }
+    const result: ImportResult = {
+      ...summary,
+      thoughtIdRemap,
+      createdThoughtIds,
+      createdLinkIds,
+      updatedLinkIds,
+      updatedThoughtIds,
+      updatedCommentIds,
+      createdAttachmentIds,
+      updatedAttachmentIds,
+    };
+    if (!dryRun) logger.info({ ...summary }, 'etnx import finished');
+    if (dryRun) throw new DryRunRollback({ result, plan });
+    return { result, plan };
   };
+  // Родитель проверяется ДО транзакции и один для всех каналов (ошибка
+  // ab854c72): отсутствующий `parent_thought_id` — `NOT_FOUND`, ни одна
+  // строка импорта не записана, висячее ребро не создаётся (REST-маршрут
+  // раньше проверял родителя сам, MCP `import.subgraph` — нет).
+  if (!dryRun) getThoughtOrThrow(ndb, opts.parentThoughtId);
   try {
-    return ndb.transaction(applyInsideTransaction);
+    const outcome = ndb.transaction(applyInsideTransaction);
+    return dryRun ? outcome : outcome.result;
   } catch (err) {
     // Транзакция откатилась — убираем файлы вложений, которые успела
     // записать эта попытка: откат SQLite файловые эффекты не видит, а
@@ -2807,6 +5767,8 @@ export function applyManifest(
     // `runWriteCore`, и стек откатов попытки не создан (ошибка 2371b07d).
     // Успешный импорт возвращается выше, его файлы остаются на диске.
     discardWrittenAttachmentFiles(writtenAttachmentFiles);
+    discardTaskProjectionQueue(ndb);
+    if (err instanceof DryRunRollback) return dryRun ? err.value : err.value.result;
     throw err;
   }
 }
@@ -2819,19 +5781,15 @@ export function applyManifest(
  * Open a `.etnx` archive and return its manifest summary without touching the
  * database. Used by `POST /import/preview` to show the user what is about to
  * be imported.
- *
- * Слой соединения проверяется и здесь: временная мера (задача 8d7ba446)
- * отклоняет превью импорта в сессии небазового слоя так же, как `commit`, —
- * иначе интерфейс показывал бы план импорта, который `commit` всё равно
- * отклонит.
  */
 export async function previewFromEtnx(
   ndb: NetworkDb,
   zipBuffer: Buffer,
   logger: Logger,
+  actorUserId = '',
 ): Promise<ImportPreview> {
-  assertEtnxImportInBaseLayer(ndb);
-  const { manifest } = await readArchive(zipBuffer, logger);
+  const { manifest, attachments } = await readArchive(zipBuffer, logger);
+  const planned = planImportManifest(ndb, manifest, attachments, logger, actorUserId);
   return {
     manifest_version: manifest.version,
     source_network_name: manifest.source.network_name,
@@ -2846,5 +5804,8 @@ export async function previewFromEtnx(
       comments: manifest.comments.length,
       attachments: manifest.attachments.length,
     },
+    plan: planned.plan,
+    conflicts: planned.conflicts,
+    warnings: planned.warnings,
   };
 }

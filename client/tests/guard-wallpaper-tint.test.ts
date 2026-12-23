@@ -38,6 +38,7 @@ import {
 } from '../src/renderer/lib/wallpaper-image.js';
 import { RENDERER_ROOT, readRendererCss } from './renderer-css.js';
 import { stripCssComments, topLevelBlocks } from './theme-css.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /** Ссылка на тинт экранов: пустая переменная = прозрачный слой. */
 const SCREEN_TINT_REF = 'var(--wallpaper-screen-tint, transparent)';
@@ -223,6 +224,24 @@ export function gridProblems(css: string): string[] {
       }
     }
   }
+  // Фоновый цвет карты (задача ad682693, 0.17.3): градиент/сплошной цвет
+  // заменяет фон целиком, точечной сетки над ним тоже быть не должно.
+  const color = ruleBodyInCss(css, ":root[data-canvas-color='on'] .canvas");
+  if (color === null) {
+    problems.push("нет правила :root[data-canvas-color='on'] .canvas");
+  } else {
+    const background = backgroundOf(color);
+    if (background === null) {
+      problems.push('фон с цветом: нет объявления background');
+    } else {
+      if (!background.includes('var(--canvas-color-backdrop)')) {
+        problems.push('фон с цветом не показывает --canvas-color-backdrop');
+      }
+      if (background.includes('--canvas-dot') || /radial-gradient/i.test(background)) {
+        problems.push('сетка холста показана поверх фонового цвета (сетка — только без фона)');
+      }
+    }
+  }
   return problems;
 }
 
@@ -257,6 +276,30 @@ describe('сторож: сетка холста — только при отсу
     assert.ok(
       gridProblems(noGrid).some((p) => p.includes('потеряна точечная сетка')),
       'пропавшая сетка обязана краснить',
+    );
+  });
+
+  it('фоновый цвет карты: сетка скрыта, правило читает --canvas-color-backdrop (ad682693)', () => {
+    assert.deepEqual(gridProblems(canvasCss), [], gridProblems(canvasCss).join('\n'));
+    const colorSelector = ":root[data-canvas-color='on'] .canvas";
+    const dotOnColor = canvasCss.replace(
+      'background: var(--canvas-color-backdrop);',
+      'background: radial-gradient(circle, var(--canvas-dot) 1px, transparent 1.4px) 0 0 / 24px 24px,\n    var(--canvas-color-backdrop);',
+    );
+    assert.notEqual(dotOnColor, canvasCss, 'мутация «сетка поверх фонового цвета» не применилась');
+    assert.ok(ruleBodyInCss(dotOnColor, colorSelector) !== null, 'правило цвета читается');
+    assert.ok(
+      gridProblems(dotOnColor).some((p) => p.includes('фонового цвета')),
+      'сетка поверх фонового цвета обязана краснить',
+    );
+    const noColorVar = canvasCss.replace(
+      'background: var(--canvas-color-backdrop);',
+      'background: var(--surface);',
+    );
+    assert.notEqual(noColorVar, canvasCss, 'мутация «переменная фона цвета снята» не применилась');
+    assert.ok(
+      gridProblems(noColorVar).some((p) => p.includes('--canvas-color-backdrop')),
+      'потеря переменной фонового цвета обязана краснить',
     );
   });
 });
@@ -321,3 +364,26 @@ describe('сторож: цвет вуали — исходный цвет пол
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'a670acae9ddb6683';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'диапазон карты удерживает различимость картинки', hash: 'd2d73b5a77fad76b' },
+  { name: 'слой и экраны слабее основы карты', hash: '7d7173db0008741d' },
+  { name: 'фон каждого экрана подмешивает тинт первым слоем', hash: '241df6dbcca65938' },
+  { name: 'тинт встречается только в правилах экранов — не на контентных поверхностях', hash: 'c3a06fd09510142a' },
+  { name: 'негативная проба: правило без тинт-слоя сторож замечает', hash: '2232fec48e5f9470' },
+  { name: 'базовый холст рисует сетку, фон с картинкой — нет', hash: 'd891410570870d4e' },
+  { name: 'сторож краснеет на сетке поверх картинки и на пропавшей сетке', hash: '6a0c9a032b9880a2' },
+  { name: 'фоновый цвет карты: сетка скрыта, правило читает --canvas-color-backdrop (ad682693)', hash: '1ba14a3a0b57bea5' },
+  { name: 'обе переменные вуали строятся из исходного цвета пользователя', hash: '98d084831f6e3742' },
+  { name: 'детектор краснеет, когда цвет вуали снова берётся из фактического фона', hash: '0523e9afd276884f' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-wallpaper-tint.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

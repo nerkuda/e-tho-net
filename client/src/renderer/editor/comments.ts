@@ -43,7 +43,12 @@ import {
 import { logUiEvent } from '../lib/ui-log.js';
 import { requireNetworkId } from '../app.js';
 import { onReconnected, store } from '../state.js';
-import { registerMainSection, type EditorContext, type TabPaneLifecycle } from './editor.js';
+import {
+  refreshEditorOwnerMeta,
+  registerMainSection,
+  type EditorContext,
+  type TabPaneLifecycle,
+} from './editor.js';
 import {
   createMarkdownField,
   cancelMarkdownFieldEdit,
@@ -400,6 +405,12 @@ function buildPermanentBody(ctx: EditorContext, lifecycle: TabPaneLifecycle): HT
             permanent = created;
             draftKind = 'comment';
             html = created.body_html;
+            // Сразу после записи, ДО await clearDraft/clearDraftsFor (IPC —
+            // следующая макрозадача): иначе явный вызов попадёт в следующую
+            // макрозадачу и родит лишний второй GET владельца (e8a8ca12).
+            // Открытая вкладка «Метаданные» показывает свежие время и автора
+            // без переоткрытия (ошибка 7064b22b).
+            void refreshEditorOwnerMeta(ctx.ownerType, ctx.ownerId);
           }
         } else {
           const updated = await etn.comments.update(
@@ -410,6 +421,8 @@ function buildPermanentBody(ctx: EditorContext, lifecycle: TabPaneLifecycle): HT
           );
           permanent = updated;
           html = updated.body_html;
+          // См. выше: до await очистки черновиков (e8a8ca12).
+          void refreshEditorOwnerMeta(ctx.ownerType, ctx.ownerId);
         }
         await clearDraft(draftId);
         draftId = null;

@@ -213,7 +213,7 @@ function activeTabTitle(scrollBox: ShimElement): string {
   const active = scrollBox
     .querySelectorAll('.editor-tab')
     .find((tab) => tab.classList.contains('active'));
-  assert.notEqual(active, undefined, 'в редакторе есть активная вкладка');
+  assert.ok(active !== undefined, 'в редакторе есть активная вкладка');
   return String(active!.textContent ?? '');
 }
 
@@ -244,7 +244,7 @@ describe('переход к свойству из «Связей дня» (3054f
       'переход активирует вкладку «Свойства»',
     );
     const row = currentPropertyRow(scrollBox);
-    assert.notEqual(row, null, 'строка свойства выделена');
+    assert.ok(row !== null, 'строка свойства выделена');
     // Ключ строки — id ПРИВЯЗКИ, а не property_id: переход нашёл строку по
     // реестровому id из факта (вердикт 4294f1f3).
     assert.equal(
@@ -266,7 +266,7 @@ describe('переход к свойству из «Связей дня» (3054f
     await flush();
 
     const row = currentPropertyRow(scrollBox);
-    assert.notEqual(row, null, 'строка свойства-связи выделена');
+    assert.ok(row !== null, 'строка свойства-связи выделена');
     assert.equal(
       row!.getAttribute('data-key'),
       'binding-2',
@@ -309,7 +309,7 @@ describe('переход к свойству из «Связей дня» (3054f
       revealPropertyId: 'p1',
     });
     await flush();
-    assert.notEqual(currentPropertyRow(scrollBox), null, 'первый переход показал строку');
+    assert.ok(currentPropertyRow(scrollBox) !== null, 'первый переход показал строку');
 
     // Пользователь ушёл на другую вкладку и вернулся к «Свойствам» — строка
     // больше не текущая; повторный клик по подписи обязан выделить её снова.
@@ -318,7 +318,7 @@ describe('переход к свойству из «Связей дня» (3054f
       .find((tab) => String(tab.textContent ?? '').includes('Основное'));
     mainTab!.emit('click', {});
     await flush();
-    assert.equal(currentPropertyRow(scrollBox), null, 'после ухода строки нет в выделении');
+    assert.ok(currentPropertyRow(scrollBox) === null, 'после ухода строки нет в выделении');
 
     await setThoughtEditorTarget(makeThought(), {
       tab: 'properties',
@@ -354,7 +354,7 @@ describe('переход к свойству из «Связей дня» (3054f
     const other = scrollBox
       .querySelectorAll('tr')
       .find((row) => row.getAttribute('data-key') === 'binding-2');
-    assert.notEqual(other, undefined, 'вторая строка таблицы есть');
+    assert.ok(other !== undefined, 'вторая строка таблицы есть');
     box.emit('click', { target: other });
     await flush();
 
@@ -398,14 +398,12 @@ describe('переход к свойству из «Связей дня» (3054f
 
     // Типовая группа осталась свёрнутой — её тело даже не построено, поэтому
     // внетиповая группа не сжата (замечание к fa415304).
-    assert.equal(
-      scrollBox.querySelector('.properties-type-body'),
-      null,
+    assert.ok(
+      scrollBox.querySelector('.properties-type-body') === null,
       'типовая группа не раскрыта ради внетипового свойства',
     );
-    assert.notEqual(
-      scrollBox.querySelector('.properties-outside-body'),
-      null,
+    assert.ok(
+      scrollBox.querySelector('.properties-outside-body') !== null,
       'тело группы «Свойства вне типа» построено и не сжато',
     );
     assert.equal(
@@ -451,14 +449,12 @@ describe('переход к свойству из «Связей дня» (3054f
     });
     await flush();
 
-    assert.equal(
-      scrollBox.querySelector('.properties-type-body'),
-      null,
+    assert.ok(
+      scrollBox.querySelector('.properties-type-body') === null,
       'типовая группа осталась свёрнутой (тело не построено)',
     );
-    assert.notEqual(
-      scrollBox.querySelector('.properties-outside-body'),
-      null,
+    assert.ok(
+      scrollBox.querySelector('.properties-outside-body') !== null,
       'внетиповая группа раскрыта — тело построено',
     );
     assert.equal(
@@ -487,7 +483,7 @@ describe('переход к свойству из «Связей дня» (3054f
     const mainTab = scrollBox
       .querySelectorAll('.editor-tab')
       .find((tab) => String(tab.textContent ?? '').includes('Основное'));
-    assert.notEqual(mainTab, undefined, 'вкладка «Основное» есть в полосе');
+    assert.ok(mainTab !== undefined, 'вкладка «Основное» есть в полосе');
     mainTab!.emit('click', {});
     await flush();
     await setThoughtEditorTarget(makeThought());

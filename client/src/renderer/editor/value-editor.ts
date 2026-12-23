@@ -55,6 +55,7 @@ import { formatCrossNetworkAddress, parseCrossNetworkAddress } from '@etn/shared
 
 import { store } from '../state.js';
 import { button, div, el, errText, setTooltip, span } from '../lib/dom.js';
+import { openResultFailure } from '../lib/main-failure.js';
 import { etn } from '../lib/etn.js';
 import { notice, noticePartial } from '../lib/notice.js';
 import { notifyPropertyValuesRefreshed } from '../lib/property-values-refresh.js';
@@ -158,16 +159,6 @@ export interface ValueEditorOptions {
    */
   placeholder?: string;
   /**
-   * Для `text` + `config.multiple`: отдать в `save` МАССИВ значений, а не
-   * хранимую comma-joined строку (`02-data-model.md` §3.4–3.5). По умолчанию
-   * (`false`) редактор отдаёт хранимую форму свойства — так его читает таблица
-   * значений. Конструктор условий отбора передаёт `true`: там список — это
-   * самостоятельный аргумент операции «в списке»/«не в списке»
-   * (`in`/`not_in`), и склейка значений в одну строку обнуляла отбор (ошибка
-   * b610729c-2fdf-4f18-b526-7e7aeddb860f).
-   */
-  textListAsArray?: boolean;
-  /**
    * Хост может попросить редактор зафиксировать НЕдописанное значение до
    * того, как поле будет снято с экрана: чип-поле (text/url + `config.multiple`)
    * отдаёт здесь функцию «добавить набранный в поле добавления текст как
@@ -196,6 +187,27 @@ export interface ValueEditorOptions {
    * (диалог массовой правки, конструктор условий) хук не передают.
    */
   onEditExit?: () => void;
+}
+
+/**
+ * Точечные обновления значения поля НА МЕСТЕ (ошибка e75e66c8):
+ * `updateValueEditor(root, value)` меняет значение/чипы, не пересоздавая узел
+ * поля (`input`, фокус и недописанный ввод переживают обновление). Апдейтер
+ * регистрирует сам билдер; виды без апдейтера возвращают `false` — вызывающий
+ * пересобирает ячейку сам.
+ */
+const valueUpdaters = new WeakMap<HTMLElement, (value: unknown) => void>();
+
+function registerValueUpdater(root: HTMLElement, update: (value: unknown) => void): void {
+  valueUpdaters.set(root, update);
+}
+
+/** Обновляет значение поля на месте; `false` — апдейтера у поля нет. */
+export function updateValueEditor(root: HTMLElement, value: unknown): boolean {
+  const update = valueUpdaters.get(root);
+  if (update === undefined) return false;
+  update(value);
+  return true;
 }
 
 /**
@@ -364,6 +376,22 @@ function buildPublicationRefEditor(opts: ValueEditorOptions): HTMLElement {
       })
       .catch(() => undefined);
   }
+  registerValueUpdater(root, (value) => {
+    const nextIds = readPublicationIds(value);
+    if (nextIds.length === ids.length && nextIds.every((id, index) => id === ids[index])) {
+      return;
+    }
+    ids = nextIds;
+    field.refresh();
+    if (ids.length > 0) {
+      void resolvePublicationOptions(networkId, ids)
+        .then((options) => {
+          remember(options);
+          field.refresh();
+        })
+        .catch(() => field.refresh());
+    }
+  });
   return root;
 }
 
@@ -416,33 +444,38 @@ function buildCrossNetworkRefEditor(opts: ValueEditorOptions): HTMLElement {
     if (!entries.has(entry.address)) ordered.push(entry.address);
     entries.set(entry.address, entry);
   };
-  for (const snap of readSnapshotFromValue(opts.value)) {
-    if (snap.network_id === '' || snap.thought_id === '') continue;
-    let address: string;
-    try {
-      address = formatCrossNetworkAddress(snap.network_id, snap.thought_id);
-    } catch {
-      continue;
+  const loadSet = (value: unknown): void => {
+    entries.clear();
+    ordered.length = 0;
+    for (const snap of readSnapshotFromValue(value)) {
+      if (snap.network_id === '' || snap.thought_id === '') continue;
+      let address: string;
+      try {
+        address = formatCrossNetworkAddress(snap.network_id, snap.thought_id);
+      } catch {
+        continue;
+      }
+      addEntry({
+        address,
+        networkId: snap.network_id,
+        thoughtId: snap.thought_id,
+        title: snap.title_snapshot,
+        unresolved: snap.unresolved,
+      });
     }
-    addEntry({
-      address,
-      networkId: snap.network_id,
-      thoughtId: snap.thought_id,
-      title: snap.title_snapshot,
-      unresolved: snap.unresolved,
-    });
-  }
-  for (const address of readAddressesFromValue(opts.value)) {
-    const parsed = parseCrossNetworkAddress(address);
-    if (parsed === null) continue;
-    addEntry({
-      address,
-      networkId: parsed.networkId,
-      thoughtId: parsed.thoughtId,
-      title: address,
-      unresolved: false,
-    });
-  }
+    for (const address of readAddressesFromValue(value)) {
+      const parsed = parseCrossNetworkAddress(address);
+      if (parsed === null) continue;
+      addEntry({
+        address,
+        networkId: parsed.networkId,
+        thoughtId: parsed.thoughtId,
+        title: address,
+        unresolved: false,
+      });
+    }
+  };
+  loadSet(opts.value);
 
   const root = div('value-editor value-editor--cross-network-ref');
   const wrap = div('link-value-wrap');
@@ -669,6 +702,7 @@ function buildCrossNetworkRefEditor(opts: ValueEditorOptions): HTMLElement {
     addInput.value = '';
     notice(t('valueEditor.valueNotAddedSelectThoughtList'), 'info');
   });
+  field.append(addInput);
 
   /**
    * Диалог «Выбрать…»: принудительный кросс-сетевой охват (своё имя цели
@@ -738,14 +772,16 @@ function buildCrossNetworkRefEditor(opts: ValueEditorOptions): HTMLElement {
   corner.append(pickBtn, clearBtn);
 
   const render = (): void => {
-    field.replaceChildren();
+    // Перестраиваем только чипы: addInput остаётся в поле (ошибка e75e66c8).
+    for (const child of [...field.children]) {
+      if (child !== addInput) field.removeChild(child);
+    }
     for (const address of ordered) {
       const entry = entries.get(address);
       if (entry === undefined) continue;
-      field.append(buildChip(entry));
+      field.insertBefore(buildChip(entry), addInput);
     }
     addInput.placeholder = ordered.length === 0 ? t('valueEditor.titleThoughtOtherNetwork') : t('valueEditor.moreOdnuThought');
-    field.append(addInput);
     clearBtn.hidden = ordered.length === 0;
   };
   // Клик по свободному месту поля — фокус в живой поиск.
@@ -757,6 +793,10 @@ function buildCrossNetworkRefEditor(opts: ValueEditorOptions): HTMLElement {
   row.style.marginBottom = '0';
   row.append(wrap);
   root.append(row);
+  registerValueUpdater(root, (value) => {
+    loadSet(value);
+    render();
+  });
   render();
   return root;
 }
@@ -966,10 +1006,11 @@ function asSingleString(value: StoredTextValue): string {
   return typeof value === 'string' ? value : '';
 }
 
-/** Читает сохранённое значение множественного text (comma-joined) как список. */
+/** Читает сохранённое значение множественного text как список. */
 function asTextItems(value: StoredTextValue): string[] {
   if (Array.isArray(value)) return value;
-  if (typeof value === 'string') return splitMultiValue(value);
+  // Легаси-скаляр — одно значение (0.17.3, ошибка 328189e2): по запятой не делим.
+  if (typeof value === 'string') return value === '' ? [] : [value];
   return [];
 }
 
@@ -1032,24 +1073,17 @@ function buildMultiTextChipsEditor(opts: {
   save: (next: unknown | null) => Promise<boolean> | boolean;
   historyPropertyId?: string;
   extraSuggest?: readonly SuggestSource[];
-  /** `true` — в `save` идёт массив значений, а не comma-joined строка (text). */
-  listAsArray?: boolean;
   /** Хук «зафиксировать набранное без Enter» для хостов, читающих значение по
    *  кнопке (массовый диалог, отбор) или пересобирающих строку, — см.
    *  {@link ValueEditorOptions.registerPendingCommit}. */
   registerPendingCommit?: (commit: () => Promise<void>) => void;
   /** Возврат фокуса после жеста завершения правки — см.
-   *  {@link ValueEditorOptions.onEditExit}; чип-поле пересоздаётся на каждый
-   *  чип, хук передаётся каждой новой отрисовке. */
+   *  {@link ValueEditorOptions.onEditExit}. */
   onEditExit?: () => void;
 }): HTMLElement {
   const { kind, definition } = opts;
   let items = [...opts.items];
   const root = div('st-f-chipfield value-chips-field');
-  /** Поле добавления текущей отрисовки — источник недописанного текста. */
-  let currentInput: HTMLInputElement | null = null;
-  /** Снятие контекста жестов поля прошлой отрисовки (поле пересоздаётся). */
-  let releaseGestures: (() => void) | null = null;
 
   // Свойство со списком вариантов: история не ведётся — выпадашку занимает
   // сам список, который открывается сразу при входе в поле добавления и до
@@ -1057,19 +1091,45 @@ function buildMultiTextChipsEditor(opts: {
   // в `store` тоже не пишем: история без выпадашки-истории бессмысленна.
   const options = kind === 'text' ? (definition.config?.options ?? []).filter((o) => o !== '') : [];
   /**
-   * После добавления чипа вернуть фокус в поле ввода: `render()` пересоздаёт
-   * поле, и без этого второй чип не набрать сразу (замечание п.6г).
+   * После добавления чипа вернуть фокус в поле ввода: без этого второй чип не
+   * набрать сразу (замечание п.6г).
    */
   let refocusInput = false;
+  /** Поле в фокусе (DOM либо DOM-шим тестов). */
+  const inputFocused = (): boolean => {
+    if ((input as unknown as { focused?: boolean }).focused === true) return true;
+    return typeof document !== 'undefined' && document.activeElement === input;
+  };
+
+  // Поле добавления создаётся ОДИН раз и переживает перерисовку чипов
+  // (ошибка e75e66c8): точечное обновление значения не снимает input с экрана
+  // — фокус и набранный без Enter текст сохраняются.
+  const input = fieldInput({ extraClass: 'prop-editor value-chips-input' }) as HTMLInputElement;
+  input.type = 'text';
+  input.autocomplete = 'off';
+  input.placeholder = kind === 'url' ? t('valueEditor.httpsPathFile') : t('valueEditor.moreOdnoValue');
+  if (kind === 'url') input.title = t('valueEditor.urlPathFile');
+
+  // Правка поля пользователем: до неё содержимое (текущее значение) не
+  // считается введённым запросом — см. `showAllUntilEdited` ниже.
+  let edited = false;
+  input.addEventListener('focus', () => {
+    edited = false;
+  });
+  input.addEventListener('input', () => {
+    edited = true;
+  });
+
+  /** Угловая каретка — полный список вариантов (handle.open игнорирует when). */
+  let caret: HTMLElement | null = null;
 
   const commit = (next: string[]): Promise<void> => {
     items = next;
     render();
-    // text хранит набор comma-joined строкой; `listAsArray` сохраняет список
-    // дискретным (конструктор условий: значения — аргумент операции «в списке»).
-    const payload = kind === 'text' && opts.listAsArray !== true ? next.join(', ') : next;
+    // Множественный text/url хранится JSON-массивом (0.17.3, ошибка 328189e2):
+    // в save идёт список целиком, пустой набор — очистка (null).
     return Promise.resolve()
-      .then(() => opts.save(next.length > 0 ? payload : null))
+      .then(() => opts.save(next.length > 0 ? next : null))
       .then((ok) => {
         if (ok === true && opts.historyPropertyId !== undefined && options.length === 0) {
           recordTextItemsHistory(opts.networkId, opts.historyPropertyId, next);
@@ -1083,7 +1143,7 @@ function buildMultiTextChipsEditor(opts: {
    * путям, которые перерисовывают поле, не вызывая сам коммит (удаление чипа).
    */
   const pendingValue = (): string | null => {
-    const value = currentInput?.value.trim() ?? '';
+    const value = input.value.trim();
     return value === '' ? null : value;
   };
 
@@ -1094,8 +1154,6 @@ function buildMultiTextChipsEditor(opts: {
    * молча пропускалась). Пустое поле — no-op.
    */
   const commitPending = async (): Promise<void> => {
-    const input = currentInput;
-    if (input === null) return;
     const value = pendingValue();
     if (value === null) return;
     input.value = '';
@@ -1104,13 +1162,14 @@ function buildMultiTextChipsEditor(opts: {
   };
 
   const render = (): void => {
-    // Поле пересоздаётся на каждый чип: снимаем контекст прошлой отрисовки,
-    // иначе стек диспетчера копит записи снятых полей.
-    releaseGestures?.();
-    releaseGestures = null;
-    root.replaceChildren();
+    // Перестраиваем ТОЛЬКО чипы: поле ввода остаётся в DOM (живы фокус и
+    // набранное без Enter, ошибка e75e66c8).
+    for (const child of [...root.children]) {
+      if (child !== input && child !== caret) root.removeChild(child);
+    }
+    const anchor = caret ?? input;
     for (const item of items) {
-      root.append(
+      root.insertBefore(
         buildTextChip(item, {
           icon: kind === 'url' ? '🔗' : '',
           onRemove: () => {
@@ -1121,6 +1180,7 @@ function buildMultiTextChipsEditor(opts: {
             const next = items.filter((v) => v !== item);
             const pending = pendingValue();
             if (pending !== null && !next.includes(pending)) next.push(pending);
+            input.value = '';
             void commit(next);
           },
           ...(kind === 'url'
@@ -1131,116 +1191,116 @@ function buildMultiTextChipsEditor(opts: {
               }
             : {}),
         }),
+        anchor,
       );
     }
-    const input = fieldInput({ extraClass: 'prop-editor value-chips-input' }) as HTMLInputElement;
-    input.type = 'text';
-    input.autocomplete = 'off';
-    input.placeholder = kind === 'url' ? t('valueEditor.httpsPathFile') : t('valueEditor.moreOdnoValue');
-    if (kind === 'url') input.title = t('valueEditor.urlPathFile');
-
-    // Свойство со списком вариантов: история не ведётся — выпадашку занимает
-    // сам список, который открывается сразу при входе в поле добавления и до
-    // первой правки показывается целиком (карточка ошибки 4a96d07a).
-    let edited = false;
-    input.addEventListener('focus', () => {
-      edited = false;
-    });
-    input.addEventListener('input', () => {
-      edited = true;
-    });
-    const sources: SuggestSource[] = [];
-    if (opts.historyPropertyId !== undefined && options.length === 0) {
-      sources.push(textHistorySource(opts.networkId, opts.historyPropertyId));
-    }
-    if (options.length > 0) {
-      sources.push(
-        optionsSuggestSource(options, {
-          header: t('valueEditor.header.varianty'),
-          showAllUntilEdited: () => !edited,
-        }),
-      );
-    }
-    // Источники вызывающего (токены отбора) — общий список подсказок.
-    if (opts.extraSuggest !== undefined) sources.push(...opts.extraSuggest);
-    let handle: SuggestHandle | null = null;
-    if (sources.length > 0) {
-      handle = wireSuggest(input, {
-        sources,
-        onPick: (entry) => {
-          const value = entry.value;
-          // Явный выбор строки заменяет набранный запрос выбранным значением:
-          // выпадашка — способ ПОДТВЕРДИТЬ другой вариант, а не сохранить оба.
-          // Оставлено как есть по разбору bfe1bc24, круг 2 (вероятно, ожидаемо).
-          input.value = '';
-          if (!items.includes(value)) {
-            refocusInput = true;
-            commit([...items, value]);
-          }
-        },
-      });
-      // Угловая каретка — полный список вариантов (handle.open игнорирует when).
-      if (kind === 'text') {
-        const caret = uiButton({
-          label: '▾',
-          role: 'secondary',
-          size: 's',
-          title: t('valueEditor.title.selectValueList'),
-          onClick: () => handle?.open(),
-        });
-        caret.style.marginLeft = '4px';
-        root.append(caret);
-      }
-    }
-    // Enter на свободном тексте добавляет чип; Enter строки выпадашки уже
-    // обработан `wireSuggest` (event.defaultPrevented — выбор строки).
-    input.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' || event.defaultPrevented) return;
-      // Ctrl/Meta+Enter — жест «сохранить и выйти» области `property-value`
-      // (ошибка a34406af): событие обязано дойти до диспетчера неотменённым,
-      // иначе blur-коммит не сработает и фокус не вернётся строке. Этот
-      // обработчик отвечает только за «Enter на свободном тексте — чип».
-      if (event.ctrlKey || event.metaKey) return;
-      const value = input.value.trim();
-      if (value === '') return;
-      event.preventDefault();
-      input.value = '';
-      if (!items.includes(value)) {
-        refocusInput = true;
-        void commit([...items, value]);
-      }
-    });
-    currentInput = input;
-    // Набранный без Enter текст не теряется при уходе из поля — ни в черновике
-    // (`'change'`), ни в карточке (`'blur'`): он становится ещё одним чипом
-    // (ошибка bba5a7ce для черновика, bfe1bc24 — для карточки; скаляры того же
-    // редактора коммитят по blur, чип-поле выпадало из контракта `commitOn`).
-    // Уход ВНУТРЬ того же поля (каретка ▾ открывает список вариантов) значением
-    // не считается.
-    input.addEventListener('blur', (event) => {
-      const related = (event as { relatedTarget?: unknown }).relatedTarget;
-      if (related !== null && related !== undefined && root.contains(related as Node)) return;
-      void commitPending();
-    });
-    // Ctrl+Enter — зафиксировать набранное чипом и выйти, Esc — отбросить
-    // набранное и выйти (ошибка a34406af, сценарий de1c4f20 шаг 6). Приём тот
-    // же, что у скаляров: отмена — до blur, запись — штатным blur-коммитом
-    // (`commitPending`), поэтому второй точки записи нет.
-    releaseGestures = wireValueEditGestures(input, {
-      cancel: () => {
-        input.value = '';
-      },
-      ...(opts.onEditExit !== undefined ? { onExit: opts.onEditExit } : {}),
-    });
-    root.append(input);
     // Вернуть фокус в поле ввода после добавления чипа (замечание п.6г). Фокус
     // здесь ставится сразу; если перерисовка хоста пересоберёт редактор, поле
     // вернётся к вводу силами каркаса дерева (lib/filter-tree.ts).
     if (refocusInput) {
       refocusInput = false;
-      input.focus();
+      if (!inputFocused()) input.focus();
     }
   };
+
+  const sources: SuggestSource[] = [];
+  if (opts.historyPropertyId !== undefined && options.length === 0) {
+    sources.push(textHistorySource(opts.networkId, opts.historyPropertyId));
+  }
+  if (options.length > 0) {
+    sources.push(
+      optionsSuggestSource(options, {
+        header: t('valueEditor.header.varianty'),
+        showAllUntilEdited: () => !edited,
+      }),
+    );
+  }
+  // Источники вызывающего (токены отбора) — общий список подсказок.
+  if (opts.extraSuggest !== undefined) sources.push(...opts.extraSuggest);
+  let handle: SuggestHandle | null = null;
+  if (sources.length > 0) {
+    handle = wireSuggest(input, {
+      sources,
+      onPick: (entry) => {
+        const value = entry.value;
+        // Явный выбор строки заменяет набранный запрос выбранным значением:
+        // выпадашка — способ ПОДТВЕРДИТЬ другой вариант, а не сохранить оба.
+        // Оставлено как есть по разбору bfe1bc24, круг 2 (вероятно, ожидаемо).
+        input.value = '';
+        if (!items.includes(value)) {
+          refocusInput = true;
+          commit([...items, value]);
+        }
+      },
+    });
+    if (kind === 'text') {
+      caret = uiButton({
+        label: '▾',
+        role: 'secondary',
+        size: 's',
+        title: t('valueEditor.title.selectValueList'),
+        onClick: () => handle?.open(),
+      });
+      caret.style.marginLeft = '4px';
+    }
+  }
+  if (caret !== null) root.append(caret);
+  root.append(input);
+
+  // Enter на свободном тексте добавляет чип; Enter строки выпадашки уже
+  // обработан `wireSuggest` (event.defaultPrevented — выбор строки).
+  input.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.defaultPrevented) return;
+    // Ctrl/Meta+Enter — жест «сохранить и выйти» области `property-value`
+    // (ошибка a34406af): событие обязано дойти до диспетчера неотменённым,
+    // иначе blur-коммит не сработает и фокус не вернётся строке. Этот
+    // обработчик отвечает только за «Enter на свободном тексте — чип».
+    if (event.ctrlKey || event.metaKey) return;
+    const value = input.value.trim();
+    if (value === '') return;
+    event.preventDefault();
+    input.value = '';
+    if (!items.includes(value)) {
+      // Фокус возвращаем, только если он был в поле: синтетический Enter на
+      // откреплённом/нефокусированном поле не должен открывать выпадашку
+      // вариантов поверх следующего ввода.
+      refocusInput = inputFocused();
+      void commit([...items, value]);
+    }
+  });
+  // Набранный без Enter текст не теряется при уходе из поля — ни в черновике
+  // (`'change'`), ни в карточке (`'blur'`): он становится ещё одним чипом
+  // (ошибка bba5a7ce для черновика, bfe1bc24 — для карточки; скаляры того же
+  // редактора коммитят по blur, чип-поле выпадало из контракта `commitOn`).
+  // Уход ВНУТРЬ того же поля (каретка ▾ открывает список вариантов) значением
+  // не считается.
+  input.addEventListener('blur', (event) => {
+    const related = (event as { relatedTarget?: unknown }).relatedTarget;
+    if (related !== null && related !== undefined && root.contains(related as Node)) return;
+    void commitPending();
+  });
+  // Ctrl+Enter — зафиксировать набранное чипом и выйти, Esc — отбросить
+  // набранное и выйти (ошибка a34406af, сценарий de1c4f20 шаг 6). Приём тот
+  // же, что у скаляров: отмена — до blur, запись — штатным blur-коммитом
+  // (`commitPending`), поэтому второй точки записи нет.
+  wireValueEditGestures(input, {
+    cancel: () => {
+      input.value = '';
+    },
+    ...(opts.onEditExit !== undefined ? { onExit: opts.onEditExit } : {}),
+  });
+
+  registerValueUpdater(root, (value) => {
+    const next =
+      kind === 'text'
+        ? asTextItems(value as StoredTextValue)
+        : asUrlItems(value as StoredTextValue);
+    if (next.length === items.length && next.every((item, index) => item === items[index])) {
+      return;
+    }
+    items = next;
+    render();
+  });
 
   render();
   opts.registerPendingCommit?.(commitPending);
@@ -1251,8 +1311,8 @@ function buildMultiTextChipsEditor(opts: {
 async function openUrlExternally(value: string): Promise<void> {
   const trimmed = value.trim();
   if (trimmed === '') return;
-  const err = await etn.system.openExternal(trimmed);
-  if (err !== '') notice(t('attachments.notSucceededOpen', err), 'error');
+  const failure = openResultFailure(await etn.system.openExternal(trimmed));
+  if (failure !== null) notice(t('attachments.notSucceededOpen', failure), 'error');
 }
 
 /**
@@ -1316,6 +1376,8 @@ function wireValueEditGestures(
 function buildScalarTextEditor(opts: ValueEditorOptions, kind: 'text' | 'url'): HTMLElement {
   const { definition } = opts;
   const stored = asSingleString(opts.value as StoredTextValue);
+  /** Последнее известное серверное значение — для точечного обновления поля. */
+  let storedValue = stored;
   const input = fieldInput({ extraClass: 'prop-editor' }) as HTMLInputElement;
   input.type = 'text';
   input.autocomplete = 'off';
@@ -1335,6 +1397,26 @@ function buildScalarTextEditor(opts: ValueEditorOptions, kind: 'text' | 'url'): 
   // целиком (карточка ошибки 4a96d07a). В `localStorage` запись тоже не идёт.
   const options: string[] =
     kind === 'text' ? (definition.config?.options ?? []).filter((o) => o !== '') : [];
+  // Baseline tracks the last **successfully saved** value so picker
+  // commits and plain blur commits never fire twice for the same value,
+  // and a failed save rolls back instead of leaving the field in a
+  // "looks saved but isn't" state (карточка 7d094c26).
+  let baseline: string | null = stored === '' ? null : stored;
+  /** Доп. синхронизация узлов поля после точечного обновления (кнопка URL). */
+  let syncAux: (() => void) | null = null;
+  const applyValue = (value: unknown): void => {
+    const next = asSingleString(value as StoredTextValue);
+    if (next === storedValue) return;
+    const prev = storedValue;
+    storedValue = next;
+    // Недописанный ввод пользователя не затираем: поле меняем только когда
+    // в нём всё ещё показано прежнее серверное значение.
+    if (input.value === prev) {
+      input.value = next;
+      syncAux?.();
+    }
+    baseline = next === '' ? null : next;
+  };
   if (commitOn === 'change') {
     input.addEventListener('input', () => {
       const next = input.value.trim() === '' ? null : input.value;
@@ -1346,11 +1428,6 @@ function buildScalarTextEditor(opts: ValueEditorOptions, kind: 'text' | 'url'): 
       });
     }
   } else {
-    // Baseline tracks the last **successfully saved** value so picker
-    // commits and plain blur commits never fire twice for the same value,
-    // and a failed save rolls back instead of leaving the field in a
-    // "looks saved but isn't" state (карточка 7d094c26).
-    let baseline: string | null = stored === '' ? null : stored;
     const commitValue = (value: string): Promise<void> => {
       const next = value === '' ? null : value;
       if (next === baseline) return Promise.resolve();
@@ -1427,8 +1504,9 @@ function buildScalarTextEditor(opts: ValueEditorOptions, kind: 'text' | 'url'): 
   if (options.length > 0 && handle !== null) {
     const row = div('form-row');
     row.style.marginBottom = '0';
+    const clear = wrapClearable(input, clearNow);
     row.append(
-      wrapClearable(input, clearNow),
+      clear,
       uiButton({
         label: '▾',
         role: 'secondary',
@@ -1437,6 +1515,7 @@ function buildScalarTextEditor(opts: ValueEditorOptions, kind: 'text' | 'url'): 
         onClick: () => handle?.open(),
       }),
     );
+    registerValueUpdater(row, applyValue);
     return row;
   }
   if (kind === 'url') {
@@ -1451,6 +1530,7 @@ function buildScalarTextEditor(opts: ValueEditorOptions, kind: 'text' | 'url'): 
     };
     input.addEventListener('input', syncOpenBtn);
     syncOpenBtn();
+    syncAux = syncOpenBtn;
     const clearUrl = (): void => {
       input.value = '';
       syncOpenBtn();
@@ -1462,10 +1542,14 @@ function buildScalarTextEditor(opts: ValueEditorOptions, kind: 'text' | 'url'): 
     };
     const row = div('form-row');
     row.style.marginBottom = '0';
-    row.append(wrapClearable(input, clearUrl), openBtn);
+    const clear = wrapClearable(input, clearUrl);
+    row.append(clear, openBtn);
+    registerValueUpdater(row, applyValue);
     return row;
   }
-  return wrapClearable(input, clearNow);
+  const root = wrapClearable(input, clearNow);
+  registerValueUpdater(root, applyValue);
+  return root;
 }
 
 /** Поле текстового свойства: multiple — чипы, иначе одиночное поле. */
@@ -1479,7 +1563,6 @@ function buildTextEditor(opts: ValueEditorOptions): HTMLElement {
       historyPropertyId: opts.historyPropertyId,
       networkId: opts.networkId,
       extraSuggest: opts.extraSuggest,
-      ...(opts.textListAsArray === true ? { listAsArray: true } : {}),
       ...(opts.registerPendingCommit !== undefined
         ? { registerPendingCommit: opts.registerPendingCommit }
         : {}),
@@ -1516,19 +1599,31 @@ function buildUrlEditor(opts: ValueEditorOptions): HTMLElement {
 /** Одиночное число: blur-коммит с baseline (ошибки cefb4db0, 7d094c26). */
 function buildNumberEditor(opts: ValueEditorOptions): HTMLElement {
   const stored = typeof opts.value === 'number' ? opts.value : null;
+  /** Последнее известное серверное значение — для точечного обновления поля. */
+  let storedValue: number | null = stored;
   const input = fieldInput({ extraClass: 'prop-editor' }) as HTMLInputElement;
   input.type = 'number';
   input.value = stored === null ? '' : String(stored);
 
   const commitOn = opts.commitOn ?? 'blur';
   const clearNow = makeClearNow(input, commitOn, opts.save);
+  let baseline: number | null = stored;
+  const applyValue = (value: unknown): void => {
+    const next = typeof value === 'number' && Number.isFinite(value) ? value : null;
+    if (next === storedValue) return;
+    const prevText = storedValue === null ? '' : String(storedValue);
+    storedValue = next;
+    if (input.value === prevText) {
+      input.value = next === null ? '' : String(next);
+    }
+    baseline = next;
+  };
   if (commitOn === 'change') {
     input.addEventListener('input', () => {
       const next = input.value === '' ? null : Number(input.value);
       void opts.save(next !== null && !Number.isFinite(next) ? null : next);
     });
   } else {
-    let baseline: number | null = stored;
     const commitValue = (): Promise<void> => {
       if (input.value === '') {
         if (baseline === null) return Promise.resolve();
@@ -1562,7 +1657,9 @@ function buildNumberEditor(opts: ValueEditorOptions): HTMLElement {
       ...(opts.onEditExit !== undefined ? { onExit: opts.onEditExit } : {}),
     });
   }
-  return wrapClearable(input, clearNow);
+  const root = wrapClearable(input, clearNow);
+  registerValueUpdater(root, applyValue);
+  return root;
 }
 
 /** Одиночная дата: blur-коммит с baseline (ошибки cefb4db0, 7d094c26). При
@@ -1573,18 +1670,31 @@ function buildDateEditor(opts: ValueEditorOptions): HTMLElement {
     return buildScalarTextEditor(opts, 'text');
   }
   const stored = typeof opts.value === 'string' ? opts.value.slice(0, 10) : null;
+  /** Последнее известное серверное значение — для точечного обновления поля. */
+  let storedValue: string | null = stored;
   const input = fieldInput({ extraClass: 'prop-editor' }) as HTMLInputElement;
   input.type = 'date';
   input.value = stored ?? '';
 
   const commitOn = opts.commitOn ?? 'blur';
   const clearNow = makeClearNow(input, commitOn, opts.save);
+  let baseline: string | null = stored;
+  const applyValue = (value: unknown): void => {
+    const next =
+      typeof value === 'string' && value !== '' ? value.slice(0, 10) : null;
+    if (next === storedValue) return;
+    const prevText = storedValue ?? '';
+    storedValue = next;
+    if (input.value === prevText) {
+      input.value = next ?? '';
+    }
+    baseline = next;
+  };
   if (commitOn === 'change') {
     input.addEventListener('change', () => {
       void opts.save(input.value === '' ? null : input.value);
     });
   } else {
-    let baseline: string | null = stored;
     const commitValue = (): Promise<void> => {
       const next = input.value === '' ? null : input.value;
       if (next === baseline) return Promise.resolve();
@@ -1608,7 +1718,9 @@ function buildDateEditor(opts: ValueEditorOptions): HTMLElement {
       ...(opts.onEditExit !== undefined ? { onExit: opts.onEditExit } : {}),
     });
   }
-  return wrapClearable(input, clearNow);
+  const root = wrapClearable(input, clearNow);
+  registerValueUpdater(root, applyValue);
+  return root;
 }
 
 /** Да/нет: checkbox (change-коммит); опционально трёхзначный select. */
@@ -1622,10 +1734,19 @@ function buildBoolEditor(opts: ValueEditorOptions): HTMLElement {
       el('option', undefined, t('valueEditor.da')),
       el('option', undefined, t('valueEditor.no')),
     );
-    select.value = opts.value === null || opts.value === undefined ? '' : opts.value === true ? t('valueEditor.da') : t('valueEditor.no');
+    const labelOf = (value: unknown): string =>
+      value === null || value === undefined
+        ? ''
+        : value === true
+          ? t('valueEditor.da')
+          : t('valueEditor.no');
+    select.value = labelOf(opts.value);
     select.addEventListener('change', () => {
       const next = select.value === '' ? null : select.value === t('valueEditor.da');
       void opts.save(next);
+    });
+    registerValueUpdater(select, (value) => {
+      select.value = labelOf(value);
     });
     return select;
   }
@@ -1638,6 +1759,9 @@ function buildBoolEditor(opts: ValueEditorOptions): HTMLElement {
           if (ok !== true && commitOn === 'blur') input.checked = !checked;
         });
     },
+  });
+  registerValueUpdater(input, (value) => {
+    input.checked = value === true;
   });
   return input;
 }
@@ -2147,9 +2271,91 @@ export function buildLinkValueEditor(opts: {
     return cloud;
   };
 
+  // Постоянный каркас поля (ошибка e75e66c8): поле ввода, угловые кнопки и
+  // обёртка создаются один раз, точечное обновление значения перерисовывает
+  // только чипы — input, фокус и набранный текст переживают обновление.
+  const field = div('st-f-chipfield link-value-field');
+  const addInput = fieldInput({
+    extraClass: 'value-combo-add link-value-add',
+    bare: true,
+  }) as HTMLInputElement;
+  addInput.type = 'text';
+  addInput.autocomplete = 'off';
+  // Набранный текст — запрос поиска, а не значение: значение выбирается из
+  // списка мысли (DoD-альтернатива ошибки bfe1bc24). Подсказка постоянная.
+  addInput.title = t('valueEditor.valueThoughtListStartEnterTitle');
+  const sources: SuggestSource[] = [];
+  if (opts.historyPropertyId !== undefined) {
+    sources.push(linkHistorySource(networkId, opts.historyPropertyId));
+  }
+  // Токены отбора — источник вызывающего: выбор строки кладёт токен в
+  // значение как обычную цель строкой (резолвер токенов — на сервере).
+  if (opts.extraSuggest !== undefined) sources.push(...opts.extraSuggest);
+  sources.push(linkSearchSource(networkId, filterIds));
+  wireSuggest(addInput, {
+    sources,
+    // Вариантов живого поиска нет, а имя набрано — открываем стандартный
+    // диалог добавления с предзаполненным именем (ошибка ff179cda). Поле
+    // очищаем до открытия: набранное ушло в диалог, а уход фокуса в него не
+    // должен озвучивать «не добавлено» под самим диалогом.
+    onEmptyEnter: (query: string) => {
+      addInput.value = '';
+      openPicker(query);
+    },
+    onPick: (entry: { value: string }) => {
+      const id = entry.value;
+      addInput.value = '';
+      if (!current.includes(id)) setAndPersist([...current, id]);
+    },
+  });
+  // Набранный текст сам по себе значение не меняет — только явный выбор
+  // из выпадашки (живого поиска/истории); на blur поле очищается. Так как
+  // очистка молчаливая, непустой брошенный запрос озвучивается сообщением
+  // (DoD-альтернатива ошибки bfe1bc24); уход внутрь поля (кнопка «…») — не
+  // потеря, сообщения нет.
+  addInput.addEventListener('blur', (event) => {
+    const typed = addInput.value.trim();
+    addInput.value = '';
+    if (typed === '') return;
+    const related = (event as { relatedTarget?: unknown }).relatedTarget;
+    if (related !== null && related !== undefined && root.contains(related as Node)) return;
+    notice(t('valueEditor.valueNotAddedSelectThoughtList'), 'info');
+  });
+  field.append(addInput);
+  // Клик по свободному месту поля — фокус в живой поиск.
+  field.addEventListener('click', (event) => {
+    if (event.target === field) addInput.focus();
+  });
+  // Обёртка с угловыми кнопками (приёмка 0.8.1): «…» — диалог
+  // поиска/добавления (compact, не отъедает ширину поля), «✕» — очистка
+  // всего значения. Поле ограничено десятью строками чипов, дальше
+  // внутренняя прокрутка (CSS max-height) — таблица свойств больше не
+  // растягивается на высоту списка.
+  const corner = div('link-value-corner');
+  const clearBtn = button(
+    '✕',
+    () => {
+      if (current.length > 0) removeEdges([...current], 'auto');
+    },
+    'link-value-corner-btn',
+    t('valueEditor.clearValue'),
+  );
+  corner.append(
+    button('…', openPicker, 'link-value-corner-btn', t('valueEditor.title.selectCreateThought')),
+    clearBtn,
+  );
+  const wrap = div('link-value-wrap');
+  wrap.append(field, corner);
+  const row = div('form-row');
+  row.style.marginBottom = '0';
+  row.append(wrap);
+  root.append(row);
+
   const render = (): void => {
-    root.replaceChildren();
-    const field = div('st-f-chipfield link-value-field');
+    // Перестраиваем только чипы: addInput остаётся в поле (ошибка e75e66c8).
+    for (const child of [...field.children]) {
+      if (child !== addInput) field.removeChild(child);
+    }
     // Чипы всегда в алфавитном порядке подписи (приёмка 0.8.1) — легче
     // искать глазами. Сортируется только ОТОБРАЖЕНИЕ: порядок данных
     // (`current`) не трогаем — он несёт смысл (структурный порядок детей
@@ -2168,85 +2374,14 @@ export function buildLinkValueEditor(opts: {
         sourceField: root,
         removeFromSource: () => removeEdges([id], 'auto'),
       });
-      field.append(cloud);
+      field.insertBefore(cloud, addInput);
     }
-    const addInput = fieldInput({
-      extraClass: 'value-combo-add link-value-add',
-      bare: true,
-    }) as HTMLInputElement;
-    addInput.type = 'text';
-    addInput.autocomplete = 'off';
     addInput.placeholder = current.length === 0
       ? (definition.required === true ? t('valueEditor.titleThoughtObyazatelno') : t('valueEditor.titleThought'))
       : t('valueEditor.moreOdnuThought');
-    // Набранный текст — запрос поиска, а не значение: значение выбирается из
-    // списка мысли (DoD-альтернатива ошибки bfe1bc24). Подсказка постоянная.
-    addInput.title = t('valueEditor.valueThoughtListStartEnterTitle');
-    const sources: SuggestSource[] = [];
-    if (opts.historyPropertyId !== undefined) {
-      sources.push(linkHistorySource(networkId, opts.historyPropertyId));
-    }
-    // Токены отбора — источник вызывающего: выбор строки кладёт токен в
-    // значение как обычную цель строкой (резолвер токенов — на сервере).
-    if (opts.extraSuggest !== undefined) sources.push(...opts.extraSuggest);
-    sources.push(linkSearchSource(networkId, filterIds));
-    wireSuggest(addInput, {
-      sources,
-      // Вариантов живого поиска нет, а имя набрано — открываем стандартный
-      // диалог добавления с предзаполненным именем (ошибка ff179cda). Поле
-      // очищаем до открытия: набранное ушло в диалог, а уход фокуса в него не
-      // должен озвучивать «не добавлено» под самим диалогом.
-      onEmptyEnter: (query: string) => {
-        addInput.value = '';
-        openPicker(query);
-      },
-      onPick: (entry: { value: string }) => {
-        const id = entry.value;
-        addInput.value = '';
-        if (!current.includes(id)) setAndPersist([...current, id]);
-      },
-    });
-    // Набранный текст сам по себе значение не меняет — только явный выбор
-    // из выпадашки (живого поиска/истории); на blur поле очищается. Так как
-    // очистка молчаливая, непустой брошенный запрос озвучивается сообщением
-    // (DoD-альтернатива ошибки bfe1bc24); уход внутрь поля (кнопка «…») — не
-    // потеря, сообщения нет.
-    addInput.addEventListener('blur', (event) => {
-      const typed = addInput.value.trim();
-      addInput.value = '';
-      if (typed === '') return;
-      const related = (event as { relatedTarget?: unknown }).relatedTarget;
-      if (related !== null && related !== undefined && root.contains(related as Node)) return;
-      notice(t('valueEditor.valueNotAddedSelectThoughtList'), 'info');
-    });
-    field.append(addInput);
-    // Клик по свободному месту поля — фокус в живой поиск.
-    field.addEventListener('click', (event) => {
-      if (event.target === field) addInput.focus();
-    });
-    // Обёртка с угловыми кнопками (приёмка 0.8.1): «…» — диалог
-    // поиска/добавления (compact, не отъедает ширину поля), «✕» — очистка
-    // всего значения. Поле ограничено десятью строками чипов, дальше
-    // внутренняя прокрутка (CSS max-height) — таблица свойств больше не
-    // растягивается на высоту списка.
-    const corner = div('link-value-corner');
-    corner.append(
-      button('…', openPicker, 'link-value-corner-btn', t('valueEditor.title.selectCreateThought')),
-      button(
-        '✕',
-        () => {
-          if (current.length > 0) removeEdges([...current], 'auto');
-        },
-        'link-value-corner-btn',
-        t('valueEditor.clearValue'),
-      ),
-    );
-    const wrap = div('link-value-wrap');
-    wrap.append(field, corner);
-    const row = div('form-row');
-    row.style.marginBottom = '0';
-    row.append(wrap);
-    root.append(row);
+    // Крестик очистки — только у заполненного поля (как у обёртки wrapClearable
+    // и чип-поля сущностей): у пустого значения очищать нечего (ошибка e75e66c8).
+    clearBtn.hidden = current.length === 0;
     // Содержимое поля пересобрано (в т.ч. асинхронный резолв подписей целей):
     // объявляем контейнеру-списку, что Tab-стопы строк надо переприменить —
     // иначе новые контролы значения возвращаются в Tab-обход (требование
@@ -2288,19 +2423,56 @@ export function buildLinkValueEditor(opts: {
     },
   });
 
+  // Точечное обновление набора целей на месте (ошибка e75e66c8): узлы поля и
+  // input сохраняются, перерисовываются только чипы.
+  const readLinkEdges = (value: unknown): LinkPropertyValueItem[] => {
+    if (!Array.isArray(value)) return [];
+    return value.flatMap((item): LinkPropertyValueItem[] => {
+      if (typeof item === 'string' && item !== '') {
+        return [
+          {
+            link_id: '',
+            target_id: item,
+            target_title: null,
+            target_type_id: null,
+            comment: null,
+          },
+        ];
+      }
+      if (item !== null && typeof item === 'object' && 'target_id' in item) {
+        return [item as LinkPropertyValueItem];
+      }
+      return [];
+    });
+  };
+  registerValueUpdater(root, (value) => {
+    const nextEdges = readLinkEdges(value);
+    let labelsChanged = false;
+    for (const edge of nextEdges) {
+      if (typeof edge.target_title === 'string') {
+        if (labels.get(edge.target_id) !== edge.target_title) {
+          labels.set(edge.target_id, edge.target_title);
+          labelsChanged = true;
+        }
+        const ref = refs.get(edge.target_id);
+        if (ref !== undefined && ref.title !== edge.target_title) {
+          refs.set(edge.target_id, { ...ref, title: edge.target_title });
+          labelsChanged = true;
+        }
+      }
+    }
+    const nextCurrent = nextEdges.map((edge) => edge.target_id);
+    const same =
+      nextCurrent.length === current.length &&
+      nextCurrent.every((id, index) => id === current[index]);
+    if (same && !labelsChanged) return;
+    current = nextCurrent;
+    render();
+    refreshAfterRefs();
+  });
+
+
   render();
   refreshAfterRefs();
   return root;
-}
-
-// ---------------------------------------------------------------------------
-// Множественный текст: чистые хелперы (перенесены из editor/properties.ts)
-// ---------------------------------------------------------------------------
-
-/** Splits a stored multi-value string into trimmed non-empty parts. */
-export function splitMultiValue(value: string): string[] {
-  return value
-    .split(',')
-    .map((part) => part.trim())
-    .filter((part) => part !== '');
 }

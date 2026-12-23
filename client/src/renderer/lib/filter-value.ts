@@ -909,7 +909,6 @@ function valueEditorControl(
     definition: def,
     value: filterValueToEditor(leaf.value),
     commitOn: 'change',
-    textListAsArray: multiple,
     boolTriState: true,
     extraSuggest,
     save: (next) => {

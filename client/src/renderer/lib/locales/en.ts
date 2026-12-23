@@ -1428,6 +1428,43 @@ export const en = {
   'errors.code.UPDATE_INSTALLER_FAILED.installer-launch': 'the update installer did not start',
   'errors.unknownCode': 'the action could not be completed',
 
+  // -- Отказы main и подписи его системных диалогов (ошибка e0c0ef0c) ------
+  /** Безопасное хранилище ОС недоступно (main: details.kind=safe-storage-unavailable). */
+  'errors.safeStorageUnavailable': 'secure storage is unavailable',
+  /** Клиентский журнал не инициализирован (main: details.kind=client-log-unavailable). */
+  'errors.clientLogUnavailable': 'client log is unavailable',
+  /** Отказ валидации адреса сервера при добавлении подключения. */
+  'errors.serverAddressInvalid': 'the server address must start with http:// or https://',
+  /** Отказ валидации пустого API-key при добавлении подключения. */
+  'errors.apiKeyEmpty': 'API key must not be empty',
+  /** Отказ действия main: пустой путь к файлу. */
+  'mainFailure.emptyPath': 'empty file path',
+  'mainFailure.emptyTarget': 'empty target',
+  'mainFailure.invalidTarget': 'invalid target',
+  'mainFailure.invalidFileUrl': 'invalid file:// URL',
+  'mainFailure.invalidUrl': 'invalid link URL',
+  /** Подстановка — схема протокола без двоеточия. */
+  'mainFailure.protocolUnsupported': 'unsupported protocol “%1:”',
+  'mainFailure.protocolUnsupportedNoScheme': 'unsupported protocol',
+  'mainFailure.openFailed': 'the system could not open the item',
+  'mainFailure.writeFailed': 'file write error',
+  'mainFailure.printFailed': 'PDF preparation error',
+  'mainFailure.serverLogMissing': 'No server log files found.',
+  'mainFailure.attachmentNotFound': 'file not found on this computer and no server is connected',
+  /** Подстановка — предельный размер файла в байтах. */
+  'mainFailure.archiveTooLarge': 'the file is larger than %1 bytes',
+  'mainFailure.archiveUnreadable': 'could not read the archive file',
+  // Подписи системных диалогов ОС (DialogLabels: заголовок и подпись фильтра).
+  'dialog.savePdf.title': 'Save PDF',
+  'dialog.savePdf.filter': 'PDF',
+  'dialog.saveServerLog.title': 'Save server log',
+  'dialog.saveExport.title': 'Save export',
+  'dialog.pickArchive.title': 'Select .etnx archive',
+  'dialog.pickArchive.filter': 'ETN export (.etnx, .zip)',
+  'dialog.imagePicker.title': 'Select image',
+  'dialog.imagePicker.filter': 'Images',
+  'dialog.pickFile.title': 'Select file',
+
   // -- Подключение к серверу (ошибка 390e9746) -----------------------------
   /** Отказ подключения к сохранённому серверу: «метка» + адрес + причина. */
   'connect.failed.withLabel': 'Failed to connect to server “%1” (%2): %3',
@@ -1712,6 +1749,19 @@ export const en = {
   'settings.uiMode': 'Mode',
   'settings.uiMode.dark': 'Dark',
   'settings.uiMode.light': 'Light',
+  /** Фон карты мыслей — вариант оформления (задача ad682693, 0.17.3). */
+  'settings.canvasBackground': 'Map background',
+  'settings.canvasBackground.none': 'No background',
+  'settings.canvasBackground.image': 'Background image',
+  'settings.canvasBackground.color': 'Background color',
+  'settings.canvasBackground.top': 'Top sector',
+  'settings.canvasBackground.middle': 'Middle sector',
+  'settings.canvasBackground.bottom': 'Bottom sector',
+  'settings.canvasBackground.angle': 'Sector tilt angle',
+  /** Кнопка сброса угла наклона секторов (задача 683e2468, 0.17.3). */
+  'settings.canvasBackground.angleReset': 'Reset',
+  'settings.canvasBackground.angleResetTitle': 'Reset sector tilt angle',
+  'settings.canvasBackground.previewAlt': 'Map background preview',
   'settings.wallpaper': 'Map background image',
   'settings.wallpaperUpload': 'Upload…',
   'settings.wallpaperRemove': 'Remove image',
@@ -2445,6 +2495,8 @@ export const en = {
   'stats.row.links': 'Links',
   /** Строка «Публикации». */
   'stats.row.publications': 'Publications',
+  /** Строка «Дневниковые записи» (0.17.3, задача ab38af1f). */
+  'stats.row.diaryEntries': 'Diary entries',
   /** Строка «Задачи» (0.16.1). */
   'stats.row.tasks': 'Tasks',
   /** Строка «Напоминания» (0.16.1). */
@@ -3200,6 +3252,11 @@ export const en = {
   'clipboard.from': ' from “%1”',
   'clipboard.buferObmenaPust': 'The clipboard is empty.',
   'clipboard.vstavleno': 'Pasted: %1 %2',
+  'clipboard.propertiesNotCopied': 'Could not copy properties: %1',
+  'clipboard.partsNotCopied': 'Could not copy: %1',
+  'clipboard.notCopiedComment': 'permanent comment',
+  'clipboard.notCopiedAttachment': 'attachment',
+  'clipboard.notCopiedLink': 'link',
   'clipboard.paste': 'Paste',
   'clipboard.notSucceededPaste': 'Failed to paste “%1”: %2',
   'clipboard.vstavleno2': 'Pasted: %1 %2, %3 %4.',
@@ -3215,8 +3272,6 @@ export const en = {
   'contextMenu.exportSaved': 'Export saved: %1',
   'contextMenu.exportNotSucceeded': 'Export failed: %1',
   'contextMenu.importNotSucceeded': 'Import failed: %1',
-  'contextMenu.importCreatedObnovlenoNovyhLinksAttachments':
-    'Import %1: created %2, updated %3, new links %4, attachments %5.',
   'contextMenu.editProperties': 'Edit properties',
   'contextMenu.editActive': 'Change active status',
   'contextMenu.invert': 'Invert',
@@ -3643,12 +3698,71 @@ export const en = {
   'importExport.label.importirovatHronologicheskieKommentarii': 'Import chronological comments',
   'importExport.label.fileArchive': 'Archive file',
   'importExport.chtoImportirovat': 'What to import',
-  'importExport.thoughtSovpadayuschimIdWillObnovlenySovpadeniyu':
-    'Thoughts with a matching id will be updated; matching by title will be reused (synonyms merged). Everything else will be created anew.',
+  'importExport.hintMergePolicy':
+    'Import merges data with existing thoughts: by id, then by title, synonyms and structural parents; if several matches are found, a new thought is created. Divergences and skipped items are reported as warnings. Once started, the import cannot be cancelled; on error, changes are rolled back.',
   'importExport.title.importEtnx': 'Import from .etnx',
   'importExport.label.importirovat': 'Import',
-  'import.layerUnsupported':
-    'Import is not available in layer “%1”. Switch to the base layer and try again.',
+
+  /**
+   * Import progress and result (task 423a4288, Q17/Q11 of tech design
+   * 6d4161de-1751-4a9a-992d-4042c55c07e1). Warning texts are built from the
+   * machine `code` and `details` of `ImportSummary.warnings`; the code itself
+   * is never shown to the user.
+   */
+  'import.targetLayer': 'Target layer: %1.',
+  'import.progress.title': 'Import .etnx',
+  'import.progress.file': 'File: %1',
+  'import.progress.running': 'Import in progress…',
+  'import.progress.done': 'Import completed.',
+  'import.progress.failed': 'Import failed.',
+  'import.progress.warningsTitle': 'Warnings: %1',
+  'import.progress.noWarnings': 'No warnings.',
+  'import.progress.barLabel': 'Import progress',
+  'import.result.head': 'Import %1 completed; target layer — “%2”.',
+  'import.result.counters':
+    'Thoughts created: %1, updated: %2, reused: %3; links created: %4; attachments imported: %5; chronology entries added: %6; comments updated: %7; property values set: %8.',
+  'import.result.extra':
+    'Thought types created: %1, reused: %2; link types created: %3, reused: %4; properties created: %5, bindings: %6; publications created: %7, updated: %8; shelves created: %9, updated: %10.',
+  'import.result.skipped':
+    'Skipped: thoughts %1, duplicate links %2, chronology entries %3, chronology link targets %4, attachments %5, publication order items %6. See note texts and warnings for details.',
+  'import.result.warnings': 'Warnings: %1',
+  'import.result.moreWarnings': '… and %1 more.',
+  'import.warning.propertyValueConflict':
+    'Property value was not overwritten: in the network “%1”, in the archive “%2”.',
+  'import.warning.activeConflict':
+    'Active status was not changed: in the network “%1”, in the archive “%2”.',
+  'import.warning.markedConflict':
+    'Trash mark was not changed: in the network “%1”, in the archive “%2”.',
+  'import.warning.typeNameMismatch':
+    'Type matched by name: its local attributes were not overwritten and differ from the archive (in the network “%1”, in the archive “%2”).',
+  'import.warning.propertyNameMismatch':
+    'Property matched by name: its local attributes were not overwritten and differ from the archive (in the network “%1”, in the archive “%2”).',
+  'import.warning.bindingNameMismatch':
+    'Type-property binding matched by name: its local attributes were not overwritten and differ from the archive (in the network “%1”, in the archive “%2”).',
+  'import.warning.chronologyLinkTargetSkipped':
+    'Chronology entry skipped: its owner is link %1.',
+  'import.warning.chronologyNoThoughtTarget':
+    'Chronology entry skipped: it has no target thought.',
+  'import.warning.linkIdCollision':
+    'Archive link (%1) was created with a new ID: its ID is already taken by another link.',
+  'import.warning.titleMatchAmbiguous':
+    'Several thoughts matched by title — a new thought was created.',
+  'import.warning.duplicateTitleInArchive':
+    'Several thoughts in the archive share the same title — the second was created as a new thought.',
+  'import.warning.typePropertyOverridesSkipped':
+    'Type property overrides from the archive were not imported.',
+  'import.warning.attachmentWithoutBinarySkipped':
+    'Attachment skipped: its file is missing from the archive.',
+  'import.warning.linkAttachmentSkipped':
+    'Attachment on link %1 skipped: link attachments are not imported.',
+  'import.warning.attachmentOwnerUnresolvedSkipped':
+    'Attachment skipped: owner not found (type %1, id %2).',
+  'import.warning.homeThoughtSkipped':
+    'The archive home thought was not applied: the network HOME does not change.',
+  'import.warning.commentTargetsLimitExceeded':
+    'Chronology entry was imported in full although it has %1 target thoughts (limit %2).',
+  'import.warning.idTombstoneRestored': 'Entity restored from the layer trash.',
+  'import.warning.unknown': 'Import warning: %1.',
 
   // -- cloud -------------------------------------------------------------
   'cloud.hasPostoyannyyKommentariy': 'Has a permanent comment',
@@ -4060,13 +4174,15 @@ export const en = {
 
   // -- lockGuard ---------------------------------------------------------
   'lockGuard.notSucceededPostavitZahvat': 'Failed to set the lock: %1',
-  'lockGuard.redaktiruetFieldsZablokirovany': '%1 is editing %2 — fields are locked.',
-  'lockGuard.etuThought': 'This thought',
-  'lockGuard.etuLink': 'This link',
-  'lockGuard.etotTypeThought': 'This thought type',
-  'lockGuard.etotTypeLink': 'This link type',
-  'lockGuard.thisProperty': 'This property',
-  'lockGuard.obekt': 'Object',
+  'lockGuard.redaktiruetFieldsZablokirovany': '%2 is editing %1 — fields are locked.',
+  'lockGuard.etuThought': 'this thought',
+  'lockGuard.etuLink': 'this link',
+  'lockGuard.etotTypeThought': 'this thought type',
+  'lockGuard.etotTypeLink': 'this link type',
+  'lockGuard.thisProperty': 'this property',
+  'lockGuard.etoVlozhenie': 'this attachment',
+  'lockGuard.etotKommentariy': 'this comment',
+  'lockGuard.obekt': 'an object',
 
   // -- metadata ----------------------------------------------------------
   'metadata.avtorCreate': 'Created by',
@@ -4740,6 +4856,7 @@ export const en = {
   'structures.nichegoNotFoundIzmeniteKriteriiView': 'Nothing found — change the view criteria',
   'structures.showMore': 'Show more',
   'structures.pokazano': '%1 of %2 shown',
+  'structures.toBottom': 'Down',
   'structures.link': 'Link: %1',
 
   // -- tabs --------------------------------------------------------------

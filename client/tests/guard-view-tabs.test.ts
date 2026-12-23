@@ -23,6 +23,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { readRendererCss } from './renderer-css.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -152,3 +153,23 @@ describe('guard: закладки-переключатели экранов (3e5
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'f646e41907a2a3a0';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'токен масштаба активной закладки — 1.05 (+5% к обычной)', hash: '201929411e1c8f60' },
+  { name: 'рамка закладки скруглена только в верхних углах, нижняя сторона открыта', hash: '64b9e40e4f44a20d' },
+  { name: 'группа закладок отделена от меню слоя разделительной границей', hash: '4b99e7d6f39d53c9' },
+  { name: 'активная закладка: рамка акцентом, без нижней границы и без фона', hash: '54f4b5203e257116' },
+  { name: 'закладки делят одну вертикальную границу, а не удваивают её', hash: '699dab5a64c71d69' },
+  { name: 'иконка «Хроника» — календарик месяца, а не часы', hash: '8333eacd02e3ccb7' },
+  { name: 'закладка «Публикации»: иконка-книга (не дубликат слоёв), между «Дневником» и «Событиями» (af076f53)', hash: '7c9fbe9109757122' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-view-tabs.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

@@ -883,15 +883,13 @@ function collectThoughtPropertyValues(
       const fromRegistry = fromType === undefined ? getNetworkPropertyByName(ndb, v.property_name) : null;
       const multiple = fromType?.multiple ?? fromRegistry?.config?.multiple === true;
       const valueType = fromType?.value_type ?? fromRegistry?.value_type ?? v.value_type;
-      // Множественное `text` хранится comma-joined строкой (02-data-model
-      // §3.4–3.5); токен `$thought.[…]` обязан подставляться СПИСКОМ элементов
-      // (требование 12fccde9) — иначе он уходит одной склеенной строкой и
-      // условие-список по ней не матчит (ошибка 7489e4d9, тот же класс).
-      let value = v.value as string | number | boolean | string[];
-      if (multiple && valueType === 'text' && typeof value === 'string') {
-        value = splitMultipleText(value);
-        if (value.length === 0) continue; // пустой список — пустое значение (12fccde9)
-      }
+      // Множественное `text` хранит набор JSON-массивом строк (как `url`,
+      // 0.17.3, ошибка 328189e2): `getPropertyValues` отдаёт его списком, и
+      // токен `$thought.[…]` подставляется СПИСКОМ элементов (требование
+      // 12fccde9) — иначе он уходил бы одной склеенной строкой и условие-список
+      // по ней не матчило (ошибка 7489e4d9, тот же класс). Легаси-скаляр
+      // читается одним значением — список из одного элемента.
+      const value = v.value as string | number | boolean | string[];
       out.push({ key: v.property_name, value_type: valueType, multiple, value });
     }
   }
@@ -959,19 +957,6 @@ export function buildThoughtResolveContext(
       ...(extra.withTime !== undefined ? { withTime: extra.withTime } : {}),
     },
   );
-}
-
-/**
- * Разделить хранимую comma-joined строку множественного `text`-свойства на
- * элементы (разделитель записи — `", "`). Пустые элементы отбрасываются, так
- * что пустое значение даёт пустой список — случай неразрешимого токена
- * (требование 12fccde9).
- */
-function splitMultipleText(raw: string): string[] {
-  return raw
-    .split(/,\s*/)
-    .map((s) => s.trim())
-    .filter((s) => s !== '');
 }
 
 /**

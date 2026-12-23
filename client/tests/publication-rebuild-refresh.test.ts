@@ -287,9 +287,8 @@ describe('пересборка публикации из карточки (ош�
       await wait(10);
 
       assert.equal(button.disabled, false, 'кнопка разблокирована после пересборки');
-      assert.equal(
-        scrollBox.querySelector('.ui-state-loading'),
-        null,
+      assert.ok(
+        scrollBox.querySelector('.ui-state-loading') === null,
         'прелоадер убран после пересборки',
       );
       assert.ok(
@@ -374,9 +373,8 @@ describe('пересборка публикации из карточки (ош�
 
     const newButton = rebuildButton(box2);
     assert.equal(newButton.disabled, false, 'кнопка новой карточки не заблокирована');
-    assert.equal(
-      box2.querySelector('.ui-state-loading'),
-      null,
+    assert.ok(
+      box2.querySelector('.ui-state-loading') === null,
       'прелоадер не залип на новой карточке',
     );
     assert.equal(ownerButton.disabled, false, 'у карточки-владельца прелоадер снят');

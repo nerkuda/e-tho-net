@@ -44,7 +44,7 @@ import { reflectLinkUpdate, reflectThoughtUpdate } from './editor/editor.js';
 import { refreshSearchIfVisible } from './search/search.js';
 import { scheduleStructuresRefresh } from './screens/structures/structures.js';
 import { refreshSelectionPanel } from './selection/selection.js';
-import { patchFocusEdge, store } from './state.js';
+import { dropDeletedEditorTarget, patchFocusEdge, store } from './state.js';
 import { errorDialog, showDialog } from './lib/dialog.js';
 import { openEntityDeleteDialog } from './lib/delete-dialog.js';
 import { div, el, setTooltip, span } from './lib/dom.js';
@@ -220,6 +220,18 @@ export async function purgeLinkCompletely(
   }
   const { purged } = await etn.trash.purge(networkId, [linkId]);
   return purged > 0;
+}
+
+/**
+ * Удаление связи из корзины точечным purge (строка уже помечена; 0.8.1,
+ * `DELETE /links/{id}` снят). Если строка действительно удалена, открытая
+ * цель редактора и её выделение сбрасываются общим помощником (ошибка
+ * 095cbb6b), не дожидаясь realtime-эха.
+ */
+export async function purgeTrashedLink(networkId: string, id: string): Promise<void> {
+  const { purged } = await etn.trash.purge(networkId, [id]);
+  if (purged > 0) dropDeletedEditorTarget('link', id);
+  scheduleRefresh();
 }
 
 /**
@@ -421,10 +433,7 @@ export async function openLinkDeleteDialog(
           return;
         }
         patchFocusEdge({ ...link, active: false });
-        const target = store.state.editorTarget;
-        if (target !== null && target.kind === 'link' && target.id === linkId) {
-          store.update({ editorTarget: null, selectedLinkId: null });
-        }
+        dropDeletedEditorTarget('link', linkId);
         close();
         scheduleRefresh();
         onDeleted?.();
@@ -1209,8 +1218,7 @@ export async function openTrashDialog(networkId: string): Promise<void> {
     try {
       // 0.8.1: `DELETE /links/{id}` снят (3ea5c6af) — пер-элементная чистка
       // ребра из корзины идёт точечным purge (строка уже помечена).
-      await etn.trash.purge(networkId, [id]);
-      scheduleRefresh();
+      await purgeTrashedLink(networkId, id);
       await render();
     } catch (err) {
       errorDialog(t('actions.delete'), err);

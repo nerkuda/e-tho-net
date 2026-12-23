@@ -20,6 +20,7 @@ import { resolve } from 'node:path';
 import { describe, it } from 'node:test';
 
 import { readRendererCss, RENDERER_ROOT } from './renderer-css.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 interface Rule {
   prelude: string;
@@ -130,3 +131,20 @@ describe('guard: цвет текста поля markdown по режимам (61
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'a5fe1dd1de3d339b';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'в правке текст приглушён токеном темы --text-dim', hash: '80823d6a4114c7b0' },
+  { name: 'приглушение ограничено правкой: просмотр не затронут', hash: '1b7f140c8c719436' },
+  { name: 'базовые правила просмотра не задают приглушённый цвет', hash: 'caa41d24ed3d96d9' },
+  { name: 'выход из правки снимает класс .md-field--editing (цвет возвращается)', hash: '2b239341a7c10e3d' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-md-field-edit-color.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

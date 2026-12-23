@@ -66,6 +66,7 @@ import {
   formatViolations,
   type GuardRule,
   type GuardScanOptions,
+  selfSourceAnchorSuite,
 } from './guard-helpers.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
@@ -361,3 +362,18 @@ describe('сторож: грамматика код-разметки — тол�
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '9fd3bc96a8e421fd';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'потребители не заводят собственных диапазонов кода', hash: 'a59746132311519e' },
+  { name: 'детектор краснеет на подсаженных нарушениях и молчит на прозе', hash: 'e6f4252b3bcc42df' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-markdown-code-ranges.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

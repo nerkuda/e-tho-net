@@ -34,6 +34,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MD_EDITOR = path.resolve(here, '..', 'src', 'renderer', 'editor', 'md-editor.ts');
@@ -86,3 +87,18 @@ describe('guard: тултипы markdown-редактора вне контей�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'dcd1fc33bba6d7dd';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'mdEditorExtensions порталит тултипы в document.body', hash: '73e303b24cdc30e6' },
+  { name: 'z-index .cm-tooltip выше диалоговой подложки', hash: 'ef61e124ec8d05cd' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-md-tooltip-parent.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

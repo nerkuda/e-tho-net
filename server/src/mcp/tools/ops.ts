@@ -3,7 +3,7 @@
  * (задача 86ef2ff4, версия 0.8.3).
  *
  * `etn.guide` — read-only витрина: без параметров отдаёт компактный реестр
- * «действие → когда нужно» (бюджет ≤ 16 КБ), с `topic` — полную инструкцию
+ * «действие → когда нужно» (бюджет ≤ 20 КБ), с `topic` — полную инструкцию
  * вызова (состав `params`, обязательность `confirm`, эффекты, коды ошибок).
  * `etn.ops` — исполнитель: `action` + плоский `params` + `confirm: true` для
  * деструктивных. Перечень действий и схемы — в `ops-catalog.ts` (данные в
@@ -134,9 +134,9 @@ import { findMentions } from '../../domain/search-service.js';
 import { findBacklinks } from '../../domain/backlinks-service.js';
 import { deleteComment, getComment, upsertPermanentComment } from '../../domain/comment-service.js';
 import { copySubtree as copySubtreeFn } from '../../domain/thought-subtree-copy-service.js';
-import { importFromBuffer, planImportFromBuffer, readImportSource } from '../../domain/import-service-mcp.js';
+import { importFromBuffer, importSourceDirectory, planImportFromBuffer, readImportSource } from '../../domain/import-service-mcp.js';
 import { listTrash, purgeTrash } from '../../domain/trash-service.js';
-import { exportToEtnxFile, exportToMarkdown, getExportJobContent, startExportJob } from '../../domain/export-service.js';
+import { exportTargetDirectory, exportToEtnxFile, exportToMarkdown, getExportJobContent, startExportJob } from '../../domain/export-service.js';
 import { clampReadMetricsParams, getColdReads, getTopReads } from '../../domain/read-metrics-service.js';
 import {
   clearThoughtRefUsages,
@@ -167,9 +167,15 @@ import {
 import { resolveSessionLayer, resolveSessionSwitchSeq } from '../../domain/layer-service.js';
 import { isEventVisibleInLayer } from '../../realtime/layer-visibility.js';
 import { emitDomainEvent, emitNetworkDeletedEvent } from '../../realtime/emit.js';
+import { linkUpdatedData, thoughtUpdatedData } from '../../realtime/updated-event.js';
 import { projectLinkRow, projectThoughtRows } from '../../domain/response-projection.js';
 import { thoughtTypeCatalog, withSanitizedIcon } from '../catalogs.js';
-import type { AnyWriteEvent, WriteActivityEntry } from '../../domain/write-wrapper.js';
+import {
+  deletedAttachmentActivityEntries,
+  type AnyWriteEvent,
+  type WriteActivityEntry,
+} from '../../domain/write-wrapper.js';
+import type { DeletedAttachmentSnapshot } from '../../domain/owner-cleanup.js';
 import {
   assertNetworkAccess,
   auditAgentCall,
@@ -194,7 +200,7 @@ import { mcpTokenContext } from './token-context.js';
 import { PUBLICATION_OPS_HANDLERS } from './publications.js';
 import { REMINDER_OPS_HANDLERS } from './reminders.js';
 import { TASK_OPS_HANDLERS } from './tasks.js';
-import { GUIDE_TOPICS, GUIDE_TOPICS_BY_NAME, GUIDE_TOPIC_NAMES, MODEL_TOPIC, OPS_ACTIONS, OPS_ACTIONS_BY_NAME, OPS_ACTION_NAMES, isMutatingOpCall, type OpEntry } from './ops-catalog.js';
+import { GUIDE_TOPICS, GUIDE_TOPICS_BY_NAME, GUIDE_TOPIC_NAMES, MODEL_TOPIC, OPS_ACTIONS, OPS_ACTIONS_BY_NAME, OPS_ACTION_NAMES, isMutatingOpCall, type MutatingParamRule, type OpEntry } from './ops-catalog.js';
 
 /** Разложить `params` по схеме действия (уже провалидированы контрактом). */
 export type Params = Record<string, unknown>;
@@ -526,7 +532,13 @@ const HANDLERS: Record<string, OpHandler> = {
                 ]
               : []
             : [{ type: 'attachment.created', data: { attachment: created } }],
-          activity: [{ kind: 'attachment', action: 'created', attachment: created }],
+          // Журнал по факту (ошибка 75db9781): создание — `created`, reuse с
+          // новым владением — `updated`, полный no-op — без записи.
+          activity: !reused
+            ? [{ kind: 'attachment', action: 'created', attachment: created }]
+            : ownership_added
+              ? [{ kind: 'attachment', action: 'updated', attachment: created }]
+              : [],
           audit: {
             action: 'etn.attachments.add',
             targetType: 'attachment',
@@ -754,6 +766,10 @@ const HANDLERS: Record<string, OpHandler> = {
           { target_owner_type: a.target_owner_type, target_owner_ids: a.target_owner_ids },
           rt.deps.auth.userId,
         );
+        // Муль-владение: копия добавляет владельцев той же строке — новое
+        // владение меняет вложение, строка журнала `updated` (51a1f579,
+        // требование b0c7a57c). Без новых владельцев изменения нет, журнал молчит.
+        const snapshot = copied.added.length > 0 ? getAttachment(ndb, a.attachment_id) : null;
         return {
           result: copied,
           // Нет новых строк-копий (муль-владение): на каждое добавленное
@@ -766,7 +782,13 @@ const HANDLERS: Record<string, OpHandler> = {
               owner_id: ref.owner_id,
             },
           })),
-          activity: [],
+          ...(snapshot === null
+            ? {}
+            : {
+                activity: [
+                  { kind: 'attachment' as const, action: 'updated' as const, attachment: snapshot },
+                ],
+              }),
           audit: {
             action: 'etn.attachments.copy',
             targetType: 'attachment',
@@ -856,12 +878,29 @@ const HANDLERS: Record<string, OpHandler> = {
       const ndb = openMemberNetwork(rt, a.network_id);
       const fx = mcpWriteFx(rt, a.network_id, extra.requestId);
       const removed = runWrite(ndb, fx, () => {
-        const result = removeOwner(ndb, a.attachment_id, a.owner_type, a.owner_id);
+        // Снимок до снятия: при уходе последнего владельца вложение удаляется,
+        // и строка журнала обязана сохранить его заголовок (51a1f579).
+        const before = getAttachment(ndb, a.attachment_id);
+        const result = removeOwner(
+          ndb,
+          a.attachment_id,
+          a.owner_type,
+          a.owner_id,
+          false,
+          rt.deps.auth.userId,
+        );
+        // В слое `attachment_deleted` остаётся false (файл общий, не
+        // удаляется — ADR 9f90b010), но надгробие строки вложения прячет
+        // его из `attachments_v`: факт удаления определяем по видимости
+        // (ошибка 82ca4d12).
+        const attachmentRemoved =
+          result.attachment_deleted || getAttachment(ndb, a.attachment_id) === null;
         return {
           result,
           // Снятие владения — `attachment.owner.removed` (операция 4924d61e);
-          // уход последнего владельца дополнительно удаляет вложение —
-          // `attachment.deleted` (0.12.1, задача f77382ba).
+          // уход последнего владельца (в том числе надгробие в слое)
+          // дополнительно удаляет вложение — `attachment.deleted`
+          // (0.12.1, задача f77382ba).
           events: [
             {
               type: 'attachment.owner.removed' as const,
@@ -871,10 +910,24 @@ const HANDLERS: Record<string, OpHandler> = {
                 owner_id: a.owner_id,
               },
             },
-            ...(result.attachment_deleted
+            ...(attachmentRemoved
               ? ([{ type: 'attachment.deleted' as const, data: { id: a.attachment_id } }] as const)
               : []),
           ],
+          // Снятие владения — изменение вложения (51a1f579, требование
+          // b0c7a57c): `updated`; уход последнего живого владельца удаляет
+          // вложение (в слое — надгробие) — `deleted` со снимком до удаления.
+          ...(before === null
+            ? {}
+            : {
+                activity: [
+                  {
+                    kind: 'attachment' as const,
+                    action: attachmentRemoved ? ('deleted' as const) : ('updated' as const),
+                    attachment: before,
+                  },
+                ],
+              }),
           audit: {
             action: 'etn.attachments.removeOwner',
             targetType: 'attachment',
@@ -1021,23 +1074,30 @@ const HANDLERS: Record<string, OpHandler> = {
       };
       const result = runWrite(ndb, fx, () => {
         const res = deleteLayerWithEvents(ndb, a.layer_id, a.cascade, switchedAtSeq);
+        const activity: WriteActivityEntry[] = [
+          ...(parentRow === null
+            ? []
+            : [
+                {
+                  kind: 'layer' as const,
+                  action: 'deleted' as const,
+                  layer: { id: a.layer_id, title: parentRow.title },
+                },
+              ]),
+          // Авто-очистка корзины (deleted-строки жертв, включая
+          // attachment/deleted — ошибка c997ddc7). Жертвы удалены
+          // физически из основы, поэтому записи идут в основу, а не в слой
+          // перепривязки (`parentRow?.parent_id`): иначе DELETE родителя
+          // вычищает их из журнала по layer_id ∈ subtree.
+          ...res.purge_activity.map((entry) => ({ ...entry, layerId: BASE_LAYER_ID })),
+        ];
         return {
           result: res,
           events: [
             ...res.deleted_thought_ids.map((id) => ({ type: 'thought.deleted' as const, data: { id } })),
             ...res.deleted_link_ids.map((id) => ({ type: 'link.deleted' as const, data: { id } })),
           ],
-          ...(parentRow === null
-            ? {}
-            : {
-                activity: [
-                  {
-                    kind: 'layer' as const,
-                    action: 'deleted' as const,
-                    layer: { id: a.layer_id, title: parentRow.title },
-                  },
-                ],
-              }),
+          ...(activity.length === 0 ? {} : { activity }),
           audit: {
             action: 'etn.layers.delete',
             targetType: 'layer',
@@ -1086,7 +1146,9 @@ const HANDLERS: Record<string, OpHandler> = {
       requireWritable(rt);
       requireWriteBudget(rt);
       const ndb = openMemberNetworkBase(rt, a.network_id);
-      const fx = mcpWriteFx(rt, a.network_id, extra.requestId);
+      // Записи журнала авто-очистки корзины пишутся в слой основы (ошибка
+      // c997ddc7), авто-свёртка слоя остаётся с layer_id = NULL.
+      const fx = { ...mcpWriteFx(rt, a.network_id, extra.requestId), layerId: BASE_LAYER_ID };
       // Задача f5c363a3: слияние одной мысли — сервер собирает замкнутое
       // подмножество её строк, `tables` не участвует.
       if (a.thought_id !== undefined) {
@@ -1118,6 +1180,9 @@ const HANDLERS: Record<string, OpHandler> = {
               ...merged.deleted_thought_ids.map((id) => ({ type: 'thought.deleted' as const, data: { id } })),
               ...merged.deleted_link_ids.map((id) => ({ type: 'link.deleted' as const, data: { id } })),
             ],
+            ...(merged.purge_activity.length === 0
+              ? {}
+              : { activity: merged.purge_activity }),
             audit: {
               action: 'etn.layers.merge',
               targetType: 'layer',
@@ -1176,6 +1241,9 @@ const HANDLERS: Record<string, OpHandler> = {
             ...merged.deleted_thought_ids.map((id) => ({ type: 'thought.deleted' as const, data: { id } })),
             ...merged.deleted_link_ids.map((id) => ({ type: 'link.deleted' as const, data: { id } })),
           ],
+          ...(merged.purge_activity.length === 0
+            ? {}
+            : { activity: merged.purge_activity }),
           audit: {
             action: 'etn.layers.merge',
             targetType: 'layer',
@@ -1285,7 +1353,28 @@ const HANDLERS: Record<string, OpHandler> = {
               options: { layerId: report.layer.id },
             },
           ],
-          activity: [{ kind: 'layer' as const, action: 'updated' as const, layer: report.layer }],
+          // Журнал: слой обновлён + deleted для сущностей, физически убранных
+          // отказом: мысль, её связи, комментарии и вложения (ошибки ef36e23a,
+          // 0f3600f7; требование b0c7a57c).
+          activity: [
+            { kind: 'layer' as const, action: 'updated' as const, layer: report.layer },
+            ...report.deleted_thoughts.map((thought) => ({
+              kind: 'thought' as const,
+              action: 'deleted' as const,
+              thought,
+            })),
+            ...report.deleted_links.map((link) => ({
+              kind: 'link' as const,
+              action: 'deleted' as const,
+              link,
+            })),
+            ...report.deleted_comments.map((comment) => ({
+              kind: 'comment' as const,
+              action: 'deleted' as const,
+              comment,
+            })),
+            ...deletedAttachmentActivityEntries(report.deleted_attachments),
+          ],
           audit: {
             action: 'etn.layers.discard',
             targetType: 'layer',
@@ -1294,7 +1383,15 @@ const HANDLERS: Record<string, OpHandler> = {
           },
         };
       });
-      return { ...result, request_id: String(extra.requestId) };
+      // Служебный список снимков (`deleted_attachments`) в ответ не входит.
+      return {
+        layer: result.layer,
+        target_layer: result.target_layer,
+        thought_id: result.thought_id,
+        discarded: result.discarded,
+        total: result.total,
+        request_id: String(extra.requestId),
+      };
     });
   },
 
@@ -1408,6 +1505,11 @@ const HANDLERS: Record<string, OpHandler> = {
           target_parent_thought_id: parentId,
           actor_user_id: rt.deps.auth.userId,
           fileCopier,
+          // Кросс-сетевой контекст для значений `cross_network_ref` (ошибка
+          // 24d1293a, требование 717ca2cb): значение переносится как есть —
+          // живой резолв цели в чужой сети и снапшот имени; без него
+          // не перенесённые значения вернулись бы в `warnings` сводки.
+          crossNetworkAccess: mcpCrossNetworkAccess(rt, a.target_network_id),
         });
         const events: AnyWriteEvent[] = [];
         const activity: WriteActivityEntry[] = [];
@@ -1424,6 +1526,15 @@ const HANDLERS: Record<string, OpHandler> = {
           if (link !== null) {
             events.push({ type: 'link.created', data: { link } });
             activity.push({ kind: 'link', action: 'created', link });
+          }
+        }
+        // Вложения, созданные копированием (включая докопированные при reuse):
+        // `attachment.created` и строка журнала `created` (ошибка 497b4bb0).
+        for (const newId of copied.created_attachment_ids) {
+          const attachment = getAttachment(targetNdb, newId);
+          if (attachment !== null) {
+            events.push({ type: 'attachment.created', data: { attachment } });
+            activity.push({ kind: 'attachment', action: 'created', attachment });
           }
         }
         return {
@@ -1455,6 +1566,7 @@ const HANDLERS: Record<string, OpHandler> = {
         ...(includeRemap ? { thought_id_map: summary.thought_id_map } : {}),
         ...(includeRemap ? { link_id_map: summary.link_id_map } : {}),
         conflicts: summary.conflicts,
+        warnings: summary.warnings,
         layer: { id: layer.id, title: layer.title },
         request_id: String(extra.requestId),
       };
@@ -1469,11 +1581,23 @@ const HANDLERS: Record<string, OpHandler> = {
       const fx = mcpWriteFx(rt, a.network_id, extra.requestId);
       runWrite(ndb, fx, () => {
         const existing = getThoughtOrThrow(ndb, a.thought_id);
-        deleteThought(ndb, a.thought_id, a.expected_version, rt.deps.auth.userId);
+        const deletedAttachments = deleteThought(
+          ndb,
+          a.thought_id,
+          a.expected_version,
+          rt.deps.auth.userId,
+        );
         return {
           result: undefined,
           events: [{ type: 'thought.deleted', data: { id: a.thought_id } }],
-          activity: [{ kind: 'thought', action: 'deleted', thought: existing }],
+          activity: [
+            { kind: 'thought' as const, action: 'deleted' as const, thought: existing },
+            ...deletedAttachments.map((attachment) => ({
+              kind: 'attachment' as const,
+              action: 'deleted' as const,
+              attachment,
+            })),
+          ],
           audit: {
             action: 'etn.thoughts.delete',
             targetType: 'thought',
@@ -1505,7 +1629,7 @@ const HANDLERS: Record<string, OpHandler> = {
       const fx = mcpWriteFx(rt, a.network_id, extra.requestId);
       const cleared = runWrite(ndb, fx, () => {
         getThoughtOrThrow(ndb, a.thought_id);
-        const result = clearThoughtRefUsages(ndb, a.thought_id);
+        const result = clearThoughtRefUsages(ndb, a.thought_id, rt.deps.auth.userId);
         return {
           result,
           audit: {
@@ -1539,11 +1663,7 @@ const HANDLERS: Record<string, OpHandler> = {
           events: [
             {
               type: 'thought.updated',
-              data: {
-                id: updated.id,
-                changes: { marked_for_deletion: a.trashed },
-                version: updated.version,
-              },
+              data: thoughtUpdatedData(updated, { marked_for_deletion: a.trashed }),
             },
           ],
           activity: [
@@ -1589,11 +1709,7 @@ const HANDLERS: Record<string, OpHandler> = {
           events: [
             {
               type: 'link.updated',
-              data: {
-                id: updated.id,
-                changes: { marked_for_deletion: false },
-                version: updated.version,
-              },
+              data: linkUpdatedData(updated, { marked_for_deletion: false }),
             },
           ],
           activity: [{ kind: 'link', action: 'restored', link: updated }],
@@ -1649,6 +1765,8 @@ const HANDLERS: Record<string, OpHandler> = {
           if (removal.action === 'deleted') {
             events.push({ type: 'link.deleted', data: { id: removal.link_id } });
             activity.push({ kind: 'link', action: 'deleted', link: removal.link });
+            // Вложения удалённого ребра — отдельные строки журнала (c997ddc7).
+            activity.push(...deletedAttachmentActivityEntries(removal.deleted_attachments));
             continue;
           }
           // Корзина слоя: строка уже помечена — событие и журнал показывают
@@ -1657,11 +1775,7 @@ const HANDLERS: Record<string, OpHandler> = {
           if (marked === null) continue;
           events.push({
             type: 'link.updated',
-            data: {
-              id: marked.id,
-              changes: { marked_for_deletion: true },
-              version: marked.version,
-            },
+            data: linkUpdatedData(marked, { marked_for_deletion: true }),
           });
           activity.push({ kind: 'link', action: 'trashed', link: marked });
         }
@@ -1726,12 +1840,14 @@ const HANDLERS: Record<string, OpHandler> = {
               link_id: linkId,
             });
           }
+          const deletedAttachments: DeletedAttachmentSnapshot[] = [];
           const updated = updateLink(
             ndb,
             linkId,
             { source_id: current.target_id, target_id: current.source_id },
             a.expected_version,
             rt.deps.auth.userId,
+            deletedAttachments,
           );
           if (updated.id !== linkId) {
             // S14: в слое смена концов — надгробие + вставка, поэтому
@@ -1742,16 +1858,16 @@ const HANDLERS: Record<string, OpHandler> = {
           } else {
             events.push({
               type: 'link.updated',
-              data: {
-                id: linkId,
-                changes: { source_id: updated.source_id, target_id: updated.target_id },
-                version: updated.version,
-              },
+              data: linkUpdatedData(updated, {
+                source_id: updated.source_id,
+                target_id: updated.target_id,
+              }),
             });
           }
           // Журнал — по строкам, как у REST-инверсии: новое состояние ребра
           // показано обновлением (старая строка уже мертва в этом слое).
           activity.push({ kind: 'link', action: 'updated', link: updated });
+          activity.push(...deletedAttachmentActivityEntries(deletedAttachments));
           results.push({
             link_id: linkId,
             new_link_id: updated.id,
@@ -1915,7 +2031,7 @@ const HANDLERS: Record<string, OpHandler> = {
       const ndb = openMemberNetwork(rt, a.network_id);
       const fx = mcpWriteFx(rt, a.network_id, extra.requestId);
       const { purged, skipped } = runWrite(ndb, fx, () => {
-        const swept = purgeTrash(ndb);
+        const swept = purgeTrash(ndb, undefined, rt.deps.auth.userId);
         return {
           ...swept,
           audit: {
@@ -1978,6 +2094,14 @@ const HANDLERS: Record<string, OpHandler> = {
             // Журнал транспорта: в stdio — stderr, иначе служебные строки и
             // текст сбоя ОС попали бы в stdout с кадрами протокола (9cf5a6b9).
             rt.deps.logger,
+            // Граница записи `.etnx` (ошибка 7fe66e8e, 0.17.3): только
+            // `<dataDir>/exports`, внешний путь — по явно включённой
+            // `ETN_ALLOW_EXTERNAL_EXPORT_PATHS`.
+            {
+              exportDir: exportTargetDirectory(rt.deps.dataDir),
+              dataDir: rt.deps.dataDir,
+              allowExternalPaths: rt.deps.allowExternalExportPaths === true,
+            },
           );
           return {
             format,
@@ -2031,14 +2155,21 @@ const HANDLERS: Record<string, OpHandler> = {
     const a = p as unknown as z.infer<typeof ImportDryRun.schema>;
     return runTool(async () => {
       const ndb = openMemberNetwork(rt, a.network_id);
-      const buf = readImportSource(a.source);
-      const plan = await planImportFromBuffer(ndb, buf, a.collision_policy, rt.deps.logger);
+      // Граница `etnx_file` (ошибка f4895fc1, 0.17.3): только `<dataDir>/imports`,
+      // внешний путь — по явно включённой `ETN_ALLOW_EXTERNAL_IMPORT_PATHS`.
+      const buf = readImportSource(a.source, {
+        importDir: importSourceDirectory(rt.deps.dataDir),
+        dataDir: rt.deps.dataDir,
+        allowExternalPaths: rt.deps.allowExternalImportPaths === true,
+      });
+      const plan = await planImportFromBuffer(ndb, buf, rt.deps.logger);
       return {
         ok: true as const,
         manifest_version: plan.manifest_version,
         source_network_name: plan.source_network_name,
         plan: plan.plan,
         conflicts: plan.conflicts,
+        warnings: plan.warnings,
       };
     });
   },
@@ -2047,7 +2178,12 @@ const HANDLERS: Record<string, OpHandler> = {
     return runWriteTool(rt, a.network_id, async () => {
       requireWritable(rt);
       requireWriteBudget(rt);
-      const buf = readImportSource(a.source);
+      // Та же граница `etnx_file`, что и у `import.dry_run` (ошибка f4895fc1).
+      const buf = readImportSource(a.source, {
+        importDir: importSourceDirectory(rt.deps.dataDir),
+        dataDir: rt.deps.dataDir,
+        allowExternalPaths: rt.deps.allowExternalImportPaths === true,
+      });
       const ndb = openMemberNetwork(rt, a.network_id);
       let parentId = a.parent_thought_id;
       if (parentId === undefined) {
@@ -2064,7 +2200,6 @@ const HANDLERS: Record<string, OpHandler> = {
         buf,
         { actorUserId: rt.deps.auth.userId, parentThoughtId: parentId },
         rt.deps.logger,
-        a.collision_policy,
       );
       runWrite(ndb, mcpWriteFx(rt, a.network_id, extra.requestId), () => {
         const events: AnyWriteEvent[] = [];
@@ -2074,12 +2209,63 @@ const HANDLERS: Record<string, OpHandler> = {
           events.push({ type: 'thought.created', data: { thought } });
           activity.push({ kind: 'thought', action: 'created', thought });
         }
+        for (const id of result.updatedThoughtIds) {
+          const thought = getThought(ndb, id);
+          if (thought === null) continue;
+          events.push({ type: 'thought.updated', data: thoughtUpdatedData(thought, {}) });
+          activity.push({ kind: 'thought', action: 'updated', thought });
+        }
+        // Обновлённые постоянные комментарии: `comment.updated` и activity
+        // `comment updated` — та же форма, что у REST `/import/commit`
+        // (ошибка 969f0955, паритет REST/MCP).
+        for (const id of result.updatedCommentIds) {
+          const comment = getComment(ndb, id);
+          if (comment === null) continue;
+          events.push({
+            type: 'comment.updated',
+            data: {
+              id: comment.id,
+              owner_id: comment.owner_id,
+              owner_type: comment.owner_type,
+              kind: comment.kind,
+              changes: {
+                body_md: comment.body_md,
+                body_html: comment.body_html,
+                title: comment.title,
+              },
+              version: comment.version,
+            },
+          });
+          activity.push({ kind: 'comment', action: 'updated', comment });
+        }
         for (const id of result.createdLinkIds) {
           const link = getLink(ndb, id);
           if (link !== null) {
             events.push({ type: 'link.created', data: { link } });
             activity.push({ kind: 'link', action: 'created', link });
           }
+        }
+        // Обновлённые при слиянии связи (норма 09443c54): `link.updated` и
+        // activity `link updated` — та же форма, что у REST `/import/commit`.
+        for (const id of result.updatedLinkIds) {
+          const link = getLink(ndb, id);
+          if (link === null) continue;
+          events.push({ type: 'link.updated', data: linkUpdatedData(link, {}) });
+          activity.push({ kind: 'link', action: 'updated', link });
+        }
+        for (const id of result.createdAttachmentIds) {
+          const attachment = getAttachment(ndb, id);
+          if (attachment === null) continue;
+          events.push({ type: 'attachment.created', data: { attachment } });
+          activity.push({ kind: 'attachment', action: 'created', attachment });
+        }
+        // Обновлённые при слиянии вложения публикуют `attachment.created`
+        // (норма 09443c54), журнал — `updated` (паритет с REST).
+        for (const id of result.updatedAttachmentIds) {
+          const attachment = getAttachment(ndb, id);
+          if (attachment === null) continue;
+          events.push({ type: 'attachment.created', data: { attachment } });
+          activity.push({ kind: 'attachment', action: 'updated', attachment });
         }
         return {
           result: undefined,
@@ -2101,33 +2287,34 @@ const HANDLERS: Record<string, OpHandler> = {
         };
       });
       const layer = resolveRuntimeLayer(rt, a.network_id);
+      // `imported` поимённо повторяет полный `ImportSummary` (требование
+      // 6679e3d3) плюс документированные расширения задачи C (id обновлённых
+      // мыслей/рёбер/вложений, 969f0955). Служебные id-массивы `ImportResult`
+      // в `ImportSummary` не входят — снимаем их перед spread.
+      const {
+        thoughtIdRemap: _thoughtIdRemap,
+        createdThoughtIds: _createdThoughtIds,
+        createdLinkIds: _createdLinkIds,
+        updatedThoughtIds,
+        updatedLinkIds,
+        updatedCommentIds: _updatedCommentIds,
+        createdAttachmentIds,
+        updatedAttachmentIds,
+        ...summary
+      } = result;
+      void _thoughtIdRemap;
+      void _createdThoughtIds;
+      void _createdLinkIds;
+      void _updatedCommentIds;
+      const imported = {
+        ...summary,
+        updated_thought_ids: [...updatedThoughtIds],
+        updated_link_ids: [...updatedLinkIds],
+        created_attachment_ids: [...createdAttachmentIds],
+        updated_attachment_ids: [...updatedAttachmentIds],
+      };
       return {
-        imported: {
-          thoughts_created: result.thoughts_created,
-          thoughts_updated: result.thoughts_updated,
-          thoughts_reused: result.thoughts_reused,
-          thoughts_skipped: result.thoughts_skipped ?? 0,
-          links_created: result.links_created,
-          // Счётчики пропуска — числовой сигнал агенту (12г ошибки 9be614c4):
-          // REST отдаёт ImportSummary целиком, MCP-ответ обязан не отставать,
-          // иначе предупреждение остаётся только в журнале сервера.
-          link_collisions: result.link_collisions ?? 0,
-          link_duplicates: result.link_duplicates ?? 0,
-          link_tombstones: result.link_tombstones ?? 0,
-          publication_order_skipped: result.publication_order_skipped ?? 0,
-          permanent_comments_updated: result.permanent_comments_updated,
-          chronological_comments_added: result.chronological_comments_added,
-          // Пропуск хронологии без мысли-владельца (12г ошибки 07f44e0b):
-          // норма f009d46e запрещает строки хронологии с владельцем-связью.
-          chronological_comments_skipped: result.chronological_comments_skipped ?? 0,
-          property_values_set: result.property_values_set,
-          attachments_imported: result.attachments_imported,
-          attachments_skipped: result.attachments_skipped ?? 0,
-          thought_types_created: result.thought_types_created,
-          thought_types_reused: result.thought_types_reused,
-          link_types_created: result.link_types_created,
-          link_types_reused: result.link_types_reused,
-        },
+        imported,
         conflicts: [],
         manifest_version: result.manifest_version,
         layer: { id: layer.id, title: layer.title },
@@ -2492,6 +2679,7 @@ const HANDLERS: Record<string, OpHandler> = {
             a.owner_type === 'thought'
               ? getThought(ndb, a.owner_id)
               : getLink(ndb, a.owner_id);
+          const removals = result.removals ?? [];
           const events: AnyWriteEvent[] = [
             {
               type: 'property-value.deleted',
@@ -2503,7 +2691,7 @@ const HANDLERS: Record<string, OpHandler> = {
             },
             // Свойство-связь: умное удаление (ADR a967d865) — по каждому ребру
             // физическое `link.deleted` или корзина `link.updated`.
-            ...(result.removals ?? []).flatMap<AnyWriteEvent>((removal) => {
+            ...removals.flatMap<AnyWriteEvent>((removal) => {
               if (removal.action === 'deleted') {
                 return [{ type: 'link.deleted' as const, data: { id: removal.link_id } }];
               }
@@ -2513,11 +2701,7 @@ const HANDLERS: Record<string, OpHandler> = {
                 : [
                     {
                       type: 'link.updated' as const,
-                      data: {
-                        id: link.id,
-                        changes: { marked_for_deletion: true },
-                        version: link.version,
-                      },
+                      data: linkUpdatedData(link, { marked_for_deletion: true }),
                     },
                   ];
             }),
@@ -2525,10 +2709,14 @@ const HANDLERS: Record<string, OpHandler> = {
           return {
             result,
             events,
-            activity:
-              ownerEntity === null
+            activity: [
+              ...(ownerEntity === null
                 ? []
-                : [{ kind: 'owner' as const, entityType: a.owner_type, entity: ownerEntity }],
+                : [{ kind: 'owner' as const, entityType: a.owner_type, entity: ownerEntity }]),
+              ...deletedAttachmentActivityEntries(
+                removals.flatMap((removal) => removal.deleted_attachments),
+              ),
+            ],
           };
         });
         return {
@@ -2570,14 +2758,17 @@ const HANDLERS: Record<string, OpHandler> = {
           if (marked === null) continue;
           events.push({
             type: 'link.updated',
-            data: {
-              id: marked.id,
-              changes: { marked_for_deletion: true },
-              version: marked.version,
-            },
+            data: linkUpdatedData(marked, { marked_for_deletion: true }),
           });
           activity.push({ kind: 'link', action: 'trashed', link: marked });
         }
+        // Вложения физически удалённых рёбер — отдельные строки журнала
+        // (ошибка c997ddc7), без дублей по id.
+        activity.push(
+          ...deletedAttachmentActivityEntries(
+            result.removals.flatMap((removal) => removal.deleted_attachments),
+          ),
+        );
         return {
           result,
           ...(events.length === 0 ? {} : { events }),
@@ -2852,7 +3043,21 @@ function assertAccess(rt: McpRuntime, networkId: string): void {
 // Регистрация инструментов
 // ---------------------------------------------------------------------------
 
-/** Текст реестра «действие → когда нужно» (бюджет ≤ 16 КБ). */
+/** Условие условной мутируемости для гайда: равенство или наличие параметра. */
+function mutatingParamCondition(rule: MutatingParamRule): string {
+  return rule.present === true
+    ? `\`${rule.param}\` present`
+    : `\`${rule.param}: ${JSON.stringify(rule.equals)}\``;
+}
+
+/** Короткое условие для пометки реестра (бюджет реестра ≤ 20 КБ). */
+function mutatingRegistryCondition(rule: MutatingParamRule): string {
+  return rule.present === true
+    ? rule.param
+    : `${rule.param}: ${JSON.stringify(rule.equals)}`;
+}
+
+/** Текст реестра «действие → когда нужно» (бюджет ≤ 20 КБ). */
 function renderRegistry(): string {
   const groups: { group: string; entries: OpEntry[] }[] = [];
   for (const entry of OPS_ACTIONS) {
@@ -2863,8 +3068,8 @@ function renderRegistry(): string {
   const lines: string[] = [
     '# ETN model and rare operations (etn.ops)',
     '',
-    'Model of ETN: `etn.guide { topic: "model" }`. Call: `etn.ops { action, params, confirm: true }` — `confirm` is required for destructive ones.',
-    'Full instruction for an action: `etn.guide { topic: "<action>" }`.',
+    'Model of ETN: `etn.guide { topic: "model" }`. Call: `etn.ops { action, params, confirm: true }` — `confirm` required when destructive.',
+    'Full instruction: `etn.guide { topic: "<action>" }`.',
     '',
   ];
   // Строка модели — до групп действий: реестр открывается устройством системы,
@@ -2876,7 +3081,17 @@ function renderRegistry(): string {
   for (const { group, entries } of groups) {
     lines.push(`## ${group}`);
     for (const entry of entries) {
-      const flag = entry.destructive ? ' (confirm)' : entry.readOnly ? ' (read-only)' : '';
+      const mutating = entry.mutatingParams ?? [];
+      // Условно мутирующее действие (ошибка df2d971f, 7fe66e8e) не получает
+      // безусловную пометку `(read-only)`: без изменяющих аргументов оно
+      // читает, с ними — блокируется гейтом обслуживания.
+      const flag = entry.destructive
+        ? ' (confirm)'
+        : entry.readOnly
+          ? mutating.length === 0
+            ? ' (read-only)'
+            : ` (read-only unless ${mutating.map(mutatingRegistryCondition).join(', ')})`
+          : '';
       // Действие, доступное постоянным инструментом, называет его
       // предпочтительным (0.17.2, задача 20c704a7).
       const toolPref =
@@ -2899,6 +3114,17 @@ function renderRegistry(): string {
 /** Текст полной инструкции по действию. */
 function renderTopic(entry: OpEntry): string {
   const permanent = entry.permanentTool === true;
+  const mutating = entry.mutatingParams ?? [];
+  // Строка «Read-only» условная для условно мутирующего действия
+  // (ошибка df2d971f, 7fe66e8e): `export.subgraph` без `destination` читает,
+  // с `destination` пишет файл.
+  const readOnly = entry.readOnly
+    ? mutating.length === 0
+      ? 'yes'
+      : `yes without mutating arguments; a call with ${mutating
+          .map(mutatingParamCondition)
+          .join(', ')} is mutating`
+    : 'no';
   const lines: string[] = [
     `# ${entry.action}`,
     '',
@@ -2915,12 +3141,12 @@ function renderTopic(entry: OpEntry): string {
       ? []
       : [`Call only via \`etn.ops { action: "${entry.action}" }\`.`]),
     `Destructive: ${entry.destructive ? 'yes — `confirm: true` is required at the top level of `etn.ops`' : 'no'}.`,
-    `Read-only: ${entry.readOnly ? 'yes' : 'no'}.`,
-    ...((entry.mutatingParams ?? []).length === 0
+    `Read-only: ${readOnly}.`,
+    ...(mutating.length === 0
       ? []
       : [
-          `Writes to the DB with arguments: ${entry.mutatingParams!
-            .map((rule) => `\`${rule.param}: ${JSON.stringify(rule.equals)}\``)
+          `Mutating with arguments: ${mutating
+            .map(mutatingParamCondition)
             .join(', ')} — such a call is blocked during server maintenance (SERVER_UPDATING).`,
         ]),
     '',
@@ -3051,7 +3277,8 @@ export function registerGuideTools(mcp: McpServer, rt: McpRuntime): void {
         // SERVER_UPDATING до валидации params и любой записи. Тул-уровневая
         // проверка диспетчера (`mcp/server.ts`) `etn.ops` пропускает — здесь
         // роль «изменяющий» играет флаг действия в реестре, а у условно
-        // мутирующих (`mutatingParams`, ошибка df2d971f) — ещё и аргументы:
+        // мутирующих (`mutatingParams`, ошибка df2d971f; `export.subgraph` с
+        // `destination` пишет файл, 7fe66e8e) — ещё и аргументы:
         // `thoughts.mentions_scan` с `create_links: true` пишет связи и
         // обязан блокироваться так же, как действие с `readOnly: false`.
         if (isMutatingOpCall(entry, args.params ?? {})) {

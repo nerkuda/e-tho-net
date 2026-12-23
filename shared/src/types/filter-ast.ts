@@ -92,11 +92,14 @@ export type FilterAstHierarchyMode = (typeof FILTER_AST_HIERARCHY_MODES)[number]
 /**
  * Операнды, у которых иерархический обход исполним (требование ad129d4c,
  * ADR 421dc47d п.5/п.10/п.13): «Мысль», «Родители», «Потомки», свойство-связь,
- * «Цели» хроники и «Владельцы» вложений. Сервер принимает режим только у них
- * (`HIERARCHY_MODE_OPERANDS`, `server/src/domain/filter-ast.ts`), поэтому в wire
- * режим и набор пишутся лишь применимому операнду — иначе сервер отверг бы лист
- * формой (422), когда контрол режима в строке уже скрыт (блокер проверки
- * 2026-12-16 по задаче 98d81a46).
+ * «Цели» хроники и «Владельцы» вложений. Единый источник состава операндов:
+ * из этого набора выводится и клиентская применимость
+ * {@link filterAstHierarchyModeApplies}, и серверный `HIERARCHY_MODE_OPERANDS`
+ * (`server/src/domain/filter-ast.ts`), поэтому в wire режим и набор пишутся
+ * лишь применимому операнду — иначе сервер отверг бы лист формой (422), когда
+ * контрол режима в строке уже скрыт (блокер проверки 2026-12-16 по задаче
+ * 98d81a46). Паритет состава стережёт
+ * `client/tests/guard-filter-hierarchy-operands-parity.test.ts` (a4a7f137).
  */
 export const FILTER_AST_HIERARCHY_OPERANDS = ['id', 'parents', 'children', 'property', 'targets', 'owner'] as const;
 

@@ -148,10 +148,10 @@ describe('футер редактора отбора: динамическое �
     const actionsBar = root.children[2]!;
     const foot = root.children[1]!;
     assert.ok(one(actionsBar, 'ff-actions') !== null, 'ряд действий — в полосе .fe-actions');
-    assert.equal(one(foot, 'ff-actions'), null, 'ряд действий НЕ в прокручиваемом низу');
+    assert.ok(one(foot, 'ff-actions') === null, 'ряд действий НЕ в прокручиваемом низу');
     assert.ok(one(actionsBar, 'ff-apply') !== null, '«Применить» приклеена');
     assert.ok(one(actionsBar, 'ff-clear') !== null, '«Очистить» приклеена');
-    assert.equal(one(actionsBar, 'ff-name'), null, 'ряд имени не приклеен');
+    assert.ok(one(actionsBar, 'ff-name') === null, 'ряд имени не приклеен');
 
     // При низкой высоте окна это содержимое уезжает в прокрутку вместе с деревом.
     assert.ok(one(foot, 'ff-name') !== null, 'поле имени — в низу редактора');
@@ -168,8 +168,8 @@ describe('футер редактора отбора: динамическое �
     // Постановка владельца дословно: внизу остаются только «Применить»/«Очистить».
     assert.ok(one(bar, 'ff-apply') !== null, '«Применить» приклеена');
     assert.ok(one(bar, 'ff-clear') !== null, '«Очистить» приклеена');
-    assert.equal(one(bar, 'ff-extra--commands'), null, '«Команды ▾» НЕ в приклеенной полосе');
-    assert.equal(one(bar, 'ff-place'), null, 'ряда кнопок места в полосе нет');
+    assert.ok(one(bar, 'ff-extra--commands') === null, '«Команды ▾» НЕ в приклеенной полосе');
+    assert.ok(one(bar, 'ff-place') === null, 'ряда кнопок места в полосе нет');
 
     // Кнопки места не потеряны: они в прокручиваемом низу.
     const foot = one(root, 'fe-foot');
@@ -177,7 +177,7 @@ describe('футер редактора отбора: динамическое �
     const place = one(foot, 'ff-place');
     assert.ok(place !== null, 'ряд кнопок места — в прокручиваемом низу');
     assert.ok(one(place, 'ff-extra--commands') !== null, '«Команды ▾» доступны прокруткой');
-    assert.equal(one(foot, 'ff-apply'), null, '«Применить» не уехала из полосы');
+    assert.ok(one(foot, 'ff-apply') === null, '«Применить» не уехала из полосы');
   });
 
   it('порог меняется на лету: matchMedia переносит кнопки места без перезапуска', () => {
@@ -186,13 +186,12 @@ describe('футер редактора отбора: динамическое �
     const bar = one(root, 'fe-actions')!;
     assert.ok(one(bar, 'ff-extra--commands') !== null, 'выше порога «Команды ▾» — в полосе');
     assert.ok(one(bar, 'ff-place') !== null, 'выше порога ряд места — тоже в полосе');
-    assert.equal(one(one(root, 'fe-foot')!, 'ff-place'), null, 'в прокрутке ряда места нет');
+    assert.ok(one(one(root, 'fe-foot')!, 'ff-place') === null, 'в прокрутке ряда места нет');
 
     fireMediaChange(true);
     const compactBar = one(root, 'fe-actions')!;
-    assert.equal(
-      one(compactBar, 'ff-extra--commands'),
-      null,
+    assert.ok(
+      one(compactBar, 'ff-extra--commands') === null,
       'компакт: «Команды ▾» ушли из полосы',
     );
     assert.ok(one(compactBar, 'ff-apply') !== null, 'компакт: «Применить» осталась приклеенной');
@@ -208,7 +207,7 @@ describe('футер редактора отбора: динамическое �
       one(one(root, 'fe-actions')!, 'ff-extra--commands') !== null,
       'обратный ресайз вернул «Команды ▾» в полосу',
     );
-    assert.equal(one(one(root, 'fe-foot')!, 'ff-place'), null, 'и убрал ряд места из прокрутки');
+    assert.ok(one(one(root, 'fe-foot')!, 'ff-place') === null, 'и убрал ряд места из прокрутки');
   });
 
   it('пустая полоса не создаётся (модальные места без своих кнопок)', () => {
@@ -223,7 +222,7 @@ describe('футер редактора отбора: динамическое �
       2,
       `без ряда действий полосы нет: дерево и низ (${layout.join(' | ')})`,
     );
-    assert.equal(one(root, 'fe-actions'), null, 'пустая приклеенная полоса не рисуется');
+    assert.ok(one(root, 'fe-actions') === null, 'пустая приклеенная полоса не рисуется');
 
     // Стандартный набор — полоса на месте (поведение не сломано).
     const standard = buildEditor();

@@ -180,6 +180,8 @@ const ABORT_ERROR_RE = /\babort(?:ed)?\b/i;
  * заказчика после проверки GUI: «Дружелюбные сообщения»).
  *
  * - `connection-lost` (`details.kind`) → «нет соединения с сервером»;
+ * - `INTERNAL` с `details.kind = 'safe-storage-unavailable'` или
+ *   `'client-log-unavailable'` → локализованный отказ main (ошибка e0c0ef0c);
  * - прочий `AbortError` → «действие отменено» (пользовательская отмена — не
  *   сетевой сбой; verifier remark);
  * - `INTERNAL` and raw transport errors (`fetch failed`, `ECONN*`,
@@ -215,6 +217,12 @@ export function errText(err: unknown, hints?: ErrTextHints): string {
   // вложения 3,5 МБ получала 500, а показывалось «сервер недоступен»).
   // Без `request_id` (транспортный сбой, голый 5xx прокси) — прежний текст.
   if (like?.code === 'INTERNAL') {
+    const kind =
+      typeof like.details === 'object' && like.details !== null
+        ? (like.details as { kind?: unknown }).kind
+        : undefined;
+    if (kind === 'safe-storage-unavailable') return t('errors.safeStorageUnavailable');
+    if (kind === 'client-log-unavailable') return t('errors.clientLogUnavailable');
     return typeof like.requestId === 'string' && like.requestId !== ''
       ? t('errors.serverInternal', like.requestId)
       : t('errors.serverUnavailable');
@@ -289,7 +297,6 @@ function serverErrorText(like: ErrorLike | null): string | null {
       status?: unknown;
       field?: unknown;
       limit?: unknown;
-      layer_title?: unknown;
     };
     // Потолок тела/файла (HTTP 413 от прокси или сервера) — это не «сервер
     // недоступен»: неканонический отказ по размеру получает собственный текст
@@ -320,17 +327,14 @@ function serverErrorText(like: ErrorLike | null): string | null {
     if (code === 'VALIDATION_ERROR' && typeof record.role === 'string' && record.role !== '') {
       return t('thoughtTypes.deleteRoleBlocked', typeRoleLabel(record.role));
     }
-    // Импорт `.etnx` в сессии небазового слоя (задача 4d728d8e): сервер
-    // отклоняет его ДО записи и кладёт машиночитаемую причину в
-    // `details.code = "import_layer_unsupported"` вместе с именем слоя
-    // (`details.layer_title`). Общий «проверьте введённые данные» не называет
-    // слой и не подсказывает переключиться на основу; `details.reason`/`issue`
-    // у этого отказа нет — причина читается из `details.code` наравне с ними.
-    // Имени слоя нет (сервер его не нашёл) — прежний общий текст: внутренний
-    // идентификатор слоя пользователю ничего не объясняет.
-    if (code === 'VALIDATION_ERROR' && record.code === 'import_layer_unsupported') {
-      const layer = typeof record.layer_title === 'string' ? record.layer_title.trim() : '';
-      if (layer !== '') return t('import.layerUnsupported', layer);
+    // Локальная валидация main при добавлении подключения (ошибка e0c0ef0c):
+    // адрес сервера и пустой API-key получают свои формулировки вместо
+    // общего «проверьте введённые данные».
+    if (code === 'VALIDATION_ERROR' && record.code === 'server_address_invalid') {
+      return t('errors.serverAddressInvalid');
+    }
+    if (code === 'VALIDATION_ERROR' && record.code === 'api_key_empty') {
+      return t('errors.apiKeyEmpty');
     }
     const token =
       typeof record.reason === 'string'

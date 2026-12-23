@@ -21,7 +21,12 @@
  * Регистрируется как realtime-слушатель в `app.boot` (единственный мост).
  */
 
-import { PREF_KEY, parseStoredCanvasLinkFilter, type AnyRealtimeEvent } from '@etn/shared';
+import {
+  PREF_KEY,
+  parseStoredCanvasBackground,
+  parseStoredCanvasLinkFilter,
+  type AnyRealtimeEvent,
+} from '@etn/shared';
 
 import { resyncAfterLayerSwitch, scheduleRefresh } from './app.js';
 import { invalidateRef } from './canvas/canvas.js';
@@ -30,7 +35,12 @@ import { inFocusNeighbourhood, inNeighbourhood } from './lib/focus-neighbourhood
 import { reloadTypeCatalogues } from './lib/type-catalogues.js';
 import { invalidateHistoryBar } from './screens/history-bar.js';
 import { syncLayersForTab } from './screens/layers.js';
-import { store } from './state.js';
+import {
+  dropDeletedEditorTarget,
+  isLinkRepointPending,
+  noteLinkDeletedDuringRepoint,
+  store,
+} from './state.js';
 
 /**
  * Участвует ли владелец события вложения в текущей окрестности: мысль — по
@@ -73,6 +83,10 @@ export function applyDerivedRealtime(evt: AnyRealtimeEvent): void {
   if (evt.network_id !== store.state.networkId) return;
   switch (evt.type) {
     case 'thought.deleted':
+      // Открытая цель редактора, удалённая внешним клиентом/агентом, сбрасывается
+      // тем же помощником, что и локальный путь (ошибка 095cbb6b). Фокусная
+      // мысль (цель следует за фокусом) сюда не попадает: editorTarget === null.
+      dropDeletedEditorTarget('thought', evt.data.id);
       // Ref-кэш холста и панель истории — бесхитростные кэши вне слоя.
       invalidateRef(evt.data.id, true);
       invalidateHistoryBar();
@@ -83,6 +97,20 @@ export function applyDerivedRealtime(evt: AnyRealtimeEvent): void {
         store.update({ pins: store.state.pins.filter((id) => id !== evt.data.id) });
       }
       if (inNeighbourhood(evt.data.id)) scheduleRefresh(evt);
+      break;
+
+    case 'link.deleted':
+      // Внешнее физическое удаление открытой связи: цель редактора и её
+      // выделение сбрасываются (ошибка 095cbb6b); кэш и окрестность гасит
+      // роутер, панель использования/редактор получают пустое состояние.
+      // В рабочем слое локальная смена концов присылает это эхо своего
+      // прежнего id ДО ответа с новой связью (ошибка 92618488): пока запрос в
+      // полёте, цель не сбрасываем — ответ мигрирует её на новый id.
+      if (isLinkRepointPending(evt.data.id)) {
+        noteLinkDeletedDuringRepoint(evt.data.id);
+      } else {
+        dropDeletedEditorTarget('link', evt.data.id);
+      }
       break;
 
     case 'thought.updated':
@@ -124,6 +152,10 @@ export function applyDerivedRealtime(evt: AnyRealtimeEvent): void {
         store.update({ showTrash: evt.data.value !== false });
       } else if (evt.data.key === PREF_KEY.CANVAS_LINK_FILTER) {
         store.update({ canvasLinkFilter: parseStoredCanvasLinkFilter(evt.data.value) });
+      } else if (evt.data.key === PREF_KEY.CANVAS_BACKGROUND) {
+        // Фон карты (0.17.3, задача ad682693): чужой клиент того же
+        // пользователя сменил вариант/цвета/угол — разбираем небросающе.
+        store.update({ canvasBackground: parseStoredCanvasBackground(evt.data.value) });
       }
       break;
 

@@ -15,10 +15,44 @@
  * Копия этого файла живёт в тестах обоих пакетов (`client/tests` и
  * `server/tests`) — пакеты не импортируют тестовый код друг друга;
  * при правке API обновляй обе копии.
+ *
+ * Порядок пересчёта якорей самопроверки (ошибка 57f99f5d, круг 2). Штатный
+ * генератор — `client/scripts/generate-guard-anchors.mjs` (функции хеширования
+ * берёт из этого файла); запуск из корня: `npm run guard:anchors -- client`
+ * (или `server`, или путь к сторожу), проверка без записи —
+ * `npm run guard:anchors:check -- client`. После правки сторожа: правка →
+ * пересчёт якорей → прогон сторожа и `guard-anchors-fresh.test.ts` (он
+ * краснеет, если объявленные якоря разошлись с текущим текстом). Копии
+ * `client/tests/guard-helpers.ts` и `server/tests/guard-helpers.ts` после шапки
+ * обязаны совпадать посимвольно — это удерживает `guard-helpers.test.ts`.
+ *
+ * Границы самопроверки (точный список; пересчёт — `npm run guard:anchors -- <пакет>`,
+ * проверка без записи — `npm run guard:anchors:check -- <пакет>`; свежесть якорей
+ * стережёт `guard-anchors-fresh.test.ts`):
+ *  1. Снятие якорного блока целиком (`self-source-anchors:start`…`end`) или обоих
+ *     якорных `it` при целых константах ловится проверкой свежести якорей
+ *     (`npm run guard:anchors:check -- <путь>`; для `guard-*.test.ts` — также
+ *     `guard-anchors-fresh.test.ts` и `npm run guard:anchors:check -- <пакет>`),
+ *     а в сторожах с позитивами-мета «якорь: … удерживается» — ещё и самим
+ *     сторожем (красный логический `it`).
+ *  2. Правка теста с полным пересчётом обоих хешей штатным генератором (включая
+ *     подмену источника/чтения с пересчётом) — открытая граница, вынесена заказчику
+ *     (решение по стандарту `f36a5207`).
+ *  3. `fs.statSync`-сверка сравнивает длину, а не содержимое: подмена чтения
+ *     собственного файла копией-фикстурой той же длины ею не ловится.
+ *  4. Только `guard-attachment-path-boundary`: правило проверяет присутствие вызова
+ *     `resolveStoredAttachmentPathInside` в теле функции, а не в каждой ветке —
+ *     снятие одного из двух вызовов в `resolveBoundedEtnxTargetPath`
+ *     (`export-service.ts`) остаётся зелёным.
  */
 
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 /** Одно найденное нарушение. */
 export interface GuardViolation {
@@ -253,3 +287,317 @@ export function assertGuardClean(root: string, rules: GuardRule[], options: Guar
       `${formatViolations(violations)}\n\nПравила:\n${rulesInfo}`,
   );
 }
+
+/** Якорь самопроверки: имя `it` и хеш полного текста его вызова. */
+export interface SelfSourceAnchor {
+  name: string;
+  hash: string;
+}
+
+let typescriptLoader: typeof import('typescript') | null = null;
+
+function loadTypeScript(): typeof import('typescript') {
+  if (!typescriptLoader) {
+    const requireFromHere = createRequire(import.meta.url);
+    typescriptLoader = requireFromHere('typescript') as typeof import('typescript');
+  }
+  return typescriptLoader;
+}
+
+/** Хеш полного текста `it(...)`: изменение любого ассерта меняет хеш. */
+export function selfSourceAnchorHash(text: string): string {
+  return createHash('sha256')
+    .update(text.replace(/\r\n/g, '\n').trim(), 'utf8')
+    .digest('hex')
+    .slice(0, 16);
+}
+
+/**
+ * Собирает все верхнеуровневые вызовы `it(...)` файла сторожа (в том числе
+ * внутри `describe`): имя и хеш полного текста вызова. Вложенные `it` не
+ * считаются.
+ */
+export function collectSelfSourceItAnchors(source: string): SelfSourceAnchor[] {
+  const ts = loadTypeScript();
+  const sf = ts.createSourceFile(
+    'guard.test.ts',
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  const anchors: SelfSourceAnchor[] = [];
+  const visit = (node: import('typescript').Node, insideIt: boolean): void => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'it') {
+      if (!insideIt) {
+        const nameArg = node.arguments[0];
+        const name =
+          nameArg && ts.isStringLiteralLike(nameArg) ? nameArg.text : nameArg ? nameArg.getText(sf) : '';
+        anchors.push({ name, hash: selfSourceAnchorHash(node.getText(sf)) });
+      }
+      return;
+    }
+    ts.forEachChild(node, (child) => visit(child, insideIt));
+  };
+  visit(sf, false);
+  return anchors;
+}
+
+/**
+ * Двусторонняя сверка «файл ↔ линия якорей самопроверки»: снятый `it`,
+ * изменённый хоть на символ текст (включая ассерты) и лишний `it` — красный.
+ */
+export function selfSourceAnchorsViolations(
+  source: string,
+  anchors: readonly SelfSourceAnchor[],
+): string[] {
+  if (anchors.length === 0) {
+    return ['линия якорей самопроверки пуста — перечень it не сокращается до нуля'];
+  }
+  const actual = collectSelfSourceItAnchors(source);
+  const violations: string[] = [];
+  const seen = new Set<string>();
+  for (const anchor of anchors) {
+    if (seen.has(anchor.name)) {
+      violations.push(`${anchor.name}: дубль строки в линии якорей самопроверки`);
+      continue;
+    }
+    seen.add(anchor.name);
+    const matches = actual.filter((item) => item.name === anchor.name);
+    if (matches.length === 0) {
+      violations.push(`${anchor.name}: it линии якорей самопроверки снят`);
+    } else if (matches.length > 1) {
+      violations.push(`${anchor.name}: дубль it в файле сторожа`);
+    } else if (matches[0] && matches[0].hash !== anchor.hash) {
+      violations.push(`${anchor.name}: текст it разошёлся с якорем самопроверки`);
+    }
+  }
+  for (const item of actual) {
+    if (!seen.has(item.name)) {
+      violations.push(`${item.name}: it вне линии якорей самопроверки`);
+    }
+  }
+  return violations;
+}
+
+// Маркеры якорного блока разведены конкатенацией: иначе `selfSourceSkeletonHash`
+// и генератор находят их в этих литералах раньше собственного блока помощника.
+const SKELETON_START = '/* self-source-anchors:' + 'start */';
+const SKELETON_END = '/* self-source-anchors:' + 'end */';
+
+/**
+ * Скелет сторожа: весь файл вне блока якорей, с вырезанными комментариями и
+ * телами `it(...)` (заменены на `IT`), со схлопнутыми пробелами. Изменение
+ * любого помощника, фикстуры, пути, чтения источника или удаление `it` меняет
+ * хеш; текст внутри `it` удержан отдельными якорями.
+ */
+export function selfSourceSkeletonHash(source: string): string {
+  const ts = loadTypeScript();
+  let body = source;
+  const start = body.indexOf(SKELETON_START);
+  const end = body.indexOf(SKELETON_END);
+  if (start >= 0 && end > start) {
+    body = body.slice(0, start) + '\n' + body.slice(end + SKELETON_END.length);
+  }
+  body = stripSourceComments(body.replace(/\r\n/g, '\n'));
+  const sf = ts.createSourceFile('guard.test.ts', body, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const ranges: Array<[number, number]> = [];
+  const visit = (node: import('typescript').Node): void => {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'it'
+    ) {
+      ranges.push([node.getStart(sf), node.getEnd()]);
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  ranges.sort((a, b) => a[0] - b[0]);
+  let out = '';
+  let pos = 0;
+  for (const [s, e] of ranges) {
+    if (s < pos) continue;
+    out += `${body.slice(pos, s)}/*IT*/`;
+    pos = e;
+  }
+  out += body.slice(pos);
+  const normalized = out.replace(/\s+/g, ' ').trim();
+  return createHash('sha256').update(normalized, 'utf8').digest('hex').slice(0, 16);
+}
+
+/** Сверка скелета сторожа с якорем; любое изменение вне `it` — красный. */
+export function selfSourceSkeletonViolations(source: string, expectedHash: string): string[] {
+  if (!expectedHash) {
+    return ['якорь скелета сторожа пуст'];
+  }
+  const actual = selfSourceSkeletonHash(source);
+  return actual === expectedHash
+    ? []
+    : [`скелет сторожа разошёлся с якорем: ожидалось ${expectedHash}, получено ${actual}`];
+}
+
+/** Входные данные проверки anchor-suite: текст и метаданные целевого файла. */
+export interface SelfSourceAnchorSuiteTarget {
+  /** Текст файла сторожа (или самого помощника). */
+  source: string;
+  /** Путь к прочитанному файлу — для сверки `basename` с `expectedFile`. */
+  filePath: string;
+  /** Реальный размер файла по `fs.statSync` — сверяется с длиной `source`. */
+  fileSize: number;
+  /** Ожидаемое имя файла сторожа. */
+  expectedFile: string;
+  /** Ожидаемый хеш скелета файла. */
+  skeleton: string;
+  /** Ожидаемая линия якорей самопроверки файла. */
+  anchors: readonly SelfSourceAnchor[];
+}
+
+/**
+ * Нарушения anchor-suite по тексту и метаданным файла: наличие блока якорей,
+ * размер чтения против `fileSize`, имя файла против `expectedFile`, скелет
+ * против `skeleton`, тексты `it` против линии `anchors`. Чистая функция:
+ * `selfSourceAnchorSuite` применяет её к сторожу и к собственному блоку
+ * помощника, фикстуры — в `guard-helpers.test.ts`.
+ */
+export function selfSourceAnchorSuiteViolations(target: SelfSourceAnchorSuiteTarget): string[] {
+  const violations: string[] = [];
+  if (!target.source.includes(SKELETON_START) || !target.source.includes(SKELETON_END)) {
+    violations.push('нет блока якорей self-source-anchors');
+  }
+  if (target.fileSize !== Buffer.byteLength(target.source, 'utf8')) {
+    violations.push('чтение сторожа не совпадает с реальным размером файла');
+  }
+  if (path.basename(target.filePath) !== target.expectedFile) {
+    violations.push('SELF_FILE указывает не на сам файл сторожа');
+  }
+  violations.push(...selfSourceSkeletonViolations(target.source, target.skeleton));
+  const emptyAnchorsAllowed =
+    target.anchors.length === 0 && collectSelfSourceItAnchors(target.source).length === 0;
+  if (!emptyAnchorsAllowed) {
+    violations.push(...selfSourceAnchorsViolations(target.source, target.anchors));
+  }
+  return violations;
+}
+
+/**
+ * Нарушения собственного якорного блока помощника (для `guard-helpers.test.ts`):
+ * скелет и якоря `selfSourceAnchorSuite` в тексте `guard-helpers.ts` против
+ * констант `SELF_SOURCE_SKELETON_HASH`/`SELF_SOURCE_ANCHORS` этого файла.
+ * Файл читает тест — функция чиста по тексту.
+ */
+export function selfAnchorSuiteOwnViolations(
+  helpersSource: string,
+  helpersSize: number = Buffer.byteLength(helpersSource, 'utf8'),
+): string[] {
+  return selfSourceAnchorSuiteViolations({
+    source: helpersSource,
+    filePath: 'guard-helpers.ts',
+    fileSize: helpersSize,
+    expectedFile: 'guard-helpers.ts',
+    skeleton: SELF_SOURCE_SKELETON_HASH,
+    anchors: SELF_SOURCE_ANCHORS,
+  });
+}
+
+/**
+ * Общий механизм якорного блока `self-source-anchors` для всех сторожей:
+ * регистрирует два взаимных якорных `it` («прямой» и «взаимный»). Вызывается
+ * из файла сторожа сразу после блока объявлений:
+ * `selfSourceAnchorSuite(import.meta.url, 'guard-foo.test.ts',
+ * SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS)`.
+ * `expectedFile` — имя файла сторожа (identity: читается именно он); размер
+ * чтения сверяется с `fs.statSync`; скелет и тексты `it` проверяются теми же
+ * функциями и фикстурами, что в полном варианте блока. Каждый якорный `it`
+ * проверяет и вызывающий сторож, и собственный якорный блок помощника
+ * (`SELF_SOURCE_SKELETON_HASH`/`SELF_SOURCE_ANCHORS` в конце `guard-helpers.ts`),
+ * поэтому якорные `it` взаимны: снятие или правка одного красит другой, а
+ * собственный блок держит `guard-helpers.test.ts` обоих пакетов. Файл без
+ * верхнеуровневых `it(...)` (например, только `test(...)`) имеет законно
+ * пустую линию якорей — его тела `test(...)` держит скелет.
+ */
+export function selfSourceAnchorSuite(
+  selfUrl: string,
+  expectedFile: string,
+  skeleton: string,
+  anchors: readonly SelfSourceAnchor[],
+): void {
+  const selfFile = fileURLToPath(selfUrl);
+  const helpersFile = fileURLToPath(import.meta.url);
+  const readSelf = (): string => fs.readFileSync(selfFile, 'utf8');
+  const readHelpers = (): string => fs.readFileSync(helpersFile, 'utf8');
+  const checkTarget = (): void => {
+    const source = readSelf();
+    const found = selfSourceAnchorSuiteViolations({
+      source,
+      filePath: selfFile,
+      fileSize: fs.statSync(selfFile).size,
+      expectedFile,
+      skeleton,
+      anchors,
+    });
+    assert.deepEqual(found, [], found.join('\n'));
+  };
+  const checkHelpers = (): void => {
+    const source = readHelpers();
+    const found = selfSourceAnchorSuiteViolations({
+      source,
+      filePath: helpersFile,
+      fileSize: fs.statSync(helpersFile).size,
+      expectedFile: path.basename(helpersFile),
+      skeleton: SELF_SOURCE_SKELETON_HASH,
+      anchors: SELF_SOURCE_ANCHORS,
+    });
+    assert.deepEqual(found, [], found.join('\n'));
+  };
+  describe('якорь самопроверки: тексты it не сокращены', () => {
+    it('якорь самопроверки: тексты it не сокращены (прямой)', () => {
+      checkTarget();
+      checkHelpers();
+      assert.equal(
+        selfSourceSkeletonViolations('const x = 1;', 'broken').length,
+        1,
+        'фикстура скелета: несовпавший якорь — красный',
+      );
+      assert.equal(
+        selfSourceSkeletonViolations('const x = 1;', selfSourceSkeletonHash('const x = 1;')).length,
+        0,
+        'фикстура скелета: совпавший якорь — чисто',
+      );
+      const probe = 'it("x", () => { assert.ok(true); })';
+      assert.equal(
+        selfSourceAnchorsViolations(probe, [{ name: 'x', hash: selfSourceAnchorHash(probe) }])
+          .length,
+        0,
+        'фикстура якоря: совпадающий текст — чисто',
+      );
+      assert.equal(
+        selfSourceAnchorsViolations(probe, [{ name: 'x', hash: 'broken' }]).length,
+        1,
+        'фикстура якоря: изменённый текст — красный',
+      );
+    });
+
+    it('якорь самопроверки: тексты it не сокращены (взаимный)', () => {
+      checkTarget();
+      checkHelpers();
+    });
+  });
+}
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки помощника: полный текст двух якорных `it` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код помощника — хешем скелета
+ * `SELF_SOURCE_SKELETON_HASH`; свежий собственный блок проверяет каждый
+ * якорный `it` и `guard-helpers.test.ts` (пересчёт — `npm run guard:anchors --
+ * <путь к guard-helpers.ts>`, свежесть — `selfAnchorSuiteOwnViolations`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '69c5bdbd47fec950';
+
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: 'b4dd6976fb8d8142' },
+  { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: 'db3b59b6602d5eb7' },
+];
+/* self-source-anchors:end */

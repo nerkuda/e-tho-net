@@ -312,7 +312,7 @@ describe('нижняя зона карты при прогоне отбора (�
     viewRows = [];
     release();
     await settle();
-    assert.equal(empty.querySelector('.ui-state-loading'), null, 'загрузка снята');
+    assert.ok(empty.querySelector('.ui-state-loading') === null, 'загрузка снята');
     assert.equal(empty.textContent.trim(), 'Ничего не найдено', 'пустой результат объяснён');
     dispose();
   });
@@ -356,7 +356,7 @@ describe('нижняя зона карты при прогоне отбора (�
     );
     const empty = childrenEmpty(host);
     assert.ok(empty.classList.contains('hidden'), 'пустое состояние скрыто');
-    assert.equal(empty.querySelector('.ui-state-loading'), null, 'загрузки больше нет');
+    assert.ok(empty.querySelector('.ui-state-loading') === null, 'загрузки больше нет');
     dispose();
   });
 

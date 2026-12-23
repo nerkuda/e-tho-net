@@ -190,7 +190,7 @@ describe('lib/ui/popover: жизненный цикл панели', () => {
     assert.ok(head.classList.contains(p.POPOVER_HEAD_CLASS));
     assert.equal(head.textContent, 'Заголовок');
     assert.ok(bodyWrap.classList.contains(p.POPOVER_BODY_CLASS));
-    assert.equal(bodyWrap.children[0], body as unknown as ShimElement);
+    assert.ok(bodyWrap.children[0] === body as unknown as ShimElement);
     assert.equal(handle.element.dataset['arrow'], 'top', 'панель под якорем — хвостик сверху');
     assert.ok(handle.contains(body as unknown as Node), 'тело лежит внутри панели');
     handle.close();

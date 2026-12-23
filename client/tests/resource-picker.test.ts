@@ -141,8 +141,8 @@ describe('универсальный диалог выбора ресурса (d
       tabs: [stubTab('url', 'URL')],
     });
     assert.ok(tabBtn('URL') !== undefined, 'единственная вкладка URL есть');
-    assert.equal(tabBtn('Эмодзи'), undefined, 'без источника эмодзи вкладки нет');
-    assert.equal(tabBtn('Иконки мыслей'), undefined, 'без источника иконок вкладки нет');
+    assert.ok(tabBtn('Эмодзи') === undefined, 'без источника эмодзи вкладки нет');
+    assert.ok(tabBtn('Иконки мыслей') === undefined, 'без источника иконок вкладки нет');
     click(footerBtn('Отмена'));
   });
 

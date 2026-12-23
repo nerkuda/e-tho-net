@@ -231,7 +231,10 @@ describe('цель входа в панель редактора: ветви (т
     const f = await fixture();
     try {
       const { editorPanelEntryTarget } = await import('../src/renderer/editor/editor.js');
-      assert.equal(editorPanelEntryTarget(), f.title as unknown as HTMLElement, 'первый вход — в наименование');
+      assert.ok(
+        editorPanelEntryTarget() === f.title as unknown as HTMLElement,
+        'первый вход — в наименование',
+      );
     } finally {
       f.destroy();
     }
@@ -244,7 +247,10 @@ describe('цель входа в панель редактора: ветви (т
       const group = await groupWithButton('link.group');
       f.pane.append(group.root);
       const { editorPanelEntryTarget } = await import('../src/renderer/editor/editor.js');
-      assert.equal(editorPanelEntryTarget(), group.header as unknown as HTMLElement, 'заголовок первой группы');
+      assert.ok(
+        editorPanelEntryTarget() === group.header as unknown as HTMLElement,
+        'заголовок первой группы',
+      );
     } finally {
       f.destroy();
     }
@@ -268,9 +274,8 @@ describe('цель входа в панель редактора: ветви (т
       // Возврат: панель «Свойства» снова смонтирована, память вкладки жива.
       f.showTab('properties', properties);
       const { editorPanelEntryTarget } = await import('../src/renderer/editor/editor.js');
-      assert.equal(
-        editorPanelEntryTarget(),
-        group.header as unknown as HTMLElement,
+      assert.ok(
+        editorPanelEntryTarget() === group.header as unknown as HTMLElement,
         'вход вернулся на последний элемент вкладки «Свойства»',
       );
     } finally {
@@ -290,9 +295,8 @@ describe('цель входа в панель редактора: ветви (т
       f.focus(group.bodyButton);
       const { setGroupExpanded } = await import('../src/renderer/editor/group.js');
       assert.equal(setGroupExpanded(group.root as unknown as HTMLElement, false), true);
-      assert.equal(
-        group.root.querySelector(':scope > .group-body'),
-        null,
+      assert.ok(
+        group.root.querySelector(':scope > .group-body') === null,
         'тело свёрнутой группы снято',
       );
       // Шим не моделирует отключение узла при снятии с документа: помечаем
@@ -304,9 +308,8 @@ describe('цель входа в панель редактора: ветви (т
       f.showTab('properties', f.pane);
       const { editorPanelEntryTarget } = await import('../src/renderer/editor/editor.js');
       const target = editorPanelEntryTarget() as unknown as ShimElement | null;
-      assert.equal(
-        target,
-        group.header as unknown as HTMLElement,
+      assert.ok(
+        target === (group.header as unknown as ShimElement),
         `каретка входа — на заголовке свёрнутой группы (получено: ${target?.tagName}.${target?.className})`,
       );
     } finally {
@@ -325,14 +328,13 @@ describe('цель входа в панель редактора: ветви (т
 
       list.rebuild(['r1', 'r2', 'r3']);
       const newRow = list.rows.get('r2')!;
-      assert.notEqual(newRow, oldRow, 'строка перерисована (узел откреплён)');
+      assert.ok(newRow !== oldRow, 'строка перерисована (узел откреплён)');
 
       f.showTab('main', new ShimElement('div', 'tab-pane'));
       f.showTab('properties', f.pane);
       const { editorPanelEntryTarget } = await import('../src/renderer/editor/editor.js');
-      assert.equal(
-        editorPanelEntryTarget(),
-        newRow as unknown as HTMLElement,
+      assert.ok(
+        editorPanelEntryTarget() === newRow as unknown as HTMLElement,
         'вход восстановил ту же строку по ключу roving',
       );
     } finally {
@@ -351,9 +353,8 @@ describe('цель входа в панель редактора: ветви (т
       f.showTab('main', new ShimElement('div', 'tab-pane'));
       f.showTab('properties', f.pane);
       const { editorPanelEntryTarget } = await import('../src/renderer/editor/editor.js');
-      assert.equal(
-        editorPanelEntryTarget(),
-        f.title as unknown as HTMLElement,
+      assert.ok(
+        editorPanelEntryTarget() === f.title as unknown as HTMLElement,
         'отключённый заголовок пропущен, вход — в наименование',
       );
     } finally {

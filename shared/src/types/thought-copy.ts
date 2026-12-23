@@ -158,6 +158,59 @@ export interface ThoughtCopyInput {
 }
 
 /**
+ * Stable codes for {@link ThoughtCopyWarning}. New codes are additive.
+ */
+export type ThoughtCopyWarningCode =
+  | 'PROPERTY_NOT_COPIED'
+  | 'PERMANENT_COMMENT_NOT_COPIED'
+  | 'ATTACHMENT_NOT_COPIED'
+  | 'LINK_NOT_COPIED';
+
+/** Часть сущности, которая не перенесена при копировании. */
+export type ThoughtCopyWarningPart = 'property' | 'permanent_comment' | 'attachment' | 'link';
+
+/** Адрес связи в целевой сети: концы и тип (после резолва в сети-цели). */
+export interface ThoughtCopyLinkAddress {
+  source_id: string;
+  target_id: string;
+  type_id: string | null;
+}
+
+/**
+ * Нефатальное предупреждение результата копирования (ошибки 24d1293a,
+ * e1b5daa0): часть сущности не перенесена в целевую сеть. Копирование при этом
+ * продолжается — остальные мысли, связи, комментарии, вложения и свойства
+ * переносятся как прежде. Молчаливая потеря данных недопустима: каждый пропуск
+ * возвращается здесь машиночитаемо (код, адрес мысли/связи, часть); тексты для
+ * пользователя формирует клиент из словарей.
+ */
+export interface ThoughtCopyWarning {
+  code: ThoughtCopyWarningCode;
+  /** Часть сущности, которая не перенесена (новые коды задают всегда). */
+  part?: ThoughtCopyWarningPart;
+  /** Владелец не перенесённой части: мысль или связь. */
+  owner_type?: 'thought' | 'link';
+  /** Id созданной или переиспользованной мысли в целевой сети (для связи — её source-мысль). */
+  thought_id: string;
+  /** Исходный id мысли в сети-источнике (`null`, если клиент его не назвал). */
+  source_thought_id: string | null;
+  /** Названия (ключи) свойств, значения которых не перенесены (для остальных кодов — пусто). */
+  properties: string[];
+  /** Созданная связь в целевой сети (постоянный комментарий/вложение связи). */
+  link_id?: string | null;
+  /** Адрес связи в целевой сети (части связи и LINK_NOT_COPIED). */
+  link?: ThoughtCopyLinkAddress;
+  /** Порядковый номер вложения в снапшоте (0-based). */
+  attachment_index?: number;
+  /**
+   * Понятный пользователю текст: оставлен только у legacy `PROPERTY_NOT_COPIED`
+   * для обратной совместимости. Новые предупреждения текста не несут — его
+   * собирает клиент по `code`/`part` из своих словарей.
+   */
+  message?: string;
+}
+
+/**
  * What the server actually did. The id maps let the client remap local
  * references if it needs to (e.g. for `[[#<id>]]` rewriting inside the
  * same paste flow). The full entities are returned so the realtime
@@ -171,6 +224,14 @@ export interface ThoughtCopyResult {
   created_thoughts: Thought[];
   created_links: Link[];
   /** Attachments created on the destination — the client may want to
-   *  inventory them when reporting the result. */
+   *  inventory them when reporting the result. Контракт ответа сохраняет и
+   *  вложение, переиспользованное по хэшу (та же строка); для журнала и
+   *  событий используйте `created_attachment_ids`. */
   created_attachments: Attachment[];
+  /** id РЕАЛЬНО созданных вложений (`!reused`): хэш-reuse сюда не входит —
+   *  по этому списку публикуется `attachment.created` и пишется строка
+   *  журнала `attachment created` (ошибка 497b4bb0). */
+  created_attachment_ids: string[];
+  /** Нефатальные предупреждения (значения свойств, которые не перенеслись). */
+  warnings: ThoughtCopyWarning[];
 }

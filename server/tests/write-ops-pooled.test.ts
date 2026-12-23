@@ -27,8 +27,14 @@ import { randomUUID } from 'node:crypto';
 
 import DatabaseConstructor from 'better-sqlite3';
 
-import type { McpThoughtWriteParams, RealtimeEventMap, RealtimeEventType } from '@etn/shared';
-import { MCP_MAX_THOUGHTS_PER_WRITE } from '@etn/shared';
+import type {
+  McpThoughtWriteParams,
+  RealtimeEventMap,
+  RealtimeEventType,
+  ThoughtCopyInput,
+  ThoughtCopyItem,
+} from '@etn/shared';
+import { formatCrossNetworkAddress, MCP_MAX_THOUGHTS_PER_WRITE } from '@etn/shared';
 
 import {
   closeAll,
@@ -41,9 +47,13 @@ import {
   drainWritePool,
   getWritePool,
 } from '../src/db/write-pool.js';
-import { runThoughtsWrite, type ThoughtsWriteOptions } from '../src/domain/heavy-write.js';
+import { runThoughtsCopy, runThoughtsWrite, type ThoughtsWriteOptions } from '../src/domain/heavy-write.js';
+import { createNetworkProperty, getPropertyValues } from '../src/domain/property-service.js';
+import { createThought } from '../src/domain/thought-service.js';
 import { writeThoughts } from '../src/domain/thought-write-service.js';
+import { createLogger } from '../src/logger.js';
 import {
+  copyBatchNeedsMainThread,
   thoughtsBatchNeedsMainThread,
 } from '../src/domain/write-ops.js';
 import type { WriteEmit, WriteFx } from '../src/domain/write-wrapper.js';
@@ -264,6 +274,77 @@ describe(
       assert.equal(getWritePool(), null, 'пул закрыт');
     });
 
+    it('copy-batch с кросс-адресом остаётся в главном потоке, обычный уходит в пул', async () => {
+      const pool = configureWritePool({ size: 1, taskTimeoutMs: 60_000 });
+      assert.ok(pool !== null);
+      const foreignNetId = randomUUID();
+      const foreign = openNetworkDb(tmpDataDir, foreignNetId);
+      createNetworkProperty(ndb, { name: 'заметка', value_type: 'text' }, ACTOR);
+      createNetworkProperty(ndb, { name: 'xref', value_type: 'cross_network_ref' }, ACTOR);
+      const foreignThought = createThought(foreign, { title: 'Цель в чужой сети' }, ACTOR);
+      const parent = createThought(ndb, { title: 'Приёмник' }, ACTOR);
+      const address = formatCrossNetworkAddress(foreignNetId, foreignThought.id);
+      const ctx = {
+        dataDir: tmpDataDir,
+        userId: ACTOR,
+        clientId: '',
+        logger: createLogger('silent'),
+        accessibleNetworkIds: new Set([foreignNetId]),
+        currentNetworkId: ndb.networkId,
+      };
+      const copyInput = (properties: Record<string, string>): ThoughtCopyInput => ({
+        source_network_id: randomUUID(),
+        parent_thought_id: parent.id,
+        thoughts: [
+          {
+            source_id: randomUUID(),
+            thought: {
+              title: 'копия',
+              synonyms: [],
+              type: { id: null, name: null },
+              icon: null,
+              icon_kind: 'emoji',
+              active: true,
+              fg_color: null,
+              bg_color: null,
+              font_bold: null,
+              font_italic: null,
+              font_underline: null,
+              font_strike: null,
+            },
+            properties,
+          } as ThoughtCopyItem,
+        ],
+        links: [],
+      });
+      const fx = captureFx(ndb.networkId, ndb.layerId, []);
+
+      // 1. Живой cross-адрес: резолв открывает чужую сеть — воркеру это нельзя.
+      const crossResult = await runThoughtsCopy(
+        ndb,
+        fx,
+        copyInput({ заметка: 'текст', xref: address }),
+        { crossNetworkAccess: ctx },
+      );
+      assert.equal(pool.stats().completed, 0, 'copy-batch с cross-адресом не ушёл в пул');
+      assert.equal(pool.stats().spawns, 0, 'воркер под эту задачу не поднимался');
+      assert.deepEqual(crossResult.warnings, []);
+      const crossId = Object.values(crossResult.thought_id_map)[0]!;
+      const values = getPropertyValues(ndb, 'thought', crossId, new Set([foreignNetId]));
+      assert.equal(
+        values.find((v) => v.property_name === 'xref') !== undefined,
+        true,
+        'значение cross_network_ref перенесено',
+      );
+
+      // 2. Обычный copy-batch — исполнитель пул.
+      const plainResult = await runThoughtsCopy(ndb, fx, copyInput({ заметка: 'обычное' }), {
+        crossNetworkAccess: ctx,
+      });
+      assert.equal(pool.stats().completed, 1, 'обычный copy-batch исполнен пулом');
+      assert.deepEqual(plainResult.warnings, []);
+    });
+
     it('батч с кросс-сетевым адресом значения свойства не уходит в воркер', async () => {
       const pool = configureWritePool({ size: 1, taskTimeoutMs: 60_000 });
       assert.ok(pool !== null);
@@ -304,6 +385,108 @@ describe(
         fs.rmSync(syncDir, { recursive: true, force: true });
       }
     });
+  },
+);
+
+describe(
+  'copyBatchNeedsMainThread (ошибка 24d1293a)',
+  nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
+  () => {
+  let tmpDir: string;
+  let ndb: NetworkDb;
+
+  beforeEach(() => {
+    closeAll();
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-copy-pred-'));
+    ndb = openNetworkDb(tmpDir, randomUUID());
+  });
+
+  afterEach(() => {
+    closeAll();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const copyInput = (properties: Record<string, unknown>): ThoughtCopyInput =>
+    ({
+      source_network_id: randomUUID(),
+      parent_thought_id: randomUUID(),
+      thoughts: [
+        {
+          source_id: randomUUID(),
+          thought: { title: 'копия' },
+          properties,
+        } as unknown as ThoughtCopyItem,
+      ],
+      links: [],
+    }) as ThoughtCopyInput;
+
+  it('распознаёт адрес-строку, адрес в массиве, клиентскую DTO-форму и JSON-строку свойства cross_network_ref', () => {
+    createNetworkProperty(ndb, { name: 'кросс-ссылка', value_type: 'cross_network_ref' }, ACTOR);
+    createNetworkProperty(
+      ndb,
+      { name: 'кросс-ссылки', value_type: 'cross_network_ref', config: { multiple: true } },
+      ACTOR,
+    );
+    const netId = randomUUID();
+    const thoughtId = randomUUID();
+    const address = `n:${netId}#${thoughtId}`;
+    assert.equal(copyBatchNeedsMainThread(ndb, copyInput({ 'кросс-ссылка': address })), true);
+    assert.equal(
+      copyBatchNeedsMainThread(ndb, copyInput({ 'кросс-ссылки': ['x', address] })),
+      true,
+    );
+    assert.equal(
+      copyBatchNeedsMainThread(
+        ndb,
+        copyInput({
+          'кросс-ссылка': [
+            {
+              network_id: netId,
+              thought_id: thoughtId,
+              title_snapshot: 'Цель',
+              unresolved: false,
+              resolved_at: null,
+            },
+          ],
+        }),
+      ),
+      true,
+      'DTO-форма CrossNetworkRefValue[] сворачивается в адрес и уводит батч в главный поток',
+    );
+    assert.equal(
+      copyBatchNeedsMainThread(
+        ndb,
+        copyInput({
+          'кросс-ссылки': JSON.stringify([address, `n:${netId}#${randomUUID()}`]),
+        }),
+      ),
+      true,
+      'JSON-строка массива адресов (серверный снапшот) распознаётся и уводит батч в главный поток',
+    );
+  });
+
+  it('обычные значения и текст, похожий на JSON, остаются в пуле (то же правило вида)', () => {
+    createNetworkProperty(ndb, { name: 'обычное', value_type: 'text' }, ACTOR);
+    const address = `n:${randomUUID()}#${randomUUID()}`;
+    assert.equal(copyBatchNeedsMainThread(ndb, copyInput({ обычное: 'текст' })), false);
+    assert.equal(copyBatchNeedsMainThread(ndb, copyInput({ список: ['a', 'b'] })), false);
+    assert.equal(copyBatchNeedsMainThread(ndb, copyInput({ число: 5 })), false);
+    assert.equal(
+      copyBatchNeedsMainThread(ndb, copyInput({ обычное: JSON.stringify([address]) })),
+      false,
+      'текстовое свойство с JSON-массивом адресов не разворачивается и остаётся в пуле',
+    );
+    assert.equal(
+      copyBatchNeedsMainThread(ndb, copyInput({ неизвестное: JSON.stringify([address]) })),
+      false,
+      'свойства нет в реестре-получателе — JSON-строка не разворачивается',
+    );
+    assert.equal(
+      copyBatchNeedsMainThread(ndb, copyInput({ обычное: address })),
+      true,
+      'голый адрес-строка распознаётся широко по форме — безопасная сторона ошибки',
+    );
+  });
   },
 );
 

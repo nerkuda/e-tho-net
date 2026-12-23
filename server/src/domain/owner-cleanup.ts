@@ -49,7 +49,8 @@ import { type AttachmentKind } from '@etn/shared';
 import path from 'node:path';
 
 import type { NetworkDb } from '../db/network-db.js';
-import { materializeShadow, materializeTombstone } from '../db/layer-write.js';
+import { isBaseContext, materializeShadow, materializeTombstone } from '../db/layer-write.js';
+import { enforceLocks } from './lock-service.js';
 import { deleteTaskProjectionOfComments, queueTaskReparse } from './task-projection.js';
 import {
   hasLiveOwnershipAnywhere,
@@ -71,11 +72,163 @@ type OwnerType = 'thought' | 'link';
 export type AttachmentPurgeOwnerType = 'thought' | 'link' | 'publication';
 
 /**
+ * Снимок вложения, которое каскад скрыл в слое или физически удалил в основе.
+ * Возвращается вызывающему, чтобы фасад записал `attachment`/`deleted` в
+ * журнал активности (требование `b0c7a57c`) с описанием на момент операции.
+ */
+export interface DeletedAttachmentSnapshot {
+  id: string;
+  title: string | null;
+  url: string | null;
+  file_path: string | null;
+}
+
+/** Снимок видимого в текущем слое вложения — до надгробия его строки. */
+function readLayerAttachmentSnapshot(
+  ndb: NetworkDb,
+  attachmentId: string,
+): DeletedAttachmentSnapshot | null {
+  const row = ndb
+    .prepare('SELECT id, title, url, file_path FROM attachments_v WHERE id = ? LIMIT 1')
+    .get(attachmentId) as DeletedAttachmentSnapshot | undefined;
+  return row ?? null;
+}
+
+/**
  * SQLite's bind-parameter cap is far above this; chunking keeps the `IN (…)`
  * lists bounded regardless of how many owners (e.g. incident links of a hub
  * thought) are passed in.
  */
 const OWNER_CHUNK_SIZE = 500;
+
+/** Порция `IN (…)` при сборе id дочерних объектов для проверки захвата. */
+const LOCK_ID_CHUNK_SIZE = 400;
+
+/** Дочерние объекты владельцев, которые затронет каскад удаления. */
+interface CascadeLockTargets {
+  commentIds: Set<string>;
+  attachmentIds: Set<string>;
+}
+
+/**
+ * Собрать комментарии и вложения владельцев, которые изменит или удалит
+ * каскад: в основе — по физическим таблицам (физический каскад выметает
+ * строки всех слоёв), в рабочем слое — по `*_v` (надгробия ставятся лишь
+ * видимым в слое строкам). Комментарии-цели (`comment_targets`) включаются:
+ * отвязка от удаляемого владельца — тоже изменение комментария.
+ */
+function collectOwnerDependantsForLocks(
+  ndb: NetworkDb,
+  ownerType: OwnerType,
+  ownerIds: readonly string[],
+  targets: CascadeLockTargets,
+): void {
+  const base = isBaseContext(ndb);
+  for (let i = 0; i < ownerIds.length; i += LOCK_ID_CHUNK_SIZE) {
+    const chunk = ownerIds.slice(i, i + LOCK_ID_CHUNK_SIZE);
+    if (chunk.length === 0) continue;
+    const owners = chunk.map(() => '?').join(', ');
+    if (base) {
+      const comments = ndb
+        .prepare(
+          `SELECT id FROM comments WHERE owner_type = ? AND owner_id IN (${owners})`, // layers:physical-read — физический каскад удаляет строки всех слоёв
+        )
+        .all(ownerType, ...chunk) as { id: string }[];
+      for (const row of comments) targets.commentIds.add(row.id);
+      const commentTargets = ndb
+        .prepare(
+          `SELECT DISTINCT comment_id FROM comment_targets WHERE owner_type = ? AND owner_id IN (${owners})`, // layers:physical-read — физический каскад удаляет строки всех слоёв
+        )
+        .all(ownerType, ...chunk) as { comment_id: string }[];
+      for (const row of commentTargets) targets.commentIds.add(row.comment_id);
+      const attachments = ndb
+        .prepare(
+          `SELECT DISTINCT attachment_id FROM attachment_owners -- layers:physical-read
+            WHERE owner_type = ? AND owner_id IN (${owners})`,
+        )
+        .all(ownerType, ...chunk) as { attachment_id: string }[];
+      for (const row of attachments) targets.attachmentIds.add(row.attachment_id);
+    } else {
+      const comments = ndb
+        .prepare(`SELECT id FROM comments_v WHERE owner_type = ? AND owner_id IN (${owners})`)
+        .all(ownerType, ...chunk) as { id: string }[];
+      for (const row of comments) targets.commentIds.add(row.id);
+      const commentTargets = ndb
+        .prepare(
+          `SELECT DISTINCT comment_id FROM comment_targets_v WHERE owner_type = ? AND owner_id IN (${owners})`,
+        )
+        .all(ownerType, ...chunk) as { comment_id: string }[];
+      for (const row of commentTargets) targets.commentIds.add(row.comment_id);
+      const attachments = ndb
+        .prepare(
+          `SELECT DISTINCT attachment_id FROM attachment_owners_v WHERE owner_type = ? AND owner_id IN (${owners})`,
+        )
+        .all(ownerType, ...chunk) as { attachment_id: string }[];
+      for (const row of attachments) targets.attachmentIds.add(row.attachment_id);
+    }
+  }
+}
+
+/**
+ * Захват дочерних объектов каскада удаления владельцев (требование f8d55c19):
+ * комментариев и вложений, которые каскад изменит или удалит (остаток
+ * 4ba7e788, п.7 — F2). Собирает затрагиваемые строки до изменения и проверяет
+ * захват массово (`enforceLocks`, порциями); чужой захват — `LOCKED` с
+ * держателем до каскада. `actorUserId = null` пропускает проверку (системные
+ * операции).
+ */
+export function enforceOwnerDependantsLocks(
+  ndb: NetworkDb,
+  ownerType: OwnerType,
+  ownerIds: readonly string[],
+  actorUserId: string | null,
+): void {
+  if (actorUserId === null || ownerIds.length === 0) return;
+  const targets: CascadeLockTargets = { commentIds: new Set(), attachmentIds: new Set() };
+  collectOwnerDependantsForLocks(ndb, ownerType, ownerIds, targets);
+  enforceLocks(ndb, 'comment', [...targets.commentIds], actorUserId);
+  enforceLocks(ndb, 'attachment', [...targets.attachmentIds], actorUserId);
+}
+
+/**
+ * Захват дочерних объектов каскада удаления мысли (требование f8d55c19):
+ * инцидентные связи (F1), их концы и зависимые строки мысли и связей
+ * (комментарии, вложения). Вызывается до сверки версии и до каскада; чужой
+ * захват — `LOCKED` с держателем, ничего не изменено. В основе собирает
+ * физические строки всех слоёв, в рабочем слое — видимые (`links_v` и `*_v`).
+ */
+export function enforceThoughtDeletionCascadeLocks(
+  ndb: NetworkDb,
+  thoughtId: string,
+  actorUserId: string | null,
+): void {
+  if (actorUserId === null) return;
+  const links = (
+    isBaseContext(ndb)
+      ? ndb
+          .prepare(
+            'SELECT id, source_id, target_id FROM links WHERE source_id = ? OR target_id = ?', // layers:physical-read — физический каскад удаляет связи всех слоёв
+          )
+          .all(thoughtId, thoughtId)
+      : ndb
+          .prepare('SELECT id, source_id, target_id FROM links_v WHERE source_id = ? OR target_id = ?')
+          .all(thoughtId, thoughtId)
+  ) as { id: string; source_id: string; target_id: string }[];
+  const linkIds = links.map((row) => row.id);
+  // Удаляемые связи и их концы (связь с захваченной мыслью — f8d55c19).
+  enforceLocks(ndb, 'link', linkIds, actorUserId);
+  enforceLocks(
+    ndb,
+    'thought',
+    [thoughtId, ...links.flatMap((row) => [row.source_id, row.target_id])],
+    actorUserId,
+  );
+  // Зависимые строки мысли и её инцидентных связей.
+  enforceOwnerDependantsLocks(ndb, 'thought', [thoughtId], actorUserId);
+  if (linkIds.length > 0) {
+    enforceOwnerDependantsLocks(ndb, 'link', linkIds, actorUserId);
+  }
+}
 
 /**
  * Purge every polymorphic dependant of the given owners: comments primarily
@@ -88,10 +241,14 @@ export function purgeOwnerDependants(
   ndb: NetworkDb,
   ownerType: OwnerType,
   ownerIds: string[],
-): void {
+): DeletedAttachmentSnapshot[] {
+  const deletedAttachments: DeletedAttachmentSnapshot[] = [];
   for (let i = 0; i < ownerIds.length; i += OWNER_CHUNK_SIZE) {
-    purgeChunk(ndb, ownerType, ownerIds.slice(i, i + OWNER_CHUNK_SIZE));
+    deletedAttachments.push(
+      ...purgeChunk(ndb, ownerType, ownerIds.slice(i, i + OWNER_CHUNK_SIZE)),
+    );
   }
+  return deletedAttachments;
 }
 
 /**
@@ -102,15 +259,23 @@ export function purgeOwnerDependants(
  * per-user state pointing at it (views, focus preferences/order, pins, read
  * metrics).
  */
-export function purgeThoughtDeletionDependants(ndb: NetworkDb, thoughtId: string): void {
+export function purgeThoughtDeletionDependants(
+  ndb: NetworkDb,
+  thoughtId: string,
+): DeletedAttachmentSnapshot[] {
+  const deletedAttachments = new Map<string, DeletedAttachmentSnapshot>();
   // layers:physical-read — физический каскад удаляет строки ВО ВСЕХ слоях, поэтому и собирает инцидентные связи по физической таблице (13-layers.md §3.1.2).
   const linkIds = (
     ndb
       .prepare('SELECT id FROM links WHERE source_id = ? OR target_id = ?') // layers:physical-read
       .all(thoughtId, thoughtId) as { id: string }[]
   ).map((row) => row.id);
-  purgeOwnerDependants(ndb, 'link', linkIds);
-  purgeOwnerDependants(ndb, 'thought', [thoughtId]);
+  for (const snapshot of purgeOwnerDependants(ndb, 'link', linkIds)) {
+    deletedAttachments.set(snapshot.id, snapshot);
+  }
+  for (const snapshot of purgeOwnerDependants(ndb, 'thought', [thoughtId])) {
+    deletedAttachments.set(snapshot.id, snapshot);
+  }
 
   // Former FK cascades (docs/13-layers.md §3): `thoughts.id` is no longer a
   // unique parent key, so these tables have no SQL FK any more and the app
@@ -130,6 +295,7 @@ export function purgeThoughtDeletionDependants(ndb: NetworkDb, thoughtId: string
     .run(thoughtId, thoughtId);
   ndb.prepare('DELETE FROM user_pinned_thoughts WHERE thought_id = ?').run(thoughtId);
   ndb.prepare('DELETE FROM thought_read_metrics WHERE thought_id = ?').run(thoughtId);
+  return [...deletedAttachments.values()];
 }
 
 // ---------------------------------------------------------------------------
@@ -145,15 +311,27 @@ export function purgeThoughtDeletionDependants(ndb: NetworkDb, thoughtId: string
  * представления `*_v` (надгробие нужно ставить лишь строкам, которые слой
  * сейчас показывает).
  */
-export function tombstoneOwnerDependants(ndb: NetworkDb, ownerType: OwnerType, ownerIds: string[]): void {
+export function tombstoneOwnerDependants(
+  ndb: NetworkDb,
+  ownerType: OwnerType,
+  ownerIds: string[],
+): DeletedAttachmentSnapshot[] {
+  const hiddenAttachments: DeletedAttachmentSnapshot[] = [];
   for (let i = 0; i < ownerIds.length; i += OWNER_CHUNK_SIZE) {
-    tombstoneChunk(ndb, ownerType, ownerIds.slice(i, i + OWNER_CHUNK_SIZE));
+    hiddenAttachments.push(
+      ...tombstoneChunk(ndb, ownerType, ownerIds.slice(i, i + OWNER_CHUNK_SIZE)),
+    );
   }
+  return hiddenAttachments;
 }
 
 /** Single-chunk tombstone sweep; `ownerIds` must be non-empty and ≤ OWNER_CHUNK_SIZE. */
-function tombstoneChunk(ndb: NetworkDb, ownerType: OwnerType, ownerIds: string[]): void {
-  if (ownerIds.length === 0) return;
+function tombstoneChunk(
+  ndb: NetworkDb,
+  ownerType: OwnerType,
+  ownerIds: string[],
+): DeletedAttachmentSnapshot[] {
+  if (ownerIds.length === 0) return [];
   const owners = ownerIds.map(() => '?').join(', ');
 
   // Комментарии, где владелец — первичный: надгробие самому комментарию и
@@ -199,13 +377,18 @@ function tombstoneChunk(ndb: NetworkDb, ownerType: OwnerType, ownerIds: string[]
     materializeTombstone(ndb, 'attachment_owners', ownership.id);
     affectedAttachmentIds.add(ownership.attachment_id);
   }
+  const hiddenAttachments: DeletedAttachmentSnapshot[] = [];
   for (const attachmentId of affectedAttachmentIds) {
-    // Вложение теряет видимость в этом слое, когда в его цепочке не осталось ни
-    // одного живого владения (файл общий для всех слоёв — из слоя не трогается).
-    const stillVisible = ndb
-      .prepare('SELECT 1 FROM attachment_owners_v WHERE attachment_id = ? LIMIT 1')
-      .get(attachmentId);
-    if (stillVisible === undefined) materializeTombstone(ndb, 'attachments', attachmentId);
+    // Вложение теряет видимость в этом слое, лишь когда живых владений не
+    // осталось ни в одном рабочем слое (hasLiveOwnershipAnywhere, как в
+    // removeOwner): цепочная attachment_owners_v не видит владельца в
+    // сиблинг-слое и ошибочно скрывала живое вложение (ошибка 0eb0e466).
+    // Файл общий для всех слоёв — из слоя не трогается (§5.3).
+    if (!hasLiveOwnershipAnywhere(ndb, attachmentId)) {
+      const snapshot = readLayerAttachmentSnapshot(ndb, attachmentId);
+      if (snapshot !== null) hiddenAttachments.push(snapshot);
+      materializeTombstone(ndb, 'attachments', attachmentId);
+    }
   }
 
   // Значения свойств владельца (и его связей — вызывающий код передаёт их id
@@ -244,6 +427,63 @@ function tombstoneChunk(ndb: NetworkDb, ownerType: OwnerType, ownerIds: string[]
     ).map((r) => r.id);
     for (const viewId of customViewIds) materializeTombstone(ndb, 'thought_custom_views', viewId);
   }
+  return hiddenAttachments;
+}
+
+/**
+ * Собрать видимые в текущем слое зависимости владельца, которые перенесёт
+ * {@link repointOwnerDependantsInLayer}: комментарии (первичные `comments_v` +
+ * вторичные привязки `comment_targets_v`) и вложения (владения
+ * `attachment_owners_v` + legacy-зеркало `attachments_v`) — те же строки, что
+ * перенесут `repointOwnerCommentsInLayer` и `repointAttachmentOwnersInLayer`.
+ */
+function collectOwnerRepointLockIds(
+  ndb: NetworkDb,
+  ownerType: OwnerType,
+  ownerId: string,
+): { commentIds: string[]; attachmentIds: string[] } {
+  const comments = ndb
+    .prepare('SELECT id FROM comments_v WHERE owner_type = ? AND owner_id = ?')
+    .all(ownerType, ownerId) as { id: string }[];
+  const targets = ndb
+    .prepare('SELECT comment_id FROM comment_targets_v WHERE owner_type = ? AND owner_id = ?')
+    .all(ownerType, ownerId) as { comment_id: string }[];
+  const ownerships = ndb
+    .prepare(
+      'SELECT DISTINCT attachment_id FROM attachment_owners_v WHERE owner_type = ? AND owner_id = ?',
+    )
+    .all(ownerType, ownerId) as { attachment_id: string }[];
+  const mirrored = ndb
+    .prepare('SELECT id FROM attachments_v WHERE owner_type = ? AND owner_id = ?')
+    .all(ownerType, ownerId) as { id: string }[];
+  return {
+    commentIds: [
+      ...new Set([...comments.map((row) => row.id), ...targets.map((row) => row.comment_id)]),
+    ],
+    attachmentIds: [
+      ...new Set([...ownerships.map((row) => row.attachment_id), ...mirrored.map((row) => row.id)]),
+    ],
+  };
+}
+
+/**
+ * Захват переносимых зависимостей владельца (f8d55c19, остаток 4ba7e788,
+ * блокер Б): смена владельца комментария, его привязки или вложения — запись
+ * в объект, чужой захват любого из них — `LOCKED` с держателем. Вызывается
+ * вызывающим до первой записи — `updateLink` вызывает его до сверки версии и
+ * до `repointLinkInLayer` (порядок «захват → версия»). `actorUserId = null`
+ * пропускает проверку (системные операции).
+ */
+export function enforceOwnerRepointLocks(
+  ndb: NetworkDb,
+  ownerType: OwnerType,
+  ownerId: string,
+  actorUserId: string | null,
+): void {
+  if (actorUserId === null) return;
+  const { commentIds, attachmentIds } = collectOwnerRepointLockIds(ndb, ownerType, ownerId);
+  enforceLocks(ndb, 'comment', commentIds, actorUserId);
+  enforceLocks(ndb, 'attachment', attachmentIds, actorUserId);
 }
 
 /**
@@ -265,6 +505,18 @@ function tombstoneChunk(ndb: NetworkDb, ownerType: OwnerType, ownerIds: string[]
  * владелец ещё видим. Остаток после переноса надгробится вызывающим
  * ({@link tombstoneOwnerDependants}) — страховка от сирот, перенесённое он уже
  * не видит.
+ *
+ * Захват переносимых дочерних объектов (комментариев, их привязок и вложений)
+ * проверяет вызывающий до первой записи (`enforceOwnerRepointLocks`, f8d55c19,
+ * остаток 4ba7e788, блокер Б): `updateLink` вызывает его до сверки версии и до
+ * `repointLinkInLayer`. Функция сама захват не проверяет — как и каскадные
+ * помощники (`purge*`/`tombstone*`), она выполняет перенос по уже проверенному
+ * захвату. Собираются те же видимые строки, что перенесут
+ * `repointOwnerCommentsInLayer` (комментарии `comments_v` + их привязки
+ * `comment_targets_v`) и `repointAttachmentOwnersInLayer` (владения
+ * `attachment_owners_v` + legacy-зеркало `attachments_v`). Значения свойств
+ * (`property_values`) отдельного вида захвата не имеют — они часть
+ * владельца-связи, чей захват уже проверен `enforceLinkLock` в `updateLink`.
  */
 export function repointOwnerDependantsInLayer(
   ndb: NetworkDb,
@@ -301,7 +553,11 @@ export function repointOwnerDependantsInLayer(
  * Дети не удаляются — каскад бьёт по строкам связей, а не по дочерним мыслям:
  * ребёнок остаётся, но теряет эту связь.
  */
-export function tombstoneThoughtDeletionDependants(ndb: NetworkDb, thoughtId: string): void {
+export function tombstoneThoughtDeletionDependants(
+  ndb: NetworkDb,
+  thoughtId: string,
+): DeletedAttachmentSnapshot[] {
+  const hiddenAttachments = new Map<string, DeletedAttachmentSnapshot>();
   // Сначала зависимые строки инцидентных связей, затем сами связи, затем
   // зависимые строки самой мысли и она сама.
   const linkIds = (
@@ -309,15 +565,24 @@ export function tombstoneThoughtDeletionDependants(ndb: NetworkDb, thoughtId: st
       .prepare('SELECT id FROM links_v WHERE source_id = ? OR target_id = ?')
       .all(thoughtId, thoughtId) as { id: string }[]
   ).map((r) => r.id);
-  tombstoneOwnerDependants(ndb, 'link', linkIds);
+  for (const snapshot of tombstoneOwnerDependants(ndb, 'link', linkIds)) {
+    hiddenAttachments.set(snapshot.id, snapshot);
+  }
   for (const linkId of linkIds) materializeTombstone(ndb, 'links', linkId);
-  tombstoneOwnerDependants(ndb, 'thought', [thoughtId]);
+  for (const snapshot of tombstoneOwnerDependants(ndb, 'thought', [thoughtId])) {
+    hiddenAttachments.set(snapshot.id, snapshot);
+  }
   materializeTombstone(ndb, 'thoughts', thoughtId);
+  return [...hiddenAttachments.values()];
 }
 
 /** Single-chunk purge; `ownerIds` must be non-empty and ≤ OWNER_CHUNK_SIZE. */
-function purgeChunk(ndb: NetworkDb, ownerType: OwnerType, ownerIds: string[]): void {
-  if (ownerIds.length === 0) return;
+function purgeChunk(
+  ndb: NetworkDb,
+  ownerType: OwnerType,
+  ownerIds: string[],
+): DeletedAttachmentSnapshot[] {
+  if (ownerIds.length === 0) return [];
   const owners = ownerIds.map(() => '?').join(', ');
 
   // layers:physical-write — физический каскад-вычистка владельца во всех слоях
@@ -353,11 +618,12 @@ function purgeChunk(ndb: NetworkDb, ownerType: OwnerType, ownerIds: string[]): v
   // Вложения: снимаем только ВЛАДЕНИЯ владельца (строки `attachment_owners`);
   // вложение и файл уходят по исчезновению последнего живого владельца (ADR
   // 9f90b010). Чужие владения и их файлы не трогаются.
-  purgeOwnerAttachmentsChunk(ndb, ownerType, ownerIds);
+  const deletedAttachments = purgeOwnerAttachmentsChunk(ndb, ownerType, ownerIds);
 
   ndb
     .prepare(`DELETE FROM property_values WHERE owner_type = ? AND owner_id IN (${owners})`) // layers:physical-write — физический каскад-вычистка владельца во всех слоях
     .run(ownerType, ...ownerIds);
+  return deletedAttachments;
 }
 
 // ---------------------------------------------------------------------------
@@ -377,10 +643,14 @@ export function purgeOwnerAttachments(
   ndb: NetworkDb,
   ownerType: AttachmentPurgeOwnerType,
   ownerIds: string[],
-): void {
+): DeletedAttachmentSnapshot[] {
+  const deletedAttachments: DeletedAttachmentSnapshot[] = [];
   for (let i = 0; i < ownerIds.length; i += OWNER_CHUNK_SIZE) {
-    purgeOwnerAttachmentsChunk(ndb, ownerType, ownerIds.slice(i, i + OWNER_CHUNK_SIZE));
+    deletedAttachments.push(
+      ...purgeOwnerAttachmentsChunk(ndb, ownerType, ownerIds.slice(i, i + OWNER_CHUNK_SIZE)),
+    );
   }
+  return deletedAttachments;
 }
 
 /** Single-chunk ownership purge; `ownerIds` non-empty and ≤ OWNER_CHUNK_SIZE. */
@@ -388,8 +658,8 @@ function purgeOwnerAttachmentsChunk(
   ndb: NetworkDb,
   ownerType: AttachmentPurgeOwnerType,
   ownerIds: string[],
-): void {
-  if (ownerIds.length === 0) return;
+): DeletedAttachmentSnapshot[] {
+  if (ownerIds.length === 0) return [];
   const owners = ownerIds.map(() => '?').join(', ');
 
   // Вложения, которыми владел удаляемый объект, — по СЫРОЙ таблице, во ВСЕХ
@@ -408,28 +678,54 @@ function purgeOwnerAttachmentsChunk(
     .prepare(`DELETE FROM attachment_owners WHERE owner_type = ? AND owner_id IN (${owners})`) // layers:physical-write — физический каскад-вычистка владельца во всех слоях
     .run(ownerType, ...ownerIds);
 
-  if (attachmentIds.length === 0) return;
+  if (attachmentIds.length === 0) return [];
 
   // Вложение и файл уходят, только если не осталось ни одного живого владения
   // во всех рабочих слоях (служебные слои не считаются).
   const orphanIds = attachmentIds.filter((id) => !hasLiveOwnershipAnywhere(ndb, id));
-  if (orphanIds.length === 0) return;
-  removeOrphanAttachments(ndb, orphanIds);
+  if (orphanIds.length === 0) return [];
+  return removeOrphanAttachments(ndb, orphanIds);
 }
 
 /**
  * Физически удалить осиротевшие вложения (живых владений нет) вместе с их
  * серверными файлами и почистить висячие ссылки-иконки/обложки. Строки всех
- * слоёв: вложение — общий ресурс сети.
+ * слоёв: вложение — общий ресурс сети. Возвращает снимки удалённых строк
+ * (до удаления) для журнала активности.
  */
-function removeOrphanAttachments(ndb: NetworkDb, attachmentIds: string[]): void {
+function removeOrphanAttachments(
+  ndb: NetworkDb,
+  attachmentIds: string[],
+): DeletedAttachmentSnapshot[] {
   const ids = attachmentIds.map(() => '?').join(', ');
   const rows = ndb
     .prepare(
-      `SELECT DISTINCT id, kind, file_path FROM attachments -- layers:physical-read
+      `SELECT DISTINCT id, kind, file_path, title, url FROM attachments -- layers:physical-read
         WHERE id IN (${ids})`,
     )
-    .all(...attachmentIds) as { id: string; kind: AttachmentKind; file_path: string | null }[];
+    .all(...attachmentIds) as {
+      id: string;
+      kind: AttachmentKind;
+      file_path: string | null;
+      title: string | null;
+      url: string | null;
+    }[];
+  const rawSnapshots = new Map<string, DeletedAttachmentSnapshot>();
+  for (const row of rows) {
+    if (!rawSnapshots.has(row.id)) {
+      rawSnapshots.set(row.id, {
+        id: row.id,
+        title: row.title,
+        url: row.url,
+        file_path: row.file_path,
+      });
+    }
+  }
+  const deletedAttachments: DeletedAttachmentSnapshot[] = [];
+  for (const id of attachmentIds) {
+    const snapshot = readLayerAttachmentSnapshot(ndb, id) ?? rawSnapshots.get(id);
+    if (snapshot !== undefined) deletedAttachments.push(snapshot);
+  }
 
   // Строки владений, оставшиеся в служебных слоях, тоже убираем — иначе они
   // ссылались бы на удалённое вложение.
@@ -456,4 +752,5 @@ function removeOrphanAttachments(ndb: NetworkDb, attachmentIds: string[]): void 
     }
     removeStoredFile(ndb, row.kind, row.file_path);
   }
+  return deletedAttachments;
 }

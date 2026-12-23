@@ -31,7 +31,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean, listSourceFiles, type GuardRule } from './guard-helpers.js';
+import { assertGuardClean, listSourceFiles, type GuardRule, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -184,3 +184,20 @@ describe('guard: пользовательские токены lib/ui', () => {
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '48c2ce364fd0cb2c';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'группа --user-* объявлена и задокументирована в :root styles.css', hash: '7a849791027ce10f' },
+  { name: 'в CSS lib/ui шрифт берётся из --user-*, а не из литерала', hash: '06f06a37b4af9a78' },
+  { name: 'у каждого объявленного --user-* токена есть потребитель в CSS/TS', hash: 'b8e5fd66b51d8d5a' },
+  { name: 'сторож краснеет на токене без потребителя (мутация реального CSS)', hash: '368e29decf4ddacc' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-ui-user-tokens.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

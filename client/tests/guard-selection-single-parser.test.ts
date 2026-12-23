@@ -70,6 +70,7 @@ import {
   type GuardRule,
   type GuardScanOptions,
   type GuardViolation,
+  selfSourceAnchorSuite,
 } from './guard-helpers.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
@@ -637,3 +638,30 @@ describe('сторож: разрешение построчное, а не на 
   });
 });
 
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '3e882597aa641892';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'собственного сегментатора выделения нет в клиенте, сервере и shared', hash: '23cca0c2b062330f' },
+  { name: 'собственной модели единиц разбора нет вне @etn/markdown', hash: '5e0976ce448e7fcf' },
+  { name: 'нарезки выделения регулярным выражением вне @etn/markdown нет', hash: '20d3923402b63c92' },
+  { name: 'список режется на единицы с учётом вложенности', hash: '5b08ac892e42df54' },
+  { name: 'разделы по заголовкам становятся единицами с подчинением', hash: 'd6d611201323359d' },
+  { name: 'своя копия сегментатора в файле с ЛЮБЫМ импортом @etn/markdown краснеет', hash: 'a096afd980eb1fd4' },
+  { name: 'легитимный делегат (импорт + вызов parseSelectionUnits) зелёный', hash: '3ad6b31e98cbb095' },
+  { name: 'своя модель единиц краснеет, импорт типа и комментарий — нет', hash: '827408cfbf8c82be' },
+  { name: 'g/m-проход по маркерам блока краснеет, одиночная правка префикса — нет', hash: 'afa2ec2d3e8171dd' },
+  { name: 'маркерный регэксп в именованной константе, применённый в нарезке, краснеет (297b5477)', hash: '06decf94340f9d2a' },
+  { name: 'маркерный регэксп в константе, но не в нарезке, зелёный (297b5477)', hash: '78c046d7561b8384' },
+  { name: 'маркерный регэксп в константе с флагом g, применённый в .match/.replace, краснеет (292e438c)', hash: '3560bfdfecc946b2' },
+  { name: 'константа без флага g в .match/.replace и .test/.exec остаётся зелёной (292e438c)', hash: '22c10fc4f14d3045' },
+  { name: 'маркерный регэксп в константе с флагом g, применённый в .exec/.test/.search, краснеет (3c0ed3eb)', hash: 'c128273b5be8b0b8' },
+  { name: 'одиночный .exec/.test/.search по неглобальной константе остаётся зелёным (3c0ed3eb)', hash: '5ecc0d26923a9c33' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-selection-single-parser.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

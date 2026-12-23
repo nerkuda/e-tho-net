@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { REALTIME_EVENT_TYPES } from '@etn/shared';
 
 import { IGNORED_REALTIME_EVENT_TYPES, realtimeRoutes } from '../src/renderer/lib/live/index.js';
-import { assertGuardClean } from './guard-helpers.js';
+import { assertGuardClean, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -180,3 +180,21 @@ describe('guard: реактивный слой данных (269016e2, G1)', () 
     ]);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '11e135426643f552';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'таблица маршрутов полна: каждый тип либо в таблице, либо в ignore-списке', hash: '65db5fe3e38a8799' },
+  { name: 'прямых подписок onRealtimeEvent нет (G6: старый путь снесён)', hash: 'bd9aeb2a9f37af2b' },
+  { name: 'мигрированные модули G2/G3/G4 не подписываются на realtime напрямую', hash: 'd8c7d76849ab462b' },
+  { name: 'G5-мигрированные модули не подписываются на realtime напрямую', hash: '523236d60bbd74cc' },
+  { name: 'локальные каналы обновления не получают новых импортов', hash: '59ce4e48d5dd792b' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-reactive-layer.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

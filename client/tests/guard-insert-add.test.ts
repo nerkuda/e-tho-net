@@ -22,6 +22,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 
 import { ShimElement } from './dom-shim.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /** Минимальный DOM-шим: нужен импортам диспетчера, меню, поповера и фасадов. */
 function shimDom(): void {
@@ -306,3 +307,22 @@ describe('сторож: Insert — добавление мысли и элеме
     assert.deepEqual(tableCalls, ['table-add'], 'таблица исполняет хук добавления');
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'ccadb7e84c49915b';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'умолчания мысли: Insert вниз, Shift+Insert вверх; прежних форм и сиблинга нет', hash: '937e22558960f239' },
+  { name: 'механизм list.add: одна запись ui-list с Insert, без панелей и без редактора', hash: 'd30aa04a05b76790' },
+  { name: 'фасады списка/таблицы/дерева привязывают list.add и дают хук добавления', hash: 'ded3e823fc310764' },
+  { name: 'команды мысли молчат в поле ввода, при меню и поповере, но живут в палитре', hash: 'bac5db7ce228b78d' },
+  { name: 'список: Insert зовёт onAdd, без хука поглощается и не доходит до панели', hash: 'abd5618045a7db11' },
+  { name: 'дерево и таблица: Insert зовёт onAdd; без хука клавиша поглощается', hash: 'e5440719cf01452b' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-insert-add.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

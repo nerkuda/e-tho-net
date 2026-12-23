@@ -21,10 +21,17 @@ import { showDialog } from '../lib/dialog.js';
 import { checkboxRow } from '../lib/ui/choice-row.js';
 import { fieldInput, fieldRow } from '../lib/ui/field.js';
 
-interface DialogResult {
+/** Результат диалога срезов импорта: файл и опции или отмена. */
+export interface ImportDialogResult {
   /** `undefined` — the user cancelled. */
   filePath: string | undefined;
   options: ImportEtnxOptions | undefined;
+}
+
+/** Что показать в диалоге сверх файла и срезов. */
+export interface ImportDialogDisplay {
+  /** Адрес целевого слоя; не задан — «Основа». */
+  layerTitle?: string;
 }
 
 /** Default slice toggles for the import dialog. */
@@ -45,8 +52,9 @@ const DEFAULT_SLICES: Required<ImportEtnxOptions> = {
 export function showImportEtnxDialog(
   filePath: string,
   initial: Partial<ImportEtnxOptions> = {},
-): Promise<DialogResult> {
-  return new Promise<DialogResult>((resolve) => {
+  display: ImportDialogDisplay = {},
+): Promise<ImportDialogResult> {
+  return new Promise<ImportDialogResult>((resolve) => {
     /**
      * Единственная точка завершения промиса. Отмена — ЛЮБОЙ путь закрытия
      * каркаса (ошибка fd87099b): кнопки завершают его явно, а Esc и × —
@@ -54,12 +62,12 @@ export function showImportEtnxDialog(
      * `remove` переиграть уже принятое решение.
      */
     let settled = false;
-    const finish = (result: DialogResult): void => {
+    const finish = (result: ImportDialogResult): void => {
       if (settled) return;
       settled = true;
       resolve(result);
     };
-    const cancelled: DialogResult = { filePath: undefined, options: undefined };
+    const cancelled: ImportDialogResult = { filePath: undefined, options: undefined };
 
     const pathInput = fieldInput({
       id: 'etnx-import-filepath',
@@ -87,6 +95,13 @@ export function showImportEtnxDialog(
       id: 'etnx-import-filepath',
     });
 
+    const requestedLayer =
+      display.layerTitle !== undefined && display.layerTitle.trim() !== ''
+        ? display.layerTitle
+        : t('layers.menu.base');
+    const layerLine = el('p', 'dialog-text muted');
+    layerLine.textContent = t('import.targetLayer', requestedLayer);
+
     const optionsHead = el('h4', 'dialog-subhead');
     optionsHead.textContent = t('importExport.chtoImportirovat');
 
@@ -98,11 +113,10 @@ export function showImportEtnxDialog(
     );
 
     const hint = el('p', 'dialog-text');
-    hint.textContent =
-      t('importExport.thoughtSovpadayuschimIdWillObnovlenySovpadeniyu');
+    hint.textContent = t('importExport.hintMergePolicy');
 
     const body = div('form-stack');
-    body.append(pathField, optionsHead, optionsStack, hint);
+    body.append(pathField, layerLine, optionsHead, optionsStack, hint);
 
     showDialog({
       title: t('importExport.title.importEtnx'),

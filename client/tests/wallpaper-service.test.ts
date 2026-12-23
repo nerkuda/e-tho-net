@@ -360,7 +360,7 @@ describe('removeWallpaper: отказ от картинки', () => {
     rmSync(deps.userData, { recursive: true, force: true });
   });
 
-  it('офлайн: кэш чистится, сервер не тронут (ошибки нет)', async () => {
+  it('офлайн: ошибка сети, кэш и сервер не тронуты', async () => {
     const deps = setup(null);
     writeWallpaperCache(deps.cacheDir, {
       bytes: BYTES,
@@ -370,8 +370,19 @@ describe('removeWallpaper: отказ от картинки', () => {
       meta: { width: 1, height: 1, avg_luminance: 0 },
       updated_at: 1,
     });
-    await removeWallpaper(deps);
-    assert.equal(existsSync(deps.cacheDir), false);
+    await assert.rejects(
+      () => removeWallpaper(deps),
+      (err: unknown) => {
+        assert.ok(err instanceof EtnError, 'кодовая ошибка сети');
+        assert.equal(err.code, 'INTERNAL');
+        assert.deepEqual(err.details, { kind: 'connection-lost' });
+        return true;
+      },
+    );
+    assert.ok(
+      readWallpaperCache(deps.cacheDir) !== null,
+      'кэш не очищен: на сервере картинка осталась, локальное состояние ему соответствует',
+    );
     rmSync(deps.userData, { recursive: true, force: true });
   });
 

@@ -32,6 +32,7 @@ import type { FocusResponse, Thought } from '@etn/shared';
 
 import { store } from '../src/renderer/state.js';
 import { ShimElement } from './dom-shim.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 type CanvasModule = typeof import('../src/renderer/canvas/canvas.js');
 type StripModule = typeof import('../src/renderer/canvas/focus-filter-strip.js');
@@ -323,3 +324,18 @@ describe('guard: teardown холста (ошибка 37b713de)', () => {
     assert.equal(strip.debugModeListenerCount(), 0, 'teardown снимает слушателя режима');
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '0b8fe21214cadf7d';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'mountCanvas возвращает teardown, который снимает слушателя режима — без накопления', hash: '8b306a5818c08391' },
+  { name: 'после нескольких монтирований один клик по отбору = ровно один views/run', hash: 'b3fbd942193c122d' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-canvas-teardown.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

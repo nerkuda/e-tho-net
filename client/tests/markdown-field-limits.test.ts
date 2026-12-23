@@ -347,7 +347,7 @@ describe('markdown-field: предел длины значения и помет
 
   it('без lengthLimit счётчика и пометки нет', () => {
     const root = mountField('обычный текст');
-    assert.equal(hint(root), null, 'строки длины нет');
+    assert.ok(hint(root) === null, 'строки длины нет');
     const view = enterEdit(root);
     userChange(view, { from: 13, insert: 'x'.repeat(500), userEvent: 'input.paste' });
     assert.equal(view.state.doc.length, 513, 'поле без предела не ограничивает');

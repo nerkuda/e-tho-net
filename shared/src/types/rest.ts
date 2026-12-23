@@ -20,7 +20,8 @@ import type { DuplicateMatchKind, IconKind, PropertyValueType } from '../enums.j
 import type { CrossNetworkTruncationReason } from './search.js';
 
 import type { ActivityRow } from './activity.js';
-import type { AuditLogEntry } from './api.js';
+import type { AuditLogEntry, ImportSummary } from './api.js';
+import type { LayerEcho } from './layer.js';
 import type { ApiKeyWithSecret, User } from './user.js';
 import type {
   EffectiveThoughtCustomView,
@@ -511,4 +512,18 @@ export interface ActivityTruncateResult {
 /** `POST /locks/clear` — сколько блокировок снято. */
 export interface LocksClearResult {
   cleared: number;
+}
+
+/**
+ * `POST /networks/{nid}/import/commit` — итог импорта вместе с эхом слоя
+ * `meta.layer` (контракт D; задача 423a4288, Q17 техпроекта
+ * 6d4161de-1751-4a9a-992d-4042c55c07e1). Клиент собирает форму из `data`
+ * (`ImportSummary`) и `meta.layer` того же ответа: сервер отдаёт их раздельно
+ * (`sendSuccess` + onSend-хук `meta.layer`), единого серверного объекта с этим
+ * именем нет — форма в `CLIENT_COMPOSED_RESULTS` сторожа
+ * `guard-rest-response-contracts`. `layer: null` — сервер эхо не прислал.
+ */
+export interface ImportCommitResult {
+  summary: ImportSummary;
+  layer: LayerEcho | null;
 }

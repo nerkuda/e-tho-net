@@ -1,0 +1,201 @@
+{
+  "name": "e0c0ef0c-update-page-zh",
+  "description": "GUI-гейт ошибки e0c0ef0c (zh): баннер рекомендованной версии клиента и открытие страницы релиза. Режим стенда объявлен в stand: serverEnv задаёт серверу ETN_RECOMMENDED_CLIENT_VERSION=0.17.4 и ETN_CLIENT_DOWNLOAD_URL=https://github.com/nerkuda/e-tho-net/releases/tag/v0.17.4; stubMain подменяет shell.openExternal, stand.shellQueue — [отказ ОС, успех], serverLanguage zh. Шаг fileLog сверяет журнал {{shellLog}} ПО ПОРЯДКУ — два вызова openExternal на страницу релиза (отказ, успех). Проверяются локализованные заголовок/подзаголовок/кнопки баннера, вердикт getCompatibility, локализованная строка ошибки при отказе ОС, её исчезновение после успешного повтора и код invalid_url границы openClientUpdatePage. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-update-page-zh.scenario.json (режим стенда объявлен в stand сценария).",
+  "stand": {
+    "stubMain": true,
+    "serverLanguage": "zh",
+    "serverEnv": {
+      "ETN_RECOMMENDED_CLIENT_VERSION": "0.17.4",
+      "ETN_CLIENT_DOWNLOAD_URL": "https://github.com/nerkuda/e-tho-net/releases/tag/v0.17.4"
+    },
+    "shellQueue": [
+      {
+        "ok": false,
+        "message": "stub: no handler"
+      },
+      {
+        "ok": true
+      }
+    ]
+  },
+  "timeout": 240000,
+  "texts": {
+    "bannerTitle": {
+      "ru": "Доступна версия 0.17.4",
+      "en": "Version 0.17.4 is available",
+      "zh": "有可用版本 0.17.4"
+    },
+    "bannerSubtitle": {
+      "ru": "Сейчас работает клиент 0.17.3",
+      "en": "Client 0.17.3 is currently running",
+      "zh": "当前客户端版本为 0.17.3"
+    },
+    "dismiss": {
+      "ru": "Позже",
+      "en": "Later",
+      "zh": "稍后"
+    },
+    "updateClient": {
+      "ru": "Обновить клиент",
+      "en": "Update client",
+      "zh": "更新客户端"
+    },
+    "openFailed": {
+      "ru": "Не удалось открыть страницу релиза: система не смогла открыть объект",
+      "en": "Failed to open the release page: the system could not open the item",
+      "zh": "无法打开发布页面：系统无法打开该项目"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas-focus-row .focus-cloud') !== null"
+    },
+    {
+      "name": "workspace-lang",
+      "timeout": 20000,
+      "waitFor": "document.documentElement.lang === 'zh'"
+    },
+    {
+      "name": "banner-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.update-banner .update-banner-title')?.textContent?.trim() === '{{text:bannerTitle}}'"
+    },
+    {
+      "name": "banner-content",
+      "probe": "(() => ({\n  title: document.querySelector('.update-banner .update-banner-title')?.textContent?.trim() ?? null,\n  subtitle: document.querySelector('.update-banner .update-banner-subtitle')?.textContent?.trim() ?? null,\n  buttons: [...document.querySelectorAll('.update-banner-actions button')].map((b) => (b.textContent || '').trim()),\n  error: document.querySelector('.update-banner .error-text')?.textContent?.trim() ?? null\n}))()",
+      "expect": {
+        "title": "{{text:bannerTitle}}",
+        "subtitle": "{{text:bannerSubtitle}}",
+        "buttons": [
+          "{{text:dismiss}}",
+          "{{text:updateClient}}"
+        ],
+        "error": null
+      }
+    },
+    {
+      "name": "compat-verdict",
+      "probe": "(async () => { const r = await window.etn.server.getCompatibility(); if (!r) return null; return { status: r.status, banner: r.banner, blocking: r.blocking, reason: r.reason, clientVersion: r.clientVersion, serverVersion: r.serverVersion, recommendedClientVersion: r.recommendedClientVersion, downloadUrl: r.downloadUrl }; })()",
+      "expect": {
+        "status": "recommended-update",
+        "banner": "recommended-update",
+        "blocking": false,
+        "reason": null,
+        "clientVersion": "0.17.3",
+        "serverVersion": "0.17.3",
+        "recommendedClientVersion": "0.17.4",
+        "downloadUrl": "https://github.com/nerkuda/e-tho-net/releases/tag/v0.17.4"
+      }
+    },
+    {
+      "name": "click-update-first",
+      "probe": "(() => { const b = document.querySelector('.update-banner-actions .ui-btn--primary'); if (!b) return 'no-button'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "open-failed-line",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.update-banner .error-text')?.textContent?.trim() === '{{text:openFailed}}'"
+    },
+    {
+      "name": "open-failed-clean",
+      "probe": "(() => { const b = document.querySelector('.update-banner'); const joined = b ? (b.innerText || '') : ''; return { cyrillic: /[А-Яа-яЁё]/.test(joined), text: document.querySelector('.update-banner .error-text')?.textContent?.trim() ?? null }; })()",
+      "expect": {
+        "cyrillic": false,
+        "text": "{{text:openFailed}}"
+      }
+    },
+    {
+      "name": "click-update-second",
+      "probe": "(() => { const b = document.querySelector('.update-banner-actions .ui-btn--primary'); if (!b) return 'no-button'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "open-failed-cleared",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.update-banner .error-text') === null && document.querySelector('.update-banner .update-banner-title') !== null"
+    },
+    {
+      "name": "banner-model-after",
+      "probe": "(() => ({\n  title: document.querySelector('.update-banner .update-banner-title')?.textContent?.trim() ?? null,\n  subtitle: document.querySelector('.update-banner .update-banner-subtitle')?.textContent?.trim() ?? null,\n  buttons: [...document.querySelectorAll('.update-banner-actions button')].map((b) => (b.textContent || '').trim()),\n  error: document.querySelector('.update-banner .error-text')?.textContent?.trim() ?? null\n}))()",
+      "expect": {
+        "title": "{{text:bannerTitle}}",
+        "subtitle": "{{text:bannerSubtitle}}",
+        "buttons": [
+          "{{text:dismiss}}",
+          "{{text:updateClient}}"
+        ],
+        "error": null
+      }
+    },
+    {
+      "name": "boundary-invalid-url",
+      "probe": "(async () => { const r = await window.etn.system.openClientUpdatePage('javascript:alert(1)'); return { status: r?.status ?? null, code: r?.code ?? null }; })()",
+      "expect": {
+        "status": "error",
+        "code": "invalid_url"
+      }
+    },
+    {
+      "name": "shell-log",
+      "fileLog": {
+        "file": "{{shellLog}}",
+        "expect": [
+          {
+            "kind": "openExternal",
+            "target": "https://github.com/nerkuda/e-tho-net/releases/tag/v0.17.4",
+            "result": "stub: no handler"
+          },
+          {
+            "kind": "openExternal",
+            "target": "https://github.com/nerkuda/e-tho-net/releases/tag/v0.17.4",
+            "result": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "name": "final-surfaces-clean",
+      "probe": "(() => { const nodes = [...document.querySelectorAll('.notice, .dialog-backdrop, .settings-footer, .update-banner')]; const joined = nodes.map((e) => e.innerText || '').join(' '); return { cyrillic: /[А-Яа-яЁё]/.test(joined), notices: document.querySelectorAll('.notice').length }; })()",
+      "expect": {
+        "cyrillic": false,
+        "notices": 0
+      }
+    }
+  ]
+}

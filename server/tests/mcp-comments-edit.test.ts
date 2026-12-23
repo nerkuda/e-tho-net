@@ -2744,4 +2744,33 @@ describe('etn.comments.edit — нормализации каноническо�
       'X\n\n## A\nt',
     );
   });
+
+  it('виртуальная секция: заголовки, пришедшие в text, печатаются канонически (822d2864)', async () => {
+    // replace_section по виртуальной секции заменяет весь текст значением
+    // `text`, но нормализации «Побайтового равенства» применяются к телу
+    // целиком: заголовки верхнего уровня в `text` печатаются той же
+    // канонической формой, что и у обычной секции (ATX без закрывающих
+    // решёток; однострочный setext → ATX). Заголовок самой виртуальной
+    // секции по-прежнему только адресация — `#` к нему не добавляется.
+    assert.equal(
+      await editDoc('norm-virtual-atx', 'intro\nline\n', [
+        { op: 'replace_section', section: 'intro', text: '## New ##\nx\n' },
+      ]),
+      '## New\nx\n',
+    );
+    assert.equal(
+      await editDoc('norm-virtual-setext', 'intro\nline\n', [
+        { op: 'replace_section', section: 'intro', text: 'Title\n---\nx\n' },
+      ]),
+      '## Title\nx\n',
+    );
+    // Вводный абзац перед реальной секцией: заголовки из `text` становятся
+    // реальными секциями в канонической форме, соседняя секция уцелевает.
+    assert.equal(
+      await editDoc('norm-preamble-heading', 'Вводный.\n\n## A\nbody', [
+        { op: 'replace_section', section: 'Вводный.', text: '## New ##\nx\n' },
+      ]),
+      '## New\nx\n\n## A\nbody',
+    );
+  });
 });

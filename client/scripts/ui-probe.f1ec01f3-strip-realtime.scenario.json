@@ -1,0 +1,229 @@
+{
+  "name": "f1ec01f3-strip-realtime",
+  "description": "GUI-сценарий ошибки f1ec01f3: полоса отборов под фокусом после realtime-изменения свойств мыслей отбора сворачивается в меню «⋯». Фикстура `ui-probe.f1ec01f3-strip-realtime-seed.mjs` даёт фокусу тип с девятью длинными типовыми отборами (первый — по умолчанию, по свойству работы) и работу-ребёнка со свойством StatusF1ec01f3=v1. Сценарий фокусирует мысль, ждёт полосу из девяти кнопок (часть помещается, часть — в «⋯») и запоминает видимые id. Затем перемонтаж workspace через пикер сети (новая сеть B и возврат на вкладку стенда: полоса создаётся заново — ResizeObserver должен перепривязаться), переход на вкладку вида «Структуры» (холст скрыт, ширина полосы 0), внешний PUT свойства работы на v2 (событие property-value.set перестраивает полосу без смены фокуса; шаг `strip-rebuilt-while-hidden` ждёт появления новой кнопки полосы) и гейт `strip-while-hidden-keeps-buttons`: при нулевой ширине все 9 view-кнопок не `.hidden` (гард нулевой ширины). После возврата на карту гейт `strip-after-map-restored` ждёт, что видимые кнопки отборов те же, что до события (помещавшиеся не уехали в «⋯»). 47 шагов; красная фаза на дофиксовой сборке — 37/38 ok (FAIL `strip-while-hidden-keeps-buttons`, таймаут 15 с, `strip-while-hidden.visibleViews = 0`), мутация «снят только гард `available <= 0`» — тот же FAIL на шаге 38 (`visibleViews = 0`), зелёная — 47/47 ok (~1.7 с; `strip-while-hidden.visibleViews = 9`). Фиксированные паузы убраны: ожидания по условию (`strip-rebuilt-while-hidden`, `strip-after-map-restored`), кадры только после скрытия холста (`canvas-hidden-settled`).",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "install-error-collectors",
+      "eval": "(() => { window.__errs = []; window.addEventListener('error', (e) => { window.__errs.push('error: ' + (e.message || (e.error && e.error.message) || 'unknown')); }); window.addEventListener('unhandledrejection', (e) => { const r = e.reason; window.__errs.push('rejection: ' + ((r && r.message) || String(r))); }); return true; })()"
+    },
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.canvas') !== null && document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "seeded-cloud-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "focus-seeded-thought",
+      "eval": "(() => { const cloud = document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]'); if (cloud === null) return 'no-cloud'; cloud.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, button: 0, clickCount: 2 })); return 'ok'; })()"
+    },
+    {
+      "name": "focus-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.focus-cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "strip-ready",
+      "timeout": 60000,
+      "waitFor": "(() => { const s = document.querySelector('.canvas-filter-strip'); if (s === null || s.classList.contains('hidden')) return false; return s.querySelectorAll('.canvas-filter-strip-btn[data-view-id]').length === 9; })()"
+    },
+    {
+      "name": "default-view-row-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.zone-children .cloud[data-id=\"{{workId}}\"]') !== null"
+    },
+    {
+      "name": "strip-before",
+      "probe": "(() => { const s = document.querySelector('.canvas-filter-strip'); const btns = [...s.querySelectorAll('.canvas-filter-strip-btn[data-view-id]')]; const visible = btns.filter((b) => !b.classList.contains('hidden')); const overflow = s.querySelector('.canvas-filter-strip-overflow'); return { stripWidth: s.clientWidth, totalViews: btns.length, visibleViews: visible.length, visibleIds: visible.map((b) => b.dataset.viewId), overflowVisible: overflow !== null && !overflow.classList.contains('hidden'), focusId: document.querySelector('.focus-cloud')?.dataset.id ?? null }; })()"
+    },
+    {
+      "name": "remember-strip-before",
+      "eval": "(() => { window.__stripBeforeIds = [...document.querySelectorAll('.canvas-filter-strip-btn[data-view-id]')].filter((b) => !b.classList.contains('hidden')).map((b) => b.dataset.viewId); return window.__stripBeforeIds.length; })()"
+    },
+    {
+      "name": "create-net-b",
+      "probe": "(async () => { await window.etn.networks.create('Сеть B f1ec01f3'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "open-picker",
+      "eval": "(() => { const b = document.querySelector('.tab.tab-plus'); if (b === null) return 'no-plus'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "picker-visible",
+      "timeout": 15000,
+      "waitFor": "(() => { const p = document.querySelector('.workspace-picker'); return p !== null && !p.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "picker-net-b-present",
+      "timeout": 15000,
+      "waitFor": "[...document.querySelectorAll('.workspace-picker .network-item')].some((e) => (e.textContent || '').includes('Сеть B f1ec01f3'))"
+    },
+    {
+      "name": "pick-net-b",
+      "eval": "(() => { const item = [...document.querySelectorAll('.workspace-picker .network-item')].find((e) => (e.textContent || '').includes('Сеть B f1ec01f3')); if (item === undefined) return 'no-item'; item.click(); return 'ok'; })()"
+    },
+    {
+      "name": "tab-b-active",
+      "timeout": 30000,
+      "waitFor": "[...document.querySelectorAll('.tab.tab-active')].some((e) => (e.textContent || '').includes('Сеть B f1ec01f3'))"
+    },
+    {
+      "name": "click-tab-a",
+      "eval": "(() => { const tab = [...document.querySelectorAll('.tab')].find((e) => !e.classList.contains('tab-plus') && (e.textContent || '').includes('{{networkName}}')); if (tab === undefined) return 'no-tab'; tab.click(); return 'ok'; })()"
+    },
+    {
+      "name": "tab-a-active",
+      "timeout": 30000,
+      "waitFor": "[...document.querySelectorAll('.tab.tab-active')].some((e) => (e.textContent || '').includes('{{networkName}}'))"
+    },
+    {
+      "name": "focus-visible-again",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.focus-cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "strip-ready-again",
+      "timeout": 30000,
+      "waitFor": "(() => { const s = document.querySelector('.canvas-filter-strip'); if (s === null || s.classList.contains('hidden')) return false; return s.querySelectorAll('.canvas-filter-strip-btn[data-view-id]').length === 9; })()"
+    },
+    {
+      "name": "strip-after-remount",
+      "probe": "(() => { const s = document.querySelector('.canvas-filter-strip'); const btns = [...s.querySelectorAll('.canvas-filter-strip-btn[data-view-id]')]; return { stripWidth: s.clientWidth, totalViews: btns.length, visibleViews: btns.filter((b) => !b.classList.contains('hidden')).length }; })()"
+    },
+    {
+      "name": "go-structures",
+      "eval": "(() => { const b = [...document.querySelectorAll('button.view-tab')][1]; if (b === undefined) return 'no-tab'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "canvas-hidden",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.canvas').classList.contains('hidden')"
+    },
+    {
+      "name": "canvas-hidden-settled",
+      "timeout": 5000,
+      "waitFor": {
+        "frames": 2
+      }
+    },
+    {
+      "name": "remember-strip-button",
+      "eval": "(() => { window.__stripButtonBeforeEvent = document.querySelector('.canvas-filter-strip-btn[data-view-id]'); return window.__stripButtonBeforeEvent !== null; })()"
+    },
+    {
+      "name": "install-realtime-listener",
+      "eval": "(() => { window.__rt = []; window.etn.realtime.onEvent((e) => { if (e && e.type) window.__rt.push(e.type); }); return true; })()"
+    },
+    {
+      "name": "external-property-set",
+      "api": {
+        "name": "externalPropertySet",
+        "method": "PUT",
+        "path": "/networks/{{networkId}}/thoughts/{{workId}}/properties/{{propertyName}}",
+        "body": {
+          "value": "{{valueDone}}"
+        },
+        "expression": "data.value"
+      },
+      "expect": "{{valueDone}}"
+    },
+    {
+      "name": "realtime-property-value-set",
+      "timeout": 20000,
+      "waitFor": "window.__rt.includes('property-value.set')"
+    },
+    {
+      "name": "strip-rebuilt-while-hidden",
+      "timeout": 15000,
+      "waitFor": "window.__rt.includes('property-value.set') && window.__stripButtonBeforeEvent !== undefined && window.__stripButtonBeforeEvent !== document.querySelector('.canvas-filter-strip-btn[data-view-id]')"
+    },
+    {
+      "name": "strip-while-hidden",
+      "probe": "(() => { const s = document.querySelector('.canvas-filter-strip'); const btns = [...s.querySelectorAll('.canvas-filter-strip-btn[data-view-id]')]; return { stripWidth: s.clientWidth, totalViews: btns.length, visibleViews: btns.filter((b) => !b.classList.contains('hidden')).length }; })()"
+    },
+    {
+      "name": "strip-while-hidden-keeps-buttons",
+      "timeout": 15000,
+      "waitFor": "(() => { const s = document.querySelector('.canvas-filter-strip'); if (s === null) return false; const btns = [...s.querySelectorAll('.canvas-filter-strip-btn[data-view-id]')]; return btns.length === 9 && btns.every((b) => !b.classList.contains('hidden')); })()"
+    },
+    {
+      "name": "go-map",
+      "eval": "(() => { const b = [...document.querySelectorAll('button.view-tab')][0]; if (b === undefined) return 'no-tab'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "canvas-visible",
+      "timeout": 15000,
+      "waitFor": "!document.querySelector('.canvas').classList.contains('hidden')"
+    },
+    {
+      "name": "strip-after-map-restored",
+      "timeout": 15000,
+      "waitFor": "(() => { const s = document.querySelector('.canvas-filter-strip'); if (s === null) return false; const ids = [...s.querySelectorAll('.canvas-filter-strip-btn[data-view-id]')].filter((b) => !b.classList.contains('hidden')).map((b) => b.dataset.viewId); return Array.isArray(window.__stripBeforeIds) && ids.length === window.__stripBeforeIds.length && ids.every((id, i) => id === window.__stripBeforeIds[i]); })()"
+    },
+    {
+      "name": "strip-after",
+      "probe": "(() => { const s = document.querySelector('.canvas-filter-strip'); const btns = [...s.querySelectorAll('.canvas-filter-strip-btn[data-view-id]')]; const visible = btns.filter((b) => !b.classList.contains('hidden')); const overflow = s.querySelector('.canvas-filter-strip-overflow'); return { stripWidth: s.clientWidth, totalViews: btns.length, visibleViews: visible.length, visibleIds: visible.map((b) => b.dataset.viewId), overflowVisible: overflow !== null && !overflow.classList.contains('hidden'), focusId: document.querySelector('.focus-cloud')?.dataset.id ?? null, workInView: document.querySelector('.zone-children .cloud[data-id=\"{{workId}}\"]') !== null }; })()"
+    },
+    {
+      "name": "reopen-focus-returns-strip",
+      "eval": "(() => { const cloud = document.querySelector('.canvas .cloud[data-id=\"{{homeId}}\"]'); if (cloud === null) return 'no-home-cloud'; cloud.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, button: 0, clickCount: 2 })); return 'ok'; })()"
+    },
+    {
+      "name": "home-focus-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.focus-cloud[data-id=\"{{homeId}}\"]') !== null"
+    },
+    {
+      "name": "reopen-seeded-focus",
+      "eval": "(() => { const cloud = document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]'); if (cloud === null) return 'no-cloud'; cloud.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, button: 0, clickCount: 2 })); return 'ok'; })()"
+    },
+    {
+      "name": "reopened-strip-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.focus-cloud[data-id=\"{{thoughtId}}\"]') !== null && document.querySelectorAll('.canvas-filter-strip-btn[data-view-id]').length === 9"
+    },
+    {
+      "name": "strip-reopened",
+      "probe": "(() => { const s = document.querySelector('.canvas-filter-strip'); const btns = [...s.querySelectorAll('.canvas-filter-strip-btn[data-view-id]')]; const visible = btns.filter((b) => !b.classList.contains('hidden')); return { stripWidth: s.clientWidth, totalViews: btns.length, visibleViews: visible.length }; })()"
+    }
+  ]
+}

@@ -1,0 +1,113 @@
+{
+  "name": "046cd76a-metadata-realtime-author",
+  "description": "GUI-проба ошибки 046cd76a: внешнее изменение открытой сущности обновляет время и автора изменения на вкладке «Метаданные» без переоткрытия, НА МЕСТЕ (корень вкладки, блок, строки, шапка и поле заголовка — те же узлы). Мысль-цель открывается кликом по облачку (снимок editorTarget.thought); до внешнего PATCH её последний редактор — второй пользователь («Other Author 046cd76a»), внешний PATCH из сценария выполняется пользователем стенда («stand»), поэтому меняются и время, и автор. Доказательства — пробы узлов/значений, подписка window.etn.realtime.onEvent (поля updated_at/updated_at_ms/updated_by в событии) и сверка с DTO window.etn.thoughts.get; без скриншотов. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.046cd76a-metadata-realtime-author.scenario.json --scenario-seed client/scripts/ui-probe.046cd76a-seed.mjs --stub-main --client-out <своя сборка> --out .tmp/046cd76a/gui-out/out.",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "target-cloud-visible",
+      "timeout": 30000,
+      "waitFor": "(() => { const el=document.querySelector('[data-id=\"{{targetId}}\"].cloud'); return el !== null && el.getBoundingClientRect().width > 0; })()"
+    },
+    { "name": "open-target", "click": "[data-id=\"{{targetId}}\"].cloud" },
+    {
+      "name": "editor-title-loaded",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input')?.value === 'Metadata realtime 046cd76a'"
+    },
+    { "name": "focus-editor-title", "click": "[data-panel-id=\"workspace.editor\"] .editor-title-input" },
+    { "name": "open-metadata-tab", "key": "7", "modifiers": ["alt"] },
+    {
+      "name": "metadata-block-visible",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); if(!p) return false; const tabs=[...p.querySelectorAll('.editor-tab')]; return tabs.findIndex((tab)=>tab.classList.contains('active'))===6 && p.querySelector('.metadata-tab .metadata-block') !== null && p.querySelectorAll('.metadata-tab .metadata-field-value').length===4; })()"
+    },
+    {
+      "name": "install-event-capture",
+      "probe": "(() => { window.__rt046=[]; window.__unsub046 = window.etn.realtime.onEvent((e)=>{ if(!e || !e.type) return; window.__rt046.push({ type:e.type, id:e.data?.id, version:e.data?.version, changes:e.data?.changes, updated_at:e.data?.updated_at, updated_at_ms:e.data?.updated_at_ms, updated_by:e.data?.updated_by }); }); return typeof window.__unsub046 === 'function' ? 'ok' : 'no-subscription'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "metadata-author-before-wait",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const v=p?.querySelectorAll('.metadata-tab .metadata-field-value'); return v !== undefined && v.length===4 && v[2].textContent === 'Other Author 046cd76a'; })()"
+    },
+    {
+      "name": "capture-before",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const tab=p.querySelector('.metadata-tab'); const block=p.querySelector('.metadata-tab .metadata-block'); if(!tab||!block) return 'missing-block'; const values=[...block.querySelectorAll('.metadata-field-value')]; const labels=[...block.querySelectorAll('.metadata-field-label')]; if(values.length!==4||labels.length!==4) return 'bad-rows'; window.__m046={ tab, block, values, labels, header:p.querySelector('.editor-fields'), title:p.querySelector('.editor-title-input'), updatedText:values[3].textContent, authorText:values[2].textContent }; return { updatedText: window.__m046.updatedText, authorText: window.__m046.authorText }; })()"
+    },
+    {
+      "name": "before-shape",
+      "probe": "(() => { const m=window.__m046; const shape=/^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$/; return { updatedPresent: shape.test(m.updatedText ?? ''), authorBefore: m.authorText ?? null, titleValue: m.title?.value ?? null }; })()",
+      "expect": {
+        "updatedPresent": true,
+        "authorBefore": "Other Author 046cd76a",
+        "titleValue": "Metadata realtime 046cd76a"
+      }
+    },
+    {
+      "name": "external-thought-title",
+      "api": {
+        "name": "externalThoughtTitle",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{targetId}}",
+        "body": { "title": "External 046cd76a" },
+        "expression": "data.title"
+      },
+      "expect": "External 046cd76a"
+    },
+    {
+      "name": "rt-thought-updated-with-authorship",
+      "timeout": 15000,
+      "waitFor": "window.__rt046.some((e)=>e.type==='thought.updated' && e.id==='{{targetId}}' && e.changes && e.changes.title==='External 046cd76a' && typeof e.updated_at==='string' && typeof e.updated_at_ms==='number' && typeof e.updated_by==='string')"
+    },
+    {
+      "name": "event-payload",
+      "probe": "(() => { const e=window.__rt046.find((x)=>x.type==='thought.updated' && x.id==='{{targetId}}' && x.changes && x.changes.title==='External 046cd76a'); return { updated_at: e?.updated_at ?? null, updated_at_ms: e?.updated_at_ms ?? null, updated_by: e?.updated_by ?? null }; })()"
+    },
+    {
+      "name": "metadata-updated-wait",
+      "timeout": 15000,
+      "waitFor": "(async () => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const v=p?.querySelectorAll('.metadata-tab .metadata-field-value'); if(!v || v.length!==4) return false; const t=await window.etn.thoughts.get('{{networkId}}','{{targetId}}'); const d=new Date(t.updated_at_ms ?? Date.parse(t.updated_at)); const pad=(n)=>n<10?'0'+n:String(n); const want=`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; return v[3].textContent === want && v[3].textContent !== window.__m046.updatedText && v[2].textContent === 'stand' && v[2].textContent !== window.__m046.authorText && p.querySelector('.metadata-block') === window.__m046.block; })()"
+    },
+    {
+      "name": "metadata-values-after",
+      "probe": "(() => { const v=document.querySelectorAll('[data-panel-id=\"workspace.editor\"] .metadata-tab .metadata-field-value'); return { updatedText: v[3]?.textContent ?? null, authorText: v[2]?.textContent ?? null }; })()"
+    },
+    {
+      "name": "metadata-after",
+      "probe": "(async () => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const tab=p.querySelector('.metadata-tab'); const block=p.querySelector('.metadata-tab .metadata-block'); const values=[...(block?.querySelectorAll('.metadata-field-value') ?? [])]; const labels=[...(block?.querySelectorAll('.metadata-field-label') ?? [])]; const t=await window.etn.thoughts.get('{{networkId}}','{{targetId}}'); const d=new Date(t.updated_at_ms ?? Date.parse(t.updated_at)); const pad=(n)=>n<10?'0'+n:String(n); const want=`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; const m=window.__m046; const title=p.querySelector('.editor-title-input'); return { updatedFresh: (values[3]?.textContent ?? null) === want, updatedChanged: (values[3]?.textContent ?? null) !== m.updatedText, authorFresh: (values[2]?.textContent ?? null) === 'stand', authorChanged: (values[2]?.textContent ?? null) !== m.authorText, tabSame: tab === m.tab, blockSame: block === m.block, valuesSame: values.length===4 && values.every((v,i)=>v===m.values[i]), labelsSame: labels.length===4 && labels.every((v,i)=>v===m.labels[i]), headerSame: p.querySelector('.editor-fields') === m.header, titleSame: title === m.title, titleValue: title?.value ?? null }; })()",
+      "expect": {
+        "updatedFresh": true,
+        "updatedChanged": true,
+        "authorFresh": true,
+        "authorChanged": true,
+        "tabSame": true,
+        "blockSame": true,
+        "valuesSame": true,
+        "labelsSame": true,
+        "headerSame": true,
+        "titleSame": true,
+        "titleValue": "External 046cd76a"
+      }
+    }
+  ]
+}

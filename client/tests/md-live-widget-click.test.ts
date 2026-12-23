@@ -176,7 +176,7 @@ describe('легаси-виджет wiki-ссылки: клик уходит в 
 
     assert.equal(handled, true, 'клик перехвачен развилкой');
     assert.equal(calls.length, 1, 'обработчик развилки вызван ровно раз');
-    assert.equal(calls[0]!.widget, widget, 'обработчик получил виджет (цель известна)');
+    assert.ok(calls[0]!.widget === widget, 'обработчик получил виджет (цель известна)');
     assert.equal(view.events.length, 0, 'исходник не раскрывается — выделение не диспатчится');
     assert.equal(event.defaultPrevented, true, 'событие погашено');
   });

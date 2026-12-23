@@ -91,6 +91,24 @@ export class RealtimeState {
 }
 
 /**
+ * Поля авторства из события обновления сущности (ошибка 046cd76a): сервер
+ * 0.17.3+ кладёт `updated_at`/`updated_at_ms`/`updated_by` в `data` рядом с
+ * `changes`. Только присутствующие ключи — событие старого сервера без полей
+ * сохраняет прежние значения кэша.
+ */
+function updatedAuthorshipOf(data: {
+  updated_at?: string;
+  updated_at_ms?: number;
+  updated_by?: string;
+}): Partial<Pick<Thought, 'updated_at' | 'updated_at_ms' | 'updated_by'>> {
+  const extra: Partial<Pick<Thought, 'updated_at' | 'updated_at_ms' | 'updated_by'>> = {};
+  if (data.updated_at !== undefined) extra.updated_at = data.updated_at;
+  if (data.updated_at_ms !== undefined) extra.updated_at_ms = data.updated_at_ms;
+  if (data.updated_by !== undefined) extra.updated_by = data.updated_by;
+  return extra;
+}
+
+/**
  * Apply a single realtime event to {@link RealtimeState}, invoking hooks for
  * side effects. Returns what happened so the caller can decide on forwarding.
  */
@@ -117,7 +135,12 @@ export function applyRealtimeEvent(
         return { applied: false, effect: 'none' }; // stale delivery
       }
       if (current) {
-        state.setThought({ ...current, ...event.data.changes, version: event.data.version });
+        state.setThought({
+          ...current,
+          ...event.data.changes,
+          ...updatedAuthorshipOf(event.data),
+          version: event.data.version,
+        });
       }
       return { applied: true, effect: 'none' };
     }
@@ -135,7 +158,12 @@ export function applyRealtimeEvent(
     case 'link.updated': {
       const current = state.getLink(event.data.id);
       if (current) {
-        state.setLink({ ...current, ...event.data.changes, version: event.data.version });
+        state.setLink({
+          ...current,
+          ...event.data.changes,
+          ...updatedAuthorshipOf(event.data),
+          version: event.data.version,
+        });
       }
       return { applied: true, effect: 'none' };
     }

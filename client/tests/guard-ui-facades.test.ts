@@ -27,7 +27,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean, collectViolations } from './guard-helpers.js';
+import { assertGuardClean, collectViolations, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -269,3 +269,26 @@ function findStaleBarrelImports(uiDir: string): string[] {
   }
   return [...stale].sort();
 }
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '95f044c31098b016';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'вендорский пакет импортируется только внутри lib/ui', hash: 'a25328fda4ba98c3' },
+  { name: 'голые вендорские элементы (wa-*, vaadin-*) не создаются вне lib/ui', hash: '2a0641b1f7ac10fe' },
+  { name: 'каждый модуль lib/ui реэкспортирован через lib/ui/index.ts', hash: '5fa777f3ddaf17b1' },
+  { name: 'правило barrel-дисциплины краснеет на умышленном нарушении', hash: 'c9d18fa9bdc13572' },
+  { name: 'правило «вендор только в lib/ui» краснеет на умышленном нарушении', hash: '3f9b37bb47c558b2' },
+  { name: 'правило «диалог только через lib/dialog» краснеет на умышленном нарушении', hash: '34e6290ceb3994b7' },
+  { name: 'каркас диалога объявляется только в lib/dialog.ts', hash: '8b9742b4ffffce5f' },
+  { name: 'каждый CSS-модуль lib/ui подключён (нет осиротевших стилей)', hash: '2a5c5697e978a24b' },
+  { name: 'реэкспорты index.ts не ссылаются на несуществующие модули', hash: '51c6ea2b97bad8c1' },
+  { name: 'правила подключения CSS и реэкспорта краснеют на умышленном нарушении', hash: 'ce7943e531304205' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-ui-facades.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

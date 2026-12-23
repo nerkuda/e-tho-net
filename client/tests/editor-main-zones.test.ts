@@ -343,7 +343,7 @@ describe('вкладка «Основное»: две зоны и сплитте
       );
 
       assert.equal(h.splitter.hidden, true, 'при свёрнутой зоне сплиттера нет');
-      assert.equal(bodyOf(h.groups[0]!), null, 'тело свёрнутой зоны снято');
+      assert.ok(bodyOf(h.groups[0]!) === null, 'тело свёрнутой зоны снято');
       assert.equal(
         h.groups[0]!.style.flexGrow,
         '',
@@ -476,7 +476,7 @@ describe('вкладка «Основное»: две зоны и сплитте
     const h = await setup([taskRow()], { collapsedGroups: { permanent: true } });
     try {
       assert.equal(h.splitter.hidden, true, 'одна из зон свёрнута уже на сборке');
-      assert.equal(bodyOf(h.groups[0]!), null, 'свёрнутая зона без тела');
+      assert.ok(bodyOf(h.groups[0]!) === null, 'свёрнутая зона без тела');
       assert.ok(bodyOf(h.groups[1]!) !== null, 'вторая зона раскрыта и занимает вкладку');
     } finally {
       h.destroy();
@@ -513,22 +513,21 @@ describe('вкладка «Основное»: две зоны и сплитте
       } as any);
       await h.settle();
 
-      assert.equal(
-        (h.host.children[1] as unknown as ShimElement).querySelector('.main-tab'),
-        h.main,
+      assert.ok(
+        (h.host.children[1] as unknown as ShimElement).querySelector('.main-tab') === h.main,
         'раскладка зон — тот же узел: вкладка не пересобрана',
       );
       const groups = (h.main.children as unknown as ShimElement[]).filter((node) =>
         node.classList.contains('group'),
       );
-      assert.equal(groups[0], h.groups[0], 'зона «Комментарий» — тот же узел');
-      assert.equal(groups[1], h.groups[1], 'зона «Задачи» — тот же узел');
+      assert.ok(groups[0] === h.groups[0], 'зона «Комментарий» — тот же узел');
+      assert.ok(groups[1] === h.groups[1], 'зона «Задачи» — тот же узел');
       const splitter = (h.main.children as unknown as ShimElement[]).find((node) =>
         node.classList.contains('row-splitter'),
       );
-      assert.equal(splitter, h.splitter, 'сплиттер — тот же узел');
-      assert.equal(bodyOf(groups[0]!), commentBody, 'тело комментария — тот же контейнер');
-      assert.equal(bodyOf(groups[1]!), tasksBody, 'тело задач — тот же контейнер');
+      assert.ok(splitter === h.splitter, 'сплиттер — тот же узел');
+      assert.ok(bodyOf(groups[0]!) === commentBody, 'тело комментария — тот же контейнер');
+      assert.ok(bodyOf(groups[1]!) === tasksBody, 'тело задач — тот же контейнер');
       assert.equal(
         bodyOf(groups[0]!)!.style.height,
         '280px',
@@ -568,7 +567,7 @@ describe('вкладка «Основное»: две зоны и сплитте
         true,
         'свёрнутость пережила смену мысли',
       );
-      assert.equal(bodyOf(h.groups[1]!), null, 'свёрнутая зона без тела');
+      assert.ok(bodyOf(h.groups[1]!) === null, 'свёрнутая зона без тела');
       assert.equal(h.splitter.hidden, true, 'сплиттер остаётся недоступным');
     } finally {
       h.destroy();

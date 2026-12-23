@@ -33,7 +33,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { stripSourceComments } from './guard-helpers.js';
+import { stripSourceComments, selfSourceAnchorSuite } from './guard-helpers.js';
 import { RENDERER_ROOT } from './renderer-css.js';
 
 /** Одно правило CSS: последний составной селектор решает, к кому применяется `display`. */
@@ -266,3 +266,19 @@ describe('guard: скрытие атрибутом hidden не перебива�
     }
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'dc26f418605e0989';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'у каждого скрываемого через hidden элемента класс с display имеет [hidden]-контракт', hash: '3036b529b3154b53' },
+  { name: 'сторож разбирает реальные места рендерера (не вакуумный)', hash: 'e6d612518f733c49' },
+  { name: 'нарушение краснеет, контракт [hidden] и тег button[hidden] снимают его', hash: '7e4ca6160b9a7153' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-hidden-attribute.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

@@ -191,7 +191,7 @@ async function installEtn(source: DefinitionsSource): Promise<void> {
     },
     propertyRegistry: { list: async () => [] },
     thoughts: { resolve: async () => [], findDuplicates: async () => [] },
-    system: { openExternal: async () => '' },
+    system: { openExternal: async () => ({ status: 'ok' }) },
   };
   const { store } = await import('../src/renderer/state.js');
   store.update({ networkId: 'n1', rtStatusByNetwork: { n1: 'connecting' } } as any);
@@ -257,9 +257,8 @@ describe('панель «Свойства»: отказ чтения опред�
       ['срочно'],
       'при отказе определений строки/значения потеряны или заменены технической строкой',
     );
-    assert.equal(
-      typedTbody(box)?.children[0],
-      renderedRow,
+    assert.ok(
+      typedTbody(box)?.children[0] === renderedRow,
       'строка пересобрана вместо сохранения прежнего снимка',
     );
     assert.equal(

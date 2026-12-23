@@ -81,6 +81,7 @@ import { MENU_SEPARATOR, menuAction, menuSubmenu, type MenuItem } from '../menu.
 import { notice } from '../notice.js';
 import { isNotFoundError } from '../pure.js';
 import { openReminderEditor } from '../reminder-editor.js';
+import { onTaskOwnWrite } from '../task-own-write.js';
 import { createPublicationCloud } from './publication-cloud.js';
 import {
   createThoughtCloud,
@@ -265,6 +266,21 @@ export interface TaskListOptions {
    * (`current-element.ts`). Токен — `kind:key`.
    */
   onCurrentRowChange?(token: string | null): void;
+  /**
+   * Счётчики панели для встроенной шапки (headless, группа `main.tasks`
+   * редактора мысли): `text` — подпись бейджа (счётчики или явная подпись
+   * ошибки загрузки), `error` — сырой текст ошибки загрузки (`null` — нет).
+   * См. {@link TaskPanelOptions.onCounters}.
+   */
+  onCounters?: (text: string, error: string | null) => void;
+  /**
+   * Стартовая загрузка настроек и панели при монтировании (по умолчанию
+   * `true`). `false` — экран монтируется заранее, скрытым (рабочее
+   * пространство поднимает все виды сразу, ошибка 5616a8d9): первая загрузка
+   * уходит по `refresh()` входа в вид, иначе скрытая панель грузится зря и
+   * затем перечитывается на входе вторым комплектом запросов.
+   */
+  autoLoad?: boolean;
 }
 
 /** Публичный дескриптор панели. */
@@ -361,6 +377,34 @@ function emptyState(): TaskListState {
 }
 
 /**
+ * Снять из набора эхо-токены ревизий не выше завершённой для `commentId`: эхо
+ * этих версий уже не придёт (сервер публикует его до ответа), а токен меньшей
+ * версии серии нахлёста иначе оставался бы в `echoedOwnVersions` навсегда
+ * (замечание проверки `2faeff9d`).
+ */
+export function forgetEchoedOwnVersions(
+  echoed: Set<string>,
+  commentId: string,
+  version: number,
+): void {
+  const prefix = `${commentId}:`;
+  for (const token of [...echoed]) {
+    if (!token.startsWith(prefix)) continue;
+    const echoedVersion = Number(token.slice(prefix.length));
+    if (Number.isFinite(echoedVersion) && echoedVersion <= version) echoed.delete(token);
+  }
+}
+
+/**
+ * Test-only доступ к наборам токенов смонтированной панели: регресс-проверка
+ * вызова `forgetEchoedOwnVersions` в end-обработчике (ошибка 2faeff9d).
+ */
+export const __testing = {
+  echoedOwnVersions: new WeakMap<TaskListHandle, Set<string>>(),
+  ownOpTokens: new WeakMap<TaskListHandle, Set<string>>(),
+};
+
+/**
  * Смонтировать единую панель списка задач. Компонента ведёт загрузку, операции,
  * устаревание, realtime и кэш субъектов; экран задаёт только источник, вид и
  * переходы.
@@ -375,6 +419,8 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
   let disposed = false;
   let loading = false;
   let loadError: string | null = null;
+  /** Первая загрузка завершилась (успех или ошибка) — до неё счётчики не публикуются. */
+  let hasLoaded = false;
   let state = emptyState();
   let showDone = false;
   let collapsed: Record<string, boolean> = {};
@@ -401,6 +447,8 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
   const pendingOwnWrites = new Set<string>();
   /** Ревизии, пришедшие эхом раньше ответа: их токен уже не нужен. */
   const echoedOwnVersions = new Set<string>();
+  /** Строки комментария до внешней своей записи (меню date-чипа). */
+  const ownWriteBefore = new Map<string, TaskDTO[]>();
   let remindersChanged = false;
   /** В сети изменилась запись/напоминание — «Обновить» светится. */
   let foreignChange = false;
@@ -503,6 +551,7 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
       // Облачка строк выключает зона «Задачи» редактора мысли (пункт 1).
       rowSubjectClouds: view.rowSubjectClouds !== false,
       onCurrentRowChange: options.onCurrentRowChange,
+      ...(options.onCounters !== undefined ? { onCounters: options.onCounters } : {}),
     },
   );
 
@@ -653,6 +702,7 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
     } finally {
       if (!disposed && seq === loadSeq) {
         loading = false;
+        hasLoaded = true;
         renderView();
         // Открытый список «Ещё связанные мысли» — статичный снимок облачков:
         // после перечитывания перерисовываем его пункты из свежего кэша
@@ -1092,6 +1142,7 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
       reminderSections: sections,
       loading,
       error: loadError,
+      hasLoaded,
     };
     panel.render(snapshot);
     actions.onViewState?.({
@@ -2156,15 +2207,18 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
   }
 
   /**
-   * Релевантность `comment.updated` строкам задач (0.16.1, пачка 3, пункт 5):
-   * строки живут в `body_md` источника, поэтому событие с непустым `changes`
-   * без `body_md` (title, targets, период комментария) панель не трогает.
-   * Пустой/отсутствующий `changes` — неизвестно, считаем релевантным.
+   * Релевантность `comment.updated` строкам задач (0.16.1, пачка 3, пункт 5;
+   * 0.17.3, ошибка b51c23db): строки живут в `body_md` источника, а смена
+   * привязок (`changes.targets`) меняет владельца строки в DTO — адрес
+   * «Открыть источник», видимость и состояние субъекта. Поэтому релевантны
+   * `body_md` и `targets`; событие с непустым `changes` без них (заголовок,
+   * период записи) панель не трогает. Пустой/отсутствующий `changes` —
+   * неизвестно, считаем релевантным.
    */
   function taskChangesRelevant(changes: unknown): boolean {
     if (changes === null || typeof changes !== 'object') return true;
     const keys = Object.keys(changes as Record<string, unknown>);
-    return keys.length === 0 || keys.includes('body_md');
+    return keys.length === 0 || keys.includes('body_md') || keys.includes('targets');
   }
 
   /**
@@ -2361,14 +2415,78 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
     }
   });
 
+  /**
+   * Своя запись строки задачи вне компоненты (контекстное меню date-чипа в
+   * строке панели, ошибка 2faeff9d): до ответа — признак «запись в полёте»
+   * (эхо `comment.updated` считается своим), после ответа — токен ревизии,
+   * точечное перечитывание записи и маркер «Обновить» при смене структуры.
+   * Чип в ленте/просмотре этим каналом не ходит: там правка записи внешняя
+   * для панели (серая строка до «Обновить», правило 0e85b66e).
+   */
+  const stopTaskOwnWrite = onTaskOwnWrite((event) => {
+    if (disposed) return;
+    if (event.phase === 'begin') {
+      pendingOwnWrites.add(event.commentId);
+      ownWriteBefore.set(event.commentId, rowsOfComment(event.commentId));
+      return;
+    }
+    pendingOwnWrites.delete(event.commentId);
+    const beforeRows = ownWriteBefore.get(event.commentId) ?? [];
+    ownWriteBefore.delete(event.commentId);
+    if (!event.ok) return;
+    if (event.version !== null) {
+      rememberVersion(event.commentId, event.version);
+      rememberOwnOp(event.commentId, event.version);
+      forgetEchoedOwnVersions(echoedOwnVersions, event.commentId, event.version);
+    }
+    void finishExternalOwnWrite(event.commentId, event.version ?? undefined, beforeRows);
+  });
+
+  /** Перечитать запись после внешней своей записи — зеркало команды строки. */
+  async function finishExternalOwnWrite(
+    commentId: string,
+    version: number | undefined,
+    beforeRows: readonly TaskDTO[],
+  ): Promise<void> {
+    const fresh = await refreshAfterOwnOp(commentId, version);
+    if (disposed) return;
+    if (fresh === null || ownEditStructureChanged(beforeRows, fresh, commentId)) {
+      ownRebuildPending = true;
+    }
+    renderView();
+  }
+
   // -------------------------------------------------------------------------
   // Жизненный цикл
   // -------------------------------------------------------------------------
 
-  void loadSettings().then(() => loadPanel());
+  /**
+   * Единственная стартовая загрузка: настройки панели, затем первый `loadPanel`.
+   * Повторные вызовы до её завершения (например, `refresh()` входа в вид) не
+   * запускают второй комплект запросов — ждут уже начатую (`autoLoad: false`,
+   * ошибка 5616a8d9); после завершения `refresh()` перечитывает панель как
+   * раньше.
+   */
+  let initialLoad: Promise<void> | null = null;
+  function startInitialLoad(): Promise<void> {
+    if (initialLoad === null) {
+      initialLoad = loadSettings().then(() => {
+        // `loadSeq !== 0` — `refresh()` уже успел начать перечитывание после
+        // настроек; второй `loadPanel` не нужен.
+        if (!disposed && loadSeq === 0) return loadPanel();
+      });
+    }
+    return initialLoad;
+  }
 
-  return {
+  if (options.autoLoad !== false) void startInitialLoad();
+
+  const handle: TaskListHandle = {
     refresh(): void {
+      if (!settingsLoaded) {
+        void startInitialLoad();
+        return;
+      }
       void loadPanel();
     },
     destroy(): void {
@@ -2388,6 +2506,8 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
       retryStop?.();
       retryStop = null;
       unsubscribe();
+      stopTaskOwnWrite();
+      ownWriteBefore.clear();
       panel.destroy();
     },
     headActions(): HTMLElement[] {
@@ -2424,4 +2544,7 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
       panel.setCurrentRow(token, options);
     },
   };
+  __testing.echoedOwnVersions.set(handle, echoedOwnVersions);
+  __testing.ownOpTokens.set(handle, ownOpTokens);
+  return handle;
 }

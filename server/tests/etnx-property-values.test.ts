@@ -29,6 +29,7 @@ import { ETNX_VERSION } from '@etn/shared';
 import archiver from 'archiver';
 
 import { exportToEtnx } from '../src/domain/export-service.js';
+import { valueFromStoredColumns } from '../src/domain/etnx-format.js';
 import { importFromEtnx, readManifestFromBuffer } from '../src/domain/import-service.js';
 import { getPropertyValues } from '../src/domain/property-service.js';
 import { logger } from '../src/logger.js';
@@ -106,8 +107,15 @@ describe(
         assert.equal(type.status, 201, type.body.toString());
         const typeId = dataOf(type).id as string;
 
-        const specs: Array<{ valueType: 'text' | 'number' | 'date' | 'bool'; value: unknown }> = [
+        const specs: Array<{
+          valueType: 'text' | 'number' | 'date' | 'bool';
+          value: unknown;
+          config?: Record<string, unknown>;
+        }> = [
           { valueType: 'text', value: 'значение текста' },
+          // 0.17.3 (ошибка 328189e2): множественный text едет в манифест
+          // массивом, а не JSON-строкой в value_text.
+          { valueType: 'text', value: ['один', 'два'], config: { multiple: true } },
           { valueType: 'number', value: 42.5 },
           { valueType: 'date', value: '2026-12-11' },
           { valueType: 'bool', value: true },
@@ -116,8 +124,9 @@ describe(
         const propertyNames: string[] = [];
         for (const spec of specs) {
           const created = await call(ctx, 'POST', `/networks/${ctx.networkId}/properties`, {
-            name: `${stamp} ${spec.valueType}`,
+            name: `${stamp} ${spec.valueType}${spec.config ? '-multi' : ''}`,
             value_type: spec.valueType,
+            ...(spec.config === undefined ? {} : { config: spec.config }),
           });
           assert.equal(created.status, 201, created.body.toString());
           const data = dataOf(created);
@@ -210,6 +219,23 @@ describe(
         rmSync(outPath, { force: true });
         await closeRestContext(ctx);
       }
+    });
+
+    it('valueFromStoredColumns: множественный text — массив/легаси-скаляр, скалярный — verbatim', () => {
+      assert.deepEqual(
+        valueFromStoredColumns({ value_text: '["a","b"]', value_type: 'text', property_multiple: 1 }),
+        ['a', 'b'],
+      );
+      assert.deepEqual(
+        valueFromStoredColumns({ value_text: 'a, b', value_type: 'text', property_multiple: true }),
+        ['a, b'],
+        'легаси-скаляр множественного text — одно значение',
+      );
+      assert.equal(
+        valueFromStoredColumns({ value_text: '["a"]', value_type: 'text', property_multiple: 0 }),
+        '["a"]',
+        'скалярный text не парсится как массив',
+      );
     });
 
     it('манифест прежней формы (физические колонки, без value) импортируется со значениями', async () => {

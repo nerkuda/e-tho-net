@@ -1,0 +1,518 @@
+{
+  "name": "e77a8aae-link-thoughts-realtime",
+  "description": "GUI-гейт ошибки e77a8aae: вкладка «Мысли» редактора связи обновляется по realtime без переоткрытия. Симптом до фикса: buildLinkThoughtsTab читал концы связи одним thoughts.resolve при сборке и не был подписан на realtime — внешние изменения мыслей-концов (название, начертание, корзина, активность, удаление) не были видны до переоткрытия вкладки. Проверяется реальный путь событий своей сети (подписка window.etn.realtime.onEvent доказывает доставку): (1) внешняя правка названия назначения обновляет облачко НА МЕСТЕ — корень вкладки, оба блока и облачко источника те же узлы, облачко назначения пересобрано внутри своего блока, подпись роли жива, «Загрузка…» не мелькала; (2) смена начертания (font_bold) меняет стиль облачка на месте; (3) пометка корзины источника даёт бледность и бейдж корзины, снятие пометки убирает их; (4) активность false/true даёт и снимает бледность без бейджа; (5) скрытая вкладка («Метаданные») не читает и не перерисовывает в фоне, показ вкладки сразу перечитывает свежее на тех же узлах; (6) пометка назначения корзиной даёт бейдж, внешний purge (thought.deleted) убирает блок назначения, оставляя блок источника тем же узлом, редактор связи не закрывается, тостов нет; (7) purge второго конца (источника) тоже доходит событием thought.deleted и не даёт тостов; удаление обоих концов до сообщения «Концы связи не найдены — возможно, мысли удалены.» проверяет юнит-тест renderer-link-thoughts-tab-realtime.test.ts (в GUI связь при удалении обоих концов исчезает и редактор уходит с неё — орбита ошибки 095cbb6b). Без скриншотов: доказательства — пробы DOM-узлов и текстов. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e77a8aae-link-thoughts-realtime.scenario.json --scenario-seed client/scripts/ui-probe.e77a8aae-seed.mjs --client-out <своя сборка> --out .tmp/e77a8aae/gui-out.",
+  "texts": {
+    "srcLabel": {
+      "ru": "Источник",
+      "en": "Source"
+    },
+    "dstLabel": {
+      "ru": "Назначение",
+      "en": "Target"
+    },
+    "loading": {
+      "ru": "Загрузка…",
+      "en": "Loading…"
+    },
+    "notFound": {
+      "ru": "Концы связи не найдены — возможно, мысли удалены.",
+      "en": "Link endpoints not found — the thoughts may have been deleted."
+    }
+  },
+  "stand": {
+    "stubMain": true,
+    "scenarioSeed": "ui-probe.e77a8aae-seed.mjs"
+  },
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "open-search",
+      "probe": "(() => { const i=document.querySelector('.search-input'); if(!i) return 'no-input'; i.focus(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "search-panel-open",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('.search-panel'); return p !== null && !p.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "query-typed",
+      "probe": "(() => { const i=document.querySelector('.search-input'); if(!i) return 'no-input'; i.value='MarkerE77a8aae'; i.dispatchEvent(new Event('input',{bubbles:true})); return i.value; })()",
+      "expect": "MarkerE77a8aae"
+    },
+    {
+      "name": "link-hit-visible",
+      "timeout": 25000,
+      "waitFor": "document.querySelector('.search-results .search-hit[data-key^=\"link:\"]') !== null"
+    },
+    {
+      "name": "click-link-hit",
+      "probe": "(() => { const r=document.querySelector('.search-results .search-hit[data-key^=\"link:\"]'); if(!r) return 'no-row'; r.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "link-editor-visible",
+      "timeout": 25000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); return p !== null && p.querySelector('.editor-header-row') !== null && p.querySelector('.editor-title-input') === null; })()"
+    },
+    {
+      "name": "open-link-thoughts-tab",
+      "eval": {
+        "name": "openLinkThoughtsTab",
+        "expression": "(() => { /* «Мысли» — индекс 1 в TABS_LINK (editor.ts): Основное, Мысли, Метаданные. */ const tab = Array.from(document.querySelectorAll('.editor-tab'))[1]; if (!tab) throw new Error('вкладка «Мысли» связи не найдена'); tab.click(); return true; })()"
+      }
+    },
+    {
+      "name": "endpoints-rendered",
+      "timeout": 20000,
+      "waitFor": "(() => { const root=document.querySelector('.link-thoughts-tab'); if(!root) return false; const blocks=[...root.querySelectorAll('.link-endpoint')]; if(blocks.length!==2) return false; const t0=blocks[0].querySelector('.cloud .cloud-title')?.textContent ?? ''; const t1=blocks[1].querySelector('.cloud .cloud-title')?.textContent ?? ''; const l0=blocks[0].querySelector('.link-endpoint-label')?.textContent ?? ''; const l1=blocks[1].querySelector('.link-endpoint-label')?.textContent ?? ''; return t0==='Источник e77a8aae' && t1==='Назначение e77a8aae' && l0==='{{text:srcLabel}}' && l1==='{{text:dstLabel}}'; })()"
+    },
+    {
+      "name": "install-rt-capture",
+      "probe": "(() => { window.__rt77=[]; window.etn.realtime.onEvent((e)=>{ if(!e || !e.type) return; window.__rt77.push({type:e.type, id:e.data?.id ?? null, changes:e.data?.changes ?? null}); }); return true; })()",
+      "expect": true
+    },
+    {
+      "name": "capture-before",
+      "probe": "(() => { const root=document.querySelector('.link-thoughts-tab'); const blocks=[...root.querySelectorAll('.link-endpoint')]; const sb=blocks[0], db=blocks[1]; const sc=sb?.querySelector('.cloud'), dc=db?.querySelector('.cloud'); if(!root||!sb||!db||!sc||!dc) return {error:'missing'}; window.__v77={root, sb, db, sc, dc}; return {rootPresent:true, labels:blocks.map(b=>b.querySelector('.link-endpoint-label')?.textContent ?? ''), titles:[sc.querySelector('.cloud-title')?.textContent ?? '', dc.querySelector('.cloud-title')?.textContent ?? ''], loadingInRoot: root.textContent.includes('{{text:loading}}')}; })()",
+      "expect": {
+        "rootPresent": true,
+        "labels": [
+          "{{text:srcLabel}}",
+          "{{text:dstLabel}}"
+        ],
+        "titles": [
+          "Источник e77a8aae",
+          "Назначение e77a8aae"
+        ],
+        "loadingInRoot": false
+      }
+    },
+    {
+      "name": "external-target-title",
+      "api": {
+        "name": "externalTargetTitle",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{targetId}}",
+        "body": {
+          "title": "Назначение e77a8aae (изменено)"
+        },
+        "expression": "data.title"
+      },
+      "expect": "Назначение e77a8aae (изменено)"
+    },
+    {
+      "name": "rt-target-title-delivered",
+      "timeout": 15000,
+      "waitFor": "window.__rt77.some((e)=>e.type==='thought.updated' && e.id==='{{targetId}}' && e.changes && e.changes.title==='Назначение e77a8aae (изменено)')"
+    },
+    {
+      "name": "target-title-in-place",
+      "timeout": 15000,
+      "waitFor": "(() => { const root=document.querySelector('.link-thoughts-tab'); const blocks=[...root.querySelectorAll('.link-endpoint')]; const dc=blocks[1]?.querySelector('.cloud'); const dt=dc?.querySelector('.cloud-title')?.textContent ?? ''; return dt==='Назначение e77a8aae (изменено)' && dc?.getAttribute('aria-label')==='Назначение e77a8aae (изменено)'; })()"
+    },
+    {
+      "name": "after-target-title",
+      "probe": "(() => { const v=window.__v77; const root=document.querySelector('.link-thoughts-tab'); const blocks=[...root.querySelectorAll('.link-endpoint')]; const sb=blocks[0], db=blocks[1]; const sc=sb?.querySelector('.cloud'), dc=db?.querySelector('.cloud'); const out={rootSame:root===v.root, srcBlockSame:sb===v.sb, dstBlockSame:db===v.db, srcCloudSame:sc===v.sc, dstCloudRebuilt:dc!==v.dc, srcTitle:sc?.querySelector('.cloud-title')?.textContent ?? null, dstTitle:dc?.querySelector('.cloud-title')?.textContent ?? null, dstAria:dc?.getAttribute('aria-label') ?? null, dstTitleAttr:dc?.querySelector('.cloud-title')?.title ?? null, srcLabel:sb?.querySelector('.link-endpoint-label')?.textContent ?? null, dstLabel:db?.querySelector('.link-endpoint-label')?.textContent ?? null, loadingInRoot: root.textContent.includes('{{text:loading}}'), dstBlockChildren:db?.children.length ?? 0}; if(dc) { v.dc=dc; v.db=db; } return out; })()",
+      "expect": {
+        "rootSame": true,
+        "srcBlockSame": true,
+        "dstBlockSame": true,
+        "srcCloudSame": true,
+        "dstCloudRebuilt": true,
+        "srcTitle": "Источник e77a8aae",
+        "dstTitle": "Назначение e77a8aae (изменено)",
+        "dstAria": "Назначение e77a8aae (изменено)",
+        "dstTitleAttr": "Назначение e77a8aae (изменено)",
+        "srcLabel": "{{text:srcLabel}}",
+        "dstLabel": "{{text:dstLabel}}",
+        "loadingInRoot": false,
+        "dstBlockChildren": 2
+      }
+    },
+    {
+      "name": "external-target-bold",
+      "api": {
+        "name": "externalTargetBold",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{targetId}}",
+        "body": {
+          "font_bold": true
+        },
+        "expression": "data.font_bold"
+      },
+      "expect": true
+    },
+    {
+      "name": "rt-target-bold-delivered",
+      "timeout": 15000,
+      "waitFor": "window.__rt77.some((e)=>e.type==='thought.updated' && e.id==='{{targetId}}' && e.changes && e.changes.font_bold===true)"
+    },
+    {
+      "name": "target-bold-in-place",
+      "timeout": 15000,
+      "waitFor": "(() => { const blocks=[...document.querySelectorAll('.link-thoughts-tab .link-endpoint')]; return blocks[1]?.querySelector('.cloud')?.classList.contains('font-bold') === true; })()"
+    },
+    {
+      "name": "after-target-bold",
+      "probe": "(() => { const v=window.__v77; const blocks=[...document.querySelectorAll('.link-thoughts-tab .link-endpoint')]; const sb=blocks[0], db=blocks[1]; const sc=sb?.querySelector('.cloud'), dc=db?.querySelector('.cloud'); const out={rootSame:document.querySelector('.link-thoughts-tab')===v.root, srcBlockSame:sb===v.sb, dstBlockSame:db===v.db, srcCloudSame:sc===v.sc, dstCloudRebuilt:dc!==v.dc, dstBold:dc?.classList.contains('font-bold') ?? false, dstTitle:dc?.querySelector('.cloud-title')?.textContent ?? null}; if(dc) v.dc=dc; return out; })()",
+      "expect": {
+        "rootSame": true,
+        "srcBlockSame": true,
+        "dstBlockSame": true,
+        "srcCloudSame": true,
+        "dstCloudRebuilt": true,
+        "dstBold": true,
+        "dstTitle": "Назначение e77a8aae (изменено)"
+      }
+    },
+    {
+      "name": "external-source-trash",
+      "api": {
+        "name": "externalSourceTrash",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{sourceId}}",
+        "body": {
+          "marked_for_deletion": true
+        },
+        "expression": "data.marked_for_deletion"
+      },
+      "expect": true
+    },
+    {
+      "name": "rt-source-trash-delivered",
+      "timeout": 15000,
+      "waitFor": "window.__rt77.some((e)=>e.type==='thought.updated' && e.id==='{{sourceId}}' && e.changes && e.changes.marked_for_deletion===true)"
+    },
+    {
+      "name": "source-trash-in-place",
+      "timeout": 15000,
+      "waitFor": "(() => { const blocks=[...document.querySelectorAll('.link-thoughts-tab .link-endpoint')]; const sc=blocks[0]?.querySelector('.cloud'); return sc?.classList.contains('dim') === true && sc.querySelector('.cloud-trash-badge') !== null; })()"
+    },
+    {
+      "name": "after-source-trash",
+      "probe": "(() => { const v=window.__v77; const blocks=[...document.querySelectorAll('.link-thoughts-tab .link-endpoint')]; const sb=blocks[0], db=blocks[1]; const sc=sb?.querySelector('.cloud'), dc=db?.querySelector('.cloud'); const out={rootSame:document.querySelector('.link-thoughts-tab')===v.root, srcBlockSame:sb===v.sb, dstBlockSame:db===v.db, dstCloudSame:dc===v.dc, srcDim:sc?.classList.contains('dim') ?? false, srcBadge:sc?.querySelector('.cloud-trash-badge') !== null, dstDim:dc?.classList.contains('dim') ?? false}; if(sc) v.sc=sc; return out; })()",
+      "expect": {
+        "rootSame": true,
+        "srcBlockSame": true,
+        "dstBlockSame": true,
+        "dstCloudSame": true,
+        "srcDim": true,
+        "srcBadge": true,
+        "dstDim": false
+      }
+    },
+    {
+      "name": "external-source-untrash",
+      "api": {
+        "name": "externalSourceUntrash",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{sourceId}}",
+        "body": {
+          "marked_for_deletion": false
+        },
+        "expression": "data.marked_for_deletion"
+      },
+      "expect": false
+    },
+    {
+      "name": "rt-source-untrash-delivered",
+      "timeout": 15000,
+      "waitFor": "window.__rt77.some((e)=>e.type==='thought.updated' && e.id==='{{sourceId}}' && e.changes && e.changes.marked_for_deletion===false)"
+    },
+    {
+      "name": "source-untrash-in-place",
+      "timeout": 15000,
+      "waitFor": "(() => { const blocks=[...document.querySelectorAll('.link-thoughts-tab .link-endpoint')]; const sc=blocks[0]?.querySelector('.cloud'); return sc !== null && sc !== undefined && !sc.classList.contains('dim') && sc.querySelector('.cloud-trash-badge') === null; })()"
+    },
+    {
+      "name": "after-source-untrash",
+      "probe": "(() => { const v=window.__v77; const blocks=[...document.querySelectorAll('.link-thoughts-tab .link-endpoint')]; const sb=blocks[0]; const sc=sb?.querySelector('.cloud'); const out={srcBlockSame:sb===v.sb, srcDim:sc?.classList.contains('dim') ?? false, srcBadge:sc?.querySelector('.cloud-trash-badge') !== null}; if(sc) v.sc=sc; return out; })()",
+      "expect": {
+        "srcBlockSame": true,
+        "srcDim": false,
+        "srcBadge": false
+      }
+    },
+    {
+      "name": "external-source-inactive",
+      "api": {
+        "name": "externalSourceInactive",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{sourceId}}",
+        "body": {
+          "active": false
+        },
+        "expression": "data.active"
+      },
+      "expect": false
+    },
+    {
+      "name": "rt-source-inactive-delivered",
+      "timeout": 15000,
+      "waitFor": "window.__rt77.some((e)=>e.type==='thought.updated' && e.id==='{{sourceId}}' && e.changes && e.changes.active===false)"
+    },
+    {
+      "name": "source-inactive-in-place",
+      "timeout": 15000,
+      "waitFor": "(() => { const blocks=[...document.querySelectorAll('.link-thoughts-tab .link-endpoint')]; const sc=blocks[0]?.querySelector('.cloud'); return sc?.classList.contains('dim') === true && sc.querySelector('.cloud-trash-badge') === null; })()"
+    },
+    {
+      "name": "after-source-inactive",
+      "probe": "(() => { const v=window.__v77; const blocks=[...document.querySelectorAll('.link-thoughts-tab .link-endpoint')]; const sb=blocks[0]; const sc=sb?.querySelector('.cloud'); const out={srcBlockSame:sb===v.sb, srcDim:sc?.classList.contains('dim') ?? false, srcBadge:sc?.querySelector('.cloud-trash-badge') !== null}; if(sc) v.sc=sc; return out; })()",
+      "expect": {
+        "srcBlockSame": true,
+        "srcDim": true,
+        "srcBadge": false
+      }
+    },
+    {
+      "name": "external-source-active",
+      "api": {
+        "name": "externalSourceActive",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{sourceId}}",
+        "body": {
+          "active": true
+        },
+        "expression": "data.active"
+      },
+      "expect": true
+    },
+    {
+      "name": "rt-source-active-delivered",
+      "timeout": 15000,
+      "waitFor": "window.__rt77.some((e)=>e.type==='thought.updated' && e.id==='{{sourceId}}' && e.changes && e.changes.active===true)"
+    },
+    {
+      "name": "source-active-in-place",
+      "timeout": 15000,
+      "waitFor": "(() => { const blocks=[...document.querySelectorAll('.link-thoughts-tab .link-endpoint')]; const sc=blocks[0]?.querySelector('.cloud'); return sc !== null && sc !== undefined && !sc.classList.contains('dim'); })()"
+    },
+    {
+      "name": "open-metadata-tab",
+      "eval": {
+        "name": "openMetadataTab",
+        "expression": "(() => { /* «Метаданные» — индекс 2 в TABS_LINK (editor.ts). */ const tab = Array.from(document.querySelectorAll('.editor-tab'))[2]; if (!tab) throw new Error('вкладка «Метаданные» не найдена'); tab.click(); return true; })()"
+      }
+    },
+    {
+      "name": "metadata-active",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.editor-tab')[2]?.classList.contains('active') === true && document.querySelector('.link-thoughts-tab') === null"
+    },
+    {
+      "name": "external-target-title-hidden",
+      "api": {
+        "name": "externalTargetTitleHidden",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{targetId}}",
+        "body": {
+          "title": "Назначение e77a8aae (скрыто)"
+        },
+        "expression": "data.title"
+      },
+      "expect": "Назначение e77a8aae (скрыто)"
+    },
+    {
+      "name": "rt-target-hidden-delivered",
+      "timeout": 15000,
+      "waitFor": "window.__rt77.some((e)=>e.type==='thought.updated' && e.id==='{{targetId}}' && e.changes && e.changes.title==='Назначение e77a8aae (скрыто)')"
+    },
+    {
+      "name": "settle-hidden",
+      "timeout": 5000,
+      "waitFor": "(async () => { await new Promise((res)=>setTimeout(res,1200)); return true; })()"
+    },
+    {
+      "name": "hidden-state",
+      "probe": "(() => { const v=window.__v77; return { tabInDom: document.querySelector('.link-thoughts-tab') !== null, capturedTitle: v.dc?.querySelector('.cloud-title')?.textContent ?? null, metadataActive: document.querySelectorAll('.editor-tab')[2]?.classList.contains('active') === true }; })()",
+      "expect": {
+        "tabInDom": false,
+        "capturedTitle": "Назначение e77a8aae (изменено)",
+        "metadataActive": true
+      }
+    },
+    {
+      "name": "show-link-thoughts-tab",
+      "eval": {
+        "name": "showLinkThoughtsTab",
+        "expression": "(() => { const tab = Array.from(document.querySelectorAll('.editor-tab'))[1]; if (!tab) throw new Error('вкладка «Мысли» связи не найдена'); tab.click(); return true; })()"
+      }
+    },
+    {
+      "name": "hidden-refreshed-on-show",
+      "timeout": 15000,
+      "waitFor": "(() => { const blocks=[...document.querySelectorAll('.link-thoughts-tab .link-endpoint')]; if(blocks.length!==2) return false; const dt=blocks[1]?.querySelector('.cloud .cloud-title')?.textContent ?? ''; return dt==='Назначение e77a8aae (скрыто)'; })()"
+    },
+    {
+      "name": "after-show",
+      "probe": "(() => { const v=window.__v77; const root=document.querySelector('.link-thoughts-tab'); const blocks=[...root?.querySelectorAll('.link-endpoint') ?? []]; const sb=blocks[0], db=blocks[1]; const sc=sb?.querySelector('.cloud'), dc=db?.querySelector('.cloud'); const out={rootSame:root===v.root, srcBlockSame:sb===v.sb, dstBlockSame:db===v.db, dstCloudRebuilt:dc!==v.dc, srcTitle:sc?.querySelector('.cloud-title')?.textContent ?? null, dstTitle:dc?.querySelector('.cloud-title')?.textContent ?? null, labels:blocks.map(b=>b.querySelector('.link-endpoint-label')?.textContent ?? ''), loadingInRoot:(root?.textContent ?? '').includes('{{text:loading}}')}; if(dc){v.dc=dc;v.db=db;} if(sc) v.sc=sc; return out; })()",
+      "expect": {
+        "rootSame": true,
+        "srcBlockSame": true,
+        "dstBlockSame": true,
+        "dstCloudRebuilt": true,
+        "srcTitle": "Источник e77a8aae",
+        "dstTitle": "Назначение e77a8aae (скрыто)",
+        "labels": [
+          "{{text:srcLabel}}",
+          "{{text:dstLabel}}"
+        ],
+        "loadingInRoot": false
+      }
+    },
+    {
+      "name": "external-target-trash",
+      "api": {
+        "name": "externalTargetTrash",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{targetId}}",
+        "body": {
+          "marked_for_deletion": true
+        },
+        "expression": "data.marked_for_deletion"
+      },
+      "expect": true
+    },
+    {
+      "name": "rt-target-trash-delivered",
+      "timeout": 15000,
+      "waitFor": "window.__rt77.some((e)=>e.type==='thought.updated' && e.id==='{{targetId}}' && e.changes && e.changes.marked_for_deletion===true)"
+    },
+    {
+      "name": "target-trash-in-place",
+      "timeout": 15000,
+      "waitFor": "(() => { const blocks=[...document.querySelectorAll('.link-thoughts-tab .link-endpoint')]; const dc=blocks[1]?.querySelector('.cloud'); return dc?.classList.contains('dim') === true && dc.querySelector('.cloud-trash-badge') !== null; })()"
+    },
+    {
+      "name": "after-target-trash",
+      "probe": "(() => { const v=window.__v77; const blocks=[...document.querySelectorAll('.link-thoughts-tab .link-endpoint')]; const db=blocks[1]; const dc=db?.querySelector('.cloud'); const out={dstBlockSame:db===v.db, dstDim:dc?.classList.contains('dim') ?? false, dstBadge:dc?.querySelector('.cloud-trash-badge') !== null}; if(dc) v.dc=dc; return out; })()",
+      "expect": {
+        "dstBlockSame": true,
+        "dstDim": true,
+        "dstBadge": true
+      }
+    },
+    {
+      "name": "purge-target",
+      "api": {
+        "name": "purgeTarget",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/trash/purge",
+        "body": {
+          "ids": [
+            "{{targetId}}"
+          ]
+        },
+        "expression": "data.purged"
+      },
+      "expect": 1
+    },
+    {
+      "name": "rt-target-deleted-delivered",
+      "timeout": 15000,
+      "waitFor": "window.__rt77.some((e)=>e.type==='thought.deleted' && e.id==='{{targetId}}')"
+    },
+    {
+      "name": "target-block-gone",
+      "timeout": 15000,
+      "waitFor": "(() => { const root=document.querySelector('.link-thoughts-tab'); const blocks=[...root?.querySelectorAll('.link-endpoint') ?? []]; return blocks.length === 1 && blocks[0].querySelector('.cloud .cloud-title')?.textContent === 'Источник e77a8aae'; })()"
+    },
+    {
+      "name": "after-target-deleted",
+      "probe": "(() => { const v=window.__v77; const root=document.querySelector('.link-thoughts-tab'); const blocks=[...root?.querySelectorAll('.link-endpoint') ?? []]; const sb=blocks[0]; const sc=sb?.querySelector('.cloud'); const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); return {rootSame:root===v.root, blocksCount:blocks.length, srcBlockSame:sb===v.sb, srcCloudSame:sc===v.sc, remainingLabel:sb?.querySelector('.link-endpoint-label')?.textContent ?? null, deletedBlockDetached: v.db?.isConnected === false, editorLinkOpen: p !== null && p.querySelector('.editor-header-row') !== null && p.querySelector('.editor-title-input') === null, toastCount: document.querySelectorAll('.notice .notice-text').length, hasNotFoundMessage: (root?.textContent ?? '').includes('{{text:notFound}}')}; })()",
+      "expect": {
+        "rootSame": true,
+        "blocksCount": 1,
+        "srcBlockSame": true,
+        "srcCloudSame": true,
+        "remainingLabel": "{{text:srcLabel}}",
+        "deletedBlockDetached": true,
+        "editorLinkOpen": true,
+        "toastCount": 0,
+        "hasNotFoundMessage": false
+      }
+    },
+    {
+      "name": "external-source-trash",
+      "api": {
+        "name": "externalSourceTrash2",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{sourceId}}",
+        "body": {
+          "marked_for_deletion": true
+        },
+        "expression": "data.marked_for_deletion"
+      },
+      "expect": true
+    },
+    {
+      "name": "rt-source-trash-before-delete",
+      "timeout": 15000,
+      "waitFor": "window.__rt77.some((e)=>e.type==='thought.updated' && e.id==='{{sourceId}}' && e.changes && e.changes.marked_for_deletion===true)"
+    },
+    {
+      "name": "source-trash-in-place-before-delete",
+      "timeout": 15000,
+      "waitFor": "(() => { const blocks=[...document.querySelectorAll('.link-thoughts-tab .link-endpoint')]; const sc=blocks[0]?.querySelector('.cloud'); return sc?.classList.contains('dim') === true && sc.querySelector('.cloud-trash-badge') !== null; })()"
+    },
+    {
+      "name": "purge-source",
+      "api": {
+        "name": "purgeSource",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/trash/purge",
+        "body": {
+          "ids": [
+            "{{sourceId}}"
+          ]
+        },
+        "expression": "data.purged"
+      },
+      "expect": 1
+    },
+    {
+      "name": "rt-source-deleted-delivered",
+      "timeout": 15000,
+      "waitFor": "window.__rt77.some((e)=>e.type==='thought.deleted' && e.id==='{{sourceId}}')"
+    }
+  ]
+}

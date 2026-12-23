@@ -116,6 +116,7 @@ import {
 } from '../../contracts.js';
 import type { OpHandler, Params } from './ops.js';
 import { mcpTokenContext } from './token-context.js';
+import { deletedAttachmentActivityEntries } from '../../domain/write-wrapper.js';
 
 /** Снимок публикации для журнала ({ id, title }) с `NOT_FOUND`, если строки нет. */
 function publicationRef(ndb: NetworkDb, id: string): Pick<Publication, 'id' | 'title'> {
@@ -686,12 +687,17 @@ export const PUBLICATION_OPS_HANDLERS: Record<string, OpHandler> = {
       runWrite(ndb, fx, () => {
         // Снимок для журнала берём до физического удаления строки.
         const snapshot = publicationRef(ndb, a.publication_id);
-        purgePublication(ndb, a.publication_id);
+        const deletedAttachments = purgePublication(
+          ndb,
+          a.publication_id,
+          rt.deps.auth.userId,
+        );
         return {
           result: undefined,
           events: [{ type: 'publication.purged' as const, data: { id: a.publication_id } }],
           activity: [
             { kind: 'publication' as const, action: 'deleted' as const, publication: snapshot },
+            ...deletedAttachmentActivityEntries(deletedAttachments),
           ],
           audit: {
             action: 'etn.publications.delete',

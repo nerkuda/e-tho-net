@@ -33,6 +33,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { startDelayProxy } from './ui-probe-delay-proxy.mjs';
+import { substituteVarsInString } from './ui-probe-scenario.mjs';
+import {
+  DIALOG_QUEUE_MODES,
+  STUB_MANAGED_ENV_VARS,
+  STUB_ONLY_ENV_VARS,
+  buildDialogQueue,
+  buildShellQueue,
+  prepareStubApp,
+  stubEnvKeys,
+} from './ui-probe-stand-stub.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const clientDir = path.resolve(__dirname, '..');
@@ -62,6 +72,18 @@ const HELP = `ui-probe-stand — изолированный GUI-стенд кл�
       --cdp-port <n>     Порт CDP клиента (по умолчанию — свободный).
       --out <dir>        Каталог отчёта прогона (по умолчанию <стенд>/out).
       --work <dir>       Каталог стенда (по умолчанию .tmp/ui-stand/<id>).
+      --stub-main        Включить стендовый стаб собранного main: стенд копирует
+                         client/out во временный каталог <стенд>/app, патчит
+                         копию (нативные диалоги, shell.openExternal/openPath,
+                         safeStorage, локаль ОС, статус сокета сети) и запускает
+                         клиент из копии; общий client/out не меняется.
+                         Обычно включается самим сценарием (stand.stubMain).
+      --no-stub-main     Запретить стаб даже при stand.stubMain: сценарий,
+                         которому стаб нужен, завершается понятной ошибкой
+                         (код 2), а не таймаутом.
+      --client-out <dir> Каталог собранного клиента, из которого делается копия
+                         стаба (по умолчанию client/out) — для мутационных
+                         проб стенда.
       --no-seed          Не засеивать пробную сеть.
       --seed-name <s>    Имя пробной сети (по умолчанию «GUI-стенд»).
       --seed-title <s>   Заголовок пробной мысли (по умолчанию «Проба стенда»).
@@ -141,13 +163,15 @@ const HELP = `ui-probe-stand — изолированный GUI-стенд кл�
                          поднимается.
       --fail-seed-path <s>
                          Режим «форвард + подмена статуса»: запросы засеянной
-                         сети, чей путь содержит <s>, всё равно уходят на сервер
-                         как есть (метод не ограничен, эффект мутации в БД
-                         сохраняется, serverLog видит их), но клиент получает
-                         HTTP 404 (или статус из --fail-seed-status). Проверка
-                         поведения интерфейса на отказе сервера (ошибка
-                         b213cf60). Путь без ведущего слеша; подстановки id —
-                         как у --delay-seed-path.
+                         сети (сегмент /<networkId>/ в пути или network_id=<id>
+                         в query — например, users/me/wallpaper), чей URL
+                         содержит <s>, всё равно уходят на сервер как есть
+                         (метод не ограничен, эффект мутации в БД сохраняется,
+                         serverLog видит их), но клиент получает HTTP 404 (или
+                         статус из --fail-seed-status). Проверка поведения
+                         интерфейса на отказе сервера (ошибка b213cf60,
+                         замечание 5b06611e). Путь без ведущего слеша;
+                         подстановки id — как у --delay-seed-path.
       --fail-seed-status <n>
                          Статус подмены для --fail-seed-path (400..599, по
                          умолчанию 404). Без --fail-seed-path допустим только
@@ -156,6 +180,12 @@ const HELP = `ui-probe-stand — изолированный GUI-стенд кл�
                          не является stale-хитом (ошибка 53d21e82).
       --keep             Не удалять каталог стенда после прогона сценария.
   -h, --help             Эта справка.
+
+Сценарий может объявить режим стенда верхним ключом stand (stubMain,
+serverLanguage, scenarioSeed, clientEnv, serverEnv, dialogQueue, shellQueue,
+muteWsEvent): тогда запуск воспроизводится одной командой без ручных переменных.
+Формат очередей и стаба — client/scripts/ui-probe.md, раздел «Стаб main для
+сценариев».
 
 Требуется собранный сервер (npm -w @etn/server run build) и собранный клиент
 (npm -w @etn/client run build). Сценарий запускается дочерним ui-probe.mjs.
@@ -208,6 +238,8 @@ export function parseArgs(argv) {
     cdpPort: 0,
     out: null,
     work: null,
+    stubMain: null,
+    clientOut: null,
     seed: true,
     seedName: 'GUI-стенд',
     seedTitle: 'Проба стенда',
@@ -282,6 +314,16 @@ export function parseArgs(argv) {
         break;
       case '--work':
         opts.work = path.resolve(need(argv[i + 1], arg));
+        i += 1;
+        break;
+      case '--stub-main':
+        opts.stubMain = true;
+        break;
+      case '--no-stub-main':
+        opts.stubMain = false;
+        break;
+      case '--client-out':
+        opts.clientOut = path.resolve(need(argv[i + 1], arg));
         i += 1;
         break;
       case '--no-seed':
@@ -638,15 +680,20 @@ export function parseInitKey(log) {
 /**
  * Правила серверного лога из сценария (необязательный верхний ключ
  * `serverLog`: `{ "absent": [<regex>…], "present": [<regex>…],
- * "atMost": [{ "pattern": <regex>, "max": <n> }] }`).
+ * "atMost": [{ "pattern": <regex>, "max": <n> }],
+ * "atOnly": [{ "pattern": <regex>, "step": "<имя шага>", "count": <n> }] }`).
  *
  * Это единственный способ честно проверить «в лог не ушёл чужой запрос»:
  * рендерер не видит серверный лог, а шаги сценария работают в странице.
  * Стенд читает правила и проверяет накопленный лог сервера после прогона.
  * `atMost` — верхняя граница числа совпадений: этим проверяется «панель не
  * крутит» (ошибка b213cf60), когда одного «запрещено/обязательно» мало.
+ * `atOnly` — at-фильтр времени: правило считает совпадения ТОЛЬКО внутри окна
+ * времени указанного шага (метки шага в `report.json` прогона) и требует ровно
+ * `count` совпадений (инструкция «Проверить работу субагентом-тестировщиком»:
+ * серверные логи стенда читают только за окно шага, задача 5eea6e62).
  *
- * @returns {{absent:string[], present:string[], atMost:Array<{pattern:string, max:number}>}|null}
+ * @returns {{absent:string[], present:string[], atMost:Array<{pattern:string, max:number}>, atOnly:Array<{pattern:string, step:string, count:number}>}|null}
  */
 export function readScenarioLogRules(file) {
   let parsed;
@@ -658,7 +705,9 @@ export function readScenarioLogRules(file) {
   const rules = parsed?.serverLog;
   if (rules === undefined || rules === null) return null;
   if (typeof rules !== 'object' || Array.isArray(rules)) {
-    throw new Error('serverLog: ожидается объект { absent?: string[], present?: string[], atMost?: [{pattern, max}] }');
+    throw new Error(
+      'serverLog: ожидается объект { absent?: string[], present?: string[], atMost?: [{pattern, max}], atOnly?: [{pattern, step, count}] }',
+    );
   }
   const list = (value, key) => {
     if (value === undefined) return [];
@@ -683,25 +732,165 @@ export function readScenarioLogRules(file) {
       throw new Error('serverLog.atMost[]: нужны непустой pattern и целый max ≥ 0');
     }
   }
+  const atOnly = rules.atOnly === undefined ? [] : rules.atOnly;
+  if (!Array.isArray(atOnly)) {
+    throw new Error('serverLog.atOnly: ожидается массив { pattern, step, count }');
+  }
+  for (const rule of atOnly) {
+    if (
+      typeof rule !== 'object' ||
+      rule === null ||
+      typeof rule.pattern !== 'string' ||
+      rule.pattern === '' ||
+      typeof rule.step !== 'string' ||
+      rule.step === '' ||
+      !Number.isInteger(rule.count) ||
+      rule.count < 0
+    ) {
+      throw new Error('serverLog.atOnly[]: нужны непустой pattern, непустое step и целый count ≥ 0');
+    }
+  }
   return {
     absent: list(rules.absent, 'absent'),
     present: list(rules.present, 'present'),
     atMost: atMost.map((rule) => ({ pattern: rule.pattern, max: rule.max })),
+    atOnly: atOnly.map((rule) => ({ pattern: rule.pattern, step: rule.step, count: rule.count })),
   };
 }
 
 /**
+ * Окна времени шагов из `report.json` прогона (`<out>/report.json`): имя шага
+ * и метки начала/конца (epoch ms, пишет `ui-probe.mjs` в каждый шаг отчёта).
+ * Нужны правилам `serverLog.atOnly`: совпадения считаются только внутри окна
+ * указанного шага.
+ *
+ * @returns {Array<{name:string, startedAtMs:number, endedAtMs:number}>}
+ */
+export function readReportStepWindows(reportFile) {
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(reportFile, 'utf8'));
+  } catch (err) {
+    throw new Error(
+      `не удалось прочитать отчёт прогона «${reportFile}»: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  const steps = parsed?.steps;
+  if (!Array.isArray(steps)) {
+    throw new Error(`отчёт прогона «${reportFile}»: нет массива steps`);
+  }
+  const windows = [];
+  for (const step of steps) {
+    if (step === null || typeof step !== 'object') continue;
+    const name = step.name;
+    if (typeof name !== 'string' || name === '') continue;
+    const startedAtMs = step.startedAtMs;
+    const endedAtMs = step.endedAtMs;
+    if (!Number.isFinite(startedAtMs) || !Number.isFinite(endedAtMs)) {
+      throw new Error(
+        `отчёт прогона «${reportFile}»: у шага «${name}» нет меток времени startedAtMs/endedAtMs`,
+      );
+    }
+    windows.push({ name, startedAtMs, endedAtMs });
+  }
+  return windows;
+}
+
+function isPlainObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function cloneJson(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+/** Нормализовать env-объект флага стенда (`clientEnv`/`serverEnv`). */
+function normalizeStandEnv(raw, where) {
+  if (!isPlainObject(raw)) {
+    throw new Error(`${where}: ожидается объект { ИМЯ: "значение" }`);
+  }
+  const env = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+      throw new Error(`${where}: некорректное имя переменной «${key}»`);
+    }
+    if (typeof value !== 'string') {
+      throw new Error(`${where}.${key}: ожидается строка`);
+    }
+    env[key] = value;
+  }
+  return env;
+}
+
+function validateDialogQueueSpec(raw) {
+  if (Array.isArray(raw)) {
+    if (raw.length === 0) throw new Error('stand.dialogQueue: пустой массив очереди');
+    for (const [index, item] of raw.entries()) {
+      if (!isPlainObject(item)) {
+        throw new Error(`stand.dialogQueue[${index}]: ожидается объект ответа диалога`);
+      }
+    }
+    return cloneJson(raw);
+  }
+  if (!isPlainObject(raw)) {
+    throw new Error('stand.dialogQueue: ожидается { mode } или объект/массив ответов диалога');
+  }
+  if (Object.hasOwn(raw, 'mode')) {
+    if (Object.keys(raw).length !== 1) {
+      throw new Error('stand.dialogQueue: с «mode» допускается только поле mode');
+    }
+    if (typeof raw.mode !== 'string' || !DIALOG_QUEUE_MODES.includes(raw.mode)) {
+      throw new Error(
+        `stand.dialogQueue.mode: неизвестный режим «${String(raw.mode)}» ` +
+          `(есть: ${DIALOG_QUEUE_MODES.join(', ')})`,
+      );
+    }
+    return cloneJson(raw);
+  }
+  if (Object.keys(raw).length === 0) {
+    throw new Error('stand.dialogQueue: пустой объект ответа диалога');
+  }
+  return cloneJson(raw);
+}
+
+function validateShellQueueSpec(raw) {
+  if (Array.isArray(raw)) {
+    if (raw.length === 0) throw new Error('stand.shellQueue: пустой массив очереди');
+    for (const [index, item] of raw.entries()) {
+      if (!isPlainObject(item)) {
+        throw new Error(`stand.shellQueue[${index}]: ожидается объект ответа shell`);
+      }
+    }
+    return cloneJson(raw);
+  }
+  if (!isPlainObject(raw) || Object.keys(raw).length === 0) {
+    throw new Error('stand.shellQueue: ожидается объект или массив ответов shell');
+  }
+  return cloneJson(raw);
+}
+
+/**
  * Флаги стенда, объявленные САМИМ сценарием (необязательный верхний ключ
- * `stand`: `{ "muteWsEvent": "<подстрока>" }`).
+ * `stand`). Сценарий, чей гейт держится на подавлении realtime-кадра, не
+ * должен зависеть от памяти прогоняющего: генеративный прогон «все сценарии»
+ * передаёт только `--scenario` и `--server-language`, и без mute сценарий
+ * ложно краснеет (ошибка 5de0d411, сценарий 27f0780a-lock-phantom-clear).
+ * Объявление в файле делает запуск самодостаточным; явный флаг CLI применяется
+ * раньше и потому перекрывает объявленный.
  *
- * Сценарий, чей гейт держится на подавлении realtime-кадра, не должен зависеть
- * от памяти прогоняющего: генеративный прогон «все сценарии» передаёт только
- * `--scenario` и `--server-language`, и без mute сценарий ложно краснеет
- * (ошибка 5de0d411, сценарий 27f0780a-lock-phantom-clear). Объявление в файле
- * делает запуск самодостаточным; явный флаг CLI применяется раньше и потому
- * перекрывает объявленный.
+ * Поддерживаемые ключи (формат — `client/scripts/ui-probe.md`, раздел «Стаб
+ * main для сценариев»):
+ *   muteWsEvent     — подстрока подавляемого WS-кадра (mute-гейт);
+ *   stubMain        — включить стендовый стаб копии собранного main;
+ *   serverLanguage  — язык сервера стенда (как `--server-language`);
+ *   scenarioSeed    — фикстура сценария относительно файла сценария;
+ *   clientEnv       — переменные окружения клиента (без управляемых стабом);
+ *   serverEnv       — переменные окружения сервера стенда;
+ *   dialogQueue     — очередь ответов стаба диалогов (режим или массив/объект);
+ *   shellQueue      — очередь ответов стаба shell.
  *
- * @returns {{muteWsEvent:string}|null}
+ * @returns {object|null} объявленные флаги (только заданные ключи); без ключа
+ *          `stand` или с пустым объектом — `null`
  */
 export function readScenarioStandFlags(file) {
   let parsed;
@@ -713,16 +902,139 @@ export function readScenarioStandFlags(file) {
   const stand = parsed?.stand;
   if (stand === undefined || stand === null) return null;
   if (typeof stand !== 'object' || Array.isArray(stand)) {
-    throw new Error('stand: ожидается объект { muteWsEvent?: string }');
+    throw new Error('stand: ожидается объект с флагами стенда (muteWsEvent, stubMain, …)');
   }
+  const out = {};
   for (const key of Object.keys(stand)) {
-    if (key !== 'muteWsEvent') throw new Error(`stand.${key}: неизвестный флаг стенда`);
+    switch (key) {
+      case 'muteWsEvent':
+        if (typeof stand.muteWsEvent !== 'string' || stand.muteWsEvent === '') {
+          throw new Error('stand.muteWsEvent: ожидается непустая строка');
+        }
+        out.muteWsEvent = stand.muteWsEvent;
+        break;
+      case 'stubMain':
+        if (typeof stand.stubMain !== 'boolean') {
+          throw new Error('stand.stubMain: ожидается булево');
+        }
+        out.stubMain = stand.stubMain;
+        break;
+      case 'serverLanguage': {
+        if (typeof stand.serverLanguage !== 'string' || stand.serverLanguage.trim() === '') {
+          throw new Error('stand.serverLanguage: ожидается языковой тег (ru, en, zh)');
+        }
+        const tag = normalizeLanguageTag(stand.serverLanguage);
+        if (!/^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(tag)) {
+          throw new Error('stand.serverLanguage: ожидается языковой тег (ru, en, zh, en-US)');
+        }
+        out.serverLanguage = tag;
+        break;
+      }
+      case 'scenarioSeed':
+        if (typeof stand.scenarioSeed !== 'string' || stand.scenarioSeed.trim() === '') {
+          throw new Error('stand.scenarioSeed: ожидается путь к скрипту-фикстуре');
+        }
+        out.scenarioSeed = stand.scenarioSeed;
+        break;
+      case 'clientEnv':
+      case 'serverEnv':
+        out[key] = normalizeStandEnv(stand[key], `stand.${key}`);
+        break;
+      case 'dialogQueue':
+        out.dialogQueue = validateDialogQueueSpec(stand.dialogQueue);
+        break;
+      case 'shellQueue':
+        out.shellQueue = validateShellQueueSpec(stand.shellQueue);
+        break;
+      default:
+        throw new Error(`stand.${key}: неизвестный флаг стенда`);
+    }
   }
-  if (stand.muteWsEvent === undefined) return null;
-  if (typeof stand.muteWsEvent !== 'string' || stand.muteWsEvent === '') {
-    throw new Error('stand.muteWsEvent: ожидается непустая строка');
+  if (Object.keys(out).length === 0) return null;
+  if (out.dialogQueue !== undefined && out.stubMain !== true) {
+    throw new Error('stand.dialogQueue требует stand.stubMain: true');
   }
-  return { muteWsEvent: stand.muteWsEvent };
+  if (out.shellQueue !== undefined && out.stubMain !== true) {
+    throw new Error('stand.shellQueue требует stand.stubMain: true');
+  }
+  if (out.clientEnv !== undefined) {
+    for (const key of Object.keys(out.clientEnv)) {
+      if (STUB_MANAGED_ENV_VARS.includes(key)) {
+        throw new Error(
+          `stand.clientEnv.${key}: управляется стендом (dialogQueue/shellQueue и переменные ` +
+            '{{dialogLog}}/{{shellLog}}/{{dialogCounter}}/{{shellCounter}}), уберите из clientEnv',
+        );
+      }
+      if (STUB_ONLY_ENV_VARS.includes(key) && out.stubMain !== true) {
+        throw new Error(`stand.clientEnv.${key}: переменная стаба main требует stand.stubMain: true`);
+      }
+    }
+  }
+  return out;
+}
+
+/** Имена стендовых переменных сценария `{{dialogLog}}`…, найденные в тексте. */
+export function scenarioStubVarNames(scenarioText) {
+  const names = [];
+  if (typeof scenarioText !== 'string') return names;
+  for (const name of ['dialogLog', 'dialogCounter', 'shellLog', 'shellCounter']) {
+    if (scenarioText.includes('{{' + name + '}}')) names.push(name);
+  }
+  return names;
+}
+
+/**
+ * Применить объявленные сценарием флаги стенда к разобранным опциям (CLI
+ * перекрывает объявление) и решить, включён ли стендовый стаб main.
+ *
+ * Если сценарий/окружение требует стаба (`stand.stubMain`, очереди, stub-only
+ * переменные `clientEnv`/окружения, `{{dialogLog}}`… в шагах), а стаб не
+ * включён (нет `stand.stubMain` и нет `--stub-main`, либо явный
+ * `--no-stub-main`), — ошибка с понятным текстом ДО запуска сервера и клиента:
+ * иначе сценарий завис бы в таймауте на неподменённом диалоге.
+ *
+ * @returns {{ opts: object, stubMain: boolean, stubReasons: string[] }}
+ */
+export function applyDeclaredStandFlags(opts, declared, { scenarioText = '', env = {} } = {}) {
+  const next = { ...opts };
+  const reasons = [];
+  if (declared !== null && declared !== undefined) {
+    if (next.muteWsEvent === '' && declared.muteWsEvent !== undefined) {
+      next.muteWsEvent = declared.muteWsEvent;
+    }
+    if (next.serverLanguage === null && declared.serverLanguage !== undefined) {
+      next.serverLanguage = declared.serverLanguage;
+    }
+    if (next.scenarioSeed === null && declared.scenarioSeed !== undefined) {
+      const baseDir = next.scenario === null ? process.cwd() : path.dirname(next.scenario);
+      next.scenarioSeed = path.resolve(baseDir, declared.scenarioSeed);
+    }
+    if (declared.stubMain === true) reasons.push('stand.stubMain');
+    if (declared.dialogQueue !== undefined) reasons.push('stand.dialogQueue');
+    if (declared.shellQueue !== undefined) reasons.push('stand.shellQueue');
+    if (declared.clientEnv !== undefined) {
+      for (const key of stubEnvKeys(declared.clientEnv)) reasons.push(`stand.clientEnv.${key}`);
+    }
+  }
+  for (const name of scenarioStubVarNames(scenarioText)) reasons.push(`{{${name}}}`);
+  for (const key of stubEnvKeys(env)) reasons.push(key);
+  const uniqueReasons = [...new Set(reasons)];
+  const declaredStub = declared?.stubMain === true;
+  let stubMain;
+  if (opts.stubMain === false) stubMain = false;
+  else if (opts.stubMain === true) stubMain = true;
+  else stubMain = declaredStub;
+  if (uniqueReasons.length > 0 && !stubMain) {
+    const detail =
+      declaredStub && opts.stubMain === false
+        ? 'сценарий объявляет stand.stubMain: true, но флаг --no-stub-main запрещает стаб'
+        : `сценарий требует стаба (${uniqueReasons.join(', ')}), но стаб не включён`;
+    throw new Error(
+      `стендовый стаб main: ${detail}; добавьте "stubMain": true в stand сценария или флаг ` +
+        '--stub-main (без стаба нативные диалоги, shell и локаль ОС не подменяются)',
+    );
+  }
+  return { opts: next, stubMain, stubReasons: uniqueReasons };
 }
 
 /**
@@ -759,11 +1071,15 @@ export function muteGateResult(stat) {
  * Нарушения правил серверного лога: `absent` — шаблон найден (нельзя),
  * `present` — шаблон не найден (обязан быть), `atMost` — совпадений больше
  * предела ИЛИ не найдено ни одного (вакуумный гейт: опечатка в pattern не
- * должна давать молчаливо зелёный прогон). Некорректная регулярка — ошибка
- * сценария (код возврата 2), а не «тихий пропуск». Счётчик и первые совпавшие
- * строки — в нарушении: по ним видно, СКОЛЬКО и КАКИЕ запросы нарушили гейт.
+ * должна давать молчаливо зелёный прогон), `atOnly` — в окне времени шага
+ * совпадений не ровно `count` ИЛИ шага с таким именем нет в отчёте прогона.
+ * Окна шагов (`steps` — `{ name, startedAtMs, endedAtMs }` из report.json)
+ * обязательны, если в правилах есть `atOnly`; строка без числового `time` в
+ * окно не попадает. Некорректная регулярка — ошибка сценария (код возврата 2),
+ * а не «тихий пропуск». Счётчик и первые совпавшие строки — в нарушении: по
+ * ним видно, СКОЛЬКО и КАКИЕ запросы нарушили гейт.
  */
-export function serverLogViolations(log, rules) {
+export function serverLogViolations(log, rules, steps = null) {
   const violations = [];
   const compile = (pattern) => {
     try {
@@ -812,6 +1128,62 @@ export function serverLogViolations(log, rules) {
       });
     }
   }
+  const atOnly = rules.atOnly ?? [];
+  if (atOnly.length > 0 && !Array.isArray(steps)) {
+    throw new Error(
+      'serverLog.atOnly: нужны метки времени шагов из отчёта прогона (третий аргумент serverLogViolations)',
+    );
+  }
+  /** Время строки лога (epoch ms из pino `"time"`); не-JSON/без time — null. */
+  const lineTime = (line) => {
+    try {
+      const parsed = JSON.parse(line);
+      return typeof parsed?.time === 'number' && Number.isFinite(parsed.time) ? parsed.time : null;
+    } catch {
+      return null;
+    }
+  };
+  for (const rule of atOnly) {
+    const regex = compile(rule.pattern);
+    // Окна всех шагов с этим именем: шаги одного прогона идут последовательно,
+    // поэтому окна не пересекаются и совпадение считается один раз.
+    const windows = (steps ?? []).filter((step) => step?.name === rule.step);
+    if (windows.length === 0) {
+      // Имени шага нет в отчёте — опечатка в step/шаг не выполнен: гейт
+      // вакуумный, это нарушение, а не «ноль совпадений в порядке нормы».
+      violations.push({
+        kind: 'atOnly',
+        pattern: rule.pattern,
+        step: rule.step,
+        expected: rule.count,
+        count: 0,
+        matches: [],
+        reason: 'step-not-found',
+      });
+      continue;
+    }
+    for (const step of windows) {
+      if (!Number.isFinite(step?.startedAtMs) || !Number.isFinite(step?.endedAtMs)) {
+        throw new Error(`serverLog.atOnly: у шага «${rule.step}» нет меток времени startedAtMs/endedAtMs`);
+      }
+    }
+    const matches = lines.filter((line) => {
+      if (!regex.test(line)) return false;
+      const time = lineTime(line);
+      if (time === null) return false;
+      return windows.some((step) => time >= step.startedAtMs && time <= step.endedAtMs);
+    });
+    if (matches.length !== rule.count) {
+      violations.push({
+        kind: 'atOnly',
+        pattern: rule.pattern,
+        step: rule.step,
+        expected: rule.count,
+        count: matches.length,
+        matches: matches.slice(0, 3).map((line) => line.slice(0, 400)),
+      });
+    }
+  }
   return violations;
 }
 
@@ -835,8 +1207,68 @@ async function seedStand(base, key, opts) {
   return { networkId, networkName: opts.seedName, homeId: home.id, thoughtId: thought.id };
 }
 
+/**
+ * Переменные прогона сценария, известные стенду (`--var` раннера): адрес и
+ * ключ стенда, засев (`seedTitle`/`seedComment`), id засеянной сети и
+ * переменные фикстуры `--scenario-seed`. Переменные фикстуры идут последними:
+ * её id — про созданные ею сущности, и для одноимённого ключа они точнее общих
+ * id стенда.
+ */
+export function collectProbeVars(opts, ports, seed, key, fixtureVars = {}, standVars = {}) {
+  const vars = {
+    serverUrl: ports.serverRoot,
+    apiKey: key,
+    seedTitle: opts.seedTitle,
+    seedComment: opts.seedComment,
+  };
+  if (seed !== null) {
+    vars.networkId = seed.networkId;
+    vars.networkName = seed.networkName;
+    vars.thoughtId = seed.thoughtId;
+    vars.homeId = seed.homeId;
+  }
+  for (const [name, value] of Object.entries(standVars)) vars[name] = value;
+  for (const [name, value] of Object.entries(fixtureVars)) vars[name] = value;
+  return vars;
+}
+
+/**
+ * Подставить `{{имя}}` из переменных прогона в строку — общая с раннером
+ * реализация `substituteVarsInString` (`ui-probe-scenario.mjs`): `{{text:…}}`
+ * не трогается, неизвестное имя остаётся как есть (раннер на нём падает
+ * раньше).
+ */
+export function substituteProbeVars(text, vars) {
+  return substituteVarsInString(text, (key) =>
+    Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : undefined,
+  );
+}
+
+/**
+ * Правила `serverLog` с подставленными `{{переменные}}`: раннер подставляет
+ * переменные во ВСЮ строку сценария — включая имена шагов и шаблоны правил.
+ * Подстановка идёт во ВСЕ виды правил (`absent`, `present`, `atMost.pattern`,
+ * `atOnly.pattern`, `atOnly.step`): без неё `atOnly.step: "probe-{{networkId}}"`
+ * сравнивался бы с сырым именем шага отчёта `probe-<id>` и давал ложный
+ * `step-not-found` (замечание верификатора, задача 5eea6e62).
+ */
+export function resolveLogRuleVars(rules, vars) {
+  if (rules === null || rules === undefined) return rules;
+  const s = (text) => substituteProbeVars(text, vars);
+  return {
+    absent: (rules.absent ?? []).map(s),
+    present: (rules.present ?? []).map(s),
+    atMost: (rules.atMost ?? []).map((rule) => ({ pattern: s(rule.pattern), max: rule.max })),
+    atOnly: (rules.atOnly ?? []).map((rule) => ({
+      pattern: s(rule.pattern),
+      step: s(rule.step),
+      count: rule.count,
+    })),
+  };
+}
+
 /** Подтянуть id/ключ/адрес сценарию; собрать команду ui-probe. */
-export function buildProbeArgs(opts, ports, seed, key, fixtureVars = {}) {
+export function buildProbeArgs(opts, ports, seed, key, fixtureVars = {}, standVars = {}) {
   const args = [path.join(clientDir, 'scripts', 'ui-probe.mjs')];
   // В интерактивном режиме сценария нет — не подставляем «--scenario null».
   if (opts.scenario !== null) args.push('--scenario', opts.scenario);
@@ -852,28 +1284,34 @@ export function buildProbeArgs(opts, ports, seed, key, fixtureVars = {}) {
     // холодный старт: в диагностике таймаутов он назван своим именем, а не
     // «шаг упал» (ошибка af96d388).
     '--cold-start',
-    // Подстановки для онбординга и шагов api/селекторов сценария.
-    '--var',
-    `serverUrl=${ports.serverRoot}`,
-    '--var',
-    `apiKey=${key}`,
-    '--var',
-    `seedTitle=${opts.seedTitle}`,
-    '--var',
-    `seedComment=${opts.seedComment}`,
   );
-  if (seed !== null) {
-    args.push('--var', `networkId=${seed.networkId}`);
-    args.push('--var', `networkName=${seed.networkName}`);
-    args.push('--var', `thoughtId=${seed.thoughtId}`);
-    args.push('--var', `homeId=${seed.homeId}`);
-  }
-  // Переменные фикстуры сценария идут последними: её id — про созданные ею
-  // сущности, и для одноимённого ключа они точнее общих id стенда.
-  for (const [name, value] of Object.entries(fixtureVars)) {
+  // Подстановки для онбординга и шагов api/селекторов сценария.
+  const vars = collectProbeVars(opts, ports, seed, key, fixtureVars, standVars);
+  for (const [name, value] of Object.entries(vars)) {
     args.push('--var', `${name}=${value}`);
   }
   return args;
+}
+
+/** Подставить `{{имя}}` в значение очереди стаба рекурсивно (строки/массивы/объекты). */
+function substituteQueueVars(value, vars, where) {
+  if (typeof value === 'string') {
+    const out = substituteProbeVars(value, vars);
+    if (out.includes('{{')) {
+      throw new Error(
+        `${where}: в значении осталась подстановка (${out}) — переменная не задана ` +
+          `(доступны: ${Object.keys(vars).sort().join(', ')})`,
+      );
+    }
+    return out;
+  }
+  if (Array.isArray(value)) return value.map((item) => substituteQueueVars(item, vars, where));
+  if (value !== null && typeof value === 'object') {
+    const out = {};
+    for (const [key, item] of Object.entries(value)) out[key] = substituteQueueVars(item, vars, where);
+    return out;
+  }
+  return value;
 }
 
 async function main(argv) {
@@ -881,6 +1319,53 @@ async function main(argv) {
   if (opts.help) {
     process.stdout.write(HELP);
     return 0;
+  }
+
+  // Флаги стенда, объявленные сценарием (верхний ключ `stand`, ошибка
+  // 5de0d411; режим стаба main — ошибка e0c0ef0c, круг 2): читаются ДО
+  // запуска сервера и клиента, чтобы сценарий без включённого стаба упал
+  // понятной ошибкой стенда (код 2), а не таймаутом шага.
+  let scenarioText = '';
+  if (opts.scenario !== null) {
+    try {
+      scenarioText = readFileSync(opts.scenario, 'utf8');
+    } catch (err) {
+      throw new Error(
+        `не удалось прочитать сценарий «${opts.scenario}»: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+  const declared = opts.scenario !== null ? readScenarioStandFlags(opts.scenario) : null;
+  const applied = applyDeclaredStandFlags(opts, declared, { scenarioText, env: process.env });
+  Object.assign(opts, applied.opts);
+  const stubMain = applied.stubMain;
+  if (declared !== null) {
+    const parts = [];
+    if (declared.muteWsEvent !== undefined && opts.muteWsEvent === declared.muteWsEvent) {
+      parts.push(`подавление WS «${declared.muteWsEvent}»`);
+    }
+    if (declared.stubMain === true) {
+      parts.push(stubMain ? 'стаб main' : 'стаб main запрещён (--no-stub-main)');
+    }
+    if (declared.serverLanguage !== undefined && opts.serverLanguage === declared.serverLanguage) {
+      parts.push(`язык сервера ${declared.serverLanguage}`);
+    }
+    if (declared.scenarioSeed !== undefined && opts.scenarioSeed !== null) {
+      parts.push(`фикстура ${path.basename(opts.scenarioSeed)}`);
+    }
+    if (declared.dialogQueue !== undefined) parts.push('очередь диалогов');
+    if (declared.shellQueue !== undefined) parts.push('очередь shell');
+    if (declared.clientEnv !== undefined && Object.keys(declared.clientEnv).length > 0) {
+      parts.push(`окружение клиента (${Object.keys(declared.clientEnv).join(', ')})`);
+    }
+    if (declared.serverEnv !== undefined && Object.keys(declared.serverEnv).length > 0) {
+      parts.push(`окружение сервера (${Object.keys(declared.serverEnv).join(', ')})`);
+    }
+    if (parts.length > 0) {
+      process.stdout.write(`ui-probe-stand: флаги сценария: ${parts.join(', ')}\n`);
+    }
+  } else if (stubMain) {
+    process.stdout.write('ui-probe-stand: флаги CLI: стаб main\n');
   }
 
   const cliEntry = path.join(serverDir, 'dist', 'cli.js');
@@ -900,20 +1385,6 @@ async function main(argv) {
   mkdirSync(outDir, { recursive: true });
   opts.out = outDir;
 
-  // Флаги стенда, объявленные сценарием (верхний ключ `stand`, ошибка
-  // 5de0d411): гейт не должен ложно краснеть, если прогоняющий не помнит
-  // флаг из `description`. Явный флаг CLI уже лежит в opts и перекрывает
-  // объявление.
-  if (opts.scenario !== null) {
-    const declared = readScenarioStandFlags(opts.scenario);
-    if (declared !== null && opts.muteWsEvent === '') {
-      opts.muteWsEvent = declared.muteWsEvent;
-      process.stdout.write(
-        `ui-probe-stand: флаги сценария: подавление WS «${declared.muteWsEvent}»\n`,
-      );
-    }
-  }
-
   const serverPort = opts.serverPort > 0 ? opts.serverPort : await freePort();
   const cdpPort = opts.cdpPort > 0 ? opts.cdpPort : await freePort();
   const serverRoot = `http://127.0.0.1:${serverPort}`;
@@ -931,6 +1402,32 @@ async function main(argv) {
   });
 
   try {
+    // Стендовый стаб main (--stub-main / stand.stubMain): копия собранного
+    // клиента во временном каталоге стенда, патчится только КОПИЯ — общий
+    // client/out остаётся нетронутым. Подготовка ВНУТРИ try: ошибка подготовки
+    // (нет якоря/сборки) должна убрать временный каталог стенда в finally.
+    let stubPlan = null;
+    if (stubMain) {
+      const sourceOut = opts.clientOut ?? path.join(clientDir, 'out');
+      const appDir = path.join(work, 'app');
+      const prepared = prepareStubApp({ outSourceDir: sourceOut, appDir, clientDir, repoRoot });
+      const stubDir = path.join(work, 'stub');
+      mkdirSync(stubDir, { recursive: true });
+      stubPlan = {
+        appDir,
+        mainFile: prepared.mainFile,
+        sourceOut,
+        dialogLog: path.join(stubDir, 'dialogs.log'),
+        dialogCounter: path.join(stubDir, 'dialog.counter'),
+        shellLog: path.join(stubDir, 'shell.log'),
+        shellCounter: path.join(stubDir, 'shell.counter'),
+      };
+      process.stdout.write(
+        `ui-probe-stand: стаб main — копия ${sourceOut} в ${appDir}; журналы: ` +
+          `${stubPlan.dialogLog}, ${stubPlan.shellLog}\n`,
+      );
+    }
+
     // --- 1. Данные: копия полигона либо свежая инициализация --------------
     let apiKey = opts.apiKey;
     if (opts.dataFrom !== null) {
@@ -954,7 +1451,12 @@ async function main(argv) {
 
     // --- 2. Сервер ---------------------------------------------------------
     const server = spawnNode(serverEntry, [], {
-      env: { ETN_DATA_DIR: dataDir, ETN_PORT: String(serverPort), ETN_HOST: '127.0.0.1' },
+      env: {
+        ETN_DATA_DIR: dataDir,
+        ETN_PORT: String(serverPort),
+        ETN_HOST: '127.0.0.1',
+        ...(declared?.serverEnv ?? {}),
+      },
     });
     children.push(server);
     if (!(await waitHttp(`${apiBase}/health`, 30000, () => server.child.exitCode === null))) {
@@ -1088,8 +1590,65 @@ async function main(argv) {
       fixtureVars = parseFixtureVars(fixture.getStdout());
     }
 
+    // --- 3в. Окружение стаба и очереди ответов ------------------------------
+    // Переменные журналов стаба доступны сценарию как {{dialogLog}},
+    // {{dialogCounter}}, {{shellLog}}, {{shellCounter}} (шаг fileLog).
+    const standVars =
+      stubPlan === null
+        ? {}
+        : {
+            dialogLog: stubPlan.dialogLog,
+            dialogCounter: stubPlan.dialogCounter,
+            shellLog: stubPlan.shellLog,
+            shellCounter: stubPlan.shellCounter,
+          };
+    let dialogQueueValue;
+    let shellQueueValue;
+    let clientEnv = {};
+    const launcherArgs = ['--port', String(cdpPort), '--profile', profileDir];
+    if (stubPlan !== null) {
+      const queueVars = { ...standVars, dataDir, workDir: work, ...fixtureVars };
+      if (declared?.dialogQueue !== undefined) {
+        dialogQueueValue = buildDialogQueue(
+          substituteQueueVars(declared.dialogQueue, queueVars, 'dialogQueue'),
+          { dataDir, workDir: work },
+        );
+      }
+      if (declared?.shellQueue !== undefined) {
+        shellQueueValue = buildShellQueue(
+          substituteQueueVars(declared.shellQueue, queueVars, 'shellQueue'),
+        );
+      }
+      // Нейтрализуем унаследованные ветки стаба, чтобы прогон был
+      // детерминированным; нужные сценарий включает через stand.clientEnv.
+      clientEnv = {
+        ETN_FAKE_SYSTEM_LANGS: '',
+        ETN_FAULT_SAFE_STORAGE: '',
+        ETN_FAULT_CONNECTION_LOST: '',
+        ETN_DIALOG_RESULT: '',
+        ETN_SHELL_RESULT: '',
+        ...(declared?.clientEnv ?? {}),
+        ETN_DIALOG_LOG: stubPlan.dialogLog,
+        ETN_DIALOG_COUNTER: stubPlan.dialogCounter,
+        ETN_SHELL_LOG: stubPlan.shellLog,
+        ETN_SHELL_COUNTER: stubPlan.shellCounter,
+      };
+      if (dialogQueueValue !== undefined) clientEnv.ETN_DIALOG_RESULT = JSON.stringify(dialogQueueValue);
+      if (shellQueueValue !== undefined) clientEnv.ETN_SHELL_RESULT = JSON.stringify(shellQueueValue);
+      launcherArgs.push('--app', stubPlan.appDir);
+      const describeQueue = (value) => (Array.isArray(value) ? `${value.length} ответов` : '1 ответ');
+      process.stdout.write(
+        `ui-probe-stand: стаб main: клиент из копии ${stubPlan.appDir}` +
+          (dialogQueueValue === undefined ? '' : `; очередь диалогов — ${describeQueue(dialogQueueValue)}`) +
+          (shellQueueValue === undefined ? '' : `; очередь shell — ${describeQueue(shellQueueValue)}`) +
+          '\n',
+      );
+    } else if (declared?.clientEnv !== undefined) {
+      clientEnv = { ...declared.clientEnv };
+    }
+
     // --- 4. Скрытый клиент -------------------------------------------------
-    const launcher = spawnNode(launcherEntry, ['--port', String(cdpPort), '--profile', profileDir]);
+    const launcher = spawnNode(launcherEntry, launcherArgs, { env: clientEnv });
     children.push(launcher);
     if (
       !(await waitHttp(`http://127.0.0.1:${cdpPort}/json/version`, 60000, () => launcher.child.exitCode === null))
@@ -1100,13 +1659,8 @@ async function main(argv) {
 
     // Онбординг (переменная serverUrl) идёт через прокси задержки, шаги `api`
     // — напрямую: служебные проверки не должны ждать медленную сеть.
-    const probeArgs = buildProbeArgs(
-      opts,
-      { cdp: cdpPort, apiBase, serverRoot: clientRoot },
-      seed,
-      apiKey,
-      fixtureVars,
-    );
+    const standPorts = { cdp: cdpPort, apiBase, serverRoot: clientRoot };
+    const probeArgs = buildProbeArgs(opts, standPorts, seed, apiKey, fixtureVars, standVars);
 
     // --- 5а. Прогон сценария ----------------------------------------------
     if (opts.scenario !== null) {
@@ -1116,9 +1670,23 @@ async function main(argv) {
       // Правила серверного лога из сценария (`serverLog`): «чужой запрос не
       // ушёл» проверяется по логу сервера — рендерер его не видит.
       if (code === 0) {
-        const rules = readScenarioLogRules(opts.scenario);
-        if (rules !== null) {
-          const violations = serverLogViolations(server.getLog(), rules);
+        const rawRules = readScenarioLogRules(opts.scenario);
+        if (rawRules !== null) {
+          // Раннер подставляет переменные прогона во всю строку сценария
+          // (включая имена шагов и шаблоны), поэтому правила проверяются в том
+          // же виде — иначе atOnly.step «probe-{{networkId}}» не находит шаг
+          // «probe-<id>» в отчёте прогона (задача 5eea6e62).
+          const rules = resolveLogRuleVars(
+            rawRules,
+            collectProbeVars(opts, standPorts, seed, apiKey, fixtureVars, standVars),
+          );
+          // Правилам atOnly нужны окна времени шагов прогона (`report.json`
+          // пишет ui-probe.mjs в --out); без них правило не проверить.
+          const stepWindows =
+            (rules.atOnly?.length ?? 0) > 0
+              ? readReportStepWindows(path.join(opts.out, 'report.json'))
+              : null;
+          const violations = serverLogViolations(server.getLog(), rules, stepWindows);
           for (const violation of violations) {
             const label =
               violation.kind === 'absent'
@@ -1127,10 +1695,16 @@ async function main(argv) {
                   ? violation.count === 0
                     ? 'шаблон не совпал ни разу — гейт вакуумный'
                     : `превышен предел ${violation.max}`
-                  : 'не найдено обязательное';
+                  : violation.kind === 'atOnly'
+                    ? violation.reason === 'step-not-found'
+                      ? `шаг «${violation.step}» не найден в отчёте прогона — гейт вакуумный`
+                      : `в окне шага «${violation.step}» совпадений ${violation.count}, ожидалось ${violation.expected}`
+                    : 'не найдено обязательное';
             process.stderr.write(
               `ui-probe-stand: серверный лог — ${label} «${violation.pattern}»` +
-                (violation.count > 0 ? ` (строк: ${violation.count})` : '') +
+                (violation.count > 0 && violation.kind !== 'atOnly'
+                  ? ` (строк: ${violation.count})`
+                  : '') +
                 '\n',
             );
             for (const line of violation.matches ?? []) {
@@ -1142,7 +1716,8 @@ async function main(argv) {
             code = 1;
           } else {
             // Счётчик на успехе: видно, сколько совпадений реально дал каждый
-            // atMost-шаблон (иначе «зелёный» не отличить от вакуумного).
+            // atMost-шаблон (иначе «зелёный» не отличить от вакуумного), и что
+            // atOnly-правило сработало ровно ожиданное число раз в окне шага.
             const atMostReport = (rules.atMost ?? [])
               .map((rule) => {
                 const count = server
@@ -1152,9 +1727,16 @@ async function main(argv) {
                 return `${count}/${rule.max}`;
               })
               .join(', ');
+            const atOnlyReport = (rules.atOnly ?? [])
+              .map((rule) => `${rule.count}/${rule.count} @ ${rule.step}`)
+              .join(', ');
+            const summary = [
+              atMostReport === '' ? '' : `atMost: ${atMostReport}`,
+              atOnlyReport === '' ? '' : `atOnly: ${atOnlyReport}`,
+            ].filter((part) => part !== '');
             process.stdout.write(
               'ui-probe-stand: серверный лог соответствует правилам сценария' +
-                (atMostReport === '' ? '' : ` (atMost: ${atMostReport})`) +
+                (summary.length === 0 ? '' : ` (${summary.join('; ')})`) +
                 '\n',
             );
           }

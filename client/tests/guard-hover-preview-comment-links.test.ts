@@ -31,6 +31,7 @@ import { WIKI_LINK_CLASS, WIKI_LINK_ID_ATTR } from '@etn/markdown';
 
 import { wireCommentLinksInDom } from '../src/renderer/lib/hover-preview.js';
 import { ShimElement } from './dom-shim.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const HOVER_PREVIEW = readFileSync(
   resolve(import.meta.dirname, '..', 'src', 'renderer', 'lib', 'hover-preview.ts'),
@@ -174,3 +175,23 @@ describe('wireCommentLinksInDom: разметка и идемпотентнос�
     assert.equal(anchor.listeners['click']?.length ?? 0, 0);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'd2abbb35ac82f5c3';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'resolveCommentContent зовёт wireCommentLinksInDom(view)', hash: '7308be2aed124f7a' },
+  { name: 'разметка идёт ПОСЛЕ вставки отрендеренного HTML и на том же view', hash: '47f8348f9cac7e08' },
+  { name: 'все резолверы, рендерящие body_html, размечают ссылки', hash: 'bfefffcb0b03b92f' },
+  { name: 'мыслевая ссылка своей сети → wiki-thought, чужой → wiki-cross-network', hash: '1a01f1831db80583' },
+  { name: 'легаси-ссылка по имени → wiki-legacy-name, обычный <a href> → link', hash: '8cc5c18c68417138' },
+  { name: '<a> с картинкой не размечается — точкой владеет лупа (d0338c48)', hash: '493e948a3e01871c' },
+  { name: 'двойной wire не плодит обработчиков и не меняет разметку', hash: '03f17a5cac4d8353' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-hover-preview-comment-links.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

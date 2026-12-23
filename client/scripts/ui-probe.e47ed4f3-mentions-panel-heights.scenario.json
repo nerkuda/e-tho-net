@@ -1,0 +1,641 @@
+{
+  "name": "e47ed4f3-mentions-panel-heights",
+  "description": "GUI-сценарий ошибки e47ed4f3 (ревизия 0.17.3 вкладки «Упоминания»): пропорциональные панели групп и полосы только между развёрнутыми соседями. Сид стенда — фикстура ui-probe.e47ed4f3-seed.mjs (stand.scenarioSeed): у штатной мысли стенда длинная группа «Упоминания в тексте» (26 строк) и две пустые группы — «Ссылки на мысль» и «Публикации». Проверяется: все три группы развёрнуты без настроенных весов — равные доли (заголовки и видимые полосы вычтены); перетаскивание первой полосы вниз и вверх с промежуточными замерами во время движения (1:1, сумма пары постоянна, скачка при отпускании нет); веса записаны в L4 editor_list_heights ровно под тремя ключами групп (без links.mentions); сворачивание и разворачивание средней и крайней групп сохраняет веса и пропорции; при свёрнутой крайней полоса двух оставшихся действует и не меняет вес свёрнутой; при свёрнутой средней полос нет вовсе; все свёрнуты — тел и полос нет; одна развёрнутая занимает всё место; скрытая полоса бездействует для мыши/программного пути, вне фокуса и Tab; клавиатурный контракт полосы (стрелки 1:1, Enter коммитит, Esc отменяет); realtime-волна новой строки упоминания не сбрасывает высоты; повторный вход в редактор (смена мысли и возврат) и перезапуск клиента восстанавливают доли из L4. Без скриншотов: доказательства — DOM-пробы высот, вычисленный display/hidden полос и L4. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e47ed4f3-mentions-panel-heights.scenario.json (стенд объявляет stand.stubMain и stand.scenarioSeed; для отдельной сборки — --client-out <каталог>).",
+  "stand": {
+    "stubMain": true,
+    "scenarioSeed": "ui-probe.e47ed4f3-seed.mjs"
+  },
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "seeded-cloud-visible",
+      "waitFor": "(() => { const el = document.querySelector('.cloud[data-id=\"{{thoughtId}}\"]'); return el !== null && el.getBoundingClientRect().width > 0; })()",
+      "timeout": 30000
+    },
+    {
+      "name": "open-seeded-thought",
+      "probe": "(() => { const el = [...document.querySelectorAll('.cloud[data-id=\"{{thoughtId}}\"]')].find((c) => c.getBoundingClientRect().width > 0); if (el === undefined) return 'no-cloud'; el.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "editor-ready",
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}' && document.querySelectorAll('.editor-tab').length === 7",
+      "timeout": 30000
+    },
+    {
+      "name": "open-links-tab",
+      "probe": "(() => { const tab = [...document.querySelectorAll('.editor-tab')][3]; if (tab === undefined) return 'no-tab'; tab.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "links-tab-ready",
+      "waitFor": "(() => { const r = document.querySelector('.links-tab'); if (r === null || r.getBoundingClientRect().height <= 0) return false; return ['links.backlinks', 'links.text-mentions', 'links.publications'].every((k) => document.querySelector('.links-tab > [data-group-id=\"' + k + '\"]') !== null); })()",
+      "timeout": 30000
+    },
+    {
+      "name": "install-core",
+      "eval": "(() => {\n  const KEYS = ['links.backlinks', 'links.text-mentions', 'links.publications'];\n  const NET = '{{networkId}}';\n  const H = { keys: KEYS, saved: {} };\n  H.root = () => document.querySelector('.links-tab');\n  H.group = (k) => document.querySelector('.links-tab > [data-group-id=\"' + k + '\"]');\n  H.header = (k) => { const g = H.group(k); return g ? g.querySelector(':scope > .group-header') : null; };\n  H.body = (k) => { const g = H.group(k); return g ? g.querySelector(':scope > .group-body') : null; };\n  H.expanded = (k) => { const h = H.header(k); return h !== null && h.getAttribute('aria-expanded') === 'true'; };\n  H.expandedAll = () => KEYS.map(H.expanded);\n  H.toggle = (k) => { const h = H.header(k); if (!h) return 'no-header'; h.click(); return 'ok'; };\n  H.expand = (k) => { if (!H.expanded(k)) H.toggle(k); return H.expanded(k); };\n  H.collapse = (k) => { if (H.expanded(k)) H.toggle(k); return !H.expanded(k); };\n  H.splitters = () => [...document.querySelectorAll('.links-tab > .row-splitter')];\n  H.splitter = (i) => H.splitters()[i] ?? null;\n  H.splitterInfo = () => H.splitters().map((s) => { const r = s.getBoundingClientRect(); return { hidden: s.hidden, display: getComputedStyle(s).display, height: Math.round(r.height * 10) / 10 }; });\n  H.splitterHeights = () => { const info = H.splitterInfo(); const out = []; for (let i = 0; i < 2; i += 1) { const s = H.splitter(i); const visible = s !== null && !s.hidden && info[i] !== undefined && info[i].display !== 'none'; out.push(visible ? info[i].height : 0); } return out; };\n  H.heights = () => { const out = {}; for (const k of KEYS) { const b = H.body(k); out[k] = b ? Math.round(b.getBoundingClientRect().height * 10) / 10 : null; } return out; };\n  H.values = () => { const hs = H.heights(); return KEYS.map((k) => hs[k]); };\n  H.container = () => Math.round(H.root().getBoundingClientRect().height * 10) / 10;\n  H.overheads = () => KEYS.map((k) => { const g = H.group(k); const h = H.header(k); if (!g || !h) return 0; const cs = getComputedStyle(g); const bt = parseFloat(cs.borderTopWidth) || 0; const bb = parseFloat(cs.borderBottomWidth) || 0; return h.getBoundingClientRect().height + bt + bb; });\n  H.overheadSum = () => H.overheads().reduce((a, b) => a + b, 0);\n  H.available = () => Math.round((H.container() - H.overheadSum() - H.splitterHeights().reduce((a, b) => a + b, 0)) * 10) / 10;\n  H.maxDiff = (arr) => { const vals = arr.filter((v) => typeof v === 'number'); if (vals.length === 0) return -1; return Math.round((Math.max(...vals) - Math.min(...vals)) * 10) / 10; };\n  H.equal = (tol) => { const hs = H.values().filter((v) => v !== null); return hs.length > 0 && H.maxDiff(hs) <= tol; };\n  H.sumMatches = (tol) => { const sum = H.values().filter((v) => v !== null).reduce((a, b) => a + b, 0); return Math.abs(sum - H.available()) <= (tol ?? 2); };\n  H.inlineReady = () => KEYS.every((k) => { const b = H.body(k); return H.expanded(k) ? b !== null && b.style.height !== '' && parseFloat(b.style.height) > 0 : b === null; });\n  H.visibleAll = () => { const info = H.splitterInfo(); return info.length === 2 && info.every((s) => s.hidden === false && s.display !== 'none' && s.height > 0); };\n  H.hiddenAll = () => { const info = H.splitterInfo(); return info.length === 2 && info.every((s) => s.hidden === true && s.display === 'none' && s.height === 0); };\n  H.frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))));\n  H.sleep = (ms) => new Promise((r) => setTimeout(() => r(true), ms));\n  H.l4 = async () => { const raw = await window.etn.ui.getState(NET, 'editor_list_heights'); if (!raw) return {}; try { const v = typeof raw === 'string' ? JSON.parse(raw) : raw; return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; } };\n  H.l4Keys = async () => Object.keys(await H.l4()).sort();\n  H.proportional = async (tol) => { const w = await H.l4(); const hs = H.heights(); const avail = H.available(); const active = KEYS.filter((k) => H.expanded(k)); const sum = active.reduce((a, k) => a + (typeof w[k] === 'number' ? w[k] : 0), 0); if (sum <= 0) return { ok: false, error: 'no-weights', w, hs }; const ok = KEYS.every((k) => H.expanded(k) ? (typeof hs[k] === 'number' && Math.abs(hs[k] - avail * w[k] / sum) <= tol) : hs[k] === null) && H.sumMatches(2); return ok ? 'ok' : { hs, w, avail, sum, active }; };\n  window.__e47 = H;\n  return 'ok';\n})()"
+    },
+    {
+      "name": "install-drag",
+      "eval": "(() => {\n  const H = window.__e47;\n  const KEYS = H.keys;\n  const mk = (buttons) => ({ bubbles: true, cancelable: true, pointerId: 7, pointerType: 'mouse', isPrimary: true, button: 0, buttons });\n  H.expectedFromStart = (deltas) => { const d = H.drag; const out = {}; KEYS.forEach((k, j) => { const delta = deltas ? deltas[j] : null; out[k] = delta === null || d.start[k] === null ? null : Math.round((d.start[k] + delta) * 100) / 100; }); return out; };\n  H.beginDrag = (i) => {\n    const s = H.splitter(i);\n    if (!s) return { drag: false, error: 'no-splitter' };\n    const r = s.getBoundingClientRect();\n    const start = H.heights();\n    const pairKeys = [KEYS[i], KEYS[i + 1]];\n    const d = { s, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), origCapture: Element.prototype.setPointerCapture, origRelease: Element.prototype.releasePointerCapture, start, pairKeys, pairSum: (start[pairKeys[0]] ?? 0) + (start[pairKeys[1]] ?? 0) };\n    H.drag = d;\n    Element.prototype.setPointerCapture = function () {};\n    Element.prototype.releasePointerCapture = function () {};\n    s.dispatchEvent(new PointerEvent('pointerdown', { ...mk(1), clientX: d.x, clientY: d.y }));\n    const drag = s.classList.contains('dragging') === true;\n    if (!drag) { Element.prototype.setPointerCapture = d.origCapture; Element.prototype.releasePointerCapture = d.origRelease; H.drag = null; }\n    return { drag, start };\n  };\n  H.moveDrag = async (dy, deltas, tol) => {\n    const d = H.drag;\n    if (!d) return { error: 'no-drag' };\n    const t = tol ?? 2;\n    const expected = H.expectedFromStart(deltas);\n    d.s.dispatchEvent(new PointerEvent('pointermove', { ...mk(1), clientX: d.x, clientY: d.y + dy }));\n    const deadline = performance.now() + 1500;\n    let hs = H.heights();\n    for (;;) {\n      await H.frame();\n      hs = H.heights();\n      const pairNow = (hs[d.pairKeys[0]] ?? 0) + (hs[d.pairKeys[1]] ?? 0);\n      const ok = KEYS.every((k) => expected[k] === null ? hs[k] === null : typeof hs[k] === 'number' && Math.abs(hs[k] - expected[k]) <= t) && Math.abs(pairNow - d.pairSum) <= t;\n      if (ok || performance.now() >= deadline) return ok ? 'ok' : { dy, heights: hs, expected, pairSum: { before: d.pairSum, after: pairNow } };\n    }\n  };\n  H.endDrag = async (dy, deltas, tol) => {\n    const d = H.drag;\n    if (!d) return { error: 'no-drag' };\n    const t = tol ?? 2;\n    const expected = H.expectedFromStart(deltas);\n    d.s.dispatchEvent(new PointerEvent('pointerup', { ...mk(0), clientX: d.x, clientY: d.y + dy }));\n    Element.prototype.setPointerCapture = d.origCapture;\n    Element.prototype.releasePointerCapture = d.origRelease;\n    H.drag = null;\n    await H.frame();\n    await H.frame();\n    const hs = H.heights();\n    const dragging = d.s.classList.contains('dragging');\n    const pairNow = (hs[d.pairKeys[0]] ?? 0) + (hs[d.pairKeys[1]] ?? 0);\n    const ok = !dragging && KEYS.every((k) => expected[k] === null ? hs[k] === null : typeof hs[k] === 'number' && Math.abs(hs[k] - expected[k]) <= t) && Math.abs(pairNow - d.pairSum) <= t;\n    return ok ? 'ok' : { dragging, heights: hs, expected, pairSum: { before: d.pairSum, after: pairNow } };\n  };\n  H.tryHiddenDrag = (i) => {\n    const s = H.splitter(i);\n    if (!s) return { error: 'no-splitter' };\n    s.dispatchEvent(new PointerEvent('pointerdown', { ...mk(1), pointerId: 9, clientX: 10, clientY: 10 }));\n    const dragging = s.classList.contains('dragging');\n    s.dispatchEvent(new PointerEvent('pointermove', { ...mk(1), pointerId: 9, clientX: 10, clientY: 60 }));\n    s.dispatchEvent(new PointerEvent('pointerup', { ...mk(0), pointerId: 9, clientX: 10, clientY: 60 }));\n    return dragging ? { dragging: true } : 'ok';\n  };\n  H.addMention = async () => {\n    const NET = '{{networkId}}';\n    const thought = await window.etn.thoughts.create(NET, { title: 'Упоминатель realtime e47ed4f3' });\n    const body = 'Realtime e47ed4f3: ' + '{{seedTitle}}' + ' упомянута в тексте нового комментария.';\n    await window.etn.comments.createMulti(NET, [{ owner_type: 'thought', owner_id: thought.id }], { kind: 'permanent', title: null, body_md: body, use_time: false });\n    return thought.id;\n  };\n  return 'ok';\n})()"
+    },
+    {
+      "name": "initial-expanded",
+      "probe": "window.__e47.expandedAll()",
+      "expect": [
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "name": "expand-backlinks",
+      "probe": "window.__e47.expand('links.backlinks')",
+      "expect": true
+    },
+    {
+      "name": "expand-mentions",
+      "probe": "window.__e47.expand('links.text-mentions')",
+      "expect": true
+    },
+    {
+      "name": "mentions-rows-26",
+      "waitFor": "document.querySelectorAll('.links-tab > [data-group-id=\"links.text-mentions\"] .mention-item').length === 26",
+      "timeout": 30000
+    },
+    {
+      "name": "expand-publications",
+      "probe": "window.__e47.expand('links.publications')",
+      "expect": true
+    },
+    {
+      "name": "empty-groups-ready",
+      "waitFor": "(() => { const q = (k) => document.querySelector('.links-tab > [data-group-id=\"' + k + '\"] .mentions-body > p.muted'); return q('links.backlinks') !== null && q('links.publications') !== null; })()",
+      "timeout": 30000
+    },
+    {
+      "name": "layout-visible",
+      "waitFor": "(() => { const H = window.__e47; const v = H.values(); return v.every((x) => typeof x === 'number' && x > 0); })()",
+      "timeout": 15000
+    },
+    {
+      "name": "equal-shares",
+      "probe": "(() => { const H = window.__e47; const v = H.values(); const avail = H.available(); const expected = Math.round((avail / 3) * 10) / 10; const ok = H.equal(2) && Math.abs(v[0] - expected) <= 2 && H.sumMatches(2); return ok ? 'ok' : { heights: H.heights(), expected, available: avail, container: H.container(), overheads: H.overheads(), splitters: H.splitterInfo() }; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "splitters-visible",
+      "probe": "(() => { const H = window.__e47; return H.visibleAll() ? 'ok' : H.splitterInfo(); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "drag0-begin",
+      "probe": "(() => { const H = window.__e47; const r = H.beginDrag(0); H.saved.drag0Start = r.start; return r.drag === true ? 'ok' : r; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "drag0-plus20",
+      "probe": "window.__e47.moveDrag(20, [20, -20, 0], 2)",
+      "expect": "ok"
+    },
+    {
+      "name": "drag0-minus10",
+      "probe": "window.__e47.moveDrag(-10, [-10, 10, 0], 2)",
+      "expect": "ok"
+    },
+    {
+      "name": "drag0-plus15",
+      "probe": "window.__e47.moveDrag(15, [15, -15, 0], 2)",
+      "expect": "ok"
+    },
+    {
+      "name": "drag0-end",
+      "probe": "window.__e47.endDrag(15, [15, -15, 0], 2)",
+      "expect": "ok"
+    },
+    {
+      "name": "l4-weights-saved",
+      "waitFor": "(async () => { const v = await window.__e47.l4(); return ['links.backlinks', 'links.text-mentions', 'links.publications'].every((k) => typeof v[k] === 'number' && v[k] > 0); })()",
+      "timeout": 10000
+    },
+    {
+      "name": "l4-keys",
+      "probe": "window.__e47.l4Keys()",
+      "expect": [
+        "links.backlinks",
+        "links.publications",
+        "links.text-mentions"
+      ]
+    },
+    {
+      "name": "l4-matches-heights",
+      "probe": "(() => { const H = window.__e47; return H.l4().then((w) => { const hs = H.heights(); const ok = H.keys.every((k) => Math.abs(hs[k] - w[k]) <= 2); return ok ? 'ok' : { hs, w }; }); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "weights-proportional",
+      "probe": "window.__e47.proportional(2.5)",
+      "expect": "ok"
+    },
+    {
+      "name": "collapse-mid",
+      "probe": "window.__e47.collapse('links.text-mentions')",
+      "expect": true
+    },
+    {
+      "name": "mid-collapsed-layout",
+      "probe": "(() => { const H = window.__e47; const info = H.splitterInfo(); const v = H.values(); const avail = H.available(); const ok = H.expandedAll().join(',') === 'true,false,true' && H.hiddenAll() && v[0] > 0 && v[1] === null && v[2] > 0 && Math.abs((v[0] + v[2]) - avail) <= 2; return ok ? 'ok' : { expanded: H.expandedAll(), info, heights: H.heights(), avail }; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "mid-collapsed-proportional",
+      "probe": "window.__e47.proportional(2.5)",
+      "expect": "ok"
+    },
+    {
+      "name": "expand-mid",
+      "probe": "window.__e47.expand('links.text-mentions')",
+      "expect": true
+    },
+    {
+      "name": "mentions-rows-26-again",
+      "waitFor": "document.querySelectorAll('.links-tab > [data-group-id=\"links.text-mentions\"] .mention-item').length === 26",
+      "timeout": 30000
+    },
+    {
+      "name": "mid-expanded-layout-ready",
+      "waitFor": "(() => { const H = window.__e47; const v = H.values(); return v.every((x) => typeof x === 'number' && x > 0) && H.inlineReady() && H.sumMatches(2); })()",
+      "timeout": 15000
+    },
+    {
+      "name": "mid-expanded-proportional",
+      "probe": "window.__e47.proportional(2.5)",
+      "expect": "ok"
+    },
+    {
+      "name": "collapse-first",
+      "probe": "window.__e47.collapse('links.backlinks')",
+      "expect": true
+    },
+    {
+      "name": "first-collapsed-layout",
+      "probe": "(() => { const H = window.__e47; const info = H.splitterInfo(); const v = H.values(); const ok = H.expandedAll().join(',') === 'false,true,true' && info[0].hidden === true && info[0].display === 'none' && info[0].height === 0 && info[1].hidden === false && info[1].display !== 'none' && info[1].height > 0 && v[0] === null && v[1] > 0 && v[2] > 0; return ok ? 'ok' : { expanded: H.expandedAll(), info, heights: H.heights() }; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "first-collapsed-proportional",
+      "probe": "window.__e47.proportional(2.5)",
+      "expect": "ok"
+    },
+    {
+      "name": "save-weights-before-extreme-drag",
+      "eval": "(async () => { window.__e47.saved.beforeExtreme = await window.__e47.l4(); return 'ok'; })()"
+    },
+    {
+      "name": "drag1-begin",
+      "probe": "(() => { const H = window.__e47; const r = H.beginDrag(1); H.saved.drag1Start = r.start; return r.drag === true ? 'ok' : r; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "drag1-minus15",
+      "probe": "window.__e47.moveDrag(-15, [null, -15, 15], 2)",
+      "expect": "ok"
+    },
+    {
+      "name": "drag1-plus20",
+      "probe": "window.__e47.moveDrag(20, [null, 20, -20], 2)",
+      "expect": "ok"
+    },
+    {
+      "name": "drag1-plus10",
+      "probe": "window.__e47.moveDrag(10, [null, 10, -10], 2)",
+      "expect": "ok"
+    },
+    {
+      "name": "drag1-end",
+      "probe": "window.__e47.endDrag(10, [null, 10, -10], 2)",
+      "expect": "ok"
+    },
+    {
+      "name": "l4-after-extreme-drag",
+      "waitFor": "(async () => { const H = window.__e47; const v = await H.l4(); const before = H.saved.beforeExtreme; return ['links.backlinks', 'links.text-mentions', 'links.publications'].every((k) => typeof v[k] === 'number' && v[k] > 0) && Math.abs(v['links.backlinks'] - before['links.backlinks']) <= 0.02 && (Math.abs(v['links.text-mentions'] - before['links.text-mentions']) > 1 || Math.abs(v['links.publications'] - before['links.publications']) > 1); })()",
+      "timeout": 10000
+    },
+    {
+      "name": "drag1-weights",
+      "probe": "(() => { const H = window.__e47; return H.l4().then((v) => { const hs = H.heights(); const ok = Math.abs(v['links.backlinks'] - H.saved.beforeExtreme['links.backlinks']) <= 0.02 && Math.abs(v['links.text-mentions'] - hs['links.text-mentions']) <= 2 && Math.abs(v['links.publications'] - hs['links.publications']) <= 2; return ok ? 'ok' : { v, hs, before: H.saved.beforeExtreme }; }); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "expand-first",
+      "probe": "window.__e47.expand('links.backlinks')",
+      "expect": true
+    },
+    {
+      "name": "first-expanded-layout-ready",
+      "waitFor": "(() => { const H = window.__e47; const v = H.values(); return v.every((x) => typeof x === 'number' && x > 0) && H.inlineReady() && H.sumMatches(2); })()",
+      "timeout": 15000
+    },
+    {
+      "name": "first-expanded-proportional",
+      "probe": "window.__e47.proportional(2.5)",
+      "expect": "ok"
+    },
+    {
+      "name": "save-heights-before-all-collapse",
+      "eval": "(() => { window.__e47.saved.beforeAllCollapse = window.__e47.heights(); return 'ok'; })()"
+    },
+    {
+      "name": "collapse-publications",
+      "probe": "window.__e47.collapse('links.publications')",
+      "expect": true
+    },
+    {
+      "name": "two-expanded-layout",
+      "probe": "(() => { const H = window.__e47; const info = H.splitterInfo(); const ok = H.expandedAll().join(',') === 'true,true,false' && info[0].hidden === false && info[0].display !== 'none' && info[0].height > 0 && info[1].hidden === true && info[1].display === 'none' && info[1].height === 0 && H.values()[2] === null; return ok ? 'ok' : { expanded: H.expandedAll(), info, heights: H.heights() }; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "two-expanded-proportional",
+      "probe": "window.__e47.proportional(2.5)",
+      "expect": "ok"
+    },
+    {
+      "name": "expand-publications",
+      "probe": "window.__e47.expand('links.publications')",
+      "expect": true
+    },
+    {
+      "name": "publications-empty-again",
+      "waitFor": "document.querySelector('.links-tab > [data-group-id=\"links.publications\"] .mentions-body > p.muted') !== null",
+      "timeout": 15000
+    },
+    {
+      "name": "all-expanded-again-ready",
+      "waitFor": "(() => { const H = window.__e47; const v = H.values(); return v.every((x) => typeof x === 'number' && x > 0) && H.inlineReady() && H.sumMatches(2); })()",
+      "timeout": 15000
+    },
+    {
+      "name": "all-expanded-proportional",
+      "probe": "window.__e47.proportional(2.5)",
+      "expect": "ok"
+    },
+    {
+      "name": "collapse-first-again",
+      "probe": "window.__e47.collapse('links.backlinks')",
+      "expect": true
+    },
+    {
+      "name": "collapse-mentions",
+      "probe": "window.__e47.collapse('links.text-mentions')",
+      "expect": true
+    },
+    {
+      "name": "single-group-layout",
+      "probe": "(() => { const H = window.__e47; const v = H.values(); const avail = H.available(); const ok = H.expandedAll().join(',') === 'false,false,true' && H.hiddenAll() && v[0] === null && v[1] === null && typeof v[2] === 'number' && Math.abs(v[2] - avail) <= 2 && H.sumMatches(2); return ok ? 'ok' : { expanded: H.expandedAll(), heights: H.heights(), avail, info: H.splitterInfo() }; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "collapse-publications-all",
+      "probe": "window.__e47.collapse('links.publications')",
+      "expect": true
+    },
+    {
+      "name": "all-collapsed-layout",
+      "probe": "(() => { const H = window.__e47; const ok = H.expandedAll().join(',') === 'false,false,false' && H.hiddenAll() && H.values().every((x) => x === null) && document.querySelectorAll('.links-tab .group-body').length === 0 && document.querySelectorAll('.links-tab > .row-splitter').length === 2; return ok ? 'ok' : { expanded: H.expandedAll(), info: H.splitterInfo(), heights: H.heights(), bodies: document.querySelectorAll('.links-tab .group-body').length }; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "expand-backlinks-again",
+      "probe": "window.__e47.expand('links.backlinks')",
+      "expect": true
+    },
+    {
+      "name": "backlinks-empty-again",
+      "waitFor": "document.querySelector('.links-tab > [data-group-id=\"links.backlinks\"] .mentions-body > p.muted') !== null",
+      "timeout": 15000
+    },
+    {
+      "name": "expand-mentions-again",
+      "probe": "window.__e47.expand('links.text-mentions')",
+      "expect": true
+    },
+    {
+      "name": "mentions-rows-26-restored",
+      "waitFor": "document.querySelectorAll('.links-tab > [data-group-id=\"links.text-mentions\"] .mention-item').length === 26",
+      "timeout": 30000
+    },
+    {
+      "name": "expand-publications-again",
+      "probe": "window.__e47.expand('links.publications')",
+      "expect": true
+    },
+    {
+      "name": "publications-empty-restored",
+      "waitFor": "document.querySelector('.links-tab > [data-group-id=\"links.publications\"] .mentions-body > p.muted') !== null",
+      "timeout": 15000
+    },
+    {
+      "name": "restored-layout-ready",
+      "waitFor": "(() => { const H = window.__e47; const v = H.values(); return v.every((x) => typeof x === 'number' && x > 0) && H.inlineReady() && H.sumMatches(2); })()",
+      "timeout": 15000
+    },
+    {
+      "name": "restored-heights",
+      "probe": "(() => { const H = window.__e47; return H.proportional(2.5).then((p) => { const hs = H.heights(); const ok = p === 'ok' && H.keys.every((k) => Math.abs(hs[k] - H.saved.beforeAllCollapse[k]) <= 2); return ok ? 'ok' : { p, hs, before: H.saved.beforeAllCollapse }; }); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "collapse-mid-hidden",
+      "probe": "window.__e47.collapse('links.text-mentions')",
+      "expect": true
+    },
+    {
+      "name": "hidden-pair-layout",
+      "probe": "(() => { const H = window.__e47; const ok = H.expandedAll().join(',') === 'true,false,true' && H.hiddenAll(); return ok ? 'ok' : { expanded: H.expandedAll(), info: H.splitterInfo() }; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "save-before-hidden-attempt",
+      "eval": "(async () => { const H = window.__e47; H.saved.hiddenHeights = H.heights(); H.saved.hiddenWeights = await H.l4(); return 'ok'; })()"
+    },
+    {
+      "name": "hidden-mouse-noop-0",
+      "probe": "window.__e47.tryHiddenDrag(0)",
+      "expect": "ok"
+    },
+    {
+      "name": "hidden-mouse-noop-1",
+      "probe": "window.__e47.tryHiddenDrag(1)",
+      "expect": "ok"
+    },
+    {
+      "name": "hidden-keyboard-focus-noop",
+      "probe": "(() => { const H = window.__e47; const s = H.splitter(0); s.focus(); return document.activeElement === s ? 'focused' : 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "focus-backlinks-header",
+      "probe": "(() => { const H = window.__e47; const h = H.header('links.backlinks'); h.focus(); return document.activeElement === h ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "tab-skips-hidden-splitter",
+      "key": "Tab"
+    },
+    {
+      "name": "tab-lands-on-mentions-header",
+      "probe": "(() => { const H = window.__e47; if (document.activeElement === H.header('links.text-mentions')) return 'ok'; const a = document.activeElement; return { tag: a ? a.tagName : null, cls: a ? a.className : null, group: a && a.closest ? (a.closest('.group') ? a.closest('.group').dataset.groupId : null) : null }; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "settle-hidden-attempt",
+      "eval": "window.__e47.sleep(500)"
+    },
+    {
+      "name": "hidden-attempt-unchanged",
+      "probe": "(() => { const H = window.__e47; return H.l4().then((v) => { const hs = H.heights(); const ok = H.keys.every((k) => hs[k] === H.saved.hiddenHeights[k]) && H.keys.every((k) => v[k] === H.saved.hiddenWeights[k]); return ok ? 'ok' : { hs, prevHeights: H.saved.hiddenHeights, v, prevWeights: H.saved.hiddenWeights }; }); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "expand-mid-after-hidden",
+      "probe": "window.__e47.expand('links.text-mentions')",
+      "expect": true
+    },
+    {
+      "name": "mentions-rows-26-after-hidden",
+      "waitFor": "document.querySelectorAll('.links-tab > [data-group-id=\"links.text-mentions\"] .mention-item').length === 26",
+      "timeout": 30000
+    },
+    {
+      "name": "layout-after-hidden-ready",
+      "waitFor": "(() => { const H = window.__e47; const v = H.values(); return v.every((x) => typeof x === 'number' && x > 0) && H.inlineReady() && H.sumMatches(2); })()",
+      "timeout": 15000
+    },
+    {
+      "name": "heights-restored-after-hidden",
+      "probe": "(() => { const H = window.__e47; const hs = H.heights(); const ok = H.keys.every((k) => Math.abs(hs[k] - H.saved.beforeAllCollapse[k]) <= 2); return ok ? 'ok' : { hs, before: H.saved.beforeAllCollapse }; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "focus-splitter-0",
+      "probe": "(() => { const H = window.__e47; const s = H.splitter(0); s.focus(); return document.activeElement === s ? 'ok' : (document.activeElement ? document.activeElement.className : 'none'); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "save-before-keyboard",
+      "eval": "(async () => { const H = window.__e47; H.saved.kbHeights = H.heights(); H.saved.kbWeights = await H.l4(); return 'ok'; })()"
+    },
+    {
+      "name": "kb-arrow-down",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "kb-arrow-live-delta",
+      "probe": "(() => { const H = window.__e47; const hs = H.heights(); const b = H.saved.kbHeights; const ok = Math.abs((hs['links.backlinks'] - b['links.backlinks']) - 8) <= 2 && Math.abs((hs['links.text-mentions'] - b['links.text-mentions']) + 8) <= 2 && Math.abs(hs['links.publications'] - b['links.publications']) <= 2; return ok ? 'ok' : { hs, before: b }; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "kb-enter-commit",
+      "key": "Enter"
+    },
+    {
+      "name": "kb-l4-committed",
+      "waitFor": "(() => { const H = window.__e47; return H.l4().then((v) => Math.abs(v['links.backlinks'] - H.saved.kbWeights['links.backlinks']) > 4); })()",
+      "timeout": 10000
+    },
+    {
+      "name": "kb-after-enter",
+      "probe": "(() => { const H = window.__e47; H.saved.afterEnter = H.heights(); return H.l4().then((v) => { H.saved.afterEnterWeights = v; const b = H.saved.kbHeights; const ok = Math.abs((H.saved.afterEnter['links.backlinks'] - b['links.backlinks']) - 8) <= 2 && Math.abs((H.saved.afterEnter['links.text-mentions'] - b['links.text-mentions']) + 8) <= 2 && Math.abs(v['links.backlinks'] - H.saved.afterEnter['links.backlinks']) <= 2 && Math.abs(v['links.text-mentions'] - H.saved.afterEnter['links.text-mentions']) <= 2; return ok ? 'ok' : { after: H.saved.afterEnter, before: b, v, beforeW: H.saved.kbWeights }; }); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "focus-splitter-0-before-cancel",
+      "probe": "(() => { const H = window.__e47; const s = H.splitter(0); s.focus(); return document.activeElement === s ? 'ok' : (document.activeElement ? document.activeElement.className : 'none'); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "kb-arrow-down-cancel",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "kb-cancel-arrow-live-delta",
+      "probe": "(() => { const H = window.__e47; const hs = H.heights(); const b = H.saved.afterEnter; const ok = Math.abs((hs['links.backlinks'] - b['links.backlinks']) - 8) <= 2 && Math.abs(hs['links.publications'] - b['links.publications']) <= 2; return ok ? 'ok' : { hs, before: b }; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "kb-escape-cancel",
+      "key": "Escape"
+    },
+    {
+      "name": "kb-cancel-restored",
+      "probe": "(() => { const H = window.__e47; return H.l4().then((v) => { const hs = H.heights(); const ok = H.keys.every((k) => Math.abs(hs[k] - H.saved.afterEnter[k]) <= 2) && H.keys.every((k) => Math.abs(v[k] - H.saved.afterEnterWeights[k]) <= 2); return ok ? 'ok' : { hs, after: H.saved.afterEnter, v, w: H.saved.afterEnterWeights }; }); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "rt-before",
+      "probe": "(() => { const H = window.__e47; H.saved.rtHeights = H.heights(); H.saved.rtRows = document.querySelectorAll('.links-tab > [data-group-id=\"links.text-mentions\"] .mention-item').length; return H.l4().then((v) => { H.saved.rtWeights = v; return H.saved.rtRows; }); })()",
+      "expect": 26
+    },
+    {
+      "name": "rt-add-mention",
+      "probe": "(() => window.__e47.addMention().then((id) => (typeof id === 'string' && id.length > 0 ? 'ok' : id)))()",
+      "expect": "ok"
+    },
+    {
+      "name": "rt-rows-27",
+      "waitFor": "document.querySelectorAll('.links-tab > [data-group-id=\"links.text-mentions\"] .mention-item').length === 27",
+      "timeout": 30000
+    },
+    {
+      "name": "rt-badge-27",
+      "waitFor": "(() => { const g = window.__e47.group('links.text-mentions'); const b = g ? g.querySelector(':scope > .group-header .ui-badge') : null; return b !== null && (b.textContent || '').includes('27'); })()",
+      "timeout": 15000
+    },
+    {
+      "name": "rt-heights-unchanged",
+      "probe": "(() => { const H = window.__e47; return H.proportional(2.5).then((p) => { const hs = H.heights(); const ok = p === 'ok' && H.keys.every((k) => Math.abs(hs[k] - H.saved.rtHeights[k]) <= 2); return ok ? 'ok' : { p, hs, before: H.saved.rtHeights }; }); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "save-before-leave",
+      "eval": "(async () => { const H = window.__e47; H.saved.leaveHeights = H.heights(); H.saved.leaveWeights = await H.l4(); return 'ok'; })()"
+    },
+    {
+      "name": "open-home-cloud",
+      "probe": "(() => { const el = [...document.querySelectorAll('.cloud[data-id=\"{{homeId}}\"]')].find((c) => c.getBoundingClientRect().width > 0); if (el === undefined) return 'no-cloud'; el.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "home-opened",
+      "waitFor": "document.querySelector('.editor-title-input')?.value === 'HOME'",
+      "timeout": 15000
+    },
+    {
+      "name": "reopen-seeded-thought",
+      "probe": "(() => { const el = [...document.querySelectorAll('.cloud[data-id=\"{{thoughtId}}\"]')].find((c) => c.getBoundingClientRect().width > 0); if (el === undefined) return 'no-cloud'; el.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "seed-reopened",
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}' && document.querySelectorAll('.editor-tab').length === 7",
+      "timeout": 15000
+    },
+    {
+      "name": "reopen-links-tab",
+      "probe": "(() => { const tab = [...document.querySelectorAll('.editor-tab')][3]; if (tab === undefined) return 'no-tab'; tab.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "reentry-tab-ready",
+      "waitFor": "(() => { const H = window.__e47; const r = H.root(); if (r === null || r.getBoundingClientRect().height <= 0) return false; return H.keys.every((k) => H.group(k) !== null) && H.expandedAll().every(Boolean); })()",
+      "timeout": 30000
+    },
+    {
+      "name": "reentry-rows-27",
+      "waitFor": "document.querySelectorAll('.links-tab > [data-group-id=\"links.text-mentions\"] .mention-item').length === 27",
+      "timeout": 30000
+    },
+    {
+      "name": "reentry-layout-ready",
+      "waitFor": "(() => { const H = window.__e47; const v = H.values(); return v.every((x) => typeof x === 'number' && x > 0) && H.inlineReady() && H.sumMatches(2); })()",
+      "timeout": 15000
+    },
+    {
+      "name": "reentry-layout-restored",
+      "probe": "(() => { const H = window.__e47; return H.proportional(2.5).then((p) => { const hs = H.heights(); const ok = p === 'ok' && H.keys.every((k) => Math.abs(hs[k] - H.saved.leaveHeights[k]) <= 2) && H.visibleAll(); return ok ? 'ok' : { p, hs, before: H.saved.leaveHeights, info: H.splitterInfo() }; }); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "reload-client",
+      "eval": "(() => { window.__e47PreReload = true; setTimeout(() => location.reload(), 120); return 'scheduled'; })()"
+    },
+    {
+      "name": "workspace-after-reload",
+      "waitFor": "(() => { if (window.__e47PreReload === true) return false; return document.querySelector('.workspace') !== null; })()",
+      "timeout": 60000
+    },
+    {
+      "name": "center-cloud-after-reload",
+      "waitFor": "(() => { const el = [...document.querySelectorAll('.cloud[data-id=\"{{thoughtId}}\"]')].find((c) => c.getBoundingClientRect().width > 0); return el !== undefined; })()",
+      "timeout": 30000
+    },
+    {
+      "name": "open-center-after-reload",
+      "probe": "(() => { const el = [...document.querySelectorAll('.cloud[data-id=\"{{thoughtId}}\"]')].find((c) => c.getBoundingClientRect().width > 0); if (el === undefined) return 'no-cloud'; el.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "editor-after-reload",
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}' && document.querySelectorAll('.editor-tab').length === 7",
+      "timeout": 30000
+    },
+    {
+      "name": "tab-after-reload",
+      "probe": "(() => { const tab = [...document.querySelectorAll('.editor-tab')][3]; if (tab === undefined) return 'no-tab'; tab.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "links-tab-after-reload",
+      "waitFor": "(() => { const r = document.querySelector('.links-tab'); if (r === null || r.getBoundingClientRect().height <= 0) return false; return ['links.backlinks', 'links.text-mentions', 'links.publications'].every((k) => document.querySelector('.links-tab > [data-group-id=\"' + k + '\"]') !== null); })()",
+      "timeout": 30000
+    },
+    {
+      "name": "install-core-after-reload",
+      "eval": "(() => {\n  const KEYS = ['links.backlinks', 'links.text-mentions', 'links.publications'];\n  const NET = '{{networkId}}';\n  const H = { keys: KEYS, saved: {} };\n  H.root = () => document.querySelector('.links-tab');\n  H.group = (k) => document.querySelector('.links-tab > [data-group-id=\"' + k + '\"]');\n  H.header = (k) => { const g = H.group(k); return g ? g.querySelector(':scope > .group-header') : null; };\n  H.body = (k) => { const g = H.group(k); return g ? g.querySelector(':scope > .group-body') : null; };\n  H.expanded = (k) => { const h = H.header(k); return h !== null && h.getAttribute('aria-expanded') === 'true'; };\n  H.expandedAll = () => KEYS.map(H.expanded);\n  H.toggle = (k) => { const h = H.header(k); if (!h) return 'no-header'; h.click(); return 'ok'; };\n  H.expand = (k) => { if (!H.expanded(k)) H.toggle(k); return H.expanded(k); };\n  H.collapse = (k) => { if (H.expanded(k)) H.toggle(k); return !H.expanded(k); };\n  H.splitters = () => [...document.querySelectorAll('.links-tab > .row-splitter')];\n  H.splitter = (i) => H.splitters()[i] ?? null;\n  H.splitterInfo = () => H.splitters().map((s) => { const r = s.getBoundingClientRect(); return { hidden: s.hidden, display: getComputedStyle(s).display, height: Math.round(r.height * 10) / 10 }; });\n  H.splitterHeights = () => { const info = H.splitterInfo(); const out = []; for (let i = 0; i < 2; i += 1) { const s = H.splitter(i); const visible = s !== null && !s.hidden && info[i] !== undefined && info[i].display !== 'none'; out.push(visible ? info[i].height : 0); } return out; };\n  H.heights = () => { const out = {}; for (const k of KEYS) { const b = H.body(k); out[k] = b ? Math.round(b.getBoundingClientRect().height * 10) / 10 : null; } return out; };\n  H.values = () => { const hs = H.heights(); return KEYS.map((k) => hs[k]); };\n  H.container = () => Math.round(H.root().getBoundingClientRect().height * 10) / 10;\n  H.overheads = () => KEYS.map((k) => { const g = H.group(k); const h = H.header(k); if (!g || !h) return 0; const cs = getComputedStyle(g); const bt = parseFloat(cs.borderTopWidth) || 0; const bb = parseFloat(cs.borderBottomWidth) || 0; return h.getBoundingClientRect().height + bt + bb; });\n  H.overheadSum = () => H.overheads().reduce((a, b) => a + b, 0);\n  H.available = () => Math.round((H.container() - H.overheadSum() - H.splitterHeights().reduce((a, b) => a + b, 0)) * 10) / 10;\n  H.maxDiff = (arr) => { const vals = arr.filter((v) => typeof v === 'number'); if (vals.length === 0) return -1; return Math.round((Math.max(...vals) - Math.min(...vals)) * 10) / 10; };\n  H.equal = (tol) => { const hs = H.values().filter((v) => v !== null); return hs.length > 0 && H.maxDiff(hs) <= tol; };\n  H.sumMatches = (tol) => { const sum = H.values().filter((v) => v !== null).reduce((a, b) => a + b, 0); return Math.abs(sum - H.available()) <= (tol ?? 2); };\n  H.inlineReady = () => KEYS.every((k) => { const b = H.body(k); return H.expanded(k) ? b !== null && b.style.height !== '' && parseFloat(b.style.height) > 0 : b === null; });\n  H.visibleAll = () => { const info = H.splitterInfo(); return info.length === 2 && info.every((s) => s.hidden === false && s.display !== 'none' && s.height > 0); };\n  H.hiddenAll = () => { const info = H.splitterInfo(); return info.length === 2 && info.every((s) => s.hidden === true && s.display === 'none' && s.height === 0); };\n  H.frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))));\n  H.sleep = (ms) => new Promise((r) => setTimeout(() => r(true), ms));\n  H.l4 = async () => { const raw = await window.etn.ui.getState(NET, 'editor_list_heights'); if (!raw) return {}; try { const v = typeof raw === 'string' ? JSON.parse(raw) : raw; return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; } };\n  H.l4Keys = async () => Object.keys(await H.l4()).sort();\n  H.proportional = async (tol) => { const w = await H.l4(); const hs = H.heights(); const avail = H.available(); const active = KEYS.filter((k) => H.expanded(k)); const sum = active.reduce((a, k) => a + (typeof w[k] === 'number' ? w[k] : 0), 0); if (sum <= 0) return { ok: false, error: 'no-weights', w, hs }; const ok = KEYS.every((k) => H.expanded(k) ? (typeof hs[k] === 'number' && Math.abs(hs[k] - avail * w[k] / sum) <= tol) : hs[k] === null) && H.sumMatches(2); return ok ? 'ok' : { hs, w, avail, sum, active }; };\n  window.__e47 = H;\n  return 'ok';\n})()"
+    },
+    {
+      "name": "reload-expanded-persisted",
+      "waitFor": "(() => { const H = window.__e47; return H.expandedAll().every(Boolean); })()",
+      "timeout": 15000
+    },
+    {
+      "name": "reload-rows-27",
+      "waitFor": "document.querySelectorAll('.links-tab > [data-group-id=\"links.text-mentions\"] .mention-item').length === 27",
+      "timeout": 30000
+    },
+    {
+      "name": "reload-layout-ready",
+      "waitFor": "(() => { const H = window.__e47; const v = H.values(); return v.every((x) => typeof x === 'number' && x > 0) && H.inlineReady() && H.sumMatches(2); })()",
+      "timeout": 15000
+    },
+    {
+      "name": "reload-layout-restored",
+      "probe": "(() => { const H = window.__e47; return H.proportional(2.5).then((p) => H.l4().then((w) => H.l4Keys().then((keys) => { const ok = p === 'ok' && H.visibleAll() && keys.length === 3 && keys.every((k) => H.keys.includes(k)) && H.keys.every((k) => typeof w[k] === 'number' && w[k] > 0); return ok ? 'ok' : { p, keys, w, hs: H.heights(), info: H.splitterInfo() }; }))); })()",
+      "expect": "ok"
+    }
+  ]
+}

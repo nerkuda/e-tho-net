@@ -139,6 +139,23 @@ export function parseCssColor(value: string): [number, number, number] | null {
 }
 
 /**
+ * Разобранный CSS-цвет → `#rrggbb` в нижнем регистре. `null` — цвет не
+ * распознан. Нужен там, где токен темы (в том числе `hsl()`/`hsla()`) обязан
+ * стать HEX-значением, например для дефолтных цветов фона карты.
+ */
+export function cssColorToHex(value: string): string | null {
+  const rgb = parseCssColor(value);
+  if (rgb === null) return null;
+  return `#${rgb
+    .map((channel) =>
+      Math.max(0, Math.min(255, Math.round(channel)))
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')}`;
+}
+
+/**
  * Относительная яркость sRGB-канала по WCAG 2.1 (0..1). Та же формула, что в
  * контрастных расчётах темы, поэтому метаданные сопоставимы с токенами.
  */

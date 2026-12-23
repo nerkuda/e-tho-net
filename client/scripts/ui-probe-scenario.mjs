@@ -13,8 +13,10 @@
  *   "timeout": 8000,                  // необязательно, мс на шаг по умолчанию
  *   "serverLog": {                    // необязательно, проверяет СТЕНД
  *     "absent": ["<regex>"],          //   (`ui-probe-stand.mjs`): шаблон не
- *     "present": ["<regex>"]          //   должен / обязан встретиться в логе
- *   },                                //   сервера за прогон
+ *     "present": ["<regex>"],         //   должен / обязан встретиться в логе
+ *     "atMost": [{ pattern, max }],   //   сервера за прогон; atMost — верхняя
+ *     "atOnly": [{ pattern, step, count }] // граница, atOnly — ровно count
+ *   },                                //   совпадений в окне времени шага step
  *   "stand": {                        // необязательно, применяет СТЕНД до
  *     "muteWsEvent": "<подстрока>"    //   запуска клиента; явный флаг CLI
  *   },                                //   перекрывает объявление
@@ -84,6 +86,15 @@
  *     `expectFrom` — ожидание из значения ранее выполненного шага (см. `probe`).
  *   { "eval": "expr" } | { "eval": { "name": "focus", "expression": "…" } }
  *     — побочное действие без записи значения в отчёт (фокус, скролл, ввод).
+ *   { "fileLog": { "file": "<путь-к-JSONL>", "expect": [ <запись>, … ] } }
+ *     — прочитать JSON-lines журнал стенда (например, `{{dialogLog}}` стаба
+ *     main или `{{shellLog}}`) и сверить записи ПО ПОРЯДКУ: число записей
+ *     равно длине `expect`, у каждой записи проверяются указанные поля.
+ *     Поле `filterNames: ["Images"]` сверяет имена фильтров диалога
+ *     (`filters[].name`), `filters: [...]` — полный массив фильтров; прочие
+ *     поля (`kind`, `title`, `target`, `result`, …) сверяются глубоким
+ *     равенством. Файл должен существовать (журнал создаёт стаб); битый JSON
+ *     строки — ошибка шага с номером строки.
  *
  * В строковых полях поддерживаются подстановки `{{имя}}` — значения задаются
  * раннеру через `--var имя=значение` (стенд подставляет id засеянных сущностей).
@@ -151,6 +162,7 @@ export const STEP_ACTION_KEYS = [
   'assert',
   'api',
   'eval',
+  'fileLog',
 ];
 
 /** Виды растровых проверок региона (шаг `assert`). */
@@ -626,6 +638,43 @@ function normalizeShot(value, where) {
   };
 }
 
+/**
+ * Нормализовать запись ожидания шага `fileLog`: непустой объект, значения
+ * которого пришли из JSON. `filterNames` обязан быть массивом непустых строк.
+ */
+function normalizeLogRecord(record, where) {
+  if (!isPlainObject(record)) fail(`${where}: ожидается объект записи журнала`);
+  const keys = Object.keys(record);
+  if (keys.length === 0) fail(`${where}: пустая запись — проверять нечего`);
+  for (const key of keys) {
+    const value = record[key];
+    if (key === 'filterNames') {
+      if (!Array.isArray(value) || value.some((name) => typeof name !== 'string' || name === '')) {
+        fail(`${where}.filterNames: ожидается массив непустых строк (имена фильтров в порядке)`);
+      }
+    }
+    if (value === undefined) fail(`${where}.${key}: значение не задано`);
+  }
+  return JSON.parse(JSON.stringify(record));
+}
+
+function normalizeFileLog(value, where) {
+  if (!isPlainObject(value)) fail(`${where}.fileLog: ожидается объект { file, expect }`);
+  for (const extra of Object.keys(value)) {
+    if (!['file', 'expect'].includes(extra)) {
+      fail(`${where}.fileLog: неизвестное поле «${extra}»`);
+    }
+  }
+  const file = asString(value.file, `${where}.fileLog.file`);
+  if (!Array.isArray(value.expect) || value.expect.length === 0) {
+    fail(`${where}.fileLog.expect: ожидается непустой массив записей журнала`);
+  }
+  const expect = value.expect.map((record, recordIndex) =>
+    normalizeLogRecord(record, `${where}.fileLog.expect[${recordIndex}]`),
+  );
+  return { file, expect };
+}
+
 function validateStep(raw, index, defaultTimeout) {
   const where = `шаг ${index + 1}`;
   if (!isPlainObject(raw)) fail(`${where}: шаг должен быть объектом`);
@@ -716,6 +765,9 @@ function validateStep(raw, index, defaultTimeout) {
     case 'api':
       step.api = normalizeApi(raw.api, where, index);
       break;
+    case 'fileLog':
+      step.fileLog = normalizeFileLog(raw.fileLog, where);
+      break;
     default:
       fail(`${where}: необработанное действие «${kind}»`);
   }
@@ -773,6 +825,28 @@ const TEXT_KEY = /^[A-Za-z0-9_.-]+$/;
 
 /** Подстановка словаря ожиданий `{{text:<ключ>}}`. */
 const TEXT_PLACEHOLDER = /\{\{text:([^{}]+)\}\}/g;
+
+/** Подстановка переменной сценария `{{имя}}` (кроме словаря `{{text:<ключ>}}`). */
+const VAR_PLACEHOLDER = /\{\{([^{}]+)\}\}/g;
+
+/**
+ * Подставить значения переменных `{{имя}}` в строку сценария; `{{text:<ключ>}}`
+ * не трогается — это словарь ожиданий, его разрешает раннер по фактическому
+ * языку интерфейса. `resolveVar(имя)` возвращает значение или `undefined`:
+ * неизвестное имя остаётся в строке как есть (ошибка это или допустимо —
+ * решает вызывающий: раннер с `--var` бросает UsageError, стенд оставляет).
+ * Единая реализация для `ui-probe.mjs` и `ui-probe-stand.mjs` (задача
+ * 5eea6e62): копий regex подстановки в скриптах быть не должно.
+ */
+export function substituteVarsInString(text, resolveVar) {
+  if (typeof text !== 'string' || !text.includes('{{')) return text;
+  return text.replace(VAR_PLACEHOLDER, (match, raw) => {
+    const key = raw.trim();
+    if (key.startsWith('text:')) return match;
+    const value = resolveVar(key);
+    return value === undefined ? match : value;
+  });
+}
 
 /**
  * Провалидировать словарь ожиданий `texts`: ключ → набор текстов по языкам.
@@ -869,6 +943,116 @@ export function resolveStepTexts(step, texts, lang) {
 /** Есть ли в шаге подстановки словаря ожиданий. */
 export function stepHasTexts(step) {
   return collectTextKeys([step]).size > 0;
+}
+
+/**
+ * Канонический вид значения для сверки JSON: ключи объектов сортируются,
+ * `undefined` (отсутствующее поле фактической записи) отличим от `null`.
+ */
+function canonicalLogValue(value) {
+  if (value === undefined) return 'undefined';
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalLogValue).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalLogValue(value[key])}`).join(',')}}`;
+}
+
+/** Глубокое равенство значений журнала (порядок ключей объектов не важен). */
+export function sameLogValue(actual, expected) {
+  return canonicalLogValue(actual) === canonicalLogValue(expected);
+}
+
+/**
+ * Разобрать JSON-lines журнал (одна JSON-запись в строке; пустые строки
+ * пропускаются). Битый JSON — {@link ScenarioError} с номером строки, а не
+ * молчаливый пропуск.
+ */
+export function parseLogLines(text, label = 'журнал') {
+  if (typeof text !== 'string') fail(`${label}: ожидается текст журнала`);
+  const records = [];
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    if (line === '') continue;
+    let parsed;
+    try {
+      parsed = JSON.parse(line);
+    } catch (err) {
+      fail(`${label}: строка ${i + 1} — не JSON (${err instanceof Error ? err.message : String(err)})`);
+    }
+    if (!isPlainObject(parsed)) fail(`${label}: строка ${i + 1} — ожидается JSON-объект`);
+    records.push(parsed);
+  }
+  return records;
+}
+
+function describeLogValue(value) {
+  return value === undefined ? 'отсутствует' : JSON.stringify(value);
+}
+
+/**
+ * Нарушения сверки журнала с ожидаемыми записями шага `fileLog`: число
+ * записей равно длине `expected`, записи сверяются ПО ПОРЯДКУ, у каждой
+ * проверяются указанные поля. `filterNames` сверяет `filters[].name`
+ * фактической записи; остальные поля — глубоким равенством.
+ *
+ * @returns {Array<{index:number|null, field:string|null, actual?:unknown, expected?:unknown, message:string}>}
+ */
+export function fileLogViolations(logText, expected) {
+  if (!Array.isArray(expected)) fail('fileLog: ожидается массив ожидаемых записей');
+  const actual = parseLogLines(logText);
+  const violations = [];
+  if (actual.length !== expected.length) {
+    violations.push({
+      index: null,
+      field: 'records',
+      actual: actual.length,
+      expected: expected.length,
+      message: `записей в журнале ${actual.length}, ожидалось ${expected.length}`,
+    });
+  }
+  const limit = Math.min(actual.length, expected.length);
+  for (let i = 0; i < limit; i += 1) {
+    const record = actual[i];
+    const wanted = expected[i];
+    for (const [field, want] of Object.entries(wanted)) {
+      if (field === 'filterNames') {
+        const names = Array.isArray(record.filters)
+          ? record.filters.map((item) => (isPlainObject(item) && Object.hasOwn(item, 'name') ? item.name : null))
+          : undefined;
+        if (!sameLogValue(names, want)) {
+          violations.push({
+            index: i,
+            field,
+            actual: names,
+            expected: want,
+            message: `запись ${i + 1}: filterNames — факт ${describeLogValue(names)}, ожидание ${describeLogValue(want)}`,
+          });
+        }
+        continue;
+      }
+      const got = Object.hasOwn(record, field) ? record[field] : undefined;
+      if (!sameLogValue(got, want)) {
+        violations.push({
+          index: i,
+          field,
+          actual: got,
+          expected: want,
+          message: `запись ${i + 1}: ${field} — факт ${describeLogValue(got)}, ожидание ${describeLogValue(want)}`,
+        });
+      }
+    }
+  }
+  return violations;
+}
+
+/** Текстовое описание первых нарушений `fileLog` для отчёта/ошибки шага. */
+export function formatFileLogViolations(violations) {
+  if (!Array.isArray(violations) || violations.length === 0) return '';
+  const limit = 5;
+  const lines = violations.slice(0, limit).map((violation) => violation.message);
+  if (violations.length > limit) lines.push(`…ещё ${violations.length - limit}`);
+  return lines.join('; ');
 }
 
 /** Разобрать текст JSON-сценария; ошибка JSON заворачивается в {@link ScenarioError}. */

@@ -192,7 +192,7 @@ async function installEtn(source: ValuesSource): Promise<void> {
     },
     propertyRegistry: { list: async () => [] },
     thoughts: { resolve: async () => [], findDuplicates: async () => [] },
-    system: { openExternal: async () => '' },
+    system: { openExternal: async () => ({ status: 'ok' }) },
   };
   const { store } = await import('../src/renderer/state.js');
   store.update({ networkId: 'n1' } as any);
@@ -327,7 +327,7 @@ describe('панель «Свойства»: отказ чтения значе�
       'старое',
       'при отказе чтения внетиповое значение стёрто',
     );
-    assert.equal(outsideScalarInput(box), inputBefore, 'строка пересобрана вместо сохранения');
+    assert.ok(outsideScalarInput(box) === inputBefore, 'строка пересобрана вместо сохранения');
     assert.ok(
       toastTexts().includes(FAILED_MESSAGE),
       `отказ чтения не сообщён пользователю: тосты ${JSON.stringify(toastTexts())}`,

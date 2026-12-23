@@ -930,6 +930,7 @@ export function writeContextFor(ndb: NetworkDb): WriteTaskContext | null {
   const rows = ndb.pragma('schema_version') as Array<{ schema_version: number }>;
   return {
     dbPath: ndb.dbPath,
+    dataDir: ndb.dataDir,
     networkId: ndb.networkId,
     layerId: ndb.layerId,
     schemaVersion: rows[0]?.schema_version ?? 0,

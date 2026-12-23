@@ -1996,22 +1996,44 @@ export function onFocusChange(_focusId: string | null): void {
  * under the «⋯» dropdown instead. The computation is intentionally
  * simple: measure each button, hide from the right until everything fits.
  * A ResizeObserver keeps it in sync with the canvas width.
+ *
+ * The strip is recreated on a workspace remount (network/tab switch), so the
+ * observer is bound to the CURRENT `stripEl`: a module-level observer that
+ * only ever observed the first element lost the new strip after remount and
+ * the strip stayed collapsed until the thought was reopened (ошибка f1ec01f3).
  */
 let layoutObserver: ResizeObserver | null = null;
+let layoutObservedEl: HTMLElement | null = null;
+
+/** Подписывает единственный наблюдатель раскладки на текущий `stripEl`. */
+function bindLayoutObserver(): void {
+  if (stripEl === null) return;
+  if (layoutObserver === null) {
+    layoutObserver = new ResizeObserver(() => layoutStrip(effectiveViews));
+  }
+  if (layoutObservedEl === stripEl) return;
+  if (layoutObservedEl !== null) layoutObserver.unobserve(layoutObservedEl);
+  layoutObserver.observe(stripEl);
+  layoutObservedEl = stripEl;
+}
 
 function layoutStrip(views: EffectiveViewRow[]): void {
   if (stripEl === null || buttonsEl === null) return;
-  if (layoutObserver === null) {
-    layoutObserver = new ResizeObserver(() => layoutStrip(effectiveViews));
-    layoutObserver.observe(stripEl);
-  }
+  bindLayoutObserver();
+  // Полоса ещё не отрисована: скрыт холст (открыта другая вкладка вида) или
+  // сама полоса — `clientWidth` равен 0 (или не измерен в шиме). Прятать
+  // кнопки по такой ширине нельзя: все отборы уезжают в «⋯» и не
+  // возвращаются при показе карты без переоткрытия мысли (ошибка f1ec01f3).
+  // Оставляем кнопки как есть — ResizeObserver пересчитает их, когда ширина
+  // появится (тот же приём, что в chip-overflow и tab-overflow).
+  const available = stripEl.clientWidth - 4;
+  if (!Number.isFinite(available) || available <= 0) return;
   // First, show everything.
   const all = Array.from(buttonsEl.querySelectorAll<HTMLElement>('.canvas-filter-strip-btn'));
   for (const elx of all) elx.classList.remove('hidden');
   if (overflowBtn !== null) overflowBtn.classList.add('hidden');
 
   // Measure: does the row fit?
-  const available = stripEl.clientWidth - 4;
   const totalWidth = Array.from(buttonsEl.children).reduce(
     (sum, child) => sum + (child as HTMLElement).offsetWidth,
     0,

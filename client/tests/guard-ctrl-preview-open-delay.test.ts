@@ -31,6 +31,7 @@ import {
   CTRL_PREVIEW_OPEN_DELAY_MS,
   createDelayedOpen,
 } from '../src/renderer/lib/preview-open-delay.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -193,3 +194,23 @@ describe('единая задержка Ctrl+предпросмотров: ед�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '5c58bbc48c2be4f5';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'до истечения задержки показа нет, по её истечении — есть', hash: '7e4035eba62c94be' },
+  { name: 'отмена до истечения задержки отменяет неоткрывшийся предпросмотр', hash: 'ff6e633e945df4ee' },
+  { name: 'повтор для того же субъекта не перезапускает таймер', hash: '4fb9b0200e0667e9' },
+  { name: 'смена субъекта заменяет ожидающий показ', hash: 'c270cbd68d817013' },
+  { name: 'константа одна и равна 500 мс', hash: 'bc43da94d16c6133' },
+  { name: 'движок предпросмотров берёт задержку из общего модуля, старой нет', hash: 'bbeec46677f35325' },
+  { name: '«лупа» использует ту же задержку и не показывается мгновенно', hash: 'f9ec2057a79eff4d' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-ctrl-preview-open-delay.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

@@ -162,6 +162,11 @@ export function onQueryInvalidated(listener: InvalidationListener): () => void {
   };
 }
 
+/** Число активных подписчиков `onQueryInvalidated` (диагностика утечек, тесты). */
+export function queryInvalidationListenerCount(): number {
+  return invalidationListeners.size;
+}
+
 function notifyInvalidated(
   prefix: string,
   keys: readonly string[],

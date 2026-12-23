@@ -54,6 +54,7 @@ import {
   createThoughtViaWrite,
   toolJson,
 } from './mcp-helpers.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const USER = 'guard-chrono-user';
 
@@ -486,3 +487,23 @@ describe(
     });
   },
 );
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'fac59d25e1e95861';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'домен: date-only → полный UTC-инстанс, пустой valid_to = valid_from', hash: '5f8100b99a6a0f5b' },
+  { name: 'домен: невозможная дата и инстанс без пояса → VALIDATION_ERROR', hash: '946cf3d628a17349' },
+  { name: 'домен: правка — пустое valid_to = началу, use_time пишется', hash: '765d64406476d80a' },
+  { name: 'хроника: «голая дата» периода = сутки UTC (включительные границы)', hash: '1c782e9dc333d219' },
+  { name: 'REST: создание хроно-записи нормализует даты и флаг; мусор → 422', hash: '18b3e395be3c04b6' },
+  { name: 'паритет REST ↔ MCP: одинаковый вход даёт одинаковый результат', hash: 'c60d39234c7dfdbe' },
+  { name: 'импорт .etnx: даты приводятся к конвенции, use_time не теряется', hash: 'efce0d68ef4e3489' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-chrono-write.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

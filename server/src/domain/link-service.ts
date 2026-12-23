@@ -42,12 +42,16 @@ import {
   throwTripleSlotTaken,
 } from './link-live-triple.js';
 import {
+  enforceOwnerDependantsLocks,
+  enforceOwnerRepointLocks,
   purgeOwnerDependants,
   repointOwnerDependantsInLayer,
   tombstoneOwnerDependants,
+  type DeletedAttachmentSnapshot,
 } from './owner-cleanup.js';
 import { assertLinkTypeAssignable } from './link-type-service.js';
 import { upsertPermanentComment } from './comment-service.js';
+import { enforceLinkLock } from './lock-service.js';
 import { setPropertyValues } from './property-service.js';
 import { queueTaskReparse } from './task-projection.js';
 import { linkTypeFilterClause } from './type-hierarchy.js';
@@ -417,6 +421,8 @@ export function createLink(
         id: input.target_id,
       });
     }
+    // Захват мысли-конца блокирует изменение связей с ней (f8d55c19).
+    enforceLinkLock(ndb, null, actorUserId, [input.source_id, input.target_id]);
     if (typeId !== null) {
       // The root type is never assignable to links (L21, docs/08-ui-spec.md §8.1).
       assertLinkTypeAssignable(ndb, typeId);
@@ -445,6 +451,7 @@ export function createLink(
       // создание связи с `position`/`color`/`style`/`width`/`active` возвращало
       // ребро с прежними значениями. Не переданный атрибут остаётся прежним —
       // восстановление «как было».
+      enforceLinkLock(ndb, twin.id, actorUserId);
       restoreLinkRow(ndb, twin.id, actorUserId, {
         ...(input.position === undefined ? {} : { position: input.position }),
         ...(input.color === undefined ? {} : { color: input.color }),
@@ -545,9 +552,27 @@ export function updateLink(
   changes: LinkUpdateInput,
   expectedVersion: number | undefined,
   actorUserId: string,
+  deletedAttachments?: DeletedAttachmentSnapshot[],
 ): Link {
   return ndb.transaction(() => {
+    enforceLinkLock(ndb, id, actorUserId, [
+      ...(changes.source_id === undefined ? [] : [changes.source_id]),
+      ...(changes.target_id === undefined ? [] : [changes.target_id]),
+    ]);
     const current = getLinkOrThrow(ndb, id);
+    // Смена концов в рабочем слое переносит зависимости владельца за новым
+    // id: захват переносимых комментариев/привязок/вложений проверяется до
+    // сверки версии и до первой записи `repointLinkInLayer` (остаток 4ba7e788,
+    // блокер Б — порядок «захват → версия»; при чужом захвате и устаревшем
+    // expected_version отвечает LOCKED с держателем).
+    if (
+      !isBaseContext(ndb) &&
+      changes.source_id !== undefined &&
+      changes.target_id !== undefined &&
+      (changes.source_id !== current.source_id || changes.target_id !== current.target_id)
+    ) {
+      enforceOwnerRepointLocks(ndb, 'link', id, actorUserId);
+    }
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'link version mismatch', {
         entity: 'link',
@@ -671,7 +696,7 @@ export function updateLink(
     // layer's final state is "old link deleted, new link created", and the
     // merge replays exactly that.
     if (endpointsRepointed && !isBaseContext(ndb)) {
-      return repointLinkInLayer(ndb, current, changes, newTypeId, actorUserId);
+      return repointLinkInLayer(ndb, current, changes, newTypeId, actorUserId, deletedAttachments);
     }
 
     const sets: string[] = [];
@@ -781,6 +806,7 @@ function repointLinkInLayer(
   changes: LinkUpdateInput,
   newTypeId: string | null,
   actorUserId: string,
+  deletedAttachments?: DeletedAttachmentSnapshot[],
 ): Link {
   // `position` is not part of the API Link yet (T1 owns its surfacing) —
   // carry it over from the resolved row so the manual order survives a
@@ -836,7 +862,8 @@ function repointLinkInLayer(
   materializeTombstone(ndb, 'links', current.id);
   // Safety net: whatever stayed visible behind the old id (the moved rows are
   // no longer seen by it) must not become an orphan.
-  tombstoneOwnerDependants(ndb, 'link', [current.id]);
+  const hiddenAttachments = tombstoneOwnerDependants(ndb, 'link', [current.id]);
+  if (deletedAttachments !== undefined) deletedAttachments.push(...hiddenAttachments);
   // Auto-subjects of task rows address both ends of the edge; the permanent
   // comment now lives on `newId` — re-parse it there (bug da805de1).
   queueLinkPermanentCommentReparse(ndb, newId);
@@ -881,9 +908,18 @@ export function checkLinkDeletion(ndb: NetworkDb, id: string): LinkDeletionCheck
  * (422) when deletion is blocked by a holding layer (S13/S2, §6.5a — base
  * layer / physical deletion only).
  */
-export function deleteLink(ndb: NetworkDb, id: string, expectedVersion: number | undefined): void {
-  ndb.transaction(() => {
+export function deleteLink(
+  ndb: NetworkDb,
+  id: string,
+  expectedVersion: number | undefined,
+  actorUserId: string | null = null,
+): DeletedAttachmentSnapshot[] {
+  return ndb.transaction(() => {
+    enforceLinkLock(ndb, id, actorUserId);
     const current = getLinkOrThrow(ndb, id);
+    // Захват дочерних объектов каскада (комментарии и вложения связи) — до
+    // сверки версии и до каскада (f8d55c19, остаток 4ba7e788, п.7 / F2).
+    enforceOwnerDependantsLocks(ndb, 'link', [id], actorUserId);
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'link version mismatch', {
         entity: 'link',
@@ -893,11 +929,13 @@ export function deleteLink(ndb: NetworkDb, id: string, expectedVersion: number |
         current: current.version,
       });
     }
-    // S4: a working layer deletes by tombstone — §5.2.
+    // S4: a working layer deletes by tombstone — §5.2. Снимки скрытых в
+    // этом слое вложений — вызывающему фасаду для журнала `attachment/deleted`
+    // (ошибка c997ddc7).
     if (!isBaseContext(ndb)) {
-      tombstoneOwnerDependants(ndb, 'link', [id]);
+      const hiddenAttachments = tombstoneOwnerDependants(ndb, 'link', [id]);
       materializeTombstone(ndb, 'links', id);
-      return;
+      return hiddenAttachments;
     }
     // S13: refuse physical deletion while blocked (§6.5a).
     const check = checkLinkDeletion(ndb, id);
@@ -913,8 +951,9 @@ export function deleteLink(ndb: NetworkDb, id: string, expectedVersion: number |
     // m2m targets; secondary targets — detached, L20 §10.1), attachments
     // (incl. server-stored files) and property values are purged in the same
     // transaction.
-    purgeOwnerDependants(ndb, 'link', [id]);
+    const deletedAttachments = purgeOwnerDependants(ndb, 'link', [id]);
     ndb.prepare('DELETE FROM links WHERE id = ?').run(id); // layers:physical-write — физический purge ребра в основе
+    return deletedAttachments;
   });
 }
 

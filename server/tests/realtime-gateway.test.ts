@@ -562,6 +562,67 @@ describe(
       }
     });
 
+    it('thought.updated несёт updated_at, updated_at_ms и updated_by в WS-кадре и resume (046cd76a)', async () => {
+      running = await buildApp();
+      const ws = connect(running, running.networkId, running.owner.key, 'client-1');
+      await waitForOpen(ws);
+      const q = new MessageQueue(ws);
+      try {
+        const created = await running.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${running.networkId}/thoughts`,
+          headers: { authorization: `Bearer ${running.owner.key}` },
+          payload: { title: 'Событие WS' },
+        });
+        assert.equal(created.statusCode, 201, created.body);
+        const thoughtId = (created.json().data as { id: string }).id;
+        const before = running.sys.readEventsAfter(running.networkId, 0, 1000).at(-1)?.seq ?? 0;
+
+        const patched = await running.app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${running.networkId}/thoughts/${thoughtId}`,
+          headers: { authorization: `Bearer ${running.owner.key}` },
+          payload: { title: 'Событие WS (правка)' },
+        });
+        assert.equal(patched.statusCode, 200, patched.body);
+        const dto = patched.json().data as {
+          version: number;
+          updated_at: string;
+          updated_at_ms?: number;
+          updated_by?: string;
+        };
+
+        const live = await q.next(
+          (m) => m.type === 'thought.updated' && (m.data as { id?: string }).id === thoughtId,
+        );
+        const liveData = live.data as Record<string, unknown>;
+        assert.equal(liveData.updated_at, dto.updated_at, 'updated_at в кадре равен DTO');
+        assert.equal(liveData.updated_at_ms, dto.updated_at_ms, 'updated_at_ms в кадре равен DTO');
+        assert.equal(liveData.updated_by, dto.updated_by, 'updated_by в кадре равен DTO');
+        assert.equal(liveData.updated_by, running.owner.userId, 'автор правки — пользователь запроса');
+        assert.equal(liveData.version, dto.version);
+
+        // Второй сокет подключается заново и получает событие из event_log
+        // через `resume` — поля обязаны дойти без потерь.
+        const ws2 = connect(running, running.networkId, running.owner.key, 'client-2');
+        await waitForOpen(ws2);
+        const q2 = new MessageQueue(ws2);
+        try {
+          ws2.send(JSON.stringify({ type: 'resume', last_seq: before }));
+          const replayed = await q2.next(
+            (m) => m.type === 'thought.updated' && (m.data as { id?: string }).id === thoughtId,
+          );
+          assert.deepEqual(replayed.data, live.data, 'resume-кадр несёт те же поля без потерь');
+        } finally {
+          await closeSockets(ws2);
+        }
+      } finally {
+        await closeSockets(ws);
+        await running.app.close();
+        running.sys.close();
+      }
+    });
+
     it('sends periodic pings and answers client pings (E5)', async () => {
       running = await buildApp({ pingIntervalMs: 100, pongTimeoutMs: 60_000 });
       const ws = connect(running, running.networkId, running.owner.key, 'client-1');

@@ -117,7 +117,7 @@ describe('lib/ui/field: контрол и строка поля', () => {
     const label = shim(row.children[0]);
     assert.equal(label.textContent, 'Имя');
     assert.equal(label.htmlFor, 'nm');
-    assert.equal(row.children[1], input as unknown as ShimElement, 'контрол в строке');
+    assert.ok(row.children[1] === input as unknown as ShimElement, 'контрол в строке');
     assert.equal(row.children[2]!.textContent, 'подсказка');
     assert.ok(row.children[3]!.classList.contains('error-text'), 'строка ошибки общим видом');
   });
@@ -175,6 +175,36 @@ describe('lib/ui/field: контрол и строка поля', () => {
     btn.click();
     assert.equal(input.value, '', 'клик очистил значение');
     assert.equal(btn.hidden, true, 'пустое — кнопка скрыта');
+  });
+
+  it('wrapClearable: программная установка value синхронизирует «✕» (задача 11055e57)', async () => {
+    const f = await field();
+    const input = f.fieldInput({ value: 'abc' });
+    const wrap = shim(f.wrapClearable(input, () => undefined));
+    const btn = wrap.children[1]!;
+    assert.equal(btn.hidden, false);
+
+    // Программная запись значения — без событий `input`/`change`.
+    input.value = '';
+    assert.equal(btn.hidden, true, 'значение очищено программно — кнопка скрыта');
+
+    input.value = 'новое';
+    assert.equal(btn.hidden, false, 'непустое значение установлено программно — кнопка видна');
+
+    // Клик очистки по-прежнему работает поверх перехвата и зовёт onClear.
+    let cleared = 0;
+    const input2 = f.fieldInput({ value: 'x' });
+    const wrap2 = shim(
+      f.wrapClearable(input2, () => {
+        cleared += 1;
+        input2.value = '';
+      }),
+    );
+    const btn2 = wrap2.children[1]!;
+    btn2.click();
+    assert.equal(cleared, 1);
+    assert.equal(input2.value, '');
+    assert.equal(btn2.hidden, true);
   });
 });
 

@@ -101,7 +101,7 @@ function installShim(): void {
         crossResolve: async () => ({ values: [] }),
       },
       ui: { setState: async () => undefined },
-      system: { openExternal: async () => '' },
+      system: { openExternal: async () => ({ status: 'ok' }) },
     },
   };
 }
@@ -271,7 +271,7 @@ describe('редактор cross_network_ref: выбор из диалога (ea
     pickBtn.click();
     const form = dialogBody();
     assert.ok(form !== null, 'диалог выбора мысли открыт');
-    assert.equal(form!.querySelector('.cross-network-toggle'), null, 'нет общего тогла');
+    assert.ok(form!.querySelector('.cross-network-toggle') === null, 'нет общего тогла');
     const note = form!.querySelectorAll('p').find((p) => p.textContent.includes('текущей сети'));
     assert.ok(note !== undefined, 'есть сообщение о недоступности своей сети');
     const backdrop = ((globalThis as any).document.body as ShimElement).children[0];

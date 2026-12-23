@@ -42,11 +42,15 @@ import {
   setPropertyValue,
 } from '../domain/property-service.js';
 import { setThoughtPropertyOrder } from '../domain/property-order-service.js';
-import type { AnyWriteEvent } from '../domain/write-wrapper.js';
+import {
+  deletedAttachmentActivityEntries,
+  type AnyWriteEvent,
+} from '../domain/write-wrapper.js';
 import type { CrossNetworkAccessContext } from '../domain/cross-network-ref-service.js';
 import { getAccessibleNetworkIdsForUser } from './helpers.js';
 import { getThought } from '../domain/thought-service.js';
 import { getLink } from '../domain/link-service.js';
+import { linkUpdatedData } from '../realtime/updated-event.js';
 import {
   parseRest,
   RestPropertyCrossResolve,
@@ -122,6 +126,7 @@ export function createPropertiesRoutes(deps: RouteDeps): FastifyPluginAsync {
               ownerType === 'thought'
                 ? getThought(ndb, input.owner_id)
                 : getLink(ndb, input.owner_id);
+            const removals = linkRemovalsOf(set);
             return {
               result: set,
               events: [
@@ -145,7 +150,7 @@ export function createPropertiesRoutes(deps: RouteDeps): FastifyPluginAsync {
                 }),
                 // Умное удаление целей set-записью (0.14.1, ADR a967d865):
                 // физическое удаление — `link.deleted`, корзина — `link.updated`.
-                ...linkRemovalsOf(set).flatMap<AnyWriteEvent>((removal) => {
+                ...removals.flatMap<AnyWriteEvent>((removal) => {
                   if (removal.action === 'deleted') {
                     return [{ type: 'link.deleted' as const, data: { id: removal.link_id } }];
                   }
@@ -155,22 +160,19 @@ export function createPropertiesRoutes(deps: RouteDeps): FastifyPluginAsync {
                     : [
                         {
                           type: 'link.updated' as const,
-                          data: {
-                            id: link.id,
-                            changes: { marked_for_deletion: true },
-                            version: link.version,
-                          },
+                          data: linkUpdatedData(link, { marked_for_deletion: true }),
                         },
                       ];
                 }),
               ],
-              ...(ownerEntity === null
-                ? {}
-                : {
-                    activity: [
-                      { kind: 'owner' as const, entityType: ownerType, entity: ownerEntity },
-                    ],
-                  }),
+              activity: [
+                ...(ownerEntity === null
+                  ? []
+                  : [{ kind: 'owner' as const, entityType: ownerType, entity: ownerEntity }]),
+                ...deletedAttachmentActivityEntries(
+                  removals.flatMap((removal) => removal.deleted_attachments),
+                ),
+              ],
             };
           });
           sendSuccess(reply, value);
@@ -201,6 +203,7 @@ export function createPropertiesRoutes(deps: RouteDeps): FastifyPluginAsync {
               ownerType === 'thought'
                 ? getThought(ndb, input.owner_id)
                 : getLink(ndb, input.owner_id);
+            const removals = removed.removals ?? [];
             return {
               result: undefined,
               events: [
@@ -214,7 +217,7 @@ export function createPropertiesRoutes(deps: RouteDeps): FastifyPluginAsync {
                 },
                 // Свойство-связь: умное удаление (0.14.1, ADR a967d865) —
                 // физическое удаление `link.deleted`, корзина `link.updated`.
-                ...(removed.removals ?? []).flatMap<AnyWriteEvent>((removal) => {
+                ...removals.flatMap<AnyWriteEvent>((removal) => {
                   if (removal.action === 'deleted') {
                     return [{ type: 'link.deleted' as const, data: { id: removal.link_id } }];
                   }
@@ -224,22 +227,19 @@ export function createPropertiesRoutes(deps: RouteDeps): FastifyPluginAsync {
                     : [
                         {
                           type: 'link.updated' as const,
-                          data: {
-                            id: link.id,
-                            changes: { marked_for_deletion: true },
-                            version: link.version,
-                          },
+                          data: linkUpdatedData(link, { marked_for_deletion: true }),
                         },
                       ];
                 }),
               ],
-              ...(ownerEntity === null
-                ? {}
-                : {
-                    activity: [
-                      { kind: 'owner' as const, entityType: ownerType, entity: ownerEntity },
-                    ],
-                  }),
+              activity: [
+                ...(ownerEntity === null
+                  ? []
+                  : [{ kind: 'owner' as const, entityType: ownerType, entity: ownerEntity }]),
+                ...deletedAttachmentActivityEntries(
+                  removals.flatMap((removal) => removal.deleted_attachments),
+                ),
+              ],
             };
           });
           reply.code(204).send();
@@ -296,7 +296,7 @@ export function createPropertiesRoutes(deps: RouteDeps): FastifyPluginAsync {
         const input = parseRest(RestThoughtPropertiesOrder, req);
         const ndb = openRouteNetworkDb(deps, req, input.network_id, app.appLogger);
         const ordered = runWrite(ndb, restWriteFx(deps, req, input.network_id), () => {
-          const items = setThoughtPropertyOrder(ndb, input.owner_id, input.items);
+          const items = setThoughtPropertyOrder(ndb, input.owner_id, input.items, req.auth!.user.id);
           return {
             result: items,
             // Полный набор — ОДНО событие с вычисленными сервером сторонами

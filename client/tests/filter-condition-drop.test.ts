@@ -284,12 +284,12 @@ describe('приём облачка в условие: ближайший при
     const item = itemAt(root, '0');
     const box = valueBox(item);
     // С ячейки и со строки находится СВОЙ приёмник, а не хост панели.
-    assert.notEqual(dropMod.resolveThoughtDropField(box as any)?.el, handle.root);
-    assert.notEqual(dropMod.resolveThoughtDropField(item as any)?.el, handle.root);
+    assert.ok(dropMod.resolveThoughtDropField(box as any)?.el !== handle.root);
+    assert.ok(dropMod.resolveThoughtDropField(item as any)?.el !== handle.root);
     // Приёмник строки зарегистрирован отдельно (критерий 6: и строка, и ячейка).
-    assert.notEqual(
-      dropMod.resolveThoughtDropField(item as any)?.el,
-      dropMod.resolveThoughtDropField(box as any)?.el,
+    assert.ok(
+      dropMod.resolveThoughtDropField(item as any)?.el !==
+        dropMod.resolveThoughtDropField(box as any)?.el,
     );
     handle.destroy();
   });

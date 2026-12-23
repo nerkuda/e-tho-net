@@ -797,6 +797,13 @@ function processHoldingFile(filePath: string): number | null {
   return null;
 }
 
+/**
+ * Побочные файлы SQLite рядом с целью restore: журнал отката и WAL/SHM.
+ * Горячий `-journal` прежней базы обязан быть проверен и удалён до подмены
+ * файла базы, иначе SQLite применит его к восстановленной базе.
+ */
+const RESTORE_SIDECAR_SUFFIXES = ['-journal', '-wal', '-shm'] as const;
+
 /** Проверить занятость цели до любых изменений. */
 function assertTargetNotBusy(dest: string): void {
   const holder = processHoldingFile(dest);
@@ -804,14 +811,14 @@ function assertTargetNotBusy(dest: string): void {
     refuse(`database ${dest} is opened by process ${holder}; stop the server first`);
   }
   probeExclusiveAccess(dest);
-  for (const suffix of ['-wal', '-shm']) {
+  for (const suffix of RESTORE_SIDECAR_SUFFIXES) {
     probeExclusiveAccess(`${dest}${suffix}`);
   }
 }
 
 /** Удалить журналы SQLite с проверкой результата (до перезаписи). */
 function removeSidecars(dest: string): void {
-  for (const suffix of ['-wal', '-shm']) {
+  for (const suffix of RESTORE_SIDECAR_SUFFIXES) {
     const sidecar = `${dest}${suffix}`;
     try {
       fs.rmSync(sidecar, { force: true });

@@ -220,7 +220,7 @@
       "expect": true,
       "probe": {
         "name": "entryTarget",
-        "expression": "(() => { const target = document.querySelector('[data-panel-id=\"screen.structures\"]'); return target !== null && document.activeElement === target; })()"
+        "expression": "(() => { const target = document.querySelector('[data-panel-id=\"screen.structures\"] .st-results'); return target !== null && document.activeElement === target; })()"
       }
     },
     {

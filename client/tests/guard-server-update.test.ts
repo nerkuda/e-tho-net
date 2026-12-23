@@ -40,7 +40,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { listSourceFiles } from './guard-helpers.js';
+import { listSourceFiles, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = path.resolve(CLIENT_ROOT, '..');
@@ -353,3 +353,27 @@ describe('guard: обновление сервера — этапы и путь 
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '8b07af52c412f44f';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'applyServerUpdate вызывается только из диалога обновления (комментарии не в счёт)', hash: '47e62b27fbab0344' },
+  { name: 'self-проба: упоминание applyServerUpdate в комментарии — не вызов', hash: '5686617ab947f91a' },
+  { name: 'в диалоге ровно один вызов applyServerUpdate (нет циклов автоповтора)', hash: '5d1a110ae41dbf7c' },
+  { name: 'systemUpdateApply в rest-клиенте идёт с retry: false и поднятым тайм-аутом', hash: '3797550663cc7af4' },
+  { name: 'self-проба: комментарий «retry: false» не прикрывает фактический retry: true', hash: '3e9e1caf125ce923' },
+  { name: 'вызывающий не передаёт свои опции: systemUpdateApply(targetVersion)', hash: '0778e498c1b1fe3f' },
+  { name: 'опрос прогресса — цепочка setTimeout, без setInterval-шторма (комментарии не в счёт)', hash: 'ee58f5851d69e64d' },
+  { name: 'модель не выдумывает этапы, которых сервер не пишет', hash: '0e844365dc57c123' },
+  { name: 'self-проба: подпись для installing — выдуманный этап', hash: '1bc603463c5d5340' },
+  { name: 'backup_path: null не рисуется как путь', hash: 'a6fe2509845c3abd' },
+  { name: 'self-проба: путь архива без проверки на null — нарушение', hash: '6326bb5a307b3ae5' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-server-update.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

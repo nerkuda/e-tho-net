@@ -252,9 +252,8 @@ describe('приёмка №6, п.3: клик по дню обновляет н�
     // теряется и одиночный `click` по дню не доходит.
     const other = dayByDate(root, '2026-09-20')!;
     dayByDate(root, '2026-09-10')!.emit('mousedown', { button: 0 });
-    assert.equal(
-      dayByDate(root, '2026-09-20'),
-      other,
+    assert.ok(
+      dayByDate(root, '2026-09-20') === other,
       'узел календаря сохраняется на mousedown (сетка не пересобирается)',
     );
 
@@ -333,9 +332,8 @@ describe('приёмка №6, п.5: год — инлайн-поле (4 циф�
     const yearInput = byClass(root, 'cal-year-input')!;
     assert.equal(yearInput.tagName, 'input', 'год — поле ввода');
     assert.notEqual(yearInput.style.display, 'none', 'поле года раскрыто');
-    assert.equal(
-      yearInput.parent,
-      byClass(root, 'cal-year-cell'),
+    assert.ok(
+      yearInput.parent === byClass(root, 'cal-year-cell'),
       'поле стоит в ячейке года — на месте подписи, а не отдельной строкой',
     );
     assert.equal(yearBtn.style.display, 'none', 'подпись года скрыта на время ввода');

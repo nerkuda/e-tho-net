@@ -110,7 +110,16 @@ describe('77cce0ba п.4 (волна 3): тосты экспорта', () => {
   it('успех с путём и сбой с причиной — тостами', () => {
     assert.match(PUBL, /notice\(t\('publications\.export\.saved'/, 'тост успеха');
     assert.match(PUBL, /notice\(t\('publications\.export\.failed/, 'тост сбоя');
-    assert.match(PUBL, /result\.cancelled\) return/, 'отмена диалога — не событие');
+    assert.match(
+      PUBL,
+      /etn\.publications\.exportPdf\([^\n]*\);\s*if \(result\.status === 'cancelled'\) return;/,
+      'экспорт PDF: отмена диалога — не событие',
+    );
+    assert.match(
+      PUBL,
+      /etn\.system\.downloadExport\([^\n]*\);\s*if \(result\.status === 'cancelled'\) return;/,
+      'загрузка экспорта: отмена диалога — не событие',
+    );
     assert.ok(RU.includes("'publications.export.saved'"), 'строка успеха');
     assert.ok(RU.includes("'publications.export.saveFailed'"), 'строка сбоя сохранения');
   });

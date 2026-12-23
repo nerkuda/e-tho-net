@@ -23,6 +23,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { resolve, relative } from 'node:path';
 import { describe, it } from 'node:test';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER = resolve(import.meta.dirname, '..', 'src', 'renderer');
 
@@ -125,3 +126,20 @@ describe('сторож: резолв ID-форм в серверных снип�
     );
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '33ba95e2bd35facd';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'ни один renderHtml со сниппетом не выводит его сырым (класс целиком)', hash: 'a6cb8312fc088bda' },
+  { name: 'search/search.ts резолвит сниппет результатов поиска', hash: '7c3a1fcc54442de6' },
+  { name: 'lib/record-search.ts резолвит сниппет записи «Дневника»', hash: '91d3a0a2f2c20aa0' },
+  { name: 'editor/links-tab.ts buildHitListBody резолвит сниппет обеих групп «Упоминаний»', hash: '8e2e9934aa9de9d3' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-snippet-wiki-links.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

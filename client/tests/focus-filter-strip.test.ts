@@ -51,6 +51,25 @@ import { mountStatusMessage } from '../src/renderer/lib/status-message.js';
 type StripModule = typeof import('../src/renderer/canvas/focus-filter-strip.js');
 let strip: StripModule;
 
+/**
+ * Экземпляры `ResizeObserver` шима: тест сам уведомляет нужного наблюдателя
+ * о смене размера (у шима нет движка раскладки). Цель наблюдателя видна —
+ * по ней проверяется перепривязка к новому `stripEl` после перемонтажа
+ * (ошибка f1ec01f3).
+ */
+interface ShimResizeObserver {
+  targets: Set<unknown>;
+  cb: () => void;
+}
+const resizeObservers: ShimResizeObserver[] = [];
+
+/** Уведомить всех наблюдателей, следящих за элементом (имитация ресайза). */
+function notifyResize(target: unknown): void {
+  for (const observer of resizeObservers) {
+    if (observer.targets.has(target)) observer.cb();
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
@@ -392,9 +411,21 @@ function installShim(): Harness {
     activeElement: null,
   };
   (globalThis as any).ResizeObserver = class {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
+    targets = new Set<unknown>();
+    cb: () => void;
+    constructor(cb: () => void) {
+      this.cb = cb;
+      resizeObservers.push(this as unknown as ShimResizeObserver);
+    }
+    observe(target: unknown): void {
+      this.targets.add(target);
+    }
+    unobserve(target: unknown): void {
+      this.targets.delete(target);
+    }
+    disconnect(): void {
+      this.targets.clear();
+    }
   };
 
   mountStatusMessage(statusHost);
@@ -411,6 +442,33 @@ function installShim(): Harness {
     },
     findPlusButton: () => host.querySelectorAll('.canvas-filter-strip-add')[0] ?? null,
     findStrip: () => host.querySelector('.canvas-filter-strip'),
+  };
+}
+
+/**
+ * Ширины раскладки полосы в шиме: `clientWidth` полосы и `offsetWidth` её
+ * кнопок. Без них `layoutStrip` видит `NaN`/`0` (у `ShimElement` нет движка
+ * раскладки) и тест overflow проходит вакуумно.
+ */
+interface StripWidths {
+  strip: number;
+  button: number;
+}
+
+/** Включает управляемые ширины для элементов, создаваемых текущим `document`. */
+function installStripWidths(widths: StripWidths): void {
+  const doc = (globalThis as any).document;
+  doc.createElement = (tag: string): ShimElement => {
+    const el = new ShimElement(tag);
+    Object.defineProperty(el, 'offsetWidth', {
+      configurable: true,
+      get: () => (el.classList.contains('canvas-filter-strip-btn') ? widths.button : 0),
+    });
+    Object.defineProperty(el, 'clientWidth', {
+      configurable: true,
+      get: () => (el.classList.contains('canvas-filter-strip') ? widths.strip : 0),
+    });
+    return el;
   };
 }
 
@@ -527,8 +585,10 @@ beforeEach(async () => {
 async function mountWith(
   rows: Record<string, unknown>[],
   focus = thought(FOCUS_ID, 'МЛИ-инструменты'),
+  widths?: StripWidths,
 ): Promise<Harness> {
   const harness = installShim();
+  if (widths !== undefined) installStripWidths(widths);
   setNetwork();
   strip.mountFilterStrip(harness.host as any);
   state.effectiveList.effective = rows;
@@ -572,7 +632,7 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
       pair: { networkId: NETWORK_ID, tabId: null },
     });
     assert.equal(state.effectiveList.calls.length, 0, 'запрос в чужую сеть не ушёл');
-    assert.equal(harness.findViewButton('v-1'), null, 'кнопки чужой пары не нарисованы');
+    assert.ok(harness.findViewButton('v-1') === null, 'кнопки чужой пары не нарисованы');
     assert.ok(harness.findStrip()!.classList.contains('hidden'), 'полоса не раскрыта чужим рендером');
   });
 
@@ -592,7 +652,7 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
     store.update({ networkId: OTHER_NETWORK_ID });
     release();
     await pending;
-    assert.equal(harness.findViewButton('v-1'), null, 'ответ прежней пары не опубликован');
+    assert.ok(harness.findViewButton('v-1') === null, 'ответ прежней пары не опубликован');
   });
 
   it('runActiveViewIfNeeded устаревшей пары не шлёт views.run (ff5efa1a)', async () => {
@@ -681,7 +741,7 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
     assert.ok(plus !== null);
     assert.equal(plus!.disabled, false, 'кнопка «+» больше не заблокирована (0.14.1)');
     plus!.click();
-    assert.equal(lastMenu(), undefined, 'безтиповая — без меню, сразу редактор');
+    assert.ok(lastMenu() === undefined, 'безтиповая — без меню, сразу редактор');
     await settle();
     assert.equal(state.propertyRegistry.calls, 1, 'открылся редактор отбора');
   });
@@ -896,9 +956,8 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
     harness.findViewButton('t-1')!.dispatchContextMenu();
     const menu = lastMenu();
     assert.ok(menu !== undefined);
-    assert.equal(
-      findMenuItemByLabel(menu, 'Сделать отбор по умолчанию'),
-      undefined,
+    assert.ok(
+      findMenuItemByLabel(menu, 'Сделать отбор по умолчанию') === undefined,
       'эффективная false не должна давать пункт «Сделать»',
     );
     const item = findMenuItemByLabel(menu, 'Снять «по умолчанию»');
@@ -1291,7 +1350,7 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
     assert.ok(menu !== undefined);
     findMenuItemByLabel(menu, 'Перенести отбор в отборы типа')!.click();
     await settle();
-    assert.equal(lastDialog(), undefined, 'подтверждение не открывается');
+    assert.ok(lastDialog() === undefined, 'подтверждение не открывается');
     assert.equal(state.customMoveToType.calls.length, 0);
     assert.ok(
       noticesOnBody().some((text) => text.includes('Для изменения отбора переключитесь в Основу')),
@@ -1989,12 +2048,23 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
       Array.from({ length: 6 }, (_, i) => row(`v-${i}`, `Имя ${i}`, { position: i })).concat([
         row('c-1', 'Кому одолжил', { scope: 'thought', definedOn: FOCUS_ID, position: 6 }),
       ]),
+      undefined,
+      { strip: 854, button: 100 },
     );
     const stripEl = harness.findStrip();
     assert.ok(stripEl !== null);
     const all = (stripEl as ShimElement).querySelectorAll('.canvas-filter-strip-btn');
     const overflow = all.find((b) => b.classList.contains('canvas-filter-strip-overflow'));
     assert.ok(overflow !== null);
+    const viewButtons = (stripEl as ShimElement).querySelectorAll(
+      '.canvas-filter-strip-btn[data-view-id]',
+    );
+    assert.equal(
+      viewButtons.filter((btn) => !btn.classList.contains('hidden')).length,
+      6,
+      'при ширине 854 видимы 6 отборов, внетиповой скрыт в «⋯» (не вакуумный прогон)',
+    );
+    assert.equal(overflow!.classList.contains('hidden'), false, 'кнопка «⋯» показана');
     overflow!.click();
     const menu = lastMenu();
     assert.ok(menu !== undefined);
@@ -2004,13 +2074,68 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
     );
   });
 
+  it('realtime-перестройка полосы без смены фокуса не сворачивает помещавшиеся кнопки в «⋯» (f1ec01f3)', async () => {
+    installWindow();
+    const widths: StripWidths = { strip: 700, button: 100 };
+    const views = Array.from({ length: 6 }, (_, i) => row(`v-${i}`, `Имя ${i}`, { position: i }));
+    const focus = focusOf(thought(FOCUS_ID, 'МЛИ-инструменты'));
+
+    const visibleViewIds = (harness: Harness): string[] => {
+      const stripEl = harness.findStrip();
+      assert.ok(stripEl !== null, 'полоса смонтирована');
+      return (stripEl as ShimElement)
+        .querySelectorAll('.canvas-filter-strip-btn[data-view-id]')
+        .filter((btn) => !btn.classList.contains('hidden'))
+        .map((btn) => String(btn.dataset['viewId']));
+    };
+
+    const first = installShim();
+    installStripWidths(widths);
+    setNetwork();
+    strip.mountFilterStrip(first.host as any);
+    state.effectiveList.effective = views;
+    await strip.renderStrip(focus);
+    const visibleBefore = visibleViewIds(first);
+    assert.equal(visibleBefore.length, 4, 'при ширине 700 помещаются 4 отбора, остальные — в «⋯»');
+
+    // Перемонтаж workspace (смена вкладки/сети): полоса создаётся заново, и
+    // ResizeObserver обязан следить уже за новым stripEl.
+    const second = installShim();
+    installStripWidths(widths);
+    setNetwork();
+    strip.mountFilterStrip(second.host as any);
+    await strip.renderStrip(focus);
+    assert.deepEqual(visibleViewIds(second), visibleBefore, 'после перемонтажа раскладка та же');
+
+    // Холст скрыт (открыта другая вкладка вида): ширина полосы 0.
+    widths.strip = 0;
+    const secondStrip = second.findStrip()!;
+    notifyResize(secondStrip);
+    // Realtime-перестройка без смены фокуса (property-value.set → renderStrip):
+    // полоса перерисована при нулевой ширине.
+    await strip.renderStrip(focus);
+    assert.equal(
+      visibleViewIds(second).length,
+      views.length,
+      'при нулевой ширине кнопки отборов не сворачиваются в «⋯» (гард layoutStrip)',
+    );
+    // Возврат на карту: ширина появилась — наблюдатель пересчитывает полосу.
+    widths.strip = 700;
+    notifyResize(secondStrip);
+    assert.deepEqual(
+      visibleViewIds(second),
+      visibleBefore,
+      'после realtime-перестройки и показа полосы помещавшиеся отборы не уехали в «⋯»',
+    );
+  });
+
   it('«+» в полосе под фокусом показывает тост «Для добавления отборов…» в слое изменений', async () => {
     installWindow();
     clearBody();
     store.update({ currentLayer: { id: '11111111-2222-3333-4444-555555555555', title: 'Черновик' } });
     const harness = await mountWith([]);
     harness.findPlusButton()!.click();
-    assert.equal(lastMenu(), undefined, 'меню не открывается до гейта');
+    assert.ok(lastMenu() === undefined, 'меню не открывается до гейта');
     assert.ok(
       noticesOnBody().some((text) => text.includes('Для добавления отборов переключитесь в Основу')),
       `ожидался тост про Основу; фактически: ${JSON.stringify(noticesOnBody())}`,
@@ -2065,7 +2190,7 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
     assert.ok(menu !== undefined);
     findMenuItemByLabel(menu, 'Удалить отбор')!.click();
     await settle();
-    assert.equal(lastDialog(), undefined, 'подтверждение не открывается');
+    assert.ok(lastDialog() === undefined, 'подтверждение не открывается');
     assert.ok(
       noticesOnBody().some((text) => text.includes('Для удаления отбора переключитесь в Основу')),
       `ожидался тост про Основу; фактически: ${JSON.stringify(noticesOnBody())}`,

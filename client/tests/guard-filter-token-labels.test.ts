@@ -32,6 +32,7 @@ import {
   type FilterTreeLeaf,
 } from '../src/renderer/lib/filter-builder.js';
 import { filterLeafTokens } from '../src/renderer/lib/filter-tokens.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const RENDERER_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -185,3 +186,21 @@ describe('guard: фокусные токены включаются только
     assert.deepEqual(violations, []);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '367b93869aaec2ba';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'точный набор подписей полей мысли (фокусное место)', hash: 'a935e68d0c7bde3a' },
+  { name: 'ссылочный операнд несёт ровно фокусную мысль и свойства-ссылки', hash: 'd0e65113988c4b58' },
+  { name: 'в подписях каталога нет слова «id», UUID и технических кодов вида значения', hash: '882fff84fb22df26' },
+  { name: 'тип значения свойства подан словарём VALUE_TYPE_LABELS, а не кодом', hash: '4dc3eadf0c02e151' },
+  { name: '`withFocusThought: true` только в диалоге отбора типа мысли', hash: '509ac4f2e88ed580' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-filter-token-labels.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

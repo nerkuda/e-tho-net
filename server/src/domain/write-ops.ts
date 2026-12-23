@@ -31,13 +31,19 @@
 import {
   EtnError,
   isCrossNetworkAddress,
+  type Comment,
+  type Link,
   type McpThoughtWriteParams,
+  type PropertyValueType,
+  type PropertyValueValue,
   type Thought,
   type ThoughtBatchFailure,
   type ThoughtBatchResult,
+  type ThoughtCopyInput,
   type ThoughtCopyResult,
   type ThoughtCreateInput,
 } from '@etn/shared';
+import { renderMarkdown } from '@etn/markdown';
 
 import type {
   WriteThoughtBatchPayload,
@@ -54,15 +60,22 @@ import {
 import { getComment, listComments } from './comment-service.js';
 import type { CrossNetworkAccessContext } from './cross-network-ref-service.js';
 import { createLink, deleteLink, findLinksBetween, getLink } from './link-service.js';
+import { linkUpdatedData, thoughtUpdatedData } from '../realtime/updated-event.js';
+import { getNetworkPropertyByName } from './property-service.js';
 import {
   applyBulkThoughtOp,
   BULK_THOUGHT_OPS,
   type BulkThoughtOp,
 } from './thought-bulk-service.js';
-import { copyThoughtsBatch, makeCopyFileCopier } from './thought-copy-service.js';
+import {
+  copyThoughtsBatch,
+  makeCopyFileCopier,
+  normaliseCopyPropertyValue,
+} from './thought-copy-service.js';
 import { createThought, deleteThought, getThought, getThoughtOrThrow } from './thought-service.js';
 import { writeThoughts, type ThoughtWriteResult } from './thought-write-service.js';
 import {
+  deletedAttachmentActivityEntries,
   rethrowIfWriteBusy,
   runWriteCore,
   runWriteWithBusyRetry,
@@ -70,6 +83,7 @@ import {
   type WriteActivityEntry,
   type WriteOutcome,
 } from './write-wrapper.js';
+import type { DeletedAttachmentSnapshot } from './owner-cleanup.js';
 
 /** Контракт задачи write-пула. */
 export type {
@@ -182,6 +196,200 @@ export function composeThoughtCreate(
   return { result: created, events, activity };
 }
 
+/** Событие `link.created` в форме, которую принимает `AnyWriteEvent`. */
+type LinkCreatedEvent = Extract<AnyWriteEvent, { type: 'link.created' }>;
+
+/**
+ * Отложенный `link.created` из `item.properties[*].added[]`: снимок и версия
+ * уточняются после разбора всех шагов батча (0.17.3, ошибка ac768a1f).
+ */
+interface PendingPropertyLinkCreate {
+  linkId: string;
+  event: LinkCreatedEvent;
+  activity: { kind: 'link'; action: 'created'; link: Link };
+}
+
+/**
+ * Проставить событиям `link.created` снимок и версию своего шага.
+ *
+ * В батче одна связь может переходить несколько раз (корзина → восстановление
+ * → корзина → восстановление). `item.properties[*].added[]` не несёт версию
+ * шага, а `getLink` после всего батча возвращает итоговую строку, поэтому
+ * восстановление получало бы версию последнего шага. Живые снимки шагов
+ * восстанавливаются из `link_removals` (снимок ДО каждого снятия — это
+ * состояние после предыдущего восстановления) и итоговой живой строки.
+ */
+function assignPropertyLinkCreatedSnapshots(
+  ndb: NetworkDb,
+  written: ThoughtWriteResult,
+  pending: readonly PendingPropertyLinkCreate[],
+): void {
+  if (pending.length === 0) return;
+  const removals = written.link_removals ?? [];
+  const byLink = new Map<string, PendingPropertyLinkCreate[]>();
+  for (const slot of pending) {
+    const list = byLink.get(slot.linkId);
+    if (list === undefined) byLink.set(slot.linkId, [slot]);
+    else list.push(slot);
+  }
+  for (const [linkId, slots] of byLink) {
+    const finalLink = getLink(ndb, linkId);
+    const liveByVersion = new Map<number, Link>();
+    for (const removal of removals) {
+      if (removal.link_id !== linkId) continue;
+      // Снимок снятия — состояние ДО операции; корзинная строка снятий не
+      // даёт (removeLinkTargets пропускает уже помеченные), но проверяем явно.
+      if (removal.link.marked_for_deletion) continue;
+      liveByVersion.set(removal.link.version, removal.link);
+    }
+    if (finalLink !== null && !finalLink.marked_for_deletion) {
+      liveByVersion.set(finalLink.version, finalLink);
+    }
+    const liveSnapshots = [...liveByVersion.values()].sort(
+      (a, b) => a.version - b.version,
+    );
+    // Начальное живое состояние (если связь была живой до батча) — не
+    // результат шага этого батча. K слотов создания/восстановления получают
+    // последние K живых снимков в порядке версий.
+    const excess = Math.max(0, liveSnapshots.length - slots.length);
+    const selected = liveSnapshots.slice(excess);
+    for (const [index, slot] of slots.entries()) {
+      const snapshot = selected[index] ?? finalLink ?? slot.event.data.link;
+      slot.event.data.link = snapshot;
+      slot.activity.link = snapshot;
+    }
+  }
+}
+
+/** Ключ версионируемой сущности события; `null` — событие версии не несёт. */
+function eventEntityVersionKey(
+  event: AnyWriteEvent,
+): { entity: string; version: number } | null {
+  const data = event.data as unknown as Record<string, unknown>;
+  const asKey = (
+    entityType: string,
+    id: unknown,
+    version: unknown,
+  ): { entity: string; version: number } | null =>
+    typeof id === 'string' && typeof version === 'number'
+      ? { entity: `${entityType}:${id}`, version }
+      : null;
+  const nested = (entityType: string, key: string): { entity: string; version: number } | null => {
+    const entity = data[key];
+    if (typeof entity !== 'object' || entity === null) return null;
+    const record = entity as Record<string, unknown>;
+    return asKey(entityType, record.id, record.version);
+  };
+  switch (event.type) {
+    case 'thought.created':
+      return nested('thought', 'thought');
+    case 'thought.updated':
+      return asKey('thought', data.id, data.version);
+    case 'link.created':
+      return nested('link', 'link');
+    case 'link.updated':
+      return asKey('link', data.id, data.version);
+    case 'comment.created':
+      return nested('comment', 'comment');
+    case 'comment.updated':
+      return asKey('comment', data.id, data.version);
+    default:
+      return null;
+  }
+}
+
+/** Постоянный комментарий элемента батча `etn.thoughts.write`. */
+type WriteCommentInput = NonNullable<McpThoughtWriteParams['thoughts'][number]['comment']>;
+
+/**
+ * Снимок комментария для события `comment.created` своей версии (0.17.3,
+ * ошибка ac768a1f): тело, заголовок и HTML — из создающего элемента, а не из
+ * итоговой строки после всего пакета; в момент создания штампы правки равны
+ * штампам создания (`updated_*` = `created_*`).
+ */
+function createdCommentSnapshot(
+  final: Comment,
+  stepVersion: number,
+  input: WriteCommentInput | undefined,
+): Comment {
+  const bodyMd = input?.body_md ?? final.body_md;
+  return {
+    ...final,
+    version: stepVersion,
+    title: input === undefined ? final.title : (input.title ?? null),
+    body_md: bodyMd,
+    body_html: renderMarkdown(bodyMd),
+    updated_at: final.created_at,
+    updated_at_ms: final.created_at_ms,
+    updated_by: final.created_by,
+  };
+}
+
+/**
+ * Реальное изменение шага обновления комментария для `comment.updated`
+ * (0.17.3, ошибка ac768a1f). Домен (`upsertPermanentComment` →
+ * `updateComment`) всегда пишет `body_md` и `body_html` и пишет `title`,
+ * когда он задан в элементе; `changes` обязаны нести значения своего шага,
+ * а не заглушку.
+ */
+function commentStepChanges(input: WriteCommentInput | undefined): Partial<Comment> {
+  if (input === undefined) return {};
+  return {
+    ...(input.title !== undefined ? { title: input.title } : {}),
+    body_md: input.body_md,
+    body_html: renderMarkdown(input.body_md),
+  };
+}
+
+/** Снимок комментария шага обновления для журнала активности. */
+function updatedCommentSnapshot(
+  final: Comment,
+  stepVersion: number,
+  input: WriteCommentInput | undefined,
+): Comment {
+  if (input === undefined) return { ...final, version: stepVersion };
+  return {
+    ...final,
+    version: stepVersion,
+    ...(input.title !== undefined ? { title: input.title } : {}),
+    body_md: input.body_md,
+    body_html: renderMarkdown(input.body_md),
+  };
+}
+
+/**
+ * Упорядочить события одной сущности по возрастанию `version` (0.17.3, ошибка
+ * ac768a1f): события разных сущностей остаются на своих местах, меняются
+ * только позиции событий одной сущности.
+ */
+function sortEventsByEntityVersion(events: AnyWriteEvent[]): void {
+  const groups = new Map<
+    string,
+    Array<{ event: AnyWriteEvent; index: number; version: number }>
+  >();
+  for (let index = 0; index < events.length; index += 1) {
+    const event = events[index]!;
+    const key = eventEntityVersionKey(event);
+    if (key === null) continue;
+    const group = groups.get(key.entity);
+    if (group === undefined) {
+      groups.set(key.entity, [{ event, index, version: key.version }]);
+    } else {
+      group.push({ event, index, version: key.version });
+    }
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const sorted = [...group].sort((a, b) => a.version - b.version || a.index - b.index);
+    const changed = sorted.some((entry, i) => entry.event !== group[i]!.event);
+    if (!changed) continue;
+    const positions = group.map((entry) => entry.index);
+    for (let i = 0; i < positions.length; i += 1) {
+      events[positions[i]!] = sorted[i]!.event;
+    }
+  }
+}
+
 /**
  * Исход батч-записи мыслей: результат + события + журнал (аудит — фасада).
  * `events` собираются ВНУТРИ транзакции из результата записи, поэтому событие
@@ -208,15 +416,27 @@ export function composeThoughtsWrite(
   // коммита.
   const events: AnyWriteEvent[] = [];
   const activity: WriteActivityEntry[] = [];
+  const pendingPropertyLinkCreates: PendingPropertyLinkCreate[] = [];
   for (const [index, item] of written.items.entries()) {
     // `reused` пропускает ТОЛЬКО событие самой мысли: вложенные блоки
     // (`comment`/`chronicle`/`links`/`properties`/`attachments`) записаны и
     // обязаны дать события и журнал (ошибка d3da79e0).
     if (item.thought_action !== 'reused') {
+      // Содержимое и штампы события — своего шага (0.17.3, ошибка d2b7bde8):
+      // итоговая строка после всего пакета уже несёт последнюю правку, поэтому
+      // снимок берётся на конец этого элемента (создание — состояние создающего
+      // элемента, обновление — штампы своего шага); версия — своя у элемента
+      // (ошибка 046cd76a).
+      const stepThought = {
+        ...(written.thought_snapshots?.[index] ?? getThoughtOrThrow(ndb, item.id)),
+        version: item.version,
+      };
       if (item.thought_action === 'created') {
-        const thought = getThoughtOrThrow(ndb, item.id);
-        events.push({ type: 'thought.created', data: { thought } });
-        activity.push({ kind: 'thought', action: 'created', thought });
+        events.push({
+          type: 'thought.created',
+          data: { thought: stepThought },
+        });
+        activity.push({ kind: 'thought', action: 'created', thought: stepThought });
       } else {
         // 'updated' — also covers the 'set_active' scenario: a batch item that
         // only sets `active: false` (HOME is rejected, see domain service) lands
@@ -227,14 +447,9 @@ export function composeThoughtsWrite(
         // правки полей (например, повтор того же значения).
         events.push({
           type: 'thought.updated',
-          data: {
-            id: item.id,
-            version: item.version,
-            changes: written.thought_changes?.[index] ?? {},
-          },
+          data: thoughtUpdatedData(stepThought, written.thought_changes?.[index] ?? {}),
         });
-        const thought = getThoughtOrThrow(ndb, item.id);
-        activity.push({ kind: 'thought', action: 'updated', thought });
+        activity.push({ kind: 'thought', action: 'updated', thought: stepThought });
       }
     }
     // Значения скалярных свойств элемента (0.17.2, ошибка e5d44812):
@@ -277,11 +492,16 @@ export function composeThoughtsWrite(
       activity.push({ kind: 'owner', entityType: 'thought', entity: thought });
     }
     if (item.comment !== undefined) {
+      // Содержимое события — своего шага (0.17.3, ошибка ac768a1f): итоговая
+      // строка комментария после всего пакета уже несёт последнюю правку,
+      // поэтому тело/заголовок/HTML берутся из элемента этого шага.
+      const stepInput = payload.input.thoughts[index]?.comment;
       if (item.comment.action === 'created') {
         const c = getComment(ndb, item.comment.id);
         if (c !== null) {
-          events.push({ type: 'comment.created', data: { comment: c } });
-          activity.push({ kind: 'comment', action: 'created', comment: c });
+          const comment = createdCommentSnapshot(c, item.comment.version, stepInput);
+          events.push({ type: 'comment.created', data: { comment } });
+          activity.push({ kind: 'comment', action: 'created', comment });
         }
       } else {
         // Строка комментария после записи батча существует; событие и
@@ -297,10 +517,14 @@ export function composeThoughtsWrite(
               owner_type: c.owner_type,
               kind: c.kind,
               version: item.comment.version,
-              changes: { body_md: '' },
+              changes: commentStepChanges(stepInput),
             },
           });
-          activity.push({ kind: 'comment', action: 'updated', comment: c });
+          activity.push({
+            kind: 'comment',
+            action: 'updated',
+            comment: updatedCommentSnapshot(c, item.comment.version, stepInput),
+          });
         }
       }
     }
@@ -334,18 +558,45 @@ export function composeThoughtsWrite(
           if (!added.created && !added.restored) continue;
           const l = getLink(ndb, added.link_id);
           if (l !== null) {
-            events.push({ type: 'link.created', data: { link: l } });
-            activity.push({ kind: 'link', action: 'created', link: l });
+            const event: LinkCreatedEvent = { type: 'link.created', data: { link: l } };
+            const activityEntry: { kind: 'link'; action: 'created'; link: Link } = {
+              kind: 'link',
+              action: 'created',
+              link: l,
+            };
+            events.push(event);
+            activity.push(activityEntry);
+            pendingPropertyLinkCreates.push({
+              linkId: added.link_id,
+              event,
+              activity: activityEntry,
+            });
           }
         }
       }
     }
     if (item.attachments !== undefined) {
-      for (const att of item.attachments) {
+      const outcomes = written.attachment_outcomes?.[index];
+      for (let attIndex = 0; attIndex < item.attachments.length; attIndex += 1) {
+        const att = item.attachments[attIndex]!;
         const a = getAttachment(ndb, att.id);
-        if (a !== null) {
+        if (a === null) continue;
+        const outcome = outcomes?.[attIndex];
+        // Новое вложение — `attachment.created` и строка `created`; reuse
+        // существующей строки (ADR e3a35864) — не создание: с новым владением
+        // `attachment.owner.added` и строка `updated`, без нового владения
+        // (полный no-op) — ни события, ни записи (ошибка 75db9781).
+        if (outcome === undefined || !outcome.reused) {
           events.push({ type: 'attachment.created', data: { attachment: a } });
           activity.push({ kind: 'attachment', action: 'created', attachment: a });
+          continue;
+        }
+        if (outcome.ownership_added) {
+          events.push({
+            type: 'attachment.owner.added',
+            data: { attachment_id: a.id, owner_type: 'thought', owner_id: item.id },
+          });
+          activity.push({ kind: 'attachment', action: 'updated', attachment: a });
         }
       }
     }
@@ -373,19 +624,54 @@ export function composeThoughtsWrite(
       activity.push({ kind: 'link', action: 'deleted', link: removal.link });
       continue;
     }
+    // Версия и штампы — своего шага снятия (0.17.3, ошибки 046cd76a,
+    // ac768a1f): если следующий элемент батча уже восстановил эту связь,
+    // итоговая строка ушла вперёд. Время/автор шага корзины — из UPDATE
+    // снятия (`step_stamp`), снимок ДО снятия (`removal.link`) — в журнал.
+    const stamp = removal.step_stamp;
+    if (stamp !== undefined) {
+      events.push({
+        type: 'link.updated',
+        data: linkUpdatedData(
+          {
+            id: removal.link_id,
+            version: removal.version_after,
+            updated_at: stamp.updated_at,
+            updated_at_ms: stamp.updated_at_ms,
+            updated_by: stamp.updated_by,
+          },
+          { marked_for_deletion: true },
+        ),
+      });
+      activity.push({ kind: 'link', action: 'trashed', link: removal.link });
+      continue;
+    }
     const link = getLink(ndb, removal.link_id);
     if (link !== null) {
       events.push({
         type: 'link.updated',
-        data: {
-          id: link.id,
-          changes: { marked_for_deletion: true },
-          version: link.version,
-        },
+        data: linkUpdatedData(
+          { ...link, version: removal.version_after },
+          { marked_for_deletion: true },
+        ),
       });
       activity.push({ kind: 'link', action: 'trashed', link });
     }
   }
+
+  // Вложения связей, физически удалённых set-записью, — отдельная строка
+  // журнала `attachment/deleted` на каждое (ошибка c997ddc7), без дублей.
+  activity.push(
+    ...deletedAttachmentActivityEntries(
+      (written.link_removals ?? []).flatMap((removal) => removal.deleted_attachments),
+    ),
+  );
+
+  // Снимок/версия восстановленного ребра — по его шагу, а не по итоговой
+  // строке; затем события каждой сущности выстраиваются по возрастанию версии
+  // (0.17.3, ошибка ac768a1f).
+  assignPropertyLinkCreatedSnapshots(ndb, written, pendingPropertyLinkCreates);
+  sortEventsByEntityVersion(events);
 
   return { result: written, events, activity };
 }
@@ -432,6 +718,7 @@ export function composeThoughtBatch(
   const failures: ThoughtBatchFailure[] = [];
   const events: AnyWriteEvent[] = [];
   const activity: WriteActivityEntry[] = [];
+  const deletedAttachmentSnapshots: DeletedAttachmentSnapshot[] = [];
   let affected = 0;
   const focus = payload.focus;
   for (const id of payload.ids) {
@@ -443,10 +730,13 @@ export function composeThoughtBatch(
           // блокирующей проверкой (deleteThought отказывает при ссылке из свойства).
           // actorUserId — для object-lock enforcement (задача 2031df5e).
           const existing = getThought(ndb, id);
-          deleteThought(ndb, id, undefined, payload.actorUserId);
+          const deletedAttachments = deleteThought(ndb, id, undefined, payload.actorUserId);
           events.push({ type: 'thought.deleted', data: { id } });
           if (existing) {
             activity.push({ kind: 'thought', action: 'deleted', thought: existing });
+          }
+          for (const attachment of deletedAttachments) {
+            activity.push({ kind: 'attachment', action: 'deleted', attachment });
           }
           break;
         }
@@ -474,7 +764,9 @@ export function composeThoughtBatch(
             throw new EtnError('NOT_FOUND', `No link between ${sourceId} and ${targetId}.`);
           }
           for (const link of found) {
-            deleteLink(ndb, link.id, undefined);
+            deletedAttachmentSnapshots.push(
+              ...deleteLink(ndb, link.id, undefined, payload.actorUserId),
+            );
             events.push({ type: 'link.deleted', data: { id: link.id } });
             activity.push({ kind: 'link', action: 'deleted', link });
           }
@@ -497,6 +789,9 @@ export function composeThoughtBatch(
       }
     }
   }
+  // Вложения связей, снятых локальными операциями (`unlink_from_focus`),
+  // журналируются отдельными `attachment/deleted` (ошибка c997ddc7).
+  activity.push(...deletedAttachmentActivityEntries(deletedAttachmentSnapshots));
   return { result: { affected, failures }, events, activity };
 }
 
@@ -534,8 +829,12 @@ export function composeThoughtCopy(
   ndb: NetworkDb,
   payload: WriteThoughtCopyPayload,
   copier: AttachmentFileCopier | null,
+  crossNetworkAccess?: CrossNetworkAccessContext,
 ): WriteOutcome<ThoughtCopyResult> {
-  const copied = copyThoughtsBatch(ndb, payload.input, payload.actorUserId, { fileCopier: copier });
+  const copied = copyThoughtsBatch(ndb, payload.input, payload.actorUserId, {
+    fileCopier: copier,
+    crossNetworkAccess,
+  });
   const events: AnyWriteEvent[] = [];
   const activity: WriteActivityEntry[] = [];
   // Real-time: `thought.created` на каждую новую мысль и `link.created` на каждую
@@ -547,6 +846,17 @@ export function composeThoughtCopy(
   for (const link of copied.created_links) {
     events.push({ type: 'link.created', data: { link } });
     activity.push({ kind: 'link', action: 'created', link });
+  }
+  // Вложения, РЕАЛЬНО созданные копированием (мысли и связи): `attachment.created`
+  // и одна строка журнала `created` на вложение (ошибка 497b4bb0, требование
+  // b0c7a57c). Хэш-reuse существующей строки в `created_attachment_ids` не
+  // входит — ложного `created` по переиспользованному вложению нет.
+  const attachmentsById = new Map(copied.created_attachments.map((a) => [a.id, a]));
+  for (const id of copied.created_attachment_ids) {
+    const attachment = attachmentsById.get(id);
+    if (attachment === undefined) continue;
+    events.push({ type: 'attachment.created', data: { attachment } });
+    activity.push({ kind: 'attachment', action: 'created', attachment });
   }
   return { result: copied, events, activity };
 }
@@ -565,6 +875,7 @@ export function composeThoughtCopy(
 export function composeThoughtCopyOutcome(
   ndb: NetworkDb,
   payload: WriteThoughtCopyPayload,
+  crossNetworkAccess?: CrossNetworkAccessContext,
 ): ThoughtCopyOutcome {
   return runWriteWithBusyRetry(ndb, () => {
     const warnings: AttachmentCopyWarning[] = [];
@@ -577,7 +888,7 @@ export function composeThoughtCopyOutcome(
     const outcome = runWriteCore(
       ndb,
       { networkId: ndb.networkId, userId: payload.actorUserId, layerId: ndb.layerId },
-      () => composeThoughtCopy(ndb, payload, copier),
+      () => composeThoughtCopy(ndb, payload, copier, crossNetworkAccess),
     );
     return {
       result: outcome.result,
@@ -617,6 +928,43 @@ export function thoughtsBatchNeedsMainThread(input: McpThoughtWriteParams): bool
     if (valuesAreAddress(item.properties_replace)) return true;
     for (const link of item.links ?? []) {
       if (valuesAreAddress(link.properties)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Несёт ли снапшот копирования кросс-сетевые адреса значений свойств
+ * (`n:<network>#<thought>`), в т.ч. в клиентской DTO-форме
+ * `CrossNetworkRefValue[]` и в JSON-строке массива адресов серверного
+ * снапшота: к свойству-получателю применяется то же правило нормализации, что
+ * и при записи ({@link normaliseCopyPropertyValue} — только для вида
+ * `cross_network_ref`, по реестру целевой сети `ndb`). Тот же барьер, что у
+ * {@link thoughtsBatchNeedsMainThread}: резолв цели открывает чужую сеть, чего
+ * воркер write-пула делать не умеет (ADR ca3a9218). Таким задачам — только
+ * синхронный путь главного потока с `CrossNetworkAccessContext` (ошибка
+ * 24d1293a). Распознавание адреса после нормализации остаётся широким по форме
+ * (текст, буквально равный адресу, тоже уведёт батч в синхронный путь —
+ * безопасная сторона ошибки), но JSON-строка массива адресов разворачивается
+ * только у свойства `cross_network_ref`: буквальный JSON-массив адресов в
+ * `text`-свойстве — не адрес и остаётся в пуле (результат записи от места
+ * исполнения не зависит).
+ */
+export function copyBatchNeedsMainThread(ndb: NetworkDb, input: ThoughtCopyInput): boolean {
+  const scalarIsAddress = (value: unknown, valueType: PropertyValueType | null): boolean => {
+    const normalised = normaliseCopyPropertyValue(value as PropertyValueValue, valueType);
+    if (typeof normalised === 'string') return isCrossNetworkAddress(normalised);
+    if (Array.isArray(normalised)) {
+      return normalised.some((v) => typeof v === 'string' && isCrossNetworkAddress(v));
+    }
+    return false;
+  };
+  for (const item of input.thoughts) {
+    const properties: unknown = item.properties;
+    if (properties === null || typeof properties !== 'object') continue;
+    for (const [key, value] of Object.entries(properties as Record<string, unknown>)) {
+      const valueType = getNetworkPropertyByName(ndb, key)?.value_type ?? null;
+      if (scalarIsAddress(value, valueType)) return true;
     }
   }
   return false;

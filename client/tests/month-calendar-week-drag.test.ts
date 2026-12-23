@@ -118,7 +118,7 @@ function dayButton(root: ShimElement, day: string): ShimElement {
     const title = (candidate as unknown as { title?: string }).title;
     return (title ?? candidate.getAttribute('title')) === day;
   })[0];
-  assert.notEqual(node, undefined, `в сетке есть день ${day}`);
+  assert.ok(node !== undefined, `в сетке есть день ${day}`);
   return node!;
 }
 
@@ -154,7 +154,7 @@ describe('календарь месяца: номера недель и drag-в�
     const week = weekButtons(root).find((node) =>
       node.getAttribute('aria-label')?.includes('2026-11-08'),
     );
-    assert.notEqual(week, undefined, 'неделя с 2026-11-08 найдена по подписи');
+    assert.ok(week !== undefined, 'неделя с 2026-11-08 найдена по подписи');
     week!.emit('click', {});
     assert.deepEqual(calls.weeks, ['2026-11-08']);
   });

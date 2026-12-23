@@ -188,13 +188,13 @@ describe('view-text-selection: текст просмотра ↔ смещени�
     assert.equal(textOffsetInView(asNode(root), atBold.node, atBold.offset), 7, 'граница блока');
     const insideBold = viewPositionAtTextOffset(asNode(root), 12);
     assert.equal(insideBold.offset, 5, 'позиция внутри выделенного фрагмента');
-    assert.equal((insideBold.node as unknown as ShimElement).parent, bold);
+    assert.ok((insideBold.node as unknown as ShimElement).parent === bold);
   });
 
   it('смещение за концом текста прижимается к концу последнего узла', () => {
     const { root, tail } = buildView();
     const atEnd = viewPositionAtTextOffset(asNode(root), 999);
-    assert.equal((atEnd.node as unknown as ShimElement).parent, tail);
+    assert.ok((atEnd.node as unknown as ShimElement).parent === tail);
     assert.equal(atEnd.offset, 13, 'конец хвоста');
   });
 });
@@ -281,7 +281,7 @@ describe('view-text-selection: выделение документа по сме
     assert.ok(range.startNode !== null && range.endNode !== null, 'границы выставлены');
     assert.equal(textOffsetInView(asNode(root), range.startNode, range.startOffset), 7);
     assert.equal(textOffsetInView(asNode(root), range.endNode, range.endOffset), 17);
-    assert.equal(doc.selection.added, range, 'диапазон отдан выделению');
+    assert.ok(doc.selection.added === range, 'диапазон отдан выделению');
   });
 
   it('разошедшийся текст выделяет ближайшее вхождение', () => {
@@ -307,7 +307,7 @@ describe('view-text-selection: выделение документа по сме
     const restored = selectViewTextRange(asHtml(root), { start: 0, end: 3, text: 'нет' });
     assert.equal(restored, false);
     assert.equal(doc.selection.removed, 0, 'прежнее выделение не тронуто');
-    assert.equal(doc.lastRange, null, 'диапазон не создавался');
+    assert.ok(doc.lastRange === null, 'диапазон не создавался');
   });
 
   it('смещения за концом текста прижимаются к концу последнего узла', () => {

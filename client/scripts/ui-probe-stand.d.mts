@@ -18,6 +18,13 @@ export interface StandOptions {
   cdpPort: number;
   out: string | null;
   work: string | null;
+  /**
+   * Стендовый стаб main: `true` — включён (`--stub-main`), `false` — запрещён
+   * (`--no-stub-main`), `null` — решает объявление сценария `stand.stubMain`.
+   */
+  stubMain: boolean | null;
+  /** Каталог собранного клиента для копии стаба (`null` — client/out). */
+  clientOut: string | null;
   seed: boolean;
   seedName: string;
   seedTitle: string;
@@ -147,7 +154,38 @@ export declare function buildProbeArgs(
   key: string,
   /** Переменные из stdout фикстуры (`--scenario-seed`): `{{имя}}` сценария. */
   fixtureVars?: Record<string, string>,
+  /** Переменные стенда (журналы стаба: `dialogLog`, `shellLog`, счётчики). */
+  standVars?: Record<string, string>,
 ): string[];
+
+/**
+ * Переменные прогона (`--var` раннера): адрес/ключ стенда, засев, id
+ * засеянной сети, переменные стенда и переменные фикстуры (последние
+ * перекрывают одноимённые).
+ */
+export declare function collectProbeVars(
+  opts: StandOptions,
+  ports: StandPorts,
+  seed: StandSeed | null,
+  key: string,
+  fixtureVars?: Record<string, string>,
+  standVars?: Record<string, string>,
+): Record<string, string>;
+
+/**
+ * Подставить `{{имя}}` из переменных прогона в строку — семантика
+ * `ui-probe.mjs`: `{{text:…}}` и неизвестные имена не трогаются.
+ */
+export declare function substituteProbeVars(text: string, vars: Record<string, string>): string;
+
+/**
+ * Правила `serverLog` с подставленными `{{переменные}}` (шаблоны и имена
+ * шагов): раннер подставляет их во всю строку сценария (задача 5eea6e62).
+ */
+export declare function resolveLogRuleVars(
+  rules: ServerLogRules | null,
+  vars: Record<string, string>,
+): ServerLogRules | null;
 
 /**
  * Переменные сценария из stdout фикстуры: последняя строка, валидная как
@@ -161,6 +199,18 @@ export interface ServerLogAtMostRule {
   max: number;
 }
 
+/**
+ * At-фильтр времени: ровно `count` совпадений шаблона ТОЛЬКО внутри окна
+ * времени шага `step` (метки шага в `report.json` прогона, задача 5eea6e62).
+ */
+export interface ServerLogAtOnlyRule {
+  pattern: string;
+  /** Имя шага сценария (одно или несколько — окна объединяются). */
+  step: string;
+  /** Ожидаемое число совпадений в окне (целое ≥ 0). */
+  count: number;
+}
+
 /** Правила серверного лога из сценария (`serverLog`). */
 export interface ServerLogRules {
   /** Шаблоны, которых в логе быть НЕ ДОЛЖНО. */
@@ -169,29 +219,78 @@ export interface ServerLogRules {
   present?: string[];
   /** Шаблоны с верхней границей числа совпадений (например, «нет цикла»). */
   atMost?: ServerLogAtMostRule[];
+  /** Шаблоны с ровно `count` совпадений в окне времени шага `step`. */
+  atOnly?: ServerLogAtOnlyRule[];
+}
+
+/** Окно времени шага прогона (`report.json`): имя и метки начала/конца. */
+export interface StepWindow {
+  name: string;
+  startedAtMs: number;
+  endedAtMs: number;
 }
 
 /** Нарушение правил лога: вид, шаблон, число строк и первые совпадения. */
 export interface ServerLogViolation {
-  kind: 'absent' | 'present' | 'atMost';
+  kind: 'absent' | 'present' | 'atMost' | 'atOnly';
   pattern: string;
   /** Предел `atMost` (только у нарушения этого вида). */
   max?: number;
+  /** Ожидаемое число совпадений `atOnly` (только у нарушения этого вида). */
+  expected?: number;
+  /** Имя шага правила `atOnly` (только у нарушения этого вида). */
+  step?: string;
+  /** Причина нарушения `atOnly`: например, шага нет в отчёте прогона. */
+  reason?: 'step-not-found';
   count: number;
   matches: string[];
 }
 
 export declare function readScenarioLogRules(file: string): ServerLogRules | null;
-export declare function serverLogViolations(log: string, rules: ServerLogRules): ServerLogViolation[];
+/** Окна времени шагов из `report.json` прогона (для правил `serverLog.atOnly`). */
+export declare function readReportStepWindows(reportFile: string): StepWindow[];
+export declare function serverLogViolations(
+  log: string,
+  rules: ServerLogRules,
+  /** Окна шагов из `report.json`; обязательны, если в правилах есть `atOnly`. */
+  steps?: StepWindow[] | null,
+): ServerLogViolation[];
 
 /** Флаги стенда, объявленные самим сценарием (верхний ключ `stand`). */
 export interface ScenarioStandFlags {
   /** Подстрока серверных WS-кадров, которые стенд подавляет (mute-гейт). */
-  muteWsEvent: string;
+  muteWsEvent?: string;
+  /** Включить стендовый стаб копии собранного main. */
+  stubMain?: boolean;
+  /** Язык сервера стенда (`--server-language`). */
+  serverLanguage?: string;
+  /** Фикстура сценария относительно каталога файла сценария. */
+  scenarioSeed?: string;
+  /** Переменные окружения клиента (без управляемых стабом). */
+  clientEnv?: Record<string, string>;
+  /** Переменные окружения сервера стенда. */
+  serverEnv?: Record<string, string>;
+  /** Очередь ответов стаба диалогов (`{ mode }` или объект/массив ответов). */
+  dialogQueue?: unknown;
+  /** Очередь ответов стаба shell (объект/массив ответов). */
+  shellQueue?: unknown;
 }
 
 /** Прочитать объявленные флаги стенда; без ключа `stand` — `null`. */
 export declare function readScenarioStandFlags(file: string): ScenarioStandFlags | null;
+
+/** Имена стендовых переменных сценария `{{dialogLog}}`… в тексте сценария. */
+export declare function scenarioStubVarNames(scenarioText: string): string[];
+
+/**
+ * Применить объявленные сценарием флаги стенда (CLI перекрывает объявление) и
+ * решить, включён ли стаб main; сценарий, требующий стаба без него, — ошибка.
+ */
+export declare function applyDeclaredStandFlags(
+  opts: StandOptions,
+  declared: ScenarioStandFlags | null,
+  options?: { scenarioText?: string; env?: Record<string, string | undefined> },
+): { opts: StandOptions; stubMain: boolean; stubReasons: string[] };
 
 /** Счётчик объявленного подавления WS: подстрока и реально подавленное. */
 export interface MuteGateStat {

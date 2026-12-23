@@ -42,6 +42,7 @@ import type {
   McpThoughtWriteParams,
   PropertyValue,
   PropertyValueValue,
+  Thought,
   ThoughtBundleInput,
   MutationWarning,
 } from '@etn/shared';
@@ -51,12 +52,14 @@ import type { NetworkDb } from '../db/network-db.js';
 import type { CrossNetworkAccessContext } from './cross-network-ref-service.js';
 import {
   upsertThoughtBundle,
+  type ThoughtAttachmentOutcome,
   type ThoughtWriteChanges,
 } from './thought-bundle-service.js';
 import { resolveThoughtTypeIdByName } from './thought-type-service.js';
 import { resolveLinkTypeIdByName } from './link-type-service.js';
 import { createLink } from './link-service.js';
 import { listComments } from './comment-service.js';
+import { getThought, getThoughtOrThrow } from './thought-service.js';
 import {
   computeThoughtCardWarnings,
   getPropertyValues,
@@ -101,12 +104,26 @@ export interface ThoughtWriteResult {
    */
   thought_changes?: Array<ThoughtWriteChanges | undefined>;
   /**
+   * Снимок мысли на конец шага каждого элемента батча (индекс — позиция в
+   * `items`): состояние полей и штампы своей версии для `thought.created` /
+   * `thought.updated` (0.17.3, ошибка d2b7bde8). Внутренний канал для фасада;
+   * в MCP-ответ не проецируется.
+   */
+  thought_snapshots?: Array<Thought | undefined>;
+  /**
    * Сырые записанные значения свойств по каждому элементу батча (индекс —
    * позиция в `items`). Внутренний канал для `property-value.set` /
    * `property-value.deleted` (0.17.2, ошибка e5d44812); в MCP-ответ не
    * проецируется — эхо элемента несёт только `{ id }`/`added[]`.
    */
   property_values?: Array<PropertyValue[] | undefined>;
+  /**
+   * Исходы вложений батча (индекс — позиция в `items`, внутри — позиция в
+   * `items[i].attachments`): создание, reuse с новым владением или полный
+   * no-op. Внутренний канал для событий и журнала (ошибка 75db9781); в
+   * MCP-ответ не проецируется — эхо несёт только `{ id }`.
+   */
+  attachment_outcomes?: Array<ThoughtAttachmentOutcome[] | undefined>;
 }
 
 /** Validate the batch envelope before any work happens (cheap). */
@@ -551,9 +568,14 @@ export function writeThoughts(
     /** Фактически изменённые поля мысли по каждому элементу батча (0.17.2,
      *  ошибка e5d44812): фасад собирает из них `thought.updated.changes`. */
     const thoughtChanges: Array<ThoughtWriteChanges | undefined> = [];
+    /** Снимок мысли на конец шага своего элемента (0.17.3, ошибка d2b7bde8):
+     *  фасад берёт из него содержимое и штампы `thought.created`/`updated`. */
+    const thoughtSnapshots: Array<Thought | undefined> = [];
     /** Сырые значения свойств по каждому элементу батча — для
      *  `property-value.set`/`.deleted` (0.17.2, ошибка e5d44812). */
     const writtenProperties: Array<PropertyValue[] | undefined> = [];
+    /** Исходы вложений по каждому элементу батча (ошибка 75db9781). */
+    const attachmentOutcomes: Array<ThoughtAttachmentOutcome[] | undefined> = [];
     /** Spec links per item, indexed by batch position. Filled during phase 2
      *  and consumed by phase 3 — needs to be in a closure-scoped array so
      *  the link-writing pass can walk it AFTER phase 2 has populated refToId. */
@@ -584,7 +606,12 @@ export function writeThoughts(
 
       const result = upsertThoughtBundle(ndb, bundleInput, actorUserId, crossNetworkAccess);
       linkRemovals.push(...(result.link_removals ?? []));
+      attachmentOutcomes.push(result.attachment_outcomes);
       thoughtChanges.push(result.thought_changes);
+      // Снимок мысли своего шага: `result.thought` уже свежий после частей
+      // бандла (комментарий/хроника/вложения); запись свойств этого элемента
+      // ниже тоже трогает штампы владельца — обновляем снимок после неё.
+      let thoughtSnapshot: Thought = result.thought;
 
       // Свойства элемента — после создания мысли: блоки ADD/remove/replace
       // пишет единый домен (без чтения полного набора для add). Отложенные
@@ -606,7 +633,9 @@ export function writeThoughts(
         propertyValues = written.values;
         itemPropertyValues = Object.values(written.values);
         linkRemovals.push(...written.link_removals);
+        thoughtSnapshot = getThoughtOrThrow(ndb, result.thought.id);
       }
+      thoughtSnapshots.push(thoughtSnapshot);
       writtenProperties.push(itemPropertyValues);
 
       // Fill the ref map AFTER creation so a later batch item can target_ref
@@ -701,6 +730,23 @@ export function writeThoughts(
         { rejectBasketTargets: true },
       );
       linkRemovals.push(...written.link_removals);
+      // Отложенная запись свойств этого элемента тоже трогает штампы
+      // владельца (`touchOwner` не меняет версию). Если версия уже ушла
+      // вперёд, штамп фазы 2.5 принадлежит последнему элементу пакета,
+      // обновившему эту мысль: обновляем снимок последнего элемента этого id
+      // с совпавшей версией, чтобы событие его шага несло итоговый штамп
+      // (0.17.3, ошибка d2b7bde8). Более ранние снимки остаются штампами
+      // своих версий.
+      const fresh = getThought(ndb, itemResult.id);
+      if (fresh !== null) {
+        for (let candidate = thoughtSnapshots.length - 1; candidate >= 0; candidate -= 1) {
+          const snapshot = thoughtSnapshots[candidate];
+          if (snapshot === undefined || snapshot.id !== itemResult.id) continue;
+          if (snapshot.version !== fresh.version) continue;
+          thoughtSnapshots[candidate] = fresh;
+          break;
+        }
+      }
       // Сырые значения отложенной записи — тоже в канал событий свойства
       // (0.17.2, ошибка e5d44812); эхо элемента ниже остаётся проекцией.
       const deferredValues = Object.values(written.values);
@@ -840,8 +886,12 @@ export function writeThoughts(
       ...(thoughtChanges.some((changes) => changes !== undefined)
         ? { thought_changes: thoughtChanges }
         : {}),
+      thought_snapshots: thoughtSnapshots,
       ...(writtenProperties.some((values) => values !== undefined)
         ? { property_values: writtenProperties }
+        : {}),
+      ...(attachmentOutcomes.some((outcomes) => outcomes !== undefined)
+        ? { attachment_outcomes: attachmentOutcomes }
         : {}),
     };
   });

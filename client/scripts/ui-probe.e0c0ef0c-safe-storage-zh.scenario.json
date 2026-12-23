@@ -1,0 +1,143 @@
+{
+  "name": "e0c0ef0c-safe-storage-zh",
+  "description": "GUI-гейт ошибки e0c0ef0c (zh): недоступное безопасное хранилище ОС на экране подключения. Режим стенда объявлен в stand: stubMain (подменяет safeStorage.isEncryptionAvailable()), clientEnv ETN_FAKE_SYSTEM_LANGS=zh-CN и ETN_FAULT_SAFE_STORAGE=1 (язык онбординга — локаль ОС, хранилище недоступно). Пользователь вводит новый адрес и API-key; main отказывает на шифровании ключа (SafeStorageUnavailableError: INTERNAL, details.kind=safe-storage-unavailable), рендерер показывает локализованную строку «адрес + причина» без технического имени safeStorage и без русских вставок; профиль не сохраняется, конверт ошибки IPC сохраняет code/details.kind. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.e0c0ef0c-safe-storage-zh.scenario.json (режим стенда объявлен в stand сценария).",
+  "stand": {
+    "stubMain": true,
+    "clientEnv": {
+      "ETN_FAKE_SYSTEM_LANGS": "zh-CN",
+      "ETN_FAULT_SAFE_STORAGE": "1"
+    }
+  },
+  "timeout": 240000,
+  "texts": {
+    "sub": {
+      "ru": "Self-hosted граф мыслей. Подключитесь к своему серверу ETN, чтобы начать.",
+      "en": "Self-hosted thought graph. Connect to your ETN server to get started.",
+      "zh": "自托管想法图谱。连接到自己的 ETN 服务器以开始。"
+    },
+    "formTitle": {
+      "ru": "Новое подключение",
+      "en": "New connection",
+      "zh": "新建连接"
+    },
+    "labelTitle": {
+      "ru": "Название",
+      "en": "Title",
+      "zh": "名称"
+    },
+    "labelUrl": {
+      "ru": "Адрес сервера",
+      "en": "Server address",
+      "zh": "服务器地址"
+    },
+    "labelKey": {
+      "ru": "API-key",
+      "en": "API-key",
+      "zh": "API-key"
+    },
+    "submit": {
+      "ru": "Подключиться",
+      "en": "Connect",
+      "zh": "连接"
+    },
+    "safeStorageError": {
+      "ru": "Не удалось подключиться к серверу {{serverUrl}}: безопасное хранилище недоступно",
+      "en": "Failed to connect to server {{serverUrl}}: secure storage is unavailable",
+      "zh": "无法连接到服务器 {{serverUrl}}：安全存储不可用"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "onboarding-lang",
+      "timeout": 20000,
+      "waitFor": "document.documentElement.lang === 'zh'"
+    },
+    {
+      "name": "onboarding-content",
+      "probe": "(() => { const q = (s) => document.querySelector(s)?.textContent?.trim() ?? null; const card = document.querySelector('.onboarding-card'); return { title: q('.onboarding-title'), sub: q('.onboarding-sub'), formTitle: q('.onboarding-card .form-title'), labels: [...document.querySelectorAll('.onboarding-card .ui-field-label')].map((e) => (e.textContent || '').trim()), submit: (document.querySelector('.onboarding-card .ui-btn--primary')?.textContent || '').trim(), cyrillic: /[А-Яа-яЁё]/.test(card?.innerText || '') }; })()",
+      "expect": {
+        "title": "ETN",
+        "sub": "{{text:sub}}",
+        "formTitle": "{{text:formTitle}}",
+        "labels": [
+          "{{text:labelTitle}}",
+          "{{text:labelUrl}}",
+          "{{text:labelKey}}"
+        ],
+        "submit": "{{text:submit}}",
+        "cyrillic": false
+      }
+    },
+    {
+      "name": "meta-lang-absent",
+      "probe": "(async () => (await window.etn.meta.get('lang')) ?? null)()",
+      "expect": null
+    },
+    {
+      "name": "profiles-empty",
+      "probe": "(async () => await window.etn.server.listProfiles())()",
+      "expect": []
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "safe-storage-error",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.onboarding-card .error-text')?.textContent?.trim() === '{{text:safeStorageError}}'"
+    },
+    {
+      "name": "safe-storage-clean",
+      "probe": "(() => { const err = document.querySelector('.onboarding-card .error-text')?.textContent?.trim() ?? ''; return { cyrillic: /[А-Яа-яЁё]/.test(err), technical: /safeStorage|EtnError/i.test(err), dialogs: document.querySelectorAll('.dialog-backdrop').length, submitDisabled: document.querySelector('.onboarding-card .ui-btn--primary')?.disabled ?? null }; })()",
+      "expect": {
+        "cyrillic": false,
+        "technical": false,
+        "dialogs": 0,
+        "submitDisabled": false
+      }
+    },
+    {
+      "name": "profiles-still-empty",
+      "probe": "(async () => await window.etn.server.listProfiles())()",
+      "expect": []
+    },
+    {
+      "name": "boundary-safe-storage-envelope",
+      "probe": "(async () => { const res = await window.etn.server.addProfile({ label: 'E0C0', baseUrl: '{{serverUrl}}', apiKey: 'etn_test' }); if (res && res.__etnError) return { envelope: true, code: res.error.code, kind: res.error.details?.kind ?? null }; return { envelope: false, issue: res ? 'result' : 'null' }; })()",
+      "expect": {
+        "envelope": true,
+        "code": "INTERNAL",
+        "kind": "safe-storage-unavailable"
+      }
+    },
+    {
+      "name": "final-surfaces-clean",
+      "probe": "(() => { const nodes = [...document.querySelectorAll('.onboarding-card .error-text, .dialog-backdrop, .notice')]; const joined = nodes.map((e) => e.innerText || '').join(' '); return { cyrillic: /[А-Яа-яЁё]/.test(joined), notices: document.querySelectorAll('.notice').length }; })()",
+      "expect": {
+        "cyrillic": false,
+        "notices": 0
+      }
+    }
+  ]
+}

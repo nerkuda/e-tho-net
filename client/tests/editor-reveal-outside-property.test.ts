@@ -147,7 +147,7 @@ describe('переход к внетиповому свойству из «Св�
     await flush();
 
     const row = box.querySelector('.prop-row-current');
-    assert.notEqual(row, null, 'строка свойства вне типа выделена');
+    assert.ok(row !== null, 'строка свойства вне типа выделена');
     assert.equal(row!.getAttribute('data-key'), 'p-out', 'выделена искомая внетиповая строка');
     assert.equal(pendingPropertyRevealFor('thought', 't1'), null, 'запрос снят показом строки');
   });

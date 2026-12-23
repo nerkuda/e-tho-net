@@ -173,10 +173,11 @@ describe(
         assert.deepEqual(result.updatedCommentIds, [permanent.id]);
 
         // Строка слоя A — единственная, которую импорт имел право менять.
+        // Слияние 2.3: импортируемый текст дописывается в конец при различии.
         const layerRow = physicalCommentRow(ndb, permanent.id, LAYER_A);
         assert.ok(layerRow !== undefined, 'у слоя должна остаться своя строка');
-        assert.equal(layerRow.body_md, 'импорт');
-        assert.equal(layerRow.body_html, '<p>импорт</p>');
+        assert.equal(layerRow.body_md, 'слой\n\nимпорт');
+        assert.equal(layerRow.body_html, renderMarkdown('слой\n\nимпорт'));
 
         // Основа сохранила собственную редакцию и HTML (ошибка ab696fb1:
         // UPDATE по логическому id перезаписывал и её).
@@ -221,7 +222,7 @@ describe(
         );
 
         assert.equal(result.permanent_comments_updated, 1);
-        assert.equal(getComment(ndb, permanent.id)?.body_md, 'импорт в основу');
+        assert.equal(getComment(ndb, permanent.id)?.body_md, 'базовый текст\n\nимпорт в основу');
       } finally {
         ndb.close();
       }

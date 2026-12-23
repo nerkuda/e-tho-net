@@ -40,7 +40,21 @@ export function cleanIpcError(err: unknown): Error {
       }
     }
   }
-  const clean = new Error(message);
+  const clean = new Error(message) as Error & {
+    code?: unknown;
+    details?: unknown;
+    requestId?: unknown;
+  };
+  // Если ошибка несла структурные поля `EtnError`, не теряем их: рендерер
+  // восстанавливает `EtnError` по `code`/`details` (ошибка e0c0ef0c).
+  const structured = base as Error & {
+    code?: unknown;
+    details?: unknown;
+    requestId?: unknown;
+  };
+  if (structured.code !== undefined) clean.code = structured.code;
+  if (structured.details !== undefined) clean.details = structured.details;
+  if (structured.requestId !== undefined) clean.requestId = structured.requestId;
   // Keep the original stack for the console — only the message is cosmetic.
   clean.stack = base.stack;
   return clean;

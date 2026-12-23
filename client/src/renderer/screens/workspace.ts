@@ -26,12 +26,14 @@
 import { BASE_LAYER_ID } from '@etn/shared';
 
 import { div, el, setTooltip, span } from '../lib/dom.js';
+import { openResultFailure } from '../lib/main-failure.js';
 import { t } from '../lib/i18n.js';
 import { etn } from '../lib/etn.js';
 import { activeServerMaintenanceText } from '../lib/server-maintenance-text.js';
 import { mountStatusMessage, unmountStatusMessage } from '../lib/status-message.js';
 import { initUpdateBanner, createUpdateBannerHost } from '../lib/update-banner.js';
 import { svgIcon } from '../lib/ui/icon.js';
+import { setZoomIndicator, zoomIndicator } from '../lib/ui/zoom-indicator.js';
 import { declarePanel, removePanel } from '../lib/ui/panel-nav.js';
 import { bindStripNav } from '../lib/ui/strip-nav.js';
 import { todayLocal } from '../lib/dates.js';
@@ -404,11 +406,11 @@ export function buildWorkspace(): HTMLElement {
   // Индикатор масштаба карты (задача b56fe330) — третий элемент строки, сразу
   // справа от воронки: порядок «поле → фильтр → масштаб». Прежде он жил в
   // статус-баре и был виден на всех экранах, включая те, где масштаб ни о чём
-  // не говорит. Вид — прежний (значок и проценты), значение пишет `refresh()`
-  // из `canvasZoom`; на карте виден всегда, без мысли в фокусе. Строка
-  // скрывается вместе с картой (`refresh`), поэтому на «Структурах», «Дневнике»,
-  // «Действиях» и «Публикациях» индикатора нет.
-  const zoomLabel = span('', 'search-row-zoom');
+  // не говорит. Разметка и общий вид — помощник `lib/ui/zoom-indicator.ts`
+  // (задача 62ad518e): тот же индикатор живёт в строке итогов «Структур».
+  // Значение пишет `refresh()` из `canvasZoom`; на карте виден всегда, без
+  // мысли в фокусе. Строка скрывается вместе с картой (`refresh`).
+  const zoomLabel = zoomIndicator(store.state.canvasZoom, 'search-row-zoom');
   const searchRow = div('search-row');
   searchRow.append(searchInput, bindSearchRowLinkFilter(), zoomLabel);
 
@@ -667,7 +669,10 @@ export function buildWorkspace(): HTMLElement {
       }),
       subscribe: (listener) => store.subscribe(listener),
       // Страница релиза клиента — через `client-update.ts` (задача 61cec451).
-      openExternal: (url) => etn.system.openClientUpdatePage(url),
+      openExternal: async (url) => {
+        const failure = openResultFailure(await etn.system.openClientUpdatePage(url));
+        return failure ?? '';
+      },
     }),
   );
   onWorkspaceTeardown(mountSearch({ input: searchInput, host: searchHost }));
@@ -883,7 +888,7 @@ export function buildWorkspace(): HTMLElement {
     // The selection panel (and its resizer) are visible only while the list is
     // non-empty (mountSelection toggles the panel's own hidden class).
     selectionResizer.classList.toggle('hidden', st.selection.length === 0);
-    zoomLabel.replaceChildren(svgIcon('search', 12), span(` ${Math.round(st.canvasZoom * 100)}%`));
+    setZoomIndicator(zoomLabel, st.canvasZoom);
     // Event-area width is a CSS variable so the layout does not reflow the
     // history strip on every text change — only the right-most region grows
     // or shrinks. `clampEventAreaW` re-applies the window-relative upper

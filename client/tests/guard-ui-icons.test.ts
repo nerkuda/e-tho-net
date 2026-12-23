@@ -42,7 +42,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean, collectViolations, type GuardRule } from './guard-helpers.js';
+import { assertGuardClean, collectViolations, type GuardRule, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -243,3 +243,22 @@ function withTempTree(files: Record<string, string>, run: (dir: string) => void)
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '2f5df6641e650194';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'на текущем дереве рендерера нарушений нет', hash: '5c992978995cc2ef' },
+  { name: 'собственный SVG значка вне фасада краснит', hash: '3b7476948f53aaf0' },
+  { name: 'строковая разметка inline-SVG вне фасада краснит', hash: '091e07a9909339aa' },
+  { name: 'прямой импорт lucide вне фасада краснит', hash: '05b0a4ba4c23dc8c' },
+  { name: 'иконочный шрифт и svg-спрайт вне фасада краснят', hash: 'e378da4a20f2f5c3' },
+  { name: 'исключения сторожа не глушат значки: SVG в диаграммном модуле — ок, в новом экране — нет', hash: '552f393fd111c5a6' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-ui-icons.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

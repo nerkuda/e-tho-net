@@ -25,13 +25,19 @@
  *    editor scroll box — the property survives the editor re-renders (the
  *    scroll box is only cleared, never replaced), and the CSS fallback keeps
  *    the spec default (five rows) until the user drags;
- *  - groups with a `persistKey` rowSplitter (the «Связи» tab groups, the
- *    «Свойства типа» group, the chronicle screen areas) read the fixed
- *    height inline via `applyGroupClamp` — the inline `height` is re-applied
- *    on every tab rebuild and is paired with `flex-grow: 0` so the area
- *    keeps its saved size instead of flex-filling the remaining space (bug
- *    4cc6248c: was a `max-height` cap, so dragging was content-bound and the
- *    user could never grow the group past its current rows).
+ *  - groups with a `persistKey` rowSplitter (the «Свойства типа» group, the
+ *    chronicle screen areas) read the fixed height inline via
+ *    `applyGroupClamp` — the inline `height` is re-applied on every tab
+ *    rebuild and is paired with `flex-grow: 0` so the area keeps its saved
+ *    size instead of flex-filling the remaining space (bug 4cc6248c: was a
+ *    `max-height` cap, so dragging was content-bound and the user could
+ *    never grow the group past its current rows).
+ *
+ * The «Упоминания» tab uses the same L4 map with the **group keys**
+ * (`links.backlinks`, `links.text-mentions`, `links.publications`) as
+ * proportional weights (bug e47ed4f3, revision 0.17.3): `saveGroupWeights`
+ * stores them without touching CSS variables or fixed heights — the tab
+ * computes the heights itself via `editor/links-layout.ts`.
  */
 
 import { UI_STATE_KEY } from '@etn/shared';
@@ -95,10 +101,36 @@ export function saveListClamp(key: string, px: number): void {
   if (clampRoot !== null && CSS_VAR_KEYS[key] !== undefined) {
     clampRoot.style.setProperty(CSS_VAR_KEYS[key], `${Math.round(px)}px`);
   }
+  schedulePersist();
+}
+
+/**
+ * Сохраняет веса пропорциональной раскладки вкладки «Упоминания» (ошибка
+ * e47ed4f3) под ключами групп: обновляет карту в памяти сразу (следующая
+ * пересборка вкладки читает свежие веса), CSS-переменные и фиксированные
+ * высоты не трогает — это отдельный канал раскладки (`links-layout.ts`).
+ * Значения — положительные числа в px-шкале (допустимы дробные, хранятся с
+ * точностью 0.01 px; на перезапуске `parseListHeights` округляет до целых).
+ */
+export function saveGroupWeights(weights: Record<string, number>): void {
+  const patch: Record<string, number> = {};
+  for (const [key, value] of Object.entries(weights)) {
+    if (!Number.isFinite(value) || value <= 0) continue;
+    patch[key] = Math.round(value * 100) / 100;
+  }
+  if (Object.keys(patch).length === 0) return;
+  clamps = { ...clamps, ...patch };
+  schedulePersist();
+}
+
+/**
+ * Планирует отложенную запись карты высот в L4. Сеть и набор высот
+ * захватываются в момент планирования (ошибка b48d4737, класс ceb98de2):
+ * уход Ctrl+Tab в другую вкладку сети иначе записывает высоты в чужую сеть,
+ * а в своей теряет.
+ */
+function schedulePersist(): void {
   if (persistTimer !== null) window.clearTimeout(persistTimer);
-  // Сеть и набор высот захватываются в момент планирования (ошибка b48d4737,
-  // класс ceb98de2): уход Ctrl+Tab в другую вкладку сети иначе записывает
-  // высоты в чужую сеть, а в своей теряет.
   const networkId = store.state.networkId;
   if (networkId === null) return;
   const snapshot = { ...clamps };

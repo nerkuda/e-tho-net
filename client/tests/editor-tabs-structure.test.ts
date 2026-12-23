@@ -11,8 +11,9 @@
  *
  *  - «Свойства»: обе группы клампятся сплиттером высоты (rowSplitter +
  *    applyGroupClamp с persistKey `properties.*` — протяжка запоминается);
- *  - «Упоминания»: две плоские группы — «Ссылки на мысль» и «Упоминания в
- *    текстах», парная раскладка клампов и persistKey `links.mentions`;
+ *  - «Упоминания»: три плоские группы — «Ссылки на мысль», «Упоминания в
+ *    текстах» и «Публикации», пропорциональная раскладка с весами под
+ *    ключами групп (ревизия 0.17.3, ошибка e47ed4f3);
  *  - «Граф»: мини-граф перенесён сюда из прежней группы «Локальный граф».
  *    Дублирующие «Прямые связи»/«Использование» (содержимое теперь живёт
  *    в свойствах-связях на вкладке «Свойства») удалены вместе со своими
@@ -93,25 +94,24 @@ describe('вкладка «Упоминания» — плоские групп�
 
   it('родительской группы «Упоминания» больше нет — группы на верхнем уровне', () => {
     // Сплиттеры действуют на плоских группах (не на обёртке); групп три:
-    // ссылки, упоминания в текстах и публикации (0.11.1, задача 3275fd8d).
+    // ссылки, упоминания в текстах и публикации (0.11.1, задача 3275fd8d);
+    // раскладка пропорциональная, веса — под ключами групп (0.17.3).
     const src = readText(SRC.links);
     assert.ok(
       src.includes("'links.backlinks', 'links.text-mentions', 'links.publications'"),
-      'all three flat groups are clamped by the shared relayout',
+      'all three flat groups share the proportional layout and storage keys',
     );
     assert.ok(
-      src.includes('applyTabGroupClamp(group, groupKeys[i]!'),
-      'each flat group uses applyTabGroupClamp with its persist key',
-    );
-    // persistKey для сплиттера сохраняем — это та же настройка высоты,
-    // что была между «Упоминания» и «Локальный граф» раньше.
-    assert.ok(
-      src.includes("persistKey: 'links.mentions'"),
-      'splitter keeps the legacy persistKey for the mentions height',
+      src.includes('groupWeightSplitter('),
+      'splitters use the weighted pair policy of the links tab',
     );
     assert.ok(
-      src.includes("persistKey: 'links.publications'"),
-      'publications splitter carries its own persist key',
+      src.includes('saveGroupWeights('),
+      'weights are persisted under the group keys',
+    );
+    assert.ok(
+      !src.includes("persistKey: 'links.mentions'"),
+      'legacy links.mentions persistKey is removed',
     );
   });
 });
@@ -635,10 +635,11 @@ describe('вкладка «Мысли» редактора связи — обл
     assert.ok(!src.includes('cloud-ind'), 'no indicator row on the «Мысли» tab');
     assert.ok(!src.includes('buildLinkEndpointsBody'), 'old flat endpoints body removed');
     assert.ok(!src.includes('endpointRow'), 'old endpointRow helper removed');
-    // Ветка мысли (плоские группы со сплиттерами) не тронута.
+    // Ветка мысли (плоские группы с пропорциональной раскладкой) не тронута.
     assert.ok(
       src.includes("'links.backlinks', 'links.text-mentions', 'links.publications'") &&
-        src.includes("persistKey: 'links.mentions'"),
+        src.includes('groupWeightSplitter(') &&
+        !src.includes("persistKey: 'links.mentions'"),
       'the thought «Упоминания» branch is intact',
     );
   });

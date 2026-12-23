@@ -21,6 +21,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { readRendererCss } from './renderer-css.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TRANSITION = path.join(CLIENT_ROOT, 'src', 'renderer', 'canvas', 'transition.ts');
@@ -141,3 +142,21 @@ describe('guard: плавная смена фокуса — длительнос
     assert.ok(paint > guard, 'проверка поколения обязана стоять ДО пересборки DOM');
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = '77fa9e605f3cc171';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'в canvas/transition.ts нет магических ms и числовых duration', hash: '60715e44a4bbfd11' },
+  { name: 'токены объявлены в :root и обнулены при prefers-reduced-motion', hash: '3051f5d500d76197' },
+  { name: 'canvas.ts: между пересборкой фокуса и стартом перехода нет await', hash: '846503001b759291' },
+  { name: 'canvas.ts: смена сети гасит фокус-анимацию и запускает общее проявление', hash: '4d02b4462a8cb0e3' },
+  { name: 'canvas.ts: устаревший рендер не трогает DOM (последний рендер выигрывает)', hash: '6d0d4f704a4dc3ff' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-focus-animation.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

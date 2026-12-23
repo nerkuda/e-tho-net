@@ -158,7 +158,7 @@ describe('счётчик значений свойства-связи обнов
         })),
       search: async () => [],
     };
-    etnApi['system'] = { openExternal: async () => '' };
+    etnApi['system'] = { openExternal: async () => ({ status: 'ok' }) };
     etnApi['ui'] = { setState: async () => undefined };
 
     const { propertiesInternals } = await import('../src/renderer/editor/properties.js');

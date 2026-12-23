@@ -263,7 +263,7 @@ describe(
       }
     });
 
-    it('полный импорт: запись видна у мысли A, мысли B и связи L; повтор не плодит целей', async () => {
+    it('полный импорт: запись видна у мысли A и мысли B; связь-цель отброшена, повтор не плодит целей', async () => {
       const ctx = await buildRestContext();
       const stamp = `CTB ${randomUUID().slice(0, 6)}`;
       let netB: string | null = null;
@@ -287,7 +287,7 @@ describe(
           )
           .get(chronoId, chronoId) as { comments: number; targets: number };
         assert.equal(counts.comments, 1, 'одна строка записи');
-        assert.equal(counts.targets, 3, 'три живые привязки');
+        assert.equal(counts.targets, 2, 'две живые привязки — только мысли');
 
         const listA = await commentsOf(ctx, netId, 'thoughts', a2);
         const listB = await commentsOf(ctx, netId, 'thoughts', b2);
@@ -298,8 +298,8 @@ describe(
         assert.equal(atA.owner_id, a2, 'первичный владелец — импортированная A');
         assert.deepEqual(
           targetKeys(atA),
-          [`thought:${a2}`, `thought:${b2}`, `link:${l}`].sort(),
-          'все цели — по remap мысли A/B и фактической связи L',
+          [`thought:${a2}`, `thought:${b2}`].sort(),
+          'цели — только мысли по remap; цель-связь L при импорте отброшена',
         );
         assert.equal(atA.valid_from, '2025-03-04T05:06:07.000Z', 'valid_from из манифеста');
         assert.equal(atA.valid_to, '2025-03-04T06:07:08.000Z', 'valid_to из манифеста');
@@ -309,14 +309,20 @@ describe(
           listB.some((c) => c.id === chronoId),
           'запись видна у второй мысли B',
         );
-        assert.ok(
+        assert.equal(
           listL.some((c) => c.id === chronoId),
-          'запись видна у связи L',
+          false,
+          'у связи L хронологии нет: цель-связь при импорте отброшена (ADR 45f3d9a4)',
         );
         assert.equal(
           summary.chronological_comments_added,
           1,
           'счётчик импорта — одна запись, а не по разу на вхождение в манифесте',
+        );
+        assert.equal(
+          summary.chronological_link_targets_skipped,
+          1,
+          'цель-связь смешанной записи посчитана в счётчике пропуска',
         );
 
         const permanents = listA.filter((c) => c.kind === 'permanent');
@@ -336,10 +342,11 @@ describe(
           )
           .get(chronoId, chronoId) as { comments: number; targets: number };
         assert.equal(counts2.comments, 1, 'повторный импорт не плодит строк записи');
-        assert.equal(counts2.targets, 3, 'повторный импорт не плодит целей');
+        assert.equal(counts2.targets, 2, 'повторный импорт не плодит целей');
         // Счётчики равны факту (норма 07f44e0b, доработка 12г): на повторе
-        // строка хронологии не вставлена (`INSERT OR IGNORE`), значит добавлений
-        // ноль; постоянник при этом реально перезаписан (UPDATE) — счётчик 1.
+        // строка хронологии не вставлена, добавлений ноль. Постоянный
+        // комментарий с совпадающим текстом не переписывается (слияние 2.3,
+        // задача d4625178) — счётчик 0.
         const againSummary = dataOf(again);
         assert.equal(
           againSummary.chronological_comments_added,
@@ -348,8 +355,8 @@ describe(
         );
         assert.equal(
           againSummary.permanent_comments_updated,
-          1,
-          'постоянник на повторе реально обновлён',
+          0,
+          'совпавший постоянник не переписывается',
         );
       } finally {
         if (netB !== null) closeNetworkDb(netB);
@@ -391,6 +398,11 @@ describe(
         const { netId, summary } = await importIntoFreshNetwork(ctx, archive, stamp);
         netB = netId;
         assert.equal(summary.chronological_comments_added, 1, 'запись перенесена');
+        assert.equal(
+          summary.chronological_link_targets_skipped,
+          1,
+          'цель-связь смешанной записи посчитана в счётчике пропуска',
+        );
 
         const ndbB = openNetworkDb(ctx.dataDir, netId);
         const b2 = thoughtIdByTitle(ndbB, `${stamp} B`);
@@ -400,13 +412,14 @@ describe(
         assert.equal(atB.owner_id, b2, 'первичный владелец — B (A недоступна)');
         assert.deepEqual(
           targetKeys(atB),
-          [`thought:${b2}`, `link:${l}`].sort(),
-          'привязки — только резолвнувшиеся цели',
+          [`thought:${b2}`],
+          'привязки — только резолвнувшиеся цели-мысли; связь L отброшена',
         );
         const listL = await commentsOf(ctx, netId, 'links', l);
-        assert.ok(
+        assert.equal(
           listL.some((x) => x.id === chronoId),
-          'запись видна у связи L, вошедшей в срез',
+          false,
+          'запись не видна у связи L: хроника у связей запрещена (ADR 45f3d9a4)',
         );
       } finally {
         if (netB !== null) closeNetworkDb(netB);

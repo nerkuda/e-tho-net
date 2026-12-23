@@ -42,6 +42,9 @@ import {
   listLinksByThought,
   updateLink,
 } from '../domain/link-service.js';
+import { linkUpdatedData } from '../realtime/updated-event.js';
+import { deletedAttachmentActivityEntries } from '../domain/write-wrapper.js';
+import type { DeletedAttachmentSnapshot } from '../domain/owner-cleanup.js';
 
 /** `/api/v1/networks*` link routes plugin factory. */
 export function createLinksRoutes(deps: RouteDeps): FastifyPluginAsync {
@@ -88,8 +91,16 @@ export function createLinksRoutes(deps: RouteDeps): FastifyPluginAsync {
         if (input.marked_for_deletion !== undefined)
           changes.marked_for_deletion = input.marked_for_deletion as boolean;
         const ndb = openRouteNetworkDb(deps, req, networkId, app.appLogger);
+        const deletedAttachments: DeletedAttachmentSnapshot[] = [];
         const link = runWrite(ndb, restWriteFx(deps, req, networkId), () => {
-          const updated = updateLink(ndb, id, changes, expectedVersion, req.auth!.user.id);
+          const updated = updateLink(
+            ndb,
+            id,
+            changes,
+            expectedVersion,
+            req.auth!.user.id,
+            deletedAttachments,
+          );
           if (updated.id !== id) {
             // S14 (13-layers.md §6.1): an endpoint change in a working layer is
             // tombstone + insert — the link identity changes, so subscribers see
@@ -101,14 +112,21 @@ export function createLinksRoutes(deps: RouteDeps): FastifyPluginAsync {
                 { type: 'link.created', data: { link: updated } },
               ],
               // В журнале фиксируем новое состояние как «обновление»: старая
-              // запись уже помечена на удаление в текущем слое.
-              activity: [{ kind: 'link', action: 'updated', link: updated }],
+              // запись уже помечена на удаление в текущем слое. Вложения,
+              // скрытые страховочным надгробием переноса, — отдельные строки.
+              activity: [
+                { kind: 'link', action: 'updated', link: updated },
+                ...deletedAttachmentActivityEntries(deletedAttachments),
+              ],
             };
           }
           return {
             result: updated,
-            events: [{ type: 'link.updated', data: { id, changes, version: updated.version } }],
-            activity: [{ kind: 'link', action: actionOfChanges(changes), link: updated }],
+            events: [{ type: 'link.updated', data: linkUpdatedData(updated, changes) }],
+            activity: [
+              { kind: 'link', action: actionOfChanges(changes), link: updated },
+              ...deletedAttachmentActivityEntries(deletedAttachments),
+            ],
           };
         });
         sendSuccess(reply, link, {

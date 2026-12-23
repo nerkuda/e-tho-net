@@ -30,7 +30,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean } from './guard-helpers.js';
+import { assertGuardClean, selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -552,3 +552,37 @@ describe('guard: рабочая область публикации — шапк
     assert.ok(back.includes('isInsideDialog'), 'в открытом диалоге возврат не срабатывает');
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'af2e110977cb5e2f';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'экраны публикаций не заводят собственных классов ролей lib/ui', hash: '9a74a5b716548f49' },
+  { name: 'вендорские элементы и пакеты не проникают в модули публикаций', hash: '315a627d0a45bc2c' },
+  { name: 'диалоги публикаций идут через lib/dialog.ts, а не своим окном', hash: '2f2fcec76ea0e8eb' },
+  { name: 'списки библиотеки обновляются инкрементально (reconcileKeyed)', hash: 'a82ebe3fd5c078f5' },
+  { name: 'вид «список» — двухстрочные строки, без таблиц с колонками', hash: 'bc0efbd62112534c' },
+  { name: 'оба вида — секции-группы и общий контроллер навигации', hash: '0828e6e28db51e24' },
+  { name: 'тулбар: у «Полки» иконка `+` и подсказки у кнопок', hash: '3e1a804f5d8c4869' },
+  { name: 'карточку публикации импортирует только общая панель редактора (ADR eb687eea)', hash: '6da9e62df691013a' },
+  { name: 'диалог обложки: список — общий компонент, рецепт — родительские мысли первыми', hash: 'ce18b3926b46b293' },
+  { name: 'облачко публикации — компонент lib/ui с книгой и прямыми углами', hash: 'eeb4cb3e10fa8eb3' },
+  { name: 'вкладка «Рецепты» собрана единым редактором, без спец-секций и своих копий (a0c071f8)', hash: '2ff92581e1bbe66e' },
+  { name: 'глобальное пустое состояние — по предикату, а не по числу публикаций', hash: '860f9c87e3ab05c3' },
+  { name: 'inline-переименование полки: двойной клик, PATCH, без пункта меню «Переименовать»', hash: '544fc400b475cbe7' },
+  { name: 'удаление публикации и полки — общий фасад диалога + deletion-check', hash: '1245a2956da7ae72' },
+  { name: 'состав контекстного меню публикации: открыть/удалить/читать/экспортировать (b51dbca4)', hash: '2485ac50c79511ae' },
+  { name: 'клики по публикации: одиночный — карточка, двойной/Ctrl+Enter — чтение (b51dbca4)', hash: 'c06d2e2efb105df4' },
+  { name: 'сортировка передаётся в группировку в обоих видах', hash: 'eebb34bdc677258e' },
+  { name: 'шапка: иконочный тулбар и кликабельный заголовок, кнопки «Настройки» нет', hash: 'fb94a63806772d51' },
+  { name: 'разделы тела сворачиваются, набор свёрнутых общий с оглавлением', hash: '1b55224512bc552c' },
+  { name: 'навигация тела документа — через общий компонент списка, а не свой обработчик', hash: '1cf414af75cdce7e' },
+  { name: 'Esc просмотр не закрывает; возврат — Ctrl+Backspace (когда поля не правятся)', hash: '63bdb4d50f0926eb' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-publications-ui.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

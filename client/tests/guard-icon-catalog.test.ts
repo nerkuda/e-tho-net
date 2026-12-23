@@ -30,6 +30,7 @@ import {
 } from '@etn/shared';
 
 import { loadIconCatalog, searchIconCatalog } from '../src/renderer/lib/ui/icon.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 describe('guard: каталог имён иконок shared ↔ фасад (610a440e)', () => {
   it('набор имён фасада совпадает с ICON_LIBRARY_NAMES из @etn/shared', async () => {
@@ -86,3 +87,22 @@ describe('guard: каталог имён иконок shared ↔ фасад (610
     assert.equal(isIconLibraryName('house'), false);
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'b67a87bd23e4d2b5';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'набор имён фасада совпадает с ICON_LIBRARY_NAMES из @etn/shared', hash: '079215dd5bacb4d4' },
+  { name: 'каждое имя shared-каталога рендерится фасадом', hash: '7c0fb4e31b1e873e' },
+  { name: 'isIconLibraryName согласован с фасадом', hash: '28762012d126d26e' },
+  { name: 'псевдонимы не пересекаются с каноническими именами и ведут на них (08b90470)', hash: '2bab07c56ac9b624' },
+  { name: 'поиск по каждому псевдониму находит канонический значок (08b90470)', hash: 'd0488d32aac38d17' },
+  { name: 'canonicalIconLibraryName разрешает канонические имена и псевдонимы', hash: 'bd32c641d41b753c' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-icon-catalog.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

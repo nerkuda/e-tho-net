@@ -237,7 +237,7 @@ describe('менеджер свойств: roving-каретка таблицы 
     assert.equal(tableWrap.tabIndex, -1, 'контейнер таблицы вне Tab-обхода');
     const stops = cells.filter((cell) => cell.tabIndex === 0);
     assert.equal(stops.length, 1, 'ровно одна ячейка имени — остановка Tab');
-    assert.equal(stops[0], cells[0], 'без каретки остановка — первая строка');
+    assert.ok(stops[0] === cells[0], 'без каретки остановка — первая строка');
     for (const row of rows) {
       for (const button of row.findAll((node) => node.tagName === 'button')) {
         assert.equal(button.tabIndex, -1, 'кнопка-ссылка типа выведена из Tab-обхода');
@@ -247,13 +247,13 @@ describe('менеджер свойств: roving-каретка таблицы 
     cells[0]!.focus();
     tableWrap.emit('focusin', { target: cells[0] });
     assert.equal(await press(cells[0]!, 'ArrowDown'), true, 'ArrowDown обработан списком');
-    assert.equal(active(), cells[1], 'DOM-фокус перешёл на ячейку второй строки');
+    assert.ok(active() === cells[1], 'DOM-фокус перешёл на ячейку второй строки');
     assert.equal(cells[1]!.tabIndex, 0, 'Tab-стоп переехал вместе с кареткой');
     assert.equal(cells[0]!.tabIndex, -1, 'прежняя ячейка выведена из Tab-обхода');
     assert.equal(rows[1]!.classList.contains('current'), true, 'каретка и фокус согласованы');
 
     assert.equal(await press(cells[1]!, 'ArrowUp'), true, 'ArrowUp обработан');
-    assert.equal(active(), cells[0], 'фокус вернулся на первую строку');
+    assert.ok(active() === cells[0], 'фокус вернулся на первую строку');
 
     // Enter на строке — существующий `onActivate` (редактор типа): реестр
     // «обрывается», чтобы путь был виден по диалогу ошибки и не открывал

@@ -39,7 +39,7 @@ import {
 
 import { onThoughtDeleted, scheduleRefresh } from '../app.js';
 import { etn } from '../lib/etn.js';
-import { patchFocusEdge, store } from '../state.js';
+import { dropDeletedEditorTarget, patchFocusEdge, store } from '../state.js';
 import { div, errText, span } from '../lib/dom.js';
 import { t, tp } from '../lib/i18n.js';
 import { notice } from '../lib/notice.js';
@@ -469,10 +469,7 @@ export function createUsagePanel(options: CreateUsagePanelOptions): UsagePanelHa
           return;
         }
         patchFocusEdge({ ...link, active: false });
-        const editorTarget = store.state.editorTarget;
-        if (editorTarget !== null && editorTarget.kind === 'link' && editorTarget.id === target.id) {
-          store.update({ editorTarget: null, selectedLinkId: null });
-        }
+        dropDeletedEditorTarget('link', target.id);
         scheduleRefresh();
       }
       close();

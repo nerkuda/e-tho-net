@@ -139,10 +139,11 @@ export function registerCommentsWriteTools(mcp: McpServer, rt: McpRuntime): void
     {
       title: 'Update comment',
       description:
-        'Patch a comment (permanent or chronological) by `comment_id` — last-write-wins per field. ' +
-        '`valid_from`/`valid_to` apply to chronological entries (permanent ignores them). ' +
-        '`expected_version` enables optimistic concurrency — mismatch fails VERSION_CONFLICT. ' +
-        'Returns { id, version }.',
+        'Patch any comment by `comment_id` — last-write-wins per field. ' +
+        '`valid_from`/`valid_to` apply to chronological entries only. ' +
+        '`changes.targets` — chronological only: the full new owner list as thought ids, first is primary, ' +
+        '`[]` re-attaches to HOME. `expected_version` — VERSION_CONFLICT on mismatch. ' +
+        'Returns { id, version, targets }.',
       inputSchema: CommentsUpdate.schema,
     },
     (args, extra) =>
@@ -164,6 +165,15 @@ export function registerCommentsWriteTools(mcp: McpServer, rt: McpRuntime): void
             rt.deps.auth.userId,
             { warnings },
           );
+          // Событие несёт нормализованный `changes` — только поля `Comment`:
+          // входной `targets` (id мыслей) заменяется итоговым набором владельцев
+          // `CommentTarget[]`, как у REST-события привязки цели (0.17.3,
+          // ошибка 8e34b02f).
+          const { targets: requestedTargets, ...textChanges } = args.changes;
+          const normalizedChanges: Partial<Comment> = {
+            ...textChanges,
+            ...(requestedTargets !== undefined ? { targets: updated.targets } : {}),
+          };
           return {
             result: updated,
             events: [
@@ -174,7 +184,7 @@ export function registerCommentsWriteTools(mcp: McpServer, rt: McpRuntime): void
                   owner_id: updated.owner_id,
                   owner_type: updated.owner_type,
                   kind: updated.kind,
-                  changes: args.changes,
+                  changes: normalizedChanges,
                   version: updated.version,
                 },
               },
@@ -191,6 +201,7 @@ export function registerCommentsWriteTools(mcp: McpServer, rt: McpRuntime): void
         return {
           id: comment.id,
           version: comment.version,
+          targets: comment.targets,
           request_id: String(extra.requestId),
           ...(warnings.length > 0 ? { warnings } : {}),
         } satisfies McpMutationResult;
@@ -212,8 +223,16 @@ export function registerCommentsWriteTools(mcp: McpServer, rt: McpRuntime): void
         '(failure rolls back the call). Addressing by markdown heading ' +
         'text; for heading-less text the first non-empty line is a virtual ' +
         'heading, and a leading paragraph before the first heading is too. ' +
+        '`replace_section` makes `text` the whole section body, unchanged EXCEPT for normalizations ' +
+        '(blank-line runs collapse to one, headings are reprinted canonically, ' +
+        'line endings recode to the document style, an echoing heading is dropped): ' +
+        'empty lines right after the heading and the empty line before the next heading ' +
+        'are part of the body — the server invents no separator, ' +
+        'it exists only if `text` carries it (include them in `text` yourself). ' +
+        '`append`/`prepend` join through one empty line. ' +
         '`comment_id` XOR `thought_id`. Returns ' +
-        '`{ id, version, sections[], chars_total }`.',
+        '`{ id, version, sections[], chars_total }`. ' +
+        'Details — `etn.guide { topic: "comments.edit" }`.',
       inputSchema: CommentsEdit.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.comments.edit'],
     },

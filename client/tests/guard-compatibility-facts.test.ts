@@ -40,6 +40,7 @@ import {
   compatibilityReasonText,
 } from '../src/renderer/lib/compatibility-reason.js';
 import { t } from '../src/renderer/lib/i18n.js';
+import { selfSourceAnchorSuite } from './guard-helpers.js';
 
 const CLIENT = '0.15.1';
 /** Встроенный диапазон клиента 0.15.1 — требуемый диапазон СЕРВЕРА. */
@@ -176,3 +177,21 @@ describe('guard: строка фактов называет требуемый �
     assert.match(source, /serverCompatibility/, 'диапазон сервера читается');
   });
 });
+
+/* self-source-anchors:start */
+/**
+ * Якорь самопроверки: полный текст каждого верхнеуровневого `it(...)` удержан
+ * `SELF_SOURCE_ANCHORS`, остальной код — хешем скелета `SELF_SOURCE_SKELETON_HASH`
+ * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
+ * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
+ */
+const SELF_SOURCE_SKELETON_HASH = 'd280333b1d7b26fc';
+const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
+  { name: 'server-outdated: требуется встроенный диапазон клиента, а не диапазон клиентов сервера', hash: '8db1251739acda14' },
+  { name: 'server-outdated без диапазона клиента: «неизвестно», а не чужой диапазон сервера', hash: '0791f43db17cc2cb' },
+  { name: 'client-outdated: требуется диапазон клиентов сервера (симметричная ветка)', hash: '5fe42add8be82497' },
+  { name: '426 CLIENT_VERSION_UNSUPPORTED: требуется диапазон из details сервера', hash: 'df280788996e8497' },
+  { name: 'других подстановок диапазона в строке фактов нет (исходник)', hash: 'e62d3c14ec9775f3' },
+];
+/* self-source-anchors:end */
+selfSourceAnchorSuite(import.meta.url, 'guard-compatibility-facts.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

@@ -333,7 +333,7 @@ describe('«Открыть источник» строки задачи: кар�
       assert.equal(scenario.editing(), true, 'правка открыта');
       pressEscape();
       assert.equal(scenario.editing(), false, 'Escape закрыл правку тела');
-      assert.equal(scenario.titleInput(), null, 'заголовок вернулся в просмотр вместе с телом');
+      assert.ok(scenario.titleInput() === null, 'заголовок вернулся в просмотр вместе с телом');
       assert.equal(scenario.navFocus(), 1, 'фокус возвращён в навигацию ленты');
     } finally {
       scenario.dispose();

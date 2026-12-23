@@ -31,6 +31,7 @@ import type {
 import type { MutationWarning } from './transclusion-warning.js';
 import type { Link } from './link.js';
 import type { Thought, ThoughtRef, ThoughtUsage } from './thought.js';
+import type { CommentTarget } from './comment.js';
 
 /** All tool names exposed by the ETN MCP server (05-mcp-server.md §4).
  *
@@ -223,6 +224,11 @@ export interface McpMutationResult {
    * succeeded; absent when there is nothing to warn about.
    */
   warnings?: MutationWarning[];
+  /**
+   * Final owner set of a comment (0.17.3, bug 8e34b02f): returned by
+   * `etn.comments.update` — the primary owner first, then the rest.
+   */
+  targets?: CommentTarget[];
 }
 
 /** Base shape of an `etn://` resource URI (opaque string; templated by server). */
@@ -1173,6 +1179,3 @@ export interface McpMentionsScanMatch {
   /** Создана ли связь (`create_links=true` + дубли не было). */
   link_created?: boolean;
 }
-
-/** Политика коллизий импорта. */
-export type McpImportPolicy = 'fail' | 'rename' | 'skip' | 'overwrite';

@@ -19,6 +19,7 @@ import {
   SELECTION_W_DEFAULT,
   USAGE_W_DEFAULT,
   type CurrentUser,
+  type StoredCanvasBackground,
   type UiModeName,
   type UiThemeName,
   type FocusEdge,
@@ -155,6 +156,14 @@ export interface AppState {
    * фильтра типов связей на карте».
    */
   canvasLinkFilter: LinkTypeFilterInput | null;
+  /**
+   * L3 `canvas_background` preference of the open network (задача ad682693,
+   * 0.17.3): вариант оформления фона карты (`none | image | color`), цвета
+   * трёх секторов и угол наклона. Разобранное состояние: `absent` — настройки
+   * нет (legacy-совместимость: картинка, если она есть, иначе `none`);
+   * `invalid` — повреждённое значение (эффективно `none`); `ok` — значение.
+   */
+  canvasBackground: StoredCanvasBackground;
   /** L4 `cloud_width`, px. */
   cloudWidth: number;
   /** L4 `cloud_gap`, px. */
@@ -307,6 +316,7 @@ const initial: AppState = {
   showInactive: false,
   showTrash: true,
   canvasLinkFilter: null,
+  canvasBackground: { status: 'absent' },
   cloudWidth: CLOUD_WIDTH_DEFAULT,
   cloudGap: CLOUD_GAP_DEFAULT,
   canvasZoom: CANVAS_ZOOM_DEFAULT,
@@ -403,6 +413,7 @@ class Store {
       showInactive: false,
       showTrash: true,
       canvasLinkFilter: null,
+      canvasBackground: { status: 'absent' },
       selection: [],
       selectedLinkId: null,
       editorTarget: null,
@@ -552,15 +563,20 @@ export function applyFocusPatch(next: FocusResponse): void {
  * Патч идёт через `applyFocusPatch`: store и кэш `focus:@id` получают один
  * объект (ошибка c5bfd043).
  */
-export function patchFocusEdge(link: Link): void {
+export function patchFocusEdge(link: Link, previousId?: string): void {
   const focus = store.state.focus;
   if (focus === null) return;
-  const has = focus.edges.some((e) => e.id === link.id);
+  // Смена концов в рабочем слое возвращает НОВЫЙ id связи (ошибка 92618488):
+  // `previousId` — прежний id, чьё ребро в фокусе заменяется новым на месте,
+  // без дубля старого и нового id. Без `previousId` поведение прежнее.
+  const matches = (id: string): boolean =>
+    id === link.id || (previousId !== undefined && id === previousId);
+  const has = focus.edges.some((e) => matches(e.id));
   if (!link.active) {
     if (!has) return;
     applyFocusPatch({
       ...focus,
-      edges: focus.edges.filter((e) => e.id !== link.id),
+      edges: focus.edges.filter((e) => !matches(e.id)),
     });
     return;
   }
@@ -575,10 +591,21 @@ export function patchFocusEdge(link: Link): void {
     width: link.width,
   };
   if (has) {
-    applyFocusPatch({
-      ...focus,
-      edges: focus.edges.map((e) => (e.id === link.id ? edge : e)),
-    });
+    let replaced = false;
+    const edges: FocusEdge[] = [];
+    for (const e of focus.edges) {
+      if (!matches(e.id)) {
+        edges.push(e);
+        continue;
+      }
+      // Одно ребро на месте старого (или уже появившегося нового) — дубль,
+      // если оба id успели побывать в списке, отбрасываем.
+      if (!replaced) {
+        edges.push(edge);
+        replaced = true;
+      }
+    }
+    applyFocusPatch({ ...focus, edges });
     return;
   }
   const visible = new Set([
@@ -590,6 +617,73 @@ export function patchFocusEdge(link: Link): void {
   if (visible.has(link.source_id) && visible.has(link.target_id)) {
     applyFocusPatch({ ...focus, edges: [...focus.edges, edge] });
   }
+}
+
+/**
+ * Локальная смена концов связи в полёте (ошибка 92618488): в рабочем слое
+ * сервер публикует `link.deleted` прежнего id ДО HTTP-ответа с новой связью.
+ * Пока запрос в полёте, событие удаления этого id не должно сбрасывать цель
+ * редактора и выделение — иначе ответу нечего мигрировать. Если запрос не
+ * удался, а событие удаления всё же пришло, отложенный сброс выполняет
+ * {@link endLinkRepoint}.
+ */
+const pendingLinkRepoints = new Map<string, { deletedEventSeen: boolean }>();
+
+/** Отметить начало локального PATCH связи со сменой концов (прежний id). */
+export function beginLinkRepoint(previousId: string): void {
+  pendingLinkRepoints.set(previousId, { deletedEventSeen: false });
+}
+
+/** Идёт ли локальный PATCH смены концов этой связи прямо сейчас. */
+export function isLinkRepointPending(previousId: string): boolean {
+  return pendingLinkRepoints.has(previousId);
+}
+
+/** Запомнить, что эхо `link.deleted` прежнего id пришло во время запроса. */
+export function noteLinkDeletedDuringRepoint(previousId: string): void {
+  const pending = pendingLinkRepoints.get(previousId);
+  if (pending !== undefined) pending.deletedEventSeen = true;
+}
+
+/**
+ * Завершить локальный PATCH смены концов. При успехе миграцию цели уже сделал
+ * ответ (или id не менялся — базовый слой); при ошибке, если событие удаления
+ * успело прийти, сбрасываем цель/выделение как при обычном удалении.
+ */
+export function endLinkRepoint(previousId: string, ok: boolean): void {
+  const pending = pendingLinkRepoints.get(previousId);
+  pendingLinkRepoints.delete(previousId);
+  if (!ok && pending?.deletedEventSeen === true) {
+    dropDeletedEditorTarget('link', previousId);
+  }
+}
+
+/**
+ * Цель редактора удалена (ошибка 095cbb6b): единый помощник для внешнего
+ * события `thought.deleted`/`link.deleted` и локальных путей физического
+ * удаления. Сбрасывает цель, если удалена именно она; для связи снимает и её
+ * выделение (`selectedLinkId`), для мысли — дублирующий «активную мысль
+ * Структур» (`structuresActiveThoughtId`/`structuresActiveThought`).
+ * Идемпотентен: эхо-событие после локального удаления, где сброс уже сделан
+ * явно (или существующим путём `onThoughtDeleted`), — no-op.
+ */
+export function dropDeletedEditorTarget(kind: 'thought' | 'link', id: string): void {
+  const st = store.state;
+  const target = st.editorTarget;
+  const dropTarget =
+    target !== null &&
+    ((kind === 'thought' && target.kind === 'thought' && target.id === id) ||
+      (kind === 'link' && target.kind === 'link' && target.id === id));
+  const dropSelection = kind === 'link' && st.selectedLinkId === id;
+  const dropStructures = kind === 'thought' && st.structuresActiveThoughtId === id;
+  if (!dropTarget && !dropSelection && !dropStructures) return;
+  store.update({
+    ...(dropTarget ? { editorTarget: null } : {}),
+    ...(dropSelection ? { selectedLinkId: null } : {}),
+    ...(dropStructures
+      ? { structuresActiveThoughtId: null, structuresActiveThought: null }
+      : {}),
+  });
 }
 
 /** Helper: current network id, or throws for callers that require an open network. */

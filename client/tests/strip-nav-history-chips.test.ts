@@ -95,18 +95,17 @@ describe('полоса истории: чипы и «▾N» (ea1f9ac0)', () => {
 
   it('←/→ переводят фокус по чипам без заворота на краях', () => {
     assert.equal(press('ArrowRight'), true);
-    assert.equal(
-      (globalThis as any).document.activeElement,
-      host.children[1],
+    assert.ok(
+      (globalThis as any).document.activeElement === host.children[1],
       'фокус на втором чипе',
     );
     assert.equal(press('ArrowRight'), true);
-    assert.equal((globalThis as any).document.activeElement, host.children[2], 'фокус на «▾N»');
+    assert.ok((globalThis as any).document.activeElement === host.children[2], 'фокус на «▾N»');
     assert.equal(press('ArrowRight'), false, 'за последним чипом полоса молчит');
-    assert.equal((globalThis as any).document.activeElement, host.children[2], 'фокус не уехал');
+    assert.ok((globalThis as any).document.activeElement === host.children[2], 'фокус не уехал');
     assert.equal(press('ArrowLeft'), true);
     assert.equal(press('ArrowLeft'), true);
-    assert.equal((globalThis as any).document.activeElement, host.children[0]);
+    assert.ok((globalThis as any).document.activeElement === host.children[0]);
     assert.equal(press('ArrowLeft'), false, 'перед первым чипом полоса молчит');
     dispose();
   });

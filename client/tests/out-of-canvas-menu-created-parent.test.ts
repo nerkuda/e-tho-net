@@ -682,8 +682,14 @@ describe('меню вне холста: «налево» создаёт под �
       'родитель запрошен у САМОЙ кликнутой мысли',
     );
     // Команда выделения у строки панели скрыта — запись уже выделена (§5.1).
-    assert.equal(rowByLabel('Добавить к выделению'), undefined, 'нет команды «Добавить к выделению»');
-    assert.equal(rowByLabel('Убрать из выделенных'), undefined, 'нет команды «Убрать из выделенных»');
+    assert.ok(
+      rowByLabel('Добавить к выделению') === undefined,
+      'нет команды «Добавить к выделению»',
+    );
+    assert.ok(
+      rowByLabel('Убрать из выделенных') === undefined,
+      'нет команды «Убрать из выделенных»',
+    );
     clickAddSibling();
     await confirmCreate('Сосед Выделения', TITLES[CLICKED_PARENT]!);
     assert.equal(createdParent(), CLICKED_PARENT, 'сосед создан под P2, а не под родителем фокуса');

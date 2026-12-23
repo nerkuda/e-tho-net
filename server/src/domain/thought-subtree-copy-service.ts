@@ -49,21 +49,37 @@ import {
   type ThoughtCopyInput,
   type ThoughtCopyItem,
   type ThoughtCopyLink,
+  type ThoughtCopyLinkAddress,
   type ThoughtCopyResult,
   type ThoughtCopySnapshot,
+  type ThoughtCopyWarning,
 } from '@etn/shared';
 
 import type { NetworkDb } from '../db/network-db.js';
-import { AttachmentFileCopier, createAttachment, listAttachments } from './attachment-service.js';
-import { listComments } from './comment-service.js';
+import {
+  AttachmentFileCopier,
+  createAttachmentResult,
+  listAttachments,
+} from './attachment-service.js';
+import { createComment, listComments } from './comment-service.js';
+import type { CrossNetworkAccessContext } from './cross-network-ref-service.js';
 import { traverse } from './graph-traversal.js';
 import { createLink, findLinksBetween } from './link-service.js';
-import { getPropertyValues, setPropertyValue } from './property-service.js';
+import {
+  getNetworkPropertyByName,
+  getPropertyValues,
+  setPropertyValue,
+} from './property-service.js';
 import { findDuplicates } from './search-service.js';
 import { getThought } from './thought-service.js';
 import {
+  attachmentNotCopiedWarning,
   copyThoughtsBatch,
   linkIdentity,
+  linkNotCopiedWarning,
+  normaliseCopyPropertyValue,
+  permanentCommentNotCopiedWarning,
+  propertyNotCopiedWarning,
   resolveCopyLinkTypeId,
 } from './thought-copy-service.js';
 import { getLinkType } from './link-type-service.js';
@@ -96,6 +112,13 @@ export interface CopySubtreeParams {
    * не копируются (внутрисетевое копирование, шаринг единственного файла).
    */
   fileCopier?: AttachmentFileCopier | null;
+  /**
+   * Кросс-сетевой контекст записи значений `cross_network_ref` (ошибка
+   * 24d1293a, требование 717ca2cb): с ним значение переносится как есть
+   * (живой резолв цели в чужой сети + снапшот имени). Без него такое значение
+   * не записывается, но не теряется молча — попадает в `warnings` сводки.
+   */
+  crossNetworkAccess?: CrossNetworkAccessContext;
 }
 
 /** Сводка, которую возвращает `copySubtree`. */
@@ -121,8 +144,15 @@ export interface CopySubtreeSummary {
   created_thought_ids: string[];
   /** id РЕАЛЬНО созданных в целевой сети связей (см. `created_thought_ids`). */
   created_link_ids: string[];
+  /** id РЕАЛЬНО созданных в целевой сети вложений (включая докопированные
+   *  `fillReusedThoughts`); фасад эмитит `attachment.created` и пишет строку
+   *  журнала `attachment created` строго по этому списку (ошибка 497b4bb0). */
+  created_attachment_ids: string[];
   /** Конфликты при `duplicate_policy=fail`. */
   conflicts: Array<{ source_thought_id: string; target_thought_id: string; title: string }>;
+  /** Нефатальные предупреждения: значения свойств, которые не перенеслись
+   *  (ошибка 24d1293a). */
+  warnings: ThoughtCopyWarning[];
 }
 
 // ---------------------------------------------------------------------------
@@ -218,11 +248,15 @@ export function copySubtree(params: CopySubtreeParams): CopySubtreeSummary {
   // транзакции — сам `copySubtree` файлы не пишет (иначе при откате внешней
   // транзакции остался бы файл-сирота, регресс b83a7d89).
   const fileCopier = params.fileCopier ?? null;
+  const crossNetworkAccess = params.crossNetworkAccess;
 
   return target_ndb.transaction(() => {
     const base: ThoughtCopyResult =
       built.copyInput.thoughts.length > 0
-        ? copyThoughtsBatch(target_ndb, built.copyInput, actor_user_id, { fileCopier })
+        ? copyThoughtsBatch(target_ndb, built.copyInput, actor_user_id, {
+            fileCopier,
+            crossNetworkAccess,
+          })
         : emptyCopyResult();
 
     // Полная карта адресации: созданные (`base`) + переиспользованные.
@@ -236,6 +270,7 @@ export function copySubtree(params: CopySubtreeParams): CopySubtreeSummary {
       thoughtIdMap,
       actor_user_id,
       fileCopier,
+      crossNetworkAccess,
     );
 
     return {
@@ -247,7 +282,14 @@ export function copySubtree(params: CopySubtreeParams): CopySubtreeSummary {
       link_id_map: { ...base.link_id_map, ...fill.link_id_map },
       created_thought_ids: base.created_thoughts.map((t) => t.id),
       created_link_ids: [...base.created_links.map((l) => l.id), ...fill.created_link_ids],
+      created_attachment_ids: [
+        ...new Set([
+          ...base.created_attachment_ids,
+          ...fill.created_attachment_ids,
+        ]),
+      ],
       conflicts: built.conflicts,
+      warnings: [...base.warnings, ...fill.warnings],
     };
   });
 }
@@ -275,6 +317,10 @@ interface CollectedSnapshot {
     style: Link['style'];
     width: number | null;
     active: boolean;
+    /** Постоянный комментарий ребра при `include: 'comments'` (ошибка 68897db3). */
+    permanent_comment: { title?: string | null; body_md: string } | null;
+    /** Вложения ребра при `include: 'attachments'` (ошибка f794aae9). */
+    attachments?: ThoughtCopyAttachment[];
   }>;
 }
 
@@ -332,7 +378,9 @@ function collectSnapshot(
       const rows = src
         .prepare(
           `SELECT pv.value_text, pv.value_number, pv.value_bool, pv.value_date,
-                  pv.property_id, p.name AS property_key, p.value_type AS property_value_type
+                  pv.value_thought_ref,
+                  pv.property_id, p.name AS property_key, p.value_type AS property_value_type,
+                  p.config AS property_config
              FROM property_values_v pv
              JOIN properties_v p ON p.id = pv.property_id
             WHERE pv.owner_type = 'thought' AND pv.owner_id = ?`,
@@ -342,8 +390,10 @@ function collectSnapshot(
         value_number: number | null;
         value_bool: number | null;
         value_date: string | null;
+        value_thought_ref: string | null;
         property_key: string;
         property_value_type: string;
+        property_config: string | null;
       }>;
       for (const r of rows) {
         properties[r.property_key] = decodePropertyValue(
@@ -351,7 +401,9 @@ function collectSnapshot(
           r.value_number,
           r.value_bool,
           r.value_date,
+          r.value_thought_ref,
           r.property_value_type,
+          isPropertyMultiple(r.property_config),
         );
       }
     }
@@ -415,16 +467,46 @@ function collectSnapshot(
       width: number | null;
       active: number;
     }>;
-    links = rows.map((r) => ({
-      id: r.id,
-      source_id: r.source_id,
-      target_id: r.target_id,
-      type_id: r.type_id,
-      color: r.color,
-      style: r.style as Link['style'],
-      width: r.width,
-      active: r.active === 1,
-    }));
+    links = rows.map((r) => {
+      let permanentComment: { title?: string | null; body_md: string } | null = null;
+      if (includeComments) {
+        const permanent = listComments(src, 'link', r.id).find((c) => c.kind === 'permanent');
+        if (permanent !== undefined) {
+          permanentComment = {
+            title: permanent.title,
+            body_md: permanent.body_md,
+          };
+        }
+      }
+      return {
+        id: r.id,
+        source_id: r.source_id,
+        target_id: r.target_id,
+        type_id: r.type_id,
+        color: r.color,
+        style: r.style as Link['style'],
+        width: r.width,
+        active: r.active === 1,
+        // Постоянный комментарий связи — часть `include: 'comments'` наравне с
+        // комментариями мыслей (ошибка 68897db3, паритет с REST copy-batch).
+        permanent_comment: permanentComment,
+        // Вложения связей — часть `include: 'attachments'` наравне с вложениями
+        // мыслей (ошибка f794aae9, паритет с REST copy-batch).
+        ...(includeAttachments
+          ? {
+              attachments: listAttachments(src, 'link', r.id).map((a) => ({
+                kind: a.kind,
+                url: a.url,
+                file_path: a.file_path,
+                file_size: a.file_size,
+                mime_type: a.mime_type,
+                title: a.title,
+                description: a.description,
+              })),
+            }
+          : {}),
+      };
+    });
   }
 
   return { thoughts, links };
@@ -438,12 +520,30 @@ function decodePropertyValue(
   number: number | null,
   bool: number | null,
   date: string | null,
+  thoughtRef: string | null,
   valueType: string,
+  multiple: boolean,
 ): PropertyValueValue {
   switch (valueType) {
-    case 'text':
-    case 'url':
-      return text;
+    case 'text': {
+      // Множественное `text` (0.17.3, ошибка 328189e2): как и в `readValue`
+      // property-service, набор — JSON-массив строк; легаси-скаляр — один
+      // элемент. Скалярное свойство читается verbatim (в т.ч. начинающееся с '[').
+      if (text === null) return null;
+      if (!multiple) return text;
+      if (text.startsWith('[')) {
+        const list = parseStoredTextArray(text);
+        if (list !== null) return list;
+      }
+      return [text];
+    }
+    case 'url': {
+      // Многозначный url (ошибка e1b5daa0): как и в `readValue` property-service,
+      // JSON-массив хранится в `value_text`; одиночное значение — строкой.
+      if (text === null) return null;
+      if (text.startsWith('[')) return parseStoredRefList(text);
+      return multiple ? [text] : text;
+    }
     case 'number':
       return number;
     case 'bool':
@@ -453,14 +553,74 @@ function decodePropertyValue(
     case 'link':
       // строка-призрак (остаток миграции 040) — в копию не переносится
       return null;
+    case 'thought_ref': {
+      // Legacy thought_ref (ошибка e1b5daa0): значение лежит в
+      // `value_thought_ref`, а не в `value_text`; multi — JSON-массив id,
+      // single — id строкой. Цель резолвит/валидирует `setPropertyValue`;
+      // нерезолвнутая цель уйдёт в warnings, а не обнулится молча.
+      if (thoughtRef === null) return null;
+      if (thoughtRef.startsWith('[')) return parseStoredRefList(thoughtRef);
+      return multiple ? [thoughtRef] : thoughtRef;
+    }
     case 'cross_network_ref':
       // Кросс-сетевая ссылка (задача 7849008a, требование 717ca2cb):
       // адрес уже указывает конкретную сеть, перезапись/резолв не нужны —
-      // копируем как есть. Снапшот имени — служебные данные, в копии
-      // останется прежним до явного `cross-resolve` в новой сети.
+      // копируем как есть. Сырой `value_text` (строка адреса или JSON-массив
+      // для `config.multiple`) разворачивается в форму записи на шаге
+      // `normaliseCopyPropertyValue` (ошибка 24d1293a). Снапшот имени —
+      // служебные данные, в копии останется прежним до явного `cross-resolve`
+      // в новой сети.
       return text;
+    case 'publication': {
+      // Многозначный publication (ошибка e1b5daa0): JSON-массив id лежит в
+      // `value_text` (как у `url`/`cross_network_ref`); одиночное значение —
+      // строкой. Валидацию существования публикаций делает `setPropertyValue`
+      // (в другой сети значение уйдёт в warnings, а не потеряется молча).
+      if (text === null) return null;
+      if (text.startsWith('[')) return parseStoredRefList(text);
+      return multiple ? [text] : text;
+    }
     default:
       return text ?? number ?? date;
+  }
+}
+
+/** `config.multiple === true` свойства из `properties_v.config` (JSON-строка). */
+function isPropertyMultiple(configJson: string | null): boolean {
+  if (configJson === null) return false;
+  try {
+    const parsed: unknown = JSON.parse(configJson);
+    return (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      (parsed as { multiple?: unknown }).multiple === true
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** JSON-массив строк из `value_text` множественного `text`; иначе null (легаси-скаляр). */
+function parseStoredTextArray(raw: string): string[] | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.every((v) => typeof v === 'string')) {
+      return parsed as string[];
+    }
+  } catch {
+    // Не JSON — легаси-скаляр, не массив.
+  }
+  return null;
+}
+
+/** Разобрать JSON-массив строковых id/адресов из `value_text` (как `readValue`). */
+function parseStoredRefList(raw: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((v): v is string => typeof v === 'string' && v !== '');
+  } catch {
+    return [];
   }
 }
 
@@ -606,6 +766,8 @@ interface BuiltInput {
 /** Недостающие части для переиспользованной мысли из снапшота. */
 interface ReusePlan {
   target_id: string;
+  /** Исходная мысль в сети-источнике (для предупреждений о пропущенных свойствах). */
+  source_thought_id: string;
   properties: Record<string, PropertyValueValue>;
   attachments: ReadonlyArray<ThoughtCopyAttachment>;
 }
@@ -658,6 +820,8 @@ function buildCopyInput(
       style: link.style,
       width: link.width,
       active: link.active,
+      permanent_comment: link.permanent_comment,
+      ...(link.attachments !== undefined ? { attachments: link.attachments } : {}),
     };
     if (createdSourceIds.has(link.source_id) && createdSourceIds.has(link.target_id)) {
       linksToCopy.push(builtLink);
@@ -675,6 +839,7 @@ function buildCopyInput(
     if (t === undefined) continue;
     reusePlans.push({
       target_id: tgtId,
+      source_thought_id: srcId,
       properties: t.properties,
       attachments: t.attachments ?? [],
     });
@@ -748,25 +913,51 @@ function fillReusedThoughts(
   combinedMap: Record<string, string>,
   actorUserId: string,
   fileCopier: AttachmentFileCopier | null,
-): { link_id_map: Record<string, string>; created_link_ids: string[] } {
+  crossNetworkAccess: CrossNetworkAccessContext | undefined,
+): {
+  link_id_map: Record<string, string>;
+  created_link_ids: string[];
+  created_attachment_ids: string[];
+  warnings: ThoughtCopyWarning[];
+} {
+  const warnings: ThoughtCopyWarning[] = [];
+  const createdAttachmentIds: string[] = [];
   for (const plan of plans) {
     const existingKeys = new Set(
       getPropertyValues(target, 'thought', plan.target_id).map((p) => p.property_name),
     );
+    const missedProperties: string[] = [];
     for (const [key, value] of Object.entries(plan.properties)) {
       if (existingKeys.has(key)) continue;
       try {
-        setPropertyValue(target, 'thought', plan.target_id, key, value, actorUserId);
+        const targetType = getNetworkPropertyByName(target, key)?.value_type ?? null;
+        setPropertyValue(
+          target,
+          'thought',
+          plan.target_id,
+          key,
+          normaliseCopyPropertyValue(value, targetType),
+          actorUserId,
+          crossNetworkAccess,
+        );
       } catch (err) {
-        // Значение, не подходящее типу целевой сети, не должен ронять всю копию
-        // (та же деградация, что у `copyThoughtsBatch`).
+        // Значение, которое целевая сеть не принимает (в т.ч. `cross_network_ref`
+        // без кросс-сетевого контекста), не должно ронять всю копию и теряться
+        // молча: пропуск уходит в предупреждения сводки (ошибка 24d1293a).
         if (!(err instanceof EtnError)) throw err;
+        missedProperties.push(key);
       }
+    }
+    if (missedProperties.length > 0) {
+      warnings.push(
+        propertyNotCopiedWarning(plan.target_id, plan.source_thought_id, missedProperties),
+      );
     }
 
     const existingAttachments = listAttachments(target, 'thought', plan.target_id);
-    for (const a of plan.attachments) {
-      if (existingAttachments.some((e) => sameVisibleAttachment(e, a))) continue;
+    for (let attachmentIndex = 0; attachmentIndex < plan.attachments.length; attachmentIndex += 1) {
+      const a = plan.attachments[attachmentIndex]!;
+      if (existingAttachments.some((e) => sameVisibleAttachment(e, a, fileCopier))) continue;
       // Межсетевое копирование: файл вложения переносится в сеть-получатель
       // (общий планировщик с `copyThoughtsBatch`, ошибка b83a7d89).
       const filePath =
@@ -774,7 +965,7 @@ function fillReusedThoughts(
           ? fileCopier.resolveFilePath(a.file_path)
           : (a.file_path ?? null);
       try {
-        createAttachment(
+        const created = createAttachmentResult(
           target,
           'thought',
           plan.target_id,
@@ -789,8 +980,21 @@ function fillReusedThoughts(
           },
           actorUserId,
         );
+        // Только реально созданная строка: reuse по хэшу (совпавшее вложение)
+        // записи журнала не даёт (ошибка 497b4bb0).
+        if (!created.reused) createdAttachmentIds.push(created.attachment.id);
       } catch (err) {
+        // Остаток класса 24d1293a (e1b5daa0): сбой вложения не роняет копию,
+        // но и не теряется молча — уходит в предупреждения с индексом вложения.
         if (!(err instanceof EtnError)) throw err;
+        warnings.push(
+          attachmentNotCopiedWarning(
+            'thought',
+            plan.target_id,
+            plan.source_thought_id,
+            attachmentIndex,
+          ),
+        );
       }
     }
   }
@@ -806,6 +1010,19 @@ function fillReusedThoughts(
     const existing = findLinksBetween(target, sourceId, targetId, typeId).find((l) => l.active);
     if (existing !== undefined) {
       linkIdMap[linkIdentity(link)] = existing.id;
+      // Переиспользованная связь тоже докопирует недостающий постоянный
+      // комментарий и вложения (ошибки 68897db3, f794aae9 — паритет с
+      // докопированием мысли выше).
+      ensureLinkPermanentComment(target, existing, link, actorUserId, warnings);
+      fillLinkAttachments(
+        target,
+        existing,
+        link,
+        actorUserId,
+        fileCopier,
+        createdAttachmentIds,
+        warnings,
+      );
       continue;
     }
     try {
@@ -824,19 +1041,175 @@ function fillReusedThoughts(
       );
       linkIdMap[linkIdentity(link)] = created.id;
       createdLinkIds.push(created.id);
+      ensureLinkPermanentComment(target, created, link, actorUserId, warnings);
+      fillLinkAttachments(
+        target,
+        created,
+        link,
+        actorUserId,
+        fileCopier,
+        createdAttachmentIds,
+        warnings,
+      );
     } catch (err) {
+      // Остаток класса 24d1293a (e1b5daa0): связь при `reuse` не создана —
+      // копия продолжается, пропуск возвращается предупреждением с адресом связи.
       if (!(err instanceof EtnError)) throw err;
+      warnings.push(
+        linkNotCopiedWarning(
+          sourceId,
+          link.source_id === '' ? null : link.source_id,
+          { source_id: sourceId, target_id: targetId, type_id: typeId },
+        ),
+      );
     }
   }
-  return { link_id_map: linkIdMap, created_link_ids: createdLinkIds };
+  return {
+    link_id_map: linkIdMap,
+    created_link_ids: createdLinkIds,
+    created_attachment_ids: createdAttachmentIds,
+    warnings,
+  };
 }
 
-/** Совпадают ли видимые поля вложения снапшота и уже существующего. */
-function sameVisibleAttachment(existing: Attachment, wanted: ThoughtCopyAttachment): boolean {
+/**
+ * Докопировать постоянный комментарий связи из снапшота в целевую сеть
+ * (существующей при `reuse` или только что созданной `fillReusedThoughts`;
+ * ошибка 68897db3). У существующей связи комментарий не перезаписывается:
+ * политика `reuse` докопирует только отсутствующее. Сбой `createComment` не
+ * роняет копию и уходит в `warnings` с адресом связи (остаток класса
+ * e1b5daa0).
+ */
+function ensureLinkPermanentComment(
+  target: NetworkDb,
+  targetLink: Link,
+  sourceLink: ThoughtCopyLink,
+  actorUserId: string,
+  warnings: ThoughtCopyWarning[],
+): void {
+  const permanent = sourceLink.permanent_comment;
+  if (permanent === undefined || permanent === null) return;
+  const exists = listComments(target, 'link', targetLink.id).some((c) => c.kind === 'permanent');
+  if (exists) return;
+  try {
+    createComment(
+      target,
+      'link',
+      targetLink.id,
+      {
+        kind: 'permanent',
+        title: permanent.title ?? null,
+        body_md: permanent.body_md,
+      },
+      actorUserId,
+    );
+  } catch (err) {
+    if (!(err instanceof EtnError)) throw err;
+    const sourceRef = sourceLink.source_id === '' ? null : sourceLink.source_id;
+    warnings.push(
+      permanentCommentNotCopiedWarning('link', targetLink.source_id, sourceRef, {
+        link_id: targetLink.id,
+        link: {
+          source_id: targetLink.source_id,
+          target_id: targetLink.target_id,
+          type_id: targetLink.type_id,
+        },
+      }),
+    );
+  }
+}
+
+/**
+ * Докопировать вложения связи из снапшота в целевую сеть (существующей при
+ * `reuse` или только что созданной `fillReusedThoughts`; ошибка f794aae9).
+ * Совпадающее по видимым полям вложение не дублируется; реально созданное
+ * (`!reused`) попадает в `createdAttachmentIds` для журнала и события
+ * `attachment.created`; межсетевое копирование файла идёт через общий
+ * `fileCopier`; сбой вложения не роняет копию и уходит в `warnings` с адресом
+ * связи (остаток класса e1b5daa0).
+ */
+function fillLinkAttachments(
+  target: NetworkDb,
+  targetLink: Link,
+  sourceLink: ThoughtCopyLink,
+  actorUserId: string,
+  fileCopier: AttachmentFileCopier | null,
+  createdAttachmentIds: string[],
+  warnings: ThoughtCopyWarning[],
+): void {
+  const attachments = sourceLink.attachments;
+  if (attachments === undefined || attachments.length === 0) return;
+  const existingAttachments = listAttachments(target, 'link', targetLink.id);
+  const sourceRef = sourceLink.source_id === '' ? null : sourceLink.source_id;
+  const linkAddress: ThoughtCopyLinkAddress = {
+    source_id: targetLink.source_id,
+    target_id: targetLink.target_id,
+    type_id: targetLink.type_id,
+  };
+  for (let attachmentIndex = 0; attachmentIndex < attachments.length; attachmentIndex += 1) {
+    const a = attachments[attachmentIndex]!;
+    if (existingAttachments.some((e) => sameVisibleAttachment(e, a, fileCopier))) continue;
+    const filePath =
+      a.kind === 'file' && a.file_path !== null && a.file_path !== undefined && fileCopier !== null
+        ? fileCopier.resolveFilePath(a.file_path)
+        : (a.file_path ?? null);
+    try {
+      const created = createAttachmentResult(
+        target,
+        'link',
+        targetLink.id,
+        {
+          kind: a.kind,
+          url: a.url ?? null,
+          file_path: filePath,
+          file_size: a.file_size ?? null,
+          mime_type: a.mime_type ?? null,
+          title: a.title ?? null,
+          description: a.description ?? null,
+        },
+        actorUserId,
+      );
+      // Только реально созданная строка: reuse по хэшу записи журнала не даёт
+      // (ошибка 497b4bb0).
+      if (!created.reused) createdAttachmentIds.push(created.attachment.id);
+    } catch (err) {
+      if (!(err instanceof EtnError)) throw err;
+      warnings.push(
+        attachmentNotCopiedWarning(
+          'link',
+          targetLink.source_id,
+          sourceRef,
+          attachmentIndex,
+          { link_id: targetLink.id, link: linkAddress },
+        ),
+      );
+    }
+  }
+}
+
+/**
+ * Совпадают ли видимые поля вложения снапшота и уже существующего. При
+ * межсетевом копировании путь существующей копии лежит в каталоге вложений
+ * получателя и отличается от исходного (`<stem>-<n><ext>`) — сравнение идёт
+ * через `AttachmentFileCopier.isCopyOf` (ошибка 30a27728).
+ */
+function sameVisibleAttachment(
+  existing: Attachment,
+  wanted: ThoughtCopyAttachment,
+  fileCopier: AttachmentFileCopier | null,
+): boolean {
+  const existingPath = existing.file_path ?? null;
+  const wantedPath = wanted.file_path ?? null;
+  const sameFilePath =
+    existingPath === wantedPath ||
+    (existingPath !== null &&
+      wantedPath !== null &&
+      fileCopier !== null &&
+      fileCopier.isCopyOf(existingPath, wantedPath));
   return (
     existing.kind === wanted.kind &&
     (existing.url ?? null) === (wanted.url ?? null) &&
-    (existing.file_path ?? null) === (wanted.file_path ?? null) &&
+    sameFilePath &&
     (existing.title ?? null) === (wanted.title ?? null) &&
     (existing.description ?? null) === (wanted.description ?? null)
   );
@@ -850,6 +1223,8 @@ function emptyCopyResult(): ThoughtCopyResult {
     created_thoughts: [],
     created_links: [],
     created_attachments: [],
+    created_attachment_ids: [],
+    warnings: [],
   };
 }
 
@@ -863,7 +1238,9 @@ function emptySummary(): CopySubtreeSummary {
     link_id_map: {},
     created_thought_ids: [],
     created_link_ids: [],
+    created_attachment_ids: [],
     conflicts: [],
+    warnings: [],
   };
 }
 

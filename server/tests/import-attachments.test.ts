@@ -22,6 +22,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -373,6 +374,100 @@ describe(
           'на диске чужой файл и ровно один файл импорта',
         );
       } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('каталог вложений — ссылка наружу: импорт файлового вложения отклонён FORBIDDEN (75d37f9b)', async () => {
+      const ctx = await buildRestContext();
+      const outPath = path.join(tmpdir(), `etnx-att-link-${randomUUID()}.zip`);
+      const outsideDir = path.join(tmpdir(), `etn-import-att-out-${randomUUID()}`);
+      mkdirSync(outsideDir, { recursive: true });
+      const attachDir = path.join(path.dirname(ctx.ndb.dbPath), 'attachments');
+      try {
+        const { manifest, attId } = buildFileManifest(ctx.networkId);
+        await writeArchiveWithBinary(manifest, 'cover.txt', Buffer.from('hello'), outPath);
+        rmSync(attachDir, { recursive: true, force: true });
+        symlinkSync(outsideDir, attachDir, process.platform === 'win32' ? 'junction' : 'dir');
+
+        await assert.rejects(
+          () =>
+            importFromEtnx(
+              ctx.ndb,
+              readFileSync(outPath),
+              { actorUserId: ctx.adminId, parentThoughtId: ctx.homeId },
+              logger,
+            ),
+          (err: unknown) => {
+            assert.ok(err instanceof EtnError);
+            assert.equal(err.code, 'FORBIDDEN');
+            const details = err.details as { field?: string; reason?: string } | undefined;
+            assert.equal(details?.field, 'file_path');
+            assert.equal(details?.reason, 'not_server_stored');
+            return true;
+          },
+        );
+        assert.deepEqual(readdirSync(outsideDir), [], 'наружу файл вложения не записан');
+        assert.equal(
+          ctx.ndb.prepare('SELECT 1 FROM attachments WHERE id = ?').get(attId),
+          undefined,
+          'строка вложения не создана (транзакция откатилась)',
+        );
+      } finally {
+        rmSync(outPath, { force: true });
+        rmSync(outsideDir, { recursive: true, force: true });
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('импорт без вложений и include_attachments: false не падает на каталоге-ссылке (75d37f9b)', async () => {
+      const ctx = await buildRestContext();
+      const emptyOut = path.join(tmpdir(), `etnx-att-empty-${randomUUID()}.zip`);
+      const fileOut = path.join(tmpdir(), `etnx-att-skip-${randomUUID()}.zip`);
+      const outsideDir = path.join(tmpdir(), `etn-import-att-skip-${randomUUID()}`);
+      mkdirSync(outsideDir, { recursive: true });
+      const attachDir = path.join(path.dirname(ctx.ndb.dbPath), 'attachments');
+      try {
+        // Архив без вложений: границы каталога вложений он не касается.
+        const { manifest } = buildManifest(ctx.networkId);
+        const emptyManifest = { ...(manifest as Record<string, unknown>), attachments: [] };
+        await writeArchive(emptyManifest, emptyOut);
+
+        // Архив с файловым вложением, но слайс вложений выключен опцией.
+        const { manifest: fileManifest } = buildFileManifest(ctx.networkId);
+        await writeArchiveWithBinary(fileManifest, 'cover.txt', Buffer.from('hello'), fileOut);
+
+        rmSync(attachDir, { recursive: true, force: true });
+        symlinkSync(outsideDir, attachDir, process.platform === 'win32' ? 'junction' : 'dir');
+
+        const emptyResult = await importFromEtnx(
+          ctx.ndb,
+          readFileSync(emptyOut),
+          { actorUserId: ctx.adminId, parentThoughtId: ctx.homeId },
+          logger,
+        );
+        assert.equal(emptyResult.attachments_imported, 0, 'архив без вложений импортирован');
+        assert.ok(
+          emptyResult.thoughts_created + emptyResult.thoughts_reused >= 1,
+          'мысль архива без вложений импортирована',
+        );
+
+        const skippedResult = await importFromEtnx(
+          ctx.ndb,
+          readFileSync(fileOut),
+          {
+            actorUserId: ctx.adminId,
+            parentThoughtId: ctx.homeId,
+            slices: { include_attachments: false },
+          },
+          logger,
+        );
+        assert.equal(skippedResult.attachments_imported, 0, 'слайс вложений выключен');
+        assert.deepEqual(readdirSync(outsideDir), [], 'наружу файл вложения не записан');
+      } finally {
+        rmSync(emptyOut, { force: true });
+        rmSync(fileOut, { force: true });
+        rmSync(outsideDir, { recursive: true, force: true });
         await closeRestContext(ctx);
       }
     });

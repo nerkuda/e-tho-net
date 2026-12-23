@@ -284,6 +284,9 @@ export function createCommentsRoutes(deps: RouteDeps): FastifyPluginAsync {
                 },
               },
             ],
+            // Смена привязок — изменение сущности сети: одна строка activity_log
+            // (требование b0c7a57c, ошибка 6d44b14c).
+            activity: [{ kind: 'comment', action: 'updated', comment: updated }],
           };
         });
         sendSuccess(reply, comment, {
@@ -325,6 +328,9 @@ export function createCommentsRoutes(deps: RouteDeps): FastifyPluginAsync {
                 },
               },
             ],
+            // Смена привязок — изменение сущности сети: одна строка activity_log
+            // (требование b0c7a57c, ошибка 6d44b14c).
+            activity: [{ kind: 'comment', action: 'updated', comment: updated }],
           };
         });
         sendSuccess(reply, comment, {

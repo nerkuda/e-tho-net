@@ -28,25 +28,31 @@ import { randomUUID } from 'node:crypto';
 import {
   type Attachment,
   EtnError,
+  formatCrossNetworkAddress,
   type IconKind,
+  isCrossNetworkAddress,
   type Link,
   type LinkStyle,
+  type PropertyValueType,
   type PropertyValueValue,
   type Thought,
   type ThoughtCopyAttachment,
   type ThoughtCopyInput,
   type ThoughtCopyItem,
   type ThoughtCopyLink,
+  type ThoughtCopyLinkAddress,
   type ThoughtCopyResult,
   type ThoughtCopySnapshot,
+  type ThoughtCopyWarning,
 } from '@etn/shared';
 
 import type { NetworkDb } from '../db/network-db.js';
-import { AttachmentFileCopier, createAttachment } from './attachment-service.js';
+import { AttachmentFileCopier, createAttachmentResult } from './attachment-service.js';
 import { createComment } from './comment-service.js';
+import type { CrossNetworkAccessContext } from './cross-network-ref-service.js';
 import { createLink } from './link-service.js';
 import { resolveLinkTypeIdByName } from './link-type-service.js';
-import { setPropertyValues } from './property-service.js';
+import { getNetworkPropertyByName, setPropertyValue } from './property-service.js';
 import { resolveThoughtTypeIdByName } from './thought-type-service.js';
 import { createThought, getThoughtOrThrow } from './thought-service.js';
 
@@ -119,10 +125,75 @@ function resolveByNames(
 }
 
 /**
+ * Развернуть JSON-строку массива кросс-сетевых адресов из `value_text`
+ * серверного снапшота (`copySubtree`) в массив адресов. Строка разворачивается,
+ * только если целиком является непустым JSON-массивом валидных адресов
+ * `n:<network_id>#<thought_id>`; любой прочий текст остаётся как есть. Один
+ * адрес возвращается строкой: массив у одиночного свойства запись отвергает.
+ */
+function expandCrossNetworkAddressList(value: string): PropertyValueValue {
+  if (!value.startsWith('[')) return value;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return value;
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) return value;
+  if (!parsed.every((item) => typeof item === 'string' && isCrossNetworkAddress(item))) {
+    return value;
+  }
+  return parsed.length === 1 ? (parsed[0] as string) : (parsed as string[]);
+}
+
+/**
+ * Значение свойства из снапшота копирования → форма для записи.
+ *
+ * Нормализация применяется ТОЛЬКО к свойству-получателю вида
+ * `cross_network_ref`: у остальных видов значение копируется как есть (обычное
+ * `text`-свойство с буквальным JSON-массивом адресов не должно менять
+ * представление или терять значение — ошибка 24d1293a, круг 2).
+ *
+ * Клиентский снапшот несёт значение `cross_network_ref` в DTO-форме
+ * `CrossNetworkRefValue[]` (как его отдаёт чтение свойств), а серверный снапшот
+ * `copySubtree` — сырой `value_text`: строку адреса или JSON-массив адресов
+ * (`config.multiple`). Запись принимает адреса-строки
+ * `n:<network_id>#<thought_id>` (для многозначного — их массив): без свёртки и
+ * разворачивания значение отвергалось бы `VALIDATION_ERROR` даже с кросс-сетевым
+ * контекстом (ошибка 24d1293a). Массив объектов с валидными
+ * `network_id`/`thought_id` сворачивается в адреса, JSON-строка массива
+ * адресов разворачивается в массив (один адрес — строкой: массив у одиночного
+ * свойства запись отвергает); прочие значения возвращаются как есть.
+ */
+export function normaliseCopyPropertyValue(
+  value: PropertyValueValue,
+  valueType: PropertyValueType | null | undefined,
+): PropertyValueValue {
+  if (valueType !== 'cross_network_ref') return value;
+  if (typeof value === 'string') return expandCrossNetworkAddressList(value);
+  if (!Array.isArray(value) || value.length === 0) return value;
+  const addresses: string[] = [];
+  for (const item of value as unknown[]) {
+    if (item === null || typeof item !== 'object') return value;
+    const ref = item as { network_id?: unknown; thought_id?: unknown };
+    if (typeof ref.network_id !== 'string' || typeof ref.thought_id !== 'string') return value;
+    try {
+      addresses.push(formatCrossNetworkAddress(ref.network_id, ref.thought_id));
+    } catch {
+      return value;
+    }
+  }
+  return addresses.length === 1 ? addresses[0]! : addresses;
+}
+
+/**
  * Write a map of property values to a newly created thought. Values are
  * passed through verbatim — the property service rejects anything that does
- * not fit the destination type's `value_type` (per-key write errors degrade
- * silently for the rest of the batch, see `copyThoughtsBatch`). Значения
+ * not fit the destination type's `value_type`. Каждый ключ пишется своей
+ * транзакцией (`setPropertyValue`): непереносимое значение (например,
+ * `cross_network_ref` без кросс-сетевого контекста) не откатывает остальные
+ * свойства мысли — оно возвращается в списке пропущенных ключей и попадает в
+ * `warnings` результата копирования (ошибка 24d1293a). Значения
  * свойств-связей сюда не попадают: ссылки — рёбра снапшота, они копируются
  * механикой рёбер с резолвом типа связи (0.8.1, миграция 040 упразднила
  * `thought_ref`).
@@ -132,9 +203,104 @@ function resolveProperties(
   thoughtId: string,
   raw: Record<string, PropertyValueValue>,
   actorUserId: string,
-): void {
-  if (Object.keys(raw).length === 0) return;
-  setPropertyValues(ndb, 'thought', thoughtId, raw, actorUserId);
+  crossNetworkAccess: CrossNetworkAccessContext | undefined,
+): string[] {
+  const missed: string[] = [];
+  for (const [key, value] of Object.entries(raw)) {
+    try {
+      const targetType = getNetworkPropertyByName(ndb, key)?.value_type ?? null;
+      setPropertyValue(
+        ndb,
+        'thought',
+        thoughtId,
+        key,
+        normaliseCopyPropertyValue(value, targetType),
+        actorUserId,
+        crossNetworkAccess,
+      );
+    } catch (err) {
+      // Значение, которое целевая сеть не принимает, не должно ронять копию
+      // и терять остальные свойства мысли: пропуск уходит в warnings.
+      if (!(err instanceof EtnError)) throw err;
+      missed.push(key);
+    }
+  }
+  return missed;
+}
+
+/**
+ * Предупреждение «значения свойств не перенесены» (ошибка 24d1293a). Одна
+ * форма текста на все copy-пути (REST, MCP `copy_subtree`, домен).
+ */
+export function propertyNotCopiedWarning(
+  thoughtId: string,
+  sourceThoughtId: string | null,
+  properties: string[],
+): ThoughtCopyWarning {
+  return {
+    code: 'PROPERTY_NOT_COPIED',
+    part: 'property',
+    owner_type: 'thought',
+    thought_id: thoughtId,
+    source_thought_id: sourceThoughtId,
+    properties,
+    message: `Failed to copy property values: ${properties.join(', ')}.`,
+  };
+}
+
+/** Предупреждение: постоянный комментарий мысли/связи не перенесён (e1b5daa0). */
+export function permanentCommentNotCopiedWarning(
+  ownerType: 'thought' | 'link',
+  thoughtId: string,
+  sourceThoughtId: string | null,
+  link?: { link_id?: string | null; link?: ThoughtCopyLinkAddress },
+): ThoughtCopyWarning {
+  return {
+    code: 'PERMANENT_COMMENT_NOT_COPIED',
+    part: 'permanent_comment',
+    owner_type: ownerType,
+    thought_id: thoughtId,
+    source_thought_id: sourceThoughtId,
+    properties: [],
+    ...(link ?? {}),
+  };
+}
+
+/** Предупреждение: вложение мысли/связи не перенесено (e1b5daa0). */
+export function attachmentNotCopiedWarning(
+  ownerType: 'thought' | 'link',
+  thoughtId: string,
+  sourceThoughtId: string | null,
+  attachmentIndex: number,
+  link?: { link_id?: string | null; link?: ThoughtCopyLinkAddress },
+): ThoughtCopyWarning {
+  return {
+    code: 'ATTACHMENT_NOT_COPIED',
+    part: 'attachment',
+    owner_type: ownerType,
+    thought_id: thoughtId,
+    source_thought_id: sourceThoughtId,
+    properties: [],
+    attachment_index: attachmentIndex,
+    ...(link ?? {}),
+  };
+}
+
+/** Предупреждение: связь не создана при `reuse` (e1b5daa0). */
+export function linkNotCopiedWarning(
+  thoughtId: string,
+  sourceThoughtId: string | null,
+  link: ThoughtCopyLinkAddress,
+): ThoughtCopyWarning {
+  return {
+    code: 'LINK_NOT_COPIED',
+    part: 'link',
+    owner_type: 'link',
+    thought_id: thoughtId,
+    source_thought_id: sourceThoughtId,
+    properties: [],
+    link,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -153,6 +319,15 @@ export interface CopyBatchOptions {
    * переносятся как есть (внутрисетевое копирование, единственный файл шарится).
    */
   fileCopier?: AttachmentFileCopier | null;
+  /**
+   * Кросс-сетевой контекст записи значений `cross_network_ref` (ошибка
+   * 24d1293a, требование 717ca2cb). С ним значение переносится как есть
+   * (живой резолв цели в чужой сети + снапшот имени). Без него такое значение
+   * не записывается, но НЕ теряется молча — попадает в `warnings` результата.
+   * Воркер write-пула контекст не получает: копия с кросс-сетевыми адресами
+   * исполняется в главном потоке (`copyBatchNeedsMainThread`).
+   */
+  crossNetworkAccess?: CrossNetworkAccessContext;
 }
 
 /**
@@ -204,6 +379,13 @@ export function copyThoughtsBatch(
     const createdThoughts: Thought[] = [];
     const createdLinks: Link[] = [];
     const createdAttachments: Attachment[] = [];
+    // id только РЕАЛЬНО созданных вложений (`!reused`): `created_attachments`
+    // сохраняет контракт ответа и включает переиспользованное по хэшу строку,
+    // но журнал/события `attachment.created` строятся по этому списку (497b4bb0).
+    const createdAttachmentIds: string[] = [];
+    /** Нефатальные предупреждения: значения свойств, которые не перенеслись
+     *  (ошибка 24d1293a). Молчаливая потеря данных недопустима. */
+    const warnings: ThoughtCopyWarning[] = [];
     /** Рёбра link-дефолтов типа у скопированных мыслей (ошибка 8655842b) —
      *  добавляются в `created_links` готовой формой в самом конце. */
     const defaultLinkIds: string[] = [];
@@ -225,11 +407,29 @@ export function copyThoughtsBatch(
     }
 
     for (const item of input.thoughts) {
-      const created = createOneThought(ndb, item, actorUserId, createdAttachments, copier);
+      const created = createOneThought(
+        ndb,
+        item,
+        actorUserId,
+        createdAttachments,
+        createdAttachmentIds,
+        copier,
+        options.crossNetworkAccess,
+      );
       if (created === null) continue;
-      const { sourceId, thought } = created;
+      const { sourceId, thought, missedProperties, commentFailed, failedAttachmentIndices } = created;
+      const sourceRef = sourceId === '' ? null : sourceId;
       thoughtIdMap[sourceId] = thought.id;
       createdThoughts.push(thought);
+      if (missedProperties.length > 0) {
+        warnings.push(propertyNotCopiedWarning(thought.id, sourceRef, missedProperties));
+      }
+      if (commentFailed) {
+        warnings.push(permanentCommentNotCopiedWarning('thought', thought.id, sourceRef));
+      }
+      for (const attachmentIndex of failedAttachmentIndices) {
+        warnings.push(attachmentNotCopiedWarning('thought', thought.id, sourceRef, attachmentIndex));
+      }
       // Рёбра link-дефолтов типа — в общий список созданных связей, чтобы по
       // ним ушёл `link.created` (ошибка 8655842b). Идентичность рёбер здесь не
       // нужна: `link_id_map` заполняется только по `input.links` ниже.
@@ -250,10 +450,41 @@ export function copyThoughtsBatch(
     }
 
     for (const link of input.links) {
-      const newLink = createOneLink(ndb, link, thoughtIdMap, actorUserId, createdAttachments, copier);
+      const newLink = createOneLink(
+        ndb,
+        link,
+        thoughtIdMap,
+        actorUserId,
+        createdAttachments,
+        createdAttachmentIds,
+        copier,
+      );
       if (newLink === null) continue;
-      linkIdMap[linkIdentity(link)] = newLink.id;
-      createdLinks.push(newLink);
+      const { link: createdLink, commentFailed, failedAttachmentIndices } = newLink;
+      linkIdMap[linkIdentity(link)] = createdLink.id;
+      createdLinks.push(createdLink);
+      const sourceRef = link.source_id === '' ? null : link.source_id;
+      const linkAddress = {
+        source_id: createdLink.source_id,
+        target_id: createdLink.target_id,
+        type_id: createdLink.type_id,
+      };
+      if (commentFailed) {
+        warnings.push(
+          permanentCommentNotCopiedWarning('link', createdLink.source_id, sourceRef, {
+            link_id: createdLink.id,
+            link: linkAddress,
+          }),
+        );
+      }
+      for (const attachmentIndex of failedAttachmentIndices) {
+        warnings.push(
+          attachmentNotCopiedWarning('link', createdLink.source_id, sourceRef, attachmentIndex, {
+            link_id: createdLink.id,
+            link: linkAddress,
+          }),
+        );
+      }
     }
 
     // Re-read the freshly created links so the result carries the canonical
@@ -270,6 +501,8 @@ export function copyThoughtsBatch(
       created_thoughts: createdThoughts,
       created_links: finalLinks,
       created_attachments: createdAttachments,
+      created_attachment_ids: createdAttachmentIds,
+      warnings,
     } satisfies ThoughtCopyResult;
   });
 }
@@ -300,8 +533,17 @@ function createOneThought(
   item: ThoughtCopyItem,
   actorUserId: string,
   createdAttachments: Attachment[],
+  createdAttachmentIds: string[],
   copier: AttachmentFileCopier | null,
-): { sourceId: string; thought: Thought; defaultLinkIds: string[] } | null {
+  crossNetworkAccess: CrossNetworkAccessContext | undefined,
+): {
+  sourceId: string;
+  thought: Thought;
+  defaultLinkIds: string[];
+  missedProperties: string[];
+  commentFailed: boolean;
+  failedAttachmentIndices: number[];
+} | null {
   const snap = item.thought;
   const trimmedTitle = snap.title.trim();
   if (trimmedTitle === '') return null;
@@ -333,6 +575,7 @@ function createOneThought(
     defaultLinkIds,
   );
 
+  let commentFailed = false;
   if (item.permanent_comment !== undefined && item.permanent_comment !== null) {
     const pc = item.permanent_comment;
     try {
@@ -348,23 +591,30 @@ function createOneThought(
         actorUserId,
       );
     } catch (err) {
-      // A comment we cannot create must not abort the rest of the batch.
+      // Сбой комментария не должен ронять остаток батча, но и теряться молча
+      // не должен: вызывающий получит предупреждение (ошибка e1b5daa0).
       if (!(err instanceof EtnError)) throw err;
+      commentFailed = true;
     }
   }
 
+  let missedProperties: string[] = [];
   if (item.properties !== undefined && Object.keys(item.properties).length > 0) {
-    try {
-      resolveProperties(ndb, thought.id, item.properties, actorUserId);
-    } catch (err) {
-      if (!(err instanceof EtnError)) throw err;
-    }
+    missedProperties = resolveProperties(
+      ndb,
+      thought.id,
+      item.properties,
+      actorUserId,
+      crossNetworkAccess,
+    );
   }
 
+  const failedAttachmentIndices: number[] = [];
   if (item.attachments !== undefined && item.attachments.length > 0) {
-    for (const a of item.attachments) {
+    for (let attachmentIndex = 0; attachmentIndex < item.attachments.length; attachmentIndex += 1) {
+      const a = item.attachments[attachmentIndex]!;
       try {
-        const created = createAttachment(
+        const created = createAttachmentResult(
           ndb,
           'thought',
           thought.id,
@@ -379,15 +629,24 @@ function createOneThought(
           },
           actorUserId,
         );
-        createdAttachments.push(created);
+        createdAttachments.push(created.attachment);
+        if (!created.reused) createdAttachmentIds.push(created.attachment.id);
       } catch (err) {
-        // Best-effort: skip malformed attachments and keep going.
+        // Битое вложение пропускаем, но фиксируем для предупреждения (e1b5daa0).
         if (!(err instanceof EtnError)) throw err;
+        failedAttachmentIndices.push(attachmentIndex);
       }
     }
   }
 
-  return { sourceId: snapshotSourceId(item), thought, defaultLinkIds };
+  return {
+    sourceId: snapshotSourceId(item),
+    thought,
+    defaultLinkIds,
+    missedProperties,
+    commentFailed,
+    failedAttachmentIndices,
+  };
 }
 
 /** Read the original thought id the client tagged this snapshot with. */
@@ -428,8 +687,13 @@ function createOneLink(
   thoughtIdMap: Record<string, string>,
   actorUserId: string,
   createdAttachments: Attachment[],
+  createdAttachmentIds: string[],
   copier: AttachmentFileCopier | null,
-): Link | null {
+): {
+  link: Link;
+  commentFailed: boolean;
+  failedAttachmentIndices: number[];
+} | null {
   const sourceId = thoughtIdMap[link.source_id];
   const targetId = thoughtIdMap[link.target_id];
   if (sourceId === undefined || targetId === undefined) return null;
@@ -449,6 +713,7 @@ function createOneLink(
     actorUserId,
   );
 
+  let commentFailed = false;
   if (link.permanent_comment !== undefined && link.permanent_comment !== null) {
     try {
       createComment(
@@ -464,12 +729,15 @@ function createOneLink(
       );
     } catch (err) {
       if (!(err instanceof EtnError)) throw err;
+      commentFailed = true;
     }
   }
+  const failedAttachmentIndices: number[] = [];
   if (link.attachments !== undefined && link.attachments.length > 0) {
-    for (const a of link.attachments) {
+    for (let attachmentIndex = 0; attachmentIndex < link.attachments.length; attachmentIndex += 1) {
+      const a = link.attachments[attachmentIndex]!;
       try {
-        const att = createAttachment(
+        const att = createAttachmentResult(
           ndb,
           'link',
           created.id,
@@ -484,13 +752,15 @@ function createOneLink(
           },
           actorUserId,
         );
-        createdAttachments.push(att);
+        createdAttachments.push(att.attachment);
+        if (!att.reused) createdAttachmentIds.push(att.attachment.id);
       } catch (err) {
         if (!(err instanceof EtnError)) throw err;
+        failedAttachmentIndices.push(attachmentIndex);
       }
     }
   }
-  return created;
+  return { link: created, commentFailed, failedAttachmentIndices };
 }
 
 /**

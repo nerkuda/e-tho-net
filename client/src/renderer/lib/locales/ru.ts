@@ -1446,6 +1446,43 @@ export const ru = {
   'errors.code.UPDATE_INSTALLER_FAILED.installer-launch': 'установщик обновления не запустился',
   'errors.unknownCode': 'не удалось выполнить действие',
 
+  // -- Отказы main и подписи его системных диалогов (ошибка e0c0ef0c) ------
+  /** Безопасное хранилище ОС недоступно (main: details.kind=safe-storage-unavailable). */
+  'errors.safeStorageUnavailable': 'безопасное хранилище недоступно',
+  /** Клиентский журнал не инициализирован (main: details.kind=client-log-unavailable). */
+  'errors.clientLogUnavailable': 'клиентский журнал недоступен',
+  /** Отказ валидации адреса сервера при добавлении подключения. */
+  'errors.serverAddressInvalid': 'адрес сервера должен начинаться с http:// или https://',
+  /** Отказ валидации пустого API-key при добавлении подключения. */
+  'errors.apiKeyEmpty': 'API-key не может быть пустым',
+  /** Отказ действия main: пустой путь к файлу. */
+  'mainFailure.emptyPath': 'пустой путь к файлу',
+  'mainFailure.emptyTarget': 'пустой адрес',
+  'mainFailure.invalidTarget': 'некорректный адрес',
+  'mainFailure.invalidFileUrl': 'некорректный адрес file://',
+  'mainFailure.invalidUrl': 'некорректный адрес ссылки',
+  /** Подстановка — схема протокола без двоеточия. */
+  'mainFailure.protocolUnsupported': 'протокол «%1:» не поддерживается',
+  'mainFailure.protocolUnsupportedNoScheme': 'протокол не поддерживается',
+  'mainFailure.openFailed': 'система не смогла открыть объект',
+  'mainFailure.writeFailed': 'ошибка записи файла',
+  'mainFailure.printFailed': 'ошибка подготовки PDF',
+  'mainFailure.serverLogMissing': 'Файлы журнала сервера не найдены.',
+  'mainFailure.attachmentNotFound': 'файл не найден на этом компьютере, а сервер не подключён',
+  /** Подстановка — предельный размер файла в байтах. */
+  'mainFailure.archiveTooLarge': 'файл больше %1 байт',
+  'mainFailure.archiveUnreadable': 'не удалось прочитать файл архива',
+  // Подписи системных диалогов ОС (DialogLabels: заголовок и подпись фильтра).
+  'dialog.savePdf.title': 'Сохранить PDF',
+  'dialog.savePdf.filter': 'Файлы PDF',
+  'dialog.saveServerLog.title': 'Сохранить журнал сервера',
+  'dialog.saveExport.title': 'Сохранить экспорт',
+  'dialog.pickArchive.title': 'Выбрать .etnx архив',
+  'dialog.pickArchive.filter': 'Экспорт ETN (.etnx, .zip)',
+  'dialog.imagePicker.title': 'Выбрать изображение',
+  'dialog.imagePicker.filter': 'Изображения',
+  'dialog.pickFile.title': 'Выбрать файл',
+
   // -- Подключение к серверу (ошибка 390e9746) -----------------------------
   /** Отказ подключения к сохранённому серверу: «метка» + адрес + причина. */
   'connect.failed.withLabel': 'Не удалось подключиться к серверу «%1» (%2): %3',
@@ -1735,6 +1772,19 @@ export const ru = {
   'settings.uiMode': 'Режим',
   'settings.uiMode.dark': 'Тёмный',
   'settings.uiMode.light': 'Светлый',
+  /** Фон карты мыслей — вариант оформления (задача ad682693, 0.17.3). */
+  'settings.canvasBackground': 'Фон карты мыслей',
+  'settings.canvasBackground.none': 'Без фона',
+  'settings.canvasBackground.image': 'Фоновая картинка',
+  'settings.canvasBackground.color': 'Фоновый цвет',
+  'settings.canvasBackground.top': 'Верхний сектор',
+  'settings.canvasBackground.middle': 'Средний сектор',
+  'settings.canvasBackground.bottom': 'Нижний сектор',
+  'settings.canvasBackground.angle': 'Угол наклона секторов',
+  /** Кнопка сброса угла наклона секторов (задача 683e2468, 0.17.3). */
+  'settings.canvasBackground.angleReset': 'Сбросить',
+  'settings.canvasBackground.angleResetTitle': 'Сбросить угол наклона секторов',
+  'settings.canvasBackground.previewAlt': 'Предпросмотр фона карты',
   'settings.wallpaper': 'Фоновая картинка карты',
   'settings.wallpaperUpload': 'Загрузить…',
   'settings.wallpaperRemove': 'Убрать картинку',
@@ -2507,6 +2557,8 @@ export const ru = {
   'stats.row.links': 'Связи',
   /** Строка «Публикации». */
   'stats.row.publications': 'Публикации',
+  /** Строка «Дневниковые записи» (0.17.3, задача ab38af1f). */
+  'stats.row.diaryEntries': 'Дневниковые записи',
   /** Строка «Задачи» (0.16.1). */
   'stats.row.tasks': 'Задачи',
   /** Строка «Напоминания» (0.16.1). */
@@ -3261,6 +3313,11 @@ export const ru = {
   'clipboard.from': ' из «%1»',
   'clipboard.buferObmenaPust': 'Буфер обмена пуст.',
   'clipboard.vstavleno': 'Вставлено: %1 %2',
+  'clipboard.propertiesNotCopied': 'Не удалось перенести свойства: %1',
+  'clipboard.partsNotCopied': 'Не удалось перенести: %1',
+  'clipboard.notCopiedComment': 'постоянный комментарий',
+  'clipboard.notCopiedAttachment': 'вложение',
+  'clipboard.notCopiedLink': 'связь',
   'clipboard.paste': 'Вставить',
   'clipboard.notSucceededPaste': 'Не удалось вставить «%1»: %2',
   'clipboard.vstavleno2': 'Вставлено: %1 %2, %3 %4.',
@@ -3276,8 +3333,6 @@ export const ru = {
   'contextMenu.exportSaved': 'Экспорт сохранён: %1',
   'contextMenu.exportNotSucceeded': 'Экспорт не удался: %1',
   'contextMenu.importNotSucceeded': 'Импорт не удался: %1',
-  'contextMenu.importCreatedObnovlenoNovyhLinksAttachments':
-    'Импорт %1: создано %2, обновлено %3, новых связей %4, вложений %5.',
   'contextMenu.editProperties': 'Изменить свойства',
   'contextMenu.editActive': 'Изменить актуальность',
   'contextMenu.invert': 'Инвертировать',
@@ -3711,20 +3766,70 @@ export const ru = {
     'Импортировать хронологические комментарии',
   'importExport.label.fileArchive': 'Файл архива',
   'importExport.chtoImportirovat': 'Что импортировать',
-  'importExport.thoughtSovpadayuschimIdWillObnovlenySovpadeniyu':
-    'Мысли с совпадающим id будут обновлены; по совпадению названия — переиспользованы (синонимы объединятся). Остальное создастся заново.',
+  'importExport.hintMergePolicy':
+    'Импорт сольёт данные с уже существующими мыслями: по id, затем по названию, синонимам и структурным родителям; если совпадений несколько, создаётся новая мысль. Расхождения и пропуски попадут в предупреждения. После запуска импорт не отменяется; при ошибке изменения откатываются.',
   'importExport.title.importEtnx': 'Импорт из .etnx',
   'importExport.label.importirovat': 'Импортировать',
 
   /**
-   * Импорт `.etnx` в сессии небазового слоя отклоняется сервером до записи
-   * (`details.code = 'import_layer_unsupported'`, задача 4d728d8e). Общий
-   * текст «проверьте введённые данные» не называет слой и не подсказывает
-   * переключиться на основу. `%1` — имя текущего слоя. Текст — в терминах GUI:
-   * без кода, путей проекта и переменных окружения.
+   * Прогресс и результат импорта `.etnx` (задача 423a4288, Q17/Q11 техпроекта
+   * 6d4161de-1751-4a9a-992d-4042c55c07e1). Тексты предупреждений собираются
+   * по машинному `code` и `details` из `ImportSummary.warnings`; код
+   * пользователю не показывается.
    */
-  'import.layerUnsupported':
-    'Импорт недоступен в слое «%1». Переключитесь на основу и повторите.',
+  'import.targetLayer': 'Целевой слой: %1.',
+  'import.progress.title': 'Импорт .etnx',
+  'import.progress.file': 'Файл: %1',
+  'import.progress.running': 'Импорт выполняется…',
+  'import.progress.done': 'Импорт завершён.',
+  'import.progress.failed': 'Импорт не удался.',
+  'import.progress.warningsTitle': 'Предупреждения: %1',
+  'import.progress.noWarnings': 'Предупреждений нет.',
+  'import.progress.barLabel': 'Ход импорта',
+  'import.result.head': 'Импорт %1 завершён; целевой слой — «%2».',
+  'import.result.counters':
+    'Создано мыслей: %1, обновлено: %2, переиспользовано: %3; создано связей: %4; вложений импортировано: %5; записей хронологии добавлено: %6; комментариев обновлено: %7; значений свойств задано: %8.',
+  'import.result.extra':
+    'Типов мыслей создано: %1, переиспользовано: %2; типов связей создано: %3, переиспользовано: %4; свойств создано: %5, привязок: %6; публикаций создано: %7, обновлено: %8; полок создано: %9, обновлено: %10.',
+  'import.result.skipped':
+    'Пропущено: мыслей %1, связей-дублей %2, записей хронологии %3, целей-связей хронологии %4, вложений %5, элементов порядка публикаций %6. Детали — в текстах заметок и предупреждениях.',
+  'import.result.warnings': 'Предупреждения: %1',
+  'import.result.moreWarnings': '… и ещё %1.',
+  'import.warning.propertyValueConflict':
+    'Значение свойства не перезаписано: в сети «%1», в архиве «%2».',
+  'import.warning.activeConflict': 'Актуальность не изменена: в сети «%1», в архиве «%2».',
+  'import.warning.markedConflict':
+    'Пометка корзины не изменена: в сети «%1», в архиве «%2».',
+  'import.warning.typeNameMismatch':
+    'Тип сопоставлен по имени: его локальные атрибуты не перезаписаны и расходятся с архивом (в сети «%1», в архиве «%2»).',
+  'import.warning.propertyNameMismatch':
+    'Свойство сопоставлено по имени: его локальные атрибуты не перезаписаны и расходятся с архивом (в сети «%1», в архиве «%2»).',
+  'import.warning.bindingNameMismatch':
+    'Привязка свойства к типу сопоставлена по имени: её локальные атрибуты не перезаписаны и расходятся с архивом (в сети «%1», в архиве «%2»).',
+  'import.warning.chronologyLinkTargetSkipped':
+    'Запись хронологии пропущена: её владелец — связь %1.',
+  'import.warning.chronologyNoThoughtTarget':
+    'Запись хронологии пропущена: у неё нет цели-мысли.',
+  'import.warning.linkIdCollision':
+    'Связь из архива (%1) создана с новым ID: её ID уже занят другой связью.',
+  'import.warning.titleMatchAmbiguous':
+    'По названию нашлось несколько мыслей — создана новая мысль.',
+  'import.warning.duplicateTitleInArchive':
+    'В архиве несколько мыслей с одинаковым названием — вторая создана как новая мысль.',
+  'import.warning.typePropertyOverridesSkipped':
+    'Переопределения свойств типов из архива не перенесены.',
+  'import.warning.attachmentWithoutBinarySkipped':
+    'Вложение пропущено: в архиве нет его файла.',
+  'import.warning.linkAttachmentSkipped':
+    'Вложение при связи %1 пропущено: вложения у связей не переносятся.',
+  'import.warning.attachmentOwnerUnresolvedSkipped':
+    'Вложение пропущено: владелец не найден (тип %1, id %2).',
+  'import.warning.homeThoughtSkipped':
+    'Домашняя мысль архива не применена: HOME сети не меняется.',
+  'import.warning.commentTargetsLimitExceeded':
+    'Запись хронологии импортирована целиком, хотя целей-мыслей %1 (лимит %2).',
+  'import.warning.idTombstoneRestored': 'Сущность восстановлена из корзины слоя.',
+  'import.warning.unknown': 'Предупреждение импорта: %1.',
 
   // -- cloud -------------------------------------------------------------
   'cloud.hasPostoyannyyKommentariy': 'Есть постоянный комментарий',
@@ -4140,6 +4245,8 @@ export const ru = {
   'lockGuard.etotTypeThought': 'Этот тип мысли',
   'lockGuard.etotTypeLink': 'Этот тип связи',
   'lockGuard.thisProperty': 'Это свойство',
+  'lockGuard.etoVlozhenie': 'Это вложение',
+  'lockGuard.etotKommentariy': 'Этот комментарий',
   'lockGuard.obekt': 'Объект',
 
   // -- metadata ----------------------------------------------------------
@@ -4815,6 +4922,7 @@ export const ru = {
   'structures.nichegoNotFoundIzmeniteKriteriiView': 'Ничего не найдено — измените критерии отбора',
   'structures.showMore': 'Показать ещё',
   'structures.pokazano': 'Показано %1 из %2',
+  'structures.toBottom': 'Вниз',
   'structures.link': 'Связь: %1',
 
   // -- tabs --------------------------------------------------------------

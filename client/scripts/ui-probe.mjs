@@ -30,9 +30,13 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   ScenarioError,
+  fileLogViolations,
+  formatFileLogViolations,
+  parseLogLines,
   parseScenario,
   resolveStepTexts,
   stepHasTexts,
+  substituteVarsInString,
 } from './ui-probe-scenario.mjs';
 import { decodePng, runRegionChecks } from './ui-probe-image.mjs';
 import {
@@ -103,6 +107,11 @@ Page.setWebLifecycleState('active')) — иначе rAF/layout замороже�
 промах валит шаг, и событие НЕ отправляется — ни mouseMoved, ни mousePressed.
 Флага allowMismatch у них нет: наведение и захват обязаны попадать в свой
 элемент (холст наводится на сам элемент холста, поэтому исключения не нужны).
+
+Шаг «fileLog» читает JSON-lines журнал стенда (например, {{dialogLog}} стаба
+main) и сверяет записи ПО ПОРЯДКУ: число записей равно длине expect, у каждой
+проверяются указанные поля (filterNames — имена фильтров диалога, остальные —
+глубоким равенством).
 
 Код возврата: 0 — все шаги прошли; 1 — провал/таймаут шага или несошедшееся
 ожидание; 2 — ошибка вызова, сценария или подключения к CDP.
@@ -212,15 +221,13 @@ function parseArgs(argv) {
 
 /**
  * Подставить значения `--var` в строки сценария (`{{имя}}`). Рекурсивно по
- * объектам/массивам; неизвестная переменная — ошибка вызова (код 2).
+ * объектам/массивам; неизвестная переменная — ошибка вызова (код 2). Разбор
+ * `{{…}}` общий со стендом — `substituteVarsInString` (`ui-probe-scenario.mjs`):
+ * `{{text:<ключ>}}` (словарь ожиданий) она пропускает.
  */
 function substituteVars(value, vars) {
   if (typeof value === 'string') {
-    return value.replace(/\{\{([^{}]+)\}\}/g, (match, raw) => {
-      const key = raw.trim();
-      // `{{text:<ключ>}}` — подстановка словаря ожиданий сценария, а не --var:
-      // её разрешает раннер по фактическому языку интерфейса перед шагом.
-      if (key.startsWith('text:')) return match;
+    return substituteVarsInString(value, (key) => {
       if (!Object.prototype.hasOwnProperty.call(vars, key)) {
         throw new UsageError(`в сценарии нет значения переменной {{${key}}} (задайте --var ${key}=…)`);
       }
@@ -972,6 +979,34 @@ async function runStep(cdp, step, outDir, entry, report, context) {
     case 'eval':
       entry.eval = { name: step.eval.name, value: await evaluate(cdp, step.eval.expression) };
       break;
+    case 'fileLog': {
+      const file = step.fileLog.file;
+      let text;
+      try {
+        text = readFileSync(file, 'utf8');
+      } catch (err) {
+        throw new Error(
+          `fileLog: не удалось прочитать журнал «${file}»: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      let violations;
+      try {
+        violations = fileLogViolations(text, step.fileLog.expect);
+      } catch (err) {
+        throw new Error(
+          `fileLog «${file}»: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      entry.fileLog = {
+        file,
+        expect: step.fileLog.expect.length,
+        records: parseLogLines(text, file).length,
+      };
+      if (violations.length > 0) {
+        throw new Error(`fileLog «${file}»: ${formatFileLogViolations(violations)}`);
+      }
+      break;
+    }
     case 'shot': {
       const file = await doShot(cdp, step.shot, outDir);
       entry.shot = file;
@@ -1024,6 +1059,10 @@ function formatStep(entry) {
     detail = ` → ${entry.shot}`;
   } else if (entry.eval !== undefined) {
     detail = ` ${entry.eval.name}`;
+  } else if (entry.fileLog !== undefined) {
+    detail =
+      ` ${path.basename(entry.fileLog.file)}: записей ${entry.fileLog.records ?? '?'}` +
+      `, ожидалось ${entry.fileLog.expect}`;
   }
   if (entry.click !== undefined) {
     detail += pointCheckText(entry.click, entry.click.allowed === true);
@@ -1080,7 +1119,17 @@ async function runScenario(cdp, scenario, outDir, base, context) {
   const startedAt = Date.now();
   for (const rawStep of scenario.steps) {
     const started = Date.now();
-    const entry = { index: rawStep.index, kind: rawStep.kind, name: rawStep.name, status: 'ok', ms: 0 };
+    // Метки времени шага (epoch ms) — окно времени для правил serverLog.atOnly
+    // стенда: совпадения серверного лога считаются только между ними.
+    const entry = {
+      index: rawStep.index,
+      kind: rawStep.kind,
+      name: rawStep.name,
+      status: 'ok',
+      ms: 0,
+      startedAtMs: started,
+      endedAtMs: 0,
+    };
     try {
       let step = rawStep;
       // Тексты ожиданий выбираются по фактическому языку интерфейса (стенд
@@ -1105,7 +1154,8 @@ async function runScenario(cdp, scenario, outDir, base, context) {
       entry.status = 'failed';
       entry.error = err instanceof Error ? err.message : String(err);
     }
-    entry.ms = Date.now() - started;
+    entry.endedAtMs = Date.now();
+    entry.ms = entry.endedAtMs - started;
     report.steps.push(entry);
     process.stdout.write(`${formatStep(entry)}\n`);
     if (entry.status === 'failed') break;
