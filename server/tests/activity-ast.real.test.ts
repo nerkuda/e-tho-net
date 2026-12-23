@@ -52,7 +52,14 @@ function openCopy(id: string): NetworkDb {
   fs.mkdirSync(path.join(dstDir, 'snapshots'), { recursive: true });
   const srcDir = path.join(DATA_DIR, 'networks', id);
   for (const f of ['data.db', 'data.db-wal', 'data.db-shm']) {
-    if (fs.existsSync(path.join(srcDir, f))) fs.copyFileSync(path.join(srcDir, f), path.join(dstDir, f));
+    const src = path.join(srcDir, f);
+    if (!fs.existsSync(src)) continue;
+    const dst = path.join(dstDir, f);
+    fs.copyFileSync(src, dst);
+    // copyFileSync переносит режим источника — readonly-копия полигона (444,
+    // update-kb-copy.sh) дала бы «attempt to write a readonly database»
+    // (ошибка ffcbe5e0): копия обязана быть записываемой.
+    fs.chmodSync(dst, 0o644);
   }
   const ndb = openNetworkDb(tmpRoot, id);
   opened.push({ dataDir: tmpRoot, id });
