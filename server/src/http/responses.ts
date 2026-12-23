@@ -54,3 +54,26 @@ export function sendList<T>(
 export function sendCreated<T>(reply: FastifyReply, data: T, meta?: SuccessMeta): void {
   sendSuccess(reply, data, meta, 201);
 }
+
+/**
+ * Send a single-item success response whose `data` is ALREADY a JSON string —
+ * the same `{ data, meta }` envelope, without re-serialising the payload.
+ *
+ * Нужен для крупных снимков (таймлапс-история, операция 31f2bcdc): снимок
+ * сериализуется один раз (в reader-воркере или в синхронном фолбэке) и
+ * кладётся в кэш готовой строкой; здесь строка вставляется в конверт как есть.
+ * `dataJson` обязан быть валидным JSON-значением (это гарантирует вызывающий
+ * домен); конверт побайтово совпадает с тем, что отдал бы `sendSuccess`.
+ */
+export function sendSuccessJson(
+  reply: FastifyReply,
+  dataJson: string,
+  meta?: SuccessMeta,
+  status: number = 200,
+): void {
+  const body =
+    meta === undefined
+      ? `{"data":${dataJson}}`
+      : `{"data":${dataJson},"meta":${JSON.stringify(meta)}}`;
+  reply.code(status).header('content-type', 'application/json; charset=utf-8').send(body);
+}

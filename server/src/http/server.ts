@@ -59,6 +59,7 @@ import { createChronicleRoutes } from '../routes/chronicle.js';
 import { createPinsRoutes } from '../routes/pins.js';
 import { createRemindersRoutes } from '../routes/reminders.js';
 import { createTasksRoutes } from '../routes/tasks.js';
+import { createTimelapseHistoryRoutes } from '../routes/timelapse-history.js';
 import { createTypesRoutes } from '../routes/types.js';
 import { createThoughtTypeViewsRoutes } from '../routes/thought-type-views.js';
 import { createThoughtCustomViewsRoutes } from '../routes/thought-custom-views.js';
@@ -526,6 +527,11 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
   // Задачи (0.16.1, задача 632eca85; операции e6d65f51/de4cee18): выборка из
   // материализованной проекции и правка строк источников.
   await app.register(createTasksRoutes(routeDeps), { prefix: '/api/v1' });
+
+  // Метаданные истории таймлапса (0.18.1, задача 3ebe4827; операция 31f2bcdc):
+  // снимок всей истории сети в слое сессии, кэш view-result-cache + ETag/304,
+  // тяжёлое чтение через reader-пул, сжатие — глобальное.
+  await app.register(createTimelapseHistoryRoutes(routeDeps), { prefix: '/api/v1' });
 
   // Type routes (task D3): thought/link types + type_properties (03-server-api.md §8).
   await app.register(createTypesRoutes(routeDeps), { prefix: '/api/v1' });

@@ -35,6 +35,7 @@ import type {
   ReaderTaskContext,
   ReaderThoughtsQueryResult,
   ReaderThoughtsQueryIdsResult,
+  ReaderTimelapseHistoryResult,
 } from '../contracts.js';
 import type { NetworkDb } from '../db/network-db.js';
 import { getReaderPool, type ReaderPool } from '../db/reader-pool.js';
@@ -70,6 +71,7 @@ import {
 } from './comment-service.js';
 import { createBodyExpander, createBodyPresenter } from './transclusion-service.js';
 import { listTasks, type TaskListOptions } from './task-service.js';
+import { buildTimelapseHistoryJson } from './timelapse-history-service.js';
 import type { TokenIssue } from './thought-type-view-tokens.js';
 import type {
   Comment,
@@ -445,4 +447,21 @@ export async function listTasksAsync(
   if (pool === null || context === null) return listTasks(ndb, options);
   const task: ReaderTask = { context, op: 'tasks.list', payload: { options } };
   return (await pool.run(task)) as TaskListPage;
+}
+
+/**
+ * Снимок метаданных истории таймлапса (GET /networks/:id/timelapse-history,
+ * операция 31f2bcdc, задача 3ebe4827) в виде готовой JSON-строки.
+ *
+ * Тяжёлое чтение: на профиле 30k/300k снимок — сотни тысяч строк и ~60 МБ
+ * JSON, поэтому SQL и сериализация уходят в reader-пул; в главном потоке —
+ * только синхронный фолбэк (`:memory:`/нет пула), возвращающий тот же JSON.
+ */
+export async function timelapseHistoryJsonAsync(ndb: NetworkDb): Promise<string> {
+  const pool = getReaderPool();
+  const context = contextFor(ndb, pool);
+  if (pool === null || context === null) return buildTimelapseHistoryJson(ndb);
+  const task: ReaderTask = { context, op: 'timelapse.history', payload: {} };
+  const result = (await pool.run(task)) as ReaderTimelapseHistoryResult;
+  return result.json;
 }

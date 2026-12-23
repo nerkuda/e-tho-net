@@ -5695,6 +5695,7 @@ export type ReaderOp =
   | 'comments.permanentPresented'
   | 'comments.previewBatch'
   | 'tasks.list'
+  | 'timelapse.history'
   | 'db.ping';
 
 /** Payload `thoughts.query` / `thoughts.queryIds`. */
@@ -5843,6 +5844,21 @@ export interface ReaderTasksListPayload {
   options: TaskListOptions;
 }
 
+/**
+ * Payload `timelapse.history` — пустой: снимок метаданных истории строится по
+ * всему соединению и контексту слоя задачи (операция 31f2bcdc, задача 3ebe4827).
+ */
+export type ReaderTimelapseHistoryPayload = Record<string, never>;
+
+/**
+ * Результат `timelapse.history` — готовая JSON-строка снимка (доменный
+ * `TimelapseHistory`). Сериализация идёт в рабочем потоке, чтобы не занимать
+ * главный event loop на десятках мегабайт снимка.
+ */
+export interface ReaderTimelapseHistoryResult {
+  json: string;
+}
+
 /** Одна задача reader-пула (op + payload, общий контекст). */
 export type ReaderTask =
   | ({ context: ReaderTaskContext } & (
@@ -5861,6 +5877,7 @@ export type ReaderTask =
       | { op: 'comments.permanentPresented'; payload: ReaderPermanentCommentPayload }
       | { op: 'comments.previewBatch'; payload: ReaderCommentsPreviewPayload }
       | { op: 'tasks.list'; payload: ReaderTasksListPayload }
+      | { op: 'timelapse.history'; payload: ReaderTimelapseHistoryPayload }
     ))
   | { context: ReaderDbPingContext; op: 'db.ping'; payload: ReaderDbPingPayload };
 
@@ -7227,6 +7244,19 @@ export const RestTaskPatch = defineContract(
     filter: { from: { kind: 'body' } },
     days: { from: { kind: 'body' } },
     months: { from: { kind: 'body' } },
+  },
+);
+
+/**
+ * GET /networks/:networkId/timelapse-history — снимок метаданных истории
+ * таймлапса (операция 31f2bcdc, задача 3ebe4827): параметров, кроме сети, нет;
+ * слой берётся из контекста сессии запроса.
+ */
+export const RestTimelapseHistory = defineContract(
+  'rest:timelapse-history.get',
+  z.object({ network_id: NetworkId }),
+  {
+    network_id: { from: { kind: 'param', name: 'networkId' } },
   },
 );
 

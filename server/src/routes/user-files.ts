@@ -32,6 +32,7 @@ import { EtnError, USER_FILE_KIND, USER_FILE_MAX_BYTES } from '@etn/shared';
 import { RestUserWallpaperQuery, RestUserWallpaperUpload, parseRest } from '../contracts.js';
 import { buildErrorBody, isPayloadTooLargeError, sendNormalisedError } from '../http/errors.js';
 import { buildContentDisposition } from '../http/content-disposition.js';
+import { matchesEtag } from '../http/etag.js';
 import { sendSuccess } from '../http/responses.js';
 import {
   deleteUserFile,
@@ -154,15 +155,6 @@ function buildJsonUpload(input: {
     buffer,
     meta: input.meta,
   };
-}
-
-/** `If-None-Match` совпал с ETag ресурса (в т. ч. `*`)? */
-function matchesEtag(ifNoneMatch: string | undefined, etag: string): boolean {
-  if (ifNoneMatch === undefined) return false;
-  return ifNoneMatch
-    .split(',')
-    .map((part) => part.trim())
-    .some((part) => part === '*' || part === etag || part === `W/${etag}`);
 }
 
 /**
