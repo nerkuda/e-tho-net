@@ -240,9 +240,13 @@ export function createUserFilesRoutes(deps: RouteDeps): FastifyPluginAsync {
       },
     );
 
+    // `compress: false` (ADR `3d8f580c`): байты картинки отдаются с сильным
+    // `ETag` по хешу содержимого — у сжатого представления были бы другие
+    // байты при том же `ETag`, что ломает валидатор; к тому же изображения
+    // обычно уже сжаты.
     app.get(
       '/users/me/wallpaper/raw',
-      { preHandler: [app.authPreHandler] },
+      { preHandler: [app.authPreHandler], compress: false },
       async (req: FastifyRequest, reply) => {
         const networkId = wallpaperNetworkId(app, req);
         const file = readUserFile(app.systemDb, req.auth!.user.id, networkId, kind);
