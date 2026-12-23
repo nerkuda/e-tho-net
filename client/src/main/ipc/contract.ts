@@ -532,8 +532,8 @@ export interface DeleteLogsResult {
   truncated: number;
 }
 
-/** Workspace view modes (08-ui-spec.md §15.1, задача f27809d0 «События»). */
-export type TabViewMode = 'map' | 'structures' | 'chronicle' | 'activity' | 'publications';
+/** Workspace view modes (08-ui-spec.md §15.1, задача f27809d0 «События»; задача f94af44b — «Таймлапс»). */
+export type TabViewMode = 'map' | 'structures' | 'chronicle' | 'timelapse' | 'publications' | 'activity';
 
 /**
  * Разобранная цель `etn://open`-deep-link (task R11; публикации — 0.11.1,

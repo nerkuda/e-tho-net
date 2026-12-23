@@ -60,6 +60,14 @@ const SCREEN_PANELS: readonly ScreenPanelExpectation[] = [
     root: 'feedWrap',
   },
   {
+    file: 'screens/timelapse/timelapse.ts',
+    id: 'screen.timelapse',
+    labelKey: 'panel.timelapse',
+    // Волна 1 (задача f94af44b): центральная область — заглушка холста;
+    // хост вида (`.canvas`) несёт фон карты, панель — сам холст.
+    root: 'canvasRoot',
+  },
+  {
     file: 'screens/publications/publications.ts',
     id: 'screen.publications',
     labelKey: 'panel.publications',
@@ -628,7 +636,7 @@ describe('guard-screen-panels: рукоятки прыжка в отборы (Ct
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '4c31a682f6c0879c';
+const SELF_SOURCE_SKELETON_HASH = 'eaf67e22d5d82b0e';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'каждый экран объявляет свою панель с подписью и снимает её в teardown', hash: '632a75b816c39ed8' },
   { name: 'подписи панелей есть во всех трёх словарях (ru/en/zh)', hash: '3d208a3c7466a277' },

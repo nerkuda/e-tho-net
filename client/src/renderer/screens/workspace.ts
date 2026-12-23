@@ -72,6 +72,7 @@ import { mountUsagePanel } from './usage-panel.js';
 import { mountStructures } from './structures/structures.js';
 import { mountChronicle, openChronicleDay } from './chronicle/chronicle.js';
 import { mountReminderTodayBadge } from './chronicle/reminder-badge.js';
+import { mountTimelapse } from './timelapse/timelapse.js';
 import { mountActivity } from './activity/activity.js';
 import { mountPublications } from './publications/publications.js';
 import { setActiveView } from './active-view.js';
@@ -96,11 +97,13 @@ export interface WorkspaceHandles {
   layerMenuLabel: HTMLSpanElement;
   userMenuButton: HTMLButtonElement;
   userMenuLabel: HTMLSpanElement;
-  /** View switcher segment (L15/L20, задача f27809d0): map / structures / chronicle / activity. */
+  /** View switcher segment (L15/L20, задача f27809d0): map / structures / chronicle / timelapse / publications / activity. */
   mapViewButton: HTMLButtonElement;
   structuresViewButton: HTMLButtonElement;
   chronicleViewButton: HTMLButtonElement;
   activityViewButton: HTMLButtonElement;
+  /** View switcher button of the «Таймлапс» view (задача f94af44b, требование 7c98ebca). */
+  timelapseViewButton: HTMLButtonElement;
   /** View switcher button of the «Публикации» view (0.11.1). */
   publicationsViewButton: HTMLButtonElement;
   /** Pinned-thoughts panel host in the toolbar (L18). */
@@ -119,6 +122,8 @@ export interface WorkspaceHandles {
   structuresHost: HTMLElement;
   /** Chronicle view host (L20, 08-ui-spec.md §17). */
   chronicleHost: HTMLElement;
+  /** Timelapse view host (задача f94af44b, волна 1 ТП aa432b2b). */
+  timelapseHost: HTMLElement;
   /** Activity-feed view host (задача f27809d0 «События», элемент UI 8cd9ad55). */
   activityHost: HTMLElement;
   /** Публикации view host (0.11.1, элемент интерфейса 1eecd988). */
@@ -350,6 +355,18 @@ export function buildWorkspace(): HTMLElement {
     }),
   );
 
+  // Таймлапс (задача f94af44b, требование 7c98ebca): отдельный вид между
+  // «Дневником» и «Публикациями». Иконка — `rotate-ccw` (стрелка назад по
+  // времени): иконка `history` из набора удалена (сторож закладок), `network`
+  // занята меню мыслесети; новых значков обвязки волна 1 не заводит.
+  const timelapseViewButton = iconButton({
+    icon: svgIcon('rotate-ccw'),
+    title: t('workspace.view.timelapse'),
+    role: 'ghost',
+    class: 'view-tab',
+    onClick: () => setActiveView('timelapse'),
+  });
+
   // Activity-feed view button (задача f27809d0 «События»): fourth view
   // showing the network's `activity_log` (lenta from `GET /activity`).
   const activityViewButton = iconButton({
@@ -371,13 +388,15 @@ export function buildWorkspace(): HTMLElement {
     onClick: () => setActiveView('publications'),
   });
 
-  // Порядок закладок экранов (ошибка af076f53): «Публикации» — между
-  // «Дневником» и «Действиями» (Событиями), а не последней.
+  // Порядок закладок экранов (требование 7c98ebca): «Карта мыслей»,
+  // «Структуры мыслей», «Дневник», «Таймлапс», «Публикации», «События»
+  // (ошибка af076f53 — «Публикации» между «Дневником» и «Событиями»).
   const viewSwitch = div('view-switch');
   viewSwitch.append(
     mapViewButton,
     structuresViewButton,
     chronicleViewButton,
+    timelapseViewButton,
     publicationsViewButton,
     activityViewButton,
   );
@@ -477,6 +496,12 @@ export function buildWorkspace(): HTMLElement {
   const canvasHost = div('canvas view-host');
   const structuresHost = div('structures hidden view-host');
   const chronicleHost = div('chronicle hidden view-host');
+  // Таймлапс (задача f94af44b, требование bd2c865a): хост несёт класс `canvas`
+  // — фон вида совпадает с фоном карты во всех трёх вариантах настройки
+  // `canvas_background` (общие модули `canvas-background.ts`/`wallpaper.ts`,
+  // правила `styles/canvas.css` привязаны к `.canvas`); своего CSS-класса под
+  // фон не заводится.
+  const timelapseHost = div('canvas timelapse-host hidden view-host');
   const activityHost = div('activity hidden view-host');
   const publicationsHost = div('publications-host hidden view-host');
   const editorHost = div('editor hidden');
@@ -499,6 +524,7 @@ export function buildWorkspace(): HTMLElement {
     canvasHost,
     structuresHost,
     chronicleHost,
+    timelapseHost,
     activityHost,
     publicationsHost,
     editorHost,
@@ -517,6 +543,7 @@ export function buildWorkspace(): HTMLElement {
     ['map', canvasHost],
     ['structures', structuresHost],
     ['chronicle', chronicleHost],
+    ['timelapse', timelapseHost],
     ['activity', activityHost],
     ['publications', publicationsHost],
     ['editor', editorHost],
@@ -611,6 +638,7 @@ export function buildWorkspace(): HTMLElement {
     mapViewButton,
     structuresViewButton,
     chronicleViewButton,
+    timelapseViewButton,
     activityViewButton,
     publicationsViewButton,
     pinnedHost,
@@ -621,6 +649,7 @@ export function buildWorkspace(): HTMLElement {
     canvasHost,
     structuresHost,
     chronicleHost,
+    timelapseHost,
     activityHost,
     publicationsHost,
     editorHost,
@@ -726,6 +755,7 @@ export function buildWorkspace(): HTMLElement {
   // центральная область экрана идёт после полос хрома и до редактора.
   onWorkspaceTeardown(mountStructures(structuresHost));
   onWorkspaceTeardown(mountChronicle(chronicleHost));
+  onWorkspaceTeardown(mountTimelapse(timelapseHost));
   onWorkspaceTeardown(mountActivity(activityHost));
   onWorkspaceTeardown(mountPublications(publicationsHost));
   declarePanel({
@@ -904,16 +934,19 @@ export function buildWorkspace(): HTMLElement {
     const mapActive = st.activeView === 'map';
     const structuresActive = st.activeView === 'structures';
     const chronicleActive = st.activeView === 'chronicle';
+    const timelapseActive = st.activeView === 'timelapse';
     const activityActive = st.activeView === 'activity';
     const publicationsActive = st.activeView === 'publications';
     setButtonActive(mapViewButton, mapActive);
     setButtonActive(structuresViewButton, structuresActive);
     setButtonActive(chronicleViewButton, chronicleActive);
+    setButtonActive(timelapseViewButton, timelapseActive);
     setButtonActive(activityViewButton, activityActive);
     setButtonActive(publicationsViewButton, publicationsActive);
     canvasHost.classList.toggle('hidden', !mapActive);
     structuresHost.classList.toggle('hidden', !structuresActive);
     chronicleHost.classList.toggle('hidden', !chronicleActive);
+    timelapseHost.classList.toggle('hidden', !timelapseActive);
     activityHost.classList.toggle('hidden', !activityActive);
     publicationsHost.classList.toggle('hidden', !publicationsActive);
     searchRow.classList.toggle('hidden', !mapActive);

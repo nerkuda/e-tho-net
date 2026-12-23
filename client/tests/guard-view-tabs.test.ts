@@ -123,7 +123,7 @@ describe('guard: закладки-переключатели экранов (3e5
     );
   });
 
-  it('закладка «Публикации»: иконка-книга (не дубликат слоёв), между «Дневником» и «Событиями» (af076f53)', () => {
+  it('закладка «Публикации»: иконка-книга (не дубликат слоёв), порядок закладок с «Таймлапсом» (af076f53, f94af44b)', () => {
     const workspace = source('screens/workspace.ts');
     const start = workspace.indexOf('const publicationsViewButton = iconButton({');
     assert.ok(start >= 0, 'не найдена кнопка экрана «Публикации»');
@@ -136,6 +136,16 @@ describe('guard: закладки-переключатели экранов (3e5
       !block.includes("svgIcon('layers')"),
       'иконка «Публикации» не должна дублировать иконку меню слоёв (`layers`)',
     );
+    const timelapseStart = workspace.indexOf('const timelapseViewButton = iconButton({');
+    assert.ok(timelapseStart >= 0, 'не найдена кнопка экрана «Таймлапс»');
+    const timelapseBlock = workspace.slice(
+      timelapseStart,
+      workspace.indexOf('});', timelapseStart),
+    );
+    assert.ok(
+      timelapseBlock.includes("svgIcon('rotate-ccw')"),
+      'иконка «Таймлапс» — стрелка назад по времени (`rotate-ccw`)',
+    );
     const appendAt = workspace.indexOf('viewSwitch.append(');
     assert.ok(appendAt >= 0, 'не найден порядок закладок экранов');
     const orderLine = workspace.slice(appendAt, workspace.indexOf(');', appendAt));
@@ -146,10 +156,11 @@ describe('guard: закладки-переключатели экранов (3e5
         'mapViewButton',
         'structuresViewButton',
         'chronicleViewButton',
+        'timelapseViewButton',
         'publicationsViewButton',
         'activityViewButton',
       ],
-      '«Публикации» обязаны стоять между «Дневником» и «Событиями»',
+      '«Таймлапс» обязан стоять между «Дневником» и «Публикациями» (7c98ebca)',
     );
   });
 });
@@ -169,7 +180,7 @@ const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'активная закладка: рамка акцентом, без нижней границы и без фона', hash: '54f4b5203e257116' },
   { name: 'закладки делят одну вертикальную границу, а не удваивают её', hash: '699dab5a64c71d69' },
   { name: 'иконка «Хроника» — календарик месяца, а не часы', hash: '8333eacd02e3ccb7' },
-  { name: 'закладка «Публикации»: иконка-книга (не дубликат слоёв), между «Дневником» и «Событиями» (af076f53)', hash: '7c9fbe9109757122' },
+  { name: 'закладка «Публикации»: иконка-книга (не дубликат слоёв), порядок закладок с «Таймлапсом» (af076f53, f94af44b)', hash: '452109b0f5a26577' },
 ];
 /* self-source-anchors:end */
 selfSourceAnchorSuite(import.meta.url, 'guard-view-tabs.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

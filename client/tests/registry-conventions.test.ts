@@ -90,6 +90,9 @@ const CONVENTIONS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['screen.map', ['Alt+Shift+1']],
   ['screen.structures', ['Alt+Shift+2']],
   ['screen.chronicle', ['Alt+Shift+3']],
+  // «Таймлапс» (задача f94af44b): новый вид продолжает ряд — Alt+Shift+6;
+  // умолчания видов 1..5 пакета ad2229fd не переименовываются.
+  ['screen.timelapse', ['Alt+Shift+6']],
   ['screen.publications', ['Alt+Shift+4']],
   ['screen.activity', ['Alt+Shift+5']],
   ['app.settings', ['Ctrl+,', 'Meta+,']],

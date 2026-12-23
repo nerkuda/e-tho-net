@@ -104,6 +104,8 @@ export const en = {
   'action.scope.panelStructures': 'Structures',
   /** "Diary" panel. */
   'action.scope.panelChronicle': 'Diary',
+  /** "Timelapse" panel (task f94af44b). */
+  'action.scope.panelTimelapse': 'Timelapse',
   /** "Publications" panel. */
   'action.scope.panelPublications': 'Publications',
   /** "Events" panel. */
@@ -159,6 +161,8 @@ export const en = {
   'action.screen.structures': 'Open thought structures',
   /** Action name "open the diary" (Alt+Shift+3, task ff5ce798). */
   'action.screen.chronicle': 'Open diary',
+  /** Action name "open the timelapse" (Alt+Shift+6, task f94af44b). */
+  'action.screen.timelapse': 'Open timelapse',
   /** Action name "open the publications" (Alt+Shift+4, task ff5ce798). */
   'action.screen.publications': 'Open publications',
   /** Action name "open the events" (Alt+Shift+5, task ff5ce798). */
@@ -3102,6 +3106,7 @@ export const en = {
   'workspace.view.map': 'Thought map',
   'workspace.view.structures': 'Thought structures',
   'workspace.view.chronicle': 'Diary',
+  'workspace.view.timelapse': 'Timelapse',
   'workspace.view.activity': 'Events',
   'workspace.view.publications': 'Publications',
   'workspace.searchPlaceholder': 'Search the network',
@@ -3125,10 +3130,17 @@ export const en = {
   // Центральные области экранов (af1b8485 п. 8, задача d0b7f292).
   'panel.structures': 'Structures',
   'panel.chronicle': 'Diary',
+  'panel.timelapse': 'Timelapse',
   'panel.publications': 'Publications',
   'panel.publicationsReader': 'Publication reading',
   'panel.activity': 'Activity',
   'panel.filters': 'Filters',
+  // «Timelapse» view (task f94af44b, wave 1 of techn. project aa432b2b): canvas
+  // stub under the engine and the Start/Stop command (requirement 44ab45ce).
+  'timelapse.stub.title': 'Network timelapse',
+  'timelapse.stub.hint':
+    'The force graph of the network history will appear here once the playback engine is connected.',
+  'action.timelapse.play': 'Timelapse start/stop',
 
   // ------------------------------------------------------------------------
   // Литералы экранов, панелей и меню (задача 3c9f23dc)

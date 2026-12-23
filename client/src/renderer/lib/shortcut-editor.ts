@@ -394,6 +394,7 @@ export const EDITOR_GROUP_DEFS: readonly EditorGroupDef[] = Object.freeze([
       'screen.map',
       'screen.structures',
       'screen.chronicle',
+      'screen.timelapse',
       'screen.publications',
       'screen.activity',
       'app.settings',

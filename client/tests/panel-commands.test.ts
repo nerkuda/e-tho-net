@@ -115,6 +115,7 @@ const DELEGATES: Readonly<Record<string, string>> = {
   'chronicle.addRecord': 'createChronicleRecord',
   'activity.rollup': 'rollupActivityJournal',
   'activity.truncate': 'truncateActivityJournal',
+  'timelapse.play': 'toggleTimelapsePlayback',
   'filter.apply': 'runFilterPanelAction',
   'filter.clear': 'runFilterPanelAction',
   'filter.save': 'runFilterPanelAction',
@@ -300,6 +301,7 @@ describe('panel-commands: доступность по состоянию', () =>
     assert.equal(enabledOf('publication.create'), false, 'нет сети');
     assert.equal(enabledOf('publication.createShelf'), false, 'нет сети');
     assert.equal(enabledOf('chronicle.addRecord'), false, 'нет сети');
+    assert.equal(enabledOf('timelapse.play'), false, 'нет сети');
   });
 
   it('мысль в фокусе открывает команды мысли; типовой отбор — только с типом', () => {

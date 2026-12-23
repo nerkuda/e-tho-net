@@ -1527,7 +1527,9 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     defaultChords: ['Ctrl+F2'],
   },
   // Переходы по экранам рабочего стола и настройки (задача 70d8105d): умолчания
-  // пакета конвенций `ad2229fd` — виды workspace `Alt+Shift+1..5`, настройки
+  // пакета конвенций `ad2229fd` — виды workspace `Alt+Shift+1..5` (как в пакете),
+  // «Таймлапс» — `Alt+Shift+6` (задача f94af44b: новые виды продолжают ряд,
+  // умолчания видов 1..5 не переименовываются), настройки
   // `Ctrl+,`. Класс `navigation` — работают и при фокусе в поле ввода. Названия —
   // собственные ключи `action.screen.*` («Открыть …», задача ff5ce798): голое имя
   // экрана в палитре не говорит, что команда его открывает; подписи закладок
@@ -1575,6 +1577,18 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     scope: GLOBAL_ACTION_SCOPE,
     class: 'navigation',
     defaultChords: ['Alt+Shift+5'],
+    enabled: () => store.state.screen === 'workspace',
+  },
+  // «Таймлапс» (задача f94af44b, требование 7c98ebca): новый вид рабочего стола,
+  // умолчание — продолжение ряда `Alt+Shift+6` (пакет конвенций `ad2229fd` не
+  // меняет умолчания видов 1..5 — они уже розданы пользователям).
+  {
+    id: 'screen.timelapse',
+    titleKey: 'action.screen.timelapse',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Alt+Shift+6'],
     enabled: () => store.state.screen === 'workspace',
   },
   {
@@ -1762,6 +1776,7 @@ function globalKeyBindings(): KeyBindingDef[] {
     binding('screen.map', () => switchWorkspaceView('map')),
     binding('screen.structures', () => switchWorkspaceView('structures')),
     binding('screen.chronicle', () => switchWorkspaceView('chronicle')),
+    binding('screen.timelapse', () => switchWorkspaceView('timelapse')),
     binding('screen.publications', () => switchWorkspaceView('publications')),
     binding('screen.activity', () => switchWorkspaceView('activity')),
     // Ctrl+, — «Все настройки» (раздел «Пользователь»), тот же вход, что у меню
@@ -1864,6 +1879,8 @@ function plexPanelCandidates(): readonly PanelId[] {
       return ['screen.structures'];
     case 'chronicle':
       return ['screen.chronicle'];
+    case 'timelapse':
+      return ['screen.timelapse'];
     case 'activity':
       return ['screen.activity'];
     case 'publications':

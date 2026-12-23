@@ -83,6 +83,7 @@ export const zh = {
   'action.scope.panelMap': '思维地图',
   'action.scope.panelStructures': '结构',
   'action.scope.panelChronicle': '日记',
+  'action.scope.panelTimelapse': '时间轴',
   'action.scope.panelPublications': '出版物',
   'action.scope.panelActivity': '事件',
   'action.filter.apply': '应用筛选',
@@ -117,6 +118,8 @@ export const zh = {
   'action.screen.structures': '打开想法结构',
   /** 动作名称「打开日记」（Alt+Shift+3，任务 ff5ce798）。 */
   'action.screen.chronicle': '打开日记',
+  /** 动作名称「打开时间轴」（Alt+Shift+6，任务 f94af44b）。 */
+  'action.screen.timelapse': '打开时间轴',
   /** 动作名称「打开出版物」（Alt+Shift+4，任务 ff5ce798）。 */
   'action.screen.publications': '打开出版物',
   /** 动作名称「打开事件」（Alt+Shift+5，任务 ff5ce798）。 */
@@ -1810,6 +1813,7 @@ export const zh = {
   'workspace.view.map': '想法地图',
   'workspace.view.structures': '想法结构',
   'workspace.view.chronicle': '日记',
+  'workspace.view.timelapse': '时间轴',
   'workspace.view.activity': '事件',
   'workspace.view.publications': '出版物',
   'workspace.searchPlaceholder': '在网络中搜索',
@@ -1831,10 +1835,16 @@ export const zh = {
   // Центральные области экранов (af1b8485 п. 8, задача d0b7f292).
   'panel.structures': '结构',
   'panel.chronicle': '日记',
+  'panel.timelapse': '时间轴',
   'panel.publications': '发布',
   'panel.publicationsReader': '阅读发布',
   'panel.activity': '动态',
   'panel.filters': '筛选',
+  // 「时间轴」视图（任务 f94af44b，技术项目 aa432b2b 第 1 波）：引擎接入前的
+  // 画布占位和「启动/停止」命令（要求 44ab45ce）。
+  'timelapse.stub.title': '网络时间轴',
+  'timelapse.stub.hint': '网络历史的力导向图将在播放引擎接入后显示在这里。',
+  'action.timelapse.play': '启动/停止时间轴',
   'admin.key': '密钥',
   'admin.sgenerirovatApiKey': '生成 API 密钥',
   'admin.vklyuchit': '启用',

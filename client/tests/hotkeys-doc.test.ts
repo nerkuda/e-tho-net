@@ -187,14 +187,18 @@ describe('hotkeys-doc: полнота реестра', () => {
     // ADR fc1f92c9): comment.table, comment.hr, comment.htmlComment —
     // 333 действия, 329 строк, 55 областей, 296 локальных, сочетаний
     // по-прежнему 324, missing = 5.
-    assert.equal(model.coverage.actions, 333);
-    assert.equal(model.coverage.rows, 329);
+    // +2 действия вида «Таймлапс» (задача f94af44b): глобальный переход
+    // `screen.timelapse` (Alt+Shift+6) и команда панели `timelapse.play`
+    // (Ctrl+Alt+Space, новая область `panel-timelapse`) — 335 действий,
+    // 331 строка, 56 областей, 38 глобальных, 297 локальных, сочетаний 326.
+    assert.equal(model.coverage.actions, 335);
+    assert.equal(model.coverage.rows, 331);
     assert.equal(model.coverage.merged, 4);
-    assert.equal(model.coverage.scopes, 55);
-    assert.equal(model.coverage.global, 37);
-    assert.equal(model.coverage.local, 296);
+    assert.equal(model.coverage.scopes, 56);
+    assert.equal(model.coverage.global, 38);
+    assert.equal(model.coverage.local, 297);
     assert.equal(model.coverage.gestures, 4);
-    assert.equal(model.coverage.withChords, 324);
+    assert.equal(model.coverage.withChords, 326);
 
     const rows = rowsById(model);
     for (const action of visible) {

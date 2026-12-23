@@ -99,13 +99,20 @@ export type ActionClass = 'navigation' | 'text';
  * глобальные команды и команды ТОЛЬКО текущей панели. Значения совпадают с
  * видами рабочего стола (`WorkspaceView` в `state.ts`) — один словарь панелей.
  */
-export type ActionPanel = 'map' | 'structures' | 'chronicle' | 'activity' | 'publications';
+export type ActionPanel =
+  | 'map'
+  | 'structures'
+  | 'chronicle'
+  | 'timelapse'
+  | 'activity'
+  | 'publications';
 
 /** Все экранные панели: порядок — порядок закладок видов (проверяется тестом). */
 export const ACTION_PANELS: readonly ActionPanel[] = Object.freeze([
   'map',
   'structures',
   'chronicle',
+  'timelapse',
   'publications',
   'activity',
 ]);

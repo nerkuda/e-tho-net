@@ -59,6 +59,10 @@ import { togglePinned } from '../pinned/pins.js';
 import { getRef } from '../canvas/canvas.js';
 import { getCanvasCaretThought } from '../canvas/kbd-nav.js';
 import { openThoughtInEditor } from '../editor/editor.js';
+import {
+  timelapsePlaybackAvailable,
+  toggleTimelapsePlayback,
+} from '../screens/timelapse/timelapse.js';
 
 /** Подсказка недоступности команд мысли: нужна текущая мысль. */
 const NEEDS_THOUGHT_HINT = 'commandPalette.needsThought';
@@ -202,6 +206,8 @@ function panelScopeTitleKey(panel: ActionPanel): string {
       return 'action.scope.panelStructures';
     case 'chronicle':
       return 'action.scope.panelChronicle';
+    case 'timelapse':
+      return 'action.scope.panelTimelapse';
     case 'publications':
       return 'action.scope.panelPublications';
     case 'activity':
@@ -316,6 +322,17 @@ export const PANEL_COMMAND_DEFS: readonly ActionDef[] = Object.freeze([
     ['Ctrl+Alt+M'],
     () => structuresThoughtId() !== null,
     NEEDS_THOUGHT_HINT,
+  ),
+  // Таймлапс: кнопка «Старт»/«Стоп» (требование 44ab45ce). Движок — волна 4
+  // (ff013396): до его подключения команда в реестре и контексте панели есть, но
+  // недоступна — предикат спрашивает `timelapsePlaybackAvailable` (как
+  // `filter.apply` до монтажа панели отбора).
+  panelCommand(
+    'timelapse.play',
+    'action.timelapse.play',
+    'timelapse',
+    ['Ctrl+Alt+Space'],
+    () => currentNetworkId() !== null && timelapsePlaybackAvailable(),
   ),
   // Публикации: кнопки тулбара «Публикация» и «Новая полка».
   panelCommand(
@@ -490,6 +507,7 @@ const PANEL_COMMAND_HANDLERS: Readonly<Record<string, () => boolean>> = Object.f
     void import('../screens/activity/activity.js').then((m) => m.truncateActivityJournal());
     return true;
   },
+  'timelapse.play': () => toggleTimelapsePlayback(),
   'filter.apply': () => runFilterPanelAction('apply'),
   'filter.clear': () => runFilterPanelAction('clear'),
   'filter.save': () => runFilterPanelAction('save'),

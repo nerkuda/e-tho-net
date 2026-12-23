@@ -301,9 +301,11 @@ const EXPECTED = [
   { id: 'app.shortcutEditor', actionClass: 'navigation', chords: ['Ctrl+F2'] },
   // Переходы по экранам и настройки (задача 70d8105d): умолчания пакета
   // конвенций ad2229fd — виды рабочего стола Alt+Shift+1..5, настройки Ctrl+,.
+  // «Таймлапс» (задача f94af44b): новый вид — продолжение ряда Alt+Shift+6.
   { id: 'screen.map', actionClass: 'navigation', chords: ['Alt+Shift+1'] },
   { id: 'screen.structures', actionClass: 'navigation', chords: ['Alt+Shift+2'] },
   { id: 'screen.chronicle', actionClass: 'navigation', chords: ['Alt+Shift+3'] },
+  { id: 'screen.timelapse', actionClass: 'navigation', chords: ['Alt+Shift+6'] },
   { id: 'screen.publications', actionClass: 'navigation', chords: ['Alt+Shift+4'] },
   { id: 'screen.activity', actionClass: 'navigation', chords: ['Alt+Shift+5'] },
   { id: 'app.settings', actionClass: 'navigation', chords: ['Ctrl+,', 'Meta+,'] },
@@ -345,13 +347,13 @@ describe('глобальные команды app.ts — записи реест
     await installApp();
   });
 
-  it('тридцать семь глобальных действий с классом и наборами сочетаний', async () => {
+  it('тридцать восемь глобальных действий с классом и наборами сочетаний', async () => {
     const { registry } = await installApp();
     const globals = registry.actionsForScope(registry.GLOBAL_ACTION_SCOPE);
     assert.deepEqual(
       globals.map((action) => action.id).sort(),
       ALL_EXPECTED.map((item) => item.id).sort(),
-      'в реестре ровно тридцать семь глобальных действий',
+      'в реестре ровно тридцать восемь глобальных действий',
     );
     for (const expected of ALL_EXPECTED) {
       const action = registry.getAction(expected.id);
@@ -381,13 +383,21 @@ describe('глобальные команды app.ts — записи реест
       '../src/renderer/lib/command-palette.js'
     );
     const { paletteSurfaceFor } = await import('../src/renderer/lib/palette-surface.js');
-    const idsOn = (view: 'map' | 'structures' | 'chronicle' | 'activity' | 'publications') =>
+    const idsOn = (
+      view: 'map' | 'structures' | 'chronicle' | 'timelapse' | 'activity' | 'publications',
+    ) =>
       buildPaletteEntries(
         '',
         capturePaletteState(paletteSurfaceFor('workspace.canvas', view, true)),
       ).map((entry) => entry.id);
     assert.ok(idsOn('map').includes('panel.jump.search'), 'на Карте переход к поиску есть');
-    for (const view of ['structures', 'chronicle', 'activity', 'publications'] as const) {
+    for (const view of [
+      'structures',
+      'chronicle',
+      'timelapse',
+      'activity',
+      'publications',
+    ] as const) {
       assert.ok(!idsOn(view).includes('panel.jump.search'), `${view}: перехода к поиску нет`);
     }
   });
@@ -477,6 +487,13 @@ describe('глобальные команды app.ts — записи реест
       ],
       ['screen.chronicle', 'action.screen.chronicle', 'Открыть дневник', 'Open diary', '打开日记'],
       [
+        'screen.timelapse',
+        'action.screen.timelapse',
+        'Открыть таймлапс',
+        'Open timelapse',
+        '打开时间轴',
+      ],
+      [
         'screen.publications',
         'action.screen.publications',
         'Открыть публикации',
@@ -502,6 +519,7 @@ describe('глобальные команды app.ts — записи реест
     assert.equal(ru['workspace.view.map' as keyof typeof ru], 'Карта мыслей');
     assert.equal(ru['workspace.view.structures' as keyof typeof ru], 'Структуры мыслей');
     assert.equal(ru['workspace.view.chronicle' as keyof typeof ru], 'Дневник');
+    assert.equal(ru['workspace.view.timelapse' as keyof typeof ru], 'Таймлапс');
     assert.equal(ru['workspace.view.publications' as keyof typeof ru], 'Публикации');
     assert.equal(ru['workspace.view.activity' as keyof typeof ru], 'События');
   });
