@@ -51,6 +51,25 @@ import { mountStatusMessage } from '../src/renderer/lib/status-message.js';
 type StripModule = typeof import('../src/renderer/canvas/focus-filter-strip.js');
 let strip: StripModule;
 
+/**
+ * Экземпляры `ResizeObserver` шима: тест сам уведомляет нужного наблюдателя
+ * о смене размера (у шима нет движка раскладки). Цель наблюдателя видна —
+ * по ней проверяется перепривязка к новому `stripEl` после перемонтажа
+ * (ошибка f1ec01f3).
+ */
+interface ShimResizeObserver {
+  targets: Set<unknown>;
+  cb: () => void;
+}
+const resizeObservers: ShimResizeObserver[] = [];
+
+/** Уведомить всех наблюдателей, следящих за элементом (имитация ресайза). */
+function notifyResize(target: unknown): void {
+  for (const observer of resizeObservers) {
+    if (observer.targets.has(target)) observer.cb();
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
@@ -392,9 +411,21 @@ function installShim(): Harness {
     activeElement: null,
   };
   (globalThis as any).ResizeObserver = class {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
+    targets = new Set<unknown>();
+    cb: () => void;
+    constructor(cb: () => void) {
+      this.cb = cb;
+      resizeObservers.push(this as unknown as ShimResizeObserver);
+    }
+    observe(target: unknown): void {
+      this.targets.add(target);
+    }
+    unobserve(target: unknown): void {
+      this.targets.delete(target);
+    }
+    disconnect(): void {
+      this.targets.clear();
+    }
   };
 
   mountStatusMessage(statusHost);
@@ -411,6 +442,33 @@ function installShim(): Harness {
     },
     findPlusButton: () => host.querySelectorAll('.canvas-filter-strip-add')[0] ?? null,
     findStrip: () => host.querySelector('.canvas-filter-strip'),
+  };
+}
+
+/**
+ * Ширины раскладки полосы в шиме: `clientWidth` полосы и `offsetWidth` её
+ * кнопок. Без них `layoutStrip` видит `NaN`/`0` (у `ShimElement` нет движка
+ * раскладки) и тест overflow проходит вакуумно.
+ */
+interface StripWidths {
+  strip: number;
+  button: number;
+}
+
+/** Включает управляемые ширины для элементов, создаваемых текущим `document`. */
+function installStripWidths(widths: StripWidths): void {
+  const doc = (globalThis as any).document;
+  doc.createElement = (tag: string): ShimElement => {
+    const el = new ShimElement(tag);
+    Object.defineProperty(el, 'offsetWidth', {
+      configurable: true,
+      get: () => (el.classList.contains('canvas-filter-strip-btn') ? widths.button : 0),
+    });
+    Object.defineProperty(el, 'clientWidth', {
+      configurable: true,
+      get: () => (el.classList.contains('canvas-filter-strip') ? widths.strip : 0),
+    });
+    return el;
   };
 }
 
@@ -2000,6 +2058,56 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
     assert.ok(
       menuLabels(menu).some((label) => label.includes('(вне типа)')),
       `внетиповой в «⋯» обязан быть помечен: ${JSON.stringify(menuLabels(menu))}`,
+    );
+  });
+
+  it('realtime-перестройка полосы без смены фокуса не сворачивает помещавшиеся кнопки в «⋯» (f1ec01f3)', async () => {
+    installWindow();
+    const widths: StripWidths = { strip: 700, button: 100 };
+    const views = Array.from({ length: 6 }, (_, i) => row(`v-${i}`, `Имя ${i}`, { position: i }));
+    const focus = focusOf(thought(FOCUS_ID, 'МЛИ-инструменты'));
+
+    const visibleViewIds = (harness: Harness): string[] => {
+      const stripEl = harness.findStrip();
+      assert.ok(stripEl !== null, 'полоса смонтирована');
+      return (stripEl as ShimElement)
+        .querySelectorAll('.canvas-filter-strip-btn[data-view-id]')
+        .filter((btn) => !btn.classList.contains('hidden'))
+        .map((btn) => String(btn.dataset['viewId']));
+    };
+
+    const first = installShim();
+    installStripWidths(widths);
+    setNetwork();
+    strip.mountFilterStrip(first.host as any);
+    state.effectiveList.effective = views;
+    await strip.renderStrip(focus);
+    const visibleBefore = visibleViewIds(first);
+    assert.equal(visibleBefore.length, 4, 'при ширине 700 помещаются 4 отбора, остальные — в «⋯»');
+
+    // Перемонтаж workspace (смена вкладки/сети): полоса создаётся заново, и
+    // ResizeObserver обязан следить уже за новым stripEl.
+    const second = installShim();
+    installStripWidths(widths);
+    setNetwork();
+    strip.mountFilterStrip(second.host as any);
+    await strip.renderStrip(focus);
+    assert.deepEqual(visibleViewIds(second), visibleBefore, 'после перемонтажа раскладка та же');
+
+    // Холст скрыт (открыта другая вкладка вида): ширина полосы 0.
+    widths.strip = 0;
+    const secondStrip = second.findStrip()!;
+    notifyResize(secondStrip);
+    // Realtime-перестройка без смены фокуса (property-value.set → renderStrip):
+    // полоса перерисована при нулевой ширине.
+    await strip.renderStrip(focus);
+    // Возврат на карту: ширина появилась — наблюдатель пересчитывает полосу.
+    widths.strip = 700;
+    notifyResize(secondStrip);
+    assert.deepEqual(
+      visibleViewIds(second),
+      visibleBefore,
+      'после realtime-перестройки и показа полосы помещавшиеся отборы не уехали в «⋯»',
     );
   });
 
