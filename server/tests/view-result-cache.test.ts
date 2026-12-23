@@ -38,9 +38,13 @@ import {
 } from '../src/domain/thought-type-views-service.js';
 import { runThoughtCreate } from '../src/domain/heavy-write.js';
 import {
+  buildTimelapseHistoryCacheKey,
   getViewResultCacheStats,
+  lookupTimelapseHistory,
+  lookupViewResult,
   resetViewResultCache,
   setViewResultCacheLimits,
+  storeTimelapseHistory,
 } from '../src/domain/view-result-cache.js';
 import type { WriteFx } from '../src/domain/write-wrapper.js';
 import { runWrite } from '../src/domain/write-wrapper.js';
@@ -459,6 +463,68 @@ describe(
         closeAll();
         fs.rmSync(dataDir, { recursive: true, force: true });
       }
+    });
+
+    it('таймлапс-снимок: попадание по поколению, изоляция видов и ключей', () => {
+      const key = buildTimelapseHistoryCacheKey({
+        networkId: 'net-1',
+        layerId: BASE_LAYER_ID,
+        instanceId: 'conn-1',
+      });
+      const otherLayer = buildTimelapseHistoryCacheKey({
+        networkId: 'net-1',
+        layerId: 'layer-a',
+        instanceId: 'conn-1',
+      });
+      assert.notEqual(key, otherLayer, 'слой входит в ключ снимка');
+
+      const json = '{"thoughts":[],"links":[],"diary":[]}';
+      assert.equal(lookupTimelapseHistory(key, '0:1'), null, 'промах до записи');
+      storeTimelapseHistory(key, '0:1', json);
+      assert.equal(lookupTimelapseHistory(key, '0:1'), json, 'попадание по тому же поколению');
+      assert.equal(
+        lookupViewResult(key, '0:1'),
+        null,
+        'страница отбора не читает запись снимка (виды не смешиваются)',
+      );
+      assert.equal(lookupTimelapseHistory(key, '0:2'), null, 'смена поколения — промах');
+      assert.equal(lookupTimelapseHistory(otherLayer, '0:1'), null, 'другой слой — другой ключ');
+      const stats = getViewResultCacheStats();
+      assert.equal(stats.hits, 1);
+      assert.equal(stats.stale, 1);
+    });
+
+    it('таймлапс-снимок: своя квота записей и байт, вытеснение общее (LRU)', () => {
+      setViewResultCacheLimits({
+        maxEntries: 100,
+        maxBytes: Number.MAX_SAFE_INTEGER,
+        timelapseMaxEntries: 2,
+        timelapseMaxBytes: Number.MAX_SAFE_INTEGER,
+      });
+      const key = (index: number): string =>
+        buildTimelapseHistoryCacheKey({
+          networkId: 'net-1',
+          layerId: `layer-${index}`,
+          instanceId: 'conn-1',
+        });
+      storeTimelapseHistory(key(1), '0:1', '{"one":1}');
+      storeTimelapseHistory(key(2), '0:1', '{"two":2}');
+      storeTimelapseHistory(key(3), '0:1', '{"three":3}');
+      let stats = getViewResultCacheStats();
+      assert.equal(stats.size, 2, 'в кэше ровно две записи снимка');
+      assert.equal(stats.evictions, 1, 'самая старая вытеснена');
+      assert.equal(lookupTimelapseHistory(key(1), '0:1'), null, 'первый снимок вытеснен');
+
+      // Квота байт: запись больше лимита вытесняется сразу.
+      setViewResultCacheLimits({
+        timelapseMaxEntries: 10,
+        timelapseMaxBytes: 4,
+      });
+      storeTimelapseHistory(key(4), '0:1', '{"four":4}');
+      stats = getViewResultCacheStats();
+      assert.equal(stats.size, 0, 'снимок больше квоты байт не остаётся в кэше');
+      // 1 (квота записей) + 2 (старые записи не влезли в новую квоту байт) + 1 (новый снимок).
+      assert.equal(stats.evictions, 4);
     });
   },
 );
