@@ -79,6 +79,24 @@ function parseScopedSelector(selector: string): string[] | null {
   return parts.slice(1).filter((part) => part !== '');
 }
 
+/** Разбить список селекторов по запятым вне скобок `:not(...)`. */
+function splitSelectorList(selector: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < selector.length; i += 1) {
+    const ch = selector[i];
+    if (ch === '(') depth += 1;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (ch === ',' && depth === 0) {
+      parts.push(selector.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(selector.slice(start).trim());
+  return parts;
+}
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 /** Обработчик события в шиме: форма события максимально свободная. */
@@ -1031,18 +1049,40 @@ export class ShimElement {
     return hits;
   }
 
-  /** Селектор элемента: `.class`, `#id`, `tag`, `[data-attr]`/`[data-attr=value]`
-   *  и их составные формы (`.a.b[data-x="v"]` — продукт ищет облачко так:
-   *  `querySelector('.cloud[data-id="…"]')`). */
+  /** Селектор элемента: `.class`, `#id`, `tag`, `[data-attr]`/`[data-attr=value]`,
+   *  `:not(...)` и их составные формы (`.a.b[data-x="v"]` — продукт ищет
+   *  облачко так: `querySelector('.cloud[data-id="…"]')`). */
   private matchesSelector(selector: string): boolean {
     // Список селекторов (`button, a[href], input`) совпадает по ЛЮБОЙ части,
     // как `Element.matches` в DOM: без этого `closest('button, a[href]')`
-    // молча не находил нечего.
-    if (selector.includes(',')) {
-      return selector.split(',').some((part) => this.matchesSelector(part.trim()));
+    // молча не находил нечего. Запятые внутри `:not(...)` — не разделители.
+    const list = splitSelectorList(selector);
+    if (list.length > 1) return list.some((part) => this.matchesSelector(part));
+    // `:not(...)` — отрицание простого селектора (`.cloud:not(.timelapse)`,
+    // `[tabindex]:not([tabindex="-1"])`): без него селекторные движки тестов
+    // молча не находили ни одного совпадения.
+    let rest = selector;
+    let not = rest.indexOf(':not(');
+    while (not >= 0) {
+      let depth = 0;
+      let close = -1;
+      for (let i = not + 5; i < rest.length; i += 1) {
+        if (rest[i] === '(') depth += 1;
+        else if (rest[i] === ')') {
+          if (depth === 0) {
+            close = i;
+            break;
+          }
+          depth -= 1;
+        }
+      }
+      if (close < 0) return false;
+      const inner = rest.slice(not + 5, close).trim();
+      if (inner === '' || this.matchesSelector(inner)) return false;
+      rest = rest.slice(0, not) + rest.slice(close + 1);
+      not = rest.indexOf(':not(');
     }
     // Отделяем часть-атрибут (может сопровождать класс/тег): `.cloud[data-id="x"]`.
-    let rest = selector;
     const bracket = rest.indexOf('[');
     if (bracket >= 0) {
       const close = rest.indexOf(']', bracket);

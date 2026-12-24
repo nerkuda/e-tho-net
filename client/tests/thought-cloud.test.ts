@@ -164,8 +164,8 @@ installShim();
 // ---------------------------------------------------------------------------
 
 describe('профили отображения (закрытый перечень)', () => {
-  it('перечень ровно из четырёх профилей: canvas/tree/chip/graph', () => {
-    assert.deepEqual([...CLOUD_PROFILES], ['canvas', 'tree', 'chip', 'graph']);
+  it('перечень ровно из пяти профилей: canvas/tree/chip/graph/timelapse', () => {
+    assert.deepEqual([...CLOUD_PROFILES], ['canvas', 'tree', 'chip', 'graph', 'timelapse']);
   });
 
   for (const profile of CLOUD_PROFILES) {
