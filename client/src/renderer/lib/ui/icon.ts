@@ -64,6 +64,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
+  Play,
   Plus,
   Replace,
   RotateCcw,
@@ -72,6 +73,7 @@ import {
   Search,
   Settings,
   Split,
+  Square,
   SquareCode,
   Strikethrough,
   Table,
@@ -185,7 +187,11 @@ export type IconName =
   | 'pencil'
   | 'external-link'
   | 'focus'
-  | 'hash';
+  | 'hash'
+  // Кнопка «Старт»/«Стоп» таймлапса (0.18.1, задача ff013396): Lucide
+  // «play» и «square» (стоп) — иконки обвязки, обоснование в ADR 7167fbe6.
+  | 'play'
+  | 'stop';
 
 /**
  * Значки обвязки: kebab-имя проекта → узел Lucide (`IconNode`). Именованные
@@ -266,6 +272,8 @@ const CHROME_ICONS: Record<IconName, IconNode> = {
   'external-link': ExternalLink,
   focus: Crosshair,
   hash: Hash,
+  play: Play,
+  stop: Square,
 };
 
 /** Имена значков обвязки — каталог в порядке объявления. */

@@ -51,6 +51,94 @@
   position: relative;
 }
 
+/* --- Холст движка таймлапса (волна 4, задача ff013396) ------------------- */
+
+.timelapse-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+}
+
+.timelapse-graph {
+  position: absolute;
+  inset: 0;
+}
+
+.timelapse-clouds {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Облачко таймлапса: малый профиль без индикатора активности (7a6e7cdd). */
+.timelapse-cloud {
+  --cloud-width: 170px;
+  --cloud-font: var(--font-size-2xs);
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.timelapse-cloud > .cloud {
+  pointer-events: auto;
+}
+
+/* Подпись типа связи на паузе — DOM-слой поверх полотна (09eba8ab). */
+.timelapse-link-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  padding: var(--space-1) var(--space-2);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-hover);
+  color: var(--text);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Заглушка/подсказка волны 3 выше полотна, пока движок не показал кадр. */
+.timelapse-view .canvas-empty {
+  position: relative;
+  z-index: 2;
+}
+
+/* Предупреждение «сверх бюджета» (97be1611, b08948d0). */
+.timelapse-budget-warning {
+  position: absolute;
+  top: var(--space-2);
+  left: 50%;
+  z-index: 3;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: min(640px, calc(100% - var(--space-6)));
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-hover);
+  color: var(--text);
+  font-size: var(--font-size-s);
+}
+
+.timelapse-budget-warning.hidden {
+  display: none;
+}
+
+.timelapse-budget-text {
+  min-width: 0;
+}
+
 .timelapse-strip-host {
   flex: 0 0 auto;
   padding: var(--space-2) var(--space-3) var(--space-3);

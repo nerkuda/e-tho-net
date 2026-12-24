@@ -3226,6 +3226,11 @@ export const ru = {
   'timelapse.action.start': 'Старт',
   'timelapse.action.stop': 'Стоп',
   'timelapse.filter.failed': 'Не удалось получить отбор мыслей: %1',
+  'timelapse.budget.title': 'Таймлапс работает медленнее бюджета.',
+  'timelapse.budget.open': 'Открытие вида заняло больше 1 секунды.',
+  'timelapse.budget.fps': 'Средняя плавность воспроизведения ниже 30 кадров/с.',
+  'timelapse.budget.noWebgl': 'WebGL2 недоступен — граф таймлапса не отображается.',
+  'timelapse.budget.narrow': 'Сузить отбор',
   'action.timelapse.play': 'Старт/Стоп таймлапса',
 
   // ------------------------------------------------------------------------

@@ -1,0 +1,80 @@
+{
+  "name": "ff013396-timelapse-budget",
+  "description": "Замер бюджета времени открытия и FPS движка таймлапса (задача ff013396, волна 4 ТП aa432b2b; пороги 97be1611/b08948d0: открытие до первого кадра ≤ 1000 мс, средний FPS за первые 5 с воспроизведения ≥ 30, предупреждение не показано). Ставит скорость 10 дней/с и запускает непрерывное воспроизведение до заполнения 5-секундного окна FPS. На выходе печатает числа (openMs, avgFps, frames, budgetWarning). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ff013396-timelapse-budget.scenario.json --out .tmp/ff013396/gui-budget.",
+  "timeout": 120000,
+  "stand": { "stubMain": true, "scenarioSeed": "ui-probe.17938f0d-timelapse-seed.mjs" },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.view-switch') !== null"
+    },
+    { "name": "switch-to-timelapse", "key": "6", "modifiers": ["alt", "shift"] },
+    {
+      "name": "timelapse-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.timelapse-view[data-timelapse-history-state=\"ready\"]') !== null"
+    },
+    {
+      "name": "engine-initial-frame",
+      "timeout": 30000,
+      "waitFor": "(() => { const c = document.querySelector('.timelapse-canvas'); return c !== null && c.dataset.timelapseEngine === 'cosmos' && Number(c.dataset.timelapseOpenMs || '0') > 0; })()"
+    },
+    { "name": "open-settings", "click": ".timelapse-toolbar .ui-btn--icon" },
+    {
+      "name": "settings-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const s = document.querySelector('.timelapse-settings .ui-slider'); return s !== null && s.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "settings-speed-10",
+      "eval": "(() => { const rows = document.querySelectorAll('.timelapse-settings .timelapse-settings-row'); const speed = rows[1]?.querySelector('.ui-slider'); if (speed === null || speed === undefined) throw new Error('no-speed'); speed.value = '10'; speed.dispatchEvent(new Event('input', { bubbles: true })); speed.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "settings-apply",
+      "probe": "(() => { const d = [...document.querySelectorAll('.dialog-backdrop')].pop(); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); if (b === null || b === undefined) return 'no-apply'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "settings-applied",
+      "timeout": 30000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return document.querySelector('.timelapse-settings') === null && view?.dataset.timelapseHistoryState === 'ready' && document.querySelector('.timelapse-canvas') !== null; })()"
+    },
+    { "name": "start-playback", "click": ".timelapse-play-btn" },
+    {
+      "name": "playback-playing",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapsePlaying === 'true'"
+    },
+    {
+      "name": "fps-window-filled",
+      "timeout": 30000,
+      "waitFor": "(() => { const c = document.querySelector('.timelapse-canvas'); const w = document.querySelector('.timelapse-view'); return c !== null && (c.dataset.timelapseAvgFps ?? '') !== '' && w?.dataset.timelapsePlaying === 'true'; })()"
+    },
+    {
+      "name": "budget-numbers",
+      "probe": "(() => { const c = document.querySelector('.timelapse-canvas'); const view = document.querySelector('.timelapse-view'); return { openMs: Number(c?.dataset.timelapseOpenMs || 0), avgFps: Number(c?.dataset.timelapseAvgFps || 0), frames: Number(c?.dataset.timelapseFrames || 0), budgetWarning: view?.dataset.timelapseBudgetWarning ?? '', playing: view?.dataset.timelapsePlaying === 'true' }; })()"
+    },
+    { "name": "stop-playback", "click": ".timelapse-play-btn" },
+    {
+      "name": "playback-stopped",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapsePlaying === 'false'"
+    }
+  ]
+}

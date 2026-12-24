@@ -1,0 +1,1227 @@
+/**
+ * Адаптер движка таймлапса @cosmos.gl/graph 3.6.2 (волна 4 ТП aa432b2b,
+ * задача ff013396; ADR 7167fbe6, требования 44c469cc, 7167fbe6, fd469055,
+ * 851c65e6, 53d4c2d1, fc340a40, eaea1293, e66de4d9, 09eba8ab, 7a6e7cdd,
+ * 11338ebf, 97be1611, b08948d0).
+ *
+ * Модуль отвечает за:
+ *  - GPU-рендер и силовую укладку (cosmos.gl, WebGL2; без WebGL2 движок
+ *    недоступен — единый путь предупреждения, отдельного движка нет);
+ *  - инкрементальное применение кадров проекции (`projection.ts`): точки
+ *    появляются в центре, исчезают через NaN-позицию, цвета/размеры/связи
+ *    обновляются на границе периода; пики сглаживаются ограничением частоты
+ *    визуальных обновлений при воспроизведении;
+ *  - камеру (`camera.ts`): авто-вписывание при воспроизведении, свободный
+ *    масштаб на паузе, сохранение вида после ручного перехода с вписыванием
+ *    только если в поле зрения не осталось ни одной мысли;
+ *  - часы воспроизведения (`clock.ts`) с проматыванием пустых промежутков и
+ *    плашкой «Перемотка…» (через колбэк экрана);
+ *  - слой облачков (`createThoughtCloud`, профиль `timelapse` — без
+ *    индикатора активности) и подпись типа связи по наведению на паузе
+ *    (cosmos подписей не рисует — DOM-слой);
+ *  - жесты только на паузе (zoom/drag переключаются конфигом cosmos, клики
+ *    проверяют `playing`), контекстное меню облачка — через колбэк экрана;
+ *  - замер бюджета: открытие до первого кадра и средний fps первых 5 с
+ *    воспроизведения (`budget.ts`).
+ */
+
+import { Graph, type GraphConfig } from '@cosmos.gl/graph';
+import type { ThoughtRef } from '@etn/shared';
+
+import { div, span } from '../dom.js';
+import { etn } from '../etn.js';
+import { t } from '../i18n.js';
+import { createThoughtCloud, type ThoughtCloudActions } from '../thought-cloud.js';
+import { store } from '../../state.js';
+import {
+  overBudgetReason,
+  detectWebGL2,
+  fpsWindowAverage,
+  recordFpsFrame,
+  startFpsWindow,
+  type FpsWindow,
+  type OverBudgetReason,
+} from './budget.js';
+import { cameraActionFor, SEARCH_ZOOM_SCALE } from './camera.js';
+import {
+  advancePlaybackClock,
+  createPlaybackClock,
+  type PlaybackClockConfig,
+  type PlaybackClockState,
+} from './clock.js';
+import {
+  centerPosition,
+  linkStrengthFor,
+  nodeSizes,
+  timelapseGraphConfig,
+  CLOUD_DOM_BUDGET,
+} from './layout.js';
+import {
+  colorToUnitRgba,
+  resolveTimelapsePalette,
+  type TimelapsePalette,
+} from './palette.js';
+import {
+  frameAt,
+  LINK_ABSENT,
+  NODE_ABSENT,
+  NODE_ACTIVE,
+  type TimelapseFrame,
+  type TimelapseIndex,
+} from './projection.js';
+import { TIMELAPSE_SPACE_SIZE } from './layout.js';
+import {
+  isAtToday,
+  SKIP_PLATE_MS,
+  type TimeRange,
+  type TimelapseScale,
+} from './time-strip.js';
+
+/** Частота визуальных обновлений при воспроизведении (сглаживание пиков). */
+export const PLAYBACK_VISUAL_INTERVAL_MS = 60;
+
+/** Частота подгонки камеры во время воспроизведения (сглаживание). */
+export const PLAYBACK_FIT_INTERVAL_MS = 250;
+
+/** Порог зума относительно вписанной сети, с которого облачка становятся DOM-слоем. */
+export const CLOUD_ZOOM_RATIO = 1.35;
+
+/** Частота обновления позиций облачков (мс). */
+const CLOUD_POSITION_INTERVAL_MS = 32;
+
+/** Опции создани движка. */
+export interface TimelapseEngineOptions {
+  /** Хост холста (`.timelapse-canvas-area`). */
+  container: HTMLElement;
+  /** Текущая сеть (геттер — экран может сменить сеть без пересоздания движка). */
+  networkId: () => string;
+  callbacks: TimelapseEngineCallbacks;
+  /** Момент открытия вида (performance.now) — от него меряется время открытия. */
+  openedAtMs?: number;
+}
+
+/** Колбэки экрана, которые вызывает движок. */
+export interface TimelapseEngineCallbacks {
+  /** Часы воспроизведения сдвинули позицию (экран обновляет полосу и атрибуты). */
+  onPositionChange(positionMs: number): void;
+  /** Воспроизведение остановлено (достигнута «сегодня» или движок остановлен). */
+  onPlaybackStop(): void;
+  /** Предупреждение «сверх бюджета» (открытие/ fps/нет WebGL2). */
+  onBudgetWarning(reason: OverBudgetReason): void;
+  /** Плашка «Перемотка…»: включить/выключить. */
+  onSkippingChange(skipping: boolean): void;
+  /** Одиночный клик по мысли на паузе. */
+  onThoughtClick(thoughtId: string): void;
+  /** Контекстное меню облачка на паузе. */
+  onThoughtMenu(event: MouseEvent, thoughtId: string, title: string): void;
+  /** Контекстное меню связи на паузе (правый клик по линии). */
+  onLinkMenu(event: MouseEvent, linkId: string): void;
+  /** Изменился кадр/режим облачков — экран синхронизирует атрибуты и подсказку. */
+  onFrame(info: TimelapseFrameInfo): void;
+}
+
+/** Сводка кадра для экрана/стенда. */
+export interface TimelapseFrameInfo {
+  visibleNodes: number;
+  visibleLinks: number;
+  /** Мыслей кадра, подсвеченных дневниковой записью своего периода. */
+  highlightedNodes: number;
+  cloudMode: 'dom' | 'points' | 'none';
+  positionMs: number;
+}
+
+/** Метрики движка для стенда и отчёта о бюджете. */
+export interface EngineMetrics {
+  webgl2: boolean;
+  openMs: number;
+  avgFps: number | null;
+  framesRendered: number;
+  cloudMode: 'dom' | 'points' | 'none';
+  visibleNodes: number;
+  visibleLinks: number;
+}
+
+/** Рукоятка движка таймлапса. */
+export interface TimelapseEngineHandle {
+  readonly available: boolean;
+  /** Заменить индекс/кадр истории (загрузка, отбор, масштаб, живое обновление). */
+  setData(
+    index: TimelapseIndex,
+    options: {
+      reason: 'load' | 'filter' | 'scale' | 'live';
+      positionMs: number;
+      range: TimeRange;
+      scale: TimelapseScale;
+      firstDayOfWeek: number;
+      speedDaysPerSec: number;
+    },
+  ): void;
+  /** Установить позицию вручную (ползунок, дата, поиск-перенос). */
+  setPosition(positionMs: number): void;
+  /** Начать воспроизведение с текущей позиции. */
+  startPlayback(): void;
+  /** Остановить воспроизведение (без колбэка `onPlaybackStop`, если `notify` = false). */
+  stopPlayback(notify?: boolean): void;
+  /** Навести камеру на мысль (поиск). */
+  focusThought(thoughtId: string): boolean;
+  /** Вписать всю видимую сеть. */
+  fitNetwork(): void;
+  /** Пересчитать палитру после смены темы. */
+  refreshTheme(): void;
+  /** Очистить холст (загрузка/ошибка/пустая сеть). */
+  clear(): void;
+  /** Метрики для стенда/отчёта. */
+  metrics(): EngineMetrics;
+  /** Уничтожить движок и освободить DOM/GPU. */
+  destroy(): void;
+}
+
+/** Чтение фактического фона и режима темы из корня документа. */
+function readThemeBackground(): { background: string; mode: 'light' | 'dark' } {
+  try {
+    const root = document.documentElement;
+    const mode = root.dataset['mode'] === 'dark' ? 'dark' : 'light';
+    const raw = getComputedStyle(root).getPropertyValue('--bg').trim();
+    // Значение токена может быть hsla/hex — разрешаем его через временный
+    // элемент, чтобы получить rgb() (парсер палитры понимает оба, но для
+    // надёжности берём вычисленный цвет).
+    if (raw !== '') {
+      const probe = document.createElement('div');
+      probe.style.color = raw;
+      probe.style.display = 'none';
+      document.body.append(probe);
+      const resolved = getComputedStyle(probe).color;
+      probe.remove();
+      if (resolved !== '') return { background: resolved, mode };
+      return { background: raw, mode };
+    }
+  } catch {
+    // В юнит-тестах DOM может отсутствовать — дефолтная палитра.
+  }
+  return { background: modeFallbackBackground(), mode: 'light' };
+}
+
+/** Запасной фон, если токен темы не прочитан. */
+function modeFallbackBackground(): string {
+  return '#eef0f4';
+}
+
+/**
+ * Создаёт адаптер движка таймлапса. При отсутствии WebGL2 движок недоступен
+ * (`available: false`) и сразу отдаёт предупреждение `no-webgl2`.
+ */
+export function createTimelapseEngine(options: TimelapseEngineOptions): TimelapseEngineHandle {
+  const { container, callbacks } = options;
+  const currentNetworkId = (): string => options.networkId();
+  const openedAtMs = options.openedAtMs ?? performance.now();
+  const webgl2 = detectWebGL2();
+
+  const root = div('timelapse-canvas');
+  root.dataset['timelapseEngine'] = 'cosmos';
+  const graphHost = div('timelapse-graph');
+  const cloudsHost = div('timelapse-clouds');
+  const linkLabel = span('', 'timelapse-link-label hidden');
+  root.append(graphHost, cloudsHost, linkLabel);
+  container.append(root);
+
+  if (!webgl2) {
+    callbacks.onBudgetWarning('no-webgl2');
+    root.classList.add('hidden');
+    return {
+      available: false,
+      setData: () => undefined,
+      setPosition: () => undefined,
+      startPlayback: () => undefined,
+      stopPlayback: () => undefined,
+      focusThought: () => false,
+      fitNetwork: () => undefined,
+      refreshTheme: () => undefined,
+      clear: () => undefined,
+      metrics: () => ({
+        webgl2: false,
+        openMs: 0,
+        avgFps: null,
+        framesRendered: 0,
+        cloudMode: 'none',
+        visibleNodes: 0,
+        visibleLinks: 0,
+      }),
+      destroy: () => {
+        root.remove();
+      },
+    };
+  }
+
+  // --- Состояние движка -----------------------------------------------------
+  let destroyed = false;
+  let ready = false;
+  let graph: Graph | null = null;
+  let index: TimelapseIndex | null = null;
+  let frame: TimelapseFrame | null = null;
+  let positionMs = 0;
+  let range: TimeRange | null = null;
+  let scale: TimelapseScale = 'day';
+  let firstDayOfWeek = 1;
+  let speedDaysPerSec = 1;
+  let playing = false;
+  let clock: PlaybackClockState | null = null;
+  let theme: { background: string; mode: 'light' | 'dark' } = readThemeBackground();
+  let palette: TimelapsePalette = resolveTimelapsePalette(theme.background, theme.mode);
+
+  // CPU-тень позиций (используется только при полной перезаливке / чтении).
+  let positions = new Float32Array(0);
+  let prevNodeState = new Uint8Array(0);
+  let prevNodeHighlighted = new Uint8Array(0);
+  let prevLinkState = new Uint8Array(0);
+  let prevLinkHighlighted = new Uint8Array(0);
+  let visibleLinkIndices: number[] = [];
+  let linkSetInitialized = false;
+  let pendingReset = true;
+  let prevVisibleNodeCount = 0;
+
+  let openMs = 0;
+  let firstFrameDone = false;
+  let framesRendered = 0;
+  let lastLoopNow = 0;
+  let lastVisualUpdate = 0;
+  let lastFitAt = 0;
+  let fpsWindow: FpsWindow | null = null;
+  let avgFps: number | null = null;
+  let fpsWarned = false;
+  let skipTimer: ReturnType<typeof setTimeout> | null = null;
+  let rafId = 0;
+
+  // Облачка и подпись связи.
+  let cloudMode: 'dom' | 'points' | 'none' = 'none';
+  let cloudDesiredIds: string[] = [];
+  let cloudElements = new Map<string, HTMLElement>();
+  let trackedIndices: number[] = [];
+  let lastCloudPosUpdate = 0;
+  const detailsCache = new Map<string, ThoughtRef>();
+  let detailsLoading = false;
+  let hoveredLinkId: string | null = null;
+  let hoveredLinkSeq = 0;
+  let lastMouse = { x: 0, y: 0 };
+  let lastFitZoom = 1;
+  /** Кадры, в которых подхватываем фактический зум после fitView (d3-переход асинхронен). */
+  let fitSyncFrames = 0;
+
+  // --- Вспомогательные функции ---------------------------------------------
+
+  const playbackConfig = (): PlaybackClockConfig | null => {
+    if (range === null || index === null) return null;
+    return {
+      range,
+      scale,
+      firstDayOfWeek,
+      speedDaysPerSec,
+      eventPeriods: index.eventPeriods,
+    };
+  };
+
+  function setRootAttrs(): void {
+    root.dataset['timelapseCloudMode'] = cloudMode;
+    root.dataset['timelapseVisibleNodes'] = String(frame?.visibleNodeCount ?? 0);
+    root.dataset['timelapseVisibleLinks'] = String(frame?.visibleLinkCount ?? 0);
+    root.dataset['timelapseOpenMs'] = String(Math.round(openMs));
+    root.dataset['timelapseAvgFps'] = avgFps === null ? '' : String(Math.round(avgFps * 10) / 10);
+    root.dataset['timelapseFrames'] = String(framesRendered);
+    root.dataset['timelapsePlaying'] = playing ? 'true' : 'false';
+    root.dataset['timelapseZoom'] = String(
+      graph !== null && ready ? Math.round(graph.getZoomLevel() * 1000) / 1000 : 0,
+    );
+  }
+
+  function emitFrame(): void {
+    setRootAttrs();
+    callbacks.onFrame({
+      visibleNodes: frame?.visibleNodeCount ?? 0,
+      visibleLinks: frame?.visibleLinkCount ?? 0,
+      highlightedNodes: frame?.highlightedNodeCount ?? 0,
+      cloudMode,
+      positionMs,
+    });
+  }
+
+  function hideLinkLabel(): void {
+    linkLabel.classList.add('hidden');
+    hoveredLinkId = null;
+    hoveredLinkSeq += 1;
+  }
+
+  function showLinkLabel(linkId: string): void {
+    const typeId = linkTypesCache.get(linkId)?.type_id ?? null;
+    const type = typeId === null ? undefined : store.state.linkTypes.find((x) => x.id === typeId);
+    linkLabel.textContent = type?.name_forward ?? t('canvasLinks.linkWithoutType');
+    linkLabel.classList.remove('hidden');
+    updateLinkLabelPosition();
+  }
+
+  /** Кэш типов связей, прочитанных при наведении (по id связи). */
+  const linkTypesCache = new Map<string, { type_id: string | null }>();
+
+  function updateLinkLabelPosition(): void {
+    if (linkLabel.classList.contains('hidden')) return;
+    const rect = root.getBoundingClientRect();
+    const x = lastMouse.x - rect.left + 12;
+    const y = lastMouse.y - rect.top + 12;
+    linkLabel.style.transform = `translate(${x}px, ${y}px)`;
+  }
+
+  function showSkipPlate(): void {
+    callbacks.onSkippingChange(true);
+    if (skipTimer !== null) clearTimeout(skipTimer);
+    skipTimer = setTimeout(() => {
+      skipTimer = null;
+      if (!destroyed) callbacks.onSkippingChange(false);
+    }, SKIP_PLATE_MS);
+  }
+
+  function fitNetwork(): void {
+    if (graph === null || !ready) return;
+    // Один видимый узел: обычный fitView по точечной рамке даёт безумный зум
+    // (395+); вписываем его квадратом разумного размера вокруг точки.
+    let finiteCount = 0;
+    let onlyX = 0;
+    let onlyY = 0;
+    const current = graph.getPointPositionsArray(positions);
+    if (current.length >= positions.length) positions.set(current);
+    for (let i = 0; i < positions.length; i += 2) {
+      const x = positions[i] ?? Number.NaN;
+      const y = positions[i + 1] ?? Number.NaN;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      finiteCount += 1;
+      onlyX = x;
+      onlyY = y;
+    }
+    if (finiteCount === 0) return;
+    if (finiteCount === 1) {
+      const half = TIMELAPSE_SPACE_SIZE * 0.18;
+      graph.fitViewByPointPositions([onlyX - half, onlyY - half, onlyX + half, onlyY + half], 0, 0.12, false);
+    } else {
+      graph.fitView(0, 0.12, false);
+    }
+    lastFitZoom = Math.max(1e-6, graph.getZoomLevel());
+    fitSyncFrames = 3;
+  }
+
+  /** Переключить жесты cosmos по состоянию воспроизведения (только пауза). */
+  function syncGestures(): void {
+    if (graph === null || !ready) return;
+    graph.setConfigPartial({ enableZoom: !playing, enableDrag: !playing });
+  }
+
+  // --- Применение кадра к движку -------------------------------------------
+
+  function writeColors(next: TimelapseFrame): Float32Array {
+    const colors = new Float32Array(next.nodeState.length * 4);
+    const active = colorToUnitRgba(palette.activeNode);
+    const inactive = colorToUnitRgba(palette.inactiveNode);
+    const highlighted = colorToUnitRgba(palette.highlightNode);
+    for (let i = 0; i < next.nodeState.length; i += 1) {
+      const state = next.nodeState[i]!;
+      const hl = (next.nodeHighlighted[i] ?? 0) !== 0;
+      const color = hl && state !== NODE_ABSENT ? highlighted : state === NODE_ACTIVE ? active : inactive;
+      const offset = i * 4;
+      colors[offset] = color[0];
+      colors[offset + 1] = color[1];
+      colors[offset + 2] = color[2];
+      colors[offset + 3] = color[3];
+    }
+    return colors;
+  }
+
+  function applyPositions(next: TimelapseFrame): void {
+    if (graph === null) return;
+    const n = next.nodeState.length;
+    const newlyVisible: number[] = [];
+    const newlyAbsent: number[] = [];
+    for (let i = 0; i < n; i += 1) {
+      const prev = prevNodeState[i] ?? NODE_ABSENT;
+      const cur = next.nodeState[i] ?? NODE_ABSENT;
+      if (cur !== NODE_ABSENT && prev === NODE_ABSENT) newlyVisible.push(i);
+      else if (cur === NODE_ABSENT && prev !== NODE_ABSENT) newlyAbsent.push(i);
+    }
+
+    if (pendingReset) {
+      // Полная перезаливка: новый набор точек/связей (загрузка, отбор).
+      positions = new Float32Array(n * 2);
+      positions.fill(Number.NaN);
+      for (const i of newlyVisible) {
+        const [x, y] = centerPosition(i, TIMELAPSE_SPACE_SIZE);
+        positions[i * 2] = x;
+        positions[i * 2 + 1] = y;
+      }
+      graph.setPointPositions(positions, true);
+      graph.setPointColors(writeColors(next));
+      graph.setPointSizes(nodeSizes(next.nodeDegree, next.nodeHighlighted));
+      pendingReset = false;
+    } else {
+      if (newlyAbsent.length > 0) {
+        // Нужны актуальные GPU-позиции остальных точек, чтобы полная
+        // перезаливка не сбросила укладку (NaN снимает точку с отрисовки).
+        const read = graph.getPointPositionsArray(positions);
+        if (read.length === positions.length) positions.set(read);
+        for (const i of newlyAbsent) {
+          positions[i * 2] = Number.NaN;
+          positions[i * 2 + 1] = Number.NaN;
+        }
+        for (const i of newlyVisible) {
+          const [x, y] = centerPosition(i, TIMELAPSE_SPACE_SIZE);
+          positions[i * 2] = x;
+          positions[i * 2 + 1] = y;
+        }
+        // Точки, ставшие видимыми, но с NaN-позицией (догоняем после сбоя).
+        for (let i = 0; i < n; i += 1) {
+          if ((next.nodeState[i] ?? 0) !== NODE_ABSENT && !Number.isFinite(positions[i * 2] ?? Number.NaN)) {
+            const [x, y] = centerPosition(i, TIMELAPSE_SPACE_SIZE);
+            positions[i * 2] = x;
+            positions[i * 2 + 1] = y;
+          }
+        }
+        graph.setPointPositions(positions, true);
+      } else if (newlyVisible.length > 0) {
+        if (newlyVisible.length > 1000) {
+          for (const i of newlyVisible) {
+            const [x, y] = centerPosition(i, TIMELAPSE_SPACE_SIZE);
+            positions[i * 2] = x;
+            positions[i * 2 + 1] = y;
+          }
+          graph.setPointPositions(positions, true);
+        } else {
+          const indices: number[] = [];
+          const coords: number[] = [];
+          for (const i of newlyVisible) {
+            const [x, y] = centerPosition(i, TIMELAPSE_SPACE_SIZE);
+            positions[i * 2] = x;
+            positions[i * 2 + 1] = y;
+            indices.push(i);
+            coords.push(x, y);
+          }
+          graph.setPointPositionsByIndices(indices, coords);
+        }
+      }
+      graph.setPointColors(writeColors(next));
+      graph.setPointSizes(nodeSizes(next.nodeDegree, next.nodeHighlighted));
+    }
+  }
+
+  function applyLinks(next: TimelapseFrame): boolean {
+    if (graph === null) return false;
+    const m = next.linkState.length;
+    let setChanged = !linkSetInitialized || prevLinkState.length !== m;
+    let visualChanged = setChanged;
+    const pairCount = next.visibleLinkCount;
+    const pairs = new Uint32Array(pairCount * 2);
+    const colors = new Float32Array(pairCount * 4);
+    const strengths = new Float32Array(pairCount);
+    const links = index!.links;
+    const activeLink = colorToUnitRgba(palette.activeLink);
+    const inactiveLink = colorToUnitRgba(palette.inactiveLink);
+    const highlightLink = colorToUnitRgba(palette.highlightLink);
+    const indices: number[] = [];
+    let cursor = 0;
+
+    if (!setChanged) {
+      for (let i = 0; i < m; i += 1) {
+        if (
+          (next.linkState[i] ?? 0) !== (prevLinkState[i] ?? 0) ||
+          (next.linkHighlighted[i] ?? 0) !== (prevLinkHighlighted[i] ?? 0)
+        ) {
+          visualChanged = true;
+          setChanged = true;
+          break;
+        }
+      }
+    }
+
+    for (let i = 0; i < m; i += 1) {
+      if ((next.linkState[i] ?? 0) === LINK_ABSENT) continue;
+      const link = links[i]!;
+      indices.push(i);
+      pairs[cursor * 2] = link.source;
+      pairs[cursor * 2 + 1] = link.target;
+      const highlighted = (next.linkHighlighted[i] ?? 0) !== 0;
+      const color =
+        highlighted
+          ? highlightLink
+          : next.linkState[i] === 1
+            ? activeLink
+            : inactiveLink;
+      colors[cursor * 4] = color[0];
+      colors[cursor * 4 + 1] = color[1];
+      colors[cursor * 4 + 2] = color[2];
+      colors[cursor * 4 + 3] = color[3];
+      strengths[cursor] = linkStrengthFor(
+        next.nodeFreshness[link.source] ?? positionMs,
+        next.nodeFreshness[link.target] ?? positionMs,
+        positionMs,
+      );
+      cursor += 1;
+    }
+
+    visibleLinkIndices = indices;
+    if (setChanged || visualChanged) {
+      graph.setLinks(pairs);
+      if (pairCount > 0) {
+        graph.setLinkColors(colors);
+        graph.setLinkStrength(strengths);
+      }
+      linkSetInitialized = true;
+      return true;
+    }
+    // Тот же состав связей: обновляем только силы пружин (давность могла
+    // измениться при сдвиге позиции).
+    if (pairCount > 0) graph.setLinkStrength(strengths);
+    return false;
+  }
+
+  function applyFrame(
+    next: TimelapseFrame,
+    opts: { cameraEvent: 'play-frame' | 'manual-jump' | 'filter-change' | 'pause' | 'live-update'; fit?: boolean },
+  ): void {
+    if (graph === null || index === null) return;
+    hideLinkLabel();
+    frame = next;
+    positionMs = next.positionMs;
+    applyPositions(next);
+    const linksChanged = applyLinks(next);
+
+    // Сдвигаем прежние состояния после применения.
+    prevNodeState = next.nodeState.slice();
+    prevNodeHighlighted = next.nodeHighlighted.slice();
+    prevLinkState = next.linkState.slice();
+    prevLinkHighlighted = next.linkHighlighted.slice();
+
+    // Перегрев симуляции: новые точки/связи плавно расходятся; при смене
+    // только цветов/размеров (например, подсветка) симуляцию не трогаем.
+    const requiresSim = linksChanged || next.visibleNodeCount !== prevVisibleNodeCount;
+    prevVisibleNodeCount = next.visibleNodeCount;
+    if (requiresSim) {
+      const alpha = playing ? 0.35 : 0.6;
+      graph.render(alpha, 0);
+      if (!graph.isSimulationRunning) graph.start(alpha);
+    } else {
+      graph.render(undefined, 0);
+    }
+
+    // Камера: политика вынесена в camera.ts.
+    let fit = opts.fit === true;
+    if (!fit) {
+      const action = cameraActionFor({
+        kind: opts.cameraEvent,
+        playing,
+        visibleNodeCount: next.visibleNodeCount,
+        nodesInViewCount: countNodesInView(next),
+      });
+      fit = action === 'fit';
+    }
+    if (fit) fitNetwork();
+
+    // Оверлей облачков: набор кандидатов мог измениться.
+    syncCloudSelection(next, false);
+    emitFrame();
+  }
+
+  /** Сколько видимых мыслей кадра сейчас в поле зрения (для политики камеры). */
+  function countNodesInView(next: TimelapseFrame): number {
+    if (graph === null || !ready) return next.visibleNodeCount;
+    try {
+      const sample = graph.getSampledPoints({ nonBlocking: true });
+      let count = 0;
+      for (const pointIndex of sample.indices) {
+        if ((next.nodeState[pointIndex] ?? NODE_ABSENT) !== NODE_ABSENT) count += 1;
+      }
+      return count;
+    } catch {
+      return next.visibleNodeCount > 0 ? 1 : 0;
+    }
+  }
+
+  /** Пересчитать кадр по текущей позиции и применить. */
+  function recomputeFrame(
+    cameraEvent: 'play-frame' | 'manual-jump' | 'filter-change' | 'pause' | 'live-update',
+    opts: { fit?: boolean } = {},
+  ): void {
+    if (index === null) return;
+    const next = frameAt(index, positionMs);
+    applyFrame(next, { cameraEvent, fit: opts.fit });
+  }
+
+  // --- Облачка --------------------------------------------------------------
+
+  function currentVisibleIds(next: TimelapseFrame): string[] {
+    if (index === null || next.visibleNodeCount === 0 || next.visibleNodeCount > CLOUD_DOM_BUDGET) {
+      return [];
+    }
+    const ids: string[] = [];
+    for (let i = 0; i < next.nodeState.length; i += 1) {
+      if ((next.nodeState[i] ?? NODE_ABSENT) !== NODE_ABSENT) ids.push(index.thoughts[i]!.id);
+    }
+    return ids;
+  }
+
+  function cloudModeFor(next: TimelapseFrame, ids: string[]): 'dom' | 'points' | 'none' {
+    if (next.visibleNodeCount === 0) return 'none';
+    if (ids.length === 0) return 'points';
+    if (graph === null || !ready) return 'points';
+    if (fitSyncFrames > 0) return 'points';
+    const zoom = graph.getZoomLevel();
+    const zoomedIn = zoom >= lastFitZoom * CLOUD_ZOOM_RATIO;
+    return zoomedIn && detailsReadyForAll(ids) ? 'dom' : 'points';
+  }
+
+  function detailsReadyForAll(ids: readonly string[]): boolean {
+    for (const id of ids) if (!detailsCache.has(id)) return false;
+    return true;
+  }
+
+  function requestDetails(ids: readonly string[]): void {
+    if (detailsLoading) return;
+    const missing: string[] = [];
+    for (const id of ids) {
+      if (!detailsCache.has(id) && missing.length < 100) missing.push(id);
+    }
+    if (missing.length === 0) return;
+    detailsLoading = true;
+    void etn.thoughts
+      .resolve(currentNetworkId(), missing)
+      .then((refs) => {
+        for (const ref of refs) detailsCache.set(ref.id, ref);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        detailsLoading = false;
+        if (destroyed) return;
+        // Продолжить загрузку оставшихся и перестроить облачка.
+        requestDetails(cloudDesiredIds);
+        if (frame !== null) syncCloudSelection(frame, true);
+      });
+  }
+
+  function cloudActionsFor(thoughtId: string, title: string): ThoughtCloudActions {
+    return {
+      onClick: (id) => {
+        if (!playing) callbacks.onThoughtClick(id);
+      },
+      onContextMenu: (event, id) => {
+        if (!playing) callbacks.onThoughtMenu(event, id, title);
+      },
+    };
+  }
+
+  function rebuildCloudElements(): void {
+    for (const element of cloudElements.values()) element.remove();
+    cloudElements = new Map();
+    if (cloudMode !== 'dom' || index === null) return;
+    for (const id of cloudDesiredIds) {
+      const ref = detailsCache.get(id);
+      if (ref === undefined) continue;
+      const cloudIndex = index.thoughtIndexById.get(id);
+      if (cloudIndex === undefined) continue;
+      const state = frame?.nodeState[cloudIndex] ?? NODE_ACTIVE;
+      const wrapper = div('timelapse-cloud');
+      wrapper.dataset['thoughtId'] = id;
+      // Визуальные поля мысли читает фабрика облачка (S1, guard-thought-cloud):
+      // передаём снимок мысли целиком, меняя только состояние кадра.
+      const cloud = createThoughtCloud(
+        { ...ref, active: state === NODE_ACTIVE, marked_for_deletion: false },
+        {
+          profile: 'timelapse',
+          width: 'fixed',
+          navigation: false,
+          actions: cloudActionsFor(ref.id, ref.title),
+        },
+      );
+      wrapper.append(cloud);
+      cloudsHost.append(wrapper);
+      cloudElements.set(id, wrapper);
+    }
+  }
+
+  function syncCloudSelection(next: TimelapseFrame, force: boolean): void {
+    const ids = currentVisibleIds(next);
+    const desiredChanged =
+      ids.length !== cloudDesiredIds.length ||
+      ids.some((id, i) => id !== cloudDesiredIds[i]);
+    if (desiredChanged) cloudDesiredIds = ids;
+    if (desiredChanged || force) {
+      if (ids.length > 0) requestDetails(ids);
+      const targetMode = cloudModeFor(next, ids);
+      const modeChanged = targetMode !== cloudMode;
+      // Режим dom перестраивается при смене набора/деталей.
+      if (targetMode === 'dom' && (modeChanged || desiredChanged || cloudElements.size === 0 || force)) {
+        cloudMode = 'dom';
+        rebuildCloudElements();
+        if (graph !== null && ready) {
+          const indices: number[] = [];
+          for (const id of ids) {
+            const ci = index!.thoughtIndexById.get(id);
+            if (ci !== undefined) indices.push(ci);
+          }
+          trackedIndices = indices;
+          graph.trackPointPositionsByIndices(trackedIndices);
+        }
+      } else {
+        cloudMode = targetMode;
+      }
+      if (cloudMode !== 'dom') {
+        for (const element of cloudElements.values()) element.remove();
+        cloudElements = new Map();
+      }
+    } else {
+      // Набор прежний: пересчитать режим (зум мог измениться без смены кадра).
+      const targetMode = cloudModeFor(next, ids);
+      if (targetMode !== cloudMode) {
+        if (targetMode === 'dom') {
+          cloudMode = 'dom';
+          rebuildCloudElements();
+          if (graph !== null && ready) {
+            const indices: number[] = [];
+            for (const id of ids) {
+              const ci = index!.thoughtIndexById.get(id);
+              if (ci !== undefined) indices.push(ci);
+            }
+            trackedIndices = indices;
+            graph.trackPointPositionsByIndices(trackedIndices);
+          }
+        } else {
+          cloudMode = targetMode;
+          for (const element of cloudElements.values()) element.remove();
+          cloudElements = new Map();
+        }
+      }
+    }
+    if (frame !== null) setRootAttrs();
+  }
+
+  function updateCloudOverlay(now: number): void {
+    if (graph === null || !ready || frame === null) return;
+    if (now - lastCloudPosUpdate < CLOUD_POSITION_INTERVAL_MS) return;
+    lastCloudPosUpdate = now;
+    // Режим зависит от зума: при отдалении облачка превращаются в точки.
+    const targetMode = cloudModeFor(frame, cloudDesiredIds);
+    if (targetMode !== cloudMode) {
+      syncCloudSelection(frame, false);
+      emitFrame();
+    }
+    if (cloudMode !== 'dom' || cloudElements.size === 0) return;
+    const tracked = graph.getTrackedPointPositionsMap({ nonBlocking: true });
+    const width = root.clientWidth;
+    const height = root.clientHeight;
+    for (const [id, wrapper] of cloudElements) {
+      const ci = index!.thoughtIndexById.get(id);
+      const pos = ci === undefined ? undefined : tracked.get(ci);
+      if (pos === undefined) {
+        wrapper.classList.add('hidden');
+        continue;
+      }
+      const [sx, sy] = graph.spaceToScreenPosition([pos[0], pos[1]]);
+      if (sx < -120 || sy < -120 || sx > width + 120 || sy > height + 120) {
+        wrapper.classList.add('hidden');
+        continue;
+      }
+      wrapper.classList.remove('hidden');
+      wrapper.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%, -50%)`;
+    }
+  }
+
+  // --- Жесты, клики, контекстное меню, подпись связи -----------------------
+
+  function handlePointClick(pointIndex: number): void {
+    if (playing || index === null || frame === null) return;
+    if ((frame.nodeState[pointIndex] ?? NODE_ABSENT) === NODE_ABSENT) return;
+    const thought = index.thoughts[pointIndex];
+    if (thought === undefined) return;
+    callbacks.onThoughtClick(thought.id);
+  }
+
+  function handlePointMenu(pointIndex: number, event: MouseEvent): void {
+    if (playing || index === null || frame === null) return;
+    if ((frame.nodeState[pointIndex] ?? NODE_ABSENT) === NODE_ABSENT) return;
+    const thought = index.thoughts[pointIndex];
+    if (thought === undefined) return;
+    const ref = detailsCache.get(thought.id);
+    callbacks.onThoughtMenu(event, thought.id, ref?.title ?? thought.id);
+  }
+
+  function linkIdForCosmosIndex(linkIndex: number): string | null {
+    const original = visibleLinkIndices[linkIndex];
+    if (original === undefined || index === null) return null;
+    const link = index.links[original];
+    return link?.id ?? null;
+  }
+
+  function handleLinkClick(linkIndex: number, event: MouseEvent): void {
+    if (playing) return;
+    const linkId = linkIdForCosmosIndex(linkIndex);
+    if (linkId === null) return;
+    // Клик по связи на паузе — то же контекстное меню связи, что на холсте.
+    callbacks.onLinkMenu(event, linkId);
+  }
+
+  function handleLinkMenu(linkIndex: number, event: MouseEvent): void {
+    if (playing) return;
+    const linkId = linkIdForCosmosIndex(linkIndex);
+    if (linkId === null) return;
+    callbacks.onLinkMenu(event, linkId);
+  }
+
+  function handleLinkHover(linkIndex: number): void {
+    if (playing) return;
+    const linkId = linkIdForCosmosIndex(linkIndex);
+    if (linkId === null) return;
+    hoveredLinkId = linkId;
+    const seq = ++hoveredLinkSeq;
+    if (linkTypesCache.has(linkId)) {
+      showLinkLabel(linkId);
+      return;
+    }
+    void etn.links
+      .get(currentNetworkId(), linkId)
+      .then((link) => {
+        linkTypesCache.set(linkId, { type_id: link.type_id });
+        if (seq === hoveredLinkSeq && hoveredLinkId === linkId && !playing && !destroyed) {
+          showLinkLabel(linkId);
+        }
+      })
+      .catch(() => undefined);
+  }
+
+  function handleLinkOut(): void {
+    hideLinkLabel();
+  }
+
+  // --- Цикл кадров ----------------------------------------------------------
+
+  function loop(now: number): void {
+    if (destroyed) return;
+    rafId = requestAnimationFrame(loop);
+    const dt = lastLoopNow === 0 ? 0 : Math.min(250, now - lastLoopNow);
+    lastLoopNow = now;
+    if (graph === null || !ready) return;
+
+    if (playing && clock !== null) {
+      const cfg = playbackConfig();
+      if (cfg !== null && dt > 0) {
+        const step = advancePlaybackClock(clock, dt, cfg);
+        if (step.skippedFromMs !== null) showSkipPlate();
+        clock = step.state;
+        if (clock.positionMs !== positionMs) {
+          positionMs = clock.positionMs;
+          callbacks.onPositionChange(positionMs);
+          if (now - lastVisualUpdate >= PLAYBACK_VISUAL_INTERVAL_MS || clock.done) {
+            lastVisualUpdate = now;
+            recomputeFrame('play-frame', { fit: true });
+          }
+        }
+        if (clock.done) {
+          // Финальный кадр «сегодня» применяем безусловно.
+          positionMs = range!.endMs;
+          callbacks.onPositionChange(positionMs);
+          recomputeFrame('play-frame', { fit: true });
+          stopPlaybackInternal(true);
+        }
+      }
+      if (fpsWindow !== null) {
+        fpsWindow = recordFpsFrame(fpsWindow, now);
+        if (fpsWindow.complete && !fpsWarned) {
+          const average = fpsWindowAverage(fpsWindow);
+          if (average !== null) {
+            avgFps = average;
+            setRootAttrs();
+            if (overBudgetReason({ webgl2: true, openMs, avgFps: average }) === 'fps' && !fpsWarned) {
+              fpsWarned = true;
+              callbacks.onBudgetWarning('fps');
+            }
+          }
+        }
+      }
+      if (now - lastFitAt >= PLAYBACK_FIT_INTERVAL_MS) {
+        lastFitAt = now;
+        fitNetwork();
+      }
+    }
+
+    graph.renderOneFrame();
+    framesRendered += 1;
+    if (fitSyncFrames > 0) {
+      fitSyncFrames -= 1;
+      lastFitZoom = Math.max(1e-6, graph.getZoomLevel());
+    }
+
+    if (!firstFrameDone && index !== null) {
+      firstFrameDone = true;
+      openMs = Math.max(0, now - openedAtMs);
+      root.dataset['timelapseOpenMs'] = String(Math.round(openMs));
+      if (overBudgetReason({ webgl2: true, openMs, avgFps: null }) === 'open') {
+        callbacks.onBudgetWarning('open');
+      }
+    }
+
+    updateCloudOverlay(now);
+  }
+
+  // --- Инициализация графа --------------------------------------------------
+
+  const graphConfig: GraphConfig = timelapseGraphConfig({
+    backgroundColor: [0, 0, 0, 0],
+    onPointClick: (pointIndex) => {
+      handlePointClick(pointIndex);
+    },
+    onPointContextMenu: (pointIndex, _position, event) => {
+      handlePointMenu(pointIndex, event);
+    },
+    onLinkClick: (linkIndex, event) => {
+      handleLinkClick(linkIndex, event);
+    },
+    onLinkContextMenu: (linkIndex, event) => {
+      handleLinkMenu(linkIndex, event);
+    },
+    onLinkMouseOver: (linkIndex) => {
+      handleLinkHover(linkIndex);
+    },
+    onLinkMouseOut: () => {
+      handleLinkOut();
+    },
+  });
+
+  const created = new Graph(graphHost as HTMLDivElement, graphConfig);
+  graph = created;
+  root.addEventListener(
+    'mousemove',
+    (event) => {
+      lastMouse = { x: event.clientX, y: event.clientY };
+      updateLinkLabelPosition();
+    },
+    { passive: true },
+  );
+  root.addEventListener('mouseleave', () => {
+    hideLinkLabel();
+  });
+
+  void created.ready
+    .then(() => {
+      if (destroyed) return;
+      ready = true;
+      lastFitZoom = Math.max(1e-6, created.getZoomLevel());
+      syncGestures();
+      // Дожидаемся данных, если setData уже вызван до готовности графа.
+      if (index !== null) {
+        pendingReset = true;
+        recomputeFrame('filter-change', { fit: true });
+      }
+      rafId = requestAnimationFrame(loop);
+    })
+    .catch(() => {
+      if (destroyed) return;
+      callbacks.onBudgetWarning('no-webgl2');
+      root.classList.add('hidden');
+    });
+
+  // --- Публичный API --------------------------------------------------------
+
+  function stopPlaybackInternal(notify: boolean): void {
+    if (!playing) return;
+    playing = false;
+    clock = null;
+    syncGestures();
+    root.dataset['timelapsePlaying'] = 'false';
+    if (notify) callbacks.onPlaybackStop();
+  }
+
+  const handle: TimelapseEngineHandle = {
+    available: true,
+
+    setData(nextIndex, opts) {
+      if (destroyed) return;
+      const previous = index;
+      index = nextIndex;
+      positionMs = opts.positionMs;
+      range = opts.range;
+      scale = opts.scale;
+      firstDayOfWeek = opts.firstDayOfWeek;
+      speedDaysPerSec = opts.speedDaysPerSec;
+
+      // Укладка сохраняется, пока прежние мысли идут тем же префиксом
+      // индексов (смена масштаба, живое добавление в конец снимка).
+      const samePrefix =
+        previous !== null &&
+        nextIndex.thoughts.length >= previous.thoughts.length &&
+        previous.thoughts.every((thought, i) => nextIndex.thoughts[i]?.id === thought.id);
+      const reset =
+        opts.reason === 'load' ||
+        opts.reason === 'filter' ||
+        previous === null ||
+        !samePrefix;
+
+      if (reset) {
+        pendingReset = true;
+        prevNodeState = new Uint8Array(0);
+        prevNodeHighlighted = new Uint8Array(0);
+        prevLinkState = new Uint8Array(0);
+        prevLinkHighlighted = new Uint8Array(0);
+        linkSetInitialized = false;
+        prevVisibleNodeCount = 0;
+        cloudDesiredIds = [];
+        cloudElements = new Map();
+        cloudMode = 'none';
+        cloudsHost.replaceChildren();
+      } else if (previous !== null && graph !== null && ready) {
+        // Живое добавление мыслей/связей: сохраняем GPU-укладку, новый хвост
+        // появляется в центре через обычный дифф кадра.
+        if (nextIndex.thoughts.length > previous.thoughts.length) {
+          const oldCount = previous.thoughts.length;
+          const newCount = nextIndex.thoughts.length;
+          const read = graph.getPointPositionsArray(positions);
+          const nextPositions = new Float32Array(newCount * 2);
+          nextPositions.fill(Number.NaN);
+          for (let i = 0; i < oldCount; i += 1) {
+            nextPositions[i * 2] = read[i * 2] ?? Number.NaN;
+            nextPositions[i * 2 + 1] = read[i * 2 + 1] ?? Number.NaN;
+          }
+          positions = nextPositions;
+          graph.setPointPositions(positions, true);
+          const nextNodeState = new Uint8Array(newCount);
+          nextNodeState.set(prevNodeState.subarray(0, oldCount));
+          prevNodeState = nextNodeState;
+          const nextHighlighted = new Uint8Array(newCount);
+          nextHighlighted.set(prevNodeHighlighted.subarray(0, oldCount));
+          prevNodeHighlighted = nextHighlighted;
+        }
+        if (nextIndex.links.length > prevLinkState.length) {
+          const nextLinks = new Uint8Array(nextIndex.links.length);
+          nextLinks.set(prevLinkState);
+          prevLinkState = nextLinks;
+          const nextLinkHl = new Uint8Array(nextIndex.links.length);
+          nextLinkHl.set(prevLinkHighlighted);
+          prevLinkHighlighted = nextLinkHl;
+        }
+      }
+      if (graph === null || !ready || index === null) return;
+      const fit = reset || playing;
+      recomputeFrame(reset ? 'filter-change' : opts.reason === 'live' ? 'live-update' : 'manual-jump', {
+        fit,
+      });
+    },
+
+    setPosition(ms) {
+      if (destroyed || index === null) return;
+      positionMs = ms;
+      if (graph === null || !ready) return;
+      if (clock !== null && range !== null) {
+        clock = { ...clock, positionMs: ms, residualMs: 0, done: isAtToday(ms, range) };
+      }
+      recomputeFrame(playing ? 'play-frame' : 'manual-jump', { fit: playing });
+    },
+
+    startPlayback() {
+      if (destroyed || index === null || range === null) return;
+      if (playing) return;
+      playing = true;
+      clock = createPlaybackClock(positionMs, positionMs >= range.endMs);
+      fpsWindow = startFpsWindow(performance.now());
+      avgFps = null;
+      fpsWarned = false;
+      lastFitAt = 0;
+      hideLinkLabel();
+      syncGestures();
+      root.dataset['timelapsePlaying'] = 'true';
+      fitNetwork();
+      recomputeFrame('play-frame', { fit: true });
+    },
+
+    stopPlayback(notify = true) {
+      stopPlaybackInternal(notify);
+    },
+
+    focusThought(thoughtId) {
+      if (destroyed || index === null || frame === null || graph === null || !ready) return false;
+      const ci = index.thoughtIndexById.get(thoughtId);
+      if (ci === undefined) return false;
+      if ((frame.nodeState[ci] ?? NODE_ABSENT) === NODE_ABSENT) return false;
+      const targetScale = Math.max(SEARCH_ZOOM_SCALE, lastFitZoom * 1.6);
+      graph.zoomToPointByIndex(ci, 0, targetScale, true, false);
+      return true;
+    },
+
+    fitNetwork() {
+      fitNetwork();
+    },
+
+    refreshTheme() {
+      theme = readThemeBackground();
+      palette = resolveTimelapsePalette(theme.background, theme.mode);
+      if (index !== null && ready && graph !== null) {
+        recomputeFrame(playing ? 'play-frame' : 'pause', { fit: false });
+      }
+    },
+
+    clear() {
+      if (destroyed) return;
+      const wasPlaying = playing;
+      if (wasPlaying) stopPlaybackInternal(false);
+      index = null;
+      frame = null;
+      range = null;
+      pendingReset = true;
+      prevNodeState = new Uint8Array(0);
+      prevNodeHighlighted = new Uint8Array(0);
+      prevLinkState = new Uint8Array(0);
+      prevLinkHighlighted = new Uint8Array(0);
+      linkSetInitialized = false;
+      prevVisibleNodeCount = 0;
+      visibleLinkIndices = [];
+      cloudDesiredIds = [];
+      cloudElements = new Map();
+      cloudMode = 'none';
+      cloudsHost.replaceChildren();
+      hideLinkLabel();
+      if (graph !== null && ready) {
+        try {
+          positions = new Float32Array(0);
+          graph.setPointPositions(positions, true);
+          graph.setLinks(new Uint32Array(0));
+          graph.render(0, 0);
+        } catch {
+          // Очистка до готовности/после ошибки графа не должна ломать экран.
+        }
+      }
+      emitFrame();
+    },
+
+    metrics() {
+      return {
+        webgl2,
+        openMs,
+        avgFps,
+        framesRendered,
+        cloudMode,
+        visibleNodes: frame?.visibleNodeCount ?? 0,
+        visibleLinks: frame?.visibleLinkCount ?? 0,
+      };
+    },
+
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      cancelAnimationFrame(rafId);
+      if (skipTimer !== null) {
+        clearTimeout(skipTimer);
+        skipTimer = null;
+      }
+      playing = false;
+      clock = null;
+      cloudElements = new Map();
+      try {
+        graph?.destroy();
+      } catch {
+        // Уничтожение графа не должно ломать teardown экрана.
+      }
+      graph = null;
+      root.remove();
+    },
+  };
+
+  return handle;
+}

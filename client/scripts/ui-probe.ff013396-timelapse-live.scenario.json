@@ -1,0 +1,244 @@
+{
+  "name": "ff013396-timelapse-live-filter",
+  "description": "GUI-сценарий задачи ff013396 (волна 4 ТП aa432b2b, сценарий c0d13c51 «живая сеть и отбор»): ползунок на «сегодня», сеть живёт. Проверяет: новые мысли и связи приходят на существующих WS-событиях и появляются на «сегодня» сразу (кадр и видимые счётчики); новая дневниковая запись подсвечивает цель в периоде; закрытие мысли на «сегодня» не убирает её до следующей границы периода; на прошлой позиции картинка заморожена (события копятся, кадр не меняется), возврат на «сегодня» применяет накопленное; отбор по ключевому слову в настройках и масштаб недели оставляют только отобранные мысли и связи между ними, подсвечивают неделю под ползунком. Тексты не сверяются — только DOM и программные значения. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ff013396-timelapse-live.scenario.json --out .tmp/ff013396/gui-live.",
+  "timeout": 180000,
+  "stand": { "stubMain": true, "scenarioSeed": "ui-probe.17938f0d-timelapse-seed.mjs" },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.view-switch') !== null"
+    },
+    { "name": "switch-to-timelapse", "key": "6", "modifiers": ["alt", "shift"] },
+    {
+      "name": "timelapse-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.timelapse-view[data-timelapse-history-state=\"ready\"]') !== null"
+    },
+    {
+      "name": "engine-ready",
+      "timeout": 30000,
+      "waitFor": "(() => { const c = document.querySelector('.timelapse-canvas'); return c !== null && c.dataset.timelapseEngine === 'cosmos' && Number(c.dataset.timelapseOpenMs || '0') > 0; })()"
+    },
+    {
+      "name": "to-today",
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .date-field-input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2099-01-01'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "at-today-ready",
+      "timeout": 30000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return view?.dataset.timelapseAtToday === 'true' && view.dataset.timelapseLiveDirty === 'false' && view.dataset.timelapseFrameThoughts !== '0'; })()"
+    },
+    {
+      "name": "today-baseline",
+      "probe": "(async () => { const view = document.querySelector('.timelapse-view'); const c = document.querySelector('.timelapse-canvas'); const history = await window.etn.networks.timelapseHistory('{{networkId}}'); window.__live = { thoughts: history.thoughts.length, links: history.links.length, events: Number(view.dataset.timelapseLiveEvents || 0), position: Number(view.dataset.timelapsePosition) }; return { atToday: view.dataset.timelapseAtToday === 'true', frameThoughtsMatch: Number(view.dataset.timelapseFrameThoughts) === history.thoughts.length, frameLinksMatch: Number(view.dataset.timelapseFrameLinks) === history.links.length, visibleThoughtsMatch: Number(view.dataset.timelapseVisibleThoughts) === history.thoughts.length, highlightedZero: view.dataset.timelapseFrameHighlighted === '0', liveDirtyFalse: view.dataset.timelapseLiveDirty === 'false', historyNonEmpty: history.thoughts.length >= 3 && history.links.length >= 1, playDisabledAtToday: view.dataset.timelapsePlayDisabled === 'true', engineNodesMatch: Number(c?.dataset.timelapseVisibleNodes || -1) === history.thoughts.length }; })()",
+      "expect": {
+        "atToday": true,
+        "frameThoughtsMatch": true,
+        "frameLinksMatch": true,
+        "visibleThoughtsMatch": true,
+        "highlightedZero": true,
+        "liveDirtyFalse": true,
+        "historyNonEmpty": true,
+        "playDisabledAtToday": true,
+        "engineNodesMatch": true
+      }
+    },
+    {
+      "name": "live-create-thought-a",
+      "probe": "(async () => { const th = await window.etn.thoughts.create('{{networkId}}', { title: 'Live alpha ff013396', create_link: { direction: 'parent', target_thought_id: '{{centerId}}' } }); window.__liveA = th.id; return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "live-thought-a-applied",
+      "timeout": 20000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const c = document.querySelector('.timelapse-canvas'); const t = String(window.__live.thoughts + 1); const l = String(window.__live.links + 1); return view?.dataset.timelapseFrameThoughts === t && view.dataset.timelapseVisibleThoughts === t && view.dataset.timelapseFrameLinks === l && view.dataset.timelapseVisibleLinks === l && view.dataset.timelapseLiveDirty === 'false' && c?.dataset.timelapseVisibleNodes === t && Number(view.dataset.timelapseLiveEvents || 0) > window.__live.events; })()"
+    },
+    {
+      "name": "live-create-thought-b",
+      "probe": "(async () => { const th = await window.etn.thoughts.create('{{networkId}}', { title: 'Live beta ff013396', create_link: { direction: 'parent', target_thought_id: window.__liveA } }); window.__liveB = th.id; return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "live-thought-b-applied",
+      "timeout": 20000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const t = String(window.__live.thoughts + 2); const l = String(window.__live.links + 2); return view?.dataset.timelapseFrameThoughts === t && view.dataset.timelapseVisibleThoughts === t && view.dataset.timelapseFrameLinks === l && view.dataset.timelapseVisibleLinks === l && view.dataset.timelapseLiveDirty === 'false'; })()"
+    },
+    {
+      "name": "live-create-diary",
+      "probe": "(async () => { const now = new Date().toISOString(); const c = await window.etn.comments.create('{{networkId}}', 'thought', '{{centerId}}', { kind: 'chronological', title: 'Live diary ff013396', body_md: 'live record', valid_from: now, valid_to: now }); window.__liveDiary = c.id; return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "live-diary-highlight",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapseFrameHighlighted === '1' && document.querySelector('.timelapse-view')?.dataset.timelapseLiveDirty === 'false'"
+    },
+    {
+      "name": "live-diary-result",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); return { highlightedOne: view.dataset.timelapseFrameHighlighted === '1', frameThoughtsStill: Number(view.dataset.timelapseFrameThoughts) === window.__live.thoughts + 2, frameLinksStill: Number(view.dataset.timelapseFrameLinks) === window.__live.links + 2, liveDirtyFalse: view.dataset.timelapseLiveDirty === 'false' }; })()",
+      "expect": {
+        "highlightedOne": true,
+        "frameThoughtsStill": true,
+        "frameLinksStill": true,
+        "liveDirtyFalse": true
+      }
+    },
+    {
+      "name": "live-closure-processed",
+      "eval": "(() => { window.__eventsBeforeClose = Number(document.querySelector('.timelapse-view')?.dataset.timelapseLiveEvents || 0); return 'ok'; })()"
+    },
+    {
+      "name": "live-close-thought-a",
+      "probe": "(async () => { const t = await window.etn.thoughts.get('{{networkId}}', window.__liveA); await window.etn.thoughts.update('{{networkId}}', window.__liveA, { active: false }, t.version); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "live-closure-event-wait",
+      "timeout": 15000,
+      "waitFor": "Number(document.querySelector('.timelapse-view')?.dataset.timelapseLiveEvents || 0) > window.__eventsBeforeClose"
+    },
+    {
+      "name": "live-closure-boundary-result",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); return { stillVisibleAtToday: Number(view.dataset.timelapseFrameThoughts) === window.__live.thoughts + 2, stillLinkedAtToday: Number(view.dataset.timelapseFrameLinks) === window.__live.links + 2, liveDirtyFalse: view.dataset.timelapseLiveDirty === 'false', highlightedOne: view.dataset.timelapseFrameHighlighted === '1' }; })()",
+      "expect": {
+        "stillVisibleAtToday": true,
+        "stillLinkedAtToday": true,
+        "liveDirtyFalse": true,
+        "highlightedOne": true
+      }
+    },
+    {
+      "name": "move-to-past",
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .date-field-input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-11-16'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "past-frame-ready",
+      "timeout": 30000,
+      "waitFor": "(async () => { const list = await window.etn.networks.list(); const net = list.find((n) => n.id === '{{networkId}}'); const fdw = net?.first_day_of_week ?? 1; const d = new Date(2026, 10, 16); const jsDow = d.getDay(); const fdwJs = fdw === 7 ? 0 : fdw; const offset = (jsDow - fdwJs + 7) % 7; const expected = new Date(d.getFullYear(), d.getMonth(), d.getDate() - offset).getTime(); const view = document.querySelector('.timelapse-view'); return Number(view.dataset.timelapsePosition) === expected && view.dataset.timelapseAtToday === 'false' && view.dataset.timelapseFrameThoughts === '3' && view.dataset.timelapseFrameLinks === '1' && view.dataset.timelapseFrameHighlighted === '0'; })()"
+    },
+    {
+      "name": "past-baseline",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); window.__past = { events: Number(view.dataset.timelapseLiveEvents || 0), position: Number(view.dataset.timelapsePosition) }; return { pastThoughtsThree: view.dataset.timelapseFrameThoughts === '3', pastLinksOne: view.dataset.timelapseFrameLinks === '1', pastHighlightedZero: view.dataset.timelapseFrameHighlighted === '0', notToday: view.dataset.timelapseAtToday === 'false', liveDirtyFalse: view.dataset.timelapseLiveDirty === 'false' }; })()",
+      "expect": {
+        "pastThoughtsThree": true,
+        "pastLinksOne": true,
+        "pastHighlightedZero": true,
+        "notToday": true,
+        "liveDirtyFalse": true
+      }
+    },
+    {
+      "name": "past-live-events",
+      "probe": "(async () => { const at = new Date(2026, 10, 16, 12, 0, 0, 0).toISOString(); await window.etn.comments.create('{{networkId}}', 'thought', '{{alphaId}}', { kind: 'chronological', title: 'Past diary ff013396', body_md: 'past record', valid_from: at, valid_to: at }); const th = await window.etn.thoughts.create('{{networkId}}', { title: 'Live gamma ff013396' }); window.__liveC = th.id; return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "past-frozen-wait",
+      "timeout": 20000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return Number(view.dataset.timelapseLiveEvents || 0) >= window.__past.events + 2 && view.dataset.timelapseLiveDirty === 'true'; })()"
+    },
+    {
+      "name": "past-frozen-frame",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); return { frozenThoughts: view.dataset.timelapseFrameThoughts === '3', frozenLinks: view.dataset.timelapseFrameLinks === '1', frozenHighlighted: view.dataset.timelapseFrameHighlighted === '0', liveDirtyTrue: view.dataset.timelapseLiveDirty === 'true', positionFrozen: Number(view.dataset.timelapsePosition) === window.__past.position, eventsCounted: Number(view.dataset.timelapseLiveEvents || 0) >= window.__past.events + 2 }; })()",
+      "expect": {
+        "frozenThoughts": true,
+        "frozenLinks": true,
+        "frozenHighlighted": true,
+        "liveDirtyTrue": true,
+        "positionFrozen": true,
+        "eventsCounted": true
+      }
+    },
+    {
+      "name": "back-to-today",
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .date-field-input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2099-01-01'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "deferred-applied",
+      "timeout": 30000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const t = String(window.__live.thoughts + 3); const l = String(window.__live.links + 2); return view?.dataset.timelapseAtToday === 'true' && view.dataset.timelapseFrameThoughts === t && view.dataset.timelapseVisibleThoughts === t && view.dataset.timelapseFrameLinks === l && view.dataset.timelapseFrameHighlighted === '1' && view.dataset.timelapseLiveDirty === 'false'; })()"
+    },
+    {
+      "name": "deferred-applied-probe",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); return { thoughtCount: view.dataset.timelapseFrameThoughts === String(window.__live.thoughts + 3), linkCount: view.dataset.timelapseFrameLinks === String(window.__live.links + 2), highlightedToday: view.dataset.timelapseFrameHighlighted === '1', liveDirtyCleared: view.dataset.timelapseLiveDirty === 'false', atToday: view.dataset.timelapseAtToday === 'true' }; })()",
+      "expect": {
+        "thoughtCount": true,
+        "linkCount": true,
+        "highlightedToday": true,
+        "liveDirtyCleared": true,
+        "atToday": true
+      }
+    },
+    { "name": "open-settings", "click": ".timelapse-toolbar .ui-btn--icon" },
+    {
+      "name": "settings-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const b = document.querySelector('.timelapse-settings-filter .ft-add-condition'); return b !== null && b.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "settings-scale-week",
+      "eval": "(() => { const rows = document.querySelectorAll('.timelapse-settings .timelapse-settings-row'); const scaleBtns = rows[0]?.querySelectorAll('.ui-segmented .ui-btn') ?? []; if (scaleBtns.length !== 3) throw new Error('no-scale-buttons'); scaleBtns[1].click(); return 'ok'; })()"
+    },
+    {
+      "name": "filter-install-helpers",
+      "eval": "(() => { const root = () => document.querySelector('.timelapse-settings-filter'); const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; const rows = () => [...(root()?.querySelectorAll('.ft-row') ?? [])]; window.__tl = { add: () => { const buttons = [...(root()?.querySelectorAll('.ft-add-condition') ?? [])].filter(vis); const b = buttons.pop(); if (b === undefined) return 'no-button'; b.click(); return 'ok'; }, openWhat: () => { const row = rows()[rows().length - 1]; const b = row?.querySelector('.ft-row__what'); if (b === null || b === undefined) return 'no-what'; b.click(); return 'ok'; }, pick: (key) => { const items = [...document.querySelectorAll('.ft-choice__item[data-key=\"' + key + '\"]')].filter(vis); const item = items.pop(); if (item === undefined) return 'no-item'; item.click(); return 'ok'; }, keywordInput: () => { const wraps = [...(root()?.querySelectorAll('.fv-keywords') ?? [])]; const wrap = wraps.pop(); return wrap?.querySelector('input[data-input=\"keywords\"]') ?? null; }, setKeyword: (value) => { const input = window.__tl.keywordInput(); if (input === null) return 'no-input'; input.focus(); input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); input.blur(); return 'ok'; } }; return true; })()"
+    },
+    { "name": "filter-add-condition", "probe": "window.__tl.add()", "expect": "ok" },
+    { "name": "filter-open-what", "probe": "window.__tl.openWhat()", "expect": "ok" },
+    {
+      "name": "filter-choice-keywords",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.ft-choice__item[data-key=\"keywords\"]')].some((x) => x.getBoundingClientRect().width > 0)"
+    },
+    { "name": "filter-pick-keywords", "probe": "window.__tl.pick('keywords')", "expect": "ok" },
+    {
+      "name": "filter-keyword-input-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const input = window.__tl.keywordInput(); return input !== null && input.getBoundingClientRect().width > 0; })()"
+    },
+    { "name": "filter-set-keyword", "probe": "window.__tl.setKeyword('17938f0d')", "expect": "ok" },
+    {
+      "name": "settings-apply",
+      "probe": "(() => { const d = [...document.querySelectorAll('.dialog-backdrop')].pop(); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); if (b === null || b === undefined) return 'no-apply'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "filter-applied",
+      "timeout": 30000,
+      "waitFor": "(() => { if (document.querySelector('.timelapse-settings') !== null) return false; const view = document.querySelector('.timelapse-view'); return view?.dataset.timelapseScale === 'week' && view.dataset.timelapseFilterActive === 'true' && view.dataset.timelapseFilterLoading === 'false' && view.dataset.timelapseFilterError === '' && view.dataset.timelapseFilterCount === '3' && view.dataset.timelapseVisibleThoughts === '3' && view.dataset.timelapseVisibleLinks === '1' && view.dataset.timelapseFrameThoughts === '3' && view.dataset.timelapseFrameLinks === '1'; })()"
+    },
+    {
+      "name": "filter-result",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const hl = document.querySelector('.timestrip-highlight'); const ps = Number(hl?.getAttribute('data-period-start')); const pe = Number(hl?.getAttribute('data-period-end')); const span = (pe - ps) / 86400000; return { scaleWeek: view.dataset.timelapseScale === 'week', filterActive: view.dataset.timelapseFilterActive === 'true', filterCountThree: view.dataset.timelapseFilterCount === '3', visibleThoughtsThree: view.dataset.timelapseVisibleThoughts === '3', visibleLinksOne: view.dataset.timelapseVisibleLinks === '1', frameThoughtsThree: view.dataset.timelapseFrameThoughts === '3', frameLinksOne: view.dataset.timelapseFrameLinks === '1', frameHighlightedZero: view.dataset.timelapseFrameHighlighted === '0', weekHighlight: ps === Number(view.dataset.timelapsePosition) && span >= 6.9 && span <= 7.1, liveDirtyFalse: view.dataset.timelapseLiveDirty === 'false', atToday: view.dataset.timelapseAtToday === 'true' }; })()",
+      "expect": {
+        "scaleWeek": true,
+        "filterActive": true,
+        "filterCountThree": true,
+        "visibleThoughtsThree": true,
+        "visibleLinksOne": true,
+        "frameThoughtsThree": true,
+        "frameLinksOne": true,
+        "frameHighlightedZero": true,
+        "weekHighlight": true,
+        "liveDirtyFalse": true,
+        "atToday": true
+      }
+    }
+  ]
+}

@@ -127,6 +127,14 @@ export const THIRD_PARTY_COMPONENTS: readonly ThirdPartyComponent[] = [
     url: 'https://mermaid.js.org/',
     packages: ['mermaid'],
   },
+  // Движок укладки и отрисовки таймлапса (0.18.1, задача ff013396, ADR 7167fbe6).
+  {
+    title: 'cosmos.gl Graph',
+    license: 'MIT',
+    copyright: 'Copyright Contributors to the cosmos.gl project.',
+    url: 'https://cosmosgl.github.io/graph',
+    packages: ['@cosmos.gl/graph'],
+  },
   {
     title: 'D3',
     license: 'ISC',

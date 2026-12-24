@@ -1,19 +1,16 @@
 /**
  * Вид «Таймлапс» (задача f94af44b, элемент `76bf1cdc`, требования 7c98ebca,
- * 44ab45ce, bd2c865a; волна 1 ТП aa432b2b) — волна 3 (задача 17938f0d):
- * полоса времени, настройки, отбор, поиск мысли, состояние даты и позиция в
- * `ui_state`.
+ * 44ab45ce, bd2c865a; волна 1 ТП aa432b2b) — волны 3 (задача 17938f0d) и 4
+ * (задача ff013396): полоса времени, настройки, отбор, поиск мысли, состояние
+ * даты и позиция в `ui_state`, а также движок графа (`lib/timelapse/engine.ts`).
  *
  * **Что делает экран.** Читает метаданные истории сети
  * (`GET /networks/{id}/timelapse-history`, контракт 31f2bcdc) и локальное
  * состояние (`ui_state`, ключ {@link TIMELAPSE_STATE_KEY}); считает диапазон
  * полосы от самой ранней даты появления мысли до «сегодня» (61c6cce2),
  * масштаб по умолчанию — по возрасту сети (2de6d77d), позицию — с прижатием
- * к границам и сетке периодов (03b5f7fc). Полоса времени — новый модуль
- * `lib/timelapse/time-strip.ts` (ADR «Полоса времени таймлапса — отдельный
- * модуль lib/timelapse»): ось с тиками и подсветкой периода, ползунок
- * (`uiSlider`), поле точной даты (`dateField`), зум оси Ctrl+колесо, плашка
- * «Перемотка…».
+ * к границам и сетке периодов (03b5f7fc). Полоса времени — модуль
+ * `lib/timelapse/time-strip.ts`.
  *
  * **Отбор.** Редактор отбора в настройках (`settings-dialog.ts`) отдаёт
  * AST-определение (профиль `thoughts`, без дефолтов видимости); серверный
@@ -22,33 +19,42 @@
  * (`filterTimelapseHistory`): показываются только отобранные мысли и связи
  * между ними (0a0e323e, d32c34cd). Выдача истории при этом всегда полная.
  *
- * **Поиск мысли** (094c58ee): мысль есть на выбранный момент — запрос камеры
- * (`camera`; волна 4 `ff013396` наводит камеру), ещё не появилась — ползунок
+ * **Движок (волна 4).** Экран держит адаптер `createTimelapseEngine`
+ * (cosmos.gl, ADR 7167fbe6): на кадр позиции проецирует историю
+ * (`lib/timelapse/projection.ts`, правила таблицы решения 4), отдаёт движку
+ * укладку/камеру/облачка, слушает его колбэки. Одиночный клик по мысли на
+ * паузе открывает вкладку «Дневник» с первой записью периода (e66de4d9),
+ * правый клик — меню мысли/связи; подпись типа связи — DOM-слой на паузе
+ * (09eba8ab). Живые WS-события применяются редьюсером
+ * `lib/timelapse/live.ts`: на «сегодня» картина обновляется сразу, в прошлом
+ * замирает до перехода к «сегодня» (7dcb8bf1, a6646f0f). Предупреждение
+ * «сверх бюджета» (97be1611, b08948d0) — плашка поверх холста.
+ *
+ * **Поиск мысли** (094c58ee): мысль есть на выбранный момент — камера
+ * наводится на неё (`engine.focusThought`), ещё не появилась — ползунок
  * переходит к её появлению (`move`).
  *
  * **«Старт»/«Стоп»** (a1f8ad49). Кнопка недоступна на позиции «сегодня»
  * (`isAtToday`), в пустой сети, во время загрузки и ошибки. Воспроизведение
- * (движок) — волна 4: экран держит состояние `playing` и передаёт команды
- * подключённому драйверу (`setTimelapsePlaybackDriver`); без драйвера
- * переключается только состояние вида (холст — заглушка до волны 4).
- *
- * **Холст** до волны 4 остаётся заглушкой (`emptyState`): при первом входе
- * (позиция не запомнена) ползунок в начале диапазона, пустой холст и
- * подсказка нажать «Старт» (a6f53d18); пустая сеть — своё пустое состояние и
- * недоступный «Старт» (5425158f).
+ * ведёт движок; экран держит состояние `playing` и синхронизирует полосу.
  */
 
 import {
   STRUCTURES_QUERY_IDS_MAX_LIMIT,
+  type AnyRealtimeEvent,
   type FilterAst,
   type SearchNameHit,
   type TimelapseHistory,
 } from '@etn/shared';
 
-import { div, errText } from '../../lib/dom.js';
+import { showLinkContextMenu, showOutOfCanvasThoughtMenu } from '../../canvas/context-menu.js';
+import { div, errText, span } from '../../lib/dom.js';
 import { resolveFirstDayOfWeek, type FirstDayOfWeekSource } from '../../lib/dates.js';
+import { openRecordInEditor, openThoughtInEditor } from '../../editor/editor.js';
 import { etn } from '../../lib/etn.js';
-import { t } from '../../lib/i18n.js';
+import { cachedHomeId, getHomeId } from '../../lib/home.js';
+import { t, type MessageKey } from '../../lib/i18n.js';
+import { onRoutedRealtimeEvent } from '../../lib/live/index.js';
 import { notice } from '../../lib/notice.js';
 import {
   searchSuggestSource,
@@ -56,11 +62,24 @@ import {
   type SuggestEntry,
   type SuggestHandle,
 } from '../../lib/suggest-dropdown.js';
-import { iconButton, uiButton } from '../../lib/ui/button.js';
+import { BUTTON_LABEL_CLASS, iconButton, uiButton } from '../../lib/ui/button.js';
 import { emptyState, errorState, loadingState } from '../../lib/ui/empty-state.js';
 import { fieldInput } from '../../lib/ui/field.js';
 import { svgIcon } from '../../lib/ui/icon.js';
 import { declarePanel } from '../../lib/ui/panel-nav.js';
+import type { OverBudgetReason } from '../../lib/timelapse/budget.js';
+import {
+  createTimelapseEngine,
+  type TimelapseEngineHandle,
+  type TimelapseFrameInfo,
+} from '../../lib/timelapse/engine.js';
+import { applyTimelapseLiveEvent } from '../../lib/timelapse/live.js';
+import {
+  buildTimelapseIndex,
+  diaryActiveInPeriod,
+  type IndexedDiaryEntry,
+  type TimelapseIndex,
+} from '../../lib/timelapse/projection.js';
 import {
   appearanceByThoughtId,
   clampPosition,
@@ -176,8 +195,9 @@ export function toggleTimelapsePlayback(): boolean {
  */
 export function mountTimelapse(hostEl: HTMLElement): () => void {
   hostEl.replaceChildren();
+  const mountOpenedAt = performance.now();
 
-  // --- Разметка: строка над холстом, холст-заглушка, полоса времени --------
+  // --- Разметка: строка над холстом, холст, полоса времени ----------------
   const view = div('timelapse-view');
   const toolbar = div('timelapse-toolbar');
   const searchWrap = div('timelapse-search');
@@ -198,18 +218,31 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   const playBtn = uiButton({
     label: t('timelapse.action.start'),
     role: 'secondary',
+    prefix: svgIcon('play'),
     disabled: true,
     onClick: () => {
       togglePlay();
     },
   });
+  playBtn.classList.add('timelapse-play-btn');
   toolbar.append(searchWrap, toolbarSpacer, settingsBtn, playBtn);
 
   const canvasArea = div('timelapse-canvas-area');
-  // Центральная область вида — холст (до волны 4 заглушка), корень панели
-  // `screen.timelapse` (`guard-screen-panels`).
+  // Центральная область вида — заглушка/подсказка (волна 3) и холст движка
+  // (волна 4); корень панели `screen.timelapse` (`guard-screen-panels`).
   const canvasRoot = div('canvas-empty');
-  canvasArea.append(canvasRoot);
+  const budgetBanner = div('timelapse-budget-warning hidden');
+  const budgetText = span('', 'timelapse-budget-text');
+  const budgetBtn = uiButton({
+    label: t('timelapse.budget.narrow'),
+    role: 'secondary',
+    size: 's',
+    onClick: () => {
+      openSettings();
+    },
+  });
+  budgetBanner.append(budgetText, budgetBtn);
+  canvasArea.append(canvasRoot, budgetBanner);
   const stripHost = div('timelapse-strip-host');
   view.append(toolbar, canvasArea, stripHost);
   hostEl.append(view);
@@ -239,9 +272,58 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   let loadPromise: Promise<void> | null = null;
   let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
+  // Состояние волны 4: индекс проекции, движок, кадр, живой режим, бюджет.
+  let engine: TimelapseEngineHandle | null = null;
+  let index: TimelapseIndex | null = null;
+  let homeId: string | null = null;
+  let budgetReason: OverBudgetReason = null;
+  let lastFrameInfo: TimelapseFrameInfo | null = null;
+  let liveDirty = false;
+  let liveResync = false;
+  let liveUnsubscribe: (() => void) | null = null;
+  let liveEvents = 0;
+  let playIconPlaying: boolean | null = null;
+
   const firstDayOfWeek: FirstDayOfWeekSource = () => store.state.network?.first_day_of_week;
   const fdw = (): number => resolveFirstDayOfWeek(firstDayOfWeek);
   let lastFdw = fdw();
+
+  // --- Движок (cosmos.gl, ADR 7167fbe6, волна 4) ---------------------------
+  // Создаётся до подписок: при отсутствии WebGL2 сразу приходит `no-webgl2`
+  // (колбэк синхронный, состояние/DOM выше уже готовы).
+  engine = createTimelapseEngine({
+    container: canvasArea,
+    networkId: () => loadedNetworkId ?? store.state.networkId ?? '',
+    openedAtMs: mountOpenedAt,
+    callbacks: {
+      onPositionChange: (ms) => {
+        handleEnginePosition(ms);
+      },
+      onPlaybackStop: () => {
+        handleEnginePlaybackStop();
+      },
+      onBudgetWarning: (reason) => {
+        setBudgetWarning(reason);
+      },
+      onSkippingChange: (skipping) => {
+        strip.setSkipping(skipping);
+      },
+      onThoughtClick: (thoughtId) => {
+        handleThoughtClick(thoughtId);
+      },
+      onThoughtMenu: (event, thoughtId, title) => {
+        void showOutOfCanvasThoughtMenu({ event }, { id: thoughtId, title, dir: 'children' });
+      },
+      onLinkMenu: (event, linkId) => {
+        showLinkContextMenu(event, linkId);
+      },
+      onFrame: (info) => {
+        lastFrameInfo = info;
+        syncCanvasVisibility();
+        syncAttrs();
+      },
+    },
+  });
 
   // --- Полоса времени (новый модуль lib/timelapse/time-strip.ts) ----------
   const strip = createTimeStrip({
@@ -341,13 +423,25 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   }
 
   function syncPlayButton(): void {
-    if (playing) {
-      playBtn.textContent = t('timelapse.action.stop');
-      playBtn.disabled = range === null;
-    } else {
-      playBtn.textContent = t('timelapse.action.start');
-      playBtn.disabled = !canStart();
+    const text = playing ? t('timelapse.action.stop') : t('timelapse.action.start');
+    const labelEl = playBtn.querySelector<HTMLElement>(`.${BUTTON_LABEL_CLASS}`);
+    if (labelEl !== null) labelEl.textContent = text;
+    else playBtn.textContent = text;
+    if (playIconPlaying !== playing) {
+      playIconPlaying = playing;
+      const nextIcon = svgIcon(playing ? 'stop' : 'play');
+      const currentIcon = playBtn.querySelector(':scope > svg.icon');
+      if (currentIcon !== null) currentIcon.replaceWith(nextIcon);
+      else playBtn.prepend(nextIcon);
     }
+    playBtn.disabled = playing ? range === null : !canStart();
+  }
+
+  function syncCanvasVisibility(): void {
+    const busy = loading || error !== null || history === null || range === null;
+    const engineActive = engine !== null && engine.available && !busy;
+    const hideStub = engineActive && (lastFrameInfo?.visibleNodes ?? 0) > 0;
+    canvasRoot.classList.toggle('hidden', hideStub);
   }
 
   function syncAttrs(): void {
@@ -383,13 +477,186 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     view.setAttribute('data-timelapse-filter-loading', filterLoading ? 'true' : 'false');
     view.setAttribute('data-timelapse-filter-error', filterError === null ? '' : 'true');
     view.setAttribute('data-timelapse-camera-target', cameraTarget ?? '');
+    // Волна 4: состояние движка и кадра для стенда/наблюдателей.
+    view.setAttribute(
+      'data-timelapse-engine',
+      engine === null ? 'none' : engine.available ? 'cosmos' : 'unavailable',
+    );
+    view.setAttribute('data-timelapse-cloud-mode', lastFrameInfo?.cloudMode ?? 'none');
+    view.setAttribute('data-timelapse-budget-warning', budgetReason ?? '');
+    view.setAttribute('data-timelapse-frame-thoughts', String(lastFrameInfo?.visibleNodes ?? 0));
+    view.setAttribute('data-timelapse-frame-links', String(lastFrameInfo?.visibleLinks ?? 0));
+    view.setAttribute(
+      'data-timelapse-frame-highlighted',
+      String(lastFrameInfo?.highlightedNodes ?? 0),
+    );
+    view.setAttribute('data-timelapse-live-dirty', liveDirty || liveResync ? 'true' : 'false');
+    view.setAttribute('data-timelapse-live-events', String(liveEvents));
   }
 
   function syncAll(): void {
     syncStrip();
     renderCanvasState();
+    syncCanvasVisibility();
     syncPlayButton();
     syncAttrs();
+  }
+
+  function setBudgetWarning(reason: OverBudgetReason): void {
+    budgetReason = reason;
+    if (reason === null) {
+      budgetBanner.classList.add('hidden');
+      budgetText.textContent = '';
+    } else {
+      const detailKey: MessageKey =
+        reason === 'no-webgl2'
+          ? 'timelapse.budget.noWebgl'
+          : reason === 'open'
+            ? 'timelapse.budget.open'
+            : 'timelapse.budget.fps';
+      budgetBanner.classList.remove('hidden');
+      budgetText.textContent = `${t('timelapse.budget.title')} ${t(detailKey)}`;
+    }
+    syncAttrs();
+  }
+
+  // --- Проекция истории и синхронизация движка -----------------------------
+
+  function buildIndex(): void {
+    if (filtered === null) {
+      index = null;
+      return;
+    }
+    index = buildTimelapseIndex(filtered, { scale, firstDayOfWeek: fdw(), homeId });
+  }
+
+  function applyEngineData(reason: 'load' | 'filter' | 'scale' | 'live'): void {
+    buildIndex();
+    if (engine === null) return;
+    if (index === null || range === null || positionMs === null) {
+      engine.clear();
+      return;
+    }
+    engine.setData(index, {
+      reason,
+      positionMs,
+      range,
+      scale,
+      firstDayOfWeek: fdw(),
+      speedDaysPerSec: saved.speedDaysPerSec,
+    });
+  }
+
+  /** Первая запись периода для мысли (открытие вкладки «Дневник», e66de4d9). */
+  function periodRecordFor(thoughtId: string): string | null {
+    if (index === null || positionMs === null) return null;
+    const ti = index.thoughtIndexById.get(thoughtId);
+    if (ti === undefined) return null;
+    const thought = index.thoughts[ti];
+    if (thought === undefined) return null;
+    let best: IndexedDiaryEntry | null = null;
+    for (const entry of thought.diary) {
+      if (!diaryActiveInPeriod(entry, positionMs, scale, fdw())) continue;
+      if (
+        best === null ||
+        entry.validFromMs < best.validFromMs ||
+        (entry.validFromMs === best.validFromMs && entry.id < best.id)
+      ) {
+        best = entry;
+      }
+    }
+    return best?.id ?? null;
+  }
+
+  function handleThoughtClick(thoughtId: string): void {
+    if (playing) return;
+    const recordId = periodRecordFor(thoughtId);
+    if (recordId !== null) openRecordInEditor(thoughtId, recordId);
+    else openThoughtInEditor(thoughtId, { tab: 'chrono' });
+  }
+
+  function handleEnginePosition(ms: number): void {
+    if (range === null) return;
+    positionMs = ms;
+    saved.positionMs = ms;
+    cameraTarget = null;
+    syncStrip();
+    syncPlayButton();
+    syncAttrs();
+    persistState('debounced');
+  }
+
+  function handleEnginePlaybackStop(): void {
+    if (!playing) return;
+    playing = false;
+    if (
+      (liveDirty || liveResync) &&
+      (range === null || positionMs === null || isAtToday(positionMs, range))
+    ) {
+      if (liveResync) {
+        flushPersist();
+        liveDirty = false;
+        liveResync = false;
+        void startLoad();
+      } else if (history !== null) {
+        updateFiltered();
+        applyEngineData('live');
+        liveDirty = false;
+      }
+    }
+    syncPlayButton();
+    syncAttrs();
+  }
+
+  // --- Живой режим (60dba1e2, 7dcb8bf1, a6646f0f) --------------------------
+
+  function handleLiveEvent(event: AnyRealtimeEvent): void {
+    if (destroyed || history === null || loadedNetworkId === null) return;
+    if (event.network_id !== loadedNetworkId) return;
+    const update = applyTimelapseLiveEvent(history, event);
+    const visibleToday =
+      range === null || positionMs === null || isAtToday(positionMs, range);
+    if (update.resync) {
+      liveEvents += 1;
+      liveDirty = true;
+      liveResync = true;
+      if (visibleToday) {
+        flushPersist();
+        liveDirty = false;
+        liveResync = false;
+        void startLoad();
+      } else {
+        syncAttrs();
+      }
+      return;
+    }
+    if (!update.changed) return;
+    liveEvents += 1;
+    history = update.history;
+    appearance = appearanceByThoughtId(history);
+    const nextRange = computeTimeRange(history, scale, fdw(), Date.now());
+    if (nextRange !== null) {
+      range = nextRange;
+      if (positionMs === null || visibleToday) {
+        positionMs = nextRange.endMs;
+      } else {
+        positionMs = clampPosition(positionMs, range, scale, fdw());
+      }
+      saved.positionMs = positionMs;
+    }
+    updateFiltered();
+    if (visibleToday) {
+      applyEngineData('live');
+      liveDirty = false;
+      liveResync = false;
+      syncAll();
+      persistState('debounced');
+    } else {
+      liveDirty = true;
+      syncStrip();
+      syncPlayButton();
+      syncAttrs();
+    }
   }
 
   // --- Сохранение состояния в ui_state (03b5f7fc) ---------------------------
@@ -433,17 +700,37 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     syncAttrs();
   }
 
-  function setPosition(nextMs: number, persist: 'now' | 'debounced'): void {
+  function setPosition(
+    nextMs: number,
+    persist: 'now' | 'debounced',
+    source: 'user' | 'engine' = 'user',
+  ): void {
     if (range === null) return;
     const clamped = clampPosition(nextMs, range, scale, fdw());
     positionMs = clamped;
     saved.positionMs = clamped;
     cameraTarget = null;
-    if (playing) stopPlaybackInternal();
+    if (playing && source === 'user') stopPlaybackInternal();
     syncStrip();
     syncPlayButton();
     syncAttrs();
     persistState(persist);
+    if (source === 'engine' || engine === null) return;
+    if (isAtToday(clamped, range) && (liveDirty || liveResync)) {
+      if (liveResync) {
+        flushPersist();
+        liveDirty = false;
+        liveResync = false;
+        void startLoad();
+      } else {
+        updateFiltered();
+        applyEngineData('live');
+        liveDirty = false;
+        syncAll();
+      }
+      return;
+    }
+    engine.setPosition(clamped);
   }
 
   function handleSearchPick(thoughtId: string): void {
@@ -455,6 +742,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       return;
     }
     cameraTarget = target.thoughtId;
+    engine?.focusThought(target.thoughtId);
     syncAttrs();
   }
 
@@ -495,6 +783,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       saved.positionMs = positionMs;
     }
     cameraTarget = null;
+    applyEngineData('scale');
     syncAll();
     persistState('now');
     if (filterChanged) void refreshFilter();
@@ -515,6 +804,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       filterLoading = false;
       filterError = null;
       updateFiltered();
+      applyEngineData('filter');
       syncAttrs();
       return;
     }
@@ -527,6 +817,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       filterIds = ids;
       filterLoading = false;
       updateFiltered();
+      applyEngineData('filter');
       syncAttrs();
     } catch (err) {
       if (seq !== filterSeq || destroyed) return;
@@ -534,6 +825,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       filterLoading = false;
       filterError = errText(err);
       updateFiltered();
+      applyEngineData('filter');
       syncAttrs();
       notice(t('timelapse.filter.failed', filterError), 'error');
     }
@@ -566,6 +858,13 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     cameraTarget = null;
     loadedKey = null;
     loadedNetworkId = null;
+    index = null;
+    homeId = null;
+    liveDirty = false;
+    liveResync = false;
+    lastFrameInfo = null;
+    setBudgetWarning(null);
+    engine?.clear();
     syncAll();
     if (networkId === null) {
       if (seq === loadSeq) loading = false;
@@ -599,7 +898,20 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       loadedNetworkId = networkId;
       loadedKey = key;
       loading = false;
+      homeId = cachedHomeId(networkId);
+      if (homeId === null) {
+        void getHomeId(networkId)
+          .then((id) => {
+            if (destroyed || seq !== loadSeq || loadedNetworkId !== networkId) return;
+            homeId = id;
+            updateFiltered();
+            applyEngineData('live');
+            syncAttrs();
+          })
+          .catch(() => undefined);
+      }
       updateFiltered();
+      applyEngineData('load');
       syncAll();
       // Восстановленная или прижатая позиция (03b5f7fc) и первый вход: фиксируем
       // в ui_state, чтобы следующий вход не считался первым.
@@ -613,6 +925,8 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       history = null;
       range = null;
       positionMs = null;
+      index = null;
+      engine?.clear();
       updateFiltered();
       syncAll();
     }
@@ -696,11 +1010,27 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
           saved.positionMs = positionMs;
         }
         cameraTarget = null;
+        applyEngineData('scale');
         syncAll();
         persistState('now');
       }
     }
   });
+
+  // --- Живые события и драйвер воспроизведения -----------------------------
+
+  liveUnsubscribe = onRoutedRealtimeEvent((event) => {
+    handleLiveEvent(event);
+  });
+
+  const localDriver: TimelapsePlaybackDriver = {
+    start: () => {
+      if (engine !== null && engine.available) engine.startPlayback();
+    },
+    stop: () => {
+      if (engine !== null && engine.available) engine.stopPlayback(false);
+    },
+  };
 
   // --- Запуск и teardown ----------------------------------------------------
 
@@ -708,6 +1038,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   syncStrip();
   syncPlayButton();
   syncAttrs();
+  if (engine.available) setTimelapsePlaybackDriver(localDriver);
   if (store.state.activeView === 'timelapse' && store.state.networkId !== null) {
     void startLoad();
   }
@@ -724,9 +1055,16 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       loadSeq++;
       filterSeq++;
       unsubscribe();
+      liveUnsubscribe?.();
+      liveUnsubscribe = null;
       if (playing) {
         playing = false;
         playbackDriver?.stop();
+      }
+      if (playbackDriver === localDriver) setTimelapsePlaybackDriver(null);
+      if (engine !== null) {
+        engine.destroy();
+        engine = null;
       }
       suggest.dispose();
       strip.destroy();

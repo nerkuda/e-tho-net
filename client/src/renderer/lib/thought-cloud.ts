@@ -529,11 +529,18 @@ export function wireCloudGestures(
  * | `tree`   | строка дерева и списка — компактно, одна строка, без эллипсов |
  * | `chip`   | чип в поле ввода значения — с кнопкой удаления |
  * | `graph`  | узел мини-графа — минимальный, поверх SVG |
+ * | `timelapse` | облачко слоя таймлапса — малое, без индикатора активности (⏰) |
  */
-export type CloudProfile = 'canvas' | 'tree' | 'chip' | 'graph';
+export type CloudProfile = 'canvas' | 'tree' | 'chip' | 'graph' | 'timelapse';
 
 /** Закрытый перечень профилей (для проверок и переборов). */
-export const CLOUD_PROFILES: readonly CloudProfile[] = ['canvas', 'tree', 'chip', 'graph'];
+export const CLOUD_PROFILES: readonly CloudProfile[] = [
+  'canvas',
+  'tree',
+  'chip',
+  'graph',
+  'timelapse',
+];
 
 /**
  * Откуда облачко берёт ширину — принцип «имя всегда обрезано»:
@@ -680,10 +687,16 @@ const PROFILE_DOM: Record<CloudProfile, { root: string; icon: string; title: str
   tree: { root: 'cloud', icon: 'cloud-icon', title: 'cloud-title', titleTag: 'div' },
   chip: { root: 'prop-ref-cloud', icon: 'mini-icon', title: 'prc-title', titleTag: 'span' },
   graph: { root: 'cloud', icon: 'cloud-icon', title: 'cloud-title', titleTag: 'div' },
+  timelapse: { root: 'cloud', icon: 'cloud-icon', title: 'cloud-title', titleTag: 'div' },
 };
 
 /** Профили с одной строкой названия: обрезка раскладкой (nowrap + ellipsis). */
-const SINGLE_LINE_PROFILES: ReadonlySet<CloudProfile> = new Set(['tree', 'chip', 'graph']);
+const SINGLE_LINE_PROFILES: ReadonlySet<CloudProfile> = new Set([
+  'tree',
+  'chip',
+  'graph',
+  'timelapse',
+]);
 
 /**
  * Название облачка. Полное имя — обязательной `title`-подсказкой; длина
@@ -876,7 +889,10 @@ export function createThoughtCloud(
   // Ячейка напоминаний (⏰, элемент ba827eb6, ошибка c3fc4c4f) строится здесь,
   // а не ручными вставками карты: индикатор получают ВСЕ профили облачка,
   // включая чипы. Нет активных напоминаний владельца — ячейки нет вовсе.
-  const reminderCell = reminderIndicatorCell(input.id, input.title);
+  // Исключение — профиль таймлапса: он малый и без индикатора активности
+  // (требование 7a6e7cdd, ADR 7167fbe6).
+  const reminderCell =
+    profile === 'timelapse' ? null : reminderIndicatorCell(input.id, input.title);
 
   if (profile === 'canvas' || profile === 'tree') {
     const main = div('cloud-main');

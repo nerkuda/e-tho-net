@@ -3167,6 +3167,11 @@ export const en = {
   'timelapse.action.start': 'Start',
   'timelapse.action.stop': 'Stop',
   'timelapse.filter.failed': 'Failed to load the thought filter: %1',
+  'timelapse.budget.title': 'Timelapse is running slower than the budget.',
+  'timelapse.budget.open': 'Opening the view took more than 1 second.',
+  'timelapse.budget.fps': 'Average playback smoothness is below 30 fps.',
+  'timelapse.budget.noWebgl': 'WebGL2 is unavailable — the timelapse graph is not displayed.',
+  'timelapse.budget.narrow': 'Narrow the filter',
   'action.timelapse.play': 'Timelapse start/stop',
 
   // ------------------------------------------------------------------------
