@@ -13,6 +13,8 @@
 import {
   CANVAS_GRID_RADIUS_PX,
   CANVAS_GRID_SPACING_PX,
+  cloudEllipseRadii,
+  cloudTitleOrigin,
   logoOverlayRect,
   parseBoxShadow,
   wrapTitleLines,
@@ -67,6 +69,7 @@ export interface ExportCloudSnapshot {
   background: string;
   borderColor: string;
   borderWidth: number;
+  /** Радиус скругления прежней капсулы; эллипс задаётся width/height. */
   borderRadius: number;
   opacity: number;
   color: string;
@@ -248,17 +251,11 @@ function drawCloudIcon(
   if (img !== null) drawContained(ctx, img, x, y, icon.width, icon.height);
 }
 
-/** Название облачка: перенос по строкам, обрезка многоточием, начертания. */
-function drawCloudTitle(
-  ctx: CanvasRenderingContext2D,
-  cloud: ExportCloudSnapshot,
-  left: number,
-  top: number,
-): void {
+/** Название мысли над эллипсом: перенос по строкам, обрезка многоточием, начертания. */
+function drawCloudTitle(ctx: CanvasRenderingContext2D, cloud: ExportCloudSnapshot): void {
   const t = cloud.title;
   if (t.text === '') return;
-  const x = left + t.x;
-  const y = top + t.y;
+  const { x, y } = cloudTitleOrigin(cloud, t);
   const family = t.fontFamily !== '' ? t.fontFamily : FALLBACK_FONT_FAMILY;
   const style = t.fontStyle !== '' && t.fontStyle !== 'normal' ? `${t.fontStyle} ` : '';
   const weight = t.fontWeight !== '' ? t.fontWeight : '400';
@@ -304,17 +301,23 @@ function drawCloudTitle(
   ctx.restore();
 }
 
-/** Облачко: скруглённая плашка с тенью, рамкой, иконкой и названием. */
+/**
+ * Мысль-облачко: эллипс с тенью и рамкой (ревизия 24.12.2026, ошибка
+ * 24bd993c — как DOM-эллипс `.timelapse-ellipse`, а не капсула), иконка
+ * (если есть) и имя мысли НАД эллипсом.
+ */
 function drawCloud(ctx: CanvasRenderingContext2D, cloud: ExportCloudSnapshot): void {
   if (!(cloud.width > 0) || !(cloud.height > 0)) return;
-  const left = cloud.cx - cloud.width / 2;
-  const top = cloud.cy - cloud.height / 2;
-  const radius = Math.max(0, Math.min(cloud.borderRadius, cloud.width / 2, cloud.height / 2));
+  const { cx, cy } = cloud;
+  const { rx, ry } = cloudEllipseRadii(cloud.width, cloud.height);
+  if (!(rx > 0) || !(ry > 0)) return;
+  const left = cx - cloud.width / 2;
+  const top = cy - cloud.height / 2;
   ctx.save();
   const opacity = Number.isFinite(cloud.opacity) ? cloud.opacity : 1;
   ctx.globalAlpha = Math.max(0, Math.min(1, opacity));
   ctx.beginPath();
-  ctx.roundRect(left, top, cloud.width, cloud.height, radius);
+  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
   const shadow = parseBoxShadow(cloud.boxShadow);
   if (shadow !== null) {
     ctx.shadowColor = shadow.color;
@@ -329,21 +332,25 @@ function drawCloud(ctx: CanvasRenderingContext2D, cloud: ExportCloudSnapshot): v
   ctx.shadowOffsetY = 0;
   ctx.shadowBlur = 0;
   if (cloud.borderWidth > 0) {
+    // CSS border (box-sizing: border-box) лежит внутри габаритов эллипса:
+    // осевая линия рамки — на половину толщины внутрь от края.
     const inset = cloud.borderWidth / 2;
     ctx.beginPath();
-    ctx.roundRect(
-      left + inset,
-      top + inset,
-      Math.max(1, cloud.width - cloud.borderWidth),
-      Math.max(1, cloud.height - cloud.borderWidth),
-      Math.max(0, radius - inset),
+    ctx.ellipse(
+      cx,
+      cy,
+      Math.max(0.5, rx - inset),
+      Math.max(0.5, ry - inset),
+      0,
+      0,
+      Math.PI * 2,
     );
     ctx.lineWidth = cloud.borderWidth;
     ctx.strokeStyle = cloud.borderColor;
     ctx.stroke();
   }
   drawCloudIcon(ctx, cloud, left, top);
-  drawCloudTitle(ctx, cloud, left, top);
+  drawCloudTitle(ctx, cloud);
   ctx.restore();
 }
 

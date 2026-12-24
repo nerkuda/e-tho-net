@@ -13,6 +13,8 @@ import { describe, it } from 'node:test';
 
 import {
   chooseRecordingFormat,
+  cloudEllipseRadii,
+  cloudTitleOrigin,
   dataUrlToBase64,
   DEFAULT_ASPECT_RATIO,
   evenFrameDimension,
@@ -36,6 +38,10 @@ import {
   videoFrameSize,
   wrapTitleLines,
 } from '../src/renderer/lib/timelapse/export.js';
+import {
+  ELLIPSE_ASPECT,
+  ellipseSize,
+} from '../src/renderer/lib/timelapse/layout.js';
 
 describe('export: формат и качество ролика (65e4d452, ADR экспорта)', () => {
   it('первый кандидат — H.264 в MP4, есть запасной WebM', () => {
@@ -180,6 +186,39 @@ describe('export: имя файла, data-URL и расширение', () => {
     assert.equal(dataUrlToBase64('data:image/png,abc'), null);
     assert.equal(dataUrlToBase64('data:image/png;base64,'), null);
     assert.equal(dataUrlToBase64(''), null);
+  });
+});
+
+describe('export: эллипс-облачко мысли и имя над ним (ревизия 24bd993c)', () => {
+  it('полуоси эллипса и форма высота/ширина ≈ 0.62 из модели движка', () => {
+    assert.equal(ELLIPSE_ASPECT, 0.62);
+    const size = ellipseSize(9, false);
+    assert.equal(size.width, 27);
+    assert.equal(size.height, 17);
+    assert.ok(
+      Math.abs(size.height / size.width - ELLIPSE_ASPECT) < 0.02,
+      'высота/ширина эллипса мысли — около 0.62',
+    );
+    assert.deepEqual(cloudEllipseRadii(size.width, size.height), { rx: 13.5, ry: 8.5 });
+    const max = ellipseSize(10000, false);
+    assert.equal(max.width, 64);
+    assert.equal(max.height, Math.round(64 * ELLIPSE_ASPECT));
+    assert.deepEqual(cloudEllipseRadii(max.width, max.height), { rx: 32, ry: 20 });
+    assert.deepEqual(cloudEllipseRadii(0, -5), { rx: 0, ry: 0 });
+    assert.deepEqual(cloudEllipseRadii(Number.NaN, 12), { rx: 0, ry: 6 });
+  });
+
+  it('имя мысли — по центру и на 2 px выше верха эллипса (не капсульная геометрия)', () => {
+    const cloud = { cx: 200, cy: 150, width: 64, height: 40 };
+    // Снимок движка: имя шириной 40, высотой 12, зазор 2 px над эллипсом
+    // (`bottom: calc(100% + 2px)`, центрировано по ширине).
+    const title = { x: Math.round((64 - 40) / 2), y: -(12 + 2) };
+    const origin = cloudTitleOrigin(cloud, title);
+    assert.deepEqual(origin, { x: 180, y: 116 });
+    const ellipseTop = cloud.cy - cloud.height / 2;
+    assert.equal(origin.y + 12, ellipseTop - 2, 'нижний край имени на 2 px выше эллипса');
+    assert.equal(origin.x + 40 / 2, cloud.cx, 'имя центрировано по эллипсу');
+    assert.ok(origin.y < ellipseTop, 'имя целиком над эллипсом');
   });
 });
 

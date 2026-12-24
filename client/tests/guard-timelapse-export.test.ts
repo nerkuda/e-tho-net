@@ -429,6 +429,21 @@ const CANVAS_CHECKS: readonly RequirementCheck[] = [
     pattern: /parseBoxShadow\(/,
     reason: 'тень DOM-облачка переносится на canvas',
   },
+  {
+    name: 'полуоси эллипса из cloudEllipseRadii',
+    pattern: /cloudEllipseRadii\(cloud\.width, cloud\.height\)/,
+    reason: 'форма эллипса считается чистой функцией export.ts (без дублирования)',
+  },
+  {
+    name: 'эллипс облачка мысли',
+    pattern: /ctx\.ellipse\(cx, cy, rx, ry, 0, 0, Math\.PI \* 2\)/,
+    reason: 'мысль на кадре ролика — эллипс, как DOM-эллипс (ревизия 24bd993c)',
+  },
+  {
+    name: 'имя над эллипсом',
+    pattern: /cloudTitleOrigin\(cloud, t\)/,
+    reason: 'имя мысли позиционируется от геометрии эллипса (над ним)',
+  },
 ];
 
 /** Записывающий слой: canvas.captureStream(30) + MediaRecorder. */
@@ -1471,7 +1486,7 @@ describe('guard: экспорт таймлапса — скриншот и ро�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '8015c50d2119f42b';
+const SELF_SOURCE_SKELETON_HASH = 'cac9d21c0cac03d9';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'экспорт чист: без DOM, Electron и сервера; константы и форматы на месте', hash: '90cd960c644d0ba6' },

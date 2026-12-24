@@ -190,6 +190,44 @@ export const CANVAS_GRID_SPACING_PX = 24;
 /** Радиус точки сетки фона холста, px CSS. */
 export const CANVAS_GRID_RADIUS_PX = 1.4;
 
+/** Полуоси эллипса-облачка мысли для canvas-композитора. */
+export interface CloudEllipseRadii {
+  rx: number;
+  ry: number;
+}
+
+/**
+ * Полуоси эллипса по габаритам облачка мысли (ревизия 24.12.2026, ошибка
+ * 24bd993c): движок задаёт width/height через `ellipseSize` (`layout.ts`,
+ * высота ≈ 0.62 ширины), а фигура на кадре ролика — эллипс, не капсула.
+ */
+export function cloudEllipseRadii(width: number, height: number): CloudEllipseRadii {
+  const w = Number.isFinite(width) && width > 0 ? width : 0;
+  const h = Number.isFinite(height) && height > 0 ? height : 0;
+  return { rx: w / 2, ry: h / 2 };
+}
+
+/** Верхний левый угол подписи-имени над эллипсом мысли в координатах кадра. */
+export interface CloudTitleOrigin {
+  x: number;
+  y: number;
+}
+
+/**
+ * Верхний левый угол имени мысли над эллипсом: подпись центрируется по
+ * эллипсу и смещается вверх на `title.x`/`title.y` из снимка DOM-слоя
+ * (`bottom: calc(100% + 2px)` даёт отрицательный `y` над эллипсом).
+ */
+export function cloudTitleOrigin(
+  cloud: { cx: number; cy: number; width: number; height: number },
+  title: { x: number; y: number },
+): CloudTitleOrigin {
+  return {
+    x: cloud.cx - cloud.width / 2 + title.x,
+    y: cloud.cy - cloud.height / 2 + title.y,
+  };
+}
+
 /** Вид экспортируемого файла для имени. */
 export type ExportFileKind = 'screenshot' | 'video';
 
