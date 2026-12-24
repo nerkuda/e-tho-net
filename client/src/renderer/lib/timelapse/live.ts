@@ -98,6 +98,62 @@ function withoutDiaryRows(history: TimelapseHistory, commentId: string): Timelap
 }
 
 /**
+ * Сдвинуть `content_changed_at` мысли снимка (правка содержимого по
+ * серверному write-path: свойства, постоянный комментарий). Возвращает
+ * признак наличия мысли и фактического изменения снимка.
+ */
+function touchThoughtContent(
+  history: TimelapseHistory,
+  thoughtId: string,
+  atMs: number,
+): { history: TimelapseHistory; found: boolean; changed: boolean } {
+  const index = history.thoughts.findIndex((row) => row[0] === thoughtId);
+  if (index < 0) return { history, found: false, changed: false };
+  const old = history.thoughts[index]!;
+  if (old[2] === atMs) return { history, found: true, changed: false };
+  const thoughts = [...history.thoughts];
+  const row: TimelapseThoughtRow = [old[0], old[1], atMs, old[3], old[4], old[5]];
+  thoughts[index] = row;
+  return { history: { ...history, thoughts }, found: true, changed: true };
+}
+
+/**
+ * Сдвинуть `content_changed_at` мыслям-целям комментария. Цели-связи
+ * пропускаются: у связи даты правки содержимого в снимке истории нет.
+ */
+function touchCommentThoughtTargets(
+  history: TimelapseHistory,
+  targets: readonly CommentTarget[],
+  atMs: number,
+): {
+  history: TimelapseHistory;
+  hadThoughtTarget: boolean;
+  foundThought: boolean;
+  changed: boolean;
+} {
+  let next = history;
+  let hadThoughtTarget = false;
+  let foundThought = false;
+  let changed = false;
+  for (const target of targets) {
+    if (target.owner_type !== 'thought') continue;
+    hadThoughtTarget = true;
+    const touched = touchThoughtContent(next, target.owner_id, atMs);
+    if (touched.found) foundThought = true;
+    if (touched.changed) {
+      next = touched.history;
+      changed = true;
+    }
+  }
+  return { history: next, hadThoughtTarget, foundThought, changed };
+}
+
+/** Момент события-конверта (ISO `ts`) в миллисекундах. */
+function eventMs(event: AnyRealtimeEvent, nowMs: number): number {
+  return isoMs(event.ts, nowMs);
+}
+
+/**
  * Применить событие сети к снимку истории. На неинтересные события возвращает
  * тот же снимок (`changed: false`).
  */
@@ -141,31 +197,46 @@ export function applyTimelapseLiveEvent(
       const trashChanged =
         changes.marked_for_deletion !== undefined &&
         changes.marked_for_deletion !== old[5];
-      const contentChanged = Object.keys(changes).some(
-        (key) =>
-          key !== 'active' &&
-          key !== 'marked_for_deletion' &&
-          key !== 'parent_id' &&
-          key !== 'synonyms',
-      );
+      // Классификация — по серверному write-path (ADR b1a6fe13,
+      // `thought-service.ts`): содержимое — `title`, `type_id`, `synonyms`;
+      // визуальные поля (`icon`, `icon_kind`, `icon_color`,
+      // `icon_attachment_id`, `fg_color`, `bg_color`, `font_*`) содержимым
+      // не считаются и дату не двигают. Событие несёт только присланные
+      // поля (без прежних значений), поэтому `title`/`type_id` считаются
+      // правкой содержимого по факту присутствия: сервер сравнивает их с
+      // текущими значениями, а снимок истории этих полей не хранит.
+      const contentChanged =
+        changes.title !== undefined ||
+        changes.type_id !== undefined ||
+        changes.synonyms !== undefined;
+      const resync = changes.parent_id !== undefined;
       const nextActive = changes.active ?? old[4];
       const nextMarked = changes.marked_for_deletion ?? old[5];
       const nextContent = contentChanged ? atMs : old[2];
       const nextActuality = activeChanged || trashChanged ? atMs : old[3];
-      const row: TimelapseThoughtRow = [
-        old[0],
-        old[1],
-        nextContent,
-        nextActuality,
-        nextActive,
-        nextMarked,
-      ];
-      const thoughts = [...history.thoughts];
-      thoughts[index] = row;
+      const rowChanged =
+        nextContent !== old[2] ||
+        nextActuality !== old[3] ||
+        nextActive !== old[4] ||
+        nextMarked !== old[5];
+      if (!rowChanged && !resync) return unchanged();
+      let thoughts = history.thoughts;
+      if (rowChanged) {
+        const row: TimelapseThoughtRow = [
+          old[0],
+          old[1],
+          nextContent,
+          nextActuality,
+          nextActive,
+          nextMarked,
+        ];
+        thoughts = [...history.thoughts];
+        thoughts[index] = row;
+      }
       return {
-        history: { ...history, thoughts },
+        history: rowChanged ? { ...history, thoughts } : history,
         changed: true,
-        resync: changes.parent_id !== undefined,
+        resync,
         rangeAffected: false,
       };
     }
@@ -245,9 +316,46 @@ export function applyTimelapseLiveEvent(
         rangeAffected: false,
       };
     }
+    case 'property-value.set':
+    case 'property-value.deleted': {
+      const data = event.data;
+      // Запись/удаление значения свойства — правка содержимого владельца
+      // (`property-service.ts`, `touchOwner`): у мысли двигает
+      // `content_changed_at`; в истории связи даты содержимого нет.
+      if (data.owner_type !== 'thought') return unchanged();
+      const touched = touchThoughtContent(history, data.owner_id, eventMs(event, nowMs));
+      if (!touched.found) return unchanged(true);
+      if (!touched.changed) return unchanged();
+      return {
+        history: touched.history,
+        changed: true,
+        resync: false,
+        rangeAffected: false,
+      };
+    }
     case 'comment.created': {
       const comment = event.data.comment;
+      if (comment.kind === 'permanent') {
+        // Постоянный комментарий — содержимое владельца (`comment-service.ts`,
+        // `touchOwnerContent`): создание двигает `content_changed_at` мысли.
+        const targets: readonly CommentTarget[] =
+          comment.targets.length > 0
+            ? comment.targets
+            : [{ owner_type: comment.owner_type, owner_id: comment.owner_id }];
+        const atMs = isoMs(comment.valid_from, eventMs(event, nowMs));
+        const touched = touchCommentThoughtTargets(history, targets, atMs);
+        if (!touched.foundThought && touched.hadThoughtTarget) return unchanged(true);
+        if (!touched.changed) return unchanged();
+        return {
+          history: touched.history,
+          changed: true,
+          resync: false,
+          rangeAffected: false,
+        };
+      }
       if (comment.kind !== 'chronological') return unchanged();
+      // Хронологическая запись — активность владельца, содержимое и его дату
+      // не двигает (`touchOwnerActivity`): меняются только строки дневника.
       const fromMs = isoMs(comment.valid_from, nowMs);
       const toMs = isoMs(comment.valid_to ?? comment.valid_from, fromMs);
       const rows = diaryRowsOfTargets(comment.id, comment.targets, fromMs, toMs);
@@ -262,6 +370,20 @@ export function applyTimelapseLiveEvent(
     }
     case 'comment.updated': {
       const data = event.data;
+      if (data.kind === 'permanent') {
+        // Правка постоянного комментария двигает `content_changed_at` его
+        // владельца (`comment-service.ts`, `touchOwnerContent`).
+        if (data.owner_type !== 'thought') return unchanged();
+        const touched = touchThoughtContent(history, data.owner_id, eventMs(event, nowMs));
+        if (!touched.found) return unchanged(true);
+        if (!touched.changed) return unchanged();
+        return {
+          history: touched.history,
+          changed: true,
+          resync: false,
+          rangeAffected: false,
+        };
+      }
       if (data.kind !== 'chronological') return unchanged();
       const oldRows = history.diary.filter((row) => row[0] === data.id);
       const changes = data.changes;
@@ -292,9 +414,26 @@ export function applyTimelapseLiveEvent(
     }
     case 'comment.deleted': {
       const data = event.data;
-      if (!history.diary.some((row) => row[0] === data.id)) return unchanged();
+      if (history.diary.some((row) => row[0] === data.id)) {
+        // Хронологическая запись: убираем строки дневника, дату содержимого
+        // владельца удаление хронологии не двигает.
+        return {
+          history: { ...history, diary: withoutDiaryRows(history, data.id) },
+          changed: true,
+          resync: false,
+          rangeAffected: false,
+        };
+      }
+      // Событие не несёт вида комментария; хронологическая запись живой цели
+      // всегда имеет строки в дневнике снимка, значит это постоянный
+      // комментарий — его удаление двигает `content_changed_at` владельца
+      // (`comment-service.ts`, `touchOwnerContent`).
+      if (data.owner_type !== 'thought') return unchanged();
+      const touched = touchThoughtContent(history, data.owner_id, eventMs(event, nowMs));
+      if (!touched.found) return unchanged(true);
+      if (!touched.changed) return unchanged();
       return {
-        history: { ...history, diary: withoutDiaryRows(history, data.id) },
+        history: touched.history,
         changed: true,
         resync: false,
         rangeAffected: false,

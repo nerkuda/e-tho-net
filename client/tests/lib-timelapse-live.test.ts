@@ -18,11 +18,15 @@ const JAN1 = at(2026, 1, 1);
 const JAN2 = at(2026, 1, 2);
 
 /** Минимальный конверт события для редьюсера. */
-function event<T>(type: string, data: T): AnyRealtimeEvent {
+function event<T>(
+  type: string,
+  data: T,
+  ts = '2026-01-02T00:00:00.000Z',
+): AnyRealtimeEvent {
   return {
     type,
     seq: 1,
-    ts: '2026-01-02T00:00:00.000Z',
+    ts,
     network_id: 'net',
     data,
   } as unknown as AnyRealtimeEvent;
@@ -139,6 +143,73 @@ describe('thought events', () => {
     );
     assert.equal(inactive.history.thoughts[1]![4], false);
     assert.equal(inactive.history.thoughts[1]![3], Date.parse('2026-01-02T17:00:00.000Z'));
+  });
+
+  it('thought.updated: синонимы двигают content_changed_at (как на сервере)', () => {
+    const history = baseHistory();
+    const updated = applyTimelapseLiveEvent(
+      history,
+      event('thought.updated', {
+        id: 'a',
+        changes: { synonyms: ['новый синоним'] },
+        version: 2,
+        updated_at_ms: at(2026, 1, 2, 15),
+      }),
+    );
+    assert.equal(updated.changed, true);
+    assert.equal(updated.resync, false);
+    assert.deepEqual(updated.history.thoughts[0], [
+      'a',
+      JAN1,
+      at(2026, 1, 2, 15),
+      JAN1,
+      true,
+      false,
+    ]);
+  });
+
+  it('thought.updated: смена типа двигает content_changed_at (как на сервере)', () => {
+    const history = baseHistory();
+    const updated = applyTimelapseLiveEvent(
+      history,
+      event('thought.updated', {
+        id: 'a',
+        changes: { type_id: 'type-2' },
+        version: 2,
+        updated_at_ms: at(2026, 1, 2, 15),
+      }),
+    );
+    assert.equal(updated.changed, true);
+    assert.equal(updated.history.thoughts[0]![2], at(2026, 1, 2, 15));
+    assert.equal(updated.history.thoughts[0]![3], JAN1);
+  });
+
+  it('thought.updated: визуальные поля (иконка, цвета, шрифт) содержимое не двигают — unchanged', () => {
+    const history = baseHistory();
+    const visual = applyTimelapseLiveEvent(
+      history,
+      event('thought.updated', {
+        id: 'a',
+        changes: {
+          icon: '😀',
+          icon_kind: 'emoji',
+          icon_color: '#ff5500',
+          icon_attachment_id: null,
+          fg_color: '#111111',
+          bg_color: '#eeeeee',
+          font_bold: true,
+          font_italic: true,
+          font_underline: false,
+          font_strike: false,
+        },
+        version: 2,
+        updated_at_ms: at(2026, 1, 2, 15),
+      }),
+    );
+    assert.equal(visual.changed, false);
+    assert.equal(visual.resync, false);
+    assert.equal(visual.history, history, 'снимок не меняется и не копируется');
+    assert.deepEqual(visual.history.thoughts[0], ['a', JAN1, JAN1, JAN1, true, false]);
   });
 
   it('thought.updated: смена родителя или неизвестная мысль требует перезагрузки', () => {
@@ -270,14 +341,6 @@ describe('comment events', () => {
     assert.equal(rows.length, 2);
     assert.deepEqual(rows[0], ['c1', 'b', at(2026, 1, 2, 8), at(2026, 1, 2, 9)]);
     assert.deepEqual(rows[1], ['c1', 'l', at(2026, 1, 2, 8), at(2026, 1, 2, 9)]);
-
-    const permanent = applyTimelapseLiveEvent(
-      history,
-      event('comment.created', {
-        comment: { id: 'p1', kind: 'permanent', targets: [{ owner_type: 'thought', owner_id: 'a' }] },
-      }),
-    );
-    assert.equal(permanent.changed, false);
   });
 
   it('comment.created: пустой valid_to даёт запись-момент', () => {
@@ -350,10 +413,188 @@ describe('comment events', () => {
     );
     assert.equal(deleted.changed, true);
     assert.equal(deleted.history.diary.some((row) => row[0] === 'd'), false);
-    assert.equal(
-      applyTimelapseLiveEvent(history, event('comment.deleted', { id: 'ghost', owner_id: 'a', owner_type: 'thought' })).changed,
-      false,
+    assert.deepEqual(
+      deleted.history.thoughts[0],
+      ['a', JAN1, JAN1, JAN1, true, false],
+      'удаление хронологической записи не двигает дату содержимого',
     );
+    const unknownOwner = applyTimelapseLiveEvent(
+      history,
+      event('comment.deleted', { id: 'ghost', owner_id: 'ghost', owner_type: 'thought' }),
+    );
+    assert.equal(unknownOwner.changed, false);
+    assert.equal(unknownOwner.resync, true);
+  });
+
+  it('comment.created: постоянный комментарий двигает content_changed_at, хронологический — нет', () => {
+    const history = baseHistory();
+    const permanent = applyTimelapseLiveEvent(
+      history,
+      event(
+        'comment.created',
+        {
+          comment: {
+            id: 'p1',
+            kind: 'permanent',
+            valid_from: '2026-01-02T11:30:00.000Z',
+            valid_to: null,
+            targets: [{ owner_type: 'thought', owner_id: 'a' }],
+          },
+        },
+        '2026-01-02T11:30:00.000Z',
+      ),
+    );
+    assert.equal(permanent.changed, true);
+    assert.equal(permanent.resync, false);
+    assert.deepEqual(permanent.history.thoughts[0], [
+      'a',
+      JAN1,
+      Date.parse('2026-01-02T11:30:00.000Z'),
+      JAN1,
+      true,
+      false,
+    ]);
+    assert.equal(permanent.history.diary.length, 1, 'дневник не затронут');
+
+    const chronological = applyTimelapseLiveEvent(
+      history,
+      event(
+        'comment.created',
+        {
+          comment: {
+            id: 'c3',
+            kind: 'chronological',
+            valid_from: '2026-01-02T12:00:00.000Z',
+            valid_to: null,
+            targets: [{ owner_type: 'thought', owner_id: 'b' }],
+          },
+        },
+        '2026-01-02T12:00:00.000Z',
+      ),
+    );
+    assert.equal(chronological.changed, true, 'дневник получает строку');
+    assert.deepEqual(
+      chronological.history.thoughts[1],
+      ['b', JAN1, JAN1, JAN1, true, false],
+      'хронологическая запись не двигает content_changed_at',
+    );
+    assert.deepEqual(
+      chronological.history.diary.find((row) => row[0] === 'c3'),
+      ['c3', 'b', Date.parse('2026-01-02T12:00:00.000Z'), Date.parse('2026-01-02T12:00:00.000Z')],
+    );
+  });
+
+  it('comment.updated/comment.deleted постоянного комментария двигают content_changed_at', () => {
+    const history = baseHistory();
+    const edited = applyTimelapseLiveEvent(
+      history,
+      event(
+        'comment.updated',
+        {
+          id: 'p1',
+          owner_id: 'a',
+          owner_type: 'thought',
+          kind: 'permanent',
+          version: 2,
+          changes: { body_md: 'новый текст' },
+        },
+        '2026-01-02T13:00:00.000Z',
+      ),
+    );
+    assert.equal(edited.changed, true);
+    assert.equal(edited.history.thoughts[0]![2], Date.parse('2026-01-02T13:00:00.000Z'));
+    assert.equal(edited.history.thoughts[0]![3], JAN1);
+
+    const deleted = applyTimelapseLiveEvent(
+      history,
+      event(
+        'comment.deleted',
+        { owner_type: 'thought', owner_id: 'a', id: 'p1' },
+        '2026-01-02T14:00:00.000Z',
+      ),
+    );
+    assert.equal(deleted.changed, true);
+    assert.equal(deleted.history.thoughts[0]![2], Date.parse('2026-01-02T14:00:00.000Z'));
+    assert.equal(deleted.history.thoughts[0]![3], JAN1);
+    assert.equal(deleted.history.diary.length, 1, 'дневник не затронут');
+
+    const linkPermanent = applyTimelapseLiveEvent(
+      history,
+      event('comment.created', {
+        comment: {
+          id: 'pl',
+          kind: 'permanent',
+          valid_from: '2026-01-02T15:00:00.000Z',
+          targets: [{ owner_type: 'link', owner_id: 'l' }],
+        },
+      }),
+    );
+    assert.equal(linkPermanent.changed, false, 'в истории связи даты содержимого нет');
+  });
+});
+
+describe('property-value events', () => {
+  it('property-value.set/delete двигают content_changed_at мысли', () => {
+    const history = baseHistory();
+    const setTs = '2026-01-02T10:15:00.000Z';
+    const set = applyTimelapseLiveEvent(
+      history,
+      event(
+        'property-value.set',
+        { owner_type: 'thought', owner_id: 'a', property_id: 'p', value: 'значение' },
+        setTs,
+      ),
+    );
+    assert.equal(set.changed, true);
+    assert.equal(set.resync, false);
+    assert.deepEqual(set.history.thoughts[0], [
+      'a',
+      JAN1,
+      Date.parse(setTs),
+      JAN1,
+      true,
+      false,
+    ]);
+
+    const deleteTs = '2026-01-02T10:45:00.000Z';
+    const deleted = applyTimelapseLiveEvent(
+      history,
+      event(
+        'property-value.deleted',
+        { owner_type: 'thought', owner_id: 'a', property_id: 'p' },
+        deleteTs,
+      ),
+    );
+    assert.equal(deleted.changed, true);
+    assert.equal(deleted.history.thoughts[0]![2], Date.parse(deleteTs));
+    assert.equal(deleted.history.thoughts[0]![3], JAN1);
+  });
+
+  it('property-value.* связи не меняет историю (у связи нет даты содержимого); неизвестная мысль — resync', () => {
+    const history = baseHistory();
+    const link = applyTimelapseLiveEvent(
+      history,
+      event('property-value.set', {
+        owner_type: 'link',
+        owner_id: 'l',
+        property_id: 'p',
+        value: 1,
+      }),
+    );
+    assert.equal(link.changed, false);
+    assert.equal(link.resync, false);
+    assert.equal(link.history, history);
+
+    const unknown = applyTimelapseLiveEvent(
+      history,
+      event('property-value.deleted', {
+        owner_type: 'thought',
+        owner_id: 'ghost',
+        property_id: 'p',
+      }),
+    );
+    assert.equal(unknown.changed, false);
+    assert.equal(unknown.resync, true);
   });
 });
 
