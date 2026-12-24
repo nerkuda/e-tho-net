@@ -74,7 +74,10 @@ export function toggleButton(o: ToggleOptions): ToggleHandle {
   paint();
 
   root.addEventListener('click', () => {
-    if (o.disabled === true) return;
+    // Смотрим живое состояние кнопки, а не начальную опцию: владелец вправе
+    // выключить тумблер при создании и включить позже (экспорт таймлапса,
+    // задача de752e56).
+    if (root.disabled) return;
     pressed = !pressed;
     paint();
     o.onChange?.(pressed);

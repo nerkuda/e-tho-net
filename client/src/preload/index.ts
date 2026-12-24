@@ -18,6 +18,7 @@ import type {
   DialogLabels,
   EtnBridgeApi,
   IpcInvokePayload,
+  SaveBinaryFileRequest,
 } from '../main/ipc/contract.js';
 import { cleanIpcError } from './ipc-error.js';
 
@@ -594,6 +595,13 @@ function buildApi(): EtnBridgeApi {
       // Язык системного окружения для первого запуска (задача e6374cd1).
       preferredLanguage: () => invoke('system.preferredLanguage'),
       readClipboard: () => invoke('system.readClipboard'),
+      // Экспорт таймлапса (задача de752e56): снимок страницы, запись
+      // изображения в буфер и сохранение файла через диалог ОС.
+      capturePage: () => invoke('system.capturePage'),
+      writeClipboardImage: (pngDataUrl: string) =>
+        invoke('system.writeClipboardImage', pngDataUrl),
+      saveBinaryFile: (request: SaveBinaryFileRequest) =>
+        invoke('system.saveBinaryFile', request),
       health: () => invoke('system.health'),
       version: () => invoke('system.version'),
       // Обновление сервера (задача ca26c59d): снимок кеша, проверка канала,

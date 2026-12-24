@@ -483,6 +483,58 @@ export interface ClipboardReadResult {
 }
 
 /**
+ * Снимок страницы главного окна (`system.capturePage`, задача de752e56,
+ * требование a67559cb): PNG как `data:`-URL и размеры кадра в физических
+ * пикселях — «всё, что на экране», в разрешении экрана. Отказ — код
+ * `capture_failed` (окно скрыто, снимок пуст или вызов не удался).
+ */
+export type CapturePageResult =
+  | { status: 'ok'; dataUrl: string; width: number; height: number }
+  | { status: 'error'; code: 'capture_failed' };
+
+/** Код отказа записи изображения в системный буфер обмена. */
+export type ClipboardImageErrorCode = 'invalid_image' | 'clipboard_unavailable';
+
+/**
+ * Результат записи изображения в системный буфер (`system.writeClipboardImage`
+ * — новый канал записи, задача de752e56, требование 81e1bff8). Успех —
+ * размеры записанной картинки; отказ — код причины, текст собирает рендерер.
+ */
+export type ClipboardImageWriteResult =
+  | { status: 'ok'; width: number; height: number }
+  | { status: 'error'; code: ClipboardImageErrorCode };
+
+/** Код отказа сохранения бинарного файла экспорта (`system.saveBinaryFile`). */
+export type SaveBinaryErrorCode = 'invalid_data' | 'write_failed';
+
+/**
+ * Запрос сохранения бинарного файла экспорта через диалог ОС
+ * (`system.saveBinaryFile`, задача de752e56): диалог `showSaveDialog`
+ * переиспользован, байты передаются в base64. Подписи диалога — из
+ * рендерера (`DialogLabels`), главный процесс текст не собирает.
+ */
+export interface SaveBinaryFileRequest {
+  /** Предлагаемое имя файла для диалога. */
+  suggestedFilename: string;
+  /** Байты файла в base64 (без префикса data-URL). */
+  dataBase64: string;
+  /** Расширения для фильтра диалога (без точки), напр. `['png']`. */
+  extensions: string[];
+  /** Подписи нативного диалога ОС. */
+  labels: DialogLabels;
+}
+
+/**
+ * Результат сохранения бинарного файла (`system.saveBinaryFile`).
+ * Ошибка — кодом (`invalid_data` — не base64, `write_failed` — сбой записи),
+ * текст — в словаре рендерера.
+ */
+export type SaveBinaryFileResult =
+  | { status: 'saved'; saved_path: string }
+  | { status: 'cancelled' }
+  | { status: 'error'; code: SaveBinaryErrorCode };
+
+/**
  * Client application info for the «О программе» dialog (08-ui-spec.md §8.2).
  * All fields are read in the main process (`app.getVersion()` /
  * `process.versions`) — no server connection is involved.
@@ -2080,6 +2132,25 @@ export interface EtnApi {
      * живёт в main. Ничего в буфер не пишется; сбой чтения → оба поля `null`.
      */
     readClipboard(): Promise<ClipboardReadResult>;
+    /**
+     * Снимок страницы главного окна (задача de752e56, требование a67559cb):
+     * `webContents.capturePage()` — всё, что на экране (DOM-облачка, фон,
+     * текущее приближение), в разрешении экрана, PNG `data:`-URL.
+     */
+    capturePage(): Promise<CapturePageResult>;
+    /**
+     * Записать изображение в системный буфер обмена (задача de752e56,
+     * требование 81e1bff8): принимается PNG `data:`-URL (скриншот с логотипом
+     * ETN), main кладёт его нативным `clipboard.writeImage`. До этой задачи
+     * клиент умел буфер только читать.
+     */
+    writeClipboardImage(pngDataUrl: string): Promise<ClipboardImageWriteResult>;
+    /**
+     * Сохранить бинарный файл экспорта через диалог ОС `showSaveDialog`
+     * (задача de752e56, требование 81e1bff8): байты base64, подписи диалога —
+     * из рендерера, отказы — кодами. Сервер не участвует.
+     */
+    saveBinaryFile(request: SaveBinaryFileRequest): Promise<SaveBinaryFileResult>;
     health(): Promise<HealthResponse>;
     version(): Promise<VersionResponse>;
     /**

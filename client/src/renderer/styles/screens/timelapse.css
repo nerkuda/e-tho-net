@@ -43,6 +43,50 @@
   min-width: 0;
 }
 
+/* Переключатель записи ролика (задача de752e56, требование 7579ae3e):
+   тумблер `toggleButton` без варианта `glyph` — вид владельца, как у
+   secondary-кнопки «Старт»; включённое состояние — `aria-pressed='true'`. */
+.timelapse-record-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-7);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--transition-hover) ease,
+    border-color var(--transition-hover) ease,
+    color var(--transition-hover) ease;
+}
+
+.timelapse-record-toggle:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.timelapse-record-toggle:active:not(:disabled) {
+  background: var(--bg-active);
+}
+
+.timelapse-record-toggle:focus-visible {
+  outline: var(--focus-ring-width) solid var(--accent);
+  outline-offset: 1px;
+}
+
+.timelapse-record-toggle:disabled {
+  opacity: var(--state-disabled-opacity);
+  cursor: not-allowed;
+}
+
+.timelapse-record-toggle[aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .timelapse-canvas-area {
   flex: 1;
   min-height: 0;

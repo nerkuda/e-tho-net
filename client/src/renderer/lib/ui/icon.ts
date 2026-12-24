@@ -356,6 +356,40 @@ export function svgIcon(name: IconName, size = 16): SVGSVGElement {
   return renderIcon(name, { size });
 }
 
+/**
+ * Сериализует значок фасада в автономную SVG-разметку для растрового кэша
+ * (экспорт таймлапса, задача de752e56, ОВ10 вариант А): клон получает `xmlns`
+ * и размер 64×64, вычисленные цвета (включая `currentColor` и `var(...)`
+ * инлайн-стилей) переносятся явными атрибутами — в автономном изображении
+ * переменные страницы недоступны.
+ */
+export function serializeIconForRaster(svg: SVGSVGElement): string {
+  try {
+    const clone = svg.cloneNode(true) as SVGSVGElement;
+    clone.setAttribute('xmlns', SVG_NS);
+    clone.setAttribute('width', '64');
+    clone.setAttribute('height', '64');
+    const origNodes: Element[] = [svg, ...Array.from(svg.querySelectorAll('*'))];
+    const cloneNodes: Element[] = [clone, ...Array.from(clone.querySelectorAll('*'))];
+    for (let i = 0; i < origNodes.length; i += 1) {
+      const orig = origNodes[i];
+      const target = cloneNodes[i];
+      if (orig === undefined || target === undefined) continue;
+      const cs = getComputedStyle(orig);
+      const stroke = cs.stroke;
+      if (stroke !== '') target.setAttribute('stroke', stroke);
+      const fill = cs.fill;
+      if (fill !== '') target.setAttribute('fill', fill);
+      if (cs.color !== '') target.setAttribute('color', cs.color);
+      const inline = target.getAttribute('style');
+      if (inline !== null && inline.includes('var(')) target.removeAttribute('style');
+    }
+    return new XMLSerializer().serializeToString(clone);
+  } catch {
+    return '';
+  }
+}
+
 /** Проверка, что строка — имя значка обвязки. */
 export function isIconName(value: string): value is IconName {
   return Object.prototype.hasOwnProperty.call(CHROME_ICONS, value);

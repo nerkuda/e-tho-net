@@ -22,9 +22,12 @@ import {
   openErrorText,
   openResultFailure,
   pdfDialogLabels,
+  saveBinaryResultFailure,
   saveErrorText,
   saveResultFailure,
+  screenshotDialogLabels,
   serverLogDialogLabels,
+  videoDialogLabels,
 } from '../src/renderer/lib/main-failure.js';
 import { DEFAULT_LANG, setLang } from '../src/renderer/lib/i18n.js';
 
@@ -46,6 +49,8 @@ const OPEN_CODES = [
 ] as const;
 
 const SAVE_CODES = ['write_failed', 'print_failed', 'server_log_missing'] as const;
+
+const SAVE_BINARY_CODES = ['invalid_data', 'write_failed'] as const;
 
 const LANGS = ['ru', 'en', 'zh'] as const;
 
@@ -147,6 +152,21 @@ describe('main-failure: коды отказов main → локализован�
       saveErrorText('write_failed'),
     );
   });
+
+  it('saveBinaryResultFailure: saved/cancelled → null, ошибки → текст во всех локалях', () => {
+    for (const lang of LANGS) {
+      assert.equal(setLang(lang), true);
+      assert.equal(saveBinaryResultFailure({ status: 'saved', saved_path: 'C:\\shot.png' }), null);
+      assert.equal(saveBinaryResultFailure({ status: 'cancelled' }), null);
+      for (const code of SAVE_BINARY_CODES) {
+        const text = saveBinaryResultFailure({ status: 'error', code });
+        assert.ok(text !== null && text.trim().length > 0, `${lang}: пустой текст для ${code}`);
+        if (lang !== 'ru' && text !== null) {
+          assert.equal(CYRILLIC_RE.test(text), false, `${lang}: кириллица в ${code}: «${text}»`);
+        }
+      }
+    }
+  });
 });
 
 describe('main-failure: подписи нативных диалогов (DialogLabels) переведены', () => {
@@ -155,6 +175,8 @@ describe('main-failure: подписи нативных диалогов (Dialog
       ['pdf', pdfDialogLabels],
       ['serverLog', serverLogDialogLabels],
       ['export', exportDialogLabels],
+      ['screenshot', screenshotDialogLabels],
+      ['video', videoDialogLabels],
       ['archive', archiveDialogLabels],
       ['image', imageDialogLabels],
       ['file', fileDialogLabels],

@@ -67,6 +67,20 @@ import { emptyState, errorState, loadingState } from '../../lib/ui/empty-state.j
 import { fieldInput } from '../../lib/ui/field.js';
 import { svgIcon } from '../../lib/ui/icon.js';
 import { declarePanel } from '../../lib/ui/panel-nav.js';
+import { toggleButton } from '../../lib/ui/toggle.js';
+import {
+  saveBinaryResultFailure,
+  screenshotDialogLabels,
+  videoDialogLabels,
+} from '../../lib/main-failure.js';
+import { dataUrlToBase64, suggestExportFilename } from '../../lib/timelapse/export.js';
+import { composeScreenshotWithLogo, ensureLogoLoaded } from '../../lib/timelapse/export-canvas.js';
+import {
+  blobToBase64,
+  startTimelapseRecording,
+  type RecordingResult,
+  type RecordingSession,
+} from '../../lib/timelapse/export-recorder.js';
 import type { OverBudgetReason } from '../../lib/timelapse/budget.js';
 import {
   createTimelapseEngine,
@@ -225,7 +239,33 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     },
   });
   playBtn.classList.add('timelapse-play-btn');
-  toolbar.append(searchWrap, toolbarSpacer, settingsBtn, playBtn);
+  const screenshotBtn = uiButton({
+    label: t('timelapse.action.screenshot'),
+    role: 'secondary',
+    disabled: true,
+    onClick: () => {
+      void takeScreenshot();
+    },
+  });
+  screenshotBtn.classList.add('timelapse-screenshot-btn');
+  const recordToggle = toggleButton({
+    label: t('timelapse.record.label'),
+    title: t('timelapse.record.toggle'),
+    pressed: false,
+    extraClass: 'timelapse-record-toggle',
+    disabled: true,
+    onChange: (pressed) => {
+      handleRecordToggle(pressed);
+    },
+  });
+  toolbar.append(
+    searchWrap,
+    toolbarSpacer,
+    settingsBtn,
+    screenshotBtn,
+    playBtn,
+    recordToggle.root,
+  );
 
   const canvasArea = div('timelapse-canvas-area');
   // Центральная область вида — заглушка/подсказка (волна 3) и холст движка
@@ -283,6 +323,14 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   let liveUnsubscribe: (() => void) | null = null;
   let liveEvents = 0;
   let playIconPlaying: boolean | null = null;
+
+  // Экспорт (задача de752e56, волна 5): скриншот и запись ролика.
+  /** Переключатель записи включён (запись начнётся со «Старта»). */
+  let recordArmed = false;
+  /** Идущая запись ролика; `null` — записи нет. */
+  let recordingSession: RecordingSession | null = null;
+  /** Идёт локальная операция экспорта (скриншот/диалог/финализация) — блокирует повтор. */
+  let exportBusy = false;
 
   const firstDayOfWeek: FirstDayOfWeekSource = () => store.state.network?.first_day_of_week;
   const fdw = (): number => resolveFirstDayOfWeek(firstDayOfWeek);
@@ -444,7 +492,31 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     canvasRoot.classList.toggle('hidden', hideStub);
   }
 
+  /** Доступен ли скриншот: история на экране, не идёт запись/экспорт. */
+  function canTakeScreenshot(): boolean {
+    return canExport() && !exportBusy && recordingSession === null;
+  }
+
+  /** Можно ли трогать переключатель записи (идёт запись или экспорт — нет). */
+  function canArmRecord(): boolean {
+    return canExport() && !exportBusy && recordingSession === null;
+  }
+
+  /** Экспорт возможен, когда есть загруженная непустая история и диапазон. */
+  function canExport(): boolean {
+    return !loading && error === null && history !== null && range !== null;
+  }
+
+  /** Синхронизация кнопки «Скриншот» и переключателя записи ролика. */
+  function syncExportControls(): void {
+    screenshotBtn.disabled = !canTakeScreenshot();
+    const wantPressed = recordingSession !== null || recordArmed;
+    if (recordToggle.pressed() !== wantPressed) recordToggle.setPressed(wantPressed);
+    recordToggle.root.disabled = !canArmRecord();
+  }
+
   function syncAttrs(): void {
+    syncExportControls();
     const historyState = loading
       ? 'loading'
       : error !== null
@@ -492,6 +564,18 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     );
     view.setAttribute('data-timelapse-live-dirty', liveDirty || liveResync ? 'true' : 'false');
     view.setAttribute('data-timelapse-live-events', String(liveEvents));
+    // Волна 5: состояние экспорта (скриншот и запись ролика) для стенда.
+    view.setAttribute('data-timelapse-recording', recordingSession !== null ? 'true' : 'false');
+    view.setAttribute('data-timelapse-record-armed', recordArmed ? 'true' : 'false');
+    view.setAttribute(
+      'data-timelapse-record-disabled',
+      recordToggle.root.disabled ? 'true' : 'false',
+    );
+    view.setAttribute(
+      'data-timelapse-screenshot-disabled',
+      screenshotBtn.disabled ? 'true' : 'false',
+    );
+    view.setAttribute('data-timelapse-export-busy', exportBusy ? 'true' : 'false');
   }
 
   function syncAll(): void {
@@ -587,24 +671,28 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   }
 
   function handleEnginePlaybackStop(): void {
-    if (!playing) return;
-    playing = false;
-    if (
-      (liveDirty || liveResync) &&
-      (range === null || positionMs === null || isAtToday(positionMs, range))
-    ) {
-      if (liveResync) {
-        flushPersist();
-        liveDirty = false;
-        liveResync = false;
-        void startLoad();
-      } else if (history !== null) {
-        updateFiltered();
-        applyEngineData('live');
-        liveDirty = false;
+    if (playing) {
+      playing = false;
+      if (
+        (liveDirty || liveResync) &&
+        (range === null || positionMs === null || isAtToday(positionMs, range))
+      ) {
+        if (liveResync) {
+          flushPersist();
+          liveDirty = false;
+          liveResync = false;
+          void startLoad();
+        } else if (history !== null) {
+          updateFiltered();
+          applyEngineData('live');
+          liveDirty = false;
+        }
       }
+      syncPlayButton();
     }
-    syncPlayButton();
+    // Достигли «сегодня» (или движок остановился сам) — запись завершается и
+    // предлагает сохранение (требование 7579ae3e).
+    if (recordingSession !== null) void finishRecording(true);
     syncAttrs();
   }
 
@@ -690,14 +778,160 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     void etn.ui.setState(networkId, TIMELAPSE_STATE_KEY, payload).catch(() => undefined);
   }
 
+  // --- Экспорт: скриншот и запись ролика (de752e56, требования a67559cb,
+  //     81e1bff8, 7579ae3e, 0f425dca, 65e4d452, 310a577c, 1f905f29) ---------
+
+  /** Переключатель записи: включён — запись начнётся с ближайшего «Старта». */
+  function handleRecordToggle(pressed: boolean): void {
+    if (!canArmRecord()) {
+      recordToggle.setPressed(recordArmed);
+      syncAttrs();
+      return;
+    }
+    recordArmed = pressed;
+    syncAttrs();
+  }
+
+  /**
+   * Скриншот таймлапса: снимок страницы из main (`capturePage`) → логотип ETN
+   * в левом нижнем углу → буфер обмена (новый канал записи изображения) →
+   * диалог сохранения PNG. Целиком на клиенте, без обращений к серверу.
+   */
+  async function takeScreenshot(): Promise<void> {
+    if (!canTakeScreenshot() || exportBusy) return;
+    exportBusy = true;
+    syncAttrs();
+    try {
+      const capture = await etn.system.capturePage();
+      if (destroyed) return;
+      if (capture.status !== 'ok') {
+        notice(t('timelapse.export.captureFailed'), 'error');
+        return;
+      }
+      const composed = await composeScreenshotWithLogo(capture.dataUrl);
+      if (destroyed) return;
+      const dataUrl = composed ?? capture.dataUrl;
+      const dataBase64 = dataUrlToBase64(dataUrl);
+      if (dataBase64 === null) {
+        notice(t('timelapse.export.captureFailed'), 'error');
+        return;
+      }
+      const clipped = await etn.system.writeClipboardImage(dataUrl);
+      if (destroyed) return;
+      if (clipped.status === 'ok') notice(t('timelapse.export.copied'), 'success');
+      else notice(t('timelapse.export.clipboardFailed'), 'error');
+      const saved = await etn.system.saveBinaryFile({
+        suggestedFilename: suggestExportFilename('screenshot', 'png', Date.now()),
+        dataBase64,
+        extensions: ['png'],
+        labels: screenshotDialogLabels(),
+      });
+      if (destroyed) return;
+      if (saved.status === 'cancelled') return;
+      const failure = saveBinaryResultFailure(saved);
+      if (failure !== null) notice(t('timelapse.export.saveFailed', failure), 'error');
+      else if (saved.status === 'saved') {
+        notice(t('timelapse.export.saved', saved.saved_path), 'success');
+      }
+    } catch (err) {
+      if (!destroyed) notice(t('timelapse.export.saveFailed', errText(err)), 'error');
+    } finally {
+      exportBusy = false;
+      if (!destroyed) syncAttrs();
+    }
+  }
+
+  /** Старт записи ролика вместе со «Стартом» воспроизведения. */
+  function startRecording(): boolean {
+    if (recordingSession !== null) return true;
+    if (engine === null) {
+      recordArmed = false;
+      notice(t('timelapse.export.recordStartFailed'), 'error');
+      syncAttrs();
+      return false;
+    }
+    const session = startTimelapseRecording({
+      engine,
+      quality: saved.quality,
+      onError: () => {
+        if (!destroyed) notice(t('timelapse.export.recordFailed'), 'error');
+      },
+    });
+    if (session === null) {
+      recordArmed = false;
+      notice(t('timelapse.export.recordStartFailed'), 'error');
+      syncAttrs();
+      return false;
+    }
+    recordingSession = session;
+    syncAttrs();
+    return true;
+  }
+
+  /**
+   * Конец записи: остановить MediaRecorder, получить файл и (если `save`)
+   * открыть диалог сохранения. Переключатель записи снимается в любом случае
+   * — и после диалога, и при отмене/сбое (требование 7579ae3e).
+   */
+  async function finishRecording(save: boolean): Promise<void> {
+    const session = recordingSession;
+    if (session === null) return;
+    recordingSession = null;
+    exportBusy = save;
+    syncAttrs();
+    let result: RecordingResult | null = null;
+    try {
+      if (save) result = await session.stop();
+      else session.cancel();
+    } catch {
+      result = null;
+    }
+    if (destroyed) return;
+    try {
+      if (!save) return;
+      if (result === null) {
+        notice(t('timelapse.export.recordFailed'), 'error');
+        return;
+      }
+      const dataBase64 = await blobToBase64(result.blob);
+      if (destroyed) return;
+      if (dataBase64 === null) {
+        notice(t('timelapse.export.recordFailed'), 'error');
+        return;
+      }
+      const saved = await etn.system.saveBinaryFile({
+        suggestedFilename: suggestExportFilename('video', result.extension, Date.now()),
+        dataBase64,
+        extensions: [result.extension],
+        labels: videoDialogLabels(),
+      });
+      if (destroyed) return;
+      if (saved.status === 'cancelled') return;
+      const failure = saveBinaryResultFailure(saved);
+      if (failure !== null) notice(t('timelapse.export.saveFailed', failure), 'error');
+      else if (saved.status === 'saved') {
+        notice(t('timelapse.export.saved', saved.saved_path), 'success');
+      }
+    } finally {
+      recordArmed = false;
+      exportBusy = false;
+      if (!destroyed) syncAttrs();
+    }
+  }
+
   // --- Позиция, playback, настройки, поиск ----------------------------------
 
   function stopPlaybackInternal(): void {
-    if (!playing) return;
-    playing = false;
-    playbackDriver?.stop();
-    syncPlayButton();
-    syncAttrs();
+    const wasPlaying = playing;
+    if (wasPlaying) {
+      playing = false;
+      playbackDriver?.stop();
+    }
+    if (recordingSession !== null) void finishRecording(!destroyed);
+    if (wasPlaying) {
+      syncPlayButton();
+      syncAttrs();
+    }
   }
 
   function setPosition(
@@ -973,6 +1207,10 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     }
     if (!canTogglePlay()) return false;
     playing = true;
+    // Включённый переключатель записи: ролик пишется от «Старта» до остановки
+    // (требование 7579ae3e); при включённой записи «Старт» ведёт себя как
+    // обычно — на «сегодня» сюда не попасть (310a577c).
+    if (recordArmed) startRecording();
     playbackDriver?.start();
     syncPlayButton();
     syncAttrs();
@@ -1038,6 +1276,9 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   syncStrip();
   syncPlayButton();
   syncAttrs();
+  // Логотип ETN для экспорта грузится заранее, чтобы к первому кадру ролика
+  // и скриншоту растровый кэш был готов.
+  void ensureLogoLoaded();
   if (engine.available) setTimelapsePlaybackDriver(localDriver);
   if (store.state.activeView === 'timelapse' && store.state.networkId !== null) {
     void startLoad();
@@ -1061,6 +1302,13 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
         playing = false;
         playbackDriver?.stop();
       }
+      if (recordingSession !== null) {
+        const session = recordingSession;
+        recordingSession = null;
+        session.cancel();
+      }
+      exportBusy = false;
+      recordArmed = false;
       if (playbackDriver === localDriver) setTimelapsePlaybackDriver(null);
       if (engine !== null) {
         engine.destroy();

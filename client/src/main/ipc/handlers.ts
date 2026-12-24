@@ -34,7 +34,9 @@ import type { DraftRow, LocalDb, ServerProfileRow } from '../db/local-db.js';
 import { getClientLog } from '../log/client-log.js';
 import type {
   AppInfo,
+  CapturePageResult,
   ClientLanguage,
+  ClipboardImageWriteResult,
   ClipboardReadResult,
   ClientLogState,
   DialogLabels,
@@ -45,6 +47,8 @@ import type {
   PickArchiveResult,
   PickFileResult,
   PickImageResult,
+  SaveBinaryFileRequest,
+  SaveBinaryFileResult,
   SaveFileResult,
   ServerMaintenanceDto,
   TabViewMode,
@@ -54,6 +58,12 @@ import type { CompatibilityResult } from '../compatibility.js';
 import type { ConnectPrefill } from '../connect-prefill.js';
 import { openClientUpdatePage } from '../client-update.js';
 import { readClipboard } from './clipboard.js';
+import { decodePngDataUrl, writeClipboardImage } from './clipboard-write.js';
+import {
+  binarySaveDialogOptions,
+  capturePageToDataUrl,
+  decodeBase64Payload,
+} from './export-io.js';
 import { classifyOpenTarget } from './open-target.js';
 import { printHtmlToPdf, type PdfPrintWindow } from '../print-pdf.js';
 import { wallpaperCacheDir } from '../wallpaper/wallpaper-cache.js';
@@ -2284,6 +2294,18 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
     bind(() => readSystemClipboard()),
   );
   handlers.set(
+    'system.capturePage',
+    bind(() => captureWindowPage(deps)),
+  );
+  handlers.set(
+    'system.writeClipboardImage',
+    bind((pngDataUrl: string) => writeSystemClipboardImage(pngDataUrl)),
+  );
+  handlers.set(
+    'system.saveBinaryFile',
+    bind((request: SaveBinaryFileRequest) => saveBinaryFile(request)),
+  );
+  handlers.set(
     'system.openPath',
     bind((filePath: string) => openPathShell(filePath)),
   );
@@ -2623,6 +2645,67 @@ async function readSystemClipboard(): Promise<ClipboardReadResult> {
   };
   if (clipboard === undefined) return { text: null, imagePngDataUrl: null };
   return readClipboard(clipboard);
+}
+
+/**
+ * Снимок страницы главного окна для «Скриншота» таймлапса (задача de752e56,
+ * требование a67559cb): `webContents.capturePage()` — всё, что на экране, в
+ * разрешении экрана. Нет окна — код `capture_failed`.
+ */
+async function captureWindowPage(deps: HandlerDeps): Promise<CapturePageResult> {
+  const win = deps.getWindow();
+  if (win === null || win === undefined) return { status: 'error', code: 'capture_failed' };
+  return capturePageToDataUrl(win.webContents);
+}
+
+/**
+ * Запись изображения в системный буфер обмена (задача de752e56, требование
+ * 81e1bff8, ADR 648922f3): новый канал записи поверх `clipboard.writeImage`
+ * (`clipboard-write.ts`). Electron импортируется лениво — модуль остаётся
+ * загружаемым в Node-тестах.
+ */
+async function writeSystemClipboardImage(pngDataUrl: string): Promise<ClipboardImageWriteResult> {
+  if (decodePngDataUrl(pngDataUrl) === null) return { status: 'error', code: 'invalid_image' };
+  const electron = (await import('electron')) as unknown as {
+    clipboard?: import('./clipboard-write.js').ClipboardWriter;
+    nativeImage?: {
+      createFromBuffer(buffer: Buffer): import('./clipboard-write.js').NativeImageLike;
+    };
+  };
+  if (electron.clipboard === undefined || electron.nativeImage === undefined) {
+    return { status: 'error', code: 'clipboard_unavailable' };
+  }
+  const nativeImage = electron.nativeImage;
+  return writeClipboardImage(electron.clipboard, {
+    createFromBuffer: (buffer) => nativeImage.createFromBuffer(Buffer.from(buffer)),
+  }, pngDataUrl);
+}
+
+/**
+ * Сохранение бинарного файла экспорта через диалог ОС `showSaveDialog`
+ * (задача de752e56, требование 81e1bff8): новый контракт `system.saveBinaryFile`,
+ * сам диалог переиспользован. Подписи — из `DialogLabels`, отказы — кодами.
+ */
+async function saveBinaryFile(request: SaveBinaryFileRequest): Promise<SaveBinaryFileResult> {
+  const bytes = decodeBase64Payload(request.dataBase64);
+  if (bytes === null) return { status: 'error', code: 'invalid_data' };
+  const opts = binarySaveDialogOptions(request);
+  const { dialog, BrowserWindow } = await import('electron');
+  const win = BrowserWindow.getFocusedWindow();
+  const save =
+    win !== null && win !== undefined
+      ? await dialog.showSaveDialog(win, opts)
+      : await dialog.showSaveDialog(opts);
+  if (save.canceled || save.filePath === undefined || save.filePath === '') {
+    return { status: 'cancelled' };
+  }
+  try {
+    writeFileSync(save.filePath, bytes);
+  } catch (err) {
+    logLocalFailure('system.saveBinaryFile: write failed', err);
+    return { status: 'error', code: 'write_failed' };
+  }
+  return { status: 'saved', saved_path: save.filePath };
 }
 
 /**

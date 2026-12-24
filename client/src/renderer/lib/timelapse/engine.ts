@@ -76,6 +76,9 @@ import {
   type TimeRange,
   type TimelapseScale,
 } from './time-strip.js';
+import { isCanvasSafeImageSrc } from './export-canvas.js';
+import type { ExportCloudSnapshot, ExportFrameSnapshot } from './export-canvas.js';
+import { serializeIconForRaster } from '../ui/icon.js';
 
 /** Частота визуальных обновлений при воспроизведении (сглаживание пиков). */
 export const PLAYBACK_VISUAL_INTERVAL_MS = 60;
@@ -172,6 +175,12 @@ export interface TimelapseEngineHandle {
   clear(): void;
   /** Метрики для стенда/отчёта. */
   metrics(): EngineMetrics;
+  /**
+   * Снимок холста для экспорта ролика (задача de752e56, ОВ10 вариант А):
+   * WebGL-полотно, размеры в CSS-пикселях, фон темы, цвет сетки и видимые
+   * DOM-облачка с измеренными стилями и позициями. `null` — движок не готов.
+   */
+  exportSnapshot(): ExportFrameSnapshot | null;
   /** Уничтожить движок и освободить DOM/GPU. */
   destroy(): void;
 }
@@ -204,6 +213,30 @@ function readThemeBackground(): { background: string; mode: 'light' | 'dark' } {
 /** Запасной фон, если токен темы не прочитан. */
 function modeFallbackBackground(): string {
   return '#eef0f4';
+}
+
+/**
+ * Цвет точек сетки фона холста (`--canvas-dot`) для композитора ролика. При
+ * включённой картинке или цветном фоне карты сетка на экране скрыта — `null`.
+ */
+function readCanvasDotColor(): string | null {
+  try {
+    const root = document.documentElement;
+    if (root.dataset['canvasWallpaper'] === 'on' || root.dataset['canvasColor'] === 'on') {
+      return null;
+    }
+    const raw = getComputedStyle(root).getPropertyValue('--canvas-dot').trim();
+    if (raw === '') return null;
+    const probe = document.createElement('div');
+    probe.style.color = raw;
+    probe.style.display = 'none';
+    document.body.append(probe);
+    const resolved = getComputedStyle(probe).color;
+    probe.remove();
+    return resolved !== '' ? resolved : raw;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -246,6 +279,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         visibleNodes: 0,
         visibleLinks: 0,
       }),
+      exportSnapshot: () => null,
       destroy: () => {
         root.remove();
       },
@@ -267,6 +301,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let clock: PlaybackClockState | null = null;
   let theme: { background: string; mode: 'light' | 'dark' } = readThemeBackground();
   let palette: TimelapsePalette = resolveTimelapsePalette(theme.background, theme.mode);
+  let canvasDot: string | null = readCanvasDotColor();
 
   // CPU-тень позиций (используется только при полной перезаливке / чтении).
   let positions = new Float32Array(0);
@@ -295,6 +330,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let cloudMode: 'dom' | 'points' | 'none' = 'none';
   let cloudDesiredIds: string[] = [];
   let cloudElements = new Map<string, HTMLElement>();
+  // Измеренные стили облачков для композитора ролика (задача de752e56).
+  let cloudStatic = new Map<string, ExportCloudSnapshot>();
   let trackedIndices: number[] = [];
   let lastCloudPosUpdate = 0;
   const detailsCache = new Map<string, ThoughtRef>();
@@ -710,9 +747,105 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     };
   }
 
+  /**
+   * Снимает измеренные стили DOM-облачка для композитора ролика (задача
+   * de752e56, ОВ10 вариант А): геометрия — через offset-метрики, цвета, тень,
+   * шрифт и иконка — из вычисленного стиля. Позиция центра подставляется на
+   * кадре (`exportSnapshot`).
+   */
+  function measureCloudStatic(id: string, cloud: HTMLElement): ExportCloudSnapshot | null {
+    try {
+      const width = cloud.offsetWidth;
+      const height = cloud.offsetHeight;
+      if (!(width > 0) || !(height > 0)) return null;
+      const cs = getComputedStyle(cloud);
+      const borderWidth = parseFloat(cs.borderTopWidth) || 0;
+      const rawOpacity = parseFloat(cs.opacity);
+      const opacity = Number.isFinite(rawOpacity) ? rawOpacity : 1;
+      const iconBox = cloud.querySelector<HTMLElement>('.cloud-icon');
+      let icon: ExportCloudSnapshot['icon'] = null;
+      if (iconBox !== null) {
+        const ics = getComputedStyle(iconBox);
+        const imgEl = iconBox.querySelector<HTMLImageElement>('img');
+        const svgEl = iconBox.querySelector<SVGSVGElement>('svg');
+        let kind: 'text' | 'image' | 'svg' | null = null;
+        let text = '';
+        let src = '';
+        let markup = '';
+        if (imgEl !== null) {
+          const raw = imgEl.getAttribute('src') ?? '';
+          if (isCanvasSafeImageSrc(raw)) {
+            kind = 'image';
+            src = raw;
+          }
+        } else if (svgEl !== null) {
+          markup = serializeIconForRaster(svgEl);
+          if (markup !== '') kind = 'svg';
+        } else {
+          text = (iconBox.textContent ?? '').trim();
+          if (text !== '') kind = 'text';
+        }
+        if (kind !== null) {
+          icon = {
+            kind,
+            x: iconBox.offsetLeft + borderWidth,
+            y: iconBox.offsetTop + borderWidth,
+            width: iconBox.offsetWidth,
+            height: iconBox.offsetHeight,
+            text,
+            src,
+            markup,
+            fontSize: parseFloat(ics.fontSize) || 12,
+            fontFamily: ics.fontFamily,
+          };
+        }
+      }
+      const titleEl = cloud.querySelector<HTMLElement>('.cloud-title');
+      if (titleEl === null) return null;
+      const ts = getComputedStyle(titleEl);
+      const fontSize = parseFloat(ts.fontSize) || 11;
+      const rawLineHeight = parseFloat(ts.lineHeight);
+      const lineHeight =
+        Number.isFinite(rawLineHeight) && rawLineHeight > 0 ? rawLineHeight : fontSize * 1.35;
+      const decoration = ts.textDecorationLine ?? 'none';
+      return {
+        thoughtId: id,
+        cx: 0,
+        cy: 0,
+        width,
+        height,
+        background: cs.backgroundColor,
+        borderColor: cs.borderTopColor,
+        borderWidth,
+        borderRadius: parseFloat(cs.borderTopLeftRadius) || 0,
+        opacity,
+        color: cs.color,
+        boxShadow: cs.boxShadow,
+        icon,
+        title: {
+          x: titleEl.offsetLeft + borderWidth,
+          y: titleEl.offsetTop + borderWidth,
+          width: titleEl.offsetWidth,
+          height: titleEl.offsetHeight,
+          text: titleEl.textContent ?? '',
+          fontFamily: ts.fontFamily,
+          fontSize,
+          fontWeight: ts.fontWeight,
+          fontStyle: ts.fontStyle,
+          lineHeight,
+          underline: decoration.includes('underline'),
+          strike: decoration.includes('line-through'),
+        },
+      };
+    } catch {
+      return null;
+    }
+  }
+
   function rebuildCloudElements(): void {
     for (const element of cloudElements.values()) element.remove();
     cloudElements = new Map();
+    cloudStatic = new Map();
     if (cloudMode !== 'dom' || index === null) return;
     for (const id of cloudDesiredIds) {
       const ref = detailsCache.get(id);
@@ -736,6 +869,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       wrapper.append(cloud);
       cloudsHost.append(wrapper);
       cloudElements.set(id, wrapper);
+      const measured = measureCloudStatic(id, cloud);
+      if (measured !== null) cloudStatic.set(id, measured);
     }
   }
 
@@ -1152,6 +1287,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     refreshTheme() {
       theme = readThemeBackground();
       palette = resolveTimelapsePalette(theme.background, theme.mode);
+      canvasDot = readCanvasDotColor();
       if (index !== null && ready && graph !== null) {
         recomputeFrame(playing ? 'play-frame' : 'pause', { fit: false });
       }
@@ -1174,6 +1310,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       visibleLinkIndices = [];
       cloudDesiredIds = [];
       cloudElements = new Map();
+      cloudStatic = new Map();
       cloudMode = 'none';
       cloudsHost.replaceChildren();
       hideLinkLabel();
@@ -1202,6 +1339,47 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       };
     },
 
+    exportSnapshot() {
+      if (destroyed || graph === null || !ready) return null;
+      const cssWidth = root.clientWidth;
+      const cssHeight = root.clientHeight;
+      if (!(cssWidth > 0) || !(cssHeight > 0)) return null;
+      const clouds: ExportCloudSnapshot[] = [];
+      if (cloudMode === 'dom' && cloudElements.size > 0) {
+        const tracked = graph.getTrackedPointPositionsMap({ nonBlocking: true });
+        for (const [id, wrapper] of cloudElements) {
+          if (wrapper.classList.contains('hidden')) continue;
+          let stat = cloudStatic.get(id);
+          if (stat === undefined) {
+            const el = wrapper.querySelector<HTMLElement>(':scope > .cloud');
+            if (el !== null) {
+              const measured = measureCloudStatic(id, el);
+              if (measured !== null) {
+                cloudStatic.set(id, measured);
+                stat = measured;
+              }
+            }
+          }
+          if (stat === undefined) continue;
+          const ci = index?.thoughtIndexById.get(id);
+          const pos = ci === undefined ? undefined : tracked.get(ci);
+          if (pos === undefined) continue;
+          const [sx, sy] = graph.spaceToScreenPosition([pos[0], pos[1]]);
+          if (sx < -120 || sy < -120 || sx > cssWidth + 120 || sy > cssHeight + 120) continue;
+          clouds.push({ ...stat, cx: sx, cy: sy });
+        }
+      }
+      const canvasEl = graphHost.querySelector('canvas');
+      return {
+        graphCanvas: canvasEl instanceof HTMLCanvasElement ? canvasEl : null,
+        cssWidth,
+        cssHeight,
+        background: theme.background,
+        dotColor: canvasDot,
+        clouds,
+      };
+    },
+
     destroy() {
       if (destroyed) return;
       destroyed = true;
@@ -1213,6 +1391,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       playing = false;
       clock = null;
       cloudElements = new Map();
+      cloudStatic = new Map();
       try {
         graph?.destroy();
       } catch {

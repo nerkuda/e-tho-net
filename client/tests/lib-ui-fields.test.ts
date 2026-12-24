@@ -278,6 +278,25 @@ describe('lib/ui/segmented и toggle', () => {
     assert.equal(toggle.root.getAttribute('aria-pressed'), 'false');
     assert.deepEqual(seen, [true], 'setPressed без обратного вызова');
   });
+
+  it('toggleButton: динамическое включение кнопки, созданной disabled', async () => {
+    shimDom();
+    const tg = await import('../src/renderer/lib/ui/toggle.js');
+    const seen: boolean[] = [];
+    const toggle = tg.toggleButton({
+      label: 'Запись',
+      title: 'Запись',
+      pressed: false,
+      disabled: true,
+      onChange: (v) => seen.push(v),
+    });
+    toggle.root.click();
+    assert.deepEqual(seen, [], 'выключенный тумблер клик не принимает');
+    toggle.root.disabled = false;
+    toggle.root.click();
+    assert.equal(toggle.pressed(), true);
+    assert.deepEqual(seen, [true], 'включённый тумблер снова переключается');
+  });
 });
 
 describe('lib/ui/badge, file-path-field, color-field', () => {
