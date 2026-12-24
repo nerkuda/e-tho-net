@@ -96,7 +96,14 @@ export function uiSlider(opts: SliderOptions): SliderHandle {
     root,
     value: () => Number(root.value),
     setValue: (value: number) => {
-      root.value = String(clamp(value, min, max, step));
+      // Текущие границы контроля, а не снимок опций: владелец вправе менять
+      // `min`/`max` после построения (полоса времени двигает их по видимому
+      // отрезку оси, 0.18.1), и setValue обязан клампнуть по ним.
+      const currentMin = Number(root.min);
+      const currentMax = Number(root.max);
+      const low = Number.isFinite(currentMin) ? currentMin : min;
+      const high = Number.isFinite(currentMax) ? currentMax : max;
+      root.value = String(clamp(value, low, high, step));
       sync();
     },
   };

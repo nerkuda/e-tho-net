@@ -11,6 +11,14 @@
  * паузы) и её DOM-сборка живут здесь, а контролы внутри собраны фасадами
  * `lib/ui` (`uiSlider`, `dateField`) — собственных `<input type="range">` нет.
  *
+ * **Один ряд (ревизия 24.12.2026 по приёмке заказчика, ошибка 24bd993c).**
+ * Полоса — единый ряд: ось с делениями/подписями, на ней же живёт ползунок
+ * (нативный range фасада `uiSlider` растянут по оси), рядом — поле точной
+ * даты. Перетаскивание ползунка — мышь (mousedown+move+up на нативном range),
+ * вид захвата — grab-курсор и подсветка бегунка при hover и drag; клик по оси
+ * переводит позицию к периоду под курсором. Дублирующего нижнего ряда с
+ * ползунком нет.
+ *
  * **Границы.** Модуль не знает о сети, REST, экране и движке: на вход —
  * `TimelapseHistory` (DTO из `@etn/shared`), масштаб, первый день недели и
  * текущее время; наружу — состояние полосы и колбэк `onPositionChange`.
@@ -664,9 +672,9 @@ export interface TimeStripViewState {
 /** Дескриптор построенной полосы времени. */
 export interface TimeStripHandle {
   root: HTMLElement;
-  /** Ось с тиками, подсветкой периода и плашкой «Перемотка…». */
+  /** Ось с тиками, подсветкой периода, ползунком на ней и плашкой «Перемотка…». */
   axis: HTMLElement;
-  /** Ползунок (нативный range фасада `lib/ui/slider`). */
+  /** Ползунок на оси (нативный range фасада `lib/ui/slider`). */
   slider: HTMLInputElement;
   /** Корень поля точной даты (`lib/date-field`). */
   dateRoot: HTMLElement;
@@ -681,12 +689,16 @@ export interface TimeStripHandle {
 }
 
 /**
- * Строит полосу времени таймлапса: ось с тиками и подсветкой периода, ползунок
- * (фасад `uiSlider`), поле точной даты (`dateField`) и плашку «Перемотка…».
+ * Строит полосу времени таймлапса одним рядом: ось с тиками, подсветкой
+ * периода, ползунком на ней (фасад `uiSlider`) и плашкой «Перемотка…», рядом —
+ * поле точной даты (`dateField`). Дублирующего ряда с ползунком нет (ревизия
+ * 24.12.2026, ошибка 24bd993c).
  *
  * Зум оси — Ctrl+колесо над осью (2c7b1209); якорь — доля под курсором.
  * Ползунок идёт по периодам видимого отрезка, шаг — 1 период масштаба
- * (a9deae08). Позиция вне диапазона прижимается (03b5f7fc).
+ * (a9deae08); перетаскивается мышью нативно (mousedown+move+up), клик по оси
+ * вне ползунка переводит позицию к периоду под курсором. Позиция вне
+ * диапазона прижимается (03b5f7fc).
  */
 export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
   const fdw = (): number => resolveFirstDayOfWeek(opts.firstDayOfWeek);
@@ -701,16 +713,14 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
 
   const root = div('timestrip');
   const axis = div('timestrip-axis');
-  const ticksBox = div('timestrip-ticks');
   const highlight = div('timestrip-highlight');
+  const ticksBox = div('timestrip-ticks');
   const skipPlate = div('timestrip-skip');
   skipPlate.setAttribute('role', 'status');
   skipPlate.setAttribute('aria-live', 'polite');
   skipPlate.textContent = t('timelapse.strip.skipping');
   skipPlate.hidden = true;
-  axis.append(ticksBox, highlight, skipPlate);
 
-  const controls = div('timestrip-controls');
   const date = dateField({
     ariaLabel: t('timelapse.strip.date'),
     hideClear: true,
@@ -737,7 +747,10 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
   });
   const sliderEl = slider.root as HTMLInputElement;
   sliderEl.classList.add('timestrip-slider');
-  controls.append(sliderEl, dateRoot);
+  // Единый ряд (ревизия 24.12.2026, ошибка 24bd993c): ползунок — прямо на оси.
+  axis.append(highlight, ticksBox, sliderEl, skipPlate);
+  const controls = div('timestrip-controls');
+  controls.append(dateRoot);
   root.append(axis, controls);
 
   /** Позиция из пользовательского ввода: прижать к диапазону и запомнить. */
@@ -812,7 +825,7 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
       sliderEl.disabled = true;
       sliderEl.min = '0';
       sliderEl.max = '0';
-      sliderEl.value = '0';
+      slider.setValue(0);
       date.input.disabled = true;
       date.setValue('');
       syncHighlight();
@@ -824,7 +837,6 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
     sliderEl.disabled = disabled;
     sliderEl.min = '0';
     sliderEl.max = String(maxIndex);
-    sliderEl.value = String(index < 0 ? 0 : index);
     slider.setValue(index < 0 ? 0 : index);
     date.input.disabled = disabled;
     date.setValue(positionMs === null ? '' : localDayOfMs(positionMs));
@@ -842,6 +854,9 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
     root.setAttribute('data-timelapse-view-end', windowMs === null ? '' : String(windowMs.endMs));
     root.setAttribute('data-timelapse-periods', String(periods.length));
     root.setAttribute('data-timelapse-disabled', disabled || range === null ? 'true' : 'false');
+    const dragging =
+      root.getAttribute('data-timelapse-dragging') === 'true' && !disabled && range !== null;
+    root.setAttribute('data-timelapse-dragging', dragging ? 'true' : 'false');
   }
 
   /** Полная перестройка окна/тиков/периодов и позиции. */
@@ -890,6 +905,38 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
   };
   axis.addEventListener('wheel', onWheel, { passive: false });
 
+  /**
+   * Захват ползунка мышью (mousedown+move+up делает нативный range фасада):
+   * mousedown поднимает подсветку перетаскивания на всей полосе.
+   */
+  const onSliderMouseDown = (): void => {
+    if (range === null || disabled) return;
+    root.setAttribute('data-timelapse-dragging', 'true');
+    document.addEventListener('mouseup', onSliderMouseUp);
+  };
+
+  /** Отпускание мыши (на ползунке или в любом месте документа) завершает drag. */
+  function onSliderMouseUp(): void {
+    if (root.getAttribute('data-timelapse-dragging') !== 'true') return;
+    root.setAttribute('data-timelapse-dragging', 'false');
+    document.removeEventListener('mouseup', onSliderMouseUp);
+  }
+
+  sliderEl.addEventListener('mousedown', onSliderMouseDown);
+  sliderEl.addEventListener('mouseup', onSliderMouseUp);
+
+  /** Клик по оси вне ползунка — переход к периоду под курсором (2c7b1209). */
+  const onAxisClick = (event: MouseEvent): void => {
+    if (range === null || windowMs === null) return;
+    if (event.target === sliderEl) return;
+    const rect = axis.getBoundingClientRect();
+    const width = rect.width > 0 ? rect.width : 0;
+    if (width <= 0) return;
+    const fraction = Math.min(1, Math.max(0, (event.clientX - rect.left) / width));
+    commitPosition(windowMs.startMs + fraction * (windowMs.endMs - windowMs.startMs));
+  };
+  axis.addEventListener('click', onAxisClick);
+
   function setState(state: TimeStripViewState): void {
     const nextScale = isTimelapseScale(state.scale) ? state.scale : 'day';
     const nextRange = state.range === null ? null : { startMs: state.range.startMs, endMs: state.range.endMs };
@@ -902,6 +949,7 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
     scale = nextScale;
     range = nextRange;
     disabled = state.disabled === true;
+    if (disabled || range === null) onSliderMouseUp();
     if (range === null) {
       positionMs = null;
       bounds = null;
@@ -926,6 +974,10 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
 
   function destroy(): void {
     axis.removeEventListener('wheel', onWheel);
+    axis.removeEventListener('click', onAxisClick);
+    sliderEl.removeEventListener('mousedown', onSliderMouseDown);
+    sliderEl.removeEventListener('mouseup', onSliderMouseUp);
+    onSliderMouseUp();
   }
 
   setSkipping(false);

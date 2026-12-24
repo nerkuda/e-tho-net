@@ -192,15 +192,23 @@
 
 /* --- Полоса времени ------------------------------------------------------ */
 
+/* Ревизия 24.12.2026 по приёмке заказчика (ошибка 24bd993c): полоса — ОДИН
+   ряд. Ось с делениями и перетаскиваемый ползунок на ней (нативный range
+   фасада uiSlider растянут по нижней части оси), рядом — поле точной даты.
+   Дублирующего нижнего ряда с ползунком нет. */
+
 .timestrip {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-3);
 }
 
 .timestrip-axis {
   position: relative;
-  height: 36px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 44px;
   border-radius: var(--radius-sm);
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -216,12 +224,12 @@
 
 .timestrip-tick {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: var(--space-1);
+  bottom: auto;
+  height: var(--space-8);
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  padding-top: 6px;
   font-size: var(--font-size-2xs);
   color: var(--text-dim);
   white-space: nowrap;
@@ -247,6 +255,7 @@
   position: absolute;
   left: 50%;
   bottom: 4px;
+  z-index: 3;
   transform: translateX(-50%);
   padding: var(--space-1) var(--space-3);
   border-radius: var(--radius);
@@ -264,20 +273,99 @@
   display: none;
 }
 
+/* Контейнер поля точной даты рядом с осью (класс имени сохранён: на него
+   опираются сценарии стенда). Второго ряда с ползунком здесь нет. */
 .timestrip-controls {
   display: flex;
   align-items: center;
+  flex: 0 0 auto;
   gap: var(--space-3);
-}
-
-.timestrip-slider {
-  flex: 1;
-  min-width: 0;
 }
 
 .timestrip-controls .date-field {
   flex: 0 0 auto;
   width: 132px;
+}
+
+/* Ползунок — тот же ряд, что ось: фасад uiSlider растянут по оси, его
+   бегунок (thumb) и есть перетаскиваемая ручка с видом захвата. */
+.timestrip-axis .timestrip-slider {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: var(--space-1);
+  z-index: 2;
+  width: 100%;
+  height: calc(var(--space-8) + var(--space-4));
+  margin: 0;
+  padding: 0;
+  cursor: grab;
+}
+
+.timestrip-axis .timestrip-slider:active,
+.timestrip[data-timelapse-dragging='true'] .timestrip-axis .timestrip-slider {
+  cursor: grabbing;
+}
+
+.timestrip-axis .timestrip-slider::-webkit-slider-runnable-track {
+  height: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+}
+
+.timestrip-axis .timestrip-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--space-8);
+  height: var(--space-8);
+  margin-top: calc(var(--space-2) * -1.5);
+  border-radius: 50%;
+  background: var(--accent);
+  border: var(--border-thick) solid var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.timestrip-axis .timestrip-slider:hover::-webkit-slider-thumb {
+  background: var(--accent-strong);
+  box-shadow: var(--shadow-hover);
+}
+
+.timestrip-axis .timestrip-slider:active::-webkit-slider-thumb,
+.timestrip[data-timelapse-dragging='true']
+  .timestrip-axis
+  .timestrip-slider::-webkit-slider-thumb {
+  background: var(--accent-pressed);
+  box-shadow: var(--shadow-focus);
+}
+
+.timestrip-axis .timestrip-slider::-moz-range-track {
+  height: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+}
+
+.timestrip-axis .timestrip-slider::-moz-range-thumb {
+  width: var(--space-8);
+  height: var(--space-8);
+  border-radius: 50%;
+  background: var(--accent);
+  border: var(--border-thick) solid var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.timestrip-axis .timestrip-slider:hover::-moz-range-thumb {
+  background: var(--accent-strong);
+  box-shadow: var(--shadow-hover);
+}
+
+.timestrip[data-timelapse-dragging='true'] .timestrip-axis .timestrip-slider::-moz-range-thumb {
+  background: var(--accent-pressed);
+  box-shadow: var(--shadow-focus);
+}
+
+.timestrip-axis .timestrip-slider:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: var(--space-1);
 }
 
 /* --- Диалог настроек ----------------------------------------------------- */

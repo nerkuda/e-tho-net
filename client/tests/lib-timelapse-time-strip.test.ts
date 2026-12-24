@@ -408,7 +408,21 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(strip.slider.min, '0');
     assert.equal(strip.slider.max, '3');
     assert.equal(strip.slider.value, '0');
-    const highlight = strip.axis.children[1] as unknown as ShimElement;
+    const axis = strip.axis as unknown as ShimElement;
+    const sliderShim = strip.slider as unknown as ShimElement;
+
+    // Один ряд (ревизия 24.12.2026, ошибка 24bd993c): ползунок — в оси, рядом
+    // с осью только поле точной даты; второго ряда с ползунком нет.
+    assert.equal(strip.root.children.length, 2, 'полоса — ось и поле даты в одном ряду');
+    assert.equal(sliderShim.parent, axis, 'ползунок живёт на оси');
+    assert.equal(axis.querySelector('.timestrip-slider'), sliderShim);
+    const controls = strip.root.children[1] as unknown as ShimElement;
+    assert.equal(controls.querySelector('.timestrip-slider'), null, 'во втором ряду ползунка нет');
+    assert.equal(controls.children.length, 1, 'ряд контролов — только поле точной даты');
+    assert.equal(controls.children[0], strip.dateRoot as unknown as ShimElement);
+    assert.equal(strip.root.getAttribute('data-timelapse-dragging'), 'false');
+
+    const highlight = axis.querySelector('.timestrip-highlight') as unknown as ShimElement;
     assert.equal(highlight.hidden, false);
     assert.equal(highlight.getAttribute('data-period-start'), String(at(2024, 3, 11)));
     assert.equal(highlight.getAttribute('data-period-end'), String(at(2024, 3, 12)));
@@ -416,9 +430,17 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     const dateInput = strip.dateRoot.children[0] as unknown as ShimElement;
     assert.equal(dateInput.value, localDayOfMs(range.startMs));
 
-    // Ползунок: шаг 1 период, подсветка и позиция переезжают.
+    // Вид захвата: mousedown на ползунке поднимает подсветку drag, mouseup снимает.
+    sliderShim.fire('mousedown');
+    assert.equal(strip.root.getAttribute('data-timelapse-dragging'), 'true');
+    sliderShim.fire('mouseup');
+    assert.equal(strip.root.getAttribute('data-timelapse-dragging'), 'false');
+
+    // Ползунок: шаг 1 период, подсветка и позиция переезжают; значение
+    // остаётся на выбранном периоде (не сбрасывается в 0 синхронизацией).
     strip.slider.value = '2';
-    (strip.slider as unknown as ShimElement).fire('input');
+    sliderShim.fire('input');
+    assert.equal(strip.slider.value, '2');
     assert.equal(strip.root.getAttribute('data-timelapse-position'), String(at(2024, 3, 13)));
     assert.equal(highlight.getAttribute('data-period-start'), String(at(2024, 3, 13)));
     assert.equal(highlight.getAttribute('data-period-end'), String(at(2024, 3, 14)));
@@ -435,8 +457,18 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(strip.root.getAttribute('data-timelapse-position'), String(range.startMs));
     assert.equal(msOfLocalDay('2020-01-01'), at(2020, 1, 1));
 
+    // Клик по оси вне ползунка — переход к периоду под курсором (середина
+    // видимого отрезка 11–15 марта — 13 марта).
+    axis.rect = { left: 0, top: 0, right: 200, bottom: 44, width: 200, height: 44 };
+    axis.fire('click', { clientX: 100, target: axis });
+    assert.equal(strip.root.getAttribute('data-timelapse-position'), String(at(2024, 3, 13)));
+    assert.equal(highlight.getAttribute('data-period-start'), String(at(2024, 3, 13)));
+    // Клик по самому ползунку ось не обрабатывает — его ведёт нативный range.
+    axis.fire('click', { clientX: 0, target: strip.slider });
+    assert.equal(strip.root.getAttribute('data-timelapse-position'), String(at(2024, 3, 13)));
+
     // Плашка «Перемотка…»: hidden и attr.
-    const skip = strip.axis.children[2] as unknown as ShimElement;
+    const skip = axis.querySelector('.timestrip-skip') as unknown as ShimElement;
     assert.equal(skip.hidden, true);
     strip.setSkipping(true);
     assert.equal(skip.hidden, false);
@@ -445,8 +477,6 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(skip.hidden, true);
 
     // Зум оси: Ctrl+колесо, без Ctrl — не реагируем.
-    const axis = strip.axis as unknown as ShimElement;
-    axis.rect = { left: 0, top: 0, right: 200, bottom: 36, width: 200, height: 36 };
     const before = Number(strip.root.getAttribute('data-timelapse-view-start'));
     const beforeEnd = Number(strip.root.getAttribute('data-timelapse-view-end'));
     let prevented = 0;
@@ -465,5 +495,23 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(dateInput.disabled, true);
     assert.equal(highlight.hidden, true);
     strip.destroy();
+  });
+
+  it('createTimeStrip: перетаскивание снимается при выключении полосы и в destroy', () => {
+    const strip = createTimeStrip({ firstDayOfWeek: 1 });
+    const range = { startMs: at(2024, 3, 11), endMs: at(2024, 3, 14) };
+    strip.setState({ range, scale: 'day', positionMs: range.startMs });
+    const sliderShim = strip.slider as unknown as ShimElement;
+
+    sliderShim.fire('mousedown');
+    assert.equal(strip.root.getAttribute('data-timelapse-dragging'), 'true');
+    // Полоса выключилась во время захвата — подсветка drag гаснет.
+    strip.setState({ range, scale: 'day', positionMs: range.startMs, disabled: true });
+    assert.equal(strip.root.getAttribute('data-timelapse-dragging'), 'false');
+    strip.setState({ range, scale: 'day', positionMs: range.startMs });
+    sliderShim.fire('mousedown');
+    assert.equal(strip.root.getAttribute('data-timelapse-dragging'), 'true');
+    strip.destroy();
+    assert.equal(strip.root.getAttribute('data-timelapse-dragging'), 'false');
   });
 });

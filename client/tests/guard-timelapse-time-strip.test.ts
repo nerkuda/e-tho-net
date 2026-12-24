@@ -35,6 +35,12 @@
  *  7. Диалог настроек `screens/timelapse/settings-dialog.ts` собран фасадами:
  *     сегментный переключатель (`segmentedControl`), ползунок (`uiSlider`),
  *     единый редактор отбора (`buildFilterEditor`).
+ *  8. Полоса времени — единый ряд (ревизия 24.12.2026 по приёмке заказчика,
+ *     ошибка 24bd993c): ползунок живёт внутри оси `.timestrip-axis`, отдельного
+ *     ряда с ползунком нет; `.timestrip` — строка (`flex-direction: row`);
+ *     у ползунка на оси вид захвата (`cursor: grab`), при перетаскивании —
+ *     `cursor: grabbing` и подсветка бегунка, при наведении — подсветка
+ *     бегунка. Шаблоны сверяются по склейке `time-strip.ts` + `timelapse.css`.
  *
  * **Самопроверка (стандарт f36a5207, раздел «Самопроверка сторожа»).** Логика
  * сторожа — извлечённые чистые функции (`facadeViolations`,
@@ -51,8 +57,9 @@
  * включения по данным (`EXPECTED_STRIP_CLASSES`, `HIDDEN_TOGGLE_CLASSES`,
  * `TIMELAPSE_REQUIREMENT_CONSTANTS`, `TIMELAPSE_LOCALE_FILES`,
  * `TIMELAPSE_REQUIRED_LOCALE_KEYS`, `SCREEN_WIRING_CHECKS`,
- * `SETTINGS_FACADE_CHECKS`, `SELF_CHECK_BASELINE`) есть кейс «линия пуста —
- * красный»; `assertNonEmptyLines` проверяет непустоту всех линий отдельно.
+ * `SETTINGS_FACADE_CHECKS`, `SINGLE_ROW_CHECKS`, `SELF_CHECK_BASELINE`) есть
+ * кейс «линия пуста — красный»; `assertNonEmptyLines` проверяет непустоту всех
+ * линий отдельно.
  * Позитивы-мета `GUARD_POSITIVE_CHECKS` (таблица `GUARD_POSITIVE_BASELINE`)
  * удерживают счётчик, цикл самопроверки, каждый логический `it` и якорную
  * сверку в первом и последнем `it`; снятие любого из них краснит прогон.
@@ -299,6 +306,58 @@ const SETTINGS_FACADE_CHECKS: readonly RequirementCheck[] = [
   },
 ];
 
+/**
+ * Единый ряд полосы (ревизия 24.12.2026 по приёмке заказчика, ошибка
+ * 24bd993c): ползунок — в оси, отдельного ряда с ползунком нет; `.timestrip`
+ * — строка; у ползунка на оси вид захвата (grab/grabbing) и подсветка бегунка
+ * при hover и drag. Шаблоны проверяются по склейке `time-strip.ts` + CSS.
+ */
+const SINGLE_ROW_CHECKS: readonly RequirementCheck[] = [
+  {
+    name: 'ползунок внутри оси',
+    pattern: /axis\.append\([^)]*\bsliderEl\b/,
+    reason: 'ползунок обязан жить внутри оси .timestrip-axis — единый ряд (ошибка 24bd993c)',
+  },
+  {
+    name: 'нет второго ряда с ползунком',
+    pattern: /^(?![\s\S]*controls\.append\([^)]*slider)/,
+    reason: 'отдельный ряд с ползунком запрещён — дублирующая полоса убрана (ошибка 24bd993c)',
+  },
+  {
+    name: 'полоса — строка, не колонка',
+    pattern: /\.timestrip\s*\{[^}]*display\s*:\s*flex[^}]*flex-direction\s*:\s*row/,
+    reason: '.timestrip обязан быть одним рядом (flex-direction: row), а не колонкой',
+  },
+  {
+    name: 'ползунок растянут по оси',
+    pattern: /\.timestrip-axis\s+\.timestrip-slider\s*\{[^}]*position\s*:\s*absolute/,
+    reason: 'ползунок обязан лежать на оси (.timestrip-axis .timestrip-slider — absolute)',
+  },
+  {
+    name: 'cursor: grab у ползунка',
+    // `grab\s*;` — чтобы `cursor: grabbing` соседнего правила не засчитывался
+    // за `cursor: grab` (мутационная проба M4, ревизия 24.12.2026).
+    pattern: /\.timestrip-slider\s*\{[^}]*cursor\s*:\s*grab\s*;/,
+    reason: 'у перетаскиваемого ползунка на оси обязан быть cursor: grab',
+  },
+  {
+    name: 'cursor: grabbing при перетаскивании',
+    pattern: /data-timelapse-dragging\s*=\s*['"]true['"][^{]*\{[^}]*cursor\s*:\s*grabbing/,
+    reason: 'при перетаскивании ползунка курсор обязан становиться grabbing',
+  },
+  {
+    name: 'подсветка бегунка при hover',
+    pattern: /\.timestrip-slider:hover::-webkit-slider-thumb\s*\{[^}]*(?:background|box-shadow)\s*:/,
+    reason: 'бегунок ползунка обязан подсвечиваться при наведении',
+  },
+  {
+    name: 'подсветка бегунка при перетаскивании',
+    pattern:
+      /data-timelapse-dragging\s*=\s*['"]true['"][^{]*::-webkit-slider-thumb[^{]*\{[^}]*(?:background|box-shadow)\s*:/,
+    reason: 'бегунок ползунка обязан подсвечиваться при перетаскивании',
+  },
+];
+
 // ---------------------------------------------------------------------------
 // Чистые детекторы
 // ---------------------------------------------------------------------------
@@ -507,6 +566,7 @@ function assertNonEmptyLines(): void {
   );
   assert.ok(SCREEN_WIRING_CHECKS.length > 0, 'линия SCREEN_WIRING_CHECKS пуста');
   assert.ok(SETTINGS_FACADE_CHECKS.length > 0, 'линия SETTINGS_FACADE_CHECKS пуста');
+  assert.ok(SINGLE_ROW_CHECKS.length > 0, 'линия SINGLE_ROW_CHECKS пуста');
   assert.ok(SELF_CHECK_CASES.length > 0, 'таблица SELF_CHECK_CASES пуста');
   assert.ok(SELF_CHECK_BASELINE.length > 0, 'линия SELF_CHECK_BASELINE пуста');
   assert.ok(GUARD_POSITIVE_CHECKS.length > 0, 'таблица GUARD_POSITIVE_CHECKS пуста');
@@ -867,7 +927,7 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   {
     name: 'линии включения: assertNonEmptyLines проверяет все линии',
     pattern:
-      /function assertNonEmptyLines\(\): void \{[\s\S]*?EXPECTED_STRIP_CLASSES\.length > 0[\s\S]*?HIDDEN_TOGGLE_CLASSES\.length > 0[\s\S]*?TIMELAPSE_REQUIREMENT_CONSTANTS\.length > 0[\s\S]*?TIMELAPSE_LOCALE_FILES\.length > 0[\s\S]*?TIMELAPSE_REQUIRED_LOCALE_KEYS\.length > 0[\s\S]*?SCREEN_WIRING_CHECKS\.length > 0[\s\S]*?SETTINGS_FACADE_CHECKS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
+      /function assertNonEmptyLines\(\): void \{[\s\S]*?EXPECTED_STRIP_CLASSES\.length > 0[\s\S]*?HIDDEN_TOGGLE_CLASSES\.length > 0[\s\S]*?TIMELAPSE_REQUIREMENT_CONSTANTS\.length > 0[\s\S]*?TIMELAPSE_LOCALE_FILES\.length > 0[\s\S]*?TIMELAPSE_REQUIRED_LOCALE_KEYS\.length > 0[\s\S]*?SCREEN_WIRING_CHECKS\.length > 0[\s\S]*?SETTINGS_FACADE_CHECKS\.length > 0[\s\S]*?SINGLE_ROW_CHECKS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
     reason: 'проверка непустоты линий включения ослаблена или снята',
   },
   {
@@ -918,6 +978,12 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
       /it\(\s*'линия имён кейсов самопроверки совпадает с таблицей \(двусторонняя\)',\s*\(\)\s*=>\s*\{[\s\S]*?caseLineViolations\('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES\)/,
     reason: 'it двусторонней сверки линии имён кейсов снят или его ассерты изменены',
   },
+  {
+    name: 'якорь: полоса — единый ряд (ползунок на оси)',
+    pattern:
+      /it\(\s*'полоса — единый ряд: ползунок на оси и вид захвата \(ревизия 24bd993c\)',\s*\(\)\s*=>\s*\{[\s\S]*?requirementCheckViolations\([\s\S]*?SINGLE_ROW_CHECKS[\s\S]*?\}\);/,
+    reason: 'it проверки единого ряда полосы снят или его вызовы изменены',
+  },
 ];
 
 const GUARD_POSITIVE_BASELINE: readonly string[] = [
@@ -936,6 +1002,7 @@ const GUARD_POSITIVE_BASELINE: readonly string[] = [
   'якорь: экран и настройки связаны',
   'якорь: самопроверка логики сторожа исполняется',
   'якорь: линия имён кейсов самопроверки удерживается',
+  'якорь: полоса — единый ряд (ползунок на оси)',
 ];
 
 describe('guard: полоса времени таймлапса (17938f0d, волна 3 ТП aa432b2b)', () => {
@@ -1065,6 +1132,25 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
     }
   });
 
+  it('полоса — единый ряд: ползунок на оси и вид захвата (ревизия 24bd993c)', () => {
+    const timeStrip = directRead('lib/timelapse/time-strip.ts');
+    const css = directRead('styles/screens/timelapse.css');
+    assert.equal(
+      source('lib/timelapse/time-strip.ts'),
+      timeStrip,
+      'общее чтение time-strip.ts разошлось с прямым',
+    );
+    assert.equal(
+      source('styles/screens/timelapse.css'),
+      css,
+      'общее чтение timelapse.css разошлось с прямым',
+    );
+    assert.deepEqual(
+      requirementCheckViolations(`${timeStrip}\n${css}`, SINGLE_ROW_CHECKS, 'SINGLE_ROW_CHECKS'),
+      [],
+    );
+  });
+
   it('линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', () => {
     assert.equal(
       SELF_CHECK_BASELINE.length,
@@ -1101,7 +1187,7 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'cfd0521d05fc6c79';
+const SELF_SOURCE_SKELETON_HASH = '0b44855813449598';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: 'ce6d4ecaa49e4fa3' },
@@ -1109,6 +1195,7 @@ const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'ключи таймлапса есть во всех трёх словарях', hash: 'b10ad58add0c5920' },
   { name: 'экран и настройки связаны с модулем полосы, историей, отбором и поиском', hash: '6e30dfff46cce902' },
   { name: 'самопроверка логики сторожа', hash: '291cbbfa1b97f813' },
+  { name: 'полоса — единый ряд: ползунок на оси и вид захвата (ревизия 24bd993c)', hash: '4eb2315334f8ae16' },
   { name: 'линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', hash: 'e2bd1ca42f46e233' },
   { name: 'позитивы сторожа: проверки реально исполняются в файле', hash: '50e1cfe0c5dcb594' },
 ];
