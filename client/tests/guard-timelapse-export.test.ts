@@ -488,11 +488,6 @@ const ENGINE_EXPORT_CHECKS: readonly RequirementCheck[] = [
     reason: 'снимок кадра реализован в движке',
   },
   {
-    name: 'импорт export-canvas',
-    pattern: /import \{ isCanvasSafeImageSrc \} from '\.\/export-canvas\.js';/,
-    reason: 'движок отбирает безопасные иконки-картинки для canvas',
-  },
-  {
     name: 'getTrackedPointPositionsMap',
     pattern: /graph\.getTrackedPointPositionsMap\(\{ nonBlocking: true \}\)/,
     reason: 'позиции облачков на кадре — из отслеживаемых точек движка',
@@ -516,16 +511,6 @@ const ENGINE_EXPORT_CHECKS: readonly RequirementCheck[] = [
     name: 'readCanvasDotColor',
     pattern: /function readCanvasDotColor\(/,
     reason: 'цвет точечной сетки фона берётся из темы',
-  },
-  {
-    name: 'импорт serializeIconForRaster',
-    pattern: /import \{ serializeIconForRaster \} from '\.\.\/ui\/icon\.js';/,
-    reason: 'сериализация SVG-значка — через фасад иконок lib/ui',
-  },
-  {
-    name: 'serializeIconForRaster(svgEl)',
-    pattern: /serializeIconForRaster\(svgEl\)/,
-    reason: 'SVG-иконки сериализуются для растрового кэша фасадом иконок',
   },
 ];
 
@@ -1486,7 +1471,7 @@ describe('guard: экспорт таймлапса — скриншот и ро�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'b496cb125ca721a6';
+const SELF_SOURCE_SKELETON_HASH = '8015c50d2119f42b';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'экспорт чист: без DOM, Electron и сервера; константы и форматы на месте', hash: '90cd960c644d0ba6' },

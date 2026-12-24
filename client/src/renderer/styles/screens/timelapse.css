@@ -117,19 +117,56 @@
   pointer-events: none;
 }
 
-/* Облачко таймлапса: малый профиль без индикатора активности (7a6e7cdd). */
+/* Эллипс-облачко мысли на любом масштабе (ревизия 24.12.2026 по приёмке
+   заказчика, ошибка 24bd993c): цвет фона — как у облачка на карте, размер от
+   числа связей задаёт движок; имя мысли — НАД эллипсом; при наведении эллипс
+   вместе с именем поднимается наверх (z-index). */
 .timelapse-cloud {
-  --cloud-width: 170px;
-  --cloud-font: var(--font-size-2xs);
   position: absolute;
   left: 0;
   top: 0;
-  pointer-events: none;
+  z-index: 1;
+  pointer-events: auto;
+  cursor: grab;
   will-change: transform;
+  touch-action: none;
 }
 
-.timelapse-cloud > .cloud {
-  pointer-events: auto;
+.timelapse-cloud:hover {
+  z-index: 6;
+}
+
+.timelapse-cloud.dim {
+  opacity: 0.55;
+}
+
+.timelapse-ellipse {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+}
+
+.timelapse-cloud-name {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 2px);
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  color: var(--text);
+  font-size: var(--font-size-2xs);
+  line-height: 1.2;
+  text-shadow:
+    0 1px 2px var(--bg),
+    0 0 3px var(--bg);
+  pointer-events: none;
+  user-select: none;
 }
 
 /* Подпись типа связи на паузе — DOM-слой поверх полотна (09eba8ab). */
@@ -155,16 +192,14 @@
   z-index: 2;
 }
 
-/* Предупреждение «сверх бюджета» (97be1611, b08948d0). */
-.timelapse-budget-warning {
+/* Единственное уведомление движка — отсутствие WebGL2 (ревизия 97be1611
+   по приёмке заказчика, ошибка 24bd993c; предупреждений о медленности нет). */
+.timelapse-webgl-notice {
   position: absolute;
   top: var(--space-2);
   left: 50%;
   z-index: 3;
   transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
   max-width: min(640px, calc(100% - var(--space-6)));
   padding: var(--space-2) var(--space-3);
   background: var(--surface);
@@ -175,11 +210,11 @@
   font-size: var(--font-size-s);
 }
 
-.timelapse-budget-warning.hidden {
+.timelapse-webgl-notice.hidden {
   display: none;
 }
 
-.timelapse-budget-text {
+.timelapse-webgl-notice-text {
   min-width: 0;
 }
 

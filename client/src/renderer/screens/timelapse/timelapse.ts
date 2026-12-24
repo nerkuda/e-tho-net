@@ -27,8 +27,10 @@
  * правый клик — меню мысли/связи; подпись типа связи — DOM-слой на паузе
  * (09eba8ab). Живые WS-события применяются редьюсером
  * `lib/timelapse/live.ts`: на «сегодня» картина обновляется сразу, в прошлом
- * замирает до перехода к «сегодня» (7dcb8bf1, a6646f0f). Предупреждение
- * «сверх бюджета» (97be1611, b08948d0) — плашка поверх холста.
+ * замирает до перехода к «сегодня» (7dcb8bf1, a6646f0f). Пользовательских
+ * предупреждений о медленности нет (ревизия 97be1611/b08948d0 по приёмке
+ * заказчика, ошибка 24bd993c): единственное уведомление — отсутствие WebGL2
+ * (`.timelapse-webgl-notice`), без него вида нет.
  *
  * **Поиск мысли** (094c58ee): мысль есть на выбранный момент — камера
  * наводится на неё (`engine.focusThought`), ещё не появилась — ползунок
@@ -53,7 +55,7 @@ import { resolveFirstDayOfWeek, type FirstDayOfWeekSource } from '../../lib/date
 import { openRecordInEditor, openThoughtInEditor } from '../../editor/editor.js';
 import { etn } from '../../lib/etn.js';
 import { cachedHomeId, getHomeId } from '../../lib/home.js';
-import { t, type MessageKey } from '../../lib/i18n.js';
+import { t } from '../../lib/i18n.js';
 import { onRoutedRealtimeEvent } from '../../lib/live/index.js';
 import { notice } from '../../lib/notice.js';
 import {
@@ -81,7 +83,6 @@ import {
   type RecordingResult,
   type RecordingSession,
 } from '../../lib/timelapse/export-recorder.js';
-import type { OverBudgetReason } from '../../lib/timelapse/budget.js';
 import {
   createTimelapseEngine,
   type TimelapseEngineHandle,
@@ -337,18 +338,12 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   // Центральная область вида — заглушка/подсказка (волна 3) и холст движка
   // (волна 4); корень панели `screen.timelapse` (`guard-screen-panels`).
   const canvasRoot = div('canvas-empty');
-  const budgetBanner = div('timelapse-budget-warning hidden');
-  const budgetText = span('', 'timelapse-budget-text');
-  const budgetBtn = uiButton({
-    label: t('timelapse.budget.narrow'),
-    role: 'secondary',
-    size: 's',
-    onClick: () => {
-      openSettings();
-    },
-  });
-  budgetBanner.append(budgetText, budgetBtn);
-  canvasArea.append(canvasRoot, budgetBanner);
+  // Единственное уведомление в области движка — отсутствие WebGL2 (ревизия
+  // 24.12.2026 по приёмке заказчика): предупреждений о медленности нет.
+  const webglNotice = div('timelapse-webgl-notice hidden');
+  const webglNoticeText = span('', 'timelapse-webgl-notice-text');
+  webglNotice.append(webglNoticeText);
+  canvasArea.append(canvasRoot, webglNotice);
   const stripHost = div('timelapse-strip-host');
   view.append(toolbar, canvasArea, stripHost);
   hostEl.append(view);
@@ -382,7 +377,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   let engine: TimelapseEngineHandle | null = null;
   let index: TimelapseIndex | null = null;
   let homeId: string | null = null;
-  let budgetReason: OverBudgetReason = null;
+  let webglUnavailable = false;
   let lastFrameInfo: TimelapseFrameInfo | null = null;
   let liveDirty = false;
   let liveResync = false;
@@ -416,8 +411,8 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       onPlaybackStop: () => {
         handleEnginePlaybackStop();
       },
-      onBudgetWarning: (reason) => {
-        setBudgetWarning(reason);
+      onWebglUnavailable: () => {
+        setWebglUnavailable();
       },
       onSkippingChange: (skipping) => {
         strip.setSkipping(skipping);
@@ -621,7 +616,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       engine === null ? 'none' : engine.available ? 'cosmos' : 'unavailable',
     );
     view.setAttribute('data-timelapse-cloud-mode', lastFrameInfo?.cloudMode ?? 'none');
-    view.setAttribute('data-timelapse-budget-warning', budgetReason ?? '');
+    view.setAttribute('data-timelapse-webgl-unavailable', webglUnavailable ? 'true' : 'false');
     view.setAttribute('data-timelapse-frame-thoughts', String(lastFrameInfo?.visibleNodes ?? 0));
     view.setAttribute('data-timelapse-frame-links', String(lastFrameInfo?.visibleLinks ?? 0));
     view.setAttribute(
@@ -652,21 +647,11 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     syncAttrs();
   }
 
-  function setBudgetWarning(reason: OverBudgetReason): void {
-    budgetReason = reason;
-    if (reason === null) {
-      budgetBanner.classList.add('hidden');
-      budgetText.textContent = '';
-    } else {
-      const detailKey: MessageKey =
-        reason === 'no-webgl2'
-          ? 'timelapse.budget.noWebgl'
-          : reason === 'open'
-            ? 'timelapse.budget.open'
-            : 'timelapse.budget.fps';
-      budgetBanner.classList.remove('hidden');
-      budgetText.textContent = `${t('timelapse.budget.title')} ${t(detailKey)}`;
-    }
+  /** Движок недоступен без WebGL2 — единственное уведомление (ревизия 24.12.2026). */
+  function setWebglUnavailable(): void {
+    webglUnavailable = true;
+    webglNotice.classList.remove('hidden');
+    webglNoticeText.textContent = t('timelapse.webgl.unavailable');
     syncAttrs();
   }
 
@@ -1133,7 +1118,6 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     liveDirty = false;
     liveResync = false;
     lastFrameInfo = null;
-    setBudgetWarning(null);
     engine?.clear();
     syncAll();
     if (networkId === null) {

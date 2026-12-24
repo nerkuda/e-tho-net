@@ -41,13 +41,8 @@ export const REMINDER_INDICATOR_CLASS = 'ind ind-reminder';
 /** Ячейка по смысловым классам: без пробела-комбинатора (понятно и DOM-шиму). */
 const REMINDER_CELL_SELECTOR = `.${REMINDER_INDICATOR_CLASS.split(' ').join('.')}`;
 
-/**
- * Облачка всех профилей фабрики: `.cloud` (canvas/tree/graph) и чип.
- * Профиль таймлапса исключён: он малый и без индикатора активности
- * (требование 7a6e7cdd) — синхронизация не должна возвращать ⏰ ему.
- */
-const CLOUD_SELECTOR =
-  '.cloud[data-id]:not(.cloud-profile-timelapse), .prop-ref-cloud[data-id]';
+/** Облачка всех профилей фабрики: `.cloud` (canvas/tree/graph) и чип. */
+const CLOUD_SELECTOR = '.cloud[data-id], .prop-ref-cloud[data-id]';
 
 /** Кэш: id мысли → её напоминания (только активные строки владельца). */
 let remindersByThought = new Map<string, Reminder[]>();

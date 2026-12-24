@@ -208,7 +208,7 @@ describe('индикатор напоминаний в облачке (ba827eb6)
     assert.ok(!cell.classList.contains('dim'), 'тусклой ячейки напоминаний больше нет');
   });
 
-  it('без напоминаний ⏰ нет ни в одном профиле; с напоминаниями — во всех, кроме timelapse', () => {
+  it('без напоминаний ⏰ нет ни в одном профиле; с напоминаниями — ровно одна во всех', () => {
     for (const profile of CLOUD_PROFILES) {
       reminderIndicatorInternals.setCache([]);
       const empty = createThoughtCloud({ id: 't1', title: 'Мысль' }, { profile });
@@ -221,14 +221,6 @@ describe('индикатор напоминаний в облачке (ba827eb6)
       reminderIndicatorInternals.setCache([reminder()]);
       const cloud = createThoughtCloud({ id: 't1', title: 'Мысль' }, { profile });
       const cells = cloud.querySelectorAll('.ind-reminder');
-      if (profile === 'timelapse') {
-        assert.equal(
-          cells.length,
-          0,
-          'timelapse: ⏰ не ставится — профиль без индикатора активности (7a6e7cdd)',
-        );
-        continue;
-      }
       assert.equal(cells.length, 1, `${profile}: с напоминанием ровно одна ячейка ⏰`);
       assert.equal(cells[0]?.textContent, '⏰', `${profile}: ячейка — индикатор ⏰`);
       if (profile === 'canvas' || profile === 'tree') {
@@ -290,10 +282,8 @@ describe('индикатор напоминаний в облачке (ba827eb6)
     for (const { profile, root } of clouds) {
       assert.equal(
         root.querySelectorAll('.ind-reminder').length,
-        profile === 'timelapse' ? 0 : 1,
-        profile === 'timelapse'
-          ? `${profile}: синхронизация не ставит ⏰ в профиль таймлапса`
-          : `${profile}: напоминание появилось — ячейка встала`,
+        1,
+        `${profile}: напоминание появилось — ячейка встала`,
       );
     }
 
@@ -310,7 +300,7 @@ describe('индикатор напоминаний в облачке (ba827eb6)
 
   it('клик по ⏰ — клик облачка: карта открывает карточку, чип не перехватывает', async () => {
     reminderIndicatorInternals.setCache([reminder()]);
-    for (const profile of CLOUD_PROFILES.filter((item) => item !== 'timelapse')) {
+    for (const profile of CLOUD_PROFILES) {
       let clicks = 0;
       const root = createThoughtCloud(
         { id: 't1', title: 'Мысль' },

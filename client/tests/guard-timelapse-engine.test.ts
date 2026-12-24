@@ -1,7 +1,9 @@
 /**
  * Сторож движка таймлапса (волна 4 ТП aa432b2b, задача ff013396; требования
  * 44c469cc, ADR 7167fbe6, 7a6e7cdd, 09eba8ab, 097be1611/b08948d0,
- * 60dba1e2, 094c58ee, e66de4d9).
+ * 60dba1e2, 094c58ee, e66de4d9; ревизия 24.12.2026 по приёмке заказчика,
+ * ошибка 24bd993c — эллипсы с именами, камера по bbox, драг/физика, wheel;
+ * предупреждений о медленности нет, единственное уведомление — WebGL2).
  *
  * Правила (каждое — извлечённый чистый детектор, реальные источники читаются
  * напрямую):
@@ -14,35 +16,43 @@
  *  2. Версия движка закреплена точно: `@cosmos.gl/graph` = `3.6.2` в
  *     `client/package.json` (ADR 7167fbe6).
  *  3. Адаптер движка (`ENGINE_WIRING_CHECKS`): cosmos-вызовы укладки, физики,
- *     камеры (`fitView`, `fitViewByPointPositions`, `zoomToPointByIndex`),
- *     жесты только на паузе (`enableZoom`/`enableDrag` = `!playing`), часы
- *     воспроизведения (`createPlaybackClock`/`advancePlaybackClock`), камера
- *     (`cameraActionFor`), бюджет (`detectWebGL2`, `overBudgetReason`,
- *     `no-webgl2`), облачка (`createThoughtCloud` с `profile: 'timelapse'`),
- *     DOM-слой (`spaceToScreenPosition`, `getTrackedPointPositionsMap`) и
- *     освобождение (`graph?.destroy()`).
+ *     камеры по фактическому bbox видимых (`visibleBounds`, `fitRectFor`,
+ *     `fitViewByPointPositions`, `zoomToPointByIndex`), жесты только на паузе
+ *     (`enableZoom`/`enableDrag` = `!playing`), часы воспроизведения
+ *     (`createPlaybackClock`/`advancePlaybackClock`), камера
+ *     (`cameraActionFor`), доступность (`detectWebGL2`, `onWebglUnavailable`),
+ *     DOM-слой эллипсов с именами (`ellipseSize`, `resolveCloudStyle`,
+ *     `adaptThoughtColors`, `spaceToScreenPosition`,
+ *     `getTrackedPointPositionsMap`, `screenToSpacePosition`), драг мысли
+ *     (`setPinnedPoint`, `setPointPosition`, `isPointPinned`,
+ *     `isSimulationRunning`), проброс колеса (`WheelEvent`) и освобождение
+ *     (`graph?.destroy()`).
  *  4. Экран (`SCREEN_WIRING_CHECKS`): сборка движка (`createTimelapseEngine`),
  *     проекция и живые события (`buildTimelapseIndex`,
  *     `applyTimelapseLiveEvent`, `onRoutedRealtimeEvent`), клик в дневник
  *     (`diaryActiveInPeriod`, `openRecordInEditor`, `openThoughtInEditor`),
  *     контекстные меню (`showOutOfCanvasThoughtMenu`, `showLinkContextMenu`),
  *     поиск-камера (`engine?.focusThought`), перемотка (`strip.setSkipping`),
- *     драйвер (`setTimelapsePlaybackDriver`), предупреждение бюджета
- *     (`setBudgetWarning`, кнопка «Сузить отбор» → `openSettings`) и иконки
- *     «Старт»/«Стоп» (`svgIcon('play')`, `svgIcon(playing ? 'stop' : 'play')`).
- *  5. Профиль облачка `timelapse` в фабрике (`thought-cloud.ts`): в типе,
- *     перечне, `PROFILE_DOM`, однострочных профилях и без ячейки напоминаний;
- *     селектор `reminder-indicators.ts` исключает `.cloud-profile-timelapse`.
+ *     драйвер (`setTimelapsePlaybackDriver`), единственное уведомление
+ *     «нужен WebGL2» (`onWebglUnavailable`, `setWebglUnavailable`,
+ *     `timelapse.webgl.unavailable`) и иконки «Старт»/«Стоп»
+ *     (`svgIcon('play')`, `svgIcon(playing ? 'stop' : 'play')`).
+ *  5. Профиль облачка `timelapse` из фабрики ушёл (ревизия 24.12.2026):
+ *     `CloudProfile` — четыре профиля; `reminder-indicators.ts` снова видит
+ *     все облачка фабрики (`CLOUD_SELECTOR` без `:not`-исключения).
  *  6. Иконки `play`/`stop` фасада `lib/ui/icon.ts`: импорт Lucide `Play` и
  *     `Square`, имена в `IconName`, записи `CHROME_ICONS`.
- *  7. Бюджет (`budget.ts`): пороги `TIMELAPSE_OPEN_BUDGET_MS = 1000`,
- *     `TIMELAPSE_FPS_WINDOW_MS = 5000`, `TIMELAPSE_MIN_FPS = 30` и порядок
- *     решения `no-webgl2` → `open` (строго `>`) → `fps` (строго `<`).
+ *  7. Метрики производительности (`budget.ts`): ориентиры
+ *     `TIMELAPSE_OPEN_BUDGET_MS = 2000`, `TIMELAPSE_FPS_WINDOW_MS = 5000`,
+ *     `TIMELAPSE_MIN_FPS = 24` (ревизия 24.12.2026), `detectWebGL2`; функции
+ *     решения о предупреждении (`overBudgetReason`) нет — предупреждений
+ *     пользователю о медленности нет.
  *  8. Классы волны 4 (`EXPECTED_ENGINE_CLASSES`) используются движком/экраном
  *     и объявлены в `styles/screens/timelapse.css`; CSS-правила слоёв
- *     (канва, облачка, подпись связи, заглушка, предупреждение бюджета)
- *     закреплены `CSS_CHECKS`.
- *  9. Ключи `timelapse.budget.*` есть во всех трёх словарях (`ru`, `en`, `zh`).
+ *     (канва, эллипс, имя над ним, подъём при наведении, подпись связи,
+ *     заглушка, уведомление WebGL2) закреплены `CSS_CHECKS`.
+ *  9. Ключ `timelapse.webgl.unavailable` есть во всех трёх словарях (`ru`,
+ *     `en`, `zh`), ключей `timelapse.budget.*` нет (ревизия 24.12.2026).
  *
  * **Самопроверка (стандарт f36a5207, раздел «Самопроверка сторожа»).** Логика
  * сторожа — извлечённые чистые функции (`moduleBoundaryViolations`,
@@ -57,7 +67,7 @@
  * фикстурные якоря «нулевое число — красный» и «две проверки — красный»).
  * У каждой линии включения по данным (`WAVE4_MODULE_FILES`, `PURE_MODULES`,
  * `EXPECTED_ENGINE_CLASSES`, `ENGINE_WIRING_CHECKS`, `SCREEN_WIRING_CHECKS`,
- * `ICON_SOURCE_CHECKS`, `CLOUD_PROFILE_CHECKS`, `REMINDER_SELECTOR_CHECKS`,
+ * `ICON_SOURCE_CHECKS`, `REMINDER_SELECTOR_CHECKS`,
  * `BUDGET_CONSTANT_CHECKS`, `CSS_CHECKS`, `BUDGET_LOCALE_FILES`,
  * `BUDGET_LOCALE_KEYS`, `SELF_CHECK_CASES`, `SELF_CHECK_BASELINE`,
  * `GUARD_POSITIVE_CHECKS`, `GUARD_POSITIVE_BASELINE`) есть кейс «линия пуста —
@@ -174,13 +184,15 @@ const PURE_MODULES: readonly string[] = [
 
 /** Классы волны 4: разметка движка/экрана ↔ правила CSS ↔ эта линия. */
 const EXPECTED_ENGINE_CLASSES: readonly string[] = [
-  'timelapse-budget-text',
-  'timelapse-budget-warning',
   'timelapse-canvas',
   'timelapse-cloud',
+  'timelapse-cloud-name',
   'timelapse-clouds',
+  'timelapse-ellipse',
   'timelapse-graph',
   'timelapse-link-label',
+  'timelapse-webgl-notice',
+  'timelapse-webgl-notice-text',
 ];
 
 interface RequirementCheck {
@@ -235,14 +247,24 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason: 'сила притяжения связи зависит от давности (fd469055)',
   },
   {
-    name: 'fitView',
-    pattern: /graph\.fitView\(/,
-    reason: 'авто-вписывание сети в кадр при воспроизведении (53d4c2d1)',
-  },
-  {
     name: 'fitViewByPointPositions',
     pattern: /graph\.fitViewByPointPositions\(/,
-    reason: 'вписывание сети из облака точек и одной мысли — конечный зум',
+    reason: 'вписывание по bbox видимых мыслей при воспроизведении (ревизия 24.12.2026, 24bd993c)',
+  },
+  {
+    name: 'visibleBounds',
+    pattern: /visibleBounds\(/,
+    reason: 'bbox видимых мыслей — камера подстраивается под количество объектов (ревизия 24.12.2026, 24bd993c)',
+  },
+  {
+    name: 'fitRectFor',
+    pattern: /fitRectFor\(/,
+    reason: 'рамка вписывания по bbox с минимальным размахом для одиночной мысли',
+  },
+  {
+    name: 'плавный дот камеры',
+    pattern: /fitNetwork\(playing \? FIT_DOT_MS : 0\)/,
+    reason: 'вписывание при воспроизведении — с плавным дотом (ревизия 24.12.2026)',
   },
   {
     name: 'zoomToPointByIndex',
@@ -257,7 +279,7 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'getZoomLevel',
     pattern: /graph\.getZoomLevel\(/,
-    reason: 'зум движка читается для порога перехода облачка в DOM-слой',
+    reason: 'масштаб последнего вписывания читается из движка; переход точек↔облачков по зуму убран (ревизия 24.12.2026)',
   },
   {
     name: 'жесты только на паузе',
@@ -285,19 +307,59 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason: 'проверка WebGL2 до старта движка (97be1611)',
   },
   {
-    name: 'overBudgetReason',
-    pattern: /overBudgetReason\(/,
-    reason: 'пороги бюджета открытия/fps — функция budget.ts',
+    name: 'onWebglUnavailable',
+    pattern: /callbacks\.onWebglUnavailable\(\)/,
+    reason: 'без WebGL2 экран получает единственное пользовательское уведомление (ревизия 97be1611, 24bd993c)',
   },
   {
-    name: 'no-webgl2',
-    pattern: /onBudgetWarning\('no-webgl2'\)/,
-    reason: 'нет WebGL2 — то же предупреждение, сеть показывается целиком (97be1611)',
+    name: 'ellipseSize',
+    pattern: /ellipseSize\(/,
+    reason: 'размер эллипса-облачка от числа связей на любом масштабе (ревизия 851c65e6, 24bd993c)',
   },
   {
-    name: 'облачко профиля timelapse',
-    pattern: /createThoughtCloud\([\s\S]*?profile:\s*'timelapse'/,
-    reason: 'ячейка облачка — фабрикой с профилем timelapse (7a6e7cdd)',
+    name: 'resolveCloudStyle',
+    pattern: /resolveCloudStyle\(/,
+    reason: 'цвет фона облачка — из настройки облачков, как на карте (ревизия 7a6e7cdd)',
+  },
+  {
+    name: 'adaptThoughtColors',
+    pattern: /adaptThoughtColors\(/,
+    reason: 'цвет облачка адаптируется к теме так же, как на карте',
+  },
+  {
+    name: 'setPinnedPoint',
+    pattern: /graph\.setPinnedPoint\(/,
+    reason: 'драг DOM-эллипса фиксирует и отпускает ноду cosmos (ревизия 24.12.2026, 24bd993c)',
+  },
+  {
+    name: 'setPointPosition',
+    pattern: /graph\.setPointPosition\(/,
+    reason: 'драг двигает ноду в cosmos — связи тянутся, соседи расталкиваются (ревизия 24bd993c)',
+  },
+  {
+    name: 'isPointPinned',
+    pattern: /graph\.isPointPinned\(/,
+    reason: 'перед драгом запоминается исходная фиксация ноды',
+  },
+  {
+    name: 'isSimulationRunning',
+    pattern: /graph\.isSimulationRunning\b/,
+    reason: 'после драга симуляция продолжает работать — физика всегда на паузе',
+  },
+  {
+    name: 'screenToSpacePosition',
+    pattern: /graph\.screenToSpacePosition\(/,
+    reason: 'координаты курсора переводятся в пространство cosmos при драге',
+  },
+  {
+    name: 'wheel с DOM-слоя облачков',
+    pattern: /cloudsHost\.addEventListener\('wheel', forwardWheelToGraph, \{ passive: false \}\)/,
+    reason: 'wheel над облачком пробрасывается движку — зум по всей карте (ревизия 24bd993c)',
+  },
+  {
+    name: 'forwardWheelToGraph WheelEvent',
+    pattern: /new WheelEvent\('wheel', \{/,
+    reason: 'wheel-событие пересылается на полотно космоса',
   },
   {
     name: 'spaceToScreenPosition',
@@ -379,14 +441,24 @@ const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason: 'пропуск пустого промежутка показывает плашку «Перемотка…» (d5e7d388)',
   },
   {
-    name: 'setBudgetWarning',
-    pattern: /setBudgetWarning\(/,
-    reason: 'экран показывает предупреждение «сверх бюджета» (97be1611)',
+    name: 'onWebglUnavailable',
+    pattern: /onWebglUnavailable:\s*\(\)\s*=>\s*\{/,
+    reason: 'экран показывает единственное уведомление — отсутствие WebGL2 (ревизия 97be1611, 24bd993c)',
   },
   {
-    name: 'кнопка «Сузить отбор»',
-    pattern: /label: t\('timelapse\.budget\.narrow'\)[\s\S]{0,200}?openSettings\(\)/,
-    reason: 'предупреждение предлагает открыть настройки и сузить отбор (b08948d0)',
+    name: 'setWebglUnavailable',
+    pattern: /function setWebglUnavailable\(\): void \{/,
+    reason: 'уведомление об отсутствии WebGL2 показывается и отражается атрибутом',
+  },
+  {
+    name: 'ключ timelapse.webgl.unavailable',
+    pattern: /t\('timelapse\.webgl\.unavailable'\)/,
+    reason: 'текст уведомления — единственный ключ таймлапса в словарях (ревизия 24.12.2026)',
+  },
+  {
+    name: 'атрибут data-timelapse-webgl-unavailable',
+    pattern: /setAttribute\('data-timelapse-webgl-unavailable', webglUnavailable \? 'true' : 'false'\)/,
+    reason: 'состояние WebGL2 отражается атрибутом экрана',
   },
   {
     name: 'иконка play',
@@ -439,50 +511,21 @@ const ICON_SOURCE_CHECKS: readonly RequirementCheck[] = [
   },
 ];
 
-/** Профиль облачка `timelapse` в фабрике `thought-cloud.ts`. */
-const CLOUD_PROFILE_CHECKS: readonly RequirementCheck[] = [
-  {
-    name: 'CloudProfile timelapse',
-    pattern: /export type CloudProfile = [^;]*'timelapse';/,
-    reason: 'профиль timelapse входит в закрытый тип CloudProfile (7a6e7cdd)',
-  },
-  {
-    name: 'CLOUD_PROFILES timelapse',
-    pattern: /export const CLOUD_PROFILES: readonly CloudProfile\[\] = \[[\s\S]*?'timelapse',\s*\];/,
-    reason: 'профиль timelapse входит в перечень CLOUD_PROFILES',
-  },
-  {
-    name: 'PROFILE_DOM timelapse',
-    pattern: /timelapse:\s*\{ root: 'cloud', icon: 'cloud-icon', title: 'cloud-title', titleTag: 'div' \},/,
-    reason: 'классы частей облачка профиля timelapse объявлены в PROFILE_DOM',
-  },
-  {
-    name: 'SINGLE_LINE_PROFILES timelapse',
-    pattern: /const SINGLE_LINE_PROFILES: ReadonlySet<CloudProfile> = new Set\(\[[\s\S]*?'timelapse',\s*\]\);/,
-    reason: 'облачко таймлапса — однострочное (обрезка названия)',
-  },
-  {
-    name: 'без ячейки напоминаний',
-    pattern: /profile === 'timelapse' \? null : reminderIndicatorCell\(/,
-    reason: 'профиль timelapse — без индикатора активности (7a6e7cdd)',
-  },
-];
-
 /** Селектор индикаторов активности `reminder-indicators.ts`. */
 const REMINDER_SELECTOR_CHECKS: readonly RequirementCheck[] = [
   {
-    name: 'исключение cloud-profile-timelapse',
-    pattern: /\.cloud\[data-id\]:not\(\.cloud-profile-timelapse\), \.prop-ref-cloud\[data-id\]/,
-    reason: 'селектор напоминаний обязан исключать облачка профиля timelapse (7a6e7cdd)',
+    name: 'селектор без исключения облачков таймлапса',
+    pattern: /const CLOUD_SELECTOR = '\.cloud\[data-id\], \.prop-ref-cloud\[data-id\]';/,
+    reason: 'профиль timelapse удалён: исключение cloud-profile-timelapse снято (ревизия 24.12.2026, 24bd993c)',
   },
 ];
 
-/** Пороги и правило предупреждения сверх бюджета `budget.ts`. */
+/** Внутренние метрики производительности таймлапса `budget.ts` (без UI-предупреждений). */
 const BUDGET_CONSTANT_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'TIMELAPSE_OPEN_BUDGET_MS',
-    pattern: /export const TIMELAPSE_OPEN_BUDGET_MS = 1000;/,
-    reason: 'открытие до первого кадра — не больше 1000 мс (97be1611)',
+    pattern: /export const TIMELAPSE_OPEN_BUDGET_MS = 2000;/,
+    reason: 'внутренний ориентир открытия пересмотрен по замеру — 2000 мс (ревизия b08948d0)',
   },
   {
     name: 'TIMELAPSE_FPS_WINDOW_MS',
@@ -491,32 +534,27 @@ const BUDGET_CONSTANT_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'TIMELAPSE_MIN_FPS',
-    pattern: /export const TIMELAPSE_MIN_FPS = 30;/,
-    reason: 'порог avg fps — 30 кадров/с (b08948d0)',
+    pattern: /export const TIMELAPSE_MIN_FPS = 24;/,
+    reason: 'внутренний ориентир avg fps пересмотрен по замеру — 24 кадра/с (ревизия b08948d0)',
   },
   {
-    name: 'решение no-webgl2',
-    pattern: /if \(!sample\.webgl2\) return 'no-webgl2';/,
-    reason: 'нет WebGL2 — предупреждение no-webgl2 (97be1611)',
+    name: 'averageFps',
+    pattern: /export function averageFps\(frameCount: number, elapsedMs: number\): number \| null/,
+    reason: 'метрика средней частоты кадров остаётся внутренней',
   },
   {
-    name: 'решение open',
-    pattern: /if \(sample\.openMs > TIMELAPSE_OPEN_BUDGET_MS\) return 'open';/,
-    reason: 'открытие строго дольше 1000 мс — предупреждение open (97be1611)',
-  },
-  {
-    name: 'решение fps',
-    pattern: /if \(sample\.avgFps !== null && sample\.avgFps < TIMELAPSE_MIN_FPS\) return 'fps';/,
-    reason: 'средний fps строго ниже 30 — предупреждение fps (b08948d0)',
+    name: 'FpsWindow',
+    pattern: /export function startFpsWindow\(nowMs: number\): FpsWindow/,
+    reason: 'окно замера fps — внутренняя метрика',
   },
   {
     name: 'detectWebGL2',
     pattern: /export function detectWebGL2\(\): boolean \{/,
-    reason: 'проверка WebGL2 — функция budget.ts',
+    reason: 'проверка WebGL2 — функция budget.ts: единственное пользовательское уведомление',
   },
 ];
 
-/** CSS-правила слоёв и предупреждения бюджета `styles/screens/timelapse.css`. */
+/** CSS-правила слоёв, эллипсов-облачков и уведомления `styles/screens/timelapse.css`. */
 const CSS_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'корень холста',
@@ -530,8 +568,23 @@ const CSS_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'облачко ловит клик',
-    pattern: /\.timelapse-cloud\s*>\s*\.cloud\s*\{[^}]*pointer-events:\s*auto;[^}]*\}/s,
-    reason: 'само облачко в DOM-слое обязано принимать клики на паузе',
+    pattern: /\.timelapse-cloud\s*\{[^}]*pointer-events:\s*auto;[^}]*\}/s,
+    reason: 'DOM-эллипс обязан принимать клики и драг на паузе (ревизия 24.12.2026)',
+  },
+  {
+    name: 'эллипс-облачко',
+    pattern: /\.timelapse-ellipse\s*\{[^}]*border-radius:\s*50%;[^}]*\}/s,
+    reason: 'форма облачка — эллипс на любом масштабе (ревизия 7a6e7cdd)',
+  },
+  {
+    name: 'имя над эллипсом',
+    pattern: /\.timelapse-cloud-name\s*\{[^}]*bottom:\s*calc\(100% \+ 2px\);[^}]*\}/s,
+    reason: 'имя мысли выводится НАД облачком (ревизия 7a6e7cdd)',
+  },
+  {
+    name: 'подъём при наведении',
+    pattern: /\.timelapse-cloud:hover\s*\{[^}]*z-index:\s*6;[^}]*\}/s,
+    reason: 'при наведении облачко и его надпись всплывают наверх (ревизия 24bd993c)',
   },
   {
     name: 'подпись связи поверх полотна',
@@ -544,23 +597,20 @@ const CSS_CHECKS: readonly RequirementCheck[] = [
     reason: 'заглушка/подсказка показывается над холстом, пока нет кадра',
   },
   {
-    name: 'скрытое предупреждение бюджета',
-    pattern: /\.timelapse-budget-warning\.hidden\s*\{[^}]*display:\s*none;[^}]*\}/s,
-    reason: 'предупреждение сверх бюджета скрывается классом hidden',
+    name: 'скрытое уведомление WebGL',
+    pattern: /\.timelapse-webgl-notice\.hidden\s*\{[^}]*display:\s*none;[^}]*\}/s,
+    reason: 'единственное уведомление об отсутствии WebGL2 скрывается классом hidden',
   },
 ];
 
-/** Словари, в которых обязаны быть ключи бюджета таймлапса. */
+/** Словари, в которых обязан быть ключ уведомления таймлапса. */
 const BUDGET_LOCALE_FILES: readonly string[] = ['ru.ts', 'en.ts', 'zh.ts'];
 
-/** Ключи предупреждения бюджета (волна 4). */
-const BUDGET_LOCALE_KEYS: readonly string[] = [
-  'timelapse.budget.title',
-  'timelapse.budget.open',
-  'timelapse.budget.fps',
-  'timelapse.budget.noWebgl',
-  'timelapse.budget.narrow',
-];
+/** Ключи уведомления таймлапса (ревизия 24.12.2026: единственное — WebGL2). */
+const BUDGET_LOCALE_KEYS: readonly string[] = ['timelapse.webgl.unavailable'];
+
+/** Ключи удалённых предупреждений о медленности (их не должно быть в словарях). */
+const REMOVED_TIMELAPSE_LOCALE_PREFIX = 'timelapse.budget.';
 
 // ---------------------------------------------------------------------------
 // Чистые детекторы
@@ -771,7 +821,6 @@ function assertNonEmptyLines(): void {
   assert.ok(ENGINE_WIRING_CHECKS.length > 0, 'линия ENGINE_WIRING_CHECKS пуста');
   assert.ok(SCREEN_WIRING_CHECKS.length > 0, 'линия SCREEN_WIRING_CHECKS пуста');
   assert.ok(ICON_SOURCE_CHECKS.length > 0, 'линия ICON_SOURCE_CHECKS пуста');
-  assert.ok(CLOUD_PROFILE_CHECKS.length > 0, 'линия CLOUD_PROFILE_CHECKS пуста');
   assert.ok(REMINDER_SELECTOR_CHECKS.length > 0, 'линия REMINDER_SELECTOR_CHECKS пуста');
   assert.ok(BUDGET_CONSTANT_CHECKS.length > 0, 'линия BUDGET_CONSTANT_CHECKS пуста');
   assert.ok(CSS_CHECKS.length > 0, 'линия CSS_CHECKS пуста');
@@ -804,7 +853,7 @@ function boundaryMap(overrides: Readonly<Record<string, string>> = {}): Map<stri
 const FIXTURE_CHECKS: readonly RequirementCheck[] = [
   { name: 'ключ', pattern: /const KEY = 'ok';/, reason: 'ключ пропал' },
 ];
-const FIXTURE_LOCALE_CLEAN = "'timelapse.budget.title': 'x',";
+const FIXTURE_LOCALE_CLEAN = "'timelapse.webgl.unavailable': 'x',";
 
 /**
  * Таблица самопроверки: кейсы «должно краснить» и «должно быть чисто» на
@@ -962,9 +1011,9 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
       assert.deepEqual(
         engineClassViolations(
           "div('timelapse-cloud');",
-          "div('timelapse-budget-warning hidden');",
-          '.timelapse-cloud {}\n.timelapse-budget-warning { color: red; }',
-          ['timelapse-cloud', 'timelapse-budget-warning'],
+          "div('timelapse-webgl-notice hidden');",
+          '.timelapse-cloud {}\n.timelapse-webgl-notice { color: red; }',
+          ['timelapse-cloud', 'timelapse-webgl-notice'],
         ),
         [],
       ),
@@ -987,7 +1036,7 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
   {
     name: 'localeKeyViolations: словарь не прочитан — красный',
     run: () =>
-      assert.deepEqual(localeKeyViolations(new Map(), ['ru.ts'], ['timelapse.budget.title']), [
+      assert.deepEqual(localeKeyViolations(new Map(), ['ru.ts'], ['timelapse.webgl.unavailable']), [
         'словарь ru.ts не прочитан',
       ]),
   },
@@ -1001,9 +1050,9 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
             ['en.ts', "'other': 'x',"],
           ]),
           ['ru.ts', 'en.ts'],
-          ['timelapse.budget.title'],
+          ['timelapse.webgl.unavailable'],
         ),
-        ["locales/en.ts: нет ключа 'timelapse.budget.title'"],
+        ["locales/en.ts: нет ключа 'timelapse.webgl.unavailable'"],
       ),
   },
   {
@@ -1016,7 +1065,7 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
             ['en.ts', FIXTURE_LOCALE_CLEAN],
           ]),
           ['ru.ts', 'en.ts'],
-          ['timelapse.budget.title'],
+          ['timelapse.webgl.unavailable'],
         ),
         [],
       ),
@@ -1170,7 +1219,7 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   {
     name: 'линии включения: assertNonEmptyLines проверяет все линии',
     pattern:
-      /function assertNonEmptyLines\(\): void \{[\s\S]*?WAVE4_MODULE_FILES\.length > 0[\s\S]*?PURE_MODULES\.length > 0[\s\S]*?EXPECTED_ENGINE_CLASSES\.length > 0[\s\S]*?ENGINE_WIRING_CHECKS\.length > 0[\s\S]*?SCREEN_WIRING_CHECKS\.length > 0[\s\S]*?ICON_SOURCE_CHECKS\.length > 0[\s\S]*?CLOUD_PROFILE_CHECKS\.length > 0[\s\S]*?REMINDER_SELECTOR_CHECKS\.length > 0[\s\S]*?BUDGET_CONSTANT_CHECKS\.length > 0[\s\S]*?CSS_CHECKS\.length > 0[\s\S]*?BUDGET_LOCALE_FILES\.length > 0[\s\S]*?BUDGET_LOCALE_KEYS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
+      /function assertNonEmptyLines\(\): void \{[\s\S]*?WAVE4_MODULE_FILES\.length > 0[\s\S]*?PURE_MODULES\.length > 0[\s\S]*?EXPECTED_ENGINE_CLASSES\.length > 0[\s\S]*?ENGINE_WIRING_CHECKS\.length > 0[\s\S]*?SCREEN_WIRING_CHECKS\.length > 0[\s\S]*?ICON_SOURCE_CHECKS\.length > 0[\s\S]*?REMINDER_SELECTOR_CHECKS\.length > 0[\s\S]*?BUDGET_CONSTANT_CHECKS\.length > 0[\s\S]*?CSS_CHECKS\.length > 0[\s\S]*?BUDGET_LOCALE_FILES\.length > 0[\s\S]*?BUDGET_LOCALE_KEYS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
     reason: 'проверка непустоты линий включения ослаблена или снята',
   },
   {
@@ -1198,16 +1247,16 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
     reason: 'it проверки связей движка и экрана снят или его вызовы изменены',
   },
   {
-    name: 'якорь: облачко, иконки, бюджет и стили',
+    name: 'якорь: иконки, уведомление WebGL и стили',
     pattern:
-      /it\(\s*'профиль облачка timelapse, иконки play\/stop, бюджет и стили на месте',\s*\(\)\s*=>\s*\{[\s\S]*?CLOUD_PROFILE_CHECKS[\s\S]*?ICON_SOURCE_CHECKS[\s\S]*?BUDGET_CONSTANT_CHECKS[\s\S]*?engineClassViolations\(/,
-    reason: 'it проверки облачка, иконок, бюджета и стилей снят или его вызовы изменены',
+      /it\(\s*'иконки play\/stop, уведомление WebGL2, метрики и стили на месте',\s*\(\)\s*=>\s*\{[\s\S]*?ICON_SOURCE_CHECKS[\s\S]*?BUDGET_CONSTANT_CHECKS[\s\S]*?engineClassViolations\(/,
+    reason: 'it проверки иконок, уведомления WebGL2, метрик и стилей снят или его вызовы изменены',
   },
   {
-    name: 'якорь: ключи словарей бюджета',
+    name: 'якорь: ключи словарей таймлапса',
     pattern:
-      /it\(\s*'ключи бюджета таймлапса есть во всех трёх словарях',\s*\(\)\s*=>\s*\{[\s\S]*?localeKeyViolations\(/,
-    reason: 'it проверки ключей бюджета снят или его вызовы изменены',
+      /it\(\s*'ключ уведомления WebGL2 есть во всех трёх словарях, ключей бюджета нет',\s*\(\)\s*=>\s*\{[\s\S]*?localeKeyViolations\(/,
+    reason: 'it проверки ключей словарей таймлапса снят или его вызовы изменены',
   },
   {
     name: 'якорь: самопроверка логики сторожа исполняется',
@@ -1235,8 +1284,8 @@ const GUARD_POSITIVE_BASELINE: readonly string[] = [
   'позитивы сторожа: якорь в первом it на месте',
   'якорь: границы модулей волны 4',
   'якорь: связи движка и экрана',
-  'якорь: облачко, иконки, бюджет и стили',
-  'якорь: ключи словарей бюджета',
+  'якорь: иконки, уведомление WebGL и стили',
+  'якорь: ключи словарей таймлапса',
   'якорь: самопроверка логики сторожа исполняется',
   'якорь: линия имён кейсов самопроверки удерживается',
 ];
@@ -1294,23 +1343,17 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
     );
   });
 
-  it('профиль облачка timelapse, иконки play/stop, бюджет и стили на месте', () => {
-    const cloud = directRead('lib/thought-cloud.ts');
+  it('иконки play/stop, уведомление WebGL2, метрики и стили на месте', () => {
     const reminder = directRead('lib/reminder-indicators.ts');
     const icon = directRead('lib/ui/icon.ts');
     const budget = directRead('lib/timelapse/budget.ts');
     const css = directRead('styles/screens/timelapse.css');
     const engine = directRead('lib/timelapse/engine.ts');
     const screen = directRead('screens/timelapse/timelapse.ts');
-    assert.equal(source('lib/thought-cloud.ts'), cloud, 'общее чтение thought-cloud.ts разошлось с прямым');
     assert.equal(source('lib/reminder-indicators.ts'), reminder, 'общее чтение reminder-indicators.ts разошлось с прямым');
     assert.equal(source('lib/ui/icon.ts'), icon, 'общее чтение icon.ts разошлось с прямым');
     assert.equal(source('lib/timelapse/budget.ts'), budget, 'общее чтение budget.ts разошлось с прямым');
     assert.equal(source('styles/screens/timelapse.css'), css, 'общее чтение timelapse.css разошлось с прямым');
-    assert.deepEqual(
-      requirementCheckViolations(cloud, CLOUD_PROFILE_CHECKS, 'CLOUD_PROFILE_CHECKS'),
-      [],
-    );
     assert.deepEqual(
       requirementCheckViolations(reminder, REMINDER_SELECTOR_CHECKS, 'REMINDER_SELECTOR_CHECKS'),
       [],
@@ -1325,9 +1368,18 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
       engineClassViolations(engine, screen, css, EXPECTED_ENGINE_CLASSES),
       [],
     );
+    // Предупреждений о медленности в UI нет (ревизия 97be1611, b08948d0 — ошибка 24bd993c).
+    assert.ok(
+      !engine.includes("'timelapse'") && !engine.includes('timelapse.budget.'),
+      'в движке не должно остаться профиля timelapse и ключей бюджета',
+    );
+    assert.ok(
+      !screen.includes('timelapse.budget.') && !screen.includes('data-timelapse-budget-warning'),
+      'экран не должен показывать предупреждение о медленности',
+    );
   });
 
-  it('ключи бюджета таймлапса есть во всех трёх словарях', () => {
+  it('ключ уведомления WebGL2 есть во всех трёх словарях, ключей бюджета нет', () => {
     const catalogs = new Map<string, string>();
     for (const file of BUDGET_LOCALE_FILES) {
       catalogs.set(file, directRead(`lib/locales/${file}`));
@@ -1336,6 +1388,12 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
       localeKeyViolations(catalogs, BUDGET_LOCALE_FILES, BUDGET_LOCALE_KEYS),
       [],
     );
+    for (const file of BUDGET_LOCALE_FILES) {
+      assert.ok(
+        !(catalogs.get(file) ?? '').includes(REMOVED_TIMELAPSE_LOCALE_PREFIX),
+        `locales/${file}: ключи предупреждений о медленности удалены (ревизия 24.12.2026)`,
+      );
+    }
   });
 
   it('самопроверка логики сторожа', () => {
@@ -1391,13 +1449,13 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'e9a321412bfe8452';
+const SELF_SOURCE_SKELETON_HASH = 'e8f49afe3f76e922';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '9fd112053784505d' },
   { name: 'движок cosmos.gl и экран связаны с проекцией, часами, камерой, живым режимом и кликами', hash: '8075ea781e06755c' },
-  { name: 'профиль облачка timelapse, иконки play/stop, бюджет и стили на месте', hash: 'da7dcf5aa9bdd137' },
-  { name: 'ключи бюджета таймлапса есть во всех трёх словарях', hash: '5d37b1a1dc3755ec' },
+  { name: 'иконки play/stop, уведомление WebGL2, метрики и стили на месте', hash: 'd9508f6c3c3192e4' },
+  { name: 'ключ уведомления WebGL2 есть во всех трёх словарях, ключей бюджета нет', hash: 'dab5cd87a42173b5' },
   { name: 'самопроверка логики сторожа', hash: '291cbbfa1b97f813' },
   { name: 'линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', hash: 'e2bd1ca42f46e233' },
   { name: 'позитивы сторожа: проверки реально исполняются в файле', hash: '50e1cfe0c5dcb594' },

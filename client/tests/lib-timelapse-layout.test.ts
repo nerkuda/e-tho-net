@@ -10,6 +10,10 @@ import { describe, it } from 'node:test';
 import {
   centerPosition,
   CLOUD_DOM_BUDGET,
+  ELLIPSE_ASPECT,
+  ELLIPSE_BASE_WIDTH,
+  ELLIPSE_MAX_WIDTH,
+  ellipseSize,
   HIGHLIGHT_SIZE_SCALE,
   LINK_STRENGTH_MIN,
   linkStrengthFor,
@@ -119,5 +123,30 @@ describe('nodeSizes', () => {
 
   it('бюджет DOM-облачков задан положительным числом', () => {
     assert.ok(CLOUD_DOM_BUDGET > 0);
+  });
+});
+
+describe('ellipseSize (ревизия 24.12.2026: эллипсы с размером от связей)', () => {
+  it('ширина растёт с числом связей, высота — доля ширины; минимум — база', () => {
+    const zero = ellipseSize(0, false);
+    assert.equal(zero.width, ELLIPSE_BASE_WIDTH);
+    assert.equal(zero.height, Math.max(8, Math.round(ELLIPSE_BASE_WIDTH * ELLIPSE_ASPECT)));
+    const few = ellipseSize(4, false);
+    const many = ellipseSize(16, false);
+    assert.ok(few.width > zero.width);
+    assert.ok(many.width > few.width);
+    assert.ok(many.height < many.width, 'эллипс вытянут по горизонтали');
+  });
+
+  it('потолок ширины и подсветка +25 % (851c65e6)', () => {
+    assert.equal(ellipseSize(10000, false).width, ELLIPSE_MAX_WIDTH);
+    const plain = ellipseSize(9, false).width;
+    const highlighted = ellipseSize(9, true).width;
+    assert.ok(Math.abs(highlighted / plain - 1.25) < 0.12, 'подсвеченная — больше на четверть');
+    assert.ok(ellipseSize(Number.NaN, false).width === ELLIPSE_BASE_WIDTH);
+  });
+
+  it('бюджет DOM-эллипсов покрывает сеть заказчика «сотни мыслей»', () => {
+    assert.ok(CLOUD_DOM_BUDGET >= 600);
   });
 });

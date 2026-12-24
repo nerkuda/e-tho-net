@@ -164,8 +164,11 @@ installShim();
 // ---------------------------------------------------------------------------
 
 describe('профили отображения (закрытый перечень)', () => {
-  it('перечень ровно из пяти профилей: canvas/tree/chip/graph/timelapse', () => {
-    assert.deepEqual([...CLOUD_PROFILES], ['canvas', 'tree', 'chip', 'graph', 'timelapse']);
+  // Профиль timelapse из фабрики ушёл: на таймлапсе мысль показывает
+  // собственный DOM-слой эллипсов с именами (ревизия 24.12.2026, ошибка
+  // 24bd993c).
+  it('перечень ровно из четырёх профилей: canvas/tree/chip/graph', () => {
+    assert.deepEqual([...CLOUD_PROFILES], ['canvas', 'tree', 'chip', 'graph']);
   });
 
   for (const profile of CLOUD_PROFILES) {

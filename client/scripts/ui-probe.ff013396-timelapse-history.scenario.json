@@ -1,6 +1,6 @@
 {
   "name": "ff013396-timelapse-history",
-  "description": "GUI-сценарий задачи ff013396 (волна 4 ТП aa432b2b, сценарий d90ed9f3 «посмотреть историю сети»): движок таймлапса cosmos.gl на холсте вида. Проверяет: старт в начале диапазона (видна только HOME, кадр 1 мысль / 0 связей), «Старт» с перемоткой пустых промежутков плашкой «Перемотка…» и остановкой на «сегодня» (все мысли и связи снимка на кадре, кнопка «Старт» недоступна); переход датой к периоду записи Alpha (кадр HOME+Alpha, связей 0); поиск мысли наводит камеру (камера-цель и рост зума), при приближении облачко становится DOM-слоем (профиль timelapse без индикатора активности), клик по облачку на паузе открывает вкладку «Дневник» на записи периода. Тексты не сверяются — только DOM и программные значения. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ff013396-timelapse-history.scenario.json --out .tmp/ff013396/gui-history.",
+  "description": "GUI-сценарий задачи ff013396 (волна 4 ТП aa432b2b, сценарий d90ed9f3 «посмотреть историю сети»; ревизия 24.12.2026 по приёмке заказчика, ошибка 24bd993c): движок таймлапса cosmos.gl на холсте вида. Проверяет: старт в начале диапазона (видна только HOME, кадр 1 мысль / 0 связей, эллипс с именем на любом масштабе), «Старт» с перемоткой пустых промежутков плашкой «Перемотка…» и остановкой на «сегодня» (все мысли и связи снимка на кадре, кнопка «Старт» недоступна), предупреждения о медленности нет (единственное уведомление — WebGL2); переход датой к периоду записи Alpha (кадр HOME+Alpha, связей 0, два DOM-эллипса); поиск мысли наводит камеру (камера-цель и рост зума), облачко остаётся DOM-эллипсом с именем НАД ним (без иконок и индикаторов), клик по эллипсу на паузе открывает вкладку «Дневник» на записи периода. Тексты не сверяются — только DOM и программные значения. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ff013396-timelapse-history.scenario.json --out .tmp/ff013396/gui-history.",
   "timeout": 180000,
   "stand": { "stubMain": true, "scenarioSeed": "ui-probe.17938f0d-timelapse-seed.mjs" },
   "steps": [
@@ -37,19 +37,22 @@
     },
     {
       "name": "engine-initial-probe",
-      "probe": "(async () => { const view = document.querySelector('.timelapse-view'); const c = document.querySelector('.timelapse-canvas'); const history = await window.etn.networks.timelapseHistory('{{networkId}}'); const stubTitle = document.querySelector('.timelapse-view .canvas-empty .ui-empty__title'); return { engineCosmos: c?.dataset.timelapseEngine === 'cosmos', canvasPresent: c !== null, graphCanvasPresent: document.querySelector('.timelapse-graph canvas') !== null, cloudMode: view.dataset.timelapseCloudMode, cloudCount: document.querySelectorAll('.timelapse-cloud').length, frameThoughtsOne: view.dataset.timelapseFrameThoughts === '1', frameLinksZero: view.dataset.timelapseFrameLinks === '0', atStart: Number(view.dataset.timelapsePosition) === Number(view.dataset.timelapseRangeStart), playEnabled: view.dataset.timelapsePlayDisabled === 'false', openMsPositive: Number(c?.dataset.timelapseOpenMs || '0') > 0, budgetNotNoWebgl: view.dataset.timelapseBudgetWarning !== 'no-webgl2', visibleCountsMatch: Number(view.dataset.timelapseVisibleThoughts) === history.thoughts.length && Number(view.dataset.timelapseVisibleLinks) === history.links.length, stubTitlePresent: stubTitle !== null && (stubTitle.textContent || '').trim().length > 0 }; })()",
+      "probe": "(async () => { const view = document.querySelector('.timelapse-view'); const c = document.querySelector('.timelapse-canvas'); const history = await window.etn.networks.timelapseHistory('{{networkId}}'); const stubTitle = document.querySelector('.timelapse-view .canvas-empty .ui-empty__title'); const ellipse = document.querySelector('.timelapse-cloud .timelapse-ellipse'); const nameEl = document.querySelector('.timelapse-cloud .timelapse-cloud-name'); return { engineCosmos: c?.dataset.timelapseEngine === 'cosmos', canvasPresent: c !== null, graphCanvasPresent: document.querySelector('.timelapse-graph canvas') !== null, cloudMode: view.dataset.timelapseCloudMode, cloudCount: document.querySelectorAll('.timelapse-cloud').length, ellipsePresent: ellipse !== null && ellipse.getBoundingClientRect().width > 0, namePresent: nameEl !== null && (nameEl.textContent || '').trim().length > 0, frameThoughtsOne: view.dataset.timelapseFrameThoughts === '1', frameLinksZero: view.dataset.timelapseFrameLinks === '0', atStart: Number(view.dataset.timelapsePosition) === Number(view.dataset.timelapseRangeStart), playEnabled: view.dataset.timelapsePlayDisabled === 'false', openMsPositive: Number(c?.dataset.timelapseOpenMs || '0') > 0, webglAvailable: view.dataset.timelapseWebglUnavailable === 'false', budgetBannerAbsent: document.querySelector('.timelapse-budget-warning') === null, visibleCountsMatch: Number(view.dataset.timelapseVisibleThoughts) === history.thoughts.length && Number(view.dataset.timelapseVisibleLinks) === history.links.length, stubTitlePresent: stubTitle !== null && (stubTitle.textContent || '').trim().length > 0 }; })()",
       "expect": {
         "engineCosmos": true,
         "canvasPresent": true,
         "graphCanvasPresent": true,
-        "cloudMode": "points",
-        "cloudCount": 0,
+        "cloudMode": "ellipses",
+        "cloudCount": 1,
+        "ellipsePresent": true,
+        "namePresent": true,
         "frameThoughtsOne": true,
         "frameLinksZero": true,
         "atStart": true,
         "playEnabled": true,
         "openMsPositive": true,
-        "budgetNotNoWebgl": true,
+        "webglAvailable": true,
+        "budgetBannerAbsent": true,
         "visibleCountsMatch": true,
         "stubTitlePresent": true
       }
@@ -58,7 +61,7 @@
       "name": "install-play-observer",
       "eval": "(() => { const view = document.querySelector('.timelapse-view'); const skip = document.querySelector('.timestrip-skip'); window.__tlPlay = { positions: [Number(view.dataset.timelapsePosition)], skips: 0 }; const record = () => { const p = Number(view.dataset.timelapsePosition); if (!window.__tlPlay.positions.includes(p)) window.__tlPlay.positions.push(p); if (skip !== null && !skip.hidden) window.__tlPlay.skips += 1; }; const mo = new MutationObserver(record); mo.observe(view, { attributes: true, attributeFilter: ['data-timelapse-position', 'data-timelapse-at-today', 'data-timelapse-playing'] }); if (skip !== null) mo.observe(skip, { attributes: true, attributeFilter: ['hidden'] }); window.__tlPlay.mo = mo; return 'ok'; })()"
     },
-    { "name": "start-playback", "click": ".timelapse-toolbar .btn-play, .timelapse-toolbar .timelapse-play-btn, .timelapse-toolbar .ui-btn--secondary" },
+    { "name": "start-playback", "click": ".timelapse-toolbar .timelapse-play-btn" },
     {
       "name": "playback-playing",
       "timeout": 15000,
@@ -85,7 +88,7 @@
     },
     {
       "name": "budget-snapshot",
-      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const c = document.querySelector('.timelapse-canvas'); return { openMs: Number(c?.dataset.timelapseOpenMs || 0), avgFps: c?.dataset.timelapseAvgFps ?? '', budgetWarning: view.dataset.timelapseBudgetWarning ?? '', cloudMode: view.dataset.timelapseCloudMode ?? '' }; })()"
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const c = document.querySelector('.timelapse-canvas'); return { openMs: Number(c?.dataset.timelapseOpenMs || 0), avgFps: c?.dataset.timelapseAvgFps ?? '', webglUnavailable: view.dataset.timelapseWebglUnavailable ?? '', budgetBannerPresent: document.querySelector('.timelapse-budget-warning') !== null, cloudMode: view.dataset.timelapseCloudMode ?? '' }; })()"
     },
     {
       "name": "move-to-alpha-period",
@@ -98,12 +101,13 @@
     },
     {
       "name": "alpha-period-probe",
-      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const c = document.querySelector('.timelapse-canvas'); window.__zoomBefore = Number(c?.dataset.timelapseZoom || 0); return { atAlphaWeek: new Date(Number(view.dataset.timelapsePosition)).getDate() >= 14 && new Date(Number(view.dataset.timelapsePosition)).getDate() <= 20, frameThoughtsTwo: view.dataset.timelapseFrameThoughts === '2', frameLinksZero: view.dataset.timelapseFrameLinks === '0', cloudModePoints: view.dataset.timelapseCloudMode === 'points', zoomBeforePositive: window.__zoomBefore > 0, cameraCleared: view.dataset.timelapseCameraTarget === '' }; })()",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const c = document.querySelector('.timelapse-canvas'); window.__zoomBefore = Number(c?.dataset.timelapseZoom || 0); return { atAlphaWeek: new Date(Number(view.dataset.timelapsePosition)).getDate() >= 14 && new Date(Number(view.dataset.timelapsePosition)).getDate() <= 20, frameThoughtsTwo: view.dataset.timelapseFrameThoughts === '2', frameLinksZero: view.dataset.timelapseFrameLinks === '0', cloudModeEllipses: view.dataset.timelapseCloudMode === 'ellipses', ellipseCountTwo: document.querySelectorAll('.timelapse-cloud .timelapse-ellipse').length === 2, zoomBeforePositive: window.__zoomBefore > 0, cameraCleared: view.dataset.timelapseCameraTarget === '' }; })()",
       "expect": {
         "atAlphaWeek": true,
         "frameThoughtsTwo": true,
         "frameLinksZero": true,
-        "cloudModePoints": true,
+        "cloudModeEllipses": true,
+        "ellipseCountTwo": true,
         "zoomBeforePositive": true,
         "cameraCleared": true
       }
@@ -128,16 +132,18 @@
     {
       "name": "camera-focus-zoomed",
       "timeout": 20000,
-      "waitFor": "(() => { const c = document.querySelector('.timelapse-canvas'); const view = document.querySelector('.timelapse-view'); return Number(c?.dataset.timelapseZoom || 0) > Number(window.__zoomBefore || 0) && view.dataset.timelapseCloudMode === 'dom'; })()"
+      "waitFor": "(() => { const c = document.querySelector('.timelapse-canvas'); const view = document.querySelector('.timelapse-view'); return Number(c?.dataset.timelapseZoom || 0) > Number(window.__zoomBefore || 0) && view.dataset.timelapseCloudMode === 'ellipses'; })()"
     },
     {
       "name": "cloud-layer-probe",
-      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const c = document.querySelector('.timelapse-canvas'); const wrapper = document.querySelector('.timelapse-cloud[data-thought-id=\"{{alphaId}}\"]'); const cloud = wrapper?.querySelector('.cloud-profile-timelapse'); const homeWrapper = document.querySelector('.timelapse-cloud[data-thought-id=\"{{homeId}}\"]'); const alphaTf = wrapper?.style.transform ?? ''; return { cloudModeDom: view.dataset.timelapseCloudMode === 'dom', alphaCloudPresent: wrapper !== null && cloud !== null, alphaTitleText: (cloud?.querySelector('.cloud-title')?.textContent ?? '').includes('Alpha'), alphaNoReminderCell: wrapper?.querySelector('.ind-reminder') === null && wrapper?.querySelector('.cloud-ind') === null, homeCloudPresent: homeWrapper !== null, alphaPositioned: alphaTf.startsWith('translate('), zoomAfter: Number(c?.dataset.timelapseZoom || 0) > 0, noReminderAnyCloud: document.querySelectorAll('.timelapse-cloud .ind-reminder').length === 0 }; })()",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const c = document.querySelector('.timelapse-canvas'); const wrapper = document.querySelector('.timelapse-cloud[data-thought-id=\"{{alphaId}}\"]'); const ellipse = wrapper?.querySelector('.timelapse-ellipse'); const nameEl = wrapper?.querySelector('.timelapse-cloud-name'); const homeWrapper = document.querySelector('.timelapse-cloud[data-thought-id=\"{{homeId}}\"]'); const alphaTf = wrapper?.style.transform ?? ''; const ellipseStyle = ellipse !== null && ellipse !== undefined ? getComputedStyle(ellipse) : null; return { cloudModeEllipses: view.dataset.timelapseCloudMode === 'ellipses', alphaCloudPresent: wrapper !== null && ellipse !== null && ellipse !== undefined, alphaNameText: (nameEl?.textContent ?? '').includes('Alpha'), alphaEllipseRounded: ellipseStyle?.borderRadius === '50%', alphaNoReminderCell: wrapper?.querySelector('.ind-reminder') === null && wrapper?.querySelector('.cloud-ind') === null, alphaNoIconInside: wrapper !== null && wrapper.querySelector('.cloud-icon') === null && wrapper.querySelector('img') === null, homeCloudPresent: homeWrapper !== null && homeWrapper.querySelector('.timelapse-ellipse') !== null, alphaPositioned: alphaTf.startsWith('translate('), zoomAfter: Number(c?.dataset.timelapseZoom || 0) > 0, noReminderAnyCloud: document.querySelectorAll('.timelapse-cloud .ind-reminder').length === 0 }; })()",
       "expect": {
-        "cloudModeDom": true,
+        "cloudModeEllipses": true,
         "alphaCloudPresent": true,
-        "alphaTitleText": true,
+        "alphaNameText": true,
+        "alphaEllipseRounded": true,
         "alphaNoReminderCell": true,
+        "alphaNoIconInside": true,
         "homeCloudPresent": true,
         "alphaPositioned": true,
         "zoomAfter": true,
@@ -146,7 +152,7 @@
     },
     {
       "name": "click-alpha-cloud",
-      "click": ".timelapse-cloud[data-thought-id=\"{{alphaId}}\"] .cloud"
+      "click": ".timelapse-cloud[data-thought-id=\"{{alphaId}}\"] .timelapse-ellipse"
     },
     {
       "name": "diary-tab-opened",

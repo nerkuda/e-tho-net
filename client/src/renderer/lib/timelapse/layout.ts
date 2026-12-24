@@ -44,8 +44,28 @@ export const STALE_DAYS_SCALE = 90;
 /** Минимальная сила пружины связи у самой старой мысли. */
 export const LINK_STRENGTH_MIN = 0.25;
 
-/** Число узлов, выше которого облачка не рисуются — только точки. */
-export const CLOUD_DOM_BUDGET = 240;
+/**
+ * Число видимых мыслей, выше которого DOM-слой эллипсов не строится
+ * (технический предел: 30k-профиль остаётся на точках cosmos). Сеть заказчика
+ * («сотни мыслей») укладывается в бюджет — эллипсы с именами на любом масштабе
+ * (ревизия 24.12.2026 по приёмке заказчика, ошибка 24bd993c).
+ */
+export const CLOUD_DOM_BUDGET = 600;
+
+/**
+ * Базовый размер эллипса-облачка, CSS px (ревизия 24.12.2026): эллипс
+ * заменяет точку и облачко фабрики на любом масштабе; размер в экранных
+ * пикселях растёт с числом связей (`12 + sqrt(degree) * 5`, не выше 64),
+ * подсвеченная мысль +25 % (851c65e6), минимум — 12 px. Ширина заметно
+ * больше высоты — форма «облачка»-эллипса.
+ */
+export const ELLIPSE_BASE_WIDTH = 12;
+
+/** Предельная ширина эллипса, CSS px. */
+export const ELLIPSE_MAX_WIDTH = 64;
+
+/** Отношение высоты эллипса к ширине (вытянутый по горизонтали). */
+export const ELLIPSE_ASPECT = 0.62;
 
 /**
  * Конфигурация движка cosmos.gl для таймлапса. `enableRenderLoop: false` —
@@ -144,4 +164,24 @@ export function nodeSizes(degrees: Uint32Array, highlighted: Uint8Array): Float3
     sizes[i] = Math.max(NODE_MIN_SIZE, size);
   }
   return sizes;
+}
+
+/** Ширина и высота эллипса-облачка одной мысли, CSS px (851c65e6). */
+export interface EllipseSize {
+  width: number;
+  height: number;
+}
+
+/**
+ * Размер эллипса-облачка мысли по числу её видимых связей; подсвеченная
+ * мысль +25 % (851c65e6). Размер — в экранных CSS-пикселях (не зависит от
+ * масштаба): «размер говорит о весе мысли» на любом масштабе.
+ */
+export function ellipseSize(degree: number, highlighted: boolean): EllipseSize {
+  const safeDegree = Number.isFinite(degree) && degree > 0 ? degree : 0;
+  let width = ELLIPSE_BASE_WIDTH + Math.sqrt(safeDegree) * 5;
+  if (width > ELLIPSE_MAX_WIDTH) width = ELLIPSE_MAX_WIDTH;
+  if (highlighted) width *= HIGHLIGHT_SIZE_SCALE;
+  const rounded = Math.round(width);
+  return { width: rounded, height: Math.max(8, Math.round(rounded * ELLIPSE_ASPECT)) };
 }
