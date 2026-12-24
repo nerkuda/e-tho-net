@@ -25,10 +25,12 @@
  *    быстрее; новая мысль появляется в центре с детерминированным джиттером;
  *  - физика перетаскивания на паузе (ревизия 24bd993c): canvas-хит-тест
  *    облачка (`nodePointerAreaPaint`), встроенный драг force-graph двигает
- *    ноду, перегревает симуляцию (`d3AlphaTarget(0.3)`), связанные облачка
- *    следуют по пружинам, соседи расталкиваются; клик ≠ драг (порог 5 px),
- *    клик открывает «Дневник»; жесты (драг, зум, hover) — только на паузе
- *    (eaea1293);
+ *    ноду и держит симуляцию горячей (alphaTarget 0.3), связанные облачка
+ *    следуют по пружинам, соседи расталкиваются; ревизия 3 (4140422b) усиливает
+ *    драг: пружины ×2.8, модуль заряда ×2.2, затухание скоростей 0.15 и
+ *    разогрев симуляции (`d3ReheatSimulation`) на старте драга; клик ≠ драг
+ *    (порог 5 px), клик открывает «Дневник»; жесты (драг, зум, hover) — только
+ *    на паузе (eaea1293);
  *  - плавный зум штатным d3-zoom движка (колесо — к курсору, без ручного
  *    re-dispatch WheelEvent; ревизия 5f0ee63a);
  *  - камера (`camera.ts`): вписывание при воспроизведении по фактическому bbox
@@ -53,7 +55,6 @@ import type { ThoughtRef } from '@etn/shared';
 
 import { div, span } from '../dom.js';
 import { etn } from '../etn.js';
-import { t } from '../i18n.js';
 import { adaptThoughtColors } from '../adaptive-context.js';
 import { contrastText } from '../pure.js';
 import { resolveCloudStyle, resolveThoughtIcon } from '../thought-cloud.js';
@@ -87,17 +88,21 @@ import {
   type PlaybackClockConfig,
   type PlaybackClockState,
 } from './clock.js';
-import { wrapTitleLines } from './export.js';
 import {
   CLOUD_BASE_WIDTH,
   CLOUD_BUDGET,
   CLOUD_CHARGE_DISTANCE_MAX,
   CLOUD_FONT_RATIO,
+  CLOUD_GAP_RATIO,
+  CLOUD_ICON_RATIO,
   CLOUD_INACTIVE_ALPHA,
   CLOUD_MIN_HEIGHT,
   CLOUD_NAME_FONT_PX,
   CLOUD_NAME_GAP_PX,
   CLOUD_NAME_MAX_WIDTH_PX,
+  CLOUD_PAD_LEFT_RATIO,
+  CLOUD_PAD_RIGHT_RATIO,
+  DRAG_VELOCITY_DECAY,
   FIT_ZOOM_MAX,
   TIMELAPSE_ALPHA_MIN,
   TIMELAPSE_COOLDOWN_MS,
@@ -107,6 +112,9 @@ import {
   cloudChargeStrength,
   cloudCornerRadius,
   cloudDetailFactor,
+  cloudDragChargeStrength,
+  cloudDragLinkStrength,
+  cloudHitSize,
   cloudInitialPosition,
   cloudLinkDistance,
   cloudSize,
@@ -153,10 +161,6 @@ export const PLAYBACK_FIT_INTERVAL_MS = 250;
 /** Прозрачность активной/неактуальной линии связи (цвет — из свойств связи). */
 const LINK_ACTIVE_ALPHA = 0.85;
 const LINK_INACTIVE_ALPHA = 0.4;
-
-/** Внутренние отступы текста внутри обычного облачка, CSS px. */
-const DETAIL_TEXT_PAD = 4;
-const DETAIL_RIGHT_PAD = 6;
 
 /** Отступ подписи типа связи от курсора, CSS px. */
 const LINK_LABEL_OFFSET_PX = 12;
@@ -295,6 +299,18 @@ interface TimelapseNode extends NodeObject {
   iconText: string;
   iconSrc: string;
   iconColor: string | null;
+  /**
+   * Кэш обрезанных по ширине подписей (З.6, производительность ~1000
+   * облачков): мини-имя сверху (ширина постоянная — считается один раз на
+   * название) и детальный текст (ключ — название + округлённая доступная
+   * ширина + начертание), чтобы не гонять бинарный `measureText` каждый кадр.
+   */
+  textCache: {
+    miniKey: string;
+    miniText: string;
+    detailKey: string;
+    detailText: string;
+  };
 }
 
 /** Связь графа force-graph: связь таймлапса с вычисленным стилем. */
@@ -323,8 +339,12 @@ interface ThemeTokens {
   background: string;
   mode: 'light' | 'dark';
   surface: string;
+  /** Фон чипа панели закреплённых мыслей (`.prop-ref-cloud`) по умолчанию. */
+  surface2: string;
   text: string;
   border: string;
+  /** Рамка чипа панели закреплённых мыслей (`.prop-ref-cloud`), 1px. */
+  borderStrong: string;
   linkDefault: string;
   canvasDot: string | null;
   fontFamily: string;
@@ -343,6 +363,19 @@ export interface TimelapseProbeNode {
   degree: number;
   highlighted: boolean;
   detail: number;
+  /** Вид иконки детального профиля (как на карте: своя/типа/дефолтный глиф). */
+  iconKind: 'emoji' | 'image' | 'icon' | 'default';
+  /** Иконка детального профиля реально отрисуется (эмодзи есть / растр готов). */
+  iconDrawn: boolean;
+}
+
+/** Состояние растров иконок движка (диагностика стенда). */
+export interface TimelapseProbeIconStats {
+  total: number;
+  ready: number;
+  failed: number;
+  pending: number;
+  defaultSrcReady: boolean;
 }
 
 /** Снимок состояния движка для диагностики стенда (только чтение). */
@@ -357,6 +390,11 @@ export interface TimelapseProbeSnapshot {
   visibleNodes: number;
   visibleLinks: number;
   framesRendered: number;
+  /** Активно ли усиление физики драга (З.4). */
+  dragBoost: boolean;
+  /** Сколько облачков/точек реально нарисовано в последнем кадре (после отсечки, З.6). */
+  drawnNodes: number;
+  icons: TimelapseProbeIconStats;
   nodes: TimelapseProbeNode[];
 }
 
@@ -370,6 +408,23 @@ interface D3LinkForce {
 interface D3ChargeForce {
   strength(accessor: (node: TimelapseNode) => number): D3ChargeForce;
   distanceMax(max: number): D3ChargeForce;
+}
+
+/**
+ * Подпись типа связи для наведения: имя типа только для реально назначенного
+ * типа (`typeId !== null`); у связи без типа (структурной/нетипизированной)
+ * подписи нет вовсе — корневой тип связи подставлять нельзя (ревизия 3,
+ * баг `linkTypeName(null)` показывал «Основной тип»).
+ */
+export function linkTypeLabel(
+  typeId: string | null,
+  linkTypes: ReadonlyArray<{ id: string; name_forward: string }>,
+): string | null {
+  if (typeId === null) return null;
+  const type = linkTypes.find((entry) => entry.id === typeId);
+  if (type === undefined) return null;
+  const name = type.name_forward.trim();
+  return name === '' ? null : name;
 }
 
 /** Текущее время в мс (в тестах/окружениях без performance — Date.now). */
@@ -439,8 +494,10 @@ function readThemeTokens(): ThemeTokens {
     background: '#eef0f4',
     mode: 'light',
     surface: '#ffffff',
+    surface2: '#f6f7f9',
     text: '#20242d',
     border: '#d7dbe3',
+    borderStrong: '#b9c1cf',
     linkDefault: '#9aa3b2',
     canvasDot: null,
     fontFamily: 'Inter, sans-serif',
@@ -459,8 +516,10 @@ function readThemeTokens(): ThemeTokens {
       background: read('--bg', fallback.background),
       mode,
       surface: read('--surface', fallback.surface),
+      surface2: read('--surface-2', fallback.surface2),
       text: read('--text', fallback.text),
       border: read('--border', fallback.border),
+      borderStrong: read('--border-strong', fallback.borderStrong),
       linkDefault: read('--link-default', fallback.linkDefault),
       canvasDot: readCanvasDotColor(),
       fontFamily: bodyFont !== '' ? bodyFont : fallback.fontFamily,
@@ -525,6 +584,46 @@ function drawImageContained(
   const dw = nw * scale;
   const dh = nh * scale;
   ctx.drawImage(img, cx - dw / 2, cy - dh / 2, dw, dh);
+}
+
+/** Иконка облачка без привязки к узлу графа (для отрисовки и юнит-тестов). */
+export interface CloudIconGlyph {
+  kind: 'emoji' | 'image' | 'icon' | 'default';
+  text: string;
+}
+
+/**
+ * Рисует иконку мысли в облачке: эмодзи — текстом, картинка/Lucide/дефолтный
+ * глиф — растром, который отдаёт `raster()` (null, пока растр не готов).
+ * Возвращает `true`, если иконка реально нарисована (диагностика стенда, З.5);
+ * для `'default'` растровый образ — дефолтное облачко формы v1, поэтому
+ * невидимой иконка быть не может: либо образ готов и нарисован, либо `false`.
+ */
+export function drawCloudIcon(
+  ctx: CanvasRenderingContext2D,
+  glyph: CloudIconGlyph,
+  cx: number,
+  cy: number,
+  size: number,
+  fg: string,
+  raster: () => HTMLImageElement | null,
+): boolean {
+  if (!(size > 0)) return false;
+  if (glyph.kind === 'emoji') {
+    if (glyph.text === '') return false;
+    ctx.save();
+    ctx.font = `${Math.round(size)}px ${EMOJI_FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = fg;
+    ctx.fillText(glyph.text, cx, cy);
+    ctx.restore();
+    return true;
+  }
+  const img = raster();
+  if (img === null) return false;
+  drawImageContained(ctx, img, cx, cy, size);
+  return true;
 }
 
 /** Безопасен ли адрес картинки для рисования на canvas (не портит экспорт). */
@@ -617,10 +716,16 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let nodeById = new Map<string, TimelapseNode>();
 
   let viewScale = 1;
+  let zoomTx = 0;
+  let zoomTy = 0;
+  let drawnNodesLastFrame = 0;
   let lastFitZoom = 1;
   let lastReportedZoom = 0;
   let hoveredNodeId: string | null = null;
   let lastMouse = { x: 0, y: 0 };
+  let linkForceRef: D3LinkForce | null = null;
+  let chargeForceRef: D3ChargeForce | null = null;
+  let dragBoost = false;
 
   const detailsCache = new Map<string, ThoughtRef>();
   const detailsPending = new Set<string>();
@@ -706,17 +811,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     linkLabel.classList.add('hidden');
   }
 
-  function linkTypeName(typeId: string | null): string {
-    const types = store.state.linkTypes;
-    const type =
-      typeId === null
-        ? types.find((entry) => entry.parent_id === null)
-        : types.find((entry) => entry.id === typeId);
-    return type?.name_forward ?? t('canvasLinks.linkWithoutType');
-  }
-
-  function showLinkLabel(typeId: string | null): void {
-    linkLabel.textContent = linkTypeName(typeId);
+  function showLinkLabel(text: string): void {
+    linkLabel.textContent = text;
     linkLabel.classList.remove('hidden');
     updateLinkLabelPosition();
   }
@@ -742,8 +838,23 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
 
   function defaultIconDataUrl(): string | null {
     if (defaultIconSrc !== undefined) return defaultIconSrc;
+    // Причина бага (ревизия 3, 24.12.2026): дефолтный глиф красится инлайн-стилем
+    // `stroke: var(--text-dim)` (presentation-атрибута stroke нет). У отвязанного
+    // от документа `<svg>` `getComputedStyle` пуст, поэтому `serializeIconForRaster`
+    // не переносил штрих в атрибут, а инлайн-стиль с `var(...)` снимал — значок
+    // становился невидимым (`fill="none"` без stroke). Хост обязан быть в DOM на
+    // время сериализации, чтобы var(--text-dim) вычислился темой.
+    const host = document.createElement('div');
+    host.style.position = 'fixed';
+    host.style.left = '-10000px';
+    host.style.top = '0';
+    host.style.width = '64px';
+    host.style.height = '64px';
+    host.style.visibility = 'hidden';
+    host.style.pointerEvents = 'none';
+    host.setAttribute('aria-hidden', 'true');
     try {
-      const host = document.createElement('div');
+      root.append(host);
       renderDefaultThoughtIcon(host);
       const svg = host.firstElementChild;
       if (svg instanceof SVGSVGElement) {
@@ -755,6 +866,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       }
     } catch {
       defaultIconSrc = null;
+    } finally {
+      host.remove();
     }
     return defaultIconSrc;
   }
@@ -928,6 +1041,29 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
 
   // --- Рендер облачков и точек в canvas -------------------------------------
 
+  /**
+   * Видно ли облачко в текущем кадре (З.6, ~1000 облачков): force-graph зовёт
+   * отрисовку для всех видимых узлов, включая за пределами окна; отсечка по
+   * экранным координатам (запас — половина имени сверху/рамка) снимает
+   * нагрузку от внеэкранных пилюль. До первого замера размера не режем.
+   */
+  function isNodeOnScreen(node: TimelapseNode, scaleNow: number): boolean {
+    if (!(viewWidth > 0) || !(viewHeight > 0)) return true;
+    const x = node.x ?? 0;
+    const y = node.y ?? 0;
+    const sx = x * scaleNow + zoomTx;
+    const sy = y * scaleNow + zoomTy;
+    const halfWidth = Math.max((node.cloudWidth * scaleNow) / 2, CLOUD_NAME_MAX_WIDTH_PX / 2) + 8;
+    const halfHeight =
+      (node.cloudHeight * scaleNow) / 2 + CLOUD_NAME_FONT_PX + CLOUD_NAME_GAP_PX + 8;
+    return (
+      sx + halfWidth >= 0 &&
+      sx - halfWidth <= viewWidth &&
+      sy + halfHeight >= 0 &&
+      sy - halfHeight <= viewHeight
+    );
+  }
+
   function paintCloud(
     node: TimelapseNode,
     ctx: CanvasRenderingContext2D,
@@ -939,12 +1075,15 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     const w = node.cloudWidth * viewScaleNow;
     const h = node.cloudHeight * viewScaleNow;
     if (!(w > 0.5) || !(h > 0.5)) return;
-    const radius = cloudCornerRadius(node.cloudHeight) * viewScaleNow;
+    // Пилюля панели закреплённых мыслей: радиус скругления = половина высоты
+    // (ревизия 3, 7a6e7cdd); рамка 1 CSS px цвета `--border-strong`, фон —
+    // цвет мысли/типа, иначе `--surface-2` чипа.
+    const radius = cloudCornerRadius(h);
     const inactive = node.state !== NODE_ACTIVE;
     const baseAlpha = inactive ? CLOUD_INACTIVE_ALPHA : 1;
-    const bg = node.bg ?? tokens.surface;
+    const bg = node.bg ?? tokens.surface2;
     const fg = node.fg ?? tokens.text;
-    const borderColor = hovered || node.highlighted ? highlightNodeCss : tokens.border;
+    const borderColor = hovered || node.highlighted ? highlightNodeCss : tokens.borderStrong;
     const borderWidth = node.highlighted ? 2 : hovered ? 1.5 : 1;
     const detail = cloudDetailFactor(w);
 
@@ -970,12 +1109,17 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     }
     if (detail < 0.99) {
       ctx.globalAlpha = baseAlpha * (1 - detail);
-      drawCloudName(ctx, node.title, w, h);
+      drawCloudName(ctx, node, w, h);
     }
     ctx.restore();
   }
 
-  /** Наполнение обычного облачка: иконка в левой полосе и текст внутри. */
+  /**
+   * Наполнение детального облачка: иконка + название в одну строку (чип панели
+   * закреплённых, `.prop-ref-cloud`: паддинги 8/2, иконка 18, зазор 4, кегль 12
+   * при высоте 22 — доли от высоты, ревизия 3, 7a6e7cdd). Название обрезается
+   * многоточием по доступной ширине (nowrap + ellipsis профиля `chip`).
+   */
   function drawCloudFill(
     ctx: CanvasRenderingContext2D,
     node: TimelapseNode,
@@ -984,90 +1128,89 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     fg: string,
   ): void {
     const fontPx = Math.max(9, Math.round(h * CLOUD_FONT_RATIO));
-    const lineHeight = Math.max(1, Math.round(fontPx * 1.25));
-    const bandWidth = Math.min(w * 0.42, Math.round(fontPx * 2.35));
-    const iconSize = Math.round(fontPx * 1.45);
-    drawCloudIcon(ctx, node, -w / 2 + bandWidth / 2, 0, iconSize, fg);
-    const textLeft = -w / 2 + bandWidth + DETAIL_TEXT_PAD;
-    const maxTextWidth = w - bandWidth - DETAIL_TEXT_PAD - DETAIL_RIGHT_PAD;
+    const iconSize = Math.max(8, Math.round(h * CLOUD_ICON_RATIO));
+    const padLeft = h * CLOUD_PAD_LEFT_RATIO;
+    const padRight = h * CLOUD_PAD_RIGHT_RATIO;
+    const gap = h * CLOUD_GAP_RATIO;
+    drawNodeCloudIcon(ctx, node, -w / 2 + padLeft + iconSize / 2, 0, iconSize, fg);
+    const textLeft = -w / 2 + padLeft + iconSize + gap;
+    const maxTextWidth = w - padLeft - iconSize - gap - padRight;
     if (maxTextWidth <= 4 || node.title === '') return;
-    const maxLines = Math.max(1, Math.min(3, Math.floor((h - 4) / lineHeight)));
     const weight = node.bold ? '600' : '400';
     const italic = node.italic ? 'italic ' : '';
     ctx.font = `${italic}${weight} ${fontPx}px ${tokens.fontFamily}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    const lines = wrapTitleLines(
-      node.title,
-      maxTextWidth,
-      (s) => ctx.measureText(s).width,
-      maxLines,
-    );
-    if (lines.length === 0) return;
-    const blockHeight = lines.length * lineHeight;
-    let y = -blockHeight / 2 + lineHeight / 2;
+    // Кэш обрезанного текста (З.6): на неподвижном зуме ключ совпадает —
+    // бинарный measureText не повторяется каждый кадр для ~1000 пилюль.
+    const detailKey = `${node.title}|${Math.round(maxTextWidth * 10)}|${weight}|${italic}`;
+    if (node.textCache.detailKey !== detailKey) {
+      node.textCache.detailKey = detailKey;
+      node.textCache.detailText = truncateToWidth(ctx, node.title, maxTextWidth);
+    }
+    const text = node.textCache.detailText;
+    if (text === '') return;
     ctx.fillStyle = fg;
-    for (const line of lines) {
-      ctx.fillText(line, textLeft, y);
-      if (node.underline || node.strike) {
-        const lineWidthPx = ctx.measureText(line).width;
-        ctx.save();
-        ctx.strokeStyle = fg;
-        ctx.lineWidth = Math.max(1, fontPx / 14);
-        if (node.underline) {
-          ctx.beginPath();
-          ctx.moveTo(textLeft, y + fontPx * 0.45);
-          ctx.lineTo(textLeft + lineWidthPx, y + fontPx * 0.45);
-          ctx.stroke();
-        }
-        if (node.strike) {
-          ctx.beginPath();
-          ctx.moveTo(textLeft, y);
-          ctx.lineTo(textLeft + lineWidthPx, y);
-          ctx.stroke();
-        }
-        ctx.restore();
+    ctx.fillText(text, textLeft, 0);
+    if (node.underline || node.strike) {
+      const lineWidthPx = ctx.measureText(text).width;
+      ctx.save();
+      ctx.strokeStyle = fg;
+      ctx.lineWidth = Math.max(1, fontPx / 14);
+      if (node.underline) {
+        ctx.beginPath();
+        ctx.moveTo(textLeft, fontPx * 0.45);
+        ctx.lineTo(textLeft + lineWidthPx, fontPx * 0.45);
+        ctx.stroke();
       }
-      y += lineHeight;
+      if (node.strike) {
+        ctx.beginPath();
+        ctx.moveTo(textLeft, 0);
+        ctx.lineTo(textLeft + lineWidthPx, 0);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
   }
 
-  /** Иконка мысли в полосе облачка: эмодзи текстом, картинка/Lucide/облачко — растром. */
-  function drawCloudIcon(
+  /** Иконка мысли облачка движка: делегирует общей `drawCloudIcon` с растровым кэшем. */
+  function drawNodeCloudIcon(
     ctx: CanvasRenderingContext2D,
     node: TimelapseNode,
     cx: number,
     cy: number,
     size: number,
     fg: string,
-  ): void {
-    if (node.iconKind === 'emoji') {
-      if (node.iconText === '') return;
-      ctx.save();
-      ctx.font = `${Math.round(size)}px ${EMOJI_FONT}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = fg;
-      ctx.fillText(node.iconText, cx, cy);
-      ctx.restore();
-      return;
-    }
-    const img = iconRasterFor(node);
-    if (img !== null) drawImageContained(ctx, img, cx, cy, size);
+  ): boolean {
+    return drawCloudIcon(
+      ctx,
+      { kind: node.iconKind, text: node.iconText },
+      cx,
+      cy,
+      size,
+      fg,
+      () => iconRasterFor(node),
+    );
   }
 
   /** Имя мысли СВЕРХУ мини-облачка (ревизия 7a6e7cdd): экранный кегль с гало темы. */
   function drawCloudName(
     ctx: CanvasRenderingContext2D,
-    title: string,
+    node: TimelapseNode,
     w: number,
     h: number,
   ): void {
-    if (title === '') return;
+    if (node.title === '') return;
     ctx.font = `400 ${CLOUD_NAME_FONT_PX}px ${tokens.fontFamily}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
-    const text = truncateToWidth(ctx, title, CLOUD_NAME_MAX_WIDTH_PX);
+    // Ширина имени над мини-облачком постоянна (CSS px) — обрезаем один раз на
+    // название (З.6); смена темы сбрасывает кэш в refreshTheme.
+    if (node.textCache.miniKey !== node.title) {
+      node.textCache.miniKey = node.title;
+      node.textCache.miniText = truncateToWidth(ctx, node.title, CLOUD_NAME_MAX_WIDTH_PX);
+    }
+    const text = node.textCache.miniText;
     if (text === '') return;
     const y = -h / 2 - CLOUD_NAME_GAP_PX;
     ctx.lineJoin = 'round';
@@ -1107,6 +1250,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     hovered: boolean,
   ): void {
     if (!node.visible) return;
+    if (!isNodeOnScreen(node, viewScaleNow)) return;
+    drawnNodesLastFrame += 1;
     if (cloudMode === 'points') paintPoint(node, ctx, viewScaleNow);
     else paintCloud(node, ctx, viewScaleNow, hovered);
   }
@@ -1119,6 +1264,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     scaleNow: number,
   ): void {
     if (!node.visible) return;
+    if (!isNodeOnScreen(node, scaleNow)) return;
     ctx.save();
     ctx.translate(node.x ?? 0, node.y ?? 0);
     ctx.fillStyle = paintColor;
@@ -1128,10 +1274,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       ctx.arc(0, 0, r + 4 / Math.max(scaleNow, 1e-6), 0, Math.PI * 2);
       ctx.fill();
     } else {
-      const pad = 4 / Math.max(scaleNow, 1e-6);
-      const w = node.cloudWidth + pad * 2;
-      const h = node.cloudHeight + pad * 2;
-      roundedRectPath(ctx, -w / 2, -h / 2, w, h, cloudCornerRadius(h));
+      // Хит-область не меньше видимого облачка в обоих профилях (ревизия 3,
+      // 4140422b): силуэт-пилюля плюс CLOUD_HIT_PAD_PX CSS px с каждой стороны.
+      const hit = cloudHitSize(node.cloudWidth, node.cloudHeight, scaleNow);
+      roundedRectPath(ctx, -hit.width / 2, -hit.height / 2, hit.width, hit.height, cloudCornerRadius(hit.height));
       ctx.fill();
     }
     ctx.restore();
@@ -1169,6 +1315,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       iconText: '',
       iconSrc: '',
       iconColor: null,
+      textCache: { miniKey: '', miniText: '', detailKey: '', detailText: '' },
     };
     const cached = detailsCache.get(thought.id);
     if (cached !== undefined) applyNodeDetails(node, cached);
@@ -1208,6 +1355,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       iconText: '',
       iconSrc: '',
       iconColor: null,
+      textCache: { miniKey: '', miniText: '', detailKey: '', detailText: '' },
     };
   }
 
@@ -1501,12 +1649,54 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   }
 
   function handleLinkHover(link: TimelapseGraphLink | null): void {
-    if (link === null) {
+    if (link === null || playing) {
       hideLinkLabel();
       return;
     }
-    if (playing) return;
-    showLinkLabel(link.typeId);
+    // Связь без типа (`typeId === null` — структурная/нетипизированная):
+    // никакой подписи, корневой тип связи не подставляется (ревизия 3).
+    const label = linkTypeLabel(link.typeId, store.state.linkTypes);
+    if (label === null) {
+      hideLinkLabel();
+      return;
+    }
+    showLinkLabel(label);
+  }
+
+  /**
+   * Драг (ревизия 3, 4140422b): силы усиливаются один раз на первый вызов
+   * (пружины ×2.8, модуль заряда ×2.2, затухание скоростей 0.15). Цель —
+   * связанное облачко заметно тянется за мысли, соседи расходятся, лёгкие
+   * следуют быстрее.
+   *
+   * Про alphaTarget: force-graph 1.52.1 держит его только во внутреннем
+   * состоянии (внешний API `d3AlphaTarget` не отдаёт, внутренний драг сам
+   * ставит 0.3). Поэтому целевой уровень DRAG_ALPHA_TARGET = 0.5 задаётся
+   * разогревом `d3ReheatSimulation()` на старте драга: alpha поднимается до 1
+   * и затухает к 0.3 (в среднем ≈0.5 за драг), а остывшая ниже
+   * `TIMELAPSE_ALPHA_MIN` симуляция снова делает тики — без разогрева драг
+   * не оживлял бы граф.
+   */
+  function applyDragBoost(): void {
+    if (graph === null || dragBoost) return;
+    dragBoost = true;
+    graph.d3VelocityDecay(DRAG_VELOCITY_DECAY);
+    linkForceRef?.strength((link) => cloudDragLinkStrength(link.spring));
+    chargeForceRef?.strength((node) => cloudDragChargeStrength(node.cloudWidth, node.visible));
+    graph.d3ReheatSimulation();
+  }
+
+  /**
+   * Конец драга/остановка: вернуть штатные силы и затухание (alphaTarget
+   * обнуляет сам force-graph в конце драга).
+   */
+  function restoreDragBoost(): void {
+    if (!dragBoost) return;
+    dragBoost = false;
+    if (graph === null) return;
+    graph.d3VelocityDecay(TIMELAPSE_VELOCITY_DECAY);
+    linkForceRef?.strength((link) => link.spring);
+    chargeForceRef?.strength((node) => cloudChargeStrength(node.cloudWidth, node.visible));
   }
 
   // --- Замеры и диагностика -------------------------------------------------
@@ -1550,17 +1740,21 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       const inactive = node.state !== NODE_ACTIVE;
       const normal = detail >= 0.5;
       const fg = node.fg ?? tokens.text;
-      const bg = node.bg ?? tokens.surface;
+      const bg = node.bg ?? tokens.surface2;
+      // Силуэт-пилюля панели закреплённых мыслей (ревизия 3, 7a6e7cdd):
+      // скругление = половина высоты, рамка --border-strong.
       const radius = cloudCornerRadius(node.cloudHeight) * viewScale;
       let icon: ExportIconSnapshot | null = null;
       let title: ExportTitleSnapshot;
       if (normal) {
         const fontPx = Math.max(9, Math.round(h * CLOUD_FONT_RATIO));
         const lineHeight = Math.max(1, Math.round(fontPx * 1.25));
-        const bandWidth = Math.min(w * 0.42, Math.round(fontPx * 2.35));
-        const iconSize = Math.round(fontPx * 1.45);
-        const iconX = bandWidth / 2 - iconSize / 2;
-        const iconY = h / 2 - iconSize / 2;
+        const iconSize = Math.max(8, Math.round(h * CLOUD_ICON_RATIO));
+        const padLeft = h * CLOUD_PAD_LEFT_RATIO;
+        const padRight = h * CLOUD_PAD_RIGHT_RATIO;
+        const gap = h * CLOUD_GAP_RATIO;
+        const iconX = padLeft;
+        const iconY = (h - iconSize) / 2;
         if (node.iconKind === 'emoji' && node.iconText !== '') {
           icon = {
             kind: 'text',
@@ -1591,28 +1785,15 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
             };
           }
         }
-        const textLeft = bandWidth + DETAIL_TEXT_PAD;
-        const maxTextWidth = w - bandWidth - DETAIL_TEXT_PAD - DETAIL_RIGHT_PAD;
-        const maxLines = Math.max(1, Math.min(3, Math.floor((h - 4) / lineHeight)));
-        let lineCount = 1;
-        if (measurer !== null && maxTextWidth > 4 && node.title !== '') {
-          const italic = node.italic ? 'italic ' : '';
-          const weight = node.bold ? '600' : '400';
-          measurer.font = `${italic}${weight} ${fontPx}px ${tokens.fontFamily}`;
-          const lines = wrapTitleLines(
-            node.title,
-            maxTextWidth,
-            (s) => measurer.measureText(s).width,
-            maxLines,
-          );
-          lineCount = Math.max(1, lines.length);
-        }
-        const blockHeight = lineCount * lineHeight;
+        const textLeft = padLeft + iconSize + gap;
+        const maxTextWidth = w - padLeft - iconSize - gap - padRight;
+        // Чип панели закреплённых — однострочный (nowrap + ellipsis): высота
+        // текстового блока = одна строка, лишнее обрезает композитор.
         title = {
           x: textLeft,
-          y: Math.max(1, Math.round((h - blockHeight) / 2)),
+          y: Math.max(1, Math.round((h - lineHeight) / 2)),
           width: Math.max(1, Math.round(maxTextWidth)),
-          height: Math.max(1, Math.round(blockHeight)),
+          height: lineHeight,
           text: node.title,
           fontFamily: tokens.fontFamily,
           fontSize: fontPx,
@@ -1653,7 +1834,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         width: w,
         height: h,
         background: bg,
-        borderColor: node.highlighted ? highlightNodeCss : tokens.border,
+        borderColor: node.highlighted ? highlightNodeCss : tokens.borderStrong,
         borderWidth: node.highlighted ? 2 : 1,
         borderRadius: radius,
         opacity: inactive ? CLOUD_INACTIVE_ALPHA : 1,
@@ -1689,7 +1870,18 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         degree: node.degree,
         highlighted: node.highlighted,
         detail: Math.round(cloudDetailFactor(width) * 100) / 100,
+        iconKind: node.iconKind,
+        iconDrawn:
+          node.iconKind === 'emoji' ? node.iconText !== '' : iconRasterFor(node) !== null,
       });
+    }
+    let rastersReady = 0;
+    let rastersFailed = 0;
+    let rastersPending = 0;
+    for (const slot of rasters.values()) {
+      if (slot.failed) rastersFailed += 1;
+      else if (slot.ready) rastersReady += 1;
+      else rastersPending += 1;
     }
     return {
       engine: 'force-graph',
@@ -1702,6 +1894,15 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       visibleNodes: frame?.visibleNodeCount ?? 0,
       visibleLinks: frame?.visibleLinkCount ?? 0,
       framesRendered,
+      dragBoost,
+      drawnNodes: drawnNodesLastFrame,
+      icons: {
+        total: rasters.size,
+        ready: rastersReady,
+        failed: rastersFailed,
+        pending: rastersPending,
+        defaultSrcReady: typeof defaultIconSrc === 'string' && defaultIconSrc !== '',
+      },
       nodes: visibleNodes,
     };
   }
@@ -1876,6 +2077,11 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       })
       .onNodeDrag(() => {
         hideLinkLabel();
+        applyDragBoost();
+      })
+      .onNodeDragEnd(() => {
+        hideLinkLabel();
+        restoreDragBoost();
       })
       .onLinkClick((link, event) => {
         if (!playing) callbacks.onLinkMenu(event, link.id);
@@ -1894,6 +2100,18 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
           root.dataset['timelapseZoom'] = String(zoomNow);
         }
       })
+      .onRenderFramePre((_ctx, scaleNow) => {
+        viewScale = scaleNow;
+        drawnNodesLastFrame = 0;
+        // Экранный сдвиг камеры (zoom transform) для отсечки внеэкранных
+        // облачков (З.6): force-graph рисует все visible-узлы без собственной
+        // отсечки; берём трансляцию один раз на кадр.
+        if (graph !== null) {
+          const origin = graph.graph2ScreenCoords(0, 0);
+          zoomTx = origin.x;
+          zoomTy = origin.y;
+        }
+      })
       .onRenderFramePost((ctx, scaleNow) => {
         afterRender(ctx, scaleNow);
       });
@@ -1901,9 +2119,11 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     // Силы d3-force: пружины с расстоянием по размерам облачков, отталкивание с
     // силой по весу; невидимые мысли и связи в физике не участвуют.
     const linkForce = created.d3Force('link') as unknown as D3LinkForce | undefined;
+    linkForceRef = linkForce ?? null;
     linkForce?.distance((link) => cloudLinkDistance(link.sNode.cloudWidth, link.tNode.cloudWidth));
     linkForce?.strength((link) => link.spring);
     const chargeForce = created.d3Force('charge') as unknown as D3ChargeForce | undefined;
+    chargeForceRef = chargeForce ?? null;
     chargeForce?.strength((node) => cloudChargeStrength(node.cloudWidth, node.visible));
     chargeForce?.distanceMax(CLOUD_CHARGE_DISTANCE_MAX);
 
@@ -1929,6 +2149,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     playing = false;
     clock = null;
     hoveredNodeId = null;
+    restoreDragBoost();
     syncGestures();
     root.dataset['timelapsePlaying'] = 'false';
     if (notify) callbacks.onPlaybackStop();
@@ -2031,8 +2252,14 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       tokens = readThemeTokens();
       palette = resolveTimelapsePalette(tokens.background, tokens.mode);
       refreshPaletteCss();
+      // Дефолтная иконка красится `var(--text-dim)` и Lucide-растры зависят от
+      // темы — пересобираем их, чтобы цвет не застрял от старой темы (З.5).
+      defaultIconSrc = undefined;
+      rasters.delete('default');
       for (const link of links) link.styleKey = '';
       for (const node of nodes) {
+        node.textCache.miniKey = '';
+        node.textCache.detailKey = '';
         const ref = detailsCache.get(node.id);
         if (ref !== undefined) applyNodeDetails(node, ref);
       }
@@ -2044,6 +2271,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     clear() {
       if (destroyed) return;
       if (playing) stopPlaybackInternal(false);
+      restoreDragBoost();
       index = null;
       frame = null;
       range = null;
@@ -2104,6 +2332,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       }
       resizeObserver?.disconnect();
       resizeObserver = null;
+      restoreDragBoost();
       playing = false;
       clock = null;
       nodes = [];

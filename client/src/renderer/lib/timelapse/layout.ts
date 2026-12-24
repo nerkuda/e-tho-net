@@ -3,14 +3,19 @@
  * ff013396; требования 2996b7d6, fd469055, 851c65e6, 11338ebf, 7a6e7cdd,
  * ADR 7167fbe6; ревизия 24.12.2026 по приёмке заказчика, ошибка 24bd993c —
  * движок force-graph, облачка-силуэты в canvas на любом масштабе, вес = размер,
- * пружины с лёгкими мыслями).
+ * пружины с лёгкими мыслями; ревизия 3, 24.12.2026 — силуэт-пилюля панели
+ * закреплённых мыслей, усиление физики драга, порог облачков поднят;
+ * зависимость длины пружин от зума отменена заказчиком 24.12.2026).
  *
  * Чистые функции конфигурации движка force-graph 1.52.1 (Canvas 2D + d3-force-
  * 3d) и расчёта величин, которые движок не выводит сам:
  *  - размер облачка в ГРАФОВЫХ единицах растёт с числом связей (`cloudSize`):
  *    на любом масштабе экранный размер пропорционален весу мысли, подсвеченная
- *    мысль +25 % (851c65e6); форма — скруглённый силуэт облачка фабрики
- *    (`cloudCornerRadius`);
+ *    мысль +25 % (851c65e6); форма — пилюля панели закреплённых мыслей
+ *    (`.prop-ref-cloud`, профиль `chip` фабрики `thought-cloud.ts`):
+ *    скругление = половина высоты (`cloudCornerRadius`), высота 22 (иконка 18 +
+ *    паддинги 1+1 + рамка 1+1), паддинги/зазор/кегль — пропорции чипа
+ *    (ревизия 3, 7a6e7cdd);
  *  - два профиля детализации по зуму с плавным переходом (`cloudDetailFactor`):
  *    мини-облачко (без иконки/текста внутри, имя сверху) до 48 CSS px ширины,
  *    обычное облачко (иконка + текст внутри) от 112 CSS px;
@@ -21,8 +26,12 @@
  *    отталкиваются (`CLOUD_CHARGE_STRENGTH`); все связи равны (2996b7d6), сила
  *    пружины выводится из давности (18633eec) и ослабляется числом связей
  *    лёгкого конца (`cloudSpringStrength`) — лёгкие мысли следуют быстрее
- *    (ревизия 24.12.2026);
- *  - технический предел `CLOUD_BUDGET`: выше него облачка заменяются точками.
+ *    (ревизия 24.12.2026); расстояние пружины фиксированное — зум чисто
+ *    визуальный (камера), физику зум не трогает (зависимость от зума отменена
+ *    заказчиком 24.12.2026); на драге силы усиливаются (`DRAG_*`, ревизия 3,
+ *    4140422b);
+ *  - технический предел `CLOUD_BUDGET`: выше него облачка заменяются точками
+ *    (только реально огромные сети — десятки тысяч мыслей, ревизия 3).
  */
 
 import { DAY_MS } from './time-strip.js';
@@ -36,17 +45,52 @@ export const CLOUD_DEGREE_SCALE = 10;
 /** Предельная ширина облачка в графовых единицах (до подсветки). */
 export const CLOUD_MAX_WIDTH = 160;
 
-/** Отношение высоты облачка к ширине (силуэт облачка фабрики вытянут по горизонтали). */
-export const CLOUD_ASPECT = 0.44;
+/**
+ * Эталонная высота чипа панели закреплённых мыслей (`.prop-ref-cloud`, профиль
+ * `chip` фабрики `thought-cloud.ts`), CSS px: иконка 18 + паддинги 1+1 +
+ * рамка 1+1 = 22. Высота облачка-пилюли в графовых единицах: при масштабе,
+ * когда пилюля равна 22 CSS px, она пиксель-в-пиксель повторяет чип панели.
+ */
+export const CLOUD_CHIP_HEIGHT = 22;
 
-/** Минимальная высота облачка в графовых единицах (однострочное облачко). */
-export const CLOUD_MIN_HEIGHT = 26;
+/** Паддинг слева в чипе панели закреплённых (`.prop-ref-cloud`), CSS px. */
+export const CLOUD_CHIP_PAD_LEFT = 8;
 
-/** Доля высоты, которую занимает радиус скругления силуэта облачка. */
-export const CLOUD_RADIUS_RATIO = 0.42;
+/** Паддинг справа в чипе панели закреплённых (`.prop-ref-cloud`), CSS px. */
+export const CLOUD_CHIP_PAD_RIGHT = 2;
 
-/** Доля высоты облачка под кегль текста внутри (обычное облачко). */
-export const CLOUD_FONT_RATIO = 0.32;
+/** Вертикальный паддинг в чипе панели закреплённых (`.prop-ref-cloud`), CSS px. */
+export const CLOUD_CHIP_PAD_Y = 1;
+
+/** Зазор между иконкой и текстом в чипе панели закреплённых, CSS px. */
+export const CLOUD_CHIP_GAP = 4;
+
+/** Сторона квадрата иконки в чипе панели закреплённых (`.mini-icon`), CSS px. */
+export const CLOUD_CHIP_ICON = 18;
+
+/** Кегль текста в чипе панели закреплённых (`.prop-ref-cloud`), CSS px. */
+export const CLOUD_CHIP_FONT = 12;
+
+/** Высота облачка-пилюли в графовых единицах (одна строка, как чип панели). */
+export const CLOUD_MIN_HEIGHT = CLOUD_CHIP_HEIGHT;
+
+/** Доля высоты пилюли под кегль текста внутри (12/22 — как у чипа панели). */
+export const CLOUD_FONT_RATIO = CLOUD_CHIP_FONT / CLOUD_CHIP_HEIGHT;
+
+/** Доля высоты пилюли под квадрат иконки (18/22 — как `.mini-icon` чипа панели). */
+export const CLOUD_ICON_RATIO = CLOUD_CHIP_ICON / CLOUD_CHIP_HEIGHT;
+
+/** Доля высоты пилюли — левый паддинг (8/22 — как у чипа панели). */
+export const CLOUD_PAD_LEFT_RATIO = CLOUD_CHIP_PAD_LEFT / CLOUD_CHIP_HEIGHT;
+
+/** Доля высоты пилюли — правый паддинг (2/22 — как у чипа панели). */
+export const CLOUD_PAD_RIGHT_RATIO = CLOUD_CHIP_PAD_RIGHT / CLOUD_CHIP_HEIGHT;
+
+/** Доля высоты пилюли — вертикальный паддинг (1/22 — как у чипа панели). */
+export const CLOUD_PAD_Y_RATIO = CLOUD_CHIP_PAD_Y / CLOUD_CHIP_HEIGHT;
+
+/** Доля высоты пилюли — зазор иконка ↔ текст (4/22 — как у чипа панели). */
+export const CLOUD_GAP_RATIO = CLOUD_CHIP_GAP / CLOUD_CHIP_HEIGHT;
 
 /** Порог мини-облачка: ширина на экране до этого значения — без иконки/текста внутри. */
 export const CLOUD_MINI_MAX_PX = 48;
@@ -59,15 +103,40 @@ export const HIGHLIGHT_SIZE_SCALE = 1.25;
 
 /**
  * Число видимых мыслей, выше которого облачка заменяются техническими точками
- * (30k-профиль). Сеть заказчика («сотни мыслей») укладывается в бюджет.
+ * (технический режим для реально огромных сетей — 30k-профиль). Сети
+ * заказчика («Тест 1» ~1000, «Персональная KB» ~250, ETN ~7100 мыслей)
+ * рисуются облачками (ревизия 3, 24.12.2026).
  */
-export const CLOUD_BUDGET = 600;
+export const CLOUD_BUDGET = 8000;
+
+/** Запас хит-области драга/клика вокруг видимого облачка, CSS px (≥ рамки и подсветки). */
+export const CLOUD_HIT_PAD_PX = 6;
 
 /** Базовое равновесное расстояние пружины связи в графовых единицах. */
 export const CLOUD_LINK_DISTANCE = 120;
 
 /** Доля суммы ширин облачков, добавляемая к расстоянию пружины (облачка не слипаются). */
 export const CLOUD_LINK_DISTANCE_SCALE = 0.25;
+
+/**
+ * Целевой уровень активности симуляции во время драга (0.5). force-graph 1.52.1
+ * не отдаёт `d3AlphaTarget` на внешнем API (внутренний драг сам ставит 0.3),
+ * поэтому движок задаёт его разогревом `d3ReheatSimulation()` на старте драга:
+ * alpha = 1 затухает к 0.3 (в среднем ≈0.5), и остывший граф снова тикает.
+ */
+export const DRAG_ALPHA_TARGET = 0.5;
+
+/** Множитель силы пружин связей во время драга (×2.8 — связанные облачка тянутся заметно). */
+export const DRAG_LINK_STRENGTH_SCALE = 2.8;
+
+/**
+ * Множитель модуля силы отталкивания (charge отрицателен) во время драга:
+ * соседи решительнее расталкиваются от перетаскиваемой мысли.
+ */
+export const DRAG_CHARGE_SCALE = 2.2;
+
+/** Затухание скоростей d3-force во время драга (меньше — легче разгон и ход). */
+export const DRAG_VELOCITY_DECAY = 0.15;
 
 /** Сила отталкивания мыслей (d3-force charge, отрицательная — отталкивание). */
 export const CLOUD_CHARGE_STRENGTH = -450;
@@ -138,16 +207,18 @@ export interface CloudSize {
 }
 
 /**
- * Размер облачка по числу видимых связей (вес = размер, 851c65e6): ширина
- * `56 + sqrt(degree) * 10`, потолок 160; высота — доля ширины не ниже 26;
- * подсвеченная мысль крупнее на 25 %. Размер задан в графовых единицах —
- * на любом масштабе экранный размер облачка пропорционален его весу.
+ * Размер облачка-пилюли по числу видимых связей (вес = размер, 851c65e6):
+ * ширина `56 + sqrt(degree) * 10`, потолок 160; высота — как у чипа панели
+ * закреплённых мыслей (22, иконка 18 + паддинги 1+1 + рамка 1+1); подсвеченная
+ * мысль крупнее на 25 %. Размер задан в графовых единицах — на любом масштабе
+ * экранный размер облачка пропорционален его весу; высота фиксирована, ширину
+ * задаёт вес (одна строка с многоточием, как чип профиля `chip`).
  */
 export function cloudSize(degree: number, highlighted: boolean): CloudSize {
   const safeDegree = Number.isFinite(degree) && degree > 0 ? degree : 0;
   let width = CLOUD_BASE_WIDTH + Math.sqrt(safeDegree) * CLOUD_DEGREE_SCALE;
   if (width > CLOUD_MAX_WIDTH) width = CLOUD_MAX_WIDTH;
-  let height = Math.max(CLOUD_MIN_HEIGHT, width * CLOUD_ASPECT);
+  let height = CLOUD_MIN_HEIGHT;
   if (highlighted) {
     width *= HIGHLIGHT_SIZE_SCALE;
     height *= HIGHLIGHT_SIZE_SCALE;
@@ -155,10 +226,28 @@ export function cloudSize(degree: number, highlighted: boolean): CloudSize {
   return { width: Math.round(width), height: Math.round(height) };
 }
 
-/** Радиус скругления силуэта облачка (графовые единицы) по его высоте. */
+/**
+ * Радиус скругления силуэта облачка-пилюли (графовые единицы) по его высоте:
+ * половина высоты (`border-radius: 999px` чипа панели закреплённых, 7a6e7cdd
+ * ревизия 3).
+ */
 export function cloudCornerRadius(height: number): number {
   if (!(height > 0)) return 0;
-  return Math.min(height / 2, height * CLOUD_RADIUS_RATIO);
+  return height / 2;
+}
+
+/**
+ * Размер хит-области драга/клика (графовые единицы) по видимому размеру
+ * облачка и масштабу камеры: видимый силуэт плюс {@link CLOUD_HIT_PAD_PX} CSS px
+ * с каждой стороны — хит-область не меньше видимого облачка в обоих профилях
+ * (мини и детальном) и покрывает рамку/подсветку (ревизия 3, 4140422b).
+ */
+export function cloudHitSize(cloudWidth: number, cloudHeight: number, zoom: number): CloudSize {
+  const w = Number.isFinite(cloudWidth) && cloudWidth > 0 ? cloudWidth : 0;
+  const h = Number.isFinite(cloudHeight) && cloudHeight > 0 ? cloudHeight : 0;
+  const k = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const pad = (CLOUD_HIT_PAD_PX * 2) / k;
+  return { width: w + pad, height: h + pad };
 }
 
 /**
@@ -248,7 +337,9 @@ export function cloudSpringStrength(
 
 /**
  * Равновесное расстояние пружины связи: базовое плюс доля суммы ширин
- * облачков — чем крупнее (тяжелее) концы, тем дальше они стоят.
+ * облачков — чем крупнее (тяжелее) концы, тем дальше они стоят. От масштаба
+ * камеры не зависит: зум чисто визуальный (зависимость от зума отменена
+ * заказчиком 24.12.2026 — пересчёт физики при зуме дёргает схему).
  */
 export function cloudLinkDistance(widthSource: number, widthTarget: number): number {
   const ws = Number.isFinite(widthSource) && widthSource > 0 ? widthSource : 0;
@@ -266,4 +357,23 @@ export function cloudChargeStrength(cloudWidth: number, visible = true): number 
   const ratio = Number.isFinite(cloudWidth) && cloudWidth > 0 ? cloudWidth / CLOUD_BASE_WIDTH : 1;
   const scale = Math.sqrt(Math.min(3, Math.max(0.5, ratio)));
   return CLOUD_CHARGE_STRENGTH * scale;
+}
+
+/**
+ * Сила пружины связи во время драга (ревизия 3, 4140422b): базовая ×
+ * {@link DRAG_LINK_STRENGTH_SCALE} — связанные облачка заметно тянутся за
+ * перетаскиваемой мыслью.
+ */
+export function cloudDragLinkStrength(spring: number): number {
+  const value = Number.isFinite(spring) && spring > 0 ? spring : 0;
+  return value * DRAG_LINK_STRENGTH_SCALE;
+}
+
+/**
+ * Сила отталкивания во время драга (ревизия 3, 4140422b): модуль заряда ×
+ * {@link DRAG_CHARGE_SCALE} (заряд отрицателен — отталкивание усиливается,
+ * соседи решительнее расходятся от перетаскиваемой мысли).
+ */
+export function cloudDragChargeStrength(cloudWidth: number, visible = true): number {
+  return cloudChargeStrength(cloudWidth, visible) * DRAG_CHARGE_SCALE;
 }

@@ -2,31 +2,46 @@
  * Юнит-тесты укладки, физики и геометрии облачков таймлапса
  * (`lib/timelapse/layout.ts`, волна 4 ТП aa432b2b, задача ff013396; требования
  * 2996b7d6, fd469055, 851c65e6, 11338ebf, 7a6e7cdd, ADR 7167fbe6; ревизия
- * 24.12.2026 — движок force-graph, облачка-силуэты в canvas на любом масштабе).
+ * 24.12.2026 — движок force-graph, облачка-силуэты в canvas на любом масштабе;
+ * ревизия 3, 24.12.2026 — пилюля панели закреплённых, усиление драга, порог
+ * облачков для сетей заказчика; зум-дистанции пружин отменены заказчиком).
  */
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
-  CLOUD_ASPECT,
   CLOUD_BASE_WIDTH,
   CLOUD_BUDGET,
   CLOUD_CHARGE_DISTANCE_MAX,
   CLOUD_CHARGE_STRENGTH,
+  CLOUD_CHIP_FONT,
+  CLOUD_CHIP_HEIGHT,
+  CLOUD_CHIP_ICON,
+  CLOUD_CHIP_PAD_LEFT,
+  CLOUD_CHIP_PAD_RIGHT,
   CLOUD_DEGREE_SCALE,
+  CLOUD_FONT_RATIO,
   CLOUD_FULL_MIN_PX,
+  CLOUD_HIT_PAD_PX,
+  CLOUD_ICON_RATIO,
   CLOUD_INITIAL_SPACING,
   CLOUD_LINK_DISTANCE,
   CLOUD_LINK_DISTANCE_SCALE,
   CLOUD_MAX_WIDTH,
   CLOUD_MINI_MAX_PX,
   CLOUD_MIN_HEIGHT,
-  CLOUD_RADIUS_RATIO,
   CLOUD_SPAWN_JITTER,
+  DRAG_ALPHA_TARGET,
+  DRAG_CHARGE_SCALE,
+  DRAG_LINK_STRENGTH_SCALE,
+  DRAG_VELOCITY_DECAY,
   cloudChargeStrength,
   cloudCornerRadius,
   cloudDetailFactor,
+  cloudDragChargeStrength,
+  cloudDragLinkStrength,
+  cloudHitSize,
   cloudInitialPosition,
   cloudLinkDistance,
   cloudSize,
@@ -45,23 +60,30 @@ import {
   TIMELAPSE_COOLDOWN_MS,
   TIMELAPSE_MAX_ZOOM,
   TIMELAPSE_MIN_ZOOM,
+  TIMELAPSE_VELOCITY_DECAY,
 } from '../src/renderer/lib/timelapse/layout.js';
 import { DAY_MS } from '../src/renderer/lib/timelapse/time-strip.js';
 
 describe('cloudSize (вес = размер, 851c65e6)', () => {
-  it('ширина растёт с числом связей, высота — доля ширины; минимум — база 56', () => {
+  it('ширина растёт с числом связей, высота — пилюля 22 как у чипа панели; минимум — база 56', () => {
     const zero = cloudSize(0, false);
     assert.equal(zero.width, CLOUD_BASE_WIDTH);
     assert.equal(zero.height, CLOUD_MIN_HEIGHT);
     assert.equal(CLOUD_BASE_WIDTH, 56);
-    // 1 связь: 56 + 10 = 66, высота round(66 * 0.44) = 29.
+    // Высота чипа панели закреплённых: иконка 18 + паддинги 1+1 + рамка 1+1 = 22.
+    assert.equal(CLOUD_MIN_HEIGHT, CLOUD_CHIP_HEIGHT);
+    assert.equal(CLOUD_CHIP_HEIGHT, CLOUD_CHIP_ICON + 2 + 2);
     const few = cloudSize(1, false);
     assert.equal(few.width, CLOUD_BASE_WIDTH + CLOUD_DEGREE_SCALE);
-    assert.equal(few.height, Math.round(few.width * CLOUD_ASPECT));
+    assert.equal(few.height, CLOUD_MIN_HEIGHT);
     const many = cloudSize(16, false);
     assert.ok(many.width > few.width);
+    assert.equal(many.height, CLOUD_MIN_HEIGHT, 'высота пилюли фиксирована — ширину задаёт вес');
     assert.ok(many.height < many.width, 'силуэт облачка вытянут по горизонтали');
-    assert.ok(CLOUD_ASPECT < 0.5);
+    // Пропорции детального наполнения — как у чипа панели закреплённых.
+    assert.equal(CLOUD_FONT_RATIO, CLOUD_CHIP_FONT / CLOUD_CHIP_HEIGHT);
+    assert.equal(CLOUD_ICON_RATIO, CLOUD_CHIP_ICON / CLOUD_CHIP_HEIGHT);
+    assert.ok(CLOUD_CHIP_PAD_LEFT > CLOUD_CHIP_PAD_RIGHT);
   });
 
   it('потолок ширины 160 и подсветка +25 %', () => {
@@ -70,6 +92,7 @@ describe('cloudSize (вес = размер, 851c65e6)', () => {
     const plain = cloudSize(9, false);
     const bright = cloudSize(9, true);
     assert.ok(Math.abs(bright.width / plain.width - 1.25) < 0.02, 'подсвеченная — больше на четверть');
+    assert.equal(bright.height, Math.round(plain.height * HIGHLIGHT_SIZE_SCALE));
     assert.equal(HIGHLIGHT_SIZE_SCALE, 1.25);
   });
 
@@ -80,15 +103,34 @@ describe('cloudSize (вес = размер, 851c65e6)', () => {
   });
 });
 
-describe('cloudCornerRadius (силуэт облачка фабрики)', () => {
-  it('радиус скругления — доля высоты, не больше половины высоты', () => {
-    assert.equal(cloudCornerRadius(26), 26 * CLOUD_RADIUS_RATIO);
-    assert.equal(cloudCornerRadius(20), 20 * CLOUD_RADIUS_RATIO);
-    assert.ok(cloudCornerRadius(20) <= 10);
+describe('cloudCornerRadius (пилюля панели закреплённых, ревизия 3)', () => {
+  it('радиус скругления — половина высоты (border-radius: 999px чипа)', () => {
+    assert.equal(cloudCornerRadius(CLOUD_MIN_HEIGHT), CLOUD_MIN_HEIGHT / 2);
+    assert.equal(cloudCornerRadius(26), 13);
+    assert.equal(cloudCornerRadius(20), 10);
     assert.equal(cloudCornerRadius(0), 0);
     assert.equal(cloudCornerRadius(-5), 0);
     assert.equal(cloudCornerRadius(Number.NaN), 0);
-    assert.ok(CLOUD_RADIUS_RATIO > 0 && CLOUD_RADIUS_RATIO < 0.5);
+  });
+});
+
+describe('cloudHitSize (хит-область драга и клика, 4140422b)', () => {
+  it('не меньше видимого облачка: силуэт плюс запас CSS px с каждой стороны', () => {
+    const zoom = 1;
+    const hit = cloudHitSize(100, 22, zoom);
+    assert.equal(hit.width, 100 + CLOUD_HIT_PAD_PX * 2);
+    assert.equal(hit.height, 22 + CLOUD_HIT_PAD_PX * 2);
+    assert.ok(CLOUD_HIT_PAD_PX >= 4, 'запас не меньше прежних 4 px');
+    // При увеличении запас в графовых единицах сжимается — экранный остаётся тем же.
+    const zoomed = cloudHitSize(100, 22, 2);
+    assert.equal(zoomed.width, 100 + CLOUD_HIT_PAD_PX);
+    assert.equal((zoomed.height - 22) * 2, hit.height - 22);
+    // Хит-область покрывает и подсвеченное (+25 %) облачко в мини и детальном профилях.
+    assert.ok(cloudHitSize(56, 22, 1).width > 56);
+    assert.ok(cloudHitSize(56, 22, 1).height > 22);
+    // Нечисло/неположительный зум трактуется как 1.
+    assert.deepEqual(cloudHitSize(100, 22, Number.NaN), hit);
+    assert.deepEqual(cloudHitSize(100, 22, 0), hit);
   });
 });
 
@@ -205,6 +247,37 @@ describe('cloudLinkDistance / cloudChargeStrength', () => {
     assert.equal(cloudLinkDistance(Number.NaN, -1), CLOUD_LINK_DISTANCE);
   });
 
+  it('расстояние пружины фиксированное — зум физику не трогает (отменено заказчиком 24.12.2026)', () => {
+    const base = cloudLinkDistance(56, 56);
+    assert.equal(base, CLOUD_LINK_DISTANCE + 112 * CLOUD_LINK_DISTANCE_SCALE);
+    assert.equal(cloudLinkDistance(56, 56), base);
+    // Лишний аргумент (например, масштаб) не меняет расстояние.
+    assert.equal(
+      (cloudLinkDistance as (a: number, b: number, extra?: number) => number)(56, 56, 0.5),
+      base,
+    );
+  });
+
+  it('усиление драга: пружины ×2.8, модуль заряда ×2.2, alphaTarget 0.5, velocityDecay 0.15', () => {
+    assert.equal(DRAG_ALPHA_TARGET, 0.5);
+    assert.ok(DRAG_LINK_STRENGTH_SCALE >= 2.5 && DRAG_LINK_STRENGTH_SCALE <= 3);
+    assert.ok(DRAG_CHARGE_SCALE >= 2 && DRAG_CHARGE_SCALE <= 2.5);
+    assert.equal(DRAG_VELOCITY_DECAY, 0.15);
+    assert.ok(
+      DRAG_VELOCITY_DECAY < TIMELAPSE_VELOCITY_DECAY,
+      'на драге затухание меньше штатного',
+    );
+    const position = 1000 * DAY_MS;
+    const spring = cloudSpringStrength(position, position, position, 1, 1);
+    assert.equal(cloudDragLinkStrength(spring), spring * DRAG_LINK_STRENGTH_SCALE);
+    assert.equal(cloudDragLinkStrength(0), 0);
+    assert.equal(cloudDragLinkStrength(Number.NaN), 0);
+    const charge = cloudChargeStrength(56);
+    assert.equal(cloudDragChargeStrength(56), charge * DRAG_CHARGE_SCALE);
+    assert.ok(cloudDragChargeStrength(56) < charge, 'отталкивание во время драга сильнее');
+    assert.equal(cloudDragChargeStrength(56, false), 0);
+  });
+
   it('отталкивание растёт с размером облачка; невидимая мысль не участвует', () => {
     assert.equal(cloudChargeStrength(56, false), 0);
     assert.ok(cloudChargeStrength(56) < 0, 'отрицательная сила — отталкивание');
@@ -217,9 +290,11 @@ describe('cloudLinkDistance / cloudChargeStrength', () => {
 });
 
 describe('константы движка', () => {
-  it('бюджет облачков покрывает сеть заказчика «сотни мыслей» и задан положительным', () => {
+  it('бюджет облачков покрывает сети заказчика (Тест 1 ~1000, ETN ~7100), техрежим — только 30k', () => {
     assert.ok(CLOUD_BUDGET > 0);
-    assert.ok(CLOUD_BUDGET >= 600);
+    assert.ok(CLOUD_BUDGET >= 3000, 'запас на сеть заказчика ~1000 мыслей');
+    assert.ok(CLOUD_BUDGET > 7100, 'ETN ~7100 мыслей тоже рисуется облачками');
+    assert.ok(CLOUD_BUDGET < 30000, 'реально огромные сети (30k) остаются в техрежиме точек');
   });
 
   it('пределы камеры и симуляции заданы и согласованы', () => {

@@ -303,6 +303,46 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason: 'силуэт облачка — скруглённый прямоугольник фабрики на любом масштабе',
   },
   {
+    name: 'облачко: пилюля панели закреплённых (радиус = h/2)',
+    pattern: /const radius = cloudCornerRadius\(h\);/,
+    reason: 'силуэт — пилюля чипа `.prop-ref-cloud`: скругление половина высоты (ревизия 3, 7a6e7cdd)',
+  },
+  {
+    name: 'облачко: фон чипа --surface-2 и рамка --border-strong',
+    pattern: /const bg = node\.bg \?\? tokens\.surface2;[\s\S]*?tokens\.borderStrong/,
+    reason: 'цвета по умолчанию — как у чипа панели закреплённых (ревизия 3, 7a6e7cdd)',
+  },
+  {
+    name: 'облачко: однострочное имя с многоточием (чип nowrap + ellipsis)',
+    pattern: /truncateToWidth\(ctx, node\.title, maxTextWidth\)/,
+    reason: 'детальное облачко — однострочный чип: название обрезается многоточием (ревизия 3, 7a6e7cdd)',
+  },
+  {
+    name: 'облачко: иконка через drawCloudIcon (дефолтный глиф — растром)',
+    pattern: /export function drawCloudIcon\(/,
+    reason: 'иконка детального облачка, включая дефолтное облачко формы v1 (З.5)',
+  },
+  {
+    name: 'облачко: отсечка внеэкранных облачков (З.6, ~1000 пилюль)',
+    pattern: /isNodeOnScreen\(node, viewScaleNow\)/,
+    reason: 'внеэкранные облачка не рисуются — рендер ~1000 облачков держит fps (З.6)',
+  },
+  {
+    name: 'облачко: кэш обрезанных подписей (З.6)',
+    pattern: /node\.textCache\.miniKey[\s\S]*?node\.textCache\.detailKey/,
+    reason: 'бинарный measureText не повторяется каждый кадр для ~1000 имён (З.6)',
+  },
+  {
+    name: 'кадр: трансляция камеры для отсечки (onRenderFramePre)',
+    pattern: /\.onRenderFramePre\(/,
+    reason: 'экранный сдвиг камеры снимается раз на кадр для отсечки (З.6)',
+  },
+  {
+    name: 'иконка: дефолтный глиф сериализуется в DOM (var(--text-dim) вычислен)',
+    pattern: /root\.append\(host\);[\s\S]*?renderDefaultThoughtIcon\(host\);[\s\S]*?serializeIconForRaster\(svg\)/,
+    reason: 'отвязанный SVG не получает stroke из var(--text-dim) — дефолтная иконка становится невидимой (З.5)',
+  },
+  {
     name: 'облачко: cloudSize',
     pattern: /cloudSize\(degree, highlighted\)/,
     reason: 'размер облачка в графовых единицах растёт с числом связей (вес = размер, 851c65e6)',
@@ -341,6 +381,11 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     name: 'физика: cloudLinkDistance',
     pattern: /cloudLinkDistance\(/,
     reason: 'равновесное расстояние пружины — по размерам облачков',
+  },
+  {
+    name: 'физика: силы драга применяются к d3-force',
+    pattern: /cloudDragLinkStrength\(link\.spring\)[\s\S]*?cloudDragChargeStrength\(node\.cloudWidth, node\.visible\)/,
+    reason: 'на драге link strength ×2.8 и модуль charge ×2.2 (З.4, 4140422b)',
   },
   {
     name: 'физика: cloudSpringStrength',
@@ -396,6 +441,32 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     name: 'драг: onNodeDrag',
     pattern: /\.onNodeDrag\(\(\) => \{/,
     reason: 'драг ноды прячет подпись связи и ведёт себя как жест движка',
+  },
+  {
+    name: 'драг: разогрев симуляции на старте (З.4)',
+    pattern: /function applyDragBoost\(\): void \{[\s\S]*?cloudDragChargeStrength\(node\.cloudWidth, node\.visible\)\)[\s\S]*?graph\.d3ReheatSimulation\(\);/,
+    reason:
+      'force-graph 1.52.1 не отдаёт d3AlphaTarget на внешнем API (внутренний драг ставит 0.3) — старт драга разогревает alpha=1 (затухает к 0.3, средний уровень ≈0.5) и оживляет остывший граф (ревизия 3, 4140422b)',
+  },
+  {
+    name: 'драг: конец драга возвращает штатную физику (З.4)',
+    pattern: /\.onNodeDragEnd\(\(\) => \{[\s\S]*?restoreDragBoost\(\)/,
+    reason: 'после драга силы и затухание возвращаются к штатным (З.4)',
+  },
+  {
+    name: 'драг: restoreDragBoost возвращает силы (З.4)',
+    pattern: /function restoreDragBoost\(\): void \{[\s\S]*?linkForceRef\?\.strength\(\(link\) => link\.spring\)[\s\S]*?chargeForceRef\?\.strength\(\(node\) => cloudChargeStrength\(node\.cloudWidth, node\.visible\)\)/,
+    reason: 'конец драга/остановка возвращают link strength и charge к штатным (З.4)',
+  },
+  {
+    name: 'хит-область драга: не меньше видимого облачка (З.4)',
+    pattern: /cloudHitSize\(node\.cloudWidth, node\.cloudHeight, scaleNow\)/,
+    reason: 'хит-область покрывает пилюлю и запас в мини и детальном профиле (З.4)',
+  },
+  {
+    name: 'подпись связи: только для назначенного типа (З.2)',
+    pattern: /const label = linkTypeLabel\(link\.typeId, store\.state\.linkTypes\);[\s\S]*?if \(label === null\) \{[\s\S]*?hideLinkLabel\(\);/,
+    reason: 'у связи без типа (typeId === null) подписи нет — корневой тип не подставляется (З.2)',
   },
   {
     name: 'клик: onNodeClick',
@@ -1467,6 +1538,10 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
       ) && !/timelapse-ellipse|timelapse-clouds|timelapse-cloud-name/.test(screenCode),
       'DOM-слой эллипсов/имён отменён: облачка рисуются в canvas движка (ревизия 24.12.2026)',
     );
+    assert.ok(
+      !/function linkTypeName\(/.test(engineCode),
+      'подписи связи — только linkTypeLabel(link.typeId): корневой тип для связи без типа не подставляется (З.2)',
+    );
   });
 
   it('иконки play/stop, уведомление WebGL2, метрики и стили на месте', () => {
@@ -1581,11 +1656,11 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '672409feccfb4309';
+const SELF_SOURCE_SKELETON_HASH = '0b38f2322585e403';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '3f196730ebfdbcef' },
-  { name: 'движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', hash: 'fa8528384101d023' },
+  { name: 'движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', hash: '639d10814780d50f' },
   { name: 'иконки play/stop, уведомление WebGL2, метрики и стили на месте', hash: 'a7d5cc35ee9eaaa3' },
   { name: 'ключ уведомления WebGL2 есть во всех трёх словарях, ключей бюджета нет', hash: 'dab5cd87a42173b5' },
   { name: 'самопроверка логики сторожа', hash: '291cbbfa1b97f813' },

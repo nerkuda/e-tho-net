@@ -39,7 +39,6 @@ import {
   wrapTitleLines,
 } from '../src/renderer/lib/timelapse/export.js';
 import {
-  CLOUD_ASPECT,
   CLOUD_BASE_WIDTH,
   CLOUD_MAX_WIDTH,
   CLOUD_MIN_HEIGHT,
@@ -193,26 +192,25 @@ describe('export: имя файла, data-URL и расширение', () => {
   });
 });
 
-describe('export: облачко-силуэт мысли и имя над ним (ревизия 24bd993c)', () => {
-  it('силуэт облачка и радиус скругления из модели движка (вес = размер)', () => {
+describe('export: облачко-силуэт мысли и имя над ним (ревизия 3, пилюля)', () => {
+  it('силуэт-пилюля: высота чипа панели, радиус = половина высоты, ширина от веса', () => {
     const zero = cloudSize(0, false);
     assert.equal(zero.width, CLOUD_BASE_WIDTH);
     assert.equal(zero.height, CLOUD_MIN_HEIGHT);
+    assert.equal(CLOUD_MIN_HEIGHT, 22);
     const size = cloudSize(9, false);
     assert.equal(size.width, CLOUD_BASE_WIDTH + 30);
-    assert.equal(size.height, Math.round(size.width * CLOUD_ASPECT));
-    assert.ok(
-      Math.abs(size.height / size.width - CLOUD_ASPECT) < 0.02,
-      'высота/ширина облачка — около 0.44',
-    );
-    assert.equal(cloudCornerRadius(size.height), size.height * 0.42);
+    assert.equal(size.height, CLOUD_MIN_HEIGHT, 'высота пилюли фиксирована');
+    assert.equal(cloudCornerRadius(size.height), size.height / 2, 'скругление — половина высоты');
+    assert.equal(cloudCornerRadius(size.height), 11);
     assert.deepEqual(cloudEllipseRadii(size.width, size.height), {
       rx: size.width / 2,
       ry: size.height / 2,
     });
     const max = cloudSize(10000, false);
     assert.equal(max.width, CLOUD_MAX_WIDTH);
-    assert.equal(max.height, Math.round(CLOUD_MAX_WIDTH * CLOUD_ASPECT));
+    assert.equal(max.height, CLOUD_MIN_HEIGHT);
+    assert.equal(cloudCornerRadius(max.height), max.height / 2);
     assert.deepEqual(cloudEllipseRadii(max.width, max.height), {
       rx: CLOUD_MAX_WIDTH / 2,
       ry: max.height / 2,
