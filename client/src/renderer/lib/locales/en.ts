@@ -3172,7 +3172,7 @@ export const en = {
   'timelapse.action.start': 'Start',
   'timelapse.action.stop': 'Stop',
   'timelapse.filter.failed': 'Failed to load the thought filter: %1',
-  'timelapse.webgl.unavailable': 'WebGL2 is unavailable — the timelapse graph is not displayed.',
+  'timelapse.engine.unavailable': 'The timelapse engine failed to start.',
   'timelapse.action.screenshot': 'Screenshot',
   'timelapse.record.label': 'Record',
   'timelapse.record.toggle': 'Record video during playback',

@@ -3231,7 +3231,7 @@ export const ru = {
   'timelapse.action.start': 'Старт',
   'timelapse.action.stop': 'Стоп',
   'timelapse.filter.failed': 'Не удалось получить отбор мыслей: %1',
-  'timelapse.webgl.unavailable': 'WebGL2 недоступен — граф таймлапса не отображается.',
+  'timelapse.engine.unavailable': 'Не удалось запустить движок таймлапса.',
   'timelapse.action.screenshot': 'Скриншот',
   'timelapse.record.label': 'Запись',
   'timelapse.record.toggle': 'Записывать ролик при воспроизведении',

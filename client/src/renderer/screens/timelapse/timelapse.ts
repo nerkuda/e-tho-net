@@ -32,7 +32,7 @@
  * сразу, в прошлом замирает до перехода к «сегодня» (7dcb8bf1, a6646f0f).
  * Пользовательских предупреждений о медленности нет (ревизия 97be1611/b08948d0
  * по приёмке заказчика, ошибка 24bd993c): единственное уведомление —
- * недоступность движка/WebGL2 (`.timelapse-webgl-notice`), без него вида нет.
+ * недоступность запуска движка (`.timelapse-webgl-notice`), без него вида нет.
  *
  * **Поиск мысли** (094c58ee): мысль есть на выбранный момент — камера
  * наводится на неё (`engine.focusThought`), ещё не появилась — ползунок
@@ -649,11 +649,11 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     syncAttrs();
   }
 
-  /** Движок недоступен без WebGL2 — единственное уведомление (ревизия 24.12.2026). */
+  /** Движок не удалось запустить — единственное уведомление (ревизия 24.12.2026). */
   function setWebglUnavailable(): void {
     webglUnavailable = true;
     webglNotice.classList.remove('hidden');
-    webglNoticeText.textContent = t('timelapse.webgl.unavailable');
+    webglNoticeText.textContent = t('timelapse.engine.unavailable');
     syncAttrs();
   }
 

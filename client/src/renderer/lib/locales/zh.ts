@@ -1875,7 +1875,7 @@ export const zh = {
   'timelapse.action.start': '启动',
   'timelapse.action.stop': '停止',
   'timelapse.filter.failed': '获取想法筛选失败：%1',
-  'timelapse.webgl.unavailable': 'WebGL2 不可用——时间轴图未显示。',
+  'timelapse.engine.unavailable': '无法启动时间轴引擎。',
   'timelapse.action.screenshot': '截图',
   'timelapse.record.label': '录制',
   'timelapse.record.toggle': '播放时录制视频',

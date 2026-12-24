@@ -48,8 +48,8 @@
  *     поиск-камера (`engine?.focusThought`), перемотка (`strip.setSkipping`),
  *     драйвер (`setTimelapsePlaybackDriver`), атрибут движка
  *     `data-timelapse-engine='force-graph'`, единственное уведомление
- *     «нужен WebGL2» (`onWebglUnavailable`, `setWebglUnavailable`,
- *     `timelapse.webgl.unavailable`) и иконки «Старт»/«Стоп»
+ *     «не удалось запустить движок» (`onWebglUnavailable`, `setWebglUnavailable`,
+ *     `timelapse.engine.unavailable`) и иконки «Старт»/«Стоп»
  *     (`svgIcon('play')`, `svgIcon(playing ? 'stop' : 'play')`).
  *  5. Профиль облачка `timelapse` из фабрики ушёл (ревизия 24.12.2026):
  *     `CloudProfile` — четыре профиля; `reminder-indicators.ts` снова видит
@@ -66,7 +66,7 @@
  *     (канва, полотно canvas, подпись связи, заглушка, уведомление WebGL2)
  *     закреплены `CSS_CHECKS`; правил DOM-эллипсов/имён/слоя облачков в CSS
  *     нет (ревизия 24.12.2026).
- *  9. Ключ `timelapse.webgl.unavailable` есть во всех трёх словарях (`ru`,
+ *  9. Ключ `timelapse.engine.unavailable` есть во всех трёх словарях (`ru`,
  *     `en`, `zh`), ключей `timelapse.budget.*` нет (ревизия 24.12.2026).
  *
  * **Самопроверка (стандарт f36a5207, раздел «Самопроверка сторожа»).** Логика
@@ -559,22 +559,22 @@ const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'onWebglUnavailable',
     pattern: /onWebglUnavailable:\s*\(\)\s*=>\s*\{/,
-    reason: 'экран показывает единственное уведомление — отсутствие WebGL2 (ревизия 97be1611, 24bd993c)',
+    reason: 'экран показывает единственное уведомление — недоступность запуска движка (ревизия 97be1611, 24bd993c)',
   },
   {
     name: 'setWebglUnavailable',
     pattern: /function setWebglUnavailable\(\): void \{/,
-    reason: 'уведомление об отсутствии WebGL2 показывается и отражается атрибутом',
+    reason: 'уведомление о недоступности движка показывается и отражается атрибутом',
   },
   {
-    name: 'ключ timelapse.webgl.unavailable',
-    pattern: /t\('timelapse\.webgl\.unavailable'\)/,
+    name: 'ключ timelapse.engine.unavailable',
+    pattern: /t\('timelapse\.engine\.unavailable'\)/,
     reason: 'текст уведомления — единственный ключ таймлапса в словарях (ревизия 24.12.2026)',
   },
   {
     name: 'атрибут data-timelapse-webgl-unavailable',
     pattern: /setAttribute\('data-timelapse-webgl-unavailable', webglUnavailable \? 'true' : 'false'\)/,
-    reason: 'состояние WebGL2 отражается атрибутом экрана',
+    reason: 'состояние недоступности движка отражается атрибутом экрана',
   },
   {
     name: 'иконка play',
@@ -695,15 +695,15 @@ const CSS_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'скрытое уведомление WebGL',
     pattern: /\.timelapse-webgl-notice\.hidden\s*\{[^}]*display:\s*none;[^}]*\}/s,
-    reason: 'единственное уведомление об отсутствии WebGL2 скрывается классом hidden',
+    reason: 'единственное уведомление о недоступности движка скрывается классом hidden',
   },
 ];
 
 /** Словари, в которых обязан быть ключ уведомления таймлапса. */
 const BUDGET_LOCALE_FILES: readonly string[] = ['ru.ts', 'en.ts', 'zh.ts'];
 
-/** Ключи уведомления таймлапса (ревизия 24.12.2026: единственное — WebGL2). */
-const BUDGET_LOCALE_KEYS: readonly string[] = ['timelapse.webgl.unavailable'];
+/** Ключи уведомления таймлапса (ревизия 24.12.2026: единственное — недоступность запуска движка). */
+const BUDGET_LOCALE_KEYS: readonly string[] = ['timelapse.engine.unavailable'];
 
 /** Ключи удалённых предупреждений о медленности (их не должно быть в словарях). */
 const REMOVED_TIMELAPSE_LOCALE_PREFIX = 'timelapse.budget.';
@@ -950,7 +950,7 @@ function boundaryMap(overrides: Readonly<Record<string, string>> = {}): Map<stri
 const FIXTURE_CHECKS: readonly RequirementCheck[] = [
   { name: 'ключ', pattern: /const KEY = 'ok';/, reason: 'ключ пропал' },
 ];
-const FIXTURE_LOCALE_CLEAN = "'timelapse.webgl.unavailable': 'x',";
+const FIXTURE_LOCALE_CLEAN = "'timelapse.engine.unavailable': 'x',";
 
 /**
  * Таблица самопроверки: кейсы «должно краснить» и «должно быть чисто» на
@@ -1144,7 +1144,7 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
   {
     name: 'localeKeyViolations: словарь не прочитан — красный',
     run: () =>
-      assert.deepEqual(localeKeyViolations(new Map(), ['ru.ts'], ['timelapse.webgl.unavailable']), [
+      assert.deepEqual(localeKeyViolations(new Map(), ['ru.ts'], ['timelapse.engine.unavailable']), [
         'словарь ru.ts не прочитан',
       ]),
   },
@@ -1158,9 +1158,9 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
             ['en.ts', "'other': 'x',"],
           ]),
           ['ru.ts', 'en.ts'],
-          ['timelapse.webgl.unavailable'],
+          ['timelapse.engine.unavailable'],
         ),
-        ["locales/en.ts: нет ключа 'timelapse.webgl.unavailable'"],
+        ["locales/en.ts: нет ключа 'timelapse.engine.unavailable'"],
       ),
   },
   {
@@ -1173,7 +1173,7 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
             ['en.ts', FIXTURE_LOCALE_CLEAN],
           ]),
           ['ru.ts', 'en.ts'],
-          ['timelapse.webgl.unavailable'],
+          ['timelapse.engine.unavailable'],
         ),
         [],
       ),
@@ -1581,7 +1581,7 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'de5d9b22bc85d73f';
+const SELF_SOURCE_SKELETON_HASH = '672409feccfb4309';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '3f196730ebfdbcef' },
