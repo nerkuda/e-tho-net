@@ -129,7 +129,7 @@ describe('links and actuality boundaries', () => {
         ['a', JAN1, JAN1, JAN1, true, false],
         ['b', at(2026, 1, 3, 9), at(2026, 1, 3, 9), at(2026, 1, 3, 9), true, false],
       ],
-      links: [['l', 'a', 'b', at(2026, 1, 2, 8), at(2026, 1, 2, 8), true, false]],
+      links: [['l', 'a', 'b', at(2026, 1, 2, 8), at(2026, 1, 2, 8), true, false, null, null, null, null]],
     });
     const index = buildTimelapseIndex(h, { scale: 'day' });
     assert.equal(index.links.length, 1);
@@ -146,7 +146,7 @@ describe('links and actuality boundaries', () => {
   it('связь с отсутствующим концом отбрасывается при построении индекса', () => {
     const h = history({
       thoughts: [['a', JAN1, JAN1, JAN1, true, false]],
-      links: [['l', 'a', 'ghost', JAN2, JAN2, true, false]],
+      links: [['l', 'a', 'ghost', JAN2, JAN2, true, false, null, null, null, null]],
     });
     const index = buildTimelapseIndex(h, { scale: 'day' });
     assert.equal(index.links.length, 0);
@@ -179,7 +179,7 @@ describe('links and actuality boundaries', () => {
         ['a', JAN1, JAN1, JAN1, true, false],
         ['b', JAN1, JAN1, at(2026, 1, 2, 15), true, true],
       ],
-      links: [['l', 'a', 'b', JAN1, JAN1, true, false]],
+      links: [['l', 'a', 'b', JAN1, JAN1, true, false, null, null, null, null]],
     });
     const idxTrashed = buildTimelapseIndex(trashed, { scale: 'day' });
     const f2 = frameAt(idxTrashed, JAN2);
@@ -197,7 +197,7 @@ describe('links and actuality boundaries', () => {
         ['a', JAN1, JAN1, JAN1, true, false],
         ['b', JAN1, JAN1, at(2026, 1, 2, 15), true, false],
       ],
-      links: [['l', 'a', 'b', JAN1, JAN1, true, false]],
+      links: [['l', 'a', 'b', JAN1, JAN1, true, false, null, null, null, null]],
     });
     const idxRestored = buildTimelapseIndex(restoredSamePeriod, { scale: 'day' });
     for (const position of [JAN1, JAN2, JAN3]) {
@@ -215,8 +215,8 @@ describe('links and actuality boundaries', () => {
         ['c', JAN1, JAN1, JAN1, true, false],
       ],
       links: [
-        ['ab', 'a', 'b', JAN1, JAN1, true, false],
-        ['ac', 'a', 'c', JAN1, at(2026, 1, 2, 10), false, false],
+        ['ab', 'a', 'b', JAN1, JAN1, true, false, null, null, null, null],
+        ['ac', 'a', 'c', JAN1, at(2026, 1, 2, 10), false, false, null, null, null, null],
       ],
     });
     const index = buildTimelapseIndex(h, { scale: 'day' });
@@ -274,7 +274,7 @@ describe('diary rules', () => {
         ['a', JAN1, JAN1, JAN1, true, false],
         ['b', JAN1, JAN1, JAN1, true, false],
       ],
-      links: [['l', 'a', 'b', JAN1, JAN1, true, false]],
+      links: [['l', 'a', 'b', JAN1, JAN1, true, false, null, null, null, null]],
       diary: [['dl', 'l', at(2026, 1, 2, 10), at(2026, 1, 2, 12)]],
     });
     const index = buildTimelapseIndex(h, { scale: 'day' });
@@ -293,7 +293,7 @@ describe('diary rules', () => {
         ['a', JAN1, JAN1, JAN1, true, false],
         ['b', at(2026, 1, 3, 9), at(2026, 1, 3, 9), at(2026, 1, 2, 15), false, false],
       ],
-      links: [['l', 'a', 'b', at(2026, 1, 4, 8), JAN1, true, false]],
+      links: [['l', 'a', 'b', at(2026, 1, 4, 8), JAN1, true, false, null, null, null, null]],
       diary: [
         ['dt', 'a', at(2026, 1, 5, 8), at(2026, 1, 5, 9)],
         ['dl', 'l', at(2026, 1, 6, 8), at(2026, 1, 6, 9)],
@@ -317,7 +317,7 @@ describe('frame counts', () => {
         ['a', JAN1, JAN1, JAN1, true, false],
         ['b', JAN1, JAN1, JAN1, true, false],
       ],
-      links: [['l', 'a', 'b', JAN1, JAN1, true, false]],
+      links: [['l', 'a', 'b', JAN1, JAN1, true, false, null, null, null, null]],
       diary: [['d', 'a', JAN2, at(2026, 1, 2, 12)]],
     });
     const index = buildTimelapseIndex(h, { scale: 'day' });

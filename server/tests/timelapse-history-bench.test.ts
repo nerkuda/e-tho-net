@@ -216,7 +216,7 @@ describe(
       const sampleThought = parsed.data.thoughts[1]!;
       assert.equal(sampleThought.length, 6);
       const sampleLink = parsed.data.links[0]!;
-      assert.equal(sampleLink.length, 7);
+      assert.equal(sampleLink.length, 11);
       parsed = null;
 
       const cachedStart = performance.now();

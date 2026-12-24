@@ -58,7 +58,7 @@ function thoughtRowOf(thought: Thought, atMs: number): TimelapseThoughtRow {
   ];
 }
 
-/** Строка снимка из DTO связи. */
+/** Строка снимка из DTO связи (визуальные свойства — ревизия 24.12.2026, 24bd993c). */
 function linkRowOf(link: Link, atMs: number): TimelapseLinkRow {
   const createdMs = link.created_at_ms ?? isoMs(link.created_at, atMs);
   const updatedMs = link.updated_at_ms ?? isoMs(link.updated_at, createdMs);
@@ -70,6 +70,10 @@ function linkRowOf(link: Link, atMs: number): TimelapseLinkRow {
     updatedMs,
     link.active !== false,
     link.marked_for_deletion === true,
+    link.type_id ?? null,
+    link.color ?? null,
+    link.style ?? null,
+    link.width ?? null,
   ];
 }
 
@@ -294,6 +298,10 @@ export function applyTimelapseLiveEvent(
         activeChanged || trashChanged ? atMs : old[4],
         changes.active ?? old[5],
         changes.marked_for_deletion ?? old[6],
+        changes.type_id !== undefined ? changes.type_id : old[7],
+        changes.color !== undefined ? changes.color : old[8],
+        changes.style !== undefined ? changes.style : old[9],
+        changes.width !== undefined ? changes.width : old[10],
       ];
       const links = [...history.links];
       links[index] = row;

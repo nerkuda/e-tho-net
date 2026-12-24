@@ -36,6 +36,7 @@ import type { NetworkDb } from '../src/db/network-db.js';
 import { closeReaderPool, configureReaderPool, getReaderPool } from '../src/db/reader-pool.js';
 import { addCommentTarget, createComment } from '../src/domain/comment-service.js';
 import { timelapseHistoryJsonAsync } from '../src/domain/heavy-read.js';
+import { createLinkType } from '../src/domain/link-type-service.js';
 import { createLink, updateLink } from '../src/domain/link-service.js';
 import { createThought, updateThought } from '../src/domain/thought-service.js';
 import { getViewResultCacheStats, resetViewResultCache } from '../src/domain/view-result-cache.js';
@@ -230,7 +231,8 @@ describe(
         assert.equal(typeof row[5], 'boolean');
       }
       for (const row of body.data.links) {
-        assert.equal(row.length, 7);
+        // 11 полей: 4 визуальных свойства связи (ревизия 24.12.2026, 31f2bcdc).
+        assert.equal(row.length, 11);
         assert.equal(typeof row[0], 'string');
         assert.equal(typeof row[1], 'string');
         assert.equal(typeof row[2], 'string');
@@ -239,6 +241,16 @@ describe(
         }
         assert.equal(typeof row[5], 'boolean');
         assert.equal(typeof row[6], 'boolean');
+        assert.ok(row[7] === null || typeof row[7] === 'string', 'link[7] — type_id');
+        assert.ok(row[8] === null || typeof row[8] === 'string', 'link[8] — color');
+        assert.ok(
+          row[9] === null || row[9] === 'solid' || row[9] === 'dashed' || row[9] === 'dotted',
+          'link[9] — style',
+        );
+        assert.ok(
+          row[10] === null || Number.isInteger(row[10]),
+          'link[10] — width (целое или null)',
+        );
       }
       for (const row of body.data.diary) {
         assert.equal(row.length, 4);
@@ -280,6 +292,10 @@ describe(
         ms(dbLink.actuality_changed_at),
         dbLink.active === 1,
         dbLink.marked_for_deletion === 1,
+        null,
+        null,
+        null,
+        null,
       ]);
       const rowInactive = linkRow(body.data, inactiveLink.id);
       assert.ok(rowInactive !== undefined);
@@ -293,6 +309,35 @@ describe(
       // Текстов мыслей, связей и записей в лёгкой выдаче нет.
       assert.ok(!res.body.includes('СЕКРЕТНЫЙ'), 'тексты записей не попадают в снимок');
       assert.ok(!res.body.includes('A-мысль'), 'названия мыслей не попадают в снимок');
+    });
+
+    it('визуальные свойства связи: type_id/color/style/width в снимке (ревизия 24.12.2026, 31f2bcdc)', async () => {
+      const a = createThought(ctx.ndb, { title: 'A-связь' }, ctx.adminId);
+      const b = createThought(ctx.ndb, { title: 'B-связь' }, ctx.adminId);
+      const linkType = createLinkType(
+        ctx.ndb,
+        { name_forward: 'ведёт к', name_reverse: 'идёт от' },
+        ctx.adminId,
+      );
+      const typed = createLink(
+        ctx.ndb,
+        {
+          source_id: a.id,
+          target_id: b.id,
+          type_id: linkType.id,
+          color: '#ff0000',
+          style: 'dashed',
+          width: 3,
+        },
+        ctx.adminId,
+      );
+      const snap = snapshotOf(await getHistory(ctx));
+      const rowTyped = linkRow(snap, typed.id);
+      assert.ok(rowTyped !== undefined);
+      assert.equal(rowTyped[7], linkType.id);
+      assert.equal(rowTyped[8], '#ff0000');
+      assert.equal(rowTyped[9], 'dashed');
+      assert.equal(rowTyped[10], 3);
     });
 
     it('ETag/If-None-Match: 304 без чтения БД, кэша и reader-пула', async () => {
@@ -809,6 +854,10 @@ describe(
           ms(dbLinkRow.actuality_changed_at),
           true,
           false,
+          null,
+          null,
+          null,
+          null,
         ]);
         assert.ok(rowLink[4] > rowLink[3], 'у связи сдвинут actuality_changed_at');
       });

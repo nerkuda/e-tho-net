@@ -33,7 +33,7 @@
  *    (851c65e6); все связи равны, весов нет (2996b7d6).
  */
 
-import type { TimelapseHistory, TimelapseThoughtRow } from '@etn/shared';
+import type { LinkStyle, TimelapseHistory, TimelapseThoughtRow } from '@etn/shared';
 
 import { appearanceByThoughtId, nextPeriodStart, periodStart, type TimelapseScale } from './time-strip.js';
 
@@ -76,6 +76,14 @@ export interface IndexedLink {
   actualityEffectiveMs: number;
   active: boolean;
   marked: boolean;
+  /** Тип связи — для резолва цвета/стиля/толщины по цепочке типов (ревизия 24.12.2026). */
+  typeId: string | null;
+  /** Собственное переопределение цвета линии; `null` — от типа. */
+  color: string | null;
+  /** Собственное переопределение стиля линии; `null` — от типа. */
+  style: LinkStyle | null;
+  /** Собственное переопределение толщины линии; `null` — от типа. */
+  width: number | null;
   diary: IndexedDiaryEntry[];
 }
 
@@ -253,6 +261,10 @@ export function buildTimelapseIndex(
       actualityEffectiveMs: effectiveActualityMs(row[4], scale, fdw),
       active: row[5],
       marked: row[6],
+      typeId: row[7] ?? null,
+      color: row[8] ?? null,
+      style: row[9] ?? null,
+      width: typeof row[10] === 'number' && Number.isFinite(row[10]) ? row[10] : null,
       diary: diaryEntries(row[0], diaryByTarget, scale, fdw),
     });
   }

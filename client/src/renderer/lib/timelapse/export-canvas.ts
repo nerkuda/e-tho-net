@@ -69,7 +69,10 @@ export interface ExportCloudSnapshot {
   background: string;
   borderColor: string;
   borderWidth: number;
-  /** Радиус скругления прежней капсулы; эллипс задаётся width/height. */
+  /**
+   * Радиус скругления силуэта облачка (ревизия 24.12.2026: облачко-силуэт
+   * движка force-graph); `0` — запасной эллипс по width/height.
+   */
   borderRadius: number;
   opacity: number;
   color: string;
@@ -301,10 +304,32 @@ function drawCloudTitle(ctx: CanvasRenderingContext2D, cloud: ExportCloudSnapsho
   ctx.restore();
 }
 
+/** Контур скруглённого прямоугольника (силуэт облачка) в текущем пути. */
+function roundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+): void {
+  const r = Math.max(0, Math.min(radius, width / 2, height / 2));
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + width - r, y);
+  ctx.arcTo(x + width, y, x + width, y + r, r);
+  ctx.lineTo(x + width, y + height - r);
+  ctx.arcTo(x + width, y + height, x + width - r, y + height, r);
+  ctx.lineTo(x + r, y + height);
+  ctx.arcTo(x, y + height, x, y + height - r, r);
+  ctx.lineTo(x, y + r);
+  ctx.arcTo(x, y, x + r, y, r);
+  ctx.closePath();
+}
+
 /**
- * Мысль-облачко: эллипс с тенью и рамкой (ревизия 24.12.2026, ошибка
- * 24bd993c — как DOM-эллипс `.timelapse-ellipse`, а не капсула), иконка
- * (если есть) и имя мысли НАД эллипсом.
+ * Мысль-облачко: силуэт с тенью и рамкой (ревизия 24.12.2026: облачко-силуэт
+ * движка force-graph, ошибка 24bd993c; запасной эллипс — при borderRadius 0),
+ * иконка (если есть) и имя/текст мысли.
  */
 function drawCloud(ctx: CanvasRenderingContext2D, cloud: ExportCloudSnapshot): void {
   if (!(cloud.width > 0) || !(cloud.height > 0)) return;
@@ -313,11 +338,16 @@ function drawCloud(ctx: CanvasRenderingContext2D, cloud: ExportCloudSnapshot): v
   if (!(rx > 0) || !(ry > 0)) return;
   const left = cx - cloud.width / 2;
   const top = cy - cloud.height / 2;
+  const silhouetteRadius = cloud.borderRadius > 0 ? cloud.borderRadius : 0;
   ctx.save();
   const opacity = Number.isFinite(cloud.opacity) ? cloud.opacity : 1;
   ctx.globalAlpha = Math.max(0, Math.min(1, opacity));
   ctx.beginPath();
-  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  if (silhouetteRadius > 0) {
+    roundedRectPath(ctx, left, top, cloud.width, cloud.height, silhouetteRadius);
+  } else {
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  }
   const shadow = parseBoxShadow(cloud.boxShadow);
   if (shadow !== null) {
     ctx.shadowColor = shadow.color;
@@ -332,19 +362,30 @@ function drawCloud(ctx: CanvasRenderingContext2D, cloud: ExportCloudSnapshot): v
   ctx.shadowOffsetY = 0;
   ctx.shadowBlur = 0;
   if (cloud.borderWidth > 0) {
-    // CSS border (box-sizing: border-box) лежит внутри габаритов эллипса:
+    // Рамка (box-sizing: border-box) лежит внутри габаритов силуэта:
     // осевая линия рамки — на половину толщины внутрь от края.
     const inset = cloud.borderWidth / 2;
     ctx.beginPath();
-    ctx.ellipse(
-      cx,
-      cy,
-      Math.max(0.5, rx - inset),
-      Math.max(0.5, ry - inset),
-      0,
-      0,
-      Math.PI * 2,
-    );
+    if (silhouetteRadius > 0) {
+      roundedRectPath(
+        ctx,
+        left + inset,
+        top + inset,
+        Math.max(0.5, cloud.width - cloud.borderWidth),
+        Math.max(0.5, cloud.height - cloud.borderWidth),
+        Math.max(0, silhouetteRadius - inset),
+      );
+    } else {
+      ctx.ellipse(
+        cx,
+        cy,
+        Math.max(0.5, rx - inset),
+        Math.max(0.5, ry - inset),
+        0,
+        0,
+        Math.PI * 2,
+      );
+    }
     ctx.lineWidth = cloud.borderWidth;
     ctx.strokeStyle = cloud.borderColor;
     ctx.stroke();

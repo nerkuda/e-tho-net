@@ -14,6 +14,8 @@
  * выполняет клиент по этим сырым метаданным.
  */
 
+import type { LinkStyle } from '../enums.js';
+
 /**
  * Строка снимка мысли:
  * `[id, created_at_ms, content_changed_at_ms, actuality_changed_at_ms, active, marked_for_deletion]`.
@@ -34,10 +36,16 @@ export type TimelapseThoughtRow = [
 
 /**
  * Строка снимка связи:
- * `[id, source_id, target_id, created_at_ms, actuality_changed_at_ms, active, marked_for_deletion]`.
+ * `[id, source_id, target_id, created_at_ms, actuality_changed_at_ms, active, marked_for_deletion, type_id, color, style, width]`.
  *
  * У связи из полей истории только `actuality_changed_at_ms` — даты давности
  * содержимого у неё нет (ADR `b1a6fe13`).
+ *
+ * Последние четыре поля — визуальные свойства связи (ревизия 24.12.2026,
+ * приёмка заказчика, ошибка `24bd993c`, контракт `31f2bcdc`): `type_id` —
+ * тип связи (для резолва стиля по цепочке типов), `color`/`style`/`width` —
+ * собственные переопределения связи (`null` — наследовать от типа). Линии
+ * таймлапса рисуются этими свойствами так же, как рёбра карты.
  */
 export type TimelapseLinkRow = [
   id: string,
@@ -47,6 +55,10 @@ export type TimelapseLinkRow = [
   actuality_changed_at_ms: number,
   active: boolean,
   marked_for_deletion: boolean,
+  type_id: string | null,
+  color: string | null,
+  style: LinkStyle | null,
+  width: number | null,
 ];
 
 /**

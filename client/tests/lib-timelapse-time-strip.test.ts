@@ -106,7 +106,7 @@ describe('timelapse time-strip: периоды и диапазон', () => {
         ['a', at(2024, 2, 10, 12), at(2024, 2, 11), at(2024, 2, 11), true, false],
         ['home', at(2024, 2, 12), at(2024, 2, 12), at(2024, 2, 12), true, false],
       ],
-      links: [['l1', 'a', 'home', at(2024, 2, 12), at(2024, 2, 12), true, false]],
+      links: [['l1', 'a', 'home', at(2024, 2, 12), at(2024, 2, 12), true, false, null, null, null, null]],
       diary: [
         ['d1', 'a', at(2024, 2, 5), at(2024, 2, 6)],
         ['d2', 'a', at(2024, 2, 9), at(2024, 2, 10)],
@@ -364,9 +364,9 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
         ['c', at(2024, 1, 3), at(2024, 1, 3), at(2024, 1, 3), true, false],
       ],
       links: [
-        ['ab', 'a', 'b', at(2024, 1, 4), at(2024, 1, 4), true, false],
-        ['ac', 'a', 'c', at(2024, 1, 5), at(2024, 1, 5), true, false],
-        ['bc', 'b', 'c', at(2024, 1, 6), at(2024, 1, 6), true, false],
+        ['ab', 'a', 'b', at(2024, 1, 4), at(2024, 1, 4), true, false, null, null, null, null],
+        ['ac', 'a', 'c', at(2024, 1, 5), at(2024, 1, 5), true, false, null, null, null, null],
+        ['bc', 'b', 'c', at(2024, 1, 6), at(2024, 1, 6), true, false, null, null, null, null],
       ],
       diary: [
         ['d1', 'a', at(2024, 1, 7), at(2024, 1, 8)],

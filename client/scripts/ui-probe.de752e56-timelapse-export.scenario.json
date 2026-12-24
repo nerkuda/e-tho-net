@@ -74,7 +74,7 @@
     {
       "name": "engine-ready",
       "timeout": 30000,
-      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const c = document.querySelector('.timelapse-canvas'); return c !== null && c.dataset.timelapseEngine === 'cosmos' && Number(c.dataset.timelapseOpenMs || '0') > 0 && view.dataset.timelapseExportBusy === 'false'; })()"
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const c = document.querySelector('.timelapse-canvas'); return c !== null && c.dataset.timelapseEngine === 'force-graph' && Number(c.dataset.timelapseOpenMs || '0') > 0 && view.dataset.timelapseExportBusy === 'false'; })()"
     },
     {
       "name": "export-controls",

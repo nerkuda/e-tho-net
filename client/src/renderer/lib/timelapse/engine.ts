@@ -1,48 +1,72 @@
 /**
- * Адаптер движка таймлапса @cosmos.gl/graph 3.6.2 (волна 4 ТП aa432b2b,
- * задача ff013396; ADR 7167fbe6, требования 44c469cc, 7167fbe6, fd469055,
- * 851c65e6, 53d4c2d1, fc340a40, eaea1293, e66de4d9, 09eba8ab, 7a6e7cdd,
- * 11338ebf, 97be1611, b08948d0; ревизия 24.12.2026 по приёмке заказчика,
- * ошибка 24bd993c).
+ * Адаптер движка таймлапса force-graph 1.52.1 (Canvas 2D + d3-force-3d +
+ * d3-zoom; волна 4 ТП aa432b2b, задача ff013396; ADR 7167fbe6, требования
+ * 44c469cc, fd469055, 851c65e6, 53d4c2d1, fc340a40, eaea1293, e66de4d9,
+ * 09eba8ab, 7a6e7cdd, 11338ebf, 97be1611, b08948d0; ревизия 24.12.2026 по
+ * повторной приёмке заказчика, ошибка 24bd993c — движок сменён с cosmos.gl на
+ * force-graph, DOM-слой эллипсов отменён).
  *
  * Модуль отвечает за:
- *  - GPU-рендер и силовую укладку (cosmos.gl, WebGL2; без WebGL2 движок
- *    недоступен — холст показывает единственное уведомление «нужен WebGL2»);
- *  - инкрементальное применение кадров проекции (`projection.ts`): точки
- *    появляются в центре, исчезают через NaN-позицию, цвета/размеры/связи
- *    обновляются на границе периода; пики сглаживаются ограничением частоты
- *    визуальных обновлений при воспроизведении;
- *  - камеру (`camera.ts`): вписывание при воспроизведении по фактическому bbox
- *    видимых мыслей с плавным дотом (камера подстраивается под количество
- *    объектов), свободный масштаб на паузе, сохранение вида после ручного
- *    перехода с вписыванием только если в поле зрения не осталось ни одной
- *    мысли;
+ *  - рендер мыслей в canvas движка как ОБЛАЧКОВ (силуэт облачка фабрики:
+ *    скруглённый прямоугольник с цветом фона из `resolveCloudStyle` + адаптация
+ *    темы, как на карте): два профиля детализации по зуму с плавным переходом —
+ *    мини-облачко (без иконки/текста внутри, имя мысли СВЕРХУ) при удалении и
+ *    обычное облачко (иконка + текст внутри) при детальном масштабе; форма
+ *    облачка не меняется никогда (ревизия 7a6e7cdd);
+ *  - размер облачка в графовых единицах растёт с числом связей (вес = размер,
+ *    851c65e6) — на любом масштабе экранный размер пропорционален весу;
+ *  - линии связей рисуются в том же canvas ПОД облачками цветом/стилем/
+ *    толщиной из свойств связи, как рёбра карты (`resolveLinkTypeVisual`,
+ *    переопределения `color`/`style`/`width`; ревизия 24bd993c) — видны на
+ *    любом масштабе (толщина не ниже 1 CSS px, растёт при приближении);
+ *  - силовая укладка d3-force: связи притягивают, мысли отталкиваются; все
+ *    связи равны (2996b7d6), сила пружины выводится из давности (fd469055) и
+ *    числа связей лёгкого конца (`cloudSpringStrength`) — лёгкие мысли следуют
+ *    быстрее; новая мысль появляется в центре с детерминированным джиттером;
+ *  - физика перетаскивания на паузе (ревизия 24bd993c): canvas-хит-тест
+ *    облачка (`nodePointerAreaPaint`), встроенный драг force-graph двигает
+ *    ноду, перегревает симуляцию (`d3AlphaTarget(0.3)`), связанные облачка
+ *    следуют по пружинам, соседи расталкиваются; клик ≠ драг (порог 5 px),
+ *    клик открывает «Дневник»; жесты (драг, зум, hover) — только на паузе
+ *    (eaea1293);
+ *  - плавный зум штатным d3-zoom движка (колесо — к курсору, без ручного
+ *    re-dispatch WheelEvent; ревизия 5f0ee63a);
+ *  - камера (`camera.ts`): вписывание при воспроизведении по фактическому bbox
+ *    видимых облачков через `centerAt`/`zoom` с плавным дотом, свободный
+ *    масштаб на паузе, сохранение вида после ручного перехода с вписыванием
+ *    только если в поле зрения не осталось ни одной мысли;
  *  - часы воспроизведения (`clock.ts`) с проматыванием пустых промежутков и
  *    плашкой «Перемотка…» (через колбэк экрана);
- *  - слой эллипсов-облачков с именами мыслей НАД ними на любом масштабе
- *    (DOM-слой поверх cosmos: эллипс цвета фона облачка как на карте, размер
- *    от числа связей; при наведении поднимается наверх; cosmos-точки —
- *    технический предел для наборов больше бюджета DOM) и подпись типа связи
- *    по наведению на паузе;
- *  - жесты и физику только на паузе: перетаскивание эллипса двигает мысль в
- *    cosmos (фиксация точки → симуляция расталкивает соседей, связи тянутся),
- *    wheel с DOM-слоя пробрасывается холсту — зум равномерен по всей карте;
+ *  - подпись типа связи по наведению на паузе (DOM-подпись над canvas);
  *  - внутренние метрики производительности: открытие до первого кадра и
  *    средний fps первых 5 с воспроизведения (`budget.ts`); пользовательских
- *    предупреждений о медленности нет.
+ *    предупреждений о медленности нет; движок больше не требует WebGL2
+ *    (Canvas 2D), уведомление экрана — путь недоступности движка.
+ *
+ * Диагностика стенда: `window.__etnTimelapseProbe()` отдаёт снимок состояния
+ * (режим, масштаб, экранные координаты видимых облачков) — только чтение.
  */
 
-import { Graph, type GraphConfig } from '@cosmos.gl/graph';
+import type ForceGraph from 'force-graph';
+import type { LinkObject, NodeObject } from 'force-graph';
 import type { ThoughtRef } from '@etn/shared';
 
 import { div, span } from '../dom.js';
 import { etn } from '../etn.js';
 import { t } from '../i18n.js';
 import { adaptThoughtColors } from '../adaptive-context.js';
-import { resolveCloudStyle } from '../thought-cloud.js';
+import { contrastText } from '../pure.js';
+import { resolveCloudStyle, resolveThoughtIcon } from '../thought-cloud.js';
 import { store } from '../../state.js';
+import { resolveLinkTypeVisual } from '../type-tree.js';
 import {
-  detectWebGL2,
+  loadIconCatalog,
+  renderIconNode,
+  serializeIconForRaster,
+  type IconCatalog,
+} from '../ui/icon.js';
+import { renderDefaultThoughtIcon } from '../ui/thought-default-icon.js';
+import {
   fpsWindowAverage,
   recordFpsFrame,
   startFpsWindow,
@@ -51,9 +75,11 @@ import {
 import {
   cameraActionFor,
   FIT_DOT_MS,
-  fitRectFor,
+  fitViewFor,
+  pointInView,
   SEARCH_ZOOM_SCALE,
   visibleBounds,
+  type VisibleBounds,
 } from './camera.js';
 import {
   advancePlaybackClock,
@@ -61,35 +87,62 @@ import {
   type PlaybackClockConfig,
   type PlaybackClockState,
 } from './clock.js';
+import { wrapTitleLines } from './export.js';
 import {
-  centerPosition,
-  ellipseSize,
-  linkStrengthFor,
-  nodeSizes,
-  timelapseGraphConfig,
-  CLOUD_DOM_BUDGET,
+  CLOUD_BASE_WIDTH,
+  CLOUD_BUDGET,
+  CLOUD_CHARGE_DISTANCE_MAX,
+  CLOUD_FONT_RATIO,
+  CLOUD_INACTIVE_ALPHA,
+  CLOUD_MIN_HEIGHT,
+  CLOUD_NAME_FONT_PX,
+  CLOUD_NAME_GAP_PX,
+  CLOUD_NAME_MAX_WIDTH_PX,
+  FIT_ZOOM_MAX,
+  TIMELAPSE_ALPHA_MIN,
+  TIMELAPSE_COOLDOWN_MS,
+  TIMELAPSE_MAX_ZOOM,
+  TIMELAPSE_MIN_ZOOM,
+  TIMELAPSE_VELOCITY_DECAY,
+  cloudChargeStrength,
+  cloudCornerRadius,
+  cloudDetailFactor,
+  cloudInitialPosition,
+  cloudLinkDistance,
+  cloudSize,
+  cloudSpawnPosition,
+  cloudSpringStrength,
+  pointRadius,
 } from './layout.js';
 import {
-  colorToUnitRgba,
+  parseCssColor,
   resolveTimelapsePalette,
+  type TimelapseColor,
   type TimelapsePalette,
 } from './palette.js';
 import {
   frameAt,
   LINK_ABSENT,
+  LINK_ACTIVE,
   NODE_ABSENT,
   NODE_ACTIVE,
+  type IndexedLink,
+  type IndexedThought,
   type TimelapseFrame,
   type TimelapseIndex,
 } from './projection.js';
-import { TIMELAPSE_SPACE_SIZE } from './layout.js';
 import {
   isAtToday,
   SKIP_PLATE_MS,
   type TimeRange,
   type TimelapseScale,
 } from './time-strip.js';
-import type { ExportCloudSnapshot, ExportFrameSnapshot } from './export-canvas.js';
+import type {
+  ExportCloudSnapshot,
+  ExportFrameSnapshot,
+  ExportIconSnapshot,
+  ExportTitleSnapshot,
+} from './export-canvas.js';
 
 /** Частота визуальных обновлений при воспроизведении (сглаживание пиков). */
 export const PLAYBACK_VISUAL_INTERVAL_MS = 60;
@@ -97,16 +150,24 @@ export const PLAYBACK_VISUAL_INTERVAL_MS = 60;
 /** Частота подгонки камеры во время воспроизведения (сглаживание). */
 export const PLAYBACK_FIT_INTERVAL_MS = 250;
 
-/** Частота обновления позиций облачков (мс). */
-const CLOUD_POSITION_INTERVAL_MS = 32;
+/** Прозрачность активной/неактуальной линии связи (цвет — из свойств связи). */
+const LINK_ACTIVE_ALPHA = 0.85;
+const LINK_INACTIVE_ALPHA = 0.4;
 
-/** Зазор между эллипсом и подписью-именем над ним, CSS px. */
-const CLOUD_NAME_GAP_PX = 2;
+/** Внутренние отступы текста внутри обычного облачка, CSS px. */
+const DETAIL_TEXT_PAD = 4;
+const DETAIL_RIGHT_PAD = 6;
 
-/** Порог смещения указателя, после которого жест считается перетаскиванием, а не кликом. */
-const DRAG_THRESHOLD_PX = 4;
+/** Отступ подписи типа связи от курсора, CSS px. */
+const LINK_LABEL_OFFSET_PX = 12;
 
-/** Опции создани движка. */
+/** Запас за краем экрана для облачков в снимке экспорта, CSS px. */
+const EXPORT_OFFSCREEN_MARGIN = 120;
+
+/** Шрифт эмодзи-иконок в canvas. */
+const EMOJI_FONT = "'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif";
+
+/** Опции создания движка. */
 export interface TimelapseEngineOptions {
   /** Хост холста (`.timelapse-canvas-area`). */
   container: HTMLElement;
@@ -124,8 +185,9 @@ export interface TimelapseEngineCallbacks {
   /** Воспроизведение остановлено (достигнута «сегодня» или движок остановлен). */
   onPlaybackStop(): void;
   /**
-   * Движок недоступен: нет WebGL2 (единственное пользовательское уведомление
-   * в области движка; предупреждений о медленности нет — ревизия 24.12.2026).
+   * Движок недоступен (инициализация не удалась — путь недоступности движка;
+   * Canvas 2D WebGL2 не требует; предупреждений о медленности нет — ревизия
+   * 24.12.2026).
    */
   onWebglUnavailable(): void;
   /** Плашка «Перемотка…»: включить/выключить. */
@@ -140,8 +202,11 @@ export interface TimelapseEngineCallbacks {
   onFrame(info: TimelapseFrameInfo): void;
 }
 
-/** Режим DOM-слоя мыслей: эллипсы с именами, технические точки cosmos (сверх бюджета DOM) или пусто. */
-export type TimelapseCloudMode = 'ellipses' | 'points' | 'none';
+/**
+ * Режим отрисовки мыслей: облачка-силуэты (в бюджете `CLOUD_BUDGET`),
+ * технические точки (30k-профиль сверх бюджета) или пусто.
+ */
+export type TimelapseCloudMode = 'clouds' | 'points' | 'none';
 
 /** Сводка кадра для экрана/стенда. */
 export interface TimelapseFrameInfo {
@@ -155,7 +220,7 @@ export interface TimelapseFrameInfo {
 
 /** Метрики движка для стенда и отчёта о производительности. */
 export interface EngineMetrics {
-  webgl2: boolean;
+  renderer: 'canvas2d';
   openMs: number;
   avgFps: number | null;
   framesRendered: number;
@@ -197,42 +262,157 @@ export interface TimelapseEngineHandle {
   metrics(): EngineMetrics;
   /**
    * Снимок холста для экспорта ролика (задача de752e56, ОВ10 вариант А):
-   * WebGL-полотно, размеры в CSS-пикселях, фон темы, цвет сетки и видимые
-   * DOM-облачка с измеренными стилями и позициями. `null` — движок не готов.
+   * canvas движка, размеры в CSS-пикселях, фон темы, цвет сетки и видимые
+   * облачка с геометрией/цветами/иконкой/именем. `null` — движок не готов.
    */
   exportSnapshot(): ExportFrameSnapshot | null;
-  /** Уничтожить движок и освободить DOM/GPU. */
+  /** Уничтожить движок и освободить DOM/canvas. */
   destroy(): void;
 }
 
-/** Чтение фактического фона и режима темы из корня документа. */
-function readThemeBackground(): { background: string; mode: 'light' | 'dark' } {
-  try {
-    const root = document.documentElement;
-    const mode = root.dataset['mode'] === 'dark' ? 'dark' : 'light';
-    const raw = getComputedStyle(root).getPropertyValue('--bg').trim();
-    // Значение токена может быть hsla/hex — разрешаем его через временный
-    // элемент, чтобы получить rgb() (парсер палитры понимает оба, но для
-    // надёжности берём вычисленный цвет).
-    if (raw !== '') {
-      const probe = document.createElement('div');
-      probe.style.color = raw;
-      probe.style.display = 'none';
-      document.body.append(probe);
-      const resolved = getComputedStyle(probe).color;
-      probe.remove();
-      if (resolved !== '') return { background: resolved, mode };
-      return { background: raw, mode };
-    }
-  } catch {
-    // В юнит-тестах DOM может отсутствовать — дефолтная палитра.
-  }
-  return { background: modeFallbackBackground(), mode: 'light' };
+/** Узел графа force-graph: мысль таймлапса. */
+interface TimelapseNode extends NodeObject {
+  id: string;
+  /** Индекс мысли в индексе истории (`index.thoughts`). */
+  ci: number;
+  visible: boolean;
+  state: number;
+  highlighted: boolean;
+  degree: number;
+  freshnessMs: number;
+  cloudWidth: number;
+  cloudHeight: number;
+  /** Фон облачка (цвет мысли или типа, адаптированный к теме); `null` — `--surface`. */
+  bg: string | null;
+  /** Цвет текста облачка; `null` — `--text` темы. */
+  fg: string | null;
+  title: string;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strike: boolean;
+  iconKind: 'emoji' | 'image' | 'icon' | 'default';
+  iconText: string;
+  iconSrc: string;
+  iconColor: string | null;
 }
 
-/** Запасной фон, если токен темы не прочитан. */
-function modeFallbackBackground(): string {
-  return '#eef0f4';
+/** Связь графа force-graph: связь таймлапса с вычисленным стилем. */
+interface TimelapseGraphLink extends LinkObject<TimelapseNode> {
+  id: string;
+  source: string | TimelapseNode;
+  target: string | TimelapseNode;
+  sNode: TimelapseNode;
+  tNode: TimelapseNode;
+  typeId: string | null;
+  visible: boolean;
+  state: number;
+  highlighted: boolean;
+  /** Итоговый цвет линии с альфой состояния (rgba-строка для canvas). */
+  color: string;
+  colorActive: string;
+  colorInactive: string;
+  width: number;
+  dashBase: number[] | null;
+  styleKey: string;
+  spring: number;
+}
+
+/** Прочитанные токены темы (разрешённые CSS-цвета для canvas). */
+interface ThemeTokens {
+  background: string;
+  mode: 'light' | 'dark';
+  surface: string;
+  text: string;
+  border: string;
+  linkDefault: string;
+  canvasDot: string | null;
+  fontFamily: string;
+}
+
+/** Снимок узла для диагностики стенда (`window.__etnTimelapseProbe`). */
+export interface TimelapseProbeNode {
+  id: string;
+  title: string;
+  x: number;
+  y: number;
+  screenX: number;
+  screenY: number;
+  width: number;
+  height: number;
+  degree: number;
+  highlighted: boolean;
+  detail: number;
+}
+
+/** Снимок состояния движка для диагностики стенда (только чтение). */
+export interface TimelapseProbeSnapshot {
+  engine: 'force-graph';
+  ready: boolean;
+  playing: boolean;
+  cloudMode: TimelapseCloudMode;
+  zoom: number;
+  fitZoom: number;
+  positionMs: number;
+  visibleNodes: number;
+  visibleLinks: number;
+  framesRendered: number;
+  nodes: TimelapseProbeNode[];
+}
+
+/** Сила d3-force link (доступ к настройкам через `d3Force('link')`). */
+interface D3LinkForce {
+  distance(accessor: (link: TimelapseGraphLink) => number): D3LinkForce;
+  strength(accessor: (link: TimelapseGraphLink) => number): D3LinkForce;
+}
+
+/** Сила d3-force charge (доступ к настройкам через `d3Force('charge')`). */
+interface D3ChargeForce {
+  strength(accessor: (node: TimelapseNode) => number): D3ChargeForce;
+  distanceMax(max: number): D3ChargeForce;
+}
+
+/** Текущее время в мс (в тестах/окружениях без performance — Date.now). */
+function nowMs(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
+/** CSS-строка цвета палитры `{rgb, alpha}`. */
+function timelapseColorCss(color: TimelapseColor): string {
+  const [r, g, b] = color.rgb;
+  const alpha = Math.max(0, Math.min(1, color.alpha));
+  return `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, ${Math.round(alpha * 1000) / 1000})`;
+}
+
+/** CSS-цвет `color` с альфой `alpha` (rgba-строка; неразобранный цвет — как есть). */
+function rgbaString(color: string, alpha: number): string {
+  const parsed = parseCssColor(color);
+  if (parsed === null) return color;
+  const a = Math.max(0, Math.min(1, alpha * parsed.a));
+  return `rgba(${Math.round(parsed.r)}, ${Math.round(parsed.g)}, ${Math.round(parsed.b)}, ${Math.round(a * 1000) / 1000})`;
+}
+
+/**
+ * Разрешить CSS-цвет для canvas: `var(...)` раскрывается через временный
+ * элемент (canvas не понимает переменные), остальные значения возвращаются как
+ * есть. Пусто/не число — `null`.
+ */
+function resolveCssColor(value: string | null): string | null {
+  if (value === null) return null;
+  const text = value.trim();
+  if (text === '') return null;
+  if (!text.includes('var(')) return text;
+  try {
+    const probe = document.createElement('div');
+    probe.style.color = text;
+    probe.style.display = 'none';
+    document.body.append(probe);
+    const resolved = getComputedStyle(probe).color;
+    probe.remove();
+    return resolved !== '' ? resolved : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -247,76 +427,161 @@ function readCanvasDotColor(): string | null {
     }
     const raw = getComputedStyle(root).getPropertyValue('--canvas-dot').trim();
     if (raw === '') return null;
-    const probe = document.createElement('div');
-    probe.style.color = raw;
-    probe.style.display = 'none';
-    document.body.append(probe);
-    const resolved = getComputedStyle(probe).color;
-    probe.remove();
-    return resolved !== '' ? resolved : raw;
+    return resolveCssColor(raw) ?? raw;
   } catch {
     return null;
   }
 }
 
-/** Элемент DOM-слоя мысли: обёртка-эллипс и подпись-имя над ним. */
-interface CloudElement {
-  wrapper: HTMLDivElement;
-  ellipse: HTMLDivElement;
-  name: HTMLDivElement;
+/** Токены темы для canvas (фон, поверхность, текст, рамка, линия по умолчанию, шрифт). */
+function readThemeTokens(): ThemeTokens {
+  const fallback: ThemeTokens = {
+    background: '#eef0f4',
+    mode: 'light',
+    surface: '#ffffff',
+    text: '#20242d',
+    border: '#d7dbe3',
+    linkDefault: '#9aa3b2',
+    canvasDot: null,
+    fontFamily: 'Inter, sans-serif',
+  };
+  try {
+    const rootEl = document.documentElement;
+    const mode = rootEl.dataset['mode'] === 'dark' ? 'dark' : 'light';
+    const styles = getComputedStyle(rootEl);
+    const read = (name: string, fb: string): string => {
+      const raw = styles.getPropertyValue(name).trim();
+      if (raw === '') return fb;
+      return resolveCssColor(raw) ?? fb;
+    };
+    const bodyFont = getComputedStyle(document.body).fontFamily.trim();
+    return {
+      background: read('--bg', fallback.background),
+      mode,
+      surface: read('--surface', fallback.surface),
+      text: read('--text', fallback.text),
+      border: read('--border', fallback.border),
+      linkDefault: read('--link-default', fallback.linkDefault),
+      canvasDot: readCanvasDotColor(),
+      fontFamily: bodyFont !== '' ? bodyFont : fallback.fontFamily,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+/** Трасса скруглённого прямоугольника (силуэт облачка фабрики) в текущих осях canvas. */
+function roundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+): void {
+  const w = Math.max(0, width);
+  const h = Math.max(0, height);
+  const r = Math.max(0, Math.min(radius, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.arcTo(x + w, y, x + w, y + r, r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+  ctx.lineTo(x + r, y + h);
+  ctx.arcTo(x, y + h, x, y + h - r, r);
+  ctx.lineTo(x, y + r);
+  ctx.arcTo(x, y, x + r, y, r);
+  ctx.closePath();
+}
+
+/** Обрезать строку многоточием по ширине `maxWidth` (измерение — `ctx.measureText`). */
+function truncateToWidth(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (maxWidth <= 0 || text === '') return '';
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  const ellipsis = '…';
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ctx.measureText(text.slice(0, mid) + ellipsis).width <= maxWidth) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo <= 0 ? '' : `${text.slice(0, lo)}${ellipsis}`;
+}
+
+/** Вписать картинку в квадрат `size` с центром `(cx, cy)` (пропорции сохраняются). */
+function drawImageContained(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  cx: number,
+  cy: number,
+  size: number,
+): void {
+  const nw = img.naturalWidth || img.width;
+  const nh = img.naturalHeight || img.height;
+  if (!(nw > 0) || !(nh > 0) || !(size > 0)) return;
+  const scale = Math.min(size / nw, size / nh);
+  const dw = nw * scale;
+  const dh = nh * scale;
+  ctx.drawImage(img, cx - dw / 2, cy - dh / 2, dw, dh);
+}
+
+/** Безопасен ли адрес картинки для рисования на canvas (не портит экспорт). */
+function isCanvasSafeImageSrc(src: string): boolean {
+  return src.startsWith('data:') || src.startsWith('blob:');
+}
+
+interface RasterSlot {
+  img: HTMLImageElement;
+  ready: boolean;
+  failed: boolean;
+}
+
+/** Конструктор движка force-graph (значение загружается динамически). */
+type ForceGraphConstructor = typeof import('force-graph')['default'];
+
+/** Общий промис загрузки рантайма force-graph — один на процесс рендерера. */
+let forceGraphLoader: Promise<ForceGraphConstructor> | null = null;
+
+/**
+ * Ленивая загрузка рантайма force-graph. Модуль при импорте исполняет побочные
+ * эффекты уровня модуля: `float-tooltip`/собственный `styleInject` пишут стили
+ * в `document`, dummy-капсулы `linkKapsule` поднимают d3-симуляцию с таймером и
+ * читают `window.innerWidth`. Цепочка `app.ts` → экран таймлапса
+ * импортируется в Node-тестах без DOM, поэтому движок грузится только при
+ * реальном создании адаптера, а не при загрузке модуля.
+ */
+function loadForceGraph(): Promise<ForceGraphConstructor> {
+  forceGraphLoader ??= import('force-graph').then((mod) => mod.default);
+  return forceGraphLoader;
 }
 
 /**
- * Создаёт адаптер движка таймлапса. При отсутствии WebGL2 движок недоступен
- * (`available: false`) и сразу сообщает экрану `onWebglUnavailable`.
+ * Создаёт адаптер движка таймлапса. Движок — force-graph (Canvas 2D): WebGL2
+ * не требуется. Рантайм движка грузится динамически (см. `loadForceGraph`);
+ * до его готовности рукоятка отвечает на вызовы состоянием, накопленным экраном
+ * (кадр и вписывание строятся после создания графа). Если загрузка/создание
+ * графа не удались, движок недоступен (`available: false`) и сообщает экрану
+ * `onWebglUnavailable`.
  */
 export function createTimelapseEngine(options: TimelapseEngineOptions): TimelapseEngineHandle {
   const { container, callbacks } = options;
   const currentNetworkId = (): string => options.networkId();
-  const openedAtMs = options.openedAtMs ?? performance.now();
-  const webgl2 = detectWebGL2();
+  const openedAtMs = options.openedAtMs ?? nowMs();
 
   const root = div('timelapse-canvas');
-  root.dataset['timelapseEngine'] = 'cosmos';
+  root.dataset['timelapseEngine'] = 'force-graph';
   const graphHost = div('timelapse-graph');
-  const cloudsHost = div('timelapse-clouds');
   const linkLabel = span('', 'timelapse-link-label hidden');
-  root.append(graphHost, cloudsHost, linkLabel);
+  root.append(graphHost, linkLabel);
   container.append(root);
-
-  if (!webgl2) {
-    callbacks.onWebglUnavailable();
-    root.classList.add('hidden');
-    return {
-      available: false,
-      setData: () => undefined,
-      setPosition: () => undefined,
-      startPlayback: () => undefined,
-      stopPlayback: () => undefined,
-      focusThought: () => false,
-      fitNetwork: () => undefined,
-      refreshTheme: () => undefined,
-      clear: () => undefined,
-      metrics: () => ({
-        webgl2: false,
-        openMs: 0,
-        avgFps: null,
-        framesRendered: 0,
-        cloudMode: 'none',
-        visibleNodes: 0,
-        visibleLinks: 0,
-      }),
-      exportSnapshot: () => null,
-      destroy: () => {
-        root.remove();
-      },
-    };
-  }
 
   // --- Состояние движка -----------------------------------------------------
   let destroyed = false;
+  let available = true;
   let ready = false;
-  let graph: Graph | null = null;
+  let graph: ForceGraph<TimelapseNode, TimelapseGraphLink> | null = null;
   let index: TimelapseIndex | null = null;
   let frame: TimelapseFrame | null = null;
   let positionMs = 0;
@@ -326,23 +591,45 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let speedDaysPerSec = 1;
   let playing = false;
   let clock: PlaybackClockState | null = null;
-  let theme: { background: string; mode: 'light' | 'dark' } = readThemeBackground();
-  let palette: TimelapsePalette = resolveTimelapsePalette(theme.background, theme.mode);
-  let canvasDot: string | null = readCanvasDotColor();
-  /** Ключ темы/режима на момент последнего refreshTheme — см. подписку внизу. */
+  let tokens: ThemeTokens = readThemeTokens();
+  let palette: TimelapsePalette = resolveTimelapsePalette(tokens.background, tokens.mode);
   let appliedThemeKey = `${store.state.uiTheme}|${store.state.theme}`;
   let unsubscribeTheme: (() => void) | null = null;
 
-  // CPU-тень позиций (используется только при полной перезаливке / чтении).
-  let positions = new Float32Array(0);
-  let prevNodeState = new Uint8Array(0);
-  let prevNodeHighlighted = new Uint8Array(0);
-  let prevLinkState = new Uint8Array(0);
-  let prevLinkHighlighted = new Uint8Array(0);
-  let visibleLinkIndices: number[] = [];
-  let linkSetInitialized = false;
-  let pendingReset = true;
-  let prevVisibleNodeCount = 0;
+  let activeNodeCss = '';
+  let inactiveNodeCss = '';
+  let highlightNodeCss = '';
+  let highlightLinkCss = '';
+  const refreshPaletteCss = (): void => {
+    activeNodeCss = timelapseColorCss(palette.activeNode);
+    inactiveNodeCss = timelapseColorCss(palette.inactiveNode);
+    highlightNodeCss = timelapseColorCss(palette.highlightNode);
+    highlightLinkCss = timelapseColorCss(palette.highlightLink);
+  };
+  refreshPaletteCss();
+
+  let viewWidth = 0;
+  let viewHeight = 0;
+  let cloudMode: TimelapseCloudMode = 'none';
+  let structureMode: 'none' | 'reset' = 'none';
+  let nodes: TimelapseNode[] = [];
+  let links: TimelapseGraphLink[] = [];
+  let nodeById = new Map<string, TimelapseNode>();
+
+  let viewScale = 1;
+  let lastFitZoom = 1;
+  let lastReportedZoom = 0;
+  let hoveredNodeId: string | null = null;
+  let lastMouse = { x: 0, y: 0 };
+
+  const detailsCache = new Map<string, ThoughtRef>();
+  const detailsPending = new Set<string>();
+  const detailsMissing = new Set<string>();
+  const rasters = new Map<string, RasterSlot>();
+  let iconCatalog: IconCatalog | null = null;
+  let iconCatalogLoading = false;
+  let defaultIconSrc: string | null | undefined;
+  let measureCtx: CanvasRenderingContext2D | null = null;
 
   let openMs = 0;
   let firstFrameDone = false;
@@ -354,43 +641,19 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let avgFps: number | null = null;
   let skipTimer: ReturnType<typeof setTimeout> | null = null;
   let rafId = 0;
+  let resizeObserver: ResizeObserver | null = null;
 
-  // Эллипсы-облачка с именами и подпись связи.
-  let cloudMode: TimelapseCloudMode = 'none';
-  let cloudDesiredIds: string[] = [];
-  let cloudElements = new Map<string, CloudElement>();
-  // Измеренные стили эллипсов для композитора ролика (задача de752e56).
-  let cloudStatic = new Map<string, ExportCloudSnapshot>();
-  let trackedIndices: number[] = [];
-  let lastCloudPosUpdate = 0;
-  const detailsCache = new Map<string, ThoughtRef>();
-  let detailsLoading = false;
-  let hoveredLinkId: string | null = null;
-  let hoveredLinkSeq = 0;
-  let lastMouse = { x: 0, y: 0 };
-  let lastFitZoom = 1;
-  // Последний отданный в атрибут масштаб: loop сообщает зум поиска/колеса.
-  let lastReportedZoom = 0;
+  const probeHost = window as unknown as {
+    __etnTimelapseProbe?: () => TimelapseProbeSnapshot | null;
+  };
 
-  /** Идущее перетаскивание мысли DOM-эллипсом (только на паузе). */
-  let drag: {
-    id: string;
-    ci: number;
-    pointerId: number;
-    startX: number;
-    startY: number;
-    moved: boolean;
-    wasPinned: boolean;
-    screenX: number;
-    screenY: number;
-  } | null = null;
-  // Последний клик по эллипсу, уже обработанный pointer-жестом: браузерный
-  // `click` вслед за pointerup не открывает запись второй раз; программный
-  // `click` (стенд, accessibility) обрабатывается, если pointer-жеста не было.
-  let lastGestureClickId = '';
-  let lastGestureClickAt = 0;
-  const gestureClickNow = (): number =>
-    typeof performance !== 'undefined' ? performance.now() : Date.now();
+  /** Путь недоступности движка: рантайм не загрузился или граф не создался. */
+  function failEngine(): void {
+    if (destroyed || !available) return;
+    available = false;
+    root.classList.add('hidden');
+    callbacks.onWebglUnavailable();
+  }
 
   // --- Вспомогательные функции ---------------------------------------------
 
@@ -413,7 +676,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     root.dataset['timelapseAvgFps'] = avgFps === null ? '' : String(Math.round(avgFps * 10) / 10);
     root.dataset['timelapseFrames'] = String(framesRendered);
     root.dataset['timelapsePlaying'] = playing ? 'true' : 'false';
-    const zoomNow = graph !== null && ready ? Math.round(graph.getZoomLevel() * 1000) / 1000 : 0;
+    const zoomNow = graph !== null && ready ? Math.round(graph.zoom() * 1000) / 1000 : 0;
     lastReportedZoom = zoomNow;
     root.dataset['timelapseZoom'] = String(zoomNow);
   }
@@ -429,28 +692,40 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     });
   }
 
-  function hideLinkLabel(): void {
-    linkLabel.classList.add('hidden');
-    hoveredLinkId = null;
-    hoveredLinkSeq += 1;
+  /**
+   * Поднять нужность перерисовки без публичного API движка: сеттер
+   * `nodeVisibility` с тем же аксессором дёргает `onNeedsRedraw` kapsule
+   * (значение не меняется — только флаг перерисовки).
+   */
+  function requestRedraw(): void {
+    if (graph === null || !ready) return;
+    graph.nodeVisibility(NODE_VISIBILITY);
   }
 
-  function showLinkLabel(linkId: string): void {
-    const typeId = linkTypesCache.get(linkId)?.type_id ?? null;
-    const type = typeId === null ? undefined : store.state.linkTypes.find((x) => x.id === typeId);
-    linkLabel.textContent = type?.name_forward ?? t('canvasLinks.linkWithoutType');
+  function hideLinkLabel(): void {
+    linkLabel.classList.add('hidden');
+  }
+
+  function linkTypeName(typeId: string | null): string {
+    const types = store.state.linkTypes;
+    const type =
+      typeId === null
+        ? types.find((entry) => entry.parent_id === null)
+        : types.find((entry) => entry.id === typeId);
+    return type?.name_forward ?? t('canvasLinks.linkWithoutType');
+  }
+
+  function showLinkLabel(typeId: string | null): void {
+    linkLabel.textContent = linkTypeName(typeId);
     linkLabel.classList.remove('hidden');
     updateLinkLabelPosition();
   }
 
-  /** Кэш типов связей, прочитанных при наведении (по id связи). */
-  const linkTypesCache = new Map<string, { type_id: string | null }>();
-
   function updateLinkLabelPosition(): void {
     if (linkLabel.classList.contains('hidden')) return;
     const rect = root.getBoundingClientRect();
-    const x = lastMouse.x - rect.left + 12;
-    const y = lastMouse.y - rect.top + 12;
+    const x = lastMouse.x - rect.left + LINK_LABEL_OFFSET_PX;
+    const y = lastMouse.y - rect.top + LINK_LABEL_OFFSET_PX;
     linkLabel.style.transform = `translate(${x}px, ${y}px)`;
   }
 
@@ -463,257 +738,745 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     }, SKIP_PLATE_MS);
   }
 
+  // --- Иконки и детали мыслей ----------------------------------------------
+
+  function defaultIconDataUrl(): string | null {
+    if (defaultIconSrc !== undefined) return defaultIconSrc;
+    try {
+      const host = document.createElement('div');
+      renderDefaultThoughtIcon(host);
+      const svg = host.firstElementChild;
+      if (svg instanceof SVGSVGElement) {
+        const markup = serializeIconForRaster(svg);
+        defaultIconSrc =
+          markup === '' ? null : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`;
+      } else {
+        defaultIconSrc = null;
+      }
+    } catch {
+      defaultIconSrc = null;
+    }
+    return defaultIconSrc;
+  }
+
+  function ensureIconCatalog(): void {
+    if (iconCatalog !== null || iconCatalogLoading) return;
+    iconCatalogLoading = true;
+    void loadIconCatalog()
+      .then((catalog) => {
+        iconCatalog = catalog;
+        iconCatalogLoading = false;
+        if (!destroyed) requestRedraw();
+      })
+      .catch(() => {
+        iconCatalogLoading = false;
+      });
+  }
+
+  interface IconSource {
+    key: string;
+    src: string;
+  }
+
+  /** Источник растровой иконки мысли (эмодзи рисуются текстом — не здесь). */
+  function iconSourceFor(node: TimelapseNode): IconSource | null {
+    if (node.iconKind === 'image') {
+      if (node.iconSrc === '' || !isCanvasSafeImageSrc(node.iconSrc)) return null;
+      return { key: `img:${node.iconSrc}`, src: node.iconSrc };
+    }
+    if (node.iconKind === 'default') {
+      const src = defaultIconDataUrl();
+      return src === null ? null : { key: 'default', src };
+    }
+    if (node.iconKind === 'icon') {
+      if (iconCatalog === null) {
+        ensureIconCatalog();
+        return null;
+      }
+      const catalogNode = iconCatalog.node(node.iconText);
+      if (catalogNode === null) return null;
+      const color = node.iconColor ?? node.fg ?? tokens.text;
+      const key = `lucide:${node.iconText}|${color}`;
+      const known = rasters.get(key);
+      if (known !== undefined) return { key, src: '' };
+      try {
+        const svg = renderIconNode(catalogNode, { size: 64, color });
+        const markup = serializeIconForRaster(svg);
+        if (markup === '') return null;
+        return { key, src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}` };
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  /** Растровая иконка мысли (грузится лениво; до загрузки — `null`). */
+  function iconRasterFor(node: TimelapseNode): HTMLImageElement | null {
+    if (node.iconKind === 'emoji') return null;
+    const source = iconSourceFor(node);
+    if (source === null) return null;
+    return rasterFor(source.key, source.src);
+  }
+
+  function rasterFor(key: string, src: string): HTMLImageElement | null {
+    let slot = rasters.get(key);
+    if (slot === undefined) {
+      const img = new Image();
+      const entry: RasterSlot = { img, ready: false, failed: false };
+      img.onload = () => {
+        entry.ready = true;
+        requestRedraw();
+      };
+      img.onerror = () => {
+        entry.failed = true;
+      };
+      img.src = src;
+      rasters.set(key, entry);
+      slot = entry;
+    }
+    if (slot.failed || !slot.ready) return null;
+    return slot.img;
+  }
+
   /**
-   * Вписать в кадр видимые мысли кадра по фактическому bbox их позиций в
-   * пространстве cosmos (ревизия 24.12.2026, ошибка 24bd993c): камера
-   * подстраивается под количество объектов (малое облако — ближе, большая
-   * сеть — дальше), но рамка не сжимается меньше `MIN_FIT_SPAN_RATIO`;
-   * `duration` — плавный дот (при воспроизведении `FIT_DOT_MS`).
+   * Применить загруженные детали мысли к узлу: цвета и начертание — каноном
+   * облачка (`resolveCloudStyle` + `adaptThoughtColors`), иконка —
+   * `resolveThoughtIcon`. Визуальные поля ThoughtRef напрямую не читаются
+   * (guard-thought-cloud): только через канон.
+   */
+  function applyNodeDetails(node: TimelapseNode, ref: ThoughtRef): void {
+    node.title = ref.title;
+    try {
+      const style = resolveCloudStyle(ref);
+      const adapted = adaptThoughtColors({ fg: style.fg, bg: style.bg });
+      node.bg = adapted.bg !== null ? resolveCssColor(adapted.bg) : null;
+      if (adapted.fg !== null) node.fg = resolveCssColor(adapted.fg);
+      else if (adapted.bg !== null) node.fg = resolveCssColor(contrastText(adapted.bg));
+      else node.fg = null;
+      node.bold = style.bold;
+      node.italic = style.italic;
+      node.underline = style.underline;
+      node.strike = style.strike;
+      const ic = resolveThoughtIcon(ref);
+      if (ic.icon !== null && ic.kind === 'emoji') {
+        node.iconKind = 'emoji';
+        node.iconText = ic.icon;
+        node.iconSrc = '';
+        node.iconColor = null;
+      } else if (ic.icon !== null && ic.kind === 'image' && isCanvasSafeImageSrc(ic.icon)) {
+        node.iconKind = 'image';
+        node.iconText = '';
+        node.iconSrc = ic.icon;
+        node.iconColor = null;
+      } else if (ic.icon !== null && ic.kind === 'icon') {
+        node.iconKind = 'icon';
+        node.iconText = ic.icon;
+        node.iconSrc = '';
+        node.iconColor = ic.color !== null ? resolveCssColor(ic.color) : null;
+        ensureIconCatalog();
+      } else {
+        node.iconKind = 'default';
+        node.iconText = '';
+        node.iconSrc = '';
+        node.iconColor = null;
+      }
+    } catch {
+      // Нечитаемый стиль — облачко остаётся в цветах темы.
+    }
+  }
+
+  /** Запросить детали видимых мыслей (по 100 id за вызов `thoughts.resolve`). */
+  function scheduleDetails(): void {
+    if (destroyed || index === null || cloudMode !== 'clouds') return;
+    const missing: string[] = [];
+    for (const node of nodes) {
+      if (!node.visible) continue;
+      if (detailsCache.has(node.id) || detailsPending.has(node.id) || detailsMissing.has(node.id)) {
+        continue;
+      }
+      missing.push(node.id);
+      if (missing.length >= 100) break;
+    }
+    if (missing.length === 0) return;
+    void loadDetails(missing);
+  }
+
+  async function loadDetails(ids: string[]): Promise<void> {
+    for (const id of ids) detailsPending.add(id);
+    let ok = false;
+    try {
+      const refs = await etn.thoughts.resolve(currentNetworkId(), ids);
+      if (destroyed) return;
+      for (const ref of refs) {
+        detailsCache.set(ref.id, ref);
+        const node = nodeById.get(ref.id);
+        if (node !== undefined) applyNodeDetails(node, ref);
+      }
+      for (const id of ids) {
+        if (!detailsCache.has(id)) detailsMissing.add(id);
+      }
+      ok = true;
+      requestRedraw();
+    } catch {
+      // Сеть/сервер недоступны — повторим при следующем кадре.
+    } finally {
+      for (const id of ids) detailsPending.delete(id);
+      if (ok && !destroyed) scheduleDetails();
+    }
+  }
+
+  // --- Рендер облачков и точек в canvas -------------------------------------
+
+  function paintCloud(
+    node: TimelapseNode,
+    ctx: CanvasRenderingContext2D,
+    viewScaleNow: number,
+    hovered: boolean,
+  ): void {
+    const cx = node.x ?? 0;
+    const cy = node.y ?? 0;
+    const w = node.cloudWidth * viewScaleNow;
+    const h = node.cloudHeight * viewScaleNow;
+    if (!(w > 0.5) || !(h > 0.5)) return;
+    const radius = cloudCornerRadius(node.cloudHeight) * viewScaleNow;
+    const inactive = node.state !== NODE_ACTIVE;
+    const baseAlpha = inactive ? CLOUD_INACTIVE_ALPHA : 1;
+    const bg = node.bg ?? tokens.surface;
+    const fg = node.fg ?? tokens.text;
+    const borderColor = hovered || node.highlighted ? highlightNodeCss : tokens.border;
+    const borderWidth = node.highlighted ? 2 : hovered ? 1.5 : 1;
+    const detail = cloudDetailFactor(w);
+
+    ctx.save();
+    // Локальные оси — экранные CSS-пиксели с центром в мысли (текст чёткий на любом зуме).
+    ctx.translate(cx, cy);
+    ctx.scale(1 / viewScaleNow, 1 / viewScaleNow);
+    ctx.globalAlpha = baseAlpha;
+    roundedRectPath(ctx, -w / 2, -h / 2, w, h, radius);
+    ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.lineWidth = borderWidth;
+    ctx.strokeStyle = borderColor;
+    ctx.stroke();
+
+    if (detail > 0.01) {
+      ctx.save();
+      roundedRectPath(ctx, -w / 2, -h / 2, w, h, radius);
+      ctx.clip();
+      ctx.globalAlpha = baseAlpha * detail;
+      drawCloudFill(ctx, node, w, h, fg);
+      ctx.restore();
+    }
+    if (detail < 0.99) {
+      ctx.globalAlpha = baseAlpha * (1 - detail);
+      drawCloudName(ctx, node.title, w, h);
+    }
+    ctx.restore();
+  }
+
+  /** Наполнение обычного облачка: иконка в левой полосе и текст внутри. */
+  function drawCloudFill(
+    ctx: CanvasRenderingContext2D,
+    node: TimelapseNode,
+    w: number,
+    h: number,
+    fg: string,
+  ): void {
+    const fontPx = Math.max(9, Math.round(h * CLOUD_FONT_RATIO));
+    const lineHeight = Math.max(1, Math.round(fontPx * 1.25));
+    const bandWidth = Math.min(w * 0.42, Math.round(fontPx * 2.35));
+    const iconSize = Math.round(fontPx * 1.45);
+    drawCloudIcon(ctx, node, -w / 2 + bandWidth / 2, 0, iconSize, fg);
+    const textLeft = -w / 2 + bandWidth + DETAIL_TEXT_PAD;
+    const maxTextWidth = w - bandWidth - DETAIL_TEXT_PAD - DETAIL_RIGHT_PAD;
+    if (maxTextWidth <= 4 || node.title === '') return;
+    const maxLines = Math.max(1, Math.min(3, Math.floor((h - 4) / lineHeight)));
+    const weight = node.bold ? '600' : '400';
+    const italic = node.italic ? 'italic ' : '';
+    ctx.font = `${italic}${weight} ${fontPx}px ${tokens.fontFamily}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    const lines = wrapTitleLines(
+      node.title,
+      maxTextWidth,
+      (s) => ctx.measureText(s).width,
+      maxLines,
+    );
+    if (lines.length === 0) return;
+    const blockHeight = lines.length * lineHeight;
+    let y = -blockHeight / 2 + lineHeight / 2;
+    ctx.fillStyle = fg;
+    for (const line of lines) {
+      ctx.fillText(line, textLeft, y);
+      if (node.underline || node.strike) {
+        const lineWidthPx = ctx.measureText(line).width;
+        ctx.save();
+        ctx.strokeStyle = fg;
+        ctx.lineWidth = Math.max(1, fontPx / 14);
+        if (node.underline) {
+          ctx.beginPath();
+          ctx.moveTo(textLeft, y + fontPx * 0.45);
+          ctx.lineTo(textLeft + lineWidthPx, y + fontPx * 0.45);
+          ctx.stroke();
+        }
+        if (node.strike) {
+          ctx.beginPath();
+          ctx.moveTo(textLeft, y);
+          ctx.lineTo(textLeft + lineWidthPx, y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      y += lineHeight;
+    }
+  }
+
+  /** Иконка мысли в полосе облачка: эмодзи текстом, картинка/Lucide/облачко — растром. */
+  function drawCloudIcon(
+    ctx: CanvasRenderingContext2D,
+    node: TimelapseNode,
+    cx: number,
+    cy: number,
+    size: number,
+    fg: string,
+  ): void {
+    if (node.iconKind === 'emoji') {
+      if (node.iconText === '') return;
+      ctx.save();
+      ctx.font = `${Math.round(size)}px ${EMOJI_FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = fg;
+      ctx.fillText(node.iconText, cx, cy);
+      ctx.restore();
+      return;
+    }
+    const img = iconRasterFor(node);
+    if (img !== null) drawImageContained(ctx, img, cx, cy, size);
+  }
+
+  /** Имя мысли СВЕРХУ мини-облачка (ревизия 7a6e7cdd): экранный кегль с гало темы. */
+  function drawCloudName(
+    ctx: CanvasRenderingContext2D,
+    title: string,
+    w: number,
+    h: number,
+  ): void {
+    if (title === '') return;
+    ctx.font = `400 ${CLOUD_NAME_FONT_PX}px ${tokens.fontFamily}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    const text = truncateToWidth(ctx, title, CLOUD_NAME_MAX_WIDTH_PX);
+    if (text === '') return;
+    const y = -h / 2 - CLOUD_NAME_GAP_PX;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = tokens.background;
+    ctx.strokeText(text, 0, y);
+    ctx.fillStyle = tokens.text;
+    ctx.fillText(text, 0, y);
+  }
+
+  /** Техническая точка (режим «points», сверх бюджета облачков): экранный радиус от веса. */
+  function paintPoint(node: TimelapseNode, ctx: CanvasRenderingContext2D, viewScaleNow: number): void {
+    const cx = node.x ?? 0;
+    const cy = node.y ?? 0;
+    const r = pointRadius(node.degree, node.highlighted);
+    const inactive = node.state !== NODE_ACTIVE;
+    const color = node.highlighted
+      ? highlightNodeCss
+      : inactive
+        ? inactiveNodeCss
+        : activeNodeCss;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(1 / viewScaleNow, 1 / viewScaleNow);
+    ctx.globalAlpha = inactive ? CLOUD_INACTIVE_ALPHA : 1;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function paintNodeObject(
+    node: TimelapseNode,
+    ctx: CanvasRenderingContext2D,
+    viewScaleNow: number,
+    hovered: boolean,
+  ): void {
+    if (!node.visible) return;
+    if (cloudMode === 'points') paintPoint(node, ctx, viewScaleNow);
+    else paintCloud(node, ctx, viewScaleNow, hovered);
+  }
+
+  /** Маска хит-теста облачка на shadow-canvas force-graph (графовые координаты). */
+  function paintPointerArea(
+    node: TimelapseNode,
+    paintColor: string,
+    ctx: CanvasRenderingContext2D,
+    scaleNow: number,
+  ): void {
+    if (!node.visible) return;
+    ctx.save();
+    ctx.translate(node.x ?? 0, node.y ?? 0);
+    ctx.fillStyle = paintColor;
+    if (cloudMode === 'points') {
+      const r = pointRadius(node.degree, node.highlighted) / Math.max(scaleNow, 1e-6);
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 4 / Math.max(scaleNow, 1e-6), 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const pad = 4 / Math.max(scaleNow, 1e-6);
+      const w = node.cloudWidth + pad * 2;
+      const h = node.cloudHeight + pad * 2;
+      roundedRectPath(ctx, -w / 2, -h / 2, w, h, cloudCornerRadius(h));
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // --- Синхронизация данных графа и кадра -----------------------------------
+
+  const NODE_VISIBILITY = (node: TimelapseNode): boolean => node.visible;
+  const LINK_VISIBILITY = (link: TimelapseGraphLink): boolean => link.visible;
+
+  function makeNode(
+    thought: IndexedThought,
+    ci: number,
+    next: TimelapseFrame,
+    initial: boolean,
+  ): TimelapseNode {
+    const node: TimelapseNode = {
+      id: thought.id,
+      ci,
+      visible: false,
+      state: NODE_ABSENT,
+      highlighted: false,
+      degree: 0,
+      freshnessMs: 0,
+      cloudWidth: CLOUD_BASE_WIDTH,
+      cloudHeight: CLOUD_MIN_HEIGHT,
+      bg: null,
+      fg: null,
+      title: '',
+      bold: false,
+      italic: false,
+      underline: false,
+      strike: false,
+      iconKind: 'default',
+      iconText: '',
+      iconSrc: '',
+      iconColor: null,
+    };
+    const cached = detailsCache.get(thought.id);
+    if (cached !== undefined) applyNodeDetails(node, cached);
+    if (initial) {
+      const state = next.nodeState[ci] ?? NODE_ABSENT;
+      if (state !== NODE_ABSENT) {
+        node.visible = true;
+        node.state = state;
+        const [x, y] = cloudInitialPosition(ci);
+        node.x = x;
+        node.y = y;
+      }
+    }
+    return node;
+  }
+
+  /** Пустой узел-заглушка (ссылка индекса всегда указывает на существующую мысль). */
+  function blankNode(): TimelapseNode {
+    return {
+      id: '',
+      ci: -1,
+      visible: false,
+      state: NODE_ABSENT,
+      highlighted: false,
+      degree: 0,
+      freshnessMs: 0,
+      cloudWidth: CLOUD_BASE_WIDTH,
+      cloudHeight: CLOUD_MIN_HEIGHT,
+      bg: null,
+      fg: null,
+      title: '',
+      bold: false,
+      italic: false,
+      underline: false,
+      strike: false,
+      iconKind: 'default',
+      iconText: '',
+      iconSrc: '',
+      iconColor: null,
+    };
+  }
+
+  function makeLink(row: IndexedLink): TimelapseGraphLink {
+    const sNode = nodes[row.source];
+    const tNode = nodes[row.target];
+    return {
+      id: row.id,
+      source: sNode?.id ?? '',
+      target: tNode?.id ?? '',
+      sNode: sNode ?? blankNode(),
+      tNode: tNode ?? blankNode(),
+      typeId: row.typeId,
+      visible: false,
+      state: LINK_ABSENT,
+      highlighted: false,
+      color: 'transparent',
+      colorActive: 'transparent',
+      colorInactive: 'transparent',
+      width: 1,
+      dashBase: null,
+      styleKey: '',
+      spring: 0,
+    };
+  }
+
+  /**
+   * Синхронизировать объекты узлов/связей со структурой индекса: полная
+   * пересборка при смене набора (загрузка/отбор) или дозапись хвоста при живом
+   * добавлении (укладка сохраняется). `true` — набор передан в движок заново.
+   */
+  function ensureStructure(next: TimelapseFrame): boolean {
+    if (index === null) return false;
+    const nCount = index.thoughts.length;
+    const lCount = index.links.length;
+    if (structureMode === 'reset' || nodes.length > nCount || links.length > lCount) {
+      nodes = index.thoughts.map((thought, i) => makeNode(thought, i, next, true));
+      links = index.links.map((row) => makeLink(row));
+      nodeById = new Map();
+      for (const node of nodes) nodeById.set(node.id, node);
+      structureMode = 'none';
+      return true;
+    }
+    let changed = false;
+    if (nodes.length < nCount) {
+      for (let i = nodes.length; i < nCount; i += 1) {
+        const thought = index.thoughts[i]!;
+        const node = makeNode(thought, i, next, false);
+        nodes.push(node);
+        nodeById.set(node.id, node);
+      }
+      changed = true;
+    }
+    if (links.length < lCount) {
+      for (let i = links.length; i < lCount; i += 1) links.push(makeLink(index.links[i]!));
+      changed = true;
+    }
+    structureMode = 'none';
+    return changed;
+  }
+
+  /** Обновить состояние/размеры узлов из кадра; `true` — видимость изменилась (перегрев). */
+  function syncNodes(next: TimelapseFrame): boolean {
+    let structureChanged = false;
+    const count = Math.min(nodes.length, next.nodeState.length);
+    for (let i = 0; i < count; i += 1) {
+      const node = nodes[i]!;
+      const state = next.nodeState[i] ?? NODE_ABSENT;
+      const visible = state !== NODE_ABSENT;
+      const highlighted = (next.nodeHighlighted[i] ?? 0) !== 0;
+      const degree = next.nodeDegree[i] ?? 0;
+      const wasVisible = node.visible;
+      node.state = state;
+      node.highlighted = highlighted;
+      node.degree = degree;
+      node.freshnessMs = next.nodeFreshness[i] ?? 0;
+      node.visible = visible;
+      const size = cloudSize(degree, highlighted);
+      node.cloudWidth = size.width;
+      node.cloudHeight = size.height;
+      if (visible && !wasVisible) {
+        // Новая мысль появляется в центре с детерминированным джиттером (fd469055).
+        const [x, y] = cloudSpawnPosition(i);
+        node.x = x;
+        node.y = y;
+        node.vx = 0;
+        node.vy = 0;
+        structureChanged = true;
+      } else if (!visible && wasVisible) {
+        structureChanged = true;
+      }
+    }
+    return structureChanged;
+  }
+
+  /** Стиль линии связи: цвет/стиль/толщина как у рёбер карты (`canvas/links.ts`). */
+  function linkStyleFor(row: IndexedLink): { color: string; width: number; dash: number[] | null } {
+    const type = resolveLinkTypeVisual(store.state.linkTypes, row.typeId);
+    const rawColor = row.color ?? type.color ?? tokens.linkDefault;
+    const color = resolveCssColor(rawColor) ?? tokens.linkDefault;
+    const styleName = row.style ?? type.style;
+    const dash = styleName === 'dashed' ? [6, 4] : styleName === 'dotted' ? [2, 4] : null;
+    const rawWidth = row.width ?? type.width;
+    const width = typeof rawWidth === 'number' && Number.isFinite(rawWidth) && rawWidth > 0 ? rawWidth : 1;
+    return { color, width, dash };
+  }
+
+  /** Обновить связи кадра: стиль из свойств, пружины из давности и веса. */
+  function syncLinks(next: TimelapseFrame): boolean {
+    if (index === null) return false;
+    let structureChanged = false;
+    const count = Math.min(links.length, next.linkState.length);
+    for (let i = 0; i < count; i += 1) {
+      const link = links[i]!;
+      const row = index.links[i]!;
+      const state = next.linkState[i] ?? LINK_ABSENT;
+      const visible = state !== LINK_ABSENT;
+      const highlighted = (next.linkHighlighted[i] ?? 0) !== 0;
+      const wasVisible = link.visible;
+      link.state = state;
+      link.highlighted = highlighted;
+      link.visible = visible;
+      if (visible !== wasVisible) structureChanged = true;
+      if (!visible) {
+        link.spring = 0;
+        continue;
+      }
+      const styleKey = `${row.typeId ?? ''}|${row.color ?? ''}|${row.style ?? ''}|${row.width ?? ''}`;
+      if (link.styleKey !== styleKey) {
+        link.styleKey = styleKey;
+        const style = linkStyleFor(row);
+        link.width = style.width;
+        link.dashBase = style.dash;
+        link.colorActive = rgbaString(style.color, LINK_ACTIVE_ALPHA);
+        link.colorInactive = rgbaString(style.color, LINK_INACTIVE_ALPHA);
+      }
+      link.color = highlighted
+        ? highlightLinkCss
+        : state === LINK_ACTIVE
+          ? link.colorActive
+          : link.colorInactive;
+      const source = link.sNode;
+      const target = link.tNode;
+      link.spring =
+        source.ci >= 0 && target.ci >= 0
+          ? cloudSpringStrength(
+              source.freshnessMs,
+              target.freshnessMs,
+              positionMs,
+              source.degree,
+              target.degree,
+            )
+          : 0;
+    }
+    return structureChanged;
+  }
+
+  /** Толщина линии на экране, CSS px: от свойств связи, растёт при приближении, не ниже 1 px. */
+  function linkWidthPx(link: TimelapseGraphLink): number {
+    const base = link.width > 0 ? link.width : 1;
+    const factor = Math.max(1, Math.min(3, viewScale / Math.max(lastFitZoom, 1e-6)));
+    return Math.max(1, base * factor);
+  }
+
+  /** Штрих линии в графовых единицах: постоянен на экране (делится на масштаб). */
+  function linkLineDash(link: TimelapseGraphLink): number[] | null {
+    if (link.dashBase === null) return null;
+    const k = Math.max(viewScale, 1e-6);
+    return link.dashBase.map((segment) => segment / k);
+  }
+
+  /**
+   * Вписать в кадр видимые облачка по фактическому bbox их позиций (ревизия
+   * 24.12.2026, ошибка 24bd993c): центр рамки — центр bbox с половинками
+   * облачков, масштаб — `fitViewFor` (не меньше `MIN_FIT_SPAN`, не больше
+   * `FIT_ZOOM_MAX`); `duration` — плавный дот (при воспроизведении
+   * `FIT_DOT_MS`).
    */
   function fitNetwork(duration = 0): void {
     if (graph === null || !ready || frame === null) return;
-    const current = graph.getPointPositionsArray(positions);
-    if (current.length >= positions.length) positions.set(current);
-    const bounds = visibleBounds(
-      positions,
-      (i) => (frame?.nodeState[i] ?? NODE_ABSENT) !== NODE_ABSENT,
-    );
-    if (bounds === null) return;
-    graph.fitViewByPointPositions(fitRectFor(bounds, TIMELAPSE_SPACE_SIZE), duration, 0.1, false);
-    lastFitZoom = Math.max(1e-6, graph.getZoomLevel());
+    if (!(viewWidth > 0) || !(viewHeight > 0)) return;
+    const centers: number[] = [];
+    let maxWidth = 0;
+    let maxHeight = 0;
+    for (const node of nodes) {
+      if (!node.visible) continue;
+      const x = node.x ?? Number.NaN;
+      const y = node.y ?? Number.NaN;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      centers.push(x, y);
+      if (node.cloudWidth > maxWidth) maxWidth = node.cloudWidth;
+      if (node.cloudHeight > maxHeight) maxHeight = node.cloudHeight;
+    }
+    const centerBounds = visibleBounds(centers, () => true);
+    if (centerBounds === null) return;
+    const bounds: VisibleBounds = {
+      minX: centerBounds.minX - maxWidth / 2,
+      maxX: centerBounds.maxX + maxWidth / 2,
+      minY: centerBounds.minY - maxHeight / 2,
+      maxY: centerBounds.maxY + maxHeight / 2,
+      count: centerBounds.count,
+    };
+    const view = fitViewFor(bounds, {
+      width: viewWidth,
+      height: viewHeight,
+      minZoom: TIMELAPSE_MIN_ZOOM,
+      maxZoom: FIT_ZOOM_MAX,
+    });
+    if (view === null) return;
+    graph.centerAt(view.cx, view.cy, duration);
+    graph.zoom(view.zoom, duration);
+    lastFitZoom = view.zoom;
   }
 
-  /** Переключить жесты cosmos по состоянию воспроизведения (только пауза). */
-  function syncGestures(): void {
-    if (graph === null || !ready) return;
-    graph.setConfigPartial({ enableZoom: !playing, enableDrag: !playing });
-  }
-
-  // --- Применение кадра к движку -------------------------------------------
-
-  function writeColors(next: TimelapseFrame): Float32Array {
-    const colors = new Float32Array(next.nodeState.length * 4);
-    const active = colorToUnitRgba(palette.activeNode);
-    const inactive = colorToUnitRgba(palette.inactiveNode);
-    const highlighted = colorToUnitRgba(palette.highlightNode);
-    for (let i = 0; i < next.nodeState.length; i += 1) {
-      const state = next.nodeState[i]!;
-      const hl = (next.nodeHighlighted[i] ?? 0) !== 0;
-      const color = hl && state !== NODE_ABSENT ? highlighted : state === NODE_ACTIVE ? active : inactive;
-      const offset = i * 4;
-      colors[offset] = color[0];
-      colors[offset + 1] = color[1];
-      colors[offset + 2] = color[2];
-      colors[offset + 3] = color[3];
+  /** Сколько видимых мыслей кадра сейчас в поле зрения (для политики камеры). */
+  function countNodesInView(): number {
+    if (graph === null || !ready) return frame?.visibleNodeCount ?? 0;
+    if (!(viewWidth > 0) || !(viewHeight > 0)) return frame?.visibleNodeCount ?? 0;
+    let count = 0;
+    for (const node of nodes) {
+      if (!node.visible) continue;
+      const x = node.x ?? Number.NaN;
+      const y = node.y ?? Number.NaN;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      const pt = graph.graph2ScreenCoords(x, y);
+      if (pointInView(pt.x, pt.y, viewWidth, viewHeight, 0)) count += 1;
     }
-    return colors;
-  }
-
-  function applyPositions(next: TimelapseFrame): void {
-    if (graph === null) return;
-    const n = next.nodeState.length;
-    const newlyVisible: number[] = [];
-    const newlyAbsent: number[] = [];
-    for (let i = 0; i < n; i += 1) {
-      const prev = prevNodeState[i] ?? NODE_ABSENT;
-      const cur = next.nodeState[i] ?? NODE_ABSENT;
-      if (cur !== NODE_ABSENT && prev === NODE_ABSENT) newlyVisible.push(i);
-      else if (cur === NODE_ABSENT && prev !== NODE_ABSENT) newlyAbsent.push(i);
-    }
-
-    if (pendingReset) {
-      // Полная перезаливка: новый набор точек/связей (загрузка, отбор).
-      positions = new Float32Array(n * 2);
-      positions.fill(Number.NaN);
-      for (const i of newlyVisible) {
-        const [x, y] = centerPosition(i, TIMELAPSE_SPACE_SIZE);
-        positions[i * 2] = x;
-        positions[i * 2 + 1] = y;
-      }
-      graph.setPointPositions(positions, true);
-      graph.setPointColors(writeColors(next));
-      graph.setPointSizes(nodeSizes(next.nodeDegree, next.nodeHighlighted));
-      pendingReset = false;
-    } else {
-      if (newlyAbsent.length > 0) {
-        // Нужны актуальные GPU-позиции остальных точек, чтобы полная
-        // перезаливка не сбросила укладку (NaN снимает точку с отрисовки).
-        const read = graph.getPointPositionsArray(positions);
-        if (read.length === positions.length) positions.set(read);
-        for (const i of newlyAbsent) {
-          positions[i * 2] = Number.NaN;
-          positions[i * 2 + 1] = Number.NaN;
-        }
-        for (const i of newlyVisible) {
-          const [x, y] = centerPosition(i, TIMELAPSE_SPACE_SIZE);
-          positions[i * 2] = x;
-          positions[i * 2 + 1] = y;
-        }
-        // Точки, ставшие видимыми, но с NaN-позицией (догоняем после сбоя).
-        for (let i = 0; i < n; i += 1) {
-          if ((next.nodeState[i] ?? 0) !== NODE_ABSENT && !Number.isFinite(positions[i * 2] ?? Number.NaN)) {
-            const [x, y] = centerPosition(i, TIMELAPSE_SPACE_SIZE);
-            positions[i * 2] = x;
-            positions[i * 2 + 1] = y;
-          }
-        }
-        graph.setPointPositions(positions, true);
-      } else if (newlyVisible.length > 0) {
-        if (newlyVisible.length > 1000) {
-          for (const i of newlyVisible) {
-            const [x, y] = centerPosition(i, TIMELAPSE_SPACE_SIZE);
-            positions[i * 2] = x;
-            positions[i * 2 + 1] = y;
-          }
-          graph.setPointPositions(positions, true);
-        } else {
-          const indices: number[] = [];
-          const coords: number[] = [];
-          for (const i of newlyVisible) {
-            const [x, y] = centerPosition(i, TIMELAPSE_SPACE_SIZE);
-            positions[i * 2] = x;
-            positions[i * 2 + 1] = y;
-            indices.push(i);
-            coords.push(x, y);
-          }
-          graph.setPointPositionsByIndices(indices, coords);
-        }
-      }
-      graph.setPointColors(writeColors(next));
-      graph.setPointSizes(nodeSizes(next.nodeDegree, next.nodeHighlighted));
-    }
-  }
-
-  function applyLinks(next: TimelapseFrame): boolean {
-    if (graph === null) return false;
-    const m = next.linkState.length;
-    let setChanged = !linkSetInitialized || prevLinkState.length !== m;
-    let visualChanged = setChanged;
-    const pairCount = next.visibleLinkCount;
-    const pairs = new Uint32Array(pairCount * 2);
-    const colors = new Float32Array(pairCount * 4);
-    const strengths = new Float32Array(pairCount);
-    const links = index!.links;
-    const activeLink = colorToUnitRgba(palette.activeLink);
-    const inactiveLink = colorToUnitRgba(palette.inactiveLink);
-    const highlightLink = colorToUnitRgba(palette.highlightLink);
-    const indices: number[] = [];
-    let cursor = 0;
-
-    if (!setChanged) {
-      for (let i = 0; i < m; i += 1) {
-        if (
-          (next.linkState[i] ?? 0) !== (prevLinkState[i] ?? 0) ||
-          (next.linkHighlighted[i] ?? 0) !== (prevLinkHighlighted[i] ?? 0)
-        ) {
-          visualChanged = true;
-          setChanged = true;
-          break;
-        }
-      }
-    }
-
-    for (let i = 0; i < m; i += 1) {
-      if ((next.linkState[i] ?? 0) === LINK_ABSENT) continue;
-      const link = links[i]!;
-      indices.push(i);
-      pairs[cursor * 2] = link.source;
-      pairs[cursor * 2 + 1] = link.target;
-      const highlighted = (next.linkHighlighted[i] ?? 0) !== 0;
-      const color =
-        highlighted
-          ? highlightLink
-          : next.linkState[i] === 1
-            ? activeLink
-            : inactiveLink;
-      colors[cursor * 4] = color[0];
-      colors[cursor * 4 + 1] = color[1];
-      colors[cursor * 4 + 2] = color[2];
-      colors[cursor * 4 + 3] = color[3];
-      strengths[cursor] = linkStrengthFor(
-        next.nodeFreshness[link.source] ?? positionMs,
-        next.nodeFreshness[link.target] ?? positionMs,
-        positionMs,
-      );
-      cursor += 1;
-    }
-
-    visibleLinkIndices = indices;
-    if (setChanged || visualChanged) {
-      graph.setLinks(pairs);
-      if (pairCount > 0) {
-        graph.setLinkColors(colors);
-        graph.setLinkStrength(strengths);
-      }
-      linkSetInitialized = true;
-      return true;
-    }
-    // Тот же состав связей: обновляем только силы пружин (давность могла
-    // измениться при сдвиге позиции).
-    if (pairCount > 0) graph.setLinkStrength(strengths);
-    return false;
+    return count;
   }
 
   function applyFrame(
     next: TimelapseFrame,
-    opts: { cameraEvent: 'play-frame' | 'manual-jump' | 'filter-change' | 'pause' | 'live-update'; fit?: boolean },
+    opts: {
+      cameraEvent: 'play-frame' | 'manual-jump' | 'filter-change' | 'pause' | 'live-update';
+      fit?: boolean;
+    },
   ): void {
     if (graph === null || index === null) return;
     hideLinkLabel();
     frame = next;
     positionMs = next.positionMs;
-    applyPositions(next);
-    const linksChanged = applyLinks(next);
-
-    // Сдвигаем прежние состояния после применения.
-    prevNodeState = next.nodeState.slice();
-    prevNodeHighlighted = next.nodeHighlighted.slice();
-    prevLinkState = next.linkState.slice();
-    prevLinkHighlighted = next.linkHighlighted.slice();
-
-    // Перегрев симуляции: новые точки/связи плавно расходятся; при смене
-    // только цветов/размеров (например, подсветка) симуляцию не трогаем.
-    const requiresSim = linksChanged || next.visibleNodeCount !== prevVisibleNodeCount;
-    prevVisibleNodeCount = next.visibleNodeCount;
-    if (requiresSim) {
-      const alpha = playing ? 0.35 : 0.6;
-      graph.render(alpha, 0);
-      if (!graph.isSimulationRunning) graph.start(alpha);
-    } else {
-      graph.render(undefined, 0);
+    const visible = next.visibleNodeCount;
+    const mode: TimelapseCloudMode =
+      visible === 0 ? 'none' : visible <= CLOUD_BUDGET ? 'clouds' : 'points';
+    if (mode !== cloudMode) {
+      cloudMode = mode;
+      if (mode !== 'clouds') hoveredNodeId = null;
     }
+    const dataChanged = ensureStructure(next);
+    if (dataChanged) graph.graphData({ nodes, links });
+    const nodesChanged = syncNodes(next);
+    const linksChanged = syncLinks(next);
+    if (!dataChanged && (nodesChanged || linksChanged)) graph.d3ReheatSimulation();
 
-    // Камера: политика вынесена в camera.ts.
     let fit = opts.fit === true;
     if (!fit) {
       const action = cameraActionFor({
         kind: opts.cameraEvent,
         playing,
         visibleNodeCount: next.visibleNodeCount,
-        nodesInViewCount: countNodesInView(next),
+        nodesInViewCount: countNodesInView(),
       });
       fit = action === 'fit';
     }
     if (fit) fitNetwork(playing ? FIT_DOT_MS : 0);
 
-    // Оверлей облачков: набор кандидатов мог измениться.
-    syncCloudSelection(next, false);
+    scheduleDetails();
+    requestRedraw();
     emitFrame();
-  }
-
-  /** Сколько видимых мыслей кадра сейчас в поле зрения (для политики камеры). */
-  function countNodesInView(next: TimelapseFrame): number {
-    if (graph === null || !ready) return next.visibleNodeCount;
-    try {
-      const sample = graph.getSampledPoints({ nonBlocking: true });
-      let count = 0;
-      for (const pointIndex of sample.indices) {
-        if ((next.nodeState[pointIndex] ?? NODE_ABSENT) !== NODE_ABSENT) count += 1;
-      }
-      return count;
-    } catch {
-      return next.visibleNodeCount > 0 ? 1 : 0;
-    }
   }
 
   /** Пересчитать кадр по текущей позиции и применить. */
@@ -726,403 +1489,224 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     applyFrame(next, { cameraEvent, fit: opts.fit });
   }
 
-  // --- Облачка --------------------------------------------------------------
+  // --- Жесты, наведение, подпись связи --------------------------------------
 
-  function currentVisibleIds(next: TimelapseFrame): string[] {
-    if (index === null || next.visibleNodeCount === 0 || next.visibleNodeCount > CLOUD_DOM_BUDGET) {
-      return [];
-    }
-    const ids: string[] = [];
-    for (let i = 0; i < next.nodeState.length; i += 1) {
-      if ((next.nodeState[i] ?? NODE_ABSENT) !== NODE_ABSENT) ids.push(index.thoughts[i]!.id);
-    }
-    return ids;
+  /** Жесты только на паузе (eaea1293): драг, зум/пан указателем, hover. */
+  function syncGestures(): void {
+    if (graph === null || !ready) return;
+    graph.enableNodeDrag(!playing);
+    graph.enableZoomInteraction(() => !playing);
+    graph.enablePanInteraction(() => !playing);
+    graph.enablePointerInteraction(!playing);
   }
 
-  /**
-   * Режим слоя мыслей. Двухрежимности «точки ↔ облачка» по масштабу больше
-   * нет (ревизия 24.12.2026, ошибка 24bd993c): пока видимый набор
-   * укладывается в бюджет DOM — эллипсы с именами на ЛЮБОМ масштабе; сверх
-   * бюджета (30k-профиль) — технические точки cosmos.
-   */
-  function cloudModeFor(next: TimelapseFrame, ids: string[]): TimelapseCloudMode {
-    if (next.visibleNodeCount === 0) return 'none';
-    if (ids.length === 0) return 'points';
-    if (graph === null || !ready) return 'points';
-    return 'ellipses';
-  }
-
-  /** Цвет фона облачка мысли — как на карте (resolveCloudStyle + адаптация). */
-  function cloudBackgroundFor(ref: ThoughtRef | undefined): string | null {
-    if (ref === undefined) return null;
-    try {
-      // Визуальные поля мысли читает только канон облачка (guard-thought-cloud):
-      // передаём ThoughtRef целиком, без доступа к fg_color/bg_color/font_*.
-      const style = resolveCloudStyle(ref);
-      return adaptThoughtColors({ fg: style.fg, bg: style.bg }).bg;
-    } catch {
-      return null;
-    }
-  }
-
-  function requestDetails(ids: readonly string[]): void {
-    if (detailsLoading) return;
-    const missing: string[] = [];
-    for (const id of ids) {
-      if (!detailsCache.has(id) && missing.length < 100) missing.push(id);
-    }
-    if (missing.length === 0) return;
-    detailsLoading = true;
-    void etn.thoughts
-      .resolve(currentNetworkId(), missing)
-      .then((refs) => {
-        for (const ref of refs) detailsCache.set(ref.id, ref);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        detailsLoading = false;
-        if (destroyed) return;
-        // Продолжить загрузку оставшихся и перестроить облачка.
-        requestDetails(cloudDesiredIds);
-        if (frame !== null) syncCloudSelection(frame, true);
-      });
-  }
-
-  /**
-   * Эллипс и подпись-имя над ним: размер и цвет — из кадра и стиля облачка
-   * (как на карте); имя — из загруженных деталей мысли (до загрузки пусто).
-   */
-  function applyCloudElementStyle(id: string, el: CloudElement): void {
-    if (index === null || frame === null) return;
-    const ci = index.thoughtIndexById.get(id);
-    if (ci === undefined) return;
-    const state = frame.nodeState[ci] ?? NODE_ACTIVE;
-    const highlighted = (frame.nodeHighlighted[ci] ?? 0) !== 0;
-    const size = ellipseSize(frame.nodeDegree[ci] ?? 0, highlighted);
-    el.wrapper.style.width = `${size.width}px`;
-    el.wrapper.style.height = `${size.height}px`;
-    el.wrapper.dataset['ellipseWidth'] = String(size.width);
-    el.wrapper.dataset['ellipseHeight'] = String(size.height);
-    el.wrapper.classList.toggle('dim', state !== NODE_ACTIVE);
-    el.wrapper.classList.toggle('highlighted', highlighted);
-    const ref = detailsCache.get(id);
-    const background = cloudBackgroundFor(ref);
-    el.ellipse.style.background = background ?? '';
-    const title = ref?.title ?? '';
-    el.name.textContent = title;
-    el.wrapper.setAttribute('title', title);
-  }
-
-  /**
-   * Перетаскивание эллипса на паузе (ревизия 24.12.2026, ошибка 24bd993c):
-   * фиксация точки в cosmos → `setPointPosition` двигает ноду, симуляция
-   * расталкивает соседей и тянет связи; короткий жест без смещения — клик
-   * (открыть запись в дневнике), правый клик — меню мысли. На воспроизведении
-   * драг выключен (eaea1293).
-   */
-  function wireCloudPointer(el: CloudElement, id: string, ci: number): void {
-    const { wrapper } = el;
-    const onMove = (event: PointerEvent): void => {
-      if (drag === null || drag.pointerId !== event.pointerId || graph === null) return;
-      const dx = event.clientX - drag.startX;
-      const dy = event.clientY - drag.startY;
-      if (!drag.moved && Math.abs(dx) + Math.abs(dy) < DRAG_THRESHOLD_PX) return;
-      drag.moved = true;
-      const rect = root.getBoundingClientRect();
-      const sx = event.clientX - rect.left;
-      const sy = event.clientY - rect.top;
-      drag.screenX = sx;
-      drag.screenY = sy;
-      const space = graph.screenToSpacePosition([sx, sy]);
-      graph.setPointPosition(drag.ci, space[0], space[1]);
-      if (!graph.isSimulationRunning) graph.start(0.3);
-      wrapper.classList.remove('hidden');
-      wrapper.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%, -50%)`;
+  function handleLinkHover(link: TimelapseGraphLink | null): void {
+    if (link === null) {
       hideLinkLabel();
-    };
-    const finish = (event: PointerEvent, allowClick: boolean): void => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onCancel);
-      if (drag === null || drag.pointerId !== event.pointerId) return;
-      const active = drag;
-      drag = null;
-      if (graph !== null && !active.wasPinned) graph.setPinnedPoint(active.ci, false);
-      if (allowClick) {
-        lastGestureClickId = id;
-        lastGestureClickAt = gestureClickNow();
-        if (!active.moved && !playing) callbacks.onThoughtClick(id);
-      }
-    };
-    const onUp = (event: PointerEvent): void => finish(event, true);
-    const onCancel = (event: PointerEvent): void => finish(event, false);
-    wrapper.addEventListener('pointerdown', (event) => {
-      if (playing || event.button !== 0 || graph === null || !ready) return;
-      drag = {
-        id,
-        ci,
-        pointerId: event.pointerId,
-        startX: event.clientX,
-        startY: event.clientY,
-        moved: false,
-        wasPinned: graph.isPointPinned(ci),
-        screenX: 0,
-        screenY: 0,
-      };
-      graph.setPinnedPoint(ci, true);
-      // Без захвата указателя (собственный pointer-drag разделителя запрещён):
-      // ведём жест по window, пока кнопка не отпущена (как drag-cloud на карте).
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onCancel);
-      event.preventDefault();
-    });
-    wrapper.addEventListener('click', () => {
-      if (playing) return;
-      if (lastGestureClickId === id && gestureClickNow() - lastGestureClickAt < 600) return;
-      callbacks.onThoughtClick(id);
-    });
-    wrapper.addEventListener('contextmenu', (event) => {
-      if (playing) return;
-      event.preventDefault();
-      callbacks.onThoughtMenu(event, id, detailsCache.get(id)?.title ?? id);
-    });
+      return;
+    }
+    if (playing) return;
+    showLinkLabel(link.typeId);
   }
 
-  /**
-   * Снимает измеренные стили эллипса и подписи-имени для композитора ролика
-   * (задача de752e56): геометрия эллипса, его фон/рамка/тень, имя — над
-   * эллипсом (отрицательный `y`, центрировано по ширине). Позиция центра
-   * подставляется на кадре (`exportSnapshot`).
-   */
-  function measureCloudStatic(id: string, el: CloudElement): ExportCloudSnapshot | null {
-    try {
-      const width = el.ellipse.offsetWidth;
-      const height = el.ellipse.offsetHeight;
-      if (!(width > 0) || !(height > 0)) return null;
-      const cs = getComputedStyle(el.ellipse);
-      const borderWidth = parseFloat(cs.borderTopWidth) || 0;
-      const rawOpacity = parseFloat(cs.opacity);
-      const opacity = Number.isFinite(rawOpacity) ? rawOpacity : 1;
-      const ts = getComputedStyle(el.name);
-      const fontSize = parseFloat(ts.fontSize) || 10;
-      const rawLineHeight = parseFloat(ts.lineHeight);
-      const lineHeight =
-        Number.isFinite(rawLineHeight) && rawLineHeight > 0 ? rawLineHeight : fontSize * 1.35;
-      const nameWidth = el.name.offsetWidth;
-      const nameHeight = el.name.offsetHeight;
-      return {
-        thoughtId: id,
-        cx: 0,
-        cy: 0,
-        width,
-        height,
-        background: cs.backgroundColor,
-        borderColor: cs.borderTopColor,
-        borderWidth,
-        // Эллипс: экспорт рисует ctx.ellipse по cloudEllipseRadii
-        // (a94d1281); радиус здесь — меньшая полуось для структуры снимка.
-        borderRadius: Math.min(width, height) / 2,
-        opacity,
-        color: ts.color,
-        boxShadow: cs.boxShadow,
-        icon: null,
-        title: {
-          x: nameWidth > 0 ? Math.round((width - nameWidth) / 2) : 0,
-          y: -(nameHeight + CLOUD_NAME_GAP_PX),
-          width: Math.max(1, nameWidth),
-          height: Math.max(1, nameHeight),
-          text: el.name.textContent ?? '',
-          fontFamily: ts.fontFamily,
+  // --- Замеры и диагностика -------------------------------------------------
+
+  function measureContext(): CanvasRenderingContext2D | null {
+    if (measureCtx === null) {
+      try {
+        measureCtx = document.createElement('canvas').getContext('2d');
+      } catch {
+        measureCtx = null;
+      }
+    }
+    return measureCtx;
+  }
+
+  /** Облачка для композитора ролика: геометрия/цвета/иконка/имя (задача de752e56). */
+  function buildExportClouds(): ExportCloudSnapshot[] {
+    const clouds: ExportCloudSnapshot[] = [];
+    if (graph === null || !ready || cloudMode !== 'clouds') return clouds;
+    const measurer = measureContext();
+    const width = viewWidth > 0 ? viewWidth : root.clientWidth;
+    const height = viewHeight > 0 ? viewHeight : root.clientHeight;
+    for (const node of nodes) {
+      if (!node.visible) continue;
+      const x = node.x ?? Number.NaN;
+      const y = node.y ?? Number.NaN;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      const pt = graph.graph2ScreenCoords(x, y);
+      if (
+        pt.x < -EXPORT_OFFSCREEN_MARGIN ||
+        pt.y < -EXPORT_OFFSCREEN_MARGIN ||
+        pt.x > width + EXPORT_OFFSCREEN_MARGIN ||
+        pt.y > height + EXPORT_OFFSCREEN_MARGIN
+      ) {
+        continue;
+      }
+      const w = node.cloudWidth * viewScale;
+      const h = node.cloudHeight * viewScale;
+      if (!(w > 1) || !(h > 1)) continue;
+      const detail = cloudDetailFactor(w);
+      const inactive = node.state !== NODE_ACTIVE;
+      const normal = detail >= 0.5;
+      const fg = node.fg ?? tokens.text;
+      const bg = node.bg ?? tokens.surface;
+      const radius = cloudCornerRadius(node.cloudHeight) * viewScale;
+      let icon: ExportIconSnapshot | null = null;
+      let title: ExportTitleSnapshot;
+      if (normal) {
+        const fontPx = Math.max(9, Math.round(h * CLOUD_FONT_RATIO));
+        const lineHeight = Math.max(1, Math.round(fontPx * 1.25));
+        const bandWidth = Math.min(w * 0.42, Math.round(fontPx * 2.35));
+        const iconSize = Math.round(fontPx * 1.45);
+        const iconX = bandWidth / 2 - iconSize / 2;
+        const iconY = h / 2 - iconSize / 2;
+        if (node.iconKind === 'emoji' && node.iconText !== '') {
+          icon = {
+            kind: 'text',
+            x: iconX,
+            y: iconY,
+            width: iconSize,
+            height: iconSize,
+            text: node.iconText,
+            src: '',
+            markup: '',
+            fontSize: iconSize,
+            fontFamily: EMOJI_FONT,
+          };
+        } else {
+          const src = iconSourceFor(node)?.src ?? '';
+          if (src !== '') {
+            icon = {
+              kind: 'image',
+              x: iconX,
+              y: iconY,
+              width: iconSize,
+              height: iconSize,
+              text: '',
+              src,
+              markup: '',
+              fontSize: iconSize,
+              fontFamily: '',
+            };
+          }
+        }
+        const textLeft = bandWidth + DETAIL_TEXT_PAD;
+        const maxTextWidth = w - bandWidth - DETAIL_TEXT_PAD - DETAIL_RIGHT_PAD;
+        const maxLines = Math.max(1, Math.min(3, Math.floor((h - 4) / lineHeight)));
+        let lineCount = 1;
+        if (measurer !== null && maxTextWidth > 4 && node.title !== '') {
+          const italic = node.italic ? 'italic ' : '';
+          const weight = node.bold ? '600' : '400';
+          measurer.font = `${italic}${weight} ${fontPx}px ${tokens.fontFamily}`;
+          const lines = wrapTitleLines(
+            node.title,
+            maxTextWidth,
+            (s) => measurer.measureText(s).width,
+            maxLines,
+          );
+          lineCount = Math.max(1, lines.length);
+        }
+        const blockHeight = lineCount * lineHeight;
+        title = {
+          x: textLeft,
+          y: Math.max(1, Math.round((h - blockHeight) / 2)),
+          width: Math.max(1, Math.round(maxTextWidth)),
+          height: Math.max(1, Math.round(blockHeight)),
+          text: node.title,
+          fontFamily: tokens.fontFamily,
+          fontSize: fontPx,
+          fontWeight: node.bold ? '600' : '400',
+          fontStyle: node.italic ? 'italic' : 'normal',
+          lineHeight,
+          underline: node.underline,
+          strike: node.strike,
+        };
+      } else {
+        const fontSize = CLOUD_NAME_FONT_PX;
+        const lineHeight = Math.round(fontSize * 1.2);
+        let textWidth = 1;
+        if (measurer !== null && node.title !== '') {
+          measurer.font = `400 ${fontSize}px ${tokens.fontFamily}`;
+          const measured = Math.ceil(measurer.measureText(node.title).width) + 2;
+          textWidth = Math.max(1, Math.min(CLOUD_NAME_MAX_WIDTH_PX, measured));
+        }
+        title = {
+          x: Math.round((w - textWidth) / 2),
+          y: -(lineHeight + CLOUD_NAME_GAP_PX),
+          width: textWidth,
+          height: lineHeight,
+          text: node.title,
+          fontFamily: tokens.fontFamily,
           fontSize,
-          fontWeight: ts.fontWeight,
-          fontStyle: ts.fontStyle,
+          fontWeight: '400',
+          fontStyle: 'normal',
           lineHeight,
           underline: false,
           strike: false,
-        },
-      };
-    } catch {
-      return null;
-    }
-  }
-
-  function rebuildCloudElements(): void {
-    for (const el of cloudElements.values()) el.wrapper.remove();
-    cloudElements = new Map();
-    cloudStatic = new Map();
-    if (cloudMode !== 'ellipses' || index === null) return;
-    for (const id of cloudDesiredIds) {
-      const ci = index.thoughtIndexById.get(id);
-      if (ci === undefined) continue;
-      const wrapper = div('timelapse-cloud');
-      wrapper.dataset['thoughtId'] = id;
-      const ellipse = div('timelapse-ellipse');
-      const name = div('timelapse-cloud-name');
-      wrapper.append(ellipse, name);
-      cloudsHost.append(wrapper);
-      const el: CloudElement = { wrapper, ellipse, name };
-      cloudElements.set(id, el);
-      applyCloudElementStyle(id, el);
-      wireCloudPointer(el, id, ci);
-      const measured = measureCloudStatic(id, el);
-      if (measured !== null) cloudStatic.set(id, measured);
-    }
-    if (graph !== null && ready) {
-      const indices: number[] = [];
-      for (const id of cloudDesiredIds) {
-        const ci = index.thoughtIndexById.get(id);
-        if (ci !== undefined) indices.push(ci);
+        };
       }
-      trackedIndices = indices;
-      graph.trackPointPositionsByIndices(trackedIndices);
+      clouds.push({
+        thoughtId: node.id,
+        cx: pt.x,
+        cy: pt.y,
+        width: w,
+        height: h,
+        background: bg,
+        borderColor: node.highlighted ? highlightNodeCss : tokens.border,
+        borderWidth: node.highlighted ? 2 : 1,
+        borderRadius: radius,
+        opacity: inactive ? CLOUD_INACTIVE_ALPHA : 1,
+        color: normal ? fg : tokens.text,
+        boxShadow: '',
+        icon,
+        title,
+      });
     }
+    return clouds;
   }
 
-  function syncCloudSelection(next: TimelapseFrame, force: boolean): void {
-    const ids = currentVisibleIds(next);
-    const desiredChanged =
-      ids.length !== cloudDesiredIds.length ||
-      ids.some((id, i) => id !== cloudDesiredIds[i]);
-    if (desiredChanged) cloudDesiredIds = ids;
-    const targetMode = cloudModeFor(next, ids);
-    const modeChanged = targetMode !== cloudMode;
-    if (desiredChanged || force || modeChanged) {
-      if (ids.length > 0) requestDetails(ids);
-      cloudMode = targetMode;
-      if (cloudMode === 'ellipses') {
-        rebuildCloudElements();
-      } else {
-        for (const el of cloudElements.values()) el.wrapper.remove();
-        cloudElements = new Map();
-        cloudStatic = new Map();
-        trackedIndices = [];
-      }
+  /** Снимок состояния движка для стенда (только чтение). */
+  function probe(): TimelapseProbeSnapshot | null {
+    if (destroyed || graph === null || !ready) return null;
+    const visibleNodes: TimelapseProbeNode[] = [];
+    for (const node of nodes) {
+      if (!node.visible) continue;
+      const x = node.x ?? Number.NaN;
+      const y = node.y ?? Number.NaN;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      const pt = graph.graph2ScreenCoords(x, y);
+      const width = node.cloudWidth * viewScale;
+      visibleNodes.push({
+        id: node.id,
+        title: node.title,
+        x,
+        y,
+        screenX: Math.round(pt.x * 100) / 100,
+        screenY: Math.round(pt.y * 100) / 100,
+        width: Math.round(width * 100) / 100,
+        height: Math.round(node.cloudHeight * viewScale * 100) / 100,
+        degree: node.degree,
+        highlighted: node.highlighted,
+        detail: Math.round(cloudDetailFactor(width) * 100) / 100,
+      });
     }
-    if (frame !== null) setRootAttrs();
+    return {
+      engine: 'force-graph',
+      ready,
+      playing,
+      cloudMode,
+      zoom: Math.round(graph.zoom() * 1000) / 1000,
+      fitZoom: Math.round(lastFitZoom * 1000) / 1000,
+      positionMs,
+      visibleNodes: frame?.visibleNodeCount ?? 0,
+      visibleLinks: frame?.visibleLinkCount ?? 0,
+      framesRendered,
+      nodes: visibleNodes,
+    };
   }
 
-  function updateCloudOverlay(now: number): void {
-    if (graph === null || !ready || frame === null) return;
-    if (now - lastCloudPosUpdate < CLOUD_POSITION_INTERVAL_MS) return;
-    lastCloudPosUpdate = now;
-    if (cloudMode !== 'ellipses' || cloudElements.size === 0) return;
-    const tracked = graph.getTrackedPointPositionsMap({ nonBlocking: true });
-    const width = root.clientWidth;
-    const height = root.clientHeight;
-    for (const [id, el] of cloudElements) {
-      // Перетаскиваемую мысль ведёт указатель, а не tracked-карта.
-      if (drag !== null && drag.id === id) continue;
-      const ci = index!.thoughtIndexById.get(id);
-      const pos = ci === undefined ? undefined : tracked.get(ci);
-      if (pos === undefined) {
-        el.wrapper.classList.add('hidden');
-        continue;
-      }
-      const [sx, sy] = graph.spaceToScreenPosition([pos[0], pos[1]]);
-      if (sx < -120 || sy < -120 || sx > width + 120 || sy > height + 120) {
-        el.wrapper.classList.add('hidden');
-        continue;
-      }
-      el.wrapper.classList.remove('hidden');
-      el.wrapper.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%, -50%)`;
-    }
-  }
-
-  // --- Жесты, клики, контекстное меню, подпись связи -----------------------
-
-  /**
-   * Зум колесом равномерен по всей карте (ревизия 24.12.2026, ошибка
-   * 24bd993c): DOM-слой эллипсов перехватывает pointer-events, поэтому
-   * wheel-события с него пробрасываются холсту cosmos тем же событием
-   * (координаты курсора сохраняются — зум идёт к точке под курсором).
-   */
-  function forwardWheelToGraph(event: WheelEvent): void {
-    const canvas = graphHost.querySelector('canvas');
-    if (!(canvas instanceof HTMLCanvasElement)) return;
-    event.preventDefault();
-    canvas.dispatchEvent(
-      new WheelEvent('wheel', {
-        deltaX: event.deltaX,
-        deltaY: event.deltaY,
-        deltaMode: event.deltaMode,
-        clientX: event.clientX,
-        clientY: event.clientY,
-        ctrlKey: event.ctrlKey,
-        shiftKey: event.shiftKey,
-        altKey: event.altKey,
-        metaKey: event.metaKey,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-  }
-
-  function handlePointClick(pointIndex: number): void {
-    if (playing || index === null || frame === null) return;
-    if ((frame.nodeState[pointIndex] ?? NODE_ABSENT) === NODE_ABSENT) return;
-    const thought = index.thoughts[pointIndex];
-    if (thought === undefined) return;
-    callbacks.onThoughtClick(thought.id);
-  }
-
-  function handlePointMenu(pointIndex: number, event: MouseEvent): void {
-    if (playing || index === null || frame === null) return;
-    if ((frame.nodeState[pointIndex] ?? NODE_ABSENT) === NODE_ABSENT) return;
-    const thought = index.thoughts[pointIndex];
-    if (thought === undefined) return;
-    const ref = detailsCache.get(thought.id);
-    callbacks.onThoughtMenu(event, thought.id, ref?.title ?? thought.id);
-  }
-
-  function linkIdForCosmosIndex(linkIndex: number): string | null {
-    const original = visibleLinkIndices[linkIndex];
-    if (original === undefined || index === null) return null;
-    const link = index.links[original];
-    return link?.id ?? null;
-  }
-
-  function handleLinkClick(linkIndex: number, event: MouseEvent): void {
-    if (playing) return;
-    const linkId = linkIdForCosmosIndex(linkIndex);
-    if (linkId === null) return;
-    // Клик по связи на паузе — то же контекстное меню связи, что на холсте.
-    callbacks.onLinkMenu(event, linkId);
-  }
-
-  function handleLinkMenu(linkIndex: number, event: MouseEvent): void {
-    if (playing) return;
-    const linkId = linkIdForCosmosIndex(linkIndex);
-    if (linkId === null) return;
-    callbacks.onLinkMenu(event, linkId);
-  }
-
-  function handleLinkHover(linkIndex: number): void {
-    if (playing) return;
-    const linkId = linkIdForCosmosIndex(linkIndex);
-    if (linkId === null) return;
-    hoveredLinkId = linkId;
-    const seq = ++hoveredLinkSeq;
-    if (linkTypesCache.has(linkId)) {
-      showLinkLabel(linkId);
-      return;
-    }
-    void etn.links
-      .get(currentNetworkId(), linkId)
-      .then((link) => {
-        linkTypesCache.set(linkId, { type_id: link.type_id });
-        if (seq === hoveredLinkSeq && hoveredLinkId === linkId && !playing && !destroyed) {
-          showLinkLabel(linkId);
-        }
-      })
-      .catch(() => undefined);
-  }
-
-  function handleLinkOut(): void {
-    hideLinkLabel();
-  }
-
-  // --- Цикл кадров ----------------------------------------------------------
+  // --- Цикл кадров (часы воспроизведения, замеры) ---------------------------
 
   function loop(now: number): void {
     if (destroyed) return;
@@ -1167,56 +1751,61 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       }
       if (now - lastFitAt >= PLAYBACK_FIT_INTERVAL_MS) {
         lastFitAt = now;
-        // Плавный дот: камера следует за фактическим bbox видимых мыслей.
+        // Плавный дот: камера следует за фактическим bbox видимых облачков.
         fitNetwork(FIT_DOT_MS);
       }
     }
 
-    graph.renderOneFrame();
-    framesRendered += 1;
-    // Зум мог измениться без нового кадра (поиск мысли, колесо на паузе) —
-    // атрибут для стенда следует за фактическим масштабом движка.
-    const zoomNow = Math.round(graph.getZoomLevel() * 1000) / 1000;
+    // Масштаб мог измениться без нового кадра (колесо, поиск, анимация
+    // вписывания) — атрибут для стенда следует за фактическим масштабом.
+    const zoomNow = Math.round(graph.zoom() * 1000) / 1000;
     if (zoomNow !== lastReportedZoom) {
       lastReportedZoom = zoomNow;
       root.dataset['timelapseZoom'] = String(zoomNow);
     }
+  }
 
+  /** Отклик после отрисовки кадра движком: hover-облачко поверх, замеры. */
+  function afterRender(ctx: CanvasRenderingContext2D, scaleNow: number): void {
+    viewScale = scaleNow;
+    if (hoveredNodeId !== null && cloudMode !== 'none') {
+      const node = nodeById.get(hoveredNodeId);
+      if (node !== undefined && node.visible) paintNodeObject(node, ctx, scaleNow, true);
+    }
+    framesRendered += 1;
     if (!firstFrameDone && index !== null) {
       firstFrameDone = true;
-      openMs = Math.max(0, now - openedAtMs);
+      openMs = Math.max(0, nowMs() - openedAtMs);
       root.dataset['timelapseOpenMs'] = String(Math.round(openMs));
     }
+  }
 
-    updateCloudOverlay(now);
+  /** Изменить размер поля зрения (ResizeObserver/window): canvas и вписывание. */
+  function handleResize(): void {
+    if (destroyed) return;
+    const w = root.clientWidth;
+    const h = root.clientHeight;
+    if (!(w > 0) || !(h > 0)) return;
+    if (w === viewWidth && h === viewHeight) return;
+    viewWidth = w;
+    viewHeight = h;
+    if (graph === null || !ready) return;
+    graph.width(w);
+    graph.height(h);
+    if (frame !== null && !playing) fitNetwork(0);
   }
 
   // --- Инициализация графа --------------------------------------------------
 
-  const graphConfig: GraphConfig = timelapseGraphConfig({
-    backgroundColor: [0, 0, 0, 0],
-    onPointClick: (pointIndex) => {
-      handlePointClick(pointIndex);
-    },
-    onPointContextMenu: (pointIndex, _position, event) => {
-      handlePointMenu(pointIndex, event);
-    },
-    onLinkClick: (linkIndex, event) => {
-      handleLinkClick(linkIndex, event);
-    },
-    onLinkContextMenu: (linkIndex, event) => {
-      handleLinkMenu(linkIndex, event);
-    },
-    onLinkMouseOver: (linkIndex) => {
-      handleLinkHover(linkIndex);
-    },
-    onLinkMouseOut: () => {
-      handleLinkOut();
-    },
-  });
+  // Размер поля до создания графа (контейнер может быть ещё скрыт — тогда
+  // ResizeObserver догонит размер при показе).
+  {
+    const w = root.clientWidth || container.clientWidth;
+    const h = root.clientHeight || container.clientHeight;
+    viewWidth = w > 0 ? w : Math.max(1, window.innerWidth);
+    viewHeight = h > 0 ? h : Math.max(1, window.innerHeight);
+  }
 
-  const created = new Graph(graphHost as HTMLDivElement, graphConfig);
-  graph = created;
   root.addEventListener(
     'mousemove',
     (event) => {
@@ -1228,27 +1817,110 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   root.addEventListener('mouseleave', () => {
     hideLinkLabel();
   });
-  // Колесо над эллипсом/подписью — тот же зум холста (п.6 приёмки 24bd993c).
-  cloudsHost.addEventListener('wheel', forwardWheelToGraph, { passive: false });
 
-  void created.ready
-    .then(() => {
-      if (destroyed) return;
-      ready = true;
-      lastFitZoom = Math.max(1e-6, created.getZoomLevel());
-      syncGestures();
-      // Дожидаемся данных, если setData уже вызван до готовности графа.
-      if (index !== null) {
-        pendingReset = true;
-        recomputeFrame('filter-change', { fit: true });
-      }
-      rafId = requestAnimationFrame(loop);
-    })
-    .catch(() => {
-      if (destroyed) return;
-      callbacks.onWebglUnavailable();
-      root.classList.add('hidden');
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => {
+      handleResize();
     });
+    resizeObserver.observe(root);
+  }
+
+  /** Создание canvas-движка force-graph после ленивой загрузки его рантайма. */
+  function initGraph(ForceGraphCtor: ForceGraphConstructor): void {
+    if (destroyed) return;
+    let created: ForceGraph<TimelapseNode, TimelapseGraphLink>;
+    try {
+      created = new ForceGraphCtor<TimelapseNode, TimelapseGraphLink>(graphHost);
+    } catch {
+      failEngine();
+      return;
+    }
+    graph = created;
+    created
+      .width(viewWidth)
+      .height(viewHeight)
+      .backgroundColor('rgba(0,0,0,0)')
+      .nodeId('id')
+      .linkSource('source')
+      .linkTarget('target')
+      .nodeVisibility(NODE_VISIBILITY)
+      .linkVisibility(LINK_VISIBILITY)
+      .nodeCanvasObject((node, ctx, scaleNow) => {
+        paintNodeObject(node, ctx, scaleNow, node.id === hoveredNodeId);
+      })
+      .nodeCanvasObjectMode(() => 'replace')
+      .nodePointerAreaPaint((node, paintColor, ctx, scaleNow) => {
+        paintPointerArea(node, paintColor, ctx, scaleNow);
+      })
+      .linkColor((link) => link.color)
+      .linkWidth((link) => linkWidthPx(link))
+      .linkLineDash((link) => linkLineDash(link))
+      .linkCurvature(0)
+      .minZoom(TIMELAPSE_MIN_ZOOM)
+      .maxZoom(TIMELAPSE_MAX_ZOOM)
+      .d3AlphaMin(TIMELAPSE_ALPHA_MIN)
+      .d3VelocityDecay(TIMELAPSE_VELOCITY_DECAY)
+      .cooldownTime(TIMELAPSE_COOLDOWN_MS)
+      .warmupTicks(0)
+      .onNodeClick((node) => {
+        if (!playing) callbacks.onThoughtClick(node.id);
+      })
+      .onNodeRightClick((node, event) => {
+        if (!playing) callbacks.onThoughtMenu(event, node.id, node.title !== '' ? node.title : node.id);
+      })
+      .onNodeHover((node) => {
+        const nextId = node === null || playing ? null : node.id;
+        if (nextId === hoveredNodeId) return;
+        hoveredNodeId = nextId;
+        requestRedraw();
+      })
+      .onNodeDrag(() => {
+        hideLinkLabel();
+      })
+      .onLinkClick((link, event) => {
+        if (!playing) callbacks.onLinkMenu(event, link.id);
+      })
+      .onLinkRightClick((link, event) => {
+        if (!playing) callbacks.onLinkMenu(event, link.id);
+      })
+      .onLinkHover((link) => {
+        handleLinkHover(link);
+      })
+      .onZoom((transform) => {
+        viewScale = transform.k;
+        const zoomNow = Math.round(transform.k * 1000) / 1000;
+        if (zoomNow !== lastReportedZoom) {
+          lastReportedZoom = zoomNow;
+          root.dataset['timelapseZoom'] = String(zoomNow);
+        }
+      })
+      .onRenderFramePost((ctx, scaleNow) => {
+        afterRender(ctx, scaleNow);
+      });
+
+    // Силы d3-force: пружины с расстоянием по размерам облачков, отталкивание с
+    // силой по весу; невидимые мысли и связи в физике не участвуют.
+    const linkForce = created.d3Force('link') as unknown as D3LinkForce | undefined;
+    linkForce?.distance((link) => cloudLinkDistance(link.sNode.cloudWidth, link.tNode.cloudWidth));
+    linkForce?.strength((link) => link.spring);
+    const chargeForce = created.d3Force('charge') as unknown as D3ChargeForce | undefined;
+    chargeForce?.strength((node) => cloudChargeStrength(node.cloudWidth, node.visible));
+    chargeForce?.distanceMax(CLOUD_CHARGE_DISTANCE_MAX);
+
+    ready = true;
+    syncGestures();
+    probeHost.__etnTimelapseProbe = probe;
+    rafId = requestAnimationFrame(loop);
+    if (index !== null) {
+      structureMode = 'reset';
+      recomputeFrame('filter-change', { fit: true });
+    }
+  }
+
+  // Движок грузится динамически (побочные эффекты рантайма force-graph на
+  // уровне модуля — см. `loadForceGraph`); до готовности вызовы API копят
+  // состояние, `initGraph` строит кадр и запускает цикл отрисовки.
+  void loadForceGraph().then(initGraph, failEngine);
 
   // --- Публичный API --------------------------------------------------------
 
@@ -1256,13 +1928,16 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     if (!playing) return;
     playing = false;
     clock = null;
+    hoveredNodeId = null;
     syncGestures();
     root.dataset['timelapsePlaying'] = 'false';
     if (notify) callbacks.onPlaybackStop();
   }
 
   const handle: TimelapseEngineHandle = {
-    available: true,
+    get available(): boolean {
+      return available;
+    },
 
     setData(nextIndex, opts) {
       if (destroyed) return;
@@ -1285,55 +1960,18 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         opts.reason === 'filter' ||
         previous === null ||
         !samePrefix;
-
       if (reset) {
-        pendingReset = true;
-        prevNodeState = new Uint8Array(0);
-        prevNodeHighlighted = new Uint8Array(0);
-        prevLinkState = new Uint8Array(0);
-        prevLinkHighlighted = new Uint8Array(0);
-        linkSetInitialized = false;
-        prevVisibleNodeCount = 0;
-        cloudDesiredIds = [];
-        cloudElements = new Map();
-        cloudMode = 'none';
-        cloudsHost.replaceChildren();
-      } else if (previous !== null && graph !== null && ready) {
-        // Живое добавление мыслей/связей: сохраняем GPU-укладку, новый хвост
-        // появляется в центре через обычный дифф кадра.
-        if (nextIndex.thoughts.length > previous.thoughts.length) {
-          const oldCount = previous.thoughts.length;
-          const newCount = nextIndex.thoughts.length;
-          const read = graph.getPointPositionsArray(positions);
-          const nextPositions = new Float32Array(newCount * 2);
-          nextPositions.fill(Number.NaN);
-          for (let i = 0; i < oldCount; i += 1) {
-            nextPositions[i * 2] = read[i * 2] ?? Number.NaN;
-            nextPositions[i * 2 + 1] = read[i * 2 + 1] ?? Number.NaN;
-          }
-          positions = nextPositions;
-          graph.setPointPositions(positions, true);
-          const nextNodeState = new Uint8Array(newCount);
-          nextNodeState.set(prevNodeState.subarray(0, oldCount));
-          prevNodeState = nextNodeState;
-          const nextHighlighted = new Uint8Array(newCount);
-          nextHighlighted.set(prevNodeHighlighted.subarray(0, oldCount));
-          prevNodeHighlighted = nextHighlighted;
-        }
-        if (nextIndex.links.length > prevLinkState.length) {
-          const nextLinks = new Uint8Array(nextIndex.links.length);
-          nextLinks.set(prevLinkState);
-          prevLinkState = nextLinks;
-          const nextLinkHl = new Uint8Array(nextIndex.links.length);
-          nextLinkHl.set(prevLinkHighlighted);
-          prevLinkHighlighted = nextLinkHl;
-        }
+        structureMode = 'reset';
+        nodes = [];
+        links = [];
+        nodeById = new Map();
       }
-      if (graph === null || !ready || index === null) return;
+      if (graph === null || !ready) return;
       const fit = reset || playing;
-      recomputeFrame(reset ? 'filter-change' : opts.reason === 'live' ? 'live-update' : 'manual-jump', {
-        fit,
-      });
+      recomputeFrame(
+        reset ? 'filter-change' : opts.reason === 'live' ? 'live-update' : 'manual-jump',
+        { fit },
+      );
     },
 
     setPosition(ms) {
@@ -1351,9 +1989,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       if (playing) return;
       playing = true;
       clock = createPlaybackClock(positionMs, positionMs >= range.endMs);
-      fpsWindow = startFpsWindow(performance.now());
+      fpsWindow = startFpsWindow(nowMs());
       avgFps = null;
       lastFitAt = 0;
+      hoveredNodeId = null;
       hideLinkLabel();
       syncGestures();
       root.dataset['timelapsePlaying'] = 'true';
@@ -1369,9 +2008,17 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       if (destroyed || index === null || frame === null || graph === null || !ready) return false;
       const ci = index.thoughtIndexById.get(thoughtId);
       if (ci === undefined) return false;
-      if ((frame.nodeState[ci] ?? NODE_ABSENT) === NODE_ABSENT) return false;
-      const targetScale = Math.max(SEARCH_ZOOM_SCALE, lastFitZoom * 1.6);
-      graph.zoomToPointByIndex(ci, 0, targetScale, true, false);
+      const node = nodes[ci];
+      if (node === undefined || !node.visible) return false;
+      const x = node.x ?? Number.NaN;
+      const y = node.y ?? Number.NaN;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+      const targetZoom = Math.min(
+        TIMELAPSE_MAX_ZOOM,
+        Math.max(SEARCH_ZOOM_SCALE, lastFitZoom * 1.6),
+      );
+      graph.centerAt(x, y, 0);
+      graph.zoom(targetZoom, 0);
       return true;
     },
 
@@ -1381,9 +2028,14 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
 
     refreshTheme() {
       appliedThemeKey = `${store.state.uiTheme}|${store.state.theme}`;
-      theme = readThemeBackground();
-      palette = resolveTimelapsePalette(theme.background, theme.mode);
-      canvasDot = readCanvasDotColor();
+      tokens = readThemeTokens();
+      palette = resolveTimelapsePalette(tokens.background, tokens.mode);
+      refreshPaletteCss();
+      for (const link of links) link.styleKey = '';
+      for (const node of nodes) {
+        const ref = detailsCache.get(node.id);
+        if (ref !== undefined) applyNodeDetails(node, ref);
+      }
       if (index !== null && ready && graph !== null) {
         recomputeFrame(playing ? 'play-frame' : 'pause', { fit: false });
       }
@@ -1391,33 +2043,22 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
 
     clear() {
       if (destroyed) return;
-      const wasPlaying = playing;
-      if (wasPlaying) stopPlaybackInternal(false);
+      if (playing) stopPlaybackInternal(false);
       index = null;
       frame = null;
       range = null;
-      pendingReset = true;
-      prevNodeState = new Uint8Array(0);
-      prevNodeHighlighted = new Uint8Array(0);
-      prevLinkState = new Uint8Array(0);
-      prevLinkHighlighted = new Uint8Array(0);
-      linkSetInitialized = false;
-      prevVisibleNodeCount = 0;
-      visibleLinkIndices = [];
-      cloudDesiredIds = [];
-      cloudElements = new Map();
-      cloudStatic = new Map();
+      structureMode = 'reset';
+      nodes = [];
+      links = [];
+      nodeById = new Map();
       cloudMode = 'none';
-      cloudsHost.replaceChildren();
+      hoveredNodeId = null;
       hideLinkLabel();
       if (graph !== null && ready) {
         try {
-          positions = new Float32Array(0);
-          graph.setPointPositions(positions, true);
-          graph.setLinks(new Uint32Array(0));
-          graph.render(0, 0);
+          graph.graphData({ nodes: [], links: [] });
         } catch {
-          // Очистка до готовности/после ошибки графа не должна ломать экран.
+          // Очистка после ошибки графа не должна ломать экран.
         }
       }
       emitFrame();
@@ -1425,7 +2066,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
 
     metrics() {
       return {
-        webgl2,
+        renderer: 'canvas2d',
         openMs,
         avgFps,
         framesRendered,
@@ -1437,39 +2078,17 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
 
     exportSnapshot() {
       if (destroyed || graph === null || !ready) return null;
-      const cssWidth = root.clientWidth;
-      const cssHeight = root.clientHeight;
+      const cssWidth = viewWidth > 0 ? viewWidth : root.clientWidth;
+      const cssHeight = viewHeight > 0 ? viewHeight : root.clientHeight;
       if (!(cssWidth > 0) || !(cssHeight > 0)) return null;
-      const clouds: ExportCloudSnapshot[] = [];
-      if (cloudMode === 'ellipses' && cloudElements.size > 0) {
-        const tracked = graph.getTrackedPointPositionsMap({ nonBlocking: true });
-        for (const [id, el] of cloudElements) {
-          if (el.wrapper.classList.contains('hidden')) continue;
-          let stat = cloudStatic.get(id);
-          if (stat === undefined) {
-            const measured = measureCloudStatic(id, el);
-            if (measured !== null) {
-              cloudStatic.set(id, measured);
-              stat = measured;
-            }
-          }
-          if (stat === undefined) continue;
-          const ci = index?.thoughtIndexById.get(id);
-          const pos = ci === undefined ? undefined : tracked.get(ci);
-          if (pos === undefined) continue;
-          const [sx, sy] = graph.spaceToScreenPosition([pos[0], pos[1]]);
-          if (sx < -120 || sy < -120 || sx > cssWidth + 120 || sy > cssHeight + 120) continue;
-          clouds.push({ ...stat, cx: sx, cy: sy });
-        }
-      }
       const canvasEl = graphHost.querySelector('canvas');
       return {
         graphCanvas: canvasEl instanceof HTMLCanvasElement ? canvasEl : null,
         cssWidth,
         cssHeight,
-        background: theme.background,
-        dotColor: canvasDot,
-        clouds,
+        background: tokens.background,
+        dotColor: tokens.canvasDot,
+        clouds: buildExportClouds(),
       };
     },
 
@@ -1483,22 +2102,27 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         clearTimeout(skipTimer);
         skipTimer = null;
       }
+      resizeObserver?.disconnect();
+      resizeObserver = null;
       playing = false;
       clock = null;
-      cloudElements = new Map();
-      cloudStatic = new Map();
+      nodes = [];
+      links = [];
+      nodeById = new Map();
+      rasters.clear();
       try {
-        graph?.destroy();
+        graph?._destructor();
       } catch {
         // Уничтожение графа не должно ломать teardown экрана.
       }
       graph = null;
+      if (probeHost.__etnTimelapseProbe === probe) delete probeHost.__etnTimelapseProbe;
       root.remove();
     },
   };
 
   // Смена темы/режима (applyUiTheme обновляет стор) пересчитывает палитру
-  // движка, фон и цвет сетки для экспорта, не дожидаясь пересоздания экрана.
+  // движка, токены canvas и облачка, не дожидаясь пересоздания экрана.
   unsubscribeTheme = store.subscribe(() => {
     if (destroyed) return;
     if (`${store.state.uiTheme}|${store.state.theme}` === appliedThemeKey) return;

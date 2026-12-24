@@ -1,42 +1,102 @@
 /**
- * Укладка и физика таймлапса (волна 4 ТП aa432b2b, задача ff013396;
- * требования 2996b7d6, fd469055, 851c65e6, 11338ebf, ADR 7167fbe6).
+ * Укладка, физика и геометрия облачков таймлапса (волна 4 ТП aa432b2b, задача
+ * ff013396; требования 2996b7d6, fd469055, 851c65e6, 11338ebf, 7a6e7cdd,
+ * ADR 7167fbe6; ревизия 24.12.2026 по приёмке заказчика, ошибка 24bd993c —
+ * движок force-graph, облачка-силуэты в canvas на любом масштабе, вес = размер,
+ * пружины с лёгкими мыслями).
  *
- * Чистые функции конфигурации движка @cosmos.gl/graph 3.6.2 и расчёта
- * величин, которые движок не выводит сам:
- *  - параметры симуляции: связи притягивают, мысли отталкиваются; все связи
- *    равны, весов нет (2996b7d6); `simulationDecay = 400` — значение
- *    прототипа-бенчмарка (задача 9afc5bb2, укладка сходится за ~6.7 с);
- *  - новая мысль появляется в центре с детерминированным джиттером
- *    (fd469055);
- *  - чем старше последнее обращение — тем слабее пружина связи и тем дальше
- *    мысль от связанных (fd469055): сила пружины выводится из давности
- *    (18633eec), а не из данных связи — весов связей нет;
- *  - размер точки растёт с числом связей, подсвеченная мысль +25 %
- *    (851c65e6); минимальный диаметр — 3 CSS px (11338ebf).
+ * Чистые функции конфигурации движка force-graph 1.52.1 (Canvas 2D + d3-force-
+ * 3d) и расчёта величин, которые движок не выводит сам:
+ *  - размер облачка в ГРАФОВЫХ единицах растёт с числом связей (`cloudSize`):
+ *    на любом масштабе экранный размер пропорционален весу мысли, подсвеченная
+ *    мысль +25 % (851c65e6); форма — скруглённый силуэт облачка фабрики
+ *    (`cloudCornerRadius`);
+ *  - два профиля детализации по зуму с плавным переходом (`cloudDetailFactor`):
+ *    мини-облачко (без иконки/текста внутри, имя сверху) до 48 CSS px ширины,
+ *    обычное облачко (иконка + текст внутри) от 112 CSS px;
+ *  - облачко-спавн: начальная раскладка — спираль Фибоначчи (`cloudInitialPosition`),
+ *    новая мысль появляется в центре с детерминированным джиттером
+ *    (`cloudSpawnPosition`, fd469055);
+ *  - физика d3-force: связи притягивают (`CLOUD_LINK_DISTANCE`), мысли
+ *    отталкиваются (`CLOUD_CHARGE_STRENGTH`); все связи равны (2996b7d6), сила
+ *    пружины выводится из давности (18633eec) и ослабляется числом связей
+ *    лёгкого конца (`cloudSpringStrength`) — лёгкие мысли следуют быстрее
+ *    (ревизия 24.12.2026);
+ *  - технический предел `CLOUD_BUDGET`: выше него облачка заменяются точками.
  */
-
-import type { GraphConfig } from '@cosmos.gl/graph';
 
 import { DAY_MS } from './time-strip.js';
 
-/** Сторона квадрата пространства координат cosmos (прототип-бенчмарк). */
-export const TIMELAPSE_SPACE_SIZE = 4096;
+/** Базовая ширина облачка в графовых единицах (мысль без связей). */
+export const CLOUD_BASE_WIDTH = 56;
 
-/** Минимальный диаметр точки, CSS px (11338ebf). */
-export const NODE_MIN_SIZE = 3;
+/** Прибавка ширины на корень из числа видимых связей (вес = размер, 851c65e6). */
+export const CLOUD_DEGREE_SCALE = 10;
 
-/** Базовый диаметр точки мысли, CSS px. */
-export const NODE_BASE_SIZE = 4;
+/** Предельная ширина облачка в графовых единицах (до подсветки). */
+export const CLOUD_MAX_WIDTH = 160;
 
-/** Предельный диаметр точки мысли, CSS px. */
-export const NODE_MAX_SIZE = 16;
+/** Отношение высоты облачка к ширине (силуэт облачка фабрики вытянут по горизонтали). */
+export const CLOUD_ASPECT = 0.44;
+
+/** Минимальная высота облачка в графовых единицах (однострочное облачко). */
+export const CLOUD_MIN_HEIGHT = 26;
+
+/** Доля высоты, которую занимает радиус скругления силуэта облачка. */
+export const CLOUD_RADIUS_RATIO = 0.42;
+
+/** Доля высоты облачка под кегль текста внутри (обычное облачко). */
+export const CLOUD_FONT_RATIO = 0.32;
+
+/** Порог мини-облачка: ширина на экране до этого значения — без иконки/текста внутри. */
+export const CLOUD_MINI_MAX_PX = 48;
+
+/** Порог обычного облачка: ширина на экране от этого значения — иконка + текст внутри. */
+export const CLOUD_FULL_MIN_PX = 112;
 
 /** Прибавка размера подсвеченной мысли (+25 %, 851c65e6). */
 export const HIGHLIGHT_SIZE_SCALE = 1.25;
 
-/** Затухание симуляции cosmos (прототип-бенчмарк: укладка сходится за ~6.7 с). */
-export const TIMELAPSE_SIMULATION_DECAY = 400;
+/**
+ * Число видимых мыслей, выше которого облачка заменяются техническими точками
+ * (30k-профиль). Сеть заказчика («сотни мыслей») укладывается в бюджет.
+ */
+export const CLOUD_BUDGET = 600;
+
+/** Базовое равновесное расстояние пружины связи в графовых единицах. */
+export const CLOUD_LINK_DISTANCE = 120;
+
+/** Доля суммы ширин облачков, добавляемая к расстоянию пружины (облачка не слипаются). */
+export const CLOUD_LINK_DISTANCE_SCALE = 0.25;
+
+/** Сила отталкивания мыслей (d3-force charge, отрицательная — отталкивание). */
+export const CLOUD_CHARGE_STRENGTH = -450;
+
+/** Предел радиуса отталкивания (дальние связи не тратят проходы Barnes-Hut). */
+export const CLOUD_CHARGE_DISTANCE_MAX = 1600;
+
+/** Радиус джиттера спавна новой мысли у центра, графовые единицы (fd469055). */
+export const CLOUD_SPAWN_JITTER = 48;
+
+/** Расстояние между соседними витками начальной спирали, графовые единицы. */
+export const CLOUD_INITIAL_SPACING = 115;
+
+/** Кегль имени мысли СВЕРХУ мини-облачка, CSS px (ревизия 7a6e7cdd). */
+export const CLOUD_NAME_FONT_PX = 11;
+
+/** Зазор между мини-облачком и именем над ним, CSS px. */
+export const CLOUD_NAME_GAP_PX = 2;
+
+/** Предельная ширина имени над мини-облачком, CSS px (обрезка многоточием). */
+export const CLOUD_NAME_MAX_WIDTH_PX = 160;
+
+/** Прозрачность неактуальной мысли/связи (состояние кадра). */
+export const CLOUD_INACTIVE_ALPHA = 0.55;
+
+/** Радиус технической точки (режим «points»), CSS px: база, прибавка на корень связей, потолок. */
+export const POINT_RADIUS_BASE = 2.5;
+export const POINT_RADIUS_SCALE = 1.2;
+export const POINT_RADIUS_MAX = 9;
 
 /** Возраст давности (дни), на котором пружина связи ослабевает в e раз. */
 export const STALE_DAYS_SCALE = 90;
@@ -44,65 +104,23 @@ export const STALE_DAYS_SCALE = 90;
 /** Минимальная сила пружины связи у самой старой мысли. */
 export const LINK_STRENGTH_MIN = 0.25;
 
-/**
- * Число видимых мыслей, выше которого DOM-слой эллипсов не строится
- * (технический предел: 30k-профиль остаётся на точках cosmos). Сеть заказчика
- * («сотни мыслей») укладывается в бюджет — эллипсы с именами на любом масштабе
- * (ревизия 24.12.2026 по приёмке заказчика, ошибка 24bd993c).
- */
-export const CLOUD_DOM_BUDGET = 600;
+/** Минимальный масштаб камеры движка (дальше — сеть в десятки тысяч мыслей). */
+export const TIMELAPSE_MIN_ZOOM = 0.02;
 
-/**
- * Базовый размер эллипса-облачка, CSS px (ревизия 24.12.2026): эллипс
- * заменяет точку и облачко фабрики на любом масштабе; размер в экранных
- * пикселях растёт с числом связей (`12 + sqrt(degree) * 5`, не выше 64),
- * подсвеченная мысль +25 % (851c65e6), минимум — 12 px. Ширина заметно
- * больше высоты — форма «облачка»-эллипса.
- */
-export const ELLIPSE_BASE_WIDTH = 12;
+/** Предельный масштаб камеры движка. */
+export const TIMELAPSE_MAX_ZOOM = 8;
 
-/** Предельная ширина эллипса, CSS px. */
-export const ELLIPSE_MAX_WIDTH = 64;
+/** Предельный масштаб вписывания сети камерой (дальше — только ручной зум/поиск). */
+export const FIT_ZOOM_MAX = 4;
 
-/** Отношение высоты эллипса к ширине (вытянутый по горизонтали). */
-export const ELLIPSE_ASPECT = 0.62;
+/** Время остывания симуляции после перегрева, мс (после него движок останавливает тики). */
+export const TIMELAPSE_COOLDOWN_MS = 6000;
 
-/**
- * Конфигурация движка cosmos.gl для таймлапса. `enableRenderLoop: false` —
- * кадры ведёт адаптер (`renderOneFrame`), как в прототипе-бенчмарке.
- */
-export function timelapseGraphConfig(overrides: GraphConfig = {}): GraphConfig {
-  return {
-    enableRenderLoop: false,
-    enableSimulation: true,
-    enableZoom: true,
-    enableDrag: true,
-    scalePointsOnZoom: false,
-    spaceSize: TIMELAPSE_SPACE_SIZE,
-    rescalePositions: false,
-    curvedLinks: false,
-    linkDefaultWidth: 1,
-    linkWidthScale: 1,
-    linkBlending: true,
-    pointDefaultSize: NODE_BASE_SIZE,
-    pointOpacity: 1,
-    simulationDecay: TIMELAPSE_SIMULATION_DECAY,
-    simulationGravity: 0.25,
-    simulationRepulsion: 1,
-    simulationCenter: 0,
-    simulationLinkSpring: 1,
-    simulationLinkDistance: 10,
-    // Все связи равны (2996b7d6): без случайного разброса длины.
-    simulationLinkDistRandomVariationRange: [1, 1],
-    simulationFriction: 0.85,
-    transitionDuration: 0,
-    fitViewOnInit: false,
-    showFPSMonitor: false,
-    randomSeed: 1,
-    renderHoveredPointRing: true,
-    ...overrides,
-  };
-}
+/** Порог остановки остывающей симуляции (d3 alphaMin). */
+export const TIMELAPSE_ALPHA_MIN = 0.01;
+
+/** Затухание скоростей симуляции (d3 velocityDecay). */
+export const TIMELAPSE_VELOCITY_DECAY = 0.4;
 
 /** Детерминированный псевдослучайный хеш 0..1 по целому индексу. */
 function hashUnit(seed: number, salt: number): number {
@@ -113,17 +131,78 @@ function hashUnit(seed: number, salt: number): number {
   return (x >>> 0) / 0xffffffff;
 }
 
+/** Ширина и высота облачка мысли в графовых единицах. */
+export interface CloudSize {
+  width: number;
+  height: number;
+}
+
 /**
- * Позиция новой мысли в центре пространства с небольшим джиттером
- * (fd469055): мысли не слипаются в одну точку и расталкиваются силой
- * отталкивания.
+ * Размер облачка по числу видимых связей (вес = размер, 851c65e6): ширина
+ * `56 + sqrt(degree) * 10`, потолок 160; высота — доля ширины не ниже 26;
+ * подсвеченная мысль крупнее на 25 %. Размер задан в графовых единицах —
+ * на любом масштабе экранный размер облачка пропорционален его весу.
  */
-export function centerPosition(index: number, spaceSize = TIMELAPSE_SPACE_SIZE): [number, number] {
-  const center = spaceSize / 2;
-  const radius = spaceSize * 0.035;
+export function cloudSize(degree: number, highlighted: boolean): CloudSize {
+  const safeDegree = Number.isFinite(degree) && degree > 0 ? degree : 0;
+  let width = CLOUD_BASE_WIDTH + Math.sqrt(safeDegree) * CLOUD_DEGREE_SCALE;
+  if (width > CLOUD_MAX_WIDTH) width = CLOUD_MAX_WIDTH;
+  let height = Math.max(CLOUD_MIN_HEIGHT, width * CLOUD_ASPECT);
+  if (highlighted) {
+    width *= HIGHLIGHT_SIZE_SCALE;
+    height *= HIGHLIGHT_SIZE_SCALE;
+  }
+  return { width: Math.round(width), height: Math.round(height) };
+}
+
+/** Радиус скругления силуэта облачка (графовые единицы) по его высоте. */
+export function cloudCornerRadius(height: number): number {
+  if (!(height > 0)) return 0;
+  return Math.min(height / 2, height * CLOUD_RADIUS_RATIO);
+}
+
+/**
+ * Профиль детализации облачка по его ширине на экране (CSS px): 0 — мини-облачко
+ * (имя сверху, без иконки/текста внутри), 1 — обычное облачко (иконка + текст
+ * внутри); между порогами — плавный smoothstep переход (ревизия 24.12.2026).
+ * Форма силуэта при этом не меняется — меняется наполнение.
+ */
+export function cloudDetailFactor(screenWidthPx: number): number {
+  if (!Number.isFinite(screenWidthPx) || screenWidthPx <= CLOUD_MINI_MAX_PX) return 0;
+  if (screenWidthPx >= CLOUD_FULL_MIN_PX) return 1;
+  const t = (screenWidthPx - CLOUD_MINI_MAX_PX) / (CLOUD_FULL_MIN_PX - CLOUD_MINI_MAX_PX);
+  return t * t * (3 - 2 * t);
+}
+
+/** Радиус технической точки (режим «points»), CSS px: растёт с числом связей, +25 % подсветка. */
+export function pointRadius(degree: number, highlighted: boolean): number {
+  const safeDegree = Number.isFinite(degree) && degree > 0 ? degree : 0;
+  let radius = POINT_RADIUS_BASE + Math.sqrt(safeDegree) * POINT_RADIUS_SCALE;
+  if (radius > POINT_RADIUS_MAX) radius = POINT_RADIUS_MAX;
+  if (highlighted) radius *= HIGHLIGHT_SIZE_SCALE;
+  return Math.max(1, radius);
+}
+
+/**
+ * Начальная позиция мысли в спирали Фибоначчи (графовые единицы, центр — 0,0):
+ * детерминированная раскладка без слипания — сеть видна сразу после загрузки,
+ * а симуляция лишь уточняет её (ревизия 24.12.2026: движок force-graph).
+ */
+export function cloudInitialPosition(index: number): [number, number] {
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  const radius = CLOUD_INITIAL_SPACING * Math.sqrt(index + 1);
+  const angle = index * goldenAngle;
+  return [Math.cos(angle) * radius, Math.sin(angle) * radius];
+}
+
+/**
+ * Позиция новой мысли: центр с детерминированным джиттером (fd469055) — мысли
+ * не слипаются в одну точку и расталкиваются силой отталкивания.
+ */
+export function cloudSpawnPosition(index: number): [number, number] {
   const angle = hashUnit(index, 0x68bc21eb) * Math.PI * 2;
-  const distance = Math.sqrt(hashUnit(index, 0x02e5be93)) * radius;
-  return [center + Math.cos(angle) * distance, center + Math.sin(angle) * distance];
+  const distance = Math.sqrt(hashUnit(index, 0x02e5be93)) * CLOUD_SPAWN_JITTER;
+  return [Math.cos(angle) * distance, Math.sin(angle) * distance];
 }
 
 /**
@@ -150,38 +229,41 @@ export function linkStrengthFor(
 }
 
 /**
- * Размеры точек (CSS px): базовый диаметр растёт с числом видимых связей
- * (`4 + sqrt(degree) * 2`, не выше 16), подсвеченная мысль +25 %
- * (851c65e6), минимум — 3 px (11338ebf).
+ * Сила пружины связи для d3-force: давность концов (fd469055) делится на
+ * корень числа связей лёгкого конца — лёгкие мысли (мало связей) следуют за
+ * перетаскиваемой быстрее, тяжёлые почти стоят (ревизия 24.12.2026, референс
+ * Obsidian graph view).
  */
-export function nodeSizes(degrees: Uint32Array, highlighted: Uint8Array): Float32Array {
-  const sizes = new Float32Array(degrees.length);
-  for (let i = 0; i < degrees.length; i += 1) {
-    const degree = degrees[i] ?? 0;
-    let size = NODE_BASE_SIZE + Math.sqrt(degree) * 2;
-    if (size > NODE_MAX_SIZE) size = NODE_MAX_SIZE;
-    if ((highlighted[i] ?? 0) !== 0) size *= HIGHLIGHT_SIZE_SCALE;
-    sizes[i] = Math.max(NODE_MIN_SIZE, size);
-  }
-  return sizes;
-}
-
-/** Ширина и высота эллипса-облачка одной мысли, CSS px (851c65e6). */
-export interface EllipseSize {
-  width: number;
-  height: number;
+export function cloudSpringStrength(
+  freshSourceMs: number,
+  freshTargetMs: number,
+  positionMs: number,
+  degreeSource: number,
+  degreeTarget: number,
+): number {
+  const recency = linkStrengthFor(freshSourceMs, freshTargetMs, positionMs);
+  const lightDegree = Math.min(Math.max(1, degreeSource), Math.max(1, degreeTarget));
+  return recency / Math.sqrt(lightDegree);
 }
 
 /**
- * Размер эллипса-облачка мысли по числу её видимых связей; подсвеченная
- * мысль +25 % (851c65e6). Размер — в экранных CSS-пикселях (не зависит от
- * масштаба): «размер говорит о весе мысли» на любом масштабе.
+ * Равновесное расстояние пружины связи: базовое плюс доля суммы ширин
+ * облачков — чем крупнее (тяжелее) концы, тем дальше они стоят.
  */
-export function ellipseSize(degree: number, highlighted: boolean): EllipseSize {
-  const safeDegree = Number.isFinite(degree) && degree > 0 ? degree : 0;
-  let width = ELLIPSE_BASE_WIDTH + Math.sqrt(safeDegree) * 5;
-  if (width > ELLIPSE_MAX_WIDTH) width = ELLIPSE_MAX_WIDTH;
-  if (highlighted) width *= HIGHLIGHT_SIZE_SCALE;
-  const rounded = Math.round(width);
-  return { width: rounded, height: Math.max(8, Math.round(rounded * ELLIPSE_ASPECT)) };
+export function cloudLinkDistance(widthSource: number, widthTarget: number): number {
+  const ws = Number.isFinite(widthSource) && widthSource > 0 ? widthSource : 0;
+  const wt = Number.isFinite(widthTarget) && widthTarget > 0 ? widthTarget : 0;
+  return CLOUD_LINK_DISTANCE + (ws + wt) * CLOUD_LINK_DISTANCE_SCALE;
+}
+
+/**
+ * Сила отталкивания мысли (d3-force charge): растёт с размером облачка
+ * (корень из отношения ширины к базовой) — тяжёлые мысли сильнее отталкивают
+ * соседей; невидимая мысль не участвует в физике (0).
+ */
+export function cloudChargeStrength(cloudWidth: number, visible = true): number {
+  if (!visible) return 0;
+  const ratio = Number.isFinite(cloudWidth) && cloudWidth > 0 ? cloudWidth / CLOUD_BASE_WIDTH : 1;
+  const scale = Math.sqrt(Math.min(3, Math.max(0.5, ratio)));
+  return CLOUD_CHARGE_STRENGTH * scale;
 }

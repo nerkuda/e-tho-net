@@ -503,19 +503,14 @@ const ENGINE_EXPORT_CHECKS: readonly RequirementCheck[] = [
     reason: 'снимок кадра реализован в движке',
   },
   {
-    name: 'getTrackedPointPositionsMap',
-    pattern: /graph\.getTrackedPointPositionsMap\(\{ nonBlocking: true \}\)/,
-    reason: 'позиции облачков на кадре — из отслеживаемых точек движка',
+    name: 'graph2ScreenCoords',
+    pattern: /graph\.graph2ScreenCoords\(x, y\)/,
+    reason: 'центры облачков пересчитываются в экранные координаты (force-graph)',
   },
   {
-    name: 'spaceToScreenPosition',
-    pattern: /spaceToScreenPosition\(/,
-    reason: 'центры облачков пересчитываются в экранные координаты',
-  },
-  {
-    name: 'measureCloudStatic',
-    pattern: /function measureCloudStatic\(/,
-    reason: 'стили DOM-облачка снимаются для canvas-композитора (ОВ10 вариант А)',
+    name: 'buildExportClouds',
+    pattern: /function buildExportClouds\(/,
+    reason: 'облачка для canvas-композитора собираются из состояния узлов движка (ревизия 24.12.2026)',
   },
   {
     name: 'graphCanvas',
@@ -1486,7 +1481,7 @@ describe('guard: экспорт таймлапса — скриншот и ро�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'cac9d21c0cac03d9';
+const SELF_SOURCE_SKELETON_HASH = 'a5b4a0bf0e51c4b7';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'экспорт чист: без DOM, Electron и сервера; константы и форматы на месте', hash: '90cd960c644d0ba6' },

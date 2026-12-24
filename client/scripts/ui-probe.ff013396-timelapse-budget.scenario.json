@@ -1,6 +1,6 @@
 {
   "name": "ff013396-timelapse-budget",
-  "description": "Замер внутренних метрик открытия и FPS движка таймлапса (задача ff013396, волна 4 ТП aa432b2b; ревизия 24.12.2026 по приёмке заказчика, ошибка 24bd993c: предупреждений о медленности пользователю нет, единственное уведомление — отсутствие WebGL2; внутренние ориентиры пересмотрены: открытие ≤ 2000 мс, avg fps ≥ 24, окно 5 с). Ставит скорость 10 дней/с и запускает непрерывное воспроизведение до заполнения 5-секундного окна FPS. На выходе печатает числа (openMs, avgFps, frames, cloudMode, ellipseCount) и проверяет отсутствие баннера предупреждения и скрытое уведомление WebGL2. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ff013396-timelapse-budget.scenario.json --out .tmp/ff013396/gui-budget.",
+  "description": "Замер внутренних метрик открытия и FPS движка таймлапса (задача ff013396, волна 4 ТП aa432b2b; ревизия 24.12.2026 по приёмке заказчика, ошибка 24bd993c: движок force-graph, Canvas 2D, облачка-силуэты в canvas без DOM-слоя; предупреждений о медленности пользователю нет, единственное уведомление — недоступность движка; внутренние ориентиры пересмотрены: открытие ≤ 2000 мс, avg fps ≥ 24, окно 5 с). Ставит скорость 10 дней/с и запускает непрерывное воспроизведение до заполнения 5-секундного окна FPS. На выходе печатает числа (openMs, avgFps, frames, cloudMode, probeNodes) и проверяет отсутствие баннера предупреждения и скрытое уведомление о недоступности движка. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ff013396-timelapse-budget.scenario.json --out .tmp/ff013396/gui-budget.",
   "timeout": 120000,
   "stand": { "stubMain": true, "scenarioSeed": "ui-probe.17938f0d-timelapse-seed.mjs" },
   "steps": [
@@ -33,7 +33,7 @@
     {
       "name": "engine-initial-frame",
       "timeout": 30000,
-      "waitFor": "(() => { const c = document.querySelector('.timelapse-canvas'); return c !== null && c.dataset.timelapseEngine === 'cosmos' && Number(c.dataset.timelapseOpenMs || '0') > 0; })()"
+      "waitFor": "(() => { const c = document.querySelector('.timelapse-canvas'); return c !== null && c.dataset.timelapseEngine === 'force-graph' && Number(c.dataset.timelapseOpenMs || '0') > 0; })()"
     },
     { "name": "open-settings", "click": ".timelapse-toolbar .ui-btn--icon" },
     {
@@ -68,7 +68,7 @@
     },
     {
       "name": "budget-numbers",
-      "probe": "(() => { const c = document.querySelector('.timelapse-canvas'); const view = document.querySelector('.timelapse-view'); return { openMs: Number(c?.dataset.timelapseOpenMs || 0), avgFps: Number(c?.dataset.timelapseAvgFps || 0), frames: Number(c?.dataset.timelapseFrames || 0), cloudMode: view?.dataset.timelapseCloudMode ?? '', ellipseCount: document.querySelectorAll('.timelapse-cloud .timelapse-ellipse').length, playing: view?.dataset.timelapsePlaying === 'true' }; })()"
+      "probe": "(() => { const c = document.querySelector('.timelapse-canvas'); const view = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; return { openMs: Number(c?.dataset.timelapseOpenMs || 0), avgFps: Number(c?.dataset.timelapseAvgFps || 0), frames: Number(c?.dataset.timelapseFrames || 0), cloudMode: view?.dataset.timelapseCloudMode ?? '', probeCloudMode: p?.cloudMode ?? '', probeNodes: p?.nodes?.length ?? 0, engineForceGraph: c?.dataset.timelapseEngine === 'force-graph', domCloudsAbsent: document.querySelectorAll('.timelapse-cloud, .timelapse-ellipse, .timelapse-cloud-name').length === 0, playing: view?.dataset.timelapsePlaying === 'true' }; })()"
     },
     {
       "name": "no-budget-warning",

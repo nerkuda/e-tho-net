@@ -19,18 +19,20 @@
  * (`filterTimelapseHistory`): показываются только отобранные мысли и связи
  * между ними (0a0e323e, d32c34cd). Выдача истории при этом всегда полная.
  *
- * **Движок (волна 4).** Экран держит адаптер `createTimelapseEngine`
- * (cosmos.gl, ADR 7167fbe6): на кадр позиции проецирует историю
+ * **Движок (волна 4; ревизия 24.12.2026).** Экран держит адаптер
+ * `createTimelapseEngine` (force-graph 1.52.1, Canvas 2D + d3-force,
+ * ADR 7167fbe6): на кадр позиции проецирует историю
  * (`lib/timelapse/projection.ts`, правила таблицы решения 4), отдаёт движку
- * укладку/камеру/облачка, слушает его колбэки. Одиночный клик по мысли на
- * паузе открывает вкладку «Дневник» с первой записью периода (e66de4d9),
- * правый клик — меню мысли/связи; подпись типа связи — DOM-слой на паузе
- * (09eba8ab). Живые WS-события применяются редьюсером
- * `lib/timelapse/live.ts`: на «сегодня» картина обновляется сразу, в прошлом
- * замирает до перехода к «сегодня» (7dcb8bf1, a6646f0f). Пользовательских
- * предупреждений о медленности нет (ревизия 97be1611/b08948d0 по приёмке
- * заказчика, ошибка 24bd993c): единственное уведомление — отсутствие WebGL2
- * (`.timelapse-webgl-notice`), без него вида нет.
+ * укладку/камеру/облачка-силуэты (mini ↔ обычные по зуму, 7a6e7cdd), линии
+ * из свойств связи (как на карте) и физику драга, слушает его колбэки.
+ * Одиночный клик по мысли на паузе открывает вкладку «Дневник» с первой
+ * записью периода (e66de4d9), правый клик — меню мысли/связи; подпись типа
+ * связи — DOM-слой на паузе (09eba8ab). Живые WS-события применяются
+ * редьюсером `lib/timelapse/live.ts`: на «сегодня» картина обновляется
+ * сразу, в прошлом замирает до перехода к «сегодня» (7dcb8bf1, a6646f0f).
+ * Пользовательских предупреждений о медленности нет (ревизия 97be1611/b08948d0
+ * по приёмке заказчика, ошибка 24bd993c): единственное уведомление —
+ * недоступность движка/WebGL2 (`.timelapse-webgl-notice`), без него вида нет.
  *
  * **Поиск мысли** (094c58ee): мысль есть на выбранный момент — камера
  * наводится на неё (`engine.focusThought`), ещё не появилась — ползунок
@@ -397,9 +399,9 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   const fdw = (): number => resolveFirstDayOfWeek(firstDayOfWeek);
   let lastFdw = fdw();
 
-  // --- Движок (cosmos.gl, ADR 7167fbe6, волна 4) ---------------------------
-  // Создаётся до подписок: при отсутствии WebGL2 сразу приходит `no-webgl2`
-  // (колбэк синхронный, состояние/DOM выше уже готовы).
+  // --- Движок (force-graph, ADR 7167fbe6, волна 4; ревизия 24.12.2026) ----
+  // Создаётся до подписок: при недоступности движка сразу приходит
+  // `onWebglUnavailable` (колбэк синхронный, состояние/DOM выше уже готовы).
   engine = createTimelapseEngine({
     container: canvasArea,
     networkId: () => loadedNetworkId ?? store.state.networkId ?? '',
@@ -613,7 +615,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     // Волна 4: состояние движка и кадра для стенда/наблюдателей.
     view.setAttribute(
       'data-timelapse-engine',
-      engine === null ? 'none' : engine.available ? 'cosmos' : 'unavailable',
+      engine === null ? 'none' : engine.available ? 'force-graph' : 'unavailable',
     );
     view.setAttribute('data-timelapse-cloud-mode', lastFrameInfo?.cloudMode ?? 'none');
     view.setAttribute('data-timelapse-webgl-unavailable', webglUnavailable ? 'true' : 'false');

@@ -1,76 +1,158 @@
 /**
- * Юнит-тесты укладки и физики таймлапса (`lib/timelapse/layout.ts`, волна 4
- * ТП aa432b2b, задача ff013396; требования 2996b7d6, fd469055, 851c65e6,
- * 11338ebf, ADR 7167fbe6).
+ * Юнит-тесты укладки, физики и геометрии облачков таймлапса
+ * (`lib/timelapse/layout.ts`, волна 4 ТП aa432b2b, задача ff013396; требования
+ * 2996b7d6, fd469055, 851c65e6, 11338ebf, 7a6e7cdd, ADR 7167fbe6; ревизия
+ * 24.12.2026 — движок force-graph, облачка-силуэты в canvas на любом масштабе).
  */
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
-  centerPosition,
-  CLOUD_DOM_BUDGET,
-  ELLIPSE_ASPECT,
-  ELLIPSE_BASE_WIDTH,
-  ELLIPSE_MAX_WIDTH,
-  ellipseSize,
+  CLOUD_ASPECT,
+  CLOUD_BASE_WIDTH,
+  CLOUD_BUDGET,
+  CLOUD_CHARGE_DISTANCE_MAX,
+  CLOUD_CHARGE_STRENGTH,
+  CLOUD_DEGREE_SCALE,
+  CLOUD_FULL_MIN_PX,
+  CLOUD_INITIAL_SPACING,
+  CLOUD_LINK_DISTANCE,
+  CLOUD_LINK_DISTANCE_SCALE,
+  CLOUD_MAX_WIDTH,
+  CLOUD_MINI_MAX_PX,
+  CLOUD_MIN_HEIGHT,
+  CLOUD_RADIUS_RATIO,
+  CLOUD_SPAWN_JITTER,
+  cloudChargeStrength,
+  cloudCornerRadius,
+  cloudDetailFactor,
+  cloudInitialPosition,
+  cloudLinkDistance,
+  cloudSize,
+  cloudSpawnPosition,
+  cloudSpringStrength,
+  FIT_ZOOM_MAX,
   HIGHLIGHT_SIZE_SCALE,
   LINK_STRENGTH_MIN,
   linkStrengthFor,
-  NODE_MAX_SIZE,
-  NODE_MIN_SIZE,
-  nodeSizes,
+  pointRadius,
+  POINT_RADIUS_BASE,
+  POINT_RADIUS_MAX,
   recencyFactor,
   STALE_DAYS_SCALE,
-  TIMELAPSE_SIMULATION_DECAY,
-  TIMELAPSE_SPACE_SIZE,
-  timelapseGraphConfig,
+  TIMELAPSE_ALPHA_MIN,
+  TIMELAPSE_COOLDOWN_MS,
+  TIMELAPSE_MAX_ZOOM,
+  TIMELAPSE_MIN_ZOOM,
 } from '../src/renderer/lib/timelapse/layout.js';
 import { DAY_MS } from '../src/renderer/lib/timelapse/time-strip.js';
 
-describe('timelapseGraphConfig', () => {
-  it('задаёт физику и отключённый собственный render loop (ADR 7167fbe6)', () => {
-    const cfg = timelapseGraphConfig();
-    assert.equal(cfg.enableRenderLoop, false);
-    assert.equal(cfg.enableSimulation, true);
-    assert.equal(cfg.simulationDecay, TIMELAPSE_SIMULATION_DECAY);
-    assert.equal(TIMELAPSE_SIMULATION_DECAY, 400);
-    assert.equal(cfg.simulationGravity, 0.25);
-    assert.equal(cfg.simulationRepulsion, 1);
-    assert.equal(cfg.simulationLinkSpring, 1);
-    assert.equal(cfg.spaceSize, TIMELAPSE_SPACE_SIZE);
-    assert.equal(cfg.rescalePositions, false);
-    assert.equal(cfg.scalePointsOnZoom, false);
-    assert.equal(cfg.fitViewOnInit, false);
-    assert.equal(cfg.transitionDuration, 0);
-    assert.equal(cfg.curvedLinks, false);
-    assert.equal(cfg.showFPSMonitor, false);
-    // Все связи равны — без случайного разброса длины (2996b7d6).
-    assert.deepEqual(cfg.simulationLinkDistRandomVariationRange, [1, 1]);
+describe('cloudSize (вес = размер, 851c65e6)', () => {
+  it('ширина растёт с числом связей, высота — доля ширины; минимум — база 56', () => {
+    const zero = cloudSize(0, false);
+    assert.equal(zero.width, CLOUD_BASE_WIDTH);
+    assert.equal(zero.height, CLOUD_MIN_HEIGHT);
+    assert.equal(CLOUD_BASE_WIDTH, 56);
+    // 1 связь: 56 + 10 = 66, высота round(66 * 0.44) = 29.
+    const few = cloudSize(1, false);
+    assert.equal(few.width, CLOUD_BASE_WIDTH + CLOUD_DEGREE_SCALE);
+    assert.equal(few.height, Math.round(few.width * CLOUD_ASPECT));
+    const many = cloudSize(16, false);
+    assert.ok(many.width > few.width);
+    assert.ok(many.height < many.width, 'силуэт облачка вытянут по горизонтали');
+    assert.ok(CLOUD_ASPECT < 0.5);
   });
 
-  it('overrides перекрывают базу', () => {
-    const cfg = timelapseGraphConfig({ backgroundColor: [1, 0, 0, 1], enableZoom: false });
-    assert.deepEqual(cfg.backgroundColor, [1, 0, 0, 1]);
-    assert.equal(cfg.enableZoom, false);
-    assert.equal(cfg.enableRenderLoop, false);
+  it('потолок ширины 160 и подсветка +25 %', () => {
+    assert.equal(cloudSize(10000, false).width, CLOUD_MAX_WIDTH);
+    assert.equal(cloudSize(10000, true).width, Math.round(CLOUD_MAX_WIDTH * HIGHLIGHT_SIZE_SCALE));
+    const plain = cloudSize(9, false);
+    const bright = cloudSize(9, true);
+    assert.ok(Math.abs(bright.width / plain.width - 1.25) < 0.02, 'подсвеченная — больше на четверть');
+    assert.equal(HIGHLIGHT_SIZE_SCALE, 1.25);
+  });
+
+  it('нечисло и отрицание числа связей трактуются как ноль', () => {
+    assert.deepEqual(cloudSize(Number.NaN, false), cloudSize(0, false));
+    assert.deepEqual(cloudSize(-3, false), cloudSize(0, false));
+    assert.equal(cloudSize(Number.POSITIVE_INFINITY, false).width, CLOUD_BASE_WIDTH);
   });
 });
 
-describe('centerPosition', () => {
-  it('детерминированно ставит новые мысли у центра с джиттером', () => {
-    const a = centerPosition(0);
-    const b = centerPosition(1);
-    assert.deepEqual(centerPosition(0), a);
-    assert.notDeepEqual(a, b);
-    const center = TIMELAPSE_SPACE_SIZE / 2;
-    const radius = TIMELAPSE_SPACE_SIZE * 0.035;
-    for (const [x, y] of [a, b]) {
-      const distance = Math.hypot(x - center, y - center);
-      assert.ok(distance <= radius + 1e-6);
-      assert.ok(x >= 0 && x <= TIMELAPSE_SPACE_SIZE);
-      assert.ok(y >= 0 && y <= TIMELAPSE_SPACE_SIZE);
+describe('cloudCornerRadius (силуэт облачка фабрики)', () => {
+  it('радиус скругления — доля высоты, не больше половины высоты', () => {
+    assert.equal(cloudCornerRadius(26), 26 * CLOUD_RADIUS_RATIO);
+    assert.equal(cloudCornerRadius(20), 20 * CLOUD_RADIUS_RATIO);
+    assert.ok(cloudCornerRadius(20) <= 10);
+    assert.equal(cloudCornerRadius(0), 0);
+    assert.equal(cloudCornerRadius(-5), 0);
+    assert.equal(cloudCornerRadius(Number.NaN), 0);
+    assert.ok(CLOUD_RADIUS_RATIO > 0 && CLOUD_RADIUS_RATIO < 0.5);
+  });
+});
+
+describe('cloudDetailFactor (мини ↔ обычное облачко, 7a6e7cdd)', () => {
+  it('мини-облачко до 48 CSS px, обычное от 112 CSS px, между — плавный smoothstep', () => {
+    assert.equal(CLOUD_MINI_MAX_PX, 48);
+    assert.equal(CLOUD_FULL_MIN_PX, 112);
+    assert.equal(cloudDetailFactor(0), 0);
+    assert.equal(cloudDetailFactor(CLOUD_MINI_MAX_PX), 0);
+    assert.equal(cloudDetailFactor(CLOUD_FULL_MIN_PX), 1);
+    assert.equal(cloudDetailFactor(200), 1);
+    const mid = (CLOUD_MINI_MAX_PX + CLOUD_FULL_MIN_PX) / 2;
+    assert.ok(Math.abs(cloudDetailFactor(mid) - 0.5) < 1e-9);
+    // Монотонность: чем крупнее на экране, тем больше деталей.
+    let prev = 0;
+    for (let w = 0; w <= 160; w += 4) {
+      const f = cloudDetailFactor(w);
+      assert.ok(f >= prev - 1e-12);
+      assert.ok(f >= 0 && f <= 1);
+      prev = f;
     }
+    assert.equal(cloudDetailFactor(Number.NaN), 0);
+  });
+});
+
+describe('pointRadius (технический режим points)', () => {
+  it('радиус растёт с числом связей, подсветка +25 %, потолок 9', () => {
+    assert.equal(pointRadius(0, false), POINT_RADIUS_BASE);
+    assert.ok(pointRadius(4, false) > pointRadius(0, false));
+    assert.equal(pointRadius(10000, false), POINT_RADIUS_MAX);
+    assert.equal(POINT_RADIUS_MAX, 9);
+    const plain = pointRadius(4, false);
+    const bright = pointRadius(4, true);
+    assert.ok(Math.abs(bright / plain - 1.25) < 1e-9);
+    assert.ok(pointRadius(Number.NaN, false) >= 1);
+    assert.ok(pointRadius(-1, false) >= 1);
+  });
+});
+
+describe('cloudInitialPosition / cloudSpawnPosition', () => {
+  it('спираль Фибоначчи: детерминированная, без слипания, радиус растёт как sqrt(i)', () => {
+    const a = cloudInitialPosition(0);
+    const b = cloudInitialPosition(1);
+    const c = cloudInitialPosition(4);
+    assert.deepEqual(cloudInitialPosition(0), a);
+    assert.notDeepEqual(a, b);
+    assert.ok(Math.abs(Math.hypot(a[0], a[1]) - CLOUD_INITIAL_SPACING) < 1e-6);
+    assert.ok(
+      Math.abs(Math.hypot(b[0], b[1]) - CLOUD_INITIAL_SPACING * Math.sqrt(2)) < 1e-6,
+    );
+    const far = cloudInitialPosition(100);
+    assert.ok(Math.hypot(far[0], far[1]) > Math.hypot(c[0], c[1]), 'дальше от центра');
+    assert.ok(Math.hypot(far[0] - a[0], far[1] - a[1]) > 1, 'мысли не слипаются в одну точку');
+  });
+
+  it('спавн новой мысли: центр с детерминированным джиттером в пределах CLOUD_SPAWN_JITTER', () => {
+    const a = cloudSpawnPosition(0);
+    assert.deepEqual(cloudSpawnPosition(0), a);
+    for (let i = 0; i < 50; i += 1) {
+      const [x, y] = cloudSpawnPosition(i);
+      assert.ok(Math.hypot(x, y) <= CLOUD_SPAWN_JITTER + 1e-9);
+      assert.ok(Number.isFinite(x) && Number.isFinite(y));
+    }
+    assert.notDeepEqual(cloudSpawnPosition(0), cloudSpawnPosition(1));
   });
 });
 
@@ -97,56 +179,54 @@ describe('recency / link strength', () => {
     assert.ok(veryOld < 0.26);
     assert.equal(LINK_STRENGTH_MIN, 0.25);
   });
-});
 
-describe('nodeSizes', () => {
-  it('размер растёт с числом связей, подсвеченная +25 %, минимум 3 px', () => {
-    const degrees = new Uint32Array([0, 1, 4, 100]);
-    const highlighted = new Uint8Array([0, 0, 1, 0]);
-    const sizes = nodeSizes(degrees, highlighted);
-    assert.ok(sizes[0]! >= NODE_MIN_SIZE);
-    assert.ok(sizes[1]! > sizes[0]!);
-    assert.ok(sizes[2]! > sizes[0]!);
-    // База 4 + sqrt(4)*2 = 8, подсветка ×1.25 = 10.
-    assert.ok(Math.abs(sizes[2]! - 8 * HIGHLIGHT_SIZE_SCALE) < 1e-5);
-    // Потолок 16 без подсветки.
-    assert.equal(sizes[3], NODE_MAX_SIZE);
-    assert.equal(HIGHLIGHT_SIZE_SCALE, 1.25);
-    assert.equal(NODE_MIN_SIZE, 3);
-  });
-
-  it('подсвеченная мысль ровно на 25 % больше той же неподсвеченной', () => {
-    const plain = nodeSizes(new Uint32Array([2]), new Uint8Array([0]))[0]!;
-    const bright = nodeSizes(new Uint32Array([2]), new Uint8Array([1]))[0]!;
-    assert.ok(Math.abs(bright / plain - 1.25) < 1e-6);
-  });
-
-  it('бюджет DOM-облачков задан положительным числом', () => {
-    assert.ok(CLOUD_DOM_BUDGET > 0);
+  it('пружина ослабевает числом связей лёгкого конца: лёгкие следуют быстрее тяжёлых', () => {
+    const position = 1000 * DAY_MS;
+    const light = cloudSpringStrength(position, position, position, 1, 1);
+    const medium = cloudSpringStrength(position, position, position, 4, 4);
+    const heavy = cloudSpringStrength(position, position, position, 16, 16);
+    assert.equal(light, 1);
+    assert.ok(light > medium && medium > heavy);
+    // Лёгкий конец определяет подвижность связи.
+    assert.equal(cloudSpringStrength(position, position, position, 1, 100), light);
+    assert.equal(cloudSpringStrength(position, position, position, 100, 1), light);
+    // Давность продолжает ослаблять пружину.
+    const staleLight = cloudSpringStrength(position - 90 * DAY_MS, position, position, 1, 1);
+    assert.ok(staleLight < light && staleLight >= LINK_STRENGTH_MIN);
+    assert.ok(cloudSpringStrength(position, position, position, 0, 0) === light);
   });
 });
 
-describe('ellipseSize (ревизия 24.12.2026: эллипсы с размером от связей)', () => {
-  it('ширина растёт с числом связей, высота — доля ширины; минимум — база', () => {
-    const zero = ellipseSize(0, false);
-    assert.equal(zero.width, ELLIPSE_BASE_WIDTH);
-    assert.equal(zero.height, Math.max(8, Math.round(ELLIPSE_BASE_WIDTH * ELLIPSE_ASPECT)));
-    const few = ellipseSize(4, false);
-    const many = ellipseSize(16, false);
-    assert.ok(few.width > zero.width);
-    assert.ok(many.width > few.width);
-    assert.ok(many.height < many.width, 'эллипс вытянут по горизонтали');
+describe('cloudLinkDistance / cloudChargeStrength', () => {
+  it('равновесное расстояние — база плюс доля суммы ширин облачков', () => {
+    assert.equal(cloudLinkDistance(0, 0), CLOUD_LINK_DISTANCE);
+    assert.equal(cloudLinkDistance(56, 56), CLOUD_LINK_DISTANCE + 112 * CLOUD_LINK_DISTANCE_SCALE);
+    assert.ok(cloudLinkDistance(160, 160) > cloudLinkDistance(56, 56));
+    assert.equal(cloudLinkDistance(Number.NaN, -1), CLOUD_LINK_DISTANCE);
   });
 
-  it('потолок ширины и подсветка +25 % (851c65e6)', () => {
-    assert.equal(ellipseSize(10000, false).width, ELLIPSE_MAX_WIDTH);
-    const plain = ellipseSize(9, false).width;
-    const highlighted = ellipseSize(9, true).width;
-    assert.ok(Math.abs(highlighted / plain - 1.25) < 0.12, 'подсвеченная — больше на четверть');
-    assert.ok(ellipseSize(Number.NaN, false).width === ELLIPSE_BASE_WIDTH);
+  it('отталкивание растёт с размером облачка; невидимая мысль не участвует', () => {
+    assert.equal(cloudChargeStrength(56, false), 0);
+    assert.ok(cloudChargeStrength(56) < 0, 'отрицательная сила — отталкивание');
+    assert.equal(cloudChargeStrength(CLOUD_BASE_WIDTH), CLOUD_CHARGE_STRENGTH);
+    assert.ok(cloudChargeStrength(160) < cloudChargeStrength(56));
+    assert.ok(Math.abs(cloudChargeStrength(56)) <= Math.abs(CLOUD_CHARGE_STRENGTH) * 1.1);
+    assert.ok(cloudChargeStrength(CLOUD_BASE_WIDTH * 100) < 0);
+    assert.equal(cloudChargeStrength(Number.NaN), CLOUD_CHARGE_STRENGTH);
+  });
+});
+
+describe('константы движка', () => {
+  it('бюджет облачков покрывает сеть заказчика «сотни мыслей» и задан положительным', () => {
+    assert.ok(CLOUD_BUDGET > 0);
+    assert.ok(CLOUD_BUDGET >= 600);
   });
 
-  it('бюджет DOM-эллипсов покрывает сеть заказчика «сотни мыслей»', () => {
-    assert.ok(CLOUD_DOM_BUDGET >= 600);
+  it('пределы камеры и симуляции заданы и согласованы', () => {
+    assert.ok(TIMELAPSE_MIN_ZOOM > 0 && TIMELAPSE_MIN_ZOOM < TIMELAPSE_MAX_ZOOM);
+    assert.ok(TIMELAPSE_MAX_ZOOM >= FIT_ZOOM_MAX);
+    assert.ok(TIMELAPSE_COOLDOWN_MS > 0);
+    assert.ok(TIMELAPSE_ALPHA_MIN > 0 && TIMELAPSE_ALPHA_MIN < 1);
+    assert.ok(CLOUD_CHARGE_DISTANCE_MAX > 0);
   });
 });

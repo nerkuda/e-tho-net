@@ -1,39 +1,53 @@
 /**
  * Сторож движка таймлапса (волна 4 ТП aa432b2b, задача ff013396; требования
  * 44c469cc, ADR 7167fbe6, 7a6e7cdd, 09eba8ab, 097be1611/b08948d0,
- * 60dba1e2, 094c58ee, e66de4d9; ревизия 24.12.2026 по приёмке заказчика,
- * ошибка 24bd993c — эллипсы с именами, камера по bbox, драг/физика, wheel;
- * предупреждений о медленности нет, единственное уведомление — WebGL2).
+ * 60dba1e2, 094c58ee, e66de4d9; ревизия 24.12.2026, приёмка заказчика,
+ * ошибка 24bd993c, этап 1 — движок force-graph 1.52.1: облачка-силуэты в
+ * canvas (мини ↔ обычные по зуму), линии из свойств связи, драг-физика
+ * d3-force, плавный зум штатным API, без DOM-слоя эллипсов и без
+ * re-dispatch WheelEvent; предупреждений о медленности нет, единственное
+ * уведомление — WebGL2).
  *
  * Правила (каждое — извлечённый чистый детектор, реальные источники читаются
  * напрямую):
  *  1. Границы модулей волны 4: `lib/timelapse/engine.ts` — единственный
- *     рантайм-импортёр `@cosmos.gl/graph` и создатель `Graph`; экран и прочие
- *     модули движок напрямую не импортируют; чистые алгоритмические модули
- *     (`projection`, `clock`, `camera`, `palette`, `layout`, `live`) не
- *     обращаются к DOM (`document`/`window`/`HTMLElement`), движку и
- *     `electron`. Типовой импорт (`import type`) разрешён.
- *  2. Версия движка закреплена точно: `@cosmos.gl/graph` = `3.6.2` в
- *     `client/package.json` (ADR 7167fbe6).
- *  3. Адаптер движка (`ENGINE_WIRING_CHECKS`): cosmos-вызовы укладки, физики,
- *     камеры по фактическому bbox видимых (`visibleBounds`, `fitRectFor`,
- *     `fitViewByPointPositions`, `zoomToPointByIndex`), жесты только на паузе
- *     (`enableZoom`/`enableDrag` = `!playing`), часы воспроизведения
+ *     рантайм-импортёр `force-graph` (лениво, динамическим импортом внутри
+ *     `loadForceGraph`) и создатель `ForceGraph`; экран и прочие модули движок
+ *     напрямую не импортируют; чистые алгоритмические модули (`projection`,
+ *     `clock`, `camera`, `palette`, `layout`, `live`) не обращаются к DOM
+ *     (`document`/`window`/`HTMLElement`), движку и `electron`. Типовой импорт
+ *     (`import type`) разрешён.
+ *  2. Версия движка закреплена точно: `force-graph` = `1.52.1` в
+ *     `client/package.json` (ADR 7167fbe6, ревизия 24.12.2026); космос
+ *     `@cosmos.gl/graph` из зависимостей убран.
+ *  3. Адаптер движка (`ENGINE_WIRING_CHECKS`): canvas-рендер облачков и линий
+ *     (`nodeCanvasObject`, `nodeCanvasObjectMode` → `'replace'`,
+ *     `nodePointerAreaPaint` как canvas-хит-тест, `linkColor`/`linkWidth`/
+ *     `linkLineDash`/`linkCurvature`), вес = размер и детализация по зуму
+ *     (`cloudSize`, `cloudDetailFactor`, `cloudCornerRadius`), стили
+ *     облачка фабрики (`resolveCloudStyle`, `adaptThoughtColors`,
+ *     `contrastText`, `resolveThoughtIcon`) и линий карты
+ *     (`resolveLinkTypeVisual`), физика d3-force (`d3Force('link')` →
+ *     `cloudLinkDistance`/`cloudSpringStrength`; `d3Force('charge')` →
+ *     `cloudChargeStrength`; перегрев `d3ReheatSimulation`), встроенный драг
+ *     force-graph и жесты только на паузе (`enableNodeDrag`,
+ *     `enableZoomInteraction`, `enablePanInteraction`,
+ *     `enablePointerInteraction` = `!playing`), камера по bbox видимых
+ *     (`visibleBounds`, `fitViewFor`, `centerAt` + `zoom`, плавный дот
+ *     `fitNetwork(playing ? FIT_DOT_MS : 0)`), часы воспроизведения
  *     (`createPlaybackClock`/`advancePlaybackClock`), камера
- *     (`cameraActionFor`), доступность (`detectWebGL2`, `onWebglUnavailable`),
- *     DOM-слой эллипсов с именами (`ellipseSize`, `resolveCloudStyle`,
- *     `adaptThoughtColors`, `spaceToScreenPosition`,
- *     `getTrackedPointPositionsMap`, `screenToSpacePosition`), драг мысли
- *     (`setPinnedPoint`, `setPointPosition`, `isPointPinned`,
- *     `isSimulationRunning`), проброс колеса (`WheelEvent`) и освобождение
- *     (`graph?.destroy()`).
+ *     (`cameraActionFor`), доступность (`onWebglUnavailable`), снимок для
+ *     экспорта (`graph2ScreenCoords`, `buildExportClouds`, `readCanvasDotColor`)
+ *     и освобождение (`graph?._destructor()`). Ручной re-dispatch `WheelEvent`
+ *     и DOM-слой эллипсов/имён запрещены (ревизия 24.12.2026).
  *  4. Экран (`SCREEN_WIRING_CHECKS`): сборка движка (`createTimelapseEngine`),
  *     проекция и живые события (`buildTimelapseIndex`,
  *     `applyTimelapseLiveEvent`, `onRoutedRealtimeEvent`), клик в дневник
  *     (`diaryActiveInPeriod`, `openRecordInEditor`, `openThoughtInEditor`),
  *     контекстные меню (`showOutOfCanvasThoughtMenu`, `showLinkContextMenu`),
  *     поиск-камера (`engine?.focusThought`), перемотка (`strip.setSkipping`),
- *     драйвер (`setTimelapsePlaybackDriver`), единственное уведомление
+ *     драйвер (`setTimelapsePlaybackDriver`), атрибут движка
+ *     `data-timelapse-engine='force-graph'`, единственное уведомление
  *     «нужен WebGL2» (`onWebglUnavailable`, `setWebglUnavailable`,
  *     `timelapse.webgl.unavailable`) и иконки «Старт»/«Стоп»
  *     (`svgIcon('play')`, `svgIcon(playing ? 'stop' : 'play')`).
@@ -49,8 +63,9 @@
  *     пользователю о медленности нет.
  *  8. Классы волны 4 (`EXPECTED_ENGINE_CLASSES`) используются движком/экраном
  *     и объявлены в `styles/screens/timelapse.css`; CSS-правила слоёв
- *     (канва, эллипс, имя над ним, подъём при наведении, подпись связи,
- *     заглушка, уведомление WebGL2) закреплены `CSS_CHECKS`.
+ *     (канва, полотно canvas, подпись связи, заглушка, уведомление WebGL2)
+ *     закреплены `CSS_CHECKS`; правил DOM-эллипсов/имён/слоя облачков в CSS
+ *     нет (ревизия 24.12.2026).
  *  9. Ключ `timelapse.webgl.unavailable` есть во всех трёх словарях (`ru`,
  *     `en`, `zh`), ключей `timelapse.budget.*` нет (ревизия 24.12.2026).
  *
@@ -185,10 +200,6 @@ const PURE_MODULES: readonly string[] = [
 /** Классы волны 4: разметка движка/экрана ↔ правила CSS ↔ эта линия. */
 const EXPECTED_ENGINE_CLASSES: readonly string[] = [
   'timelapse-canvas',
-  'timelapse-cloud',
-  'timelapse-cloud-name',
-  'timelapse-clouds',
-  'timelapse-ellipse',
   'timelapse-graph',
   'timelapse-link-label',
   'timelapse-webgl-notice',
@@ -204,177 +215,277 @@ interface RequirementCheck {
   reason: string;
 }
 
-/** Вызовы адаптера движка cosmos.gl (`lib/timelapse/engine.ts`). */
+/** Вызовы адаптера движка force-graph (`lib/timelapse/engine.ts`). */
 const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
   {
-    name: 'импорт Graph',
-    pattern: /import \{[^}]*\bGraph\b[^}]*\} from '@cosmos\.gl\/graph';/,
-    reason: 'engine.ts — единственный рантайм-импортёр @cosmos.gl/graph (44c469cc)',
+    name: 'ленивый импорт force-graph',
+    pattern: /import\('force-graph'\)\.then\(\(mod\) => mod\.default\)/,
+    reason: 'engine.ts — единственный рантайм-импортёр force-graph; движок грузится динамически (44c469cc)',
   },
   {
-    name: 'new Graph',
-    pattern: /new Graph\(/,
-    reason: 'адаптер обязан создавать экземпляр Graph движка cosmos (ADR 7167fbe6)',
+    name: 'ленивая загрузка движка',
+    pattern: /void loadForceGraph\(\)\.then\(initGraph, failEngine\)/,
+    reason: 'движок поднимается после динамической загрузки рантайма, отказ — путь недоступности',
   },
   {
-    name: 'setPointPositions',
-    pattern: /graph\.setPointPositions\(/,
-    reason: 'позиции мыслей кадра передаются в движок через setPointPositions',
+    name: 'new ForceGraphCtor',
+    pattern: /new ForceGraphCtor<TimelapseNode, TimelapseGraphLink>\(graphHost\)/,
+    reason: 'адаптер создаёт движок force-graph 1.52.1 (ADR 7167fbe6, ревизия 24.12.2026)',
   },
   {
-    name: 'setPointColors',
-    pattern: /graph\.setPointColors\(/,
-    reason: 'цвета мыслей (палитра темы, блёклость) передаются в движок',
+    name: 'nodeCanvasObject',
+    pattern: /\.nodeCanvasObject\(/,
+    reason: 'облачка мыслей рисуются в canvas движка (ревизия 24.12.2026, 24bd993c)',
   },
   {
-    name: 'setPointSizes',
-    pattern: /graph\.setPointSizes\(/,
-    reason: 'размеры мыслей зависят от связей и подсветки (+25 %, 851c65e6)',
+    name: 'nodeCanvasObjectMode replace',
+    pattern: /\.nodeCanvasObjectMode\(\(\) => 'replace'\)/,
+    reason: 'дефолтные круги движка отменены — форма всегда облачко (7a6e7cdd)',
   },
   {
-    name: 'setLinks',
-    pattern: /graph\.setLinks\(/,
-    reason: 'связи кадра передаются в движок',
+    name: 'nodePointerAreaPaint',
+    pattern: /\.nodePointerAreaPaint\(/,
+    reason: 'canvas-хит-тест облачка — маска на shadow-canvas для клика/драга (ревизия 24.12.2026)',
   },
   {
-    name: 'setLinkColors',
-    pattern: /graph\.setLinkColors\(/,
-    reason: 'цвета связей (блёклость неактуальных) передаются в движок',
+    name: 'nodeVisibility',
+    pattern: /\.nodeVisibility\(NODE_VISIBILITY\)/,
+    reason: 'невидимые в кадре мысли скрыты из рендера и физики',
   },
   {
-    name: 'setLinkStrength',
-    pattern: /graph\.setLinkStrength\(/,
-    reason: 'сила притяжения связи зависит от давности (fd469055)',
+    name: 'linkVisibility',
+    pattern: /\.linkVisibility\(LINK_VISIBILITY\)/,
+    reason: 'невидимые в кадре связи скрыты из рендера и физики',
   },
   {
-    name: 'fitViewByPointPositions',
-    pattern: /graph\.fitViewByPointPositions\(/,
-    reason: 'вписывание по bbox видимых мыслей при воспроизведении (ревизия 24.12.2026, 24bd993c)',
+    name: 'linkColor',
+    pattern: /\.linkColor\(\(link\) => link\.color\)/,
+    reason: 'цвет линии — из свойств связи/типа как на карте (ревизия 24.12.2026)',
   },
   {
-    name: 'visibleBounds',
+    name: 'linkWidth',
+    pattern: /\.linkWidth\(\(link\) => linkWidthPx\(link\)\)/,
+    reason: 'толщина линии — из свойств связи/типа, минимум 1 px на любом масштабе',
+  },
+  {
+    name: 'linkLineDash',
+    pattern: /\.linkLineDash\(\(link\) => linkLineDash\(link\)\)/,
+    reason: 'стиль линии (сплошная/пунктир/точки) — из свойств связи/типа',
+  },
+  {
+    name: 'linkCurvature',
+    pattern: /\.linkCurvature\(0\)/,
+    reason: 'связи — прямые линии от мысли к мысли',
+  },
+  {
+    name: 'resolveLinkTypeVisual',
+    pattern: /resolveLinkTypeVisual\(store\.state\.linkTypes, row\.typeId\)/,
+    reason: 'цвет/стиль/толщина связи резолвятся по цепочке типов, как рёбра карты',
+  },
+  {
+    name: 'linkStyleFor',
+    pattern: /function linkStyleFor\(row: IndexedLink\)/,
+    reason: 'стиль линии собирается чистой функцией движка из полей связи',
+  },
+  {
+    name: 'облачко: paintCloud',
+    pattern: /function paintCloud\(/,
+    reason: 'силуэт облачка фабрики с иконкой/текстом внутри — в canvas (7a6e7cdd)',
+  },
+  {
+    name: 'облачко: cloudDetailFactor',
+    pattern: /cloudDetailFactor\(/,
+    reason: 'плавный переход мини-облачко ↔ обычное облачко по зуму (7a6e7cdd)',
+  },
+  {
+    name: 'облачко: cloudCornerRadius',
+    pattern: /cloudCornerRadius\(/,
+    reason: 'силуэт облачка — скруглённый прямоугольник фабрики на любом масштабе',
+  },
+  {
+    name: 'облачко: cloudSize',
+    pattern: /cloudSize\(degree, highlighted\)/,
+    reason: 'размер облачка в графовых единицах растёт с числом связей (вес = размер, 851c65e6)',
+  },
+  {
+    name: 'облачко: resolveCloudStyle',
+    pattern: /resolveCloudStyle\(/,
+    reason: 'цвета облачка — из настройки облачков, как на карте (7a6e7cdd)',
+  },
+  {
+    name: 'облачко: adaptThoughtColors',
+    pattern: /adaptThoughtColors\(/,
+    reason: 'цвета облачка адаптируются к теме так же, как на карте',
+  },
+  {
+    name: 'облачко: contrastText',
+    pattern: /contrastText\(/,
+    reason: 'цвет текста на облачке — контраст к фону (фабрика thought-cloud)',
+  },
+  {
+    name: 'облачко: resolveThoughtIcon',
+    pattern: /resolveThoughtIcon\(/,
+    reason: 'иконка мысли (emoji/картинка/без) — из настроек мысли',
+  },
+  {
+    name: 'облачко: точечный режим pointRadius',
+    pattern: /pointRadius\(/,
+    reason: 'выше бюджета облачков — технические точки, тоже с размером от веса',
+  },
+  {
+    name: 'физика: d3Force link',
+    pattern: /d3Force\('link'\)/,
+    reason: 'пружины связей настраиваются в d3-force движка (ревизия 24.12.2026)',
+  },
+  {
+    name: 'физика: cloudLinkDistance',
+    pattern: /cloudLinkDistance\(/,
+    reason: 'равновесное расстояние пружины — по размерам облачков',
+  },
+  {
+    name: 'физика: cloudSpringStrength',
+    pattern: /cloudSpringStrength\(/,
+    reason: 'сила пружины — из давности и числа связей лёгкого конца (лёгкие следуют быстрее)',
+  },
+  {
+    name: 'физика: d3Force charge',
+    pattern: /d3Force\('charge'\)/,
+    reason: 'отталкивание мыслей настраивается в d3-force движка',
+  },
+  {
+    name: 'физика: cloudChargeStrength',
+    pattern: /cloudChargeStrength\(/,
+    reason: 'сила отталкивания растёт с размером облачка',
+  },
+  {
+    name: 'физика: перегрев симуляции',
+    pattern: /graph\.d3ReheatSimulation\(\)/,
+    reason: 'смена состояния/размера мыслей перезапускает симуляцию (reheating)',
+  },
+  {
+    name: 'физика: начальная спираль',
+    pattern: /cloudInitialPosition\(/,
+    reason: 'начальная раскладка мыслей — спираль Фибоначчи без слипания',
+  },
+  {
+    name: 'физика: спавн новой мысли',
+    pattern: /cloudSpawnPosition\(/,
+    reason: 'новая мысль появляется у центра с детерминированным джиттером (fd469055)',
+  },
+  {
+    name: 'жесты только на паузе: драг нод',
+    pattern: /graph\.enableNodeDrag\(!playing\)/,
+    reason: 'встроенный драг force-graph с reheating доступен только на паузе (eaea1293)',
+  },
+  {
+    name: 'жесты только на паузе: зум',
+    pattern: /graph\.enableZoomInteraction\(\(\) => !playing\)/,
+    reason: 'штатный зум движка доступен только на паузе — без дёрганий и re-dispatch WheelEvent',
+  },
+  {
+    name: 'жесты только на паузе: панорама',
+    pattern: /graph\.enablePanInteraction\(\(\) => !playing\)/,
+    reason: 'панорама графа доступна только на паузе',
+  },
+  {
+    name: 'жесты только на паузе: указатель',
+    pattern: /graph\.enablePointerInteraction\(!playing\)/,
+    reason: 'хит-тест/наведение/драг выключены во время воспроизведения',
+  },
+  {
+    name: 'драг: onNodeDrag',
+    pattern: /\.onNodeDrag\(\(\) => \{/,
+    reason: 'драг ноды прячет подпись связи и ведёт себя как жест движка',
+  },
+  {
+    name: 'клик: onNodeClick',
+    pattern: /\.onNodeClick\(\(node\) => \{/,
+    reason: 'клик по облачку на паузе открывает «Дневник» (e66de4d9)',
+  },
+  {
+    name: 'клик: onNodeRightClick',
+    pattern: /\.onNodeRightClick\(\(node, event\) => \{/,
+    reason: 'правый клик по облачку — меню мысли на паузе',
+  },
+  {
+    name: 'клик: onLinkClick',
+    pattern: /\.onLinkClick\(\(link, event\) => \{/,
+    reason: 'клик по линии — меню связи на паузе',
+  },
+  {
+    name: 'камера: visibleBounds',
     pattern: /visibleBounds\(/,
-    reason: 'bbox видимых мыслей — камера подстраивается под количество объектов (ревизия 24.12.2026, 24bd993c)',
+    reason: 'bbox видимых мыслей — вписывание по фактическому bbox видимых (ревизия 24.12.2026)',
   },
   {
-    name: 'fitRectFor',
-    pattern: /fitRectFor\(/,
-    reason: 'рамка вписывания по bbox с минимальным размахом для одиночной мысли',
+    name: 'камера: fitViewFor',
+    pattern: /fitViewFor\(/,
+    reason: 'вписывание сети: центр bbox и масштаб с минимальным размахом (camera.ts)',
   },
   {
-    name: 'плавный дот камеры',
+    name: 'камера: centerAt',
+    pattern: /graph\.centerAt\(view\.cx, view\.cy, duration\)/,
+    reason: 'центр камеры движка — центр bbox видимых мыслей',
+  },
+  {
+    name: 'камера: zoom',
+    pattern: /graph\.zoom\(view\.zoom, duration\)/,
+    reason: 'масштаб вписывания задаётся штатным zoom движка (плавные твины при воспроизведении)',
+  },
+  {
+    name: 'камера: плавный дот',
     pattern: /fitNetwork\(playing \? FIT_DOT_MS : 0\)/,
     reason: 'вписывание при воспроизведении — с плавным дотом (ревизия 24.12.2026)',
   },
   {
-    name: 'zoomToPointByIndex',
-    pattern: /graph\.zoomToPointByIndex\(/,
-    reason: 'поиск мысли наводит камеру на точку (094c58ee)',
+    name: 'камера: фокус поиска',
+    pattern: /graph\.centerAt\(x, y, 0\)/,
+    reason: 'поиск мысли наводит камеру на мысль без анимации на паузе (094c58ee)',
   },
   {
-    name: 'renderOneFrame',
-    pattern: /graph\.renderOneFrame\(/,
-    reason: 'кадр рисуется по требованию при enableRenderLoop: false',
-  },
-  {
-    name: 'getZoomLevel',
-    pattern: /graph\.getZoomLevel\(/,
-    reason: 'масштаб последнего вписывания читается из движка; переход точек↔облачков по зуму убран (ревизия 24.12.2026)',
-  },
-  {
-    name: 'жесты только на паузе',
-    pattern: /setConfigPartial\(\{\s*enableZoom:\s*!playing,\s*enableDrag:\s*!playing\s*\}\)/,
-    reason: 'жесты масштаба/перетаскивания доступны только на паузе (eaea1293)',
-  },
-  {
-    name: 'cameraActionFor',
+    name: 'камера: cameraActionFor',
     pattern: /cameraActionFor\(/,
     reason: 'политика камеры (воспроизведение/прыжок/поиск) — модуль camera.ts',
   },
   {
-    name: 'createPlaybackClock',
+    name: 'часы: createPlaybackClock',
     pattern: /createPlaybackClock\(/,
     reason: 'часы воспроизведения — модуль clock.ts',
   },
   {
-    name: 'advancePlaybackClock',
+    name: 'часы: advancePlaybackClock',
     pattern: /advancePlaybackClock\(/,
     reason: 'продвижение часов и пропуск пустых промежутков — clock.ts',
   },
   {
-    name: 'detectWebGL2',
-    pattern: /detectWebGL2\(/,
-    reason: 'проверка WebGL2 до старта движка (97be1611)',
-  },
-  {
-    name: 'onWebglUnavailable',
+    name: 'доступность: onWebglUnavailable',
     pattern: /callbacks\.onWebglUnavailable\(\)/,
-    reason: 'без WebGL2 экран получает единственное пользовательское уведомление (ревизия 97be1611, 24bd993c)',
+    reason: 'без движка/WebGL2 экран получает единственное пользовательское уведомление (97be1611)',
   },
   {
-    name: 'ellipseSize',
-    pattern: /ellipseSize\(/,
-    reason: 'размер эллипса-облачка от числа связей на любом масштабе (ревизия 851c65e6, 24bd993c)',
+    name: 'данные: graphData',
+    pattern: /graph\.graphData\(\{ nodes, links \}\)/,
+    reason: 'узлы и связи кадра передаются движку через graphData',
   },
   {
-    name: 'resolveCloudStyle',
-    pattern: /resolveCloudStyle\(/,
-    reason: 'цвет фона облачка — из настройки облачков, как на карте (ревизия 7a6e7cdd)',
+    name: 'экспорт: graph2ScreenCoords',
+    pattern: /graph\.graph2ScreenCoords\(x, y\)/,
+    reason: 'экранные координаты облачков для композитора ролика — из движка',
   },
   {
-    name: 'adaptThoughtColors',
-    pattern: /adaptThoughtColors\(/,
-    reason: 'цвет облачка адаптируется к теме так же, как на карте',
+    name: 'экспорт: buildExportClouds',
+    pattern: /function buildExportClouds\(/,
+    reason: 'снимок облачков для экспорта собирается из состояния узлов движка',
   },
   {
-    name: 'setPinnedPoint',
-    pattern: /graph\.setPinnedPoint\(/,
-    reason: 'драг DOM-эллипса фиксирует и отпускает ноду cosmos (ревизия 24.12.2026, 24bd993c)',
+    name: 'экспорт: readCanvasDotColor',
+    pattern: /function readCanvasDotColor\(/,
+    reason: 'цвет точечной сетки фона берётся из темы',
   },
   {
-    name: 'setPointPosition',
-    pattern: /graph\.setPointPosition\(/,
-    reason: 'драг двигает ноду в cosmos — связи тянутся, соседи расталкиваются (ревизия 24bd993c)',
-  },
-  {
-    name: 'isPointPinned',
-    pattern: /graph\.isPointPinned\(/,
-    reason: 'перед драгом запоминается исходная фиксация ноды',
-  },
-  {
-    name: 'isSimulationRunning',
-    pattern: /graph\.isSimulationRunning\b/,
-    reason: 'после драга симуляция продолжает работать — физика всегда на паузе',
-  },
-  {
-    name: 'screenToSpacePosition',
-    pattern: /graph\.screenToSpacePosition\(/,
-    reason: 'координаты курсора переводятся в пространство cosmos при драге',
-  },
-  {
-    name: 'wheel с DOM-слоя облачков',
-    pattern: /cloudsHost\.addEventListener\('wheel', forwardWheelToGraph, \{ passive: false \}\)/,
-    reason: 'wheel над облачком пробрасывается движку — зум по всей карте (ревизия 24bd993c)',
-  },
-  {
-    name: 'forwardWheelToGraph WheelEvent',
-    pattern: /new WheelEvent\('wheel', \{/,
-    reason: 'wheel-событие пересылается на полотно космоса',
-  },
-  {
-    name: 'spaceToScreenPosition',
-    pattern: /spaceToScreenPosition\(/,
-    reason: 'DOM-слой облачков позиционируется по координатам движка',
-  },
-  {
-    name: 'getTrackedPointPositionsMap',
-    pattern: /getTrackedPointPositionsMap\(/,
-    reason: 'позиции видимых мыслей для DOM-слоя облачков читаются из движка',
-  },
-  {
-    name: 'graph.destroy',
-    pattern: /graph\?\.destroy\(\)/,
-    reason: 'движок освобождает WebGL-ресурсы при уходе с экрана',
+    name: 'освобождение: _destructor',
+    pattern: /graph\?\._destructor\(\)/,
+    reason: 'движок освобождает слушатели/цикл force-graph при уходе с экрана',
   },
 ];
 
@@ -383,7 +494,12 @@ const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'createTimelapseEngine',
     pattern: /createTimelapseEngine\(/,
-    reason: 'экран собирает адаптер движка cosmos.gl',
+    reason: 'экран собирает адаптер движка force-graph',
+  },
+  {
+    name: 'атрибут data-timelapse-engine force-graph',
+    pattern: /engine === null \? 'none' : engine\.available \? 'force-graph' : 'unavailable'/,
+    reason: 'атрибут стенда отражает движок force-graph (ревизия 24.12.2026)',
   },
   {
     name: 'buildTimelapseIndex',
@@ -554,7 +670,7 @@ const BUDGET_CONSTANT_CHECKS: readonly RequirementCheck[] = [
   },
 ];
 
-/** CSS-правила слоёв, эллипсов-облачков и уведомления `styles/screens/timelapse.css`. */
+/** CSS-правила слоёв canvas-рендера и уведомления `styles/screens/timelapse.css`. */
 const CSS_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'корень холста',
@@ -562,29 +678,9 @@ const CSS_CHECKS: readonly RequirementCheck[] = [
     reason: 'холст движка накрывает область канвы (z-index 1)',
   },
   {
-    name: 'слой облачков не ловит мышь',
-    pattern: /\.timelapse-clouds\s*\{[^}]*pointer-events:\s*none;[^}]*\}/s,
-    reason: 'пустой слой облачков пропускает жесты к холсту',
-  },
-  {
-    name: 'облачко ловит клик',
-    pattern: /\.timelapse-cloud\s*\{[^}]*pointer-events:\s*auto;[^}]*\}/s,
-    reason: 'DOM-эллипс обязан принимать клики и драг на паузе (ревизия 24.12.2026)',
-  },
-  {
-    name: 'эллипс-облачко',
-    pattern: /\.timelapse-ellipse\s*\{[^}]*border-radius:\s*50%;[^}]*\}/s,
-    reason: 'форма облачка — эллипс на любом масштабе (ревизия 7a6e7cdd)',
-  },
-  {
-    name: 'имя над эллипсом',
-    pattern: /\.timelapse-cloud-name\s*\{[^}]*bottom:\s*calc\(100% \+ 2px\);[^}]*\}/s,
-    reason: 'имя мысли выводится НАД облачком (ревизия 7a6e7cdd)',
-  },
-  {
-    name: 'подъём при наведении',
-    pattern: /\.timelapse-cloud:hover\s*\{[^}]*z-index:\s*6;[^}]*\}/s,
-    reason: 'при наведении облачко и его надпись всплывают наверх (ревизия 24bd993c)',
+    name: 'полотно canvas движка',
+    pattern: /\.timelapse-graph canvas\s*\{[^}]*display:\s*block;[^}]*\}/s,
+    reason: 'Canvas 2D движка force-graph — единственный слой облачков и линий (ревизия 24.12.2026)',
   },
   {
     name: 'подпись связи поверх полотна',
@@ -621,17 +717,17 @@ function stripCodeComments(text: string): string {
   return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 }
 
-/** Рантайм-импорт движка cosmos (типовой `import type` не считается). */
-const RUNTIME_COSMOS_IMPORT =
-  /import\s+(?!type\s)[^;]*?from\s+['"]@cosmos\.gl\/graph['"]/;
+/** Рантайм-импорт движка force-graph: статический или динамический (типовой `import type` не считается). */
+const RUNTIME_ENGINE_IMPORT =
+  /import\s+(?!type\s)[^;]*?from\s+['"]force-graph['"]|import\s*\(\s*['"]force-graph['"]\s*\)/;
 
 /**
- * Нарушения границ модулей волны 4: единственный рантайм-импортёр cosmos и
- * создатель Graph — engine.ts; прочие модули движок напрямую не импортируют;
- * чистые модули не обращаются к DOM, движку и electron. Ветки: пустая карта
- * файлов, пустая линия чистых модулей, engine не прочитан, нет импорта cosmos,
- * нет new Graph, прямой импорт cosmos вне engine, DOM в чистом модуле,
- * движок/electron в чистом модуле, чисто.
+ * Нарушения границ модулей волны 4: единственный рантайм-импортёр force-graph
+ * и создатель ForceGraph — engine.ts; прочие модули движок напрямую не
+ * импортируют; чистые модули не обращаются к DOM, движку и electron. Ветки:
+ * пустая карта файлов, пустая линия чистых модулей, engine не прочитан, нет
+ * импорта force-graph, нет new ForceGraph, прямой импорт force-graph вне
+ * engine, DOM в чистом модуле, движок/electron в чистом модуле, чисто.
  */
 function moduleBoundaryViolations(
   files: ReadonlyMap<string, string>,
@@ -649,18 +745,18 @@ function moduleBoundaryViolations(
     problems.push(`${ENGINE_FILE} не прочитан`);
   } else {
     const engineCode = stripCodeComments(engineRaw);
-    if (!RUNTIME_COSMOS_IMPORT.test(engineCode)) {
-      problems.push(`${ENGINE_FILE} не импортирует движок @cosmos.gl/graph`);
+    if (!RUNTIME_ENGINE_IMPORT.test(engineCode)) {
+      problems.push(`${ENGINE_FILE} не импортирует движок force-graph`);
     }
-    if (!/new Graph\(/.test(engineCode)) {
-      problems.push(`${ENGINE_FILE} не создаёт Graph движка cosmos`);
+    if (!/new ForceGraph(?:Ctor)?(?:<[^>]*>)?\(/.test(engineCode)) {
+      problems.push(`${ENGINE_FILE} не создаёт ForceGraph движка force-graph`);
     }
   }
   for (const [key, text] of files) {
     if (key === ENGINE_FILE) continue;
-    if (RUNTIME_COSMOS_IMPORT.test(stripCodeComments(text))) {
+    if (RUNTIME_ENGINE_IMPORT.test(stripCodeComments(text))) {
       problems.push(
-        `${key}: движок @cosmos.gl/graph импортируется напрямую — только через engine.ts`,
+        `${key}: движок force-graph импортируется напрямую — только через engine.ts`,
       );
     }
   }
@@ -674,7 +770,7 @@ function moduleBoundaryViolations(
     if (/\b(document|window|HTMLElement)\b/.test(code)) {
       problems.push(`${name}: чистый модуль обращается к DOM (document/window/HTMLElement)`);
     }
-    if (RUNTIME_COSMOS_IMPORT.test(code) || /from\s+['"]electron['"]/.test(code)) {
+    if (RUNTIME_ENGINE_IMPORT.test(code) || /from\s+['"]electron['"]/.test(code)) {
       problems.push(`${name}: чистый модуль ссылается на движок/electron`);
     }
   }
@@ -836,7 +932,8 @@ function assertNonEmptyLines(): void {
 // Фикстуры и таблица самопроверки
 // ---------------------------------------------------------------------------
 
-const ENGINE_GOOD = "import { Graph } from '@cosmos.gl/graph';\nconst g = new Graph(el, {});";
+const ENGINE_GOOD =
+  "const load = () => import('force-graph').then((m) => m.default);\nconst g = new ForceGraphCtor(el);";
 const PURE_GOOD = 'export const pure = 1;';
 
 /** Карта файлов для кейсов границ: всё чисто, если не переопределено. */
@@ -886,33 +983,44 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
     },
   },
   {
-    name: 'moduleBoundaryViolations: engine без импорта cosmos — красный',
+    name: 'moduleBoundaryViolations: engine без импорта force-graph — красный',
     run: () =>
       assert.deepEqual(
-        moduleBoundaryViolations(boundaryMap({ [ENGINE_FILE]: 'const g = new Graph(el, {});' }), PURE_MODULES),
-        [`${ENGINE_FILE} не импортирует движок @cosmos.gl/graph`],
+        moduleBoundaryViolations(boundaryMap({ [ENGINE_FILE]: 'const g = new ForceGraph(el);' }), PURE_MODULES),
+        [`${ENGINE_FILE} не импортирует движок force-graph`],
       ),
   },
   {
-    name: 'moduleBoundaryViolations: engine без new Graph — красный',
+    name: 'moduleBoundaryViolations: engine без new ForceGraph — красный',
     run: () =>
       assert.deepEqual(
         moduleBoundaryViolations(
-          boundaryMap({ [ENGINE_FILE]: "import { Graph } from '@cosmos.gl/graph';" }),
+          boundaryMap({ [ENGINE_FILE]: "import ForceGraph from 'force-graph';" }),
           PURE_MODULES,
         ),
-        [`${ENGINE_FILE} не создаёт Graph движка cosmos`],
+        [`${ENGINE_FILE} не создаёт ForceGraph движка force-graph`],
       ),
   },
   {
-    name: 'moduleBoundaryViolations: прямой импорт cosmos вне engine — красный',
+    name: 'moduleBoundaryViolations: прямой импорт force-graph вне engine — красный',
     run: () =>
       assert.deepEqual(
         moduleBoundaryViolations(
-          boundaryMap({ [SCREEN_FILE]: "import { Graph } from '@cosmos.gl/graph';" }),
+          boundaryMap({ [SCREEN_FILE]: "import ForceGraph from 'force-graph';" }),
           PURE_MODULES,
         ),
-        [`${SCREEN_FILE}: движок @cosmos.gl/graph импортируется напрямую — только через engine.ts`],
+        [`${SCREEN_FILE}: движок force-graph импортируется напрямую — только через engine.ts`],
+      ),
+  },
+  {
+    name: 'moduleBoundaryViolations: динамический импорт force-graph вне engine — красный',
+    run: () =>
+      assert.deepEqual(
+        moduleBoundaryViolations(
+          boundaryMap({ [SCREEN_FILE]: "const load = () => import('force-graph');" }),
+          PURE_MODULES,
+        ),
+        [`${SCREEN_FILE}: движок force-graph импортируется напрямую — только через engine.ts`],
       ),
   },
   {
@@ -952,7 +1060,7 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
     run: () =>
       assert.deepEqual(
         moduleBoundaryViolations(
-          boundaryMap({ 'lib/timelapse/layout.ts': "import type { GraphConfig } from '@cosmos.gl/graph';" }),
+          boundaryMap({ 'lib/timelapse/layout.ts': "import type ForceGraph from 'force-graph';" }),
           PURE_MODULES,
         ),
         [],
@@ -1148,9 +1256,10 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'moduleBoundaryViolations: пустая карта файлов — красный',
   'moduleBoundaryViolations: пустая линия чистых модулей — красный',
   'moduleBoundaryViolations: engine не прочитан — красный',
-  'moduleBoundaryViolations: engine без импорта cosmos — красный',
-  'moduleBoundaryViolations: engine без new Graph — красный',
-  'moduleBoundaryViolations: прямой импорт cosmos вне engine — красный',
+  'moduleBoundaryViolations: engine без импорта force-graph — красный',
+  'moduleBoundaryViolations: engine без new ForceGraph — красный',
+  'moduleBoundaryViolations: прямой импорт force-graph вне engine — красный',
+  'moduleBoundaryViolations: динамический импорт force-graph вне engine — красный',
   'moduleBoundaryViolations: DOM в чистом модуле — красный',
   'moduleBoundaryViolations: движок или electron в чистом модуле — красный',
   'moduleBoundaryViolations: чистый модуль не прочитан — красный',
@@ -1243,7 +1352,7 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   {
     name: 'якорь: связи движка и экрана',
     pattern:
-      /it\(\s*'движок cosmos\.gl и экран связаны с проекцией, часами, камерой, живым режимом и кликами',\s*\(\)\s*=>\s*\{[\s\S]*?ENGINE_WIRING_CHECKS[\s\S]*?SCREEN_WIRING_CHECKS/,
+      /it\(\s*'движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами',\s*\(\)\s*=>\s*\{[\s\S]*?ENGINE_WIRING_CHECKS[\s\S]*?SCREEN_WIRING_CHECKS/,
     reason: 'it проверки связей движка и экрана снят или его вызовы изменены',
   },
   {
@@ -1322,13 +1431,18 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
       dependencies?: Record<string, string>;
     };
     assert.equal(
+      pkg.dependencies?.['force-graph'],
+      '1.52.1',
+      'версия движка force-graph обязана быть закреплена точно 1.52.1 (ADR 7167fbe6)',
+    );
+    assert.equal(
       pkg.dependencies?.['@cosmos.gl/graph'],
-      '3.6.2',
-      'версия движка @cosmos.gl/graph обязана быть закреплена точно 3.6.2 (ADR 7167fbe6)',
+      undefined,
+      'cosmos.gl убран из зависимостей: движок — force-graph (ревизия 24.12.2026)',
     );
   });
 
-  it('движок cosmos.gl и экран связаны с проекцией, часами, камерой, живым режимом и кликами', () => {
+  it('движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', () => {
     const engine = directRead('lib/timelapse/engine.ts');
     const screen = directRead('screens/timelapse/timelapse.ts');
     assert.equal(source('lib/timelapse/engine.ts'), engine, 'общее чтение engine.ts разошлось с прямым');
@@ -1340,6 +1454,18 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
     assert.deepEqual(
       requirementCheckViolations(screen, SCREEN_WIRING_CHECKS, 'SCREEN_WIRING_CHECKS'),
       [],
+    );
+    const engineCode = stripCodeComments(engine);
+    const screenCode = stripCodeComments(screen);
+    assert.ok(
+      !/new WheelEvent|WheelEvent\(/.test(engineCode),
+      'зум — штатный API движка force-graph: ручной re-dispatch WheelEvent запрещён (ревизия 24.12.2026)',
+    );
+    assert.ok(
+      !/timelapse-ellipse|timelapse-clouds|timelapse-cloud-name|['"]timelapse-cloud['"]/.test(
+        engineCode,
+      ) && !/timelapse-ellipse|timelapse-clouds|timelapse-cloud-name/.test(screenCode),
+      'DOM-слой эллипсов/имён отменён: облачка рисуются в canvas движка (ревизия 24.12.2026)',
     );
   });
 
@@ -1367,6 +1493,12 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
     assert.deepEqual(
       engineClassViolations(engine, screen, css, EXPECTED_ENGINE_CLASSES),
       [],
+    );
+    assert.ok(
+      !/\.timelapse-ellipse\b|\.timelapse-clouds\b|\.timelapse-cloud-name\b|\.timelapse-cloud\b/.test(
+        css,
+      ),
+      'правила DOM-эллипсов/имён/слоя облачков удалены: облачка рисуются в canvas (ревизия 24.12.2026)',
     );
     // Предупреждений о медленности в UI нет (ревизия 97be1611, b08948d0 — ошибка 24bd993c).
     assert.ok(
@@ -1449,12 +1581,12 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'e8f49afe3f76e922';
+const SELF_SOURCE_SKELETON_HASH = 'de5d9b22bc85d73f';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
-  { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '9fd112053784505d' },
-  { name: 'движок cosmos.gl и экран связаны с проекцией, часами, камерой, живым режимом и кликами', hash: '8075ea781e06755c' },
-  { name: 'иконки play/stop, уведомление WebGL2, метрики и стили на месте', hash: 'd9508f6c3c3192e4' },
+  { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '3f196730ebfdbcef' },
+  { name: 'движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', hash: 'fa8528384101d023' },
+  { name: 'иконки play/stop, уведомление WebGL2, метрики и стили на месте', hash: 'a7d5cc35ee9eaaa3' },
   { name: 'ключ уведомления WebGL2 есть во всех трёх словарях, ключей бюджета нет', hash: 'dab5cd87a42173b5' },
   { name: 'самопроверка логики сторожа', hash: '291cbbfa1b97f813' },
   { name: 'линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', hash: 'e2bd1ca42f46e233' },

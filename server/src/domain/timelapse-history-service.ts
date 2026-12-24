@@ -8,7 +8,10 @@
  *   * `thoughts` — все живые мысли слоя: даты появления, правки содержимого и
  *     смены актуальности, флаги `active`/`marked_for_deletion`;
  *   * `links` — все видимые связи слоя (включая неактуальные и помеченные в
- *     корзину): дата появления, смена актуальности, флаги;
+ *     корзину): дата появления, смена актуальности, флаги и визуальные
+ *     свойства связи (`type_id`, переопределения `color`/`style`/`width` —
+ *     ревизия 24.12.2026, ошибка `24bd993c`: линии таймлапса рисуются ими
+ *     так же, как рёбра карты);
  *   * `diary` — цели хронологических записей: по строке на пару (запись,
  *     видимая цель); legacy-цели на связях (`comment_targets.owner_type =
  *     'link'`) включаются со своим `owner_id` — идентификатором связи.
@@ -58,6 +61,10 @@ interface LinkHistoryRow {
   actuality_changed_at_ms: number;
   active: number;
   marked_for_deletion: number;
+  type_id: string | null;
+  color: string | null;
+  style: string | null;
+  width: number | null;
 }
 
 /** Сырая строка выборки целей дневниковых записей. */
@@ -82,7 +89,11 @@ const THOUGHTS_HISTORY_SQL = `
          marked_for_deletion
   FROM thoughts_v`;
 
-/** Даты истории связи: `created_at` и `actuality_changed_at` (UTC-мс). */
+/**
+ * Даты истории связи (`created_at`, `actuality_changed_at`, UTC-мс) и её
+ * визуальные свойства (ревизия 24.12.2026, ошибка `24bd993c`): `type_id`,
+ * переопределения `color`/`style`/`width` (NULL — наследовать от типа).
+ */
 const LINKS_HISTORY_SQL = `
   SELECT id,
          source_id,
@@ -90,7 +101,11 @@ const LINKS_HISTORY_SQL = `
          CAST(ROUND(unixepoch(created_at, 'subsec') * 1000) AS INTEGER) AS created_at_ms,
          CAST(ROUND(unixepoch(COALESCE(NULLIF(actuality_changed_at, ''), created_at), 'subsec') * 1000) AS INTEGER) AS actuality_changed_at_ms,
          active,
-         marked_for_deletion
+         marked_for_deletion,
+         type_id,
+         color,
+         style,
+         width
   FROM links_v`;
 
 /**
@@ -111,6 +126,11 @@ const DIARY_HISTORY_SQL = `
       (t.owner_type = 'thought' AND EXISTS (SELECT 1 FROM thoughts_v th WHERE th.id = t.owner_id))
       OR (t.owner_type = 'link' AND EXISTS (SELECT 1 FROM links_v l WHERE l.id = t.owner_id))
     )`;
+
+/** Допустимое значение переопределения стиля линии связи. */
+function normalizeLinkStyle(value: string | null): TimelapseLinkRow[9] {
+  return value === 'solid' || value === 'dashed' || value === 'dotted' ? value : null;
+}
 
 /**
  * Собрать снимок метаданных истории таймлапса в контексте слоя соединения.
@@ -137,6 +157,10 @@ export function buildTimelapseHistory(ndb: NetworkDb): TimelapseHistory {
     row.actuality_changed_at_ms,
     row.active === 1,
     row.marked_for_deletion === 1,
+    row.type_id ?? null,
+    row.color ?? null,
+    normalizeLinkStyle(row.style),
+    typeof row.width === 'number' && Number.isFinite(row.width) ? row.width : null,
   ]);
   const diary = diaryRows.map((row): TimelapseDiaryRow => [
     row.id,

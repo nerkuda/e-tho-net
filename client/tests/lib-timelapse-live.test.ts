@@ -38,7 +38,7 @@ function baseHistory(): TimelapseHistory {
       ['a', JAN1, JAN1, JAN1, true, false],
       ['b', JAN1, JAN1, JAN1, true, false],
     ],
-    links: [['l', 'a', 'b', JAN1, JAN1, true, false]],
+    links: [['l', 'a', 'b', JAN1, JAN1, true, false, null, null, null, null]],
     diary: [['d', 'a', JAN2, at(2026, 1, 2, 12)]],
   };
 }
@@ -259,7 +259,19 @@ describe('link events', () => {
     );
     assert.equal(added.changed, true);
     assert.equal(added.history.links.length, 2);
-    assert.deepEqual(added.history.links[1], ['l2', 'a', 'b', JAN2, JAN2, true, false]);
+    assert.deepEqual(added.history.links[1], [
+      'l2',
+      'a',
+      'b',
+      JAN2,
+      JAN2,
+      true,
+      false,
+      null,
+      null,
+      null,
+      null,
+    ]);
 
     const unknownEndpoint = applyTimelapseLiveEvent(
       history,
@@ -292,6 +304,10 @@ describe('link events', () => {
       at(2026, 1, 2, 18),
       true,
       true,
+      null,
+      null,
+      null,
+      null,
     ]);
 
     const endpoints = applyTimelapseLiveEvent(
@@ -305,6 +321,30 @@ describe('link events', () => {
     );
     assert.equal(unknown.resync, true);
     assert.equal(unknown.changed, false);
+  });
+
+  it('link.updated переносит визуальные свойства связи (тип, цвет, стиль, толщина)', () => {
+    const history = baseHistory();
+    const updated = applyTimelapseLiveEvent(
+      history,
+      event('link.updated', {
+        id: 'l',
+        changes: { type_id: 't1', color: '#ff0000', style: 'dashed', width: 3 },
+        version: 2,
+        updated_at_ms: JAN2,
+      }),
+    );
+    assert.deepEqual(updated.history.links[0]?.slice(7), ['t1', '#ff0000', 'dashed', 3]);
+    const cleared = applyTimelapseLiveEvent(
+      updated.history,
+      event('link.updated', {
+        id: 'l',
+        changes: { color: null, width: null },
+        version: 3,
+        updated_at_ms: JAN2,
+      }),
+    );
+    assert.deepEqual(cleared.history.links[0]?.slice(7), ['t1', null, 'dashed', null]);
   });
 
   it('link.deleted убирает связь и её дневник', () => {

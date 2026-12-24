@@ -1,10 +1,11 @@
 /**
  * Политика камеры таймлапса (волна 4 ТП aa432b2b, задача ff013396; требования
- * 53d4c2d1, fc340a40, 094c58ee).
+ * 53d4c2d1, fc340a40, 094c58ee; ревизия 24.12.2026 по приёмке заказчика,
+ * ошибка 24bd993c — движок force-graph, вписывание через centerAt/zoom).
  *
  * Правила:
- *  - во время воспроизведения камера сама вписывает всю отображаемую сеть,
- *    даже если облачка превращаются в точки (53d4c2d1);
+ *  - во время воспроизведения камера сама вписывает всю отображаемую сеть
+ *    (53d4c2d1);
  *  - на паузе масштаб свободный — камера не двигается (fc340a40);
  *  - после ручного перехода (ползунок, дата, поиск-перенос) камера остаётся
  *    как была; вписывание — только если в поле зрения не осталось ни одной
@@ -76,26 +77,28 @@ export function pointInView(
 export interface FocusCameraOptions {
   /** Длительность перелёта, мс (по умолчанию без анимации — 0). */
   durationMs?: number;
-  /** Целевой масштаб приближения (в cosmos — множитель зума). */
+  /** Целевой масштаб приближения (множитель зума force-graph). */
   zoomScale?: number;
 }
 
 /** Масштаб приближения к найденной мысли по умолчанию. */
 export const SEARCH_ZOOM_SCALE = 3;
 
-/**
- * Минимальный размах рамки вписывания — доля стороны пространства cosmos
- * (ревизия 24.12.2026 по приёмке заказчика, ошибка 24bd993c): вписывание идёт
- * по фактическому bbox видимых мыслей, но рамка не сжимается меньше этой
- * доли — одна мысль не даёт экстремального зума, а тысяча вписывается как
- * тысяча (камера подстраивается под количество объектов).
- */
-export const MIN_FIT_SPAN_RATIO = 0.08;
-
 /** Длительность плавного «дота» камеры при воспроизведении, мс. */
 export const FIT_DOT_MS = 220;
 
-/** Прямоугольник видимых мыслей в координатах пространства cosmos. */
+/** Доля поля зрения, которую занимает вписанная сеть (запас по краям). */
+export const FIT_VIEW_PADDING = 0.9;
+
+/**
+ * Минимальный размах рамки вписывания в графовых единицах (ревизия 24.12.2026,
+ * ошибка 24bd993c): одна мысль (облачко ~56 ед.) не даёт экстремального зума,
+ * а большая сеть вписывается по фактическому bbox — камера подстраивается под
+ * количество объектов.
+ */
+export const MIN_FIT_SPAN = 420;
+
+/** Прямоугольник видимых мыслей в графовых координатах. */
 export interface VisibleBounds {
   minX: number;
   minY: number;
@@ -107,8 +110,8 @@ export interface VisibleBounds {
 
 /**
  * Фактический bbox видимых мыслей кадра: `positions` — плоский массив
- * координат пространства cosmos `[x0, y0, x1, y1, …]`; `isVisible(i)` —
- * участвует ли мысль `i` в кадре. `null` — нет ни одной видимой.
+ * координат `[x0, y0, x1, y1, …]`; `isVisible(i)` — участвует ли мысль `i` в
+ * кадре. `null` — нет ни одной видимой.
  */
 export function visibleBounds(
   positions: ArrayLike<number>,
@@ -134,24 +137,51 @@ export function visibleBounds(
   return { minX, minY, maxX, maxY, count };
 }
 
+/** Вход вписывания сети в поле зрения движка. */
+export interface FitViewOptions {
+  /** Ширина поля зрения, CSS px. */
+  width: number;
+  /** Высота поля зрения, CSS px. */
+  height: number;
+  /** Минимальный размах рамки, графовые единицы (по умолчанию {@link MIN_FIT_SPAN}). */
+  minSpan?: number;
+  /** Доля поля, занятая сетью (по умолчанию {@link FIT_VIEW_PADDING}). */
+  padding?: number;
+  /** Нижняя граница масштаба. */
+  minZoom?: number;
+  /** Верхняя граница масштаба вписывания. */
+  maxZoom?: number;
+}
+
+/** Команда камеры движка: центр в графовых координатах и масштаб. */
+export interface FitView {
+  cx: number;
+  cy: number;
+  zoom: number;
+}
+
 /**
- * Рамка вписывания `[x0, y0, x1, y1]` для `fitViewByPointPositions`: bbox с
- * полем; размах не меньше `spaceSize * minSpanRatio` — для одной мысли и
- * малого облака точка не улетает в экстремальный зум, для тысячи — вся сеть.
+ * Вписать bbox видимых мыслей в поле зрения (движок force-graph: `centerAt` +
+ * `zoom`): центр рамки — центр bbox, масштаб — по меньшей стороне с полем,
+ * размах не меньше `minSpan` (одна мысль не даёт безграничного зума), масштаб
+ * ограничен `minZoom..maxZoom`. `null` — вписывать нечего.
  */
-export function fitRectFor(
-  bounds: VisibleBounds,
-  spaceSize: number,
-  minSpanRatio = MIN_FIT_SPAN_RATIO,
-): [number, number, number, number] {
+export function fitViewFor(bounds: VisibleBounds, options: FitViewOptions): FitView | null {
+  if (bounds.count <= 0) return null;
+  const { width, height } = options;
+  if (!(width > 0) || !(height > 0)) return null;
+  const minSpan = options.minSpan ?? MIN_FIT_SPAN;
+  const padding = options.padding ?? FIT_VIEW_PADDING;
   const cx = (bounds.minX + bounds.maxX) / 2;
   const cy = (bounds.minY + bounds.maxY) / 2;
-  const width = bounds.maxX - bounds.minX;
-  const height = bounds.maxY - bounds.minY;
-  const minSpan = spaceSize * minSpanRatio;
-  const span = Math.max(width, height, minSpan);
-  const half = (span / 2) * 1.08;
-  return [cx - half, cy - half, cx + half, cy + half];
+  const spanX = Math.max(bounds.maxX - bounds.minX, minSpan);
+  const spanY = Math.max(bounds.maxY - bounds.minY, minSpan);
+  let zoom = Math.min((width * padding) / spanX, (height * padding) / spanY);
+  if (!Number.isFinite(zoom) || zoom <= 0) return null;
+  const minZoom = options.minZoom ?? 0.02;
+  const maxZoom = options.maxZoom ?? 4;
+  zoom = Math.min(maxZoom, Math.max(minZoom, zoom));
+  return { cx, cy, zoom };
 }
 
 /**
