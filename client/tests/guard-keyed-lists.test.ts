@@ -118,6 +118,10 @@ const REBUILD_WHITELIST: ReadonlyMap<string, string> = new Map([
   ['screens/pinned-bar.ts', 'закреплённые мысли — слоты панели'],
   ['screens/layers.ts', 'панель диффа слоёв, пересборка по запросу'],
   [
+    'screens/timelapse/timelapse.ts',
+    'монтирование экрана и слот состояний холста (не список)',
+  ],
+  [
     'screens/usage-panel.ts',
     'панель использования: тело пересобирается только при смене сущности/после ' +
       'явной мутации (load), а строки групп — по одному построению на раскрытие ' +
@@ -421,7 +425,7 @@ describe('guard: инкрементальный рендер списков (695
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '3c1213441dabdd8e';
+const SELF_SOURCE_SKELETON_HASH = '0e5215ed6cee9001';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: '(а) reconcileKeyed держит identity неизменённых узлов и меняет только нужное', hash: 'cc87cc823171bdb0' },
   { name: '(б) полная пересборка списка — только из белого списка файлов', hash: '34cb97f900ddc994' },
