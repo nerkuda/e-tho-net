@@ -799,9 +799,10 @@ export interface EtnApi {
     statistics(id: string): Promise<NetworkStats>;
     /**
      * `GET /networks/{id}/timelapse-history` — метаданные истории таймлапса
-     * (0.18.1, задача 3ebe4827; контракт 31f2bcdc).
+     * (0.18.1, задача 3ebe4827; контракт 31f2bcdc). `layerId` — слой сессии,
+     * в котором открыт вид: ключ условного кэша ETag/304 (задача 17938f0d).
      */
-    timelapseHistory(id: string): Promise<TimelapseHistory>;
+    timelapseHistory(id: string, layerId?: string): Promise<TimelapseHistory>;
   };
   thoughts: {
     /** `atLayerId` (опционально) — открыть мысль в конкретном слое, не переключая сессию. */

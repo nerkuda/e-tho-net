@@ -89,7 +89,7 @@ function buildApi(): EtnBridgeApi {
       setPreference: (id, key, value) => invoke('networks.setPreference', id, key, value),
       deletePreference: (id, key) => invoke('networks.deletePreference', id, key),
       statistics: (id) => invoke('networks.statistics', id),
-      timelapseHistory: (id) => invoke('networks.timelapseHistory', id),
+      timelapseHistory: (id, layerId) => invoke('networks.timelapseHistory', id, layerId),
     },
     thoughts: {
       get: (networkId, id, atLayerId) => invoke('thoughts.get', networkId, id, atLayerId),

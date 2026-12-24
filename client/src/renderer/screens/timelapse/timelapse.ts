@@ -541,7 +541,11 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
 
   // --- Загрузка истории и состояния ----------------------------------------
 
-  async function runLoad(networkId: string | null, key: string): Promise<void> {
+  async function runLoad(
+    networkId: string | null,
+    layerId: string | null,
+    key: string,
+  ): Promise<void> {
     const seq = ++loadSeq;
     flushPersist();
     loadingKey = key;
@@ -571,7 +575,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     try {
       const [rawSaved, snapshot] = await Promise.all([
         etn.ui.getState(networkId, TIMELAPSE_STATE_KEY).catch(() => null),
-        etn.networks.timelapseHistory(networkId),
+        etn.networks.timelapseHistory(networkId, layerId ?? undefined),
       ]);
       if (seq !== loadSeq || destroyed) return;
       const parsed = parseTimelapseSavedState(rawSaved);
@@ -616,9 +620,10 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
 
   function startLoad(): Promise<void> {
     const networkId = store.state.networkId;
-    const key = networkId === null ? '' : `${networkId}:${store.state.currentLayer?.id ?? ''}`;
+    const layerId = store.state.currentLayer?.id ?? null;
+    const key = networkId === null ? '' : `${networkId}:${layerId ?? ''}`;
     loadingKey = key;
-    const promise = runLoad(networkId, key);
+    const promise = runLoad(networkId, layerId, key);
     loadPromise = promise;
     const cleanup = (): void => {
       if (loadingKey === key) loadingKey = null;

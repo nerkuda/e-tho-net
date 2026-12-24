@@ -119,9 +119,13 @@ function source(rel: string): string {
   return fs.readFileSync(path.join(RENDERER_ROOT, ...rel.split('/')), 'utf8');
 }
 
-/** Независимое прямое чтение реального файла — сверяется с {@link source}. */
+/**
+ * Независимое прямое чтение реального файла — сверяется с {@link source}.
+ * Собрано намеренно другим способом (свой путь, без общей константы и
+ * хелпера), чтобы подмена {@link source} не меняла обе стороны сверки.
+ */
 function directRead(rel: string): string {
-  return fs.readFileSync(path.join(RENDERER_ROOT, ...rel.split('/')), 'utf8');
+  return fs.readFileSync(`${CLIENT_ROOT}/src/renderer/${rel}`, 'utf8');
 }
 
 function escapeRegExp(value: string): string {
@@ -903,6 +907,12 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
     reason: 'it проверки связей экрана и настроек снят или его вызовы изменены',
   },
   {
+    name: 'якорь: самопроверка логики сторожа исполняется',
+    pattern:
+      /it\(\s*'самопроверка логики сторожа',\s*\(\)\s*=>\s*\{[\s\S]*?for \(const probe of SELF_CHECK_CASES\)[\s\S]*?assertionCountViolations\([\s\S]*?assert\.deepEqual\(assertionViolations, \[\], assertionViolations\.join\('\\n'\)\);/,
+    reason: 'it самопроверки логики сторожа снят или его цикл/ассерты изменены',
+  },
+  {
     name: 'якорь: линия имён кейсов самопроверки удерживается',
     pattern:
       /it\(\s*'линия имён кейсов самопроверки совпадает с таблицей \(двусторонняя\)',\s*\(\)\s*=>\s*\{[\s\S]*?caseLineViolations\('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES\)/,
@@ -924,6 +934,7 @@ const GUARD_POSITIVE_BASELINE: readonly string[] = [
   'якорь: константы требований',
   'якорь: ключи словарей',
   'якорь: экран и настройки связаны',
+  'якорь: самопроверка логики сторожа исполняется',
   'якорь: линия имён кейсов самопроверки удерживается',
 ];
 
@@ -1090,7 +1101,7 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '7bbd2f942ee718a0';
+const SELF_SOURCE_SKELETON_HASH = 'cfd0521d05fc6c79';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: 'ce6d4ecaa49e4fa3' },
