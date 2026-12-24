@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { drawCloudIcon, linkTypeLabel } from '../src/renderer/lib/timelapse/engine.js';
+import { cloudFillMetrics } from '../src/renderer/lib/timelapse/layout.js';
 
 describe('linkTypeLabel (подпись связи только для назначенного типа, З.2)', () => {
   const linkTypes = [
@@ -39,17 +40,24 @@ describe('drawCloudIcon (иконка детального облачка, З.5)
     args: number[];
   }
 
-  function fakeCtx(calls: { text: string[]; drawn: DrawCall[] }) {
+  function fakeCtx(calls: { text: string[]; drawn: DrawCall[]; fonts?: string[] }) {
+    let currentFont = '';
     const ctx = {
       save(): void {},
       restore(): void {},
       fillText(text: string): void {
         calls.text.push(text);
+        calls.fonts?.push(currentFont);
       },
       drawImage(img: unknown, ...args: number[]): void {
         calls.drawn.push({ img, args });
       },
-      font: '',
+      get font(): string {
+        return currentFont;
+      },
+      set font(value: string) {
+        currentFont = value;
+      },
       textAlign: '',
       textBaseline: '',
       fillStyle: '',
@@ -97,7 +105,7 @@ describe('drawCloudIcon (иконка детального облачка, З.5)
     assert.equal(calls.drawn.length, 0);
   });
 
-  it("эмодзи рисуется текстом по центру; пустой эмодзи и нулевой размер — false", () => {
+  it('эмодзи рисуется текстом по центру; пустой эмодзи и нулевой размер — false', () => {
     const calls = { text: [] as string[], drawn: [] as DrawCall[] };
     const ctx = fakeCtx(calls);
     assert.equal(
@@ -113,5 +121,22 @@ describe('drawCloudIcon (иконка детального облачка, З.5)
       drawCloudIcon(ctx, { kind: 'emoji', text: '💡' }, 30, 40, 0, '#111111', () => null),
       false,
     );
+  });
+
+  it('иконка на двух зумах — один экранный кегль 18 px (размер из cloudFillMetrics)', () => {
+    const fonts: string[] = [];
+    const calls = { text: [] as string[], drawn: [] as DrawCall[], fonts };
+    const ctx = fakeCtx(calls);
+    const zoom2 = cloudFillMetrics(112, 44);
+    const zoom4 = cloudFillMetrics(224, 88);
+    assert.equal(zoom2.iconSize, zoom4.iconSize);
+    assert.equal(zoom2.iconSize, 18);
+    assert.equal(zoom2.fontPx, zoom4.fontPx);
+    assert.equal(zoom2.fontPx, 12);
+    drawCloudIcon(ctx, { kind: 'emoji', text: '💡' }, 0, 0, zoom2.iconSize, '#111', () => null);
+    drawCloudIcon(ctx, { kind: 'emoji', text: '💡' }, 0, 0, zoom4.iconSize, '#111', () => null);
+    assert.equal(fonts.length, 2);
+    assert.equal(fonts[0], fonts[1], 'кегль иконки одинаков на двух зумах');
+    assert.ok(fonts[0]?.startsWith('18px '), 'эмодзи-иконка 18 экранных px');
   });
 });

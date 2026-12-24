@@ -16,31 +16,40 @@ import {
   CLOUD_CHARGE_DISTANCE_MAX,
   CLOUD_CHARGE_STRENGTH,
   CLOUD_CHIP_FONT,
+  CLOUD_CHIP_GAP,
   CLOUD_CHIP_HEIGHT,
   CLOUD_CHIP_ICON,
   CLOUD_CHIP_PAD_LEFT,
   CLOUD_CHIP_PAD_RIGHT,
+  CLOUD_CHIP_PAD_Y,
   CLOUD_DEGREE_SCALE,
-  CLOUD_FONT_RATIO,
+  CLOUD_FONT_PX,
   CLOUD_FULL_MIN_PX,
+  CLOUD_GAP_PX,
   CLOUD_HIT_PAD_PX,
-  CLOUD_ICON_RATIO,
+  CLOUD_ICON_PX,
   CLOUD_INITIAL_SPACING,
+  CLOUD_LINE_HEIGHT_RATIO,
   CLOUD_LINK_DISTANCE,
   CLOUD_LINK_DISTANCE_SCALE,
   CLOUD_MAX_WIDTH,
   CLOUD_MINI_MAX_PX,
   CLOUD_MIN_HEIGHT,
+  CLOUD_PAD_LEFT_PX,
+  CLOUD_PAD_RIGHT_PX,
+  CLOUD_PAD_Y_PX,
   CLOUD_SPAWN_JITTER,
-  DRAG_ALPHA_TARGET,
-  DRAG_CHARGE_SCALE,
+  DRAG_FOLLOW_LERP_MAX,
+  DRAG_FOLLOW_LERP_MIN,
   DRAG_LINK_STRENGTH_SCALE,
   DRAG_VELOCITY_DECAY,
   cloudChargeStrength,
   cloudCornerRadius,
   cloudDetailFactor,
-  cloudDragChargeStrength,
+  cloudDragFollowLerp,
+  cloudDragFollowPosition,
   cloudDragLinkStrength,
+  cloudFillMetrics,
   cloudHitSize,
   cloudInitialPosition,
   cloudLinkDistance,
@@ -80,9 +89,16 @@ describe('cloudSize (вес = размер, 851c65e6)', () => {
     assert.ok(many.width > few.width);
     assert.equal(many.height, CLOUD_MIN_HEIGHT, 'высота пилюли фиксирована — ширину задаёт вес');
     assert.ok(many.height < many.width, 'силуэт облачка вытянут по горизонтали');
-    // Пропорции детального наполнения — как у чипа панели закреплённых.
-    assert.equal(CLOUD_FONT_RATIO, CLOUD_CHIP_FONT / CLOUD_CHIP_HEIGHT);
-    assert.equal(CLOUD_ICON_RATIO, CLOUD_CHIP_ICON / CLOUD_CHIP_HEIGHT);
+    // Фиксированные экранные метрики детального наполнения — как у чипа панели
+    // закреплённых: кегль 12, иконка 18, паддинги 8/2/1, зазор 4 (ревизия 4).
+    assert.equal(CLOUD_FONT_PX, CLOUD_CHIP_FONT);
+    assert.equal(CLOUD_FONT_PX, 12);
+    assert.equal(CLOUD_ICON_PX, CLOUD_CHIP_ICON);
+    assert.equal(CLOUD_ICON_PX, 18);
+    assert.equal(CLOUD_PAD_LEFT_PX, CLOUD_CHIP_PAD_LEFT);
+    assert.equal(CLOUD_PAD_RIGHT_PX, CLOUD_CHIP_PAD_RIGHT);
+    assert.equal(CLOUD_PAD_Y_PX, CLOUD_CHIP_PAD_Y);
+    assert.equal(CLOUD_GAP_PX, CLOUD_CHIP_GAP);
     assert.ok(CLOUD_CHIP_PAD_LEFT > CLOUD_CHIP_PAD_RIGHT);
   });
 
@@ -153,6 +169,39 @@ describe('cloudDetailFactor (мини ↔ обычное облачко, 7a6e7cd
       prev = f;
     }
     assert.equal(cloudDetailFactor(Number.NaN), 0);
+  });
+});
+
+describe('cloudFillMetrics (фиксированный кегль и перенос текста, ревизия 4)', () => {
+  it('при двух зумах fontPx и iconSize одинаковы — 12 и 18 экранных px', () => {
+    // Одно и то же облачко (высота 22 графовых) на зуме 2 и зуме 4.
+    const zoom2 = cloudFillMetrics(56 * 2, 22 * 2);
+    const zoom4 = cloudFillMetrics(56 * 4, 22 * 4);
+    assert.equal(zoom2.fontPx, 12);
+    assert.equal(zoom4.fontPx, 12);
+    assert.equal(zoom2.fontPx, zoom4.fontPx, 'кегль не масштабируется зумом');
+    assert.equal(zoom2.iconSize, 18);
+    assert.equal(zoom4.iconSize, 18);
+    assert.equal(zoom2.iconSize, zoom4.iconSize, 'иконка не масштабируется зумом');
+    assert.equal(zoom2.fontPx, CLOUD_FONT_PX);
+    assert.equal(zoom2.iconSize, CLOUD_ICON_PX);
+  });
+
+  it('текст переносится по ширине и высоте: при большом зуме строк и ширины больше', () => {
+    const zoom2 = cloudFillMetrics(112, 44);
+    const zoom4 = cloudFillMetrics(224, 88);
+    assert.equal(zoom2.lineHeight, Math.round(CLOUD_FONT_PX * CLOUD_LINE_HEIGHT_RATIO));
+    assert.equal(zoom2.maxLines, 2, '44 px: (44 − 2)/15 = 2 строки');
+    assert.equal(zoom4.maxLines, 5, '88 px: (88 − 2)/15 = 5 строк');
+    assert.ok(zoom4.maxLines > zoom2.maxLines);
+    assert.equal(zoom2.maxTextWidth, 112 - 8 - 18 - 4 - 2);
+    assert.ok(zoom4.maxTextWidth > zoom2.maxTextWidth);
+    assert.equal(zoom2.textLeft, -112 / 2 + 8 + 18 + 4);
+    assert.equal(zoom4.textLeft, -224 / 2 + 8 + 18 + 4);
+    // Минимум одна строка даже при высоте меньше строки; нечисло — нули.
+    assert.equal(cloudFillMetrics(60, 10).maxLines, 1);
+    assert.equal(cloudFillMetrics(Number.NaN, Number.NaN).maxTextWidth, 0);
+    assert.equal(cloudFillMetrics(0, 0).maxLines, 1);
   });
 });
 
@@ -258,10 +307,9 @@ describe('cloudLinkDistance / cloudChargeStrength', () => {
     );
   });
 
-  it('усиление драга: пружины ×2.8, модуль заряда ×2.2, alphaTarget 0.5, velocityDecay 0.15', () => {
-    assert.equal(DRAG_ALPHA_TARGET, 0.5);
+  it('усиление драга (ревизия 4): пружины ×2.8, velocityDecay 0.15, заряд не усиливается', () => {
     assert.ok(DRAG_LINK_STRENGTH_SCALE >= 2.5 && DRAG_LINK_STRENGTH_SCALE <= 3);
-    assert.ok(DRAG_CHARGE_SCALE >= 2 && DRAG_CHARGE_SCALE <= 2.5);
+    assert.equal(DRAG_LINK_STRENGTH_SCALE, 2.8);
     assert.equal(DRAG_VELOCITY_DECAY, 0.15);
     assert.ok(
       DRAG_VELOCITY_DECAY < TIMELAPSE_VELOCITY_DECAY,
@@ -272,10 +320,38 @@ describe('cloudLinkDistance / cloudChargeStrength', () => {
     assert.equal(cloudDragLinkStrength(spring), spring * DRAG_LINK_STRENGTH_SCALE);
     assert.equal(cloudDragLinkStrength(0), 0);
     assert.equal(cloudDragLinkStrength(Number.NaN), 0);
-    const charge = cloudChargeStrength(56);
-    assert.equal(cloudDragChargeStrength(56), charge * DRAG_CHARGE_SCALE);
-    assert.ok(cloudDragChargeStrength(56) < charge, 'отталкивание во время драга сильнее');
-    assert.equal(cloudDragChargeStrength(56, false), 0);
+  });
+
+  it('локальное следование драга (ревизия 4): lerp 0.1–0.2, лёгкие следуют быстрее', () => {
+    assert.ok(DRAG_FOLLOW_LERP_MIN >= 0.1 && DRAG_FOLLOW_LERP_MIN <= 0.2);
+    assert.ok(DRAG_FOLLOW_LERP_MAX >= 0.1 && DRAG_FOLLOW_LERP_MAX <= 0.2);
+    assert.ok(DRAG_FOLLOW_LERP_MIN < DRAG_FOLLOW_LERP_MAX);
+    const light = cloudDragFollowLerp(1);
+    const medium = cloudDragFollowLerp(4);
+    const heavy = cloudDragFollowLerp(16);
+    assert.equal(light, DRAG_FOLLOW_LERP_MAX);
+    assert.ok(light > medium && medium > heavy);
+    assert.ok(heavy >= DRAG_FOLLOW_LERP_MIN);
+    assert.equal(cloudDragFollowLerp(0), light, 'ноль связей трактуется как 1');
+    assert.equal(cloudDragFollowLerp(Number.NaN), light);
+  });
+
+  it('cloudDragFollowPosition: сосед подтягивается к равновесной дистанции на луче', () => {
+    // Сосед в 2× равновесной дистанции на оси X: первый шаг lerp 0.2 сближает
+    // ровно на 20 % пути к цели (цель — eq от таскаемой мысли).
+    const eq = 150;
+    const step = cloudDragFollowPosition(0, 0, 2 * eq, 0, eq, 0.2);
+    assert.ok(Math.abs(step.x - (2 * eq + (eq - 2 * eq) * 0.2)) < 1e-9);
+    assert.equal(step.y, 0);
+    // Направление сохраняется: сосед уже на равновесной дистанции — стоит.
+    assert.deepEqual(cloudDragFollowPosition(0, 0, eq, 0, eq, 0.2), { x: eq, y: 0 });
+    // Таскаемая мысль сдвинулась — сосед тянется за ней на долю смещения.
+    const moved = cloudDragFollowPosition(100, 0, eq, 0, eq, 0.2);
+    assert.ok(Math.abs(moved.x - (eq + 100 * 0.2)) < 1e-9);
+    // Нет дистанции/равновесия/коэффициента — позиция не меняется.
+    assert.deepEqual(cloudDragFollowPosition(10, 10, 10, 10, eq, 0.2), { x: 10, y: 10 });
+    assert.deepEqual(cloudDragFollowPosition(0, 0, 50, 0, 0, 0.2), { x: 50, y: 0 });
+    assert.deepEqual(cloudDragFollowPosition(0, 0, 50, 0, eq, 0), { x: 50, y: 0 });
   });
 
   it('отталкивание растёт с размером облачка; невидимая мысль не участвует', () => {

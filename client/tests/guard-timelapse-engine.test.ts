@@ -6,7 +6,12 @@
  * canvas (мини ↔ обычные по зуму), линии из свойств связи, драг-физика
  * d3-force, плавный зум штатным API, без DOM-слоя эллипсов и без
  * re-dispatch WheelEvent; предупреждений о медленности нет, единственное
- * уведомление — WebGL2).
+ * уведомление — WebGL2; ревизия 4, 24.12.2026 — кегль 12 и иконка 18
+ * детального облачка фиксированы в экранных px (`cloudFillMetrics`), текст
+ * переносится по ширине/высоте облачка (`wrapTitleLines`), драг без
+ * глобального разогрева: локальное следование соседей 1-й степени
+ * (`applyDragFollow`), заряд не усиливается, отсечка внеэкранных на драге
+ * отключена).
  *
  * Правила (каждое — извлечённый чистый детектор, реальные источники читаются
  * напрямую):
@@ -29,7 +34,12 @@
  *     `contrastText`, `resolveThoughtIcon`) и линий карты
  *     (`resolveLinkTypeVisual`), физика d3-force (`d3Force('link')` →
  *     `cloudLinkDistance`/`cloudSpringStrength`; `d3Force('charge')` →
- *     `cloudChargeStrength`; перегрев `d3ReheatSimulation`), встроенный драг
+ *     `cloudChargeStrength`; перегрев `d3ReheatSimulation` смены данных),
+ *     фиксированный экранный кегль/иконка и перенос текста
+ *     (`cloudFillMetrics`, `wrapTitleLines`), локальная физика драга
+ *     (`applyDragBoost` без `d3ReheatSimulation` и усиления заряда,
+ *     `applyDragFollow` → `cloudDragFollowPosition`/`cloudDragFollowLerp`),
+ *     отсечка внеэкранных отключена на драге (`isNodeOnScreen`), встроенный драг
  *     force-graph и жесты только на паузе (`enableNodeDrag`,
  *     `enableZoomInteraction`, `enablePanInteraction`,
  *     `enablePointerInteraction` = `!playing`), камера по bbox видимых
@@ -313,9 +323,9 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason: 'цвета по умолчанию — как у чипа панели закреплённых (ревизия 3, 7a6e7cdd)',
   },
   {
-    name: 'облачко: однострочное имя с многоточием (чип nowrap + ellipsis)',
-    pattern: /truncateToWidth\(ctx, node\.title, maxTextWidth\)/,
-    reason: 'детальное облачко — однострочный чип: название обрезается многоточием (ревизия 3, 7a6e7cdd)',
+    name: 'облачко: имя сверху мини-облачка обрезается многоточием',
+    pattern: /truncateToWidth\(ctx, node\.title, CLOUD_NAME_MAX_WIDTH_PX\)/,
+    reason: 'мини-профиль без изменений: имя сверху 11 px, обрезка до 160 CSS px (ревизия 4)',
   },
   {
     name: 'облачко: иконка через drawCloudIcon (дефолтный глиф — растром)',
@@ -383,9 +393,21 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason: 'равновесное расстояние пружины — по размерам облачков',
   },
   {
-    name: 'физика: силы драга применяются к d3-force',
-    pattern: /cloudDragLinkStrength\(link\.spring\)[\s\S]*?cloudDragChargeStrength\(node\.cloudWidth, node\.visible\)/,
-    reason: 'на драге link strength ×2.8 и модуль charge ×2.2 (З.4, 4140422b)',
+    name: 'облачко: фиксированные экранные метрики наполнения (ревизия 4)',
+    pattern: /const metrics = cloudFillMetrics\(w, h\);[\s\S]*?const \{ fontPx, iconSize, textLeft, maxTextWidth, lineHeight, maxLines \} = metrics;/,
+    reason:
+      'кегль 12 и иконка 18 внутри детального облачка — фиксированные экранные px, не масштабируются зумом (ревизия 4, 24.12.2026)',
+  },
+  {
+    name: 'облачко: перенос текста по ширине и высоте облачка (ревизия 4)',
+    pattern: /wrapTitleLines\(\s*node\.title,\s*maxTextWidth,\s*\(text\) => ctx\.measureText\(text\)\.width,\s*maxLines,?\s*\)/,
+    reason:
+      'при большом зуме в том же облачке видно больше строк/символов — перенос `wrapTitleLines` с числом строк `cloudFillMetrics.maxLines` (ревизия 4)',
+  },
+  {
+    name: 'физика: на драге усилены только пружины (ревизия 4)',
+    pattern: /linkForceRef\?\.strength\(\(link\) => cloudDragLinkStrength\(link\.spring\)\);/,
+    reason: 'на драге link strength ×2.8; заряд не усиливается (ревизия 4, 4140422b)',
   },
   {
     name: 'физика: cloudSpringStrength',
@@ -405,7 +427,7 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'физика: перегрев симуляции',
     pattern: /graph\.d3ReheatSimulation\(\)/,
-    reason: 'смена состояния/размера мыслей перезапускает симуляцию (reheating)',
+    reason: 'смена состояния/размера мыслей перезапускает симуляцию (reheating; на драге не зовётся — ревизия 4)',
   },
   {
     name: 'физика: начальная спираль',
@@ -439,14 +461,31 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'драг: onNodeDrag',
-    pattern: /\.onNodeDrag\(\(\) => \{/,
-    reason: 'драг ноды прячет подпись связи и ведёт себя как жест движка',
+    pattern: /\.onNodeDrag\(\(node\) => \{/,
+    reason: 'драг ноды прячет подпись связи, получает таскаемую мысль и ведёт себя как жест движка',
   },
   {
-    name: 'драг: разогрев симуляции на старте (З.4)',
-    pattern: /function applyDragBoost\(\): void \{[\s\S]*?cloudDragChargeStrength\(node\.cloudWidth, node\.visible\)\)[\s\S]*?graph\.d3ReheatSimulation\(\);/,
+    name: 'драг: локальное следование соседей без глобального разогрева (ревизия 4)',
+    pattern: /function applyDragBoost\(node: TimelapseNode\): void \{[\s\S]*?dragNeighbors = collectDragNeighbors\(node\);[\s\S]*?linkForceRef\?\.strength\(\(link\) => cloudDragLinkStrength\(link\.spring\)\);/,
     reason:
-      'force-graph 1.52.1 не отдаёт d3AlphaTarget на внешнем API (внутренний драг ставит 0.3) — старт драга разогревает alpha=1 (затухает к 0.3, средний уровень ≈0.5) и оживляет остывший граф (ревизия 3, 4140422b)',
+      'старт драга: пружины ×2.8, заряд базовый, без d3ReheatSimulation; соседи 1-й степени собираются для локального следования (ревизия 4, 4140422b)',
+  },
+  {
+    name: 'драг: локальный шаг следования (ревизия 4)',
+    pattern: /function applyDragFollow\(\): void \{[\s\S]*?cloudDragFollowPosition\([\s\S]*?cloudDragFollowLerp\(neighbor\.degree\)/,
+    reason:
+      'соседи 1-й степени подтягиваются lerp-ом 0.1–0.2 к cloudLinkDistance от таскаемой мысли за кадр rAF (ревизия 4)',
+  },
+  {
+    name: 'драг: локальное следование зовётся в цикле кадров (ревизия 4)',
+    pattern: /if \(dragBoost\) applyDragFollow\(\);/,
+    reason: 'локальный шаг следования исполняется раз за кадр rAF при активном драге (ревизия 4)',
+  },
+  {
+    name: 'драг: отсечка внеэкранных отключена на драге (ревизия 4)',
+    pattern: /function isNodeOnScreen\(node: TimelapseNode, scaleNow: number\): boolean \{\s*if \(dragBoost\) return true;/,
+    reason:
+      'на драге сеть рисуется целиком — счётчик нарисованных узлов постоянен, нет мельтешения (ревизия 4)',
   },
   {
     name: 'драг: конец драга возвращает штатную физику (З.4)',
@@ -455,8 +494,8 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'драг: restoreDragBoost возвращает силы (З.4)',
-    pattern: /function restoreDragBoost\(\): void \{[\s\S]*?linkForceRef\?\.strength\(\(link\) => link\.spring\)[\s\S]*?chargeForceRef\?\.strength\(\(node\) => cloudChargeStrength\(node\.cloudWidth, node\.visible\)\)/,
-    reason: 'конец драга/остановка возвращают link strength и charge к штатным (З.4)',
+    pattern: /function restoreDragBoost\(\): void \{[\s\S]*?dragNeighbors = \[\];[\s\S]*?linkForceRef\?\.strength\(\(link\) => link\.spring\)/,
+    reason: 'конец драга/остановка снимают локальное следование и возвращают link strength и velocityDecay к штатным (ревизия 4)',
   },
   {
     name: 'хит-область драга: не меньше видимого облачка (З.4)',
@@ -1542,6 +1581,21 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
       !/function linkTypeName\(/.test(engineCode),
       'подписи связи — только linkTypeLabel(link.typeId): корневой тип для связи без типа не подставляется (З.2)',
     );
+    const dragBoostBody = /function applyDragBoost\(node: TimelapseNode\): void \{([\s\S]*?)\n {2}\}/.exec(
+      engineCode,
+    )?.[1];
+    assert.ok(
+      dragBoostBody !== undefined,
+      'applyDragBoost(node) объявлена — драг получает таскаемую мысль (ревизия 4)',
+    );
+    assert.ok(
+      !/d3ReheatSimulation/.test(dragBoostBody ?? ''),
+      'драг без глобального разогрева: d3ReheatSimulation в applyDragBoost запрещён (ревизия 4)',
+    );
+    assert.ok(
+      !/chargeForceRef|cloudDragChargeStrength/.test(dragBoostBody ?? ''),
+      'заряд на драге не усиливается (ревизия 4)',
+    );
   });
 
   it('иконки play/stop, уведомление WebGL2, метрики и стили на месте', () => {
@@ -1656,11 +1710,11 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '0b38f2322585e403';
+const SELF_SOURCE_SKELETON_HASH = '61995cefda1172cb';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '3f196730ebfdbcef' },
-  { name: 'движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', hash: '639d10814780d50f' },
+  { name: 'движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', hash: 'd065d363a6b4ad2d' },
   { name: 'иконки play/stop, уведомление WebGL2, метрики и стили на месте', hash: 'a7d5cc35ee9eaaa3' },
   { name: 'ключ уведомления WebGL2 есть во всех трёх словарях, ключей бюджета нет', hash: 'dab5cd87a42173b5' },
   { name: 'самопроверка логики сторожа', hash: '291cbbfa1b97f813' },

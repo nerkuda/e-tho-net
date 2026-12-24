@@ -5,7 +5,11 @@
  * движок force-graph, облачка-силуэты в canvas на любом масштабе, вес = размер,
  * пружины с лёгкими мыслями; ревизия 3, 24.12.2026 — силуэт-пилюля панели
  * закреплённых мыслей, усиление физики драга, порог облачков поднят;
- * зависимость длины пружин от зума отменена заказчиком 24.12.2026).
+ * зависимость длины пружин от зума отменена заказчиком 24.12.2026; ревизия 4,
+ * 24.12.2026 — кегль 12 и иконка 18 внутри детального облачка фиксированы в
+ * экранных px (`cloudFillMetrics`), текст переносится по ширине/высоте облачка;
+ * драг без глобального разогрева: локальное следование соседей 1-й степени
+ * (`cloudDragFollowLerp`/`cloudDragFollowPosition`), заряд не усиливается).
  *
  * Чистые функции конфигурации движка force-graph 1.52.1 (Canvas 2D + d3-force-
  * 3d) и расчёта величин, которые движок не выводит сам:
@@ -14,8 +18,9 @@
  *    мысль +25 % (851c65e6); форма — пилюля панели закреплённых мыслей
  *    (`.prop-ref-cloud`, профиль `chip` фабрики `thought-cloud.ts`):
  *    скругление = половина высоты (`cloudCornerRadius`), высота 22 (иконка 18 +
- *    паддинги 1+1 + рамка 1+1), паддинги/зазор/кегль — пропорции чипа
- *    (ревизия 3, 7a6e7cdd);
+ *    паддинги 1+1 + рамка 1+1); кегль 12, иконка 18, паддинги 8/2/1 и зазор 4
+ *    детального наполнения — фиксированные экранные px чипа, не зависят от
+ *    зума (`cloudFillMetrics`, ревизия 4, 7a6e7cdd);
  *  - два профиля детализации по зуму с плавным переходом (`cloudDetailFactor`):
  *    мини-облачко (без иконки/текста внутри, имя сверху) до 48 CSS px ширины,
  *    обычное облачко (иконка + текст внутри) от 112 CSS px;
@@ -74,23 +79,32 @@ export const CLOUD_CHIP_FONT = 12;
 /** Высота облачка-пилюли в графовых единицах (одна строка, как чип панели). */
 export const CLOUD_MIN_HEIGHT = CLOUD_CHIP_HEIGHT;
 
-/** Доля высоты пилюли под кегль текста внутри (12/22 — как у чипа панели). */
-export const CLOUD_FONT_RATIO = CLOUD_CHIP_FONT / CLOUD_CHIP_HEIGHT;
+/**
+ * Кегль текста внутри детального облачка на экране, CSS px: фиксирован, не
+ * масштабируется зумом (ревизия 4, 24.12.2026; как у чипа панели закреплённых).
+ */
+export const CLOUD_FONT_PX = CLOUD_CHIP_FONT;
 
-/** Доля высоты пилюли под квадрат иконки (18/22 — как `.mini-icon` чипа панели). */
-export const CLOUD_ICON_RATIO = CLOUD_CHIP_ICON / CLOUD_CHIP_HEIGHT;
+/**
+ * Сторона квадрата иконки внутри детального облачка на экране, CSS px:
+ * фиксирована, не масштабируется зумом (ревизия 4, 24.12.2026).
+ */
+export const CLOUD_ICON_PX = CLOUD_CHIP_ICON;
 
-/** Доля высоты пилюли — левый паддинг (8/22 — как у чипа панели). */
-export const CLOUD_PAD_LEFT_RATIO = CLOUD_CHIP_PAD_LEFT / CLOUD_CHIP_HEIGHT;
+/** Левый паддинг детального облачка на экране, CSS px (как у чипа панели). */
+export const CLOUD_PAD_LEFT_PX = CLOUD_CHIP_PAD_LEFT;
 
-/** Доля высоты пилюли — правый паддинг (2/22 — как у чипа панели). */
-export const CLOUD_PAD_RIGHT_RATIO = CLOUD_CHIP_PAD_RIGHT / CLOUD_CHIP_HEIGHT;
+/** Правый паддинг детального облачка на экране, CSS px (как у чипа панели). */
+export const CLOUD_PAD_RIGHT_PX = CLOUD_CHIP_PAD_RIGHT;
 
-/** Доля высоты пилюли — вертикальный паддинг (1/22 — как у чипа панели). */
-export const CLOUD_PAD_Y_RATIO = CLOUD_CHIP_PAD_Y / CLOUD_CHIP_HEIGHT;
+/** Вертикальный паддинг детального облачка на экране, CSS px (как у чипа панели). */
+export const CLOUD_PAD_Y_PX = CLOUD_CHIP_PAD_Y;
 
-/** Доля высоты пилюли — зазор иконка ↔ текст (4/22 — как у чипа панели). */
-export const CLOUD_GAP_RATIO = CLOUD_CHIP_GAP / CLOUD_CHIP_HEIGHT;
+/** Зазор иконка ↔ текст детального облачка на экране, CSS px (как у чипа панели). */
+export const CLOUD_GAP_PX = CLOUD_CHIP_GAP;
+
+/** Высота строки текста детального облачка относительно кегля (1.25). */
+export const CLOUD_LINE_HEIGHT_RATIO = 1.25;
 
 /** Порог мини-облачка: ширина на экране до этого значения — без иконки/текста внутри. */
 export const CLOUD_MINI_MAX_PX = 48;
@@ -118,25 +132,17 @@ export const CLOUD_LINK_DISTANCE = 120;
 /** Доля суммы ширин облачков, добавляемая к расстоянию пружины (облачка не слипаются). */
 export const CLOUD_LINK_DISTANCE_SCALE = 0.25;
 
-/**
- * Целевой уровень активности симуляции во время драга (0.5). force-graph 1.52.1
- * не отдаёт `d3AlphaTarget` на внешнем API (внутренний драг сам ставит 0.3),
- * поэтому движок задаёт его разогревом `d3ReheatSimulation()` на старте драга:
- * alpha = 1 затухает к 0.3 (в среднем ≈0.5), и остывший граф снова тикает.
- */
-export const DRAG_ALPHA_TARGET = 0.5;
-
 /** Множитель силы пружин связей во время драга (×2.8 — связанные облачка тянутся заметно). */
 export const DRAG_LINK_STRENGTH_SCALE = 2.8;
 
-/**
- * Множитель модуля силы отталкивания (charge отрицателен) во время драга:
- * соседи решительнее расталкиваются от перетаскиваемой мысли.
- */
-export const DRAG_CHARGE_SCALE = 2.2;
-
 /** Затухание скоростей d3-force во время драга (меньше — легче разгон и ход). */
 export const DRAG_VELOCITY_DECAY = 0.15;
+
+/** Минимальный lerp локального следования соседа за кадр драга (тяжёлый сосед). */
+export const DRAG_FOLLOW_LERP_MIN = 0.1;
+
+/** Максимальный lerp локального следования соседа за кадр драга (лёгкий сосед). */
+export const DRAG_FOLLOW_LERP_MAX = 0.2;
 
 /** Сила отталкивания мыслей (d3-force charge, отрицательная — отталкивание). */
 export const CLOUD_CHARGE_STRENGTH = -450;
@@ -263,6 +269,49 @@ export function cloudDetailFactor(screenWidthPx: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/** Метрики детального наполнения облачка на экране (CSS px, не зависят от зума). */
+export interface CloudFillMetrics {
+  /** Кегль текста внутри — фиксированный экранный 12 px (ревизия 4). */
+  fontPx: number;
+  /** Сторона квадрата иконки — фиксированная экранная 18 px (ревизия 4). */
+  iconSize: number;
+  padLeft: number;
+  padRight: number;
+  padTop: number;
+  gap: number;
+  /** Высота строки текста (кегль × 1.25). */
+  lineHeight: number;
+  /** Сколько строк помещается по высоте облачка на экране (≥ 1). */
+  maxLines: number;
+  /** Доступная ширина текста, CSS px. */
+  maxTextWidth: number;
+  /** Левый край текста относительно центра облачка, CSS px. */
+  textLeft: number;
+}
+
+/**
+ * Метрики наполнения детального облачка по его экранному размеру (ревизия 4,
+ * 24.12.2026): кегль 12 px, иконка 18 px, паддинги/зазор — фиксированные
+ * экранные px, не масштабируются зумом (как имя сверху мини-облачка 11 px).
+ * Текст переносится по ширине облачка на экране, строк — сколько помещается по
+ * высоте: при большом зуме в том же облачке видно больше строк/символов.
+ */
+export function cloudFillMetrics(screenWidth: number, screenHeight: number): CloudFillMetrics {
+  const w = Number.isFinite(screenWidth) && screenWidth > 0 ? screenWidth : 0;
+  const h = Number.isFinite(screenHeight) && screenHeight > 0 ? screenHeight : 0;
+  const fontPx = CLOUD_FONT_PX;
+  const iconSize = CLOUD_ICON_PX;
+  const padLeft = CLOUD_PAD_LEFT_PX;
+  const padRight = CLOUD_PAD_RIGHT_PX;
+  const padTop = CLOUD_PAD_Y_PX;
+  const gap = CLOUD_GAP_PX;
+  const lineHeight = Math.max(1, Math.round(fontPx * CLOUD_LINE_HEIGHT_RATIO));
+  const maxLines = Math.max(1, Math.floor(Math.max(0, h - padTop * 2) / lineHeight));
+  const maxTextWidth = Math.max(0, w - padLeft - iconSize - gap - padRight);
+  const textLeft = -w / 2 + padLeft + iconSize + gap;
+  return { fontPx, iconSize, padLeft, padRight, padTop, gap, lineHeight, maxLines, maxTextWidth, textLeft };
+}
+
 /** Радиус технической точки (режим «points»), CSS px: растёт с числом связей, +25 % подсветка. */
 export function pointRadius(degree: number, highlighted: boolean): number {
   const safeDegree = Number.isFinite(degree) && degree > 0 ? degree : 0;
@@ -360,9 +409,10 @@ export function cloudChargeStrength(cloudWidth: number, visible = true): number 
 }
 
 /**
- * Сила пружины связи во время драга (ревизия 3, 4140422b): базовая ×
- * {@link DRAG_LINK_STRENGTH_SCALE} — связанные облачка заметно тянутся за
- * перетаскиваемой мыслью.
+ * Сила пружины связи во время драга (ревизия 3, 4140422b; ревизия 4 —
+ * без глобального разогрева): базовая × {@link DRAG_LINK_STRENGTH_SCALE} —
+ * связанные облачка заметно тянутся за перетаскиваемой мыслью. Заряд на драге
+ * не усиливается (ревизия 4, 24.12.2026): сильный заряд разгонял разлёт сети.
  */
 export function cloudDragLinkStrength(spring: number): number {
   const value = Number.isFinite(spring) && spring > 0 ? spring : 0;
@@ -370,10 +420,43 @@ export function cloudDragLinkStrength(spring: number): number {
 }
 
 /**
- * Сила отталкивания во время драга (ревизия 3, 4140422b): модуль заряда ×
- * {@link DRAG_CHARGE_SCALE} (заряд отрицателен — отталкивание усиливается,
- * соседи решительнее расходятся от перетаскиваемой мысли).
+ * Коэффициент локального подтягивания соседа 1-й степени перетаскиваемой мысли
+ * к равновесной дистанции за один кадр драга (ревизия 4, 24.12.2026): лёгкий
+ * сосед (меньше связей) следует быстрее — коэффициент убывает с корнем из
+ * степени в диапазоне [{@link DRAG_FOLLOW_LERP_MIN}, {@link DRAG_FOLLOW_LERP_MAX}]:
+ * 1 связь → 0.2, 4 → 0.15, 9 → 0.133. Драг без глобального разогрева (alpha=1):
+ * соседи подтягиваются локально, сеть не разлетается.
  */
-export function cloudDragChargeStrength(cloudWidth: number, visible = true): number {
-  return cloudChargeStrength(cloudWidth, visible) * DRAG_CHARGE_SCALE;
+export function cloudDragFollowLerp(neighborDegree: number): number {
+  const degree = Number.isFinite(neighborDegree) && neighborDegree > 1 ? neighborDegree : 1;
+  const lightness = 1 / Math.sqrt(degree);
+  return DRAG_FOLLOW_LERP_MIN + (DRAG_FOLLOW_LERP_MAX - DRAG_FOLLOW_LERP_MIN) * lightness;
+}
+
+/**
+ * Один шаг локального следования соседа за перетаскиваемой мыслью (ревизия 4,
+ * 24.12.2026): сосед смещается lerp-ом к точке равновесной дистанции
+ * `equilibrium` (обычно `cloudLinkDistance` ширин концов) на луче от таскаемой
+ * мысли к соседу. Нет дистанции/равновесия — позиция не меняется.
+ */
+export function cloudDragFollowPosition(
+  draggedX: number,
+  draggedY: number,
+  nodeX: number,
+  nodeY: number,
+  equilibrium: number,
+  lerp: number,
+): { x: number; y: number } {
+  const eq = Number.isFinite(equilibrium) && equilibrium > 0 ? equilibrium : 0;
+  const k = Number.isFinite(lerp) ? Math.min(1, Math.max(0, lerp)) : 0;
+  const vx = nodeX - draggedX;
+  const vy = nodeY - draggedY;
+  const length = Math.hypot(vx, vy);
+  if (!(length > 1e-6) || eq <= 0 || k <= 0) return { x: nodeX, y: nodeY };
+  const targetX = draggedX + (vx / length) * eq;
+  const targetY = draggedY + (vy / length) * eq;
+  return {
+    x: nodeX + (targetX - nodeX) * k,
+    y: nodeY + (targetY - nodeY) * k,
+  };
 }
