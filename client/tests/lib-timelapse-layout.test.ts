@@ -26,6 +26,7 @@ import {
   CLOUD_FONT_PX,
   CLOUD_FULL_MIN_PX,
   CLOUD_GAP_PX,
+  CLOUD_HEIGHT_RATIO,
   CLOUD_HIT_PAD_PX,
   CLOUD_ICON_PX,
   CLOUD_INITIAL_SPACING,
@@ -39,15 +40,11 @@ import {
   CLOUD_PAD_RIGHT_PX,
   CLOUD_PAD_Y_PX,
   CLOUD_SPAWN_JITTER,
-  DRAG_FOLLOW_LERP_MAX,
-  DRAG_FOLLOW_LERP_MIN,
   DRAG_LINK_STRENGTH_SCALE,
   DRAG_VELOCITY_DECAY,
   cloudChargeStrength,
   cloudCornerRadius,
   cloudDetailFactor,
-  cloudDragFollowLerp,
-  cloudDragFollowPosition,
   cloudDragLinkStrength,
   cloudFillMetrics,
   cloudHitSize,
@@ -73,21 +70,28 @@ import {
 } from '../src/renderer/lib/timelapse/layout.js';
 import { DAY_MS } from '../src/renderer/lib/timelapse/time-strip.js';
 
-describe('cloudSize (вес = размер, 851c65e6)', () => {
-  it('ширина растёт с числом связей, высота — пилюля 22 как у чипа панели; минимум — база 56', () => {
+describe('cloudSize (вес = размер, 851c65e6; ревизия 5: ширина и высота)', () => {
+  it('Москва (10 связей) заметно больше Аптеки (3 связи): пропорция высот ≥ 1.8×', () => {
+    assert.equal(CLOUD_BASE_WIDTH, 40);
+    assert.equal(CLOUD_DEGREE_SCALE, 14);
+    assert.equal(CLOUD_MAX_WIDTH, 220);
+    assert.equal(CLOUD_HEIGHT_RATIO, 0.5);
+    const moscow = cloudSize(10, false);
+    const apteka = cloudSize(3, false);
+    assert.deepEqual(moscow, { width: 180, height: 90 });
+    assert.deepEqual(apteka, { width: 82, height: 41 });
+    assert.ok(moscow.height / apteka.height >= 1.8, 'высота Москвы ≥ 1.8× высоты Аптеки');
+    assert.ok(moscow.width / apteka.width >= 1.8, 'ширина Москвы ≥ 1.8× ширины Аптеки');
     const zero = cloudSize(0, false);
     assert.equal(zero.width, CLOUD_BASE_WIDTH);
-    assert.equal(zero.height, CLOUD_MIN_HEIGHT);
-    assert.equal(CLOUD_BASE_WIDTH, 56);
-    // Высота чипа панели закреплённых: иконка 18 + паддинги 1+1 + рамка 1+1 = 22.
+    assert.equal(zero.height, CLOUD_MIN_HEIGHT, 'минимум высоты — 22 (не меньше чипа)');
     assert.equal(CLOUD_MIN_HEIGHT, CLOUD_CHIP_HEIGHT);
     assert.equal(CLOUD_CHIP_HEIGHT, CLOUD_CHIP_ICON + 2 + 2);
     const few = cloudSize(1, false);
-    assert.equal(few.width, CLOUD_BASE_WIDTH + CLOUD_DEGREE_SCALE);
-    assert.equal(few.height, CLOUD_MIN_HEIGHT);
+    assert.deepEqual(few, { width: 54, height: 27 });
     const many = cloudSize(16, false);
     assert.ok(many.width > few.width);
-    assert.equal(many.height, CLOUD_MIN_HEIGHT, 'высота пилюли фиксирована — ширину задаёт вес');
+    assert.ok(many.height > few.height, 'высота растёт с весом');
     assert.ok(many.height < many.width, 'силуэт облачка вытянут по горизонтали');
     // Фиксированные экранные метрики детального наполнения — как у чипа панели
     // закреплённых: кегль 12, иконка 18, паддинги 8/2/1, зазор 4 (ревизия 4).
@@ -102,8 +106,9 @@ describe('cloudSize (вес = размер, 851c65e6)', () => {
     assert.ok(CLOUD_CHIP_PAD_LEFT > CLOUD_CHIP_PAD_RIGHT);
   });
 
-  it('потолок ширины 160 и подсветка +25 %', () => {
+  it('потолок ширины 220 (высота 110) и подсветка +25 %', () => {
     assert.equal(cloudSize(10000, false).width, CLOUD_MAX_WIDTH);
+    assert.equal(cloudSize(10000, false).height, 110);
     assert.equal(cloudSize(10000, true).width, Math.round(CLOUD_MAX_WIDTH * HIGHLIGHT_SIZE_SCALE));
     const plain = cloudSize(9, false);
     const bright = cloudSize(9, true);
@@ -307,9 +312,9 @@ describe('cloudLinkDistance / cloudChargeStrength', () => {
     );
   });
 
-  it('усиление драга (ревизия 4): пружины ×2.8, velocityDecay 0.15, заряд не усиливается', () => {
-    assert.ok(DRAG_LINK_STRENGTH_SCALE >= 2.5 && DRAG_LINK_STRENGTH_SCALE <= 3);
-    assert.equal(DRAG_LINK_STRENGTH_SCALE, 2.8);
+  it('буст драга (ревизия 5): пружины ×2 (диапазон 1.5–2), velocityDecay 0.15, заряд не усиливается', () => {
+    assert.ok(DRAG_LINK_STRENGTH_SCALE >= 1.5 && DRAG_LINK_STRENGTH_SCALE <= 2);
+    assert.equal(DRAG_LINK_STRENGTH_SCALE, 2);
     assert.equal(DRAG_VELOCITY_DECAY, 0.15);
     assert.ok(
       DRAG_VELOCITY_DECAY < TIMELAPSE_VELOCITY_DECAY,
@@ -322,44 +327,36 @@ describe('cloudLinkDistance / cloudChargeStrength', () => {
     assert.equal(cloudDragLinkStrength(Number.NaN), 0);
   });
 
-  it('локальное следование драга (ревизия 4): lerp 0.1–0.2, лёгкие следуют быстрее', () => {
-    assert.ok(DRAG_FOLLOW_LERP_MIN >= 0.1 && DRAG_FOLLOW_LERP_MIN <= 0.2);
-    assert.ok(DRAG_FOLLOW_LERP_MAX >= 0.1 && DRAG_FOLLOW_LERP_MAX <= 0.2);
-    assert.ok(DRAG_FOLLOW_LERP_MIN < DRAG_FOLLOW_LERP_MAX);
-    const light = cloudDragFollowLerp(1);
-    const medium = cloudDragFollowLerp(4);
-    const heavy = cloudDragFollowLerp(16);
-    assert.equal(light, DRAG_FOLLOW_LERP_MAX);
-    assert.ok(light > medium && medium > heavy);
-    assert.ok(heavy >= DRAG_FOLLOW_LERP_MIN);
-    assert.equal(cloudDragFollowLerp(0), light, 'ноль связей трактуется как 1');
-    assert.equal(cloudDragFollowLerp(Number.NaN), light);
+  it('равновесная дистанция связи не меньше суммы полуширин — облачка не накладываются', () => {
+    // Максимальные облачки (кап 220): 120 + 0.25·440 = 230 ≥ 220 = 110 + 110.
+    const max = cloudSize(10000, false);
+    assert.equal(cloudLinkDistance(max.width, max.width), 230);
+    assert.ok(cloudLinkDistance(max.width, max.width) >= max.width, '≥ суммы полуширин max+max');
+    for (const d1 of [0, 3, 10, 16, 100]) {
+      for (const d2 of [0, 3, 10, 16, 100]) {
+        const a = cloudSize(d1, false);
+        const b = cloudSize(d2, false);
+        const distance = cloudLinkDistance(a.width, b.width);
+        assert.ok(
+          distance >= (a.width + b.width) / 2,
+          `дистанция ${distance} ≥ полуширин ${(a.width + b.width) / 2} (${d1}↔${d2})`,
+        );
+      }
+    }
   });
 
-  it('cloudDragFollowPosition: сосед подтягивается к равновесной дистанции на луче', () => {
-    // Сосед в 2× равновесной дистанции на оси X: первый шаг lerp 0.2 сближает
-    // ровно на 20 % пути к цели (цель — eq от таскаемой мысли).
-    const eq = 150;
-    const step = cloudDragFollowPosition(0, 0, 2 * eq, 0, eq, 0.2);
-    assert.ok(Math.abs(step.x - (2 * eq + (eq - 2 * eq) * 0.2)) < 1e-9);
-    assert.equal(step.y, 0);
-    // Направление сохраняется: сосед уже на равновесной дистанции — стоит.
-    assert.deepEqual(cloudDragFollowPosition(0, 0, eq, 0, eq, 0.2), { x: eq, y: 0 });
-    // Таскаемая мысль сдвинулась — сосед тянется за ней на долю смещения.
-    const moved = cloudDragFollowPosition(100, 0, eq, 0, eq, 0.2);
-    assert.ok(Math.abs(moved.x - (eq + 100 * 0.2)) < 1e-9);
-    // Нет дистанции/равновесия/коэффициента — позиция не меняется.
-    assert.deepEqual(cloudDragFollowPosition(10, 10, 10, 10, eq, 0.2), { x: 10, y: 10 });
-    assert.deepEqual(cloudDragFollowPosition(0, 0, 50, 0, 0, 0.2), { x: 50, y: 0 });
-    assert.deepEqual(cloudDragFollowPosition(0, 0, 50, 0, eq, 0), { x: 50, y: 0 });
-  });
-
-  it('отталкивание растёт с размером облачка; невидимая мысль не участвует', () => {
+  it('отталкивание растёт с размером облачка; тяжелее — сильнее; невидимая мысль не участвует', () => {
+    const moscow = cloudSize(10, false);
+    const apteka = cloudSize(3, false);
+    assert.ok(
+      Math.abs(cloudChargeStrength(moscow.width)) > Math.abs(cloudChargeStrength(apteka.width)),
+      'тяжёлое облачко отталкивает сильнее лёгкого',
+    );
     assert.equal(cloudChargeStrength(56, false), 0);
     assert.ok(cloudChargeStrength(56) < 0, 'отрицательная сила — отталкивание');
     assert.equal(cloudChargeStrength(CLOUD_BASE_WIDTH), CLOUD_CHARGE_STRENGTH);
     assert.ok(cloudChargeStrength(160) < cloudChargeStrength(56));
-    assert.ok(Math.abs(cloudChargeStrength(56)) <= Math.abs(CLOUD_CHARGE_STRENGTH) * 1.1);
+    assert.ok(Math.abs(cloudChargeStrength(CLOUD_BASE_WIDTH)) <= Math.abs(CLOUD_CHARGE_STRENGTH) * 1.1);
     assert.ok(cloudChargeStrength(CLOUD_BASE_WIDTH * 100) < 0);
     assert.equal(cloudChargeStrength(Number.NaN), CLOUD_CHARGE_STRENGTH);
   });
@@ -378,6 +375,7 @@ describe('константы движка', () => {
     assert.ok(TIMELAPSE_MAX_ZOOM >= FIT_ZOOM_MAX);
     assert.ok(TIMELAPSE_COOLDOWN_MS > 0);
     assert.ok(TIMELAPSE_ALPHA_MIN > 0 && TIMELAPSE_ALPHA_MIN < 1);
+    assert.equal(TIMELAPSE_ALPHA_MIN, 0.01, 'штатный порог остывания d3 alphaMin (ревизия 2)');
     assert.ok(CLOUD_CHARGE_DISTANCE_MAX > 0);
   });
 });

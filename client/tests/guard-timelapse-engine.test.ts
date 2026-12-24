@@ -8,10 +8,13 @@
  * re-dispatch WheelEvent; предупреждений о медленности нет, единственное
  * уведомление — WebGL2; ревизия 4, 24.12.2026 — кегль 12 и иконка 18
  * детального облачка фиксированы в экранных px (`cloudFillMetrics`), текст
- * переносится по ширине/высоте облачка (`wrapTitleLines`), драг без
- * глобального разогрева: локальное следование соседей 1-й степени
- * (`applyDragFollow`), заряд не усиливается, отсечка внеэкранных на драге
- * отключена).
+ * переносится по ширине/высоте облачка (`wrapTitleLines`), отсечка внеэкранных
+ * на драге отключена; ревизия 5, 24.12.2026 — вес = размер виден по ширине и
+ * высоте (`cloudSize` 40 + степень·14, кап 220, высота 0.5), драг — штатная
+ * волновая симуляция d3-force без lerp-вмешательства (`applyDragBoost(node)`
+ * только пружины связей перетаскиваемой мысли ×2 и `velocityDecay`, плюс
+ * разблокировка `d3AlphaMin(0)` на драге; без `d3ReheatSimulation` и усиления
+ * заряда; `applyDragFollow`/`cloudDragFollow*` удалены).
  *
  * Правила (каждое — извлечённый чистый детектор, реальные источники читаются
  * напрямую):
@@ -36,9 +39,10 @@
  *     `cloudLinkDistance`/`cloudSpringStrength`; `d3Force('charge')` →
  *     `cloudChargeStrength`; перегрев `d3ReheatSimulation` смены данных),
  *     фиксированный экранный кегль/иконка и перенос текста
- *     (`cloudFillMetrics`, `wrapTitleLines`), локальная физика драга
- *     (`applyDragBoost` без `d3ReheatSimulation` и усиления заряда,
- *     `applyDragFollow` → `cloudDragFollowPosition`/`cloudDragFollowLerp`),
+ *     (`cloudFillMetrics`, `wrapTitleLines`), волновая физика драга
+ *     (`applyDragBoost(node)` — пружины связей перетаскиваемой мысли ×2 и
+ *     `velocityDecay`, разблокировка `d3AlphaMin(0)`, без `d3ReheatSimulation`,
+ *     усиления заряда и lerp-вмешательства),
  *     отсечка внеэкранных отключена на драге (`isNodeOnScreen`), встроенный драг
  *     force-graph и жесты только на паузе (`enableNodeDrag`,
  *     `enableZoomInteraction`, `enablePanInteraction`,
@@ -405,9 +409,9 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
       'при большом зуме в том же облачке видно больше строк/символов — перенос `wrapTitleLines` с числом строк `cloudFillMetrics.maxLines` (ревизия 4)',
   },
   {
-    name: 'физика: на драге усилены только пружины (ревизия 4)',
-    pattern: /linkForceRef\?\.strength\(\(link\) => cloudDragLinkStrength\(link\.spring\)\);/,
-    reason: 'на драге link strength ×2.8; заряд не усиливается (ревизия 4, 4140422b)',
+    name: 'физика: буст пружин перетаскиваемой мысли (ревизия 5)',
+    pattern: /cloudDragLinkStrength\(link\.spring\) : link\.spring;/,
+    reason: 'на драге link strength ×2 только у связей таскаемой мысли; заряд не усиливается (ревизия 5, 4140422b)',
   },
   {
     name: 'физика: cloudSpringStrength',
@@ -461,25 +465,26 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'драг: onNodeDrag',
-    pattern: /\.onNodeDrag\(\(node\) => \{/,
-    reason: 'драг ноды прячет подпись связи, получает таскаемую мысль и ведёт себя как жест движка',
+    pattern: /\.onNodeDrag\(\(node\) => \{[\s\S]*?applyDragBoost\(node\)/,
+    reason: 'драг ноды прячет подпись связи и включает буст физики как жест движка (ревизия 5)',
   },
   {
-    name: 'драг: локальное следование соседей без глобального разогрева (ревизия 4)',
-    pattern: /function applyDragBoost\(node: TimelapseNode\): void \{[\s\S]*?dragNeighbors = collectDragNeighbors\(node\);[\s\S]*?linkForceRef\?\.strength\(\(link\) => cloudDragLinkStrength\(link\.spring\)\);/,
+    name: 'драг: волновая физика без lerp и глобального разогрева (ревизия 5)',
+    pattern: /function applyDragBoost\(node: TimelapseNode\): void \{[\s\S]*?draggedNodeId = node\.id;[\s\S]*?dragBoost = true;[\s\S]*?graph\.d3AlphaMin\(0\);[\s\S]*?graph\.d3VelocityDecay\(DRAG_VELOCITY_DECAY\);[\s\S]*?linkForceRef\?\.strength\(dragSpringStrength\);/,
     reason:
-      'старт драга: пружины ×2.8, заряд базовый, без d3ReheatSimulation; соседи 1-й степени собираются для локального следования (ревизия 4, 4140422b)',
+      'старт драга: только пружины ×2 связей перетаскиваемой мысли и затухание 0.15, разблокировка alphaMin, заряд базовый, без d3ReheatSimulation и без вмешательства в позиции/скорости соседей — волна идёт штатной симуляцией d3-force (ревизия 5, 4140422b)',
   },
   {
-    name: 'драг: локальный шаг следования (ревизия 4)',
-    pattern: /function applyDragFollow\(\): void \{[\s\S]*?cloudDragFollowPosition\([\s\S]*?cloudDragFollowLerp\(neighbor\.degree\)/,
+    name: 'драг: буст только связей перетаскиваемой мысли (ревизия 5)',
+    pattern: /function dragSpringStrength\(link: TimelapseGraphLink\): number \{[\s\S]*?link\.sNode\.id === dragged \|\| link\.tNode\.id === dragged[\s\S]*?return dragBoost && incident \? cloudDragLinkStrength\(link\.spring\) : link\.spring;/,
     reason:
-      'соседи 1-й степени подтягиваются lerp-ом 0.1–0.2 к cloudLinkDistance от таскаемой мысли за кадр rAF (ревизия 4)',
+      '×2 только у связей таскаемой мысли; остальные пружины базовые — возмущение затухает по уровням волны (ревизия 5)',
   },
   {
-    name: 'драг: локальное следование зовётся в цикле кадров (ревизия 4)',
-    pattern: /if \(dragBoost\) applyDragFollow\(\);/,
-    reason: 'локальный шаг следования исполняется раз за кадр rAF при активном драге (ревизия 4)',
+    name: 'физика: кэш сил пересчитывается после syncNodes/syncLinks (ревизия 5)',
+    pattern: /function refreshPhysicsForces\(\): void \{[\s\S]*?chargeForceRef\?\.strength\(\(node\) => cloudChargeStrength\(node\.cloudWidth, node\.visible\)\);[\s\S]*?linkForceRef\?\.distance\(\(link\) => cloudLinkDistance\(link\.sNode\.cloudWidth, link\.tNode\.cloudWidth\)\);[\s\S]*?linkForceRef\?\.strength\(dragSpringStrength\);/,
+    reason:
+      'd3-force кэширует strength/distance в initialize(); без пересчёта новые узлы остаются с нулевым зарядом и пружинами (слипание после перехода на «сегодня», ревизия 5)',
   },
   {
     name: 'драг: отсечка внеэкранных отключена на драге (ревизия 4)',
@@ -493,9 +498,10 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason: 'после драга силы и затухание возвращаются к штатным (З.4)',
   },
   {
-    name: 'драг: restoreDragBoost возвращает силы (З.4)',
-    pattern: /function restoreDragBoost\(\): void \{[\s\S]*?dragNeighbors = \[\];[\s\S]*?linkForceRef\?\.strength\(\(link\) => link\.spring\)/,
-    reason: 'конец драга/остановка снимают локальное следование и возвращают link strength и velocityDecay к штатным (ревизия 4)',
+    name: 'драг: restoreDragBoost возвращает силы (ревизия 5)',
+    pattern: /function restoreDragBoost\(\): void \{[\s\S]*?dragBoost = false;[\s\S]*?draggedNodeId = null;[\s\S]*?graph\.d3AlphaMin\(TIMELAPSE_ALPHA_MIN\);[\s\S]*?graph\.d3VelocityDecay\(TIMELAPSE_VELOCITY_DECAY\);[\s\S]*?linkForceRef\?\.strength\(\(link\) => link\.spring\)/,
+    reason:
+      'конец драга/остановка возвращают alphaMin, velocityDecay, link strength к штатным и сбрасывают draggedNodeId (ревизия 5)',
   },
   {
     name: 'хит-область драга: не меньше видимого облачка (З.4)',
@@ -1586,7 +1592,7 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
     )?.[1];
     assert.ok(
       dragBoostBody !== undefined,
-      'applyDragBoost(node) объявлена — драг получает таскаемую мысль (ревизия 4)',
+      'applyDragBoost(node) объявлена — старт драга включает буст штатной симуляции (ревизия 5)',
     );
     assert.ok(
       !/d3ReheatSimulation/.test(dragBoostBody ?? ''),
@@ -1595,6 +1601,19 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
     assert.ok(
       !/chargeForceRef|cloudDragChargeStrength/.test(dragBoostBody ?? ''),
       'заряд на драге не усиливается (ревизия 4)',
+    );
+    const dragSpringBody = /function dragSpringStrength\(link: TimelapseGraphLink\): number \{([\s\S]*?)\n {2}\}/.exec(
+      engineCode,
+    )?.[1];
+    assert.ok(
+      dragSpringBody !== undefined &&
+        /link\.sNode\.id === dragged \|\| link\.tNode\.id === dragged/.test(dragSpringBody) &&
+        /cloudDragLinkStrength\(link\.spring\) : link\.spring/.test(dragSpringBody),
+      'буст пружин ×2 — только у связей перетаскиваемой мысли, остальные базовые (ревизия 5)',
+    );
+    assert.ok(
+      !/applyDragFollow|cloudDragFollow/.test(engineCode),
+      'lerp-вмешательство в драг удалено: волна идёт штатной симуляцией d3-force (ревизия 5)',
     );
   });
 
@@ -1710,11 +1729,11 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '61995cefda1172cb';
+const SELF_SOURCE_SKELETON_HASH = '98b7a9855a37b567';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '3f196730ebfdbcef' },
-  { name: 'движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', hash: 'd065d363a6b4ad2d' },
+  { name: 'движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', hash: 'a6ed8708e5bcea89' },
   { name: 'иконки play/stop, уведомление WebGL2, метрики и стили на месте', hash: 'a7d5cc35ee9eaaa3' },
   { name: 'ключ уведомления WebGL2 есть во всех трёх словарях, ключей бюджета нет', hash: 'dab5cd87a42173b5' },
   { name: 'самопроверка логики сторожа', hash: '291cbbfa1b97f813' },

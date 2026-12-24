@@ -6,8 +6,10 @@
  * повторной приёмке заказчика, ошибка 24bd993c — движок сменён с cosmos.gl на
  * force-graph, DOM-слой эллипсов отменён; ревизия 4, 24.12.2026 — кегль 12 и
  * иконка 18 внутри детального облачка — фиксированные экранные px (не
- * масштабируются зумом, текст переносится по ширине облачка), драг без
- * глобального разогрева с локальным следованием соседей).
+ * масштабируются зумом, текст переносится по ширине облачка); ревизия 5,
+ * 24.12.2026 — вес виден по размеру облачка (ширина и высота), драг — штатная
+ * волновая симуляция d3-force без lerp-вмешательства (буст пружин связей
+ * перетаскиваемой мысли ×2, заряд базовый, без d3ReheatSimulation)).
  *
  * Модуль отвечает за:
  *  - рендер мыслей в canvas движка как ОБЛАЧКОВ (силуэт облачка фабрики:
@@ -31,14 +33,15 @@
  *  - физика перетаскивания на паузе (ревизия 24bd993c): canvas-хит-тест
  *    облачка (`nodePointerAreaPaint`), встроенный драг force-graph двигает
  *    ноду и держит симуляцию горячей (alphaTarget 0.3 + resetCountdown);
- *    ревизия 4 (4140422b) — ЛОКАЛЬНАЯ физика драга без глобального разогрева:
- *    пружины ×2.8, затухание скоростей 0.15, заряд НЕ усиливается (сильный
- *    заряд разгонял разлёт сети), `d3ReheatSimulation()` на драге не зовётся;
- *    соседи 1-й степени подтягиваются локально lerp-ом 0.1–0.2 (лёгкие быстрее)
- *    к равновесной дистанции `cloudLinkDistance` от перетаскиваемой мысли, а
- *    отсечка внеэкранных (`isNodeOnScreen`) на драге отключена — сеть рисуется
- *    целиком без мельтешения; клик ≠ драг (порог 5 px), клик открывает
- *    «Дневник»; жесты (драг, зум, hover) — только на паузе (eaea1293);
+ *    ревизия 5 (4140422b) — ВОЛНОВАЯ физика: штатная симуляция d3-force без
+ *    lerp-вмешательства в позиции/скорости соседей — возмущение расходится по
+ *    связям само (1-й уровень быстро, 2-й медленнее, 3-й ещё медленнее), заряд
+ *    разводит соседей; на драге пружины связей перетаскиваемой мысли ×2 (волна
+ *    входит через её пружины, дальше затухает) и затухание скоростей 0.15,
+ *    заряд базовый, `d3ReheatSimulation()` не зовётся; отсечка внеэкранных
+ *    (`isNodeOnScreen`) на драге отключена — сеть рисуется целиком;
+ *    клик ≠ драг (порог 5 px), клик открывает «Дневник»; жесты (драг, зум,
+ *    hover) — только на паузе (eaea1293);
  *  - плавный зум штатным d3-zoom движка (колесо — к курсору, без ручного
  *    re-dispatch WheelEvent; ревизия 5f0ee63a);
  *  - камера (`camera.ts`): вписывание при воспроизведении по фактическому bbox
@@ -115,8 +118,6 @@ import {
   cloudChargeStrength,
   cloudCornerRadius,
   cloudDetailFactor,
-  cloudDragFollowLerp,
-  cloudDragFollowPosition,
   cloudDragLinkStrength,
   cloudFillMetrics,
   cloudHitSize,
@@ -736,9 +737,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let hoveredNodeId: string | null = null;
   let lastMouse = { x: 0, y: 0 };
   let linkForceRef: D3LinkForce | null = null;
+  let chargeForceRef: D3ChargeForce | null = null;
   let dragBoost = false;
-  let draggedNode: TimelapseNode | null = null;
-  let dragNeighbors: TimelapseNode[] = [];
+  let draggedNodeId: string | null = null;
 
   const detailsCache = new Map<string, ThoughtRef>();
   const detailsPending = new Set<string>();
@@ -1634,6 +1635,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     if (dataChanged) graph.graphData({ nodes, links });
     const nodesChanged = syncNodes(next);
     const linksChanged = syncLinks(next);
+    if (dataChanged || nodesChanged || linksChanged) refreshPhysicsForces();
     if (!dataChanged && (nodesChanged || linksChanged)) graph.d3ReheatSimulation();
 
     let fit = opts.fit === true;
@@ -1689,94 +1691,74 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     showLinkLabel(label);
   }
 
-  /** Соседи 1-й степени мысли по видимым связям кадра (без дублей). */
-  function collectDragNeighbors(node: TimelapseNode): TimelapseNode[] {
-    const seen = new Set<string>();
-    const neighbors: TimelapseNode[] = [];
-    for (const link of links) {
-      if (!link.visible) continue;
-      let neighbor: TimelapseNode | null = null;
-      if (link.sNode === node) neighbor = link.tNode;
-      else if (link.tNode === node) neighbor = link.sNode;
-      if (neighbor === null || neighbor === node || !neighbor.visible) continue;
-      if (seen.has(neighbor.id)) continue;
-      seen.add(neighbor.id);
-      neighbors.push(neighbor);
-    }
-    return neighbors;
-  }
-
   /**
-   * Драг (ревизия 4, 24.12.2026) — БЕЗ глобального разогрева. Штатный драг
-   * force-graph сам возобновляет тики (внутренний alphaTarget 0.3 +
-   * resetCountdown) — этого достаточно как база: глобальная альфа не
-   * поднимается до 1, сеть не взрывается и не мельтешит. Силы на драге
-   * умеренные: пружины ×2.8, затухание скоростей 0.15, заряд НЕ усиливается
-   * (базовый `cloudChargeStrength`). Соседи 1-й степени дополнительно
-   * подтягиваются локально (`applyDragFollow`) — без глобальной альфы.
+   * Драг (ревизия 5, 24.12.2026) — ШТАТНАЯ ВОЛНОВАЯ СИМУЛЯЦИЯ d3-force без
+   * lerp-вмешательства и без глобального разогрева. Внутренний драг force-graph
+   * сам держит тики (alphaTarget 0.3 + resetCountdown): возмущение от таскаемой
+   * мысли расходится по связям волной — 1-й уровень подтягивается быстро, его
+   * связи тянут 2-й уровень (медленнее), третий — ещё медленнее; заряд
+   * (`cloudChargeStrength`, тяжелее — сильнее) разводит соседей, не давая им
+   * слипнуться пачкой. На драге лёгкий буст пружин ×2 (`cloudDragLinkStrength`)
+   * ТОЛЬКО у связей перетаскиваемой мысли (`draggedNodeId`): волна входит через
+   * её пружины, остальные остаются базовыми и затухают по уровням; затухание
+   * скоростей 0.15; заряд базовый; `d3ReheatSimulation()` не зовётся (alpha=1
+   * взрывал сеть — ревизия 2).
+   *
+   * `d3AlphaMin(0)` на драге: остывшая симуляция уже ниже порога alphaMin, а
+   * встроенный drag force-graph (`resetCountdown`) alpha не поднимает —
+   * без этой разблокировки первый же тик снова останавливал движок и
+   * соседи не получали волны (ревизия 5). Конец драга возвращает порог.
    */
   function applyDragBoost(node: TimelapseNode): void {
     if (graph === null) return;
-    draggedNode = node;
+    draggedNodeId = node.id;
     if (dragBoost) return;
     dragBoost = true;
-    dragNeighbors = collectDragNeighbors(node);
+    graph.d3AlphaMin(0);
     graph.d3VelocityDecay(DRAG_VELOCITY_DECAY);
-    linkForceRef?.strength((link) => cloudDragLinkStrength(link.spring));
+    linkForceRef?.strength(dragSpringStrength);
   }
 
   /**
    * Конец драга/остановка: вернуть штатные силы и затухание (alphaTarget
-   * обнуляет сам force-graph в конце драга), снять локальное следование;
-   * отсечка внеэкранных облачков снова работает.
+   * обнуляет сам force-graph в конце драга); отсечка внеэкранных облачков
+   * снова работает.
    */
   function restoreDragBoost(): void {
-    if (!dragBoost) return;
+    if (!dragBoost && draggedNodeId === null) return;
     dragBoost = false;
-    draggedNode = null;
-    dragNeighbors = [];
+    draggedNodeId = null;
     if (graph === null) return;
+    graph.d3AlphaMin(TIMELAPSE_ALPHA_MIN);
     graph.d3VelocityDecay(TIMELAPSE_VELOCITY_DECAY);
     linkForceRef?.strength((link) => link.spring);
   }
 
   /**
-   * Локальное следование соседей 1-й степени за перетаскиваемой мыслью
-   * (ревизия 4, 24.12.2026): раз за кадр rAF при dragBoost каждый сосед
-   * смещается lerp-ом `cloudDragFollowLerp(степень)` (0.1–0.2, лёгкие быстрее)
-   * к равновесной дистанции `cloudLinkDistance` на луче от таскаемой мысли.
-   * Скорость соседа гасится, чтобы пружина d3 не проскакивала цель и сосед не
-   * улетал; глобальная альфа не поднята — остальная сеть стоит.
+   * Сила пружины связи с учётом драга: ×2 (`cloudDragLinkStrength`) только у
+   * связей перетаскиваемой мысли, остальные — базовая (волна затухает по
+   * уровням); без драга — базовая пружина.
    */
-  function applyDragFollow(): void {
-    if (draggedNode === null || dragNeighbors.length === 0) return;
-    const dragged = draggedNode;
-    if (nodeById.get(dragged.id) !== dragged) return;
-    const dx = dragged.x ?? Number.NaN;
-    const dy = dragged.y ?? Number.NaN;
-    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
-    let moved = false;
-    for (const neighbor of dragNeighbors) {
-      if (!neighbor.visible || nodeById.get(neighbor.id) !== neighbor) continue;
-      const nx = neighbor.x ?? Number.NaN;
-      const ny = neighbor.y ?? Number.NaN;
-      if (!Number.isFinite(nx) || !Number.isFinite(ny)) continue;
-      const equilibrium = cloudLinkDistance(dragged.cloudWidth, neighbor.cloudWidth);
-      const next = cloudDragFollowPosition(
-        dx,
-        dy,
-        nx,
-        ny,
-        equilibrium,
-        cloudDragFollowLerp(neighbor.degree),
-      );
-      neighbor.x = next.x;
-      neighbor.y = next.y;
-      neighbor.vx = 0;
-      neighbor.vy = 0;
-      moved = true;
-    }
-    if (moved) requestRedraw();
+  function dragSpringStrength(link: TimelapseGraphLink): number {
+    const dragged = draggedNodeId;
+    const incident =
+      dragged !== null && (link.sNode.id === dragged || link.tNode.id === dragged);
+    return dragBoost && incident ? cloudDragLinkStrength(link.spring) : link.spring;
+  }
+
+  /**
+   * Пересчитать кэш сил d3-force по текущим размерам/видимости/пружинам.
+   * d3-force вычисляет strength/distance один раз в `initialize()` (вызов
+   * `nodes()`/`links()` из `graphData`), а движок обновляет `visible`,
+   * `cloudWidth`/`cloudHeight` и `spring` уже после `graphData` — без
+   * пересчёта новые мысли остаются с нулевым зарядом и нулевыми пружинами
+   * (слипались в кучу после перехода на «сегодня», ревизия 5). Сеттеры
+   * `.strength()`/`.distance()` пересчитывают кэш без разогрева симуляции.
+   */
+  function refreshPhysicsForces(): void {
+    chargeForceRef?.strength((node) => cloudChargeStrength(node.cloudWidth, node.visible));
+    linkForceRef?.distance((link) => cloudLinkDistance(link.sNode.cloudWidth, link.tNode.cloudWidth));
+    linkForceRef?.strength(dragSpringStrength);
   }
 
   // --- Замеры и диагностика -------------------------------------------------
@@ -2060,10 +2042,6 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       }
     }
 
-    // Локальное следование соседей 1-й степени за перетаскиваемой мыслью
-    // (ревизия 4, 24.12.2026): раз за кадр, без глобального разогрева.
-    if (dragBoost) applyDragFollow();
-
     // Масштаб мог измениться без нового кадра (колесо, поиск, анимация
     // вписывания) — атрибут для стенда следует за фактическим масштабом.
     const zoomNow = Math.round(graph.zoom() * 1000) / 1000;
@@ -2227,11 +2205,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     // силой по весу; невидимые мысли и связи в физике не участвуют.
     const linkForce = created.d3Force('link') as unknown as D3LinkForce | undefined;
     linkForceRef = linkForce ?? null;
-    linkForce?.distance((link) => cloudLinkDistance(link.sNode.cloudWidth, link.tNode.cloudWidth));
-    linkForce?.strength((link) => link.spring);
     const chargeForce = created.d3Force('charge') as unknown as D3ChargeForce | undefined;
-    chargeForce?.strength((node) => cloudChargeStrength(node.cloudWidth, node.visible));
+    chargeForceRef = chargeForce ?? null;
     chargeForce?.distanceMax(CLOUD_CHARGE_DISTANCE_MAX);
+    refreshPhysicsForces();
 
     ready = true;
     syncGestures();
@@ -2451,6 +2428,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         // Уничтожение графа не должно ломать teardown экрана.
       }
       graph = null;
+      linkForceRef = null;
+      chargeForceRef = null;
       if (probeHost.__etnTimelapseProbe === probe) delete probeHost.__etnTimelapseProbe;
       root.remove();
     },

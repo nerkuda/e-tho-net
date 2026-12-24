@@ -192,24 +192,25 @@ describe('export: имя файла, data-URL и расширение', () => {
   });
 });
 
-describe('export: облачко-силуэт мысли и имя над ним (ревизия 3, пилюля)', () => {
-  it('силуэт-пилюля: высота чипа панели, радиус = половина высоты, ширина от веса', () => {
+describe('export: облачко-силуэт мысли и имя над ним (ревизия 5: ширина и высота от веса)', () => {
+  it('силуэт: размер растёт с весом по ширине и высоте, скругление = половина высоты', () => {
     const zero = cloudSize(0, false);
     assert.equal(zero.width, CLOUD_BASE_WIDTH);
     assert.equal(zero.height, CLOUD_MIN_HEIGHT);
     assert.equal(CLOUD_MIN_HEIGHT, 22);
     const size = cloudSize(9, false);
-    assert.equal(size.width, CLOUD_BASE_WIDTH + 30);
-    assert.equal(size.height, CLOUD_MIN_HEIGHT, 'высота пилюли фиксирована');
+    assert.equal(size.width, CLOUD_BASE_WIDTH + 9 * 14);
+    assert.equal(size.width, 166);
+    assert.equal(size.height, 83, 'высота = 0.5 ширины');
     assert.equal(cloudCornerRadius(size.height), size.height / 2, 'скругление — половина высоты');
-    assert.equal(cloudCornerRadius(size.height), 11);
+    assert.equal(cloudCornerRadius(size.height), 41.5);
     assert.deepEqual(cloudEllipseRadii(size.width, size.height), {
       rx: size.width / 2,
       ry: size.height / 2,
     });
     const max = cloudSize(10000, false);
     assert.equal(max.width, CLOUD_MAX_WIDTH);
-    assert.equal(max.height, CLOUD_MIN_HEIGHT);
+    assert.equal(max.height, 110);
     assert.equal(cloudCornerRadius(max.height), max.height / 2);
     assert.deepEqual(cloudEllipseRadii(max.width, max.height), {
       rx: CLOUD_MAX_WIDTH / 2,
