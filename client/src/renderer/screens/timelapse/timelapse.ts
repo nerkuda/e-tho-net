@@ -203,6 +203,72 @@ export function toggleTimelapsePlayback(): boolean {
   return activeScreen?.togglePlay() ?? false;
 }
 
+/** Хуки сценария скриншота — тестовые подмены боевых зависимостей экрана. */
+export interface ScreenshotExportHooks {
+  /** Композиция логотипа ETN; по умолчанию `composeScreenshotWithLogo`. */
+  compose?: (pageDataUrl: string) => Promise<string | null>;
+  /** Уведомление пользователя; по умолчанию `notice`. */
+  notify?: (message: string, kind: 'success' | 'error') => void;
+  /** Экран ещё жив после `await`; по умолчанию — жив. */
+  isAlive?: () => boolean;
+}
+
+/**
+ * Сценарий скриншота таймлапса (de752e56, требования a67559cb, 81e1bff8):
+ * снимок страницы `capturePage` → логотип ETN в левом нижнем углу →
+ * `writeClipboardImage` (буфер обмена) → `saveBinaryFile` (диалог сохранения
+ * PNG). Целиком на клиенте, без обращений к серверу.
+ *
+ * Логотип ставится всегда (запрет ADR `648922f3`): если композиция не
+ * удалась (`compose` вернул `null`), копирования и сохранения нет — только
+ * уведомление об ошибке снимка.
+ */
+export async function runScreenshotExport(hooks: ScreenshotExportHooks = {}): Promise<void> {
+  const notify = hooks.notify ?? notice;
+  const notifyError = (message: string): void => notify(message, 'error');
+  const notifySuccess = (message: string): void => notify(message, 'success');
+  const isAlive = hooks.isAlive ?? (() => true);
+
+  const capture = await etn.system.capturePage();
+  if (!isAlive()) return;
+  if (capture.status !== 'ok') {
+    notifyError(t('timelapse.export.captureFailed'));
+    return;
+  }
+  const composed =
+    hooks.compose !== undefined
+      ? await hooks.compose(capture.dataUrl)
+      : await composeScreenshotWithLogo(capture.dataUrl);
+  if (!isAlive()) return;
+  if (composed === null) {
+    notifyError(t('timelapse.export.captureFailed'));
+    return;
+  }
+  const dataUrl = composed;
+  const dataBase64 = dataUrlToBase64(dataUrl);
+  if (dataBase64 === null) {
+    notifyError(t('timelapse.export.captureFailed'));
+    return;
+  }
+  const clipped = await etn.system.writeClipboardImage(dataUrl);
+  if (!isAlive()) return;
+  if (clipped.status === 'ok') notifySuccess(t('timelapse.export.copied'));
+  else notifyError(t('timelapse.export.clipboardFailed'));
+  const saved = await etn.system.saveBinaryFile({
+    suggestedFilename: suggestExportFilename('screenshot', 'png', Date.now()),
+    dataBase64,
+    extensions: ['png'],
+    labels: screenshotDialogLabels(),
+  });
+  if (!isAlive()) return;
+  if (saved.status === 'cancelled') return;
+  const failure = saveBinaryResultFailure(saved);
+  if (failure !== null) notifyError(t('timelapse.export.saveFailed', failure));
+  else if (saved.status === 'saved') {
+    notifySuccess(t('timelapse.export.saved', saved.saved_path));
+  }
+}
+
 /**
  * Монтирует экран вида в хост рабочего стола; возвращает teardown (снимает
  * экранную панель из обхода F6 — `guard-screen-panels`).
@@ -802,37 +868,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     exportBusy = true;
     syncAttrs();
     try {
-      const capture = await etn.system.capturePage();
-      if (destroyed) return;
-      if (capture.status !== 'ok') {
-        notice(t('timelapse.export.captureFailed'), 'error');
-        return;
-      }
-      const composed = await composeScreenshotWithLogo(capture.dataUrl);
-      if (destroyed) return;
-      const dataUrl = composed ?? capture.dataUrl;
-      const dataBase64 = dataUrlToBase64(dataUrl);
-      if (dataBase64 === null) {
-        notice(t('timelapse.export.captureFailed'), 'error');
-        return;
-      }
-      const clipped = await etn.system.writeClipboardImage(dataUrl);
-      if (destroyed) return;
-      if (clipped.status === 'ok') notice(t('timelapse.export.copied'), 'success');
-      else notice(t('timelapse.export.clipboardFailed'), 'error');
-      const saved = await etn.system.saveBinaryFile({
-        suggestedFilename: suggestExportFilename('screenshot', 'png', Date.now()),
-        dataBase64,
-        extensions: ['png'],
-        labels: screenshotDialogLabels(),
-      });
-      if (destroyed) return;
-      if (saved.status === 'cancelled') return;
-      const failure = saveBinaryResultFailure(saved);
-      if (failure !== null) notice(t('timelapse.export.saveFailed', failure), 'error');
-      else if (saved.status === 'saved') {
-        notice(t('timelapse.export.saved', saved.saved_path), 'success');
-      }
+      await runScreenshotExport({ isAlive: () => !destroyed });
     } catch (err) {
       if (!destroyed) notice(t('timelapse.export.saveFailed', errText(err)), 'error');
     } finally {

@@ -558,7 +558,7 @@ const SCREEN_EXPORT_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'класс timelapse-screenshot-btn',
     pattern: /screenshotBtn\.classList\.add\('timelapse-screenshot-btn'\)/,
-    reason: 'кнопка «Скриншот» собирается uiButton в строке над холстом',
+    reason: 'кнопка «Скриншот» носит класс timelapse-screenshot-btn (селектор стенда)',
   },
   {
     name: 'ключ timelapse.action.screenshot',
@@ -584,6 +584,16 @@ const SCREEN_EXPORT_CHECKS: readonly RequirementCheck[] = [
     name: 'etn.system.writeClipboardImage',
     pattern: /etn\.system\.writeClipboardImage\(dataUrl\)/,
     reason: 'скриншот кладётся в буфер новым каналом записи изображения',
+  },
+  {
+    name: 'отказ без логотипа ETN',
+    pattern: /if \(composed === null\) \{\s*notifyError\(t\('timelapse\.export\.captureFailed'\)\);\s*return;\s*\}/,
+    reason: 'без логотипа ETN скриншот не копируется и не сохраняется (запрет ADR)',
+  },
+  {
+    name: 'порядок буфер → диалог',
+    pattern: /etn\.system\.writeClipboardImage\(dataUrl\)[\s\S]*etn\.system\.saveBinaryFile\(\{/,
+    reason: 'буфер обмена заполняется до диалога сохранения (81e1bff8)',
   },
   {
     name: 'etn.system.saveBinaryFile',
@@ -1476,7 +1486,7 @@ describe('guard: экспорт таймлапса — скриншот и ро�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'ac629e9c5c32b31a';
+const SELF_SOURCE_SKELETON_HASH = 'b496cb125ca721a6';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'экспорт чист: без DOM, Electron и сервера; константы и форматы на месте', hash: '90cd960c644d0ba6' },
