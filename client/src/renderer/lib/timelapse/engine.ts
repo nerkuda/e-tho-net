@@ -920,8 +920,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         background: cs.backgroundColor,
         borderColor: cs.borderTopColor,
         borderWidth,
-        // Эллипс: радиус равен меньшей полуоси (прямоугольник со скруглением
-        // export-canvas даёт капсулу — ближайшая форма без правки компоновщика).
+        // Эллипс: экспорт рисует ctx.ellipse по cloudEllipseRadii
+        // (a94d1281); радиус здесь — меньшая полуось для структуры снимка.
         borderRadius: Math.min(width, height) / 2,
         opacity,
         color: ts.color,
