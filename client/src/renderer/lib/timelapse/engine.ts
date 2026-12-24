@@ -302,6 +302,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let theme: { background: string; mode: 'light' | 'dark' } = readThemeBackground();
   let palette: TimelapsePalette = resolveTimelapsePalette(theme.background, theme.mode);
   let canvasDot: string | null = readCanvasDotColor();
+  /** Ключ темы/режима на момент последнего refreshTheme — см. подписку внизу. */
+  let appliedThemeKey = `${store.state.uiTheme}|${store.state.theme}`;
+  let unsubscribeTheme: (() => void) | null = null;
 
   // CPU-тень позиций (используется только при полной перезаливке / чтении).
   let positions = new Float32Array(0);
@@ -1285,6 +1288,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     },
 
     refreshTheme() {
+      appliedThemeKey = `${store.state.uiTheme}|${store.state.theme}`;
       theme = readThemeBackground();
       palette = resolveTimelapsePalette(theme.background, theme.mode);
       canvasDot = readCanvasDotColor();
@@ -1383,6 +1387,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      unsubscribeTheme?.();
+      unsubscribeTheme = null;
       cancelAnimationFrame(rafId);
       if (skipTimer !== null) {
         clearTimeout(skipTimer);
@@ -1401,6 +1407,14 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       root.remove();
     },
   };
+
+  // Смена темы/режима (applyUiTheme обновляет стор) пересчитывает палитру
+  // движка, фон и цвет сетки для экспорта, не дожидаясь пересоздания экрана.
+  unsubscribeTheme = store.subscribe(() => {
+    if (destroyed) return;
+    if (`${store.state.uiTheme}|${store.state.theme}` === appliedThemeKey) return;
+    handle.refreshTheme();
+  });
 
   return handle;
 }
