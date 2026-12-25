@@ -115,6 +115,12 @@ export interface FilterPanelFrameHandle {
   isHidden(): boolean;
   /** Текущее положение панели. */
   placement(): FilterPanelPlacement;
+  /**
+   * Подсветить плавающую кнопку как индикатор (например, применён отбор, а
+   * панель скрыта): `true` включает класс `fp-toggle--indicator`. Без
+   * плавающей кнопки (`externalToggle: true`) — no-op.
+   */
+  setIndicator(active: boolean): void;
   /** Отключает наблюдатель и снимает собственные узлы каркаса (уход с экрана). */
   destroy(): void;
 }
@@ -336,6 +342,9 @@ export function mountFilterPanelFrame(opts: FilterPanelFrameOptions): FilterPane
       setHidden(!state.hidden);
     },
     isHidden: () => state.hidden,
+    setIndicator: (active: boolean) => {
+      toggle?.classList.toggle('fp-toggle--indicator', active);
+    },
     destroy: () => {
       observer.disconnect();
       toggle?.remove();

@@ -80,7 +80,6 @@ import { emptyState, errorState, loadingState } from '../../lib/ui/empty-state.j
 import { fieldInput } from '../../lib/ui/field.js';
 import { svgIcon } from '../../lib/ui/icon.js';
 import { declarePanel } from '../../lib/ui/panel-nav.js';
-import { toggleButton } from '../../lib/ui/toggle.js';
 import { menuAction } from '../../lib/menu.js';
 import {
   saveBinaryResultFailure,
@@ -346,27 +345,11 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       engine?.fitNetwork();
     },
   });
-  // Toggle панели условий отбора (волна 7, решение 17 ТП): иконка-фильтр,
-  // нажатое состояние — панель открыта; при активном отборе и скрытой панели
-  // иконка увеличивается и подсвечивается (сигнал «показаны не все мысли»).
-  const filterToggle = toggleButton({
-    icon: svgIcon('filter'),
-    title: t('timelapse.filterPanel.toggle'),
-    pressed: false,
-    variant: 'glyph',
-    extraClass: 'timelapse-filter-toggle',
-    onChange: (pressed) => {
-      setFilterPanelVisible(pressed);
-    },
-  });
-  toolbar.append(
-    searchWrap,
-    toolbarSpacer,
-    filterToggle.root,
-    settingsBtn,
-    screenshotBtn,
-    fitBtn,
-  );
+  // Кнопка панели условий отбора — плавающая `.fp-toggle` общего каркаса в
+  // левом верхнем углу полотна (волна 9, ошибка 24bd993c), как на «Структурах
+  // мыслей» и прочих столах; индикатор активного отбора при скрытой панели
+  // включает каркас (`setIndicator`, сигнал «показаны не все мысли»).
+  toolbar.append(searchWrap, toolbarSpacer, settingsBtn, screenshotBtn, fitBtn);
 
   const canvasArea = div('timelapse-canvas-area');
   // Центральная область вида — заглушка/подсказка (волна 3) и холст движка
@@ -558,7 +541,6 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     maxSize: TIMELAPSE_FILTER_W_MAX,
     initialHidden: true,
     persistHidden: false,
-    externalToggle: true,
     fixedPlacement: 'side',
     onHiddenChange: (hidden) => {
       filterPanelVisible = !hidden;
@@ -793,21 +775,12 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     return isAtLiveEnd(positionMs, range, saved.period, dayClock.nowMs());
   }
 
-  /** Синхронизация toggle панели: нажатое состояние и индикатор 150 %. */
+  /**
+   * Синхронизация индикатора плавающей кнопки каркаса: отбор применён, а
+   * панель скрыта — кнопка подсвечена и увеличена (`fp-toggle--indicator`).
+   */
   function syncFilterToggle(): void {
-    filterToggle.setPressed(filterPanelVisible);
-    filterToggle.root.classList.toggle(
-      'timelapse-filter-toggle--indicator',
-      isFilterIndicatorActive(),
-    );
-  }
-
-  /** Показать/скрыть панель условий отбора (видимость — только смена toggle). */
-  function setFilterPanelVisible(visible: boolean): void {
-    filterPanelVisible = visible;
-    if (filterFrame !== null) filterFrame.setHidden(!visible);
-    syncFilterToggle();
-    syncAttrs();
+    filterFrame?.setIndicator(isFilterIndicatorActive());
   }
 
   /** Правка черновика панели отбора: экран хранит её в `timelapse_state`. */

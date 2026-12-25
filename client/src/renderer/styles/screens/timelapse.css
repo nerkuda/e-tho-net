@@ -44,27 +44,10 @@
   min-width: 0;
 }
 
-/* Переключатель панели условий отбора (волна 7, задача 9a50e758): иконка
-   фильтра на верхней панели. Когда отбор применён, а панель скрыта — сигнал
-   «показаны не все мысли»: иконка 150% обычного и подсветка рамки с иконкой. */
-.timelapse-filter-toggle {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-}
-
-.timelapse-filter-toggle--indicator {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.timelapse-filter-toggle--indicator svg {
-  width: 24px;
-  height: 24px;
-}
+/* Переключатель панели условий отбора (волна 9, ошибка 24bd993c): плавающая
+   кнопка общего каркаса `.fp-toggle` в левом верхнем углу полотна — как на
+   «Структурах мыслей» и прочих столах; индикатор активного отбора при
+   скрытой панели — `.fp-toggle--indicator` из filter-panel.css. */
 
 /* Ревизия 6: верхняя кнопка «Запись» с текстом убрана — переключатель записи
    с иконкой видеокамеры живёт у полосы времени (`.timestrip-record`). */
@@ -82,7 +65,8 @@
    `.fp-splitter` из filter-panel.css). Холст движка лежит абсолютом на всю
    область и остаётся под панелью, поэтому панель его не сужает (решение 17
    ТП). Здесь только слой поверх холста: панель выше `.timelapse-canvas`
-   (z-index 1), шов — выше панели. */
+   (z-index 1), шов — выше панели, плавающая кнопка каркаса — выше панели и
+   шва. */
 .timelapse-filter-panel {
   position: relative;
   z-index: 20;
@@ -90,6 +74,10 @@
 
 .timelapse-canvas-area > .fp-splitter {
   z-index: 21;
+}
+
+.timelapse-canvas-area > .fp-toggle {
+  z-index: 22;
 }
 
 /* --- Холст движка таймлапса (волна 4, задача ff013396) ------------------- */

@@ -353,14 +353,20 @@ const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'каркас панели отбора — как у структур',
     pattern:
-      /mountFilterPanelFrame\(\{[\s\S]*?initialHidden: true[\s\S]*?persistHidden: false[\s\S]*?externalToggle: true[\s\S]*?fixedPlacement: 'side'/,
+      /mountFilterPanelFrame\(\{[\s\S]*?initialHidden: true[\s\S]*?persistHidden: false[\s\S]*?fixedPlacement: 'side'/,
     reason:
-      'панель отбора таймлапса — на общем каркасе «Структур»: слева, по умолчанию скрыта, без своей плавающей кнопки (волна 7, указание заказчика)',
+      'панель отбора таймлапса — на общем каркасе «Структур»: слева, по умолчанию скрыта, с плавающей кнопкой каркаса в левом углу (волна 9, ошибка 24bd993c)',
   },
   {
-    name: 'toggle панели отбора',
-    pattern: /toggleButton\(\{[\s\S]*?icon: svgIcon\('filter'\)[\s\S]*?variant: 'glyph'/,
-    reason: 'кнопка раскрытия панели отбора — тумблер с иконкой фильтра на верхней панели (волна 7)',
+    name: 'кнопка панели отбора — плавающая каркаса в левом углу',
+    pattern: /filterFrame\?\.setIndicator\(isFilterIndicatorActive\(\)\)/,
+    reason:
+      'кнопка раскрытия панели отбора — плавающая `.fp-toggle` каркаса в левом верхнем углу, как на «Структурах мыслей»; индикатор активного отбора включает каркас (волна 9, ошибка 24bd993c)',
+  },
+  {
+    name: 'своей кнопки фильтра на верхней панели нет',
+    pattern: /^(?![\s\S]*timelapse-filter-toggle)/,
+    reason: 'верхняя панель не дублирует кнопку панели отбора — она в левом углу полотна (волна 9)',
   },
   {
     name: 'фильтр типов связей в срезе',
@@ -1450,7 +1456,7 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'aba5d6baf4bef1c6';
+const SELF_SOURCE_SKELETON_HASH = 'ddfd9d44671cca4f';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: 'ce6d4ecaa49e4fa3' },
