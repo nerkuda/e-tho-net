@@ -46,7 +46,59 @@ import { store } from '../state.js';
 
 /** Synthetic row id for the structural («Родители»/«Потомки») checkbox —
  *  never a real link-type id, so it can share the same `checked` set. */
-const STRUCTURAL_ROW_ID = '__structural__';
+export const STRUCTURAL_ROW_ID = '__structural__';
+
+/** Набор отметок пикера из фильтра типов связей (типы + синтетическая «Структура»). */
+export function linkFilterPickedIds(filter: LinkTypeFilterInput): string[] {
+  const picked = [...(filter.type_ids ?? [])];
+  if (filter.include_structural === true) picked.push(STRUCTURAL_ROW_ID);
+  return picked;
+}
+
+/** Фильтр типов связей из набора отметок пикера. */
+export function linkFilterFromPickedIds(picked: Iterable<string>): LinkTypeFilterInput {
+  const ids = [...picked];
+  const includeStructural = ids.includes(STRUCTURAL_ROW_ID);
+  const typeIds = ids.filter((id) => id !== STRUCTURAL_ROW_ID);
+  return {
+    include_structural: includeStructural,
+    ...(typeIds.length > 0 ? { type_ids: typeIds } : {}),
+  };
+}
+
+/** Параметры общего пикера фильтра типов связей (карта и настройки таймлапса). */
+export interface LinkTypeFilterPickerOptions {
+  networkId: string;
+  title: string;
+  /** Текущий набор (какие строки отмечены при открытии). */
+  initial: LinkTypeFilterInput;
+  /** Набор «Вернуть умолчания» (у карты — дефолт по `show_on_map`, у таймлапса — все типы). */
+  defaultFilter: LinkTypeFilterInput;
+  /** id типов связей для команды «Пометить все»; не задано — из store. */
+  allTypeIds?: readonly string[];
+  applyLabel?: string;
+}
+
+/**
+ * Открыть общий пикер типов связей (единый компонент карты, задача a1f5141b):
+ * возвращает отмеченные id (с синтетической строкой «Структура») или `null`
+ * при отмене. Ничего не сохраняет — применение решает вызывающее место.
+ */
+export async function pickLinkTypeFilter(
+  opts: LinkTypeFilterPickerOptions,
+): Promise<string[] | null> {
+  const checked = new Set<string>(linkFilterPickedIds(opts.initial));
+  return pickEntitiesModal({
+    networkId: opts.networkId,
+    kind: 'link-types',
+    title: opts.title,
+    currentIds: [...checked],
+    allowEmpty: false,
+    applyLabel: opts.applyLabel ?? t('actions.applyClose'),
+    extraOptions: [structuralOption()],
+    commands: linkFilterCommands(opts.defaultFilter, opts.allTypeIds),
+  });
+}
 
 /**
  * Синтетический вариант пикера — строка «Структура». Собирается при каждом
@@ -140,18 +192,11 @@ async function loadAndOpen(networkId: string): Promise<void> {
   const stored = parseStoredCanvasLinkFilter(storedRaw);
   const initial = stored ?? defaultFilter;
 
-  const checked = new Set<string>(initial.type_ids ?? []);
-  if (initial.include_structural === true) checked.add(STRUCTURAL_ROW_ID);
-
-  const picked = await pickEntitiesModal({
+  const picked = await pickLinkTypeFilter({
     networkId,
-    kind: 'link-types',
     title: t('linkFilter.filtrTypesLinksMap'),
-    currentIds: [...checked],
-    allowEmpty: false,
-    applyLabel: t('actions.applyClose'),
-    extraOptions: [structuralOption()],
-    commands: linkFilterCommands(defaultFilter),
+    initial,
+    defaultFilter,
   });
   if (picked === null) return;
   await applyFilter(networkId, new Set(picked));
@@ -166,16 +211,16 @@ async function loadAndOpen(networkId: string): Promise<void> {
  */
 export function linkFilterCommands(
   defaultFilter: LinkTypeFilterInput,
+  allTypeIds?: readonly string[],
 ): (ctx: EntityPickerDialogCtx) => EntityPickerCommand[] {
   return (ctx) => [
     {
       icon: 'check-check',
       title: t('listActions.checkAll'),
       onClick: () => {
-        const all = [
-          ...store.state.linkTypes.filter((t) => !t.is_root).map((t) => t.id),
-          STRUCTURAL_ROW_ID,
-        ];
+        const typeIds =
+          allTypeIds ?? store.state.linkTypes.filter((type) => !type.is_root).map((type) => type.id);
+        const all = [...typeIds, STRUCTURAL_ROW_ID];
         for (const id of all) ctx.checked.add(id);
         ctx.rerender();
       },
@@ -203,10 +248,7 @@ async function applyFilter(networkId: string, checked: ReadonlySet<string>): Pro
     notice(t('linkFilter.ostavteHotyaOdinTypeLink'));
     return;
   }
-  const includeStructural = checked.has(STRUCTURAL_ROW_ID);
-  const typeIds = [...checked].filter((id) => id !== STRUCTURAL_ROW_ID);
-  const value: LinkTypeFilterInput = { include_structural: includeStructural };
-  if (typeIds.length > 0) value.type_ids = typeIds;
+  const value = linkFilterFromPickedIds(checked);
   try {
     await etn.networks.setPreference(networkId, PREF_KEY.CANVAS_LINK_FILTER, value);
     store.update({ canvasLinkFilter: value });

@@ -1,36 +1,36 @@
 /**
  * Диалог настроек таймлапса (волна 3 ТП aa432b2b, задача 17938f0d; требования
- * d32c34cd, 65e4d452).
+ * d32c34cd, 65e4d452; волна 7 — задача 9a50e758).
  *
  * Настройки: масштаб полосы (день/неделя/месяц), скорость воспроизведения
  * 0,1–30 дней/с (числовое поле с клавиатуры), качество ролика (720p / Full HD
- * / 4K, по умолчанию Full HD) и отбор мыслей. Контролы — фасады `lib/ui`
- * (`segmentedControl`, `fieldInput`) и единый редактор отбора
- * (`lib/filter-editor`, профиль `thoughts`, кнопки модального места погашены —
- * «Отмена»/«Применить» живут в панели диалога). Отбор
- * возвращается AST-определением без дефолтов видимости: история таймлапса
- * включает и неактуальные мысли, и корзину, а ограничение видимости задаёт сам
- * пользователь условиями отбора.
+ * / 4K, по умолчанию Full HD) и фильтр типов связей (волна 7). Отбор мыслей
+ * переехал в отдельную панель условий отбора (`filter-panel.ts`): в диалоге
+ * настроек остался только фильтр типов связей — общий пикер карты
+ * (`canvas/link-filter-dialog.ts`, `pickLinkTypeFilter`). По умолчанию видны
+ * все типы связей (отличие таймлапса от карты с её `show_on_map`); скрытые типы
+ * не рисуются, мысли отбираются панелью условий отбора.
  */
 
-import type { FilterAst } from '@etn/shared';
+import type { LinkType, LinkTypeFilterInput } from '@etn/shared';
 
+import {
+  linkFilterFromPickedIds,
+  pickLinkTypeFilter,
+} from '../../canvas/link-filter-dialog.js';
 import { div } from '../../lib/dom.js';
 import { showDialog } from '../../lib/dialog.js';
+import { etn } from '../../lib/etn.js';
 import { t } from '../../lib/i18n.js';
 import {
-  buildFilterAst,
-  defaultFilterCriteriaState,
-  defaultFilterTreeGroup,
-  filterTreeHasAnyCriteria,
-  parseFilterAstState,
-  type FilterCriteriaState,
-} from '../../lib/filter-builder.js';
-import { buildFilterEditor, type FilterEditorHandle } from '../../lib/filter-editor.js';
-import { propertyCatalogueRows, reloadPropertyCatalogue } from '../../lib/property-catalogue.js';
+  allTimelapseLinkTypesFilter,
+  isTimelapseLinkFilterActive,
+  normalizeTimelapseLinkFilter,
+  timelapseLinkFilterSelectionCount,
+} from '../../lib/timelapse/link-filter.js';
+import { uiButton } from '../../lib/ui/button.js';
 import { fieldInput } from '../../lib/ui/field.js';
 import { segmentedControl } from '../../lib/ui/segmented.js';
-import type { FilterTreeData } from '../../lib/filter-tree.js';
 import { store } from '../../state.js';
 import {
   clampSpeed,
@@ -82,18 +82,23 @@ function parseSpeedInput(raw: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-/** Начальное состояние редактора отбора: AST из настроек либо пустое дерево. */
-function initialState(filter: FilterAst | null): FilterCriteriaState {
-  const state =
-    filter === null ? defaultFilterCriteriaState() : parseFilterAstState(filter, { profile: 'thoughts' });
-  if (state.tree === null) state.tree = defaultFilterTreeGroup('and');
-  return state;
+/** Текст сводки фильтра типов связей («Все типы связей» или «Выбрано типов: N»). */
+function linkFilterSummary(filter: LinkTypeFilterInput | null): string {
+  if (!isTimelapseLinkFilterActive(filter)) return t('timelapse.settings.linkFilterAll');
+  return t(
+    'timelapse.settings.linkFilterCount',
+    String(timelapseLinkFilterSelectionCount(filter)),
+  );
 }
 
-/** Отбор из состояния редактора: нет условий — без отбора (`null`). */
-function filterFromState(state: FilterCriteriaState): FilterAst | null {
-  if (!filterTreeHasAnyCriteria(state.tree ?? null)) return null;
-  return buildFilterAst(state, { profile: 'thoughts', sort: false });
+/** Каталог типов связей для нормализации и команды «Пометить все». */
+async function resolveLinkTypes(networkId: string): Promise<LinkType[]> {
+  if (store.state.linkTypes.length > 0) return store.state.linkTypes;
+  try {
+    return await etn.types.listLinkTypes(networkId);
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -109,7 +114,7 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
   let quality: TimelapseQuality = isTimelapseQuality(opts.settings.quality)
     ? opts.settings.quality
     : TIMELAPSE_QUALITY_DEFAULT;
-  const state = initialState(opts.settings.filter);
+  let linkFilter: LinkTypeFilterInput | null = opts.settings.linkFilter;
 
   const body = div('timelapse-settings');
 
@@ -173,54 +178,54 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
   });
   qualityRow.append(qualityLabelEl, qualityControl.root);
 
-  // Отбор мыслей — единый редактор отбора (профиль «мысли»).
-  const filterRow = div('timelapse-settings-row');
-  const filterLabelEl = div('timelapse-settings-label');
-  filterLabelEl.textContent = t('timelapse.settings.filter');
-  const filterHint = div('timelapse-settings-label');
-  filterHint.textContent = t('timelapse.settings.filterHint');
-  const filterHost = div('timelapse-settings-filter');
-  filterRow.append(filterLabelEl, filterHint, filterHost);
-
-  body.append(scaleRow, speedRow, qualityRow, filterRow);
-
-  const data: FilterTreeData = {
-    registry: propertyCatalogueRows(networkId),
-    linkTypes: store.state.linkTypes,
-    thoughtTypes: store.state.thoughtTypes,
-    contextual: ['keywords', 'parents', 'children', 'type', 'link_type'],
-  };
-
-  let editor: FilterEditorHandle | null = null;
-  editor = buildFilterEditor({
-    profile: 'thoughts',
-    networkId,
-    firstDayOfWeek: () => store.state.network?.first_day_of_week,
-    data,
-    getState: () => state,
-    touch: () => editor?.refresh(),
-    touchValue: () => undefined,
-    title: t('filterEditor.conditionsTitle'),
-    sort: false,
-    buttons: { standard: false },
-    host: { apply: () => undefined },
+  // Фильтр типов связей — общий пикер карты (волна 7, решение 17 ТП).
+  const linkFilterRow = div('timelapse-settings-row');
+  const linkFilterLabelEl = div('timelapse-settings-label');
+  linkFilterLabelEl.textContent = t('timelapse.settings.linkFilter');
+  const linkFilterHint = div('timelapse-settings-label');
+  linkFilterHint.textContent = t('timelapse.settings.linkFilterHint');
+  const linkFilterControl = div('timelapse-settings-link-filter');
+  const linkFilterSummaryEl = div('timelapse-settings-link-filter-summary');
+  linkFilterSummaryEl.textContent = linkFilterSummary(linkFilter);
+  const linkFilterChangeBtn = uiButton({
+    label: t('timelapse.settings.linkFilterChange'),
+    role: 'secondary',
+    size: 's',
+    title: t('timelapse.settings.linkFilterChange'),
+    onClick: () => {
+      void chooseLinkFilter();
+    },
   });
-  filterHost.append(editor.root);
+  linkFilterControl.append(linkFilterSummaryEl, linkFilterChangeBtn);
+  linkFilterRow.append(linkFilterLabelEl, linkFilterHint, linkFilterControl);
+  body.append(scaleRow, speedRow, qualityRow, linkFilterRow);
 
-  // Реестр свойств мог ещё не быть прочитан — обновляем и перерисовываем
-  // редактор, если чтение удалось (условия по свойствам станут доступны).
-  void reloadPropertyCatalogue(networkId, { fresh: true }).then((ok) => {
-    if (ok) editor?.refresh();
-  });
+  async function chooseLinkFilter(): Promise<void> {
+    if (linkFilterChangeBtn.disabled) return;
+    linkFilterChangeBtn.disabled = true;
+    try {
+      const linkTypes = await resolveLinkTypes(networkId);
+      const defaultFilter = allTimelapseLinkTypesFilter(linkTypes);
+      const initial = linkFilter ?? defaultFilter;
+      const picked = await pickLinkTypeFilter({
+        networkId,
+        title: t('timelapse.settings.linkFilterDialogTitle'),
+        initial,
+        defaultFilter,
+        allTypeIds: linkTypes.filter((type) => !type.is_root).map((type) => type.id),
+      });
+      if (picked === null) return;
+      linkFilter = normalizeTimelapseLinkFilter(linkFilterFromPickedIds(picked), linkTypes);
+      linkFilterSummaryEl.textContent = linkFilterSummary(linkFilter);
+    } finally {
+      linkFilterChangeBtn.disabled = false;
+    }
+  }
 
   showDialog({
     title: t('timelapse.settings.title'),
     body,
     size: 'l',
-    onClose: () => {
-      editor?.destroy();
-      editor = null;
-    },
     buttons: [
       { label: t('actions.cancel') },
       {
@@ -231,7 +236,7 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
             scale,
             speedDaysPerSec: clampSpeed(speed),
             quality,
-            filter: filterFromState(state),
+            linkFilter,
           });
         },
       },

@@ -43,6 +43,28 @@
   min-width: 0;
 }
 
+/* Переключатель панели условий отбора (волна 7, задача 9a50e758): иконка
+   фильтра на верхней панели. Когда отбор применён, а панель скрыта — сигнал
+   «показаны не все мысли»: иконка 150% обычного и подсветка рамки с иконкой. */
+.timelapse-filter-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.timelapse-filter-toggle--indicator {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.timelapse-filter-toggle--indicator svg {
+  width: 24px;
+  height: 24px;
+}
+
 /* Ревизия 6: верхняя кнопка «Запись» с текстом убрана — переключатель записи
    с иконкой видеокамеры живёт у полосы времени (`.timestrip-record`). */
 
@@ -52,6 +74,21 @@
   min-width: 0;
   display: flex;
   position: relative;
+}
+
+/* Панель условий отбора (волна 7): слева поверх холста на общем каркасе
+   «Структур мыслей» (`.st-filter`, `.fp-host`, `.fp-panel`, `.fp-side`,
+   `.fp-splitter` из filter-panel.css). Холст движка лежит абсолютом на всю
+   область и остаётся под панелью, поэтому панель его не сужает (решение 17
+   ТП). Здесь только слой поверх холста: панель выше `.timelapse-canvas`
+   (z-index 1), шов — выше панели. */
+.timelapse-filter-panel {
+  position: relative;
+  z-index: 20;
+}
+
+.timelapse-canvas-area > .fp-splitter {
+  z-index: 21;
 }
 
 /* --- Холст движка таймлапса (волна 4, задача ff013396) ------------------- */
@@ -92,9 +129,11 @@
   pointer-events: none;
 }
 
-/* Заглушка/подсказка волны 3 выше полотна, пока движок не показал кадр. */
+/* Заглушка/подсказка волны 3 выше полотна, пока движок не показал кадр;
+   абсолютом на всю область — панель отбора её не сужает (решение 17 ТП). */
 .timelapse-view .canvas-empty {
-  position: relative;
+  position: absolute;
+  inset: 0;
   z-index: 2;
 }
 
@@ -355,8 +394,17 @@
   flex: 0 0 auto;
 }
 
-.timelapse-settings-filter {
-  min-height: 220px;
+/* Фильтр типов связей (волна 7): сводка и кнопка выбора общего пикера карты. */
+.timelapse-settings-link-filter {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.timelapse-settings-link-filter-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--font-size-xs);
 }

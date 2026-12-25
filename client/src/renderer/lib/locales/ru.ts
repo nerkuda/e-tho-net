@@ -3233,9 +3233,15 @@ export const ru = {
   'timelapse.settings.speed': 'Скорость воспроизведения (дней в секунду)',
   'timelapse.settings.speedValue': '%1 дн/с',
   'timelapse.settings.quality': 'Качество ролика',
-  'timelapse.settings.filter': 'Отбор мыслей',
-  'timelapse.settings.filterHint':
-    'Показывать на таймлапсе только мысли, подходящие под условия отбора.',
+  'timelapse.settings.linkFilter': 'Фильтр типов связей',
+  'timelapse.settings.linkFilterHint':
+    'Показывать на таймлапсе только выбранные типы связей; по умолчанию видны все.',
+  'timelapse.settings.linkFilterAll': 'Все типы связей',
+  'timelapse.settings.linkFilterCount': 'Выбрано типов связей: %1',
+  'timelapse.settings.linkFilterChange': 'Изменить',
+  'timelapse.settings.linkFilterDialogTitle': 'Фильтр типов связей таймлапса',
+  'timelapse.filterPanel.toggle': 'Условия отбора мыслей',
+  'timelapse.filterPanel.setFilter': 'Установить отбор',
   'timelapse.scale.day': 'День',
   'timelapse.scale.week': 'Неделя',
   'timelapse.scale.month': 'Месяц',

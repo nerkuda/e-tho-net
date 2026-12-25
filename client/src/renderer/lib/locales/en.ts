@@ -3174,9 +3174,15 @@ export const en = {
   'timelapse.settings.speed': 'Playback speed (days per second)',
   'timelapse.settings.speedValue': '%1 days/s',
   'timelapse.settings.quality': 'Video quality',
-  'timelapse.settings.filter': 'Thought filter',
-  'timelapse.settings.filterHint':
-    'Show only thoughts matching the filter conditions in the timelapse.',
+  'timelapse.settings.linkFilter': 'Link type filter',
+  'timelapse.settings.linkFilterHint':
+    'Show only selected link types in the timelapse; all types are shown by default.',
+  'timelapse.settings.linkFilterAll': 'All link types',
+  'timelapse.settings.linkFilterCount': 'Selected link types: %1',
+  'timelapse.settings.linkFilterChange': 'Change',
+  'timelapse.settings.linkFilterDialogTitle': 'Timelapse link type filter',
+  'timelapse.filterPanel.toggle': 'Thought filter conditions',
+  'timelapse.filterPanel.setFilter': 'Set filter',
   'timelapse.scale.day': 'Day',
   'timelapse.scale.week': 'Week',
   'timelapse.scale.month': 'Month',

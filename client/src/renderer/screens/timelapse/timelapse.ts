@@ -48,6 +48,7 @@
 
 import {
   STRUCTURES_QUERY_IDS_MAX_LIMIT,
+  UI_STATE_KEY,
   type AnyRealtimeEvent,
   type FilterAst,
   type SearchNameHit,
@@ -70,11 +71,15 @@ import {
   type SuggestEntry,
   type SuggestHandle,
 } from '../../lib/suggest-dropdown.js';
+import { mountFilterPanelFrame, type FilterPanelFrameHandle } from '../../lib/filter-panel-frame.js';
+import { splitterElement } from '../../lib/ui/splitter.js';
 import { iconButton, uiButton } from '../../lib/ui/button.js';
 import { emptyState, errorState, loadingState } from '../../lib/ui/empty-state.js';
 import { fieldInput } from '../../lib/ui/field.js';
 import { svgIcon } from '../../lib/ui/icon.js';
 import { declarePanel } from '../../lib/ui/panel-nav.js';
+import { toggleButton } from '../../lib/ui/toggle.js';
+import { menuAction } from '../../lib/menu.js';
 import {
   saveBinaryResultFailure,
   screenshotDialogLabels,
@@ -118,6 +123,15 @@ import {
   type TimelapseScale,
   type TimelapseSettings,
 } from '../../lib/timelapse/time-strip.js';
+import {
+  filterTimelapseHistoryByLinkTypes,
+  normalizeTimelapseLinkFilter,
+} from '../../lib/timelapse/link-filter.js';
+import {
+  buildTimelapseFilterPanel,
+  type TimelapseFilterDraft,
+  type TimelapseFilterPanelHandle,
+} from './filter-panel.js';
 import { store } from '../../state.js';
 import { openTimelapseSettingsDialog } from './settings-dialog.js';
 
@@ -126,6 +140,10 @@ const FILTER_PAGES_MAX = 200;
 
 /** Задержка отложенной записи позиции в `ui_state` (переживает серию движений). */
 const PERSIST_DELAY_MS = 250;
+
+/** Ширина панели отбора таймлапса — как у «Структур мыслей» (230–420 px). */
+const TIMELAPSE_FILTER_W_MIN = 230;
+const TIMELAPSE_FILTER_W_MAX = 420;
 
 /** Размер страницы подсказок поиска мысли. */
 const SEARCH_PAGE_SIZE = 20;
@@ -321,7 +339,27 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     },
   });
   fitBtn.classList.add('timelapse-fit-btn');
-  toolbar.append(searchWrap, toolbarSpacer, settingsBtn, screenshotBtn, fitBtn);
+  // Toggle панели условий отбора (волна 7, решение 17 ТП): иконка-фильтр,
+  // нажатое состояние — панель открыта; при активном отборе и скрытой панели
+  // иконка увеличивается и подсвечивается (сигнал «показаны не все мысли»).
+  const filterToggle = toggleButton({
+    icon: svgIcon('filter'),
+    title: t('timelapse.filterPanel.toggle'),
+    pressed: false,
+    variant: 'glyph',
+    extraClass: 'timelapse-filter-toggle',
+    onChange: (pressed) => {
+      setFilterPanelVisible(pressed);
+    },
+  });
+  toolbar.append(
+    searchWrap,
+    toolbarSpacer,
+    filterToggle.root,
+    settingsBtn,
+    screenshotBtn,
+    fitBtn,
+  );
 
   const canvasArea = div('timelapse-canvas-area');
   // Центральная область вида — заглушка/подсказка (волна 3) и холст движка
@@ -350,6 +388,12 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   let positionMs: number | null = null;
   let filterIds: ReadonlySet<string> | null = null;
   let filtered: TimelapseHistory | null = null;
+  /** Реально применённый к графу отбор (`null` — показаны все мысли). */
+  let appliedFilter: FilterAst | null = null;
+  /** Панель условий отбора открыта (по умолчанию скрыта). */
+  let filterPanelVisible = false;
+  let filterPanel: TimelapseFilterPanelHandle | null = null;
+  let filterFrame: FilterPanelFrameHandle | null = null;
   let filterLoading = false;
   let filterError: string | null = null;
   let filterSeq = 0;
@@ -410,7 +454,19 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
         handleThoughtClick(thoughtId);
       },
       onThoughtMenu: (event, thoughtId, title) => {
-        void showOutOfCanvasThoughtMenu({ event }, { id: thoughtId, title, dir: 'children' });
+        void showOutOfCanvasThoughtMenu(
+          { event },
+          { id: thoughtId, title, dir: 'children' },
+          {
+            // Волна 7: «Установить отбор» — первый пункт меню облачка (только
+            // таймлапс): иерархия выбранной мысли по всем типам связей.
+            leadingItems: [
+              menuAction(t('timelapse.filterPanel.setFilter'), () => {
+                filterPanel?.setFilterFromThought(thoughtId, title);
+              }),
+            ],
+          },
+        );
       },
       onLinkMenu: (event, linkId) => {
         showLinkContextMenu(event, linkId);
@@ -474,6 +530,34 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     labelKey: 'panel.timelapse',
     root: canvasRoot,
     caretContainerId: null,
+  });
+
+  // Панель условий отбора (волна 7): тот же каркас и классы, что у «Структур
+  // мыслей» (`st-filter` + `fp-panel`/`fp-splitter`, слева, ширина 300 px и
+  // перетаскивание 230–420). Холст движка лежит абсолютом на всю область и
+  // остаётся под панелью — открытая панель не сужает холст (решение 17 ТП).
+  filterPanel = buildTimelapseFilterPanel({
+    onDraftChange: handleFilterDraftChange,
+    onApply: handleFilterApply,
+  });
+  const filterSplitter = splitterElement('timelapse-filter-splitter');
+  canvasArea.append(filterPanel.root, filterSplitter);
+  filterFrame = mountFilterPanelFrame({
+    container: canvasArea,
+    panel: filterPanel.root,
+    splitter: filterSplitter,
+    stateKey: UI_STATE_KEY.TIMELAPSE_FILTER_PANEL,
+    minSize: TIMELAPSE_FILTER_W_MIN,
+    maxSize: TIMELAPSE_FILTER_W_MAX,
+    initialHidden: true,
+    persistHidden: false,
+    externalToggle: true,
+    fixedPlacement: 'side',
+    onHiddenChange: (hidden) => {
+      filterPanelVisible = !hidden;
+      syncFilterToggle();
+      syncAttrs();
+    },
   });
 
   // --- Синхронизация DOM ---------------------------------------------------
@@ -565,6 +649,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
 
   function syncAttrs(): void {
     syncExportControls();
+    syncFilterToggle();
     const historyState = loading
       ? 'loading'
       : error !== null
@@ -592,7 +677,19 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     view.setAttribute('data-timelapse-history-links', String(history?.links.length ?? 0));
     view.setAttribute('data-timelapse-visible-thoughts', String(filtered?.thoughts.length ?? 0));
     view.setAttribute('data-timelapse-visible-links', String(filtered?.links.length ?? 0));
-    view.setAttribute('data-timelapse-filter-active', saved.filter !== null ? 'true' : 'false');
+    view.setAttribute('data-timelapse-filter-active', appliedFilter !== null ? 'true' : 'false');
+    view.setAttribute(
+      'data-timelapse-filter-indicator',
+      isFilterIndicatorActive() ? 'true' : 'false',
+    );
+    view.setAttribute(
+      'data-timelapse-filter-panel-visible',
+      filterPanelVisible ? 'true' : 'false',
+    );
+    view.setAttribute(
+      'data-timelapse-link-filter-active',
+      saved.linkFilter !== null ? 'true' : 'false',
+    );
     view.setAttribute(
       'data-timelapse-filter-count',
       filterIds === null ? '' : String(filterIds.size),
@@ -635,6 +732,50 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     renderCanvasState();
     syncCanvasVisibility();
     syncAttrs();
+  }
+
+  /** Активен ли индикатор отбора: отбор применён, а панель скрыта. */
+  function isFilterIndicatorActive(): boolean {
+    return appliedFilter !== null && !filterPanelVisible;
+  }
+
+  /** Синхронизация toggle панели: нажатое состояние и индикатор 150 %. */
+  function syncFilterToggle(): void {
+    filterToggle.setPressed(filterPanelVisible);
+    filterToggle.root.classList.toggle(
+      'timelapse-filter-toggle--indicator',
+      isFilterIndicatorActive(),
+    );
+  }
+
+  /** Показать/скрыть панель условий отбора (видимость — только смена toggle). */
+  function setFilterPanelVisible(visible: boolean): void {
+    filterPanelVisible = visible;
+    if (filterFrame !== null) filterFrame.setHidden(!visible);
+    syncFilterToggle();
+    syncAttrs();
+  }
+
+  /** Правка черновика панели отбора: экран хранит её в `timelapse_state`. */
+  function handleFilterDraftChange(draft: TimelapseFilterDraft): void {
+    saved = {
+      ...saved,
+      filter: draft.filter,
+      filterName: draft.name,
+      filterSavedId: draft.savedId,
+    };
+    persistState('debounced');
+  }
+
+  /** Применённый отбор панели/меню: пересчитать id-набор и граф. */
+  function handleFilterApply(filter: FilterAst | null): void {
+    appliedFilter = filter;
+    saved = { ...saved, filter };
+    // Применённый отбор пишем сразу: закрытие вида в ту же секунду не должно
+    // терять фильтр (черновик панели — отложенно, см. handleFilterDraftChange).
+    persistState('now');
+    syncAttrs();
+    void refreshFilter();
   }
 
   /** Движок не удалось запустить — единственное уведомление (ревизия 24.12.2026). */
@@ -1028,7 +1169,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
         scale,
         speedDaysPerSec: saved.speedDaysPerSec,
         quality: saved.quality,
-        filter: saved.filter,
+        linkFilter: saved.linkFilter,
       },
       onApply: (next) => {
         applySettings(next);
@@ -1038,13 +1179,14 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
 
   function applySettings(next: TimelapseSettings): void {
     stopPlaybackInternal();
-    const filterChanged = JSON.stringify(saved.filter) !== JSON.stringify(next.filter);
+    const scaleChanged = saved.scale !== next.scale;
+    const linkFilterChanged = JSON.stringify(saved.linkFilter) !== JSON.stringify(next.linkFilter);
     saved = {
       ...saved,
       scale: next.scale,
       speedDaysPerSec: next.speedDaysPerSec,
       quality: next.quality,
-      filter: next.filter,
+      linkFilter: next.linkFilter,
     };
     scale = next.scale;
     range = history === null ? null : computeTimeRange(history, scale, fdw(), Date.now());
@@ -1056,20 +1198,29 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       saved.positionMs = positionMs;
     }
     cameraTarget = null;
-    applyEngineData('scale');
+    updateFiltered();
+    applyEngineData(linkFilterChanged && !scaleChanged ? 'filter' : 'scale');
     syncAll();
     persistState('now');
-    if (filterChanged) void refreshFilter();
   }
 
   // --- Отбор: серверный id-набор + пересечение на клиенте -------------------
 
   function updateFiltered(): void {
-    filtered = history === null ? null : filterTimelapseHistory(history, filterIds);
+    if (history === null) {
+      filtered = null;
+      return;
+    }
+    const byThoughts = filterTimelapseHistory(history, filterIds);
+    filtered = filterTimelapseHistoryByLinkTypes(
+      byThoughts,
+      saved.linkFilter,
+      store.state.linkTypes,
+    );
   }
 
   async function refreshFilter(): Promise<void> {
-    const filter = saved.filter;
+    const filter = appliedFilter;
     const networkId = loadedNetworkId;
     const seq = ++filterSeq;
     if (filter === null || networkId === null) {
@@ -1125,6 +1276,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     saved = parseTimelapseSavedState(null);
     filterIds = null;
     filtered = null;
+    appliedFilter = null;
     filterLoading = false;
     filterError = null;
     filterSeq++;
@@ -1161,6 +1313,10 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
             ? computedRange.startMs
             : clampPosition(parsed.positionMs, computedRange, effectiveScale, fdw());
       saved = parsed;
+      // Фильтр типов связей нормализуем по каталогу сети: «выбраны все» → `null`
+      // (дефолт таймлапса — видны все типы связей).
+      saved.linkFilter = normalizeTimelapseLinkFilter(saved.linkFilter, store.state.linkTypes);
+      appliedFilter = saved.filter;
       if (computedRange !== null && nextPosition !== null) saved.positionMs = nextPosition;
       history = snapshot;
       appearance = appearanceByThoughtId(snapshot);
@@ -1170,6 +1326,12 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       loadedNetworkId = networkId;
       loadedKey = key;
       loading = false;
+      filterPanel?.setNetwork(networkId);
+      filterPanel?.loadDraft({
+        filter: saved.filter,
+        name: saved.filterName,
+        savedId: saved.filterSavedId,
+      });
       homeId = cachedHomeId(networkId);
       if (homeId === null) {
         void getHomeId(networkId)
@@ -1188,7 +1350,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       // Восстановленная или прижатая позиция (03b5f7fc) и первый вход: фиксируем
       // в ui_state, чтобы следующий вход не считался первым.
       if (computedRange !== null) persistState('now');
-      if (saved.filter !== null) void refreshFilter();
+      if (appliedFilter !== null) void refreshFilter();
     } catch (err) {
       if (seq !== loadSeq || destroyed) return;
       loading = false;
@@ -1355,6 +1517,10 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       }
       suggest.dispose();
       strip.destroy();
+      filterFrame?.destroy();
+      filterFrame = null;
+      filterPanel?.destroy();
+      filterPanel = null;
       screenPanel.remove();
       view.remove();
       if (activeScreen === handle) activeScreen = null;

@@ -36,7 +36,12 @@
  * f36a5207); юнит-тесты — `client/tests/lib-timelapse-time-strip.test.ts`.
  */
 
-import type { FilterAst, TimelapseHistory } from '@etn/shared';
+import {
+  parseStoredCanvasLinkFilter,
+  type FilterAst,
+  type LinkTypeFilterInput,
+  type TimelapseHistory,
+} from '@etn/shared';
 
 import {
   isValidLocalDay,
@@ -120,13 +125,16 @@ export interface AxisTick {
   unit: TickUnit;
 }
 
-/** Настройки таймлапса (d32c34cd, 65e4d452): масштаб, скорость, качество, отбор. */
+/** Настройки таймлапса (d32c34cd, 65e4d452): масштаб, скорость, качество, фильтр связей. */
 export interface TimelapseSettings {
   scale: TimelapseScale;
   speedDaysPerSec: number;
   quality: TimelapseQuality;
-  /** Отбор мыслей в форме AST-определения (`null` — без отбора). */
-  filter: FilterAst | null;
+  /**
+   * Фильтр типов связей (волна 7, задача 9a50e758): `null` — видны все типы
+   * связей (дефолт таймлапса, отличие от карты с `show_on_map`).
+   */
+  linkFilter: LinkTypeFilterInput | null;
 }
 
 /**
@@ -140,7 +148,14 @@ export interface TimelapseSavedState {
   scale: TimelapseScale | null;
   speedDaysPerSec: number;
   quality: TimelapseQuality;
+  /** Текущие условия панели отбора (AST мыслей); `null` — условий нет. */
   filter: FilterAst | null;
+  /** Имя в поле панели отбора (может быть несохранённым черновиком). */
+  filterName: string;
+  /** id применённого сохранённого отбора таймлапса; `null` — не выбран. */
+  filterSavedId: string | null;
+  /** Фильтр типов связей; `null` — все типы связей видны. */
+  linkFilter: LinkTypeFilterInput | null;
 }
 
 /** Проверка значения масштаба. */
@@ -629,6 +644,9 @@ export function defaultTimelapseSavedState(): TimelapseSavedState {
     speedDaysPerSec: TIMELAPSE_SPEED_DEFAULT,
     quality: TIMELAPSE_QUALITY_DEFAULT,
     filter: null,
+    filterName: '',
+    filterSavedId: null,
+    linkFilter: null,
   };
 }
 
@@ -671,6 +689,12 @@ export function parseTimelapseSavedState(raw: unknown): TimelapseSavedState {
     speedDaysPerSec: clampSpeed(record.speedDaysPerSec),
     quality: isTimelapseQuality(record.quality) ? record.quality : base.quality,
     filter: isFilterAstValue(record.filter) ? record.filter : null,
+    filterName: typeof record.filterName === 'string' ? record.filterName.slice(0, 200) : '',
+    filterSavedId:
+      typeof record.filterSavedId === 'string' && record.filterSavedId !== ''
+        ? record.filterSavedId
+        : null,
+    linkFilter: parseStoredCanvasLinkFilter(record.linkFilter),
   };
 }
 
@@ -682,6 +706,9 @@ export function serializeTimelapseSavedState(state: TimelapseSavedState): string
     speedDaysPerSec: clampSpeed(state.speedDaysPerSec),
     quality: state.quality,
     filter: state.filter,
+    filterName: state.filterName,
+    filterSavedId: state.filterSavedId,
+    linkFilter: state.linkFilter,
   });
 }
 
