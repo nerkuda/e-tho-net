@@ -110,6 +110,8 @@ import {
   CLOUD_NAME_MAX_WIDTH_PX,
   DRAG_VELOCITY_DECAY,
   FIT_ZOOM_MAX,
+  HIGHLIGHT_BORDER_DETAIL_EXTRA,
+  HIGHLIGHT_BORDER_WIDTH,
   TIMELAPSE_ALPHA_MIN,
   TIMELAPSE_COOLDOWN_MS,
   TIMELAPSE_MAX_ZOOM,
@@ -265,6 +267,14 @@ export interface TimelapseEngineHandle {
   focusThought(thoughtId: string): boolean;
   /** Вписать всю видимую сеть. */
   fitNetwork(): void;
+  /** Пометить мысль как текущую — открытую в редакторе (гало как на карте). */
+  setCurrentThought(thoughtId: string | null): void;
+  /**
+   * Сбросить кэш деталей мыслей (название/цвета/иконка/начертание) и
+   * перечитать их с сервера — мгновенное отражение правок редактора
+   * (ревизия 6). Без аргумента — все мысли кадра; иначе перечисленные id.
+   */
+  refreshThoughts(thoughtIds?: readonly string[]): void;
   /** Пересчитать палитру после смены темы. */
   refreshTheme(): void;
   /** Очистить холст (загрузка/ошибка/пустая сеть). */
@@ -355,6 +365,16 @@ interface ThemeTokens {
   linkDefault: string;
   canvasDot: string | null;
   fontFamily: string;
+  /** Цвет рамки открытой мысли (`--frame-open`, как `.cloud.halo` карты). */
+  frameOpen: string;
+  /** Контрастный кант гало (`--focus-ring-contrast`). */
+  focusRingContrast: string;
+  /**
+   * Цвет рамки/подписи подсвеченной периодом мысли (`--frame-selected`):
+   * отдельная роль дизайн-системы (рамка выделенной мысли), гарантированно
+   * отличная от рамки открытой мысли на всех темах и слоях (guard-cloud-state-frames).
+   */
+  highlightFrame: string;
 }
 
 /** Снимок узла для диагностики стенда (`window.__etnTimelapseProbe`). */
@@ -514,6 +534,9 @@ function readThemeTokens(): ThemeTokens {
     linkDefault: '#9aa3b2',
     canvasDot: null,
     fontFamily: 'Inter, sans-serif',
+    frameOpen: '#c02f77',
+    focusRingContrast: '#1b2436',
+    highlightFrame: '#0f8f86',
   };
   try {
     const rootEl = document.documentElement;
@@ -536,6 +559,9 @@ function readThemeTokens(): ThemeTokens {
       linkDefault: read('--link-default', fallback.linkDefault),
       canvasDot: readCanvasDotColor(),
       fontFamily: bodyFont !== '' ? bodyFont : fallback.fontFamily,
+      frameOpen: read('--frame-open', read('--focus-accent', read('--accent', fallback.frameOpen))),
+      focusRingContrast: read('--focus-ring-contrast', fallback.focusRingContrast),
+      highlightFrame: read('--frame-selected', read('--selection', fallback.highlightFrame)),
     };
   } catch {
     return fallback;
@@ -670,6 +696,35 @@ function loadForceGraph(): Promise<ForceGraphConstructor> {
 }
 
 /**
+ * Ключ применённой темы движка: тема + активный слой и его цвета (от них
+ * зависит цвет рамок `--frame-open`/`--frame-selected`, как на карте) + фон
+ * холста (стена/цвет меняют адаптацию слоя). Смена ключа перечитывает токены
+ * и перерисовывает облачка без пересоздания экрана.
+ */
+function themeSignature(): string {
+  const s = store.state;
+  const layer = s.currentLayer;
+  const meta = layer === null ? undefined : s.layers.find((item) => item.id === layer.id);
+  const colors = meta?.colors ?? null;
+  const layerPart =
+    layer === null
+      ? ''
+      : `${layer.id}|${
+          colors === null
+            ? ''
+            : `${colors.focus_stripe.light}|${colors.focus_stripe.dark}|${colors.background.light}|${colors.background.dark}`
+        }`;
+  let canvasPart = '';
+  try {
+    const root = document.documentElement;
+    canvasPart = `${root.dataset['canvasWallpaper'] ?? ''}|${root.dataset['canvasColor'] ?? ''}`;
+  } catch {
+    canvasPart = '';
+  }
+  return `${s.uiTheme}|${s.theme}|${layerPart}|${canvasPart}`;
+}
+
+/**
  * Создаёт адаптер движка таймлапса. Движок — force-graph (Canvas 2D): WebGL2
  * не требуется. Рантайм движка грузится динамически (см. `loadForceGraph`);
  * до его готовности рукоятка отвечает на вызовы состоянием, накопленным экраном
@@ -705,18 +760,25 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let clock: PlaybackClockState | null = null;
   let tokens: ThemeTokens = readThemeTokens();
   let palette: TimelapsePalette = resolveTimelapsePalette(tokens.background, tokens.mode);
-  let appliedThemeKey = `${store.state.uiTheme}|${store.state.theme}`;
+  let appliedThemeKey = themeSignature();
   let unsubscribeTheme: (() => void) | null = null;
+  let currentThoughtId: string | null = null;
 
   let activeNodeCss = '';
   let inactiveNodeCss = '';
   let highlightNodeCss = '';
   let highlightLinkCss = '';
+  let highlightFrameCss = '';
+  let frameOpenCss = '';
+  let focusRingContrastCss = '';
   const refreshPaletteCss = (): void => {
     activeNodeCss = timelapseColorCss(palette.activeNode);
     inactiveNodeCss = timelapseColorCss(palette.inactiveNode);
     highlightNodeCss = timelapseColorCss(palette.highlightNode);
     highlightLinkCss = timelapseColorCss(palette.highlightLink);
+    highlightFrameCss = tokens.highlightFrame;
+    frameOpenCss = tokens.frameOpen;
+    focusRingContrastCss = tokens.focusRingContrast;
   };
   refreshPaletteCss();
 
@@ -742,8 +804,12 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let draggedNodeId: string | null = null;
 
   const detailsCache = new Map<string, ThoughtRef>();
-  const detailsPending = new Set<string>();
+  /** id -> номер последнего запроса деталей (устаревшие ответы отбрасываются). */
+  const detailsPending = new Map<string, number>();
   const detailsMissing = new Set<string>();
+  /** Эпоха деталей мысли: растёт при сбросе кэша, старые ответы игнорируются. */
+  const detailsEpoch = new Map<string, number>();
+  let detailsRequestSeq = 0;
   const rasters = new Map<string, RasterSlot>();
   let iconCatalog: IconCatalog | null = null;
   let iconCatalogLoading = false;
@@ -1030,17 +1096,22 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   }
 
   async function loadDetails(ids: string[]): Promise<void> {
-    for (const id of ids) detailsPending.add(id);
+    const requestId = ++detailsRequestSeq;
+    for (const id of ids) detailsPending.set(id, requestId);
+    const epochs = new Map<string, number>();
+    for (const id of ids) epochs.set(id, detailsEpoch.get(id) ?? 0);
     let ok = false;
     try {
       const refs = await etn.thoughts.resolve(currentNetworkId(), ids);
       if (destroyed) return;
       for (const ref of refs) {
+        if ((detailsEpoch.get(ref.id) ?? 0) !== epochs.get(ref.id)) continue;
         detailsCache.set(ref.id, ref);
         const node = nodeById.get(ref.id);
         if (node !== undefined) applyNodeDetails(node, ref);
       }
       for (const id of ids) {
+        if ((detailsEpoch.get(id) ?? 0) !== epochs.get(id)) continue;
         if (!detailsCache.has(id)) detailsMissing.add(id);
       }
       ok = true;
@@ -1048,7 +1119,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     } catch {
       // Сеть/сервер недоступны — повторим при следующем кадре.
     } finally {
-      for (const id of ids) detailsPending.delete(id);
+      for (const id of ids) {
+        if (detailsPending.get(id) === requestId) detailsPending.delete(id);
+      }
       if (ok && !destroyed) scheduleDetails();
     }
   }
@@ -1101,9 +1174,23 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     const baseAlpha = inactive ? CLOUD_INACTIVE_ALPHA : 1;
     const bg = node.bg ?? tokens.surface2;
     const fg = node.fg ?? tokens.text;
-    const borderColor = hovered || node.highlighted ? highlightNodeCss : tokens.borderStrong;
-    const borderWidth = node.highlighted ? 2 : hovered ? 1.5 : 1;
+    const current = currentThoughtId === node.id;
     const detail = cloudDetailFactor(w);
+    // Ревизия 6: подсветка периода — отдельным цветом рамки (--frame-selected),
+    // не равным рамке открытой мысли (--frame-open); на детальном масштабе
+    // рамка подсветки толще (2 px обзор → 4 px детально).
+    const borderColor = node.highlighted
+      ? highlightFrameCss
+      : hovered
+        ? highlightNodeCss
+        : current
+          ? frameOpenCss
+          : tokens.borderStrong;
+    const borderWidth = node.highlighted
+      ? HIGHLIGHT_BORDER_WIDTH + HIGHLIGHT_BORDER_DETAIL_EXTRA * detail
+      : hovered
+        ? 1.5
+        : 1;
 
     ctx.save();
     // Локальные оси — экранные CSS-пиксели с центром в мысли (текст чёткий на любом зуме).
@@ -1116,6 +1203,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     ctx.lineWidth = borderWidth;
     ctx.strokeStyle = borderColor;
     ctx.stroke();
+    if (current) paintCurrentCloudHalo(ctx, w, h, radius, borderWidth, borderColor === frameOpenCss);
 
     if (detail > 0.01) {
       ctx.save();
@@ -1244,8 +1332,55 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     ctx.lineWidth = 3;
     ctx.strokeStyle = tokens.background;
     ctx.strokeText(text, 0, y);
-    ctx.fillStyle = tokens.text;
+    // Ревизия 6: подпись НАД облачком подсвеченной мысли — цветом подсветки;
+    // подпись ВНУТРИ детального облачка (drawCloudFill) остаётся цвета мысли.
+    ctx.fillStyle = node.highlighted ? highlightFrameCss : tokens.text;
     ctx.fillText(text, 0, y);
+  }
+
+  /**
+   * Гало открытой в редакторе мысли (ревизия 6, «как на карте» `.cloud.halo`):
+   * 2 px цветное кольцо `--frame-open` + 1 px контрастный кант
+   * `--focus-ring-contrast` снаружи рамки облачка. Если рамка облачка уже
+   * цвета открытой мысли (обычное облачко), наружу добавляется 1 px — итого
+   * 2 px кольца, как border+box-shadow карты.
+   */
+  function paintCurrentCloudHalo(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    radius: number,
+    borderWidth: number,
+    borderIsOpen: boolean,
+  ): void {
+    const outer = borderWidth / 2;
+    const ringWidth = borderIsOpen ? 1 : 2;
+    const ringOffset = outer + ringWidth / 2;
+    ctx.save();
+    ctx.lineWidth = ringWidth;
+    ctx.strokeStyle = frameOpenCss;
+    roundedRectPath(
+      ctx,
+      -w / 2 - ringOffset,
+      -h / 2 - ringOffset,
+      w + ringOffset * 2,
+      h + ringOffset * 2,
+      radius + ringOffset,
+    );
+    ctx.stroke();
+    const contrastOffset = outer + ringWidth + 0.5;
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = focusRingContrastCss;
+    roundedRectPath(
+      ctx,
+      -w / 2 - contrastOffset,
+      -h / 2 - contrastOffset,
+      w + contrastOffset * 2,
+      h + contrastOffset * 2,
+      radius + contrastOffset,
+    );
+    ctx.stroke();
+    ctx.restore();
   }
 
   /** Техническая точка (режим «points», сверх бюджета облачков): экранный радиус от веса. */
@@ -1254,8 +1389,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     const cy = node.y ?? 0;
     const r = pointRadius(node.degree, node.highlighted);
     const inactive = node.state !== NODE_ACTIVE;
+    const current = currentThoughtId === node.id;
     const color = node.highlighted
-      ? highlightNodeCss
+      ? highlightFrameCss
       : inactive
         ? inactiveNodeCss
         : activeNodeCss;
@@ -1267,6 +1403,19 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     ctx.arc(0, 0, r, 0, Math.PI * 2);
     ctx.fillStyle = color;
     ctx.fill();
+    if (current) {
+      // Гало текущей мысли в точечном режиме: 2 px кольцо + 1 px контрастный кант.
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = frameOpenCss;
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 1.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = focusRingContrastCss;
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 3, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -1275,10 +1424,11 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     ctx: CanvasRenderingContext2D,
     viewScaleNow: number,
     hovered: boolean,
+    countDrawn = true,
   ): void {
     if (!node.visible) return;
     if (!isNodeOnScreen(node, viewScaleNow)) return;
-    drawnNodesLastFrame += 1;
+    if (countDrawn) drawnNodesLastFrame += 1;
     if (cloudMode === 'points') paintPoint(node, ctx, viewScaleNow);
     else paintCloud(node, ctx, viewScaleNow, hovered);
   }
@@ -1418,7 +1568,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     if (index === null) return false;
     const nCount = index.thoughts.length;
     const lCount = index.links.length;
-    if (structureMode === 'reset' || nodes.length > nCount || links.length > lCount) {
+    if (structureMode === 'reset' || nodes.length > nCount) {
       nodes = index.thoughts.map((thought, i) => makeNode(thought, i, next, true));
       links = index.links.map((row) => makeLink(row));
       nodeById = new Map();
@@ -1436,7 +1586,12 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       }
       changed = true;
     }
-    if (links.length < lCount) {
+    if (links.length > lCount) {
+      // Живое удаление связи (ревизия 6): узлы и укладку сохраняем, пересобираем
+      // только список связей — без сброса позиций и «прыжка» облачков.
+      links = index.links.map((row) => makeLink(row));
+      changed = true;
+    } else if (links.length < lCount) {
       for (let i = links.length; i < lCount; i += 1) links.push(makeLink(index.links[i]!));
       changed = true;
     }
@@ -1661,7 +1816,12 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     opts: { fit?: boolean } = {},
   ): void {
     if (index === null) return;
-    const next = frameAt(index, positionMs);
+    // На «сегодня» (живой срез) актуальность/корзина применяются сразу —
+    // правки редактора видны на схеме немедленно (ревизия 6); в прошлом
+    // действует граница периода (решение 4).
+    const next = frameAt(index, positionMs, {
+      liveSnapshot: range !== null && isAtToday(positionMs, range),
+    });
     applyFrame(next, { cameraEvent, fit: opts.fit });
   }
 
@@ -1914,11 +2074,11 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         width: w,
         height: h,
         background: bg,
-        borderColor: node.highlighted ? highlightNodeCss : tokens.borderStrong,
-        borderWidth: node.highlighted ? 2 : 1,
+        borderColor: node.highlighted ? highlightFrameCss : tokens.borderStrong,
+        borderWidth: node.highlighted ? HIGHLIGHT_BORDER_WIDTH + HIGHLIGHT_BORDER_DETAIL_EXTRA * detail : 1,
         borderRadius: radius,
         opacity: inactive ? CLOUD_INACTIVE_ALPHA : 1,
-        color: normal ? fg : tokens.text,
+        color: normal ? fg : node.highlighted ? highlightFrameCss : tokens.text,
         boxShadow: '',
         icon,
         title,
@@ -2051,12 +2211,32 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     }
   }
 
-  /** Отклик после отрисовки кадра движком: hover-облачко поверх, замеры. */
+  /**
+   * Отклик после отрисовки кадра движком: подсвеченные периодом мысли и
+   * текущая мысль поверх всех остальных (ревизия 6), hover-облачко поверх,
+   * замеры. force-graph рисует узлы в порядке массива, поэтому подсветка
+   * периода перерисовывается сверху в обоих режимах (облачка и точки) на
+   * любом масштабе; счётчик нарисованных не растёт — это те же облачка.
+   */
   function afterRender(ctx: CanvasRenderingContext2D, scaleNow: number): void {
     viewScale = scaleNow;
-    if (hoveredNodeId !== null && cloudMode !== 'none') {
-      const node = nodeById.get(hoveredNodeId);
-      if (node !== undefined && node.visible) paintNodeObject(node, ctx, scaleNow, true);
+    if (cloudMode !== 'none') {
+      for (const node of nodes) {
+        if (!node.visible || !node.highlighted) continue;
+        paintNodeObject(node, ctx, scaleNow, node.id === hoveredNodeId, false);
+      }
+      if (currentThoughtId !== null) {
+        const current = nodeById.get(currentThoughtId);
+        if (current !== undefined && current.visible && !current.highlighted) {
+          paintNodeObject(current, ctx, scaleNow, current.id === hoveredNodeId, false);
+        }
+      }
+      if (hoveredNodeId !== null) {
+        const node = nodeById.get(hoveredNodeId);
+        if (node !== undefined && node.visible) {
+          paintNodeObject(node, ctx, scaleNow, true, false);
+        }
+      }
     }
     framesRendered += 1;
     if (!firstFrameDone && index !== null) {
@@ -2330,8 +2510,53 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       fitNetwork(0);
     },
 
+    setCurrentThought(thoughtId) {
+      if (destroyed) return;
+      const next = thoughtId !== null && thoughtId !== '' ? thoughtId : null;
+      if (next === currentThoughtId) return;
+      currentThoughtId = next;
+      requestRedraw();
+    },
+
+    refreshThoughts(thoughtIds) {
+      if (destroyed) return;
+      if (thoughtIds === undefined) {
+        const known = new Set<string>([
+          ...detailsCache.keys(),
+          ...detailsPending.keys(),
+          ...detailsMissing,
+        ]);
+        for (const id of known) detailsEpoch.set(id, (detailsEpoch.get(id) ?? 0) + 1);
+        detailsCache.clear();
+        detailsPending.clear();
+        detailsMissing.clear();
+        scheduleDetails();
+      } else {
+        const requested = new Set<string>();
+        for (const id of thoughtIds) {
+          if (id === '') continue;
+          requested.add(id);
+          detailsCache.delete(id);
+          detailsMissing.delete(id);
+          detailsPending.delete(id);
+          detailsEpoch.set(id, (detailsEpoch.get(id) ?? 0) + 1);
+        }
+        if (requested.size > 0 && cloudMode === 'clouds') {
+          const visible: string[] = [];
+          for (const id of requested) {
+            if (nodeById.has(id)) visible.push(id);
+          }
+          for (let i = 0; i < visible.length; i += 100) {
+            void loadDetails(visible.slice(i, i + 100));
+          }
+        }
+        scheduleDetails();
+      }
+      requestRedraw();
+    },
+
     refreshTheme() {
-      appliedThemeKey = `${store.state.uiTheme}|${store.state.theme}`;
+      appliedThemeKey = themeSignature();
       tokens = readThemeTokens();
       palette = resolveTimelapsePalette(tokens.background, tokens.mode);
       refreshPaletteCss();
@@ -2439,7 +2664,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   // движка, токены canvas и облачка, не дожидаясь пересоздания экрана.
   unsubscribeTheme = store.subscribe(() => {
     if (destroyed) return;
-    if (`${store.state.uiTheme}|${store.state.theme}` === appliedThemeKey) return;
+    if (themeSignature() === appliedThemeKey) return;
     handle.refreshTheme();
   });
 

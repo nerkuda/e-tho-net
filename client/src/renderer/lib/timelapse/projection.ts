@@ -328,12 +328,28 @@ export function freshnessAt(
   return fresh;
 }
 
+/** Опции кадра проекции. */
+export interface FrameAtOptions {
+  /**
+   * Позиция — «сегодня» (живой срез): актуальность/корзина мыслей и связей
+   * применяются СРАЗУ, не дожидаясь следующей границы периода (ревизия 6,
+   * правки редактора видны на схеме сразу). Для исторических позиций правило
+   * границы периода остаётся прежним.
+   */
+  liveSnapshot?: boolean;
+}
+
 /**
  * Кадр истории на момент `positionMs` (начало периода масштаба). Считает
  * видимость мыслей и связей, блёклость, подсветку дневником, давность и
  * степени для размера точек.
  */
-export function frameAt(index: TimelapseIndex, positionMs: number): TimelapseFrame {
+export function frameAt(
+  index: TimelapseIndex,
+  positionMs: number,
+  options: FrameAtOptions = {},
+): TimelapseFrame {
+  const liveSnapshot = options.liveSnapshot === true;
   const { scale, firstDayOfWeek: fdw, thoughts, links } = index;
   const nodeCount = thoughts.length;
   const linkCount = links.length;
@@ -351,7 +367,7 @@ export function frameAt(index: TimelapseIndex, positionMs: number): TimelapseFra
   for (let i = 0; i < nodeCount; i += 1) {
     const thought = thoughts[i]!;
     if (!thoughtPresentAt(positionMs, thought.appearancePeriodMs)) continue;
-    const snapshotApplies = positionMs >= thought.actualityEffectiveMs;
+    const snapshotApplies = liveSnapshot || positionMs >= thought.actualityEffectiveMs;
     const marked = snapshotApplies && thought.marked;
     if (marked) continue; // корзина на границе периода — мысль исчезает (0426f177)
     const active = snapshotApplies ? thought.active : true;
@@ -377,7 +393,7 @@ export function frameAt(index: TimelapseIndex, positionMs: number): TimelapseFra
     const link = links[i]!;
     if (!thoughtPresentAt(positionMs, link.appearancePeriodMs)) continue;
     if (nodeState[link.source] === NODE_ABSENT || nodeState[link.target] === NODE_ABSENT) continue;
-    const snapshotApplies = positionMs >= link.actualityEffectiveMs;
+    const snapshotApplies = liveSnapshot || positionMs >= link.actualityEffectiveMs;
     if (snapshotApplies && link.marked) continue;
     const active = snapshotApplies ? link.active : true;
     const endpointsActive =
@@ -421,12 +437,14 @@ export function thoughtRowVisibleAt(
   index: TimelapseIndex,
   thoughtId: string,
   positionMs: number,
+  options: FrameAtOptions = {},
 ): boolean {
   const i = index.thoughtIndexById.get(thoughtId);
   if (i === undefined) return false;
   const thought = index.thoughts[i]!;
   if (!thoughtPresentAt(positionMs, thought.appearancePeriodMs)) return false;
-  return !(positionMs >= thought.actualityEffectiveMs && thought.marked);
+  const snapshotApplies = options.liveSnapshot === true || positionMs >= thought.actualityEffectiveMs;
+  return !(snapshotApplies && thought.marked);
 }
 
 /** Следующее событие после `positionMs` (начало периода) или `null`. */

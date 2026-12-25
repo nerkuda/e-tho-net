@@ -26,13 +26,16 @@
  * укладку/камеру/облачка-силуэты (mini ↔ обычные по зуму, 7a6e7cdd), линии
  * из свойств связи (как на карте) и физику драга, слушает его колбэки.
  * Одиночный клик по мысли на паузе открывает вкладку «Дневник» с первой
- * записью периода (e66de4d9), правый клик — меню мысли/связи; подпись типа
- * связи — DOM-слой на паузе (09eba8ab). Живые WS-события применяются
- * редьюсером `lib/timelapse/live.ts`: на «сегодня» картина обновляется
- * сразу, в прошлом замирает до перехода к «сегодня» (7dcb8bf1, a6646f0f).
- * Пользовательских предупреждений о медленности нет (ревизия 97be1611/b08948d0
- * по приёмке заказчика, ошибка 24bd993c): единственное уведомление —
- * недоступность запуска движка (`.timelapse-webgl-notice`), без него вида нет.
+ * записью периода (e66de4d9), а без записей дня в выбранном периоде —
+ * обычное открытие мысли в редакторе, как на карте (ревизия 6); правый
+ * клик — меню мысли/связи; подпись типа связи — DOM-слой на паузе (09eba8ab).
+ * Живые WS-события применяются редьюсером `lib/timelapse/live.ts`: на «сегодня»
+ * картина обновляется сразу, в прошлом замирает до перехода к «сегодня»
+ * (7dcb8bf1, a6646f0f); визуальные правки редактора перечитываются движком
+ * сразу (`refreshThoughts`, ревизия 6). Пользовательских предупреждений о
+ * медленности нет (ревизия 97be1611/b08948d0 по приёмке заказчика, ошибка
+ * 24bd993c): единственное уведомление — недоступность запуска движка
+ * (`.timelapse-webgl-notice`), без него вида нет.
  *
  * **Поиск мысли** (094c58ee): мысль есть на выбранный момент — камера
  * наводится на неё (`engine.focusThought`), ещё не появилась — ползунок
@@ -55,6 +58,7 @@ import { showLinkContextMenu, showOutOfCanvasThoughtMenu } from '../../canvas/co
 import { div, errText, span } from '../../lib/dom.js';
 import { resolveFirstDayOfWeek, type FirstDayOfWeekSource } from '../../lib/dates.js';
 import { openRecordInEditor, openThoughtInEditor } from '../../editor/editor.js';
+import { currentThoughtId } from '../../history.js';
 import { etn } from '../../lib/etn.js';
 import { cachedHomeId, getHomeId } from '../../lib/home.js';
 import { t } from '../../lib/i18n.js';
@@ -66,12 +70,11 @@ import {
   type SuggestEntry,
   type SuggestHandle,
 } from '../../lib/suggest-dropdown.js';
-import { BUTTON_LABEL_CLASS, iconButton, uiButton } from '../../lib/ui/button.js';
+import { iconButton, uiButton } from '../../lib/ui/button.js';
 import { emptyState, errorState, loadingState } from '../../lib/ui/empty-state.js';
 import { fieldInput } from '../../lib/ui/field.js';
 import { svgIcon } from '../../lib/ui/icon.js';
 import { declarePanel } from '../../lib/ui/panel-nav.js';
-import { toggleButton } from '../../lib/ui/toggle.js';
 import {
   saveBinaryResultFailure,
   screenshotDialogLabels,
@@ -298,16 +301,6 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     role: 'ghost',
     onClick: () => openSettings(),
   });
-  const playBtn = uiButton({
-    label: t('timelapse.action.start'),
-    role: 'secondary',
-    prefix: svgIcon('play'),
-    disabled: true,
-    onClick: () => {
-      togglePlay();
-    },
-  });
-  playBtn.classList.add('timelapse-play-btn');
   const screenshotBtn = uiButton({
     label: t('timelapse.action.screenshot'),
     role: 'secondary',
@@ -317,31 +310,26 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     },
   });
   screenshotBtn.classList.add('timelapse-screenshot-btn');
-  const recordToggle = toggleButton({
-    label: t('timelapse.record.label'),
-    title: t('timelapse.record.toggle'),
-    pressed: false,
-    extraClass: 'timelapse-record-toggle',
+  // Ревизия 6: вписать всю показанную сеть в видимую область холста.
+  const fitBtn = uiButton({
+    label: t('timelapse.action.fitNetwork'),
+    role: 'secondary',
+    prefix: svgIcon('maximize'),
     disabled: true,
-    onChange: (pressed) => {
-      handleRecordToggle(pressed);
+    onClick: () => {
+      engine?.fitNetwork();
     },
   });
-  toolbar.append(
-    searchWrap,
-    toolbarSpacer,
-    settingsBtn,
-    screenshotBtn,
-    playBtn,
-    recordToggle.root,
-  );
+  fitBtn.classList.add('timelapse-fit-btn');
+  toolbar.append(searchWrap, toolbarSpacer, settingsBtn, screenshotBtn, fitBtn);
 
   const canvasArea = div('timelapse-canvas-area');
   // Центральная область вида — заглушка/подсказка (волна 3) и холст движка
   // (волна 4); корень панели `screen.timelapse` (`guard-screen-panels`).
   const canvasRoot = div('canvas-empty');
-  // Единственное уведомление в области движка — отсутствие WebGL2 (ревизия
-  // 24.12.2026 по приёмке заказчика): предупреждений о медленности нет.
+  // Единственное уведомление в области движка — не удалось запустить
+  // (ревизия 24.12.2026 по приёмке заказчика; движок Canvas 2D): о
+  // медленности предупреждений нет.
   const webglNotice = div('timelapse-webgl-notice hidden');
   const webglNoticeText = span('', 'timelapse-webgl-notice-text');
   webglNotice.append(webglNoticeText);
@@ -385,7 +373,6 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   let liveResync = false;
   let liveUnsubscribe: (() => void) | null = null;
   let liveEvents = 0;
-  let playIconPlaying: boolean | null = null;
 
   // Экспорт (задача de752e56, волна 5): скриншот и запись ролика.
   /** Переключатель записи включён (запись начнётся со «Старта»). */
@@ -441,6 +428,12 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     firstDayOfWeek,
     onPositionChange: (ms) => {
       setPosition(ms, 'debounced');
+    },
+    onPlayToggle: () => {
+      togglePlay();
+    },
+    onRecordToggle: (pressed) => {
+      handleRecordToggle(pressed);
     },
   });
   stripHost.append(strip.root);
@@ -519,6 +512,10 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       scale,
       positionMs,
       disabled: loading || error !== null || range === null,
+      playing,
+      playDisabled: playing ? range === null : !canStart(),
+      recordPressed: recordingSession !== null || recordArmed,
+      recordDisabled: !canArmRecord(),
     });
   }
 
@@ -531,21 +528,6 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       positionMs !== null &&
       !isAtToday(positionMs, range)
     );
-  }
-
-  function syncPlayButton(): void {
-    const text = playing ? t('timelapse.action.stop') : t('timelapse.action.start');
-    const labelEl = playBtn.querySelector<HTMLElement>(`.${BUTTON_LABEL_CLASS}`);
-    if (labelEl !== null) labelEl.textContent = text;
-    else playBtn.textContent = text;
-    if (playIconPlaying !== playing) {
-      playIconPlaying = playing;
-      const nextIcon = svgIcon(playing ? 'stop' : 'play');
-      const currentIcon = playBtn.querySelector(':scope > svg.icon');
-      if (currentIcon !== null) currentIcon.replaceWith(nextIcon);
-      else playBtn.prepend(nextIcon);
-    }
-    playBtn.disabled = playing ? range === null : !canStart();
   }
 
   function syncCanvasVisibility(): void {
@@ -570,12 +552,15 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     return !loading && error === null && history !== null && range !== null;
   }
 
-  /** Синхронизация кнопки «Скриншот» и переключателя записи ролика. */
+  /** Доступна ли кнопка «Вписать сеть»: движок активен и история готова. */
+  function canFitNetwork(): boolean {
+    return canExport() && engine !== null && engine.available;
+  }
+
+  /** Синхронизация верхних кнопок экспорта и вписывания сети. */
   function syncExportControls(): void {
     screenshotBtn.disabled = !canTakeScreenshot();
-    const wantPressed = recordingSession !== null || recordArmed;
-    if (recordToggle.pressed() !== wantPressed) recordToggle.setPressed(wantPressed);
-    recordToggle.root.disabled = !canArmRecord();
+    fitBtn.disabled = !canFitNetwork();
   }
 
   function syncAttrs(): void {
@@ -599,7 +584,10 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       range !== null && positionMs !== null && isAtToday(positionMs, range) ? 'true' : 'false',
     );
     view.setAttribute('data-timelapse-playing', playing ? 'true' : 'false');
-    view.setAttribute('data-timelapse-play-disabled', playBtn.disabled ? 'true' : 'false');
+    view.setAttribute(
+      'data-timelapse-play-disabled',
+      (playing ? range === null : !canStart()) ? 'true' : 'false',
+    );
     view.setAttribute('data-timelapse-history-thoughts', String(history?.thoughts.length ?? 0));
     view.setAttribute('data-timelapse-history-links', String(history?.links.length ?? 0));
     view.setAttribute('data-timelapse-visible-thoughts', String(filtered?.thoughts.length ?? 0));
@@ -632,12 +620,13 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     view.setAttribute('data-timelapse-record-armed', recordArmed ? 'true' : 'false');
     view.setAttribute(
       'data-timelapse-record-disabled',
-      recordToggle.root.disabled ? 'true' : 'false',
+      !canArmRecord() ? 'true' : 'false',
     );
     view.setAttribute(
       'data-timelapse-screenshot-disabled',
       screenshotBtn.disabled ? 'true' : 'false',
     );
+    view.setAttribute('data-timelapse-fit-disabled', fitBtn.disabled ? 'true' : 'false');
     view.setAttribute('data-timelapse-export-busy', exportBusy ? 'true' : 'false');
   }
 
@@ -645,7 +634,6 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     syncStrip();
     renderCanvasState();
     syncCanvasVisibility();
-    syncPlayButton();
     syncAttrs();
   }
 
@@ -709,7 +697,14 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     if (playing) return;
     const recordId = periodRecordFor(thoughtId);
     if (recordId !== null) openRecordInEditor(thoughtId, recordId);
-    else openThoughtInEditor(thoughtId, { tab: 'chrono' });
+    // Ревизия 6: без записей дня в выбранном периоде — обычное открытие мысли
+    // в редакторе, как на карте; вкладка «Дневник» сама не навязывается.
+    else openThoughtInEditor(thoughtId);
+  }
+
+  /** Текущая мысль — открытая в редакторе (гало как на карте, ревизия 6). */
+  function syncCurrentThought(): void {
+    engine?.setCurrentThought(currentThoughtId());
   }
 
   function handleEnginePosition(ms: number): void {
@@ -718,7 +713,6 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     saved.positionMs = ms;
     cameraTarget = null;
     syncStrip();
-    syncPlayButton();
     syncAttrs();
     persistState('debounced');
   }
@@ -741,7 +735,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
           liveDirty = false;
         }
       }
-      syncPlayButton();
+      syncStrip();
     }
     // Достигли «сегодня» (или движок остановился сам) — запись завершается и
     // предлагает сохранение (требование 7579ae3e).
@@ -771,7 +765,19 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       }
       return;
     }
-    if (!update.changed) return;
+    // Ревизия 6: название/цвета/иконка/тип мысли приходят и в «неизменяющих
+    // снимок» событиях — движок перечитывает детали сразу, без перезагрузки.
+    const visualIds = update.visualThoughtIds;
+    if (visualIds !== undefined && visualIds.length > 0) {
+      engine?.refreshThoughts(visualIds);
+    }
+    if (!update.changed) {
+      if (visualIds !== undefined && visualIds.length > 0) {
+        liveEvents += 1;
+        syncAttrs();
+      }
+      return;
+    }
     liveEvents += 1;
     history = update.history;
     appearance = appearanceByThoughtId(history);
@@ -795,7 +801,6 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     } else {
       liveDirty = true;
       syncStrip();
-      syncPlayButton();
       syncAttrs();
     }
   }
@@ -837,11 +842,12 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   /** Переключатель записи: включён — запись начнётся с ближайшего «Старта». */
   function handleRecordToggle(pressed: boolean): void {
     if (!canArmRecord()) {
-      recordToggle.setPressed(recordArmed);
+      syncStrip();
       syncAttrs();
       return;
     }
     recordArmed = pressed;
+    syncStrip();
     syncAttrs();
   }
 
@@ -853,6 +859,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   async function takeScreenshot(): Promise<void> {
     if (!canTakeScreenshot() || exportBusy) return;
     exportBusy = true;
+    syncStrip();
     syncAttrs();
     try {
       await runScreenshotExport({ isAlive: () => !destroyed });
@@ -860,7 +867,10 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       if (!destroyed) notice(t('timelapse.export.saveFailed', errText(err)), 'error');
     } finally {
       exportBusy = false;
-      if (!destroyed) syncAttrs();
+      if (!destroyed) {
+        syncStrip();
+        syncAttrs();
+      }
     }
   }
 
@@ -870,6 +880,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     if (engine === null) {
       recordArmed = false;
       notice(t('timelapse.export.recordStartFailed'), 'error');
+      syncStrip();
       syncAttrs();
       return false;
     }
@@ -883,10 +894,12 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     if (session === null) {
       recordArmed = false;
       notice(t('timelapse.export.recordStartFailed'), 'error');
+      syncStrip();
       syncAttrs();
       return false;
     }
     recordingSession = session;
+    syncStrip();
     syncAttrs();
     return true;
   }
@@ -901,6 +914,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     if (session === null) return;
     recordingSession = null;
     exportBusy = save;
+    syncStrip();
     syncAttrs();
     let result: RecordingResult | null = null;
     try {
@@ -938,7 +952,10 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     } finally {
       recordArmed = false;
       exportBusy = false;
-      if (!destroyed) syncAttrs();
+      if (!destroyed) {
+        syncStrip();
+        syncAttrs();
+      }
     }
   }
 
@@ -952,7 +969,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     }
     if (recordingSession !== null) void finishRecording(!destroyed);
     if (wasPlaying) {
-      syncPlayButton();
+      syncStrip();
       syncAttrs();
     }
   }
@@ -969,7 +986,6 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     cameraTarget = null;
     if (playing && source === 'user') stopPlaybackInternal();
     syncStrip();
-    syncPlayButton();
     syncAttrs();
     persistState(persist);
     if (source === 'engine' || engine === null) return;
@@ -1234,7 +1250,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     // обычно — на «сегодня» сюда не попасть (310a577c).
     if (recordArmed) startRecording();
     playbackDriver?.start();
-    syncPlayButton();
+    syncStrip();
     syncAttrs();
     return true;
   }
@@ -1243,6 +1259,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
 
   const unsubscribe = store.subscribe(() => {
     if (destroyed) return;
+    syncCurrentThought();
     if (store.state.activeView === 'timelapse') {
       const networkId = store.state.networkId;
       const key =
@@ -1296,8 +1313,8 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
 
   renderCanvasState();
   syncStrip();
-  syncPlayButton();
   syncAttrs();
+  syncCurrentThought();
   // Логотип ETN для экспорта грузится заранее, чтобы к первому кадру ролика
   // и скриншоту растровый кэш был готов.
   void ensureLogoLoaded();

@@ -38,7 +38,6 @@
 
 import type { FilterAst, TimelapseHistory } from '@etn/shared';
 
-import { dateField } from '../date-field.js';
 import {
   isValidLocalDay,
   pad2,
@@ -47,8 +46,12 @@ import {
   type FirstDayOfWeekSource,
 } from '../dates.js';
 import { div } from '../dom.js';
-import { t } from '../i18n.js';
+import { t, type MessageKey } from '../i18n.js';
+import { iconButton } from '../ui/button.js';
+import { fieldInput } from '../ui/field.js';
+import { svgIcon } from '../ui/icon.js';
 import { uiSlider } from '../ui/slider.js';
+import { toggleButton } from '../ui/toggle.js';
 
 /** Длительность суток в миллисекундах (для масштаба скорости и возраста сети). */
 export const DAY_MS = 86_400_000;
@@ -475,12 +478,36 @@ function tickNext(ms: number, unit: TickUnit): number {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0, 0).getTime();
 }
 
-/** Подпись тика: год `YYYY`, месяц `YYYY-MM`, день/неделя `DD.MM`. */
-function tickLabel(ms: number, unit: TickUnit): string {
+/** Короткие названия месяцев по языку интерфейса (`янв.`, `Jan`, `1月`). */
+const SHORT_MONTH_KEYS = [
+  'timelapse.month.1',
+  'timelapse.month.2',
+  'timelapse.month.3',
+  'timelapse.month.4',
+  'timelapse.month.5',
+  'timelapse.month.6',
+  'timelapse.month.7',
+  'timelapse.month.8',
+  'timelapse.month.9',
+  'timelapse.month.10',
+  'timelapse.month.11',
+  'timelapse.month.12',
+] as const satisfies readonly MessageKey[];
+
+/**
+ * Подпись тика (ревизия 6, B1): год `YYYY`; месяц — короткое название месяца
+ * по языку интерфейса (`янв.`, `Jan`, `1月`), при переходе окна через год —
+ * с годом (`янв. 2026`); день/неделя — дата `DD.MM`.
+ */
+function tickLabel(ms: number, unit: TickUnit, monthWithYear = false): string {
   const d = new Date(ms);
   if (unit === 'year') return String(d.getFullYear());
+  if (unit === 'month') {
+    const key = SHORT_MONTH_KEYS[d.getMonth()] ?? SHORT_MONTH_KEYS[0];
+    const month = t(key);
+    return monthWithYear ? `${month} ${d.getFullYear()}` : month;
+  }
   const month = pad2(d.getMonth() + 1);
-  if (unit === 'month') return `${d.getFullYear()}-${month}`;
   return `${pad2(d.getDate())}.${month}`;
 }
 
@@ -498,18 +525,14 @@ function generateTicks(win: AxisWindow, unit: TickUnit, firstDayOfWeek: number):
   return ticks;
 }
 
-/** Единица подписи по длине видимого отрезка: годы → месяцы → недели → дни. */
-function pickTickUnit(spanMs: number): TickUnit {
-  if (spanMs > 3 * 365 * DAY_MS) return 'year';
-  if (spanMs > 90 * DAY_MS) return 'month';
-  if (spanMs > 14 * DAY_MS) return 'week';
-  return 'day';
-}
-
 /**
- * Подписи оси для видимого окна (2c7b1209: от годов до дней). Единица
- * выбирается по длине отрезка и дробится до `maxTicks` (не более 8): сначала
- * укрупнением (день → неделя → месяц → год), у годов — шагом.
+ * Подписи оси для видимого окна (2c7b1209; ревизия 6, B1). Подписываются
+ * самые крупные периоды, дающие хотя бы две подписи: годы → короткие названия
+ * месяцев → недели/даты (`DD.MM`); если периодов больше `maxTicks`, внутри
+ * выбранной единицы берётся шаг (например, каждый 2-й месяц в году или
+ * каждая 2-я неделя в месяце). Это убирает пустую шкалу у истории в пределах
+ * одного года: годовые тики там дают < 2 подписей, и шкала подписывается
+ * месяцами, а не откатывается к одному году.
  */
 export function buildAxisTicks(
   win: AxisWindow,
@@ -518,18 +541,28 @@ export function buildAxisTicks(
 ): AxisTick[] {
   if (!(win.endMs > win.startMs)) return [];
   const limit = Math.max(1, maxTicks);
-  const order: readonly TickUnit[] = ['day', 'week', 'month', 'year'];
-  let unit = pickTickUnit(win.endMs - win.startMs);
-  let ticks = generateTicks(win, unit, firstDayOfWeek);
-  while (ticks.length > limit && unit !== 'year') {
-    unit = order[Math.min(order.length - 1, order.indexOf(unit) + 1)] as TickUnit;
-    ticks = generateTicks(win, unit, firstDayOfWeek);
+  const order: readonly TickUnit[] = ['year', 'month', 'week', 'day'];
+  let unit: TickUnit = 'day';
+  let ticks: number[] = [];
+  for (const candidate of order) {
+    const generated = generateTicks(win, candidate, firstDayOfWeek);
+    if (generated.length >= 2) {
+      unit = candidate;
+      ticks = generated;
+      break;
+    }
+  }
+  if (ticks.length === 0) {
+    ticks = generateTicks(win, 'day', firstDayOfWeek);
   }
   if (ticks.length > limit) {
     const stride = Math.ceil(ticks.length / limit);
     ticks = ticks.filter((_ms, index) => index % stride === 0).slice(0, limit);
   }
-  return ticks.map((ms) => ({ ms, label: tickLabel(ms, unit), unit }));
+  const monthWithYear =
+    unit === 'month' &&
+    new Date(win.startMs).getFullYear() !== new Date(win.endMs - 1).getFullYear();
+  return ticks.map((ms) => ({ ms, label: tickLabel(ms, unit, monthWithYear), unit }));
 }
 
 /** Длительность пустого промежутка в секундах на скорости `speedDaysPerSec`. */
@@ -658,6 +691,10 @@ export interface TimeStripOptions {
   firstDayOfWeek?: FirstDayOfWeekSource;
   /** Пользователь сдвинул ползунок или ввёл дату — новая позиция (начало периода). */
   onPositionChange?: (positionMs: number) => void;
+  /** Нажата иконочная кнопка «Старт»/«Стоп» (экран запускает/останавливает воспроизведение). */
+  onPlayToggle?: () => void;
+  /** Переключён тумблер записи ролика (нажатое состояние = запись включена). */
+  onRecordToggle?: (pressed: boolean) => void;
 }
 
 /** Состояние, которое экран передаёт в полосу. */
@@ -667,6 +704,14 @@ export interface TimeStripViewState {
   positionMs: number | null;
   /** Полоса недоступна (загрузка/ошибка/пустая сеть). */
   disabled?: boolean;
+  /** Идёт воспроизведение — кнопка показывает иконку «Стоп» и доступна для остановки. */
+  playing?: boolean;
+  /** Кнопка «Старт»/«Стоп» недоступна (например, позиция «сегодня»). */
+  playDisabled?: boolean;
+  /** Тумблер записи ролика нажат (запись включена). */
+  recordPressed?: boolean;
+  /** Тумблер записи недоступен (идёт запись/экспорт). */
+  recordDisabled?: boolean;
 }
 
 /** Дескриптор построенной полосы времени. */
@@ -676,7 +721,7 @@ export interface TimeStripHandle {
   axis: HTMLElement;
   /** Ползунок на оси (нативный range фасада `lib/ui/slider`). */
   slider: HTMLInputElement;
-  /** Корень поля точной даты (`lib/date-field`). */
+  /** Поле точной даты (`fieldInput({ type: 'date' })` фасада `lib/ui/field`). */
   dateRoot: HTMLElement;
   /** Обновить состояние полосы (диапазон, масштаб, позиция). */
   setState(state: TimeStripViewState): void;
@@ -689,10 +734,12 @@ export interface TimeStripHandle {
 }
 
 /**
- * Строит полосу времени таймлапса одним рядом: ось с тиками, подсветкой
- * периода, ползунком на ней (фасад `uiSlider`) и плашкой «Перемотка…», рядом —
- * поле точной даты (`dateField`). Дублирующего ряда с ползунком нет (ревизия
- * 24.12.2026, ошибка 24bd993c).
+ * Строит полосу времени таймлапса одним рядом: слева от шкалы — кнопка
+ * «в начало», ось с тиками, подсветкой периода, ползунком на ней (фасад
+ * `uiSlider`) и плашкой «Перемотка…»; справа — «в конец», иконочная кнопка
+ * «Старт»/«Стоп», поле точной даты (`fieldInput({ type: 'date' })` — штатный
+ * компонент даты свойств мысли) и тумблер записи ролика с иконкой видеокамеры
+ * (ревизия 6, ревизия 24.12.2026). Дублирующего ряда с ползунком нет.
  *
  * Зум оси — Ctrl+колесо над осью (2c7b1209); якорь — доля под курсором.
  * Ползунок идёт по периодам видимого отрезка, шаг — 1 период масштаба
@@ -710,6 +757,11 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
   let bounds: AxisWindow | null = null;
   let periods: number[] = [];
   let disabled = false;
+  let viewPlaying = false;
+  let viewPlayDisabled = false;
+  let viewRecordPressed = false;
+  let viewRecordDisabled = false;
+  let playIconPlaying: boolean | null = null;
 
   const root = div('timestrip');
   const axis = div('timestrip-axis');
@@ -721,14 +773,18 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
   skipPlate.textContent = t('timelapse.strip.skipping');
   skipPlate.hidden = true;
 
-  const date = dateField({
+  // Поле точной даты — штатный компонент свойства-даты (`fieldInput` с
+  // `type="date"`, нативный календарь Chromium), как в редакторе свойств мысли.
+  const dateInput = fieldInput({
+    type: 'date',
+    extraClass: 'timestrip-date',
     ariaLabel: t('timelapse.strip.date'),
-    hideClear: true,
+    disabled: true,
     onChange: (value) => {
       onDateTyped(value);
     },
   });
-  const dateRoot = date.root;
+  const dateRoot = dateInput;
   const slider = uiSlider({
     min: 0,
     max: 0,
@@ -749,9 +805,52 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
   sliderEl.classList.add('timestrip-slider');
   // Единый ряд (ревизия 24.12.2026, ошибка 24bd993c): ползунок — прямо на оси.
   axis.append(highlight, ticksBox, sliderEl, skipPlate);
+
+  // Кнопки около полосы (ревизия 6): только иконки фасада lib/ui/icon.
+  const jumpStartBtn = iconButton({
+    icon: svgIcon('skip-back'),
+    title: t('timelapse.strip.start'),
+    role: 'ghost',
+    class: 'timestrip-jump-start',
+    disabled: true,
+    onClick: () => {
+      jumpToEdge('start');
+    },
+  });
+  const jumpEndBtn = iconButton({
+    icon: svgIcon('skip-forward'),
+    title: t('timelapse.strip.end'),
+    role: 'ghost',
+    class: 'timestrip-jump-end',
+    disabled: true,
+    onClick: () => {
+      jumpToEdge('end');
+    },
+  });
+  const playBtn = iconButton({
+    icon: svgIcon('play'),
+    title: t('timelapse.action.start'),
+    role: 'secondary',
+    class: 'timestrip-play',
+    disabled: true,
+    onClick: () => {
+      opts.onPlayToggle?.();
+    },
+  });
+  const recordToggle = toggleButton({
+    icon: svgIcon('video'),
+    title: t('timelapse.record.toggle'),
+    pressed: false,
+    variant: 'glyph',
+    extraClass: 'timestrip-record',
+    disabled: true,
+    onChange: (pressed) => {
+      opts.onRecordToggle?.(pressed);
+    },
+  });
   const controls = div('timestrip-controls');
-  controls.append(dateRoot);
-  root.append(axis, controls);
+  controls.append(jumpEndBtn, playBtn, dateRoot, recordToggle.root);
+  root.append(jumpStartBtn, axis, controls);
 
   /** Позиция из пользовательского ввода: прижать к диапазону и запомнить. */
   function commitPosition(next: number): void {
@@ -760,6 +859,12 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
     positionMs = clamped;
     syncPosition();
     opts.onPositionChange?.(clamped);
+  }
+
+  /** Кнопки «в начало»/«в конец» шкалы (ревизия 6): позиция на границе диапазона. */
+  function jumpToEdge(edge: 'start' | 'end'): void {
+    if (range === null || disabled) return;
+    commitPosition(edge === 'start' ? range.startMs : range.endMs);
   }
 
   /** Ввод даты в поле точной даты (2c7b1209). */
@@ -819,6 +924,29 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
     highlight.setAttribute('data-period-end', String(pEnd));
   }
 
+  /** Кнопки у полосы и поле даты: доступность, иконка play/stop, тумблер записи. */
+  function syncControls(): void {
+    const unavailable = disabled || range === null;
+    jumpStartBtn.disabled = unavailable;
+    jumpEndBtn.disabled = unavailable;
+    playBtn.disabled = unavailable || viewPlayDisabled;
+    const title = t(viewPlaying ? 'timelapse.action.stop' : 'timelapse.action.start');
+    if (playBtn.title !== title) {
+      playBtn.title = title;
+      playBtn.setAttribute('aria-label', title);
+    }
+    if (playIconPlaying !== viewPlaying) {
+      playIconPlaying = viewPlaying;
+      const nextIcon = svgIcon(viewPlaying ? 'stop' : 'play');
+      const currentIcon = playBtn.querySelector(':scope > svg.icon');
+      if (currentIcon !== null) currentIcon.replaceWith(nextIcon);
+      else playBtn.prepend(nextIcon);
+    }
+    recordToggle.setPressed(viewRecordPressed);
+    recordToggle.root.disabled = unavailable || viewRecordDisabled;
+    dateInput.disabled = unavailable;
+  }
+
   /** Синхронизировать ползунок, поле даты, подсветку и data-атрибуты. */
   function syncPosition(): void {
     if (range === null || windowMs === null) {
@@ -826,8 +954,8 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
       sliderEl.min = '0';
       sliderEl.max = '0';
       slider.setValue(0);
-      date.input.disabled = true;
-      date.setValue('');
+      dateInput.value = '';
+      syncControls();
       syncHighlight();
       syncAttributes();
       return;
@@ -838,8 +966,8 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
     sliderEl.min = '0';
     sliderEl.max = String(maxIndex);
     slider.setValue(index < 0 ? 0 : index);
-    date.input.disabled = disabled;
-    date.setValue(positionMs === null ? '' : localDayOfMs(positionMs));
+    dateInput.value = positionMs === null ? '' : localDayOfMs(positionMs);
+    syncControls();
     syncHighlight();
     syncAttributes();
   }
@@ -949,6 +1077,10 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
     scale = nextScale;
     range = nextRange;
     disabled = state.disabled === true;
+    viewPlaying = state.playing === true;
+    viewPlayDisabled = state.playDisabled === true;
+    viewRecordPressed = state.recordPressed === true;
+    viewRecordDisabled = state.recordDisabled === true;
     if (disabled || range === null) onSliderMouseUp();
     if (range === null) {
       positionMs = null;
@@ -989,7 +1121,17 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
     slider: sliderEl,
     dateRoot,
     setState,
-    state: () => ({ range, scale, positionMs, disabled, window: windowMs }),
+    state: () => ({
+      range,
+      scale,
+      positionMs,
+      disabled,
+      playing: viewPlaying,
+      playDisabled: viewPlayDisabled,
+      recordPressed: viewRecordPressed,
+      recordDisabled: viewRecordDisabled,
+      window: windowMs,
+    }),
     setSkipping,
     destroy,
   };

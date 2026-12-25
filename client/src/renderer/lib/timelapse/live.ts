@@ -35,6 +35,38 @@ export interface LiveHistoryUpdate {
   resync: boolean;
   /** Изменился состав истории (мог сдвинуться диапазон/появление). */
   rangeAffected: boolean;
+  /**
+   * Мысли, чьи визуальные детали (название, цвета, иконка, начертание, тип)
+   * изменились событием — движку нужно перечитать кэш деталей, даже если
+   * снимок истории не изменился (ревизия 6: правки редактора видны сразу).
+   */
+  visualThoughtIds?: string[];
+}
+
+/**
+ * Поля `thought.updated`, меняющие визуал облачка мысли в таймлапсе (ревизия
+ * 6). `active`/`marked_for_deletion` сюда не входят — их состояние ведёт
+ * проекция, а не кэш деталей; `synonyms` в облачке не отображаются.
+ */
+const THOUGHT_VISUAL_FIELDS = [
+  'title',
+  'type_id',
+  'icon',
+  'icon_kind',
+  'icon_attachment_id',
+  'icon_color',
+  'fg_color',
+  'bg_color',
+  'font_bold',
+  'font_italic',
+  'font_underline',
+  'font_strike',
+] as const;
+
+function hasThoughtVisualChanges(changes: object): boolean {
+  return THOUGHT_VISUAL_FIELDS.some((field) =>
+    Object.prototype.hasOwnProperty.call(changes, field),
+  );
 }
 
 /** Момент ISO-строки в мс; невалидное — запасное значение. */
@@ -223,7 +255,14 @@ export function applyTimelapseLiveEvent(
         nextActuality !== old[3] ||
         nextActive !== old[4] ||
         nextMarked !== old[5];
-      if (!rowChanged && !resync) return unchanged();
+      const visual = hasThoughtVisualChanges(changes);
+      const visualThoughtIds = visual ? [event.data.id] : undefined;
+      if (!rowChanged && !resync) {
+        // Визуальная правка (цвета, иконка, шрифт) снимок истории не меняет,
+        // но движок обязан перечитать детали мысли сразу (ревизия 6).
+        const base = unchanged();
+        return visualThoughtIds === undefined ? base : { ...base, visualThoughtIds };
+      }
       let thoughts = history.thoughts;
       if (rowChanged) {
         const row: TimelapseThoughtRow = [
@@ -242,6 +281,7 @@ export function applyTimelapseLiveEvent(
         changed: true,
         resync,
         rangeAffected: false,
+        ...(visualThoughtIds === undefined ? {} : { visualThoughtIds }),
       };
     }
     case 'thought.deleted': {

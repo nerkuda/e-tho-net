@@ -43,49 +43,8 @@
   min-width: 0;
 }
 
-/* Переключатель записи ролика (задача de752e56, требование 7579ae3e):
-   тумблер `toggleButton` без варианта `glyph` — вид владельца, как у
-   secondary-кнопки «Старт»; включённое состояние — `aria-pressed='true'`. */
-.timelapse-record-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-7);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text);
-  cursor: pointer;
-  white-space: nowrap;
-  transition:
-    background-color var(--transition-hover) ease,
-    border-color var(--transition-hover) ease,
-    color var(--transition-hover) ease;
-}
-
-.timelapse-record-toggle:hover:not(:disabled) {
-  background: var(--surface-2);
-}
-
-.timelapse-record-toggle:active:not(:disabled) {
-  background: var(--bg-active);
-}
-
-.timelapse-record-toggle:focus-visible {
-  outline: var(--focus-ring-width) solid var(--accent);
-  outline-offset: 1px;
-}
-
-.timelapse-record-toggle:disabled {
-  opacity: var(--state-disabled-opacity);
-  cursor: not-allowed;
-}
-
-.timelapse-record-toggle[aria-pressed='true'] {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
-}
+/* Ревизия 6: верхняя кнопка «Запись» с текстом убрана — переключатель записи
+   с иконкой видеокамеры живёт у полосы времени (`.timestrip-record`). */
 
 .timelapse-canvas-area {
   flex: 1;
@@ -139,8 +98,9 @@
   z-index: 2;
 }
 
-/* Единственное уведомление движка — отсутствие WebGL2 (ревизия 97be1611
-   по приёмке заказчика, ошибка 24bd993c; предупреждений о медленности нет). */
+/* Единственное уведомление движка — не удалось запустить (ревизия 97be1611
+   по приёмке заказчика, ошибка 24bd993c; движок force-graph Canvas 2D,
+   предупреждений о медленности нет). */
 .timelapse-webgl-notice {
   position: absolute;
   top: var(--space-2);
@@ -255,18 +215,37 @@
   display: none;
 }
 
-/* Контейнер поля точной даты рядом с осью (класс имени сохранён: на него
-   опираются сценарии стенда). Второго ряда с ползунком здесь нет. */
+/* Контейнер поля точной даты и кнопок справа от оси (ревизия 6): «в конец»,
+   «Старт/Стоп», поле даты, запись. Второго ряда с ползунком здесь нет. */
 .timestrip-controls {
   display: flex;
   align-items: center;
   flex: 0 0 auto;
-  gap: var(--space-3);
+  gap: var(--space-2);
 }
 
-.timestrip-controls .date-field {
+/* Кнопка «в начало» — слева от оси. */
+.timestrip-jump-start {
+  flex: 0 0 auto;
+}
+
+/* Кнопки справа от оси: «в конец», «Старт/Стоп» (иконки play/stop). */
+.timestrip-jump-end,
+.timestrip-play {
+  flex: 0 0 auto;
+}
+
+/* Поле точной даты — штатное поле ввода даты из свойств мысли
+   (`fieldInput` с `type="date"`): ширина как у прежнего поля в полосе. */
+.timestrip-date {
   flex: 0 0 auto;
   width: 132px;
+}
+
+/* Переключатель записи ролика: иконка видеокамеры, нажатое состояние —
+   `aria-pressed='true'` (вид — вариант `glyph` фасада `toggleButton`). */
+.timestrip-record {
+  flex: 0 0 auto;
 }
 
 /* Ползунок — тот же ряд, что ось: фасад uiSlider растянут по оси, его
@@ -370,22 +349,10 @@
   color: var(--text-dim);
 }
 
-.timelapse-settings-speed {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.timelapse-settings-speed .ui-slider {
-  flex: 1;
-  min-width: 0;
-}
-
-.timelapse-settings-speed-value {
-  min-width: 72px;
-  text-align: right;
-  font-size: var(--font-size-s);
-  color: var(--text-dim);
+/* Скорость — числовое поле ввода с клавиатуры (ревизия 6). */
+.timelapse-settings-speed-input {
+  width: 140px;
+  flex: 0 0 auto;
 }
 
 .timelapse-settings-filter {

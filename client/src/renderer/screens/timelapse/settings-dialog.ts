@@ -2,11 +2,12 @@
  * Диалог настроек таймлапса (волна 3 ТП aa432b2b, задача 17938f0d; требования
  * d32c34cd, 65e4d452).
  *
- * Настройки: масштаб (день/неделя/месяц), скорость 0,1–30 дней/с, качество
- * ролика (720p / Full HD / 4K, по умолчанию Full HD) и отбор мыслей.
- * Контролы — фасады `lib/ui` (`segmentedControl`, `uiSlider`) и единый
- * редактор отбора (`lib/filter-editor`, профиль `thoughts`, кнопки модального
- * места погашены — «Отмена»/«Применить» живут в панели диалога). Отбор
+ * Настройки: масштаб полосы (день/неделя/месяц), скорость воспроизведения
+ * 0,1–30 дней/с (числовое поле с клавиатуры), качество ролика (720p / Full HD
+ * / 4K, по умолчанию Full HD) и отбор мыслей. Контролы — фасады `lib/ui`
+ * (`segmentedControl`, `fieldInput`) и единый редактор отбора
+ * (`lib/filter-editor`, профиль `thoughts`, кнопки модального места погашены —
+ * «Отмена»/«Применить» живут в панели диалога). Отбор
  * возвращается AST-определением без дефолтов видимости: история таймлапса
  * включает и неактуальные мысли, и корзину, а ограничение видимости задаёт сам
  * пользователь условиями отбора.
@@ -27,8 +28,8 @@ import {
 } from '../../lib/filter-builder.js';
 import { buildFilterEditor, type FilterEditorHandle } from '../../lib/filter-editor.js';
 import { propertyCatalogueRows, reloadPropertyCatalogue } from '../../lib/property-catalogue.js';
+import { fieldInput } from '../../lib/ui/field.js';
 import { segmentedControl } from '../../lib/ui/segmented.js';
-import { uiSlider } from '../../lib/ui/slider.js';
 import type { FilterTreeData } from '../../lib/filter-tree.js';
 import { store } from '../../state.js';
 import {
@@ -68,9 +69,17 @@ function qualityLabel(quality: TimelapseQuality): string {
   return t('timelapse.quality.1080p');
 }
 
-/** Число для подписи скорости: 0,1–30 с точностью до десятых. */
+/** Число для поля скорости: 0,1–30 с точностью до десятых. */
 function formatSpeed(value: number): string {
   return String(Math.round(value * 10) / 10);
+}
+
+/** Разбор ввода скорости: допускает запятую и точку; пусто/нечисло — `null`. */
+function parseSpeedInput(raw: string): number | null {
+  const normalized = raw.trim().replace(',', '.');
+  if (normalized === '') return null;
+  const value = Number(normalized);
+  return Number.isFinite(value) ? value : null;
 }
 
 /** Начальное состояние редактора отбора: AST из настроек либо пустое дерево. */
@@ -118,30 +127,37 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
   });
   scaleRow.append(scaleLabelEl, scaleControl.root);
 
-  // Скорость — ползунок фасада lib/ui с подписью текущего значения.
+  // Скорость — числовое поле ввода с клавиатуры (ревизия 6): диапазон
+  // 0,1–30 дней/с, запятая и точка, по «change» нечисло возвращает прежнее
+  // значение, выход за диапазон прижимается к границе.
   const speedRow = div('timelapse-settings-row');
   const speedLabelEl = div('timelapse-settings-label');
   speedLabelEl.textContent = t('timelapse.settings.speed');
-  const speedLine = div('timelapse-settings-speed');
-  const speedValue = div('timelapse-settings-speed-value');
-  const syncSpeedText = (value: number): void => {
-    speedValue.textContent = t('timelapse.settings.speedValue', formatSpeed(value));
-  };
-  const speedSlider = uiSlider({
+  const speedInput = fieldInput({
+    type: 'number',
     min: TIMELAPSE_SPEED_MIN,
     max: TIMELAPSE_SPEED_MAX,
     step: 0.1,
-    value: speed,
+    value: formatSpeed(speed),
+    extraClass: 'timelapse-settings-speed-input',
     ariaLabel: t('timelapse.settings.speed'),
-    formatValue: (value) => t('timelapse.settings.speedValue', formatSpeed(value)),
     onInput: (value) => {
-      speed = clampSpeed(value);
-      syncSpeedText(speed);
+      const parsed = parseSpeedInput(value);
+      if (
+        parsed !== null &&
+        parsed >= TIMELAPSE_SPEED_MIN &&
+        parsed <= TIMELAPSE_SPEED_MAX
+      ) {
+        speed = parsed;
+      }
+    },
+    onChange: (value) => {
+      const parsed = parseSpeedInput(value);
+      if (parsed !== null) speed = clampSpeed(parsed);
+      speedInput.value = formatSpeed(speed);
     },
   });
-  syncSpeedText(speed);
-  speedLine.append(speedSlider.root, speedValue);
-  speedRow.append(speedLabelEl, speedLine);
+  speedRow.append(speedLabelEl, speedInput);
 
   // Качество ролика — сегментный переключатель.
   const qualityRow = div('timelapse-settings-row');

@@ -57,6 +57,7 @@ import {
   ListTree,
   Loader,
   Menu,
+  Maximize,
   MessageSquareCode,
   Minus,
   Network,
@@ -72,6 +73,8 @@ import {
   Scissors,
   Search,
   Settings,
+  SkipBack,
+  SkipForward,
   Split,
   Square,
   SquareCode,
@@ -85,6 +88,7 @@ import {
   Underline,
   Undo2,
   User,
+  Video,
   Waypoints,
   X,
 } from 'lucide';
@@ -188,10 +192,15 @@ export type IconName =
   | 'external-link'
   | 'focus'
   | 'hash'
-  // Кнопка «Старт»/«Стоп» таймлапса (0.18.1, задача ff013396): Lucide
-  // «play» и «square» (стоп) — иконки обвязки, обоснование в ADR 7167fbe6.
+  // Кнопки таймлапса (0.18.1, задача ff013396, ревизия 6): Play/Square —
+  // «Старт»/«Стоп», SkipBack/SkipForward — к началу/концу шкалы, Video —
+  // переключатель записи ролика, Maximize — «Вписать сеть».
   | 'play'
-  | 'stop';
+  | 'stop'
+  | 'skip-back'
+  | 'skip-forward'
+  | 'video'
+  | 'maximize';
 
 /**
  * Значки обвязки: kebab-имя проекта → узел Lucide (`IconNode`). Именованные
@@ -274,6 +283,10 @@ const CHROME_ICONS: Record<IconName, IconNode> = {
   hash: Hash,
   play: Play,
   stop: Square,
+  'skip-back': SkipBack,
+  'skip-forward': SkipForward,
+  video: Video,
+  maximize: Maximize,
 };
 
 /** Имена значков обвязки — каталог в порядке объявления. */
