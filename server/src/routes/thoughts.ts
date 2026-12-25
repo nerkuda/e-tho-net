@@ -105,6 +105,7 @@ import {
   updateThought,
 } from '../domain/thought-service.js';
 import { BULK_THOUGHT_OPS } from '../domain/thought-bulk-service.js';
+import { resolveEditDate } from '../domain/history-date.js';
 import { thoughtUpdatedData } from '../realtime/updated-event.js';
 
 /** Route params for `:networkId`. */
@@ -198,6 +199,7 @@ function parseThoughtCreateBody(
   if (iconKind === 'image') {
     assertImageIcon(out.icon as string | null | undefined, requestId);
   }
+  const editDate = resolveEditDate(out.edit_date);
   return {
     title: out.title as string,
     synonyms: toSynonymArray(out.synonyms as string[] | string | undefined),
@@ -215,6 +217,7 @@ function parseThoughtCreateBody(
     parent_id: out.parent_id as string | undefined,
     create_link: out.create_link as ThoughtCreateInput['create_link'],
     comment: out.comment as ThoughtCreateInput['comment'],
+    ...(editDate === undefined ? {} : { edit_date: editDate }),
   };
 }
 
@@ -253,6 +256,8 @@ function parseThoughtUpdateBody(
   if (out.font_underline !== undefined)
     changes.font_underline = out.font_underline as boolean | null;
   if (out.font_strike !== undefined) changes.font_strike = out.font_strike as boolean | null;
+  const editDate = resolveEditDate(out.edit_date);
+  if (editDate !== undefined) changes.edit_date = editDate;
   return changes;
 }
 
@@ -638,6 +643,7 @@ export function createThoughtsRoutes(deps: RouteDeps): FastifyPluginAsync {
           );
         }
         const ids = [...new Set(idsRaw as string[])];
+        const editDate = resolveEditDate(body.edit_date);
         const op = body.op;
         if (!isBatchOp(op)) {
           throw new EtnError(
@@ -753,6 +759,7 @@ export function createThoughtsRoutes(deps: RouteDeps): FastifyPluginAsync {
         const result = await runThoughtsBatch(ndb, fx, {
           ids,
           op,
+          ...(editDate === undefined ? {} : { edit_date: editDate }),
           ...(isBulk
             ? {
                 bulk: {

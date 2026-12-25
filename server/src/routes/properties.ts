@@ -50,6 +50,7 @@ import type { CrossNetworkAccessContext } from '../domain/cross-network-ref-serv
 import { getAccessibleNetworkIdsForUser } from './helpers.js';
 import { getThought } from '../domain/thought-service.js';
 import { getLink } from '../domain/link-service.js';
+import { resolveEditDate, withEditDate } from '../domain/history-date.js';
 import { linkUpdatedData } from '../realtime/updated-event.js';
 import {
   parseRest,
@@ -109,16 +110,19 @@ export function createPropertiesRoutes(deps: RouteDeps): FastifyPluginAsync {
             accessibleNetworkIds: accessibleIds,
             currentNetworkId: input.network_id,
           };
+          const editDate = resolveEditDate(input.edit_date);
           const value = runWrite(ndb, restWriteFx(deps, req, input.network_id), () => {
-            const set = setPropertyValue(
-              ndb,
-              ownerType,
-              input.owner_id,
-              input.key,
-              input.value as PropertyValueValue,
-              req.auth!.user.id,
-              crossCtx,
-              input.side ?? null,
+            const set = withEditDate(ndb, editDate, () =>
+              setPropertyValue(
+                ndb,
+                ownerType,
+                input.owner_id,
+                input.key,
+                input.value as PropertyValueValue,
+                req.auth!.user.id,
+                crossCtx,
+                input.side ?? null,
+              ),
             );
             // В журнал пишем обновление самой сущности-владельца (требование
             // b0c7a57c): смена значения свойства — это её операция.
@@ -184,15 +188,18 @@ export function createPropertiesRoutes(deps: RouteDeps): FastifyPluginAsync {
         { preHandler: [app.authPreHandler, requireNetworkMember(), app.idempotency.preHandler] },
         async (req: FastifyRequest, reply) => {
           const input = parseRest(RestPropertyDelete, req);
+          const editDate = resolveEditDate(input.edit_date);
           const ndb = openRouteNetworkDb(deps, req, input.network_id, app.appLogger);
           runWrite(ndb, restWriteFx(deps, req, input.network_id), () => {
-            const removed = deletePropertyValue(
-              ndb,
-              ownerType,
-              input.owner_id,
-              input.key,
-              req.auth!.user.id,
-              input.side ?? null,
+            const removed = withEditDate(ndb, editDate, () =>
+              deletePropertyValue(
+                ndb,
+                ownerType,
+                input.owner_id,
+                input.key,
+                req.auth!.user.id,
+                input.side ?? null,
+              ),
             );
             // Idempotent DELETE (error cefb4db0): nothing stored → no event or
             // owner-activity record — the call had no effect.

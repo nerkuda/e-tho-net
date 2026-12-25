@@ -43,6 +43,7 @@ import {
   updateComment,
 } from '../domain/comment-service.js';
 import { getVisibleCommentAsync, listCommentsAsync } from '../domain/heavy-read.js';
+import { resolveEditDate, withEditDate } from '../domain/history-date.js';
 import {
   parseRest,
   RestCommentAddTarget,
@@ -77,6 +78,7 @@ export function createCommentsRoutes(deps: RouteDeps): FastifyPluginAsync {
         { preHandler: [app.authPreHandler, requireNetworkMember(), app.idempotency.preHandler] },
         async (req: FastifyRequest, reply) => {
           const input = parseRest(RestCommentCreateOwner, req);
+          const editDate = resolveEditDate(input.edit_date);
           const parsed: CommentInput = {
             kind: input.kind as CommentKind,
             title: input.title,
@@ -84,6 +86,7 @@ export function createCommentsRoutes(deps: RouteDeps): FastifyPluginAsync {
             valid_from: input.valid_from,
             valid_to: input.valid_to,
             use_time: input.use_time,
+            ...(editDate === undefined ? {} : { edit_date: editDate }),
           };
           const ndb = openRouteNetworkDb(deps, req, input.network_id, app.appLogger);
           const comment = runWrite(ndb, restWriteFx(deps, req, input.network_id), () => {
@@ -118,6 +121,7 @@ export function createCommentsRoutes(deps: RouteDeps): FastifyPluginAsync {
       { preHandler: [app.authPreHandler, requireNetworkMember(), app.idempotency.preHandler] },
       async (req: FastifyRequest, reply) => {
         const input = parseRest(RestCommentCreateTargets, req);
+        const editDate = resolveEditDate(input.edit_date);
         const parsed: CommentInput = {
           kind: input.kind as CommentKind,
           title: input.title,
@@ -125,6 +129,7 @@ export function createCommentsRoutes(deps: RouteDeps): FastifyPluginAsync {
           valid_from: input.valid_from,
           valid_to: input.valid_to,
           use_time: input.use_time,
+          ...(editDate === undefined ? {} : { edit_date: editDate }),
         };
         const targets = input.targets as CommentTarget[];
         const ndb = openRouteNetworkDb(deps, req, input.network_id, app.appLogger);
@@ -177,6 +182,8 @@ export function createCommentsRoutes(deps: RouteDeps): FastifyPluginAsync {
         if (input.valid_from !== undefined) changes.valid_from = input.valid_from;
         if (input.valid_to !== undefined) changes.valid_to = input.valid_to;
         if (input.use_time !== undefined) changes.use_time = input.use_time;
+        const editDate = resolveEditDate(input.edit_date);
+        if (editDate !== undefined) changes.edit_date = editDate;
         const ndb = openRouteNetworkDb(deps, req, input.network_id, app.appLogger);
         // Коллектор предупреждений записи (требование 822a9149): правка,
         // теряющая живые трансклюзии, применяется, но несёт предупреждение в
@@ -223,11 +230,14 @@ export function createCommentsRoutes(deps: RouteDeps): FastifyPluginAsync {
       { preHandler: [app.authPreHandler, requireNetworkMember(), app.idempotency.preHandler] },
       async (req: FastifyRequest, reply) => {
         const input = parseRest(RestCommentById, req);
+        const editDate = resolveEditDate(input.edit_date);
         const ndb = openRouteNetworkDb(deps, req, input.network_id, app.appLogger);
         const fx = restWriteFx(deps, req, input.network_id);
         runWrite(ndb, fx, () => {
           const existing = getComment(ndb, input.comment_id);
-          deleteComment(ndb, input.comment_id, input.expected_version, fx.userId);
+          withEditDate(ndb, editDate, () =>
+            deleteComment(ndb, input.comment_id, input.expected_version, fx.userId),
+          );
           return {
             result: undefined,
             ...(existing === null

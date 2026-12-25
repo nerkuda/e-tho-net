@@ -31,6 +31,14 @@ import {
   type UntypedLinkItem,
 } from '@etn/shared';
 
+import {
+  activeEditDate,
+  creationHistoryMoment,
+  editHistoryMoment,
+  resolveEditDate,
+  withEditDate,
+} from './history-date.js';
+
 import type { NetworkDb } from '../db/network-db.js';
 import { isBaseContext, materializeTombstone } from '../db/layer-write.js';
 import { listLinkChildHoldingLayers, listLinkHoldingLayers } from './holding-layers.js';
@@ -405,7 +413,7 @@ export function createLink(
   }
   const typeId = input.type_id ?? null;
 
-  return ndb.transaction(() => {
+  const write = (): Link => ndb.transaction(() => {
     // Both endpoints must exist.
     const src = ndb.prepare('SELECT 1 FROM thoughts_v WHERE id = ?').get(input.source_id);
     if (!src) {
@@ -443,6 +451,7 @@ export function createLink(
 
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
+    const hist = creationHistoryMoment(ndb, { nowMs, now });
     let id: string;
     if (twin !== null) {
       // Корзинное ребро той же тройки восстанавливается, а не дублируется
@@ -481,14 +490,14 @@ export function createLink(
           input.style ?? null,
           input.width ?? null,
           input.active === false ? 0 : 1,
-          now,
+          hist.now,
           now,
           actorUserId,
           actorUserId,
+          hist.nowMs,
           nowMs,
-          nowMs,
-          now,
-          now,
+          hist.now,
+          hist.now,
         );
     }
     // Task 053751b5 (0.7.2) — extend createLink to take `properties`/`comment`
@@ -513,6 +522,8 @@ export function createLink(
     }
     return getLinkOrThrow(ndb, id);
   });
+  if (input.edit_date === undefined) return write();
+  return withEditDate(ndb, resolveEditDate(input.edit_date), write);
 }
 
 // ---------------------------------------------------------------------------
@@ -557,7 +568,7 @@ export function updateLink(
   actorUserId: string,
   deletedAttachments?: DeletedAttachmentSnapshot[],
 ): Link {
-  return ndb.transaction(() => {
+  const write = (): Link => ndb.transaction(() => {
     enforceLinkLock(ndb, id, actorUserId, [
       ...(changes.source_id === undefined ? [] : [changes.source_id]),
       ...(changes.target_id === undefined ? [] : [changes.target_id]),
@@ -710,6 +721,7 @@ export function updateLink(
     // Оформление (color/style/width) содержимым не считается.
     let contentChanged = false;
     let actualityChanged = false;
+    let visualChanged = false;
     if (changes.source_id !== undefined) {
       sets.push('source_id = ?');
       args.push(changes.source_id);
@@ -724,14 +736,17 @@ export function updateLink(
     }
     if (endpointsRepointed || newTypeId !== current.type_id) contentChanged = true;
     if (changes.color !== undefined) {
+      visualChanged = true;
       sets.push('color = ?');
       args.push(changes.color);
     }
     if (changes.style !== undefined) {
+      visualChanged = true;
       sets.push('style = ?');
       args.push(changes.style);
     }
     if (changes.width !== undefined) {
+      visualChanged = true;
       sets.push('width = ?');
       args.push(changes.width);
     }
@@ -758,13 +773,15 @@ export function updateLink(
 
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
+    const hist = editHistoryMoment(ndb, current.created_at, { nowMs, now });
+    if (visualChanged && activeEditDate(ndb) !== undefined) contentChanged = true;
     if (contentChanged) {
       sets.push('content_changed_at = ?');
-      args.push(now);
+      args.push(hist.now);
     }
     if (actualityChanged) {
       sets.push('actuality_changed_at = ?');
-      args.push(now);
+      args.push(hist.now);
     }
     sets.push('version = ?', 'updated_at = ?', 'updated_by = ?', 'updated_at_ms = ?');
     args.push(current.version + 1, now, actorUserId, nowMs);
@@ -786,6 +803,8 @@ export function updateLink(
 
     return getLinkOrThrow(ndb, id);
   });
+  if (changes.edit_date === undefined) return write();
+  return withEditDate(ndb, resolveEditDate(changes.edit_date), write);
 }
 
 /**
@@ -845,6 +864,7 @@ function repointLinkInLayer(
   const markedChanged = changes.marked_for_deletion !== undefined;
   const nowMs = Date.now();
   const now = new Date(nowMs).toISOString();
+  const hist = editHistoryMoment(ndb, current.created_at, { nowMs, now });
   const newId = randomUUID();
   ndb
     .prepare(
@@ -869,14 +889,14 @@ function repointLinkInLayer(
       marked ? 1 : 0,
       markedChanged ? (marked ? now : null) : current.marked_for_deletion_at,
       markedChanged ? (marked ? actorUserId : null) : current.marked_for_deletion_by,
-      now,
+      hist.now,
       now,
       actorUserId,
       actorUserId,
+      hist.nowMs,
       nowMs,
-      nowMs,
-      now,
-      now,
+      hist.now,
+      hist.now,
     );
   // Dependants move with the knowledge, not with the dead identity: the same
   // rows (ids/`comment_id` preserved) change only their `owner_id`. Ancestor

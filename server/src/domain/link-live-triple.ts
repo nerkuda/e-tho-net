@@ -28,6 +28,7 @@ import { EtnError } from '@etn/shared';
 
 import type { NetworkDb } from '../db/network-db.js';
 import { materializeShadow } from '../db/layer-write.js';
+import { activeEditDate, ownerHistoryMoment } from './history-date.js';
 
 /** Строка ребра тройки в разрешённом слое: логический id + признак корзины. */
 export interface LinkTripleRow {
@@ -108,6 +109,11 @@ export function restoreLinkRow(
   materializeLiveLinkShadow(ndb, linkId);
   const nowMs = Date.now();
   const now = new Date(nowMs).toISOString();
+  const hist = ownerHistoryMoment(ndb, 'links', linkId, { nowMs, now });
+  const visualRestored =
+    attributes.color !== undefined ||
+    attributes.style !== undefined ||
+    attributes.width !== undefined;
   const sets = [
     'marked_for_deletion = 0',
     'marked_for_deletion_at = NULL',
@@ -144,7 +150,12 @@ export function restoreLinkRow(
     'updated_at_ms = ?',
     'version = version + 1',
   );
-  args.push(now, now, actorUserId, nowMs, linkId, ndb.layerId);
+  args.push(hist.now, now, actorUserId, nowMs);
+  if (visualRestored && activeEditDate(ndb) !== undefined) {
+    sets.push('content_changed_at = ?');
+    args.push(hist.now);
+  }
+  args.push(linkId, ndb.layerId);
   ndb
     .prepare(`UPDATE links SET ${sets.join(', ')} WHERE id = ? AND layer_id = ?`)
     .run(...args);

@@ -128,6 +128,13 @@ export interface ThoughtCreateInput {
   parent_id?: string;
   /** Permanent comment created atomically with the thought (0.12.1). */
   comment?: ThoughtCreateComment;
+  /**
+   * Дата правки истории (0.18.1, задача a9928f79; ADR
+   * 5f1e4ad0-885c-4a32-90f7-76cda4a50bce): необязательный ISO-инстанс или
+   * YYYY-MM-DD; отсутствует — дата сервера. Созданная мысль и её рёбра
+   * получают created_at этой даты.
+   */
+  edit_date?: string;
 }
 
 /** Input accepted by `PATCH /thoughts/{id}` (03-server-api.md §6.4). Also used
@@ -163,6 +170,13 @@ export interface ThoughtUpdateInput {
   font_italic?: boolean | null;
   font_underline?: boolean | null;
   font_strike?: boolean | null;
+  /**
+   * Дата правки истории из таймлапса (0.18.1, задача a9928f79; ADR
+   * 5f1e4ad0-885c-4a32-90f7-76cda4a50bce): датирует content_changed_at
+   * (включая визуальные поля) и/или actuality_changed_at; отсутствует —
+   * дата сервера.
+   */
+  edit_date?: string;
 }
 
 /** Operators accepted by `POST /thoughts/batch` (03-server-api.md §6.6). */
@@ -203,6 +217,8 @@ export interface ThoughtBatchInput {
   ids: string[];
   op: ThoughtBatchOp;
   args?: ThoughtBatchArgs;
+  /** Дата правки истории для всех операций батча (0.18.1, задача a9928f79). */
+  edit_date?: string;
 }
 
 /** Result of `POST /thoughts/batch` (03-server-api.md §6.6). */

@@ -42,6 +42,7 @@ import {
   listLinksByThought,
   updateLink,
 } from '../domain/link-service.js';
+import { resolveEditDate } from '../domain/history-date.js';
 import { linkUpdatedData } from '../realtime/updated-event.js';
 import { deletedAttachmentActivityEntries } from '../domain/write-wrapper.js';
 import type { DeletedAttachmentSnapshot } from '../domain/owner-cleanup.js';
@@ -90,6 +91,8 @@ export function createLinksRoutes(deps: RouteDeps): FastifyPluginAsync {
         if (input.active !== undefined) changes.active = input.active as boolean;
         if (input.marked_for_deletion !== undefined)
           changes.marked_for_deletion = input.marked_for_deletion as boolean;
+        const editDate = resolveEditDate(input.edit_date);
+        if (editDate !== undefined) changes.edit_date = editDate;
         const ndb = openRouteNetworkDb(deps, req, networkId, app.appLogger);
         const deletedAttachments: DeletedAttachmentSnapshot[] = [];
         const link = runWrite(ndb, restWriteFx(deps, req, networkId), () => {

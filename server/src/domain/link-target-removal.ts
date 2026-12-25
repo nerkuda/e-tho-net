@@ -40,6 +40,7 @@ import type { NetworkDb } from '../db/network-db.js';
 import { isBaseContext, materializeShadow } from '../db/layer-write.js';
 import { listLinkHoldingLayers } from './holding-layers.js';
 import { findTripleSlotRow, throwTripleSlotTaken } from './link-live-triple.js';
+import { ownerHistoryMoment } from './history-date.js';
 import { enforceLinkLock } from './lock-service.js';
 import {
   enforceOwnerDependantsLocks,
@@ -309,6 +310,7 @@ export function removeLinkTargets(
     materializeShadow(ndb, 'links', anc.id);
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
+    const hist = ownerHistoryMoment(ndb, 'links', anc.id, { nowMs, now });
     const attribution = actorUserId ?? 'system';
     ndb
       .prepare(
@@ -318,7 +320,7 @@ export function removeLinkTargets(
                           updated_at_ms = ?, version = version + 1
           WHERE id = ? AND layer_id = ?`,
       )
-      .run(now, attribution, now, now, attribution, nowMs, anc.id, ndb.layerId);
+      .run(now, attribution, hist.now, now, attribution, nowMs, anc.id, ndb.layerId);
     removals.push({
       link_id: anc.id,
       action: 'trashed',

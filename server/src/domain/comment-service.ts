@@ -43,6 +43,13 @@ import {
   type PermanentCommentPreview,
 } from '@etn/shared';
 
+import {
+  activeEditDate,
+  ownerHistoryMoment,
+  resolveEditDate,
+  withEditDate,
+} from './history-date.js';
+
 import { DEFAULT_MAX_LENGTH, renderMarkdown } from '@etn/markdown';
 
 import { applySectionOps, type EditOp } from './markdown-sections.js';
@@ -332,13 +339,14 @@ function touchOwnerContent(
   const table = ownerType === 'thought' ? 'thoughts' : 'links';
   const nowMs = Date.now();
   const now = new Date(nowMs).toISOString();
+  const hist = ownerHistoryMoment(ndb, table, ownerId, { nowMs, now });
   materializeShadow(ndb, table, ownerId);
   ndb
     .prepare(
       `UPDATE ${table} SET updated_at = ?, updated_by = ?, updated_at_ms = ?, content_changed_at = ?
        WHERE id = ? AND layer_id = ?`,
     )
-    .run(now, actorUserId, nowMs, now, ownerId, ndb.layerId);
+    .run(now, actorUserId, nowMs, hist.now, ownerId, ndb.layerId);
 }
 
 /** Return a comment by id, or `null` when absent. */
@@ -840,7 +848,7 @@ export function createCommentWithTargets(
   assertBodyWithinRenderLimit(bodyMd, options.bodyField ?? 'body_md');
   const bodyHtml = renderMarkdown(bodyMd);
 
-  return ndb.transaction(() => {
+  const write = (): Comment => ndb.transaction(() => {
     for (const t of targets) {
       ensureOwnerExists(ndb, t.owner_type, t.owner_id);
     }
@@ -896,14 +904,28 @@ export function createCommentWithTargets(
     const now = new Date(nowMs).toISOString();
     const title = input.title === undefined ? null : input.title;
     // Permanent comments ignore the validity window (docs/02-data-model.md §3.8).
-    const validFrom =
-      kind === 'permanent' ? now : (normaliseInstant(input.valid_from, 'valid_from', 'start') ?? now);
-    // У хронологической записи `valid_to` обязателен: не задан (или пуст) —
-    // равен `valid_from` (0.10.1, ADR 994d076a); у постоянной всегда NULL.
-    const validTo =
-      kind === 'permanent'
-        ? null
-        : (normaliseInstant(input.valid_to, 'valid_to', 'end') ?? validFrom);
+    // Хронологическая запись с датой правки истории (ADR 5f1e4ad0): начало —
+    // дата позиции ползунка, явный конец сохраняется; точечная запись (явный
+    // valid_to равен явному valid_from) сдвигается целиком, дефолтный конец
+    // равен началу. Собственные created_at/updated_at записи — момент сервера.
+    const editDate = activeEditDate(ndb);
+    const explicitFrom = normaliseInstant(input.valid_from, 'valid_from', 'start');
+    const explicitTo = normaliseInstant(input.valid_to, 'valid_to', 'end');
+    let validFrom: string;
+    let validTo: string | null;
+    if (kind === 'permanent') {
+      validFrom = now;
+      validTo = null;
+    } else if (editDate !== undefined) {
+      validFrom = editDate;
+      validTo =
+        explicitTo !== null && explicitFrom !== null && explicitTo === explicitFrom
+          ? editDate
+          : (explicitTo ?? editDate);
+    } else {
+      validFrom = explicitFrom ?? now;
+      validTo = explicitTo ?? validFrom;
+    }
     // Флаг «учитывать время» — на формат дат не влияет; по умолчанию выключен.
     const useTime = input.use_time === true ? 1 : 0;
 
@@ -952,6 +974,8 @@ export function createCommentWithTargets(
     queueTaskReparse(ndb, id);
     return getCommentOrThrow(ndb, id);
   });
+  if (input.edit_date === undefined) return write();
+  return withEditDate(ndb, resolveEditDate(input.edit_date), write);
 }
 
 /** Вход общего upsert постоянного комментария владельца. */
@@ -1182,7 +1206,7 @@ export function updateComment(
   actorUserId: string,
   options: UpdateCommentOptions = {},
 ): Comment {
-  return ndb.transaction(() => {
+  const write = (): Comment => ndb.transaction(() => {
     const current = getCommentOrThrow(ndb, id);
     // Захват владельца запрещает правку его комментария (ошибка 68be6829;
     // требование 647fa34a/ADR fdb1a271 для записи блока трансклюзии в источник).
@@ -1337,6 +1361,8 @@ export function updateComment(
     queueTaskReparse(ndb, id);
     return getCommentOrThrow(ndb, id);
   });
+  if (changes.edit_date === undefined) return write();
+  return withEditDate(ndb, resolveEditDate(changes.edit_date), write);
 }
 
 /** Результат {@link editComment}: новые секции, длина и свежая версия. */

@@ -259,6 +259,8 @@ export interface LinkCreateInput {
     title?: string | null;
     body_md: string;
   };
+  /** Дата правки истории (0.18.1, задача a9928f79): created_at новой связи. */
+  edit_date?: string;
 }
 
 /** Input accepted by `PATCH /links/{id}` (03-server-api.md §7.1). Also the
@@ -276,6 +278,8 @@ export interface LinkUpdateInput {
   active?: boolean;
   /** «Поместить в корзину» / «Вернуть из корзины» (03-server-api.md §7.1). */
   marked_for_deletion?: boolean;
+  /** Дата правки истории из таймлапса (0.18.1, задача a9928f79). */
+  edit_date?: string;
 }
 
 /** A typed group of links returned for the editor (03-server-api.md §7.2). */

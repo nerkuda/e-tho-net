@@ -40,6 +40,15 @@ import {
   type ThoughtUpdateInput,
 } from '@etn/shared';
 
+import {
+  activeEditDate,
+  creationHistoryMoment,
+  editHistoryMoment,
+  ownerHistoryMoment,
+  resolveEditDate,
+  withEditDate,
+} from './history-date.js';
+
 import type { NetworkDb } from '../db/network-db.js';
 import { deleteRowLayered, isBaseContext, materializeShadow } from '../db/layer-write.js';
 import { createComment, getPermanentFull } from './comment-service.js';
@@ -807,6 +816,8 @@ function createLinkForNewThought(
   newThoughtId: string,
   createLink: NonNullable<ThoughtCreateInput['create_link']>,
   actorUserId: string,
+  createdNow: string,
+  createdNowMs: number,
   now: string,
   nowMs: number,
 ): void {
@@ -860,14 +871,14 @@ function createLinkForNewThought(
       sourceId,
       linkTargetId,
       typeId,
-      now,
+      createdNow,
       now,
       actorUserId,
       actorUserId,
+      createdNowMs,
       nowMs,
-      nowMs,
-      now,
-      now,
+      createdNow,
+      createdNow,
     );
 }
 
@@ -946,8 +957,8 @@ export function createThought(
   // ISO-строка и Unix-миллисекунды берутся из одного момента (`Date.now()` —
   // потом `new Date(nowMs).toISOString()`), чтобы колонки авторства не
   // расходились между собой (требование e6d4165e).
-  const nowMs = Date.now();
-  const now = new Date(nowMs).toISOString();
+  const opMs = Date.now();
+  const opNow = new Date(opMs).toISOString();
   const synonyms = parseSynonyms(input.synonyms);
   // Два способа задать связь при создании одновременно — неоднозначный вход
   // (ошибка d9ba9e68, 0.15.4): молча выбирать один из них нельзя.
@@ -960,7 +971,10 @@ export function createThought(
   // Цвет символа иконки: пусто или HEX `#rrggbb` (0.12.1, задача 4105bd6a).
   assertIconColor(input.icon_color);
 
-  return ndb.transaction(() => {
+  const write = (): Thought => ndb.transaction(() => {
+    const hist = creationHistoryMoment(ndb, { nowMs: opMs, now: opNow });
+    const nowMs = opMs;
+    const now = opNow;
     // The root type is never assignable — its settings apply to untyped
     // thoughts implicitly (L21, docs/08-ui-spec.md §8.1).
     if (input.type_id !== undefined && input.type_id !== null) {
@@ -999,18 +1013,18 @@ export function createThought(
         input.font_underline ? 1 : 0,
         input.font_strike ? 1 : 0,
         fontManual,
-        now,
+        hist.now,
         actorUserId,
         now,
         actorUserId,
+        hist.nowMs,
         nowMs,
-        nowMs,
-        now,
-        now,
+        hist.now,
+        hist.now,
       );
     setSynonyms(ndb, id, synonyms);
     if (input.create_link) {
-      createLinkForNewThought(ndb, id, input.create_link, actorUserId, now, nowMs);
+      createLinkForNewThought(ndb, id, input.create_link, actorUserId, hist.now, hist.nowMs, now, nowMs);
     }
     // `parent_id` (ошибка d9ba9e68, 0.15.4) — сокращённая запись того же
     // нетипизированного ребра «родитель → новая мысль»: одна транзакция,
@@ -1021,6 +1035,8 @@ export function createThought(
         id,
         { direction: 'parent', target_thought_id: input.parent_id, type_id: null },
         actorUserId,
+        hist.now,
+        hist.nowMs,
         now,
         nowMs,
       );
@@ -1114,6 +1130,8 @@ export function createThought(
     // Re-read to pick up default columns and synonyms verbatim.
     return getThoughtOrThrow(ndb, id);
   });
+  if (input.edit_date === undefined) return write();
+  return withEditDate(ndb, resolveEditDate(input.edit_date), write);
 }
 
 // ---------------------------------------------------------------------------
@@ -1148,7 +1166,7 @@ export function updateThought(
     deletedAttachments?: DeletedAttachmentSnapshot[];
   },
 ): Thought {
-  return ndb.transaction(() => {
+  const write = (): Thought => ndb.transaction(() => {
     // Object-lock enforcement (task 2031df5e, requirement f8d55c19): чужой
     // захват мысли запрещает её изменение — 409 LOCKED. Чтение не блокируется,
     // здесь же блокируется именно запись (UPDATE ниже).
@@ -1178,6 +1196,7 @@ export function updateThought(
     // содержимое и дату правки содержимого не двигают.
     let contentChanged = false;
     let actualityChanged = false;
+    let visualChanged = false;
     if (changes.title !== undefined) {
       const title = validateTitle(changes.title);
       sets.push('title = ?', 'title_norm = ?');
@@ -1196,10 +1215,12 @@ export function updateThought(
     }
     if (changes.synonyms !== undefined) contentChanged = true;
     if (changes.icon !== undefined) {
+      visualChanged = true;
       sets.push('icon = ?');
       args.push(changes.icon);
     }
     if (changes.icon_kind !== undefined) {
+      visualChanged = true;
       sets.push('icon_kind = ?');
       args.push(changes.icon_kind);
     }
@@ -1213,6 +1234,7 @@ export function updateThought(
         changes.icon !== null &&
         changes.icon_attachment_id === undefined);
     if (changes.icon_attachment_id !== undefined) {
+      visualChanged = true;
       const attachmentId = changes.icon_attachment_id;
       if (attachmentId !== null) {
         const attachment = getAttachment(ndb, attachmentId);
@@ -1261,16 +1283,19 @@ export function updateThought(
       }
     }
     if (changes.fg_color !== undefined) {
+      visualChanged = true;
       sets.push('fg_color = ?');
       args.push(changes.fg_color);
     }
     if (changes.icon_color !== undefined) {
+      visualChanged = true;
       // Цвет символа иконки: пусто или HEX `#rrggbb` (0.12.1, задача 4105bd6a).
       assertIconColor(changes.icon_color);
       sets.push('icon_color = ?');
       args.push(changes.icon_color);
     }
     if (changes.bg_color !== undefined) {
+      visualChanged = true;
       sets.push('bg_color = ?');
       args.push(changes.bg_color);
     }
@@ -1301,19 +1326,22 @@ export function updateThought(
     applyFont(FONT_UNDERLINE_BIT, changes.font_underline, 'font_underline');
     applyFont(FONT_STRIKE_BIT, changes.font_strike, 'font_strike');
     if (anyFont) {
+      visualChanged = true;
       sets.push('font_manual = ?');
       args.push(fontManual);
     }
 
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
+    const hist = editHistoryMoment(ndb, current.created_at, { nowMs, now });
+    if (visualChanged && activeEditDate(ndb) !== undefined) contentChanged = true;
     if (contentChanged) {
       sets.push('content_changed_at = ?');
-      args.push(now);
+      args.push(hist.now);
     }
     if (actualityChanged) {
       sets.push('actuality_changed_at = ?');
-      args.push(now);
+      args.push(hist.now);
     }
     sets.push('version = ?', 'updated_at = ?', 'updated_by = ?', 'updated_at_ms = ?');
     args.push(current.version + 1, now, actorUserId, nowMs);
@@ -1344,6 +1372,8 @@ export function updateThought(
     }
     return getThoughtOrThrow(ndb, id);
   });
+  if (changes.edit_date === undefined) return write();
+  return withEditDate(ndb, resolveEditDate(changes.edit_date), write);
 }
 
 // ---------------------------------------------------------------------------
@@ -1523,7 +1553,7 @@ export function addSynonyms(ndb: NetworkDb, thoughtId: string, input: SynonymInp
     // Синонимы — содержимое мысли (ADR b1a6fe13): дата правки содержимого.
     ndb
       .prepare('UPDATE thoughts SET content_changed_at = ? WHERE id = ? AND layer_id = ?')
-      .run(new Date().toISOString(), thoughtId, ndb.layerId);
+      .run(ownerHistoryMoment(ndb, 'thoughts', thoughtId).now, thoughtId, ndb.layerId);
     return readSynonyms(ndb, thoughtId);
   });
 }
@@ -1548,7 +1578,7 @@ export function removeSynonym(ndb: NetworkDb, thoughtId: string, synonym: string
       // Синонимы — содержимое мысли (ADR b1a6fe13): дата правки содержимого.
       ndb
         .prepare('UPDATE thoughts SET content_changed_at = ? WHERE id = ? AND layer_id = ?')
-        .run(new Date().toISOString(), thoughtId, ndb.layerId);
+        .run(ownerHistoryMoment(ndb, 'thoughts', thoughtId).now, thoughtId, ndb.layerId);
     }
     return readSynonyms(ndb, thoughtId);
   });
@@ -1562,7 +1592,7 @@ export function replaceSynonyms(ndb: NetworkDb, thoughtId: string, input: Synony
     // Синонимы — содержимое мысли (ADR b1a6fe13): дата правки содержимого.
     ndb
       .prepare('UPDATE thoughts SET content_changed_at = ? WHERE id = ? AND layer_id = ?')
-      .run(new Date().toISOString(), thoughtId, ndb.layerId);
+      .run(ownerHistoryMoment(ndb, 'thoughts', thoughtId).now, thoughtId, ndb.layerId);
     return readSynonyms(ndb, thoughtId);
   });
 }
