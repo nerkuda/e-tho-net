@@ -100,6 +100,8 @@ const WRITE_VIEW_COVERAGE: readonly WriteViewEntry[] = [
         'routes-saved-filters.test.ts::с view=chronicle создаёт отбор «Хроники», с view=structures — «Структур»',
       events:
         'routes-saved-filters.test.ts::с view=events создаёт отбор «Событий» и снимает сортировку',
+      timelapse:
+        'routes-saved-filters.test.ts::с view=timelapse создаёт отбор таймлапса (AST мыслей), с view=structures — «Структур»',
     },
   },
   {
@@ -111,6 +113,8 @@ const WRITE_VIEW_COVERAGE: readonly WriteViewEntry[] = [
       chronicle: 'routes-saved-filters.test.ts::PATCH с явным view сохраняет отбор своего вида',
       events:
         'routes-saved-filters.test.ts::PATCH определяет вид по сохранённой строке (view=events)',
+      timelapse:
+        'routes-saved-filters.test.ts::PATCH определяет вид по сохранённой строке (view=timelapse)',
     },
   },
   {
@@ -467,7 +471,7 @@ describe('guard: каждое значение вида операции зап�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '1a0f4e4a75408293';
+const SELF_SOURCE_SKELETON_HASH = '7ace1d00cb11b85f';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'охват: каждое поле-вид REST-контракта заявлено в реестре', hash: '709fdb79e078e745' },
   { name: 'каждое значение вида операции записи покрыто тестом или исключением', hash: '2a0acfebbb37801b' },

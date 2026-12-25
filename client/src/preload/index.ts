@@ -201,6 +201,13 @@ function buildApi(): EtnBridgeApi {
         invoke('activityFilters.update', networkId, filterId, input),
       remove: (networkId, filterId) => invoke('activityFilters.remove', networkId, filterId),
     },
+    timelapseFilters: {
+      list: (networkId) => invoke('timelapseFilters.list', networkId),
+      create: (networkId, input) => invoke('timelapseFilters.create', networkId, input),
+      update: (networkId, filterId, input) =>
+        invoke('timelapseFilters.update', networkId, filterId, input),
+      remove: (networkId, filterId) => invoke('timelapseFilters.remove', networkId, filterId),
+    },
     pins: {
       list: (networkId) => invoke('pins.list', networkId),
       set: (networkId, orderedIds) => invoke('pins.set', networkId, orderedIds),

@@ -4064,6 +4064,61 @@ export class RestClient {
   }
 
   // -------------------------------------------------------------------------
+  // «Таймлапс»: личные именованные отборы мыслей (0.18.1, задача 9a50e758)
+  // -------------------------------------------------------------------------
+
+  /** `GET /networks/{nid}/saved-filters?view=timelapse` — the user's timelapse filters. */
+  public async listTimelapseFilters(
+    networkId: string,
+  ): Promise<import('@etn/shared').TimelapseSavedFilter[]> {
+    return this.request('GET', `/networks/${encodeURIComponent(networkId)}/saved-filters`, {
+      query: { view: 'timelapse' },
+    });
+  }
+
+  /** `POST /networks/{nid}/saved-filters` — create a timelapse filter (idempotent). */
+  public async createTimelapseFilter(
+    networkId: string,
+    input: { name: string; definition: import('@etn/shared').FilterAst },
+    opts?: RequestOptions,
+  ): Promise<import('@etn/shared').TimelapseSavedFilter> {
+    return this.request('POST', `/networks/${encodeURIComponent(networkId)}/saved-filters`, {
+      body: { view: 'timelapse', ...input },
+      requestOptions: opts,
+    });
+  }
+
+  /** `PATCH /networks/{nid}/saved-filters/{fid}` — rename/redefine (idempotent). */
+  public async updateTimelapseFilter(
+    networkId: string,
+    filterId: string,
+    input: {
+      name?: string;
+      definition?: import('@etn/shared').FilterAst;
+    },
+    opts?: RequestOptions,
+  ): Promise<import('@etn/shared').TimelapseSavedFilter> {
+    return this.request(
+      'PATCH',
+      `/networks/${encodeURIComponent(networkId)}/saved-filters/${encodeURIComponent(filterId)}`,
+      { body: { view: 'timelapse', ...input }, requestOptions: opts },
+    );
+  }
+
+  /** `DELETE /networks/{nid}/saved-filters/{fid}` — delete (idempotent). */
+  public async deleteTimelapseFilter(
+    networkId: string,
+    filterId: string,
+    opts?: RequestOptions,
+  ): Promise<void> {
+    await this.request(
+      'DELETE',
+      `/networks/${encodeURIComponent(networkId)}/saved-filters/${encodeURIComponent(filterId)}`,
+      { requestOptions: opts },
+    );
+  }
+
+  // -------------------------------------------------------------------------
   // §19 Pinned thoughts (L18)
   // -------------------------------------------------------------------------
 

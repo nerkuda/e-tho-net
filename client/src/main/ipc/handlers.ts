@@ -801,6 +801,41 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
     ),
   );
 
+  // --- «Таймлапс»: личные именованные отборы мыслей (0.18.1, 9a50e758) -----
+  handlers.set(
+    'timelapseFilters.list',
+    bind((networkId: string) => requireRest(deps).listTimelapseFilters(networkId)),
+  );
+  handlers.set(
+    'timelapseFilters.create',
+    bind((networkId: string, input: Parameters<RestClient['createTimelapseFilter']>[1]) =>
+      requireRest(deps).createTimelapseFilter(networkId, input, {
+        clientRequestId: randomUUID(),
+      }),
+    ),
+  );
+  handlers.set(
+    'timelapseFilters.update',
+    bind(
+      (
+        networkId: string,
+        filterId: string,
+        input: Parameters<RestClient['updateTimelapseFilter']>[2],
+      ) =>
+        requireRest(deps).updateTimelapseFilter(networkId, filterId, input, {
+          clientRequestId: randomUUID(),
+        }),
+    ),
+  );
+  handlers.set(
+    'timelapseFilters.remove',
+    bind((networkId: string, filterId: string) =>
+      requireRest(deps).deleteTimelapseFilter(networkId, filterId, {
+        clientRequestId: randomUUID(),
+      }),
+    ),
+  );
+
   // --- pinned thoughts (L18) ------------------------------------------------
   handlers.set(
     'pins.list',

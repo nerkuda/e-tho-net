@@ -293,6 +293,10 @@ export const UI_STATE_KEY = {
   CHRONICLE_FILTER_PANEL: 'chronicle_filter_panel',
   /** То же для панели отбора вида «События» (задача 2ebe4206). */
   ACTIVITY_FILTER_PANEL: 'activity_filter_panel',
+  /** То же для панели отбора «Таймлапса» (задача 9a50e758, волна 7):
+   *  скрытость по умолчанию задаёт верхняя панель (`persistHidden: false`),
+   *  здесь живёт ширина панели. Хранится локально (L4 `ui_state`). */
+  TIMELAPSE_FILTER_PANEL: 'timelapse_filter_panel',
   EDITOR_POSITION: 'editor_position',
   EDITOR_COLLAPSED_GROUPS: 'editor_collapsed_groups',
   EDITOR_LIST_HEIGHTS: 'editor_list_heights',

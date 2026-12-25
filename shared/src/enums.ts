@@ -278,8 +278,10 @@ export type CommentOwnerType = (typeof COMMENT_OWNER_TYPES)[number];
  * Which workspace view a named saved filter belongs to (03-server-api.md §18).
  * `events` (0.13.3, задача c0c7b834) — личные отборы ленты «События»:
  * определение — AST профиля `events` без сортировки.
+ * `timelapse` (0.18.1, задача 9a50e758) — личные именованные отборы мыслей
+ * таймлапса: определение — AST профиля `thoughts` без сортировки.
  */
-export const SAVED_FILTER_VIEWS = ['structures', 'chronicle', 'events'] as const;
+export const SAVED_FILTER_VIEWS = ['structures', 'chronicle', 'events', 'timelapse'] as const;
 export type SavedFilterView = (typeof SAVED_FILTER_VIEWS)[number];
 
 /**

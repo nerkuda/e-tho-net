@@ -27,6 +27,7 @@ import type { Comment } from './comment.js';
 import type { Attachment } from './attachment.js';
 import type { ChronicleSavedFilter } from './chronicle.js';
 import type { ActivitySavedFilter } from './activity.js';
+import type { TimelapseSavedFilter } from './timelapse.js';
 import type { Thought, ThoughtUpdateInput } from './thought.js';
 import type {
   NetworkProperty,
@@ -434,10 +435,10 @@ export interface ThoughtViewUpdatedData {
   last_viewed_at: string;
 }
 export interface SavedFilterCreatedData {
-  filter: SavedFilter | ChronicleSavedFilter | ActivitySavedFilter;
+  filter: SavedFilter | ChronicleSavedFilter | ActivitySavedFilter | TimelapseSavedFilter;
 }
 export interface SavedFilterUpdatedData {
-  filter: SavedFilter | ChronicleSavedFilter | ActivitySavedFilter;
+  filter: SavedFilter | ChronicleSavedFilter | ActivitySavedFilter | TimelapseSavedFilter;
 }
 export interface SavedFilterDeletedData {
   id: string;

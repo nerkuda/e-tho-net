@@ -487,3 +487,90 @@ describe('saved-filters view=events («События», 0.13.3, задача c0
     assert.equal(own.statusCode, 201, own.body);
   });
 });
+
+describe('saved-filters view=timelapse («Таймлапс», 0.18.1, задача 9a50e758)', () => {
+  const TIMELAPSE_DEFINITION: FilterAst = {
+    version: FILTER_AST_VERSION,
+    filter: {
+      op: 'and',
+      children: [{ entity: { kind: 'active' }, operator: 'eq', value: true }],
+    },
+  };
+
+  it('с view=timelapse создаёт отбор таймлапса (AST мыслей), с view=structures — «Структур»', async (t) => {
+    const ctx = await buildRestContext();
+    t.after(async () => closeRestContext(ctx));
+
+    const withSort: FilterAst = {
+      ...TIMELAPSE_DEFINITION,
+      sort: [{ key: 'created_at', order: 'desc' }],
+    };
+    const created = await postFilter(ctx, {
+      view: 'timelapse',
+      name: 'Только актуальные',
+      definition: withSort,
+    });
+    assert.equal(created.statusCode, 201, JSON.stringify(created.error));
+    assert.equal(created.data?.view, 'timelapse');
+    const definition = created.data?.definition as FilterAst;
+    assert.equal(definition.version, FILTER_AST_VERSION);
+    assert.deepEqual(definition.filter, TIMELAPSE_DEFINITION.filter);
+    assert.equal(definition.sort, undefined, 'сортировка профилю таймлапса не принадлежит и не сохраняется');
+
+    const list = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/networks/${ctx.networkId}/saved-filters?view=timelapse`,
+      headers: authHeaders(ctx),
+    });
+    assert.equal(list.statusCode, 200);
+    assert.deepEqual(
+      (list.json().data as Array<{ name: string }>).map((f) => f.name),
+      ['Только актуальные'],
+    );
+
+    const structures = await postFilter(ctx, {
+      view: 'structures',
+      name: 'Только актуальные',
+      definition: AST_DEFINITION,
+    });
+    assert.equal(structures.statusCode, 201, JSON.stringify(structures.error));
+    assert.equal(structures.data?.view, 'structures');
+  });
+
+  it('PATCH определяет вид по сохранённой строке (view=timelapse)', async (t) => {
+    const ctx = await buildRestContext();
+    t.after(async () => closeRestContext(ctx));
+
+    const created = await postFilter(ctx, {
+      view: 'timelapse',
+      name: 'Только актуальные',
+      definition: TIMELAPSE_DEFINITION,
+    });
+    assert.equal(created.statusCode, 201, JSON.stringify(created.error));
+
+    const next: FilterAst = {
+      version: FILTER_AST_VERSION,
+      filter: {
+        op: 'and',
+        children: [{ entity: { kind: 'active' }, operator: 'eq', value: false }],
+      },
+    };
+    const patch = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/networks/${ctx.networkId}/saved-filters/${created.data!.id}`,
+      headers: authHeaders(ctx),
+      payload: { view: 'timelapse', definition: next },
+    });
+    assert.equal(patch.statusCode, 200, patch.body);
+    const updated = patch.json().data as { view: string; definition: FilterAst };
+    assert.equal(updated.view, 'timelapse');
+    assert.deepEqual(updated.definition, next);
+
+    const structuresList = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/networks/${ctx.networkId}/saved-filters?view=structures`,
+      headers: authHeaders(ctx),
+    });
+    assert.deepEqual(structuresList.json().data, [], 'отбор таймлапса не виден в «Структурах»');
+  });
+});

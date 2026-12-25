@@ -41,6 +41,7 @@ import {
   type SavedFilterCriteria,
   type SavedFilterView,
   type SortOrder,
+  type TimelapseSavedFilter,
   type StructureAuthorOp,
   type StructureFilter,
   type StructureKeywordScope,
@@ -437,6 +438,30 @@ export function parseActivitySavedFilterDefinition(
   return rest;
 }
 
+/**
+ * Read the definition of a saved filter of the «Таймлапс» view (0.18.1, задача
+ * 9a50e758, волна 7; решение 17 техпроекта aa432b2b): AST профиля `thoughts`
+ * БЕЗ сортировки.
+ *
+ * Принимается ТОЛЬКО AST-форма (`{ version, filter }`) — легаси-плоское
+ * определение «Структур» отвергается доменным `parseFilterAst`. Операнды и
+ * операторы проверяются профилем `thoughts` (`assertFilterAstInProfile`):
+ * условие, невидимое пользователю в панели отбора таймлапса, не сохранится.
+ * Поле `sort` профилю таймлапса не принадлежит — историю упорядочивает время,
+ * поэтому присланная сортировка снимается и в `saved_filters.definition` не
+ * попадает.
+ */
+export function parseTimelapseSavedFilterDefinition(
+  body: Record<string, unknown>,
+  requestId?: string,
+): FilterAst {
+  const ast = parseFilterAst(body, requestId);
+  assertFilterAstInProfile(ast, 'thoughts', requestId);
+  if (ast.sort === undefined) return ast;
+  const { sort: _sort, ...rest } = ast;
+  return rest;
+}
+
 /** True when the filter carries no criteria at all (empty filter → HOME + orphans). */
 export function isFilterEmpty(filter: StructureFilter): boolean {
   return (
@@ -616,8 +641,12 @@ interface SavedFilterRow {
 const SAVED_FILTER_COLUMNS =
   'id, user_id, view, name, definition, created_at, updated_at FROM saved_filters';
 
-/** Saved filter of any view — union of the three per-view DTOs. */
-export type AnySavedFilter = SavedFilter | ChronicleSavedFilter | ActivitySavedFilter;
+/** Saved filter of any view — union of the four per-view DTOs. */
+export type AnySavedFilter =
+  | SavedFilter
+  | ChronicleSavedFilter
+  | ActivitySavedFilter
+  | TimelapseSavedFilter;
 
 /** Definition payload of any view (validated by the route of that view). */
 export type AnySavedFilterDefinition =
@@ -640,6 +669,10 @@ function rowToSavedFilterView(row: SavedFilterRow): AnySavedFilter {
   if (row.view === 'events') {
     // Определение «Событий» — AST профиля `events` без сортировки (0.13.3).
     return { ...base, view: 'events', definition: definition as FilterAst };
+  }
+  if (row.view === 'timelapse') {
+    // Определение таймлапса — AST профиля `thoughts` без сортировки (0.18.1).
+    return { ...base, view: 'timelapse', definition: definition as FilterAst };
   }
   return { ...base, view: 'structures', definition: definition as SavedFilterCriteria };
 }

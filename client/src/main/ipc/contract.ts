@@ -114,6 +114,7 @@ import type {
   PropertyValue,
   SavedFilter,
   SavedFilterCriteria,
+  TimelapseSavedFilter,
   PinnedThoughtEntry,
   Publication,
   PublicationActiveFilter,
@@ -1089,6 +1090,21 @@ export interface EtnApi {
       filterId: string,
       input: { name?: string; definition?: FilterAst },
     ): Promise<ActivitySavedFilter>;
+    remove(networkId: string, filterId: string): Promise<void>;
+  };
+  /** Личные именованные отборы мыслей таймлапса (`view=timelapse`, 0.18.1). */
+  timelapseFilters: {
+    /** `GET /saved-filters?view=timelapse` — the user's timelapse filters. */
+    list(networkId: string): Promise<TimelapseSavedFilter[]>;
+    create(
+      networkId: string,
+      input: { name: string; definition: FilterAst },
+    ): Promise<TimelapseSavedFilter>;
+    update(
+      networkId: string,
+      filterId: string,
+      input: { name?: string; definition?: FilterAst },
+    ): Promise<TimelapseSavedFilter>;
     remove(networkId: string, filterId: string): Promise<void>;
   };
   pins: {
