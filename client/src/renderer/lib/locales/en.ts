@@ -3178,7 +3178,7 @@ export const en = {
   'timelapse.settings.linkFilterHint':
     'Show only selected link types in the timelapse; all types are shown by default.',
   'timelapse.settings.linkFilterAll': 'All link types',
-  'timelapse.settings.linkFilterCount': 'Selected link types: %1',
+  'timelapse.settings.linkFilterCount': 'Selected %1 of %2 link types',
   'timelapse.settings.linkFilterChange': 'Change',
   'timelapse.settings.linkFilterDialogTitle': 'Timelapse link type filter',
   'timelapse.settings.period': 'Period',
@@ -3188,7 +3188,7 @@ export const en = {
   'timelapse.settings.periodTo': 'To…',
   'timelapse.settings.periodBoundUnbounded': 'No limit',
   'timelapse.settings.periodBoundToday': 'Current date',
-  'timelapse.settings.periodBoundDate': 'Exact date',
+  'timelapse.settings.periodBoundDate': 'Specified date',
   'timelapse.settings.periodDateTitle': 'Period boundary date',
   'timelapse.settings.periodHint':
     'The period narrows the strip and playback limits: "from" starts at day start, "to" ends at day end; "current date" follows the calendar.',

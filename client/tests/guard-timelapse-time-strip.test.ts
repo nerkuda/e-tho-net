@@ -433,6 +433,24 @@ const SETTINGS_FACADE_CHECKS: readonly RequirementCheck[] = [
     pattern: /normalizeTimelapsePeriod\(/,
     reason: 'битые/пустые границы периода нормализуются перед сохранением (задача 8c67e1ef)',
   },
+  {
+    name: 'режим границы периода — штатный select',
+    pattern:
+      /fieldSelect\(\{[\s\S]*?timelapse\.settings\.periodBoundUnbounded[\s\S]*?timelapse\.settings\.periodBoundToday[\s\S]*?timelapse\.settings\.periodBoundDate/,
+    reason:
+      'вместо трёх кнопок границы — штатный fieldSelect дизайн-системы; «Указанная дата» (волна 9, ошибка 24bd993c)',
+  },
+  {
+    name: 'поля дат всегда на месте, disabled по режиму',
+    pattern: /dateHandle\.setDisabled\(/,
+    reason:
+      'поля ввода указанных дат не скрываются, а включаются/выключаются по режиму списка (волна 9)',
+  },
+  {
+    name: 'сводка фильтра связей с общим числом типов',
+    pattern: /timelapse\.settings\.linkFilterCount[\s\S]*?String\(total\)/,
+    reason: 'при неполном выборе — «Выбрано x типов связей из <всего>» (волна 9)',
+  },
 ];
 
 /** Панель условий отбора таймлапса: фабрика, сохранённые наборы, установка отбора. */
@@ -537,8 +555,9 @@ const SINGLE_ROW_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'порядок контролов справа от оси',
-    pattern: /controls\.append\(jumpEndBtn, playBtn, dateRoot, recordToggle\.root\)/,
-    reason: 'справа от шкалы: «в конец», Старт/Стоп левее поля даты, затем запись (ревизия 6, B2)',
+    pattern: /controls\.append\(jumpEndBtn, playBtn, recordToggle\.root, dateRoot\)/,
+    reason:
+      'справа от шкалы: «в конец» → «Старт/Стоп» → камера записи → поле даты (ревизия 9, ошибка 24bd993c)',
   },
   {
     name: 'кнопки полосы — иконки фасада',

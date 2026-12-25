@@ -1,6 +1,7 @@
 /**
  * Диалог настроек таймлапса (волна 3 ТП aa432b2b, задача 17938f0d; требования
- * d32c34cd, 65e4d452; волна 7 — задача 9a50e758; волна 8 — задача 8c67e1ef).
+ * d32c34cd, 65e4d452; волна 7 — задача 9a50e758; волна 8 — задача 8c67e1ef;
+ * волна 9 — ошибка 24bd993c, ревизия 9).
  *
  * Настройки: масштаб полосы (день/неделя/месяц), скорость воспроизведения
  * 0,1–30 дней/с (числовое поле с клавиатуры), качество ролика (720p / Full HD
@@ -12,13 +13,21 @@
  * таймлапса от карты с её `show_on_map`); скрытые типы не рисуются, мысли
  * отбираются панелью условий отбора.
  *
- * **Период (волна 8, задача 8c67e1ef, решение 5 ТП).** Переключатель «вся
- * история сети» (по умолчанию) / «ограничить периодом с… по…». Каждая
- * граница — «без ограничений», «текущая дата» (динамически = сегодня; следует
- * за календарём через общий источник `lib/today.ts`) или точная дата (штатный
+ * **Период (волна 8, задача 8c67e1ef, решение 5 ТП; волна 9, ревизия 9).**
+ * Переключатель «вся история сети» (по умолчанию) / «ограничить периодом
+ * с… по…». Каждая граница — штатный `fieldSelect` дизайн-системы с режимами
+ * «без ограничений» / «текущая дата» (динамически = сегодня; следует за
+ * календарём через общий источник `lib/today.ts`) / «указанная дата» (штатный
  * компонент дат `lib/date-field.ts` + существующий календарь
- * `lib/date-period-dialog.ts`). «С» разворачивается в начало указанного дня,
- * «по» — в конец дня; сервер не меняется — срез периода на клиенте.
+ * `lib/date-period-dialog.ts`). Поля дат всегда на месте и включаются
+ * (`disabled`) только в режиме «указанная дата». «С» разворачивается в начало
+ * указанного дня, «по» — в конец дня; сервер не меняется — срез периода на
+ * клиенте.
+ *
+ * **Ревизия 9 (замечания заказчика).** Имена полей — тем же кеглем, что
+ * значения, и в одной строке с ними; «с»/«по» — в одну строку; заголовок
+ * фильтра типов связей крупнее; при неполном выборе сводка «Выбрано x типов
+ * связей из N» (N — все типы связей плюс строка «Структура» пикера).
  */
 
 import type { LinkType, LinkTypeFilterInput } from '@etn/shared';
@@ -42,7 +51,7 @@ import {
   timelapseLinkFilterSelectionCount,
 } from '../../lib/timelapse/link-filter.js';
 import { uiButton } from '../../lib/ui/button.js';
-import { fieldInput } from '../../lib/ui/field.js';
+import { fieldInput, fieldSelect } from '../../lib/ui/field.js';
 import { segmentedControl } from '../../lib/ui/segmented.js';
 import { store } from '../../state.js';
 import {
@@ -103,13 +112,18 @@ function parseSpeedInput(raw: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-/** Текст сводки фильтра типов связей («Все типы связей» или «Выбрано типов: N»). */
-function linkFilterSummary(filter: LinkTypeFilterInput | null): string {
+/** Всего строк в пикере фильтра: не-корневые типы связей + строка «Структура». */
+function linkFilterTotal(linkTypes: readonly LinkType[]): number {
+  return linkTypes.filter((type) => !type.is_root).length + 1;
+}
+
+/** Текст сводки фильтра типов связей: «Все типы связей» или «Выбрано x из N». */
+function linkFilterSummary(filter: LinkTypeFilterInput | null, total: number): string {
   if (!isTimelapseLinkFilterActive(filter)) return t('timelapse.settings.linkFilterAll');
-  return t(
-    'timelapse.settings.linkFilterCount',
+  return t('timelapse.settings.linkFilterCount', [
     String(timelapseLinkFilterSelectionCount(filter)),
-  );
+    String(total),
+  ]);
 }
 
 /** Каталог типов связей для нормализации и команды «Пометить все». */
@@ -142,10 +156,11 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
     from: initialPeriod?.from ?? unboundedPeriodBound(),
     to: initialPeriod?.to ?? unboundedPeriodBound(),
   };
+  let linkTypes: LinkType[] = [...store.state.linkTypes];
 
   const body = div('timelapse-settings');
 
-  // Масштаб — сегментный переключатель.
+  // Масштаб — сегментный переключатель; имя поля и значение в одной строке.
   const scaleRow = div('timelapse-settings-row');
   const scaleLabelEl = div('timelapse-settings-label');
   scaleLabelEl.textContent = t('timelapse.settings.scale');
@@ -205,12 +220,13 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
   });
   qualityRow.append(qualityLabelEl, qualityControl.root);
 
-  // Период истории (волна 8, задача 8c67e1ef): вся история сети (дефолт) или
-  // «ограничить периодом с… по…». Границы — режимы «без ограничений» /
-  // «текущая дата» / «точная дата» (штатный компонент дат с календарём).
-  /** Строка одной границы периода: подпись, режим, поле точной даты. */
+  // Период истории (волна 8, задача 8c67e1ef; волна 9): вся история сети
+  // (дефолт) или «ограничить периодом с… по…». Границы — штатный select
+  // дизайн-системы; поля дат всегда на месте и включаются только для
+  // «указанной даты».
+  /** Одна граница периода: имя, select режима, поле указанной даты. */
   function buildPeriodBoundRow(which: 'from' | 'to'): HTMLElement {
-    const row = div('timelapse-settings-period-row');
+    const group = div('timelapse-settings-period-group');
     const labelEl = div('timelapse-settings-label');
     const labelKey =
       which === 'from' ? 'timelapse.settings.periodFrom' : 'timelapse.settings.periodTo';
@@ -222,6 +238,7 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
     const dateHandle = dateField({
       value: currentDate(),
       ariaLabel: t(labelKey),
+      disabled: periodBounds[which].kind !== 'date',
       // Штатный календарь — существующий диалог «Дата/период» в режиме одной
       // даты без времени (как у поля даты напоминания и точной даты фильтра).
       onPick: async (): Promise<string | null> => {
@@ -239,53 +256,54 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
       onChange: (value) => {
         if (value === '') {
           periodBounds[which] = unboundedPeriodBound();
-          kindSeg.setActive('unbounded');
-          dateWrap.hidden = true;
+          modeSelect.value = 'unbounded';
+          dateHandle.setDisabled(true);
           return;
         }
         periodBounds[which] = { kind: 'date', date: value };
+        modeSelect.value = 'date';
+        dateHandle.setDisabled(false);
       },
     });
     dateWrap.append(dateHandle.root);
-    dateWrap.hidden = periodBounds[which].kind !== 'date';
 
-    const kindSeg = segmentedControl({
-      items: [
-        { id: 'unbounded', label: t('timelapse.settings.periodBoundUnbounded') },
-        { id: 'today', label: t('timelapse.settings.periodBoundToday') },
-        { id: 'date', label: t('timelapse.settings.periodBoundDate') },
+    const modeSelect = fieldSelect({
+      options: [
+        { value: 'unbounded', label: t('timelapse.settings.periodBoundUnbounded') },
+        { value: 'today', label: t('timelapse.settings.periodBoundToday') },
+        { value: 'date', label: t('timelapse.settings.periodBoundDate') },
       ],
-      activeId: periodBounds[which].kind,
+      value: periodBounds[which].kind,
+      extraClass: 'timelapse-settings-period-mode',
       ariaLabel: t(labelKey),
-      size: 's',
-      onChange: (id) => {
-        if (!isTimelapsePeriodBoundKind(id)) return;
-        if (id === 'date') {
+      onChange: (value) => {
+        if (!isTimelapsePeriodBoundKind(value)) return;
+        if (value === 'date') {
           const prev = periodBounds[which];
+          const current = dateHandle.value();
           const fallback =
             prev.kind === 'date' && prev.date !== undefined && isValidLocalDay(prev.date)
               ? prev.date
-              : dayClock.today();
+              : isValidLocalDay(current)
+                ? current
+                : dayClock.today();
           periodBounds[which] = { kind: 'date', date: fallback };
           dateHandle.setValue(fallback);
-          dateWrap.hidden = false;
+          dateHandle.setDisabled(false);
           return;
         }
-        periodBounds[which] = id === 'today' ? { kind: 'today' } : unboundedPeriodBound();
-        dateWrap.hidden = true;
+        periodBounds[which] = value === 'today' ? { kind: 'today' } : unboundedPeriodBound();
+        dateHandle.setDisabled(true);
       },
     });
 
-    row.append(labelEl, kindSeg.root, dateWrap);
-    return row;
+    group.append(labelEl, modeSelect, dateWrap);
+    return group;
   }
 
-  const periodRow = div('timelapse-settings-row');
+  const periodRow = div('timelapse-settings-row timelapse-settings-row--wrap');
   const periodLabelEl = div('timelapse-settings-label');
   periodLabelEl.textContent = t('timelapse.settings.period');
-  const periodBoundsBox = div('timelapse-settings-period-bounds');
-  periodBoundsBox.append(buildPeriodBoundRow('from'), buildPeriodBoundRow('to'));
-  periodBoundsBox.hidden = periodMode !== 'custom';
   const periodControl = segmentedControl({
     items: [
       { id: 'all', label: t('timelapse.settings.periodAll') },
@@ -299,19 +317,23 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
       periodBoundsBox.hidden = id !== 'custom';
     },
   });
-  const periodHint = div('timelapse-settings-label');
+  const periodBoundsBox = div('timelapse-settings-period-bounds');
+  periodBoundsBox.append(buildPeriodBoundRow('from'), buildPeriodBoundRow('to'));
+  periodBoundsBox.hidden = periodMode !== 'custom';
+  const periodHint = div('timelapse-settings-hint');
   periodHint.textContent = t('timelapse.settings.periodHint');
   periodRow.append(periodLabelEl, periodControl.root, periodBoundsBox, periodHint);
 
   // Фильтр типов связей — общий пикер карты (волна 7, решение 17 ТП).
-  const linkFilterRow = div('timelapse-settings-row');
-  const linkFilterLabelEl = div('timelapse-settings-label');
+  const linkFilterRow = div('timelapse-settings-row timelapse-settings-row--wrap');
+  const linkFilterLabelEl = div(
+    'timelapse-settings-label timelapse-settings-link-filter-label',
+  );
   linkFilterLabelEl.textContent = t('timelapse.settings.linkFilter');
-  const linkFilterHint = div('timelapse-settings-label');
+  const linkFilterHint = div('timelapse-settings-hint');
   linkFilterHint.textContent = t('timelapse.settings.linkFilterHint');
   const linkFilterControl = div('timelapse-settings-link-filter');
   const linkFilterSummaryEl = div('timelapse-settings-link-filter-summary');
-  linkFilterSummaryEl.textContent = linkFilterSummary(linkFilter);
   const linkFilterChangeBtn = uiButton({
     label: t('timelapse.settings.linkFilterChange'),
     role: 'secondary',
@@ -322,14 +344,27 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
     },
   });
   linkFilterControl.append(linkFilterSummaryEl, linkFilterChangeBtn);
-  linkFilterRow.append(linkFilterLabelEl, linkFilterHint, linkFilterControl);
+  linkFilterRow.append(linkFilterLabelEl, linkFilterControl, linkFilterHint);
   body.append(scaleRow, speedRow, qualityRow, periodRow, linkFilterRow);
+
+  function updateLinkFilterSummary(): void {
+    linkFilterSummaryEl.textContent = linkFilterSummary(linkFilter, linkFilterTotal(linkTypes));
+  }
+  updateLinkFilterSummary();
+  if (linkTypes.length === 0) {
+    void resolveLinkTypes(networkId).then((loaded) => {
+      if (loaded.length === 0) return;
+      linkTypes = loaded;
+      updateLinkFilterSummary();
+    });
+  }
 
   async function chooseLinkFilter(): Promise<void> {
     if (linkFilterChangeBtn.disabled) return;
     linkFilterChangeBtn.disabled = true;
     try {
-      const linkTypes = await resolveLinkTypes(networkId);
+      const loaded = await resolveLinkTypes(networkId);
+      if (loaded.length > 0) linkTypes = loaded;
       const defaultFilter = allTimelapseLinkTypesFilter(linkTypes);
       const initial = linkFilter ?? defaultFilter;
       const picked = await pickLinkTypeFilter({
@@ -341,7 +376,7 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
       });
       if (picked === null) return;
       linkFilter = normalizeTimelapseLinkFilter(linkFilterFromPickedIds(picked), linkTypes);
-      linkFilterSummaryEl.textContent = linkFilterSummary(linkFilter);
+      updateLinkFilterSummary();
     } finally {
       linkFilterChangeBtn.disabled = false;
     }

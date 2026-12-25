@@ -67,6 +67,11 @@ export interface DateFieldHandle {
   value(): string;
   /** Задать значение без вызова `onChange`. */
   setValue(value: string): void;
+  /**
+   * Включить/выключить всё поле (ввод, календарь и очистку) — например,
+   * граница периода активна только в режиме «указанная дата».
+   */
+  setDisabled(disabled: boolean): void;
 }
 
 /** Допустимое «голое» значение поля. */
@@ -182,6 +187,11 @@ export function dateField(opts: DateFieldOptions = {}): DateFieldHandle {
       current = normalize(value);
       input.value = current;
       syncClear();
+    },
+    setDisabled: (disabled: boolean) => {
+      input.disabled = disabled;
+      pickBtn.disabled = disabled;
+      clearBtn.disabled = disabled;
     },
   };
 }

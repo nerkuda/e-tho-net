@@ -1006,7 +1006,9 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
     },
   });
   const controls = div('timestrip-controls');
-  controls.append(jumpEndBtn, playBtn, dateRoot, recordToggle.root);
+  // Ревизия 9 (волна 9, ошибка 24bd993c): «в конец» → «Старт/Стоп» → камера
+  // записи → поле даты.
+  controls.append(jumpEndBtn, playBtn, recordToggle.root, dateRoot);
   root.append(jumpStartBtn, axis, controls);
 
   /** Позиция из пользовательского ввода: прижать к диапазону и запомнить. */

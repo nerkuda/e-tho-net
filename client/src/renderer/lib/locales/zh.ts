@@ -1881,7 +1881,7 @@ export const zh = {
   'timelapse.settings.linkFilter': '连线类型筛选',
   'timelapse.settings.linkFilterHint': '时间轴中仅显示所选连线类型；默认显示所有类型。',
   'timelapse.settings.linkFilterAll': '所有连线类型',
-  'timelapse.settings.linkFilterCount': '已选连线类型：%1',
+  'timelapse.settings.linkFilterCount': '已选 %1 种连线类型，共 %2 种',
   'timelapse.settings.linkFilterChange': '更改',
   'timelapse.settings.linkFilterDialogTitle': '时间轴连线类型筛选',
   'timelapse.settings.period': '时期',
@@ -1891,7 +1891,7 @@ export const zh = {
   'timelapse.settings.periodTo': '到…',
   'timelapse.settings.periodBoundUnbounded': '无限制',
   'timelapse.settings.periodBoundToday': '当前日期',
-  'timelapse.settings.periodBoundDate': '精确日期',
+  'timelapse.settings.periodBoundDate': '指定日期',
   'timelapse.settings.periodDateTitle': '时期边界日期',
   'timelapse.settings.periodHint':
     '时期会缩窄时间条和播放范围：“从”从当天开始，“到”到当天结束；“当前日期”跟随日历。',

@@ -639,9 +639,9 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     const axis = strip.axis as unknown as ShimElement;
     const sliderShim = strip.slider as unknown as ShimElement;
 
-    // Один ряд (ревизия 24.12.2026, ошибка 24bd993c): ползунок — в оси; рядом
-    // с осью кнопки ревизии 6: слева «в начало», справа «в конец», Старт/Стоп,
-    // поле даты, запись. Второго ряда с ползунком нет.
+    // Один ряд (ревизия 24.12.2026, ошибка 24bd993c; ревизия 9 — волна 9):
+    // ползунок — в оси; рядом с осью слева «в начало», справа «в конец» →
+    // «Старт/Стоп» → камера записи → поле даты. Второго ряда с ползунком нет.
     assert.equal(strip.root.children.length, 3, 'полоса — кнопка «в начало», ось и контролы');
     const jumpStartBtn = strip.root.children[0] as unknown as ShimElement;
     assert.equal(jumpStartBtn.classList.contains('timestrip-jump-start'), true);
@@ -649,11 +649,11 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(axis.querySelector('.timestrip-slider'), sliderShim);
     const controls = strip.root.children[2] as unknown as ShimElement;
     assert.equal(controls.querySelector('.timestrip-slider'), null, 'во втором ряду ползунка нет');
-    assert.equal(controls.children.length, 4, 'ряд контролов — кнопка «в конец», Старт, дата, запись');
+    assert.equal(controls.children.length, 4, 'ряд контролов — «в конец», Старт, запись, дата');
     const jumpEndBtn = controls.children[0] as unknown as ShimElement;
     const playBtn = controls.children[1] as unknown as ShimElement;
-    const dateInput = controls.children[2] as unknown as ShimElement;
-    const recordToggle = controls.children[3] as unknown as ShimElement;
+    const recordToggle = controls.children[2] as unknown as ShimElement;
+    const dateInput = controls.children[3] as unknown as ShimElement;
     assert.equal(jumpEndBtn.classList.contains('timestrip-jump-end'), true);
     assert.equal(playBtn.classList.contains('timestrip-play'), true);
     assert.equal(dateInput, strip.dateRoot as unknown as ShimElement);
@@ -756,7 +756,7 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     const jumpStartBtn = strip.root.children[0] as unknown as ShimElement;
     const jumpEndBtn = controls.children[0] as unknown as ShimElement;
     const playBtn = controls.children[1] as unknown as ShimElement;
-    const recordToggle = controls.children[3] as unknown as ShimElement;
+    const recordToggle = controls.children[2] as unknown as ShimElement;
     assert.equal(jumpStartBtn.disabled, false);
     assert.equal(jumpEndBtn.disabled, false);
     assert.equal(playBtn.disabled, false);

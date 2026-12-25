@@ -416,27 +416,60 @@
   flex-direction: column;
   gap: var(--space-4);
   min-height: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
+/* Ревизия 9 (волна 9, ошибка 24bd993c): имя поля — в одной строке со
+   значением и тем же кеглем, что значение (`.ui-input` — `--font-size-s`). */
 .timelapse-settings-row {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.timelapse-settings-row--wrap {
+  flex-wrap: wrap;
 }
 
 .timelapse-settings-label {
+  flex: 0 1 160px;
+  min-width: 0;
+  font-size: var(--font-size-s);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.timelapse-settings-hint {
+  flex: 1 1 100%;
+  min-width: 0;
   font-size: var(--font-size-xs);
   color: var(--text-dim);
 }
 
 /* Скорость — числовое поле ввода с клавиатуры (ревизия 6). */
-.timelapse-settings-speed-input {
+/* Селектор из двух классов перебивает `.ui-input { width: 100% }` из
+   `lib/ui/field.css` (волна 10: иначе поле вылезало за строку и давало
+   горизонтальный скролл диалога). */
+.timelapse-settings .timelapse-settings-speed-input {
   width: 140px;
+  max-width: 100%;
   flex: 0 0 auto;
 }
 
-/* Фильтр типов связей (волна 7): сводка и кнопка выбора общего пикера карты. */
+/* Фильтр типов связей (волна 7): заголовок крупнее обычной подписи поля,
+   сводка «Выбрано x из N» и кнопка выбора общего пикера карты. */
+.timelapse-settings-link-filter-label {
+  font-size: var(--font-size-m);
+  font-weight: var(--font-weight-bold);
+}
+
 .timelapse-settings-link-filter {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -447,31 +480,59 @@
   flex: 1 1 auto;
   min-width: 0;
   color: var(--text);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-s);
 }
 
-/* Период истории (волна 8, задача 8c67e1ef): «с… по…» — строки границ,
-   каждая со своим переключателем режима и полем точной даты. */
+/* Период истории (волна 8, задача 8c67e1ef; волна 9): «с… по…» — в одну
+   строку, каждая граница — имя + штатный select режима + поле даты. Поля дат
+   всегда на месте; доступность переключает режим select. */
 .timelapse-settings-period-bounds {
+  flex: 1 1 100%;
   display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .timelapse-settings-period-bounds[hidden] {
   display: none;
 }
 
-.timelapse-settings-period-row {
+.timelapse-settings-period-group {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 280px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.timelapse-settings-period-group .timelapse-settings-label {
+  flex: 0 0 auto;
+}
+
+.timelapse-settings .timelapse-settings-period-mode {
+  flex: 0 0 auto;
+  width: 160px;
+  max-width: 100%;
 }
 
 .timelapse-settings-period-date {
   display: flex;
+  flex: 1 1 140px;
+  min-width: 0;
 }
 
-.timelapse-settings-period-date[hidden] {
-  display: none;
+.timelapse-settings-period-date .date-field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.timelapse-settings-period-date .date-field-input {
+  width: auto;
+  flex: 1 1 0;
+  min-width: 0;
 }

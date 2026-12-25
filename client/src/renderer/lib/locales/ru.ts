@@ -3237,7 +3237,7 @@ export const ru = {
   'timelapse.settings.linkFilterHint':
     'Показывать на таймлапсе только выбранные типы связей; по умолчанию видны все.',
   'timelapse.settings.linkFilterAll': 'Все типы связей',
-  'timelapse.settings.linkFilterCount': 'Выбрано типов связей: %1',
+  'timelapse.settings.linkFilterCount': 'Выбрано %1 типов связей из %2',
   'timelapse.settings.linkFilterChange': 'Изменить',
   'timelapse.settings.linkFilterDialogTitle': 'Фильтр типов связей таймлапса',
   'timelapse.settings.period': 'Период',
@@ -3247,7 +3247,7 @@ export const ru = {
   'timelapse.settings.periodTo': 'По…',
   'timelapse.settings.periodBoundUnbounded': 'Без ограничений',
   'timelapse.settings.periodBoundToday': 'Текущая дата',
-  'timelapse.settings.periodBoundDate': 'Точная дата',
+  'timelapse.settings.periodBoundDate': 'Указанная дата',
   'timelapse.settings.periodDateTitle': 'Дата границы периода',
   'timelapse.settings.periodHint':
     'Период сужает шкалу и пределы воспроизведения: «с» — с начала дня, «по» — по конец дня; «текущая дата» следует за календарём.',
