@@ -329,16 +329,18 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   });
   screenshotBtn.classList.add('timelapse-screenshot-btn');
   // Ревизия 6: вписать всю показанную сеть в видимую область холста.
-  const fitBtn = uiButton({
-    label: t('timelapse.action.fitNetwork'),
+  // Ревизия 8 (волна 8, ошибка 24bd993c): кнопка — только иконка, подпись
+  // только во всплывающей подсказке (title/aria-label).
+  const fitBtn = iconButton({
+    icon: svgIcon('maximize'),
+    title: t('timelapse.action.fitNetwork'),
     role: 'secondary',
-    prefix: svgIcon('maximize'),
+    class: 'timelapse-fit-btn',
     disabled: true,
     onClick: () => {
       engine?.fitNetwork();
     },
   });
-  fitBtn.classList.add('timelapse-fit-btn');
   // Toggle панели условий отбора (волна 7, решение 17 ТП): иконка-фильтр,
   // нажатое состояние — панель открыта; при активном отборе и скрытой панели
   // иконка увеличивается и подсвечивается (сигнал «показаны не все мысли»).

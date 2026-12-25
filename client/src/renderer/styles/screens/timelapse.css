@@ -20,6 +20,7 @@
 
 .timelapse-toolbar {
   flex: 0 0 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -164,8 +165,17 @@
   min-width: 0;
 }
 
+/* Нижняя панель управления (решение 18 ТП; волна 8, ошибка 24bd993c):
+   укладывается в видимую ширину холста и не уходит под боковые панели.
+   Контейнер запроса — сама полоса: при нехватке ширины включается компактный
+   режим (`.timestrip` плотнее, поле даты сжимается). */
 .timelapse-strip-host {
   flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  container-type: inline-size;
+  container-name: timelapse-strip;
   padding: var(--space-2) var(--space-3) var(--space-3);
   background: var(--surface);
   border-top: 1px solid var(--border);
@@ -183,12 +193,15 @@
   flex-direction: row;
   align-items: center;
   gap: var(--space-3);
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .timestrip-axis {
   position: relative;
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 1 1 140px;
+  min-width: 80px;
   height: 44px;
   border-radius: var(--radius-sm);
   background: var(--surface-2);
@@ -255,11 +268,13 @@
 }
 
 /* Контейнер поля точной даты и кнопок справа от оси (ревизия 6): «в конец»,
-   «Старт/Стоп», поле даты, запись. Второго ряда с ползунком здесь нет. */
+   «Старт/Стоп», поле даты, запись. Второго ряда с ползунком здесь нет.
+   При нехватке ширины сжимается (решение 18 ТП), поле даты — первым. */
 .timestrip-controls {
   display: flex;
   align-items: center;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
   gap: var(--space-2);
 }
 
@@ -275,16 +290,42 @@
 }
 
 /* Поле точной даты — штатное поле ввода даты из свойств мысли
-   (`fieldInput` с `type="date"`): ширина как у прежнего поля в полосе. */
+   (`fieldInput` с `type="date"`): ширина как у прежнего поля в полосе;
+   при нехватке ширины сжимается (решение 18 ТП, задача волны 8). */
 .timestrip-date {
-  flex: 0 0 auto;
+  flex: 0 1 132px;
   width: 132px;
+  min-width: 0;
 }
 
 /* Переключатель записи ролика: иконка видеокамеры, нажатое состояние —
    `aria-pressed='true'` (вид — вариант `glyph` фасада `toggleButton`). */
 .timestrip-record {
   flex: 0 0 auto;
+}
+
+/* Компактный режим полосы (решение 18 ТП): при нехватке ширины холста
+   промежутки между иконками меньше, поле даты сжимается сильнее — панель
+   остаётся в видимой ширине, контролы не перекрываются. */
+@container timelapse-strip (max-width: 560px) {
+  .timestrip {
+    gap: var(--space-1);
+  }
+
+  .timestrip-controls {
+    gap: var(--space-1);
+  }
+
+  .timestrip-axis {
+    flex-basis: 120px;
+    min-width: 72px;
+  }
+
+  .timestrip-date {
+    flex: 1 1 92px;
+    width: auto;
+    min-width: 0;
+  }
 }
 
 /* Ползунок — тот же ряд, что ось: фасад uiSlider растянут по оси, его
@@ -408,3 +449,4 @@
   color: var(--text);
   font-size: var(--font-size-xs);
 }
+

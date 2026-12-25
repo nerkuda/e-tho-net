@@ -725,9 +725,10 @@ const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason: 'правки названия/цветов/типа/иконки видны на схеме сразу (ревизия 6)',
   },
   {
-    name: 'кнопка «Вписать сеть»: иконка maximize',
-    pattern: /prefix:\s*svgIcon\('maximize'\)/,
-    reason: 'кнопка «Вписать сеть» — иконка maximize фасада lib/ui (ревизия 6)',
+    name: 'кнопка «Вписать сеть»: только иконка maximize',
+    pattern: /icon:\s*svgIcon\('maximize'\)/,
+    reason:
+      'кнопка «Вписать сеть» — только иконка maximize фасада lib/ui, подпись во всплывающей подсказке (ревизия 6; волна 8, решение 7 ТП)',
   },
   {
     name: 'кнопка «Вписать сеть»: fitNetwork',
@@ -1856,7 +1857,7 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '90bf77540da1afdc';
+const SELF_SOURCE_SKELETON_HASH = '5074f7110e756f02';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '3f196730ebfdbcef' },

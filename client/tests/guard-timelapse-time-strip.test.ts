@@ -514,6 +514,18 @@ const SINGLE_ROW_CHECKS: readonly RequirementCheck[] = [
     pattern: /for \(const candidate of order\)[\s\S]*?generated\.length >= 2/,
     reason: 'ось подписывает крупнейшие периоды, влезающие между делениями: годы → месяцы → даты (ревизия 6, B1)',
   },
+  {
+    name: 'раскладка полосы: поле даты и контролы сжимаются (решение 18 ТП)',
+    pattern: /\.timestrip-date\s*\{[^}]*flex:\s*0 1 132px[^}]*min-width:\s*0/,
+    reason:
+      'при нехватке ширины поле даты сжимается, панель не уходит под боковые панели (решение 18 ТП, волна 8)',
+  },
+  {
+    name: 'раскладка полосы: компактный режим',
+    pattern: /@container timelapse-strip \(max-width:\s*560px\)[\s\S]*?\.timestrip-controls\s*\{[^}]*gap:/,
+    reason:
+      'при нехватке ширины холста включается компактный режим: плотнее иконки, поле даты сжимается сильнее (решение 18 ТП, волна 8)',
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -1373,7 +1385,7 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'a8225551fecb1f85';
+const SELF_SOURCE_SKELETON_HASH = 'c335c0ee48f1ac81';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: 'ce6d4ecaa49e4fa3' },
