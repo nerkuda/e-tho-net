@@ -36,14 +36,18 @@ import {
   findPeriodIndex,
   fullAxisWindow,
   gapPlaybackSeconds,
+  isAtLiveEnd,
   isAtToday,
   listPeriods,
   localDayOfMs,
   msOfLocalDay,
   networkAgeDays,
   nextPeriodStart,
+  normalizeTimelapsePeriod,
+  parseTimelapsePeriod,
   parseTimelapseSavedState,
   periodEnd,
+  periodIncludesNow,
   periodStart,
   searchTargetForThought,
   serializeTimelapseSavedState,
@@ -205,6 +209,167 @@ describe('timelapse time-strip: периоды и диапазон', () => {
   });
 });
 
+describe('timelapse time-strip: период истории (задача 8c67e1ef)', () => {
+  const now = at(2024, 6, 15, 12);
+  const history = historyOf({
+    thoughts: [['a', at(2024, 1, 20, 12), at(2024, 1, 20), at(2024, 1, 20), true, false]],
+  });
+
+  it('«вся история» и границы «без ограничений»/«текущая дата» — прежний диапазон', () => {
+    assert.deepEqual(computeTimeRange(history, 'day', 1, now, null), {
+      startMs: at(2024, 1, 20),
+      endMs: at(2024, 6, 15),
+    });
+    assert.deepEqual(
+      computeTimeRange(history, 'day', 1, now, {
+        from: { kind: 'unbounded' },
+        to: { kind: 'unbounded' },
+      }),
+      { startMs: at(2024, 1, 20), endMs: at(2024, 6, 15) },
+    );
+    assert.deepEqual(
+      computeTimeRange(history, 'day', 1, now, {
+        from: { kind: 'today' },
+        to: { kind: 'today' },
+      }),
+      { startMs: at(2024, 6, 15), endMs: at(2024, 6, 15) },
+    );
+    assert.deepEqual(
+      computeTimeRange(history, 'day', 1, now, {
+        from: { kind: 'unbounded' },
+        to: { kind: 'today' },
+      }),
+      { startMs: at(2024, 1, 20), endMs: at(2024, 6, 15) },
+    );
+  });
+
+  it('точные даты сужают диапазон: «с» — начало дня, «по» — конец дня включительно', () => {
+    const range = computeTimeRange(history, 'day', 1, now, {
+      from: { kind: 'date', date: '2024-05-10' },
+      to: { kind: 'date', date: '2024-05-20' },
+    });
+    assert.deepEqual(range, { startMs: at(2024, 5, 10), endMs: at(2024, 5, 20) });
+    assert.ok(range);
+    // Позиция вне периода прижимается к его границам.
+    assert.equal(clampPosition(at(2024, 5, 21), range, 'day', 1), at(2024, 5, 20));
+    assert.equal(clampPosition(at(2024, 5, 9), range, 'day', 1), at(2024, 5, 10));
+  });
+
+  it('границы выравниваются по сетке периода и не выходят за историю и «сегодня»', () => {
+    // Неделя: «с» ср 2024-05-08 → начало недели 2024-05-06; «по» пн 2024-05-20 → неделя с 20-го.
+    assert.deepEqual(
+      computeTimeRange(history, 'week', 1, now, {
+        from: { kind: 'date', date: '2024-05-08' },
+        to: { kind: 'date', date: '2024-05-20' },
+      }),
+      { startMs: at(2024, 5, 6), endMs: at(2024, 5, 20) },
+    );
+    // Месяц: «с» 2024-05-25 → май; «по» 2024-06-01 → июнь.
+    assert.deepEqual(
+      computeTimeRange(history, 'month', 1, now, {
+        from: { kind: 'date', date: '2024-05-25' },
+        to: { kind: 'date', date: '2024-06-01' },
+      }),
+      { startMs: at(2024, 5, 1), endMs: at(2024, 6, 1) },
+    );
+    // «с» раньше истории — начало по самой ранней мысли; «по» в будущем — «сегодня».
+    assert.deepEqual(
+      computeTimeRange(history, 'day', 1, now, {
+        from: { kind: 'date', date: '2020-01-01' },
+        to: { kind: 'date', date: '2030-01-01' },
+      }),
+      { startMs: at(2024, 1, 20), endMs: at(2024, 6, 15) },
+    );
+    // Противоречивый период («с» после «по») прижимается к границе «по».
+    assert.deepEqual(
+      computeTimeRange(history, 'day', 1, now, {
+        from: { kind: 'date', date: '2024-05-20' },
+        to: { kind: 'date', date: '2024-05-10' },
+      }),
+      { startMs: at(2024, 5, 10), endMs: at(2024, 5, 10) },
+    );
+    // Будущая «с» прижимается к «сегодня».
+    assert.deepEqual(
+      computeTimeRange(history, 'day', 1, now, {
+        from: { kind: 'date', date: '2024-09-01' },
+        to: { kind: 'unbounded' },
+      }),
+      { startMs: at(2024, 6, 15), endMs: at(2024, 6, 15) },
+    );
+  });
+
+  it('живой конец: «по» в прошлом замораживает картинку, «сегодня» и будущее — нет', () => {
+    const past = {
+      from: { kind: 'unbounded' as const },
+      to: { kind: 'date' as const, date: '2024-05-20' },
+    };
+    const todayBound = {
+      from: { kind: 'unbounded' as const },
+      to: { kind: 'today' as const },
+    };
+    const future = {
+      from: { kind: 'unbounded' as const },
+      to: { kind: 'date' as const, date: '2024-07-01' },
+    };
+    assert.equal(periodIncludesNow(null, now), true);
+    assert.equal(periodIncludesNow(todayBound, now), true);
+    assert.equal(periodIncludesNow(future, now), true);
+    assert.equal(periodIncludesNow(past, now), false);
+    // «По» = сегодняшний день — момент ещё внутри дня.
+    assert.equal(
+      periodIncludesNow(
+        { from: { kind: 'unbounded' }, to: { kind: 'date', date: '2024-06-15' } },
+        now,
+      ),
+      true,
+    );
+    const rangePast = { startMs: at(2024, 1, 20), endMs: at(2024, 5, 20) };
+    assert.equal(isAtLiveEnd(rangePast.endMs, rangePast, past, now), false);
+    const rangeToday = { startMs: at(2024, 1, 20), endMs: at(2024, 6, 15) };
+    assert.equal(isAtLiveEnd(rangeToday.endMs, rangeToday, null, now), true);
+    assert.equal(isAtLiveEnd(rangeToday.startMs, rangeToday, null, now), false);
+    // Недельный масштаб: «по» = вчера в этой же неделе — конец диапазона
+    // совпадает с началом недели, но день «по» уже прошёл — живой режим выключен.
+    const weekPast = {
+      from: { kind: 'unbounded' as const },
+      to: { kind: 'date' as const, date: '2024-06-14' },
+    };
+    assert.equal(
+      isAtLiveEnd(
+        at(2024, 6, 10),
+        { startMs: at(2024, 1, 15), endMs: at(2024, 6, 10) },
+        weekPast,
+        now,
+      ),
+      false,
+    );
+  });
+
+  it('нормализация и разбор периода: битые значения — «без ограничений» / вся история', () => {
+    assert.equal(parseTimelapsePeriod(null), null);
+    assert.equal(parseTimelapsePeriod('x'), null);
+    assert.deepEqual(
+      parseTimelapsePeriod({ from: { kind: 'date', date: 'не дата' }, to: { kind: 'today' } }),
+      { from: { kind: 'unbounded' }, to: { kind: 'today' } },
+    );
+    assert.deepEqual(normalizeTimelapsePeriod(null), null);
+    assert.deepEqual(
+      normalizeTimelapsePeriod({
+        from: { kind: 'date', date: '2024-02-30' },
+        to: { kind: 'unbounded' },
+      }),
+      { from: { kind: 'unbounded' }, to: { kind: 'unbounded' } },
+    );
+    assert.deepEqual(
+      normalizeTimelapsePeriod({
+        from: { kind: 'unbounded' },
+        to: { kind: 'date', date: '2024-05-01' },
+      }),
+      { from: { kind: 'unbounded' }, to: { kind: 'date', date: '2024-05-01' } },
+    );
+  });
+});
+
 describe('timelapse time-strip: ось, зум, тики, паузы, поиск', () => {
   it('зум оси: Ctrl+колесо меняет отрезок вокруг якоря, границы не выходят за диапазон', () => {
     const range = { startMs: at(2024, 1, 1), endMs: at(2024, 6, 1) };
@@ -351,6 +516,7 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
       filterName: '',
       filterSavedId: null,
       linkFilter: null,
+      period: null,
     });
     assert.equal(defaults.quality, '1080p');
     assert.equal(clampSpeed(0), TIMELAPSE_SPEED_MIN);
@@ -366,6 +532,7 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
         filterName: 'Мой отбор',
         filterSavedId: 'sf-1',
         linkFilter: { include_structural: false, type_ids: ['lt-1'] },
+        period: { from: { kind: 'date', date: '2024-05-01' }, to: { kind: 'today' } },
       }),
     );
     assert.equal(parsed.positionMs, at(2024, 3, 1));
@@ -376,6 +543,10 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(parsed.filterName, 'Мой отбор');
     assert.equal(parsed.filterSavedId, 'sf-1');
     assert.deepEqual(parsed.linkFilter, { include_structural: false, type_ids: ['lt-1'] });
+    assert.deepEqual(parsed.period, {
+      from: { kind: 'date', date: '2024-05-01' },
+      to: { kind: 'today' },
+    });
     assert.deepEqual(parseTimelapseSavedState('not json'), defaults);
     assert.deepEqual(parseTimelapseSavedState(''), defaults);
     assert.deepEqual(
@@ -392,17 +563,25 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
         filterName: '',
         filterSavedId: null,
         linkFilter: null,
+        period: { from: { kind: 'unbounded' }, to: { kind: 'date', date: '2024-06-30' } },
       }),
     );
     assert.equal(round.speedDaysPerSec, 0.1);
     assert.equal(round.quality, '720p');
     assert.equal(round.filter, null);
     assert.equal(round.linkFilter, null);
+    assert.deepEqual(round.period, {
+      from: { kind: 'unbounded' },
+      to: { kind: 'date', date: '2024-06-30' },
+    });
     // Битый фильтр типов связей — как «все типы» (дефолт таймлапса).
     assert.equal(
       parseTimelapseSavedState({ linkFilter: 'garbage' }).linkFilter,
       null,
     );
+    // Битый период — `null` (вся история сети).
+    assert.equal(parseTimelapseSavedState({ period: 'garbage' }).period, null);
+    assert.equal(parseTimelapseSavedState({ period: {} }).period !== null, true);
   });
 
   it('пересечение с id-набором отбора: только мысли набора и связи между ними (0a0e323e)', () => {

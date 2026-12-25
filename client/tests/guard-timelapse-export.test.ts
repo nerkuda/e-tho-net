@@ -628,13 +628,14 @@ const SCREEN_EXPORT_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'имя файла скриншота',
-    pattern: /suggestExportFilename\('screenshot', 'png', Date\.now\(\)\)/,
-    reason: 'имя PNG — с меткой времени',
+    pattern: /suggestExportFilename\('screenshot', 'png', dayClock\.nowMs\(\)\)/,
+    reason: 'имя PNG — с меткой времени (время — из общего источника «сегодня», задача 8c67e1ef)',
   },
   {
     name: 'имя файла ролика',
-    pattern: /suggestExportFilename\('video', result\.extension, Date\.now\(\)\)/,
-    reason: 'имя ролика — по фактическому расширению (mp4/webm)',
+    pattern: /suggestExportFilename\('video', result\.extension, dayClock\.nowMs\(\)\)/,
+    reason:
+      'имя ролика — по фактическому расширению (mp4/webm); время — из общего источника «сегодня» (задача 8c67e1ef)',
   },
   {
     name: 'предзагрузка логотипа',
@@ -1467,7 +1468,7 @@ describe('guard: экспорт таймлапса — скриншот и ро�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '54f889f2c5139ebb';
+const SELF_SOURCE_SKELETON_HASH = 'd6f1c3c6ea8830e5';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'экспорт чист: без DOM, Electron и сервера; константы и форматы на месте', hash: '90cd960c644d0ba6' },

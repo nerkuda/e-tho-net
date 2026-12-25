@@ -255,6 +255,12 @@ export interface TimelapseEngineHandle {
       scale: TimelapseScale;
       firstDayOfWeek: number;
       speedDaysPerSec: number;
+      /**
+       * Конец диапазона — «сегодня» (живой срез включён). `false` — период
+       * ограничен «по» в прошлом: на конце диапазона картинка заморожена
+       * (задача 8c67e1ef); не задано — как раньше, `true`.
+       */
+      liveEnd?: boolean;
     },
   ): void;
   /** Установить позицию вручную (ползунок, дата, поиск-перенос). */
@@ -753,6 +759,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let frame: TimelapseFrame | null = null;
   let positionMs = 0;
   let range: TimeRange | null = null;
+  /** Верхняя граница диапазона — «сегодня» (живой срез на конце диапазона). */
+  let liveEnd = true;
   let scale: TimelapseScale = 'day';
   let firstDayOfWeek = 1;
   let speedDaysPerSec = 1;
@@ -1818,9 +1826,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     if (index === null) return;
     // На «сегодня» (живой срез) актуальность/корзина применяются сразу —
     // правки редактора видны на схеме немедленно (ревизия 6); в прошлом
-    // действует граница периода (решение 4).
+    // действует граница периода (решение 4). Период с границей «по» в
+    // прошлом (задача 8c67e1ef) живой срез на конце диапазона не включает.
     const next = frameAt(index, positionMs, {
-      liveSnapshot: range !== null && isAtToday(positionMs, range),
+      liveSnapshot: range !== null && isAtToday(positionMs, range) && liveEnd,
     });
     applyFrame(next, { cameraEvent, fit: opts.fit });
   }
@@ -2429,6 +2438,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       index = nextIndex;
       positionMs = opts.positionMs;
       range = opts.range;
+      liveEnd = opts.liveEnd !== false;
       scale = opts.scale;
       firstDayOfWeek = opts.firstDayOfWeek;
       speedDaysPerSec = opts.speedDaysPerSec;

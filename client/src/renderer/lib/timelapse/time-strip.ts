@@ -125,7 +125,27 @@ export interface AxisTick {
   unit: TickUnit;
 }
 
-/** Настройки таймлапса (d32c34cd, 65e4d452): масштаб, скорость, качество, фильтр связей. */
+/** Режим границы периода истории (задача 8c67e1ef, волна 8 ТП aa432b2b). */
+export type TimelapsePeriodBoundKind = 'unbounded' | 'today' | 'date';
+
+/** Граница периода: «без ограничений», «текущая дата» или точная дата. */
+export interface TimelapsePeriodBound {
+  kind: TimelapsePeriodBoundKind;
+  /** Точная локальная дата `YYYY-MM-DD` (только для `kind === 'date'`). */
+  date?: string;
+}
+
+/**
+ * Период истории в настройках таймлапса (решение 5 ТП): «с… по…». Граница
+ * «текущая дата» динамическая — пересчитывается при смене локальных суток
+ * (общий источник `lib/today.ts`); `null` в состоянии — вся история сети.
+ */
+export interface TimelapsePeriod {
+  from: TimelapsePeriodBound;
+  to: TimelapsePeriodBound;
+}
+
+/** Настройки таймлапса (d32c34cd, 65e4d452): масштаб, скорость, качество, фильтр связей, период. */
 export interface TimelapseSettings {
   scale: TimelapseScale;
   speedDaysPerSec: number;
@@ -135,6 +155,8 @@ export interface TimelapseSettings {
    * связей (дефолт таймлапса, отличие от карты с `show_on_map`).
    */
   linkFilter: LinkTypeFilterInput | null;
+  /** Период истории (волна 8, задача 8c67e1ef); `null` — вся история сети. */
+  period: TimelapsePeriod | null;
 }
 
 /**
@@ -156,6 +178,8 @@ export interface TimelapseSavedState {
   filterSavedId: string | null;
   /** Фильтр типов связей; `null` — все типы связей видны. */
   linkFilter: LinkTypeFilterInput | null;
+  /** Период истории «с… по…»; `null` — вся история сети (задача 8c67e1ef). */
+  period: TimelapsePeriod | null;
 }
 
 /** Проверка значения масштаба. */
@@ -172,6 +196,47 @@ export function isTimelapseQuality(value: unknown): value is TimelapseQuality {
 export function clampSpeed(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return TIMELAPSE_SPEED_DEFAULT;
   return Math.min(TIMELAPSE_SPEED_MAX, Math.max(TIMELAPSE_SPEED_MIN, value));
+}
+
+/** Граница периода «без ограничений». */
+export function unboundedPeriodBound(): TimelapsePeriodBound {
+  return { kind: 'unbounded' };
+}
+
+/** Проверка режима границы периода. */
+export function isTimelapsePeriodBoundKind(value: unknown): value is TimelapsePeriodBoundKind {
+  return value === 'unbounded' || value === 'today' || value === 'date';
+}
+
+/** Нормализация границы периода: битая или «дата» без корректной даты — «без ограничений». */
+export function normalizeTimelapsePeriodBound(raw: unknown): TimelapsePeriodBound {
+  if (typeof raw !== 'object' || raw === null) return { kind: 'unbounded' };
+  const rec = raw as Record<string, unknown>;
+  if (rec.kind === 'today') return { kind: 'today' };
+  if (rec.kind === 'date') {
+    const date = typeof rec.date === 'string' ? rec.date.trim() : '';
+    return isValidLocalDay(date) ? { kind: 'date', date } : { kind: 'unbounded' };
+  }
+  return { kind: 'unbounded' };
+}
+
+/** Нормализация периода «с… по…»: `null` — вся история. */
+export function normalizeTimelapsePeriod(period: TimelapsePeriod | null): TimelapsePeriod | null {
+  if (period === null) return null;
+  return {
+    from: normalizeTimelapsePeriodBound(period.from),
+    to: normalizeTimelapsePeriodBound(period.to),
+  };
+}
+
+/** Разбор сохранённого периода «с… по…»: не объект — `null` (вся история сети). */
+export function parseTimelapsePeriod(raw: unknown): TimelapsePeriod | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const rec = raw as Record<string, unknown>;
+  return {
+    from: normalizeTimelapsePeriodBound(rec.from),
+    to: normalizeTimelapsePeriodBound(rec.to),
+  };
 }
 
 /** Локальная «голая дата» `YYYY-MM-DD` момента `ms` в поясе наблюдателя. */
@@ -276,22 +341,84 @@ export function earliestAppearanceMs(history: TimelapseHistory): number | null {
 }
 
 /**
- * Диапазон полосы времени (61c6cce2): от начала периода самой ранней даты
- * появления до начала периода «сегодня». Пустая сеть (мыслей нет) — `null`.
- * Будущая дата шкалу не продвигает: конец — всегда «сегодня», а начало выше
- * конца прижимается к нему (защита от даты создания в будущем).
+ * Начало периода масштаба, содержащего дату точной границы; `null` — дата
+ * невалидна. Граница «с» разворачивается в начало дня, «по» — в конец дня;
+ * на сетке периодов это период, содержащий указанный день.
+ */
+function periodBoundStart(
+  bound: TimelapsePeriodBound,
+  scale: TimelapseScale,
+  firstDayOfWeek: number,
+): number | null {
+  if (bound.kind !== 'date') return null;
+  const dayMs = msOfLocalDay(bound.date ?? '');
+  if (dayMs === null) return null;
+  return periodStart(dayMs, scale, firstDayOfWeek);
+}
+
+/**
+ * Диапазон полосы времени (61c6cce2; период — задача 8c67e1ef): от начала
+ * периода самой ранней даты появления (или границы «с» периода) до начала
+ * периода «сегодня» (или границы «по» периода). Пустая сеть (мыслей нет) —
+ * `null`. Будущая дата шкалу не продвигает: конец — не позже «сегодня»;
+ * начало выше конца прижимается к нему (защита от даты создания в будущем и
+ * противоречивого периода). Период сужает диапазон полосы и пределы
+ * воспроизведения; «с» = с начала указанного дня, «по» = по конец указанного
+ * дня.
  */
 export function computeTimeRange(
   history: TimelapseHistory,
   scale: TimelapseScale,
   firstDayOfWeek: number,
   nowMs: number,
+  period: TimelapsePeriod | null = null,
 ): TimeRange | null {
   const earliest = earliestAppearanceMs(history);
   if (earliest === null) return null;
-  const endMs = periodStart(nowMs, scale, firstDayOfWeek);
-  const startMs = Math.min(periodStart(earliest, scale, firstDayOfWeek), endMs);
+  const todayStart = periodStart(nowMs, scale, firstDayOfWeek);
+  let startMs = Math.min(periodStart(earliest, scale, firstDayOfWeek), todayStart);
+  let endMs = todayStart;
+  const from = period?.from ?? null;
+  if (from !== null && from.kind !== 'unbounded') {
+    const boundMs =
+      from.kind === 'today' ? todayStart : periodBoundStart(from, scale, firstDayOfWeek);
+    if (boundMs !== null) startMs = Math.max(startMs, boundMs);
+  }
+  const to = period?.to ?? null;
+  if (to !== null && to.kind !== 'unbounded') {
+    const boundMs =
+      to.kind === 'today' ? todayStart : periodBoundStart(to, scale, firstDayOfWeek);
+    if (boundMs !== null) endMs = Math.min(endMs, boundMs);
+  }
+  if (startMs > endMs) startMs = endMs;
   return { startMs, endMs };
+}
+
+/**
+ * Включает ли верхняя граница периода сегодняшний момент (живой режим на
+ * конце диапазона). «Без ограничений» и «текущая дата» — да; точная дата —
+ * пока день границы «по» не закончился (сегодня или в будущем).
+ */
+export function periodIncludesNow(period: TimelapsePeriod | null, nowMs: number): boolean {
+  const to = period?.to ?? null;
+  if (to === null || to.kind === 'unbounded' || to.kind === 'today') return true;
+  const dayStart = msOfLocalDay(to.date ?? '');
+  if (dayStart === null) return true;
+  return nextPeriodStart(dayStart, 'day', 1) > nowMs;
+}
+
+/**
+ * Позиция на живом конце диапазона: последняя позиция полосы И период не
+ * обрезан прошлым. На границе «по» в прошлом воспроизведение тоже
+ * останавливается, но картинка заморожена (живой режим не активен).
+ */
+export function isAtLiveEnd(
+  positionMs: number,
+  range: TimeRange,
+  period: TimelapsePeriod | null,
+  nowMs: number,
+): boolean {
+  return isAtToday(positionMs, range) && periodIncludesNow(period, nowMs);
 }
 
 /** Возраст сети в днях: от самой ранней даты появления до `nowMs`; пустая — `null`. */
@@ -647,6 +774,7 @@ export function defaultTimelapseSavedState(): TimelapseSavedState {
     filterName: '',
     filterSavedId: null,
     linkFilter: null,
+    period: null,
   };
 }
 
@@ -695,6 +823,7 @@ export function parseTimelapseSavedState(raw: unknown): TimelapseSavedState {
         ? record.filterSavedId
         : null,
     linkFilter: parseStoredCanvasLinkFilter(record.linkFilter),
+    period: parseTimelapsePeriod(record.period),
   };
 }
 
@@ -709,6 +838,7 @@ export function serializeTimelapseSavedState(state: TimelapseSavedState): string
     filterName: state.filterName,
     filterSavedId: state.filterSavedId,
     linkFilter: state.linkFilter,
+    period: normalizeTimelapsePeriod(state.period),
   });
 }
 

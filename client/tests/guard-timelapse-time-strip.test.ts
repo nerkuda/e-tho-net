@@ -261,6 +261,16 @@ const TIMELAPSE_REQUIRED_LOCALE_KEYS: readonly string[] = [
   'timelapse.settings.linkFilterCount',
   'timelapse.settings.linkFilterChange',
   'timelapse.settings.linkFilterDialogTitle',
+  'timelapse.settings.period',
+  'timelapse.settings.periodAll',
+  'timelapse.settings.periodCustom',
+  'timelapse.settings.periodFrom',
+  'timelapse.settings.periodTo',
+  'timelapse.settings.periodBoundUnbounded',
+  'timelapse.settings.periodBoundToday',
+  'timelapse.settings.periodBoundDate',
+  'timelapse.settings.periodDateTitle',
+  'timelapse.settings.periodHint',
   'timelapse.filterPanel.toggle',
   'timelapse.filterPanel.setFilter',
   'timelapse.scale.day',
@@ -362,6 +372,25 @@ const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
     pattern: /leadingItems:\s*\[[\s\S]*?timelapse\.filterPanel\.setFilter[\s\S]*?setFilterFromThought\(thoughtId,\s*title\)/,
     reason: 'команда облачка «Установить отбор» — первый пункт меню, применяет иерархию мысли (волна 7)',
   },
+  {
+    name: '«сегодня» — общий источник lib/today.ts',
+    pattern: /dayClock\.subscribe\(/,
+    reason:
+      'смена локальных суток отслеживается общим источником «сегодня» lib/today.ts, а не своими таймерами (задача 8c67e1ef)',
+  },
+  {
+    name: 'пересчёт диапазона при смене суток',
+    pattern:
+      /function handleDayChange\(\): void \{[\s\S]*?computeTimeRange\(history, scale, fdw\(\), dayClock\.nowMs\(\), saved\.period\)/,
+    reason:
+      'при смене календарного дня диапазон полосы, поле даты и живой режим двигаются за новым днём (задача 8c67e1ef)',
+  },
+  {
+    name: 'период передан в движок (живой конец)',
+    pattern: /liveEnd: periodIncludesNow\(saved\.period, dayClock\.nowMs\(\)\)/,
+    reason:
+      'движок получает признак «конец диапазона — сегодня»: граница «по» в прошлом выключает живой срез (задача 8c67e1ef)',
+  },
 ];
 
 /** Фасады диалога настроек: сегменты, числовое поле скорости, фильтр связей. */
@@ -386,6 +415,23 @@ const SETTINGS_FACADE_CHECKS: readonly RequirementCheck[] = [
     name: 'normalizeTimelapseLinkFilter',
     pattern: /normalizeTimelapseLinkFilter\s*\(/,
     reason: '«выбраны все типы» нормализуется в дефолт `null` (волна 7)',
+  },
+  {
+    name: 'границы периода: штатный компонент дат',
+    pattern: /dateField\(\{/,
+    reason:
+      'точная дата границы периода — штатный компонент дат lib/date-field, а не своё поле (задача 8c67e1ef)',
+  },
+  {
+    name: 'границы периода: общий календарь',
+    pattern: /openDatePeriodDialog\(/,
+    reason:
+      'календарь точной даты границы периода — существующий диалог «Дата/период» (задача 8c67e1ef)',
+  },
+  {
+    name: 'период нормализуется перед применением',
+    pattern: /normalizeTimelapsePeriod\(/,
+    reason: 'битые/пустые границы периода нормализуются перед сохранением (задача 8c67e1ef)',
   },
 ];
 
@@ -1385,7 +1431,7 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'c335c0ee48f1ac81';
+const SELF_SOURCE_SKELETON_HASH = 'aba5d6baf4bef1c6';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: 'ce6d4ecaa49e4fa3' },

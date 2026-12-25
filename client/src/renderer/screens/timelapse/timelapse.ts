@@ -65,6 +65,7 @@ import { cachedHomeId, getHomeId } from '../../lib/home.js';
 import { t } from '../../lib/i18n.js';
 import { onRoutedRealtimeEvent } from '../../lib/live/index.js';
 import { notice } from '../../lib/notice.js';
+import { dayClock } from '../../lib/today.js';
 import {
   searchSuggestSource,
   wireSuggest,
@@ -112,13 +113,16 @@ import {
   createTimeStrip,
   defaultScaleForAge,
   filterTimelapseHistory,
+  isAtLiveEnd,
   isAtToday,
   networkAgeDays,
   parseTimelapseSavedState,
+  periodIncludesNow,
   searchTargetForThought,
   serializeTimelapseSavedState,
   TIMELAPSE_STATE_KEY,
   type TimeRange,
+  type TimelapsePeriodBound,
   type TimelapseSavedState,
   type TimelapseScale,
   type TimelapseSettings,
@@ -279,7 +283,7 @@ export async function runScreenshotExport(hooks: ScreenshotExportHooks = {}): Pr
   if (clipped.status === 'ok') notifySuccess(t('timelapse.export.copied'));
   else notifyError(t('timelapse.export.clipboardFailed'));
   const saved = await etn.system.saveBinaryFile({
-    suggestedFilename: suggestExportFilename('screenshot', 'png', Date.now()),
+    suggestedFilename: suggestExportFilename('screenshot', 'png', dayClock.nowMs()),
     dataBase64,
     extensions: ['png'],
     labels: screenshotDialogLabels(),
@@ -663,12 +667,27 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
             : 'ready';
     view.setAttribute('data-timelapse-history-state', historyState);
     view.setAttribute('data-timelapse-scale', scale);
+    view.setAttribute('data-timelapse-today', dayClock.today());
     view.setAttribute('data-timelapse-range-start', range === null ? '' : String(range.startMs));
     view.setAttribute('data-timelapse-range-end', range === null ? '' : String(range.endMs));
     view.setAttribute('data-timelapse-position', positionMs === null ? '' : String(positionMs));
+    // Позиция на последней границе диапазона: «сегодня» или граница «по»
+    // периода (задача 8c67e1ef); живой срез дополнительно требует, чтобы
+    // период не был обрезан прошлым.
     view.setAttribute(
       'data-timelapse-at-today',
       range !== null && positionMs !== null && isAtToday(positionMs, range) ? 'true' : 'false',
+    );
+    view.setAttribute('data-timelapse-live', isLivePosition() ? 'true' : 'false');
+    view.setAttribute(
+      'data-timelapse-period-mode',
+      saved.period === null ? 'all' : 'custom',
+    );
+    view.setAttribute('data-timelapse-period-from', periodBoundAttr(saved.period?.from));
+    view.setAttribute('data-timelapse-period-to', periodBoundAttr(saved.period?.to));
+    view.setAttribute(
+      'data-timelapse-live-end',
+      periodIncludesNow(saved.period, dayClock.nowMs()) ? 'true' : 'false',
     );
     view.setAttribute('data-timelapse-playing', playing ? 'true' : 'false');
     view.setAttribute(
@@ -741,6 +760,24 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     return appliedFilter !== null && !filterPanelVisible;
   }
 
+  /** Атрибут границы периода для стенда: `unbounded` / `today` / `YYYY-MM-DD`. */
+  function periodBoundAttr(bound: TimelapsePeriodBound | undefined): string {
+    if (bound === undefined || bound.kind === 'unbounded') return 'unbounded';
+    if (bound.kind === 'today') return 'today';
+    return bound.date ?? 'unbounded';
+  }
+
+  /**
+   * Позиция на живом конце диапазона: последняя позиция полосы и период не
+   * обрезан прошлым (граница «по» — сегодня или не задана). На «сегодня» и на
+   * динамической границе «текущая дата» живые изменения применяются сразу; на
+   * границе «по» в прошлом картинка заморожена (решение 4/5 ТП).
+   */
+  function isLivePosition(): boolean {
+    if (range === null || positionMs === null) return true;
+    return isAtLiveEnd(positionMs, range, saved.period, dayClock.nowMs());
+  }
+
   /** Синхронизация toggle панели: нажатое состояние и индикатор 150 %. */
   function syncFilterToggle(): void {
     filterToggle.setPressed(filterPanelVisible);
@@ -809,6 +846,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       reason,
       positionMs,
       range,
+      liveEnd: periodIncludesNow(saved.period, dayClock.nowMs()),
       scale,
       firstDayOfWeek: fdw(),
       speedDaysPerSec: saved.speedDaysPerSec,
@@ -863,10 +901,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   function handleEnginePlaybackStop(): void {
     if (playing) {
       playing = false;
-      if (
-        (liveDirty || liveResync) &&
-        (range === null || positionMs === null || isAtToday(positionMs, range))
-      ) {
+      if ((liveDirty || liveResync) && isLivePosition()) {
         if (liveResync) {
           flushPersist();
           liveDirty = false;
@@ -892,8 +927,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     if (destroyed || history === null || loadedNetworkId === null) return;
     if (event.network_id !== loadedNetworkId) return;
     const update = applyTimelapseLiveEvent(history, event);
-    const visibleToday =
-      range === null || positionMs === null || isAtToday(positionMs, range);
+    const visibleToday = isLivePosition();
     if (update.resync) {
       liveEvents += 1;
       liveDirty = true;
@@ -924,7 +958,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     liveEvents += 1;
     history = update.history;
     appearance = appearanceByThoughtId(history);
-    const nextRange = computeTimeRange(history, scale, fdw(), Date.now());
+    const nextRange = computeTimeRange(history, scale, fdw(), dayClock.nowMs(), saved.period);
     if (nextRange !== null) {
       range = nextRange;
       if (positionMs === null || visibleToday) {
@@ -946,6 +980,39 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       syncStrip();
       syncAttrs();
     }
+  }
+
+  // --- Смена локальных суток (lib/today.ts, задача 8c67e1ef) ----------------
+
+  /**
+   * Смена календарного дня по локальному времени (таймлапс мог остаться
+   * открытым через полночь): граница «текущая дата», диапазон полосы, поле
+   * даты и живой режим двигаются за новым днём. Если пользователь смотрел
+   * живой конец диапазона — позиция идёт на новое «сегодня»; иначе остаётся
+   * (с прижатием к обновлённому диапазону).
+   */
+  function handleDayChange(): void {
+    if (destroyed || history === null || range === null) return;
+    const wasLive = isLivePosition();
+    const nextRange = computeTimeRange(history, scale, fdw(), dayClock.nowMs(), saved.period);
+    if (nextRange === null) return;
+    const rangeChanged = range.startMs !== nextRange.startMs || range.endMs !== nextRange.endMs;
+    range = nextRange;
+    if (positionMs === null || wasLive) {
+      positionMs = range.endMs;
+    } else {
+      positionMs = clampPosition(positionMs, range, scale, fdw());
+    }
+    saved.positionMs = positionMs;
+    if (rangeChanged || wasLive) {
+      cameraTarget = null;
+      updateFiltered();
+      applyEngineData(wasLive ? 'live' : 'scale');
+      syncAll();
+      persistState('now');
+      return;
+    }
+    syncAll();
   }
 
   // --- Сохранение состояния в ui_state (03b5f7fc) ---------------------------
@@ -1080,7 +1147,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
         return;
       }
       const saved = await etn.system.saveBinaryFile({
-        suggestedFilename: suggestExportFilename('video', result.extension, Date.now()),
+        suggestedFilename: suggestExportFilename('video', result.extension, dayClock.nowMs()),
         dataBase64,
         extensions: [result.extension],
         labels: videoDialogLabels(),
@@ -1132,7 +1199,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     syncAttrs();
     persistState(persist);
     if (source === 'engine' || engine === null) return;
-    if (isAtToday(clamped, range) && (liveDirty || liveResync)) {
+    if (isLivePosition() && (liveDirty || liveResync)) {
       if (liveResync) {
         flushPersist();
         liveDirty = false;
@@ -1172,6 +1239,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
         speedDaysPerSec: saved.speedDaysPerSec,
         quality: saved.quality,
         linkFilter: saved.linkFilter,
+        period: saved.period,
       },
       onApply: (next) => {
         applySettings(next);
@@ -1183,15 +1251,20 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     stopPlaybackInternal();
     const scaleChanged = saved.scale !== next.scale;
     const linkFilterChanged = JSON.stringify(saved.linkFilter) !== JSON.stringify(next.linkFilter);
+    const periodChanged = JSON.stringify(saved.period) !== JSON.stringify(next.period);
     saved = {
       ...saved,
       scale: next.scale,
       speedDaysPerSec: next.speedDaysPerSec,
       quality: next.quality,
       linkFilter: next.linkFilter,
+      period: next.period,
     };
     scale = next.scale;
-    range = history === null ? null : computeTimeRange(history, scale, fdw(), Date.now());
+    range =
+      history === null
+        ? null
+        : computeTimeRange(history, scale, fdw(), dayClock.nowMs(), saved.period);
     if (range === null) {
       positionMs = null;
       saved.positionMs = null;
@@ -1201,7 +1274,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     }
     cameraTarget = null;
     updateFiltered();
-    applyEngineData(linkFilterChanged && !scaleChanged ? 'filter' : 'scale');
+    applyEngineData(linkFilterChanged || periodChanged ? (scaleChanged ? 'scale' : 'filter') : 'scale');
     syncAll();
     persistState('now');
   }
@@ -1304,10 +1377,10 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       ]);
       if (seq !== loadSeq || destroyed) return;
       const parsed = parseTimelapseSavedState(rawSaved);
-      const nowMs = Date.now();
+      const nowMs = dayClock.nowMs();
       const ageDays = networkAgeDays(snapshot, nowMs);
       const effectiveScale = parsed.scale ?? defaultScaleForAge(ageDays);
-      const computedRange = computeTimeRange(snapshot, effectiveScale, fdw(), nowMs);
+      const computedRange = computeTimeRange(snapshot, effectiveScale, fdw(), nowMs, parsed.period);
       const nextPosition =
         computedRange === null
           ? null
@@ -1442,7 +1515,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     if (currentFdw !== lastFdw) {
       lastFdw = currentFdw;
       if (history !== null && range !== null) {
-        range = computeTimeRange(history, scale, currentFdw, Date.now());
+        range = computeTimeRange(history, scale, currentFdw, dayClock.nowMs(), saved.period);
         if (range === null) {
           positionMs = null;
           saved.positionMs = null;
@@ -1462,6 +1535,13 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
 
   liveUnsubscribe = onRoutedRealtimeEvent((event) => {
     handleLiveEvent(event);
+  });
+
+  // Общий источник «сегодня» (lib/today.ts): смена календарных суток во время
+  // работы — пересчёт границы «текущая дата», диапазона, поля даты и живого
+  // режима (задача 8c67e1ef).
+  const dayUnsubscribe = dayClock.subscribe(() => {
+    handleDayChange();
   });
 
   const localDriver: TimelapsePlaybackDriver = {
@@ -1501,6 +1581,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       unsubscribe();
       liveUnsubscribe?.();
       liveUnsubscribe = null;
+      dayUnsubscribe();
       if (playing) {
         playing = false;
         playbackDriver?.stop();

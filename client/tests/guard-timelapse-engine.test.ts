@@ -355,8 +355,9 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'живой срез «сегодня»: liveSnapshot',
-    pattern: /liveSnapshot: range !== null && isAtToday\(positionMs, range\)/,
-    reason: 'на «сегодня» актуальность/корзина применяются сразу, исторические позиции — по границе периода (ревизия 6)',
+    pattern: /liveSnapshot: range !== null && isAtToday\(positionMs, range\) && liveEnd/,
+    reason:
+      'на «сегодня» актуальность/корзина применяются сразу, исторические позиции — по границе периода (ревизия 6); период с границей «по» в прошлом выключает живой срез (задача 8c67e1ef)',
   },
   {
     name: 'удаление связи не сбрасывает узлы и укладку',
@@ -1857,7 +1858,7 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '5074f7110e756f02';
+const SELF_SOURCE_SKELETON_HASH = 'acec71b247a12c19';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '3f196730ebfdbcef' },

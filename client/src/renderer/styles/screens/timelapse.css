@@ -450,3 +450,28 @@
   font-size: var(--font-size-xs);
 }
 
+/* Период истории (волна 8, задача 8c67e1ef): «с… по…» — строки границ,
+   каждая со своим переключателем режима и полем точной даты. */
+.timelapse-settings-period-bounds {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.timelapse-settings-period-bounds[hidden] {
+  display: none;
+}
+
+.timelapse-settings-period-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.timelapse-settings-period-date {
+  display: flex;
+}
+
+.timelapse-settings-period-date[hidden] {
+  display: none;
+}
