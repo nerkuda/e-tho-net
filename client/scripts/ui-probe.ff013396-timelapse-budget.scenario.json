@@ -39,11 +39,11 @@
     {
       "name": "settings-ready",
       "timeout": 20000,
-      "waitFor": "(() => { const s = document.querySelector('.timelapse-settings .ui-slider'); return s !== null && s.getBoundingClientRect().width > 0; })()"
+      "waitFor": "(() => { const s = document.querySelector('.timelapse-settings .timelapse-settings-speed-input'); return s !== null && s.getBoundingClientRect().width > 0; })()"
     },
     {
       "name": "settings-speed-10",
-      "eval": "(() => { const rows = document.querySelectorAll('.timelapse-settings .timelapse-settings-row'); const speed = rows[1]?.querySelector('.ui-slider'); if (speed === null || speed === undefined) throw new Error('no-speed'); speed.value = '10'; speed.dispatchEvent(new Event('input', { bubbles: true })); speed.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const rows = document.querySelectorAll('.timelapse-settings .timelapse-settings-row'); const speed = rows[1]?.querySelector('.timelapse-settings-speed-input'); if (speed === null || speed === undefined) throw new Error('no-speed'); speed.value = '10'; speed.dispatchEvent(new Event('input', { bubbles: true })); speed.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "settings-apply",
@@ -55,7 +55,7 @@
       "timeout": 30000,
       "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return document.querySelector('.timelapse-settings') === null && view?.dataset.timelapseHistoryState === 'ready' && document.querySelector('.timelapse-canvas') !== null; })()"
     },
-    { "name": "start-playback", "click": ".timelapse-play-btn" },
+    { "name": "start-playback", "click": ".timestrip-play" },
     {
       "name": "playback-playing",
       "timeout": 15000,
@@ -83,7 +83,7 @@
         "fixedFontPx": true
       }
     },
-    { "name": "stop-playback", "click": ".timelapse-play-btn" },
+    { "name": "stop-playback", "click": ".timestrip-play" },
     {
       "name": "playback-stopped",
       "timeout": 15000,

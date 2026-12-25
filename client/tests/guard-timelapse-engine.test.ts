@@ -6,15 +6,21 @@
  * canvas (мини ↔ обычные по зуму), линии из свойств связи, драг-физика
  * d3-force, плавный зум штатным API, без DOM-слоя эллипсов и без
  * re-dispatch WheelEvent; предупреждений о медленности нет, единственное
- * уведомление — WebGL2; ревизия 4, 24.12.2026 — кегль 12 и иконка 18
+ * уведомление — движок не удалось запустить (движок force-graph работает на
+ * Canvas 2D, WebGL2 не нужен); ревизия 4, 24.12.2026 — кегль 12 и иконка 18
  * детального облачка фиксированы в экранных px (`cloudFillMetrics`), текст
  * переносится по ширине/высоте облачка (`wrapTitleLines`), отсечка внеэкранных
  * на драге отключена; ревизия 5, 24.12.2026 — вес = размер виден по ширине и
- * высоте (`cloudSize` 40 + степень·14, кап 220, высота 0.5), драг — штатная
- * волновая симуляция d3-force без lerp-вмешательства (`applyDragBoost(node)`
- * только пружины связей перетаскиваемой мысли ×2 и `velocityDecay`, плюс
- * разблокировка `d3AlphaMin(0)` на драге; без `d3ReheatSimulation` и усиления
- * заряда; `applyDragFollow`/`cloudDragFollow*` удалены).
+ * высоте (`cloudSize` 40 + floor(степень/5)·20, кап 220, высота 0.5), драг —
+ * штатная волновая симуляция d3-force без lerp-вмешательства
+ * (`applyDragBoost(node)` только пружины связей перетаскиваемой мысли ×2 и
+ * `velocityDecay`, плюс разблокировка `d3AlphaMin(0)` на драге; без
+ * `d3ReheatSimulation` и усиления заряда; `applyDragFollow`/`cloudDragFollow*`
+ * удалены); ревизия 6 — подсветка периода цветом `--frame-selected` (не
+ * `--frame-open`), рамка толще на детальном масштабе, подсвеченные мысли и
+ * текущая мысль рисуются поверх всех (`afterRender`), текущая мысль — как на
+ * карте (`--frame-open` + контрастный кант), живые правки редактора видны
+ * сразу (`refreshThoughts`, `liveSnapshot`, пересборка только связей).
  *
  * Правила (каждое — извлечённый чистый детектор, реальные источники читаются
  * напрямую):
@@ -63,23 +69,29 @@
  *     драйвер (`setTimelapsePlaybackDriver`), атрибут движка
  *     `data-timelapse-engine='force-graph'`, единственное уведомление
  *     «не удалось запустить движок» (`onWebglUnavailable`, `setWebglUnavailable`,
- *     `timelapse.engine.unavailable`) и иконки «Старт»/«Стоп»
- *     (`svgIcon('play')`, `svgIcon(playing ? 'stop' : 'play')`).
+ *     `timelapse.engine.unavailable`), кнопка «Вписать сеть»
+ *     (`svgIcon('maximize')`, `engine?.fitNetwork()`,
+ *     `timelapse.action.fitNetwork`), текущая мысль на схеме
+ *     (`setCurrentThought(currentThoughtId())`), живое отражение визуала
+ *     (`visualThoughtIds` → `refreshThoughts`) и обычное открытие мысли без
+ *     записи дня (`else openThoughtInEditor(thoughtId);`).
  *  5. Профиль облачка `timelapse` из фабрики ушёл (ревизия 24.12.2026):
  *     `CloudProfile` — четыре профиля; `reminder-indicators.ts` снова видит
  *     все облачка фабрики (`CLOUD_SELECTOR` без `:not`-исключения).
- *  6. Иконки `play`/`stop` фасада `lib/ui/icon.ts`: импорт Lucide `Play` и
- *     `Square`, имена в `IconName`, записи `CHROME_ICONS`.
+ *  6. Иконки фасада `lib/ui/icon.ts` (кнопки таймлапса, ревизия 6): импорт
+ *     Lucide `Play`, `Square`, `SkipBack`, `SkipForward`, `Video`, `Maximize`,
+ *     имена в `IconName`, записи `CHROME_ICONS`.
  *  7. Метрики производительности (`budget.ts`): ориентиры
  *     `TIMELAPSE_OPEN_BUDGET_MS = 2000`, `TIMELAPSE_FPS_WINDOW_MS = 5000`,
- *     `TIMELAPSE_MIN_FPS = 24` (ревизия 24.12.2026), `detectWebGL2`; функции
+ *     `TIMELAPSE_MIN_FPS = 24` (ревизия 24.12.2026), `detectWebGL2`
+ *     (совместимая проверка среды; движку Canvas 2D не требуется); функции
  *     решения о предупреждении (`overBudgetReason`) нет — предупреждений
  *     пользователю о медленности нет.
  *  8. Классы волны 4 (`EXPECTED_ENGINE_CLASSES`) используются движком/экраном
  *     и объявлены в `styles/screens/timelapse.css`; CSS-правила слоёв
- *     (канва, полотно canvas, подпись связи, заглушка, уведомление WebGL2)
- *     закреплены `CSS_CHECKS`; правил DOM-эллипсов/имён/слоя облачков в CSS
- *     нет (ревизия 24.12.2026).
+ *     (канва, полотно canvas, подпись связи, заглушка, уведомление о
+ *     недоступности движка) закреплены `CSS_CHECKS`; правил
+ *     DOM-эллипсов/имён/слоя облачков в CSS нет (ревизия 24.12.2026).
  *  9. Ключ `timelapse.engine.unavailable` есть во всех трёх словарях (`ru`,
  *     `en`, `zh`), ключей `timelapse.budget.*` нет (ревизия 24.12.2026).
  *
@@ -307,6 +319,56 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason: 'силуэт облачка фабрики с иконкой/текстом внутри — в canvas (7a6e7cdd)',
   },
   {
+    name: 'подсветка периода: цвет рамки --frame-selected',
+    pattern: /highlightFrame: read\('--frame-selected', read\('--selection', fallback\.highlightFrame\)\)/,
+    reason: 'цвет подсветки периода — роль выделенной мысли дизайн-системы, отличная от --frame-open текущей мысли (ревизия 6)',
+  },
+  {
+    name: 'подсветка периода: рамка толще на детальном масштабе',
+    pattern: /HIGHLIGHT_BORDER_WIDTH \+ HIGHLIGHT_BORDER_DETAIL_EXTRA \* detail/,
+    reason: 'рамка подсветки растёт с детализацией: обзорная 2 px, детальная 4 px (ревизия 6)',
+  },
+  {
+    name: 'подсветка периода: подпись над облачком цветом подсветки',
+    pattern: /ctx\.fillStyle = node\.highlighted \? highlightFrameCss : tokens\.text;/,
+    reason: 'подпись НАД облачком — цветом подсветки, подпись ВНУТРИ — цветом мысли/типа (ревизия 6)',
+  },
+  {
+    name: 'подсветка периода: подсвеченные мысли рисуются поверх всех (afterRender)',
+    pattern: /function afterRender\([\s\S]*?if \(!node\.visible \|\| !node\.highlighted\) continue;[\s\S]*?paintNodeObject\(node, ctx, scaleNow, node\.id === hoveredNodeId, false\);[\s\S]*?if \(currentThoughtId !== null\)/,
+    reason: 'подсвеченные периодом мысли и текущая мысль перерисовываются поверх остальных в обоих режимах (ревизия 6)',
+  },
+  {
+    name: 'текущая мысль: гало как на карте',
+    pattern: /function paintCurrentCloudHalo\(/,
+    reason: 'открытая в редакторе мысль помечается кольцом `--frame-open` и контрастным кантом, как `.cloud.halo` карты (ревизия 6)',
+  },
+  {
+    name: 'текущая мысль: setCurrentThought',
+    pattern: /setCurrentThought\(thoughtId\) \{[\s\S]*?currentThoughtId = next;[\s\S]*?requestRedraw\(\);/,
+    reason: 'экран передаёт текущую мысль в движок без перезагрузки (ревизия 6)',
+  },
+  {
+    name: 'живой визуал: refreshThoughts',
+    pattern: /refreshThoughts\(thoughtIds\) \{[\s\S]*?detailsCache\.delete\(id\)[\s\S]*?detailsEpoch\.set\(id/,
+    reason: 'правки названия/цветов/типа перечитывают детали мысли и перерисовывают кадр (ревизия 6)',
+  },
+  {
+    name: 'живой срез «сегодня»: liveSnapshot',
+    pattern: /liveSnapshot: range !== null && isAtToday\(positionMs, range\)/,
+    reason: 'на «сегодня» актуальность/корзина применяются сразу, исторические позиции — по границе периода (ревизия 6)',
+  },
+  {
+    name: 'удаление связи не сбрасывает узлы и укладку',
+    pattern: /if \(links\.length > lCount\) \{[\s\S]*?links = index\.links\.map\(\(row\) => makeLink\(row\)\);[\s\S]*?changed = true;/,
+    reason: 'создание/удаление связи в редакторе отражается без перезагрузки и без сброса укладки (ревизия 6)',
+  },
+  {
+    name: 'смена темы/слоя перекрашивает кадр',
+    pattern: /themeSignature\(\) === appliedThemeKey/,
+    reason: 'цвета подсветки/рамок следуют за темой и слоем (ревизия 6)',
+  },
+  {
     name: 'облачко: cloudDetailFactor',
     pattern: /cloudDetailFactor\(/,
     reason: 'плавный переход мини-облачко ↔ обычное облачко по зуму (7a6e7cdd)',
@@ -516,7 +578,7 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'клик: onNodeClick',
     pattern: /\.onNodeClick\(\(node\) => \{/,
-    reason: 'клик по облачку на паузе открывает «Дневник» (e66de4d9)',
+    reason: 'клик по облачку на паузе — редактор мысли или запись дневника периода (ревизия 6)',
   },
   {
     name: 'клик: onNodeRightClick',
@@ -576,7 +638,7 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'доступность: onWebglUnavailable',
     pattern: /callbacks\.onWebglUnavailable\(\)/,
-    reason: 'без движка/WebGL2 экран получает единственное пользовательское уведомление (97be1611)',
+    reason: 'при недоступности движка экран получает единственное пользовательское уведомление (97be1611)',
   },
   {
     name: 'данные: graphData',
@@ -645,7 +707,37 @@ const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'openThoughtInEditor',
     pattern: /openThoughtInEditor\(/,
-    reason: 'без записи периода клик открывает мысль на вкладке «Дневник» (e66de4d9)',
+    reason: 'без записи периода клик открывает мысль обычным образом, как на карте (ревизия 6)',
+  },
+  {
+    name: 'клик без записи периода — обычное открытие',
+    pattern: /else openThoughtInEditor\(thoughtId\);/,
+    reason: 'без записей дня в выбранном периоде вкладка «Дневник» не навязывается (ревизия 6)',
+  },
+  {
+    name: 'текущая мысль: currentThoughtId',
+    pattern: /engine\?\.setCurrentThought\(currentThoughtId\(\)\)/,
+    reason: 'открытая в редакторе мысль помечается на таймлапсе как текущая (ревизия 6)',
+  },
+  {
+    name: 'живой визуал: visualThoughtIds → refreshThoughts',
+    pattern: /const visualIds = update\.visualThoughtIds;[\s\S]*?engine\?\.refreshThoughts\(visualIds\)/,
+    reason: 'правки названия/цветов/типа/иконки видны на схеме сразу (ревизия 6)',
+  },
+  {
+    name: 'кнопка «Вписать сеть»: иконка maximize',
+    pattern: /prefix:\s*svgIcon\('maximize'\)/,
+    reason: 'кнопка «Вписать сеть» — иконка maximize фасада lib/ui (ревизия 6)',
+  },
+  {
+    name: 'кнопка «Вписать сеть»: fitNetwork',
+    pattern: /engine\?\.fitNetwork\(\)/,
+    reason: 'кнопка «Вписать сеть» вписывает видимую сеть в область холста (ревизия 6)',
+  },
+  {
+    name: 'ключ timelapse.action.fitNetwork',
+    pattern: /t\('timelapse\.action\.fitNetwork'\)/,
+    reason: 'подпись кнопки «Вписать сеть» — из словаря (ревизия 6)',
   },
   {
     name: 'showOutOfCanvasThoughtMenu',
@@ -693,14 +785,9 @@ const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason: 'состояние недоступности движка отражается атрибутом экрана',
   },
   {
-    name: 'иконка play',
-    pattern: /prefix:\s*svgIcon\('play'\)/,
-    reason: 'кнопка «Старт» — иконка play фасада lib/ui (ADR 7167fbe6)',
-  },
-  {
-    name: 'иконка stop',
-    pattern: /svgIcon\(playing \? 'stop' : 'play'\)/,
-    reason: 'во время воспроизведения кнопка показывает иконку stop',
+    name: 'время-полоса: кнопки Старт/Стоп и записи у полосы',
+    pattern: /onPlayToggle:\s*\(\) => \{[\s\S]*?togglePlay\(\);[\s\S]*?onRecordToggle:\s*\(pressed\) => \{[\s\S]*?handleRecordToggle\(pressed\);/,
+    reason: 'кнопки Старт/Стоп и записи вынесены к полосе времени (ревизия 6)',
   },
   {
     name: 'engine.setData',
@@ -714,7 +801,7 @@ const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
   },
 ];
 
-/** Иконки play/stop фасада `lib/ui/icon.ts`. */
+/** Иконки таймлапса фасада `lib/ui/icon.ts` (ревизия 6). */
 const ICON_SOURCE_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'импорт Play',
@@ -727,9 +814,29 @@ const ICON_SOURCE_CHECKS: readonly RequirementCheck[] = [
     reason: 'иконка stop — Lucide Square в фасаде (ADR 7167fbe6)',
   },
   {
+    name: 'импорт SkipBack',
+    pattern: /import \{[\s\S]*?\bSkipBack\b[\s\S]*?\} from 'lucide';/,
+    reason: 'кнопка «в начало» — Lucide SkipBack в фасаде (ревизия 6)',
+  },
+  {
+    name: 'импорт SkipForward',
+    pattern: /import \{[\s\S]*?\bSkipForward\b[\s\S]*?\} from 'lucide';/,
+    reason: 'кнопка «в конец» — Lucide SkipForward в фасаде (ревизия 6)',
+  },
+  {
+    name: 'импорт Video',
+    pattern: /import \{[\s\S]*?\bVideo\b[\s\S]*?\} from 'lucide';/,
+    reason: 'переключатель записи — Lucide Video в фасаде (ревизия 6)',
+  },
+  {
+    name: 'импорт Maximize',
+    pattern: /import \{[\s\S]*?\bMaximize\b[\s\S]*?\} from 'lucide';/,
+    reason: 'кнопка «Вписать сеть» — Lucide Maximize в фасаде (ревизия 6)',
+  },
+  {
     name: 'имена IconName',
-    pattern: /\|\s*'play'\s*\n\s*\|\s*'stop';/,
-    reason: 'имена play/stop объявлены в IconName фасада',
+    pattern: /\|\s*'play'\s*\n\s*\|\s*'stop'\s*\n\s*\|\s*'skip-back'\s*\n\s*\|\s*'skip-forward'\s*\n\s*\|\s*'video'\s*\n\s*\|\s*'maximize';/,
+    reason: 'имена play/stop/skip-back/skip-forward/video/maximize объявлены в IconName фасада',
   },
   {
     name: 'CHROME_ICONS play',
@@ -740,6 +847,26 @@ const ICON_SOURCE_CHECKS: readonly RequirementCheck[] = [
     name: 'CHROME_ICONS stop',
     pattern: /stop:\s*Square,/,
     reason: 'CHROME_ICONS отображает stop на Lucide Square',
+  },
+  {
+    name: 'CHROME_ICONS skip-back',
+    pattern: /'skip-back':\s*SkipBack,/,
+    reason: 'CHROME_ICONS отображает skip-back на Lucide SkipBack (ревизия 6)',
+  },
+  {
+    name: 'CHROME_ICONS skip-forward',
+    pattern: /'skip-forward':\s*SkipForward,/,
+    reason: 'CHROME_ICONS отображает skip-forward на Lucide SkipForward (ревизия 6)',
+  },
+  {
+    name: 'CHROME_ICONS video',
+    pattern: /video:\s*Video,/,
+    reason: 'CHROME_ICONS отображает video на Lucide Video (ревизия 6)',
+  },
+  {
+    name: 'CHROME_ICONS maximize',
+    pattern: /maximize:\s*Maximize,/,
+    reason: 'CHROME_ICONS отображает maximize на Lucide Maximize (ревизия 6)',
   },
 ];
 
@@ -782,7 +909,7 @@ const BUDGET_CONSTANT_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'detectWebGL2',
     pattern: /export function detectWebGL2\(\): boolean \{/,
-    reason: 'проверка WebGL2 — функция budget.ts: единственное пользовательское уведомление',
+    reason: 'совместимая проверка среды detectWebGL2 в budget.ts (движок Canvas 2D её не требует)',
   },
 ];
 
@@ -809,7 +936,7 @@ const CSS_CHECKS: readonly RequirementCheck[] = [
     reason: 'заглушка/подсказка показывается над холстом, пока нет кадра',
   },
   {
-    name: 'скрытое уведомление WebGL',
+    name: 'скрытое уведомление о недоступности движка',
     pattern: /\.timelapse-webgl-notice\.hidden\s*\{[^}]*display:\s*none;[^}]*\}/s,
     reason: 'единственное уведомление о недоступности движка скрывается классом hidden',
   },
@@ -1472,15 +1599,15 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
     reason: 'it проверки связей движка и экрана снят или его вызовы изменены',
   },
   {
-    name: 'якорь: иконки, уведомление WebGL и стили',
+    name: 'якорь: иконки, уведомление о движке и стили',
     pattern:
-      /it\(\s*'иконки play\/stop, уведомление WebGL2, метрики и стили на месте',\s*\(\)\s*=>\s*\{[\s\S]*?ICON_SOURCE_CHECKS[\s\S]*?BUDGET_CONSTANT_CHECKS[\s\S]*?engineClassViolations\(/,
-    reason: 'it проверки иконок, уведомления WebGL2, метрик и стилей снят или его вызовы изменены',
+      /it\(\s*'иконки, уведомление о недоступности движка, метрики и стили на месте',\s*\(\)\s*=>\s*\{[\s\S]*?ICON_SOURCE_CHECKS[\s\S]*?BUDGET_CONSTANT_CHECKS[\s\S]*?engineClassViolations\(/,
+    reason: 'it проверки иконок, уведомления о недоступности движка, метрик и стилей снят или его вызовы изменены',
   },
   {
     name: 'якорь: ключи словарей таймлапса',
     pattern:
-      /it\(\s*'ключ уведомления WebGL2 есть во всех трёх словарях, ключей бюджета нет',\s*\(\)\s*=>\s*\{[\s\S]*?localeKeyViolations\(/,
+      /it\(\s*'ключ уведомления о недоступности движка есть во всех трёх словарях, ключей бюджета нет',\s*\(\)\s*=>\s*\{[\s\S]*?localeKeyViolations\(/,
     reason: 'it проверки ключей словарей таймлапса снят или его вызовы изменены',
   },
   {
@@ -1509,7 +1636,7 @@ const GUARD_POSITIVE_BASELINE: readonly string[] = [
   'позитивы сторожа: якорь в первом it на месте',
   'якорь: границы модулей волны 4',
   'якорь: связи движка и экрана',
-  'якорь: иконки, уведомление WebGL и стили',
+  'якорь: иконки, уведомление о движке и стили',
   'якорь: ключи словарей таймлапса',
   'якорь: самопроверка логики сторожа исполняется',
   'якорь: линия имён кейсов самопроверки удерживается',
@@ -1617,7 +1744,7 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
     );
   });
 
-  it('иконки play/stop, уведомление WebGL2, метрики и стили на месте', () => {
+  it('иконки, уведомление о недоступности движка, метрики и стили на месте', () => {
     const reminder = directRead('lib/reminder-indicators.ts');
     const icon = directRead('lib/ui/icon.ts');
     const budget = directRead('lib/timelapse/budget.ts');
@@ -1659,7 +1786,7 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
     );
   });
 
-  it('ключ уведомления WebGL2 есть во всех трёх словарях, ключей бюджета нет', () => {
+  it('ключ уведомления о недоступности движка есть во всех трёх словарях, ключей бюджета нет', () => {
     const catalogs = new Map<string, string>();
     for (const file of BUDGET_LOCALE_FILES) {
       catalogs.set(file, directRead(`lib/locales/${file}`));
@@ -1729,13 +1856,13 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '98b7a9855a37b567';
+const SELF_SOURCE_SKELETON_HASH = '90bf77540da1afdc';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '3f196730ebfdbcef' },
   { name: 'движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', hash: 'a6ed8708e5bcea89' },
-  { name: 'иконки play/stop, уведомление WebGL2, метрики и стили на месте', hash: 'a7d5cc35ee9eaaa3' },
-  { name: 'ключ уведомления WebGL2 есть во всех трёх словарях, ключей бюджета нет', hash: 'dab5cd87a42173b5' },
+  { name: 'иконки, уведомление о недоступности движка, метрики и стили на месте', hash: '7715e78441c52b6e' },
+  { name: 'ключ уведомления о недоступности движка есть во всех трёх словарях, ключей бюджета нет', hash: '992079c1d89877e8' },
   { name: 'самопроверка логики сторожа', hash: '291cbbfa1b97f813' },
   { name: 'линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', hash: 'e2bd1ca42f46e233' },
   { name: 'позитивы сторожа: проверки реально исполняются в файле', hash: '50e1cfe0c5dcb594' },

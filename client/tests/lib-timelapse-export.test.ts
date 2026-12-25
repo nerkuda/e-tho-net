@@ -199,11 +199,11 @@ describe('export: облачко-силуэт мысли и имя над ним
     assert.equal(zero.height, CLOUD_MIN_HEIGHT);
     assert.equal(CLOUD_MIN_HEIGHT, 22);
     const size = cloudSize(9, false);
-    assert.equal(size.width, CLOUD_BASE_WIDTH + 9 * 14);
-    assert.equal(size.width, 166);
-    assert.equal(size.height, 83, 'высота = 0.5 ширины');
+    assert.equal(size.width, CLOUD_BASE_WIDTH + Math.floor(9 / 5) * 20);
+    assert.equal(size.width, 60);
+    assert.equal(size.height, 30, 'высота = 0.5 ширины');
     assert.equal(cloudCornerRadius(size.height), size.height / 2, 'скругление — половина высоты');
-    assert.equal(cloudCornerRadius(size.height), 41.5);
+    assert.equal(cloudCornerRadius(size.height), 15);
     assert.deepEqual(cloudEllipseRadii(size.width, size.height), {
       rx: size.width / 2,
       ry: size.height / 2,

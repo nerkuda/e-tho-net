@@ -24,12 +24,13 @@
  *  6. Композитор (`export-canvas.ts`), рекордер (`export-recorder.ts`) и
  *     движок (`engine.ts`) дают кадр ролика: логотип ETN, `captureStream(30)`,
  *     `MediaRecorder`, снимок `exportSnapshot` с облачками и полотном.
- *  7. Экран таймлапса собирает кнопку «Скриншот» и тумблер записи фасадами
- *     `lib/ui` (`uiButton`, `toggleButton`), вызывает `etn.system.*` и
+ *  7. Экран таймлапса собирает кнопку «Скриншот» фасадом `uiButton`, вызывает
+ *     `etn.system.*` и
  *     `startTimelapseRecording`/`composeScreenshotWithLogo`, сбрасывает
- *     переключатель и держит «Старт» на «сегодня» (310a577c); стили тумблера
- *     объявлены в `styles/screens/timelapse.css` с состоянием
- *     `[aria-pressed='true']`.
+ *     переключатель записи (`recordArmed`) и держит «Старт» на «сегодня»
+ *     (310a577c). Ревизия 6 (B2): верхняя кнопка «Запись» с текстом убрана —
+ *     переключатель записи с иконкой видеокамеры живёт у полосы времени
+ *     (его разметку и стили держит сторож `guard-timelapse-time-strip`).
  *  8. Ключи экспорта (кнопки, диалоги, уведомления, `mainFailure.invalidData`)
  *     есть во всех трёх словарях (`ru.ts`, `en.ts`, `zh.ts`).
  *
@@ -515,7 +516,7 @@ const ENGINE_EXPORT_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'graphCanvas',
     pattern: /graphCanvas: canvasEl instanceof HTMLCanvasElement \? canvasEl : null/,
-    reason: 'WebGL-полотно движка попадает в снимок кадра',
+    reason: 'полотно Canvas 2D движка попадает в снимок кадра',
   },
   {
     name: 'readCanvasDotColor',
@@ -538,17 +539,17 @@ const ICON_RASTER_CHECKS: readonly RequirementCheck[] = [
   },
 ];
 
-/** Экран таймлапса: кнопка, тумблер, запуск/останов записи и скриншот. */
+/** Экран таймлапса: кнопка скриншота, запись ролика и сброс переключателя. */
 const SCREEN_EXPORT_CHECKS: readonly RequirementCheck[] = [
   {
-    name: 'toggleButton',
-    pattern: /toggleButton\(\{/,
-    reason: 'переключатель записи — тумблер фасада lib/ui/toggle',
+    name: 'верхняя кнопка «Запись» убрана',
+    pattern: /^(?![\s\S]*timelapse-record-toggle)(?![\s\S]*timelapse\.record\.label)/,
+    reason: 'ревизия 6 (B2): верхняя кнопка «Запись» с текстом убрана — переключатель у полосы',
   },
   {
-    name: 'класс timelapse-record-toggle',
-    pattern: /extraClass: 'timelapse-record-toggle'/,
-    reason: 'тумблер записи получает класс владельца',
+    name: 'запись взводится переключателем у полосы',
+    pattern: /recordArmed = pressed;/,
+    reason: 'переключатель записи у полосы взводит запись до ближайшего «Старта» (ревизия 6)',
   },
   {
     name: 'класс timelapse-screenshot-btn',
@@ -559,11 +560,6 @@ const SCREEN_EXPORT_CHECKS: readonly RequirementCheck[] = [
     name: 'ключ timelapse.action.screenshot',
     pattern: /t\('timelapse\.action\.screenshot'\)/,
     reason: 'надпись кнопки — из словаря',
-  },
-  {
-    name: 'ключ timelapse.record.label',
-    pattern: /t\('timelapse\.record\.label'\)/,
-    reason: 'надпись тумблера записи — из словаря',
   },
   {
     name: 'etn.system.capturePage',
@@ -618,7 +614,7 @@ const SCREEN_EXPORT_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'запись со «Старта»',
     pattern: /if \(recordArmed\) startRecording\(\);/,
-    reason: 'включённый тумблер запускает запись с ближайшего «Старта»',
+    reason: 'включённый переключатель записи запускает запись с ближайшего «Старта»',
   },
   {
     name: 'конец записи на остановке',
@@ -657,27 +653,17 @@ const SCREEN_EXPORT_CHECKS: readonly RequirementCheck[] = [
   },
 ];
 
-/** Стили тумблера записи — вид владельца с нажатым состоянием. */
+/** Стили записи: верхний тумблер удалён, переключатель записи — у полосы. */
 const CSS_CHECKS: readonly RequirementCheck[] = [
   {
-    name: 'правило .timelapse-record-toggle',
-    pattern: /\.timelapse-record-toggle\s*\{/,
-    reason: 'тумблер записи имеет вид secondary-кнопки владельца',
+    name: 'правило .timelapse-record-toggle удалено',
+    pattern: /^(?![\s\S]*\.timelapse-record-toggle\b)/,
+    reason: 'ревизия 6 (B2): верхняя кнопка «Запись» с текстом убрана из панели',
   },
   {
-    name: 'правило [aria-pressed=true]',
-    pattern: /\.timelapse-record-toggle\[aria-pressed='true'\]\s*\{[^}]*background:/s,
-    reason: 'включённая запись выделяется состоянием aria-pressed',
-  },
-  {
-    name: 'правило :disabled',
-    pattern: /\.timelapse-record-toggle:disabled\s*\{/,
-    reason: 'недоступный тумблер записи приглушён',
-  },
-  {
-    name: 'правило :focus-visible',
-    pattern: /\.timelapse-record-toggle:focus-visible\s*\{/,
-    reason: 'тумблер записи имеет фокусное кольцо',
+    name: 'правило .timestrip-record объявлено',
+    pattern: /\.timestrip-record\s*\{/,
+    reason: 'переключатель записи у полосы имеет правило в timelapse.css (ревизия 6)',
   },
 ];
 
@@ -1481,7 +1467,7 @@ describe('guard: экспорт таймлапса — скриншот и ро�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'a5b4a0bf0e51c4b7';
+const SELF_SOURCE_SKELETON_HASH = '54f889f2c5139ebb';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'экспорт чист: без DOM, Electron и сервера; константы и форматы на месте', hash: '90cd960c644d0ba6' },

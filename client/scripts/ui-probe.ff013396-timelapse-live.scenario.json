@@ -1,6 +1,6 @@
 {
   "name": "ff013396-timelapse-live-filter",
-  "description": "Ревизия 4, 24.12.2026: фиксированный экранный кегль 12 px и иконка 18 px (fixedFontPx). GUI-сценарий задачи ff013396 (волна 4 ТП aa432b2b, сценарий c0d13c51 «живая сеть и отбор»; ревизия 24.12.2026 по приёмке заказчика, ошибка 24bd993c): ползунок на «сегодня», сеть живёт. Движок — force-graph (Canvas 2D): облачка-силуэты рисуются в canvas движка, DOM-слоя эллипсов нет; состояние движка читается программно (window.__etnTimelapseProbe). Проверяет: новые мысли и связи приходят на существующих WS-событиях и появляются на «сегодня» сразу (кадр и видимые счётчики, облачка в canvas, предупреждения о медленности нет); новая дневниковая запись подсвечивает цель в периоде; закрытие мысли на «сегодня» не убирает её до следующей границы периода; на прошлой позиции картинка заморожена (события копятся, кадр не меняется), возврат на «сегодня» применяет накопленное; отбор по ключевому слову в настройках и масштаб недели оставляют только отобранные мысли и связи между ними, подсвечивают неделю под ползунком. Тексты не сверяются — только DOM и программные значения. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ff013396-timelapse-live.scenario.json --out .tmp/ff013396/gui-live.",
+  "description": "Ревизия 4, 24.12.2026: фиксированный экранный кегль 12 px и иконка 18 px (fixedFontPx). GUI-сценарий задачи ff013396 (волна 4 ТП aa432b2b, сценарий c0d13c51 «живая сеть и отбор»; ревизия 24.12.2026 по приёмке заказчика, ошибка 24bd993c): ползунок на «сегодня», сеть живёт. Движок — force-graph (Canvas 2D): облачка-силуэты рисуются в canvas движка, DOM-слоя эллипсов нет; состояние движка читается программно (window.__etnTimelapseProbe). Проверяет: новые мысли и связи приходят на существующих WS-событиях и появляются на «сегодня» сразу (кадр и видимые счётчики, облачка в canvas, предупреждения о медленности нет); новая дневниковая запись подсвечивает цель в периоде; закрытие мысли на «сегодня» сразу делает её блёклой (ревизия 6: liveSnapshot, ошибка 24bd993c; в счётчиках кадра неактуальная мысль остаётся); на прошлой позиции картинка заморожена (события копятся, кадр не меняется), возврат на «сегодня» применяет накопленное; отбор по ключевому слову в настройках и масштаб недели оставляют только отобранные мысли и связи между ними, подсвечивают неделю под ползунком. Тексты не сверяются — только DOM и программные значения. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ff013396-timelapse-live.scenario.json --out .tmp/ff013396/gui-live.",
   "timeout": 180000,
   "stand": { "stubMain": true, "scenarioSeed": "ui-probe.17938f0d-timelapse-seed.mjs" },
   "steps": [
@@ -37,7 +37,7 @@
     },
     {
       "name": "to-today",
-      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .date-field-input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2099-01-01'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '2099-01-01'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "at-today-ready",
@@ -131,7 +131,7 @@
     },
     {
       "name": "move-to-past",
-      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .date-field-input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-11-16'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-11-16'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "past-frame-ready",
@@ -173,7 +173,7 @@
     },
     {
       "name": "back-to-today",
-      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .date-field-input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2099-01-01'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '2099-01-01'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "deferred-applied",

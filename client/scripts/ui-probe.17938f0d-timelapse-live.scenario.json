@@ -52,11 +52,11 @@
     },
     {
       "name": "single-row-strip",
-      "probe": "(() => { const strip = document.querySelector('.timestrip'); const axis = document.querySelector('.timestrip-axis'); const slider = document.querySelector('.timestrip-slider'); const controls = document.querySelector('.timestrip-controls'); return { sliderInAxis: slider !== null && slider.parentElement === axis, sliderNotInControls: controls !== null && controls.querySelector('.timestrip-slider') === null, controlsOnlyDate: controls !== null && controls.children.length === 1, stripIsRow: strip !== null && getComputedStyle(strip).flexDirection === 'row', sliderCursorGrab: slider !== null && getComputedStyle(slider).cursor === 'grab', draggingIdle: strip !== null && strip.dataset.timelapseDragging === 'false' }; })()",
+      "probe": "(() => { const strip = document.querySelector('.timestrip'); const axis = document.querySelector('.timestrip-axis'); const slider = document.querySelector('.timestrip-slider'); const controls = document.querySelector('.timestrip-controls'); return { sliderInAxis: slider !== null && slider.parentElement === axis, sliderNotInControls: controls !== null && controls.querySelector('.timestrip-slider') === null, controlsButtons: controls !== null && controls.children.length === 4 && controls.querySelector('.timestrip-jump-end') !== null && controls.querySelector('.timestrip-play') !== null && controls.querySelector('.timestrip-date') !== null && controls.querySelector('.timestrip-record') !== null, stripIsRow: strip !== null && getComputedStyle(strip).flexDirection === 'row', sliderCursorGrab: slider !== null && getComputedStyle(slider).cursor === 'grab', draggingIdle: strip !== null && strip.dataset.timelapseDragging === 'false' }; })()",
       "expect": {
         "sliderInAxis": true,
         "sliderNotInControls": true,
-        "controlsOnlyDate": true,
+        "controlsButtons": true,
         "stripIsRow": true,
         "sliderCursorGrab": true,
         "draggingIdle": true
@@ -105,11 +105,11 @@
     },
     {
       "name": "type-exact-date",
-      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .date-field-input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-10-10'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-10-10'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "exact-date-position",
-      "probe": "(async () => { const view = document.querySelector('.timelapse-view'); const list = await window.etn.networks.list(); const net = list.find((n) => n.id === '{{networkId}}'); const fdw = net?.first_day_of_week ?? 1; const d = new Date(2026, 9, 10); const jsDow = d.getDay(); const fdwJs = fdw === 7 ? 0 : fdw; const offset = (jsDow - fdwJs + 7) % 7; const weekStart = new Date(d.getFullYear(), d.getMonth(), d.getDate() - offset).getTime(); const hl = document.querySelector('.timestrip-highlight'); const pos = Number(view.dataset.timelapsePosition); const inp = document.querySelector('.timestrip-controls .date-field-input'); const pd = new Date(pos); const pad = (n) => (n < 10 ? '0' + n : String(n)); const posDay = pd.getFullYear() + '-' + pad(pd.getMonth() + 1) + '-' + pad(pd.getDate()); return { positionEqualsPeriodStart: pos === weekStart, inputShowsPositionDay: inp.value === posDay && inp.value.startsWith('2026-10-'), highlightStartsAtPosition: Number(hl?.getAttribute('data-period-start')) === pos, cameraCleared: view.dataset.timelapseCameraTarget === '', atTodayFalse: view.dataset.timelapseAtToday === 'false' }; })()",
+      "probe": "(async () => { const view = document.querySelector('.timelapse-view'); const list = await window.etn.networks.list(); const net = list.find((n) => n.id === '{{networkId}}'); const fdw = net?.first_day_of_week ?? 1; const d = new Date(2026, 9, 10); const jsDow = d.getDay(); const fdwJs = fdw === 7 ? 0 : fdw; const offset = (jsDow - fdwJs + 7) % 7; const weekStart = new Date(d.getFullYear(), d.getMonth(), d.getDate() - offset).getTime(); const hl = document.querySelector('.timestrip-highlight'); const pos = Number(view.dataset.timelapsePosition); const inp = document.querySelector('.timestrip-controls .timestrip-date'); const pd = new Date(pos); const pad = (n) => (n < 10 ? '0' + n : String(n)); const posDay = pd.getFullYear() + '-' + pad(pd.getMonth() + 1) + '-' + pad(pd.getDate()); return { positionEqualsPeriodStart: pos === weekStart, inputShowsPositionDay: inp.value === posDay && inp.value.startsWith('2026-10-'), highlightStartsAtPosition: Number(hl?.getAttribute('data-period-start')) === pos, cameraCleared: view.dataset.timelapseCameraTarget === '', atTodayFalse: view.dataset.timelapseAtToday === 'false' }; })()",
       "expect": {
         "positionEqualsPeriodStart": true,
         "inputShowsPositionDay": true,
@@ -173,12 +173,12 @@
     },
     {
       "name": "settings-defaults",
-      "probe": "(() => { const rows = document.querySelectorAll('.timelapse-settings .timelapse-settings-row'); const scaleBtns = [...(rows[0]?.querySelectorAll('.ui-segmented .ui-btn') ?? [])]; const speed = rows[1]?.querySelector('.ui-slider'); const qualityBtns = [...(rows[2]?.querySelectorAll('.ui-segmented .ui-btn') ?? [])]; const fe = document.querySelector('.timelapse-settings-filter .fe'); return { scaleButtons: scaleBtns.length === 3 && scaleBtns[1]?.getAttribute('aria-pressed') === 'true', speedRange: speed !== null && speed !== undefined && Number(speed.min) === 0.1 && Number(speed.max) === 30 && Number(speed.step) === 0.1 && Number(speed.value) === 1, qualityButtons: qualityBtns.length === 3 && qualityBtns[1]?.getAttribute('aria-pressed') === 'true', filterEditorPresent: fe !== null }; })()",
+      "probe": "(() => { const rows = document.querySelectorAll('.timelapse-settings .timelapse-settings-row'); const scaleBtns = [...(rows[0]?.querySelectorAll('.ui-segmented .ui-btn') ?? [])]; const speed = rows[1]?.querySelector('.timelapse-settings-speed-input'); const qualityBtns = [...(rows[2]?.querySelectorAll('.ui-segmented .ui-btn') ?? [])]; const fe = document.querySelector('.timelapse-settings-filter .fe'); return { scaleButtons: scaleBtns.length === 3 && scaleBtns[1]?.getAttribute('aria-pressed') === 'true', speedRange: speed !== null && speed !== undefined && Number(speed.min) === 0.1 && Number(speed.max) === 30 && Number(speed.step) === 0.1 && Number(speed.value) === 1, qualityButtons: qualityBtns.length === 3 && qualityBtns[1]?.getAttribute('aria-pressed') === 'true', filterEditorPresent: fe !== null }; })()",
       "expect": { "scaleButtons": true, "speedRange": true, "qualityButtons": true, "filterEditorPresent": true }
     },
     {
       "name": "settings-change-scale-quality-speed",
-      "eval": "(() => { const rows = document.querySelectorAll('.timelapse-settings .timelapse-settings-row'); const scaleBtns = rows[0]?.querySelectorAll('.ui-segmented .ui-btn') ?? []; if (scaleBtns.length !== 3) throw new Error('no-scale-buttons'); scaleBtns[2].click(); const qualityBtns = rows[2]?.querySelectorAll('.ui-segmented .ui-btn') ?? []; if (qualityBtns.length !== 3) throw new Error('no-quality-buttons'); qualityBtns[2].click(); const speed = rows[1]?.querySelector('.ui-slider'); if (speed === null || speed === undefined) throw new Error('no-speed'); speed.value = '15'; speed.dispatchEvent(new Event('input', { bubbles: true })); speed.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const rows = document.querySelectorAll('.timelapse-settings .timelapse-settings-row'); const scaleBtns = rows[0]?.querySelectorAll('.ui-segmented .ui-btn') ?? []; if (scaleBtns.length !== 3) throw new Error('no-scale-buttons'); scaleBtns[2].click(); const qualityBtns = rows[2]?.querySelectorAll('.ui-segmented .ui-btn') ?? []; if (qualityBtns.length !== 3) throw new Error('no-quality-buttons'); qualityBtns[2].click(); const speed = rows[1]?.querySelector('.timelapse-settings-speed-input'); if (speed === null || speed === undefined) throw new Error('no-speed'); speed.value = '15'; speed.dispatchEvent(new Event('input', { bubbles: true })); speed.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "filter-install-helpers",
@@ -243,7 +243,7 @@
       "timeout": 30000,
       "waitFor": "(async () => { if (document.querySelector('.timelapse-settings') !== null) return false; const view = document.querySelector('.timelapse-view'); return view?.dataset.timelapseFilterCount === '1' && view.dataset.timelapseVisibleThoughts === '1' && view.dataset.timelapseVisibleLinks === '0' && view.dataset.timelapseFilterLoading === 'false'; })()"
     },
-    { "name": "start-playback", "click": ".timelapse-play-btn" },
+    { "name": "start-playback", "click": ".timestrip-play" },
     {
       "name": "playback-playing",
       "timeout": 15000,
@@ -251,10 +251,10 @@
     },
     {
       "name": "playback-playing-state",
-      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const btn = document.querySelector('.timelapse-play-btn'); return { playing: view.dataset.timelapsePlaying === 'true', playDisabled: view.dataset.timelapsePlayDisabled === 'false', buttonTextPresent: (btn?.textContent ?? '').length > 0 }; })()",
-      "expect": { "playing": true, "playDisabled": true, "buttonTextPresent": true }
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const btn = document.querySelector('.timestrip-play'); return { playing: view.dataset.timelapsePlaying === 'true', playDisabled: view.dataset.timelapsePlayDisabled === 'false', buttonHasIcon: btn !== null && btn.querySelector('svg') !== null && (btn.getAttribute('aria-label') ?? '').length > 0 }; })()",
+      "expect": { "playing": true, "playDisabled": true, "buttonHasIcon": true }
     },
-    { "name": "stop-playback", "click": ".timelapse-play-btn" },
+    { "name": "stop-playback", "click": ".timestrip-play" },
     {
       "name": "playback-stopped",
       "timeout": 15000,
@@ -262,7 +262,7 @@
     },
     {
       "name": "future-date",
-      "eval": "(() => { const view = document.querySelector('.timelapse-view'); window.__rangeBefore = [Number(view.dataset.timelapseRangeStart), Number(view.dataset.timelapseRangeEnd)]; const inp = document.querySelector('.timestrip-controls .date-field-input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2099-01-01'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const view = document.querySelector('.timelapse-view'); window.__rangeBefore = [Number(view.dataset.timelapseRangeStart), Number(view.dataset.timelapseRangeEnd)]; const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '2099-01-01'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "future-date-clamped",

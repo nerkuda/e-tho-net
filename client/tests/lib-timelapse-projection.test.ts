@@ -173,6 +173,30 @@ describe('links and actuality boundaries', () => {
     assert.equal(frameAt(idxReopened, JAN3).nodeState[0], NODE_ACTIVE);
   });
 
+  it('ревизия 6: живой срез «сегодня» применяет актуальность и корзину сразу, история — по границе', () => {
+    // Мысль закрыта «сегодня» в 10:00: на исторической позиции JAN2 (до
+    // границы JAN3) она ещё активна, а в живом срезе «сегодня» — уже блёклая.
+    const closed = history({
+      thoughts: [
+        ['a', JAN1, JAN1, at(2026, 1, 2, 10), false, false],
+        ['b', JAN1, JAN1, at(2026, 1, 2, 10), true, true],
+      ],
+      links: [['l', 'a', 'b', JAN1, JAN1, true, false, null, null, null, null]],
+    });
+    const index = buildTimelapseIndex(closed, { scale: 'day' });
+    const historyFrame = frameAt(index, JAN2);
+    assert.equal(historyFrame.nodeState[0], NODE_ACTIVE);
+    assert.equal(historyFrame.nodeState[1], NODE_ACTIVE);
+    assert.equal(historyFrame.linkState[0], LINK_ACTIVE);
+    const liveFrame = frameAt(index, JAN2, { liveSnapshot: true });
+    assert.equal(liveFrame.nodeState[0], NODE_INACTIVE, 'закрытая мысль блёклая сразу');
+    assert.equal(liveFrame.nodeState[1], NODE_ABSENT, 'мысль в корзине исчезает сразу');
+    assert.equal(liveFrame.linkState[0], LINK_ABSENT, 'связь с мыслью в корзине уносится');
+    assert.equal(thoughtRowVisibleAt(index, 'b', JAN2), true);
+    assert.equal(thoughtRowVisibleAt(index, 'b', JAN2, { liveSnapshot: true }), false);
+    assert.equal(thoughtRowVisibleAt(index, 'a', JAN2, { liveSnapshot: true }), true);
+  });
+
   it('корзина: исчезновение только на границе периода; корзина+восстановление в том же периоде картинку не меняют', () => {
     const trashed = history({
       thoughts: [

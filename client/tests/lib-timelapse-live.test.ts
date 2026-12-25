@@ -210,6 +210,41 @@ describe('thought events', () => {
     assert.equal(visual.resync, false);
     assert.equal(visual.history, history, 'снимок не меняется и не копируется');
     assert.deepEqual(visual.history.thoughts[0], ['a', JAN1, JAN1, JAN1, true, false]);
+    assert.deepEqual(visual.visualThoughtIds, ['a'], 'визуал — движок перечитывает детали');
+  });
+
+  it('ревизия 6: правка названия/типа даёт changed и visualThoughtIds; актуальность — без них', () => {
+    const history = baseHistory();
+    const renamed = applyTimelapseLiveEvent(
+      history,
+      event('thought.updated', {
+        id: 'a',
+        changes: { title: 'Новое имя', type_id: 'type-2' },
+        version: 2,
+        updated_at_ms: at(2026, 1, 2, 15),
+      }),
+    );
+    assert.equal(renamed.changed, true);
+    assert.deepEqual(renamed.visualThoughtIds, ['a']);
+    assert.deepEqual(renamed.history.thoughts[0], [
+      'a',
+      JAN1,
+      at(2026, 1, 2, 15),
+      JAN1,
+      true,
+      false,
+    ]);
+    const deactivated = applyTimelapseLiveEvent(
+      history,
+      event('thought.updated', {
+        id: 'a',
+        changes: { active: false },
+        version: 2,
+        updated_at_ms: at(2026, 1, 2, 16),
+      }),
+    );
+    assert.equal(deactivated.changed, true);
+    assert.equal(deactivated.visualThoughtIds, undefined, 'актуальность ведёт проекция, не кэш деталей');
   });
 
   it('thought.updated: смена родителя или неизвестная мысль требует перезагрузки', () => {

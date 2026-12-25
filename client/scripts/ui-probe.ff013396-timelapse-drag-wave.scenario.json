@@ -69,7 +69,7 @@
     },
     {
       "name": "start-playback",
-      "click": ".timelapse-toolbar .timelapse-play-btn"
+      "click": ".timestrip-play"
     },
     {
       "name": "playback-reaches-today",

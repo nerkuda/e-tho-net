@@ -7,10 +7,11 @@
  * напрямую):
  *  1. Полоса времени — отдельный модуль `lib/timelapse/time-strip.ts`,
  *     который собирает контролы фасадами `lib/ui`: ползунок — `uiSlider`,
- *     поле точной даты — `dateField`; собственный `<input type="range">` /
- *     `createElement('input')` в модуле запрещён (стандарт a2488f05).
- *     Модуль знает о фасадах слайдера и поля даты (импорт), а не только
- *     упоминает их в комментариях: детектор смотрит вызовы с `(`.
+ *     поле точной даты — штатное поле даты свойств мысли
+ *     `fieldInput({ type: 'date' })` (ревизия 6, B3); собственный
+ *     `<input type="range">` / `createElement('input')` в модуле запрещён
+ *     (стандарт a2488f05). Модуль знает о фасадах слайдера и поля (импорт), а
+ *     не только упоминает их в комментариях: детектор смотрит вызовы с `(`.
  *  2. Классы `.timestrip*` из разметки модуля и правила CSS
  *     `styles/screens/timelapse.css` совпадают с линией
  *     `EXPECTED_STRIP_CLASSES`: ни использованный класс без правила, ни
@@ -23,24 +24,30 @@
  *     720p/1080p/4k, порог пустого промежутка 5 с, плашка 1000 мс, не больше
  *     8 тиков оси.
  *  5. Ключи `timelapse.*` полосы, поиска, настроек и состояний есть во всех
- *     трёх словарях (`ru`, `en`, `zh`) — адресно к новым ключам волны 3
- *     (общий паритет держит `guard-i18n-parity`, здесь — ключи таймлапса).
+ *     трёх словарях (`ru`, `en`, `zh`) — адресно к новым ключам волны 3 и
+ *     ревизии 6 (кнопки полосы, месяцы, «Вписать сеть», очистка условий).
  *  6. Экран `screens/timelapse/timelapse.ts` связан с новым модулем
- *     (`createTimeStrip`), историей (`etn.networks.timelapseHistory`),
- *     хранением позиции в `ui_state` (`etn.ui.setState` + ключ), настройками
- *     (`openTimelapseSettingsDialog`), отбором (серверный id-набор
- *     `etn.structures.queryIds` + клиентское пересечение
- *     `filterTimelapseHistory`), поиском (`searchTargetForThought`) и
- *     недоступностью «Старта» на «сегодня» (`isAtToday`).
+ *     (`createTimeStrip`, колбэки `onPlayToggle`/`onRecordToggle`), историей
+ *     (`etn.networks.timelapseHistory`), хранением позиции в `ui_state`
+ *     (`etn.ui.setState` + ключ), настройками (`openTimelapseSettingsDialog`),
+ *     отбором (серверный id-набор `etn.structures.queryIds` + клиентское
+ *     пересечение `filterTimelapseHistory`), поиском (`searchTargetForThought`)
+ *     и недоступностью «Старта» на «сегодня» (`isAtToday`). Верхняя кнопка
+ *     «Запись» с текстом убрана (ревизия 6, B2).
  *  7. Диалог настроек `screens/timelapse/settings-dialog.ts` собран фасадами:
- *     сегментный переключатель (`segmentedControl`), ползунок (`uiSlider`),
- *     единый редактор отбора (`buildFilterEditor`).
+ *     сегментный переключатель (`segmentedControl`), числовое поле скорости
+ *     (`fieldInput type=number`, 0,1–30, ревизия 6, B6) и единый редактор
+ *     отбора (`buildFilterEditor`).
  *  8. Полоса времени — единый ряд (ревизия 24.12.2026 по приёмке заказчика,
  *     ошибка 24bd993c): ползунок живёт внутри оси `.timestrip-axis`, отдельного
  *     ряда с ползунком нет; `.timestrip` — строка (`flex-direction: row`);
  *     у ползунка на оси вид захвата (`cursor: grab`), при перетаскивании —
  *     `cursor: grabbing` и подсветка бегунка, при наведении — подсветка
- *     бегунка. Шаблоны сверяются по склейке `time-strip.ts` + `timelapse.css`.
+ *     бегунка. Ревизия 6 (B1/B2): слева от оси кнопка «в начало», справа —
+ *     «в конец», Старт/Стоп, штатное поле даты и переключатель записи с
+ *     иконкой видеокамеры; разметка оси — динамические подписи (годы →
+ *     короткие месяцы → даты `DD.MM`). Шаблоны сверяются по склейке
+ *     `time-strip.ts` + `timelapse.css`.
  *
  * **Самопроверка (стандарт f36a5207, раздел «Самопроверка сторожа»).** Логика
  * сторожа — извлечённые чистые функции (`facadeViolations`,
@@ -148,7 +155,12 @@ const EXPECTED_STRIP_CLASSES: readonly string[] = [
   'timestrip',
   'timestrip-axis',
   'timestrip-controls',
+  'timestrip-date',
   'timestrip-highlight',
+  'timestrip-jump-end',
+  'timestrip-jump-start',
+  'timestrip-play',
+  'timestrip-record',
   'timestrip-skip',
   'timestrip-slider',
   'timestrip-tick',
@@ -219,6 +231,22 @@ const TIMELAPSE_REQUIRED_LOCALE_KEYS: readonly string[] = [
   'timelapse.strip.slider',
   'timelapse.strip.date',
   'timelapse.strip.skipping',
+  'timelapse.strip.start',
+  'timelapse.strip.end',
+  'timelapse.month.1',
+  'timelapse.month.2',
+  'timelapse.month.3',
+  'timelapse.month.4',
+  'timelapse.month.5',
+  'timelapse.month.6',
+  'timelapse.month.7',
+  'timelapse.month.8',
+  'timelapse.month.9',
+  'timelapse.month.10',
+  'timelapse.month.11',
+  'timelapse.month.12',
+  'timelapse.action.fitNetwork',
+  'timelapse.record.toggle',
   'timelapse.search.placeholder',
   'timelapse.search.ariaLabel',
   'timelapse.settings.button',
@@ -285,9 +313,24 @@ const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
     pattern: /isAtToday\s*\(/,
     reason: '«Старт» недоступен на позиции «сегодня» (a1f8ad49)',
   },
+  {
+    name: 'onPlayToggle полосы',
+    pattern: /onPlayToggle:\s*\(\) => \{[\s\S]*?togglePlay\(\);/,
+    reason: 'Старт/Стоп у полосы запускает воспроизведение (ревизия 6, B2)',
+  },
+  {
+    name: 'onRecordToggle полосы',
+    pattern: /onRecordToggle:\s*\(pressed\) => \{[\s\S]*?handleRecordToggle\(pressed\);/,
+    reason: 'переключатель записи у полосы включает/снимает запись ролика (ревизия 6, B2)',
+  },
+  {
+    name: 'верхняя кнопка «Запись» убрана',
+    pattern: /^(?![\s\S]*timelapse-record-toggle)(?![\s\S]*timelapse\.record\.label)/,
+    reason: 'верхняя кнопка «Запись» с текстом убрана из панели (ревизия 6, B2)',
+  },
 ];
 
-/** Фасады диалога настроек: сегменты, ползунок, единый редактор отбора. */
+/** Фасады диалога настроек: сегменты, числовое поле скорости, отбор. */
 const SETTINGS_FACADE_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'segmentedControl',
@@ -295,9 +338,10 @@ const SETTINGS_FACADE_CHECKS: readonly RequirementCheck[] = [
     reason: 'масштаб и качество ролика — сегментным переключателем lib/ui',
   },
   {
-    name: 'uiSlider',
-    pattern: /uiSlider\s*\(/,
-    reason: 'скорость 0,1–30 дней/с — ползунком фасада lib/ui/slider',
+    name: 'fieldInput: скорость',
+    pattern:
+      /fieldInput\(\{[\s\S]*?type: 'number'[\s\S]*?min: TIMELAPSE_SPEED_MIN[\s\S]*?max: TIMELAPSE_SPEED_MAX/,
+    reason: 'скорость 0,1–30 дней/с — числовым полем ввода фасада lib/ui/field (ревизия 6, B6)',
   },
   {
     name: 'buildFilterEditor',
@@ -356,6 +400,36 @@ const SINGLE_ROW_CHECKS: readonly RequirementCheck[] = [
       /data-timelapse-dragging\s*=\s*['"]true['"][^{]*::-webkit-slider-thumb[^{]*\{[^}]*(?:background|box-shadow)\s*:/,
     reason: 'бегунок ползунка обязан подсвечиваться при перетаскивании',
   },
+  {
+    name: 'кнопка «в начало» слева от оси',
+    pattern: /root\.append\(jumpStartBtn, axis, controls\)/,
+    reason: 'слева от шкалы — «в начало», справа — контролы (ревизия 6, B2)',
+  },
+  {
+    name: 'порядок контролов справа от оси',
+    pattern: /controls\.append\(jumpEndBtn, playBtn, dateRoot, recordToggle\.root\)/,
+    reason: 'справа от шкалы: «в конец», Старт/Стоп левее поля даты, затем запись (ревизия 6, B2)',
+  },
+  {
+    name: 'кнопки полосы — иконки фасада',
+    pattern: /svgIcon\(viewPlaying \? 'stop' : 'play'\)/,
+    reason: 'Старт/Стоп — иконки play/stop фасада lib/ui (ревизия 6, B2)',
+  },
+  {
+    name: 'переключатель записи — иконка видеокамеры',
+    pattern: /toggleButton\(\{[\s\S]*?icon: svgIcon\('video'\)[\s\S]*?variant: 'glyph'/,
+    reason: 'переключатель записи — иконка видеокамеры (нажатое состояние aria-pressed, ревизия 6, B2)',
+  },
+  {
+    name: 'штатное поле даты — fieldInput type=date',
+    pattern: /fieldInput\(\{[\s\S]*?type: 'date'/,
+    reason: 'поле точной даты — штатное поле даты свойств мысли с календарём (ревизия 6, B3)',
+  },
+  {
+    name: 'динамическая разметка оси: крупнейшие периоды',
+    pattern: /for \(const candidate of order\)[\s\S]*?generated\.length >= 2/,
+    reason: 'ось подписывает крупнейшие периоды, влезающие между делениями: годы → месяцы → даты (ревизия 6, B1)',
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -367,15 +441,17 @@ function stripCodeComments(text: string): string {
   return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 }
 
-/** Нарушения фасадов полосы: ползунок и поле даты — только `lib/ui`/даты. */
+/** Нарушения фасадов полосы: ползунок — `uiSlider`, поле даты — `fieldInput`. */
 function facadeViolations(sourceText: string): string[] {
   const code = stripCodeComments(sourceText);
   const violations: string[] = [];
   if (!code.includes('uiSlider(')) {
     violations.push('нет uiSlider — ползунок собирается только фасадом lib/ui/slider');
   }
-  if (!code.includes('dateField(')) {
-    violations.push('нет dateField — поле точной даты собирается только lib/date-field');
+  if (!code.includes('fieldInput(')) {
+    violations.push('нет fieldInput — поле точной даты собирается фасадом lib/ui/field');
+  } else if (!/type\s*:\s*['"]date['"]/.test(code)) {
+    violations.push('поле точной даты должно быть type=date — штатный календарь фасада lib/ui/field');
   }
   if (
     /type\s*=\s*['"]range['"]/.test(code) ||
@@ -389,7 +465,7 @@ function facadeViolations(sourceText: string): string[] {
 /** Классы `.timestrip*`, строковые литералы разметки модуля. */
 function usedStripClasses(sourceText: string): string[] {
   const set = new Set<string>();
-  for (const match of sourceText.matchAll(/['"](timestrip(?:-[a-z]+)?)['"]/g)) {
+  for (const match of sourceText.matchAll(/['"](timestrip(?:-[a-z]+)*)['"]/g)) {
     const value = match[1];
     if (value !== undefined) set.add(value);
   }
@@ -399,7 +475,7 @@ function usedStripClasses(sourceText: string): string[] {
 /** Классы `.timestrip*`, объявленные правилами CSS. */
 function declaredStripClasses(cssText: string): string[] {
   const set = new Set<string>();
-  for (const match of cssText.matchAll(/\.(timestrip(?:-[a-z]+)?)\b/g)) {
+  for (const match of cssText.matchAll(/\.(timestrip(?:-[a-z]+)*)\b/g)) {
     const value = match[1];
     if (value !== undefined) set.add(value);
   }
@@ -578,7 +654,8 @@ function assertNonEmptyLines(): void {
 // ---------------------------------------------------------------------------
 
 /** Чистые фикстуры для кейсов детекторов. */
-const FIXTURE_TS_CLEAN = "const s = uiSlider({}); const d = dateField({});\nconst a = div('timestrip');";
+const FIXTURE_TS_CLEAN =
+  "const s = uiSlider({}); const d = fieldInput({ type: 'date' });\nconst a = div('timestrip');";
 const FIXTURE_CSS_CLEAN = '.timestrip { color: red; }\n.timestrip-slider[hidden] { display: none; }';
 const FIXTURE_CHECKS: readonly RequirementCheck[] = [
   { name: 'ключ', pattern: /const KEY = 'ok';/, reason: 'ключ пропал' },
@@ -594,22 +671,32 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
   {
     name: 'facadeViolations: нет uiSlider — красный',
     run: () =>
-      assert.deepEqual(facadeViolations('const d = dateField({});'), [
+      assert.deepEqual(facadeViolations("const d = fieldInput({ type: 'date' });"), [
         'нет uiSlider — ползунок собирается только фасадом lib/ui/slider',
       ]),
   },
   {
-    name: 'facadeViolations: нет dateField — красный',
+    name: 'facadeViolations: нет fieldInput — красный',
     run: () =>
       assert.deepEqual(facadeViolations('const s = uiSlider({});'), [
-        'нет dateField — поле точной даты собирается только lib/date-field',
+        'нет fieldInput — поле точной даты собирается фасадом lib/ui/field',
       ]),
+  },
+  {
+    name: 'facadeViolations: поле даты не type=date — красный',
+    run: () =>
+      assert.deepEqual(
+        facadeViolations('const s = uiSlider({}); const d = fieldInput({});'),
+        ['поле точной даты должно быть type=date — штатный календарь фасада lib/ui/field'],
+      ),
   },
   {
     name: 'facadeViolations: собственный range — красный',
     run: () =>
       assert.deepEqual(
-        facadeViolations("const s = uiSlider({}); const d = dateField({}); input.type = 'range';"),
+        facadeViolations(
+          "const s = uiSlider({}); const d = fieldInput({ type: 'date' }); input.type = 'range';",
+        ),
         ['собственный input/range в модуле полосы запрещён'],
       ),
   },
@@ -854,7 +941,8 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
  */
 const SELF_CHECK_BASELINE: readonly string[] = [
   'facadeViolations: нет uiSlider — красный',
-  'facadeViolations: нет dateField — красный',
+  'facadeViolations: нет fieldInput — красный',
+  'facadeViolations: поле даты не type=date — красный',
   'facadeViolations: собственный range — красный',
   'facadeViolations: фасады на месте — чисто',
   'stripClassViolations: пустая линия — красный',
@@ -1187,7 +1275,7 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '0b44855813449598';
+const SELF_SOURCE_SKELETON_HASH = 'dac0a89a20faef62';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: 'ce6d4ecaa49e4fa3' },

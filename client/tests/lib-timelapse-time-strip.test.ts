@@ -5,9 +5,12 @@
  * Чистая модель проверяется без DOM: периоды по календарю (локальный пояс,
  * `first_day_of_week`), дата появления (ad53b39c), диапазон (61c6cce2),
  * масштаб по возрасту (2de6d77d), прижатие позиции (03b5f7fc), зум оси и тики
- * (2c7b1209), паузы и плашка «Перемотка…» (d5e7d388), поиск мысли (094c58ee),
+ * (2c7b1209; ревизия 6 — динамическая разметка года/месяца/дат), паузы и
+ * плашка «Перемотка…» (d5e7d388), поиск мысли (094c58ee),
  * кодек состояния в `ui_state`, пересечение с серверным id-набором отбора
- * (0a0e323e). DOM-часть (createTimeStrip) проверяется на общем DOM-шиме.
+ * (0a0e323e). DOM-часть (createTimeStrip) проверяется на общем DOM-шиме:
+ * кнопки у полосы (в начало/конец, Старт/Стоп, запись), штатное поле даты
+ * `fieldInput type=date`, переключатель записи.
  */
 
 import assert from 'node:assert/strict';
@@ -71,7 +74,7 @@ function historyOf(parts: Partial<TimelapseHistory> = {}): TimelapseHistory {
   };
 }
 
-/** Минимальный снимок DOM для createTimeStrip (dateField + uiSlider). */
+/** Минимальный снимок DOM для createTimeStrip (fieldInput + uiSlider). */
 function installShim(): void {
   (globalThis as any).HTMLElement = ShimElement;
   (globalThis as any).document = {
@@ -232,10 +235,6 @@ describe('timelapse time-strip: ось, зум, тики, паузы, поиск
     assert.equal(yearTicks[0]?.unit, 'year');
     assert.ok(yearTicks.length <= 8 && yearTicks.length >= 2);
     assert.match(yearTicks[0]?.label ?? '', /^\d{4}$/);
-    const monthWin = { startMs: at(2024, 1, 1), endMs: at(2024, 6, 1) };
-    const monthTicks = buildAxisTicks(monthWin, 1);
-    assert.equal(monthTicks[0]?.unit, 'month');
-    assert.ok(monthTicks.length <= 8);
     const dayWin = { startMs: at(2024, 3, 1), endMs: at(2024, 3, 8) };
     const dayTicks = buildAxisTicks(dayWin, 1);
     assert.equal(dayTicks[0]?.unit, 'day');
@@ -243,6 +242,37 @@ describe('timelapse time-strip: ось, зум, тики, паузы, поиск
     const weekWin = { startMs: at(2024, 3, 1), endMs: at(2024, 3, 25) };
     assert.equal(buildAxisTicks(weekWin, 1)[0]?.unit, 'week');
     assert.deepEqual(buildAxisTicks({ startMs: 10, endMs: 10 }, 1), []);
+  });
+
+  it('ревизия 6: один год — короткими месяцами, один месяц — датами, переход года — с годом', () => {
+    // Один год: годовые тики дали бы одну подпись — берутся месяцы с шагом 2.
+    const oneYear = buildAxisTicks({ startMs: at(2024, 1, 1), endMs: at(2025, 1, 1) }, 1);
+    assert.equal(oneYear.length, 6, 'в году шесть подписей месяцев с шагом 2');
+    assert.deepEqual(
+      oneYear.map((tick) => tick.unit),
+      ['month', 'month', 'month', 'month', 'month', 'month'],
+    );
+    assert.deepEqual(
+      oneYear.map((tick) => tick.label),
+      ['янв.', 'мар.', 'май', 'июл.', 'сен.', 'ноя.'],
+    );
+    // Полгода: месяцы без шага.
+    const halfYear = buildAxisTicks({ startMs: at(2024, 1, 1), endMs: at(2024, 7, 1) }, 1);
+    assert.equal(halfYear[0]?.unit, 'month');
+    assert.equal(halfYear[0]?.label, 'янв.');
+    assert.equal(halfYear.length, 6);
+    // Один месяц: месячный тик один — подписываются даты (недельный шаг).
+    const oneMonth = buildAxisTicks({ startMs: at(2024, 3, 1), endMs: at(2024, 4, 1) }, 1);
+    assert.equal(oneMonth[0]?.unit, 'week');
+    assert.ok(oneMonth.length >= 2 && oneMonth.length <= 8);
+    for (const tick of oneMonth) assert.match(tick.label, /^\d{2}\.\d{2}$/);
+    // Окно через границу года: месяц + год.
+    const crossYear = buildAxisTicks({ startMs: at(2025, 11, 1), endMs: at(2026, 3, 1) }, 1);
+    assert.equal(crossYear[0]?.unit, 'month');
+    assert.deepEqual(
+      crossYear.map((tick) => tick.label),
+      ['ноя. 2025', 'дек. 2025', 'янв. 2026', 'фев. 2026'],
+    );
   });
 
   it('пустой промежуток проматывается, если дольше 5 секунд на скорости (d5e7d388)', () => {
@@ -411,15 +441,29 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     const axis = strip.axis as unknown as ShimElement;
     const sliderShim = strip.slider as unknown as ShimElement;
 
-    // Один ряд (ревизия 24.12.2026, ошибка 24bd993c): ползунок — в оси, рядом
-    // с осью только поле точной даты; второго ряда с ползунком нет.
-    assert.equal(strip.root.children.length, 2, 'полоса — ось и поле даты в одном ряду');
+    // Один ряд (ревизия 24.12.2026, ошибка 24bd993c): ползунок — в оси; рядом
+    // с осью кнопки ревизии 6: слева «в начало», справа «в конец», Старт/Стоп,
+    // поле даты, запись. Второго ряда с ползунком нет.
+    assert.equal(strip.root.children.length, 3, 'полоса — кнопка «в начало», ось и контролы');
+    const jumpStartBtn = strip.root.children[0] as unknown as ShimElement;
+    assert.equal(jumpStartBtn.classList.contains('timestrip-jump-start'), true);
     assert.equal(sliderShim.parent, axis, 'ползунок живёт на оси');
     assert.equal(axis.querySelector('.timestrip-slider'), sliderShim);
-    const controls = strip.root.children[1] as unknown as ShimElement;
+    const controls = strip.root.children[2] as unknown as ShimElement;
     assert.equal(controls.querySelector('.timestrip-slider'), null, 'во втором ряду ползунка нет');
-    assert.equal(controls.children.length, 1, 'ряд контролов — только поле точной даты');
-    assert.equal(controls.children[0], strip.dateRoot as unknown as ShimElement);
+    assert.equal(controls.children.length, 4, 'ряд контролов — кнопка «в конец», Старт, дата, запись');
+    const jumpEndBtn = controls.children[0] as unknown as ShimElement;
+    const playBtn = controls.children[1] as unknown as ShimElement;
+    const dateInput = controls.children[2] as unknown as ShimElement;
+    const recordToggle = controls.children[3] as unknown as ShimElement;
+    assert.equal(jumpEndBtn.classList.contains('timestrip-jump-end'), true);
+    assert.equal(playBtn.classList.contains('timestrip-play'), true);
+    assert.equal(dateInput, strip.dateRoot as unknown as ShimElement);
+    assert.equal(dateInput.classList.contains('timestrip-date'), true);
+    assert.equal(dateInput.classList.contains('ui-input'), true);
+    assert.equal(dateInput.type, 'date', 'поле точной даты — штатное поле даты фасада lib/ui');
+    assert.equal(recordToggle.classList.contains('timestrip-record'), true);
+    assert.equal(recordToggle.getAttribute('aria-pressed'), 'false');
     assert.equal(strip.root.getAttribute('data-timelapse-dragging'), 'false');
 
     const highlight = axis.querySelector('.timestrip-highlight') as unknown as ShimElement;
@@ -427,7 +471,6 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(highlight.getAttribute('data-period-start'), String(at(2024, 3, 11)));
     assert.equal(highlight.getAttribute('data-period-end'), String(at(2024, 3, 12)));
     assert.ok(highlight.style.width !== '0%' && highlight.style.width !== '');
-    const dateInput = strip.dateRoot.children[0] as unknown as ShimElement;
     assert.equal(dateInput.value, localDayOfMs(range.startMs));
 
     // Вид захвата: mousedown на ползунке поднимает подсветку drag, mouseup снимает.
@@ -494,6 +537,66 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(strip.slider.disabled, true);
     assert.equal(dateInput.disabled, true);
     assert.equal(highlight.hidden, true);
+    strip.destroy();
+  });
+
+  it('createTimeStrip: кнопки полосы — в начало/конец, Старт/Стоп, запись (ревизия 6)', () => {
+    const positions: number[] = [];
+    let playToggles = 0;
+    const records: boolean[] = [];
+    const strip = createTimeStrip({
+      firstDayOfWeek: 1,
+      onPositionChange: (ms) => positions.push(ms),
+      onPlayToggle: () => {
+        playToggles += 1;
+      },
+      onRecordToggle: (pressed) => records.push(pressed),
+    });
+    const range = { startMs: at(2024, 3, 11), endMs: at(2024, 3, 14) };
+    strip.setState({ range, scale: 'day', positionMs: at(2024, 3, 13) });
+    const controls = strip.root.children[2] as unknown as ShimElement;
+    const jumpStartBtn = strip.root.children[0] as unknown as ShimElement;
+    const jumpEndBtn = controls.children[0] as unknown as ShimElement;
+    const playBtn = controls.children[1] as unknown as ShimElement;
+    const recordToggle = controls.children[3] as unknown as ShimElement;
+    assert.equal(jumpStartBtn.disabled, false);
+    assert.equal(jumpEndBtn.disabled, false);
+    assert.equal(playBtn.disabled, false);
+    assert.equal(recordToggle.disabled, false);
+
+    jumpStartBtn.fire('click');
+    assert.equal(strip.root.getAttribute('data-timelapse-position'), String(range.startMs));
+    jumpEndBtn.fire('click');
+    assert.equal(strip.root.getAttribute('data-timelapse-position'), String(range.endMs));
+    assert.deepEqual(positions, [range.startMs, range.endMs]);
+
+    playBtn.fire('click');
+    assert.equal(playToggles, 1);
+    strip.setState({
+      range,
+      scale: 'day',
+      positionMs: range.startMs,
+      playing: true,
+      playDisabled: false,
+      recordPressed: true,
+      recordDisabled: false,
+    });
+    assert.equal(playBtn.title, 'Стоп');
+    assert.equal(recordToggle.getAttribute('aria-pressed'), 'true');
+    recordToggle.fire('click');
+    assert.deepEqual(records, [false], 'нажатый переключатель записи снимается кликом');
+    strip.setState({ range, scale: 'day', positionMs: range.startMs, recordPressed: true });
+    assert.equal(recordToggle.getAttribute('aria-pressed'), 'true');
+    recordToggle.fire('click');
+    assert.deepEqual(records, [false, false]);
+    recordToggle.fire('click');
+    assert.deepEqual(records, [false, false, true]);
+
+    strip.setState({ range: null, scale: 'day', positionMs: null, disabled: true });
+    assert.equal(jumpStartBtn.disabled, true);
+    assert.equal(jumpEndBtn.disabled, true);
+    assert.equal(playBtn.disabled, true);
+    assert.equal(recordToggle.disabled, true);
     strip.destroy();
   });
 

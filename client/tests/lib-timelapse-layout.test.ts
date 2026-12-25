@@ -22,7 +22,8 @@ import {
   CLOUD_CHIP_PAD_LEFT,
   CLOUD_CHIP_PAD_RIGHT,
   CLOUD_CHIP_PAD_Y,
-  CLOUD_DEGREE_SCALE,
+  CLOUD_DEGREE_STEP_LINKS,
+  CLOUD_DEGREE_STEP_WIDTH,
   CLOUD_FONT_PX,
   CLOUD_FULL_MIN_PX,
   CLOUD_GAP_PX,
@@ -70,16 +71,17 @@ import {
 } from '../src/renderer/lib/timelapse/layout.js';
 import { DAY_MS } from '../src/renderer/lib/timelapse/time-strip.js';
 
-describe('cloudSize (вес = размер, 851c65e6; ревизия 5: ширина и высота)', () => {
+describe('cloudSize (вес = размер, 851c65e6; ревизия 6: градация ступенями)', () => {
   it('Москва (10 связей) заметно больше Аптеки (3 связи): пропорция высот ≥ 1.8×', () => {
     assert.equal(CLOUD_BASE_WIDTH, 40);
-    assert.equal(CLOUD_DEGREE_SCALE, 14);
+    assert.equal(CLOUD_DEGREE_STEP_LINKS, 5);
+    assert.equal(CLOUD_DEGREE_STEP_WIDTH, 20);
     assert.equal(CLOUD_MAX_WIDTH, 220);
     assert.equal(CLOUD_HEIGHT_RATIO, 0.5);
     const moscow = cloudSize(10, false);
     const apteka = cloudSize(3, false);
-    assert.deepEqual(moscow, { width: 180, height: 90 });
-    assert.deepEqual(apteka, { width: 82, height: 41 });
+    assert.deepEqual(moscow, { width: 80, height: 40 });
+    assert.deepEqual(apteka, { width: 40, height: 22 });
     assert.ok(moscow.height / apteka.height >= 1.8, 'высота Москвы ≥ 1.8× высоты Аптеки');
     assert.ok(moscow.width / apteka.width >= 1.8, 'ширина Москвы ≥ 1.8× ширины Аптеки');
     const zero = cloudSize(0, false);
@@ -87,8 +89,14 @@ describe('cloudSize (вес = размер, 851c65e6; ревизия 5: шири
     assert.equal(zero.height, CLOUD_MIN_HEIGHT, 'минимум высоты — 22 (не меньше чипа)');
     assert.equal(CLOUD_MIN_HEIGHT, CLOUD_CHIP_HEIGHT);
     assert.equal(CLOUD_CHIP_HEIGHT, CLOUD_CHIP_ICON + 2 + 2);
+    // Ступени: 0–4 → 40×22, 5–9 → 60×30, 10–14 → 80×40, 15–19 → 100×50, 20–24 → 120×60.
+    assert.deepEqual(cloudSize(4, false), { width: 40, height: 22 });
+    assert.deepEqual(cloudSize(5, false), { width: 60, height: 30 });
+    assert.deepEqual(cloudSize(9, false), { width: 60, height: 30 });
+    assert.deepEqual(cloudSize(14, false), { width: 80, height: 40 });
+    assert.deepEqual(cloudSize(15, false), { width: 100, height: 50 });
+    assert.deepEqual(cloudSize(20, false), { width: 120, height: 60 });
     const few = cloudSize(1, false);
-    assert.deepEqual(few, { width: 54, height: 27 });
     const many = cloudSize(16, false);
     assert.ok(many.width > few.width);
     assert.ok(many.height > few.height, 'высота растёт с весом');
@@ -109,6 +117,8 @@ describe('cloudSize (вес = размер, 851c65e6; ревизия 5: шири
   it('потолок ширины 220 (высота 110) и подсветка +25 %', () => {
     assert.equal(cloudSize(10000, false).width, CLOUD_MAX_WIDTH);
     assert.equal(cloudSize(10000, false).height, 110);
+    assert.equal(cloudSize(45, false).width, CLOUD_MAX_WIDTH, 'кап достигается на 45 связях');
+    assert.equal(cloudSize(45, false).height, 110);
     assert.equal(cloudSize(10000, true).width, Math.round(CLOUD_MAX_WIDTH * HIGHLIGHT_SIZE_SCALE));
     const plain = cloudSize(9, false);
     const bright = cloudSize(9, true);

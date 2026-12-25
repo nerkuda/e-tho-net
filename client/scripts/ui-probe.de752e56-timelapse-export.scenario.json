@@ -1,6 +1,6 @@
 {
   "name": "de752e56-timelapse-export",
-  "description": "GUI-сценарий задачи de752e56 (волна 5 ТП aa432b2b, сценарий 01bd76fd «похвастаться сетью»): экспорт таймлапса. Проверяет DOM-уровень без живой записи ролика (скрытое окно тормозит rAF — ролик пользователь проверяет на видимом клиенте): кнопка «Скриншот» и тумблер записи в строке над холстом, доступность по готовности истории; клик «Скриншот» — снимок страницы через system.capturePage с логотипом ETN (system.writeClipboardImage): первый клик с отменённым диалогом показывает в статусной строке «Скриншот скопирован в буфер обмена» (одновременное чтение ОС-буфера в стенде недоступно — буфер не читается ни Electron, ни PowerShell этого окружения), второй клик предлагает сохранение в {{workDir}}/etn-shot.png (стаб showSaveDialog, шаг fileLog сверяет два вызова с заголовком и фильтром PNG); сохранённый PNG проверяется после прогона (логотип ETN в левом нижнем углу). Затем переключатель записи включается и снимается без записи; на «сегодня» при включённой записи «Старт» ничего не делает (310a577c). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.de752e56-timelapse-export.scenario.json --work .tmp/de752e56/stand --out .tmp/de752e56/out.",
+  "description": "GUI-сценарий задачи de752e56 (волна 5 ТП aa432b2b, сценарий 01bd76fd «похвастаться сетью»): экспорт таймлапса. Проверяет DOM-уровень без живой записи ролика (скрытое окно тормозит rAF — ролик пользователь проверяет на видимом клиенте): кнопка «Скриншот» в строке над холстом и переключатель записи у полосы времени (ревизия 6), доступность по готовности истории; клик «Скриншот» — снимок страницы через system.capturePage с логотипом ETN (system.writeClipboardImage): первый клик с отменённым диалогом показывает в статусной строке «Скриншот скопирован в буфер обмена» (одновременное чтение ОС-буфера в стенде недоступно — буфер не читается ни Electron, ни PowerShell этого окружения), второй клик предлагает сохранение в {{workDir}}/etn-shot.png (стаб showSaveDialog, шаг fileLog сверяет два вызова с заголовком и фильтром PNG); сохранённый PNG проверяется после прогона (логотип ETN в левом нижнем углу). Затем переключатель записи включается и снимается без записи; на «сегодня» при включённой записи «Старт» ничего не делает (310a577c). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.de752e56-timelapse-export.scenario.json --work .tmp/de752e56/stand --out .tmp/de752e56/out.",
   "timeout": 240000,
   "stand": {
     "stubMain": true,
@@ -17,7 +17,6 @@
   },
   "texts": {
     "screenshot": { "ru": "Скриншот", "en": "Screenshot", "zh": "截图" },
-    "record": { "ru": "Запись", "en": "Record", "zh": "录制" },
     "recordToggle": {
       "ru": "Записывать ролик при воспроизведении",
       "en": "Record video during playback",
@@ -78,13 +77,15 @@
     },
     {
       "name": "export-controls",
-      "probe": "(() => { const bar = document.querySelector('.timelapse-toolbar'); const shot = bar?.querySelector('.timelapse-screenshot-btn'); const rec = bar?.querySelector('.timelapse-record-toggle'); const view = document.querySelector('.timelapse-view'); const label = (el) => (el?.textContent || '').trim(); return { toolbarPresent: bar !== null, screenshotInToolbar: shot !== null, recordInToolbar: rec !== null, screenshotLabel: label(shot) === '{{text:screenshot}}', recordLabel: label(rec) === '{{text:record}}', recordTitle: rec?.getAttribute('aria-label') === '{{text:recordToggle}}', recordPressedFalse: rec?.getAttribute('aria-pressed') === 'false', screenshotEnabled: shot !== null && !shot.disabled, recordEnabled: rec !== null && !rec.disabled, screenshotDisabledAttr: view?.dataset.timelapseScreenshotDisabled === 'false', recordDisabledAttr: view?.dataset.timelapseRecordDisabled === 'false', recordArmedFalse: view?.dataset.timelapseRecordArmed === 'false', notRecording: view?.dataset.timelapseRecording === 'false', exportIdle: view?.dataset.timelapseExportBusy === 'false', playEnabled: view?.dataset.timelapsePlayDisabled === 'false' }; })()",
+      "probe": "(() => { const bar = document.querySelector('.timelapse-toolbar'); const shot = bar?.querySelector('.timelapse-screenshot-btn'); const rec = document.querySelector('.timestrip-record'); const view = document.querySelector('.timelapse-view'); const label = (el) => (el?.textContent || '').trim(); return { toolbarPresent: bar !== null, screenshotInToolbar: shot !== null, recordInStrip: rec !== null && rec.closest('.timestrip-controls') !== null, recordNotInToolbar: bar?.querySelector('.timestrip-record') === null, fitInToolbar: bar?.querySelector('.timelapse-fit-btn') !== null, screenshotLabel: label(shot) === '{{text:screenshot}}', recordIcon: rec !== null && rec.querySelector('svg') !== null, recordTitle: rec?.getAttribute('aria-label') === '{{text:recordToggle}}', recordPressedFalse: rec?.getAttribute('aria-pressed') === 'false', screenshotEnabled: shot !== null && !shot.disabled, recordEnabled: rec !== null && !rec.disabled, screenshotDisabledAttr: view?.dataset.timelapseScreenshotDisabled === 'false', recordDisabledAttr: view?.dataset.timelapseRecordDisabled === 'false', recordArmedFalse: view?.dataset.timelapseRecordArmed === 'false', notRecording: view?.dataset.timelapseRecording === 'false', exportIdle: view?.dataset.timelapseExportBusy === 'false', playEnabled: view?.dataset.timelapsePlayDisabled === 'false' }; })()",
       "expect": {
         "toolbarPresent": true,
         "screenshotInToolbar": true,
-        "recordInToolbar": true,
+        "recordInStrip": true,
+        "recordNotInToolbar": true,
+        "fitInToolbar": true,
         "screenshotLabel": true,
-        "recordLabel": true,
+        "recordIcon": true,
         "recordTitle": true,
         "recordPressedFalse": true,
         "screenshotEnabled": true,
@@ -122,7 +123,7 @@
     },
     {
       "name": "screenshot-result",
-      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const shot = document.querySelector('.timelapse-screenshot-btn'); const rec = document.querySelector('.timelapse-record-toggle'); const title = document.querySelector('.sb-message')?.title || ''; const errors = [...document.querySelectorAll('.notice')].map((n) => (n.querySelector('.notice-text')?.textContent || '').trim()); return { savedInStatus: title.startsWith('{{text:savedPrefix}}') && title.includes('etn-shot.png'), errorNotices: errors.length, screenshotEnabledAfter: shot !== null && !shot.disabled, exportIdle: view.dataset.timelapseExportBusy === 'false', recordingFalse: view.dataset.timelapseRecording === 'false', recordPressedFalse: rec?.getAttribute('aria-pressed') === 'false', armedFalse: view.dataset.timelapseRecordArmed === 'false' }; })()",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const shot = document.querySelector('.timelapse-screenshot-btn'); const rec = document.querySelector('.timestrip-record'); const title = document.querySelector('.sb-message')?.title || ''; const errors = [...document.querySelectorAll('.notice')].map((n) => (n.querySelector('.notice-text')?.textContent || '').trim()); return { savedInStatus: title.startsWith('{{text:savedPrefix}}') && title.includes('etn-shot.png'), errorNotices: errors.length, screenshotEnabledAfter: shot !== null && !shot.disabled, exportIdle: view.dataset.timelapseExportBusy === 'false', recordingFalse: view.dataset.timelapseRecording === 'false', recordPressedFalse: rec?.getAttribute('aria-pressed') === 'false', armedFalse: view.dataset.timelapseRecordArmed === 'false' }; })()",
       "expect": {
         "savedInStatus": true,
         "errorNotices": 0,
@@ -133,14 +134,14 @@
         "armedFalse": true
       }
     },
-    { "name": "arm-record", "click": ".timelapse-toolbar .timelapse-record-toggle" },
+    { "name": "arm-record", "click": ".timestrip-record" },
     {
       "name": "record-armed",
-      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timelapse-record-toggle'); return rec?.getAttribute('aria-pressed') === 'true' && view?.dataset.timelapseRecordArmed === 'true'; })()"
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timestrip-record'); return rec?.getAttribute('aria-pressed') === 'true' && view?.dataset.timelapseRecordArmed === 'true'; })()"
     },
     {
       "name": "armed-state",
-      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timelapse-record-toggle'); const play = document.querySelector('.timelapse-play-btn'); return { pressedTrue: rec?.getAttribute('aria-pressed') === 'true', armedTrue: view.dataset.timelapseRecordArmed === 'true', notRecordingYet: view.dataset.timelapseRecording === 'false', recordEnabled: rec !== null && !rec.disabled, playEnabled: play !== null && !play.disabled && view.dataset.timelapsePlayDisabled === 'false', exportIdle: view.dataset.timelapseExportBusy === 'false' }; })()",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timestrip-record'); const play = document.querySelector('.timestrip-play'); return { pressedTrue: rec?.getAttribute('aria-pressed') === 'true', armedTrue: view.dataset.timelapseRecordArmed === 'true', notRecordingYet: view.dataset.timelapseRecording === 'false', recordEnabled: rec !== null && !rec.disabled, playEnabled: play !== null && !play.disabled && view.dataset.timelapsePlayDisabled === 'false', exportIdle: view.dataset.timelapseExportBusy === 'false' }; })()",
       "expect": {
         "pressedTrue": true,
         "armedTrue": true,
@@ -150,14 +151,14 @@
         "exportIdle": true
       }
     },
-    { "name": "disarm-record", "click": ".timelapse-toolbar .timelapse-record-toggle" },
+    { "name": "disarm-record", "click": ".timestrip-record" },
     {
       "name": "record-disarmed",
-      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timelapse-record-toggle'); return rec?.getAttribute('aria-pressed') === 'false' && view?.dataset.timelapseRecordArmed === 'false'; })()"
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timestrip-record'); return rec?.getAttribute('aria-pressed') === 'false' && view?.dataset.timelapseRecordArmed === 'false'; })()"
     },
     {
       "name": "move-to-today",
-      "eval": "(() => { const d = new Date(); const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; const inp = document.querySelector('.timestrip-controls .date-field-input'); if (inp === null) throw new Error('no-date-input'); inp.value = iso; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const d = new Date(); const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = iso; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "at-today",
@@ -166,7 +167,7 @@
     },
     {
       "name": "today-controls",
-      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timelapse-record-toggle'); const play = document.querySelector('.timelapse-play-btn'); return { atToday: view.dataset.timelapseAtToday === 'true', playDisabled: play !== null && play.disabled === true && view.dataset.timelapsePlayDisabled === 'true', recordEnabledAtToday: rec !== null && !rec.disabled, recordingFalse: view.dataset.timelapseRecording === 'false', armedFalse: view.dataset.timelapseRecordArmed === 'false' }; })()",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timestrip-record'); const play = document.querySelector('.timestrip-play'); return { atToday: view.dataset.timelapseAtToday === 'true', playDisabled: play !== null && play.disabled === true && view.dataset.timelapsePlayDisabled === 'true', recordEnabledAtToday: rec !== null && !rec.disabled, recordingFalse: view.dataset.timelapseRecording === 'false', armedFalse: view.dataset.timelapseRecordArmed === 'false' }; })()",
       "expect": {
         "atToday": true,
         "playDisabled": true,
@@ -175,14 +176,14 @@
         "armedFalse": true
       }
     },
-    { "name": "today-arm-record", "click": ".timelapse-toolbar .timelapse-record-toggle" },
+    { "name": "today-arm-record", "click": ".timestrip-record" },
     {
       "name": "today-armed",
-      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timelapse-record-toggle'); return rec?.getAttribute('aria-pressed') === 'true' && view?.dataset.timelapseRecordArmed === 'true'; })()"
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timestrip-record'); return rec?.getAttribute('aria-pressed') === 'true' && view?.dataset.timelapseRecordArmed === 'true'; })()"
     },
     {
       "name": "today-start-does-nothing",
-      "probe": "(async () => { const view = document.querySelector('.timelapse-view'); const play = document.querySelector('.timelapse-play-btn'); const rec = document.querySelector('.timelapse-record-toggle'); const before = { playDisabled: play.disabled, playing: view.dataset.timelapsePlaying, recording: view.dataset.timelapseRecording, armed: view.dataset.timelapseRecordArmed, pressed: rec?.getAttribute('aria-pressed') }; play.click(); await new Promise((r) => setTimeout(r, 600)); return { playDisabled: before.playDisabled === true && play.disabled === true && view.dataset.timelapsePlayDisabled === 'true', playingStayedFalse: before.playing === 'false' && view.dataset.timelapsePlaying === 'false', recordingStayedFalse: before.recording === 'false' && view.dataset.timelapseRecording === 'false', armedStayed: before.armed === 'true' && view.dataset.timelapseRecordArmed === 'true', pressedStayed: before.pressed === 'true' && rec?.getAttribute('aria-pressed') === 'true', exportIdle: view.dataset.timelapseExportBusy === 'false' }; })()",
+      "probe": "(async () => { const view = document.querySelector('.timelapse-view'); const play = document.querySelector('.timestrip-play'); const rec = document.querySelector('.timestrip-record'); const before = { playDisabled: play.disabled, playing: view.dataset.timelapsePlaying, recording: view.dataset.timelapseRecording, armed: view.dataset.timelapseRecordArmed, pressed: rec?.getAttribute('aria-pressed') }; play.click(); await new Promise((r) => setTimeout(r, 600)); return { playDisabled: before.playDisabled === true && play.disabled === true && view.dataset.timelapsePlayDisabled === 'true', playingStayedFalse: before.playing === 'false' && view.dataset.timelapsePlaying === 'false', recordingStayedFalse: before.recording === 'false' && view.dataset.timelapseRecording === 'false', armedStayed: before.armed === 'true' && view.dataset.timelapseRecordArmed === 'true', pressedStayed: before.pressed === 'true' && rec?.getAttribute('aria-pressed') === 'true', exportIdle: view.dataset.timelapseExportBusy === 'false' }; })()",
       "expect": {
         "playDisabled": true,
         "playingStayedFalse": true,
@@ -192,10 +193,10 @@
         "exportIdle": true
       }
     },
-    { "name": "today-disarm-record", "click": ".timelapse-toolbar .timelapse-record-toggle" },
+    { "name": "today-disarm-record", "click": ".timestrip-record" },
     {
       "name": "today-disarmed",
-      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timelapse-record-toggle'); return rec?.getAttribute('aria-pressed') === 'false' && view?.dataset.timelapseRecordArmed === 'false'; })()"
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timestrip-record'); return rec?.getAttribute('aria-pressed') === 'false' && view?.dataset.timelapseRecordArmed === 'false'; })()"
     },
     {
       "name": "save-dialog-log",
@@ -217,7 +218,7 @@
     },
     {
       "name": "final-clean",
-      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timelapse-record-toggle'); const errors = [...document.querySelectorAll('.notice')].map((n) => (n.querySelector('.notice-text')?.textContent || '').trim()); return { errorNotices: errors.length, armingCleared: view.dataset.timelapseRecordArmed === 'false' && rec?.getAttribute('aria-pressed') === 'false', notRecording: view.dataset.timelapseRecording === 'false', recordEnabled: rec !== null && !rec.disabled, exportIdle: view.dataset.timelapseExportBusy === 'false' }; })()",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timestrip-record'); const errors = [...document.querySelectorAll('.notice')].map((n) => (n.querySelector('.notice-text')?.textContent || '').trim()); return { errorNotices: errors.length, armingCleared: view.dataset.timelapseRecordArmed === 'false' && rec?.getAttribute('aria-pressed') === 'false', notRecording: view.dataset.timelapseRecording === 'false', recordEnabled: rec !== null && !rec.disabled, exportIdle: view.dataset.timelapseExportBusy === 'false' }; })()",
       "expect": {
         "errorNotices": 0,
         "armingCleared": true,
