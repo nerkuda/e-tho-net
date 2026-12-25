@@ -177,8 +177,8 @@
 /* Индикатор активного отбора при скрытой панели (таймлапс, волна 9):
    кнопка подсвечена, иконка крупнее обычной. */
 .fp-toggle--indicator {
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 36px;
   color: var(--accent);
   background: var(--accent-soft);
   border-color: var(--accent);
@@ -191,8 +191,8 @@
 }
 
 .fp-toggle--indicator .fp-toggle-icon svg {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
 }
 
 /* Строка сохранённых отборов: имя + дискета + крестик + «…». */
