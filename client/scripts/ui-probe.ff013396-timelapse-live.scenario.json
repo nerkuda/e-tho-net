@@ -195,15 +195,31 @@
     {
       "name": "settings-ready",
       "timeout": 20000,
-      "waitFor": "(() => { const b = document.querySelector('.timelapse-settings-filter .ft-add-condition'); return b !== null && b.getBoundingClientRect().width > 0; })()"
+      "waitFor": "(() => { const b = document.querySelector('.timelapse-settings-link-filter .ui-btn'); return b !== null && b.getBoundingClientRect().width > 0; })()"
     },
     {
       "name": "settings-scale-week",
       "eval": "(() => { const rows = document.querySelectorAll('.timelapse-settings .timelapse-settings-row'); const scaleBtns = rows[0]?.querySelectorAll('.ui-segmented .ui-btn') ?? []; if (scaleBtns.length !== 3) throw new Error('no-scale-buttons'); scaleBtns[1].click(); return 'ok'; })()"
     },
     {
+      "name": "settings-apply",
+      "probe": "(() => { const d = [...document.querySelectorAll('.dialog-backdrop')].pop(); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); if (b === null || b === undefined) return 'no-apply'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "filter-panel-ready-to-open",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.timelapse-settings') === null && document.querySelector('.timelapse-filter-toggle') !== null"
+    },
+    { "name": "filter-panel-open", "click": ".timelapse-filter-toggle" },
+    {
+      "name": "filter-panel-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const p = document.querySelector('.timelapse-filter-panel'); if (p === null || p.hidden) return false; const b = p.querySelector('.ft-add-condition'); return b !== null && b.getBoundingClientRect().width > 0; })()"
+    },
+    {
       "name": "filter-install-helpers",
-      "eval": "(() => { const root = () => document.querySelector('.timelapse-settings-filter'); const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; const rows = () => [...(root()?.querySelectorAll('.ft-row') ?? [])]; window.__tl = { add: () => { const buttons = [...(root()?.querySelectorAll('.ft-add-condition') ?? [])].filter(vis); const b = buttons.pop(); if (b === undefined) return 'no-button'; b.click(); return 'ok'; }, openWhat: () => { const row = rows()[rows().length - 1]; const b = row?.querySelector('.ft-row__what'); if (b === null || b === undefined) return 'no-what'; b.click(); return 'ok'; }, pick: (key) => { const items = [...document.querySelectorAll('.ft-choice__item[data-key=\"' + key + '\"]')].filter(vis); const item = items.pop(); if (item === undefined) return 'no-item'; item.click(); return 'ok'; }, keywordInput: () => { const wraps = [...(root()?.querySelectorAll('.fv-keywords') ?? [])]; const wrap = wraps.pop(); return wrap?.querySelector('input[data-input=\"keywords\"]') ?? null; }, setKeyword: (value) => { const input = window.__tl.keywordInput(); if (input === null) return 'no-input'; input.focus(); input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); input.blur(); return 'ok'; } }; return true; })()"
+      "eval": "(() => { const root = () => document.querySelector('.timelapse-filter-panel'); const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; const rows = () => [...(root()?.querySelectorAll('.ft-row') ?? [])]; window.__tl = { add: () => { const buttons = [...(root()?.querySelectorAll('.ft-add-condition') ?? [])].filter(vis); const b = buttons.pop(); if (b === undefined) return 'no-button'; b.click(); return 'ok'; }, openWhat: () => { const row = rows()[rows().length - 1]; const b = row?.querySelector('.ft-row__what'); if (b === null || b === undefined) return 'no-what'; b.click(); return 'ok'; }, pick: (key) => { const items = [...document.querySelectorAll('.ft-choice__item[data-key=\"' + key + '\"]')].filter(vis); const item = items.pop(); if (item === undefined) return 'no-item'; item.click(); return 'ok'; }, keywordInput: () => { const wraps = [...(root()?.querySelectorAll('.fv-keywords') ?? [])]; const wrap = wraps.pop(); return wrap?.querySelector('input[data-input=\"keywords\"]') ?? null; }, setKeyword: (value) => { const input = window.__tl.keywordInput(); if (input === null) return 'no-input'; input.focus(); input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); input.blur(); return 'ok'; } }; return true; })()"
     },
     { "name": "filter-add-condition", "probe": "window.__tl.add()", "expect": "ok" },
     { "name": "filter-open-what", "probe": "window.__tl.openWhat()", "expect": "ok" },
@@ -220,8 +236,8 @@
     },
     { "name": "filter-set-keyword", "probe": "window.__tl.setKeyword('17938f0d')", "expect": "ok" },
     {
-      "name": "settings-apply",
-      "probe": "(() => { const d = [...document.querySelectorAll('.dialog-backdrop')].pop(); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); if (b === null || b === undefined) return 'no-apply'; b.click(); return 'ok'; })()",
+      "name": "filter-apply",
+      "probe": "(() => { const b = document.querySelector('.timelapse-filter-panel .fe-actions .ff-apply'); if (b === null) return 'no-apply'; b.click(); return 'ok'; })()",
       "expect": "ok"
     },
     {

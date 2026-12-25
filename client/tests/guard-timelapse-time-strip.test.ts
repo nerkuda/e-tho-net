@@ -255,7 +255,14 @@ const TIMELAPSE_REQUIRED_LOCALE_KEYS: readonly string[] = [
   'timelapse.settings.speed',
   'timelapse.settings.speedValue',
   'timelapse.settings.quality',
-  'timelapse.settings.filter',
+  'timelapse.settings.linkFilter',
+  'timelapse.settings.linkFilterHint',
+  'timelapse.settings.linkFilterAll',
+  'timelapse.settings.linkFilterCount',
+  'timelapse.settings.linkFilterChange',
+  'timelapse.settings.linkFilterDialogTitle',
+  'timelapse.filterPanel.toggle',
+  'timelapse.filterPanel.setFilter',
   'timelapse.scale.day',
   'timelapse.scale.week',
   'timelapse.scale.month',
@@ -328,9 +335,36 @@ const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
     pattern: /^(?![\s\S]*timelapse-record-toggle)(?![\s\S]*timelapse\.record\.label)/,
     reason: 'верхняя кнопка «Запись» с текстом убрана из панели (ревизия 6, B2)',
   },
+  {
+    name: 'панель условий отбора',
+    pattern: /buildTimelapseFilterPanel\s*\(/,
+    reason: 'условия отбора таймлапса — отдельной панелью на фабрике filter-editor (волна 7, 9a50e758)',
+  },
+  {
+    name: 'каркас панели отбора — как у структур',
+    pattern:
+      /mountFilterPanelFrame\(\{[\s\S]*?initialHidden: true[\s\S]*?persistHidden: false[\s\S]*?externalToggle: true[\s\S]*?fixedPlacement: 'side'/,
+    reason:
+      'панель отбора таймлапса — на общем каркасе «Структур»: слева, по умолчанию скрыта, без своей плавающей кнопки (волна 7, указание заказчика)',
+  },
+  {
+    name: 'toggle панели отбора',
+    pattern: /toggleButton\(\{[\s\S]*?icon: svgIcon\('filter'\)[\s\S]*?variant: 'glyph'/,
+    reason: 'кнопка раскрытия панели отбора — тумблер с иконкой фильтра на верхней панели (волна 7)',
+  },
+  {
+    name: 'фильтр типов связей в срезе',
+    pattern: /filterTimelapseHistoryByLinkTypes\s*\(/,
+    reason: 'скрытые типы связей срезаются на клиенте перед проекцией (волна 7, 9a50e758)',
+  },
+  {
+    name: '«Установить отбор» — первым пунктом меню',
+    pattern: /leadingItems:\s*\[[\s\S]*?timelapse\.filterPanel\.setFilter[\s\S]*?setFilterFromThought\(thoughtId,\s*title\)/,
+    reason: 'команда облачка «Установить отбор» — первый пункт меню, применяет иерархию мысли (волна 7)',
+  },
 ];
 
-/** Фасады диалога настроек: сегменты, числовое поле скорости, отбор. */
+/** Фасады диалога настроек: сегменты, числовое поле скорости, фильтр связей. */
 const SETTINGS_FACADE_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'segmentedControl',
@@ -344,9 +378,59 @@ const SETTINGS_FACADE_CHECKS: readonly RequirementCheck[] = [
     reason: 'скорость 0,1–30 дней/с — числовым полем ввода фасада lib/ui/field (ревизия 6, B6)',
   },
   {
+    name: 'pickLinkTypeFilter',
+    pattern: /pickLinkTypeFilter\s*\(/,
+    reason: 'фильтр типов связей — общим пикером карты (волна 7, решение 17 ТП)',
+  },
+  {
+    name: 'normalizeTimelapseLinkFilter',
+    pattern: /normalizeTimelapseLinkFilter\s*\(/,
+    reason: '«выбраны все типы» нормализуется в дефолт `null` (волна 7)',
+  },
+];
+
+/** Панель условий отбора таймлапса: фабрика, сохранённые наборы, установка отбора. */
+const FILTER_PANEL_CHECKS: readonly RequirementCheck[] = [
+  {
     name: 'buildFilterEditor',
     pattern: /buildFilterEditor\s*\(/,
-    reason: 'отбор мыслей — единым редактором отбора (d32c34cd)',
+    reason: 'панель отбора — на едином редакторе условий профиля «мысли» (волна 7, 9a50e758)',
+  },
+  {
+    name: 'st-filter',
+    pattern: /div\('st-filter timelapse-filter-panel'\)/,
+    reason: 'панель отбора использует класс вида панели «Структур мыслей» (`st-filter`)',
+  },
+  {
+    name: 'profile: thoughts',
+    pattern: /buildFilterEditor\(\{[\s\S]*?profile: 'thoughts'/,
+    reason: 'редактор панели таймлапса — профиль «мысли»',
+  },
+  {
+    name: 'etn.timelapseFilters',
+    pattern: /etn\.timelapseFilters\.(list|create|update|remove)\(/,
+    reason: 'сохранённые отборы таймлапса — личные наборы вида timelapse (волна 7)',
+  },
+  {
+    name: 'createSavedFilterController',
+    pattern: /createSavedFilterController\s*\(/,
+    reason: 'сохранение/выбор/переименование наборов — общим контроллером отборов',
+  },
+  {
+    name: 'setFilterFromThought',
+    pattern:
+      /setFilterFromThought:\s*\(thoughtId,\s*title\)\s*=>\s*\{[\s\S]*?timelapseHierarchyFilter\(thoughtId,\s*title\)/,
+    reason: '«Установить отбор» ставит иерархию выбранной мысли по всем типам связей',
+  },
+  {
+    name: '«Очистить» снимает отбор сразу',
+    pattern: /function clearAll\(\): void \{[\s\S]*?callbacks\.onApply\(null\)/,
+    reason: 'очистка условий и имени очищает отбор и применяется сразу (как у структур)',
+  },
+  {
+    name: '«Применить» применяет условия',
+    pattern: /function applyCurrent\(\): void \{[\s\S]*?callbacks\.onApply\(filter\)/,
+    reason: 'кнопка «Применить» передаёт текущие условия в граф',
   },
 ];
 
@@ -642,6 +726,7 @@ function assertNonEmptyLines(): void {
   );
   assert.ok(SCREEN_WIRING_CHECKS.length > 0, 'линия SCREEN_WIRING_CHECKS пуста');
   assert.ok(SETTINGS_FACADE_CHECKS.length > 0, 'линия SETTINGS_FACADE_CHECKS пуста');
+  assert.ok(FILTER_PANEL_CHECKS.length > 0, 'линия FILTER_PANEL_CHECKS пуста');
   assert.ok(SINGLE_ROW_CHECKS.length > 0, 'линия SINGLE_ROW_CHECKS пуста');
   assert.ok(SELF_CHECK_CASES.length > 0, 'таблица SELF_CHECK_CASES пуста');
   assert.ok(SELF_CHECK_BASELINE.length > 0, 'линия SELF_CHECK_BASELINE пуста');
@@ -1203,6 +1288,19 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
     );
   });
 
+  it('панель условий отбора таймлапса — на общей фабрике и сохраняет наборы', () => {
+    const filterPanel = directRead('screens/timelapse/filter-panel.ts');
+    assert.equal(
+      source('screens/timelapse/filter-panel.ts'),
+      filterPanel,
+      'общее чтение filter-panel.ts разошлось с прямым',
+    );
+    assert.deepEqual(
+      requirementCheckViolations(filterPanel, FILTER_PANEL_CHECKS, 'FILTER_PANEL_CHECKS'),
+      [],
+    );
+  });
+
   it('самопроверка логики сторожа', () => {
     for (const probe of SELF_CHECK_CASES) {
       const before = selfCheckAssertions;
@@ -1275,13 +1373,14 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'dac0a89a20faef62';
+const SELF_SOURCE_SKELETON_HASH = 'a8225551fecb1f85';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: 'ce6d4ecaa49e4fa3' },
   { name: 'константы требований полосы и настроек на месте', hash: 'cac4355f0df3c7c8' },
   { name: 'ключи таймлапса есть во всех трёх словарях', hash: 'b10ad58add0c5920' },
   { name: 'экран и настройки связаны с модулем полосы, историей, отбором и поиском', hash: '6e30dfff46cce902' },
+  { name: 'панель условий отбора таймлапса — на общей фабрике и сохраняет наборы', hash: '7e3ebe006ddb912d' },
   { name: 'самопроверка логики сторожа', hash: '291cbbfa1b97f813' },
   { name: 'полоса — единый ряд: ползунок на оси и вид захвата (ревизия 24bd993c)', hash: '4eb2315334f8ae16' },
   { name: 'линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', hash: 'e2bd1ca42f46e233' },

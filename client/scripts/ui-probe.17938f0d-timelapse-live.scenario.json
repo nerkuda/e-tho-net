@@ -169,20 +169,36 @@
     {
       "name": "settings-ready",
       "timeout": 20000,
-      "waitFor": "(() => { const b = document.querySelector('.timelapse-settings-filter .ft-add-condition'); return b !== null && b.getBoundingClientRect().width > 0; })()"
+      "waitFor": "(() => { const b = document.querySelector('.timelapse-settings-link-filter .ui-btn'); return b !== null && b.getBoundingClientRect().width > 0; })()"
     },
     {
       "name": "settings-defaults",
-      "probe": "(() => { const rows = document.querySelectorAll('.timelapse-settings .timelapse-settings-row'); const scaleBtns = [...(rows[0]?.querySelectorAll('.ui-segmented .ui-btn') ?? [])]; const speed = rows[1]?.querySelector('.timelapse-settings-speed-input'); const qualityBtns = [...(rows[2]?.querySelectorAll('.ui-segmented .ui-btn') ?? [])]; const fe = document.querySelector('.timelapse-settings-filter .fe'); return { scaleButtons: scaleBtns.length === 3 && scaleBtns[1]?.getAttribute('aria-pressed') === 'true', speedRange: speed !== null && speed !== undefined && Number(speed.min) === 0.1 && Number(speed.max) === 30 && Number(speed.step) === 0.1 && Number(speed.value) === 1, qualityButtons: qualityBtns.length === 3 && qualityBtns[1]?.getAttribute('aria-pressed') === 'true', filterEditorPresent: fe !== null }; })()",
-      "expect": { "scaleButtons": true, "speedRange": true, "qualityButtons": true, "filterEditorPresent": true }
+      "probe": "(() => { const rows = document.querySelectorAll('.timelapse-settings .timelapse-settings-row'); const scaleBtns = [...(rows[0]?.querySelectorAll('.ui-segmented .ui-btn') ?? [])]; const speed = rows[1]?.querySelector('.timelapse-settings-speed-input'); const qualityBtns = [...(rows[2]?.querySelectorAll('.ui-segmented .ui-btn') ?? [])]; const linkSummary = document.querySelector('.timelapse-settings-link-filter-summary'); const filterEditorGone = document.querySelector('.timelapse-settings-filter') === null; return { scaleButtons: scaleBtns.length === 3 && scaleBtns[1]?.getAttribute('aria-pressed') === 'true', speedRange: speed !== null && speed !== undefined && Number(speed.min) === 0.1 && Number(speed.max) === 30 && Number(speed.step) === 0.1 && Number(speed.value) === 1, qualityButtons: qualityBtns.length === 3 && qualityBtns[1]?.getAttribute('aria-pressed') === 'true', linkFilterSummaryPresent: linkSummary !== null && linkSummary.textContent.length > 0, filterEditorGone }; })()",
+      "expect": { "scaleButtons": true, "speedRange": true, "qualityButtons": true, "linkFilterSummaryPresent": true, "filterEditorGone": true }
     },
     {
       "name": "settings-change-scale-quality-speed",
       "eval": "(() => { const rows = document.querySelectorAll('.timelapse-settings .timelapse-settings-row'); const scaleBtns = rows[0]?.querySelectorAll('.ui-segmented .ui-btn') ?? []; if (scaleBtns.length !== 3) throw new Error('no-scale-buttons'); scaleBtns[2].click(); const qualityBtns = rows[2]?.querySelectorAll('.ui-segmented .ui-btn') ?? []; if (qualityBtns.length !== 3) throw new Error('no-quality-buttons'); qualityBtns[2].click(); const speed = rows[1]?.querySelector('.timelapse-settings-speed-input'); if (speed === null || speed === undefined) throw new Error('no-speed'); speed.value = '15'; speed.dispatchEvent(new Event('input', { bubbles: true })); speed.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()"
     },
     {
+      "name": "settings-apply",
+      "probe": "(() => { const d = [...document.querySelectorAll('.dialog-backdrop')].pop(); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); if (b === null || b === undefined) return 'no-apply'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "filter-panel-ready-to-open",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.timelapse-settings') === null && document.querySelector('.timelapse-filter-toggle') !== null"
+    },
+    { "name": "filter-panel-open", "click": ".timelapse-filter-toggle" },
+    {
+      "name": "filter-panel-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const p = document.querySelector('.timelapse-filter-panel'); if (p === null || p.hidden) return false; const b = p.querySelector('.ft-add-condition'); return b !== null && b.getBoundingClientRect().width > 0; })()"
+    },
+    {
       "name": "filter-install-helpers",
-      "eval": "(() => { const root = () => document.querySelector('.timelapse-settings-filter'); const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; const rows = () => [...(root()?.querySelectorAll('.ft-row') ?? [])]; window.__tl = { add: () => { const buttons = [...(root()?.querySelectorAll('.ft-add-condition') ?? [])].filter(vis); const b = buttons.pop(); if (b === undefined) return 'no-button'; b.click(); return 'ok'; }, openWhat: () => { const row = rows()[rows().length - 1]; const b = row?.querySelector('.ft-row__what'); if (b === null || b === undefined) return 'no-what'; b.click(); return 'ok'; }, pick: (key) => { const items = [...document.querySelectorAll('.ft-choice__item[data-key=\"' + key + '\"]')].filter(vis); const item = items.pop(); if (item === undefined) return 'no-item'; item.click(); return 'ok'; }, keywordInput: () => { const wraps = [...(root()?.querySelectorAll('.fv-keywords') ?? [])]; const wrap = wraps.pop(); return wrap?.querySelector('input[data-input=\"keywords\"]') ?? null; }, setKeyword: (value) => { const input = window.__tl.keywordInput(); if (input === null) return 'no-input'; input.focus(); input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); input.blur(); return 'ok'; } }; return true; })()"
+      "eval": "(() => { const root = () => document.querySelector('.timelapse-filter-panel'); const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; const rows = () => [...(root()?.querySelectorAll('.ft-row') ?? [])]; window.__tl = { add: () => { const buttons = [...(root()?.querySelectorAll('.ft-add-condition') ?? [])].filter(vis); const b = buttons.pop(); if (b === undefined) return 'no-button'; b.click(); return 'ok'; }, openWhat: () => { const row = rows()[rows().length - 1]; const b = row?.querySelector('.ft-row__what'); if (b === null || b === undefined) return 'no-what'; b.click(); return 'ok'; }, pick: (key) => { const items = [...document.querySelectorAll('.ft-choice__item[data-key=\"' + key + '\"]')].filter(vis); const item = items.pop(); if (item === undefined) return 'no-item'; item.click(); return 'ok'; }, keywordInput: () => { const wraps = [...(root()?.querySelectorAll('.fv-keywords') ?? [])]; const wrap = wraps.pop(); return wrap?.querySelector('input[data-input=\"keywords\"]') ?? null; }, setKeyword: (value) => { const input = window.__tl.keywordInput(); if (input === null) return 'no-input'; input.focus(); input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); input.blur(); return 'ok'; } }; return true; })()"
     },
     { "name": "filter-add-condition", "probe": "window.__tl.add()", "expect": "ok" },
     { "name": "filter-open-what", "probe": "window.__tl.openWhat()", "expect": "ok" },
@@ -199,8 +215,8 @@
     },
     { "name": "filter-set-keyword", "probe": "window.__tl.setKeyword('17938f0d')", "expect": "ok" },
     {
-      "name": "settings-apply",
-      "probe": "(() => { const d = [...document.querySelectorAll('.dialog-backdrop')].pop(); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); if (b === null || b === undefined) return 'no-apply'; b.click(); return 'ok'; })()",
+      "name": "filter-apply",
+      "probe": "(() => { const b = document.querySelector('.timelapse-filter-panel .fe-actions .ff-apply'); if (b === null) return 'no-apply'; b.click(); return 'ok'; })()",
       "expect": "ok"
     },
     {
@@ -218,24 +234,23 @@
       "probe": "(async () => { const raw = await window.etn.ui.getState('{{networkId}}', 'timelapse_state'); const s = typeof raw === 'string' ? JSON.parse(raw) : raw; const view = document.querySelector('.timelapse-view'); return { scaleMonth: s?.scale === 'month', speed15: s?.speedDaysPerSec === 15, quality4k: s?.quality === '4k', filterPresent: s?.filter !== null && typeof s.filter === 'object', positionSaved: s?.positionMs === Number(view.dataset.timelapsePosition) }; })()",
       "expect": { "scaleMonth": true, "speed15": true, "quality4k": true, "filterPresent": true, "positionSaved": true }
     },
-    { "name": "open-settings-again", "click": ".timelapse-toolbar .ui-btn--icon" },
     {
-      "name": "settings-again-ready",
+      "name": "filter-panel-again-ready",
       "timeout": 20000,
-      "waitFor": "(() => { const input = document.querySelector('.timelapse-settings-filter .fv-keywords input[data-input=\"keywords\"]'); return input !== null && input.getBoundingClientRect().width > 0; })()"
+      "waitFor": "(() => { const p = document.querySelector('.timelapse-filter-panel'); if (p === null || p.hidden) return false; const input = p.querySelector('.fv-keywords input[data-input=\"keywords\"]'); return input !== null && input.getBoundingClientRect().width > 0; })()"
     },
     {
-      "name": "settings-again-shows-filter",
-      "probe": "(() => { const input = document.querySelector('.timelapse-settings-filter .fv-keywords input[data-input=\"keywords\"]'); return { keywordShown: input?.value === '17938f0d' }; })()",
+      "name": "filter-panel-again-shows-filter",
+      "probe": "(() => { const input = document.querySelector('.timelapse-filter-panel .fv-keywords input[data-input=\"keywords\"]'); return { keywordShown: input?.value === '17938f0d' }; })()",
       "expect": { "keywordShown": true }
     },
     {
       "name": "filter-change-keyword",
-      "eval": "(() => { const input = document.querySelector('.timelapse-settings-filter .fv-keywords input[data-input=\"keywords\"]'); if (input === null) throw new Error('no-keyword-input'); input.focus(); input.value = 'alphaword'; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); input.blur(); return 'ok'; })()"
+      "eval": "(() => { const input = document.querySelector('.timelapse-filter-panel .fv-keywords input[data-input=\"keywords\"]'); if (input === null) throw new Error('no-keyword-input'); input.focus(); input.value = 'alphaword'; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); input.blur(); return 'ok'; })()"
     },
     {
-      "name": "settings-apply-again",
-      "probe": "(() => { const d = [...document.querySelectorAll('.dialog-backdrop')].pop(); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); if (b === null || b === undefined) return 'no-apply'; b.click(); return 'ok'; })()",
+      "name": "filter-apply-again",
+      "probe": "(() => { const b = document.querySelector('.timelapse-filter-panel .fe-actions .ff-apply'); if (b === null) return 'no-apply'; b.click(); return 'ok'; })()",
       "expect": "ok"
     },
     {

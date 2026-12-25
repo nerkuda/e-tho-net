@@ -348,6 +348,9 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
       speedDaysPerSec: TIMELAPSE_SPEED_DEFAULT,
       quality: TIMELAPSE_QUALITY_DEFAULT,
       filter: null,
+      filterName: '',
+      filterSavedId: null,
+      linkFilter: null,
     });
     assert.equal(defaults.quality, '1080p');
     assert.equal(clampSpeed(0), TIMELAPSE_SPEED_MIN);
@@ -360,6 +363,9 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
         speedDaysPerSec: 30,
         quality: '4k',
         filter: { version: 1, filter: { op: 'and', items: [] } },
+        filterName: 'Мой отбор',
+        filterSavedId: 'sf-1',
+        linkFilter: { include_structural: false, type_ids: ['lt-1'] },
       }),
     );
     assert.equal(parsed.positionMs, at(2024, 3, 1));
@@ -367,6 +373,9 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(parsed.speedDaysPerSec, 30);
     assert.equal(parsed.quality, '4k');
     assert.notEqual(parsed.filter, null);
+    assert.equal(parsed.filterName, 'Мой отбор');
+    assert.equal(parsed.filterSavedId, 'sf-1');
+    assert.deepEqual(parsed.linkFilter, { include_structural: false, type_ids: ['lt-1'] });
     assert.deepEqual(parseTimelapseSavedState('not json'), defaults);
     assert.deepEqual(parseTimelapseSavedState(''), defaults);
     assert.deepEqual(
@@ -380,10 +389,20 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
         speedDaysPerSec: 0.1,
         quality: '720p',
         filter: null,
+        filterName: '',
+        filterSavedId: null,
+        linkFilter: null,
       }),
     );
     assert.equal(round.speedDaysPerSec, 0.1);
     assert.equal(round.quality, '720p');
+    assert.equal(round.filter, null);
+    assert.equal(round.linkFilter, null);
+    // Битый фильтр типов связей — как «все типы» (дефолт таймлапса).
+    assert.equal(
+      parseTimelapseSavedState({ linkFilter: 'garbage' }).linkFilter,
+      null,
+    );
   });
 
   it('пересечение с id-набором отбора: только мысли набора и связи между ними (0a0e323e)', () => {

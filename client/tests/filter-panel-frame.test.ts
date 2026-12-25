@@ -110,6 +110,7 @@ describe('скрываемость панели кнопкой (задача 2eb
       /STRUCTURES_FILTER_PANEL: 'structures_filter_panel'/,
       /CHRONICLE_FILTER_PANEL: 'chronicle_filter_panel'/,
       /ACTIVITY_FILTER_PANEL: 'activity_filter_panel'/,
+      /TIMELAPSE_FILTER_PANEL: 'timelapse_filter_panel'/,
     ]) {
       assert.match(constants, key, 'ключ L4-состояния панели объявлен в общих ключах клиента');
     }
@@ -242,6 +243,10 @@ describe('однообразие: три экрана на одном карка
       [STRUCTURES_TS, /stateKey: UI_STATE_KEY\.STRUCTURES_FILTER_PANEL/],
       [CHRONICLE_TS, /stateKey: UI_STATE_KEY\.CHRONICLE_FILTER_PANEL/],
       [ACTIVITY_TS, /stateKey: UI_STATE_KEY\.ACTIVITY_FILTER_PANEL/],
+      [
+        resolve(RENDERER, 'screens', 'timelapse', 'timelapse.ts'),
+        /stateKey: UI_STATE_KEY\.TIMELAPSE_FILTER_PANEL/,
+      ],
     ];
     for (const [path, anchor] of cases) {
       const src = readText(path);

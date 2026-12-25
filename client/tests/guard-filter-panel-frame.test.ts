@@ -28,7 +28,8 @@ const RENDERER_ROOT = path.resolve(import.meta.dirname, '..', 'src', 'renderer')
 const SCREENS = (rel: string): boolean =>
   rel === 'screens/structures/structures.ts' ||
   rel === 'screens/chronicle/chronicle.ts' ||
-  rel === 'screens/activity/activity.ts';
+  rel === 'screens/activity/activity.ts' ||
+  rel === 'screens/timelapse/timelapse.ts';
 
 /** Признак собственного сплиттера панели отбора в экране. */
 const OWN_PANEL_SPLITTER = /wirePanelSplitter|--st-filter-w|--act-filter-w/;
@@ -66,11 +67,12 @@ describe('guard: панели отбора строятся общим карк�
     assertGuardClean(RENDERER_ROOT, [RULES[1]!]);
   });
 
-  it('все три экрана монтируют общий каркас панели', () => {
+  it('все четыре экрана монтируют общий каркас панели', () => {
     for (const rel of [
       'screens/structures/structures.ts',
       'screens/chronicle/chronicle.ts',
       'screens/activity/activity.ts',
+      'screens/timelapse/timelapse.ts',
     ]) {
       const src = fs.readFileSync(path.join(RENDERER_ROOT, rel), 'utf8');
       assert.match(src, /mountFilterPanelFrame\(\{/, `${rel} обязан монтировать общий каркас панели`);
@@ -108,11 +110,11 @@ describe('guard: панели отбора строятся общим карк�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'e29038d7db63cde4';
+const SELF_SOURCE_SKELETON_HASH = '6a67cf9ca7cb4209';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'свой сплиттер панели и своя переменная ширины в экранах запрещены', hash: '7eab6fc80bdeae74' },
   { name: 'свой список сохранённых отборов в экранах запрещён', hash: '35ba7b9e75002cd8' },
-  { name: 'все три экрана монтируют общий каркас панели', hash: '92c00279afb500aa' },
+  { name: 'все четыре экрана монтируют общий каркас панели', hash: 'c569e52f4434f30a' },
   { name: 'оба правила краснеют на умышленном нарушении', hash: '18be6dcce2dadc8f' },
 ];
 /* self-source-anchors:end */
