@@ -1,0 +1,154 @@
+{
+  "name": "ff013396-timelapse-isolates",
+  "description": "GUI-сценарий задачи ff013396 (ревизия 7, 25.12.2026, вариант A): изолированные мысли. Сид ui-probe.ff013396-isolates-seed.mjs создаёт ядро из 48 связанных мыслей (HOME, Проба стенда, Ядро, 5 веток по 8 листьев) и 5 одиночек iso5word. Проверка 1: на «сегодня» одиночки (degree 0) не отталкивают ядро, сидят у его границы на стабильном расстоянии (между собой не ближе collide-дистанции ≈ 85.6), ядро связано и уложено как раньше. Проверка 2: отбор по слову iso5word оставляет 5 одиночек без связей — они стягиваются в компактный кластер с минимальными зазорами, не «точки из космоса». Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ff013396-timelapse-isolates.scenario.json --out .tmp/ff013396/gui-isolates.",
+  "timeout": 240000,
+  "stand": {
+    "stubMain": true,
+    "scenarioSeed": "ui-probe.ff013396-isolates-seed.mjs"
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.view-switch') !== null"
+    },
+    {
+      "name": "switch-to-timelapse",
+      "key": "6",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "timelapse-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.timelapse-view[data-timelapse-history-state=\"ready\"]') !== null"
+    },
+    {
+      "name": "jump-to-today",
+      "click": ".timestrip-jump-end"
+    },
+    {
+      "name": "at-today",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapseAtToday === 'true'"
+    },
+    {
+      "name": "full-frame-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const v = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.(); return v?.dataset.timelapseFrameThoughts !== undefined && Number(v.dataset.timelapseFrameThoughts) >= 50 && p !== null && p !== undefined && p.nodes.length >= 50; })()"
+    },
+    {
+      "name": "measure-full",
+      "probe": "(async () => {\n  const getProbe = () => window.__etnTimelapseProbe?.();\n  const snap = () => Object.fromEntries((getProbe()?.nodes ?? []).map((n) => [n.id, [n.x, n.y]]));\n  const waitStable = async (limitMs) => {\n    const start = performance.now();\n    let prev = snap();\n    let stable = 0;\n    while (performance.now() - start < limitMs) {\n      await new Promise((r) => setTimeout(r, 300));\n      const cur = snap();\n      let maxMove = 0;\n      for (const [id, p] of Object.entries(cur)) {\n        const b = prev[id];\n        if (b) maxMove = Math.max(maxMove, Math.hypot(p[0] - b[0], p[1] - b[1]));\n      }\n      prev = cur;\n      if (maxMove < 0.5) {\n        stable += 1;\n        if (stable >= 2) break;\n      } else stable = 0;\n    }\n    return Math.round(performance.now() - start);\n  };\n  const settleMs = await waitStable(25000);\n  const p = getProbe();\n  const nodes = p.nodes;\n  const byId = new Map(nodes.map((n) => [n.id, n]));\n  const core = nodes.filter((n) => n.degree > 0);\n  const iso = nodes.filter((n) => n.degree === 0);\n  const mean = (a) => (a.length === 0 ? 0 : a.reduce((s, v) => s + v, 0) / a.length);\n  const r2 = (v) => Math.round(v * 100) / 100;\n  const coreCx = mean(core.map((n) => n.x));\n  const coreCy = mean(core.map((n) => n.y));\n  const isoDist = iso.map((n) => Math.hypot(n.x - coreCx, n.y - coreCy)).sort((a, b) => a - b);\n  const isoNearest = iso.map((n) => Math.min(...core.map((c) => Math.hypot(n.x - c.x, n.y - c.y))));\n  const isoPairs = [];\n  for (let i = 0; i < iso.length; i++) for (let j = i + 1; j < iso.length; j++) isoPairs.push(Math.hypot(iso[i].x - iso[j].x, iso[i].y - iso[j].y));\n  const coreRadii = core.map((n) => Math.hypot(n.x - coreCx, n.y - coreCy)).sort((a, b) => a - b);\n  const corePairs = [];\n  for (let i = 0; i < core.length; i++) for (let j = i + 1; j < core.length; j++) corePairs.push(Math.hypot(core[i].x - core[j].x, core[i].y - core[j].y));\n  const history = await window.etn.networks.timelapseHistory('{{networkId}}');\n  const linkLen = [];\n  for (const row of history.links) {\n    const a = byId.get(row[1]);\n    const b = byId.get(row[2]);\n    if (a && b && a.degree > 0 && b.degree > 0) linkLen.push(Math.hypot(a.x - b.x, a.y - b.y));\n  }\n  const before = Object.fromEntries(nodes.map((n) => [n.id, [n.x, n.y]]));\n  await new Promise((r) => setTimeout(r, 1000));\n  const afterNodes = getProbe().nodes;\n  let drift = 0;\n  for (const n of afterNodes) {\n    const b = before[n.id];\n    if (b) drift = Math.max(drift, Math.hypot(n.x - b[0], n.y - b[1]));\n  }\n  const result = {\n    settleMs,\n    total: nodes.length,\n    coreCount: core.length,\n    isolateCount: iso.length,\n    isolateDistToCoreCentroid: isoDist.map(r2),\n    isolateNearestCore: isoNearest.map(r2),\n    isolatePairMin: r2(isoPairs.length ? Math.min(...isoPairs) : 0),\n    isolatePairMax: r2(isoPairs.length ? Math.max(...isoPairs) : 0),\n    coreRadiusP50: r2(coreRadii[Math.floor(coreRadii.length * 0.5)] ?? 0),\n    coreRadiusMax: r2(coreRadii[coreRadii.length - 1] ?? 0),\n    corePairMin: r2(corePairs.length ? Math.min(...corePairs) : 0),\n    corePairMean: r2(mean(corePairs)),\n    coreLinkMin: r2(linkLen.length ? Math.min(...linkLen) : 0),\n    coreLinkMean: r2(mean(linkLen)),\n    driftAfterSettle: r2(drift),\n    allIsolatedDegreeZero: iso.every((n) => n.degree === 0),\n    visibleLinks: Number(document.querySelector('.timelapse-view')?.dataset.timelapseVisibleLinks ?? -1),\n  };\n  window.__iso = window.__iso || {};\n  window.__iso.full = result;\n  return result;\n})()"
+    },
+    {
+      "name": "open-filter-panel",
+      "click": ".timelapse-view .fp-toggle"
+    },
+    {
+      "name": "filter-panel-ready",
+      "timeout": 15000,
+      "waitFor": "(() => { const p = document.querySelector('.timelapse-filter-panel'); if (p === null || p.hidden) return false; const b = p.querySelector('.ft-add-condition'); return b !== null && b.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "filter-install-helpers",
+      "eval": "(() => { const root = () => document.querySelector('.timelapse-filter-panel'); const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; const rows = () => [...(root()?.querySelectorAll('.ft-row') ?? [])]; window.__isoFilter = { add: () => { const buttons = [...(root()?.querySelectorAll('.ft-add-condition') ?? [])].filter(vis); const b = buttons.pop(); if (b === undefined) return 'no-button'; b.click(); return 'ok'; }, openWhat: () => { const row = rows()[rows().length - 1]; const b = row?.querySelector('.ft-row__what'); if (b === null || b === undefined) return 'no-what'; b.click(); return 'ok'; }, pick: (key) => { const items = [...document.querySelectorAll('.ft-choice__item[data-key=\"' + key + '\"]')].filter(vis); const item = items.pop(); if (item === undefined) return 'no-item'; item.click(); return 'ok'; }, keywordInput: () => { const wraps = [...(root()?.querySelectorAll('.fv-keywords') ?? [])]; const wrap = wraps.pop(); return wrap?.querySelector('input[data-input=\"keywords\"]') ?? null; }, setKeyword: (value) => { const input = window.__isoFilter.keywordInput(); if (input === null) return 'no-input'; input.focus(); input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); input.blur(); return 'ok'; } }; return true; })()"
+    },
+    {
+      "name": "filter-add-condition",
+      "probe": "window.__isoFilter.add()",
+      "expect": "ok"
+    },
+    {
+      "name": "filter-open-what",
+      "probe": "window.__isoFilter.openWhat()",
+      "expect": "ok"
+    },
+    {
+      "name": "filter-choice-keywords",
+      "timeout": 15000,
+      "waitFor": "[...document.querySelectorAll('.ft-choice__item[data-key=\"keywords\"]')].some((x) => x.getBoundingClientRect().width > 0)"
+    },
+    {
+      "name": "filter-pick-keywords",
+      "probe": "window.__isoFilter.pick('keywords')",
+      "expect": "ok"
+    },
+    {
+      "name": "filter-keyword-input-ready",
+      "timeout": 15000,
+      "waitFor": "(() => { const input = window.__isoFilter.keywordInput(); return input !== null && input.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "filter-set-keyword",
+      "probe": "window.__isoFilter.setKeyword('iso5word')",
+      "expect": "ok"
+    },
+    {
+      "name": "filter-apply",
+      "probe": "(() => { const b = document.querySelector('.timelapse-filter-panel .fe-actions .ff-apply'); if (b === null) return 'no-apply'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "filter-applied",
+      "timeout": 30000,
+      "waitFor": "(() => { const v = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.(); return v?.dataset.timelapseFilterLoading === 'false' && v.dataset.timelapseFilterCount === '5' && v.dataset.timelapseVisibleThoughts === '5' && v.dataset.timelapseVisibleLinks === '0' && p !== null && p !== undefined && p.nodes.length === 5 && p.nodes.every((n) => n.degree === 0); })()"
+    },
+    {
+      "name": "measure-cluster",
+      "probe": "(async () => {\n  const getProbe = () => window.__etnTimelapseProbe?.();\n  const snap = () => Object.fromEntries((getProbe()?.nodes ?? []).map((n) => [n.id, [n.x, n.y]]));\n  const waitStable = async (limitMs) => {\n    const start = performance.now();\n    let prev = snap();\n    let stable = 0;\n    while (performance.now() - start < limitMs) {\n      await new Promise((r) => setTimeout(r, 300));\n      const cur = snap();\n      let maxMove = 0;\n      for (const [id, p] of Object.entries(cur)) {\n        const b = prev[id];\n        if (b) maxMove = Math.max(maxMove, Math.hypot(p[0] - b[0], p[1] - b[1]));\n      }\n      prev = cur;\n      if (maxMove < 0.5) {\n        stable += 1;\n        if (stable >= 2) break;\n      } else stable = 0;\n    }\n    return Math.round(performance.now() - start);\n  };\n  const settleMs = await waitStable(25000);\n  const p = getProbe();\n  const nodes = p.nodes;\n  const mean = (a) => (a.length === 0 ? 0 : a.reduce((s, v) => s + v, 0) / a.length);\n  const r2 = (v) => Math.round(v * 100) / 100;\n  const cx = mean(nodes.map((n) => n.x));\n  const cy = mean(nodes.map((n) => n.y));\n  const dist = nodes.map((n) => Math.hypot(n.x - cx, n.y - cy)).sort((a, b) => a - b);\n  const pairs = [];\n  for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) pairs.push(Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y));\n  const minX = Math.min(...nodes.map((n) => n.x));\n  const maxX = Math.max(...nodes.map((n) => n.x));\n  const minY = Math.min(...nodes.map((n) => n.y));\n  const maxY = Math.max(...nodes.map((n) => n.y));\n  const before = Object.fromEntries(nodes.map((n) => [n.id, [n.x, n.y]]));\n  await new Promise((r) => setTimeout(r, 1000));\n  const afterNodes = getProbe().nodes;\n  let drift = 0;\n  for (const n of afterNodes) {\n    const b = before[n.id];\n    if (b) drift = Math.max(drift, Math.hypot(n.x - b[0], n.y - b[1]));\n  }\n  const view = document.querySelector('.timelapse-view');\n  const result = {\n    settleMs,\n    count: nodes.length,\n    allIsolated: nodes.every((n) => n.degree === 0),\n    distToCentroid: dist.map(r2),\n    pairMin: r2(pairs.length ? Math.min(...pairs) : 0),\n    pairMax: r2(pairs.length ? Math.max(...pairs) : 0),\n    pairMean: r2(mean(pairs)),\n    bboxWidth: r2(maxX - minX),\n    bboxHeight: r2(maxY - minY),\n    driftAfterSettle: r2(drift),\n    visibleThoughts: Number(view?.dataset.timelapseVisibleThoughts ?? -1),\n    visibleLinks: Number(view?.dataset.timelapseVisibleLinks ?? -1),\n  };\n  window.__iso = window.__iso || {};\n  window.__iso.cluster = result;\n  return result;\n})()"
+    },
+    {
+      "name": "isolates-result",
+      "probe": "(() => {\n  const s = window.__iso || {};\n  const full = s.full || {};\n  const cluster = s.cluster || {};\n  return {\n    fullIsolates: full.isolateCount === 5,\n    fullCore: full.coreCount >= 48,\n    fullStable: typeof full.driftAfterSettle === 'number' && full.driftAfterSettle < 1,\n    fullOutside: Array.isArray(full.isolateDistToCoreCentroid) && full.isolateDistToCoreCentroid.length === 5 && Math.min(...full.isolateDistToCoreCentroid) > full.coreRadiusMax,\n    fullFinite: Array.isArray(full.isolateDistToCoreCentroid) && Math.max(...full.isolateDistToCoreCentroid) < full.coreRadiusMax * 2.5,\n    fullCollide: full.isolatePairMin >= 80,\n    clusterCount: cluster.count === 5 && cluster.allIsolated === true,\n    clusterStable: typeof cluster.driftAfterSettle === 'number' && cluster.driftAfterSettle < 1,\n    clusterCollide: cluster.pairMin >= 84,\n    clusterCompact: typeof cluster.pairMax === 'number' && cluster.pairMax <= 220,\n    clusterLinksZero: cluster.visibleLinks === 0 && cluster.visibleThoughts === 5,\n  };\n})()",
+      "expect": {
+        "fullIsolates": true,
+        "fullCore": true,
+        "fullStable": true,
+        "fullOutside": true,
+        "fullFinite": true,
+        "fullCollide": true,
+        "clusterCount": true,
+        "clusterStable": true,
+        "clusterCollide": true,
+        "clusterCompact": true,
+        "clusterLinksZero": true
+      }
+    }
+  ]
+}

@@ -20,7 +20,10 @@
  * `--frame-open`), рамка толще на детальном масштабе, подсвеченные мысли и
  * текущая мысль рисуются поверх всех (`afterRender`), текущая мысль — как на
  * карте (`--frame-open` + контрастный кант), живые правки редактора видны
- * сразу (`refreshThoughts`, `liveSnapshot`, пересборка только связей).
+ * сразу (`refreshThoughts`, `liveSnapshot`, пересборка только связей);
+ * ревизия 7, 25.12.2026 (вариант A, изолированные мысли): заряд degree 0 → 0,
+ * отдельная сила `d3Force('isolated')` — слабый центроид и collide только
+ * одиночек, физика связного графа и драг-волна прежние.
  *
  * Правила (каждое — извлечённый чистый детектор, реальные источники читаются
  * напрямую):
@@ -492,6 +495,18 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason: 'сила отталкивания растёт с размером облачка',
   },
   {
+    name: 'физика: заряд одиночки 0 (ревизия 7, вариант A)',
+    pattern: /cloudChargeStrength\(node\.cloudWidth, node\.visible, node\.degree\)/,
+    reason:
+      'одиночка (degree 0) не источник заряда — не отталкивает ядро; сама отталкивается от заряженных узлов механикой many-body d3-force (ревизия 7)',
+  },
+  {
+    name: 'физика: сила изоляции d3Force isolated (ревизия 7, вариант A)',
+    pattern: /created\.d3Force\('isolated', createIsolatedForce<TimelapseNode>\(\)\)/,
+    reason:
+      'слабое притяжение к центроиду и collide только одиночек — отдельная сила d3-force; связанные мысли не смещаются (ревизия 7)',
+  },
+  {
     name: 'физика: перегрев симуляции',
     pattern: /graph\.d3ReheatSimulation\(\)/,
     reason: 'смена состояния/размера мыслей перезапускает симуляцию (reheating; на драге не зовётся — ревизия 4)',
@@ -545,9 +560,9 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'физика: кэш сил пересчитывается после syncNodes/syncLinks (ревизия 5)',
-    pattern: /function refreshPhysicsForces\(\): void \{[\s\S]*?chargeForceRef\?\.strength\(\(node\) => cloudChargeStrength\(node\.cloudWidth, node\.visible\)\);[\s\S]*?linkForceRef\?\.distance\(\(link\) => cloudLinkDistance\(link\.sNode\.cloudWidth, link\.tNode\.cloudWidth\)\);[\s\S]*?linkForceRef\?\.strength\(dragSpringStrength\);/,
+    pattern: /function refreshPhysicsForces\(\): void \{[\s\S]*?chargeForceRef\?\.strength\(\(node\) =>\s*cloudChargeStrength\(node\.cloudWidth, node\.visible, node\.degree\),?\s*\);[\s\S]*?linkForceRef\?\.distance\(\(link\) => cloudLinkDistance\(link\.sNode\.cloudWidth, link\.tNode\.cloudWidth\)\);[\s\S]*?linkForceRef\?\.strength\(dragSpringStrength\);/,
     reason:
-      'd3-force кэширует strength/distance в initialize(); без пересчёта новые узлы остаются с нулевым зарядом и пружинами (слипание после перехода на «сегодня», ревизия 5)',
+      'd3-force кэширует strength/distance в initialize(); без пересчёта новые узлы остаются с нулевым зарядом и пружинами (слипание после перехода на «сегодня», ревизия 5); заряд учитывает degree — одиночка degree 0 получает 0 (ревизия 7)',
   },
   {
     name: 'драг: отсечка внеэкранных отключена на драге (ревизия 4)',
@@ -1910,7 +1925,7 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '11789c71bb7f6b1a';
+const SELF_SOURCE_SKELETON_HASH = '71af3023a292af58';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '3f196730ebfdbcef' },

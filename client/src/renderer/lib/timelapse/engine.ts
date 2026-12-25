@@ -9,7 +9,10 @@
  * масштабируются зумом, текст переносится по ширине облачка); ревизия 5,
  * 24.12.2026 — вес виден по размеру облачка (ширина и высота), драг — штатная
  * волновая симуляция d3-force без lerp-вмешательства (буст пружин связей
- * перетаскиваемой мысли ×2, заряд базовый, без d3ReheatSimulation)).
+ * перетаскиваемой мысли ×2, заряд базовый, без d3ReheatSimulation); ревизия 7,
+ * 25.12.2026 — изолированные мысли (degree 0, вариант A): заряд 0, отдельная
+ * сила `isolated` (слабое притяжение к центроиду ядра и collide только
+ * одиночек), физика связного графа и драг-волна прежние).
  *
  * Модуль отвечает за:
  *  - рендер мыслей в canvas движка как ОБЛАЧКОВ (силуэт облачка фабрики:
@@ -135,6 +138,7 @@ import {
   cloudSize,
   cloudSpawnPosition,
   cloudSpringStrength,
+  createIsolatedForce,
   pointRadius,
 } from './layout.js';
 import { wrapTitleLines } from './export.js';
@@ -2158,7 +2162,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
    * `.strength()`/`.distance()` пересчитывают кэш без разогрева симуляции.
    */
   function refreshPhysicsForces(): void {
-    chargeForceRef?.strength((node) => cloudChargeStrength(node.cloudWidth, node.visible));
+    chargeForceRef?.strength((node) =>
+      cloudChargeStrength(node.cloudWidth, node.visible, node.degree),
+    );
     linkForceRef?.distance((link) => cloudLinkDistance(link.sNode.cloudWidth, link.tNode.cloudWidth));
     linkForceRef?.strength(dragSpringStrength);
   }
@@ -2669,12 +2675,15 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       });
 
     // Силы d3-force: пружины с расстоянием по размерам облачков, отталкивание с
-    // силой по весу; невидимые мысли и связи в физике не участвуют.
+    // силой по весу; невидимые мысли и связи в физике не участвуют. Одиночки
+    // (degree 0, ревизия 7, вариант A): заряд 0, слабое притяжение к центроиду
+    // ядра и collide только одиночек — физика связного графа прежняя.
     const linkForce = created.d3Force('link') as unknown as D3LinkForce | undefined;
     linkForceRef = linkForce ?? null;
     const chargeForce = created.d3Force('charge') as unknown as D3ChargeForce | undefined;
     chargeForceRef = chargeForce ?? null;
     chargeForce?.distanceMax(CLOUD_CHARGE_DISTANCE_MAX);
+    created.d3Force('isolated', createIsolatedForce<TimelapseNode>());
     refreshPhysicsForces();
 
     ready = true;

@@ -31,6 +31,8 @@ import {
   CLOUD_HIT_PAD_PX,
   CLOUD_ICON_PX,
   CLOUD_INITIAL_SPACING,
+  CLOUD_ISOLATED_CENTROID_STRENGTH,
+  CLOUD_ISOLATED_COLLIDE_GAP,
   CLOUD_LINE_HEIGHT_RATIO,
   CLOUD_LINK_DISTANCE,
   CLOUD_LINK_DISTANCE_SCALE,
@@ -50,11 +52,15 @@ import {
   cloudFillMetrics,
   cloudHitSize,
   cloudInitialPosition,
+  cloudIsolatedCollideRadius,
   cloudLinkDistance,
   cloudSize,
   cloudSpawnPosition,
   cloudSpringStrength,
+  createIsolatedForce,
   FIT_ZOOM_MAX,
+  isIsolatedDegree,
+  type IsolatedForceNode,
   HIGHLIGHT_SIZE_SCALE,
   LINK_STRENGTH_MIN,
   linkStrengthFor,
@@ -369,6 +375,179 @@ describe('cloudLinkDistance / cloudChargeStrength', () => {
     assert.ok(Math.abs(cloudChargeStrength(CLOUD_BASE_WIDTH)) <= Math.abs(CLOUD_CHARGE_STRENGTH) * 1.1);
     assert.ok(cloudChargeStrength(CLOUD_BASE_WIDTH * 100) < 0);
     assert.equal(cloudChargeStrength(Number.NaN), CLOUD_CHARGE_STRENGTH);
+  });
+
+  it('ревизия 7: одиночка (degree 0) — не источник заряда (0); связанная мысль — прежний заряд', () => {
+    assert.equal(cloudChargeStrength(CLOUD_BASE_WIDTH, true, 0), 0);
+    assert.equal(cloudChargeStrength(CLOUD_MAX_WIDTH, true, 0), 0);
+    assert.equal(cloudChargeStrength(CLOUD_BASE_WIDTH, false, 1), 0);
+    assert.equal(cloudChargeStrength(CLOUD_BASE_WIDTH, true, 1), CLOUD_CHARGE_STRENGTH);
+    assert.equal(cloudChargeStrength(CLOUD_BASE_WIDTH, true, 10), cloudChargeStrength(CLOUD_BASE_WIDTH));
+    assert.equal(isIsolatedDegree(0), true);
+    assert.equal(isIsolatedDegree(-1), true);
+    assert.equal(isIsolatedDegree(Number.NaN), true);
+    assert.equal(isIsolatedDegree(1), false);
+    assert.equal(isIsolatedDegree(10), false);
+  });
+});
+
+describe('изолированные мысли: слабый центроид и collide одиночек (ревизия 7, вариант A)', () => {
+  interface TestNode extends IsolatedForceNode {
+    id: string;
+  }
+
+  function makeNode(
+    id: string,
+    x: number,
+    y: number,
+    degree: number,
+    options: { width?: number; height?: number; visible?: boolean } = {},
+  ): TestNode {
+    return {
+      id,
+      degree,
+      visible: options.visible ?? true,
+      cloudWidth: options.width ?? CLOUD_BASE_WIDTH,
+      cloudHeight: options.height ?? CLOUD_MIN_HEIGHT,
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+    };
+  }
+
+  function applyForce(nodes: TestNode[], alpha = 0): void {
+    const force = createIsolatedForce<TestNode>();
+    force.initialize(nodes);
+    force(alpha);
+  }
+
+  it('радиус collide: половина диагонали силуэта + зазор; две одиночки не ближе 2 ширин облачка', () => {
+    assert.equal(CLOUD_ISOLATED_COLLIDE_GAP, CLOUD_BASE_WIDTH / 2);
+    const base = cloudIsolatedCollideRadius(CLOUD_BASE_WIDTH, CLOUD_MIN_HEIGHT);
+    assert.ok(
+      Math.abs(base - (Math.hypot(CLOUD_BASE_WIDTH, CLOUD_MIN_HEIGHT) / 2 + CLOUD_ISOLATED_COLLIDE_GAP)) < 1e-9,
+    );
+    assert.ok(base * 2 >= CLOUD_BASE_WIDTH * 2, 'минимальная дистанция двух одиночек ≥ 2 ширин (≈ 85.6)');
+    assert.ok(base * 2 >= 80);
+    const large = cloudIsolatedCollideRadius(CLOUD_MAX_WIDTH, CLOUD_MAX_WIDTH / 2);
+    assert.ok(large > base);
+    assert.equal(cloudIsolatedCollideRadius(Number.NaN, -1), base, 'нечисловой размер — базовое облачко');
+    assert.ok(
+      CLOUD_ISOLATED_CENTROID_STRENGTH > 0 && CLOUD_ISOLATED_CENTROID_STRENGTH < 0.1,
+      'притяжение слабое',
+    );
+  });
+
+  it('без одиночек сила ничего не меняет — физика связного графа прежняя', () => {
+    const a = makeNode('a', 0, 0, 1);
+    const b = makeNode('b', 10, 0, 2);
+    const nodes = [a, b];
+    applyForce(nodes, 1);
+    assert.equal(a.vx, 0);
+    assert.equal(a.vy, 0);
+    assert.equal(b.vx, 0);
+    assert.equal(b.vy, 0);
+  });
+
+  it('одиночка притягивается к центроиду связанных мыслей; связанные не смещаются', () => {
+    const a = makeNode('a', 100, 0, 1);
+    const b = makeNode('b', 300, 0, 1);
+    const hidden = makeNode('hidden', -1000, 0, 1, { visible: false });
+    const iso = makeNode('iso', 0, 0, 0);
+    const alpha = 0.5;
+    applyForce([a, b, hidden, iso], alpha);
+    const expectedVx = (200 - 0) * CLOUD_ISOLATED_CENTROID_STRENGTH * alpha;
+    assert.ok(Math.abs((iso.vx ?? 0) - expectedVx) < 1e-9, `vx=${String(iso.vx)} ожидалось ${expectedVx}`);
+    assert.equal(iso.vy, 0);
+    for (const node of [a, b, hidden]) {
+      assert.equal(node.vx, 0);
+      assert.equal(node.vy, 0);
+    }
+    // При alpha=0 гравитации нет, скорость не растёт (collide далеко — тоже 0).
+    const isoFar = makeNode('iso-far', 500, 0, 0);
+    applyForce([a, b, isoFar], 0);
+    assert.equal(isoFar.vx, 0);
+    assert.equal(isoFar.vy, 0);
+  });
+
+  it('без связанных мыслей одиночки стягиваются к своему центроиду (компактный кластер)', () => {
+    const left = makeNode('l', -100, 0, 0);
+    const mid = makeNode('m', 0, 0, 0);
+    const right = makeNode('r', 100, 0, 0);
+    applyForce([left, mid, right], 1);
+    assert.ok((left.vx ?? 0) > 0, 'левая тянется к центру');
+    assert.ok((right.vx ?? 0) < 0, 'правая тянется к центру');
+    assert.equal(mid.vx, 0);
+    assert.equal(mid.vy, 0);
+    assert.ok(Math.abs((left.vx ?? 0) + (right.vx ?? 0)) < 1e-9, 'притяжение симметрично');
+  });
+
+  it('collide: одиночка отталкивается от связанной мысли, связанная остаётся неподвижной', () => {
+    const connected = makeNode('c', 0, 0, 1);
+    const iso = makeNode('i', 20, 0, 0);
+    applyForce([connected, iso], 0);
+    const limit = cloudIsolatedCollideRadius(CLOUD_BASE_WIDTH, CLOUD_MIN_HEIGHT) * 2;
+    assert.ok((iso.vx ?? 0) > 0, 'одиночка выталкивается от связанной в +x');
+    assert.ok(Math.abs((iso.vx ?? 0) - (limit - 20)) < 1e-9, `vx=${String(iso.vx)}`);
+    assert.equal(connected.vx, 0);
+    assert.equal(connected.vy, 0);
+    // На расстоянии не меньше суммы радиусов collide не трогает.
+    const far = makeNode('far', limit, 0, 0);
+    applyForce([connected, far], 0);
+    assert.equal(far.vx, 0);
+  });
+
+  it('collide пары одиночек делит смещение пополам; сближение разводит в разные стороны', () => {
+    const a = makeNode('a', 0, 0, 0);
+    const b = makeNode('b', 20, 0, 0);
+    applyForce([a, b], 0);
+    const overlap = cloudIsolatedCollideRadius(CLOUD_BASE_WIDTH, CLOUD_MIN_HEIGHT) * 2 - 20;
+    assert.ok((a.vx ?? 0) < 0 && (b.vx ?? 0) > 0, 'одиночки разводятся в противоположные стороны');
+    assert.ok(Math.abs((a.vx ?? 0) + overlap / 2) < 1e-9);
+    assert.ok(Math.abs((b.vx ?? 0) - overlap / 2) < 1e-9);
+    assert.equal(a.vy, 0);
+    assert.equal(b.vy, 0);
+  });
+
+  it('collide: совпавшие центры разводятся детерминированно, без NaN', () => {
+    const a = makeNode('a', 0, 0, 0);
+    const b = makeNode('b', 0, 0, 0);
+    applyForce([a, b], 0);
+    for (const value of [a.vx, a.vy, b.vx, b.vy]) {
+      assert.ok(typeof value === 'number' && Number.isFinite(value), `значение ${String(value)} конечно`);
+    }
+    assert.ok(Math.hypot(a.vx ?? 0, a.vy ?? 0) > 0);
+    assert.ok(Math.abs((a.vx ?? 0) + (b.vx ?? 0)) < 1e-9, 'импульсы противоположны');
+    assert.ok(Math.abs((a.vy ?? 0) + (b.vy ?? 0)) < 1e-9);
+  });
+
+  it('невидимые мысли не участвуют в силе и не смещаются', () => {
+    const hidden = makeNode('hidden', 0, 0, 0, { visible: false });
+    const hiddenConnected = makeNode('hidden-c', 10, 0, 10, { visible: false });
+    const iso = makeNode('iso', 0, 0, 0);
+    applyForce([hidden, hiddenConnected, iso], 1);
+    assert.equal(hidden.vx, 0);
+    assert.equal(hidden.vy, 0);
+    assert.equal(iso.vx, 0);
+    assert.equal(iso.vy, 0);
+    assert.equal(hiddenConnected.vx, 0);
+  });
+
+  it('initialize заменяет набор узлов (повторная инициализация d3-force)', () => {
+    const old = makeNode('old', 0, 0, 0);
+    const connected = makeNode('c', 100, 0, 1);
+    const force = createIsolatedForce<TestNode>();
+    force.initialize([old, connected]);
+    force(1);
+    assert.ok((old.vx ?? 0) > 0);
+    const fresh = makeNode('fresh', 0, 0, 0);
+    const freshConnected = makeNode('fc', 200, 0, 1);
+    force.initialize([fresh, freshConnected]);
+    const oldVx = old.vx ?? 0;
+    force(1);
+    assert.equal(old.vx, oldVx, 'старый узел больше не в наборе');
+    assert.ok((fresh.vx ?? 0) > 0);
   });
 });
 

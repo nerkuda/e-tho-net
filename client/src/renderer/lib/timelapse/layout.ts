@@ -13,7 +13,9 @@
  * штатная симуляция драга без lerp-вмешательства (буст пружин перетаскиваемой
  * мысли ×2, заряд базовый, без разогрева); ревизия 6, 25.12.2026 — градационный
  * размер: каждые 5 связей +1 ступень по 20 px (0–4 → 40, 5–9 → 60, 10–14 → 80 …
- * кап 220), высота = 0.5 ширины).
+ * кап 220), высота = 0.5 ширины); ревизия 7, 25.12.2026 — изолированные мысли
+ * (degree 0): заряд 0 (не отталкивают ядро), слабое притяжение к центроиду и
+ * collide только одиночек (`createIsolatedForce`), физика связного графа прежняя.
  *
  * Чистые функции конфигурации движка force-graph 1.52.1 (Canvas 2D + d3-force-
  * 3d) и расчёта величин, которые движок не выводит сам:
@@ -39,6 +41,10 @@
  *    визуальный (камера), физику зум не трогает (зависимость от зума отменена
  *    заказчиком 24.12.2026); на драге пружины перетаскиваемой мысли
  *    усиливаются (`DRAG_*`, ревизия 3, 4140422b; ревизия 5 — только её связи);
+ *  - изолированные мысли (degree 0, ревизия 7): не отталкивают других (их заряд
+ *    в many-body 0, но отталкивание от заряженных узлов d3-force сохраняется),
+ *    слабо притягиваются к центроиду ядра и расталкиваются collide только
+ *    одиночками — связанные мысли не смещаются, физика связного графа прежняя;
  *  - технический предел `CLOUD_BUDGET`: выше него облачка заменяются точками
  *    (только реально огромные сети — десятки тысяч мыслей, ревизия 3).
  */
@@ -166,6 +172,23 @@ export const CLOUD_CHARGE_STRENGTH = -450;
 
 /** Предел радиуса отталкивания (дальние связи не тратят проходы Barnes-Hut). */
 export const CLOUD_CHARGE_DISTANCE_MAX = 1600;
+
+/**
+ * Слабое притяжение одиночки к центроиду ядра (ревизия 7, вариант A): по
+ * формуле forceX/forceY d3-force (`vx += (anchor - x) * strength * alpha`),
+ * малая величина — одиночка садится у границы ядра, а не в центре и не в
+ * бесконечности; связанные мысли сила не трогает. Подобрано на стенде
+ * «большая сеть»: 0.03 держит 5 одиночек на 822–857 от центроида при радиусе
+ * ядра ~553 (снаружи, стабильно, без затягивания в щели ядра).
+ */
+export const CLOUD_ISOLATED_CENTROID_STRENGTH = 0.03;
+
+/**
+ * Зазор collide вокруг силуэта облачка в паре с одиночкой, графовые единицы
+ * (ревизия 7): половина ширины базового облачка — минимальная дистанция двух
+ * одиночек ≈ 2 ширины (85.6 при 40×22), «в несколько облачков».
+ */
+export const CLOUD_ISOLATED_COLLIDE_GAP = CLOUD_BASE_WIDTH / 2;
 
 /** Радиус джиттера спавна новой мысли у центра, графовые единицы (fd469055). */
 export const CLOUD_SPAWN_JITTER = 48;
@@ -415,15 +438,221 @@ export function cloudLinkDistance(widthSource: number, widthTarget: number): num
 }
 
 /**
+ * Мысль без связей в текущем кадре (degree 0; ревизия 7): `true` и для
+ * отсутствующего/нечислового degree — такие узлы не источник заряда и
+ * участвуют в силе изоляции.
+ */
+export function isIsolatedDegree(degree: number): boolean {
+  return !(Number.isFinite(degree) && degree > 0);
+}
+
+/**
  * Сила отталкивания мысли (d3-force charge): растёт с размером облачка
  * (корень из отношения ширины к базовой) — тяжёлые мысли сильнее отталкивают
- * соседей; невидимая мысль не участвует в физике (0).
+ * соседей; невидимая мысль не участвует в физике (0). Одиночка (degree 0,
+ * ревизия 7, вариант A) как ИСТОЧНИК заряда — 0: не отталкивает ядро и других
+ * одиночек; отталкивание самой одиночки от заряженных узлов сохраняется
+ * механикой many-body d3-force (сила применяется ко всем узлам).
  */
-export function cloudChargeStrength(cloudWidth: number, visible = true): number {
-  if (!visible) return 0;
+export function cloudChargeStrength(cloudWidth: number, visible = true, degree = 1): number {
+  if (!visible || isIsolatedDegree(degree)) return 0;
   const ratio = Number.isFinite(cloudWidth) && cloudWidth > 0 ? cloudWidth / CLOUD_BASE_WIDTH : 1;
   const scale = Math.sqrt(Math.min(3, Math.max(0.5, ratio)));
   return CLOUD_CHARGE_STRENGTH * scale;
+}
+
+/**
+ * Радиус collide пары с участием одиночки (ревизия 7): половина диагонали
+ * силуэта облачка (не зависит от ориентации — облачко целиком внутри круга)
+ * плюс зазор {@link CLOUD_ISOLATED_COLLIDE_GAP}. Два одиночки 40×22 не
+ * ближе ≈ 85.6 графовых единиц (≥ 2 ширин базового облачка).
+ */
+export function cloudIsolatedCollideRadius(cloudWidth: number, cloudHeight: number): number {
+  const width = Number.isFinite(cloudWidth) && cloudWidth > 0 ? cloudWidth : CLOUD_BASE_WIDTH;
+  const height = Number.isFinite(cloudHeight) && cloudHeight > 0 ? cloudHeight : CLOUD_MIN_HEIGHT;
+  return Math.hypot(width, height) / 2 + CLOUD_ISOLATED_COLLIDE_GAP;
+}
+
+/** Минимальный узел d3-force, которого касается сила изоляции (структурный тип). */
+export interface IsolatedForceNode {
+  index?: number;
+  degree: number;
+  visible: boolean;
+  cloudWidth: number;
+  cloudHeight: number;
+  x?: number;
+  y?: number;
+  vx?: number;
+  vy?: number;
+}
+
+/** Сила d3-force для изолированных мыслей (вызывается каждый тик с alpha). */
+export interface IsolatedForce<N extends IsolatedForceNode = IsolatedForceNode> {
+  (alpha: number): void;
+  initialize(nodes: N[]): void;
+}
+
+/**
+ * Сила d3-force для мыслей без связей (degree 0; ревизия 7, вариант A):
+ *  - слабое притяжение к центроиду видимых СВЯЗАННЫХ мыслей (ядра); если в
+ *    кадре связанных нет — к центроиду самих видимых одиночек (отбор из
+ *    одних одиночек стягивается в компактный кластер, а не разлетается);
+ *  - collide только с участием одиночек: одиночка расталкивается от любого
+ *    видимого соседа (связанного или одиночки), в паре одиночек смещение
+ *    делится пополам. Связанная мысль не смещается НИКОГДА — физика связного
+ *    графа (пружины, заряд, драг-волна) остаётся прежней;
+ *  - без видимых одиночек сила сразу выходит: связный граф получает те же
+ *    скорости и траектории, что и без неё.
+ * Центроид пересчитывается каждый тик (в отличие от forceX/forceY d3-force,
+ * которые кэшируют x/y в initialize), поэтому следует за живой укладкой ядра.
+ * Collide работает по эффективной позиции `x + vx` (как d3 forceCollide) и
+ * не зависит от alpha; поиск перекрытий — по сетке ячеек 2·maxRadius, чтобы
+ * не перебирать все пары видимых мыслей в большой сети.
+ */
+export function createIsolatedForce<
+  N extends IsolatedForceNode = IsolatedForceNode,
+>(): IsolatedForce<N> {
+  let nodes: N[] = [];
+
+  interface Entry {
+    node: N;
+    order: number;
+    x: number;
+    y: number;
+    radius: number;
+    isolated: boolean;
+  }
+
+  const force = ((alpha: number): void => {
+    const visible: Entry[] = [];
+    let hasIsolated = false;
+    for (let order = 0; order < nodes.length; order += 1) {
+      const node = nodes[order]!;
+      const x = node.x;
+      const y = node.y;
+      if (node.visible !== true || typeof x !== 'number' || typeof y !== 'number') continue;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      const isolated = isIsolatedDegree(node.degree);
+      if (isolated) hasIsolated = true;
+      visible.push({
+        node,
+        order,
+        x,
+        y,
+        radius: cloudIsolatedCollideRadius(node.cloudWidth, node.cloudHeight),
+        isolated,
+      });
+    }
+    if (!hasIsolated) return;
+
+    // 1. Слабое притяжение одиночек к центроиду: связанные мыслят ядро; если
+    //    связанных в кадре нет — центроид самих одиночек (кластер отбора).
+    let connectedX = 0;
+    let connectedY = 0;
+    let connectedCount = 0;
+    let isolatedX = 0;
+    let isolatedY = 0;
+    let isolatedCount = 0;
+    for (const entry of visible) {
+      if (entry.isolated) {
+        isolatedX += entry.x;
+        isolatedY += entry.y;
+        isolatedCount += 1;
+      } else {
+        connectedX += entry.x;
+        connectedY += entry.y;
+        connectedCount += 1;
+      }
+    }
+    const anchorX = connectedCount > 0 ? connectedX / connectedCount : isolatedX / isolatedCount;
+    const anchorY = connectedCount > 0 ? connectedY / connectedCount : isolatedY / isolatedCount;
+    const alphaFactor =
+      Number.isFinite(alpha) && alpha > 0 ? alpha * CLOUD_ISOLATED_CENTROID_STRENGTH : 0;
+    if (alphaFactor > 0) {
+      for (const entry of visible) {
+        if (!entry.isolated) continue;
+        const node = entry.node;
+        node.vx = (node.vx ?? 0) + (anchorX - entry.x) * alphaFactor;
+        node.vy = (node.vy ?? 0) + (anchorY - entry.y) * alphaFactor;
+      }
+    }
+
+    // 2. Collide с участием одиночек: связанные мысли не смещаются; в паре
+    //    одиночек смещение делится пополам. Сетка — ячейка 2·maxRadius, пара
+    //    на расстоянии суммы радиусов попадает в свою или соседнюю ячейку.
+    let maxRadius = 0;
+    for (const entry of visible) {
+      if (entry.radius > maxRadius) maxRadius = entry.radius;
+    }
+    const cellSize = Math.max(1e-3, maxRadius * 2);
+    const cells = new Map<string, Entry[]>();
+    for (const entry of visible) {
+      const px = entry.x + (entry.node.vx ?? 0);
+      const py = entry.y + (entry.node.vy ?? 0);
+      const key = `${Math.floor(px / cellSize)}:${Math.floor(py / cellSize)}`;
+      const bucket = cells.get(key);
+      if (bucket === undefined) cells.set(key, [entry]);
+      else bucket.push(entry);
+    }
+    for (const entry of visible) {
+      if (!entry.isolated) continue;
+      const ni = entry.node;
+      let xi = entry.x + (ni.vx ?? 0);
+      let yi = entry.y + (ni.vy ?? 0);
+      const cellX = Math.floor(xi / cellSize);
+      const cellY = Math.floor(yi / cellSize);
+      for (let dx = -1; dx <= 1; dx += 1) {
+        for (let dy = -1; dy <= 1; dy += 1) {
+          const bucket = cells.get(`${cellX + dx}:${cellY + dy}`);
+          if (bucket === undefined) continue;
+          for (const other of bucket) {
+            if (other === entry) continue;
+            // Пару одиночек обрабатываем один раз (по порядку в массиве).
+            if (other.isolated && other.order < entry.order) continue;
+            const nj = other.node;
+            const x = xi - (other.x + (nj.vx ?? 0));
+            const y = yi - (other.y + (nj.vy ?? 0));
+            const limit = entry.radius + other.radius;
+            const dist2 = x * x + y * y;
+            if (dist2 >= limit * limit) continue;
+            let dist = Math.sqrt(dist2);
+            let ux: number;
+            let uy: number;
+            if (dist > 1e-6) {
+              ux = x / dist;
+              uy = y / dist;
+            } else {
+              // Совпавшие центры: детерминированное направление по порядку.
+              const angle = (entry.order * 0.6180339887 + other.order * 0.4142135623) * Math.PI * 2;
+              ux = Math.cos(angle);
+              uy = Math.sin(angle);
+              dist = 0;
+            }
+            const overlap = limit - dist;
+            if (other.isolated) {
+              const half = overlap * 0.5;
+              ni.vx = (ni.vx ?? 0) + ux * half;
+              ni.vy = (ni.vy ?? 0) + uy * half;
+              nj.vx = (nj.vx ?? 0) - ux * half;
+              nj.vy = (nj.vy ?? 0) - uy * half;
+            } else {
+              // Связанная мысль — неподвижна: одиночка получает всё смещение.
+              ni.vx = (ni.vx ?? 0) + ux * overlap;
+              ni.vy = (ni.vy ?? 0) + uy * overlap;
+            }
+            xi = entry.x + (ni.vx ?? 0);
+            yi = entry.y + (ni.vy ?? 0);
+          }
+        }
+      }
+    }
+  }) as IsolatedForce<N>;
+
+  force.initialize = (next: N[]): void => {
+    nodes = next;
+  };
+
+  return force;
 }
 
 /**
