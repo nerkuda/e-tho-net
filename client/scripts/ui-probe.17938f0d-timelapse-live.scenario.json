@@ -138,7 +138,7 @@
     {
       "name": "search-move-to-appearance",
       "timeout": 30000,
-      "waitFor": "(async () => { const list = await window.etn.networks.list(); const net = list.find((n) => n.id === '{{networkId}}'); const fdw = net?.first_day_of_week ?? 1; const d = new Date({{betaCreatedMs}}); const jsDow = d.getDay(); const fdwJs = fdw === 7 ? 0 : fdw; const offset = (jsDow - fdwJs + 7) % 7; const expected = new Date(d.getFullYear(), d.getMonth(), d.getDate() - offset).getTime(); const view = document.querySelector('.timelapse-view'); return Number(view.dataset.timelapsePosition) === expected && view.dataset.timelapseCameraTarget === ''; })()"
+      "waitFor": "(async () => { const list = await window.etn.networks.list(); const net = list.find((n) => n.id === '{{networkId}}'); const fdw = net?.first_day_of_week ?? 1; const d = new Date({{betaCreatedMs}}); const jsDow = d.getDay(); const fdwJs = fdw === 7 ? 0 : fdw; const offset = (jsDow - fdwJs + 7) % 7; const expected = new Date(d.getFullYear(), d.getMonth(), d.getDate() - offset).getTime(); const view = document.querySelector('.timelapse-view'); return Number(view.dataset.timelapsePosition) === expected && view.dataset.timelapseCameraTarget === '{{betaId}}'; })()"
     },
     {
       "name": "search-camera-clear",
@@ -188,9 +188,9 @@
     {
       "name": "filter-panel-ready-to-open",
       "timeout": 20000,
-      "waitFor": "document.querySelector('.timelapse-settings') === null && document.querySelector('.timelapse-filter-toggle') !== null"
+      "waitFor": "document.querySelector('.timelapse-settings') === null && document.querySelector('.timelapse-canvas-area > .fp-toggle') !== null"
     },
-    { "name": "filter-panel-open", "click": ".timelapse-filter-toggle" },
+    { "name": "filter-panel-open", "click": ".timelapse-canvas-area > .fp-toggle" },
     {
       "name": "filter-panel-ready",
       "timeout": 20000,
