@@ -341,10 +341,10 @@ function buildApi(): EtnBridgeApi {
       // Без его проброса main получал 5 аргументов, REST уходил без стороны,
       // и запись/удаление адресовали сторону по живым рёбрам/привязке —
       // у симметричного имени это чужая сторона (ошибка 45248206).
-      set: (networkId, ownerType, ownerId, key, value, side) =>
-        invoke('properties.set', networkId, ownerType, ownerId, key, value, side),
-      remove: (networkId, ownerType, ownerId, key, side) =>
-        invoke('properties.remove', networkId, ownerType, ownerId, key, side),
+      set: (networkId, ownerType, ownerId, key, value, side, editDate) =>
+        invoke('properties.set', networkId, ownerType, ownerId, key, value, side, editDate),
+      remove: (networkId, ownerType, ownerId, key, side, editDate) =>
+        invoke('properties.remove', networkId, ownerType, ownerId, key, side, editDate),
       // Полный набор пер-мысленного порядка внетиповых свойств (0.14.1,
       // контракт 27ed2b39): адресуется только мысль-владелец.
       reorder: (networkId, thoughtId, items) =>
@@ -371,8 +371,8 @@ function buildApi(): EtnBridgeApi {
       get: (networkId, id) => invoke('comments.get', networkId, id),
       update: (networkId, id, input, expectedVersion) =>
         invoke('comments.update', networkId, id, input, expectedVersion),
-      remove: (networkId, id, expectedVersion) =>
-        invoke('comments.remove', networkId, id, expectedVersion),
+      remove: (networkId, id, expectedVersion, editDate) =>
+        invoke('comments.remove', networkId, id, expectedVersion, editDate),
       addTarget: (networkId, id, ownerType, ownerId, expectedVersion) =>
         invoke('comments.addTarget', networkId, id, ownerType, ownerId, expectedVersion),
       removeTarget: (networkId, id, ownerType, ownerId, expectedVersion) =>

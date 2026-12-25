@@ -59,6 +59,7 @@ import { showLinkContextMenu, showOutOfCanvasThoughtMenu } from '../../canvas/co
 import { div, errText, span } from '../../lib/dom.js';
 import { resolveFirstDayOfWeek, type FirstDayOfWeekSource } from '../../lib/dates.js';
 import { openRecordInEditor, openThoughtInEditor } from '../../editor/editor.js';
+import { setTimelapseEditDate } from '../../lib/edit-date-context.js';
 import { currentThoughtId } from '../../history.js';
 import { etn } from '../../lib/etn.js';
 import { cachedHomeId, getHomeId } from '../../lib/home.js';
@@ -653,7 +654,21 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     fitBtn.disabled = !canFitNetwork();
   }
 
+  /**
+   * Синхронизировать контекст даты правки истории с позицией ползунка
+   * (задача a9928f79, ADR 5f1e4ad0): мутации из GUI на активном таймлапсе
+   * датируются этой датой; на других видах контекст сброшен.
+   */
+  function syncEditDateContext(): void {
+    if (destroyed || store.state.activeView !== 'timelapse' || positionMs === null) {
+      setTimelapseEditDate(null);
+      return;
+    }
+    setTimelapseEditDate(new Date(positionMs).toISOString());
+  }
+
   function syncAttrs(): void {
+    syncEditDateContext();
     syncExportControls();
     syncFilterToggle();
     const historyState = loading
@@ -1497,6 +1512,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   const unsubscribe = store.subscribe(() => {
     if (destroyed) return;
     syncCurrentThought();
+    syncEditDateContext();
     if (store.state.activeView === 'timelapse') {
       const networkId = store.state.networkId;
       const key =
@@ -1576,6 +1592,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       if (destroyed) return;
       flushPersist();
       destroyed = true;
+      setTimelapseEditDate(null);
       loadSeq++;
       filterSeq++;
       unsubscribe();

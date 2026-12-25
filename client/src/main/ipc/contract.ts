@@ -1514,6 +1514,8 @@ export interface EtnApi {
        * не может различить адрес записи.
        */
       side?: 'source' | 'target' | null,
+      /** Дата правки истории из таймлапса (ADR 5f1e4ad0), тело `edit_date`. */
+      editDate?: string | null,
     ): Promise<void>;
     remove(
       networkId: string,
@@ -1522,6 +1524,8 @@ export interface EtnApi {
       key: string,
       /** Сторона свойства-связи — см. {@link set}. */
       side?: 'source' | 'target' | null,
+      /** Дата правки истории из таймлапса (ADR 5f1e4ad0), query `edit_date`. */
+      editDate?: string | null,
     ): Promise<void>;
     /**
      * `PUT /thoughts/{id}/properties/order` — полный набор пер-мысленного
@@ -1606,7 +1610,13 @@ export interface EtnApi {
       input: Partial<CommentInput>,
       expectedVersion: number,
     ): Promise<Comment>;
-    remove(networkId: string, id: string, expectedVersion: number): Promise<void>;
+    remove(
+      networkId: string,
+      id: string,
+      expectedVersion: number,
+      /** Дата правки истории из таймлапса (ADR 5f1e4ad0), query `edit_date`. */
+      editDate?: string | null,
+    ): Promise<void>;
     /** `POST /networks/{nid}/comments/{id}/targets` — attach one more owner (L20). */
     addTarget(
       networkId: string,

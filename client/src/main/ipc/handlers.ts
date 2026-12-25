@@ -1539,11 +1539,12 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
         key: string,
         value: unknown,
         side?: 'source' | 'target' | null,
+        editDate?: string | null,
       ) => {
         const rest = requireRest(deps);
         return ownerType === 'thought'
-          ? rest.setThoughtProperty(networkId, ownerId, key, value as never, side)
-          : rest.setLinkProperty(networkId, ownerId, key, value as never, side);
+          ? rest.setThoughtProperty(networkId, ownerId, key, value as never, side, undefined, editDate)
+          : rest.setLinkProperty(networkId, ownerId, key, value as never, side, undefined, editDate);
       },
     ),
   );
@@ -1556,11 +1557,12 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
         ownerId: string,
         key: string,
         side?: 'source' | 'target' | null,
+        editDate?: string | null,
       ) => {
         const rest = requireRest(deps);
         return ownerType === 'thought'
-          ? rest.deleteThoughtProperty(networkId, ownerId, key, side)
-          : rest.deleteLinkProperty(networkId, ownerId, key, side);
+          ? rest.deleteThoughtProperty(networkId, ownerId, key, side, undefined, editDate)
+          : rest.deleteLinkProperty(networkId, ownerId, key, side, undefined, editDate);
       },
     ),
   );
@@ -1660,8 +1662,13 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
   );
   handlers.set(
     'comments.remove',
-    bind((networkId: string, id: string, expectedVersion: number) =>
-      requireRest(deps).deleteComment(networkId, id, expectedVersion),
+    bind(
+      (
+        networkId: string,
+        id: string,
+        expectedVersion: number,
+        editDate?: string | null,
+      ) => requireRest(deps).deleteComment(networkId, id, expectedVersion, editDate),
     ),
   );
   handlers.set(

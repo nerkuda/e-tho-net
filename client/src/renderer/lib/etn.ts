@@ -25,6 +25,7 @@
 import { EtnError } from '@etn/shared';
 
 import { signalOwnerActivityChanged } from './live/index.js';
+import { currentTimelapseEditDate, withTimelapseEditDate } from './edit-date-context.js';
 
 import {
   isIpcErrorEnvelope,
@@ -243,12 +244,14 @@ function commentsFacade(bridge: EtnBridgeApi): EtnApi['comments'] {
   return {
     ...base,
     create: (networkId, ownerType, ownerId, input) =>
-      base.create(networkId, ownerType, ownerId, input).then((comment) => {
-        emitCommentActivity(comment, [{ ownerType, ownerId }]);
-        return comment;
-      }),
+      base
+        .create(networkId, ownerType, ownerId, withTimelapseEditDate(input))
+        .then((comment) => {
+          emitCommentActivity(comment, [{ ownerType, ownerId }]);
+          return comment;
+        }),
     createMulti: (networkId, targets, input) =>
-      base.createMulti(networkId, targets, input).then((comment) => {
+      base.createMulti(networkId, targets, withTimelapseEditDate(input)).then((comment) => {
         emitCommentActivity(
           comment,
           targets.map((target) => ({ ownerType: target.owner_type, ownerId: target.owner_id })),
@@ -256,10 +259,12 @@ function commentsFacade(bridge: EtnBridgeApi): EtnApi['comments'] {
         return comment;
       }),
     update: (networkId, id, input, expectedVersion) =>
-      base.update(networkId, id, input, expectedVersion).then((comment) => {
+      base.update(networkId, id, withTimelapseEditDate(input), expectedVersion).then((comment) => {
         emitCommentActivity(comment);
         return comment;
       }),
+    remove: (networkId, id, expectedVersion) =>
+      base.remove(networkId, id, expectedVersion, currentTimelapseEditDate()),
     addTarget: (networkId, id, ownerType, ownerId, expectedVersion) =>
       base.addTarget(networkId, id, ownerType, ownerId, expectedVersion).then((comment) => {
         emitCommentActivity(comment, [{ ownerType, ownerId }]);
@@ -293,13 +298,43 @@ function propertiesFacade(bridge: EtnBridgeApi): EtnApi['properties'] {
   return {
     ...base,
     set: (networkId, ownerType, ownerId, key, value, side) =>
-      base.set(networkId, ownerType, ownerId, key, value, side).then(() => {
-        emitOwnerActivity(ownerType, ownerId);
-      }),
+      base
+        .set(networkId, ownerType, ownerId, key, value, side, currentTimelapseEditDate())
+        .then(() => {
+          emitOwnerActivity(ownerType, ownerId);
+        }),
     remove: (networkId, ownerType, ownerId, key, side) =>
-      base.remove(networkId, ownerType, ownerId, key, side).then(() => {
-        emitOwnerActivity(ownerType, ownerId);
-      }),
+      base
+        .remove(networkId, ownerType, ownerId, key, side, currentTimelapseEditDate())
+        .then(() => {
+          emitOwnerActivity(ownerType, ownerId);
+        }),
+  };
+}
+
+/**
+ * Фасад мыслей: дата правки истории из таймлапса (ADR 5f1e4ad0) подмешивается
+ * в тело create/update/batch, пока активен вид «Таймлапс»; на других видах
+ * вход уходит как есть.
+ */
+function thoughtsFacade(bridge: EtnBridgeApi): EtnApi['thoughts'] {
+  const base = withIpcErrorRevival(bridge.thoughts);
+  return {
+    ...base,
+    create: (networkId, input) => base.create(networkId, withTimelapseEditDate(input)),
+    update: (networkId, id, input, expectedVersion) =>
+      base.update(networkId, id, withTimelapseEditDate(input), expectedVersion),
+    batch: (networkId, input) => base.batch(networkId, withTimelapseEditDate(input)),
+  };
+}
+
+/** Фасад связей: та же дата правки истории в теле PATCH. */
+function linksFacade(bridge: EtnBridgeApi): EtnApi['links'] {
+  const base = withIpcErrorRevival(bridge.links);
+  return {
+    ...base,
+    update: (networkId, id, input, expectedVersion) =>
+      base.update(networkId, id, withTimelapseEditDate(input), expectedVersion),
   };
 }
 
@@ -330,6 +365,8 @@ export const etn: EtnApi = new Proxy(
         );
       }
       if (prop === 'structures') return withIpcErrorRevival(structuresFacade(api));
+      if (prop === 'thoughts') return thoughtsFacade(api);
+      if (prop === 'links') return linksFacade(api);
       if (prop === 'thoughtTypeViews') return thoughtTypeViewsFacade(api);
       if (prop === 'comments') return commentsFacade(api);
       if (prop === 'tasks') return tasksFacade(api);

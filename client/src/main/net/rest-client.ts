@@ -2519,11 +2519,19 @@ export class RestClient {
     value: import('@etn/shared').PropertyValueValue,
     side?: 'source' | 'target' | null,
     opts?: RequestOptions,
+    editDate?: string | null,
   ): Promise<import('@etn/shared').PropertyValue> {
     return this.request(
       'PUT',
       `/networks/${encodeURIComponent(networkId)}/thoughts/${encodeURIComponent(thoughtId)}/properties/${encodeURIComponent(key)}`,
-      { body: side == null ? { value } : { value, side }, requestOptions: opts },
+      {
+        body: {
+          value,
+          ...(side == null ? {} : { side }),
+          ...(editDate == null || editDate === '' ? {} : { edit_date: editDate }),
+        },
+        requestOptions: opts,
+      },
     );
   }
 
@@ -2534,11 +2542,18 @@ export class RestClient {
     key: string,
     side?: 'source' | 'target' | null,
     opts?: RequestOptions,
+    editDate?: string | null,
   ): Promise<void> {
     await this.request(
       'DELETE',
       `/networks/${encodeURIComponent(networkId)}/thoughts/${encodeURIComponent(thoughtId)}/properties/${encodeURIComponent(key)}`,
-      { query: side == null ? undefined : { side }, requestOptions: opts },
+      {
+        query: {
+          ...(side == null ? {} : { side }),
+          ...(editDate == null || editDate === '' ? {} : { edit_date: editDate }),
+        },
+        requestOptions: opts,
+      },
     );
   }
 
@@ -2579,11 +2594,19 @@ export class RestClient {
     value: import('@etn/shared').PropertyValueValue,
     side?: 'source' | 'target' | null,
     opts?: RequestOptions,
+    editDate?: string | null,
   ): Promise<import('@etn/shared').PropertyValue> {
     return this.request(
       'PUT',
       `/networks/${encodeURIComponent(networkId)}/links/${encodeURIComponent(linkId)}/properties/${encodeURIComponent(key)}`,
-      { body: side == null ? { value } : { value, side }, requestOptions: opts },
+      {
+        body: {
+          value,
+          ...(side == null ? {} : { side }),
+          ...(editDate == null || editDate === '' ? {} : { edit_date: editDate }),
+        },
+        requestOptions: opts,
+      },
     );
   }
 
@@ -2594,11 +2617,18 @@ export class RestClient {
     key: string,
     side?: 'source' | 'target' | null,
     opts?: RequestOptions,
+    editDate?: string | null,
   ): Promise<void> {
     await this.request(
       'DELETE',
       `/networks/${encodeURIComponent(networkId)}/links/${encodeURIComponent(linkId)}/properties/${encodeURIComponent(key)}`,
-      { query: side == null ? undefined : { side }, requestOptions: opts },
+      {
+        query: {
+          ...(side == null ? {} : { side }),
+          ...(editDate == null || editDate === '' ? {} : { edit_date: editDate }),
+        },
+        requestOptions: opts,
+      },
     );
   }
 
@@ -2679,12 +2709,16 @@ export class RestClient {
     networkId: string,
     id: string,
     expectedVersion: number,
+    editDate?: string | null,
     opts?: RequestOptions,
   ): Promise<void> {
     await this.request(
       'DELETE',
       `/networks/${encodeURIComponent(networkId)}/comments/${encodeURIComponent(id)}`,
-      { requestOptions: { ...opts, expectedVersion } },
+      {
+        query: editDate == null || editDate === '' ? undefined : { edit_date: editDate },
+        requestOptions: { ...opts, expectedVersion },
+      },
     );
   }
 
