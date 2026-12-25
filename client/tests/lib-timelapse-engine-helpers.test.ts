@@ -8,7 +8,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { drawCloudIcon, linkTypeLabel } from '../src/renderer/lib/timelapse/engine.js';
+import {
+  arrowHeadGeometry,
+  drawCloudIcon,
+  linkTypeLabel,
+} from '../src/renderer/lib/timelapse/engine.js';
 import { cloudFillMetrics } from '../src/renderer/lib/timelapse/layout.js';
 
 describe('linkTypeLabel (подпись связи только для назначенного типа, З.2)', () => {
@@ -138,5 +142,95 @@ describe('drawCloudIcon (иконка детального облачка, З.5)
     assert.equal(fonts.length, 2);
     assert.equal(fonts[0], fonts[1], 'кегль иконки одинаков на двух зумах');
     assert.ok(fonts[0]?.startsWith('18px '), 'эмодзи-иконка 18 экранных px');
+  });
+});
+
+/** Точное сравнение с допуском (плавающая арифметика геометрии стрелки). */
+function near(actual: number, expected: number, eps = 1e-6): void {
+  assert.ok(Math.abs(actual - expected) <= eps, `${actual} ≠ ${expected}`);
+}
+
+describe('arrowHeadGeometry (стрелки направления связей, волна 10)', () => {
+  const cloud = (halfWidth: number, halfHeight: number) => ({
+    halfWidth,
+    halfHeight,
+    radius: 0,
+  });
+  const point = (radius: number) => ({ halfWidth: 0, halfHeight: 0, radius });
+
+  it('облачка: остриё на границе цели, стрелка направлена от источника к цели', () => {
+    const arrow = arrowHeadGeometry(0, 0, 1000, 0, cloud(60, 25), cloud(80, 30), 1);
+    assert.ok(arrow !== null);
+    near(arrow.tipX, 920);
+    near(arrow.tipY, 0);
+    near(arrow.leftX, 910);
+    near(arrow.rightX, 910);
+    near(arrow.leftY, 4.5);
+    near(arrow.rightY, -4.5);
+    // Обратное направление — остриё у другого конца, тот же наклон к цели.
+    const back = arrowHeadGeometry(1000, 0, 0, 0, cloud(80, 30), cloud(60, 25), 1);
+    assert.ok(back !== null);
+    near(back.tipX, 60);
+    near(back.leftX, 70);
+  });
+
+  it('длина и ширина стрелки — экранные px: при зуме 2 графовые размеры вдвое меньше', () => {
+    const arrow = arrowHeadGeometry(0, 0, 1000, 0, cloud(60, 25), cloud(80, 30), 2);
+    assert.ok(arrow !== null);
+    near(arrow.tipX, 920);
+    near(arrow.tipX - arrow.leftX, 5, 1e-6);
+    near((arrow.tipX - arrow.leftX) * 2, 10, 1e-6);
+    near((arrow.leftY - arrow.tipY) * 2, 4.5, 1e-6);
+  });
+
+  it('режим точек: остриё на границе радиуса цели, учитывается радиус источника', () => {
+    const arrow = arrowHeadGeometry(0, 0, 100, 0, point(5), point(15), 1);
+    assert.ok(arrow !== null);
+    near(arrow.tipX, 85);
+    near(arrow.leftX, 75);
+    near(arrow.leftY, 4.5);
+    // Короткий видимый отрезок укорачивает стрелку.
+    const short = arrowHeadGeometry(0, 0, 18, 0, point(5), point(5), 1);
+    assert.ok(short !== null);
+    near(short.tipX, 13);
+    near(short.tipX - short.leftX, 8 * 0.9, 1e-6);
+    near(short.leftY, 4.5 * 0.72, 1e-6);
+    // Видимый отрезок меньше 4 экранных px — стрелки нет.
+    assert.equal(arrowHeadGeometry(0, 0, 13, 0, point(5), point(5), 1), null);
+  });
+
+  it('очень дальняя линия: у цели та же стрелка 10 px, без переполнения', () => {
+    const arrow = arrowHeadGeometry(0, 0, 1e7, 0, cloud(60, 25), cloud(80, 30), 1);
+    assert.ok(arrow !== null);
+    assert.ok(Number.isFinite(arrow.tipX) && Number.isFinite(arrow.leftX));
+    near(arrow.tipX, 1e7 - 80, 1e-3);
+    near(arrow.tipX - arrow.leftX, 10, 1e-6);
+    near(arrow.leftY, 4.5, 1e-6);
+  });
+
+  it('диагональ: остриё на прямоугольной границе цели, основание перпендикулярно оси', () => {
+    const arrow = arrowHeadGeometry(0, 0, 100, 100, cloud(20, 20), cloud(20, 20), 1);
+    assert.ok(arrow !== null);
+    const clear = 20 / Math.SQRT1_2;
+    near(arrow.tipX, 100 - clear * Math.SQRT1_2, 1e-6);
+    near(arrow.tipY, 100 - clear * Math.SQRT1_2, 1e-6);
+    const baseX = (arrow.leftX + arrow.rightX) / 2;
+    const baseY = (arrow.leftY + arrow.rightY) / 2;
+    near(arrow.tipX - baseX, 10 * Math.SQRT1_2, 1e-6);
+    near(arrow.tipY - baseY, 10 * Math.SQRT1_2, 1e-6);
+    const half = Math.hypot(arrow.leftX - arrow.rightX, arrow.leftY - arrow.rightY) / 2;
+    near(half, 4.5, 1e-6);
+    // Основание стрелки по нормали к направлению (скалярное произведение 0).
+    const dot =
+      (arrow.leftX - baseX) * (arrow.tipX - baseX) +
+      (arrow.leftY - baseY) * (arrow.tipY - baseY);
+    near(dot, 0, 1e-6);
+  });
+
+  it('нулевая длина и некорректный масштаб не ломают геометрию', () => {
+    assert.equal(arrowHeadGeometry(5, 5, 5, 5, cloud(10, 10), cloud(10, 10), 1), null);
+    const fallback = arrowHeadGeometry(0, 0, 100, 0, cloud(10, 10), cloud(10, 10), 0);
+    assert.ok(fallback !== null);
+    near(fallback.tipX - fallback.leftX, 10);
   });
 });

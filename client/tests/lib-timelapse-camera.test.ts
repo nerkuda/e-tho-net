@@ -11,8 +11,11 @@ import {
   cameraActionFor,
   FIT_DOT_MS,
   FIT_VIEW_PADDING,
+  FOCUS_FLIGHT_MS,
+  FOCUS_MIN_SPAN,
   fitViewFor,
   focusCameraOptions,
+  focusViewFor,
   MIN_FIT_SPAN,
   pointInView,
   SEARCH_ZOOM_SCALE,
@@ -85,13 +88,95 @@ describe('pointInView', () => {
 });
 
 describe('focusCameraOptions', () => {
-  it('по умолчанию без анимации и с масштабом поиска', () => {
-    assert.deepEqual(focusCameraOptions(), { durationMs: 0, zoomScale: SEARCH_ZOOM_SCALE });
+  it('по умолчанию плавный перелёт и верхняя граница масштаба поиска', () => {
+    assert.deepEqual(focusCameraOptions(), {
+      durationMs: FOCUS_FLIGHT_MS,
+      zoomScale: SEARCH_ZOOM_SCALE,
+    });
+    assert.ok(FOCUS_FLIGHT_MS > 0, 'перелёт к найденной мысли плавный (волна 9)');
     assert.deepEqual(focusCameraOptions({ durationMs: 10 }), {
       durationMs: 10,
       zoomScale: SEARCH_ZOOM_SCALE,
     });
-    assert.deepEqual(focusCameraOptions({ zoomScale: 2 }), { durationMs: 0, zoomScale: 2 });
+    assert.deepEqual(focusCameraOptions({ zoomScale: 2 }), {
+      durationMs: FOCUS_FLIGHT_MS,
+      zoomScale: 2,
+    });
+  });
+});
+
+describe('focusViewFor (волна 9: мысль в центре, соседи в кадре)', () => {
+  it('центр — выбранная мысль, даже если соседи смещают bbox', () => {
+    const view = focusViewFor(
+      { minX: 100, minY: 100, maxX: 260, maxY: 120, count: 2 },
+      { centerX: 100, centerY: 100, width: 800, height: 600 },
+    );
+    assert.ok(view !== null);
+    assert.equal(view.cx, 100, 'выбранная мысль остаётся в центре');
+    assert.equal(view.cy, 100);
+  });
+
+  it('масштаб вмещает мысль и непосредственных соседей (рамка по bbox)', () => {
+    const view = { width: 800, height: 600 };
+    const bounds = { minX: -100, minY: -50, maxX: 300, maxY: 50, count: 3 };
+    const focused = focusViewFor(bounds, { centerX: 0, centerY: 0, ...view });
+    assert.ok(focused !== null);
+    // Полуразмах по X — 300, значит размах рамки 600; по Y — 100 → 200 < minSpan.
+    const expectedZoom = Math.min(
+      (view.width * FIT_VIEW_PADDING) / 600,
+      (view.height * FIT_VIEW_PADDING) / Math.max(200, FOCUS_MIN_SPAN),
+    );
+    assert.ok(Math.abs(focused.zoom - expectedZoom) < 1e-9);
+    // Одна мысль без соседей — минимальный размах FOCUS_MIN_SPAN, не экстремальный зум.
+    const single = focusViewFor(
+      { minX: 0, minY: 0, maxX: 0, maxY: 0, count: 1 },
+      { centerX: 0, centerY: 0, ...view },
+    );
+    assert.ok(single !== null);
+    const singleZoom = Math.min(
+      (view.width * FIT_VIEW_PADDING) / FOCUS_MIN_SPAN,
+      (view.height * FIT_VIEW_PADDING) / FOCUS_MIN_SPAN,
+    );
+    assert.ok(Math.abs(single.zoom - singleZoom) < 1e-9);
+    assert.ok(single.zoom > focused.zoom, 'с соседями камера дальше, чем на одну мысль');
+  });
+
+  it('масштаб ограничен minZoom..maxZoom; пустые/некорректные входы — null', () => {
+    assert.equal(
+      focusViewFor(
+        { minX: 0, minY: 0, maxX: 10, maxY: 10, count: 1 },
+        { centerX: 0, centerY: 0, width: 800, height: 600, maxZoom: 2 },
+      )?.zoom,
+      2,
+    );
+    assert.equal(
+      focusViewFor(
+        { minX: 0, minY: 0, maxX: 100_000, maxY: 100_000, count: 10 },
+        { centerX: 0, centerY: 0, width: 800, height: 600, minZoom: 0.05 },
+      )?.zoom,
+      0.05,
+    );
+    assert.equal(
+      focusViewFor(
+        { minX: 0, minY: 0, maxX: 10, maxY: 10, count: 0 },
+        { centerX: 0, centerY: 0, width: 800, height: 600 },
+      ),
+      null,
+    );
+    assert.equal(
+      focusViewFor(
+        { minX: 0, minY: 0, maxX: 10, maxY: 10, count: 1 },
+        { centerX: Number.NaN, centerY: 0, width: 800, height: 600 },
+      ),
+      null,
+    );
+    assert.equal(
+      focusViewFor(
+        { minX: 0, minY: 0, maxX: 10, maxY: 10, count: 1 },
+        { centerX: 0, centerY: 0, width: 0, height: 0 },
+      ),
+      null,
+    );
   });
 });
 

@@ -101,6 +101,20 @@
   user-select: none;
 }
 
+/* Прозрачный якорь Ctrl-наведения на облачко (волна 10, ошибка 24bd993c):
+   DOM-триггер общего движка предпросмотра поверх canvas; ловит события
+   только при зажатом Ctrl (класс --active). */
+.timelapse-hover-anchor {
+  position: absolute;
+  z-index: 4;
+  background: transparent;
+  pointer-events: none;
+}
+
+.timelapse-hover-anchor--active {
+  pointer-events: auto;
+}
+
 /* Подпись типа связи на паузе — DOM-слой поверх полотна (09eba8ab). */
 .timelapse-link-label {
   position: absolute;

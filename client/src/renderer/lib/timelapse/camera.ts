@@ -10,8 +10,9 @@
  *  - после ручного перехода (ползунок, дата, поиск-перенос) камера остаётся
  *    как была; вписывание — только если в поле зрения не осталось ни одной
  *    мысли (fc340a40);
- *  - выбор мысли в поиске на наличном моменте — камера наводится на мысль
- *    (094c58ee).
+ *  - выбор мысли в поиске на наличном моменте — камера плавно наводится на
+ *    мысль: она в центре, а масштаб вмещает мысль и её непосредственно
+ *    связанных соседей (094c58ee; ревизия 9, ошибка 24bd993c).
  *
  * Модуль чистый: решения — функции над числами/флагами, адаптер движка лишь
  * исполняет их.
@@ -75,14 +76,17 @@ export function pointInView(
 
 /** Параметры камеры при наведении на мысль из поиска. */
 export interface FocusCameraOptions {
-  /** Длительность перелёта, мс (по умолчанию без анимации — 0). */
+  /** Длительность плавного перелёта, мс (по умолчанию {@link FOCUS_FLIGHT_MS}). */
   durationMs?: number;
-  /** Целевой масштаб приближения (множитель зума force-graph). */
+  /** Верхняя граница масштаба приближения к найденной мысли. */
   zoomScale?: number;
 }
 
-/** Масштаб приближения к найденной мысли по умолчанию. */
+/** Масштаб приближения к найденной мысли по умолчанию (верхняя граница). */
 export const SEARCH_ZOOM_SCALE = 3;
+
+/** Длительность плавного перелёта камеры к найденной мысли из поиска, мс. */
+export const FOCUS_FLIGHT_MS = 450;
 
 /** Длительность плавного «дота» камеры при воспроизведении, мс. */
 export const FIT_DOT_MS = 220;
@@ -97,6 +101,13 @@ export const FIT_VIEW_PADDING = 0.9;
  * количество объектов.
  */
 export const MIN_FIT_SPAN = 420;
+
+/**
+ * Минимальный размах рамки при наведении на мысль из поиска: одна мысль без
+ * соседей не должна давать экстремального приближения, а её облачко целиком
+ * помещается в кадр (волна 9).
+ */
+export const FOCUS_MIN_SPAN = 220;
 
 /** Прямоугольник видимых мыслей в графовых координатах. */
 export interface VisibleBounds {
@@ -184,15 +195,48 @@ export function fitViewFor(bounds: VisibleBounds, options: FitViewOptions): FitV
   return { cx, cy, zoom };
 }
 
+/** Вход наведения камеры на мысль из поиска (центр — выбранная мысль). */
+export interface FocusViewOptions extends FitViewOptions {
+  /** X выбранной мысли — центр поля зрения (графовые единицы). */
+  centerX: number;
+  /** Y выбранной мысли — центр поля зрения (графовые единицы). */
+  centerY: number;
+}
+
 /**
- * Параметры наведения камеры на мысль: без анимации (пауза — переходы без
- * анимации, eaea1293).
+ * Навести камеру на мысль: центр — сама мысль (`centerX`/`centerY`), масштаб
+ * вмещает bbox мысли и её непосредственных соседей; размах не меньше
+ * `minSpan` (по умолчанию {@link FOCUS_MIN_SPAN}), масштаб ограничен
+ * `minZoom..maxZoom`. `null` — наводить не на что.
+ */
+export function focusViewFor(bounds: VisibleBounds, options: FocusViewOptions): FitView | null {
+  if (bounds.count <= 0) return null;
+  const { width, height, centerX, centerY } = options;
+  if (!Number.isFinite(centerX) || !Number.isFinite(centerY)) return null;
+  if (!(width > 0) || !(height > 0)) return null;
+  const minSpan = options.minSpan ?? FOCUS_MIN_SPAN;
+  const padding = options.padding ?? FIT_VIEW_PADDING;
+  const halfX = Math.max(centerX - bounds.minX, bounds.maxX - centerX);
+  const halfY = Math.max(centerY - bounds.minY, bounds.maxY - centerY);
+  const spanX = Math.max(2 * halfX, minSpan);
+  const spanY = Math.max(2 * halfY, minSpan);
+  let zoom = Math.min((width * padding) / spanX, (height * padding) / spanY);
+  if (!Number.isFinite(zoom) || zoom <= 0) return null;
+  const minZoom = options.minZoom ?? 0.02;
+  const maxZoom = options.maxZoom ?? 4;
+  zoom = Math.min(maxZoom, Math.max(minZoom, zoom));
+  return { cx: centerX, cy: centerY, zoom };
+}
+
+/**
+ * Параметры наведения камеры на мысль: плавный перелёт (волна 9, ошибка
+ * 24bd993c); при необходимости `durationMs: 0` — без анимации.
  */
 export function focusCameraOptions(
   overrides: FocusCameraOptions = {},
 ): Required<FocusCameraOptions> {
   return {
-    durationMs: overrides.durationMs ?? 0,
+    durationMs: overrides.durationMs ?? FOCUS_FLIGHT_MS,
     zoomScale: overrides.zoomScale ?? SEARCH_ZOOM_SCALE,
   };
 }

@@ -61,6 +61,7 @@ import { resolveFirstDayOfWeek, type FirstDayOfWeekSource } from '../../lib/date
 import { openRecordInEditor, openThoughtInEditor } from '../../editor/editor.js';
 import { setTimelapseEditDate } from '../../lib/edit-date-context.js';
 import { currentThoughtId } from '../../history.js';
+import { doubleClickFocusOnMap } from '../../lib/thought-cloud.js';
 import { etn } from '../../lib/etn.js';
 import { cachedHomeId, getHomeId } from '../../lib/home.js';
 import { t } from '../../lib/i18n.js';
@@ -442,6 +443,12 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       },
       onThoughtClick: (thoughtId) => {
         handleThoughtClick(thoughtId);
+      },
+      // Волна 10 (ошибка 24bd993c): двойной клик по облачку — переход на
+      // «Карту мыслей» с этой мыслью в фокусе (жест карты/облачков фабрики).
+      onThoughtDoubleClick: (thoughtId) => {
+        if (playing) return;
+        doubleClickFocusOnMap(thoughtId);
       },
       onThoughtMenu: (event, thoughtId, title) => {
         void showOutOfCanvasThoughtMenu(
@@ -862,13 +869,22 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     return best?.id ?? null;
   }
 
-  function handleThoughtClick(thoughtId: string): void {
-    if (playing) return;
+  /**
+   * Открыть мысль по правилам клика облачка: есть запись дня в выбранном
+   * периоде — вкладка «Дневник» с ней; иначе обычное открытие мысли в
+   * редакторе, как на карте (ревизия 6).
+   */
+  function openThoughtByClickRules(thoughtId: string): void {
     const recordId = periodRecordFor(thoughtId);
     if (recordId !== null) openRecordInEditor(thoughtId, recordId);
     // Ревизия 6: без записей дня в выбранном периоде — обычное открытие мысли
     // в редакторе, как на карте; вкладка «Дневник» сама не навязывается.
     else openThoughtInEditor(thoughtId);
+  }
+
+  function handleThoughtClick(thoughtId: string): void {
+    if (playing) return;
+    openThoughtByClickRules(thoughtId);
   }
 
   /** Текущая мысль — открытая в редакторе (гало как на карте, ревизия 6). */
@@ -1208,12 +1224,18 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     if (range === null || positionMs === null || history === null) return;
     const target = searchTargetForThought(thoughtId, appearance, positionMs, range, scale, fdw());
     if (target.kind === 'unknown') return;
+    // Ревизия 9 (волна 9, ошибка 24bd993c): выбранная мысль — текущая, камера
+    // плавно наводится на неё (центр + соседи в кадре), редактор открывается
+    // по правилам клика облачка; воспроизведение останавливается, чтобы дот
+    // камеры не перебил наведение.
+    if (playing) stopPlaybackInternal();
     if (target.kind === 'move') {
       setPosition(target.positionMs, 'now');
-      return;
     }
     cameraTarget = target.thoughtId;
     engine?.focusThought(target.thoughtId);
+    openThoughtByClickRules(target.thoughtId);
+    syncCurrentThought();
     syncAttrs();
   }
 

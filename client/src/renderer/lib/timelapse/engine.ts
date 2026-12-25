@@ -68,6 +68,10 @@ import { div, span } from '../dom.js';
 import { etn } from '../etn.js';
 import { adaptThoughtColors } from '../adaptive-context.js';
 import { contrastText } from '../pure.js';
+import {
+  markThoughtCommentPreview,
+  closeHoverPreview,
+} from '../hover-preview.js';
 import { resolveCloudStyle, resolveThoughtIcon } from '../thought-cloud.js';
 import { store } from '../../state.js';
 import { resolveLinkTypeVisual } from '../type-tree.js';
@@ -87,10 +91,13 @@ import {
 import {
   cameraActionFor,
   FIT_DOT_MS,
+  FOCUS_MIN_SPAN,
   fitViewFor,
+  focusCameraOptions,
+  focusViewFor,
   pointInView,
-  SEARCH_ZOOM_SCALE,
   visibleBounds,
+  type FocusCameraOptions,
   type VisibleBounds,
 } from './camera.js';
 import {
@@ -174,6 +181,14 @@ const LINK_INACTIVE_ALPHA = 0.4;
 /** Отступ подписи типа связи от курсора, CSS px. */
 const LINK_LABEL_OFFSET_PX = 12;
 
+/** Стрелка направления связи (волна 10, ошибка 24bd993c): экранные px. */
+const LINK_ARROW_LENGTH_PX = 10;
+const LINK_ARROW_HALF_WIDTH_PX = 4.5;
+const LINK_ARROW_MIN_VISIBLE_PX = 4;
+
+/** Задержка различения одиночного и двойного клика по облачку, мс (как у карты). */
+const NODE_DOUBLE_CLICK_MS = 220;
+
 /** Запас за краем экрана для облачков в снимке экспорта, CSS px. */
 const EXPORT_OFFSCREEN_MARGIN = 120;
 
@@ -207,6 +222,8 @@ export interface TimelapseEngineCallbacks {
   onSkippingChange(skipping: boolean): void;
   /** Одиночный клик по мысли на паузе. */
   onThoughtClick(thoughtId: string): void;
+  /** Двойной клик по мысли на паузе — переход на карту с фокусом (волна 10). */
+  onThoughtDoubleClick(thoughtId: string): void;
   /** Контекстное меню облачка на паузе. */
   onThoughtMenu(event: MouseEvent, thoughtId: string, title: string): void;
   /** Контекстное меню связи на паузе (правый клик по линии). */
@@ -269,8 +286,8 @@ export interface TimelapseEngineHandle {
   startPlayback(): void;
   /** Остановить воспроизведение (без колбэка `onPlaybackStop`, если `notify` = false). */
   stopPlayback(notify?: boolean): void;
-  /** Навести камеру на мысль (поиск). */
-  focusThought(thoughtId: string): boolean;
+  /** Навести камеру на мысль (поиск): плавно, в центре, с соседями в кадре. */
+  focusThought(thoughtId: string, options?: FocusCameraOptions): boolean;
   /** Вписать всю видимую сеть. */
   fitNetwork(): void;
   /** Пометить мысль как текущую — открытую в редакторе (гало как на карте). */
@@ -464,6 +481,80 @@ export function linkTypeLabel(
   if (type === undefined) return null;
   const name = type.name_forward.trim();
   return name === '' ? null : name;
+}
+
+/** Габариты конца связи для расчёта стрелки (графовые единицы). */
+export interface ArrowEndpointShape {
+  /** Полуширина/полувысота прямоугольного облачка; radius > 0 — круг точки. */
+  halfWidth: number;
+  halfHeight: number;
+  radius: number;
+}
+
+/** Геометрия треугольной стрелки на конце линии (графовые координаты). */
+export interface ArrowHeadGeometry {
+  tipX: number;
+  tipY: number;
+  leftX: number;
+  leftY: number;
+  rightX: number;
+  rightY: number;
+}
+
+/**
+ * Стрелка направления связи (волна 10, ошибка 24bd993c): остриё на границе
+ * облачка/точки цели, длина и ширина — экранные px (не зависят от зума и
+ * длины линии); очень длинная линия получает ту же стрелку у цели, короткая
+ * — укорачивает стрелку по видимому отрезку либо стрелки не получает.
+ * Чистая функция — проверяется юнит-тестами движка.
+ */
+export function arrowHeadGeometry(
+  sx: number,
+  sy: number,
+  tx: number,
+  ty: number,
+  source: ArrowEndpointShape,
+  target: ArrowEndpointShape,
+  scaleNow: number,
+): ArrowHeadGeometry | null {
+  const dx = tx - sx;
+  const dy = ty - sy;
+  const dist = Math.hypot(dx, dy);
+  if (!(dist > 0) || !Number.isFinite(dist)) return null;
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const clearance = (shape: ArrowEndpointShape): number => {
+    if (shape.radius > 0) return shape.radius;
+    const ax = Math.abs(ux);
+    const ay = Math.abs(uy);
+    const cx = ax > 1e-9 ? shape.halfWidth / ax : Number.POSITIVE_INFINITY;
+    const cy = ay > 1e-9 ? shape.halfHeight / ay : Number.POSITIVE_INFINITY;
+    const value = Math.min(cx, cy);
+    return Number.isFinite(value) ? value : 0;
+  };
+  const sourceClear = clearance(source);
+  const targetClear = clearance(target);
+  const visible = dist - sourceClear - targetClear;
+  const scale = Number.isFinite(scaleNow) && scaleNow > 1e-6 ? scaleNow : 1;
+  const visiblePx = visible * scale;
+  if (!(visiblePx >= LINK_ARROW_MIN_VISIBLE_PX)) return null;
+  const lengthPx = Math.min(LINK_ARROW_LENGTH_PX, visiblePx * 0.9);
+  const length = lengthPx / scale;
+  const halfWidth = (LINK_ARROW_HALF_WIDTH_PX * (lengthPx / LINK_ARROW_LENGTH_PX)) / scale;
+  const tipX = tx - ux * targetClear;
+  const tipY = ty - uy * targetClear;
+  const baseX = tipX - ux * length;
+  const baseY = tipY - uy * length;
+  const nx = -uy;
+  const ny = ux;
+  return {
+    tipX,
+    tipY,
+    leftX: baseX + nx * halfWidth,
+    leftY: baseY + ny * halfWidth,
+    rightX: baseX - nx * halfWidth,
+    rightY: baseY - ny * halfWidth,
+  };
 }
 
 /** Текущее время в мс (в тестах/окружениях без performance — Date.now). */
@@ -747,7 +838,13 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   root.dataset['timelapseEngine'] = 'force-graph';
   const graphHost = div('timelapse-graph');
   const linkLabel = span('', 'timelapse-link-label hidden');
-  root.append(graphHost, linkLabel);
+  // Прозрачный якорь Ctrl-наведения на облачко (волна 10, ошибка 24bd993c):
+  // DOM-триггер общего движка предпросмотра `lib/hover-preview.ts` поверх
+  // нарисованного в canvas облачка; включается только при зажатом Ctrl над
+  // облачком (иначе не перехватывает жесты холста).
+  const hoverAnchor = div('timelapse-hover-anchor hidden');
+  hoverAnchor.setAttribute('aria-hidden', 'true');
+  root.append(graphHost, hoverAnchor, linkLabel);
   container.append(root);
 
   // --- Состояние движка -----------------------------------------------------
@@ -805,6 +902,11 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let lastFitZoom = 1;
   let lastReportedZoom = 0;
   let hoveredNodeId: string | null = null;
+  let hoverAnchorNodeId: string | null = null;
+  let ctrlHeld = false;
+  let clickTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingClickId: string | null = null;
+  let lastClickAt = 0;
   let lastMouse = { x: 0, y: 0 };
   let linkForceRef: D3LinkForce | null = null;
   let chargeForceRef: D3ChargeForce | null = null;
@@ -1466,6 +1568,137 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       ctx.fill();
     }
     ctx.restore();
+  }
+
+  // --- Ctrl-наведение: предпросмотр мысли (волна 10, ошибка 24bd993c) ------
+
+  /** Активен ли якорь предпросмотра: Ctrl зажат над облачком на паузе. */
+  function hoverAnchorActive(): boolean {
+    return ctrlHeld && !playing && hoveredNodeId !== null;
+  }
+
+  /** Скрыть якорь и вернуть холсту обычные жесты. */
+  function hideHoverAnchor(): void {
+    hoverAnchorNodeId = null;
+    hoverAnchor.classList.add('hidden');
+    hoverAnchor.classList.remove('timelapse-hover-anchor--active');
+  }
+
+  /**
+   * Синхронизировать прозрачный DOM-якорь с облачком под курсором: пока Ctrl
+   * зажат, якорь ловит наведение и даёт общему движку hover-preview.ts
+   * открыть предпросмотр постоянного комментария мысли (как у облачка на
+   * карте/в списках мыслей); без Ctrl он не перехватывает события холста.
+   */
+  function updateHoverAnchor(): void {
+    if (destroyed || graph === null || !ready || !hoverAnchorActive()) {
+      hideHoverAnchor();
+      return;
+    }
+    const node = hoveredNodeId === null ? undefined : nodeById.get(hoveredNodeId);
+    if (node === undefined || !node.visible) {
+      hideHoverAnchor();
+      return;
+    }
+    const x = node.x ?? Number.NaN;
+    const y = node.y ?? Number.NaN;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      hideHoverAnchor();
+      return;
+    }
+    if (hoverAnchorNodeId !== node.id) {
+      hoverAnchorNodeId = node.id;
+      markThoughtCommentPreview(hoverAnchor, node.id, node.title !== '' ? node.title : node.id);
+    }
+    const pt = graph.graph2ScreenCoords(x, y);
+    const scale = Math.max(viewScale, 1e-6);
+    let width: number;
+    let height: number;
+    if (cloudMode === 'points') {
+      const r = pointRadius(node.degree, node.highlighted) + 4;
+      width = r * 2;
+      height = r * 2;
+    } else {
+      const hit = cloudHitSize(node.cloudWidth, node.cloudHeight, scale);
+      width = hit.width * scale;
+      height = hit.height * scale;
+    }
+    hoverAnchor.style.left = `${Math.round((pt.x - width / 2) * 100) / 100}px`;
+    hoverAnchor.style.top = `${Math.round((pt.y - height / 2) * 100) / 100}px`;
+    hoverAnchor.style.width = `${Math.round(width * 100) / 100}px`;
+    hoverAnchor.style.height = `${Math.round(height * 100) / 100}px`;
+    hoverAnchor.classList.remove('hidden');
+    hoverAnchor.classList.add('timelapse-hover-anchor--active');
+  }
+
+  /** Различение одиночного и двойного клика по облачку (волна 10). */
+  function handleNodeClick(node: TimelapseNode): void {
+    if (playing || destroyed) return;
+    const at = nowMs();
+    if (clickTimer !== null && pendingClickId === node.id && at - lastClickAt <= NODE_DOUBLE_CLICK_MS) {
+      clearTimeout(clickTimer);
+      clickTimer = null;
+      pendingClickId = null;
+      lastClickAt = 0;
+      callbacks.onThoughtDoubleClick(node.id);
+      return;
+    }
+    if (clickTimer !== null) {
+      clearTimeout(clickTimer);
+      clickTimer = null;
+      const previous = pendingClickId;
+      pendingClickId = null;
+      if (previous !== null) callbacks.onThoughtClick(previous);
+    }
+    pendingClickId = node.id;
+    lastClickAt = at;
+    clickTimer = setTimeout(() => {
+      clickTimer = null;
+      const id = pendingClickId;
+      pendingClickId = null;
+      lastClickAt = 0;
+      if (id !== null && !destroyed) callbacks.onThoughtClick(id);
+    }, NODE_DOUBLE_CLICK_MS);
+  }
+
+  /** Стрелки направления связей (волна 10): от источника к цели, в обоих режимах. */
+  function paintLinkArrows(ctx: CanvasRenderingContext2D, scaleNow: number): void {
+    const scale = Number.isFinite(scaleNow) && scaleNow > 1e-6 ? scaleNow : 1;
+    const endpointShape = (node: TimelapseNode): ArrowEndpointShape =>
+      cloudMode === 'points'
+        ? { halfWidth: 0, halfHeight: 0, radius: pointRadius(node.degree, node.highlighted) / scale }
+        : { halfWidth: node.cloudWidth / 2, halfHeight: node.cloudHeight / 2, radius: 0 };
+    for (const link of links) {
+      if (!link.visible) continue;
+      const s = link.sNode;
+      const t = link.tNode;
+      const sx = s.x ?? Number.NaN;
+      const sy = s.y ?? Number.NaN;
+      const tx = t.x ?? Number.NaN;
+      const ty = t.y ?? Number.NaN;
+      if (!Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(tx) || !Number.isFinite(ty)) {
+        continue;
+      }
+      const arrow = arrowHeadGeometry(
+        sx,
+        sy,
+        tx,
+        ty,
+        endpointShape(s),
+        endpointShape(t),
+        scaleNow,
+      );
+      if (arrow === null) continue;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(arrow.tipX, arrow.tipY);
+      ctx.lineTo(arrow.leftX, arrow.leftY);
+      ctx.lineTo(arrow.rightX, arrow.rightY);
+      ctx.closePath();
+      ctx.fillStyle = link.color;
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   // --- Синхронизация данных графа и кадра -----------------------------------
@@ -2230,6 +2463,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   function afterRender(ctx: CanvasRenderingContext2D, scaleNow: number): void {
     viewScale = scaleNow;
     if (cloudMode !== 'none') {
+      paintLinkArrows(ctx, scaleNow);
       for (const node of nodes) {
         if (!node.visible || !node.highlighted) continue;
         paintNodeObject(node, ctx, scaleNow, node.id === hoveredNodeId, false);
@@ -2247,6 +2481,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         }
       }
     }
+    if (ctrlHeld || hoverAnchorNodeId !== null) updateHoverAnchor();
     framesRendered += 1;
     if (!firstFrameDone && index !== null) {
       firstFrameDone = true;
@@ -2255,7 +2490,12 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     }
   }
 
-  /** Изменить размер поля зрения (ResizeObserver/window): canvas и вписывание. */
+  /**
+   * Изменить размер поля зрения (ResizeObserver/window): только canvas.
+   * Масштаб и позиция камеры сохраняются (волна 9, ошибка 24bd993c): сплиттер
+   * панели редактора меняет ширину холста, но не сбрасывает вид на «вписать
+   * всё». Во время воспроизведения кадр сам вписывает сеть по политике камеры.
+   */
   function handleResize(): void {
     if (destroyed) return;
     const w = root.clientWidth;
@@ -2267,7 +2507,6 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     if (graph === null || !ready) return;
     graph.width(w);
     graph.height(h);
-    if (frame !== null && !playing) fitNetwork(0);
   }
 
   // --- Инициализация графа --------------------------------------------------
@@ -2285,6 +2524,11 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     'mousemove',
     (event) => {
       lastMouse = { x: event.clientX, y: event.clientY };
+      const nextCtrl = event.ctrlKey || event.metaKey;
+      if (nextCtrl !== ctrlHeld) {
+        ctrlHeld = nextCtrl;
+        updateHoverAnchor();
+      }
       updateLinkLabelPosition();
     },
     { passive: true },
@@ -2292,6 +2536,39 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   root.addEventListener('mouseleave', () => {
     hideLinkLabel();
   });
+
+  // Ctrl-наведение (волна 10): зажатие/отпускание модификатора включает и
+  // выключает якорь предпросмотра; захват на window — до обработчика жеста
+  // движка предпросмотра, чтобы якорь уже был под курсором при elementFromPoint.
+  const onHoverModifierKey = (event: KeyboardEvent): void => {
+    if (event.key !== 'Control' && event.key !== 'Meta') return;
+    const next = event.type === 'keydown';
+    if (next === ctrlHeld) return;
+    ctrlHeld = next;
+    updateHoverAnchor();
+    if (next && hoverAnchorNodeId !== null) {
+      // Ctrl нажат, когда курсор уже лежит на облачке: курсор не двигался,
+      // поэтому отдаём движку предпросмотра наведение на якорь сами —
+      // задержка открытия остаётся общей (lib/preview-open-delay).
+      hoverAnchor.dispatchEvent(
+        new MouseEvent('mousemove', {
+          bubbles: true,
+          clientX: lastMouse.x,
+          clientY: lastMouse.y,
+          ctrlKey: event.key === 'Control',
+          metaKey: event.key === 'Meta',
+        }),
+      );
+    }
+  };
+  window.addEventListener('keydown', onHoverModifierKey, true);
+  window.addEventListener('keyup', onHoverModifierKey, true);
+  const onHoverWindowBlur = (): void => {
+    if (!ctrlHeld) return;
+    ctrlHeld = false;
+    updateHoverAnchor();
+  };
+  window.addEventListener('blur', onHoverWindowBlur);
 
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => {
@@ -2338,7 +2615,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       .cooldownTime(TIMELAPSE_COOLDOWN_MS)
       .warmupTicks(0)
       .onNodeClick((node) => {
-        if (!playing) callbacks.onThoughtClick(node.id);
+        handleNodeClick(node);
       })
       .onNodeRightClick((node, event) => {
         if (!playing) callbacks.onThoughtMenu(event, node.id, node.title !== '' ? node.title : node.id);
@@ -2347,6 +2624,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         const nextId = node === null || playing ? null : node.id;
         if (nextId === hoveredNodeId) return;
         hoveredNodeId = nextId;
+        updateHoverAnchor();
         requestRedraw();
       })
       .onNodeDrag((node) => {
@@ -2421,6 +2699,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     playing = false;
     clock = null;
     hoveredNodeId = null;
+    updateHoverAnchor();
     restoreDragBoost();
     syncGestures();
     root.dataset['timelapsePlaying'] = 'false';
@@ -2498,7 +2777,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       stopPlaybackInternal(notify);
     },
 
-    focusThought(thoughtId) {
+    focusThought(thoughtId, options) {
       if (destroyed || index === null || frame === null || graph === null || !ready) return false;
       const ci = index.thoughtIndexById.get(thoughtId);
       if (ci === undefined) return false;
@@ -2507,12 +2786,48 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       const x = node.x ?? Number.NaN;
       const y = node.y ?? Number.NaN;
       if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
-      const targetZoom = Math.min(
-        TIMELAPSE_MAX_ZOOM,
-        Math.max(SEARCH_ZOOM_SCALE, lastFitZoom * 1.6),
+      // Рамка наведения: выбранная мысль и её непосредственно связанные
+      // видимые соседи, с учётом габаритов облачков (волна 9, ошибка 24bd993c).
+      let minX = x - node.cloudWidth / 2;
+      let maxX = x + node.cloudWidth / 2;
+      let minY = y - node.cloudHeight / 2;
+      let maxY = y + node.cloudHeight / 2;
+      const neighborIds = new Set<string>();
+      for (const link of links) {
+        if (!link.visible) continue;
+        const other =
+          link.sNode.id === thoughtId
+            ? link.tNode
+            : link.tNode.id === thoughtId
+              ? link.sNode
+              : null;
+        if (other === null || other.id === thoughtId || !other.visible) continue;
+        if (neighborIds.has(other.id)) continue;
+        const ox = other.x ?? Number.NaN;
+        const oy = other.y ?? Number.NaN;
+        if (!Number.isFinite(ox) || !Number.isFinite(oy)) continue;
+        neighborIds.add(other.id);
+        minX = Math.min(minX, ox - other.cloudWidth / 2);
+        maxX = Math.max(maxX, ox + other.cloudWidth / 2);
+        minY = Math.min(minY, oy - other.cloudHeight / 2);
+        maxY = Math.max(maxY, oy + other.cloudHeight / 2);
+      }
+      const opts = focusCameraOptions(options);
+      const view = focusViewFor(
+        { minX, minY, maxX, maxY, count: 1 + neighborIds.size },
+        {
+          centerX: x,
+          centerY: y,
+          width: viewWidth,
+          height: viewHeight,
+          minSpan: FOCUS_MIN_SPAN,
+          minZoom: TIMELAPSE_MIN_ZOOM,
+          maxZoom: Math.min(TIMELAPSE_MAX_ZOOM, opts.zoomScale),
+        },
       );
-      graph.centerAt(x, y, 0);
-      graph.zoom(targetZoom, 0);
+      if (view === null) return false;
+      graph.centerAt(view.cx, view.cy, opts.durationMs);
+      graph.zoom(view.zoom, opts.durationMs);
       return true;
     },
 
@@ -2599,6 +2914,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       nodeById = new Map();
       cloudMode = 'none';
       hoveredNodeId = null;
+      updateHoverAnchor();
       hideLinkLabel();
       if (graph !== null && ready) {
         try {
@@ -2644,6 +2960,17 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       unsubscribeTheme?.();
       unsubscribeTheme = null;
       cancelAnimationFrame(rafId);
+      if (clickTimer !== null) {
+        clearTimeout(clickTimer);
+        clickTimer = null;
+      }
+      pendingClickId = null;
+      window.removeEventListener('keydown', onHoverModifierKey, true);
+      window.removeEventListener('keyup', onHoverModifierKey, true);
+      window.removeEventListener('blur', onHoverWindowBlur);
+      ctrlHeld = false;
+      hideHoverAnchor();
+      closeHoverPreview();
       if (skipTimer !== null) {
         clearTimeout(skipTimer);
         skipTimer = null;

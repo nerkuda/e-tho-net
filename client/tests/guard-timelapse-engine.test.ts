@@ -617,9 +617,43 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason: 'вписывание при воспроизведении — с плавным дотом (ревизия 24.12.2026)',
   },
   {
-    name: 'камера: фокус поиска',
-    pattern: /graph\.centerAt\(x, y, 0\)/,
-    reason: 'поиск мысли наводит камеру на мысль без анимации на паузе (094c58ee)',
+    name: 'камера: фокус поиска с соседями',
+    pattern: /focusViewFor\(/,
+    reason:
+      'наведение на мысль: мысль в центре, масштаб вмещает мысль и непосредственных соседей (волна 9, 24bd993c)',
+  },
+  {
+    name: 'камера: плавный перелёт к найденной мысли',
+    pattern: /graph\.centerAt\(view\.cx, view\.cy, opts\.durationMs\)/,
+    reason: 'поиск мысли плавно наводит камеру (волна 9, 24bd993c)',
+  },
+  {
+    name: 'ресайз холста не сбрасывает камеру',
+    pattern: /^(?![\s\S]*function handleResize\(\): void \{(?:(?!\n {2}\})[\s\S])*fitNetwork)/,
+    reason:
+      'изменение размера холста (сплиттер редактора) сохраняет масштаб и позицию камеры (волна 9, 24bd993c)',
+  },
+  {
+    name: 'стрелки направления связей: геометрия у цели',
+    pattern: /arrowHeadGeometry\(/,
+    reason:
+      'стрелки на линиях связей рисуются от источника к цели в обоих режимах, в т. ч. на дальних линиях (волна 10, 24bd993c)',
+  },
+  {
+    name: 'стрелки рисуются в кадре движка',
+    pattern: /paintLinkArrows\(ctx, scaleNow\)/,
+    reason: 'afterRender рисует стрелки связей до подсветки/верхних узлов (волна 10, 24bd993c)',
+  },
+  {
+    name: 'Ctrl-наведение: якорь на общем движке предпросмотра',
+    pattern: /markThoughtCommentPreview\(hoverAnchor,/,
+    reason:
+      'Ctrl+наведение на облачко открывает предпросмотр мысли общим hover-preview, как на карте (волна 10, 24bd993c)',
+  },
+  {
+    name: 'двойной клик: колбэк движка',
+    pattern: /callbacks\.onThoughtDoubleClick\(node\.id\)/,
+    reason: 'двойной клик по облачку запускает переход на карту с мыслью в фокусе (волна 10, 24bd993c)',
   },
   {
     name: 'камера: cameraActionFor',
@@ -760,6 +794,18 @@ const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
     name: 'engine.focusThought',
     pattern: /engine\?\.focusThought\(/,
     reason: 'поиск существующей мысли наводит камеру движка (094c58ee)',
+  },
+  {
+    name: 'поиск открывает выбранную мысль по правилам клика',
+    pattern: /openThoughtByClickRules\(target\.thoughtId\)/,
+    reason:
+      'выбранная в поиске мысль становится текущей и открывается в редакторе (дневник периода — на вкладке «Дневник») (волна 9, 24bd993c)',
+  },
+  {
+    name: 'двойной клик по облачку — карта мыслей с мыслью в фокусе',
+    pattern: /doubleClickFocusOnMap\(thoughtId\)/,
+    reason:
+      'двойной клик по облачку активирует вид «Карта мыслей» и ставит мысль в фокус общим путём фабрики (волна 10, 24bd993c)',
   },
   {
     name: 'strip.setSkipping',
@@ -931,6 +977,12 @@ const CSS_CHECKS: readonly RequirementCheck[] = [
     name: 'подпись связи поверх полотна',
     pattern: /\.timelapse-link-label\s*\{[^}]*position:\s*absolute;[^}]*\}/s,
     reason: 'подпись типа связи — DOM-слой поверх полотна (09eba8ab)',
+  },
+  {
+    name: 'якорь Ctrl-наведения прозрачен и не перехватывает жесты без Ctrl',
+    pattern:
+      /\.timelapse-hover-anchor\s*\{[^}]*pointer-events:\s*none;[^}]*\}[\s\S]*?\.timelapse-hover-anchor--active\s*\{[^}]*pointer-events:\s*auto;[^}]*\}/s,
+    reason: 'якорь предпросмотра активен только при зажатом Ctrl над облачком (волна 10, 24bd993c)',
   },
   {
     name: 'заглушка над холстом',
@@ -1858,7 +1910,7 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'acec71b247a12c19';
+const SELF_SOURCE_SKELETON_HASH = '11789c71bb7f6b1a';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '3f196730ebfdbcef' },
