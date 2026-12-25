@@ -240,6 +240,11 @@ function emitCommentActivity(
  * `void` без целей — явный эмит у вызывающего (экран «Дневник»/хроно-вкладка).
  */
 function commentsFacade(bridge: EtnBridgeApi): EtnApi['comments'] {
+  if (typeof bridge.comments === 'function') {
+    // Юнит-заглушки моста — callable Proxy: динамические свойства (resolve и
+    // прочие) не перечисляются Reflect.ownKeys, поэтому spread их теряет.
+    return bridge.comments as unknown as EtnApi['comments'];
+  }
   const base = withIpcErrorRevival(bridge.comments);
   return {
     ...base,
@@ -263,8 +268,12 @@ function commentsFacade(bridge: EtnBridgeApi): EtnApi['comments'] {
         emitCommentActivity(comment);
         return comment;
       }),
-    remove: (networkId, id, expectedVersion) =>
-      base.remove(networkId, id, expectedVersion, currentTimelapseEditDate()),
+    remove: (networkId, id, expectedVersion) => {
+      const editDate = currentTimelapseEditDate();
+      return editDate === null
+        ? base.remove(networkId, id, expectedVersion)
+        : base.remove(networkId, id, expectedVersion, editDate);
+    },
     addTarget: (networkId, id, ownerType, ownerId, expectedVersion) =>
       base.addTarget(networkId, id, ownerType, ownerId, expectedVersion).then((comment) => {
         emitCommentActivity(comment, [{ ownerType, ownerId }]);
@@ -281,6 +290,9 @@ function commentsFacade(bridge: EtnBridgeApi): EtnApi['comments'] {
 
 /** Фасад задач: `patch` несёт ревизии комментариев — сигнал по их целям. */
 function tasksFacade(bridge: EtnBridgeApi): EtnApi['tasks'] {
+  if (typeof bridge.tasks === 'function') {
+    return bridge.tasks as unknown as EtnApi['tasks'];
+  }
   const base = withIpcErrorRevival(bridge.tasks);
   return {
     ...base,
@@ -294,21 +306,32 @@ function tasksFacade(bridge: EtnBridgeApi): EtnApi['tasks'] {
 
 /** Фасад свойств: `set`/`remove` меняют активность владельца из аргументов. */
 function propertiesFacade(bridge: EtnBridgeApi): EtnApi['properties'] {
+  if (typeof bridge.properties === 'function') {
+    return bridge.properties as unknown as EtnApi['properties'];
+  }
   const base = withIpcErrorRevival(bridge.properties);
   return {
     ...base,
-    set: (networkId, ownerType, ownerId, key, value, side) =>
-      base
-        .set(networkId, ownerType, ownerId, key, value, side, currentTimelapseEditDate())
-        .then(() => {
-          emitOwnerActivity(ownerType, ownerId);
-        }),
-    remove: (networkId, ownerType, ownerId, key, side) =>
-      base
-        .remove(networkId, ownerType, ownerId, key, side, currentTimelapseEditDate())
-        .then(() => {
-          emitOwnerActivity(ownerType, ownerId);
-        }),
+    set: (networkId, ownerType, ownerId, key, value, side) => {
+      const editDate = currentTimelapseEditDate();
+      const call =
+        editDate === null
+          ? base.set(networkId, ownerType, ownerId, key, value, side)
+          : base.set(networkId, ownerType, ownerId, key, value, side, editDate);
+      return call.then(() => {
+        emitOwnerActivity(ownerType, ownerId);
+      });
+    },
+    remove: (networkId, ownerType, ownerId, key, side) => {
+      const editDate = currentTimelapseEditDate();
+      const call =
+        editDate === null
+          ? base.remove(networkId, ownerType, ownerId, key, side)
+          : base.remove(networkId, ownerType, ownerId, key, side, editDate);
+      return call.then(() => {
+        emitOwnerActivity(ownerType, ownerId);
+      });
+    },
   };
 }
 
@@ -318,6 +341,9 @@ function propertiesFacade(bridge: EtnBridgeApi): EtnApi['properties'] {
  * вход уходит как есть.
  */
 function thoughtsFacade(bridge: EtnBridgeApi): EtnApi['thoughts'] {
+  if (typeof bridge.thoughts === 'function') {
+    return bridge.thoughts as unknown as EtnApi['thoughts'];
+  }
   const base = withIpcErrorRevival(bridge.thoughts);
   return {
     ...base,
@@ -330,6 +356,9 @@ function thoughtsFacade(bridge: EtnBridgeApi): EtnApi['thoughts'] {
 
 /** Фасад связей: та же дата правки истории в теле PATCH. */
 function linksFacade(bridge: EtnBridgeApi): EtnApi['links'] {
+  if (typeof bridge.links === 'function') {
+    return bridge.links as unknown as EtnApi['links'];
+  }
   const base = withIpcErrorRevival(bridge.links);
   return {
     ...base,
@@ -339,6 +368,9 @@ function linksFacade(bridge: EtnBridgeApi): EtnApi['links'] {
 }
 
 function thoughtTypeViewsFacade(bridge: EtnBridgeApi): EtnApi['thoughtTypeViews'] {
+  if (typeof bridge.thoughtTypeViews === 'function') {
+    return bridge.thoughtTypeViews as unknown as EtnApi['thoughtTypeViews'];
+  }
   const base = withIpcErrorRevival(bridge.thoughtTypeViews);
   return {
     ...base,
@@ -374,6 +406,7 @@ export const etn: EtnApi = new Proxy(
       const value = (api as unknown as Record<string, unknown>)[prop];
       // Неймспейсы оборачиваем, чтобы их методы восстанавливали `EtnError`
       // из конверта ошибки (f14962ca); скаляры/промисы без обёртки отдаём как есть.
+      if (typeof value === 'function') return value;
       return typeof value === 'object' && value !== null
         ? withIpcErrorRevival(value as object)
         : value;
