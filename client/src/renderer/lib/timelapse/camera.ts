@@ -18,6 +18,8 @@
  * исполняет их.
  */
 
+import { CLOUD_FULL_MIN_PX } from './layout.js';
+
 /** Вид события, меняющего кадр/позицию. */
 export type CameraEventKind =
   | 'play-frame'
@@ -201,13 +203,20 @@ export interface FocusViewOptions extends FitViewOptions {
   centerX: number;
   /** Y выбранной мысли — центр поля зрения (графовые единицы). */
   centerY: number;
+  /**
+   * Ширина выбранной мысли в графовых единицах. Нижняя граница масштаба
+   * поднимается до `CLOUD_FULL_MIN_PX / focusWidth`, чтобы облачко найденной
+   * мысли было в полном профиле детализации (волна 9, ошибка 24bd993c).
+   */
+  focusWidth?: number;
 }
 
 /**
  * Навести камеру на мысль: центр — сама мысль (`centerX`/`centerY`), масштаб
  * вмещает bbox мысли и её непосредственных соседей; размах не меньше
  * `minSpan` (по умолчанию {@link FOCUS_MIN_SPAN}), масштаб ограничен
- * `minZoom..maxZoom`. `null` — наводить не на что.
+ * `minZoom..maxZoom` и нижней границей полного профиля облачка выбранной
+ * мысли (`focusWidth`). `null` — наводить не на что.
  */
 export function focusViewFor(bounds: VisibleBounds, options: FocusViewOptions): FitView | null {
   if (bounds.count <= 0) return null;
@@ -224,7 +233,11 @@ export function focusViewFor(bounds: VisibleBounds, options: FocusViewOptions): 
   if (!Number.isFinite(zoom) || zoom <= 0) return null;
   const minZoom = options.minZoom ?? 0.02;
   const maxZoom = options.maxZoom ?? 4;
-  zoom = Math.min(maxZoom, Math.max(minZoom, zoom));
+  const detailMinZoom =
+    options.focusWidth !== undefined && options.focusWidth > 0
+      ? CLOUD_FULL_MIN_PX / options.focusWidth
+      : 0;
+  zoom = Math.min(maxZoom, Math.max(minZoom, detailMinZoom, zoom));
   return { cx: centerX, cy: centerY, zoom };
 }
 

@@ -209,9 +209,9 @@
     {
       "name": "filter-panel-ready-to-open",
       "timeout": 20000,
-      "waitFor": "document.querySelector('.timelapse-settings') === null && document.querySelector('.timelapse-filter-toggle') !== null"
+      "waitFor": "document.querySelector('.timelapse-settings') === null && document.querySelector('.timelapse-canvas-area > .fp-toggle') !== null"
     },
-    { "name": "filter-panel-open", "click": ".timelapse-filter-toggle" },
+    { "name": "filter-panel-open", "click": ".timelapse-canvas-area > .fp-toggle" },
     {
       "name": "filter-panel-ready",
       "timeout": 20000,

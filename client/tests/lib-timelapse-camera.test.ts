@@ -141,6 +141,38 @@ describe('focusViewFor (волна 9: мысль в центре, соседи �
     assert.ok(single.zoom > focused.zoom, 'с соседями камера дальше, чем на одну мысль');
   });
 
+  it('выбранное облачко остаётся в полном профиле детализации (zoom ≥ 112 / ширина)', () => {
+    const view = { width: 1000, height: 506 };
+    // Одна мысль (облачко 40 ед.) без соседей: базовый расчёт даёт 506*0.9/220 ≈ 2.07,
+    // но полный профиль начинается со 112 px на экране → масштаб поднимается до 2.8.
+    const single = focusViewFor(
+      { minX: 0, minY: 0, maxX: 0, maxY: 0, count: 1 },
+      { centerX: 0, centerY: 0, ...view, focusWidth: 40 },
+    );
+    assert.ok(single !== null);
+    assert.ok(Math.abs(single.zoom - 112 / 40) < 1e-9);
+    assert.ok(single.zoom * 40 >= 112, 'облачко на экране не меньше порога полного профиля');
+    // Подсвеченное облачко шире (50 ед.) — нужен меньший масштаб.
+    const highlighted = focusViewFor(
+      { minX: 0, minY: 0, maxX: 0, maxY: 0, count: 1 },
+      { centerX: 0, centerY: 0, ...view, focusWidth: 50 },
+    );
+    assert.ok(highlighted !== null);
+    assert.ok(Math.abs(highlighted.zoom - 112 / 50) < 1e-9);
+    // Непосредственный сосед degree 1 (~140 граф. ед. по горизонтали) остаётся в кадре.
+    const withNeighbor = focusViewFor(
+      { minX: -25, minY: -15, maxX: 165, maxY: 15, count: 2 },
+      { centerX: 0, centerY: 0, ...view, focusWidth: 40 },
+    );
+    assert.ok(withNeighbor !== null);
+    assert.ok(withNeighbor.zoom * 40 >= 112, 'облачко выбранной мысли в полном профиле');
+    assert.ok(
+      Math.abs(165 * withNeighbor.zoom) <= view.width / 2 &&
+        Math.abs(15 * withNeighbor.zoom) <= view.height / 2,
+      'край соседа остаётся в пределах поля зрения',
+    );
+  });
+
   it('масштаб ограничен minZoom..maxZoom; пустые/некорректные входы — null', () => {
     assert.equal(
       focusViewFor(

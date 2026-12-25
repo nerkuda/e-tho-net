@@ -15,6 +15,12 @@ import {
   CLOUD_BUDGET,
   CLOUD_CHARGE_DISTANCE_MAX,
   CLOUD_CHARGE_STRENGTH,
+  CLOUD_COMPACT_BOUNDARY_STRENGTH,
+  CLOUD_COMPACT_COLLIDE_GAP,
+  CLOUD_COMPACT_HARD_LIMIT_RATIO,
+  CLOUD_COMPACT_MAX_VELOCITY,
+  CLOUD_COMPACT_MIN_VISIBLE,
+  CLOUD_COMPACT_SPREAD,
   CLOUD_CHIP_FONT,
   CLOUD_CHIP_GAP,
   CLOUD_CHIP_HEIGHT,
@@ -46,6 +52,9 @@ import {
   DRAG_LINK_STRENGTH_SCALE,
   DRAG_VELOCITY_DECAY,
   cloudChargeStrength,
+  cloudCompactCollideRadius,
+  cloudCompactHardRadius,
+  cloudCompactRadius,
   cloudCornerRadius,
   cloudDetailFactor,
   cloudDragLinkStrength,
@@ -57,6 +66,7 @@ import {
   cloudSize,
   cloudSpawnPosition,
   cloudSpringStrength,
+  createCompactForce,
   createIsolatedForce,
   FIT_ZOOM_MAX,
   isIsolatedDegree,
@@ -254,6 +264,13 @@ describe('cloudInitialPosition / cloudSpawnPosition', () => {
     const far = cloudInitialPosition(100);
     assert.ok(Math.hypot(far[0], far[1]) > Math.hypot(c[0], c[1]), 'дальше от центра');
     assert.ok(Math.hypot(far[0] - a[0], far[1] - a[1]) > 1, 'мысли не слипаются в одну точку');
+    // Компактный шаг большой сети (ревизия 8): тот же детерминированный спиральный
+    // порядок, но радиус меньше — масштаб вписывания остаётся ≈0,16.
+    const compact = cloudInitialPosition(4, CLOUD_COMPACT_SPREAD);
+    assert.ok(Math.abs(Math.hypot(compact[0], compact[1]) - CLOUD_COMPACT_SPREAD * Math.sqrt(5)) < 1e-6);
+    assert.ok(Math.hypot(compact[0], compact[1]) < Math.hypot(c[0], c[1]));
+    assert.deepEqual(cloudInitialPosition(4, Number.NaN), c, 'нечисловой шаг — штатная спираль');
+    assert.deepEqual(cloudInitialPosition(4, 0), c);
   });
 
   it('спавн новой мысли: центр с детерминированным джиттером в пределах CLOUD_SPAWN_JITTER', () => {
@@ -548,6 +565,216 @@ describe('изолированные мысли: слабый центроид �
     force(1);
     assert.equal(old.vx, oldVx, 'старый узел больше не в наборе');
     assert.ok((fresh.vx ?? 0) > 0);
+  });
+});
+
+describe('компактная укладка большой сети: граница и collide связанных (ревизия 8)', () => {
+  interface TestNode extends IsolatedForceNode {
+    id: string;
+  }
+
+  function makeNode(
+    id: string,
+    x: number,
+    y: number,
+    degree: number,
+    visible = true,
+  ): TestNode {
+    return {
+      id,
+      degree,
+      visible,
+      cloudWidth: CLOUD_BASE_WIDTH,
+      cloudHeight: CLOUD_MIN_HEIGHT,
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+    };
+  }
+
+  function createForce(nodes: TestNode[], alpha: number): void {
+    const force = createCompactForce<TestNode>();
+    force.initialize(nodes);
+    force(alpha);
+  }
+
+  /** 200 связанных наполнителей, симметричных относительно (0,0), вдали от него. */
+  function symmetricFillers(): TestNode[] {
+    const fillers: TestNode[] = [];
+    for (let i = 0; i < 100; i += 1) {
+      const px = 5000 + i * 500;
+      const py = 3000 + i * 200;
+      fillers.push(makeNode(`f+${i}`, px, py, 1));
+      fillers.push(makeNode(`f-${i}`, -px, -py, 1));
+    }
+    return fillers;
+  }
+
+  it('радиус границы и collide: масштаб большой сети ≈0,16 для ~1000 мыслей', () => {
+    assert.equal(CLOUD_COMPACT_MIN_VISIBLE, 200);
+    assert.equal(CLOUD_COMPACT_SPREAD, 41);
+    assert.equal(CLOUD_COMPACT_BOUNDARY_STRENGTH, 0.5);
+    assert.equal(CLOUD_COMPACT_COLLIDE_GAP, 4);
+    const radius = cloudCompactRadius(964);
+    assert.ok(Math.abs(radius - 41 * Math.sqrt(964)) < 1e-9);
+    // Диаметр круга границы ≈ 2·1273 (+ запас облачков и равновесный выбег
+    // заряда ~150 с каждой стороны) — это масштаб вписывания ≈0,16 в кадре 924×546.
+    assert.ok(radius > 1200 && radius < 1350, `radius=${String(radius)}`);
+    assert.equal(CLOUD_COMPACT_HARD_LIMIT_RATIO, 1.15);
+    assert.ok(Math.abs(cloudCompactHardRadius(964) - radius * 1.15) < 1e-9);
+    // Жёсткий предел: максимальный размах 2·1464 + 110 ≈ 3038 → высота кадра
+    // 491.4 / 3038 ≈ 0.162 (в целевом коридоре 0.15–0.17).
+    const maxZoom = (546 * 0.9) / (cloudCompactHardRadius(964) * 2 + 110);
+    assert.ok(maxZoom > 0.15 && maxZoom < 0.17, `maxZoom=${String(maxZoom)}`);
+    // Худший переходный кадр: узел на жёстком пределе с предельной скоростью
+    // сдвигается интеграцией d3 (velocityDecay 0.4) ещё на 60 единиц.
+    assert.equal(CLOUD_COMPACT_MAX_VELOCITY, 150);
+    const worstZoom = (546 * 0.9) / ((cloudCompactHardRadius(964) + CLOUD_COMPACT_MAX_VELOCITY * 0.4) * 2 + 110);
+    assert.ok(worstZoom > 0.15 && worstZoom < 0.17, `worstZoom=${String(worstZoom)}`);
+    assert.equal(cloudCompactHardRadius(0), 0);
+    assert.equal(cloudCompactRadius(0), 0);
+    assert.equal(cloudCompactRadius(-5), 0);
+    assert.equal(cloudCompactRadius(Number.NaN), 0);
+    const base = cloudCompactCollideRadius(CLOUD_BASE_WIDTH, CLOUD_MIN_HEIGHT);
+    assert.ok(
+      Math.abs(base - (Math.hypot(CLOUD_BASE_WIDTH, CLOUD_MIN_HEIGHT) / 2 + CLOUD_COMPACT_COLLIDE_GAP)) < 1e-9,
+    );
+    assert.ok(cloudCompactCollideRadius(CLOUD_MAX_WIDTH, CLOUD_MAX_WIDTH / 2) > base);
+    assert.equal(cloudCompactCollideRadius(Number.NaN, -1), base);
+  });
+
+  it('малая сеть (≤ порога) не меняет физику: ни границы, ни collide', () => {
+    const nodes = [makeNode('a', 0, 0, 1), makeNode('b', 20, 0, 1), makeNode('far', 10_000, 0, 1)];
+    createForce(nodes, 1);
+    for (const node of nodes) {
+      assert.equal(node.vx, 0);
+      assert.equal(node.vy, 0);
+    }
+  });
+
+  it('большая сеть: вышедшая за радиус мысль получает скорость к центроиду (в пределах жёсткого предела)', () => {
+    const fillers = symmetricFillers(); // 200 видимых + far = 201 > порога
+    const far = makeNode('far', 650, 0, 1);
+    const nodes = [...fillers, far];
+    const alpha = 0.5;
+    createForce(nodes, alpha);
+    // Центроид видимых — (650/201, 0), радиус = 41·sqrt(201), жёсткий предел выше.
+    const cx = 650 / nodes.length;
+    const dx = 650 - cx;
+    const limit = cloudCompactRadius(nodes.length);
+    assert.ok(dx > limit, 'мысль действительно за мягкой границей');
+    assert.ok(dx < cloudCompactHardRadius(nodes.length), 'но внутри жёсткого предела');
+    const push = ((dx - limit) * CLOUD_COMPACT_BOUNDARY_STRENGTH * alpha) / dx;
+    assert.ok(Math.abs((far.vx ?? 0) - -dx * push) < 1e-6, `vx=${String(far.vx)}`);
+    assert.equal(far.vy, 0);
+    assert.equal(far.x, 650, 'в пределах жёсткого предела позиция не меняется');
+    // Далёкий наполнитель за жёстким пределом возвращён на окружность и остановлен.
+    const hard = cloudCompactHardRadius(nodes.length);
+    const filler = fillers[0]!;
+    assert.ok(Math.abs(Math.hypot((filler.x ?? 0) - cx, filler.y ?? 0) - hard) < 1e-6);
+    assert.equal(filler.vx, 0);
+    assert.equal(filler.vy, 0);
+  });
+
+  it('жёсткий предел останавливает выбег одиночки на перегреве и гасит скорость', () => {
+    const isolate = makeNode('iso', 3000, 0, 0);
+    isolate.vx = 50;
+    isolate.vy = 0;
+    const nodes = [...symmetricFillers(), isolate];
+    createForce(nodes, 1);
+    const cx = 3000 / nodes.length;
+    const hard = cloudCompactHardRadius(nodes.length);
+    assert.ok(Math.abs((isolate.x ?? 0) - (cx + hard)) < 1e-6, `x=${String(isolate.x)}`);
+    assert.equal(isolate.y, 0);
+    assert.equal(isolate.vx, 0, 'скорость на стенке погашена полностью');
+    // Касательная скорость на стенке тоже гасится: иначе хорда интеграции d3
+    // снова выбрасывает узел за окружность.
+    const tangent = makeNode('tan', 3000, 0, 0);
+    tangent.vy = 40;
+    createForce([...symmetricFillers(), tangent], 1);
+    assert.equal(tangent.vy, 0, `vy=${String(tangent.vy)}`);
+  });
+
+  it('предел скорости держит перегрев в коридоре масштаба ≈0,16', () => {
+    const hot = makeNode('hot', 0, 0, 1);
+    hot.vx = 4000;
+    hot.vy = -3000;
+    const nodes = [...symmetricFillers(), hot];
+    createForce(nodes, 1);
+    const speed = Math.hypot(hot.vx ?? 0, hot.vy ?? 0);
+    assert.ok(Math.abs(speed - CLOUD_COMPACT_MAX_VELOCITY) < 1e-6, `speed=${String(speed)}`);
+    assert.ok(Math.abs((hot.vx ?? 0) / (hot.vy ?? 0) + 4 / 3) < 1e-6, 'направление скорости сохранено');
+    // Умеренная скорость не трогается.
+    const calm = makeNode('calm', 100, 0, 1);
+    calm.vx = 30;
+    calm.vy = 40; // ровно CLOUD_COMPACT_MAX_VELOCITY
+    createForce([...symmetricFillers(), calm], 1);
+    assert.equal(calm.vx, 30);
+    assert.equal(calm.vy, 40);
+  });
+
+  it('в сети из одних одиночек жёсткий предел и предел скорости тоже действуют', () => {
+    const fillers: TestNode[] = [];
+    for (let i = 0; i < 100; i += 1) {
+      const px = 5000 + i * 500;
+      const py = 3000 + i * 200;
+      fillers.push(makeNode(`i+${i}`, px, py, 0));
+      fillers.push(makeNode(`i-${i}`, -px, -py, 0));
+    }
+    const hot = makeNode('hot', 0, 0, 0);
+    hot.vx = 4000;
+    hot.vy = -3000;
+    createForce([...fillers, hot], 1);
+    const hard = cloudCompactHardRadius(fillers.length + 1);
+    const filler = fillers[0]!;
+    // Центроид симметричен (0,0): одиночка-наполнитель возвращена на окружность и остановлена.
+    assert.ok(Math.abs(Math.hypot(filler.x ?? 0, filler.y ?? 0) - hard) < 1e-6);
+    assert.equal(filler.vx, 0);
+    assert.equal(filler.vy, 0);
+    // Горячий узел в центре не участвует в collide (maxRadius=0), но скорость ограничена.
+    assert.ok(Math.abs(Math.hypot(hot.vx ?? 0, hot.vy ?? 0) - CLOUD_COMPACT_MAX_VELOCITY) < 1e-6);
+    assert.ok(Math.abs((hot.vx ?? 0) / (hot.vy ?? 0) + 4 / 3) < 1e-6);
+  });
+
+  it('collide связанных пар делит смещение поровну; одиночки не смещаются (вариант A)', () => {
+    const nodes = [
+      ...symmetricFillers(),
+      makeNode('a', 0, 0, 1),
+      makeNode('b', 20, 0, 1),
+    ];
+    createForce(nodes, 0);
+    const a = nodes[nodes.length - 2]!;
+    const b = nodes[nodes.length - 1]!;
+    const limit = cloudCompactCollideRadius(CLOUD_BASE_WIDTH, CLOUD_MIN_HEIGHT) * 2;
+    const half = (limit - 20) * 0.5;
+    assert.ok((a.vx ?? 0) < 0 && (b.vx ?? 0) > 0, 'пара разводится в противоположные стороны');
+    assert.ok(Math.abs((a.vx ?? 0) + half) < 1e-9, `a.vx=${String(a.vx)}`);
+    assert.ok(Math.abs((b.vx ?? 0) - half) < 1e-9, `b.vx=${String(b.vx)}`);
+    assert.equal(a.vy, 0);
+    assert.equal(b.vy, 0);
+
+    const isoA = makeNode('ia', 0, 0, 0);
+    const isoB = makeNode('ib', 20, 0, 0);
+    createForce([...symmetricFillers(), isoA, isoB], 0);
+    assert.equal(isoA.vx, 0, 'одиночки не участвуют в collide компактной силы');
+    assert.equal(isoB.vx, 0);
+  });
+
+  it('невидимые мысли не участвуют и не смещаются; совпавшие центры разводятся детерминированно', () => {
+    const fillers = symmetricFillers();
+    const hiddenFar = makeNode('hidden', 100_000, 0, 1, false);
+    const a = makeNode('a', 0, 0, 1);
+    const b = makeNode('b', 0, 0, 1);
+    createForce([...fillers, hiddenFar, a, b], 0);
+    assert.equal(hiddenFar.vx, 0);
+    assert.equal(hiddenFar.vy, 0);
+    for (const value of [a.vx, a.vy, b.vx, b.vy]) {
+      assert.ok(typeof value === 'number' && Number.isFinite(value), `значение ${String(value)} конечно`);
+    }
+    assert.ok(Math.hypot(a.vx ?? 0, a.vy ?? 0) > 0);
+    assert.ok(Math.abs((a.vx ?? 0) + (b.vx ?? 0)) < 1e-9, 'импульсы противоположны');
+    assert.ok(Math.abs((a.vy ?? 0) + (b.vy ?? 0)) < 1e-9);
   });
 });
 

@@ -45,6 +45,13 @@
  *    в many-body 0, но отталкивание от заряженных узлов d3-force сохраняется),
  *    слабо притягиваются к центроиду ядра и расталкиваются collide только
  *    одиночками — связанные мысли не смещаются, физика связного графа прежняя;
+ *  - большая сеть (ревизия 8, ошибка 24bd993c — возврат масштаба вписывания
+ *    большой сети): при числе видимых мыслей выше `CLOUD_COMPACT_MIN_VISIBLE`
+ *    действует отдельная сила `createCompactForce` — мягкая радиальная граница
+ *    `CLOUD_COMPACT_SPREAD · sqrt(N)` (укладка не расползается после массового
+ *    появления мыслей) и collide связанных облачков друг с другом; начальная
+ *    спираль и массовый показ используют тот же шаг `CLOUD_COMPACT_SPREAD`.
+ *    Малая сеть и контрольные стенды (до порога) физику не меняют;
  *  - технический предел `CLOUD_BUDGET`: выше него облачка заменяются точками
  *    (только реально огромные сети — десятки тысяч мыслей, ревизия 3).
  */
@@ -195,6 +202,47 @@ export const CLOUD_SPAWN_JITTER = 48;
 
 /** Расстояние между соседними витками начальной спирали, графовые единицы. */
 export const CLOUD_INITIAL_SPACING = 115;
+
+/**
+ * Порог большой сети (ревизия 8): при числе видимых мыслей выше порога
+ * включается компактная укладка (`createCompactForce`, спираль с шагом
+ * {@link CLOUD_COMPACT_SPREAD}). Контрольные стенды (изоляты 53, драг-волна 15)
+ * и малые отборы остаются на прежней физике без изменений.
+ */
+export const CLOUD_COMPACT_MIN_VISIBLE = 200;
+
+/**
+ * Шаг компактной укладки большой сети, графовые единицы (ревизия 8): и
+ * расстояние спирали (`cloudInitialPosition(index, CLOUD_COMPACT_SPREAD)`), и
+ * коэффициент радиуса мягкой границы (`cloudCompactRadius`). Для «Тест 1»
+ * (~964 мысли) радиус ≈ 1273 — масштаб вписывания возвращается к ревизии 5
+ * (≈0,16) при сохранении читаемости облачков 40×22 и ступенчатых размеров.
+ */
+export const CLOUD_COMPACT_SPREAD = 41;
+
+/** Сила мягкой радиальной границы большой сети (ревизия 8). */
+export const CLOUD_COMPACT_BOUNDARY_STRENGTH = 0.5;
+
+/** Зазор collide связанных облачков в большой сети, графовые единицы (ревизия 8). */
+export const CLOUD_COMPACT_COLLIDE_GAP = 4;
+
+/**
+ * Предельный выбег большой сети за мягкую границу (доля радиуса, ревизия 8):
+ * жёсткий предел `radius · ratio` удерживает bbox даже в переходном кадре
+ * массового показа мыслей (одиночки на перегреве не улетают за пределы
+ * масштаба вписывания ≈0,16, пока сила границы их возвращает).
+ */
+export const CLOUD_COMPACT_HARD_LIMIT_RATIO = 1.15;
+
+/**
+ * Предел скорости узла большой сети, графовые единицы за тик (ревизия 8):
+ * при перегреве массового показа заряд/пружины в тесном ядре разгоняют узел до
+ * тысяч единиц, и один шаг интеграции d3 (`vx · velocityDecay`) выбрасывает его
+ * далеко за жёсткий предел — камера успевает поймать такой кадр и вписывание
+ * падает. Ограничение скорости (шаг ≤ velocityDecay·150) держит bbox в пределах
+ * масштаба ≈0,16 даже в переходном кадре.
+ */
+export const CLOUD_COMPACT_MAX_VELOCITY = 150;
 
 /** Кегль имени мысли СВЕРХУ мини-облачка, CSS px (ревизия 7a6e7cdd). */
 export const CLOUD_NAME_FONT_PX = 11;
@@ -367,9 +415,13 @@ export function pointRadius(degree: number, highlighted: boolean): number {
  * детерминированная раскладка без слипания — сеть видна сразу после загрузки,
  * а симуляция лишь уточняет её (ревизия 24.12.2026: движок force-graph).
  */
-export function cloudInitialPosition(index: number): [number, number] {
+export function cloudInitialPosition(
+  index: number,
+  spacing: number = CLOUD_INITIAL_SPACING,
+): [number, number] {
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-  const radius = CLOUD_INITIAL_SPACING * Math.sqrt(index + 1);
+  const step = Number.isFinite(spacing) && spacing > 0 ? spacing : CLOUD_INITIAL_SPACING;
+  const radius = step * Math.sqrt(index + 1);
   const angle = index * goldenAngle;
   return [Math.cos(angle) * radius, Math.sin(angle) * radius];
 }
@@ -647,6 +699,225 @@ export function createIsolatedForce<
       }
     }
   }) as IsolatedForce<N>;
+
+  force.initialize = (next: N[]): void => {
+    nodes = next;
+  };
+
+  return force;
+}
+
+/**
+ * Радиус мягкой радиальной границы большой сети (ревизия 8): укладка видимых
+ * мыслей удерживается в круге `CLOUD_COMPACT_SPREAD · sqrt(N)` вокруг их
+ * центроида. Для N≤порога не используется (см. {@link CLOUD_COMPACT_MIN_VISIBLE}).
+ */
+export function cloudCompactRadius(visibleCount: number): number {
+  if (!Number.isFinite(visibleCount) || visibleCount <= 0) return 0;
+  return CLOUD_COMPACT_SPREAD * Math.sqrt(visibleCount);
+}
+
+/**
+ * Жёсткий предел радиуса большой сети (ревизия 8): `cloudCompactRadius ·
+ * CLOUD_COMPACT_HARD_LIMIT_RATIO`; вышедшая за него мысль возвращается на
+ * окружность предела с полным гашением скорости.
+ */
+export function cloudCompactHardRadius(visibleCount: number): number {
+  return cloudCompactRadius(visibleCount) * CLOUD_COMPACT_HARD_LIMIT_RATIO;
+}
+
+/**
+ * Радиус collide связанного облачка в большой сети (ревизия 8): половина
+ * диагонали силуэта плюс зазор {@link CLOUD_COMPACT_COLLIDE_GAP} — облачка не
+ * слипаются в ядре компактной укладки.
+ */
+export function cloudCompactCollideRadius(cloudWidth: number, cloudHeight: number): number {
+  const width = Number.isFinite(cloudWidth) && cloudWidth > 0 ? cloudWidth : CLOUD_BASE_WIDTH;
+  const height = Number.isFinite(cloudHeight) && cloudHeight > 0 ? cloudHeight : CLOUD_MIN_HEIGHT;
+  return Math.hypot(width, height) / 2 + CLOUD_COMPACT_COLLIDE_GAP;
+}
+
+/** Узел d3-force, которого касается компактная сила большой сети. */
+export type CompactForceNode = IsolatedForceNode;
+
+/** Сила d3-force компактной укладки большой сети (ревизия 8). */
+export interface CompactForce<N extends CompactForceNode = CompactForceNode> {
+  (alpha: number): void;
+  initialize(nodes: N[]): void;
+}
+
+/**
+ * Сила d3-force компактной укладки большой сети (ревизия 8, ошибка 24bd993c):
+ *  - при числе видимых мыслей ≤ {@link CLOUD_COMPACT_MIN_VISIBLE} сразу выходит —
+ *    малая сеть, контрольные стенды и малые отборы получают прежнюю физику;
+ *  - мягкая радиальная граница вокруг центроида видимых мыслей: вышедшая за
+ *    `cloudCompactRadius(N)` мысль получает скорость к центру пропорционально
+ *    превышению и `alpha` (`vx += -(x-cx)·(r-R)/r · strength · alpha`), поэтому
+ *    после массового появления мыслей сеть остаётся в круге масштаба ревизии 5
+ *    (вписывание ≈0,16 для ~1000 мыслей), а не расползается на десятки тысяч
+ *    графовых единиц; одиночки удерживаются внутри так же;
+ *  - collide ТОЛЬКО связанных мыслей друг с другом (одиночки расталкивает
+ *    `createIsolatedForce`, связанные от одиночек не смещаются — вариант A
+ *    сохраняется): совпавшие/пересекающиеся силуэты разводятся поровну по
+ *    эффективной позиции `x + vx` через сетку ячеек 2·maxRadius;
+ *  - жёсткий предел `cloudCompactHardRadius(N)` после collide возвращает
+ *    вышедших на окружность и останавливает их, а предел скорости
+ *    `CLOUD_COMPACT_MAX_VELOCITY` не даёт перегреву массового показа выбросить
+ *    узел за bbox за один тик интеграции d3 — камера в переходном кадре также
+ *    держит вписывание в целевом коридоре ≈0,15–0,17.
+ */
+export function createCompactForce<
+  N extends CompactForceNode = CompactForceNode,
+>(): CompactForce<N> {
+  let nodes: N[] = [];
+
+  interface Entry {
+    node: N;
+    order: number;
+    x: number;
+    y: number;
+    radius: number;
+    isolated: boolean;
+  }
+
+  const force = ((alpha: number): void => {
+    const visible: Entry[] = [];
+    for (let order = 0; order < nodes.length; order += 1) {
+      const node = nodes[order]!;
+      const x = node.x;
+      const y = node.y;
+      if (node.visible !== true || typeof x !== 'number' || typeof y !== 'number') continue;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      visible.push({
+        node,
+        order,
+        x,
+        y,
+        radius: cloudCompactCollideRadius(node.cloudWidth, node.cloudHeight),
+        isolated: isIsolatedDegree(node.degree),
+      });
+    }
+    if (visible.length <= CLOUD_COMPACT_MIN_VISIBLE) return;
+
+    // 1. Мягкая радиальная граница вокруг центроида видимых мыслей.
+    let centerX = 0;
+    let centerY = 0;
+    for (const entry of visible) {
+      centerX += entry.x;
+      centerY += entry.y;
+    }
+    centerX /= visible.length;
+    centerY /= visible.length;
+    const limit = cloudCompactRadius(visible.length);
+    const hardLimit = cloudCompactHardRadius(visible.length);
+    const alphaFactor =
+      Number.isFinite(alpha) && alpha > 0 ? alpha * CLOUD_COMPACT_BOUNDARY_STRENGTH : 0;
+    if (alphaFactor > 0) {
+      for (const entry of visible) {
+        const dx = entry.x - centerX;
+        const dy = entry.y - centerY;
+        const distance = Math.hypot(dx, dy);
+        if (distance <= limit) continue;
+        const push = ((distance - limit) * alphaFactor) / distance;
+        const node = entry.node;
+        node.vx = (node.vx ?? 0) - dx * push;
+        node.vy = (node.vy ?? 0) - dy * push;
+      }
+    }
+
+    // 2. Collide только связанных мыслей друг с другом (одиночки — отдельная сила).
+    let maxRadius = 0;
+    for (const entry of visible) {
+      if (!entry.isolated && entry.radius > maxRadius) maxRadius = entry.radius;
+    }
+    if (maxRadius > 0) {
+      const cellSize = Math.max(1e-3, maxRadius * 2);
+      const cells = new Map<string, Entry[]>();
+      for (const entry of visible) {
+        if (entry.isolated) continue;
+        const px = entry.x + (entry.node.vx ?? 0);
+        const py = entry.y + (entry.node.vy ?? 0);
+        const key = `${Math.floor(px / cellSize)}:${Math.floor(py / cellSize)}`;
+        const bucket = cells.get(key);
+        if (bucket === undefined) cells.set(key, [entry]);
+        else bucket.push(entry);
+      }
+      for (const entry of visible) {
+        if (entry.isolated) continue;
+        const ni = entry.node;
+        let xi = entry.x + (ni.vx ?? 0);
+        let yi = entry.y + (ni.vy ?? 0);
+        const cellX = Math.floor(xi / cellSize);
+        const cellY = Math.floor(yi / cellSize);
+        for (let dx = -1; dx <= 1; dx += 1) {
+          for (let dy = -1; dy <= 1; dy += 1) {
+            const bucket = cells.get(`${cellX + dx}:${cellY + dy}`);
+            if (bucket === undefined) continue;
+            for (const other of bucket) {
+              if (other === entry || other.order < entry.order) continue;
+              const nj = other.node;
+              const x = xi - (other.x + (nj.vx ?? 0));
+              const y = yi - (other.y + (nj.vy ?? 0));
+              const overlapLimit = entry.radius + other.radius;
+              const dist2 = x * x + y * y;
+              if (dist2 >= overlapLimit * overlapLimit) continue;
+              let distance = Math.sqrt(dist2);
+              let ux: number;
+              let uy: number;
+              if (distance > 1e-6) {
+                ux = x / distance;
+                uy = y / distance;
+              } else {
+                const angle = (entry.order * 0.6180339887 + other.order * 0.4142135623) * Math.PI * 2;
+                ux = Math.cos(angle);
+                uy = Math.sin(angle);
+                distance = 0;
+              }
+              const half = (overlapLimit - distance) * 0.5;
+              ni.vx = (ni.vx ?? 0) + ux * half;
+              ni.vy = (ni.vy ?? 0) + uy * half;
+              nj.vx = (nj.vx ?? 0) - ux * half;
+              nj.vy = (nj.vy ?? 0) - uy * half;
+              xi = entry.x + (ni.vx ?? 0);
+              yi = entry.y + (ni.vy ?? 0);
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Жёсткий предел (ревизия 8) — ПОСЛЕ collide, иначе collide выталкивает
+    //    узел за предел уже после ограничения. Узел на стенке полностью
+    //    останавливаем: иначе большая касательная скорость при интегрировании
+    //    d3 (хорда `vx · velocityDecay`) снова выбрасывает его за окружность.
+    for (const entry of visible) {
+      const dx = entry.x - centerX;
+      const dy = entry.y - centerY;
+      const distance = Math.hypot(dx, dy);
+      if (distance <= hardLimit) continue;
+      const node = entry.node;
+      const scale = hardLimit / distance;
+      node.x = centerX + dx * scale;
+      node.y = centerY + dy * scale;
+      node.vx = 0;
+      node.vy = 0;
+    }
+
+    // 4. Предел скорости всех видимых узлов (ревизия 8): перегрев массового
+    //    показа не разгоняет ядро до тысяч графовых единиц за тик.
+    const maxVelocity = CLOUD_COMPACT_MAX_VELOCITY;
+    const maxVelocity2 = maxVelocity * maxVelocity;
+    for (const entry of visible) {
+      const node = entry.node;
+      const vx = node.vx ?? 0;
+      const vy = node.vy ?? 0;
+      const speed2 = vx * vx + vy * vy;
+      if (speed2 <= maxVelocity2) continue;
+      const k = maxVelocity / Math.sqrt(speed2);
+      node.vx = vx * k;
+      node.vy = vy * k;
+    }
+  }) as CompactForce<N>;
 
   force.initialize = (next: N[]): void => {
     nodes = next;

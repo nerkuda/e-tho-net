@@ -1,3 +1,6 @@
+/** Счётчик id контекстов клавиатуры движка (свой на каждый экземпляр). */
+let hoverContextSeq = 0;
+
 /**
  * Адаптер движка таймлапса force-graph 1.52.1 (Canvas 2D + d3-force-3d +
  * d3-zoom; волна 4 ТП aa432b2b, задача ff013396; ADR 7167fbe6, требования
@@ -12,7 +15,10 @@
  * перетаскиваемой мысли ×2, заряд базовый, без d3ReheatSimulation); ревизия 7,
  * 25.12.2026 — изолированные мысли (degree 0, вариант A): заряд 0, отдельная
  * сила `isolated` (слабое притяжение к центроиду ядра и collide только
- * одиночек), физика связного графа и драг-волна прежние).
+ * одиночек), физика связного графа и драг-волна прежние; ревизия 8, 25.12.2026
+ * — компактная укладка большой сети (ошибка 24bd993c): при видимых мыслях
+ * выше порога спираль с шагом `CLOUD_COMPACT_SPREAD`, сила `compact` (мягкая
+ * радиальная граница и collide связанных), возврат масштаба вписывания ≈0,16).
  *
  * Модуль отвечает за:
  *  - рендер мыслей в canvas движка как ОБЛАЧКОВ (силуэт облачка фабрики:
@@ -75,6 +81,13 @@ import {
   markThoughtCommentPreview,
   closeHoverPreview,
 } from '../hover-preview.js';
+import {
+  defineKeyContext,
+  predicateBinding,
+  pushKeyContext,
+  undefineKeyContext,
+  type KeyCommandHandler,
+} from '../keymap.js';
 import { resolveCloudStyle, resolveThoughtIcon } from '../thought-cloud.js';
 import { store } from '../../state.js';
 import { resolveLinkTypeVisual } from '../type-tree.js';
@@ -113,7 +126,10 @@ import {
   CLOUD_BASE_WIDTH,
   CLOUD_BUDGET,
   CLOUD_CHARGE_DISTANCE_MAX,
+  CLOUD_COMPACT_MIN_VISIBLE,
+  CLOUD_COMPACT_SPREAD,
   CLOUD_INACTIVE_ALPHA,
+  CLOUD_INITIAL_SPACING,
   CLOUD_MIN_HEIGHT,
   CLOUD_NAME_FONT_PX,
   CLOUD_NAME_GAP_PX,
@@ -138,6 +154,7 @@ import {
   cloudSize,
   cloudSpawnPosition,
   cloudSpringStrength,
+  createCompactForce,
   createIsolatedForce,
   pointRadius,
 } from './layout.js';
@@ -324,6 +341,13 @@ interface TimelapseNode extends NodeObject {
   /** Индекс мысли в индексе истории (`index.thoughts`). */
   ci: number;
   visible: boolean;
+  /**
+   * Мысль уже получила осмысленную позицию укладки (спираль/компактная
+   * спираль/джиттер). У скрытых узлов d3 сам заполняет `x/y` случайными
+   * координатами инициализации — такие координаты не считаются сохранённой
+   * позицией при первом показе (ревизия 8).
+   */
+  placed: boolean;
   state: number;
   highlighted: boolean;
   degree: number;
@@ -908,6 +932,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let hoveredNodeId: string | null = null;
   let hoverAnchorNodeId: string | null = null;
   let ctrlHeld = false;
+  let releaseHoverContext: (() => void) | null = null;
+  let hoverContextId: string | null = null;
   let clickTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingClickId: string | null = null;
   let lastClickAt = 0;
@@ -1715,11 +1741,14 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     ci: number,
     next: TimelapseFrame,
     initial: boolean,
+    initialOrdinal = ci,
+    initialSpacing = CLOUD_INITIAL_SPACING,
   ): TimelapseNode {
     const node: TimelapseNode = {
       id: thought.id,
       ci,
       visible: false,
+      placed: false,
       state: NODE_ABSENT,
       highlighted: false,
       degree: 0,
@@ -1746,9 +1775,14 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       if (state !== NODE_ABSENT) {
         node.visible = true;
         node.state = state;
-        const [x, y] = cloudInitialPosition(ci);
+        // Спираль по порядку ВИДИМЫХ мыслей (ревизия 8: раньше по глобальному
+        // ci одна видимая мысль с большим индексом улетала на радиус 115·√ci,
+        // а после скрытия/показа сохраняла дальнюю позицию); большая сеть —
+        // компактный шаг CLOUD_COMPACT_SPREAD, чтобы вписывание было ≈0,16.
+        const [x, y] = cloudInitialPosition(initialOrdinal, initialSpacing);
         node.x = x;
         node.y = y;
+        node.placed = true;
       }
     }
     return node;
@@ -1760,6 +1794,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       id: '',
       ci: -1,
       visible: false,
+      placed: false,
       state: NODE_ABSENT,
       highlighted: false,
       degree: 0,
@@ -1814,7 +1849,16 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     const nCount = index.thoughts.length;
     const lCount = index.links.length;
     if (structureMode === 'reset' || nodes.length > nCount) {
-      nodes = index.thoughts.map((thought, i) => makeNode(thought, i, next, true));
+      const initialSpacing =
+        next.visibleNodeCount > CLOUD_COMPACT_MIN_VISIBLE
+          ? CLOUD_COMPACT_SPREAD
+          : CLOUD_INITIAL_SPACING;
+      let visibleOrdinal = 0;
+      nodes = index.thoughts.map((thought, i) => {
+        const node = makeNode(thought, i, next, true, visibleOrdinal, initialSpacing);
+        if (node.visible) visibleOrdinal += 1;
+        return node;
+      });
       links = index.links.map((row) => makeLink(row));
       nodeById = new Map();
       for (const node of nodes) nodeById.set(node.id, node);
@@ -1848,6 +1892,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   function syncNodes(next: TimelapseFrame): boolean {
     let structureChanged = false;
     const count = Math.min(nodes.length, next.nodeState.length);
+    const newPositions: number[] = [];
     for (let i = 0; i < count; i += 1) {
       const node = nodes[i]!;
       const state = next.nodeState[i] ?? NODE_ABSENT;
@@ -1864,15 +1909,37 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       node.cloudWidth = size.width;
       node.cloudHeight = size.height;
       if (visible && !wasVisible) {
-        // Новая мысль появляется в центре с детерминированным джиттером (fd469055).
-        const [x, y] = cloudSpawnPosition(i);
-        node.x = x;
-        node.y = y;
-        node.vx = 0;
-        node.vy = 0;
         structureChanged = true;
+        // Ранее показанная мысль сохраняет свою позицию (ревизия 8): возврат по
+        // дате/воспроизведению не сбрасывает укладку в центральную кучу.
+        // Случайные координаты d3 у никогда не показывавшегося узла
+        // (`placed === false`) сохранённой позицией не считаются.
+        if (node.placed && Number.isFinite(node.x) && Number.isFinite(node.y)) {
+          node.vx = 0;
+          node.vy = 0;
+        } else {
+          newPositions.push(i);
+        }
       } else if (!visible && wasVisible) {
         structureChanged = true;
+      }
+    }
+    if (newPositions.length > 0) {
+      const large = next.visibleNodeCount > CLOUD_COMPACT_MIN_VISIBLE;
+      for (const i of newPositions) {
+        const node = nodes[i]!;
+        // В большой сети массово появившиеся мысли встают на компактную
+        // спираль (ревизия 8), одиночная новая мысль — в центр с джиттером
+        // (fd469055); в малой сети поведение прежнее.
+        const [x, y] =
+          large && newPositions.length > 1
+            ? cloudInitialPosition(i, CLOUD_COMPACT_SPREAD)
+            : cloudSpawnPosition(i);
+        node.x = x;
+        node.y = y;
+        node.placed = true;
+        node.vx = 0;
+        node.vy = 0;
       }
     }
     return structureChanged;
@@ -2544,12 +2611,15 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   });
 
   // Ctrl-наведение (волна 10): зажатие/отпускание модификатора включает и
-  // выключает якорь предпросмотра; захват на window — до обработчика жеста
-  // движка предпросмотра, чтобы якорь уже был под курсором при elementFromPoint.
-  const onHoverModifierKey = (event: KeyboardEvent): void => {
-    if (event.key !== 'Control' && event.key !== 'Meta') return;
+  // выключает якорь предпросмотра. Клавиатура — привязки контекста
+  // диспетчера (задача 103d39f5): capture-фаза обгоняет bubble-обработчик
+  // жеста движка предпросмотра, поэтому якорь уже под курсором при
+  // elementFromPoint. Обработчик возвращает `false` — тот же жест слушает
+  // движок предпросмотра.
+  const onHoverModifierKey: KeyCommandHandler = (event) => {
+    if (event.key !== 'Control' && event.key !== 'Meta') return false;
     const next = event.type === 'keydown';
-    if (next === ctrlHeld) return;
+    if (next === ctrlHeld) return false;
     ctrlHeld = next;
     updateHoverAnchor();
     if (next && hoverAnchorNodeId !== null) {
@@ -2566,9 +2636,25 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         }),
       );
     }
+    return false;
   };
-  window.addEventListener('keydown', onHoverModifierKey, true);
-  window.addEventListener('keyup', onHoverModifierKey, true);
+  const isHoverModifierEvent = (event: KeyboardEvent): boolean =>
+    event.key === 'Control' || event.key === 'Meta';
+  hoverContextId = `timelapse-hover-${(hoverContextSeq += 1)}`;
+  defineKeyContext({
+    id: hoverContextId,
+    bindings: [
+      {
+        ...predicateBinding('hoverPreview.show', isHoverModifierEvent, onHoverModifierKey),
+        phase: 'capture',
+      },
+      {
+        ...predicateBinding('hoverPreview.hide', isHoverModifierEvent, onHoverModifierKey),
+        phase: 'capture',
+      },
+    ],
+  });
+  releaseHoverContext = pushKeyContext(hoverContextId);
   const onHoverWindowBlur = (): void => {
     if (!ctrlHeld) return;
     ctrlHeld = false;
@@ -2684,6 +2770,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     chargeForceRef = chargeForce ?? null;
     chargeForce?.distanceMax(CLOUD_CHARGE_DISTANCE_MAX);
     created.d3Force('isolated', createIsolatedForce<TimelapseNode>());
+    // Компактная укладка большой сети (ревизия 8): мягкая граница и collide
+    // связанных; для малой сети (≤ CLOUD_COMPACT_MIN_VISIBLE) сила — no-op.
+    created.d3Force('compact', createCompactForce<TimelapseNode>());
     refreshPhysicsForces();
 
     ready = true;
@@ -2832,6 +2921,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
           minSpan: FOCUS_MIN_SPAN,
           minZoom: TIMELAPSE_MIN_ZOOM,
           maxZoom: Math.min(TIMELAPSE_MAX_ZOOM, opts.zoomScale),
+          focusWidth: node.cloudWidth,
         },
       );
       if (view === null) return false;
@@ -2974,8 +3064,12 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         clickTimer = null;
       }
       pendingClickId = null;
-      window.removeEventListener('keydown', onHoverModifierKey, true);
-      window.removeEventListener('keyup', onHoverModifierKey, true);
+      releaseHoverContext?.();
+      releaseHoverContext = null;
+      if (hoverContextId !== null) {
+        undefineKeyContext(hoverContextId);
+        hoverContextId = null;
+      }
       window.removeEventListener('blur', onHoverWindowBlur);
       ctrlHeld = false;
       hideHoverAnchor();
