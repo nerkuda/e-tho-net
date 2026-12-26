@@ -15,10 +15,7 @@ let hoverContextSeq = 0;
  * перетаскиваемой мысли ×2, заряд базовый, без d3ReheatSimulation); ревизия 7,
  * 25.12.2026 — изолированные мысли (degree 0, вариант A): заряд 0, отдельная
  * сила `isolated` (слабое притяжение к центроиду ядра и collide только
- * одиночек), физика связного графа и драг-волна прежние; ревизия 8, 25.12.2026
- * — компактная укладка большой сети (ошибка 24bd993c): при видимых мыслях
- * выше порога спираль с шагом `CLOUD_COMPACT_SPREAD`, сила `compact` (мягкая
- * радиальная граница и collide связанных), возврат масштаба вписывания ≈0,16).
+ * одиночек), физика связного графа и драг-волна прежние).
  *
  * Модуль отвечает за:
  *  - рендер мыслей в canvas движка как ОБЛАЧКОВ (силуэт облачка фабрики:
@@ -126,10 +123,7 @@ import {
   CLOUD_BASE_WIDTH,
   CLOUD_BUDGET,
   CLOUD_CHARGE_DISTANCE_MAX,
-  CLOUD_COMPACT_MIN_VISIBLE,
-  CLOUD_COMPACT_SPREAD,
   CLOUD_INACTIVE_ALPHA,
-  CLOUD_INITIAL_SPACING,
   CLOUD_MIN_HEIGHT,
   CLOUD_NAME_FONT_PX,
   CLOUD_NAME_GAP_PX,
@@ -154,7 +148,6 @@ import {
   cloudSize,
   cloudSpawnPosition,
   cloudSpringStrength,
-  createCompactForce,
   createIsolatedForce,
   pointRadius,
 } from './layout.js';
@@ -341,13 +334,6 @@ interface TimelapseNode extends NodeObject {
   /** Индекс мысли в индексе истории (`index.thoughts`). */
   ci: number;
   visible: boolean;
-  /**
-   * Мысль уже получила осмысленную позицию укладки (спираль/компактная
-   * спираль/джиттер). У скрытых узлов d3 сам заполняет `x/y` случайными
-   * координатами инициализации — такие координаты не считаются сохранённой
-   * позицией при первом показе (ревизия 8).
-   */
-  placed: boolean;
   state: number;
   highlighted: boolean;
   degree: number;
@@ -1741,14 +1727,11 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     ci: number,
     next: TimelapseFrame,
     initial: boolean,
-    initialOrdinal = ci,
-    initialSpacing = CLOUD_INITIAL_SPACING,
   ): TimelapseNode {
     const node: TimelapseNode = {
       id: thought.id,
       ci,
       visible: false,
-      placed: false,
       state: NODE_ABSENT,
       highlighted: false,
       degree: 0,
@@ -1775,14 +1758,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       if (state !== NODE_ABSENT) {
         node.visible = true;
         node.state = state;
-        // Спираль по порядку ВИДИМЫХ мыслей (ревизия 8: раньше по глобальному
-        // ci одна видимая мысль с большим индексом улетала на радиус 115·√ci,
-        // а после скрытия/показа сохраняла дальнюю позицию); большая сеть —
-        // компактный шаг CLOUD_COMPACT_SPREAD, чтобы вписывание было ≈0,16.
-        const [x, y] = cloudInitialPosition(initialOrdinal, initialSpacing);
+        const [x, y] = cloudInitialPosition(ci);
         node.x = x;
         node.y = y;
-        node.placed = true;
       }
     }
     return node;
@@ -1794,7 +1772,6 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       id: '',
       ci: -1,
       visible: false,
-      placed: false,
       state: NODE_ABSENT,
       highlighted: false,
       degree: 0,
@@ -1849,16 +1826,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     const nCount = index.thoughts.length;
     const lCount = index.links.length;
     if (structureMode === 'reset' || nodes.length > nCount) {
-      const initialSpacing =
-        next.visibleNodeCount > CLOUD_COMPACT_MIN_VISIBLE
-          ? CLOUD_COMPACT_SPREAD
-          : CLOUD_INITIAL_SPACING;
-      let visibleOrdinal = 0;
-      nodes = index.thoughts.map((thought, i) => {
-        const node = makeNode(thought, i, next, true, visibleOrdinal, initialSpacing);
-        if (node.visible) visibleOrdinal += 1;
-        return node;
-      });
+      nodes = index.thoughts.map((thought, i) => makeNode(thought, i, next, true));
       links = index.links.map((row) => makeLink(row));
       nodeById = new Map();
       for (const node of nodes) nodeById.set(node.id, node);
@@ -1892,7 +1860,6 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   function syncNodes(next: TimelapseFrame): boolean {
     let structureChanged = false;
     const count = Math.min(nodes.length, next.nodeState.length);
-    const newPositions: number[] = [];
     for (let i = 0; i < count; i += 1) {
       const node = nodes[i]!;
       const state = next.nodeState[i] ?? NODE_ABSENT;
@@ -1909,37 +1876,15 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       node.cloudWidth = size.width;
       node.cloudHeight = size.height;
       if (visible && !wasVisible) {
-        structureChanged = true;
-        // Ранее показанная мысль сохраняет свою позицию (ревизия 8): возврат по
-        // дате/воспроизведению не сбрасывает укладку в центральную кучу.
-        // Случайные координаты d3 у никогда не показывавшегося узла
-        // (`placed === false`) сохранённой позицией не считаются.
-        if (node.placed && Number.isFinite(node.x) && Number.isFinite(node.y)) {
-          node.vx = 0;
-          node.vy = 0;
-        } else {
-          newPositions.push(i);
-        }
-      } else if (!visible && wasVisible) {
-        structureChanged = true;
-      }
-    }
-    if (newPositions.length > 0) {
-      const large = next.visibleNodeCount > CLOUD_COMPACT_MIN_VISIBLE;
-      for (const i of newPositions) {
-        const node = nodes[i]!;
-        // В большой сети массово появившиеся мысли встают на компактную
-        // спираль (ревизия 8), одиночная новая мысль — в центр с джиттером
-        // (fd469055); в малой сети поведение прежнее.
-        const [x, y] =
-          large && newPositions.length > 1
-            ? cloudInitialPosition(i, CLOUD_COMPACT_SPREAD)
-            : cloudSpawnPosition(i);
+        // Новая мысль появляется в центре с детерминированным джиттером (fd469055).
+        const [x, y] = cloudSpawnPosition(i);
         node.x = x;
         node.y = y;
-        node.placed = true;
         node.vx = 0;
         node.vy = 0;
+        structureChanged = true;
+      } else if (!visible && wasVisible) {
+        structureChanged = true;
       }
     }
     return structureChanged;
@@ -2770,9 +2715,6 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     chargeForceRef = chargeForce ?? null;
     chargeForce?.distanceMax(CLOUD_CHARGE_DISTANCE_MAX);
     created.d3Force('isolated', createIsolatedForce<TimelapseNode>());
-    // Компактная укладка большой сети (ревизия 8): мягкая граница и collide
-    // связанных; для малой сети (≤ CLOUD_COMPACT_MIN_VISIBLE) сила — no-op.
-    created.d3Force('compact', createCompactForce<TimelapseNode>());
     refreshPhysicsForces();
 
     ready = true;

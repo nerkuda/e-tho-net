@@ -151,6 +151,25 @@
       "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapsePlaying === 'false'"
     },
     {
+      "name": "search-focus-prepare",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.(); if (p === null || p === undefined) throw new Error('no-probe'); const nodes = (p.nodes ?? []).filter((n) => typeof n.title === 'string' && n.title.trim() !== ''); if (nodes.length === 0) throw new Error('no-titled-nodes'); nodes.sort((a, b) => (b.degree - a.degree) || a.title.localeCompare(b.title)); const pivot = nodes[0]; window.__tlFocus = { id: pivot.id, title: pivot.title }; const inp = document.querySelector('.timelapse-search-input'); if (inp === null) throw new Error('no-search-input'); inp.focus(); inp.value = pivot.title; inp.dispatchEvent(new Event('input', { bubbles: true })); return { id: pivot.id, title: pivot.title, degree: pivot.degree, fitZoom: p.fitZoom, zoom: p.zoom }; })()"
+    },
+    {
+      "name": "search-focus-suggest",
+      "timeout": 30000,
+      "waitFor": "(() => { const t = window.__tlFocus?.title ?? ''; return t !== '' && [...document.querySelectorAll('.type-combo-item')].some((row) => row.getBoundingClientRect().width > 0 && (row.textContent || '').includes(t)); })()"
+    },
+    {
+      "name": "search-focus-select",
+      "probe": "(() => { const t = window.__tlFocus?.title ?? ''; const rows = [...document.querySelectorAll('.type-combo-item')]; const row = rows.find((r) => r.getBoundingClientRect().width > 0 && (r.textContent || '').includes(t)); if (row === undefined) return 'no-row'; row.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "search-focus-camera",
+      "timeout": 15000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const id = window.__tlFocus?.id ?? ''; if (id === '' || view?.dataset.timelapseCameraTarget !== id) return false; const p = window.__etnTimelapseProbe?.(); const n = (p?.nodes ?? []).find((x) => x.id === id); return n !== undefined && n !== null && n.detail >= 0.99; })()"
+    },
+    {
       "name": "zoom-to-detail",
       "probe": "(async () => {\n  const canvasEl = document.querySelector('.timelapse-graph canvas');\n  if (canvasEl === null) throw new Error('no-canvas');\n  const rect = canvasEl.getBoundingClientRect();\n  const p0 = window.__etnTimelapseProbe?.();\n  if (p0 === null || p0 === undefined) throw new Error('no-probe');\n  let inside = p0.nodes.filter((n) => n.screenX > 30 && n.screenX < rect.width - 30 && n.screenY > 30 && n.screenY < rect.height - 30);\n  if (inside.length === 0) inside = p0.nodes.filter((n) => n.screenX > 0 && n.screenX < rect.width && n.screenY > 0 && n.screenY < rect.height);\n  if (inside.length === 0) {\n    inside = p0.nodes.slice().sort((a, b) => Math.hypot(a.screenX - rect.width / 2, a.screenY - rect.height / 2) - Math.hypot(b.screenX - rect.width / 2, b.screenY - rect.height / 2)).slice(0, 1);\n  }\n  if (inside.length === 0) throw new Error('no-pivot-in-view zoom=' + p0.zoom);\n  let pivot = inside[0];\n  let best = -1;\n  for (const n of inside) {\n    let cnt = 0;\n    for (const m of inside) {\n      if (Math.abs(m.screenX - n.screenX) <= 70 && Math.abs(m.screenY - n.screenY) <= 70) cnt += 1;\n    }\n    if (cnt > best) { best = cnt; pivot = n; }\n  }\n  const cx = rect.left + pivot.screenX;\n  const cy = rect.top + pivot.screenY;\n  const deltaY = -120;\n  for (let i = 0; i < 100; i += 1) {\n    const p = window.__etnTimelapseProbe?.();\n    if (p === null || p === undefined) break;\n    if (p.zoom >= 2.2) break;\n    canvasEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, deltaY, deltaMode: 0, view: window }));\n    await new Promise((r) => setTimeout(r, 40));\n  }\n  await new Promise((r) => setTimeout(r, 500));\n  const p = window.__etnTimelapseProbe?.() ?? null;\n  window.__tlScale = window.__tlScale ?? {};\n  window.__tlScale['detailZoom'] = p === null ? null : {\n    zoom: p.zoom,\n    nodes: p.nodes.length,\n    mini: p.nodes.filter((n) => n.detail <= 0.01).length,\n    mid: p.nodes.filter((n) => n.detail > 0.01 && n.detail < 0.99).length,\n    full: p.nodes.filter((n) => n.detail >= 0.99).length,\n    inView: p.nodes.filter((n) => n.screenX > 0 && n.screenX < rect.width && n.screenY > 0 && n.screenY < rect.height).length,\n    pivotNeighbors: best,\n  };\n  return 'ok';\n})()",
       "expect": "ok"
