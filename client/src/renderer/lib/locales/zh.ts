@@ -1883,7 +1883,7 @@ export const zh = {
   'timelapse.settings.groupScale': '缩放与限制',
   'timelapse.settings.groupGraph': '图表参数',
   'timelapse.settings.groupPlayback': '播放参数',
-  'timelapse.settings.minNameWidth': '显示文本的最小思想尺寸',
+  'timelapse.settings.minNameWidth': '显示文本的最小想法尺寸',
   'timelapse.settings.maxNameWidth': '想法标签最大宽度',
   'timelapse.settings.px': 'px',
   'timelapse.settings.scale': '时间条精细度',
