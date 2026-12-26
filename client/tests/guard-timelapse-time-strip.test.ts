@@ -36,8 +36,15 @@
  *     «Запись» с текстом убрана (ревизия 6, B2).
  *  7. Диалог настроек `screens/timelapse/settings-dialog.ts` собран фасадами:
  *     сегментный переключатель (`segmentedControl`), числовое поле скорости
- *     (`fieldInput type=number`, 0,1–30, ревизия 6, B6) и единый редактор
- *     отбора (`buildFilterEditor`).
+ *     (`fieldInput type=number`, 0,1–30, ревизия 6, B6), штатное поле даты
+ *     (`dateField`), общий пикер типов связей (`pickLinkTypeFilter`) и флажок
+ *     `checkboxRow`. Волна 15: две группы с заголовками
+ *     `.settings-section-title` («Масштаб и ограничения» — детальность,
+ *     отображаемый период из двух строк «Начало»/«Окончание», флажок,
+ *     «Показывать типы связей»; «Параметры воспроизведения» — скорость и
+ *     качество), без переключателя периода и пояснений; индикатор фильтра —
+ *     склоняемое «n типов из N» (`tp`), крестик сброса — `iconButton`, роль
+ *     диалога `m`; обе границы «без ограничений» дают `period: null`.
  *  8. Полоса времени — единый ряд (ревизия 24.12.2026 по приёмке заказчика,
  *     ошибка 24bd993c): ползунок живёт внутри оси `.timestrip-axis`, отдельного
  *     ряда с ползунком нет; `.timestrip` — строка (`flex-direction: row`);
@@ -63,10 +70,15 @@
  * «нулевое число — красный» и «две проверки — красный»). У каждой линии
  * включения по данным (`EXPECTED_STRIP_CLASSES`, `HIDDEN_TOGGLE_CLASSES`,
  * `TIMELAPSE_REQUIREMENT_CONSTANTS`, `TIMELAPSE_LOCALE_FILES`,
- * `TIMELAPSE_REQUIRED_LOCALE_KEYS`, `SCREEN_WIRING_CHECKS`,
- * `SETTINGS_FACADE_CHECKS`, `SINGLE_ROW_CHECKS`, `SELF_CHECK_BASELINE`) есть
+ * `TIMELAPSE_REQUIRED_LOCALE_KEYS`, `TIMELAPSE_ABSENT_LOCALE_KEYS`,
+ * `SCREEN_WIRING_CHECKS`, `SETTINGS_FACADE_CHECKS`, `SETTINGS_CSS_CHECKS`,
+ * `SINGLE_ROW_CHECKS`, `SELF_CHECK_BASELINE`) есть
  * кейс «линия пуста — красный»; `assertNonEmptyLines` проверяет непустоту всех
- * линий отдельно.
+ * линий отдельно. Волна 15: убранные пояснения и переключатель периода
+ * запрещены в диалоге и словарях (`TIMELAPSE_ABSENT_LOCALE_KEYS`,
+ * `localeKeyAbsentViolations`), раскладка групп и компактные даты —
+ * `SETTINGS_CSS_CHECKS`; кейс самопроверки «волна 15: проверки диалога
+ * настроек не сняты» не даёт снять записи волны из `SETTINGS_FACADE_CHECKS`.
  * Позитивы-мета `GUARD_POSITIVE_CHECKS` (таблица `GUARD_POSITIVE_BASELINE`)
  * удерживают счётчик, цикл самопроверки, каждый логический `it` и якорную
  * сверку в первом и последнем `it`; снятие любого из них краснит прогон.
@@ -251,27 +263,25 @@ const TIMELAPSE_REQUIRED_LOCALE_KEYS: readonly string[] = [
   'timelapse.search.ariaLabel',
   'timelapse.settings.button',
   'timelapse.settings.title',
+  'timelapse.settings.groupScale',
+  'timelapse.settings.groupPlayback',
   'timelapse.settings.scale',
   'timelapse.settings.speed',
-  'timelapse.settings.speedValue',
+  'timelapse.settings.speedUnit',
   'timelapse.settings.quality',
   'timelapse.settings.linkFilter',
-  'timelapse.settings.linkFilterHint',
   'timelapse.settings.linkFilterAll',
-  'timelapse.settings.linkFilterCount',
-  'timelapse.settings.linkFilterChange',
+  'timelapse.settings.linkFilterReset',
   'timelapse.settings.linkFilterDialogTitle',
   'timelapse.settings.period',
-  'timelapse.settings.periodAll',
-  'timelapse.settings.periodCustom',
   'timelapse.settings.periodFrom',
   'timelapse.settings.periodTo',
   'timelapse.settings.periodBoundUnbounded',
   'timelapse.settings.periodBoundToday',
   'timelapse.settings.periodBoundDate',
   'timelapse.settings.periodDateTitle',
-  'timelapse.settings.periodHint',
   'timelapse.settings.hideInactive',
+  'plurals.timelapseLinkFilterCount',
   'timelapse.filterPanel.toggle',
   'timelapse.filterPanel.setFilter',
   'timelapse.scale.day',
@@ -287,6 +297,14 @@ const TIMELAPSE_REQUIRED_LOCALE_KEYS: readonly string[] = [
   'timelapse.empty.hint',
   'timelapse.retry',
   'timelapse.filter.failed',
+];
+
+/** Ключи, которых не должно быть в словарях: пояснения и переключатель периода убраны (волна 15). */
+const TIMELAPSE_ABSENT_LOCALE_KEYS: readonly string[] = [
+  'timelapse.settings.periodHint',
+  'timelapse.settings.linkFilterHint',
+  'timelapse.settings.periodAll',
+  'timelapse.settings.periodCustom',
 ];
 
 /** Связи экрана с модулем полосы, историей, отбором, поиском и «Старт». */
@@ -454,9 +472,22 @@ const SETTINGS_FACADE_CHECKS: readonly RequirementCheck[] = [
       'поля ввода указанных дат не скрываются, а включаются/выключаются по режиму списка (волна 9)',
   },
   {
-    name: 'сводка фильтра связей с общим числом типов',
-    pattern: /timelapse\.settings\.linkFilterCount[\s\S]*?String\(total\)/,
-    reason: 'при неполном выборе — «Выбрано x типов связей из <всего>» (волна 9)',
+    name: 'волна 15: индикатор фильтра — склоняемое «n типов из N»',
+    pattern:
+      /tp\(\s*'plurals\.timelapseLinkFilterCount',\s*timelapseLinkFilterSelectionCount\(filter\),\s*String\(total\),?\s*\)/,
+    reason: 'индикатор фильтра — штатный плюрал tp: «n типов из <всего>» (волна 15)',
+  },
+  {
+    name: 'волна 15: крестик сброса фильтра — штатная кнопка-иконка',
+    pattern:
+      /iconButton\(\{[\s\S]*?svgIcon\('x', 16\)[\s\S]*?disabled: !isTimelapseLinkFilterActive\(linkFilter\)[\s\S]*?if \(!isTimelapseLinkFilterActive\(linkFilter\)\) return;[\s\S]*?linkFilter = null;[\s\S]*?updateLinkFilterState\(\);/,
+    reason:
+      'крестик фильтра — iconButton, недоступен при «всех типах», при частичном выборе сбрасывает фильтр к «все типы» (волна 15)',
+  },
+  {
+    name: 'волна 15: кнопка «Выбрать» открывает общий пикер',
+    pattern: /label: t\('actions\.select'\)[\s\S]*?void chooseLinkFilter\(\);/,
+    reason: 'кнопка выбора типов связей подписана штатно «Выбрать» и открывает pickLinkTypeFilter (волна 15)',
   },
   {
     name: 'волна 13: опция «Скрывать неактуальные мысли» — штатный checkboxRow',
@@ -466,11 +497,78 @@ const SETTINGS_FACADE_CHECKS: readonly RequirementCheck[] = [
       'флажок «Скрывать неактуальные мысли» — фасад lib/ui/choice-row, а не своя разметка (волна 13, решение 20 ТП)',
   },
   {
-    name: 'волна 13: порядок полей настроек',
+    name: 'волна 15: две группы с заголовками settings-section-title',
     pattern:
-      /body\.append\(scaleRow, speedRow, periodRow, linkFilterRow, hideInactiveRow, qualityRow\);/,
+      /el\('h3', 'settings-section-title', t\('timelapse\.settings\.groupScale'\)\)[\s\S]*?el\('h3', 'settings-section-title', t\('timelapse\.settings\.groupPlayback'\)\)/,
     reason:
-      'порядок полей: масштаб полосы, скорость, период, фильтр типов связей, скрывать неактуальные мысли, качество ролика (волна 13)',
+      'две группы схемы заказчика с заголовками штатного класса .settings-section-title: «Масштаб и ограничения» и «Параметры воспроизведения» (волна 15)',
+  },
+  {
+    name: 'волна 15: состав и порядок группы «Масштаб и ограничения»',
+    pattern: /groupScaleBody\.append\(scaleRow, periodRow, hideInactiveRow, linkFilterRow\);/,
+    reason:
+      'порядок полей группы: детальность полосы хронологии, отображаемый период, скрывать неактуальные мысли, показывать типы связей (волна 15)',
+  },
+  {
+    name: 'волна 15: состав и порядок группы «Параметры воспроизведения»',
+    pattern: /groupPlaybackBody\.append\(speedRow, qualityRow\);/,
+    reason: 'порядок полей группы: скорость, качество ролика (волна 15)',
+  },
+  {
+    name: 'волна 15: порядок групп в диалоге',
+    pattern: /body\.append\(groupScale, groupPlayback\);/,
+    reason: 'группа «Масштаб и ограничения» идёт первой, «Параметры воспроизведения» — второй (волна 15)',
+  },
+  {
+    name: 'волна 15: роль размера диалога m',
+    pattern: /showDialog\(\{[\s\S]*?size: 'm'/,
+    reason: 'диалог настроек по схеме — роль размера m (волна 15)',
+  },
+  {
+    name: 'волна 15: пояснений нет',
+    pattern:
+      /^(?![\s\S]*timelapse\.settings\.periodHint)(?![\s\S]*timelapse\.settings\.linkFilterHint)/,
+    reason: 'подсказки periodHint и linkFilterHint убраны из диалога (волна 15)',
+  },
+  {
+    name: 'волна 15: переключателя «вся история / ограничить периодом» нет',
+    pattern:
+      /^(?![\s\S]*timelapse\.settings\.periodAll)(?![\s\S]*timelapse\.settings\.periodCustom)/,
+    reason: 'переключатель периода убран: период — две строки границ (волна 15)',
+  },
+  {
+    name: 'волна 15: обе границы «без ограничений» дают period: null',
+    pattern:
+      /periodBounds\.from\.kind === 'unbounded' && periodBounds\.to\.kind === 'unbounded'[\s\S]*?return null;/,
+    reason:
+      'сохранённая форма состояния не меняется: обе границы «без ограничений» — вся история сети, period: null (волна 15)',
+  },
+];
+
+/** Раскладка диалога настроек в `styles/screens/timelapse.css` (волна 15). */
+const SETTINGS_CSS_CHECKS: readonly RequirementCheck[] = [
+  {
+    name: 'класс пояснений убран',
+    pattern: /^(?![\s\S]*\.timelapse-settings-hint\b)/,
+    reason:
+      'класс .timelapse-settings-hint убран вместе с пояснениями periodHint/linkFilterHint (волна 15)',
+  },
+  {
+    name: 'содержимое группы с отступом от края заголовка',
+    pattern:
+      /\.timelapse-settings-group-body\s*\{[^}]*padding-left:\s*var\(--space-\d+\)/,
+    reason: 'содержимое группы схемы — с отступом от края заголовка токеном (волна 15)',
+  },
+  {
+    name: 'между группами вертикальный отступ',
+    pattern: /\.timelapse-settings\s*\{[^}]*gap:\s*var\(--space-\d+\)/,
+    reason: 'между группами настроек — вертикальный отступ токеном (волна 15)',
+  },
+  {
+    name: 'поле даты компактной ширины, а не на всю строку',
+    pattern:
+      /\.timelapse-settings-period-date \.date-field-input\s*\{[^}]*width:\s*\d+px[^}]*\}/,
+    reason: 'ввод даты границы периода фиксированной компактной ширины (волна 15)',
   },
 ];
 
@@ -765,6 +863,36 @@ function localeKeyViolations(
   return problems;
 }
 
+/**
+ * Нарушения отсутствия ключей в словарях: пустые линии файлов/ключей,
+ * нечитаемый словарь, лишний (удалённый волной 15) ключ. Ветки разведены по
+ * порядку, как у {@link localeKeyViolations}.
+ */
+function localeKeyAbsentViolations(
+  catalogs: ReadonlyMap<string, string>,
+  files: readonly string[],
+  keys: readonly string[],
+): string[] {
+  if (files.length === 0) {
+    return ['линия TIMELAPSE_LOCALE_FILES пуста — словари не проверяются'];
+  }
+  if (keys.length === 0) {
+    return ['линия TIMELAPSE_ABSENT_LOCALE_KEYS пуста — отсутствие ключей не проверяется'];
+  }
+  const problems: string[] = [];
+  for (const file of files) {
+    const text = catalogs.get(file) ?? '';
+    if (text === '') {
+      problems.push(`словарь ${file} не прочитан`);
+      continue;
+    }
+    for (const key of keys) {
+      if (text.includes(`'${key}':`)) problems.push(`locales/${file}: лишний ключ '${key}'`);
+    }
+  }
+  return problems;
+}
+
 /** Нарушения счётчика: кейс самопроверки обязан выполнить ровно одну проверку. */
 function assertionCountViolations(caseName: string, before: number, after: number): string[] {
   const count = after - before;
@@ -822,8 +950,13 @@ function assertNonEmptyLines(): void {
     TIMELAPSE_REQUIRED_LOCALE_KEYS.length > 0,
     'линия TIMELAPSE_REQUIRED_LOCALE_KEYS пуста',
   );
+  assert.ok(
+    TIMELAPSE_ABSENT_LOCALE_KEYS.length > 0,
+    'линия TIMELAPSE_ABSENT_LOCALE_KEYS пуста',
+  );
   assert.ok(SCREEN_WIRING_CHECKS.length > 0, 'линия SCREEN_WIRING_CHECKS пуста');
   assert.ok(SETTINGS_FACADE_CHECKS.length > 0, 'линия SETTINGS_FACADE_CHECKS пуста');
+  assert.ok(SETTINGS_CSS_CHECKS.length > 0, 'линия SETTINGS_CSS_CHECKS пуста');
   assert.ok(FILTER_PANEL_CHECKS.length > 0, 'линия FILTER_PANEL_CHECKS пуста');
   assert.ok(SINGLE_ROW_CHECKS.length > 0, 'линия SINGLE_ROW_CHECKS пуста');
   assert.ok(SELF_CHECK_CASES.length > 0, 'таблица SELF_CHECK_CASES пуста');
@@ -1049,6 +1182,56 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
       ),
   },
   {
+    name: 'localeKeyAbsentViolations: пустая линия файлов — красный',
+    run: () =>
+      assert.deepEqual(localeKeyAbsentViolations(new Map(), [], ['k']), [
+        'линия TIMELAPSE_LOCALE_FILES пуста — словари не проверяются',
+      ]),
+  },
+  {
+    name: 'localeKeyAbsentViolations: пустая линия ключей — красный',
+    run: () =>
+      assert.deepEqual(
+        localeKeyAbsentViolations(new Map([['ru.ts', FIXTURE_LOCALE_CLEAN]]), ['ru.ts'], []),
+        ['линия TIMELAPSE_ABSENT_LOCALE_KEYS пуста — отсутствие ключей не проверяется'],
+      ),
+  },
+  {
+    name: 'localeKeyAbsentViolations: словарь не прочитан — красный',
+    run: () =>
+      assert.deepEqual(
+        localeKeyAbsentViolations(new Map(), ['ru.ts'], ['timelapse.settings.periodHint']),
+        ['словарь ru.ts не прочитан'],
+      ),
+  },
+  {
+    name: 'localeKeyAbsentViolations: лишний ключ есть — красный',
+    run: () =>
+      assert.deepEqual(
+        localeKeyAbsentViolations(
+          new Map([['ru.ts', "'timelapse.settings.periodHint': 'x',"]]),
+          ['ru.ts'],
+          ['timelapse.settings.periodHint'],
+        ),
+        ["locales/ru.ts: лишний ключ 'timelapse.settings.periodHint'"],
+      ),
+  },
+  {
+    name: 'localeKeyAbsentViolations: ключей нет — чисто',
+    run: () =>
+      assert.deepEqual(
+        localeKeyAbsentViolations(
+          new Map([
+            ['ru.ts', FIXTURE_LOCALE_CLEAN],
+            ['en.ts', FIXTURE_LOCALE_CLEAN],
+          ]),
+          ['ru.ts', 'en.ts'],
+          ['timelapse.settings.periodHint'],
+        ),
+        [],
+      ),
+  },
+  {
     name: 'assertionCountViolations: одна проверка — чисто',
     run: () => assert.deepEqual(assertionCountViolations('проба', 0, 1), []),
   },
@@ -1115,6 +1298,28 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         ['позитив: it снят'],
       ),
   },
+  {
+    name: 'волна 15: проверки диалога настроек не сняты',
+    run: () =>
+      assert.deepEqual(
+        SETTINGS_FACADE_CHECKS.map((check) => check.name).filter((name) =>
+          name.startsWith('волна 15:'),
+        ),
+        [
+          'волна 15: индикатор фильтра — склоняемое «n типов из N»',
+          'волна 15: крестик сброса фильтра — штатная кнопка-иконка',
+          'волна 15: кнопка «Выбрать» открывает общий пикер',
+          'волна 15: две группы с заголовками settings-section-title',
+          'волна 15: состав и порядок группы «Масштаб и ограничения»',
+          'волна 15: состав и порядок группы «Параметры воспроизведения»',
+          'волна 15: порядок групп в диалоге',
+          'волна 15: роль размера диалога m',
+          'волна 15: пояснений нет',
+          'волна 15: переключателя «вся история / ограничить периодом» нет',
+          'волна 15: обе границы «без ограничений» дают period: null',
+        ],
+      ),
+  },
 ];
 
 /**
@@ -1146,6 +1351,11 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'localeKeyViolations: словарь не прочитан — красный',
   'localeKeyViolations: ключа нет в словаре — красный',
   'localeKeyViolations: ключи на месте — чисто',
+  'localeKeyAbsentViolations: пустая линия файлов — красный',
+  'localeKeyAbsentViolations: пустая линия ключей — красный',
+  'localeKeyAbsentViolations: словарь не прочитан — красный',
+  'localeKeyAbsentViolations: лишний ключ есть — красный',
+  'localeKeyAbsentViolations: ключей нет — чисто',
   'assertionCountViolations: одна проверка — чисто',
   'assertionCountViolations: нулевое число — красный',
   'assertionCountViolations: две проверки — красный',
@@ -1155,6 +1365,7 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'caseLineViolations: линия согласована — чисто',
   'positiveCheckViolations: шаблон найден — чисто',
   'positiveCheckViolations: шаблон не найден — красный',
+  'волна 15: проверки диалога настроек не сняты',
 ];
 
 /**
@@ -1198,7 +1409,7 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   {
     name: 'линии включения: assertNonEmptyLines проверяет все линии',
     pattern:
-      /function assertNonEmptyLines\(\): void \{[\s\S]*?EXPECTED_STRIP_CLASSES\.length > 0[\s\S]*?HIDDEN_TOGGLE_CLASSES\.length > 0[\s\S]*?TIMELAPSE_REQUIREMENT_CONSTANTS\.length > 0[\s\S]*?TIMELAPSE_LOCALE_FILES\.length > 0[\s\S]*?TIMELAPSE_REQUIRED_LOCALE_KEYS\.length > 0[\s\S]*?SCREEN_WIRING_CHECKS\.length > 0[\s\S]*?SETTINGS_FACADE_CHECKS\.length > 0[\s\S]*?SINGLE_ROW_CHECKS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
+      /function assertNonEmptyLines\(\): void \{[\s\S]*?EXPECTED_STRIP_CLASSES\.length > 0[\s\S]*?HIDDEN_TOGGLE_CLASSES\.length > 0[\s\S]*?TIMELAPSE_REQUIREMENT_CONSTANTS\.length > 0[\s\S]*?TIMELAPSE_LOCALE_FILES\.length > 0[\s\S]*?TIMELAPSE_REQUIRED_LOCALE_KEYS\.length > 0[\s\S]*?TIMELAPSE_ABSENT_LOCALE_KEYS\.length > 0[\s\S]*?SCREEN_WIRING_CHECKS\.length > 0[\s\S]*?SETTINGS_FACADE_CHECKS\.length > 0[\s\S]*?SETTINGS_CSS_CHECKS\.length > 0[\s\S]*?SINGLE_ROW_CHECKS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
     reason: 'проверка непустоты линий включения ослаблена или снята',
   },
   {
@@ -1325,6 +1536,14 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
       ),
       [],
     );
+    assert.deepEqual(
+      requirementCheckViolations(
+        directRead('styles/screens/timelapse.css'),
+        SETTINGS_CSS_CHECKS,
+        'SETTINGS_CSS_CHECKS',
+      ),
+      [],
+    );
   });
 
   it('константы требований полосы и настроек на месте', () => {
@@ -1351,6 +1570,10 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
     }
     assert.deepEqual(
       localeKeyViolations(catalogs, TIMELAPSE_LOCALE_FILES, TIMELAPSE_REQUIRED_LOCALE_KEYS),
+      [],
+    );
+    assert.deepEqual(
+      localeKeyAbsentViolations(catalogs, TIMELAPSE_LOCALE_FILES, TIMELAPSE_ABSENT_LOCALE_KEYS),
       [],
     );
   });
@@ -1471,12 +1694,12 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '58b8383504a4fef8';
+const SELF_SOURCE_SKELETON_HASH = '84b5c071588a7e05';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
-  { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: 'ce6d4ecaa49e4fa3' },
+  { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: '83aa87a1d50dbd92' },
   { name: 'константы требований полосы и настроек на месте', hash: 'cac4355f0df3c7c8' },
-  { name: 'ключи таймлапса есть во всех трёх словарях', hash: 'b10ad58add0c5920' },
+  { name: 'ключи таймлапса есть во всех трёх словарях', hash: 'cb231bc705f651af' },
   { name: 'экран и настройки связаны с модулем полосы, историей, отбором и поиском', hash: '6e30dfff46cce902' },
   { name: 'панель условий отбора таймлапса — на общей фабрике и сохраняет наборы', hash: '7e3ebe006ddb912d' },
   { name: 'самопроверка логики сторожа', hash: '291cbbfa1b97f813' },
