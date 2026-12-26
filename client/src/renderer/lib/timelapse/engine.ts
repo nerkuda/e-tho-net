@@ -25,13 +25,15 @@ let hoverContextSeq = 0;
  * Ctrl с задержкой 0.5 с: линия/соседи поверх облачков цветом `--warn`,
  * как на карте) и преддемонстрация новых мыслей при воспроизведении
  * (пачка демо-облачков поверх схемы в экранных px, перетекание в готовую
- * точку графа, физика неизменна)); волна 14, 26.12.2026 — надписи сверху
- * мини-облачков подавляются чистой функцией `cloudNameSuppressed` (layout.ts):
- * неактивные мысли — всегда, при числе видимых мыслей в поле зрения от 1000 —
- * только хабы (степень ≥ 10), от 2000 — только мысль под курсором; число
- * видимых считается один раз в начале кадра O(N) (`onRenderFramePre`) и раз
- * за кадр считаются реально нарисованные надписи; экспорт ролика применяет те
- * же правила с `hovered=false`.
+ * точку графа, физика неизменна)); волна 16, 26.12.2026 — имена над
+ * мини-облачками: пороги 1000/2000/10 отменены, раскладка без перекрытий
+ * считается раз на кадр чистой `layoutCloudNames` (layout.ts) — общей для
+ * экрана, экспорта ролика (`hovered=false`) и `probe()`; имя рисуется при
+ * экранной ширине облачка не меньше настройки «Минимальный размер мысли для
+ * отображения текста» (8–112 px), текст усекается по «Максимальной ширине
+ * подписи мысли» (48–400 px), кэш ширины — на узле с ключом от настройки;
+ * «всегда с именем» — наведение, открытая мысль, отбор; экспорт получает те же
+ * настройки и признак отбора через `setData`.
  *
  * Модуль отвечает за:
  *  - рендер мыслей в canvas движка как ОБЛАЧКОВ (силуэт облачка фабрики:
@@ -155,7 +157,7 @@ import {
   CLOUD_MIN_HEIGHT,
   CLOUD_NAME_FONT_PX,
   CLOUD_NAME_GAP_PX,
-  CLOUD_NAME_MAX_WIDTH_PX,
+  CLOUD_NAME_HEIGHT_PX,
   DRAG_VELOCITY_DECAY,
   FIT_ZOOM_MAX,
   HOVER_HIGHLIGHT_DELAY_MS,
@@ -176,9 +178,6 @@ import {
   cloudHitSize,
   cloudInitialPosition,
   cloudLinkDistance,
-  cloudNameSuppressed,
-  cloudNameShown,
-  cloudNamesMode,
   cloudSilhouetteInView,
   cloudSize,
   cloudSpawnPosition,
@@ -194,10 +193,14 @@ import {
   demoShowIcons,
   hoverHighlightActivate,
   hoverHighlightHover,
+  layoutCloudNames,
   playbackReheatScale,
   playbackSettleScale,
   pointRadius,
-  type CloudNamesMode,
+  type CloudNameCandidate,
+  type CloudNameLayoutEntry,
+  type CloudNamePlacement,
+  type CloudNameSuppressReason,
   type DemoPackLayout,
   type HoverHighlightState,
   type HoverHighlightTarget,
@@ -222,11 +225,15 @@ import {
   type TimelapseIndex,
 } from './projection.js';
 import {
+  clampMaxNameWidthPx,
+  clampMinNameWidthPx,
   DAY_MS,
   GAP_SKIP_SECONDS,
   gapPlaybackSeconds,
   isAtToday,
   SKIP_PLATE_MS,
+  TIMELAPSE_MAX_NAME_WIDTH_DEFAULT,
+  TIMELAPSE_MIN_NAME_WIDTH_DEFAULT,
   type TimeRange,
   type TimelapseScale,
 } from './time-strip.js';
@@ -344,6 +351,12 @@ export interface TimelapseEngineHandle {
        * (задача 8c67e1ef); не задано — как раньше, `true`.
        */
       liveEnd?: boolean;
+      /** «Минимальный размер мысли для отображения текста», CSS px (волна 16). */
+      minNameWidthPx?: number;
+      /** «Максимальная ширина подписи мысли», CSS px (волна 16). */
+      maxNameWidthPx?: number;
+      /** Активен ли отбор: видимые активные мысли получают имя всегда (волна 16). */
+      selectionActive?: boolean;
     },
   ): void;
   /** Установить позицию вручную (ползунок, дата, поиск-перенос). */
@@ -465,8 +478,10 @@ interface TimelapseNode extends NodeObject {
    * ширина + начертание), чтобы не гонять бинарный `measureText` каждый кадр.
    */
   textCache: {
-    miniKey: string;
-    miniText: string;
+    /** Ключ имени сверху: название + настройка «Максимальная ширина подписи». */
+    nameKey: string;
+    nameText: string;
+    nameWidth: number;
     detailKey: string;
     detailLines: string[];
   };
@@ -553,12 +568,19 @@ export interface TimelapseProbeNode {
   /** Актуальность мысли на дату кадра (волна 14). */
   state: 'active' | 'inactive';
   /**
-   * Надпись сверху реально рисуется для мысли в текущем кадре — чистая
-   * `cloudNameShown`: та же `cloudNameSuppressed`, что в отрисовке, плюс
-   * `inView` и отсечка внеэкранных `isNodeOnScreen` (волна 14, замечание
-   * проверки 26.12.2026).
+   * Надпись сверху реально рисуется для мысли в текущем кадре — результат
+   * раскладки `layoutCloudNames` (волна 16): одна чистая функция для экрана,
+   * экспорта и `probe()`.
    */
   nameShown: boolean;
+  /** Место имени в последнем кадре (волна 16): above / below / none. */
+  namePlacement: CloudNamePlacement;
+  /**
+   * Причина отсутствия имени в последнем кадре (волна 16): size / inactive /
+   * collision; `null` — имя показано или вне правил имени (вне кадра, точки,
+   * пустой заголовок).
+   */
+  nameSuppressReason: CloudNameSuppressReason | null;
 }
 
 /** Состояние растров иконок движка (диагностика стенда). */
@@ -651,11 +673,15 @@ export interface TimelapseProbeSnapshot {
   drawnNodes: number;
   /** Видимых мыслей кадра в поле зрения; `null` — размер холста неизвестен (волна 14). */
   nodesInView: number | null;
-  /** Режим надписей сверху по числу видимых мыслей (волна 14). */
-  namesMode: CloudNamesMode;
-  /** Сколько уникальных надписей сверху нарисовано за последний кадр (волна 14). */
+  /** Настройка «Минимальный размер мысли для отображения текста», CSS px (волна 16). */
+  minNameWidthPx: number;
+  /** Настройка «Максимальная ширина подписи мысли», CSS px (волна 16). */
+  maxNameWidthPx: number;
+  /** Активен ли отбор: видимые активные мысли с именем всегда (волна 16). */
+  selectionActive: boolean;
+  /** Сколько уникальных надписей сверху нарисовано за последний кадр (волна 16). */
   namesDrawn: number;
-  /** Мысль под курсором на паузе — ей надпись сверху разрешена всегда (волна 14). */
+  /** Мысль под курсором на паузе — ей имя сверху разрешено всегда (волна 16). */
   hoveredNodeId: string | null;
   icons: TimelapseProbeIconStats;
   counters: TimelapseProbeCounters;
@@ -1168,6 +1194,14 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let drawnNodesLastFrame = 0;
   /** Видимых мыслей кадра в поле зрения (волна 14): считается раз за кадр. */
   let nodesInViewLastFrame: number | null = null;
+  /** Настройка «Минимальный размер мысли для отображения текста», CSS px (волна 16). */
+  let minNameWidthPx = TIMELAPSE_MIN_NAME_WIDTH_DEFAULT;
+  /** Настройка «Максимальная ширина подписи мысли», CSS px (волна 16). */
+  let maxNameWidthPx = TIMELAPSE_MAX_NAME_WIDTH_DEFAULT;
+  /** Активен ли отбор (волна 16): видимые активные мысли получают имя всегда. */
+  let selectionActive = false;
+  /** Раскладка имён последнего кадра (волна 16): одна чистая функция для экрана, экспорта и probe. */
+  let nameLayoutLastFrame: Map<string, CloudNameLayoutEntry> = new Map();
   /** Уникальные мысли, у которых надпись сверху нарисована в последнем кадре (волна 14). */
   let namesDrawnLastFrame = 0;
   const namesDrawnIds = new Set<string>();
@@ -1644,6 +1678,96 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   }
 
   /**
+   * Измеренная подпись мини-облачка с кэшем на узле (волна 16): ключ — название
+   * + настройка «Максимальная ширина подписи мысли», чтобы смена настройки
+   * перемерила текст, а неподвижный кадр не гонял `measureText` каждый раз.
+   */
+  function measureCloudName(
+    ctx: CanvasRenderingContext2D,
+    node: TimelapseNode,
+  ): { text: string; width: number } {
+    if (node.title === '') return { text: '', width: 0 };
+    const key = `${node.title}|${maxNameWidthPx}`;
+    if (node.textCache.nameKey === key) {
+      return { text: node.textCache.nameText, width: node.textCache.nameWidth };
+    }
+    ctx.save();
+    ctx.font = `400 ${CLOUD_NAME_FONT_PX}px ${tokens.fontFamily}`;
+    const text = truncateToWidth(ctx, node.title, maxNameWidthPx);
+    const width =
+      text === '' ? 0 : Math.min(maxNameWidthPx, Math.ceil(ctx.measureText(text).width));
+    ctx.restore();
+    node.textCache.nameKey = key;
+    node.textCache.nameText = text;
+    node.textCache.nameWidth = width;
+    return { text, width };
+  }
+
+  /**
+   * Кандидаты раскладки имён кадра (волна 16): один проход по узлам; демо-мысль
+   * — по её экранной геометрии (`demoVisualAt`), обычная — по позиции узла.
+   * Ширина подписи — из кэша узла (`measureCloudName`).
+   */
+  function buildNameCandidates(
+    ctx: CanvasRenderingContext2D,
+    originX: number,
+    originY: number,
+    scaleNow: number,
+    width: number,
+    height: number,
+    at: number,
+    hoveredId: string | null,
+  ): CloudNameCandidate[] {
+    const candidates: CloudNameCandidate[] = [];
+    for (const node of nodes) {
+      if (!node.visible) continue;
+      let screenX: number;
+      let screenY: number;
+      let screenWidth: number;
+      let screenHeight: number;
+      let detail: number;
+      let inView: boolean;
+      if (node.demo !== null && isDemoActive(node, at)) {
+        const visual = demoVisualAt(node, at);
+        if (visual === null) continue;
+        screenX = visual.screenX;
+        screenY = visual.screenY;
+        screenWidth = visual.width;
+        screenHeight = visual.height;
+        detail = cloudDetailFactor(screenWidth);
+        inView = cloudSilhouetteInView(screenX, screenY, screenWidth, screenHeight, width, height);
+      } else {
+        const x = node.x ?? Number.NaN;
+        const y = node.y ?? Number.NaN;
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        screenX = x * scaleNow + originX;
+        screenY = y * scaleNow + originY;
+        screenWidth = node.cloudWidth * scaleNow;
+        screenHeight = node.cloudHeight * scaleNow;
+        detail = cloudDetailFactor(screenWidth);
+        inView = cloudSilhouetteInView(screenX, screenY, screenWidth, screenHeight, width, height);
+      }
+      const name = measureCloudName(ctx, node);
+      candidates.push({
+        id: node.id,
+        degree: node.degree,
+        screenX,
+        screenY,
+        screenWidth,
+        screenHeight,
+        detail,
+        inactive: node.state !== NODE_ACTIVE,
+        hovered: hoveredId === node.id,
+        open: currentThoughtId === node.id,
+        inView,
+        hasTitle: node.title !== '',
+        nameWidth: name.width,
+      });
+    }
+    return candidates;
+  }
+
+  /**
    * Видно ли облачко в текущем кадре (З.6, ~1000 облачков): force-graph зовёт
    * отрисовку для всех видимых узлов, включая за пределами окна; отсечка по
    * экранным координатам (запас — половина имени сверху/рамка) снимает
@@ -1659,9 +1783,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     const y = node.y ?? 0;
     const sx = x * scaleNow + zoomTx;
     const sy = y * scaleNow + zoomTy;
-    const halfWidth = Math.max((node.cloudWidth * scaleNow) / 2, CLOUD_NAME_MAX_WIDTH_PX / 2) + 8;
+    const halfWidth = Math.max((node.cloudWidth * scaleNow) / 2, maxNameWidthPx / 2) + 8;
     const halfHeight =
-      (node.cloudHeight * scaleNow) / 2 + CLOUD_NAME_FONT_PX + CLOUD_NAME_GAP_PX + 8;
+      (node.cloudHeight * scaleNow) / 2 + CLOUD_NAME_HEIGHT_PX + CLOUD_NAME_GAP_PX + 8;
     return (
       sx + halfWidth >= 0 &&
       sx - halfWidth <= viewWidth &&
@@ -1749,18 +1873,13 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       ctx.restore();
     }
     if (detail < 0.99) {
-      // Волна 14: надпись сверху подавляется чистой функцией (неактивные —
-      // всегда, при 1000+ видимых — только хабы, при 2000+ — только мысль
-      // под курсором); подавленный путь не измеряет и не рисует текст.
-      const suppressed = cloudNameSuppressed({
-        hovered,
-        inactive,
-        inViewCount: nodesInViewLastFrame,
-        degree: node.degree,
-      });
-      if (!suppressed) {
+      // Волна 16: место имени решает раскладка кадра `layoutCloudNames` (та же
+      // чистая функция для экрана, экспорта и probe); не показанное имя не
+      // измеряется и не рисуется.
+      const placement = nameLayoutLastFrame.get(node.id)?.placement ?? 'none';
+      if (placement !== 'none') {
         ctx.globalAlpha = baseAlpha * (1 - detail);
-        drawCloudName(ctx, node, w, h);
+        drawCloudName(ctx, node, w, h, placement);
       }
     }
     ctx.restore();
@@ -1857,26 +1976,27 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     );
   }
 
-  /** Имя мысли СВЕРХУ мини-облачка (ревизия 7a6e7cdd): экранный кегль с гало темы. */
+  /** Имя мысли СВЕРХУ или ПОД мини-облачком (ревизия 7a6e7cdd; волна 16): кегль с гало темы. */
   function drawCloudName(
     ctx: CanvasRenderingContext2D,
     node: TimelapseNode,
     w: number,
     h: number,
+    placement: 'above' | 'below',
   ): void {
     if (node.title === '') return;
+    const name = measureCloudName(ctx, node);
+    if (name.text === '') return;
+    const text = name.text;
     ctx.font = `400 ${CLOUD_NAME_FONT_PX}px ${tokens.fontFamily}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
-    // Ширина имени над мини-облачком постоянна (CSS px) — обрезаем один раз на
-    // название (З.6); смена темы сбрасывает кэш в refreshTheme.
-    if (node.textCache.miniKey !== node.title) {
-      node.textCache.miniKey = node.title;
-      node.textCache.miniText = truncateToWidth(ctx, node.title, CLOUD_NAME_MAX_WIDTH_PX);
-    }
-    const text = node.textCache.miniText;
-    if (text === '') return;
-    const y = -h / 2 - CLOUD_NAME_GAP_PX;
+    // Волна 16: место имени (над облачком или под ним) решает раскладка
+    // `layoutCloudNames`; геометрия совпадает с `cloudNameRect` и экспортом.
+    const y =
+      placement === 'below'
+        ? h / 2 + CLOUD_NAME_GAP_PX + CLOUD_NAME_HEIGHT_PX
+        : -h / 2 - CLOUD_NAME_GAP_PX;
     ctx.lineJoin = 'round';
     ctx.lineWidth = 3;
     ctx.strokeStyle = tokens.background;
@@ -2210,7 +2330,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       iconText: '',
       iconSrc: '',
       iconColor: null,
-      textCache: { miniKey: '', miniText: '', detailKey: '', detailLines: [] },
+      textCache: { nameKey: '', nameText: '', nameWidth: 0, detailKey: '', detailLines: [] },
     };
     const cached = detailsCache.get(thought.id);
     if (cached !== undefined) applyNodeDetails(node, cached);
@@ -2252,7 +2372,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       iconText: '',
       iconSrc: '',
       iconColor: null,
-      textCache: { miniKey: '', miniText: '', detailKey: '', detailLines: [] },
+      textCache: { nameKey: '', nameText: '', nameWidth: 0, detailKey: '', detailLines: [] },
     };
   }
 
@@ -2926,17 +3046,49 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     const width = viewWidth > 0 ? viewWidth : root.clientWidth;
     const height = viewHeight > 0 ? viewHeight : root.clientHeight;
     const at = demoNow();
-    // Волна 14: свой проход счёта видимых мыслей тем же предикатом — надписи
-    // сверху ролика подчиняются тем же порогам, что на экране.
-    const exportOrigin = graph.graph2ScreenCoords(0, 0);
-    const exportInView = countCloudsInView(
-      exportOrigin.x,
-      exportOrigin.y,
-      graph.zoom(),
-      width,
-      height,
-      at,
-    );
+    // Волна 16: раскладка имён ролика — та же чистая `layoutCloudNames`, что на
+    // экране: `hovered=false` (курсора в ролике нет), настройки и признак
+    // отбора — как на экране; порог — экранный CSS px, поэтому имена
+    // появляются в те же моменты при любом качестве записи.
+    const exportCandidates: CloudNameCandidate[] = [];
+    const exportNameWidths = new Map<string, number>();
+    if (measurer !== null) {
+      for (const node of nodes) {
+        if (!node.visible) continue;
+        if (isDemoActive(node, at)) continue;
+        const x = node.x ?? Number.NaN;
+        const y = node.y ?? Number.NaN;
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        const pt = graph.graph2ScreenCoords(x, y);
+        const screenWidth = node.cloudWidth * viewScale;
+        const screenHeight = node.cloudHeight * viewScale;
+        const name = measureCloudName(measurer, node);
+        exportNameWidths.set(node.id, name.width);
+        exportCandidates.push({
+          id: node.id,
+          degree: node.degree,
+          screenX: pt.x,
+          screenY: pt.y,
+          screenWidth,
+          screenHeight,
+          detail: cloudDetailFactor(screenWidth),
+          inactive: node.state !== NODE_ACTIVE,
+          hovered: false,
+          open: currentThoughtId === node.id,
+          inView: cloudSilhouetteInView(pt.x, pt.y, screenWidth, screenHeight, width, height),
+          hasTitle: node.title !== '',
+          nameWidth: name.width,
+        });
+      }
+    }
+    const exportNameLayout = layoutCloudNames({
+      candidates: exportCandidates,
+      minNameWidthPx,
+      selectionActive,
+      cloudMode: 'clouds',
+      nameHeight: CLOUD_NAME_HEIGHT_PX,
+      gapPx: CLOUD_NAME_GAP_PX,
+    });
     for (const node of nodes) {
       if (!node.visible) continue;
       if (isDemoActive(node, at)) continue;
@@ -3042,29 +3194,25 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
           strike: node.strike,
         };
       } else {
-        // Волна 14: надпись сверху мини-облачка в ролике — те же правила, что
-        // на экране, с `hovered=false` (курсора в ролике нет): подавленная
-        // надпись не измеряется и не попадает в снимок композитора.
-        const suppressed = cloudNameSuppressed({
-          hovered: false,
-          inactive,
-          inViewCount: exportInView,
-          degree: node.degree,
-        });
+        // Волна 16: надпись сверху/снизу мини-облачка в ролике — результат той
+        // же раскладки `layoutCloudNames` (`hovered=false`), настройки — не
+        // константы; не показанная надпись не попадает в снимок композитора.
+        const entry = exportNameLayout.get(node.id);
+        const shownName = entry !== undefined && entry.placement !== 'none';
         const fontSize = CLOUD_NAME_FONT_PX;
-        const lineHeight = Math.round(fontSize * 1.2);
-        let textWidth = 1;
-        if (!suppressed && measurer !== null && node.title !== '') {
-          measurer.font = `400 ${fontSize}px ${tokens.fontFamily}`;
-          const measured = Math.ceil(measurer.measureText(node.title).width) + 2;
-          textWidth = Math.max(1, Math.min(CLOUD_NAME_MAX_WIDTH_PX, measured));
-        }
+        const lineHeight = CLOUD_NAME_HEIGHT_PX;
+        const nameWidth = exportNameWidths.get(node.id) ?? 0;
+        const textWidth = shownName ? Math.max(1, Math.round(nameWidth)) : 1;
+        const textName = shownName ? node.textCache.nameText : '';
         title = {
           x: Math.round((w - textWidth) / 2),
-          y: -(lineHeight + CLOUD_NAME_GAP_PX),
+          y:
+            entry?.placement === 'below'
+              ? h + CLOUD_NAME_GAP_PX
+              : -(lineHeight + CLOUD_NAME_GAP_PX),
           width: textWidth,
           height: lineHeight,
-          text: suppressed ? '' : node.title,
+          text: textName,
           fontFamily: tokens.fontFamily,
           fontSize,
           fontWeight: '400',
@@ -3109,10 +3257,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       const height = node.cloudHeight * viewScale;
       const fill = cloudFillMetrics(width, height);
       const inactive = node.state !== NODE_ACTIVE;
-      // Волна 14: диагностика считается теми же чистыми функциями, что и
-      // отрисовка: видимость силуэта (`cloudSilhouetteInView`) и подавление
-      // надписи сверху (`cloudNameSuppressed`). Демо-мысль — по её экранной
-      // геометрии (`demoVisualAt`), её рисует paintDemoNode с hovered=false.
+      // Волна 16: диагностика имени — результат той же раскладки кадра
+      // (`nameLayoutLastFrame`, чистая `layoutCloudNames`), что рисует экран и
+      // экспорт; `probe()` не пересчитывает правила заново. Демо-мысль — по её
+      // экранной геометрии (`demoVisualAt`).
       const visual = node.demo !== null ? demoVisualAt(node, demoAt) : null;
       const inView =
         visual !== null
@@ -3125,25 +3273,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
               viewHeight,
             )
           : cloudSilhouetteInView(pt.x, pt.y, width, height, viewWidth, viewHeight);
-      const drawWidth = visual !== null ? visual.width : width;
-      const suppressed = cloudNameSuppressed({
-        hovered: visual === null && node.id === hoveredNodeId,
-        inactive,
-        inViewCount: nodesInViewLastFrame,
-        degree: node.degree,
-      });
-      // Волна 14 (замечание проверки 26.12.2026): имя показывается только в
-      // кадре (`inView`) и на экране — обычная мысль отсекается `isNodeOnScreen`
-      // так же, как в отрисовке (`paintNodeObject`), демо-мысль — её `inView`.
-      const onScreen = visual !== null ? inView : isNodeOnScreen(node, viewScale);
-      const nameShown = cloudNameShown({
-        cloudMode,
-        detail: cloudDetailFactor(drawWidth),
-        title: node.title,
-        suppressed,
-        inView,
-        onScreen,
-      });
+      const nameEntry = nameLayoutLastFrame.get(node.id);
+      const nameShown = nameEntry?.shown === true;
+      const namePlacement: CloudNamePlacement = nameEntry?.placement ?? 'none';
+      const nameSuppressReason: CloudNameSuppressReason | null = nameEntry?.reason ?? null;
       visibleNodes.push({
         id: node.id,
         title: node.title,
@@ -3166,6 +3299,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         inView,
         state: inactive ? 'inactive' : 'active',
         nameShown,
+        namePlacement,
+        nameSuppressReason,
       });
     }
     const demoNodes: TimelapseProbeDemoNode[] = [];
@@ -3216,7 +3351,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       dragBoost,
       drawnNodes: drawnNodesLastFrame,
       nodesInView: nodesInViewLastFrame,
-      namesMode: cloudNamesMode(nodesInViewLastFrame),
+      minNameWidthPx,
+      maxNameWidthPx,
+      selectionActive,
       namesDrawn: namesDrawnLastFrame,
       hoveredNodeId,
       icons: {
@@ -3913,7 +4050,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
           root.dataset['timelapseZoom'] = String(zoomNow);
         }
       })
-      .onRenderFramePre((_ctx, scaleNow) => {
+      .onRenderFramePre((ctx, scaleNow) => {
         viewScale = scaleNow;
         frameNow = nowMs();
         drawnNodesLastFrame = 0;
@@ -3925,9 +4062,27 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
           zoomTx = origin.x;
           zoomTy = origin.y;
         }
-        // Волна 14: число видимых мыслей в поле зрения — один проход O(N) до
-        // обхода узлов; по нему та же чистая функция решает, рисовать ли
-        // надпись сверху. Счётчик нарисованных надписей сбрасывается на кадр.
+        // Волна 16: раскладка имён — один проход до обхода узлов, чистая
+        // функция `layoutCloudNames`; та же функция работает в экспорте, а
+        // `probe()` отдаёт результат кадра (`nameLayoutLastFrame`). Счётчик
+        // нарисованных надписей сбрасывается на кадр.
+        nameLayoutLastFrame = layoutCloudNames({
+          candidates: buildNameCandidates(
+            ctx,
+            zoomTx,
+            zoomTy,
+            scaleNow,
+            viewWidth,
+            viewHeight,
+            frameNow,
+            hoveredNodeId,
+          ),
+          minNameWidthPx,
+          selectionActive,
+          cloudMode,
+          nameHeight: CLOUD_NAME_HEIGHT_PX,
+          gapPx: CLOUD_NAME_GAP_PX,
+        });
         nodesInViewLastFrame = countCloudsInView(
           zoomTx,
           zoomTy,
@@ -4043,6 +4198,12 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       scale = opts.scale;
       firstDayOfWeek = opts.firstDayOfWeek;
       speedDaysPerSec = opts.speedDaysPerSec;
+      // Волна 16: настройки имён и признак отбора действуют без перезагрузки
+      // данных; укладка облачков не сбрасывается — меняется только раскладка
+      // имён на следующем кадре.
+      minNameWidthPx = clampMinNameWidthPx(opts.minNameWidthPx ?? minNameWidthPx);
+      maxNameWidthPx = clampMaxNameWidthPx(opts.maxNameWidthPx ?? maxNameWidthPx);
+      selectionActive = opts.selectionActive === true;
 
       // Укладка сохраняется, пока прежние мысли идут тем же префиксом
       // индексов (смена масштаба, живое добавление в конец снимка).
@@ -4238,7 +4399,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       rasters.delete('default');
       for (const link of links) link.styleKey = '';
       for (const node of nodes) {
-        node.textCache.miniKey = '';
+        node.textCache.nameKey = '';
         node.textCache.detailKey = '';
         const ref = detailsCache.get(node.id);
         if (ref !== undefined) applyNodeDetails(node, ref);

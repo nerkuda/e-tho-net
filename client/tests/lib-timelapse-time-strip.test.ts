@@ -53,6 +53,8 @@ import {
   serializeTimelapseSavedState,
   shouldSkipGap,
   thoughtExistsAt,
+  TIMELAPSE_MAX_NAME_WIDTH_DEFAULT,
+  TIMELAPSE_MIN_NAME_WIDTH_DEFAULT,
   TIMELAPSE_QUALITY_DEFAULT,
   TIMELAPSE_SPEED_DEFAULT,
   TIMELAPSE_SPEED_MAX,
@@ -518,9 +520,13 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
       linkFilter: null,
       period: null,
       hideInactive: false,
+      minNameWidthPx: TIMELAPSE_MIN_NAME_WIDTH_DEFAULT,
+      maxNameWidthPx: TIMELAPSE_MAX_NAME_WIDTH_DEFAULT,
     });
     assert.equal(defaults.quality, '1080p');
     assert.equal(defaults.hideInactive, false);
+    assert.equal(defaults.minNameWidthPx, 24);
+    assert.equal(defaults.maxNameWidthPx, 160);
     assert.equal(clampSpeed(0), TIMELAPSE_SPEED_MIN);
     assert.equal(clampSpeed(100), TIMELAPSE_SPEED_MAX);
     assert.equal(clampSpeed('x'), TIMELAPSE_SPEED_DEFAULT);
@@ -536,6 +542,8 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
         linkFilter: { include_structural: false, type_ids: ['lt-1'] },
         period: { from: { kind: 'date', date: '2024-05-01' }, to: { kind: 'today' } },
         hideInactive: true,
+        minNameWidthPx: 40,
+        maxNameWidthPx: 200,
       }),
     );
     assert.equal(parsed.positionMs, at(2024, 3, 1));
@@ -551,6 +559,14 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
       to: { kind: 'today' },
     });
     assert.equal(parsed.hideInactive, true);
+    assert.equal(parsed.minNameWidthPx, 40);
+    assert.equal(parsed.maxNameWidthPx, 200);
+    // Старые записи ui_state без настроек имён читаются с умолчаниями 24/160.
+    const legacy = parseTimelapseSavedState(
+      JSON.stringify({ positionMs: null, scale: null, speedDaysPerSec: 1 }),
+    );
+    assert.equal(legacy.minNameWidthPx, 24);
+    assert.equal(legacy.maxNameWidthPx, 160);
     assert.deepEqual(parseTimelapseSavedState('not json'), defaults);
     assert.deepEqual(parseTimelapseSavedState(''), defaults);
     assert.deepEqual(
@@ -569,6 +585,8 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
         linkFilter: null,
         period: { from: { kind: 'unbounded' }, to: { kind: 'date', date: '2024-06-30' } },
         hideInactive: true,
+        minNameWidthPx: TIMELAPSE_MIN_NAME_WIDTH_DEFAULT,
+        maxNameWidthPx: TIMELAPSE_MAX_NAME_WIDTH_DEFAULT,
       }),
     );
     assert.equal(round.speedDaysPerSec, 0.1);

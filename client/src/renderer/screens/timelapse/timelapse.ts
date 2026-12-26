@@ -851,6 +851,9 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       scale,
       firstDayOfWeek: fdw(),
       speedDaysPerSec: saved.speedDaysPerSec,
+      minNameWidthPx: saved.minNameWidthPx,
+      maxNameWidthPx: saved.maxNameWidthPx,
+      selectionActive: appliedFilter !== null,
     });
   }
 
@@ -1257,6 +1260,8 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
         linkFilter: saved.linkFilter,
         period: saved.period,
         hideInactive: saved.hideInactive,
+        minNameWidthPx: saved.minNameWidthPx,
+        maxNameWidthPx: saved.maxNameWidthPx,
       },
       onApply: (next) => {
         applySettings(next);
@@ -1277,6 +1282,8 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       linkFilter: next.linkFilter,
       period: next.period,
       hideInactive: next.hideInactive,
+      minNameWidthPx: next.minNameWidthPx,
+      maxNameWidthPx: next.maxNameWidthPx,
     };
     scale = next.scale;
     range =

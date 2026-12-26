@@ -85,6 +85,23 @@ export type TimelapseQuality = '720p' | '1080p' | '4k';
 export const TIMELAPSE_QUALITIES: readonly TimelapseQuality[] = ['720p', '1080p', '4k'];
 export const TIMELAPSE_QUALITY_DEFAULT: TimelapseQuality = '1080p';
 
+/**
+ * «Минимальный размер мысли для отображения текста» (волна 16, ошибка
+ * 24bd993c): целое 8–112 px, шаг 1, по умолчанию 24 (112 — имена над
+ * мини-облачками выключены). Порог ширины облачка на экране для имени сверху.
+ */
+export const TIMELAPSE_MIN_NAME_WIDTH_MIN = 8;
+export const TIMELAPSE_MIN_NAME_WIDTH_MAX = 112;
+export const TIMELAPSE_MIN_NAME_WIDTH_DEFAULT = 24;
+
+/**
+ * «Максимальная ширина подписи мысли» (волна 16): целое 48–400 px, шаг 1, по
+ * умолчанию 160 — граница обрезки имени над мини-облачком многоточием.
+ */
+export const TIMELAPSE_MAX_NAME_WIDTH_MIN = 48;
+export const TIMELAPSE_MAX_NAME_WIDTH_MAX = 400;
+export const TIMELAPSE_MAX_NAME_WIDTH_DEFAULT = 160;
+
 /** Порог «пустого промежутка», который проматывается (d5e7d388): 5 секунд. */
 export const GAP_SKIP_SECONDS = 5;
 
@@ -163,6 +180,17 @@ export interface TimelapseSettings {
    * границе периода после изменения актуальности.
    */
   hideInactive: boolean;
+  /**
+   * Минимальный размер мысли для отображения текста (волна 16): имя над
+   * мини-облачком рисуется, когда экранная ширина облачка не меньше порога;
+   * целое 8–112 px, по умолчанию 24.
+   */
+  minNameWidthPx: number;
+  /**
+   * Максимальная ширина подписи мысли (волна 16): граница обрезки имени над
+   * мини-облачком; целое 48–400 px, по умолчанию 160.
+   */
+  maxNameWidthPx: number;
 }
 
 /**
@@ -188,6 +216,10 @@ export interface TimelapseSavedState {
   period: TimelapsePeriod | null;
   /** Скрывать неактуальные мысли (волна 13); по умолчанию `false`. */
   hideInactive: boolean;
+  /** Минимальный размер мысли для отображения текста (волна 16); по умолчанию 24. */
+  minNameWidthPx: number;
+  /** Максимальная ширина подписи мысли (волна 16); по умолчанию 160. */
+  maxNameWidthPx: number;
 }
 
 /** Проверка значения масштаба. */
@@ -198,6 +230,35 @@ export function isTimelapseScale(value: unknown): value is TimelapseScale {
 /** Проверка значения качества ролика. */
 export function isTimelapseQuality(value: unknown): value is TimelapseQuality {
   return value === '720p' || value === '1080p' || value === '4k';
+}
+
+/**
+ * Минимальный размер мысли для отображения текста (волна 16): целое 8–112 px
+ * (шаг 1), нечисло — умолчание 24; значение округляется и прижимается к
+ * границам (контракт арбитража 26.12.2026).
+ */
+export function clampMinNameWidthPx(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return TIMELAPSE_MIN_NAME_WIDTH_DEFAULT;
+  }
+  return Math.min(
+    TIMELAPSE_MIN_NAME_WIDTH_MAX,
+    Math.max(TIMELAPSE_MIN_NAME_WIDTH_MIN, Math.round(value)),
+  );
+}
+
+/**
+ * Максимальная ширина подписи мысли (волна 16): целое 48–400 px (шаг 1),
+ * нечисло — умолчание 160; значение округляется и прижимается к границам.
+ */
+export function clampMaxNameWidthPx(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return TIMELAPSE_MAX_NAME_WIDTH_DEFAULT;
+  }
+  return Math.min(
+    TIMELAPSE_MAX_NAME_WIDTH_MAX,
+    Math.max(TIMELAPSE_MAX_NAME_WIDTH_MIN, Math.round(value)),
+  );
 }
 
 /** Скорость в допустимых границах (0,1–30 дней/с); нечисло — значение по умолчанию. */
@@ -784,6 +845,8 @@ export function defaultTimelapseSavedState(): TimelapseSavedState {
     linkFilter: null,
     period: null,
     hideInactive: false,
+    minNameWidthPx: TIMELAPSE_MIN_NAME_WIDTH_DEFAULT,
+    maxNameWidthPx: TIMELAPSE_MAX_NAME_WIDTH_DEFAULT,
   };
 }
 
@@ -834,6 +897,8 @@ export function parseTimelapseSavedState(raw: unknown): TimelapseSavedState {
     linkFilter: parseStoredCanvasLinkFilter(record.linkFilter),
     period: parseTimelapsePeriod(record.period),
     hideInactive: record.hideInactive === true,
+    minNameWidthPx: clampMinNameWidthPx(record.minNameWidthPx),
+    maxNameWidthPx: clampMaxNameWidthPx(record.maxNameWidthPx),
   };
 }
 
@@ -850,6 +915,8 @@ export function serializeTimelapseSavedState(state: TimelapseSavedState): string
     linkFilter: state.linkFilter,
     period: normalizeTimelapsePeriod(state.period),
     hideInactive: state.hideInactive === true,
+    minNameWidthPx: clampMinNameWidthPx(state.minNameWidthPx),
+    maxNameWidthPx: clampMaxNameWidthPx(state.maxNameWidthPx),
   });
 }
 

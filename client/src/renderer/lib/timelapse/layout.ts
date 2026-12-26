@@ -212,31 +212,11 @@ export const CLOUD_NAME_FONT_PX = 11;
 /** Зазор между мини-облачком и именем над ним, CSS px. */
 export const CLOUD_NAME_GAP_PX = 2;
 
-/** Предельная ширина имени над мини-облачком, CSS px (обрезка многоточием). */
-export const CLOUD_NAME_MAX_WIDTH_PX = 160;
-
 /**
- * Порог «схема стала многолюдной» (волна 14, 26.12.2026): при числе видимых
- * мыслей кадра от этого значения надписи сверху мини-облачков остаются только
- * у хабов (степень ≥ {@link CLOUD_NAME_HUB_MIN_DEGREE}). Порог — константа
- * кода, не настройка.
+ * Высота прямоугольника имени над мини-облачком, CSS px (волна 16): раскладка
+ * неперекрытий и экспорт считают по ней место имени (кегль × 1.2).
  */
-export const CLOUD_NAME_HIDE_FROM_COUNT = 1000;
-
-/**
- * Порог «схема переполнена» (волна 14): при числе видимых мыслей кадра от
- * этого значения надписи сверху не рисуются у всех мыслей, кроме мысли под
- * курсором. Порог — константа кода, не настройка.
- */
-export const CLOUD_NAME_HIDE_ALL_FROM_COUNT = 2000;
-
-/**
- * Минимальная степень мысли-хаба (волна 14): при числе видимых мыслей в
- * диапазоне {@link CLOUD_NAME_HIDE_FROM_COUNT}…{@link CLOUD_NAME_HIDE_ALL_FROM_COUNT}
- * надпись сверху сохраняется только у мыслей со степенью от этого значения.
- * Степень — число видимых связей мысли (`node.degree`).
- */
-export const CLOUD_NAME_HUB_MIN_DEGREE = 10;
+export const CLOUD_NAME_HEIGHT_PX = Math.round(CLOUD_NAME_FONT_PX * 1.2);
 
 /** Прозрачность неактуальной мысли/связи (состояние кадра). */
 export const CLOUD_INACTIVE_ALPHA = 0.55;
@@ -428,61 +408,219 @@ export function cloudDetailFactor(screenWidthPx: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** Режим надписей сверху мини-облачков по числу видимых мыслей в кадре. */
-export type CloudNamesMode = 'all' | 'hubs' | 'none';
+/** Режим облачков кадра (волна 16): имена над мини-облачками — только в облачках. */
+export type CloudNameCloudMode = 'clouds' | 'points' | 'none';
 
-/**
- * Режим надписей сверху мини-облачков (волна 14, ошибка 24bd993c): до
- * {@link CLOUD_NAME_HIDE_FROM_COUNT} видимых мыслей — `all` (надписи у всех
- * активных), от него до {@link CLOUD_NAME_HIDE_ALL_FROM_COUNT} — `hubs`
- * (только степень ≥ {@link CLOUD_NAME_HUB_MIN_DEGREE}), от
- * {@link CLOUD_NAME_HIDE_ALL_FROM_COUNT} — `none` (только мысль под
- * курсором). `null` (размер холста неизвестен) — `all`: без известного
- * холста надписи не подавляются. Чистая функция: её же читает диагностика
- * стенда (`probe().namesMode`).
- */
-export function cloudNamesMode(inViewCount: number | null): CloudNamesMode {
-  if (inViewCount === null || !Number.isFinite(inViewCount)) return 'all';
-  if (inViewCount >= CLOUD_NAME_HIDE_ALL_FROM_COUNT) return 'none';
-  if (inViewCount >= CLOUD_NAME_HIDE_FROM_COUNT) return 'hubs';
-  return 'all';
+/** Место имени над мини-облачком в кадре (probe, волна 16). */
+export type CloudNamePlacement = 'above' | 'below' | 'none';
+
+/** Причина, по которой имя над мини-облачком не рисуется (probe, волна 16). */
+export type CloudNameSuppressReason = 'size' | 'inactive' | 'collision';
+
+/** Результат раскладки имени одной мысли в кадре (волна 16). */
+export interface CloudNameLayoutEntry {
+  /** Имя рисуется в этом кадре (`placement !== 'none'`). */
+  shown: boolean;
+  /** Место имени: над облачком, под ним или не рисуется. */
+  placement: CloudNamePlacement;
+  /** Причина отсутствия имени (`null` — имя показано или вне правил имени). */
+  reason: CloudNameSuppressReason | null;
 }
 
-/** Вход решения о надписи сверху мини-облачка (волна 14). */
-export interface CloudNameDecision {
-  /** Мысль под курсором (`hoveredNodeId`): надпись показывается всегда. */
-  hovered: boolean;
-  /** Мысль неактивна на дату кадра (`node.state !== NODE_ACTIVE`). */
-  inactive: boolean;
-  /** Видимых мыслей в поле зрения; `null` — размер холста неизвестен. */
-  inViewCount: number | null;
-  /** Степень мысли — число видимых связей (`node.degree`). */
+/** Вход кандидата раскладки имён в кадре (экранные CSS px, волна 16). */
+export interface CloudNameCandidate {
+  /** id мысли. */
+  id: string;
+  /** Число видимых связей мысли (вес — порядок раскладки). */
   degree: number;
+  /** Экранный центр облачка от левого верхнего угла холста, CSS px. */
+  screenX: number;
+  screenY: number;
+  /** Экранный размер облачка, CSS px. */
+  screenWidth: number;
+  screenHeight: number;
+  /** Профиль детализации (`cloudDetailFactor`). */
+  detail: number;
+  /** Мысль неактивна на дату кадра. */
+  inactive: boolean;
+  /** Облачко под курсором на паузе (`hoveredNodeId`). */
+  hovered: boolean;
+  /** Открытая мысль (`currentThoughtId`). */
+  open: boolean;
+  /** Силуэт мысли в кадре (`cloudSilhouetteInView`). */
+  inView: boolean;
+  /** Есть непустой заголовок. */
+  hasTitle: boolean;
+  /** Измеренная ширина усечённой подписи, CSS px (0 — нечего рисовать). */
+  nameWidth: number;
+}
+
+/** Вход раскладки имён кадра (волна 16): общая для экрана, экспорта и probe. */
+export interface CloudNameLayoutInput {
+  candidates: readonly CloudNameCandidate[];
+  /** Настройка «Минимальный размер мысли для отображения текста», CSS px. */
+  minNameWidthPx: number;
+  /** Активен ли отбор: видимые активные мысли получают имя всегда. */
+  selectionActive: boolean;
+  /** Режим облачков кадра: в точках и пусто имён нет. */
+  cloudMode: CloudNameCloudMode;
+  /** Высота прямоугольника имени, CSS px; по умолчанию `CLOUD_NAME_HEIGHT_PX`. */
+  nameHeight: number;
+  /** Зазор между облачком и именем, CSS px; по умолчанию `CLOUD_NAME_GAP_PX`. */
+  gapPx: number;
+}
+
+/** Прямоугольник имени в экранных CSS px. */
+export interface CloudNameRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** Прямоугольник имени над облачком или под ним (волна 16). */
+export function cloudNameRect(
+  candidate: Pick<
+    CloudNameCandidate,
+    'screenX' | 'screenY' | 'screenWidth' | 'screenHeight' | 'nameWidth'
+  >,
+  placement: 'above' | 'below',
+  nameHeight: number = CLOUD_NAME_HEIGHT_PX,
+  gapPx: number = CLOUD_NAME_GAP_PX,
+): CloudNameRect {
+  const h = Number.isFinite(nameHeight) && nameHeight > 0 ? nameHeight : CLOUD_NAME_HEIGHT_PX;
+  const gap = Number.isFinite(gapPx) && gapPx >= 0 ? gapPx : CLOUD_NAME_GAP_PX;
+  const halfHeight = Number.isFinite(candidate.screenHeight) ? candidate.screenHeight / 2 : 0;
+  const width =
+    Number.isFinite(candidate.nameWidth) && candidate.nameWidth > 0 ? candidate.nameWidth : 0;
+  const left = candidate.screenX - width / 2;
+  const top =
+    placement === 'above'
+      ? candidate.screenY - halfHeight - gap - h
+      : candidate.screenY + halfHeight + gap;
+  return { left, top, width, height: h };
+}
+
+/** Пересекаются ли прямоугольники имён (касание сторон — не пересечение). */
+export function cloudNameRectsOverlap(a: CloudNameRect, b: CloudNameRect): boolean {
+  return (
+    a.left < b.left + b.width &&
+    a.left + a.width > b.left &&
+    a.top < b.top + b.height &&
+    a.top + a.height > b.top
+  );
+}
+
+/** Входит ли кандидат в группу «всегда с именем» (волна 16, правила 3–4). */
+export function cloudNameAlways(candidate: CloudNameCandidate, selectionActive: boolean): boolean {
+  if (candidate.hovered || candidate.open) return true;
+  return selectionActive && !candidate.inactive;
+}
+
+/** Порядок кандидатов раскладки: вес по убыванию, при равенстве — по id (волна 16). */
+export function cloudNameOrder(
+  a: Pick<CloudNameCandidate, 'id' | 'degree'>,
+  b: Pick<CloudNameCandidate, 'id' | 'degree'>,
+): number {
+  const da = Number.isFinite(a.degree) && a.degree > 0 ? a.degree : 0;
+  const db = Number.isFinite(b.degree) && b.degree > 0 ? b.degree : 0;
+  if (da !== db) return db - da;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
 /**
- * Подавляется ли надпись сверху мини-облачка (волна 14, ошибка 24bd993c):
- * надпись не рисуется, если мысль не под курсором и выполняется хотя бы одно
- * условие: (а) мысль неактивна — при любом числе видимых; (б) видимых мыслей
- * ≥ {@link CLOUD_NAME_HIDE_ALL_FROM_COUNT} — для всех; (в) видимых мыслей от
- * {@link CLOUD_NAME_HIDE_FROM_COUNT} до {@link CLOUD_NAME_HIDE_ALL_FROM_COUNT}
- * — при степени ≤ {@link CLOUD_NAME_HUB_MIN_DEGREE} − 1. Неизвестный размер
- * холста (`inViewCount === null`): пороги по числу видимых не применяются
- * (режим `all`), неактивная мысль по-прежнему подавлена — её правило от числа
- * видимых не зависит. Чистая функция: ею пользуются отрисовка кадра, экспорт
- * ролика и диагностика стенда.
+ * Раскладка имён над мини-облачками в кадре (волна 16, ошибка 24bd993c):
+ * чистая функция, общая для экрана, экспорта ролика и `probe()`. Считается
+ * один раз на кадр до обхода узлов.
+ *
+ * Правила (арбитраж 26.12.2026):
+ *  - имя — только в режиме облачков, для мысли в кадре с непустым заголовком
+ *    и мини-профилем (`detail < 0.99`); детальное облачко — `size`;
+ *  - «всегда с именем» (над облачком, перекрытия допустимы): облачко под
+ *    курсором, открытая мысль, при активном отборе — видимая активная мысль;
+ *  - неактивная мысль — только при наведении или если она открыта (`inactive`);
+ *  - экранная ширина облачка меньше настройки — `size`;
+ *  - остальные кандидаты — по убыванию числа видимых связей, при равенстве
+ *    по id: прямоугольник имени центрирован по облачку; место над облачком
+ *    (зазор 2 px), занято — под ним, занято и там — `collision` (только при
+ *    наведении). Занятыми считаются прямоугольники уже размещённых имён,
+ *    включая «всегда»; силуэты облачков — нет.
  */
-export function cloudNameSuppressed(input: CloudNameDecision): boolean {
-  if (input.hovered) return false;
-  if (input.inactive) return true;
-  if (input.inViewCount === null || !Number.isFinite(input.inViewCount)) return false;
-  const mode = cloudNamesMode(input.inViewCount);
-  if (mode === 'none') return true;
-  if (mode === 'hubs') {
-    const degree = Number.isFinite(input.degree) && input.degree > 0 ? input.degree : 0;
-    return degree < CLOUD_NAME_HUB_MIN_DEGREE;
+export function layoutCloudNames(input: CloudNameLayoutInput): Map<string, CloudNameLayoutEntry> {
+  const result = new Map<string, CloudNameLayoutEntry>();
+  const nameHeight =
+    Number.isFinite(input.nameHeight) && input.nameHeight > 0
+      ? input.nameHeight
+      : CLOUD_NAME_HEIGHT_PX;
+  const gapPx =
+    Number.isFinite(input.gapPx) && input.gapPx >= 0 ? input.gapPx : CLOUD_NAME_GAP_PX;
+  const minWidth =
+    Number.isFinite(input.minNameWidthPx) && input.minNameWidthPx > 0 ? input.minNameWidthPx : 0;
+
+  for (const c of input.candidates) {
+    result.set(c.id, { shown: false, placement: 'none', reason: null });
   }
-  return false;
+  if (input.cloudMode !== 'clouds') return result;
+
+  const always: CloudNameCandidate[] = [];
+  const colliding: CloudNameCandidate[] = [];
+  for (const c of input.candidates) {
+    const entry: CloudNameLayoutEntry = { shown: false, placement: 'none', reason: null };
+    result.set(c.id, entry);
+    if (!c.inView) continue;
+    if (!c.hasTitle || !(c.nameWidth > 0)) continue;
+    if (!Number.isFinite(c.detail) || c.detail >= 0.99) {
+      entry.reason = 'size';
+      continue;
+    }
+    const isAlways = cloudNameAlways(c, input.selectionActive);
+    if (!isAlways && c.inactive) {
+      entry.reason = 'inactive';
+      continue;
+    }
+    if (!isAlways && !(c.screenWidth >= minWidth)) {
+      entry.reason = 'size';
+      continue;
+    }
+    if (isAlways) always.push(c);
+    else colliding.push(c);
+  }
+
+  const occupied: CloudNameRect[] = [];
+  for (const c of always) {
+    const entry = result.get(c.id);
+    if (entry === undefined) continue;
+    entry.shown = true;
+    entry.placement = 'above';
+    entry.reason = null;
+    occupied.push(cloudNameRect(c, 'above', nameHeight, gapPx));
+  }
+
+  colliding.sort(cloudNameOrder);
+  for (const c of colliding) {
+    const entry = result.get(c.id);
+    if (entry === undefined) continue;
+    const above = cloudNameRect(c, 'above', nameHeight, gapPx);
+    if (!occupied.some((rect) => cloudNameRectsOverlap(rect, above))) {
+      entry.shown = true;
+      entry.placement = 'above';
+      entry.reason = null;
+      occupied.push(above);
+      continue;
+    }
+    const below = cloudNameRect(c, 'below', nameHeight, gapPx);
+    if (!occupied.some((rect) => cloudNameRectsOverlap(rect, below))) {
+      entry.shown = true;
+      entry.placement = 'below';
+      entry.reason = null;
+      occupied.push(below);
+      continue;
+    }
+    entry.shown = false;
+    entry.placement = 'none';
+    entry.reason = 'collision';
+  }
+  return result;
 }
 
 /**
@@ -512,42 +650,6 @@ export function cloudSilhouetteInView(
     screenX + halfWidth >= 0 &&
     screenY - halfHeight <= viewHeight &&
     screenY + halfHeight >= 0
-  );
-}
-
-/** Вход видимости имени сверху мини-облачка в текущем кадре (волна 14, probe). */
-export interface CloudNameShownInput {
-  /** Режим облачков кадра: имя рисуется только в режиме `clouds`. */
-  cloudMode: 'clouds' | 'points' | 'none';
-  /** Профиль детализации по ширине облачка (`cloudDetailFactor`). */
-  detail: number;
-  /** Заголовок мысли (`node.title`). */
-  title: string;
-  /** Имя подавлено правилом `cloudNameSuppressed`. */
-  suppressed: boolean;
-  /** Силуэт мысли пересекает холст (`cloudSilhouetteInView`). */
-  inView: boolean;
-  /** Облачко не отсечено как внеэкранное (`isNodeOnScreen`); демо-мысль — её `inView`. */
-  onScreen: boolean;
-}
-
-/**
- * Нарисовано ли имя сверху мини-облачка в текущем кадре (волна 14, ошибка
- * 24bd993c): режим облачков, мини-профиль (`detail < 0.99`), непустой
- * заголовок, имя не подавлено, силуэт в кадре (`inView`) и мысль не отсечена
- * как внеэкранная (`isNodeOnScreen`). Чистая функция: ею пользуется
- * диагностика стенда (`probe().nameShown`) — внеэкранная мысль `false`, как и
- * в отрисовке, где `paintNodeObject` её не рисует.
- */
-export function cloudNameShown(input: CloudNameShownInput): boolean {
-  return (
-    input.cloudMode === 'clouds' &&
-    Number.isFinite(input.detail) &&
-    input.detail < 0.99 &&
-    input.title !== '' &&
-    !input.suppressed &&
-    input.inView &&
-    input.onScreen
   );
 }
 

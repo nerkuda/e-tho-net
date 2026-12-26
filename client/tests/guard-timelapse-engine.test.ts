@@ -35,6 +35,15 @@
  *   цель отложенного дота снимается в момент события — `pendingFitView`),
  * новая мысль при воспроизведении наследует скорость видимых соседей
  * (`cloudSpawnVelocity`), без `fitNetwork(playing ? FIT_DOT_MS : 0)`.
+ * Ревизия 9 (волна 16, 26.12.2026, задача ff013396, арбитраж 24.12/26.12):
+ * имена мини-облачков — по экранной ширине облачка против настроек
+ * «Минимальный размер мысли для отображения текста» (8–112 px) и
+ * «Максимальная ширина подписи мысли» (48–400 px); раскладка без перекрытий —
+ * чистая `layoutCloudNames` (`lib/timelapse/layout.ts`), один расчёт на кадр до
+ * обхода узлов (`onRenderFramePre` → `nameLayoutLastFrame`), общая для экрана,
+ * экспорта (`buildExportClouds`) и `probe()` (`nameShown`/`namePlacement`/
+ * `nameSuppressReason`, `namesDrawn`, настройки); «всегда с именем» —
+ * наведение, открытая мысль и активный отбор; пороги 1000/2000/10 удалены.
  *
  * Правила (каждое — извлечённый чистый детектор, реальные источники читаются
  * напрямую):
@@ -75,7 +84,10 @@
  *     (`createPlaybackClock`/`advancePlaybackClock`), камера
  *     (`cameraActionFor`), доступность (`onWebglUnavailable`), снимок для
  *     экспорта (`graph2ScreenCoords`, `buildExportClouds`, `readCanvasDotColor`)
- *     и освобождение (`graph?._destructor()`). Ручной re-dispatch `WheelEvent`
+ *     и освобождение (`graph?._destructor()`), раскладка имён мини-облачков
+ *     (`layoutCloudNames` в `onRenderFramePre` и `buildExportClouds`,
+ *     `measureCloudName` с кэшем по `maxNameWidthPx`, гейт `detail < 0.99`,
+ *     поля `probe()`, настройки в `setData`). Ручной re-dispatch `WheelEvent`
  *     и DOM-слой эллипсов/имён запрещены (ревизия 24.12.2026).
  *  4. Экран (`SCREEN_WIRING_CHECKS`): сборка движка (`createTimelapseEngine`),
  *     проекция и живые события (`buildTimelapseIndex`,
@@ -425,9 +437,10 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason: 'цвета по умолчанию — как у чипа панели закреплённых (ревизия 3, 7a6e7cdd)',
   },
   {
-    name: 'облачко: имя сверху мини-облачка обрезается многоточием',
-    pattern: /truncateToWidth\(ctx, node\.title, CLOUD_NAME_MAX_WIDTH_PX\)/,
-    reason: 'мини-профиль без изменений: имя сверху 11 px, обрезка до 160 CSS px (ревизия 4)',
+    name: 'облачко: имя сверху мини-облачка обрезается многоточием по настройке',
+    pattern: /truncateToWidth\(ctx, node\.title, maxNameWidthPx\)/,
+    reason:
+      'мини-профиль: имя сверху 11 px, обрезка по настройке «Максимальная ширина подписи мысли» (волна 16)',
   },
   {
     name: 'облачко: иконка через drawCloudIcon (дефолтный глиф — растром)',
@@ -440,9 +453,10 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason: 'внеэкранные облачка не рисуются — рендер ~1000 облачков держит fps (З.6)',
   },
   {
-    name: 'облачко: кэш обрезанных подписей (З.6)',
-    pattern: /node\.textCache\.miniKey[\s\S]*?node\.textCache\.detailKey/,
-    reason: 'бинарный measureText не повторяется каждый кадр для ~1000 имён (З.6)',
+    name: 'облачко: кэш обрезанных подписей (З.6, волна 16)',
+    pattern: /node\.textCache\.nameKey[\s\S]*?node\.textCache\.detailKey/,
+    reason:
+      'measureText имени не повторяется каждый кадр; ключ кэша включает настройку ширины подписи (З.6, волна 16)',
   },
   {
     name: 'кадр: трансляция камеры для отсечки (onRenderFramePre)',
@@ -947,47 +961,79 @@ const HIDE_INACTIVE_CHECKS: readonly RequirementCheck[] = [
 ];
 
 /**
- * Волна 14 (ошибка 24bd993c): пороги и чистые функции надписей сверху
- * мини-облачков в `lib/timelapse/layout.ts` — константы 1000/2000/10 и четыре
- * экспорта (решение, режим, предикат видимости, видимость имени в кадре).
- * Чистота модуля (без DOM) удерживается `PURE_MODULES`.
+ * Волна 16 (ошибка 24bd993c): раскладка имён над мини-облачками в
+ * `lib/timelapse/layout.ts` — чистая функция `layoutCloudNames` и её части
+ * (прямоугольник, пересечение, «всегда», порядок, предикат видимости); пороги
+ * 1000/2000/10 и старые решения волны 14 удалены. Чистота модуля (без DOM)
+ * удерживается `PURE_MODULES`.
  */
 const CLOUD_NAME_LAYOUT_CHECKS: readonly RequirementCheck[] = [
   {
-    name: 'волна 14: порог CLOUD_NAME_HIDE_FROM_COUNT = 1000',
-    pattern: /export const CLOUD_NAME_HIDE_FROM_COUNT = 1000;/,
-    reason: 'порог «только хабы» — константа кода 1000 видимых мыслей (волна 14)',
+    name: 'волна 16: высота прямоугольника имени CLOUD_NAME_HEIGHT_PX',
+    pattern: /export const CLOUD_NAME_HEIGHT_PX = Math\.round\(CLOUD_NAME_FONT_PX \* 1\.2\);/,
+    reason: 'высота прямоугольника имени — одна константа раскладки, экрана и экспорта (волна 16)',
   },
   {
-    name: 'волна 14: порог CLOUD_NAME_HIDE_ALL_FROM_COUNT = 2000',
-    pattern: /export const CLOUD_NAME_HIDE_ALL_FROM_COUNT = 2000;/,
-    reason: 'порог «надписи только под курсором» — константа кода 2000 видимых мыслей (волна 14)',
+    name: 'волна 16: раскладка имён layoutCloudNames',
+    pattern:
+      /export function layoutCloudNames\(input: CloudNameLayoutInput\): Map<string, CloudNameLayoutEntry> \{/,
+    reason:
+      'раскладка имён без перекрытий — чистая функция, общая для экрана, экспорта и probe (волна 16)',
   },
   {
-    name: 'волна 14: порог CLOUD_NAME_HUB_MIN_DEGREE = 10',
-    pattern: /export const CLOUD_NAME_HUB_MIN_DEGREE = 10;/,
-    reason: 'хаб — мысль со степенью ≥ 10 в диапазоне 1000–1999 видимых (волна 14)',
+    name: 'волна 16: прямоугольник имени cloudNameRect',
+    pattern:
+      /export function cloudNameRect\(\s*candidate: Pick<[\s\S]*?placement: 'above' \| 'below',\s*nameHeight: number = CLOUD_NAME_HEIGHT_PX,\s*gapPx: number = CLOUD_NAME_GAP_PX,\s*\): CloudNameRect \{/,
+    reason:
+      'геометрия имени (центр по облачку, зазор 2 px сверху/снизу) — одна функция раскладки, экрана и экспорта (волна 16)',
   },
   {
-    name: 'волна 14: решение cloudNameSuppressed',
-    pattern: /export function cloudNameSuppressed\(input: CloudNameDecision\): boolean \{/,
-    reason: 'решение о надписи сверху — чистая функция в layout.ts (волна 14)',
+    name: 'волна 16: пересечение прямоугольников cloudNameRectsOverlap',
+    pattern:
+      /export function cloudNameRectsOverlap\(a: CloudNameRect, b: CloudNameRect\): boolean \{/,
+    reason: 'занятость места имени — пересечение прямоугольников имён (волна 16)',
   },
   {
-    name: 'волна 14: режим cloudNamesMode',
-    pattern: /export function cloudNamesMode\(inViewCount: number \| null\): CloudNamesMode \{/,
-    reason: 'режим надписей all/hubs/none — чистая функция в layout.ts (волна 14)',
+    name: 'волна 16: группа «всегда с именем» cloudNameAlways',
+    pattern:
+      /export function cloudNameAlways\(candidate: CloudNameCandidate, selectionActive: boolean\): boolean \{/,
+    reason: 'наведение, открытая мысль и активный отбор — всегда с именем (волна 16)',
   },
   {
-    name: 'волна 14: предикат видимости cloudSilhouetteInView',
+    name: 'волна 16: порядок раскладки cloudNameOrder',
+    pattern: /export function cloudNameOrder\(/,
+    reason: 'порядок кандидатов: вес по убыванию, при равенстве — id мысли (волна 16)',
+  },
+  {
+    name: 'волна 16: пороги 1000/2000/10 и старые решения удалены',
+    pattern:
+      /^(?![\s\S]*CLOUD_NAME_HIDE_FROM_COUNT)(?![\s\S]*CLOUD_NAME_HIDE_ALL_FROM_COUNT)(?![\s\S]*CLOUD_NAME_HUB_MIN_DEGREE)(?![\s\S]*cloudNamesMode)(?![\s\S]*cloudNameSuppressed)(?![\s\S]*cloudNameShown)/,
+    reason: 'пороги по числу видимых мыслей и ступень степени хаба отменены (волна 16)',
+  },
+  {
+    name: 'волна 16: детальное облачко и малый размер дают size',
+    pattern:
+      /if \(!Number\.isFinite\(c\.detail\) \|\| c\.detail >= 0\.99\) \{\s*entry\.reason = 'size';\s*continue;\s*\}[\s\S]*?if \(!isAlways && !\(c\.screenWidth >= minWidth\)\) \{\s*entry\.reason = 'size';\s*continue;\s*\}/,
+    reason:
+      'порог имени — экранная ширина облачка не меньше настройки, детальное облачко без внешнего имени (волна 16)',
+  },
+  {
+    name: 'волна 16: неактивная — inactive, кроме «всегда»',
+    pattern:
+      /const isAlways = cloudNameAlways\(c, input\.selectionActive\);\s*if \(!isAlways && c\.inactive\) \{\s*entry\.reason = 'inactive';\s*continue;\s*\}/,
+    reason: 'неактивная мысль без имени, кроме наведения, открытой и отбора активных (волна 16)',
+  },
+  {
+    name: 'волна 16: занято сверху — под облачком, занято и там — collision',
+    pattern:
+      /colliding\.sort\(cloudNameOrder\);[\s\S]*?if \(!occupied\.some\(\(rect\) => cloudNameRectsOverlap\(rect, above\)\)\) \{[\s\S]*?placement = 'above';[\s\S]*?const below = cloudNameRect\(c, 'below', nameHeight, gapPx\);[\s\S]*?placement = 'below';[\s\S]*?entry\.shown = false;\s*entry\.placement = 'none';\s*entry\.reason = 'collision';/,
+    reason: 'порядок раскладки: сверху, затем снизу, иначе collision (волна 16)',
+  },
+  {
+    name: 'волна 16: предикат видимости cloudSilhouetteInView',
     pattern:
       /export function cloudSilhouetteInView\(\s*screenX: number,\s*screenY: number,\s*screenWidth: number,\s*screenHeight: number,\s*viewWidth: number,\s*viewHeight: number,\s*\): boolean \{/,
-    reason: 'пересечение силуэта с холстом — общий чистый предикат для экрана, экспорта и probe (волна 14)',
-  },
-  {
-    name: 'волна 14: видимость имени в кадре cloudNameShown',
-    pattern: /export function cloudNameShown\(input: CloudNameShownInput\): boolean \{/,
-    reason: 'имя нарисовано в кадре — чистая функция probe().nameShown с inView и отсечкой isNodeOnScreen (волна 14)',
+    reason: 'пересечение силуэта с холстом — общий чистый предикат для экрана, экспорта и probe',
   },
 ];
 
@@ -1146,6 +1192,24 @@ const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
     name: 'engine.clear',
     pattern: /engine\?\.clear\(\)/,
     reason: 'при загрузке/ошибке холст движка очищается',
+  },
+  {
+    name: 'волна 16: экран передаёт настройки имён и признак отбора в движок',
+    pattern:
+      /minNameWidthPx: saved\.minNameWidthPx,\s*maxNameWidthPx: saved\.maxNameWidthPx,\s*selectionActive: appliedFilter !== null,/,
+    reason:
+      'настройки имён и активный отбор входят в setData движка без перезагрузки данных (волна 16)',
+  },
+  {
+    name: 'волна 16: «Применить» копирует настройки имён в состояние',
+    pattern: /minNameWidthPx: next\.minNameWidthPx,\s*maxNameWidthPx: next\.maxNameWidthPx,/,
+    reason: '«Применить» сохраняет настройки имён в ui_state (волна 16)',
+  },
+  {
+    name: 'волна 16: смена настроек имён не пересобирает раскладку',
+    pattern: /linkFilterChanged \|\| periodChanged \|\| hideInactiveChanged \? 'filter' : 'scale'/,
+    reason:
+      'настройки имён не меняют причину перезагрузки данных — раскладка облачков сохраняется (волна 16)',
   },
 ];
 
@@ -1391,64 +1455,77 @@ function requirementCheckViolations(
     .map((check) => `${check.name}: ${check.reason}`);
 }
 
-/** Гейт надписи сверху: detail < 0.99, решение cloudNameSuppressed, drawCloudName только под !suppressed. */
+/** Гейт имени: detail < 0.99, место — из раскладки кадра nameLayoutLastFrame. */
 const CLOUD_NAME_PAINT_GATE =
-  /if \(detail < 0\.99\) \{[\s\S]*?const suppressed = cloudNameSuppressed\(\{\s*hovered,\s*inactive,\s*inViewCount: nodesInViewLastFrame,\s*degree: node\.degree,\s*\}\);\s*if \(!suppressed\) \{\s*ctx\.globalAlpha = baseAlpha \* \(1 - detail\);\s*drawCloudName\(ctx, node, w, h\);\s*\}\s*\}/;
-/** Счёт видимых мыслей в onRenderFramePre после обновления zoomTx/zoomTy. */
-const CLOUD_NAME_PRE_COUNT =
-  /onRenderFramePre\([\s\S]*?zoomTy = origin\.y;[\s\S]*?nodesInViewLastFrame = countCloudsInView\(/;
-/** Сброс счётчика нарисованных надписей на кадр вместе со счётом видимых. */
+  /if \(detail < 0\.99\) \{[\s\S]*?const placement = nameLayoutLastFrame\.get\(node\.id\)\?\.placement \?\? 'none';\s*if \(placement !== 'none'\) \{\s*ctx\.globalAlpha = baseAlpha \* \(1 - detail\);\s*drawCloudName\(ctx, node, w, h, placement\);\s*\}\s*\}/;
+/** Раскладка имён в onRenderFramePre после zoomTx/zoomTy до сброса namesDrawn. */
+const CLOUD_NAME_PRE_LAYOUT =
+  /onRenderFramePre\([\s\S]*?zoomTy = origin\.y;[\s\S]*?nameLayoutLastFrame = layoutCloudNames\(\{\s*candidates: buildNameCandidates\([^)]*\),\s*minNameWidthPx,\s*selectionActive,\s*cloudMode,\s*nameHeight: CLOUD_NAME_HEIGHT_PX,\s*gapPx: CLOUD_NAME_GAP_PX,\s*\}\);/;
+/** Сброс счётчика нарисованных надписей на кадр после раскладки и счёта видимых. */
 const CLOUD_NAME_PRE_RESET =
-  /nodesInViewLastFrame = countCloudsInView\([\s\S]*?namesDrawnLastFrame = 0;\s*namesDrawnIds\.clear\(\);/;
+  /nameLayoutLastFrame = layoutCloudNames\([\s\S]*?nodesInViewLastFrame = countCloudsInView\([\s\S]*?namesDrawnLastFrame = 0;\s*namesDrawnIds\.clear\(\);/;
 /** Тело прохода счёта видимых мыслей (закрывающая скобка функции — 2 пробела). */
 const CLOUD_NAME_COUNT_FN = /function countCloudsInView\([\s\S]*?\n {2}\}/;
-/** Экспорт: свой проход счёта тем же предикатом. */
-const CLOUD_NAME_EXPORT_COUNT = /function buildExportClouds\([\s\S]*?exportInView = countCloudsInView\(/;
-/** Экспорт: то же решение с hovered=false. */
-const CLOUD_NAME_EXPORT_DECISION =
-  /function buildExportClouds\([\s\S]*?cloudNameSuppressed\(\{\s*hovered: false,\s*inactive,\s*inViewCount: exportInView,\s*degree: node\.degree,\s*\}\)/;
-/** probe(): поля счёта/режима/нарисованных надписей/наведения. */
+/** Кэш ширины имени: ключ включает настройку максимальной ширины подписи. */
+const CLOUD_NAME_CACHE_KEY = /const key = `\$\{node\.title\}\|\$\{maxNameWidthPx\}`;/;
+/** Экспорт: кандидаты имён строятся с hovered=false и признаком открытой мысли. */
+const CLOUD_NAME_EXPORT_CANDIDATES =
+  /function buildExportClouds\([\s\S]*?hovered: false,\s*open: currentThoughtId === node\.id,/;
+/** Экспорт: та же раскладка layoutCloudNames с настройками и признаком отбора. */
+const CLOUD_NAME_EXPORT_LAYOUT =
+  /const exportNameLayout = layoutCloudNames\(\{\s*candidates: exportCandidates,\s*minNameWidthPx,\s*selectionActive,\s*cloudMode: 'clouds',\s*nameHeight: CLOUD_NAME_HEIGHT_PX,\s*gapPx: CLOUD_NAME_GAP_PX,\s*\}\);/;
+/** Экспорт: имя над/под мини-облачком по placement раскладки. */
+const CLOUD_NAME_EXPORT_PLACEMENT =
+  /const entry = exportNameLayout\.get\(node\.id\);\s*const shownName = entry !== undefined && entry\.placement !== 'none';[\s\S]*?entry\?\.placement === 'below'\s*\?\s*h \+ CLOUD_NAME_GAP_PX\s*:\s*-\(lineHeight \+ CLOUD_NAME_GAP_PX\)/;
+/** probe(): настройки имён, признак отбора, нарисованные надписи и наведение. */
 const CLOUD_NAME_PROBE_FIELDS =
-  /nodesInView: nodesInViewLastFrame,\s*namesMode: cloudNamesMode\(nodesInViewLastFrame\),\s*namesDrawn: namesDrawnLastFrame,\s*hoveredNodeId,/;
-/** probe(): поузловые inView/state/nameShown. */
-const CLOUD_NAME_PROBE_NODE = /inView,\s*state: inactive \? 'inactive' : 'active',\s*nameShown,/;
-/** probe(): отсечка внеэкранных — обычная мысль `isNodeOnScreen`, демо-мысль — её `inView`. */
-const CLOUD_NAME_PROBE_ON_SCREEN =
-  /const onScreen =\s*visual !== null \? inView : isNodeOnScreen\(node, viewScale\);/;
-/** probe(): `nameShown` — чистая `cloudNameShown` с `inView` и `onScreen`. */
-const CLOUD_NAME_PROBE_NAME_SHOWN =
-  /const nameShown = cloudNameShown\(\{\s*cloudMode,\s*detail: cloudDetailFactor\(drawWidth\),\s*title: node\.title,\s*suppressed,\s*inView,\s*onScreen,\s*\}\);/;
+  /minNameWidthPx,\s*maxNameWidthPx,\s*selectionActive,\s*namesDrawn: namesDrawnLastFrame,\s*hoveredNodeId,/;
+/** probe(): поузловые inView/state/nameShown/namePlacement/nameSuppressReason. */
+const CLOUD_NAME_PROBE_NODE =
+  /inView,\s*state: inactive \? 'inactive' : 'active',\s*nameShown,\s*namePlacement,\s*nameSuppressReason,/;
+/** probe(): результат имени берётся из раскладки кадра nameLayoutLastFrame. */
+const CLOUD_NAME_PROBE_ENTRY =
+  /const nameEntry = nameLayoutLastFrame\.get\(node\.id\);\s*const nameShown = nameEntry\?\.shown === true;\s*const namePlacement: CloudNamePlacement = nameEntry\?\.placement \?\? 'none';\s*const nameSuppressReason: CloudNameSuppressReason \| null = nameEntry\?\.reason \?\? null;/;
+/** setData: настройки имён и признак отбора применяются без перезагрузки данных. */
+const CLOUD_NAME_SETDATA =
+  /minNameWidthPx = clampMinNameWidthPx\(opts\.minNameWidthPx \?\? minNameWidthPx\);\s*maxNameWidthPx = clampMaxNameWidthPx\(opts\.maxNameWidthPx \?\? maxNameWidthPx\);\s*selectionActive = opts\.selectionActive === true;/;
 /** Счётчик namesDrawn — уникальные мысли за кадр. */
 const CLOUD_NAME_UNIQUE_COUNTER =
   /if \(!namesDrawnIds\.has\(node\.id\)\) \{\s*namesDrawnIds\.add\(node\.id\);\s*namesDrawnLastFrame \+= 1;\s*\}/;
 
 /**
- * Нарушения проводки подавления надписей сверху мини-облачков (волна 14,
- * ошибка 24bd993c): отрисовка и экспорт решают чистой `cloudNameSuppressed`,
- * подавленный путь не рисует и не измеряет имя, число видимых считается одним
- * проходом O(N) без `graph2ScreenCoords` на мысль, `probe()` отдаёт ту же
- * диагностику. Ветки: нет решения; гейт paintCloud; число вызовов drawCloudName;
- * счёт в onRenderFramePre; graph2ScreenCoords в проходе счёта; проход без
- * предиката; счёт не найден; экспорт без счёта; экспорт без hovered=false;
- * probe без полей; probe без inView/onScreen в nameShown; namesDrawn без
- * уникальности; чисто.
+ * Нарушения проводки раскладки имён над мини-облачками (волна 16, ошибка
+ * 24bd993c): раскладка считается чистой `layoutCloudNames` раз на кадр до
+ * обхода узлов, paintCloud рисует имя только по её placement, экспорт и
+ * `probe()` используют ту же функцию, кэш ширины ключуется настройкой,
+ * `setData` применяет настройки и признак отбора, старые пороги волны 14 не
+ * вернулись. Ветки: нет раскладки; отменённые решения; гейт paintCloud; число
+ * вызовов drawCloudName; раскладка в onRenderFramePre; graph2ScreenCoords в
+ * проходе счёта; проход без предиката; счёт не найден; ключ кэша; кандидаты
+ * экспорта; раскладка экспорта; placement экспорта; probe без полей; probe без
+ * записи раскладки; setData без настроек; namesDrawn без уникальности; чисто.
  */
 function cloudNameWiringViolations(engineText: string): string[] {
   const code = stripCodeComments(engineText);
   const problems: string[] = [];
-  if (!/cloudNameSuppressed\(/.test(code)) {
-    problems.push('engine.ts не обращается к решению cloudNameSuppressed');
+  if (!/layoutCloudNames\(/.test(code)) {
+    problems.push('engine.ts не обращается к раскладке имён layoutCloudNames');
+  }
+  if (/cloudNameSuppressed\(|cloudNamesMode\(|cloudNameShown\(|CLOUD_NAME_HIDE_/.test(code)) {
+    problems.push(
+      'engine.ts хранит отменённые пороги/решения волны 14 (cloudNameSuppressed/cloudNamesMode/cloudNameShown/CLOUD_NAME_HIDE_*)',
+    );
   }
   if (!CLOUD_NAME_PAINT_GATE.test(code)) {
-    problems.push('paintCloud: drawCloudName не под гейтом cloudNameSuppressed при detail < 0.99');
+    problems.push('paintCloud: drawCloudName не под гейтом раскладки при detail < 0.99');
   }
   const drawCalls = (code.match(/\bdrawCloudName\(/g) ?? []).length;
   if (drawCalls !== 2) {
     problems.push(`drawCloudName: вызовов ${drawCalls} вместо одного в paintCloud под гейтом`);
   }
-  if (!CLOUD_NAME_PRE_COUNT.test(code) || !CLOUD_NAME_PRE_RESET.test(code)) {
+  if (!CLOUD_NAME_PRE_LAYOUT.test(code) || !CLOUD_NAME_PRE_RESET.test(code)) {
     problems.push(
-      'число видимых мыслей не считается в onRenderFramePre после zoomTx/zoomTy со сбросом namesDrawn',
+      'раскладка имён не считается в onRenderFramePre после zoomTx/zoomTy до сброса namesDrawn',
     );
   }
   const countBody = CLOUD_NAME_COUNT_FN.exec(code)?.[0] ?? '';
@@ -1464,20 +1541,33 @@ function cloudNameWiringViolations(engineText: string): string[] {
       problems.push('countCloudsInView не использует общий предикат cloudSilhouetteInView');
     }
   }
-  if (!CLOUD_NAME_EXPORT_COUNT.test(code)) {
-    problems.push('buildExportClouds не считает видимые мысли тем же проходом countCloudsInView');
+  if (!CLOUD_NAME_CACHE_KEY.test(code)) {
+    problems.push('кэш ширины имени не ключуется настройкой maxNameWidthPx');
   }
-  if (!CLOUD_NAME_EXPORT_DECISION.test(code)) {
-    problems.push('buildExportClouds не применяет cloudNameSuppressed с hovered=false');
+  if (!CLOUD_NAME_EXPORT_CANDIDATES.test(code)) {
+    problems.push('buildExportClouds не строит кандидатов имён с hovered=false и открытой мыслью');
+  }
+  if (!CLOUD_NAME_EXPORT_LAYOUT.test(code)) {
+    problems.push(
+      'buildExportClouds не применяет layoutCloudNames с настройками и признаком отбора',
+    );
+  }
+  if (!CLOUD_NAME_EXPORT_PLACEMENT.test(code)) {
+    problems.push('buildExportClouds не ставит имя над/под мини-облачком по placement раскладки');
   }
   if (!CLOUD_NAME_PROBE_FIELDS.test(code) || !CLOUD_NAME_PROBE_NODE.test(code)) {
     problems.push(
-      'probe() не отдаёт nodesInView/namesMode/namesDrawn/hoveredNodeId и поузловые inView/state/nameShown',
+      'probe() не отдаёт настройки имён/отбор/namesDrawn/hoveredNodeId и поузловые nameShown/namePlacement/nameSuppressReason',
     );
   }
-  if (!CLOUD_NAME_PROBE_ON_SCREEN.test(code) || !CLOUD_NAME_PROBE_NAME_SHOWN.test(code)) {
+  if (!CLOUD_NAME_PROBE_ENTRY.test(code)) {
     problems.push(
-      'probe().nameShown не учитывает inView и отсечку isNodeOnScreen (имя внеэкранной мысли не рисуется)',
+      'probe().nameShown/namePlacement/nameSuppressReason не берутся из раскладки кадра nameLayoutLastFrame',
+    );
+  }
+  if (!CLOUD_NAME_SETDATA.test(code)) {
+    problems.push(
+      'setData не применяет minNameWidthPx/maxNameWidthPx/selectionActive без перезагрузки данных',
     );
   }
   if (!CLOUD_NAME_UNIQUE_COUNTER.test(code)) {
@@ -1646,23 +1736,19 @@ const FIXTURE_CHECKS: readonly RequirementCheck[] = [
 ];
 const FIXTURE_LOCALE_CLEAN = "'timelapse.engine.unavailable': 'x',";
 
-/** Фикстура проводки волны 14: все конструкции решения и счёта в нужной форме. */
+/** Фикстура проводки волны 16: раскладка, гейт, экспорт, probe и setData в нужной форме. */
 const CLOUD_NAME_GOOD_ENGINE = [
   'function paintCloud(node, ctx, viewScaleNow, hovered) {',
   '  if (detail < 0.99) {',
-  '    const suppressed = cloudNameSuppressed({',
-  '      hovered,',
-  '      inactive,',
-  '      inViewCount: nodesInViewLastFrame,',
-  '      degree: node.degree,',
-  '    });',
-  '    if (!suppressed) {',
+  "    const placement = nameLayoutLastFrame.get(node.id)?.placement ?? 'none';",
+  "    if (placement !== 'none') {",
   '      ctx.globalAlpha = baseAlpha * (1 - detail);',
-  '      drawCloudName(ctx, node, w, h);',
+  '      drawCloudName(ctx, node, w, h, placement);',
   '    }',
   '  }',
   '}',
-  'function drawCloudName(ctx, node, w, h) {}',
+  'function drawCloudName(ctx, node, w, h, placement) {}',
+  'const key = `${node.title}|${maxNameWidthPx}`;',
   '  function countCloudsInView(originX, originY, scale, width, height, at) {',
   '    for (const node of nodes) {',
   '      cloudSilhouetteInView(',
@@ -1675,38 +1761,58 @@ const CLOUD_NAME_GOOD_ENGINE = [
   '      );',
   '    }',
   '  }',
-  '.onRenderFramePre((_ctx, scaleNow) => {',
+  '.onRenderFramePre((ctx, scaleNow) => {',
   '  zoomTx = origin.x;',
   '  zoomTy = origin.y;',
+  '  nameLayoutLastFrame = layoutCloudNames({',
+  '    candidates: buildNameCandidates(ctx, zoomTx, zoomTy, scaleNow, viewWidth, viewHeight, frameNow, hoveredNodeId),',
+  '    minNameWidthPx,',
+  '    selectionActive,',
+  '    cloudMode,',
+  '    nameHeight: CLOUD_NAME_HEIGHT_PX,',
+  '    gapPx: CLOUD_NAME_GAP_PX,',
+  '  });',
   '  nodesInViewLastFrame = countCloudsInView(zoomTx, zoomTy, scaleNow, viewWidth, viewHeight, frameNow);',
   '  namesDrawnLastFrame = 0;',
   '  namesDrawnIds.clear();',
   '})',
   'function buildExportClouds() {',
-  '  const exportInView = countCloudsInView(origin.x, origin.y, zoom, width, height, at);',
-  '  const suppressed = cloudNameSuppressed({',
+  '  exportCandidates.push({',
+  '    id: node.id,',
   '    hovered: false,',
-  '    inactive,',
-  '    inViewCount: exportInView,',
-  '    degree: node.degree,',
+  '    open: currentThoughtId === node.id,',
   '  });',
+  '  const exportNameLayout = layoutCloudNames({',
+  '    candidates: exportCandidates,',
+  '    minNameWidthPx,',
+  '    selectionActive,',
+  "    cloudMode: 'clouds',",
+  '    nameHeight: CLOUD_NAME_HEIGHT_PX,',
+  '    gapPx: CLOUD_NAME_GAP_PX,',
+  '  });',
+  '  const entry = exportNameLayout.get(node.id);',
+  "  const shownName = entry !== undefined && entry.placement !== 'none';",
+  "  const y = entry?.placement === 'below'",
+  '    ? h + CLOUD_NAME_GAP_PX',
+  '    : -(lineHeight + CLOUD_NAME_GAP_PX);',
   '}',
-  'nodesInView: nodesInViewLastFrame,',
-  'namesMode: cloudNamesMode(nodesInViewLastFrame),',
+  'minNameWidthPx,',
+  'maxNameWidthPx,',
+  'selectionActive,',
   'namesDrawn: namesDrawnLastFrame,',
   'hoveredNodeId,',
-  'const onScreen = visual !== null ? inView : isNodeOnScreen(node, viewScale);',
-  'const nameShown = cloudNameShown({',
-  '  cloudMode,',
-  '  detail: cloudDetailFactor(drawWidth),',
-  '  title: node.title,',
-  '  suppressed,',
-  '  inView,',
-  '  onScreen,',
-  '});',
+  'const nameEntry = nameLayoutLastFrame.get(node.id);',
+  'const nameShown = nameEntry?.shown === true;',
+  "const namePlacement: CloudNamePlacement = nameEntry?.placement ?? 'none';",
+  'const nameSuppressReason: CloudNameSuppressReason | null = nameEntry?.reason ?? null;',
   'inView,',
   "state: inactive ? 'inactive' : 'active',",
   'nameShown,',
+  'namePlacement,',
+  'nameSuppressReason,',
+  'minNameWidthPx = clampMinNameWidthPx(opts.minNameWidthPx ?? minNameWidthPx);',
+  'maxNameWidthPx = clampMaxNameWidthPx(opts.maxNameWidthPx ?? maxNameWidthPx);',
+  'selectionActive = opts.selectionActive === true;',
   'if (!namesDrawnIds.has(node.id)) {',
   '  namesDrawnIds.add(node.id);',
   '  namesDrawnLastFrame += 1;',
@@ -1722,13 +1828,58 @@ const HIDE_INACTIVE_GOOD_PROJECTION = [
   'if (hideInactive && !active) continue;',
 ].join('\n');
 
-/** Фикстура `layout.ts` волны 14: все семь записей `CLOUD_NAME_LAYOUT_CHECKS`. */
+/** Фикстура `layout.ts` волны 16: все записи `CLOUD_NAME_LAYOUT_CHECKS`. */
 const CLOUD_NAME_GOOD_LAYOUT = [
-  'export const CLOUD_NAME_HIDE_FROM_COUNT = 1000;',
-  'export const CLOUD_NAME_HIDE_ALL_FROM_COUNT = 2000;',
-  'export const CLOUD_NAME_HUB_MIN_DEGREE = 10;',
-  'export function cloudNameSuppressed(input: CloudNameDecision): boolean {',
-  'export function cloudNamesMode(inViewCount: number | null): CloudNamesMode {',
+  'export const CLOUD_NAME_HEIGHT_PX = Math.round(CLOUD_NAME_FONT_PX * 1.2);',
+  'export function cloudNameRect(',
+  '  candidate: Pick<',
+  '    CloudNameCandidate,',
+  "    'screenX' | 'screenY' | 'screenWidth' | 'screenHeight' | 'nameWidth'",
+  '  >,',
+  "  placement: 'above' | 'below',",
+  '  nameHeight: number = CLOUD_NAME_HEIGHT_PX,',
+  '  gapPx: number = CLOUD_NAME_GAP_PX,',
+  '): CloudNameRect {',
+  'export function cloudNameRectsOverlap(a: CloudNameRect, b: CloudNameRect): boolean {',
+  'export function cloudNameAlways(candidate: CloudNameCandidate, selectionActive: boolean): boolean {',
+  'export function cloudNameOrder(',
+  'export function layoutCloudNames(input: CloudNameLayoutInput): Map<string, CloudNameLayoutEntry> {',
+  '  for (const c of input.candidates) {',
+  '    if (!c.inView) continue;',
+  '    if (!c.hasTitle || !(c.nameWidth > 0)) continue;',
+  '    if (!Number.isFinite(c.detail) || c.detail >= 0.99) {',
+  "      entry.reason = 'size';",
+  '      continue;',
+  '    }',
+  '    const isAlways = cloudNameAlways(c, input.selectionActive);',
+  '    if (!isAlways && c.inactive) {',
+  "      entry.reason = 'inactive';",
+  '      continue;',
+  '    }',
+  '    if (!isAlways && !(c.screenWidth >= minWidth)) {',
+  "      entry.reason = 'size';",
+  '      continue;',
+  '    }',
+  '  }',
+  '  colliding.sort(cloudNameOrder);',
+  '  for (const c of colliding) {',
+  "    const above = cloudNameRect(c, 'above', nameHeight, gapPx);",
+  '    if (!occupied.some((rect) => cloudNameRectsOverlap(rect, above))) {',
+  "      entry.placement = 'above';",
+  '      occupied.push(above);',
+  '      continue;',
+  '    }',
+  "    const below = cloudNameRect(c, 'below', nameHeight, gapPx);",
+  '    if (!occupied.some((rect) => cloudNameRectsOverlap(rect, below))) {',
+  "      entry.placement = 'below';",
+  '      occupied.push(below);',
+  '      continue;',
+  '    }',
+  '    entry.shown = false;',
+  "    entry.placement = 'none';",
+  "    entry.reason = 'collision';",
+  '  }',
+  '}',
   'export function cloudSilhouetteInView(',
   '  screenX: number,',
   '  screenY: number,',
@@ -1737,7 +1888,6 @@ const CLOUD_NAME_GOOD_LAYOUT = [
   '  viewWidth: number,',
   '  viewHeight: number,',
   '): boolean {',
-  'export function cloudNameShown(input: CloudNameShownInput): boolean {',
 ].join('\n');
 
 /** Фикстура `followDemoCamera` (волна 12) для кейса раннего `return;`. */
@@ -2135,26 +2285,14 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         [],
       ),
   },
-  // --- Записи CLOUD_NAME_LAYOUT_CHECKS (волна 14): пропажа каждой конструкции ---
+  // --- Записи CLOUD_NAME_LAYOUT_CHECKS (волна 16): пропажа каждой конструкции ---
   {
-    name: 'CLOUD_NAME_LAYOUT_CHECKS: порог 1000 пропал — красный',
-    run: () =>
-      assert.deepEqual(
-        requirementCheckViolations(
-          CLOUD_NAME_GOOD_LAYOUT.replace('export const CLOUD_NAME_HIDE_FROM_COUNT = 1000;\n', ''),
-          CLOUD_NAME_LAYOUT_CHECKS,
-          'CLOUD_NAME_LAYOUT_CHECKS',
-        ),
-        expectedRecordViolation(CLOUD_NAME_LAYOUT_CHECKS, 'волна 14: порог CLOUD_NAME_HIDE_FROM_COUNT = 1000'),
-      ),
-  },
-  {
-    name: 'CLOUD_NAME_LAYOUT_CHECKS: порог 2000 пропал — красный',
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: высота имени CLOUD_NAME_HEIGHT_PX пропала — красный',
     run: () =>
       assert.deepEqual(
         requirementCheckViolations(
           CLOUD_NAME_GOOD_LAYOUT.replace(
-            'export const CLOUD_NAME_HIDE_ALL_FROM_COUNT = 2000;\n',
+            'export const CLOUD_NAME_HEIGHT_PX = Math.round(CLOUD_NAME_FONT_PX * 1.2);\n',
             '',
           ),
           CLOUD_NAME_LAYOUT_CHECKS,
@@ -2162,53 +2300,140 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         ),
         expectedRecordViolation(
           CLOUD_NAME_LAYOUT_CHECKS,
-          'волна 14: порог CLOUD_NAME_HIDE_ALL_FROM_COUNT = 2000',
+          'волна 16: высота прямоугольника имени CLOUD_NAME_HEIGHT_PX',
         ),
       ),
   },
   {
-    name: 'CLOUD_NAME_LAYOUT_CHECKS: порог степени хаба пропал — красный',
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: раскладка layoutCloudNames пропала — красный',
     run: () =>
       assert.deepEqual(
         requirementCheckViolations(
-          CLOUD_NAME_GOOD_LAYOUT.replace('export const CLOUD_NAME_HUB_MIN_DEGREE = 10;\n', ''),
+          CLOUD_NAME_GOOD_LAYOUT.replace(
+            'export function layoutCloudNames(input: CloudNameLayoutInput): Map<string, CloudNameLayoutEntry> {\n',
+            '',
+          ),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(CLOUD_NAME_LAYOUT_CHECKS, 'волна 16: раскладка имён layoutCloudNames'),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: прямоугольник cloudNameRect пропал — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace('export function cloudNameRect(\n', ''),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(CLOUD_NAME_LAYOUT_CHECKS, 'волна 16: прямоугольник имени cloudNameRect'),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: пересечение cloudNameRectsOverlap пропало — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace(
+            'export function cloudNameRectsOverlap(a: CloudNameRect, b: CloudNameRect): boolean {\n',
+            '',
+          ),
           CLOUD_NAME_LAYOUT_CHECKS,
           'CLOUD_NAME_LAYOUT_CHECKS',
         ),
         expectedRecordViolation(
           CLOUD_NAME_LAYOUT_CHECKS,
-          'волна 14: порог CLOUD_NAME_HUB_MIN_DEGREE = 10',
+          'волна 16: пересечение прямоугольников cloudNameRectsOverlap',
         ),
       ),
   },
   {
-    name: 'CLOUD_NAME_LAYOUT_CHECKS: решение cloudNameSuppressed пропало — красный',
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: группа «всегда» cloudNameAlways пропала — красный',
     run: () =>
       assert.deepEqual(
         requirementCheckViolations(
           CLOUD_NAME_GOOD_LAYOUT.replace(
-            'export function cloudNameSuppressed(input: CloudNameDecision): boolean {\n',
+            'export function cloudNameAlways(candidate: CloudNameCandidate, selectionActive: boolean): boolean {\n',
             '',
           ),
           CLOUD_NAME_LAYOUT_CHECKS,
           'CLOUD_NAME_LAYOUT_CHECKS',
         ),
-        expectedRecordViolation(CLOUD_NAME_LAYOUT_CHECKS, 'волна 14: решение cloudNameSuppressed'),
+        expectedRecordViolation(CLOUD_NAME_LAYOUT_CHECKS, 'волна 16: группа «всегда с именем» cloudNameAlways'),
       ),
   },
   {
-    name: 'CLOUD_NAME_LAYOUT_CHECKS: режим cloudNamesMode пропал — красный',
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: порядок cloudNameOrder пропал — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace('export function cloudNameOrder(\n', ''),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(CLOUD_NAME_LAYOUT_CHECKS, 'волна 16: порядок раскладки cloudNameOrder'),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: порог 1000 вернулся — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          `${CLOUD_NAME_GOOD_LAYOUT}\nexport const CLOUD_NAME_HIDE_FROM_COUNT = 1000;`,
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'волна 16: пороги 1000/2000/10 и старые решения удалены',
+        ),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: ветка size пропала — красный',
     run: () =>
       assert.deepEqual(
         requirementCheckViolations(
           CLOUD_NAME_GOOD_LAYOUT.replace(
-            'export function cloudNamesMode(inViewCount: number | null): CloudNamesMode {\n',
+            "    if (!Number.isFinite(c.detail) || c.detail >= 0.99) {\n      entry.reason = 'size';\n      continue;\n    }\n",
             '',
           ),
           CLOUD_NAME_LAYOUT_CHECKS,
           'CLOUD_NAME_LAYOUT_CHECKS',
         ),
-        expectedRecordViolation(CLOUD_NAME_LAYOUT_CHECKS, 'волна 14: режим cloudNamesMode'),
+        expectedRecordViolation(CLOUD_NAME_LAYOUT_CHECKS, 'волна 16: детальное облачко и малый размер дают size'),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: ветка inactive пропала — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace(
+            "    if (!isAlways && c.inactive) {\n      entry.reason = 'inactive';\n      continue;\n    }\n",
+            '',
+          ),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(CLOUD_NAME_LAYOUT_CHECKS, 'волна 16: неактивная — inactive, кроме «всегда»'),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: ветка collision пропала — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace("    entry.reason = 'collision';", "    entry.reason = 'other';"),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'волна 16: занято сверху — под облачком, занято и там — collision',
+        ),
       ),
   },
   {
@@ -2216,32 +2441,14 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
     run: () =>
       assert.deepEqual(
         requirementCheckViolations(
-          CLOUD_NAME_GOOD_LAYOUT.replace(
-            'export function cloudSilhouetteInView(\n  screenX: number,\n  screenY: number,\n  screenWidth: number,\n  screenHeight: number,\n  viewWidth: number,\n  viewHeight: number,\n): boolean {\n',
-            '',
-          ),
+          CLOUD_NAME_GOOD_LAYOUT.replace('export function cloudSilhouetteInView(\n', ''),
           CLOUD_NAME_LAYOUT_CHECKS,
           'CLOUD_NAME_LAYOUT_CHECKS',
         ),
         expectedRecordViolation(
           CLOUD_NAME_LAYOUT_CHECKS,
-          'волна 14: предикат видимости cloudSilhouetteInView',
+          'волна 16: предикат видимости cloudSilhouetteInView',
         ),
-      ),
-  },
-  {
-    name: 'CLOUD_NAME_LAYOUT_CHECKS: видимость имени cloudNameShown пропала — красный',
-    run: () =>
-      assert.deepEqual(
-        requirementCheckViolations(
-          CLOUD_NAME_GOOD_LAYOUT.replace(
-            'export function cloudNameShown(input: CloudNameShownInput): boolean {',
-            '',
-          ),
-          CLOUD_NAME_LAYOUT_CHECKS,
-          'CLOUD_NAME_LAYOUT_CHECKS',
-        ),
-        expectedRecordViolation(CLOUD_NAME_LAYOUT_CHECKS, 'волна 14: видимость имени в кадре cloudNameShown'),
       ),
   },
   {
@@ -2284,41 +2491,45 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         [],
       ),
   },
-  // --- Проводка probe().nameShown волны 14: inView и отсечка isNodeOnScreen ---
+  // --- Проводка раскладки имён волны 16: раскладка, гейт, экспорт, probe, setData ---
   {
-    name: 'cloudNameWiringViolations: probe nameShown без отсечки isNodeOnScreen — красный',
+    name: 'cloudNameWiringViolations: probe без записи раскладки — красный',
     run: () =>
       assert.deepEqual(
         cloudNameWiringViolations(
           CLOUD_NAME_GOOD_ENGINE.replace(
-            'const onScreen = visual !== null ? inView : isNodeOnScreen(node, viewScale);',
-            'const onScreen = inView;',
+            'const nameShown = nameEntry?.shown === true;',
+            'const nameShown = false;',
           ),
         ),
-        ['probe().nameShown не учитывает inView и отсечку isNodeOnScreen (имя внеэкранной мысли не рисуется)'],
+        [
+          'probe().nameShown/namePlacement/nameSuppressReason не берутся из раскладки кадра nameLayoutLastFrame',
+        ],
       ),
   },
   {
-    name: 'cloudNameWiringViolations: probe nameShown без inView — красный',
+    name: 'cloudNameWiringViolations: без layoutCloudNames — красный',
     run: () =>
       assert.deepEqual(
         cloudNameWiringViolations(
-          CLOUD_NAME_GOOD_ENGINE.replace('  inView,\n  onScreen,', '  onScreen,'),
-        ),
-        ['probe().nameShown не учитывает inView и отсечку isNodeOnScreen (имя внеэкранной мысли не рисуется)'],
-      ),
-  },
-  {
-    name: 'cloudNameWiringViolations: без cloudNameSuppressed — красный',
-    run: () =>
-      assert.deepEqual(
-        cloudNameWiringViolations(
-          CLOUD_NAME_GOOD_ENGINE.replaceAll('cloudNameSuppressed(', 'otherDecision('),
+          CLOUD_NAME_GOOD_ENGINE.replaceAll('layoutCloudNames(', 'otherLayout('),
         ),
         [
-          'engine.ts не обращается к решению cloudNameSuppressed',
-          'paintCloud: drawCloudName не под гейтом cloudNameSuppressed при detail < 0.99',
-          'buildExportClouds не применяет cloudNameSuppressed с hovered=false',
+          'engine.ts не обращается к раскладке имён layoutCloudNames',
+          'раскладка имён не считается в onRenderFramePre после zoomTx/zoomTy до сброса namesDrawn',
+          'buildExportClouds не применяет layoutCloudNames с настройками и признаком отбора',
+        ],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: отменённые решения волны 14 вернулись — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          `${CLOUD_NAME_GOOD_ENGINE}\ncloudNameSuppressed({});`,
+        ),
+        [
+          'engine.ts хранит отменённые пороги/решения волны 14 (cloudNameSuppressed/cloudNamesMode/cloudNameShown/CLOUD_NAME_HIDE_*)',
         ],
       ),
   },
@@ -2327,9 +2538,12 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
     run: () =>
       assert.deepEqual(
         cloudNameWiringViolations(
-          CLOUD_NAME_GOOD_ENGINE.replace('if (!suppressed) {', 'if (suppressed) {'),
+          CLOUD_NAME_GOOD_ENGINE.replace(
+            "if (placement !== 'none') {",
+            "if (placement === 'none') {",
+          ),
         ),
-        ['paintCloud: drawCloudName не под гейтом cloudNameSuppressed при detail < 0.99'],
+        ['paintCloud: drawCloudName не под гейтом раскладки при detail < 0.99'],
       ),
   },
   {
@@ -2337,22 +2551,21 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
     run: () =>
       assert.deepEqual(
         cloudNameWiringViolations(
-          `${CLOUD_NAME_GOOD_ENGINE}\nfunction extra() { drawCloudName(ctx, node, w, h); }`,
+          `${CLOUD_NAME_GOOD_ENGINE}\nfunction extra() { drawCloudName(ctx, node, w, h, placement); }`,
         ),
         ['drawCloudName: вызовов 3 вместо одного в paintCloud под гейтом'],
       ),
   },
   {
-    name: 'cloudNameWiringViolations: счёт в onRenderFramePre снят — красный',
+    name: 'cloudNameWiringViolations: раскладка в onRenderFramePre снята — красный',
     run: () =>
       assert.deepEqual(
         cloudNameWiringViolations(
-          CLOUD_NAME_GOOD_ENGINE.replace(
-            '  nodesInViewLastFrame = countCloudsInView(zoomTx, zoomTy, scaleNow, viewWidth, viewHeight, frameNow);\n',
-            '',
-          ),
+          CLOUD_NAME_GOOD_ENGINE.replace('    nameHeight: CLOUD_NAME_HEIGHT_PX,\n', ''),
         ),
-        ['число видимых мыслей не считается в onRenderFramePre после zoomTx/zoomTy со сбросом namesDrawn'],
+        [
+          'раскладка имён не считается в onRenderFramePre после zoomTx/zoomTy до сброса namesDrawn',
+        ],
       ),
   },
   {
@@ -2392,16 +2605,16 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
       ),
   },
   {
-    name: 'cloudNameWiringViolations: экспорт без счёта — красный',
+    name: 'cloudNameWiringViolations: ключ кэша без настройки — красный',
     run: () =>
       assert.deepEqual(
         cloudNameWiringViolations(
           CLOUD_NAME_GOOD_ENGINE.replace(
-            '  const exportInView = countCloudsInView(origin.x, origin.y, zoom, width, height, at);',
-            '  const exportInView = null;',
+            'const key = `${node.title}|${maxNameWidthPx}`;',
+            'const key = node.title;',
           ),
         ),
-        ['buildExportClouds не считает видимые мысли тем же проходом countCloudsInView'],
+        ['кэш ширины имени не ключуется настройкой maxNameWidthPx'],
       ),
   },
   {
@@ -2409,9 +2622,22 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
     run: () =>
       assert.deepEqual(
         cloudNameWiringViolations(
-          CLOUD_NAME_GOOD_ENGINE.replace('    hovered: false,', '    hovered: true,'),
+          CLOUD_NAME_GOOD_ENGINE.replace('    hovered: false,\n', '    hovered: true,\n'),
         ),
-        ['buildExportClouds не применяет cloudNameSuppressed с hovered=false'],
+        ['buildExportClouds не строит кандидатов имён с hovered=false и открытой мыслью'],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: экспорт без placement — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replace(
+            "  const shownName = entry !== undefined && entry.placement !== 'none';",
+            '  const shownName = entry !== undefined;',
+          ),
+        ),
+        ['buildExportClouds не ставит имя над/под мини-облачком по placement раскладки'],
       ),
   },
   {
@@ -2419,9 +2645,11 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
     run: () =>
       assert.deepEqual(
         cloudNameWiringViolations(
-          CLOUD_NAME_GOOD_ENGINE.replace('namesMode: cloudNamesMode(nodesInViewLastFrame),\n', ''),
+          CLOUD_NAME_GOOD_ENGINE.replace('maxNameWidthPx,\n', ''),
         ),
-        ['probe() не отдаёт nodesInView/namesMode/namesDrawn/hoveredNodeId и поузловые inView/state/nameShown'],
+        [
+          'probe() не отдаёт настройки имён/отбор/namesDrawn/hoveredNodeId и поузловые nameShown/namePlacement/nameSuppressReason',
+        ],
       ),
   },
   {
@@ -2429,9 +2657,23 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
     run: () =>
       assert.deepEqual(
         cloudNameWiringViolations(
-          CLOUD_NAME_GOOD_ENGINE.replace("state: inactive ? 'inactive' : 'active',\n", ''),
+          CLOUD_NAME_GOOD_ENGINE.replace('namePlacement,\n', ''),
         ),
-        ['probe() не отдаёт nodesInView/namesMode/namesDrawn/hoveredNodeId и поузловые inView/state/nameShown'],
+        [
+          'probe() не отдаёт настройки имён/отбор/namesDrawn/hoveredNodeId и поузловые nameShown/namePlacement/nameSuppressReason',
+        ],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: setData без настроек имён — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replace('selectionActive = opts.selectionActive === true;\n', ''),
+        ),
+        [
+          'setData не применяет minNameWidthPx/maxNameWidthPx/selectionActive без перезагрузки данных',
+        ],
       ),
   },
   {
@@ -2445,7 +2687,7 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
       ),
   },
   {
-    name: 'cloudNameWiringViolations: проводка волны 14 цела — чисто',
+    name: 'cloudNameWiringViolations: проводка волны 16 цела — чисто',
     run: () => assert.deepEqual(cloudNameWiringViolations(CLOUD_NAME_GOOD_ENGINE), []),
   },
 ];
@@ -2492,31 +2734,37 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'HIDE_INACTIVE_CHECKS: скрытие неактуальной мысли пропало — красный',
   'HIDE_INACTIVE_CHECKS: скрытие неактуальной связи пропало — красный',
   'HIDE_INACTIVE_CHECKS: все записи на месте — чисто',
-  'CLOUD_NAME_LAYOUT_CHECKS: порог 1000 пропал — красный',
-  'CLOUD_NAME_LAYOUT_CHECKS: порог 2000 пропал — красный',
-  'CLOUD_NAME_LAYOUT_CHECKS: порог степени хаба пропал — красный',
-  'CLOUD_NAME_LAYOUT_CHECKS: решение cloudNameSuppressed пропало — красный',
-  'CLOUD_NAME_LAYOUT_CHECKS: режим cloudNamesMode пропал — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: высота имени CLOUD_NAME_HEIGHT_PX пропала — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: раскладка layoutCloudNames пропала — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: прямоугольник cloudNameRect пропал — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: пересечение cloudNameRectsOverlap пропало — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: группа «всегда» cloudNameAlways пропала — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: порядок cloudNameOrder пропал — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: порог 1000 вернулся — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: ветка size пропала — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: ветка inactive пропала — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: ветка collision пропала — красный',
   'CLOUD_NAME_LAYOUT_CHECKS: предикат cloudSilhouetteInView пропал — красный',
-  'CLOUD_NAME_LAYOUT_CHECKS: видимость имени cloudNameShown пропала — красный',
   'CLOUD_NAME_LAYOUT_CHECKS: все записи на месте — чисто',
   'камера: ранний return в followDemoCamera — красный (волна 12)',
   'камера: followDemoCamera без раннего return — чисто (волна 12)',
-  'cloudNameWiringViolations: probe nameShown без отсечки isNodeOnScreen — красный',
-  'cloudNameWiringViolations: probe nameShown без inView — красный',
-  'cloudNameWiringViolations: без cloudNameSuppressed — красный',
+  'cloudNameWiringViolations: probe без записи раскладки — красный',
+  'cloudNameWiringViolations: без layoutCloudNames — красный',
+  'cloudNameWiringViolations: отменённые решения волны 14 вернулись — красный',
   'cloudNameWiringViolations: гейт paintCloud снят — красный',
   'cloudNameWiringViolations: лишний вызов drawCloudName — красный',
-  'cloudNameWiringViolations: счёт в onRenderFramePre снят — красный',
+  'cloudNameWiringViolations: раскладка в onRenderFramePre снята — красный',
   'cloudNameWiringViolations: graph2ScreenCoords в проходе счёта — красный',
   'cloudNameWiringViolations: проход счёта без предиката — красный',
   'cloudNameWiringViolations: countCloudsInView не найдена — красный',
-  'cloudNameWiringViolations: экспорт без счёта — красный',
+  'cloudNameWiringViolations: ключ кэша без настройки — красный',
   'cloudNameWiringViolations: экспорт без hovered=false — красный',
+  'cloudNameWiringViolations: экспорт без placement — красный',
   'cloudNameWiringViolations: probe без полей верхнего уровня — красный',
   'cloudNameWiringViolations: probe без поузловых полей — красный',
+  'cloudNameWiringViolations: setData без настроек имён — красный',
   'cloudNameWiringViolations: namesDrawn без уникальности — красный',
-  'cloudNameWiringViolations: проводка волны 14 цела — чисто',
+  'cloudNameWiringViolations: проводка волны 16 цела — чисто',
 ];
 
 /**
@@ -2874,7 +3122,7 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '6fd8a0f6298f3416';
+const SELF_SOURCE_SKELETON_HASH = '992542b207515a96';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '5f5be349d15d861c' },

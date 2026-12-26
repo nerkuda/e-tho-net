@@ -39,9 +39,9 @@ import {
   CLOUD_MAX_WIDTH,
   CLOUD_MINI_MAX_PX,
   CLOUD_MIN_HEIGHT,
-  CLOUD_NAME_HIDE_ALL_FROM_COUNT,
-  CLOUD_NAME_HIDE_FROM_COUNT,
-  CLOUD_NAME_HUB_MIN_DEGREE,
+  CLOUD_NAME_FONT_PX,
+  CLOUD_NAME_GAP_PX,
+  CLOUD_NAME_HEIGHT_PX,
   CLOUD_PAD_LEFT_PX,
   CLOUD_PAD_RIGHT_PX,
   CLOUD_PAD_Y_PX,
@@ -72,10 +72,13 @@ import {
   cloudInitialPosition,
   cloudIsolatedCollideRadius,
   cloudLinkDistance,
-  cloudNameSuppressed,
-  cloudNamesMode,
-  cloudNameShown,
+  cloudNameAlways,
+  cloudNameOrder,
+  cloudNameRect,
+  cloudNameRectsOverlap,
   cloudSilhouetteInView,
+  layoutCloudNames,
+  type CloudNameCandidate,
   cloudSize,
   cloudSpawnPosition,
   cloudSpawnVelocity,
@@ -847,85 +850,51 @@ describe('волна 12: преддемонстрация новых мысле�
   });
 });
 
-describe('волна 14: надписи сверху мини-облачков — подавление по числу видимых мыслей (24bd993c)', () => {
-  it('пороги — константы кода: 1000 / 2000 / степень 10', () => {
-    assert.equal(CLOUD_NAME_HIDE_FROM_COUNT, 1000);
-    assert.equal(CLOUD_NAME_HIDE_ALL_FROM_COUNT, 2000);
-    assert.equal(CLOUD_NAME_HUB_MIN_DEGREE, 10);
-  });
+describe('волна 16: раскладка имён над мини-облачками по размеру облачка (24bd993c)', () => {
+  /** Кандидат раскладки с разумными умолчаниями (мини-облачко в кадре). */
+  function candidate(over: Partial<CloudNameCandidate> = {}): CloudNameCandidate {
+    return {
+      id: 'a',
+      degree: 1,
+      screenX: 100,
+      screenY: 100,
+      screenWidth: 40,
+      screenHeight: 22,
+      detail: 0,
+      inactive: false,
+      hovered: false,
+      open: false,
+      inView: true,
+      hasTitle: true,
+      nameWidth: 40,
+      ...over,
+    };
+  }
+  function layout(
+    candidates: readonly CloudNameCandidate[],
+    over: Partial<{
+      minNameWidthPx: number;
+      selectionActive: boolean;
+      cloudMode: 'clouds' | 'points' | 'none';
+      nameHeight: number;
+      gapPx: number;
+    }> = {},
+  ): Map<string, { shown: boolean; placement: string; reason: string | null }> {
+    return layoutCloudNames({
+      candidates,
+      minNameWidthPx: 24,
+      selectionActive: false,
+      cloudMode: 'clouds',
+      nameHeight: CLOUD_NAME_HEIGHT_PX,
+      gapPx: CLOUD_NAME_GAP_PX,
+      ...over,
+    });
+  }
 
-  it('режим надписей: all до 999, hubs 1000–1999, none от 2000; неизвестный холст — all', () => {
-    assert.equal(cloudNamesMode(null), 'all');
-    assert.equal(cloudNamesMode(Number.NaN), 'all');
-    assert.equal(cloudNamesMode(0), 'all');
-    assert.equal(cloudNamesMode(999), 'all');
-    assert.equal(cloudNamesMode(1000), 'hubs');
-    assert.equal(cloudNamesMode(1999), 'hubs');
-    assert.equal(cloudNamesMode(2000), 'none');
-    assert.equal(cloudNamesMode(1_000_000), 'none');
-  });
-
-  it('границы подавления: 999/1000, 1999/2000, степень 9/10, активная/неактивная, наведена/нет', () => {
-    const base = { hovered: false, inactive: false, degree: 0 };
-    // ≤ 999 видимых: активная мысль любой степени получает надпись сверху.
-    assert.equal(cloudNameSuppressed({ ...base, inViewCount: 998, degree: 0 }), false);
-    assert.equal(cloudNameSuppressed({ ...base, inViewCount: 999, degree: 0 }), false);
-    // 1000: степень 9 — подавлена, степень 10 — показана.
-    assert.equal(cloudNameSuppressed({ ...base, inViewCount: 1000, degree: 9 }), true);
-    assert.equal(cloudNameSuppressed({ ...base, inViewCount: 1000, degree: 10 }), false);
-    // 1999: та же граница степени; 2000: подавлены все степени.
-    assert.equal(cloudNameSuppressed({ ...base, inViewCount: 1999, degree: 9 }), true);
-    assert.equal(cloudNameSuppressed({ ...base, inViewCount: 1999, degree: 10 }), false);
-    assert.equal(cloudNameSuppressed({ ...base, inViewCount: 1999, degree: 49 }), false);
-    assert.equal(cloudNameSuppressed({ ...base, inViewCount: 2000, degree: 9 }), true);
-    assert.equal(cloudNameSuppressed({ ...base, inViewCount: 2000, degree: 10 }), true);
-    assert.equal(cloudNameSuppressed({ ...base, inViewCount: 2000, degree: 100 }), true);
-    // Неактивная мысль подавлена при любом числе видимых — и в хабах, и при 2000+.
-    assert.equal(cloudNameSuppressed({ ...base, inactive: true, inViewCount: 0 }), true);
-    assert.equal(cloudNameSuppressed({ ...base, inactive: true, inViewCount: 999 }), true);
-    assert.equal(cloudNameSuppressed({ ...base, inactive: true, inViewCount: 1000, degree: 50 }), true);
-    assert.equal(cloudNameSuppressed({ ...base, inactive: true, inViewCount: 2000, degree: 50 }), true);
-    // Наведённая мысль — всегда с надписью, даже неактивная и при 2000+.
-    assert.equal(cloudNameSuppressed({ ...base, hovered: true, inViewCount: 2000, degree: 0 }), false);
-    assert.equal(
-      cloudNameSuppressed({ ...base, hovered: true, inactive: true, inViewCount: 2000, degree: 0 }),
-      false,
-    );
-    // Неизвестный размер холста: пороги не применяются, неактивная по-прежнему подавлена.
-    assert.equal(cloudNameSuppressed({ ...base, inViewCount: null, degree: 0 }), false);
-    assert.equal(cloudNameSuppressed({ ...base, inactive: true, inViewCount: null }), true);
-    assert.equal(cloudNameSuppressed({ ...base, hovered: true, inactive: true, inViewCount: null }), false);
-  });
-
-  it('инварианты: наведённая всегда разрешает; неактивная подавлена; пустой кадр — счёт 0 и не подавляет', () => {
-    for (const count of [null, 0, 1, 999, 1000, 1500, 1999, 2000, 5000]) {
-      for (const degree of [0, 9, 10, 42]) {
-        assert.equal(
-          cloudNameSuppressed({ hovered: true, inactive: true, inViewCount: count, degree }),
-          false,
-          `наведённая мысль всегда с надписью (count=${String(count)}, degree=${degree})`,
-        );
-        assert.equal(
-          cloudNameSuppressed({ hovered: false, inactive: true, inViewCount: count, degree }),
-          true,
-          `неактивная мысль подавлена при любом счёте (count=${String(count)}, degree=${degree})`,
-        );
-        assert.ok(
-          typeof cloudNameSuppressed({ hovered: false, inactive: false, inViewCount: count, degree }) ===
-            'boolean',
-          'решение — булево значение при любом входе',
-        );
-      }
-    }
-    // Пустой кадр (0 видимых): счёт 0, режим all — активная мысль с надписью.
-    assert.equal(cloudNamesMode(0), 'all');
-    for (const degree of [0, 9, 10, 42]) {
-      assert.equal(
-        cloudNameSuppressed({ hovered: false, inactive: false, inViewCount: 0, degree }),
-        false,
-        `пустой кадр не подавляет активную мысль (degree=${degree})`,
-      );
-    }
+  it('константы раскладки: кегль 11, зазор 2, высота прямоугольника 13', () => {
+    assert.equal(CLOUD_NAME_FONT_PX, 11);
+    assert.equal(CLOUD_NAME_GAP_PX, 2);
+    assert.equal(CLOUD_NAME_HEIGHT_PX, 13);
   });
 
   it('предикат видимости: частично видимый считается; вне холста — нет; неизвестный холст — видим', () => {
@@ -958,29 +927,185 @@ describe('волна 14: надписи сверху мини-облачков �
     assert.equal(cloudSilhouetteInView(Number.NaN, 50, 40, 22, W, H), false);
   });
 
-  it('видимость имени в кадре (probe nameShown): внеэкранная мысль — false, как и в отрисовке', () => {
-    const base = {
-      cloudMode: 'clouds',
-      detail: 0,
-      title: 'Мысль',
-      suppressed: false,
-      inView: true,
-      onScreen: true,
-    } as const;
-    assert.equal(cloudNameShown(base), true, 'мини-облачко в кадре — имя показано');
-    // Волна 14 (замечание проверки 26.12.2026): inView и отсечка isNodeOnScreen.
-    assert.equal(cloudNameShown({ ...base, inView: false }), false, 'силуэт вне холста — имя не рисуется');
-    assert.equal(
-      cloudNameShown({ ...base, onScreen: false }),
-      false,
-      'отсечено isNodeOnScreen — имя не рисуется',
+  it('прямоугольник имени: центр по облачку, зазор 2 px, высота 13; под облачком — зеркально', () => {
+    const c = candidate({ nameWidth: 60, screenWidth: 40, screenHeight: 22 });
+    assert.deepEqual(cloudNameRect(c, 'above'), { left: 70, top: 74, width: 60, height: 13 });
+    assert.deepEqual(cloudNameRect(c, 'below'), { left: 70, top: 113, width: 60, height: 13 });
+    assert.deepEqual(cloudNameRect(c, 'above', 20, 5), { left: 70, top: 64, width: 60, height: 20 });
+    assert.deepEqual(cloudNameRect(c, 'below', 20, 5), { left: 70, top: 116, width: 60, height: 20 });
+  });
+
+  it('пересечение прямоугольников: касание сторон — не пересечение', () => {
+    const a = { left: 0, top: 0, width: 10, height: 10 };
+    assert.equal(cloudNameRectsOverlap(a, { left: 10, top: 0, width: 10, height: 10 }), false, 'касание справа');
+    assert.equal(cloudNameRectsOverlap(a, { left: 0, top: 10, width: 10, height: 10 }), false, 'касание снизу');
+    assert.equal(cloudNameRectsOverlap(a, { left: 9, top: 0, width: 10, height: 10 }), true, 'пересечение по x');
+    assert.equal(cloudNameRectsOverlap(a, { left: 0, top: 9, width: 10, height: 10 }), true, 'пересечение по y');
+    assert.equal(cloudNameRectsOverlap(a, { left: 5, top: 5, width: 10, height: 10 }), true, 'угол внутри');
+  });
+
+  it('порядок: вес по убыванию, при равенстве — id мысли по возрастанию', () => {
+    const list = [
+      candidate({ id: 'b', degree: 2 }),
+      candidate({ id: 'a', degree: 2 }),
+      candidate({ id: 'c', degree: 10 }),
+      candidate({ id: 'd', degree: 0 }),
+    ];
+    list.sort(cloudNameOrder);
+    assert.deepEqual(
+      list.map((item) => item.id),
+      ['c', 'a', 'b', 'd'],
     );
-    // Прочие условия отрисовки.
-    assert.equal(cloudNameShown({ ...base, cloudMode: 'points' }), false, 'режим точек — без имён');
-    assert.equal(cloudNameShown({ ...base, cloudMode: 'none' }), false, 'пустой кадр — без имён');
-    assert.equal(cloudNameShown({ ...base, detail: 0.99 }), false, 'детальное облачко — имя внутри');
-    assert.equal(cloudNameShown({ ...base, title: '' }), false, 'пустой заголовок — нечего рисовать');
-    assert.equal(cloudNameShown({ ...base, suppressed: true }), false, 'подавлено cloudNameSuppressed');
-    assert.equal(cloudNameShown({ ...base, detail: Number.NaN }), false, 'нечисло — не показано');
+  });
+
+  it('группа «всегда с именем»: наведение, открытая мысль, активный отбор — только активные', () => {
+    assert.equal(cloudNameAlways(candidate(), false), false);
+    assert.equal(cloudNameAlways(candidate({ hovered: true }), false), true);
+    assert.equal(cloudNameAlways(candidate({ open: true }), false), true);
+    assert.equal(cloudNameAlways(candidate(), true), true);
+    assert.equal(cloudNameAlways(candidate({ inactive: true }), true), false, 'неактивная при отборе — не всегда');
+    assert.equal(cloudNameAlways(candidate({ hovered: true, inactive: true }), false), true);
+    assert.equal(cloudNameAlways(candidate({ open: true, inactive: true }), false), true);
+  });
+
+  it('режим точек и пустой кадр: имён нет', () => {
+    for (const cloudMode of ['points', 'none'] as const) {
+      const result = layout([candidate({ id: 'x' })], { cloudMode });
+      assert.deepEqual(result.get('x'), { shown: false, placement: 'none', reason: null });
+    }
+  });
+
+  it('видимость и заголовок: вне кадра или пустое имя — не рисуется без причины', () => {
+    const result = layout([
+      candidate({ id: 'off', inView: false }),
+      candidate({ id: 'blank', hasTitle: false }),
+      candidate({ id: 'zero', nameWidth: 0 }),
+    ]);
+    assert.deepEqual(result.get('off'), { shown: false, placement: 'none', reason: null });
+    assert.deepEqual(result.get('blank'), { shown: false, placement: 'none', reason: null });
+    assert.deepEqual(result.get('zero'), { shown: false, placement: 'none', reason: null });
+  });
+
+  it('размер: порог настройки — экранная ширина облачка; детальное облачко даёт size', () => {
+    const res = layout([
+      candidate({ id: 'small', screenX: 100, screenWidth: 23 }),
+      candidate({ id: 'edge', screenX: 300, screenWidth: 24 }),
+      candidate({ id: 'wide', screenX: 500, screenWidth: 60 }),
+      candidate({ id: 'full', screenX: 700, screenWidth: 112, detail: 1 }),
+      candidate({ id: 'almost', screenX: 900, screenWidth: 120, detail: 0.98 }),
+    ]);
+    assert.deepEqual(res.get('small'), { shown: false, placement: 'none', reason: 'size' });
+    assert.deepEqual(res.get('edge'), { shown: true, placement: 'above', reason: null });
+    assert.deepEqual(res.get('full'), { shown: false, placement: 'none', reason: 'size' });
+    assert.deepEqual(res.get('almost'), { shown: true, placement: 'above', reason: null });
+    // Порог — из настройки: 60 px при 40 не показано, при 50 — показано.
+    const narrow = layout([candidate({ id: 'n', screenWidth: 40 })], { minNameWidthPx: 50 });
+    assert.deepEqual(narrow.get('n'), { shown: false, placement: 'none', reason: 'size' });
+    const wide = layout([candidate({ id: 'w', screenWidth: 40 })], { minNameWidthPx: 40 });
+    assert.deepEqual(wide.get('w'), { shown: true, placement: 'above', reason: null });
+    // 112 — имена над мини-облачками выключены: даже широкое мини-облачко без имени.
+    const off = layout([candidate({ id: 'o', screenWidth: 111 })], { minNameWidthPx: 112 });
+    assert.deepEqual(off.get('o'), { shown: false, placement: 'none', reason: 'size' });
+  });
+
+  it('неактивная: без имени (inactive), кроме наведения, открытой и отбора активных', () => {
+    const res = layout([
+      candidate({ id: 'plain', inactive: true }),
+      candidate({ id: 'hover', inactive: true, hovered: true }),
+      candidate({ id: 'open', inactive: true, open: true }),
+      candidate({ id: 'sel', inactive: true }),
+      candidate({ id: 'selActive' }),
+    ], { selectionActive: true });
+    assert.deepEqual(res.get('plain'), { shown: false, placement: 'none', reason: 'inactive' });
+    assert.deepEqual(res.get('hover'), { shown: true, placement: 'above', reason: null });
+    assert.deepEqual(res.get('open'), { shown: true, placement: 'above', reason: null });
+    assert.deepEqual(res.get('sel'), { shown: false, placement: 'none', reason: 'inactive' });
+    assert.deepEqual(res.get('selActive'), { shown: true, placement: 'above', reason: null });
+  });
+
+  it('наведение и малый размер: «всегда» игнорирует порог размера, но не детальное облачко', () => {
+    const res = layout([
+      candidate({ id: 'h', screenWidth: 10, hovered: true }),
+      candidate({ id: 'hd', screenWidth: 120, detail: 1, hovered: true }),
+    ]);
+    assert.deepEqual(res.get('h'), { shown: true, placement: 'above', reason: null });
+    assert.deepEqual(res.get('hd'), { shown: false, placement: 'none', reason: 'size' });
+  });
+
+  it('без перекрытий: вес выше — сверху, второй — снизу, третий в той же точке — collision', () => {
+    const res = layout([
+      candidate({ id: 'low', degree: 1 }),
+      candidate({ id: 'high', degree: 5 }),
+      candidate({ id: 'mid', degree: 3 }),
+    ]);
+    assert.deepEqual(res.get('high'), { shown: true, placement: 'above', reason: null });
+    assert.deepEqual(res.get('mid'), { shown: true, placement: 'below', reason: null });
+    assert.deepEqual(res.get('low'), { shown: false, placement: 'none', reason: 'collision' });
+  });
+
+  it('порядок входа не влияет на раскладку: при равном весе решает id', () => {
+    const forward = layout([
+      candidate({ id: 'a', degree: 2 }),
+      candidate({ id: 'b', degree: 2 }),
+    ]);
+    const backward = layout([
+      candidate({ id: 'b', degree: 2 }),
+      candidate({ id: 'a', degree: 2 }),
+    ]);
+    assert.deepEqual(forward.get('a'), { shown: true, placement: 'above', reason: null });
+    assert.deepEqual(forward.get('b'), { shown: true, placement: 'below', reason: null });
+    assert.deepEqual(backward.get('a'), { shown: true, placement: 'above', reason: null });
+    assert.deepEqual(backward.get('b'), { shown: true, placement: 'below', reason: null });
+  });
+
+  it('силуэты облачков не занимают место: перекрытие силуэтов не мешает именам', () => {
+    // Центры в 30 px, облачка 40×22 перекрываются, имена шириной 20 не пересекаются.
+    const res = layout([
+      candidate({ id: 'a', screenX: 100, nameWidth: 20 }),
+      candidate({ id: 'b', screenX: 130, nameWidth: 20 }),
+    ]);
+    assert.deepEqual(res.get('a'), { shown: true, placement: 'above', reason: null });
+    assert.deepEqual(res.get('b'), { shown: true, placement: 'above', reason: null });
+  });
+
+  it('прямоугольники «всегда» заняты: следующий кандидат уходит под облачко или в collision', () => {
+    const res = layout([
+      candidate({ id: 'hub', degree: 50, screenX: 100, nameWidth: 80 }),
+      candidate({ id: 'open', open: true, screenX: 100, nameWidth: 80 }),
+      candidate({ id: 'next', degree: 10, screenX: 100, nameWidth: 80 }),
+    ]);
+    assert.deepEqual(res.get('open'), { shown: true, placement: 'above', reason: null });
+    // Верх занят «open», низ свободен — strong-кандидат рисуется снизу.
+    assert.deepEqual(res.get('hub'), { shown: true, placement: 'below', reason: null });
+    assert.deepEqual(res.get('next'), { shown: false, placement: 'none', reason: 'collision' });
+  });
+
+  it('«всегда» перекрываются допустимо: наведённая и открытая в одной точке — обе сверху', () => {
+    const res = layout([
+      candidate({ id: 'hover', hovered: true, screenX: 100, nameWidth: 80 }),
+      candidate({ id: 'open', open: true, screenX: 100, nameWidth: 80 }),
+    ]);
+    assert.deepEqual(res.get('hover'), { shown: true, placement: 'above', reason: null });
+    assert.deepEqual(res.get('open'), { shown: true, placement: 'above', reason: null });
+  });
+
+  it('наведённая мысль при занятых местах: «всегда», перекрытия допустимы', () => {
+    const res = layout([
+      candidate({ id: 'open', open: true, screenX: 100, nameWidth: 80 }),
+      candidate({ id: 'below', degree: 5, screenX: 100, nameWidth: 80 }),
+      candidate({ id: 'hover', hovered: true, degree: 0, screenX: 100, nameWidth: 80 }),
+    ]);
+    assert.deepEqual(res.get('open'), { shown: true, placement: 'above', reason: null });
+    assert.deepEqual(res.get('below'), { shown: true, placement: 'below', reason: null });
+    assert.deepEqual(res.get('hover'), { shown: true, placement: 'above', reason: null });
+  });
+
+  it('отбор снимает порог размера для видимых активных мыслей', () => {
+    const res = layout([
+      candidate({ id: 'a', screenWidth: 8 }),
+      candidate({ id: 'i', screenWidth: 8, inactive: true }),
+    ], { selectionActive: true });
+    assert.deepEqual(res.get('a'), { shown: true, placement: 'above', reason: null });
+    assert.deepEqual(res.get('i'), { shown: false, placement: 'none', reason: 'inactive' });
   });
 });
