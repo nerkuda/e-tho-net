@@ -1573,6 +1573,25 @@ function cloudNameWiringViolations(engineText: string): string[] {
   if (!CLOUD_NAME_UNIQUE_COUNTER.test(code)) {
     problems.push('namesDrawn не считает уникальные мысли за кадр');
   }
+  const namesFn = code.indexOf('function buildNameCandidates(');
+  const demoStart =
+    namesFn >= 0 ? code.indexOf('if (node.demo !== null && isDemoActive(node, at)) {', namesFn) : -1;
+  const demoWidthPos =
+    demoStart >= 0 ? code.indexOf('screenWidth = node.cloudWidth * scaleNow;', demoStart) : -1;
+  const demoVisualPos =
+    demoStart >= 0 ? code.indexOf('screenWidth = visual.width;', demoStart) : -1;
+  const demoInViewPos =
+    demoStart >= 0 ? code.indexOf('inView = cloudSilhouetteInView(', demoStart) : -1;
+  if (
+    namesFn < 0 ||
+    demoStart < 0 ||
+    demoWidthPos < 0 ||
+    demoVisualPos >= 0 ||
+    demoInViewPos < 0 ||
+    demoInViewPos < demoWidthPos
+  ) {
+    problems.push('демо-мысль: ширина имени не по cloudWidth × zoom (ревизия 7)');
+  }
   return problems;
 }
 
@@ -1816,6 +1835,21 @@ const CLOUD_NAME_GOOD_ENGINE = [
   'if (!namesDrawnIds.has(node.id)) {',
   '  namesDrawnIds.add(node.id);',
   '  namesDrawnLastFrame += 1;',
+  '}',
+  'function buildNameCandidates(ctx, originX, originY, scaleNow, width, height, at, hoveredId) {',
+  '  if (node.demo !== null && isDemoActive(node, at)) {',
+  '    const visual = demoVisualAt(node, at);',
+  '    if (visual === null) continue;',
+  '    screenWidth = node.cloudWidth * scaleNow;',
+  '    inView = cloudSilhouetteInView(',
+  '      visual.screenX,',
+  '      visual.screenY,',
+  '      visual.width,',
+  '      visual.height,',
+  '      width,',
+  '      height,',
+  '    );',
+  '  }',
   '}',
 ].join('\n');
 
@@ -2687,6 +2721,19 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
       ),
   },
   {
+    name: 'cloudNameWiringViolations: демо-имя не по ширине облачка — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replace(
+            '    screenWidth = node.cloudWidth * scaleNow;',
+            '    screenWidth = visual.width;',
+          ),
+        ),
+        ['демо-мысль: ширина имени не по cloudWidth × zoom (ревизия 7)'],
+      ),
+  },
+  {
     name: 'cloudNameWiringViolations: проводка волны 16 цела — чисто',
     run: () => assert.deepEqual(cloudNameWiringViolations(CLOUD_NAME_GOOD_ENGINE), []),
   },
@@ -2764,6 +2811,7 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'cloudNameWiringViolations: probe без поузловых полей — красный',
   'cloudNameWiringViolations: setData без настроек имён — красный',
   'cloudNameWiringViolations: namesDrawn без уникальности — красный',
+  'cloudNameWiringViolations: демо-имя не по ширине облачка — красный',
   'cloudNameWiringViolations: проводка волны 16 цела — чисто',
 ];
 
@@ -3122,7 +3170,7 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '992542b207515a96';
+const SELF_SOURCE_SKELETON_HASH = '7e030f42ff688f4a';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '5f5be349d15d861c' },

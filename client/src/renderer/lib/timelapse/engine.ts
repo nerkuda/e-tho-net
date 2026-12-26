@@ -1705,8 +1705,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
 
   /**
    * Кандидаты раскладки имён кадра (волна 16): один проход по узлам; демо-мысль
-   * — по её экранной геометрии (`demoVisualAt`), обычная — по позиции узла.
-   * Ширина подписи — из кэша узла (`measureCloudName`).
+   * — по экранной точке показа (`demoVisualAt`), но ширина для порога имени —
+   * `cloudWidth × zoom` по общему правилу (ревизия 7); обычная — по позиции
+   * узла. Ширина подписи — из кэша узла (`measureCloudName`).
    */
   function buildNameCandidates(
     ctx: CanvasRenderingContext2D,
@@ -1730,12 +1731,27 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       if (node.demo !== null && isDemoActive(node, at)) {
         const visual = demoVisualAt(node, at);
         if (visual === null) continue;
+        // Ревизия 7: порог имени — ширина облачка на экране `cloudWidth × zoom`
+        // (подсветка периода уже в `cloudWidth`); геометрия демо-слоя задаёт
+        // только точку показа и высоту силуэта для прямоугольника имени.
+        // Профиль детализации — максимум из масштабной ширины и нарисованной
+        // ширины пачки: paintCloud не рисует имя полного демо-облачка.
         screenX = visual.screenX;
         screenY = visual.screenY;
-        screenWidth = visual.width;
+        screenWidth = node.cloudWidth * scaleNow;
         screenHeight = visual.height;
-        detail = cloudDetailFactor(screenWidth);
-        inView = cloudSilhouetteInView(screenX, screenY, screenWidth, screenHeight, width, height);
+        detail = Math.max(
+          cloudDetailFactor(screenWidth),
+          cloudDetailFactor(visual.width),
+        );
+        inView = cloudSilhouetteInView(
+          visual.screenX,
+          visual.screenY,
+          visual.width,
+          visual.height,
+          width,
+          height,
+        );
       } else {
         const x = node.x ?? Number.NaN;
         const y = node.y ?? Number.NaN;
