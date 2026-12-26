@@ -232,6 +232,9 @@ const LANGUAGE_CLEAN_SCENARIOS = [
   'ui-probe.62ad518e-structures-summary.scenario.json',
   // Ошибка 2faeff9d (0.17.3): перенос date-чипа в строке панели задач.
   'ui-probe.2faeff9d-date-chip-move.scenario.json',
+  // Задача 17938f0d (волна 13): флажок «Скрывать неактуальные мысли» в
+  // настройках таймлапса — устойчивые классы и data-*, без подписей.
+  'ui-probe.17938f0d-timelapse-hide-inactive.scenario.json',
 ];
 
 const CYR = /[А-Яа-яЁё]/;
@@ -1737,7 +1740,7 @@ describe('guard: сценарии стенда не ищут интерфейс 
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '40da32f525fad5a5';
+const SELF_SOURCE_SKELETON_HASH = '594cbb074a4b071b';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным, позитивы и самопроверка не пусты', hash: '01b7fbcd8ec241ba' },
