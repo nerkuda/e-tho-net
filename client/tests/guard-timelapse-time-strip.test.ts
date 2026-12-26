@@ -35,16 +35,29 @@
  *     и недоступностью «Старта» на «сегодня» (`isAtToday`). Верхняя кнопка
  *     «Запись» с текстом убрана (ревизия 6, B2).
  *  7. Диалог настроек `screens/timelapse/settings-dialog.ts` собран фасадами:
- *     сегментный переключатель (`segmentedControl`), числовое поле скорости
- *     (`fieldInput type=number`, 0,1–30, ревизия 6, B6), штатное поле даты
- *     (`dateField`), общий пикер типов связей (`pickLinkTypeFilter`) и флажок
- *     `checkboxRow`. Волна 15: две группы с заголовками
+ *     сегментный переключатель (`segmentedControl`, оба размера `s`), числовое
+ *     поле скорости (`fieldInput type=number`, 0,1–30, ревизия 6, B6), общий
+ *     пикер типов связей (`pickLinkTypeFilter`), флажок `checkboxRow` и поля
+ *     группы «Параметры схемы» (`fieldInput type=number`, 8–112 и 48–400 px с
+ *     подписью «px»). Волна 15: три группы с заголовками
  *     `.settings-section-title` («Масштаб и ограничения» — детальность,
  *     отображаемый период из двух строк «Начало»/«Окончание», флажок,
- *     «Показывать типы связей»; «Параметры воспроизведения» — скорость и
- *     качество), без переключателя периода и пояснений; индикатор фильтра —
- *     склоняемое «n типов из N» (`tp`), крестик сброса — `iconButton`, роль
- *     диалога `m`; обе границы «без ограничений» дают `period: null`.
+ *     «Показывать типы связей»; «Параметры схемы» — минимальный размер мысли
+ *     для отображения текста и максимальная ширина подписи мысли; «Параметры
+ *     воспроизведения» — скорость и качество), без переключателя периода и
+ *     пояснений; индикатор фильтра — склоняемое «n типов из N» (`tp`), крестик
+ *     сброса — `iconButton`, значение и крестик — одной неразрывной группой,
+ *     «Выбрать» правее; роль диалога `m`; обе границы «без ограничений» дают
+ *     `period: null`. Волна 17: поля дат — нативный `fieldInput type=date` в
+ *     обёртке `wrapClearable` (ширина 132 px, крестик очистки переводит
+ *     границу в «Без ограничений», у недоступного поля скрыт), ширина диалога
+ *     — именованный модификатор `dialog-timelapse-settings` по образцу
+ *     `dialog-stats` с токеном `--dialog-w-timelapse-settings` (680 px);
+ *     двоеточие на конце — только у подписи «Показывать типы связей:»
+ *     (`settingsColonViolations`). Точные формы склонения
+ *     `plurals.timelapseLinkFilterCount` по словарям (ru
+ *     `one/few/many/other`, en `one/other`, zh `other`) закреплены линией
+ *     `TIMELAPSE_PLURAL_FORMS` (`pluralFormViolations`).
  *  8. Полоса времени — единый ряд (ревизия 24.12.2026 по приёмке заказчика,
  *     ошибка 24bd993c): ползунок живёт внутри оси `.timestrip-axis`, отдельного
  *     ряда с ползунком нет; `.timestrip` — строка (`flex-direction: row`);
@@ -60,7 +73,9 @@
  * сторожа — извлечённые чистые функции (`facadeViolations`,
  * `stripClassViolations`, `hiddenToggleClassViolations`,
  * `requirementCheckViolations`, `localeKeyViolations`,
- * `assertionCountViolations`, `caseLineViolations`, `positiveCheckViolations`).
+ * `localeKeyAbsentViolations`, `pluralFormViolations`,
+ * `settingsColonViolations`, `assertionCountViolations`, `caseLineViolations`,
+ * `positiveCheckViolations`).
  * Таблица `SELF_CHECK_CASES` содержит кейсы «должно краснить» и «должно быть
  * чисто» на каждую ветку каждой функции — по одному ассерту на кейс; кейсы и
  * линия имён `SELF_CHECK_BASELINE` сверяются двусторонне
@@ -71,14 +86,21 @@
  * включения по данным (`EXPECTED_STRIP_CLASSES`, `HIDDEN_TOGGLE_CLASSES`,
  * `TIMELAPSE_REQUIREMENT_CONSTANTS`, `TIMELAPSE_LOCALE_FILES`,
  * `TIMELAPSE_REQUIRED_LOCALE_KEYS`, `TIMELAPSE_ABSENT_LOCALE_KEYS`,
- * `SCREEN_WIRING_CHECKS`, `SETTINGS_FACADE_CHECKS`, `SETTINGS_CSS_CHECKS`,
- * `SINGLE_ROW_CHECKS`, `SELF_CHECK_BASELINE`) есть
- * кейс «линия пуста — красный»; `assertNonEmptyLines` проверяет непустоту всех
- * линий отдельно. Волна 15: убранные пояснения и переключатель периода
- * запрещены в диалоге и словарях (`TIMELAPSE_ABSENT_LOCALE_KEYS`,
- * `localeKeyAbsentViolations`), раскладка групп и компактные даты —
- * `SETTINGS_CSS_CHECKS`; кейс самопроверки «волна 15: проверки диалога
- * настроек не сняты» не даёт снять записи волны из `SETTINGS_FACADE_CHECKS`.
+ * `TIMELAPSE_PLURAL_FORMS`, `SCREEN_WIRING_CHECKS`, `SETTINGS_FACADE_CHECKS`,
+ * `SETTINGS_CSS_CHECKS`, `FILTER_PANEL_CHECKS`, `SINGLE_ROW_CHECKS`,
+ * `SELF_CHECK_BASELINE`) есть кейс «линия пуста — красный»;
+ * `assertNonEmptyLines` проверяет непустоту всех линий отдельно. Волна 15:
+ * убранные пояснения и переключатель периода запрещены в диалоге и словарях
+ * (`TIMELAPSE_ABSENT_LOCALE_KEYS`, `localeKeyAbsentViolations`), раскладка
+ * групп и компактные даты — `SETTINGS_CSS_CHECKS`; точные формы склонения
+ * индикатора фильтра — `TIMELAPSE_PLURAL_FORMS` (`pluralFormViolations`).
+ * Кейс самопроверки «волна 15: проверки диалога настроек не сняты» не даёт
+ * снять записи волны из `SETTINGS_FACADE_CHECKS`; кейс «волна 15: проверки CSS
+ * диалога настроек не сняты» держит точный упорядоченный список имён
+ * `SETTINGS_CSS_CHECKS`, кейс «волна 15: запрещённые ключи словарей не сняты» —
+ * точный упорядоченный список `TIMELAPSE_ABSENT_LOCALE_KEYS`; позитив-якоря
+ * требуют вызовы `requirementCheckViolations(..., SETTINGS_CSS_CHECKS, ...)` и
+ * `localeKeyAbsentViolations(...)` в реальных `it`.
  * Позитивы-мета `GUARD_POSITIVE_CHECKS` (таблица `GUARD_POSITIVE_BASELINE`)
  * удерживают счётчик, цикл самопроверки, каждый логический `it` и якорную
  * сверку в первом и последнем `it`; снятие любого из них краснит прогон.
@@ -280,6 +302,10 @@ const TIMELAPSE_REQUIRED_LOCALE_KEYS: readonly string[] = [
   'timelapse.settings.periodBoundToday',
   'timelapse.settings.periodBoundDate',
   'timelapse.settings.periodDateTitle',
+  'timelapse.settings.groupGraph',
+  'timelapse.settings.minNameWidth',
+  'timelapse.settings.maxNameWidth',
+  'timelapse.settings.px',
   'timelapse.settings.hideInactive',
   'plurals.timelapseLinkFilterCount',
   'timelapse.filterPanel.toggle',
@@ -305,6 +331,50 @@ const TIMELAPSE_ABSENT_LOCALE_KEYS: readonly string[] = [
   'timelapse.settings.linkFilterHint',
   'timelapse.settings.periodAll',
   'timelapse.settings.periodCustom',
+];
+
+/**
+ * Единственная подпись настроек с двоеточием на конце (волна 17): «Показывать
+ * типы связей:». Остальные подписи `timelapse.settings.*` двоеточия не имеют.
+ */
+const SETTINGS_LABEL_COLON_KEY = 'timelapse.settings.linkFilter';
+
+/** Точные формы ключа `plurals.timelapseLinkFilterCount` в одном словаре. */
+interface PluralFormExpectation {
+  /** Файл словаря (`lib/locales/<file>`). */
+  file: string;
+  /** Формы категорий — по фактическому составу категорий этого языка. */
+  forms: Readonly<Record<string, string>>;
+}
+
+/**
+ * Точные формы склоняемого индикатора фильтра типов связей (волна 15):
+ * категории — фактические для каждого языка (ru `one/few/many/other`,
+ * en `one/other`, zh `other`), значения — литералы словаря.
+ */
+const TIMELAPSE_PLURAL_FORMS: readonly PluralFormExpectation[] = [
+  {
+    file: 'ru.ts',
+    forms: {
+      one: '%1 тип из %2',
+      few: '%1 типа из %2',
+      many: '%1 типов из %2',
+      other: '%1 типа из %2',
+    },
+  },
+  {
+    file: 'en.ts',
+    forms: {
+      one: '%1 type of %2',
+      other: '%1 types of %2',
+    },
+  },
+  {
+    file: 'zh.ts',
+    forms: {
+      other: '%2 种类型中的 %1 种',
+    },
+  },
 ];
 
 /** Связи экрана с модулем полосы, историей, отбором, поиском и «Старт». */
@@ -442,16 +512,11 @@ const SETTINGS_FACADE_CHECKS: readonly RequirementCheck[] = [
     reason: '«выбраны все типы» нормализуется в дефолт `null` (волна 7)',
   },
   {
-    name: 'границы периода: штатный компонент дат',
-    pattern: /dateField\(\{/,
+    name: 'волна 17: поля дат — fieldInput type=date в wrapClearable',
+    pattern:
+      /fieldInput\(\{\s*type: 'date',\s*extraClass: 'timelapse-settings-period-date-input',[\s\S]*?wrapClearable\(dateInput, \(\) => \{/,
     reason:
-      'точная дата границы периода — штатный компонент дат lib/date-field, а не своё поле (задача 8c67e1ef)',
-  },
-  {
-    name: 'границы периода: общий календарь',
-    pattern: /openDatePeriodDialog\(/,
-    reason:
-      'календарь точной даты границы периода — существующий диалог «Дата/период» (задача 8c67e1ef)',
+      'точная дата границы периода — как в редакторе мысли: нативный fieldInput type=date в обёртке wrapClearable (волна 17)',
   },
   {
     name: 'период нормализуется перед применением',
@@ -467,9 +532,22 @@ const SETTINGS_FACADE_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'поля дат всегда на месте, disabled по режиму',
-    pattern: /dateHandle\.setDisabled\(/,
+    pattern:
+      /disabled: initial\.kind !== 'date',[\s\S]*?dateInput\.disabled = true;[\s\S]*?dateInput\.disabled = false;/,
     reason:
-      'поля ввода указанных дат не скрываются, а включаются/выключаются по режиму списка (волна 9)',
+      'поля ввода указанных дат не скрываются, а включаются/выключаются по режиму списка (волна 9, волна 17)',
+  },
+  {
+    name: 'волна 17: очистка поля даты сбрасывает границу в «Без ограничений»',
+    pattern:
+      /wrapClearable\(dateInput, \(\) => \{\s*dateInput\.value = '';\s*periodBounds\[which\] = unboundedPeriodBound\(\);\s*modeSelect\.value = 'unbounded';\s*dateInput\.disabled = true;\s*\}\)/,
+    reason: 'крестик очистки поля даты переводит границу периода в «Без ограничений» (волна 17)',
+  },
+  {
+    name: 'волна 17: «Указанная дата» по умолчанию — сегодня, поле доступно',
+    pattern:
+      /if \(value === 'date'\) \{[\s\S]*?dayClock\.today\(\);[\s\S]*?dateInput\.value = fallback;\s*dateInput\.disabled = false;/,
+    reason: 'режим «Указанная дата» включает поле с сегодняшней датой по умолчанию (волна 17)',
   },
   {
     name: 'волна 15: индикатор фильтра — склоняемое «n типов из N»',
@@ -497,11 +575,51 @@ const SETTINGS_FACADE_CHECKS: readonly RequirementCheck[] = [
       'флажок «Скрывать неактуальные мысли» — фасад lib/ui/choice-row, а не своя разметка (волна 13, решение 20 ТП)',
   },
   {
-    name: 'волна 15: две группы с заголовками settings-section-title',
+    name: 'волна 17: три группы — «Масштаб и ограничения», «Параметры схемы», «Параметры воспроизведения»',
     pattern:
-      /el\('h3', 'settings-section-title', t\('timelapse\.settings\.groupScale'\)\)[\s\S]*?el\('h3', 'settings-section-title', t\('timelapse\.settings\.groupPlayback'\)\)/,
+      /el\('h3', 'settings-section-title', t\('timelapse\.settings\.groupScale'\)\)[\s\S]*?el\('h3', 'settings-section-title', t\('timelapse\.settings\.groupGraph'\)\)[\s\S]*?el\('h3', 'settings-section-title', t\('timelapse\.settings\.groupPlayback'\)\)/,
     reason:
-      'две группы схемы заказчика с заголовками штатного класса .settings-section-title: «Масштаб и ограничения» и «Параметры воспроизведения» (волна 15)',
+      'три группы схемы заказчика с заголовками штатного класса .settings-section-title: «Масштаб и ограничения», «Параметры схемы», «Параметры воспроизведения» (волна 15, волна 17)',
+  },
+  {
+    name: 'волна 17: состав группы «Параметры схемы» — min/max ширины имени',
+    pattern: /groupGraphBody\.append\(minNameRow, maxNameRow\);/,
+    reason:
+      'группа «Параметры схемы» — два числовых поля: минимальный размер мысли для текста и максимальная ширина подписи (волна 16, волна 17)',
+  },
+  {
+    name: 'волна 17: поля px — границы 8–112 и 48–400',
+    pattern:
+      /min: TIMELAPSE_MIN_NAME_WIDTH_MIN,\s*max: TIMELAPSE_MIN_NAME_WIDTH_MAX,[\s\S]*?min: TIMELAPSE_MAX_NAME_WIDTH_MIN,\s*max: TIMELAPSE_MAX_NAME_WIDTH_MAX,/,
+    reason: 'числовые поля группы «Параметры схемы» — границы констант 8–112 px и 48–400 px (волна 16, волна 17)',
+  },
+  {
+    name: 'волна 17: единица px — штатная подпись после поля',
+    pattern: /const unit = span\(t\('timelapse\.settings\.px'\), 'timelapse-settings-px-unit'\);\s*row\.append\(labelEl, input, unit\);/,
+    reason: 'после каждого поля группы «Параметры схемы» — подпись «px» (волна 17)',
+  },
+  {
+    name: 'волна 17: «Применить» передаёт min/max ширины имени',
+    pattern:
+      /minNameWidthPx: clampMinNameWidthPx\(minNameWidth\),\s*maxNameWidthPx: clampMaxNameWidthPx\(maxNameWidth\),/,
+    reason: '«Применить» передаёт настройки имён в движок и экспорт без перезагрузки (волна 16)',
+  },
+  {
+    name: 'волна 17: оба segmentedControl размера s',
+    pattern: /segmentedControl\(\{[\s\S]*?size: 's',[\s\S]*?segmentedControl\(\{[\s\S]*?size: 's',/,
+    reason: 'оба сегментных переключателя (масштаб и качество) — компактного размера s (волна 17)',
+  },
+  {
+    name: 'волна 17: значение фильтра и крестик — одна группа, «Выбрать» правее',
+    pattern:
+      /linkFilterValueGroup\.append\(linkFilterSummaryEl, linkFilterResetBtn\);\s*linkFilterControl\.append\(linkFilterValueGroup, linkFilterSelectBtn\);/,
+    reason:
+      'значение фильтра и крестик — одной неразрывной группой в колонке значений, кнопка «Выбрать» правее (волна 17)',
+  },
+  {
+    name: 'волна 17: ширина диалога — именованный модификатор dialog-timelapse-settings',
+    pattern: /onMount: \(_close, box\) => box\.classList\.add\('dialog-timelapse-settings'\),/,
+    reason: 'ширина диалога настроек задаётся именованным модификатором бокса по образцу dialog-stats (волна 17)',
   },
   {
     name: 'волна 15: состав и порядок группы «Масштаб и ограничения»',
@@ -516,8 +634,9 @@ const SETTINGS_FACADE_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'волна 15: порядок групп в диалоге',
-    pattern: /body\.append\(groupScale, groupPlayback\);/,
-    reason: 'группа «Масштаб и ограничения» идёт первой, «Параметры воспроизведения» — второй (волна 15)',
+    pattern: /body\.append\(groupScale, groupGraph, groupPlayback\);/,
+    reason:
+      'группы идут в порядке: «Масштаб и ограничения», «Параметры схемы», «Параметры воспроизведения» (волна 15, волна 17)',
   },
   {
     name: 'волна 15: роль размера диалога m',
@@ -565,10 +684,44 @@ const SETTINGS_CSS_CHECKS: readonly RequirementCheck[] = [
     reason: 'между группами настроек — вертикальный отступ токеном (волна 15)',
   },
   {
-    name: 'поле даты компактной ширины, а не на всю строку',
-    pattern:
-      /\.timelapse-settings-period-date \.date-field-input\s*\{[^}]*width:\s*\d+px[^}]*\}/,
-    reason: 'ввод даты границы периода фиксированной компактной ширины (волна 15)',
+    name: 'волна 17: поле даты — ширина 132 px как у поля даты полосы',
+    pattern: /\.timelapse-settings-period-date \.ui-clearable\s*\{[^}]*width:\s*132px;/,
+    reason: 'поле даты границы периода — как в редакторе мысли, шириной 132 px (волна 17)',
+  },
+  {
+    name: 'волна 17: крестик очистки скрыт у недоступного поля даты',
+    pattern: /\.timelapse-settings-period-date \.ui-input:disabled \+ \.ui-clearable-btn\s*\{\s*display:\s*none;/,
+    reason: 'у недоступного поля даты (режимы «Без ограничений»/«Текущая дата») крестик очистки скрыт (волна 17)',
+  },
+  {
+    name: 'волна 17: строки «Начало»/«Окончание» — отступ вложенности на шаг',
+    pattern: /\.timelapse-settings-period-bounds\s*\{[^}]*padding-left:\s*var\(--space-6\);/,
+    reason: 'строки границ периода сдвинуты на шаг вложенности (--space-6) от «Отображаемый период» (волна 17)',
+  },
+  {
+    name: 'волна 17: поле скорости под 5 символов (60–64 px)',
+    pattern: /\.timelapse-settings \.timelapse-settings-speed-input,\s*\.timelapse-settings \.timelapse-settings-px-input\s*\{[^}]*width:\s*(?:60|61|62|63|64)px;/,
+    reason: 'поле скорости и поля px — шириной 60–64 px, а не на всю строку (волна 17)',
+  },
+  {
+    name: 'волна 17: значение фильтра и крестик — одной неразрывной группой',
+    pattern: /\.timelapse-settings-link-filter-value\s*\{[^}]*display:\s*inline-flex[^}]*white-space:\s*nowrap;/,
+    reason: 'значение фильтра и крестик сброса — inline-flex без переноса, одной группой (волна 17)',
+  },
+  {
+    name: 'волна 17: блок фильтра не переносится, «Выбрать» правее значения',
+    pattern: /\.timelapse-settings-link-filter\s*\{[^}]*flex-wrap:\s*nowrap;[\s\S]*?\.timelapse-settings-link-filter-select\s*\{[^}]*margin-left:\s*auto;/,
+    reason: 'кнопка «Выбрать» стоит правее значения в неразрывной строке фильтра (волна 17)',
+  },
+  {
+    name: 'волна 17: ширина диалога — модификатор по образцу dialog-stats',
+    pattern: /\.dialog-box\[data-dialog-size\]\.dialog-timelapse-settings\s*\{[^}]*--dialog-w:\s*var\(--dialog-w-timelapse-settings\);/,
+    reason: 'ширина диалога настроек — именованный модификатор бокса через --dialog-w (волна 17)',
+  },
+  {
+    name: 'волна 17: ширина диалога — токен 680 px (подобрано стендом)',
+    pattern: /--dialog-w-timelapse-settings:\s*680px;/,
+    reason: 'ширина диалога настроек задана токеном --dialog-w-timelapse-settings = 680px (волна 17)',
   },
 ];
 
@@ -893,6 +1046,108 @@ function localeKeyAbsentViolations(
   return problems;
 }
 
+/**
+ * Нарушения точных форм склоняемого индикатора фильтра типов связей
+ * (`plurals.timelapseLinkFilterCount`) по словарям: пустая линия ожиданий,
+ * нет ожиданий для словаря, словарь не прочитан, нет блока ключа, нет формы
+ * категории, форма категории неверна, лишняя форма категории. Ветки разведены
+ * фикстурными кейсами самопроверки.
+ */
+function pluralFormViolations(
+  catalogs: ReadonlyMap<string, string>,
+  files: readonly string[],
+  expectations: readonly PluralFormExpectation[],
+): string[] {
+  if (expectations.length === 0) {
+    return ['линия TIMELAPSE_PLURAL_FORMS пуста — точные формы склонения не проверяются'];
+  }
+  const expectedByFile = new Map(expectations.map((item) => [item.file, item.forms]));
+  const problems: string[] = [];
+  for (const file of files) {
+    const expected = expectedByFile.get(file);
+    if (expected === undefined) {
+      problems.push(`в линии TIMELAPSE_PLURAL_FORMS нет ожидаемых форм для словаря ${file}`);
+      continue;
+    }
+    const text = catalogs.get(file) ?? '';
+    if (text === '') {
+      problems.push(`словарь ${file} не прочитан`);
+      continue;
+    }
+    const block = /'plurals\.timelapseLinkFilterCount'\s*:\s*\{([\s\S]*?)\}/.exec(text);
+    if (block === null) {
+      problems.push(`locales/${file}: нет блока 'plurals.timelapseLinkFilterCount'`);
+      continue;
+    }
+    const actual = new Map<string, string>();
+    for (const form of (block[1] ?? '').matchAll(/(\w+)\s*:\s*'([^']*)'/g)) {
+      actual.set(form[1] ?? '', form[2] ?? '');
+    }
+    for (const [category, expectedForm] of Object.entries(expected)) {
+      if (!actual.has(category)) {
+        problems.push(
+          `locales/${file}: нет формы ${category} для 'plurals.timelapseLinkFilterCount'`,
+        );
+        continue;
+      }
+      if (actual.get(category) !== expectedForm) {
+        problems.push(
+          `locales/${file}: форма ${category} — ожидается «${expectedForm}», в словаре «${actual.get(category) ?? ''}»`,
+        );
+      }
+    }
+    for (const category of actual.keys()) {
+      if (!(category in expected)) {
+        problems.push(
+          `locales/${file}: лишняя форма ${category} для 'plurals.timelapseLinkFilterCount'`,
+        );
+      }
+    }
+  }
+  return problems;
+}
+
+/**
+ * Нарушения двоеточия подписей настроек (волна 17): пустая линия файлов,
+ * нечитаемый словарь, нет ожидаемой подписи, подпись без двоеточия на конце,
+ * лишнее двоеточие у другой подписи `timelapse.settings.*`. Ветки разведены
+ * фикстурными кейсами самопроверки.
+ */
+function settingsColonViolations(
+  catalogs: ReadonlyMap<string, string>,
+  files: readonly string[],
+  expectedKey: string,
+): string[] {
+  if (files.length === 0) {
+    return ['линия TIMELAPSE_LOCALE_FILES пуста — двоеточия подписей настроек не проверяются'];
+  }
+  const problems: string[] = [];
+  for (const file of files) {
+    const text = catalogs.get(file) ?? '';
+    if (text === '') {
+      problems.push(`словарь ${file} не прочитан`);
+      continue;
+    }
+    const entries = new Map<string, string>();
+    for (const match of text.matchAll(/'((?:timelapse\.settings\.[A-Za-z0-9.]+))'\s*:\s*'([^']*)'/g)) {
+      entries.set(match[1] ?? '', match[2] ?? '');
+    }
+    const expectedValue = entries.get(expectedKey);
+    if (expectedValue === undefined) {
+      problems.push(`locales/${file}: нет ключа '${expectedKey}'`);
+    } else if (!expectedValue.endsWith(':') && !expectedValue.endsWith('：')) {
+      problems.push(`locales/${file}: подпись '${expectedKey}' без двоеточия на конце`);
+    }
+    for (const [key, value] of entries) {
+      if (key === expectedKey) continue;
+      if (value.endsWith(':') || value.endsWith('：')) {
+        problems.push(`locales/${file}: лишнее двоеточие в подписи '${key}'`);
+      }
+    }
+  }
+  return problems;
+}
+
 /** Нарушения счётчика: кейс самопроверки обязан выполнить ровно одну проверку. */
 function assertionCountViolations(caseName: string, before: number, after: number): string[] {
   const count = after - before;
@@ -954,6 +1209,7 @@ function assertNonEmptyLines(): void {
     TIMELAPSE_ABSENT_LOCALE_KEYS.length > 0,
     'линия TIMELAPSE_ABSENT_LOCALE_KEYS пуста',
   );
+  assert.ok(TIMELAPSE_PLURAL_FORMS.length > 0, 'линия TIMELAPSE_PLURAL_FORMS пуста');
   assert.ok(SCREEN_WIRING_CHECKS.length > 0, 'линия SCREEN_WIRING_CHECKS пуста');
   assert.ok(SETTINGS_FACADE_CHECKS.length > 0, 'линия SETTINGS_FACADE_CHECKS пуста');
   assert.ok(SETTINGS_CSS_CHECKS.length > 0, 'линия SETTINGS_CSS_CHECKS пуста');
@@ -977,6 +1233,13 @@ const FIXTURE_CHECKS: readonly RequirementCheck[] = [
   { name: 'ключ', pattern: /const KEY = 'ok';/, reason: 'ключ пропал' },
 ];
 const FIXTURE_LOCALE_CLEAN = "'timelapse.strip.slider': 'x',";
+const FIXTURE_PLURAL_CLEAN =
+  "'plurals.timelapseLinkFilterCount': { one: '%1 тип из %2', other: '%1 типа из %2' },";
+const PLURAL_FIXTURE_EXPECTATIONS: readonly PluralFormExpectation[] = [
+  { file: 'ru.ts', forms: { one: '%1 тип из %2', other: '%1 типа из %2' } },
+];
+const FIXTURE_COLON_CLEAN =
+  "'timelapse.settings.scale': 'Масштаб',\n'timelapse.settings.linkFilter': 'Показывать типы связей:',";
 
 /**
  * Таблица самопроверки: кейсы «должно краснить» и «должно быть чисто» на
@@ -1232,6 +1495,183 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
       ),
   },
   {
+    name: 'pluralFormViolations: пустая линия ожиданий — красный',
+    run: () =>
+      assert.deepEqual(
+        pluralFormViolations(
+          new Map([['ru.ts', FIXTURE_PLURAL_CLEAN]]),
+          ['ru.ts'],
+          [],
+        ),
+        ['линия TIMELAPSE_PLURAL_FORMS пуста — точные формы склонения не проверяются'],
+      ),
+  },
+  {
+    name: 'pluralFormViolations: нет ожиданий для словаря — красный',
+    run: () =>
+      assert.deepEqual(
+        pluralFormViolations(
+          new Map([
+            ['ru.ts', FIXTURE_PLURAL_CLEAN],
+            ['en.ts', FIXTURE_PLURAL_CLEAN],
+          ]),
+          ['ru.ts', 'en.ts'],
+          PLURAL_FIXTURE_EXPECTATIONS,
+        ),
+        ['в линии TIMELAPSE_PLURAL_FORMS нет ожидаемых форм для словаря en.ts'],
+      ),
+  },
+  {
+    name: 'pluralFormViolations: словарь не прочитан — красный',
+    run: () =>
+      assert.deepEqual(
+        pluralFormViolations(new Map(), ['ru.ts'], PLURAL_FIXTURE_EXPECTATIONS),
+        ['словарь ru.ts не прочитан'],
+      ),
+  },
+  {
+    name: 'pluralFormViolations: нет блока ключа — красный',
+    run: () =>
+      assert.deepEqual(
+        pluralFormViolations(
+          new Map([['ru.ts', FIXTURE_LOCALE_CLEAN]]),
+          ['ru.ts'],
+          PLURAL_FIXTURE_EXPECTATIONS,
+        ),
+        ["locales/ru.ts: нет блока 'plurals.timelapseLinkFilterCount'"],
+      ),
+  },
+  {
+    name: 'pluralFormViolations: нет формы категории — красный',
+    run: () =>
+      assert.deepEqual(
+        pluralFormViolations(
+          new Map([
+            [
+              'ru.ts',
+              "'plurals.timelapseLinkFilterCount': { one: '%1 тип из %2' },",
+            ],
+          ]),
+          ['ru.ts'],
+          PLURAL_FIXTURE_EXPECTATIONS,
+        ),
+        ["locales/ru.ts: нет формы other для 'plurals.timelapseLinkFilterCount'"],
+      ),
+  },
+  {
+    name: 'pluralFormViolations: форма категории неверна — красный',
+    run: () =>
+      assert.deepEqual(
+        pluralFormViolations(
+          new Map([
+            [
+              'ru.ts',
+              "'plurals.timelapseLinkFilterCount': { one: 'неверно', other: '%1 типа из %2' },",
+            ],
+          ]),
+          ['ru.ts'],
+          PLURAL_FIXTURE_EXPECTATIONS,
+        ),
+        ['locales/ru.ts: форма one — ожидается «%1 тип из %2», в словаре «неверно»'],
+      ),
+  },
+  {
+    name: 'pluralFormViolations: лишняя форма категории — красный',
+    run: () =>
+      assert.deepEqual(
+        pluralFormViolations(
+          new Map([
+            [
+              'ru.ts',
+              "'plurals.timelapseLinkFilterCount': { one: '%1 тип из %2', other: '%1 типа из %2', many: 'лишняя' },",
+            ],
+          ]),
+          ['ru.ts'],
+          PLURAL_FIXTURE_EXPECTATIONS,
+        ),
+        ["locales/ru.ts: лишняя форма many для 'plurals.timelapseLinkFilterCount'"],
+      ),
+  },
+  {
+    name: 'pluralFormViolations: формы совпадают — чисто',
+    run: () =>
+      assert.deepEqual(
+        pluralFormViolations(
+          new Map([['ru.ts', FIXTURE_PLURAL_CLEAN]]),
+          ['ru.ts'],
+          PLURAL_FIXTURE_EXPECTATIONS,
+        ),
+        [],
+      ),
+  },
+  {
+    name: 'settingsColonViolations: пустая линия файлов — красный',
+    run: () =>
+      assert.deepEqual(
+        settingsColonViolations(new Map(), [], SETTINGS_LABEL_COLON_KEY),
+        ['линия TIMELAPSE_LOCALE_FILES пуста — двоеточия подписей настроек не проверяются'],
+      ),
+  },
+  {
+    name: 'settingsColonViolations: словарь не прочитан — красный',
+    run: () =>
+      assert.deepEqual(settingsColonViolations(new Map(), ['ru.ts'], SETTINGS_LABEL_COLON_KEY), [
+        'словарь ru.ts не прочитан',
+      ]),
+  },
+  {
+    name: 'settingsColonViolations: нет подписи фильтра — красный',
+    run: () =>
+      assert.deepEqual(
+        settingsColonViolations(
+          new Map([['ru.ts', FIXTURE_LOCALE_CLEAN]]),
+          ['ru.ts'],
+          SETTINGS_LABEL_COLON_KEY,
+        ),
+        ["locales/ru.ts: нет ключа 'timelapse.settings.linkFilter'"],
+      ),
+  },
+  {
+    name: 'settingsColonViolations: подпись фильтра без двоеточия — красный',
+    run: () =>
+      assert.deepEqual(
+        settingsColonViolations(
+          new Map([
+            ['ru.ts', "'timelapse.settings.scale': 'Масштаб',\n'timelapse.settings.linkFilter': 'Показывать типы связей',"],
+          ]),
+          ['ru.ts'],
+          SETTINGS_LABEL_COLON_KEY,
+        ),
+        ["locales/ru.ts: подпись 'timelapse.settings.linkFilter' без двоеточия на конце"],
+      ),
+  },
+  {
+    name: 'settingsColonViolations: лишнее двоеточие у другой подписи — красный',
+    run: () =>
+      assert.deepEqual(
+        settingsColonViolations(
+          new Map([
+            ['ru.ts', `${FIXTURE_COLON_CLEAN}\n'timelapse.settings.quality': 'Качество:',`],
+          ]),
+          ['ru.ts'],
+          SETTINGS_LABEL_COLON_KEY,
+        ),
+        ["locales/ru.ts: лишнее двоеточие в подписи 'timelapse.settings.quality'"],
+      ),
+  },
+  {
+    name: 'settingsColonViolations: двоеточие только у фильтра — чисто',
+    run: () =>
+      assert.deepEqual(
+        settingsColonViolations(
+          new Map([['ru.ts', FIXTURE_COLON_CLEAN]]),
+          ['ru.ts'],
+          SETTINGS_LABEL_COLON_KEY,
+        ),
+        [],
+      ),
+  },
+  {
     name: 'assertionCountViolations: одна проверка — чисто',
     run: () => assert.deepEqual(assertionCountViolations('проба', 0, 1), []),
   },
@@ -1309,7 +1749,6 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
           'волна 15: индикатор фильтра — склоняемое «n типов из N»',
           'волна 15: крестик сброса фильтра — штатная кнопка-иконка',
           'волна 15: кнопка «Выбрать» открывает общий пикер',
-          'волна 15: две группы с заголовками settings-section-title',
           'волна 15: состав и порядок группы «Масштаб и ограничения»',
           'волна 15: состав и порядок группы «Параметры воспроизведения»',
           'волна 15: порядок групп в диалоге',
@@ -1319,6 +1758,58 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
           'волна 15: обе границы «без ограничений» дают period: null',
         ],
       ),
+  },
+  {
+    name: 'волна 17: проверки диалога настроек не сняты',
+    run: () =>
+      assert.deepEqual(
+        SETTINGS_FACADE_CHECKS.map((check) => check.name).filter((name) =>
+          name.startsWith('волна 17:'),
+        ),
+        [
+          'волна 17: поля дат — fieldInput type=date в wrapClearable',
+          'волна 17: очистка поля даты сбрасывает границу в «Без ограничений»',
+          'волна 17: «Указанная дата» по умолчанию — сегодня, поле доступно',
+          'волна 17: три группы — «Масштаб и ограничения», «Параметры схемы», «Параметры воспроизведения»',
+          'волна 17: состав группы «Параметры схемы» — min/max ширины имени',
+          'волна 17: поля px — границы 8–112 и 48–400',
+          'волна 17: единица px — штатная подпись после поля',
+          'волна 17: «Применить» передаёт min/max ширины имени',
+          'волна 17: оба segmentedControl размера s',
+          'волна 17: значение фильтра и крестик — одна группа, «Выбрать» правее',
+          'волна 17: ширина диалога — именованный модификатор dialog-timelapse-settings',
+        ],
+      ),
+  },
+  {
+    name: 'волна 15: проверки CSS диалога настроек не сняты',
+    run: () =>
+      assert.deepEqual(
+        SETTINGS_CSS_CHECKS.map((check) => check.name),
+        [
+          'класс пояснений убран',
+          'содержимое группы с отступом от края заголовка',
+          'между группами вертикальный отступ',
+          'волна 17: поле даты — ширина 132 px как у поля даты полосы',
+          'волна 17: крестик очистки скрыт у недоступного поля даты',
+          'волна 17: строки «Начало»/«Окончание» — отступ вложенности на шаг',
+          'волна 17: поле скорости под 5 символов (60–64 px)',
+          'волна 17: значение фильтра и крестик — одной неразрывной группой',
+          'волна 17: блок фильтра не переносится, «Выбрать» правее значения',
+          'волна 17: ширина диалога — модификатор по образцу dialog-stats',
+          'волна 17: ширина диалога — токен 680 px (подобрано стендом)',
+        ],
+      ),
+  },
+  {
+    name: 'волна 15: запрещённые ключи словарей не сняты',
+    run: () =>
+      assert.deepEqual(TIMELAPSE_ABSENT_LOCALE_KEYS, [
+        'timelapse.settings.periodHint',
+        'timelapse.settings.linkFilterHint',
+        'timelapse.settings.periodAll',
+        'timelapse.settings.periodCustom',
+      ]),
   },
 ];
 
@@ -1356,6 +1847,20 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'localeKeyAbsentViolations: словарь не прочитан — красный',
   'localeKeyAbsentViolations: лишний ключ есть — красный',
   'localeKeyAbsentViolations: ключей нет — чисто',
+  'pluralFormViolations: пустая линия ожиданий — красный',
+  'pluralFormViolations: нет ожиданий для словаря — красный',
+  'pluralFormViolations: словарь не прочитан — красный',
+  'pluralFormViolations: нет блока ключа — красный',
+  'pluralFormViolations: нет формы категории — красный',
+  'pluralFormViolations: форма категории неверна — красный',
+  'pluralFormViolations: лишняя форма категории — красный',
+  'pluralFormViolations: формы совпадают — чисто',
+  'settingsColonViolations: пустая линия файлов — красный',
+  'settingsColonViolations: словарь не прочитан — красный',
+  'settingsColonViolations: нет подписи фильтра — красный',
+  'settingsColonViolations: подпись фильтра без двоеточия — красный',
+  'settingsColonViolations: лишнее двоеточие у другой подписи — красный',
+  'settingsColonViolations: двоеточие только у фильтра — чисто',
   'assertionCountViolations: одна проверка — чисто',
   'assertionCountViolations: нулевое число — красный',
   'assertionCountViolations: две проверки — красный',
@@ -1366,6 +1871,9 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'positiveCheckViolations: шаблон найден — чисто',
   'positiveCheckViolations: шаблон не найден — красный',
   'волна 15: проверки диалога настроек не сняты',
+  'волна 17: проверки диалога настроек не сняты',
+  'волна 15: проверки CSS диалога настроек не сняты',
+  'волна 15: запрещённые ключи словарей не сняты',
 ];
 
 /**
@@ -1466,6 +1974,30 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
       /it\(\s*'полоса — единый ряд: ползунок на оси и вид захвата \(ревизия 24bd993c\)',\s*\(\)\s*=>\s*\{[\s\S]*?requirementCheckViolations\([\s\S]*?SINGLE_ROW_CHECKS[\s\S]*?\}\);/,
     reason: 'it проверки единого ряда полосы снят или его вызовы изменены',
   },
+  {
+    name: 'якорь: CSS диалога настроек проверяются',
+    pattern:
+      /it\(\s*'полоса собирается фасадами lib\/ui, классы объявлены в CSS',\s*\(\)\s*=>\s*\{[\s\S]*?requirementCheckViolations\(settingsCss,\s*SETTINGS_CSS_CHECKS,\s*'SETTINGS_CSS_CHECKS',?\s*\)/,
+    reason: 'it проверки CSS диалога настроек снят или вызов requirementCheckViolations(..., SETTINGS_CSS_CHECKS, ...) убран',
+  },
+  {
+    name: 'якорь: запрещённые ключи словарей проверяются',
+    pattern:
+      /it\(\s*'ключи таймлапса есть во всех трёх словарях',\s*\(\)\s*=>\s*\{[\s\S]*?localeKeyAbsentViolations\(catalogs,\s*TIMELAPSE_LOCALE_FILES,\s*TIMELAPSE_ABSENT_LOCALE_KEYS\)/,
+    reason: 'it проверки отсутствия ключей снят или вызов localeKeyAbsentViolations убран',
+  },
+  {
+    name: 'якорь: точные формы склонения проверяются',
+    pattern:
+      /it\(\s*'ключи таймлапса есть во всех трёх словарях',\s*\(\)\s*=>\s*\{[\s\S]*?pluralFormViolations\(catalogs,\s*TIMELAPSE_LOCALE_FILES,\s*TIMELAPSE_PLURAL_FORMS\)/,
+    reason: 'it проверки точных форм склонения снят или вызов pluralFormViolations убран',
+  },
+  {
+    name: 'якорь: двоеточие подписи фильтра проверяется',
+    pattern:
+      /it\(\s*'ключи таймлапса есть во всех трёх словарях',\s*\(\)\s*=>\s*\{[\s\S]*?settingsColonViolations\(catalogs,\s*TIMELAPSE_LOCALE_FILES,\s*SETTINGS_LABEL_COLON_KEY\)/,
+    reason: 'it проверки двоеточия подписи фильтра снят или вызов settingsColonViolations убран',
+  },
 ];
 
 const GUARD_POSITIVE_BASELINE: readonly string[] = [
@@ -1485,6 +2017,10 @@ const GUARD_POSITIVE_BASELINE: readonly string[] = [
   'якорь: самопроверка логики сторожа исполняется',
   'якорь: линия имён кейсов самопроверки удерживается',
   'якорь: полоса — единый ряд (ползунок на оси)',
+  'якорь: CSS диалога настроек проверяются',
+  'якорь: запрещённые ключи словарей проверяются',
+  'якорь: точные формы склонения проверяются',
+  'якорь: двоеточие подписи фильтра проверяется',
 ];
 
 describe('guard: полоса времени таймлапса (17938f0d, волна 3 ТП aa432b2b)', () => {
@@ -1510,6 +2046,8 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
   it('полоса собирается фасадами lib/ui, классы объявлены в CSS', () => {
     const timeStrip = source('lib/timelapse/time-strip.ts');
     const css = source('styles/screens/timelapse.css');
+    const dialogsCss = source('styles/dialogs.css');
+    const tokensCss = source('styles/tokens.css');
     assert.equal(
       timeStrip,
       directRead('lib/timelapse/time-strip.ts'),
@@ -1519,6 +2057,16 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
       css,
       directRead('styles/screens/timelapse.css'),
       'общее чтение timelapse.css разошлось с прямым',
+    );
+    assert.equal(
+      dialogsCss,
+      directRead('styles/dialogs.css'),
+      'общее чтение dialogs.css разошлось с прямым',
+    );
+    assert.equal(
+      tokensCss,
+      directRead('styles/tokens.css'),
+      'общее чтение tokens.css разошлось с прямым',
     );
     assert.deepEqual(facadeViolations(directRead('lib/timelapse/time-strip.ts')), []);
     assert.deepEqual(
@@ -1536,12 +2084,13 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
       ),
       [],
     );
+    const settingsCss = [
+      directRead('styles/screens/timelapse.css'),
+      directRead('styles/dialogs.css'),
+      directRead('styles/tokens.css'),
+    ].join('\n');
     assert.deepEqual(
-      requirementCheckViolations(
-        directRead('styles/screens/timelapse.css'),
-        SETTINGS_CSS_CHECKS,
-        'SETTINGS_CSS_CHECKS',
-      ),
+      requirementCheckViolations(settingsCss, SETTINGS_CSS_CHECKS, 'SETTINGS_CSS_CHECKS'),
       [],
     );
   });
@@ -1574,6 +2123,14 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
     );
     assert.deepEqual(
       localeKeyAbsentViolations(catalogs, TIMELAPSE_LOCALE_FILES, TIMELAPSE_ABSENT_LOCALE_KEYS),
+      [],
+    );
+    assert.deepEqual(
+      pluralFormViolations(catalogs, TIMELAPSE_LOCALE_FILES, TIMELAPSE_PLURAL_FORMS),
+      [],
+    );
+    assert.deepEqual(
+      settingsColonViolations(catalogs, TIMELAPSE_LOCALE_FILES, SETTINGS_LABEL_COLON_KEY),
       [],
     );
   });
@@ -1694,12 +2251,12 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '84b5c071588a7e05';
+const SELF_SOURCE_SKELETON_HASH = 'a5675e28c827aabf';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
-  { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: '83aa87a1d50dbd92' },
+  { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: '6337efa6f0ff1076' },
   { name: 'константы требований полосы и настроек на месте', hash: 'cac4355f0df3c7c8' },
-  { name: 'ключи таймлапса есть во всех трёх словарях', hash: 'cb231bc705f651af' },
+  { name: 'ключи таймлапса есть во всех трёх словарях', hash: 'e3f52ba80b31a891' },
   { name: 'экран и настройки связаны с модулем полосы, историей, отбором и поиском', hash: '6e30dfff46cce902' },
   { name: 'панель условий отбора таймлапса — на общей фабрике и сохраняет наборы', hash: '7e3ebe006ddb912d' },
   { name: 'самопроверка логики сторожа', hash: '291cbbfa1b97f813' },

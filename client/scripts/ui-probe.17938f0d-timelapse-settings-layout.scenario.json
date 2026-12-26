@@ -1,6 +1,6 @@
 {
   "name": "17938f0d-timelapse-settings-layout",
-  "description": "Волна 15 (задача 17938f0d): диалог настроек таймлапса по схеме заказчика. Сид ui-probe.17938f0d-timelapse-seed.mjs заводит историю сети и пять пользовательских типов связей (вместе с корневым типом и строкой «Структура» — 6 источников пикера). Сценарий проверяет: две группы с заголовками .settings-section-title и порядок полей в них; заголовки и подписи из словаря; отсутствие пояснений (.timelapse-settings-hint) и переключателя «вся история / ограничить периодом»; роль диалога m; поля дат видимы, недоступны в режиме без даты (ввод и обе кнопки, фокус не берёт) и доступны в режиме «Указанная дата»; крестик очистки скрыт при пустом значении; сброс очистки переводит границу в «Без ограничений»; сохранённый период «дата + текущая дата» и признак режима периода у вида; индикатор фильтра типов связей «все типы» и склоняемое «1 тип из 6» / «2 типа из 6» / «5 типов из 6» через штатный пикер; крестик недоступен при «всех типах» и сбрасывает частичный фильтр к «все типы»; компактная ширина полей дат; отсутствие горизонтальной прокрутки на обычном и узком окне. Только программные ассерты, без скриншотов. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.17938f0d-timelapse-settings-layout.scenario.json --out .tmp/17938f0d/gui-settings-layout.",
+  "description": "Волна 15 и волна 17 (задача 17938f0d): диалог настроек таймлапса по схеме заказчика и замечаниям 26.12.2026. Сид ui-probe.17938f0d-timelapse-seed.mjs заводит историю сети и пять пользовательских типов связей (вместе с корневым типом и строкой «Структура» — 6 источников пикера). Сценарий проверяет: три группы (Масштаб и ограничения → Параметры схемы → Параметры воспроизведения) с заголовками .settings-section-title и порядком строк; подписи из словаря ru/en/zh; «Показывать типы связей:» — двоеточие только у этой подписи; отсутствие пояснений (.timelapse-settings-hint) и переключателя «вся история / ограничить периодом»; роль диалога m и именованный модификатор dialog-timelapse-settings (ширина 680–700 px); поля дат как в редакторе мысли — fieldInput type=date в обёртке wrapClearable шириной 132 px, старых .date-field нет; «Без ограничений» — пустое недоступное поле, «Текущая дата» — сегодняшняя дата недоступно (крестик скрыт CSS), «Указанная дата» — доступно, по умолчанию сегодня; очистка переводит границу в «Без ограничений»; отступ строк «Начало»/«Окончание» на шаг (--space-6) от «Отображаемого периода» без сдвига на колонку подписи; значение фильтра с крестиком одной неразрывной группой, «Выбрать» правее, при «всех типах» крестик виден и недоступен; поле скорости и поля px — 60–64 px, подписи единиц «px»; оба segmentedControl размера s, «Качество ролика» в одну строку; группа «Параметры схемы» — два целых поля (24/160, границы 8–112 и 48–400) с прижатием к границе и возвратом последнего корректного; сохранённый период «дата + текущая дата» и «обе границы без ограничений → period: null» (data-timelapse-period-mode=all); «Применить» передаёт размеры имён в движок без перезагрузки; склоняемое «1 тип из 6» / «2 типа из 6» / «5 типов из 6» через штатный пикер и сброс к «все типы»; отсутствие горизонтальной прокрутки при 620×760. Запуск (ru/en/zh — через --server-language): node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.17938f0d-timelapse-settings-layout.scenario.json --server-language ru --out .tmp/17938f0d/gui-settings-layout.",
   "timeout": 300000,
   "stand": {
     "stubMain": true,
@@ -8,16 +8,20 @@
   },
   "texts": {
     "groupScale": { "ru": "Масштаб и ограничения", "en": "Scale and limits", "zh": "缩放与限制" },
+    "groupGraph": { "ru": "Параметры схемы", "en": "Graph settings", "zh": "图表参数" },
     "groupPlayback": { "ru": "Параметры воспроизведения", "en": "Playback settings", "zh": "播放参数" },
     "scale": { "ru": "Детальность полосы хронологии", "en": "Timeline strip detail", "zh": "时间条精细度" },
     "period": { "ru": "Отображаемый период", "en": "Displayed period", "zh": "显示的时期" },
     "periodFrom": { "ru": "Начало", "en": "Start", "zh": "开始" },
     "periodTo": { "ru": "Окончание", "en": "End", "zh": "结束" },
     "hideInactive": { "ru": "Скрывать неактуальные мысли", "en": "Hide inactive thoughts", "zh": "隐藏非当前想法" },
-    "linkFilter": { "ru": "Показывать типы связей", "en": "Show link types", "zh": "显示连线类型" },
+    "linkFilter": { "ru": "Показывать типы связей:", "en": "Show link types:", "zh": "显示连线类型：" },
     "periodBoundUnbounded": { "ru": "Без ограничений", "en": "No limit", "zh": "无限制" },
     "periodBoundToday": { "ru": "Текущая дата", "en": "Current date", "zh": "当前日期" },
     "periodBoundDate": { "ru": "Указанная дата", "en": "Specified date", "zh": "指定日期" },
+    "minNameWidth": { "ru": "Минимальный размер мысли для отображения текста", "en": "Minimum thought size for text display", "zh": "显示文本的最小思想尺寸" },
+    "maxNameWidth": { "ru": "Максимальная ширина подписи мысли", "en": "Maximum thought label width", "zh": "想法标签最大宽度" },
+    "px": { "ru": "px", "en": "px", "zh": "px" },
     "speed": { "ru": "Скорость", "en": "Speed", "zh": "速度" },
     "speedUnit": { "ru": "дней в секунду", "en": "days per second", "zh": "天/秒" },
     "quality": { "ru": "Качество ролика", "en": "Video quality", "zh": "视频质量" },
@@ -64,38 +68,65 @@
     },
     {
       "name": "layout-and-labels",
-      "probe": "(() => { const root = document.querySelector('.timelapse-settings'); if (root === null) return { reason: 'no-settings' }; const groups = [...root.querySelectorAll('.timelapse-settings-group')]; const titles = groups.map((g) => g.querySelector('.settings-section-title')?.textContent ?? ''); const g0 = groups[0]; const g1 = groups[1]; const g0Labels = g0 === undefined ? [] : [...g0.querySelectorAll('.timelapse-settings-label')].map((n) => n.textContent); const g1Labels = g1 === undefined ? [] : [...g1.querySelectorAll('.timelapse-settings-label')].map((n) => n.textContent); const order0 = g0 === undefined ? [] : [...g0.querySelectorAll('.timelapse-settings-scale, .timelapse-settings-period-bounds, .timelapse-settings-hide-inactive, .timelapse-settings-link-filter')].map((n) => n.classList.contains('timelapse-settings-scale') ? 'scale' : n.classList.contains('timelapse-settings-period-bounds') ? 'period' : n.classList.contains('timelapse-settings-hide-inactive') ? 'hideInactive' : 'linkFilter'); const order1 = g1 === undefined ? [] : [...g1.querySelectorAll('.timelapse-settings-speed-input, .timelapse-settings-quality')].map((n) => n.classList.contains('timelapse-settings-speed-input') ? 'speed' : 'quality'); const segs = [...root.querySelectorAll('.ui-segmented')]; const dateFields = [...root.querySelectorAll('.timelapse-settings-period-date .date-field')]; const dateWidths = dateFields.map((f) => Math.round(f.getBoundingClientRect().width)); const inputWidths = [...root.querySelectorAll('.timelapse-settings-period-date .date-field-input')].map((i) => Math.round(i.getBoundingClientRect().width)); const dialog = document.querySelector('.dialog-box'); const body = document.querySelector('.dialog-body'); const reset = root.querySelector('.timelapse-settings-link-filter-reset'); const selectBtn = root.querySelector('.timelapse-settings-link-filter-select'); const summary = root.querySelector('.timelapse-settings-link-filter-summary'); const periodFrom = root.querySelector('.timelapse-settings-period-from .timelapse-settings-period-mode'); return { groupCount: groups.length, titles, g0Labels, hideLabel: g0?.querySelector('.timelapse-settings-hide-inactive .ui-choice-row-label')?.textContent ?? '', g1Labels, speedUnit: g1?.querySelector('.timelapse-settings-speed-unit')?.textContent ?? '', order0, order1, segCount: segs.length, segButtons: segs.map((s) => s.querySelectorAll('.ui-btn').length), hintCount: root.querySelectorAll('.timelapse-settings-hint').length, selectLabel: (selectBtn?.textContent ?? '').trim(), resetTitle: reset?.getAttribute('title') ?? '', resetDisabled: reset?.disabled === true, summaryText: (summary?.textContent ?? '').trim(), periodModeCount: root.querySelectorAll('.timelapse-settings-period-mode').length, dateFieldCount: dateFields.length, periodModes: [...root.querySelectorAll('.timelapse-settings-period-mode')].map((s) => s.value), optionLabels: [...(periodFrom?.querySelectorAll('option') ?? [])].map((o) => o.textContent), dialogSize: dialog?.getAttribute('data-dialog-size') ?? '', datesCompact: dateWidths.length === 2 && dateWidths.every((w) => w > 80 && w <= 200) && inputWidths.length === 2 && inputWidths.every((w) => w >= 60 && w <= 120), noHorizontalScroll: root.scrollWidth <= root.clientWidth + 1 && body !== null && body.scrollWidth <= body.clientWidth + 1 }; })()",
+      "probe": "(() => { const root = document.querySelector('.timelapse-settings'); if (root === null) return { reason: 'no-settings' }; const groups = [...root.querySelectorAll('.timelapse-settings-group')]; const titles = groups.map((g) => g.querySelector('.settings-section-title')?.textContent ?? ''); const g0 = groups[0]; const g1 = groups[1]; const g2 = groups[2]; const labelsOf = (g) => g === undefined ? [] : [...g.querySelectorAll('.timelapse-settings-label')].map((n) => n.textContent); const g0Labels = labelsOf(g0); const g1Labels = labelsOf(g1); const g2Labels = labelsOf(g2); const order0 = g0 === undefined ? [] : [...g0.querySelectorAll('.timelapse-settings-scale, .timelapse-settings-period-bounds, .timelapse-settings-hide-inactive, .timelapse-settings-link-filter')].map((n) => n.classList.contains('timelapse-settings-scale') ? 'scale' : n.classList.contains('timelapse-settings-period-bounds') ? 'period' : n.classList.contains('timelapse-settings-hide-inactive') ? 'hideInactive' : 'linkFilter'); const order1 = g1 === undefined ? [] : [...g1.querySelectorAll('.timelapse-settings-min-name-width-input, .timelapse-settings-max-name-width-input')].map((n) => n.classList.contains('timelapse-settings-min-name-width-input') ? 'minNameWidth' : 'maxNameWidth'); const order2 = g2 === undefined ? [] : [...g2.querySelectorAll('.timelapse-settings-speed-input, .timelapse-settings-quality')].map((n) => n.classList.contains('timelapse-settings-speed-input') ? 'speed' : 'quality'); const segs = [...root.querySelectorAll('.ui-segmented')]; const segButtons = segs.map((s) => s.querySelectorAll('.ui-btn').length); const segSizesS = segs.length === 2 && segs.every((s) => { const bs = [...s.querySelectorAll('.ui-btn')]; return bs.length > 0 && bs.every((b) => b.classList.contains('ui-btn--s')); }); const lfControl = root.querySelector('.timelapse-settings-link-filter'); const lfRow = lfControl?.parentElement ?? null; const lfLabel = lfRow?.querySelector('.timelapse-settings-label') ?? null; const summary = root.querySelector('.timelapse-settings-link-filter-summary'); const reset = root.querySelector('.timelapse-settings-link-filter-reset'); const selectBtn = root.querySelector('.timelapse-settings-link-filter-select'); const valueGroup = root.querySelector('.timelapse-settings-link-filter-value'); const textNodes = [...root.querySelectorAll('.timelapse-settings-label, .settings-section-title, .ui-choice-row-label')]; const colonEnd = (node) => /[:：]\\s*$/.test((node.textContent ?? '').trim()); const colonOnlyLinkFilter = lfLabel !== null && colonEnd(lfLabel) && textNodes.filter((node) => node !== lfLabel).every((node) => !colonEnd(node)); const resetStyle = reset ? getComputedStyle(reset) : null; const resetRect = reset?.getBoundingClientRect(); const summaryRect = summary?.getBoundingClientRect(); const groupRect = valueGroup?.getBoundingClientRect(); const selectRect = selectBtn?.getBoundingClientRect(); const labelRect = lfLabel?.getBoundingClientRect(); const resetAfterSummary = resetRect !== undefined && summaryRect !== undefined && resetRect.left >= summaryRect.right - 1; const resetTight = resetRect !== undefined && summaryRect !== undefined && resetRect.left - summaryRect.right <= 12; const valueInValueColumn = summaryRect !== undefined && labelRect !== undefined && summaryRect.left >= labelRect.right - 1; const selectRightOfValue = selectRect !== undefined && groupRect !== undefined && selectRect.left >= groupRect.right - 1; const bounds = g0?.querySelector('.timelapse-settings-period-bounds'); const boundsStyle = bounds ? getComputedStyle(bounds) : null; const fromGroup = root.querySelector('.timelapse-settings-period-from'); const periodLabel = g0?.querySelector('.timelapse-settings-row--wrap > .timelapse-settings-label') ?? null; const boundsRect = bounds?.getBoundingClientRect(); const fromLabelRect = fromGroup?.querySelector('.timelapse-settings-label')?.getBoundingClientRect(); const boundsIndent12 = boundsStyle !== null && parseFloat(boundsStyle.paddingLeft) === 12; const indentFromPeriodLabel = boundsRect !== undefined && fromLabelRect !== undefined ? Math.round(fromLabelRect.left - boundsRect.left) : -1; const dateWraps = [...root.querySelectorAll('.timelapse-settings-period-date .ui-clearable')]; const dateInputs = [...root.querySelectorAll('.timelapse-settings-period-date .ui-input')]; const datesWidth132 = dateWraps.length === 2 && dateWraps.every((w) => Math.abs(w.getBoundingClientRect().width - 132) <= 1); const dateWrapsClearable = dateWraps.length === 2 && dateWraps.every((w) => w.querySelector('.timelapse-settings-period-date .ui-input') !== null && w.querySelector('.ui-clearable-btn') !== null); const dateInputsAreDate = dateInputs.length === 2 && dateInputs.every((i) => i.getAttribute('type') === 'date'); const pxInputs = [...root.querySelectorAll('.timelapse-settings-px-input')]; const pxDefaults = pxInputs.map((i) => i.value); const pxMins = pxInputs.map((i) => i.getAttribute('min')); const pxMaxs = pxInputs.map((i) => i.getAttribute('max')); const pxWidthsOk = pxInputs.length === 2 && pxInputs.every((i) => { const w = i.getBoundingClientRect().width; return w >= 60 && w <= 64; }); const pxUnits = [...root.querySelectorAll('.timelapse-settings-px-unit')].map((u) => u.textContent); const pxUnitCount = pxUnits.length; const speedInput = root.querySelector('.timelapse-settings-speed-input'); const speedWidth = speedInput ? Math.round(speedInput.getBoundingClientRect().width) : -1; const speedWidthOk = speedWidth >= 60 && speedWidth <= 64; const qualityControl = root.querySelector('.timelapse-settings-quality'); const qualityRow = qualityControl?.parentElement ?? null; const qualityLabel = qualityRow?.querySelector('.timelapse-settings-label') ?? null; const qLabelRect = qualityLabel?.getBoundingClientRect(); const qControlRect = qualityControl?.getBoundingClientRect(); const qRowRect = qualityRow?.getBoundingClientRect(); const qualityOneLine = qLabelRect !== undefined && qControlRect !== undefined && qRowRect !== undefined && qLabelRect.right <= qControlRect.left + 1 && Math.abs((qLabelRect.top + qLabelRect.height / 2) - (qControlRect.top + qControlRect.height / 2)) <= 6 && qRowRect.height <= Math.max(qLabelRect.height, qControlRect.height) + 4; const dialog = document.querySelector('.dialog-box'); const body = document.querySelector('.dialog-body'); const dialogRect = dialog?.getBoundingClientRect(); const dialogWidth = dialogRect ? Math.round(dialogRect.width) : -1; const periodFrom = root.querySelector('.timelapse-settings-period-from .timelapse-settings-period-mode'); const dialogSize = dialog?.getAttribute('data-dialog-size') ?? ''; const dialogModifier = dialog?.classList.contains('dialog-timelapse-settings') === true; return { groupCount: groups.length, titles, g0Labels, hideLabel: g0?.querySelector('.timelapse-settings-hide-inactive .ui-choice-row-label')?.textContent ?? '', g1Labels, g2Labels, speedUnit: g2?.querySelector('.timelapse-settings-speed-unit')?.textContent ?? '', pxUnits, pxUnitCount, order0, order1, order2, segCount: segs.length, segButtons, segSizesS, hintCount: root.querySelectorAll('.timelapse-settings-hint').length, colonOnlyLinkFilter, selectLabel: (selectBtn?.textContent ?? '').trim(), resetTitle: reset?.getAttribute('title') ?? '', resetDisabled: reset?.disabled === true, resetVisible: reset !== null && resetStyle !== null && resetStyle.display !== 'none' && resetStyle.visibility !== 'hidden' && (resetRect?.width ?? 0) > 0 && (resetRect?.height ?? 0) > 0, summaryText: (summary?.textContent ?? '').trim(), valueGroupHasBoth: valueGroup !== null && valueGroup !== undefined && summary !== null && summary !== undefined && reset !== null && reset !== undefined && valueGroup.contains(summary) && valueGroup.contains(reset), valueGroupInline: valueGroup !== null && valueGroup !== undefined && (getComputedStyle(valueGroup).display === 'inline-flex' || getComputedStyle(valueGroup).display === 'flex'), valueGroupNowrap: valueGroup !== null && valueGroup !== undefined && getComputedStyle(valueGroup).whiteSpace === 'nowrap' && lfControl !== null && lfControl !== undefined && getComputedStyle(lfControl).flexWrap === 'nowrap', resetAfterSummary, resetTight, valueInValueColumn, selectRightOfValue, boundsIndent12, indentFromPeriodLabel, periodModeCount: root.querySelectorAll('.timelapse-settings-period-mode').length, dateFieldCount: root.querySelectorAll('.date-field').length, dateInputCount: dateInputs.length, dateInputsAreDate, dateWrapsClearable, datesWidth132, periodModes: [...root.querySelectorAll('.timelapse-settings-period-mode')].map((s) => s.value), optionLabels: [...(periodFrom?.querySelectorAll('option') ?? [])].map((o) => o.textContent), pxDefaults, pxMins, pxMaxs, pxWidthsOk, speedWidthOk, qualityOneLine, dialogSize, dialogModifier, dialogWidth, noHorizontalScroll: root.scrollWidth <= root.clientWidth + 1 && body !== null && body.scrollWidth <= body.clientWidth + 1 }; })()",
       "expect": {
-        "groupCount": 2,
-        "titles": ["{{text:groupScale}}", "{{text:groupPlayback}}"],
+        "groupCount": 3,
+        "titles": ["{{text:groupScale}}", "{{text:groupGraph}}", "{{text:groupPlayback}}"],
         "g0Labels": ["{{text:scale}}", "{{text:period}}", "{{text:periodFrom}}", "{{text:periodTo}}", "{{text:linkFilter}}"],
         "hideLabel": "{{text:hideInactive}}",
-        "g1Labels": ["{{text:speed}}", "{{text:quality}}"],
+        "g1Labels": ["{{text:minNameWidth}}", "{{text:maxNameWidth}}"],
+        "g2Labels": ["{{text:speed}}", "{{text:quality}}"],
         "speedUnit": "{{text:speedUnit}}",
+        "pxUnits": ["{{text:px}}", "{{text:px}}"],
+        "pxUnitCount": 2,
         "order0": ["scale", "period", "hideInactive", "linkFilter"],
-        "order1": ["speed", "quality"],
+        "order1": ["minNameWidth", "maxNameWidth"],
+        "order2": ["speed", "quality"],
         "segCount": 2,
         "segButtons": [3, 3],
+        "segSizesS": true,
         "hintCount": 0,
+        "colonOnlyLinkFilter": true,
         "selectLabel": "{{text:select}}",
         "resetTitle": "{{text:linkFilterReset}}",
         "resetDisabled": true,
+        "resetVisible": true,
         "summaryText": "{{text:linkFilterAll}}",
+        "valueGroupHasBoth": true,
+        "valueGroupInline": true,
+        "valueGroupNowrap": true,
+        "resetAfterSummary": true,
+        "resetTight": true,
+        "valueInValueColumn": true,
+        "selectRightOfValue": true,
+        "boundsIndent12": true,
+        "indentFromPeriodLabel": 12,
         "periodModeCount": 2,
-        "dateFieldCount": 2,
+        "dateFieldCount": 0,
+        "dateInputCount": 2,
+        "dateInputsAreDate": true,
+        "dateWrapsClearable": true,
+        "datesWidth132": true,
         "periodModes": ["unbounded", "unbounded"],
         "optionLabels": ["{{text:periodBoundUnbounded}}", "{{text:periodBoundToday}}", "{{text:periodBoundDate}}"],
+        "pxDefaults": ["24", "160"],
+        "pxMins": ["8", "48"],
+        "pxMaxs": ["112", "400"],
+        "pxWidthsOk": true,
+        "speedWidthOk": true,
+        "qualityOneLine": true,
         "dialogSize": "m",
-        "datesCompact": true,
+        "dialogModifier": true,
+        "dialogWidth": 680,
         "noHorizontalScroll": true
       }
     },
     {
       "name": "dates-initial-disabled",
-      "probe": "(() => { const root = document.querySelector('.timelapse-settings'); if (root === null) return { reason: 'no-settings' }; const one = (which) => { const g = root.querySelector('.timelapse-settings-period-' + which); if (g === null) return { missing: true }; const input = g.querySelector('.date-field-input'); const pick = g.querySelector('.date-field-pick'); const clear = g.querySelector('.date-field-clear'); const field = g.querySelector('.date-field'); input?.focus(); return { visible: field !== null && field.getBoundingClientRect().width > 0, inputDisabled: input?.disabled === true, pickDisabled: pick?.disabled === true, clearDisabled: clear?.disabled === true, clearHidden: clear?.hidden === true, focusable: document.activeElement === input, value: input?.value ?? '' }; }; return { from: one('from'), to: one('to') }; })()",
+      "probe": "(() => { const root = document.querySelector('.timelapse-settings'); if (root === null) return { reason: 'no-settings' }; const one = (which) => { const g = root.querySelector('.timelapse-settings-period-' + which); if (g === null) return { missing: true }; const input = g.querySelector('.timelapse-settings-period-date .ui-input'); const clear = g.querySelector('.ui-clearable-btn'); const wrap = g.querySelector('.ui-clearable'); const clearStyle = clear ? getComputedStyle(clear) : null; const clearRect = clear?.getBoundingClientRect(); input?.focus(); return { type: input?.getAttribute('type') ?? '', value: input?.value ?? '', disabled: input?.disabled === true, clearHidden: clear?.hidden === true, clearDisplayNone: clearStyle?.display === 'none', clearVisible: clear !== null && clearStyle !== null && clearStyle.display !== 'none' && (clearRect?.width ?? 0) > 0 && (clearRect?.height ?? 0) > 0, focusable: document.activeElement === input, width132: wrap !== null && wrap !== undefined && Math.abs(wrap.getBoundingClientRect().width - 132) <= 1 }; }; return { from: one('from'), to: one('to') }; })()",
       "expect": {
-        "from": { "visible": true, "inputDisabled": true, "pickDisabled": true, "clearDisabled": true, "clearHidden": true, "focusable": false, "value": "" },
-        "to": { "visible": true, "inputDisabled": true, "pickDisabled": true, "clearDisabled": true, "clearHidden": true, "focusable": false, "value": "" }
+        "from": { "type": "date", "value": "", "disabled": true, "clearHidden": true, "clearDisplayNone": true, "clearVisible": false, "focusable": false, "width132": true },
+        "to": { "type": "date", "value": "", "disabled": true, "clearHidden": true, "clearDisplayNone": true, "clearVisible": false, "focusable": false, "width132": true }
       }
     },
     {
@@ -104,23 +135,23 @@
     },
     {
       "name": "from-date-enabled",
-      "probe": "(() => { const g = document.querySelector('.timelapse-settings-period-from'); const input = g?.querySelector('.date-field-input'); const pick = g?.querySelector('.date-field-pick'); const clear = g?.querySelector('.date-field-clear'); const sel = g?.querySelector('.timelapse-settings-period-mode'); if (!g || !input || !pick || !clear || !sel) return { missing: true }; input.focus(); return { select: sel.value, inputDisabled: input.disabled, pickDisabled: pick.disabled, clearDisabled: clear.disabled, clearHidden: clear.hidden, focusable: document.activeElement === input, valueFormat: input.value.length === 10 && input.value[4] === '-' && input.value[7] === '-' }; })()",
-      "expect": { "select": "date", "inputDisabled": false, "pickDisabled": false, "clearDisabled": false, "clearHidden": false, "focusable": true, "valueFormat": true }
+      "probe": "(() => { const g = document.querySelector('.timelapse-settings-period-from'); const input = g?.querySelector('.timelapse-settings-period-date .ui-input'); const clear = g?.querySelector('.ui-clearable-btn'); const sel = g?.querySelector('.timelapse-settings-period-mode'); if (!g || !input || !clear || !sel) return { missing: true }; const today = (() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; })(); const clearStyle = getComputedStyle(clear); const clearRect = clear.getBoundingClientRect(); input.focus(); return { select: sel.value, type: input.getAttribute('type'), inputDisabled: input.disabled, clearHidden: clear.hidden, clearDisplayNone: clearStyle.display === 'none', clearVisible: clearStyle.display !== 'none' && clearRect.width > 0 && clearRect.height > 0, focusable: document.activeElement === input, valueIsToday: input.value === today, valueFormat: /^\\d{4}-\\d{2}-\\d{2}$/.test(input.value) }; })()",
+      "expect": { "select": "date", "type": "date", "inputDisabled": false, "clearHidden": false, "clearDisplayNone": false, "clearVisible": true, "focusable": true, "valueIsToday": true, "valueFormat": true }
     },
-    { "name": "from-clear-click", "click": ".timelapse-settings-period-from .date-field-clear" },
+    { "name": "from-clear-click", "click": ".timelapse-settings-period-from .ui-clearable-btn" },
     {
       "name": "from-cleared-to-unbounded",
-      "probe": "(() => { const g = document.querySelector('.timelapse-settings-period-from'); const input = g?.querySelector('.date-field-input'); const pick = g?.querySelector('.date-field-pick'); const clear = g?.querySelector('.date-field-clear'); const sel = g?.querySelector('.timelapse-settings-period-mode'); if (!g || !input || !pick || !clear || !sel) return { missing: true }; return { select: sel.value, inputDisabled: input.disabled, pickDisabled: pick.disabled, clearDisabled: clear.disabled, clearHidden: clear.hidden, value: input.value }; })()",
-      "expect": { "select": "unbounded", "inputDisabled": true, "pickDisabled": true, "clearDisabled": true, "clearHidden": true, "value": "" }
+      "probe": "(() => { const g = document.querySelector('.timelapse-settings-period-from'); const input = g?.querySelector('.timelapse-settings-period-date .ui-input'); const clear = g?.querySelector('.ui-clearable-btn'); const sel = g?.querySelector('.timelapse-settings-period-mode'); if (!g || !input || !clear || !sel) return { missing: true }; const clearStyle = getComputedStyle(clear); return { select: sel.value, inputDisabled: input.disabled, clearHidden: clear.hidden, clearDisplayNone: clearStyle.display === 'none', value: input.value }; })()",
+      "expect": { "select": "unbounded", "inputDisabled": true, "clearHidden": true, "clearDisplayNone": true, "value": "" }
     },
     {
       "name": "from-date-set-exact",
-      "eval": "(() => { const sel = document.querySelector('.timelapse-settings-period-from .timelapse-settings-period-mode'); if (sel === null) throw new Error('no-from-select'); sel.value = 'date'; sel.dispatchEvent(new Event('change', { bubbles: true })); const input = document.querySelector('.timelapse-settings-period-from .date-field-input'); if (input === null) throw new Error('no-from-input'); input.value = '2026-10-15'; input.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const sel = document.querySelector('.timelapse-settings-period-from .timelapse-settings-period-mode'); if (sel === null) throw new Error('no-from-select'); sel.value = 'date'; sel.dispatchEvent(new Event('change', { bubbles: true })); const input = document.querySelector('.timelapse-settings-period-from .timelapse-settings-period-date .ui-input'); if (input === null) throw new Error('no-from-input'); input.value = '2026-10-15'; input.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "from-date-exact-check",
-      "probe": "(() => { const sel = document.querySelector('.timelapse-settings-period-from .timelapse-settings-period-mode'); const input = document.querySelector('.timelapse-settings-period-from .date-field-input'); return { select: sel?.value ?? '', value: input?.value ?? '', disabled: input?.disabled === true }; })()",
-      "expect": { "select": "date", "value": "2026-10-15", "disabled": false }
+      "probe": "(() => { const g = document.querySelector('.timelapse-settings-period-from'); const sel = g?.querySelector('.timelapse-settings-period-mode'); const input = g?.querySelector('.timelapse-settings-period-date .ui-input'); const clear = g?.querySelector('.ui-clearable-btn'); if (!g || !sel || !input || !clear) return { missing: true }; return { select: sel.value, value: input.value, disabled: input.disabled === true, clearVisible: clear.hidden === false && getComputedStyle(clear).display !== 'none' }; })()",
+      "expect": { "select": "date", "value": "2026-10-15", "disabled": false, "clearVisible": true }
     },
     {
       "name": "to-select-today",
@@ -128,8 +159,8 @@
     },
     {
       "name": "to-today-disabled",
-      "probe": "(() => { const g = document.querySelector('.timelapse-settings-period-to'); const input = g?.querySelector('.date-field-input'); const pick = g?.querySelector('.date-field-pick'); const clear = g?.querySelector('.date-field-clear'); const sel = g?.querySelector('.timelapse-settings-period-mode'); if (!g || !input || !pick || !clear || !sel) return { missing: true }; input.focus(); return { select: sel.value, inputDisabled: input.disabled, pickDisabled: pick.disabled, clearDisabled: clear.disabled, clearHidden: clear.hidden, focusable: document.activeElement === input, value: input.value }; })()",
-      "expect": { "select": "today", "inputDisabled": true, "pickDisabled": true, "clearDisabled": true, "clearHidden": true, "focusable": false, "value": "" }
+      "probe": "(() => { const g = document.querySelector('.timelapse-settings-period-to'); const input = g?.querySelector('.timelapse-settings-period-date .ui-input'); const clear = g?.querySelector('.ui-clearable-btn'); const sel = g?.querySelector('.timelapse-settings-period-mode'); if (!g || !input || !clear || !sel) return { missing: true }; const today = (() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; })(); const clearStyle = getComputedStyle(clear); input.focus(); return { select: sel.value, inputDisabled: input.disabled === true, valueIsToday: input.value === today, clearHidden: clear.hidden, clearDisplayNone: clearStyle.display === 'none', clearVisible: clearStyle.display !== 'none', focusable: document.activeElement === input }; })()",
+      "expect": { "select": "today", "inputDisabled": true, "valueIsToday": true, "clearHidden": false, "clearDisplayNone": true, "clearVisible": false, "focusable": false }
     },
     { "name": "open-picker-1", "click": ".timelapse-settings-link-filter-select" },
     {
@@ -215,6 +246,11 @@
       "probe": "(() => { const root = document.querySelector('.timelapse-settings'); return { summary: (root?.querySelector('.timelapse-settings-link-filter-summary')?.textContent ?? '').trim(), resetDisabled: root?.querySelector('.timelapse-settings-link-filter-reset')?.disabled === true }; })()",
       "expect": { "summary": "{{text:count5}}", "resetDisabled": false }
     },
+    {
+      "name": "indicator-count-5-layout",
+      "probe": "(() => { const root = document.querySelector('.timelapse-settings'); const group = root?.querySelector('.timelapse-settings-link-filter-value'); const s = root?.querySelector('.timelapse-settings-link-filter-summary'); const r = root?.querySelector('.timelapse-settings-link-filter-reset'); const b = root?.querySelector('.timelapse-settings-link-filter-select'); if (!root || !group || !s || !r || !b) return { missing: true }; const gr = group.getBoundingClientRect(); const sr = s.getBoundingClientRect(); const rr = r.getBoundingClientRect(); const br = b.getBoundingClientRect(); return { resetAfterSummary: rr.left >= sr.right - 1, resetTight: rr.left - sr.right <= 12, selectRightOfValue: br.left >= gr.right - 1, groupSingleLine: gr.height <= Math.max(sr.height, rr.height) + 2, resetVisible: getComputedStyle(r).display !== 'none' && rr.width > 0, noHorizontalScroll: root.scrollWidth <= root.clientWidth + 1 }; })()",
+      "expect": { "resetAfterSummary": true, "resetTight": true, "selectRightOfValue": true, "groupSingleLine": true, "resetVisible": true, "noHorizontalScroll": true }
+    },
     { "name": "reset-filter-5", "click": ".timelapse-settings-link-filter-reset" },
     {
       "name": "reset-filter-5-check",
@@ -233,8 +269,8 @@
     },
     {
       "name": "saved-state-period",
-      "probe": "(async () => { const raw = await window.etn.ui.getState('{{networkId}}', 'timelapse_state'); const s = typeof raw === 'string' ? JSON.parse(raw) : raw; const p = s?.period ?? null; return { hasPeriod: p !== null, fromKind: p?.from?.kind ?? '', fromDate: p?.from?.date ?? '', toKind: p?.to?.kind ?? '', filterCleared: s?.linkFilter === null || s?.linkFilter === undefined }; })()",
-      "expect": { "hasPeriod": true, "fromKind": "date", "fromDate": "2026-10-15", "toKind": "today", "filterCleared": true }
+      "probe": "(async () => { const raw = await window.etn.ui.getState('{{networkId}}', 'timelapse_state'); const s = typeof raw === 'string' ? JSON.parse(raw) : raw; const p = s?.period ?? null; return { hasPeriod: p !== null, fromKind: p?.from?.kind ?? '', fromDate: p?.from?.date ?? '', toKind: p?.to?.kind ?? '', minNameWidthPx: s?.minNameWidthPx ?? null, maxNameWidthPx: s?.maxNameWidthPx ?? null, filterCleared: s?.linkFilter === null || s?.linkFilter === undefined }; })()",
+      "expect": { "hasPeriod": true, "fromKind": "date", "fromDate": "2026-10-15", "toKind": "today", "minNameWidthPx": 24, "maxNameWidthPx": 160, "filterCleared": true }
     },
     { "name": "open-settings-again", "click": ".timelapse-toolbar .ui-btn--icon" },
     {
@@ -244,8 +280,67 @@
     },
     {
       "name": "restored-period-check",
-      "probe": "(() => { const root = document.querySelector('.timelapse-settings'); if (root === null) return { reason: 'no-settings' }; const from = root.querySelector('.timelapse-settings-period-from'); const to = root.querySelector('.timelapse-settings-period-to'); return { fromSelect: from?.querySelector('.timelapse-settings-period-mode')?.value ?? '', fromDate: from?.querySelector('.date-field-input')?.value ?? '', fromDisabled: from?.querySelector('.date-field-input')?.disabled === true, toSelect: to?.querySelector('.timelapse-settings-period-mode')?.value ?? '', toDisabled: to?.querySelector('.date-field-input')?.disabled === true, toPickDisabled: to?.querySelector('.date-field-pick')?.disabled === true, toClearDisabled: to?.querySelector('.date-field-clear')?.disabled === true, summary: (root.querySelector('.timelapse-settings-link-filter-summary')?.textContent ?? '').trim(), resetDisabled: root.querySelector('.timelapse-settings-link-filter-reset')?.disabled === true }; })()",
-      "expect": { "fromSelect": "date", "fromDate": "2026-10-15", "fromDisabled": false, "toSelect": "today", "toDisabled": true, "toPickDisabled": true, "toClearDisabled": true, "summary": "{{text:linkFilterAll}}", "resetDisabled": true }
+      "probe": "(() => { const root = document.querySelector('.timelapse-settings'); if (root === null) return { reason: 'no-settings' }; const from = root.querySelector('.timelapse-settings-period-from'); const to = root.querySelector('.timelapse-settings-period-to'); const fromInput = from?.querySelector('.timelapse-settings-period-date .ui-input'); const toInput = to?.querySelector('.timelapse-settings-period-date .ui-input'); const fromClear = from?.querySelector('.ui-clearable-btn'); const toClear = to?.querySelector('.ui-clearable-btn'); const today = (() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; })(); const body = document.querySelector('.dialog-body'); const reset = root.querySelector('.timelapse-settings-link-filter-reset'); const resetStyle = reset ? getComputedStyle(reset) : null; return { fromSelect: from?.querySelector('.timelapse-settings-period-mode')?.value ?? '', fromDate: fromInput?.value ?? '', fromDisabled: fromInput?.disabled === true, fromClearVisible: fromClear !== null && fromClear !== undefined && fromClear.hidden === false && getComputedStyle(fromClear).display !== 'none', toSelect: to?.querySelector('.timelapse-settings-period-mode')?.value ?? '', toDisabled: toInput?.disabled === true, toValueIsToday: toInput?.value === today, toClearHidden: toClear?.hidden === true, toClearDisplayNone: toClear !== null && toClear !== undefined && getComputedStyle(toClear).display === 'none', summary: (root.querySelector('.timelapse-settings-link-filter-summary')?.textContent ?? '').trim(), resetDisabled: reset?.disabled === true, resetVisible: reset !== null && reset !== undefined && resetStyle !== null && resetStyle.display !== 'none' && reset.getBoundingClientRect().width > 0, minValue: root.querySelector('.timelapse-settings-min-name-width-input')?.value ?? '', maxValue: root.querySelector('.timelapse-settings-max-name-width-input')?.value ?? '', noHorizontalScroll: root.scrollWidth <= root.clientWidth + 1 && body !== null && body.scrollWidth <= body.clientWidth + 1 }; })()",
+      "expect": { "fromSelect": "date", "fromDate": "2026-10-15", "fromDisabled": false, "fromClearVisible": true, "toSelect": "today", "toDisabled": true, "toValueIsToday": true, "toClearHidden": false, "toClearDisplayNone": true, "summary": "{{text:linkFilterAll}}", "resetDisabled": true, "resetVisible": true, "minValue": "24", "maxValue": "160", "noHorizontalScroll": true }
+    },
+    {
+      "name": "set-both-unbounded",
+      "eval": "(() => { const root = document.querySelector('.timelapse-settings'); if (root === null) throw new Error('no-settings'); const fromClear = root.querySelector('.timelapse-settings-period-from .ui-clearable-btn'); if (fromClear === null) throw new Error('no-from-clear'); fromClear.click(); const sel = root.querySelector('.timelapse-settings-period-to .timelapse-settings-period-mode'); if (sel === null) throw new Error('no-to-select'); sel.value = 'unbounded'; sel.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "both-unbounded-check",
+      "probe": "(() => { const root = document.querySelector('.timelapse-settings'); const state = (which) => { const g = root?.querySelector('.timelapse-settings-period-' + which); if (g === null || g === undefined) return { missing: true }; const input = g.querySelector('.timelapse-settings-period-date .ui-input'); return { select: g.querySelector('.timelapse-settings-period-mode')?.value ?? '', inputDisabled: input?.disabled === true, value: input?.value ?? '' }; }; return { from: state('from'), to: state('to') }; })()",
+      "expect": { "from": { "select": "unbounded", "inputDisabled": true, "value": "" }, "to": { "select": "unbounded", "inputDisabled": true, "value": "" } }
+    },
+    {
+      "name": "settings-apply-unbounded",
+      "probe": "(() => { const d = [...document.querySelectorAll('.dialog-backdrop')].pop(); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); if (b === null || b === undefined) return 'no-apply'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "settings-applied-period-all",
+      "timeout": 30000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); if (view === null || document.querySelector('.timelapse-settings') !== null) return false; return view.dataset.timelapsePeriodMode === 'all' && view.dataset.timelapsePeriodFrom === 'unbounded' && view.dataset.timelapsePeriodTo === 'unbounded'; })()"
+    },
+    {
+      "name": "saved-state-period-null",
+      "probe": "(async () => { const raw = await window.etn.ui.getState('{{networkId}}', 'timelapse_state'); const s = typeof raw === 'string' ? JSON.parse(raw) : raw; return { hasPeriod: s?.period !== null && s?.period !== undefined, periodIsNull: s?.period === null, minNameWidthPx: s?.minNameWidthPx ?? null, maxNameWidthPx: s?.maxNameWidthPx ?? null }; })()",
+      "expect": { "hasPeriod": false, "periodIsNull": true, "minNameWidthPx": 24, "maxNameWidthPx": 160 }
+    },
+    { "name": "open-settings-px", "click": ".timelapse-toolbar .ui-btn--icon" },
+    {
+      "name": "settings-ready-px",
+      "timeout": 20000,
+      "waitFor": "(() => { const s = document.querySelector('.timelapse-settings .timelapse-settings-min-name-width-input'); return s !== null && s.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "px-clamp-and-edit",
+      "eval": "(() => { const root = document.querySelector('.timelapse-settings'); if (root === null) throw new Error('no-settings'); const min = root.querySelector('.timelapse-settings-min-name-width-input'); const max = root.querySelector('.timelapse-settings-max-name-width-input'); if (min === null || max === null) throw new Error('no-px-inputs'); const change = (input, value) => { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); return input.value; }; window.__pxCheck = { minHigh: change(min, '999'), minLow: change(min, '5'), minEmpty: change(min, ''), minBad: change(min, 'abc'), maxHigh: change(max, '999'), maxLow: change(max, '10') }; change(min, '100'); change(max, '120'); return 'ok'; })()"
+    },
+    {
+      "name": "px-after-clamp-and-edit",
+      "probe": "(() => { const root = document.querySelector('.timelapse-settings'); const min = root?.querySelector('.timelapse-settings-min-name-width-input'); const max = root?.querySelector('.timelapse-settings-max-name-width-input'); const c = window.__pxCheck ?? {}; return { minHigh: c.minHigh ?? '', minLow: c.minLow ?? '', minEmpty: c.minEmpty ?? '', minBad: c.minBad ?? '', maxHigh: c.maxHigh ?? '', maxLow: c.maxLow ?? '', min: min?.value ?? '', max: max?.value ?? '' }; })()",
+      "expect": { "minHigh": "112", "minLow": "8", "minEmpty": "8", "minBad": "8", "maxHigh": "400", "maxLow": "48", "min": "100", "max": "120" }
+    },
+    {
+      "name": "settings-apply-px",
+      "eval": "(() => { const view = document.querySelector('.timelapse-view'); const p = typeof window.__etnTimelapseProbe === 'function' ? window.__etnTimelapseProbe() : null; window.__pxBefore = { frames: p?.framesRendered ?? -1, thoughts: view?.dataset.timelapseHistoryThoughts ?? '', probeReady: p !== null }; const d = [...document.querySelectorAll('.dialog-backdrop')].pop(); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); if (b === null || b === undefined) throw new Error('no-apply'); b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "engine-got-px",
+      "timeout": 30000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); if (view === null || document.querySelector('.timelapse-settings') !== null) return false; const p = typeof window.__etnTimelapseProbe === 'function' ? window.__etnTimelapseProbe() : null; return p !== null && p.minNameWidthPx === 100 && p.maxNameWidthPx === 120; })()"
+    },
+    {
+      "name": "engine-px-applied",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const p = typeof window.__etnTimelapseProbe === 'function' ? window.__etnTimelapseProbe() : null; const before = window.__pxBefore ?? {}; return { minNameWidthPx: p?.minNameWidthPx ?? null, maxNameWidthPx: p?.maxNameWidthPx ?? null, dialogClosed: document.querySelector('.timelapse-settings') === null, historyStillReady: view?.dataset.timelapseHistoryState === 'ready', historyThoughtsSame: (view?.dataset.timelapseHistoryThoughts ?? '') === (before.thoughts ?? '') && (view?.dataset.timelapseHistoryThoughts ?? '') !== '', probeWasReady: before.probeReady === true, framesNotReset: p !== null && (p.framesRendered ?? -1) >= (before.frames ?? -1) && (before.frames ?? -1) > 0 }; })()",
+      "expect": { "minNameWidthPx": 100, "maxNameWidthPx": 120, "dialogClosed": true, "historyStillReady": true, "historyThoughtsSame": true, "probeWasReady": true, "framesNotReset": true }
+    },
+    { "name": "open-settings-narrow", "click": ".timelapse-toolbar .ui-btn--icon" },
+    {
+      "name": "settings-ready-narrow",
+      "timeout": 20000,
+      "waitFor": "(() => { const s = document.querySelector('.timelapse-settings .timelapse-settings-scale'); return s !== null && s.getBoundingClientRect().width > 0; })()"
     },
     {
       "name": "resize-narrow",
@@ -258,7 +353,7 @@
     },
     {
       "name": "narrow-no-horizontal-scroll",
-      "probe": "(() => { const root = document.querySelector('.timelapse-settings'); const body = document.querySelector('.dialog-body'); const box = document.querySelector('.dialog-box'); const rect = box?.getBoundingClientRect(); return { rootNoX: root !== null && root.scrollWidth <= root.clientWidth + 1, bodyNoX: body !== null && body.scrollWidth <= body.clientWidth + 1, docNoX: document.documentElement.scrollWidth <= window.innerWidth + 1, dialogFits: rect !== undefined && rect.left >= -1 && rect.right <= window.innerWidth + 1 }; })()",
+      "probe": "(() => { const root = document.querySelector('.timelapse-settings'); const body = document.querySelector('.dialog-body'); const box = document.querySelector('.dialog-box'); const rect = box?.getBoundingClientRect(); return { rootNoX: root !== null && root.scrollWidth <= root.clientWidth + 1, bodyNoX: body !== null && body.scrollWidth <= body.clientWidth + 1, docNoX: document.documentElement.scrollWidth <= window.innerWidth + 1, dialogFits: rect !== undefined && rect.left >= -1 && rect.right <= window.innerWidth + 1 && Math.round(rect.width) <= window.innerWidth - 40 + 2 }; })()",
       "expect": { "rootNoX": true, "bodyNoX": true, "docNoX": true, "dialogFits": true }
     }
   ]
