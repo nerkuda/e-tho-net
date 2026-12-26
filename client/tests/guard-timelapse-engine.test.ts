@@ -347,7 +347,7 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'подсветка периода: подпись над облачком цветом подсветки',
-    pattern: /ctx\.fillStyle = node\.highlighted \? highlightFrameCss : tokens\.text;/,
+    pattern: /ctx\.fillStyle = node\.highlighted \|\| node\.playbackNew \? highlightFrameCss : tokens\.text;/,
     reason: 'подпись НАД облачком — цветом подсветки, подпись ВНУТРИ — цветом мысли/типа (ревизия 6)',
   },
   {
@@ -764,6 +764,106 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     name: 'экспорт: readCanvasDotColor',
     pattern: /function readCanvasDotColor\(/,
     reason: 'цвет точечной сетки фона берётся из темы',
+  },
+  {
+    name: 'волна 12: подсветка наведения с задержкой 0.5 с и отменой при уходе',
+    pattern: /const pending = hoverHighlight\.pending;[\s\S]*?setTimeout\([\s\S]*?hoverHighlightActivate\(hoverHighlight, pending\)[\s\S]*?HOVER_HIGHLIGHT_DELAY_MS/,
+    reason: 'наведение на связь/мысль активирует подсветку через 0.5 с; уход курсора раньше отменяет таймер (волна 12)',
+  },
+  {
+    name: 'волна 12: подсветка наведения только на паузе и без Ctrl над мыслью',
+    pattern: /function refreshHoverHighlight\(\): void \{\s*setHoverHighlight\(hoverHighlightHover\(hoverHighlight, currentHoverTarget\(\), playing, ctrlHeld\)\);/,
+    reason: 'воспроизведение и Ctrl над мыслью (предпросмотр) отключают подсветку соседей (волна 12)',
+  },
+  {
+    name: 'волна 12: линия подсветки — цвет --warn, толщина +2 CSS px, непрозрачность 1',
+    pattern: /const lineWidth = \(linkWidthPx\(link\) \+ LINK_HIGHLIGHT_EXTRA_WIDTH_PX\) \/ scale;[\s\S]*?ctx\.strokeStyle = warnCss;[\s\S]*?ctx\.globalAlpha = 1;/,
+    reason: 'подсветка связи как верхний слой карты: --warn, базовая толщина +2 px, непрозрачность 1 (волна 12)',
+  },
+  {
+    name: 'волна 12: цвета подсветки из токенов темы --warn / --warn-glow',
+    pattern: /warn: read\('--warn', fallback\.warn\),\s*warnGlow: read\('--warn-glow', fallback\.warnGlow\),/,
+    reason: 'цвета подсветки читаются из дизайн-системы, а не заданы жёстко (волна 12)',
+  },
+  {
+    name: 'волна 12: мысли на концах связи — рамка --warn и ореол --warn-glow поверх облачков',
+    pattern: /paintCloud\(node, ctx, scaleNow, false, \{\s*borderColor: warnCss,\s*borderWidth: 2,\s*glowColor: warnGlowCss,\s*\}\);/,
+    reason: 'мысли на концах подсвеченных связей поднимаются поверх облачков с рамкой и ореолом, как .link-end карты (волна 12)',
+  },
+  {
+    name: 'волна 12: подсвеченные связи и мысли рисуются поверх облачков (afterRender)',
+    pattern: /const hover = collectHoverHighlight\(\);[\s\S]*?paintHighlightNodes\(ctx, scaleNow, hover\.nodes, now\);[\s\S]*?paintHighlightLinks\(ctx, scaleNow, hover\.links\);/,
+    reason: 'подсвеченные наведением связи и мысли поднимаются на верхний слой поверх облачков (волна 12)',
+  },
+  {
+    name: 'волна 12: интервал до следующего шага считается по событиям истории и скорости',
+    pattern: /function nextStepIntervalMs\(\): number \| null \{[\s\S]*?for \(const eventMs of index\.eventPeriods\)[\s\S]*?gapPlaybackSeconds\(gapMs, speedDaysPerSec\) > GAP_SKIP_SECONDS/,
+    reason: 'перелёт пачки не длиннее интервала до следующего шага: интервал считается по eventPeriods и скорости (волна 12)',
+  },
+  {
+    name: 'волна 12: демо-слой — одна пачка на кадр, короткий показ 0.4 с и перелёт по скорости и шагу',
+    pattern: /if \(playing && spawned\.length > 0\) \{[\s\S]*?demoPackLayout\(spawned\.length[\s\S]*?const stepMs = nextStepIntervalMs\(\);[\s\S]*?const schedule = demoPackSchedule\(stepMs, speedDaysPerSec\);[\s\S]*?const holdMs = schedule\.holdMs;[\s\S]*?const flightMs = schedule\.flightMs;[\s\S]*?const showIcons = demoShowIcons\(flightMs\);/,
+    reason: 'все новые мысли одного визуального кадра — одна пачка; показ короткий, перелёт по скорости и не длиннее шага (волна 12)',
+  },
+  {
+    name: 'волна 12: новый шаг мгновенно приземляет предыдущую пачку — на демо-слое одна пачка',
+    pattern: /if \(playing && spawned\.length > 0\) \{[\s\S]*?landAllDemo\(\);[\s\S]*?demoPackLayout\(spawned\.length/,
+    reason: 'демо-слой показывает только пачку текущего шага: следующий шаг не накладывается на неулетевшую пачку и не копит очередь (волна 12)',
+  },
+  {
+    name: 'волна 12: демо-мысль скрыта из обычной отрисовки и хит-теста до приземления',
+    pattern: /if \(!node\.visible\) return;\s*if \(isDemoActive\(node\)\) return;\s*if \(!isNodeOnScreen\(node, viewScaleNow\)\) return;/,
+    reason: 'демо-мысль не рисуется на основной схеме до приземления, но остаётся visible в графе и участвует в укладке (волна 12)',
+  },
+  {
+    name: 'волна 12: демо-мысль не участвует в хит-тесте',
+    pattern: /if \(!node\.visible\) return;\s*if \(isDemoActive\(node\)\) return;\s*if \(!isNodeOnScreen\(node, scaleNow\)\) return;/,
+    reason: 'клик/наведение не попадают в демо-облачко, которого нет на основной схеме (волна 12)',
+  },
+  {
+    name: 'волна 12: связи демо-мыслей скрыты до приземления без изменения физики связи',
+    pattern: /const LINK_VISIBILITY = \(link: TimelapseGraphLink\): boolean => \{[\s\S]*?return !isDemoActive\(link\.sNode, at\) && !isDemoActive\(link\.tNode, at\);/,
+    reason: 'связи демо-мыслей не рисуются до приземления без изменения link.visible/spring (волна 12)',
+  },
+  {
+    name: 'волна 12: перелёт в мировых координатах через graph2ScreenCoords текущего кадра',
+    pattern: /function demoVisualAt\(node: TimelapseNode, at: number\): DemoVisual \| null \{[\s\S]*?const t = demoEase\(Math\.min\(1, phase\.progress \/ DEMO_FLIGHT_LAND_FRACTION\)\);[\s\S]*?graph\.screen2GraphCoords\(demo\.slotX, demo\.slotY\)[\s\S]*?const wx = demoLerp\(start\.x, x, t\);[\s\S]*?graph\.graph2ScreenCoords\(wx, wy\)/,
+    reason: 'перелёт анимируется в мировых координатах с текущим transform камеры на каждом кадре и заканчивается ровно в точке узла (волна 12)',
+  },
+  {
+    name: 'волна 12: демо-слой рисуется поверх схемы в экранных px',
+    pattern: /for \(const node of nodes\) \{\s*if \(node\.demo === null \|\| !node\.visible\) continue;\s*paintDemoNode\(node, ctx, scaleNow, now\);/,
+    reason: 'демо-пачка рисуется поверх основной схемы с фиксированным экранным размером и цветом периода (волна 12)',
+  },
+  {
+    name: 'волна 12: демо-облачко с фиксированным экранным размером и подсветкой периода',
+    pattern: /paintCloud\(node, ctx, scaleNow, false, \{\s*center: \{ x: pt\.x, y: pt\.y \},\s*screenWidth: visual\.width,\s*screenHeight: visual\.height,\s*showIcon: node\.demo\.showIcons,\s*lit: true,/,
+    reason: 'демо-облачко — тот же силуэт с фиксированным размером пачки и обязательной подсветкой периода (волна 12)',
+  },
+  {
+    name: 'волна 12: новые мысли подсвечены цветом периода после входа в схему до смены периода',
+    pattern: /for \(const node of nodes\) \{\s*if \(node\.demo === null\) node\.playbackNew = false;\s*\}/,
+    reason: 'подсветка периода у новых мыслей гаснет на смене периода (волна 12)',
+  },
+  {
+    name: 'волна 12: пауза/стоп во время показа мгновенно приземляет пачку',
+    pattern: /\/\/ Пауза\/стоп во время показа \(волна 12\): пачка мгновенно приземляется\.\s*landAllDemo\(\);/,
+    reason: 'при паузе/стопе демо-объекты не зависают — мгновенно становятся обычными (волна 12)',
+  },
+  {
+    name: 'волна 12: иконки демо-облачка отключаются на быстрой скорости',
+    pattern: /drawCloudFill\(ctx, node, w, h, fg, opts\?\.showIcon !== false\);/,
+    reason: 'короткий показ демо-облачка — без иконок; медленный — с иконками (волна 12)',
+  },
+  {
+    name: 'волна 12: демо-слой обновляется в цикле кадров',
+    pattern: /if \(updateDemoStates\(now\)\) requestRedraw\(\);/,
+    reason: 'показ/перетекание получают кадры, после завершения мысль рисуется обычно (волна 12)',
+  },
+  {
+    name: 'волна 12: физика новой мысли не тронута демо-слоем (размер/позиция как раньше)',
+    pattern: /const \[x, y\] = cloudSpawnPosition\(i\);\s*node\.x = x;\s*node\.y = y;[\s\S]*?const \[vx, vy\] = cloudSpawnVelocity\(neighbors\);/,
+    reason: 'преддемонстрация — только рендер: спавн, скорость и размеры узла в графе прежние, физика не меняется (волна 12)',
   },
   {
     name: 'освобождение: _destructor',
@@ -1984,7 +2084,7 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'fc62ae4ef6078e70';
+const SELF_SOURCE_SKELETON_HASH = 'bbfbf1d7b8ac30cf';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '3f196730ebfdbcef' },

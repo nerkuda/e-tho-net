@@ -43,8 +43,23 @@ import {
   CLOUD_PAD_RIGHT_PX,
   CLOUD_PAD_Y_PX,
   CLOUD_SPAWN_JITTER,
+  DEMO_CLOUD_HEIGHT_PX,
+  DEMO_CLOUD_WIDTH_PX,
+  DEMO_FLIGHT_BASE_MS,
+  DEMO_FLIGHT_LAND_FRACTION,
+  DEMO_FLIGHT_MAX_MS,
+  DEMO_FLIGHT_MIN_MS,
+  DEMO_HOLD_MS,
+  DEMO_ICON_MIN_FLIGHT_MS,
+  DEMO_PACK_GAP_PX,
+  DEMO_PACK_MARGIN_PX,
+  DEMO_PACK_MIN_SCALE,
+  DEMO_STEP_MARGIN_MS,
   DRAG_LINK_STRENGTH_SCALE,
   DRAG_VELOCITY_DECAY,
+  HOVER_HIGHLIGHT_DELAY_MS,
+  IDLE_HOVER_HIGHLIGHT,
+  LINK_HIGHLIGHT_EXTRA_WIDTH_PX,
   cloudChargeStrength,
   cloudCornerRadius,
   cloudDetailFactor,
@@ -59,7 +74,17 @@ import {
   cloudSpawnVelocity,
   cloudSpringStrength,
   createIsolatedForce,
+  demoEase,
+  demoFlightMs,
+  demoLerp,
+  demoPackLayout,
+  demoPackSchedule,
+  demoPhaseAt,
+  demoShowIcons,
   FIT_ZOOM_MAX,
+  hoverHighlightActivate,
+  hoverHighlightHover,
+  hoverHighlightModifiers,
   isIsolatedDegree,
   type IsolatedForceNode,
   HIGHLIGHT_SIZE_SCALE,
@@ -648,5 +673,169 @@ describe('константы движка', () => {
     assert.ok(TIMELAPSE_ALPHA_MIN > 0 && TIMELAPSE_ALPHA_MIN < 1);
     assert.equal(TIMELAPSE_ALPHA_MIN, 0.01, 'штатный порог остывания d3 alphaMin (ревизия 2)');
     assert.ok(CLOUD_CHARGE_DISTANCE_MAX > 0);
+  });
+});
+
+describe('волна 12: преддемонстрация новых мыслей и подсветка наведения', () => {
+  it('цикл пачки: короткий показ 0.4 с на всех скоростях и заметный перелёт 0.3–0.8 с', () => {
+    assert.equal(HOVER_HIGHLIGHT_DELAY_MS, 500);
+    assert.equal(LINK_HIGHLIGHT_EXTRA_WIDTH_PX, 2);
+    assert.equal(DEMO_CLOUD_WIDTH_PX, 120);
+    assert.equal(DEMO_CLOUD_HEIGHT_PX, 44);
+    assert.ok(DEMO_HOLD_MS >= 300 && DEMO_HOLD_MS <= 500, 'показ 0.3–0.5 с на всех скоростях');
+    assert.equal(DEMO_HOLD_MS, 400);
+    assert.equal(DEMO_FLIGHT_BASE_MS, 800);
+    assert.equal(DEMO_FLIGHT_MIN_MS, 300);
+    assert.equal(DEMO_FLIGHT_MAX_MS, 800);
+    assert.equal(DEMO_STEP_MARGIN_MS, 40);
+    assert.equal(DEMO_ICON_MIN_FLIGHT_MS, 500);
+    assert.ok(DEMO_FLIGHT_LAND_FRACTION > 0.5 && DEMO_FLIGHT_LAND_FRACTION < 1);
+    assert.equal(demoFlightMs(0.5), 800, 'медленная — заметный перелёт 0.8 с');
+    assert.equal(demoFlightMs(1), 800);
+    assert.ok(Math.abs(demoFlightMs(2) - 800 / Math.sqrt(2)) < 1e-9);
+    assert.equal(demoFlightMs(10), 300, 'быстрая — короче, но не меньше 0.3 с');
+    assert.equal(demoFlightMs(30), 300);
+    assert.equal(demoFlightMs(0), 800, 'нулевая скорость — как 1 дн/с');
+    assert.equal(demoFlightMs(Number.NaN), 800);
+    assert.equal(demoShowIcons(demoFlightMs(0.5)), true);
+    assert.equal(demoShowIcons(demoFlightMs(1)), true);
+    assert.equal(demoShowIcons(demoFlightMs(2)), true);
+    assert.equal(demoShowIcons(demoFlightMs(10)), false);
+    assert.equal(demoShowIcons(demoFlightMs(30)), false);
+    assert.equal(demoShowIcons(500), true);
+    assert.equal(demoShowIcons(499), false);
+    assert.equal(demoShowIcons(Number.NaN), false);
+    // План цикла: показ всегда 400; перелёт усекается под следующий шаг, но не ниже 0.3 с.
+    assert.deepEqual(demoPackSchedule(null, 1), { holdMs: 400, flightMs: 800 });
+    assert.deepEqual(demoPackSchedule(3000, 1), { holdMs: 400, flightMs: 800 });
+    assert.deepEqual(demoPackSchedule(1000, 1), { holdMs: 400, flightMs: 560 });
+    assert.deepEqual(demoPackSchedule(900, 10), { holdMs: 400, flightMs: 300 });
+    assert.deepEqual(demoPackSchedule(700, 0.5), { holdMs: 400, flightMs: 800 });
+    assert.deepEqual(demoPackSchedule(0, 1), { holdMs: 400, flightMs: 800 });
+  });
+
+  it('фазы демо-слоя: показ hold → перелёт flow → done; плавность ease/lerp', () => {
+    assert.deepEqual(demoPhaseAt(1000, 400, 800, 1300), { phase: 'hold', progress: 0 });
+    assert.deepEqual(demoPhaseAt(1000, 400, 800, 1400), { phase: 'flow', progress: 0 });
+    const mid = demoPhaseAt(1000, 400, 800, 1800);
+    assert.equal(mid.phase, 'flow');
+    assert.ok(Math.abs(mid.progress - 0.5) < 1e-9);
+    const late = demoPhaseAt(1000, 400, 800, 2199);
+    assert.equal(late.phase, 'flow');
+    assert.ok(late.progress > 0.99 && late.progress < 1);
+    assert.deepEqual(demoPhaseAt(1000, 400, 800, 2200), { phase: 'done', progress: 1 });
+    assert.deepEqual(demoPhaseAt(1000, 400, 800, 9000), { phase: 'done', progress: 1 });
+    // Нулевой/нечисловой hold — сразу перелёт (пауза не зависает).
+    assert.equal(demoPhaseAt(0, 0, 800, 0).phase, 'flow');
+    assert.equal(demoPhaseAt(0, Number.NaN, 800, 100).phase, 'flow');
+    assert.equal(demoPhaseAt(0, 0, 800, 800).phase, 'done');
+    assert.equal(demoPhaseAt(0, 0, Number.NaN, 300).phase, 'done', 'нечисловой перелёт — минимум 0.3 с');
+    assert.equal(demoEase(0), 0);
+    assert.equal(demoEase(1), 1);
+    assert.equal(demoEase(0.5), 0.5);
+    assert.ok(demoEase(0.25) < 0.25, 'smoothstep медленнее стартует');
+    assert.equal(demoEase(-1), 0);
+    assert.equal(demoEase(2), 1);
+    assert.equal(demoEase(Number.NaN), 0);
+    assert.equal(demoEase(Math.min(1, DEMO_FLIGHT_LAND_FRACTION / DEMO_FLIGHT_LAND_FRACTION)), 1, 'к доле посадки t = 1');
+    assert.equal(demoLerp(10, 20, 0), 10);
+    assert.equal(demoLerp(10, 20, 1), 20);
+    assert.equal(demoLerp(10, 20, 0.25), 12.5);
+  });
+
+  it('раскладка пачки: сетка вокруг центра, без наложений, не выходит за холст, обходит занятые', () => {
+    const width = 800;
+    const height = 600;
+    const five = demoPackLayout(5, { width, height });
+    assert.equal(five.slots.length, 5);
+    assert.equal(five.width, DEMO_CLOUD_WIDTH_PX);
+    assert.equal(five.height, DEMO_CLOUD_HEIGHT_PX);
+    assert.equal(five.scale, 1);
+    assert.deepEqual(five.slots[0], { x: width / 2, y: height / 2 }, 'центр пачки — центр холста');
+    for (let i = 0; i < five.slots.length; i += 1) {
+      const a = five.slots[i]!;
+      assert.ok(Number.isFinite(a.x) && Number.isFinite(a.y));
+      assert.ok(a.x - five.width / 2 >= DEMO_PACK_MARGIN_PX - 1e-6, 'слева в поле');
+      assert.ok(a.x + five.width / 2 <= width - DEMO_PACK_MARGIN_PX + 1e-6, 'справа в поле');
+      assert.ok(a.y - five.height / 2 >= DEMO_PACK_MARGIN_PX - 1e-6, 'сверху в поле');
+      assert.ok(a.y + five.height / 2 <= height - DEMO_PACK_MARGIN_PX + 1e-6, 'снизу в поле');
+      for (let j = i + 1; j < five.slots.length; j += 1) {
+        const b = five.slots[j]!;
+        const apartX = Math.abs(a.x - b.x) >= five.width + DEMO_PACK_GAP_PX - 1e-6;
+        const apartY = Math.abs(a.y - b.y) >= five.height + DEMO_PACK_GAP_PX - 1e-6;
+        assert.ok(apartX || apartY, 'облачка пачки не накладываются');
+      }
+    }
+    // Занятое облачко в центре — пачка обходит его, ближайший свободный слот рядом.
+    const occupied = [{ x: width / 2, y: height / 2, width: 120, height: 44 }];
+    const one = demoPackLayout(1, { width, height, occupied });
+    assert.equal(one.slots.length, 1);
+    const slot = one.slots[0]!;
+    assert.ok(
+      Math.abs(slot.x - width / 2) >= (120 + one.width) / 2 + DEMO_PACK_GAP_PX - 1e-6 ||
+        Math.abs(slot.y - height / 2) >= (44 + one.height) / 2 + DEMO_PACK_GAP_PX - 1e-6,
+      'свободный слот не пересекает занятое демо-облачко',
+    );
+    // Маленький холст: пачка уменьшается равномерно, но остаётся в границах и в поле.
+    const small = demoPackLayout(2, { width: 300, height: 200 });
+    assert.equal(small.slots.length, 2);
+    assert.ok(small.scale < 1 && small.scale >= DEMO_PACK_MIN_SCALE);
+    assert.equal(small.width, Math.round(DEMO_CLOUD_WIDTH_PX * small.scale));
+    assert.equal(small.height, Math.round(DEMO_CLOUD_HEIGHT_PX * small.scale));
+    for (const s of small.slots) {
+      assert.ok(s.x - small.width / 2 >= DEMO_PACK_MARGIN_PX - 1e-6);
+      assert.ok(s.x + small.width / 2 <= 300 - DEMO_PACK_MARGIN_PX + 1e-6);
+      assert.ok(s.y - small.height / 2 >= DEMO_PACK_MARGIN_PX - 1e-6);
+      assert.ok(s.y + small.height / 2 <= 200 - DEMO_PACK_MARGIN_PX + 1e-6);
+    }
+    // Переполнение: десятки-сотни мыслей на малом холсте не вылезают за границы.
+    const many = demoPackLayout(200, { width: 300, height: 200 });
+    assert.equal(many.slots.length, 200);
+    assert.equal(many.scale, DEMO_PACK_MIN_SCALE);
+    for (const s of many.slots) {
+      assert.ok(s.x - many.width / 2 >= DEMO_PACK_MARGIN_PX - 1e-6);
+      assert.ok(s.x + many.width / 2 <= 300 - DEMO_PACK_MARGIN_PX + 1e-6);
+      assert.ok(s.y - many.height / 2 >= DEMO_PACK_MARGIN_PX - 1e-6);
+      assert.ok(s.y + many.height / 2 <= 200 - DEMO_PACK_MARGIN_PX + 1e-6);
+    }
+    assert.deepEqual(demoPackLayout(0, { width, height }).slots, []);
+    assert.deepEqual(demoPackLayout(-1, { width, height }).slots, []);
+  });
+
+  it('подсветка наведения: ожидание 0.5 с, смена/уход сбрасывают, Ctrl и воспроизведение блокируют мысль', () => {
+    assert.deepEqual(IDLE_HOVER_HIGHLIGHT, { pending: null, active: null });
+    const link = { kind: 'link' as const, id: 'L1' };
+    const node = { kind: 'node' as const, id: 'T1' };
+    const pendingLink = hoverHighlightHover(IDLE_HOVER_HIGHLIGHT, link, false, false);
+    assert.deepEqual(pendingLink, { pending: link, active: null });
+    assert.equal(hoverHighlightHover(pendingLink, link, false, false), pendingLink, 'та же цель — таймер не перезапускается');
+    const activeLink = hoverHighlightActivate(pendingLink, link);
+    assert.deepEqual(activeLink, { pending: null, active: link });
+    assert.equal(hoverHighlightActivate(pendingLink, node), pendingLink, 'чужая цель не активируется');
+    assert.deepEqual(hoverHighlightHover(activeLink, null, false, false), IDLE_HOVER_HIGHLIGHT, 'уход курсора гасит');
+    assert.deepEqual(hoverHighlightHover(activeLink, link, true, false), IDLE_HOVER_HIGHLIGHT, 'воспроизведение блокирует');
+    assert.equal(
+      hoverHighlightHover(IDLE_HOVER_HIGHLIGHT, link, false, true).pending,
+      link,
+      'Ctrl не мешает подсветке связи',
+    );
+    assert.deepEqual(
+      hoverHighlightHover(IDLE_HOVER_HIGHLIGHT, node, false, true),
+      IDLE_HOVER_HIGHLIGHT,
+      'Ctrl над мыслью — предпросмотр, подсветка соседей не включается',
+    );
+    const pendingNode = hoverHighlightHover(IDLE_HOVER_HIGHLIGHT, node, false, false);
+    assert.deepEqual(pendingNode, { pending: node, active: null });
+    const activeNode = hoverHighlightActivate(pendingNode, node);
+    assert.deepEqual(activeNode, { pending: null, active: node });
+    assert.deepEqual(hoverHighlightModifiers(activeNode, node, false, true), IDLE_HOVER_HIGHLIGHT, 'зажатый Ctrl гасит соседей');
+    assert.deepEqual(
+      hoverHighlightModifiers(IDLE_HOVER_HIGHLIGHT, node, false, false),
+      pendingNode,
+      'отпущенный Ctrl возвращает ожидание',
+    );
+    assert.equal(hoverHighlightModifiers(activeNode, node, false, false), activeNode);
+    assert.deepEqual(hoverHighlightModifiers(activeNode, null, false, false), IDLE_HOVER_HIGHLIGHT);
+    assert.deepEqual(hoverHighlightModifiers(activeNode, node, true, false), IDLE_HOVER_HIGHLIGHT);
   });
 });
