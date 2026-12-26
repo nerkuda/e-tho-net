@@ -74,6 +74,7 @@ import {
   cloudLinkDistance,
   cloudNameSuppressed,
   cloudNamesMode,
+  cloudNameShown,
   cloudSilhouetteInView,
   cloudSize,
   cloudSpawnPosition,
@@ -955,5 +956,31 @@ describe('волна 14: надписи сверху мини-облачков �
     assert.equal(cloudSilhouetteInView(-500, -500, 40, 22, 200, 0), true);
     // Нечисловые координаты при известном холсте — не видима.
     assert.equal(cloudSilhouetteInView(Number.NaN, 50, 40, 22, W, H), false);
+  });
+
+  it('видимость имени в кадре (probe nameShown): внеэкранная мысль — false, как и в отрисовке', () => {
+    const base = {
+      cloudMode: 'clouds',
+      detail: 0,
+      title: 'Мысль',
+      suppressed: false,
+      inView: true,
+      onScreen: true,
+    } as const;
+    assert.equal(cloudNameShown(base), true, 'мини-облачко в кадре — имя показано');
+    // Волна 14 (замечание проверки 26.12.2026): inView и отсечка isNodeOnScreen.
+    assert.equal(cloudNameShown({ ...base, inView: false }), false, 'силуэт вне холста — имя не рисуется');
+    assert.equal(
+      cloudNameShown({ ...base, onScreen: false }),
+      false,
+      'отсечено isNodeOnScreen — имя не рисуется',
+    );
+    // Прочие условия отрисовки.
+    assert.equal(cloudNameShown({ ...base, cloudMode: 'points' }), false, 'режим точек — без имён');
+    assert.equal(cloudNameShown({ ...base, cloudMode: 'none' }), false, 'пустой кадр — без имён');
+    assert.equal(cloudNameShown({ ...base, detail: 0.99 }), false, 'детальное облачко — имя внутри');
+    assert.equal(cloudNameShown({ ...base, title: '' }), false, 'пустой заголовок — нечего рисовать');
+    assert.equal(cloudNameShown({ ...base, suppressed: true }), false, 'подавлено cloudNameSuppressed');
+    assert.equal(cloudNameShown({ ...base, detail: Number.NaN }), false, 'нечисло — не показано');
   });
 });

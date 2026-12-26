@@ -177,6 +177,7 @@ import {
   cloudInitialPosition,
   cloudLinkDistance,
   cloudNameSuppressed,
+  cloudNameShown,
   cloudNamesMode,
   cloudSilhouetteInView,
   cloudSize,
@@ -552,8 +553,10 @@ export interface TimelapseProbeNode {
   /** Актуальность мысли на дату кадра (волна 14). */
   state: 'active' | 'inactive';
   /**
-   * Надпись сверху реально рисуется для мысли в текущем кадре — та же чистая
-   * функция `cloudNameSuppressed`, что решает в отрисовке (волна 14).
+   * Надпись сверху реально рисуется для мысли в текущем кадре — чистая
+   * `cloudNameShown`: та же `cloudNameSuppressed`, что в отрисовке, плюс
+   * `inView` и отсечка внеэкранных `isNodeOnScreen` (волна 14, замечание
+   * проверки 26.12.2026).
    */
   nameShown: boolean;
 }
@@ -3129,11 +3132,18 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         inViewCount: nodesInViewLastFrame,
         degree: node.degree,
       });
-      const nameShown =
-        cloudMode === 'clouds' &&
-        cloudDetailFactor(drawWidth) < 0.99 &&
-        node.title !== '' &&
-        !suppressed;
+      // Волна 14 (замечание проверки 26.12.2026): имя показывается только в
+      // кадре (`inView`) и на экране — обычная мысль отсекается `isNodeOnScreen`
+      // так же, как в отрисовке (`paintNodeObject`), демо-мысль — её `inView`.
+      const onScreen = visual !== null ? inView : isNodeOnScreen(node, viewScale);
+      const nameShown = cloudNameShown({
+        cloudMode,
+        detail: cloudDetailFactor(drawWidth),
+        title: node.title,
+        suppressed,
+        inView,
+        onScreen,
+      });
       visibleNodes.push({
         id: node.id,
         title: node.title,

@@ -515,6 +515,42 @@ export function cloudSilhouetteInView(
   );
 }
 
+/** Вход видимости имени сверху мини-облачка в текущем кадре (волна 14, probe). */
+export interface CloudNameShownInput {
+  /** Режим облачков кадра: имя рисуется только в режиме `clouds`. */
+  cloudMode: 'clouds' | 'points' | 'none';
+  /** Профиль детализации по ширине облачка (`cloudDetailFactor`). */
+  detail: number;
+  /** Заголовок мысли (`node.title`). */
+  title: string;
+  /** Имя подавлено правилом `cloudNameSuppressed`. */
+  suppressed: boolean;
+  /** Силуэт мысли пересекает холст (`cloudSilhouetteInView`). */
+  inView: boolean;
+  /** Облачко не отсечено как внеэкранное (`isNodeOnScreen`); демо-мысль — её `inView`. */
+  onScreen: boolean;
+}
+
+/**
+ * Нарисовано ли имя сверху мини-облачка в текущем кадре (волна 14, ошибка
+ * 24bd993c): режим облачков, мини-профиль (`detail < 0.99`), непустой
+ * заголовок, имя не подавлено, силуэт в кадре (`inView`) и мысль не отсечена
+ * как внеэкранная (`isNodeOnScreen`). Чистая функция: ею пользуется
+ * диагностика стенда (`probe().nameShown`) — внеэкранная мысль `false`, как и
+ * в отрисовке, где `paintNodeObject` её не рисует.
+ */
+export function cloudNameShown(input: CloudNameShownInput): boolean {
+  return (
+    input.cloudMode === 'clouds' &&
+    Number.isFinite(input.detail) &&
+    input.detail < 0.99 &&
+    input.title !== '' &&
+    !input.suppressed &&
+    input.inView &&
+    input.onScreen
+  );
+}
+
 /** Метрики детального наполнения облачка на экране (CSS px, не зависят от зума). */
 export interface CloudFillMetrics {
   /** Кегль текста внутри — фиксированный экранный 12 px (ревизия 4). */

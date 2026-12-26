@@ -126,11 +126,14 @@
  * У каждой линии включения по данным (`WAVE4_MODULE_FILES`, `PURE_MODULES`,
  * `EXPECTED_ENGINE_CLASSES`, `ENGINE_WIRING_CHECKS`, `SCREEN_WIRING_CHECKS`,
  * `ICON_SOURCE_CHECKS`, `REMINDER_SELECTOR_CHECKS`,
- * `BUDGET_CONSTANT_CHECKS`, `CSS_CHECKS`, `BUDGET_LOCALE_FILES`,
+ * `BUDGET_CONSTANT_CHECKS`, `CSS_CHECKS`, `HIDE_INACTIVE_CHECKS`,
+ * `CLOUD_NAME_LAYOUT_CHECKS`, `BUDGET_LOCALE_FILES`,
  * `BUDGET_LOCALE_KEYS`, `SELF_CHECK_CASES`, `SELF_CHECK_BASELINE`,
  * `GUARD_POSITIVE_CHECKS`, `GUARD_POSITIVE_BASELINE`) есть кейс «линия пуста —
  * красный» или проверка непустоты; `assertNonEmptyLines` проверяет непустоту
- * всех линий отдельно. Позитивы-мета `GUARD_POSITIVE_CHECKS` (таблица
+ * всех линий отдельно. У записей `HIDE_INACTIVE_CHECKS` и
+ * `CLOUD_NAME_LAYOUT_CHECKS` — адресные кейсы самопроверки на каждую запись
+ * (пропажа конструкции в фикстуре красит кейс записи). Позитивы-мета `GUARD_POSITIVE_CHECKS` (таблица
  * `GUARD_POSITIVE_BASELINE`) удерживают счётчик, цикл самопроверки, каждый
  * логический `it` и якорную сверку в первом и последнем `it`; снятие любого
  * из них краснит прогон. Реальные проверки читают файлы рендерера напрямую
@@ -257,6 +260,21 @@ interface RequirementCheck {
   /** Причина нарушения, если шаблон не найден. */
   reason: string;
 }
+
+/**
+ * Запись `ENGINE_WIRING_CHECKS` о ведении камеры за демо-пачкой (волна 12):
+ * имя и причина — общие для записи и кейса самопроверки, чтобы пропажа записи
+ * или ослабление шаблона краснили кейс. Шаблон якорит начало тела
+ * `followDemoCamera` (после `{` сразу стражи `graph/ready/frame/playing` и
+ * `hasActiveDemo`) и его хвост (`fitNetwork(0, nextView); }`): ранний `return;`
+ * в начале функции шаблон не проходит.
+ */
+const FOLLOW_DEMO_CAMERA_NAME =
+  'камера: ведение за демо-пачкой отменяет идущий дот (волна 12, ff013396)';
+const FOLLOW_DEMO_CAMERA_REASON =
+  'камера на каждом кадре активной демо-пачки примеряет bbox, отменяет идущий дот и сразу применяет целевой вид (отдаление сразу, приближение плавно на показе) (волна 12, ff013396)';
+const FOLLOW_DEMO_CAMERA_PATTERN =
+  /function followDemoCamera\(dtMs = 0\): void \{\s*if \(graph === null \|\| !ready \|\| frame === null \|\| !playing\) return;\s*if \(!hasActiveDemo\(\)\) return;[\s\S]*?if \(fitAnim !== null \|\| fitDot\.untilMs > nowMs\(\) \|\| fitDot\.pending\) \{[\s\S]*?fitAnim = null;[\s\S]*?fitDot = IDLE_FIT_DOT;[\s\S]*?pendingFitView = null;[\s\S]*?\}[\s\S]*?const target = computeFitView\(\);[\s\S]*?if \(target === null\) return;[\s\S]*?const nextZoom = fitTrackZoom\(zoom, target\.zoom,[\s\S]*?const nextView: FitView = \{ cx: target\.cx, cy: target\.cy, zoom: nextZoom \};[\s\S]*?if \(!fitTrackNeeded\(current, nextView\)\) return;[\s\S]*?cameraFollowCount \+= 1;[\s\S]*?fitNetwork\(0, nextView\);\s*\}/;
 
 /** Вызовы адаптера движка force-graph (`lib/timelapse/engine.ts`). */
 const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
@@ -710,10 +728,9 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
       'при активной демо-пачке камера вписывает сеть сразу (ведение по кадру), а однократный дот остаётся для событий без демо-пачки (волна 12, ff013396)',
   },
   {
-    name: 'камера: ведение за демо-пачкой отменяет идущий дот (волна 12, ff013396)',
-    pattern: /function followDemoCamera\(dtMs = 0\): void \{[\s\S]*?if \(!hasActiveDemo\(\)\) return;[\s\S]*?if \(fitAnim !== null \|\| fitDot\.untilMs > nowMs\(\) \|\| fitDot\.pending\) \{[\s\S]*?fitAnim = null;[\s\S]*?fitDot = IDLE_FIT_DOT;[\s\S]*?pendingFitView = null;[\s\S]*?\}[\s\S]*?const target = computeFitView\(\);[\s\S]*?const nextZoom = fitTrackZoom\(zoom, target\.zoom,[\s\S]*?const nextView: FitView = \{ cx: target\.cx, cy: target\.cy, zoom: nextZoom \};[\s\S]*?if \(!fitTrackNeeded\(current, nextView\)\) return;[\s\S]*?fitNetwork\(0, nextView\);/,
-    reason:
-      'камера на каждом кадре активной демо-пачки примеряет bbox, отменяет идущий дот и сразу применяет целевой вид (отдаление сразу, приближение плавно на показе) (волна 12, ff013396)',
+    name: FOLLOW_DEMO_CAMERA_NAME,
+    pattern: FOLLOW_DEMO_CAMERA_PATTERN,
+    reason: FOLLOW_DEMO_CAMERA_REASON,
   },
   {
     name: 'камера: ведение за демо-пачкой в цикле кадров (волна 12, ff013396)',
@@ -930,10 +947,10 @@ const HIDE_INACTIVE_CHECKS: readonly RequirementCheck[] = [
 ];
 
 /**
- * Волна 14 (ошибка 24bd993c): пороги и чистая функция подавления надписей
- * сверху мини-облачков в `lib/timelapse/layout.ts` — константы 1000/2000/10
- * и три экспорта (решение, режим, предикат видимости). Чистота модуля (без
- * DOM) удерживается `PURE_MODULES`.
+ * Волна 14 (ошибка 24bd993c): пороги и чистые функции надписей сверху
+ * мини-облачков в `lib/timelapse/layout.ts` — константы 1000/2000/10 и четыре
+ * экспорта (решение, режим, предикат видимости, видимость имени в кадре).
+ * Чистота модуля (без DOM) удерживается `PURE_MODULES`.
  */
 const CLOUD_NAME_LAYOUT_CHECKS: readonly RequirementCheck[] = [
   {
@@ -966,6 +983,11 @@ const CLOUD_NAME_LAYOUT_CHECKS: readonly RequirementCheck[] = [
     pattern:
       /export function cloudSilhouetteInView\(\s*screenX: number,\s*screenY: number,\s*screenWidth: number,\s*screenHeight: number,\s*viewWidth: number,\s*viewHeight: number,\s*\): boolean \{/,
     reason: 'пересечение силуэта с холстом — общий чистый предикат для экрана, экспорта и probe (волна 14)',
+  },
+  {
+    name: 'волна 14: видимость имени в кадре cloudNameShown',
+    pattern: /export function cloudNameShown\(input: CloudNameShownInput\): boolean \{/,
+    reason: 'имя нарисовано в кадре — чистая функция probe().nameShown с inView и отсечкой isNodeOnScreen (волна 14)',
   },
 ];
 
@@ -1390,6 +1412,12 @@ const CLOUD_NAME_PROBE_FIELDS =
   /nodesInView: nodesInViewLastFrame,\s*namesMode: cloudNamesMode\(nodesInViewLastFrame\),\s*namesDrawn: namesDrawnLastFrame,\s*hoveredNodeId,/;
 /** probe(): поузловые inView/state/nameShown. */
 const CLOUD_NAME_PROBE_NODE = /inView,\s*state: inactive \? 'inactive' : 'active',\s*nameShown,/;
+/** probe(): отсечка внеэкранных — обычная мысль `isNodeOnScreen`, демо-мысль — её `inView`. */
+const CLOUD_NAME_PROBE_ON_SCREEN =
+  /const onScreen =\s*visual !== null \? inView : isNodeOnScreen\(node, viewScale\);/;
+/** probe(): `nameShown` — чистая `cloudNameShown` с `inView` и `onScreen`. */
+const CLOUD_NAME_PROBE_NAME_SHOWN =
+  /const nameShown = cloudNameShown\(\{\s*cloudMode,\s*detail: cloudDetailFactor\(drawWidth\),\s*title: node\.title,\s*suppressed,\s*inView,\s*onScreen,\s*\}\);/;
 /** Счётчик namesDrawn — уникальные мысли за кадр. */
 const CLOUD_NAME_UNIQUE_COUNTER =
   /if \(!namesDrawnIds\.has\(node\.id\)\) \{\s*namesDrawnIds\.add\(node\.id\);\s*namesDrawnLastFrame \+= 1;\s*\}/;
@@ -1402,7 +1430,8 @@ const CLOUD_NAME_UNIQUE_COUNTER =
  * диагностику. Ветки: нет решения; гейт paintCloud; число вызовов drawCloudName;
  * счёт в onRenderFramePre; graph2ScreenCoords в проходе счёта; проход без
  * предиката; счёт не найден; экспорт без счёта; экспорт без hovered=false;
- * probe без полей; namesDrawn без уникальности; чисто.
+ * probe без полей; probe без inView/onScreen в nameShown; namesDrawn без
+ * уникальности; чисто.
  */
 function cloudNameWiringViolations(engineText: string): string[] {
   const code = stripCodeComments(engineText);
@@ -1444,6 +1473,11 @@ function cloudNameWiringViolations(engineText: string): string[] {
   if (!CLOUD_NAME_PROBE_FIELDS.test(code) || !CLOUD_NAME_PROBE_NODE.test(code)) {
     problems.push(
       'probe() не отдаёт nodesInView/namesMode/namesDrawn/hoveredNodeId и поузловые inView/state/nameShown',
+    );
+  }
+  if (!CLOUD_NAME_PROBE_ON_SCREEN.test(code) || !CLOUD_NAME_PROBE_NAME_SHOWN.test(code)) {
+    problems.push(
+      'probe().nameShown не учитывает inView и отсечку isNodeOnScreen (имя внеэкранной мысли не рисуется)',
     );
   }
   if (!CLOUD_NAME_UNIQUE_COUNTER.test(code)) {
@@ -1578,6 +1612,7 @@ function assertNonEmptyLines(): void {
   assert.ok(REMINDER_SELECTOR_CHECKS.length > 0, 'линия REMINDER_SELECTOR_CHECKS пуста');
   assert.ok(BUDGET_CONSTANT_CHECKS.length > 0, 'линия BUDGET_CONSTANT_CHECKS пуста');
   assert.ok(CSS_CHECKS.length > 0, 'линия CSS_CHECKS пуста');
+  assert.ok(HIDE_INACTIVE_CHECKS.length > 0, 'линия HIDE_INACTIVE_CHECKS пуста');
   assert.ok(CLOUD_NAME_LAYOUT_CHECKS.length > 0, 'линия CLOUD_NAME_LAYOUT_CHECKS пуста');
   assert.ok(BUDGET_LOCALE_FILES.length > 0, 'линия BUDGET_LOCALE_FILES пуста');
   assert.ok(BUDGET_LOCALE_KEYS.length > 0, 'линия BUDGET_LOCALE_KEYS пуста');
@@ -1660,6 +1695,15 @@ const CLOUD_NAME_GOOD_ENGINE = [
   'namesMode: cloudNamesMode(nodesInViewLastFrame),',
   'namesDrawn: namesDrawnLastFrame,',
   'hoveredNodeId,',
+  'const onScreen = visual !== null ? inView : isNodeOnScreen(node, viewScale);',
+  'const nameShown = cloudNameShown({',
+  '  cloudMode,',
+  '  detail: cloudDetailFactor(drawWidth),',
+  '  title: node.title,',
+  '  suppressed,',
+  '  inView,',
+  '  onScreen,',
+  '});',
   'inView,',
   "state: inactive ? 'inactive' : 'active',",
   'nameShown,',
@@ -1668,6 +1712,71 @@ const CLOUD_NAME_GOOD_ENGINE = [
   '  namesDrawnLastFrame += 1;',
   '}',
 ].join('\n');
+
+/** Фикстура проекции волны 13: три записи `HIDE_INACTIVE_CHECKS` в нужной форме. */
+const HIDE_INACTIVE_GOOD_PROJECTION = [
+  'const hideInactive = options.hideInactive === true;',
+  'const active = snapshotApplies ? thought.active : true;',
+  'if (hideInactive && !active) continue;',
+  'const active = snapshotApplies ? link.active : true;',
+  'if (hideInactive && !active) continue;',
+].join('\n');
+
+/** Фикстура `layout.ts` волны 14: все семь записей `CLOUD_NAME_LAYOUT_CHECKS`. */
+const CLOUD_NAME_GOOD_LAYOUT = [
+  'export const CLOUD_NAME_HIDE_FROM_COUNT = 1000;',
+  'export const CLOUD_NAME_HIDE_ALL_FROM_COUNT = 2000;',
+  'export const CLOUD_NAME_HUB_MIN_DEGREE = 10;',
+  'export function cloudNameSuppressed(input: CloudNameDecision): boolean {',
+  'export function cloudNamesMode(inViewCount: number | null): CloudNamesMode {',
+  'export function cloudSilhouetteInView(',
+  '  screenX: number,',
+  '  screenY: number,',
+  '  screenWidth: number,',
+  '  screenHeight: number,',
+  '  viewWidth: number,',
+  '  viewHeight: number,',
+  '): boolean {',
+  'export function cloudNameShown(input: CloudNameShownInput): boolean {',
+].join('\n');
+
+/** Фикстура `followDemoCamera` (волна 12) для кейса раннего `return;`. */
+const FOLLOW_DEMO_GOOD_ENGINE = [
+  '  function followDemoCamera(dtMs = 0): void {',
+  '    if (graph === null || !ready || frame === null || !playing) return;',
+  '    if (!hasActiveDemo()) return;',
+  '    if (fitAnim !== null || fitDot.untilMs > nowMs() || fitDot.pending) {',
+  '      fitAnim = null;',
+  '      fitDot = IDLE_FIT_DOT;',
+  '      pendingFitView = null;',
+  '    }',
+  '    const target = computeFitView();',
+  '    if (target === null) return;',
+  '    const center = graph.centerAt();',
+  '    const zoom = graph.zoom();',
+  '    if (!Number.isFinite(center.x) || !Number.isFinite(center.y) || !(zoom > 0)) return;',
+  '    const current: CameraViewState = { cx: center.x, cy: center.y, zoom };',
+  '    const nextZoom = fitTrackZoom(zoom, target.zoom, {',
+  '      allowZoomIn: demoInHold(nowMs()),',
+  '      dtMs,',
+  '    });',
+  '    const nextView: FitView = { cx: target.cx, cy: target.cy, zoom: nextZoom };',
+  '    if (!fitTrackNeeded(current, nextView)) return;',
+  '    cameraFollowCount += 1;',
+  '    fitNetwork(0, nextView);',
+  '  }',
+].join('\n');
+
+/**
+ * Ожидаемое сообщение нарушения записи линии по имени. Запись снята из
+ * линии — кейс самопроверки краснеет (ожидание не совпадёт с пустым списком
+ * нарушений), снятие записи не проходит зелёным.
+ */
+function expectedRecordViolation(line: readonly RequirementCheck[], name: string): string[] {
+  const check = line.find((item) => item.name === name);
+  if (check === undefined) return ['запись линии снята — кейс самопроверки не может пройти'];
+  return [`${check.name}: ${check.reason}`];
+}
 
 /**
  * Таблица самопроверки: кейсы «должно краснить» и «должно быть чисто» на
@@ -1962,6 +2071,243 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         ['позитив: it снят'],
       ),
   },
+  // --- Записи HIDE_INACTIVE_CHECKS (волна 13): пропажа каждой конструкции ---
+  {
+    name: 'HIDE_INACTIVE_CHECKS: флаг hideInactive в индексе пропал — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          HIDE_INACTIVE_GOOD_PROJECTION.replace(
+            'const hideInactive = options.hideInactive === true;\n',
+            '',
+          ),
+          HIDE_INACTIVE_CHECKS,
+          'HIDE_INACTIVE_CHECKS',
+        ),
+        expectedRecordViolation(HIDE_INACTIVE_CHECKS, 'волна 13: опция hideInactive в индексе проекции'),
+      ),
+  },
+  {
+    name: 'HIDE_INACTIVE_CHECKS: скрытие неактуальной мысли пропало — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          HIDE_INACTIVE_GOOD_PROJECTION.replace(
+            'const active = snapshotApplies ? thought.active : true;\nif (hideInactive && !active) continue;\n',
+            '',
+          ),
+          HIDE_INACTIVE_CHECKS,
+          'HIDE_INACTIVE_CHECKS',
+        ),
+        expectedRecordViolation(
+          HIDE_INACTIVE_CHECKS,
+          'волна 13: неактуальная мысль скрывается при snapshotApplies',
+        ),
+      ),
+  },
+  {
+    name: 'HIDE_INACTIVE_CHECKS: скрытие неактуальной связи пропало — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          HIDE_INACTIVE_GOOD_PROJECTION.replace(
+            '\nconst active = snapshotApplies ? link.active : true;\nif (hideInactive && !active) continue;',
+            '',
+          ),
+          HIDE_INACTIVE_CHECKS,
+          'HIDE_INACTIVE_CHECKS',
+        ),
+        expectedRecordViolation(
+          HIDE_INACTIVE_CHECKS,
+          'волна 13: неактуальная связь скрывается по собственной неактуальности',
+        ),
+      ),
+  },
+  {
+    name: 'HIDE_INACTIVE_CHECKS: все записи на месте — чисто',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          HIDE_INACTIVE_GOOD_PROJECTION,
+          HIDE_INACTIVE_CHECKS,
+          'HIDE_INACTIVE_CHECKS',
+        ),
+        [],
+      ),
+  },
+  // --- Записи CLOUD_NAME_LAYOUT_CHECKS (волна 14): пропажа каждой конструкции ---
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: порог 1000 пропал — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace('export const CLOUD_NAME_HIDE_FROM_COUNT = 1000;\n', ''),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(CLOUD_NAME_LAYOUT_CHECKS, 'волна 14: порог CLOUD_NAME_HIDE_FROM_COUNT = 1000'),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: порог 2000 пропал — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace(
+            'export const CLOUD_NAME_HIDE_ALL_FROM_COUNT = 2000;\n',
+            '',
+          ),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'волна 14: порог CLOUD_NAME_HIDE_ALL_FROM_COUNT = 2000',
+        ),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: порог степени хаба пропал — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace('export const CLOUD_NAME_HUB_MIN_DEGREE = 10;\n', ''),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'волна 14: порог CLOUD_NAME_HUB_MIN_DEGREE = 10',
+        ),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: решение cloudNameSuppressed пропало — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace(
+            'export function cloudNameSuppressed(input: CloudNameDecision): boolean {\n',
+            '',
+          ),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(CLOUD_NAME_LAYOUT_CHECKS, 'волна 14: решение cloudNameSuppressed'),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: режим cloudNamesMode пропал — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace(
+            'export function cloudNamesMode(inViewCount: number | null): CloudNamesMode {\n',
+            '',
+          ),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(CLOUD_NAME_LAYOUT_CHECKS, 'волна 14: режим cloudNamesMode'),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: предикат cloudSilhouetteInView пропал — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace(
+            'export function cloudSilhouetteInView(\n  screenX: number,\n  screenY: number,\n  screenWidth: number,\n  screenHeight: number,\n  viewWidth: number,\n  viewHeight: number,\n): boolean {\n',
+            '',
+          ),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'волна 14: предикат видимости cloudSilhouetteInView',
+        ),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: видимость имени cloudNameShown пропала — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace(
+            'export function cloudNameShown(input: CloudNameShownInput): boolean {',
+            '',
+          ),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(CLOUD_NAME_LAYOUT_CHECKS, 'волна 14: видимость имени в кадре cloudNameShown'),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: все записи на месте — чисто',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT,
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        [],
+      ),
+  },
+  // --- Камера: ранний выход followDemoCamera и probe nameShown (волна 12/14) ---
+  {
+    name: 'камера: ранний return в followDemoCamera — красный (волна 12)',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          FOLLOW_DEMO_GOOD_ENGINE.replace(
+            'function followDemoCamera(dtMs = 0): void {',
+            'function followDemoCamera(dtMs = 0): void {\n    return;',
+          ),
+          ENGINE_WIRING_CHECKS.filter((check) => check.name === FOLLOW_DEMO_CAMERA_NAME),
+          'FOLLOW_DEMO_CAMERA',
+        ),
+        [`${FOLLOW_DEMO_CAMERA_NAME}: ${FOLLOW_DEMO_CAMERA_REASON}`],
+      ),
+  },
+  {
+    name: 'камера: followDemoCamera без раннего return — чисто (волна 12)',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          FOLLOW_DEMO_GOOD_ENGINE,
+          ENGINE_WIRING_CHECKS.filter((check) => check.name === FOLLOW_DEMO_CAMERA_NAME),
+          'FOLLOW_DEMO_CAMERA',
+        ),
+        [],
+      ),
+  },
+  // --- Проводка probe().nameShown волны 14: inView и отсечка isNodeOnScreen ---
+  {
+    name: 'cloudNameWiringViolations: probe nameShown без отсечки isNodeOnScreen — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replace(
+            'const onScreen = visual !== null ? inView : isNodeOnScreen(node, viewScale);',
+            'const onScreen = inView;',
+          ),
+        ),
+        ['probe().nameShown не учитывает inView и отсечку isNodeOnScreen (имя внеэкранной мысли не рисуется)'],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: probe nameShown без inView — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replace('  inView,\n  onScreen,', '  onScreen,'),
+        ),
+        ['probe().nameShown не учитывает inView и отсечку isNodeOnScreen (имя внеэкранной мысли не рисуется)'],
+      ),
+  },
   {
     name: 'cloudNameWiringViolations: без cloudNameSuppressed — красный',
     run: () =>
@@ -2142,6 +2488,22 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'caseLineViolations: линия согласована — чисто',
   'positiveCheckViolations: шаблон найден — чисто',
   'positiveCheckViolations: шаблон не найден — красный',
+  'HIDE_INACTIVE_CHECKS: флаг hideInactive в индексе пропал — красный',
+  'HIDE_INACTIVE_CHECKS: скрытие неактуальной мысли пропало — красный',
+  'HIDE_INACTIVE_CHECKS: скрытие неактуальной связи пропало — красный',
+  'HIDE_INACTIVE_CHECKS: все записи на месте — чисто',
+  'CLOUD_NAME_LAYOUT_CHECKS: порог 1000 пропал — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: порог 2000 пропал — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: порог степени хаба пропал — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: решение cloudNameSuppressed пропало — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: режим cloudNamesMode пропал — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: предикат cloudSilhouetteInView пропал — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: видимость имени cloudNameShown пропала — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: все записи на месте — чисто',
+  'камера: ранний return в followDemoCamera — красный (волна 12)',
+  'камера: followDemoCamera без раннего return — чисто (волна 12)',
+  'cloudNameWiringViolations: probe nameShown без отсечки isNodeOnScreen — красный',
+  'cloudNameWiringViolations: probe nameShown без inView — красный',
   'cloudNameWiringViolations: без cloudNameSuppressed — красный',
   'cloudNameWiringViolations: гейт paintCloud снят — красный',
   'cloudNameWiringViolations: лишний вызов drawCloudName — красный',
@@ -2198,7 +2560,7 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   {
     name: 'линии включения: assertNonEmptyLines проверяет все линии',
     pattern:
-      /function assertNonEmptyLines\(\): void \{[\s\S]*?WAVE4_MODULE_FILES\.length > 0[\s\S]*?PURE_MODULES\.length > 0[\s\S]*?EXPECTED_ENGINE_CLASSES\.length > 0[\s\S]*?ENGINE_WIRING_CHECKS\.length > 0[\s\S]*?SCREEN_WIRING_CHECKS\.length > 0[\s\S]*?ICON_SOURCE_CHECKS\.length > 0[\s\S]*?REMINDER_SELECTOR_CHECKS\.length > 0[\s\S]*?BUDGET_CONSTANT_CHECKS\.length > 0[\s\S]*?CSS_CHECKS\.length > 0[\s\S]*?BUDGET_LOCALE_FILES\.length > 0[\s\S]*?BUDGET_LOCALE_KEYS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
+      /function assertNonEmptyLines\(\): void \{[\s\S]*?WAVE4_MODULE_FILES\.length > 0[\s\S]*?PURE_MODULES\.length > 0[\s\S]*?EXPECTED_ENGINE_CLASSES\.length > 0[\s\S]*?ENGINE_WIRING_CHECKS\.length > 0[\s\S]*?SCREEN_WIRING_CHECKS\.length > 0[\s\S]*?ICON_SOURCE_CHECKS\.length > 0[\s\S]*?REMINDER_SELECTOR_CHECKS\.length > 0[\s\S]*?BUDGET_CONSTANT_CHECKS\.length > 0[\s\S]*?CSS_CHECKS\.length > 0[\s\S]*?HIDE_INACTIVE_CHECKS\.length > 0[\s\S]*?CLOUD_NAME_LAYOUT_CHECKS\.length > 0[\s\S]*?BUDGET_LOCALE_FILES\.length > 0[\s\S]*?BUDGET_LOCALE_KEYS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
     reason: 'проверка непустоты линий включения ослаблена или снята',
   },
   {
@@ -2512,7 +2874,7 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '09ce196bc364808d';
+const SELF_SOURCE_SKELETON_HASH = '6fd8a0f6298f3416';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '5f5be349d15d861c' },
