@@ -25,7 +25,13 @@ let hoverContextSeq = 0;
  * Ctrl с задержкой 0.5 с: линия/соседи поверх облачков цветом `--warn`,
  * как на карте) и преддемонстрация новых мыслей при воспроизведении
  * (пачка демо-облачков поверх схемы в экранных px, перетекание в готовую
- * точку графа, физика неизменна)).
+ * точку графа, физика неизменна)); волна 14, 26.12.2026 — надписи сверху
+ * мини-облачков подавляются чистой функцией `cloudNameSuppressed` (layout.ts):
+ * неактивные мысли — всегда, при числе видимых мыслей в поле зрения от 1000 —
+ * только хабы (степень ≥ 10), от 2000 — только мысль под курсором; число
+ * видимых считается один раз в начале кадра O(N) (`onRenderFramePre`) и раз
+ * за кадр считаются реально нарисованные надписи; экспорт ролика применяет те
+ * же правила с `hovered=false`.
  *
  * Модуль отвечает за:
  *  - рендер мыслей в canvas движка как ОБЛАЧКОВ (силуэт облачка фабрики:
@@ -170,6 +176,9 @@ import {
   cloudHitSize,
   cloudInitialPosition,
   cloudLinkDistance,
+  cloudNameSuppressed,
+  cloudNamesMode,
+  cloudSilhouetteInView,
   cloudSize,
   cloudSpawnPosition,
   cloudSpawnVelocity,
@@ -187,6 +196,7 @@ import {
   playbackReheatScale,
   playbackSettleScale,
   pointRadius,
+  type CloudNamesMode,
   type DemoPackLayout,
   type HoverHighlightState,
   type HoverHighlightTarget,
@@ -537,6 +547,15 @@ export interface TimelapseProbeNode {
   maxTextLines: number;
   /** Мысль новая в текущем периоде воспроизведения (подсветка периода, волна 12). */
   playbackNew: boolean;
+  /** Силуэт мысли в поле зрения холста — предикат `cloudSilhouetteInView` (волна 14). */
+  inView: boolean;
+  /** Актуальность мысли на дату кадра (волна 14). */
+  state: 'active' | 'inactive';
+  /**
+   * Надпись сверху реально рисуется для мысли в текущем кадре — та же чистая
+   * функция `cloudNameSuppressed`, что решает в отрисовке (волна 14).
+   */
+  nameShown: boolean;
 }
 
 /** Состояние растров иконок движка (диагностика стенда). */
@@ -627,6 +646,14 @@ export interface TimelapseProbeSnapshot {
   dragBoost: boolean;
   /** Сколько облачков/точек реально нарисовано в последнем кадре (после отсечки, З.6). */
   drawnNodes: number;
+  /** Видимых мыслей кадра в поле зрения; `null` — размер холста неизвестен (волна 14). */
+  nodesInView: number | null;
+  /** Режим надписей сверху по числу видимых мыслей (волна 14). */
+  namesMode: CloudNamesMode;
+  /** Сколько уникальных надписей сверху нарисовано за последний кадр (волна 14). */
+  namesDrawn: number;
+  /** Мысль под курсором на паузе — ей надпись сверху разрешена всегда (волна 14). */
+  hoveredNodeId: string | null;
   icons: TimelapseProbeIconStats;
   counters: TimelapseProbeCounters;
   /** Подсветка наведения на паузе (волна 12). */
@@ -1136,6 +1163,11 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let zoomTx = 0;
   let zoomTy = 0;
   let drawnNodesLastFrame = 0;
+  /** Видимых мыслей кадра в поле зрения (волна 14): считается раз за кадр. */
+  let nodesInViewLastFrame: number | null = null;
+  /** Уникальные мысли, у которых надпись сверху нарисована в последнем кадре (волна 14). */
+  let namesDrawnLastFrame = 0;
+  const namesDrawnIds = new Set<string>();
   let lastFitZoom = 1;
   let lastReportedZoom = 0;
   let hoveredNodeId: string | null = null;
@@ -1551,6 +1583,64 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   // --- Рендер облачков и точек в canvas -------------------------------------
 
   /**
+   * Число видимых мыслей кадра, чей силуэт на экране пересекает холст (волна
+   * 14, определение «видимой мысли»): один проход O(N) по узлам по экранной
+   * трансляции камеры (`originX/originY` + `scale`, без `graph2ScreenCoords`
+   * на каждую мысль). Демо-мысль считается по её экранной геометрии
+   * (`demoVisualAt`), обычная — по позиции узла; связи не считаются. `null` —
+   * размер холста неизвестен (не подавлять). Предикат пересечения — общая
+   * чистая `cloudSilhouetteInView` (ею же пользуются экспорт и диагностика).
+   */
+  function countCloudsInView(
+    originX: number,
+    originY: number,
+    scale: number,
+    width: number,
+    height: number,
+    at: number,
+  ): number | null {
+    if (!(width > 0) || !(height > 0)) return null;
+    let count = 0;
+    for (const node of nodes) {
+      if (!node.visible) continue;
+      if (node.demo !== null && isDemoActive(node, at)) {
+        const visual = demoVisualAt(node, at);
+        if (visual !== null) {
+          if (
+            cloudSilhouetteInView(
+              visual.screenX,
+              visual.screenY,
+              visual.width,
+              visual.height,
+              width,
+              height,
+            )
+          ) {
+            count += 1;
+          }
+          continue;
+        }
+      }
+      const x = node.x ?? Number.NaN;
+      const y = node.y ?? Number.NaN;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      if (
+        cloudSilhouetteInView(
+          x * scale + originX,
+          y * scale + originY,
+          node.cloudWidth * scale,
+          node.cloudHeight * scale,
+          width,
+          height,
+        )
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  /**
    * Видно ли облачко в текущем кадре (З.6, ~1000 облачков): force-graph зовёт
    * отрисовку для всех видимых узлов, включая за пределами окна; отсечка по
    * экранным координатам (запас — половина имени сверху/рамка) снимает
@@ -1656,8 +1746,19 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       ctx.restore();
     }
     if (detail < 0.99) {
-      ctx.globalAlpha = baseAlpha * (1 - detail);
-      drawCloudName(ctx, node, w, h);
+      // Волна 14: надпись сверху подавляется чистой функцией (неактивные —
+      // всегда, при 1000+ видимых — только хабы, при 2000+ — только мысль
+      // под курсором); подавленный путь не измеряет и не рисует текст.
+      const suppressed = cloudNameSuppressed({
+        hovered,
+        inactive,
+        inViewCount: nodesInViewLastFrame,
+        degree: node.degree,
+      });
+      if (!suppressed) {
+        ctx.globalAlpha = baseAlpha * (1 - detail);
+        drawCloudName(ctx, node, w, h);
+      }
     }
     ctx.restore();
   }
@@ -1781,6 +1882,12 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     // подпись ВНУТРИ детального облачка (drawCloudFill) остаётся цвета мысли.
     ctx.fillStyle = node.highlighted || node.playbackNew ? highlightFrameCss : tokens.text;
     ctx.fillText(text, 0, y);
+    // Волна 14: счётчик реально нарисованных надписей за кадр — уникальные
+    // мысли (наведённая мысль рисуется дважды, считается один раз).
+    if (!namesDrawnIds.has(node.id)) {
+      namesDrawnIds.add(node.id);
+      namesDrawnLastFrame += 1;
+    }
   }
 
   /**
@@ -2816,6 +2923,17 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     const width = viewWidth > 0 ? viewWidth : root.clientWidth;
     const height = viewHeight > 0 ? viewHeight : root.clientHeight;
     const at = demoNow();
+    // Волна 14: свой проход счёта видимых мыслей тем же предикатом — надписи
+    // сверху ролика подчиняются тем же порогам, что на экране.
+    const exportOrigin = graph.graph2ScreenCoords(0, 0);
+    const exportInView = countCloudsInView(
+      exportOrigin.x,
+      exportOrigin.y,
+      graph.zoom(),
+      width,
+      height,
+      at,
+    );
     for (const node of nodes) {
       if (!node.visible) continue;
       if (isDemoActive(node, at)) continue;
@@ -2921,10 +3039,19 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
           strike: node.strike,
         };
       } else {
+        // Волна 14: надпись сверху мини-облачка в ролике — те же правила, что
+        // на экране, с `hovered=false` (курсора в ролике нет): подавленная
+        // надпись не измеряется и не попадает в снимок композитора.
+        const suppressed = cloudNameSuppressed({
+          hovered: false,
+          inactive,
+          inViewCount: exportInView,
+          degree: node.degree,
+        });
         const fontSize = CLOUD_NAME_FONT_PX;
         const lineHeight = Math.round(fontSize * 1.2);
         let textWidth = 1;
-        if (measurer !== null && node.title !== '') {
+        if (!suppressed && measurer !== null && node.title !== '') {
           measurer.font = `400 ${fontSize}px ${tokens.fontFamily}`;
           const measured = Math.ceil(measurer.measureText(node.title).width) + 2;
           textWidth = Math.max(1, Math.min(CLOUD_NAME_MAX_WIDTH_PX, measured));
@@ -2934,7 +3061,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
           y: -(lineHeight + CLOUD_NAME_GAP_PX),
           width: textWidth,
           height: lineHeight,
-          text: node.title,
+          text: suppressed ? '' : node.title,
           fontFamily: tokens.fontFamily,
           fontSize,
           fontWeight: '400',
@@ -2967,6 +3094,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   /** Снимок состояния движка для стенда (только чтение). */
   function probe(): TimelapseProbeSnapshot | null {
     if (destroyed || graph === null || !ready) return null;
+    const demoAt = nowMs();
     const visibleNodes: TimelapseProbeNode[] = [];
     for (const node of nodes) {
       if (!node.visible) continue;
@@ -2977,6 +3105,35 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       const width = node.cloudWidth * viewScale;
       const height = node.cloudHeight * viewScale;
       const fill = cloudFillMetrics(width, height);
+      const inactive = node.state !== NODE_ACTIVE;
+      // Волна 14: диагностика считается теми же чистыми функциями, что и
+      // отрисовка: видимость силуэта (`cloudSilhouetteInView`) и подавление
+      // надписи сверху (`cloudNameSuppressed`). Демо-мысль — по её экранной
+      // геометрии (`demoVisualAt`), её рисует paintDemoNode с hovered=false.
+      const visual = node.demo !== null ? demoVisualAt(node, demoAt) : null;
+      const inView =
+        visual !== null
+          ? cloudSilhouetteInView(
+              visual.screenX,
+              visual.screenY,
+              visual.width,
+              visual.height,
+              viewWidth,
+              viewHeight,
+            )
+          : cloudSilhouetteInView(pt.x, pt.y, width, height, viewWidth, viewHeight);
+      const drawWidth = visual !== null ? visual.width : width;
+      const suppressed = cloudNameSuppressed({
+        hovered: visual === null && node.id === hoveredNodeId,
+        inactive,
+        inViewCount: nodesInViewLastFrame,
+        degree: node.degree,
+      });
+      const nameShown =
+        cloudMode === 'clouds' &&
+        cloudDetailFactor(drawWidth) < 0.99 &&
+        node.title !== '' &&
+        !suppressed;
       visibleNodes.push({
         id: node.id,
         title: node.title,
@@ -2996,9 +3153,11 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         iconPx: fill.iconSize,
         maxTextLines: fill.maxLines,
         playbackNew: node.playbackNew,
+        inView,
+        state: inactive ? 'inactive' : 'active',
+        nameShown,
       });
     }
-    const demoAt = nowMs();
     const demoNodes: TimelapseProbeDemoNode[] = [];
     let demoHoldCount = 0;
     let demoFlowCount = 0;
@@ -3046,6 +3205,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       framesRendered,
       dragBoost,
       drawnNodes: drawnNodesLastFrame,
+      nodesInView: nodesInViewLastFrame,
+      namesMode: cloudNamesMode(nodesInViewLastFrame),
+      namesDrawn: namesDrawnLastFrame,
+      hoveredNodeId,
       icons: {
         total: rasters.size,
         ready: rastersReady,
@@ -3752,6 +3915,19 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
           zoomTx = origin.x;
           zoomTy = origin.y;
         }
+        // Волна 14: число видимых мыслей в поле зрения — один проход O(N) до
+        // обхода узлов; по нему та же чистая функция решает, рисовать ли
+        // надпись сверху. Счётчик нарисованных надписей сбрасывается на кадр.
+        nodesInViewLastFrame = countCloudsInView(
+          zoomTx,
+          zoomTy,
+          scaleNow,
+          viewWidth,
+          viewHeight,
+          frameNow,
+        );
+        namesDrawnLastFrame = 0;
+        namesDrawnIds.clear();
       })
       .onRenderFramePost((ctx, scaleNow) => {
         afterRender(ctx, scaleNow);

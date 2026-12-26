@@ -929,6 +929,46 @@ const HIDE_INACTIVE_CHECKS: readonly RequirementCheck[] = [
   },
 ];
 
+/**
+ * Волна 14 (ошибка 24bd993c): пороги и чистая функция подавления надписей
+ * сверху мини-облачков в `lib/timelapse/layout.ts` — константы 1000/2000/10
+ * и три экспорта (решение, режим, предикат видимости). Чистота модуля (без
+ * DOM) удерживается `PURE_MODULES`.
+ */
+const CLOUD_NAME_LAYOUT_CHECKS: readonly RequirementCheck[] = [
+  {
+    name: 'волна 14: порог CLOUD_NAME_HIDE_FROM_COUNT = 1000',
+    pattern: /export const CLOUD_NAME_HIDE_FROM_COUNT = 1000;/,
+    reason: 'порог «только хабы» — константа кода 1000 видимых мыслей (волна 14)',
+  },
+  {
+    name: 'волна 14: порог CLOUD_NAME_HIDE_ALL_FROM_COUNT = 2000',
+    pattern: /export const CLOUD_NAME_HIDE_ALL_FROM_COUNT = 2000;/,
+    reason: 'порог «надписи только под курсором» — константа кода 2000 видимых мыслей (волна 14)',
+  },
+  {
+    name: 'волна 14: порог CLOUD_NAME_HUB_MIN_DEGREE = 10',
+    pattern: /export const CLOUD_NAME_HUB_MIN_DEGREE = 10;/,
+    reason: 'хаб — мысль со степенью ≥ 10 в диапазоне 1000–1999 видимых (волна 14)',
+  },
+  {
+    name: 'волна 14: решение cloudNameSuppressed',
+    pattern: /export function cloudNameSuppressed\(input: CloudNameDecision\): boolean \{/,
+    reason: 'решение о надписи сверху — чистая функция в layout.ts (волна 14)',
+  },
+  {
+    name: 'волна 14: режим cloudNamesMode',
+    pattern: /export function cloudNamesMode\(inViewCount: number \| null\): CloudNamesMode \{/,
+    reason: 'режим надписей all/hubs/none — чистая функция в layout.ts (волна 14)',
+  },
+  {
+    name: 'волна 14: предикат видимости cloudSilhouetteInView',
+    pattern:
+      /export function cloudSilhouetteInView\(\s*screenX: number,\s*screenY: number,\s*screenWidth: number,\s*screenHeight: number,\s*viewWidth: number,\s*viewHeight: number,\s*\): boolean \{/,
+    reason: 'пересечение силуэта с холстом — общий чистый предикат для экрана, экспорта и probe (волна 14)',
+  },
+];
+
 const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'createTimelapseEngine',
@@ -1329,6 +1369,89 @@ function requirementCheckViolations(
     .map((check) => `${check.name}: ${check.reason}`);
 }
 
+/** Гейт надписи сверху: detail < 0.99, решение cloudNameSuppressed, drawCloudName только под !suppressed. */
+const CLOUD_NAME_PAINT_GATE =
+  /if \(detail < 0\.99\) \{[\s\S]*?const suppressed = cloudNameSuppressed\(\{\s*hovered,\s*inactive,\s*inViewCount: nodesInViewLastFrame,\s*degree: node\.degree,\s*\}\);\s*if \(!suppressed\) \{\s*ctx\.globalAlpha = baseAlpha \* \(1 - detail\);\s*drawCloudName\(ctx, node, w, h\);\s*\}\s*\}/;
+/** Счёт видимых мыслей в onRenderFramePre после обновления zoomTx/zoomTy. */
+const CLOUD_NAME_PRE_COUNT =
+  /onRenderFramePre\([\s\S]*?zoomTy = origin\.y;[\s\S]*?nodesInViewLastFrame = countCloudsInView\(/;
+/** Сброс счётчика нарисованных надписей на кадр вместе со счётом видимых. */
+const CLOUD_NAME_PRE_RESET =
+  /nodesInViewLastFrame = countCloudsInView\([\s\S]*?namesDrawnLastFrame = 0;\s*namesDrawnIds\.clear\(\);/;
+/** Тело прохода счёта видимых мыслей (закрывающая скобка функции — 2 пробела). */
+const CLOUD_NAME_COUNT_FN = /function countCloudsInView\([\s\S]*?\n {2}\}/;
+/** Экспорт: свой проход счёта тем же предикатом. */
+const CLOUD_NAME_EXPORT_COUNT = /function buildExportClouds\([\s\S]*?exportInView = countCloudsInView\(/;
+/** Экспорт: то же решение с hovered=false. */
+const CLOUD_NAME_EXPORT_DECISION =
+  /function buildExportClouds\([\s\S]*?cloudNameSuppressed\(\{\s*hovered: false,\s*inactive,\s*inViewCount: exportInView,\s*degree: node\.degree,\s*\}\)/;
+/** probe(): поля счёта/режима/нарисованных надписей/наведения. */
+const CLOUD_NAME_PROBE_FIELDS =
+  /nodesInView: nodesInViewLastFrame,\s*namesMode: cloudNamesMode\(nodesInViewLastFrame\),\s*namesDrawn: namesDrawnLastFrame,\s*hoveredNodeId,/;
+/** probe(): поузловые inView/state/nameShown. */
+const CLOUD_NAME_PROBE_NODE = /inView,\s*state: inactive \? 'inactive' : 'active',\s*nameShown,/;
+/** Счётчик namesDrawn — уникальные мысли за кадр. */
+const CLOUD_NAME_UNIQUE_COUNTER =
+  /if \(!namesDrawnIds\.has\(node\.id\)\) \{\s*namesDrawnIds\.add\(node\.id\);\s*namesDrawnLastFrame \+= 1;\s*\}/;
+
+/**
+ * Нарушения проводки подавления надписей сверху мини-облачков (волна 14,
+ * ошибка 24bd993c): отрисовка и экспорт решают чистой `cloudNameSuppressed`,
+ * подавленный путь не рисует и не измеряет имя, число видимых считается одним
+ * проходом O(N) без `graph2ScreenCoords` на мысль, `probe()` отдаёт ту же
+ * диагностику. Ветки: нет решения; гейт paintCloud; число вызовов drawCloudName;
+ * счёт в onRenderFramePre; graph2ScreenCoords в проходе счёта; проход без
+ * предиката; счёт не найден; экспорт без счёта; экспорт без hovered=false;
+ * probe без полей; namesDrawn без уникальности; чисто.
+ */
+function cloudNameWiringViolations(engineText: string): string[] {
+  const code = stripCodeComments(engineText);
+  const problems: string[] = [];
+  if (!/cloudNameSuppressed\(/.test(code)) {
+    problems.push('engine.ts не обращается к решению cloudNameSuppressed');
+  }
+  if (!CLOUD_NAME_PAINT_GATE.test(code)) {
+    problems.push('paintCloud: drawCloudName не под гейтом cloudNameSuppressed при detail < 0.99');
+  }
+  const drawCalls = (code.match(/\bdrawCloudName\(/g) ?? []).length;
+  if (drawCalls !== 2) {
+    problems.push(`drawCloudName: вызовов ${drawCalls} вместо одного в paintCloud под гейтом`);
+  }
+  if (!CLOUD_NAME_PRE_COUNT.test(code) || !CLOUD_NAME_PRE_RESET.test(code)) {
+    problems.push(
+      'число видимых мыслей не считается в onRenderFramePre после zoomTx/zoomTy со сбросом namesDrawn',
+    );
+  }
+  const countBody = CLOUD_NAME_COUNT_FN.exec(code)?.[0] ?? '';
+  if (countBody === '') {
+    problems.push('countCloudsInView не найдена');
+  } else {
+    if (/graph2ScreenCoords\(/.test(countBody)) {
+      problems.push(
+        'countCloudsInView зовёт graph2ScreenCoords на мысль — нужен проход по трансляции камеры',
+      );
+    }
+    if (!/cloudSilhouetteInView\(/.test(countBody)) {
+      problems.push('countCloudsInView не использует общий предикат cloudSilhouetteInView');
+    }
+  }
+  if (!CLOUD_NAME_EXPORT_COUNT.test(code)) {
+    problems.push('buildExportClouds не считает видимые мысли тем же проходом countCloudsInView');
+  }
+  if (!CLOUD_NAME_EXPORT_DECISION.test(code)) {
+    problems.push('buildExportClouds не применяет cloudNameSuppressed с hovered=false');
+  }
+  if (!CLOUD_NAME_PROBE_FIELDS.test(code) || !CLOUD_NAME_PROBE_NODE.test(code)) {
+    problems.push(
+      'probe() не отдаёт nodesInView/namesMode/namesDrawn/hoveredNodeId и поузловые inView/state/nameShown',
+    );
+  }
+  if (!CLOUD_NAME_UNIQUE_COUNTER.test(code)) {
+    problems.push('namesDrawn не считает уникальные мысли за кадр');
+  }
+  return problems;
+}
+
 /** Класс `cls` встречается строковым литералом разметки (в т.ч. в списке классов). */
 function classUsedInText(text: string, cls: string): boolean {
   return new RegExp(
@@ -1455,6 +1578,7 @@ function assertNonEmptyLines(): void {
   assert.ok(REMINDER_SELECTOR_CHECKS.length > 0, 'линия REMINDER_SELECTOR_CHECKS пуста');
   assert.ok(BUDGET_CONSTANT_CHECKS.length > 0, 'линия BUDGET_CONSTANT_CHECKS пуста');
   assert.ok(CSS_CHECKS.length > 0, 'линия CSS_CHECKS пуста');
+  assert.ok(CLOUD_NAME_LAYOUT_CHECKS.length > 0, 'линия CLOUD_NAME_LAYOUT_CHECKS пуста');
   assert.ok(BUDGET_LOCALE_FILES.length > 0, 'линия BUDGET_LOCALE_FILES пуста');
   assert.ok(BUDGET_LOCALE_KEYS.length > 0, 'линия BUDGET_LOCALE_KEYS пуста');
   assert.ok(SELF_CHECK_CASES.length > 0, 'таблица SELF_CHECK_CASES пуста');
@@ -1486,6 +1610,64 @@ const FIXTURE_CHECKS: readonly RequirementCheck[] = [
   { name: 'ключ', pattern: /const KEY = 'ok';/, reason: 'ключ пропал' },
 ];
 const FIXTURE_LOCALE_CLEAN = "'timelapse.engine.unavailable': 'x',";
+
+/** Фикстура проводки волны 14: все конструкции решения и счёта в нужной форме. */
+const CLOUD_NAME_GOOD_ENGINE = [
+  'function paintCloud(node, ctx, viewScaleNow, hovered) {',
+  '  if (detail < 0.99) {',
+  '    const suppressed = cloudNameSuppressed({',
+  '      hovered,',
+  '      inactive,',
+  '      inViewCount: nodesInViewLastFrame,',
+  '      degree: node.degree,',
+  '    });',
+  '    if (!suppressed) {',
+  '      ctx.globalAlpha = baseAlpha * (1 - detail);',
+  '      drawCloudName(ctx, node, w, h);',
+  '    }',
+  '  }',
+  '}',
+  'function drawCloudName(ctx, node, w, h) {}',
+  '  function countCloudsInView(originX, originY, scale, width, height, at) {',
+  '    for (const node of nodes) {',
+  '      cloudSilhouetteInView(',
+  '        x * scale + originX,',
+  '        y * scale + originY,',
+  '        node.cloudWidth * scale,',
+  '        node.cloudHeight * scale,',
+  '        width,',
+  '        height,',
+  '      );',
+  '    }',
+  '  }',
+  '.onRenderFramePre((_ctx, scaleNow) => {',
+  '  zoomTx = origin.x;',
+  '  zoomTy = origin.y;',
+  '  nodesInViewLastFrame = countCloudsInView(zoomTx, zoomTy, scaleNow, viewWidth, viewHeight, frameNow);',
+  '  namesDrawnLastFrame = 0;',
+  '  namesDrawnIds.clear();',
+  '})',
+  'function buildExportClouds() {',
+  '  const exportInView = countCloudsInView(origin.x, origin.y, zoom, width, height, at);',
+  '  const suppressed = cloudNameSuppressed({',
+  '    hovered: false,',
+  '    inactive,',
+  '    inViewCount: exportInView,',
+  '    degree: node.degree,',
+  '  });',
+  '}',
+  'nodesInView: nodesInViewLastFrame,',
+  'namesMode: cloudNamesMode(nodesInViewLastFrame),',
+  'namesDrawn: namesDrawnLastFrame,',
+  'hoveredNodeId,',
+  'inView,',
+  "state: inactive ? 'inactive' : 'active',",
+  'nameShown,',
+  'if (!namesDrawnIds.has(node.id)) {',
+  '  namesDrawnIds.add(node.id);',
+  '  namesDrawnLastFrame += 1;',
+  '}',
+].join('\n');
 
 /**
  * Таблица самопроверки: кейсы «должно краснить» и «должно быть чисто» на
@@ -1780,6 +1962,146 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         ['позитив: it снят'],
       ),
   },
+  {
+    name: 'cloudNameWiringViolations: без cloudNameSuppressed — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replaceAll('cloudNameSuppressed(', 'otherDecision('),
+        ),
+        [
+          'engine.ts не обращается к решению cloudNameSuppressed',
+          'paintCloud: drawCloudName не под гейтом cloudNameSuppressed при detail < 0.99',
+          'buildExportClouds не применяет cloudNameSuppressed с hovered=false',
+        ],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: гейт paintCloud снят — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replace('if (!suppressed) {', 'if (suppressed) {'),
+        ),
+        ['paintCloud: drawCloudName не под гейтом cloudNameSuppressed при detail < 0.99'],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: лишний вызов drawCloudName — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          `${CLOUD_NAME_GOOD_ENGINE}\nfunction extra() { drawCloudName(ctx, node, w, h); }`,
+        ),
+        ['drawCloudName: вызовов 3 вместо одного в paintCloud под гейтом'],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: счёт в onRenderFramePre снят — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replace(
+            '  nodesInViewLastFrame = countCloudsInView(zoomTx, zoomTy, scaleNow, viewWidth, viewHeight, frameNow);\n',
+            '',
+          ),
+        ),
+        ['число видимых мыслей не считается в onRenderFramePre после zoomTx/zoomTy со сбросом namesDrawn'],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: graph2ScreenCoords в проходе счёта — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replace(
+            '  function countCloudsInView(originX, originY, scale, width, height, at) {',
+            '  function countCloudsInView(originX, originY, scale, width, height, at) {\n    graph.graph2ScreenCoords(0, 0);',
+          ),
+        ),
+        ['countCloudsInView зовёт graph2ScreenCoords на мысль — нужен проход по трансляции камеры'],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: проход счёта без предиката — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replace('cloudSilhouetteInView(', 'someCheck('),
+        ),
+        ['countCloudsInView не использует общий предикат cloudSilhouetteInView'],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: countCloudsInView не найдена — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replace(
+            / {2}function countCloudsInView\([\s\S]*?\n {2}\}\n/,
+            '',
+          ),
+        ),
+        ['countCloudsInView не найдена'],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: экспорт без счёта — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replace(
+            '  const exportInView = countCloudsInView(origin.x, origin.y, zoom, width, height, at);',
+            '  const exportInView = null;',
+          ),
+        ),
+        ['buildExportClouds не считает видимые мысли тем же проходом countCloudsInView'],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: экспорт без hovered=false — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replace('    hovered: false,', '    hovered: true,'),
+        ),
+        ['buildExportClouds не применяет cloudNameSuppressed с hovered=false'],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: probe без полей верхнего уровня — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replace('namesMode: cloudNamesMode(nodesInViewLastFrame),\n', ''),
+        ),
+        ['probe() не отдаёт nodesInView/namesMode/namesDrawn/hoveredNodeId и поузловые inView/state/nameShown'],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: probe без поузловых полей — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replace("state: inactive ? 'inactive' : 'active',\n", ''),
+        ),
+        ['probe() не отдаёт nodesInView/namesMode/namesDrawn/hoveredNodeId и поузловые inView/state/nameShown'],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: namesDrawn без уникальности — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replace('!namesDrawnIds.has(node.id)', 'true'),
+        ),
+        ['namesDrawn не считает уникальные мысли за кадр'],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: проводка волны 14 цела — чисто',
+    run: () => assert.deepEqual(cloudNameWiringViolations(CLOUD_NAME_GOOD_ENGINE), []),
+  },
 ];
 
 /**
@@ -1820,6 +2142,19 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'caseLineViolations: линия согласована — чисто',
   'positiveCheckViolations: шаблон найден — чисто',
   'positiveCheckViolations: шаблон не найден — красный',
+  'cloudNameWiringViolations: без cloudNameSuppressed — красный',
+  'cloudNameWiringViolations: гейт paintCloud снят — красный',
+  'cloudNameWiringViolations: лишний вызов drawCloudName — красный',
+  'cloudNameWiringViolations: счёт в onRenderFramePre снят — красный',
+  'cloudNameWiringViolations: graph2ScreenCoords в проходе счёта — красный',
+  'cloudNameWiringViolations: проход счёта без предиката — красный',
+  'cloudNameWiringViolations: countCloudsInView не найдена — красный',
+  'cloudNameWiringViolations: экспорт без счёта — красный',
+  'cloudNameWiringViolations: экспорт без hovered=false — красный',
+  'cloudNameWiringViolations: probe без полей верхнего уровня — красный',
+  'cloudNameWiringViolations: probe без поузловых полей — красный',
+  'cloudNameWiringViolations: namesDrawn без уникальности — красный',
+  'cloudNameWiringViolations: проводка волны 14 цела — чисто',
 ];
 
 /**
@@ -1985,6 +2320,16 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
       requirementCheckViolations(projection, HIDE_INACTIVE_CHECKS, 'HIDE_INACTIVE_CHECKS'),
       [],
     );
+    const layout = directRead('lib/timelapse/layout.ts');
+    assert.equal(
+      source('lib/timelapse/layout.ts'),
+      layout,
+      'общее чтение layout.ts разошлось с прямым',
+    );
+    assert.deepEqual(
+      requirementCheckViolations(layout, CLOUD_NAME_LAYOUT_CHECKS, 'CLOUD_NAME_LAYOUT_CHECKS'),
+      [],
+    );
   });
 
   it('движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', () => {
@@ -1999,6 +2344,11 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
     assert.deepEqual(
       requirementCheckViolations(screen, SCREEN_WIRING_CHECKS, 'SCREEN_WIRING_CHECKS'),
       [],
+    );
+    assert.deepEqual(
+      cloudNameWiringViolations(engine),
+      [],
+      'волна 14: проводка подавления надписей сверху мини-облачков нарушена',
     );
     const engineCode = stripCodeComments(engine);
     const screenCode = stripCodeComments(screen);
@@ -2162,11 +2512,11 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'a6e5c59f347c7bcc';
+const SELF_SOURCE_SKELETON_HASH = '09ce196bc364808d';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
-  { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: 'e5fe2f26c1e23c53' },
-  { name: 'движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', hash: '0ca7683f75155072' },
+  { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '5f5be349d15d861c' },
+  { name: 'движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', hash: 'a83bc545d66ff291' },
   { name: 'иконки, уведомление о недоступности движка, метрики и стили на месте', hash: '7715e78441c52b6e' },
   { name: 'ключ уведомления о недоступности движка есть во всех трёх словарях, ключей бюджета нет', hash: '992079c1d89877e8' },
   { name: 'самопроверка логики сторожа', hash: '291cbbfa1b97f813' },
