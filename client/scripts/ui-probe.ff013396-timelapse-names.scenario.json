@@ -1,6 +1,6 @@
 {
   "name": "ff013396-timelapse-names",
-  "description": "Волна 16 (задача ff013396, решение 7a6e7cdd): имена мини-облачков по экранной ширине облачка против настроек схемы (24/160 px по умолчанию), раскладка без перекрытий, «всегда с именем» (наведение, открытая мысль, отбор), неактуальная мысль. Сид ui-probe.ff013396-timelapse-names-seed.mjs раскладывает 22 мысли на день 2026-12-05 (хабы степени 10 и 5, неактуальная мысль, длинное название, мысль поиска, обычные) вместе с HOME — 23 мысли кадра. Сценарий проверяет: значения настроек по умолчанию в probe; масштаб близко → далеко → близко (имена по ширине облачка, без перекрытий, в покое 0 переключений); наведение на подавленное облачко; неактуальная мысль без имени и с именем при наведении; активный отбор — имена у всех видимых активных; очистка отбора; запись ролика (та же раскладка, без наведения); «Применить» min/max ширины без перезагрузки данных; «Отмена»/Esc/× ничего не меняют; поиск открывает мысль и её имя видно всегда при выключенных именах (min 112 px). Только программные ассерты, без скриншотов. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ff013396-timelapse-names.scenario.json --out .tmp/ff013396/gui-names.",
+  "description": "Волна 16 (задача ff013396, решение 7a6e7cdd; ревизия 12 стабильности имён): имена мини-облачков по экранной ширине облачка против настроек схемы (24/160 px по умолчанию), раскладка без перекрытий, «всегда с именем» (наведение, открытая мысль, отбор), неактуальная мысль. Сид ui-probe.ff013396-timelapse-names-seed.mjs раскладывает 22 мысли на день 2026-12-05 (хабы степени 10 и 5, неактуальная мысль, длинное название, мысль поиска, обычные) вместе с HOME — 23 мысли кадра; день 2026-12-06 — 40 хабов «Х1…Х40» 4-соседней сеткой 8×5 (степень 2–4, ширина 40; для среднего зума ставится minNameWidthPx 8, на зуме ~0.23 размещено 41 имя: 36 хабов из 39 в кадре + видимые мысли дня A) — 63 мысли кадра; день 2026-12-07 — две обычные мысли для смены кадра без жеста (65 мыслей кадра). Сценарий проверяет: значения настроек по умолчанию в probe; масштаб близко → далеко → близко (имена по ширине облачка, без перекрытий, в покое 0 переключений); средний зум дня B: 40+ нарисованных имён и стабильность без жеста при смене дня B → C (меньше 3 переключений в секунду); наведение на подавленное облачко; неактуальная мысль без имени и с именем при наведении; активный отбор — имена у всех видимых активных; очистка отбора; запись ролика (та же раскладка, без наведения); «Применить» min/max ширины без перезагрузки данных; «Отмена»/Esc/× ничего не меняют; поиск открывает мысль и её имя видно всегда при выключенных именах (min 112 px). Только программные ассерты, без скриншотов. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ff013396-timelapse-names.scenario.json --out .tmp/ff013396/gui-names.",
   "timeout": 360000,
   "stand": {
     "stubMain": true,
@@ -383,7 +383,7 @@
     {
       "name": "record-day-frame",
       "timeout": 60000,
-      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return view?.dataset.timelapseFrameThoughts === '{{dayACount}}' && view.dataset.timelapseAtToday === 'false'; })()"
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return view?.dataset.timelapseFrameThoughts === '{{dayCCount}}' && view.dataset.timelapseAtToday === 'false'; })()"
     },
     {
       "name": "record-day-settle",
@@ -469,6 +469,135 @@
     },
     {
       "name": "reset-fit-applied",
+      "timeout": 30000,
+      "waitFor": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; return p !== null && p.nodesInView === Number('{{dayACount}}') && p.nodes.every((n) => n.inView === true); })()"
+    },
+    {
+      "name": "mid-settings-open",
+      "click": ".timelapse-toolbar .ui-btn--icon"
+    },
+    {
+      "name": "mid-settings-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const i = document.querySelector('.timelapse-settings-min-name-width-input'); return i !== null && i.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "mid-settings-set-min8",
+      "eval": "(() => { const min = document.querySelector('.timelapse-settings-min-name-width-input'); if (min === null) throw new Error('no-min-field'); min.value = '8'; min.dispatchEvent(new Event('input', { bubbles: true })); min.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "mid-settings-apply",
+      "probe": "(() => { const d = [...document.querySelectorAll('.dialog-backdrop')].pop(); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); if (b === null || b === undefined) return 'no-apply'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "mid-settings-applied",
+      "timeout": 30000,
+      "waitFor": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; return document.querySelector('.timelapse-settings') === null && p !== null && p.minNameWidthPx === 8 && p.maxNameWidthPx === 160; })()"
+    },
+    {
+      "name": "mid-day-b-set",
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '{{dayB}}'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "mid-day-b-frame",
+      "timeout": 60000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return view?.dataset.timelapseFrameThoughts === '{{dayBCount}}' && Number(view.dataset.timelapsePosition) === new Date(2026, 11, 6).getTime(); })()"
+    },
+    {
+      "name": "mid-day-b-fit",
+      "click": ".timelapse-fit-btn"
+    },
+    {
+      "name": "mid-day-b-fit-applied",
+      "timeout": 30000,
+      "waitFor": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; return p !== null && p.nodesInView === Number('{{dayBCount}}') && p.nodes.every((n) => n.inView === true); })()"
+    },
+    {
+      "name": "mid-day-b-settle",
+      "timeout": 40000,
+      "probe": "(async () => { let prev = -1; let same = 0; for (let i = 0; i < 100; i += 1) { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { settled: false, reason: 'no-probe' }; if (p.framesRendered === prev) same += 1; else { same = 0; prev = p.framesRendered; } if (same >= 4) return { settled: true }; await new Promise((r) => setTimeout(r, 200)); } return { settled: false, reason: 'timeout' }; })()",
+      "expect": {
+        "settled": true
+      }
+    },
+    {
+      "name": "mid-zoom-set",
+      "timeout": 30000,
+      "probe": "(async () => { const canvasEl = document.querySelector('.timelapse-graph canvas'); if (canvasEl === null) return { reason: 'no-canvas' }; const rect = canvasEl.getBoundingClientRect(); const isHub = (n) => (n.title || '').startsWith('Х'); const centerOf = (p) => { const hubs = p.nodes.filter((n) => isHub(n) && n.inView === true); if (hubs.length === 0) return null; return { x: (Math.min(...hubs.map((n) => n.screenX)) + Math.max(...hubs.map((n) => n.screenX))) / 2, y: (Math.min(...hubs.map((n) => n.screenY)) + Math.max(...hubs.map((n) => n.screenY))) / 2 }; }; let p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe' }; const c0 = centerOf(p); for (let i = 0; i < 120; i += 1) { p = window.__etnTimelapseProbe?.() ?? null; if (p === null) break; if (p.zoom >= 0.22 && p.zoom <= 0.24) break; if (c0 === null) break; const deltaY = p.zoom < 0.22 ? -30 : 30; canvasEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: rect.left + c0.x, clientY: rect.top + c0.y, deltaY, deltaMode: 0, view: window })); await new Promise((r) => setTimeout(r, 40)); } await new Promise((r) => setTimeout(r, 900)); p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe' }; const inView = p.nodes.filter((n) => n.inView === true); const reasonOf = (list) => list.reduce((m, n) => { const k = n.nameShown === true ? 'shown' : (n.nameSuppressReason || 'none'); m[k] = (m[k] || 0) + 1; return m; }, {}); return { zoom: p.zoom, namesDrawn: p.namesDrawn, nodesInView: p.nodesInView, nodes: p.nodes.length, inViewHubs: inView.filter(isHub).length, hubsReasons: reasonOf(p.nodes.filter(isHub)), hubsShown: p.nodes.filter(isHub).filter((n) => n.nameShown === true).length, outHubs: p.nodes.filter((n) => isHub(n) && n.inView !== true).slice(0, 8).map((n) => ({ t: n.title, x: Math.round(n.screenX), y: Math.round(n.screenY), w: Math.round(n.width) })), canvas: { w: Math.round(rect.width), h: Math.round(rect.height) } }; })()"
+    },
+    {
+      "name": "mid-zoom-set-assert",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { midZoom: false, namesAtLeast40: false }; return { midZoom: p.zoom >= 0.2 && p.zoom <= 0.27, namesAtLeast40: p.namesDrawn >= 40 }; })()",
+      "expect": {
+        "midZoom": true,
+        "namesAtLeast40": true
+      }
+    },
+    {
+      "name": "mid-zoom-settle",
+      "timeout": 40000,
+      "probe": "(async () => { let prev = -1; let same = 0; for (let i = 0; i < 100; i += 1) { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { settled: false, reason: 'no-probe' }; if (p.framesRendered === prev) same += 1; else { same = 0; prev = p.framesRendered; } if (same >= 4) return { settled: true }; await new Promise((r) => setTimeout(r, 200)); } return { settled: false, reason: 'timeout' }; })()",
+      "expect": {
+        "settled": true
+      }
+    },
+    {
+      "name": "mid-names-at-least-40",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe' }; return { midZoom: p.zoom >= 0.2 && p.zoom <= 0.27, namesAtLeast40: p.namesDrawn >= 40, minNameWidthPx: p.minNameWidthPx, maxNameWidthPx: p.maxNameWidthPx, hoveredNull: p.hoveredNodeId === null }; })()",
+      "expect": {
+        "midZoom": true,
+        "namesAtLeast40": true,
+        "minNameWidthPx": 8,
+        "maxNameWidthPx": 160,
+        "hoveredNull": true
+      }
+    },
+    {
+      "name": "mid-no-gesture-run",
+      "timeout": 30000,
+      "probe": "(async () => { const snap = () => { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return null; const map = {}; for (const n of p.nodes) map[n.id] = n.nameShown === true ? n.namePlacement : 'none'; return { map, names: p.namesDrawn, frames: p.framesRendered }; }; const diff = (a, b) => { let c = 0; for (const id of new Set([...Object.keys(a), ...Object.keys(b)])) if (a[id] !== b[id]) c += 1; return c; }; const first = snap(); if (first === null) return { ready: false }; const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); const t0 = performance.now(); inp.value = '{{dayC}}'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); let prev = first; let changes = 0; let samples = 0; let namesMin = first.names; while (performance.now() - t0 < 4500) { await new Promise((r) => setTimeout(r, 100)); const cur = snap(); if (cur === null) break; changes += diff(prev.map, cur.map); if (cur.names < namesMin) namesMin = cur.names; prev = cur; samples += 1; } const elapsedMs = Math.round(performance.now() - t0); const result = { ready: true, changes, samples, elapsedMs, changesPerSec: Math.round((changes / (elapsedMs / 1000)) * 100) / 100, namesStart: first.names, namesMin, namesEnd: prev.names, framesDelta: prev.frames - first.frames }; window.__midStability = result; return result; })()"
+    },
+    {
+      "name": "mid-no-gesture-assert",
+      "probe": "(() => { const r = window.__midStability ?? null; if (r === null || r.ready !== true) return { ready: false }; return { ready: true, changesPerSecBelow3: r.changesPerSec < 3, namesStartAtLeast40: r.namesStart >= 40, namesMinAtLeast40: r.namesMin >= 40, samplesEnough: r.samples >= 35, framesAdvanced: r.framesDelta > 0 }; })()",
+      "expect": {
+        "ready": true,
+        "changesPerSecBelow3": true,
+        "namesStartAtLeast40": true,
+        "namesMinAtLeast40": true,
+        "samplesEnough": true,
+        "framesAdvanced": true
+      }
+    },
+    {
+      "name": "mid-day-c-frame",
+      "timeout": 60000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return view?.dataset.timelapseFrameThoughts === '{{dayCCount}}' && Number(view.dataset.timelapsePosition) === new Date(2026, 11, 7).getTime(); })()"
+    },
+    {
+      "name": "mid-restore-day-a",
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '{{dayA}}'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "mid-restore-day-a-frame",
+      "timeout": 60000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return view?.dataset.timelapseFrameThoughts === '{{dayACount}}' && Number(view.dataset.timelapsePosition) === new Date(2026, 11, 5).getTime(); })()"
+    },
+    {
+      "name": "mid-restore-day-a-settle",
+      "timeout": 40000,
+      "probe": "(async () => { let prev = -1; let same = 0; for (let i = 0; i < 100; i += 1) { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { settled: false, reason: 'no-probe' }; if (p.framesRendered === prev) same += 1; else { same = 0; prev = p.framesRendered; } if (same >= 4) return { settled: true }; await new Promise((r) => setTimeout(r, 200)); } return { settled: false, reason: 'timeout' }; })()",
+      "expect": {
+        "settled": true
+      }
+    },
+    {
+      "name": "mid-restore-fit",
+      "click": ".timelapse-fit-btn"
+    },
+    {
+      "name": "mid-restore-fit-applied",
       "timeout": 30000,
       "waitFor": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; return p !== null && p.nodesInView === Number('{{dayACount}}') && p.nodes.every((n) => n.inView === true); })()"
     },
