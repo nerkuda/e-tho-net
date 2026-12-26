@@ -124,6 +124,17 @@
   --dialog-w: var(--dialog-w-stats);
 }
 
+/* Диалог «Настройки таймлапса» (screens/timelapse/settings-dialog.ts, волна
+   17): роль `m` (560px) узка для строки «Качество ролика» и колонок
+   подписи/значений — модификатор `dialog-timelapse-settings` на боксе даёт
+   ширину из токена `--dialog-w-timelapse-settings` через тот же `--dialog-w`,
+   что и роли. Селектор с `[data-dialog-size]` перебивает правило роли по
+   специфичности независимо от порядка в бандле (грабли 36889dd6); значение —
+   токеном, не литералом. */
+.dialog-box[data-dialog-size].dialog-timelapse-settings {
+  --dialog-w: var(--dialog-w-timelapse-settings);
+}
+
 /* Диалог «Сохранённые отборы» (lib/saved-filter-bar.ts, ошибка d8eac984,
    версия 0.13.1): роль `s` (320px) заведомо мала для работы со списком — видно
    ≈4 строки. Оговорка «Высота вне ролей» требования 13464c39 разрешает этому

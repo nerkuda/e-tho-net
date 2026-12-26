@@ -66,6 +66,12 @@ const ALLOWED_DATE_INPUT_FILES = new Set([
   // с `type="date"`), как в редакторе свойств; период истории настраивается
   // общим контролом period-editor.
   'lib/timelapse/time-strip.ts',
+  // Диалог настроек таймлапса (волна 17, требование 7e314373, решение
+  // 26.12.2026): границы периода «Начало»/«Окончание» — штатные поля даты
+  // `fieldInput({ type: "date" })` в `wrapClearable`, как в редакторе мысли
+  // (нативный календарь и очистка); это настройка таймлапса, а не период
+  // «Дневника», общий period-editor (режимы и время) здесь не применим.
+  'screens/timelapse/settings-dialog.ts',
 ]);
 
 /** Точка входа контрола — не должна объявляться нигде, кроме модуля. */
@@ -130,6 +136,7 @@ describe('guard: даты периода задаёт только редакт�
       'lib/reminder-editor.ts',
       'lib/timelapse/time-strip.ts',
       'screens/activity/activity.ts',
+      'screens/timelapse/settings-dialog.ts',
     ]);
   });
 
@@ -169,11 +176,11 @@ describe('guard: даты периода задаёт только редакт�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'e740d88164691863';
+const SELF_SOURCE_SKELETON_HASH = '434cc5281d18816b';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'полей дат периода мимо общего контрола нет', hash: '24a5f4bcf456521b' },
   { name: 'точка входа контрола объявлена ровно в lib/period-editor.ts', hash: 'e75c86a98baa251f' },
-  { name: 'перечень разрешённых мест закрыт (осознанное расширение)', hash: '9b3a723da74cb3fd' },
+  { name: 'перечень разрешённых мест закрыт (осознанное расширение)', hash: '11668397a6e33622' },
   { name: 'правила краснеют на умышленных нарушениях', hash: '2372ceeba171580f' },
 ];
 /* self-source-anchors:end */

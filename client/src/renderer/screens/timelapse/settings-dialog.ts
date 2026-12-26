@@ -2,38 +2,59 @@
  * Диалог настроек таймлапса (волна 3 ТП aa432b2b, задача 17938f0d; требования
  * d32c34cd, 65e4d452; волна 7 — задача 9a50e758; волна 8 — задача 8c67e1ef;
  * волна 9 — ошибка 24bd993c, ревизия 9; волна 15 — перекомпоновка по схеме
- * заказчика).
+ * заказчика; волна 17 — замечания заказчика по компоновке и группа
+ * «Параметры схемы»).
  *
  * **Волна 15 (схема заказчика).** От схемы — только компоновка, вид — штатные
- * стили/фасады дизайн-системы. Две группы с заголовками `.settings-section-title`:
+ * стили/фасады дизайн-системы. Группы с заголовками `.settings-section-title`:
  * «Масштаб и ограничения» (детальность полосы хронологии — сегментный
  * переключатель День/Неделя/Месяц; «Отображаемый период» — строки «Начало» и
  * «Окончание», в каждой select режима и всегда видимое поле даты; флажок
  * «Скрывать неактуальные мысли»; «Показывать типы связей» — индикатор,
- * крестик сброса и кнопка «Выбрать») и «Параметры воспроизведения» («Скорость»
- * — числовое поле и подпись «дней в секунду»; «Качество ролика» —
- * переключатель). Содержимое группы с отступом от края заголовка, между
- * группами вертикальный отступ. Переключатель «Вся история сети / Ограничить
- * периодом» и пояснения (`periodHint`, `linkFilterHint`) убраны; обе границы
- * «без ограничений» дают `period: null` (сохранённая форма состояния и признак
- * режима периода у вида не меняются).
+ * крестик сброса и кнопка «Выбрать»), «Параметры схемы» (волна 17) и
+ * «Параметры воспроизведения» («Скорость» — числовое поле и подпись «дней в
+ * секунду»; «Качество ролика» — переключатель). Содержимое группы с отступом
+ * от края заголовка, между группами вертикальный отступ. Переключатель «Вся
+ * история сети / Ограничить периодом» и пояснения (`periodHint`,
+ * `linkFilterHint`) убраны; обе границы «без ограничений» дают `period: null`
+ * (сохранённая форма состояния и признак режима периода у вида не меняются).
  *
- * **Период (волна 8, задача 8c67e1ef, решение 5 ТП; волна 9, ревизия 9).**
- * Каждая граница — штатный `fieldSelect` дизайн-системы с режимами «без
- * ограничений» / «текущая дата» (динамически = сегодня; следует за календарём
- * через общий источник `lib/today.ts`) / «указанная дата» (штатный компонент
- * дат `lib/date-field.ts` + существующий календарь `lib/date-period-dialog.ts`).
+ * **Волна 17 (решения арбитража 26.12.2026).** Поля дат — как в редакторе
+ * мысли: штатный `fieldInput` с `type="date"` (нативный календарь) в обёртке
+ * `wrapClearable` (✕ очистки), ширина как у поля даты полосы (132 px); «Без
+ * ограничений» — пустое недоступное поле, «Текущая дата» — сегодняшняя дата
+ * недоступно, «Указанная дата» — доступно, по умолчанию сегодня; очистка
+ * переводит границу в «Без ограничений». Строки «Начало»/«Окончание» — с
+ * отступом вложенности на шаг (`--space-6`) от «Отображаемый период».
+ * «Показывать типы связей:» — двоеточие только здесь; значение в колонке
+ * значений, крестик сразу за значением одной неразрывной группой, «Выбрать»
+ * правее; при «все типы» крестик виден и недоступен. Поле скорости — под 5
+ * символов (64 px). Оба `segmentedControl` — компактного размера (`size: 's'`),
+ * «Качество ролика» в одну строку; диалог шириной по именованному
+ * модификатору `dialog-timelapse-settings` (образец `.dialog-stats`, ширина
+ * подобрана стендом по русским подписям). Группа «Параметры схемы» — третья:
+ * два целых числовых поля с «px» — «Минимальный размер мысли для отображения
+ * текста» (8–112, умолч. 24) и «Максимальная ширина подписи мысли» (48–400,
+ * умолч. 160); ввод как у «Скорости» (в диапазоне — принимается, при `change`
+ * — целое с прижатием к границе, пустое/нечисловое возвращает последнее
+ * корректное).
+ *
+ * **Период (волна 8, задача 8c67e1ef, решение 5 ТП; волна 9, ревизия 9;
+ * волна 17).** Каждая граница — штатный `fieldSelect` дизайн-системы с
+ * режимами «без ограничений» / «текущая дата» (динамически = сегодня; следует
+ * за календарём через общий источник `lib/today.ts`) / «указанная дата»
+ * (штатное поле даты свойств мысли `fieldInput type="date"` + `wrapClearable`).
  * Поля дат всегда на месте и включаются (`disabled`) только в режиме
  * «указанная дата». «С» разворачивается в начало указанного дня, «по» — в
  * конец дня; сервер не меняется — срез периода на клиенте.
  *
- * **Фильтр типов связей (волна 7, решение 17 ТП; волна 15).** Индикатор:
- * «все типы» при незаданном фильтре, иначе склоняемое «n типов из <всего>»
- * (`tp`, всего — не-корневые типы связей плюс строка «Структура» пикера).
- * Крестик — штатная кнопка-иконка: при частичном выборе сбрасывает фильтр к
- * «все типы», при «все типы» виден и недоступен. «Выбрать» открывает общий
- * пикер карты (`canvas/link-filter-dialog.ts`, `pickLinkTypeFilter`); скрытые
- * типы связей не рисуются, мысли отбираются панелью условий отбора
+ * **Фильтр типов связей (волна 7, решение 17 ТП; волна 15; волна 17).**
+ * Индикатор: «все типы» при незаданном фильтре, иначе склоняемое «n типов из
+ * <всего>» (`tp`, всего — не-корневые типы связей плюс строка «Структура»
+ * пикера). Крестик — штатная кнопка-иконка: при частичном выборе сбрасывает
+ * фильтр к «все типы», при «все типы» виден и недоступен. «Выбрать» открывает
+ * общий пикер карты (`canvas/link-filter-dialog.ts`, `pickLinkTypeFilter`);
+ * скрытые типы связей не рисуются, мысли отбираются панелью условий отбора
  * (`filter-panel.ts`).
  *
  * **Волна 13 (решение 20 ТП).** Опция «Скрывать неактуальные мысли» —
@@ -46,9 +67,7 @@ import {
   linkFilterFromPickedIds,
   pickLinkTypeFilter,
 } from '../../canvas/link-filter-dialog.js';
-import { dateField } from '../../lib/date-field.js';
-import { openDatePeriodDialog } from '../../lib/date-period-dialog.js';
-import { isValidLocalDay, resolveFirstDayOfWeek } from '../../lib/dates.js';
+import { isValidLocalDay } from '../../lib/dates.js';
 import { div, el, span } from '../../lib/dom.js';
 import { showDialog } from '../../lib/dialog.js';
 import { etn } from '../../lib/etn.js';
@@ -62,16 +81,22 @@ import {
 } from '../../lib/timelapse/link-filter.js';
 import { iconButton, uiButton } from '../../lib/ui/button.js';
 import { checkboxRow } from '../../lib/ui/choice-row.js';
-import { fieldInput, fieldSelect } from '../../lib/ui/field.js';
+import { fieldInput, fieldSelect, wrapClearable } from '../../lib/ui/field.js';
 import { svgIcon } from '../../lib/ui/icon.js';
 import { segmentedControl } from '../../lib/ui/segmented.js';
 import { store } from '../../state.js';
 import {
+  clampMaxNameWidthPx,
+  clampMinNameWidthPx,
   clampSpeed,
   isTimelapsePeriodBoundKind,
   isTimelapseQuality,
   isTimelapseScale,
   normalizeTimelapsePeriod,
+  TIMELAPSE_MAX_NAME_WIDTH_MAX,
+  TIMELAPSE_MAX_NAME_WIDTH_MIN,
+  TIMELAPSE_MIN_NAME_WIDTH_MAX,
+  TIMELAPSE_MIN_NAME_WIDTH_MIN,
   TIMELAPSE_QUALITIES,
   TIMELAPSE_QUALITY_DEFAULT,
   TIMELAPSE_SCALES,
@@ -113,8 +138,8 @@ function formatSpeed(value: number): string {
   return String(Math.round(value * 10) / 10);
 }
 
-/** Разбор ввода скорости: допускает запятую и точку; пусто/нечисло — `null`. */
-function parseSpeedInput(raw: string): number | null {
+/** Разбор числового ввода (скорость, px-настройки): запятая и точка; пусто/нечисло — `null`. */
+function parseNumericInput(raw: string): number | null {
   const normalized = raw.trim().replace(',', '.');
   if (normalized === '') return null;
   const value = Number(normalized);
@@ -161,6 +186,9 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
     : TIMELAPSE_QUALITY_DEFAULT;
   let linkFilter: LinkTypeFilterInput | null = opts.settings.linkFilter;
   let hideInactive: boolean = opts.settings.hideInactive === true;
+  // Волна 16: размеры имени над мини-облачком (группа «Параметры схемы»).
+  let minNameWidth = clampMinNameWidthPx(opts.settings.minNameWidthPx);
+  let maxNameWidth = clampMaxNameWidthPx(opts.settings.maxNameWidthPx);
   const initialPeriod = normalizeTimelapsePeriod(opts.settings.period);
   const periodBounds: { from: TimelapsePeriodBound; to: TimelapsePeriodBound } = {
     from: initialPeriod?.from ?? unboundedPeriodBound(),
@@ -176,6 +204,7 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
     items: TIMELAPSE_SCALES.map((id) => ({ id, label: scaleLabel(id) })),
     activeId: scale,
     ariaLabel: t('timelapse.settings.scale'),
+    size: 's',
     extraClass: 'timelapse-settings-scale',
     onChange: (id) => {
       if (isTimelapseScale(id)) scale = id;
@@ -198,7 +227,7 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
     extraClass: 'timelapse-settings-speed-input',
     ariaLabel: t('timelapse.settings.speed'),
     onInput: (value) => {
-      const parsed = parseSpeedInput(value);
+      const parsed = parseNumericInput(value);
       if (
         parsed !== null &&
         parsed >= TIMELAPSE_SPEED_MIN &&
@@ -208,7 +237,7 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
       }
     },
     onChange: (value) => {
-      const parsed = parseSpeedInput(value);
+      const parsed = parseNumericInput(value);
       if (parsed !== null) speed = clampSpeed(parsed);
       speedInput.value = formatSpeed(speed);
     },
@@ -224,12 +253,74 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
     items: TIMELAPSE_QUALITIES.map((id) => ({ id, label: qualityLabel(id) })),
     activeId: quality,
     ariaLabel: t('timelapse.settings.quality'),
+    size: 's',
     extraClass: 'timelapse-settings-quality',
     onChange: (id) => {
       if (isTimelapseQuality(id)) quality = id;
     },
   });
   qualityRow.append(qualityLabelEl, qualityControl.root);
+
+  // Волна 16: «Параметры схемы» — два целых поля в px как «Скорость»: ввод
+  // принимает только корректное в диапазоне, при `change` — округление до
+  // целого и прижатие к границе, пустое/нечисловое возвращает последнее
+  // корректное; после поля — подпись «px».
+  function buildPixelRow(o: {
+    labelKey: 'timelapse.settings.minNameWidth' | 'timelapse.settings.maxNameWidth';
+    extraClass: string;
+    min: number;
+    max: number;
+    getValue: () => number;
+    setValue: (value: number) => void;
+    clamp: (value: unknown) => number;
+  }): HTMLElement {
+    const row = div('timelapse-settings-row');
+    const labelEl = div('timelapse-settings-label');
+    labelEl.textContent = t(o.labelKey);
+    const input = fieldInput({
+      type: 'number',
+      min: o.min,
+      max: o.max,
+      step: 1,
+      value: String(o.getValue()),
+      extraClass: `timelapse-settings-px-input ${o.extraClass}`,
+      ariaLabel: t(o.labelKey),
+      onInput: (value) => {
+        const parsed = parseNumericInput(value);
+        if (parsed !== null && parsed >= o.min && parsed <= o.max) o.setValue(parsed);
+      },
+      onChange: (value) => {
+        const parsed = parseNumericInput(value);
+        if (parsed !== null) o.setValue(o.clamp(parsed));
+        input.value = String(o.getValue());
+      },
+    });
+    const unit = span(t('timelapse.settings.px'), 'timelapse-settings-px-unit');
+    row.append(labelEl, input, unit);
+    return row;
+  }
+  const minNameRow = buildPixelRow({
+    labelKey: 'timelapse.settings.minNameWidth',
+    extraClass: 'timelapse-settings-min-name-width-input',
+    min: TIMELAPSE_MIN_NAME_WIDTH_MIN,
+    max: TIMELAPSE_MIN_NAME_WIDTH_MAX,
+    getValue: () => minNameWidth,
+    setValue: (value) => {
+      minNameWidth = value;
+    },
+    clamp: clampMinNameWidthPx,
+  });
+  const maxNameRow = buildPixelRow({
+    labelKey: 'timelapse.settings.maxNameWidth',
+    extraClass: 'timelapse-settings-max-name-width-input',
+    min: TIMELAPSE_MAX_NAME_WIDTH_MIN,
+    max: TIMELAPSE_MAX_NAME_WIDTH_MAX,
+    getValue: () => maxNameWidth,
+    setValue: (value) => {
+      maxNameWidth = value;
+    },
+    clamp: clampMaxNameWidthPx,
+  });
 
   // Период истории (волна 8, задача 8c67e1ef; волна 9; волна 15): две строки
   // «Начало»/«Окончание», в каждой — штатный select режима и всегда видимое
@@ -246,40 +337,44 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
       which === 'from' ? 'timelapse.settings.periodFrom' : 'timelapse.settings.periodTo';
     labelEl.textContent = t(labelKey);
 
-    const dateWrap = div('timelapse-settings-period-date');
-    const currentDate = (): string =>
-      periodBounds[which].kind === 'date' ? periodBounds[which].date ?? '' : '';
-    const dateHandle = dateField({
-      value: currentDate(),
+    // Волна 17: поле даты — как в редакторе мысли: нативный `fieldInput` с
+    // `type="date"` в обёртке `wrapClearable` (штатный ✕ очистки), ширина как
+    // у поля даты полосы (132 px). «Без ограничений» — пустое недоступное,
+    // «Текущая дата» — сегодняшняя дата недоступно, «Указанная дата» —
+    // доступно, по умолчанию сегодня; очистка переводит границу в «Без
+    // ограничений».
+    const initial = periodBounds[which];
+    const dateInput = fieldInput({
+      type: 'date',
+      extraClass: 'timelapse-settings-period-date-input',
       ariaLabel: t(labelKey),
-      disabled: periodBounds[which].kind !== 'date',
-      // Штатный календарь — существующий диалог «Дата/период» в режиме одной
-      // даты без времени (как у поля даты напоминания и точной даты фильтра).
-      onPick: async (): Promise<string | null> => {
-        const current = currentDate();
-        const fallback = isValidLocalDay(current) ? current : dayClock.today();
-        const picked = await openDatePeriodDialog({
-          allowPeriod: false,
-          allowTime: false,
-          initial: { mode: 'date', from: fallback, to: fallback },
-          firstDayOfWeek: resolveFirstDayOfWeek(() => store.state.network?.first_day_of_week),
-          title: t('timelapse.settings.periodDateTitle'),
-        });
-        return picked === null ? null : picked.from;
-      },
+      disabled: initial.kind !== 'date',
       onChange: (value) => {
         if (value === '') {
           periodBounds[which] = unboundedPeriodBound();
           modeSelect.value = 'unbounded';
-          dateHandle.setDisabled(true);
+          dateInput.disabled = true;
           return;
         }
         periodBounds[which] = { kind: 'date', date: value };
         modeSelect.value = 'date';
-        dateHandle.setDisabled(false);
+        dateInput.disabled = false;
       },
     });
-    dateWrap.append(dateHandle.root);
+    dateInput.value =
+      initial.kind === 'date'
+        ? initial.date ?? ''
+        : initial.kind === 'today'
+          ? dayClock.today()
+          : '';
+    const dateRoot = wrapClearable(dateInput, () => {
+      dateInput.value = '';
+      periodBounds[which] = unboundedPeriodBound();
+      modeSelect.value = 'unbounded';
+      dateInput.disabled = true;
+    });
+    const dateWrap = div('timelapse-settings-period-date');
+    dateWrap.append(dateRoot);
 
     const modeSelect = fieldSelect({
       options: [
@@ -294,7 +389,7 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
         if (!isTimelapsePeriodBoundKind(value)) return;
         if (value === 'date') {
           const prev = periodBounds[which];
-          const current = dateHandle.value();
+          const current = dateInput.value;
           const fallback =
             prev.kind === 'date' && prev.date !== undefined && isValidLocalDay(prev.date)
               ? prev.date
@@ -302,12 +397,19 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
                 ? current
                 : dayClock.today();
           periodBounds[which] = { kind: 'date', date: fallback };
-          dateHandle.setValue(fallback);
-          dateHandle.setDisabled(false);
+          dateInput.value = fallback;
+          dateInput.disabled = false;
           return;
         }
-        periodBounds[which] = value === 'today' ? { kind: 'today' } : unboundedPeriodBound();
-        dateHandle.setDisabled(true);
+        if (value === 'today') {
+          periodBounds[which] = { kind: 'today' };
+          dateInput.value = dayClock.today();
+          dateInput.disabled = true;
+          return;
+        }
+        periodBounds[which] = unboundedPeriodBound();
+        dateInput.value = '';
+        dateInput.disabled = true;
       },
     });
 
@@ -328,6 +430,9 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
   const linkFilterLabelEl = div('timelapse-settings-label');
   linkFilterLabelEl.textContent = t('timelapse.settings.linkFilter');
   const linkFilterControl = div('timelapse-settings-link-filter');
+  // Волна 17: значение и крестик — одна неразрывная группа в колонке
+  // значений; «Выбрать» — правее, отдельно.
+  const linkFilterValueGroup = div('timelapse-settings-link-filter-value');
   const linkFilterSummaryEl = div('timelapse-settings-link-filter-summary');
   const linkFilterResetBtn = iconButton({
     icon: svgIcon('x', 16),
@@ -352,7 +457,8 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
       void chooseLinkFilter();
     },
   });
-  linkFilterControl.append(linkFilterSummaryEl, linkFilterResetBtn, linkFilterSelectBtn);
+  linkFilterValueGroup.append(linkFilterSummaryEl, linkFilterResetBtn);
+  linkFilterControl.append(linkFilterValueGroup, linkFilterSelectBtn);
   linkFilterRow.append(linkFilterLabelEl, linkFilterControl);
 
   // Волна 13 (решение 20 ТП): «Скрывать неактуальные мысли» — штатный флажок
@@ -379,6 +485,16 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
   );
   groupScaleBody.append(scaleRow, periodRow, hideInactiveRow, linkFilterRow);
 
+  // Волна 16 (компоновка — волна 17): вторая группа «Параметры схемы» между
+  // «Масштаб и ограничения» и «Параметры воспроизведения».
+  const groupGraph = div('settings-section timelapse-settings-group');
+  const groupGraphBody = div('timelapse-settings-group-body');
+  groupGraph.append(
+    el('h3', 'settings-section-title', t('timelapse.settings.groupGraph')),
+    groupGraphBody,
+  );
+  groupGraphBody.append(minNameRow, maxNameRow);
+
   const groupPlayback = div('settings-section timelapse-settings-group');
   const groupPlaybackBody = div('timelapse-settings-group-body');
   groupPlayback.append(
@@ -388,7 +504,7 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
   groupPlaybackBody.append(speedRow, qualityRow);
 
   const body = div('timelapse-settings');
-  body.append(groupScale, groupPlayback);
+  body.append(groupScale, groupGraph, groupPlayback);
 
   function updateLinkFilterState(): void {
     linkFilterSummaryEl.textContent = linkFilterSummary(linkFilter, linkFilterTotal(linkTypes));
@@ -451,9 +567,17 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
             linkFilter,
             period: currentPeriod(),
             hideInactive,
+            minNameWidthPx: clampMinNameWidthPx(minNameWidth),
+            maxNameWidthPx: clampMaxNameWidthPx(maxNameWidth),
           });
         },
       },
     ],
+    // Ширина формы — именованный модификатор `dialog-timelapse-settings` по
+    // образцу `.dialog-stats`: роль `m` (560px) узка для строки качества
+    // ролика и колонок подписи/значений. Значение — токеном
+    // `--dialog-w-timelapse-settings` (styles/tokens.css), подобрано стендом по
+    // русским подписям качества (волна 17).
+    onMount: (_close, box) => box.classList.add('dialog-timelapse-settings'),
   });
 }

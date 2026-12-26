@@ -468,18 +468,22 @@
   overflow-wrap: anywhere;
 }
 
-/* Скорость — числовое поле ввода с клавиатуры (ревизия 6). */
+/* Скорость — числовое поле ввода с клавиатуры (ревизия 6). Волна 17: поле под
+   5 символов (60–64 px, здесь 64), «дней в секунду» — сразу после. */
 /* Селектор из двух классов перебивает `.ui-input { width: 100% }` из
    `lib/ui/field.css` (волна 10: иначе поле вылезало за строку и давало
    горизонтальный скролл диалога). */
-.timelapse-settings .timelapse-settings-speed-input {
-  width: 140px;
+.timelapse-settings .timelapse-settings-speed-input,
+.timelapse-settings .timelapse-settings-px-input {
+  width: 64px;
   max-width: 100%;
   flex: 0 0 auto;
 }
 
-/* Подпись единицы скорости (волна 15): «дней в секунду» рядом с полем. */
-.timelapse-settings-speed-unit {
+/* Подпись единицы скорости (волна 15): «дней в секунду» рядом с полем;
+   подпись «px» у полей группы «Параметры схемы» (волна 17). */
+.timelapse-settings-speed-unit,
+.timelapse-settings-px-unit {
   flex: 0 1 auto;
   min-width: 0;
   font-size: var(--font-size-s);
@@ -495,34 +499,54 @@
   min-width: 0;
 }
 
-/* Фильтр типов связей (волна 7; волна 15): индикатор, крестик сброса и
-   кнопка «Выбрать» общего пикера карты. */
+/* Фильтр типов связей (волна 7; волна 15; волна 17): значение в колонке
+   значений — «все типы» / «n типов из N» и крестик сброса одной неразрывной
+   группой, кнопка «Выбрать» правее. */
 .timelapse-settings-link-filter {
   flex: 1 1 auto;
   min-width: 0;
   max-width: 100%;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  flex-wrap: nowrap;
+  gap: var(--space-3);
+}
+
+.timelapse-settings-link-filter-value {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
 }
 
 .timelapse-settings-link-filter-summary {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--text);
   font-size: var(--font-size-s);
 }
 
+.timelapse-settings-link-filter-select {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
 /* Период истории (волна 8, задача 8c67e1ef; волна 9; волна 15): две строки
    «Начало»/«Окончание», каждая — имя + штатный select режима + поле даты.
-   Поля дат всегда на месте; доступность переключает режим select. */
+   Поля дат всегда на месте; доступность переключает режим select. Волна 17:
+   строки границ — с отступом вложенности на шаг от «Отображаемый период»,
+   без сдвига на колонку подписи. */
 .timelapse-settings-period-bounds {
   flex: 1 1 100%;
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: var(--space-2);
+  padding-left: var(--space-6);
   min-width: 0;
   max-width: 100%;
 }
@@ -547,8 +571,10 @@
   max-width: 100%;
 }
 
-/* Поле даты — компактной ширины (волна 15): ввод не растягивается на строку,
-   кнопки календаря и очистки штатные (`lib/date-field.ts`). */
+/* Поле даты — как в редакторе мысли (волна 17): нативный `fieldInput` с
+   `type="date"` в обёртке `wrapClearable` (✕ очистки), ширина как у поля даты
+   полосы — 132 px. У недоступного поля (режимы «Без ограничений»/«Текущая
+   дата») крестик скрыт. */
 .timelapse-settings-period-date {
   display: flex;
   flex: 0 0 auto;
@@ -556,14 +582,12 @@
   max-width: 100%;
 }
 
-.timelapse-settings-period-date .date-field {
+.timelapse-settings-period-date .ui-clearable {
   flex: 0 0 auto;
-  min-width: 0;
+  width: 132px;
   max-width: 100%;
 }
 
-.timelapse-settings-period-date .date-field-input {
-  flex: 0 0 auto;
-  width: 100px;
-  max-width: 100%;
+.timelapse-settings-period-date .ui-input:disabled + .ui-clearable-btn {
+  display: none;
 }
