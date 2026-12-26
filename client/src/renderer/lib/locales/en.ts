@@ -1309,6 +1309,22 @@ export const en = {
   /** Пользовательская отмена операции (не сетевой сбой). */
   'errors.actionCancelled': 'action canceled',
   /**
+   * `in hierarchy` traversal budget exceeded by node count (defect d7334ead):
+   * `details.reason === 'hierarchy_budget'`, `cause = 'max_nodes'`.
+   * `%1` — `collected`, `%2` — `limit`.
+   */
+  'errors.hierarchyBudget':
+    'The filter is too large: %1 thoughts found (limit %2). Narrow it down — limit the link types or choose a smaller root',
+  /**
+   * `in hierarchy` traversal budget exceeded by time (`cause = 'timeout'`,
+   * defect d7334ead). `%1` — limit in seconds, `%2` — `collected`.
+   */
+  'errors.hierarchyBudgetTimeout':
+    'The filter is too large: the hierarchy traversal did not fit in %1 s (%2 thoughts collected). Narrow it down — limit the link types or choose a smaller root',
+  /** `hierarchy_budget` from a server without numbers (`collected`/`cause`). */
+  'errors.hierarchyBudgetGeneric':
+    'The filter is too large. Narrow it down — limit the link types or choose a smaller root',
+  /**
    * Свойство-связь: имя адресует обе стороны, обе живые, а сторона не указана
    * (`details.reason === 'side-required'`, ошибка d9bc6012). Серверный текст
    * говорит `side`/`source`/`target` — пользователю это не показываем.

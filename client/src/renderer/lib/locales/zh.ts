@@ -806,6 +806,12 @@ export const zh = {
   'errors.serverUpdating': '服务器正在更新，请在约 %1 秒后重试',
   'errors.serverUpdatingNoRetry': '服务器正在更新，请稍后重试',
   'errors.actionCancelled': '操作已取消',
+  'errors.hierarchyBudget':
+    '筛选范围过大：找到 %1 条想法（上限 %2）。请缩小条件——限制关系类型或选择更小的根',
+  'errors.hierarchyBudgetTimeout':
+    '筛选范围过大：层级遍历未能在 %1 秒内完成（已收集 %2 条想法）。请缩小条件——限制关系类型或选择更小的根',
+  'errors.hierarchyBudgetGeneric':
+    '筛选范围过大。请缩小条件——限制关系类型或选择更小的根',
   'errors.propertySideRequired': '该属性两侧都有链接——请选择一侧',
   'errors.propertySideMismatch': '所选一侧没有链接——值已被更改，请刷新卡片',
   'errors.propertyNameAmbiguous': '属性名称不明确——网络中有多个属性使用该名称',

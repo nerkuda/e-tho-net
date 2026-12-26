@@ -124,6 +124,69 @@ describe('errText: дружелюбные сообщения', () => {
     assert.equal(errText(new Error('read ECONNABORTED')), SERVER_UNAVAILABLE);
   });
 
+  it('серверный бюджет обхода иерархии — причина с числами, а не «действие отменено» (d7334ead)', () => {
+    // Сервер отвечает VALIDATION_ERROR с reason=hierarchy_budget и английским
+    // текстом со словом «aborted»: это не отмена пользователем, а превышение
+    // бюджета обхода — пользователь видит причину по details (ADR daab6ac4).
+    const budget = errText(
+      new EtnError(
+        'VALIDATION_ERROR',
+        'The "in hierarchy" traversal was aborted: the resource budget was exceeded (node count); narrow the root set or the filter depth.',
+        { field: 'filter', reason: 'hierarchy_budget', cause: 'max_nodes', collected: 2000, limit: 2000 },
+      ),
+    );
+    assert.equal(
+      budget,
+      'Отбор слишком велик: найдено 2000 мыслей (предел 2000). Сузьте условие — ограничьте типы связей или выберите корень поменьше',
+    );
+    assert.notEqual(budget, ACTION_CANCELLED);
+    assertFriendly(budget);
+
+    // Причина по времени — вариант про время (limit — миллисекунды, в тексте секунды).
+    const timeout = errText(
+      new EtnError(
+        'VALIDATION_ERROR',
+        'The "in hierarchy" traversal was aborted: the resource budget was exceeded (time); narrow the root set or the filter depth.',
+        { field: 'filter', reason: 'hierarchy_budget', cause: 'timeout', collected: 731, limit: 5000 },
+      ),
+    );
+    assert.equal(timeout, t('errors.hierarchyBudgetTimeout', [5, 731]));
+    assert.notEqual(timeout, ACTION_CANCELLED);
+    assertFriendly(timeout);
+
+    // Старый сервер (без collected/cause) — общий дружелюбный текст, не отмена.
+    const legacy = errText(
+      new EtnError(
+        'VALIDATION_ERROR',
+        'The "in hierarchy" traversal was aborted: the resource budget was exceeded (node count); narrow the root set or the filter depth.',
+        { field: 'filter', reason: 'hierarchy_budget', limit: 2000 },
+      ),
+    );
+    assert.equal(legacy, t('errors.hierarchyBudgetGeneric'));
+    assert.notEqual(legacy, ACTION_CANCELLED);
+    assertFriendly(legacy);
+  });
+
+  it('серверный код разбирается до шаблона отмены: слово aborted в message не отмена (d7334ead)', () => {
+    const text = errText(
+      new EtnError('VALIDATION_ERROR', 'The operation was aborted by policy', {
+        field: 'filter',
+        reason: 'unknown_reason',
+      }),
+    );
+    assert.equal(text, 'проверьте введённые данные');
+    assert.notEqual(text, ACTION_CANCELLED);
+    assertFriendly(text);
+
+    // Транспортная отмена без серверного кода — по-прежнему «действие отменено».
+    assert.equal(errText(new Error('The operation was aborted')), ACTION_CANCELLED);
+    // Имени AbortError (DOMException/undici) достаточно — это транспортная отмена.
+    assert.equal(
+      errText({ name: 'AbortError', code: 'ABORT_ERR', message: 'aborted' }),
+      ACTION_CANCELLED,
+    );
+  });
+
   it('серверные ошибки — словарный текст по коду, message не показывается (ADR daab6ac4)', () => {
     // Сервер отдаёт английский диагностический message; пользователь видит
     // текст словаря, выбранный по machine-readable коду.
@@ -612,6 +675,24 @@ describe('errText: отказы main и локальная валидация л
         if (lang !== 'ru') {
           assert.equal(CYRILLIC_RE.test(text), false, `кириллица в ${lang}: «${text}»`);
         }
+      }
+    }
+  });
+
+  it('бюджет обхода иерархии локализован ru/en/zh (d7334ead)', () => {
+    const err = new EtnError(
+      'VALIDATION_ERROR',
+      'The "in hierarchy" traversal was aborted: the resource budget was exceeded (node count); narrow the root set or the filter depth.',
+      { field: 'filter', reason: 'hierarchy_budget', cause: 'max_nodes', collected: 2000, limit: 2000 },
+    );
+    for (const lang of ['ru', 'en', 'zh'] as const) {
+      assert.equal(setLang(lang), true, `язык ${lang} зарегистрирован`);
+      const text = errText(err);
+      assert.equal(text, t('errors.hierarchyBudget', [2000, 2000]), `язык ${lang}`);
+      assertFriendly(text);
+      assert.doesNotMatch(text, /aborted|VALIDATION_ERROR/i, `язык ${lang}`);
+      if (lang !== 'ru') {
+        assert.equal(CYRILLIC_RE.test(text), false, `кириллица в ${lang}: «${text}»`);
       }
     }
   });
