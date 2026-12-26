@@ -19,7 +19,7 @@
     "periodBoundUnbounded": { "ru": "Без ограничений", "en": "No limit", "zh": "无限制" },
     "periodBoundToday": { "ru": "Текущая дата", "en": "Current date", "zh": "当前日期" },
     "periodBoundDate": { "ru": "Указанная дата", "en": "Specified date", "zh": "指定日期" },
-    "minNameWidth": { "ru": "Минимальный размер мысли для отображения текста", "en": "Minimum thought size for text display", "zh": "显示文本的最小思想尺寸" },
+    "minNameWidth": { "ru": "Минимальный размер мысли для отображения текста", "en": "Minimum thought size for text display", "zh": "显示文本的最小想法尺寸" },
     "maxNameWidth": { "ru": "Максимальная ширина подписи мысли", "en": "Maximum thought label width", "zh": "想法标签最大宽度" },
     "px": { "ru": "px", "en": "px", "zh": "px" },
     "speed": { "ru": "Скорость", "en": "Speed", "zh": "速度" },
