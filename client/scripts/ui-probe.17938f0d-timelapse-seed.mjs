@@ -22,6 +22,12 @@
  * одну связь между ними (Alpha → Beta), а по `alphaword` — одну мысль без
  * связей (пересечение на клиенте, требование 0a0e323e).
  *
+ * Волна 15 (диалог настроек по схеме заказчика): сид идемпотентно заводит
+ * пять пользовательских типов связей (свойства вида `link` через штатный
+ * REST) — вместе с корневым типом и синтетической строкой «Структура» пикер
+ * фильтра даёт 6 источников; это позволяет проверить индикатор «n типов из 6»
+ * для 1/2/5 выбранных типов. id типов печатаются как `linkType1Id`…`linkType5Id`.
+ *
  * Даты задаются в изолированной БД стенда после REST-создания сущностей:
  * REST-путь их «сейчас», а история читает `created_at`, `content_changed_at`,
  * `actuality_changed_at`, `active` и `valid_from/valid_to` записей.
@@ -39,7 +45,7 @@
  *
  * Печатает JSON: { homeId, centerId, alphaId, betaId, closedId, linkId,
  * homeDiaryMs, alphaAppearanceMs, alphaCreatedMs, betaCreatedMs,
- * closedCreatedMs, closedChangedMs, alphaTitle }.
+ * closedCreatedMs, closedChangedMs, alphaTitle, linkType1Id…linkType5Id }.
  */
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -82,6 +88,18 @@ const CLOSED_CHANGED = '2026-12-03T10:00:00.000Z';
 const ALPHA_TITLE = 'Alpha alphaword 17938f0d';
 const BETA_TITLE = 'Beta betaword 17938f0d';
 const CLOSED_TITLE = 'Closed gammaword 17938f0d';
+
+/** Пять пользовательских типов связей волны 15 (индикатор «n типов из 6»). */
+const LINK_TYPE_SPECS = [1, 2, 3, 4, 5].map((index) => ({
+  propertyName: `17938f0d link property ${index}`,
+  forward: `17938f0d forward ${index}`,
+  reverse: `17938f0d reverse ${index}`,
+}));
+
+function asList(value) {
+  if (Array.isArray(value)) return value;
+  return Array.isArray(value?.items) ? value.items : [];
+}
 
 function parseArgs(argv) {
   const opts = {};
@@ -178,6 +196,28 @@ async function ensureDiaryRecord(opts, ownerId, bodyMd, iso) {
   });
 }
 
+/** Идемпотентно завести тип связи штатным свойством-связью; вернуть id типа. */
+async function ensureLinkType(opts, spec) {
+  const props = asList(await rest(opts, 'GET', `/networks/${opts.networkId}/properties`));
+  const exists = props.some((p) => p.name === spec.propertyName && p.value_type === 'link');
+  if (!exists) {
+    await rest(opts, 'POST', `/networks/${opts.networkId}/properties`, {
+      name: spec.propertyName,
+      value_type: 'link',
+      name_forward: spec.forward,
+      name_reverse: spec.reverse,
+    });
+  }
+  const linkTypes = asList(await rest(opts, 'GET', `/networks/${opts.networkId}/link-types`));
+  const hit = linkTypes.find(
+    (type) => type.name_forward === spec.forward && type.name_reverse === spec.reverse,
+  );
+  if (hit === undefined) {
+    throw new Error(`тип связи «${spec.forward}» не найден после создания свойства`);
+  }
+  return hit.id;
+}
+
 async function main(argv) {
   const opts = parseArgs(argv);
   if (opts.help) {
@@ -222,6 +262,12 @@ async function main(argv) {
   // 2. Дневниковые записи (появление раньше создания) — штатный REST.
   await ensureDiaryRecord(opts, home.id, 'Home diary record', HOME_DIARY);
   await ensureDiaryRecord(opts, alpha.id, 'Alpha diary record', ALPHA_DIARY);
+
+  // 2а. Пять типов связей волны 15 (для индикатора фильтра «n типов из 6»).
+  const linkTypeIds = [];
+  for (const spec of LINK_TYPE_SPECS) {
+    linkTypeIds.push(await ensureLinkType(opts, spec));
+  }
 
   // 3. Даты истории мыслей и связи — в изолированной БД стенда.
   const dbPath = path.join(opts.dataDir, 'networks', opts.networkId, 'data.db');
@@ -277,6 +323,11 @@ async function main(argv) {
       betaCreatedMs: Date.parse(BETA_CREATED),
       closedCreatedMs: Date.parse(CLOSED_CREATED),
       closedChangedMs: Date.parse(CLOSED_CHANGED),
+      linkType1Id: linkTypeIds[0],
+      linkType2Id: linkTypeIds[1],
+      linkType3Id: linkTypeIds[2],
+      linkType4Id: linkTypeIds[3],
+      linkType5Id: linkTypeIds[4],
     })}\n`,
   );
   return 0;

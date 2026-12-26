@@ -199,7 +199,7 @@
     },
     {
       "name": "settings-scale-week",
-      "eval": "(() => { const rows = document.querySelectorAll('.timelapse-settings .timelapse-settings-row'); const scaleBtns = rows[0]?.querySelectorAll('.ui-segmented .ui-btn') ?? []; if (scaleBtns.length !== 3) throw new Error('no-scale-buttons'); scaleBtns[1].click(); return 'ok'; })()"
+      "eval": "(() => { const scaleBtns = document.querySelectorAll('.timelapse-settings .timelapse-settings-scale .ui-btn'); if (scaleBtns.length !== 3) throw new Error('no-scale-buttons'); scaleBtns[1].click(); return 'ok'; })()"
     },
     {
       "name": "settings-apply",

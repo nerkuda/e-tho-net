@@ -74,7 +74,7 @@
     },
     {
       "name": "settings-scale-day",
-      "eval": "(() => { const rows = document.querySelectorAll('.timelapse-settings .timelapse-settings-row'); const btns = rows[0]?.querySelectorAll('.ui-segmented button'); if (btns === null || btns === undefined || btns.length !== 3) throw new Error('no-scale-buttons'); btns[0].click(); return 'ok'; })()"
+      "eval": "(() => { const btns = document.querySelectorAll('.timelapse-settings .timelapse-settings-scale .ui-btn'); if (btns.length !== 3) throw new Error('no-scale-buttons'); btns[0].click(); return 'ok'; })()"
     },
     {
       "name": "settings-apply",

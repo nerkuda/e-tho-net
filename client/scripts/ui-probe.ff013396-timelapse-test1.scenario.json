@@ -74,11 +74,11 @@
     },
     {
       "name": "settings-scale-week",
-      "eval": "(() => { const rows = document.querySelectorAll('.timelapse-settings .timelapse-settings-row'); const btns = rows[0]?.querySelectorAll('.ui-segmented button'); if (btns === null || btns === undefined || btns.length < 2) throw new Error('no-scale-buttons'); btns[1].click(); return 'ok'; })()"
+      "eval": "(() => { const btns = document.querySelectorAll('.timelapse-settings .timelapse-settings-scale .ui-btn'); if (btns.length < 2) throw new Error('no-scale-buttons'); btns[1].click(); return 'ok'; })()"
     },
     {
       "name": "settings-speed-10",
-      "eval": "(() => { const rows = document.querySelectorAll('.timelapse-settings .timelapse-settings-row'); const speed = rows[1]?.querySelector('.timelapse-settings-speed-input'); if (speed === null || speed === undefined) throw new Error('no-speed'); speed.value = '10'; speed.dispatchEvent(new Event('input', { bubbles: true })); speed.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const speed = document.querySelector('.timelapse-settings .timelapse-settings-speed-input'); if (speed === null || speed === undefined) throw new Error('no-speed'); speed.value = '10'; speed.dispatchEvent(new Event('input', { bubbles: true })); speed.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "settings-apply",
