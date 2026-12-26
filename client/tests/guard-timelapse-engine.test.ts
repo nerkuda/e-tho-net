@@ -981,6 +981,54 @@ const CLOUD_NAME_LAYOUT_CHECKS: readonly RequirementCheck[] = [
       'раскладка имён без перекрытий — чистая функция, общая для экрана, экспорта и probe (волна 16)',
   },
   {
+    name: 'волна 16: дебаунс раскладки CLOUD_NAME_LAYOUT_DEBOUNCE_MS = 150',
+    pattern: /export const CLOUD_NAME_LAYOUT_DEBOUNCE_MS = 150;/,
+    reason: 'дебаунс 150 мс раскладки имён без жеста (волна 16, ревизия 12)',
+  },
+  {
+    name: 'волна 16: дебаунс 150 мс без жеста возвращает предыдущую раскладку',
+    pattern:
+      /if \(\s*!immediate &&\s*nowMs >= previous\.updatedAtMs &&\s*nowMs - previous\.updatedAtMs < CLOUD_NAME_LAYOUT_DEBOUNCE_MS\s*\) \{\s*return previous;\s*\}/,
+    reason: 'окно дебаунса без жеста не удерживает предыдущую раскладку (волна 16, ревизия 12)',
+  },
+  {
+    name: 'волна 16: запас стабильности CLOUD_NAME_LAYOUT_MARGIN_PX = 2',
+    pattern: /export const CLOUD_NAME_LAYOUT_MARGIN_PX = 2;/,
+    reason: 'запас включения подавленного имени 2 px (волна 16, ревизия 12)',
+  },
+  {
+    name: 'волна 16: допуск удержания CLOUD_NAME_LAYOUT_TOLERANCE_PX = 13',
+    pattern: /export const CLOUD_NAME_LAYOUT_TOLERANCE_PX = 13;/,
+    reason: 'допуск перекрытия удерживаемого имени на время движения (волна 16, ревизия 12)',
+  },
+  {
+    name: 'волна 16: порог движения CLOUD_NAME_LAYOUT_MOTION_EPS_PX = 0.05',
+    pattern: /export const CLOUD_NAME_LAYOUT_MOTION_EPS_PX = 0\.05;/,
+    reason: 'порог отличия движения раскладки от покоя (волна 16, ревизия 12)',
+  },
+  {
+    name: 'волна 16: допуск только в движении без жеста, в покое снимается',
+    pattern: /const tolerancePx = immediate \|\| !moving \? 0 : CLOUD_NAME_LAYOUT_TOLERANCE_PX;/,
+    reason: 'допуск перекрытия действует в движении, на жесте и в покое — точная раскладка (волна 16, ревизия 12)',
+  },
+  {
+    name: 'волна 16: новые имена не включаются в движении без жеста',
+    pattern: /const holdFresh = !immediate && moving;/,
+    reason: 'подавленные имена включаются после остановки или на жесте (волна 16, ревизия 12)',
+  },
+  {
+    name: 'волна 16: гистерезис раскладки stabilizeCloudNameLayout',
+    pattern:
+      /export function stabilizeCloudNameLayout\(\s*input: CloudNameStabilizeInput,\s*\): Map<string, CloudNameLayoutEntry> \{/,
+    reason: 'гистерезис размещений имён по предыдущему кадру — чистая функция (волна 16, ревизия 12)',
+  },
+  {
+    name: 'волна 16: адаптер раскладки advanceCloudNameLayout',
+    pattern:
+      /export function advanceCloudNameLayout\(\s*previous: CloudNameLayoutAdapterState \| null,\s*input: CloudNameLayoutInput,\s*context: CloudNameLayoutAdapterContext,\s*nowMs: number,\s*\): CloudNameLayoutAdapterState \{/,
+    reason: 'адаптер дебаунса и жестов раскладки имён — чистая функция (волна 16, ревизия 12)',
+  },
+  {
     name: 'волна 16: прямоугольник имени cloudNameRect',
     pattern:
       /export function cloudNameRect\(\s*candidate: Pick<[\s\S]*?placement: 'above' \| 'below',\s*nameHeight: number = CLOUD_NAME_HEIGHT_PX,\s*gapPx: number = CLOUD_NAME_GAP_PX,\s*\): CloudNameRect \{/,
@@ -1458,12 +1506,15 @@ function requirementCheckViolations(
 /** Гейт имени: detail < 0.99, место — из раскладки кадра nameLayoutLastFrame. */
 const CLOUD_NAME_PAINT_GATE =
   /if \(detail < 0\.99\) \{[\s\S]*?const placement = nameLayoutLastFrame\.get\(node\.id\)\?\.placement \?\? 'none';\s*if \(placement !== 'none'\) \{\s*ctx\.globalAlpha = baseAlpha \* \(1 - detail\);\s*drawCloudName\(ctx, node, w, h, placement\);\s*\}\s*\}/;
-/** Раскладка имён в onRenderFramePre после zoomTx/zoomTy до сброса namesDrawn. */
+/** Раскладка имён в onRenderFramePre после zoomTx/zoomTy до сброса namesDrawn: адаптер с дебаунсом/гистерезисом (ревизия 12). */
 const CLOUD_NAME_PRE_LAYOUT =
-  /onRenderFramePre\([\s\S]*?zoomTy = origin\.y;[\s\S]*?nameLayoutLastFrame = layoutCloudNames\(\{\s*candidates: buildNameCandidates\([^)]*\),\s*minNameWidthPx,\s*selectionActive,\s*cloudMode,\s*nameHeight: CLOUD_NAME_HEIGHT_PX,\s*gapPx: CLOUD_NAME_GAP_PX,\s*\}\);/;
+  /onRenderFramePre\([\s\S]*?zoomTy = origin\.y;[\s\S]*?nameLayoutState = advanceCloudNameLayout\(\s*nameLayoutState,\s*\{\s*candidates: buildNameCandidates\([^)]*\),\s*minNameWidthPx,\s*selectionActive,\s*cloudMode,\s*nameHeight: CLOUD_NAME_HEIGHT_PX,\s*gapPx: CLOUD_NAME_GAP_PX,\s*\},\s*\{\s*cameraX: zoomTx,\s*cameraY: zoomTy,\s*scale: scaleNow,\s*hoveredId: hoveredNodeId,\s*openId: currentThoughtId,\s*dragActive: dragBoost,\s*maxNameWidthPx,\s*\},\s*frameNow,\s*\);\s*nameLayoutLastFrame = nameLayoutState\.layout;/;
 /** Сброс счётчика нарисованных надписей на кадр после раскладки и счёта видимых. */
 const CLOUD_NAME_PRE_RESET =
-  /nameLayoutLastFrame = layoutCloudNames\([\s\S]*?nodesInViewLastFrame = countCloudsInView\([\s\S]*?namesDrawnLastFrame = 0;\s*namesDrawnIds\.clear\(\);/;
+  /nameLayoutLastFrame = nameLayoutState\.layout;[\s\S]*?nodesInViewLastFrame = countCloudsInView\([\s\S]*?namesDrawnLastFrame = 0;\s*namesDrawnIds\.clear\(\);/;
+/** Финальный кадр покоя: после остановки движка с активным допуском — перерисовка после окна дебаунса (ревизия 12). */
+const CLOUD_NAME_PRE_SETTLE =
+  /nameLayoutState !== null &&\s*nameLayoutState\.overlapToleranceActive &&\s*now >= nameLayoutState\.updatedAtMs &&\s*now - nameLayoutState\.updatedAtMs >= CLOUD_NAME_LAYOUT_DEBOUNCE_MS/;
 /** Тело прохода счёта видимых мыслей (закрывающая скобка функции — 2 пробела). */
 const CLOUD_NAME_COUNT_FN = /function countCloudsInView\([\s\S]*?\n {2}\}/;
 /** Кэш ширины имени: ключ включает настройку максимальной ширины подписи. */
@@ -1526,6 +1577,16 @@ function cloudNameWiringViolations(engineText: string): string[] {
   if (!CLOUD_NAME_PRE_LAYOUT.test(code) || !CLOUD_NAME_PRE_RESET.test(code)) {
     problems.push(
       'раскладка имён не считается в onRenderFramePre после zoomTx/zoomTy до сброса namesDrawn',
+    );
+  }
+  if (!/advanceCloudNameLayout\(/.test(code)) {
+    problems.push(
+      'раскладка имён в адаптере не проходит дебаунс/стабилизацию advanceCloudNameLayout (ревизия 12)',
+    );
+  }
+  if (!CLOUD_NAME_PRE_SETTLE.test(code) || !/requestRedraw\(\);/.test(code)) {
+    problems.push(
+      'нет финального кадра покоя: после остановки движка допуск не снимается через requestRedraw (ревизия 12)',
     );
   }
   const countBody = CLOUD_NAME_COUNT_FN.exec(code)?.[0] ?? '';
@@ -1783,18 +1844,35 @@ const CLOUD_NAME_GOOD_ENGINE = [
   '.onRenderFramePre((ctx, scaleNow) => {',
   '  zoomTx = origin.x;',
   '  zoomTy = origin.y;',
-  '  nameLayoutLastFrame = layoutCloudNames({',
-  '    candidates: buildNameCandidates(ctx, zoomTx, zoomTy, scaleNow, viewWidth, viewHeight, frameNow, hoveredNodeId),',
-  '    minNameWidthPx,',
-  '    selectionActive,',
-  '    cloudMode,',
-  '    nameHeight: CLOUD_NAME_HEIGHT_PX,',
-  '    gapPx: CLOUD_NAME_GAP_PX,',
-  '  });',
+  '  nameLayoutState = advanceCloudNameLayout(',
+  '    nameLayoutState,',
+  '    {',
+  '      candidates: buildNameCandidates(ctx, zoomTx, zoomTy, scaleNow, viewWidth, viewHeight, frameNow, hoveredNodeId),',
+  '      minNameWidthPx,',
+  '      selectionActive,',
+  '      cloudMode,',
+  '      nameHeight: CLOUD_NAME_HEIGHT_PX,',
+  '      gapPx: CLOUD_NAME_GAP_PX,',
+  '    },',
+  '    {',
+  '      cameraX: zoomTx,',
+  '      cameraY: zoomTy,',
+  '      scale: scaleNow,',
+  '      hoveredId: hoveredNodeId,',
+  '      openId: currentThoughtId,',
+  '      dragActive: dragBoost,',
+  '      maxNameWidthPx,',
+  '    },',
+  '    frameNow,',
+  '  );',
+  '  nameLayoutLastFrame = nameLayoutState.layout;',
   '  nodesInViewLastFrame = countCloudsInView(zoomTx, zoomTy, scaleNow, viewWidth, viewHeight, frameNow);',
   '  namesDrawnLastFrame = 0;',
   '  namesDrawnIds.clear();',
   '})',
+  'if (nameLayoutState !== null && nameLayoutState.overlapToleranceActive && now >= nameLayoutState.updatedAtMs && now - nameLayoutState.updatedAtMs >= CLOUD_NAME_LAYOUT_DEBOUNCE_MS) {',
+  '  requestRedraw();',
+  '}',
   'function buildExportClouds() {',
   '  exportCandidates.push({',
   '    id: node.id,',
@@ -1865,6 +1943,28 @@ const HIDE_INACTIVE_GOOD_PROJECTION = [
 /** Фикстура `layout.ts` волны 16: все записи `CLOUD_NAME_LAYOUT_CHECKS`. */
 const CLOUD_NAME_GOOD_LAYOUT = [
   'export const CLOUD_NAME_HEIGHT_PX = Math.round(CLOUD_NAME_FONT_PX * 1.2);',
+  'export const CLOUD_NAME_LAYOUT_DEBOUNCE_MS = 150;',
+  'export const CLOUD_NAME_LAYOUT_MARGIN_PX = 2;',
+  '  if (',
+  '    !immediate &&',
+  '    nowMs >= previous.updatedAtMs &&',
+  '    nowMs - previous.updatedAtMs < CLOUD_NAME_LAYOUT_DEBOUNCE_MS',
+  '  ) {',
+  '    return previous;',
+  '  }',
+  'export const CLOUD_NAME_LAYOUT_TOLERANCE_PX = 13;',
+  'export const CLOUD_NAME_LAYOUT_MOTION_EPS_PX = 0.05;',
+  'const tolerancePx = immediate || !moving ? 0 : CLOUD_NAME_LAYOUT_TOLERANCE_PX;',
+  'const holdFresh = !immediate && moving;',
+  'export function stabilizeCloudNameLayout(',
+  '  input: CloudNameStabilizeInput,',
+  '): Map<string, CloudNameLayoutEntry> {',
+  'export function advanceCloudNameLayout(',
+  '  previous: CloudNameLayoutAdapterState | null,',
+  '  input: CloudNameLayoutInput,',
+  '  context: CloudNameLayoutAdapterContext,',
+  '  nowMs: number,',
+  '): CloudNameLayoutAdapterState {',
   'export function cloudNameRect(',
   '  candidate: Pick<',
   '    CloudNameCandidate,',
@@ -2255,6 +2355,51 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         ['позитив: it снят'],
       ),
   },
+  // --- Позитивы вызовов GE03/GE04 (ревизия 12): найден — чисто, снят — красный ---
+  {
+    name: 'позитив вызова GE03: вызов раскладки найден — чисто',
+    run: () =>
+      assert.deepEqual(
+        positiveCheckViolations(
+          GUARD_POSITIVE_CHECKS.filter((c) => c.name === 'позитив вызова: requirementCheckViolations(layout, CLOUD_NAME_LAYOUT_CHECKS, …)'),
+          'requirementCheckViolations(' + "layout, CLOUD_NAME_LAYOUT_CHECKS, 'CLOUD_NAME_LAYOUT_CHECKS')",
+        ),
+        [],
+      ),
+  },
+  {
+    name: 'позитив вызова GE03: вызов раскладки снят — красный',
+    run: () =>
+      assert.deepEqual(
+        positiveCheckViolations(
+          GUARD_POSITIVE_CHECKS.filter((c) => c.name === 'позитив вызова: requirementCheckViolations(layout, CLOUD_NAME_LAYOUT_CHECKS, …)'),
+          'requirementCheckViolations(other, CHECKS, ' + "'X')",
+        ),
+        ['позитив вызова: requirementCheckViolations(layout, CLOUD_NAME_LAYOUT_CHECKS, …): реальный вызов проверок раскладки имён снят из it (блокер GE03)'],
+      ),
+  },
+  {
+    name: 'позитив вызова GE04: вызов проводки найден — чисто',
+    run: () =>
+      assert.deepEqual(
+        positiveCheckViolations(
+          GUARD_POSITIVE_CHECKS.filter((c) => c.name === 'позитив вызова: проводка движка cloudNameWiringViolations'),
+          'cloudNameWiringViolations' + '(engine)',
+        ),
+        [],
+      ),
+  },
+  {
+    name: 'позитив вызова GE04: вызов проводки снят — красный',
+    run: () =>
+      assert.deepEqual(
+        positiveCheckViolations(
+          GUARD_POSITIVE_CHECKS.filter((c) => c.name === 'позитив вызова: проводка движка cloudNameWiringViolations'),
+          'cloudNameWiringViolations' + '(other)',
+        ),
+        ['позитив вызова: проводка движка cloudNameWiringViolations: реальный вызов проверок проводки движка снят из it (блокер GE04)'],
+      ),
+  },
   // --- Записи HIDE_INACTIVE_CHECKS (волна 13): пропажа каждой конструкции ---
   {
     name: 'HIDE_INACTIVE_CHECKS: флаг hideInactive в индексе пропал — красный',
@@ -2351,6 +2496,156 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
           'CLOUD_NAME_LAYOUT_CHECKS',
         ),
         expectedRecordViolation(CLOUD_NAME_LAYOUT_CHECKS, 'волна 16: раскладка имён layoutCloudNames'),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: дебаунс CLOUD_NAME_LAYOUT_DEBOUNCE_MS пропал — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace('export const CLOUD_NAME_LAYOUT_DEBOUNCE_MS = 150;\n', ''),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'волна 16: дебаунс раскладки CLOUD_NAME_LAYOUT_DEBOUNCE_MS = 150',
+        ),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: дебаунс без жеста снят — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace(
+            '  if (\n    !immediate &&\n    nowMs >= previous.updatedAtMs &&\n    nowMs - previous.updatedAtMs < CLOUD_NAME_LAYOUT_DEBOUNCE_MS\n  ) {\n    return previous;\n  }\n',
+            '',
+          ),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'волна 16: дебаунс 150 мс без жеста возвращает предыдущую раскладку',
+        ),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: запас CLOUD_NAME_LAYOUT_MARGIN_PX пропал — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace('export const CLOUD_NAME_LAYOUT_MARGIN_PX = 2;\n', ''),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'волна 16: запас стабильности CLOUD_NAME_LAYOUT_MARGIN_PX = 2',
+        ),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: допуск CLOUD_NAME_LAYOUT_TOLERANCE_PX пропал — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace('export const CLOUD_NAME_LAYOUT_TOLERANCE_PX = 13;\n', ''),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'волна 16: допуск удержания CLOUD_NAME_LAYOUT_TOLERANCE_PX = 13',
+        ),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: порог движения CLOUD_NAME_LAYOUT_MOTION_EPS_PX пропал — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace('export const CLOUD_NAME_LAYOUT_MOTION_EPS_PX = 0.05;\n', ''),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'волна 16: порог движения CLOUD_NAME_LAYOUT_MOTION_EPS_PX = 0.05',
+        ),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: допуск в покое не снимается — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace(
+            'const tolerancePx = immediate || !moving ? 0 : CLOUD_NAME_LAYOUT_TOLERANCE_PX;',
+            'const tolerancePx = CLOUD_NAME_LAYOUT_TOLERANCE_PX;',
+          ),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'волна 16: допуск только в движении без жеста, в покое снимается',
+        ),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: новые имена в движении включаются — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace(
+            'const holdFresh = !immediate && moving;',
+            'const holdFresh = false;',
+          ),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'волна 16: новые имена не включаются в движении без жеста',
+        ),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: stabilizeCloudNameLayout пропал — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace(
+            'export function stabilizeCloudNameLayout(\n  input: CloudNameStabilizeInput,\n): Map<string, CloudNameLayoutEntry> {\n',
+            '',
+          ),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'волна 16: гистерезис раскладки stabilizeCloudNameLayout',
+        ),
+      ),
+  },
+  {
+    name: 'CLOUD_NAME_LAYOUT_CHECKS: advanceCloudNameLayout пропал — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          CLOUD_NAME_GOOD_LAYOUT.replace(
+            'export function advanceCloudNameLayout(\n  previous: CloudNameLayoutAdapterState | null,\n  input: CloudNameLayoutInput,\n  context: CloudNameLayoutAdapterContext,\n  nowMs: number,\n): CloudNameLayoutAdapterState {\n',
+            '',
+          ),
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'CLOUD_NAME_LAYOUT_CHECKS',
+        ),
+        expectedRecordViolation(
+          CLOUD_NAME_LAYOUT_CHECKS,
+          'волна 16: адаптер раскладки advanceCloudNameLayout',
+        ),
       ),
   },
   {
@@ -2550,7 +2845,6 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         ),
         [
           'engine.ts не обращается к раскладке имён layoutCloudNames',
-          'раскладка имён не считается в onRenderFramePre после zoomTx/zoomTy до сброса namesDrawn',
           'buildExportClouds не применяет layoutCloudNames с настройками и признаком отбора',
         ],
       ),
@@ -2595,10 +2889,35 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
     run: () =>
       assert.deepEqual(
         cloudNameWiringViolations(
-          CLOUD_NAME_GOOD_ENGINE.replace('    nameHeight: CLOUD_NAME_HEIGHT_PX,\n', ''),
+          CLOUD_NAME_GOOD_ENGINE.replace('      gapPx: CLOUD_NAME_GAP_PX,\n', ''),
         ),
         [
           'раскладка имён не считается в onRenderFramePre после zoomTx/zoomTy до сброса namesDrawn',
+        ],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: адаптер дебаунса снят — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replaceAll('advanceCloudNameLayout(', 'otherLayout('),
+        ),
+        [
+          'раскладка имён не считается в onRenderFramePre после zoomTx/zoomTy до сброса namesDrawn',
+          'раскладка имён в адаптере не проходит дебаунс/стабилизацию advanceCloudNameLayout (ревизия 12)',
+        ],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: финальный кадр покоя снят — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replace('  requestRedraw();\n', ''),
+        ),
+        [
+          'нет финального кадра покоя: после остановки движка допуск не снимается через requestRedraw (ревизия 12)',
         ],
       ),
   },
@@ -2679,7 +2998,7 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
     run: () =>
       assert.deepEqual(
         cloudNameWiringViolations(
-          CLOUD_NAME_GOOD_ENGINE.replace('maxNameWidthPx,\n', ''),
+          CLOUD_NAME_GOOD_ENGINE.replace('\nmaxNameWidthPx,\n', '\n'),
         ),
         [
           'probe() не отдаёт настройки имён/отбор/namesDrawn/hoveredNodeId и поузловые nameShown/namePlacement/nameSuppressReason',
@@ -2777,12 +3096,25 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'caseLineViolations: линия согласована — чисто',
   'positiveCheckViolations: шаблон найден — чисто',
   'positiveCheckViolations: шаблон не найден — красный',
+  'позитив вызова GE03: вызов раскладки найден — чисто',
+  'позитив вызова GE03: вызов раскладки снят — красный',
+  'позитив вызова GE04: вызов проводки найден — чисто',
+  'позитив вызова GE04: вызов проводки снят — красный',
   'HIDE_INACTIVE_CHECKS: флаг hideInactive в индексе пропал — красный',
   'HIDE_INACTIVE_CHECKS: скрытие неактуальной мысли пропало — красный',
   'HIDE_INACTIVE_CHECKS: скрытие неактуальной связи пропало — красный',
   'HIDE_INACTIVE_CHECKS: все записи на месте — чисто',
   'CLOUD_NAME_LAYOUT_CHECKS: высота имени CLOUD_NAME_HEIGHT_PX пропала — красный',
   'CLOUD_NAME_LAYOUT_CHECKS: раскладка layoutCloudNames пропала — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: дебаунс CLOUD_NAME_LAYOUT_DEBOUNCE_MS пропал — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: дебаунс без жеста снят — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: запас CLOUD_NAME_LAYOUT_MARGIN_PX пропал — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: допуск CLOUD_NAME_LAYOUT_TOLERANCE_PX пропал — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: порог движения CLOUD_NAME_LAYOUT_MOTION_EPS_PX пропал — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: допуск в покое не снимается — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: новые имена в движении включаются — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: stabilizeCloudNameLayout пропал — красный',
+  'CLOUD_NAME_LAYOUT_CHECKS: advanceCloudNameLayout пропал — красный',
   'CLOUD_NAME_LAYOUT_CHECKS: прямоугольник cloudNameRect пропал — красный',
   'CLOUD_NAME_LAYOUT_CHECKS: пересечение cloudNameRectsOverlap пропало — красный',
   'CLOUD_NAME_LAYOUT_CHECKS: группа «всегда» cloudNameAlways пропала — красный',
@@ -2801,6 +3133,8 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'cloudNameWiringViolations: гейт paintCloud снят — красный',
   'cloudNameWiringViolations: лишний вызов drawCloudName — красный',
   'cloudNameWiringViolations: раскладка в onRenderFramePre снята — красный',
+  'cloudNameWiringViolations: адаптер дебаунса снят — красный',
+  'cloudNameWiringViolations: финальный кадр покоя снят — красный',
   'cloudNameWiringViolations: graph2ScreenCoords в проходе счёта — красный',
   'cloudNameWiringViolations: проход счёта без предиката — красный',
   'cloudNameWiringViolations: countCloudsInView не найдена — красный',
@@ -2907,6 +3241,16 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
       /it\(\s*'линия имён кейсов самопроверки совпадает с таблицей \(двусторонняя\)',\s*\(\)\s*=>\s*\{[\s\S]*?caseLineViolations\('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES\)/,
     reason: 'it двусторонней сверки линии имён кейсов снят или его ассерты изменены',
   },
+  {
+    name: 'позитив вызова: requirementCheckViolations(layout, CLOUD_NAME_LAYOUT_CHECKS, …)',
+    pattern: /requirementCheckViolations\(layout, CLOUD_NAME_LAYOUT_CHECKS, 'CLOUD_NAME_LAYOUT_CHECKS'\)/,
+    reason: 'реальный вызов проверок раскладки имён снят из it (блокер GE03)',
+  },
+  {
+    name: 'позитив вызова: проводка движка cloudNameWiringViolations',
+    pattern: /cloudNameWiringViolations\(engine\)/,
+    reason: 'реальный вызов проверок проводки движка снят из it (блокер GE04)',
+  },
 ];
 
 const GUARD_POSITIVE_BASELINE: readonly string[] = [
@@ -2925,6 +3269,8 @@ const GUARD_POSITIVE_BASELINE: readonly string[] = [
   'якорь: ключи словарей таймлапса',
   'якорь: самопроверка логики сторожа исполняется',
   'якорь: линия имён кейсов самопроверки удерживается',
+  'позитив вызова: requirementCheckViolations(layout, CLOUD_NAME_LAYOUT_CHECKS, …)',
+  'позитив вызова: проводка движка cloudNameWiringViolations',
 ];
 
 describe('guard: движок таймлапса (ff013396, волна 4 ТП aa432b2b)', () => {
@@ -3170,7 +3516,7 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '7e030f42ff688f4a';
+const SELF_SOURCE_SKELETON_HASH = 'd4612a0b40327a3a';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '5f5be349d15d861c' },
