@@ -1895,6 +1895,7 @@ export const zh = {
   'timelapse.settings.periodDateTitle': '时期边界日期',
   'timelapse.settings.periodHint':
     '时期会缩窄时间条和播放范围：“从”从当天开始，“到”到当天结束；“当前日期”跟随日历。',
+  'timelapse.settings.hideInactive': '隐藏非当前想法',
   'timelapse.filterPanel.toggle': '想法筛选条件',
   'timelapse.filterPanel.setFilter': '设置筛选',
   'timelapse.scale.day': '日',

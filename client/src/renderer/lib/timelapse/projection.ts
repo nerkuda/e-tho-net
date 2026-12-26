@@ -21,6 +21,10 @@
  *  - неактуальные остаются блёклыми (faded), помеченные в корзину исчезают
  *    только на границе периода (0426f177); помеченная и восстановленная в
  *    одном периоде картинку не меняет (3381d940);
+ *  - волна 13 (решение 20 ТП): опция `hideInactive` — неактуальная мысль и её
+ *    связи скрываются со схемы на границе периода после изменения актуальности
+ *    (то же правило, что у корзины); внутри периода картинка прежняя, закрытие и
+ *    восстановление в одном периоде ничего не меняют;
  *  - мысль, исчезнувшая (корзина/до появления), уносит свои связи (03d2d10e);
  *  - дневниковая запись действует весь свой период; момент внесения не
  *    учитывается; запись с единственной целью HOME ничего не делает
@@ -96,6 +100,11 @@ export interface TimelapseIndex {
   links: IndexedLink[];
   linkIndexById: Map<string, number>;
   /**
+   * Опция «Скрывать неактуальные мысли» (волна 13, решение 20 ТП): неактуальные
+   * мысли и связи скрываются после границы периода, а не остаются блёклыми.
+   */
+  hideInactive: boolean;
+  /**
    * Отсортированные начала периодов, в которых меняется картинка (появление
    * мысли/связи, граница смены актуальности, начало записи дневника).
    * Используются часами воспроизведения для проматывания пустых промежутков.
@@ -109,6 +118,8 @@ export interface BuildTimelapseIndexOptions {
   firstDayOfWeek?: number;
   /** Идентификатор HOME сети (`null`/не задано — HOME неизвестен). */
   homeId?: string | null;
+  /** Скрывать неактуальные мысли и связи после границы периода (волна 13). */
+  hideInactive?: boolean;
 }
 
 /** Состояние узла кадра: 0 — отсутствует, 1 — активен, 2 — неактуален (блёклый). */
@@ -212,6 +223,7 @@ export function buildTimelapseIndex(
   const scale = options.scale;
   const fdw = options.firstDayOfWeek ?? 1;
   const homeId = options.homeId ?? null;
+  const hideInactive = options.hideInactive === true;
   const appearance = appearanceByThoughtId(history);
 
   const diaryByTarget = new Map<string, Array<{ id: string; validFromMs: number; validToMs: number }>>();
@@ -297,6 +309,7 @@ export function buildTimelapseIndex(
   return {
     scale,
     firstDayOfWeek: fdw,
+    hideInactive,
     thoughts,
     thoughtIndexById,
     links,
@@ -337,6 +350,11 @@ export interface FrameAtOptions {
    * границы периода остаётся прежним.
    */
   liveSnapshot?: boolean;
+  /**
+   * Переопределить опцию «Скрывать неактуальные мысли» индекса (волна 13);
+   * не задано — действует `index.hideInactive`.
+   */
+  hideInactive?: boolean;
 }
 
 /**
@@ -350,6 +368,7 @@ export function frameAt(
   options: FrameAtOptions = {},
 ): TimelapseFrame {
   const liveSnapshot = options.liveSnapshot === true;
+  const hideInactive = options.hideInactive ?? index.hideInactive;
   const { scale, firstDayOfWeek: fdw, thoughts, links } = index;
   const nodeCount = thoughts.length;
   const linkCount = links.length;
@@ -371,6 +390,10 @@ export function frameAt(
     const marked = snapshotApplies && thought.marked;
     if (marked) continue; // корзина на границе периода — мысль исчезает (0426f177)
     const active = snapshotApplies ? thought.active : true;
+    // Волна 13 (решение 20 ТП): при включённой опции неактуальная мысль
+    // скрывается на границе периода — тем же правилом, что и корзина выше;
+    // до границы snapshotApplies=false и действует приближение «активна».
+    if (hideInactive && !active) continue;
     nodeState[i] = active ? NODE_ACTIVE : NODE_INACTIVE;
     visibleNodeCount += 1;
     nodeFreshness[i] = freshnessAt(thought, positionMs, scale, fdw);
@@ -396,6 +419,9 @@ export function frameAt(
     const snapshotApplies = liveSnapshot || positionMs >= link.actualityEffectiveMs;
     if (snapshotApplies && link.marked) continue;
     const active = snapshotApplies ? link.active : true;
+    // Волна 13: связь скрывается и по собственной неактуальности (вместе с
+    // мыслью она исчезает выше — при отсутствии конца).
+    if (hideInactive && !active) continue;
     const endpointsActive =
       nodeState[link.source] === NODE_ACTIVE && nodeState[link.target] === NODE_ACTIVE;
     linkState[i] = active && endpointsActive ? LINK_ACTIVE : LINK_INACTIVE;
@@ -444,7 +470,10 @@ export function thoughtRowVisibleAt(
   const thought = index.thoughts[i]!;
   if (!thoughtPresentAt(positionMs, thought.appearancePeriodMs)) return false;
   const snapshotApplies = options.liveSnapshot === true || positionMs >= thought.actualityEffectiveMs;
-  return !(snapshotApplies && thought.marked);
+  if (snapshotApplies && thought.marked) return false;
+  const hideInactive = options.hideInactive ?? index.hideInactive;
+  if (hideInactive && snapshotApplies && !thought.active) return false;
+  return true;
 }
 
 /** Следующее событие после `positionMs` (начало периода) или `null`. */

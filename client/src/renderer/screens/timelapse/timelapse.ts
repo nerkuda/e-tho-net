@@ -715,6 +715,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       'data-timelapse-link-filter-active',
       saved.linkFilter !== null ? 'true' : 'false',
     );
+    view.setAttribute('data-timelapse-hide-inactive', saved.hideInactive ? 'true' : 'false');
     view.setAttribute(
       'data-timelapse-filter-count',
       filterIds === null ? '' : String(filterIds.size),
@@ -827,7 +828,12 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       index = null;
       return;
     }
-    index = buildTimelapseIndex(filtered, { scale, firstDayOfWeek: fdw(), homeId });
+    index = buildTimelapseIndex(filtered, {
+      scale,
+      firstDayOfWeek: fdw(),
+      homeId,
+      hideInactive: saved.hideInactive,
+    });
   }
 
   function applyEngineData(reason: 'load' | 'filter' | 'scale' | 'live'): void {
@@ -1250,6 +1256,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
         quality: saved.quality,
         linkFilter: saved.linkFilter,
         period: saved.period,
+        hideInactive: saved.hideInactive,
       },
       onApply: (next) => {
         applySettings(next);
@@ -1259,9 +1266,9 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
 
   function applySettings(next: TimelapseSettings): void {
     stopPlaybackInternal();
-    const scaleChanged = saved.scale !== next.scale;
     const linkFilterChanged = JSON.stringify(saved.linkFilter) !== JSON.stringify(next.linkFilter);
     const periodChanged = JSON.stringify(saved.period) !== JSON.stringify(next.period);
+    const hideInactiveChanged = saved.hideInactive !== next.hideInactive;
     saved = {
       ...saved,
       scale: next.scale,
@@ -1269,6 +1276,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       quality: next.quality,
       linkFilter: next.linkFilter,
       period: next.period,
+      hideInactive: next.hideInactive,
     };
     scale = next.scale;
     range =
@@ -1284,7 +1292,9 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     }
     cameraTarget = null;
     updateFiltered();
-    applyEngineData(linkFilterChanged || periodChanged ? (scaleChanged ? 'scale' : 'filter') : 'scale');
+    applyEngineData(
+      linkFilterChanged || periodChanged || hideInactiveChanged ? 'filter' : 'scale',
+    );
     syncAll();
     persistState('now');
   }

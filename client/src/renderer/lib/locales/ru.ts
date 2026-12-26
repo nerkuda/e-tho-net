@@ -3251,6 +3251,7 @@ export const ru = {
   'timelapse.settings.periodDateTitle': 'Дата границы периода',
   'timelapse.settings.periodHint':
     'Период сужает шкалу и пределы воспроизведения: «с» — с начала дня, «по» — по конец дня; «текущая дата» следует за календарём.',
+  'timelapse.settings.hideInactive': 'Скрывать неактуальные мысли',
   'timelapse.filterPanel.toggle': 'Условия отбора мыслей',
   'timelapse.filterPanel.setFilter': 'Установить отбор',
   'timelapse.scale.day': 'День',

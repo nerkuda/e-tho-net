@@ -7,7 +7,8 @@
  * актуальности/корзины (в обе стороны), блёклость и исчезновение, унос связей,
  * дневниковые записи по периодам (включая запись-момент, будущую запись,
  * единственную цель HOME и legacy-запись на связи), давность, степени и
- * события для часов.
+ * события для часов. Волна 13 (решение 20 ТП): опция `hideInactive` —
+ * скрытие неактуальных мыслей и связей на границе периода.
  */
 
 import assert from 'node:assert/strict';
@@ -333,6 +334,144 @@ describe('diary rules', () => {
 function JAN7Local(): number {
   return at(2026, 1, 7);
 }
+
+describe('hide inactive (волна 13, решение 20 ТП)', () => {
+  it('по умолчанию опция выключена: неактуальные остаются блёклыми', () => {
+    const h = history({
+      thoughts: [['a', JAN1, JAN1, at(2026, 1, 2, 10), false, false]],
+    });
+    const index = buildTimelapseIndex(h, { scale: 'day' });
+    assert.equal(index.hideInactive, false);
+    const f3 = frameAt(index, JAN3);
+    assert.equal(f3.nodeState[0], NODE_INACTIVE);
+    assert.equal(f3.visibleNodeCount, 1);
+    assert.equal(thoughtRowVisibleAt(index, 'a', JAN3), true);
+    // Переопределение на кадре не меняет индекс.
+    assert.equal(frameAt(index, JAN3, { hideInactive: true }).nodeState[0], NODE_ABSENT);
+    assert.equal(index.hideInactive, false);
+  });
+
+  it('включена: мысль видна до границы периода после закрытия и скрывается на границе', () => {
+    const h = history({
+      thoughts: [
+        ['a', JAN1, JAN1, JAN1, true, false],
+        ['b', JAN1, JAN1, at(2026, 1, 2, 10), false, false],
+        ['c', JAN1, JAN1, JAN1, true, false],
+      ],
+      links: [
+        ['ab', 'a', 'b', JAN1, JAN1, true, false, null, null, null, null],
+        ['bc', 'b', 'c', JAN1, JAN1, true, false, null, null, null, null],
+        ['ac', 'a', 'c', JAN1, JAN1, true, false, null, null, null, null],
+      ],
+    });
+    const index = buildTimelapseIndex(h, { scale: 'day', hideInactive: true });
+    assert.equal(index.hideInactive, true);
+    // Внутри периода закрытия (JAN2) мысль ещё выглядит как вошла в период — активна.
+    const f2 = frameAt(index, JAN2);
+    assert.equal(f2.nodeState[1], NODE_ACTIVE);
+    assert.equal(f2.linkState[0], LINK_ACTIVE);
+    assert.equal(f2.linkState[1], LINK_ACTIVE);
+    assert.equal(f2.visibleNodeCount, 3);
+    assert.equal(f2.visibleLinkCount, 3);
+    assert.equal(f2.nodeDegree[1], 2);
+    assert.equal(thoughtRowVisibleAt(index, 'b', JAN2), true);
+    // На границе следующего периода (JAN3) мысль и её связи скрыты.
+    const f3 = frameAt(index, JAN3);
+    assert.equal(f3.nodeState[1], NODE_ABSENT);
+    assert.equal(f3.linkState[0], LINK_ABSENT);
+    assert.equal(f3.linkState[1], LINK_ABSENT);
+    assert.equal(f3.linkState[2], LINK_ACTIVE, 'связь активных концов остаётся');
+    assert.equal(f3.visibleNodeCount, 2);
+    assert.equal(f3.visibleLinkCount, 1);
+    assert.equal(f3.nodeDegree[0], 1);
+    assert.equal(f3.nodeDegree[1], 0);
+    assert.equal(f3.nodeDegree[2], 1);
+    assert.equal(thoughtRowVisibleAt(index, 'b', JAN3), false);
+    assert.equal(thoughtRowVisibleAt(index, 'a', JAN3), true);
+    // Сквозная связь активных концов не ломает их.
+    assert.equal(f3.nodeState[0], NODE_ACTIVE);
+    assert.equal(f3.nodeState[2], NODE_ACTIVE);
+  });
+
+  it('граница скрытия зависит от масштаба: день / неделя / месяц', () => {
+    const h = history({
+      thoughts: [['a', JAN1, JAN1, at(2026, 1, 2, 10), false, false]],
+    });
+    const day = buildTimelapseIndex(h, { scale: 'day', hideInactive: true });
+    assert.equal(frameAt(day, JAN2).nodeState[0], NODE_ACTIVE);
+    assert.equal(frameAt(day, JAN3).nodeState[0], NODE_ABSENT);
+
+    // Неделя с понедельника: 2 января 2026 (пятница) — та же неделя до 5 января.
+    const week = buildTimelapseIndex(h, { scale: 'week', firstDayOfWeek: 1, hideInactive: true });
+    assert.equal(frameAt(week, at(2026, 1, 5)).nodeState[0], NODE_ABSENT);
+    assert.equal(frameAt(week, at(2026, 1, 4)).nodeState[0], NODE_ACTIVE);
+
+    // Месяц: закрытие 2 января — граница 1 февраля.
+    const month = buildTimelapseIndex(h, { scale: 'month', hideInactive: true });
+    assert.equal(frameAt(month, at(2026, 1, 31, 23)).nodeState[0], NODE_ACTIVE);
+    assert.equal(frameAt(month, at(2026, 2, 1)).nodeState[0], NODE_ABSENT);
+  });
+
+  it('закрытие и восстановление в одном периоде — на холсте ничего не меняется', () => {
+    const restored = history({
+      thoughts: [['a', JAN1, JAN1, at(2026, 1, 2, 15), true, false]],
+    });
+    const index = buildTimelapseIndex(restored, { scale: 'day', hideInactive: true });
+    for (const position of [JAN1, JAN2, JAN3]) {
+      const frame = frameAt(index, position);
+      assert.equal(frame.nodeState[0], NODE_ACTIVE);
+      assert.equal(frame.visibleNodeCount, 1);
+      assert.equal(thoughtRowVisibleAt(index, 'a', position), true);
+    }
+  });
+
+  it('связь скрывается по собственной неактуальности, а мысль — по возврату актуальности', () => {
+    const h = history({
+      thoughts: [
+        ['a', JAN1, JAN1, JAN1, true, false],
+        ['b', JAN1, JAN1, JAN1, true, false],
+        ['reopened', JAN1, JAN1, at(2026, 1, 2, 10), true, false],
+      ],
+      links: [
+        ['l', 'a', 'b', JAN1, at(2026, 1, 2, 10), false, false, null, null, null, null],
+      ],
+    });
+    const index = buildTimelapseIndex(h, { scale: 'day', hideInactive: true });
+    assert.equal(frameAt(index, JAN2).linkState[0], LINK_ACTIVE);
+    assert.equal(frameAt(index, JAN3).linkState[0], LINK_ABSENT);
+    // Возврат актуальности (active=true, изменение 2 января — граница 3 января):
+    // мысль видна и после границы.
+    assert.equal(frameAt(index, JAN2).nodeState[2], NODE_ACTIVE);
+    assert.equal(frameAt(index, JAN3).nodeState[2], NODE_ACTIVE);
+  });
+
+  it('живой срез «сегодня»: закрытая мысль скрыта сразу при включённой опции', () => {
+    const h = history({
+      thoughts: [
+        ['a', JAN1, JAN1, at(2026, 1, 2, 10), true, false],
+        ['b', JAN1, JAN1, at(2026, 1, 2, 10), false, false],
+      ],
+      links: [['l', 'a', 'b', JAN1, JAN1, true, false, null, null, null, null]],
+    });
+    const index = buildTimelapseIndex(h, { scale: 'day', hideInactive: true });
+    // История: до границы обе активны.
+    const hist = frameAt(index, JAN2);
+    assert.equal(hist.visibleNodeCount, 2);
+    assert.equal(hist.linkState[0], LINK_ACTIVE);
+    // Живой срез: закрытая мысль и связь с ней исчезают сразу.
+    const live = frameAt(index, JAN2, { liveSnapshot: true });
+    assert.equal(live.nodeState[1], NODE_ABSENT);
+    assert.equal(live.linkState[0], LINK_ABSENT);
+    assert.equal(live.visibleNodeCount, 1);
+    assert.equal(live.visibleLinkCount, 0);
+    assert.equal(thoughtRowVisibleAt(index, 'b', JAN2, { liveSnapshot: true }), false);
+    // Опция выключена — живой срез лишь блёклый (как раньше).
+    const off = buildTimelapseIndex(h, { scale: 'day', hideInactive: false });
+    const liveOff = frameAt(off, JAN2, { liveSnapshot: true });
+    assert.equal(liveOff.nodeState[1], NODE_INACTIVE);
+    assert.equal(liveOff.visibleNodeCount, 2);
+  });
+});
 
 describe('frame counts', () => {
   it('видимые и подсвеченные счётчики согласованы с массивами состояний', () => {

@@ -873,6 +873,27 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
 ];
 
 /** Связи экрана `screens/timelapse/timelapse.ts` с модулями волны 4. */
+/** Волна 13 (решение 20 ТП): проекция скрывает неактуальные на границе периода. */
+const HIDE_INACTIVE_CHECKS: readonly RequirementCheck[] = [
+  {
+    name: 'волна 13: опция hideInactive в индексе проекции',
+    pattern: /const hideInactive = options\.hideInactive === true;/,
+    reason: 'флаг «Скрывать неактуальные мысли» входит в индекс проекции (волна 13)',
+  },
+  {
+    name: 'волна 13: неактуальная мысль скрывается при snapshotApplies',
+    pattern:
+      /const active = snapshotApplies \? thought\.active : true;[\s\S]*?if \(hideInactive && !active\) continue;/,
+    reason: 'мысль скрывается на границе периода — тем же правилом, что и корзина (волна 13)',
+  },
+  {
+    name: 'волна 13: неактуальная связь скрывается по собственной неактуальности',
+    pattern:
+      /const active = snapshotApplies \? link\.active : true;[\s\S]*?if \(hideInactive && !active\) continue;/,
+    reason: 'связь скрывается по собственной неактуальности (волна 13)',
+  },
+];
+
 const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'createTimelapseEngine',
@@ -888,6 +909,18 @@ const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
     name: 'buildTimelapseIndex',
     pattern: /buildTimelapseIndex\(/,
     reason: 'кадр строится клиентской проекцией истории (решение 4)',
+  },
+  {
+    name: 'волна 13: экран передаёт hideInactive в индекс',
+    pattern:
+      /index = buildTimelapseIndex\(filtered, \{[\s\S]*?hideInactive: saved\.hideInactive,/,
+    reason: 'экран передаёт опцию «Скрывать неактуальные мысли» в проекцию (волна 13)',
+  },
+  {
+    name: 'волна 13: смена опции пересобирает данные и раскладку',
+    pattern:
+      /const hideInactiveChanged = saved\.hideInactive !== next\.hideInactive;[\s\S]*?hideInactive: next\.hideInactive,[\s\S]*?applyEngineData\([\s\S]*?hideInactiveChanged \? 'filter' : 'scale'/,
+    reason: 'смена опции применяется сразу: пересборка индекса и кадра с новой видимостью (волна 13)',
   },
   {
     name: 'applyTimelapseLiveEvent',
@@ -1907,6 +1940,16 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
       undefined,
       'cosmos.gl убран из зависимостей: движок — force-graph (ревизия 24.12.2026)',
     );
+    const projection = directRead('lib/timelapse/projection.ts');
+    assert.equal(
+      source('lib/timelapse/projection.ts'),
+      projection,
+      'общее чтение projection.ts разошлось с прямым',
+    );
+    assert.deepEqual(
+      requirementCheckViolations(projection, HIDE_INACTIVE_CHECKS, 'HIDE_INACTIVE_CHECKS'),
+      [],
+    );
   });
 
   it('движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', () => {
@@ -2084,10 +2127,10 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'bbfbf1d7b8ac30cf';
+const SELF_SOURCE_SKELETON_HASH = 'a01c582c9f23262b';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
-  { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '3f196730ebfdbcef' },
+  { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: 'e5fe2f26c1e23c53' },
   { name: 'движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', hash: '0ca7683f75155072' },
   { name: 'иконки, уведомление о недоступности движка, метрики и стили на месте', hash: '7715e78441c52b6e' },
   { name: 'ключ уведомления о недоступности движка есть во всех трёх словарях, ключей бюджета нет', hash: '992079c1d89877e8' },

@@ -517,8 +517,10 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
       filterSavedId: null,
       linkFilter: null,
       period: null,
+      hideInactive: false,
     });
     assert.equal(defaults.quality, '1080p');
+    assert.equal(defaults.hideInactive, false);
     assert.equal(clampSpeed(0), TIMELAPSE_SPEED_MIN);
     assert.equal(clampSpeed(100), TIMELAPSE_SPEED_MAX);
     assert.equal(clampSpeed('x'), TIMELAPSE_SPEED_DEFAULT);
@@ -533,6 +535,7 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
         filterSavedId: 'sf-1',
         linkFilter: { include_structural: false, type_ids: ['lt-1'] },
         period: { from: { kind: 'date', date: '2024-05-01' }, to: { kind: 'today' } },
+        hideInactive: true,
       }),
     );
     assert.equal(parsed.positionMs, at(2024, 3, 1));
@@ -547,6 +550,7 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
       from: { kind: 'date', date: '2024-05-01' },
       to: { kind: 'today' },
     });
+    assert.equal(parsed.hideInactive, true);
     assert.deepEqual(parseTimelapseSavedState('not json'), defaults);
     assert.deepEqual(parseTimelapseSavedState(''), defaults);
     assert.deepEqual(
@@ -564,16 +568,21 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
         filterSavedId: null,
         linkFilter: null,
         period: { from: { kind: 'unbounded' }, to: { kind: 'date', date: '2024-06-30' } },
+        hideInactive: true,
       }),
     );
     assert.equal(round.speedDaysPerSec, 0.1);
     assert.equal(round.quality, '720p');
     assert.equal(round.filter, null);
     assert.equal(round.linkFilter, null);
+    assert.equal(round.hideInactive, true);
     assert.deepEqual(round.period, {
       from: { kind: 'unbounded' },
       to: { kind: 'date', date: '2024-06-30' },
     });
+    assert.equal(parseTimelapseSavedState({ hideInactive: 'yes' }).hideInactive, false);
+    assert.equal(parseTimelapseSavedState({ hideInactive: 1 }).hideInactive, false);
+    assert.equal(parseTimelapseSavedState({ hideInactive: true }).hideInactive, true);
     // Битый фильтр типов связей — как «все типы» (дефолт таймлапса).
     assert.equal(
       parseTimelapseSavedState({ linkFilter: 'garbage' }).linkFilter,

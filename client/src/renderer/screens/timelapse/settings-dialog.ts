@@ -28,6 +28,11 @@
  * значения, и в одной строке с ними; «с»/«по» — в одну строку; заголовок
  * фильтра типов связей крупнее; при неполном выборе сводка «Выбрано x типов
  * связей из N» (N — все типы связей плюс строка «Структура» пикера).
+ *
+ * **Волна 13 (решение 20 ТП).** Опция «Скрывать неактуальные мысли» —
+ * штатный флажок `checkboxRow` в строке настроек; порядок полей: масштаб
+ * полосы, скорость, период, фильтр типов связей, скрывать неактуальные мысли,
+ * качество ролика.
  */
 
 import type { LinkType, LinkTypeFilterInput } from '@etn/shared';
@@ -51,6 +56,7 @@ import {
   timelapseLinkFilterSelectionCount,
 } from '../../lib/timelapse/link-filter.js';
 import { uiButton } from '../../lib/ui/button.js';
+import { checkboxRow } from '../../lib/ui/choice-row.js';
 import { fieldInput, fieldSelect } from '../../lib/ui/field.js';
 import { segmentedControl } from '../../lib/ui/segmented.js';
 import { store } from '../../state.js';
@@ -150,6 +156,7 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
     ? opts.settings.quality
     : TIMELAPSE_QUALITY_DEFAULT;
   let linkFilter: LinkTypeFilterInput | null = opts.settings.linkFilter;
+  let hideInactive: boolean = opts.settings.hideInactive === true;
   const initialPeriod = normalizeTimelapsePeriod(opts.settings.period);
   let periodMode: PeriodDialogMode = initialPeriod === null ? 'all' : 'custom';
   const periodBounds: { from: TimelapsePeriodBound; to: TimelapsePeriodBound } = {
@@ -345,7 +352,20 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
   });
   linkFilterControl.append(linkFilterSummaryEl, linkFilterChangeBtn);
   linkFilterRow.append(linkFilterLabelEl, linkFilterControl, linkFilterHint);
-  body.append(scaleRow, speedRow, qualityRow, periodRow, linkFilterRow);
+
+  // Волна 13 (решение 20 ТП): «Скрывать неактуальные мысли» — штатный флажок
+  // дизайн-системы в строке настроек; по умолчанию выключен.
+  const hideInactiveRow = div('timelapse-settings-row');
+  const hideInactiveControl = checkboxRow({
+    label: t('timelapse.settings.hideInactive'),
+    checked: hideInactive,
+    extraClass: 'timelapse-settings-hide-inactive',
+    onChange: (checked) => {
+      hideInactive = checked;
+    },
+  });
+  hideInactiveRow.append(hideInactiveControl.row);
+  body.append(scaleRow, speedRow, periodRow, linkFilterRow, hideInactiveRow, qualityRow);
 
   function updateLinkFilterSummary(): void {
     linkFilterSummaryEl.textContent = linkFilterSummary(linkFilter, linkFilterTotal(linkTypes));
@@ -400,6 +420,7 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
             quality,
             linkFilter,
             period,
+            hideInactive,
           });
         },
       },

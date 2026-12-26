@@ -157,6 +157,12 @@ export interface TimelapseSettings {
   linkFilter: LinkTypeFilterInput | null;
   /** Период истории (волна 8, задача 8c67e1ef); `null` — вся история сети. */
   period: TimelapsePeriod | null;
+  /**
+   * Скрывать неактуальные мысли (волна 13, решение 20 ТП): выключено — как
+   * раньше, неактуальные остаются блёклыми; включено — скрываются со схемы на
+   * границе периода после изменения актуальности.
+   */
+  hideInactive: boolean;
 }
 
 /**
@@ -180,6 +186,8 @@ export interface TimelapseSavedState {
   linkFilter: LinkTypeFilterInput | null;
   /** Период истории «с… по…»; `null` — вся история сети (задача 8c67e1ef). */
   period: TimelapsePeriod | null;
+  /** Скрывать неактуальные мысли (волна 13); по умолчанию `false`. */
+  hideInactive: boolean;
 }
 
 /** Проверка значения масштаба. */
@@ -775,6 +783,7 @@ export function defaultTimelapseSavedState(): TimelapseSavedState {
     filterSavedId: null,
     linkFilter: null,
     period: null,
+    hideInactive: false,
   };
 }
 
@@ -824,6 +833,7 @@ export function parseTimelapseSavedState(raw: unknown): TimelapseSavedState {
         : null,
     linkFilter: parseStoredCanvasLinkFilter(record.linkFilter),
     period: parseTimelapsePeriod(record.period),
+    hideInactive: record.hideInactive === true,
   };
 }
 
@@ -839,6 +849,7 @@ export function serializeTimelapseSavedState(state: TimelapseSavedState): string
     filterSavedId: state.filterSavedId,
     linkFilter: state.linkFilter,
     period: normalizeTimelapsePeriod(state.period),
+    hideInactive: state.hideInactive === true,
   });
 }
 

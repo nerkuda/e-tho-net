@@ -271,6 +271,7 @@ const TIMELAPSE_REQUIRED_LOCALE_KEYS: readonly string[] = [
   'timelapse.settings.periodBoundDate',
   'timelapse.settings.periodDateTitle',
   'timelapse.settings.periodHint',
+  'timelapse.settings.hideInactive',
   'timelapse.filterPanel.toggle',
   'timelapse.filterPanel.setFilter',
   'timelapse.scale.day',
@@ -456,6 +457,20 @@ const SETTINGS_FACADE_CHECKS: readonly RequirementCheck[] = [
     name: 'сводка фильтра связей с общим числом типов',
     pattern: /timelapse\.settings\.linkFilterCount[\s\S]*?String\(total\)/,
     reason: 'при неполном выборе — «Выбрано x типов связей из <всего>» (волна 9)',
+  },
+  {
+    name: 'волна 13: опция «Скрывать неактуальные мысли» — штатный checkboxRow',
+    pattern:
+      /checkboxRow\(\{[\s\S]*?label: t\('timelapse\.settings\.hideInactive'\)[\s\S]*?checked: hideInactive[\s\S]*?hideInactive = checked/,
+    reason:
+      'флажок «Скрывать неактуальные мысли» — фасад lib/ui/choice-row, а не своя разметка (волна 13, решение 20 ТП)',
+  },
+  {
+    name: 'волна 13: порядок полей настроек',
+    pattern:
+      /body\.append\(scaleRow, speedRow, periodRow, linkFilterRow, hideInactiveRow, qualityRow\);/,
+    reason:
+      'порядок полей: масштаб полосы, скорость, период, фильтр типов связей, скрывать неактуальные мысли, качество ролика (волна 13)',
   },
 ];
 
@@ -1456,7 +1471,7 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'ddfd9d44671cca4f';
+const SELF_SOURCE_SKELETON_HASH = '58b8383504a4fef8';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: 'ce6d4ecaa49e4fa3' },

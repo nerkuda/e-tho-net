@@ -3192,6 +3192,7 @@ export const en = {
   'timelapse.settings.periodDateTitle': 'Period boundary date',
   'timelapse.settings.periodHint':
     'The period narrows the strip and playback limits: "from" starts at day start, "to" ends at day end; "current date" follows the calendar.',
+  'timelapse.settings.hideInactive': 'Hide inactive thoughts',
   'timelapse.filterPanel.toggle': 'Thought filter conditions',
   'timelapse.filterPanel.setFilter': 'Set filter',
   'timelapse.scale.day': 'Day',
