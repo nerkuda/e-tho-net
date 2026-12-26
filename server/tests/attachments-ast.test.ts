@@ -17,6 +17,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
 
 import {
@@ -34,6 +35,8 @@ import {
   searchAttachments,
   searchAttachmentsByAst,
 } from '../src/domain/attachment-service.js';
+import { createInMemoryNetworkDb } from '../src/db/network-db.js';
+import type { NetworkDb } from '../src/db/network-db.js';
 import {
   apiCreateThought,
   buildRestContext,
@@ -83,6 +86,29 @@ function ownerSub(thoughtIds: string[], operator: 'in' | 'not_in' | 'all_in'): F
     query: leaf({ entity: { kind: 'id' } }, 'in', thoughtIds),
     operator,
   });
+}
+
+/** Мысль/связь прямой вставкой — для «звезды» свыше бюджета обхода иерархии. */
+function seedThoughtRow(ndb: NetworkDb, title: string): string {
+  const id = randomUUID();
+  ndb
+    .prepare(
+      `INSERT INTO thoughts (id, title, title_norm, active, is_protected, is_root,
+                             type_id, version, created_at, created_by, updated_at, updated_by)
+       VALUES (?, ?, ?, 1, 0, 0, NULL, 1, '2024-01-01T00:00:00Z', 'u', '2024-01-01T00:00:00Z', 'u')`,
+    )
+    .run(id, title, title.toLowerCase());
+  return id;
+}
+
+function seedLinkRow(ndb: NetworkDb, sourceId: string, targetId: string): void {
+  ndb
+    .prepare(
+      `INSERT INTO links (id, source_id, target_id, type_id, active, marked_for_deletion, version,
+                          created_at, updated_at, created_by, updated_by)
+       VALUES (?, ?, ?, NULL, 1, 0, 1, '2024', '2024', 'u', 'u')`,
+    )
+    .run(randomUUID(), sourceId, targetId);
 }
 
 const MPI = 1024 * 1024;
@@ -287,6 +313,32 @@ describe('отбор вложений на общий AST (задача 5a007bed
       idsOf(ast(leaf({ entity: { kind: 'owner' } }, 'not_in_hierarchy', [thoughtA]))),
       [ids['imgB']!],
     );
+  });
+
+  it('владельцы в иерархии: превышение бюджета обхода — details с cause/collected/limit (d7334ead)', () => {
+    const ndb = createInMemoryNetworkDb();
+    try {
+      const root = seedThoughtRow(ndb, 'Корень');
+      for (let i = 0; i < 2001; i += 1) {
+        seedLinkRow(ndb, root, seedThoughtRow(ndb, `Потомок ${i}`));
+      }
+      assert.throws(
+        () => searchAttachmentsByAst(ndb, ast(leaf({ entity: { kind: 'owner' } }, 'in_hierarchy', [root]))),
+        (e: unknown) => {
+          if (!(e instanceof EtnError) || e.code !== 'VALIDATION_ERROR') return false;
+          const details = e.details as Record<string, unknown>;
+          return (
+            details['field'] === 'owner' &&
+            details['reason'] === 'hierarchy_budget' &&
+            details['cause'] === 'max_nodes' &&
+            details['collected'] === 2000 &&
+            details['limit'] === 2000
+          );
+        },
+      );
+    } finally {
+      ndb.close();
+    }
   });
 
   it('мульти-владение: all_of отличается от in (мутация all_of→in краснеет)', () => {

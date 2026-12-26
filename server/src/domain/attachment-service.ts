@@ -79,7 +79,11 @@ import {
   isPathParentInsideDir,
   resolveStoredAttachmentPathInside,
 } from './attachment-path.js';
-import { collectHierarchySubtree, resolveHierarchyEdgeFilter } from './graph-traversal.js';
+import {
+  collectHierarchySubtree,
+  hierarchyBudgetDetails,
+  resolveHierarchyEdgeFilter,
+} from './graph-traversal.js';
 import { parseFilterAst } from './filter-ast.js';
 import { assertFilterAstInProfile } from './filter-profile-validation.js';
 import { diagnoseFilterAst, filterDiagnosticsError } from './filter-diagnostics.js';
@@ -2000,7 +2004,7 @@ function attachmentOwnerSubtree(
     throw new EtnError(
       'VALIDATION_ERROR',
       "The \"Owners in hierarchy\" traversal was aborted: the resource budget was exceeded; narrow the root set or the filter depth.",
-      { field: 'owner', reason: 'hierarchy_budget' },
+      hierarchyBudgetDetails(res, 'owner'),
       opts.requestId,
     );
   }

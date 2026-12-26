@@ -87,6 +87,7 @@ import { assertFilterAstInProfile } from './filter-profile-validation.js';
 import { normaliseInstant } from './dates.js';
 import {
   collectHierarchySubtree,
+  hierarchyBudgetDetails,
   hierarchyEdgeFilterClause,
   hierarchyEdgeFilterKey,
   resolveHierarchyEdgeFilter,
@@ -1747,11 +1748,7 @@ function astHierarchySubtree(
       "The \"in hierarchy\" traversal was aborted: the resource budget was exceeded " +
         (res.reason === 'timeout' ? "(time)" : "(node count)") +
         "; narrow the root set or the filter depth.",
-      {
-        field: path,
-        reason: 'hierarchy_budget',
-        limit: res.reason === 'timeout' ? TRAVERSAL_DEFAULTS.QUERY_TIMEOUT_MS : HIERARCHY_SUBTREE_MAX_NODES,
-      },
+      hierarchyBudgetDetails(res, path),
       requestId,
     );
   }

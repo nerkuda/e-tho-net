@@ -60,7 +60,11 @@ import { makeSnippet } from './search-service.js';
 import { resolveChronicleTargets } from './comment-targets.js';
 import { buildThoughtIdSelect, buildKeywordWordClause, compileThoughtQueryToAst, structureRequestToQuery } from './query-service.js';
 import { expandTypeIdsToSubtree } from './type-hierarchy.js';
-import { collectHierarchySubtree, resolveHierarchyEdgeFilter } from './graph-traversal.js';
+import {
+  collectHierarchySubtree,
+  hierarchyBudgetDetails,
+  resolveHierarchyEdgeFilter,
+} from './graph-traversal.js';
 import { normaliseInstant } from './dates.js';
 import { isFilterEmpty, parseStructureFilter } from './structure-service.js';
 import { parseFilterAst } from './filter-ast.js';
@@ -1092,7 +1096,7 @@ function targetsLeafClause(ndb: NetworkDb, leaf: FilterAstLeaf, opts: ChronicleA
         throw new EtnError(
           'VALIDATION_ERROR',
           "The \"Targets in hierarchy\" traversal was aborted: the resource budget was exceeded; narrow the target set.",
-          { field: 'targets', reason: 'hierarchy_budget' },
+          hierarchyBudgetDetails(res, 'targets'),
           opts.requestId,
         );
       }

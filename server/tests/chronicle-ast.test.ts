@@ -467,6 +467,37 @@ describe('хроника: отбор на общий AST (задача 4752b065)
       ndb.close();
     }
   });
+
+  it('«Цели в иерархии»: превышение бюджета обхода — details с cause/collected/limit (d7334ead)', () => {
+    const ndb = createInMemoryNetworkDb();
+    try {
+      const root = seedThought(ndb, 'Корень');
+      for (let i = 0; i < 2001; i += 1) {
+        seedLink(ndb, root, seedThought(ndb, `Потомок ${i}`));
+      }
+      assert.throws(
+        () =>
+          runAst(ndb, {
+            entity: { kind: 'targets' },
+            operator: 'in_hierarchy',
+            value: [root],
+          }),
+        (e: unknown) => {
+          if (!(e instanceof EtnError) || e.code !== 'VALIDATION_ERROR') return false;
+          const details = e.details as Record<string, unknown>;
+          return (
+            details['field'] === 'targets' &&
+            details['reason'] === 'hierarchy_budget' &&
+            details['cause'] === 'max_nodes' &&
+            details['collected'] === 2000 &&
+            details['limit'] === 2000
+          );
+        },
+      );
+    } finally {
+      ndb.close();
+    }
+  });
 });
 
 /**
