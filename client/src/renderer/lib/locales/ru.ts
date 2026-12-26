@@ -3246,28 +3246,23 @@ export const ru = {
   'timelapse.search.header': 'Мысли',
   'timelapse.settings.button': 'Настройки таймлапса',
   'timelapse.settings.title': 'Настройки таймлапса',
-  'timelapse.settings.scale': 'Масштаб полосы',
-  'timelapse.settings.speed': 'Скорость воспроизведения (дней в секунду)',
-  'timelapse.settings.speedValue': '%1 дн/с',
+  'timelapse.settings.groupScale': 'Масштаб и ограничения',
+  'timelapse.settings.groupPlayback': 'Параметры воспроизведения',
+  'timelapse.settings.scale': 'Детальность полосы хронологии',
+  'timelapse.settings.speed': 'Скорость',
+  'timelapse.settings.speedUnit': 'дней в секунду',
   'timelapse.settings.quality': 'Качество ролика',
-  'timelapse.settings.linkFilter': 'Фильтр типов связей',
-  'timelapse.settings.linkFilterHint':
-    'Показывать на таймлапсе только выбранные типы связей; по умолчанию видны все.',
-  'timelapse.settings.linkFilterAll': 'Все типы связей',
-  'timelapse.settings.linkFilterCount': 'Выбрано %1 типов связей из %2',
-  'timelapse.settings.linkFilterChange': 'Изменить',
+  'timelapse.settings.linkFilter': 'Показывать типы связей',
+  'timelapse.settings.linkFilterAll': 'все типы',
+  'timelapse.settings.linkFilterReset': 'Сбросить до всех типов',
   'timelapse.settings.linkFilterDialogTitle': 'Фильтр типов связей таймлапса',
-  'timelapse.settings.period': 'Период',
-  'timelapse.settings.periodAll': 'Вся история сети',
-  'timelapse.settings.periodCustom': 'Ограничить периодом',
-  'timelapse.settings.periodFrom': 'С…',
-  'timelapse.settings.periodTo': 'По…',
+  'timelapse.settings.period': 'Отображаемый период',
+  'timelapse.settings.periodFrom': 'Начало',
+  'timelapse.settings.periodTo': 'Окончание',
   'timelapse.settings.periodBoundUnbounded': 'Без ограничений',
   'timelapse.settings.periodBoundToday': 'Текущая дата',
   'timelapse.settings.periodBoundDate': 'Указанная дата',
   'timelapse.settings.periodDateTitle': 'Дата границы периода',
-  'timelapse.settings.periodHint':
-    'Период сужает шкалу и пределы воспроизведения: «с» — с начала дня, «по» — по конец дня; «текущая дата» следует за календарём.',
   'timelapse.settings.hideInactive': 'Скрывать неактуальные мысли',
   'timelapse.filterPanel.toggle': 'Условия отбора мыслей',
   'timelapse.filterPanel.setFilter': 'Установить отбор',
@@ -5309,5 +5304,16 @@ export const ruPlurals = {
     few: '%1 вхождения',
     many: '%1 вхождений',
     other: '%1 вхождения',
+  },
+  /**
+   * Фильтр типов связей таймлапса — индикатор «n типов из <всего>» (волна 15):
+   * `%1` — число выбранных типов, `%2` — всего (не-корневые типы связей
+   * плюс строка «Структура»).
+   */
+  'plurals.timelapseLinkFilterCount': {
+    one: '%1 тип из %2',
+    few: '%1 типа из %2',
+    many: '%1 типов из %2',
+    other: '%1 типа из %2',
   },
 } satisfies PluralCatalog;
