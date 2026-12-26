@@ -16,6 +16,9 @@
  *     `styles/screens/timelapse.css` совпадают с линией
  *     `EXPECTED_STRIP_CLASSES`: ни использованный класс без правила, ни
  *     мёртвое правило без разметки, ни пропуск строки линии не проходят.
+ *     Классы `.timelapse-settings*` диалога настроек сверяются двусторонне с
+ *     линией `EXPECTED_SETTINGS_CLASSES` (`settingsClassViolations`): класс из
+ *     разметки обязан быть в линии, класс линии — в разметке.
  *  3. Скрываемые атрибутом `hidden` элементы плашки «Перемотка…» и подсветки
  *     периода имеют правило `.класс[hidden] { display: none }` (грабля
  *     d61b0cb9, сторож `guard-hidden-attribute` — здесь адресно для полосы).
@@ -74,7 +77,8 @@
  * `stripClassViolations`, `hiddenToggleClassViolations`,
  * `requirementCheckViolations`, `localeKeyViolations`,
  * `localeKeyAbsentViolations`, `pluralFormViolations`,
- * `settingsColonViolations`, `assertionCountViolations`, `caseLineViolations`,
+ * `settingsClassViolations`, `settingsColonViolations`,
+ * `assertionCountViolations`, `caseLineViolations`,
  * `positiveCheckViolations`).
  * Таблица `SELF_CHECK_CASES` содержит кейсы «должно краснить» и «должно быть
  * чисто» на каждую ветку каждой функции — по одному ассерту на кейс; кейсы и
@@ -83,7 +87,8 @@
  * `assert` обёрнут Proxy-счётчиком `selfCheckAssertions`, и на каждый кейс
  * требуется ровно одна проверка (`assertionCountViolations`, фикстурные якоря
  * «нулевое число — красный» и «две проверки — красный»). У каждой линии
- * включения по данным (`EXPECTED_STRIP_CLASSES`, `HIDDEN_TOGGLE_CLASSES`,
+ * включения по данным (`EXPECTED_STRIP_CLASSES`, `EXPECTED_SETTINGS_CLASSES`,
+ * `HIDDEN_TOGGLE_CLASSES`,
  * `TIMELAPSE_REQUIREMENT_CONSTANTS`, `TIMELAPSE_LOCALE_FILES`,
  * `TIMELAPSE_REQUIRED_LOCALE_KEYS`, `TIMELAPSE_ABSENT_LOCALE_KEYS`,
  * `TIMELAPSE_PLURAL_FORMS`, `SCREEN_WIRING_CHECKS`, `SETTINGS_FACADE_CHECKS`,
@@ -199,6 +204,41 @@ const EXPECTED_STRIP_CLASSES: readonly string[] = [
   'timestrip-slider',
   'timestrip-tick',
   'timestrip-ticks',
+];
+
+/**
+ * Классы `.timelapse-settings*` диалога настроек (`settings-dialog.ts`):
+ * разметка диалога ↔ эта линия (волна 16, замечание приёмки — перечень
+ * классов раскладки закрыт двусторонне).
+ */
+const EXPECTED_SETTINGS_CLASSES: readonly string[] = [
+  'timelapse-settings',
+  'timelapse-settings-group',
+  'timelapse-settings-group-body',
+  'timelapse-settings-hide-inactive',
+  'timelapse-settings-label',
+  'timelapse-settings-link-filter',
+  'timelapse-settings-link-filter-reset',
+  'timelapse-settings-link-filter-select',
+  'timelapse-settings-link-filter-summary',
+  'timelapse-settings-link-filter-value',
+  'timelapse-settings-max-name-width-input',
+  'timelapse-settings-min-name-width-input',
+  'timelapse-settings-period-bounds',
+  'timelapse-settings-period-date',
+  'timelapse-settings-period-date-input',
+  'timelapse-settings-period-from',
+  'timelapse-settings-period-group',
+  'timelapse-settings-period-mode',
+  'timelapse-settings-period-to',
+  'timelapse-settings-px-input',
+  'timelapse-settings-px-unit',
+  'timelapse-settings-quality',
+  'timelapse-settings-row',
+  'timelapse-settings-row--wrap',
+  'timelapse-settings-scale',
+  'timelapse-settings-speed-input',
+  'timelapse-settings-speed-unit',
 ];
 
 /** Классы, скрываемые атрибутом `hidden`: требуют правила `[hidden]`. */
@@ -945,6 +985,42 @@ function stripClassViolations(
   return problems;
 }
 
+/** Классы `.timelapse-settings*`, использованные разметкой диалога настроек. */
+function usedSettingsClasses(sourceText: string): string[] {
+  const code = stripCodeComments(sourceText);
+  const set = new Set<string>();
+  for (const match of code.matchAll(
+    /(?<![a-zA-Z0-9_-])timelapse-settings(?:-[a-z0-9-]+)?(?![a-zA-Z0-9_-])/g,
+  )) {
+    set.add(match[0]);
+  }
+  return [...set].sort();
+}
+
+/**
+ * Нарушения состава классов диалога настроек: разметка `settings-dialog.ts`
+ * и линия `EXPECTED_SETTINGS_CLASSES` обязаны совпадать. Ветки: пустая линия,
+ * класс линии не используется в диалоге, лишний класс в диалоге.
+ */
+function settingsClassViolations(sourceText: string, expected: readonly string[]): string[] {
+  if (expected.length === 0) {
+    return [
+      'линия EXPECTED_SETTINGS_CLASSES пуста — состав классов диалога настроек не проверяется',
+    ];
+  }
+  const used = new Set(usedSettingsClasses(sourceText));
+  const problems: string[] = [];
+  for (const cls of expected) {
+    if (!used.has(cls)) problems.push(`settings-dialog.ts не использует класс ${cls}`);
+  }
+  for (const cls of [...used].sort()) {
+    if (!expected.includes(cls)) {
+      problems.push(`settings-dialog.ts использует незаявленный класс ${cls}`);
+    }
+  }
+  return problems;
+}
+
 /**
  * Нарушения скрытия атрибутом `hidden`: у каждого класса линии
  * `HIDDEN_TOGGLE_CLASSES` есть правило `[hidden]` с `display: none`. Ветки:
@@ -1195,6 +1271,7 @@ function positiveCheckViolations(checks: readonly PositiveCheck[], sourceText: s
 /** Линии включения по данным и таблица самопроверки не пусты. */
 function assertNonEmptyLines(): void {
   assert.ok(EXPECTED_STRIP_CLASSES.length > 0, 'линия EXPECTED_STRIP_CLASSES пуста');
+  assert.ok(EXPECTED_SETTINGS_CLASSES.length > 0, 'линия EXPECTED_SETTINGS_CLASSES пуста');
   assert.ok(HIDDEN_TOGGLE_CLASSES.length > 0, 'линия HIDDEN_TOGGLE_CLASSES пуста');
   assert.ok(
     TIMELAPSE_REQUIREMENT_CONSTANTS.length > 0,
@@ -1811,6 +1888,79 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         'timelapse.settings.periodCustom',
       ]),
   },
+  {
+    name: 'settingsClassViolations: пустая линия — красный',
+    run: () =>
+      assert.deepEqual(settingsClassViolations("div('timelapse-settings');", []), [
+        'линия EXPECTED_SETTINGS_CLASSES пуста — состав классов диалога настроек не проверяется',
+      ]),
+  },
+  {
+    name: 'settingsClassViolations: класс линии не используется в диалоге — красный',
+    run: () =>
+      assert.deepEqual(
+        settingsClassViolations("div('timelapse-settings');", [
+          'timelapse-settings',
+          'timelapse-settings-x',
+        ]),
+        ['settings-dialog.ts не использует класс timelapse-settings-x'],
+      ),
+  },
+  {
+    name: 'settingsClassViolations: лишний класс в диалоге — красный',
+    run: () =>
+      assert.deepEqual(
+        settingsClassViolations(
+          "div('timelapse-settings'); div('timelapse-settings-y');",
+          ['timelapse-settings'],
+        ),
+        ['settings-dialog.ts использует незаявленный класс timelapse-settings-y'],
+      ),
+  },
+  {
+    name: 'settingsClassViolations: классы согласованы — чисто',
+    run: () =>
+      assert.deepEqual(
+        settingsClassViolations(
+          "div('timelapse-settings-row timelapse-settings-row--wrap');",
+          ['timelapse-settings-row', 'timelapse-settings-row--wrap'],
+        ),
+        [],
+      ),
+  },
+  {
+    name: 'волна 16: перечень классов диалога настроек не снят',
+    run: () =>
+      assert.deepEqual(EXPECTED_SETTINGS_CLASSES, [
+        'timelapse-settings',
+        'timelapse-settings-group',
+        'timelapse-settings-group-body',
+        'timelapse-settings-hide-inactive',
+        'timelapse-settings-label',
+        'timelapse-settings-link-filter',
+        'timelapse-settings-link-filter-reset',
+        'timelapse-settings-link-filter-select',
+        'timelapse-settings-link-filter-summary',
+        'timelapse-settings-link-filter-value',
+        'timelapse-settings-max-name-width-input',
+        'timelapse-settings-min-name-width-input',
+        'timelapse-settings-period-bounds',
+        'timelapse-settings-period-date',
+        'timelapse-settings-period-date-input',
+        'timelapse-settings-period-from',
+        'timelapse-settings-period-group',
+        'timelapse-settings-period-mode',
+        'timelapse-settings-period-to',
+        'timelapse-settings-px-input',
+        'timelapse-settings-px-unit',
+        'timelapse-settings-quality',
+        'timelapse-settings-row',
+        'timelapse-settings-row--wrap',
+        'timelapse-settings-scale',
+        'timelapse-settings-speed-input',
+        'timelapse-settings-speed-unit',
+      ]),
+  },
 ];
 
 /**
@@ -1874,6 +2024,11 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'волна 17: проверки диалога настроек не сняты',
   'волна 15: проверки CSS диалога настроек не сняты',
   'волна 15: запрещённые ключи словарей не сняты',
+  'settingsClassViolations: пустая линия — красный',
+  'settingsClassViolations: класс линии не используется в диалоге — красный',
+  'settingsClassViolations: лишний класс в диалоге — красный',
+  'settingsClassViolations: классы согласованы — чисто',
+  'волна 16: перечень классов диалога настроек не снят',
 ];
 
 /**
@@ -1917,7 +2072,7 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   {
     name: 'линии включения: assertNonEmptyLines проверяет все линии',
     pattern:
-      /function assertNonEmptyLines\(\): void \{[\s\S]*?EXPECTED_STRIP_CLASSES\.length > 0[\s\S]*?HIDDEN_TOGGLE_CLASSES\.length > 0[\s\S]*?TIMELAPSE_REQUIREMENT_CONSTANTS\.length > 0[\s\S]*?TIMELAPSE_LOCALE_FILES\.length > 0[\s\S]*?TIMELAPSE_REQUIRED_LOCALE_KEYS\.length > 0[\s\S]*?TIMELAPSE_ABSENT_LOCALE_KEYS\.length > 0[\s\S]*?SCREEN_WIRING_CHECKS\.length > 0[\s\S]*?SETTINGS_FACADE_CHECKS\.length > 0[\s\S]*?SETTINGS_CSS_CHECKS\.length > 0[\s\S]*?SINGLE_ROW_CHECKS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
+      /function assertNonEmptyLines\(\): void \{[\s\S]*?EXPECTED_STRIP_CLASSES\.length > 0[\s\S]*?EXPECTED_SETTINGS_CLASSES\.length > 0[\s\S]*?HIDDEN_TOGGLE_CLASSES\.length > 0[\s\S]*?TIMELAPSE_REQUIREMENT_CONSTANTS\.length > 0[\s\S]*?TIMELAPSE_LOCALE_FILES\.length > 0[\s\S]*?TIMELAPSE_REQUIRED_LOCALE_KEYS\.length > 0[\s\S]*?TIMELAPSE_ABSENT_LOCALE_KEYS\.length > 0[\s\S]*?SCREEN_WIRING_CHECKS\.length > 0[\s\S]*?SETTINGS_FACADE_CHECKS\.length > 0[\s\S]*?SETTINGS_CSS_CHECKS\.length > 0[\s\S]*?SINGLE_ROW_CHECKS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
     reason: 'проверка непустоты линий включения ослаблена или снята',
   },
   {
@@ -1998,6 +2153,12 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
       /it\(\s*'ключи таймлапса есть во всех трёх словарях',\s*\(\)\s*=>\s*\{[\s\S]*?settingsColonViolations\(catalogs,\s*TIMELAPSE_LOCALE_FILES,\s*SETTINGS_LABEL_COLON_KEY\)/,
     reason: 'it проверки двоеточия подписи фильтра снят или вызов settingsColonViolations убран',
   },
+  {
+    name: 'позитив вызова: сверка классов диалога настроек',
+    pattern:
+      /settingsClassViolations\(\s*directRead\('screens\/timelapse\/settings-dialog\.ts'\),\s*EXPECTED_SETTINGS_CLASSES,?\s*\)/,
+    reason: 'вызов settingsClassViolations(settings-dialog.ts, EXPECTED_SETTINGS_CLASSES) в реальном it снят',
+  },
 ];
 
 const GUARD_POSITIVE_BASELINE: readonly string[] = [
@@ -2021,6 +2182,7 @@ const GUARD_POSITIVE_BASELINE: readonly string[] = [
   'якорь: запрещённые ключи словарей проверяются',
   'якорь: точные формы склонения проверяются',
   'якорь: двоеточие подписи фильтра проверяется',
+  'позитив вызова: сверка классов диалога настроек',
 ];
 
 describe('guard: полоса времени таймлапса (17938f0d, волна 3 ТП aa432b2b)', () => {
@@ -2164,6 +2326,13 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
       ),
       [],
     );
+    assert.deepEqual(
+      settingsClassViolations(
+        directRead('screens/timelapse/settings-dialog.ts'),
+        EXPECTED_SETTINGS_CLASSES,
+      ),
+      [],
+    );
   });
 
   it('панель условий отбора таймлапса — на общей фабрике и сохраняет наборы', () => {
@@ -2251,13 +2420,13 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'a5675e28c827aabf';
+const SELF_SOURCE_SKELETON_HASH = '6ec964777f8e103d';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: '6337efa6f0ff1076' },
   { name: 'константы требований полосы и настроек на месте', hash: 'cac4355f0df3c7c8' },
   { name: 'ключи таймлапса есть во всех трёх словарях', hash: 'e3f52ba80b31a891' },
-  { name: 'экран и настройки связаны с модулем полосы, историей, отбором и поиском', hash: '6e30dfff46cce902' },
+  { name: 'экран и настройки связаны с модулем полосы, историей, отбором и поиском', hash: 'a905aef3a60ba617' },
   { name: 'панель условий отбора таймлапса — на общей фабрике и сохраняет наборы', hash: '7e3ebe006ddb912d' },
   { name: 'самопроверка логики сторожа', hash: '291cbbfa1b97f813' },
   { name: 'полоса — единый ряд: ползунок на оси и вид захвата (ревизия 24bd993c)', hash: '4eb2315334f8ae16' },
