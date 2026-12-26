@@ -15,7 +15,9 @@
  * размер: каждые 5 связей +1 ступень по 20 px (0–4 → 40, 5–9 → 60, 10–14 → 80 …
  * кап 220), высота = 0.5 ширины); ревизия 7, 25.12.2026 — изолированные мысли
  * (degree 0): заряд 0 (не отталкивают ядро), слабое притяжение к центроиду и
- * collide только одиночек (`createIsolatedForce`), физика связного графа прежняя.
+ * collide только одиночек (`createIsolatedForce`), физика связного графа прежняя;
+ * ревизия 8, 26.12.2026 — мягкий подогрев воспроизведения (`PLAYBACK_SOFT_ALPHA`)
+ * и наследование скорости соседей новыми мыслями (`cloudSpawnVelocity`).
  *
  * Чистые функции конфигурации движка force-graph 1.52.1 (Canvas 2D + d3-force-
  * 3d) и расчёта величин, которые движок не выводит сам:
@@ -32,7 +34,15 @@
  *    обычное облачко (иконка + текст внутри) от 112 CSS px;
  *  - облачко-спавн: начальная раскладка — спираль Фибоначчи (`cloudInitialPosition`),
  *    новая мысль появляется в центре с детерминированным джиттером
- *    (`cloudSpawnPosition`, fd469055);
+ *    (`cloudSpawnPosition`, fd469055); во время воспроизведения новая мысль
+ *    наследует часть средней скорости видимых связанных соседей
+ *    (`cloudSpawnVelocity`, ревизия 8) — входит мягко, без рывка;
+ *  - мягкий подогрев воспроизведения (ревизия 8): силы d3-force получают
+ *    `alpha * playbackReheatScale(playing, visible, spawned)` — на паузе 1, при
+ *    воспроизведении `PLAYBACK_SOFT_ALPHA`, если неизменных мыслей большинство
+ *    (новых меньше половины), иначе полный alpha=1; неизменные мысли не
+ *    получают импульса alpha=1; после остановки коэффициент плавно
+ *    возвращается к 1 (`playbackSettleScale`, `PLAYBACK_SETTLE_RAMP_MS`);
  *  - физика d3-force: связи притягивают (`CLOUD_LINK_DISTANCE`), мысли
  *    отталкиваются (`CLOUD_CHARGE_STRENGTH`); все связи равны (2996b7d6), сила
  *    пружины выводится из давности (18633eec) и ослабляется числом связей
@@ -237,6 +247,28 @@ export const TIMELAPSE_ALPHA_MIN = 0.01;
 /** Затухание скоростей симуляции (d3 velocityDecay). */
 export const TIMELAPSE_VELOCITY_DECAY = 0.4;
 
+/**
+ * Доля alpha, которую получают силы d3-force при мягком подогреве
+ * воспроизведения (ревизия 8, 26.12.2026, ошибка 24bd993c): вместо полного
+ * alpha=1 (дёрганье всей сети) — дозированный импульс ~0.12; на паузе
+ * коэффициент 1 (штатный полный перегрев).
+ */
+export const PLAYBACK_SOFT_ALPHA = 0.12;
+
+/**
+ * Доля средней скорости видимых связанных соседей, наследуемая новой мыслью
+ * при воспроизведении (ревизия 8, 26.12.2026): новая мысль входит в сеть
+ * вместе с её движением, а не рывком из нулевой скорости.
+ */
+export const PLAYBACK_SPAWN_VELOCITY_INHERIT = 0.5;
+
+/**
+ * Длительность плавного возврата сил к полным после остановки
+ * воспроизведения, мс (ревизия 8): остаточная раскладка доводится плавно, без
+ * рывка alpha=1 и без застывания недоселенной сети.
+ */
+export const PLAYBACK_SETTLE_RAMP_MS = 800;
+
 /** Детерминированный псевдослучайный хеш 0..1 по целому индексу. */
 function hashUnit(seed: number, salt: number): number {
   let x = Math.imul((seed + 1) ^ 0x9e3779b9, salt | 0x85ebca6b);
@@ -382,6 +414,87 @@ export function cloudSpawnPosition(index: number): [number, number] {
   const angle = hashUnit(index, 0x68bc21eb) * Math.PI * 2;
   const distance = Math.sqrt(hashUnit(index, 0x02e5be93)) * CLOUD_SPAWN_JITTER;
   return [Math.cos(angle) * distance, Math.sin(angle) * distance];
+}
+
+/**
+ * Коэффициент дозирования alpha для сил d3-force: на паузе 1 (штатный полный
+ * перегрев), при воспроизведении `PLAYBACK_SOFT_ALPHA` (ревизия 8, 26.12.2026).
+ */
+export function playbackAlphaScale(playing: boolean): number {
+  return playing ? PLAYBACK_SOFT_ALPHA : 1;
+}
+
+/**
+ * Коэффициент подогрева с учётом состава кадра (ревизия 8): при
+ * воспроизведении дозируем alpha, только если в кадре есть неизменное
+ * большинство, которое можно потревожить. Когда новых мыслей в кадре не
+ * меньше половины (`spawnedCount * 2 >= visibleNodeCount`) или весь кадр
+ * новый, дёргать по сути некого, а новую сеть надо разложить — даём полный
+ * alpha=1, иначе она застынет недоселенной.
+ */
+export function playbackReheatScale(
+  playing: boolean,
+  visibleNodeCount: number,
+  spawnedCount: number,
+): number {
+  if (!playing) return 1;
+  const unchanged = Math.max(0, visibleNodeCount - spawnedCount);
+  if (unchanged <= 0) return 1;
+  if (spawnedCount > 0 && spawnedCount * 2 >= visibleNodeCount) return 1;
+  return PLAYBACK_SOFT_ALPHA;
+}
+
+/**
+ * Коэффициент в плавном возврате сил после остановки воспроизведения
+ * (ревизия 8): от `fromScale` (дозированного) к 1 за `rampMs`.
+ */
+export function playbackSettleScale(
+  fromScale: number,
+  elapsedMs: number,
+  rampMs = PLAYBACK_SETTLE_RAMP_MS,
+): number {
+  const from = Number.isFinite(fromScale) ? Math.min(1, Math.max(0, fromScale)) : 1;
+  if (from >= 1) return 1;
+  if (!(rampMs > 0) || elapsedMs >= rampMs) return 1;
+  if (elapsedMs <= 0) return from;
+  return from + (1 - from) * (elapsedMs / rampMs);
+}
+
+/** Видимый связанный сосед новой мысли для наследования скорости спавна. */
+export interface SpawnVelocityNeighbor {
+  vx?: number;
+  vy?: number;
+  /** Вес соседа (по числу связей); по умолчанию 1. */
+  weight?: number;
+}
+
+/**
+ * Начальная скорость новой мысли при воспроизведении: средневзвешенная
+ * скорость видимых связанных соседей, умноженная на `inherit` (ревизия 8,
+ * 26.12.2026). Нет соседей или скорости нечисловые — нулевая скорость.
+ */
+export function cloudSpawnVelocity(
+  neighbors: ReadonlyArray<SpawnVelocityNeighbor>,
+  inherit = PLAYBACK_SPAWN_VELOCITY_INHERIT,
+): [number, number] {
+  let sumVx = 0;
+  let sumVy = 0;
+  let sumWeight = 0;
+  for (const neighbor of neighbors) {
+    const vx = neighbor.vx ?? 0;
+    const vy = neighbor.vy ?? 0;
+    if (!Number.isFinite(vx) || !Number.isFinite(vy)) continue;
+    const weight =
+      neighbor.weight !== undefined && Number.isFinite(neighbor.weight) && neighbor.weight > 0
+        ? neighbor.weight
+        : 1;
+    sumVx += vx * weight;
+    sumVy += vy * weight;
+    sumWeight += weight;
+  }
+  if (sumWeight <= 0) return [0, 0];
+  const factor = Number.isFinite(inherit) ? inherit : 0;
+  return [(sumVx / sumWeight) * factor, (sumVy / sumWeight) * factor];
 }
 
 /**

@@ -5,7 +5,10 @@
  *
  * Правила:
  *  - во время воспроизведения камера сама вписывает всю отображаемую сеть
- *    (53d4c2d1);
+ *    при изменении её состава (53d4c2d1); статичные кадры камеру не дёргают;
+ *  - плавный дот вписывания не перезапускается поверх предыдущего: новый
+ *    запрос во время идущего дота откладывается до его окончания и сливается
+ *    в один отложенный дот (ревизия 8, 26.12.2026, ошибка 24bd993c);
  *  - на паузе масштаб свободный — камера не двигается (fc340a40);
  *  - после ручного перехода (ползунок, дата, поиск-перенос) камера остаётся
  *    как была; вписывание — только если в поле зрения не осталось ни одной
@@ -40,13 +43,24 @@ export interface CameraPolicyInput {
   visibleNodeCount: number;
   /** Сколько мыслей кадра попадает в текущее поле зрения. */
   nodesInViewCount: number;
+  /**
+   * Изменился ли состав/видимость мыслей или связей кадра (по умолчанию true —
+   * событие считается значимым, как раньше). `false` на `play-frame` —
+   * статичный кадр воспроизведения, камеру не дёргаем (ревизия 8).
+   */
+  contentChanged?: boolean;
 }
 
 /**
  * Решение камеры: вписать ли всю видимую сеть (`fit`) или оставить вид (`keep`).
  */
 export function cameraActionFor(input: CameraPolicyInput): CameraAction {
-  if (input.playing || input.kind === 'play-frame') return 'fit';
+  if (input.kind === 'play-frame') {
+    // Статичный кадр воспроизведения не повод трогать камеру: вписываем при
+    // изменении состава/видимости (ревизия 8, 26.12.2026, ошибка 24bd993c).
+    return input.contentChanged === false ? 'keep' : 'fit';
+  }
+  if (input.playing) return 'fit';
   if (input.kind === 'manual-jump') {
     // В поле зрения не осталось ни одной мысли — вписываем сеть (fc340a40).
     return input.visibleNodeCount > 0 && input.nodesInViewCount === 0 ? 'fit' : 'keep';
@@ -92,6 +106,63 @@ export const FOCUS_FLIGHT_MS = 450;
 
 /** Длительность плавного «дота» камеры при воспроизведении, мс. */
 export const FIT_DOT_MS = 220;
+
+/** Состояние плавного «дота» камеры (однократное наведение без наложений). */
+export interface FitDotState {
+  /** Момент окончания идущего дота (performance.now), 0 — дот не идёт. */
+  untilMs: number;
+  /** Есть отложенный запрос вписать сеть — стартует после идущего дота. */
+  pending: boolean;
+}
+
+/** Исходное состояние дота: камера свободна. */
+export const IDLE_FIT_DOT: FitDotState = { untilMs: 0, pending: false };
+
+/** Решение по запросу вписывания: стартовать дот, отложить или вписать сразу. */
+export type FitDotDecision = 'start' | 'queue' | 'immediate' | 'idle';
+
+/** Переход состояния дота при запросе вписывания. */
+export interface FitDotTransition {
+  state: FitDotState;
+  decision: FitDotDecision;
+}
+
+/**
+ * Запрос вписать сеть. Идёт дот (`untilMs > nowMs`) — запрос копится в
+ * `pending` и НЕ перезапускает текущий дот; камера свободна — стартует новый
+ * дот `durationMs`; анимация не нужна (пауза/ручной переход) — вписываем сразу
+ * и состояние сбрасываем. Чистая функция (ревизия 8, ошибка 24bd993c).
+ */
+export function fitDotRequest(
+  state: FitDotState,
+  nowMs: number,
+  animated: boolean,
+  durationMs = FIT_DOT_MS,
+): FitDotTransition {
+  if (!animated || durationMs <= 0) {
+    return { state: IDLE_FIT_DOT, decision: 'immediate' };
+  }
+  if (state.untilMs > nowMs) {
+    return { state: { untilMs: state.untilMs, pending: true }, decision: 'queue' };
+  }
+  return { state: { untilMs: nowMs + durationMs, pending: false }, decision: 'start' };
+}
+
+/**
+ * Тик цикла кадров: если дот истёк и есть отложенный запрос — стартует один
+ * дот до текущего bbox; иначе состояние не меняется. Чистая функция
+ * (ревизия 8, ошибка 24bd993c).
+ */
+export function fitDotDue(
+  state: FitDotState,
+  nowMs: number,
+  durationMs = FIT_DOT_MS,
+): FitDotTransition {
+  if (!state.pending || state.untilMs > nowMs) {
+    return { state, decision: 'idle' };
+  }
+  return { state: { untilMs: nowMs + durationMs, pending: false }, decision: 'start' };
+}
 
 /** Доля поля зрения, которую занимает вписанная сеть (запас по краям). */
 export const FIT_VIEW_PADDING = 0.9;

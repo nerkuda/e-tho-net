@@ -11,11 +11,14 @@ import {
   cameraActionFor,
   FIT_DOT_MS,
   FIT_VIEW_PADDING,
+  fitDotDue,
+  fitDotRequest,
   FOCUS_FLIGHT_MS,
   FOCUS_MIN_SPAN,
   fitViewFor,
   focusCameraOptions,
   focusViewFor,
+  IDLE_FIT_DOT,
   MIN_FIT_SPAN,
   pointInView,
   SEARCH_ZOOM_SCALE,
@@ -274,5 +277,97 @@ describe('visibleBounds / fitViewFor (ревизия 24.12.2026: вписыва�
 
   it('плавный дот при воспроизведении задан положительной длительностью', () => {
     assert.ok(FIT_DOT_MS > 0);
+  });
+});
+
+describe('камера: статичный кадр воспроизведения не дёргает камеру (ревизия 8)', () => {
+  it('play-frame с contentChanged=false — keep; с изменением состава — fit', () => {
+    assert.equal(
+      cameraActionFor({
+        kind: 'play-frame',
+        playing: true,
+        visibleNodeCount: 100,
+        nodesInViewCount: 100,
+        contentChanged: false,
+      }),
+      'keep',
+      'статичный кадр не повод перезапускать вписывание',
+    );
+    assert.equal(
+      cameraActionFor({
+        kind: 'play-frame',
+        playing: true,
+        visibleNodeCount: 100,
+        nodesInViewCount: 100,
+        contentChanged: true,
+      }),
+      'fit',
+    );
+  });
+});
+
+describe('камера: однократный плавный дот без перезапуска поверх идущего (ревизия 8)', () => {
+  it('свободная камера — старт дота на durationMs', () => {
+    const t = fitDotRequest(IDLE_FIT_DOT, 1000, true, 220);
+    assert.equal(t.decision, 'start');
+    assert.deepEqual(t.state, { untilMs: 1220, pending: false });
+  });
+
+  it('запрос во время идущего дота — queue, untilMs не сдвигается', () => {
+    const first = fitDotRequest(IDLE_FIT_DOT, 1000, true, 220);
+    const second = fitDotRequest(first.state, 1060, true, 220);
+    assert.equal(second.decision, 'queue');
+    assert.deepEqual(second.state, { untilMs: 1220, pending: true });
+    // Повторные запросы в том же окне не плодят доты, а копят один pending.
+    const third = fitDotRequest(second.state, 1150, true, 220);
+    assert.equal(third.decision, 'queue');
+    assert.deepEqual(third.state, { untilMs: 1220, pending: true });
+  });
+
+  it('по истечении дота отложенный запрос стартует один раз', () => {
+    const queued = { untilMs: 1220, pending: true };
+    const early = fitDotDue(queued, 1219, 220);
+    assert.equal(early.decision, 'idle');
+    assert.deepEqual(early.state, queued);
+    const due = fitDotDue(queued, 1220, 220);
+    assert.equal(due.decision, 'start');
+    assert.deepEqual(due.state, { untilMs: 1440, pending: false });
+    const again = fitDotDue(due.state, 1230, 220);
+    assert.equal(again.decision, 'idle');
+    assert.deepEqual(again.state, due.state);
+  });
+
+  it('без анимации (пауза/ручной переход) — immediate и сброс состояния', () => {
+    const inFlight = { untilMs: 1220, pending: true };
+    const paused = fitDotRequest(inFlight, 1060, false, 220);
+    assert.equal(paused.decision, 'immediate');
+    assert.deepEqual(paused.state, IDLE_FIT_DOT);
+    assert.equal(fitDotRequest(IDLE_FIT_DOT, 1000, true, 0).decision, 'immediate');
+  });
+
+  it('последовательность событий: доты не накладываются, один pending на окно', () => {
+    let state = IDLE_FIT_DOT;
+    const started: number[] = [];
+    // Тик цикла кадра раз в 10 мс; события — на 0 и каждые 60 мс до 500 мс.
+    for (let now = 0; now <= 600; now += 10) {
+      if (now === 0 || (now <= 500 && now % 60 === 0)) {
+        const step = fitDotRequest(state, now, true, 220);
+        state = step.state;
+        if (step.decision === 'start') started.push(now);
+      }
+      // Цикл кадра поднимает отложенный дот по окончании текущего.
+      const due = fitDotDue(state, now, 220);
+      state = due.state;
+      if (due.decision === 'start') started.push(now);
+    }
+    assert.equal(started[0], 0);
+    assert.equal(started[1], 220, 'второй дот стартует только после окончания первого');
+    for (let i = 1; i < started.length; i += 1) {
+      assert.ok(
+        started[i]! - started[i - 1]! >= 220,
+        `доты не должны накладываться: ${started.join(', ')}`,
+      );
+    }
+    assert.ok(started.length < 9, 'события каждые 60 мс не превращаются в дот на каждое событие');
   });
 });

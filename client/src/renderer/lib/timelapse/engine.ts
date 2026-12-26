@@ -15,7 +15,12 @@ let hoverContextSeq = 0;
  * перетаскиваемой мысли ×2, заряд базовый, без d3ReheatSimulation); ревизия 7,
  * 25.12.2026 — изолированные мысли (degree 0, вариант A): заряд 0, отдельная
  * сила `isolated` (слабое притяжение к центроиду ядра и collide только
- * одиночек), физика связного графа и драг-волна прежние).
+ * одиночек), физика связного графа и драг-волна прежние; ревизия 8, 26.12.2026
+ * — плавное воспроизведение (ошибка 24bd993c): мягкий подогрев физики
+ * (`PLAYBACK_SOFT_ALPHA` через обёртки сил, alpha=1 только на паузе), камера —
+ * однократный дот без перезапуска поверх идущего (`FitDotState` в camera.ts,
+ * без периодического `fitNetwork`), новая мысль при воспроизведении
+ * наследует скорость видимых соседей (`cloudSpawnVelocity`)).
  *
  * Модуль отвечает за:
  *  - рендер мыслей в canvas движка как ОБЛАЧКОВ (силуэт облачка фабрики:
@@ -35,7 +40,10 @@ let hoverContextSeq = 0;
  *  - силовая укладка d3-force: связи притягивают, мысли отталкиваются; все
  *    связи равны (2996b7d6), сила пружины выводится из давности (fd469055) и
  *    числа связей лёгкого конца (`cloudSpringStrength`) — лёгкие мысли следуют
- *    быстрее; новая мысль появляется в центре с детерминированным джиттером;
+ *    быстрее; новая мысль появляется в центре с детерминированным джиттером,
+ *    при воспроизведении наследуя скорость видимых соседей (`cloudSpawnVelocity`);
+ *    при воспроизведении силы получают дозированную alpha (мягкий подогрев,
+ *    ревизия 8), полный перегрев alpha=1 — только на паузе;
  *  - физика перетаскивания на паузе (ревизия 24bd993c): canvas-хит-тест
  *    облачка (`nodePointerAreaPaint`), встроенный драг force-graph двигает
  *    ноду и держит симуляцию горячей (alphaTarget 0.3 + resetCountdown);
@@ -51,9 +59,10 @@ let hoverContextSeq = 0;
  *  - плавный зум штатным d3-zoom движка (колесо — к курсору, без ручного
  *    re-dispatch WheelEvent; ревизия 5f0ee63a);
  *  - камера (`camera.ts`): вписывание при воспроизведении по фактическому bbox
- *    видимых облачков через `centerAt`/`zoom` с плавным дотом, свободный
- *    масштаб на паузе, сохранение вида после ручного перехода с вписыванием
- *    только если в поле зрения не осталось ни одной мысли;
+ *    видимых облачков через `centerAt`/`zoom` с плавным дотом; дот стартует
+ *    только после окончания предыдущего (отложенные запросы сливаются),
+ *    свободный масштаб на паузе, сохранение вида после ручного перехода с
+ *    вписыванием только если в поле зрения не осталось ни одной мысли;
  *  - часы воспроизведения (`clock.ts`) с проматыванием пустых промежутков и
  *    плашкой «Перемотка…» (через колбэк экрана);
  *  - подпись типа связи по наведению на паузе (DOM-подпись над canvas);
@@ -105,11 +114,16 @@ import {
   cameraActionFor,
   FIT_DOT_MS,
   FOCUS_MIN_SPAN,
+  fitDotDue,
+  fitDotRequest,
   fitViewFor,
   focusCameraOptions,
   focusViewFor,
+  IDLE_FIT_DOT,
   pointInView,
   visibleBounds,
+  type FitDotState,
+  type FitView,
   type FocusCameraOptions,
   type VisibleBounds,
 } from './camera.js';
@@ -147,9 +161,13 @@ import {
   cloudLinkDistance,
   cloudSize,
   cloudSpawnPosition,
+  cloudSpawnVelocity,
   cloudSpringStrength,
   createIsolatedForce,
+  playbackReheatScale,
+  playbackSettleScale,
   pointRadius,
+  type IsolatedForce,
 } from './layout.js';
 import { wrapTitleLines } from './export.js';
 import {
@@ -184,9 +202,6 @@ import type {
 
 /** Частота визуальных обновлений при воспроизведении (сглаживание пиков). */
 export const PLAYBACK_VISUAL_INTERVAL_MS = 60;
-
-/** Частота подгонки камеры во время воспроизведения (сглаживание). */
-export const PLAYBACK_FIT_INTERVAL_MS = 250;
 
 /** Прозрачность активной/неактуальной линии связи (цвет — из свойств связи). */
 const LINK_ACTIVE_ALPHA = 0.85;
@@ -448,6 +463,18 @@ export interface TimelapseProbeIconStats {
   defaultSrcReady: boolean;
 }
 
+/** Диагностические счётчики движка с открытия (стенд/замеры, только чтение). */
+export interface TimelapseProbeCounters {
+  /** Полные перегревы симуляции (`d3ReheatSimulation`, alpha=1). */
+  reheatFull: number;
+  /** Мягкие подогревы воспроизведения (дозированная alpha). */
+  reheatSoft: number;
+  /** Перенацеливания камеры с анимацией (`centerAt`/`zoom` с duration>0). */
+  cameraRetargets: number;
+  /** Появления мыслей во время воспроизведения (спавн в центре). */
+  playbackSpawns: number;
+}
+
 /** Снимок состояния движка для диагностики стенда (только чтение). */
 export interface TimelapseProbeSnapshot {
   engine: 'force-graph';
@@ -465,6 +492,7 @@ export interface TimelapseProbeSnapshot {
   /** Сколько облачков/точек реально нарисовано в последнем кадре (после отсечки, З.6). */
   drawnNodes: number;
   icons: TimelapseProbeIconStats;
+  counters: TimelapseProbeCounters;
   nodes: TimelapseProbeNode[];
 }
 
@@ -478,6 +506,53 @@ interface D3LinkForce {
 interface D3ChargeForce {
   strength(accessor: (node: TimelapseNode) => number): D3ChargeForce;
   distanceMax(max: number): D3ChargeForce;
+}
+
+/**
+ * Сила d3-force в форме, нужной для обёртки дозирования alpha (ревизия 8):
+ * сам вызов `force(alpha)` и делегируемые методы force-graph (`initialize`,
+ * `id`, `links` цепочки link-силы).
+ */
+interface ScalableForce {
+  (alpha: number): void;
+  initialize?: (nodes: TimelapseNode[], ...args: unknown[]) => void;
+  id?: (...args: unknown[]) => unknown;
+  links?: (...args: unknown[]) => unknown;
+}
+
+/**
+ * Обёртка силы d3-force, дозирующая alpha (ревизия 8, 26.12.2026, ошибка
+ * 24bd993c): `force(alpha * alphaScale())`. Позволяет мягко подогревать
+ * воспроизведение, не теряя счётчик тиков/остывание force-graph (alpha
+ * симуляции остаётся 1, но силы получают долю `PLAYBACK_SOFT_ALPHA`).
+ * `initialize`/`id`/`links` делегируются исходной силе — force-graph при
+ * обновлении данных вызывает `linkForce.id(...).links(...)` и `initialize()`.
+ */
+function wrapForceAlpha(raw: ScalableForce, alphaScale: () => number): ScalableForce {
+  const wrapped: ScalableForce = (alpha: number): void => {
+    raw(alpha * alphaScale());
+  };
+  if (raw.initialize !== undefined) {
+    const rawInitialize = raw.initialize as (...args: unknown[]) => unknown;
+    wrapped.initialize = (nodes: TimelapseNode[], ...args: unknown[]): void => {
+      Reflect.apply(rawInitialize, raw, [nodes, ...args]);
+    };
+  }
+  if (raw.id !== undefined) {
+    const rawId = raw.id as (...args: unknown[]) => unknown;
+    wrapped.id = (...args: unknown[]): ScalableForce => {
+      Reflect.apply(rawId, raw, args);
+      return wrapped;
+    };
+  }
+  if (raw.links !== undefined) {
+    const rawLinks = raw.links as (...args: unknown[]) => unknown;
+    wrapped.links = (...args: unknown[]): ScalableForce => {
+      Reflect.apply(rawLinks, raw, args);
+      return wrapped;
+    };
+  }
+  return wrapped;
 }
 
 /**
@@ -926,6 +1001,16 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let lastMouse = { x: 0, y: 0 };
   let linkForceRef: D3LinkForce | null = null;
   let chargeForceRef: D3ChargeForce | null = null;
+  /**
+   * Коэффициент alpha для обёрток сил: на паузе 1 (штатный полный перегрев),
+   * при воспроизведении `PLAYBACK_SOFT_ALPHA` (мягкий подогрев, ревизия 8).
+   * Меняется только в точках перегрева/сброса — остаточная alpha после паузы
+   * не взрывается полным импульсом.
+   */
+  let forceAlphaScale = 1;
+  /** С какого коэффициента и с какого момента идёт плавный возврат к 1 после остановки (ревизия 8). */
+  let forceSettleFrom = 1;
+  let forceAlphaSettleAt = 0;
   let dragBoost = false;
   let draggedNodeId: string | null = null;
 
@@ -947,7 +1032,14 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let framesRendered = 0;
   let lastLoopNow = 0;
   let lastVisualUpdate = 0;
-  let lastFitAt = 0;
+  /** Состояние плавного дота камеры (ревизия 8): один дот за раз, без наложений. */
+  let fitDot: FitDotState = IDLE_FIT_DOT;
+  /** Цель отложенного дота, снятая в момент события (ревизия 8): кадр успевает сдвинуться до старта дота. */
+  let pendingFitView: FitView | null = null;
+  let reheatFullCount = 0;
+  let reheatSoftCount = 0;
+  let cameraRetargetCount = 0;
+  let playbackSpawnCount = 0;
   let fpsWindow: FpsWindow | null = null;
   let avgFps: number | null = null;
   let skipTimer: ReturnType<typeof setTimeout> | null = null;
@@ -957,6 +1049,25 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   const probeHost = window as unknown as {
     __etnTimelapseProbe?: () => TimelapseProbeSnapshot | null;
   };
+
+  /** Отменить плавный возврат сил к полным (новый перегрев/драг/старт ролика). */
+  function cancelForceSettle(): void {
+    forceAlphaSettleAt = 0;
+    forceSettleFrom = 1;
+  }
+
+  /**
+   * Запустить плавный возврат сил к полным после остановки воспроизведения
+   * (ревизия 8): остаточная alpha доводит недоселенную сеть без рывка alpha=1.
+   */
+  function startForceSettle(): void {
+    if (forceAlphaScale >= 1) {
+      cancelForceSettle();
+      return;
+    }
+    forceSettleFrom = forceAlphaScale;
+    forceAlphaSettleAt = nowMs();
+  }
 
   /** Путь недоступности движка: рантайм не загрузился или граф не создался. */
   function failEngine(): void {
@@ -1856,10 +1967,17 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     return changed;
   }
 
-  /** Обновить состояние/размеры узлов из кадра; `true` — видимость изменилась (перегрев). */
-  function syncNodes(next: TimelapseFrame): boolean {
+  /**
+   * Обновить состояние/размеры узлов из кадра; `changed` — видимость
+   * изменилась (перегрев), `spawned` — сколько мыслей появилось в этом кадре
+   * (ревизия 8: по нему выбирается мягкий/полный подогрев).
+   */
+  function syncNodes(next: TimelapseFrame): { changed: boolean; spawned: number } {
     let structureChanged = false;
     const count = Math.min(nodes.length, next.nodeState.length);
+    const spawned: number[] = [];
+    // Первый проход: состояние, размеры и видимость ВСЕХ мыслей кадра — новая
+    // мысль наследует скорость уже видимых соседей (ревизия 8).
     for (let i = 0; i < count; i += 1) {
       const node = nodes[i]!;
       const state = next.nodeState[i] ?? NODE_ABSENT;
@@ -1876,18 +1994,39 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       node.cloudWidth = size.width;
       node.cloudHeight = size.height;
       if (visible && !wasVisible) {
-        // Новая мысль появляется в центре с детерминированным джиттером (fd469055).
-        const [x, y] = cloudSpawnPosition(i);
-        node.x = x;
-        node.y = y;
-        node.vx = 0;
-        node.vy = 0;
+        spawned.push(i);
         structureChanged = true;
       } else if (!visible && wasVisible) {
         structureChanged = true;
       }
     }
-    return structureChanged;
+    // Второй проход: появление новой мысли в центре с детерминированным
+    // джиттером (fd469055); при воспроизведении она мягко входит, наследуя
+    // средневзвешенную скорость видимых связанных соседей (ревизия 8), —
+    // соседи не обнуляются и не получают рывка.
+    for (const i of spawned) {
+      const node = nodes[i]!;
+      const [x, y] = cloudSpawnPosition(i);
+      node.x = x;
+      node.y = y;
+      if (playing) {
+        const neighbors: Array<{ vx?: number; vy?: number; weight?: number }> = [];
+        for (const link of links) {
+          const other =
+            link.sNode === node ? link.tNode : link.tNode === node ? link.sNode : null;
+          if (other === null || other === node || !other.visible) continue;
+          neighbors.push({ vx: other.vx, vy: other.vy, weight: Math.max(1, other.degree) });
+        }
+        const [vx, vy] = cloudSpawnVelocity(neighbors);
+        node.vx = vx;
+        node.vy = vy;
+        playbackSpawnCount += 1;
+      } else {
+        node.vx = 0;
+        node.vy = 0;
+      }
+    }
+    return { changed: structureChanged, spawned: spawned.length };
   }
 
   /** Стиль линии связи: цвет/стиль/толщина как у рёбер карты (`canvas/links.ts`). */
@@ -1973,9 +2112,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
    * `FIT_ZOOM_MAX`); `duration` — плавный дот (при воспроизведении
    * `FIT_DOT_MS`).
    */
-  function fitNetwork(duration = 0): void {
-    if (graph === null || !ready || frame === null) return;
-    if (!(viewWidth > 0) || !(viewHeight > 0)) return;
+  /** Целевой вид вписывания по текущим видимым мыслям (ревизия 8). */
+  function computeFitView(): FitView | null {
+    if (graph === null || !ready || frame === null) return null;
+    if (!(viewWidth > 0) || !(viewHeight > 0)) return null;
     const centers: number[] = [];
     let maxWidth = 0;
     let maxHeight = 0;
@@ -1989,7 +2129,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       if (node.cloudHeight > maxHeight) maxHeight = node.cloudHeight;
     }
     const centerBounds = visibleBounds(centers, () => true);
-    if (centerBounds === null) return;
+    if (centerBounds === null) return null;
     const bounds: VisibleBounds = {
       minX: centerBounds.minX - maxWidth / 2,
       maxX: centerBounds.maxX + maxWidth / 2,
@@ -1997,16 +2137,23 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       maxY: centerBounds.maxY + maxHeight / 2,
       count: centerBounds.count,
     };
-    const view = fitViewFor(bounds, {
+    return fitViewFor(bounds, {
       width: viewWidth,
       height: viewHeight,
       minZoom: TIMELAPSE_MIN_ZOOM,
       maxZoom: FIT_ZOOM_MAX,
     });
-    if (view === null) return;
-    graph.centerAt(view.cx, view.cy, duration);
-    graph.zoom(view.zoom, duration);
-    lastFitZoom = view.zoom;
+  }
+
+  /** Вписать сеть: готовая цель дота или расчёт по текущим мыслям. */
+  function fitNetwork(duration = 0, view: FitView | null = null): void {
+    if (graph === null || !ready || frame === null) return;
+    const target = view ?? computeFitView();
+    if (target === null) return;
+    if (duration > 0) cameraRetargetCount += 1;
+    graph.centerAt(target.cx, target.cy, duration);
+    graph.zoom(target.zoom, duration);
+    lastFitZoom = target.zoom;
   }
 
   /** Сколько видимых мыслей кадра сейчас в поле зрения (для политики камеры). */
@@ -2045,10 +2192,23 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     }
     const dataChanged = ensureStructure(next);
     if (dataChanged) graph.graphData({ nodes, links });
-    const nodesChanged = syncNodes(next);
+    const { changed: nodesChanged, spawned: spawnedCount } = syncNodes(next);
     const linksChanged = syncLinks(next);
-    if (dataChanged || nodesChanged || linksChanged) refreshPhysicsForces();
-    if (!dataChanged && (nodesChanged || linksChanged)) graph.d3ReheatSimulation();
+    const contentChanged = dataChanged || nodesChanged || linksChanged;
+    if (contentChanged) {
+      // Мягкий подогрев воспроизведения (ревизия 8, ошибка 24bd993c): силы
+      // получают долю PLAYBACK_SOFT_ALPHA, только если в кадре неизменное
+      // большинство; полный alpha=1 — на паузе или когда новых не меньше половины.
+      forceAlphaScale = playbackReheatScale(playing, next.visibleNodeCount, spawnedCount);
+      cancelForceSettle();
+      refreshPhysicsForces();
+    }
+    if (!dataChanged && (nodesChanged || linksChanged)) {
+      graph.d3ReheatSimulation();
+      if (forceAlphaScale < 1) reheatSoftCount += 1;
+      else reheatFullCount += 1;
+    }
+
 
     let fit = opts.fit === true;
     if (!fit) {
@@ -2057,10 +2217,26 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         playing,
         visibleNodeCount: next.visibleNodeCount,
         nodesInViewCount: countNodesInView(),
+        contentChanged,
       });
       fit = action === 'fit';
     }
-    if (fit) fitNetwork(playing ? FIT_DOT_MS : 0);
+    if (fit) {
+      // Однократное наведение: один плавный дот за раз (ревизия 8).
+      const request = fitDotRequest(fitDot, nowMs(), playing, FIT_DOT_MS);
+      fitDot = request.state;
+      if (request.decision === 'start') {
+        pendingFitView = null;
+        fitNetwork(FIT_DOT_MS);
+      } else if (request.decision === 'immediate') {
+        pendingFitView = null;
+        fitNetwork(0);
+      } else if (request.decision === 'queue') {
+        // Цель снимаем в момент события: отложенный дот не должен целиться
+        // в другую раскладку после того, как физика сдвинет мысли.
+        pendingFitView = computeFitView() ?? pendingFitView;
+      }
+    }
 
     scheduleDetails();
     requestRedraw();
@@ -2126,12 +2302,17 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
    * встроенный drag force-graph (`resetCountdown`) alpha не поднимает —
    * без этой разблокировки первый же тик снова останавливал движок и
    * соседи не получали волны (ревизия 5). Конец драга возвращает порог.
+   * Драг доступен только на паузе: здесь же снимается дозирование alpha
+   * воспроизведения (`forceAlphaScale = 1`), волна идёт полной alpha
+   * (ревизия 8).
    */
   function applyDragBoost(node: TimelapseNode): void {
     if (graph === null) return;
     draggedNodeId = node.id;
     if (dragBoost) return;
     dragBoost = true;
+    cancelForceSettle();
+    forceAlphaScale = 1;
     graph.d3AlphaMin(0);
     graph.d3VelocityDecay(DRAG_VELOCITY_DECAY);
     linkForceRef?.strength(dragSpringStrength);
@@ -2140,7 +2321,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   /**
    * Конец драга/остановка: вернуть штатные силы и затухание (alphaTarget
    * обнуляет сам force-graph в конце драга); отсечка внеэкранных облачков
-   * снова работает.
+   * снова работает. Дозирование alpha не сбрасывается здесь: коэффициент
+   * меняется только в точках перегрева (ревизия 8) — иначе остаточная alpha
+   * после паузы получала бы полный импульс alpha=1.
    */
   function restoreDragBoost(): void {
     if (!dragBoost && draggedNodeId === null) return;
@@ -2408,6 +2591,12 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         pending: rastersPending,
         defaultSrcReady: typeof defaultIconSrc === 'string' && defaultIconSrc !== '',
       },
+      counters: {
+        reheatFull: reheatFullCount,
+        reheatSoft: reheatSoftCount,
+        cameraRetargets: cameraRetargetCount,
+        playbackSpawns: playbackSpawnCount,
+      },
       nodes: visibleNodes,
     };
   }
@@ -2432,15 +2621,18 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
           callbacks.onPositionChange(positionMs);
           if (now - lastVisualUpdate >= PLAYBACK_VISUAL_INTERVAL_MS || clock.done) {
             lastVisualUpdate = now;
-            recomputeFrame('play-frame', { fit: true });
+            // Без явного fit: камера вписывает сеть только при изменении
+            // состава/видимости кадра (ревизия 8, ошибка 24bd993c).
+            recomputeFrame('play-frame');
           }
         }
         if (clock.done) {
           // Финальный кадр «сегодня» применяем безусловно.
           positionMs = range!.endMs;
           callbacks.onPositionChange(positionMs);
-          recomputeFrame('play-frame', { fit: true });
-          stopPlaybackInternal(true);
+          recomputeFrame('play-frame');
+          // Естественный финал сохраняет отложенный дот камеры (поднимет loop).
+          stopPlaybackInternal(true, true);
         }
       }
       if (fpsWindow !== null) {
@@ -2455,11 +2647,23 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
           }
         }
       }
-      if (now - lastFitAt >= PLAYBACK_FIT_INTERVAL_MS) {
-        lastFitAt = now;
-        // Плавный дот: камера следует за фактическим bbox видимых облачков.
-        fitNetwork(FIT_DOT_MS);
-      }
+    }
+
+    // Плавный возврат сил к полным после остановки воспроизведения (ревизия 8):
+    // остаточная alpha доводит укладку без рывка alpha=1.
+    if (forceAlphaSettleAt > 0) {
+      forceAlphaScale = playbackSettleScale(forceSettleFrom, now - forceAlphaSettleAt);
+      if (forceAlphaScale >= 1) forceAlphaSettleAt = 0;
+    }
+
+    // Отложенный плавный дот камеры (ревизия 8): стартует один раз, только
+    // когда предыдущий дот завершён; после естественного финала тоже.
+    const fitDue = fitDotDue(fitDot, now);
+    fitDot = fitDue.state;
+    if (fitDue.decision === 'start') {
+      const view = pendingFitView;
+      pendingFitView = null;
+      fitNetwork(FIT_DOT_MS, view);
     }
 
     // Масштаб мог измениться без нового кадра (колесо, поиск, анимация
@@ -2709,12 +2913,37 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     // силой по весу; невидимые мысли и связи в физике не участвуют. Одиночки
     // (degree 0, ревизия 7, вариант A): заряд 0, слабое притяжение к центроиду
     // ядра и collide только одиночек — физика связного графа прежняя.
-    const linkForce = created.d3Force('link') as unknown as D3LinkForce | undefined;
-    linkForceRef = linkForce ?? null;
-    const chargeForce = created.d3Force('charge') as unknown as D3ChargeForce | undefined;
-    chargeForceRef = chargeForce ?? null;
-    chargeForce?.distanceMax(CLOUD_CHARGE_DISTANCE_MAX);
-    created.d3Force('isolated', createIsolatedForce<TimelapseNode>());
+    // Регистрируются обёртки дозирования alpha (ревизия 8): публичный API
+    // force-graph не отдаёт alpha/alphaTarget наружу, а обёртка умножает alpha,
+    // приходящую в силу, — alpha симуляции, счётчик тиков и остывание остаются
+    // штатными; сырые ссылки на силы — для настройки strength/distance.
+    // graphData() сам поднимает alpha=1 — коэффициент выставлен в applyFrame
+    // до первого тика (ревизия 8).
+    const linkForce = created.d3Force('link');
+    const chargeForce = created.d3Force('charge');
+    linkForceRef = (linkForce ?? null) as unknown as D3LinkForce | null;
+    chargeForceRef = (chargeForce ?? null) as unknown as D3ChargeForce | null;
+    const forceScale = (): number => forceAlphaScale;
+    if (linkForce !== undefined) {
+      created.d3Force(
+        'link',
+        wrapForceAlpha(linkForce as unknown as ScalableForce, forceScale) as unknown as typeof linkForce,
+      );
+    }
+    if (chargeForce !== undefined) {
+      created.d3Force(
+        'charge',
+        wrapForceAlpha(chargeForce as unknown as ScalableForce, forceScale) as unknown as typeof chargeForce,
+      );
+    }
+    chargeForceRef?.distanceMax(CLOUD_CHARGE_DISTANCE_MAX);
+    created.d3Force(
+      'isolated',
+      wrapForceAlpha(
+        createIsolatedForce<TimelapseNode>() as unknown as ScalableForce,
+        forceScale,
+      ) as unknown as IsolatedForce<TimelapseNode>,
+    );
     refreshPhysicsForces();
 
     ready = true;
@@ -2734,10 +2963,23 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
 
   // --- Публичный API --------------------------------------------------------
 
-  function stopPlaybackInternal(notify: boolean): void {
+  function stopPlaybackInternal(notify: boolean, keepFitDot = false): void {
     if (!playing) return;
     playing = false;
     clock = null;
+    if (!keepFitDot) {
+      fitDot = IDLE_FIT_DOT;
+      pendingFitView = null;
+    }
+    if (keepFitDot) {
+      // Естественный финал: остаточная alpha доводит укладку до равновесия
+      // штатными полными силами (как на паузе до ревизии 8), без дозирования.
+      cancelForceSettle();
+      forceAlphaScale = 1;
+    } else {
+      // Пользовательская пауза: плавный возврат сил к полным (ревизия 8).
+      startForceSettle();
+    }
     hoveredNodeId = null;
     updateHoverAnchor();
     restoreDragBoost();
@@ -2794,6 +3036,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       if (clock !== null && range !== null) {
         clock = { ...clock, positionMs: ms, residualMs: 0, done: isAtToday(ms, range) };
       }
+      if (!playing) {
+        fitDot = IDLE_FIT_DOT;
+        pendingFitView = null;
+      }
       recomputeFrame(playing ? 'play-frame' : 'manual-jump', { fit: playing });
     },
 
@@ -2804,12 +3050,17 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       clock = createPlaybackClock(positionMs, positionMs >= range.endMs);
       fpsWindow = startFpsWindow(nowMs());
       avgFps = null;
-      lastFitAt = 0;
+      fitDot = IDLE_FIT_DOT;
+      pendingFitView = null;
+      // Остаточная alpha с паузы доживает без рывка (коэффициент не меняем);
+      // первый перегрев кадра задаст мягкий/полный коэффициент в applyFrame.
+      cancelForceSettle();
       hoveredNodeId = null;
       hideLinkLabel();
       syncGestures();
       root.dataset['timelapsePlaying'] = 'true';
-      fitNetwork(FIT_DOT_MS);
+      // Единственный источник наведения при старте — applyFrame (ревизия 8):
+      // без отдельного fitNetwork поверх него.
       recomputeFrame('play-frame', { fit: true });
     },
 
@@ -2853,6 +3104,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         maxY = Math.max(maxY, oy + other.cloudHeight / 2);
       }
       const opts = focusCameraOptions(options);
+      // Наведение из поиска — явный источник камеры: отложенный дот сбрасываем.
+      fitDot = IDLE_FIT_DOT;
+      pendingFitView = null;
       const view = focusViewFor(
         { minX, minY, maxX, maxY, count: 1 + neighborIds.size },
         {
@@ -2867,12 +3121,15 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         },
       );
       if (view === null) return false;
+      if (opts.durationMs > 0) cameraRetargetCount += 1;
       graph.centerAt(view.cx, view.cy, opts.durationMs);
       graph.zoom(view.zoom, opts.durationMs);
       return true;
     },
 
     fitNetwork() {
+      fitDot = IDLE_FIT_DOT;
+      pendingFitView = null;
       fitNetwork(0);
     },
 
@@ -2946,6 +3203,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       if (destroyed) return;
       if (playing) stopPlaybackInternal(false);
       restoreDragBoost();
+      fitDot = IDLE_FIT_DOT;
+      pendingFitView = null;
+      cancelForceSettle();
+      forceAlphaScale = 1;
       index = null;
       frame = null;
       range = null;

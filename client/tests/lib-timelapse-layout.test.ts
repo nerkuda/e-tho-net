@@ -56,6 +56,7 @@ import {
   cloudLinkDistance,
   cloudSize,
   cloudSpawnPosition,
+  cloudSpawnVelocity,
   cloudSpringStrength,
   createIsolatedForce,
   FIT_ZOOM_MAX,
@@ -65,6 +66,12 @@ import {
   LINK_STRENGTH_MIN,
   linkStrengthFor,
   pointRadius,
+  PLAYBACK_SOFT_ALPHA,
+  PLAYBACK_SETTLE_RAMP_MS,
+  PLAYBACK_SPAWN_VELOCITY_INHERIT,
+  playbackAlphaScale,
+  playbackReheatScale,
+  playbackSettleScale,
   POINT_RADIUS_BASE,
   POINT_RADIUS_MAX,
   recencyFactor,
@@ -548,6 +555,81 @@ describe('изолированные мысли: слабый центроид �
     force(1);
     assert.equal(old.vx, oldVx, 'старый узел больше не в наборе');
     assert.ok((fresh.vx ?? 0) > 0);
+  });
+});
+
+describe('плавное воспроизведение: мягкий подогрев и спавн (ревизия 8)', () => {
+  it('playbackAlphaScale: на паузе 1, при воспроизведении — доля PLAYBACK_SOFT_ALPHA (0 < доля < 0.3)', () => {
+    assert.equal(playbackAlphaScale(false), 1);
+    assert.equal(playbackAlphaScale(true), PLAYBACK_SOFT_ALPHA);
+    assert.ok(PLAYBACK_SOFT_ALPHA > 0 && PLAYBACK_SOFT_ALPHA < 0.3);
+    // Дозированный импульс в разы слабее полного alpha=1.
+    assert.ok(playbackAlphaScale(true) <= 0.2);
+  });
+
+  it('playbackReheatScale: мягкий при неизменном большинстве, полный на паузе или когда новых не меньше половины', () => {
+    assert.equal(playbackReheatScale(false, 100, 10), 1, 'пауза — штатный полный перегрев');
+    assert.equal(
+      playbackReheatScale(true, 100, 10),
+      PLAYBACK_SOFT_ALPHA,
+      'есть неизменное большинство — дозированный подогрев',
+    );
+    assert.equal(
+      playbackReheatScale(true, 100, 0),
+      PLAYBACK_SOFT_ALPHA,
+      'одни связи/размеры без новых мыслей — тоже мягко',
+    );
+    assert.equal(
+      playbackReheatScale(true, 2, 1),
+      1,
+      'новых не меньше половины — полный перегрев, чтобы новая сеть разложилась',
+    );
+    assert.equal(
+      playbackReheatScale(true, 13, 12),
+      1,
+      'почти весь кадр новый (1 неизменная + 12 новых) — полный перегрев',
+    );
+    assert.equal(playbackReheatScale(true, 0, 0), 1, 'пустой кадр — полный');
+    // Мягкий режим всегда слабее полного.
+    assert.ok(playbackReheatScale(true, 10, 1) < playbackReheatScale(true, 10, 9));
+  });
+
+  it('playbackSettleScale: плавный возврат сил от мягкого коэффициента к 1 за PLAYBACK_SETTLE_RAMP_MS', () => {
+    assert.ok(PLAYBACK_SETTLE_RAMP_MS > 0);
+    assert.equal(playbackSettleScale(PLAYBACK_SOFT_ALPHA, 0), PLAYBACK_SOFT_ALPHA);
+    assert.equal(playbackSettleScale(PLAYBACK_SOFT_ALPHA, PLAYBACK_SETTLE_RAMP_MS), 1);
+    assert.equal(playbackSettleScale(PLAYBACK_SOFT_ALPHA, PLAYBACK_SETTLE_RAMP_MS + 100), 1);
+    const mid = playbackSettleScale(PLAYBACK_SOFT_ALPHA, PLAYBACK_SETTLE_RAMP_MS / 2);
+    assert.ok(mid > PLAYBACK_SOFT_ALPHA && mid < 1, 'середина рампы между мягким и полным');
+    assert.ok(
+      Math.abs(mid - (PLAYBACK_SOFT_ALPHA + (1 - PLAYBACK_SOFT_ALPHA) / 2)) < 1e-9,
+      'рампа линейна',
+    );
+    assert.equal(playbackSettleScale(1, 100), 1, 'полный коэффициент не меняется');
+    assert.equal(playbackSettleScale(Number.NaN, 100), 1, 'нечисловой вход — полный');
+    assert.equal(playbackSettleScale(PLAYBACK_SOFT_ALPHA, 10, 0), 1, 'нулевая рампа — сразу полный');
+    assert.equal(playbackSettleScale(PLAYBACK_SOFT_ALPHA, -5), PLAYBACK_SOFT_ALPHA);
+  });
+
+  it('cloudSpawnVelocity: средневзвешенная скорость видимых соседей × inherit', () => {
+    assert.ok(PLAYBACK_SPAWN_VELOCITY_INHERIT > 0 && PLAYBACK_SPAWN_VELOCITY_INHERIT <= 1);
+    assert.deepEqual(cloudSpawnVelocity([]), [0, 0], 'у одиночки скорости нет');
+    const [vx, vy] = cloudSpawnVelocity([
+      { vx: 2, vy: 0, weight: 1 },
+      { vx: 0, vy: 4, weight: 3 },
+    ]);
+    // Средневзвешенная: (2*1 + 0*3)/4 = 0.5, (0*1 + 4*3)/4 = 3, × inherit 0.5.
+    assert.ok(Math.abs(vx - 0.25) < 1e-9);
+    assert.ok(Math.abs(vy - 1.5) < 1e-9);
+    // Без веса — равный вклад; нечисловые скорости пропускаются.
+    const [ex, ey] = cloudSpawnVelocity(
+      [{ vx: 4, vy: 4 }, { vx: 0, vy: 0 }, { vx: Number.NaN, vy: 100 }],
+      1,
+    );
+    assert.ok(Math.abs(ex - 2) < 1e-9);
+    assert.ok(Math.abs(ey - 2) < 1e-9);
+    // Нулевое наследование — покой.
+    assert.deepEqual(cloudSpawnVelocity([{ vx: 10, vy: 10, weight: 2 }], 0), [0, 0]);
   });
 });
 

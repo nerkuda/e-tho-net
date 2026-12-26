@@ -23,7 +23,18 @@
  * сразу (`refreshThoughts`, `liveSnapshot`, пересборка только связей);
  * ревизия 7, 25.12.2026 (вариант A, изолированные мысли): заряд degree 0 → 0,
  * отдельная сила `d3Force('isolated')` — слабый центроид и collide только
- * одиночек, физика связного графа и драг-волна прежние.
+ * одиночек, физика связного графа и драг-волна прежние; ревизия 8, 26.12.2026
+ * (плавное воспроизведение, ошибка 24bd993c): силы d3-force зарегистрированы
+ * через обёртку дозирования alpha (`wrapForceAlpha`, `forceAlphaScale` —
+ * на паузе 1, при воспроизведении с неизменными мыслями `PLAYBACK_SOFT_ALPHA`
+ * через `playbackReheatScale`, весь новый кадр — полный alpha=1, после
+ * остановки — плавный возврат `playbackSettleScale`),
+ * камера вписывает сеть при изменении состава кадра и однократным дотом без
+ * перезапуска поверх идущего (`fitDotRequest`/`fitDotDue`, `FitDotState` в
+ * `camera.ts`, периодический `fitNetwork` и `PLAYBACK_FIT_INTERVAL_MS` удалены;
+ *   цель отложенного дота снимается в момент события — `pendingFitView`),
+ * новая мысль при воспроизведении наследует скорость видимых соседей
+ * (`cloudSpawnVelocity`), без `fitNetwork(playing ? FIT_DOT_MS : 0)`.
  *
  * Правила (каждое — извлечённый чистый детектор, реальные источники читаются
  * напрямую):
@@ -46,7 +57,9 @@
  *     `contrastText`, `resolveThoughtIcon`) и линий карты
  *     (`resolveLinkTypeVisual`), физика d3-force (`d3Force('link')` →
  *     `cloudLinkDistance`/`cloudSpringStrength`; `d3Force('charge')` →
- *     `cloudChargeStrength`; перегрев `d3ReheatSimulation` смены данных),
+ *     `cloudChargeStrength`; перегрев `d3ReheatSimulation` смены данных —
+ *     мягкий при воспроизведении (`PLAYBACK_SOFT_ALPHA` через `wrapForceAlpha`),
+ *     полный на паузе; спавн наследует скорость соседей `cloudSpawnVelocity`),
  *     фиксированный экранный кегль/иконка и перенос текста
  *     (`cloudFillMetrics`, `wrapTitleLines`), волновая физика драга
  *     (`applyDragBoost(node)` — пружины связей перетаскиваемой мысли ×2 и
@@ -56,8 +69,9 @@
  *     force-graph и жесты только на паузе (`enableNodeDrag`,
  *     `enableZoomInteraction`, `enablePanInteraction`,
  *     `enablePointerInteraction` = `!playing`), камера по bbox видимых
- *     (`visibleBounds`, `fitViewFor`, `centerAt` + `zoom`, плавный дот
- *     `fitNetwork(playing ? FIT_DOT_MS : 0)`), часы воспроизведения
+ *     (`visibleBounds`, `fitViewFor`, `centerAt` + `zoom`, однократный плавный
+ *     дот `fitDotRequest(fitDot, nowMs(), playing, FIT_DOT_MS)` и отложенный
+ *     `fitDotDue(fitDot, now)`), часы воспроизведения
  *     (`createPlaybackClock`/`advancePlaybackClock`), камера
  *     (`cameraActionFor`), доступность (`onWebglUnavailable`), снимок для
  *     экспорта (`graph2ScreenCoords`, `buildExportClouds`, `readCanvasDotColor`)
@@ -502,14 +516,36 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'физика: сила изоляции d3Force isolated (ревизия 7, вариант A)',
-    pattern: /created\.d3Force\('isolated', createIsolatedForce<TimelapseNode>\(\)\)/,
+    pattern:
+      /created\.d3Force\(\s*'isolated',\s*wrapForceAlpha\(\s*createIsolatedForce<TimelapseNode>\(\) as unknown as ScalableForce,\s*forceScale,\s*\) as unknown as IsolatedForce<TimelapseNode>,?\s*\)/,
     reason:
-      'слабое притяжение к центроиду и collide только одиночек — отдельная сила d3-force; связанные мысли не смещаются (ревизия 7)',
+      'слабое притяжение к центроиду и collide только одиночек — отдельная сила d3-force под обёрткой дозирования alpha; связанные мысли не смещаются (ревизия 7)',
   },
   {
     name: 'физика: перегрев симуляции',
     pattern: /graph\.d3ReheatSimulation\(\)/,
     reason: 'смена состояния/размера мыслей перезапускает симуляцию (reheating; на драге не зовётся — ревизия 4)',
+  },
+  {
+    name: 'физика: мягкий подогрев воспроизведения (ревизия 8)',
+    pattern:
+      /forceAlphaScale = playbackReheatScale\(playing, next\.visibleNodeCount, spawnedCount\);[\s\S]*?graph\.d3ReheatSimulation\(\);[\s\S]*?if \(forceAlphaScale < 1\) reheatSoftCount \+= 1;[\s\S]*?else reheatFullCount \+= 1;/,
+    reason:
+      'при воспроизведении силы получают долю PLAYBACK_SOFT_ALPHA, если в кадре есть неизменное большинство; полный alpha=1 — на паузе или когда новых мыслей не меньше половины (ревизия 8, ошибка 24bd993c)',
+  },
+  {
+    name: 'физика: плавный возврат сил после остановки (ревизия 8)',
+    pattern:
+      /if \(forceAlphaSettleAt > 0\) \{[\s\S]*?forceAlphaScale = playbackSettleScale\(forceSettleFrom, now - forceAlphaSettleAt\);[\s\S]*?startForceSettle\(\);/,
+    reason:
+      'после остановки воспроизведения дозированный коэффициент плавно возвращается к 1 (playbackSettleScale) — остаточная alpha доводит укладку без рывка alpha=1 и без застывания недоселенной сети (ревизия 8)',
+  },
+  {
+    name: 'физика: обёртки дозирования alpha сил (ревизия 8)',
+    pattern:
+      /created\.d3Force\(\s*'link',\s*wrapForceAlpha\(linkForce as unknown as ScalableForce, forceScale\) as unknown as typeof linkForce,\s*\)[\s\S]*?created\.d3Force\(\s*'charge',\s*wrapForceAlpha\(chargeForce as unknown as ScalableForce, forceScale\) as unknown as typeof chargeForce,\s*\)/,
+    reason:
+      'link/charge/isolated регистрируются через wrapForceAlpha: alpha симуляции и остывание force-graph штатные, силы получают alpha × forceAlphaScale (ревизия 8)',
   },
   {
     name: 'физика: начальная спираль',
@@ -520,6 +556,12 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     name: 'физика: спавн новой мысли',
     pattern: /cloudSpawnPosition\(/,
     reason: 'новая мысль появляется у центра с детерминированным джиттером (fd469055)',
+  },
+  {
+    name: 'физика: мягкий вход новой мысли при воспроизведении (ревизия 8)',
+    pattern: /cloudSpawnVelocity\(neighbors\)/,
+    reason:
+      'во время воспроизведения новая мысль наследует средневзвешенную скорость видимых связанных соседей — входит мягко, соседи не обнуляются (ревизия 8)',
   },
   {
     name: 'жесты только на паузе: драг нод',
@@ -618,18 +660,31 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'камера: centerAt',
-    pattern: /graph\.centerAt\(view\.cx, view\.cy, duration\)/,
+    pattern: /graph\.centerAt\(target\.cx, target\.cy, duration\)/,
     reason: 'центр камеры движка — центр bbox видимых мыслей',
   },
   {
     name: 'камера: zoom',
-    pattern: /graph\.zoom\(view\.zoom, duration\)/,
+    pattern: /graph\.zoom\(target\.zoom, duration\)/,
     reason: 'масштаб вписывания задаётся штатным zoom движка (плавные твины при воспроизведении)',
   },
   {
     name: 'камера: плавный дот',
-    pattern: /fitNetwork\(playing \? FIT_DOT_MS : 0\)/,
-    reason: 'вписывание при воспроизведении — с плавным дотом (ревизия 24.12.2026)',
+    pattern: /fitDotRequest\(fitDot, nowMs\(\), playing, FIT_DOT_MS\)/,
+    reason:
+      'вписывание при воспроизведении — однократный плавный дот через политику FitDotState без перезапуска поверх идущего (ревизия 8, ошибка 24bd993c)',
+  },
+  {
+    name: 'камера: цель отложенного дота снимается в момент события (ревизия 8)',
+    pattern: /pendingFitView = computeFitView\(\) \?\? pendingFitView;/,
+    reason:
+      'отложенный дот целится в раскладку момента события, а не в сдвинутую физикой (ревизия 8, стабильный масштаб вписывания)',
+  },
+  {
+    name: 'камера: отложенный дот без наложений (ревизия 8)',
+    pattern: /const fitDue = fitDotDue\(fitDot, now\);[\s\S]*?if \(fitDue\.decision === 'start'\) \{[\s\S]*?fitNetwork\(FIT_DOT_MS, view\);/,
+    reason:
+      'запрос вписывания во время идущего дота откладывается и стартует один раз после его окончания (ревизия 8)',
   },
   {
     name: 'камера: фокус поиска с соседями',
@@ -1811,6 +1866,10 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
       !/applyDragFollow|cloudDragFollow/.test(engineCode),
       'lerp-вмешательство в драг удалено: волна идёт штатной симуляцией d3-force (ревизия 5)',
     );
+    assert.ok(
+      !/PLAYBACK_FIT_INTERVAL_MS|lastFitAt/.test(engineCode),
+      'периодическое вписывание камеры удалено: дот стартует по событию и не перезапускается поверх идущего (ревизия 8)',
+    );
   });
 
   it('иконки, уведомление о недоступности движка, метрики и стили на месте', () => {
@@ -1925,11 +1984,11 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '71af3023a292af58';
+const SELF_SOURCE_SKELETON_HASH = 'fc62ae4ef6078e70';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '3f196730ebfdbcef' },
-  { name: 'движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', hash: 'a6ed8708e5bcea89' },
+  { name: 'движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', hash: '0ca7683f75155072' },
   { name: 'иконки, уведомление о недоступности движка, метрики и стили на месте', hash: '7715e78441c52b6e' },
   { name: 'ключ уведомления о недоступности движка есть во всех трёх словарях, ключей бюджета нет', hash: '992079c1d89877e8' },
   { name: 'самопроверка логики сторожа', hash: '291cbbfa1b97f813' },
