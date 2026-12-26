@@ -1,10 +1,23 @@
 {
   "name": "ff013396-timelapse-names",
-  "description": "Волна 14 (ошибка 24bd993c, задача ff013396): надписи сверху мини-облачков — пороги числа видимых мыслей 1000/2000, степень хаба 10, неактуальные мысли, наведение на паузе. Сид ui-probe.ff013396-timelapse-names-seed.mjs раскладывает 2499 мыслей по дням 2026-12-05…09 (999 / 1000 / 1999 / 2000 / 2500 видимых с HOME), в том числе активные хабы степени 10 и 9 и неактуальный хаб степени 10. Проверяет: режимы надписей all/hubs/none и namesDrawn по полосам счёта; границы 999/1000, 1999/2000 и степени 9/10; неактуальная мысль без наведения — без надписи; наведение на паузе показывает надпись подавленного облачка; уход курсора и mouseleave её прячут. Только программные ассерты, без скриншотов. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ff013396-timelapse-names.scenario.json --out .tmp/ff013396/gui-names.",
-  "timeout": 240000,
+  "description": "Волна 16 (задача ff013396, решение 7a6e7cdd): имена мини-облачков по экранной ширине облачка против настроек схемы (24/160 px по умолчанию), раскладка без перекрытий, «всегда с именем» (наведение, открытая мысль, отбор), неактуальная мысль. Сид ui-probe.ff013396-timelapse-names-seed.mjs раскладывает 22 мысли на день 2026-12-05 (хабы степени 10 и 5, неактуальная мысль, длинное название, мысль поиска, обычные) вместе с HOME — 23 мысли кадра. Сценарий проверяет: значения настроек по умолчанию в probe; масштаб близко → далеко → близко (имена по ширине облачка, без перекрытий, в покое 0 переключений); наведение на подавленное облачко; неактуальная мысль без имени и с именем при наведении; активный отбор — имена у всех видимых активных; очистка отбора; запись ролика (та же раскладка, без наведения); «Применить» min/max ширины без перезагрузки данных; «Отмена»/Esc/× ничего не меняют; поиск открывает мысль и её имя видно всегда при выключенных именах (min 112 px). Только программные ассерты, без скриншотов. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ff013396-timelapse-names.scenario.json --out .tmp/ff013396/gui-names.",
+  "timeout": 360000,
   "stand": {
     "stubMain": true,
-    "scenarioSeed": "ui-probe.ff013396-timelapse-names-seed.mjs"
+    "scenarioSeed": "ui-probe.ff013396-timelapse-names-seed.mjs",
+    "dialogQueue": [
+      {
+        "canceled": false,
+        "filePath": "{{workDir}}/etn-names-video.webm"
+      }
+    ]
+  },
+  "texts": {
+    "savedPrefix": {
+      "ru": "Файл сохранён:",
+      "en": "File saved:",
+      "zh": "文件已保存："
+    }
   },
   "steps": [
     {
@@ -64,25 +77,41 @@
       "waitFor": "(() => { const c = document.querySelector('.timelapse-canvas'); return c !== null && c.dataset.timelapseEngine === 'force-graph' && Number(c.dataset.timelapseOpenMs || '0') > 0; })()"
     },
     {
-      "name": "open-settings",
+      "name": "open-settings-defaults",
       "click": ".timelapse-toolbar .ui-btn--icon"
     },
     {
-      "name": "settings-ready",
+      "name": "settings-defaults-ready",
       "timeout": 20000,
-      "waitFor": "(() => { const s = document.querySelector('.timelapse-settings .timelapse-settings-speed-input'); return s !== null && s.getBoundingClientRect().width > 0; })()"
+      "waitFor": "(() => { const i = document.querySelector('.timelapse-settings-min-name-width-input'); return i !== null && i.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "settings-defaults-check",
+      "probe": "(() => { const root = document.querySelector('.timelapse-settings'); const min = root?.querySelector('.timelapse-settings-min-name-width-input'); const max = root?.querySelector('.timelapse-settings-max-name-width-input'); const units = [...(root?.querySelectorAll('.timelapse-settings-px-unit') ?? [])].map((u) => (u.textContent ?? '').trim()); return { minValue: min?.value ?? '', maxValue: max?.value ?? '', minAttrs: min?.getAttribute('min') ?? '', maxAttr: min?.getAttribute('max') ?? '', maxAttrs: max?.getAttribute('min') ?? '', maxMax: max?.getAttribute('max') ?? '', units }; })()",
+      "expect": {
+        "minValue": "24",
+        "maxValue": "160",
+        "minAttrs": "8",
+        "maxAttr": "112",
+        "maxAttrs": "48",
+        "maxMax": "400",
+        "units": [
+          "px",
+          "px"
+        ]
+      }
     },
     {
       "name": "settings-scale-day",
       "eval": "(() => { const btns = document.querySelectorAll('.timelapse-settings .timelapse-settings-scale .ui-btn'); if (btns.length !== 3) throw new Error('no-scale-buttons'); btns[0].click(); return 'ok'; })()"
     },
     {
-      "name": "settings-apply",
+      "name": "settings-apply-defaults",
       "probe": "(() => { const d = [...document.querySelectorAll('.dialog-backdrop')].pop(); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); if (b === null || b === undefined) return 'no-apply'; b.click(); return 'ok'; })()",
       "expect": "ok"
     },
     {
-      "name": "settings-applied",
+      "name": "settings-defaults-applied",
       "timeout": 30000,
       "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return document.querySelector('.timelapse-settings') === null && view?.dataset.timelapseHistoryState === 'ready' && view.dataset.timelapseScale === 'day' && document.querySelector('.timelapse-canvas') !== null; })()"
     },
@@ -91,277 +120,546 @@
       "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '{{dayA}}'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
     },
     {
-      "name": "day-a-settle",
-      "timeout": 60000,
-      "eval": "new Promise((resolve) => setTimeout(() => resolve('ok'), 7500))"
-    },
-    {
       "name": "day-a-frame",
-      "timeout": 30000,
+      "timeout": 60000,
       "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return view?.dataset.timelapseFrameThoughts === '{{dayACount}}' && view.dataset.timelapseScale === 'day' && Number(view.dataset.timelapsePosition) === new Date(2026, 11, 5).getTime(); })()"
     },
     {
+      "name": "day-a-settle",
+      "timeout": 40000,
+      "probe": "(async () => { let prev = -1; let same = 0; for (let i = 0; i < 100; i += 1) { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { settled: false, reason: 'no-probe' }; if (p.framesRendered === prev) same += 1; else { same = 0; prev = p.framesRendered; } if (same >= 4) return { settled: true }; await new Promise((r) => setTimeout(r, 200)); } return { settled: false, reason: 'timeout' }; })()",
+      "expect": {
+        "settled": true
+      }
+    },
+    {
       "name": "day-a-fit",
-      "probe": "(() => { const b = document.querySelector('.timelapse-fit-btn'); if (b === null || b.disabled) return 'no-fit'; b.click(); return 'ok'; })()",
-      "expect": "ok"
+      "click": ".timelapse-fit-btn"
     },
     {
       "name": "day-a-fit-applied",
       "timeout": 30000,
-      "waitFor": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; return p !== null && p.nodesInView === 999 && p.namesMode === 'all' && p.namesDrawn === 998; })()"
+      "waitFor": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; return p !== null && p.nodesInView === Number('{{dayACount}}') && p.nodes.every((n) => n.inView === true) && p.minNameWidthPx === 24 && p.maxNameWidthPx === 160 && p.selectionActive === false && p.hoveredNodeId === null && p.namesDrawn === p.nodes.filter((n) => n.nameShown === true).length; })()"
     },
     {
-      "name": "day-a-probe",
-      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe' }; const find = (id) => p.nodes.find((n) => n.id === id) ?? null; const hub10 = find('{{hub10Id}}'); const hub9 = find('{{hub9Id}}'); const inactive = find('{{inactiveHubId}}'); const inView = p.nodes.filter((n) => n.inView === true); return { frameThoughts: view.dataset.timelapseFrameThoughts, probeNodes: p.nodes.length, nodesInView: p.nodesInView, namesMode: p.namesMode, namesDrawn: p.namesDrawn, hoveredNodeId: p.hoveredNodeId, inViewAll: inView.length === p.nodes.length, inViewCount: inView.length, activeInView: inView.filter((n) => n.state === 'active').length, inactiveInView: inView.filter((n) => n.state === 'inactive').length, hub10Degree: hub10?.degree ?? -1, hub10State: hub10?.state ?? '', hub10NameShown: hub10?.nameShown ?? null, hub9Degree: hub9?.degree ?? -1, hub9NameShown: hub9?.nameShown ?? null, inactiveDegree: inactive?.degree ?? -1, inactiveState: inactive?.state ?? '', inactiveNameShown: inactive?.nameShown ?? null, nameShownCount: p.nodes.filter((n) => n.nameShown === true).length, allMini: p.nodes.every((n) => n.detail <= 0.01) }; })()",
+      "name": "zoom-near",
+      "timeout": 30000,
+      "probe": "(async () => { const canvasEl = document.querySelector('.timelapse-graph canvas'); if (canvasEl === null) throw new Error('no-canvas'); const rect = canvasEl.getBoundingClientRect(); const cx = rect.left + rect.width / 2; const cy = rect.top + rect.height / 2; for (let i = 0; i < 80; i += 1) { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null || p.zoom >= 1.0) break; canvasEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, deltaY: -120, deltaMode: 0, view: window })); await new Promise((r) => setTimeout(r, 40)); } await new Promise((r) => setTimeout(r, 800)); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "near-probe-no-overlaps",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe' }; const inView = p.nodes.filter((n) => n.inView === true); const shown = inView.filter((n) => n.nameShown === true); const canvas = document.createElement('canvas'); const ctx = canvas.getContext('2d'); if (ctx === null) return { reason: 'no-ctx' }; ctx.font = '400 11px ' + getComputedStyle(document.body).fontFamily; const rects = shown.map((n) => { const w = Math.min(p.maxNameWidthPx, Math.ceil(ctx.measureText(n.title).width)); const top = n.namePlacement === 'above' ? n.screenY - n.height / 2 - 2 - 13 : n.screenY + n.height / 2 + 2; return { id: n.id, left: n.screenX - w / 2, right: n.screenX + w / 2, top, bottom: top + 13 }; }); let overlaps = 0; for (let i = 0; i < rects.length; i += 1) for (let j = i + 1; j < rects.length; j += 1) { const a = rects[i]; const b = rects[j]; if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) overlaps += 1; } const hub = p.nodes.find((n) => n.id === '{{hub10Id}}') ?? null; const home = p.nodes.find((n) => n.id === '{{homeId}}') ?? null; const inactive = p.nodes.find((n) => n.id === '{{inactiveId}}') ?? null; const activeInView = inView.filter((n) => n.state === 'active'); return { zoomAtLeastOne: p.zoom >= 1.0, minNameWidthPx: p.minNameWidthPx, maxNameWidthPx: p.maxNameWidthPx, selectionActive: p.selectionActive, hoveredNull: p.hoveredNodeId === null, namesDrawnMatches: p.namesDrawn === shown.length, shownPositive: shown.length > 0, placementOk: shown.every((n) => (n.namePlacement === 'above' || n.namePlacement === 'below') && n.nameSuppressReason === null), suppressOk: inView.filter((n) => !n.nameShown).every((n) => n.nameSuppressReason === 'size' || n.nameSuppressReason === 'inactive' || n.nameSuppressReason === 'collision'), hubWidthOk: (hub?.width ?? 0) >= p.minNameWidthPx, hubNotSizeSuppressed: hub !== null && hub !== undefined && hub.nameSuppressReason !== 'size', hubStateOk: hub === null || hub === undefined || hub.inView !== true || hub.nameShown === true || hub.nameSuppressReason === 'collision', nonOpenShownPositive: shown.some((n) => n.id !== '{{homeId}}'), openStateOk: home === null || home === undefined || home.inView !== true || (home.nameShown === true && home.namePlacement === 'above'), inactiveState: inactive?.state ?? '', inactiveShown: inactive?.nameShown ?? null, inactivePlacement: inactive?.namePlacement ?? '', inactiveReason: inactive?.nameSuppressReason ?? null, overlaps, activeInViewPositive: activeInView.length > 0 }; })()",
       "expect": {
-        "frameThoughts": "999",
-        "probeNodes": 999,
-        "nodesInView": 999,
-        "namesMode": "all",
-        "namesDrawn": 998,
-        "hoveredNodeId": null,
-        "inViewAll": true,
-        "inViewCount": 999,
-        "activeInView": 998,
-        "inactiveInView": 1,
-        "hub10Degree": 10,
-        "hub10State": "active",
-        "hub10NameShown": true,
-        "hub9Degree": 9,
-        "hub9NameShown": true,
-        "inactiveDegree": 10,
+        "zoomAtLeastOne": true,
+        "minNameWidthPx": 24,
+        "maxNameWidthPx": 160,
+        "selectionActive": false,
+        "hoveredNull": true,
+        "namesDrawnMatches": true,
+        "shownPositive": true,
+        "placementOk": true,
+        "suppressOk": true,
+        "hubWidthOk": true,
         "inactiveState": "inactive",
-        "inactiveNameShown": false,
-        "nameShownCount": 998,
-        "allMini": true
+        "inactiveShown": false,
+        "inactivePlacement": "none",
+        "inactiveReason": "inactive",
+        "overlaps": 0,
+        "activeInViewPositive": true,
+        "hubNotSizeSuppressed": true,
+        "nonOpenShownPositive": true,
+        "hubStateOk": true,
+        "openStateOk": true
       }
     },
     {
-      "name": "day-b-set",
-      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '{{dayB}}'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
-    },
-    {
-      "name": "day-b-settle",
-      "timeout": 60000,
-      "eval": "new Promise((resolve) => setTimeout(() => resolve('ok'), 7500))"
-    },
-    {
-      "name": "day-b-frame",
-      "timeout": 30000,
-      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return view?.dataset.timelapseFrameThoughts === '{{dayBCount}}' && view.dataset.timelapseScale === 'day' && Number(view.dataset.timelapsePosition) === new Date(2026, 11, 6).getTime(); })()"
-    },
-    {
-      "name": "day-b-fit",
-      "probe": "(() => { const b = document.querySelector('.timelapse-fit-btn'); if (b === null || b.disabled) return 'no-fit'; b.click(); return 'ok'; })()",
-      "expect": "ok"
-    },
-    {
-      "name": "day-b-fit-applied",
-      "timeout": 30000,
-      "waitFor": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; return p !== null && p.nodesInView === 1000 && p.namesMode === 'hubs' && p.namesDrawn === 1; })()"
-    },
-    {
-      "name": "day-b-probe",
-      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe' }; const find = (id) => p.nodes.find((n) => n.id === id) ?? null; const hub10 = find('{{hub10Id}}'); const hub9 = find('{{hub9Id}}'); const inactive = find('{{inactiveHubId}}'); const inView = p.nodes.filter((n) => n.inView === true); return { frameThoughts: view.dataset.timelapseFrameThoughts, probeNodes: p.nodes.length, nodesInView: p.nodesInView, namesMode: p.namesMode, namesDrawn: p.namesDrawn, hoveredNodeId: p.hoveredNodeId, inViewAll: inView.length === p.nodes.length, inViewCount: inView.length, activeInView: inView.filter((n) => n.state === 'active').length, inactiveInView: inView.filter((n) => n.state === 'inactive').length, hub10NameShown: hub10?.nameShown ?? null, hub9NameShown: hub9?.nameShown ?? null, inactiveNameShown: inactive?.nameShown ?? null, nameShownCount: p.nodes.filter((n) => n.nameShown === true).length, allMini: p.nodes.every((n) => n.detail <= 0.01) }; })()",
-      "expect": {
-        "frameThoughts": "1000",
-        "probeNodes": 1000,
-        "nodesInView": 1000,
-        "namesMode": "hubs",
-        "namesDrawn": 1,
-        "hoveredNodeId": null,
-        "inViewAll": true,
-        "inViewCount": 1000,
-        "activeInView": 999,
-        "inactiveInView": 1,
-        "hub10NameShown": true,
-        "hub9NameShown": false,
-        "inactiveNameShown": false,
-        "nameShownCount": 1,
-        "allMini": true
-      }
-    },
-    {
-      "name": "day-c-set",
-      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '{{dayC}}'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
-    },
-    {
-      "name": "day-c-settle",
-      "timeout": 60000,
-      "eval": "new Promise((resolve) => setTimeout(() => resolve('ok'), 7500))"
-    },
-    {
-      "name": "day-c-frame",
-      "timeout": 30000,
-      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return view?.dataset.timelapseFrameThoughts === '{{dayCCount}}' && view.dataset.timelapseScale === 'day' && Number(view.dataset.timelapsePosition) === new Date(2026, 11, 7).getTime(); })()"
-    },
-    {
-      "name": "day-c-fit",
-      "probe": "(() => { const b = document.querySelector('.timelapse-fit-btn'); if (b === null || b.disabled) return 'no-fit'; b.click(); return 'ok'; })()",
-      "expect": "ok"
-    },
-    {
-      "name": "day-c-fit-applied",
-      "timeout": 30000,
-      "waitFor": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; return p !== null && p.nodesInView === 1999 && p.namesMode === 'hubs' && p.namesDrawn === 1; })()"
-    },
-    {
-      "name": "day-c-probe",
-      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe' }; const find = (id) => p.nodes.find((n) => n.id === id) ?? null; const hub10 = find('{{hub10Id}}'); const hub9 = find('{{hub9Id}}'); const inView = p.nodes.filter((n) => n.inView === true); return { frameThoughts: view.dataset.timelapseFrameThoughts, probeNodes: p.nodes.length, nodesInView: p.nodesInView, namesMode: p.namesMode, namesDrawn: p.namesDrawn, hoveredNodeId: p.hoveredNodeId, inViewAll: inView.length === p.nodes.length, inViewCount: inView.length, activeInView: inView.filter((n) => n.state === 'active').length, inactiveInView: inView.filter((n) => n.state === 'inactive').length, hub10NameShown: hub10?.nameShown ?? null, hub9NameShown: hub9?.nameShown ?? null, nameShownCount: p.nodes.filter((n) => n.nameShown === true).length, allMini: p.nodes.every((n) => n.detail <= 0.01) }; })()",
-      "expect": {
-        "frameThoughts": "1999",
-        "probeNodes": 1999,
-        "nodesInView": 1999,
-        "namesMode": "hubs",
-        "namesDrawn": 1,
-        "hoveredNodeId": null,
-        "inViewAll": true,
-        "inViewCount": 1999,
-        "activeInView": 1998,
-        "inactiveInView": 1,
-        "hub10NameShown": true,
-        "hub9NameShown": false,
-        "nameShownCount": 1,
-        "allMini": true
-      }
-    },
-    {
-      "name": "day-d-set",
-      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '{{dayD}}'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
-    },
-    {
-      "name": "day-d-settle",
-      "timeout": 60000,
-      "eval": "new Promise((resolve) => setTimeout(() => resolve('ok'), 7500))"
-    },
-    {
-      "name": "day-d-frame",
-      "timeout": 30000,
-      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return view?.dataset.timelapseFrameThoughts === '{{dayDCount}}' && view.dataset.timelapseScale === 'day' && Number(view.dataset.timelapsePosition) === new Date(2026, 11, 8).getTime(); })()"
-    },
-    {
-      "name": "day-d-fit",
-      "probe": "(() => { const b = document.querySelector('.timelapse-fit-btn'); if (b === null || b.disabled) return 'no-fit'; b.click(); return 'ok'; })()",
-      "expect": "ok"
-    },
-    {
-      "name": "day-d-fit-applied",
-      "timeout": 30000,
-      "waitFor": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; return p !== null && p.nodesInView === 2000 && p.namesMode === 'none' && p.namesDrawn === 0; })()"
-    },
-    {
-      "name": "day-d-probe",
-      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe' }; const find = (id) => p.nodes.find((n) => n.id === id) ?? null; const hub10 = find('{{hub10Id}}'); const hub9 = find('{{hub9Id}}'); const inactive = find('{{inactiveHubId}}'); const inView = p.nodes.filter((n) => n.inView === true); return { frameThoughts: view.dataset.timelapseFrameThoughts, probeNodes: p.nodes.length, nodesInView: p.nodesInView, namesMode: p.namesMode, namesDrawn: p.namesDrawn, hoveredNodeId: p.hoveredNodeId, inViewAll: inView.length === p.nodes.length, inViewCount: inView.length, activeInView: inView.filter((n) => n.state === 'active').length, inactiveInView: inView.filter((n) => n.state === 'inactive').length, hub10NameShown: hub10?.nameShown ?? null, hub9NameShown: hub9?.nameShown ?? null, inactiveNameShown: inactive?.nameShown ?? null, nameShownCount: p.nodes.filter((n) => n.nameShown === true).length, allMini: p.nodes.every((n) => n.detail <= 0.01) }; })()",
-      "expect": {
-        "frameThoughts": "2000",
-        "probeNodes": 2000,
-        "nodesInView": 2000,
-        "namesMode": "none",
-        "namesDrawn": 0,
-        "hoveredNodeId": null,
-        "inViewAll": true,
-        "inViewCount": 2000,
-        "activeInView": 1999,
-        "inactiveInView": 1,
-        "hub10NameShown": false,
-        "hub9NameShown": false,
-        "inactiveNameShown": false,
-        "nameShownCount": 0,
-        "allMini": true
-      }
-    },
-    {
-      "name": "day-d-hover-suppressed",
+      "name": "near-settle",
       "timeout": 40000,
-      "probe": "(async () => { const canvasEl = document.querySelector('.timelapse-graph canvas'); if (canvasEl === null) throw new Error('no-canvas'); const rect = canvasEl.getBoundingClientRect(); const read = () => window.__etnTimelapseProbe?.() ?? null; const p0 = read(); if (p0 === null) throw new Error('no-probe'); const beforeById = new Map(p0.nodes.map((n) => [n.id, n])); const targets = []; const hub10 = p0.nodes.find((n) => n.id === '{{hub10Id}}'); if (hub10 !== undefined) targets.push(hub10); for (const n of p0.nodes) { if (targets.length >= 30) break; if (n.id === '{{hub10Id}}') continue; if (n.state === 'active' && n.nameShown === false && n.detail <= 0.01) targets.push(n); } const mk = (x, y) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, view: window, button: 0, buttons: 0, pointerId: 1, isPrimary: true, pointerType: 'mouse' }); for (const t of targets) { const x = rect.left + t.screenX; const y = rect.top + t.screenY; for (let i = 0; i < 4; i += 1) { canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(x, y))); await new Promise((r) => setTimeout(r, 120)); const p = read(); if (p !== null && p.hoveredNodeId === t.id) break; } const p = read(); if (p === null) continue; const hov = p.nodes.find((n) => n.id === p.hoveredNodeId) ?? null; const before = beforeById.get(t.id) ?? null; if (p.hoveredNodeId === t.id && hov !== null && hov.nameShown === true && p.namesDrawn === 1 && before !== null && before.nameShown === false) { return { hovered: true, hoveredNameShown: true, hoveredWasSuppressed: true, namesDrawn: p.namesDrawn, namesMode: p.namesMode }; } } return { hovered: false, hoveredNameShown: false, hoveredWasSuppressed: false, namesDrawn: -1, namesMode: p0.namesMode }; })()",
+      "probe": "(async () => { let prev = -1; let same = 0; for (let i = 0; i < 80; i += 1) { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { settled: false, reason: 'no-probe' }; if (p.framesRendered === prev) same += 1; else { same = 0; prev = p.framesRendered; } if (same >= 4) return { settled: true }; await new Promise((r) => setTimeout(r, 200)); } return { settled: false, reason: 'timeout' }; })()",
       "expect": {
-        "hovered": true,
-        "hoveredNameShown": true,
-        "hoveredWasSuppressed": true,
-        "namesDrawn": 1,
-        "namesMode": "none"
+        "settled": true
       }
     },
     {
-      "name": "day-d-hover-away",
+      "name": "idle-near-no-switches",
       "timeout": 20000,
-      "probe": "(async () => { const canvasEl = document.querySelector('.timelapse-graph canvas'); if (canvasEl === null) throw new Error('no-canvas'); const rect = canvasEl.getBoundingClientRect(); const mk = (x, y) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, view: window, button: 0, buttons: 0, pointerId: 1, isPrimary: true, pointerType: 'mouse' }); for (let i = 0; i < 4; i += 1) { canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(rect.left + 4, rect.top + 4))); await new Promise((r) => setTimeout(r, 120)); } await new Promise((r) => setTimeout(r, 250)); const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { hoveredCleared: false, namesDrawn: -1, anyNameShown: true }; return { hoveredCleared: p.hoveredNodeId === null || p.hoveredNodeId === undefined, namesDrawn: p.namesDrawn, anyNameShown: p.nodes.some((n) => n.nameShown === true) }; })()",
+      "probe": "(async () => { const read = () => { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return null; const map = {}; for (const n of p.nodes) map[n.id] = n.nameShown === true ? n.namePlacement : 'none'; return { map, namesDrawn: p.namesDrawn }; }; const a = read(); await new Promise((r) => setTimeout(r, 1500)); const b = read(); if (a === null || b === null) return { changed: -1, sameDrawn: false, namesDrawnPositive: false }; let changed = 0; for (const id of new Set([...Object.keys(a.map), ...Object.keys(b.map)])) if (a.map[id] !== b.map[id]) changed += 1; return { changed, sameDrawn: a.namesDrawn === b.namesDrawn, namesDrawnPositive: b.namesDrawn > 0 }; })()",
       "expect": {
-        "hoveredCleared": true,
-        "namesDrawn": 0,
-        "anyNameShown": false
+        "changed": 0,
+        "sameDrawn": true,
+        "namesDrawnPositive": true
       }
     },
     {
-      "name": "day-d-hover2-suppressed",
+      "name": "zoom-far",
+      "timeout": 30000,
+      "probe": "(async () => { const canvasEl = document.querySelector('.timelapse-graph canvas'); if (canvasEl === null) throw new Error('no-canvas'); const rect = canvasEl.getBoundingClientRect(); const cx = rect.left + rect.width / 2; const cy = rect.top + rect.height / 2; for (let i = 0; i < 100; i += 1) { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null || p.zoom <= 0.25) break; canvasEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, deltaY: 120, deltaMode: 0, view: window })); await new Promise((r) => setTimeout(r, 40)); } await new Promise((r) => setTimeout(r, 800)); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "far-probe-size-suppressed",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe' }; const openId = '{{homeId}}'; const open = p.nodes.find((n) => n.id === openId) ?? null; const nonOpen = p.nodes.filter((n) => n.id !== openId); const activeInView = p.nodes.filter((n) => n.inView === true && n.state === 'active'); const nonOpenActiveInView = activeInView.filter((n) => n.id !== openId); const inactive = p.nodes.find((n) => n.id === '{{inactiveId}}') ?? null; const named = p.nodes.filter((n) => n.nameShown === true); return { zoomAtMostQuarter: p.zoom <= 0.25, onlyOpenNamed: p.namesDrawn === 1 && named.length === 1 && named.every((n) => n.id === openId), openShown: open?.nameShown === true, openPlacement: open?.namePlacement ?? '', openReason: (open === null || open === undefined ? 'x' : open.nameSuppressReason), nonOpenPlacementNone: nonOpen.every((n) => n.namePlacement === 'none'), allNonOpenActiveSizeSuppressed: nonOpenActiveInView.length > 0 && nonOpenActiveInView.every((n) => n.width < p.minNameWidthPx && n.nameShown === false && n.nameSuppressReason === 'size'), activeInViewPositive: activeInView.length > 0, inactiveReason: inactive?.nameSuppressReason === 'inactive', hoveredNull: p.hoveredNodeId === null }; })()",
+      "expect": {
+        "zoomAtMostQuarter": true,
+        "onlyOpenNamed": true,
+        "openShown": true,
+        "openPlacement": "above",
+        "openReason": null,
+        "nonOpenPlacementNone": true,
+        "allNonOpenActiveSizeSuppressed": true,
+        "activeInViewPositive": true,
+        "inactiveReason": true,
+        "hoveredNull": true
+      }
+    },
+    {
+      "name": "far-hover-suppressed-name",
       "timeout": 40000,
-      "probe": "(async () => { const canvasEl = document.querySelector('.timelapse-graph canvas'); if (canvasEl === null) throw new Error('no-canvas'); const rect = canvasEl.getBoundingClientRect(); const read = () => window.__etnTimelapseProbe?.() ?? null; const p0 = read(); if (p0 === null) throw new Error('no-probe'); const targets = p0.nodes.filter((n) => n.state === 'active' && n.nameShown === false && n.detail <= 0.01).slice(0, 30); const mk = (x, y) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, view: window, button: 0, buttons: 0, pointerId: 1, isPrimary: true, pointerType: 'mouse' }); for (const t of targets) { const x = rect.left + t.screenX; const y = rect.top + t.screenY; for (let i = 0; i < 4; i += 1) { canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(x, y))); await new Promise((r) => setTimeout(r, 120)); const p = read(); if (p !== null && p.hoveredNodeId === t.id) break; } const p = read(); if (p !== null && p.hoveredNodeId === t.id) return { hovered: true, namesDrawn: p.namesDrawn, hoveredNodeId: p.hoveredNodeId === null ? 'null' : 'some' }; } return { hovered: false, namesDrawn: -1, hoveredNodeId: 'none' }; })()",
+      "probe": "(async () => { const canvasEl = document.querySelector('.timelapse-graph canvas'); if (canvasEl === null) throw new Error('no-canvas'); const rect = canvasEl.getBoundingClientRect(); const p0 = window.__etnTimelapseProbe?.() ?? null; if (p0 === null) throw new Error('no-probe'); const target = p0.nodes.find((n) => n.inView === true && n.state === 'active' && n.nameShown === false && n.nameSuppressReason === 'size') ?? null; if (target === null) return { reason: 'no-target' }; const mk = (x, y) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, view: window, button: 0, buttons: 0, pointerId: 1, isPrimary: true, pointerType: 'mouse' }); const x = rect.left + target.screenX; const y = rect.top + target.screenY; for (let i = 0; i < 10; i += 1) { canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(x, y))); await new Promise((r) => setTimeout(r, 150)); const p = window.__etnTimelapseProbe?.() ?? null; if (p !== null && p.hoveredNodeId === target.id) break; } const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe-after' }; const hov = p.nodes.find((n) => n.id === target.id) ?? null; const openId = '{{homeId}}'; const openNode = p.nodes.find((n) => n.id === openId) ?? null; return { hoveredMatches: p.hoveredNodeId === target.id, hoveredShown: hov?.nameShown === true, hoveredPlacement: hov?.namePlacement ?? '', hoveredReason: (hov === null || hov === undefined ? 'x' : hov.nameSuppressReason), namesDrawn: p.namesDrawn, openShown: openNode?.nameShown === true, othersHidden: p.nodes.filter((n) => n.id !== target.id && n.id !== openId && n.nameShown === true).length === 0 }; })()",
       "expect": {
-        "hovered": true,
+        "hoveredMatches": true,
+        "hoveredShown": true,
+        "hoveredPlacement": "above",
+        "hoveredReason": null,
+        "namesDrawn": 2,
+        "openShown": true,
+        "othersHidden": true
+      }
+    },
+    {
+      "name": "far-hover-away",
+      "timeout": 20000,
+      "probe": "(async () => { const canvasEl = document.querySelector('.timelapse-graph canvas'); const root = document.querySelector('.timelapse-canvas'); if (canvasEl === null) throw new Error('no-canvas'); const rect = canvasEl.getBoundingClientRect(); const mk = (x, y) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, view: window, button: 0, buttons: 0, pointerId: 1, isPrimary: true, pointerType: 'mouse' }); for (let i = 0; i < 4; i += 1) { canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(rect.left + 4, rect.top + 4))); await new Promise((r) => setTimeout(r, 120)); } root?.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false })); await new Promise((r) => setTimeout(r, 300)); const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { cleared: false, namesDrawn: -1, openShown: false, othersHidden: false }; const openId = '{{homeId}}'; const openNode = p.nodes.find((n) => n.id === openId) ?? null; return { cleared: p.hoveredNodeId === null, namesDrawn: p.namesDrawn, openShown: openNode?.nameShown === true, othersHidden: p.nodes.filter((n) => n.id !== openId && n.nameShown === true).length === 0 }; })()",
+      "expect": {
+        "cleared": true,
         "namesDrawn": 1,
-        "hoveredNodeId": "some"
+        "openShown": true,
+        "othersHidden": true
       }
     },
     {
-      "name": "day-d-mouseleave",
-      "probe": "(() => { const root = document.querySelector('.timelapse-canvas'); if (root === null) return 'no-root'; root.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false })); return 'ok'; })()",
+      "name": "filter-panel-open",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.timelapse-canvas-area > .fp-toggle') !== null"
+    },
+    {
+      "name": "filter-panel-click",
+      "click": ".timelapse-canvas-area > .fp-toggle"
+    },
+    {
+      "name": "filter-panel-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const p = document.querySelector('.timelapse-filter-panel'); if (p === null || p.hidden) return false; const b = p.querySelector('.ft-add-condition'); return b !== null && b.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "filter-install-helpers",
+      "eval": "(() => { const root = () => document.querySelector('.timelapse-filter-panel'); const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; const rows = () => [...(root()?.querySelectorAll('.ft-row') ?? [])]; window.__tl = { add: () => { const buttons = [...(root()?.querySelectorAll('.ft-add-condition') ?? [])].filter(vis); const b = buttons.pop(); if (b === undefined) return 'no-button'; b.click(); return 'ok'; }, openWhat: () => { const row = rows()[rows().length - 1]; const b = row?.querySelector('.ft-row__what'); if (b === null || b === undefined) return 'no-what'; b.click(); return 'ok'; }, pick: (key) => { const items = [...document.querySelectorAll('.ft-choice__item[data-key=\"' + key + '\"]')].filter(vis); const item = items.pop(); if (item === undefined) return 'no-item'; item.click(); return 'ok'; }, keywordInput: () => { const wraps = [...(root()?.querySelectorAll('.fv-keywords') ?? [])]; const wrap = wraps.pop(); return wrap?.querySelector('input[data-input=\"keywords\"]') ?? null; }, setKeyword: (value) => { const input = window.__tl.keywordInput(); if (input === null) return 'no-input'; input.focus(); input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); input.blur(); return 'ok'; } }; return true; })()"
+    },
+    {
+      "name": "filter-add-condition",
+      "probe": "window.__tl.add()",
       "expect": "ok"
     },
     {
-      "name": "day-d-mouseleave-applied",
-      "timeout": 20000,
-      "waitFor": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return false; return (p.hoveredNodeId === null || p.hoveredNodeId === undefined) && p.namesDrawn === 0 && p.nodes.every((n) => n.nameShown === false); })()"
+      "name": "filter-open-what",
+      "probe": "window.__tl.openWhat()",
+      "expect": "ok"
     },
     {
-      "name": "day-d-pointer-out",
+      "name": "filter-choice-keywords",
       "timeout": 20000,
-      "probe": "(async () => { const canvasEl = document.querySelector('.timelapse-graph canvas'); if (canvasEl === null) throw new Error('no-canvas'); const root = document.querySelector('.timelapse-canvas'); const rect = canvasEl.getBoundingClientRect(); const mk = (x, y) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, view: window, button: 0, buttons: 0, pointerId: 1, isPrimary: true, pointerType: 'mouse' }); for (let i = 0; i < 4; i += 1) { canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(rect.left - 120, rect.top - 120))); await new Promise((r) => setTimeout(r, 120)); } root?.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false })); await new Promise((r) => setTimeout(r, 250)); const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { hoveredCleared: false, namesDrawn: -1 }; return { hoveredCleared: p.hoveredNodeId === null || p.hoveredNodeId === undefined, namesDrawn: p.namesDrawn }; })()",
+      "waitFor": "[...document.querySelectorAll('.ft-choice__item[data-key=\"keywords\"]')].some((x) => x.getBoundingClientRect().width > 0)"
+    },
+    {
+      "name": "filter-pick-keywords",
+      "probe": "window.__tl.pick('keywords')",
+      "expect": "ok"
+    },
+    {
+      "name": "filter-keyword-input-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const input = window.__tl.keywordInput(); return input !== null && input.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "filter-set-keyword",
+      "probe": "window.__tl.setKeyword('Волна 16')",
+      "expect": "ok"
+    },
+    {
+      "name": "filter-apply",
+      "probe": "(() => { const b = document.querySelector('.timelapse-filter-panel .fe-actions .ff-apply'); if (b === null) return 'no-apply'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "filter-applied",
+      "timeout": 30000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; if (!(view?.dataset.timelapseFilterActive === 'true' && view.dataset.timelapseFilterLoading === 'false' && view.dataset.timelapseFilterError === '' && Number(view.dataset.timelapseFilterCount) >= 21 && p !== null && p.selectionActive === true)) return false; const inView = p.nodes.filter((n) => n.inView === true); const activeInView = inView.filter((n) => n.state === 'active'); return activeInView.length > 0 && activeInView.every((n) => n.nameShown === true && n.namePlacement === 'above' && n.nameSuppressReason === null) && p.namesDrawn === p.nodes.filter((n) => n.nameShown === true).length; })()"
+    },
+    {
+      "name": "filter-probe-all-active-named",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe' }; const inView = p.nodes.filter((n) => n.inView === true); const activeInView = inView.filter((n) => n.state === 'active'); const inactive = inView.find((n) => n.id === '{{inactiveId}}') ?? null; return { selectionActive: p.selectionActive, activePositive: activeInView.length > 0, allActiveShown: activeInView.every((n) => n.nameShown === true && n.namePlacement === 'above' && n.nameSuppressReason === null), inactiveOk: inactive === null || (inactive.nameShown === false && inactive.nameSuppressReason === 'inactive'), namesDrawnMatches: p.namesDrawn === p.nodes.filter((n) => n.nameShown === true).length, selectedCountAtLeast21: Number(document.querySelector('.timelapse-view')?.dataset.timelapseFilterCount ?? -1) >= 21 }; })()",
       "expect": {
-        "hoveredCleared": true,
-        "namesDrawn": 0
+        "selectionActive": true,
+        "activePositive": true,
+        "allActiveShown": true,
+        "inactiveOk": true,
+        "namesDrawnMatches": true,
+        "selectedCountAtLeast21": true
       }
     },
     {
-      "name": "day-e-set",
-      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '{{dayE}}'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+      "name": "filter-clear",
+      "click": ".timelapse-filter-panel .fe-actions .ff-clear"
     },
     {
-      "name": "day-e-settle",
+      "name": "filter-cleared",
+      "timeout": 30000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; return view?.dataset.timelapseFilterActive === 'false' && p !== null && p.selectionActive === false; })()"
+    },
+    {
+      "name": "zoom-far-after-clear",
+      "timeout": 30000,
+      "probe": "(async () => { const canvasEl = document.querySelector('.timelapse-graph canvas'); if (canvasEl === null) throw new Error('no-canvas'); const rect = canvasEl.getBoundingClientRect(); const cx = rect.left + rect.width / 2; const cy = rect.top + rect.height / 2; for (let i = 0; i < 120; i += 1) { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null || p.zoom <= 0.25) break; canvasEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, deltaY: 120, deltaMode: 0, view: window })); await new Promise((r) => setTimeout(r, 40)); } await new Promise((r) => setTimeout(r, 800)); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "filter-cleared-far-probe",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe' }; const openId = '{{homeId}}'; const open = p.nodes.find((n) => n.id === openId) ?? null; const named = p.nodes.filter((n) => n.nameShown === true); return { selectionActive: p.selectionActive, zoomAtMostQuarter: p.zoom <= 0.25, namesDrawn: p.namesDrawn, onlyOpenNamed: p.namesDrawn === 1 && named.length === 1 && named.every((n) => n.id === openId), openShown: open?.nameShown === true, openPlacement: open?.namePlacement ?? '' }; })()",
+      "expect": {
+        "selectionActive": false,
+        "zoomAtMostQuarter": true,
+        "namesDrawn": 1,
+        "onlyOpenNamed": true,
+        "openShown": true,
+        "openPlacement": "above"
+      }
+    },
+    {
+      "name": "zoom-near-again",
+      "timeout": 30000,
+      "probe": "(async () => { const canvasEl = document.querySelector('.timelapse-graph canvas'); if (canvasEl === null) throw new Error('no-canvas'); const rect = canvasEl.getBoundingClientRect(); const cx = rect.left + rect.width / 2; const cy = rect.top + rect.height / 2; for (let i = 0; i < 80; i += 1) { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null || p.zoom >= 1.0) break; canvasEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, deltaY: -120, deltaMode: 0, view: window })); await new Promise((r) => setTimeout(r, 40)); } await new Promise((r) => setTimeout(r, 800)); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "near-again-probe",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe' }; const inView = p.nodes.filter((n) => n.inView === true); const shown = inView.filter((n) => n.nameShown === true); const hub = p.nodes.find((n) => n.id === '{{hub10Id}}') ?? null; const inactive = p.nodes.find((n) => n.id === '{{inactiveId}}') ?? null; return { zoomAtLeastOne: p.zoom >= 1.0, namesDrawnMatches: p.namesDrawn === shown.length, shownPositive: shown.length > 0, hubStateOk: hub === null || hub === undefined || hub.inView !== true || hub.nameShown === true || hub.nameSuppressReason === 'collision', inactiveShown: inactive?.nameShown ?? null, inactiveReason: inactive?.nameSuppressReason ?? null, hoveredNull: p.hoveredNodeId === null }; })()",
+      "expect": {
+        "zoomAtLeastOne": true,
+        "namesDrawnMatches": true,
+        "shownPositive": true,
+        "inactiveShown": false,
+        "inactiveReason": "inactive",
+        "hoveredNull": true,
+        "hubStateOk": true
+      }
+    },
+    {
+      "name": "inactive-hover-name",
+      "timeout": 40000,
+      "probe": "(async () => { const canvasEl = document.querySelector('.timelapse-graph canvas'); if (canvasEl === null) throw new Error('no-canvas'); const rect = canvasEl.getBoundingClientRect(); const p0 = window.__etnTimelapseProbe?.() ?? null; if (p0 === null) throw new Error('no-probe'); const target = p0.nodes.find((n) => n.id === '{{inactiveId}}') ?? null; if (target === null || target.inView !== true) return { reason: 'no-target' }; const mk = (x, y) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, view: window, button: 0, buttons: 0, pointerId: 1, isPrimary: true, pointerType: 'mouse' }); const x = rect.left + target.screenX; const y = rect.top + target.screenY; for (let i = 0; i < 10; i += 1) { canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(x, y))); await new Promise((r) => setTimeout(r, 150)); const p = window.__etnTimelapseProbe?.() ?? null; if (p !== null && p.hoveredNodeId === target.id) break; } const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe-after' }; const hov = p.nodes.find((n) => n.id === target.id) ?? null; return { hoveredMatches: p.hoveredNodeId === target.id, state: hov?.state ?? '', shown: hov?.nameShown === true, placement: hov?.namePlacement ?? '', reason: (hov === null || hov === undefined ? 'x' : hov.nameSuppressReason) }; })()",
+      "expect": {
+        "hoveredMatches": true,
+        "state": "inactive",
+        "shown": true,
+        "placement": "above",
+        "reason": null
+      }
+    },
+    {
+      "name": "inactive-hover-away",
+      "timeout": 20000,
+      "probe": "(async () => { const canvasEl = document.querySelector('.timelapse-graph canvas'); const root = document.querySelector('.timelapse-canvas'); if (canvasEl === null) throw new Error('no-canvas'); const rect = canvasEl.getBoundingClientRect(); const mk = (x, y) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, view: window, button: 0, buttons: 0, pointerId: 1, isPrimary: true, pointerType: 'mouse' }); for (let i = 0; i < 4; i += 1) { canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(rect.left + 4, rect.top + 4))); await new Promise((r) => setTimeout(r, 120)); } root?.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false })); await new Promise((r) => setTimeout(r, 300)); const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { cleared: false }; const inactive = p.nodes.find((n) => n.id === '{{inactiveId}}') ?? null; return { cleared: p.hoveredNodeId === null, inactiveShown: inactive?.nameShown ?? null, inactiveReason: inactive?.nameSuppressReason ?? null }; })()",
+      "expect": {
+        "cleared": true,
+        "inactiveShown": false,
+        "inactiveReason": "inactive"
+      }
+    },
+    {
+      "name": "record-day-set",
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); const d = new Date(); d.setHours(12,0,0,0); d.setDate(d.getDate() - 2); const pad = (n) => String(n).padStart(2,'0'); inp.value = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "record-day-frame",
       "timeout": 60000,
-      "eval": "new Promise((resolve) => setTimeout(() => resolve('ok'), 7500))"
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return view?.dataset.timelapseFrameThoughts === '{{dayACount}}' && view.dataset.timelapseAtToday === 'false'; })()"
     },
     {
-      "name": "day-e-frame",
+      "name": "record-day-settle",
+      "timeout": 40000,
+      "probe": "(async () => { let prev = -1; let same = 0; for (let i = 0; i < 100; i += 1) { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { settled: false }; if (p.framesRendered === prev) same += 1; else { same = 0; prev = p.framesRendered; } if (same >= 4) return { settled: true }; await new Promise((r) => setTimeout(r, 200)); } return { settled: false }; })()",
+      "expect": {
+        "settled": true
+      }
+    },
+    {
+      "name": "arm-record",
+      "click": ".timestrip-record"
+    },
+    {
+      "name": "record-armed",
+      "timeout": 15000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timestrip-record'); return rec?.getAttribute('aria-pressed') === 'true' && view?.dataset.timelapseRecordArmed === 'true'; })()"
+    },
+    {
+      "name": "start-record-playback",
+      "click": ".timestrip-play"
+    },
+    {
+      "name": "recording-playing",
+      "timeout": 20000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return view?.dataset.timelapsePlaying === 'true' && view.dataset.timelapseRecording === 'true'; })()"
+    },
+    {
+      "name": "recording-probe",
+      "timeout": 20000,
+      "probe": "(async () => { await new Promise((r) => setTimeout(r, 1200)); const p = window.__etnTimelapseProbe?.() ?? null; const view = document.querySelector('.timelapse-view'); if (p === null) return { reason: 'no-probe' }; return { playing: p.playing, recording: view?.dataset.timelapseRecording === 'true', hoveredNull: p.hoveredNodeId === null, namesPositive: p.namesDrawn > 0, namesWithinNodes: p.namesDrawn <= p.nodes.length, minNameWidthPx: p.minNameWidthPx, maxNameWidthPx: p.maxNameWidthPx }; })()",
+      "expect": {
+        "playing": true,
+        "recording": true,
+        "hoveredNull": true,
+        "namesPositive": true,
+        "namesWithinNodes": true,
+        "minNameWidthPx": 24,
+        "maxNameWidthPx": 160
+      }
+    },
+    {
+      "name": "stop-record-playback",
+      "click": ".timestrip-play"
+    },
+    {
+      "name": "record-saved",
+      "timeout": 60000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const title = document.querySelector('.sb-message')?.title || ''; return view?.dataset.timelapsePlaying === 'false' && view.dataset.timelapseRecording === 'false' && view.dataset.timelapseRecordArmed === 'false' && view.dataset.timelapseExportBusy === 'false' && title.startsWith('{{text:savedPrefix}}') && title.includes('etn-names-video.webm'); })()"
+    },
+    {
+      "name": "record-result",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timestrip-record'); const title = document.querySelector('.sb-message')?.title || ''; const errors = [...document.querySelectorAll('.notice')].map((n) => (n.querySelector('.notice-text')?.textContent || '').trim()); return { savedInStatus: title.startsWith('{{text:savedPrefix}}') && title.includes('etn-names-video.webm'), errorNotices: errors.length, notRecording: view?.dataset.timelapseRecording === 'false', armedFalse: view?.dataset.timelapseRecordArmed === 'false', recPressedFalse: rec?.getAttribute('aria-pressed') === 'false', exportIdle: view?.dataset.timelapseExportBusy === 'false' }; })()",
+      "expect": {
+        "savedInStatus": true,
+        "errorNotices": 0,
+        "notRecording": true,
+        "armedFalse": true,
+        "recPressedFalse": true,
+        "exportIdle": true
+      }
+    },
+    {
+      "name": "reset-day-a",
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '{{dayA}}'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "reset-day-a-frame",
+      "timeout": 60000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return view?.dataset.timelapseFrameThoughts === '{{dayACount}}' && Number(view.dataset.timelapsePosition) === new Date(2026, 11, 5).getTime(); })()"
+    },
+    {
+      "name": "reset-day-a-settle",
+      "timeout": 40000,
+      "probe": "(async () => { let prev = -1; let same = 0; for (let i = 0; i < 100; i += 1) { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { settled: false, reason: 'no-probe' }; if (p.framesRendered === prev) same += 1; else { same = 0; prev = p.framesRendered; } if (same >= 4) return { settled: true }; await new Promise((r) => setTimeout(r, 200)); } return { settled: false, reason: 'timeout' }; })()",
+      "expect": {
+        "settled": true
+      }
+    },
+    {
+      "name": "reset-fit",
+      "click": ".timelapse-fit-btn"
+    },
+    {
+      "name": "reset-fit-applied",
       "timeout": 30000,
-      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return view?.dataset.timelapseFrameThoughts === '{{dayECount}}' && view.dataset.timelapseScale === 'day' && Number(view.dataset.timelapsePosition) === new Date(2026, 11, 9).getTime(); })()"
+      "waitFor": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; return p !== null && p.nodesInView === Number('{{dayACount}}') && p.nodes.every((n) => n.inView === true); })()"
     },
     {
-      "name": "day-e-fit",
-      "probe": "(() => { const b = document.querySelector('.timelapse-fit-btn'); if (b === null || b.disabled) return 'no-fit'; b.click(); return 'ok'; })()",
+      "name": "remember-before-settings",
+      "eval": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) throw new Error('no-probe'); window.__namesBefore = { frames: p.framesRendered, nodes: p.nodes.length, visibleNodes: p.visibleNodes }; return 'ok'; })()"
+    },
+    {
+      "name": "open-settings-change",
+      "click": ".timelapse-toolbar .ui-btn--icon"
+    },
+    {
+      "name": "settings-change-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const i = document.querySelector('.timelapse-settings-min-name-width-input'); return i !== null && i.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "settings-set-112-100",
+      "eval": "(() => { const min = document.querySelector('.timelapse-settings-min-name-width-input'); const max = document.querySelector('.timelapse-settings-max-name-width-input'); if (min === null || max === null) throw new Error('no-fields'); min.value = '112'; min.dispatchEvent(new Event('input', { bubbles: true })); min.dispatchEvent(new Event('change', { bubbles: true })); max.value = '100'; max.dispatchEvent(new Event('input', { bubbles: true })); max.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "settings-apply-changed",
+      "probe": "(() => { const d = [...document.querySelectorAll('.dialog-backdrop')].pop(); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); if (b === null || b === undefined) return 'no-apply'; b.click(); return 'ok'; })()",
       "expect": "ok"
     },
     {
-      "name": "day-e-fit-applied",
+      "name": "settings-changed-applied",
       "timeout": 30000,
-      "waitFor": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; return p !== null && p.nodesInView === 2500 && p.namesMode === 'none' && p.namesDrawn === 0; })()"
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; return document.querySelector('.timelapse-settings') === null && view?.dataset.timelapseHistoryState === 'ready' && p !== null && p.minNameWidthPx === 112 && p.maxNameWidthPx === 100; })()"
     },
     {
-      "name": "day-e-probe",
-      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe' }; const find = (id) => p.nodes.find((n) => n.id === id) ?? null; const hub10 = find('{{hub10Id}}'); const inView = p.nodes.filter((n) => n.inView === true); return { frameThoughts: view.dataset.timelapseFrameThoughts, probeNodes: p.nodes.length, nodesInView: p.nodesInView, namesMode: p.namesMode, namesDrawn: p.namesDrawn, hoveredNodeId: p.hoveredNodeId, inViewAll: inView.length === p.nodes.length, inViewCount: inView.length, activeInView: inView.filter((n) => n.state === 'active').length, inactiveInView: inView.filter((n) => n.state === 'inactive').length, hub10NameShown: hub10?.nameShown ?? null, nameShownCount: p.nodes.filter((n) => n.nameShown === true).length, allMini: p.nodes.every((n) => n.detail <= 0.01) }; })()",
+      "name": "zoom-for-disabled-names",
+      "timeout": 30000,
+      "probe": "(async () => { const canvasEl = document.querySelector('.timelapse-graph canvas'); if (canvasEl === null) throw new Error('no-canvas'); const rect = canvasEl.getBoundingClientRect(); const cx = rect.left + rect.width / 2; const cy = rect.top + rect.height / 2; for (let i = 0; i < 100; i += 1) { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null || p.zoom <= 1.0) break; canvasEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, deltaY: 120, deltaMode: 0, view: window })); await new Promise((r) => setTimeout(r, 40)); } await new Promise((r) => setTimeout(r, 800)); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "settings-applied-engine-probe",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; const before = window.__namesBefore ?? null; if (p === null || before === null) return { reason: 'no-probe' }; const openId = '{{homeId}}'; const open = p.nodes.find((n) => n.id === openId) ?? null; const named = p.nodes.filter((n) => n.nameShown === true); const activeInView = p.nodes.filter((n) => n.inView === true && n.state === 'active'); const nonOpenActive = activeInView.filter((n) => n.id !== openId); return { minNameWidthPx: p.minNameWidthPx, maxNameWidthPx: p.maxNameWidthPx, zoomAtMostOne: p.zoom <= 1.0, sameNodesNoReload: p.nodes.length === before.nodes && p.visibleNodes === before.visibleNodes, framesAdvanced: p.framesRendered > before.frames, onlyOpenNamed: p.namesDrawn === 1 && named.length === 1 && named.every((n) => n.id === openId), openShown: open?.nameShown === true, openPlacement: open?.namePlacement ?? '', allNonOpenActiveBelowMin: nonOpenActive.length > 0 && nonOpenActive.every((n) => n.width < p.minNameWidthPx && n.nameShown === false && n.nameSuppressReason === 'size'), activePositive: activeInView.length > 0 }; })()",
       "expect": {
-        "frameThoughts": "2500",
-        "probeNodes": 2500,
-        "nodesInView": 2500,
-        "namesMode": "none",
-        "namesDrawn": 0,
-        "hoveredNodeId": null,
-        "inViewAll": true,
-        "inViewCount": 2500,
-        "activeInView": 2499,
-        "inactiveInView": 1,
-        "hub10NameShown": false,
-        "nameShownCount": 0,
-        "allMini": true
+        "minNameWidthPx": 112,
+        "maxNameWidthPx": 100,
+        "zoomAtMostOne": true,
+        "sameNodesNoReload": true,
+        "framesAdvanced": true,
+        "onlyOpenNamed": true,
+        "openShown": true,
+        "openPlacement": "above",
+        "allNonOpenActiveBelowMin": true,
+        "activePositive": true
+      }
+    },
+    {
+      "name": "saved-state-names-settings",
+      "probe": "(async () => { const raw = await window.etn.ui.getState('{{networkId}}', 'timelapse_state'); const s = typeof raw === 'string' ? JSON.parse(raw) : raw; return { minNameWidthPx: s?.minNameWidthPx ?? null, maxNameWidthPx: s?.maxNameWidthPx ?? null }; })()",
+      "expect": {
+        "minNameWidthPx": 112,
+        "maxNameWidthPx": 100
+      }
+    },
+    {
+      "name": "open-settings-cancel",
+      "click": ".timelapse-toolbar .ui-btn--icon"
+    },
+    {
+      "name": "settings-cancel-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const i = document.querySelector('.timelapse-settings-min-name-width-input'); return i !== null && i.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "settings-cancel-change",
+      "eval": "(() => { const min = document.querySelector('.timelapse-settings-min-name-width-input'); const max = document.querySelector('.timelapse-settings-max-name-width-input'); if (min === null || max === null) throw new Error('no-fields'); min.value = '24'; min.dispatchEvent(new Event('input', { bubbles: true })); min.dispatchEvent(new Event('change', { bubbles: true })); max.value = '200'; max.dispatchEvent(new Event('input', { bubbles: true })); max.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "settings-cancel-click",
+      "probe": "(() => { const d = [...document.querySelectorAll('.dialog-backdrop')].pop(); if (d === null || d === undefined) return 'no-dialog'; const b = [...d.querySelectorAll('.dialog-footer .ui-btn')].find((x) => !x.classList.contains('ui-btn--primary')); if (b === undefined) return 'no-cancel'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "settings-cancel-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.timelapse-settings') === null"
+    },
+    {
+      "name": "open-settings-after-cancel",
+      "click": ".timelapse-toolbar .ui-btn--icon"
+    },
+    {
+      "name": "settings-after-cancel-values",
+      "timeout": 20000,
+      "waitFor": "(() => { const min = document.querySelector('.timelapse-settings-min-name-width-input'); const max = document.querySelector('.timelapse-settings-max-name-width-input'); return min !== null && min.getBoundingClientRect().width > 0 && min.value === '112' && max !== null && max.value === '100'; })()"
+    },
+    {
+      "name": "settings-after-cancel-probe",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; return { minNameWidthPx: p?.minNameWidthPx ?? -1, maxNameWidthPx: p?.maxNameWidthPx ?? -1 }; })()",
+      "expect": {
+        "minNameWidthPx": 112,
+        "maxNameWidthPx": 100
+      }
+    },
+    {
+      "name": "settings-esc-change",
+      "eval": "(() => { const min = document.querySelector('.timelapse-settings-min-name-width-input'); if (min === null) throw new Error('no-min'); min.value = '30'; min.dispatchEvent(new Event('input', { bubbles: true })); min.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "settings-esc-press",
+      "key": "Escape"
+    },
+    {
+      "name": "settings-esc-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.timelapse-settings') === null"
+    },
+    {
+      "name": "open-settings-after-esc",
+      "click": ".timelapse-toolbar .ui-btn--icon"
+    },
+    {
+      "name": "settings-after-esc-values",
+      "timeout": 20000,
+      "waitFor": "(() => { const min = document.querySelector('.timelapse-settings-min-name-width-input'); return min !== null && min.getBoundingClientRect().width > 0 && min.value === '112'; })()"
+    },
+    {
+      "name": "settings-x-change",
+      "eval": "(() => { const min = document.querySelector('.timelapse-settings-min-name-width-input'); if (min === null) throw new Error('no-min'); min.value = '50'; min.dispatchEvent(new Event('input', { bubbles: true })); min.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "settings-x-click",
+      "probe": "(() => { const box = document.querySelector('.dialog-box'); const b = box?.querySelector('.dialog-header button'); if (b === null || b === undefined) return 'no-close'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "settings-x-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.timelapse-settings') === null"
+    },
+    {
+      "name": "settings-after-x-probe",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; return { minNameWidthPx: p?.minNameWidthPx ?? -1, maxNameWidthPx: p?.maxNameWidthPx ?? -1 }; })()",
+      "expect": {
+        "minNameWidthPx": 112,
+        "maxNameWidthPx": 100
+      }
+    },
+    {
+      "name": "search-open",
+      "click": ".timelapse-search-input"
+    },
+    {
+      "name": "search-type",
+      "text": "names16search"
+    },
+    {
+      "name": "search-suggest",
+      "timeout": 30000,
+      "waitFor": "[...document.querySelectorAll('.type-combo-item')].some((row) => row.getBoundingClientRect().width > 0 && (row.textContent || '').includes('names16search'))"
+    },
+    {
+      "name": "search-pick",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.type-combo-item')]; const row = rows.find((r) => r.getBoundingClientRect().width > 0 && (r.textContent || '').includes('names16search')); if (row === undefined) return 'no-row'; row.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "search-camera-target",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapseCameraTarget === '{{searchId}}'"
+    },
+    {
+      "name": "search-zoom-out",
+      "timeout": 30000,
+      "probe": "(async () => { await new Promise((r) => setTimeout(r, 500)); const canvasEl = document.querySelector('.timelapse-graph canvas'); if (canvasEl === null) return 'no-canvas'; const rect = canvasEl.getBoundingClientRect(); const cx = rect.left + rect.width / 2; const cy = rect.top + rect.height / 2; for (let i = 0; i < 100; i += 1) { const p = window.__etnTimelapseProbe?.() ?? null; const t = p?.nodes.find((n) => n.id === '{{searchId}}'); if (t !== undefined && t.width <= 100) break; canvasEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, deltaY: 120, deltaMode: 0, view: window })); await new Promise((r) => setTimeout(r, 40)); } await new Promise((r) => setTimeout(r, 900)); const p = window.__etnTimelapseProbe?.() ?? null; const t = p?.nodes.find((n) => n.id === '{{searchId}}'); return { zoomedOut: t !== undefined && t.width <= 100 && t.inView === true, targetShown: t?.nameShown === true, targetPlacement: t?.namePlacement ?? '' }; })()",
+      "expect": {
+        "zoomedOut": true,
+        "targetShown": true,
+        "targetPlacement": "above"
+      }
+    },
+    {
+      "name": "search-open-always-named",
+      "timeout": 20000,
+      "probe": "(async () => { await new Promise((r) => setTimeout(r, 500)); const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe' }; const target = p.nodes.find((n) => n.id === '{{searchId}}') ?? null; const others = p.nodes.filter((n) => n.id !== '{{searchId}}' && n.inView === true && n.state === 'active'); return { targetFound: target !== null, targetInView: target?.inView === true, minNameWidthPx: p.minNameWidthPx, targetBelowMin: target !== null && target.width < p.minNameWidthPx, targetShown: target?.nameShown === true, targetPlacement: target?.namePlacement ?? '', targetReason: (target === null || target === undefined ? 'x' : target.nameSuppressReason), othersSuppressedBySize: others.every((n) => n.width >= p.minNameWidthPx || (n.nameShown === false && n.nameSuppressReason === 'size')), hoveredNull: p.hoveredNodeId === null }; })()",
+      "expect": {
+        "targetFound": true,
+        "targetInView": true,
+        "minNameWidthPx": 112,
+        "targetBelowMin": true,
+        "targetShown": true,
+        "targetPlacement": "above",
+        "targetReason": null,
+        "othersSuppressedBySize": true,
+        "hoveredNull": true
       }
     }
   ]
