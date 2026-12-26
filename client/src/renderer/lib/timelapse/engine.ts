@@ -193,11 +193,14 @@ import {
   demoShowIcons,
   hoverHighlightActivate,
   hoverHighlightHover,
+  advanceCloudNameLayout,
+  CLOUD_NAME_LAYOUT_DEBOUNCE_MS,
   layoutCloudNames,
   playbackReheatScale,
   playbackSettleScale,
   pointRadius,
   type CloudNameCandidate,
+  type CloudNameLayoutAdapterState,
   type CloudNameLayoutEntry,
   type CloudNamePlacement,
   type CloudNameSuppressReason,
@@ -1202,6 +1205,12 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let selectionActive = false;
   /** Раскладка имён последнего кадра (волна 16): одна чистая функция для экрана, экспорта и probe. */
   let nameLayoutLastFrame: Map<string, CloudNameLayoutEntry> = new Map();
+  /**
+   * Адаптер стабильной раскладки имён (волна 16, ревизия 12): дебаунс 150 мс
+   * без жеста и гистерезис по предыдущему пересчёту (`advanceCloudNameLayout`
+   * в `layout.ts`); `null` — раскладка ещё не считалась.
+   */
+  let nameLayoutState: CloudNameLayoutAdapterState | null = null;
   /** Уникальные мысли, у которых надпись сверху нарисована в последнем кадре (волна 14). */
   let namesDrawnLastFrame = 0;
   const namesDrawnIds = new Set<string>();
@@ -3818,6 +3827,19 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     // перерисовки каждый кадр; по завершении мысль рисуется обычно.
     if (updateDemoStates(now)) requestRedraw();
 
+    // Волна 16, ревизия 12: если последний пересчёт имён шёл с допуском
+    // перекрытия, а кадры движка прекратились (симуляция остыла), один
+    // принудительный кадр после окна дебаунса снимает допуск и убирает
+    // накопленные перекрытия в покое.
+    if (
+      nameLayoutState !== null &&
+      nameLayoutState.overlapToleranceActive &&
+      now >= nameLayoutState.updatedAtMs &&
+      now - nameLayoutState.updatedAtMs >= CLOUD_NAME_LAYOUT_DEBOUNCE_MS
+    ) {
+      requestRedraw();
+    }
+
     // Масштаб мог измениться без нового кадра (колесо, поиск, анимация
     // вписывания) — атрибут для стенда следует за фактическим масштабом.
     const zoomNow = Math.round(graph.zoom() * 1000) / 1000;
@@ -4078,27 +4100,43 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
           zoomTx = origin.x;
           zoomTy = origin.y;
         }
-        // Волна 16: раскладка имён — один проход до обхода узлов, чистая
-        // функция `layoutCloudNames`; та же функция работает в экспорте, а
-        // `probe()` отдаёт результат кадра (`nameLayoutLastFrame`). Счётчик
-        // нарисованных надписей сбрасывается на кадр.
-        nameLayoutLastFrame = layoutCloudNames({
-          candidates: buildNameCandidates(
-            ctx,
-            zoomTx,
-            zoomTy,
-            scaleNow,
-            viewWidth,
-            viewHeight,
-            frameNow,
-            hoveredNodeId,
-          ),
-          minNameWidthPx,
-          selectionActive,
-          cloudMode,
-          nameHeight: CLOUD_NAME_HEIGHT_PX,
-          gapPx: CLOUD_NAME_GAP_PX,
-        });
+        // Волна 16: раскладка имён — один проход до обхода узлов. Адаптер
+        // `advanceCloudNameLayout` (ревизия 12) держит дебаунс 150 мс без жеста,
+        // немедленный пересчёт на жесте (драг, колесо/камера, наведение) и
+        // гистерезис по предыдущей раскладке; чистая `layoutCloudNames` остаётся
+        // точной для экспорта и первого пересчёта. Счётчик нарисованных надписей
+        // сбрасывается на кадр.
+        nameLayoutState = advanceCloudNameLayout(
+          nameLayoutState,
+          {
+            candidates: buildNameCandidates(
+              ctx,
+              zoomTx,
+              zoomTy,
+              scaleNow,
+              viewWidth,
+              viewHeight,
+              frameNow,
+              hoveredNodeId,
+            ),
+            minNameWidthPx,
+            selectionActive,
+            cloudMode,
+            nameHeight: CLOUD_NAME_HEIGHT_PX,
+            gapPx: CLOUD_NAME_GAP_PX,
+          },
+          {
+            cameraX: zoomTx,
+            cameraY: zoomTy,
+            scale: scaleNow,
+            hoveredId: hoveredNodeId,
+            openId: currentThoughtId,
+            dragActive: dragBoost,
+            maxNameWidthPx,
+          },
+          frameNow,
+        );
+        nameLayoutLastFrame = nameLayoutState.layout;
         nodesInViewLastFrame = countCloudsInView(
           zoomTx,
           zoomTy,

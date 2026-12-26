@@ -42,6 +42,10 @@ import {
   CLOUD_NAME_FONT_PX,
   CLOUD_NAME_GAP_PX,
   CLOUD_NAME_HEIGHT_PX,
+  CLOUD_NAME_LAYOUT_DEBOUNCE_MS,
+  CLOUD_NAME_LAYOUT_MARGIN_PX,
+  CLOUD_NAME_LAYOUT_MOTION_EPS_PX,
+  CLOUD_NAME_LAYOUT_TOLERANCE_PX,
   CLOUD_PAD_LEFT_PX,
   CLOUD_PAD_RIGHT_PX,
   CLOUD_PAD_Y_PX,
@@ -77,8 +81,12 @@ import {
   cloudNameRect,
   cloudNameRectsOverlap,
   cloudSilhouetteInView,
+  advanceCloudNameLayout,
   layoutCloudNames,
+  stabilizeCloudNameLayout,
   type CloudNameCandidate,
+  type CloudNameLayoutEntry,
+  type CloudNameLayoutInput,
   cloudSize,
   cloudSpawnPosition,
   cloudSpawnVelocity,
@@ -890,6 +898,54 @@ describe('волна 16: раскладка имён над мини-облач�
       ...over,
     });
   }
+  function stabilize(
+    candidates: readonly CloudNameCandidate[],
+    previous: ReadonlyMap<string, CloudNameLayoutEntry> | null,
+    over: Partial<{
+      minNameWidthPx: number;
+      selectionActive: boolean;
+      cloudMode: 'clouds' | 'points' | 'none';
+      nameHeight: number;
+      gapPx: number;
+      marginPx: number;
+      tolerancePx: number;
+    }> = {},
+  ): Map<string, CloudNameLayoutEntry> {
+    return stabilizeCloudNameLayout({
+      candidates,
+      minNameWidthPx: 24,
+      selectionActive: false,
+      cloudMode: 'clouds',
+      nameHeight: CLOUD_NAME_HEIGHT_PX,
+      gapPx: CLOUD_NAME_GAP_PX,
+      previous,
+      tolerancePx: 0,
+      ...over,
+    });
+  }
+  function layoutInput(
+    candidates: readonly CloudNameCandidate[],
+    over: Partial<CloudNameLayoutInput> = {},
+  ): CloudNameLayoutInput {
+    return {
+      candidates,
+      minNameWidthPx: 24,
+      selectionActive: false,
+      cloudMode: 'clouds',
+      nameHeight: CLOUD_NAME_HEIGHT_PX,
+      gapPx: CLOUD_NAME_GAP_PX,
+      ...over,
+    };
+  }
+  const adapterContext = {
+    cameraX: 0,
+    cameraY: 0,
+    scale: 1,
+    hoveredId: null as string | null,
+    openId: null as string | null,
+    dragActive: false,
+    maxNameWidthPx: 160,
+  };
 
   it('константы раскладки: кегль 11, зазор 2, высота прямоугольника 13', () => {
     assert.equal(CLOUD_NAME_FONT_PX, 11);
@@ -1107,5 +1163,280 @@ describe('волна 16: раскладка имён над мини-облач�
     ], { selectionActive: true });
     assert.deepEqual(res.get('a'), { shown: true, placement: 'above', reason: null });
     assert.deepEqual(res.get('i'), { shown: false, placement: 'none', reason: 'inactive' });
+  });
+
+  it('стабильность имён (ревизия 12): дебаунс 150 мс, запас 2 px, допуск удержания 13 px, порог движения 0.05 px', () => {
+    assert.equal(CLOUD_NAME_LAYOUT_DEBOUNCE_MS, 150);
+    assert.equal(CLOUD_NAME_LAYOUT_MARGIN_PX, 2);
+    assert.equal(CLOUD_NAME_LAYOUT_TOLERANCE_PX, 13);
+    assert.equal(CLOUD_NAME_LAYOUT_MOTION_EPS_PX, 0.05);
+  });
+
+  it('стабилизация без предыдущей раскладки равна точной layoutCloudNames', () => {
+    const candidates = [
+      candidate({ id: 'a', degree: 5, screenX: 100 }),
+      candidate({ id: 'b', degree: 1, screenX: 141 }),
+      candidate({ id: 'open', open: true, screenX: 100 }),
+    ];
+    assert.deepEqual(stabilize(candidates, null), layout(candidates));
+  });
+
+  it('показанное имя держит прежнее место, пока прямоугольник не пересекает высшего приоритета', () => {
+    const candidates = [
+      candidate({ id: 'a', degree: 5, screenX: 100, nameWidth: 40 }),
+      candidate({ id: 'b', degree: 1, screenX: 300, nameWidth: 40 }),
+    ];
+    const previous = new Map<string, CloudNameLayoutEntry>([
+      ['a', { shown: true, placement: 'below', reason: null }],
+      ['b', { shown: true, placement: 'above', reason: null }],
+    ]);
+    const res = stabilize(candidates, previous);
+    // Точная раскладка поставила бы оба сверху, гистерезис держит прежние места.
+    assert.deepEqual(res.get('a'), { shown: true, placement: 'below', reason: null });
+    assert.deepEqual(res.get('b'), { shown: true, placement: 'above', reason: null });
+    assert.deepEqual(layout(candidates).get('a'), { shown: true, placement: 'above', reason: null });
+  });
+
+  it('показанное имя уступает высшему приоритету: переезд под облачко или collision без перекрытий', () => {
+    const candidates = [
+      candidate({ id: 'high', degree: 10, screenX: 110, nameWidth: 40 }),
+      candidate({ id: 'low', degree: 1, screenX: 100, nameWidth: 40 }),
+    ];
+    const previous = new Map<string, CloudNameLayoutEntry>([
+      ['high', { shown: true, placement: 'above', reason: null }],
+      ['low', { shown: true, placement: 'above', reason: null }],
+    ]);
+    const res = stabilize(candidates, previous);
+    assert.deepEqual(res.get('high'), { shown: true, placement: 'above', reason: null });
+    assert.deepEqual(res.get('low'), { shown: true, placement: 'below', reason: null });
+
+    const blocked = [
+      candidate({ id: 'open', open: true, screenX: 100, nameWidth: 40 }),
+      candidate({ id: 'high', degree: 10, screenX: 100, nameWidth: 40 }),
+      candidate({ id: 'low', degree: 1, screenX: 100, nameWidth: 40 }),
+    ];
+    const previousBlocked = new Map<string, CloudNameLayoutEntry>([
+      ['high', { shown: true, placement: 'below', reason: null }],
+      ['low', { shown: true, placement: 'below', reason: null }],
+    ]);
+    const resBlocked = stabilize(blocked, previousBlocked);
+    assert.deepEqual(resBlocked.get('open'), { shown: true, placement: 'above', reason: null });
+    assert.deepEqual(resBlocked.get('high'), { shown: true, placement: 'below', reason: null });
+    assert.deepEqual(resBlocked.get('low'), { shown: false, placement: 'none', reason: 'collision' });
+  });
+
+  it('подавленное имя включается только с запасом 2 px от уже размещённых имён', () => {
+    // C (вес 7) держит «below» в x=100, A (вес 5) — «above»; прямоугольник
+    // [80, 120]. B с центром 141 — зазор 1 px к A (точная раскладка показывает
+    // обоих), с центром 142 — зазор 2 px (запас соблюдён).
+    const tight = [
+      candidate({ id: 'c', degree: 7, screenX: 100, nameWidth: 40 }),
+      candidate({ id: 'a', degree: 5, screenX: 100, nameWidth: 40 }),
+      candidate({ id: 'b', degree: 1, screenX: 141, nameWidth: 40 }),
+    ];
+    const suppressed: ReadonlyMap<string, CloudNameLayoutEntry> = new Map([
+      ['c', { shown: true, placement: 'below', reason: null }],
+      ['a', { shown: true, placement: 'above', reason: null }],
+      ['b', { shown: false, placement: 'none', reason: 'collision' }],
+    ]);
+    assert.deepEqual(layout(tight).get('b'), { shown: true, placement: 'above', reason: null });
+    const blocked = stabilize(tight, suppressed);
+    assert.deepEqual(blocked.get('c'), { shown: true, placement: 'below', reason: null });
+    assert.deepEqual(blocked.get('a'), { shown: true, placement: 'above', reason: null });
+    assert.deepEqual(blocked.get('b'), {
+      shown: false,
+      placement: 'none',
+      reason: 'collision',
+    });
+    const withGap = [
+      candidate({ id: 'c', degree: 7, screenX: 100, nameWidth: 40 }),
+      candidate({ id: 'a', degree: 5, screenX: 100, nameWidth: 40 }),
+      candidate({ id: 'b', degree: 1, screenX: 142, nameWidth: 40 }),
+    ];
+    assert.deepEqual(stabilize(withGap, suppressed).get('b'), {
+      shown: true,
+      placement: 'above',
+      reason: null,
+    });
+  });
+
+  it('стабилизированная раскладка не даёт перекрытий показанных имён', () => {
+    const candidates = Array.from({ length: 12 }, (_, i) =>
+      candidate({
+        id: `n${String(i).padStart(2, '0')}`,
+        degree: 12 - i,
+        screenX: 100 + (i % 4) * 37,
+        screenY: 100 + Math.floor(i / 4) * 23,
+        nameWidth: 50,
+      }),
+    );
+    const first = stabilize(candidates, null);
+    const second = stabilize(candidates, first);
+    for (const map of [first, second]) {
+      const shown = candidates.filter((c) => map.get(c.id)?.shown === true);
+      for (let i = 0; i < shown.length; i += 1) {
+        for (let j = i + 1; j < shown.length; j += 1) {
+          const a = shown[i];
+          const b = shown[j];
+          if (a === undefined || b === undefined) continue;
+          const pa = map.get(a.id)?.placement;
+          const pb = map.get(b.id)?.placement;
+          if ((pa !== 'above' && pa !== 'below') || (pb !== 'above' && pb !== 'below')) continue;
+          if (a.id === b.id) continue;
+          const ra = cloudNameRect(a, pa);
+          const rb = cloudNameRect(b, pb);
+          const alwaysOverlapAllowed =
+            cloudNameAlways(a, false) && cloudNameAlways(b, false);
+          if (!alwaysOverlapAllowed) {
+            assert.equal(cloudNameRectsOverlap(ra, rb), false, `${a.id} и ${b.id} перекрываются`);
+          }
+        }
+      }
+    }
+  });
+
+  it('допуск удержания (ревизия 12): при движении показанное имя терпит перекрытие до допуска, в покое допуск 0', () => {
+    const moved = [
+      candidate({ id: 'a', degree: 5, screenX: 100, nameWidth: 40 }),
+      candidate({ id: 'b', degree: 1, screenX: 105, nameWidth: 40 }),
+    ];
+    const previous = new Map<string, CloudNameLayoutEntry>([
+      ['a', { shown: true, placement: 'above', reason: null }],
+      ['b', { shown: true, placement: 'above', reason: null }],
+    ]);
+    const held = stabilize(moved, previous, { tolerancePx: CLOUD_NAME_LAYOUT_TOLERANCE_PX });
+    assert.deepEqual(held.get('b'), { shown: true, placement: 'above', reason: null });
+    const exact = stabilize(moved, previous, { tolerancePx: 0 });
+    assert.deepEqual(exact.get('a'), { shown: true, placement: 'above', reason: null });
+    assert.deepEqual(exact.get('b'), { shown: true, placement: 'below', reason: null });
+  });
+
+  it('адаптер: в движении без жеста допуск удерживает имена и не включает новые; в покое снимает допуск и включает с запасом', () => {
+    const initial = [
+      candidate({ id: 'a', degree: 5, screenX: 100, nameWidth: 40 }),
+      candidate({ id: 'b', degree: 1, screenX: 200, nameWidth: 40 }),
+    ];
+    const s0 = advanceCloudNameLayout(null, layoutInput(initial), adapterContext, 1000);
+    assert.deepEqual(s0.layout.get('a'), { shown: true, placement: 'above', reason: null });
+    assert.deepEqual(s0.layout.get('b'), { shown: true, placement: 'above', reason: null });
+    assert.equal(s0.overlapToleranceActive, false);
+
+    // Движение без жеста: b наезжает на a сверху, но удерживается допуском;
+    // новое свободное имя n не включается до остановки.
+    const moving = [
+      candidate({ id: 'a', degree: 5, screenX: 100, nameWidth: 40 }),
+      candidate({ id: 'b', degree: 1, screenX: 105, nameWidth: 40 }),
+      candidate({ id: 'n', degree: 1, screenX: 400, nameWidth: 40 }),
+    ];
+    const s1 = advanceCloudNameLayout(s0, layoutInput(moving), adapterContext, 1150);
+    assert.equal(s1.overlapToleranceActive, true);
+    assert.deepEqual(s1.layout.get('b'), { shown: true, placement: 'above', reason: null });
+    assert.deepEqual(s1.layout.get('n'), { shown: false, placement: 'none', reason: 'collision' });
+
+    // Покой (та же геометрия): допуск снят — b уходит под облачко, n включается.
+    const s2 = advanceCloudNameLayout(s1, layoutInput(moving), adapterContext, 1300);
+    assert.equal(s2.overlapToleranceActive, false);
+    assert.deepEqual(s2.layout.get('a'), { shown: true, placement: 'above', reason: null });
+    assert.deepEqual(s2.layout.get('b'), { shown: true, placement: 'below', reason: null });
+    assert.deepEqual(s2.layout.get('n'), { shown: true, placement: 'above', reason: null });
+
+    // Жест (колесо): немедленный точный пересчёт, новое имя включается сразу.
+    const withFresh = [
+      candidate({ id: 'a', degree: 5, screenX: 100, nameWidth: 40 }),
+      candidate({ id: 'b', degree: 1, screenX: 200, nameWidth: 40 }),
+      candidate({ id: 'fresh', degree: 1, screenX: 500, nameWidth: 40 }),
+    ];
+    const wheel = advanceCloudNameLayout(
+      s0,
+      layoutInput(withFresh),
+      { ...adapterContext, scale: 1.05 },
+      1010,
+    );
+    assert.equal(wheel.overlapToleranceActive, false);
+    assert.deepEqual(wheel.layout.get('fresh'), { shown: true, placement: 'above', reason: null });
+  });
+
+  it('адаптер дебаунса: без жеста не чаще 150 мс, при жесте и смене состояния — сразу', () => {
+    const base = [
+      candidate({ id: 'a', degree: 5, screenX: 100 }),
+      candidate({ id: 'b', degree: 1, screenX: 300 }),
+    ];
+    const moved = [
+      candidate({ id: 'a', degree: 5, screenX: 100 }),
+      candidate({ id: 'b', degree: 1, screenX: 141 }),
+    ];
+    const input = layoutInput(base);
+    const s0 = advanceCloudNameLayout(null, input, adapterContext, 1000);
+    assert.equal(s0.updatedAtMs, 1000);
+    assert.deepEqual(s0.layout.get('a'), { shown: true, placement: 'above', reason: null });
+
+    const s1 = advanceCloudNameLayout(s0, layoutInput(moved), adapterContext, 1100);
+    assert.equal(s1, s0, 'внутри окна 150 мс без жеста раскладка не пересчитывается');
+
+    const s2 = advanceCloudNameLayout(s1, layoutInput(moved), adapterContext, 1150);
+    assert.notEqual(s2, s1, 'через 150 мс раскладка пересчитывается');
+    assert.equal(s2.updatedAtMs, 1150);
+
+    const dragStart = advanceCloudNameLayout(
+      s0,
+      layoutInput(moved),
+      { ...adapterContext, dragActive: true },
+      1010,
+    );
+    assert.notEqual(dragStart, s0, 'старт драга пересчитывает сразу');
+    const dragFrame = advanceCloudNameLayout(
+      dragStart,
+      layoutInput(moved),
+      { ...adapterContext, dragActive: true },
+      1020,
+    );
+    assert.notEqual(dragFrame, dragStart, 'на драге раскладка пересчитывается каждый кадр');
+
+    const wheel = advanceCloudNameLayout(s0, layoutInput(moved), { ...adapterContext, scale: 1.01 }, 1010);
+    assert.notEqual(wheel, s0, 'колесо (масштаб камеры) пересчитывает сразу');
+    const hovered = advanceCloudNameLayout(
+      s0,
+      layoutInput(moved),
+      { ...adapterContext, hoveredId: 'a' },
+      1010,
+    );
+    assert.notEqual(hovered, s0, 'наведение пересчитывает сразу');
+    const opened = advanceCloudNameLayout(s0, layoutInput(moved), { ...adapterContext, openId: 'a' }, 1010);
+    assert.notEqual(opened, s0, 'открытая мысль пересчитывает сразу');
+    const selected = advanceCloudNameLayout(
+      s0,
+      layoutInput(moved, { selectionActive: true }),
+      adapterContext,
+      1010,
+    );
+    assert.notEqual(selected, s0, 'активный отбор пересчитывает сразу');
+    const resized = advanceCloudNameLayout(
+      s0,
+      layoutInput(moved, { minNameWidthPx: 30 }),
+      adapterContext,
+      1010,
+    );
+    assert.notEqual(resized, s0, 'смена минимальной ширины пересчитывает сразу');
+    const widened = advanceCloudNameLayout(
+      s0,
+      layoutInput(moved),
+      { ...adapterContext, maxNameWidthPx: 100 },
+      1010,
+    );
+    assert.notEqual(widened, s0, 'смена максимальной ширины пересчитывает сразу');
+    const points = advanceCloudNameLayout(
+      s0,
+      layoutInput(moved, { cloudMode: 'points' }),
+      adapterContext,
+      1010,
+    );
+    assert.notEqual(points, s0, 'смена режима облачков пересчитывает сразу');
+    const dragEnd = advanceCloudNameLayout(
+      { ...dragStart, layout: dragStart.layout },
+      layoutInput(moved),
+      adapterContext,
+      1030,
+    );
+    assert.notEqual(dragEnd, dragStart, 'конец драга пересчитывает сразу');
   });
 });
