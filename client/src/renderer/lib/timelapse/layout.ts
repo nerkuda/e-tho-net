@@ -215,6 +215,29 @@ export const CLOUD_NAME_GAP_PX = 2;
 /** Предельная ширина имени над мини-облачком, CSS px (обрезка многоточием). */
 export const CLOUD_NAME_MAX_WIDTH_PX = 160;
 
+/**
+ * Порог «схема стала многолюдной» (волна 14, 26.12.2026): при числе видимых
+ * мыслей кадра от этого значения надписи сверху мини-облачков остаются только
+ * у хабов (степень ≥ {@link CLOUD_NAME_HUB_MIN_DEGREE}). Порог — константа
+ * кода, не настройка.
+ */
+export const CLOUD_NAME_HIDE_FROM_COUNT = 1000;
+
+/**
+ * Порог «схема переполнена» (волна 14): при числе видимых мыслей кадра от
+ * этого значения надписи сверху не рисуются у всех мыслей, кроме мысли под
+ * курсором. Порог — константа кода, не настройка.
+ */
+export const CLOUD_NAME_HIDE_ALL_FROM_COUNT = 2000;
+
+/**
+ * Минимальная степень мысли-хаба (волна 14): при числе видимых мыслей в
+ * диапазоне {@link CLOUD_NAME_HIDE_FROM_COUNT}…{@link CLOUD_NAME_HIDE_ALL_FROM_COUNT}
+ * надпись сверху сохраняется только у мыслей со степенью от этого значения.
+ * Степень — число видимых связей мысли (`node.degree`).
+ */
+export const CLOUD_NAME_HUB_MIN_DEGREE = 10;
+
 /** Прозрачность неактуальной мысли/связи (состояние кадра). */
 export const CLOUD_INACTIVE_ALPHA = 0.55;
 
@@ -403,6 +426,93 @@ export function cloudDetailFactor(screenWidthPx: number): number {
   if (screenWidthPx >= CLOUD_FULL_MIN_PX) return 1;
   const t = (screenWidthPx - CLOUD_MINI_MAX_PX) / (CLOUD_FULL_MIN_PX - CLOUD_MINI_MAX_PX);
   return t * t * (3 - 2 * t);
+}
+
+/** Режим надписей сверху мини-облачков по числу видимых мыслей в кадре. */
+export type CloudNamesMode = 'all' | 'hubs' | 'none';
+
+/**
+ * Режим надписей сверху мини-облачков (волна 14, ошибка 24bd993c): до
+ * {@link CLOUD_NAME_HIDE_FROM_COUNT} видимых мыслей — `all` (надписи у всех
+ * активных), от него до {@link CLOUD_NAME_HIDE_ALL_FROM_COUNT} — `hubs`
+ * (только степень ≥ {@link CLOUD_NAME_HUB_MIN_DEGREE}), от
+ * {@link CLOUD_NAME_HIDE_ALL_FROM_COUNT} — `none` (только мысль под
+ * курсором). `null` (размер холста неизвестен) — `all`: без известного
+ * холста надписи не подавляются. Чистая функция: её же читает диагностика
+ * стенда (`probe().namesMode`).
+ */
+export function cloudNamesMode(inViewCount: number | null): CloudNamesMode {
+  if (inViewCount === null || !Number.isFinite(inViewCount)) return 'all';
+  if (inViewCount >= CLOUD_NAME_HIDE_ALL_FROM_COUNT) return 'none';
+  if (inViewCount >= CLOUD_NAME_HIDE_FROM_COUNT) return 'hubs';
+  return 'all';
+}
+
+/** Вход решения о надписи сверху мини-облачка (волна 14). */
+export interface CloudNameDecision {
+  /** Мысль под курсором (`hoveredNodeId`): надпись показывается всегда. */
+  hovered: boolean;
+  /** Мысль неактивна на дату кадра (`node.state !== NODE_ACTIVE`). */
+  inactive: boolean;
+  /** Видимых мыслей в поле зрения; `null` — размер холста неизвестен. */
+  inViewCount: number | null;
+  /** Степень мысли — число видимых связей (`node.degree`). */
+  degree: number;
+}
+
+/**
+ * Подавляется ли надпись сверху мини-облачка (волна 14, ошибка 24bd993c):
+ * надпись не рисуется, если мысль не под курсором и выполняется хотя бы одно
+ * условие: (а) мысль неактивна — при любом числе видимых; (б) видимых мыслей
+ * ≥ {@link CLOUD_NAME_HIDE_ALL_FROM_COUNT} — для всех; (в) видимых мыслей от
+ * {@link CLOUD_NAME_HIDE_FROM_COUNT} до {@link CLOUD_NAME_HIDE_ALL_FROM_COUNT}
+ * — при степени ≤ {@link CLOUD_NAME_HUB_MIN_DEGREE} − 1. Неизвестный размер
+ * холста (`inViewCount === null`): пороги по числу видимых не применяются
+ * (режим `all`), неактивная мысль по-прежнему подавлена — её правило от числа
+ * видимых не зависит. Чистая функция: ею пользуются отрисовка кадра, экспорт
+ * ролика и диагностика стенда.
+ */
+export function cloudNameSuppressed(input: CloudNameDecision): boolean {
+  if (input.hovered) return false;
+  if (input.inactive) return true;
+  if (input.inViewCount === null || !Number.isFinite(input.inViewCount)) return false;
+  const mode = cloudNamesMode(input.inViewCount);
+  if (mode === 'none') return true;
+  if (mode === 'hubs') {
+    const degree = Number.isFinite(input.degree) && input.degree > 0 ? input.degree : 0;
+    return degree < CLOUD_NAME_HUB_MIN_DEGREE;
+  }
+  return false;
+}
+
+/**
+ * Пересекает ли силуэт облачка прямоугольник холста (волна 14, определение
+ * «видимой мысли»): экранный центр (`screenX`, `screenY`) и экранный размер
+ * силуэта (`screenWidth`, `screenHeight`), CSS px, против холста `viewWidth` ×
+ * `viewHeight`. Частично видимые считаются: касание границы холста — уже
+ * видимость. Поля имени сверху и `dragBoost` в счёт не входят. Неизвестный
+ * размер холста (`viewWidth <= 0` или `viewHeight <= 0`) — считаем видимой
+ * (не подавлять). Чистая функция: один предикат для экрана, экспорта и
+ * диагностики стенда.
+ */
+export function cloudSilhouetteInView(
+  screenX: number,
+  screenY: number,
+  screenWidth: number,
+  screenHeight: number,
+  viewWidth: number,
+  viewHeight: number,
+): boolean {
+  if (!(viewWidth > 0) || !(viewHeight > 0)) return true;
+  if (!Number.isFinite(screenX) || !Number.isFinite(screenY)) return false;
+  const halfWidth = Number.isFinite(screenWidth) && screenWidth > 0 ? screenWidth / 2 : 0;
+  const halfHeight = Number.isFinite(screenHeight) && screenHeight > 0 ? screenHeight / 2 : 0;
+  return (
+    screenX - halfWidth <= viewWidth &&
+    screenX + halfWidth >= 0 &&
+    screenY - halfHeight <= viewHeight &&
+    screenY + halfHeight >= 0
+  );
 }
 
 /** Метрики детального наполнения облачка на экране (CSS px, не зависят от зума). */

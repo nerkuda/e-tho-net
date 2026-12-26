@@ -39,6 +39,9 @@ import {
   CLOUD_MAX_WIDTH,
   CLOUD_MINI_MAX_PX,
   CLOUD_MIN_HEIGHT,
+  CLOUD_NAME_HIDE_ALL_FROM_COUNT,
+  CLOUD_NAME_HIDE_FROM_COUNT,
+  CLOUD_NAME_HUB_MIN_DEGREE,
   CLOUD_PAD_LEFT_PX,
   CLOUD_PAD_RIGHT_PX,
   CLOUD_PAD_Y_PX,
@@ -69,6 +72,9 @@ import {
   cloudInitialPosition,
   cloudIsolatedCollideRadius,
   cloudLinkDistance,
+  cloudNameSuppressed,
+  cloudNamesMode,
+  cloudSilhouetteInView,
   cloudSize,
   cloudSpawnPosition,
   cloudSpawnVelocity,
@@ -837,5 +843,117 @@ describe('волна 12: преддемонстрация новых мысле�
     assert.equal(hoverHighlightModifiers(activeNode, node, false, false), activeNode);
     assert.deepEqual(hoverHighlightModifiers(activeNode, null, false, false), IDLE_HOVER_HIGHLIGHT);
     assert.deepEqual(hoverHighlightModifiers(activeNode, node, true, false), IDLE_HOVER_HIGHLIGHT);
+  });
+});
+
+describe('волна 14: надписи сверху мини-облачков — подавление по числу видимых мыслей (24bd993c)', () => {
+  it('пороги — константы кода: 1000 / 2000 / степень 10', () => {
+    assert.equal(CLOUD_NAME_HIDE_FROM_COUNT, 1000);
+    assert.equal(CLOUD_NAME_HIDE_ALL_FROM_COUNT, 2000);
+    assert.equal(CLOUD_NAME_HUB_MIN_DEGREE, 10);
+  });
+
+  it('режим надписей: all до 999, hubs 1000–1999, none от 2000; неизвестный холст — all', () => {
+    assert.equal(cloudNamesMode(null), 'all');
+    assert.equal(cloudNamesMode(Number.NaN), 'all');
+    assert.equal(cloudNamesMode(0), 'all');
+    assert.equal(cloudNamesMode(999), 'all');
+    assert.equal(cloudNamesMode(1000), 'hubs');
+    assert.equal(cloudNamesMode(1999), 'hubs');
+    assert.equal(cloudNamesMode(2000), 'none');
+    assert.equal(cloudNamesMode(1_000_000), 'none');
+  });
+
+  it('границы подавления: 999/1000, 1999/2000, степень 9/10, активная/неактивная, наведена/нет', () => {
+    const base = { hovered: false, inactive: false, degree: 0 };
+    // ≤ 999 видимых: активная мысль любой степени получает надпись сверху.
+    assert.equal(cloudNameSuppressed({ ...base, inViewCount: 998, degree: 0 }), false);
+    assert.equal(cloudNameSuppressed({ ...base, inViewCount: 999, degree: 0 }), false);
+    // 1000: степень 9 — подавлена, степень 10 — показана.
+    assert.equal(cloudNameSuppressed({ ...base, inViewCount: 1000, degree: 9 }), true);
+    assert.equal(cloudNameSuppressed({ ...base, inViewCount: 1000, degree: 10 }), false);
+    // 1999: та же граница степени; 2000: подавлены все степени.
+    assert.equal(cloudNameSuppressed({ ...base, inViewCount: 1999, degree: 9 }), true);
+    assert.equal(cloudNameSuppressed({ ...base, inViewCount: 1999, degree: 10 }), false);
+    assert.equal(cloudNameSuppressed({ ...base, inViewCount: 1999, degree: 49 }), false);
+    assert.equal(cloudNameSuppressed({ ...base, inViewCount: 2000, degree: 9 }), true);
+    assert.equal(cloudNameSuppressed({ ...base, inViewCount: 2000, degree: 10 }), true);
+    assert.equal(cloudNameSuppressed({ ...base, inViewCount: 2000, degree: 100 }), true);
+    // Неактивная мысль подавлена при любом числе видимых — и в хабах, и при 2000+.
+    assert.equal(cloudNameSuppressed({ ...base, inactive: true, inViewCount: 0 }), true);
+    assert.equal(cloudNameSuppressed({ ...base, inactive: true, inViewCount: 999 }), true);
+    assert.equal(cloudNameSuppressed({ ...base, inactive: true, inViewCount: 1000, degree: 50 }), true);
+    assert.equal(cloudNameSuppressed({ ...base, inactive: true, inViewCount: 2000, degree: 50 }), true);
+    // Наведённая мысль — всегда с надписью, даже неактивная и при 2000+.
+    assert.equal(cloudNameSuppressed({ ...base, hovered: true, inViewCount: 2000, degree: 0 }), false);
+    assert.equal(
+      cloudNameSuppressed({ ...base, hovered: true, inactive: true, inViewCount: 2000, degree: 0 }),
+      false,
+    );
+    // Неизвестный размер холста: пороги не применяются, неактивная по-прежнему подавлена.
+    assert.equal(cloudNameSuppressed({ ...base, inViewCount: null, degree: 0 }), false);
+    assert.equal(cloudNameSuppressed({ ...base, inactive: true, inViewCount: null }), true);
+    assert.equal(cloudNameSuppressed({ ...base, hovered: true, inactive: true, inViewCount: null }), false);
+  });
+
+  it('инварианты: наведённая всегда разрешает; неактивная подавлена; пустой кадр — счёт 0 и не подавляет', () => {
+    for (const count of [null, 0, 1, 999, 1000, 1500, 1999, 2000, 5000]) {
+      for (const degree of [0, 9, 10, 42]) {
+        assert.equal(
+          cloudNameSuppressed({ hovered: true, inactive: true, inViewCount: count, degree }),
+          false,
+          `наведённая мысль всегда с надписью (count=${String(count)}, degree=${degree})`,
+        );
+        assert.equal(
+          cloudNameSuppressed({ hovered: false, inactive: true, inViewCount: count, degree }),
+          true,
+          `неактивная мысль подавлена при любом счёте (count=${String(count)}, degree=${degree})`,
+        );
+        assert.ok(
+          typeof cloudNameSuppressed({ hovered: false, inactive: false, inViewCount: count, degree }) ===
+            'boolean',
+          'решение — булево значение при любом входе',
+        );
+      }
+    }
+    // Пустой кадр (0 видимых): счёт 0, режим all — активная мысль с надписью.
+    assert.equal(cloudNamesMode(0), 'all');
+    for (const degree of [0, 9, 10, 42]) {
+      assert.equal(
+        cloudNameSuppressed({ hovered: false, inactive: false, inViewCount: 0, degree }),
+        false,
+        `пустой кадр не подавляет активную мысль (degree=${degree})`,
+      );
+    }
+  });
+
+  it('предикат видимости: частично видимый считается; вне холста — нет; неизвестный холст — видим', () => {
+    const W = 200;
+    const H = 100;
+    // Целиком внутри и частично внутри (силуэт пересекает холст).
+    assert.equal(cloudSilhouetteInView(100, 50, 40, 22, W, H), true);
+    assert.equal(cloudSilhouetteInView(-5, 50, 40, 22, W, H), true, 'левый край частично видим');
+    assert.equal(cloudSilhouetteInView(205, 50, 40, 22, W, H), true, 'правый край частично видим');
+    assert.equal(cloudSilhouetteInView(100, -3, 40, 22, W, H), true, 'верх частично видим');
+    assert.equal(cloudSilhouetteInView(100, 102, 40, 22, W, H), true, 'низ частично видим');
+    // Касание границы холста — уже видимость.
+    assert.equal(cloudSilhouetteInView(-20, 50, 40, 22, W, H), true, 'касание левой границы');
+    assert.equal(cloudSilhouetteInView(220, 50, 40, 22, W, H), true, 'касание правой границы');
+    assert.equal(cloudSilhouetteInView(100, -11, 40, 22, W, H), true, 'касание верхней границы');
+    assert.equal(cloudSilhouetteInView(100, 111, 40, 22, W, H), true, 'касание нижней границы');
+    // Полностью вне холста.
+    assert.equal(cloudSilhouetteInView(-21, 50, 40, 22, W, H), false, 'левее холста');
+    assert.equal(cloudSilhouetteInView(221, 50, 40, 22, W, H), false, 'правее холста');
+    assert.equal(cloudSilhouetteInView(100, -12, 40, 22, W, H), false, 'выше холста');
+    assert.equal(cloudSilhouetteInView(100, 112, 40, 22, W, H), false, 'ниже холста');
+    // Точка (нулевой силуэт) и углы.
+    assert.equal(cloudSilhouetteInView(0, 0, 0, 0, W, H), true, 'точка в углу холста');
+    assert.equal(cloudSilhouetteInView(-0.5, 50, 0, 0, W, H), false, 'точка вне холста');
+    // Неизвестный размер холста (0×0) — считать видимой, не подавлять.
+    assert.equal(cloudSilhouetteInView(10_000, 10_000, 40, 22, 0, 0), true);
+    assert.equal(cloudSilhouetteInView(-500, -500, 40, 22, 0, 100), true);
+    assert.equal(cloudSilhouetteInView(-500, -500, 40, 22, 200, 0), true);
+    // Нечисловые координаты при известном холсте — не видима.
+    assert.equal(cloudSilhouetteInView(Number.NaN, 50, 40, 22, W, H), false);
   });
 });
