@@ -168,6 +168,100 @@ export function fitDotDue(
 export const FIT_VIEW_PADDING = 0.9;
 
 /**
+ * Порог отслеживания вида при активной демо-пачке (волна 12, замечание
+ * заказчика, ff013396): относительное расхождение масштаба, при котором
+ * камера ещё не трогается. Ниже порога изменение незаметно.
+ */
+export const FIT_TRACK_ZOOM_EPSILON = 0.002;
+
+/** Порог сдвига центра при отслеживании демо-пачки, CSS px. */
+export const FIT_TRACK_SHIFT_PX = 0.5;
+
+/**
+ * Постоянная времени плавного приближения камеры при ведении за демо-пачкой,
+ * мс (волна 12, ff013396): отдаление (bbox расширился) применяется сразу — мысли
+ * не выходят за кадр; приближение (укладка сжалась) — плавно, чтобы камера не
+ * дёргалась резким скачком масштаба.
+ */
+export const FIT_TRACK_ZOOM_IN_MS = 240;
+
+/** Текущий вид камеры: центр в графовых координатах и масштаб. */
+export interface CameraViewState {
+  cx: number;
+  cy: number;
+  zoom: number;
+}
+
+/** Необязательные пороги {@link fitTrackNeeded}. */
+export interface FitTrackOptions {
+  /** Относительное расхождение масштаба (по умолчанию {@link FIT_TRACK_ZOOM_EPSILON}). */
+  zoomEpsilon?: number;
+  /** Сдвиг центра на экране, CSS px (по умолчанию {@link FIT_TRACK_SHIFT_PX}). */
+  shiftPx?: number;
+}
+
+/**
+ * Нужно ли обновить камеру под целевой вид вписывания (ведение за демо-пачкой,
+ * волна 12, ff013396): масштаб расходится больше `zoomEpsilon` или центр bbox
+ * сместился на экране больше `shiftPx`. Некорректные числа — не трогаем
+ * камеру. Чистая функция.
+ */
+export function fitTrackNeeded(
+  current: CameraViewState,
+  target: FitView,
+  options: FitTrackOptions = {},
+): boolean {
+  const values = [current.cx, current.cy, current.zoom, target.cx, target.cy, target.zoom];
+  if (!values.every((value) => Number.isFinite(value))) return false;
+  if (!(current.zoom > 0) || !(target.zoom > 0)) return false;
+  const zoomEpsilon = options.zoomEpsilon ?? FIT_TRACK_ZOOM_EPSILON;
+  const shiftPx = options.shiftPx ?? FIT_TRACK_SHIFT_PX;
+  const zoomRel = Math.abs(target.zoom - current.zoom) / Math.max(current.zoom, target.zoom);
+  if (zoomRel > zoomEpsilon) return true;
+  const shift = Math.hypot(
+    (target.cx - current.cx) * current.zoom,
+    (target.cy - current.cy) * current.zoom,
+  );
+  return shift > shiftPx;
+}
+
+/** Параметры шага масштаба при ведении камеры за демо-пачкой. */
+export interface FitTrackZoomOptions {
+  /**
+   * Разрешено ли приближение (идёт показ пачки): `false` — камера только
+   * отдаляется (перелёт: кадр остаётся не уже bbox, мысли не выходят за край).
+   */
+  allowZoomIn?: boolean;
+  /** Шаг времени кадра, мс; без него приближение не применяется. */
+  dtMs?: number;
+  /** Постоянная времени приближения, мс (по умолчанию {@link FIT_TRACK_ZOOM_IN_MS}). */
+  zoomInMs?: number;
+}
+
+/**
+ * Следующий масштаб при ведении камеры за демо-пачкой (волна 12, ff013396):
+ * цель шире текущего кадра (`targetZoom <= currentZoom`) — отдаляемся сразу,
+ * чтобы мысли пачки не вышли за край; цель уже — приближаемся плавно
+ * (экспонента с постоянной `zoomInMs`) и только если `allowZoomIn` (показ
+ * пачки); на перелёте масштаб не уменьшаем. Некорректные числа — текущий
+ * масштаб. Чистая функция.
+ */
+export function fitTrackZoom(
+  currentZoom: number,
+  targetZoom: number,
+  options: FitTrackZoomOptions = {},
+): number {
+  if (!Number.isFinite(currentZoom) || !Number.isFinite(targetZoom)) return currentZoom;
+  if (!(currentZoom > 0) || !(targetZoom > 0)) return currentZoom;
+  if (targetZoom <= currentZoom) return targetZoom;
+  if (options.allowZoomIn !== true) return currentZoom;
+  const tau = options.zoomInMs ?? FIT_TRACK_ZOOM_IN_MS;
+  const dt = options.dtMs ?? 0;
+  if (!(tau > 0) || !(dt > 0)) return currentZoom;
+  return currentZoom + (targetZoom - currentZoom) * (1 - Math.exp(-dt / tau));
+}
+
+/**
  * Минимальный размах рамки вписывания в графовых единицах (ревизия 24.12.2026,
  * ошибка 24bd993c): одна мысль (облачко ~56 ед.) не даёт экстремального зума,
  * а большая сеть вписывается по фактическому bbox — камера подстраивается под

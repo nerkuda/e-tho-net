@@ -121,12 +121,15 @@ import {
   FOCUS_MIN_SPAN,
   fitDotDue,
   fitDotRequest,
+  fitTrackNeeded,
+  fitTrackZoom,
   fitViewFor,
   focusCameraOptions,
   focusViewFor,
   IDLE_FIT_DOT,
   pointInView,
   visibleBounds,
+  type CameraViewState,
   type FitDotState,
   type FitView,
   type FocusCameraOptions,
@@ -602,6 +605,8 @@ export interface TimelapseProbeCounters {
   reheatSoft: number;
   /** Перенацеливания камеры с анимацией (`centerAt`/`zoom` с duration>0). */
   cameraRetargets: number;
+  /** Вписывания камеры вслед за демо-пачкой (по кадру, `fitNetwork(0)`). */
+  cameraFollows: number;
   /** Появления мыслей во время воспроизведения (спавн в центре). */
   playbackSpawns: number;
 }
@@ -1184,9 +1189,22 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let fitDot: FitDotState = IDLE_FIT_DOT;
   /** Цель отложенного дота, снятая в момент события (ревизия 8): кадр успевает сдвинуться до старта дота. */
   let pendingFitView: FitView | null = null;
+  /**
+   * Идущий плавный дот камеры (волна 12, ff013396) — интерполяция кадров в
+   * `loop` (Quadratic.Out). Свой дот вместо твинов force-graph: его можно
+   * отменить, когда начинается ведение за демо-пачкой, и твин не спорит с ним.
+   */
+  let fitAnim: {
+    from: CameraViewState;
+    to: FitView;
+    startedAt: number;
+    durationMs: number;
+  } | null = null;
   let reheatFullCount = 0;
   let reheatSoftCount = 0;
   let cameraRetargetCount = 0;
+  /** Вписывания камеры вслед за демо-пачкой (волна 12, ff013396). */
+  let cameraFollowCount = 0;
   let playbackSpawnCount = 0;
   /** Время кадра отрисовки (performance.now, мс) — для фаз демо-слоя (волна 12). */
   let frameNow = 0;
@@ -2447,10 +2465,87 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     if (graph === null || !ready || frame === null) return;
     const target = view ?? computeFitView();
     if (target === null) return;
-    if (duration > 0) cameraRetargetCount += 1;
-    graph.centerAt(target.cx, target.cy, duration);
-    graph.zoom(target.zoom, duration);
     lastFitZoom = target.zoom;
+    if (duration > 0) {
+      // Плавный дот камеры (ревизия 8) ведём сами, а не твинами force-graph
+      // (волна 12, ff013396): активный дот отменяется, когда начинается
+      // ведение за демо-пачкой, и твин не спорит с ним (ошибка приёмки:
+      // первый дот воспроизведения блокировал ведение на первом же шаге).
+      const center = graph.centerAt();
+      const zoom = graph.zoom();
+      cameraRetargetCount += 1;
+      fitAnim = {
+        from: { cx: center.x, cy: center.y, zoom },
+        to: target,
+        startedAt: nowMs(),
+        durationMs: duration,
+      };
+      return;
+    }
+    fitAnim = null;
+    graph.centerAt(target.cx, target.cy, 0);
+    graph.zoom(target.zoom, 0);
+  }
+
+  /** Шаг идущего плавного дота камеры (Quadratic.Out, как у прежних твинов). */
+  function stepFitAnimation(now: number): void {
+    if (fitAnim === null || graph === null || !ready) return;
+    const progress = fitAnim.durationMs > 0 ? (now - fitAnim.startedAt) / fitAnim.durationMs : 1;
+    if (!(progress < 1)) {
+      const target = fitAnim.to;
+      fitAnim = null;
+      graph.centerAt(target.cx, target.cy, 0);
+      graph.zoom(target.zoom, 0);
+      return;
+    }
+    const p = Math.max(0, progress);
+    const eased = 1 - (1 - p) * (1 - p);
+    graph.centerAt(
+      fitAnim.from.cx + (fitAnim.to.cx - fitAnim.from.cx) * eased,
+      fitAnim.from.cy + (fitAnim.to.cy - fitAnim.from.cy) * eased,
+      0,
+    );
+    graph.zoom(fitAnim.from.zoom + (fitAnim.to.zoom - fitAnim.from.zoom) * eased, 0);
+  }
+
+  /**
+   * Вести камеру за демо-пачкой (волна 12, замечание заказчика, ff013396):
+   * мысли пачки уже `visible` и раскладываются физикой по своим мировым
+   * `node.x/node.y` (их включает `computeFitView`), а дот с целью, снятой в
+   * момент показа, устаревает, пока пачка расходится. Поэтому пока демо-слой
+   * активен, камера каждый кадр примеряет целевой вид по фактическому bbox и
+   * сразу применяет его (`fitNetwork(0, nextView)`) при заметном расхождении —
+   * без перезапуска поверх идущего дота: идущий дот отменяется, чтобы твин не
+   * спорил с ведением. Отдаление (bbox расширился) — сразу, чтобы мысли не
+   * вышли за кадр; приближение (укладка сжалась) — плавно и только на показе
+   * пачки: на перелёте кадр остаётся не уже bbox, и мысли летят внутри видимой
+   * области. К началу перелёта кадр вписан.
+   */
+  function followDemoCamera(dtMs = 0): void {
+    if (graph === null || !ready || frame === null || !playing) return;
+    if (!hasActiveDemo()) return;
+    // Демо-пачка важнее идущего плавного дота (волна 12, ff013396): отменяем
+    // его и ведём кадр сами — мысли пачки не должны уйти за край, пока
+    // камера ещё едет к прежней цели (первый дот воспроизведения и т. п.).
+    if (fitAnim !== null || fitDot.untilMs > nowMs() || fitDot.pending) {
+      fitAnim = null;
+      fitDot = IDLE_FIT_DOT;
+      pendingFitView = null;
+    }
+    const target = computeFitView();
+    if (target === null) return;
+    const center = graph.centerAt();
+    const zoom = graph.zoom();
+    if (!Number.isFinite(center.x) || !Number.isFinite(center.y) || !(zoom > 0)) return;
+    const current: CameraViewState = { cx: center.x, cy: center.y, zoom };
+    const nextZoom = fitTrackZoom(zoom, target.zoom, {
+      allowZoomIn: demoInHold(nowMs()),
+      dtMs,
+    });
+    const nextView: FitView = { cx: target.cx, cy: target.cy, zoom: nextZoom };
+    if (!fitTrackNeeded(current, nextView)) return;
+    cameraFollowCount += 1;
+    fitNetwork(0, nextView);
   }
 
   /** Сколько видимых мыслей кадра сейчас в поле зрения (для политики камеры). */
@@ -2533,19 +2628,29 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       fit = action === 'fit';
     }
     if (fit) {
-      // Однократное наведение: один плавный дот за раз (ревизия 8).
-      const request = fitDotRequest(fitDot, nowMs(), playing, FIT_DOT_MS);
-      fitDot = request.state;
-      if (request.decision === 'start') {
+      // Демо-пачка (волна 12, замечание заказчика, ff013396): вписывание ведёт
+      // `followDemoCamera` на каждом кадре — дот с целью на момент показа
+      // устарел бы, пока физика разводит пачку по схеме; твин не стартуем и
+      // отложенный дот не копим, чтобы он не спорил с ведением.
+      if (hasActiveDemo()) {
         pendingFitView = null;
-        fitNetwork(FIT_DOT_MS);
-      } else if (request.decision === 'immediate') {
-        pendingFitView = null;
-        fitNetwork(0);
-      } else if (request.decision === 'queue') {
-        // Цель снимаем в момент события: отложенный дот не должен целиться
-        // в другую раскладку после того, как физика сдвинет мысли.
-        pendingFitView = computeFitView() ?? pendingFitView;
+        if (fitDot.pending) fitDot = { untilMs: fitDot.untilMs, pending: false };
+        followDemoCamera();
+      } else {
+        // Однократное наведение: один плавный дот за раз (ревизия 8).
+        const request = fitDotRequest(fitDot, nowMs(), playing, FIT_DOT_MS);
+        fitDot = request.state;
+        if (request.decision === 'start') {
+          pendingFitView = null;
+          fitNetwork(FIT_DOT_MS);
+        } else if (request.decision === 'immediate') {
+          pendingFitView = null;
+          fitNetwork(0);
+        } else if (request.decision === 'queue') {
+          // Цель снимаем в момент события: отложенный дот не должен целиться
+          // в другую раскладку после того, как физика сдвинет мысли.
+          pendingFitView = computeFitView() ?? pendingFitView;
+        }
       }
     }
 
@@ -2952,6 +3057,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         reheatFull: reheatFullCount,
         reheatSoft: reheatSoftCount,
         cameraRetargets: cameraRetargetCount,
+        cameraFollows: cameraFollowCount,
         playbackSpawns: playbackSpawnCount,
       },
       highlight: (() => {
@@ -2990,6 +3096,24 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     const demo = node.demo;
     if (demo === null) return false;
     return demoPhaseAt(demo.startAt, demo.holdMs, demo.flightMs, at).phase !== 'done';
+  }
+
+  /** Есть ли на демо-слое активная пачка (мысль видима и ещё не приземлилась). */
+  function hasActiveDemo(): boolean {
+    for (const node of nodes) {
+      if (node.demo !== null && node.visible) return true;
+    }
+    return false;
+  }
+
+  /** Идёт ли сейчас показ пачки (hold) — окно плавного приближения камеры. */
+  function demoInHold(now: number): boolean {
+    for (const node of nodes) {
+      const demo = node.demo;
+      if (demo === null || !node.visible) continue;
+      if (demoPhaseAt(demo.startAt, demo.holdMs, demo.flightMs, now).phase === 'hold') return true;
+    }
+    return false;
   }
 
   /**
@@ -3357,6 +3481,12 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       pendingFitView = null;
       fitNetwork(FIT_DOT_MS, view);
     }
+    stepFitAnimation(now);
+
+    // Демо-пачка на демо-слое (волна 12, ff013396): камера ведёт сеть по
+    // фактическому bbox на каждом кадре — мысли пачки в схеме (visible) и
+    // расходятся по мере укладки; к перелёту кадр вписан и держится.
+    followDemoCamera(dt);
 
     // Демо-слой преддемонстрации (волна 12): показ и перетекание требуют
     // перерисовки каждый кадр; по завершении мысль рисуется обычно.
@@ -3688,6 +3818,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     if (!keepFitDot) {
       fitDot = IDLE_FIT_DOT;
       pendingFitView = null;
+      fitAnim = null;
     }
     if (keepFitDot) {
       // Естественный финал: остаточная alpha доводит укладку до равновесия
@@ -3764,6 +3895,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       if (!playing) {
         fitDot = IDLE_FIT_DOT;
         pendingFitView = null;
+        fitAnim = null;
       }
       recomputeFrame(playing ? 'play-frame' : 'manual-jump', { fit: playing });
     },
@@ -3777,6 +3909,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       avgFps = null;
       fitDot = IDLE_FIT_DOT;
       pendingFitView = null;
+      fitAnim = null;
       // Остаточная alpha с паузы доживает без рывка (коэффициент не меняем);
       // первый перегрев кадра задаст мягкий/полный коэффициент в applyFrame.
       cancelForceSettle();
@@ -3835,6 +3968,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       // Наведение из поиска — явный источник камеры: отложенный дот сбрасываем.
       fitDot = IDLE_FIT_DOT;
       pendingFitView = null;
+      fitAnim = null;
       const view = focusViewFor(
         { minX, minY, maxX, maxY, count: 1 + neighborIds.size },
         {
@@ -3858,6 +3992,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     fitNetwork() {
       fitDot = IDLE_FIT_DOT;
       pendingFitView = null;
+      fitAnim = null;
       fitNetwork(0);
     },
 
@@ -3933,6 +4068,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       restoreDragBoost();
       fitDot = IDLE_FIT_DOT;
       pendingFitView = null;
+      fitAnim = null;
       cancelForceSettle();
       forceAlphaScale = 1;
       index = null;

@@ -10,9 +10,14 @@ import { describe, it } from 'node:test';
 import {
   cameraActionFor,
   FIT_DOT_MS,
+  FIT_TRACK_SHIFT_PX,
+  FIT_TRACK_ZOOM_EPSILON,
+  FIT_TRACK_ZOOM_IN_MS,
   FIT_VIEW_PADDING,
   fitDotDue,
   fitDotRequest,
+  fitTrackNeeded,
+  fitTrackZoom,
   FOCUS_FLIGHT_MS,
   FOCUS_MIN_SPAN,
   fitViewFor,
@@ -25,8 +30,7 @@ import {
   visibleBounds,
 } from '../src/renderer/lib/timelapse/camera.js';
 
-describe('cameraActionFor', () => {
-  it('во время воспроизведения камера вписывает всю видимую сеть', () => {
+describe('cameraActionFor', () => {  it('во время воспроизведения камера вписывает всю видимую сеть', () => {
     assert.equal(
       cameraActionFor({ kind: 'play-frame', playing: true, visibleNodeCount: 2, nodesInViewCount: 0 }),
       'fit',
@@ -369,5 +373,109 @@ describe('камера: однократный плавный дот без пе
       );
     }
     assert.ok(started.length < 9, 'события каждые 60 мс не превращаются в дот на каждое событие');
+  });
+});
+
+describe('камера: ведение за демо-пачкой (волна 12, ff013396)', () => {
+  it('пороги положительны и малы: незаметные сдвиги камеру не дёргают', () => {
+    assert.ok(FIT_TRACK_ZOOM_EPSILON > 0 && FIT_TRACK_ZOOM_EPSILON < 0.05);
+    assert.ok(FIT_TRACK_SHIFT_PX > 0 && FIT_TRACK_SHIFT_PX <= 2);
+  });
+
+  it('масштаб вне идущего кадра — нужно вписать; в пределах порога — нет', () => {
+    const current = { cx: 0, cy: 0, zoom: 0.5 };
+    assert.equal(fitTrackNeeded(current, { cx: 0, cy: 0, zoom: 0.4 }), true);
+    assert.equal(fitTrackNeeded(current, { cx: 0, cy: 0, zoom: 0.5005 }), false);
+    // Расхождение ровно на порог не считается заметным (строгое >).
+    assert.equal(
+      fitTrackNeeded(current, { cx: 0, cy: 0, zoom: 0.5 * (1 + FIT_TRACK_ZOOM_EPSILON) }),
+      false,
+    );
+    assert.equal(
+      fitTrackNeeded(current, { cx: 0, cy: 0, zoom: 0.5 * (1 + FIT_TRACK_ZOOM_EPSILON * 2) }),
+      true,
+    );
+  });
+
+  it('сдвиг центра меряется в экранных px с текущим масштабом', () => {
+    const current = { cx: 100, cy: 100, zoom: 0.5 };
+    // Сдвиг на 0.5 граф. ед. = 0.25 px — незаметен; на 4 ед. = 2 px — уже да.
+    assert.equal(fitTrackNeeded(current, { cx: 100.5, cy: 100, zoom: 0.5 }), false);
+    assert.equal(fitTrackNeeded(current, { cx: 104, cy: 100, zoom: 0.5 }), true);
+    // При большем масштабе тот же сдвиг заметнее.
+    assert.equal(
+      fitTrackNeeded({ cx: 100, cy: 100, zoom: 2 }, { cx: 101, cy: 100, zoom: 2 }),
+      true,
+    );
+    // Сдвиг по диагонали тоже учитывается.
+    assert.equal(fitTrackNeeded(current, { cx: 100, cy: 104, zoom: 0.5 }), true);
+    // Свои пороги переопределяют штатные.
+    assert.equal(
+      fitTrackNeeded(current, { cx: 110, cy: 100, zoom: 0.9 }, { zoomEpsilon: 0.5, shiftPx: 10 }),
+      false,
+    );
+  });
+
+  it('некорректные числа и пустой масштаб камеру не трогают', () => {
+    assert.equal(
+      fitTrackNeeded({ cx: 0, cy: 0, zoom: 0 }, { cx: 0, cy: 0, zoom: 1 }),
+      false,
+    );
+    assert.equal(
+      fitTrackNeeded({ cx: 0, cy: 0, zoom: 1 }, { cx: Number.NaN, cy: 0, zoom: 1 }),
+      false,
+    );
+    assert.equal(
+      fitTrackNeeded(
+        { cx: 0, cy: 0, zoom: 1 },
+        { cx: 0, cy: 0, zoom: Number.POSITIVE_INFINITY },
+      ),
+      false,
+    );
+  });
+});
+
+describe('камера: масштаб ведения за демо-пачкой (волна 12, ff013396)', () => {
+  it('отдаление (цель шире кадра) применяется сразу при любых флагах', () => {
+    assert.equal(fitTrackZoom(0.5, 0.2, { allowZoomIn: false, dtMs: 16 }), 0.2);
+    assert.equal(fitTrackZoom(0.5, 0.5, { allowZoomIn: false, dtMs: 16 }), 0.5);
+    assert.equal(fitTrackZoom(0.5, 0.3), 0.3);
+  });
+
+  it('на перелёте (allowZoomIn=false) камера не приближается — кадр не уже bbox', () => {
+    assert.equal(fitTrackZoom(0.2, 0.3, { allowZoomIn: false, dtMs: 16 }), 0.2);
+    assert.equal(fitTrackZoom(0.2, 0.3, { dtMs: 16 }), 0.2);
+  });
+
+  it('на показе приближение плавное: за шаг только часть пути и сходится к цели', () => {
+    assert.ok(FIT_TRACK_ZOOM_IN_MS > 0);
+    let zoom = 0.2;
+    const step = fitTrackZoom(zoom, 0.3, { allowZoomIn: true, dtMs: 16 });
+    assert.ok(step > zoom && step < 0.3, 'за один кадр камера не прыгает в цель');
+    const expected = 0.2 + (0.3 - 0.2) * (1 - Math.exp(-16 / FIT_TRACK_ZOOM_IN_MS));
+    assert.ok(Math.abs(step - expected) < 1e-12);
+    for (let i = 0; i < 200; i += 1) {
+      zoom = fitTrackZoom(zoom, 0.3, { allowZoomIn: true, dtMs: 16 });
+    }
+    assert.ok(Math.abs(zoom - 0.3) < 0.001, 'через время приближение доходит до цели');
+    // Крупный шаг времени приближает быстрее мелкого.
+    assert.ok(
+      fitTrackZoom(0.2, 0.3, { allowZoomIn: true, dtMs: 100 }) >
+        fitTrackZoom(0.2, 0.3, { allowZoomIn: true, dtMs: 10 }),
+    );
+    // Свой постоянный параметр приближения.
+    assert.ok(
+      fitTrackZoom(0.2, 0.3, { allowZoomIn: true, dtMs: 16, zoomInMs: 1 }) >
+        fitTrackZoom(0.2, 0.3, { allowZoomIn: true, dtMs: 16 }),
+    );
+  });
+
+  it('без шага времени и с некорректными числами масштаб не меняется', () => {
+    assert.equal(fitTrackZoom(0.2, 0.3, { allowZoomIn: true }), 0.2);
+    assert.equal(fitTrackZoom(0.2, 0.3, { allowZoomIn: true, dtMs: 0 }), 0.2);
+    assert.equal(fitTrackZoom(0.2, 0.3, { allowZoomIn: true, dtMs: 16, zoomInMs: 0 }), 0.2);
+    assert.equal(fitTrackZoom(0, 0.3, { allowZoomIn: true, dtMs: 16 }), 0);
+    assert.equal(fitTrackZoom(0.2, Number.NaN, { allowZoomIn: true, dtMs: 16 }), 0.2);
+    assert.ok(Number.isNaN(fitTrackZoom(Number.NaN, 0.3, { allowZoomIn: true, dtMs: 16 })));
   });
 });

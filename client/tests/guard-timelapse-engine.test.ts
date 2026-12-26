@@ -660,13 +660,24 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'камера: centerAt',
-    pattern: /graph\.centerAt\(target\.cx, target\.cy, duration\)/,
-    reason: 'центр камеры движка — центр bbox видимых мыслей',
+    pattern: /graph\.centerAt\(target\.cx, target\.cy, 0\)/,
+    reason: 'центр камеры движка — центр bbox видимых мыслей; дот ведёт собственный цикл кадров (волна 12)',
   },
   {
     name: 'камера: zoom',
-    pattern: /graph\.zoom\(target\.zoom, duration\)/,
-    reason: 'масштаб вписывания задаётся штатным zoom движка (плавные твины при воспроизведении)',
+    pattern: /graph\.zoom\(target\.zoom, 0\)/,
+    reason: 'масштаб вписывания задаётся штатным zoom движка; плавный дот интерполирует собственный цикл кадров (волна 12)',
+  },
+  {
+    name: 'камера: собственный плавный дот отменяем (волна 12, ff013396)',
+    pattern: /function stepFitAnimation\(now: number\): void \{[\s\S]*?const eased = 1 - \(1 - p\) \* \(1 - p\);[\s\S]*?fitAnim\.from\.cx \+ \(fitAnim\.to\.cx - fitAnim\.from\.cx\) \* eased[\s\S]*?graph\.zoom\(fitAnim\.from\.zoom \+ \(fitAnim\.to\.zoom - fitAnim\.from\.zoom\) \* eased, 0\);/,
+    reason:
+      'плавный дот камеры (Quadratic.Out) ведётся в цикле кадров и может быть отменён ведением за демо-пачкой (волна 12, ff013396)',
+  },
+  {
+    name: 'камера: шаг плавного дота в цикле кадров (волна 12, ff013396)',
+    pattern: /fitNetwork\(FIT_DOT_MS, view\);[\s\S]*?stepFitAnimation\(now\);[\s\S]*?followDemoCamera\(dt\);/,
+    reason: 'цикл кадров двигает собственный дот камеры и затем ведёт камеру за демо-пачкой (волна 12, ff013396)',
   },
   {
     name: 'камера: плавный дот',
@@ -685,6 +696,30 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     pattern: /const fitDue = fitDotDue\(fitDot, now\);[\s\S]*?if \(fitDue\.decision === 'start'\) \{[\s\S]*?fitNetwork\(FIT_DOT_MS, view\);/,
     reason:
       'запрос вписывания во время идущего дота откладывается и стартует один раз после его окончания (ревизия 8)',
+  },
+  {
+    name: 'камера: bbox вписывания включает демо-мысли по мировым позициям (волна 12, ff013396)',
+    pattern: /function computeFitView\(\): FitView \| null \{[\s\S]*?for \(const node of nodes\) \{\s*if \(!node\.visible\) continue;[\s\S]*?centers\.push\(x, y\);[\s\S]*?const centerBounds = visibleBounds\(centers, \(\) => true\);/,
+    reason:
+      'демо-мысли пачки visible=true и входят в bbox по своим node.x/node.y как обычные видимые (волна 12, ff013396)',
+  },
+  {
+    name: 'камера: вписывание с демо-пачкой не откладывается до приземления (волна 12, ff013396)',
+    pattern: /if \(hasActiveDemo\(\)\) \{[\s\S]*?pendingFitView = null;[\s\S]*?followDemoCamera\(\);[\s\S]*?\} else \{[\s\S]*?fitDotRequest\(fitDot, nowMs\(\), playing, FIT_DOT_MS\)/,
+    reason:
+      'при активной демо-пачке камера вписывает сеть сразу (ведение по кадру), а однократный дот остаётся для событий без демо-пачки (волна 12, ff013396)',
+  },
+  {
+    name: 'камера: ведение за демо-пачкой отменяет идущий дот (волна 12, ff013396)',
+    pattern: /function followDemoCamera\(dtMs = 0\): void \{[\s\S]*?if \(!hasActiveDemo\(\)\) return;[\s\S]*?if \(fitAnim !== null \|\| fitDot\.untilMs > nowMs\(\) \|\| fitDot\.pending\) \{[\s\S]*?fitAnim = null;[\s\S]*?fitDot = IDLE_FIT_DOT;[\s\S]*?pendingFitView = null;[\s\S]*?\}[\s\S]*?const target = computeFitView\(\);[\s\S]*?const nextZoom = fitTrackZoom\(zoom, target\.zoom,[\s\S]*?const nextView: FitView = \{ cx: target\.cx, cy: target\.cy, zoom: nextZoom \};[\s\S]*?if \(!fitTrackNeeded\(current, nextView\)\) return;[\s\S]*?fitNetwork\(0, nextView\);/,
+    reason:
+      'камера на каждом кадре активной демо-пачки примеряет bbox, отменяет идущий дот и сразу применяет целевой вид (отдаление сразу, приближение плавно на показе) (волна 12, ff013396)',
+  },
+  {
+    name: 'камера: ведение за демо-пачкой в цикле кадров (волна 12, ff013396)',
+    pattern: /const fitDue = fitDotDue\(fitDot, now\);[\s\S]*?if \(fitDue\.decision === 'start'\) \{[\s\S]*?fitNetwork\(FIT_DOT_MS, view\);[\s\S]*?followDemoCamera\(dt\);/,
+    reason:
+      'ведение камеры за демо-пачкой подключено в цикле кадров после разбора отложенного дота (волна 12, ff013396)',
   },
   {
     name: 'камера: фокус поиска с соседями',
@@ -2127,7 +2162,7 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'a01c582c9f23262b';
+const SELF_SOURCE_SKELETON_HASH = 'a6e5c59f347c7bcc';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: 'e5fe2f26c1e23c53' },
