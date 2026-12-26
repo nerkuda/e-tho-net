@@ -235,6 +235,9 @@ const LANGUAGE_CLEAN_SCENARIOS = [
   // Задача 17938f0d (волна 13): флажок «Скрывать неактуальные мысли» в
   // настройках таймлапса — устойчивые классы и data-*, без подписей.
   'ui-probe.17938f0d-timelapse-hide-inactive.scenario.json',
+  // Задача 17938f0d (волна 15): диалог настроек таймлапса по схеме заказчика —
+  // устойчивые классы, data-* и словарь ожиданий texts для подписей.
+  'ui-probe.17938f0d-timelapse-settings-layout.scenario.json',
 ];
 
 const CYR = /[А-Яа-яЁё]/;
@@ -1740,7 +1743,7 @@ describe('guard: сценарии стенда не ищут интерфейс 
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '594cbb074a4b071b';
+const SELF_SOURCE_SKELETON_HASH = '2bdd6e48339f69ce';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным, позитивы и самопроверка не пусты', hash: '01b7fbcd8ec241ba' },
